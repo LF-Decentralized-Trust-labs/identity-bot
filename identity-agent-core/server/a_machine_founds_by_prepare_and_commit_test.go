@@ -804,3 +804,50 @@ func TestAFoundingThatEndsLeavesTheMachineToldAsItWas(t *testing.T) {
 		})
 	}
 }
+
+// The person at a computer that showed a code releases what a scan of it told
+// the computer, even with no founding under way and the code lapsed; never
+// what whoever set a machine up told it, and never from elsewhere (ADR-034
+// Amendment 2).
+func TestTheScreenReleasesAScannerWithNoFoundingUnderWay(t *testing.T) {
+	aMachineThatMayFound(t)
+	cancelHere := func(m *foundingMachine, local bool) int {
+		req := httptest.NewRequest(http.MethodPost, "/api/pairing/cancel-on-this-computer", nil)
+		if local {
+			req.RemoteAddr = "127.0.0.1:5050"
+			req.Header.Set(LocalOwnerSecretHeader, testOwnerSecret)
+		} else {
+			req.RemoteAddr = "203.0.113.9:4444"
+		}
+		rec := httptest.NewRecorder()
+		m.handleCancelFoundingHere(rec, req)
+		return rec.Code
+	}
+	m := aFoundingMachine(t)
+	code := m.offeredFromItsScreen(t)
+	if status, _ := post(t, m, "/api/provisioning/expect", mustJSON(t, map[string]string{
+		"claim_token": code, "owner_aid": "EAScannerThatIsNotWantedHere0000000000000000"})); status != http.StatusOK {
+		t.Fatal(status)
+	}
+	clearLocalPairingOffer() // the code lapses
+	if status := cancelHere(m, false); status != http.StatusForbidden {
+		t.Fatalf("a caller elsewhere released the scan: %d", status)
+	}
+	if status := cancelHere(m, true); status != http.StatusOK {
+		t.Fatalf("the person at the screen could not release the scan: %d", status)
+	}
+	if _, told := expectedAdoptionTold(); told {
+		t.Fatal("the scan is still held")
+	}
+
+	rented := aFoundingMachine(t)
+	if err := SetExpectedClaim("provider-token", "EWhomTheProviderNamed000000000000000000000000"); err != nil {
+		t.Fatal(err)
+	}
+	if status := cancelHere(rented, true); status != http.StatusForbidden {
+		t.Fatalf("what whoever set the machine up told it was released from its screen: %d", status)
+	}
+	if _, told := expectedAdoptionTold(); !told {
+		t.Fatal("the provider's expectation was released")
+	}
+}

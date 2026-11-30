@@ -234,9 +234,12 @@ under decision 6, and whoever set it up tells it again."* It now reads:
 After expiry or cancellation the machine keeps, in memory, the expectation it held before prepare,
 exactly as it was: the same claimer may begin and prepare again with the same claim token, and every
 other expectation is refused as before. The expectation is cleared when a founding commits, and lost
-at a restart as decision 6 has it. A cancellation made at a computer's own screen, where whoever
-scanned the code first holds the exchange, also clears it, so the person there can have another
-device scan. The stored copy of the claim that Amendment 1 item 2 describes is still removed with the
+at a restart as decision 6 has it; a prepared exchange restored at a restart (Amendment 1 item 4)
+puts its claim back, and that claim is kept in the same way when the exchange then expires or is
+cancelled. A request made at a computer's own screen, where whoever
+scanned the code first holds the exchange, cancels any founding begun from that scan and clears the
+expectation the scan set, whether or not a founding is under way, so the person there can have
+another device scan. It never clears an expectation that whoever set the machine up gave it. The stored copy of the claim that Amendment 1 item 2 describes is still removed with the
 exchange.
 
 ### Why

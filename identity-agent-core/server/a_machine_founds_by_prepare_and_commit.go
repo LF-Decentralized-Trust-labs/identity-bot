@@ -1155,7 +1155,7 @@ func (s *CoreServer) takeUpTheKeptExchange() {
 			var expected expectedAtPrepare
 			_ = json.Unmarshal([]byte(ex.Expected), &expected)
 			// While an exchange is prepared the machine counts as told.
-			holdExpectedClaim(expected.ClaimToken, expected.OwnerAID)
+			holdExpectedClaim(expected.ClaimToken, expected.OwnerAID, expected.FromScreen)
 		}
 	case store.ExchangeCommitting:
 		if err := s.finishTheCommit(ex); err != nil {

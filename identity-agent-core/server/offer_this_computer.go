@@ -197,7 +197,17 @@ func (s *CoreServer) handleCancelFoundingHere(w http.ResponseWriter, r *http.Req
 	defer foundingMu.Unlock()
 	ex, err := s.DataStore.LiveFoundingExchange()
 	if errors.Is(err, store.ErrNoSuchExchange) {
-		writeJSON(w, map[string]string{"state": "none"})
+		// No founding is under way: what a scan of this screen told the
+		// computer is released, so the person here can have another device
+		// scan (ADR-034 Amendment 2). Never what whoever set it up told it.
+		if !expectationIsFromScreen() {
+			writeError(w, http.StatusForbidden, "Not a computer showing a code",
+				"this machine was told by whoever set it up who may claim it, and is not released from its screen")
+			return
+		}
+		clearLocalPairingOffer()
+		forgetExpectedClaim()
+		writeJSON(w, map[string]string{"state": "untold"})
 		return
 	}
 	if err != nil {
@@ -216,7 +226,7 @@ func (s *CoreServer) handleCancelFoundingHere(w http.ResponseWriter, r *http.Req
 				"this machine was told by whoever set it up who may claim it, so only that claimer may cancel")
 			return
 		}
-	} else if _, live := localPairingOffer(); !live {
+	} else if _, live := localPairingOffer(); !live && !expectationIsFromScreen() {
 		writeError(w, http.StatusForbidden, "Not a computer showing a code",
 			"only a founding begun from a code shown on this screen is cancelled from it")
 		return

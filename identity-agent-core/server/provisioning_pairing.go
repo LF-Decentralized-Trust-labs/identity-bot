@@ -285,6 +285,25 @@ var expectedClaim struct {
 	token    string
 	ownerAID string
 	set      bool
+	// fromScreen is an expectation set by presenting the code this computer
+	// showed on its own screen: the person at that screen may release it.
+	fromScreen bool
+}
+
+// markExpectationFromScreen records that the expectation just set came from
+// the code shown on this computer's own screen.
+func markExpectationFromScreen() {
+	expectedClaim.Lock()
+	defer expectedClaim.Unlock()
+	expectedClaim.fromScreen = expectedClaim.set
+}
+
+// expectationIsFromScreen reports whether the expectation held came from
+// this computer's own screen.
+func expectationIsFromScreen() bool {
+	expectedClaim.Lock()
+	defer expectedClaim.Unlock()
+	return expectedClaim.set && expectedClaim.fromScreen
 }
 
 // SetExpectedClaim tells this instance which claim it will accept.
@@ -303,6 +322,7 @@ func SetExpectedClaim(token, ownerAID string) error {
 		return fmt.Errorf("this instance has already been told what to expect")
 	}
 	expectedClaim.token, expectedClaim.ownerAID, expectedClaim.set = token, ownerAID, true
+	expectedClaim.fromScreen = false
 	return nil
 }
 
@@ -314,10 +334,11 @@ func SetExpectedClaim(token, ownerAID string) error {
 // holdExpectedClaim puts back the claim a prepared exchange admitted, after a
 // restart: while an exchange is prepared the machine counts as told
 // (ADR-034 Amendment 1 item 5).
-func holdExpectedClaim(token, ownerAID string) {
+func holdExpectedClaim(token, ownerAID string, fromScreen bool) {
 	expectedClaim.Lock()
 	defer expectedClaim.Unlock()
 	expectedClaim.token, expectedClaim.ownerAID, expectedClaim.set = token, ownerAID, token != "" && ownerAID != ""
+	expectedClaim.fromScreen = fromScreen
 }
 
 // forgetExpectedClaim removes the expectation once a founding commits: the
@@ -328,6 +349,7 @@ func forgetExpectedClaim() {
 	expectedClaim.Lock()
 	defer expectedClaim.Unlock()
 	expectedClaim.token, expectedClaim.ownerAID, expectedClaim.set = "", "", false
+	expectedClaim.fromScreen = false
 }
 
 // expectedAdoptionHeld reports whether this machine holds an expectation.
@@ -414,7 +436,8 @@ func (s *CoreServer) handleProvisioningExpect(w http.ResponseWriter, r *http.Req
 	// and first-write-wins means they get it. That is bounded by the code never
 	// leaving the screen, and it is why the screen goes on to show WHICH
 	// identity took the machine.
-	if code, live := localPairingOffer(); live {
+	code, fromScreen := localPairingOffer()
+	if fromScreen {
 		if subtle.ConstantTimeCompare([]byte(code), []byte(body.ClaimToken)) != 1 {
 			writeError(w, http.StatusForbidden, "Wrong code",
 				"this computer is showing a code on its own screen, and only whoever can "+
@@ -441,6 +464,9 @@ func (s *CoreServer) handleProvisioningExpect(w http.ResponseWriter, r *http.Req
 		}
 		writeError(w, http.StatusBadRequest, "Incomplete claim expectation", err.Error())
 		return
+	}
+	if fromScreen {
+		markExpectationFromScreen()
 	}
 	writeJSON(w, map[string]any{"ok": true})
 }
