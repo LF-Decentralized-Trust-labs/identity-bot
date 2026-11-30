@@ -4,7 +4,8 @@ How a verifier decides, from two key logs, whether an owner identity owns an
 Identity Agent. This is the whole of the check, so another implementation can
 be written from it. It covers decisions 1 to 4 of ADR-087 and the part of
 decision 8 a verifier applies. It does not cover how a machine is founded or
-how an address proves it holds a key.
+how an address proves it holds a key. What an owner's device checks of a
+founding before it anchors one is in `prepared-founding.md`.
 
 Worked examples, each with the grade and reason it must give:
 `../../ownership/owned-vectors.json`, checked independently by
