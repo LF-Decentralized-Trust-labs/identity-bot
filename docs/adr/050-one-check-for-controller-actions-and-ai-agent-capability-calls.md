@@ -3,6 +3,7 @@
 **Status:** Accepted
 **Date:** 2026-10-26
 **Amends:** ADR-044 (An authorized controller does the application's work; the owner key does the root of trust)
+**Amended:** 2026-11-30 — a controller may ask for a complete backup that only an owner can open (see Amendment 1)
 **Relates to:** ADR-043 (A developer mode rooted in a separate trust anchor), ADR-045 (Every asset gets an identity and a grant from one schema template)
 
 ## Context
@@ -151,3 +152,62 @@ to it, so start-up grants nothing.
   level, so that a stolen key device would not leave the identity unrotatable.
   That level was never reachable, and rotation is now owner-only by decision
   rather than by accident.
+
+## Amendment 1 (2026-11-30): a controller may carry a backup only an owner can open
+
+**Status:** Accepted. **Amends:** the owner-only list's entry for backups.
+**Relates to:** ADR-029 (backing up without the recovery phrase), ADR-039 (a backup is of an
+identity, not of an installation).
+
+### What changes
+
+The owner-only list says:
+
+> backups: retrieving, exporting or pulling back an archive;
+
+That entry gains one exception. A controller may ask for a complete archive that only an
+owner can open, by `POST /api/backup/owners-copy`.
+
+The case is an Identity Agent on a machine its owner rents. The owner's desktop is a
+controller of it. The owner wants the backup on a device of their own, and could not get it.
+
+Archives are closed to a controller because an archive is the identity to anyone who can open
+it. This archive is different: the controller cannot open it. It carries the archive as any
+holder of somebody's backup does (ADR-039).
+
+### What the Identity Agent checks
+
+It makes a new archive with no root seed, recovery words or passphrase. Before answering it
+checks that:
+
+- the archive is complete: a full archive that restores on its own;
+- every key slot is sealed to an owner's key (`sealed_x25519_v1`, ADR-029), which only that
+  owner's recovery phrase opens; and
+- there is no passphrase layer.
+
+It refuses otherwise, and says the backup can only be saved from the owner's own device. It
+also refuses when it was never given an owner's key to seal to.
+
+The archive goes to no destination and does not change what the next scheduled backup builds
+on. One is made at a time, and none larger than the most an archive may be when it is stored
+or fetched back.
+
+### What the carrier can read
+
+Whoever carries the archive can read its clear header: the identity's identifier, when it was
+made, its tiers and that it is complete, each section's name, size and digest, the type of each
+key slot, and the key of the machine that wrote it, but never who the owners are, which ADR-029
+accepts for anyone holding a copy of a backup.
+
+### What stays
+
+Exporting an archive into the machine's own export folder (`POST /api/backup/export`),
+pulling one back from a destination (`POST /api/backup/pull/{destID}`) and retrieving a
+recovery archive (`POST /api/recovery/retrieve`) stay owner-only. Each can hand over an
+archive the machine itself, or a passphrase, can open.
+
+### Alternatives rejected
+
+**Hand the controller the newest scheduled archive.** Rejected. A scheduled archive on a
+machine that holds its own root seed has a slot that seed opens, so it is not one only an
+owner can open.

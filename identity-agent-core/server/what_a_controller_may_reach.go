@@ -91,7 +91,8 @@ var controllerOwnerOnly = map[string]string{
 	// only an archive whose every way in is sealed to an owner's key, and
 	// refuses any other, so the reason above does not hold for it: the
 	// controller carries the owner's backup to the owner's own computer and
-	// cannot open it, as a machine holding somebody's backup cannot.
+	// cannot open it, as a machine holding somebody's backup cannot
+	// (ADR-050 Amendment 1).
 
 	// --- acting as the identity ---
 	// Signing arbitrary content IS the identity speaking, and unlike a
