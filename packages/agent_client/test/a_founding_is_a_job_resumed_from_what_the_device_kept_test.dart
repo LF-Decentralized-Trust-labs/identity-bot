@@ -68,10 +68,38 @@ void main() {
     expect(all.map((a) => a['state']), ['checked', 'founded']);
   });
 
-  test('a refused founding is thrown with the reason the core gave', () async {
-    final c = core((r) => attempt('refused', 403, error: 'the prepared founding names another owner'), []);
-    await expectLater(
-        c.resumeFoundingAttempt('A1'),
-        throwsA(predicate((e) => e.toString().contains('names another owner'))));
+  test('a refused founding is returned with the check that failed, for a screen to switch on', () async {
+    final c = core(
+        (r) => http.Response(
+            jsonEncode({
+              'attempt_id': 'A1', 'state': 'refused', 'reason': 'check_failed:owner_not_exactly',
+              'error': 'the prepared founding names another owner',
+            }),
+            403),
+        []);
+    final a = FoundingAttempt.fromJson(await c.resumeFoundingAttempt('A1'));
+    expect(a.state, 'refused');
+    expect(a.failedCheck, 'owner_not_exactly');
+    expect(a.hasEnded, isTrue);
+  });
+
+  test('a machine that needs an update and one waited for are told apart', () async {
+    final update = FoundingAttempt.fromJson({'attempt_id': 'A', 'state': 'refused', 'reason': 'update_needed'});
+    final waiting = FoundingAttempt.fromJson(
+        {'attempt_id': 'B', 'state': 'commit_sent', 'reason': 'waiting_for_machine', 'expires_at': '2026-12-01T00:00:00Z'});
+    expect(update.needsAnUpdate, isTrue);
+    expect(waiting.hasEnded, isFalse);
+    expect(waiting.expiresAt, isNotEmpty);
+  });
+
+  test('an answer that carries no attempt is thrown with the core\'s words', () async {
+    final c = core((r) => http.Response(jsonEncode({'error': 'No such attempt', 'details': 'none here'}), 404), []);
+    await expectLater(c.resumeFoundingAttempt('A1'), throwsA(predicate((e) => e.toString().contains('none here'))));
+  });
+
+  test('a machine named and not anchored reads as not one of yours', () {
+    expect(AdoptedAgent.fromJson({'aid': 'E1', 'standing': 'named_not_anchored'}).isAnchored, isFalse);
+    expect(AdoptedAgent.fromJson({'aid': 'E1'}).isAnchored, isFalse);
+    expect(AdoptedAgent.fromJson({'aid': 'E1', 'standing': 'anchored'}).isAnchored, isTrue);
   });
 }

@@ -453,7 +453,9 @@ func (s *Service) pushToDestinations(cfg Config, result *ExportResult) []string 
 		case DestLocalPath:
 			err = s.pushLocalDestination(d, result)
 		case DestPairedAgent:
-			err = s.Pusher.Push(d.PairedURL, s.ownAID(), result.Bytes)
+			if err = s.aMachineNamedNotAnchored(d.PairedURL); err == nil {
+				err = s.Pusher.Push(d.PairedURL, s.ownAID(), result.Bytes)
+			}
 		case DestCloudUser:
 			err = s.pushCloudDestination(d, result)
 		case DestCloudHosted:
@@ -471,6 +473,27 @@ func (s *Service) pushToDestinations(cfg Config, result *ExportResult) []string 
 		destIDs = append(destIDs, d.ID)
 	}
 	return destIDs
+}
+
+// aMachineNamedNotAnchored refuses to send a backup to a machine this
+// device recorded as founded and never checked and anchored (ADR-087
+// decision 14). A destination this device founded nothing at, such as a
+// peer that holds archives for others, is not a machine of its own and is
+// not judged here.
+func (s *Service) aMachineNamedNotAnchored(url string) error {
+	if s.Store == nil {
+		return nil
+	}
+	agents, err := s.Store.ListAdoptedAgents()
+	if err != nil {
+		return err
+	}
+	for _, a := range agents {
+		if a.URL == url && a.Standing == "" {
+			return fmt.Errorf("the machine at %s is named and not anchored by its owner identity, so no backup is sent to it", url)
+		}
+	}
+	return nil
 }
 
 func (s *Service) pushCloudDestination(dest Destination, result *ExportResult) error {

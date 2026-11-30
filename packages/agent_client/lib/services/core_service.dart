@@ -2566,13 +2566,18 @@ class CoreService {
     _throwTheRefusal(response, 'The founding could not be given up');
   }
 
-  /// A founding's answer: the attempt, with its state. Founded (200), waiting
-  /// to be resumed (202) and expired (410) are states, returned as the
-  /// attempt; a refusal is thrown with the core's words.
+  /// A founding's answer: the attempt, with its state and reason, whatever
+  /// the status (founded, waiting, refused, expired, abandoned), so a screen
+  /// switches on [FoundingAttempt.state] and [FoundingAttempt.reason]. Only an
+  /// answer that carries no attempt is thrown.
   Map<String, dynamic> _theFoundingAttempt(http.Response response, String what) {
-    if (response.statusCode == 200 || response.statusCode == 202 || response.statusCode == 410) {
-      final body = jsonDecode(response.body) as Map<String, dynamic>;
-      if (body.containsKey('state')) return body;
+    try {
+      final body = jsonDecode(response.body);
+      if (body is Map<String, dynamic> && body.containsKey('state') && body.containsKey('attempt_id')) {
+        return body;
+      }
+    } on FormatException {
+      // Not an attempt; said below.
     }
     _throwTheRefusal(response, what);
   }
@@ -3747,9 +3752,19 @@ class AdoptedAgent {
     this.ownerAid = '',
     this.adoptedAt = '',
     this.lastSeenAt = '',
+    this.standing = 'named_not_anchored',
   });
 
   final String aid;
+
+  /// What founding it established: 'anchored' where the owner identity's own
+  /// key log anchors it, 'confirmed' where witnesses also hold both logs, and
+  /// 'named_not_anchored' otherwise. A machine that is named and not anchored
+  /// is never shown or used as one of yours.
+  final String standing;
+
+  /// Whether the owner identity's log anchors this machine.
+  bool get isAnchored => standing == 'anchored' || standing == 'confirmed';
 
   /// What it signs as, under this owner's authority.
   final String signsAsAid;
@@ -3786,6 +3801,7 @@ class AdoptedAgent {
         sealed: (json['sealed'] ?? false) as bool,
         measurement: (json['measurement'] ?? '') as String,
         ownerAid: (json['owner_aid'] ?? '') as String,
+        standing: (json['standing'] ?? 'named_not_anchored') as String,
         adoptedAt: (json['adopted_at'] ?? '') as String,
         lastSeenAt: (json['last_seen_at'] ?? '') as String,
       );
@@ -3936,4 +3952,64 @@ class InvitingAppRefused implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// A founding of a machine as the core keeps it, read from what the founding
+/// routes answer.
+class FoundingAttempt {
+  const FoundingAttempt({
+    required this.id,
+    required this.state,
+    this.reason = '',
+    this.error = '',
+    this.machineUrl = '',
+    this.machineAid = '',
+    this.ownerAid = '',
+    this.standing = '',
+    this.expiresAt = '',
+  });
+
+  final String id;
+
+  /// founded, refused, expired or abandoned when it has ended; otherwise the
+  /// step it resumes from (started, offered, prepare_sent, checked, anchored,
+  /// commit_sent, committed).
+  final String state;
+
+  /// A code to switch on: what a resumable attempt waits for
+  /// (waiting_for_machine, waiting_for_attestation_service,
+  /// waiting_for_owner_log, waiting_for_witnesses, waiting_for_proof), or why
+  /// it ended (update_needed, machine_refused, attestation_refused,
+  /// check_failed:<the check that failed>, expired, abandoned).
+  final String reason;
+
+  /// The same in words, for a person.
+  final String error;
+  final String machineUrl;
+  final String machineAid;
+  final String ownerAid;
+
+  /// anchored or confirmed, once founded.
+  final String standing;
+
+  /// When a prepared founding expires, while it waits for its commit.
+  final String expiresAt;
+
+  bool get hasEnded => const {'founded', 'refused', 'expired', 'abandoned'}.contains(state);
+  bool get needsAnUpdate => reason == 'update_needed';
+
+  /// The check of the prepared founding that failed, or '' where none did.
+  String get failedCheck => reason.startsWith('check_failed:') ? reason.substring('check_failed:'.length) : '';
+
+  factory FoundingAttempt.fromJson(Map<String, dynamic> json) => FoundingAttempt(
+        id: (json['attempt_id'] ?? '') as String,
+        state: (json['state'] ?? '') as String,
+        reason: (json['reason'] ?? '') as String,
+        error: (json['error'] ?? '') as String,
+        machineUrl: (json['machine_url'] ?? '') as String,
+        machineAid: (json['machine_aid'] ?? '') as String,
+        ownerAid: (json['owner_aid'] ?? '') as String,
+        standing: (json['standing'] ?? '') as String,
+        expiresAt: (json['expires_at'] ?? '') as String,
+      );
 }

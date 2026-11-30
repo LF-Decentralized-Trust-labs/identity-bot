@@ -75,6 +75,13 @@ func HoldersFromPairedMachines(machines []store.AdoptedAgent, identityAID string
 	var couldNotAsk []CouldNotAsk
 
 	for _, m := range machines {
+		// Never asked to hold for its owner while it is named and not
+		// anchored (ADR-087 decision 14).
+		if m.Standing == "" {
+			couldNotAsk = append(couldNotAsk, CouldNotAsk{AID: m.AID,
+				Why: "this machine is named and not anchored by its owner identity, so it is not asked to hold anything"})
+			continue
+		}
 		if strings.TrimSpace(m.URL) == "" || strings.TrimSpace(m.AID) == "" {
 			couldNotAsk = append(couldNotAsk, CouldNotAsk{
 				AID: m.AID, Why: "this machine has no address to reach it at"})

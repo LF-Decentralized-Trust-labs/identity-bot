@@ -763,13 +763,19 @@ func (s *CoreServer) proveAndRecord(a *store.FoundingAttempt, params attemptPara
 	if !got.Owned() || got.Machine != a.MachineAID || got.Owner != a.OwnerAID {
 		return wait(reasonWaitingForProof, "the two logs do not show this machine owned: %s %s", got.Reason, got.Detail)
 	}
-	standing, err := s.ownerLogStandingOf(a.OwnerAID)
-	if err != nil {
+	// The owner identity's witnesses must not hold its log otherwise than it
+	// is kept: that is an error, never a standing.
+	if _, err := s.ownerLogStandingOf(a.OwnerAID); err != nil {
 		return wait(reasonWaitingForWitnesses, "the owner identity's witnesses do not agree with its log: %v", err)
 	}
-	if ev, err := keri.ParseEvent(a.CheckedEvent); err == nil && len(ev.Witnesses) == 0 {
-		standing = ownerLogAnchored
-	}
+	// Recorded as anchored. Confirmed needs both logs as their own witnesses
+	// hold them, each event receipted to its threshold (ADR-087 decision 3
+	// step 8), and this device has M's inception only as the machine handed it
+	// over. It is reached later, by a check that takes M's log and receipts
+	// from the witnesses M's inception names, and the owner identity's from
+	// its own, and passes ownership.Check on them; until then the machine is
+	// anchored, which is owned.
+	standing := ownerLogAnchored
 	var offer pairingBeginResponse
 	_ = json.Unmarshal([]byte(a.Offer), &offer)
 	ownerID, _, _ := s.DataStore.MachineOwnerIdentity(a.OwnerAID)
