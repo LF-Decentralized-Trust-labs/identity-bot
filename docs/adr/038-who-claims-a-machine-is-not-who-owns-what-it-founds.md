@@ -213,8 +213,8 @@ founds only a root (ADR-036) and refuses a delegation.
 
 ### What is signed
 
-The text uses ADR-030 Amendment 1's form, not Amendment 1's of this ADR, which escapes `<`, `>`
-and `&`: an address holds `&`. Everything else about the form follows ADR-030 Amendment 1, except
+The text is written in ADR-030 Amendment 1's form, which writes `<`, `>` and `&` as themselves,
+because an address can hold `&`. Everything else about the form follows ADR-030 Amendment 1, except
 that text that is not valid UTF-8 is refused, never replaced. The claimer signs, with the key its
 own key log puts in force:
 
@@ -239,9 +239,9 @@ agrees to the whole founding and to this claimer, who is named as `owner_aid`.
 
 0. The machine may found an identity where it runs, with its root seed protected, and has not
    founded one already.
-1. The claim token matches (ADR-034). It is checked first, as today, so a caller without it learns
-   nothing about whether the rest of its request was well formed.
-2. The claimer is the identity the machine was told to expect.
+1. The claim token matches (ADR-034). It is checked first of the request's contents, as today, so
+   a caller without it learns nothing about whether the rest of its request was well formed.
+2. The claimer is the identity the machine was told to expect, where it was told one.
 3. No field outside the table, and no repeated key.
 4. Each backup seal key is well formed.
 5. The exchange identifier is the one the machine offered.
@@ -267,9 +267,9 @@ ADR-087 Amendment 1.
 
 ### What stays as it was
 
-Amendment 1 said its claim's bytes "do not change". That held until this amendment. From it, none
-of Amendment 1's three inputs is accepted for a founding. Its refusals and its witness check stand,
-applied at prepare.
+A founding no longer accepts any of Amendment 1's three signed texts, including the one it said
+would not change. It accepts only the text above. Amendment 1's refusals and its witness check
+stand, applied at prepare.
 
 ### What existing deployments must do
 
