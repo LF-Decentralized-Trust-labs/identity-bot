@@ -5,11 +5,16 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"log"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"identity-agent-core/store"
 )
 
 // An owned machine cannot reopen what it sends, so each archive is checked at
@@ -25,9 +30,9 @@ func TestAnOwnedMachinesArchiveIsVerifiedAtCreation(t *testing.T) {
 
 	var seenKey []byte
 	var keyCopy []byte
-	beforeTheCheckAtCreation = func(_, bek []byte, _ *PayloadBundle) {
-		seenKey = bek
-		keyCopy = append([]byte(nil), bek...)
+	beforeTheCheckAtCreation = func(_ []byte, held *atCreation) {
+		seenKey = held.bek
+		keyCopy = append([]byte(nil), held.bek...)
 	}
 	t.Cleanup(func() { beforeTheCheckAtCreation = nil })
 	var logged bytes.Buffer
@@ -68,8 +73,7 @@ func TestAnOwnedMachinesArchiveIsVerifiedAtCreation(t *testing.T) {
 		b, _ := os.ReadFile(filepath.Join(dest, e.Name()))
 		sentBytes = append(sentBytes, b...)
 	}
-	forms := [][]byte{keyCopy, []byte(base64.StdEncoding.EncodeToString(keyCopy)),
-		[]byte(base64.RawURLEncoding.EncodeToString(keyCopy)), []byte(hex.EncodeToString(keyCopy))}
+	forms := keyForms(keyCopy)
 	for where, b := range map[string][]byte{
 		"the archive": r.Bytes, "what was sent": sentBytes, "the delta state": deltaState,
 		"status": statusJSON, "the log": logged.Bytes(),
@@ -85,11 +89,11 @@ func TestAnOwnedMachinesArchiveIsVerifiedAtCreation(t *testing.T) {
 // A body that does not decrypt, or that does not hold what was collected,
 // fails the check: nothing is kept and nothing reaches a destination.
 func TestAnArchiveThatFailsTheCheckAtCreationGoesNowhere(t *testing.T) {
-	for name, spoil := range map[string]func(raw, bek []byte, collected *PayloadBundle){
-		"ciphertext": func(raw, _ []byte, _ *PayloadBundle) { raw[len(raw)-1] ^= 0xff },
-		"a section": func(_, _ []byte, collected *PayloadBundle) {
-			for k := range collected.Sections {
-				collected.Sections[k] = append([]byte("not "), collected.Sections[k]...)
+	for name, spoil := range map[string]func(raw []byte, held *atCreation){
+		"ciphertext": func(raw []byte, _ *atCreation) { raw[len(raw)-1] ^= 0xff },
+		"a section": func(_ []byte, held *atCreation) {
+			for k := range held.collected.Sections {
+				held.collected.Sections[k] = append([]byte("not "), held.collected.Sections[k]...)
 				return
 			}
 		},
@@ -136,5 +140,165 @@ func TestAnIdentityAgentWithNoOwnerVerifiesWithItsOwnKey(t *testing.T) {
 	}
 	if r.VerifiedBy != VerifiedByThisDeviceKey || r.VerifiedAtCreation {
 		t.Fatalf("verified by %q (at creation %v)", r.VerifiedBy, r.VerifiedAtCreation)
+	}
+}
+
+// A split archive is verified only once every way to reassemble its key has
+// been shown to give back the content key, from the first factor and the
+// holders' shares.
+func TestASplitArchiveIsVerifiedThroughItsShares(t *testing.T) {
+	svc, _ := anOwnedService(t)
+	split, _ := aSplitOf(t, 3, 2)
+	cfg, _ := svc.LoadConfig()
+	cfg.Split = split
+	if err := svc.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	r, err := svc.exportWithReason("", "", "", "", []string{TierCritical}, "daily_timer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Manifest.BootstrapB64 == "" || r.VerifiedBy != VerifiedByContentKeyAtCreation {
+		t.Fatalf("split %v, verified by %q", r.Manifest.BootstrapB64 != "", r.VerifiedBy)
+	}
+
+	// With one share that does not reach the key, the run fails.
+	beforeTheCheckAtCreation = func(_ []byte, held *atCreation) {
+		for id := range held.shares {
+			held.shares[id] = bytes.Repeat([]byte{1}, 32)
+			return
+		}
+	}
+	t.Cleanup(func() { beforeTheCheckAtCreation = nil })
+	if _, err := svc.exportWithReason("", "", "", "", []string{TierCritical}, "daily_timer"); err == nil {
+		t.Fatal("a split archive whose shares do not reach the key passed")
+	}
+}
+
+// A share that does not reassemble the content key fails the check.
+func TestAShareThatDoesNotReachTheKeyFailsTheCheck(t *testing.T) {
+	split, _ := aSplitOf(t, 3, 2)
+	bek, _ := NewBEK()
+	firstFactor, _ := NewBEK()
+	sealed, wraps, shares, err := splitTheWayIn(bek, firstFactor, split)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := WhatTheWordsOpen{IdentityAID: "Eidentity", Split: split, SealedShares: sealed, SubsetWraps: wraps}
+	plain, _ := json.Marshal(env)
+	boot := DeriveBootstrapKEKFrom(firstFactor)
+	ct, nonce, err := EncryptPayload(boot, PadEnvelope(plain))
+	if err != nil {
+		t.Fatal(err)
+	}
+	arch := &ArchiveFile{Manifest: Manifest{BootstrapB64: EncodeB64(ct), BootstrapNonceB64: EncodeB64(nonce)}}
+	held := atCreation{bek: bek, firstFactor: firstFactor, shares: shares}
+	if err := theSharesGiveBackTheKey(arch, held); err != nil {
+		t.Fatalf("honest shares failed: %v", err)
+	}
+	for id := range shares {
+		shares[id] = bytes.Repeat([]byte{1}, 32)
+		break
+	}
+	if err := theSharesGiveBackTheKey(arch, held); err == nil {
+		t.Fatal("a share that does not reach the key passed")
+	}
+}
+
+// An archive whose writer's mark does not check fails the run, as a restore
+// would refuse it. One with no mark is kept and not counted as verified.
+func TestTheWritersMarkIsCheckedAtCreation(t *testing.T) {
+	svc, dest := anOwnedService(t)
+	beforeTheCheckAtCreation = func(raw []byte, _ *atCreation) {
+		i := bytes.Index(raw, []byte(`"auth_tag_b64":"`))
+		if i < 0 {
+			t.Fatal("no mark to spoil")
+		}
+		j := i + len(`"auth_tag_b64":"`)
+		if raw[j] == 'A' {
+			raw[j] = 'B'
+		} else {
+			raw[j] = 'A'
+		}
+	}
+	t.Cleanup(func() { beforeTheCheckAtCreation = nil })
+	if _, err := svc.exportWithReason("", "", "", "", []string{TierCritical}, "daily_timer"); err == nil {
+		t.Fatal("an archive with a spoiled mark passed")
+	}
+	if entries, _ := os.ReadDir(dest); len(entries) != 0 {
+		t.Fatal("an archive with a spoiled mark reached the destination")
+	}
+	beforeTheCheckAtCreation = nil
+
+	st, err := store.NewSQLiteStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ownerSeed, _ := MnemonicToBIP39Seed(testMnemonic, "")
+	owner, _ := DeriveSealPublicKey(ownerSeed)
+	c := &Collector{Store: st}
+	r, err := c.CreateArchive(DefaultCollectOptions([]string{TierCritical}),
+		ExportRequest{SnapshotType: SnapshotFull, SealToPublicKeys: [][]byte{owner}})
+	if err != nil {
+		t.Fatalf("an unattributed archive was refused outright: %v", err)
+	}
+	if r.Manifest.WrittenBy != "" || r.VerifiedAtCreation {
+		t.Fatalf("an archive with no mark counted as verified (written by %q)", r.Manifest.WrittenBy)
+	}
+}
+
+// keyForms is a key as raw bytes and in each text form it could be written in.
+func keyForms(key []byte) [][]byte {
+	return [][]byte{key,
+		[]byte(base64.StdEncoding.EncodeToString(key)),
+		[]byte(base64.RawStdEncoding.EncodeToString(key)),
+		[]byte(base64.URLEncoding.EncodeToString(key)),
+		[]byte(base64.RawURLEncoding.EncodeToString(key)),
+		[]byte(hex.EncodeToString(key))}
+}
+
+// Nor is the content key in the owner's copy, or in what is pushed to a
+// paired machine.
+func TestTheContentKeyIsInNeitherTheOwnersCopyNorAPush(t *testing.T) {
+	svc, _ := anOwnedService(t)
+	if err := svc.Store.SaveIdentity(store.IdentityState{AID: "Eidentity"}); err != nil {
+		t.Fatal(err)
+	}
+	var pushed []byte
+	machine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pushed, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer machine.Close()
+	cfg, _ := svc.LoadConfig()
+	cfg.Destinations = []Destination{{ID: "p", Type: DestPairedAgent, Enabled: true, PairedURL: machine.URL}}
+	if err := svc.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	var keys [][]byte
+	beforeTheCheckAtCreation = func(_ []byte, held *atCreation) {
+		keys = append(keys, append([]byte(nil), held.bek...))
+	}
+	t.Cleanup(func() { beforeTheCheckAtCreation = nil })
+
+	copyOf, err := svc.ExportForTheOwnersDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.exportWithReason("", "", "", "", []string{TierCritical}, "daily_timer"); err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 2 || len(pushed) == 0 {
+		t.Fatalf("saw %d keys and pushed %d bytes", len(keys), len(pushed))
+	}
+	for where, b := range map[string][]byte{"the owner's copy": copyOf.Bytes, "the push": pushed} {
+		for _, k := range keys {
+			for _, f := range keyForms(k) {
+				if bytes.Contains(b, f) {
+					t.Fatalf("a content key is in %s", where)
+				}
+			}
+		}
 	}
 }

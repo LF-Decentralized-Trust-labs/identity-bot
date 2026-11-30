@@ -2,8 +2,12 @@ package backup
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/hmac"
 	"errors"
 	"fmt"
+
+	"identity-agent-core/secureenclave"
 )
 
 // ErrNoKeyToVerifyWith means this device holds nothing that opens the archive
@@ -170,14 +174,50 @@ const (
 
 // beforeTheCheckAtCreation lets a test see or change what the check is given,
 // between encoding and the check. Nil outside tests.
-var beforeTheCheckAtCreation func(raw, bek []byte, collected *PayloadBundle)
+var beforeTheCheckAtCreation func(raw []byte, held *atCreation)
 
-// checkAtCreation decrypts the finished archive with the content key and
-// compares it with what was collected. It runs only for an archive whose
-// every slot is sealed to an owner, and never keeps the key.
-func checkAtCreation(result *ExportResult, bek []byte, collected *PayloadBundle) error {
+// atCreation is what the maker of an archive still holds when it checks it:
+// the content key, what it collected, the key its mark should be under, and,
+// for an archive split across holders, the first factor and each share.
+type atCreation struct {
+	bek         []byte
+	collected   *PayloadBundle
+	writer      ed25519.PublicKey
+	firstFactor []byte
+	shares      map[string][]byte
+}
+
+// writerKeyOf is the key an archive's machine mark is made with, as
+// markWhoWroteIt chooses it, or nil when there is none.
+func writerKeyOf(req ExportRequest, dataDir string) ed25519.PublicKey {
+	if len(req.MachineSigningKey) == ed25519.PrivateKeySize {
+		return req.MachineSigningKey.Public().(ed25519.PublicKey)
+	}
+	if dataDir != "" {
+		if key, err := secureenclave.BackupSigningKey(dataDir); err == nil {
+			return key.Public().(ed25519.PublicKey)
+		}
+	}
+	return nil
+}
+
+// checkAtCreation checks the finished archive with what its maker still
+// holds, for an archive whose every slot is sealed to an owner. It counts as
+// verified only when all of these hold, on the bytes that will be sent:
+//
+//   - the writer's mark checks the way a restore checks it (CheckWhoWroteIt),
+//     which also requires the header to be canonical, since the mark is all
+//     that authenticates the header;
+//   - for a split archive, the envelope opens under the first factor,
+//     validates, and every subset wrap gives back the content key;
+//   - the body decrypts with the content key and holds what was collected.
+//
+// A wrong mark, or any failure after it, fails the run. An archive with no
+// mark is kept but not counted as verified: a restore refuses it unless told
+// to accept one nobody can attribute.
+func checkAtCreation(result *ExportResult, held atCreation) error {
 	if beforeTheCheckAtCreation != nil {
-		beforeTheCheckAtCreation(result.Bytes, bek, collected)
+		beforeTheCheckAtCreation(result.Bytes, &held)
 	}
 	arch, err := DecodeArchive(result.Bytes)
 	if err != nil {
@@ -186,14 +226,66 @@ func checkAtCreation(result *ExportResult, bek []byte, collected *PayloadBundle)
 	if !OnlyOwnersCanOpen(arch.Manifest) {
 		return nil
 	}
-	opened, err := decryptBody(bek, arch)
+	attributed := true
+	if err := CheckWhoWroteIt(arch, nil, held.writer); errors.Is(err, ErrArchiveUnattributed) {
+		attributed = false
+	} else if err != nil {
+		return fmt.Errorf("the archive's mark of who wrote it does not check: %w", err)
+	}
+	if arch.Manifest.BootstrapB64 != "" {
+		if err := theSharesGiveBackTheKey(arch, held); err != nil {
+			return err
+		}
+	}
+	opened, err := decryptBody(held.bek, arch)
 	if err != nil {
 		return fmt.Errorf("the archive could not be decrypted with its own content key: %w", err)
 	}
-	if err := whatCameBackIsWhatWasCollected(opened, &arch.Manifest, collected); err != nil {
+	if err := whatCameBackIsWhatWasCollected(opened, &arch.Manifest, held.collected); err != nil {
 		return err
 	}
-	result.VerifiedAtCreation = true
+	result.VerifiedAtCreation = attributed
+	return nil
+}
+
+// theSharesGiveBackTheKey checks the only way anybody reaches a split
+// archive's content key: the envelope opens under the first factor and is
+// valid, and each subset wrap, opened with the key its holders' shares and the
+// first factor make, gives back the content key.
+func theSharesGiveBackTheKey(arch *ArchiveFile, held atCreation) error {
+	if len(held.firstFactor) == 0 || len(held.shares) == 0 {
+		return fmt.Errorf("the archive is split across holders and its maker holds nothing to check that with")
+	}
+	env, err := openBootstrapWithFactor(held.firstFactor, &arch.Manifest)
+	if err != nil {
+		return fmt.Errorf("the archive's envelope does not open: %w", err)
+	}
+	if err := env.Validate(); err != nil {
+		return fmt.Errorf("the archive's envelope would not let it be opened: %w", err)
+	}
+	if want := countCombinations(len(env.Split.Holders), env.Split.Needed); len(env.SubsetWraps) != want {
+		return fmt.Errorf("the archive carries %d ways to reassemble its key and needs %d",
+			len(env.SubsetWraps), want)
+	}
+	for _, w := range env.SubsetWraps {
+		key, err := keyForSubset(held.firstFactor, w.HolderIDs, held.shares)
+		if err != nil {
+			return err
+		}
+		wrapped, werr := DecodeB64(w.WrappedB64)
+		nonce, nerr := DecodeB64(w.NonceB64)
+		if werr != nil || nerr != nil {
+			wipe(key)
+			return fmt.Errorf("a way to reassemble the key is unreadable")
+		}
+		got, err := UnwrapBEK(key, wrapped, nonce)
+		wipe(key)
+		if err != nil || !hmac.Equal(got, held.bek) {
+			wipe(got)
+			return fmt.Errorf("holders %v together would not reach the content key", w.HolderIDs)
+		}
+		wipe(got)
+	}
 	return nil
 }
 

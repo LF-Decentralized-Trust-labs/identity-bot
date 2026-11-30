@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	"identity-agent-core/secureenclave"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"identity-agent-core/store"
 )
 
@@ -19,6 +21,16 @@ func anOwnedService(t *testing.T) (*Service, string) {
 	}
 	t.Cleanup(func() { st.Close() })
 	svc := NewService(dir, st)
+	// The machine's own root seed, which it signs its archives with, kept the
+	// way the server's tests keep one.
+	restoreCap := secureenclave.UseCapabilityDetector(func() secureenclave.Capability {
+		return secureenclave.Capability{Status: secureenclave.Usable, Kind: secureenclave.KindTPM2}
+	})
+	restoreWrap := secureenclave.UseSeedWrapper(seedwraptest.Wrapper{Works: true})
+	t.Cleanup(func() { restoreWrap(); restoreCap() })
+	if err := secureenclave.StoreDeviceLocalSeed(dir, bytes.Repeat([]byte{9}, 64)); err != nil {
+		t.Fatal(err)
+	}
 	ownerSeed, _ := MnemonicToBIP39Seed(testMnemonic, "")
 	owner, err := DeriveSealPublicKey(ownerSeed)
 	if err != nil {
