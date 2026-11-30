@@ -112,6 +112,9 @@ func witnessThresholdOf(raw *json.RawMessage) (*int, error) {
 }
 
 func (s *CoreServer) handlePrepareEvent(w http.ResponseWriter, r *http.Request) {
+	if s.refuseWhileBeingFounded(w) {
+		return
+	}
 	if !s.theOwnerAsks(r) {
 		writeError(w, http.StatusForbidden, "Key events are the owner's", "only the owner prepares a key event")
 		return

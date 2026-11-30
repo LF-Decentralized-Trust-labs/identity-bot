@@ -300,6 +300,9 @@ func (s *SQLiteStore) SaveRestoredIdentity(events []EventRecord, state IdentityS
 }
 
 func saveIdentity(ex sqlExecer, state IdentityState) error {
+	if err := noIdentityWhileBeingFounded(ex, state.AID); err != nil {
+		return err
+	}
 	_, err := ex.Exec(`
 		-- Pinned to one row, deliberately.
 		--

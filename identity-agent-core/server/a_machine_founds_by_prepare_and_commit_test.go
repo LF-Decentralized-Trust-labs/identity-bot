@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,6 +17,7 @@ import (
 	"identity-agent-core/drivers"
 	"identity-agent-core/login"
 	"identity-agent-core/ownership"
+	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 )
 
@@ -581,5 +584,123 @@ func TestAnOwnerIdentitySignsOnlyForAMachineItAnchors(t *testing.T) {
 	}
 	if code := sign(named, "-"); code != http.StatusConflict {
 		t.Fatalf("a machine named and not anchored was taken as the default target: %d", code)
+	}
+}
+
+// A machine that already answers to an owner sealed some other way is not
+// prepared for another, so no founding is left that can never be finished.
+func TestAMachineThatAlreadyAnswersToAnOwnerIsNotPrepared(t *testing.T) {
+	aMachineThatMayFound(t)
+	m := aFoundingMachine(t)
+	code := m.offeredFromItsScreen(t)
+	owner := adoptingOwner(t)
+	if err := m.SealOwnerAuthority(OwnerAuthority{AID: "EAlreadySealed", PublicKey: verkeyOf(bytes.Repeat([]byte{4}, 32))}); err != nil {
+		t.Fatal(err)
+	}
+	c := claimFor(t, owner, m, code, false)
+	if status, _, body := c.prepare(t, m); status != http.StatusConflict {
+		t.Fatalf("a machine with an owner already sealed was prepared: %d %s", status, body)
+	}
+}
+
+// While a founding is under way, nothing else makes, restores or seals an
+// identity or an owner here, and a commit never overwrites another identity.
+func TestNothingElseFoundsAMachineWhileItIsBeingFounded(t *testing.T) {
+	aMachineThatMayFound(t)
+	m := aFoundingMachine(t)
+	code := m.offeredFromItsScreen(t)
+	owner := adoptingOwner(t)
+	c := claimFor(t, owner, m, code, false)
+	_, got, _ := c.prepare(t, m)
+
+	for name, call := range map[string]func(http.ResponseWriter, *http.Request){
+		"inception": m.handleInception, "store identity": m.handleStoreIdentity,
+		"restore": m.handleRestoreIdentity, "prepare an event": m.handlePrepareEvent,
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{}`))
+		req.RemoteAddr = "127.0.0.1:1234"
+		req.Header.Set(LocalOwnerSecretHeader, testOwnerSecret)
+		call(rec, req)
+		if rec.Code != http.StatusConflict {
+			t.Errorf("%s was answered %d while the machine is being founded", name, rec.Code)
+		}
+	}
+	if err := m.DataStore.SaveIdentity(store.IdentityState{AID: "EOther"}); !errors.Is(err, store.ErrBeingFounded) {
+		t.Fatalf("the store saved another identity during a founding: %v", err)
+	}
+	if err := m.SealOwnerAuthority(OwnerAuthority{AID: "EOther", PublicKey: verkeyOf(bytes.Repeat([]byte{4}, 32))}); err == nil {
+		t.Fatal("an owner was sealed during a founding by something other than its commit")
+	}
+	// An identity that got in anyway, written beneath every route.
+	db := m.DataStore.(*store.SQLiteStore).DB()
+	if _, err := db.Exec(`INSERT INTO identity (rowid, aid, public_key, next_key_digest, created, event_count)
+		VALUES (1, 'EOther', 'DK', '', '', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := anchorAndCommit(t, owner, m, c, got); status != http.StatusConflict {
+		t.Fatalf("a commit overwrote another identity: %d %s", status, body)
+	}
+	if id, _ := m.DataStore.GetIdentity(); id == nil || id.AID != "EOther" {
+		t.Fatal("the other identity was replaced")
+	}
+}
+
+// A repeated prepare is answered with the prepared event only when it is the
+// same request, signatures included.
+func TestARepeatedPrepareMustBeTheSameRequest(t *testing.T) {
+	aMachineThatMayFound(t)
+	m := aFoundingMachine(t)
+	code := m.offeredFromItsScreen(t)
+	owner := adoptingOwner(t)
+	c := claimFor(t, owner, m, code, false)
+	if status, _, body := c.prepare(t, m); status != http.StatusOK {
+		t.Fatalf("%d %s", status, body)
+	}
+	forged := c
+	forged.req.OwnerSignature = "garbage"
+	if status, _, _ := forged.prepare(t, m); status != http.StatusConflict {
+		t.Fatalf("a repeat with another signature was answered: %d", status)
+	}
+}
+
+// A request that is not valid UTF-8 is refused, never read with replacements.
+func TestARequestToPrepareThatIsNotUTF8IsRefused(t *testing.T) {
+	aMachineThatMayFound(t)
+	m := aFoundingMachine(t)
+	code := m.offeredFromItsScreen(t)
+	owner := adoptingOwner(t)
+	c := claimFor(t, owner, m, code, false)
+	body := bytes.Replace(mustJSON(t, c.req), []byte(c.req.OwnerAgentEndpoint), []byte("http://x\xff"), 1)
+	if c.req.OwnerAgentEndpoint == "" {
+		body = bytes.Replace(mustJSON(t, c.req), []byte(`"exchange_id":"`), []byte("\"owner_oobi\":\"\xff\",\"exchange_id\":\""), 1)
+	}
+	if status, out := post(t, m, "/api/pairing/prepare", body); status != http.StatusBadRequest {
+		t.Fatalf("a request that is not UTF-8 was answered %d %s", status, out)
+	}
+}
+
+// A computer that may not found an identity is refused at begin, before a
+// root seed is made or a derivation index is spent.
+func TestBeginAsksWhetherThisComputerMayFoundFirst(t *testing.T) {
+	m := aFoundingMachine(t)
+	restore := secureenclave.UseFoundingVerdict(func() foundingVerdict {
+		return foundingVerdict{Permitted: false, Platform: "macos", Why: cannotProveItsSoftware, Instead: actForOneInstead}
+	})
+	t.Cleanup(restore)
+	if _, err := os.Stat(filepath.Join(m.DataDir, "secureenclave", "root_seed.key")); err == nil {
+		t.Skip("the fixture made a root seed already, so this proves nothing about begin")
+	}
+	if status, body := post(t, m, "/api/pairing/begin", []byte("{}")); status != http.StatusForbidden {
+		t.Fatalf("a computer that may not found was offered: %d %s", status, body)
+	}
+	if _, err := os.Stat(filepath.Join(m.DataDir, "secureenclave", "root_seed.key")); err == nil {
+		t.Fatal("begin made a root seed on a computer that may not found")
+	}
+	if _, err := m.DataStore.LiveFoundingExchange(); !errors.Is(err, store.ErrNoSuchExchange) {
+		t.Fatal("begin kept an exchange on a computer that may not found")
+	}
+	if idx, _ := m.DataStore.AllocateNextRelationshipIndex("delegated-identity"); idx != 3000001 {
+		t.Fatalf("begin spent a derivation index (the next is %d)", idx)
 	}
 }

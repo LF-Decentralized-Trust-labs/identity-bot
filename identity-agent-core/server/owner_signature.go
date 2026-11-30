@@ -230,6 +230,13 @@ func (s *CoreServer) SealOwnerAuthority(oa OwnerAuthority) error {
 	if _, err := login.DecodeVerkey(oa.PublicKey); err != nil {
 		return fmt.Errorf("owner public key: %w", err)
 	}
+	// While a founding is offered or prepared, the owner it names is sealed
+	// by its commit and by nothing else, or the commit could never finish.
+	if s.DataStore != nil {
+		if ex, err := s.DataStore.LiveFoundingExchange(); err == nil && ex.State != store.ExchangeCommitting {
+			return fmt.Errorf("this machine is being founded, and its owner is sealed by that founding's commit")
+		}
+	}
 	if oa.SealedAt == "" {
 		oa.SealedAt = time.Now().UTC().Format(time.RFC3339)
 	}
@@ -281,6 +288,13 @@ func (s *CoreServer) ReSealOwnerAuthority(oa OwnerAuthority) error {
 	}
 	if _, err := login.DecodeVerkey(oa.PublicKey); err != nil {
 		return fmt.Errorf("owner public key: %w", err)
+	}
+	// While a founding is offered or prepared, the owner it names is sealed
+	// by its commit and by nothing else, or the commit could never finish.
+	if s.DataStore != nil {
+		if ex, err := s.DataStore.LiveFoundingExchange(); err == nil && ex.State != store.ExchangeCommitting {
+			return fmt.Errorf("this machine is being founded, and its owner is sealed by that founding's commit")
+		}
 	}
 	if oa.SealedAt == "" {
 		oa.SealedAt = time.Now().UTC().Format(time.RFC3339)

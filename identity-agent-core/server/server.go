@@ -1777,6 +1777,9 @@ func (s *CoreServer) handleIdentity(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *CoreServer) handleInception(w http.ResponseWriter, r *http.Request) {
+	if s.refuseWhileBeingFounded(w) {
+		return
+	}
 	// WHERE, BEFORE ANYTHING ELSE. Founding is the one act that cannot be
 	// undone: an identity's owner is fixed in the event that creates it, so one
 	// founded on a machine that cannot prove its software can never be moved to
@@ -2111,6 +2114,9 @@ func (s *CoreServer) handleHybridInception(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *CoreServer) handleStoreIdentity(w http.ResponseWriter, r *http.Request) {
+	if s.refuseWhileBeingFounded(w) {
+		return
+	}
 	// Storing one somebody else made puts an identity on this machine just as
 	// surely as founding it here, and this route is what decides which identity
 	// this agent IS. Composed with the route above it, two ungated calls made a

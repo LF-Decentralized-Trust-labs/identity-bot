@@ -39,6 +39,38 @@ var ErrNoSuchExchange = errors.New("this machine holds no such exchange")
 // state the step needs.
 var ErrExchangeMoved = errors.New("the exchange is no longer in the state this step needs")
 
+// ErrAlreadyHoldsAnIdentity is a commit on a machine that holds an identity
+// other than the one the founding founds.
+var ErrAlreadyHoldsAnIdentity = errors.New("this machine already holds another identity")
+
+// ErrBeingFounded is an identity created, restored or replaced on a machine
+// whose founding is under way, other than by the founding's own commit. The
+// commit would otherwise overwrite it, or it the founding.
+var ErrBeingFounded = errors.New("this machine is being founded, so no other identity is created or restored here until the founding ends")
+
+// noIdentityWhileBeingFounded refuses to save an identity other than aid,
+// the one already held, while an exchange is offered or prepared, and one
+// other than the founding's own while it is being committed.
+func noIdentityWhileBeingFounded(q sqlExecer, aid string) error {
+	var held string
+	if err := q.QueryRow(`SELECT aid FROM identity ORDER BY rowid LIMIT 1`).Scan(&held); err == nil && held == aid {
+		return nil
+	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	var state, machine string
+	err := q.QueryRow(`SELECT state, machine_aid FROM founding_exchanges WHERE live = 1`).Scan(&state, &machine)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return err
+	case state == ExchangeCommitting && machine == aid:
+		return nil
+	}
+	return ErrBeingFounded
+}
+
 // FoundingExchange is one exchange as a machine keeps it.
 type FoundingExchange struct {
 	ID              string
@@ -183,6 +215,10 @@ func (s *SQLiteStore) CommitFoundingExchange(id string, event EventRecord, ident
 		}
 		if n, _ := res.RowsAffected(); n != 1 {
 			return ErrExchangeMoved
+		}
+		var held string
+		if err := tx.QueryRow(`SELECT aid FROM identity ORDER BY rowid LIMIT 1`).Scan(&held); err == nil && held != identity.AID {
+			return fmt.Errorf("%w: it holds %s", ErrAlreadyHoldsAnIdentity, held)
 		}
 		if err := saveEvent(tx, event); err != nil {
 			return fmt.Errorf("could not keep the founding: %w", err)

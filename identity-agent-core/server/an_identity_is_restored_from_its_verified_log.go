@@ -24,6 +24,9 @@ import (
 // and threshold, with the one log verifier; it installs no seed, because the
 // key stays where the phrase is.
 func (s *CoreServer) handleRestoreIdentity(w http.ResponseWriter, r *http.Request) {
+	if s.refuseWhileBeingFounded(w) {
+		return
+	}
 	if !s.theOwnerAsks(r) {
 		writeError(w, http.StatusForbidden, "Installing an identity is the owner's", "")
 		return

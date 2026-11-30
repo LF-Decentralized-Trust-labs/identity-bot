@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	keri "github.com/grapeid/keri-go"
@@ -159,6 +160,10 @@ func (s *CoreServer) handlePairingBegin(w http.ResponseWriter, r *http.Request) 
 	if err := s.refuseIfAlreadyPaired(w); err != nil {
 		return
 	}
+	// Before a root seed is made or an index allocated.
+	if s.refuseIfThisComputerMayNotFound(w) {
+		return
+	}
 	foundingMu.Lock()
 	defer foundingMu.Unlock()
 	s.endAnExpiredExchange()
@@ -274,10 +279,20 @@ func (s *CoreServer) handlePairingPrepare(w http.ResponseWriter, r *http.Request
 	if s.refuseIfThisComputerMayNotFound(w) {
 		return
 	}
+	if s.refuseIfAnOwnerIsSealed(w) {
+		return
+	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxPrepareBody+1))
 	if err != nil || len(raw) > maxPrepareBody {
 		writeError(w, http.StatusRequestEntityTooLarge, "Request too large",
 			"a request to prepare a founding is at most 256 KiB")
+		return
+	}
+	// Refused, never replaced: the JSON decoder would put U+FFFD in place of
+	// bytes that are not UTF-8, and the text built after it would then be one
+	// nobody sent.
+	if !utf8.Valid(raw) {
+		writeError(w, http.StatusBadRequest, "Invalid request", "a request to prepare is valid UTF-8")
 		return
 	}
 	var head map[string]json.RawMessage
@@ -339,43 +354,11 @@ func (s *CoreServer) handlePairingPrepare(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	foundingMu.Lock()
-	defer foundingMu.Unlock()
-	s.endAnExpiredExchange()
-	// 5. The exchange is the one this machine offered.
-	ex, err := s.DataStore.LiveFoundingExchange()
-	if err != nil || ex.ID != req.ExchangeID {
-		if kept, kerr := s.DataStore.FoundingExchange(req.ExchangeID); kerr == nil && kept.State == store.ExchangeExpired {
-			writeExpired(w, req.ExchangeID)
-			return
-		}
-		writeError(w, http.StatusConflict, "Not the exchange this machine offered",
-			"a prepare names the exchange the machine offered at begin; ask for the offer again")
-		return
-	}
-	var offer pairingBeginResponse
-	if err := json.Unmarshal([]byte(ex.Offer), &offer); err != nil {
-		writeError(w, http.StatusInternalServerError, "The kept offer cannot be read", err.Error())
-		return
-	}
-	text, err := prepareFoundingText(req, offer, prepareFoundingRole)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "This request cannot be signed", err.Error())
-		return
-	}
-	// The same signed text again is answered with the same prepared event; a
-	// different one for the same exchange is refused.
-	if ex.State == store.ExchangePrepared {
-		if string(text) != ex.SignedText {
-			writeError(w, http.StatusConflict, "This exchange is already prepared",
-				"the machine prepared this exchange for a different signed request, and keeps that one")
-			return
-		}
-		writePrepared(w, ex)
-		return
-	}
-	if ex.State != store.ExchangeOffered {
-		writeError(w, http.StatusConflict, "This exchange is being committed", "nothing more is prepared for it")
+	// 5. The exchange is the one this machine offered. Read under the lock,
+	// which is released before the checks that reach the network, so a caller
+	// holding the claim token cannot hold up status, cancel or commit.
+	ex, offer, text, done := s.theExchangeToPrepare(w, req)
+	if done {
 		return
 	}
 
@@ -446,6 +429,8 @@ func (s *CoreServer) handlePairingPrepare(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, "Could not prepare the founding", err.Error())
 		return
 	}
+	foundingMu.Lock()
+	defer foundingMu.Unlock()
 	now := time.Now().UTC().Truncate(time.Second)
 	expectedJSON, _ := json.Marshal(expectedAtPrepare{ClaimToken: expected, OwnerAID: expectedOwner,
 		FromScreen: !s.mustBeCorroborated()})
@@ -461,7 +446,12 @@ func (s *CoreServer) handlePairingPrepare(w http.ResponseWriter, r *http.Request
 		ClaimerKEL: string(claimerKEL), FounderKEL: string(founderKEL),
 		PreparedEvent: prepared, PreparedSignature: sig, MachineAID: machine,
 		PreparedAt: now.Format(time.RFC3339), ExpiresAt: now.Add(foundingLifetime).Format(time.RFC3339),
-	}); err != nil {
+	}); errors.Is(err, store.ErrExchangeMoved) {
+		// Another prepare, a cancellation or the expiry got there while the
+		// checks ran: what is kept now decides the answer.
+		s.answerAPrepareThatFoundTheExchangeMoved(w, ex.ID, req, text)
+		return
+	} else if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not keep the prepared founding", err.Error())
 		return
 	}
@@ -471,6 +461,78 @@ func (s *CoreServer) handlePairingPrepare(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writePrepared(w, kept)
+}
+
+// theExchangeToPrepare reads, under the lock, the exchange a request to
+// prepare names and the text it is to be signed over. It answers the request
+// itself, and reports done, where the exchange is not the one offered, has
+// expired, or is already prepared.
+func (s *CoreServer) theExchangeToPrepare(w http.ResponseWriter, req prepareFoundingRequest) (
+	ex *store.FoundingExchange, offer pairingBeginResponse, text []byte, done bool) {
+	foundingMu.Lock()
+	defer foundingMu.Unlock()
+	s.endAnExpiredExchange()
+	ex, err := s.DataStore.LiveFoundingExchange()
+	if err != nil || ex.ID != req.ExchangeID {
+		if kept, kerr := s.DataStore.FoundingExchange(req.ExchangeID); kerr == nil && kept.State == store.ExchangeExpired {
+			writeExpired(w, req.ExchangeID)
+			return nil, offer, nil, true
+		}
+		writeError(w, http.StatusConflict, "Not the exchange this machine offered",
+			"a prepare names the exchange the machine offered at begin; ask for the offer again")
+		return nil, offer, nil, true
+	}
+	if err := json.Unmarshal([]byte(ex.Offer), &offer); err != nil {
+		writeError(w, http.StatusInternalServerError, "The kept offer cannot be read", err.Error())
+		return nil, offer, nil, true
+	}
+	if text, err = prepareFoundingText(req, offer, prepareFoundingRole); err != nil {
+		writeError(w, http.StatusBadRequest, "This request cannot be signed", err.Error())
+		return nil, offer, nil, true
+	}
+	switch ex.State {
+	case store.ExchangeOffered:
+		return ex, offer, text, false
+	case store.ExchangePrepared:
+		s.answerARepeatedPrepare(w, ex, req, text)
+	default:
+		writeError(w, http.StatusConflict, "This exchange is being committed", "nothing more is prepared for it")
+	}
+	return nil, offer, nil, true
+}
+
+// answerARepeatedPrepare answers a prepare of an exchange already prepared:
+// the same request, signed text and signatures alike, gets the same prepared
+// event; anything else is refused, so a repeat proves what the first did.
+func (s *CoreServer) answerARepeatedPrepare(w http.ResponseWriter, ex *store.FoundingExchange,
+	req prepareFoundingRequest, text []byte) {
+	founderSig := ""
+	if req.FoundedOwner != nil {
+		founderSig = req.FoundedOwner.Signature
+	}
+	if string(text) != ex.SignedText || req.OwnerSignature != ex.ClaimerSignature || founderSig != ex.FounderSignature {
+		writeError(w, http.StatusConflict, "This exchange is already prepared",
+			"the machine prepared this exchange for another signed request, and keeps that one")
+		return
+	}
+	writePrepared(w, ex)
+}
+
+// answerAPrepareThatFoundTheExchangeMoved answers a prepare whose exchange
+// changed while its checks ran. The caller holds foundingMu.
+func (s *CoreServer) answerAPrepareThatFoundTheExchangeMoved(w http.ResponseWriter, id string,
+	req prepareFoundingRequest, text []byte) {
+	kept, err := s.DataStore.FoundingExchange(id)
+	switch {
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, "Could not read the exchange", err.Error())
+	case kept.State == store.ExchangePrepared:
+		s.answerARepeatedPrepare(w, kept, req, text)
+	case kept.State == store.ExchangeExpired:
+		writeExpired(w, id)
+	default:
+		writeError(w, http.StatusConflict, "This exchange is being committed", "nothing more is prepared for it")
+	}
 }
 
 func stringIn(head map[string]json.RawMessage, key string) string {
@@ -670,7 +732,10 @@ func (s *CoreServer) handlePairingComplete(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusForbidden, "This owner log does not anchor the prepared founding", err.Error())
 		return
 	}
-	if err := s.commitThePreparedBytes(ex, ownerKEL); err != nil {
+	if err := s.commitThePreparedBytes(ex, ownerKEL); errors.Is(err, store.ErrAlreadyHoldsAnIdentity) {
+		writeError(w, http.StatusConflict, "This machine already holds another identity", err.Error())
+		return
+	} else if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not commit the founding", err.Error())
 		return
 	}
@@ -1125,6 +1190,41 @@ func (s *CoreServer) aKeptExchangeChecksOut(ex *store.FoundingExchange) error {
 		return fmt.Errorf("it expired at %s", ex.ExpiresAt)
 	}
 	return nil
+}
+
+// refuseWhileBeingFounded refuses a route that creates, restores or prepares
+// an identity of this Identity Agent while a founding exchange is under way:
+// the founding's commit would overwrite it, or it the founding. The store
+// refuses such a save as well (store.ErrBeingFounded); this answers first,
+// before an engine holds anything.
+func (s *CoreServer) refuseWhileBeingFounded(w http.ResponseWriter) bool {
+	if s.DataStore == nil {
+		return false
+	}
+	if _, err := s.DataStore.LiveFoundingExchange(); err != nil {
+		return false
+	}
+	writeError(w, http.StatusConflict, "This machine is being founded",
+		"no other identity is created, prepared or restored here until its founding is committed or ends")
+	return true
+}
+
+// refuseIfAnOwnerIsSealed refuses to prepare a founding on a machine that
+// already answers to an owner sealed some other way: the founding would name
+// one owner and the machine answer to another, and its commit could never be
+// finished.
+func (s *CoreServer) refuseIfAnOwnerIsSealed(w http.ResponseWriter) bool {
+	sealed, err := s.sealedOwnerAuthority()
+	if errors.Is(err, errNoOwnerSealed) {
+		return false
+	}
+	who := "an owner it cannot read"
+	if err == nil {
+		who = sealed.AID
+	}
+	writeError(w, http.StatusConflict, "Already answers to an owner",
+		"this machine already answers to "+who+", so it is not founded for another")
+	return true
 }
 
 // refuseIfAlreadyPaired stops a second founding. The window closes the moment
