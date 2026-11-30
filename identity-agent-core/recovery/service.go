@@ -44,6 +44,9 @@ const (
 	// SessionCancelled is a recovery somebody stopped during its window, which
 	// is what the window is for.
 	SessionCancelled SessionState = "cancelled"
+	// SessionActivating is a recovery being activated: written to disk before
+	// the import begins, with each stage it reaches (Session.Stage).
+	SessionActivating SessionState = "activating"
 )
 
 // Session is a recovery workflow instance.
@@ -72,6 +75,16 @@ type Session struct {
 	// contact which the backup's does not carry on from. Set when the recovery
 	// is activated.
 	ContactLogsKept int `json:"contact_logs_kept,omitempty"`
+	// Stage is how far an activation has got: "" before the import,
+	// StageWritten once the archive is restored, StageRotated once the
+	// recovery rotation is made (or not made here, where the app holds the
+	// key). An activation resumes from it.
+	Stage string `json:"stage,omitempty"`
+	// ArchiveEvents is how many events of the identity's log the archive
+	// carried, so a resumed activation can tell whether its rotation was made.
+	ArchiveEvents int `json:"archive_events,omitempty"`
+	// Waiting is why an activation is waiting, while it is.
+	Waiting string `json:"waiting,omitempty"`
 }
 
 // VerifyRequest opens and validates an archive without persisting state.
@@ -181,9 +194,21 @@ type Service struct {
 	// back into this machine's encrypted volume, as adoption does, and does
 	// nothing where there is no such volume. Nil where nothing can.
 	GiveTheOwnersTheVolume func(sealPublicKeysB64 []string) error
+	// CheckWitnessedLog reads the restored identity's log from its witnesses
+	// before anything is written, and answers ErrMovedOnSinceBackup where they
+	// hold an establishment event beyond the archive's, or
+	// ErrWaitingForWitnesses where too few could be asked. A note is what the
+	// person is told, such as that the identity names no witnesses. Nil skips it.
+	CheckWitnessedLog func(identityAID string, archived []store.EventRecord) (note string, err error)
+	// RotationReceipted sends the identity's log to its witnesses and answers
+	// whether they hold the rotation with receipts to their threshold, and why
+	// not. Nil counts a rotation done once made.
+	RotationReceipted func(identityAID string) (held bool, why string, err error)
 
 	mu       sync.Mutex
 	sessions map[string]*sessionRecord
+	// activating holds the sessions an activation is running for now.
+	activating map[string]bool
 
 	fetchedMu sync.Mutex
 	fetched   map[string]*fetchedArchive
@@ -376,7 +401,7 @@ func (s *Service) GetSession(id string) (*Session, error) {
 	// never see that it had worked — and the natural response to that is to
 	// activate again.
 	switch sess.State {
-	case SessionActivated, SessionFailed:
+	case SessionActivated, SessionFailed, SessionActivating:
 	default:
 		if sess.RotationDone {
 			sess.State = SessionRotated
@@ -437,6 +462,10 @@ func (s *Service) Cancel(sessionID string) (*Session, error) {
 	if rec.Session.State == SessionActivated {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("this recovery has already completed and cannot be cancelled")
+	}
+	if rec.Session.Stage != "" || s.activating[sessionID] {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("this recovery has already restored the identity, so it can no longer be cancelled")
 	}
 	rec.Session.State = SessionCancelled
 	rec.Archive = nil
@@ -522,9 +551,30 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 		s.mu.Unlock()
 		return nil, fmt.Errorf("recovery session not found")
 	}
+	// One activation at a time. Two at once would each import the archive and
+	// each rotate, so the second is refused while the first runs.
+	if s.activating[sessionID] {
+		s.mu.Unlock()
+		return nil, ErrActivationInProgress
+	}
+	if s.activating == nil {
+		s.activating = map[string]bool{}
+	}
+	s.activating[sessionID] = true
 	sess := rec.Session
 	archive := rec.Archive
 	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.activating, sessionID)
+		s.mu.Unlock()
+	}()
+
+	// Past the import, a recovery is finished from the stage it reached and
+	// never imported again: what was restored may already have been used.
+	if sess.Stage != "" {
+		return s.finishActivation(sessionID, rec)
+	}
 
 	// A recovery happens once.
 	//
@@ -647,97 +697,56 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 		return nil, err
 	}
 
+	// The identity's witnessed log, before anything is written (ADR-061
+	// section 10): a backup the identity has moved on from is refused, and a
+	// question the witnesses cannot answer yet is waited on.
+	if s.CheckWitnessedLog != nil {
+		note, err := s.CheckWitnessedLog(restoredAID, payload.KelEvents)
+		if err != nil {
+			s.recordWaiting(rec, err)
+			return nil, err
+		}
+		if note != "" {
+			payload.notes = append(payload.notes, note)
+		}
+	}
+
+	s.mu.Lock()
+	rec.Session.State = SessionActivating
+	rec.Session.Waiting = ""
+	s.mu.Unlock()
+	if err := s.writeSession(rec); err != nil {
+		return nil, fmt.Errorf("could not record that this recovery is being activated: %w", err)
+	}
+
 	var contactLogsKept int
 	if err := s.applyPayloadReporting(payload, &contactLogsKept); err != nil {
-		// Stopped before anything but files the archive holds was written,
-		// and for a reason that passes: the session is left as it was, archive
-		// and all, so finishing is asking again.
 		var again *ErrRestoreCanBeRetried
 		if errors.As(err, &again) {
 			return nil, err
 		}
-		// Refused before anything was written, for a reason about this machine
-		// rather than this recovery: the session is left as it was, so it is
-		// not burned by having waited out its window on the wrong computer.
 		if secureenclave.IsRootSeedRefusal(err) {
 			return nil, err
 		}
 		s.mu.Lock()
 		rec.Session.State = SessionFailed
 		rec.Session.Error = err.Error()
-		sess = rec.Session
 		s.mu.Unlock()
-		// The recovery is over, so the sealed archive stops being held. The
-		// record stays, without it, so somebody can still read what went wrong.
 		s.ForgetFailed(sessionID)
 		return nil, err
 	}
 
-	if err := s.rotateTheRestoredIdentity(sessionID, rec, restoredAID); err != nil {
-		return nil, err
-	}
-
 	s.mu.Lock()
-	rec.Session.State = SessionActivated
+	rec.Session.Stage = StageWritten
+	rec.Session.ArchiveEvents = len(payload.KelEvents)
 	rec.Session.ContactLogsKept = contactLogsKept
 	rec.Session.Warnings = append(rec.Session.Warnings, payload.notes...)
-	sess = rec.Session
-	// The archive has served its purpose, so it stops being held anywhere:
-	// removed from disk below, and dropped from memory here. Keeping it in RAM
-	// while deleting the file is not "no longer holding somebody's sealed
-	// identity", which is what the comment here used to claim.
-	rec.Archive = nil
-	delete(s.sessions, sessionID)
 	s.mu.Unlock()
-	s.Rotation.Forget(sessionID)
-	s.forgetSession(sessionID)
-	return &sess, nil
-}
-
-// ErrKeyHeldElsewhere is what a RotateRestored answers where the restored
-// identity's signing key is not held by this Identity Agent but by the app or
-// device that signs for it.
-var ErrKeyHeldElsewhere = errors.New("this identity's signing key is held by the app that signs for it, not here")
-
-// rotateTheRestoredIdentity makes the recovery rotation of the identity just
-// restored, where this Identity Agent holds its key, before the recovery
-// counts as done.
-//
-// The rotation is made here because nothing else can make it. Before the
-// restore there is no identity on this machine for a rotation to extend, and
-// for a machine with owners the key derives from the machine's own seed,
-// which only the archive held: no owner's device can sign it. It is made as
-// every rotation of a key held here is (ADR-061): signed by the key it
-// reveals, carrying the post-quantum commitment, and sent to the identity's
-// witnesses.
-//
-// Where the key is held by the app that signs for the identity, the core
-// cannot sign, and that app makes any rotation itself through prepare and
-// commit (ADR-061). The restore completes and the session says no rotation
-// was made here.
-//
-// A rotation that fails leaves the session open, with what the restore wrote
-// in place: activating again writes the same again and asks once more.
-func (s *Service) rotateTheRestoredIdentity(sessionID string, rec *sessionRecord, aid string) error {
-	if s.RotateRestored == nil || s.Rotation.IsCompleted(sessionID) {
-		return nil
+	if err := s.writeSession(rec); err != nil {
+		return nil, &ErrRestoreCanBeRetried{Err: fmt.Errorf(
+			"the identity was restored and that could not be recorded: %w", err)}
 	}
-	result, err := s.RotateRestored(aid)
-	if errors.Is(err, ErrKeyHeldElsewhere) {
-		return nil
-	}
-	if err != nil {
-		return &ErrRestoreCanBeRetried{Err: fmt.Errorf(
-			"the identity was restored, and the rotation this recovery makes of it failed: %w", err)}
-	}
-	if result.RotatedAt == "" {
-		result.RotatedAt = time.Now().UTC().Format(time.RFC3339)
-	}
-	s.mu.Lock()
-	s.Rotation.MarkCompleted(sessionID, *result)
-	rec.Session.RotationDone = true
-	s.mu.Unlock()
-	return nil
+	return s.finishActivation(sessionID, rec)
 }
 
 func (s *Service) applyPayload(payload *RestoredPayload) error {

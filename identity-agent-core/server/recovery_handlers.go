@@ -16,6 +16,7 @@ import (
 	"identity-agent-core/drivers"
 	"identity-agent-core/recovery"
 	"identity-agent-core/store"
+	"identity-agent-core/witness"
 
 	"github.com/google/uuid"
 	keri "github.com/grapeid/keri-go"
@@ -146,6 +147,8 @@ func (s *CoreServer) recoveryService() *recovery.Service {
 		s.RecoveryService = recovery.NewService(s.DataDir, s.DataStore, s.backupService())
 		s.RecoveryService.RotateRestored = s.rotateTheRestoredIdentity
 		s.RecoveryService.GiveTheOwnersTheVolume = s.addVolumeRecovery
+		s.RecoveryService.CheckWitnessedLog = s.checkTheWitnessedLogBeforeARestore
+		s.RecoveryService.RotationReceipted = s.restoredRotationIsReceipted
 		// Sessions that were waiting out their window when this agent last
 		// stopped. Loaded here rather than in a startup hook so it happens on
 		// the first use of recovery however the agent was started — a session
@@ -778,6 +781,15 @@ func statusForActivateError(err error) int {
 		return http.StatusConflict
 	case *recovery.ErrNotAuthenticated:
 		return http.StatusForbidden
+	case *recovery.ErrMovedOnSinceBackup:
+		return http.StatusConflict
+	case *recovery.ErrWaitingForWitnesses:
+		return http.StatusServiceUnavailable
+	}
+	if errors.Is(err, recovery.ErrActivationInProgress) {
+		return http.StatusConflict
+	}
+	switch err.(type) {
 	default:
 		return http.StatusBadRequest
 	}
@@ -1055,4 +1067,101 @@ func (s *CoreServer) rotateTheRestoredIdentity(aid string) (*recovery.RotationRe
 		SequenceNumber: rotated.SequenceNumber,
 		RotatedAt:      time.Now().UTC().Format(time.RFC3339),
 	}, nil
+}
+
+// restoreWitnessWait bounds how long one activation waits for the witnesses to
+// take and receipt the restored identity's rotation before it answers that it
+// is waiting.
+var restoreWitnessWait = 20 * time.Second
+
+// checkTheWitnessedLogBeforeARestore reads the restored identity's key log from
+// the witnesses the archive's log names, before anything is written, as a
+// recovery reads it first (ADR-061 section 10), with the one reader of
+// witnessed logs (witness.Corroborate).
+//
+// A witness that shows a validly signed event beyond the archive's tip, or
+// another event at one of its places, means the identity has moved on since
+// the backup (or forked): the restore is refused with both tips, since a
+// rotation from the archive's tip would conflict with the one the identity
+// already made. Too few witnesses answering is a wait, not a refusal. An
+// identity that names no witnesses has nothing to read, and the person is told
+// that its rotation is held only here.
+func (s *CoreServer) checkTheWitnessedLogBeforeARestore(aid string, archived []store.EventRecord) (string, error) {
+	if len(archived) == 0 {
+		return "", nil
+	}
+	presented := ownLogForVerification(archived)
+	if len(witness.WitnessKeysInForce(presented)) == 0 {
+		return "This identity names no witnesses, so nothing outside this machine records its key log: " +
+			"the restore's rotation is made and held here only.", nil
+	}
+	c := s.askTheWitnesses(aid, presented)
+	if c.Unverified != "" {
+		return "", fmt.Errorf("the backup's key log is not a signed log of this identity: %s", c.Unverified)
+	}
+	if c.Contradicted {
+		last := archived[len(archived)-1]
+		moved := &recovery.ErrMovedOnSinceBackup{
+			ArchiveSN: last.SequenceNumber, ArchiveDigest: eventDigestOfRecord(last),
+			WitnessedSN: last.SequenceNumber, Why: c.Why,
+		}
+		for _, a := range c.Answers {
+			if a.State.SN > moved.WitnessedSN || (a.State.SN == moved.WitnessedSN && a.State.SAID != moved.ArchiveDigest) {
+				moved.WitnessedSN, moved.WitnessedDigest = a.State.SN, a.State.SAID
+			}
+		}
+		return "", moved
+	}
+	if c.Asked < c.Required {
+		return "", &recovery.ErrWaitingForWitnesses{Reason: fmt.Sprintf(
+			"%d of the %d witnesses this identity names answered, and %d must, to show it has not moved on "+
+				"since this backup. Nothing has been restored yet; ask again when they can be reached",
+			c.Asked, c.Designated, c.Required)}
+	}
+	return "", nil
+}
+
+// eventDigestOfRecord is the digest a stored event names itself by.
+func eventDigestOfRecord(ev store.EventRecord) string {
+	var body struct {
+		D string `json:"d"`
+	}
+	_ = json.Unmarshal([]byte(ev.EventJSON), &body)
+	return body.D
+}
+
+// restoredRotationIsReceipted sends the restored identity's log to the
+// witnesses it names, as its own log is always sent (sendLogToWitnesses), and
+// answers whether they now hold it, the rotation included, with receipts to
+// its threshold (witness.Corroborate). An identity that names no witnesses
+// has nobody to wait for.
+func (s *CoreServer) restoredRotationIsReceipted(aid string) (bool, string, error) {
+	events, err := s.DataStore.GetEvents(aid)
+	if err != nil {
+		return false, "", fmt.Errorf("the restored key log could not be read: %w", err)
+	}
+	presented := ownLogForVerification(events)
+	keys := witness.WitnessKeysInForce(presented)
+	if len(keys) == 0 {
+		return true, "", nil
+	}
+	// The witnesses in force at the end of the log and the threshold its last
+	// establishment event set, both read from the log itself.
+	if before := s.askTheWitnesses(aid, presented); before.Corroborated() {
+		return true, "", nil
+	} else if s.WitnessService != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), restoreWitnessWait)
+		s.sendLogToWitnesses(ctx, aid, keys, before.Required)
+		cancel()
+	}
+	c := s.askTheWitnesses(aid, presented)
+	if c.Corroborated() {
+		return true, "", nil
+	}
+	if c.Contradicted {
+		return false, "", fmt.Errorf("a witness holds another history than the restored one: %s", c.Why)
+	}
+	return false, fmt.Sprintf("the rotation this recovery made is held with receipts by %d of the %d "+
+		"witnesses this identity names, and %d must hold it. It is being sent again; ask again shortly",
+		c.Held, c.Designated, c.Required), nil
 }

@@ -290,7 +290,7 @@ func (s *Service) InProgress() []Session {
 		// The same reading GetSession gives, so a list and a detail view cannot
 		// disagree about what state something is in.
 		switch sess.State {
-		case SessionActivated, SessionFailed, SessionCancelled:
+		case SessionActivated, SessionFailed, SessionCancelled, SessionActivating:
 		default:
 			if sess.RotationDone {
 				sess.State = SessionRotated

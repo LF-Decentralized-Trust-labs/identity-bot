@@ -372,6 +372,11 @@ func TestAnOwnedMachineRestoredOnAFreshStoreIsTheSameIdentityAgent(t *testing.T)
 	if !strings.Contains(strings.Join(sess.Warnings, " "), backup.SetAgainDestinations) {
 		t.Fatalf("the restore did not say what it left out: %v", sess.Warnings)
 	}
+	// This identity names no witnesses, so the restore says its rotation is
+	// held here only, and has nobody's receipts to wait for.
+	if !strings.Contains(strings.Join(sess.Warnings, " "), "names no witnesses") {
+		t.Fatalf("the restore did not say the identity names no witnesses: %v", sess.Warnings)
+	}
 	if st, _ := restored.backupService().Status(); strings.Join(st.SetAgainAfterRestore, ",") !=
 		backup.SetAgainDestinations+","+backup.SetAgainSchedule {
 		t.Fatalf("status says %v must be set again", st.SetAgainAfterRestore)
