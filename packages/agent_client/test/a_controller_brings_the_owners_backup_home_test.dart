@@ -10,6 +10,9 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:test/test.dart';
 
+// Blake3-256 of 'IAB1 sealed bytes' in qb64, as the core's Blake3QB64 writes it.
+const digestOfArchive = 'EOB4ezOZ_zHEuHjgGRMq63l8Swo7gRt0h3no2earNLrt';
+
 void main() {
   test('the archive comes back as its own bytes, with its name and digest',
       () async {
@@ -22,7 +25,8 @@ void main() {
           'content-type': 'application/octet-stream',
           'content-disposition':
               'attachment; filename="backup-20261130-120000.iab"',
-          'x-archive-digest': 'Edigest',
+          'content-length': '${archive.length}',
+          'x-archive-digest': digestOfArchive,
         });
       }),
     );
@@ -32,7 +36,29 @@ void main() {
     expect(copy.refusal, isNull);
     expect(copy.bytes, archive);
     expect(copy.name, 'backup-20261130-120000.iab');
-    expect(copy.digest, 'Edigest');
+    expect(copy.digest, digestOfArchive);
+  });
+
+  test('a download cut short, or not the bytes named, is not kept', () async {
+    final archive = Uint8List.fromList(utf8.encode('IAB1 sealed bytes'));
+    Future<OwnersCopy> arriving(Uint8List body, String length, String digest) =>
+        BackupService.bringOwnersCopy(
+          client: MockClient(
+              (req) async => http.Response.bytes(body, 200, headers: {
+                    'content-length': length,
+                    'x-archive-digest': digest,
+                  })),
+        );
+
+    final cut = await arriving(Uint8List.sublistView(archive, 0, 8),
+        '${archive.length}', digestOfArchive);
+    expect(cut.bytes, isNull);
+    expect(cut.refusal, contains('did not arrive whole'));
+
+    final other = Uint8List.fromList(utf8.encode('IAB1 sealed bytez'));
+    final swapped = await arriving(other, '${other.length}', digestOfArchive);
+    expect(swapped.bytes, isNull);
+    expect(swapped.refusal, contains('did not arrive whole'));
   });
 
   test('a refusal is the reason a person reads, and no bytes', () async {

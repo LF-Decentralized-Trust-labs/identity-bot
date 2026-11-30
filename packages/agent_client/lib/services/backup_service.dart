@@ -568,6 +568,8 @@ class BackupService {
   /// owner can keep its backup on a device of their own. The core hands over
   /// nothing it could open itself: when the archive has any other way in, the
   /// answer is [OwnersCopy.refusal], in words a screen can show as they are.
+  /// A download whose length or Blake3 digest does not match what the core
+  /// said is refused the same way, never returned as a backup.
   ///
   /// [client] is for tests; the default signs as this computer.
   static Future<OwnersCopy> bringOwnersCopy({http.Client? client}) async {
@@ -579,14 +581,23 @@ class BackupService {
     if (resp.statusCode != 200) {
       throw Exception('Could not bring the backup here: ${resp.body}');
     }
+    // A download cut short is not a backup. The core says how long the
+    // archive is and what its digest is, and both are checked before anything
+    // is handed back to be saved.
+    final bytes = resp.bodyBytes;
+    final digest = resp.headers['x-archive-digest'] ?? '';
+    final length = int.tryParse(resp.headers['content-length'] ?? '');
+    if (length == null ||
+        length != bytes.length ||
+        digest.isEmpty ||
+        OwnerSignature.blake3QB64(bytes) != digest) {
+      return const OwnersCopy._refused(
+          'the backup did not arrive whole, so it was not kept: ask for it again');
+    }
     final disposition = resp.headers['content-disposition'] ?? '';
     final name =
         RegExp(r'filename="([^"]+)"').firstMatch(disposition)?.group(1);
-    return OwnersCopy._archive(
-      resp.bodyBytes,
-      name: name ?? 'backup.iab',
-      digest: resp.headers['x-archive-digest'] ?? '',
-    );
+    return OwnersCopy._archive(bytes, name: name ?? 'backup.iab', digest: digest);
   }
 
   /// What this machine is holding for one identity you already know of.
