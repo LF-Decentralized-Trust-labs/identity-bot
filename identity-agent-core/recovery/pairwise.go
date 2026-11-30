@@ -53,25 +53,27 @@ func DerivePairwiseAtIndex(bip39Seed []byte, contactIndex, keyIndex int) (ed2551
 	return pub, PairwiseAIDFromPublicKey(pub), nil
 }
 
-// expectedPairwisePublicKey returns the stored expectation for a contact record.
-// Prefer explicit pairwise_public_key; fall back to public_key for legacy archives.
-func expectedPairwisePublicKey(c ContactPairwiseExpectation) string {
-	if c.PairwisePublicKey != "" {
-		return c.PairwisePublicKey
-	}
-	return c.PublicKey
-}
-
-// VerifyPairwiseContacts regenerates HD P-AIDs from the seed and hard-fails on pubkey mismatch.
-func VerifyPairwiseContacts(bip39Seed []byte, contacts []ContactPairwiseExpectation) ([]PairwiseVerification, error) {
+// VerifyPairwiseContacts regenerates each contact's pairwise key from the root
+// seed it was derived from, at the index it was derived at, and hard-fails
+// where the archive records a different one.
+//
+// rootSeed is the identity's root seed: on a machine with owners that is the
+// machine's own seed, which the archive carries, and not the seed of the
+// owner's words (RestoredPayload.PairwiseRoot).
+//
+// Only pairwise_public_key is an expectation. A contact's public_key is the
+// contact's OWN key, from its key log, and never one this identity derives:
+// comparing against it refused every archive that held a contact.
+func VerifyPairwiseContacts(rootSeed []byte, contacts []ContactPairwiseExpectation) ([]PairwiseVerification, error) {
 	results := make([]PairwiseVerification, 0, len(contacts))
-	for i, contact := range contacts {
-		expected := expectedPairwisePublicKey(contact)
+	for _, contact := range contacts {
+		expected := contact.PairwisePublicKey
 		if expected == "" {
 			continue
 		}
+		i := contact.RelationshipIndex
 
-		pub, aid, err := DerivePairwiseAtIndex(bip39Seed, i, 0)
+		pub, aid, err := DerivePairwiseAtIndex(rootSeed, i, 0)
 		if err != nil {
 			return nil, fmt.Errorf("derive pairwise at index %d: %w", i, err)
 		}

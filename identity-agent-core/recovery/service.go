@@ -234,11 +234,7 @@ func (s *Service) Verify(req VerifyRequest) (*VerifyResponse, error) {
 		return nil, err
 	}
 
-	seed, err := BIP39Seed(OpenRequest{Mnemonic: req.Mnemonic, Passphrase: req.Passphrase})
-	if err != nil {
-		return nil, err
-	}
-	checks, err := VerifyPairwiseContacts(seed, payload.Contacts)
+	checks, err := VerifyPairwiseContacts(payload.PairwiseRoot(), payload.Contacts)
 	if err != nil {
 		return nil, err
 	}
@@ -280,11 +276,7 @@ func (s *Service) Start(req StartRequest) (*Session, error) {
 		return nil, err
 	}
 
-	seed, err := BIP39Seed(OpenRequest{Mnemonic: req.Mnemonic})
-	if err != nil {
-		return nil, err
-	}
-	checks, err := VerifyPairwiseContacts(seed, payload.Contacts)
+	checks, err := VerifyPairwiseContacts(payload.PairwiseRoot(), payload.Contacts)
 	if err != nil {
 		return nil, err
 	}

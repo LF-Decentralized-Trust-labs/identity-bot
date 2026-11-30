@@ -16,10 +16,11 @@ func TestPairwiseMismatchHardError(t *testing.T) {
 	}
 	contacts := []ContactPairwiseExpectation{{
 		ContactRecord: store.ContactRecord{
-			AID:       "Econtact00000000000000000000000000001",
-			PublicKey: "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=", // a real key, and not this contact's
-			Status:    "accepted",
+			AID:               "Econtact00000000000000000000000000001",
+			RelationshipIndex: 1,
+			Status:            "accepted",
 		},
+		PairwisePublicKey: "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=", // a real key, and not this contact's
 	}}
 
 	_, err = VerifyPairwiseContacts(seed, contacts)
@@ -36,16 +37,17 @@ func TestPairwiseMatchSucceeds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub, aid, err := DerivePairwiseAtIndex(seed, 0, 0)
+	pub, aid, err := DerivePairwiseAtIndex(seed, 3, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	contacts := []ContactPairwiseExpectation{{
 		ContactRecord: store.ContactRecord{
-			AID:       "Econtact00000000000000000000000000001",
-			PublicKey: NormalizePublicKeyB64(pub),
-			Status:    "accepted",
+			AID:               "Econtact00000000000000000000000000001",
+			RelationshipIndex: 3,
+			Status:            "accepted",
 		},
+		PairwisePublicKey: NormalizePublicKeyB64(pub),
 	}}
 
 	results, err := VerifyPairwiseContacts(seed, contacts)
@@ -57,6 +59,28 @@ func TestPairwiseMatchSucceeds(t *testing.T) {
 	}
 	if results[0].PairwiseAID != aid {
 		t.Fatalf("aid mismatch: %s vs %s", results[0].PairwiseAID, aid)
+	}
+}
+
+// A contact's public_key is the contact's own key, from its key log, and no key
+// this identity derives. It is not an expectation, so a contact recorded as
+// every contact is recorded does not refuse the archive. It did, for every
+// archive that held a contact.
+func TestAContactsOwnKeyIsNotTakenForThisIdentitysPairwiseKey(t *testing.T) {
+	seed, err := backup.MnemonicToBIP39Seed(testMnemonic, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	contacts := []ContactPairwiseExpectation{{
+		ContactRecord: store.ContactRecord{
+			AID:               "Econtact00000000000000000000000000001",
+			PublicKey:         "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+			RelationshipIndex: 1,
+			Status:            "accepted",
+		},
+	}}
+	if _, err := VerifyPairwiseContacts(seed, contacts); err != nil {
+		t.Fatalf("a contact's own key was compared with this identity's pairwise key: %v", err)
 	}
 }
 

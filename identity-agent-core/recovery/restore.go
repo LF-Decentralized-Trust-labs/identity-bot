@@ -1,6 +1,7 @@
 package recovery
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -67,6 +68,42 @@ type RestoredPayload struct {
 	Identity  *store.IdentityState
 	Contacts  []ContactPairwiseExpectation
 	KelEvents []store.EventRecord
+
+	// wordsSeed is the seed the recovery words that opened this archive
+	// produce. Kept to tell what the archive's root seed is: the same seed for
+	// a person's own identity, and a machine's own for an Identity Agent with
+	// owners, which nobody's words reproduce.
+	wordsSeed []byte
+}
+
+// rootSeed is the root seed this archive carries, or nil.
+func (p *RestoredPayload) rootSeed() []byte {
+	if p == nil || p.Bundle == nil {
+		return nil
+	}
+	if raw := p.Bundle.Sections["root_seed"]; len(raw) >= 32 {
+		return raw
+	}
+	return nil
+}
+
+// TheWordsReproduceItsRootSeed reports whether the root seed this archive
+// carries is the one the recovery words that opened it produce, as it is for a
+// person's own identity. A machine with owners carries a seed of its own.
+func (p *RestoredPayload) TheWordsReproduceItsRootSeed() bool {
+	root := p.rootSeed()
+	return root != nil && len(p.wordsSeed) > 0 && bytes.Equal(root, p.wordsSeed)
+}
+
+// PairwiseRoot is the seed this identity's pairwise contact keys were derived
+// from: its root seed, which the archive carries. An archive without one is
+// checked against the words' seed, which is the root seed of a person's own
+// identity.
+func (p *RestoredPayload) PairwiseRoot() []byte {
+	if root := p.rootSeed(); root != nil {
+		return root
+	}
+	return p.wordsSeed
 }
 
 // ContactPairwiseExpectation extends contact records with HD pairwise expectations.
@@ -133,6 +170,11 @@ func RestoreFromArchive(data []byte, req OpenRequest) (*RestoredPayload, error) 
 		Manifest:      *manifest,
 		Bundle:        bundle,
 		WriterUnknown: manifest.WrittenBy == "",
+	}
+	if req.Mnemonic != "" || len(req.BIP39Seed) > 0 {
+		if out.wordsSeed, err = BIP39Seed(req); err != nil {
+			return nil, err
+		}
 	}
 
 	if raw, ok := bundle.Sections["identity_state"]; ok && len(raw) > 0 {
