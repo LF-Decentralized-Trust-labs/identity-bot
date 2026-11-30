@@ -694,10 +694,17 @@ func TestAStuckRestoreIsAbandonedAndTheMachineIsAsItWas(t *testing.T) {
 	if w.Code == http.StatusOK {
 		t.Fatal("a controller abandoned the restore")
 	}
+	aid := machine.thisIdentityAgentsIdentifier()
+	if kel, err := restored.KeriDriver.GetKel(aid); err != nil || kel == nil {
+		t.Fatalf("the engine does not hold the restored log, so forgetting it proves nothing: %v", err)
+	}
 	if w := abandons(t, restored, id, local); w.Code != http.StatusOK {
 		t.Fatalf("the person at this computer could not abandon the restore: %d %s", w.Code, w.Body)
 	}
 	theStoreIsEmpty(t, restored)
+	if _, err := restored.KeriDriver.GetKel(aid); err == nil {
+		t.Fatal("the engine still serves the abandoned identity's key log")
+	}
 	if events, _ := restored.DataStore.GetEvents(machine.thisIdentityAgentsIdentifier()); len(events) != 0 {
 		t.Fatalf("%d events left", len(events))
 	}

@@ -1160,10 +1160,20 @@ func (s *CoreServer) handleRecoveryAbandon(w http.ResponseWriter, r *http.Reques
 			"a restore is abandoned by the owner, never by a machine acting for them")
 		return
 	}
-	err := s.recoveryService().Abandon(chi.URLParam(r, "id"))
+	id := chi.URLParam(r, "id")
+	abandoned := ""
+	if sess, gerr := s.recoveryService().GetSession(id); gerr == nil {
+		abandoned = sess.IdentityAID
+	}
+	err := s.recoveryService().Abandon(id)
 	var cannot *recovery.ErrCannotAbandon
 	switch {
 	case err == nil:
+		// In memory too: the engine the restore handed the identity's key log
+		// to stops serving it and signing for it.
+		if e, ok := s.KeriDriver.(interface{ Forget(aid string) }); ok && abandoned != "" {
+			e.Forget(abandoned)
+		}
 		jsonreply.Write(w, http.StatusOK, map[string]any{"abandoned": true})
 	case errors.As(err, &cannot):
 		writeError(w, http.StatusConflict, "Cannot abandon this restore", err.Error())
