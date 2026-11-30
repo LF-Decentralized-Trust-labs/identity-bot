@@ -94,16 +94,6 @@ var controllerOwnerOnly = map[string]string{
 	// cannot open it, as a machine holding somebody's backup cannot
 	// (ADR-050 Amendment 1).
 
-	// --- where this identity's backups are sent ---
-	// A scheduled archive on a machine with a root seed of its own carries a
-	// slot that seed opens, so where archives go is the owner's to decide
-	// (ADR-050 Amendment 1). PUT /api/backup/config refuses the same change in
-	// its handler, since the rest of that route stays open.
-	"POST /api/backup/destinations":        "where this identity's backups are sent is the owner's to decide",
-	"DELETE /api/backup/destinations/{id}": "where this identity's backups are sent is the owner's to decide",
-	"POST /api/backup/google/start":        "signing in to a cloud account adds where this identity's backups are sent, which is the owner's to decide",
-	"POST /api/backup/google/complete":     "signing in to a cloud account adds where this identity's backups are sent, which is the owner's to decide",
-
 	// --- acting as the identity ---
 	// Signing arbitrary content IS the identity speaking, and unlike a
 	// credential it carries no shape anybody can reason about afterwards. A
