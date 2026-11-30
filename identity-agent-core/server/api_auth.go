@@ -177,7 +177,7 @@ var publicRoutes = map[string]string{
 	// not apply until EVERY invitee has accepted. It cannot displace the owner
 	// the identity named at inception either — the log answers before any file
 	// does, so re-sealing changes nothing.
-	"POST /api/signer/invites/{token}/redeem": "an invited owner's agent accepts, committing the keys they will sign with",
+	"POST /api/signer/invites/{token}/redeem": "an invited owner's Identity Agent accepts, proving it holds the identity it names and committing the keys it will sign with",
 	// An invited owner's device fetches the rotation the ceremony prepared and
 	// returns its signature. The invite code authorises it, as it does the
 	// acceptance, and the engine adds nothing a signature does not verify for.

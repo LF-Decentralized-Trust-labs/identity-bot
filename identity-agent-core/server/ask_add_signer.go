@@ -224,21 +224,63 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 			"(%v) — founding on rented hardware will refuse until one exists", p.OrgAID, merr)
 	}
 
-	body, _ := json.Marshal(disclosureBody(fields, profile, map[string]string{
-		"pairwise_aid":          rel.PairwiseAID,
-		"machine_owner_aid":     machineOwnerAID,
-		"oobi":                  rel.RelayOOBI,
-		"vouch_sig":             vouchSig,
-		"vouch_payload":         string(vouchPayload),
-		"public_key":            iacrypto.VerkeyQB64(pub),
-		"next_public_key":       iacrypto.VerkeyQB64(nextPub),
-		"after_next_public_key": afterNextPub,
+	// PROVE THIS DEVICE HOLDS THE IDENTITY IT NAMES. The organisation refuses a
+	// redeem without it, because the invite token alone is carried in a link
+	// and the identifier an organisation's inception names is public: anybody
+	// with both could otherwise redeem first under that identifier with a key
+	// of their own (a_founding_invite_is_redeemed_by_who_holds_the_key.go).
+	// Signed over every field the organisation records, by the key the
+	// relationship's own log puts in force, and presented with that log.
+	acceptance := SignerAcceptance{
+		InviteToken:   p.InviteToken,
+		PairwiseAID:   rel.PairwiseAID,
+		PublicKey:     iacrypto.VerkeyQB64(pub),
+		NextPublicKey: iacrypto.VerkeyQB64(nextPub),
+		CeremonyExtras: CeremonyExtras{
+			NextPostQuantumDigest:      commitNext.PostQuantum,
+			AfterNextPublicKey:         afterNextPub,
+			AfterNextPostQuantumDigest: afterNextPQ,
+		},
+		VouchSig:               vouchSig,
+		VouchPayload:           string(vouchPayload),
+		BackupSealPublicKeyB64: sealKey,
+		OOBI:                   rel.RelayOOBI,
+		MachineOwnerAID:        machineOwnerAID,
+	}
+	fieldsSent := disclosureBody(fields, profile, map[string]string{
+		"pairwise_aid":          acceptance.PairwiseAID,
+		"machine_owner_aid":     acceptance.MachineOwnerAID,
+		"oobi":                  acceptance.OOBI,
+		"vouch_sig":             acceptance.VouchSig,
+		"vouch_payload":         acceptance.VouchPayload,
+		"public_key":            acceptance.PublicKey,
+		"next_public_key":       acceptance.NextPublicKey,
+		"after_next_public_key": acceptance.AfterNextPublicKey,
 		// Digests of keys that stay on this device: public, and useless to
 		// anyone who does not hold the phrase.
-		"next_post_quantum_digest":       commitNext.PostQuantum,
-		"after_next_post_quantum_digest": afterNextPQ,
-		"backup_seal_public_key_b64":     sealKey,
-	}))
+		"next_post_quantum_digest":       acceptance.NextPostQuantumDigest,
+		"after_next_post_quantum_digest": acceptance.AfterNextPostQuantumDigest,
+		"backup_seal_public_key_b64":     acceptance.BackupSealPublicKeyB64,
+	})
+	// The name is whatever the disclosure put in the request (nothing, when
+	// the action does not declare it), so it is read back from there: what is
+	// signed has to be exactly what is sent.
+	acceptance.Name = fieldsSent["name"]
+	ownerSig, err := login.SignString(string(SignerRedeemSigningInput(acceptance)), seed)
+	if err != nil {
+		return nil, fmt.Errorf("sign the redeem: %w", err)
+	}
+	ownerKEL, err := s.relationshipKeyLogRecords(rel, seed)
+	if err != nil {
+		return nil, fmt.Errorf("the key log the organisation checks this redeem against: %w", err)
+	}
+	fieldsSent["owner_signature"] = ownerSig
+	redeem := make(map[string]interface{}, len(fieldsSent)+1)
+	for k, v := range fieldsSent {
+		redeem[k] = v
+	}
+	redeem["owner_kel"] = ownerKEL
+	body, _ := json.Marshal(redeem)
 	redeemURL := strings.TrimRight(ctx.Base, "/") + "/api/signer/invites/" + p.InviteToken + "/redeem"
 	resp, err := siteClient(15*time.Second, redeemURL).Post(redeemURL, "application/json", strings.NewReader(string(body)))
 	if err != nil {
@@ -302,6 +344,35 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 		"pairwise_aid":      rel.PairwiseAID,
 		"status":            "active", // the signer is active immediately
 	}, nil
+}
+
+// relationshipKeyLogRecords is a relationship identity's key log in the form a
+// key log is presented in a request (owner_kel): each event's canonical bytes
+// and the signature over them.
+//
+// Built by the login engine, the one place a relationship's log is made, so a
+// redeem presents the same log a sign-in does.
+func (s *CoreServer) relationshipKeyLogRecords(rel *login.SiteRelationship, seed []byte) ([]map[string]interface{}, error) {
+	encoded, err := s.loginHandler.RelationshipKeyLog(rel, seed)
+	if err != nil {
+		return nil, err
+	}
+	kl, err := login.DecodeKeyLog(encoded)
+	if err != nil {
+		return nil, err
+	}
+	if len(kl.RawEventsB64) != len(kl.CesrSignatures) {
+		return nil, fmt.Errorf("the key log of %s has %d events and %d signatures",
+			rel.PairwiseAID, len(kl.RawEventsB64), len(kl.CesrSignatures))
+	}
+	out := make([]map[string]interface{}, 0, len(kl.RawEventsB64))
+	for i, raw := range kl.RawEventsB64 {
+		out = append(out, map[string]interface{}{
+			"raw_bytes_b64":  raw,
+			"cesr_signature": kl.CesrSignatures[i],
+		})
+	}
+	return out, nil
 }
 
 // nextRelationshipSeed is the key this relationship has committed to rotating

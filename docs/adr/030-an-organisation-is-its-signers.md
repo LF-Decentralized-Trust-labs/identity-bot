@@ -2,6 +2,7 @@
 
 **Status:** Superseded in part by ADR-032 (2026-07-31)
 **Date:** 2026-07-29
+**Amended:** 2026-11-29 — an invite is redeemed only by whoever proves control of the identity it names (see Amendment 1)
 
 > **Read ADR-032 first.** This ADR is right that an organisation must answer to
 > people, and its account of why an unowned organisation is a defect still
@@ -66,3 +67,90 @@ Two consequences worth stating explicitly, because they are not obvious:
 **Delegation for organisations that own organisations.** Rejected. A delegation cannot be transferred, only destroyed — so a delegated organisation could not change hands without killing its identity and everything it ever signed. Separate inception with the parent as a signer makes a transfer of control a key rotation: the AID is unchanged and everything it signed still verifies. An identity that can outlive a relationship must not have that relationship built into it.
 
 **Weighted thresholds at founding.** Deferred, not rejected. Founding is unanimous regardless; the ongoing threshold is configurable, and weighted forms are a later refinement.
+
+## Amendment 1 (2026-11-29): an invite is redeemed only on proof of control
+
+**Status:** Accepted. **Amends:** the Decision's sealing of the signer as owner authority.
+**Relates to:** ADR-034 (an instance is told who may claim it, and a code is never what
+authorises a claim), ADR-038 Amendment 1 (what a claim signs, and who confirms the history).
+
+The redeem and the sealing this amends are not the part of this ADR that ADR-032 superseded.
+ADR-032 replaced the claim that an organisation's identity is its owners' key set; the sealing
+of the owner authority at founding still stands, and is what this amendment changes.
+
+### What changes
+
+The Decision seals whoever redeems a founding invite as the owner authority, and refuses a
+signer with no public key. It did not ask the redeemer to show that the key belongs to the
+identifier they name. The invite's token travels in a link or a code, and an identifier an
+inception names as owner is public, since an inception is part of its identifier's content. So
+anybody who saw the link could redeem first under the anchored identifier with a key of their
+own, and that key was sealed. A verified log of the real owner never reaches that key, so the
+seal kept answering for the owner.
+
+A founding invite, and an ownership ceremony's invite, are now redeemed only on proof of
+control, the proof a claim gives a machine (ADR-034, ADR-038). The redeem carries:
+
+- `owner_kel`, the key log of the identifier in `pairwise_aid`, each event as its canonical
+  bytes (`raw_bytes_b64`) and the controller's signature (`cesr_signature`); and
+- `owner_signature`, a signature by the key that log puts in force over the redeem's
+  canonical text.
+
+The key in `public_key` must be the key the log puts in force. All of this is checked before
+anything is recorded or sealed, on both paths, so a ceremony acceptance records only a key
+proven to be the named identifier's.
+
+Proving the owner by the owner's own key log is the principle ADR-087 applies to ownership
+itself, where an owner is proved from its own log as well as the founded identity's, never from
+one record alone.
+
+### What is signed
+
+One JSON object of strings with its keys in sorted order and no whitespace, signed as UTF-8:
+
+```
+{"after_next_post_quantum_digest":"…","after_next_public_key":"…","backup_seal_public_key_b64":"…","invite_token":"…","machine_owner_aid":"…","name":"…","next_post_quantum_digest":"…","next_public_key":"…","oobi":"…","pairwise_aid":"…","public_key":"…","role":"redeem_signer_invite","vouch_payload":"…","vouch_sig":"…"}
+```
+
+Every field the redeem records is in it, and a field the redeem does not send is signed as the
+empty string. `invite_token` is the invite's token, so a signature made for one invite redeems no
+other. The token is random, minted by the inviter and spent by the redeem, so it does the work of
+a challenge and no round trip is needed. `role` keeps a redeem's signature from being taken for
+any other exchange's.
+
+Unlike a claim's input (ADR-038 Amendment 1), `<`, `>` and `&` are written as themselves. Names
+and addresses hold them. U+2028 and U+2029 are written as the six-character escapes `\u2028`
+and `\u2029`. The quotation mark and the backslash are written as `\"` and `\\`.
+Control characters below U+0020 are written as `\b`, `\f`, `\n`, `\r` or `\t` where
+those exist, and as `\u00XX` in lower-case hex otherwise. Bytes that are not valid UTF-8
+are written as `\ufffd` (U+FFFD), so a signer must send valid UTF-8 or the text it signed
+will not match. Every other character is written as itself, in UTF-8.
+
+### What is refused
+
+A redeem with no key log or no signature, a key log that does not prove its own authorship, a
+signature not made by the key that log puts in force, or a `public_key` that is not that key is
+refused with `403 Forbidden`, and the invite is handed back. An implementation that mounts its
+own redeem route can tell this refusal from any other failure, and answers `403` too. A key
+log longer than a sign-in carries is refused, and so is a body larger than an honest redeem can
+be.
+
+### Who confirms the history, and what is conceded
+
+The key log is put to the witnesses it designates. A history a witness contradicts, or one that
+cannot be checked, is refused. A history nobody confirmed is accepted.
+
+That last point is a concession, stated with its bound. The identifier an owner's device mints
+for one relationship names no witnesses, so refusing an unconfirmed history would refuse every
+owner. For such an identifier, a key it has rotated away from still signs correctly against its
+log cut short before the rotation. A claim to a machine makes the same concession, bounded by
+the claim's window and a code shown on the machine's own screen. Here nothing shortens it: it
+lasts as long as the invite is outstanding, and is kept out only by the secrecy of the invite's
+link and by the retired key itself. An identifier that names witnesses does not have it.
+
+### What the proof establishes
+
+It establishes that whoever redeemed holds the identifier they named. Where the inception
+already names its owner, that settles who may found. Where the inception names nobody, the
+invite goes to whoever first proves an identity of their own, as it did before. An invite to a
+person not yet known can say nothing more about who they are.

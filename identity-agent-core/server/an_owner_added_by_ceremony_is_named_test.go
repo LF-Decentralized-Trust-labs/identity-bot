@@ -10,6 +10,7 @@ import (
 	"identity-agent-core/asset"
 	"identity-agent-core/drivers"
 	"identity-agent-core/drivers/driverfake"
+	"identity-agent-core/login"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -137,9 +138,11 @@ func TestAnOverlaysRosterShowsTheSameVerifiedNames(t *testing.T) {
 // the test fails if AcceptFoundingSigner stops recording the log, or if the
 // redeem route stops handing the owner's address on to it.
 func TestRedeemingACeremonyInviteThroughTheRouteNamesTheOwner(t *testing.T) {
-	const org, owner = "EORG", "EOWNER"
-	seed := seedOf(7)
-	key := keyOf(seed)
+	const org = "EORG"
+	// A real identity, because the redeem proves control of it with its own
+	// key log before anything is recorded.
+	id := aPairwiseIdentityFrom(t, 7)
+	owner, seed, key := id.aid, id.seed, id.key
 	row := vouchRow(t, seed, owner, org, "Sam Route", "Sam Route")
 	s := anOrgWithOwners(t, []string{owner})
 	theEngineVerifies(s, owner, key)
@@ -166,10 +169,18 @@ func TestRedeemingACeremonyInviteThroughTheRouteNamesTheOwner(t *testing.T) {
 		t.Fatalf("a name was shown before the invite was redeemed: %v", names)
 	}
 
-	body, _ := json.Marshal(map[string]string{
+	oobi := anOwnersAddress(t, s, owner, key)
+	proof, err := login.SignString(string(SignerRedeemSigningInput(SignerAcceptance{
+		InviteToken: "tok-a", PairwiseAID: owner, PublicKey: key, NextPublicKey: "DNEXT", OOBI: oobi,
+		Name: row.Name, VouchSig: row.VouchSig, VouchPayload: row.VouchPayload,
+	})), seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]interface{}{
 		"pairwise_aid": owner, "public_key": key, "next_public_key": "DNEXT",
 		"name": row.Name, "vouch_sig": row.VouchSig, "vouch_payload": row.VouchPayload,
-		"oobi": anOwnersAddress(t, s, owner, key),
+		"oobi": oobi, "owner_kel": id.kel, "owner_signature": proof,
 	})
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/signer/invites/tok-a/redeem", bytes.NewReader(body)))

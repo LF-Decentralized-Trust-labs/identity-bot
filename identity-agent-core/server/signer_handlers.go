@@ -168,6 +168,80 @@ func (s *CoreServer) mintSignerAsk(orgName, orgAID, orgOOBI, inviteToken string)
 	return askToken, nil
 }
 
+// signerRedeemRequest is the body of a signer invite's redeem.
+//
+// Every field the redeem records comes from here, and acceptance passes each one
+// to SignerRedeemSigningInput: a field added here and recorded without being
+// signed fails TestEveryFieldTheRedeemRecordsIsSigned, which reads this type.
+type signerRedeemRequest struct {
+	PairwiseAID   string `json:"pairwise_aid"`
+	Name          string `json:"name"`
+	OOBI          string `json:"oobi"`
+	PublicKey     string `json:"public_key"`
+	NextPublicKey string `json:"next_public_key"`
+	// What an invited owner's device adds in an ownership ceremony: see
+	// CeremonyExtras. Ignored by every other redemption.
+	CeremonyExtras
+	VouchSig     string `json:"vouch_sig"`
+	VouchPayload string `json:"vouch_payload"`
+	// BackupSealPublicKeyB64 is the X25519 key this organisation will seal
+	// its archives to, so it can write backups it cannot itself read.
+	//
+	// Collected here because this is the moment the owner is present and
+	// nowhere else is. An organisation holds its own signing seed and the
+	// founder never sees it — there is no phrase to write down — so a
+	// sealed archive only the owner can open is the ONLY way an
+	// organisation survives losing the machine it runs on. Asking for it
+	// later means a window where the answer is "it does not survive".
+	BackupSealPublicKeyB64 string `json:"backup_seal_public_key_b64,omitempty"`
+	// MachineOwnerAID is the identity this owner will claim a rented
+	// machine with, minted while they were here rather than at the moment
+	// of claiming.
+	//
+	// A machine is told who may claim it before it starts, so the identity
+	// has to exist before anybody asks for a machine -- and this is the
+	// only moment the owner's device is in the conversation beforehand.
+	// Optional: agreeing to own an organisation and never renting anything
+	// is ordinary.
+	MachineOwnerAID string `json:"machine_owner_aid,omitempty"`
+	// OwnerKEL and OwnerSignature prove that whoever redeems holds the
+	// identity named in pairwise_aid: its key log, and its signature over
+	// SignerRedeemSigningInput by the key that log puts in force. Without
+	// them the invite token is the only thing asked for, and the token is
+	// carried in a link.
+	OwnerKEL       []map[string]interface{} `json:"owner_kel"`
+	OwnerSignature string                   `json:"owner_signature"`
+}
+
+// acceptance is the request as the owner half of a redeem takes it. Every field
+// of the request but the proof itself is passed on, and is therefore in what
+// the owner signs.
+func (b signerRedeemRequest) acceptance(token string) SignerAcceptance {
+	return SignerAcceptance{
+		InviteToken:            token,
+		PairwiseAID:            b.PairwiseAID,
+		Name:                   b.Name,
+		PublicKey:              b.PublicKey,
+		NextPublicKey:          b.NextPublicKey,
+		CeremonyExtras:         b.CeremonyExtras,
+		VouchSig:               b.VouchSig,
+		VouchPayload:           b.VouchPayload,
+		BackupSealPublicKeyB64: b.BackupSealPublicKeyB64,
+		OOBI:                   b.OOBI,
+		MachineOwnerAID:        b.MachineOwnerAID,
+		OwnerKEL:               b.OwnerKEL,
+		OwnerSignature:         b.OwnerSignature,
+	}
+}
+
+// maxSignerRedeemBody bounds a redeem: a key log at its largest
+// (maxKeyLogBody), and the photo the sign_org action declares it discloses
+// (maxPhotoBody), which a redeem carries although it does not record it. The
+// number of events in the log is bounded separately, before it is checked.
+// The body is bounded before it is decoded, and the invite token is checked
+// only after decoding, so an oversized body never reaches or spends an invite.
+const maxSignerRedeemBody = maxPhotoBody + maxKeyLogBody
+
 // handleRedeemSignerInvite is called by the signing individual's agent (t=4).
 //
 // It seals them as the organisation's owner authority, and records them on the
@@ -185,39 +259,19 @@ func (s *CoreServer) mintSignerAsk(orgName, orgAID, orgOOBI, inviteToken string)
 // answers to, which is what most operations already check.
 func (s *CoreServer) handleRedeemSignerInvite(w http.ResponseWriter, r *http.Request) {
 	token := chi.URLParam(r, "token")
-	var body struct {
-		PairwiseAID   string `json:"pairwise_aid"`
-		Name          string `json:"name"`
-		OOBI          string `json:"oobi"`
-		PublicKey     string `json:"public_key"`
-		NextPublicKey string `json:"next_public_key"`
-		// What an invited owner's device adds in an ownership ceremony: see
-		// CeremonyExtras. Ignored by every other redemption.
-		CeremonyExtras
-		VouchSig     string `json:"vouch_sig"`
-		VouchPayload string `json:"vouch_payload"`
-		// BackupSealPublicKeyB64 is the X25519 key this organisation will seal
-		// its archives to, so it can write backups it cannot itself read.
-		//
-		// Collected here because this is the moment the owner is present and
-		// nowhere else is. An organisation holds its own signing seed and the
-		// founder never sees it — there is no phrase to write down — so a
-		// sealed archive only the owner can open is the ONLY way an
-		// organisation survives losing the machine it runs on. Asking for it
-		// later means a window where the answer is "it does not survive".
-		BackupSealPublicKeyB64 string `json:"backup_seal_public_key_b64,omitempty"`
-		// MachineOwnerAID is the identity this owner will claim a rented
-		// machine with, minted while they were here rather than at the moment
-		// of claiming.
-		//
-		// A machine is told who may claim it before it starts, so the identity
-		// has to exist before anybody asks for a machine -- and this is the
-		// only moment the owner's device is in the conversation beforehand.
-		// Optional: agreeing to own an organisation and never renting anything
-		// is ordinary.
-		MachineOwnerAID string `json:"machine_owner_aid,omitempty"`
+	var body signerRedeemRequest
+	// Bounded before it is read. The body carries a key log, checked for
+	// anybody who asks, and the photo the owner agreed to share.
+	r.Body = http.MaxBytesReader(w, r.Body, maxSignerRedeemBody)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			http.Error(w, "the redeem is larger than one can be", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "the redeem is not readable", http.StatusBadRequest)
+		return
 	}
-	json.NewDecoder(r.Body).Decode(&body)
 	if body.PairwiseAID == "" || body.VouchSig == "" {
 		http.Error(w, "pairwise_aid and vouch_sig required", http.StatusBadRequest)
 		return
@@ -248,31 +302,28 @@ func (s *CoreServer) handleRedeemSignerInvite(w http.ResponseWriter, r *http.Req
 		http.Error(w, "the invite could not be redeemed", http.StatusInternalServerError)
 		return
 	}
+	a := body.acceptance(token)
 	emp := asset.Employee{
-		PairwiseAID:     body.PairwiseAID,
-		MachineOwnerAID: body.MachineOwnerAID,
-		Name:            body.Name,
+		PairwiseAID:     a.PairwiseAID,
+		MachineOwnerAID: a.MachineOwnerAID,
+		Name:            a.Name,
 		Role:            "Super Admin",
 		Status:          "active",                  // founding signer is active immediately
 		InviteToken:     enrolsecret.Digest(token), // the roster keeps no code
-		OOBI:            body.OOBI,
+		OOBI:            a.OOBI,
 		IsSigner:        true,
-		VouchSig:        body.VouchSig,
-		VouchPayload:    body.VouchPayload,
+		VouchSig:        a.VouchSig,
+		VouchPayload:    a.VouchPayload,
 	}
 
-	acc, err := s.AcceptFoundingSigner(SignerAcceptance{
-		InviteToken:            token,
-		PairwiseAID:            body.PairwiseAID,
-		PublicKey:              body.PublicKey,
-		NextPublicKey:          body.NextPublicKey,
-		CeremonyExtras:         body.CeremonyExtras,
-		BackupSealPublicKeyB64: body.BackupSealPublicKeyB64,
-		OOBI:                   body.OOBI,
-	})
+	acc, err := s.AcceptFoundingSigner(a)
 	if err != nil {
 		_ = s.assetHandler.Store.ReleaseEmployeeInvite(token)
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		status := http.StatusInternalServerError
+		if errors.Is(err, ErrRedeemNotProven) {
+			status = http.StatusForbidden
+		}
+		http.Error(w, err.Error(), status)
 		return
 	}
 
@@ -311,6 +362,21 @@ type SignerAcceptance struct {
 	// (recordWhatNamesAnOwner). Optional: without it the owner is listed by
 	// identifier only.
 	OOBI string
+	// MachineOwnerAID is the identity this owner will claim a rented machine
+	// with, and Name, VouchSig and VouchPayload are what the roster shows for
+	// this owner. Not used here; carried so that they are covered by what the
+	// owner signs, as every field a redeem records is.
+	MachineOwnerAID string
+	Name            string
+	VouchSig        string
+	VouchPayload    string
+	// OwnerKEL is the key log of the identity in PairwiseAID, and
+	// OwnerSignature that identity's signature over SignerRedeemSigningInput by
+	// the key the log puts in force. Required: an acceptance that does not
+	// prove control of the identity it names is refused before anything is
+	// recorded (a_founding_invite_is_redeemed_by_who_holds_the_key.go).
+	OwnerKEL       []map[string]interface{}
+	OwnerSignature string
 }
 
 // SignerAccepted says what agreeing turned out to mean: one more acceptance in
@@ -349,7 +415,20 @@ func (s *CoreServer) AcceptFoundingSigner(a SignerAcceptance) (SignerAccepted, e
 	return accepted, err
 }
 
+// ErrRedeemNotProven marks a refusal because the redeem did not prove control
+// of the identity it named. Exported so that a route which redeems through
+// AcceptFoundingSigner can tell it apart with errors.Is and answer 403, as
+// this core's own route does, rather than 500.
+var ErrRedeemNotProven = errors.New("the redeem does not prove control of the identity it names")
+
 func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance) (SignerAccepted, error) {
+	// PROVEN FIRST, before anything is recorded or sealed, on every path below:
+	// founding and an ownership ceremony alike record the key given here as the
+	// key of the identity named here, so both need the two to be shown to belong
+	// together.
+	if err := s.verifyTheRedeemerHoldsTheIdentity(a); err != nil {
+		return SignerAccepted{}, fmt.Errorf("%w: %v", ErrRedeemNotProven, err)
+	}
 	// An invite that belongs to an ownership ceremony is collecting keys from
 	// several people; the founding path below is for the FIRST owner, where
 	// there is nothing yet to rotate from.
