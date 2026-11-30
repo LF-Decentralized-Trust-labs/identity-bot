@@ -212,23 +212,87 @@ func (s *CoreServer) handleAbandonFoundingAttempt(w http.ResponseWriter, r *http
 		writeError(w, http.StatusConflict, "This attempt has ended", "it is "+a.State)
 		return
 	}
-	if a.MachineAID != "" {
-		if err := s.giveUpIfItAnchored(a); err != nil {
-			writeError(w, http.StatusInternalServerError, "Could not give the owner identity up", err.Error())
-			return
-		}
+	if err := s.abandonOnceTheMachineIsAsked(a); err != nil {
+		writeError(w, http.StatusInternalServerError, "Could not give the founding up", err.Error())
+		return
 	}
-	// Whenever the machine may have prepared, so it is not left holding a
-	// founding nobody will commit until it expires.
+	status := http.StatusOK
+	if a.State == store.AttemptFounded {
+		// The machine had committed the founding: it is not given up.
+		status = http.StatusConflict
+	}
+	writeJSONStatus(w, status, a)
+}
+
+// abandonOnceTheMachineIsAsked gives an attempt up only after learning what
+// the machine did. It cancels the founding where the machine may have
+// prepared it, then asks, signed, what became of the exchange:
+//   - committed, with the identifier this device checked: the founding had
+//     completed, so it is taken (the address proves it holds M's key and the
+//     machine is recorded), and nothing is given up;
+//   - ended without a commit, said with the machine's signature: the owner
+//     identity that anchored is given up (decision 7);
+//   - no answer: the person may still abandon (decision 7). The owner
+//     identity that anchored is given up for M, the outcome at the machine
+//     is recorded as unknown, and resuming the attempt asks again: a machine
+//     later found to have committed M is owned by that owner identity, which
+//     the record forbids for every other Identity Agent only.
+func (s *CoreServer) abandonOnceTheMachineIsAsked(a *store.FoundingAttempt) error {
 	if a.ExchangeID != "" {
 		s.cancelAtTheMachine(a)
 	}
-	a.State, a.Error, a.Reason = store.AttemptAbandoned, "abandoned by the person", reasonAbandoned
-	if err := s.DataStore.SaveFoundingAttempt(*a); err != nil {
-		writeError(w, http.StatusInternalServerError, "Could not keep the attempt", err.Error())
-		return
+	anchored := false
+	if a.MachineAID != "" {
+		if id, known, err := s.DataStore.MachineOwnerIdentity(a.OwnerAID); err == nil && known {
+			anchored = id.AnchoredM == a.MachineAID
+		}
 	}
-	writeJSON(w, a)
+	state, identifier, err := "", "", error(nil)
+	if a.ExchangeID != "" {
+		state, identifier, err = s.askWhatBecameOfIt(a, foundingClient())
+	}
+	switch {
+	case err == nil && state == store.ExchangeCommitted && anchored && identifier == a.MachineAID:
+		return s.takeTheCommitAfterAll(a)
+	case !anchored:
+		// Nothing was anchored, so nothing is given up, whatever the machine did.
+		a.State, a.Error, a.Reason = store.AttemptAbandoned, "abandoned by the person", reasonAbandoned
+	case err == nil && (state == store.ExchangeExpired || state == "unknown" || state == store.ExchangeOffered):
+		if err := s.giveUpIfItAnchored(a); err != nil {
+			return err
+		}
+		a.State, a.Error, a.Reason = store.AttemptAbandoned, "abandoned by the person; the machine says the founding ended", reasonAbandoned
+	default:
+		if err := s.giveUpIfItAnchored(a); err != nil {
+			return err
+		}
+		why := "the machine did not say what became of the founding"
+		if err != nil {
+			why = "the machine could not be asked what became of the founding: " + err.Error()
+		}
+		a.State, a.Error, a.Reason = store.AttemptAbandoned, "abandoned by the person; "+why, reasonAbandonedOutcomeUnknown
+	}
+	return s.DataStore.SaveFoundingAttempt(*a)
+}
+
+// takeTheCommitAfterAll completes an attempt whose machine turns out to have
+// committed: the commit is asked for again for its answer, the address
+// proves it holds M's key, and the machine is recorded.
+func (s *CoreServer) takeTheCommitAfterAll(a *store.FoundingAttempt) error {
+	if id, _, _ := s.DataStore.MachineOwnerIdentity(a.OwnerAID); id.GivenUpFor == a.MachineAID {
+		// Given up earlier with the outcome unknown; it owns M after all.
+		log.Printf("[pairing] %s was given up for %s, which turns out to be founded; it owns that Identity Agent", a.OwnerAID, a.MachineAID)
+	}
+	a.State = store.AttemptCommitSent
+	if err := s.advanceAttempt(a); err != nil {
+		return err
+	}
+	if a.State == store.AttemptFounded {
+		a.Reason = reasonFoundedBeforeAbandon
+		a.Error = "the founding had in fact completed before it was abandoned, so it was not given up"
+		return s.DataStore.SaveFoundingAttempt(*a)
+	}
+	return nil
 }
 
 // giveUpIfItAnchored records that the attempt's owner identity was given up
@@ -281,7 +345,10 @@ var foundingClient = func() *http.Client { return &http.Client{Timeout: 30 * tim
 func (s *CoreServer) advanceAndAnswer(w http.ResponseWriter, id string) {
 	foundingAttemptMu.Lock()
 	a, err := s.DataStore.FoundingAttempt(id)
-	if err == nil {
+	if err == nil && a.State == store.AttemptAbandoned && a.Reason == reasonAbandonedOutcomeUnknown {
+		// Abandoned while the machine could not be asked: ask again.
+		err = s.abandonOnceTheMachineIsAsked(a)
+	} else if err == nil {
 		err = s.advanceAttempt(a)
 	}
 	foundingAttemptMu.Unlock()
@@ -325,7 +392,13 @@ const (
 	reasonCheckFailed               = "check_failed:"
 	reasonExpired                   = "expired"
 	reasonAbandoned                 = "abandoned"
-	reasonInternal                  = "internal"
+	// reasonAbandonedOutcomeUnknown is an attempt the person abandoned while
+	// the machine could not say what became of it. Resuming it asks again.
+	reasonAbandonedOutcomeUnknown = "abandoned_outcome_unknown"
+	// reasonFoundedBeforeAbandon is an attempt the person asked to abandon
+	// whose machine had already committed it: it was founded instead.
+	reasonFoundedBeforeAbandon = "founded_before_abandon"
+	reasonInternal             = "internal"
 )
 
 // errWait is a step that could not be taken now and is resumed later.

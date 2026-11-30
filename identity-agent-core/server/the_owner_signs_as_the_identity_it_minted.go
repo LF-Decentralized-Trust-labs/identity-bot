@@ -172,7 +172,11 @@ func (s *CoreServer) handleSignAsAMachineOwner(w http.ResponseWriter, r *http.Re
 	// (ADR-087 decision 7). Whatever it anchored may one day be founded by a
 	// machine this device never finished founding, and that machine must gain
 	// an owner that signs nothing.
-	if owner.GivenUpFor != "" {
+	// It may still sign for the Identity Agent it was given up for, where
+	// that turns out to be founded and anchored: it owns that one, and the
+	// record forbids it for every other (ADR-087 decision 7 and Amendment 1
+	// item 2). whyNotAnchored below decides whether it is.
+	if owner.GivenUpFor != "" && (req.For == nil || strings.TrimSpace(*req.For) != owner.GivenUpFor) {
 		writeError(w, http.StatusForbidden,
 			"that identity was given up, so it signs no request to a machine again",
 			"a machine founded since is owned by the identity minted in its place")

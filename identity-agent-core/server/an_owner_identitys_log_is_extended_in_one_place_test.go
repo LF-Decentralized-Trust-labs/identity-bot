@@ -507,8 +507,15 @@ func TestAGivenUpOwnerIdentityAnchorsNothingAndSignsNoOwnerRequestAndStillSignsI
 	if kept := keptOwnerLog(t, s, owner); len(kept) != 2 {
 		t.Fatalf("the kept log has %d events", len(kept))
 	}
-	if rec := askToSignAs(t, s, signs); rec.Code != http.StatusForbidden {
-		t.Fatalf("a given-up owner identity signed an owner request: %d %s", rec.Code, rec.Body.String())
+	// Given up, it signs for no other Identity Agent. The one it anchors and
+	// was given up for, which this device recorded as founded and anchored,
+	// it owns (ADR-087 decision 7, Amendment 1 item 2).
+	other := `{"owner_aid":"` + owner + `","method":"GET","path":"/api/identity","for":"` + aMachinesRotation + `"}`
+	if rec := askToSignAs(t, s, other); rec.Code != http.StatusForbidden {
+		t.Fatalf("a given-up owner identity signed an owner request for another: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := askToSignAs(t, s, signs); rec.Code != http.StatusOK {
+		t.Fatalf("a given-up owner identity could not sign for the Identity Agent it owns: %d %s", rec.Code, rec.Body.String())
 	}
 
 	// The claim a machine was told to expect from it is still signed, with
