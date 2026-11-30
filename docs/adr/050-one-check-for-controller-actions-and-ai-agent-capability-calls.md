@@ -166,7 +166,7 @@ The owner-only list says:
 > backups: retrieving, exporting or pulling back an archive;
 
 That entry gains one exception. A controller may ask for a complete archive that nothing but
-an owner's key opens, with the holders' shares where the owner has set them. It asks by
+an owner's key opens, that needs the holders' shares where the owner has set them. It asks by
 `POST /api/backup/owners-copy`.
 
 The case is an Identity Agent on a machine its owner rents. The owner's desktop is a
@@ -197,8 +197,7 @@ or fetched back.
 Whoever carries the archive can read its clear header: the identity's identifier, when it was
 made, its tiers and that it is complete, the names, sizes and digests of the files in it, how
 many owner keys it is sealed to, whether holders' shares are needed, and the key of the machine
-that wrote it, but never who the owners are, which ADR-029 accepts for anyone holding a copy
-of a backup.
+that wrote it. It never names the owners (ADR-029).
 
 ### What stays
 
