@@ -200,6 +200,9 @@ func (s *CoreServer) handlePairingBegin(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	key, next, pqDigest, err := foundingKeysOf(rootSeed, backup.OwnKeyPath{Index: idx, Salt: salt})
+	// Held only while the keys are derived; Go cannot promise no copy was
+	// made by the runtime, so this clears the one this code holds.
+	clear(rootSeed)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not derive the founding keys", err.Error())
 		return
@@ -604,6 +607,7 @@ func (s *CoreServer) buildTheFounding(ex *store.FoundingExchange, offer pairingB
 		return nil, "", "", err
 	}
 	seed, err := backup.OwnKeyPath{Index: ex.DerivationIndex, Salt: ex.Salt}.SigningSeed(root, 0)
+	clear(root)
 	if err != nil {
 		return nil, "", "", err
 	}
@@ -959,7 +963,10 @@ func (s *CoreServer) handleFoundingStatus(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusServiceUnavailable, "This machine cannot sign its answer", err.Error())
 		return
 	}
-	sig, err := login.SignString(string(text), key.Seed())
+	seed := key.Seed()
+	sig, err := login.SignString(string(text), seed)
+	clear(seed)
+	clear(key)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "This machine cannot sign its answer", err.Error())
 		return
