@@ -145,6 +145,7 @@ func (s *CoreServer) recoveryService() *recovery.Service {
 	func() {
 		s.RecoveryService = recovery.NewService(s.DataDir, s.DataStore, s.backupService())
 		s.RecoveryService.RotateRestored = s.rotateTheRestoredIdentity
+		s.RecoveryService.GiveTheOwnersTheVolume = s.addVolumeRecovery
 		// Sessions that were waiting out their window when this agent last
 		// stopped. Loaded here rather than in a startup hook so it happens on
 		// the first use of recovery however the agent was started — a session

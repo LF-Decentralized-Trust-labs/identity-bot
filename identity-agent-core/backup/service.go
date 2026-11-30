@@ -731,6 +731,7 @@ func (s *Service) Status() (StatusResponse, error) {
 		status.Protection = ErrOwnerGaveNoSealKey.Error()
 	}
 	status.LastCopyOnDeviceAt = NewestExportAt(filepath.Join(s.DataDir, "exports"))
+	status.SetAgainAfterRestore = SetAgainAfterRestore(cfg)
 	return status, nil
 }
 

@@ -352,8 +352,29 @@ func TestAnOwnedMachineRestoredOnAFreshStoreIsTheSameIdentityAgent(t *testing.T)
 	archive := aScheduledArchive(t, machine, ownerSeed)
 
 	restored := aFreshMachine(t)
-	if w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine)); w.Code != http.StatusOK {
+	var volumeGivenTo []string
+	restored.volumeRecovery = func(keys []string) error { volumeGivenTo = keys; return nil }
+	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine))
+	if w.Code != http.StatusOK {
 		t.Fatalf("the owner could not restore the machine: %d %s", w.Code, w.Body)
+	}
+
+	// The owners are given a way back into the encrypted volume, with the
+	// restored keys, as adoption gives them one.
+	cfg, _ := restored.backupService().LoadConfig()
+	if len(volumeGivenTo) == 0 || strings.Join(volumeGivenTo, ",") != strings.Join(cfg.SealToPublicKeysB64, ",") {
+		t.Fatalf("the volume was given to %v, want %v", volumeGivenTo, cfg.SealToPublicKeysB64)
+	}
+	// What the restore could not bring back is said, at the end of the
+	// restore and in status, until it is given again.
+	var sess recovery.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &sess)
+	if !strings.Contains(strings.Join(sess.Warnings, " "), backup.SetAgainDestinations) {
+		t.Fatalf("the restore did not say what it left out: %v", sess.Warnings)
+	}
+	if st, _ := restored.backupService().Status(); strings.Join(st.SetAgainAfterRestore, ",") !=
+		backup.SetAgainDestinations+","+backup.SetAgainSchedule {
+		t.Fatalf("status says %v must be set again", st.SetAgainAfterRestore)
 	}
 
 	// The same identifier, rotated once by the restore, and it signs with
@@ -375,7 +396,7 @@ func TestAnOwnedMachineRestoredOnAFreshStoreIsTheSameIdentityAgent(t *testing.T)
 	}
 	router := restored.buildRouter()
 	resetSeenSignatures(t)
-	w := httptest.NewRecorder()
+	w = httptest.NewRecorder()
 	router.ServeHTTP(w, signedFor(t, aid, "GET", "/api/backup/status", "", ownerSeed, time.Now()))
 	if w.Code != http.StatusOK {
 		t.Fatalf("the owner's signed request was refused: %d %s", w.Code, w.Body)
@@ -419,6 +440,9 @@ func TestAnOwnedMachineRestoredOnAFreshStoreIsTheSameIdentityAgent(t *testing.T)
 	st, err := restored.backupService().Status()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(st.SetAgainAfterRestore) != 0 {
+		t.Fatalf("given its destination and schedule again, status still asks for %v", st.SetAgainAfterRestore)
 	}
 	if st.LastVerifiedAt == "" || st.VerifiedBy != backup.VerifiedByContentKeyAtCreation {
 		t.Fatalf("the next archive was verified at %q by %q", st.LastVerifiedAt, st.VerifiedBy)

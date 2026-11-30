@@ -92,6 +92,10 @@ type Config struct {
 	// which decodes to the zero value and therefore to accepting nothing. See
 	// Offer for why that default is deliberate.
 	Offer Offer `json:"offer"`
+
+	// Restored is set by a restore onto this machine, for what it left out
+	// (SetAgainAfterRestore).
+	Restored *WhatARestoreLeftOut `json:"restored,omitempty"`
 }
 
 // HistoryEntry is one backup run.
@@ -164,9 +168,12 @@ type StatusResponse struct {
 	// nothing on the wire explaining why, which is the common configuration:
 	// a paired machine becomes a destination automatically, and two machines
 	// in one room is what most people will have.
-	LocalDisaster       string         `json:"local_disaster,omitempty"`
-	History             []HistoryEntry `json:"history"`
-	ConsecutiveFailures int            `json:"consecutive_failures"`
+	LocalDisaster string `json:"local_disaster,omitempty"`
+	// SetAgainAfterRestore is what a restore onto this machine left out and
+	// it still lacks, said so a screen can ask the owner for each.
+	SetAgainAfterRestore []string       `json:"set_again_after_restore,omitempty"`
+	History              []HistoryEntry `json:"history"`
+	ConsecutiveFailures  int            `json:"consecutive_failures"`
 }
 
 // ConfigStore persists backup config, history, and delta state.

@@ -78,6 +78,8 @@ type RestoredPayload struct {
 	// archive's sealed_x25519_v1 slots: whether whoever restores is one of the
 	// recipients the archive was sealed to.
 	wordsOpenASealedSlot bool
+	// wasSplit is that holders' shares were needed to open this archive.
+	wasSplit bool
 	// notes are what a restore of this payload has to tell the person.
 	notes []string
 }
@@ -176,6 +178,7 @@ func RestoreFromArchive(data []byte, req OpenRequest) (*RestoredPayload, error) 
 		Manifest:      *manifest,
 		Bundle:        bundle,
 		WriterUnknown: manifest.WrittenBy == "",
+		wasSplit:      len(req.Shares) > 0,
 	}
 	if req.Mnemonic != "" || len(req.BIP39Seed) > 0 {
 		if out.wordsSeed, err = BIP39Seed(req); err != nil {

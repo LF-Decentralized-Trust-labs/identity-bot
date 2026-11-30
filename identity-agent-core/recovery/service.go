@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -176,6 +177,10 @@ type Service struct {
 	// for the identity. Nil leaves the rotation to be recorded before
 	// activation, through RecordRotation.
 	RotateRestored func(identityAID string) (*RotationResult, error)
+	// GiveTheOwnersTheVolume gives the owners whose seal keys are given a way
+	// back into this machine's encrypted volume, as adoption does, and does
+	// nothing where there is no such volume. Nil where nothing can.
+	GiveTheOwnersTheVolume func(sealPublicKeysB64 []string) error
 
 	mu       sync.Mutex
 	sessions map[string]*sessionRecord
@@ -815,7 +820,7 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 		return err
 	}
 	machineSeed := payload.rootSeed() != nil && !payload.TheWordsReproduceItsRootSeed()
-	if err := s.restoreWhoBackupsAreSealedTo(payload, checked, machineSeed); err != nil {
+	if err := s.restoreWhatBackupsNeed(payload, checked, machineSeed); err != nil {
 		return err
 	}
 	kept, err := s.restoreTheDatabase(checked)
@@ -916,35 +921,32 @@ func (s *Service) restoreTheKeyMaterial(payload *RestoredPayload) error {
 	return nil
 }
 
-// restoreWhoBackupsAreSealedTo gives a restored Identity Agent the keys its
-// backups are sealed to.
+// restoreWhatBackupsNeed gives a restored Identity Agent what its backups
+// need and the archive holds, and records what it does not.
 //
-// They are kept with where the machine backs up to, which is the machine's and
-// is not carried as a file, so the archive carries them in a section of their
-// own and that set is restored exactly: every owner's key, not only the one
-// restoring. An archive made before the section existed carries none. For a
-// machine with owners (machineSeed) the restoring owner's key is recorded then,
-// and only if it unwrapped one of this archive's sealed slots, so it is one of
-// the keys the archive was sealed to. Words that opened the archive through any
-// other slot record nothing, and the person is told the machine has no key to
-// seal its backups to.
-func (s *Service) restoreWhoBackupsAreSealedTo(payload *RestoredPayload, checked *checkedPayload, machineSeed bool) error {
-	keys := checked.sealKeys
-	if !checked.sealKeysCarried {
-		if !machineSeed {
-			return nil
-		}
-		if !payload.wordsOpenASealedSlot {
-			payload.notes = append(payload.notes, "This Identity Agent has no key to seal its backups to: "+
-				"the archive does not say whose keys they were, and the words that opened it are not "+
-				"one of them. It sends no backup anywhere until its owner gives it one.")
-			return nil
-		}
-		pub, err := backup.DeriveSealPublicKey(payload.wordsSeed)
-		if err != nil {
-			return fmt.Errorf("derive the restoring owner's seal key: %w", err)
-		}
-		keys = []string{backup.EncodeB64(pub)}
+// The keys its backups are sealed to are kept with where the machine backs up
+// to, which is the machine's and is not carried as a file, so the archive
+// carries them in a section of their own and that set is restored exactly:
+// every owner's key, not only the one restoring. An archive made before the
+// section existed carries none. For a machine with owners (machineSeed) the
+// restoring owner's key is recorded then, and only if it unwrapped one of this
+// archive's sealed slots, so it is one of the keys the archive was sealed to.
+// Words that opened the archive through any other slot record nothing, and the
+// person is told the machine has no key to seal its backups to.
+//
+// Where the machine backs up to, whether and when, and who holds a share of
+// its recovery are not restored. The restore is recorded so status says which
+// of them the machine still lacks (backup.SetAgainAfterRestore), and the
+// person is told at the end of the restore.
+//
+// Where the restored machine keeps its data on an encrypted volume, its owners
+// are given a way back into it with the same keys, as adoption gives them;
+// without one the next change to the volume's measured key loses everything.
+// A failure there leaves the session open to be activated again.
+func (s *Service) restoreWhatBackupsNeed(payload *RestoredPayload, checked *checkedPayload, machineSeed bool) error {
+	keys, err := s.sealKeysToRestore(payload, checked, machineSeed)
+	if err != nil {
+		return err
 	}
 	configs := backup.NewConfigStore(s.DataDir)
 	if s.BackupService != nil && s.BackupService.ConfigStore != nil {
@@ -954,11 +956,49 @@ func (s *Service) restoreWhoBackupsAreSealedTo(payload *RestoredPayload, checked
 	if err != nil {
 		return fmt.Errorf("read who this machine seals its backups to: %w", err)
 	}
-	cfg.SealToPublicKeysB64 = keys
+	if keys != nil {
+		cfg.SealToPublicKeysB64 = keys
+	}
+	cfg.Restored = &backup.WhatARestoreLeftOut{
+		At:       time.Now().UTC().Format(time.RFC3339),
+		WasSplit: payload.wasSplit,
+	}
 	if err := configs.SaveConfig(cfg); err != nil {
 		return fmt.Errorf("record who this machine seals its backups to: %w", err)
 	}
+	if missing := backup.SetAgainAfterRestore(cfg); len(missing) > 0 {
+		payload.notes = append(payload.notes, "These belong to the machine the backup was made on and "+
+			"were not restored, so this Identity Agent needs them again: "+strings.Join(missing, "; ")+".")
+	}
+	if len(cfg.SealToPublicKeysB64) > 0 && s.GiveTheOwnersTheVolume != nil {
+		if err := s.GiveTheOwnersTheVolume(cfg.SealToPublicKeysB64); err != nil {
+			return &ErrRestoreCanBeRetried{Err: fmt.Errorf(
+				"the owners could not be given a way back into this machine's encrypted volume: %w", err)}
+		}
+	}
 	return nil
+}
+
+// sealKeysToRestore is the set of keys restoreWhatBackupsNeed records, or nil
+// for none.
+func (s *Service) sealKeysToRestore(payload *RestoredPayload, checked *checkedPayload, machineSeed bool) ([]string, error) {
+	if checked.sealKeysCarried {
+		return checked.sealKeys, nil
+	}
+	if !machineSeed {
+		return nil, nil
+	}
+	if !payload.wordsOpenASealedSlot {
+		payload.notes = append(payload.notes, "This Identity Agent has no key to seal its backups to: "+
+			"the archive does not say whose keys they were, and the words that opened it are not "+
+			"one of them. It sends no backup anywhere until its owner gives it one.")
+		return nil, nil
+	}
+	pub, err := backup.DeriveSealPublicKey(payload.wordsSeed)
+	if err != nil {
+		return nil, fmt.Errorf("derive the restoring owner's seal key: %w", err)
+	}
+	return []string{backup.EncodeB64(pub)}, nil
 }
 
 // checkedPayload is everything an archive's sections mean, read and validated
