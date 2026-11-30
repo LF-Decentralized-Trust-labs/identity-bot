@@ -207,6 +207,9 @@ pulling one back from a destination (`POST /api/backup/pull/{destID}`) and retri
 recovery archive (`POST /api/recovery/retrieve`) stay owner-only. Each can hand over an
 archive the machine itself, or a passphrase, can open.
 
+Where an Identity Agent's backups are sent stays owner-only too: adding, changing or removing a
+destination, by any route, and signing in to a cloud account for one.
+
 ### Alternatives rejected
 
 **Hand the controller the newest scheduled archive.** Rejected. A scheduled archive on a

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"identity-agent-core/backup"
@@ -218,6 +219,7 @@ func (s *CoreServer) handleBackupPutConfig(w http.ResponseWriter, r *http.Reques
 	// Encoded, not kept, for the same reason: decoding writes into the slices
 	// the stored value already has.
 	wayInBefore, _ := json.Marshal(theWayIn(cfg))
+	wayOutBefore, _ := json.Marshal(theWayOut(cfg))
 
 	// The same aliasing problem, one field deeper.
 	//
@@ -292,17 +294,29 @@ func (s *CoreServer) handleBackupPutConfig(w http.ResponseWriter, r *http.Reques
 	// every archive, the owner's copy included, need shares from holders it
 	// chose.
 	//
+	// Where backups are sent is the owner's too (ADR-050 Amendment 1). A
+	// scheduled archive on a machine with a root seed of its own carries a
+	// slot that seed opens, so a destination a controller chose would receive
+	// archives that are not sealed only to the owner.
+	//
 	// What a controller may still change here cannot open anything or decide
-	// who can: whether and when backups run, which tiers they carry, where
-	// they go (ADR-050 has a controller manage destinations; every archive is
-	// sealed before it leaves), the redundancy warning it has read, and what
-	// this machine offers to hold for others, which PUT /api/backup/offer
-	// already opens to it.
+	// who can, or where an archive goes: whether and when backups run, which
+	// tiers they carry, the Wi-Fi setting, the redundancy warning it has read,
+	// and what this machine offers to hold for others, which
+	// PUT /api/backup/offer already opens to it. Switching enabled off stops
+	// scheduled backups; that is shown in status, and the owner can switch it
+	// back on.
 	if _, isController := TheControllerThatAsked(r); isController {
 		if wayInAfter, _ := json.Marshal(theWayIn(cfg)); !bytes.Equal(wayInAfter, wayInBefore) {
 			writeError(w, http.StatusConflict, "Who must help open a backup is not set here",
 				"who holds a share of this identity's recovery is the owner's decision, made "+
 					"from the device holding the key")
+			return
+		}
+		if wayOutAfter, _ := json.Marshal(theWayOut(cfg)); !bytes.Equal(wayOutAfter, wayOutBefore) {
+			writeError(w, http.StatusConflict, "Where backups go is not set here",
+				"where this identity's backups are sent is the owner's to decide, from the "+
+					"device holding the key")
 			return
 		}
 	}
@@ -324,6 +338,27 @@ func theWayIn(cfg backup.Config) any {
 		Split          backup.HowTheWayInIsSplit
 		RecoveryPreset string
 	}{cfg.Split, cfg.RecoveryPreset}
+}
+
+// theWayOut is where archives are sent: each destination's address and
+// whether it is used, in a fixed order. Its label, the owner's answer about
+// where it sits, and what happened on its last run are left out: none of
+// them sends an archive anywhere.
+func theWayOut(cfg backup.Config) any {
+	type where struct {
+		ID, Type, LocalPath, PairedURL, PairedRole             string
+		CloudProvider, CloudBucket, CloudPrefix, CloudEndpoint string
+		CloudRegion, RemoteURL, CredentialID                   string
+		IAGated, Enabled                                       bool
+	}
+	out := make([]where, 0, len(cfg.Destinations))
+	for _, d := range cfg.Destinations {
+		out = append(out, where{d.ID, string(d.Type), d.LocalPath, d.PairedURL, d.PairedRole,
+			d.CloudProvider, d.CloudBucket, d.CloudPrefix, d.CloudEndpoint,
+			d.CloudRegion, d.RemoteURL, d.CredentialID, d.IAGated, d.Enabled})
+	}
+	slices.SortFunc(out, func(a, b where) int { return strings.Compare(a.ID, b.ID) })
+	return out
 }
 
 type backupDestinationRequest struct {

@@ -177,6 +177,11 @@ func TestTheOwnerOnlyListIsTheOneTheADRRecords(t *testing.T) {
 		"POST /api/recovery/retrieve",
 		"POST /api/backup/export",
 		"POST /api/backup/pull/{destID}",
+		// Where backups are sent, which ADR-050 Amendment 1 keeps the owner's.
+		"POST /api/backup/destinations",
+		"DELETE /api/backup/destinations/{id}",
+		"POST /api/backup/google/start",
+		"POST /api/backup/google/complete",
 		"POST /api/sign",
 		"POST /api/events/signature",
 		// Key events, which ADR-050 lists under who the owner is, prepared and
