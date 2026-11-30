@@ -6,6 +6,7 @@
 ADR-034 (an instance is told who may claim it, before anyone can reach it),
 ADR-036 (a computer you pair with does not publish who you are)
 **Amended:** 2026-11-19 — The owner's proof is also an anchor kept in the owner's own log, made by the identity named as owner (see ADR-087)
+**Amended:** 2026-11-30 — A request to prepare a founding is signed over every field the machine records or acts on (see Amendment 2)
 
 ## Context
 
@@ -167,3 +168,112 @@ or one that cannot be checked, is refused on every machine, and a history nobody
 on a machine that was told whom to expect by whoever set it up. A computer paired from its own
 screen may have no network, so there an unconfirmed history is accepted and recorded, for the owner
 as for the claimant.
+
+## Amendment 2 (2026-11-30): what the claimer signs when it asks a machine to prepare a founding
+
+**Status:** Accepted. **Amends:** Amendment 1, "What is signed". **Relates to:** ADR-030 Amendment 1
+(the text form), ADR-087 decisions 6, 8 and 11 and its Amendment 1 (what an exchange is).
+
+### What changes
+
+Amendment 1 signs the challenge, the claim token, the machine's key and the identities named. The
+same request carries fields that decide the outcome and that nobody signs: the backup seal keys
+(the public keys the machine seals its volume key and its backups to), the owner's encryption keys
+and addresses, and the claimer's public key. Anything in the path could change them. The claim is
+now made in the request to prepare (ADR-087 decision 6), and that request is signed over all of
+them.
+
+### The request
+
+| Request field | In the signed text |
+|---|---|
+| `exchange_id` | `exchange_id` |
+| `adoption_code` | `claim_token` |
+| `owner_aid`, `owner_public_key` (the claimer) | the same names |
+| `founded_owner.aid`, `founded_owner.public_key` | `founded_owner_aid`, `founded_owner_public_key` |
+| `backup_seal_public_keys_b64` | the same name, the keys in the order sent, joined by one comma |
+| `owner_did` (the owner's encryption keys) | `owner_did`, as a digest (below) |
+| `owner_agent_endpoint`, `owner_oobi` (where the owner is reached, and where its key log can be fetched: its OOBI) | the same names |
+| `owner_kel`, `owner_signature`, `founded_owner.kel`, `founded_owner.signature` | not in it |
+
+The text also holds, from the machine's offer and not the request, `challenge`,
+`machine_public_key`, `machine_next_public_key`, `machine_next_post_quantum_digest` and
+`machine_backup_signing_key`.
+
+The key logs are not in the text: each is signed by its own identity's keys, its key in force must
+equal the signed key, and its completeness is put to its witnesses (Amendment 1). A field the
+request does not send is the empty string in the text. A field added to the request later is added
+to the text in the same change. A request with a field not in this table is refused. Inside the
+DID object only the members of its signed form (below) and `kel_sig`, the owner key's signature
+over that form, are allowed. A key log's events are checked as key events, not against this
+table. A JSON key repeated anywhere in the request is refused.
+
+The request has no field choosing between founding as a root and accepting a delegation. Prepare
+founds only a root (ADR-036) and refuses a delegation.
+
+### What is signed
+
+The text uses ADR-030 Amendment 1's form, not Amendment 1's of this ADR, which escapes `<`, `>`
+and `&`: an address holds `&`. Everything else about the form follows ADR-030 Amendment 1, except
+that text that is not valid UTF-8 is refused, never replaced. The claimer signs, with the key its
+own key log puts in force:
+
+```
+{"backup_seal_public_keys_b64":"…","challenge":"…","claim_token":"…","exchange_id":"…","founded_owner_aid":"…","founded_owner_public_key":"…","machine_backup_signing_key":"…","machine_next_post_quantum_digest":"…","machine_next_public_key":"…","machine_public_key":"…","owner_agent_endpoint":"…","owner_aid":"<claimer>","owner_did":"…","owner_oobi":"…","owner_public_key":"…","role":"prepare_founding"}
+```
+
+- `challenge` and the four `machine_` fields are what the machine offered when the exchange began.
+  `machine_backup_signing_key` is the key it signs its own backups with, and
+  `machine_next_post_quantum_digest` is the digest of its post-quantum next key (ADR-087
+  Amendment 1).
+- Each backup seal key is standard base64 of a 32-byte key, so it holds no comma.
+- `owner_did` is the lowercase hex SHA-256 of the bytes the owner's key signs to vouch for its
+  encryption keys: `IA-DIDCOMM-KEYS-V1`, then the identifier, the two signing keys, the two
+  encryption keys and the cipher suite, each preceded by its length in bytes as four bytes,
+  big-endian. Hashing that one existing byte form binds every field in it.
+
+**A separately named founding owner signs the same object** with `role` set to `founded_owner`. It
+agrees to the whole founding and to this claimer, who is named as `owner_aid`.
+
+### What the machine checks at prepare, in order
+
+0. The machine may found an identity where it runs, with its root seed protected, and has not
+   founded one already.
+1. The claim token matches (ADR-034). It is checked first, as today, so a caller without it learns
+   nothing about whether the rest of its request was well formed.
+2. The claimer is the identity the machine was told to expect.
+3. No field outside the table, and no repeated key.
+4. Each backup seal key is well formed.
+5. The exchange identifier is the one the machine offered.
+6. The claimer's key log and signature, as Amendment 1 checks them.
+7. Where a founding owner is named: it is not the claimer, its key log and signature are checked
+   the same way, and its log anchors nothing yet (ADR-087 decisions 6 and 8).
+8. The identifier inside `owner_did` is the owner identity: the founding owner where one is named,
+   and otherwise the claimer.
+9. Each history is put to its witnesses, as Amendment 1 says.
+10. The machine writes the exchange down (ADR-034 Amendment 1), then answers.
+
+A prepare naming any exchange but the one offered is refused. The same signed text again is
+answered with the same prepared event, or as expired after expiry (ADR-087 Amendment 1). A
+different signed text for the same exchange is refused.
+
+### What the commit carries
+
+The exchange's identifier and the owner identity's key log: the founding owner's where one is
+named (ADR-087 decision 11), and otherwise the claimer's. It needs no further signature. The
+machine commits only the bytes it prepared, and the log's anchor is the owner identity's own
+signature over exactly those bytes (ADR-087 decision 1). The rest of the commit's rules are in
+ADR-087 Amendment 1.
+
+### What stays as it was
+
+Amendment 1 said its claim's bytes "do not change". That held until this amendment. From it, none
+of Amendment 1's three inputs is accepted for a founding. Its refusals and its witness check stand,
+applied at prepare.
+
+### What existing deployments must do
+
+An owner's device and a machine update together, as ADR-087 already requires. Two test vectors
+accompany the implementation: the claimer's text and signature for a founding that names no
+separate owner, and the claimer's and the founding owner's for one that does, each with an address
+that holds `&`.
