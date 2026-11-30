@@ -22,6 +22,7 @@ import (
 	"identity-agent-core/login"
 	"identity-agent-core/ownership"
 	"identity-agent-core/store"
+	"identity-agent-core/witness"
 )
 
 // Two Identity Agents an owner identity might be asked to anchor, and a later
@@ -52,10 +53,25 @@ func restartedOver(t *testing.T, was *CoreServer) *CoreServer {
 	s.KeriDriver = eng
 	s.EndpointService = endpoint.New(nil, 0)
 	// What the witnesses are is carried over: a stand-in where the test gave
-	// one, and otherwise what a running core has.
+	// one, and otherwise what a running core has, a witness service of its own
+	// over the store, wired as New wires it, where the core had one.
 	s.ownerLog.witnesses = was.ownerLog.witnesses
+	if was.WitnessService != nil {
+		s.WitnessService = aWitnessServiceFor(t, s)
+	}
 	s.reloadKeyLogs()
 	return s
+}
+
+// aWitnessServiceFor is a witness service over s's store, reading key logs
+// from it as New wires it, stopped when the test ends.
+func aWitnessServiceFor(t *testing.T, s *CoreServer) *witness.Service {
+	t.Helper()
+	sq := s.DataStore.(*store.SQLiteStore)
+	svc := witness.NewService(witness.NewSQLiteStore(sq.DB()), sq, s.KeriDriver, witness.BackendDesktop)
+	svc.KeyLogOf = s.keyLogOf
+	t.Cleanup(func() { svc.Stop(); svc.Wait() })
+	return svc
 }
 
 // witnessesThatAgree stands in for an owner identity's witnesses: they hold
@@ -69,6 +85,17 @@ func (witnessesThatAgree) continuesFromWhatTheyHold(string, *drivers.DriverKelRe
 }
 
 func (witnessesThatAgree) await(string, int) error { return nil }
+
+// witnessesThatHoldItOtherwise stand in for an owner identity's witnesses
+// that hold its log further than this device keeps it, so the writer extends
+// nothing, and finishes no reservation.
+type witnessesThatHoldItOtherwise struct{}
+
+func (witnessesThatHoldItOtherwise) continuesFromWhatTheyHold(string, *drivers.DriverKelResponse) error {
+	return errOwnerLogHeldOtherwise
+}
+
+func (witnessesThatHoldItOtherwise) await(string, int) error { return nil }
 
 // withWitnessesStandingIn has s's owner log writer ask witnessesThatAgree.
 func withWitnessesStandingIn(s *CoreServer) *CoreServer {
@@ -111,7 +138,8 @@ func restoredFrom(t *testing.T, s *CoreServer, backup string) *CoreServer {
 	if err := copyFile(backup, filepath.Join(dir, "identity.db")); err != nil {
 		t.Fatal(err)
 	}
-	return restartedOver(t, &CoreServer{DataDir: dir, ownerLog: ownerLogState{witnesses: s.ownerLog.witnesses}})
+	return restartedOver(t, &CoreServer{DataDir: dir, ownerLog: ownerLogState{witnesses: s.ownerLog.witnesses},
+		WitnessService: s.WitnessService})
 }
 
 func copyFile(from, to string) error {
@@ -508,56 +536,29 @@ func TestAGivenUpOwnerIdentityAnchorsNothingAndSignsNoOwnerRequestAndStillSignsI
 	}
 }
 
-// A running core extends no owner log yet: nothing can ask an owner
-// identity's witnesses for their copy of its log, so the writer refuses
-// before it reserves or signs anything. This is the case that refusal is
-// for: an owner identity minted, the database backed up, a machine anchored,
-// the database replaced by the backup and the core started again, and a
-// second machine anchored. Neither anchor is made, and the log holds one
-// event in every copy. A reservation left waiting in a database is not
-// finished at start either.
-func TestARunningCoreRefusesToExtendAnOwnerLogUntilItsWitnessesCanBeAsked(t *testing.T) {
-	s := adoptingOwner(t)
-	owner := mintedOwnerOf(t, s, machineKindIndividual)
-	backup := backupOf(t, s)
-
-	if _, err := s.anchorInOwnerLog(owner, aMachine, 0, aMachine); !errors.Is(err, errOwnerLogWitnessesNotYetAskable) {
-		t.Fatalf("a running core anchored a machine without asking the witnesses: %v", err)
-	}
-	if res, _ := s.DataStore.OwnerLogReservations(owner); len(res) != 0 {
-		t.Fatalf("%d places were reserved", len(res))
-	}
-	if kept := keptOwnerLog(t, s, owner); len(kept) != 1 {
-		t.Fatalf("the kept log has %d events", len(kept))
-	}
-
-	restored := restoredFrom(t, s, backup)
-	if _, err := restored.anchorInOwnerLog(owner, anotherMachine, 0, anotherMachine); !errors.Is(err, errOwnerLogWitnessesNotYetAskable) {
-		t.Fatalf("a core restored from the backup anchored a machine without asking the witnesses: %v", err)
-	}
-	if kept := keptOwnerLog(t, restored, owner); len(kept) != 1 {
-		t.Fatalf("the restored log has %d events", len(kept))
-	}
-
-	// A reservation left waiting, as a database restored from elsewhere can
-	// hold one: the core starts and does not sign it.
+// A reservation left waiting when the core stopped is finished when it starts
+// again, by a running core with no stand-in: the owner identity names no
+// witnesses here, so nothing holds its log otherwise, and the kept log is
+// enough (ADR-087 decisions 4 and 10). Where its witnesses hold the log
+// otherwise, it stays waiting (aReservationLeftWaiting).
+func TestARunningCoreFinishesAReservationLeftWaitingWhenItStarts(t *testing.T) {
 	waiting := withWitnessesStandingIn(adoptingOwner(t))
-	other := mintedOwnerOf(t, waiting, machineKindIndividual)
+	owner := mintedOwnerOf(t, waiting, machineKindIndividual)
 	waiting.ownerLog.stopAt = func(at ownerLogStep) error {
 		if at == ownerLogReserved {
 			return errTheDeviceStopped
 		}
 		return nil
 	}
-	if _, err := waiting.anchorInOwnerLog(other, aMachine, 0, aMachine); !errors.Is(err, errTheDeviceStopped) {
+	if _, err := waiting.anchorInOwnerLog(owner, aMachine, 0, aMachine); !errors.Is(err, errTheDeviceStopped) {
 		t.Fatal(err)
 	}
 	waiting.ownerLog.witnesses = nil
 	started := restartedOver(t, waiting)
-	if kept := keptOwnerLog(t, started, other); len(kept) != 1 {
-		t.Fatalf("a running core finished a reservation without asking the witnesses: %d kept", len(kept))
+	if kept := keptOwnerLog(t, started, owner); len(kept) != 2 {
+		t.Fatalf("the reservation was not finished when the core started: %d kept", len(kept))
 	}
-	if res, _ := started.DataStore.OwnerLogReservations(other); len(res) != 1 || res[0].State != store.OwnerLogReserved {
+	if res, _ := started.DataStore.OwnerLogReservations(owner); len(res) != 1 || res[0].State != store.OwnerLogDone {
 		t.Fatalf("the reservation is %+v", res)
 	}
 }
@@ -737,9 +738,10 @@ func TestTheSignerSignsNothingWhenTheRecordOfOwnerIdentitiesCannotBeRead(t *test
 	}
 }
 
-// aReservationLeftWaiting is a core started, as a running core is, over a
-// database holding a reservation at place 1 of an owner identity's log whose
-// event was never signed. It returns the core, the owner identity and the
+// aReservationLeftWaiting is a core started over a database holding a
+// reservation at place 1 of an owner identity's log whose event was never
+// signed, and left waiting because the owner identity's witnesses hold its log
+// otherwise than it is kept. It returns the core, the owner identity and the
 // name the engine holds its log under.
 func aReservationLeftWaiting(t *testing.T) (*CoreServer, string, string) {
 	t.Helper()
@@ -754,7 +756,7 @@ func aReservationLeftWaiting(t *testing.T) (*CoreServer, string, string) {
 	if _, err := waiting.anchorInOwnerLog(owner, aMachine, 0, aMachine); !errors.Is(err, errTheDeviceStopped) {
 		t.Fatal(err)
 	}
-	waiting.ownerLog.witnesses = nil
+	waiting.ownerLog.witnesses = witnessesThatHoldItOtherwise{}
 	started := restartedOver(t, waiting)
 	name, held, err := started.KeriDriver.(ownerLogEngine).NameHolding(owner)
 	if err != nil || !held {
@@ -955,8 +957,8 @@ func TestAnEventKeptAndNotQueuedIsQueuedWhenTheCoreStarts(t *testing.T) {
 		t.Fatal("the event kept was not queued when the core started again")
 	}
 
-	// A core whose witnesses cannot be asked yet starts all the same, and
-	// holds the log.
+	// A core that asks the owner identity's own witnesses starts all the
+	// same, and holds the log.
 	s.ownerLog.witnesses = nil
 	started := restartedOver(t, s)
 	if _, _, err := started.heldOwnerLog(owner); err != nil {

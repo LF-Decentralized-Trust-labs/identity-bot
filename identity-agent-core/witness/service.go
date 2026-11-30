@@ -250,7 +250,7 @@ func (s *Service) defaultFetchEvent(ctx context.Context, url string) (SignedEven
 	if err != nil {
 		return SignedEvent{}, err
 	}
-	s.SignRead(req)
+	s.proveRead(req)
 	resp, err := s.guardedGet(req)
 	if err != nil {
 		return SignedEvent{}, err
@@ -290,6 +290,7 @@ func (s *Service) EventAt(aid string, sn int) (SignedEvent, error) {
 // identity's key log. What comes back is only a candidate: the asker checks
 // it extends its own key log and is signed by the identity's key.
 func (s *Service) EventsHeldAt(ctx context.Context, aid string, sn int, designated []string) []SignedEvent {
+	ctx = s.presentingInception(ctx, aid)
 	targets := s.designatedTargets(designated)
 	var out []SignedEvent
 	for _, key := range designated {
@@ -313,7 +314,7 @@ func (s *Service) defaultFetchTip(ctx context.Context, url string) (TipAnswer, e
 	if err != nil {
 		return TipAnswer{}, err
 	}
-	s.SignRead(req)
+	s.proveRead(req)
 	resp, err := s.guardedGet(req)
 	if err != nil {
 		return TipAnswer{}, err
@@ -384,6 +385,7 @@ func (s *Service) KelTip(aid, nonce string, mayRead bool) (TipAnswer, error) {
 // askTip asks one witness for its tip with a fresh nonce, and believes the
 // answer only when it carries that nonce and is signed by that witness's key.
 func (s *Service) askTip(ctx context.Context, w witnessTarget, key, aid string) (HeldTip, bool) {
+	ctx = s.presentingInception(ctx, aid)
 	nonceBytes := make([]byte, 16)
 	if _, err := rand.Read(nonceBytes); err != nil {
 		return HeldTip{}, false
@@ -395,6 +397,73 @@ func (s *Service) askTip(ctx context.Context, w witnessTarget, key, aid string) 
 		return HeldTip{}, false
 	}
 	return heldTipOf(aid, key, nonce, answer)
+}
+
+// presentedInception is the context key under which a read of a key log
+// carries the inception it presents (HeaderInception), and whose log that is.
+type presentedInception struct{}
+
+// presented is the inception a read presents, and the identity whose log it
+// founds.
+type presented struct {
+	aid, proof string
+}
+
+// presentingInception is ctx carrying the inception of aid's key log, as
+// this Identity Agent keeps it, for the reads made under it to present.
+//
+// A read signed by this Identity Agent's own identity (SignRead) is answered
+// for that identity's log alone. A pairwise identity this Identity Agent
+// holds, such as an owner identity, has a log of its own, and a witness
+// answers a read of it as for a log not held unless the reader presents its
+// inception (MayRead). Its controller can always present it, so a read of a
+// log kept here does, and is answered with what the witness really holds.
+// Nothing is presented for a log not kept here.
+func (s *Service) presentingInception(ctx context.Context, aid string) context.Context {
+	if s.KeyLogOf == nil {
+		return ctx
+	}
+	events, err := s.KeyLogOf(aid)
+	if err != nil || len(events) == 0 {
+		return ctx
+	}
+	proof, ok := inceptionHeader(events[0])
+	if !ok {
+		return ctx
+	}
+	return context.WithValue(ctx, presentedInception{}, presented{aid: aid, proof: proof})
+}
+
+// proveRead adds to req what lets a witness answer it. A read of a log whose
+// inception it presents, other than this Identity Agent's own identity's,
+// carries that inception alone: signing it as the reader as well would tell
+// the witness of a pairwise identity which identity controls it, and a
+// pairwise identity is never linked to the root by its own reads. Any other
+// read is signed as the reader (SignRead), and presents an inception where it
+// has one.
+func (s *Service) proveRead(req *http.Request) {
+	p, ok := req.Context().Value(presentedInception{}).(presented)
+	// Only for the log the request reads: an inception paired with another
+	// identity's read proves nothing, and would show that log to the witness.
+	ok = ok && logRead(req) == p.aid
+	if ok {
+		req.Header.Set(HeaderInception, p.proof)
+		if p.aid != s.ourAID() {
+			return
+		}
+	}
+	s.SignRead(req)
+}
+
+// logRead is the identifier whose key log req reads (/witness/kel/{aid}/...),
+// or "" for a request that reads none.
+func logRead(req *http.Request) string {
+	_, rest, found := strings.Cut(req.URL.Path, "/witness/kel/")
+	if !found {
+		return ""
+	}
+	aid, _, _ := strings.Cut(rest, "/")
+	return aid
 }
 
 // AskedTip is a witness's signed answer with the nonce it was asked with.

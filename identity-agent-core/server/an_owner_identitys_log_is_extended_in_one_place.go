@@ -29,7 +29,7 @@ import (
 // this order, for one owner identity at a time:
 //
 //  1. Finish any reservation left waiting, by signing the bytes it holds,
-//     where the witnesses agree with the kept log and those bytes still
+//     where no witness holds the log further or otherwise and those bytes still
 //     follow it.
 //  2. Answer with the event already in the log if it anchors what is asked.
 //  3. Check the kept log against the tip the witnesses hold.
@@ -55,14 +55,12 @@ import (
 // the same root seed, finds no reservation at a place the first copy already
 // used, and would sign a different event there. Only the owner identity's
 // witnesses hold the log both copies extend, so the rule across copies is
-// theirs to keep (ADR-087 decisions 10 and 12): the writer continues only
-// from a log the witnesses' tip agrees with, and sends every event it keeps
-// to them.
-//
-// Neither can be done yet. So the writer depends on both through
-// ownerLogWitnesses, whose value in a running core is witnessesNotYetAskable:
-// it refuses, and the writer signs nothing in a running core until a real
-// check and a real queue replace it. Tests supply a stand-in.
+// theirs to keep (ADR-087 decisions 10 and 12): the writer does not continue
+// from a log an answering witness holds further or otherwise, and sends every
+// event it keeps to them. The writer depends on both through
+// ownerLogWitnesses, whose value in a running core asks the owner identity's
+// own witnesses (an_owner_logs_witnesses_are_asked_and_kept_up_to_date.go).
+// A test can supply a stand-in.
 //
 // The check cannot be passed by. The engine holds every owner log, so that
 // it can extend one, and the engine's signer is where an owner identity's
@@ -95,7 +93,7 @@ type ownerLogState struct {
 	// there by returning an error.
 	stopAt func(ownerLogStep) error
 	// witnesses is what the writer asks of an owner identity's witnesses.
-	// Left unset, as it is in a running core, it is witnessesNotYetAskable.
+	// Left unset, as it is in a running core, it is ownerLogWitnessesOf.
 	// Only a test sets it.
 	witnesses ownerLogWitnesses
 	// permits holds, by owner identity, the one signing the writer has just
@@ -123,13 +121,16 @@ var errOwnerLogSigningNotPermitted = errors.New("an owner identity's key signs a
 // log. A reservation keeps one event to a place within one database; these
 // keep it across every copy of the log (ADR-087 decisions 10 and 12).
 type ownerLogWitnesses interface {
-	// continuesFromWhatTheyHold returns nil only when the kept log, as the
-	// engine holds it, is the log the owner identity's witnesses hold: the
-	// tip they answer with is its tip. With no answer from them it refuses.
+	// continuesFromWhatTheyHold refuses when a witness of the owner identity
+	// answers with a tip the kept log, as the engine holds it, does not hold:
+	// past its end, or another digest at one of its places. A witness that
+	// holds less agrees. Silence from every witness, or a log that names none,
+	// is not a refusal: the kept log is this device's own copy, and is enough
+	// to anchor on (ADR-087 decisions 4, 10 and 12).
 	continuesFromWhatTheyHold(owner string, kept *drivers.DriverKelResponse) error
 	// await queues an event kept in the owner identity's log to be sent to
-	// its witnesses, and sent again across restarts until each has receipted
-	// it.
+	// its witnesses, and sent again, across restarts, until each signs a tip
+	// that is the kept log's last event.
 	//
 	// It is asked more than once for one event, and must queue that event
 	// once however often it is asked. The writer asks for an event only after
@@ -141,28 +142,11 @@ type ownerLogWitnesses interface {
 	await(owner string, sn int) error
 }
 
-// errOwnerLogWitnessesNotYetAskable is why a running core extends no owner
-// log yet.
-var errOwnerLogWitnessesNotYetAskable = errors.New("an owner identity's key log cannot be extended " +
-	"until the copy its witnesses hold can be checked and each event sent to them")
-
-// witnessesNotYetAskable is the value of ownerLogWitnesses in a running core.
-// Nothing asks an owner identity's witnesses for their tip yet, and nothing
-// queues an event for them, so it refuses both, and with them every
-// signature of the writer.
-type witnessesNotYetAskable struct{}
-
-func (witnessesNotYetAskable) continuesFromWhatTheyHold(string, *drivers.DriverKelResponse) error {
-	return errOwnerLogWitnessesNotYetAskable
-}
-
-func (witnessesNotYetAskable) await(string, int) error { return errOwnerLogWitnessesNotYetAskable }
-
 // ownerLogWitnesses is what the writer asks of the witnesses: the value a
-// test supplied, or in a running core witnessesNotYetAskable.
+// test supplied, or in a running core the owner identity's own witnesses.
 func (s *CoreServer) ownerLogWitnesses() ownerLogWitnesses {
 	if s.ownerLog.witnesses == nil {
-		return witnessesNotYetAskable{}
+		return ownerLogWitnessesOf{s}
 	}
 	return s.ownerLog.witnesses
 }
@@ -225,8 +209,8 @@ func (s *CoreServer) ownerLogStop(step ownerLogStep) error {
 // the set before it.
 //
 // And in every case the witness check of decision 10 is a precondition: the
-// log this writer continues from must be the one owner's witnesses hold.
-// The writer asks ownerLogWitnesses for it itself, and refuses without it.
+// log this writer continues from must not be one owner's witnesses hold
+// further or otherwise. The writer asks ownerLogWitnesses for it itself.
 func (s *CoreServer) anchorInOwnerLog(owner, m string, sealedSN int, sealedSAID string) (*ownerLogEvent, error) {
 	if !isASelfAddressingIdentifier(m) || !isASelfAddressingIdentifier(sealedSAID) || sealedSN < 0 {
 		return nil, fmt.Errorf("an anchor names an Identity Agent, a sequence number and the digest of its event")
@@ -321,8 +305,8 @@ func (s *CoreServer) anchorInOwnerLog(owner, m string, sealedSN int, sealedSAID 
 // finishReservedOwnerLogEvents signs and keeps every event of owner's log
 // that was reserved and not yet kept: what a device that stopped between
 // reserving and keeping left behind. The bytes signed are the bytes reserved,
-// and only where the witnesses' copy of the log agrees with the kept one: a
-// reservation can be left by a database restored from elsewhere.
+// and only where no witness holds the log further or otherwise than it is
+// kept: a reservation can be left by a database restored from elsewhere.
 func (s *CoreServer) finishReservedOwnerLogEvents(eng ownerLogEngine, name, owner string) (int, error) {
 	reserved, err := s.DataStore.OwnerLogReservations(owner)
 	if err != nil {
@@ -663,7 +647,14 @@ func (s *CoreServer) reloadOwnerLogs() {
 		}
 		if err == nil {
 			s.servedOwnerLogFollowsTheKeptOne(id.AID)
-			if kel, err := s.KeriDriver.GetKel(name); err != nil {
+			// A duplicitous owner identity's log is not queued: nothing more
+			// is sent as it, and it is not used again (ADR-087 decision 10).
+			// A given-up one is: a machine may still publish the event it
+			// anchored (decision 7), so the events it already kept reach its
+			// witnesses, and its job ends as any other.
+			if id.DuplicitousAt != nil {
+				log.Printf("[owner-log] %s is recorded as duplicitous, so its key log is not sent to its witnesses", id.AID)
+			} else if kel, err := s.KeriDriver.GetKel(name); err != nil {
 				log.Printf("[owner-log] the key log of %s could not be read to queue it for its witnesses: %v", id.AID, err)
 			} else if err := s.queueKeptOwnerLogEvents(id.AID, kel); err != nil {
 				// Not lost: it is asked for again at the next start, and when
