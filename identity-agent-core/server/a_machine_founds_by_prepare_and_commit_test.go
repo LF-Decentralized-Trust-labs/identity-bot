@@ -521,6 +521,14 @@ func TestAMachineBeingFoundedTakesNoBackup(t *testing.T) {
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("a machine being founded took a backup: %d %s", rec.Code, rec.Body.String())
 	}
+	rec = httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/backup/owners-copy", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Header.Set(LocalOwnerSecretHeader, testOwnerSecret)
+	m.handleBackupOwnersCopy(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("a machine being founded handed over an owner's copy: %d %s", rec.Code, rec.Body.String())
+	}
 }
 
 // While a founding is prepared the provisioning routes say so: the offer

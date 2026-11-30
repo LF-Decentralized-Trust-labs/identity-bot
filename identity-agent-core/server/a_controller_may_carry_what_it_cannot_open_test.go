@@ -22,6 +22,10 @@ const ownersCopyRoute = "/api/backup/owners-copy"
 // aRentedMachine is an Identity Agent with a root seed of its own and a store
 // to back up. When owned, it was given the owner's key to seal backups to, as
 // adoption gives it; the owner's recovery phrase is sealTestMnemonic.
+// rentedMachineAID is the identity aRentedMachine founded, which a controller's
+// request names as the Identity Agent it is for.
+const rentedMachineAID = "EARentedMachinesOwnIdentity00000000000000000"
+
 func aRentedMachine(t *testing.T, owned bool, own byte) *CoreServer {
 	t.Helper()
 	s := newAuthTestServer(t)
@@ -33,6 +37,15 @@ func aRentedMachine(t *testing.T, owned bool, own byte) *CoreServer {
 	s.DataStore = ds
 	machineSeed := bytes.Repeat([]byte{own}, 64)
 	if err := secureenclave.StoreDeviceLocalSeed(s.DataDir, machineSeed); err != nil {
+		t.Fatal(err)
+	}
+	// A machine that takes backups is founded: it holds the identity its own
+	// seed derives.
+	key, err := deviceFoundingPath.SigningSeed(machineSeed, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ds.SaveIdentity(store.IdentityState{AID: rentedMachineAID, PublicKey: verkeyOf(key)}); err != nil {
 		t.Fatal(err)
 	}
 	if owned {
@@ -68,7 +81,7 @@ func TestAControllerCarriesHomeABackupOnlyTheOwnerCanOpen(t *testing.T) {
 
 	aid, seed := anAuthorisedMachine(t, s, GradeEnrolled)
 	w := httptest.NewRecorder()
-	s.buildRouter().ServeHTTP(w, asThatMachine(t, aid, "POST", ownersCopyRoute, "", seed, "", time.Time{}))
+	s.buildRouter().ServeHTTP(w, asThatMachineTo(t, rentedMachineAID, aid, "POST", ownersCopyRoute, "", seed, "", time.Time{}))
 	if w.Code != http.StatusOK {
 		t.Fatalf("an honest controller was refused the owner's backup: %d %s", w.Code, w.Body)
 	}
@@ -124,7 +137,7 @@ func TestAnArchiveTheMachineCanOpenIsNotHandedToAController(t *testing.T) {
 	s := aRentedMachine(t, false, 8)
 	aid, seed := anAuthorisedMachine(t, s, GradeEnrolled)
 	w := httptest.NewRecorder()
-	s.buildRouter().ServeHTTP(w, asThatMachine(t, aid, "POST", ownersCopyRoute, "", seed, "", time.Time{}))
+	s.buildRouter().ServeHTTP(w, asThatMachineTo(t, rentedMachineAID, aid, "POST", ownersCopyRoute, "", seed, "", time.Time{}))
 	if w.Code != http.StatusConflict {
 		t.Fatalf("expected a refusal, got %d (%d bytes)", w.Code, w.Body.Len())
 	}
@@ -144,7 +157,7 @@ func TestOnlyThisMachinesOwnerAndControllersGetItsCopy(t *testing.T) {
 	aid, seed := anAuthorisedMachine(t, a, GradeEnrolled)
 
 	w := httptest.NewRecorder()
-	b.buildRouter().ServeHTTP(w, asThatMachine(t, aid, "POST", ownersCopyRoute, "", seed, "", time.Time{}))
+	b.buildRouter().ServeHTTP(w, asThatMachineTo(t, rentedMachineAID, aid, "POST", ownersCopyRoute, "", seed, "", time.Time{}))
 	if w.Code != http.StatusUnauthorized && w.Code != http.StatusForbidden {
 		t.Fatalf("a controller of another machine got %d", w.Code)
 	}
