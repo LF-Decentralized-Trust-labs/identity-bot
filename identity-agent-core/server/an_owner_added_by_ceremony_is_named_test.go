@@ -172,6 +172,7 @@ func TestRedeemingACeremonyInviteThroughTheRouteNamesTheOwner(t *testing.T) {
 	oobi := anOwnersAddress(t, s, owner, key)
 	proof, err := login.SignString(string(SignerRedeemSigningInput(SignerAcceptance{
 		InviteToken: "tok-a", PairwiseAID: owner, PublicKey: key, NextPublicKey: "DNEXT", OOBI: oobi,
+		Name: row.Name, VouchSig: row.VouchSig, VouchPayload: row.VouchPayload,
 	})), seed)
 	if err != nil {
 		t.Fatal(err)

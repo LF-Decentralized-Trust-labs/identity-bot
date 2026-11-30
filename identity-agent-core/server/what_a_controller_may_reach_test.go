@@ -560,7 +560,7 @@ func TestAFoundingInviteCannotReplaceAnOwnerWhoAlreadyExists(t *testing.T) {
 		t.Fatal("a founding invite replaced an owner who already existed, so anyone " +
 			"holding an unredeemed token owns this agent")
 	}
-	if errors.Is(err, errRedeemNotProven) {
+	if errors.Is(err, ErrRedeemNotProven) {
 		t.Fatalf("refused for the proof, so the seal was never tested: %v", err)
 	}
 
@@ -807,7 +807,7 @@ func TestAnOwnerCannotBeResealedUnderTheSameNameWithANewKey(t *testing.T) {
 	// in force, so what refuses it is the seal and not the proof.
 	if _, err := s.AcceptFoundingSigner(aProvenAcceptance(t, "a-token", owner)); err == nil {
 		t.Fatal("the owner was re-sealed under the same name with a different key")
-	} else if errors.Is(err, errRedeemNotProven) {
+	} else if errors.Is(err, ErrRedeemNotProven) {
 		t.Fatalf("refused for the proof, so the seal was never tested: %v", err)
 	}
 
@@ -891,7 +891,7 @@ func TestAFoundingInviteCannotSealSomebodyTheLogNeverNamed(t *testing.T) {
 	if _, err := s.AcceptFoundingSigner(aProvenAcceptance(t, "a-token", aPairwiseIdentityFrom(t, 190))); err == nil {
 		t.Fatal("a founding invite sealed an identity the inception never named, " +
 			"taking the slot the real founder needs")
-	} else if errors.Is(err, errRedeemNotProven) {
+	} else if errors.Is(err, ErrRedeemNotProven) {
 		t.Fatalf("refused for the proof, so the anchor was never tested: %v", err)
 	}
 

@@ -241,25 +241,18 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 			AfterNextPublicKey:         afterNextPub,
 			AfterNextPostQuantumDigest: afterNextPQ,
 		},
+		VouchSig:               vouchSig,
+		VouchPayload:           string(vouchPayload),
 		BackupSealPublicKeyB64: sealKey,
 		OOBI:                   rel.RelayOOBI,
 		MachineOwnerAID:        machineOwnerAID,
 	}
-	ownerSig, err := login.SignString(string(SignerRedeemSigningInput(acceptance)), seed)
-	if err != nil {
-		return nil, fmt.Errorf("sign the redeem: %w", err)
-	}
-	ownerKEL, err := s.relationshipKeyLogRecords(rel, seed)
-	if err != nil {
-		return nil, fmt.Errorf("the key log the organisation checks this redeem against: %w", err)
-	}
-
 	fieldsSent := disclosureBody(fields, profile, map[string]string{
 		"pairwise_aid":          acceptance.PairwiseAID,
 		"machine_owner_aid":     acceptance.MachineOwnerAID,
 		"oobi":                  acceptance.OOBI,
-		"vouch_sig":             vouchSig,
-		"vouch_payload":         string(vouchPayload),
+		"vouch_sig":             acceptance.VouchSig,
+		"vouch_payload":         acceptance.VouchPayload,
 		"public_key":            acceptance.PublicKey,
 		"next_public_key":       acceptance.NextPublicKey,
 		"after_next_public_key": acceptance.AfterNextPublicKey,
@@ -268,8 +261,20 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 		"next_post_quantum_digest":       acceptance.NextPostQuantumDigest,
 		"after_next_post_quantum_digest": acceptance.AfterNextPostQuantumDigest,
 		"backup_seal_public_key_b64":     acceptance.BackupSealPublicKeyB64,
-		"owner_signature":                ownerSig,
 	})
+	// The name is whatever the disclosure put in the request (nothing, when
+	// the action does not declare it), so it is read back from there: what is
+	// signed has to be exactly what is sent.
+	acceptance.Name = fieldsSent["name"]
+	ownerSig, err := login.SignString(string(SignerRedeemSigningInput(acceptance)), seed)
+	if err != nil {
+		return nil, fmt.Errorf("sign the redeem: %w", err)
+	}
+	ownerKEL, err := s.relationshipKeyLogRecords(rel, seed)
+	if err != nil {
+		return nil, fmt.Errorf("the key log the organisation checks this redeem against: %w", err)
+	}
+	fieldsSent["owner_signature"] = ownerSig
 	redeem := make(map[string]interface{}, len(fieldsSent)+1)
 	for k, v := range fieldsSent {
 		redeem[k] = v

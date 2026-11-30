@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -17,6 +18,7 @@ import (
 	"identity-agent-core/login"
 
 	"github.com/go-chi/chi/v5"
+	keri "github.com/grapeid/keri-go"
 )
 
 // Redeeming a founding invite proves control of the identity it names.
@@ -64,23 +66,36 @@ func aPairwiseIdentityFrom(t *testing.T, b byte) aPairwiseIdentity {
 // signer and presenting id's key log. An honest device signs as itself.
 func redeemBody(t *testing.T, token string, id aPairwiseIdentity, signer []byte) map[string]interface{} {
 	t.Helper()
-	a := SignerAcceptance{
+	return signedRedeem(t, SignerAcceptance{
 		InviteToken:   token,
 		PairwiseAID:   id.aid,
 		PublicKey:     id.key,
 		NextPublicKey: "DNEXTKEYNOTCHECKEDHERE",
-	}
-	sig, err := login.SignString(string(SignerRedeemSigningInput(a)), signer)
-	if err != nil {
-		t.Fatal(err)
-	}
+		Name:          "Sam Founder",
+		VouchSig:      "a vouch the founding path does not read",
+		VouchPayload:  "{}",
+		OwnerKEL:      id.kel,
+	}, func(text []byte) string {
+		sig, err := login.SignString(string(text), signer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sig
+	})
+}
+
+// signedRedeem is the request body for a, with its signed text signed by sign.
+func signedRedeem(t *testing.T, a SignerAcceptance, sign func([]byte) string) map[string]interface{} {
+	t.Helper()
 	return map[string]interface{}{
 		"pairwise_aid":    a.PairwiseAID,
+		"name":            a.Name,
 		"public_key":      a.PublicKey,
 		"next_public_key": a.NextPublicKey,
-		"vouch_sig":       "a vouch the founding path does not read",
-		"owner_kel":       id.kel,
-		"owner_signature": sig,
+		"vouch_sig":       a.VouchSig,
+		"vouch_payload":   a.VouchPayload,
+		"owner_kel":       a.OwnerKEL,
+		"owner_signature": sign(SignerRedeemSigningInput(a)),
 	}
 }
 
@@ -244,34 +259,55 @@ func TestALogThatVerifiesButWhoseKeyDidNotSignIsRefused(t *testing.T) {
 	})
 }
 
-// What the owner signs covers every field that decides what is recorded, so
-// none of them can be changed on the way while the signature still verifies.
+// What the owner signs covers every field the redeem receives, so none of them
+// can be changed on the way while the signature still verifies.
+//
+// The fields are read from signerRedeemRequest itself, the type the route
+// decodes and records from, so a field added there and not passed into what is
+// signed fails here without anybody remembering to list it.
 func TestEveryFieldTheRedeemRecordsIsSigned(t *testing.T) {
-	base := SignerAcceptance{
-		InviteToken: "t", PairwiseAID: "E1", PublicKey: "D1", NextPublicKey: "D2",
-		CeremonyExtras: CeremonyExtras{
-			NextPostQuantumDigest: "q1", AfterNextPublicKey: "D3", AfterNextPostQuantumDigest: "q2",
-		},
-		BackupSealPublicKeyB64: "b", OOBI: "o", MachineOwnerAID: "m",
+	proof := map[string]bool{"owner_kel": true, "owner_signature": true}
+	var tags []string
+	var walk func(reflect.Type, []int)
+	paths := map[string][]int{}
+	walk = func(ty reflect.Type, at []int) {
+		for i := 0; i < ty.NumField(); i++ {
+			f := ty.Field(i)
+			idx := append(append([]int{}, at...), i)
+			if f.Anonymous {
+				walk(f.Type, idx)
+				continue
+			}
+			tag := strings.Split(f.Tag.Get("json"), ",")[0]
+			if tag == "" || proof[tag] {
+				continue
+			}
+			if f.Type.Kind() != reflect.String {
+				t.Fatalf("%s is not a string, and this test can only vary strings: extend it", tag)
+			}
+			tags = append(tags, tag)
+			paths[tag] = idx
+		}
 	}
-	changes := map[string]func(*SignerAcceptance){
-		"invite":                 func(a *SignerAcceptance) { a.InviteToken = "x" },
-		"identifier":             func(a *SignerAcceptance) { a.PairwiseAID = "x" },
-		"key":                    func(a *SignerAcceptance) { a.PublicKey = "x" },
-		"next key":               func(a *SignerAcceptance) { a.NextPublicKey = "x" },
-		"next digest":            func(a *SignerAcceptance) { a.NextPostQuantumDigest = "x" },
-		"key after next":         func(a *SignerAcceptance) { a.AfterNextPublicKey = "x" },
-		"digest after next":      func(a *SignerAcceptance) { a.AfterNextPostQuantumDigest = "x" },
-		"recovery key":           func(a *SignerAcceptance) { a.BackupSealPublicKeyB64 = "x" },
-		"address":                func(a *SignerAcceptance) { a.OOBI = "x" },
-		"machine claim identity": func(a *SignerAcceptance) { a.MachineOwnerAID = "x" },
+	walk(reflect.TypeOf(signerRedeemRequest{}), nil)
+	if len(tags) < 11 {
+		t.Fatalf("found only %d fields in the request: %v", len(tags), tags)
 	}
-	want := string(SignerRedeemSigningInput(base))
-	for what, change := range changes {
-		a := base
-		change(&a)
-		if string(SignerRedeemSigningInput(a)) == want {
-			t.Errorf("the %s is not in what the owner signs", what)
+
+	var base signerRedeemRequest
+	bv := reflect.ValueOf(&base).Elem()
+	for _, tag := range tags {
+		bv.FieldByIndex(paths[tag]).SetString("value of " + tag)
+	}
+	want := string(SignerRedeemSigningInput(base.acceptance("t")))
+	if string(SignerRedeemSigningInput(base.acceptance("u"))) == want {
+		t.Error("the invite token is not in what the owner signs")
+	}
+	for _, tag := range tags {
+		changed := base
+		reflect.ValueOf(&changed).Elem().FieldByIndex(paths[tag]).SetString("changed")
+		if string(SignerRedeemSigningInput(changed.acceptance("t"))) == want {
+			t.Errorf("%s is received and recorded but not in what the owner signs", tag)
 		}
 	}
 	// And it can never be mistaken for what a machine's claimant signs.
@@ -322,15 +358,153 @@ func aProvenAcceptance(t *testing.T, token string, id aPairwiseIdentity) SignerA
 }
 
 // The signed bytes are plain JSON another implementation can rebuild: sorted
-// keys, no whitespace, no trailing newline, and an address written as it is.
+// keys, no whitespace, no trailing newline, an address written as it is, and
+// U+2028 and U+2029 written as \u2028 and \u2029, the two characters
+// encoding/json escapes whatever it is told. These are the vectors another
+// implementation checks its bytes against.
 func TestTheSignedRedeemTextIsPlainSortedJSON(t *testing.T) {
-	got := string(SignerRedeemSigningInput(SignerAcceptance{
-		InviteToken: "tok", PairwiseAID: "EA", PublicKey: "DK", OOBI: "https://x/oobi?a=1&b=2",
-	}))
-	want := `{"after_next_post_quantum_digest":"","after_next_public_key":"","backup_seal_public_key_b64":"",` +
-		`"invite_token":"tok","machine_owner_aid":"","next_post_quantum_digest":"","next_public_key":"",` +
-		`"oobi":"https://x/oobi?a=1&b=2","pairwise_aid":"EA","public_key":"DK","role":"redeem_signer_invite"}`
-	if got != want {
-		t.Fatalf("the signed text is\n%s\nwant\n%s", got, want)
+	vectors := []struct {
+		in   SignerAcceptance
+		want string
+	}{{
+		in: SignerAcceptance{InviteToken: "tok", PairwiseAID: "EA", PublicKey: "DK",
+			OOBI: "https://x/oobi?a=1&b=2", Name: "Ann <Ops>"},
+		want: `{"after_next_post_quantum_digest":"","after_next_public_key":"","backup_seal_public_key_b64":"",` +
+			`"invite_token":"tok","machine_owner_aid":"","name":"Ann <Ops>","next_post_quantum_digest":"",` +
+			`"next_public_key":"","oobi":"https://x/oobi?a=1&b=2","pairwise_aid":"EA","public_key":"DK",` +
+			`"role":"redeem_signer_invite","vouch_payload":"","vouch_sig":""}`,
+	}, {
+		in: SignerAcceptance{InviteToken: "tok", PairwiseAID: "EA", PublicKey: "DK",
+			Name: "Zoë\u2028Line\u2029Para\t\"q\"\\"},
+		want: `{"after_next_post_quantum_digest":"","after_next_public_key":"","backup_seal_public_key_b64":"",` +
+			`"invite_token":"tok","machine_owner_aid":"","name":"Zoë\u2028Line\u2029Para\t\"q\"\\",` +
+			`"next_post_quantum_digest":"","next_public_key":"","oobi":"","pairwise_aid":"EA","public_key":"DK",` +
+			`"role":"redeem_signer_invite","vouch_payload":"","vouch_sig":""}`,
+	}}
+	for i, v := range vectors {
+		if got := string(SignerRedeemSigningInput(v.in)); got != v.want {
+			t.Errorf("vector %d: the signed text is\n%s\nwant\n%s", i, got, v.want)
+		}
+	}
+}
+
+// A redeem larger than any honest one is refused before it is read, and the
+// invite is not spent by it.
+func TestAnOversizedRedeemIsRefusedAndTheInviteKept(t *testing.T) {
+	owner := aPairwiseIdentityFrom(t, 51)
+	_, r := anOrganisationAnchoring(t, owner.aid, "tok-a")
+
+	huge := `{"pairwise_aid":"` + strings.Repeat("E", maxSignerRedeemBody) + `"}`
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/signer/invites/tok-a/redeem",
+		strings.NewReader(huge)))
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("an oversized redeem was answered %d %s", rec.Code, rec.Body)
+	}
+	if rec := redeemAt(t, r, "tok-a", redeemBody(t, "tok-a", owner, owner.seed)); rec.Code != http.StatusOK {
+		t.Fatalf("the invite was spent by the oversized redeem: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// An ownership ceremony's invite is redeemed through the same route, and the
+// same proof is asked for before the acceptance is recorded.
+func TestACeremonyInviteIsRedeemedOnlyOnProof(t *testing.T) {
+	founder := aPairwiseIdentityFrom(t, 61)
+	joiner := aPairwiseIdentityFrom(t, 62)
+	s, r := anOrganisationAnchoring(t, founder.aid, "tok-a")
+	ceremonyMu.Lock()
+	err := s.saveCeremony(collecting("Ada", "Grace")) // two, so one acceptance does not complete it
+	ceremonyMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted := func() CeremonyInvitee {
+		ceremonyMu.Lock()
+		defer ceremonyMu.Unlock()
+		c, err := s.loadCeremony()
+		if err != nil || c == nil {
+			t.Fatalf("the ceremony could not be read: %v", err)
+		}
+		return c.Invited[0]
+	}
+
+	body := redeemBody(t, "tok-a", joiner, joiner.seed)
+	delete(body, "owner_signature")
+	if rec := redeemAt(t, r, "tok-a", body); rec.Code != http.StatusForbidden {
+		t.Fatalf("a ceremony invite was redeemed with no proof: %d %s", rec.Code, rec.Body)
+	}
+	if got := accepted(); !got.AcceptedAt.IsZero() || got.PublicKey != "" {
+		t.Fatalf("a refused redeem recorded an acceptance: %+v", got)
+	}
+
+	rec := redeemAt(t, r, "tok-a", redeemBody(t, "tok-a", joiner, joiner.seed))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"accepted"`) {
+		t.Fatalf("a proven ceremony redeem was not accepted: %d %s", rec.Code, rec.Body)
+	}
+	if got := accepted(); got.PairwiseAID != joiner.aid || got.PublicKey != joiner.key {
+		t.Fatalf("the acceptance recorded is not the one proven: %+v", got)
+	}
+	nothingWasSealed(t, s)
+}
+
+// redeemAsController is a redeem by a controller whose log is presented as
+// kel and whose text is signed by signer, offering signer's key.
+func redeemAsController(t *testing.T, c *rotatingController, kel []map[string]interface{}, signer keri.Signer) map[string]interface{} {
+	t.Helper()
+	key, err := signer.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signedRedeem(t, SignerAcceptance{
+		InviteToken: "tok-a", PairwiseAID: c.aid, PublicKey: key, NextPublicKey: "DNEXT",
+		VouchSig: "v", OwnerKEL: kel,
+	}, func(text []byte) string { return sign(t, signer, text) })
+}
+
+// THE CONCESSION, PINNED. An identity that names no witnesses rotates; somebody
+// holding its retired key presents its log cut short before the rotation and
+// signs with the retired key. Nobody can be asked about a history its identity
+// asked nobody to keep, so this redeems. It is bounded only by the invite's
+// lifetime and the secrecy of its link (verifyTheRedeemerHoldsTheIdentity).
+// If this starts failing, the concession has been closed: say so where it is
+// documented rather than deleting the test.
+func TestARetiredKeyWithALogCutShortRedeemsWhereNoWitnessIsNamed(t *testing.T) {
+	c := newRotatingControllerWitnessedByToad(t, "owner", 0)
+	_ = signedRotation(t, c) // it rotates; the rotation is not shown
+	s, r := anOrganisationAnchoring(t, c.aid, "tok-a")
+
+	rec := redeemAt(t, r, "tok-a", redeemAsController(t, c,
+		[]map[string]interface{}{inceptionRecordOf(c)}, c.signers[0]))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("the concession no longer holds (%d %s): update the comment on "+
+			"verifyTheRedeemerHoldsTheIdentity and the ADR that states it", rec.Code, rec.Body)
+	}
+	retired, _ := c.signers[0].PublicKey()
+	if oa, err := s.ownerAuthority(); err != nil || oa.PublicKey != retired {
+		t.Fatalf("expected the retired key to be sealed, as the concession says: %+v (%v)", oa, err)
+	}
+}
+
+// Where the identity names a witness, the same cut-short log is refused: the
+// witness holds the rotation, and a longer history it holds contradicts the
+// one presented. The whole log, signed by the key in force, still redeems.
+func TestARetiredKeyIsRefusedWhereTheIdentityNamesWitnesses(t *testing.T) {
+	w := newStandInWitness(t)
+	c := newRotatingControllerWitnessedBy(t, "owner", w.key)
+	rot := signedRotation(t, c)
+	w.held[c.aid] = []map[string]interface{}{inceptionRecordOf(c), rot}
+	s, r := anOrganisationAnchoring(t, c.aid, "tok-a")
+
+	rec := redeemAt(t, r, "tok-a", redeemAsController(t, c,
+		[]map[string]interface{}{inceptionRecordOf(c)}, c.signers[0]))
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "not the whole history") {
+		t.Fatalf("a retired key with a cut-short log was not refused for it: %d %s", rec.Code, rec.Body)
+	}
+	nothingWasSealed(t, s)
+
+	rec = redeemAt(t, r, "tok-a", redeemAsController(t, c,
+		[]map[string]interface{}{inceptionRecordOf(c), rot}, c.signers[1]))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("the whole log, signed by the key in force, was refused: %d %s", rec.Code, rec.Body)
 	}
 }

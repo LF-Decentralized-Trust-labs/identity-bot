@@ -51,14 +51,24 @@ const signerRedeemRole = "redeem_signer_invite"
 // Every field the redeem records is in it. Leaving one out would let it be
 // changed on the way while the signature still verified: the key that is
 // sealed, the keys committed to for the next rotations, the key backups are
-// sealed to, the identity a machine will be claimed with, and the address the
-// owner's name is read from.
+// sealed to, the identity a machine will be claimed with, the address the
+// owner's name is read from, and the name and vouch the roster shows. A
+// redeem refused after its proof was checked hands its invite back, so a
+// captured body is still worth replaying, and everything in it is signed.
 //
 // The form, for an implementation in another language: one JSON object of
-// these eleven string fields, keys in sorted order, no whitespace, and no HTML
-// escaping (an address carrying "&" is written as "&", not "\u0026"). Exported
-// so that an extension which mounts its own redeem route, and a device that
-// redeems, build the same bytes from the same function.
+// these fourteen string fields, keys in sorted order, no whitespace, and no
+// HTML escaping, so "<", ">" and "&" are written as themselves. Two characters
+// ARE escaped, as encoding/json always escapes them: U+2028 is written as the
+// six characters \u2028 and U+2029 as \u2029. Every other character is
+// written as UTF-8, apart from the escapes JSON itself requires: the quotation
+// mark and backslash as \" and \\, and control characters below U+0020 as \b,
+// \f, \n, \r or \t where those exist and \u00XX (lower-case hex) otherwise.
+// Bytes that are not valid UTF-8 are written as \ufffd, so a signer must send
+// valid UTF-8 or its text will not match. The published vectors in
+// TestTheSignedRedeemTextIsPlainSortedJSON pin these bytes. Exported so that
+// an extension which mounts its own redeem route, and a device that redeems,
+// build the same bytes from the same function.
 func SignerRedeemSigningInput(a SignerAcceptance) []byte {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -75,6 +85,9 @@ func SignerRedeemSigningInput(a SignerAcceptance) []byte {
 		"backup_seal_public_key_b64":     a.BackupSealPublicKeyB64,
 		"machine_owner_aid":              a.MachineOwnerAID,
 		"oobi":                           a.OOBI,
+		"name":                           a.Name,
+		"vouch_sig":                      a.VouchSig,
+		"vouch_payload":                  a.VouchPayload,
 	})
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 }
@@ -114,9 +127,21 @@ func (s *CoreServer) verifyTheRedeemerHoldsTheIdentity(a SignerAcceptance) error
 	//
 	// A history nobody confirmed is accepted and recorded, not refused. The
 	// identity an owner's device mints for one relationship names no witnesses,
-	// so refusing would refuse every owner. What that leaves open is an
-	// identity that rotated and is presented without its rotation by somebody
-	// holding its retired key, which needs the retired key as well as the invite.
+	// so refusing would refuse every owner.
+	//
+	// THE CONCESSION, AND HOW LONG IT LASTS. An identity that names no
+	// witnesses is accepted on its own log, and a presented log cannot show
+	// an event withheld from it. So somebody holding a RETIRED key of such an
+	// identity, who presents its log cut short before the rotation that
+	// retired the key, passes this check. A machine's claim makes the same
+	// concession, but there it is bounded by the claim's window and by a code
+	// shown on the machine's own screen. Here nothing shortens it: it lasts as
+	// long as the invite is outstanding, and is kept out only by the secrecy of
+	// the invite's link. The attacker needs the link AND a retired key.
+	// An identity that names witnesses closes it, because they are asked and a
+	// longer history they hold contradicts the cut-short one (pinned by
+	// TestARetiredKeyIsRefusedWhereTheIdentityNamesWitnesses, and the
+	// concession by TestARetiredKeyWithALogCutShortRedeemsWhereNoWitnessIsNamed).
 	c := s.askTheWitnesses(a.PairwiseAID, a.OwnerKEL)
 	if c.Unverified != "" {
 		return fmt.Errorf("this history cannot be corroborated: %s", c.Unverified)
