@@ -215,6 +215,9 @@ func (s *CoreServer) handleBackupPutConfig(w http.ResponseWriter, r *http.Reques
 	// the comparison below was a slice against itself. The guard passed for
 	// every agent that already had a recipient, which is every paired agent.
 	before := slices.Clone(cfg.SealToPublicKeysB64)
+	// Encoded, not kept, for the same reason: decoding writes into the slices
+	// the stored value already has.
+	wayInBefore, _ := json.Marshal(theWayIn(cfg))
 
 	// The same aliasing problem, one field deeper.
 	//
@@ -283,6 +286,27 @@ func (s *CoreServer) handleBackupPutConfig(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	// Who must help open a backup is the owner's to decide, as it is on
+	// PUT /api/recovery/who-holds-this, which is closed to a controller. A
+	// controller that could write it here would go around that: it could make
+	// every archive, the owner's copy included, need shares from holders it
+	// chose.
+	//
+	// What a controller may still change here cannot open anything or decide
+	// who can: whether and when backups run, which tiers they carry, where
+	// they go (ADR-050 has a controller manage destinations; every archive is
+	// sealed before it leaves), the redundancy warning it has read, and what
+	// this machine offers to hold for others, which PUT /api/backup/offer
+	// already opens to it.
+	if _, isController := TheControllerThatAsked(r); isController {
+		if wayInAfter, _ := json.Marshal(theWayIn(cfg)); !bytes.Equal(wayInAfter, wayInBefore) {
+			writeError(w, http.StatusConflict, "Who must help open a backup is not set here",
+				"who holds a share of this identity's recovery is the owner's decision, made "+
+					"from the device holding the key")
+			return
+		}
+	}
+
 	if err := s.backupService().SaveConfig(cfg); err != nil {
 		writeError(w, http.StatusInternalServerError, "Save config failed", err.Error())
 		return
@@ -291,6 +315,15 @@ func (s *CoreServer) handleBackupPutConfig(w http.ResponseWriter, r *http.Reques
 		s.backupService().Scheduler.StartDaily()
 	}
 	jsonreply.Write(w, http.StatusOK, map[string]bool{"success": true})
+}
+
+// theWayIn is the part of the configuration that decides what it takes to
+// open this identity's archives.
+func theWayIn(cfg backup.Config) any {
+	return struct {
+		Split          backup.HowTheWayInIsSplit
+		RecoveryPreset string
+	}{cfg.Split, cfg.RecoveryPreset}
 }
 
 type backupDestinationRequest struct {
