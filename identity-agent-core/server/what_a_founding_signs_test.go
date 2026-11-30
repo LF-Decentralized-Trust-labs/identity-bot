@@ -1,0 +1,199 @@
+package server
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"testing"
+
+	"identity-agent-core/didcomm"
+	"identity-agent-core/iacrypto"
+	"identity-agent-core/internal/contractcheck"
+	"identity-agent-core/login"
+)
+
+// founding-exchange-vectors.json is every text a founding by an exchange
+// signs, worked through for fixed keys: the request to prepare as the claimer
+// signs it, alone and with a separately named founding owner, each with an
+// address that holds "&"; the cancellation; the machine's answer about an
+// exchange; and the offer binding the hardware vouches for. An independent
+// implementation reads it to sign and check these texts as this core does.
+//
+// When a text changes on purpose, regenerate it with
+// IA_WRITE_CONTRACTS=1 go test ./server -run TestTheFoundingExchangeVectorsHold
+// and review the diff.
+const foundingExchangeVectorsPath = "founding-exchange-vectors.json"
+
+type foundingExchangeVectors struct {
+	About string `json:"about"`
+	// Seeds are the 32-byte Ed25519 seeds, lowercase hex, of every signer.
+	Seeds map[string]string    `json:"seeds"`
+	Cases []foundingTextVector `json:"cases"`
+	// Binding is the offer binding: its inputs and the value, unpadded
+	// base64url of the Blake3-256 digest.
+	Binding offerBindingVector `json:"offer_binding"`
+}
+
+type foundingTextVector struct {
+	Label string `json:"label"`
+	// Request is the request the text is built from, where there is one.
+	Request json.RawMessage `json:"request,omitempty"`
+	// Signer is the label of the seed that signs, and Text and Signature the
+	// exact text and its CESR signature (code 0B).
+	Signer    string `json:"signer"`
+	Text      string `json:"text"`
+	Signature string `json:"signature"`
+}
+
+type offerBindingVector struct {
+	PublicKey             string `json:"public_key"`
+	NextPublicKey         string `json:"next_public_key"`
+	NextPostQuantumDigest string `json:"next_post_quantum_digest"`
+	BackupSigningKey      string `json:"backup_signing_key"`
+	Binding               string `json:"binding"`
+}
+
+func vectorSeed(label string) []byte {
+	b := bytes.Repeat([]byte(label), 32)
+	return b[:32]
+}
+
+func vectorKey(seed []byte) string {
+	return iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey))
+}
+
+func computeFoundingExchangeVectors(t *testing.T) foundingExchangeVectors {
+	t.Helper()
+	seeds := map[string][]byte{
+		"claimer": vectorSeed("c"), "founding_owner": vectorSeed("o"), "machine_backup": vectorSeed("b"),
+		"machine": vectorSeed("m"), "machine_next": vectorSeed("n"),
+	}
+	backupKey := base64.StdEncoding.EncodeToString(ed25519.NewKeyFromSeed(seeds["machine_backup"]).Public().(ed25519.PublicKey))
+	offer := pairingBeginResponse{
+		ExchangeID: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", Challenge: "Y2hhbGxlbmdlLWZvci10aGUtdmVjdG9y",
+		PublicKey: vectorKey(seeds["machine"]), NextPublicKey: vectorKey(seeds["machine_next"]),
+		NextPostQuantumDigest: "EAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh", BackupSigningKey: backupKey,
+	}
+	claimer := "EClaimerIdentifierForTheFoundingExchangeVect"
+	founder := "EFoundingOwnerIdentifierForTheExchangeVecto"
+	did := &didcomm.DID{AID: claimer, Ed: "ZWQ", Dsa: "ZHNh", X25519: "eDI1NTE5", MlKem: "a2Vt", Suite: didcomm.CipherSuite}
+	alone := prepareFoundingRequest{
+		ExchangeID: offer.ExchangeID, AdoptionCode: "CODE-1234 <claim>", OwnerAID: claimer,
+		OwnerPublicKey: vectorKey(seeds["claimer"]),
+		BackupSealPublicKeysB64: []string{base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32)),
+			base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32))},
+		OwnerDID: did, OwnerAgentEndpoint: "https://owner.example/agent?a=1&b=2",
+		OwnerOOBI: "https://owner.example/oobi/" + claimer + "?role=controller&x=1",
+	}
+	named := alone
+	named.FoundedOwner = &foundedOwner{AID: founder, PublicKey: vectorKey(seeds["founding_owner"])}
+	ownerDID := *did
+	ownerDID.AID = founder
+	named.OwnerDID = &ownerDID
+
+	var out foundingExchangeVectors
+	out.About = "The texts a founding by an exchange signs (ADR-038 Amendment 2, ADR-087 Amendment 1): one JSON object of " +
+		"strings, keys sorted, no whitespace, '<', '>' and '&' written as themselves, U+2028 and U+2029 escaped, text " +
+		"that is not valid UTF-8 refused. Each is signed as UTF-8 by Ed25519 and the signature written in CESR (0B). " +
+		"backup_seal_public_keys_b64 joins the keys in the order sent with one comma; owner_did is the lowercase hex " +
+		"SHA-256 of the DID's signed form (IA-DIDCOMM-KEYS-V1, then each field preceded by its length in four bytes, " +
+		"big-endian). offer_binding is Blake3-256 over IA-BOX-OFFER-V3 and then the key, the next key, the post-quantum " +
+		"next digest and the backup signing key, each preceded by its length in four bytes, big-endian, as unpadded base64url."
+	out.Seeds = map[string]string{}
+	for k, v := range seeds {
+		out.Seeds[k] = hex.EncodeToString(v)
+	}
+	add := func(label, signer string, req any, text []byte) {
+		sig, err := login.SignString(string(text), seeds[signer])
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := foundingTextVector{Label: label, Signer: signer, Text: string(text), Signature: sig}
+		if req != nil {
+			c.Request, _ = json.Marshal(req)
+		}
+		out.Cases = append(out.Cases, c)
+	}
+	text, err := prepareFoundingText(alone, offer, prepareFoundingRole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add("prepare, the claimer is the owner", "claimer", alone, text)
+	text, _ = prepareFoundingText(named, offer, prepareFoundingRole)
+	add("prepare naming a founding owner, as the claimer signs it", "claimer", named, text)
+	text, _ = prepareFoundingText(named, offer, foundedOwnerRole)
+	add("prepare naming a founding owner, as the founding owner signs it", "founding_owner", named, text)
+	text, _ = cancelFoundingText(offer.Challenge, offer.ExchangeID, claimer)
+	add("cancel a prepared founding", "claimer", nil, text)
+	text, _ = foundingStatusText(offer.ExchangeID, "2026-12-01T12:00:00Z", "", "bm9uY2U", "prepared")
+	add("the answer about a prepared exchange", "machine_backup", nil, text)
+	text, _ = foundingStatusText(offer.ExchangeID, "", "", "bm9uY2U", "expired")
+	add("the answer about an expired exchange", "machine_backup", nil, text)
+
+	binding, err := iacrypto.PairingOfferBinding(offer.PublicKey, offer.NextPublicKey, offer.NextPostQuantumDigest, offer.BackupSigningKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out.Binding = offerBindingVector{PublicKey: offer.PublicKey, NextPublicKey: offer.NextPublicKey,
+		NextPostQuantumDigest: offer.NextPostQuantumDigest, BackupSigningKey: offer.BackupSigningKey, Binding: binding}
+	return out
+}
+
+func TestTheFoundingExchangeVectorsHold(t *testing.T) {
+	got := computeFoundingExchangeVectors(t)
+	for _, c := range got.Cases {
+		seed, _ := hex.DecodeString(got.Seeds[c.Signer])
+		pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
+		if ok, err := login.VerifyString(c.Text, c.Signature, pub); err != nil || !ok {
+			t.Fatalf("%s: the signature does not verify", c.Label)
+		}
+	}
+	// Written without HTML escaping, so each text reads in the file as it is
+	// signed.
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(got); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.Bytes()
+	if contractcheck.Writing(t) {
+		if err := os.WriteFile(foundingExchangeVectorsPath, out, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	committed, err := os.ReadFile(foundingExchangeVectorsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(out, committed) {
+		t.Fatalf("%s is not what this core signs:\n%s", foundingExchangeVectorsPath, out)
+	}
+}
+
+// The texts are written in the one form: "&" and the other HTML characters
+// as themselves, U+2028 escaped, and text that is not valid UTF-8 refused.
+func TestAFoundingTextIsWrittenInTheOneForm(t *testing.T) {
+	text, err := foundingText(map[string]string{"b": "a&b<c>", "a": "line\u2028sep"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(text) != "{\"a\":\"line\\u2028sep\",\"b\":\"a&b<c>\"}" {
+		t.Fatalf("the text is %s", text)
+	}
+	if _, err := foundingText(map[string]string{"a": "\xff"}); err == nil {
+		t.Fatal("text that is not valid UTF-8 was written")
+	}
+	// The claimer's text and the founding owner's never coincide.
+	req := prepareFoundingRequest{OwnerAID: "E1", FoundedOwner: &foundedOwner{AID: "E2"}}
+	a, _ := prepareFoundingText(req, pairingBeginResponse{}, prepareFoundingRole)
+	b, _ := prepareFoundingText(req, pairingBeginResponse{}, foundedOwnerRole)
+	if bytes.Equal(a, b) {
+		t.Fatal("a claimer's signature would serve as a founding owner's")
+	}
+}
