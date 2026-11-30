@@ -2510,6 +2510,11 @@ class CoreService {
 
     /// Where the publisher's bundle comes from; a seam for tests.
     List<MeasurementBundleSource>? measurementSources,
+
+    /// The person's explicit choice to found a machine that names no
+    /// witnesses: it can be anchored and never confirmed. Left false, such a
+    /// founding is refused.
+    bool acceptNeverConfirmed = false,
   }) async {
     // The core uses a list for an hour after its witnesses were asked, so hand
     // it one again before every adoption (ADR-078). Never throws, and a refusal
@@ -2525,6 +2530,7 @@ class CoreService {
         'kind': kind,
         if (acceptedMeasurements.isNotEmpty)
           'accepted_measurements': acceptedMeasurements,
+        if (acceptNeverConfirmed) 'accept_never_confirmed': true,
       }),
     );
     return _theFoundingAttempt(response, 'Adoption failed');
@@ -3976,11 +3982,16 @@ class FoundingAttempt {
   /// commit_sent, committed).
   final String state;
 
-  /// A code to switch on: what a resumable attempt waits for
-  /// (waiting_for_machine, waiting_for_attestation_service,
-  /// waiting_for_owner_log, waiting_for_witnesses, waiting_for_proof), or why
-  /// it ended (update_needed, machine_refused, attestation_refused,
-  /// check_failed:<the check that failed>, expired, abandoned).
+  /// A code to switch on. What a resumable attempt waits for:
+  /// waiting_for_machine, waiting_for_attestation_service,
+  /// waiting_for_owner_log, waiting_for_witnesses, waiting_for_proof,
+  /// cannot_sign (this device could not sign the request yet). Why it ended:
+  /// update_needed, machine_refused, attestation_refused,
+  /// unreadable_measurement, owner_identity_cannot_anchor,
+  /// check_failed:<the check of the prepared founding that failed>, expired,
+  /// abandoned, abandoned_outcome_unknown (resuming asks the machine again),
+  /// founded_before_abandon (the machine had committed, so it was founded),
+  /// internal. A code not listed here is passed through as the core sent it.
   final String reason;
 
   /// The same in words, for a person.

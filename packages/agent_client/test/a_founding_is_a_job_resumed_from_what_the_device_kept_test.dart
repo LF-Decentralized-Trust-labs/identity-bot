@@ -102,4 +102,32 @@ void main() {
     expect(AdoptedAgent.fromJson({'aid': 'E1'}).isAnchored, isFalse);
     expect(AdoptedAgent.fromJson({'aid': 'E1', 'standing': 'anchored'}).isAnchored, isTrue);
   });
+
+  test('a machine that can never be confirmed is founded only by the person\'s explicit choice', () async {
+    final bodies = <Map<String, dynamic>>[];
+    CoreService c() => CoreService(
+          baseUrl: 'http://127.0.0.1:5050',
+          inner: MockClient((r) async {
+            if (r.url.path == '/api/pairing/adopt') bodies.add(jsonDecode(r.body) as Map<String, dynamic>);
+            return http.Response(jsonEncode({'attempt_id': 'A', 'state': 'founded'}), 200);
+          }),
+        );
+    await c().adoptAgent(boxUrl: Uri.parse('https://box.example'), adoptionCode: 'x', measurementSources: const []);
+    await c().adoptAgent(
+        boxUrl: Uri.parse('https://box.example'),
+        adoptionCode: 'x',
+        measurementSources: const [],
+        acceptNeverConfirmed: true);
+    expect(bodies[0].containsKey('accept_never_confirmed'), isFalse);
+    expect(bodies[1]['accept_never_confirmed'], isTrue);
+  });
+
+  test('every reason the core gives is read, and one this client does not know passes through', () {
+    for (final reason in [
+      'cannot_sign', 'unreadable_measurement', 'owner_identity_cannot_anchor', 'internal',
+      'abandoned_outcome_unknown', 'founded_before_abandon', 'a_reason_added_later',
+    ]) {
+      expect(FoundingAttempt.fromJson({'attempt_id': 'A', 'state': 'refused', 'reason': reason}).reason, reason);
+    }
+  });
 }
