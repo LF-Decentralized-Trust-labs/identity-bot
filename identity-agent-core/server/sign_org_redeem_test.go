@@ -27,8 +27,18 @@ func captureRedeem(t *testing.T, got *map[string]string) *httptest.Server {
 			http.NotFound(w, r)
 			return
 		}
-		if err := json.NewDecoder(r.Body).Decode(got); err != nil {
+		// The proof's key log is a list; everything else is a string.
+		var all map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&all); err != nil {
 			t.Errorf("the organisation could not read the redeem: %v", err)
+		}
+		for k, v := range all {
+			if str, ok := v.(string); ok {
+				(*got)[k] = str
+			} else if v != nil {
+				b, _ := json.Marshal(v)
+				(*got)[k] = string(b)
+			}
 		}
 		json.NewEncoder(w).Encode(map[string]any{"status": "accepted"})
 	}))
@@ -93,6 +103,11 @@ func TestSigningForAnOrganisationSendsWhatItRefusesWithout(t *testing.T) {
 	// organisation would be verifying one key against another.
 	if body["pairwise_aid"] == "" || body["vouch_sig"] == "" {
 		t.Error("the vouch itself is incomplete")
+	}
+	// And the proof that this device holds the identity it names, without
+	// which the organisation refuses the redeem.
+	if body["owner_signature"] == "" || body["owner_kel"] == "" || body["owner_kel"] == "[]" {
+		t.Error("no proof of control was sent, so the organisation refuses the redeem")
 	}
 }
 

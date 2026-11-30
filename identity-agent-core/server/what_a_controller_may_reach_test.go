@@ -552,14 +552,16 @@ func TestAFoundingInviteCannotReplaceAnOwnerWhoAlreadyExists(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err := s.AcceptFoundingSigner(SignerAcceptance{
-		InviteToken: "whatever-token",
-		PairwiseAID: "BSomebodyElse",
-		PublicKey:   grantFor(55, GradeEnrolled).PublicKey,
-	})
+	// Somebody who proves control of an identity of their own, so what refuses
+	// them is the seal and not the proof.
+	s.KeriDriver = startedEngine(t)
+	_, err := s.AcceptFoundingSigner(aProvenAcceptance(t, "whatever-token", aPairwiseIdentityFrom(t, 55)))
 	if err == nil {
 		t.Fatal("a founding invite replaced an owner who already existed, so anyone " +
 			"holding an unredeemed token owns this agent")
+	}
+	if errors.Is(err, errRedeemNotProven) {
+		t.Fatalf("refused for the proof, so the seal was never tested: %v", err)
 	}
 
 	sealed, serr := s.sealedOwnerAuthority()
@@ -792,20 +794,21 @@ func TestASealedRecordTheLogNeverNamedCannotVouch(t *testing.T) {
 // speak for this identity.
 func TestAnOwnerCannotBeResealedUnderTheSameNameWithANewKey(t *testing.T) {
 	s := agentWithNoIdentity(t)
+	s.KeriDriver = startedEngine(t)
+	owner := aPairwiseIdentityFrom(t, 72)
 	first := grantFor(71, GradeEnrolled)
 	if err := s.SealOwnerAuthority(OwnerAuthority{
-		AID: "BTHEOWNER", PublicKey: first.PublicKey,
+		AID: owner.aid, PublicKey: first.PublicKey,
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	second := grantFor(72, GradeEnrolled)
-	if _, err := s.AcceptFoundingSigner(SignerAcceptance{
-		InviteToken: "a-token",
-		PairwiseAID: "BTHEOWNER", // the same name
-		PublicKey:   second.PublicKey,
-	}); err == nil {
+	// The same name, with a different key that the identity's own log does put
+	// in force, so what refuses it is the seal and not the proof.
+	if _, err := s.AcceptFoundingSigner(aProvenAcceptance(t, "a-token", owner)); err == nil {
 		t.Fatal("the owner was re-sealed under the same name with a different key")
+	} else if errors.Is(err, errRedeemNotProven) {
+		t.Fatalf("refused for the proof, so the seal was never tested: %v", err)
 	}
 
 	sealed, serr := s.sealedOwnerAuthority()
@@ -882,14 +885,14 @@ func TestAFoundingInviteCannotSealSomebodyTheLogNeverNamed(t *testing.T) {
 		},
 	}
 
-	stranger := grantFor(190, GradeEnrolled)
-	if _, err := s.AcceptFoundingSigner(SignerAcceptance{
-		InviteToken: "a-token",
-		PairwiseAID: "EANIMPOSTER",
-		PublicKey:   stranger.PublicKey,
-	}); err == nil {
+	// A stranger who proves control of an identity of their own, so what
+	// refuses them is the anchor and not the proof.
+	s.KeriDriver.(*driverfake.Engine).ValidateKELFunc = startedEngine(t).ValidateKEL
+	if _, err := s.AcceptFoundingSigner(aProvenAcceptance(t, "a-token", aPairwiseIdentityFrom(t, 190))); err == nil {
 		t.Fatal("a founding invite sealed an identity the inception never named, " +
 			"taking the slot the real founder needs")
+	} else if errors.Is(err, errRedeemNotProven) {
+		t.Fatalf("refused for the proof, so the anchor was never tested: %v", err)
 	}
 
 	// The slot is still free, so the owner the log names can still found.

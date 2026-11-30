@@ -216,6 +216,13 @@ func (s *CoreServer) handleRedeemSignerInvite(w http.ResponseWriter, r *http.Req
 		// Optional: agreeing to own an organisation and never renting anything
 		// is ordinary.
 		MachineOwnerAID string `json:"machine_owner_aid,omitempty"`
+		// OwnerKEL and OwnerSignature prove that whoever redeems holds the
+		// identity named in pairwise_aid: its key log, and its signature over
+		// SignerRedeemSigningInput by the key that log puts in force. Without
+		// them the invite token is the only thing asked for, and the token is
+		// carried in a link.
+		OwnerKEL       []map[string]interface{} `json:"owner_kel"`
+		OwnerSignature string                   `json:"owner_signature"`
 	}
 	json.NewDecoder(r.Body).Decode(&body)
 	if body.PairwiseAID == "" || body.VouchSig == "" {
@@ -269,10 +276,17 @@ func (s *CoreServer) handleRedeemSignerInvite(w http.ResponseWriter, r *http.Req
 		CeremonyExtras:         body.CeremonyExtras,
 		BackupSealPublicKeyB64: body.BackupSealPublicKeyB64,
 		OOBI:                   body.OOBI,
+		MachineOwnerAID:        body.MachineOwnerAID,
+		OwnerKEL:               body.OwnerKEL,
+		OwnerSignature:         body.OwnerSignature,
 	})
 	if err != nil {
 		_ = s.assetHandler.Store.ReleaseEmployeeInvite(token)
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		status := http.StatusInternalServerError
+		if errors.Is(err, errRedeemNotProven) {
+			status = http.StatusForbidden
+		}
+		http.Error(w, err.Error(), status)
 		return
 	}
 
@@ -311,6 +325,17 @@ type SignerAcceptance struct {
 	// (recordWhatNamesAnOwner). Optional: without it the owner is listed by
 	// identifier only.
 	OOBI string
+	// MachineOwnerAID is the identity this owner will claim a rented machine
+	// with. Not used here; carried so that it is covered by what the owner
+	// signs, as every field a redeem records is.
+	MachineOwnerAID string
+	// OwnerKEL is the key log of the identity in PairwiseAID, and
+	// OwnerSignature that identity's signature over SignerRedeemSigningInput by
+	// the key the log puts in force. Required: an acceptance that does not
+	// prove control of the identity it names is refused before anything is
+	// recorded (a_founding_invite_is_redeemed_by_who_holds_the_key.go).
+	OwnerKEL       []map[string]interface{}
+	OwnerSignature string
 }
 
 // SignerAccepted says what agreeing turned out to mean: one more acceptance in
@@ -349,7 +374,18 @@ func (s *CoreServer) AcceptFoundingSigner(a SignerAcceptance) (SignerAccepted, e
 	return accepted, err
 }
 
+// errRedeemNotProven marks a refusal because the redeem did not prove control
+// of the identity it named, so the route can answer 403 rather than 500.
+var errRedeemNotProven = errors.New("the redeem does not prove control of the identity it names")
+
 func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance) (SignerAccepted, error) {
+	// PROVEN FIRST, before anything is recorded or sealed, on every path below:
+	// founding and an ownership ceremony alike record the key given here as the
+	// key of the identity named here, so both need the two to be shown to belong
+	// together.
+	if err := s.verifyTheRedeemerHoldsTheIdentity(a); err != nil {
+		return SignerAccepted{}, fmt.Errorf("%w: %v", errRedeemNotProven, err)
+	}
 	// An invite that belongs to an ownership ceremony is collecting keys from
 	// several people; the founding path below is for the FIRST owner, where
 	// there is nothing yet to rotate from.
