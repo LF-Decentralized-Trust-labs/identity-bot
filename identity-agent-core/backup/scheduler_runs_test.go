@@ -22,6 +22,7 @@ func TestAScheduledBackupActuallyRuns(t *testing.T) {
 	if err != nil {
 		t.Skipf("data store unavailable: %v", err)
 	}
+	aFoundedIdentity(t, st)
 	svc := NewService(dir, st)
 	cfgStore := svc.ConfigStore
 	cfg, _ := cfgStore.LoadConfig()

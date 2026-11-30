@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"errors"
 	"testing"
 
 	"identity-agent-core/store"
@@ -35,5 +36,37 @@ func TestABackupGoesOnlyToAMachineItsOwnerAnchors(t *testing.T) {
 	}
 	if n, err := (&Service{Store: st, ConfigStore: NewConfigStore(t.TempDir())}).AdoptPairedMachinesAsDestinations(); err != nil || n != 1 {
 		t.Fatalf("%d machines were proposed as destinations (%v); only the anchored one may be", n, err)
+	}
+}
+
+// aFoundedIdentity gives st an identity of its own: a backup is of a founded
+// Identity Agent, and one with none takes no backup.
+func aFoundedIdentity(t *testing.T, st *store.SQLiteStore) {
+	t.Helper()
+	if err := st.SaveIdentity(store.IdentityState{AID: "EAFoundedIdentityForTheBackupTests0000000000", PublicKey: "DKey"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An Identity Agent with no identity of its own, or one being founded, takes
+// no backup and no export; one with an identity, such as a person's phone,
+// does.
+func TestOnlyAFoundedIdentityAgentTakesABackup(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.NewSQLiteStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	svc := NewService(dir, st)
+	if !svc.BeingFounded() {
+		t.Fatal("an Identity Agent with no identity reads as founded")
+	}
+	if _, err := svc.Export("", "", dir+"/a.iab", nil); !errors.Is(err, ErrBeingFounded) {
+		t.Fatalf("an Identity Agent with no identity exported: %v", err)
+	}
+	aFoundedIdentity(t, st)
+	if svc.BeingFounded() {
+		t.Fatal("an Identity Agent with an identity reads as being founded")
 	}
 }

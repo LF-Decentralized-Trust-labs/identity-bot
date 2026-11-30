@@ -123,23 +123,37 @@ func (s *Service) ExportWithReason(mnemonic, passphrase, destPath string, tiers 
 	return s.exportWithReason(mnemonic, "", passphrase, destPath, tiers, reason)
 }
 
-// ErrBeingFounded is a backup or export asked of a machine whose founding is
-// under way. The store then holds the founding salt of a prepared founding,
-// which is erased if the founding never commits, and a copy taken now would
-// outlive that erasure (ADR-087 Amendment 1 item 4).
-var ErrBeingFounded = errors.New("this machine is being founded, and takes no backup or export until its founding commits")
+// ErrBeingFounded is a backup or export asked of an Identity Agent that is
+// not founded: one with no identity of its own, or one whose founding is
+// under way. "Before it is founded a machine refuses every backup and
+// export" (ADR-087 Amendment 1 item 4): a prepared founding's salt is erased
+// if it never commits, and a copy taken before then would outlive that
+// erasure. Before founding there is no identity whose keys, credentials or
+// relationships a backup exists to carry.
+var ErrBeingFounded = errors.New("this Identity Agent is not founded yet, and takes no backup or export until it is")
 
-// BeingFounded reports whether the store holds a founding exchange that has
-// not ended.
+// FoundingGate is held for writing by whatever begins a founding, and for
+// reading by a backup from its check that nothing is being founded to the
+// end of its collection, so no founding salt can enter a backup's snapshot
+// between the two.
+var FoundingGate sync.RWMutex
+
+// BeingFounded reports whether this Identity Agent is not founded: it holds
+// no identity of its own, or a founding exchange that has not ended.
 func (s *Service) BeingFounded() bool {
 	if s.Store == nil {
 		return false
 	}
-	_, err := s.Store.LiveFoundingExchange()
-	return err == nil
+	if _, err := s.Store.LiveFoundingExchange(); err == nil {
+		return true
+	}
+	id, err := s.Store.GetIdentity()
+	return err != nil || id == nil
 }
 
 func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath string, tiers []string, reason string) (*ExportResult, error) {
+	FoundingGate.RLock()
+	defer FoundingGate.RUnlock()
 	if s.BeingFounded() {
 		return nil, ErrBeingFounded
 	}

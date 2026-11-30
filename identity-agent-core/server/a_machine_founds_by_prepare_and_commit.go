@@ -164,6 +164,9 @@ func (s *CoreServer) handlePairingBegin(w http.ResponseWriter, r *http.Request) 
 	if s.refuseIfThisComputerMayNotFound(w) {
 		return
 	}
+	// No backup's collection runs while an exchange, and its salt, are made.
+	backup.FoundingGate.Lock()
+	defer backup.FoundingGate.Unlock()
 	foundingMu.Lock()
 	defer foundingMu.Unlock()
 	s.endAnExpiredExchange()
