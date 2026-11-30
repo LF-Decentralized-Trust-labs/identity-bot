@@ -7,7 +7,9 @@ keys, and the same embedded core derives HD keys.
 ## The mnemonic is the sole root of trust
 
 The BIP39 mnemonic generated at onboarding (and shown once to the user as the
-recovery phrase) is the ONLY secret a user must safeguard. Everything else is
+recovery phrase) is the ONLY secret a user must safeguard. It is 12 words
+(BIP39, 128 bits of entropy) for a new identity, and a 24-word phrase from an
+earlier identity stays valid; the core accepts exactly those two lengths. Everything else is
 derived from it or recoverable with it:
 
 ```

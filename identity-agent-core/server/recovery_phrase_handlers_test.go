@@ -275,3 +275,17 @@ func TestADifferentPhraseIsRefusedUnlessTheCallerIsReplacing(t *testing.T) {
 		})
 	}
 }
+
+// Only the two lengths a recovery phrase has are filed: 12 and 24 words.
+func TestOnlyTwelveOrTwentyFourWordsAreFiledAsAPhrase(t *testing.T) {
+	for _, n := range []int{11, 13, 15, 18, 21, 25} {
+		if aPlausiblePhrase(strings.TrimSpace(strings.Repeat("abandon ", n))) {
+			t.Errorf("%d words were taken as a phrase", n)
+		}
+	}
+	for _, n := range []int{12, 24} {
+		if !aPlausiblePhrase(strings.TrimSpace(strings.Repeat("abandon ", n))) {
+			t.Errorf("%d words were refused as a phrase", n)
+		}
+	}
+}

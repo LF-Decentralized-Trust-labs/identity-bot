@@ -98,7 +98,7 @@ A slot is one wrapped copy of a secret. Four slot types are defined in `backup/f
 
 | `type` | Unlocked by | Written by the exporter? |
 |---|---|---|
-| `seed_hd_v1` | The BIP39 seed, from the 24-word recovery phrase or supplied directly. | Yes, whenever the caller supplies a mnemonic or seed. |
+| `seed_hd_v1` | The BIP39 seed, from the 12-word or 24-word recovery phrase or supplied directly. | Yes, whenever the caller supplies a mnemonic or seed. |
 | `passphrase_argon2id_v1` | A user passphrase, stretched with Argon2id using the salt on the slot and the parameters in the manifest. | Yes, whenever a passphrase is supplied. |
 | `sealed_x25519_v1` | An X25519 private key the writing machine never held. | Yes, one slot per configured recovery public key. |
 | `guardian_multisig_v1` | Nothing in this codebase. | No — see "Not implemented". |
@@ -117,8 +117,11 @@ The key-encryption key is
 AES-256-GCM.
 
 The BIP39 seed itself is `PBKDF2-HMAC-SHA512(mnemonic, "mnemonic" + passphrase, 2048
-iterations, 64 bytes)`. The mnemonic must be **exactly 24 words**; any other count is
-rejected. Internal callers always pass an empty BIP39 passphrase.
+iterations, 64 bytes)`. The mnemonic must be **exactly 12 or 24 words**
+(128 or 256 bits of entropy, as BIP39 defines them); any other count is rejected. A new
+identity is given 12 words; a 24-word phrase from an earlier identity stays valid. The
+count is the only check made here: the wordlist and the BIP39 checksum are not verified
+by this core, so a phrase that fails them derives a different seed and opens nothing. Internal callers always pass an empty BIP39 passphrase.
 
 ### `passphrase_argon2id_v1`
 
@@ -244,7 +247,7 @@ implemented".
 1. Decode the framing: length, magic, manifest bounds, manifest JSON.
 2. Reject `format_version` greater than the reader's own version.
 3. Decode `payload_nonce_b64`.
-4. Resolve the BIP39 seed from the supplied seed bytes, or from a supplied 24-word mnemonic.
+4. Resolve the BIP39 seed from the supplied seed bytes, or from a supplied 12-word or 24-word mnemonic.
 5. If `slot_policy` is `and` and no passphrase was supplied, fail before trying anything.
 6. Derive the sealing private key from the seed, unless the caller passed one directly.
 7. Walk `key_slots` in manifest order and try each one by type. The first slot that yields a

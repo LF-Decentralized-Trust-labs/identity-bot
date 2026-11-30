@@ -2,6 +2,7 @@ package recovery
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"identity-agent-core/backup"
@@ -100,6 +101,27 @@ func TestRestoreSealedArchiveFromThePhraseAlone(t *testing.T) {
 	}
 	if payload.Identity.AID != "EAtestidentityaidforsealedrestore" {
 		t.Fatalf("wrong identity restored: %s", payload.Identity.AID)
+	}
+}
+
+// A 12-word phrase (what a new identity gets) brings the identity back the same
+// way, and a phrase of any other length is refused before any key is tried.
+func TestRestoreSealedArchiveFromATwelveWordPhrase(t *testing.T) {
+	const twelve = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+	archive := sealedArchiveFor(t, twelve)
+
+	payload, err := RestoreFromArchive(archive, OpenRequest{Mnemonic: twelve, ExpectedWriterKey: machineSigningKeyForTest})
+	if err != nil {
+		t.Fatalf("restore from twelve words: %v", err)
+	}
+	if payload.Identity == nil || payload.Identity.AID != "EAtestidentityaidforsealedrestore" {
+		t.Fatalf("wrong identity restored: %+v", payload.Identity)
+	}
+	for _, n := range []int{11, 13, 15, 18, 21, 25} {
+		bad := strings.TrimSpace(strings.Repeat("abandon ", n))
+		if _, err := RestoreFromArchive(archive, OpenRequest{Mnemonic: bad, ExpectedWriterKey: machineSigningKeyForTest}); err == nil {
+			t.Fatalf("a %d-word phrase restored the archive", n)
+		}
 	}
 }
 

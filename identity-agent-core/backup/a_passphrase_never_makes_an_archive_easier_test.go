@@ -8,7 +8,7 @@ import (
 //
 // Under the OR policy the passphrase slot wraps the payload key itself, so the
 // passphrase ALONE opens the archive. That is a second key to somebody's whole
-// identity, and a far weaker one than twenty-four words: an attacker holding
+// identity, and a far weaker one than a recovery phrase: an attacker holding
 // the file can grind it offline for as long as they like. No caller outside
 // this package's tests ever set a policy and the default was OR, so every
 // archive any route could produce was in that mode.
