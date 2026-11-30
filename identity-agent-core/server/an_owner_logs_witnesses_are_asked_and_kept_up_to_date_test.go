@@ -91,14 +91,26 @@ func afterAPass(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// pastEveryWait has the witnessing worker's clock read as two hours from
-// now, past the gap any owner log waits before it is tried again.
-func pastEveryWait(t *testing.T) {
+// dueNow waits until a pass has found owner's log not held, then makes it
+// due again at once, as the gap passing would. It changes that one try, under
+// the lock the worker reads it under, and nothing the worker shares.
+func dueNow(t *testing.T, s *CoreServer, owner string) {
 	t.Helper()
-	was := witnessClock
-	witnessClock = func() time.Time { return time.Now().Add(2 * time.Hour) }
-	t.Cleanup(func() { witnessClock = was })
+	afterAPass(t, "a pass found the log not held", func() bool {
+		s.witnessing.witnessMu.Lock()
+		defer s.witnessing.witnessMu.Unlock()
+		return s.witnessing.ownerLogTries[owner].attempts > 0
+	})
+	s.witnessing.witnessMu.Lock()
+	defer s.witnessing.witnessMu.Unlock()
+	try := s.witnessing.ownerLogTries[owner]
+	try.notBefore = time.Time{}
+	s.witnessing.ownerLogTries[owner] = try
 }
+
+// hasOwnerLogJob says whether any owner identity's log has a job with s's
+// witnessing worker.
+func hasOwnerLogJob(s *CoreServer) bool { return len(s.ownerLogJobs()) > 0 }
 
 // goesDown takes the witness down and starts counting the tips asked of it.
 func (w *ownerLogWitness) goesDown() {
@@ -124,6 +136,9 @@ func (w *ownerLogWitness) holdsTheFounding(t *testing.T, s *CoreServer, owner st
 		t.Fatal(err)
 	}
 	afterAPass(t, "the witness holds the founding", func() bool { return len(w.holds(t, owner)) == 1 })
+	// The pass ends its job once it has asked the witness's tip, so no pass
+	// is still asking when a test takes the witness down.
+	afterAPass(t, "the founding's job ends", func() bool { return !hasOwnerLogJob(s) })
 }
 
 // aWitnessedOwner is a running-shaped core, with no stand-in for the owner
@@ -197,7 +212,7 @@ func TestAnOwnerLogIsAnchoredWhileItsWitnessIsSilentAndReachesItOnALaterTick(t *
 	// The job outlives what a tick drops: jobs of identities other than the
 	// one kept here.
 	s.dropJobsOfOtherIdentities("EOURS")
-	if !s.ownerLogsWaiting() {
+	if !hasOwnerLogJob(s) {
 		t.Fatal("the owner log's job was dropped")
 	}
 	w.down.Store(false)
@@ -205,8 +220,8 @@ func TestAnOwnerLogIsAnchoredWhileItsWitnessIsSilentAndReachesItOnALaterTick(t *
 		t.Fatalf("the log the witness holds only the start of is %s", got)
 	}
 
-	pastEveryWait(t)  // the gap after the try that found the witness down
-	s.witnessOwnLog() // what every tick does
+	dueNow(t, s, owner) // the gap after the try that found the witness down
+	s.witnessOwnLog()   // what every tick does
 	afterAPass(t, "the witness holds the anchor", func() bool {
 		held := w.holds(t, owner)
 		return len(held) == 2 && held[1] == ev.SAID
@@ -214,7 +229,7 @@ func TestAnOwnerLogIsAnchoredWhileItsWitnessIsSilentAndReachesItOnALaterTick(t *
 	if got := standingOf(t, s, owner); got != ownerLogConfirmed {
 		t.Fatalf("the log the witness holds whole is %s", got)
 	}
-	afterAPass(t, "the job ends once the log is held", func() bool { return !s.ownerLogsWaiting() })
+	afterAPass(t, "the job ends once the log is held", func() bool { return !hasOwnerLogJob(s) })
 }
 
 // An anchor made while the witness was silent reaches it after the core
@@ -262,7 +277,7 @@ func TestAnOwnerLogIsNotExtendedWhereItsWitnessHoldsItFurther(t *testing.T) {
 		t.Fatalf("the restored copy extended a log its witness holds further: %v", err)
 	}
 	// The refusal says which witness, where, and the way forward.
-	for _, says := range []string{w.peer.witnessKey, "sequence number 1", "a fresh owner identity takes its place"} {
+	for _, says := range []string{w.peer.witnessKey, "sequence number 1", "so this device does not extend this owner identity's log again, and a fresh owner identity takes its place"} {
 		if !strings.Contains(err.Error(), says) {
 			t.Fatalf("the refusal does not say %q: %v", says, err)
 		}
@@ -346,7 +361,7 @@ func TestAnOwnerLogNamingNoWitnessesIsAnchoredAndNeverConfirmed(t *testing.T) {
 	if got := standingOf(t, s, owner); got != ownerLogAnchored {
 		t.Fatalf("a log naming no witnesses is %s", got)
 	}
-	if s.ownerLogsWaiting() {
+	if hasOwnerLogJob(s) {
 		t.Fatal("a log naming no witnesses was queued for them")
 	}
 }
@@ -377,13 +392,13 @@ func TestAnOwnerLogJobDoesNotEndWhereAWitnessHoldsAnotherEventAtItsTip(t *testin
 		return len(held) == 2 && held[1] == theirs.SAID
 	})
 
-	pastEveryWait(t)
+	dueNow(t, s, owner)
 	s.witnessOwnLog()
 	afterAPass(t, "the duplicity is recorded", func() bool {
 		id, _, _ := s.DataStore.MachineOwnerIdentity(owner)
 		return id.DuplicitousAt != nil && *id.DuplicitousAt == 1
 	})
-	if !s.ownerLogsWaiting() {
+	if !hasOwnerLogJob(s) {
 		t.Fatal("the job ended on a witness holding another event at the log's last place")
 	}
 }
@@ -397,13 +412,13 @@ func TestAnEventKeptAsAPassEndsTheOwnerLogJobIsStillSent(t *testing.T) {
 	var once sync.Once
 	var second atomic.Pointer[ownerLogEvent]
 	var secondErr atomic.Pointer[error]
-	s.witnessing.beforeOwnerLogEnds = func(string) {
+	s.witnessing.ownerLogHooks.Store(&ownerLogHooks{beforeEnds: func(string) {
 		once.Do(func() {
 			ev, err := s.anchorInOwnerLog(owner, aMachine, 1, aMachinesRotation)
 			second.Store(ev)
 			secondErr.Store(&err)
 		})
-	}
+	}})
 	if _, err := s.anchorInOwnerLog(owner, aMachine, 0, aMachine); err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +430,7 @@ func TestAnEventKeptAsAPassEndsTheOwnerLogJobIsStillSent(t *testing.T) {
 		held := w.holds(t, owner)
 		return len(held) == 3 && held[2] == second.Load().SAID
 	})
-	afterAPass(t, "the job ends once the whole log is held", func() bool { return !s.ownerLogsWaiting() })
+	afterAPass(t, "the job ends once the whole log is held", func() bool { return !hasOwnerLogJob(s) })
 }
 
 // A witness event at a kept place that proves no second validly signed
@@ -580,7 +595,7 @@ func TestAnOwnerLogNotYetHeldIsTriedWithAGrowingGapAndLoggedOnce(t *testing.T) {
 		t.Fatalf("passes within the gap asked the witness %d more times, %d tries", got-asked, try().attempts)
 	}
 
-	pastEveryWait(t)
+	dueNow(t, s, owner)
 	s.passOwnerLog(context.Background(), job)
 	if w.tipsAskedWhileDown.Load() == asked || try().attempts != 2 {
 		t.Fatal("a pass after the gap did not try again")
@@ -593,11 +608,12 @@ func TestAnOwnerLogNotYetHeldIsTriedWithAGrowingGapAndLoggedOnce(t *testing.T) {
 	}
 }
 
-// An owner identity recorded as duplicitous between the writer's first check
-// and its reservation, or between its reservation and its signature, as the
-// witnessing worker can record it, has nothing signed: the reservation and
-// the signer each refuse it.
-func TestNothingIsSignedForAnOwnerIdentityMarkedDuplicitousWhileItIsAnchored(t *testing.T) {
+// The reservation and the signer each refuse an owner identity recorded as
+// duplicitous after the writer's first check: marked before the reservation,
+// nothing is reserved; marked after it, nothing is signed. This proves those
+// two guards; that the worker records a duplicity only under the writer's
+// lock is TestTheWorkerRecordsADuplicityOnlyUnderTheWritersLock.
+func TestTheReservationAndTheSignerRefuseAnOwnerIdentityMarkedDuplicitousMidAnchor(t *testing.T) {
 	for _, at := range []ownerLogStep{ownerLogBeforeReserving, ownerLogReserved} {
 		t.Run(string(at), func(t *testing.T) {
 			s := adoptingOwner(t)
@@ -636,12 +652,12 @@ func TestADuplicitousOwnerLogIsNotSentAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.down.Store(false)
-	pastEveryWait(t)
+	dueNow(t, s, owner)
 	s.witnessOwnLog()
-	afterAPass(t, "the duplicitous log's job ends", func() bool { return !s.ownerLogsWaiting() })
+	afterAPass(t, "the duplicitous log's job ends", func() bool { return !hasOwnerLogJob(s) })
 
 	started := restartedOver(t, s)
-	if started.ownerLogsWaiting() {
+	if hasOwnerLogJob(started) {
 		t.Fatal("a duplicitous owner log was queued when the core started")
 	}
 	if held := w.holds(t, owner); len(held) > 1 {
@@ -670,16 +686,18 @@ func TestAGivenUpOwnerLogStillReachesItsWitnesses(t *testing.T) {
 		held := w.holds(t, owner)
 		return len(held) == 2 && held[1] == ev.SAID
 	})
-	afterAPass(t, "its job ends", func() bool { return !started.ownerLogsWaiting() })
+	afterAPass(t, "its job ends", func() bool { return !hasOwnerLogJob(started) })
 }
 
 // A tick starts a pass for an owner log only once it is due: within the gap
-// after a try, no pass is started for it.
+// after a try, nothing is sent for it. Only passes that reach a send are
+// counted, so a pass a kick still pending from the anchor starts, which
+// returns at once within the gap, is not.
 func TestATickStartsAPassForAnOwnerLogOnlyWhenItIsDue(t *testing.T) {
 	w := anOwnerLogWitness(t)
 	s, owner := aWitnessedOwner(t, w)
 	var passes atomic.Int32
-	s.witnessing.passBegun = func(string) { passes.Add(1) }
+	s.witnessing.ownerLogHooks.Store(&ownerLogHooks{sending: func(string) { passes.Add(1) }})
 	w.goesDown()
 	if _, err := s.anchorInOwnerLog(owner, aMachine, 0, aMachine); err != nil {
 		t.Fatal(err)
@@ -690,13 +708,107 @@ func TestATickStartsAPassForAnOwnerLogOnlyWhenItIsDue(t *testing.T) {
 		return s.witnessing.ownerLogTries[owner].attempts == 1
 	})
 	before := passes.Load()
+	if s.ownerLogsDue() {
+		t.Fatal("an owner log is due within its gap")
+	}
 	s.witnessOwnLog()
-	// A pass started by the tick begins within milliseconds; none should.
+	s.witnessOwnLog()
+	// Nothing to wait for if the tick sends nothing; a send a tick started
+	// would begin within milliseconds.
 	time.Sleep(300 * time.Millisecond)
 	if got := passes.Load(); got != before {
-		t.Fatalf("a tick within the gap started %d pass(es)", got-before)
+		t.Fatalf("ticks within the gap sent the log %d time(s)", got-before)
 	}
-	pastEveryWait(t)
+	dueNow(t, s, owner)
+	if !s.ownerLogsDue() {
+		t.Fatal("an owner log is not due after its gap")
+	}
 	s.witnessOwnLog()
-	afterAPass(t, "a tick after the gap starts a pass", func() bool { return passes.Load() > before })
+	afterAPass(t, "a tick after the gap sends the log", func() bool { return passes.Load() > before })
+}
+
+// The worker judges and records a duplicity under the writer's per-owner
+// lock. The writer, holding the lock at a step, has a pass start that will
+// find a second event at a kept place; the pass reaches the lock, the writer
+// goes on and completes its anchor, and only then is the duplicity recorded,
+// with the lock held by the worker. Were the worker not to take the lock, it
+// would record the duplicity either while the writer held it or with the
+// lock free, and the test says which.
+func TestTheWorkerRecordsADuplicityOnlyUnderTheWritersLock(t *testing.T) {
+	w := anOwnerLogWitness(t)
+	s, owner := aWitnessedOwner(t, w)
+	w.holdsTheFounding(t, s, owner)
+	backup := backupOf(t, s)
+	w.goesDown()
+	if _, err := s.anchorInOwnerLog(owner, aMachine, 0, aMachine); err != nil {
+		t.Fatal(err)
+	}
+	w.askedWhileDown(t, 2)
+	restored := restoredFrom(t, s, backup)
+	w.down.Store(false)
+	theirs, err := restored.anchorInOwnerLog(owner, anotherMachine, 0, anotherMachine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterAPass(t, "the witness holds the restored copy's event", func() bool {
+		held := w.holds(t, owner)
+		return len(held) == 2 && held[1] == theirs.SAID
+	})
+
+	lock, _ := s.ownerLog.writers.LoadOrStore(owner, &sync.Mutex{})
+	var writerInside atomic.Bool
+	atTheLock := make(chan struct{})
+	var once sync.Once
+	var marked atomic.Pointer[string]
+	s.witnessing.ownerLogHooks.Store(&ownerLogHooks{
+		beforeLock: func(string) { once.Do(func() { close(atTheLock) }) },
+		beforeMark: func(string) {
+			why := ""
+			switch {
+			case writerInside.Load():
+				why = "the duplicity was recorded while the writer held its lock"
+			case lock.(*sync.Mutex).TryLock():
+				lock.(*sync.Mutex).Unlock()
+				why = "the duplicity was recorded without the writer's lock held"
+			}
+			marked.Store(&why)
+		},
+	})
+
+	// The writer's own check finds the witness silent and passes; at the step
+	// before it reserves, holding the lock, it has a pass start and waits
+	// until the pass is at the lock.
+	w.down.Store(true)
+	dueNow(t, s, owner)
+	s.ownerLog.stopAt = func(step ownerLogStep) error {
+		if step != ownerLogBeforeReserving {
+			return nil
+		}
+		writerInside.Store(true)
+		w.down.Store(false)
+		s.witnessOwnLog()
+		<-atTheLock
+		return nil
+	}
+	// The writer's anchor ends either before the mark or refused; it never
+	// signs after it.
+	ev, err := s.anchorInOwnerLog(owner, aMachine, 1, aMachinesRotation)
+	writerInside.Store(false)
+	if err != nil && !errors.Is(err, store.ErrOwnerIdentityDuplicitous) {
+		t.Fatal(err)
+	}
+	afterAPass(t, "the duplicity is recorded", func() bool { return marked.Load() != nil })
+	if why := *marked.Load(); why != "" {
+		t.Fatal(why)
+	}
+	if err == nil {
+		kept := keptOwnerLog(t, s, owner)
+		if len(kept) != 3 || ev.SN != 2 {
+			t.Fatalf("the anchor completed with %d kept events at %d", len(kept), ev.SN)
+		}
+	}
+	afterAPass(t, "the owner identity is recorded duplicitous", func() bool {
+		id, _, _ := s.DataStore.MachineOwnerIdentity(owner)
+		return id.DuplicitousAt != nil && *id.DuplicitousAt == 1
+	})
 }

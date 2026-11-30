@@ -10,6 +10,7 @@ import (
 	"identity-agent-core/witness"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -52,12 +53,36 @@ type witnessState struct {
 	// ownerLogTries is, by owner identity, the passes that found its log not
 	// yet held whole by its witnesses, and what the last one found.
 	ownerLogTries map[string]ownerLogTry
-	// beforeOwnerLogEnds is called by a test just before a pass decides that
-	// an owner identity's job ends.
-	beforeOwnerLogEnds func(owner string)
-	// passBegun is called by a test as a pass takes up an owner identity's
-	// job.
-	passBegun func(owner string)
+	// ownerLogHooks are what a test is called with at points of an owner
+	// log's pass. Held atomically, since a test sets them while the worker
+	// may be reading them.
+	ownerLogHooks atomic.Pointer[ownerLogHooks]
+}
+
+// ownerLogHooks are points of an owner log's pass a test is called at. Each
+// is optional.
+type ownerLogHooks struct {
+	// sending is called as a pass sends an owner identity's log, and not for
+	// a pass that returns before it sends anything.
+	sending func(owner string)
+	// beforeEnds is called just before a pass decides that an owner
+	// identity's job ends.
+	beforeEnds func(owner string)
+	// beforeLock is called just before a pass takes the writer's lock to
+	// judge and record a duplicity.
+	beforeLock func(owner string)
+	// beforeMark is called just before a duplicity is recorded.
+	beforeMark func(owner string)
+}
+
+// ownerLogHook is the test's hook a pass is at, or a no-op.
+func (s *CoreServer) ownerLogHook(pick func(*ownerLogHooks) func(string)) func(string) {
+	if h := s.witnessing.ownerLogHooks.Load(); h != nil {
+		if f := pick(h); f != nil {
+			return f
+		}
+	}
+	return func(string) {}
 }
 
 // ownerLogTry is what passes have found of one owner identity's log: how many
@@ -166,9 +191,6 @@ func (s *CoreServer) witnessOwnerLog(owner string, witnesses []string, toad int)
 // identity (ADR-087 decision 10), and its witnesses already hold another
 // event where this device's would go.
 func (s *CoreServer) passOwnerLog(ctx context.Context, job witnessJob) {
-	if hook := s.witnessing.passBegun; hook != nil {
-		hook(job.owner)
-	}
 	if s.ownerLogIsDuplicitous(job.owner) {
 		s.dropOwnerLogJob(job.owner)
 		return
@@ -176,6 +198,7 @@ func (s *CoreServer) passOwnerLog(ctx context.Context, job witnessJob) {
 	if s.ownerLogWaits(job.owner) {
 		return
 	}
+	s.ownerLogHook(func(h *ownerLogHooks) func(string) { return h.sending })(job.owner)
 	events, held := s.sendLogToWitnesses(ctx, job.owner, job.witnesses, job.toad)
 	reason := "not every witness it names has taken it"
 	if held {
@@ -206,6 +229,7 @@ func (s *CoreServer) ownerLogHeldWhole(ctx context.Context, owner string, witnes
 		// here is never recorded between the writer's checks and its
 		// signature. The reservation and the signer refuse a duplicitous
 		// owner identity as well (ReserveOwnerLogPlace, signReservedOwnerLogEvent).
+		s.ownerLogHook(func(h *ownerLogHooks) func(string) { return h.beforeLock })(owner)
 		lock, _ := s.ownerLog.writers.LoadOrStore(owner, &sync.Mutex{})
 		lock.(*sync.Mutex).Lock()
 		defer lock.(*sync.Mutex).Unlock()
@@ -227,9 +251,7 @@ func (s *CoreServer) ownerLogHeldWhole(ctx context.Context, owner string, witnes
 // kept after the pass read the log has its job set (witnessOwnerLog) after it
 // is kept, so either it is counted here or its job is set after this.
 func (s *CoreServer) endOwnerLogJob(owner string, sent int) {
-	if hook := s.witnessing.beforeOwnerLogEnds; hook != nil {
-		hook(owner)
-	}
+	s.ownerLogHook(func(h *ownerLogHooks) func(string) { return h.beforeEnds })(owner)
 	s.witnessing.witnessMu.Lock()
 	defer s.witnessing.witnessMu.Unlock()
 	events, err := s.DataStore.GetEvents(owner)
@@ -287,12 +309,6 @@ func (s *CoreServer) ownerLogNotYet(owner string, sent int, reason string) {
 // number of passes in a row found it not held: the pace a moved-on root is
 // tried at, without the giving up, since an owner log is kept on until held.
 func ownerLogWait(attempts int) time.Duration { return movedOnWait(attempts) }
-
-// ownerLogsWaiting says whether an owner identity's log is still to be brought
-// up to date at its witnesses.
-func (s *CoreServer) ownerLogsWaiting() bool {
-	return len(s.ownerLogJobs()) > 0
-}
 
 // ownerLogsDue says whether an owner identity's log waiting for its witnesses
 // is due a try now: its gap has passed, or more has been kept since its last.
