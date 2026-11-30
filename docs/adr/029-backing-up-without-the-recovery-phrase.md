@@ -106,7 +106,7 @@ The Decision says the sealed slot's ephemeral private half "is discarded immedia
 ### Decision
 
 - Where owner seal keys are recorded, every archive bound for a destination has owner-sealed slots only. The bytes are checked for this before they are sent, and an archive with any other way in is not sent.
-- Nothing on the machine opens such an archive, so it is recorded as unverified. Health reads yellow for that, and red by the age of the last copy off the device.
+- Nothing on the machine opens such an archive, so it is verified at creation: the finished archive is decrypted with its content key, before that key is sealed to the owners and discarded, and compared with what was collected. This proves the archive decrypts and holds what was collected. It does not prove that an owner's key opens the sealed slot, or that a copy at a destination stays intact. Those need a check by an owner's device and a read-back from the destination, which this amendment does not build. Status says which way the newest archive was verified, and health reads red by the age of the last copy off the device.
 - A machine with a sealed owner and no seal key sends nothing to any destination, and its status says why.
 - An Identity Agent with no owner seals with its own seed, as before.
 - Archives already at a destination are not rewritten. The next run sends that destination a full archive sealed to the owners alone.
@@ -115,4 +115,4 @@ A copy of the backup for the owner's own computer is made the same way (ADR-050 
 
 ### Consequences
 
-Nothing restores without an owner, which was already so: no restore path ever took a machine's own seed. The machine can no longer check that what it sends opens; that check needs an owner's key.
+Nothing restores without an owner, which was already so: no restore path ever took a machine's own seed. The machine can no longer reopen what it sends, so its check stops at the content key, before that key is discarded.
