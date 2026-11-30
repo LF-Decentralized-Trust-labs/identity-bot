@@ -25,17 +25,40 @@ class PairwiseCheck {
   }
 }
 
+/// A contact whose pairwise identity a restore could not check, and why.
+/// Never counted among the checks.
+class PairwiseNotChecked {
+  final String contactAid;
+  final String reason;
+
+  PairwiseNotChecked({required this.contactAid, required this.reason});
+
+  factory PairwiseNotChecked.fromJson(Map<String, dynamic> json) {
+    return PairwiseNotChecked(
+      contactAid: json['contact_aid'] ?? '',
+      reason: json['reason'] ?? '',
+    );
+  }
+
+  static List<PairwiseNotChecked> listFrom(dynamic raw) =>
+      (raw as List<dynamic>? ?? [])
+          .map((e) => PairwiseNotChecked.fromJson(e as Map<String, dynamic>))
+          .toList();
+}
+
 class RecoveryVerifyResult {
   final bool valid;
   final String? identityAid;
   final int sectionCount;
   final List<PairwiseCheck> pairwiseChecks;
+  final List<PairwiseNotChecked> pairwiseUnchecked;
 
   RecoveryVerifyResult({
     required this.valid,
     this.identityAid,
     required this.sectionCount,
     required this.pairwiseChecks,
+    this.pairwiseUnchecked = const [],
   });
 
   factory RecoveryVerifyResult.fromJson(Map<String, dynamic> json) {
@@ -46,6 +69,7 @@ class RecoveryVerifyResult {
       pairwiseChecks: (json['pairwise_checks'] as List<dynamic>? ?? [])
           .map((e) => PairwiseCheck.fromJson(e as Map<String, dynamic>))
           .toList(),
+      pairwiseUnchecked: PairwiseNotChecked.listFrom(json['pairwise_unchecked']),
     );
   }
 }
@@ -66,6 +90,13 @@ class RecoverySession {
   /// is activated; 0 otherwise. A restore result screen should show it.
   final int contactLogsKept;
 
+  /// Contacts whose pairwise identity could not be checked, and why.
+  final List<PairwiseNotChecked> pairwiseUnchecked;
+
+  /// What the restore has to tell the person, such as that this Identity
+  /// Agent has no key to seal its backups to.
+  final List<String> warnings;
+
   RecoverySession({
     required this.id,
     required this.state,
@@ -76,6 +107,8 @@ class RecoverySession {
     required this.assuranceBand,
     required this.rotationDone,
     this.contactLogsKept = 0,
+    this.pairwiseUnchecked = const [],
+    this.warnings = const [],
   });
 
   factory RecoverySession.fromJson(Map<String, dynamic> json) {
@@ -89,6 +122,8 @@ class RecoverySession {
       assuranceBand: json['assurance_band'] ?? '',
       rotationDone: json['rotation_done'] ?? false,
       contactLogsKept: json['contact_logs_kept'] ?? 0,
+      pairwiseUnchecked: PairwiseNotChecked.listFrom(json['pairwise_unchecked']),
+      warnings: (json['warnings'] as List<dynamic>? ?? []).map((e) => e.toString()).toList(),
     );
   }
 }

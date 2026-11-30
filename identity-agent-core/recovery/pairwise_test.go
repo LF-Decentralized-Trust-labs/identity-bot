@@ -2,6 +2,7 @@ package recovery
 
 import (
 	"encoding/base64"
+	"errors"
 	"testing"
 
 	"identity-agent-core/backup"
@@ -23,7 +24,7 @@ func TestPairwiseMismatchHardError(t *testing.T) {
 		PairwisePublicKey: "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=", // a real key, and not this contact's
 	}}
 
-	_, err = VerifyPairwiseContacts(seed, contacts)
+	_, _, err = VerifyPairwiseContacts(seed, contacts)
 	if err == nil {
 		t.Fatal("expected pairwise mismatch hard error")
 	}
@@ -50,7 +51,7 @@ func TestPairwiseMatchSucceeds(t *testing.T) {
 		PairwisePublicKey: NormalizePublicKeyB64(pub),
 	}}
 
-	results, err := VerifyPairwiseContacts(seed, contacts)
+	results, _, err := VerifyPairwiseContacts(seed, contacts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,9 +64,9 @@ func TestPairwiseMatchSucceeds(t *testing.T) {
 }
 
 // A contact's public_key is the contact's own key, from its key log, and no key
-// this identity derives. It is not an expectation, so a contact recorded as
-// every contact is recorded does not refuse the archive. It did, for every
-// archive that held a contact.
+// this identity derives. It is not an expectation, so it neither refuses the
+// archive (it did, for every archive that held a contact) nor counts as a
+// check: a contact with no pairwise identity is reported as not checked.
 func TestAContactsOwnKeyIsNotTakenForThisIdentitysPairwiseKey(t *testing.T) {
 	seed, err := backup.MnemonicToBIP39Seed(testMnemonic, "")
 	if err != nil {
@@ -79,8 +80,12 @@ func TestAContactsOwnKeyIsNotTakenForThisIdentitysPairwiseKey(t *testing.T) {
 			Status:            "accepted",
 		},
 	}}
-	if _, err := VerifyPairwiseContacts(seed, contacts); err != nil {
+	checks, unchecked, err := VerifyPairwiseContacts(seed, contacts)
+	if err != nil {
 		t.Fatalf("a contact's own key was compared with this identity's pairwise key: %v", err)
+	}
+	if len(checks) != 0 || len(unchecked) != 1 || unchecked[0].ContactAID != contacts[0].AID {
+		t.Fatalf("checked %+v, not checked %+v", checks, unchecked)
 	}
 }
 
@@ -119,5 +124,34 @@ func TestAKeyStartingWithBComparesEqualToItself(t *testing.T) {
 		if ok, _, _, err := PublicKeysEqual(std, other); err != nil || !ok {
 			t.Fatalf("%s and %s did not compare equal (%v)", std, other, err)
 		}
+	}
+}
+
+// A contact's pairwise identity is minted from the keys the root seed derives
+// at its relationship index, so the seed and the index the archive records
+// make that identifier again, and the check passes. At another index they make
+// another identifier, and the archive is refused before any wait begins.
+func TestTheRootSeedMakesEachPairwiseIdentityAgain(t *testing.T) {
+	seed, err := backup.MnemonicToBIP39Seed(testMnemonic, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	minted, err := relationshipIdentifierAt(seed, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contact := func(index int) []ContactPairwiseExpectation {
+		return []ContactPairwiseExpectation{{ContactRecord: store.ContactRecord{
+			AID: "Econtact00000000000000000000000000001", RelationshipAID: minted, RelationshipIndex: index,
+		}}}
+	}
+	checks, unchecked, err := VerifyPairwiseContacts(seed, contact(4))
+	if err != nil || len(checks) != 1 || !checks[0].Matched || checks[0].PairwiseAID != minted || len(unchecked) != 0 {
+		t.Fatalf("a good contact: %+v %+v %v", checks, unchecked, err)
+	}
+	_, _, err = VerifyPairwiseContacts(seed, contact(5))
+	var wrong *ErrRelationshipNotReproduced
+	if !errors.As(err, &wrong) || wrong.Index != 5 {
+		t.Fatalf("a contact at the wrong index was not refused: %v", err)
 	}
 }

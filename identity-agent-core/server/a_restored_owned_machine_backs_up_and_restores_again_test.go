@@ -319,6 +319,18 @@ func TestAnOwnedMachineThatHasMetAContactRestoresWithItsOwnersPhrase(t *testing.
 	archive := aScheduledArchive(t, machine, ownerSeed)
 
 	restored := aFreshMachine(t)
+	body, _ := json.Marshal(map[string]any{
+		"archive_b64": base64.StdEncoding.EncodeToString(archive), "mnemonic": sealTestMnemonic,
+		"expected_writer_key_b64": base64.StdEncoding.EncodeToString(writerOf(t, machine)),
+	})
+	w := httptest.NewRecorder()
+	restored.buildRouter().ServeHTTP(w, local("POST", "/api/recovery/verify", string(body)))
+	var verified recovery.VerifyResponse
+	_ = json.Unmarshal(w.Body.Bytes(), &verified)
+	if w.Code != http.StatusOK || len(verified.PairwiseChecks) != 1 ||
+		verified.PairwiseChecks[0].PairwiseAID != c.RelationshipAID || len(verified.PairwiseUnchecked) != 0 {
+		t.Fatalf("the contact's pairwise identity was not checked: %d %s", w.Code, w.Body)
+	}
 	if w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine)); w.Code != http.StatusOK {
 		t.Fatalf("the owner could not restore a machine that has met a contact: %d %s", w.Code, w.Body)
 	}

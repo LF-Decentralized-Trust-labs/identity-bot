@@ -5,8 +5,11 @@ import (
 	"encoding/base64"
 	"fmt"
 
+	keri "github.com/grapeid/keri-go"
+
 	"identity-agent-core/backup"
 	"identity-agent-core/iacrypto"
+	"identity-agent-core/keriengine"
 )
 
 // PairwiseVerification describes one regenerated HD pairwise identity.
@@ -53,55 +56,125 @@ func DerivePairwiseAtIndex(bip39Seed []byte, contactIndex, keyIndex int) (ed2551
 	return pub, PairwiseAIDFromPublicKey(pub), nil
 }
 
-// VerifyPairwiseContacts regenerates each contact's pairwise key from the root
-// seed it was derived from, at the index it was derived at, and hard-fails
-// where the archive records a different one.
+// PairwiseNotChecked names a contact whose pairwise identity a restore could
+// not check, and why.
+type PairwiseNotChecked struct {
+	ContactAID string `json:"contact_aid"`
+	Reason     string `json:"reason"`
+}
+
+// ErrRelationshipNotReproduced is a contact whose pairwise identity the
+// restored root seed does not make at the index the archive records.
+type ErrRelationshipNotReproduced struct {
+	ContactAID      string
+	Index           int
+	RelationshipAID string
+	Derived         string
+}
+
+func (e *ErrRelationshipNotReproduced) Error() string {
+	return fmt.Sprintf("the pairwise identity with contact %s is %s, and this archive's root seed at index %d "+
+		"makes %s: the archive's seed and its contacts do not belong together", e.ContactAID,
+		e.RelationshipAID, e.Index, e.Derived)
+}
+
+// VerifyPairwiseContacts checks, before a recovery starts its wait, that the
+// archive's root seed makes each contact's pairwise identity again, and
+// refuses on the first it does not.
 //
 // rootSeed is the identity's root seed: on a machine with owners that is the
 // machine's own seed, which the archive carries, and not the seed of the
 // owner's words (RestoredPayload.PairwiseRoot).
 //
-// Only pairwise_public_key is an expectation. A contact's public_key is the
-// contact's OWN key, from its key log, and never one this identity derives:
-// comparing against it refused every archive that held a contact.
-func VerifyPairwiseContacts(rootSeed []byte, contacts []ContactPairwiseExpectation) ([]PairwiseVerification, error) {
+// A pairwise identity is minted from two keys the root seed derives at the
+// contact's relationship index, the first and the next, with no witnesses and
+// nothing anchored, and its identifier is the digest of that inception event.
+// So the inception is built again from the derived keys, and its identifier is
+// compared with the one the archive records: equal shows the seed and the
+// index make both the key and the next-key commitment. A recorded
+// pairwise_public_key is compared too.
+//
+// A contact with no pairwise identity cannot be checked, and is returned in
+// the second list with the reason, never counted as checked. A contact's
+// public_key is the contact's OWN key and is not an expectation.
+func VerifyPairwiseContacts(rootSeed []byte, contacts []ContactPairwiseExpectation) ([]PairwiseVerification, []PairwiseNotChecked, error) {
 	results := make([]PairwiseVerification, 0, len(contacts))
+	var unchecked []PairwiseNotChecked
 	for _, contact := range contacts {
-		expected := contact.PairwisePublicKey
-		if expected == "" {
+		if contact.RelationshipAID == "" && contact.PairwisePublicKey == "" {
+			unchecked = append(unchecked, PairwiseNotChecked{ContactAID: contact.AID,
+				Reason: "no pairwise identity is recorded for this contact"})
 			continue
 		}
 		i := contact.RelationshipIndex
-
 		pub, aid, err := DerivePairwiseAtIndex(rootSeed, i, 0)
 		if err != nil {
-			return nil, fmt.Errorf("derive pairwise at index %d: %w", i, err)
+			return nil, nil, fmt.Errorf("derive pairwise at index %d: %w", i, err)
 		}
 		derived := NormalizePublicKeyB64(pub)
-
-		matched, normExpected, normDerived, err := PublicKeysEqual(expected, derived)
-		if err != nil {
-			return nil, fmt.Errorf("contact index %d: %w", i, err)
+		check := PairwiseVerification{
+			ContactIndex: i,
+			ContactAID:   contact.AID,
+			PairwiseAID:  aid,
+			PublicKeyB64: derived,
 		}
-		if !matched {
-			return nil, &ErrPairwiseMismatch{
-				ContactIndex: i,
-				Expected:     normExpected,
-				Derived:      normDerived,
-				PairwiseAID:  aid,
+
+		if expected := contact.PairwisePublicKey; expected != "" {
+			matched, normExpected, normDerived, err := PublicKeysEqual(expected, derived)
+			if err != nil {
+				return nil, nil, fmt.Errorf("contact index %d: %w", i, err)
 			}
+			if !matched {
+				return nil, nil, &ErrPairwiseMismatch{
+					ContactIndex: i,
+					Expected:     normExpected,
+					Derived:      normDerived,
+					PairwiseAID:  aid,
+				}
+			}
+			check.ExpectedPublicKey = normExpected
 		}
 
-		results = append(results, PairwiseVerification{
-			ContactIndex:      i,
-			ContactAID:        contact.AID,
-			PairwiseAID:       aid,
-			PublicKeyB64:      normDerived,
-			ExpectedPublicKey: normExpected,
-			Matched:           true,
-		})
+		if contact.RelationshipAID != "" {
+			made, err := relationshipIdentifierAt(rootSeed, i)
+			if err != nil {
+				return nil, nil, fmt.Errorf("contact index %d: %w", i, err)
+			}
+			if made != contact.RelationshipAID {
+				return nil, nil, &ErrRelationshipNotReproduced{ContactAID: contact.AID, Index: i,
+					RelationshipAID: contact.RelationshipAID, Derived: made}
+			}
+			check.PairwiseAID = made
+		}
+		check.Matched = true
+		results = append(results, check)
 	}
-	return results, nil
+	return results, unchecked, nil
+}
+
+// relationshipIdentifierAt is the identifier of the pairwise identity the root
+// seed mints at index: its inception over the keys at (index, 0) and (index, 1),
+// as a contact's is minted.
+func relationshipIdentifierAt(rootSeed []byte, index int) (string, error) {
+	first, err := backup.DerivePairwiseSeed(rootSeed, index, 0)
+	if err != nil {
+		return "", err
+	}
+	next, err := backup.DerivePairwiseSeed(rootSeed, index, 1)
+	if err != nil {
+		return "", err
+	}
+	raw, err := keriengine.InceptionOf(
+		iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(first).Public().(ed25519.PublicKey)),
+		iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(next).Public().(ed25519.PublicKey)))
+	if err != nil {
+		return "", fmt.Errorf("build the pairwise inception again: %w", err)
+	}
+	ev, err := keri.ParseEvent(raw)
+	if err != nil {
+		return "", fmt.Errorf("read the pairwise inception built again: %w", err)
+	}
+	return ev.Identifier, nil
 }
 
 // NormalizePublicKeyB64 encodes an Ed25519 public key as standard base64 (no padding).

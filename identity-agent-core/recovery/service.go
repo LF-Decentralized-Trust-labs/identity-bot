@@ -62,8 +62,10 @@ type Session struct {
 	// recovery should proceed, when the identity asks for them.
 	DuressApprovals []string               `json:"duress_approvals,omitempty"`
 	PairwiseChecks  []PairwiseVerification `json:"pairwise_checks,omitempty"`
-	ManifestSummary map[string]interface{} `json:"manifest_summary,omitempty"`
-	Error           string                 `json:"error,omitempty"`
+	// PairwiseUnchecked: see VerifyResponse.
+	PairwiseUnchecked []PairwiseNotChecked   `json:"pairwise_unchecked,omitempty"`
+	ManifestSummary   map[string]interface{} `json:"manifest_summary,omitempty"`
+	Error             string                 `json:"error,omitempty"`
 	// ContactLogsKept is how many contact logs in the restored backup were not
 	// put back because this machine already held a verified log for that
 	// contact which the backup's does not carry on from. Set when the recovery
@@ -102,6 +104,9 @@ type VerifyResponse struct {
 	Warnings       []string               `json:"warnings,omitempty"`
 	SectionCount   int                    `json:"section_count"`
 	PairwiseChecks []PairwiseVerification `json:"pairwise_checks,omitempty"`
+	// PairwiseUnchecked are the contacts whose pairwise identity could not be
+	// checked, and why. Never counted among the checks.
+	PairwiseUnchecked []PairwiseNotChecked `json:"pairwise_unchecked,omitempty"`
 }
 
 // StartRequest begins a gated recovery session after successful verify.
@@ -240,7 +245,7 @@ func (s *Service) Verify(req VerifyRequest) (*VerifyResponse, error) {
 		return nil, err
 	}
 
-	checks, err := VerifyPairwiseContacts(payload.PairwiseRoot(), payload.Contacts)
+	checks, unchecked, err := VerifyPairwiseContacts(payload.PairwiseRoot(), payload.Contacts)
 	if err != nil {
 		return nil, err
 	}
@@ -251,12 +256,13 @@ func (s *Service) Verify(req VerifyRequest) (*VerifyResponse, error) {
 	}
 	madeAt, warnings := s.whenItWasMade(payload.Manifest.CreatedAt, objectKey)
 	return &VerifyResponse{
-		Valid:            true,
-		ArchiveCreatedAt: madeAt,
-		Warnings:         warnings,
-		IdentityAID:      aid,
-		SectionCount:     len(payload.Manifest.Sections),
-		PairwiseChecks:   checks,
+		Valid:             true,
+		ArchiveCreatedAt:  madeAt,
+		Warnings:          warnings,
+		IdentityAID:       aid,
+		SectionCount:      len(payload.Manifest.Sections),
+		PairwiseChecks:    checks,
+		PairwiseUnchecked: unchecked,
 	}, nil
 }
 
@@ -282,7 +288,7 @@ func (s *Service) Start(req StartRequest) (*Session, error) {
 		return nil, err
 	}
 
-	checks, err := VerifyPairwiseContacts(payload.PairwiseRoot(), payload.Contacts)
+	checks, unchecked, err := VerifyPairwiseContacts(payload.PairwiseRoot(), payload.Contacts)
 	if err != nil {
 		return nil, err
 	}
@@ -307,16 +313,17 @@ func (s *Service) Start(req StartRequest) (*Session, error) {
 
 	madeAt, warnings := s.whenItWasMade(payload.Manifest.CreatedAt, objectKey)
 	sess := Session{
-		ArchiveCreatedAt: madeAt,
-		Warnings:         warnings,
-		ID:               id,
-		State:            SessionPending,
-		IdentityAID:      aid,
-		StartedAt:        started.Format(time.RFC3339),
-		CompleteAfter:    completeAfter.Format(time.RFC3339),
-		CancelWindow:     window.String(),
-		AssuranceBand:    band,
-		PairwiseChecks:   checks,
+		ArchiveCreatedAt:  madeAt,
+		Warnings:          warnings,
+		ID:                id,
+		State:             SessionPending,
+		IdentityAID:       aid,
+		StartedAt:         started.Format(time.RFC3339),
+		CompleteAfter:     completeAfter.Format(time.RFC3339),
+		CancelWindow:      window.String(),
+		AssuranceBand:     band,
+		PairwiseChecks:    checks,
+		PairwiseUnchecked: unchecked,
 		ManifestSummary: map[string]interface{}{
 			"format_version": payload.Manifest.FormatVersion,
 			"tiers":          payload.Manifest.Tiers,
