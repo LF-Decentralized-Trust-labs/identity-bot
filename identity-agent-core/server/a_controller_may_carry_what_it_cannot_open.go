@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"sync"
@@ -80,7 +81,11 @@ func (s *CoreServer) handleBackupOwnersCopy(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if errors.Is(err, backup.ErrNotComplete) {
-		writeError(w, http.StatusInternalServerError, "the backup could not be made complete", err.Error())
+		// The detail is about this machine's archive, so it goes to the log;
+		// the caller is told only what happened.
+		log.Printf("[backup] an owner's copy was not complete and was not sent: %v", err)
+		writeError(w, http.StatusInternalServerError, "the backup could not be made complete",
+			"the archive made was not a complete one, so nothing was sent")
 		return
 	}
 	if err != nil {
