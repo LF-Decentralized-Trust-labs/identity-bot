@@ -206,17 +206,29 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 	// backup a full one, forever, silently killing deltas for that agent — and
 	// a paired machine whose offer is not turned on is exactly such a
 	// destination, so that would be the common state rather than a rare one.
+	//
+	// On a machine with owners, a full archive from before its archives were
+	// sealed to the owners alone counts as none: it carries a slot the
+	// machine's own seed opens, and it would stay the base every delta builds
+	// on until the next compaction. So each destination gets one owner-only
+	// full archive, under the same rate limit. The older archives a
+	// destination already holds are not rewritten or deleted.
 	if !forceFull {
 		if cfg, cerr := s.ConfigStore.LoadConfig(); cerr == nil {
+			owned := len(cfg.SealToPublicKeysB64) > 0
 			for _, d := range cfg.Destinations {
-				if !d.Enabled || d.LastFullAt != "" {
+				if !d.Enabled {
+					continue
+				}
+				if d.LastFullAt != "" &&
+					!(owned && (deltaState.OwnerOnlySince == "" || d.LastFullAt < deltaState.OwnerOnlySince)) {
 					continue
 				}
 				if d.LastError != "" && !readyToRetryFull(d) {
 					continue
 				}
-				log.Printf("[backup] destination %s holds nothing it could restore from, "+
-					"so this archive is full rather than a delta", d.ID)
+				log.Printf("[backup] destination %s holds nothing it could restore from that only "+
+					"its owners open, so this archive is full rather than a delta", d.ID)
 				forceFull = true
 				break
 			}
@@ -249,6 +261,12 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 	}
 
 	pendingState := deltaState
+	// The moment this chain's full archives became sealed to the owners alone.
+	if snapshotType == SnapshotFull && pendingState.OwnerOnlySince == "" {
+		if cfg, cerr := s.ConfigStore.LoadConfig(); cerr == nil && len(cfg.SealToPublicKeysB64) > 0 {
+			pendingState.OwnerOnlySince = time.Now().UTC().Format(time.RFC3339)
+		}
+	}
 	if err := UpdateDeltaStateAfterBackup(&pendingState, fullBundle, snapshotType, compaction); err != nil {
 		recordFailure(opts.Tiers, err, time.Since(start))
 		return nil, err

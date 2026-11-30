@@ -99,3 +99,43 @@ func TestAnOwnedMachineSendsNothingAnotherKeyOpens(t *testing.T) {
 		t.Fatalf("a machine with no owners was held to them: %v", err)
 	}
 }
+
+// A machine that became owned after its destination took a full archive with
+// its own seed in it sends that destination a new full archive, sealed to the
+// owners alone, before it goes back to deltas.
+func TestAMachineThatBecameOwnedSendsAFreshFullArchive(t *testing.T) {
+	svc, _ := anOwnedService(t)
+	cfg, _ := svc.LoadConfig()
+	owners := cfg.SealToPublicKeysB64
+	cfg.SealToPublicKeysB64 = nil
+	if err := svc.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	machineSeed := EncodeB64(bytes.Repeat([]byte{6}, 64))
+	tiers := []string{TierCritical}
+
+	before, err := svc.exportWithReason("", machineSeed, "", "", tiers, "daily_timer")
+	if err != nil || OnlyOwnersCanOpen(before.Manifest) {
+		t.Fatalf("an unowned machine should seal with its own seed: %v", err)
+	}
+
+	cfg, _ = svc.LoadConfig()
+	cfg.SealToPublicKeysB64 = owners
+	if err := svc.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	first, err := svc.exportWithReason("", machineSeed, "", "", tiers, "daily_timer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.SnapshotType != SnapshotFull || !OnlyOwnersCanOpen(first.Manifest) {
+		t.Fatalf("the first run after becoming owned is a %s with %+v", first.SnapshotType, first.Manifest.KeySlots)
+	}
+	next, err := svc.exportWithReason("", machineSeed, "", "", tiers, "daily_timer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.SnapshotType != SnapshotDelta {
+		t.Fatalf("a full archive is sent on every run: %s", next.SnapshotType)
+	}
+}

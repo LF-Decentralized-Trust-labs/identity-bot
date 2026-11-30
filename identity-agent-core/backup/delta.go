@@ -20,6 +20,10 @@ type DeltaState struct {
 	ChainDigestQB64  string            `json:"chain_digest_blake3_qb64"`
 	DeltaChainLen    int               `json:"delta_chain_len"`
 	LastCompactionAt string            `json:"last_compaction_at,omitempty"`
+	// OwnerOnlySince is when a full archive on a machine with owners was
+	// first sealed to them alone. A destination whose last full archive is
+	// older is sent a new one.
+	OwnerOnlySince string `json:"owner_only_since,omitempty"`
 }
 
 // Sections every archive carries, whether or not they changed.
@@ -67,6 +71,7 @@ func deltaStateCanonicalJSON(ds DeltaState) ([]byte, error) {
 		LastFullAt       string            `json:"last_full_at"`
 		DeltaChainLen    int               `json:"delta_chain_len"`
 		LastCompactionAt string            `json:"last_compaction_at,omitempty"`
+		OwnerOnlySince   string            `json:"owner_only_since,omitempty"`
 	}
 	keys := make([]string, 0, len(ds.SectionDigests))
 	for k := range ds.SectionDigests {
@@ -82,6 +87,7 @@ func deltaStateCanonicalJSON(ds DeltaState) ([]byte, error) {
 		LastFullAt:       ds.LastFullAt,
 		DeltaChainLen:    ds.DeltaChainLen,
 		LastCompactionAt: ds.LastCompactionAt,
+		OwnerOnlySince:   ds.OwnerOnlySince,
 	})
 }
 
