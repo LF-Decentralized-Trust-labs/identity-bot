@@ -38,7 +38,8 @@ func anActivationReady(t *testing.T) *anActivation {
 		t.Skipf("data store unavailable: %v", err)
 	}
 	t.Cleanup(func() { ds.Close() })
-	events, _ := json.Marshal([]store.EventRecord{{AID: "EtestRecoveryAID", SequenceNumber: 0, EventType: "icp"}})
+	events, _ := json.Marshal([]store.EventRecord{{AID: "EtestRecoveryAID", SequenceNumber: 0, EventType: "icp",
+		EventJSON: `{"t":"icp","d":"EtestRecoveryAID","s":"0"}`}})
 	archive := buildTestArchiveWith(t, testMnemonic, nil, map[string][]byte{"kel_events": events})
 	a := &anActivation{dir: dir, store: ds}
 	a.receipted.Store(true)
@@ -70,7 +71,7 @@ func (a *anActivation) service(t *testing.T) *Service {
 		}
 		a.rotations.Add(1)
 		if err := a.store.SaveEvent(store.EventRecord{AID: aid, SequenceNumber: 1, EventType: "rot",
-			PublicKey: "DArotated"}); err != nil {
+			PublicKey: "DArotated", EventJSON: `{"t":"rot","p":"EtestRecoveryAID","d":"Erotated","s":"1"}`}); err != nil {
 			return nil, err
 		}
 		if err := a.failRotation; err != nil {

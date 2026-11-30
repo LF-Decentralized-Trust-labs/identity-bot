@@ -175,11 +175,19 @@ func TestAnArchiveWhoseSeedDoesNotMakeItsOwnKeyIsRefused(t *testing.T) {
 			wordsSeed: seed,
 		}
 	}
-	if err := VerifyOwnKeyLog(payload(own)); err != nil {
+	// Stands for the signer's derivation, which lives with the signer.
+	keyFrom := func(id *store.IdentityState, seed []byte) error {
+		child, _ := backup.DerivePairwiseSeed(seed, id.DerivationIndex, id.KeyGeneration)
+		if iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(child).Public().(ed25519.PublicKey)) != id.PublicKey {
+			return errors.New("elsewhere")
+		}
+		return nil
+	}
+	if err := VerifyOwnKeyLog(payload(own), keyFrom); err != nil {
 		t.Fatalf("the identity's own key was refused: %v", err)
 	}
 	var wrong *ErrOwnKeyNotReproduced
-	if err := VerifyOwnKeyLog(payload("DAnotThisIdentitysKeyAAAAAAAAAAAAAAAAAAAAAAA")); !errors.As(err, &wrong) {
+	if err := VerifyOwnKeyLog(payload("DAnotThisIdentitysKeyAAAAAAAAAAAAAAAAAAAAAAA"), keyFrom); !errors.As(err, &wrong) {
 		t.Fatalf("a key the seed does not make was not refused: %v", err)
 	}
 }

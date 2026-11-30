@@ -85,8 +85,18 @@ type Session struct {
 	// ArchiveEvents is how many events of the identity's log the archive
 	// carried, so a resumed activation can tell whether its rotation was made.
 	ArchiveEvents int `json:"archive_events,omitempty"`
-	// Waiting is why an activation is waiting, while it is.
+	// Waiting is why an activation is waiting, or was refused, while it is.
 	Waiting string `json:"waiting,omitempty"`
+	// WaitingFor is what it waits on, and Duplicity what refused it, with the
+	// fields a screen needs.
+	WaitingFor *WaitingForWitnesses `json:"waiting_for,omitempty"`
+	Duplicity  *Duplicity           `json:"duplicity,omitempty"`
+	// WitnessedBeyondBackup is what the witnessed log held beyond the
+	// backup's, installed as the identity's key history.
+	WitnessedBeyondBackup *BeyondBackup `json:"witnessed_beyond_backup,omitempty"`
+	// RotateFrom is the digest of the tip the restore's rotation is made
+	// from, written before it is made.
+	RotateFrom string `json:"rotate_from,omitempty"`
 }
 
 // VerifyRequest opens and validates an archive without persisting state.
@@ -201,11 +211,20 @@ type Service struct {
 	// nothing where there is no such volume. Nil where nothing can.
 	GiveTheOwnersTheVolume func(sealPublicKeysB64 []string) error
 	// CheckWitnessedLog reads the restored identity's log from its witnesses
-	// before anything is written, and answers ErrMovedOnSinceBackup where they
-	// hold an establishment event beyond the archive's, or
-	// ErrWaitingForWitnesses where too few could be asked. A note is what the
-	// person is told, such as that the identity names no witnesses. Nil skips it.
-	CheckWitnessedLog func(identityAID string, archived []store.EventRecord) (note string, err error)
+	// before anything is written (ADR-061 section 10): it answers
+	// ErrDuplicitousHistory on duplicity, ErrWaitingForWitnesses where too few
+	// witnesses holding the log answer, and otherwise what the witnessed log
+	// holds beyond the archive's. A note is what the person is told, such as
+	// that the identity names no witnesses. Nil skips it.
+	CheckWitnessedLog func(in WitnessCheck) (beyond *BeyondBackup, note string, err error)
+	// AdoptWitnessedLog reads the witnessed log again after the import, checks
+	// it as CheckWitnessedLog does, and installs what it holds beyond the
+	// restored log as the identity's key history, its key generation set to
+	// the witnessed tip's. Asked again, it installs nothing twice. Nil skips it.
+	AdoptWitnessedLog func(identityAID string) (*BeyondBackup, error)
+	// OwnKeyFrom answers nil where seed derives identity's key in force, by
+	// the signer's own derivation. Nil skips the own-key check.
+	OwnKeyFrom func(identity *store.IdentityState, seed []byte) error
 	// RotationReceipted sends the identity's log to its witnesses and answers
 	// whether they hold the rotation with receipts to their threshold, and why
 	// not. Nil counts a rotation done once made.
@@ -281,7 +300,7 @@ func (s *Service) Verify(req VerifyRequest) (*VerifyResponse, error) {
 		return nil, err
 	}
 
-	if err := VerifyOwnKeyLog(payload); err != nil {
+	if err := VerifyOwnKeyLog(payload, s.OwnKeyFrom); err != nil {
 		return nil, err
 	}
 	pairwise, err := VerifyPairwiseContacts(payload.PairwiseRoot(), payload.Contacts)
@@ -328,7 +347,7 @@ func (s *Service) Start(req StartRequest) (*Session, error) {
 		return nil, err
 	}
 
-	if err := VerifyOwnKeyLog(payload); err != nil {
+	if err := VerifyOwnKeyLog(payload, s.OwnKeyFrom); err != nil {
 		return nil, err
 	}
 	pairwise, err := VerifyPairwiseContacts(payload.PairwiseRoot(), payload.Contacts)
@@ -477,9 +496,13 @@ func (s *Service) Cancel(sessionID string) (*Session, error) {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("this recovery has already completed and cannot be cancelled")
 	}
-	if rec.Session.Stage != "" || s.activating[sessionID] {
+	// Once an activation has begun the import (written down before it begins,
+	// as State activating), the identity may be written in part; a cancel
+	// then would leave it so. It is refused, and activating again finishes it.
+	if rec.Session.State == SessionActivating || rec.Session.Stage != "" || s.activating[sessionID] {
 		s.mu.Unlock()
-		return nil, fmt.Errorf("this recovery has already restored the identity, so it can no longer be cancelled")
+		return nil, fmt.Errorf("this recovery has begun restoring the identity, so it can no longer be " +
+			"cancelled: activate it again to finish it")
 	}
 	rec.Session.State = SessionCancelled
 	rec.Archive = nil
@@ -715,7 +738,8 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 	// section 10): a backup the identity has moved on from is refused, and a
 	// question the witnesses cannot answer yet is waited on.
 	if s.CheckWitnessedLog != nil {
-		note, err := s.CheckWitnessedLog(restoredAID, payload.KelEvents)
+		beyond, note, err := s.CheckWitnessedLog(WitnessCheck{AID: restoredAID, Archived: payload.KelEvents,
+			Identity: payload.Identity, Seeds: [][]byte{payload.rootSeed(), payload.wordsSeed}})
 		if err != nil {
 			s.recordWaiting(rec, err)
 			return nil, err
@@ -723,11 +747,17 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 		if note != "" {
 			payload.notes = append(payload.notes, note)
 		}
+		if beyond != nil && beyond.Events > 0 {
+			payload.notes = append(payload.notes, fmt.Sprintf("This identity's witnesses hold %d event(s) of its "+
+				"key log made after this backup (%d rotation(s), %d interaction(s)). Its key history is "+
+				"installed as they hold it; everything else is as it was on the backup's date.",
+				beyond.Events, beyond.Establishment, beyond.Interactions))
+		}
 	}
 
 	s.mu.Lock()
 	rec.Session.State = SessionActivating
-	rec.Session.Waiting = ""
+	rec.Session.Waiting, rec.Session.WaitingFor, rec.Session.Duplicity = "", nil, nil
 	s.mu.Unlock()
 	if err := s.writeSession(rec); err != nil {
 		return nil, fmt.Errorf("could not record that this recovery is being activated: %w", err)

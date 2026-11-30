@@ -10,6 +10,7 @@ import (
 	"identity-agent-core/backup"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/keriengine"
+	"identity-agent-core/store"
 )
 
 // PairwiseVerification describes one regenerated HD pairwise identity.
@@ -238,29 +239,22 @@ func (e *ErrOwnKeyNotReproduced) Error() string {
 }
 
 // VerifyOwnKeyLog refuses an archive whose identity's own key in force is not
-// derived, at the index and generation the identity records, from the
-// archive's root seed or from the words' seed (a person's identity whose app
-// holds its key derives from the words). Checked where the archive carries the
-// identity's published key log and the key is not handed to its owners'
-// devices.
-func VerifyOwnKeyLog(p *RestoredPayload) error {
-	if p == nil || p.Identity == nil || p.Identity.HandedOver || p.Identity.PublicKey == "" ||
+// derived, at the place the identity records, from the archive's root seed or
+// from the words' seed (a person's identity whose app holds its key derives
+// from the words). keyFrom is the signer's own derivation, the single one
+// (it answers nil where seed derives the identity's key in force), so this
+// check cannot drift from how keys are made; nil skips the check. Checked
+// where the archive carries the identity's published key log and the key is
+// not handed to its owners' devices.
+func VerifyOwnKeyLog(p *RestoredPayload, keyFrom func(*store.IdentityState, []byte) error) error {
+	if keyFrom == nil || p == nil || p.Identity == nil || p.Identity.HandedOver || p.Identity.PublicKey == "" ||
 		len(p.KelEvents) == 0 || p.KelEvents[len(p.KelEvents)-1].RawBytesB64 == "" {
 		return nil
 	}
-	id := p.Identity
 	for _, seed := range [][]byte{p.rootSeed(), p.wordsSeed} {
-		if len(seed) == 0 {
-			continue
-		}
-		child, err := backup.DerivePairwiseSeed(seed, id.DerivationIndex, id.KeyGeneration)
-		if err != nil {
-			continue
-		}
-		derived := NormalizePublicKeyB64(ed25519.NewKeyFromSeed(child).Public().(ed25519.PublicKey))
-		if same, _, _, err := PublicKeysEqual(id.PublicKey, derived); err == nil && same {
+		if len(seed) > 0 && keyFrom(p.Identity, seed) == nil {
 			return nil
 		}
 	}
-	return &ErrOwnKeyNotReproduced{AID: id.AID}
+	return &ErrOwnKeyNotReproduced{AID: p.Identity.AID}
 }

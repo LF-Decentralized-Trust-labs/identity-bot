@@ -3,6 +3,7 @@ package witness
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/LF-Decentralized-Trust-labs/identity-bot/identity-agent-core/witnessproto"
 	"net/http"
@@ -215,6 +216,10 @@ func WitnessKeysInForce(presented []map[string]interface{}) []string {
 func CorroborateThrough(client *http.Client, pool []BootstrapWitness, ownerAID string, presented []map[string]interface{}, keys []string) Corroboration {
 	return corroborateThrough(client, pool, ownerAID, presented, keys, time.Now())
 }
+
+// errNoAddressKnown is a designated witness whose address is not in the
+// registry asked: not found, which is not the same as not reached.
+var errNoAddressKnown = errors.New("no address is known")
 
 // corroborationDeadline is how long all the witnesses together are given to
 // answer. They are asked at once, so a few that never answer cost this once, not
@@ -442,7 +447,7 @@ func askWitness(ctx context.Context, client *http.Client, pool []BootstrapWitnes
 		}
 	}
 	if hint == "" {
-		return oneWitnessAnswer{err: fmt.Errorf("no address is known for %s", key)}
+		return oneWitnessAnswer{err: fmt.Errorf("%w for %s", errNoAddressKnown, key)}
 	}
 	c, ours := witnessClient(client, hint)
 	if ours {

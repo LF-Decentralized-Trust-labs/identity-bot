@@ -182,7 +182,7 @@ func (s *Service) ForgetExpiredSessions() int {
 			continue
 		}
 		written, perr := time.Parse(time.RFC3339, p.WrittenAt)
-		if perr != nil || time.Since(written) <= sessionMaxAge {
+		if perr != nil || time.Since(written) <= sessionMaxAge || mustBeKept(p.Session) {
 			continue
 		}
 		s.mu.Lock()
@@ -229,7 +229,7 @@ func (s *Service) LoadSessions() (int, error) {
 			continue
 		}
 		if written, perr := time.Parse(time.RFC3339, p.WrittenAt); perr == nil {
-			if time.Since(written) > sessionMaxAge {
+			if time.Since(written) > sessionMaxAge && !mustBeKept(p.Session) {
 				os.Remove(path)
 				continue
 			}
@@ -302,4 +302,12 @@ func (s *Service) InProgress() []Session {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].StartedAt < out[j].StartedAt })
 	return out
+}
+
+// mustBeKept is a session that is never forgotten as abandoned: one being
+// activated, which may have written the identity in part, or one waiting for
+// the identity's witnesses. Forgetting it would leave a half-restored
+// identity with nothing to finish it.
+func mustBeKept(sess Session) bool {
+	return sess.State == SessionActivating || sess.Stage != "" || sess.WaitingFor != nil || sess.Duplicity != nil
 }

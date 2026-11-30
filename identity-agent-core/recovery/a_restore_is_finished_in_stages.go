@@ -1,9 +1,12 @@
 package recovery
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
+
+	"identity-agent-core/store"
 )
 
 // The stages an activation passes, written to the session as each is reached so
@@ -26,49 +29,92 @@ var ErrKeyHeldElsewhere = errors.New("this identity's signing key is held by the
 // runs.
 var ErrActivationInProgress = errors.New("this recovery is being activated now; ask again when that finishes")
 
-// ErrMovedOnSinceBackup is a restore refused because the identity's witnesses
-// hold its key log further than the archive does: the identity has moved on
-// since this backup was made, and a newer backup is what restores it.
-type ErrMovedOnSinceBackup struct {
-	// ArchiveTip and WitnessedTip are the last event of each log, as a place
-	// and a digest.
-	ArchiveSN       int
-	ArchiveDigest   string
-	WitnessedSN     int
-	WitnessedDigest string
-	// Why is what the witnesses showed.
-	Why string
+// Duplicity is two different validly signed events of the identity at one
+// place, or an establishment event whose keys the restored seed does not
+// derive: somebody other than this identity's holder holds, or held, its keys.
+type Duplicity struct {
+	// At is the place, and Held and Rival the two events there, as their
+	// published bytes (Held is empty where the second kind is meant).
+	At    int    `json:"at"`
+	Held  string `json:"held_event,omitempty"`
+	Rival string `json:"rival_event"`
+	Why   string `json:"why"`
 }
 
-func (e *ErrMovedOnSinceBackup) Error() string {
-	return fmt.Sprintf("this identity has moved on since this backup was made: the backup's key log ends "+
-		"at %d (%s) and its witnesses hold it to %d (%s). Restoring it would rotate from an old place; "+
-		"restore a newer backup instead. %s",
-		e.ArchiveSN, e.ArchiveDigest, e.WitnessedSN, e.WitnessedDigest, e.Why)
+// ErrDuplicitousHistory refuses a restore on duplicity in the identity's log.
+type ErrDuplicitousHistory struct{ Duplicity }
+
+func (e *ErrDuplicitousHistory) Error() string {
+	return fmt.Sprintf("this identity's key log is duplicitous at %d, so it is not restored: %s", e.At, e.Why)
+}
+
+// WaitingForWitnesses is what an activation waits on, with what a screen
+// needs to say it.
+type WaitingForWitnesses struct {
+	// For is "history" before anything is written (enough witnesses must
+	// answer to show the identity's current history) or "receipts" after the
+	// rotation (its witnesses must hold it with receipts).
+	For    string `json:"for"`
+	Reason string `json:"reason"`
+	// Named is how many witnesses the log names, Answered how many answered
+	// holding the identity's log, and Needed how many must.
+	Named    int `json:"named"`
+	Answered int `json:"answered"`
+	Needed   int `json:"needed"`
+	// Unlocated are the witnesses no address is known for, and Unreached
+	// those found and not reached.
+	Unlocated []string `json:"unlocated,omitempty"`
+	Unreached []string `json:"unreached,omitempty"`
 }
 
 // ErrWaitingForWitnesses is an activation that cannot go on until the
 // identity's witnesses answer, or hold its rotation with receipts. Nothing is
 // lost by it: activating again goes on from where this one stopped.
-type ErrWaitingForWitnesses struct {
-	Reason string
-}
+type ErrWaitingForWitnesses struct{ WaitingForWitnesses }
 
 func (e *ErrWaitingForWitnesses) Error() string {
 	return "this recovery is waiting for the identity's witnesses: " + e.Reason
 }
 
-// recordWaiting writes why an activation is waiting on the session, so a
-// client reading the session is told.
+// BeyondBackup is what the identity's witnessed log held beyond the backup's,
+// installed as its key history: the data is from the backup's date, the key
+// history is current.
+type BeyondBackup struct {
+	Events        int `json:"events"`
+	Establishment int `json:"establishment"`
+	Interactions  int `json:"interactions"`
+	// WitnessedTip is the place of the witnessed log's newest event.
+	WitnessedTip int `json:"witnessed_tip"`
+}
+
+// WitnessCheck is what a restore gives CheckWitnessedLog before anything is
+// written.
+type WitnessCheck struct {
+	AID      string
+	Archived []store.EventRecord
+	Identity *store.IdentityState
+	// Seeds are the archive's root seed and the words' seed: those an
+	// identity's own keys may derive from.
+	Seeds [][]byte
+}
+
+// recordWaiting writes why an activation waits or was refused on the session,
+// so a client reading the session is told.
 func (s *Service) recordWaiting(rec *sessionRecord, err error) {
 	var waiting *ErrWaitingForWitnesses
-	var moved *ErrMovedOnSinceBackup
-	if !errors.As(err, &waiting) && !errors.As(err, &moved) {
+	var dup *ErrDuplicitousHistory
+	switch {
+	case errors.As(err, &waiting):
+		s.mu.Lock()
+		rec.Session.Waiting, rec.Session.WaitingFor, rec.Session.Duplicity = err.Error(), &waiting.WaitingForWitnesses, nil
+		s.mu.Unlock()
+	case errors.As(err, &dup):
+		s.mu.Lock()
+		rec.Session.Waiting, rec.Session.WaitingFor, rec.Session.Duplicity = err.Error(), nil, &dup.Duplicity
+		s.mu.Unlock()
+	default:
 		return
 	}
-	s.mu.Lock()
-	rec.Session.Waiting = err.Error()
-	s.mu.Unlock()
 	_ = s.writeSession(rec)
 }
 
@@ -82,6 +128,18 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 	aid := sess.IdentityAID
 
 	if sess.Stage == StageWritten {
+		if s.AdoptWitnessedLog != nil {
+			beyond, err := s.AdoptWitnessedLog(aid)
+			if err != nil {
+				s.recordWaiting(rec, err)
+				return nil, passOrRetry(err)
+			}
+			if beyond != nil && beyond.Events > 0 {
+				s.mu.Lock()
+				rec.Session.WitnessedBeyondBackup = beyond
+				s.mu.Unlock()
+			}
+		}
 		if err := s.rotateTheRestoredIdentity(sessionID, rec, aid); err != nil {
 			return nil, err
 		}
@@ -100,12 +158,12 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 	if rotated && s.RotationReceipted != nil {
 		held, why, err := s.RotationReceipted(aid)
 		if err == nil && !held {
-			err = &ErrWaitingForWitnesses{Reason: why}
+			err = &ErrWaitingForWitnesses{WaitingForWitnesses{For: "receipts", Reason: why}}
 		}
 		if err != nil {
 			var waiting *ErrWaitingForWitnesses
 			if !errors.As(err, &waiting) {
-				err = &ErrWaitingForWitnesses{Reason: err.Error()}
+				err = &ErrWaitingForWitnesses{WaitingForWitnesses{For: "receipts", Reason: err.Error()}}
 			}
 			s.recordWaiting(rec, err)
 			return nil, err
@@ -114,7 +172,7 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 
 	s.mu.Lock()
 	rec.Session.State = SessionActivated
-	rec.Session.Waiting = ""
+	rec.Session.Waiting, rec.Session.WaitingFor, rec.Session.Duplicity = "", nil, nil
 	done := rec.Session
 	rec.Archive = nil
 	delete(s.sessions, sessionID)
@@ -122,6 +180,57 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 	s.Rotation.Forget(sessionID)
 	s.forgetSession(sessionID)
 	return &done, nil
+}
+
+// passOrRetry passes a wait or a refusal on as it is, and makes anything else
+// an error the session stays open through.
+func passOrRetry(err error) error {
+	var waiting *ErrWaitingForWitnesses
+	var dup *ErrDuplicitousHistory
+	if errors.As(err, &waiting) || errors.As(err, &dup) {
+		return err
+	}
+	return &ErrRestoreCanBeRetried{Err: err}
+}
+
+// rotationMadeFrom is the restore's own rotation where the identity's key log
+// already holds it: a rotation whose prior event is the tip the rotation was
+// to be made from (Session.RotateFrom), found by the event itself.
+func (s *Service) rotationMadeFrom(aid, from string) *RotationResult {
+	if s.Store == nil || from == "" {
+		return nil
+	}
+	events, err := s.Store.GetEvents(aid)
+	if err != nil {
+		return nil
+	}
+	for _, ev := range events {
+		var body struct {
+			T string `json:"t"`
+			P string `json:"p"`
+		}
+		if json.Unmarshal([]byte(ev.EventJSON), &body) == nil && body.T == "rot" && body.P == from {
+			return &RotationResult{AID: aid, NewPublicKey: ev.PublicKey, SequenceNumber: ev.SequenceNumber,
+				RotatedAt: ev.Timestamp}
+		}
+	}
+	return nil
+}
+
+// tipOf is the digest of the newest event of aid's stored log.
+func (s *Service) tipOf(aid string) string {
+	if s.Store == nil {
+		return ""
+	}
+	events, err := s.Store.GetEvents(aid)
+	if err != nil || len(events) == 0 {
+		return ""
+	}
+	var body struct {
+		D string `json:"d"`
+	}
+	_ = json.Unmarshal([]byte(events[len(events)-1].EventJSON), &body)
+	return body.D
 }
 
 // rotateTheRestoredIdentity makes the recovery rotation of the identity just
@@ -140,26 +249,37 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 // made here.
 //
 // A rotation made and not yet recorded, because the activation stopped in
-// between, is found in the key log rather than made twice.
+// between, is found in the key log by its prior event rather than made twice.
 func (s *Service) rotateTheRestoredIdentity(sessionID string, rec *sessionRecord, aid string) error {
 	if s.RotateRestored == nil || s.Rotation.IsCompleted(sessionID) {
 		return nil
 	}
+	// The tip this rotation is made from is written down before it is made,
+	// so a rotation made and not recorded is found by its own prior event.
 	s.mu.Lock()
-	archived := rec.Session.ArchiveEvents
+	from := rec.Session.RotateFrom
 	s.mu.Unlock()
-	var result *RotationResult
-	if s.Store != nil && archived > 0 {
-		if events, err := s.Store.GetEvents(aid); err == nil && len(events) > archived {
-			last := events[len(events)-1]
-			result = &RotationResult{AID: aid, NewPublicKey: last.PublicKey,
-				SequenceNumber: last.SequenceNumber, RotatedAt: last.Timestamp}
+	result := s.rotationMadeFrom(aid, from)
+	if result == nil {
+		if tip := s.tipOf(aid); tip != "" && tip != from {
+			s.mu.Lock()
+			rec.Session.RotateFrom = tip
+			s.mu.Unlock()
+			if err := s.writeSession(rec); err != nil {
+				return &ErrRestoreCanBeRetried{Err: err}
+			}
 		}
 	}
 	if result == nil {
 		made, err := s.RotateRestored(aid)
 		if errors.Is(err, ErrKeyHeldElsewhere) {
 			return nil
+		}
+		var waiting *ErrWaitingForWitnesses
+		var dup *ErrDuplicitousHistory
+		if errors.As(err, &waiting) || errors.As(err, &dup) {
+			s.recordWaiting(rec, err)
+			return err
 		}
 		if err != nil {
 			return &ErrRestoreCanBeRetried{Err: fmt.Errorf(
