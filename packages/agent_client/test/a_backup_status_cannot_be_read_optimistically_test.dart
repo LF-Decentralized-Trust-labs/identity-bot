@@ -117,4 +117,54 @@ void main() {
     expect(s.everRan, isFalse);
     expect(s.plainSummary, contains('Not set up yet'));
   });
+
+  group('a copy on the device', () {
+    test('is carried apart from the last backup run', () {
+      final s = statusOf({
+        'enabled': true,
+        'health': 'red',
+        'last_copy_on_device_at': '2026-11-30T12:00:00Z',
+        'destinations': <dynamic>[],
+        'history': <dynamic>[],
+      });
+
+      expect(s.lastCopyOnDeviceAt, '2026-11-30T12:00:00Z');
+      expect(s.everRan, isFalse,
+          reason: 'a copy on the device is not a backup run');
+    });
+
+    test('is null when none was made', () {
+      final s = statusOf({
+        'enabled': false,
+        'health': 'red',
+        'destinations': <dynamic>[],
+        'history': <dynamic>[],
+      });
+      expect(s.lastCopyOnDeviceAt, isNull);
+    });
+  });
+
+  group('how the newest archive was verified', () {
+    test('is carried as the core says it', () {
+      final s = statusOf({
+        'enabled': true,
+        'health': 'green',
+        'last_verified_at': '2026-11-30T12:00:00Z',
+        'verified_by': 'content-key-at-creation',
+        'destinations': <dynamic>[],
+        'history': <dynamic>[],
+      });
+      expect(s.verifiedBy, 'content-key-at-creation');
+    });
+
+    test('is null when the newest archive was not verified', () {
+      final s = statusOf({
+        'enabled': true,
+        'health': 'yellow',
+        'destinations': <dynamic>[],
+        'history': <dynamic>[],
+      });
+      expect(s.verifiedBy, isNull);
+    });
+  });
 }

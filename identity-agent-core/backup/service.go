@@ -69,6 +69,10 @@ type Service struct {
 	Scheduler       *Scheduler
 	failures        int
 
+	// HasAnOwner reports whether an owner is sealed into this Identity Agent.
+	// Nil is read as no owner. See ErrOwnerGaveNoSealKey.
+	HasAnOwner func() bool
+
 	// Google is the app's OAuth client and where its endpoints are; nil reads
 	// the client from the environment.
 	Google     *GoogleSignIn
@@ -114,8 +118,13 @@ func (s *Service) Export(mnemonic, passphrase, destPath string, tiers []string) 
 // The distinction matters at the edge rather than here: a root device reads its
 // own wrapped seed off disk instead of asking its owner to type the words, so
 // the secret never travels to take a backup. Both paths derive the same key.
+//
+// It is the backup a person asked for, so it is always full: they may save the
+// file somewhere else and restore from it alone. It is written to this device
+// only, goes to no destination and leaves the schedule's chain and status
+// alone (ReasonAskedFor).
 func (s *Service) ExportWithSeed(mnemonic, seedB64, passphrase, destPath string, tiers []string) (*ExportResult, error) {
-	return s.exportWithReason(mnemonic, seedB64, passphrase, destPath, tiers, "")
+	return s.exportWithReason(mnemonic, seedB64, passphrase, destPath, tiers, ReasonAskedFor)
 }
 
 // ExportWithReason creates a full or delta archive based on schedule and delta chain health.
@@ -174,9 +183,32 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		opts.Tiers = append([]string{TierCritical}, opts.Tiers...)
 	}
 
+	// A backup a person asked for and one to carry away go to no destination,
+	// so neither is a backup run: what status says about this machine's
+	// backups is left as the scheduled runs made it, success or failure.
+	standalone := reason == ReasonAskedFor || reason == ReasonToCarry
+	recordFailure := s.recordFailure
+	if standalone {
+		recordFailure = func([]string, error, time.Duration) {}
+	}
+
+	// An archive to carry away must be sealed to an owner, or the machine
+	// could open it itself. Checked here, after whatever refuses every backup
+	// at the top of this path and before anything is collected, so such a
+	// refusal is the answer when both apply.
+	if reason == ReasonToCarry {
+		owners, err := s.sealRecipients()
+		if err != nil {
+			return nil, err
+		}
+		if len(owners) == 0 {
+			return nil, ErrNoOwnerToSealTo
+		}
+	}
+
 	deltaState, err := s.ConfigStore.LoadDeltaState()
 	if err != nil {
-		s.recordFailure(opts.Tiers, err, time.Since(start))
+		recordFailure(opts.Tiers, err, time.Since(start))
 		return nil, err
 	}
 
@@ -211,17 +243,29 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 	// backup a full one, forever, silently killing deltas for that agent — and
 	// a paired machine whose offer is not turned on is exactly such a
 	// destination, so that would be the common state rather than a rare one.
+	//
+	// On a machine with owners, a full archive from before its archives were
+	// sealed to the owners alone counts as none: it carries a slot the
+	// machine's own seed opens, and it would stay the base every delta builds
+	// on until the next compaction. So each destination gets one owner-only
+	// full archive, under the same rate limit. The older archives a
+	// destination already holds are not rewritten or deleted.
 	if !forceFull {
 		if cfg, cerr := s.ConfigStore.LoadConfig(); cerr == nil {
+			owned := len(cfg.SealToPublicKeysB64) > 0
 			for _, d := range cfg.Destinations {
-				if !d.Enabled || d.LastFullAt != "" {
+				if !d.Enabled {
+					continue
+				}
+				if d.LastFullAt != "" &&
+					!(owned && (deltaState.OwnerOnlySince == "" || d.LastFullAt < deltaState.OwnerOnlySince)) {
 					continue
 				}
 				if d.LastError != "" && !readyToRetryFull(d) {
 					continue
 				}
-				log.Printf("[backup] destination %s holds nothing it could restore from, "+
-					"so this archive is full rather than a delta", d.ID)
+				log.Printf("[backup] destination %s holds nothing it could restore from that only "+
+					"its owners open, so this archive is full rather than a delta", d.ID)
 				forceFull = true
 				break
 			}
@@ -235,7 +279,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 
 	fullBundle, pointers, err := collector.Collect(opts)
 	if err != nil {
-		s.recordFailure(opts.Tiers, err, time.Since(start))
+		recordFailure(opts.Tiers, err, time.Since(start))
 		return nil, err
 	}
 
@@ -254,8 +298,14 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 	}
 
 	pendingState := deltaState
+	// The moment this chain's full archives became sealed to the owners alone.
+	if snapshotType == SnapshotFull && pendingState.OwnerOnlySince == "" {
+		if cfg, cerr := s.ConfigStore.LoadConfig(); cerr == nil && len(cfg.SealToPublicKeysB64) > 0 {
+			pendingState.OwnerOnlySince = time.Now().UTC().Format(time.RFC3339)
+		}
+	}
 	if err := UpdateDeltaStateAfterBackup(&pendingState, fullBundle, snapshotType, compaction); err != nil {
-		s.recordFailure(opts.Tiers, err, time.Since(start))
+		recordFailure(opts.Tiers, err, time.Since(start))
 		return nil, err
 	}
 
@@ -264,7 +314,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 	// share of the recovery.
 	storedCfg, cerr := s.ConfigStore.LoadConfig()
 	if cerr != nil {
-		s.recordFailure(opts.Tiers, cerr, time.Since(start))
+		recordFailure(opts.Tiers, cerr, time.Since(start))
 		return nil, cerr
 	}
 
@@ -273,8 +323,28 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 	// that had to store one to keep working would defeat the point.
 	sealTo, err := s.sealRecipients()
 	if err != nil {
-		s.recordFailure(opts.Tiers, err, time.Since(start))
+		recordFailure(opts.Tiers, err, time.Since(start))
 		return nil, err
+	}
+
+	// An Identity Agent with an owner and no key to seal to would send its
+	// destinations archives its own seed opens. It sends nothing instead.
+	if len(sealTo) == 0 && !standalone && s.ownedWithNoSealKey() {
+		err := ErrOwnerGaveNoSealKey
+		log.Printf("[backup] not sent to any destination: %v", err)
+		recordFailure(opts.Tiers, err, time.Since(start))
+		return nil, err
+	}
+
+	// An owned machine seals what goes to a destination to its owners only.
+	// Its own root seed is not a way in (ADR-029: the machine cannot reopen
+	// its own archives), so a destination, whoever chose it, holds only what
+	// nothing but an owner's key opens, as any holder does (ADR-039). Such an
+	// archive cannot be reopened here, so it is checked at creation with its
+	// content key before that key is wiped (checkAtCreation). A copy written
+	// to this device only is not affected.
+	if len(sealTo) > 0 && !standalone {
+		mnemonic, seedB64 = "", ""
 	}
 
 	// What this machine signs its backups with, so its owner can tell one of
@@ -295,9 +365,16 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 	var seedBytes []byte
 	if seedB64 != "" {
 		if seedBytes, err = DecodeB64(seedB64); err != nil {
-			s.recordFailure(opts.Tiers, err, time.Since(start))
+			recordFailure(opts.Tiers, err, time.Since(start))
 			return nil, fmt.Errorf("root seed is not valid base64: %w", err)
 		}
+	}
+
+	// An archive outside the chain names no chain state in its header: the one
+	// it would name is never saved.
+	chainDigest := pendingState.ChainDigestQB64
+	if standalone {
+		chainDigest = ""
 	}
 
 	result, err := collector.CreateArchive(opts, ExportRequest{
@@ -309,7 +386,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		SnapshotType:         snapshotType,
 		Bundle:               archiveBundle,
 		ExternalPointers:     pointers,
-		DeltaStateDigestQB64: pendingState.ChainDigestQB64,
+		DeltaStateDigestQB64: chainDigest,
 		SealToPublicKeys:     sealTo,
 		// Who holds a share, as this identity chose. A scheduled backup runs
 		// with nobody present, so the stored choice is the only way it reaches
@@ -318,7 +395,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		Split: storedCfg.Split,
 	})
 	if err != nil {
-		s.recordFailure(opts.Tiers, err, time.Since(start))
+		recordFailure(opts.Tiers, err, time.Since(start))
 		return nil, err
 	}
 
@@ -330,29 +407,51 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		BIP39Seed:  seedBytes,
 		Passphrase: passphrase,
 	}, archiveBundle); verr != nil {
-		if errors.Is(verr, ErrNoKeyToVerifyWith) {
+		if errors.Is(verr, ErrNoKeyToVerifyWith) && result.VerifiedAtCreation {
+			// Nothing here reopens it, and it was checked with its content
+			// key before that key was wiped. See checkAtCreation.
+			result.VerifiedAt = time.Now().UTC().Format(time.RFC3339)
+			result.VerifiedBy = VerifiedByContentKeyAtCreation
+		} else if errors.Is(verr, ErrNoKeyToVerifyWith) {
 			// Kept, and honestly labelled. See ErrNoKeyToVerifyWith.
 			log.Printf("[backup] archive kept UNVERIFIED: %v", verr)
 		} else {
 			err := fmt.Errorf("backup failed verification and was not kept: %w", verr)
 			log.Printf("[backup] VERIFICATION FAILED: %v", verr)
-			s.recordFailure(opts.Tiers, err, time.Since(start))
+			recordFailure(opts.Tiers, err, time.Since(start))
 			return nil, err
 		}
 	} else {
 		result.VerifiedAt = time.Now().UTC().Format(time.RFC3339)
+		result.VerifiedBy = VerifiedByThisDeviceKey
 	}
 
 	if destPath != "" {
 		if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
-			s.recordFailure(opts.Tiers, err, time.Since(start))
+			recordFailure(opts.Tiers, err, time.Since(start))
 			return nil, err
 		}
 		// Plain write on purpose: this is backup output the user chose to export, not secret state the core must keep whole.
 		if err := os.WriteFile(destPath, result.Bytes, 0600); err != nil {
-			s.recordFailure(opts.Tiers, err, time.Since(start))
+			recordFailure(opts.Tiers, err, time.Since(start))
 			return nil, err
 		}
+	}
+
+	// An archive outside the chain stops here. It goes to no destination, so
+	// the chain and its timers stay based on what the destinations hold and
+	// the scheduler alone decides what they receive. Nor is it recorded as
+	// this machine's backup.
+	if standalone {
+		return result, nil
+	}
+
+	// The last check before anything leaves: on an owned machine the header
+	// of the bytes about to be sent must show only owners' sealed keys.
+	if err := mayLeaveAnOwnedMachine(len(sealTo) > 0, result.Bytes); err != nil {
+		log.Printf("[backup] not sent to any destination: %v", err)
+		recordFailure(opts.Tiers, err, time.Since(start))
+		return nil, err
 	}
 
 	// A destination this agent already has. Done here rather than at pairing
@@ -387,7 +486,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 	}
 
 	s.recordSuccess(opts.Tiers, result.Size, destIDs, time.Since(start), result.SnapshotType,
-		result.VerifiedAt != "", survived, result.Manifest.SelfSufficient)
+		result.VerifiedBy, survived, result.Manifest.SelfSufficient)
 	s.failures = 0
 	return result, nil
 }
@@ -641,7 +740,7 @@ func (s *Service) SaveDestinationCredentials(creds RemoteCredentialSecrets) (str
 	return id, s.CredentialStore.Save(id, creds)
 }
 
-func (s *Service) recordSuccess(tiers []string, size int, dests []string, dur time.Duration, snapshotType string, verified, survived, selfSufficient bool) {
+func (s *Service) recordSuccess(tiers []string, size int, dests []string, dur time.Duration, snapshotType string, verifiedBy string, survived, selfSufficient bool) {
 	if snapshotType == "" {
 		snapshotType = SnapshotFull
 	}
@@ -654,7 +753,8 @@ func (s *Service) recordSuccess(tiers []string, size int, dests []string, dur ti
 		Success:        true,
 		DurationMs:     dur.Milliseconds(),
 		Destinations:   dests,
-		Verified:       verified,
+		Verified:       verifiedBy != "",
+		VerifiedBy:     verifiedBy,
 		OffDevice:      survived,
 		SelfSufficient: selfSufficient,
 	})
@@ -682,7 +782,12 @@ func (s *Service) Status() (StatusResponse, error) {
 	if err != nil {
 		return StatusResponse{}, err
 	}
-	return s.ConfigStore.BuildStatus(cfg, hist, s.failures), nil
+	status := s.ConfigStore.BuildStatus(cfg, hist, s.failures)
+	if len(cfg.SealToPublicKeysB64) == 0 && s.ownedWithNoSealKey() {
+		status.Protection = ErrOwnerGaveNoSealKey.Error()
+	}
+	status.LastCopyOnDeviceAt = NewestExportAt(filepath.Join(s.DataDir, "exports"))
+	return status, nil
 }
 
 // SaveConfig persists configuration.

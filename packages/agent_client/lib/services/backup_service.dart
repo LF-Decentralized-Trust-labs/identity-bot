@@ -119,6 +119,9 @@ class BackupRun {
 
 class BackupStatus {
   final bool enabled;
+
+  /// The last backup run to destinations. A copy written to the device by
+  /// [BackupService.exportNow] is not one; see [lastCopyOnDeviceAt].
   final String? lastBackupAt;
   final String health;
   final List<BackupDestination> destinations;
@@ -132,10 +135,25 @@ class BackupStatus {
   /// same as no archive existing, and is the more alarming of the two.
   final String? lastVerifiedAt;
 
+  /// How the newest archive was verified, or null when it was not.
+  ///
+  /// `this-device-key`: reopened with a key the Identity Agent holds.
+  /// `content-key-at-creation`: on a machine with owners, checked while it
+  /// still held the content key, before that key was discarded. That proves
+  /// the archive decrypts and holds what was collected, and, where it is split
+  /// across holders, that their shares reach the key. It does not prove that
+  /// an owner's key opens it, or that a copy at a destination is still intact.
+  final String? verifiedBy;
+
   /// The most recent archive that reached somewhere the loss of this device
   /// does not reach. Null means every archive ever made is on the machine
   /// that made it, which is a copy rather than a backup.
   final String? lastOffDeviceAt;
+
+  /// When the newest complete copy written to the device the Identity Agent
+  /// runs on was made, or null when there is none. A copy, not a backup run:
+  /// it went nowhere else.
+  final String? lastCopyOnDeviceAt;
 
   /// What is missing, in the core's own plain words, or null when nothing is.
   final String? protection;
@@ -162,7 +180,9 @@ class BackupStatus {
     this.antiDeadlockWarning,
     this.consecutiveFailures = 0,
     this.lastVerifiedAt,
+    this.verifiedBy,
     this.lastOffDeviceAt,
+    this.lastCopyOnDeviceAt,
     this.protection,
     this.localDisaster,
     this.history = const [],
@@ -236,7 +256,9 @@ class BackupStatus {
       antiDeadlockWarning: json['anti_deadlock_warning'],
       consecutiveFailures: json['consecutive_failures'] ?? 0,
       lastVerifiedAt: json['last_verified_at'],
+      verifiedBy: json['verified_by'],
       lastOffDeviceAt: json['last_off_device_at'],
+      lastCopyOnDeviceAt: json['last_copy_on_device_at'],
       protection: json['protection'],
       localDisaster: json['local_disaster'],
       history: (json['history'] as List<dynamic>? ?? const [])
@@ -449,7 +471,12 @@ class BackupService {
     if (resp.statusCode != 200) throw Exception('Save config failed');
   }
 
-  /// Takes a backup.
+  /// Writes a complete copy of the backup to the device the Identity Agent runs
+  /// on, and sends nothing anywhere.
+  ///
+  /// The copy restores on its own, is written every time, and `path` names the
+  /// file. Only the newest three are kept. What reaches a destination is the
+  /// schedule's alone ([requestScheduledRun]).
   ///
   /// Deliberately does not send the recovery phrase, and no longer accepts one.
   /// A delegated device seals to the recovery public keys it was given at
@@ -522,10 +549,10 @@ class BackupService {
 
   /// Asks for a backup on the schedule's terms - debounced by five minutes.
   ///
-  /// This is NOT "back up now"; [exportNow] is. The distinction matters on a
-  /// button, because a person who taps something labelled "back up now" and is
-  /// told "scheduled" will go and check, find nothing, and conclude it is
-  /// broken.
+  /// This is the only way to ask for a backup that reaches the destinations.
+  /// [exportNow] writes a copy to the device and sends nothing anywhere. A
+  /// button should say which it does: a person told "scheduled" who goes and
+  /// checks within five minutes finds nothing yet.
   ///
   /// Throws [BackupImpossible] when the agent has no way to reach its own root
   /// seed. The core checks that before answering rather than reporting
@@ -554,6 +581,45 @@ class BackupService {
       'size_bytes': resp.bodyBytes.length,
       'archive_bytes': resp.bodyBytes,
     };
+  }
+
+  /// Brings the identity's backup to this computer, as a complete archive that
+  /// only an owner's recovery phrase opens.
+  ///
+  /// For a controller of an Identity Agent on a machine the owner rents, so the
+  /// owner can keep its backup on a device of their own. The core hands over
+  /// nothing it could open itself: when the archive has any other way in, the
+  /// answer is [OwnersCopy.refusal], in words a screen can show as they are.
+  /// A download whose length or Blake3 digest does not match what the core
+  /// said is refused the same way, never returned as a backup.
+  ///
+  /// [client] is for tests; the default signs as this computer.
+  static Future<OwnersCopy> bringOwnersCopy({http.Client? client}) async {
+    final resp =
+        await (client ?? _client).post(Uri.parse('$_base/owners-copy'));
+    if (resp.statusCode == 409) {
+      return OwnersCopy._refused(_detailOf(resp.body));
+    }
+    if (resp.statusCode != 200) {
+      throw Exception('Could not bring the backup here: ${resp.body}');
+    }
+    // A download cut short is not a backup. The core says how long the
+    // archive is and what its digest is, and both are checked before anything
+    // is handed back to be saved.
+    final bytes = resp.bodyBytes;
+    final digest = resp.headers['x-archive-digest'] ?? '';
+    final length = int.tryParse(resp.headers['content-length'] ?? '');
+    if (length == null ||
+        length != bytes.length ||
+        digest.isEmpty ||
+        OwnerSignature.blake3QB64(bytes) != digest) {
+      return const OwnersCopy._refused(
+          'the backup did not arrive whole, so it was not kept: ask for it again');
+    }
+    final disposition = resp.headers['content-disposition'] ?? '';
+    final name =
+        RegExp(r'filename="([^"]+)"').firstMatch(disposition)?.group(1);
+    return OwnersCopy._archive(bytes, name: name ?? 'backup.iab', digest: digest);
   }
 
   /// What this machine is holding for one identity you already know of.
@@ -633,6 +699,31 @@ class BackupService {
     }
     return body;
   }
+}
+
+/// The owner's copy of a backup, or why it could not be brought here.
+class OwnersCopy {
+  /// The archive's bytes, sealed so only an owner's recovery phrase opens them.
+  /// Null when refused.
+  final Uint8List? bytes;
+
+  /// The name the core gave the file.
+  final String name;
+
+  /// Blake3-256 of [bytes] as the core computed it, to compare with the file
+  /// once it is saved.
+  final String digest;
+
+  /// Why the core would not hand it over, or null when it did.
+  final String? refusal;
+
+  const OwnersCopy._archive(Uint8List this.bytes,
+      {required this.name, required this.digest})
+      : refusal = null;
+  const OwnersCopy._refused(String this.refusal)
+      : bytes = null,
+        name = '',
+        digest = '';
 }
 
 /// This agent cannot take a backup at all, and the core said why.

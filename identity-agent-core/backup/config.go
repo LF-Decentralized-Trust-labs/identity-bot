@@ -110,6 +110,9 @@ type HistoryEntry struct {
 	// before it was kept. A run without it succeeded at making a file, which is
 	// a different claim.
 	Verified bool `json:"verified"`
+	// VerifiedBy says how: VerifiedByThisDeviceKey or
+	// VerifiedByContentKeyAtCreation. Empty when not verified.
+	VerifiedBy string `json:"verified_by,omitempty"`
 
 	// OffDevice records that the archive reached somewhere the loss of this
 	// device does not reach. A run without it produced a copy, not a backup.
@@ -123,7 +126,9 @@ type HistoryEntry struct {
 
 // StatusResponse is returned by GET /api/backup/status.
 type StatusResponse struct {
-	Enabled             bool          `json:"enabled"`
+	Enabled bool `json:"enabled"`
+	// LastBackupAt is the last backup run to destinations. A copy a person
+	// asked for, written to this device only, is LastCopyOnDeviceAt instead.
 	LastBackupAt        string        `json:"last_backup_at,omitempty"`
 	Health              string        `json:"health"` // green | yellow | red
 	Destinations        []Destination `json:"destinations"`
@@ -136,6 +141,19 @@ type StatusResponse struct {
 	LastVerifiedAt  string `json:"last_verified_at,omitempty"`
 	LastOffDeviceAt string `json:"last_off_device_at,omitempty"`
 	Protection      string `json:"protection,omitempty"`
+	// VerifiedBy says how the newest archive was verified, or is empty when
+	// it was not. "this-device-key": reopened with a key this device holds.
+	// "content-key-at-creation": on a machine with owners, checked while it
+	// still held the content key, before that key was discarded: the writer's
+	// mark checks, the body decrypts and holds what was collected, and for an
+	// archive split across holders every way to reassemble the key gives it
+	// back. It does not prove that an owner's key opens the archive, or that a
+	// copy at a destination is still intact.
+	VerifiedBy string `json:"verified_by,omitempty"`
+	// LastCopyOnDeviceAt is when the newest complete archive the export route
+	// wrote was made, or empty when it has written none that is still there.
+	// A copy on this device, not a backup run: it went nowhere else.
+	LastCopyOnDeviceAt string `json:"last_copy_on_device_at,omitempty"`
 	// LocalDisaster says what a fire, a burglary or a flood in one place would
 	// take, or is empty when something would survive it.
 	//
@@ -348,6 +366,7 @@ func (s *ConfigStore) BuildStatus(cfg Config, hist []HistoryEntry, failures int)
 		LastBackupAt:        facts.LastBackupAt,
 		LastVerifiedAt:      facts.LastVerifiedAt,
 		LastOffDeviceAt:     facts.LastOffDeviceAt,
+		VerifiedBy:          facts.VerifiedBy,
 		Protection:          facts.Protection,
 		LocalDisaster:       facts.LocalDisaster,
 		Health:              facts.Health,

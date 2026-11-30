@@ -47,6 +47,9 @@ type BackupFacts struct {
 	// A single sentence covering both would have to be vague enough to be
 	// useless.
 	LocalDisaster string `json:"local_disaster,omitempty"`
+	// VerifiedBy is how the newest archive was verified, or empty when it was
+	// not (see StatusResponse.VerifiedBy).
+	VerifiedBy string `json:"verified_by,omitempty"`
 	// Health is green, yellow or red, and accounts for all three facts above.
 	Health string `json:"health"`
 }
@@ -66,6 +69,7 @@ func FactsFrom(hist []HistoryEntry, dests []Destination, dataDir string, consecu
 		}
 		if f.LastBackupAt == "" {
 			f.LastBackupAt = h.Timestamp
+			f.VerifiedBy = h.VerifiedBy
 		}
 		if f.LastVerifiedAt == "" && h.Verified {
 			f.LastVerifiedAt = h.Timestamp
@@ -99,13 +103,9 @@ func healthFrom(f BackupFacts, consecutiveFailures int) string {
 	if f.LastOffDeviceAt == "" {
 		return "red"
 	}
-	// Something is off-device but nothing has ever been proven to open. Not red
-	// — there is an archive, and it very probably works — but nobody has
-	// checked, and that is exactly the assumption this whole area exists to
-	// stop making.
-	if f.LastVerifiedAt == "" {
-		return "yellow"
-	}
+	// How old the last copy off this device is, graded first, so an archive
+	// that was never verified cannot hold health at yellow while its only
+	// destination fails for months.
 	age := ageOf(f.LastOffDeviceAt)
 	switch {
 	case age < 0:
@@ -113,6 +113,13 @@ func healthFrom(f BackupFacts, consecutiveFailures int) string {
 	case age > 72*time.Hour:
 		return "red"
 	case age > 24*time.Hour:
+		return "yellow"
+	}
+	// Something recent is off-device but nothing has ever been proven to open.
+	// Not red — there is an archive, and it very probably works — but nobody
+	// has checked, and that is exactly the assumption this whole area exists
+	// to stop making.
+	if f.LastVerifiedAt == "" {
 		return "yellow"
 	}
 

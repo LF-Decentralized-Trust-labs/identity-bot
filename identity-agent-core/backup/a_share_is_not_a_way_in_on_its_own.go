@@ -111,8 +111,18 @@ const maxCombinations = 256
 // SplitTheWayIn wraps an archive key so that the words plus any Needed shares
 // open it, and fewer never do.
 func SplitTheWayIn(bek, seedKEK []byte, split HowTheWayInIsSplit) ([]SealedShare, []SubsetWrap, error) {
+	sealed, wraps, secrets, err := splitTheWayIn(bek, seedKEK, split)
+	for _, sec := range secrets {
+		wipe(sec)
+	}
+	return sealed, wraps, err
+}
+
+// splitTheWayIn is SplitTheWayIn that also returns each holder's share, for
+// the check at creation. The caller wipes them.
+func splitTheWayIn(bek, seedKEK []byte, split HowTheWayInIsSplit) ([]SealedShare, []SubsetWrap, map[string][]byte, error) {
 	if err := split.Validate(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	// One secret per holder, sealed so that only that holder can produce it.
@@ -121,17 +131,17 @@ func SplitTheWayIn(bek, seedKEK []byte, split HowTheWayInIsSplit) ([]SealedShare
 	for _, h := range split.Holders {
 		s := make([]byte, 32)
 		if _, err := rand.Read(s); err != nil {
-			return nil, nil, fmt.Errorf("make a share for %s: %w", h.ID, err)
+			return nil, nil, secrets, fmt.Errorf("make a share for %s: %w", h.ID, err)
 		}
 		secrets[h.ID] = s
 
 		pub, err := DecodeB64(h.PublicKeyB64)
 		if err != nil {
-			return nil, nil, fmt.Errorf("read the key for holder %s: %w", h.ID, err)
+			return nil, nil, secrets, fmt.Errorf("read the key for holder %s: %w", h.ID, err)
 		}
 		ephPub, wrapped, nonce, err := SealBEK(pub, s)
 		if err != nil {
-			return nil, nil, fmt.Errorf("seal a share to %s: %w", h.ID, err)
+			return nil, nil, secrets, fmt.Errorf("seal a share to %s: %w", h.ID, err)
 		}
 		sealed = append(sealed, SealedShare{
 			HolderID:        h.ID,
@@ -145,11 +155,12 @@ func SplitTheWayIn(bek, seedKEK []byte, split HowTheWayInIsSplit) ([]SealedShare
 	for _, subset := range combinations(holderIDs(split.Holders), split.Needed) {
 		key, err := keyForSubset(seedKEK, subset, secrets)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, secrets, err
 		}
 		wrapped, nonce, err := WrapBEK(key, bek)
+		wipe(key)
 		if err != nil {
-			return nil, nil, fmt.Errorf("wrap the way in: %w", err)
+			return nil, nil, secrets, fmt.Errorf("wrap the way in: %w", err)
 		}
 		wraps = append(wraps, SubsetWrap{
 			HolderIDs:  subset,
@@ -157,7 +168,7 @@ func SplitTheWayIn(bek, seedKEK []byte, split HowTheWayInIsSplit) ([]SealedShare
 			NonceB64:   EncodeB64(nonce),
 		})
 	}
-	return sealed, wraps, nil
+	return sealed, wraps, secrets, nil
 }
 
 // ReassembleTheWayIn recovers the archive key from the words and the shares

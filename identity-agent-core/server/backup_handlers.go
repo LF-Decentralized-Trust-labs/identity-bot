@@ -27,6 +27,7 @@ import (
 
 func (s *CoreServer) mountBackupRoutes(r chi.Router) {
 	r.Route("/backup", func(r chi.Router) {
+		// A complete archive written to this device only, never to a destination.
 		r.Post("/export", s.handleBackupExport)
 		r.Get("/status", s.handleBackupStatus)
 		r.Get("/config", s.handleBackupGetConfig)
@@ -45,6 +46,8 @@ func (s *CoreServer) mountBackupRoutes(r chi.Router) {
 		r.Post("/trigger", s.handleBackupTrigger)
 		r.Post("/credentials", s.handleBackupSaveCredentials)
 		r.Post("/pull/{destID}", s.handleBackupPull)
+		// A complete archive only an owner can open, handed to the caller.
+		r.Post("/owners-copy", s.handleBackupOwnersCopy)
 		// Sign in to Google Drive. The app opens the browser and catches the
 		// redirect; the core only issues the address and takes the code.
 		r.Post("/google/start", s.handleBackupGoogleStart)
@@ -63,6 +66,12 @@ type backupExportRequest struct {
 func (s *CoreServer) backupService() *backup.Service {
 	if s.BackupService == nil {
 		s.BackupService = backup.NewService(s.DataDir, s.DataStore)
+		// A record that is there and cannot be read counts as an owner, so
+		// a read fault never lets this machine seal with its own seed.
+		s.BackupService.HasAnOwner = func() bool {
+			_, err := s.sealedOwnerAuthority()
+			return !errors.Is(err, errNoOwnerSealed)
+		}
 	}
 	return s.BackupService
 }
@@ -134,6 +143,14 @@ func (s *CoreServer) handleBackupExport(w http.ResponseWriter, r *http.Request) 
 		name = chosen
 	}
 	req.DestPath = filepath.Join(s.DataDir, "exports", name)
+	// Always a full archive, written every time, even when nothing changed: a
+	// person may save this file somewhere else as their backup, and a delta
+	// restores nothing on its own. So the path below is always a file that
+	// exists and restores alone.
+	//
+	// Written to this device only. It goes to no destination and leaves the
+	// schedule's chain alone, so the scheduler alone decides what destinations
+	// receive, however often somebody asks.
 	result, err := s.backupService().ExportWithSeed(req.Mnemonic, seed, req.Passphrase, req.DestPath, req.Tiers)
 	if errors.Is(err, backup.ErrBeingFounded) {
 		writeError(w, http.StatusConflict, "This machine is being founded", err.Error())
@@ -143,13 +160,18 @@ func (s *CoreServer) handleBackupExport(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "Export failed", err.Error())
 		return
 	}
+	// Only the newest few are kept, or asking on every opening fills the disk.
+	if err := backup.KeepTheNewestExports(filepath.Dir(req.DestPath), name); err != nil {
+		log.Printf("[backup] could not remove older exported archives: %v", err)
+	}
 	jsonreply.Write(w, http.StatusOK, map[string]interface{}{
-		"success":        true,
-		"path":           req.DestPath,
-		"size_bytes":     result.Size,
-		"tiers":          result.Tiers,
-		"snapshot_type":  result.SnapshotType,
-		"format_version": result.Manifest.FormatVersion,
+		"success":         true,
+		"path":            req.DestPath,
+		"size_bytes":      result.Size,
+		"tiers":           result.Tiers,
+		"snapshot_type":   result.SnapshotType,
+		"self_sufficient": result.Manifest.SelfSufficient,
+		"format_version":  result.Manifest.FormatVersion,
 	})
 }
 
@@ -203,6 +225,9 @@ func (s *CoreServer) handleBackupPutConfig(w http.ResponseWriter, r *http.Reques
 	// the comparison below was a slice against itself. The guard passed for
 	// every agent that already had a recipient, which is every paired agent.
 	before := slices.Clone(cfg.SealToPublicKeysB64)
+	// Encoded, not kept, for the same reason: decoding writes into the slices
+	// the stored value already has.
+	wayInBefore, _ := json.Marshal(theWayIn(cfg))
 
 	// The same aliasing problem, one field deeper.
 	//
@@ -271,6 +296,28 @@ func (s *CoreServer) handleBackupPutConfig(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	// Who must help open a backup is the owner's to decide, as it is on
+	// PUT /api/recovery/who-holds-this, which is closed to a controller. A
+	// controller that could write it here would go around that: it could make
+	// every archive, the owner's copy included, need shares from holders it
+	// chose.
+	//
+	// What a controller may still change here cannot open anything or decide
+	// who can: whether and when backups run, which tiers they carry, where
+	// they go (ADR-050 has a controller manage destinations; on a machine with
+	// owners, what reaches a destination is sealed to the owners alone), the
+	// redundancy warning it has read, and what this machine offers to hold
+	// for others, which PUT /api/backup/offer already opens to it. Switching
+	// enabled off stops scheduled backups; status shows it.
+	if _, isController := TheControllerThatAsked(r); isController {
+		if wayInAfter, _ := json.Marshal(theWayIn(cfg)); !bytes.Equal(wayInAfter, wayInBefore) {
+			writeError(w, http.StatusConflict, "Who must help open a backup is not set here",
+				"who holds a share of this identity's recovery is the owner's decision, made "+
+					"from the device holding the key")
+			return
+		}
+	}
+
 	if err := s.backupService().SaveConfig(cfg); err != nil {
 		writeError(w, http.StatusInternalServerError, "Save config failed", err.Error())
 		return
@@ -279,6 +326,15 @@ func (s *CoreServer) handleBackupPutConfig(w http.ResponseWriter, r *http.Reques
 		s.backupService().Scheduler.StartDaily()
 	}
 	jsonreply.Write(w, http.StatusOK, map[string]bool{"success": true})
+}
+
+// theWayIn is the part of the configuration that decides what it takes to
+// open this identity's archives.
+func theWayIn(cfg backup.Config) any {
+	return struct {
+		Split          backup.HowTheWayInIsSplit
+		RecoveryPreset string
+	}{cfg.Split, cfg.RecoveryPreset}
 }
 
 type backupDestinationRequest struct {
