@@ -132,7 +132,13 @@ func InceptionProof(kel []map[string]interface{}) (string, bool) {
 			return "", false
 		}
 	}
-	if len(raw) > maxInceptionHeader*3/4 {
+	return inceptionHeader(raw)
+}
+
+// inceptionHeader is raw, an inception's bytes, as HeaderInception carries
+// it. ok is false when it is too large for a witness to read it from there.
+func inceptionHeader(raw []byte) (string, bool) {
+	if len(raw) == 0 || len(raw) > maxInceptionHeader*3/4 {
 		return "", false
 	}
 	return base64.RawURLEncoding.EncodeToString(raw), true
