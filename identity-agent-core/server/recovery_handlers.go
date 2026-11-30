@@ -144,6 +144,7 @@ func (s *CoreServer) recoveryService() *recovery.Service {
 	}
 	func() {
 		s.RecoveryService = recovery.NewService(s.DataDir, s.DataStore, s.backupService())
+		s.RecoveryService.RotateRestored = s.rotateTheRestoredIdentity
 		// Sessions that were waiting out their window when this agent last
 		// stopped. Loaded here rather than in a startup hook so it happens on
 		// the first use of recovery however the agent was started — a session
@@ -1013,4 +1014,44 @@ func (s *CoreServer) commitRecoveryRotation(w http.ResponseWriter, req recovery.
 		return recovery.RotationResult{}, false
 	}
 	return recovery.RotationResult{AID: own.AID, NewPublicKey: ev.Keys[0], SequenceNumber: res.SN}, true
+}
+
+// rotateTheRestoredIdentity makes the recovery rotation of the identity a
+// restore has just written, where this Identity Agent holds its key: the key
+// log is handed to the engine from the store, the key the last establishment
+// event committed to is derived from the restored root seed and revealed, a
+// fresh pair is committed to with the post-quantum commitment, and the
+// rotation is recorded and sent to the witnesses as every rotation this
+// Identity Agent makes of its own identity is (recordOwnRotation).
+func (s *CoreServer) rotateTheRestoredIdentity(aid string) (*recovery.RotationResult, error) {
+	if s.KeriDriver == nil {
+		return nil, fmt.Errorf("this Identity Agent has no KERI engine to rotate with")
+	}
+	if err := s.reloadIdentityIntoDriver(); err != nil {
+		return nil, fmt.Errorf("the restored key log could not be handed to the engine: %w", err)
+	}
+	if s.keyIsElsewhere() {
+		return nil, recovery.ErrKeyHeldElsewhere
+	}
+	keys, err := s.ownRotationKeys()
+	if errors.Is(err, errKeyElsewhere) {
+		return nil, recovery.ErrKeyHeldElsewhere
+	}
+	if err != nil {
+		return nil, err
+	}
+	rotated, err := s.rotateCarryingTheCommitment(aid, keys.Current, keys.Next)
+	if errors.Is(err, errKeyElsewhere) {
+		return nil, recovery.ErrKeyHeldElsewhere
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.recordOwnRotation(rotated)
+	return &recovery.RotationResult{
+		AID:            rotated.AID,
+		NewPublicKey:   rotated.NewPublicKey,
+		SequenceNumber: rotated.SequenceNumber,
+		RotatedAt:      time.Now().UTC().Format(time.RFC3339),
+	}, nil
 }

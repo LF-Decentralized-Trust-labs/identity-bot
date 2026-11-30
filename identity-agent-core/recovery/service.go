@@ -165,6 +165,12 @@ type Service struct {
 	RequiredLevel authprovider.Level
 	Rotation      *RotationTracker
 	AuthProvider  AuthProviderGate
+	// RotateRestored makes the recovery rotation of a restored identity whose
+	// key this Identity Agent holds, signed and sent to its witnesses, and
+	// answers ErrKeyHeldElsewhere where the key is held by the app that signs
+	// for the identity. Nil leaves the rotation to be recorded before
+	// activation, through RecordRotation.
+	RotateRestored func(identityAID string) (*RotationResult, error)
 
 	mu       sync.Mutex
 	sessions map[string]*sessionRecord
@@ -526,8 +532,16 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 			Remaining:     remaining,
 		}
 	}
-	if err := s.Rotation.RequireCompleted(sessionID); err != nil {
-		return nil, err
+	// A rotation recorded before activation can only come from the rotation
+	// route, which extends an identity already on this machine: on a fresh one
+	// there is none until the restore below writes it. So where this Identity
+	// Agent can make the rotation itself, it does, after the restore
+	// (rotateTheRestoredIdentity); only a library user with no rotator still
+	// has to record one first.
+	if s.RotateRestored == nil {
+		if err := s.Rotation.RequireCompleted(sessionID); err != nil {
+			return nil, err
+		}
 	}
 	// The second gate. Controlling the identity is not the same as being the
 	// person it belongs to, and until now completing a recovery asked only the
@@ -647,6 +661,10 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 		return nil, err
 	}
 
+	if err := s.rotateTheRestoredIdentity(sessionID, rec, restoredAID); err != nil {
+		return nil, err
+	}
+
 	s.mu.Lock()
 	rec.Session.State = SessionActivated
 	rec.Session.ContactLogsKept = contactLogsKept
@@ -661,6 +679,52 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 	s.Rotation.Forget(sessionID)
 	s.forgetSession(sessionID)
 	return &sess, nil
+}
+
+// ErrKeyHeldElsewhere is what a RotateRestored answers where the restored
+// identity's signing key is not held by this Identity Agent but by the app or
+// device that signs for it.
+var ErrKeyHeldElsewhere = errors.New("this identity's signing key is held by the app that signs for it, not here")
+
+// rotateTheRestoredIdentity makes the recovery rotation of the identity just
+// restored, where this Identity Agent holds its key, before the recovery
+// counts as done.
+//
+// The rotation is made here because nothing else can make it. Before the
+// restore there is no identity on this machine for a rotation to extend, and
+// for a machine with owners the key derives from the machine's own seed,
+// which only the archive held: no owner's device can sign it. It is made as
+// every rotation of a key held here is (ADR-061): signed by the key it
+// reveals, carrying the post-quantum commitment, and sent to the identity's
+// witnesses.
+//
+// Where the key is held by the app that signs for the identity, the core
+// cannot sign, and that app makes any rotation itself through prepare and
+// commit (ADR-061). The restore completes and the session says no rotation
+// was made here.
+//
+// A rotation that fails leaves the session open, with what the restore wrote
+// in place: activating again writes the same again and asks once more.
+func (s *Service) rotateTheRestoredIdentity(sessionID string, rec *sessionRecord, aid string) error {
+	if s.RotateRestored == nil || s.Rotation.IsCompleted(sessionID) {
+		return nil
+	}
+	result, err := s.RotateRestored(aid)
+	if errors.Is(err, ErrKeyHeldElsewhere) {
+		return nil
+	}
+	if err != nil {
+		return &ErrRestoreCanBeRetried{Err: fmt.Errorf(
+			"the identity was restored, and the rotation this recovery makes of it failed: %w", err)}
+	}
+	if result.RotatedAt == "" {
+		result.RotatedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	s.mu.Lock()
+	s.Rotation.MarkCompleted(sessionID, *result)
+	rec.Session.RotationDone = true
+	s.mu.Unlock()
+	return nil
 }
 
 func (s *Service) applyPayload(payload *RestoredPayload) error {
