@@ -292,7 +292,16 @@ func (s *CoreServer) takeTheCommitAfterAll(a *store.FoundingAttempt) error {
 		a.Error = "the founding had in fact completed before it was abandoned, so it was not given up"
 		return s.DataStore.SaveFoundingAttempt(*a)
 	}
-	return nil
+	// The machine says it committed and has not proved it holds M's key, so
+	// the founding is not completed here. The person's abandon stands: the
+	// owner identity is given up for M, and resuming asks again, completing
+	// the founding if the proof arrives.
+	if err := s.giveUpIfItAnchored(a); err != nil {
+		return err
+	}
+	a.State, a.Reason = store.AttemptAbandoned, reasonAbandonedOutcomeUnknown
+	a.Error = "abandoned by the person; the machine says the founding was committed and has not proved it holds the founded key: " + a.Error
+	return s.DataStore.SaveFoundingAttempt(*a)
 }
 
 // giveUpIfItAnchored records that the attempt's owner identity was given up

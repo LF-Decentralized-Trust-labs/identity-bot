@@ -733,6 +733,34 @@ func TestAnAbandonLearnsWhatTheMachineDidFirst(t *testing.T) {
 		founded(t, m, owner, a)
 	})
 
+	t.Run("the machine says it committed and never proves it holds the key", func(t *testing.T) {
+		m, owner, i, a := committedUnheard(t)
+		i.set(func(i *interruptions) {
+			delete(i.answer, "/api/pairing/exchanges/")
+			i.answer["/api/identity/proof"] = func(*http.Request) *http.Response {
+				return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader("no")), Header: http.Header{}}
+			}
+		})
+		_, a = abandon(t, owner, a.ID)
+		stateIs(t, a, store.AttemptAbandoned)
+		if a.Reason != reasonAbandonedOutcomeUnknown {
+			t.Fatalf("the abandon says %q", a.Reason)
+		}
+		if x, _, _ := owner.DataStore.MachineOwnerIdentity(a.OwnerAID); x.GivenUpFor != a.MachineAID {
+			t.Fatal("the owner identity was not given up")
+		}
+		if rec, _ := abandon(t, owner, a.ID); rec.Code != http.StatusConflict {
+			t.Fatalf("an abandoned attempt was abandoned again: %d", rec.Code)
+		}
+		i.set(func(i *interruptions) { delete(i.answer, "/api/identity/proof") })
+		_, a = resume(t, owner, a.ID)
+		founded2 := a.State == store.AttemptFounded
+		if !founded2 {
+			t.Fatalf("the founding did not complete once the proof arrived: %s %s", a.State, a.Error)
+		}
+		_ = m
+	})
+
 	t.Run("the machine says it ended", func(t *testing.T) {
 		m, owner, code, i := aFoundingToInterrupt(t)
 		owner.ownerLog.stopAt = func(at ownerLogStep) error {
@@ -769,15 +797,21 @@ func TestAnAbandonLearnsWhatTheMachineDidFirst(t *testing.T) {
 		if x, _, _ := owner.DataStore.MachineOwnerIdentity(a.OwnerAID); x.GivenUpFor != a.MachineAID {
 			t.Fatal("the person's abandon did not give the owner identity up")
 		}
-		i.set(func(i *interruptions) { i.unreachable = false; delete(i.answer, "/api/pairing/exchanges/") })
-		_, a = resume(t, owner, a.ID)
-		stateIs(t, a, store.AttemptFounded)
-		// It owns M, which it was given up for, and may sign for M alone.
 		sign := func(target string) int {
 			r, _ := ownerCall(t, owner, http.MethodPost, "/api/machines/owner/sign", mustJSON(t, map[string]interface{}{
 				"owner_aid": a.OwnerAID, "method": "GET", "path": "/api/x", "body_b64": "", "for": target}), owner.handleSignAsAMachineOwner)
 			return r.Code
 		}
+		// Given up, it signs nothing for M while this device has not
+		// completed M's founding itself.
+		if code := sign(a.MachineAID); code != http.StatusForbidden {
+			t.Fatalf("a given-up owner identity signed for a machine not yet recorded: %d", code)
+		}
+		i.set(func(i *interruptions) { i.unreachable = false; delete(i.answer, "/api/pairing/exchanges/") })
+		_, a = resume(t, owner, a.ID)
+		stateIs(t, a, store.AttemptFounded)
+		// It owns M, which it was given up for, and may sign for M alone
+		// (ADR-087 Amendment 2).
 		if code := sign(a.MachineAID); code != http.StatusOK {
 			t.Fatalf("the owner identity could not sign for the machine it owns: %d", code)
 		}
