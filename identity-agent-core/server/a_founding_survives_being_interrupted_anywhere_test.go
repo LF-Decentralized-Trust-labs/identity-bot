@@ -2,10 +2,12 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +18,8 @@ import (
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 	"identity-agent-core/witness"
+
+	"github.com/go-chi/chi/v5"
 )
 
 // A founding stopped at any point named in ADR-087 decision 7 and its
@@ -565,6 +569,46 @@ func TestAMachineFoundedAgainIsRecordedAsTheNewFounding(t *testing.T) {
 	}
 }
 
+// aBootstrapWitness is a witness that admits a first-seen inception from
+// anybody, as the bootstrap witness a founded identity designates does in
+// production (it does so for a person's own identity too). The in-repo peer
+// witness, which this wraps, witnesses only an identity it agreed to; here
+// the agreement is made the moment an identity it holds nothing of sends its
+// first event, which is what admitting a first-seen inception amounts to.
+func aBootstrapWitness(t *testing.T) *ownerLogWitness {
+	t.Helper()
+	w := &ownerLogWitness{peer: startPeer(t, "witness")}
+	r := chi.NewRouter()
+	w.peer.core.mountWitnessRoutes(r)
+	r.Get("/health", func(rw http.ResponseWriter, _ *http.Request) {
+		json.NewEncoder(rw).Encode(map[string]any{"service_aid": w.peer.witnessKey})
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		if w.down.Load() {
+			http.Error(rw, "down", http.StatusServiceUnavailable)
+			return
+		}
+		if req.Method == http.MethodPost && req.URL.Path == "/witness/event" {
+			body, _ := io.ReadAll(req.Body)
+			var ev struct {
+				AID string `json:"aid"`
+			}
+			if json.Unmarshal(body, &ev) == nil && ev.AID != "" && len(w.holds(t, ev.AID)) == 0 {
+				w.peer.willWitnessFor(t, ev.AID)
+			}
+			req.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		r.ServeHTTP(rw, req)
+	}))
+	t.Cleanup(srv.Close)
+	pool := []witness.BootstrapWitness{{AID: w.peer.witnessKey, WitnessKey: w.peer.witnessKey, URL: srv.URL,
+		Operator: "tests", Default: true}}
+	prior := witness.BootstrapWitnesses
+	witness.BootstrapWitnesses = func() []witness.BootstrapWitness { return pool }
+	t.Cleanup(func() { witness.BootstrapWitnesses = prior })
+	return w
+}
+
 // A machine that commits its founding while its witness cannot be reached
 // sends its inception again until the witness holds it, after a restart too
 // (ADR-087 decision 12).
@@ -572,7 +616,7 @@ func TestAFoundingCommittedInAWitnessOutageReachesItsWitnessesLater(t *testing.T
 	for _, restart := range []bool{false, true} {
 		t.Run(fmt.Sprintf("restarted %v", restart), func(t *testing.T) {
 			aMachineThatMayFound(t)
-			wit := anOwnerLogWitness(t)
+			wit := aBootstrapWitness(t)
 			m := aFoundingMachine(t)
 			code := m.offeredFromItsScreen(t)
 			owner := adoptingOwner(t)
@@ -580,7 +624,7 @@ func TestAFoundingCommittedInAWitnessOutageReachesItsWitnessesLater(t *testing.T
 			// commits with it down.
 			owner.ownerLog.stopAt = func(at ownerLogStep) error {
 				if at == ownerLogSaved {
-					wit.goesDown()
+					wit.down.Store(true)
 				}
 				return nil
 			}
@@ -592,9 +636,6 @@ func TestAFoundingCommittedInAWitnessOutageReachesItsWitnessesLater(t *testing.T
 			if len(wit.holds(t, a.MachineAID)) != 0 {
 				t.Fatal("the witness held the inception during its outage, so the test proves nothing")
 			}
-			// The witness agrees to witness the founded identity, as a
-			// witness the machine designates does once asked.
-			wit.peer.willWitnessFor(t, a.MachineAID)
 			if restart {
 				m.restart(t)
 			}
