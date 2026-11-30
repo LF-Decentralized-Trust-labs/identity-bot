@@ -117,6 +117,47 @@ class RecoveryRefusedForDuplicity implements Exception {
   String toString() => why;
 }
 
+/// A restore refused for good: the identity's witnesses cannot be found in
+/// enough number ever to answer here. [RecoveryService.abandon] removes what it
+/// wrote.
+class RecoveryCannotFinish implements Exception {
+  final RecoveryWaitingForWitnesses why;
+  RecoveryCannotFinish(this.why);
+  @override
+  String toString() => why.reason;
+}
+
+/// A restore refused because the identity's ownership changed after the
+/// backup was made: its key log names owners again at [at]. A newer backup is
+/// what restores it.
+class RecoveryRefusedOwnershipChanged implements Exception {
+  final int at;
+  final String digest;
+  RecoveryRefusedOwnershipChanged({required this.at, required this.digest});
+  @override
+  String toString() => 'ownership changed after this backup, at event $at';
+}
+
+/// An anchor of an event installed from the witnesses that no restored record
+/// matches: made after the backup and not on this device.
+class AdoptedAnchor {
+  final int sn;
+  final String event;
+  final String kind;
+  final String names;
+  AdoptedAnchor(
+      {required this.sn,
+      required this.event,
+      required this.kind,
+      this.names = ''});
+  factory AdoptedAnchor.fromJson(Map<String, dynamic> json) => AdoptedAnchor(
+        sn: json['sn'] ?? 0,
+        event: (json['event'] ?? '').toString(),
+        kind: (json['kind'] ?? '').toString(),
+        names: (json['names'] ?? '').toString(),
+      );
+}
+
 /// What the identity's witnesses held beyond the backup, installed as its key
 /// history: its data is from the backup's date, its key history is current.
 class WitnessedBeyondBackup {
@@ -125,11 +166,15 @@ class WitnessedBeyondBackup {
   final int interactions;
   final int witnessedTip;
 
+  /// Anchors of those events that are not on this device.
+  final List<AdoptedAnchor> notOnThisDevice;
+
   WitnessedBeyondBackup(
       {required this.events,
       this.establishment = 0,
       this.interactions = 0,
-      this.witnessedTip = 0});
+      this.witnessedTip = 0,
+      this.notOnThisDevice = const []});
 
   factory WitnessedBeyondBackup.fromJson(Map<String, dynamic> json) =>
       WitnessedBeyondBackup(
@@ -137,6 +182,9 @@ class WitnessedBeyondBackup {
         establishment: json['establishment'] ?? 0,
         interactions: json['interactions'] ?? 0,
         witnessedTip: json['witnessed_tip'] ?? 0,
+        notOnThisDevice: (json['not_on_this_device'] as List<dynamic>? ?? [])
+            .map((e) => AdoptedAnchor.fromJson(e as Map<String, dynamic>))
+            .toList(),
       );
 }
 
@@ -477,6 +525,15 @@ class RecoveryService {
     throw _activationRefusal(resp);
   }
 
+  /// Abandons a restore that began and cannot finish, putting back what it
+  /// wrote. Only the person at the device the restore runs on may.
+  Future<void> abandon(String id) async {
+    final resp = await _client.post(Uri.parse('$_base/sessions/$id/abandon'));
+    if (resp.statusCode != 200) {
+      throw Exception(_errorMessage(resp));
+    }
+  }
+
   Exception _activationRefusal(http.Response resp) {
     try {
       final body = jsonDecode(resp.body) as Map<String, dynamic>;
@@ -487,6 +544,15 @@ class RecoveryService {
       if (body['duplicity'] is Map<String, dynamic>) {
         return RecoveryRefusedForDuplicity.fromJson(
             body['duplicity'] as Map<String, dynamic>);
+      }
+      if (body['cannot_finish'] is Map<String, dynamic>) {
+        return RecoveryCannotFinish(RecoveryWaitingForWitnesses.fromJson(
+            body['cannot_finish'] as Map<String, dynamic>));
+      }
+      if (body['ownership_changed'] is Map<String, dynamic>) {
+        final o = body['ownership_changed'] as Map<String, dynamic>;
+        return RecoveryRefusedOwnershipChanged(
+            at: o['at'] ?? 0, digest: (o['digest'] ?? '').toString());
       }
     } catch (_) {}
     return Exception(_errorMessage(resp));
