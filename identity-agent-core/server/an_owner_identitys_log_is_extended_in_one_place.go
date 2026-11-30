@@ -203,6 +203,10 @@ func (s *CoreServer) ownerLogStop(step ownerLogStep) error {
 //   - owner's log anchors nothing yet, or already seals exactly these bytes
 //     (a founding being resumed).
 //
+// ownership.CheckPreparedFounding makes every one of these checks but two:
+// the attestation, which the device checks when it takes the machine's offer,
+// and the last, which is about the owner's log rather than m's event.
+//
 // For a later establishment event of m (decision 9), the caller has also
 // verified m's whole key log up to and including that event, and that owner
 // enters m's owner set at that event, rather than being carried over from
