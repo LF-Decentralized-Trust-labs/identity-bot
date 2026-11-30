@@ -1,0 +1,144 @@
+package recovery
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"identity-agent-core/backup"
+	"identity-agent-core/secureenclave"
+	"identity-agent-core/secureenclave/seedwraptest"
+	"identity-agent-core/store"
+)
+
+// aMachinesArchiveBefore is an archive an Identity Agent with owners wrote
+// before it carried the keys its backups are sealed to: its own root seed, and
+// slots sealed to the owners whose phrases are given.
+func aMachinesArchiveBefore(t *testing.T, owners ...string) []byte {
+	t.Helper()
+	var pubs [][]byte
+	for _, m := range owners {
+		seed, err := backup.MnemonicToBIP39Seed(m, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pub, err := backup.DeriveSealPublicKey(seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pubs = append(pubs, pub)
+	}
+	identity, _ := json.Marshal(store.IdentityState{AID: "EAmachinewithowners", PublicKey: "DAkey"})
+	machineSeed := bytes.Repeat([]byte{9}, 64)
+	dir := t.TempDir()
+	if err := secureenclave.StoreDeviceLocalSeed(dir, machineSeed); err != nil {
+		t.Fatal(err)
+	}
+	pub, err := secureenclave.BackupSigningPublicKey(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	machineSigningKeyForTest = pub
+	result, err := (&backup.Collector{DataDir: dir}).CreateArchive(
+		backup.CollectOptions{Tiers: []string{backup.TierCritical}},
+		backup.ExportRequest{
+			Bundle: &backup.PayloadBundle{Ordered: []backup.PayloadSection{
+				{Name: "identity_state", Data: identity},
+				{Name: "root_seed", Data: machineSeed},
+			}},
+			SealToPublicKeys: pubs,
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result.Bytes
+}
+
+func sealKeysOn(t *testing.T, dir string) []string {
+	t.Helper()
+	cfg, err := backup.NewConfigStore(dir).LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg.SealToPublicKeysB64
+}
+
+func sealKeyOf(t *testing.T, mnemonic string) string {
+	t.Helper()
+	seed, _ := backup.MnemonicToBIP39Seed(mnemonic, "")
+	pub, err := backup.DeriveSealPublicKey(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return backup.EncodeB64(pub)
+}
+
+// An archive made before it carried its owners' keys, restored by an owner
+// whose key unwrapped one of its sealed slots: that owner's key is recorded,
+// since it is shown to be one the archive was sealed to.
+func TestAnOlderArchiveRecordsTheRestoringOwnerOnlyWhenSealedToThem(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	archive := aMachinesArchiveBefore(t, ownerMnemonic)
+	payload, err := RestoreFromArchive(archive, OpenRequest{Mnemonic: ownerMnemonic, ExpectedWriterKey: machineSigningKeyForTest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := NewService(dir, nil, nil).applyPayload(payload); err != nil {
+		t.Fatal(err)
+	}
+	if got := sealKeysOn(t, dir); len(got) != 1 || got[0] != sealKeyOf(t, ownerMnemonic) {
+		t.Fatalf("recorded %v, want the restoring owner's key", got)
+	}
+	if len(payload.notes) != 0 {
+		t.Fatalf("told %v", payload.notes)
+	}
+}
+
+// Words that opened an older archive through a slot other than a sealed one
+// are not shown to be any owner's, so nothing is recorded to seal to, and the
+// restore says the machine has no key to seal its backups to.
+func TestWordsThatOpenAnotherKindOfSlotRecordNothing(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	archive := buildTestArchiveWith(t, ownerMnemonic, nil, map[string][]byte{
+		"root_seed": bytes.Repeat([]byte{9}, 64),
+	})
+	payload, err := RestoreFromArchive(archive, OpenRequest{Mnemonic: ownerMnemonic})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := NewService(dir, nil, nil).applyPayload(payload); err != nil {
+		t.Fatal(err)
+	}
+	if got := sealKeysOn(t, dir); len(got) != 0 {
+		t.Fatalf("recorded %v for words that are no owner's", got)
+	}
+	if len(payload.notes) != 1 || !strings.Contains(payload.notes[0], "no key to seal") {
+		t.Fatalf("the restore did not say so: %v", payload.notes)
+	}
+}
+
+// An archive that carries its owners' keys brings back exactly that set,
+// whichever owner restores it.
+func TestAnArchiveBringsBackEveryOwnersSealKey(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	keys := []string{sealKeyOf(t, ownerMnemonic), sealKeyOf(t, strangerMnemonic)}
+	carried, _ := json.Marshal(keys)
+	archive := buildTestArchiveWith(t, ownerMnemonic, nil, map[string][]byte{
+		"root_seed":                  bytes.Repeat([]byte{9}, 64),
+		backup.SealRecipientsSection: carried,
+	})
+	payload, err := RestoreFromArchive(archive, OpenRequest{Mnemonic: ownerMnemonic})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := NewService(dir, nil, nil).applyPayload(payload); err != nil {
+		t.Fatal(err)
+	}
+	if got := sealKeysOn(t, dir); strings.Join(got, ",") != strings.Join(keys, ",") {
+		t.Fatalf("recorded %v, want %v", got, keys)
+	}
+}

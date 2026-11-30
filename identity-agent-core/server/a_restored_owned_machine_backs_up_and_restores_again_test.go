@@ -559,3 +559,38 @@ func TestARestoreWhoseKeyTheAppHoldsCompletesWithoutARotationHere(t *testing.T) 
 		t.Fatalf("an event was added for a key held elsewhere: %d, want %d", len(after), len(before))
 	}
 }
+
+// An owned machine with two owners' keys to seal to is restored by one of
+// them. Both keys come back, so the machine's next archive is sealed to both
+// and the other owner's words restore it.
+func TestEveryOwnersSealKeyComesBackWithARestore(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	machine, ownerSeed := anOwnedMachine(t)
+	keyOf := func(words string) string {
+		seed, _ := backup.MnemonicToBIP39Seed(words, "")
+		pub, err := backup.DeriveSealPublicKey(seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return backup.EncodeB64(pub)
+	}
+	both := []string{keyOf(sealTestMnemonic), keyOf(otherWords)}
+	if err := machine.recordBackupSealKeys(both); err != nil {
+		t.Fatal(err)
+	}
+	archive := aScheduledArchive(t, machine, ownerSeed)
+
+	restored := aFreshMachine(t)
+	if w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine)); w.Code != http.StatusOK {
+		t.Fatalf("the owner could not restore the machine: %d %s", w.Code, w.Body)
+	}
+	cfg, _ := restored.backupService().LoadConfig()
+	if strings.Join(cfg.SealToPublicKeysB64, ",") != strings.Join(both, ",") {
+		t.Fatalf("restored seal keys %v, want %v", cfg.SealToPublicKeysB64, both)
+	}
+	next := aScheduledArchive(t, restored, ownerSeed)
+	again := aFreshMachine(t)
+	if w := restoreThrough(t, again, next, otherWords, writerOf(t, restored)); w.Code != http.StatusOK {
+		t.Fatalf("the other owner could not restore the restored machine: %d %s", w.Code, w.Body)
+	}
+}

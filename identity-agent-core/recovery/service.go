@@ -668,6 +668,7 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 	s.mu.Lock()
 	rec.Session.State = SessionActivated
 	rec.Session.ContactLogsKept = contactLogsKept
+	rec.Session.Warnings = append(rec.Session.Warnings, payload.notes...)
 	sess = rec.Session
 	// The archive has served its purpose, so it stops being held anywhere:
 	// removed from disk below, and dropped from memory here. Keeping it in RAM
@@ -806,6 +807,10 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 	if err := s.restoreTheKeyMaterial(payload); err != nil {
 		return err
 	}
+	machineSeed := payload.rootSeed() != nil && !payload.TheWordsReproduceItsRootSeed()
+	if err := s.restoreWhoBackupsAreSealedTo(payload, checked, machineSeed); err != nil {
+		return err
+	}
 	kept, err := s.restoreTheDatabase(checked)
 	if err != nil {
 		return err
@@ -894,11 +899,6 @@ func (s *Service) restoreTheKeyMaterial(payload *RestoredPayload) error {
 		if err := secureenclave.RecordSeedOrigin(s.DataDir, origin); err != nil {
 			return fmt.Errorf("record where the restored seed came from: %w", err)
 		}
-		if origin == secureenclave.SeedIsDeviceLocal {
-			if err := s.sealLaterBackupsToTheOwnerWhoRestored(payload); err != nil {
-				return err
-			}
-		}
 	}
 	if raw, ok := payload.Bundle.Sections["login_relationships"]; ok && len(raw) > 0 {
 		path := filepath.Join(s.DataDir, "login_relationships.json")
@@ -909,20 +909,35 @@ func (s *Service) restoreTheKeyMaterial(payload *RestoredPayload) error {
 	return nil
 }
 
-// sealLaterBackupsToTheOwnerWhoRestored gives a restored machine with owners a
-// key to seal its backups to, where it has none: the key of the owner whose
-// words opened the archive.
+// restoreWhoBackupsAreSealedTo gives a restored Identity Agent the keys its
+// backups are sealed to.
 //
-// The keys an owned machine seals to are kept with where it backs up to, which
-// belongs to the machine and is not carried (backup.NotRestored). Founding and
-// adoption record them once, and neither happens again, so a machine restored
-// onto a fresh store had an owner and nothing to seal to, and sent no backup
-// anywhere from then on. The owner restoring it has just shown they hold the
-// matching private key, which is what founding asks of them. Keys the machine
-// already holds, such as on a restore in place, are left as they are.
-func (s *Service) sealLaterBackupsToTheOwnerWhoRestored(payload *RestoredPayload) error {
-	if len(payload.wordsSeed) == 0 {
-		return nil
+// They are kept with where the machine backs up to, which is the machine's and
+// is not carried as a file, so the archive carries them in a section of their
+// own and that set is restored exactly: every owner's key, not only the one
+// restoring. An archive made before the section existed carries none. For a
+// machine with owners (machineSeed) the restoring owner's key is recorded then,
+// and only if it unwrapped one of this archive's sealed slots, so it is one of
+// the keys the archive was sealed to. Words that opened the archive through any
+// other slot record nothing, and the person is told the machine has no key to
+// seal its backups to.
+func (s *Service) restoreWhoBackupsAreSealedTo(payload *RestoredPayload, checked *checkedPayload, machineSeed bool) error {
+	keys := checked.sealKeys
+	if !checked.sealKeysCarried {
+		if !machineSeed {
+			return nil
+		}
+		if !payload.wordsOpenASealedSlot {
+			payload.notes = append(payload.notes, "This Identity Agent has no key to seal its backups to: "+
+				"the archive does not say whose keys they were, and the words that opened it are not "+
+				"one of them. It sends no backup anywhere until its owner gives it one.")
+			return nil
+		}
+		pub, err := backup.DeriveSealPublicKey(payload.wordsSeed)
+		if err != nil {
+			return fmt.Errorf("derive the restoring owner's seal key: %w", err)
+		}
+		keys = []string{backup.EncodeB64(pub)}
 	}
 	configs := backup.NewConfigStore(s.DataDir)
 	if s.BackupService != nil && s.BackupService.ConfigStore != nil {
@@ -932,14 +947,7 @@ func (s *Service) sealLaterBackupsToTheOwnerWhoRestored(payload *RestoredPayload
 	if err != nil {
 		return fmt.Errorf("read who this machine seals its backups to: %w", err)
 	}
-	if len(cfg.SealToPublicKeysB64) > 0 {
-		return nil
-	}
-	pub, err := backup.DeriveSealPublicKey(payload.wordsSeed)
-	if err != nil {
-		return fmt.Errorf("derive the restoring owner's seal key: %w", err)
-	}
-	cfg.SealToPublicKeysB64 = []string{backup.EncodeB64(pub)}
+	cfg.SealToPublicKeysB64 = keys
 	if err := configs.SaveConfig(cfg); err != nil {
 		return fmt.Errorf("record who this machine seals its backups to: %w", err)
 	}
@@ -955,6 +963,11 @@ type checkedPayload struct {
 	credentials []store.CredentialRecord
 	settings    *store.SettingsData
 	pending     []store.PendingRequest
+
+	// sealKeys are the keys the archive says its backups were sealed to, and
+	// sealKeysCarried whether it says at all.
+	sealKeys        []string
+	sealKeysCarried bool
 
 	// databasePath is the archive's database, unpacked to a working copy and
 	// already migrated to this build's schema — so importing it is a copy
@@ -990,6 +1003,11 @@ func (s *Service) checkBeforeWriting(payload *RestoredPayload) (*checkedPayload,
 		if err := json.Unmarshal(raw, &checked.pending); err != nil {
 			return nil, fmt.Errorf("pending requests in this archive could not be read: %w", err)
 		}
+	}
+
+	var serr error
+	if checked.sealKeys, checked.sealKeysCarried, serr = backup.SealRecipientsIn(payload.Bundle.Sections); serr != nil {
+		return nil, serr
 	}
 
 	// A section name is the one part of an archive that becomes a filesystem
