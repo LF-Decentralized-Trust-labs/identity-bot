@@ -6,6 +6,7 @@
 **Amended:** 2026-11-08: signing in place is not the only migration of events added unsigned; one added after the upgrade may be discarded where no witness can have seen it, while one marked at the upgrade is only ever signed in place (§3, ADR-044)
 **Amended:** 2026-11-29: a recovery phrase is 12 words for a new identity, and a 24-word phrase stays valid; no key is stronger than the phrase (see "Amendment 1" at the end)
 **Amended:** 2026-11-30: an identity founded by an exchange derives its classical and post-quantum keys at its own index and through its founding salt (§1, §6), and its founding anchors only the owner seal, its messaging keyset being anchored by a later event (§5); a break-glass new root of an identity that has owners names a fresh owner identity for each, which anchors its founding, and the old root's owners are no longer the default (§3) (see ADR-087 Amendment 1)
+**Amended:** 2026-11-30: section 10's recovery applies unchanged where an Identity Agent itself holds the key: it reads the witnessed log, stops if the identity has moved beyond the backup, and makes the recovery rotation itself (see "Amendment 2" at the end)
 **Amends:** ADR-044 (the paragraphs on rotations appended unsigned and on keys held by the app, and the sentence that signing is never split into a prepare and a commit), ADR-022 (how post-quantum pre-rotation is committed and revealed)
 **Relates to:** ADR-016 (Witness protocol), ADR-029 (Backing up without the recovery phrase), ADR-031 (Who witnesses what), ADR-037 (One KERI engine on every platform), ADR-039 (A backup is of an identity), ADR-049 (One signing form), ADR-060 (One accepted string per spelling)
 
@@ -1158,3 +1159,13 @@ wrong checksum is not refused, it derives a different seed and opens nothing.
 The client library offers a check of the word list and the BIP-39 checksum
 (`Bip39.validateMnemonic`). Nothing in this repository calls it yet, so a
 client that takes a phrase from a person should.
+
+## Amendment 2 (2026-11-30): a recovery where the Identity Agent holds the key
+
+Section 10 describes a recovery that an app carries out, holding the phrase. An Identity Agent that holds its identity's key itself is recovered from a backup archive (ADR-029). This is always so for one with owners, whose key derives from the machine's own seed carried in the archive. For such an agent, section 10's steps apply unchanged and the agent carries them out.
+
+1. Before anything is written, it reads the identity's log from enough of the witnesses the archive's log names to meet the threshold, and combines the copies as section 9 does. Duplicity stops the recovery. So does an establishment event beyond the archive's tip: the identity has moved on since the backup, and the person is shown both tips and asked for a newer backup. If too few witnesses answer, the recovery waits.
+2. It restores the archive. It then makes the recovery rotation itself from the restored seed: it reveals the key the last establishment event committed to and commits to the next pair, as section 6 says. The rotation is signed, added only signed, and sent to the witnesses. The recovery is done once they hold it with receipts to its threshold.
+
+The rotation supersedes whatever the old instance may still sign after the backup. It does not shut out anybody who holds the same seed: rotating protects against losing one key, not the seed (section 10).
+
