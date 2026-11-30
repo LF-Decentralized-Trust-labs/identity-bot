@@ -808,21 +808,29 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 // credential vault. It is carried unwrapped inside the encrypted payload
 // deliberately: the on-disk copy may be sealed to the old device's hardware,
 // and a recovery onto new hardware must never need the old secure element.
-// StoreIdentityRootSeed wraps it under THIS device's key and refuses, writing
-// nothing, on a machine that has none.
+//
+// It is stored and recorded as what it is. A person's own seed is the one
+// their words produce: stored as their root identity, and recorded as from the
+// phrase, so their words check this machine's later archives. An Identity
+// Agent with owners carries a seed of its own, which no owner's words
+// reproduce: stored and recorded as the machine's, as founding stores and
+// records it (EnsureRootSeed). Recorded as from the phrase, every later archive
+// given that seed was marked with a key no owner holds, and refused. Either
+// way it is wrapped under THIS device's key, and nothing is written on a
+// machine that cannot hold a root seed (applyPayload asks first).
 func (s *Service) restoreTheKeyMaterial(payload *RestoredPayload) error {
 	if raw, ok := payload.Bundle.Sections["root_seed"]; ok && len(raw) >= 32 {
-		if err := secureenclave.StoreIdentityRootSeed(s.DataDir, raw); err != nil {
+		keep, origin := secureenclave.StoreDeviceLocalSeed, secureenclave.SeedIsDeviceLocal
+		if payload.TheWordsReproduceItsRootSeed() {
+			keep, origin = secureenclave.StoreIdentityRootSeed, secureenclave.SeedFromPhrase
+		}
+		if err := keep(s.DataDir, raw); err != nil {
 			return fmt.Errorf("reseat root seed: %w", err)
 		}
-		// This seed arrived inside an archive the recovery words opened, so
-		// those words reproduce it and this machine's own backups can be
-		// marked with it.
-		if err := secureenclave.RecordSeedOrigin(
-			s.DataDir, secureenclave.SeedFromPhrase); err != nil {
+		if err := secureenclave.RecordSeedOrigin(s.DataDir, origin); err != nil {
 			return fmt.Errorf("record where the restored seed came from: %w", err)
 		}
-		if !payload.TheWordsReproduceItsRootSeed() {
+		if origin == secureenclave.SeedIsDeviceLocal {
 			if err := s.sealLaterBackupsToTheOwnerWhoRestored(payload); err != nil {
 				return err
 			}

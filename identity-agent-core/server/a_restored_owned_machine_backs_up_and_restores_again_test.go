@@ -16,6 +16,7 @@ import (
 
 	"identity-agent-core/backup"
 	"identity-agent-core/drivers"
+	"identity-agent-core/iacrypto"
 	"identity-agent-core/keriengine"
 	"identity-agent-core/login"
 	"identity-agent-core/recovery"
@@ -155,6 +156,35 @@ func restoreThrough(t *testing.T, s *CoreServer, archive []byte, mnemonic string
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, local("POST", "/api/recovery/sessions/"+sess.ID+"/activate", string(body)))
 	return w
+}
+
+// An owned machine is backed up, restored onto a fresh machine with its
+// owner's phrase, backed up again there, and that second archive restores with
+// the owner's phrase too. A restore once recorded the machine's own seed as
+// one the owner's words reproduce, so every later archive was marked as
+// written from recovery words nobody holds, and refused.
+func TestARestoredOwnedMachineCanBeBackedUpAndRestoredAgain(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	machine, ownerSeed := anOwnedMachine(t)
+	writer := writerOf(t, machine)
+	first := aScheduledArchive(t, machine, ownerSeed)
+
+	restored := aFreshMachine(t)
+	if w := restoreThrough(t, restored, first, sealTestMnemonic, writer); w.Code != http.StatusOK {
+		t.Fatalf("the owner could not restore the machine: %d %s", w.Code, w.Body)
+	}
+	if secureenclave.SeedCameFromAPhrase(restored.DataDir) {
+		t.Fatal("the machine's own seed is recorded as one the owner's words reproduce")
+	}
+
+	second := aScheduledArchive(t, restored, ownerSeed)
+	again := aFreshMachine(t)
+	if w := restoreThrough(t, again, second, sealTestMnemonic, writerOf(t, restored)); w.Code != http.StatusOK {
+		t.Fatalf("the owner could not restore the restored machine's next archive: %d %s", w.Code, w.Body)
+	}
+	if got, want := again.thisIdentityAgentsIdentifier(), machine.thisIdentityAgentsIdentifier(); got != want || got == "" {
+		t.Fatalf("restored identity %q, want %q", got, want)
+	}
 }
 
 // An owned machine that has met a contact is backed up and restored with its
@@ -346,4 +376,72 @@ func TestAWrongPhraseRestoresNothingOntoAFreshMachine(t *testing.T) {
 		t.Fatalf("other words were not refused clearly at the end: %d %s", w.Code, w.Body)
 	}
 	theStoreIsEmpty(t, atTheEnd)
+}
+
+// A person's own identity, whose root seed their words produce, is restored
+// exactly as before: the seed is recorded as from the phrase, nothing is
+// recorded to seal backups to, and the next archive is marked from the words
+// and restores with them.
+func TestAPersonsOwnIdentityIsRestoredFromTheirPhraseAsBefore(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	person := aFreshMachine(t)
+	phraseSeed, err := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	person.buildRouter().ServeHTTP(w, local("POST", "/api/keystore/root-seed",
+		`{"seed_b64":"`+base64.StdEncoding.EncodeToString(phraseSeed)+`"}`))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("setting the person's root seed: %d %s", w.Code, w.Body)
+	}
+	key, err := backup.DerivePairwiseSeed(phraseSeed, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := person.DataStore.SaveIdentity(store.IdentityState{
+		AID:       "EAPERSONSOWNIDENTITY",
+		PublicKey: iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(key).Public().(ed25519.PublicKey)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	person.KeriDriver = keriengine.New()
+	c := meetsAContact(t, person)
+
+	archiveOf := func(s *CoreServer) []byte {
+		t.Helper()
+		dest := sendsTo(t, s)
+		got := scheduledArchivesIn(t, s, s.buildRouter(), func() *http.Request {
+			return local("POST", "/api/backup/trigger", "")
+		}, dest)
+		return got[len(got)-1]
+	}
+	first := archiveOf(person)
+
+	restored := aFreshMachine(t)
+	if w := restoreThrough(t, restored, first, sealTestMnemonic, writerOf(t, person)); w.Code != http.StatusOK {
+		t.Fatalf("the person could not restore their identity: %d %s", w.Code, w.Body)
+	}
+	if !secureenclave.SeedCameFromAPhrase(restored.DataDir) {
+		t.Fatal("a person's own seed is not recorded as the one their words produce")
+	}
+	if cfg, _ := restored.backupService().LoadConfig(); len(cfg.SealToPublicKeysB64) != 0 {
+		t.Fatalf("a person's own identity was given keys to seal to: %v", cfg.SealToPublicKeysB64)
+	}
+	if got, _ := restored.DataStore.GetContact(c.AID); got == nil || got.RelationshipAID != c.RelationshipAID {
+		t.Fatalf("the contact did not come back: %+v", got)
+	}
+
+	second := archiveOf(restored)
+	arch, err := backup.DecodeArchive(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if arch.Manifest.WrittenBy != backup.WrittenBySeed {
+		t.Fatalf("the next archive is marked %q, not from the words", arch.Manifest.WrittenBy)
+	}
+	again := aFreshMachine(t)
+	if w := restoreThrough(t, again, second, sealTestMnemonic, nil); w.Code != http.StatusOK {
+		t.Fatalf("the person could not restore their next archive: %d %s", w.Code, w.Body)
+	}
 }
