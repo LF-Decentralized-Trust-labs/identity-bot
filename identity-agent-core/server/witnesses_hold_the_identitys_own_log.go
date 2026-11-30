@@ -49,6 +49,22 @@ type witnessState struct {
 	// afterMovedOnRead is called by a test between a pass reading the root map
 	// and acting on it.
 	afterMovedOnRead func()
+	// ownerLogTries is, by owner identity, the passes that found its log not
+	// yet held whole by its witnesses, and what the last one found.
+	ownerLogTries map[string]ownerLogTry
+	// beforeOwnerLogEnds is called by a test just before a pass decides that
+	// an owner identity's job ends.
+	beforeOwnerLogEnds func(owner string)
+}
+
+// ownerLogTry is what passes have found of one owner identity's log: how many
+// in a row found it not held whole, the log's length when they did, when it
+// is tried again, and why it was not held.
+type ownerLogTry struct {
+	attempts  int
+	sent      int
+	notBefore time.Time
+	reason    string
 }
 
 type movedOnTry struct {
@@ -73,6 +89,9 @@ type witnessJob struct {
 	owner, record string
 	witnesses     []string
 	toad          int
+	// ownerLog marks the log of an owner identity this device minted
+	// (witnessOwnerLog): not the identity kept here, and kept on all the same.
+	ownerLog bool
 }
 
 // witnessRecord brings the record identity's witnesses up to date: first with
@@ -107,6 +126,158 @@ func (s *CoreServer) addWitnessJob(ownerAID, recordAID string, witnesses []strin
 	s.witnessing.witnessJobs[ownerAID] = job
 	s.witnessing.witnessMu.Unlock()
 	s.kickWitnessing()
+}
+
+// witnessOwnerLog has passes bring the witnesses an owner identity's log
+// names up to date with it, until every one of them holds it whole
+// (passOwnerLog, ADR-087 decision 12). Asked again for a log already waiting,
+// it adds nothing. Nothing to do where the log names none, or where there is
+// no witness service to send with.
+func (s *CoreServer) witnessOwnerLog(owner string, witnesses []string, toad int) {
+	if len(witnesses) == 0 || s.WitnessService == nil {
+		return
+	}
+	s.witnessing.witnessMu.Lock()
+	if s.witnessing.witnessJobs == nil {
+		s.witnessing.witnessJobs = map[string]witnessJob{}
+	}
+	s.witnessing.witnessJobs[owner] = witnessJob{owner: owner, witnesses: witnesses, toad: toad, ownerLog: true}
+	s.witnessing.witnessMu.Unlock()
+	s.kickWitnessing()
+}
+
+// passOwnerLog is one pass of an owner identity's job: its kept log is sent
+// to the witnesses it names, and the job ends only when every one of them
+// says, in a fresh signed tip, that it holds the log through its last event,
+// that event's digest included. A sequence number alone is not enough: a
+// witness that took another copy's event at the last place holds a log of
+// the same length, and the device's own event would never reach it. Where a
+// witness holds the log otherwise, ownerLogHeldOtherwise records the
+// duplicity it can prove, and the job stays.
+//
+// A job not ended is tried again, with a growing gap (ownerLogWait), never
+// given up, and asked for again at every start. A log kept longer since the
+// last try is tried at once. Why it is not held is logged when it changes.
+func (s *CoreServer) passOwnerLog(ctx context.Context, job witnessJob) {
+	if s.ownerLogWaits(job.owner) {
+		return
+	}
+	events, held := s.sendLogToWitnesses(ctx, job.owner, job.witnesses, job.toad)
+	reason := "not every witness it names has taken it"
+	if held {
+		reason = s.ownerLogHeldWhole(ctx, job.owner, job.witnesses, events)
+	}
+	if reason == "" {
+		// Where an event was kept after this pass read the log, the job stays
+		// and the next pass, which keeping it asked for, sends it.
+		s.endOwnerLogJob(job.owner, len(events))
+		return
+	}
+	s.ownerLogNotYet(job.owner, len(events), reason)
+}
+
+// ownerLogHeldWhole is "" when every witness of an owner identity's log signs
+// a fresh tip that is the last event sent, and otherwise why not.
+func (s *CoreServer) ownerLogHeldWhole(ctx context.Context, owner string, witnesses []string, events []witness.SignedEvent) string {
+	if len(events) == 0 {
+		return "no key log is kept for it"
+	}
+	kept := make([]string, len(events))
+	for i, ev := range events {
+		kept[i], _ = drivers.EventIDOfRawB64(ev.RawBytesB64)
+	}
+	tips, silent := s.WitnessService.KelHeldByEach(ctx, owner, witnesses)
+	if at, why := placeHeldOtherwise(kept, tips); at >= 0 {
+		return s.ownerLogHeldOtherwise(owner, witnesses, at, why).Error()
+	}
+	if len(silent) > 0 {
+		return fmt.Sprintf("witness %s did not say what it holds", silent[0])
+	}
+	for _, key := range witnesses {
+		if tip := tips[key]; tip.SN != len(kept)-1 || tip.SAID != kept[len(kept)-1] {
+			return fmt.Sprintf("witness %s holds it to sequence number %d of %d", key, tip.SN, len(kept)-1)
+		}
+	}
+	return ""
+}
+
+// endOwnerLogJob ends an owner identity's job where the log is still the
+// length the pass sent, judged under the lock the job is set under: an event
+// kept after the pass read the log has its job set (witnessOwnerLog) after it
+// is kept, so either it is counted here or its job is set after this.
+func (s *CoreServer) endOwnerLogJob(owner string, sent int) {
+	if hook := s.witnessing.beforeOwnerLogEnds; hook != nil {
+		hook(owner)
+	}
+	s.witnessing.witnessMu.Lock()
+	defer s.witnessing.witnessMu.Unlock()
+	events, err := s.DataStore.GetEvents(owner)
+	if err != nil || len(events) != sent {
+		return
+	}
+	if s.witnessing.witnessJobs[owner].ownerLog {
+		delete(s.witnessing.witnessJobs, owner)
+	}
+	if was := s.witnessing.ownerLogTries[owner]; was.reason != "" {
+		log.Printf("[owner-log] the witnesses of %s hold its key log", owner)
+	}
+	delete(s.witnessing.ownerLogTries, owner)
+}
+
+// ownerLogWaits says whether an owner identity's log is not to be tried yet:
+// a pass found it not held, the gap since has not passed, and nothing has
+// been kept since.
+func (s *CoreServer) ownerLogWaits(owner string) bool {
+	events, err := s.DataStore.GetEvents(owner)
+	if err != nil {
+		return false
+	}
+	s.witnessing.witnessMu.Lock()
+	defer s.witnessing.witnessMu.Unlock()
+	try, ok := s.witnessing.ownerLogTries[owner]
+	return ok && try.sent == len(events) && witnessClock().Before(try.notBefore)
+}
+
+// ownerLogNotYet records a pass that found owner's log, sent long, not held
+// whole, for the reason given, and logs the reason when it is a new one.
+func (s *CoreServer) ownerLogNotYet(owner string, sent int, reason string) {
+	s.witnessing.witnessMu.Lock()
+	if s.witnessing.ownerLogTries == nil {
+		s.witnessing.ownerLogTries = map[string]ownerLogTry{}
+	}
+	try := s.witnessing.ownerLogTries[owner]
+	if try.sent != sent {
+		try.attempts = 0
+	}
+	try.attempts++
+	try.sent = sent
+	try.notBefore = witnessClock().Add(ownerLogWait(try.attempts))
+	changed := try.reason != reason
+	try.reason = reason
+	s.witnessing.ownerLogTries[owner] = try
+	s.witnessing.witnessMu.Unlock()
+	if changed {
+		log.Printf("[owner-log] the witnesses of %s do not yet hold its key log whole (%s); "+
+			"it is sent again from time to time, and at every start, until they do", owner, reason)
+	}
+}
+
+// ownerLogWait is how long an owner identity's log waits after the given
+// number of passes in a row found it not held: the pace a moved-on root is
+// tried at, without the giving up, since an owner log is kept on until held.
+func ownerLogWait(attempts int) time.Duration { return movedOnWait(attempts) }
+
+// ownerLogsWaiting says whether an owner identity's log is still to be brought
+// up to date at its witnesses.
+func (s *CoreServer) ownerLogsWaiting() bool {
+	s.witnessing.witnessMu.Lock()
+	defer s.witnessing.witnessMu.Unlock()
+	for _, job := range s.witnessing.witnessJobs {
+		if job.ownerLog {
+			return true
+		}
+	}
+	return false
 }
 
 // kickWitnessing asks the witnessing worker for one more pass, starting it
@@ -164,6 +335,11 @@ func (s *CoreServer) keepWitnessing(running context.Context, stop <-chan struct{
 		ctx, cancel := context.WithTimeout(running, time.Minute)
 		done := map[string]bool{}
 		for _, job := range jobs {
+			if job.ownerLog {
+				s.passOwnerLog(ctx, job)
+				done[job.owner] = true
+				continue
+			}
 			events, held := s.sendLogToWitnesses(ctx, job.owner, job.witnesses, job.toad)
 			done[job.owner] = true
 			if job.record != "" {
@@ -268,6 +444,11 @@ func rawEventsOf(events []store.EventRecord) ([][]byte, error) {
 // appends to its log and on every tick, so no witness is left with a gap it
 // would have to hold the next event back for.
 func (s *CoreServer) witnessOwnLog() {
+	// An owner identity's log whose witnesses did not all take it is sent
+	// again on every tick until they do, whatever else there is to send.
+	if s.WitnessService != nil && s.ownerLogsWaiting() {
+		s.kickWitnessing()
+	}
 	keeper, ok := s.KeriDriver.(drivers.KELKeeper)
 	if !ok || s.DataStore == nil {
 		return
@@ -291,7 +472,8 @@ func (s *CoreServer) witnessOwnLog() {
 // dropJobsOfOtherIdentities removes the own-log job of an identity that is no
 // longer the one kept here (a restore replaced it in this process), so it is
 // not sent on every pass until restart. A root moved on from has its own job
-// and stays while that is open.
+// and stays while that is open, and so does an owner identity's log, which
+// was never the identity kept here and ends when its witnesses hold it.
 func (s *CoreServer) dropJobsOfOtherIdentities(kept string) {
 	// The runs are read before the map: a run writes its map entry before it
 	// forgets itself, so a root that is in neither list here had its entry
@@ -300,9 +482,9 @@ func (s *CoreServer) dropJobsOfOtherIdentities(kept string) {
 	open := s.rootsMovedOnToWitness()
 	s.witnessing.witnessMu.Lock()
 	defer s.witnessing.witnessMu.Unlock()
-	for aid := range s.witnessing.witnessJobs {
+	for aid, job := range s.witnessing.witnessJobs {
 		_, moved := open[aid]
-		if aid != kept && !moved && !running[aid] {
+		if aid != kept && !moved && !running[aid] && !job.ownerLog {
 			delete(s.witnessing.witnessJobs, aid)
 		}
 	}
