@@ -7,6 +7,15 @@
     "machine_backup": "6262626262626262626262626262626262626262626262626262626262626262",
     "machine_next": "6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e"
   },
+  "offer": {
+    "exchange_id": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "pairwise_aid": "",
+    "public_key": "DIsjfXiOjqrvVQxtElgj-kXx_V_CmyyIvfhxEZRx_BMS",
+    "next_public_key": "DAFOTZIsWWo4Ct_J7tci6DWCLxI2dhaT5Lq7YeGvuwTx",
+    "next_post_quantum_digest": "EAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh",
+    "backup_signing_key": "LfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=",
+    "challenge": "Y2hhbGxlbmdlLWZvci10aGUtdmVjdG9y"
+  },
   "cases": [
     {
       "label": "prepare, the claimer is the owner",

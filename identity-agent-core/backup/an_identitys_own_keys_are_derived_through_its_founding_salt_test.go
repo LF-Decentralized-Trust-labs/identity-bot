@@ -161,6 +161,7 @@ func TestFoundingSaltKeyVectorsHold(t *testing.T) {
 	if !bytes.Equal(out, committed) {
 		t.Fatalf("%s is not what this core derives:\n%s", foundingSaltKeyVectorsPath, out)
 	}
+	contractcheck.IndependentlyWith(t, "../contracts/check_founding_salt_key_vectors.py", foundingSaltKeyVectorsPath, "blake3")
 }
 
 // An identity with no founding salt derives byte for byte as before: the

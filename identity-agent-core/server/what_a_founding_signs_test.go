@@ -30,7 +30,9 @@ const foundingExchangeVectorsPath = "founding-exchange-vectors.json"
 type foundingExchangeVectors struct {
 	About string `json:"about"`
 	// Seeds are the 32-byte Ed25519 seeds, lowercase hex, of every signer.
-	Seeds map[string]string    `json:"seeds"`
+	Seeds map[string]string `json:"seeds"`
+	// Offer is the machine's offer every text here is built from.
+	Offer pairingBeginResponse `json:"offer"`
 	Cases []foundingTextVector `json:"cases"`
 	// Binding is the offer binding: its inputs and the value, unpadded
 	// base64url of the Blake3-256 digest.
@@ -102,6 +104,7 @@ func computeFoundingExchangeVectors(t *testing.T) foundingExchangeVectors {
 		"SHA-256 of the DID's signed form (IA-DIDCOMM-KEYS-V1, then each field preceded by its length in four bytes, " +
 		"big-endian). offer_binding is Blake3-256 over IA-BOX-OFFER-V3 and then the key, the next key, the post-quantum " +
 		"next digest and the backup signing key, each preceded by its length in four bytes, big-endian, as unpadded base64url."
+	out.Offer = offer
 	out.Seeds = map[string]string{}
 	for k, v := range seeds {
 		out.Seeds[k] = hex.EncodeToString(v)
@@ -183,6 +186,7 @@ func TestTheFoundingExchangeVectorsHold(t *testing.T) {
 	if !bytes.Equal(out, committed) {
 		t.Fatalf("%s is not what this core signs:\n%s", foundingExchangeVectorsPath, out)
 	}
+	contractcheck.IndependentlyWith(t, "../contracts/check_founding_exchange_vectors.py", foundingExchangeVectorsPath, "blake3")
 }
 
 // The texts are written in the one form: "&" and the other HTML characters
