@@ -66,8 +66,11 @@ type FoundingAttempt struct {
 	AnchorSAID       string `json:"anchor_said,omitempty"`
 	ExpiresAt        string `json:"expires_at,omitempty"`
 	// Standing is anchored or confirmed, once founded.
-	Standing  string `json:"standing,omitempty"`
-	State     string `json:"state"`
+	Standing string `json:"standing,omitempty"`
+	State    string `json:"state"`
+	// Reason is what a resumable attempt waits for, or why a final one
+	// ended, as a code a screen switches on; Error says it in words.
+	Reason    string `json:"reason,omitempty"`
 	Error     string `json:"error,omitempty"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
@@ -75,13 +78,13 @@ type FoundingAttempt struct {
 
 const attemptColumns = `attempt_id, exchange_id, machine_url, claimer_aid, owner_aid, kind, params, offer,
 	prepare_request, checked_event, checked_signature, machine_aid, anchor_said, expires_at, standing, state,
-	error, created_at, updated_at`
+	reason, error, created_at, updated_at`
 
 func scanAttempt(r rowScanner) (*FoundingAttempt, error) {
 	var a FoundingAttempt
 	if err := r.Scan(&a.ID, &a.ExchangeID, &a.MachineURL, &a.ClaimerAID, &a.OwnerAID, &a.Kind, &a.Params,
 		&a.Offer, &a.PrepareRequest, &a.CheckedEvent, &a.CheckedSignature, &a.MachineAID, &a.AnchorSAID,
-		&a.ExpiresAt, &a.Standing, &a.State, &a.Error, &a.CreatedAt, &a.UpdatedAt); err != nil {
+		&a.ExpiresAt, &a.Standing, &a.State, &a.Reason, &a.Error, &a.CreatedAt, &a.UpdatedAt); err != nil {
 		return nil, err
 	}
 	return &a, nil
@@ -99,7 +102,7 @@ func (s *SQLiteStore) SaveFoundingAttempt(a FoundingAttempt) error {
 	a.UpdatedAt = now
 	return s.durablyLocking("founding_attempts", false, func(tx *sql.Tx) error {
 		_, err := tx.Exec(`INSERT INTO founding_attempts (`+attemptColumns+`)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(attempt_id) DO UPDATE SET exchange_id = excluded.exchange_id,
 				machine_url = excluded.machine_url, claimer_aid = excluded.claimer_aid,
 				owner_aid = excluded.owner_aid, kind = excluded.kind, params = excluded.params,
@@ -107,10 +110,10 @@ func (s *SQLiteStore) SaveFoundingAttempt(a FoundingAttempt) error {
 				checked_event = excluded.checked_event, checked_signature = excluded.checked_signature,
 				machine_aid = excluded.machine_aid, anchor_said = excluded.anchor_said,
 				expires_at = excluded.expires_at, standing = excluded.standing, state = excluded.state,
-				error = excluded.error, updated_at = excluded.updated_at`,
+				reason = excluded.reason, error = excluded.error, updated_at = excluded.updated_at`,
 			a.ID, a.ExchangeID, a.MachineURL, a.ClaimerAID, a.OwnerAID, a.Kind, a.Params, a.Offer,
 			a.PrepareRequest, a.CheckedEvent, a.CheckedSignature, a.MachineAID, a.AnchorSAID, a.ExpiresAt,
-			a.Standing, a.State, a.Error, a.CreatedAt, a.UpdatedAt)
+			a.Standing, a.State, a.Reason, a.Error, a.CreatedAt, a.UpdatedAt)
 		if err != nil {
 			return fmt.Errorf("could not keep the founding attempt: %w", err)
 		}

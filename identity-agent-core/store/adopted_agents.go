@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -77,6 +78,10 @@ type AdoptedAgent struct {
 	LastSeenAt string `json:"last_seen_at,omitempty"`
 }
 
+// ErrAnotherFounding is a save of a machine's record that names another
+// founded identity or another owner identity than the record already does.
+var ErrAnotherFounding = errors.New("this record names another founding")
+
 // SaveAdoptedAgent records a machine this identity has adopted.
 //
 // Idempotent on the machine's own identifier, so re-adopting one that is
@@ -95,7 +100,16 @@ func (s *SQLiteStore) SaveAdoptedAgent(a AdoptedAgent) error {
 	if a.Sealed {
 		sealed = 1
 	}
-	_, err := s.db.Exec(`
+	// A record is about one founded identity and the owner identity that
+	// owns it. A later save that names another of either is another
+	// machine's founding, and is refused rather than folded into this row,
+	// where it would raise the standing of what this row already names.
+	var signsAs, owner string
+	err := s.db.QueryRow(`SELECT signs_as_aid, owner_aid FROM adopted_agents WHERE aid = ?`, a.AID).Scan(&signsAs, &owner)
+	if err == nil && ((a.SignsAsAID != "" && signsAs != a.SignsAsAID) || (a.OwnerAID != "" && owner != "" && owner != a.OwnerAID)) {
+		return fmt.Errorf("%w: %s is recorded as %s owned by %s", ErrAnotherFounding, a.AID, signsAs, owner)
+	}
+	_, err = s.db.Exec(`
 		INSERT INTO adopted_agents
 			(aid, signs_as_aid, url, kind, label, sealed, measurement, owner_aid, owner_index,
 			 backup_signing_key_b64, standing, adopted_at)

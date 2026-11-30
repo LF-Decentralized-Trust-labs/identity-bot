@@ -24,6 +24,7 @@ import (
 	"identity-agent-core/internal/boundedread"
 	"identity-agent-core/login"
 	"identity-agent-core/ownership"
+	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 	"identity-agent-core/witness"
 )
@@ -67,6 +68,10 @@ type adoptRequest struct {
 	// the provider cannot recognise its customer in the published inception
 	// (ADR-038).
 	OwnerAID string `json:"owner_aid,omitempty"`
+	// AcceptNeverConfirmed is the person's explicit choice to found a machine
+	// that names no witnesses: it can be anchored and never confirmed
+	// (ADR-087 decision 4). Left false, such a founding is refused.
+	AcceptNeverConfirmed bool `json:"accept_never_confirmed,omitempty"`
 }
 
 // attemptParams are kept with an attempt so a resume asks for the same thing.
@@ -212,9 +217,13 @@ func (s *CoreServer) handleAbandonFoundingAttempt(w http.ResponseWriter, r *http
 			writeError(w, http.StatusInternalServerError, "Could not give the owner identity up", err.Error())
 			return
 		}
+	}
+	// Whenever the machine may have prepared, so it is not left holding a
+	// founding nobody will commit until it expires.
+	if a.ExchangeID != "" {
 		s.cancelAtTheMachine(a)
 	}
-	a.State, a.Error = store.AttemptAbandoned, "abandoned by the person"
+	a.State, a.Error, a.Reason = store.AttemptAbandoned, "abandoned by the person", reasonAbandoned
 	if err := s.DataStore.SaveFoundingAttempt(*a); err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not keep the attempt", err.Error())
 		return
@@ -238,6 +247,12 @@ func (s *CoreServer) giveUpIfItAnchored(a *store.FoundingAttempt) error {
 
 // cancelAtTheMachine asks the machine to end a prepared founding, signed by
 // the claimer. Best effort: a founding the machine never hears about expires.
+//
+// The claimer signs it even where it was given up. ADR-087 decision 7: a
+// given-up owner identity "never again anchors or signs an owner request as
+// X. It may still sign, as X, the claim a machine was told to expect from X."
+// A cancellation is the claimer ending its own claim in that exchange, signed
+// with role cancel_founding; it is no owner request and anchors nothing.
 func (s *CoreServer) cancelAtTheMachine(a *store.FoundingAttempt) {
 	var offer pairingBeginResponse
 	if json.Unmarshal([]byte(a.Offer), &offer) != nil || a.ExchangeID == "" {
@@ -292,18 +307,43 @@ func (s *CoreServer) advanceAndAnswer(w http.ResponseWriter, id string) {
 	writeJSONStatus(w, status, a)
 }
 
+// The reason an attempt carries beside its state, for a screen to switch on:
+// what it waits for, or why it ended. A failed check of the prepared founding
+// is reasonCheckFailed followed by the ownership package's refusal code.
+const (
+	reasonWaitingForMachine         = "waiting_for_machine"
+	reasonWaitingForAttestation     = "waiting_for_attestation_service"
+	reasonWaitingForOwnerLog        = "waiting_for_owner_log"
+	reasonWaitingForWitnesses       = "waiting_for_witnesses"
+	reasonWaitingForProof           = "waiting_for_proof"
+	reasonCannotSign                = "cannot_sign"
+	reasonUpdateNeeded              = "update_needed"
+	reasonMachineRefused            = "machine_refused"
+	reasonAttestationRefused        = "attestation_refused"
+	reasonUnreadableMeasurement     = "unreadable_measurement"
+	reasonOwnerIdentityCannotAnchor = "owner_identity_cannot_anchor"
+	reasonCheckFailed               = "check_failed:"
+	reasonExpired                   = "expired"
+	reasonAbandoned                 = "abandoned"
+	reasonInternal                  = "internal"
+)
+
 // errWait is a step that could not be taken now and is resumed later.
-type errWait struct{ why string }
+type errWait struct{ reason, why string }
 
 func (e *errWait) Error() string { return e.why }
 
 // errRefuse is a step that ended the attempt.
-type errRefuse struct{ why string }
+type errRefuse struct{ reason, why string }
 
 func (e *errRefuse) Error() string { return e.why }
 
-func wait(format string, args ...any) error   { return &errWait{fmt.Sprintf(format, args...)} }
-func refuse(format string, args ...any) error { return &errRefuse{fmt.Sprintf(format, args...)} }
+func wait(reason, format string, args ...any) error {
+	return &errWait{reason, fmt.Sprintf(format, args...)}
+}
+func refuse(reason, format string, args ...any) error {
+	return &errRefuse{reason, fmt.Sprintf(format, args...)}
+}
 
 // advanceAttempt takes steps until the attempt ends or a step must wait. Each
 // step's result is kept before the next is taken. It returns an error only
@@ -315,13 +355,16 @@ func (s *CoreServer) advanceAttempt(a *store.FoundingAttempt) error {
 		var r *errRefuse
 		switch {
 		case err == nil:
-			a.Error = ""
+			a.Error, a.Reason = "", ""
+			if a.State == store.AttemptExpired {
+				a.Reason = reasonExpired
+			}
 		case errors.As(err, &w):
-			a.Error = w.why
+			a.Error, a.Reason = w.why, w.reason
 		case errors.As(err, &r):
-			a.State, a.Error = store.AttemptRefused, r.why
+			a.State, a.Error, a.Reason = store.AttemptRefused, r.why, r.reason
 		default:
-			a.Error = err.Error()
+			a.Error, a.Reason = err.Error(), reasonInternal
 		}
 		if serr := s.DataStore.SaveFoundingAttempt(*a); serr != nil {
 			return serr
@@ -353,9 +396,9 @@ func (s *CoreServer) foundingStep(a *store.FoundingAttempt) error {
 		ev, err := s.anchorInOwnerLog(a.OwnerAID, a.MachineAID, 0, a.MachineAID)
 		if err != nil {
 			if errors.Is(err, store.ErrOwnerIdentityGivenUp) || errors.Is(err, store.ErrOwnerIdentityDuplicitous) {
-				return refuse("the owner identity %s cannot anchor this machine: %v", a.OwnerAID, err)
+				return refuse(reasonOwnerIdentityCannotAnchor, "the owner identity %s cannot anchor this machine: %v", a.OwnerAID, err)
 			}
-			return wait("the owner identity's log was not extended yet: %v", err)
+			return wait(reasonWaitingForOwnerLog, "the owner identity's log was not extended yet: %v", err)
 		}
 		a.AnchorSAID, a.State = ev.SAID, store.AttemptAnchored
 		return nil
@@ -369,26 +412,32 @@ func (s *CoreServer) foundingStep(a *store.FoundingAttempt) error {
 	case store.AttemptCommitted:
 		return s.proveAndRecord(a, params, client)
 	}
-	return refuse("an attempt in state %q cannot be advanced", a.State)
+	return refuse(reasonInternal, "an attempt in state %q cannot be advanced", a.State)
 }
 
 // takeTheOffer asks the machine for its offer and checks its attestation
 // before anything is signed over it.
 func (s *CoreServer) takeTheOffer(a *store.FoundingAttempt, params attemptParams, client *http.Client) error {
 	offer, err := boxPairingBegin(client, a.MachineURL)
-	if err != nil {
-		return wait("the machine did not offer its keys: %v", err)
+	if errors.Is(err, errMachineNeedsAnUpdate) {
+		return refuse(reasonUpdateNeeded, "%v", err)
+	} else if err != nil {
+		return wait(reasonWaitingForMachine, "the machine did not offer its keys: %v", err)
 	}
 	accept := s.acceptableMeasurement
 	if len(params.AcceptedMeasurements) > 0 {
 		extra, err := parseMeasurements(params.AcceptedMeasurements)
 		if err != nil {
-			return refuse("unreadable measurement: %v", err)
+			return refuse(reasonUnreadableMeasurement, "unreadable measurement: %v", err)
 		}
 		accept = s.acceptableOrOwnerNamed(extra)
 	}
-	if err := checkOfferBeforeAnchoring(offer, accept, s.verifySNPChain); err != nil {
-		return refuse("%v", err)
+	if err := checkOfferBeforeAnchoring(offer, accept, s.verifySNPChain); errors.Is(err, secureenclave.ErrChainUnavailable) {
+		// Nothing is known yet: the service that says whether the proof is
+		// genuine did not answer. Resumed later, with the same owner identity.
+		return wait(reasonWaitingForAttestation, "%v", err)
+	} else if err != nil {
+		return refuse(reasonAttestationRefused, "%v", err)
 	}
 	raw, _ := json.Marshal(offer)
 	a.Offer, a.ExchangeID, a.State = string(raw), offer.ExchangeID, store.AttemptOffered
@@ -400,17 +449,17 @@ func (s *CoreServer) takeTheOffer(a *store.FoundingAttempt, params attemptParams
 func (s *CoreServer) askToPrepare(a *store.FoundingAttempt, params attemptParams, client *http.Client) error {
 	var offer pairingBeginResponse
 	if err := json.Unmarshal([]byte(a.Offer), &offer); err != nil {
-		return refuse("the kept offer cannot be read: %v", err)
+		return refuse(reasonInternal, "the kept offer cannot be read: %v", err)
 	}
 	if status, err := boxExpectOwner(client, a.MachineURL, params.AdoptionCode, a.ClaimerAID); err != nil {
 		if status == 0 || status >= 500 {
-			return wait("the machine could not be told whom to expect: %v", err)
+			return wait(reasonWaitingForMachine, "the machine could not be told whom to expect: %v", err)
 		}
-		return refuse("the machine would not accept that identity: %v", err)
+		return refuse(reasonMachineRefused, "the machine would not accept that identity: %v", err)
 	}
 	req, err := s.signedPrepareRequest(a, params, offer)
 	if err != nil {
-		return wait("the request to prepare could not be signed: %v", err)
+		return wait(reasonCannotSign, "the request to prepare could not be signed: %v", err)
 	}
 	raw, err := json.Marshal(req)
 	if err != nil {
@@ -506,11 +555,11 @@ func (s *CoreServer) signAsOwnerIdentity(aid string, text []byte) (string, error
 func (s *CoreServer) sendPrepareAndCheck(a *store.FoundingAttempt, params attemptParams, client *http.Client) error {
 	var offer pairingBeginResponse
 	if err := json.Unmarshal([]byte(a.Offer), &offer); err != nil {
-		return refuse("the kept offer cannot be read: %v", err)
+		return refuse(reasonInternal, "the kept offer cannot be read: %v", err)
 	}
 	resp, err := client.Post(a.MachineURL+"/api/pairing/prepare", "application/json", bytes.NewReader(a.PrepareRequest))
 	if err != nil {
-		return wait("the machine did not answer the request to prepare: %v", err)
+		return wait(reasonWaitingForMachine, "the machine did not answer the request to prepare: %v", err)
 	}
 	defer resp.Body.Close()
 	switch {
@@ -520,24 +569,33 @@ func (s *CoreServer) sendPrepareAndCheck(a *store.FoundingAttempt, params attemp
 		return nil
 	case resp.StatusCode >= 500:
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 400))
-		return wait("the machine could not prepare yet: %s", strings.TrimSpace(string(msg)))
+		return wait(reasonWaitingForMachine, "the machine could not prepare yet: %s", strings.TrimSpace(string(msg)))
 	case resp.StatusCode != http.StatusOK:
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 400))
-		return refuse("the machine refused to prepare: status %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
+		why := reasonMachineRefused
+		if bytes.Contains(msg, []byte("update_needed")) {
+			why = reasonUpdateNeeded
+		}
+		return refuse(why, "the machine refused to prepare: status %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
 	}
 	var got preparedFoundingResponse
 	if err := boundedread.Decode(resp.Body, boundedread.Document, &got); err != nil {
-		return wait("the machine's answer could not be read: %v", err)
+		return wait(reasonWaitingForMachine, "the machine's answer could not be read: %v", err)
 	}
 	pf, err := ownership.CheckPreparedFounding([]byte(got.Prepared), ownership.Expected{
 		Key: offer.PublicKey, NextKey: offer.NextPublicKey, NextPostQuantumDigest: offer.NextPostQuantumDigest,
 		Owner: a.OwnerAID, Witnesses: s.foundingWitnessRule(params),
 	})
 	if err != nil {
-		return refuse("the prepared founding was not anchored: %v", err)
+		why := reasonInternal
+		var r *ownership.Refusal
+		if errors.As(err, &r) {
+			why = reasonCheckFailed + r.Code()
+		}
+		return refuse(why, "the prepared founding was not anchored: %v", err)
 	}
 	if got.Identifier != pf.Machine || got.ExchangeID != a.ExchangeID {
-		return refuse("the machine named %s for exchange %s, and the founding it prepared is %s",
+		return refuse(reasonMachineRefused, "the machine named %s for exchange %s, and the founding it prepared is %s",
 			got.Identifier, got.ExchangeID, pf.Machine)
 	}
 	a.CheckedEvent = pf.Event
@@ -551,13 +609,11 @@ func (s *CoreServer) sendPrepareAndCheck(a *store.FoundingAttempt, params attemp
 
 // foundingWitnessRule is which witnesses this device accepts in a founding it
 // anchors: those the provider registry lists as offering the witness
-// capability, at a threshold of at least one. A founding with no witnesses is
-// accepted only for a computer paired from its own screen, which may have no
-// network; it is anchored and never confirmed (decision 4). A machine whoever
-// set it up told whom to expect can always reach a witness, so there a
-// founding that names none is refused.
+// capability, at a threshold of at least one. A founding that names no
+// witnesses can be anchored and never confirmed (decision 4), so it is
+// accepted only where the person chose that explicitly for this founding.
 func (s *CoreServer) foundingWitnessRule(params attemptParams) ownership.WitnessRule {
-	rule := ownership.WitnessRule{LeastThreshold: 1, NoneAllowed: params.OwnerAID == ""}
+	rule := ownership.WitnessRule{LeastThreshold: 1, NoneAllowed: params.AcceptNeverConfirmed}
 	for _, w := range witness.BootstrapPool() {
 		if w.WitnessKey != "" {
 			rule.Accepted = append(rule.Accepted, w.WitnessKey)
@@ -577,24 +633,24 @@ func (s *CoreServer) commitAndLearn(a *store.FoundingAttempt, client *http.Clien
 	}
 	state, identifier, serr := s.askWhatBecameOfIt(a, client)
 	if serr != nil {
-		return wait("the machine cannot be reached (%v; %v); the founding expires at %s", commitErr, serr, a.ExpiresAt)
+		return wait(reasonWaitingForMachine, "the machine cannot be reached (%v; %v); the founding expires at %s", commitErr, serr, a.ExpiresAt)
 	}
 	switch state {
 	case store.ExchangeExpired:
 		// Signed by the machine: the founding is never committed. The owner
 		// identity anchored it, so it is given up for it (decision 7).
 		if err := s.DataStore.GiveUpMachineOwnerIdentity(a.OwnerAID, a.MachineAID); err != nil {
-			return wait("the founding expired and the owner identity could not be given up yet: %v", err)
+			return wait(reasonWaitingForOwnerLog, "the founding expired and the owner identity could not be given up yet: %v", err)
 		}
 		a.State = store.AttemptExpired
 		return nil
 	case store.ExchangeCommitted:
 		if identifier != a.MachineAID {
-			return wait("the machine says it founded %s, and the founding this device checked is %s", identifier, a.MachineAID)
+			return wait(reasonWaitingForMachine, "the machine says it founded %s, and the founding this device checked is %s", identifier, a.MachineAID)
 		}
-		return wait("the machine committed the founding; its answer is asked for again: %v", commitErr)
+		return wait(reasonWaitingForMachine, "the machine committed the founding; its answer is asked for again: %v", commitErr)
 	}
-	return wait("the commit was not taken (%v); the machine says the exchange is %s, and it expires at %s",
+	return wait(reasonWaitingForMachine, "the commit was not taken (%v); the machine says the exchange is %s, and it expires at %s",
 		commitErr, state, a.ExpiresAt)
 }
 
@@ -621,7 +677,7 @@ func (s *CoreServer) sendCommit(a *store.FoundingAttempt, client *http.Client) (
 // completes the private channel from the keys it returned.
 func (s *CoreServer) takeTheCommit(a *store.FoundingAttempt, result map[string]interface{}) error {
 	if root, _ := result["root_aid"].(string); root != a.MachineAID {
-		return wait("the machine says it founded %q, and the founding this device checked is %s", root, a.MachineAID)
+		return wait(reasonWaitingForMachine, "the machine says it founded %q, and the founding this device checked is %s", root, a.MachineAID)
 	}
 	if raw, ok := result["agent_did"]; ok {
 		if did, err := didFromResult(raw); err == nil {
@@ -696,20 +752,20 @@ func checkTheStatusAnswer(backupKeyB64, exchangeID, nonce, answer, signature str
 func (s *CoreServer) proveAndRecord(a *store.FoundingAttempt, params attemptParams, client *http.Client) error {
 	machineMsg := append(append([]byte{}, a.CheckedEvent...), []byte(a.CheckedSignature)...)
 	if err := s.theAddressHoldsTheKey(a, client); err != nil {
-		return wait("the machine at %s has not proved it holds the founded identity's key: %v", a.MachineURL, err)
+		return wait(reasonWaitingForProof, "the machine at %s has not proved it holds the founded identity's key: %v", a.MachineURL, err)
 	}
 	kept := s.kelToPresent(a.OwnerAID)
 	ownerMsgs, err := drivers.SignedMessagesFromRecords(kept)
 	if err != nil {
-		return wait("the owner identity's log cannot be read: %v", err)
+		return wait(reasonWaitingForOwnerLog, "the owner identity's log cannot be read: %v", err)
 	}
 	got := ownership.Check(ownership.Log{Messages: [][]byte{machineMsg}}, ownership.Log{Messages: ownerMsgs}, ownership.Options{})
 	if !got.Owned() || got.Machine != a.MachineAID || got.Owner != a.OwnerAID {
-		return wait("the two logs do not show this machine owned: %s %s", got.Reason, got.Detail)
+		return wait(reasonWaitingForProof, "the two logs do not show this machine owned: %s %s", got.Reason, got.Detail)
 	}
 	standing, err := s.ownerLogStandingOf(a.OwnerAID)
 	if err != nil {
-		return wait("the owner identity's witnesses do not agree with its log: %v", err)
+		return wait(reasonWaitingForWitnesses, "the owner identity's witnesses do not agree with its log: %v", err)
 	}
 	if ev, err := keri.ParseEvent(a.CheckedEvent); err == nil && len(ev.Witnesses) == 0 {
 		standing = ownerLogAnchored
@@ -717,16 +773,18 @@ func (s *CoreServer) proveAndRecord(a *store.FoundingAttempt, params attemptPara
 	var offer pairingBeginResponse
 	_ = json.Unmarshal([]byte(a.Offer), &offer)
 	ownerID, _, _ := s.DataStore.MachineOwnerIdentity(a.OwnerAID)
+	// Keyed on M, the identity this device checked and anchored. The
+	// identifier the machine published for discovery is never checked, and a
+	// machine founded again may keep it.
 	agent := store.AdoptedAgent{
-		AID: offer.PairwiseAID, SignsAsAID: a.MachineAID, BackupSigningKeyB64: offer.BackupSigningKey,
+		AID: a.MachineAID, SignsAsAID: a.MachineAID, BackupSigningKeyB64: offer.BackupSigningKey,
 		URL: a.MachineURL, Kind: a.Kind, Sealed: offer.Attestation != "", Measurement: measurementOf(offer.Attestation),
 		OwnerAID: a.OwnerAID, OwnerIndex: ownerID.KeyIndex, Standing: string(standing),
 	}
-	if agent.AID == "" {
-		agent.AID = a.MachineAID
-	}
-	if err := s.DataStore.SaveAdoptedAgent(agent); err != nil {
-		return wait("the machine is founded and could not be recorded yet: %v", err)
+	if err := s.DataStore.SaveAdoptedAgent(agent); errors.Is(err, store.ErrAnotherFounding) {
+		return refuse(reasonInternal, "%v", err)
+	} else if err != nil {
+		return wait(reasonInternal, "the machine is founded and could not be recorded yet: %v", err)
 	}
 	a.Standing, a.State = string(standing), store.AttemptFounded
 	log.Printf("[pairing] founded %s at %s, owned by %s (%s)", a.MachineAID, a.MachineURL, a.OwnerAID, standing)

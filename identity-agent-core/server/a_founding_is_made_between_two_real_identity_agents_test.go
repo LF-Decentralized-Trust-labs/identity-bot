@@ -157,13 +157,21 @@ func adoptingOwner(t *testing.T) *CoreServer {
 }
 
 // adopt asks the owner's device to found the machine at url, as a person
-// does, and returns the answer and the attempt it describes.
+// does, and returns the answer and the attempt it describes. The machines in
+// these tests name no witnesses, so the person accepts a machine that can
+// never be confirmed; adoptWith asks without that.
 func adopt(t *testing.T, owner *CoreServer, url, code, ownerAID string) (*httptest.ResponseRecorder, store.FoundingAttempt) {
 	t.Helper()
-	body := map[string]string{"box_url": url, "adoption_code": code}
+	body := map[string]interface{}{"box_url": url, "adoption_code": code, "accept_never_confirmed": true}
 	if ownerAID != "" {
 		body["owner_aid"] = ownerAID
 	}
+	return adoptWith(t, owner, body)
+}
+
+// adoptWith asks the owner's device to found a machine with exactly body.
+func adoptWith(t *testing.T, owner *CoreServer, body map[string]interface{}) (*httptest.ResponseRecorder, store.FoundingAttempt) {
+	t.Helper()
 	return ownerCall(t, owner, http.MethodPost, "/api/pairing/adopt", mustJSON(t, body), owner.handlePairingAdopt)
 }
 

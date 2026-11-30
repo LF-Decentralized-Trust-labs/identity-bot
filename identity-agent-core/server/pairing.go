@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -40,6 +41,10 @@ func boxExpectOwner(client *http.Client, base, code, claimer string) (int, error
 	return resp.StatusCode, fmt.Errorf("status %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 }
 
+// errMachineNeedsAnUpdate is an offer with no exchange: a machine that founds
+// the way it did before prepare and commit, and must be updated first.
+var errMachineNeedsAnUpdate = errors.New("the machine offers no founding exchange; it needs an update before it can be founded")
+
 // boxPairingBegin asks a machine for its offer.
 func boxPairingBegin(client *http.Client, base string) (*pairingBeginResponse, error) {
 	resp, err := client.Post(base+"/api/pairing/begin", "application/json", strings.NewReader("{}"))
@@ -56,7 +61,7 @@ func boxPairingBegin(client *http.Client, base string) (*pairingBeginResponse, e
 		return nil, err
 	}
 	if offer.PublicKey == "" || offer.ExchangeID == "" {
-		return nil, fmt.Errorf("the machine offered no key or no exchange; it may need an update to be founded")
+		return nil, errMachineNeedsAnUpdate
 	}
 	return &offer, nil
 }

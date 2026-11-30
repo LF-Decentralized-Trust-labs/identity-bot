@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -11,6 +12,8 @@ import (
 
 	"identity-agent-core/endpoint"
 	"identity-agent-core/login"
+	"identity-agent-core/ownership"
+	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 	"identity-agent-core/witness"
 )
@@ -148,24 +151,23 @@ func TestAPrepareWhoseAnswerWasLostIsSentAgainAndGetsTheSameEvent(t *testing.T) 
 	}
 }
 
-// A founding the device's check refuses anchors nothing: here the device was
-// told a provider knows the claimer, so it accepts only a founding with
-// witnesses, and the machine names none.
+// A founding the device's check refuses anchors nothing: here the person did
+// not accept a machine that can never be confirmed, and the machine names no
+// witnesses. The refusal names the check that failed.
 func TestAFoundingThatFailsTheCheckAnchorsNothing(t *testing.T) {
 	// No witness is offered by any provider, so the machine names none.
 	prior := witness.BootstrapWitnesses
 	witness.BootstrapWitnesses = nil
 	t.Cleanup(func() { witness.BootstrapWitnesses = prior })
 	m, owner, code, _ := aFoundingToInterrupt(t)
-	claimer, _, err := owner.mintAnIdentityToClaimAMachineWith(machineKindIndividual)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rec, a := adopt(t, owner, m.srv.URL, code, claimer)
+	rec, a := adoptWith(t, owner, map[string]interface{}{"box_url": m.srv.URL, "adoption_code": code})
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("a founding the check refuses was answered %d", rec.Code)
 	}
 	stateIs(t, a, store.AttemptRefused)
+	if a.Reason != reasonCheckFailed+ownership.ErrWitnessNotAccepted.Code() {
+		t.Fatalf("the refusal says %q, not which check failed", a.Reason)
+	}
 	if x, _, _ := owner.DataStore.MachineOwnerIdentity(a.OwnerAID); x.AnchoredM != "" {
 		t.Fatal("the owner identity anchored a founding its device refused")
 	}
@@ -490,4 +492,74 @@ func (s *CoreServer) ownerIdentityProofOrFail(t *testing.T, aid string) (string,
 		t.Fatal(err)
 	}
 	return key, kel
+}
+
+// The person abandons a founding whose prepare was answered but not heard:
+// nothing was anchored, so no owner identity is given up, and the machine's
+// prepared founding is cancelled rather than left for a day.
+func TestAnAbandonedFoundingBeforeTheCheckIsCancelledAtTheMachine(t *testing.T) {
+	m, owner, code, i := aFoundingToInterrupt(t)
+	i.set(func(i *interruptions) { i.loseAnswer["/api/pairing/prepare"] = 1 })
+	_, a := adopt(t, owner, m.srv.URL, code, "")
+	stateIs(t, a, store.AttemptPrepareSent)
+	_, a = abandon(t, owner, a.ID)
+	stateIs(t, a, store.AttemptAbandoned)
+	if a.Reason != reasonAbandoned {
+		t.Fatalf("an abandoned attempt says %q", a.Reason)
+	}
+	if ex, _ := m.DataStore.FoundingExchange(a.ExchangeID); ex.State != store.ExchangeExpired {
+		t.Fatalf("the machine still holds the prepared founding: %s", ex.State)
+	}
+	if x, _, _ := owner.DataStore.MachineOwnerIdentity(a.OwnerAID); x.GivenUpFor != "" {
+		t.Fatal("an owner identity that anchored nothing was given up")
+	}
+}
+
+// The service that says whether a machine's proof is genuine does not answer:
+// the attempt waits, says why, and resumes with the same owner identity.
+func TestAnUnreachableAttestationServiceIsWaitedFor(t *testing.T) {
+	m, owner, code, _ := aFoundingToInterrupt(t)
+	owner.snpChainVerifier = func([]byte) error { return fmt.Errorf("%w: no answer", secureenclave.ErrChainUnavailable) }
+	rec, a := adopt(t, owner, m.srv.URL, code, "")
+	if rec.Code != http.StatusAccepted || a.Reason != reasonWaitingForAttestation {
+		t.Fatalf("an unreachable attestation service gave %d %s %q", rec.Code, a.State, a.Reason)
+	}
+	before, _ := owner.DataStore.MachineOwnerIdentities()
+	owner.snpChainVerifier = func([]byte) error { return nil }
+	_, a = resume(t, owner, a.ID)
+	founded(t, m, owner, a)
+	if after, _ := owner.DataStore.MachineOwnerIdentities(); len(after) != len(before) {
+		t.Fatal("resuming minted another owner identity")
+	}
+}
+
+// A machine founded again, which kept the identifier it published for
+// discovery, is recorded as the new founding beside the old, never folded
+// into it.
+func TestAMachineFoundedAgainIsRecordedAsTheNewFounding(t *testing.T) {
+	m, owner, code, _ := aFoundingToInterrupt(t)
+	pairingOnce.Lock()
+	pairingOnce.offer = &pairingOffer{AID: "EKeptPairingIdentifierOfTheMachine000000000"}
+	pairingOnce.Unlock()
+	_, first := adopt(t, owner, m.srv.URL, code, "")
+	founded(t, m, owner, first)
+
+	again := aFoundingMachine(t)
+	pairingOnce.Lock()
+	pairingOnce.offer = &pairingOffer{AID: "EKeptPairingIdentifierOfTheMachine000000000"}
+	pairingOnce.Unlock()
+	_, second := adopt(t, owner, again.srv.URL, again.offeredFromItsScreen(t), "")
+	founded(t, again, owner, second)
+	agents, _ := owner.DataStore.ListAdoptedAgents()
+	byM := map[string]store.AdoptedAgent{}
+	for _, a := range agents {
+		byM[a.SignsAsAID] = a
+	}
+	if byM[first.MachineAID].OwnerAID != first.OwnerAID || byM[second.MachineAID].OwnerAID != second.OwnerAID {
+		t.Fatalf("the two foundings were not kept apart: %+v", agents)
+	}
+	if err := owner.DataStore.SaveAdoptedAgent(store.AdoptedAgent{AID: first.MachineAID, SignsAsAID: second.MachineAID,
+		OwnerAID: second.OwnerAID, Standing: "anchored"}); !errors.Is(err, store.ErrAnotherFounding) {
+		t.Fatalf("a record was overwritten by another founding: %v", err)
+	}
 }

@@ -1412,6 +1412,7 @@ CREATE TABLE IF NOT EXISTS founding_attempts (
     expires_at         TEXT NOT NULL DEFAULT '',
     standing           TEXT NOT NULL DEFAULT '',
     state              TEXT NOT NULL,
+    reason             TEXT NOT NULL DEFAULT '',
     error              TEXT NOT NULL DEFAULT '',
     created_at         TEXT NOT NULL DEFAULT '',
     updated_at         TEXT NOT NULL DEFAULT ''

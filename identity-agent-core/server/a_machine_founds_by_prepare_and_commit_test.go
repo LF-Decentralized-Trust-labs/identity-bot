@@ -86,7 +86,7 @@ func anchorAndCommit(t *testing.T, owner *CoreServer, m *foundingMachine, c aCla
 	t.Helper()
 	pf, err := ownership.CheckPreparedFounding([]byte(got.Prepared), ownership.Expected{
 		Key: c.offer.PublicKey, NextKey: c.offer.NextPublicKey, NextPostQuantumDigest: c.offer.NextPostQuantumDigest,
-		Owner: c.attempt.OwnerAID, Witnesses: owner.foundingWitnessRule(attemptParams{}),
+		Owner: c.attempt.OwnerAID, Witnesses: owner.foundingWitnessRule(attemptParams{adoptRequest: adoptRequest{AcceptNeverConfirmed: true}}),
 	})
 	if err != nil {
 		t.Fatalf("the prepared founding does not pass the device's check: %v", err)
@@ -206,10 +206,13 @@ func TestTheDeviceNamesAFreshOwnerWhereAProviderWasToldTheClaimer(t *testing.T) 
 		t.Fatalf("the device did not name a fresh owner beside the claimer: %d %s", rec.Code, rec.Body.String())
 	}
 	if rule := owner.foundingWitnessRule(attemptParams{adoptRequest: adoptRequest{OwnerAID: claimer}}); rule.NoneAllowed {
-		t.Fatal("a provisioned founding with no witnesses would be accepted")
+		t.Fatal("a founding with no witnesses would be accepted without the person choosing it")
 	}
-	if rule := owner.foundingWitnessRule(attemptParams{}); !rule.NoneAllowed || rule.LeastThreshold != 1 {
-		t.Fatal("a computer paired from its own screen with no network could not be founded")
+	if rule := owner.foundingWitnessRule(attemptParams{}); rule.NoneAllowed || rule.LeastThreshold != 1 {
+		t.Fatal("a founding with no witnesses would be accepted without the person choosing it")
+	}
+	if rule := owner.foundingWitnessRule(attemptParams{adoptRequest: adoptRequest{AcceptNeverConfirmed: true}}); !rule.NoneAllowed {
+		t.Fatal("the person's choice to accept a machine that can never be confirmed was not honoured")
 	}
 }
 
