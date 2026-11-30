@@ -80,6 +80,8 @@ type RestoredPayload struct {
 	wordsOpenASealedSlot bool
 	// wasSplit is that holders' shares were needed to open this archive.
 	wasSplit bool
+	// sessionID is the recovery this payload is restored for, when it is.
+	sessionID string
 	// notes are what a restore of this payload has to tell the person.
 	notes []string
 }

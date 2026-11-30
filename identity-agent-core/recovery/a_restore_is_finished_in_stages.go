@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"identity-agent-core/backup"
 	"identity-agent-core/store"
 )
 
@@ -211,6 +212,22 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 			}
 			s.recordWaiting(rec, err)
 			return nil, err
+		}
+	}
+
+	// The owners' way back into an encrypted volume, given last: a restore
+	// that does not finish has added nothing to the volume, so abandoning it
+	// has nothing there to take away. Adding one is idempotent.
+	if s.GiveTheOwnersTheVolume != nil {
+		cfg, err := backup.NewConfigStore(s.DataDir).LoadConfig()
+		if s.BackupService != nil && s.BackupService.ConfigStore != nil {
+			cfg, err = s.BackupService.ConfigStore.LoadConfig()
+		}
+		if err == nil && len(cfg.SealToPublicKeysB64) > 0 {
+			if err := s.GiveTheOwnersTheVolume(cfg.SealToPublicKeysB64); err != nil {
+				return nil, &ErrRestoreCanBeRetried{Err: fmt.Errorf(
+					"the owners could not be given a way back into this machine's encrypted volume: %w", err)}
+			}
 		}
 	}
 

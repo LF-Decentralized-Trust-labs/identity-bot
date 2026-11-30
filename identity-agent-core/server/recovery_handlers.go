@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -39,6 +40,9 @@ func (s *CoreServer) mountRecoveryRoutes(r chi.Router) {
 		r.Post("/sessions/{id}/rotation", s.handleRecoveryRotation)
 		r.Post("/sessions/{id}/activate", s.handleRecoveryActivate)
 		r.Post("/sessions/{id}/cancel", s.handleRecoveryCancel)
+		// Abandoning a restore that began and cannot finish, which puts back
+		// what it wrote. The person at this computer only.
+		r.Post("/sessions/{id}/abandon", s.handleRecoveryAbandon)
 		// What this identity has chosen about being coerced. Off unless
 		// somebody turned it on.
 		r.Get("/duress-policy", s.handleGetDuressPolicy)
@@ -1143,4 +1147,28 @@ func (s *CoreServer) restoredRotationIsReceipted(aid string) (bool, string, erro
 		Reason: fmt.Sprintf("the rotation this recovery made is held with receipts by %d of the %d "+
 			"witnesses this identity names, and %d must hold it. It is being sent again; ask again shortly",
 			c.Held, c.Designated, c.Required)}}
+}
+
+// handleRecoveryAbandon ends a restore that has begun and not finished and puts
+// back what its import replaced (recovery.Service.Abandon). Only the person at
+// this computer may: never a controller and never a request from elsewhere,
+// whatever it is signed with, because it removes an identity's key material.
+func (s *CoreServer) handleRecoveryAbandon(w http.ResponseWriter, r *http.Request) {
+	if !s.isLocalOwnerRequest(r) {
+		writeError(w, http.StatusForbidden, "Not the person at this computer",
+			"a restore is abandoned only on the device it runs on, by the person at it")
+		return
+	}
+	err := s.recoveryService().Abandon(chi.URLParam(r, "id"))
+	var cannot *recovery.ErrCannotAbandon
+	switch {
+	case err == nil:
+		jsonreply.Write(w, http.StatusOK, map[string]any{"abandoned": true})
+	case errors.As(err, &cannot):
+		writeError(w, http.StatusConflict, "Cannot abandon this restore", err.Error())
+	case strings.Contains(err.Error(), "not found"):
+		writeError(w, http.StatusNotFound, "Not found", err.Error())
+	default:
+		writeError(w, http.StatusInternalServerError, "Could not abandon this restore", err.Error())
+	}
 }

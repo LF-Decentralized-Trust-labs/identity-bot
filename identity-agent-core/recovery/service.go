@@ -94,6 +94,9 @@ type Session struct {
 	// WitnessedBeyondBackup is what the witnessed log held beyond the
 	// backup's, installed as the identity's key history.
 	WitnessedBeyondBackup *BeyondBackup `json:"witnessed_beyond_backup,omitempty"`
+	// FreshMachine is that this machine held no identity and no root seed
+	// when the import began: only then may the restore be abandoned.
+	FreshMachine bool `json:"fresh_machine,omitempty"`
 	// RotateFrom is the digest of the tip the restore's rotation is made
 	// from, written before it is made.
 	RotateFrom string `json:"rotate_from,omitempty"`
@@ -755,10 +758,13 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 		}
 	}
 
+	fresh := s.holdsNoIdentity()
 	s.mu.Lock()
 	rec.Session.State = SessionActivating
 	rec.Session.Waiting, rec.Session.WaitingFor, rec.Session.Duplicity = "", nil, nil
+	rec.Session.FreshMachine = fresh
 	s.mu.Unlock()
+	payload.sessionID = sessionID
 	if err := s.writeSession(rec); err != nil {
 		return nil, fmt.Errorf("could not record that this recovery is being activated: %w", err)
 	}
@@ -851,6 +857,11 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 	}
 	if checked.cleanup != nil {
 		defer checked.cleanup()
+	}
+	if payload.sessionID != "" {
+		if err := s.keepWhatTheImportReplaces(payload.sessionID, checked); err != nil {
+			return &ErrRestoreCanBeRetried{Err: err}
+		}
 	}
 
 	// The files first, by path, before the key material and the identity.
@@ -994,11 +1005,6 @@ func (s *Service) restoreTheKeyMaterial(payload *RestoredPayload) error {
 // its recovery are not restored. The restore is recorded so status says which
 // of them the machine still lacks (backup.SetAgainAfterRestore), and the
 // person is told at the end of the restore.
-//
-// Where the restored machine keeps its data on an encrypted volume, its owners
-// are given a way back into it with the same keys, as adoption gives them;
-// without one the next change to the volume's measured key loses everything.
-// A failure there leaves the session open to be activated again.
 func (s *Service) restoreWhatBackupsNeed(payload *RestoredPayload, checked *checkedPayload, machineSeed bool) error {
 	keys, err := s.sealKeysToRestore(payload, checked, machineSeed)
 	if err != nil {
@@ -1032,12 +1038,6 @@ func (s *Service) restoreWhatBackupsNeed(payload *RestoredPayload, checked *chec
 	if missing := backup.SetAgainAfterRestore(cfg); len(missing) > 0 {
 		payload.notes = append(payload.notes, "These belong to the machine the backup was made on and "+
 			"were not restored, so this Identity Agent needs them again: "+strings.Join(missing, "; ")+".")
-	}
-	if len(cfg.SealToPublicKeysB64) > 0 && s.GiveTheOwnersTheVolume != nil {
-		if err := s.GiveTheOwnersTheVolume(cfg.SealToPublicKeysB64); err != nil {
-			return &ErrRestoreCanBeRetried{Err: fmt.Errorf(
-				"the owners could not be given a way back into this machine's encrypted volume: %w", err)}
-		}
 	}
 	return nil
 }

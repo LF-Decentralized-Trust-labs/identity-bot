@@ -2,6 +2,7 @@ package recovery
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 
 	"identity-agent-core/backup"
 	"identity-agent-core/secureenclave/seedwraptest"
+	"identity-agent-core/sqlitedb"
 	"identity-agent-core/store"
 )
 
@@ -218,10 +220,13 @@ func TestTwoActivationsAtOnceAreOne(t *testing.T) {
 func stoppedDuringTheImport(t *testing.T) *anActivation {
 	t.Helper()
 	seedwraptest.ThisMachineCanProtectASeed(t)
+	defer func(was time.Duration) { backup.RestoreWaitsForABusyDatabase = was }(backup.RestoreWaitsForABusyDatabase)
+	backup.RestoreWaitsForABusyDatabase = 200 * time.Millisecond
 	a := anActivationReady(t)
 	keys, _ := json.Marshal([]string{sealKeyOf(t, testMnemonic)})
 	archive := buildTestArchiveWith(t, testMnemonic, nil, map[string][]byte{
 		"root_seed": bytes.Repeat([]byte{9}, 64), backup.SealRecipientsSection: keys,
+		backup.FileSectionPrefix + "ai-memory.db": databaseBytes(t, "from the archive"),
 	})
 	svc := a.service(t)
 	sess, err := svc.Start(StartRequest{ArchiveB64: base64.StdEncoding.EncodeToString(archive), Mnemonic: testMnemonic})
@@ -229,10 +234,29 @@ func stoppedDuringTheImport(t *testing.T) *anActivation {
 		t.Fatal(err)
 	}
 	a.session = sess.ID
-	svc.GiveTheOwnersTheVolume = func([]string) error { return errors.New("stopped") }
+
+	// An add-on's store, held by a writer, so the import stops part way.
+	live, err := sqlitedb.Open(filepath.Join(a.dir, "ai-memory.db"), sqlitedb.Settings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := live.Exec(`CREATE TABLE messages (body TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	writer, err := live.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.ExecContext(ctx, `BEGIN IMMEDIATE; INSERT INTO messages (body) VALUES ('mid-write')`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := a.activate(svc); err == nil {
 		t.Fatal("the activation did not stop")
 	}
+	_, _ = writer.ExecContext(ctx, `ROLLBACK`)
+	writer.Close()
+	live.Close()
 	return a
 }
 

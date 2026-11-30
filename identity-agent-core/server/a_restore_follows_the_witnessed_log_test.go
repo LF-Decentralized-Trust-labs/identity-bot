@@ -4,10 +4,13 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -636,4 +639,113 @@ func witnessDigest(ev store.EventRecord) string {
 	}
 	_ = json.Unmarshal([]byte(ev.EventJSON), &body)
 	return body.D
+}
+
+// abandons asks, as the person at this computer, for the restore to be
+// abandoned.
+func abandons(t *testing.T, s *CoreServer, id string, req func(method, path, body string) *http.Request) *httptest.ResponseRecorder {
+	t.Helper()
+	w := httptest.NewRecorder()
+	s.buildRouter().ServeHTTP(w, req("POST", "/api/recovery/sessions/"+id+"/abandon", ""))
+	return w
+}
+
+// A restore waiting for witnesses that will not take its rotation is stuck: it
+// cannot be cancelled and never expires. Abandoned by the person at this
+// computer, after a restart, it puts the machine back as it was: no identity,
+// no events, no seed, the backup settings it had, and no session. Asked from
+// elsewhere it is refused; asked again it finds nothing.
+func TestAStuckRestoreIsAbandonedAndTheMachineIsAsItWas(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	bob := startPeer(t, "bob")
+	front := frontOf(t, bob)
+	machine, ownerSeed := anOwnedMachineWitnessedBy(t, bob)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+
+	restored := aFreshMachine(t)
+	configBefore, _ := restored.backupService().LoadConfig()
+	pointTheBootstrapPoolAt(t, bob.witnessKey, front.url)
+	front.closed.Store(true)
+	if w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine)); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("the restore did not wait: %d %s", w.Code, w.Body)
+	}
+	id := theOnlySession(t, restored).ID
+	if _, err := secureenclave.LoadRootSeed(restored.DataDir); err != nil {
+		t.Fatal("the restore wrote no seed, so abandoning it proves nothing")
+	}
+
+	restartsItsRecoveryService(restored)
+	if w := abandons(t, restored, id, remote); w.Code == http.StatusOK {
+		t.Fatal("a request from elsewhere abandoned the restore")
+	}
+	if w := abandons(t, restored, id, local); w.Code != http.StatusOK {
+		t.Fatalf("the person at this computer could not abandon the restore: %d %s", w.Code, w.Body)
+	}
+	theStoreIsEmpty(t, restored)
+	if events, _ := restored.DataStore.GetEvents(machine.thisIdentityAgentsIdentifier()); len(events) != 0 {
+		t.Fatalf("%d events left", len(events))
+	}
+	configAfter, _ := restored.backupService().LoadConfig()
+	if a, b := fmt.Sprint(configBefore), fmt.Sprint(configAfter); a != b {
+		t.Fatalf("the backup settings were not put back:\n%s\n%s", a, b)
+	}
+	if _, err := os.Stat(filepath.Join(restored.DataDir, "secureenclave", "root_seed.origin")); !os.IsNotExist(err) {
+		t.Fatalf("the seed's origin record was left: %v", err)
+	}
+	w := httptest.NewRecorder()
+	restored.buildRouter().ServeHTTP(w, local("GET", "/api/recovery/sessions", ""))
+	if strings.Contains(w.Body.String(), id) {
+		t.Fatalf("the session was left: %s", w.Body)
+	}
+	if w := abandons(t, restored, id, local); w.Code != http.StatusNotFound {
+		t.Fatalf("abandoning again: %d %s", w.Code, w.Body)
+	}
+}
+
+// A machine that held an identity before the restore began is never wiped by
+// abandoning it: abandon removes only what a restore wrote onto an empty
+// machine.
+func TestARestoreOnAMachineThatHeldAnIdentityCannotBeAbandoned(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	bob := startPeer(t, "bob")
+	front := frontOf(t, bob)
+	machine, ownerSeed := anOwnedMachineWitnessedBy(t, bob)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+
+	restored := aFreshMachine(t)
+	aMachineThatMayFound(t)
+	if _, err := ensureRootSeed(restored.DataDir); err != nil {
+		t.Fatal(err)
+	}
+	foundedHere(t, restored)
+	pointTheBootstrapPoolAt(t, bob.witnessKey, front.url)
+	front.closed.Store(true)
+	_ = restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine))
+	id := theOnlySession(t, restored).ID
+	if w := abandons(t, restored, id, local); w.Code != http.StatusConflict ||
+		!strings.Contains(w.Body.String(), "held an identity before") {
+		t.Fatalf("a restore over an identity was abandoned: %d %s", w.Code, w.Body)
+	}
+}
+
+// A restore that finished is not there to abandon.
+func TestAFinishedRestoreCannotBeAbandoned(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	machine, ownerSeed := anOwnedMachine(t)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+	restored := aFreshMachine(t)
+	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine))
+	var sess recovery.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &sess)
+	if w.Code != http.StatusOK || sess.ID == "" {
+		t.Fatalf("restore: %d %s", w.Code, w.Body)
+	}
+	if w := abandons(t, restored, sess.ID, local); w.Code != http.StatusNotFound {
+		t.Fatalf("a finished restore was abandoned: %d %s", w.Code, w.Body)
+	}
+	if _, err := restored.identitySigningSeed(); err != nil {
+		t.Fatalf("the finished restore was touched: %v", err)
+	}
 }
