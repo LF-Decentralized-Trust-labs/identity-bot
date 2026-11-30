@@ -4,6 +4,7 @@
 **Date:** 2026-08-06
 **Builds on:** ADR-032 (an identity can name who owns it, from its first event)
 **Refined by:** ADR-036 (the identifier sent ahead is pairwise, never a root)
+**Amended:** 2026-11-30 — From the moment a machine prepares a founding, it keeps the exchange, and the claim it admitted, in its store until the founding is committed or ends (see Amendment 1)
 
 ## Context
 
@@ -158,3 +159,63 @@ claimed should not be doing. It also fails for every Identity Agent that was not
 **Persist the expectation to disk so it survives a restart.** Tempting, and
 rejected: it would let a file left on disk decide ownership later, and the party
 who should be deciding is available and is already involved in the restart.
+
+## Amendment 1 (2026-11-30): what a machine keeps across a restart during a founding
+
+**Status:** Accepted. **Amends:** decisions 5 and 6, and the paragraph on unauthenticated routes.
+**Relates to:** ADR-087 decision 7 and its Amendment 1, ADR-038 Amendment 2.
+
+### What changes
+
+ADR-087 decision 7 requires a prepared founding to survive a restart, and that founding exists only
+because the expectation admitted a claim.
+
+### Decision
+
+1. **Decision 6, "The expectation is memory, not storage — on purpose", still holds before a
+   founding is prepared, and no longer after.**
+2. **From prepare, the machine keeps in its store**, written before it answers: the claim it was
+   told to expect; the request to prepare exactly as received; the signed text built from it;
+   each signature over it; the key logs it carried, as verified; the prepared event and its signature;
+   the founding salt; the time prepared and the time it expires; and its derivation index.
+3. **It is kept until the exchange is committed, or ends by expiry or cancellation.** Then the
+   claims are removed, and what ADR-087 Amendment 1 keeps of an ended exchange stays. After expiry
+   or cancellation the machine is untold, as after a restart under decision 6, and whoever set it
+   up tells it again.
+4. **After a restart, the machine loads a kept exchange only if it checks out.** It checks again
+   that the stored signed text is built from the stored request and that each signature verifies.
+   It derives the key from the stored index and salt and checks it is the prepared event's key. It
+   checks that the expiry is no later than 24 hours after the time prepared. Any failure, or a time past its expiry, ends the exchange as expired:
+   its salt and prepared event are erased, and what ADR-087 Amendment 1 keeps of an ended exchange
+   stays. A loaded exchange stands as before: the same prepare gets the same event, and a commit
+   that anchors it is accepted.
+5. **While an exchange is prepared, the machine counts as told** (decision 4). A different
+   expectation is refused. The same expectation it already holds is answered as already held, not
+   as a refusal.
+6. **Decision 5's "Then, and only then, the Identity Agent founds its identity naming that owner
+   per ADR-032, and refuses every later claim permanently"** now reads: it prepares a founding
+   naming that owner (ADR-087 decision 6), and refuses every later claim once one is committed.
+7. **Unauthenticated routes.** Besides the two the Decision names, the routes that prepare, commit
+   and cancel a founding and ask what became of an exchange answer before any owner exists. Each
+   is checked by what it carries: prepare by the claim's signatures, commit by the owner's anchor,
+   and cancel by the claimer's signature or by being made at the computer's own screen. The status
+   route still answers after founding. That is safe because it tells only whether the machine is
+   being founded and the identifier its published key log carries.
+8. **Whoever provides a machine erases its store** before setting it up for anybody else.
+
+### Why this does not reopen decision 6
+
+Decision 6 stops a file left on disk from deciding ownership after a restart. What is kept here
+decides nothing new: the claim was proved before it was written, the prepared event names one owner
+and cannot change, it is committed only with that owner's log anchoring its exact bytes, and it
+lapses after 24 hours. Before prepare, while the expectation still decides who may claim, nothing is
+written.
+
+### What stays as it was
+
+Every other decision of this ADR, and the rejection of persisting the expectation to disk, which
+still holds for an expectation that has admitted no claim.
+
+### What existing deployments must do
+
+Nothing. No machine prepares a founding before ADR-087 ships, so no exchange exists to keep.
