@@ -119,6 +119,9 @@ class BackupRun {
 
 class BackupStatus {
   final bool enabled;
+
+  /// The last backup run to destinations. A copy written to the device by
+  /// [BackupService.exportNow] is not one; see [lastCopyOnDeviceAt].
   final String? lastBackupAt;
   final String health;
   final List<BackupDestination> destinations;
@@ -136,6 +139,11 @@ class BackupStatus {
   /// does not reach. Null means every archive ever made is on the machine
   /// that made it, which is a copy rather than a backup.
   final String? lastOffDeviceAt;
+
+  /// When the newest complete copy written to the device the Identity Agent
+  /// runs on was made, or null when there is none. A copy, not a backup run:
+  /// it went nowhere else.
+  final String? lastCopyOnDeviceAt;
 
   /// What is missing, in the core's own plain words, or null when nothing is.
   final String? protection;
@@ -163,6 +171,7 @@ class BackupStatus {
     this.consecutiveFailures = 0,
     this.lastVerifiedAt,
     this.lastOffDeviceAt,
+    this.lastCopyOnDeviceAt,
     this.protection,
     this.localDisaster,
     this.history = const [],
@@ -237,6 +246,7 @@ class BackupStatus {
       consecutiveFailures: json['consecutive_failures'] ?? 0,
       lastVerifiedAt: json['last_verified_at'],
       lastOffDeviceAt: json['last_off_device_at'],
+      lastCopyOnDeviceAt: json['last_copy_on_device_at'],
       protection: json['protection'],
       localDisaster: json['local_disaster'],
       history: (json['history'] as List<dynamic>? ?? const [])

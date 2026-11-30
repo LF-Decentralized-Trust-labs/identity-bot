@@ -669,7 +669,9 @@ func (s *Service) Status() (StatusResponse, error) {
 	if err != nil {
 		return StatusResponse{}, err
 	}
-	return s.ConfigStore.BuildStatus(cfg, hist, s.failures), nil
+	status := s.ConfigStore.BuildStatus(cfg, hist, s.failures)
+	status.LastCopyOnDeviceAt = NewestExportAt(filepath.Join(s.DataDir, "exports"))
+	return status, nil
 }
 
 // SaveConfig persists configuration.

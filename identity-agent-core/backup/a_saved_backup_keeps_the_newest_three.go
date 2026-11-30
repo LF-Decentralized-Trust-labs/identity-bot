@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 // The export folder keeps the newest few archives the export route wrote.
@@ -66,4 +67,29 @@ func KeepTheNewestExports(dir, name string) error {
 		return err
 	}
 	return firstErr
+}
+
+// NewestExportAt is when the newest archive the export route wrote in dir, and
+// that is still there, was written, or empty when there is none. Read from the
+// route's own list, so a file somebody else put in the folder never counts.
+func NewestExportAt(dir string) string {
+	exportLedgerMu.Lock()
+	defer exportLedgerMu.Unlock()
+	raw, err := os.ReadFile(filepath.Join(dir, exportLedger))
+	if err != nil {
+		return ""
+	}
+	var written []string
+	if json.Unmarshal(raw, &written) != nil {
+		return ""
+	}
+	for i := len(written) - 1; i >= 0; i-- {
+		if AcceptableExportName(written[i]) != nil {
+			continue
+		}
+		if info, err := os.Stat(filepath.Join(dir, written[i])); err == nil {
+			return info.ModTime().UTC().Format(time.RFC3339)
+		}
+	}
+	return ""
 }

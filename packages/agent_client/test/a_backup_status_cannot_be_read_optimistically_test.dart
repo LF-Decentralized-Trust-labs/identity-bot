@@ -117,4 +117,30 @@ void main() {
     expect(s.everRan, isFalse);
     expect(s.plainSummary, contains('Not set up yet'));
   });
+
+  group('a copy on the device', () {
+    test('is carried apart from the last backup run', () {
+      final s = statusOf({
+        'enabled': true,
+        'health': 'red',
+        'last_copy_on_device_at': '2026-11-30T12:00:00Z',
+        'destinations': <dynamic>[],
+        'history': <dynamic>[],
+      });
+
+      expect(s.lastCopyOnDeviceAt, '2026-11-30T12:00:00Z');
+      expect(s.everRan, isFalse,
+          reason: 'a copy on the device is not a backup run');
+    });
+
+    test('is null when none was made', () {
+      final s = statusOf({
+        'enabled': false,
+        'health': 'red',
+        'destinations': <dynamic>[],
+        'history': <dynamic>[],
+      });
+      expect(s.lastCopyOnDeviceAt, isNull);
+    });
+  });
 }

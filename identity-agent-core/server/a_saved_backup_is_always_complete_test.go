@@ -66,3 +66,40 @@ func TestAnExportStraightAfterAnotherIsASecondCompleteArchive(t *testing.T) {
 		}
 	}
 }
+
+// Status says when the newest copy on this device was made, apart from the
+// last backup run to destinations, which a copy is not.
+func TestStatusSaysWhenTheNewestCopyOnThisDeviceWasMade(t *testing.T) {
+	dir := t.TempDir()
+	seed, _ := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
+	if err := secureenclave.StoreDeviceLocalSeed(dir, seed); err != nil {
+		t.Fatal(err)
+	}
+	s := exportServer(t, dir)
+	if st, _ := s.backupService().Status(); st.LastCopyOnDeviceAt != "" {
+		t.Fatalf("a copy is reported before any was made: %q", st.LastCopyOnDeviceAt)
+	}
+	if w := exportRequest(t, s, `{"dest_path":"copy.iab"}`); w.Code != 200 {
+		t.Fatalf("export: %d %s", w.Code, w.Body)
+	}
+	st, err := s.backupService().Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.LastCopyOnDeviceAt == "" {
+		t.Fatal("status says nothing about the copy just written")
+	}
+	if st.LastBackupAt != "" {
+		t.Fatalf("the copy was reported as a backup run: %q", st.LastBackupAt)
+	}
+	// A file somebody else put in the folder is not a copy the route made.
+	if err := os.Remove(filepath.Join(dir, "exports", "copy.iab")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "exports", "other.iab"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := s.backupService().Status(); st.LastCopyOnDeviceAt != "" {
+		t.Fatalf("a file the route did not write counted as its copy: %q", st.LastCopyOnDeviceAt)
+	}
+}

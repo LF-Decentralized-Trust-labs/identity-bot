@@ -123,7 +123,9 @@ type HistoryEntry struct {
 
 // StatusResponse is returned by GET /api/backup/status.
 type StatusResponse struct {
-	Enabled             bool          `json:"enabled"`
+	Enabled bool `json:"enabled"`
+	// LastBackupAt is the last backup run to destinations. A copy a person
+	// asked for, written to this device only, is LastCopyOnDeviceAt instead.
 	LastBackupAt        string        `json:"last_backup_at,omitempty"`
 	Health              string        `json:"health"` // green | yellow | red
 	Destinations        []Destination `json:"destinations"`
@@ -136,6 +138,10 @@ type StatusResponse struct {
 	LastVerifiedAt  string `json:"last_verified_at,omitempty"`
 	LastOffDeviceAt string `json:"last_off_device_at,omitempty"`
 	Protection      string `json:"protection,omitempty"`
+	// LastCopyOnDeviceAt is when the newest complete archive the export route
+	// wrote was made, or empty when it has written none that is still there.
+	// A copy on this device, not a backup run: it went nowhere else.
+	LastCopyOnDeviceAt string `json:"last_copy_on_device_at,omitempty"`
 	// LocalDisaster says what a fire, a burglary or a flood in one place would
 	// take, or is empty when something would survive it.
 	//
