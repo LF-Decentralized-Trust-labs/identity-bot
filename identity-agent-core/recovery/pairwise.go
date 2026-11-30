@@ -78,9 +78,20 @@ func (e *ErrRelationshipNotReproduced) Error() string {
 		e.RelationshipAID, e.Index, e.Derived)
 }
 
+// PairwiseReport is what the contacts check found: the contacts whose pairwise
+// identity the root seed made again, those it could not check, and those it
+// made differently. None of them refuses a restore: one relationship founded
+// another way does not cost the whole identity (VerifyOwnKeyLog is what
+// refuses).
+type PairwiseReport struct {
+	Checked       []PairwiseVerification
+	NotChecked    []PairwiseNotChecked
+	NotReproduced []PairwiseNotChecked
+}
+
 // VerifyPairwiseContacts checks, before a recovery starts its wait, that the
-// archive's root seed makes each contact's pairwise identity again, and
-// refuses on the first it does not.
+// archive's root seed makes each contact's pairwise identity again, and lists
+// each it does not.
 //
 // rootSeed is the identity's root seed: on a machine with owners that is the
 // machine's own seed, which the archive carries, and not the seed of the
@@ -94,22 +105,22 @@ func (e *ErrRelationshipNotReproduced) Error() string {
 // index make both the key and the next-key commitment. A recorded
 // pairwise_public_key is compared too.
 //
-// A contact with no pairwise identity cannot be checked, and is returned in
-// the second list with the reason, never counted as checked. A contact's
+// A contact with no pairwise identity cannot be checked, and one the seed
+// makes differently (founded with another encoding, or with witnesses) is not
+// reproduced: each is listed with the reason, never counted as checked. A contact's
 // public_key is the contact's OWN key and is not an expectation.
-func VerifyPairwiseContacts(rootSeed []byte, contacts []ContactPairwiseExpectation) ([]PairwiseVerification, []PairwiseNotChecked, error) {
-	results := make([]PairwiseVerification, 0, len(contacts))
-	var unchecked []PairwiseNotChecked
+func VerifyPairwiseContacts(rootSeed []byte, contacts []ContactPairwiseExpectation) (PairwiseReport, error) {
+	report := PairwiseReport{Checked: make([]PairwiseVerification, 0, len(contacts))}
 	for _, contact := range contacts {
 		if contact.RelationshipAID == "" && contact.PairwisePublicKey == "" {
-			unchecked = append(unchecked, PairwiseNotChecked{ContactAID: contact.AID,
+			report.NotChecked = append(report.NotChecked, PairwiseNotChecked{ContactAID: contact.AID,
 				Reason: "no pairwise identity is recorded for this contact"})
 			continue
 		}
 		i := contact.RelationshipIndex
 		pub, aid, err := DerivePairwiseAtIndex(rootSeed, i, 0)
 		if err != nil {
-			return nil, nil, fmt.Errorf("derive pairwise at index %d: %w", i, err)
+			return report, fmt.Errorf("derive pairwise at index %d: %w", i, err)
 		}
 		derived := NormalizePublicKeyB64(pub)
 		check := PairwiseVerification{
@@ -122,15 +133,15 @@ func VerifyPairwiseContacts(rootSeed []byte, contacts []ContactPairwiseExpectati
 		if expected := contact.PairwisePublicKey; expected != "" {
 			matched, normExpected, normDerived, err := PublicKeysEqual(expected, derived)
 			if err != nil {
-				return nil, nil, fmt.Errorf("contact index %d: %w", i, err)
+				report.NotReproduced = append(report.NotReproduced, PairwiseNotChecked{ContactAID: contact.AID,
+					Reason: fmt.Sprintf("the pairwise key recorded at index %d cannot be read: %v", i, err)})
+				continue
 			}
 			if !matched {
-				return nil, nil, &ErrPairwiseMismatch{
-					ContactIndex: i,
-					Expected:     normExpected,
-					Derived:      normDerived,
-					PairwiseAID:  aid,
-				}
+				report.NotReproduced = append(report.NotReproduced, PairwiseNotChecked{ContactAID: contact.AID,
+					Reason: (&ErrPairwiseMismatch{ContactIndex: i, Expected: normExpected,
+						Derived: normDerived, PairwiseAID: aid}).Error()})
+				continue
 			}
 			check.ExpectedPublicKey = normExpected
 		}
@@ -138,18 +149,20 @@ func VerifyPairwiseContacts(rootSeed []byte, contacts []ContactPairwiseExpectati
 		if contact.RelationshipAID != "" {
 			made, err := relationshipIdentifierAt(rootSeed, i)
 			if err != nil {
-				return nil, nil, fmt.Errorf("contact index %d: %w", i, err)
+				return report, fmt.Errorf("contact index %d: %w", i, err)
 			}
 			if made != contact.RelationshipAID {
-				return nil, nil, &ErrRelationshipNotReproduced{ContactAID: contact.AID, Index: i,
-					RelationshipAID: contact.RelationshipAID, Derived: made}
+				report.NotReproduced = append(report.NotReproduced, PairwiseNotChecked{ContactAID: contact.AID,
+					Reason: (&ErrRelationshipNotReproduced{ContactAID: contact.AID, Index: i,
+						RelationshipAID: contact.RelationshipAID, Derived: made}).Error()})
+				continue
 			}
 			check.PairwiseAID = made
 		}
 		check.Matched = true
-		results = append(results, check)
+		report.Checked = append(report.Checked, check)
 	}
-	return results, unchecked, nil
+	return report, nil
 }
 
 // relationshipIdentifierAt is the identifier of the pairwise identity the root
@@ -209,4 +222,45 @@ func decodePublicKeyBytes(s string) ([]byte, error) {
 		return nil, fmt.Errorf("unrecognized public key encoding")
 	}
 	return raw, nil
+}
+
+// ErrOwnKeyNotReproduced refuses a restore whose identity's key in force is
+// made neither by the archive's root seed nor by the words that opened it, at
+// the place the identity records: the archive's seed and its identity do not
+// belong together.
+type ErrOwnKeyNotReproduced struct {
+	AID string
+}
+
+func (e *ErrOwnKeyNotReproduced) Error() string {
+	return fmt.Sprintf("this archive's root seed does not make the key identity %s is in force with, "+
+		"so the seed and the identity in it do not belong together", e.AID)
+}
+
+// VerifyOwnKeyLog refuses an archive whose identity's own key in force is not
+// derived, at the index and generation the identity records, from the
+// archive's root seed or from the words' seed (a person's identity whose app
+// holds its key derives from the words). Checked where the archive carries the
+// identity's published key log and the key is not handed to its owners'
+// devices.
+func VerifyOwnKeyLog(p *RestoredPayload) error {
+	if p == nil || p.Identity == nil || p.Identity.HandedOver || p.Identity.PublicKey == "" ||
+		len(p.KelEvents) == 0 || p.KelEvents[len(p.KelEvents)-1].RawBytesB64 == "" {
+		return nil
+	}
+	id := p.Identity
+	for _, seed := range [][]byte{p.rootSeed(), p.wordsSeed} {
+		if len(seed) == 0 {
+			continue
+		}
+		child, err := backup.DerivePairwiseSeed(seed, id.DerivationIndex, id.KeyGeneration)
+		if err != nil {
+			continue
+		}
+		derived := NormalizePublicKeyB64(ed25519.NewKeyFromSeed(child).Public().(ed25519.PublicKey))
+		if same, _, _, err := PublicKeysEqual(id.PublicKey, derived); err == nil && same {
+			return nil
+		}
+	}
+	return &ErrOwnKeyNotReproduced{AID: id.AID}
 }

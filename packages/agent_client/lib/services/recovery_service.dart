@@ -53,12 +53,17 @@ class RecoveryVerifyResult {
   final List<PairwiseCheck> pairwiseChecks;
   final List<PairwiseNotChecked> pairwiseUnchecked;
 
+  /// Contacts whose pairwise identity the archive's seed makes differently.
+  /// They do not stop the restore.
+  final List<PairwiseNotChecked> pairwiseNotReproduced;
+
   RecoveryVerifyResult({
     required this.valid,
     this.identityAid,
     required this.sectionCount,
     required this.pairwiseChecks,
     this.pairwiseUnchecked = const [],
+    this.pairwiseNotReproduced = const [],
   });
 
   factory RecoveryVerifyResult.fromJson(Map<String, dynamic> json) {
@@ -70,6 +75,7 @@ class RecoveryVerifyResult {
           .map((e) => PairwiseCheck.fromJson(e as Map<String, dynamic>))
           .toList(),
       pairwiseUnchecked: PairwiseNotChecked.listFrom(json['pairwise_unchecked']),
+      pairwiseNotReproduced: PairwiseNotChecked.listFrom(json['pairwise_not_reproduced']),
     );
   }
 }

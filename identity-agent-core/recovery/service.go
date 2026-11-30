@@ -67,9 +67,11 @@ type Session struct {
 	DuressApprovals []string               `json:"duress_approvals,omitempty"`
 	PairwiseChecks  []PairwiseVerification `json:"pairwise_checks,omitempty"`
 	// PairwiseUnchecked: see VerifyResponse.
-	PairwiseUnchecked []PairwiseNotChecked   `json:"pairwise_unchecked,omitempty"`
-	ManifestSummary   map[string]interface{} `json:"manifest_summary,omitempty"`
-	Error             string                 `json:"error,omitempty"`
+	PairwiseUnchecked []PairwiseNotChecked `json:"pairwise_unchecked,omitempty"`
+	// PairwiseNotReproduced: see VerifyResponse.
+	PairwiseNotReproduced []PairwiseNotChecked   `json:"pairwise_not_reproduced,omitempty"`
+	ManifestSummary       map[string]interface{} `json:"manifest_summary,omitempty"`
+	Error                 string                 `json:"error,omitempty"`
 	// ContactLogsKept is how many contact logs in the restored backup were not
 	// put back because this machine already held a verified log for that
 	// contact which the backup's does not carry on from. Set when the recovery
@@ -121,6 +123,10 @@ type VerifyResponse struct {
 	// PairwiseUnchecked are the contacts whose pairwise identity could not be
 	// checked, and why. Never counted among the checks.
 	PairwiseUnchecked []PairwiseNotChecked `json:"pairwise_unchecked,omitempty"`
+	// PairwiseNotReproduced are the contacts whose pairwise identity the
+	// archive's root seed makes differently, and why. They do not refuse the
+	// restore.
+	PairwiseNotReproduced []PairwiseNotChecked `json:"pairwise_not_reproduced,omitempty"`
 }
 
 // StartRequest begins a gated recovery session after successful verify.
@@ -275,7 +281,10 @@ func (s *Service) Verify(req VerifyRequest) (*VerifyResponse, error) {
 		return nil, err
 	}
 
-	checks, unchecked, err := VerifyPairwiseContacts(payload.PairwiseRoot(), payload.Contacts)
+	if err := VerifyOwnKeyLog(payload); err != nil {
+		return nil, err
+	}
+	pairwise, err := VerifyPairwiseContacts(payload.PairwiseRoot(), payload.Contacts)
 	if err != nil {
 		return nil, err
 	}
@@ -286,13 +295,14 @@ func (s *Service) Verify(req VerifyRequest) (*VerifyResponse, error) {
 	}
 	madeAt, warnings := s.whenItWasMade(payload.Manifest.CreatedAt, objectKey)
 	return &VerifyResponse{
-		Valid:             true,
-		ArchiveCreatedAt:  madeAt,
-		Warnings:          warnings,
-		IdentityAID:       aid,
-		SectionCount:      len(payload.Manifest.Sections),
-		PairwiseChecks:    checks,
-		PairwiseUnchecked: unchecked,
+		Valid:                 true,
+		ArchiveCreatedAt:      madeAt,
+		Warnings:              warnings,
+		IdentityAID:           aid,
+		SectionCount:          len(payload.Manifest.Sections),
+		PairwiseChecks:        pairwise.Checked,
+		PairwiseUnchecked:     pairwise.NotChecked,
+		PairwiseNotReproduced: pairwise.NotReproduced,
 	}, nil
 }
 
@@ -318,7 +328,10 @@ func (s *Service) Start(req StartRequest) (*Session, error) {
 		return nil, err
 	}
 
-	checks, unchecked, err := VerifyPairwiseContacts(payload.PairwiseRoot(), payload.Contacts)
+	if err := VerifyOwnKeyLog(payload); err != nil {
+		return nil, err
+	}
+	pairwise, err := VerifyPairwiseContacts(payload.PairwiseRoot(), payload.Contacts)
 	if err != nil {
 		return nil, err
 	}
@@ -343,17 +356,18 @@ func (s *Service) Start(req StartRequest) (*Session, error) {
 
 	madeAt, warnings := s.whenItWasMade(payload.Manifest.CreatedAt, objectKey)
 	sess := Session{
-		ArchiveCreatedAt:  madeAt,
-		Warnings:          warnings,
-		ID:                id,
-		State:             SessionPending,
-		IdentityAID:       aid,
-		StartedAt:         started.Format(time.RFC3339),
-		CompleteAfter:     completeAfter.Format(time.RFC3339),
-		CancelWindow:      window.String(),
-		AssuranceBand:     band,
-		PairwiseChecks:    checks,
-		PairwiseUnchecked: unchecked,
+		ArchiveCreatedAt:      madeAt,
+		Warnings:              warnings,
+		ID:                    id,
+		State:                 SessionPending,
+		IdentityAID:           aid,
+		StartedAt:             started.Format(time.RFC3339),
+		CompleteAfter:         completeAfter.Format(time.RFC3339),
+		CancelWindow:          window.String(),
+		AssuranceBand:         band,
+		PairwiseChecks:        pairwise.Checked,
+		PairwiseUnchecked:     pairwise.NotChecked,
+		PairwiseNotReproduced: pairwise.NotReproduced,
 		ManifestSummary: map[string]interface{}{
 			"format_version": payload.Manifest.FormatVersion,
 			"tiers":          payload.Manifest.Tiers,
