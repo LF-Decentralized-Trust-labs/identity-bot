@@ -144,3 +144,34 @@ func TestAnArchiveBringsBackEveryOwnersSealKey(t *testing.T) {
 		t.Fatalf("recorded %v, want %v", got, keys)
 	}
 }
+
+// Restored in place, onto a machine that already seals to keys of its own: it
+// keeps them, since the archive's are older and may name an owner removed
+// since, and the restore says the two differ.
+func TestARestoreInPlaceKeepsTheMachinesOwnSealKeys(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	archiveKeys := []string{sealKeyOf(t, ownerMnemonic), sealKeyOf(t, strangerMnemonic)}
+	carried, _ := json.Marshal(archiveKeys)
+	archive := buildTestArchiveWith(t, ownerMnemonic, nil, map[string][]byte{
+		"root_seed":                  bytes.Repeat([]byte{9}, 64),
+		backup.SealRecipientsSection: carried,
+	})
+	dir := t.TempDir()
+	own := []string{sealKeyOf(t, ownerMnemonic)}
+	if err := backup.NewConfigStore(dir).SaveConfig(backup.Config{SealToPublicKeysB64: own}); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := RestoreFromArchive(archive, OpenRequest{Mnemonic: ownerMnemonic})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := NewService(dir, nil, nil).applyPayload(payload); err != nil {
+		t.Fatal(err)
+	}
+	if got := sealKeysOn(t, dir); strings.Join(got, ",") != strings.Join(own, ",") {
+		t.Fatalf("the machine's own keys were replaced by the archive's: %v", got)
+	}
+	if !strings.Contains(strings.Join(payload.notes, " "), "keeps its own") {
+		t.Fatalf("the restore did not say the keys differ: %v", payload.notes)
+	}
+}

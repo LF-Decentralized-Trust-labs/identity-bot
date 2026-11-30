@@ -950,7 +950,10 @@ func (s *Service) restoreTheKeyMaterial(payload *RestoredPayload) error {
 // The keys its backups are sealed to are kept with where the machine backs up
 // to, which is the machine's and is not carried as a file, so the archive
 // carries them in a section of their own and that set is restored exactly:
-// every owner's key, not only the one restoring. An archive made before the
+// every owner's key, not only the one restoring. A machine that already holds
+// keys, as on a restore in place, keeps its own, which are newer than the
+// archive's and may have dropped an owner since; the person is told when the
+// two differ. An archive made before the
 // section existed carries none. For a machine with owners (machineSeed) the
 // restoring owner's key is recorded then, and only if it unwrapped one of this
 // archive's sealed slots, so it is one of the keys the archive was sealed to.
@@ -979,8 +982,15 @@ func (s *Service) restoreWhatBackupsNeed(payload *RestoredPayload, checked *chec
 	if err != nil {
 		return fmt.Errorf("read who this machine seals its backups to: %w", err)
 	}
-	if keys != nil {
+	switch {
+	case keys == nil:
+	case len(cfg.SealToPublicKeysB64) == 0:
 		cfg.SealToPublicKeysB64 = keys
+	case strings.Join(cfg.SealToPublicKeysB64, ",") != strings.Join(keys, ","):
+		// A restore in place: the keys this machine holds now are newer than
+		// the archive's, which may name an owner since removed. Kept, and said.
+		payload.notes = append(payload.notes, "This Identity Agent already seals its backups to keys "+
+			"that differ from the ones this backup names. It keeps its own; the backup's are not restored.")
 	}
 	cfg.Restored = &backup.WhatARestoreLeftOut{
 		At:       time.Now().UTC().Format(time.RFC3339),
