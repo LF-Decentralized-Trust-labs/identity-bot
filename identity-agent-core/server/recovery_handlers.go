@@ -150,8 +150,10 @@ func (s *CoreServer) recoveryService() *recovery.Service {
 		s.RecoveryService.CheckWitnessedLog = s.checkTheWitnessedLogBeforeARestore
 		s.RecoveryService.AdoptWitnessedLog = s.adoptTheWitnessedLog
 		s.RecoveryService.OwnKeyFrom = func(identity *store.IdentityState, seed []byte) error {
-			_, err := identitySigningSeedFrom(identity, seed)
-			return err
+			if !seedMakesKey(identity, seed) {
+				return errKeyElsewhere
+			}
+			return nil
 		}
 		s.RecoveryService.RotationReceipted = s.restoredRotationIsReceipted
 		// Sessions that were waiting out their window when this agent last
@@ -360,6 +362,18 @@ func (s *CoreServer) handleRecoveryActivate(w http.ResponseWriter, r *http.Reque
 		case errors.As(err, &dup):
 			jsonreply.Write(w, status, map[string]any{"error": "Duplicitous key log",
 				"details": err.Error(), "duplicity": dup.Duplicity})
+			return
+		}
+		var owned *recovery.ErrOwnershipChangedSinceBackup
+		var cannot *recovery.ErrRestoreCannotFinish
+		switch {
+		case errors.As(err, &owned):
+			jsonreply.Write(w, status, map[string]any{"error": "Ownership changed after this backup",
+				"details": err.Error(), "ownership_changed": owned})
+			return
+		case errors.As(err, &cannot):
+			jsonreply.Write(w, status, map[string]any{"error": "This restore cannot finish here",
+				"details": err.Error(), "cannot_finish": cannot.WaitingForWitnesses})
 			return
 		}
 		writeError(w, status, title, err.Error())
@@ -800,7 +814,7 @@ func statusForActivateError(err error) int {
 		return http.StatusConflict
 	case *recovery.ErrNotAuthenticated:
 		return http.StatusForbidden
-	case *recovery.ErrDuplicitousHistory:
+	case *recovery.ErrDuplicitousHistory, *recovery.ErrOwnershipChangedSinceBackup, *recovery.ErrRestoreCannotFinish:
 		return http.StatusConflict
 	case *recovery.ErrWaitingForWitnesses:
 		return http.StatusServiceUnavailable

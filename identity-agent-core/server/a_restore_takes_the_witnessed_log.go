@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"strings"
 
 	"identity-agent-core/drivers"
+	"identity-agent-core/iacrypto"
 	"identity-agent-core/recovery"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
@@ -31,89 +33,151 @@ type witnessedLog struct {
 	noWitnesses bool
 }
 
-// takeTheWitnessedLog reads aid's log from the witnesses held names, and
-// answers what they hold beyond held.
+// takeTheWitnessedLog reads aid's log from its witnesses and answers what the
+// history they hold has beyond held, combined as ADR-061 section 9 combines
+// copies:
 //
-// Every copy a witness serves is verified as a signed key log of aid before
-// any of it is believed. Two validly signed different events at one place
-// (between held and a copy, between two copies, or a conflicting event a
-// witness kept) are duplicity, and so is an establishment event beyond held
-// whose key none of seeds derives at its generation: somebody other than this
-// identity's holder holds, or held, its keys. Either refuses, with both
-// events. seeds empty skips the second check (the key is held elsewhere).
+//	"Duplicity: two verified copies hold establishment events with different
+//	digests at the same s." / "A prefix is consistent." / "Quorum: among
+//	copies with no duplicity between them, the app takes the longest chain of
+//	establishment events that copies from enough witnesses to meet bt hold,
+//	then the longest run of interactions after it."
 //
-// Enough witnesses must answer holding the log: of the n the log names with a
-// threshold of t, n-t+1, so that at least one witness that receipted the
-// newest event is among them however the others are blocked. A witness that
-// holds nothing does not count, except for a log that is only its inception,
-// which no witness may ever have taken.
+// Each next establishment event is counted against the witnesses in force,
+// and their threshold, after the last one taken: a rotation after the backup
+// may have changed them, and witnesses it adds are asked then. An
+// establishment event some copy holds beyond the chain taken, that too few
+// witnesses hold, stops the restore until enough do ("so does an
+// establishment event any copy holds after the one chosen that too few
+// witnesses hold"). Every copy is verified as a signed key log of aid before
+// any of it is believed.
+//
+// Refused as duplicity: two validly signed different events at one place where
+// neither is a rotation (two establishment events, or two interactions: two
+// signed histories), a conflicting event a witness kept, or a taken
+// establishment event whose key none of seeds derives at its generation. A
+// rotation in one copy where another holds an interaction is not duplicity
+// (section 9); where it replaces an interaction the backup holds, the restore
+// is refused, since it would have to drop what it restores. Refused too: a
+// taken establishment event that carries an owner seal, since ownership
+// changed after the backup and the machine would obey the owner the backup
+// names (ADR-032, ADR-087 decision 3).
+//
+// Enough witnesses must answer holding the log: of the n the backup's log
+// names with a threshold of t, n-t+1, so that one that receipted its newest
+// event answers however the others are blocked. A witness holding nothing
+// does not count, except for a log that is only its inception. Where the
+// witnesses that can be located are too few ever to reach that number, the
+// restore is refused for good rather than asked again.
 func (s *CoreServer) takeTheWitnessedLog(aid string, held []store.EventRecord, identity *store.IdentityState, seeds [][]byte) (*witnessedLog, error) {
 	presented := ownLogForVerification(held)
 	keys := witness.WitnessKeysInForce(presented)
 	if len(keys) == 0 {
 		return &witnessedLog{noWitnesses: true}, nil
 	}
-	copies := witness.ReadWitnessCopies(nil, witness.BootstrapPool(), aid, presented, keys)
-
-	needed := len(keys) - witnessThresholdOfHeld(held) + 1
-	if needed < 1 {
-		needed = 1
-	}
-	if needed > len(keys) {
-		needed = len(keys)
-	}
-	wait := recovery.WaitingForWitnesses{For: "history", Named: len(keys), Needed: needed}
+	copies := map[string][]map[string]interface{}{}
+	asked := map[string]bool{}
+	wait := recovery.WaitingForWitnesses{For: "history", Named: len(keys)}
 	empty := 0
-	var longest []map[string]interface{}
-	for _, c := range copies {
-		switch {
-		case c.Unlocated:
-			wait.Unlocated = append(wait.Unlocated, c.Key)
-			continue
-		case c.Err != "":
-			wait.Unreached = append(wait.Unreached, c.Key)
-			continue
-		}
-		if rival := witness.SignedRival(presented, c.Conflicting); rival != nil {
-			return nil, duplicityAt(presented, rival, "a witness holds a validly signed second event at a place of this identity's log")
-		}
-		if c.State.SN < 0 || len(c.Log) == 0 {
-			empty++
-			continue
-		}
-		copied, why := verifiedCopy(aid, c.Log)
-		if copied == nil {
-			wait.Unreached = append(wait.Unreached, c.Key+" ("+why+")")
-			continue
-		}
-		wait.Answered++
-		for _, other := range [][]map[string]interface{}{presented, longest} {
-			if d := firstDifference(other, copied); d >= 0 {
-				return nil, duplicityAt(other, copied[d], "two validly signed different events stand at one place of this identity's log")
+	ask := func(keys []string, current []map[string]interface{}) error {
+		var fresh []string
+		for _, k := range keys {
+			if !asked[k] {
+				asked[k] = true
+				fresh = append(fresh, k)
 			}
 		}
-		if len(copied) > len(longest) {
-			longest = copied
+		for _, c := range witness.ReadWitnessCopies(nil, witness.BootstrapPool(), aid, current, fresh) {
+			switch {
+			case c.Unlocated:
+				wait.Unlocated = append(wait.Unlocated, c.Key)
+				continue
+			case c.Err != "":
+				wait.Unreached = append(wait.Unreached, c.Key)
+				continue
+			}
+			if rival := witness.SignedRival(current, c.Conflicting); rival != nil {
+				return duplicityAt(current, rival, "a witness holds a validly signed second event at a place of this identity's log")
+			}
+			if c.State.SN < 0 || len(c.Log) == 0 {
+				empty++
+				continue
+			}
+			copied, why := verifiedCopy(aid, c.Log)
+			if copied == nil {
+				wait.Unreached = append(wait.Unreached, c.Key+" ("+why+")")
+				continue
+			}
+			copies[c.Key] = copied
 		}
+		return nil
 	}
-	firstRestore := len(held) == 1 && wait.Answered == 0 && empty >= needed
-	if wait.Answered < needed && !firstRestore {
-		wait.Reason = fmt.Sprintf("%d of the %d witnesses this identity names answered holding its key log, "+
-			"and %d must, so that one that holds its newest event is among them", wait.Answered, wait.Named, needed)
-		if len(wait.Unlocated) > 0 {
-			wait.Reason += fmt.Sprintf(". No address is known for %s: this Identity Agent finds witnesses only "+
-				"in the registry it was given, so those cannot be asked from here", strings.Join(wait.Unlocated, ", "))
+	if err := ask(keys, presented); err != nil {
+		return nil, err
+	}
+
+	wait.Needed = len(keys) - witnessThresholdOfHeld(held) + 1
+	if wait.Needed < 1 {
+		wait.Needed = 1
+	}
+	if wait.Needed > len(keys) {
+		wait.Needed = len(keys)
+	}
+	wait.Answered = len(copies)
+	firstRestore := len(held) == 1 && wait.Answered == 0 && empty >= wait.Needed
+	if wait.Answered < wait.Needed && !firstRestore {
+		return nil, tooFewAnswered(wait)
+	}
+
+	if err := judgedAll(presented, copies); err != nil {
+		return nil, err
+	}
+
+	// The establishment chain a threshold of witnesses holds, then the
+	// interactions after it.
+	current := presented
+	for {
+		inForce := witness.WitnessKeysInForce(current)
+		if err := ask(inForce, current); err != nil {
+			return nil, err
 		}
-		if len(wait.Unreached) > 0 {
-			wait.Reason += fmt.Sprintf(". Not reached: %s", strings.Join(wait.Unreached, ", "))
+		bt := witnessThresholdOfRecords(current)
+		next, holders, from := nextEstablishment(current, copies, inForce)
+		if next < 0 {
+			break
 		}
-		wait.Reason += ". Nothing has been restored from what is still to come; ask again when they can be reached"
-		return nil, &recovery.ErrWaitingForWitnesses{WaitingForWitnesses: wait}
+		if holders < bt {
+			wait.Reason = fmt.Sprintf("a witness holds an establishment event at %d of this identity's key log that "+
+				"%d of the %d witnesses then in force hold, and %d must, to say whether it is in force. "+
+				"Nothing has been restored yet; ask again when more of them hold it", next, holders, len(inForce), bt)
+			return nil, &recovery.ErrWaitingForWitnesses{WaitingForWitnesses: wait}
+		}
+		current = from[:next+1]
+	}
+	// Witnesses a rotation taken added were asked as it was taken.
+	if err := judgedAll(presented, copies); err != nil {
+		return nil, err
+	}
+	for _, c := range copies {
+		if len(c) > len(current) && consistentPrefix(current, c) {
+			run := len(current)
+			for run < len(c) && !eventOf(c[run]).establishment() {
+				run++
+			}
+			if run > len(current) {
+				current = c[:run]
+			}
+		}
 	}
 
 	out := &witnessedLog{}
-	if len(longest) > len(presented) {
-		out.beyond = longest[len(presented):]
+	if len(current) > len(presented) {
+		out.beyond = current[len(presented):]
+	}
+	for _, rec := range out.beyond {
+		if ev := eventOf(rec); ev.establishment() && carriesAnOwnerSeal(ev) {
+			return nil, &recovery.ErrOwnershipChangedSinceBackup{At: ev.sn(), Digest: witness.EventDigestOf(rec)}
+		}
 	}
 	if len(seeds) > 0 && identity != nil {
 		if err := s.keysAreThisSeeds(identity, out.beyond, seeds); err != nil {
@@ -121,6 +185,144 @@ func (s *CoreServer) takeTheWitnessedLog(aid string, held []store.EventRecord, i
 		}
 	}
 	return out, nil
+}
+
+// tooFewAnswered is the wait for witnesses to answer, or, where the witnesses
+// that can be located are too few ever to answer in enough number, the
+// refusal for good.
+func tooFewAnswered(wait recovery.WaitingForWitnesses) error {
+	wait.Reason = fmt.Sprintf("%d of the %d witnesses this identity names answered holding its key log, "+
+		"and %d must, so that one that holds its newest event is among them", wait.Answered, wait.Named, wait.Needed)
+	if len(wait.Unlocated) > 0 {
+		wait.Reason += fmt.Sprintf(". No address is known for %s: this Identity Agent finds witnesses only "+
+			"in the registry it was given, so those cannot be asked from here", strings.Join(wait.Unlocated, ", "))
+	}
+	if len(wait.Unreached) > 0 {
+		wait.Reason += fmt.Sprintf(". Not reached: %s", strings.Join(wait.Unreached, ", "))
+	}
+	if wait.Named-len(wait.Unlocated) < wait.Needed {
+		wait.Reason += ". Too few of them can be found ever to answer in enough number, so this restore cannot " +
+			"finish here. Abandon it on this device, which removes what it wrote, and restore where those " +
+			"witnesses can be found"
+		return &recovery.ErrRestoreCannotFinish{WaitingForWitnesses: wait}
+	}
+	wait.Reason += ". Nothing has been restored from what is still to come; ask again when they can be reached"
+	return &recovery.ErrWaitingForWitnesses{WaitingForWitnesses: wait}
+}
+
+// judgedAll judges the backup's log and every copy against each other.
+func judgedAll(presented []map[string]interface{}, copies map[string][]map[string]interface{}) error {
+	all := [][]map[string]interface{}{presented}
+	for _, c := range copies {
+		all = append(all, c)
+	}
+	for i := range all {
+		for j := i + 1; j < len(all); j++ {
+			if err := judgedTogether(all[i], all[j], i == 0, len(presented)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// judgedTogether refuses two logs that disagree at a place as section 9 and
+// KERI judge it: two establishment events, or two interactions, are two
+// signed histories. A rotation where the other holds an interaction is a
+// recovery and not duplicity, unless the interaction is one the backup holds
+// (backupFirst, below held): the restore would have to drop it.
+func judgedTogether(a, b []map[string]interface{}, backupFirst bool, held int) error {
+	d := firstDifference(a, b)
+	if d < 0 {
+		return nil
+	}
+	ea, eb := eventOf(a[d]), eventOf(b[d])
+	if ea.establishment() == eb.establishment() {
+		return duplicityAt(a, b[d], "two validly signed different events stand at one place of this identity's key log")
+	}
+	if backupFirst && d < held {
+		return &recovery.ErrDuplicitousHistory{Duplicity: recovery.Duplicity{At: d, Held: ea.raw, Rival: eb.raw,
+			Why: "a recovery rotation made after this backup replaces events the backup holds; this restore " +
+				"does not drop restored events, so it cannot take that history"}}
+	}
+	return nil
+}
+
+// consistentPrefix is whether c holds every event of current at its place.
+func consistentPrefix(current, c []map[string]interface{}) bool {
+	if len(c) < len(current) {
+		return false
+	}
+	return firstDifference(current, c) < 0
+}
+
+// nextEstablishment is the first establishment event after current that a
+// copy consistent with current holds, how many of inForce hold that very event
+// at that place, and a copy holding it. -1 where no copy holds one.
+func nextEstablishment(current []map[string]interface{}, copies map[string][]map[string]interface{}, inForce []string) (int, int, []map[string]interface{}) {
+	at, digest := -1, ""
+	var from []map[string]interface{}
+	for _, c := range copies {
+		if !consistentPrefix(current, c) {
+			continue
+		}
+		for i := len(current); i < len(c); i++ {
+			if eventOf(c[i]).establishment() {
+				if at < 0 || i < at {
+					at, digest, from = i, witness.EventDigestOf(c[i]), c
+				}
+				break
+			}
+		}
+	}
+	if at < 0 {
+		return -1, 0, nil
+	}
+	holders := 0
+	for _, k := range inForce {
+		if c, ok := copies[k]; ok && len(c) > at && witness.EventDigestOf(c[at]) == digest &&
+			firstDifference(from[:at], c[:at]) < 0 {
+			holders++
+		}
+	}
+	return at, holders, from
+}
+
+// carriesAnOwnerSeal is whether an establishment event names owners: an event
+// seal ({i, s, d}) in its anchors is read as an owner seal in an establishment
+// event of an identity (ADR-032, ADR-087 decision 1).
+func carriesAnOwnerSeal(ev keyEvent) bool {
+	for _, a := range ev.A {
+		var seal map[string]interface{}
+		if json.Unmarshal(a, &seal) != nil {
+			continue
+		}
+		_, i := seal["i"]
+		_, sn := seal["s"]
+		_, d := seal["d"]
+		if i && sn && d && len(seal) == 3 {
+			return true
+		}
+	}
+	return false
+}
+
+// witnessThresholdOfRecords is witnessThresholdOfHeld for verified records.
+func witnessThresholdOfRecords(records []map[string]interface{}) int {
+	for i := len(records) - 1; i >= 0; i-- {
+		ev := eventOf(records[i])
+		if !ev.establishment() {
+			continue
+		}
+		var body map[string]interface{}
+		if json.Unmarshal([]byte(ev.raw), &body) == nil {
+			if n := thresholdOf(body["bt"]); n >= 1 {
+				return n
+			}
+		}
+		return 1
+	}
+	return 1
 }
 
 // keysAreThisSeeds refuses, as duplicity, an establishment event among beyond
@@ -138,11 +340,9 @@ func (s *CoreServer) keysAreThisSeeds(identity *store.IdentityState, beyond []ma
 		at := store.IdentityState{DerivationIndex: identity.DerivationIndex, KeyGeneration: gen, PublicKey: ev.key()}
 		ours := false
 		for _, seed := range seeds {
-			if len(seed) > 0 {
-				if _, err := identitySigningSeedFrom(&at, seed); err == nil {
-					ours = true
-					break
-				}
+			if seedMakesKey(&at, seed) {
+				ours = true
+				break
 			}
 		}
 		if !ours {
@@ -191,10 +391,8 @@ func (s *CoreServer) adoptTheWitnessedLog(aid string) (*recovery.BeyondBackup, e
 	}
 	var seeds [][]byte
 	if !identity.HandedOver {
-		if root, rerr := secureenclave.LoadRootSeed(s.DataDir); rerr == nil {
-			if _, kerr := identitySigningSeedFrom(identity, root); kerr == nil {
-				seeds = [][]byte{root}
-			}
+		if root, rerr := secureenclave.LoadRootSeed(s.DataDir); rerr == nil && seedMakesKey(identity, root) {
+			seeds = [][]byte{root}
 		}
 	}
 	got, err := s.takeTheWitnessedLog(aid, held, identity, seeds)
@@ -222,7 +420,44 @@ func (s *CoreServer) adoptTheWitnessedLog(aid string) (*recovery.BeyondBackup, e
 	if err := s.DataStore.SaveIdentity(*identity); err != nil {
 		return nil, fmt.Errorf("move the identity to the witnessed tip: %w", err)
 	}
-	return beyondOf(got.beyond, len(held)), nil
+	beyond := beyondOf(got.beyond, len(held))
+	beyond.NotOnThisDevice = s.anchorsNotOnThisDevice(got.beyond)
+	return beyond, nil
+}
+
+// anchorsNotOnThisDevice lists each anchor of the installed events that no
+// restored record matches. An event seal is matched where it names a
+// credential this device holds; nothing else is restored with the key events.
+func (s *CoreServer) anchorsNotOnThisDevice(beyond []map[string]interface{}) []recovery.AdoptedAnchor {
+	var out []recovery.AdoptedAnchor
+	for _, rec := range beyond {
+		ev := eventOf(rec)
+		for _, a := range ev.A {
+			anchor := recovery.AdoptedAnchor{SN: ev.sn(), Event: witness.EventDigestOf(rec), Kind: "data"}
+			var seal struct {
+				I string `json:"i"`
+				D string `json:"d"`
+			}
+			var asMap map[string]interface{}
+			_ = json.Unmarshal(a, &asMap)
+			switch {
+			case asMap != nil && iacrypto.IsKeysetSeal(asMap):
+				anchor.Kind = "messaging keys"
+			case json.Unmarshal(a, &seal) == nil && seal.I != "" && seal.D != "":
+				anchor.Kind, anchor.Names = "event seal", seal.I+" "+seal.D
+				if s.holdsCredential(seal.I) || s.holdsCredential(seal.D) {
+					continue
+				}
+			}
+			out = append(out, anchor)
+		}
+	}
+	return out
+}
+
+func (s *CoreServer) holdsCredential(said string) bool {
+	c, err := s.DataStore.GetCredential(said)
+	return err == nil && c != nil
 }
 
 // beyondOf counts what the witnessed log holds after the first held events.
@@ -293,10 +528,11 @@ func witnessThresholdOfHeld(held []store.EventRecord) int {
 // keyEvent is a record's event as published.
 type keyEvent struct {
 	raw string
-	T   string   `json:"t"`
-	S   string   `json:"s"`
-	K   []string `json:"k"`
-	N   []string `json:"n"`
+	T   string            `json:"t"`
+	S   string            `json:"s"`
+	K   []string          `json:"k"`
+	N   []string          `json:"n"`
+	A   []json.RawMessage `json:"a"`
 }
 
 func eventOf(rec map[string]interface{}) keyEvent {
@@ -329,9 +565,33 @@ func (e keyEvent) key() string {
 	return e.K[0]
 }
 
+// nextDigest is the classical next-key commitment: n's first digest. ADR-061
+// section 6 fixes the order, n = [classical next, post-quantum next], and the
+// core writes it so (postQuantumPreRotationAt). A digest does not say what it
+// is a digest of, so the order is what tells them apart; ownRotationKeys
+// checks this digest against the key the seed derives before any rotation is
+// made from it, so a log that broke the order is refused there, not rotated.
 func (e keyEvent) nextDigest() string {
 	if len(e.N) == 0 {
 		return ""
 	}
 	return e.N[0]
+}
+
+// seedMakesKey is whether seed makes identity's key in force at its index and
+// generation, by the signer's own derivation (identitySigningSeedFrom), the
+// keys compared as key bytes, whatever spelling the event used.
+func seedMakesKey(identity *store.IdentityState, seed []byte) bool {
+	if len(seed) == 0 || identity.PublicKey == "" {
+		return false
+	}
+	at := *identity
+	at.PublicKey = ""
+	derived, err := identitySigningSeedFrom(&at, seed)
+	if err != nil {
+		return false
+	}
+	pub := ed25519.NewKeyFromSeed(derived).Public().(ed25519.PublicKey)
+	same, _, _, err := recovery.PublicKeysEqual(identity.PublicKey, recovery.NormalizePublicKeyB64(pub))
+	return err == nil && same
 }

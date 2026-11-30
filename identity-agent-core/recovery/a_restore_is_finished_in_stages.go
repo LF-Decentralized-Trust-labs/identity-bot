@@ -48,6 +48,30 @@ func (e *ErrDuplicitousHistory) Error() string {
 	return fmt.Sprintf("this identity's key log is duplicitous at %d, so it is not restored: %s", e.At, e.Why)
 }
 
+// ErrOwnershipChangedSinceBackup refuses a restore whose witnessed history,
+// after the backup, holds an establishment event naming owners: ownership
+// changed after the backup was made, and the restored machine would obey the
+// owner the backup names. A newer backup is what restores it.
+type ErrOwnershipChangedSinceBackup struct {
+	At     int    `json:"at"`
+	Digest string `json:"digest"`
+}
+
+func (e *ErrOwnershipChangedSinceBackup) Error() string {
+	return fmt.Sprintf("this identity's ownership changed after this backup was made: its key log names "+
+		"owners again at %d (%s). Restored, this machine would obey the owner the backup names. "+
+		"Restore a backup made after that event", e.At, e.Digest)
+}
+
+// ErrRestoreCannotFinish refuses for good a restore whose identity's
+// witnesses cannot be found in enough number ever to answer. It is final, not
+// a wait: the person abandons the restore (Service.Abandon).
+type ErrRestoreCannotFinish struct{ WaitingForWitnesses }
+
+func (e *ErrRestoreCannotFinish) Error() string {
+	return "this recovery cannot finish on this Identity Agent: " + e.Reason
+}
+
 // WaitingForWitnesses is what an activation waits on, with what a screen
 // needs to say it.
 type WaitingForWitnesses struct {
@@ -85,6 +109,22 @@ type BeyondBackup struct {
 	Interactions  int `json:"interactions"`
 	// WitnessedTip is the place of the witnessed log's newest event.
 	WitnessedTip int `json:"witnessed_tip"`
+	// NotOnThisDevice are the anchors of those events that no restored record
+	// matches: things made after the backup that are not on this device, such
+	// as a credential issued since, which this machine cannot revoke.
+	NotOnThisDevice []AdoptedAnchor `json:"not_on_this_device,omitempty"`
+}
+
+// AdoptedAnchor is one anchor of an event installed from the witnesses.
+type AdoptedAnchor struct {
+	// SN and Event are the place and digest of the event that carries it.
+	SN    int    `json:"sn"`
+	Event string `json:"event"`
+	// Kind is "event seal" (a seal naming another event, such as a
+	// credential's), "messaging keys", or "data".
+	Kind string `json:"kind"`
+	// Names is what an event seal names: its identifier and digest.
+	Names string `json:"names,omitempty"`
 }
 
 // WitnessCheck is what a restore gives CheckWitnessedLog before anything is
@@ -111,6 +151,10 @@ func (s *Service) recordWaiting(rec *sessionRecord, err error) {
 	case errors.As(err, &dup):
 		s.mu.Lock()
 		rec.Session.Waiting, rec.Session.WaitingFor, rec.Session.Duplicity = err.Error(), nil, &dup.Duplicity
+		s.mu.Unlock()
+	case isARefusal(err):
+		s.mu.Lock()
+		rec.Session.Waiting, rec.Session.WaitingFor, rec.Session.Duplicity = err.Error(), nil, nil
 		s.mu.Unlock()
 	default:
 		return
@@ -182,12 +226,20 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 	return &done, nil
 }
 
+// isARefusal is a refusal a restore answers with as it is: the ownership
+// changed, or it cannot finish here.
+func isARefusal(err error) bool {
+	var owned *ErrOwnershipChangedSinceBackup
+	var cannot *ErrRestoreCannotFinish
+	return errors.As(err, &owned) || errors.As(err, &cannot)
+}
+
 // passOrRetry passes a wait or a refusal on as it is, and makes anything else
 // an error the session stays open through.
 func passOrRetry(err error) error {
 	var waiting *ErrWaitingForWitnesses
 	var dup *ErrDuplicitousHistory
-	if errors.As(err, &waiting) || errors.As(err, &dup) {
+	if errors.As(err, &waiting) || errors.As(err, &dup) || isARefusal(err) {
 		return err
 	}
 	return &ErrRestoreCanBeRetried{Err: err}
@@ -277,7 +329,7 @@ func (s *Service) rotateTheRestoredIdentity(sessionID string, rec *sessionRecord
 		}
 		var waiting *ErrWaitingForWitnesses
 		var dup *ErrDuplicitousHistory
-		if errors.As(err, &waiting) || errors.As(err, &dup) {
+		if errors.As(err, &waiting) || errors.As(err, &dup) || isARefusal(err) {
 			s.recordWaiting(rec, err)
 			return err
 		}

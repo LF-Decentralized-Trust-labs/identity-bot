@@ -15,6 +15,7 @@ import (
 
 	"identity-agent-core/backup"
 	"identity-agent-core/drivers"
+	"identity-agent-core/iacrypto"
 	"identity-agent-core/keriengine"
 	"identity-agent-core/login"
 	"identity-agent-core/recovery"
@@ -325,6 +326,10 @@ func TestARestoreAfterInteractionsTakesTheWitnessedLogAndRotatesFromItsTip(t *te
 	if !strings.Contains(strings.Join(sess.Warnings, " "), "2 event(s)") {
 		t.Fatalf("the person is not told: %v", sess.Warnings)
 	}
+	// What those interactions anchored is not on this device, and is listed.
+	if got := sess.WitnessedBeyondBackup.NotOnThisDevice; len(got) != 2 || got[0].Kind != "data" || got[0].SN != 1 {
+		t.Fatalf("the anchors made after the backup are not listed: %+v", got)
+	}
 	events, _ := restored.DataStore.GetEvents(aid)
 	if len(events) != 4 || events[3].EventType != "rot" {
 		t.Fatalf("restored log %d events, last %q; want icp, ixn, ixn, rot", len(events), events[len(events)-1].EventType)
@@ -506,9 +511,11 @@ func TestARestoreOfAnIdentityNoWitnessHasYetTakenGoesOn(t *testing.T) {
 	}
 }
 
-// A witness the identity names that the registry does not list is not found,
-// and the restore says so, by key, rather than only that it could not reach it.
-func TestARestoreSaysWhichWitnessesItCannotFind(t *testing.T) {
+// A witness the identity names that the registry does not list is not found.
+// With none of its witnesses findable the restore can never finish here: it is
+// refused for good, saying which witness and that the restore can be
+// abandoned, not asked again.
+func TestARestoreWhoseWitnessesCannotBeFoundIsRefusedForGood(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
 	bob := startPeer(t, "bob")
@@ -519,13 +526,78 @@ func TestARestoreSaysWhichWitnessesItCannotFind(t *testing.T) {
 	pointThePoolAt(t, map[*peerAgent]string{})
 	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine))
 	var body struct {
-		Waiting recovery.WaitingForWitnesses `json:"waiting_for"`
+		Cannot recovery.WaitingForWitnesses `json:"cannot_finish"`
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &body)
-	if w.Code != http.StatusServiceUnavailable || len(body.Waiting.Unlocated) != 1 ||
-		body.Waiting.Unlocated[0] != bob.witnessKey || !strings.Contains(w.Body.String(), "No address is known") {
-		t.Fatalf("the restore does not say which witness it cannot find: %d %s", w.Code, w.Body)
+	if w.Code != http.StatusConflict || len(body.Cannot.Unlocated) != 1 || body.Cannot.Unlocated[0] != bob.witnessKey ||
+		!strings.Contains(body.Cannot.Reason, "Abandon") {
+		t.Fatalf("the restore was not refused for good, naming the witness: %d %s", w.Code, w.Body)
 	}
+	theStoreIsEmpty(t, restored)
+}
+
+// The owner changed after the backup: a rotation of the identity names an
+// owner again. The restored machine would obey the backup's owner, so the
+// restore is refused before anything is written, naming the event.
+func TestARestoreIsRefusedWhenOwnershipChangedAfterTheBackup(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	bob := startPeer(t, "bob")
+	machine, ownerSeed := anOwnedMachineWitnessedBy(t, bob)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+
+	keys, err := machine.ownRotationKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, _ := iacrypto.NextKeyDigest(keys.Next)
+	newOwner, _ := keriengine.OwnerSeal("E" + strings.Repeat("N", 43))
+	var seal map[string]interface{}
+	_ = json.Unmarshal(newOwner, &seal)
+	aid := machine.thisIdentityAgentsIdentifier()
+	rotated, err := machine.KeriDriver.RotateToMultisig(aid, []string{keys.Current}, []string{next}, "1", "1",
+		[]interface{}{seal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine.recordOwnRotation(rotated)
+	raw, _ := base64.StdEncoding.DecodeString(rotated.RawBytesB64)
+	if err := bob.takes(t, aid, raw, rotated.Signatures[0]); err != nil {
+		t.Fatal(err)
+	}
+
+	restored := aFreshMachine(t)
+	pointTheBootstrapPoolAt(t, bob.witnessKey, frontOf(t, bob).url)
+	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine))
+	var body struct {
+		Owned recovery.ErrOwnershipChangedSinceBackup `json:"ownership_changed"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &body)
+	if w.Code != http.StatusConflict || body.Owned.At != 1 || body.Owned.Digest == "" {
+		t.Fatalf("a backup from before an ownership change was not refused, naming the event: %d %s", w.Code, w.Body)
+	}
+	theStoreIsEmpty(t, restored)
+}
+
+// A rotation after the backup that one of two witnesses holds, where the
+// threshold is two, is not in force by section 9's rule: the restore waits
+// rather than adopting the longest single copy.
+func TestARestoreDoesNotAdoptARotationTooFewWitnessesHold(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	bob, carol := startPeer(t, "bob"), startPeer(t, "carol")
+	machine, ownerSeed := anOwnedMachineNaming(t, 2, nil, bob, carol)
+	takesTheFounding(t, machine, bob, carol)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+	rotatesAndBobTakesIt(t, machine, bob)
+
+	restored := aFreshMachine(t)
+	pointThePoolAt(t, map[*peerAgent]string{bob: frontOf(t, bob).url, carol: frontOf(t, carol).url})
+	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine))
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "establishment event at 1") {
+		t.Fatalf("a rotation one of two witnesses holds was adopted: %d %s", w.Code, w.Body)
+	}
+	theStoreIsEmpty(t, restored)
 }
 
 // The witness cannot be reached. The restore waits, saying why, and writes
