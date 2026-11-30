@@ -290,6 +290,13 @@ func takeTheWriteLock(tx *sql.Tx, table string) error {
 // Apple systems makes that flush reach the disk and elsewhere changes nothing.
 // The connection is given back with the settings it had.
 func (s *SQLiteStore) durably(do func(tx *sql.Tx) error) error {
+	return s.durablyLocking("owner_log_reservations", false, do)
+}
+
+// durablyLocking is durably, taking the write lock on table. With overwrite,
+// the transaction also runs with secure_delete on, so the content it deletes
+// is overwritten in the store's own file rather than left in free pages.
+func (s *SQLiteStore) durablyLocking(table string, overwrite bool, do func(tx *sql.Tx) error) error {
 	ctx := context.Background()
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
@@ -307,7 +314,16 @@ func (s *SQLiteStore) durably(do func(tx *sql.Tx) error) error {
 	}
 	defer conn.ExecContext(ctx, fmt.Sprintf("PRAGMA fullfsync=%d", hadFull))
 	defer conn.ExecContext(ctx, fmt.Sprintf("PRAGMA synchronous=%d", hadSync))
-	for _, pragma := range []string{"PRAGMA synchronous=FULL", "PRAGMA fullfsync=ON"} {
+	pragmas := []string{"PRAGMA synchronous=FULL", "PRAGMA fullfsync=ON"}
+	if overwrite {
+		var hadSecure int
+		if err := conn.QueryRowContext(ctx, "PRAGMA secure_delete").Scan(&hadSecure); err != nil {
+			return fmt.Errorf("could not open a durable transaction: %w", err)
+		}
+		defer conn.ExecContext(ctx, fmt.Sprintf("PRAGMA secure_delete=%d", hadSecure))
+		pragmas = append(pragmas, "PRAGMA secure_delete=ON")
+	}
+	for _, pragma := range pragmas {
 		if _, err := conn.ExecContext(ctx, pragma); err != nil {
 			return fmt.Errorf("could not open a durable transaction: %w", err)
 		}
@@ -317,8 +333,7 @@ func (s *SQLiteStore) durably(do func(tx *sql.Tx) error) error {
 		return fmt.Errorf("could not open a durable transaction: %w", err)
 	}
 	defer tx.Rollback()
-	// Its one caller writes a reservation.
-	if err := takeTheWriteLock(tx, "owner_log_reservations"); err != nil {
+	if err := takeTheWriteLock(tx, table); err != nil {
 		return fmt.Errorf("could not open a durable transaction: %w", err)
 	}
 	if err := do(tx); err != nil {

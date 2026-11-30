@@ -796,6 +796,22 @@ type Store interface {
 	ReserveOwnerLogPlace(r OwnerLogReservation, m string) (OwnerLogReservation, error)
 	OwnerLogReservations(ownerAID string) ([]OwnerLogReservation, error)
 	KeepOwnerLogEvent(ev EventRecord) error
+	// A founding as the machine keeps it, from offer to its end, and the owner
+	// log it verified; and a founding as the owner's device keeps it. See
+	// a_founding_exchange_is_kept_until_it_ends.go and
+	// a_founding_attempt_is_written_before_anything_is_sent.go.
+	FoundingExchange(id string) (*FoundingExchange, error)
+	LiveFoundingExchange() (*FoundingExchange, error)
+	OfferFoundingExchange(e FoundingExchange) (*FoundingExchange, bool, error)
+	PrepareFoundingExchange(e FoundingExchange) error
+	CommitFoundingExchange(id string, event EventRecord, identity IdentityState, ownerKEL string) error
+	FinishFoundingExchange(id string) error
+	EndFoundingExchange(id string) (*FoundingExchange, error)
+	KeepFoundingOwnerLog(owner, machine, kel string) error
+	FoundingOwnerLogs() (map[string]string, error)
+	SaveFoundingAttempt(a FoundingAttempt) error
+	FoundingAttempt(id string) (*FoundingAttempt, error)
+	FoundingAttempts() ([]FoundingAttempt, error)
 	MarkAdoptedAgentSeen(aid string) error
 	ForgetAdoptedAgent(aid string) error
 	GetIdentity() (*IdentityState, error)

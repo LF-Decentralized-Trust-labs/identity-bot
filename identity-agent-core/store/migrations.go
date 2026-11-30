@@ -1334,13 +1334,82 @@ CREATE TABLE IF NOT EXISTS owner_log_reservations (
 `},
 	{
 		Version:     64,
-		Description: "An identity founded by an exchange keeps the salt its keys are derived through",
+		Description: "A founding is an exchange both sides keep: the machine its exchange and the owner log it verified, the owner's device its attempt, and the founded identity the salt its keys are derived through",
 		SQL: `
 -- ADR-087 Amendment 1 item 4. Every key a founding by an exchange names or
 -- commits to is derived through a founding salt. Kept with the identity from
 -- commit, so a backup of this store carries it and a restore finds the keys.
 -- NULL for an identity that has none, which derives as before.
 ALTER TABLE identity ADD COLUMN founding_salt BLOB;
+
+-- The machine's side (ADR-087 decision 7 and Amendment 1, ADR-034 Amendment
+-- 1). One row per exchange, from offer to its end. Everything but the
+-- identifier, the state and the derivation index is erased when the exchange
+-- ends; after commit only the identifier and the state stay.
+--
+-- state        offered, prepared, committing (the founding is kept and the
+--              rest of the commit is being finished), committed or expired
+--              (which a cancellation is too).
+-- live         1 while the exchange is offered, prepared or committing, and
+--              NULL after: the unique constraint is the rule that a machine
+--              holds one exchange at a time.
+-- request      the request to prepare exactly as received.
+CREATE TABLE IF NOT EXISTS founding_exchanges (
+    exchange_id         TEXT PRIMARY KEY,
+    state               TEXT NOT NULL,
+    live                INTEGER UNIQUE,
+    derivation_index    INTEGER NOT NULL,
+    salt                BLOB,
+    challenge           TEXT NOT NULL DEFAULT '',
+    offer               TEXT NOT NULL DEFAULT '',
+    expected            TEXT NOT NULL DEFAULT '',
+    request             BLOB,
+    signed_text         TEXT NOT NULL DEFAULT '',
+    claimer_signature   TEXT NOT NULL DEFAULT '',
+    founder_signature   TEXT NOT NULL DEFAULT '',
+    claimer_kel         TEXT NOT NULL DEFAULT '',
+    founder_kel         TEXT NOT NULL DEFAULT '',
+    prepared_event      BLOB,
+    prepared_signature  TEXT NOT NULL DEFAULT '',
+    machine_aid         TEXT NOT NULL DEFAULT '',
+    owner_kel           TEXT NOT NULL DEFAULT '',
+    prepared_at         TEXT NOT NULL DEFAULT '',
+    expires_at          TEXT NOT NULL DEFAULT '',
+    ended_at            TEXT NOT NULL DEFAULT ''
+);
+
+-- The owner log a machine verified at founding, kept and served beside its
+-- own so the proof of ownership can be found again (ADR-087 decision 4).
+CREATE TABLE IF NOT EXISTS founding_owner_logs (
+    owner_aid    TEXT PRIMARY KEY,
+    machine_aid  TEXT NOT NULL,
+    kel          TEXT NOT NULL,
+    kept_at      TEXT NOT NULL DEFAULT ''
+);
+
+-- The owner's device's side (ADR-087 decision 7). An attempt is written
+-- before anything is sent, and each step is written before it is taken.
+CREATE TABLE IF NOT EXISTS founding_attempts (
+    attempt_id         TEXT PRIMARY KEY,
+    exchange_id        TEXT NOT NULL DEFAULT '',
+    machine_url        TEXT NOT NULL,
+    claimer_aid        TEXT NOT NULL DEFAULT '',
+    owner_aid          TEXT NOT NULL DEFAULT '',
+    kind               TEXT NOT NULL DEFAULT '',
+    params             TEXT NOT NULL DEFAULT '',
+    offer              TEXT NOT NULL DEFAULT '',
+    prepare_request    BLOB,
+    checked_event      BLOB,
+    checked_signature  TEXT NOT NULL DEFAULT '',
+    machine_aid        TEXT NOT NULL DEFAULT '',
+    anchor_said        TEXT NOT NULL DEFAULT '',
+    expires_at         TEXT NOT NULL DEFAULT '',
+    standing           TEXT NOT NULL DEFAULT '',
+    state              TEXT NOT NULL,
+    error              TEXT NOT NULL DEFAULT '',
+    created_at         TEXT NOT NULL DEFAULT '',
+    updated_at         TEXT NOT NULL DEFAULT ''
+);
 `},
 }
 
