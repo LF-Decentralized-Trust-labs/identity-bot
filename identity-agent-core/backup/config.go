@@ -143,10 +143,12 @@ type StatusResponse struct {
 	Protection      string `json:"protection,omitempty"`
 	// VerifiedBy says how the newest archive was verified, or is empty when
 	// it was not. "this-device-key": reopened with a key this device holds.
-	// "content-key-at-creation": on a machine with owners, decrypted with its
-	// content key before that key was wiped, which proves it decrypts and
-	// holds what was collected, and not that an owner's key opens it or that
-	// a copy at a destination is still intact.
+	// "content-key-at-creation": on a machine with owners, checked while it
+	// still held the content key, before that key was discarded: the writer's
+	// mark checks, the body decrypts and holds what was collected, and for an
+	// archive split across holders every way to reassemble the key gives it
+	// back. It does not prove that an owner's key opens the archive, or that a
+	// copy at a destination is still intact.
 	VerifiedBy string `json:"verified_by,omitempty"`
 	// LastCopyOnDeviceAt is when the newest complete archive the export route
 	// wrote was made, or empty when it has written none that is still there.

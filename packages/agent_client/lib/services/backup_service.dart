@@ -138,10 +138,11 @@ class BackupStatus {
   /// How the newest archive was verified, or null when it was not.
   ///
   /// `this-device-key`: reopened with a key the Identity Agent holds.
-  /// `content-key-at-creation`: on a machine with owners, decrypted with its
-  /// content key before that key was sealed to the owners and discarded. That
-  /// proves the archive decrypts and holds what was collected, and not that an
-  /// owner's key opens it or that a copy at a destination is still intact.
+  /// `content-key-at-creation`: on a machine with owners, checked while it
+  /// still held the content key, before that key was discarded. That proves
+  /// the archive decrypts and holds what was collected, and, where it is split
+  /// across holders, that their shares reach the key. It does not prove that
+  /// an owner's key opens it, or that a copy at a destination is still intact.
   final String? verifiedBy;
 
   /// The most recent archive that reached somewhere the loss of this device
