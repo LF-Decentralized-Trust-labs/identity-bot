@@ -20,6 +20,10 @@ type DeltaState struct {
 	ChainDigestQB64  string            `json:"chain_digest_blake3_qb64"`
 	DeltaChainLen    int               `json:"delta_chain_len"`
 	LastCompactionAt string            `json:"last_compaction_at,omitempty"`
+	// OwnerOnlySince is when a full archive on a machine with owners was
+	// first sealed to them alone. A destination whose last full archive is
+	// older is sent a new one.
+	OwnerOnlySince string `json:"owner_only_since,omitempty"`
 }
 
 // Sections every archive carries, whether or not they changed.
@@ -67,6 +71,7 @@ func deltaStateCanonicalJSON(ds DeltaState) ([]byte, error) {
 		LastFullAt       string            `json:"last_full_at"`
 		DeltaChainLen    int               `json:"delta_chain_len"`
 		LastCompactionAt string            `json:"last_compaction_at,omitempty"`
+		OwnerOnlySince   string            `json:"owner_only_since,omitempty"`
 	}
 	keys := make([]string, 0, len(ds.SectionDigests))
 	for k := range ds.SectionDigests {
@@ -82,6 +87,7 @@ func deltaStateCanonicalJSON(ds DeltaState) ([]byte, error) {
 		LastFullAt:       ds.LastFullAt,
 		DeltaChainLen:    ds.DeltaChainLen,
 		LastCompactionAt: ds.LastCompactionAt,
+		OwnerOnlySince:   ds.OwnerOnlySince,
 	})
 }
 
@@ -103,9 +109,28 @@ func (ds *DeltaState) VerifyChain() error {
 	return nil
 }
 
+// Reasons a person gives for an archive, as opposed to the schedule's.
+const (
+	// ReasonAskedFor is a backup a person asked for now, written to this
+	// device only.
+	ReasonAskedFor = "asked_for"
+	// ReasonToCarry is an archive made only to be handed to the caller.
+	//
+	// Neither goes to a destination, so both leave the delta chain as it was:
+	// a chain based on an archive no destination received would have nothing
+	// under it.
+	ReasonToCarry = "to_carry"
+)
+
 // DecideSnapshotType picks full vs delta based on schedule and chain health.
 func DecideSnapshotType(ds DeltaState, reason string, forceFull bool) (string, bool) {
 	if forceFull {
+		return SnapshotFull, false
+	}
+	// An archive a person asked for is one they may keep on its own, and a
+	// delta restores nothing on its own. So it is always full, whatever the
+	// schedule would have made.
+	if reason == ReasonAskedFor || reason == ReasonToCarry {
 		return SnapshotFull, false
 	}
 	now := time.Now().UTC()

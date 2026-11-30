@@ -49,6 +49,15 @@ type ExportResult struct {
 	Tiers        []string
 	SnapshotType string
 
+	// VerifiedAtCreation says the finished bytes were decrypted with the
+	// content key, before it was wiped, and held what was collected. Set only
+	// for an archive whose every slot is sealed to an owner.
+	VerifiedAtCreation bool
+
+	// VerifiedBy says how VerifiedAt was earned (VerifiedByThisDeviceKey or
+	// VerifiedByContentKeyAtCreation), or is empty with it.
+	VerifiedBy string
+
 	// VerifiedAt is set only once the archive has been reopened and its
 	// contents checked. An archive that was never verified leaves this empty,
 	// so "we made a backup" and "we made a backup that opens" stay separable.
@@ -139,6 +148,9 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 	if err != nil {
 		return nil, err
 	}
+	// The content key lives only here: wrapped into the slots, used for the
+	// check at creation, and wiped on every way out.
+	defer wipe(bek)
 
 	ciphertext, payloadNonce, err := EncryptPayload(bek, plainPayload)
 	if err != nil {
@@ -206,8 +218,15 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 		if err != nil {
 			return nil, err
 		}
+		// Held for the check at creation, and wiped on every way out.
+		defer wipe(firstFactor)
 
-		sealedShares, wraps, err := SplitTheWayIn(bek, firstFactor, req.Split)
+		sealedShares, wraps, secrets, err := splitTheWayIn(bek, firstFactor, req.Split)
+		defer func() {
+			for _, sec := range secrets {
+				wipe(sec)
+			}
+		}()
 		if err != nil {
 			return nil, err
 		}
@@ -226,8 +245,9 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 		if err != nil {
 			return nil, err
 		}
-		envCipher, envNonce, err := EncryptPayload(
-			DeriveBootstrapKEKFrom(firstFactor), PadEnvelope(envPlain))
+		bootKEK := DeriveBootstrapKEKFrom(firstFactor)
+		envCipher, envNonce, err := EncryptPayload(bootKEK, PadEnvelope(envPlain))
+		wipe(bootKEK)
 		if err != nil {
 			return nil, err
 		}
@@ -239,7 +259,12 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 		manifest.KeySlots = slots
 		manifest.SlotPolicy = PolicyAND
 
-		return finishArchive(manifest, ciphertext, tiers, snapshotType, req, c.DataDir)
+		result, err := finishArchive(manifest, ciphertext, tiers, snapshotType, req, c.DataDir)
+		seed := wordsSeedOf(req)
+		defer wipe(seed)
+		return checkedAtCreation(result, err, atCreation{
+			bek: bek, collected: bundle, firstFactor: firstFactor, shares: secrets,
+			writer: writerKeyOf(req, c.DataDir), seed: seed})
 	}
 
 	// Under AND, the slots stop holding the payload key and hold this instead.
@@ -358,7 +383,23 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 
 	manifest.KeySlots = append(manifest.KeySlots, req.GuardianSlots...)
 
-	return finishArchive(manifest, ciphertext, tiers, snapshotType, req, c.DataDir)
+	result, err := finishArchive(manifest, ciphertext, tiers, snapshotType, req, c.DataDir)
+	seed := wordsSeedOf(req)
+	defer wipe(seed)
+	return checkedAtCreation(result, err, atCreation{
+		bek: bek, collected: bundle, writer: writerKeyOf(req, c.DataDir), seed: seed})
+}
+
+// checkedAtCreation runs checkAtCreation on what finishArchive produced: the
+// encoded bytes that are returned, and so written and sent, unchanged.
+func checkedAtCreation(result *ExportResult, err error, held atCreation) (*ExportResult, error) {
+	if err != nil {
+		return nil, err
+	}
+	if cerr := checkAtCreation(result, held); cerr != nil {
+		return nil, fmt.Errorf("backup failed verification and was not kept: %w", cerr)
+	}
+	return result, nil
 }
 
 func finishArchive(manifest Manifest, ciphertext []byte, tiers []string,
@@ -506,7 +547,13 @@ func openBootstrapWith(seed []byte, manifest *Manifest) (*WhatTheWordsOpen, erro
 	if err != nil {
 		return nil, err
 	}
+	return openBootstrapWithFactor(firstFactor, manifest)
+}
+
+// openBootstrapWithFactor opens the envelope with the first factor itself.
+func openBootstrapWithFactor(firstFactor []byte, manifest *Manifest) (*WhatTheWordsOpen, error) {
 	bootKEK := DeriveBootstrapKEKFrom(firstFactor)
+	defer wipe(bootKEK)
 	cipher, err := DecodeB64(manifest.BootstrapB64)
 	if err != nil {
 		return nil, fmt.Errorf("read the envelope: %w", err)
