@@ -2527,18 +2527,68 @@ class CoreService {
           'accepted_measurements': acceptedMeasurements,
       }),
     );
+    return _theFoundingAttempt(response, 'Adoption failed');
+  }
+
+  /// Every founding this device has begun, the newest first, each with its
+  /// state: founded, refused, expired, abandoned, or a state it is resumed
+  /// from. A founding is kept by the core before anything is sent to the
+  /// machine, so one interrupted by a restart is listed here.
+  Future<List<Map<String, dynamic>>> foundingAttempts() async {
+    final response = await _client.get(Uri.parse('$baseUrl/api/pairing/attempts'));
+    if (response.statusCode != 200) {
+      throw Exception('Could not list the foundings: ${response.statusCode}');
+    }
+    final body = jsonDecode(response.body) as Map<String, dynamic>;
+    return [
+      for (final a in (body['attempts'] as List? ?? const []))
+        Map<String, dynamic>.from(a as Map),
+    ];
+  }
+
+  /// Resumes a founding from where it stopped. A founding whose machine did
+  /// not answer is asked about again, never treated as failed.
+  Future<Map<String, dynamic>> resumeFoundingAttempt(String attemptId) async {
+    final response = await _client.post(Uri.parse(
+        '$baseUrl/api/pairing/attempts/${Uri.encodeComponent(attemptId)}/resume'));
+    return _theFoundingAttempt(response, 'The founding could not be resumed');
+  }
+
+  /// Gives a founding up at the person's word. Where the owner identity has
+  /// already anchored the machine, the core gives that identity up for good,
+  /// and the next founding names a fresh one.
+  Future<Map<String, dynamic>> abandonFoundingAttempt(String attemptId) async {
+    final response = await _client.post(Uri.parse(
+        '$baseUrl/api/pairing/attempts/${Uri.encodeComponent(attemptId)}/abandon'));
     if (response.statusCode == 200) {
       return jsonDecode(response.body) as Map<String, dynamic>;
     }
+    _throwTheRefusal(response, 'The founding could not be given up');
+  }
+
+  /// A founding's answer: the attempt, with its state. Founded (200), waiting
+  /// to be resumed (202) and expired (410) are states, returned as the
+  /// attempt; a refusal is thrown with the core's words.
+  Map<String, dynamic> _theFoundingAttempt(http.Response response, String what) {
+    if (response.statusCode == 200 || response.statusCode == 202 || response.statusCode == 410) {
+      final body = jsonDecode(response.body) as Map<String, dynamic>;
+      if (body.containsKey('state')) return body;
+    }
+    _throwTheRefusal(response, what);
+  }
+
+  Never _throwTheRefusal(http.Response response, String what) {
     RootSeedRefused.throwIfRefused(response);
-    // The agent's refusals are already written for a person; this only strips
+    // The core's refusals are already written for a person; this only strips
     // the JSON wrapper so a screen does not have to.
     try {
       final body = jsonDecode(response.body) as Map<String, dynamic>;
-      final detail = (body['details'] ?? body['detail'] ?? body['error'] ?? '').toString();
-      throw Exception(detail.isNotEmpty ? detail : 'Adoption failed (${response.statusCode})');
+      final detail =
+          (body['error'] is String && body['state'] == 'refused' ? body['error'] : null) ??
+              body['details'] ?? body['detail'] ?? body['error'] ?? '';
+      throw Exception(detail.toString().isNotEmpty ? detail.toString() : '$what (${response.statusCode})');
     } on FormatException {
-      throw Exception('Adoption failed (${response.statusCode})');
+      throw Exception('$what (${response.statusCode})');
     }
   }
 

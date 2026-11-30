@@ -123,7 +123,26 @@ func (s *Service) ExportWithReason(mnemonic, passphrase, destPath string, tiers 
 	return s.exportWithReason(mnemonic, "", passphrase, destPath, tiers, reason)
 }
 
+// ErrBeingFounded is a backup or export asked of a machine whose founding is
+// under way. The store then holds the founding salt of a prepared founding,
+// which is erased if the founding never commits, and a copy taken now would
+// outlive that erasure (ADR-087 Amendment 1 item 4).
+var ErrBeingFounded = errors.New("this machine is being founded, and takes no backup or export until its founding commits")
+
+// BeingFounded reports whether the store holds a founding exchange that has
+// not ended.
+func (s *Service) BeingFounded() bool {
+	if s.Store == nil {
+		return false
+	}
+	_, err := s.Store.LiveFoundingExchange()
+	return err == nil
+}
+
 func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath string, tiers []string, reason string) (*ExportResult, error) {
+	if s.BeingFounded() {
+		return nil, ErrBeingFounded
+	}
 	start := time.Now()
 	collector := s.Collector()
 	opts := DefaultCollectOptions(tiers)

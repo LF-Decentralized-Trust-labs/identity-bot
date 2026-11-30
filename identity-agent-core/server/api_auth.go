@@ -323,10 +323,15 @@ var publicRoutes = map[string]string{
 	// Unauthenticated for the same reason, and additionally refused unless the
 	// request is genuinely local — the code it returns is meant for this
 	// machine's own screen, not for the network.
-	"POST /api/pairing/offer-this-computer": "a computer with no owner yet issues the claim code shown on its own screen",
-	"GET /api/pairing/this-computer":        "the screen showing that code reads back what has happened to it, before any owner exists",
-	"POST /api/pairing/begin":               "an unpaired computer offers its own public key material so an owner can be sealed into its first event",
-	"POST /api/pairing/complete":            "an unpaired computer founds its identity over that key and seals in who owns it",
+	"POST /api/pairing/offer-this-computer":     "a computer with no owner yet issues the claim code shown on its own screen",
+	"GET /api/pairing/this-computer":            "the screen showing that code reads back what has happened to it, before any owner exists",
+	"POST /api/pairing/begin":                   "an unpaired computer offers its own public key material so an owner can be sealed into its first event",
+	"POST /api/pairing/prepare":                 "an unpaired computer prepares its founding for a claim proved by the claim's own signatures, adding nothing to any log",
+	"POST /api/pairing/complete":                "an unpaired computer commits the founding it prepared, only when the owner's own key log anchors it",
+	"GET /api/pairing/exchanges/{id}":           "anybody may ask what became of a founding; the answer is signed and tells only whether the machine is being founded and the identifier its published log carries",
+	"GET /api/pairing/owner-logs":               "the owner logs a machine founded on, served beside its own: each is the owner identity's own signed log, which anybody resolving that identity reads, and the machine's inception already names it",
+	"POST /api/pairing/cancel":                  "the claimer ends a prepared founding by its own signature",
+	"POST /api/pairing/cancel-on-this-computer": "the person at a computer that showed a pairing code ends its founding from that screen, before any owner exists",
 }
 
 // scopedRoutes are reachable by a caller presenting capability scopes rather

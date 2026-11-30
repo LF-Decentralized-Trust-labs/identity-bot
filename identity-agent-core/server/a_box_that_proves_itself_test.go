@@ -21,9 +21,9 @@ import (
 // adopted has to hand over a report, exactly as a real box does.
 const stubBoxMeasurement = 0x11
 
-func aBoxThatProvesItself(t *testing.T, publicKey, nextPublicKey, backupSigningKey string) string {
+func aBoxThatProvesItself(t *testing.T, publicKey, nextPublicKey, nextPostQuantumDigest, backupSigningKey string) string {
 	t.Helper()
-	bound, err := iacrypto.PairingOfferBinding(publicKey, nextPublicKey, backupSigningKey)
+	bound, err := iacrypto.PairingOfferBinding(publicKey, nextPublicKey, nextPostQuantumDigest, backupSigningKey)
 	if err != nil {
 		t.Fatal(err)
 	}

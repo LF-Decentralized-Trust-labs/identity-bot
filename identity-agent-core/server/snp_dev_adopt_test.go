@@ -28,7 +28,7 @@ func aDevelopmentBoxOffer(t *testing.T) *pairingBeginResponse {
 	nextPublicKey := iacrypto.VerkeyQB64(nextPub)
 	backupSigningKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
 
-	bound, err := iacrypto.PairingOfferBinding(publicKey, nextPublicKey, backupSigningKey)
+	bound, err := iacrypto.PairingOfferBinding(publicKey, nextPublicKey, "EPQ-DIGEST", backupSigningKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,10 +37,11 @@ func aDevelopmentBoxOffer(t *testing.T) *pairingBeginResponse {
 		t.Fatal(err)
 	}
 	return &pairingBeginResponse{
-		PublicKey:        publicKey,
-		NextPublicKey:    nextPublicKey,
-		BackupSigningKey: backupSigningKey,
-		Attestation:      base64.StdEncoding.EncodeToString(report),
+		PublicKey:             publicKey,
+		NextPublicKey:         nextPublicKey,
+		NextPostQuantumDigest: "EPQ-DIGEST",
+		BackupSigningKey:      backupSigningKey,
+		Attestation:           base64.StdEncoding.EncodeToString(report),
 	}
 }
 
@@ -63,7 +64,7 @@ func TestADevelopmentBoxIsAdoptedInADevelopmentBuild(t *testing.T) {
 			"-ldflags \"-X identity-agent-core/buildmode.rawMode=dev\"")
 	}
 	offer := aDevelopmentBoxOffer(t)
-	if err := checkOfferBeforeDelegating(offer, acceptsTheDevelopmentMeasurement, secureenclave.VerifyDevSNPReport); err != nil {
+	if err := checkOfferBeforeAnchoring(offer, acceptsTheDevelopmentMeasurement, secureenclave.VerifyDevSNPReport); err != nil {
 		t.Fatalf("a development build must adopt a development box through the real path: %v", err)
 	}
 }
@@ -78,7 +79,7 @@ func TestProductionRefusesADevelopmentBoxAtAdoption(t *testing.T) {
 	offer := aDevelopmentBoxOffer(t)
 	// verifyChain must never be reached — the debug bit is refused first — so a
 	// verifier that would wrongly accept anything proves the refusal happens earlier.
-	err := checkOfferBeforeDelegating(offer, acceptsTheDevelopmentMeasurement, func([]byte) error { return nil })
+	err := checkOfferBeforeAnchoring(offer, acceptsTheDevelopmentMeasurement, func([]byte) error { return nil })
 	if err == nil {
 		t.Fatal("a production build must refuse a development box")
 	}

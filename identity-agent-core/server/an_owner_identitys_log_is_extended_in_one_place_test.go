@@ -491,9 +491,7 @@ func TestAnOwnerLogThatAlreadyNamesOneIdentityAgentRefusesASecond(t *testing.T) 
 func TestAGivenUpOwnerIdentityAnchorsNothingAndSignsNoOwnerRequestAndStillSignsItsClaim(t *testing.T) {
 	s := withWitnessesStandingIn(adoptingOwner(t))
 	owner := mintedOwnerOf(t, s, machineKindIndividual)
-	if _, err := s.anchorInOwnerLog(owner, aMachine, 0, aMachine); err != nil {
-		t.Fatal(err)
-	}
+	anchoredMachine(t, s, owner, aMachine)
 	signs := `{"owner_aid":"` + owner + `","method":"GET","path":"/api/identity","for":"` + aMachine + `"}`
 	if rec := askToSignAs(t, s, signs); rec.Code != http.StatusOK {
 		t.Fatalf("before it is given up it signs: %d %s", rec.Code, rec.Body.String())
@@ -516,13 +514,15 @@ func TestAGivenUpOwnerIdentityAnchorsNothingAndSignsNoOwnerRequestAndStillSignsI
 	// The claim a machine was told to expect from it is still signed, with
 	// the key that machine will check.
 	id, _, _ := s.DataStore.MachineOwnerIdentity(owner)
-	sig, err := s.signClaim(id.KeyIndex, "challenge", "token", owner, "DOfferedKey")
+	claim, _ := prepareFoundingText(prepareFoundingRequest{AdoptionCode: "token", OwnerAID: owner},
+		pairingBeginResponse{Challenge: "challenge", PublicKey: "DOfferedKey"}, prepareFoundingRole)
+	sig, err := s.signAsOwnerIdentity(owner, claim)
 	if err != nil {
 		t.Fatalf("a given-up owner identity could not sign its claim: %v", err)
 	}
 	pub, _ := s.pairwisePublicKey(id.KeyIndex)
 	verkey, _ := login.DecodeVerkey(pub)
-	if ok, err := login.VerifyString(string(claimSigningInput("challenge", "token", owner, "DOfferedKey")), sig, verkey); err != nil || !ok {
+	if ok, err := login.VerifyString(string(claim), sig, verkey); err != nil || !ok {
 		t.Fatalf("the claim does not verify: %v", err)
 	}
 
@@ -892,6 +892,7 @@ func TestAnUnsignedRowAtAReservedPlaceIsNotTakenForDuplicity(t *testing.T) {
 func TestADuplicitousOwnerIdentitySignsNoRequestToAMachine(t *testing.T) {
 	s := withWitnessesStandingIn(adoptingOwner(t))
 	owner := mintedOwnerOf(t, s, machineKindIndividual)
+	anchoredMachine(t, s, owner, aMachine)
 	signs := `{"owner_aid":"` + owner + `","method":"GET","path":"/api/identity","for":"` + aMachine + `"}`
 	if rec := askToSignAs(t, s, signs); rec.Code != http.StatusOK {
 		t.Fatalf("before it is duplicitous it signs: %d %s", rec.Code, rec.Body.String())

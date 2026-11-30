@@ -256,6 +256,11 @@ func (s *Service) AdoptPairedMachinesAsDestinations() (int, error) {
 
 	machines := make([]machineDestination, 0, len(agents))
 	for _, a := range agents {
+		// A machine that is named and not anchored is never chosen as a
+		// backup destination (ADR-087 decision 14).
+		if a.Standing == "" {
+			continue
+		}
 		machines = append(machines, machineDestination{
 			AID: a.AID, URL: a.URL, Label: a.Label,
 		})

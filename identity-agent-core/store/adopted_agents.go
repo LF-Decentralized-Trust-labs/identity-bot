@@ -66,6 +66,13 @@ type AdoptedAgent struct {
 	OwnerAID   string `json:"owner_aid,omitempty"`
 	OwnerIndex int    `json:"owner_index,omitempty"`
 
+	// Standing is what the founding established: "anchored" where the owner
+	// identity's log anchors the machine's founding, "confirmed" where that
+	// log's witnesses also hold it whole, and empty where the machine is
+	// named and not anchored. A machine with no standing is never treated as
+	// owned (ADR-087 decision 14).
+	Standing string `json:"standing,omitempty"`
+
 	AdoptedAt  string `json:"adopted_at"`
 	LastSeenAt string `json:"last_seen_at,omitempty"`
 }
@@ -91,8 +98,8 @@ func (s *SQLiteStore) SaveAdoptedAgent(a AdoptedAgent) error {
 	_, err := s.db.Exec(`
 		INSERT INTO adopted_agents
 			(aid, signs_as_aid, url, kind, label, sealed, measurement, owner_aid, owner_index,
-			 backup_signing_key_b64, adopted_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))
+			 backup_signing_key_b64, standing, adopted_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))
 		-- Deliberately NOT updating owner_aid or owner_index. They are settled
 		-- when the machine is adopted, and a second adoption quietly rewriting
 		-- them would move a machine to a different identity of this owner's
@@ -103,15 +110,18 @@ func (s *SQLiteStore) SaveAdoptedAgent(a AdoptedAgent) error {
 		-- substitutes the key that every future archive is checked against.
 		-- Only filled where it was empty, so a machine paired before this
 		-- existed can gain one.
+		-- A standing is only ever raised by a founding that checked both logs,
+		-- so a later save that carries none leaves it as it was.
 		ON CONFLICT(aid) DO UPDATE SET
 			url   = excluded.url,
+			standing = CASE WHEN excluded.standing != '' THEN excluded.standing ELSE adopted_agents.standing END,
 			label = CASE WHEN excluded.label != '' THEN excluded.label ELSE adopted_agents.label END,
 			backup_signing_key_b64 = CASE
 				WHEN COALESCE(adopted_agents.backup_signing_key_b64, '') = ''
 				THEN excluded.backup_signing_key_b64
 				ELSE adopted_agents.backup_signing_key_b64 END
 	`, a.AID, a.SignsAsAID, a.URL, a.Kind, a.Label, sealed, a.Measurement,
-		a.OwnerAID, a.OwnerIndex, a.BackupSigningKeyB64, nullIfEmpty(a.AdoptedAt))
+		a.OwnerAID, a.OwnerIndex, a.BackupSigningKeyB64, a.Standing, nullIfEmpty(a.AdoptedAt))
 	if err != nil {
 		return fmt.Errorf("could not record the adopted agent: %w", err)
 	}
@@ -123,7 +133,7 @@ func (s *SQLiteStore) SaveAdoptedAgent(a AdoptedAgent) error {
 func (s *SQLiteStore) ListAdoptedAgents() ([]AdoptedAgent, error) {
 	rows, err := s.db.Query(`
 		SELECT aid, signs_as_aid, url, kind, label, sealed, measurement,
-		       owner_aid, owner_index, COALESCE(backup_signing_key_b64, ''),
+		       owner_aid, owner_index, COALESCE(backup_signing_key_b64, ''), standing,
 		       COALESCE(adopted_at, ''), COALESCE(last_seen_at, '')
 		FROM adopted_agents
 		ORDER BY adopted_at DESC
@@ -138,7 +148,7 @@ func (s *SQLiteStore) ListAdoptedAgents() ([]AdoptedAgent, error) {
 		var a AdoptedAgent
 		var sealed int
 		if err := rows.Scan(&a.AID, &a.SignsAsAID, &a.URL, &a.Kind, &a.Label,
-			&sealed, &a.Measurement, &a.OwnerAID, &a.OwnerIndex, &a.BackupSigningKeyB64,
+			&sealed, &a.Measurement, &a.OwnerAID, &a.OwnerIndex, &a.BackupSigningKeyB64, &a.Standing,
 			&a.AdoptedAt, &a.LastSeenAt); err != nil {
 			return nil, err
 		}

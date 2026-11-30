@@ -313,7 +313,8 @@ func TestAnIdentityAMachineFoundsNamesItsWitnesses(t *testing.T) {
 	// stands in for one that may found.
 	aMachineThatMayFound(t)
 	wit := newStandInWitness(t)
-	machine, srv, code := pairableComputer(t)
+	m := aFoundingMachine(t)
+	machine, code := m.CoreServer, m.offeredFromItsScreen(t)
 	owner := adoptingOwner(t)
 
 	// The owner's identity has to be corroborable for the claim to be accepted
@@ -322,7 +323,7 @@ func TestAnIdentityAMachineFoundsNamesItsWitnesses(t *testing.T) {
 	_ = wit.held
 	wit.mu.Unlock()
 
-	if rec := claimAs(t, owner, srv.URL, code, ""); rec.Code != http.StatusOK {
+	if rec, _ := adopt(t, owner, m.srv.URL, code, ""); rec.Code != http.StatusOK {
 		t.Fatalf("claim failed: %s", rec.Body.String())
 	}
 
@@ -364,10 +365,11 @@ func TestAMachineWithNoWitnessAvailableStillFounds(t *testing.T) {
 	// These run on the machines the platform check refuses, so this
 	// stands in for one that may found.
 	aMachineThatMayFound(t)
-	machine, srv, code := pairableComputer(t)
+	m := aFoundingMachine(t)
+	machine, code := m.CoreServer, m.offeredFromItsScreen(t)
 	owner := adoptingOwner(t)
 
-	if rec := claimAs(t, owner, srv.URL, code, ""); rec.Code != http.StatusOK {
+	if rec, _ := adopt(t, owner, m.srv.URL, code, ""); rec.Code != http.StatusOK {
 		t.Fatalf("a machine that could reach no witness refused to be claimed: %s", rec.Body.String())
 	}
 	if id, _ := machine.DataStore.GetIdentity(); id == nil {

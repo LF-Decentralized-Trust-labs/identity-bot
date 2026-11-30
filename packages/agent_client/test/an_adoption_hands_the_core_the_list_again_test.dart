@@ -18,7 +18,7 @@ void main() {
           paths.add(r.url.path);
           return r.url.path == '/api/measurement-list'
               ? http.Response(jsonEncode({'sequence': 3}), 200)
-              : http.Response(jsonEncode({'ok': true}), 200);
+              : http.Response(jsonEncode({'state': 'founded'}), 200);
         }),
       );
 

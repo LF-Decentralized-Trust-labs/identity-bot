@@ -879,6 +879,10 @@ func (s *CoreServer) Start() error {
 	// this agent is currently reachable.
 	s.restorePairingOffer()
 	s.restoreMintedPairwise()
+	// A founding prepared before this start is loaded only if it checks out,
+	// a commit that stopped partway is finished, and a prepared founding is
+	// ended at its expiry from here on.
+	s.resumeFoundingExchange()
 
 	if s.UpdateService != nil {
 		healthURL := fmt.Sprintf("http://127.0.0.1:%d/api/health", s.Port)
@@ -1361,9 +1365,6 @@ func (s *CoreServer) buildRouterOf(addons []Addon, extras []func(chi.Router)) ch
 		// this one endpoint is reachable without authorisation.
 		r.Get("/provisioning/pairing", s.handleProvisioningPairing)
 		r.Post("/provisioning/expect", s.handleProvisioningExpect)
-		// Adoption: the box generates its own delegated key, the controller
-		// issues the delegation over it. See pairing.go for why the box never
-		// receives a key.
 		// A computer in front of you issues its own claim code, because nothing
 		// provisions a laptop. Safe because a claim must prove control — see
 		// claim_proves_control.go — not because of where this is called from.
@@ -1371,10 +1372,23 @@ func (s *CoreServer) buildRouterOf(addons []Addon, extras []func(chi.Router)) ch
 		// What this computer is showing, and who has said they will claim it.
 		// Local-only: it reports on a secret displayed on its own screen.
 		r.Get("/pairing/this-computer", s.handleThisComputersPairingState)
+		// The machine's side of a founding: offer, prepare, commit, what
+		// became of an exchange, and cancel. See
+		// a_machine_founds_by_prepare_and_commit.go.
 		r.Post("/pairing/begin", s.handlePairingBegin)
+		r.Post("/pairing/prepare", s.handlePairingPrepare)
 		r.Post("/pairing/complete", s.handlePairingComplete)
-		// The owner's side: adopt a box. Owner-only by default.
+		r.Get("/pairing/exchanges/{id}", s.handleFoundingStatus)
+		r.Get("/pairing/owner-logs", s.handleFoundingOwnerLogs)
+		r.Post("/pairing/cancel", s.handleCancelFounding)
+		r.Post("/pairing/cancel-on-this-computer", s.handleCancelFoundingHere)
+		// The owner's side: found a machine, as a job resumed from what it
+		// kept. Owner-only by default. See
+		// an_owners_device_founds_a_machine_by_anchoring_it.go.
 		r.Post("/pairing/adopt", s.handlePairingAdopt)
+		r.Get("/pairing/attempts", s.handleListFoundingAttempts)
+		r.Post("/pairing/attempts/{id}/resume", s.handleResumeFoundingAttempt)
+		r.Post("/pairing/attempts/{id}/abandon", s.handleAbandonFoundingAttempt)
 		// The list of software an owner will adopt a box for: an app hands the
 		// core a candidate bundle and the core checks it with the publisher's
 		// witnesses. See measurement_list_route.go.

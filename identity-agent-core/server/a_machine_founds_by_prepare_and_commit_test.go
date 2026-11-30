@@ -1,0 +1,585 @@
+package server
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"identity-agent-core/backup"
+	"identity-agent-core/drivers"
+	"identity-agent-core/login"
+	"identity-agent-core/ownership"
+	"identity-agent-core/store"
+)
+
+// aClaim is a request to prepare signed as an owner's device signs it, and
+// what it was built from, not yet sent.
+type aClaim struct {
+	req     prepareFoundingRequest
+	offer   pairingBeginResponse
+	attempt store.FoundingAttempt
+}
+
+// claimFor has owner take m's offer, tell m whom to expect, and sign a
+// request to prepare. With separate, the founding names a fresh owner
+// identity beside the claimer.
+func claimFor(t *testing.T, owner *CoreServer, m *foundingMachine, code string, separate bool) aClaim {
+	t.Helper()
+	offer, err := boxPairingBegin(m.srv.Client(), m.srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimer, _, _, err := owner.mintAMachineOwnerIdentity("claimer", machineKindIndividual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := claimer
+	if separate {
+		if x, _, _, err = owner.mintAMachineOwnerIdentity("owner", machineKindIndividual); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := boxExpectOwner(m.srv.Client(), m.srv.URL, code, claimer); err != nil {
+		t.Fatal(err)
+	}
+	a := store.FoundingAttempt{ExchangeID: offer.ExchangeID, MachineURL: m.srv.URL, ClaimerAID: claimer, OwnerAID: x}
+	req, err := owner.signedPrepareRequest(&a, attemptParams{adoptRequest: adoptRequest{AdoptionCode: code}}, *offer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return aClaim{req: *req, offer: *offer, attempt: a}
+}
+
+// post sends body to path at m and returns the status and the answer.
+func post(t *testing.T, m *foundingMachine, path string, body []byte) (int, []byte) {
+	t.Helper()
+	resp, err := m.srv.Client().Post(m.srv.URL+path, "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, out
+}
+
+// prepared sends the claim's request to prepare and reads the answer.
+func (c aClaim) prepare(t *testing.T, m *foundingMachine) (int, preparedFoundingResponse, string) {
+	t.Helper()
+	code, body := post(t, m, "/api/pairing/prepare", mustJSON(t, c.req))
+	var got preparedFoundingResponse
+	_ = json.Unmarshal(body, &got)
+	return code, got, string(body)
+}
+
+// anchorAndCommit checks what was prepared, anchors it as the owner's device
+// does, and presents the owner identity's log at commit.
+func anchorAndCommit(t *testing.T, owner *CoreServer, m *foundingMachine, c aClaim, got preparedFoundingResponse) (int, string) {
+	t.Helper()
+	pf, err := ownership.CheckPreparedFounding([]byte(got.Prepared), ownership.Expected{
+		Key: c.offer.PublicKey, NextKey: c.offer.NextPublicKey, NextPostQuantumDigest: c.offer.NextPostQuantumDigest,
+		Owner: c.attempt.OwnerAID, Witnesses: owner.foundingWitnessRule(attemptParams{}),
+	})
+	if err != nil {
+		t.Fatalf("the prepared founding does not pass the device's check: %v", err)
+	}
+	if _, err := owner.anchorInOwnerLog(c.attempt.OwnerAID, pf.Machine, 0, pf.Machine); err != nil {
+		t.Fatal(err)
+	}
+	code, body := post(t, m, "/api/pairing/complete", mustJSON(t, commitFoundingRequest{
+		ExchangeID: c.offer.ExchangeID, OwnerKEL: owner.kelToPresent(c.attempt.OwnerAID)}))
+	return code, string(body)
+}
+
+// The honest case, end to end, through the real routes: the machine founds
+// only once the owner identity's own log anchors the bytes it prepared, and
+// both sides keep what proves it.
+func TestAMachineFoundsOnlyOnAnAnchoredOwnerLog(t *testing.T) {
+	aMachineThatMayFound(t)
+	m := aFoundingMachine(t)
+	code := m.offeredFromItsScreen(t)
+	owner := adoptingOwner(t)
+
+	rec, a := adopt(t, owner, m.srv.URL, code, "")
+	if rec.Code != http.StatusOK || a.State != store.AttemptFounded {
+		t.Fatalf("an honest founding did not complete: %d %s", rec.Code, rec.Body.String())
+	}
+	founded, err := m.DataStore.GetIdentity()
+	if err != nil || founded == nil || founded.AID != a.MachineAID {
+		t.Fatalf("the machine founded %v, and the device checked %s", founded, a.MachineAID)
+	}
+	if len(founded.FoundingSalt) != backup.FoundingSaltSize || founded.DerivationIndex <= 0 {
+		t.Fatal("the founded identity does not keep the salt and index its keys come from")
+	}
+	if _, err := m.identitySigningSeed(); err != nil {
+		t.Fatalf("the machine cannot sign as what it founded: %v", err)
+	}
+	// The machine keeps the owner log it verified, and serves it beside its own.
+	rec = httptest.NewRecorder()
+	m.handleFoundingOwnerLogs(rec, httptest.NewRequest(http.MethodGet, "/api/pairing/owner-logs", nil))
+	var served struct {
+		OwnerLogs map[string][]map[string]interface{} `json:"owner_logs"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &served)
+	if len(served.OwnerLogs[a.OwnerAID]) != 2 {
+		t.Fatalf("the machine does not serve the owner log it founded on: %s", rec.Body.String())
+	}
+	// The exchange keeps only its identifier and its state.
+	ex, err := m.DataStore.FoundingExchange(a.ExchangeID)
+	if err != nil || ex.State != store.ExchangeCommitted || len(ex.Salt) != 0 || len(ex.Request) != 0 {
+		t.Fatalf("the committed exchange kept more than it may: %+v %v", ex, err)
+	}
+	// Both logs show the machine owned.
+	events, _ := m.DataStore.GetEvents(founded.AID)
+	raw, _ := base64.StdEncoding.DecodeString(events[0].RawBytesB64)
+	machineMsg, _ := drivers.SignedMessage(raw, []string{events[0].CesrSignature})
+	ownerMsgs, _ := drivers.SignedMessagesFromRecords(owner.kelToPresent(a.OwnerAID))
+	if got := ownership.Check(ownership.Log{Messages: [][]byte{machineMsg}}, ownership.Log{Messages: ownerMsgs},
+		ownership.Options{}); !got.Owned() {
+		t.Fatalf("the two logs do not show the machine owned: %s %s", got.Reason, got.Detail)
+	}
+	agents, _ := owner.DataStore.ListAdoptedAgents()
+	if len(agents) != 1 || agents[0].SignsAsAID != founded.AID || agents[0].Standing == "" {
+		t.Fatalf("the device did not record the machine with its standing: %+v", agents)
+	}
+	if sealed, err := m.sealedOwnerAuthority(); err != nil || sealed.AID != a.OwnerAID {
+		t.Fatalf("the machine answers to %v, not the owner identity that anchored it", sealed)
+	}
+}
+
+// Where whoever set the machine up was told which identity may claim it, the
+// founding names a separate owner identity, which anchors; the claimer is
+// named nowhere in what the machine publishes (ADR-038, decision 11). Such a
+// machine can always reach a witness, so both histories are confirmed by one.
+func TestAMachineSomebodyElseSetUpIsOwnedByASeparateOwnerIdentity(t *testing.T) {
+	aMachineThatMayFound(t)
+	wit := newStandInWitness(t)
+	m := aFoundingMachine(t)
+	owner := adoptingOwner(t)
+	c := claimFor(t, owner, m, "provisioned-token", true)
+	if !m.mustBeCorroborated() {
+		t.Fatal("this machine is not one that refuses an unconfirmed history, so the test proves less")
+	}
+	for _, aid := range []string{c.attempt.ClaimerAID, c.attempt.OwnerAID} {
+		wit.mu.Lock()
+		wit.held[aid] = owner.kelToPresent(aid)
+		wit.mu.Unlock()
+		wit.receipts(t, aid)
+	}
+	status, got, body := c.prepare(t, m)
+	if status != http.StatusOK {
+		t.Fatalf("a provisioned prepare was refused: %d %s", status, body)
+	}
+	if strings.Contains(got.Prepared, c.attempt.ClaimerAID) {
+		t.Fatal("the prepared inception names the identity the provider was told")
+	}
+	if status, body := anchorAndCommit(t, owner, m, c, got); status != http.StatusOK {
+		t.Fatalf("a provisioned commit was refused: %d %s", status, body)
+	}
+	if id, _, _ := owner.DataStore.MachineOwnerIdentity(c.attempt.ClaimerAID); id.AnchoredM != "" {
+		t.Fatal("the claimer anchored the machine; the founding owner anchors it")
+	}
+	if sealed, err := m.sealedOwnerAuthority(); err != nil || sealed.AID != c.attempt.OwnerAID {
+		t.Fatalf("the machine answers to %v, not the founding owner", sealed)
+	}
+}
+
+// Where whoever set a machine up was told the claimer, the owner's device
+// always names a fresh owner identity beside it, and accepts a founding only
+// with witnesses it knows; a computer paired from its own screen may name none.
+func TestTheDeviceNamesAFreshOwnerWhereAProviderWasToldTheClaimer(t *testing.T) {
+	owner := adoptingOwner(t)
+	claimer, _, err := owner.mintAnIdentityToClaimAMachineWith(machineKindOrganisation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, a := adopt(t, owner, "http://127.0.0.1:1", "token", claimer)
+	if rec.Code != http.StatusAccepted || a.ClaimerAID != claimer || a.OwnerAID == claimer || a.OwnerAID == "" {
+		t.Fatalf("the device did not name a fresh owner beside the claimer: %d %s", rec.Code, rec.Body.String())
+	}
+	if rule := owner.foundingWitnessRule(attemptParams{adoptRequest: adoptRequest{OwnerAID: claimer}}); rule.NoneAllowed {
+		t.Fatal("a provisioned founding with no witnesses would be accepted")
+	}
+	if rule := owner.foundingWitnessRule(attemptParams{}); !rule.NoneAllowed || rule.LeastThreshold != 1 {
+		t.Fatal("a computer paired from its own screen with no network could not be founded")
+	}
+}
+
+// Prepare adds nothing to any log, answers the same signed text with the same
+// bytes, and refuses a different signed text for the same exchange.
+func TestPrepareAddsNothingAndAnswersARepeatWithTheSameBytes(t *testing.T) {
+	aMachineThatMayFound(t)
+	m := aFoundingMachine(t)
+	code := m.offeredFromItsScreen(t)
+	owner := adoptingOwner(t)
+	c := claimFor(t, owner, m, code, false)
+
+	status, first, body := c.prepare(t, m)
+	if status != http.StatusOK || first.Identifier == "" || first.ExpiresAt == "" {
+		t.Fatalf("an honest prepare was refused: %d %s", status, body)
+	}
+	if id, _ := m.DataStore.GetIdentity(); id != nil {
+		t.Fatal("prepare founded an identity")
+	}
+	if events, _ := m.DataStore.GetEvents(first.Identifier); len(events) != 0 {
+		t.Fatal("prepare added the inception to a log")
+	}
+	status, again, _ := c.prepare(t, m)
+	if status != http.StatusOK || again != first {
+		t.Fatalf("a repeated prepare was not answered with the same bytes: %d", status)
+	}
+	other := c
+	other.req.OwnerAgentEndpoint = "http://elsewhere.example"
+	text, _ := prepareFoundingText(other.req, c.offer, prepareFoundingRole)
+	other.req.OwnerSignature, _ = owner.signAsOwnerIdentity(c.attempt.ClaimerAID, text)
+	if status, _, body := other.prepare(t, m); status != http.StatusConflict {
+		t.Fatalf("a different signed text for a prepared exchange was not refused: %d %s", status, body)
+	}
+}
+
+// A request to prepare with a field outside the table, at any depth the table
+// covers, or a key repeated anywhere, is refused; the claim token is checked
+// before any of that, so a caller without it learns nothing of the rest.
+func TestARequestToPrepareCarriesOnlyTheFieldsItSigns(t *testing.T) {
+	aMachineThatMayFound(t)
+	m := aFoundingMachine(t)
+	code := m.offeredFromItsScreen(t)
+	owner := adoptingOwner(t)
+	c := claimFor(t, owner, m, code, true)
+	honest := mustJSON(t, c.req)
+
+	with := func(path []string, key string, v interface{}) []byte {
+		var obj map[string]interface{}
+		_ = json.Unmarshal(honest, &obj)
+		at := obj
+		for _, p := range path {
+			at = at[p].(map[string]interface{})
+		}
+		at[key] = v
+		return mustJSON(t, obj)
+	}
+	for name, body := range map[string][]byte{
+		"a field of the founding before":    with(nil, "found_as_root", true),
+		"a delegation":                      with(nil, "dip_event", map[string]string{"t": "dip"}),
+		"a field inside the founding owner": with([]string{"founded_owner"}, "role", "claimer"),
+		"a field inside the owner's keys":   with([]string{"owner_did"}, "extra", "x"),
+		"a repeated key": bytes.Replace(honest, []byte(`"owner_aid":`),
+			[]byte(`"owner_oobi":"x","owner_oobi":"y","owner_aid":`), 1),
+	} {
+		if status, out := post(t, m, "/api/pairing/prepare", body); status != http.StatusBadRequest {
+			t.Errorf("%s was not refused: %d %s", name, status, out)
+		}
+	}
+	var obj map[string]interface{}
+	_ = json.Unmarshal(with(nil, "found_as_root", true), &obj)
+	obj["adoption_code"] = "WRONG"
+	if status, _ := post(t, m, "/api/pairing/prepare", mustJSON(t, obj)); status != http.StatusForbidden {
+		t.Fatalf("a wrong claim token was not the first refusal: %d", status)
+	}
+	if id, _ := m.DataStore.LiveFoundingExchange(); id == nil || id.State != store.ExchangeOffered {
+		t.Fatal("a refused request moved the exchange")
+	}
+}
+
+// A prepare naming any exchange but the one offered is refused.
+func TestAPrepareForAnotherExchangeIsRefused(t *testing.T) {
+	aMachineThatMayFound(t)
+	m := aFoundingMachine(t)
+	code := m.offeredFromItsScreen(t)
+	owner := adoptingOwner(t)
+	c := claimFor(t, owner, m, code, false)
+	c.req.ExchangeID = "another-exchange"
+	text, _ := prepareFoundingText(c.req, c.offer, prepareFoundingRole)
+	c.req.OwnerSignature, _ = owner.signAsOwnerIdentity(c.attempt.ClaimerAID, text)
+	if status, _, body := c.prepare(t, m); status != http.StatusConflict {
+		t.Fatalf("a prepare for another exchange was answered: %d %s", status, body)
+	}
+}
+
+// A commit is refused unless the owner identity's own log anchors the exact
+// bytes prepared, and the log is the one verified at prepare; the old request
+// shape is told what to update.
+func TestACommitNeedsTheOwnerLogToAnchorThePreparedBytes(t *testing.T) {
+	aMachineThatMayFound(t)
+	m := aFoundingMachine(t)
+	code := m.offeredFromItsScreen(t)
+	owner := adoptingOwner(t)
+	c := claimFor(t, owner, m, code, false)
+	_, got, _ := c.prepare(t, m)
+
+	if status, body := post(t, m, "/api/pairing/complete", mustJSON(t, map[string]interface{}{
+		"found_as_root": true, "adoption_code": code, "owner_aid": c.attempt.ClaimerAID})); status != http.StatusBadRequest ||
+		!strings.Contains(string(body), "update_needed") {
+		t.Fatalf("the old founding request was not told to update: %d %s", status, body)
+	}
+	notAnchored := mustJSON(t, commitFoundingRequest{ExchangeID: c.offer.ExchangeID, OwnerKEL: owner.kelToPresent(c.attempt.OwnerAID)})
+	if status, body := post(t, m, "/api/pairing/complete", notAnchored); status != http.StatusForbidden {
+		t.Fatalf("a commit whose owner log anchors nothing founded: %d %s", status, body)
+	}
+	// Another identity of the same device anchors the same bytes: not the
+	// owner the founding names, and not the log verified at prepare.
+	other, _, _, _ := owner.mintAMachineOwnerIdentity("other", machineKindIndividual)
+	if _, err := owner.anchorInOwnerLog(other, got.Identifier, 0, got.Identifier); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := post(t, m, "/api/pairing/complete", mustJSON(t, commitFoundingRequest{
+		ExchangeID: c.offer.ExchangeID, OwnerKEL: owner.kelToPresent(other)})); status != http.StatusForbidden {
+		t.Fatalf("another identity's anchor founded the machine: %d %s", status, body)
+	}
+	if id, _ := m.DataStore.GetIdentity(); id != nil {
+		t.Fatal("a refused commit founded an identity")
+	}
+	if status, body := anchorAndCommit(t, owner, m, c, got); status != http.StatusOK {
+		t.Fatalf("the honest commit was refused: %d %s", status, body)
+	}
+	// Asked again after it succeeded, it answers with the founded identity.
+	if status, body := post(t, m, "/api/pairing/complete", notAnchored); status != http.StatusOK ||
+		!strings.Contains(body2s(body), got.Identifier) {
+		t.Fatalf("a repeated commit was not answered with the founded identity: %d %s", status, body)
+	}
+}
+
+func body2s(b []byte) string { return string(b) }
+
+// The answer about an exchange is signed with the offer's backup signing key
+// for every state, unknown included, and a device reads nothing from an
+// answer that is not.
+func TestTheAnswerAboutAnExchangeIsSigned(t *testing.T) {
+	aMachineThatMayFound(t)
+	m := aFoundingMachine(t)
+	code := m.offeredFromItsScreen(t)
+	owner := adoptingOwner(t)
+	c := claimFor(t, owner, m, code, false)
+	ask := func(id string) (string, string) {
+		a := store.FoundingAttempt{ExchangeID: id, MachineURL: m.srv.URL, Offer: string(mustJSON(t, c.offer))}
+		st, ident, err := owner.askWhatBecameOfIt(&a, m.srv.Client())
+		if err != nil {
+			t.Fatalf("the answer about %s did not check: %v", id, err)
+		}
+		return st, ident
+	}
+	if st, _ := ask("never-offered"); st != "unknown" {
+		t.Fatalf("an unknown exchange was answered %q", st)
+	}
+	if st, _ := ask(c.offer.ExchangeID); st != store.ExchangeOffered {
+		t.Fatalf("an offered exchange was answered %q", st)
+	}
+	_, got, _ := c.prepare(t, m)
+	if st, _ := ask(c.offer.ExchangeID); st != store.ExchangePrepared {
+		t.Fatalf("a prepared exchange was answered %q", st)
+	}
+	anchorAndCommit(t, owner, m, c, got)
+	if st, ident := ask(c.offer.ExchangeID); st != store.ExchangeCommitted || ident != got.Identifier {
+		t.Fatalf("a committed exchange was answered %q %q", st, ident)
+	}
+
+	// A forged answer, and a replayed one, are read as no answer.
+	text, _ := foundingStatusText(c.offer.ExchangeID, "", "", "n1", store.ExchangeExpired)
+	forger := bytes.Repeat([]byte{9}, 32)
+	forged, _ := login.SignString(string(text), forger)
+	if _, _, err := checkTheStatusAnswer(c.offer.BackupSigningKey, c.offer.ExchangeID, "n1", string(text), forged); err == nil {
+		t.Fatal("an answer signed by another key was believed")
+	}
+	if _, _, err := checkTheStatusAnswer(c.offer.BackupSigningKey, c.offer.ExchangeID, "n2", string(text), forged); err == nil {
+		t.Fatal("an answer to another nonce was believed")
+	}
+}
+
+// A prepared founding is cancelled only by the claimer whose key the machine
+// accepted, and a cancelled founding is never committed.
+func TestACancelledFoundingIsNeverCommitted(t *testing.T) {
+	aMachineThatMayFound(t)
+	m := aFoundingMachine(t)
+	code := m.offeredFromItsScreen(t)
+	owner := adoptingOwner(t)
+	c := claimFor(t, owner, m, code, false)
+	_, got, _ := c.prepare(t, m)
+
+	text, _ := cancelFoundingText(c.offer.Challenge, c.offer.ExchangeID, c.attempt.ClaimerAID)
+	stranger, _ := login.SignString(string(text), bytes.Repeat([]byte{3}, 32))
+	if status, _ := post(t, m, "/api/pairing/cancel", mustJSON(t, map[string]string{
+		"exchange_id": c.offer.ExchangeID, "signature": stranger})); status != http.StatusForbidden {
+		t.Fatalf("a stranger's cancellation was accepted: %d", status)
+	}
+	sig, _ := owner.signAsOwnerIdentity(c.attempt.ClaimerAID, text)
+	if status, body := post(t, m, "/api/pairing/cancel", mustJSON(t, map[string]string{
+		"exchange_id": c.offer.ExchangeID, "signature": sig})); status != http.StatusOK || !strings.Contains(string(body), "expired") {
+		t.Fatalf("the claimer's cancellation was refused: %d %s", status, body)
+	}
+	if status, body := anchorAndCommit(t, owner, m, c, got); status != http.StatusGone {
+		t.Fatalf("a cancelled founding was committed: %d %s", status, body)
+	}
+	if id, _ := m.DataStore.GetIdentity(); id != nil {
+		t.Fatal("a cancelled founding founded an identity")
+	}
+	if _, told := expectedAdoptionTold(); told {
+		t.Fatal("the machine still counts as told after the founding ended")
+	}
+}
+
+func expectedAdoptionTold() (string, bool) {
+	_, owner, told := expectedAdoption()
+	return owner, told
+}
+
+// A prepared founding past its expiry is ended, its salt and event erased,
+// and never committed whatever the clock later reads.
+func TestAFoundingPastItsExpiryIsNeverCommitted(t *testing.T) {
+	aMachineThatMayFound(t)
+	m := aFoundingMachine(t)
+	code := m.offeredFromItsScreen(t)
+	owner := adoptingOwner(t)
+	c := claimFor(t, owner, m, code, false)
+	_, got, _ := c.prepare(t, m)
+	itExpired(t, m, c.offer.ExchangeID)
+
+	if status, body := anchorAndCommit(t, owner, m, c, got); status != http.StatusGone {
+		t.Fatalf("an expired founding was committed: %d %s", status, body)
+	}
+	ex, _ := m.DataStore.FoundingExchange(c.offer.ExchangeID)
+	if ex.State != store.ExchangeExpired || len(ex.Salt) != 0 || len(ex.PreparedEvent) != 0 || ex.DerivationIndex == 0 {
+		t.Fatalf("the expired exchange was not erased as it must be: %+v", ex)
+	}
+	if status, _, _ := c.prepare(t, m); status != http.StatusGone {
+		t.Fatalf("a prepare repeated after expiry was not answered as expired: %d", status)
+	}
+}
+
+// itExpired moves a prepared exchange's expiry into the past, as a day
+// passing would.
+func itExpired(t *testing.T, m *foundingMachine, id string) {
+	t.Helper()
+	db := m.DataStore.(*store.SQLiteStore).DB()
+	if _, err := db.Exec(`UPDATE founding_exchanges SET prepared_at = '2026-01-01T00:00:00Z',
+		expires_at = '2026-01-02T00:00:00Z' WHERE exchange_id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A machine restarted between prepare and commit keeps the founding it
+// prepared, loads it only once it checks out, and commits it; a kept exchange
+// that does not check out is ended as expired.
+func TestAKeptFoundingIsLoadedAfterARestartOnlyIfItChecksOut(t *testing.T) {
+	aMachineThatMayFound(t)
+	m := aFoundingMachine(t)
+	code := m.offeredFromItsScreen(t)
+	owner := adoptingOwner(t)
+	c := claimFor(t, owner, m, code, false)
+	_, got, _ := c.prepare(t, m)
+
+	m.restart(t)
+	if _, owner, told := expectedAdoption(); !told || owner != c.attempt.ClaimerAID {
+		t.Fatal("a machine holding a prepared founding does not count as told after a restart")
+	}
+	if status, _, _ := c.prepare(t, m); status != http.StatusOK {
+		t.Fatalf("the same prepare after a restart was not answered with the same event: %d", status)
+	}
+	if status, body := anchorAndCommit(t, owner, m, c, got); status != http.StatusOK {
+		t.Fatalf("the kept founding was not committed after a restart: %d %s", status, body)
+	}
+
+	// A kept exchange whose signed text is not the one its request builds.
+	m2 := aFoundingMachine(t)
+	code2 := m2.offeredFromItsScreen(t)
+	c2 := claimFor(t, owner, m2, code2, false)
+	c2.prepare(t, m2)
+	db := m2.DataStore.(*store.SQLiteStore).DB()
+	if _, err := db.Exec(`UPDATE founding_exchanges SET signed_text = 'tampered' WHERE exchange_id = ?`, c2.offer.ExchangeID); err != nil {
+		t.Fatal(err)
+	}
+	m2.restart(t)
+	if ex, _ := m2.DataStore.FoundingExchange(c2.offer.ExchangeID); ex.State != store.ExchangeExpired || len(ex.Salt) != 0 {
+		t.Fatalf("a kept founding that does not check out was loaded: %+v", ex)
+	}
+}
+
+// While a founding is under way the machine takes no backup and no export,
+// whose copy of the store would outlive the erasure of its salt.
+func TestAMachineBeingFoundedTakesNoBackup(t *testing.T) {
+	aMachineThatMayFound(t)
+	m := aFoundingMachine(t)
+	if _, err := boxPairingBegin(m.srv.Client(), m.srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	svc := backup.NewService(m.DataDir, m.DataStore)
+	if _, err := svc.Export("", "", t.TempDir()+"/a.iab", nil); !errors.Is(err, backup.ErrBeingFounded) {
+		t.Fatalf("a machine being founded exported: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	m.handleBackupTrigger(rec, httptest.NewRequest(http.MethodPost, "/api/backup/trigger", nil))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("a machine being founded took a backup: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// While a founding is prepared the provisioning routes say so: the offer
+// reports it, the same expectation is answered as held, and another refused.
+func TestTheProvisioningRoutesSayAFoundingIsPrepared(t *testing.T) {
+	aMachineThatMayFound(t)
+	m := aFoundingMachine(t)
+	code := m.offeredFromItsScreen(t)
+	owner := adoptingOwner(t)
+	c := claimFor(t, owner, m, code, false)
+	c.prepare(t, m)
+	m.EndpointService = nil
+	pairingOnce.Lock()
+	pairingOnce.offer = &pairingOffer{AID: "EPAIRWISE"}
+	pairingOnce.Unlock()
+	rec := httptest.NewRecorder()
+	m.handleProvisioningPairing(rec, httptest.NewRequest(http.MethodGet, "/api/provisioning/pairing", nil))
+	if !strings.Contains(rec.Body.String(), `"founding":"prepared"`) {
+		t.Fatalf("the offer does not say a founding is prepared: %s", rec.Body.String())
+	}
+	m.knowsItsAddress(t)
+	if status, body := post(t, m, "/api/provisioning/expect", mustJSON(t, map[string]string{
+		"claim_token": code, "owner_aid": c.attempt.ClaimerAID})); status != http.StatusOK || !strings.Contains(string(body), "already_held") {
+		t.Fatalf("the same expectation was not answered as held: %d %s", status, body)
+	}
+	if status, _ := post(t, m, "/api/provisioning/expect", mustJSON(t, map[string]string{
+		"claim_token": code, "owner_aid": "EANOTHER"})); status != http.StatusConflict {
+		t.Fatalf("another expectation was not refused: %d", status)
+	}
+}
+
+// An owner identity signs an owner request only for a machine its own log
+// anchors (ADR-087 decision 14).
+func TestAnOwnerIdentitySignsOnlyForAMachineItAnchors(t *testing.T) {
+	aMachineThatMayFound(t)
+	m := aFoundingMachine(t)
+	code := m.offeredFromItsScreen(t)
+	owner := adoptingOwner(t)
+	rec, a := adopt(t, owner, m.srv.URL, code, "")
+	if rec.Code != http.StatusOK {
+		t.Fatal(rec.Body.String())
+	}
+	sign := func(ownerAID, target string) int {
+		body := map[string]interface{}{"owner_aid": ownerAID, "method": "GET", "path": "/api/x",
+			"body_b64": ""}
+		if target != "-" {
+			body["for"] = target
+		}
+		r, _ := ownerCall(t, owner, http.MethodPost, "/api/machines/owner/sign", mustJSON(t, body), owner.handleSignAsAMachineOwner)
+		return r.Code
+	}
+	if code := sign(a.OwnerAID, "-"); code != http.StatusOK {
+		t.Fatalf("the owner identity could not sign for the machine it anchors: %d", code)
+	}
+	// A machine named by an owner seal, and recorded, that the owner
+	// identity's log does not anchor.
+	named, _, _, _ := owner.mintAMachineOwnerIdentity("named", machineKindIndividual)
+	if err := owner.DataStore.SaveAdoptedAgent(store.AdoptedAgent{AID: "ENAMED", SignsAsAID: "ENAMED", URL: "http://x",
+		OwnerAID: named}); err != nil {
+		t.Fatal(err)
+	}
+	if code := sign(named, "ENAMED"); code != http.StatusForbidden {
+		t.Fatalf("an owner identity signed for a machine it does not anchor: %d", code)
+	}
+	if code := sign(named, "-"); code != http.StatusConflict {
+		t.Fatalf("a machine named and not anchored was taken as the default target: %d", code)
+	}
+}

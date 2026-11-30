@@ -135,6 +135,10 @@ func (s *CoreServer) handleBackupExport(w http.ResponseWriter, r *http.Request) 
 	}
 	req.DestPath = filepath.Join(s.DataDir, "exports", name)
 	result, err := s.backupService().ExportWithSeed(req.Mnemonic, seed, req.Passphrase, req.DestPath, req.Tiers)
+	if errors.Is(err, backup.ErrBeingFounded) {
+		writeError(w, http.StatusConflict, "This machine is being founded", err.Error())
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Export failed", err.Error())
 		return
@@ -403,6 +407,10 @@ func (s *CoreServer) handleBackupTrigger(w http.ResponseWriter, r *http.Request)
 	// something that will skip quietly minutes later. That is how backups went
 	// un-taken for as long as they did: this route always answered
 	// "scheduled", and the only trace of the truth was a log line.
+	if s.backupService().BeingFounded() {
+		writeError(w, http.StatusConflict, "This machine is being founded", backup.ErrBeingFounded.Error())
+		return
+	}
 	if sch := s.backupService().Scheduler; sch != nil {
 		if err := sch.CanRun(); err != nil {
 			writeError(w, http.StatusConflict, "This agent cannot take a backup", err.Error())

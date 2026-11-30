@@ -3,7 +3,6 @@ package server
 import (
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"log"
 
@@ -56,74 +55,6 @@ func newPairingChallenge() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-// claimSigningInput is the exact bytes a claimant signs when it names no
-// separate owner.
-//
-// Every field that decides the outcome is in here. Leaving any of them out
-// would let that field be swapped after the fact by anything sitting between
-// the two parties, while the signature still verified — the offered key being
-// the one that matters, since substituting it is how an attacker gets a machine
-// to answer to keys of their own choosing.
-//
-// Serialised through encoding/json with sorted keys rather than assembled by
-// hand, so the two sides cannot drift apart over a separator.
-//
-// These bytes are fixed. A claim that names a separate owner signs the two
-// inputs below instead, and neither of them can ever equal this one: each
-// carries a field this one lacks.
-func claimSigningInput(challenge, token, ownerAID, offeredPublicKey string) []byte {
-	b, _ := json.Marshal(map[string]string{
-		"challenge":          challenge,
-		"claim_token":        token,
-		"machine_public_key": offeredPublicKey,
-		"owner_aid":          ownerAID,
-	})
-	return b
-}
-
-// claimNamingAnOwnerSigningInput is what a claimant signs when its claim names
-// a separate owner for what the machine founds (ADR-038, Amendment 1).
-//
-// The claim's own fields, and the owner's identifier beside them. The owner
-// decides the outcome as much as the offered key does, so it is signed for the
-// same reason: without it, anything between the two parties could replace the
-// owner with an identity of its own, or remove it so that the claiming identity
-// is sealed as owner after all, and the claim would still verify.
-func claimNamingAnOwnerSigningInput(challenge, token, claimerAID, offeredPublicKey, foundedOwnerAID string) []byte {
-	b, _ := json.Marshal(map[string]string{
-		"challenge":          challenge,
-		"claim_token":        token,
-		"founded_owner_aid":  foundedOwnerAID,
-		"machine_public_key": offeredPublicKey,
-		"owner_aid":          claimerAID,
-	})
-	return b
-}
-
-// foundedOwnerRole is the role a separately named owner signs under. It is in
-// what the owner signs so that a signature made as an owner can never be
-// offered as a claim, nor a claim's as an owner's.
-const foundedOwnerRole = "founded_owner"
-
-// foundedOwnerSigningInput is what a separately named owner signs (ADR-038,
-// Amendment 1).
-//
-// The same exchange the claim signs, with two things said outright: that this
-// identity is signing as the owner of what is founded, and which identity is
-// making the claim it agrees to be named in. An owner that signed only the
-// exchange would have agreed to be named by whoever presented its signature.
-func foundedOwnerSigningInput(challenge, token, claimerAID, offeredPublicKey, foundedOwnerAID string) []byte {
-	b, _ := json.Marshal(map[string]string{
-		"challenge":          challenge,
-		"claim_token":        token,
-		"claimer_aid":        claimerAID,
-		"founded_owner_aid":  foundedOwnerAID,
-		"machine_public_key": offeredPublicKey,
-		"role":               foundedOwnerRole,
-	})
-	return b
-}
-
 // kelToPresent finds the key log for one of this device's own pairwise
 // identities.
 //
@@ -144,55 +75,6 @@ func (s *CoreServer) kelToPresent(aid string) []map[string]interface{} {
 		return kel
 	}
 	return nil
-}
-
-// verifyClaimantControlsTheIdentity is the gate this file exists for.
-//
-// It answers one question — does whoever sent this claim hold the key of the
-// identifier they are claiming as? — and it answers it from the claimant's own
-// key log rather than from anything they simply asserted.
-//
-// The log is not fetched. A key log is self-verifying: each event's identifier
-// is derived from its own content, each names the one before it, and the
-// signatures are checked against the key the log itself puts in force at that
-// point. So a machine with no route to the internet can still establish this,
-// which matters because a computer being set up is exactly the machine most
-// likely to have no working network yet.
-//
-// The limit of not fetching is real and worth naming: a presented log cannot
-// reveal an event that was WITHHELD from it. Somebody who held a key, rotated
-// away from it, and kept the rotation to themselves could present the earlier
-// log and sign with the old key. Only witnesses close that, so the log is then
-// put to the witnesses it designates (theWitnessesDoNotRefuse). What remains is
-// a computer offered from its own screen that can reach no witness, and an
-// identity that named none: there an unconfirmed history is accepted and
-// recorded, and the exposure is bounded by the claim window.
-func (s *CoreServer) verifyClaimantControlsTheIdentity(req pairingCompleteRequest, challenge, offeredPublicKey string) error {
-	if req.OwnerAID == "" {
-		return fmt.Errorf("a claim has to say which identity is making it")
-	}
-	if req.OwnerSignature == "" {
-		return fmt.Errorf("this claim carries no signature, so it proves only that " +
-			"somebody knows the code — not that they hold the identity they are claiming as")
-	}
-	if len(req.OwnerKEL) == 0 {
-		return fmt.Errorf("this claim carries no key log for %s, so there is nothing to "+
-			"check the signature against", req.OwnerAID)
-	}
-	// A claim that names a separate owner signs for that owner too, so the
-	// owner in the request is the one the claimant chose.
-	signed := claimSigningInput(challenge, req.AdoptionCode, req.OwnerAID, offeredPublicKey)
-	if req.FoundedOwner != nil {
-		signed = claimNamingAnOwnerSigningInput(challenge, req.AdoptionCode, req.OwnerAID,
-			offeredPublicKey, req.FoundedOwner.AID)
-	}
-	if err := s.aKeyLogAndSignatureProveControl(req.OwnerAID, req.OwnerPublicKey, req.OwnerKEL,
-		req.OwnerSignature, signed); err != nil {
-		return err
-	}
-	// Authorship is established. Completeness is a different question, and this
-	// is where it is asked — see corroborate_the_claim.go.
-	return s.theWitnessesDoNotRefuse(req.OwnerAID, req.OwnerKEL)
 }
 
 // aKeyLogAndSignatureProveControl checks that a presented key log proves its
@@ -305,44 +187,4 @@ func (s *CoreServer) theWitnessesDoNotRefuse(aid string, kel []map[string]interf
 func (s *CoreServer) mustBeCorroborated() bool {
 	_, live := localPairingOffer()
 	return !live
-}
-
-// verifyTheOwnerBeingSealed checks that the claimant also holds the identity it
-// is naming as the owner of what this machine founds.
-//
-// Separate from the claim itself because they answer different questions. The
-// claim asks whether this is the party the machine was reserved for. This asks
-// whether the identity about to be written into an inception event, permanently,
-// is one the claimant can actually sign as. ADR-038 explains why those are two
-// identities rather than one: the party that reserved the machine knows the
-// first, and would otherwise be able to recognise its own customer in every
-// identity that machine went on to found.
-//
-// An owner sealed on an unproved assertion could be an identity that never
-// agreed to anything — and an owner named at inception can never be replaced.
-// So it is held to the standard the claim is, by the same two checks: its key
-// log proves its own authorship and its signature was made by the key that log
-// puts in force, and the witnesses its log designates are asked whether that
-// log is the whole history. What it signs names its role and the identity
-// making the claim (see foundedOwnerSigningInput), so its agreement is to this
-// claim and no other.
-func (s *CoreServer) verifyTheOwnerBeingSealed(
-	owner *foundedOwner, claimerAID, challenge, adoptionCode, offeredPublicKey string,
-) error {
-	if owner.AID == "" {
-		return fmt.Errorf("an owner has to say which identity it is")
-	}
-	if owner.Signature == "" {
-		return fmt.Errorf("no signature was offered for %s, so naming it as owner "+
-			"asserts control rather than proving it", owner.AID)
-	}
-	if len(owner.KEL) == 0 {
-		return fmt.Errorf("no key log was offered for %s, so there is nothing to check "+
-			"its signature against", owner.AID)
-	}
-	if err := s.aKeyLogAndSignatureProveControl(owner.AID, owner.PublicKey, owner.KEL, owner.Signature,
-		foundedOwnerSigningInput(challenge, adoptionCode, claimerAID, offeredPublicKey, owner.AID)); err != nil {
-		return err
-	}
-	return s.theWitnessesDoNotRefuse(owner.AID, owner.KEL)
 }

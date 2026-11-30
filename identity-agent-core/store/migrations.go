@@ -1387,6 +1387,12 @@ CREATE TABLE IF NOT EXISTS founding_owner_logs (
     kept_at      TEXT NOT NULL DEFAULT ''
 );
 
+-- What a founding established about a machine its owner's device keeps:
+-- anchored or confirmed, and empty where it is named and not anchored, which
+-- is never treated as owned (ADR-087 decision 14). Every machine recorded
+-- before this rule is named and not anchored.
+ALTER TABLE adopted_agents ADD COLUMN standing TEXT NOT NULL DEFAULT '';
+
 -- The owner's device's side (ADR-087 decision 7). An attempt is written
 -- before anything is sent, and each step is written before it is taken.
 CREATE TABLE IF NOT EXISTS founding_attempts (

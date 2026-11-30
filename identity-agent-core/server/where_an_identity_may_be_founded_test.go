@@ -196,12 +196,13 @@ func TestEveryWayAnIdentityCanBeginIsRefusedOnAMachineThatMayNotFound(t *testing
 // the one that replaced the withdrawn design, and it was the way round the gate
 // on the direct route.
 func TestAComputerThatMayNotFoundIsRefusedWhileBeingPaired(t *testing.T) {
-	machine, srv, code := pairableComputer(t)
+	m := aFoundingMachine(t)
+	machine, code := m.CoreServer, m.offeredFromItsScreen(t)
 
 	// The key material exists by this point, which is the honest limit of what
 	// this refuses: the offer and the begin already happened. What it stops is
 	// an identity; the material is discarded unused.
-	_ = beginAt(t, srv.URL)
+	_, _ = boxPairingBegin(m.srv.Client(), m.srv.URL)
 
 	restore := secureenclave.UseFoundingVerdict(func() foundingVerdict {
 		return foundingVerdict{
@@ -212,12 +213,12 @@ func TestAComputerThatMayNotFoundIsRefusedWhileBeingPaired(t *testing.T) {
 	t.Cleanup(restore)
 
 	body := `{"found_as_root":true,"owner_aid":"EOWNER","adoption_code":"` + code + `"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/pairing/complete",
+	req := httptest.NewRequest(http.MethodPost, "/api/pairing/prepare",
 		strings.NewReader(body))
 	req.RemoteAddr = "127.0.0.1:1234"
 	req.Header.Set(LocalOwnerSecretHeader, testOwnerSecret)
 	rec := httptest.NewRecorder()
-	machine.handlePairingComplete(rec, req)
+	machine.handlePairingPrepare(rec, req)
 
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("a computer that cannot prove its software founded its own root "+
