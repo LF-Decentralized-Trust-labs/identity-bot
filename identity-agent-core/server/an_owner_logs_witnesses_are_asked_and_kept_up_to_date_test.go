@@ -19,7 +19,9 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	keri "github.com/grapeid/keri-go"
 
+	"identity-agent-core/drivers"
 	"identity-agent-core/store"
 	"identity-agent-core/witness"
 )
@@ -255,8 +257,15 @@ func TestAnOwnerLogIsNotExtendedWhereItsWitnessHoldsItFurther(t *testing.T) {
 	})
 
 	restored := restoredFrom(t, s, backup)
-	if _, err := restored.anchorInOwnerLog(owner, anotherMachine, 0, anotherMachine); !errors.Is(err, errOwnerLogHeldOtherwise) {
+	_, err = restored.anchorInOwnerLog(owner, anotherMachine, 0, anotherMachine)
+	if !errors.Is(err, errOwnerLogHeldOtherwise) {
 		t.Fatalf("the restored copy extended a log its witness holds further: %v", err)
+	}
+	// The refusal says which witness, where, and the way forward.
+	for _, says := range []string{w.peer.witnessKey, "sequence number 1", "a fresh owner identity takes its place"} {
+		if !strings.Contains(err.Error(), says) {
+			t.Fatalf("the refusal does not say %q: %v", says, err)
+		}
 	}
 	if res, _ := restored.DataStore.OwnerLogReservations(owner); len(res) != 0 {
 		t.Fatalf("%d places were reserved", len(res))
@@ -411,7 +420,13 @@ func TestAnEventKeptAsAPassEndsTheOwnerLogJobIsStillSent(t *testing.T) {
 
 // A witness event at a kept place that proves no second validly signed
 // event there records nothing, since a record of duplicity is permanent.
-// The last case is one that does, to show the others reached the judgement.
+//
+// Three cases are refused before the judgement of two events at one place
+// (drivers.JudgeAtTakenPlace) is asked: an event of another identifier, the
+// device's own kept event replayed, and an event past the kept tip. Two test
+// the judgement itself: a well-formed signature that is wrong for the bytes,
+// and a signature by a key not in force. Each of those is shown to reach it,
+// and to be judged unverified. The last case is one that is a fork.
 func TestNoDuplicityIsRecordedOnAWitnessEventThatProvesNone(t *testing.T) {
 	w := anOwnerLogWitness(t)
 	s, owner := aWitnessedOwner(t, w)
@@ -439,10 +454,21 @@ func TestNoDuplicityIsRecordedOnAWitnessEventThatProvesNone(t *testing.T) {
 		return witness.SignedEvent{RawBytesB64: base64.StdEncoding.EncodeToString(ev.Raw),
 			CesrSignature: ev.Signatures[0], Signatures: ev.Signatures}
 	}
+	// A signature whose bytes are decoded, changed in one byte, and encoded
+	// again under the same two-character code (an indexed signature at index
+	// 0): always a well-formed signature, and always a wrong one.
+	code := theirs.Signatures[0][:2]
+	sigBytes, err := keri.MatterRaw(code, theirs.Signatures[0], ed25519.SignatureSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sigBytes[10] ^= 0xff
+	wrongSig, err := keri.MatterQB64(code, sigBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
 	badSig := signed(theirs)
-	b := []byte(badSig.CesrSignature)
-	b[len(b)/2] ^= 1
-	badSig.CesrSignature, badSig.Signatures = string(b), []string{string(b)}
+	badSig.CesrSignature, badSig.Signatures = wrongSig, []string{wrongSig}
 	_, notInForce, _ := ed25519.GenerateKey(rand.Reader)
 	strangerSig, err := signEventBytes(theirs.Raw, notInForce.Seed())
 	if err != nil {
@@ -455,17 +481,37 @@ func TestNoDuplicityIsRecordedOnAWitnessEventThatProvesNone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, kept := keptOwnerLogMessages(t, s, owner)
+	verified, err := drivers.VerifiedLogOf(owner, kept)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
-		name string
-		held witness.SignedEvent
+		name   string
+		held   witness.SignedEvent
+		judged bool // reaches drivers.JudgeAtTakenPlace
 	}{
-		{"a bad signature", badSig},
-		{"signed by a key not in force", stranger},
-		{"an event of another identifier", signed(elsewhere)},
-		{"the device's own kept event, replayed", signed(mine)},
-		{"an event past the kept tip", signed(beyond)},
+		{"judged: a well-formed wrong signature", badSig, true},
+		{"judged: signed by a key not in force", stranger, true},
+		{"refused before the judgement: an event of another identifier", signed(elsewhere), false},
+		{"refused before the judgement: the device's own kept event, replayed", signed(mine), false},
+		{"refused before the judgement: an event past the kept tip", signed(beyond), false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			if c.judged {
+				raw, _ := base64.StdEncoding.DecodeString(c.held.RawBytesB64)
+				message, err := drivers.SignedMessageAsSent(raw, c.held.Signatures)
+				if err != nil {
+					t.Fatalf("the case does not reach the judgement: %v", err)
+				}
+				ev, err := keri.ParseEvent(message)
+				if err != nil || ev.Identifier != owner || ev.SN != 1 {
+					t.Fatalf("the case does not reach the judgement: %v", err)
+				}
+				if found, _ := drivers.JudgeAtTakenPlace(verified, kept, ev, message); found != drivers.TakenUnverified {
+					t.Fatalf("the judgement found %v, not an unverified event", found)
+				}
+			}
 			s.WitnessService.FetchEvent = func(context.Context, string) (witness.SignedEvent, error) { return c.held, nil }
 			err := s.ownerLogHeldOtherwise(owner, designated, 1, "a witness holds it otherwise")
 			if !errors.Is(err, errOwnerLogHeldOtherwise) || errors.Is(err, store.ErrOwnerIdentityDuplicitous) {
@@ -545,4 +591,112 @@ func TestAnOwnerLogNotYetHeldIsTriedWithAGrowingGapAndLoggedOnce(t *testing.T) {
 	if n := logged.count("do not yet hold its key log whole"); n != 1 {
 		t.Fatalf("the same reason was logged %d times", n)
 	}
+}
+
+// An owner identity recorded as duplicitous between the writer's first check
+// and its reservation, or between its reservation and its signature, as the
+// witnessing worker can record it, has nothing signed: the reservation and
+// the signer each refuse it.
+func TestNothingIsSignedForAnOwnerIdentityMarkedDuplicitousWhileItIsAnchored(t *testing.T) {
+	for _, at := range []ownerLogStep{ownerLogBeforeReserving, ownerLogReserved} {
+		t.Run(string(at), func(t *testing.T) {
+			s := adoptingOwner(t)
+			owner := mintedOwnerOf(t, s, machineKindIndividual)
+			s.ownerLog.stopAt = func(step ownerLogStep) error {
+				if step == at {
+					return s.DataStore.MarkMachineOwnerIdentityDuplicitous(owner, 1)
+				}
+				return nil
+			}
+			if _, err := s.anchorInOwnerLog(owner, aMachine, 0, aMachine); !errors.Is(err, store.ErrOwnerIdentityDuplicitous) {
+				t.Fatalf("anchored for an owner identity marked duplicitous: %v", err)
+			}
+			if kept := keptOwnerLog(t, s, owner); len(kept) != 1 {
+				t.Fatalf("the kept log has %d events", len(kept))
+			}
+			// Marked before the reservation, the place is not reserved either.
+			if res, _ := s.DataStore.OwnerLogReservations(owner); at == ownerLogBeforeReserving && len(res) != 0 {
+				t.Fatalf("%d places were reserved for an owner identity marked duplicitous", len(res))
+			}
+		})
+	}
+}
+
+// A duplicitous owner identity's log is not sent again: its job ends at the
+// next pass, and it is not queued when the core starts (ADR-087 decision 10).
+func TestADuplicitousOwnerLogIsNotSentAgain(t *testing.T) {
+	w := anOwnerLogWitness(t)
+	s, owner := aWitnessedOwner(t, w)
+	w.goesDown()
+	if _, err := s.anchorInOwnerLog(owner, aMachine, 0, aMachine); err != nil {
+		t.Fatal(err)
+	}
+	w.askedWhileDown(t, 2)
+	if err := s.DataStore.MarkMachineOwnerIdentityDuplicitous(owner, 1); err != nil {
+		t.Fatal(err)
+	}
+	w.down.Store(false)
+	pastEveryWait(t)
+	s.witnessOwnLog()
+	afterAPass(t, "the duplicitous log's job ends", func() bool { return !s.ownerLogsWaiting() })
+
+	started := restartedOver(t, s)
+	if started.ownerLogsWaiting() {
+		t.Fatal("a duplicitous owner log was queued when the core started")
+	}
+	if held := w.holds(t, owner); len(held) > 1 {
+		t.Fatalf("the witness was sent %d events of a duplicitous log", len(held))
+	}
+}
+
+// A given-up owner identity's kept events still reach its witnesses: a
+// machine may still publish the event it anchored (ADR-087 decision 7).
+func TestAGivenUpOwnerLogStillReachesItsWitnesses(t *testing.T) {
+	w := anOwnerLogWitness(t)
+	s, owner := aWitnessedOwner(t, w)
+	w.goesDown()
+	ev, err := s.anchorInOwnerLog(owner, aMachine, 0, aMachine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.askedWhileDown(t, 2)
+	if err := s.DataStore.(*store.SQLiteStore).GiveUpMachineOwnerIdentity(owner, aMachine); err != nil {
+		t.Fatal(err)
+	}
+	w.down.Store(false)
+
+	started := restartedOver(t, s)
+	afterAPass(t, "the witness holds the given-up identity's anchor", func() bool {
+		held := w.holds(t, owner)
+		return len(held) == 2 && held[1] == ev.SAID
+	})
+	afterAPass(t, "its job ends", func() bool { return !started.ownerLogsWaiting() })
+}
+
+// A tick starts a pass for an owner log only once it is due: within the gap
+// after a try, no pass is started for it.
+func TestATickStartsAPassForAnOwnerLogOnlyWhenItIsDue(t *testing.T) {
+	w := anOwnerLogWitness(t)
+	s, owner := aWitnessedOwner(t, w)
+	var passes atomic.Int32
+	s.witnessing.passBegun = func(string) { passes.Add(1) }
+	w.goesDown()
+	if _, err := s.anchorInOwnerLog(owner, aMachine, 0, aMachine); err != nil {
+		t.Fatal(err)
+	}
+	afterAPass(t, "a pass found the log not held", func() bool {
+		s.witnessing.witnessMu.Lock()
+		defer s.witnessing.witnessMu.Unlock()
+		return s.witnessing.ownerLogTries[owner].attempts == 1
+	})
+	before := passes.Load()
+	s.witnessOwnLog()
+	// A pass started by the tick begins within milliseconds; none should.
+	time.Sleep(300 * time.Millisecond)
+	if got := passes.Load(); got != before {
+		t.Fatalf("a tick within the gap started %d pass(es)", got-before)
+	}
+	pastEveryWait(t)
+	s.witnessOwnLog()
+	afterAPass(t, "a tick after the gap starts a pass", func() bool { return passes.Load() > before })
 }

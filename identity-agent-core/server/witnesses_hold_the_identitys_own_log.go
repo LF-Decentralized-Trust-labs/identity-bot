@@ -55,6 +55,9 @@ type witnessState struct {
 	// beforeOwnerLogEnds is called by a test just before a pass decides that
 	// an owner identity's job ends.
 	beforeOwnerLogEnds func(owner string)
+	// passBegun is called by a test as a pass takes up an owner identity's
+	// job.
+	passBegun func(owner string)
 }
 
 // ownerLogTry is what passes have found of one owner identity's log: how many
@@ -158,7 +161,18 @@ func (s *CoreServer) witnessOwnerLog(owner string, witnesses []string, toad int)
 // A job not ended is tried again, with a growing gap (ownerLogWait), never
 // given up, and asked for again at every start. A log kept longer since the
 // last try is tried at once. Why it is not held is logged when it changes.
+//
+// The job of a log recorded as duplicitous ends: nothing more is sent as that
+// identity (ADR-087 decision 10), and its witnesses already hold another
+// event where this device's would go.
 func (s *CoreServer) passOwnerLog(ctx context.Context, job witnessJob) {
+	if hook := s.witnessing.passBegun; hook != nil {
+		hook(job.owner)
+	}
+	if s.ownerLogIsDuplicitous(job.owner) {
+		s.dropOwnerLogJob(job.owner)
+		return
+	}
 	if s.ownerLogWaits(job.owner) {
 		return
 	}
@@ -188,6 +202,13 @@ func (s *CoreServer) ownerLogHeldWhole(ctx context.Context, owner string, witnes
 	}
 	tips, silent := s.WitnessService.KelHeldByEach(ctx, owner, witnesses)
 	if at, why := placeHeldOtherwise(kept, tips); at >= 0 {
+		// Judged and recorded under the writer's lock, so a duplicity found
+		// here is never recorded between the writer's checks and its
+		// signature. The reservation and the signer refuse a duplicitous
+		// owner identity as well (ReserveOwnerLogPlace, signReservedOwnerLogEvent).
+		lock, _ := s.ownerLog.writers.LoadOrStore(owner, &sync.Mutex{})
+		lock.(*sync.Mutex).Lock()
+		defer lock.(*sync.Mutex).Unlock()
 		return s.ownerLogHeldOtherwise(owner, witnesses, at, why).Error()
 	}
 	if len(silent) > 0 {
@@ -270,14 +291,47 @@ func ownerLogWait(attempts int) time.Duration { return movedOnWait(attempts) }
 // ownerLogsWaiting says whether an owner identity's log is still to be brought
 // up to date at its witnesses.
 func (s *CoreServer) ownerLogsWaiting() bool {
-	s.witnessing.witnessMu.Lock()
-	defer s.witnessing.witnessMu.Unlock()
-	for _, job := range s.witnessing.witnessJobs {
-		if job.ownerLog {
+	return len(s.ownerLogJobs()) > 0
+}
+
+// ownerLogsDue says whether an owner identity's log waiting for its witnesses
+// is due a try now: its gap has passed, or more has been kept since its last.
+func (s *CoreServer) ownerLogsDue() bool {
+	for _, owner := range s.ownerLogJobs() {
+		if !s.ownerLogWaits(owner) {
 			return true
 		}
 	}
 	return false
+}
+
+// ownerLogJobs is the owner identities whose logs have a job.
+func (s *CoreServer) ownerLogJobs() []string {
+	s.witnessing.witnessMu.Lock()
+	defer s.witnessing.witnessMu.Unlock()
+	var out []string
+	for owner, job := range s.witnessing.witnessJobs {
+		if job.ownerLog {
+			out = append(out, owner)
+		}
+	}
+	return out
+}
+
+// ownerLogIsDuplicitous says whether owner is recorded as duplicitous.
+func (s *CoreServer) ownerLogIsDuplicitous(owner string) bool {
+	id, minted, err := s.DataStore.MachineOwnerIdentity(owner)
+	return err == nil && minted && id.DuplicitousAt != nil
+}
+
+// dropOwnerLogJob ends owner's job without its log being held.
+func (s *CoreServer) dropOwnerLogJob(owner string) {
+	s.witnessing.witnessMu.Lock()
+	defer s.witnessing.witnessMu.Unlock()
+	if s.witnessing.witnessJobs[owner].ownerLog {
+		delete(s.witnessing.witnessJobs, owner)
+	}
+	delete(s.witnessing.ownerLogTries, owner)
 }
 
 // kickWitnessing asks the witnessing worker for one more pass, starting it
@@ -445,8 +499,9 @@ func rawEventsOf(events []store.EventRecord) ([][]byte, error) {
 // would have to hold the next event back for.
 func (s *CoreServer) witnessOwnLog() {
 	// An owner identity's log whose witnesses did not all take it is sent
-	// again on every tick until they do, whatever else there is to send.
-	if s.WitnessService != nil && s.ownerLogsWaiting() {
+	// again until they do: a tick starts a pass for it once its gap has
+	// passed, and not before.
+	if s.WitnessService != nil && s.ownerLogsDue() {
 		s.kickWitnessing()
 	}
 	keeper, ok := s.KeriDriver.(drivers.KELKeeper)

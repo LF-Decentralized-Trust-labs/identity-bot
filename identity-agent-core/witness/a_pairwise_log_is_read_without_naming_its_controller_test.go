@@ -79,3 +79,29 @@ func TestAPairwiseLogIsReadWithItsInceptionAloneAndTheOwnLogIsSigned(t *testing.
 		t.Fatalf("the witness answered %d for the reader's own log", tip.SN)
 	}
 }
+
+// An inception is presented only on a read of the log it founds: a context
+// made for one identity's log, reused for another's read, presents nothing.
+func TestAnInceptionIsPresentedOnlyForTheLogItFounds(t *testing.T) {
+	reader, _ := testService(t)
+	reader.KeyLogOf = func(string) ([][]byte, error) { return [][]byte{[]byte(`{"t":"icp"}`)}, nil }
+	ctx := reader.presentingInception(context.Background(), "EIdentityA")
+	for _, c := range []struct {
+		url     string
+		present bool
+	}{
+		{"http://w.test/witness/kel/EIdentityB/tip?nonce=n", false},
+		{"http://w.test/witness/kel/EIdentityB/event/1", false},
+		{"http://w.test/witness/kel/EIdentityA/tip?nonce=n", true},
+		{"http://w.test/witness/kel/EIdentityA/event/1", true},
+	} {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader.proveRead(req)
+		if got := req.Header.Get(HeaderInception) != ""; got != c.present {
+			t.Fatalf("%s: inception presented %v, want %v", c.url, got, c.present)
+		}
+	}
+}

@@ -179,7 +179,8 @@ func placeHeldOtherwise(kept []string, held map[string]witness.HeldTip) (at int,
 // Each witness is asked for each place with a time of its own, not what is
 // left of the time the tips were asked in.
 func (s *CoreServer) ownerLogHeldOtherwise(owner string, designated []string, at int, why string) error {
-	refused := fmt.Errorf("%w: %s", errOwnerLogHeldOtherwise, why)
+	refused := fmt.Errorf("%w: %s. This device does not extend this owner identity's log again; "+
+		"a fresh owner identity takes its place (ADR-087 decision 10)", errOwnerLogHeldOtherwise, why)
 	events, err := s.DataStore.GetEvents(owner)
 	if err != nil {
 		return refused

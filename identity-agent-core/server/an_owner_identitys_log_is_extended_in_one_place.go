@@ -647,7 +647,14 @@ func (s *CoreServer) reloadOwnerLogs() {
 		}
 		if err == nil {
 			s.servedOwnerLogFollowsTheKeptOne(id.AID)
-			if kel, err := s.KeriDriver.GetKel(name); err != nil {
+			// A duplicitous owner identity's log is not queued: nothing more
+			// is sent as it, and it is not used again (ADR-087 decision 10).
+			// A given-up one is: a machine may still publish the event it
+			// anchored (decision 7), so the events it already kept reach its
+			// witnesses, and its job ends as any other.
+			if id.DuplicitousAt != nil {
+				log.Printf("[owner-log] %s is recorded as duplicitous, so its key log is not sent to its witnesses", id.AID)
+			} else if kel, err := s.KeriDriver.GetKel(name); err != nil {
 				log.Printf("[owner-log] the key log of %s could not be read to queue it for its witnesses: %v", id.AID, err)
 			} else if err := s.queueKeptOwnerLogEvents(id.AID, kel); err != nil {
 				// Not lost: it is asked for again at the next start, and when

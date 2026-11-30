@@ -443,6 +443,9 @@ func (s *Service) presentingInception(ctx context.Context, aid string) context.C
 // has one.
 func (s *Service) proveRead(req *http.Request) {
 	p, ok := req.Context().Value(presentedInception{}).(presented)
+	// Only for the log the request reads: an inception paired with another
+	// identity's read proves nothing, and would show that log to the witness.
+	ok = ok && logRead(req) == p.aid
 	if ok {
 		req.Header.Set(HeaderInception, p.proof)
 		if p.aid != s.ourAID() {
@@ -450,6 +453,17 @@ func (s *Service) proveRead(req *http.Request) {
 		}
 	}
 	s.SignRead(req)
+}
+
+// logRead is the identifier whose key log req reads (/witness/kel/{aid}/...),
+// or "" for a request that reads none.
+func logRead(req *http.Request) string {
+	_, rest, found := strings.Cut(req.URL.Path, "/witness/kel/")
+	if !found {
+		return ""
+	}
+	aid, _, _ := strings.Cut(rest, "/")
+	return aid
 }
 
 // AskedTip is a witness's signed answer with the nonce it was asked with.
