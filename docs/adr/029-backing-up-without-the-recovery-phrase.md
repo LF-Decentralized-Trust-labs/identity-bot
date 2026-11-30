@@ -7,6 +7,7 @@
 **Amended:** 2026-11-15 — a key for each utility app, held in the core (see "Amendment, 2026-11-15: a key for each utility app, held in the core" at the end)
 **Amended:** 2026-11-30 — where an identity has a founding salt, the signing key checked is the one its root seed derives through that salt (see ADR-087 Amendment 1)
 **Amended:** 2026-11-30 — an owned machine sends a destination only what its owners can open, verified at creation (see "Amendment, 2026-11-30: an owned machine sends a destination only what its owners can open" at the end)
+**Amended:** 2026-11-30 — a restore onto a new machine finishes there: the Identity Agent makes the recovery rotation of a key it holds, the owners' seal keys travel in the archive, the contacts check says what it proved, and the machine says what it must be given again (see "Amendment, 2026-11-30: a restore onto a new machine finishes there" at the end)
 
 ## Context
 
@@ -116,3 +117,20 @@ A copy of the backup for the owner's own computer is made the same way (ADR-050 
 ### Consequences
 
 Nothing restores without an owner, which was already so: no restore path ever took a machine's own seed. The machine can no longer reopen what it sends, so its check stops at the content key, before that key is discarded.
+
+## Amendment, 2026-11-30: a restore onto a new machine finishes there
+
+### Context
+
+A recovery was activated only after its rotation was recorded, and the only way to record one extended an identity already on the machine. On a new machine there is none until the recovery is activated, so no restore onto one could finish. The keys an owned machine seals its backups to were kept with where it backs up to, which a restore does not carry, so a restored owned machine sealed to nobody, or to whoever's words opened the archive.
+
+### Decision
+
+- **The rotation follows the restore.** Activation restores the archive first. Where the Identity Agent holds the restored identity's key, as one with owners always does, it then makes the recovery rotation itself, as it makes every rotation of a key it holds (ADR-061): it reveals the key the last establishment event committed to, commits to a fresh pair with the post-quantum commitment, and sends the rotation to the identity's witnesses. The recovery counts as done only then. If the rotation fails, the recovery stays open and activating again writes the same data and asks again. Where the app that signs for the identity holds the key, the restore finishes without a rotation and says so. That app makes any rotation itself, through prepare and commit.
+- **The owners' seal keys travel in the archive.** They are public. They are carried in the encrypted payload as a section of their own, `backup_seal_keys`, a JSON list of base64 X25519 public keys. This needs no new format version, because an archive names and digests every section and a restore passes over a section it does not know. A restore records exactly that set. An archive made before carries none. A restore of one records the restoring owner's key only if that key unwrapped one of the archive's `sealed_x25519_v1` slots. Otherwise it records nothing and says the machine has no key to seal to.
+- **What the contacts check proves.** A contact's pairwise identifier is the digest of an inception over the two keys the root seed derives at its relationship index. The check builds that inception again from the archive's root seed, which on a machine with owners is the machine's and not the owner's words. It compares the identifier with the recorded one, before the wait begins, and refuses the archive on a difference. A contact's own key is not an expectation. A contact with no pairwise identifier is listed as not checked, with the reason, and never counted as checked.
+- **What a restored machine must be given again.** A restored machine does not get back where it backs up to, whether and when it does, or who holds a share of its recovery. The sign-ins to destinations are sealed to the old machine's hardware. The restore records that it was made, and status lists which of these the machine still lacks until each is given again. Where the machine keeps its data on an encrypted volume, its owners are given a way back into it with the restored keys, as adoption gives them.
+
+### Consequences
+
+A restore onto a new machine can be finished with only the calls a client makes. The archive gains one section of public keys. A rotation made from the restored seed cannot protect against whoever else holds that seed. As section 10 of ADR-061 says, rotating protects against losing one key and not the seed. What it does is supersede interactions added after the archive.
