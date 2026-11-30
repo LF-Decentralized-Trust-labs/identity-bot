@@ -2,8 +2,8 @@
 
 **Status:** Accepted
 **Date:** 2026-10-26
-**Amends:** ADR-044 (An authorized controller does the application's work; the owner key does the root of trust)
 **Amended:** 2026-11-30 — a controller may ask for a complete backup that only an owner can open (see Amendment 1)
+**Amends:** ADR-044 (An authorized controller does the application's work; the owner key does the root of trust)
 **Relates to:** ADR-043 (A developer mode rooted in a separate trust anchor), ADR-045 (Every asset gets an identity and a grant from one schema template)
 
 ## Context
@@ -165,8 +165,9 @@ The owner-only list says:
 
 > backups: retrieving, exporting or pulling back an archive;
 
-That entry gains one exception. A controller may ask for a complete archive that only an
-owner can open, by `POST /api/backup/owners-copy`.
+That entry gains one exception. A controller may ask for a complete archive that nothing but
+an owner's key opens, with the holders' shares where the owner has set them. It asks by
+`POST /api/backup/owners-copy`.
 
 The case is an Identity Agent on a machine its owner rents. The owner's desktop is a
 controller of it. The owner wants the backup on a device of their own, and could not get it.
@@ -177,16 +178,15 @@ holder of somebody's backup does (ADR-039).
 
 ### What the Identity Agent checks
 
-It makes a new archive with no root seed, recovery words or passphrase. Before answering it
-checks that:
+It makes a new archive with no root seed, recovery words or passphrase. It refuses before
+making one if it was never given an owner's key to seal to. Before answering, it reads the
+header from the bytes it is about to send and checks that:
 
 - the archive is complete: a full archive that restores on its own;
-- every key slot is sealed to an owner's key (`sealed_x25519_v1`, ADR-029), which only that
-  owner's recovery phrase opens; and
+- every key slot is sealed to an owner's key (`sealed_x25519_v1`, ADR-029); and
 - there is no passphrase layer.
 
-It refuses otherwise, and says the backup can only be saved from the owner's own device. It
-also refuses when it was never given an owner's key to seal to.
+It refuses otherwise, and says the backup can only be saved from the owner's own device.
 
 The archive goes to no destination and does not change what the next scheduled backup builds
 on. One is made at a time, and none larger than the most an archive may be when it is stored
@@ -195,9 +195,10 @@ or fetched back.
 ### What the carrier can read
 
 Whoever carries the archive can read its clear header: the identity's identifier, when it was
-made, its tiers and that it is complete, each section's name, size and digest, the type of each
-key slot, and the key of the machine that wrote it, but never who the owners are, which ADR-029
-accepts for anyone holding a copy of a backup.
+made, its tiers and that it is complete, the names, sizes and digests of the files in it, how
+many owner keys it is sealed to, whether holders' shares are needed, and the key of the machine
+that wrote it, but never who the owners are, which ADR-029 accepts for anyone holding a copy
+of a backup.
 
 ### What stays
 
