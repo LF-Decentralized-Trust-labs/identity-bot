@@ -707,3 +707,41 @@ func TestBeginAsksWhetherThisComputerMayFoundFirst(t *testing.T) {
 		t.Fatalf("begin spent a derivation index (the next is %d)", idx)
 	}
 }
+
+// A kept founding that could not be checked after a restart (here the engine
+// could not verify a key log yet) is kept, not committed, and checked again;
+// a passing fault never ends a founding the owner may have anchored.
+func TestAKeptFoundingThatCouldNotBeCheckedIsKeptAndCheckedAgain(t *testing.T) {
+	aMachineThatMayFound(t)
+	m := aFoundingMachine(t)
+	code := m.offeredFromItsScreen(t)
+	owner := adoptingOwner(t)
+	c := claimFor(t, owner, m, code, false)
+	_, got, _ := c.prepare(t, m)
+	t.Cleanup(func() { foundingUnchecked = "" })
+
+	m.restart(t)
+	engine := m.KeriDriver
+	resetExpectedClaimForTest()
+	m.KeriDriver = nil
+	foundingMu.Lock()
+	m.takeUpTheKeptExchange()
+	foundingMu.Unlock()
+	if ex, _ := m.DataStore.FoundingExchange(c.offer.ExchangeID); ex.State != store.ExchangePrepared || len(ex.Salt) == 0 {
+		t.Fatalf("a founding that could not be checked was ended: %+v", ex.State)
+	}
+	m.KeriDriver = engine
+	if status, body := anchorAndCommit(t, owner, m, c, got); status != http.StatusServiceUnavailable {
+		t.Fatalf("a founding not checked again was committed: %d %s", status, body)
+	}
+	foundingMu.Lock()
+	m.takeUpTheKeptExchange()
+	foundingMu.Unlock()
+	if foundingUnchecked != "" {
+		t.Fatal("the founding was not checked again once it could be")
+	}
+	if status, body := post(t, m, "/api/pairing/complete", mustJSON(t, commitFoundingRequest{
+		ExchangeID: c.offer.ExchangeID, OwnerKEL: owner.kelToPresent(c.attempt.OwnerAID)})); status != http.StatusOK {
+		t.Fatalf("the founding checked again was not committed: %d %s", status, body)
+	}
+}

@@ -730,6 +730,11 @@ func (s *CoreServer) handlePairingComplete(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	if ex.ID == foundingUnchecked {
+		writeError(w, http.StatusServiceUnavailable, "This founding is not checked again yet",
+			"the machine restarted and could not yet check the founding it kept; it is not committed until it has, so ask again")
+		return
+	}
 	owner, ownerKEL, err := s.checkTheCommitAnchors(ex, req.OwnerKEL)
 	if err != nil {
 		writeError(w, http.StatusForbidden, "This owner log does not anchor the prepared founding", err.Error())
@@ -1095,27 +1100,7 @@ func (s *CoreServer) resumeFoundingExchange() {
 		return
 	}
 	foundingMu.Lock()
-	ex, err := s.DataStore.LiveFoundingExchange()
-	if err == nil {
-		switch ex.State {
-		case store.ExchangePrepared:
-			if why := s.aKeptExchangeChecksOut(ex); why != nil {
-				log.Printf("[pairing] the kept prepared founding does not check out (%v), so it is ended as expired", why)
-				if _, err := s.DataStore.EndFoundingExchange(ex.ID); err != nil {
-					log.Printf("[pairing] could not end it: %v", err)
-				}
-			} else {
-				var expected expectedAtPrepare
-				_ = json.Unmarshal([]byte(ex.Expected), &expected)
-				// While an exchange is prepared the machine counts as told.
-				holdExpectedClaim(expected.ClaimToken, expected.OwnerAID)
-			}
-		case store.ExchangeCommitting:
-			if err := s.finishTheCommit(ex); err != nil {
-				log.Printf("[pairing] the founding stands and could not be finished yet: %v", err)
-			}
-		}
-	}
+	s.takeUpTheKeptExchange()
 	foundingMu.Unlock()
 	s.inBackground(func(ctx context.Context) {
 		t := time.NewTicker(time.Minute)
@@ -1127,11 +1112,64 @@ func (s *CoreServer) resumeFoundingExchange() {
 			case <-t.C:
 				foundingMu.Lock()
 				s.endAnExpiredExchange()
+				s.takeUpTheKeptExchange()
 				foundingMu.Unlock()
 			}
 		}
 	})
 }
+
+// foundingUnchecked names a kept prepared exchange that could not be checked
+// again yet: the root seed could not be read, or the engine could not verify
+// a key log. It is kept, not committed, and checked again until it checks
+// out or fails. Guarded by foundingMu.
+var foundingUnchecked string
+
+// takeUpTheKeptExchange loads a kept prepared exchange once it checks out,
+// ends one that was checked and failed, keeps one that could not be checked
+// yet, and finishes a commit that stopped partway. The caller holds
+// foundingMu.
+func (s *CoreServer) takeUpTheKeptExchange() {
+	ex, err := s.DataStore.LiveFoundingExchange()
+	if err != nil {
+		foundingUnchecked = ""
+		return
+	}
+	switch ex.State {
+	case store.ExchangePrepared:
+		if foundingUnchecked != ex.ID && expectedAdoptionHeld() {
+			return
+		}
+		why := s.aKeptExchangeChecksOut(ex)
+		switch {
+		case errors.Is(why, errCouldNotCheck):
+			// A passing fault ends nothing: the owner may already have
+			// anchored this founding.
+			foundingUnchecked = ex.ID
+			log.Printf("[pairing] the kept prepared founding could not be checked yet (%v); it is kept and checked again", why)
+		case why != nil:
+			foundingUnchecked = ""
+			log.Printf("[pairing] the kept prepared founding does not check out (%v), so it is ended as expired", why)
+			if _, err := s.DataStore.EndFoundingExchange(ex.ID); err != nil {
+				log.Printf("[pairing] could not end it: %v", err)
+			}
+		default:
+			foundingUnchecked = ""
+			var expected expectedAtPrepare
+			_ = json.Unmarshal([]byte(ex.Expected), &expected)
+			// While an exchange is prepared the machine counts as told.
+			holdExpectedClaim(expected.ClaimToken, expected.OwnerAID)
+		}
+	case store.ExchangeCommitting:
+		if err := s.finishTheCommit(ex); err != nil {
+			log.Printf("[pairing] the founding stands and could not be finished yet: %v", err)
+		}
+	}
+}
+
+// errCouldNotCheck is a check that could not be made, as against one made
+// that failed.
+var errCouldNotCheck = errors.New("could not be checked yet")
 
 // aKeptExchangeChecksOut checks a prepared exchange loaded after a restart:
 // its signed text is the one its request builds, each signature verifies, its
@@ -1167,9 +1205,10 @@ func (s *CoreServer) aKeptExchangeChecksOut(ex *store.FoundingExchange) error {
 	}
 	root, err := ensureRootSeed(s.DataDir)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: the root seed cannot be read: %v", errCouldNotCheck, err)
 	}
 	key, _, _, err := foundingKeysOf(root, backup.OwnKeyPath{Index: ex.DerivationIndex, Salt: ex.Salt})
+	clear(root)
 	if err != nil {
 		return err
 	}

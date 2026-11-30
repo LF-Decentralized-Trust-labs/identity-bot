@@ -329,6 +329,12 @@ func forgetExpectedClaim() {
 	expectedClaim.token, expectedClaim.ownerAID, expectedClaim.set = "", "", false
 }
 
+// expectedAdoptionHeld reports whether this machine holds an expectation.
+func expectedAdoptionHeld() bool {
+	_, _, told := expectedAdoption()
+	return told
+}
+
 func expectedAdoption() (token, ownerAID string, told bool) {
 	expectedClaim.Lock()
 	defer expectedClaim.Unlock()

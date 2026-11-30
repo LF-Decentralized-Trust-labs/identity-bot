@@ -90,13 +90,13 @@ func (s *CoreServer) aKeyLogAndSignatureProveControl(
 	if s.KeriDriver == nil {
 		// Refuse rather than skip. A machine that cannot check the proof must
 		// not seal an owner in on the strength of an unchecked one.
-		return fmt.Errorf("this instance cannot verify a key log right now, and sealing " +
-			"an owner in without verifying one is how a machine ends up answering to whoever asked first")
+		return fmt.Errorf("%w: this instance cannot verify a key log right now, and sealing "+
+			"an owner in without verifying one is how a machine ends up answering to whoever asked first", errCouldNotCheck)
 	}
 
 	result, err := s.KeriDriver.ValidateKEL(aid, kel)
 	if err != nil {
-		return fmt.Errorf("could not check the key log for %s: %w", aid, err)
+		return fmt.Errorf("%w: could not check the key log for %s: %v", errCouldNotCheck, aid, err)
 	}
 	// KelVerified is the strict question — every event signed, and signed by
 	// the key the log itself puts in force. LogSound only says it parses and
