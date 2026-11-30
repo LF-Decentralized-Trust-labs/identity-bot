@@ -46,6 +46,103 @@ class PairwiseNotChecked {
           .toList();
 }
 
+/// What a restore waits on: before anything is written, enough of the
+/// identity's witnesses answering to show its current key history
+/// (`for` = "history"); after its rotation, the witnesses holding that
+/// rotation with receipts (`for` = "receipts").
+class RecoveryWaitingForWitnesses implements Exception {
+  final String waitingFor;
+  final String reason;
+
+  /// How many witnesses the identity's log names, how many answered holding
+  /// it, and how many must.
+  final int named;
+  final int answered;
+  final int needed;
+
+  /// Witnesses no address is known for (not found), and those found and not
+  /// reached.
+  final List<String> unlocated;
+  final List<String> unreached;
+
+  RecoveryWaitingForWitnesses({
+    required this.waitingFor,
+    required this.reason,
+    this.named = 0,
+    this.answered = 0,
+    this.needed = 0,
+    this.unlocated = const [],
+    this.unreached = const [],
+  });
+
+  factory RecoveryWaitingForWitnesses.fromJson(Map<String, dynamic> json) =>
+      RecoveryWaitingForWitnesses(
+        waitingFor: (json['for'] ?? '').toString(),
+        reason: (json['reason'] ?? '').toString(),
+        named: json['named'] ?? 0,
+        answered: json['answered'] ?? 0,
+        needed: json['needed'] ?? 0,
+        unlocated: _strings(json['unlocated']),
+        unreached: _strings(json['unreached']),
+      );
+
+  @override
+  String toString() => reason;
+}
+
+/// A restore refused because the identity's key log is duplicitous: two
+/// different validly signed events at one place, or a key its seed does not
+/// make. The events are as published; [heldEvent] is empty for the second kind.
+class RecoveryRefusedForDuplicity implements Exception {
+  final int at;
+  final String heldEvent;
+  final String rivalEvent;
+  final String why;
+
+  RecoveryRefusedForDuplicity(
+      {required this.at,
+      this.heldEvent = '',
+      required this.rivalEvent,
+      required this.why});
+
+  factory RecoveryRefusedForDuplicity.fromJson(Map<String, dynamic> json) =>
+      RecoveryRefusedForDuplicity(
+        at: json['at'] ?? 0,
+        heldEvent: (json['held_event'] ?? '').toString(),
+        rivalEvent: (json['rival_event'] ?? '').toString(),
+        why: (json['why'] ?? '').toString(),
+      );
+
+  @override
+  String toString() => why;
+}
+
+/// What the identity's witnesses held beyond the backup, installed as its key
+/// history: its data is from the backup's date, its key history is current.
+class WitnessedBeyondBackup {
+  final int events;
+  final int establishment;
+  final int interactions;
+  final int witnessedTip;
+
+  WitnessedBeyondBackup(
+      {required this.events,
+      this.establishment = 0,
+      this.interactions = 0,
+      this.witnessedTip = 0});
+
+  factory WitnessedBeyondBackup.fromJson(Map<String, dynamic> json) =>
+      WitnessedBeyondBackup(
+        events: json['events'] ?? 0,
+        establishment: json['establishment'] ?? 0,
+        interactions: json['interactions'] ?? 0,
+        witnessedTip: json['witnessed_tip'] ?? 0,
+      );
+}
+
+List<String> _strings(dynamic raw) =>
+    (raw as List<dynamic>? ?? []).map((e) => e.toString()).toList();
+
 class RecoveryVerifyResult {
   final bool valid;
   final String? identityAid;
@@ -74,8 +171,10 @@ class RecoveryVerifyResult {
       pairwiseChecks: (json['pairwise_checks'] as List<dynamic>? ?? [])
           .map((e) => PairwiseCheck.fromJson(e as Map<String, dynamic>))
           .toList(),
-      pairwiseUnchecked: PairwiseNotChecked.listFrom(json['pairwise_unchecked']),
-      pairwiseNotReproduced: PairwiseNotChecked.listFrom(json['pairwise_not_reproduced']),
+      pairwiseUnchecked:
+          PairwiseNotChecked.listFrom(json['pairwise_unchecked']),
+      pairwiseNotReproduced:
+          PairwiseNotChecked.listFrom(json['pairwise_not_reproduced']),
     );
   }
 }
@@ -103,6 +202,15 @@ class RecoverySession {
   /// Agent has no key to seal its backups to.
   final List<String> warnings;
 
+  /// Why an activation waits or was refused, while it does, as a sentence and
+  /// as the typed value a screen reads.
+  final String waiting;
+  final RecoveryWaitingForWitnesses? waitingFor;
+  final RecoveryRefusedForDuplicity? duplicity;
+
+  /// What the witnesses held beyond the backup, once installed.
+  final WitnessedBeyondBackup? witnessedBeyondBackup;
+
   RecoverySession({
     required this.id,
     required this.state,
@@ -115,6 +223,10 @@ class RecoverySession {
     this.contactLogsKept = 0,
     this.pairwiseUnchecked = const [],
     this.warnings = const [],
+    this.waiting = '',
+    this.waitingFor,
+    this.duplicity,
+    this.witnessedBeyondBackup,
   });
 
   factory RecoverySession.fromJson(Map<String, dynamic> json) {
@@ -128,8 +240,25 @@ class RecoverySession {
       assuranceBand: json['assurance_band'] ?? '',
       rotationDone: json['rotation_done'] ?? false,
       contactLogsKept: json['contact_logs_kept'] ?? 0,
-      pairwiseUnchecked: PairwiseNotChecked.listFrom(json['pairwise_unchecked']),
-      warnings: (json['warnings'] as List<dynamic>? ?? []).map((e) => e.toString()).toList(),
+      pairwiseUnchecked:
+          PairwiseNotChecked.listFrom(json['pairwise_unchecked']),
+      warnings: (json['warnings'] as List<dynamic>? ?? [])
+          .map((e) => e.toString())
+          .toList(),
+      waiting: (json['waiting'] ?? '').toString(),
+      waitingFor: json['waiting_for'] is Map<String, dynamic>
+          ? RecoveryWaitingForWitnesses.fromJson(
+              json['waiting_for'] as Map<String, dynamic>)
+          : null,
+      duplicity: json['duplicity'] is Map<String, dynamic>
+          ? RecoveryRefusedForDuplicity.fromJson(
+              json['duplicity'] as Map<String, dynamic>)
+          : null,
+      witnessedBeyondBackup:
+          json['witnessed_beyond_backup'] is Map<String, dynamic>
+              ? WitnessedBeyondBackup.fromJson(
+                  json['witnessed_beyond_backup'] as Map<String, dynamic>)
+              : null,
     );
   }
 }
@@ -320,6 +449,49 @@ class RecoveryService {
         jsonDecode(resp.body) as Map<String, dynamic>);
   }
 
+  /// Finishes a recovery once its waiting period has passed, with the phrase
+  /// again. A restore that waits for the identity's witnesses throws
+  /// [RecoveryWaitingForWitnesses] (ask again later: it resumes where it
+  /// stopped), and one refused because the key log is duplicitous throws
+  /// [RecoveryRefusedForDuplicity].
+  Future<RecoverySession> activate(
+    String id, {
+    required String mnemonic,
+    String? passphrase,
+    String? expectedWriterKeyB64,
+  }) async {
+    final resp = await _client.post(
+      Uri.parse('$_base/sessions/$id/activate'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'mnemonic': mnemonic,
+        if (passphrase != null) 'passphrase': passphrase,
+        if (expectedWriterKeyB64 != null)
+          'expected_writer_key_b64': expectedWriterKeyB64,
+      }),
+    );
+    if (resp.statusCode == 200) {
+      return RecoverySession.fromJson(
+          jsonDecode(resp.body) as Map<String, dynamic>);
+    }
+    throw _activationRefusal(resp);
+  }
+
+  Exception _activationRefusal(http.Response resp) {
+    try {
+      final body = jsonDecode(resp.body) as Map<String, dynamic>;
+      if (body['waiting_for'] is Map<String, dynamic>) {
+        return RecoveryWaitingForWitnesses.fromJson(
+            body['waiting_for'] as Map<String, dynamic>);
+      }
+      if (body['duplicity'] is Map<String, dynamic>) {
+        return RecoveryRefusedForDuplicity.fromJson(
+            body['duplicity'] as Map<String, dynamic>);
+      }
+    } catch (_) {}
+    return Exception(_errorMessage(resp));
+  }
+
   Future<RecoverySession> getSession(String id) async {
     final resp = await _client.get(Uri.parse('$_base/sessions/$id'));
     if (resp.statusCode != 200) {
@@ -362,7 +534,8 @@ class RecoveryService {
   }
 
   Future<RootAidRotationStatus> rootAidRotationStatus() async {
-    final resp = await _client.get(Uri.parse('$_base/root-aid-rotation/status'));
+    final resp =
+        await _client.get(Uri.parse('$_base/root-aid-rotation/status'));
     if (resp.statusCode != 200) {
       throw Exception(_errorMessage(resp));
     }
