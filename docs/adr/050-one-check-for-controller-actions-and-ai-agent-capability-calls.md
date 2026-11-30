@@ -208,6 +208,6 @@ archive the machine itself, or a passphrase, can open.
 
 ### Alternatives rejected
 
-**Hand the controller the newest scheduled archive.** Rejected. A scheduled archive on a
-machine that holds its own root seed has a slot that seed opens, so it is not one only an
-owner can open.
+**Hand the controller the newest archive a destination holds.** Rejected. It may be a delta,
+which restores nothing on its own, and it may be old. The copy is made and checked at the
+moment it is handed over, so it is complete, current and only an owner's key opens it.
