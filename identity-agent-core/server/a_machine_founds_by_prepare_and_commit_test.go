@@ -423,8 +423,8 @@ func TestACancelledFoundingIsNeverCommitted(t *testing.T) {
 	if id, _ := m.DataStore.GetIdentity(); id != nil {
 		t.Fatal("a cancelled founding founded an identity")
 	}
-	if _, told := expectedAdoptionTold(); told {
-		t.Fatal("the machine still counts as told after the founding ended")
+	if owner, told := expectedAdoptionTold(); !told || owner != c.attempt.ClaimerAID {
+		t.Fatal("a cancelled founding left the machine untold (ADR-034 Amendment 2)")
 	}
 }
 
@@ -743,5 +743,64 @@ func TestAKeptFoundingThatCouldNotBeCheckedIsKeptAndCheckedAgain(t *testing.T) {
 	if status, body := post(t, m, "/api/pairing/complete", mustJSON(t, commitFoundingRequest{
 		ExchangeID: c.offer.ExchangeID, OwnerKEL: owner.kelToPresent(c.attempt.OwnerAID)})); status != http.StatusOK {
 		t.Fatalf("the founding checked again was not committed: %d %s", status, body)
+	}
+}
+
+// A founding that expires or is cancelled leaves the machine told as it was
+// before prepare (ADR-034 Amendment 2): a stranger's expectation is refused,
+// and the same claimer begins and prepares again with the same token. A
+// restart still leaves it untold.
+func TestAFoundingThatEndsLeavesTheMachineToldAsItWas(t *testing.T) {
+	for _, how := range []string{"expired", "cancelled"} {
+		t.Run(how, func(t *testing.T) {
+			aMachineThatMayFound(t)
+			m := aFoundingMachine(t)
+			owner := adoptingOwner(t)
+			code := m.offeredFromItsScreen(t)
+			c := claimFor(t, owner, m, code, false)
+			c.prepare(t, m)
+			if how == "expired" {
+				itExpired(t, m, c.offer.ExchangeID)
+				post(t, m, "/api/pairing/begin", []byte("{}"))
+			} else {
+				text, _ := cancelFoundingText(c.offer.Challenge, c.offer.ExchangeID, c.attempt.ClaimerAID)
+				sig, _ := owner.signAsOwnerIdentity(c.attempt.ClaimerAID, text)
+				post(t, m, "/api/pairing/cancel", mustJSON(t, map[string]string{"exchange_id": c.offer.ExchangeID, "signature": sig}))
+			}
+			if ex, _ := m.DataStore.FoundingExchange(c.offer.ExchangeID); ex.State != store.ExchangeExpired {
+				t.Fatalf("the founding did not end: %s", ex.State)
+			}
+			stranger := adoptingOwner(t)
+			theirs, _, _, _ := stranger.mintAMachineOwnerIdentity("stranger", machineKindIndividual)
+			if status, _ := post(t, m, "/api/provisioning/expect", mustJSON(t, map[string]string{
+				"claim_token": code, "owner_aid": theirs})); status != http.StatusConflict {
+				t.Fatalf("a stranger told the machine whom to expect after the founding %s: %d", how, status)
+			}
+			// The same claimer begins and prepares again.
+			offer, err := boxPairingBegin(m.srv.Client(), m.srv.URL)
+			if err != nil || offer.ExchangeID == c.offer.ExchangeID {
+				t.Fatalf("no new offer: %v", err)
+			}
+			a := store.FoundingAttempt{ExchangeID: offer.ExchangeID, MachineURL: m.srv.URL,
+				ClaimerAID: c.attempt.ClaimerAID, OwnerAID: c.attempt.OwnerAID}
+			req, err := owner.signedPrepareRequest(&a, attemptParams{adoptRequest: adoptRequest{AdoptionCode: code}}, *offer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status, _, body := (aClaim{req: *req, offer: *offer, attempt: a}).prepare(t, m); status != http.StatusOK {
+				t.Fatalf("the same claimer could not prepare again: %d %s", status, body)
+			}
+			m.restart(t)
+			// The new exchange is prepared and reloaded, so the machine is
+			// told again from it; ended, a restart leaves it untold.
+			if _, err := m.DataStore.EndFoundingExchange(offer.ExchangeID); err != nil {
+				t.Fatal(err)
+			}
+			resetExpectedClaimForTest()
+			if status, _ := post(t, m, "/api/provisioning/expect", mustJSON(t, map[string]string{
+				"claim_token": "their-token", "owner_aid": theirs})); status != http.StatusOK {
+				t.Fatalf("a restarted machine whose founding ended was not untold: %d", status)
+			}
+		})
 	}
 }

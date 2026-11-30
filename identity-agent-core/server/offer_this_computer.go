@@ -222,5 +222,5 @@ func (s *CoreServer) handleCancelFoundingHere(w http.ResponseWriter, r *http.Req
 		return
 	}
 	clearLocalPairingOffer()
-	s.endTheExchange(w, ex.ID)
+	s.endTheExchange(w, ex.ID, true)
 }

@@ -320,9 +320,10 @@ func holdExpectedClaim(token, ownerAID string) {
 	expectedClaim.token, expectedClaim.ownerAID, expectedClaim.set = token, ownerAID, token != "" && ownerAID != ""
 }
 
-// forgetExpectedClaim removes the expectation when an exchange ends: after
-// expiry or cancellation the machine is untold, and whoever set it up tells
-// it again; after commit it is founded and refuses every later claim.
+// forgetExpectedClaim removes the expectation once a founding commits: the
+// machine is founded and refuses every later claim. An exchange that expires
+// or is cancelled leaves it as it was before prepare (ADR-034 Amendment 2),
+// except a cancellation at a computer's own screen.
 func forgetExpectedClaim() {
 	expectedClaim.Lock()
 	defer expectedClaim.Unlock()

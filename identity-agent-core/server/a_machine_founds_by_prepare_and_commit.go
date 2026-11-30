@@ -1032,7 +1032,7 @@ func (s *CoreServer) handleCancelFounding(w http.ResponseWriter, r *http.Request
 			"a prepared founding is cancelled only by the claimer whose key this machine accepted at prepare")
 		return
 	}
-	s.endTheExchange(w, ex.ID)
+	s.endTheExchange(w, ex.ID, false)
 }
 
 func (s *CoreServer) writeCommittedRefusal(w http.ResponseWriter, id string) {
@@ -1047,7 +1047,13 @@ func (s *CoreServer) writeCommittedRefusal(w http.ResponseWriter, id string) {
 }
 
 // endTheExchange ends an exchange as expired and answers what it now is.
-func (s *CoreServer) endTheExchange(w http.ResponseWriter, id string) {
+//
+// What the machine was told stays as it was before prepare (ADR-034
+// Amendment 2): the same claimer may try again with the same token, and
+// nobody else may claim in between. Only a cancellation at a computer's own
+// screen (untell) forgets it, so the person there can have another device
+// scan the code.
+func (s *CoreServer) endTheExchange(w http.ResponseWriter, id string, untell bool) {
 	ended, err := s.DataStore.EndFoundingExchange(id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not end the exchange", err.Error())
@@ -1057,7 +1063,9 @@ func (s *CoreServer) endTheExchange(w http.ResponseWriter, id string) {
 		s.writeCommittedRefusal(w, id)
 		return
 	}
-	forgetExpectedClaim()
+	if untell {
+		forgetExpectedClaim()
+	}
 	writeJSON(w, map[string]string{"state": store.ExchangeExpired, "exchange_id": id})
 }
 
@@ -1076,7 +1084,7 @@ func (s *CoreServer) endAnExpiredExchange() {
 		log.Printf("[pairing] could not end the expired exchange: %v", err)
 		return
 	}
-	forgetExpectedClaim()
+	// What the machine was told is kept (ADR-034 Amendment 2).
 	log.Printf("[pairing] a prepared founding expired, and its keys were erased")
 }
 
