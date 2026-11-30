@@ -5,6 +5,7 @@
 **Extends:** ADR-014 (Key Custody), ADR-027 (Hardware-Gated Signing Key Custody)
 **Amended:** 2026-11-15 — a slot bound to the file it is in (see "Amendment, 2026-11-15: a slot bound to the file it is in" at the end)
 **Amended:** 2026-11-15 — a key for each utility app, held in the core (see "Amendment, 2026-11-15: a key for each utility app, held in the core" at the end)
+**Amended:** 2026-11-30 — where an identity has a founding salt, the signing key checked is the one its root seed derives through that salt (see ADR-087 Amendment 1)
 
 ## Context
 
