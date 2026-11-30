@@ -99,13 +99,10 @@ func healthFrom(f BackupFacts, consecutiveFailures int) string {
 	if f.LastOffDeviceAt == "" {
 		return "red"
 	}
-	// Something is off-device but nothing has ever been proven to open. Not red
-	// — there is an archive, and it very probably works — but nobody has
-	// checked, and that is exactly the assumption this whole area exists to
-	// stop making.
-	if f.LastVerifiedAt == "" {
-		return "yellow"
-	}
+	// How old the last copy off this device is, graded first. A machine with
+	// owners never verifies, because nothing on it opens what it sends, so a
+	// check for that placed first would hold it at yellow while its only
+	// destination failed for months.
 	age := ageOf(f.LastOffDeviceAt)
 	switch {
 	case age < 0:
@@ -113,6 +110,13 @@ func healthFrom(f BackupFacts, consecutiveFailures int) string {
 	case age > 72*time.Hour:
 		return "red"
 	case age > 24*time.Hour:
+		return "yellow"
+	}
+	// Something recent is off-device but nothing has ever been proven to open.
+	// Not red — there is an archive, and it very probably works — but nobody
+	// has checked, and that is exactly the assumption this whole area exists
+	// to stop making.
+	if f.LastVerifiedAt == "" {
 		return "yellow"
 	}
 
