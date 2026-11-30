@@ -822,12 +822,54 @@ func (s *Service) restoreTheKeyMaterial(payload *RestoredPayload) error {
 			s.DataDir, secureenclave.SeedFromPhrase); err != nil {
 			return fmt.Errorf("record where the restored seed came from: %w", err)
 		}
+		if !payload.TheWordsReproduceItsRootSeed() {
+			if err := s.sealLaterBackupsToTheOwnerWhoRestored(payload); err != nil {
+				return err
+			}
+		}
 	}
 	if raw, ok := payload.Bundle.Sections["login_relationships"]; ok && len(raw) > 0 {
 		path := filepath.Join(s.DataDir, "login_relationships.json")
 		if err := atomicfile.Write(path, raw, 0600); err != nil {
 			return fmt.Errorf("write login_relationships: %w", err)
 		}
+	}
+	return nil
+}
+
+// sealLaterBackupsToTheOwnerWhoRestored gives a restored machine with owners a
+// key to seal its backups to, where it has none: the key of the owner whose
+// words opened the archive.
+//
+// The keys an owned machine seals to are kept with where it backs up to, which
+// belongs to the machine and is not carried (backup.NotRestored). Founding and
+// adoption record them once, and neither happens again, so a machine restored
+// onto a fresh store had an owner and nothing to seal to, and sent no backup
+// anywhere from then on. The owner restoring it has just shown they hold the
+// matching private key, which is what founding asks of them. Keys the machine
+// already holds, such as on a restore in place, are left as they are.
+func (s *Service) sealLaterBackupsToTheOwnerWhoRestored(payload *RestoredPayload) error {
+	if len(payload.wordsSeed) == 0 {
+		return nil
+	}
+	configs := backup.NewConfigStore(s.DataDir)
+	if s.BackupService != nil && s.BackupService.ConfigStore != nil {
+		configs = s.BackupService.ConfigStore
+	}
+	cfg, err := configs.LoadConfig()
+	if err != nil {
+		return fmt.Errorf("read who this machine seals its backups to: %w", err)
+	}
+	if len(cfg.SealToPublicKeysB64) > 0 {
+		return nil
+	}
+	pub, err := backup.DeriveSealPublicKey(payload.wordsSeed)
+	if err != nil {
+		return fmt.Errorf("derive the restoring owner's seal key: %w", err)
+	}
+	cfg.SealToPublicKeysB64 = []string{backup.EncodeB64(pub)}
+	if err := configs.SaveConfig(cfg); err != nil {
+		return fmt.Errorf("record who this machine seals its backups to: %w", err)
 	}
 	return nil
 }

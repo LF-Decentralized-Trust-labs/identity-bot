@@ -1,10 +1,14 @@
 package server
 
 import (
+	"bytes"
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,7 +17,9 @@ import (
 	"identity-agent-core/backup"
 	"identity-agent-core/drivers"
 	"identity-agent-core/keriengine"
+	"identity-agent-core/login"
 	"identity-agent-core/recovery"
+	"identity-agent-core/secureenclave"
 	"identity-agent-core/secureenclave/seedwraptest"
 	"identity-agent-core/store"
 )
@@ -171,4 +177,173 @@ func TestAnOwnedMachineThatHasMetAContactRestoresWithItsOwnersPhrase(t *testing.
 	if err != nil || got == nil || got.RelationshipAID != c.RelationshipAID || got.RelationshipIndex != c.RelationshipIndex {
 		t.Fatalf("the contact did not come back as it was: %+v %v", got, err)
 	}
+}
+
+// After an owned machine is restored onto a fresh store with its owner's
+// phrase it is the same Identity Agent: the same identifier, signing with the
+// restored keys; the same owner, whose signed requests it accepts; its
+// credential and contact; and its next scheduled archive is sealed to its
+// owners alone and verified at creation.
+func TestAnOwnedMachineRestoredOnAFreshStoreIsTheSameIdentityAgent(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	machine, ownerSeed := anOwnedMachine(t)
+	c := meetsAContact(t, machine)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+	wantSeed, err := machine.identitySigningSeed()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	restored := aFreshMachine(t)
+	if w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine)); w.Code != http.StatusOK {
+		t.Fatalf("the owner could not restore the machine: %d %s", w.Code, w.Body)
+	}
+
+	// The same identifier, and it signs with the restored keys.
+	aid := restored.thisIdentityAgentsIdentifier()
+	if aid == "" || aid != machine.thisIdentityAgentsIdentifier() {
+		t.Fatalf("restored as %q, want %q", aid, machine.thisIdentityAgentsIdentifier())
+	}
+	gotSeed, err := restored.identitySigningSeed()
+	if err != nil {
+		t.Fatalf("the restored machine cannot sign as its identity: %v", err)
+	}
+	if !bytes.Equal(gotSeed, wantSeed) {
+		t.Fatal("the restored machine signs with a different key")
+	}
+	identity, _ := restored.DataStore.GetIdentity()
+	pub, err := login.DecodeVerkey(identity.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := []byte("signed after a restore")
+	if !ed25519.Verify(pub, msg, ed25519.Sign(ed25519.NewKeyFromSeed(gotSeed), msg)) {
+		t.Fatal("what the restored key signs does not verify under the identity's key")
+	}
+	if !bytes.Equal(writerOf(t, restored), writerOf(t, machine)) {
+		t.Fatal("the restored machine signs its backups with a different key than its owner recorded")
+	}
+
+	// The owner seal is intact, and the owner's signed request is accepted.
+	before, _ := machine.sealedOwnerAuthority()
+	after, err := restored.sealedOwnerAuthority()
+	if err != nil || after.AID != before.AID || after.PublicKey != before.PublicKey {
+		t.Fatalf("the owner seal did not come back: %+v %v", after, err)
+	}
+	router := restored.buildRouter()
+	resetSeenSignatures(t)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, signedFor(t, aid, "GET", "/api/backup/status", "", ownerSeed, time.Now()))
+	if w.Code != http.StatusOK {
+		t.Fatalf("the owner's signed request was refused: %d %s", w.Code, w.Body)
+	}
+	strangerSeed, _ := signingPair(t, 90)
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, signedFor(t, aid, "GET", "/api/backup/status", "", strangerSeed, time.Now()))
+	if w.Code == http.StatusOK {
+		t.Fatal("a request signed by somebody else was accepted as the owner's")
+	}
+
+	// The credential and the contact survive.
+	if cred, err := restored.DataStore.GetCredential("ECREDENTIALKEPT"); err != nil || cred == nil {
+		t.Fatalf("the credential did not survive: %v", err)
+	}
+	got, err := restored.DataStore.GetContact(c.AID)
+	if err != nil || got == nil || got.RelationshipAID != c.RelationshipAID || got.PublicKey != c.PublicKey {
+		t.Fatalf("the contact did not survive: %+v %v", got, err)
+	}
+
+	// The next scheduled archive is sealed to the owners alone, the machine's
+	// seed does not open it, the owner's phrase does, and it was verified at
+	// creation.
+	next := aScheduledArchive(t, restored, ownerSeed)
+	arch, err := backup.DecodeArchive(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !backup.OnlyOwnersCanOpen(arch.Manifest) {
+		t.Fatalf("the restored machine sent an archive with another way in: %+v", arch.Manifest.KeySlots)
+	}
+	machineSeed, _ := secureenclave.LoadRootSeed(restored.DataDir)
+	if _, _, err := backup.OpenArchive(next, backup.OpenRequest{BIP39Seed: machineSeed}); err == nil {
+		t.Fatal("the restored machine's own seed opens what it sent")
+	}
+	if _, err := recovery.RestoreFromArchive(next, recovery.OpenRequest{
+		Mnemonic: sealTestMnemonic, ExpectedWriterKey: writerOf(t, restored),
+	}); err != nil {
+		t.Fatalf("the owner's phrase does not open the next archive: %v", err)
+	}
+	st, err := restored.backupService().Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.LastVerifiedAt == "" || st.VerifiedBy != backup.VerifiedByContentKeyAtCreation {
+		t.Fatalf("the next archive was verified at %q by %q", st.LastVerifiedAt, st.VerifiedBy)
+	}
+}
+
+// otherWords are a valid recovery phrase that is not the owner's.
+const otherWords = "legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title"
+
+// theStoreIsEmpty fails unless s holds no identity, no root seed, no contact
+// and no credential.
+func theStoreIsEmpty(t *testing.T, s *CoreServer) {
+	t.Helper()
+	if id, _ := s.DataStore.GetIdentity(); id != nil {
+		t.Fatalf("an identity was written: %+v", id)
+	}
+	if _, err := secureenclave.LoadRootSeed(s.DataDir); !errors.Is(err, secureenclave.ErrNoRootSeed) {
+		t.Fatalf("a root seed was written: %v", err)
+	}
+	if cs, _ := s.DataStore.GetContacts(); len(cs) != 0 {
+		t.Fatalf("%d contacts were written", len(cs))
+	}
+	if cr, _ := s.DataStore.GetCredentials(); len(cr) != 0 {
+		t.Fatalf("%d credentials were written", len(cr))
+	}
+}
+
+// A restore with words that are not an owner's is refused, saying the words
+// do not open the archive, and the fresh machine is left empty: whether the
+// wrong words come at the start or only at the end, after the wait.
+func TestAWrongPhraseRestoresNothingOntoAFreshMachine(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	machine, ownerSeed := anOwnedMachine(t)
+	meetsAContact(t, machine)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+	writer := writerOf(t, machine)
+
+	atTheStart := aFreshMachine(t)
+	w := restoreThrough(t, atTheStart, archive, otherWords, writer)
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "archive open failed") {
+		t.Fatalf("other words were not refused clearly at the start: %d %s", w.Code, w.Body)
+	}
+	theStoreIsEmpty(t, atTheStart)
+
+	atTheEnd := aFreshMachine(t)
+	router := atTheEnd.buildRouter()
+	body, _ := json.Marshal(map[string]any{
+		"archive_b64":             base64.StdEncoding.EncodeToString(archive),
+		"mnemonic":                sealTestMnemonic,
+		"expected_writer_key_b64": base64.StdEncoding.EncodeToString(writer),
+	})
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, local("POST", "/api/recovery/start", string(body)))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("start: %d %s", w.Code, w.Body)
+	}
+	var sess recovery.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &sess)
+	atTheEnd.recoveryService().Rotation.MarkCompleted(sess.ID, recovery.RotationResult{AID: sess.IdentityAID})
+	atTheEnd.recoveryService().CancelGate.Now = func() time.Time { return time.Now().Add(96 * time.Hour) }
+	body, _ = json.Marshal(map[string]any{
+		"mnemonic":                otherWords,
+		"expected_writer_key_b64": base64.StdEncoding.EncodeToString(writer),
+	})
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, local("POST", "/api/recovery/sessions/"+sess.ID+"/activate", string(body)))
+	if w.Code == http.StatusOK || !strings.Contains(w.Body.String(), "those words do not open this archive") {
+		t.Fatalf("other words were not refused clearly at the end: %d %s", w.Code, w.Body)
+	}
+	theStoreIsEmpty(t, atTheEnd)
 }
