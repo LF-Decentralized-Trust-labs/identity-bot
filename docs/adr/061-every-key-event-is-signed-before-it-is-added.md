@@ -1126,8 +1126,8 @@ do not.
 
 A recovery phrase is 12 words (BIP-39, 128 bits of entropy) for a new
 identity. A 24-word phrase (256 bits) issued earlier stays valid for ever.
-Every part of the system accepts exactly those two lengths and refuses any
-other, including the 15, 18 and 21 words that BIP-39 also defines. Everything
+The core accepts exactly those two lengths and refuses any other, including
+the 15, 18 and 21 words that BIP-39 also defines. Everything
 in this ADR derives from the 64-byte BIP-39 seed of the phrase, so the strength
 of every key here is at most that of the phrase.
 
@@ -1146,7 +1146,9 @@ signature scheme. Against a classical search the phrase gives 128 bits (256 at
 at 128 bits, each step being one PBKDF2-HMAC-SHA512 of 2048 rounds. A person who
 wants the larger margin may keep, or choose, a 24-word phrase.
 
-**What is checked where.** The count of words is checked everywhere a phrase is
-accepted. The BIP-39 checksum is checked only where the client library checks
-it. The core checks the count alone, so a phrase with the wrong checksum is not
-refused by the core: it derives a different seed and opens nothing.
+**What is checked where.** The core checks the count of words wherever it
+takes a phrase, and nothing else about it: a phrase with a wrong word or a
+wrong checksum is not refused, it derives a different seed and opens nothing.
+The client library offers a check of the word list and the BIP-39 checksum
+(`Bip39.validateMnemonic`). Nothing in this repository calls it yet, so a
+client that takes a phrase from a person should.
