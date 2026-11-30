@@ -5,9 +5,8 @@ import (
 	"time"
 )
 
-// A machine with owners never verifies what it sends, since nothing on it
-// opens it. Its health still goes red when the last copy off the device is
-// old, and reads yellow, unverified, while it is fresh.
+// A copy that was never verified still goes red when the last copy off the
+// device is old, and reads yellow, unverified, while it is fresh.
 func TestAnUnverifiableBackupStillGoesStale(t *testing.T) {
 	dests := []Destination{{ID: "d", Type: DestPairedAgent, Enabled: true, PairedURL: "https://elsewhere.example", Elsewhere: true}}
 	sent := func(ago time.Duration) []HistoryEntry {

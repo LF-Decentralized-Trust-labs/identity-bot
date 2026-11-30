@@ -307,9 +307,9 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 	// Its own root seed is not a way in (ADR-029: the machine cannot reopen
 	// its own archives), so a destination, whoever chose it, holds only what
 	// nothing but an owner's key opens, as any holder does (ADR-039). Such an
-	// archive cannot be reopened here to check it, so it is kept and recorded
-	// unverified (ErrNoKeyToVerifyWith). A copy written to this device only is
-	// not affected.
+	// archive cannot be reopened here, so it is checked at creation with its
+	// content key before that key is wiped (checkAtCreation). A copy written
+	// to this device only is not affected.
 	if len(sealTo) > 0 && !standalone {
 		mnemonic, seedB64 = "", ""
 	}
@@ -374,7 +374,12 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		BIP39Seed:  seedBytes,
 		Passphrase: passphrase,
 	}, archiveBundle); verr != nil {
-		if errors.Is(verr, ErrNoKeyToVerifyWith) {
+		if errors.Is(verr, ErrNoKeyToVerifyWith) && result.VerifiedAtCreation {
+			// Nothing here reopens it, and it was checked with its content
+			// key before that key was wiped. See checkAtCreation.
+			result.VerifiedAt = time.Now().UTC().Format(time.RFC3339)
+			result.VerifiedBy = VerifiedByContentKeyAtCreation
+		} else if errors.Is(verr, ErrNoKeyToVerifyWith) {
 			// Kept, and honestly labelled. See ErrNoKeyToVerifyWith.
 			log.Printf("[backup] archive kept UNVERIFIED: %v", verr)
 		} else {
@@ -385,6 +390,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		}
 	} else {
 		result.VerifiedAt = time.Now().UTC().Format(time.RFC3339)
+		result.VerifiedBy = VerifiedByThisDeviceKey
 	}
 
 	if destPath != "" {
@@ -447,7 +453,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 	}
 
 	s.recordSuccess(opts.Tiers, result.Size, destIDs, time.Since(start), result.SnapshotType,
-		result.VerifiedAt != "", survived, result.Manifest.SelfSufficient)
+		result.VerifiedBy, survived, result.Manifest.SelfSufficient)
 	s.failures = 0
 	return result, nil
 }
@@ -678,7 +684,7 @@ func (s *Service) SaveDestinationCredentials(creds RemoteCredentialSecrets) (str
 	return id, s.CredentialStore.Save(id, creds)
 }
 
-func (s *Service) recordSuccess(tiers []string, size int, dests []string, dur time.Duration, snapshotType string, verified, survived, selfSufficient bool) {
+func (s *Service) recordSuccess(tiers []string, size int, dests []string, dur time.Duration, snapshotType string, verifiedBy string, survived, selfSufficient bool) {
 	if snapshotType == "" {
 		snapshotType = SnapshotFull
 	}
@@ -691,7 +697,8 @@ func (s *Service) recordSuccess(tiers []string, size int, dests []string, dur ti
 		Success:        true,
 		DurationMs:     dur.Milliseconds(),
 		Destinations:   dests,
-		Verified:       verified,
+		Verified:       verifiedBy != "",
+		VerifiedBy:     verifiedBy,
 		OffDevice:      survived,
 		SelfSufficient: selfSufficient,
 	})

@@ -10,10 +10,10 @@ import (
 // it just made, so it cannot check its own work.
 //
 // That happens for an archive sealed only to the owner's recovery keys, and it
-// is the design working: the private key deliberately is not here. Such a
-// backup is kept and recorded as UNVERIFIED rather than failed, because the
-// alternative is refusing to back up at all in exactly the configuration that
-// keeps the key furthest from the machine.
+// is the design working: the private key deliberately is not here. Such an
+// archive was checked at creation with its content key instead (see
+// checkAtCreation) and is recorded as verified that way. One that somehow was
+// not is kept and recorded as UNVERIFIED rather than failed.
 var ErrNoKeyToVerifyWith = errors.New("this device holds no key that opens the archive it made")
 
 // An archive counts as a backup only once it has been opened.
@@ -68,6 +68,12 @@ func verifyArchiveOpens(result *ExportResult, req ExportRequest, collected *Payl
 	if err != nil {
 		return fmt.Errorf("the archive could not be reopened: %w", err)
 	}
+	return whatCameBackIsWhatWasCollected(opened, manifest, collected)
+}
+
+// whatCameBackIsWhatWasCollected is the comparison every check of a finished
+// archive makes, whichever key opened it.
+func whatCameBackIsWhatWasCollected(opened *PayloadBundle, manifest *Manifest, collected *PayloadBundle) error {
 	if manifest == nil || opened == nil {
 		return fmt.Errorf("the archive opened to nothing")
 	}
@@ -138,4 +144,64 @@ func verifySplitArchiveOpens(result *ExportResult, req ExportRequest) error {
 				"combinations of holders could never open it", len(env.SubsetWraps), want)
 	}
 	return nil
+}
+
+// Verified at creation, for an archive nothing on this device can reopen.
+//
+// An archive sealed only to its owners' keys has no slot this machine opens,
+// so it cannot be checked the way verifyArchiveOpens checks one. But the
+// machine made the content key itself and still holds it in memory. So the
+// finished archive, the very bytes that will be written and sent, header
+// included, is decoded and its body decrypted with that key, and what comes
+// out is compared with what was collected. Then the key is wiped.
+//
+// This proves the archive decrypts and holds what was collected. It does not
+// prove that an owner's key opens the sealed slot, nor that a copy at a
+// destination stays intact; those need an owner's device and a read-back.
+
+// Ways an archive was verified, as status reports them.
+const (
+	// VerifiedByThisDeviceKey: reopened with a key this device holds.
+	VerifiedByThisDeviceKey = "this-device-key"
+	// VerifiedByContentKeyAtCreation: decrypted with the content key before
+	// it was wiped, on a machine that holds no key that opens the archive.
+	VerifiedByContentKeyAtCreation = "content-key-at-creation"
+)
+
+// beforeTheCheckAtCreation lets a test see or change what the check is given,
+// between encoding and the check. Nil outside tests.
+var beforeTheCheckAtCreation func(raw, bek []byte, collected *PayloadBundle)
+
+// checkAtCreation decrypts the finished archive with the content key and
+// compares it with what was collected. It runs only for an archive whose
+// every slot is sealed to an owner, and never keeps the key.
+func checkAtCreation(result *ExportResult, bek []byte, collected *PayloadBundle) error {
+	if beforeTheCheckAtCreation != nil {
+		beforeTheCheckAtCreation(result.Bytes, bek, collected)
+	}
+	arch, err := DecodeArchive(result.Bytes)
+	if err != nil {
+		return fmt.Errorf("the archive could not be read back: %w", err)
+	}
+	if !OnlyOwnersCanOpen(arch.Manifest) {
+		return nil
+	}
+	opened, err := decryptBody(bek, arch)
+	if err != nil {
+		return fmt.Errorf("the archive could not be decrypted with its own content key: %w", err)
+	}
+	if err := whatCameBackIsWhatWasCollected(opened, &arch.Manifest, collected); err != nil {
+		return err
+	}
+	result.VerifiedAtCreation = true
+	return nil
+}
+
+// wipe overwrites a key held in memory. Go may have copied it (the cipher's
+// key schedule, for one), and those copies are beyond reach; this clears the
+// one this package holds.
+func wipe(key []byte) {
+	for i := range key {
+		key[i] = 0
+	}
 }

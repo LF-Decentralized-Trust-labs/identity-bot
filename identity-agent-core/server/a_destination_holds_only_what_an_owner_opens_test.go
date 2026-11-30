@@ -69,7 +69,7 @@ func writerOf(t *testing.T, s *CoreServer) ed25519.PublicKey {
 // On a machine with owners, a destination a controller added receives only
 // archives every slot of which is sealed to an owner: the machine's own seed
 // does not open them, and an owner's phrase restores them. Status says they
-// are unverified, and does not call that red.
+// were verified at creation with the content key.
 func TestADestinationAControllerAddedHoldsOnlyWhatAnOwnerOpens(t *testing.T) {
 	s := aRentedMachine(t, true, 13)
 	cfg, _ := s.backupService().LoadConfig()
@@ -115,11 +115,13 @@ func TestADestinationAControllerAddedHoldsOnlyWhatAnOwnerOpens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.LastVerifiedAt != "" {
-		t.Fatalf("an archive nothing here can open is reported verified at %s", st.LastVerifiedAt)
+	// Nothing here reopens it, so it was checked at creation with its content
+	// key, and status says so rather than claiming more.
+	if st.LastVerifiedAt == "" || st.VerifiedBy != backup.VerifiedByContentKeyAtCreation {
+		t.Fatalf("verified at %q by %q", st.LastVerifiedAt, st.VerifiedBy)
 	}
 	if st.Health == "red" {
-		t.Fatalf("health is red only because nothing here can open the archive: %+v", st)
+		t.Fatalf("health is red for a fresh, verified copy: %+v", st)
 	}
 }
 
@@ -143,6 +145,9 @@ func TestAnIdentityAgentWithNoOwnerStillSealsWithItsOwnSeed(t *testing.T) {
 		BIP39Seed: machineSeed, ExpectedWriterKey: writerOf(t, s),
 	}); err != nil {
 		t.Fatalf("its own seed does not restore its archive: %v", err)
+	}
+	if st, _ := s.backupService().Status(); st.VerifiedBy != backup.VerifiedByThisDeviceKey {
+		t.Fatalf("an Identity Agent with no owner verified by %q", st.VerifiedBy)
 	}
 }
 

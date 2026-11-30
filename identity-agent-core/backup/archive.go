@@ -49,6 +49,15 @@ type ExportResult struct {
 	Tiers        []string
 	SnapshotType string
 
+	// VerifiedAtCreation says the finished bytes were decrypted with the
+	// content key, before it was wiped, and held what was collected. Set only
+	// for an archive whose every slot is sealed to an owner.
+	VerifiedAtCreation bool
+
+	// VerifiedBy says how VerifiedAt was earned (VerifiedByThisDeviceKey or
+	// VerifiedByContentKeyAtCreation), or is empty with it.
+	VerifiedBy string
+
 	// VerifiedAt is set only once the archive has been reopened and its
 	// contents checked. An archive that was never verified leaves this empty,
 	// so "we made a backup" and "we made a backup that opens" stay separable.
@@ -139,6 +148,9 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 	if err != nil {
 		return nil, err
 	}
+	// The content key lives only here: wrapped into the slots, used for the
+	// check at creation, and wiped on every way out.
+	defer wipe(bek)
 
 	ciphertext, payloadNonce, err := EncryptPayload(bek, plainPayload)
 	if err != nil {
@@ -239,7 +251,8 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 		manifest.KeySlots = slots
 		manifest.SlotPolicy = PolicyAND
 
-		return finishArchive(manifest, ciphertext, tiers, snapshotType, req, c.DataDir)
+		result, err := finishArchive(manifest, ciphertext, tiers, snapshotType, req, c.DataDir)
+		return checkedAtCreation(result, err, bek, bundle)
 	}
 
 	// Under AND, the slots stop holding the payload key and hold this instead.
@@ -358,7 +371,20 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 
 	manifest.KeySlots = append(manifest.KeySlots, req.GuardianSlots...)
 
-	return finishArchive(manifest, ciphertext, tiers, snapshotType, req, c.DataDir)
+	result, err := finishArchive(manifest, ciphertext, tiers, snapshotType, req, c.DataDir)
+	return checkedAtCreation(result, err, bek, bundle)
+}
+
+// checkedAtCreation runs checkAtCreation on what finishArchive produced: the
+// encoded bytes that are returned, and so written and sent, unchanged.
+func checkedAtCreation(result *ExportResult, err error, bek []byte, collected *PayloadBundle) (*ExportResult, error) {
+	if err != nil {
+		return nil, err
+	}
+	if cerr := checkAtCreation(result, bek, collected); cerr != nil {
+		return nil, fmt.Errorf("backup failed verification and was not kept: %w", cerr)
+	}
+	return result, nil
 }
 
 func finishArchive(manifest Manifest, ciphertext []byte, tiers []string,
