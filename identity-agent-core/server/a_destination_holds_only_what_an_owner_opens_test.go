@@ -145,3 +145,45 @@ func TestAnIdentityAgentWithNoOwnerStillSealsWithItsOwnSeed(t *testing.T) {
 		t.Fatalf("its own seed does not restore its archive: %v", err)
 	}
 }
+
+// An Identity Agent with a sealed owner and no key to seal its backups to
+// sends its destinations nothing, rather than archives its own seed opens,
+// and says why in status. Driven through the schedule.
+func TestAnOwnerWithNoSealKeyMeansNothingIsSent(t *testing.T) {
+	s := aRentedMachine(t, false, 15)
+	sealTestOwner(t, s)
+	dest := t.TempDir()
+	cfg, _ := s.backupService().LoadConfig()
+	cfg.Enabled = true
+	cfg.Destinations = []backup.Destination{{ID: "d", Type: backup.DestLocalPath, Enabled: true, LocalPath: dest}}
+	if err := s.backupService().SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	sch := s.backupService().Scheduler
+	sch.SetDebounceInterval(10 * time.Millisecond)
+	sch.SetSeedProvider(func() ([]byte, error) { return secureenclave.LoadRootSeed(s.DataDir) })
+
+	w := httptest.NewRecorder()
+	s.buildRouter().ServeHTTP(w, local("POST", "/api/backup/trigger", ""))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "no key to seal") {
+		t.Fatalf("asking for a run was not told why it cannot happen: %d %s", w.Code, w.Body)
+	}
+
+	// The schedule runs anyway, as the daily timer would.
+	sch.TriggerEvent("daily_timer")
+	time.Sleep(100 * time.Millisecond)
+	sch.Wait()
+	if got := readArchives(t, dest); len(got) != 0 {
+		t.Fatalf("%d archives reached a destination", len(got))
+	}
+	st, err := s.backupService().Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Protection != backup.ErrOwnerGaveNoSealKey.Error() {
+		t.Fatalf("status does not say why nothing is sent: %q", st.Protection)
+	}
+	if len(st.History) == 0 || st.History[0].Success {
+		t.Fatal("the refused run is not recorded")
+	}
+}

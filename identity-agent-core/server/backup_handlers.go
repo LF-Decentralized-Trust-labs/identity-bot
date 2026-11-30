@@ -66,6 +66,12 @@ type backupExportRequest struct {
 func (s *CoreServer) backupService() *backup.Service {
 	if s.BackupService == nil {
 		s.BackupService = backup.NewService(s.DataDir, s.DataStore)
+		// A record that is there and cannot be read counts as an owner, so
+		// a read fault never lets this machine seal with its own seed.
+		s.BackupService.HasAnOwner = func() bool {
+			_, err := s.sealedOwnerAuthority()
+			return !errors.Is(err, errNoOwnerSealed)
+		}
 	}
 	return s.BackupService
 }

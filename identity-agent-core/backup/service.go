@@ -69,6 +69,10 @@ type Service struct {
 	Scheduler       *Scheduler
 	failures        int
 
+	// HasAnOwner reports whether an owner is sealed into this Identity Agent.
+	// Nil is read as no owner. See ErrOwnerGaveNoSealKey.
+	HasAnOwner func() bool
+
 	// Google is the app's OAuth client and where its endpoints are; nil reads
 	// the client from the environment.
 	Google     *GoogleSignIn
@@ -286,6 +290,15 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 	// that had to store one to keep working would defeat the point.
 	sealTo, err := s.sealRecipients()
 	if err != nil {
+		recordFailure(opts.Tiers, err, time.Since(start))
+		return nil, err
+	}
+
+	// An Identity Agent with an owner and no key to seal to would send its
+	// destinations archives its own seed opens. It sends nothing instead.
+	if len(sealTo) == 0 && !standalone && s.ownedWithNoSealKey() {
+		err := ErrOwnerGaveNoSealKey
+		log.Printf("[backup] not sent to any destination: %v", err)
 		recordFailure(opts.Tiers, err, time.Since(start))
 		return nil, err
 	}
@@ -707,6 +720,9 @@ func (s *Service) Status() (StatusResponse, error) {
 		return StatusResponse{}, err
 	}
 	status := s.ConfigStore.BuildStatus(cfg, hist, s.failures)
+	if len(cfg.SealToPublicKeysB64) == 0 && s.ownedWithNoSealKey() {
+		status.Protection = ErrOwnerGaveNoSealKey.Error()
+	}
 	status.LastCopyOnDeviceAt = NewestExportAt(filepath.Join(s.DataDir, "exports"))
 	return status, nil
 }

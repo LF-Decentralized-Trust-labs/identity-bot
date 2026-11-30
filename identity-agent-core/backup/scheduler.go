@@ -64,7 +64,10 @@ func (sch *Scheduler) SetSeedProvider(fn func() ([]byte, error)) {
 // for something that will silently skip five minutes later is how this went
 // unnoticed for as long as it did.
 func (sch *Scheduler) CanRun() error {
-	// An owned machine seals to its owners and needs no seed of its own.
+	if sch.svc.ownedWithNoSealKey() {
+		return ErrOwnerGaveNoSealKey
+	}
+	// An owned machine seals to its owners and needs no seed provider.
 	if cfg, err := sch.svc.ConfigStore.LoadConfig(); err == nil && len(cfg.SealToPublicKeysB64) > 0 {
 		return nil
 	}
@@ -204,11 +207,13 @@ func (sch *Scheduler) runBackup(reason string) {
 	// The seed first, because an agent has one and never has the words.
 	//
 	// Not on an owned machine: what it sends to a destination is sealed to its
-	// owners only, so its own seed is not read at all.
+	// owners only, so its seed is not handed over as a way in. The machine's
+	// backup signing key is still derived from its root seed, to sign each
+	// archive, never to open one.
 	var mnemonic, seedB64 string
 	switch {
 	case len(cfg.SealToPublicKeysB64) > 0:
-		// Sealed to the owners alone in exportWithReason; no seed is read.
+		// Sealed to the owners alone in exportWithReason.
 	case sch.seedFunc != nil:
 		seed, serr := sch.seedFunc()
 		if serr != nil || len(seed) == 0 {
