@@ -4,6 +4,7 @@
 **Date:** 2026-10-31
 **Amended:** 2026-11-06: the core's hash is compiled into the app, and on Windows the signer is the Artifact Signing certificate profile and an unsigned app relies on the hash (§7)
 **Amended:** 2026-11-08: signing in place is not the only migration of events added unsigned; one added after the upgrade may be discarded where no witness can have seen it, while one marked at the upgrade is only ever signed in place (§3, ADR-044)
+**Amended:** 2026-11-29: a recovery phrase is 12 words for a new identity, and a 24-word phrase stays valid; no key is stronger than the phrase (see "Amendment 1" at the end)
 **Amends:** ADR-044 (the paragraphs on rotations appended unsigned and on keys held by the app, and the sentence that signing is never split into a prepare and a commit), ADR-022 (how post-quantum pre-rotation is committed and revealed)
 **Relates to:** ADR-016 (Witness protocol), ADR-029 (Backing up without the recovery phrase), ADR-031 (Who witnesses what), ADR-037 (One KERI engine on every platform), ADR-039 (A backup is of an identity), ADR-049 (One signing form), ADR-060 (One accepted string per spelling)
 
@@ -1120,3 +1121,32 @@ do not.
 - **Making the identifier recoverable from the phrase alone**, for example by a
   phrase-derived locator held by witnesses. That changes the witness protocol,
   and can be added later for existing identities as well as new ones.
+
+## Amendment 1 (2026-11-29): a recovery phrase is 12 words, or 24
+
+A recovery phrase is 12 words (BIP-39, 128 bits of entropy) for a new
+identity. A 24-word phrase (256 bits) issued earlier stays valid for ever.
+Every part of the system accepts exactly those two lengths and refuses any
+other, including the 15, 18 and 21 words that BIP-39 also defines. Everything
+in this ADR derives from the 64-byte BIP-39 seed of the phrase, so the strength
+of every key here is at most that of the phrase.
+
+**Why 12.** A person copies twelve words down accurately more often than
+twenty-four, and a phrase copied wrong is an identity lost. A shorter phrase
+that is written down correctly protects more than a longer one that is not.
+
+**What the phrase protects.** The seed is PBKDF2-HMAC-SHA512 with 2048 rounds
+over the phrase. Every key is derived from it by the paths in section 1: the
+classical signing keys, the messaging keys, the per-relationship keys, the
+post-quantum next keys (ML-DSA-65), and the keys that seal and unlock backups
+and the vault. Because the post-quantum next keys come from the phrase too, a
+commitment to one is no stronger than the phrase, whatever the strength of the
+signature scheme. Against a classical search the phrase gives 128 bits (256 at
+24 words). The published figure for a quantum search is about 2^64 Grover steps
+at 128 bits, each step being one PBKDF2-HMAC-SHA512 of 2048 rounds. A person who
+wants the larger margin may keep, or choose, a 24-word phrase.
+
+**What is checked where.** The count of words is checked everywhere a phrase is
+accepted. The BIP-39 checksum is checked only where the client library checks
+it. The core checks the count alone, so a phrase with the wrong checksum is not
+refused by the core: it derives a different seed and opens nothing.
