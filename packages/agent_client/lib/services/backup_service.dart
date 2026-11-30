@@ -452,7 +452,9 @@ class BackupService {
   /// Takes a backup.
   ///
   /// Always a complete archive that restores on its own, written every time,
-  /// and `path` names the file written.
+  /// and `path` names the file written. It is written to the device the
+  /// Identity Agent runs on only: it goes to no destination, which the
+  /// schedule alone sends to, and only the newest three are kept.
   ///
   /// Deliberately does not send the recovery phrase, and no longer accepts one.
   /// A delegated device seals to the recovery public keys it was given at

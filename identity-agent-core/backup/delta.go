@@ -105,13 +105,14 @@ func (ds *DeltaState) VerifyChain() error {
 
 // Reasons a person gives for an archive, as opposed to the schedule's.
 const (
-	// ReasonAskedFor is a backup a person asked for now. It goes to the
-	// destinations like a scheduled one and becomes the base the next delta
-	// builds on.
+	// ReasonAskedFor is a backup a person asked for now, written to this
+	// device only.
 	ReasonAskedFor = "asked_for"
-	// ReasonToCarry is an archive made only to be handed to the caller. It goes
-	// nowhere else and leaves the delta chain as it was, because no destination
-	// receives it and a chain based on it would have nothing under it.
+	// ReasonToCarry is an archive made only to be handed to the caller.
+	//
+	// Neither goes to a destination, so both leave the delta chain as it was:
+	// a chain based on an archive no destination received would have nothing
+	// under it.
 	ReasonToCarry = "to_carry"
 )
 

@@ -2,6 +2,8 @@ package backup
 
 import (
 	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -39,10 +41,11 @@ func TestABackupAskedForStraightAfterAnotherIsStillFull(t *testing.T) {
 	}
 }
 
-// A backup asked for between two scheduled runs leaves the chain the next
-// scheduled delta builds on intact. It goes to the destination too, so the base
-// the delta extends is one the destination holds.
-func TestABackupAskedForBetweenScheduledRunsKeepsTheNextDeltaWhole(t *testing.T) {
+// A backup asked for between two scheduled runs changes nothing a destination
+// sees: no archive reaches one, and the chain and timers the next scheduled run
+// reads are as the last scheduled run left them. Nor does it change what status
+// says about this machine's backups.
+func TestABackupAskedForBetweenScheduledRunsChangesNothingADestinationSees(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.NewSQLiteStore(dir)
 	if err != nil {
@@ -62,58 +65,105 @@ func TestABackupAskedForBetweenScheduledRunsKeepsTheNextDeltaWhole(t *testing.T)
 	if r, err := svc.exportWithReason(testMnemonic, "", "", "", tiers, "daily_timer"); err != nil || r.SnapshotType != SnapshotFull {
 		t.Fatalf("the first scheduled run should be full: %v %+v", err, r)
 	}
-	if _, err := svc.ExportWithSeed(testMnemonic, "", "", "", tiers); err != nil {
-		t.Fatal(err)
-	}
+	destBefore, _ := os.ReadDir(dest)
+	chainBefore, _ := svc.ConfigStore.LoadDeltaState()
+	cfgBefore, _ := svc.LoadConfig()
+	histBefore, _ := svc.ConfigStore.LoadHistory()
 
 	if err := st.SaveSettings(store.SettingsData{TunnelProvider: "changed"}); err != nil {
 		t.Fatal(err)
 	}
+	asked, err := svc.ExportWithSeed(testMnemonic, "", "", filepath.Join(dir, "exports", "mine.iab"), tiers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asked.Manifest.DeltaStateDigestQB64 != "" {
+		t.Fatal("an archive outside the chain names a chain state")
+	}
+
+	destAfter, _ := os.ReadDir(dest)
+	if len(destAfter) != len(destBefore) {
+		t.Fatalf("a backup asked for reached a destination: %d files, was %d", len(destAfter), len(destBefore))
+	}
+	chainAfter, _ := svc.ConfigStore.LoadDeltaState()
+	if !reflect.DeepEqual(chainAfter, chainBefore) {
+		t.Fatal("a backup asked for moved the chain or its timers")
+	}
+	cfgAfter, _ := svc.LoadConfig()
+	if !reflect.DeepEqual(cfgAfter.Destinations, cfgBefore.Destinations) {
+		t.Fatal("a backup asked for changed what a destination is recorded as holding")
+	}
+	histAfter, _ := svc.ConfigStore.LoadHistory()
+	if len(histAfter) != len(histBefore) {
+		t.Fatal("a backup asked for was recorded as one of this machine's backup runs")
+	}
+
+	// The next scheduled run extends the chain as if nothing had been asked for.
 	next, err := svc.exportWithReason(testMnemonic, "", "", "", tiers, "daily_timer")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next.SnapshotType != SnapshotDelta {
-		t.Fatalf("the next scheduled run was %s: the backup asked for disturbed the schedule's rhythm", next.SnapshotType)
-	}
-	ds, err := svc.ConfigStore.LoadDeltaState()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := ds.VerifyChain(); err != nil {
-		t.Fatalf("the chain no longer verifies after a backup was asked for: %v", err)
-	}
-	if ds.DeltaChainLen != 1 || next.Manifest.DeltaStateDigestQB64 != ds.ChainDigestQB64 {
-		t.Fatalf("the delta does not extend the saved chain: length %d, header %q, saved %q",
-			ds.DeltaChainLen, next.Manifest.DeltaStateDigestQB64, ds.ChainDigestQB64)
+	ds, _ := svc.ConfigStore.LoadDeltaState()
+	if next.SnapshotType != SnapshotDelta || ds.DeltaChainLen != 1 || ds.VerifyChain() != nil {
+		t.Fatalf("the next scheduled run is %s with chain length %d", next.SnapshotType, ds.DeltaChainLen)
 	}
 	opened, _, err := OpenArchive(next.Bytes, OpenRequest{Mnemonic: testMnemonic})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := opened.Sections["settings"]; !ok {
-		t.Fatal("the delta left out what changed since the full it extends")
+		t.Fatal("the delta left out what changed since the full the destination holds")
 	}
+}
 
-	// The destination holds a full archive to restore the delta on top of.
-	entries, err := os.ReadDir(dest)
+// A backup asked for that fails is not recorded as a failed backup run either.
+func TestAFailedBackupAskedForIsNotABackupRunThatFailed(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.NewSQLiteStore(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fulls, deltas := 0, 0
-	for _, e := range entries {
-		switch {
-		case strings.HasPrefix(e.Name(), "backup-full-"):
-			fulls++
-		case strings.HasPrefix(e.Name(), "backup-delta-"):
-			deltas++
+	defer st.Close()
+	svc := NewService(dir, st)
+	// No words, no seed and nobody to seal to: no archive can be made.
+	if _, err := svc.ExportWithSeed("", "", "", "", nil); err == nil {
+		t.Fatal("an archive nobody could open was made")
+	}
+	if _, err := svc.ExportForTheOwnersDevice(); err == nil {
+		t.Fatal("an owner's copy was made with no owner to seal to")
+	}
+	hist, _ := svc.ConfigStore.LoadHistory()
+	if len(hist) != 0 {
+		t.Fatalf("status now reports %d failed backup runs that never were", len(hist))
+	}
+}
+
+// The export route keeps the newest three archives it wrote, and never removes
+// anything else in the folder.
+func TestTheExportFolderKeepsTheNewestThreeItWrote(t *testing.T) {
+	dir := t.TempDir()
+	for _, other := range []string{"put-here-by-hand.iab", "notes.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, other), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if fulls == 0 || deltas != 1 {
-		t.Fatalf("the destination holds %d full and %d delta archives", fulls, deltas)
+	for _, name := range []string{"a.iab", "b.iab", "c.iab", "b.iab", "d.iab", "e.iab"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := KeepTheNewestExports(dir, name); err != nil {
+			t.Fatal(err)
+		}
 	}
-	reloaded, _ := svc.LoadConfig()
-	if reloaded.Destinations[0].LastFullAt == "" {
-		t.Fatal("the destination is not recorded as holding a full archive")
+	var left []string
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), ".") {
+			left = append(left, e.Name())
+		}
+	}
+	want := []string{"b.iab", "d.iab", "e.iab", "notes.txt", "put-here-by-hand.iab"}
+	if strings.Join(left, ",") != strings.Join(want, ",") {
+		t.Fatalf("left %v, want %v", left, want)
 	}
 }

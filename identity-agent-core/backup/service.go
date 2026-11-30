@@ -116,7 +116,9 @@ func (s *Service) Export(mnemonic, passphrase, destPath string, tiers []string) 
 // the secret never travels to take a backup. Both paths derive the same key.
 //
 // It is the backup a person asked for, so it is always full: they may save the
-// file somewhere else and restore from it alone (ReasonAskedFor).
+// file somewhere else and restore from it alone. It is written to this device
+// only, goes to no destination and leaves the schedule's chain and status
+// alone (ReasonAskedFor).
 func (s *Service) ExportWithSeed(mnemonic, seedB64, passphrase, destPath string, tiers []string) (*ExportResult, error) {
 	return s.exportWithReason(mnemonic, seedB64, passphrase, destPath, tiers, ReasonAskedFor)
 }
@@ -144,9 +146,18 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		opts.Tiers = append([]string{TierCritical}, opts.Tiers...)
 	}
 
+	// A backup a person asked for and one to carry away go to no destination,
+	// so neither is a backup run: what status says about this machine's
+	// backups is left as the scheduled runs made it, success or failure.
+	standalone := reason == ReasonAskedFor || reason == ReasonToCarry
+	recordFailure := s.recordFailure
+	if standalone {
+		recordFailure = func([]string, error, time.Duration) {}
+	}
+
 	deltaState, err := s.ConfigStore.LoadDeltaState()
 	if err != nil {
-		s.recordFailure(opts.Tiers, err, time.Since(start))
+		recordFailure(opts.Tiers, err, time.Since(start))
 		return nil, err
 	}
 
@@ -205,7 +216,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 
 	fullBundle, pointers, err := collector.Collect(opts)
 	if err != nil {
-		s.recordFailure(opts.Tiers, err, time.Since(start))
+		recordFailure(opts.Tiers, err, time.Since(start))
 		return nil, err
 	}
 
@@ -225,7 +236,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 
 	pendingState := deltaState
 	if err := UpdateDeltaStateAfterBackup(&pendingState, fullBundle, snapshotType, compaction); err != nil {
-		s.recordFailure(opts.Tiers, err, time.Since(start))
+		recordFailure(opts.Tiers, err, time.Since(start))
 		return nil, err
 	}
 
@@ -234,7 +245,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 	// share of the recovery.
 	storedCfg, cerr := s.ConfigStore.LoadConfig()
 	if cerr != nil {
-		s.recordFailure(opts.Tiers, cerr, time.Since(start))
+		recordFailure(opts.Tiers, cerr, time.Since(start))
 		return nil, cerr
 	}
 
@@ -243,7 +254,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 	// that had to store one to keep working would defeat the point.
 	sealTo, err := s.sealRecipients()
 	if err != nil {
-		s.recordFailure(opts.Tiers, err, time.Since(start))
+		recordFailure(opts.Tiers, err, time.Since(start))
 		return nil, err
 	}
 
@@ -265,15 +276,15 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 	var seedBytes []byte
 	if seedB64 != "" {
 		if seedBytes, err = DecodeB64(seedB64); err != nil {
-			s.recordFailure(opts.Tiers, err, time.Since(start))
+			recordFailure(opts.Tiers, err, time.Since(start))
 			return nil, fmt.Errorf("root seed is not valid base64: %w", err)
 		}
 	}
 
-	// An archive to carry away is not part of the chain, so its header names no
-	// chain state: the one it would name is never saved.
+	// An archive outside the chain names no chain state in its header: the one
+	// it would name is never saved.
 	chainDigest := pendingState.ChainDigestQB64
-	if reason == ReasonToCarry {
+	if standalone {
 		chainDigest = ""
 	}
 
@@ -295,7 +306,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		Split: storedCfg.Split,
 	})
 	if err != nil {
-		s.recordFailure(opts.Tiers, err, time.Since(start))
+		recordFailure(opts.Tiers, err, time.Since(start))
 		return nil, err
 	}
 
@@ -313,7 +324,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		} else {
 			err := fmt.Errorf("backup failed verification and was not kept: %w", verr)
 			log.Printf("[backup] VERIFICATION FAILED: %v", verr)
-			s.recordFailure(opts.Tiers, err, time.Since(start))
+			recordFailure(opts.Tiers, err, time.Since(start))
 			return nil, err
 		}
 	} else {
@@ -322,21 +333,21 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 
 	if destPath != "" {
 		if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
-			s.recordFailure(opts.Tiers, err, time.Since(start))
+			recordFailure(opts.Tiers, err, time.Since(start))
 			return nil, err
 		}
 		// Plain write on purpose: this is backup output the user chose to export, not secret state the core must keep whole.
 		if err := os.WriteFile(destPath, result.Bytes, 0600); err != nil {
-			s.recordFailure(opts.Tiers, err, time.Since(start))
+			recordFailure(opts.Tiers, err, time.Since(start))
 			return nil, err
 		}
 	}
 
-	// An archive to carry away stops here. It is handed to the caller and goes
-	// to no destination, so the chain stays based on what the destinations
-	// hold and the next scheduled delta still builds on it. Nor is it recorded
-	// as this machine's backup: nothing here knows where the caller keeps it.
-	if reason == ReasonToCarry {
+	// An archive outside the chain stops here. It goes to no destination, so
+	// the chain and its timers stay based on what the destinations hold and
+	// the scheduler alone decides what they receive. Nor is it recorded as
+	// this machine's backup.
+	if standalone {
 		return result, nil
 	}
 

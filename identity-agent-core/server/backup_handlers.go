@@ -27,6 +27,7 @@ import (
 
 func (s *CoreServer) mountBackupRoutes(r chi.Router) {
 	r.Route("/backup", func(r chi.Router) {
+		// A complete archive written to this device only, never to a destination.
 		r.Post("/export", s.handleBackupExport)
 		r.Get("/status", s.handleBackupStatus)
 		r.Get("/config", s.handleBackupGetConfig)
@@ -140,10 +141,18 @@ func (s *CoreServer) handleBackupExport(w http.ResponseWriter, r *http.Request) 
 	// person may save this file somewhere else as their backup, and a delta
 	// restores nothing on its own. So the path below is always a file that
 	// exists and restores alone.
+	//
+	// Written to this device only. It goes to no destination and leaves the
+	// schedule's chain alone, so the scheduler alone decides what destinations
+	// receive, however often somebody asks.
 	result, err := s.backupService().ExportWithSeed(req.Mnemonic, seed, req.Passphrase, req.DestPath, req.Tiers)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Export failed", err.Error())
 		return
+	}
+	// Only the newest few are kept, or asking on every opening fills the disk.
+	if err := backup.KeepTheNewestExports(filepath.Dir(req.DestPath), name); err != nil {
+		log.Printf("[backup] could not remove older exported archives: %v", err)
 	}
 	jsonreply.Write(w, http.StatusOK, map[string]interface{}{
 		"success":         true,
