@@ -559,6 +559,34 @@ class BackupService {
     };
   }
 
+  /// Brings the identity's backup to this computer, as a complete archive that
+  /// only an owner's recovery phrase opens.
+  ///
+  /// For a controller of an Identity Agent on a machine the owner rents, so the
+  /// owner can keep its backup on a device of their own. The core hands over
+  /// nothing it could open itself: when the archive has any other way in, the
+  /// answer is [OwnersCopy.refusal], in words a screen can show as they are.
+  ///
+  /// [client] is for tests; the default signs as this computer.
+  static Future<OwnersCopy> bringOwnersCopy({http.Client? client}) async {
+    final resp =
+        await (client ?? _client).post(Uri.parse('$_base/owners-copy'));
+    if (resp.statusCode == 409) {
+      return OwnersCopy._refused(_detailOf(resp.body));
+    }
+    if (resp.statusCode != 200) {
+      throw Exception('Could not bring the backup here: ${resp.body}');
+    }
+    final disposition = resp.headers['content-disposition'] ?? '';
+    final name =
+        RegExp(r'filename="([^"]+)"').firstMatch(disposition)?.group(1);
+    return OwnersCopy._archive(
+      resp.bodyBytes,
+      name: name ?? 'backup.iab',
+      digest: resp.headers['x-archive-digest'] ?? '',
+    );
+  }
+
   /// What this machine is holding for one identity you already know of.
   static Future<List<dynamic>> whatThisMachineHoldsFor(String identityAid) async {
     final resp = await _client.get(Uri.parse('$_base/receive/${Uri.encodeComponent(identityAid)}'));
@@ -636,6 +664,31 @@ class BackupService {
     }
     return body;
   }
+}
+
+/// The owner's copy of a backup, or why it could not be brought here.
+class OwnersCopy {
+  /// The archive's bytes, sealed so only an owner's recovery phrase opens them.
+  /// Null when refused.
+  final Uint8List? bytes;
+
+  /// The name the core gave the file.
+  final String name;
+
+  /// Blake3-256 of [bytes] as the core computed it, to compare with the file
+  /// once it is saved.
+  final String digest;
+
+  /// Why the core would not hand it over, or null when it did.
+  final String? refusal;
+
+  const OwnersCopy._archive(Uint8List this.bytes,
+      {required this.name, required this.digest})
+      : refusal = null;
+  const OwnersCopy._refused(String this.refusal)
+      : bytes = null,
+        name = '',
+        digest = '';
 }
 
 /// This agent cannot take a backup at all, and the core said why.

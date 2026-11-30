@@ -270,6 +270,13 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		}
 	}
 
+	// An archive to carry away is not part of the chain, so its header names no
+	// chain state: the one it would name is never saved.
+	chainDigest := pendingState.ChainDigestQB64
+	if reason == ReasonToCarry {
+		chainDigest = ""
+	}
+
 	result, err := collector.CreateArchive(opts, ExportRequest{
 		MachineSigningKey:    signingKey,
 		Mnemonic:             mnemonic,
@@ -279,7 +286,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		SnapshotType:         snapshotType,
 		Bundle:               archiveBundle,
 		ExternalPointers:     pointers,
-		DeltaStateDigestQB64: pendingState.ChainDigestQB64,
+		DeltaStateDigestQB64: chainDigest,
 		SealToPublicKeys:     sealTo,
 		// Who holds a share, as this identity chose. A scheduled backup runs
 		// with nobody present, so the stored choice is the only way it reaches
@@ -323,6 +330,14 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 			s.recordFailure(opts.Tiers, err, time.Since(start))
 			return nil, err
 		}
+	}
+
+	// An archive to carry away stops here. It is handed to the caller and goes
+	// to no destination, so the chain stays based on what the destinations
+	// hold and the next scheduled delta still builds on it. Nor is it recorded
+	// as this machine's backup: nothing here knows where the caller keeps it.
+	if reason == ReasonToCarry {
+		return result, nil
 	}
 
 	// A destination this agent already has. Done here rather than at pairing

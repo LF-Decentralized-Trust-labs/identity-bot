@@ -45,6 +45,8 @@ func (s *CoreServer) mountBackupRoutes(r chi.Router) {
 		r.Post("/trigger", s.handleBackupTrigger)
 		r.Post("/credentials", s.handleBackupSaveCredentials)
 		r.Post("/pull/{destID}", s.handleBackupPull)
+		// A complete archive only an owner can open, handed to the caller.
+		r.Post("/owners-copy", s.handleBackupOwnersCopy)
 		// Sign in to Google Drive. The app opens the browser and catches the
 		// redirect; the core only issues the address and takes the code.
 		r.Post("/google/start", s.handleBackupGoogleStart)
