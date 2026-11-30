@@ -155,6 +155,20 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		recordFailure = func([]string, error, time.Duration) {}
 	}
 
+	// An archive to carry away must be sealed to an owner, or the machine
+	// could open it itself. Checked here, after whatever refuses every backup
+	// at the top of this path and before anything is collected, so such a
+	// refusal is the answer when both apply.
+	if reason == ReasonToCarry {
+		owners, err := s.sealRecipients()
+		if err != nil {
+			return nil, err
+		}
+		if len(owners) == 0 {
+			return nil, ErrNoOwnerToSealTo
+		}
+	}
+
 	deltaState, err := s.ConfigStore.LoadDeltaState()
 	if err != nil {
 		recordFailure(opts.Tiers, err, time.Since(start))

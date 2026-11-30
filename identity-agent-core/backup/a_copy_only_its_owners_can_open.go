@@ -1,6 +1,9 @@
 package backup
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 // A copy of the backup for the owner's own computer.
 //
@@ -38,27 +41,44 @@ func OnlyOwnersCanOpen(m Manifest) bool {
 	return true
 }
 
+// ErrNotComplete means the archive made is not one that restores on its own.
+var ErrNotComplete = errors.New("the archive made is not a complete one that restores on its own")
+
 // ExportForTheOwnersDevice makes a complete archive that only an owner can
 // open, to be handed to the caller.
 //
 // It is given no seed, words or passphrase, so the only ways in it can have
 // are the owners' sealed keys. It goes to no destination and leaves the delta
-// chain alone (ReasonToCarry). The header is checked afterwards anyway, so a
-// later change that adds a way in is refused here rather than handed over.
+// chain alone (ReasonToCarry). Before it is handed over, the bytes themselves
+// are checked, not the record of what was meant to be written: they must be a
+// full archive that restores on its own and that only an owner can open. A
+// later change that breaks either is refused here rather than handed over.
 func (s *Service) ExportForTheOwnersDevice() (*ExportResult, error) {
-	owners, err := s.sealRecipients()
-	if err != nil {
-		return nil, err
-	}
-	if len(owners) == 0 {
-		return nil, ErrNoOwnerToSealTo
-	}
 	result, err := s.exportWithReason("", "", "", "", nil, ReasonToCarry)
 	if err != nil {
 		return nil, err
 	}
-	if !OnlyOwnersCanOpen(result.Manifest) {
-		return nil, ErrOpenableWithoutTheOwner
+	if err := checkTheOwnersCopy(result.Bytes); err != nil {
+		return nil, err
 	}
 	return result, nil
+}
+
+// checkTheOwnersCopy reads the header from the bytes to be sent and refuses
+// anything but a complete archive only an owner can open.
+func checkTheOwnersCopy(raw []byte) error {
+	if len(raw) == 0 {
+		return ErrNotComplete
+	}
+	arch, err := DecodeArchive(raw)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrNotComplete, err)
+	}
+	if arch.Manifest.SnapshotType != SnapshotFull || !arch.Manifest.SelfSufficient {
+		return ErrNotComplete
+	}
+	if !OnlyOwnersCanOpen(arch.Manifest) {
+		return ErrOpenableWithoutTheOwner
+	}
+	return nil
 }

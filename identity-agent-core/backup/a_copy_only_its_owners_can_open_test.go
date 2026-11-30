@@ -3,6 +3,8 @@ package backup
 import (
 	"errors"
 	"testing"
+
+	"identity-agent-core/store"
 )
 
 // Any way in that does not need an owner's sealed key makes an archive one a
@@ -35,5 +37,52 @@ func TestAMachineWithNoOwnersKeyMakesNoOwnersCopy(t *testing.T) {
 	svc := NewService(t.TempDir(), nil)
 	if _, err := svc.ExportForTheOwnersDevice(); !errors.Is(err, ErrNoOwnerToSealTo) {
 		t.Fatalf("a machine with no owner's key made a copy: %v", err)
+	}
+}
+
+// The bytes about to be handed over are what is checked: they must be a
+// complete archive, and one only an owner opens.
+func TestTheOwnersCopyIsCheckedFromTheBytesSent(t *testing.T) {
+	st, err := store.NewSQLiteStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	c := (&Collector{DataDir: t.TempDir(), Store: st})
+	seed, err := MnemonicToBIP39Seed(testMnemonic, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := DeriveSealPublicKey(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := DefaultCollectOptions([]string{TierCritical})
+	archive := func(req ExportRequest) []byte {
+		t.Helper()
+		r, err := c.CreateArchive(opts, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Bytes
+	}
+	sealedFull := archive(ExportRequest{SnapshotType: SnapshotFull, SealToPublicKeys: [][]byte{owner}})
+	sealedDelta := archive(ExportRequest{SnapshotType: SnapshotDelta, SealToPublicKeys: [][]byte{owner}})
+	withSeed := archive(ExportRequest{SnapshotType: SnapshotFull, BIP39Seed: seed, SealToPublicKeys: [][]byte{owner}})
+
+	if err := checkTheOwnersCopy(sealedFull); err != nil {
+		t.Fatalf("a complete archive sealed to the owner was refused: %v", err)
+	}
+	if err := checkTheOwnersCopy(nil); !errors.Is(err, ErrNotComplete) {
+		t.Fatalf("nothing at all was accepted: %v", err)
+	}
+	if err := checkTheOwnersCopy(sealedDelta); !errors.Is(err, ErrNotComplete) {
+		t.Fatalf("a delta was accepted: %v", err)
+	}
+	if err := checkTheOwnersCopy(withSeed); !errors.Is(err, ErrOpenableWithoutTheOwner) {
+		t.Fatalf("an archive a seed opens was accepted: %v", err)
+	}
+	if err := checkTheOwnersCopy(sealedFull[:6]); !errors.Is(err, ErrNotComplete) {
+		t.Fatalf("a cut-off archive was accepted: %v", err)
 	}
 }

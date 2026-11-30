@@ -31,6 +31,7 @@ import (
 //	     Content-Length, Content-Disposition (its name) and
 //	     X-Archive-Digest (Blake3-256 of the bytes, qb64)
 //	409  this backup can only be saved from the owner's own device
+//	500  the archive made was not complete, or could not be made
 //	413  larger than any destination accepts
 //	429  a copy is already being made
 
@@ -76,6 +77,10 @@ func (s *CoreServer) handleBackupOwnersCopy(w http.ResponseWriter, r *http.Reque
 	result, err := s.backupService().ExportForTheOwnersDevice()
 	if errors.Is(err, backup.ErrNoOwnerToSealTo) || errors.Is(err, backup.ErrOpenableWithoutTheOwner) {
 		writeError(w, http.StatusConflict, refusedOwnersCopy, err.Error())
+		return
+	}
+	if errors.Is(err, backup.ErrNotComplete) {
+		writeError(w, http.StatusInternalServerError, "the backup could not be made complete", err.Error())
 		return
 	}
 	if err != nil {
