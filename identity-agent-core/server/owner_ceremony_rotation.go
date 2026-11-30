@@ -236,7 +236,7 @@ func (s *CoreServer) ownNextDigests(c *OwnerCeremony) ([]string, error) {
 	if identity, gerr := s.DataStore.GetIdentity(); gerr == nil && identity != nil {
 		generation = identity.KeyGeneration + 1
 	}
-	if digests, _ := s.postQuantumPreRotationAt(c.OwnNextPublicKey, generation); len(digests) == 2 && digests[0] == classical[0] {
+	if digests, _ := s.postQuantumPreRotationAt(s.ownKeyPath(), c.OwnNextPublicKey, generation); len(digests) == 2 && digests[0] == classical[0] {
 		return digests, nil
 	}
 	return classical, nil

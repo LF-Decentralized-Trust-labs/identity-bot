@@ -41,7 +41,8 @@ var ErrNoBackupSeed = errors.New("this Identity Agent holds no root seed of its 
 //
 // It also checks whose seed it is. A root seed file may be a person's identity or the machine's own, and a key
 // derived from the wrong one is neither the Identity Agent's nor recoverable from its archive. So the seed is
-// accepted only if the identity records a signing key and that seed derives it (identitySigningSeedFrom). An identity whose
+// accepted only if the identity records a signing key and that seed derives it, through the identity's founding
+// salt where it has one (identitySigningSeedFrom, ADR-029 as ADR-087 Amendment 1 reads it). An identity whose
 // keys are held on another device, or were made elsewhere, fails the check and gets no backup key.
 //
 // The presence check is here because identitySigningSeedFrom compares the derived key with the published one only

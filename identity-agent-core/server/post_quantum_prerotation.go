@@ -15,27 +15,10 @@ import (
 	"identity-agent-core/secureenclave"
 )
 
-// The branch the post-quantum pre-rotation key is derived from.
-//
-// Fixed rather than allocated. That is what makes the recovery phrase
-// sufficient on its own: an owner rebuilding on a new device regenerates this
-// key from the phrase with no file to restore and no record to find. An
-// allocated branch would have to be written down somewhere, and anything that
-// has to be written down is something a restore can lose.
-//
-// It takes the base of its own pool rather than branch (0, 1), which was the
-// first choice and was wrong. Zero is the value an identity's DerivationIndex
-// and KeyGeneration hold when nothing set them, so ownRotationKeys derives the
-// committed ROTATION key at exactly (0, 1) too. Both would then be the same 32
-// bytes — one secret behind an Ed25519 rotation key and the post-quantum
-// pre-rotation key, committed to in the same event, so obtaining either would
-// yield the whole pre-rotation set. A digest check happens to refuse it today,
-// which makes this a hazard rather than a live flaw, and not one worth leaving
-// for a future caller to walk into.
-const (
-	postQuantumPreRotationContact = backup.PostQuantumBranch
-	postQuantumPreRotationKey     = 0
-)
+// Where the post-quantum pre-rotation key is derived from is
+// backup.OwnKeyPath's to say: a fixed branch for an identity with no founding
+// salt, so the recovery phrase alone reproduces it, and the identity's own
+// branch through its salt for an identity founded by an exchange.
 
 // postQuantumCommitmentRecord is what was committed, kept so a later rotation
 // can check it still reproduces before publishing anything.
@@ -68,7 +51,7 @@ func (s *CoreServer) postQuantumCommitmentPath() string {
 // refusing to found an identity at all would be a much larger harm than losing
 // a future option.
 func (s *CoreServer) postQuantumPreRotation(nextPublicKey string) ([]string, *iacrypto.PostQuantumNextKey) {
-	return s.postQuantumPreRotationAt(nextPublicKey, 0)
+	return s.postQuantumPreRotationAt(deviceFoundingPath, nextPublicKey, 0)
 }
 
 // postQuantumPreRotationAt derives the commitment for a given key generation.
@@ -80,8 +63,10 @@ func (s *CoreServer) postQuantumPreRotation(nextPublicKey string) ([]string, *ia
 // than for one rotation. Generation is what keeps each commitment its own.
 //
 // Still derived, so a recovery phrase reproduces any generation without a copy
-// of anything: the generation is a count the identity already keeps.
-func (s *CoreServer) postQuantumPreRotationAt(nextPublicKey string, generation int) ([]string, *iacrypto.PostQuantumNextKey) {
+// of anything: the generation is a count the identity already keeps. path is
+// the identity's own (ownKeyPathOf), so an identity founded by an exchange
+// derives it through its founding salt.
+func (s *CoreServer) postQuantumPreRotationAt(path backup.OwnKeyPath, nextPublicKey string, generation int) ([]string, *iacrypto.PostQuantumNextKey) {
 	if nextPublicKey == "" {
 		return nil, nil
 	}
@@ -93,7 +78,7 @@ func (s *CoreServer) postQuantumPreRotationAt(nextPublicKey string, generation i
 		return nil, nil
 	}
 
-	seed, err := backup.DerivePairwiseSeed(rootSeed, postQuantumPreRotationContact, postQuantumPreRotationKey+generation)
+	seed, err := path.PostQuantumSeed(rootSeed, generation)
 	if err != nil {
 		log.Printf("[identity-agent-core] INCEPTION: could not derive the post-quantum "+
 			"pre-rotation seed: %v", err)
@@ -171,7 +156,7 @@ func (s *CoreServer) rotateCarryingTheCommitment(name, newPublicKey, newNextPubl
 	if identity, err := s.DataStore.GetIdentity(); err == nil && identity != nil {
 		generation = identity.KeyGeneration + 1
 	}
-	digests, _ := s.postQuantumPreRotationAt(newNextPublicKey, generation)
+	digests, _ := s.postQuantumPreRotationAt(s.ownKeyPath(), newNextPublicKey, generation)
 	if len(digests) < 2 {
 		return s.KeriDriver.RotateAid(name, newPublicKey, newNextPublicKey)
 	}

@@ -267,12 +267,13 @@ func (s *CoreServer) handlePairingBegin(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "Could not allocate a key index", err.Error())
 		return
 	}
-	seed, err := backup.DerivePairwiseSeed(rootSeed, idx, 0)
+	path := backup.OwnKeyPath{Index: idx}
+	seed, err := path.SigningSeed(rootSeed, 0)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not derive a key", err.Error())
 		return
 	}
-	nextSeed, err := backup.DerivePairwiseSeed(rootSeed, idx, 1)
+	nextSeed, err := path.SigningSeed(rootSeed, 1)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not derive a rotation key", err.Error())
 		return

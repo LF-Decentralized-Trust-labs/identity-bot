@@ -29,11 +29,11 @@ func TestKeymathAgreesWithTheCore(t *testing.T) {
 	next, _ := backup.DerivePairwiseSeed(root, 0, 1)
 	nextKey := verkeyOf(next)
 	for gen := 0; gen < 3; gen++ {
-		digests, _ := s.postQuantumPreRotationAt(nextKey, gen)
+		digests, _ := s.postQuantumPreRotationAt(deviceFoundingPath, nextKey, gen)
 		if len(digests) != 2 {
 			t.Fatalf("generation %d: the core made no post-quantum commitment", gen)
 		}
-		child, err := backup.DerivePairwiseSeed(root, postQuantumPreRotationContact, postQuantumPreRotationKey+gen)
+		child, err := backup.DerivePairwiseSeed(root, backup.PostQuantumBranch, gen)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -110,6 +110,13 @@ type IdentityState struct {
 	// Nothing clears it: a flow that ever gave an identity back to this Identity
 	// Agent would have to decide that on purpose, with a rotation the owners sign.
 	HandedOver bool `json:"handed_over,omitempty"`
+
+	// FoundingSalt is the salt every key of an identity founded by an
+	// exchange is derived through (ADR-087 Amendment 1 item 4), or empty for
+	// an identity that has none and derives as before. It is kept here, and so
+	// in every backup of this store, because without it the identity's keys
+	// cannot be derived again from the root seed.
+	FoundingSalt []byte `json:"founding_salt,omitempty"`
 }
 
 // ContactRecord stores a resolved contact in the Identity Agent.

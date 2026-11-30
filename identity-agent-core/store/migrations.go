@@ -1332,6 +1332,16 @@ CREATE TABLE IF NOT EXISTS owner_log_reservations (
     PRIMARY KEY (owner_aid, seq_num)
 );
 `},
+	{
+		Version:     64,
+		Description: "An identity founded by an exchange keeps the salt its keys are derived through",
+		SQL: `
+-- ADR-087 Amendment 1 item 4. Every key a founding by an exchange names or
+-- commits to is derived through a founding salt. Kept with the identity from
+-- commit, so a backup of this store carries it and a restore finds the keys.
+-- NULL for an identity that has none, which derives as before.
+ALTER TABLE identity ADD COLUMN founding_salt BLOB;
+`},
 }
 
 // execMigration runs a migration's SQL. A migration that is one ALTER TABLE ... ADD

@@ -1,0 +1,50 @@
+{
+  "about": "How the keys of an identity founded by an exchange come from the root seed and its founding salt (32 bytes). With r the identity's derivation index, classical key j's child seed is SLIP-0010 Ed25519 at m/44'/0'/0'/r'/j' and post-quantum next key j's at m/44'/0'/0'/r'/(7000001+j)', every step hardened. Each 32-byte child seed is replaced by HMAC-SHA-256 keyed by the salt over it (seed_hex), and the key is made from that as from any child seed: Ed25519 for a classical key (public_key_qb64, CESR code D), ML-DSA-65 for a post-quantum key, committed to as Blake3-256 over its qb64 text under code 2AAE (digest, code E). founding_next is the founding's next-key commitment: classical key 1's digest, then post-quantum key 0's.",
+  "mnemonic": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art",
+  "bip39_seed_hex": "408b285c123836004f4b8842c89324c1f01382450c0d439af345ba7fc49acf705489c6fc77dbd4e3dc1dd8cc6bc9f043db8ada1e243c4a0eafb290d399480840",
+  "derivation_index": 3000001,
+  "salt_hex": "57c8fc4255d294fc7e4ad9f03fddc6bb23ca7dcdc3cd4a4b0dde012b75a44af9",
+  "keys": [
+    {
+      "generation": 0,
+      "path": "m/44'/0'/0'/3000001'/0'",
+      "child_seed_hex": "bcb1887366ec662ae53909821b26db2590bda3fbdd2db7131f3064c35ec7df95",
+      "seed_hex": "0f265111b59b68b155567bdca68375abc3519b3a798ea7e83ec27481a12b46a2",
+      "public_key_qb64": "DLVMPfXWsm43ATjEsgcSlCAgSL-sOc7R7GQx95pr8n0t"
+    },
+    {
+      "generation": 1,
+      "path": "m/44'/0'/0'/3000001'/1'",
+      "child_seed_hex": "28bcbc76509ca2c1d660b4a551848487e611c43e16cf71b40c75ed9e6a913499",
+      "seed_hex": "8a845bfe55adf3a71a54f4ba5a5b0cd3483bb37a8b3fbf350c414ea9e9c4ab6b",
+      "public_key_qb64": "DKTniO_fovuqJG94_hHwPM-Mu-SdE7O86fMA1mDirzhl"
+    },
+    {
+      "generation": 2,
+      "path": "m/44'/0'/0'/3000001'/2'",
+      "child_seed_hex": "ae228c0af108357b781964a7e17a50260cfd17d84ecdef2568061b6329e23ca0",
+      "seed_hex": "abc8a52e3421eeda4796062e235f118003591f49d7624c592ce533f5ad178a04",
+      "public_key_qb64": "DIPJgLOTB0-W7H4fhecz84b1yRsvN6bwymYdPMN1TRCd"
+    }
+  ],
+  "post_quantum": [
+    {
+      "generation": 0,
+      "path": "m/44'/0'/0'/3000001'/7000001'",
+      "child_seed_hex": "f2ceb916576eed41451219ae49a4a8b215005620ded348ed3a5bfd9e41702647",
+      "seed_hex": "febe690cfe670d55c1fa1dd2a83c680887943aa407f30a316c27df58d79448ae",
+      "digest": "EHaSague2bxhYxRKJBj9nxdew8T_RwlKAQIrJl-sv0C7"
+    },
+    {
+      "generation": 1,
+      "path": "m/44'/0'/0'/3000001'/7000002'",
+      "child_seed_hex": "336fcdd8d49c1c605f67d797b64368ae6414982e5c133dbd4d73a55ed3a84651",
+      "seed_hex": "2f2fe05313b020ff2d5ddaeb5cccee320b760e8de1b18f731191e91e6f7fc592",
+      "digest": "EKv_kauNM78nCx6Dcuz2JS3I52tFGaF6Mn1bo22pVQ5l"
+    }
+  ],
+  "founding_next": [
+    "EE1K9m5UOohm6vBFiigUlru_PAwZ3fnnUB-1c9EwxdtH",
+    "EHaSague2bxhYxRKJBj9nxdew8T_RwlKAQIrJl-sv0C7"
+  ]
+}
