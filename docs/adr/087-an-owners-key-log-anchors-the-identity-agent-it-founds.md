@@ -184,10 +184,10 @@ Decisions 1 to 14 and the exits above ship as one release, with **the check a th
 
 ## Amendment 1 (2026-11-30): what an exchange is, how long a prepared founding lasts, and how its keys are destroyed
 
-**Status:** Accepted. **Amends:** decision 7; ADR-061 sections 1 and 6 (which branch an identity
-founded by an exchange derives its post-quantum keys from), section 5 (what its founding
-anchors) and section 3 (one clause on the break-glass replacement); ADR-029, one sentence. **Relates to:** ADR-034 Amendment 1 (what a machine keeps across a
-restart), ADR-038 Amendment 2 (what the request to prepare signs, and the text form used below).
+**Status:** Accepted. **Amends:** decision 7. ADR-061 sections 1 and 6 (derivation paths), section
+5 (what the founding anchors) and section 3 (break-glass owners). One sentence of ADR-029.
+**Relates to:** ADR-034 Amendment 1 (what a machine keeps across a restart), ADR-038 Amendment 2
+(what the request to prepare signs, and the text form used below).
 
 ### What changes
 
@@ -203,28 +203,31 @@ founding lasts, and how a machine destroys keys it derives from its root seed.
    - A machine holds one exchange at a time. On a machine told whom to expect, only that claimer
      can prepare. On a computer showing a pairing code, whoever scans first holds it, so the person
      at that computer's own screen may cancel a prepared founding there.
-   - Of an ended exchange the machine keeps only its identifier, its state, and that its
-     derivation index was used.
+   - Of an exchange that expired or was cancelled the machine keeps only its identifier, its
+     state, and that its derivation index was used. After commit the machine keeps the exchange's
+     identifier and state, so status answers committed.
 
 2. **Asking what became of an exchange needs no signature. The answer is signed.**
    - The device sends the exchange identifier and a fresh random nonce. The machine answers with
      one of: offered; prepared; committed; expired, which is also the answer after a cancellation;
      or unknown, for an identifier it does not hold. Unknown is never expired, so it cannot be
      taken for one.
-   - The machine signs `{"exchange_id":"…","expires_at":"…","identifier":"…","nonce":"…","role":"founding_status","state":"…"}`
+   - The machine signs
+     `{"exchange_id":"…","expires_at":"…","identifier":"…","nonce":"…","role":"founding_status","state":"…"}`
      with the backup signing key of its offer: the key the claimer signed as
      `machine_backup_signing_key`, which on sealed hardware the attestation also covers. It is
-     derived from the root seed and exists before founding. `identifier` is M once committed, and
+     derived from the root seed and exists before founding. Elsewhere it is trusted as the offered
+     key is, through the channel that carried the offer. `identifier` is M once committed, and
      `expires_at` is the expiry once prepared (UTC, RFC 3339, to the second); each is the empty
      string otherwise.
    - The answer tells only what the machine tells anybody who can reach it: whether it is being
      founded, and M once founded, which M's published key log carries.
-   - The device gives X up on "expired" only when that signature checks. With no signed answer it
-     keeps asking, shows the person that the machine cannot be reached and when the founding
-     expires, and gives up only if the person abandons the attempt. A forged or missing answer can
-     only delay. A "committed" answer is still checked: the device compares M with the bytes it
-     checked and runs decision 5. M's inception found at the witnesses the prepared event names is
-     a second way to learn that a founding committed.
+   - The device gives X up on "expired" only when that signature checks. On any other answer it
+     keeps asking. With no signed answer it keeps asking, shows the person that the machine cannot
+     be reached and when the founding expires, and gives up only if the person abandons the attempt.
+     A forged or missing answer can only delay. A "committed" answer is still checked: the device
+     compares M with the bytes it checked and runs decision 5. M's inception found at the witnesses
+     the prepared event names is a second way to learn that a founding committed.
    - The record that X was given up names M. If M turns out to have been committed, X owns it as
      decision 7 says, and the record forbids X for every other Identity Agent.
 
@@ -233,6 +236,9 @@ founding lasts, and how a machine destroys keys it derives from its root seed.
    abandoned machine does not stay half-founded.
    - The machine returns the expiry with the prepared event, and the same expiry when the same
      prepare is repeated. A prepare repeated after expiry is answered as expired.
+   - The machine answers "expired" only after it has written the exchange's end and erased its
+     salt and prepared event in its store. An exchange answered as expired is never committed,
+     whatever the clock later reads.
    - A commit of an exchange still prepared after that time is refused. A commit of an exchange
      already committed is answered with M whenever it arrives.
    - The owner log presented at commit must be the log verified at prepare, or that log extended,
@@ -257,8 +263,8 @@ founding lasts, and how a machine destroys keys it derives from its root seed.
 
      Each 32-byte child seed is then replaced by HMAC-SHA-256 keyed by the salt over that child
      seed, and the key is made from the result as ADR-061 makes it from a child seed. Test vectors
-     fix this. For an identity founded by an exchange, this replaces ADR-061 section 1's fixed
-     post-quantum branch. Section 6's commitment `n = [classical next, post-quantum next]` is
+     fix this. For an identity founded by an exchange, this replaces ADR-061 section 1's classical
+     and post-quantum paths. Section 6's commitment `n = [classical next, post-quantum next]` is
      unchanged.
    - ADR-061 section 5 has the founding anchor "exactly `[owner seal]` (when an owner was asked
      for) followed by the messaging keyset of generation 0". For an identity founded by an
@@ -266,45 +272,53 @@ founding lasts, and how a machine destroys keys it derives from its root seed.
      messaging keyset is anchored by a later event of M's own log, after commit. The prepared event
      neither names nor commits to it, so decision 7 does not reach it, and it is derived as ADR-061
      has it.
-   - Everything that derives M's keys derives them this way, through the salt kept with M's
-     identity state: signing, rotation, owner ceremonies, restore from a backup, and a break-glass
-     replacement. ADR-029's "where the identity's signing key is not the one that seed derives,
-     there is no key" now reads "the one that seed derives, through the founding salt where the
-     identity has one". An identity with no salt, such as a person's identity on their own phone,
-     derives as before.
+   - Everything that derives M's classical and post-quantum keys derives them this way, through the
+     salt kept with M's identity state: signing, rotation, owner ceremonies, restore from a backup,
+     and a break-glass replacement. ADR-029's "where the identity's signing key is not the one that
+     seed derives, there is no key" now reads "the one that seed derives, through the founding salt
+     where the identity has one". An identity with no salt, such as a person's identity on their own
+     phone, derives as before.
    - The salt is kept with the exchange. On expiry or cancellation the salt and the prepared event
      are deleted in one transaction, with the store set to overwrite deleted content (SQLite's
      `secure_delete`) and its write-ahead log checkpointed and truncated afterwards, so the store's
-     own files keep no copy. Nobody, a later holder of the root seed included, can then sign as
-     that prepared event. Copies taken earlier by the operating system, the disk or whoever
-     provides the machine are outside what erasure reaches.
-   - Before it is founded a machine refuses every backup and export. On sealed hardware its store
-     sits on the volume sealed to its measurement. On a computer in front of the person, the
-     operating system's backups and snapshots can copy the store, so erasure there reaches only
-     what this software controls.
+     own files keep no copy. Nobody holding only the root seed, or the store as it is after erasure,
+     can then sign as that prepared event. Copies taken earlier by the operating system, the disk or
+     whoever provides the machine are outside what erasure reaches.
+   - Before it is founded a machine refuses every backup and export (a requirement on the
+     implementation, not yet true of the code). On sealed hardware its store sits on the volume
+     sealed to its measurement. On a computer in front of the person, the operating system's backups
+     and snapshots can copy the store, so erasure there reaches only what this software controls.
    - At commit the salt is kept with M's identity state, which the machine's backup carries from
      then on, so a restore brings M's keys back.
-   - The index is allocated once, by the store's counter that allocates every relationship index,
-     and never again. Private keys are held in memory only while they are used.
+   - The index is allocated once, from the `delegated-identity` pool of the store's relationship
+     index counter, and never again. In the SQLite store that pool starts at 3000001, apart from
+     every other pool's start. The file store starts it at 1, as it does every pool but one, so
+     there it is not kept apart. Private keys are held in memory only while they are used.
 
-5. **The offer carries the post-quantum next-key digest.** A machine's offer carries the digest of
-   its post-quantum next key beside its key and next key, and on sealed hardware the attestation's
-   binding is extended to cover it with them. For a founding by an exchange, decision 6 step 2's
-   "the next-key digest matches" reads: the event's next-key digests are exactly the digest of the
-   offered next key and then the offered post-quantum next digest, in that order, with a threshold
-   of one (ADR-061 section 6). The binding's exact bytes are fixed by test vectors with the
-   implementation.
+5. **The offer carries the post-quantum next-key digest** (a requirement on the implementation, not
+   yet true of the code). A machine's offer carries the digest of its post-quantum next key beside
+   its key and next key, and on sealed hardware the attestation's binding is extended to cover it
+   with them. Today the binding is the Blake3 digest of the label `IA-BOX-OFFER-V2`, then the key,
+   the next key and the backup signing key, each preceded by its length in four bytes, big-endian.
+   It becomes the same with the label `IA-BOX-OFFER-V3` and the post-quantum next digest after the
+   next key. For a founding by an exchange, decision 6 step 2's "the next-key digest matches" reads:
+   the event's next-key digests are exactly the digest of the offered next key and then the offered
+   post-quantum next digest, in that order, with a threshold of one (ADR-061 section 6). The
+   implementation's test vectors fix the binding's bytes.
 
 6. **A break-glass replacement of a root names fresh owners.** A break-glass replacement swaps an
    identity's root identifier for a new one, sealed by a rotation of the old (ADR-061 section 3).
    That section says the new root's "witnesses and its owner default to the old root's". The
-   witnesses still default when none are named. Where the old root has owners, the new root names
-   a fresh owner identity for each (decision 9), and each anchors the new root's inception before
-   it is published. A new root naming no owner, or any of the old root's, is refused, by decision
-   8, since the new root is a different Identity Agent. The old root's owner identities stay
-   anchored to the old, retired root. The new root's keys are held by the owner's device, not
-   derived on the machine, so the exchange, the expiry and the salt do not apply. A fresh owner
-   identity that anchored a new root which never landed is given up, as decision 7 says.
+   witnesses still default when none are named. Where the old root has owners, the new root names a
+   fresh owner identity for each (decision 9), and each anchors the new root's inception before it
+   is published. Where the old root has owners, a new root naming no owner, or any of the old
+   root's, is refused, by decision 8, since the new root is a different Identity Agent. The old
+   root's owner identities stay anchored to the old, retired root. The break-glass commit carries
+   each fresh owner's key log, and the machine commits only when each log anchors the prepared
+   inception (decision 6 step 4). The new root's keys are held by whoever asks for the replacement
+   (ADR-061 section 3), not derived on the machine, so the exchange, the expiry and the salt do not
+   apply. A fresh owner identity that anchored a new root which never landed is given up, as
+   decision 7 says.
 
 ### What stays as it was
 
