@@ -27,7 +27,8 @@ spec.loader.exec_module(owned)
 base = owned.base
 
 ICP = ["v", "t", "d", "i", "s", "kt", "k", "nt", "n", "bt", "b", "c", "a"]
-SIZE = re.compile(r'^\{"v":"KERI10JSON([0-9a-f]{6})_"')
+VERSION_ONE = re.compile(r"^KERI10JSON([0-9a-f]{6})_$")
+SIGNATURE = re.compile(r"^-AABAA[A-Za-z0-9_-]{86}$")
 
 
 class Refused(Exception):
@@ -68,15 +69,23 @@ def check(case):
     message, want = case["prepared"], case["expected"]
     rule = want["witnesses"]
 
-    # 1. One event, readable: the bytes its version string says it has.
+    # 1. One event, written the one way: the message up to the brace that
+    # closes its first object.
     try:
-        ev, end = owned.DECODER.raw_decode(message)
+        _, end = owned.DECODER.raw_decode(message)
     except ValueError:
         raise Refused("not_an_event")
-    m = SIZE.match(message)
-    if m:
-        end = int(m.group(1), 16)
     raw, attached = message[:end], message[end:]
+    if not raw.startswith('{"v":"'):
+        raise Refused("not_an_event")
+    version = raw[len('{"v":"'):].split('"', 1)[0]
+    m = VERSION_ONE.match(version)
+    if not m:
+        raise Refused("other_terms")
+    if int(m.group(1), 16) != len(raw.encode()):
+        raise Refused("not_an_event")
+    if any(c == "\\" or not "!" <= c <= "~" for c in raw):
+        raise Refused("not_canonical")
     try:
         ev = json.loads(raw)
         own = owned.members(raw)
@@ -112,11 +121,7 @@ def check(case):
     if base.digest(text.encode()) != ev["d"] or ev["i"] != ev["d"]:
         raise Refused("not_its_digest")
 
-    # 6. Version 1 JSON.
-    if not raw.startswith('{"v":"KERI10JSON'):
-        raise Refused("other_terms")
-
-    # 7. The offered key alone, threshold one.
+    # 6. The offered key alone, threshold one.
     keys = strings(fields.get("k", "null"))
     if keys is None:
         raise Refused("not_an_event")
@@ -125,7 +130,7 @@ def check(case):
     if json.loads(fields["kt"]) != "1":
         raise Refused("other_terms")
 
-    # 8. The commitment to the offered next key, threshold one.
+    # 7. The commitment to the offered next key, threshold one.
     nexts = strings(fields.get("n", "null"))
     if nexts is None:
         raise Refused("not_an_event")
@@ -134,11 +139,11 @@ def check(case):
     if json.loads(fields["nt"]) != "1":
         raise Refused("other_terms")
 
-    # 9. No configuration trait.
+    # 8. No configuration trait.
     if strings(fields.get("c", "null")) != []:
         raise Refused("other_terms")
 
-    # 10. The owner set is exactly X, and its seal is the only seal.
+    # 9. The owner set is exactly X, and its seal is the only seal.
     elements = owned.elements(raw)
     if any(el is owned.UNREADABLE or el is owned.ODD for el in elements):
         raise Refused("another_seal")
@@ -152,7 +157,7 @@ def check(case):
     if elements != [(x, 0, x)]:
         raise Refused("another_seal")
 
-    # 11. The witnesses are accepted.
+    # 10. The witnesses are accepted.
     witnesses = strings(fields.get("b", "null"))
     if witnesses is None:
         raise Refused("not_an_event")
@@ -162,7 +167,7 @@ def check(case):
     if not witnesses and not rule.get("none_allowed", False):
         raise Refused("witness_not_accepted")
 
-    # 12. The threshold is accepted.
+    # 11. The threshold is accepted.
     if "bt" not in ev:
         raise Refused("not_an_event")
     threshold = int(ev["bt"], 16)
@@ -170,8 +175,8 @@ def check(case):
     if (not witnesses and threshold != 0) or (witnesses and not least <= threshold <= len(witnesses)):
         raise Refused("threshold_not_accepted")
 
-    # 13. An event the engine accepts as written.
-    if names != ICP or not m or int(m.group(1), 16) != len(raw):
+    # 12. An event the engine accepts as written.
+    if names != ICP:
         raise Refused("not_an_event")
     for k in keys:
         try:
@@ -184,24 +189,18 @@ def check(case):
         except ValueError:
             raise Refused("not_an_event")
 
-    # 14. Signed by the offered key over exactly these bytes: one of the
-    # signatures attached, indexed at place 0, verifies.
-    group = re.match(r"^-AA([A-Za-z0-9_-])((?:[A-Za-z0-9_-]{88})*)$", attached)
-    if not group or base.B64URL.index(group.group(1)) * 88 != len(group.group(2)):
+    # 13. Signed by the offered key over exactly these bytes: exactly one
+    # indexed signature, at place 0, and nothing else after the event.
+    if not SIGNATURE.match(attached):
         raise Refused("not_signed")
     pub = base.qb64_raw("D", want["key"], 32)
-    sigs = group.group(2)
-    for at in range(0, len(sigs), 88):
-        sig = sigs[at:at + 88]
-        if not sig.startswith("AA"):
-            continue  # not indexed at place 0
-        try:
-            raw_sig = base.qb64_raw("AA", sig, 64)
-        except ValueError:
-            continue
-        if base.ed25519_verify(pub, raw_sig, raw.encode()):
-            return {"machine": ev["d"], "witnesses": witnesses, "threshold": threshold}
-    raise Refused("not_signed")
+    try:
+        sig = base.qb64_raw("AA", attached[4:], 64)
+    except ValueError:
+        raise Refused("not_signed")
+    if not base.ed25519_verify(pub, sig, raw.encode()):
+        raise Refused("not_signed")
+    return {"machine": ev["d"], "witnesses": witnesses, "threshold": threshold}
 
 
 def main(path):

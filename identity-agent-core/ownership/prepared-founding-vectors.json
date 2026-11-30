@@ -95,6 +95,309 @@
       }
     },
     {
+      "label": "not-beginning-with-its-version-string",
+      "why": "The honest founding with a space before its first field, so it does not begin with its version string.",
+      "prepared": "{ \"v\":\"KERI10JSON0001c9_\",\"t\":\"icp\",\"d\":\"EIwoSAeabgK0iM79hGKvvOTgniHmMrveM0njZ-TtNyPf\",\"i\":\"EIwoSAeabgK0iM79hGKvvOTgniHmMrveM0njZ-TtNyPf\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[],\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-AABAADSK2Hb87sVEWV88OYS3o80hNjB6kCsGzbvYfkSGrE8JQL1XeH8Ao-J4VrjXZ2YzBnepdSlDqOOn0KuiJidsoUM",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b",
+            "BHC4U5coCPyzR5C_VDf7qRc1SZrp7Le01sL3UVg4VSS0"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "not_an_event"
+      }
+    },
+    {
+      "label": "a-space-after-a-comma",
+      "why": "The honest founding with a space after the comma before its type. A reader that checks an event by writing it again compactly would refuse it.",
+      "prepared": "{\"v\":\"KERI10JSON0001c9_\", \"t\":\"icp\",\"d\":\"EFeFjQywWQuBNjCESwwlA82OD53CXPUAOxeYzebN5wsv\",\"i\":\"EFeFjQywWQuBNjCESwwlA82OD53CXPUAOxeYzebN5wsv\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[],\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-AABAAACSriKTdUAjsN_nZENB1eoeEBrm08m8A6pEp50LgYZnQf8MTTaMH8dQmrOVrWAj_fSkJrGP5dhid4lOFchuY0K",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b",
+            "BHC4U5coCPyzR5C_VDf7qRc1SZrp7Le01sL3UVg4VSS0"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "not_canonical"
+      }
+    },
+    {
+      "label": "a-newline-before-the-closing-brace",
+      "why": "The honest founding with a newline before its closing brace.",
+      "prepared": "{\"v\":\"KERI10JSON0001c9_\",\"t\":\"icp\",\"d\":\"EIMJVkkFNjPJ_z3HcMvganJulmZIx19ZCFmtha1p9lhw\",\"i\":\"EIMJVkkFNjPJ_z3HcMvganJulmZIx19ZCFmtha1p9lhw\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[],\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]\n}-AABAAAsaIXqhGeX5JxrIpEzNkdzOV5bDhPrz44hq-BMjqTadNuiRYMGOrQAHT1A7Hpsu2DZOtrUjx2n2UEkjFDWjwsL",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b",
+            "BHC4U5coCPyzR5C_VDf7qRc1SZrp7Le01sL3UVg4VSS0"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "not_canonical"
+      }
+    },
+    {
+      "label": "a-space-inside-the-seals",
+      "why": "The honest founding with a space between the opening of its seals and the owner seal.",
+      "prepared": "{\"v\":\"KERI10JSON0001c9_\",\"t\":\"icp\",\"d\":\"ENFF2Azjjum61egRxj0FPrlWK_2wuqJhJzFZqBjDC_nx\",\"i\":\"ENFF2Azjjum61egRxj0FPrlWK_2wuqJhJzFZqBjDC_nx\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[],\"a\":[ {\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-AABAAC-JBE0ewBZABFdCrqVq3R4nmQM9L5fy5KScBmxUUsgdDWmjvvfZs76l6cacokOzpWSX9hir7ZmAa785wcuyjYN",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b",
+            "BHC4U5coCPyzR5C_VDf7qRc1SZrp7Le01sL3UVg4VSS0"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "not_canonical"
+      }
+    },
+    {
+      "label": "a-tab-between-fields",
+      "why": "The honest founding with a tab before its type.",
+      "prepared": "{\"v\":\"KERI10JSON0001c9_\",\t\"t\":\"icp\",\"d\":\"EFURZieQ-jdO5jmzpTvR6vHjg1f5cegsC-chheD8J6aA\",\"i\":\"EFURZieQ-jdO5jmzpTvR6vHjg1f5cegsC-chheD8J6aA\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[],\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-AABAAA_HV7vWiN0ZraOyv4tDCbA1PHImT_rxhblpLVd0VV3uY6_Gm4pYuQwrXSnyHwlMVvFrkTHC2QRBgNy8jR6JxYL",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b",
+            "BHC4U5coCPyzR5C_VDf7qRc1SZrp7Le01sL3UVg4VSS0"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "not_canonical"
+      }
+    },
+    {
+      "label": "an-escape-in-the-key",
+      "why": "The honest founding with the first character of its key written as a JSON escape. Decoded, the key is the offered one.",
+      "prepared": "{\"v\":\"KERI10JSON0001cd_\",\"t\":\"icp\",\"d\":\"EEJq9oXu4Td6jv5758rvx1Etfx4QV1Bpte2ZwGdSX0fH\",\"i\":\"EEJq9oXu4Td6jv5758rvx1Etfx4QV1Bpte2ZwGdSX0fH\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"\\u0044Nmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[],\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-AABAADn7G8-1G4V_NWTQ3my6hlbT6Ughi5fWPP-1JRwl2R1cYlPDzfxGdPoN0vBvhEkywuZ22UboQ5J4eI7oCWIY4sD",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b",
+            "BHC4U5coCPyzR5C_VDf7qRc1SZrp7Le01sL3UVg4VSS0"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "not_canonical"
+      }
+    },
+    {
+      "label": "an-escape-in-the-type",
+      "why": "The honest founding with its type written \"\\u0069cp\". Decoded, it is icp.",
+      "prepared": "{\"v\":\"KERI10JSON0001cd_\",\"t\":\"\\u0069cp\",\"d\":\"EJVdN3kix9Nme-GhHDhJToc57Qg-QWOfLWfxNBK7Hyb6\",\"i\":\"EJVdN3kix9Nme-GhHDhJToc57Qg-QWOfLWfxNBK7Hyb6\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[],\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-AABAACuRADsxYReSYpJ0cQFd9fZA6MgGhDWnSPIlfFEer0-ry_eshOJuIXGG6a8io1AJwhWZEURiopvFr4DkfbmpPsD",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b",
+            "BHC4U5coCPyzR5C_VDf7qRc1SZrp7Le01sL3UVg4VSS0"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "not_canonical"
+      }
+    },
+    {
+      "label": "an-escape-in-a-witness",
+      "why": "The honest founding with the first character of its witness written as a JSON escape.",
+      "prepared": "{\"v\":\"KERI10JSON0001cd_\",\"t\":\"icp\",\"d\":\"ECzOhbEebY_6YbsWtYz0yGegqVUYa7mfr5RRM7L-EZbe\",\"i\":\"ECzOhbEebY_6YbsWtYz0yGegqVUYa7mfr5RRM7L-EZbe\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"\\u0042GJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[],\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-AABAADAFN-MYADdweAEctUqIHufU2MrjZ6mV6Ylbxdw0dL8RvtiK1sGWJJqQDb9j6Ba2LRimm-P2I4e1cG45y_1Q5gG",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b",
+            "BHC4U5coCPyzR5C_VDf7qRc1SZrp7Le01sL3UVg4VSS0"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "not_canonical"
+      }
+    },
+    {
+      "label": "an-escape-in-the-owner-seals-identifier",
+      "why": "The honest founding with the first character of its owner seal's \"i\" written as a JSON escape. Decoded, it names the expected owner.",
+      "prepared": "{\"v\":\"KERI10JSON0001cd_\",\"t\":\"icp\",\"d\":\"EOZvBR8V2tIZymCE5uy2U4InyXXOor3uyhyE_ykVE1Ns\",\"i\":\"EOZvBR8V2tIZymCE5uy2U4InyXXOor3uyhyE_ykVE1Ns\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[],\"a\":[{\"i\":\"\\u0045PGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-AABAAAJsKsuxj3uN5T6NftgZQRiqNOYg9coo9a4g5NCWvoCdcJr4eEsB8ziaDvfYcdvWAqqqpC_fZ9lQ5NkNYSUMkAO",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b",
+            "BHC4U5coCPyzR5C_VDf7qRc1SZrp7Le01sL3UVg4VSS0"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "not_canonical"
+      }
+    },
+    {
+      "label": "an-escape-in-the-owner-seals-digest",
+      "why": "The same, in the owner seal's \"d\".",
+      "prepared": "{\"v\":\"KERI10JSON0001cd_\",\"t\":\"icp\",\"d\":\"ELdSwFR9w0iLXPcub9GQMA6t0t8e-ENi1plK-zMQEquO\",\"i\":\"ELdSwFR9w0iLXPcub9GQMA6t0t8e-ENi1plK-zMQEquO\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[],\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"\\u0045PGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-AABAAB_Ohkz9wZLCQP6dDqygEDBMVgNrHAAbyDnJ0cqK_EvqH_p_gyOdmMIcP4cYjCpo8jeHQswRK4-ho0Hjk4K3z8G",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b",
+            "BHC4U5coCPyzR5C_VDf7qRc1SZrp7Le01sL3UVg4VSS0"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "not_canonical"
+      }
+    },
+    {
+      "label": "a-key-written-with-an-escape",
+      "why": "The honest founding with the key of its configuration traits written \"\\u0063\".",
+      "prepared": "{\"v\":\"KERI10JSON0001cd_\",\"t\":\"icp\",\"d\":\"EFq61_Ysv0KyDJgfvJbaOBiXgCbEHISkURFOG2GCacSb\",\"i\":\"EFq61_Ysv0KyDJgfvJbaOBiXgCbEHISkURFOG2GCacSb\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"\\u0063\":[],\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-AABAAD4ujQds78NvHp8kKQWx5cH6rhmqMKH3mQajrBnRrha0EOcRC4n3R3PJbZXRtWM8eRXB7JS49EqR5q0lSJT_24D",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b",
+            "BHC4U5coCPyzR5C_VDf7qRc1SZrp7Le01sL3UVg4VSS0"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "not_canonical"
+      }
+    },
+    {
+      "label": "a-byte-that-is-not-ascii",
+      "why": "The honest founding with a configuration trait holding a letter outside ASCII.",
+      "prepared": "{\"v\":\"KERI10JSON0001cc_\",\"t\":\"icp\",\"d\":\"EPKVzdeWTMLxrpR5xWcB99Y2U-9hJwoZ3afU9fMqpHEN\",\"i\":\"EPKVzdeWTMLxrpR5xWcB99Y2U-9hJwoZ3afU9fMqpHEN\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[\"é\"],\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-AABAAAq0vWUlxkqg6-cRPDp86ODgMReeD5SZhwOXFd3vewxYa_qUJzDM4k8zB9Wj10sL88mDV671qyuftXJLP4PmMAP",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b",
+            "BHC4U5coCPyzR5C_VDf7qRc1SZrp7Le01sL3UVg4VSS0"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "not_canonical"
+      }
+    },
+    {
+      "label": "a-size-misstated-and-a-sequence-number-of-1",
+      "why": "The honest founding with sequence number 1 and a version string that states one byte more than the event has. The size is checked first, so the answer is that it is not an event.",
+      "prepared": "{\"v\":\"KERI10JSON0001c9_\",\"t\":\"icp\",\"d\":\"ELwwjDHhLxs0uJ8YzLmcxF206ipKA1EO0jGryLRh5ODF\",\"i\":\"ELwwjDHhLxs0uJ8YzLmcxF206ipKA1EO0jGryLRh5ODF\",\"s\":\"1\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[],\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-AABAADSdNDd7mMSsNMwjVvMkEpEZ1CiVwrya9Al_BqvXo9z_C_3hkySy_6yImstNjO-wz7MJEX1C88EuszjknMp9PkL",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b",
+            "BHC4U5coCPyzR5C_VDf7qRc1SZrp7Le01sL3UVg4VSS0"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "not_an_event"
+      }
+    },
+    {
+      "label": "a-field-written-twice",
+      "why": "The honest founding with its configuration traits written twice.",
+      "prepared": "{\"v\":\"KERI10JSON0001cf_\",\"t\":\"icp\",\"d\":\"EOf063O9lH3jwZ5nfhQkTlF7SLmRCR4YrXt2lCzBXz_3\",\"i\":\"EOf063O9lH3jwZ5nfhQkTlF7SLmRCR4YrXt2lCzBXz_3\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[],\"c\":[],\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-AABAAAcvFfxFXGhAyOWO2cxotFfkUymG9xYNOhxWYEJUqcjnJsdWNDdVjHi9IpftMkYh1IU_xmdXZJpmiU1BUVrKNsL",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b",
+            "BHC4U5coCPyzR5C_VDf7qRc1SZrp7Le01sL3UVg4VSS0"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "not_an_event"
+      }
+    },
+    {
+      "label": "no-witness-threshold",
+      "why": "The honest founding with no \"bt\" field.",
+      "prepared": "{\"v\":\"KERI10JSON0001bf_\",\"t\":\"icp\",\"d\":\"EE0SQeZ05S9rbE07nXUfXBxgmNequmyvm0bijLl5X9Kd\",\"i\":\"EE0SQeZ05S9rbE07nXUfXBxgmNequmyvm0bijLl5X9Kd\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[],\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-AABAABNIxGs3xyAvCM2pyUbW_uW4mmPQ74_A8LgNRA5hsE_xl0uGrczvoud4G-3ycX3Ka7fXP43Kw_kfFxf0bGmzTgG",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b",
+            "BHC4U5coCPyzR5C_VDf7qRc1SZrp7Le01sL3UVg4VSS0"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "not_an_event"
+      }
+    },
+    {
+      "label": "a-witness-that-is-not-non-transferable",
+      "why": "A witness written as a transferable key, which the device's rule happens to accept. A witness is a non-transferable identifier, whose receipts can be checked without a key log.",
+      "prepared": "{\"v\":\"KERI10JSON0001c8_\",\"t\":\"icp\",\"d\":\"EMUAEFZSJFzGFF8fFDFKHLfTv2hEFnS6xLBBFgpa-JXn\",\"i\":\"EMUAEFZSJFzGFF8fFDFKHLfTv2hEFnS6xLBBFgpa-JXn\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"DOfGs7Zs_D4AmormcZywSdapLwW0I7LSHwNXO1YTKc8-\"],\"c\":[],\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-AABAACLQi45fEo4l5sTeXOPAEosZNjOUt8fcZYJ9zUWe71YtsEWE2fa9Ik3bicilCXUmz12-ecNCmpgo8xRZ0R2mR0I",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "DOfGs7Zs_D4AmormcZywSdapLwW0I7LSHwNXO1YTKc8-"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "not_an_event"
+      }
+    },
+    {
       "label": "a-field-an-inception-does-not-define",
       "why": "The honest founding with one more field after its seals. An inception has exactly its thirteen fields; a field outside them means whatever its reader decides.",
       "prepared": "{\"v\":\"KERI10JSON0001d0_\",\"t\":\"icp\",\"d\":\"EOAn5GXa0H_pa0stxOHsMwu_C07piaDQLTKtuB9dJeKj\",\"i\":\"EOAn5GXa0H_pa0stxOHsMwu_C07piaDQLTKtuB9dJeKj\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[],\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}],\"x\":\"y\"}-AABAAD8DqO0xA1r2V4eNRzr6JAmk9RGgIgkevrKlklDCkWAe0ILLijsxjBp_Dl2c765u3xdkR3vj2ccjA8AIeta1FQB",
@@ -187,6 +490,25 @@
       },
       "expect": {
         "refusal": "not_an_inception"
+      }
+    },
+    {
+      "label": "a-prior-event-named",
+      "why": "The honest founding naming a prior event in a \"p\" field. A founding is the first event of its log.",
+      "prepared": "{\"v\":\"KERI10JSON0001fb_\",\"t\":\"icp\",\"d\":\"EM3Gii60LolFBGnHZZmKPXG3xXiLYcTQAQ6jahBqdtcb\",\"i\":\"EM3Gii60LolFBGnHZZmKPXG3xXiLYcTQAQ6jahBqdtcb\",\"s\":\"0\",\"p\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[],\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-AABAACwzUDgnoYlRQ8kEAR9Lu8FXzQvedjwQSkLE4N6TZP7gOX5PksxbOZf0yTjTCC3zpp94amV3AOUEco8zsSYMKMO",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b",
+            "BHC4U5coCPyzR5C_VDf7qRc1SZrp7Le01sL3UVg4VSS0"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "not_first"
       }
     },
     {
@@ -307,6 +629,82 @@
       "label": "a-next-threshold-of-zero",
       "why": "The honest founding with a next-key threshold of 0, which abandons the identity: it could never rotate.",
       "prepared": "{\"v\":\"KERI10JSON0001c8_\",\"t\":\"icp\",\"d\":\"EK4sOqHV3wX_6uVkCd44leUDr1om-aDR_pCFQUwg7eKP\",\"i\":\"EK4sOqHV3wX_6uVkCd44leUDr1om-aDR_pCFQUwg7eKP\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"0\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[],\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-AABAABg-qIp4Ov_oEzC-VhRPEm0GosY4FcvvD2yM6ljT5e6G1WHSCdJSMeLqXNPkeUifYlU2URgmWH_ssH3Gs27-awG",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b",
+            "BHC4U5coCPyzR5C_VDf7qRc1SZrp7Le01sL3UVg4VSS0"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "other_terms"
+      }
+    },
+    {
+      "label": "a-version-string-with-text-after-its-size",
+      "why": "The honest founding whose version string carries two characters after its size. A version string is exactly the protocol, its version, its kind, its size and the terminator.",
+      "prepared": "{\"v\":\"KERI10JSON0001ca_xx\",\"t\":\"icp\",\"d\":\"EFQPp3h8gwqAGl-hHwqgI5IzWcsGoR5IlteExPQsDCbi\",\"i\":\"EFQPp3h8gwqAGl-hHwqgI5IzWcsGoR5IlteExPQsDCbi\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[],\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-AABAADsF17ZFPvqocdnRXDqIwKpZ2zXieavjk4V8-of3zYHo056N7F9sbZRpvpIqQmU5HdJ9tL7985roBUphVkn-iQL",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b",
+            "BHC4U5coCPyzR5C_VDf7qRc1SZrp7Le01sL3UVg4VSS0"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "other_terms"
+      }
+    },
+    {
+      "label": "a-weighted-signing-threshold",
+      "why": "The honest founding with its signing threshold written as a list of weights, [\"1\"].",
+      "prepared": "{\"v\":\"KERI10JSON0001ca_\",\"t\":\"icp\",\"d\":\"EGWFgLwtF3IlKaBIiqYpAxFZV6DbGnwjoL3UqFEHNVZV\",\"i\":\"EGWFgLwtF3IlKaBIiqYpAxFZV6DbGnwjoL3UqFEHNVZV\",\"s\":\"0\",\"kt\":[\"1\"],\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[],\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-AABAAD1H3D4Cr727Cn7pw4ZxCec58Rot7x0wevkuO0sm4URG4ZOR9zVhZrEXW2Z0d7E7qxounPRVBhJuYQvHSvBocYF",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b",
+            "BHC4U5coCPyzR5C_VDf7qRc1SZrp7Le01sL3UVg4VSS0"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "other_terms"
+      }
+    },
+    {
+      "label": "a-weighted-next-threshold",
+      "why": "The honest founding with its next-key threshold written as a list of weights, [\"1\"].",
+      "prepared": "{\"v\":\"KERI10JSON0001ca_\",\"t\":\"icp\",\"d\":\"EOyvtMiNcXzHOUimDGC15OyZP-8R0k-cq0OBx2Q0xUvy\",\"i\":\"EOyvtMiNcXzHOUimDGC15OyZP-8R0k-cq0OBx2Q0xUvy\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":[\"1\"],\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[],\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-AABAAAzshDXAjP0Ob52AmMu7xouqc0iKS5JPUb69HuQYc8sGOxe2JWdjsE9w_2AgPbM8NYTAgccwRidJzqNZfg4r-wM",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b",
+            "BHC4U5coCPyzR5C_VDf7qRc1SZrp7Le01sL3UVg4VSS0"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "other_terms"
+      }
+    },
+    {
+      "label": "configuration-traits-that-are-not-a-list",
+      "why": "The honest founding with \"c\" a string rather than a list.",
+      "prepared": "{\"v\":\"KERI10JSON0001ca_\",\"t\":\"icp\",\"d\":\"EABoChJdrKzL_ypStTCAyjhgftIBofqu92VNpnlBXkDb\",\"i\":\"EABoChJdrKzL_ypStTCAyjhgftIBofqu92VNpnlBXkDb\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":\"EO\",\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-AABAAC6_tBXzP_eVFW3D6uawIU3qE_mkWrsdmiAzsvxYeIC27rRlWj_LRh7IsvDU2-lOXhE-BqAiy5pij5A-97YhywP",
       "expected": {
         "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
         "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
@@ -513,6 +911,25 @@
       }
     },
     {
+      "label": "seals-that-are-not-a-list",
+      "why": "The honest founding with its owner seal as the value of \"a\" rather than inside a list.",
+      "prepared": "{\"v\":\"KERI10JSON0001c6_\",\"t\":\"icp\",\"d\":\"EGZQB5-WRcs0cxnE6VqhLcvVum7AsW_MzY0cfXckROEQ\",\"i\":\"EGZQB5-WRcs0cxnE6VqhLcvVum7AsW_MzY0cfXckROEQ\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[],\"a\":{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}}-AABAABQRts6r2u1BJao3Hymy5XyadIfNPTAOVpNZgAPmQdyGP0H-u12KYHBUBaGWStfmgd9V6F8GKHj65uRDESgI28L",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b",
+            "BHC4U5coCPyzR5C_VDf7qRc1SZrp7Le01sL3UVg4VSS0"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "another_seal"
+      }
+    },
+    {
       "label": "the-owner-seal-twice",
       "why": "The same owner seal twice. The owner set is still the owner identity alone, and a founding carries its owner seal once.",
       "prepared": "{\"v\":\"KERI10JSON000238_\",\"t\":\"icp\",\"d\":\"ENXS7J0wVl4hckOAe2jLyMgZYvSUWP83HmjMWMMFAs_X\",\"i\":\"ENXS7J0wVl4hckOAe2jLyMgZYvSUWP83HmjMWMMFAs_X\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[],\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"},{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-AABAAD1s_RKCpvsDx_EkJOd6rIkNDrbGn9_QLmDvHTxRaNtDzOROP45KjBZUkxza5nG2kK3VOBwkUEuMxQoF3hbG20A",
@@ -683,6 +1100,63 @@
       },
       "expect": {
         "refusal": "threshold_not_accepted"
+      }
+    },
+    {
+      "label": "a-second-signature-at-place-1",
+      "why": "The offered key's signature at place 0, and a second signature at place 1, where the event has no second key.",
+      "prepared": "{\"v\":\"KERI10JSON0001c8_\",\"t\":\"icp\",\"d\":\"EBtMCGHHI6DPao59k8_g1RsisLzD42R0J9ZNAjNUGLMr\",\"i\":\"EBtMCGHHI6DPao59k8_g1RsisLzD42R0J9ZNAjNUGLMr\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[],\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-AACAACiQ6FjgvmRewdUGn8fUhbtuXQHN33zpFOMM7L29Zqb-xRSzFPsldJaVPPAgvDPib5_ZQJeaaR7i2iVzzOBgdwCABBffLhQbCa8GB-u-DjtOGR5DhyZIiwIypn2cIeT0c9W84YWg920t711EJM7W0Kuq60QcGuexoxb-yIDK5-vVwsF",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b",
+            "BHC4U5coCPyzR5C_VDf7qRc1SZrp7Le01sL3UVg4VSS0"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "not_signed"
+      }
+    },
+    {
+      "label": "the-signature-group-attached-twice",
+      "why": "The offered key's signature group, attached twice.",
+      "prepared": "{\"v\":\"KERI10JSON0001c8_\",\"t\":\"icp\",\"d\":\"EBtMCGHHI6DPao59k8_g1RsisLzD42R0J9ZNAjNUGLMr\",\"i\":\"EBtMCGHHI6DPao59k8_g1RsisLzD42R0J9ZNAjNUGLMr\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[],\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-AABAACiQ6FjgvmRewdUGn8fUhbtuXQHN33zpFOMM7L29Zqb-xRSzFPsldJaVPPAgvDPib5_ZQJeaaR7i2iVzzOBgdwC-AABAACiQ6FjgvmRewdUGn8fUhbtuXQHN33zpFOMM7L29Zqb-xRSzFPsldJaVPPAgvDPib5_ZQJeaaR7i2iVzzOBgdwC",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b",
+            "BHC4U5coCPyzR5C_VDf7qRc1SZrp7Le01sL3UVg4VSS0"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "not_signed"
+      }
+    },
+    {
+      "label": "the-signature-group-wrapped",
+      "why": "The offered key's signature group inside an attachment-group counter of its 23 quadlets.",
+      "prepared": "{\"v\":\"KERI10JSON0001c8_\",\"t\":\"icp\",\"d\":\"EBtMCGHHI6DPao59k8_g1RsisLzD42R0J9ZNAjNUGLMr\",\"i\":\"EBtMCGHHI6DPao59k8_g1RsisLzD42R0J9ZNAjNUGLMr\",\"s\":\"0\",\"kt\":\"1\",\"k\":[\"DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud\"],\"nt\":\"1\",\"n\":[\"EN-fgHLtgBI9zwXXGo1h6OMRZJSBZC3vlit3uh_DIEL5\"],\"bt\":\"1\",\"b\":[\"BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b\"],\"c\":[],\"a\":[{\"i\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\",\"s\":\"0\",\"d\":\"EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV\"}]}-VAX-AABAACiQ6FjgvmRewdUGn8fUhbtuXQHN33zpFOMM7L29Zqb-xRSzFPsldJaVPPAgvDPib5_ZQJeaaR7i2iVzzOBgdwC",
+      "expected": {
+        "key": "DNmo4e2UflIytO9jq-5X_vdJUAzlEGTAsFM4gOgtfCud",
+        "next_key": "DCQwm1LXkwfUi020fx8t1sR7iRkXBf_SqHZNklQ_vtH4",
+        "owner": "EPGYpmMKyqu_QKp2UlduV0RYXwAqpFq2ZBmHRsb47ZZV",
+        "witnesses": {
+          "accepted": [
+            "BGJS0tGlt360LZZmaelwazyHAzAt06zz_MAimZV01f6b",
+            "BHC4U5coCPyzR5C_VDf7qRc1SZrp7Le01sL3UVg4VSS0"
+          ]
+        }
+      },
+      "expect": {
+        "refusal": "not_signed"
       }
     },
     {

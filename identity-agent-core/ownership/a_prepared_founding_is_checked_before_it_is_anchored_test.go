@@ -51,7 +51,7 @@ func (m *maker) signedBy(label string, raw []byte) string {
 	return string(message)
 }
 
-var versionSize = regexp.MustCompile(`"v":"KERI10JSON[0-9a-f]{6}_"`)
+var versionSize = regexp.MustCompile(`"v":"KERI10JSON[0-9a-f]{6}_`)
 
 // reworded is raw with each old text replaced by its new one, each found
 // exactly once, then made a well-formed event again: the version string
@@ -67,7 +67,14 @@ func reworded(t *testing.T, raw []byte, oldNew ...string) []byte {
 		}
 		out = bytes.Replace(out, []byte(oldNew[i]), []byte(oldNew[i+1]), 1)
 	}
-	out = versionSize.ReplaceAll(out, []byte(fmt.Sprintf(`"v":"KERI10JSON%06x_"`, len(out))))
+	return sizedAndDigested(t, out, len(out))
+}
+
+// sizedAndDigested is raw with its version string stating size, and its
+// digest (and, for an inception, its identifier) taken again over the result.
+func sizedAndDigested(t *testing.T, raw []byte, size int) []byte {
+	t.Helper()
+	out := versionSize.ReplaceAll(raw, []byte(fmt.Sprintf(`"v":"KERI10JSON%06x_`, size)))
 	ev, err := keri.ParseEvent(out)
 	if err != nil {
 		t.Fatal(err)
@@ -166,6 +173,57 @@ func makePreparedVectors(t *testing.T) *PreparedVectorSet {
 		"No witnesses and a threshold of zero, where the device allows a founding that can be anchored and never confirmed.",
 		byTheMachine(noWitnesses), WitnessRule{Accepted: rule.Accepted, NoneAllowed: true}, noneEvent.Identifier, nil, 0)
 
+	// ── the one way an inception is written ──
+
+	refuse("not-beginning-with-its-version-string",
+		"The honest founding with a space before its first field, so it does not begin with its version string.",
+		changed(`{"v":"`, `{ "v":"`), rule, ErrNotAnEvent)
+	refuse("a-space-after-a-comma",
+		"The honest founding with a space after the comma before its type. A reader that checks an event by writing it again compactly would refuse it.",
+		changed(`,"t":"icp"`, `, "t":"icp"`), rule, ErrNotCanonical)
+	refuse("a-newline-before-the-closing-brace",
+		"The honest founding with a newline before its closing brace.",
+		changed(`}]}`, "}]\n}"), rule, ErrNotCanonical)
+	refuse("a-space-inside-the-seals",
+		"The honest founding with a space between the opening of its seals and the owner seal.",
+		changed(`"a":[{`, `"a":[ {`), rule, ErrNotCanonical)
+	refuse("a-tab-between-fields",
+		"The honest founding with a tab before its type.",
+		changed(`,"t":"icp"`, ",\t\"t\":\"icp\""), rule, ErrNotCanonical)
+	refuse("an-escape-in-the-key",
+		"The honest founding with the first character of its key written as a JSON escape. Decoded, the key is the offered one.",
+		changed(`"k":["D`, `"k":["\u0044`), rule, ErrNotCanonical)
+	refuse("an-escape-in-the-type",
+		"The honest founding with its type written \"\\u0069cp\". Decoded, it is icp.",
+		changed(`"t":"icp"`, `"t":"\u0069cp"`), rule, ErrNotCanonical)
+	refuse("an-escape-in-a-witness",
+		"The honest founding with the first character of its witness written as a JSON escape.",
+		changed(`"b":["B`, `"b":["\u0042`), rule, ErrNotCanonical)
+	refuse("an-escape-in-the-owner-seals-identifier",
+		"The honest founding with the first character of its owner seal's \"i\" written as a JSON escape. Decoded, it names the expected owner.",
+		changed(`{"i":"E`, `{"i":"\u0045`), rule, ErrNotCanonical)
+	refuse("an-escape-in-the-owner-seals-digest",
+		"The same, in the owner seal's \"d\".",
+		changed(`"s":"0","d":"E`, `"s":"0","d":"\u0045`), rule, ErrNotCanonical)
+	refuse("a-key-written-with-an-escape",
+		"The honest founding with the key of its configuration traits written \"\\u0063\".",
+		changed(`"c":[]`, `"\u0063":[]`), rule, ErrNotCanonical)
+	refuse("a-byte-that-is-not-ascii",
+		"The honest founding with a configuration trait holding a letter outside ASCII.",
+		changed(`"c":[]`, `"c":["é"]`), rule, ErrNotCanonical)
+	refuse("a-size-misstated-and-a-sequence-number-of-1",
+		"The honest founding with sequence number 1 and a version string that states one byte more than the event has. The size is checked first, so the answer is that it is not an event.",
+		byTheMachine(sizedAndDigested(t, reworded(t, honest, `"s":"0","kt"`, `"s":"1","kt"`), len(honest)+1)), rule, ErrNotAnEvent)
+	refuse("a-field-written-twice",
+		"The honest founding with its configuration traits written twice.",
+		changed(`"c":[],`, `"c":[],"c":[],`), rule, ErrNotAnEvent)
+	refuse("no-witness-threshold",
+		"The honest founding with no \"bt\" field.",
+		changed(`"bt":"1",`, ``), rule, ErrNotAnEvent)
+	refuse("a-witness-that-is-not-non-transferable",
+		"A witness written as a transferable key, which the device's rule happens to accept. A witness is a non-transferable identifier, whose receipts can be checked without a key log.",
+		changed(`"b":["`+w1.Identifier+`"]`, `"b":["`+other.Pub(0)+`"]`), WitnessRule{Accepted: []string{other.Pub(0)}}, ErrNotAnEvent)
+
 	// ── what the event is ──
 
 	refuse("a-field-an-inception-does-not-define",
@@ -188,6 +246,9 @@ func makePreparedVectors(t *testing.T) *PreparedVectorSet {
 		"An interaction event of a log founded on the offered key, carrying the same owner seal. It founds nothing.",
 		string(interacting.Messages()[1]), rule, ErrNotAnInception)
 
+	refuse("a-prior-event-named",
+		"The honest founding naming a prior event in a \"p\" field. A founding is the first event of its log.",
+		changed(`"s":"0","kt"`, `"s":"0","p":"`+owner.AID+`","kt"`), rule, ErrNotFirst)
 	refuse("a-sequence-number-that-is-not-0",
 		"The honest founding with sequence number 1. A founding is the first event of its log.",
 		changed(`"s":"0","kt"`, `"s":"1","kt"`), rule, ErrNotFirst)
@@ -217,6 +278,18 @@ func makePreparedVectors(t *testing.T) *PreparedVectorSet {
 		changed(`"nt":"1"`, `"nt":"0"`), rule, ErrOtherTerms)
 	inV2 := founding()
 	inV2.Version = keri.V2
+	refuse("a-version-string-with-text-after-its-size",
+		"The honest founding whose version string carries two characters after its size. A version string is exactly the protocol, its version, its kind, its size and the terminator.",
+		changed(`_","t"`, `_xx","t"`), rule, ErrOtherTerms)
+	refuse("a-weighted-signing-threshold",
+		"The honest founding with its signing threshold written as a list of weights, [\"1\"].",
+		changed(`"kt":"1"`, `"kt":["1"]`), rule, ErrOtherTerms)
+	refuse("a-weighted-next-threshold",
+		"The honest founding with its next-key threshold written as a list of weights, [\"1\"].",
+		changed(`"nt":"1"`, `"nt":["1"]`), rule, ErrOtherTerms)
+	refuse("configuration-traits-that-are-not-a-list",
+		"The honest founding with \"c\" a string rather than a list.",
+		changed(`"c":[]`, `"c":"EO"`), rule, ErrOtherTerms)
 	refuse("written-in-version-2",
 		"The honest founding written with a version 2 version string. A founding is version 1 JSON, the serialisation every other check of it reads.",
 		byTheMachine(build(inV2)), rule, ErrOtherTerms)
@@ -274,6 +347,9 @@ func makePreparedVectors(t *testing.T) *PreparedVectorSet {
 		byTheMachine(build(inDigestSeal)), rule, ErrAnotherSeal)
 	inTwice := founding()
 	inTwice.Data = []json.RawMessage{m.names(owner), m.names(owner)}
+	refuse("seals-that-are-not-a-list",
+		"The honest founding with its owner seal as the value of \"a\" rather than inside a list.",
+		changed(`"a":[{`, `"a":{`, `}]}`, `}}`), rule, ErrAnotherSeal)
 	refuse("the-owner-seal-twice",
 		"The same owner seal twice. The owner set is still the owner identity alone, and a founding carries its owner seal once.",
 		byTheMachine(build(inTwice)), rule, ErrAnotherSeal)
@@ -313,6 +389,30 @@ func makePreparedVectors(t *testing.T) *PreparedVectorSet {
 		byTheMachine(reworded(t, noWitnesses, `"bt":"0"`, `"bt":"1"`)), WitnessRule{Accepted: rule.Accepted, NoneAllowed: true}, ErrThresholdNotAccepted)
 
 	// ── the signature ──
+
+	signedOnce := byTheMachine(honest)
+	group := signedOnce[len(honest):]
+	stranger, err := keri.NewSoftwareSigner(seedOf("another-machine/0"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	strangerSig, err := stranger.Sign(honest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	atPlaceOne, err := keri.EncodeIndexedSignature(strangerSig, keri.SamePlace(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refuse("a-second-signature-at-place-1",
+		"The offered key's signature at place 0, and a second signature at place 1, where the event has no second key.",
+		string(honest)+"-AAC"+group[len("-AAB"):]+atPlaceOne, rule, ErrNotSigned)
+	refuse("the-signature-group-attached-twice",
+		"The offered key's signature group, attached twice.",
+		signedOnce+group, rule, ErrNotSigned)
+	refuse("the-signature-group-wrapped",
+		"The offered key's signature group inside an attachment-group counter of its 23 quadlets.",
+		string(honest)+"-VAX"+group, rule, ErrNotSigned)
 
 	refuse("signed-by-another-key",
 		"The honest founding, signed by a key other than the offered one.",
@@ -391,6 +491,33 @@ func TestEveryRefusalIsShownByAPublishedCaseAndToldApartByErrorsIs(t *testing.T)
 		if !shown[r] {
 			t.Errorf("no published case shows the refusal %q", r.Code())
 		}
+	}
+}
+
+// The refusal codes in the contract document's table are exactly the codes
+// this package defines, so the document cannot drift from the code.
+func TestTheContractListsExactlyTheRefusalCodes(t *testing.T) {
+	doc, err := os.ReadFile("../contracts/owned/prepared-founding.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, table, found := bytes.Cut(doc, []byte("## The refusal codes"))
+	if !found {
+		t.Fatal("the contract has no table of refusal codes")
+	}
+	if end := bytes.Index(table, []byte("\n## ")); end >= 0 {
+		table = table[:end]
+	}
+	var listed []string
+	for _, row := range regexp.MustCompile("(?m)^\\| `([a-z_]+)` \\|").FindAllSubmatch(table, -1) {
+		listed = append(listed, string(row[1]))
+	}
+	var defined []string
+	for _, r := range refusals {
+		defined = append(defined, r.Code())
+	}
+	if fmt.Sprint(listed) != fmt.Sprint(defined) {
+		t.Fatalf("the contract lists %v\nthe code defines %v", listed, defined)
 	}
 }
 

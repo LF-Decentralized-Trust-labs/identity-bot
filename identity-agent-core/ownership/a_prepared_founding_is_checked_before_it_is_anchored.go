@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
 
 	keri "github.com/grapeid/keri-go"
 
@@ -52,6 +54,10 @@ var (
 	// written: unreadable, a field the event's type does not define, fields out
 	// of order or written twice, or a version string that misstates the size.
 	ErrNotAnEvent = &Refusal{"not_an_event", "the prepared founding is not an event the engine accepts"}
+	// ErrNotCanonical is an event not written the one way an inception is
+	// written: compact, printable ASCII, with no escape. Readers that check an
+	// event by writing it again would refuse it while others accept it.
+	ErrNotCanonical = &Refusal{"not_canonical", "the prepared founding is not written in the one way an inception is written"}
 	// ErrDelegated is a delegated inception, or any event naming a delegator.
 	// A delegated identity is never owned in the sense of ADR-087.
 	ErrDelegated = &Refusal{"delegated", "the prepared founding is a delegated identity's"}
@@ -63,7 +69,7 @@ var (
 	// ErrNotItsDigest is an identifier that is not the digest of these bytes.
 	ErrNotItsDigest = &Refusal{"not_its_digest", "the prepared founding's identifier is not the digest of its bytes"}
 	// ErrOtherTerms is a term the founding does not state and a machine could
-	// vary: a version or serialisation other than the one read here, a
+	// vary: a version string other than exactly version 1 JSON, a
 	// signing or next-key threshold other than one, or a configuration trait.
 	ErrOtherTerms = &Refusal{"other_terms", "the prepared founding states terms a founding does not"}
 	// ErrWrongKey is a key list other than exactly the key the machine offered.
@@ -87,14 +93,14 @@ var (
 	// witnesses named, or above zero with none.
 	ErrThresholdNotAccepted = &Refusal{"threshold_not_accepted", "the prepared founding's witness threshold is not one the device accepts"}
 	// ErrNotSigned is an event not signed by the offered key over exactly
-	// these bytes.
+	// these bytes, or followed by anything but that one signature.
 	ErrNotSigned = &Refusal{"not_signed", "the prepared founding is not signed by the key the machine offered"}
 )
 
 // refusals are every refusal, in the order the check reaches them. A test
 // holds each to a published case.
 var refusals = []*Refusal{
-	ErrNotAnEvent, ErrDelegated, ErrNotAnInception, ErrNotFirst, ErrNotItsDigest,
+	ErrNotAnEvent, ErrNotCanonical, ErrDelegated, ErrNotAnInception, ErrNotFirst, ErrNotItsDigest,
 	ErrOtherTerms, ErrWrongKey, ErrWrongNextKey, ErrOwnerNotExactly, ErrAnotherSeal,
 	ErrWitnessNotAccepted, ErrThresholdNotAccepted, ErrNotSigned,
 }
@@ -176,6 +182,30 @@ func CheckPreparedFounding(prepared []byte, want Expected) (*PreparedFounding, e
 	if err != nil {
 		return refuse(ErrNotAnEvent, "%v", err)
 	}
+
+	// Version 1 JSON, exactly, as the engine writes a founding and as the
+	// rest of this package reads a log. Another version, or a version string
+	// with anything after its size, is another reading.
+	if !bytes.HasPrefix(raw, []byte(`{"v":"`)) {
+		return refuse(ErrNotAnEvent, "it does not begin with its version string")
+	}
+	version, _, _ := bytes.Cut(raw[len(`{"v":"`):], []byte(`"`))
+	if !versionOne.Match(version) {
+		return refuse(ErrOtherTerms, "its version string %q is not exactly version 1 JSON", version)
+	}
+	// The size the version string states is the size of the event, checked
+	// here, before anything else is read from it.
+	if size, _ := strconv.ParseUint(string(version[10:16]), 16, 64); size != uint64(len(raw)) {
+		return refuse(ErrNotAnEvent, "its version string states %d bytes and the event is %d", size, len(raw))
+	}
+	// Written the one way: compact, printable ASCII, no escapes. A KERI reader that
+	// checks an event by writing it again compactly and comparing would refuse
+	// any other spelling, and an M one reader accepts and another refuses is
+	// the split this check exists to rule out.
+	if why := notCompact(raw); why != "" {
+		return refuse(ErrNotCanonical, "%s", why)
+	}
+
 	ev, err := keri.ParseEvent(raw)
 	if err != nil {
 		return refuse(ErrNotAnEvent, "%v", err)
@@ -209,12 +239,6 @@ func CheckPreparedFounding(prepared []byte, want Expected) (*PreparedFounding, e
 		return refuse(ErrNotItsDigest, "its identifier is %s, its stated digest %s and its bytes digest to %s", ev.Identifier, ev.SAID, digest)
 	}
 	m := ev.Identifier
-
-	// Version 1 JSON, as the engine writes a founding and as the rest of this
-	// package reads a log. Another serialisation is another reading.
-	if !bytes.HasPrefix(raw, []byte(`{"v":"KERI10JSON`)) {
-		return refuse(ErrOtherTerms, "it is not written as version 1 JSON")
-	}
 
 	// Exactly the offered key, alone, with a signing threshold of one. A
 	// machine founds on one key; a second key is a second party that could
@@ -328,13 +352,47 @@ func CheckPreparedFounding(prepared []byte, want Expected) (*PreparedFounding, e
 		return refuse(ErrNotAnEvent, "%v", err)
 	}
 
-	// And signed by that key over exactly these bytes, by the engine's own log
-	// verifier: as a one-event log, which is what it will be once committed.
+	// And signed by that key over exactly these bytes. Exactly one group of
+	// indexed controller signatures follows the event, holding exactly one
+	// signature, at place 0, and nothing else: a reader that takes a second
+	// group, or a group of another kind, differently would read another
+	// founding. The signature itself is verified by the engine's own log
+	// verifier, as a one-event log, which is what it will be once committed.
+	if attached := prepared[len(raw):]; !oneSignatureAtPlaceZero.Match(attached) {
+		return refuse(ErrNotSigned, "what follows the event is not one indexed signature at place 0 and nothing else")
+	}
 	if _, err := keri.ValidateSignedKEL([][]byte{prepared}); err != nil {
 		return refuse(ErrNotSigned, "%v", err)
 	}
 
 	return &PreparedFounding{Machine: m, Witnesses: witnesses, Threshold: int(threshold), Event: raw}, nil
+}
+
+var (
+	versionOne = regexp.MustCompile(`^KERI10JSON[0-9a-f]{6}_$`)
+	// -AAB is one controller signature, indexed; AA is an Ed25519 signature
+	// at place 0, followed by the 86 characters of its bytes.
+	oneSignatureAtPlaceZero = regexp.MustCompile(`^-AABAA[A-Za-z0-9_-]{86}$`)
+)
+
+// notCompact says how an event's bytes depart from the one way an inception
+// is written, or "" when they do not: a backslash, a byte that is not
+// printable ASCII, or a space, anywhere. An inception's values are all CESR
+// text and hexadecimal counts, which hold none of these, so this is the event
+// written again compactly, and one rule for strings and the space between
+// them leaves no second reading of where a string ends.
+func notCompact(raw []byte) string {
+	for i, b := range raw {
+		switch {
+		case b == '\\':
+			return fmt.Sprintf("it holds an escape at byte %d", i)
+		case b < 0x20 || b > 0x7e:
+			return fmt.Sprintf("it holds a byte that is not printable ASCII at byte %d", i)
+		case b == ' ':
+			return fmt.Sprintf("it holds a space at byte %d", i)
+		}
+	}
+	return ""
 }
 
 // stringsOf reads a JSON list of strings, as written in an event.
