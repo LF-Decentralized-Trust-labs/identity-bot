@@ -101,16 +101,34 @@
       "signature": "0BBcC2DpvS8RgX9Qtjyaa4yt68_R6jvf02-sbTJkx5P6zLZN2SArjJfNmRJj_BxJ_27HIHBUrM28y1A65M374FkA"
     },
     {
+      "label": "the answer about an offered exchange",
+      "signer": "machine_backup",
+      "text": "{\"exchange_id\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"expires_at\":\"\",\"identifier\":\"\",\"nonce\":\"bm9uY2U\",\"role\":\"founding_status\",\"state\":\"offered\"}",
+      "signature": "0BCEIMrGhLuLelNVSyNH_zm9-EhSWlrD0I5fkgAxbxGa0goOvKdgUcKsZrWt3Q3g1KyzCISG9ctulviB4yoSx9sA"
+    },
+    {
       "label": "the answer about a prepared exchange",
       "signer": "machine_backup",
       "text": "{\"exchange_id\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"expires_at\":\"2026-12-01T12:00:00Z\",\"identifier\":\"\",\"nonce\":\"bm9uY2U\",\"role\":\"founding_status\",\"state\":\"prepared\"}",
       "signature": "0BCC9Nl84AzncJOpa0vCqqVqwWINAG8iO3dOCXIZWV724VnQxeNTOWz1TL342JLQnRbmroEZatrvCdxv_gshQ_YB"
     },
     {
-      "label": "the answer about an expired exchange",
+      "label": "the answer about a committed exchange, also given while its commit is finished",
+      "signer": "machine_backup",
+      "text": "{\"exchange_id\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"expires_at\":\"\",\"identifier\":\"EFoundedIdentifierOfTheMachineForTheVectors\",\"nonce\":\"bm9uY2U\",\"role\":\"founding_status\",\"state\":\"committed\"}",
+      "signature": "0BBuEOCWfpxX6k8aeM7Z7Kwafnlqusb0GYIwzjNTn1G54C47QGlX_H0mDmKm8shOqWLNBBn9MFPWeX5anC6zC-QO"
+    },
+    {
+      "label": "the answer about an expired or cancelled exchange",
       "signer": "machine_backup",
       "text": "{\"exchange_id\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"expires_at\":\"\",\"identifier\":\"\",\"nonce\":\"bm9uY2U\",\"role\":\"founding_status\",\"state\":\"expired\"}",
       "signature": "0BCZYmgZAUM2LKwBraYzeJVW-qHVHIhNhcQvT7C9Ew5CgMadJcN6g1GDe_3vmRTAPofyGWvLVZRpSI82RD27epUN"
+    },
+    {
+      "label": "the answer about an exchange the machine does not hold",
+      "signer": "machine_backup",
+      "text": "{\"exchange_id\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"expires_at\":\"\",\"identifier\":\"\",\"nonce\":\"bm9uY2U\",\"role\":\"founding_status\",\"state\":\"unknown\"}",
+      "signature": "0BB89y6NYYozUIWKMo5gotSciCTzx77l1mZPlg55b-X6wYECM9dMEeMWjkUmHJysmnBWf67BdZuIAPGwU8ny74wI"
     }
   ],
   "offer_binding": {

@@ -128,10 +128,19 @@ func computeFoundingExchangeVectors(t *testing.T) foundingExchangeVectors {
 	add("prepare naming a founding owner, as the founding owner signs it", "founding_owner", named, text)
 	text, _ = cancelFoundingText(offer.Challenge, offer.ExchangeID, claimer)
 	add("cancel a prepared founding", "claimer", nil, text)
-	text, _ = foundingStatusText(offer.ExchangeID, "2026-12-01T12:00:00Z", "", "bm9uY2U", "prepared")
-	add("the answer about a prepared exchange", "machine_backup", nil, text)
-	text, _ = foundingStatusText(offer.ExchangeID, "", "", "bm9uY2U", "expired")
-	add("the answer about an expired exchange", "machine_backup", nil, text)
+	// Every answer the status route gives. A cancelled exchange is answered
+	// as expired, and one whose commit is being finished as committed.
+	for _, st := range []struct{ label, expires, identifier, state string }{
+		{"the answer about an offered exchange", "", "", "offered"},
+		{"the answer about a prepared exchange", "2026-12-01T12:00:00Z", "", "prepared"},
+		{"the answer about a committed exchange, also given while its commit is finished",
+			"", "EFoundedIdentifierOfTheMachineForTheVectors", "committed"},
+		{"the answer about an expired or cancelled exchange", "", "", "expired"},
+		{"the answer about an exchange the machine does not hold", "", "", "unknown"},
+	} {
+		text, _ = foundingStatusText(offer.ExchangeID, st.expires, st.identifier, "bm9uY2U", st.state)
+		add(st.label, "machine_backup", nil, text)
+	}
 
 	binding, err := iacrypto.PairingOfferBinding(offer.PublicKey, offer.NextPublicKey, offer.NextPostQuantumDigest, offer.BackupSigningKey)
 	if err != nil {

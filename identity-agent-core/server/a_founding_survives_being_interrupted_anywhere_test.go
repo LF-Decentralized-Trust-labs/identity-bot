@@ -605,3 +605,61 @@ func TestAFoundingCommittedInAWitnessOutageReachesItsWitnessesLater(t *testing.T
 		})
 	}
 }
+
+// The device restarts with nothing sent but the request for the offer, with
+// the anchor written and the commit not yet sent, and after the commit before
+// the address proved it holds the key; each resumes from what it kept.
+func TestADeviceRestartedBeforeTheOfferAfterTheAnchorOrBeforeTheProofResumes(t *testing.T) {
+	t.Run("started", func(t *testing.T) {
+		m, owner, code, i := aFoundingToInterrupt(t)
+		i.set(func(i *interruptions) { i.loseAnswer["/api/pairing/begin"] = 1 })
+		_, a := adopt(t, owner, m.srv.URL, code, "")
+		stateIs(t, a, store.AttemptStarted)
+		again := restartTheDevice(t, owner)
+		_, a = resume(t, again, a.ID)
+		founded(t, m, again, a)
+	})
+	t.Run("anchored", func(t *testing.T) {
+		m, owner, code, _ := aFoundingToInterrupt(t)
+		owner.ownerLog.stopAt = func(at ownerLogStep) error {
+			if at == ownerLogBeforeReserving {
+				return errors.New("the device stopped")
+			}
+			return nil
+		}
+		_, a := adopt(t, owner, m.srv.URL, code, "")
+		stateIs(t, a, store.AttemptChecked)
+		owner.ownerLog.stopAt = nil
+		// The anchor is written and kept, and the device stops before it
+		// sends the commit.
+		ev, err := owner.anchorInOwnerLog(a.OwnerAID, a.MachineAID, 0, a.MachineAID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept, _ := owner.DataStore.FoundingAttempt(a.ID)
+		kept.AnchorSAID, kept.State = ev.SAID, store.AttemptAnchored
+		if err := owner.DataStore.SaveFoundingAttempt(*kept); err != nil {
+			t.Fatal(err)
+		}
+		again := restartTheDevice(t, owner)
+		_, a = resume(t, again, a.ID)
+		founded(t, m, again, a)
+	})
+	t.Run("committed", func(t *testing.T) {
+		m, owner, code, i := aFoundingToInterrupt(t)
+		i.set(func(i *interruptions) {
+			i.answer["/api/identity/proof"] = func(*http.Request) *http.Response {
+				return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader("down")), Header: http.Header{}}
+			}
+		})
+		_, a := adopt(t, owner, m.srv.URL, code, "")
+		stateIs(t, a, store.AttemptCommitted)
+		if a.Reason != reasonWaitingForProof {
+			t.Fatalf("a founding waiting for the address's proof says %q", a.Reason)
+		}
+		i.set(func(i *interruptions) { delete(i.answer, "/api/identity/proof") })
+		again := restartTheDevice(t, owner)
+		_, a = resume(t, again, a.ID)
+		founded(t, m, again, a)
+	})
+}
