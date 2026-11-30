@@ -1124,16 +1124,20 @@ do not.
 
 ## Amendment 1 (2026-11-29): a recovery phrase is 12 words, or 24
 
-A recovery phrase is 12 words (BIP-39, 128 bits of entropy) for a new
-identity. A 24-word phrase (256 bits) issued earlier stays valid for ever.
-The core accepts exactly those two lengths and refuses any other, including
-the 15, 18 and 21 words that BIP-39 also defines. Everything
+A recovery phrase is 12 words (BIP-39, 128 bits of entropy) or 24 words (256
+bits). Both are valid for ever, and a client chooses which it issues. The core
+accepts exactly those two lengths and refuses any other, including the 15, 18
+and 21 words that BIP-39 also defines. Everything
 in this ADR derives from the 64-byte BIP-39 seed of the phrase, so the strength
 of every key here is at most that of the phrase.
 
-**Why 12.** A person copies twelve words down accurately more often than
-twenty-four, and a phrase copied wrong is an identity lost. A shorter phrase
-that is written down correctly protects more than a longer one that is not.
+**Which length suits whom.** How the phrase is kept decides it. A person who
+writes the words on paper copies twelve down accurately more often than
+twenty-four, and a phrase copied wrong is an identity lost: a shorter phrase
+written correctly protects more than a longer one that is not. A person who
+keeps the phrase on a device that copies it exactly, such as an NFC tag, has
+no copying to get wrong and gains the full margin of 24 words. The client
+library issues 12 unless it is asked for 24.
 
 **What the phrase protects.** The seed is PBKDF2-HMAC-SHA512 with 2048 rounds
 over the phrase. Every key is derived from it by the paths in section 1: the
@@ -1143,8 +1147,9 @@ and the vault. Because the post-quantum next keys come from the phrase too, a
 commitment to one is no stronger than the phrase, whatever the strength of the
 signature scheme. Against a classical search the phrase gives 128 bits (256 at
 24 words). The published figure for a quantum search is about 2^64 Grover steps
-at 128 bits, each step being one PBKDF2-HMAC-SHA512 of 2048 rounds. A person who
-wants the larger margin may keep, or choose, a 24-word phrase.
+at 128 bits, each step being one PBKDF2-HMAC-SHA512 of 2048 rounds. An
+identity that relies on its post-quantum keys should therefore be kept under a
+24-word phrase. Moving an identity to a new phrase is section 10.
 
 **What is checked where.** The core checks the count of words wherever it
 takes a phrase, and nothing else about it: a phrase with a wrong word or a
