@@ -459,12 +459,12 @@ class BackupService {
     if (resp.statusCode != 200) throw Exception('Save config failed');
   }
 
-  /// Takes a backup.
+  /// Writes a complete copy of the backup to the device the Identity Agent runs
+  /// on, and sends nothing anywhere.
   ///
-  /// Always a complete archive that restores on its own, written every time,
-  /// and `path` names the file written. It is written to the device the
-  /// Identity Agent runs on only: it goes to no destination, which the
-  /// schedule alone sends to, and only the newest three are kept.
+  /// The copy restores on its own, is written every time, and `path` names the
+  /// file. Only the newest three are kept. What reaches a destination is the
+  /// schedule's alone ([requestScheduledRun]).
   ///
   /// Deliberately does not send the recovery phrase, and no longer accepts one.
   /// A delegated device seals to the recovery public keys it was given at
@@ -537,10 +537,10 @@ class BackupService {
 
   /// Asks for a backup on the schedule's terms - debounced by five minutes.
   ///
-  /// This is NOT "back up now"; [exportNow] is. The distinction matters on a
-  /// button, because a person who taps something labelled "back up now" and is
-  /// told "scheduled" will go and check, find nothing, and conclude it is
-  /// broken.
+  /// This is the only way to ask for a backup that reaches the destinations.
+  /// [exportNow] writes a copy to the device and sends nothing anywhere. A
+  /// button should say which it does: a person told "scheduled" who goes and
+  /// checks within five minutes finds nothing yet.
   ///
   /// Throws [BackupImpossible] when the agent has no way to reach its own root
   /// seed. The core checks that before answering rather than reporting
