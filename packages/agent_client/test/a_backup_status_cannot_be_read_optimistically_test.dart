@@ -143,4 +143,28 @@ void main() {
       expect(s.lastCopyOnDeviceAt, isNull);
     });
   });
+
+  group('how the newest archive was verified', () {
+    test('is carried as the core says it', () {
+      final s = statusOf({
+        'enabled': true,
+        'health': 'green',
+        'last_verified_at': '2026-11-30T12:00:00Z',
+        'verified_by': 'content-key-at-creation',
+        'destinations': <dynamic>[],
+        'history': <dynamic>[],
+      });
+      expect(s.verifiedBy, 'content-key-at-creation');
+    });
+
+    test('is null when the newest archive was not verified', () {
+      final s = statusOf({
+        'enabled': true,
+        'health': 'yellow',
+        'destinations': <dynamic>[],
+        'history': <dynamic>[],
+      });
+      expect(s.verifiedBy, isNull);
+    });
+  });
 }

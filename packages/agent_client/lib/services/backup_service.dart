@@ -135,6 +135,15 @@ class BackupStatus {
   /// same as no archive existing, and is the more alarming of the two.
   final String? lastVerifiedAt;
 
+  /// How the newest archive was verified, or null when it was not.
+  ///
+  /// `this-device-key`: reopened with a key the Identity Agent holds.
+  /// `content-key-at-creation`: on a machine with owners, decrypted with its
+  /// content key before that key was sealed to the owners and discarded. That
+  /// proves the archive decrypts and holds what was collected, and not that an
+  /// owner's key opens it or that a copy at a destination is still intact.
+  final String? verifiedBy;
+
   /// The most recent archive that reached somewhere the loss of this device
   /// does not reach. Null means every archive ever made is on the machine
   /// that made it, which is a copy rather than a backup.
@@ -170,6 +179,7 @@ class BackupStatus {
     this.antiDeadlockWarning,
     this.consecutiveFailures = 0,
     this.lastVerifiedAt,
+    this.verifiedBy,
     this.lastOffDeviceAt,
     this.lastCopyOnDeviceAt,
     this.protection,
@@ -245,6 +255,7 @@ class BackupStatus {
       antiDeadlockWarning: json['anti_deadlock_warning'],
       consecutiveFailures: json['consecutive_failures'] ?? 0,
       lastVerifiedAt: json['last_verified_at'],
+      verifiedBy: json['verified_by'],
       lastOffDeviceAt: json['last_off_device_at'],
       lastCopyOnDeviceAt: json['last_copy_on_device_at'],
       protection: json['protection'],
