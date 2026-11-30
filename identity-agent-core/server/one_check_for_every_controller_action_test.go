@@ -127,6 +127,11 @@ func TestTheOwnerOnlyListIsTheOneTheADRRecords(t *testing.T) {
 		"POST /api/machines/owner/sign",
 		"POST /api/machines/owner-identity",
 		"POST /api/pairing/adopt",
+		// A founding's attempts are the owner's as the founding is: resuming
+		// signs as the owner identity and anchors, abandoning gives it up.
+		"GET /api/pairing/attempts",
+		"POST /api/pairing/attempts/{id}/resume",
+		"POST /api/pairing/attempts/{id}/abandon",
 		"POST /api/store/event",
 		"POST /api/store/identity",
 		"POST /api/contacts",

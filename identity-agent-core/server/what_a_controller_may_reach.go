@@ -169,6 +169,12 @@ var controllerOwnerOnly = map[string]string{
 	// door as the two above.
 	"POST /api/pairing/adopt": "adopting a machine mints the identity that owns it and signs as that owner, and " +
 		"a machine acting for somebody is not that person",
+	"GET /api/pairing/attempts": "adopting a machine mints the identity that owns it and signs as that owner, and " +
+		"a machine acting for somebody is not that person",
+	"POST /api/pairing/attempts/{id}/resume": "adopting a machine mints the identity that owns it and signs as that owner, and " +
+		"a machine acting for somebody is not that person",
+	"POST /api/pairing/attempts/{id}/abandon": "adopting a machine mints the identity that owns it and signs as that owner, and " +
+		"a machine acting for somebody is not that person",
 
 	// --- the state that decides WHO THE OWNER IS ---
 	//
