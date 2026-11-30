@@ -175,20 +175,20 @@ because the expectation admitted a claim.
 1. **Decision 6, "The expectation is memory, not storage — on purpose", still holds before a
    founding is prepared, and no longer after.**
 2. **From prepare, the machine keeps in its store**, written before it answers: the claim it was
-   told to expect; the request to prepare exactly as received; the signed text built from it;
-   each signature over it; the key logs it carried, as verified; the prepared event and its signature;
+   told to expect; the request to prepare exactly as received; the signed text built from it; each
+   signature over it; the key logs it carried, as verified; the prepared event and its signature;
    the founding salt; the time prepared and the time it expires; and its derivation index.
 3. **It is kept until the exchange is committed, or ends by expiry or cancellation.** Then the
-   claims are removed, and what ADR-087 Amendment 1 keeps of an ended exchange stays. After expiry
-   or cancellation the machine is untold, as after a restart under decision 6, and whoever set it
-   up tells it again.
+   expectation and the request are removed, and what ADR-087 Amendment 1 keeps of the exchange
+   stays. After expiry or cancellation the machine is untold, as after a restart under decision 6,
+   and whoever set it up tells it again.
 4. **After a restart, the machine loads a kept exchange only if it checks out.** It checks again
-   that the stored signed text is built from the stored request and that each signature verifies.
-   It derives the key from the stored index and salt and checks it is the prepared event's key. It
-   checks that the expiry is no later than 24 hours after the time prepared. Any failure, or a time past its expiry, ends the exchange as expired:
-   its salt and prepared event are erased, and what ADR-087 Amendment 1 keeps of an ended exchange
-   stays. A loaded exchange stands as before: the same prepare gets the same event, and a commit
-   that anchors it is accepted.
+   that the stored signed text is built from the stored request and that each signature verifies. It
+   derives the key from the stored index and salt and checks it is the prepared event's key. It
+   checks that the expiry is no later than 24 hours after the time prepared. Any failure, or a time
+   past its expiry, ends the exchange as expired: its salt and prepared event are erased, and what
+   ADR-087 Amendment 1 keeps of an exchange that expired stays. A loaded exchange stands as before:
+   the same prepare gets the same event, and a commit that anchors it is accepted.
 5. **While an exchange is prepared, the machine counts as told** (decision 4). A different
    expectation is refused. The same expectation it already holds is answered as already held, not
    as a refusal.
