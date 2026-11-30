@@ -563,3 +563,45 @@ func TestAMachineFoundedAgainIsRecordedAsTheNewFounding(t *testing.T) {
 		t.Fatalf("a record was overwritten by another founding: %v", err)
 	}
 }
+
+// A machine that commits its founding while its witness cannot be reached
+// sends its inception again until the witness holds it, after a restart too
+// (ADR-087 decision 12).
+func TestAFoundingCommittedInAWitnessOutageReachesItsWitnessesLater(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restarted %v", restart), func(t *testing.T) {
+			aMachineThatMayFound(t)
+			wit := anOwnerLogWitness(t)
+			m := aFoundingMachine(t)
+			code := m.offeredFromItsScreen(t)
+			owner := adoptingOwner(t)
+			// The owner's device anchors with the witness up; the machine
+			// commits with it down.
+			owner.ownerLog.stopAt = func(at ownerLogStep) error {
+				if at == ownerLogSaved {
+					wit.goesDown()
+				}
+				return nil
+			}
+			_, a := adoptWith(t, owner, map[string]interface{}{"box_url": m.srv.URL, "adoption_code": code})
+			owner.ownerLog.stopAt = nil
+			if id, _ := m.DataStore.GetIdentity(); id == nil || id.AID != a.MachineAID {
+				t.Fatalf("the machine did not commit during the outage: %s %s", a.State, a.Error)
+			}
+			if len(wit.holds(t, a.MachineAID)) != 0 {
+				t.Fatal("the witness held the inception during its outage, so the test proves nothing")
+			}
+			// The witness agrees to witness the founded identity, as a
+			// witness the machine designates does once asked.
+			wit.peer.willWitnessFor(t, a.MachineAID)
+			if restart {
+				m.restart(t)
+			}
+			wit.down.Store(false)
+			afterAPass(t, "the inception reached the witness after its outage", func() bool {
+				m.witnessOwnLog()
+				return len(wit.holds(t, a.MachineAID)) > 0
+			})
+		})
+	}
+}

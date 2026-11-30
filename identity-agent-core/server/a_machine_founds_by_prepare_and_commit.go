@@ -885,23 +885,14 @@ func (s *CoreServer) finishTheCommit(ex *store.FoundingExchange) error {
 	return s.DataStore.FinishFoundingExchange(ex.ID)
 }
 
-// sendTheFoundingToItsWitnesses sends the committed inception to exactly the
-// witnesses it names, in the background: an identity whose receipts have not
-// arrived yet is reported as uncorroborated, not invalid.
-func (s *CoreServer) sendTheFoundingToItsWitnesses(ex *store.FoundingExchange) {
-	ev, err := keri.ParseEvent(ex.PreparedEvent)
-	if err != nil || len(ev.Witnesses) == 0 || s.WitnessService == nil {
-		return
-	}
-	aid, body, sig, named, toad := ev.Identifier, ex.PreparedEvent, ex.PreparedSignature, ev.Witnesses, int(ev.TOAD)
-	s.inBackground(func(ctx context.Context) {
-		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		if err := s.WitnessService.BroadcastToDesignated(ctx, aid, body, []string{sig}, named, toad); err != nil {
-			log.Printf("[pairing] %s named witnesses but they did not accept its inception (%v); "+
-				"its history is uncorroborated until they do", aid, err)
-		}
-	})
+// sendTheFoundingToItsWitnesses has the witnessing worker bring the witnesses
+// the founded identity names up to date with its log, as it does for every
+// identity's own log after an event is added and on every tick: an inception
+// they did not take is sent again until they hold it, across restarts
+// (ADR-087 decision 12). An identity whose receipts have not arrived yet is
+// reported as uncorroborated, not invalid.
+func (s *CoreServer) sendTheFoundingToItsWitnesses(*store.FoundingExchange) {
+	s.inBackground(func(context.Context) { s.witnessOwnLog() })
 }
 
 // writeFounded answers a commit with the founded identity.
