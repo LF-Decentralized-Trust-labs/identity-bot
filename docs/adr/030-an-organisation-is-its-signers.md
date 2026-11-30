@@ -74,6 +74,10 @@ Two consequences worth stating explicitly, because they are not obvious:
 **Relates to:** ADR-034 (an instance is told who may claim it, and a code is never what
 authorises a claim), ADR-038 Amendment 1 (what a claim signs, and who confirms the history).
 
+The redeem and the sealing this amends are not the part of this ADR that ADR-032 superseded.
+ADR-032 replaced the claim that an organisation's identity is its owners' key set; the sealing
+of the owner authority at founding still stands, and is what this amendment changes.
+
 ### What changes
 
 The Decision seals whoever redeems a founding invite as the owner authority, and refuses a
@@ -96,6 +100,10 @@ The key in `public_key` must be the key the log puts in force. All of this is ch
 anything is recorded or sealed, on both paths, so a ceremony acceptance records only a key
 proven to be the named identifier's.
 
+Proving the owner by the owner's own key log is the principle ADR-087 applies to ownership
+itself, where an owner is proved from its own log as well as the founded identity's, never from
+one record alone.
+
 ### What is signed
 
 One JSON object of strings with its keys in sorted order and no whitespace, signed as UTF-8:
@@ -111,16 +119,21 @@ a challenge and no round trip is needed. `role` keeps a redeem's signature from 
 any other exchange's.
 
 Unlike a claim's input (ADR-038 Amendment 1), `<`, `>` and `&` are written as themselves. Names
-and addresses hold them. U+2028 and U+2029 are written as ` ` and ` `. Every other
-character is UTF-8, apart from the escapes JSON requires.
+and addresses hold them. U+2028 and U+2029 are written as the six-character escapes `\u2028`
+and `\u2029`. The quotation mark and the backslash are written as `\"` and `\\`.
+Control characters below U+0020 are written as `\b`, `\f`, `\n`, `\r` or `\t` where
+those exist, and as `\u00XX` in lower-case hex otherwise. Bytes that are not valid UTF-8
+are written as `\ufffd` (U+FFFD), so a signer must send valid UTF-8 or the text it signed
+will not match. Every other character is written as itself, in UTF-8.
 
 ### What is refused
 
 A redeem with no key log or no signature, a key log that does not prove its own authorship, a
 signature not made by the key that log puts in force, or a `public_key` that is not that key is
 refused with `403 Forbidden`, and the invite is handed back. An implementation that mounts its
-own redeem route can tell this refusal from any other failure, and answers `403` too. A key log longer than a sign-in carries is refused, and so is a body larger than
-an honest redeem can be.
+own redeem route can tell this refusal from any other failure, and answers `403` too. A key
+log longer than a sign-in carries is refused, and so is a body larger than an honest redeem can
+be.
 
 ### Who confirms the history, and what is conceded
 
