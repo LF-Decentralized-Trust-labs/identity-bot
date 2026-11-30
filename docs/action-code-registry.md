@@ -315,6 +315,11 @@ private-use range or inside an implementation.
 - **Vouch:** a JSON payload `{"v":"VOUCH1","action":"sign_org","signer_aid",
   "org_aid","name"}` and the signer's Ed25519 signature over its exact bytes
   (CESR qb64). `name` is the name the signer discloses for themselves.
+- **Redeem:** `POST /api/signer/invites/{invite_token}/redeem` on the organisation
+  carries, besides the keys and the vouch, `owner_kel` (the signer's key log) and
+  `owner_signature` (by the key that log puts in force, over the redeem's
+  canonical text, which contains the invite token). A redeem that does not prove
+  control of the identifier it names is refused with 403 (ADR-030, Amendment 1).
 - **Verified:** a verifier shows `name` only if the signature verifies under the
   signer's *current* key (from their verified key event log; for the founder only,
   where no verified log is held, the key that also decides whether they may
