@@ -1,7 +1,7 @@
 package recovery
 
 import (
-	"bytes"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -98,7 +98,7 @@ func (p *RestoredPayload) rootSeed() []byte {
 // person's own identity. A machine with owners carries a seed of its own.
 func (p *RestoredPayload) TheWordsReproduceItsRootSeed() bool {
 	root := p.rootSeed()
-	return root != nil && len(p.wordsSeed) > 0 && bytes.Equal(root, p.wordsSeed)
+	return root != nil && len(p.wordsSeed) > 0 && subtle.ConstantTimeCompare(root, p.wordsSeed) == 1
 }
 
 // PairwiseRoot is the seed this identity's pairwise contact keys were derived
