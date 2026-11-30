@@ -6,6 +6,7 @@
 **Amended:** 2026-11-15 — a slot bound to the file it is in (see "Amendment, 2026-11-15: a slot bound to the file it is in" at the end)
 **Amended:** 2026-11-15 — a key for each utility app, held in the core (see "Amendment, 2026-11-15: a key for each utility app, held in the core" at the end)
 **Amended:** 2026-11-30 — where an identity has a founding salt, the signing key checked is the one its root seed derives through that salt (see ADR-087 Amendment 1)
+**Amended:** 2026-11-30 — an owned machine sends a destination only what its owners can open (see "Amendment, 2026-11-30: an owned machine sends a destination only what its owners can open" at the end)
 
 ## Context
 
@@ -95,3 +96,23 @@ The committed vectors are in `identity-agent-core/backup/testdata/seal-app-vecto
 The core protects the seed and the content key; it does not decide who receives a content key it is asked to seal to a restore key. That decision, the owner's consent, is the add-on's.
 
 Anyone who holds the root seed, including a signer removed since, can derive every utility app's key offline; the Identity Agent's own archive is sealed to its signers. Keeping the seed in the core removes the online route to it from add-on code, not that one.
+
+## Amendment, 2026-11-30: an owned machine sends a destination only what its owners can open
+
+### Context
+
+The Decision says the sealed slot's ephemeral private half "is discarded immediately, so the machine cannot reopen its own archives." Yet a scheduled archive on a machine that holds its own root seed also carried a slot that seed opens. On a machine with owners, such as an organisation's Identity Agent on a machine its owner rents, every destination therefore held archives the machine could open.
+
+### Decision
+
+- Where owner seal keys are recorded, every archive bound for a destination has owner-sealed slots only. The bytes are checked for this before they are sent, and an archive with any other way in is not sent.
+- Nothing on the machine opens such an archive, so it is recorded as unverified. Health reads yellow for that, and red by the age of the last copy off the device.
+- A machine with a sealed owner and no seal key sends nothing to any destination, and its status says why.
+- An Identity Agent with no owner seals with its own seed, as before.
+- Archives already at a destination are not rewritten. The next run sends that destination a full archive sealed to the owners alone.
+
+A copy of the backup for the owner's own computer is made the same way (ADR-050 Amendment 1).
+
+### Consequences
+
+Nothing restores without an owner, which was already so: no restore path ever took a machine's own seed. The machine can no longer check that what it sends opens; that check needs an owner's key.
