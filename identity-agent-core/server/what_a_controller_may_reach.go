@@ -127,7 +127,6 @@ var controllerOwnerOnly = map[string]string{
 	"POST /api/recovery/sessions/{id}/activate": "activating a recovery replaces this identity and everything it held",
 	"POST /api/recovery/sessions/{id}/rotation": "this rotates the identity's keys",
 	"POST /api/recovery/sessions/{id}/cancel":   "stopping a recovery decides whether it happens",
-	"POST /api/recovery/sessions/{id}/abandon":  "abandoning a restore removes the key material it wrote",
 	"POST /api/recovery/verify":                 "this opens a recovery archive, the first step of replacing this identity",
 	// Holding part of somebody else's recovery: agreeing to hold a share,
 	// approving the recovery it serves, and giving it up. Each is a recovery

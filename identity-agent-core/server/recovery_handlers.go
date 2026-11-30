@@ -41,7 +41,7 @@ func (s *CoreServer) mountRecoveryRoutes(r chi.Router) {
 		r.Post("/sessions/{id}/activate", s.handleRecoveryActivate)
 		r.Post("/sessions/{id}/cancel", s.handleRecoveryCancel)
 		// Abandoning a restore that began and cannot finish, which puts back
-		// what it wrote. The person at this computer only.
+		// what it wrote. The owner only, never a controller.
 		r.Post("/sessions/{id}/abandon", s.handleRecoveryAbandon)
 		// What this identity has chosen about being coerced. Off unless
 		// somebody turned it on.
@@ -1150,13 +1150,14 @@ func (s *CoreServer) restoredRotationIsReceipted(aid string) (bool, string, erro
 }
 
 // handleRecoveryAbandon ends a restore that has begun and not finished and puts
-// back what its import replaced (recovery.Service.Abandon). Only the person at
-// this computer may: never a controller and never a request from elsewhere,
-// whatever it is signed with, because it removes an identity's key material.
+// back what its import replaced (recovery.Service.Abandon). The owner only:
+// the person at this computer, or an owner proving it by signing. Never a
+// controller, which the gate would otherwise admit, since abandoning removes
+// an identity's key material.
 func (s *CoreServer) handleRecoveryAbandon(w http.ResponseWriter, r *http.Request) {
-	if !s.isLocalOwnerRequest(r) {
-		writeError(w, http.StatusForbidden, "Not the person at this computer",
-			"a restore is abandoned only on the device it runs on, by the person at it")
+	if !s.isOwner(r) {
+		writeError(w, http.StatusForbidden, "Not the owner",
+			"a restore is abandoned by the owner, never by a machine acting for them")
 		return
 	}
 	err := s.recoveryService().Abandon(chi.URLParam(r, "id"))

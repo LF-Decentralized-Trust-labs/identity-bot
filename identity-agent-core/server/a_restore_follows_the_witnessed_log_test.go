@@ -677,7 +677,22 @@ func TestAStuckRestoreIsAbandonedAndTheMachineIsAsItWas(t *testing.T) {
 
 	restartsItsRecoveryService(restored)
 	if w := abandons(t, restored, id, remote); w.Code == http.StatusOK {
-		t.Fatal("a request from elsewhere abandoned the restore")
+		t.Fatal("an unsigned request from elsewhere abandoned the restore")
+	}
+	// A machine the owner authorised acts for the owner, and still may not.
+	ctlSeed := make([]byte, ed25519.SeedSize)
+	ctlSeed[0] = 42
+	ctlPub := ed25519.NewKeyFromSeed(ctlSeed).Public().(ed25519.PublicKey)
+	ctl := iacrypto.NonTransferableAIDQB64(ctlPub)
+	if _, err := restored.controllers().Grant(ControllerGrant{ControllerAID: ctl, PublicKey: iacrypto.VerkeyQB64(ctlPub),
+		Label: "a laptop", Grade: GradeEnrolled}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	restored.buildRouter().ServeHTTP(w, asThatMachine(t, ctl, "POST", "/api/recovery/sessions/"+id+"/abandon", "",
+		ctlSeed, "", time.Time{}))
+	if w.Code == http.StatusOK {
+		t.Fatal("a controller abandoned the restore")
 	}
 	if w := abandons(t, restored, id, local); w.Code != http.StatusOK {
 		t.Fatalf("the person at this computer could not abandon the restore: %d %s", w.Code, w.Body)
@@ -693,7 +708,7 @@ func TestAStuckRestoreIsAbandonedAndTheMachineIsAsItWas(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(restored.DataDir, "secureenclave", "root_seed.origin")); !os.IsNotExist(err) {
 		t.Fatalf("the seed's origin record was left: %v", err)
 	}
-	w := httptest.NewRecorder()
+	w = httptest.NewRecorder()
 	restored.buildRouter().ServeHTTP(w, local("GET", "/api/recovery/sessions", ""))
 	if strings.Contains(w.Body.String(), id) {
 		t.Fatalf("the session was left: %s", w.Body)
