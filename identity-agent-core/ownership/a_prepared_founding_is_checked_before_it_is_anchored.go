@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 
 	keri "github.com/grapeid/keri-go"
@@ -74,8 +75,9 @@ var (
 	ErrOtherTerms = &Refusal{"other_terms", "the prepared founding states terms a founding does not"}
 	// ErrWrongKey is a key list other than exactly the key the machine offered.
 	ErrWrongKey = &Refusal{"wrong_key", "the prepared founding is not on the key the machine offered"}
-	// ErrWrongNextKey is a next-key commitment other than exactly the digest of
-	// the next key the machine offered.
+	// ErrWrongNextKey is a next-key commitment other than exactly the digests
+	// the machine offered: its classical next key's, then its post-quantum
+	// one when it offered one.
 	ErrWrongNextKey = &Refusal{"wrong_next_key", "the prepared founding does not commit to the next key the machine offered"}
 	// ErrOwnerNotExactly is an owner set other than exactly the owner identity
 	// the device expects: another owner, an additional one, or none.
@@ -130,6 +132,12 @@ type Expected struct {
 	// of the 32 bytes, as the engine takes either.
 	Key     string
 	NextKey string
+	// NextPostQuantumDigest is the digest of the post-quantum next key the
+	// machine offered, as offered: a Blake3-256 digest, CESR code E, 44
+	// characters. Empty when it offered none. A founding commits to the
+	// classical next key first and this second, as an identity founded on the
+	// device does (ADR-061, section 6).
+	NextPostQuantumDigest string
 	// Owner is the owner identity the device minted for this founding.
 	Owner string
 	// Witnesses is the device's rule for the witnesses.
@@ -168,6 +176,14 @@ func CheckPreparedFounding(prepared []byte, want Expected) (*PreparedFounding, e
 	if err != nil {
 		return nil, fmt.Errorf("the offered next key: %w", err)
 	}
+	// The next-key digests the founding must commit to, in order.
+	nexts := []string{next}
+	if pq := want.NextPostQuantumDigest; pq != "" {
+		if _, err := keri.MatterRaw(keri.CodeBlake3_256, pq, 32); err != nil || len(pq) != 44 {
+			return nil, fmt.Errorf("the offered post-quantum next digest %q is not a Blake3-256 digest", pq)
+		}
+		nexts = append(nexts, pq)
+	}
 	if want.Owner == "" {
 		return nil, errors.New("the owner identity to expect is not stated")
 	}
@@ -176,11 +192,28 @@ func CheckPreparedFounding(prepared []byte, want Expected) (*PreparedFounding, e
 		return nil, fmt.Errorf("%w: %s", r, fmt.Sprintf(detail, args...))
 	}
 
+	// Nothing longer than an honest founding could ever be is read at all, so
+	// a hostile machine cannot make the owner's device spend its memory.
+	if len(prepared) > MaxPreparedFounding {
+		return refuse(ErrNotAnEvent, "it is %d bytes, and nothing over %d is read", len(prepared), MaxPreparedFounding)
+	}
+
 	// The event is read by the engine's own reader, the one every key log in
 	// the core goes through, so it is read here as a verifier will read it.
 	raw, err := keri.EventOfMessage(prepared)
 	if err != nil {
 		return refuse(ErrNotAnEvent, "%v", err)
+	}
+	// That reader finds the event by its braces. What it found must be JSON,
+	// or two readers would disagree on what was found.
+	if !json.Valid(raw) {
+		return refuse(ErrNotAnEvent, "the event is not valid JSON")
+	}
+	// A founding nests three deep: the event, its seals, the owner seal.
+	// Deeper nesting is refused here, by a rule of this check, rather than at
+	// whatever depth one JSON reader or another happens to give up.
+	if d := depthOf(raw); d > MaxNesting {
+		return refuse(ErrNotAnEvent, "it nests %d deep, and nothing deeper than %d is read", d, MaxNesting)
 	}
 
 	// Version 1 JSON, exactly, as the engine writes a founding and as the
@@ -206,15 +239,30 @@ func CheckPreparedFounding(prepared []byte, want Expected) (*PreparedFounding, e
 		return refuse(ErrNotCanonical, "%s", why)
 	}
 
+	if keysWrittenTwiceOrEscaped(raw) {
+		return refuse(ErrNotAnEvent, "a field is written twice")
+	}
+	// Both thresholds of a founding are the count one. Anything else written
+	// there, readable as a threshold or not, is a term a founding does not
+	// state; it is answered here, before the engine's threshold grammar is
+	// asked to read it. A signing threshold of zero would need no signature,
+	// and a next threshold of zero abandons the identity.
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return refuse(ErrNotAnEvent, "%v", err)
+	}
+	for _, name := range []string{"kt", "nt"} {
+		if value, present := top[name]; present && string(value) != `"1"` {
+			return refuse(ErrOtherTerms, "its %s is %s, not \"1\"", name, value)
+		}
+	}
+
 	ev, err := keri.ParseEvent(raw)
 	if err != nil {
 		return refuse(ErrNotAnEvent, "%v", err)
 	}
 	field := map[string][]byte{}
 	for _, f := range ev.Fields {
-		if _, twice := field[f.Name]; twice {
-			return refuse(ErrNotAnEvent, "the field %q is written twice", f.Name)
-		}
 		field[f.Name] = f.Value
 	}
 
@@ -240,9 +288,8 @@ func CheckPreparedFounding(prepared []byte, want Expected) (*PreparedFounding, e
 	}
 	m := ev.Identifier
 
-	// Exactly the offered key, alone, with a signing threshold of one. A
-	// machine founds on one key; a second key is a second party that could
-	// sign as M.
+	// Exactly the offered key, alone. A machine founds on one key; a second
+	// key is a second party that could sign as M.
 	keys, ok := stringsOf(field["k"])
 	if !ok {
 		return refuse(ErrNotAnEvent, "its keys are not a list of strings")
@@ -250,21 +297,17 @@ func CheckPreparedFounding(prepared []byte, want Expected) (*PreparedFounding, e
 	if len(keys) != 1 || keys[0] != key {
 		return refuse(ErrWrongKey, "its keys are %v and the machine offered %s", keys, key)
 	}
-	if !isOne(field["kt"]) {
-		return refuse(ErrOtherTerms, "its signing threshold is %s, not 1", field["kt"])
-	}
 
-	// Exactly the commitment to the offered next key, with a next threshold of
-	// one. A threshold of zero abandons the identity: it could never rotate.
+	// Exactly the commitments the machine offered, in order: the classical
+	// next key's digest, then the post-quantum one when one was offered. A
+	// commitment it did not offer is a key nobody vouched for that could take
+	// the identity over at its first rotation.
 	nextDigests, ok := stringsOf(field["n"])
 	if !ok {
 		return refuse(ErrNotAnEvent, "its next-key commitments are not a list of strings")
 	}
-	if len(nextDigests) != 1 || nextDigests[0] != next {
-		return refuse(ErrWrongNextKey, "it commits to %v and the offered next key's digest is %s", nextDigests, next)
-	}
-	if !isOne(field["nt"]) {
-		return refuse(ErrOtherTerms, "its next-key threshold is %s, not 1", field["nt"])
+	if !slices.Equal(nextDigests, nexts) {
+		return refuse(ErrWrongNextKey, "it commits to %v and the machine offered %v", nextDigests, nexts)
 	}
 
 	// No configuration trait. Each one changes what the identity may do later
@@ -368,12 +411,46 @@ func CheckPreparedFounding(prepared []byte, want Expected) (*PreparedFounding, e
 	return &PreparedFounding{Machine: m, Witnesses: witnesses, Threshold: int(threshold), Event: raw}, nil
 }
 
+// MaxPreparedFounding is the most bytes of a prepared founding that are read.
+// An honest founding is under 600 bytes; this leaves room for any number of
+// witnesses a device would accept, and is far below what would strain a phone.
+const MaxPreparedFounding = 64 << 10
+
+// MaxNesting is the deepest a prepared founding's JSON may nest. A founding
+// nests three deep; this leaves room and no more.
+const MaxNesting = 8
+
 var (
 	versionOne = regexp.MustCompile(`^KERI10JSON[0-9a-f]{6}_$`)
 	// -AAB is one controller signature, indexed; AA is an Ed25519 signature
 	// at place 0, followed by the 86 characters of its bytes.
 	oneSignatureAtPlaceZero = regexp.MustCompile(`^-AABAA[A-Za-z0-9_-]{86}$`)
 )
+
+// depthOf is how deep a JSON text's objects and lists nest, counted outside
+// its strings.
+func depthOf(raw []byte) int {
+	depth, deepest, inString, escaped := 0, 0, false, false
+	for _, b := range raw {
+		switch {
+		case inString && escaped:
+			escaped = false
+		case inString && b == '\\':
+			escaped = true
+		case inString && b == '"':
+			inString = false
+		case inString:
+		case b == '"':
+			inString = true
+		case b == '{' || b == '[':
+			depth++
+			deepest = max(deepest, depth)
+		case b == '}' || b == ']':
+			depth--
+		}
+	}
+	return deepest
+}
 
 // notCompact says how an event's bytes depart from the one way an inception
 // is written, or "" when they do not: a backslash, a byte that is not
@@ -405,11 +482,4 @@ func stringsOf(value []byte) ([]string, bool) {
 		return nil, false
 	}
 	return out, true
-}
-
-// isOne is whether a threshold, as written, is the count one. A weighted
-// threshold, or a count in another spelling, is not.
-func isOne(value []byte) bool {
-	var s string
-	return json.Unmarshal(value, &s) == nil && s == "1"
 }

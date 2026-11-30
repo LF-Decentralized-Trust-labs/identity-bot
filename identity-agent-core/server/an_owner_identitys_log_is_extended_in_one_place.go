@@ -205,7 +205,7 @@ func (s *CoreServer) ownerLogStop(step ownerLogStep) error {
 //
 // ownership.CheckPreparedFounding makes every one of these checks but two:
 // the attestation, which the device checks when it takes the machine's offer,
-// and the last, which is about owner's log rather than m's event.
+// and the last, which is about the owner's log rather than m's event.
 //
 // For a later establishment event of m (decision 9), the caller has also
 // verified m's whole key log up to and including that event, and that owner

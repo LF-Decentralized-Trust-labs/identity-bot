@@ -28,6 +28,8 @@ base = owned.base
 
 ICP = ["v", "t", "d", "i", "s", "kt", "k", "nt", "n", "bt", "b", "c", "a"]
 VERSION_ONE = re.compile(r"^KERI10JSON([0-9a-f]{6})_$")
+MAX_PREPARED = 64 * 1024  # bytes of a message that are read at all
+MAX_NESTING = 8  # the deepest an event may nest; a founding nests three deep
 SIGNATURE = re.compile(r"^-AABAA[A-Za-z0-9_-]{86}$")
 
 
@@ -48,13 +50,26 @@ def strings(value):
     return out
 
 
-def is_threshold(value):
-    """A count in its one spelling, or a list of weights."""
-    try:
-        t = json.loads(value)
-    except ValueError:
-        return False
-    return (isinstance(t, str) and owned.HEX.match(t) is not None) or isinstance(t, list)
+def depth_of(text):
+    """How deep a JSON text's objects and lists nest, outside its strings."""
+    depth = deepest = 0
+    in_string = escaped = False
+    for c in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif c == "\\":
+                escaped = True
+            elif c == '"':
+                in_string = False
+        elif c == '"':
+            in_string = True
+        elif c in "{[":
+            depth += 1
+            deepest = max(deepest, depth)
+        elif c in "}]":
+            depth -= 1
+    return deepest
 
 
 def blanked(raw, field):
@@ -69,13 +84,18 @@ def check(case):
     message, want = case["prepared"], case["expected"]
     rule = want["witnesses"]
 
-    # 1. One event, written the one way: the message up to the brace that
-    # closes its first object.
+    # 1. Nothing over 64 KiB is read. Then one event, written the one way:
+    # the message up to the brace that closes its first object, which must
+    # be JSON.
+    if len(message.encode()) > MAX_PREPARED:
+        raise Refused("not_an_event")
     try:
         _, end = owned.DECODER.raw_decode(message)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise Refused("not_an_event")
     raw, attached = message[:end], message[end:]
+    if depth_of(raw) > MAX_NESTING:
+        raise Refused("not_an_event")
     if not raw.startswith('{"v":"'):
         raise Refused("not_an_event")
     version = raw[len('{"v":"'):].split('"', 1)[0]
@@ -95,13 +115,15 @@ def check(case):
     if not isinstance(ev, dict) or len(set(names)) != len(names):
         raise Refused("not_an_event")
     fields = {key: value for _, key, value in own}
+    # A founding's thresholds are the string "1"; anything else written there
+    # is another term, whether or not it reads as a threshold.
+    for f in ("kt", "nt"):
+        if f in fields and fields[f] != '"1"':
+            raise Refused("other_terms")
     if not isinstance(ev.get("t"), str) or not ev["t"]:
         raise Refused("not_an_event")
     for f in ("s", "bt"):
         if f in ev and (not isinstance(ev[f], str) or not owned.HEX.match(ev[f])):
-            raise Refused("not_an_event")
-    for f in ("kt", "nt"):
-        if f in fields and not is_threshold(fields[f]):
             raise Refused("not_an_event")
 
     # 2. No delegator. 3. An inception. 4. The first event.
@@ -121,23 +143,23 @@ def check(case):
     if base.digest(text.encode()) != ev["d"] or ev["i"] != ev["d"]:
         raise Refused("not_its_digest")
 
-    # 6. The offered key alone, threshold one.
+    # 6. The offered key alone.
     keys = strings(fields.get("k", "null"))
     if keys is None:
         raise Refused("not_an_event")
     if keys != [want["key"]]:
         raise Refused("wrong_key")
-    if json.loads(fields["kt"]) != "1":
-        raise Refused("other_terms")
 
-    # 7. The commitment to the offered next key, threshold one.
+    # 7. Exactly the next-key digests offered: the classical next key's, then
+    # the post-quantum one when one was offered.
     nexts = strings(fields.get("n", "null"))
     if nexts is None:
         raise Refused("not_an_event")
-    if nexts != [base.digest(want["next_key"].encode())]:
+    offered = [base.digest(want["next_key"].encode())]
+    if want.get("next_post_quantum_digest"):
+        offered.append(want["next_post_quantum_digest"])
+    if nexts != offered:
         raise Refused("wrong_next_key")
-    if json.loads(fields["nt"]) != "1":
-        raise Refused("other_terms")
 
     # 8. No configuration trait.
     if strings(fields.get("c", "null")) != []:

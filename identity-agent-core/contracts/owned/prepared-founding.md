@@ -39,6 +39,11 @@ the check only has to leave no field unread.
   only. An implementation may take a key from its caller in another spelling
   (the Go reading also takes plain base64 of the 32 bytes), and puts it into
   this one before comparing.
+- **The post-quantum next digest the machine offered**, when it offered one:
+  the Blake3-256 digest (CESR code `E`, 44 characters) of the post-quantum key
+  it will rotate to, as offered and, on sealed hardware, as attested. A caller
+  that holds a value of any other form has made a mistake, and nothing is
+  checked.
 - **X.**
 - **The device's witness rule**: `accepted`, the non-transferable identifiers
   of the witnesses it accepts; `none_allowed`, whether it accepts a founding
@@ -59,9 +64,18 @@ The check fetches nothing and reads no log.
 
 The first that fails is the answer. Each refusal has one code.
 
-1. **It is one event, written the one way.** The event is the message up to
-   the brace that closes its first JSON object (strings read as JSON reads
-   them). Then, in this order:
+1. **It is one event, written the one way.** A message longer than 65,536
+   bytes is not read: `not_an_event`. An honest founding is about 460 bytes,
+   and a few hundred more for each witness, so the bound leaves room for any
+   founding a device would accept while keeping a hostile machine from making
+   the owner's device, often a phone, spend its memory. The event is the
+   message up to the brace that closes its first JSON object (strings read as
+   JSON reads them). Then, in this order:
+   - it is valid JSON, otherwise `not_an_event`. This comes first, so text
+     whose braces balance and that is not JSON is never read further;
+   - it nests no deeper than 8, counting objects and lists outside strings,
+     otherwise `not_an_event`. A founding nests three deep: the event, its
+     seals, the owner seal;
    - it begins `{"v":"`, otherwise `not_an_event`;
    - the version string, the text from there to the next `"`, matches exactly
      `^KERI10JSON[0-9a-f]{6}_$`, otherwise `other_terms`: another version, or
@@ -74,10 +88,18 @@ The first that fails is the answer. Each refusal has one code.
      none of these, so this is the event written again compactly, which is
      how some KERI readers check an event. An event written any other way is
      accepted by some readers and refused by others, so its M is refused;
-   - it is a JSON object whose fields are each written once; `t` is a
-     string; `s` and `bt`, where present, are counts in their one spelling
-     (lowercase hexadecimal, no leading zero); `kt` and `nt` are thresholds
-     (a count, or a list of weights). Otherwise `not_an_event`.
+   - it is a JSON object whose fields are each written once, otherwise
+     `not_an_event`;
+   - `kt` and `nt`, where present, are each written exactly `"1"`, otherwise
+     `other_terms`. A founding's thresholds are the count one. Anything else
+     written there, a weighted list such as `["1"]`, `"0"`, or something that
+     is no threshold at all such as `[]` or `["x"]`, is a term a founding does
+     not state, and gets the one code whether or not it reads as a threshold.
+     A signing threshold of `"0"` would need no signature, and a next
+     threshold of `"0"` abandons the identity;
+   - `t` is a string, and `s` and `bt`, where present, are counts in their
+     one spelling (lowercase hexadecimal, no leading zero). Otherwise
+     `not_an_event`.
 2. **It names no delegator**: `t` is not `dip` or `drt` and there is no `di`
    field. Otherwise `delegated`. A delegated identity is never owned.
 3. **It is an inception**: `t` is `icp`. Otherwise `not_an_inception`.
@@ -88,14 +110,17 @@ The first that fails is the answer. Each refusal has one code.
    `d`. Otherwise `not_its_digest`. M is that value.
 6. **It is on the offered key alone.** `k` is a list of strings (otherwise
    `not_an_event`) and is exactly one key, the offered key (otherwise
-   `wrong_key`). A second key would be a second party that could sign as M. The
-   signing threshold `kt` is the string `"1"` (otherwise `other_terms`).
-7. **It commits to the offered next key.** `n` is a list of strings (otherwise
-   `not_an_event`) and is exactly one digest, the Blake3-256 digest of the
-   offered next key's CESR text, written as CESR code `E` (otherwise
-   `wrong_next_key`). The next threshold `nt` is the string `"1"` (otherwise
-   `other_terms`): a next threshold of `"0"` abandons the identity, which could
-   then never rotate.
+   `wrong_key`). A second key would be a second party that could sign as M.
+7. **It commits to exactly the next keys offered.** `n` is a list of strings
+   (otherwise `not_an_event`). When no post-quantum next digest was offered,
+   it is exactly one digest: the Blake3-256 digest of the offered next key's
+   CESR text, written as CESR code `E`. When one was offered, it is exactly
+   two: that digest, then the offered post-quantum digest, the order in which
+   an identity founded on a device commits to them (ADR-061, section 6).
+   Anything else is `wrong_next_key`: a post-quantum digest in the event that
+   was not offered, one offered and absent, the two in the other order, either
+   repeated, or a third entry. A commitment nobody offered is a key that could
+   take the identity over at its first rotation.
 8. **It states no configuration trait**: `c` is an empty list. Otherwise
    `other_terms`. A trait (`EO`, `DND`, and the others) changes what the
    identity may do later.
@@ -159,7 +184,8 @@ Add to them; never rename one.
 every key that is offered or signs an event comes from one. `witnesses` gives
 each witness's seed and the non-transferable identifier it makes. Each case has
 `prepared` (the event's JSON followed by its attached signatures, as text),
-`expected` (`key`, `next_key`, `owner`, and `witnesses`: `accepted`,
+`expected` (`key`, `next_key`, `next_post_quantum_digest` when the machine
+offered one, `owner`, and `witnesses`: `accepted`,
 `none_allowed`, `least_threshold`) and `expect`: `refusal` for a refused
 founding, or `machine`, `witnesses` and `threshold` for one that passes. A
 refused case differs from the founding an honest machine prepares in the one

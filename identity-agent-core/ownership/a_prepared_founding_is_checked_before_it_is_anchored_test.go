@@ -6,8 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"testing"
 
 	keri "github.com/grapeid/keri-go"
@@ -75,20 +81,27 @@ func reworded(t *testing.T, raw []byte, oldNew ...string) []byte {
 func sizedAndDigested(t *testing.T, raw []byte, size int) []byte {
 	t.Helper()
 	out := versionSize.ReplaceAll(raw, []byte(fmt.Sprintf(`"v":"KERI10JSON%06x_`, size)))
-	ev, err := keri.ParseEvent(out)
+	// The digest is found and blanked as text, not through the engine's
+	// reader, so an event that reader would refuse can still be made.
+	found := firstDigest.FindSubmatch(out)
+	if found == nil {
+		t.Fatal("the event has no digest to take again")
+	}
+	old := string(found[1])
+	blank := strings44('#')
+	dummy := bytes.Replace(out, []byte(`"d":"`+old+`"`), []byte(`"d":"`+blank+`"`), 1)
+	dummy = bytes.Replace(dummy, []byte(`"i":"`+old+`"`), []byte(`"i":"`+blank+`"`), 1)
+	said, err := keri.Blake3SAID(dummy)
 	if err != nil {
 		t.Fatal(err)
 	}
-	said, err := keri.ComputeSAID(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out = bytes.Replace(out, []byte(`"d":"`+ev.SAID+`"`), []byte(`"d":"`+said+`"`), 1)
-	if ev.Identifier == ev.SAID {
-		out = bytes.Replace(out, []byte(`"i":"`+ev.SAID+`"`), []byte(`"i":"`+said+`"`), 1)
-	}
-	return out
+	out = bytes.Replace(out, []byte(`"d":"`+old+`"`), []byte(`"d":"`+said+`"`), 1)
+	return bytes.Replace(out, []byte(`"i":"`+old+`"`), []byte(`"i":"`+said+`"`), 1)
 }
+
+var firstDigest = regexp.MustCompile(`"d":"(E[A-Za-z0-9_-]{43})"`)
+
+func strings44(c byte) string { return string(bytes.Repeat([]byte{c}, 44)) }
 
 func makePreparedVectors(t *testing.T) *PreparedVectorSet {
 	m := newMaker(t)
@@ -146,6 +159,11 @@ func makePreparedVectors(t *testing.T) *PreparedVectorSet {
 		set.Cases = append(set.Cases, PreparedVectorCase{Label: label, Why: why, Prepared: prepared, Expected: expected(r),
 			Expect: PreparedVectorResult{Refusal: refusal.Code()}})
 	}
+	// offeringPostQuantum is the last case added, with the machine having
+	// offered a post-quantum next digest as well.
+	offeringPostQuantum := func(digest string) {
+		set.Cases[len(set.Cases)-1].Expected.NextPostQuantumDigest = digest
+	}
 	byTheMachine := func(raw []byte) string { return m.signedBy("founding-machine/0", raw) }
 	// changed is the honest founding with words changed, digested and signed
 	// again by the offered key.
@@ -176,8 +194,38 @@ func makePreparedVectors(t *testing.T) *PreparedVectorSet {
 	// ── the one way an inception is written ──
 
 	refuse("not-beginning-with-its-version-string",
-		"The honest founding with a space before its first field, so it does not begin with its version string.",
-		changed(`{"v":"`, `{ "v":"`), rule, ErrNotAnEvent)
+		"The honest founding with its type written before its version string, sized, digested and signed again.",
+		changed(`{"v":"KERI10JSON0001c8_","t":"icp",`, `{"t":"icp","v":"KERI10JSON0001c8_",`), rule, ErrNotAnEvent)
+
+	// ── what is read at all ──
+
+	bareType := bytes.Replace(honest, []byte(`"t":"icp"`), []byte(`"t":icp `), 1)
+	refuse("a-type-that-is-not-a-string",
+		"The honest founding with its type written icp, unquoted, then a space. Its braces balance, and it is not JSON.",
+		byTheMachine(bareType), rule, ErrNotAnEvent)
+	refuse("a-nul-between-fields",
+		"The honest founding with a NUL byte before its type. Its braces balance, and it is not JSON.",
+		byTheMachine(bytes.Replace(honest, []byte(`,"t"`), []byte(",\x00\"t\""), 1)), rule, ErrNotAnEvent)
+	refuse("a-del-between-fields",
+		"The honest founding with a DEL byte before its type. Its braces balance, and it is not JSON.",
+		byTheMachine(bytes.Replace(honest, []byte(`,"t"`), []byte(",\x7f\"t\""), 1)), rule, ErrNotAnEvent)
+	refuse("not-json-and-a-version-string-with-text-after-its-size",
+		"The honest founding with its type unquoted and two characters after the size in its version string. That it is not JSON is found first.",
+		byTheMachine(bytes.Replace(bytes.Replace(honest, []byte(`"t":"icp"`), []byte(`"t":icp`), 1), []byte(`_","t"`), []byte(`_xx","t"`), 1)), rule, ErrNotAnEvent)
+	padding := bytes.Repeat([]byte("A"), MaxPreparedFounding)
+	refuse("a-message-longer-than-is-read",
+		"The honest founding with a configuration trait of 64 KiB, so the message is longer than any founding and is not read.",
+		changed(`"c":[]`, `"c":["`+string(padding)+`"]`), rule, ErrNotAnEvent)
+	refuse("nesting-nine-deep",
+		"The honest founding with its configuration traits nested so the event is nine deep, one more than is read.",
+		changed(`"c":[]`, `"c":`+string(bytes.Repeat([]byte("["), MaxNesting))+string(bytes.Repeat([]byte("]"), MaxNesting))), rule, ErrNotAnEvent)
+	depth := (MaxPreparedFounding - len(byTheMachine(honest)) - 8) / 2
+	refuse("nesting-as-deep-as-fits",
+		"The honest founding with its configuration traits nested as deep as fits in what is read. It is refused without reading past the depth a JSON reader allows.",
+		changed(`"c":[]`, `"c":`+string(bytes.Repeat([]byte("["), depth))+string(bytes.Repeat([]byte("]"), depth))), rule, ErrNotAnEvent)
+	if got := len(set.Cases[len(set.Cases)-1].Prepared); got > MaxPreparedFounding {
+		t.Fatalf("the nesting case is %d bytes, more than is read", got)
+	}
 	refuse("a-space-after-a-comma",
 		"The honest founding with a space after the comma before its type. A reader that checks an event by writing it again compactly would refuse it.",
 		changed(`,"t":"icp"`, `, "t":"icp"`), rule, ErrNotCanonical)
@@ -287,6 +335,17 @@ func makePreparedVectors(t *testing.T) *PreparedVectorSet {
 	refuse("a-weighted-next-threshold",
 		"The honest founding with its next-key threshold written as a list of weights, [\"1\"].",
 		changed(`"nt":"1"`, `"nt":["1"]`), rule, ErrOtherTerms)
+	for _, threshold := range []struct{ label, field, value string }{
+		{"an-empty-signing-threshold", "kt", `[]`},
+		{"an-empty-next-threshold", "nt", `[]`},
+		{"a-signing-threshold-of-a-number-and-null", "kt", `[1,null]`},
+		{"a-signing-threshold-dividing-by-zero", "kt", `["1/0"]`},
+		{"a-signing-threshold-of-a-word", "kt", `["x"]`},
+	} {
+		refuse(threshold.label,
+			"The honest founding with "+threshold.field+" written "+threshold.value+", which is not a threshold at all. A founding's thresholds are the string \"1\", and anything else written there is refused the same way.",
+			changed(`"`+threshold.field+`":"1"`, `"`+threshold.field+`":`+threshold.value), rule, ErrOtherTerms)
+	}
 	refuse("configuration-traits-that-are-not-a-list",
 		"The honest founding with \"c\" a string rather than a list.",
 		changed(`"c":[]`, `"c":"EO"`), rule, ErrOtherTerms)
@@ -316,6 +375,57 @@ func makePreparedVectors(t *testing.T) *PreparedVectorSet {
 	refuse("a-commitment-to-another-next-key",
 		"The offered key, committing to a next key other than the one offered.",
 		byTheMachine(build(inNext)), rule, ErrWrongNextKey)
+
+	// ── a post-quantum next key ──
+
+	postQuantum, err := iacrypto.PostQuantumNextKeyFromSeed(seedOf("founding-machine/post-quantum-next"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pq := postQuantum.Digest
+	otherPQ, err := iacrypto.PostQuantumNextKeyFromSeed(seedOf("another-machine/post-quantum-next"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	classical := digestOf(offered.Pub(1))
+	withNexts := func(digests ...string) []byte {
+		in := founding()
+		in.NextDigests, in.Nsith = digests, json.RawMessage(`"1"`)
+		return build(in)
+	}
+	bothRaw := withNexts(classical, pq)
+	bothEvent, _ := keri.ParseEvent(bothRaw)
+	accept("a-classical-and-a-post-quantum-next-key",
+		"The machine offered a post-quantum next digest beside its classical next key, and the founding commits to both, classical first, with a next threshold of 1, as an identity founded on the device does.",
+		byTheMachine(bothRaw), rule, bothEvent.Identifier, []string{w1.Identifier}, 1)
+	offeringPostQuantum(pq)
+	refuse("a-post-quantum-next-key-not-offered",
+		"The founding commits to a post-quantum digest the machine did not offer.",
+		byTheMachine(bothRaw), rule, ErrWrongNextKey)
+	refuse("a-post-quantum-next-key-offered-and-absent",
+		"The machine offered a post-quantum next digest, and the founding commits to the classical one alone.",
+		byTheMachine(honest), rule, ErrWrongNextKey)
+	offeringPostQuantum(pq)
+	refuse("the-next-keys-in-the-other-order",
+		"Both digests the machine offered, post-quantum first.",
+		byTheMachine(withNexts(pq, classical)), rule, ErrWrongNextKey)
+	offeringPostQuantum(pq)
+	refuse("the-classical-next-key-twice",
+		"The classical digest twice, where the machine offered a post-quantum digest as the second.",
+		byTheMachine(reworded(t, bothRaw, `"`+pq+`"]`, `"`+classical+`"]`)), rule, ErrWrongNextKey)
+	offeringPostQuantum(pq)
+	refuse("the-post-quantum-next-key-twice",
+		"Both digests the machine offered, and the post-quantum one again.",
+		byTheMachine(reworded(t, bothRaw, `"`+pq+`"]`, `"`+pq+`","`+pq+`"]`)), rule, ErrWrongNextKey)
+	offeringPostQuantum(pq)
+	refuse("a-third-next-key",
+		"Both digests the machine offered, and a third that nobody offered.",
+		byTheMachine(withNexts(classical, pq, otherPQ.Digest)), rule, ErrWrongNextKey)
+	offeringPostQuantum(pq)
+	refuse("another-post-quantum-next-key",
+		"The classical digest and a post-quantum digest other than the one the machine offered.",
+		byTheMachine(withNexts(classical, otherPQ.Digest)), rule, ErrWrongNextKey)
+	offeringPostQuantum(pq)
 
 	// ── the owner and the seals ──
 
@@ -475,7 +585,8 @@ func TestEveryRefusalIsShownByAPublishedCaseAndToldApartByErrorsIs(t *testing.T)
 	shown := map[*Refusal]bool{}
 	for _, c := range set.Cases {
 		_, err := CheckPreparedFounding([]byte(c.Prepared), Expected{
-			Key: c.Expected.Key, NextKey: c.Expected.NextKey, Owner: c.Expected.Owner, Witnesses: c.Expected.Witnesses,
+			Key: c.Expected.Key, NextKey: c.Expected.NextKey, NextPostQuantumDigest: c.Expected.NextPostQuantumDigest,
+			Owner: c.Expected.Owner, Witnesses: c.Expected.Witnesses,
 		})
 		for _, r := range refusals {
 			is := errors.Is(err, r)
@@ -512,13 +623,65 @@ func TestTheContractListsExactlyTheRefusalCodes(t *testing.T) {
 	for _, row := range regexp.MustCompile("(?m)^\\| `([a-z_]+)` \\|").FindAllSubmatch(table, -1) {
 		listed = append(listed, string(row[1]))
 	}
-	var defined []string
+	var inOrder []string
 	for _, r := range refusals {
-		defined = append(defined, r.Code())
+		inOrder = append(inOrder, r.Code())
 	}
-	if fmt.Sprint(listed) != fmt.Sprint(defined) {
-		t.Fatalf("the contract lists %v\nthe code defines %v", listed, defined)
+	if !slices.Equal(listed, inOrder) {
+		t.Fatalf("the contract lists %v\nthe check reaches %v", listed, inOrder)
 	}
+	// And every refusal the package's source defines is in that order, so one
+	// defined and left out of it is found here.
+	defined := refusalCodesInSource(t)
+	slices.Sort(defined)
+	sorted := slices.Clone(inOrder)
+	slices.Sort(sorted)
+	if !slices.Equal(defined, sorted) {
+		t.Fatalf("the source defines the refusals %v\nthe check reaches %v", defined, sorted)
+	}
+}
+
+// refusalCodesInSource is the code of every &Refusal{...} the package's
+// non-test source writes.
+func refusalCodesInSource(t *testing.T) []string {
+	t.Helper()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var codes []string
+	for _, name := range files {
+		if bytes.HasSuffix([]byte(name), []byte("_test.go")) {
+			continue
+		}
+		parsed, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(parsed, func(n ast.Node) bool {
+			lit, ok := n.(*ast.CompositeLit)
+			if !ok {
+				return true
+			}
+			if typ, ok := lit.Type.(*ast.Ident); !ok || typ.Name != "Refusal" || len(lit.Elts) == 0 {
+				return true
+			}
+			code, ok := lit.Elts[0].(*ast.BasicLit)
+			if !ok {
+				t.Fatalf("%s: a Refusal whose code is not written as a literal", name)
+			}
+			unquoted, err := strconv.Unquote(code.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			codes = append(codes, unquoted)
+			return true
+		})
+	}
+	if len(codes) < 10 {
+		t.Fatalf("only %d refusals were found in the source; the search is broken", len(codes))
+	}
+	return codes
 }
 
 // A founding that passes gives back the exact bytes checked, which are the
@@ -558,6 +721,10 @@ func TestWhatTheCallerGetsWrongIsNotARefusal(t *testing.T) {
 		"no owner":          {Key: c.Expected.Key, NextKey: c.Expected.NextKey},
 		"an unreadable key": {Key: "not a key", NextKey: c.Expected.NextKey, Owner: c.Expected.Owner},
 		"no next key":       {Key: c.Expected.Key, Owner: c.Expected.Owner},
+		"a post-quantum digest that is not a digest": {Key: c.Expected.Key, NextKey: c.Expected.NextKey, Owner: c.Expected.Owner,
+			NextPostQuantumDigest: "Dnot-a-digest"},
+		"a post-quantum digest one character short": {Key: c.Expected.Key, NextKey: c.Expected.NextKey, Owner: c.Expected.Owner,
+			NextPostQuantumDigest: c.Expected.Owner[:43]},
 	} {
 		_, err := CheckPreparedFounding([]byte(c.Prepared), want)
 		var r *Refusal
