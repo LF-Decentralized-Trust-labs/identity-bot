@@ -260,9 +260,11 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 		manifest.SlotPolicy = PolicyAND
 
 		result, err := finishArchive(manifest, ciphertext, tiers, snapshotType, req, c.DataDir)
+		seed := wordsSeedOf(req)
+		defer wipe(seed)
 		return checkedAtCreation(result, err, atCreation{
 			bek: bek, collected: bundle, firstFactor: firstFactor, shares: secrets,
-			writer: writerKeyOf(req, c.DataDir)})
+			writer: writerKeyOf(req, c.DataDir), seed: seed})
 	}
 
 	// Under AND, the slots stop holding the payload key and hold this instead.
@@ -382,8 +384,10 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 	manifest.KeySlots = append(manifest.KeySlots, req.GuardianSlots...)
 
 	result, err := finishArchive(manifest, ciphertext, tiers, snapshotType, req, c.DataDir)
+	seed := wordsSeedOf(req)
+	defer wipe(seed)
 	return checkedAtCreation(result, err, atCreation{
-		bek: bek, collected: bundle, writer: writerKeyOf(req, c.DataDir)})
+		bek: bek, collected: bundle, writer: writerKeyOf(req, c.DataDir), seed: seed})
 }
 
 // checkedAtCreation runs checkAtCreation on what finishArchive produced: the

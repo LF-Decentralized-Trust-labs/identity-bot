@@ -243,8 +243,12 @@ func TestTheWritersMarkIsCheckedAtCreation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("an unattributed archive was refused outright: %v", err)
 	}
-	if r.Manifest.WrittenBy != "" || r.VerifiedAtCreation {
-		t.Fatalf("an archive with no mark counted as verified (written by %q)", r.Manifest.WrittenBy)
+	arch, err := DecodeArchive(r.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if arch.Manifest.WrittenBy != "" || r.VerifiedAtCreation {
+		t.Fatalf("an archive with no mark counted as verified (written by %q)", arch.Manifest.WrittenBy)
 	}
 }
 
@@ -300,5 +304,34 @@ func TestTheContentKeyIsInNeitherTheOwnersCopyNorAPush(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// An archive marked from the recovery words is checked with them, as a
+// restore would check it. On an owned machine with shares set up, an export
+// given the phrase is owner-only and carries such a mark.
+func TestAnArchiveMarkedFromTheWordsIsCheckedWithThem(t *testing.T) {
+	svc, _ := anOwnedService(t)
+	split, _ := aSplitOf(t, 3, 2)
+	cfg, _ := svc.LoadConfig()
+	cfg.Split = split
+	if err := svc.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	r, err := svc.ExportWithSeed(testMnemonic, "", "", filepath.Join(svc.DataDir, "exports", "x.iab"), []string{TierCritical})
+	if err != nil {
+		t.Fatalf("an export given the phrase failed: %v", err)
+	}
+	arch, err := DecodeArchive(r.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if arch.Manifest.WrittenBy != WrittenBySeed || !OnlyOwnersCanOpen(arch.Manifest) {
+		t.Fatalf("not the case under test: written by %q, slots %+v", arch.Manifest.WrittenBy, arch.Manifest.KeySlots)
+	}
+	// It passed the check at creation. This device was also given the words,
+	// so it reopens the archive with them, and says so.
+	if !r.VerifiedAtCreation || r.VerifiedBy != VerifiedByThisDeviceKey {
+		t.Fatalf("checked at creation %v, verified by %q", r.VerifiedAtCreation, r.VerifiedBy)
 	}
 }

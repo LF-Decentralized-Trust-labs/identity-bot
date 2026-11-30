@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"errors"
 	"fmt"
+	"log"
 
 	"identity-agent-core/secureenclave"
 )
@@ -183,8 +184,21 @@ type atCreation struct {
 	bek         []byte
 	collected   *PayloadBundle
 	writer      ed25519.PublicKey
+	seed        []byte // from the recovery words, when the mark was made with them
 	firstFactor []byte
 	shares      map[string][]byte
+}
+
+// wordsSeedOf is the seed a restore would check a mark made from the recovery
+// words with, as markWhoWroteIt chooses it, in a copy the caller wipes.
+func wordsSeedOf(req ExportRequest) []byte {
+	if req.Mnemonic != "" {
+		if seed, err := MnemonicToBIP39Seed(req.Mnemonic, ""); err == nil {
+			return seed
+		}
+		return nil
+	}
+	return append([]byte(nil), req.BIP39Seed...)
 }
 
 // writerKeyOf is the key an archive's machine mark is made with, as
@@ -227,8 +241,10 @@ func checkAtCreation(result *ExportResult, held atCreation) error {
 		return nil
 	}
 	attributed := true
-	if err := CheckWhoWroteIt(arch, nil, held.writer); errors.Is(err, ErrArchiveUnattributed) {
+	if err := CheckWhoWroteIt(arch, held.seed, held.writer); errors.Is(err, ErrArchiveUnattributed) {
 		attributed = false
+		log.Printf("[backup] archive not counted as verified: it carries no writer's mark, " +
+			"so a restore would refuse it unless told to accept one nobody can attribute")
 	} else if err != nil {
 		return fmt.Errorf("the archive's mark of who wrote it does not check: %w", err)
 	}
