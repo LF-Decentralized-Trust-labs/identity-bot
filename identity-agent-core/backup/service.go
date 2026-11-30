@@ -272,6 +272,17 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		return nil, err
 	}
 
+	// An owned machine seals what goes to a destination to its owners only.
+	// Its own root seed is not a way in (ADR-029: the machine cannot reopen
+	// its own archives), so a destination, whoever chose it, holds only what
+	// nothing but an owner's key opens, as any holder does (ADR-039). Such an
+	// archive cannot be reopened here to check it, so it is kept and recorded
+	// unverified (ErrNoKeyToVerifyWith). A copy written to this device only is
+	// not affected.
+	if len(sealTo) > 0 && !standalone {
+		mnemonic, seedB64 = "", ""
+	}
+
 	// What this machine signs its backups with, so its owner can tell one of
 	// its archives from one somebody substituted. Derived from the root seed
 	// this machine already holds, and its public half was recorded when the
@@ -363,6 +374,14 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 	// this machine's backup.
 	if standalone {
 		return result, nil
+	}
+
+	// The last check before anything leaves: on an owned machine the header
+	// of the bytes about to be sent must show only owners' sealed keys.
+	if err := mayLeaveAnOwnedMachine(len(sealTo) > 0, result.Bytes); err != nil {
+		log.Printf("[backup] not sent to any destination: %v", err)
+		recordFailure(opts.Tiers, err, time.Since(start))
+		return nil, err
 	}
 
 	// A destination this agent already has. Done here rather than at pairing

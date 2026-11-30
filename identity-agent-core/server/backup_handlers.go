@@ -294,10 +294,11 @@ func (s *CoreServer) handleBackupPutConfig(w http.ResponseWriter, r *http.Reques
 	//
 	// What a controller may still change here cannot open anything or decide
 	// who can: whether and when backups run, which tiers they carry, where
-	// they go (ADR-050 has a controller manage destinations; every archive is
-	// sealed before it leaves), the redundancy warning it has read, and what
-	// this machine offers to hold for others, which PUT /api/backup/offer
-	// already opens to it.
+	// they go (ADR-050 has a controller manage destinations; on a machine with
+	// owners, what reaches a destination is sealed to the owners alone), the
+	// redundancy warning it has read, and what this machine offers to hold
+	// for others, which PUT /api/backup/offer already opens to it. Switching
+	// enabled off stops scheduled backups; status shows it.
 	if _, isController := TheControllerThatAsked(r); isController {
 		if wayInAfter, _ := json.Marshal(theWayIn(cfg)); !bytes.Equal(wayInAfter, wayInBefore) {
 			writeError(w, http.StatusConflict, "Who must help open a backup is not set here",

@@ -82,3 +82,18 @@ func checkTheOwnersCopy(raw []byte) error {
 	}
 	return nil
 }
+
+// mayLeaveAnOwnedMachine refuses, on a machine with owners, any archive whose
+// header, read from the bytes to be sent, shows a way in other than an
+// owner's sealed key. A machine with no owners seals with its own seed and is
+// not checked here.
+func mayLeaveAnOwnedMachine(owned bool, raw []byte) error {
+	if !owned {
+		return nil
+	}
+	arch, err := DecodeArchive(raw)
+	if err != nil || !OnlyOwnersCanOpen(arch.Manifest) {
+		return ErrOpenableWithoutTheOwner
+	}
+	return nil
+}

@@ -64,6 +64,10 @@ func (sch *Scheduler) SetSeedProvider(fn func() ([]byte, error)) {
 // for something that will silently skip five minutes later is how this went
 // unnoticed for as long as it did.
 func (sch *Scheduler) CanRun() error {
+	// An owned machine seals to its owners and needs no seed of its own.
+	if cfg, err := sch.svc.ConfigStore.LoadConfig(); err == nil && len(cfg.SealToPublicKeysB64) > 0 {
+		return nil
+	}
 	sch.mu.Lock()
 	defer sch.mu.Unlock()
 	if sch.seedFunc == nil && sch.mnemonicFunc == nil {
@@ -198,8 +202,14 @@ func (sch *Scheduler) runBackup(reason string) {
 		return
 	}
 	// The seed first, because an agent has one and never has the words.
+	//
+	// Not on an owned machine: what it sends to a destination is sealed to its
+	// owners only, so its own seed is not read at all.
 	var mnemonic, seedB64 string
-	if sch.seedFunc != nil {
+	switch {
+	case len(cfg.SealToPublicKeysB64) > 0:
+		// Sealed to the owners alone in exportWithReason; no seed is read.
+	case sch.seedFunc != nil:
 		seed, serr := sch.seedFunc()
 		if serr != nil || len(seed) == 0 {
 			log.Printf("[backup] FAILED %s: this agent could not read its own root seed (%v). "+
@@ -207,7 +217,7 @@ func (sch *Scheduler) runBackup(reason string) {
 			return
 		}
 		seedB64 = base64.StdEncoding.EncodeToString(seed)
-	} else if sch.mnemonicFunc != nil {
+	case sch.mnemonicFunc != nil:
 		m, merr := sch.mnemonicFunc()
 		if merr != nil || m == "" {
 			log.Printf("[backup] FAILED %s: the words were asked for and not available (%v). "+
@@ -215,7 +225,7 @@ func (sch *Scheduler) runBackup(reason string) {
 			return
 		}
 		mnemonic = m
-	} else {
+	default:
 		log.Printf("[backup] FAILED %s: this agent has no way to reach its own root seed, so "+
 			"it cannot back up at all. Nothing is being kept", reason)
 		return
