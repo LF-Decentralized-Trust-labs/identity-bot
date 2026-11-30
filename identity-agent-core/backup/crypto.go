@@ -263,14 +263,25 @@ func DecryptPayload(bek, ciphertext, nonce []byte) ([]byte, error) {
 // Mirrors the Flutter Bip39.mnemonicToSeed implementation (PBKDF2-HMAC-SHA512).
 func MnemonicToBIP39Seed(mnemonic string, passphrase string) ([]byte, error) {
 	words := strings.Fields(strings.TrimSpace(mnemonic))
-	// Exactly 24. A recovery phrase is not a password on the identity, it is
-	// the identity, so there is no reason to accept a weaker one — and the
-	// shorter form was never issued to anybody, so accepting it would only
-	// widen what a restore trusts.
-	if len(words) != 24 {
-		return nil, fmt.Errorf("a recovery phrase is 24 words, got %d", len(words))
+	// Exactly 12 or 24, never another count. A new identity gets 12 words (BIP39,
+	// 128 bits), because people copy twelve words down accurately and make
+	// mistakes with twenty-four; a 24-word phrase (256 bits) stays valid for
+	// ever. A recovery phrase is not a password on the identity, it is the
+	// identity, so a count BIP39 does not define (11, 13, 15, 18, 21, 25...) is
+	// refused rather than trusted: it is a mistyped phrase, or not a phrase.
+	if err := checkRecoveryPhraseLength(len(words)); err != nil {
+		return nil, err
 	}
 	return bip39PBKDF2(strings.Join(words, " "), passphrase)
+}
+
+// checkRecoveryPhraseLength is the one place the count of words in a recovery
+// phrase is decided: 12 or 24.
+func checkRecoveryPhraseLength(n int) error {
+	if n != 12 && n != 24 {
+		return fmt.Errorf("a recovery phrase is 12 or 24 words, got %d", n)
+	}
+	return nil
 }
 
 // SeedKEKFromMnemonic derives the backup KEK from a mnemonic phrase.

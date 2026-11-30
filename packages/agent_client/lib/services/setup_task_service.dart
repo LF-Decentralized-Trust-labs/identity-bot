@@ -38,7 +38,7 @@ const _allTaskMeta = <SetupTask, SetupTaskMeta>{
     task: SetupTask.backupSeedPhrase,
     title: 'Back up your seed phrase',
     description:
-        'Write down your 12 words or save them to an NFC tag. This is the only way to recover your identity if you lose this device.',
+        'Write down your recovery phrase (12 words, or 24 if your identity is an earlier one) or save it to an NFC tag. This is the only way to recover your identity if you lose this device.',
     isStub: false,
     isCritical: true,
   ),

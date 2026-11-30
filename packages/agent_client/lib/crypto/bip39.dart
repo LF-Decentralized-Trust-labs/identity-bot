@@ -7,13 +7,15 @@ import 'wordlist.dart';
 class Bip39 {
   /// Generates a recovery phrase.
   ///
-  /// 256 bits, so 24 words. The phrase is not a password on the identity — it
-  /// IS the identity, and it is the only thing that survives every device
-  /// being lost, so its strength is the ceiling on everything else.
-  ///
-  /// Callers should not pass a weaker strength. The parameter remains only
-  /// because the entropy-to-words conversion below is general.
-  static List<String> generateMnemonic({int strength = 256}) {
+  /// 128 bits by default, so 12 words: people copy twelve words down accurately
+  /// and make mistakes with twenty-four. A 24-word phrase (256 bits) from an
+  /// earlier identity stays valid for ever, and `strength: 256` still makes one.
+  /// The phrase is not a password on the identity, it IS the identity, so only
+  /// the two lengths [validateMnemonic] accepts are allowed here.
+  static List<String> generateMnemonic({int strength = 128}) {
+    if (strength != 128 && strength != 256) {
+      throw ArgumentError.value(strength, 'strength', 'a recovery phrase is 128 or 256 bits');
+    }
     final random = Random.secure();
     final entropy = Uint8List(strength ~/ 8);
     for (int i = 0; i < entropy.length; i++) {
@@ -62,14 +64,27 @@ class Bip39 {
     return pbkdf2.process(Uint8List.fromList(mnemonicStr.codeUnits));
   }
 
+  /// True for a phrase of exactly 12 or 24 words, all from the wordlist, whose
+  /// last word carries the right checksum (4 bits at 12 words, 8 at 24). Any
+  /// other count is refused: BIP39 defines 15, 18 and 21 too, but no identity
+  /// here was ever given one, so accepting them would only widen what a restore
+  /// trusts.
   static bool validateMnemonic(List<String> words) {
-    // 24 words only. Twelve was never issued to anybody — it was an unnoticed
-    // default rather than a decision — so accepting it here would widen what a
-    // restore trusts without a single real phrase to justify it.
-    if (words.length != 24) return false;
+    if (words.length != 12 && words.length != 24) return false;
+    final bits = StringBuffer();
     for (final word in words) {
-      if (!bip39EnglishWords.contains(word.toLowerCase())) return false;
+      final index = bip39EnglishWords.indexOf(word.toLowerCase());
+      if (index < 0) return false;
+      bits.write(index.toRadixString(2).padLeft(11, '0'));
     }
-    return true;
+    final all = bits.toString();
+    final checksumLength = words.length ~/ 3; // 4 bits at 12 words, 8 at 24
+    final entropyBits = all.length - checksumLength;
+    final entropy = Uint8List(entropyBits ~/ 8);
+    for (int i = 0; i < entropy.length; i++) {
+      entropy[i] = int.parse(all.substring(i * 8, i * 8 + 8), radix: 2);
+    }
+    final want = sha256.convert(entropy).bytes[0].toRadixString(2).padLeft(8, '0').substring(0, checksumLength);
+    return all.substring(entropyBits) == want;
   }
 }

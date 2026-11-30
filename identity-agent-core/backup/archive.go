@@ -109,7 +109,7 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 	//
 	// Under the OR policy a passphrase slot wraps the payload key itself, so
 	// the passphrase alone opens the archive — a second key, and a far weaker
-	// one than twenty-four words, offline-guessable by anybody holding the
+	// one than a recovery phrase, offline-guessable by anybody holding the
 	// file. No caller outside this package's tests ever set a policy, and the
 	// default is OR, so every archive any route could produce was in the mode
 	// this file's own comments describe as making things easier.

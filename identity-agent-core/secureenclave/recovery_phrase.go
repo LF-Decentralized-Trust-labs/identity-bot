@@ -37,7 +37,7 @@ import (
 // seed does not already cost.
 //
 // The wrapper cannot take a phrase directly: the TPM wrapper is RSA-OAEP and
-// carries at most a few hundred bytes, a 24-word phrase is close to that.
+// carries at most a few hundred bytes, the longest phrase, 24 words, is close to that.
 // So a fresh random key encrypts the phrase (AES-256-GCM) and the wrapper
 // protects that key. Opening the phrase needs the hardware exactly as opening
 // the seed does.
@@ -68,7 +68,7 @@ const holderRecoveryPhrase = "recovery-phrase"
 // copied over the other and still open.
 const holderPhraseMovingTo = "recovery-phrase-moving-to"
 
-// the longest phrase accepted: 24 words of at most 8 letters and 23 spaces,
+// the longest phrase accepted (12 or 24 words): 24 words of at most 8 letters and 23 spaces,
 // with room to spare. Anything longer is not a phrase.
 const maxRecoveryPhraseBytes = 512
 

@@ -42,12 +42,14 @@ type holdPhraseBody struct {
 	Replace bool   `json:"replace,omitempty"`
 }
 
-// aPlausiblePhrase is whether s is shaped like a BIP39 phrase: 12 to 24
-// lowercase words. It does not check the wordlist or the checksum — the app
-// that made it did — only that this is not an arbitrary blob being filed here.
+// aPlausiblePhrase is whether s is shaped like a BIP39 phrase: 12 or 24
+// lowercase words, the two counts backup.MnemonicToBIP39Seed accepts. It does
+// not check the wordlist or the checksum (the front end that made the phrase
+// did, and so does nothing in this core), only that this is not an arbitrary
+// blob being filed here.
 func aPlausiblePhrase(s string) bool {
 	words := strings.Split(s, " ")
-	if n := len(words); n < 12 || n > 24 {
+	if n := len(words); n != 12 && n != 24 {
 		return false
 	}
 	for _, w := range words {
@@ -103,7 +105,7 @@ func (s *CoreServer) holdPhrase(w http.ResponseWriter, r *http.Request, op phras
 	}
 	var req holdPhraseBody
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil || !aPlausiblePhrase(req.Phrase) {
-		jsonError(w, "body must be {\"phrase\": \"<12 to 24 lowercase words, single-spaced>\"}", http.StatusBadRequest)
+		jsonError(w, "body must be {\"phrase\": \"<12 or 24 lowercase words, single-spaced>\"}", http.StatusBadRequest)
 		return
 	}
 	store := op.store
