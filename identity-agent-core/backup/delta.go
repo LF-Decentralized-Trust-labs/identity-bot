@@ -103,9 +103,20 @@ func (ds *DeltaState) VerifyChain() error {
 	return nil
 }
 
+// ReasonAskedFor is a backup a person asked for now, as opposed to one the
+// schedule made. It goes to the destinations like a scheduled one and becomes
+// the base the next delta builds on.
+const ReasonAskedFor = "asked_for"
+
 // DecideSnapshotType picks full vs delta based on schedule and chain health.
 func DecideSnapshotType(ds DeltaState, reason string, forceFull bool) (string, bool) {
 	if forceFull {
+		return SnapshotFull, false
+	}
+	// An archive a person asked for is one they may keep on its own, and a
+	// delta restores nothing on its own. So it is always full, whatever the
+	// schedule would have made.
+	if reason == ReasonAskedFor {
 		return SnapshotFull, false
 	}
 	now := time.Now().UTC()

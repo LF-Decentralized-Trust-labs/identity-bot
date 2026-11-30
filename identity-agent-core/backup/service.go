@@ -114,8 +114,11 @@ func (s *Service) Export(mnemonic, passphrase, destPath string, tiers []string) 
 // The distinction matters at the edge rather than here: a root device reads its
 // own wrapped seed off disk instead of asking its owner to type the words, so
 // the secret never travels to take a backup. Both paths derive the same key.
+//
+// It is the backup a person asked for, so it is always full: they may save the
+// file somewhere else and restore from it alone (ReasonAskedFor).
 func (s *Service) ExportWithSeed(mnemonic, seedB64, passphrase, destPath string, tiers []string) (*ExportResult, error) {
-	return s.exportWithReason(mnemonic, seedB64, passphrase, destPath, tiers, "")
+	return s.exportWithReason(mnemonic, seedB64, passphrase, destPath, tiers, ReasonAskedFor)
 }
 
 // ExportWithReason creates a full or delta archive based on schedule and delta chain health.

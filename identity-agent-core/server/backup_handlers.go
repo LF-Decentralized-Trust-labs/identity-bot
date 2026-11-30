@@ -134,18 +134,23 @@ func (s *CoreServer) handleBackupExport(w http.ResponseWriter, r *http.Request) 
 		name = chosen
 	}
 	req.DestPath = filepath.Join(s.DataDir, "exports", name)
+	// Always a full archive, written every time, even when nothing changed: a
+	// person may save this file somewhere else as their backup, and a delta
+	// restores nothing on its own. So the path below is always a file that
+	// exists and restores alone.
 	result, err := s.backupService().ExportWithSeed(req.Mnemonic, seed, req.Passphrase, req.DestPath, req.Tiers)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Export failed", err.Error())
 		return
 	}
 	jsonreply.Write(w, http.StatusOK, map[string]interface{}{
-		"success":        true,
-		"path":           req.DestPath,
-		"size_bytes":     result.Size,
-		"tiers":          result.Tiers,
-		"snapshot_type":  result.SnapshotType,
-		"format_version": result.Manifest.FormatVersion,
+		"success":         true,
+		"path":            req.DestPath,
+		"size_bytes":      result.Size,
+		"tiers":           result.Tiers,
+		"snapshot_type":   result.SnapshotType,
+		"self_sufficient": result.Manifest.SelfSufficient,
+		"format_version":  result.Manifest.FormatVersion,
 	})
 }
 

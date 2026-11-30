@@ -451,6 +451,9 @@ class BackupService {
 
   /// Takes a backup.
   ///
+  /// Always a complete archive that restores on its own, written every time,
+  /// and `path` names the file written.
+  ///
   /// Deliberately does not send the recovery phrase, and no longer accepts one.
   /// A delegated device seals to the recovery public keys it was given at
   /// pairing; a root device reads its own wrapped seed off disk. Sending the
