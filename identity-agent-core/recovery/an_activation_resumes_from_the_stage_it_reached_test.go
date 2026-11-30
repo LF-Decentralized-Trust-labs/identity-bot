@@ -303,3 +303,17 @@ func TestASessionBeingActivatedIsNeverForgottenAsAbandoned(t *testing.T) {
 		t.Fatalf("the session was removed: %v", err)
 	}
 }
+
+// What an import replaced is kept only while the restore can be abandoned: a
+// finished restore leaves no copy of it on disk.
+func TestAFinishedRestoreKeepsNoCopyOfWhatItReplaced(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	a := anActivationReady(t)
+	svc := a.service(t)
+	if _, err := a.activate(svc); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(svc.beforeDir(a.session)); !os.IsNotExist(err) {
+		t.Fatalf("the copy of what the import replaced was left: %v", err)
+	}
+}

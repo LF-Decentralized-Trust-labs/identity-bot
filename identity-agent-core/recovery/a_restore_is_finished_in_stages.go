@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"os"
 	"time"
 
 	"identity-agent-core/backup"
@@ -240,6 +242,12 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 	s.mu.Unlock()
 	s.Rotation.Forget(sessionID)
 	s.forgetSession(sessionID)
+	// What the import replaced was kept only so an unfinished restore could
+	// be abandoned. A finished one has no use for it, and on a restore in
+	// place it is a whole copy of the identity it replaced.
+	if err := os.RemoveAll(s.beforeDir(sessionID)); err != nil {
+		log.Printf("[recovery] could not remove what session %s kept before its import: %v", sessionID, err)
+	}
 	return &done, nil
 }
 
