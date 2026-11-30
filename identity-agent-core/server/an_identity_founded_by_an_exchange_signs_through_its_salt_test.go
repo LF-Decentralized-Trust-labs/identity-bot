@@ -52,8 +52,8 @@ func TestAnIdentityFoundedByAnExchangeSignsThroughItsSalt(t *testing.T) {
 		t.Fatalf("the post-quantum commitment was not derived through the salt: %v", digests)
 	}
 
-	// Without the salt the same place gives another key, and this Identity
-	// Agent then holds no key for the identity.
+	// Without the salt the same place gives another key, and this
+	// Identity Agent then holds no key for the identity.
 	unsalted, _ := backup.DerivePairwiseSeed(root, 3000001, 0)
 	if bytes.Equal(unsalted, seed) {
 		t.Fatal("the salted key is the unsalted one")

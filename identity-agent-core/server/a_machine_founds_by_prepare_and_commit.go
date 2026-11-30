@@ -119,15 +119,6 @@ type expectedAtPrepare struct {
 // tests. It substitutes the source of the report, never the requirement.
 var snpReportForOffer = secureenclave.GetSNPReport
 
-// newExchangeIdentifier is 32 random bytes as unpadded base64url.
-func newExchangeIdentifier() (string, error) {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(b), nil
-}
-
 // foundingKeysOf are the founding key, the next key and the post-quantum
 // next digest an exchange's path gives.
 func foundingKeysOf(root []byte, path backup.OwnKeyPath) (key, next, pqDigest string, err error) {
@@ -198,7 +189,7 @@ func (s *CoreServer) handlePairingBegin(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "Could not make a founding salt", err.Error())
 		return
 	}
-	id, err := newExchangeIdentifier()
+	id, err := newPairingChallenge()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not name the exchange", err.Error())
 		return

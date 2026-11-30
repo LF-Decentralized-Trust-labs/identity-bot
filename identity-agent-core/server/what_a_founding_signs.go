@@ -39,20 +39,28 @@ const (
 	foundingStatusRole = "founding_status"
 )
 
-// foundingText writes fields in the one form every founding text takes.
+// foundingText writes fields in the one form every founding text takes, and
+// refuses a value that is not valid UTF-8.
 func foundingText(fields map[string]string) ([]byte, error) {
 	for k, v := range fields {
 		if !utf8.ValidString(v) {
 			return nil, fmt.Errorf("%s is not valid UTF-8, and a founding text is never written with a replacement", k)
 		}
 	}
+	return plainSortedJSON(fields), nil
+}
+
+// plainSortedJSON is the one writer of a signed text in ADR-030 Amendment 1's
+// form: one JSON object of strings, keys sorted, no whitespace, "<", ">" and
+// "&" as themselves. encoding/json escapes U+2028 and U+2029 and writes bytes
+// that are not valid UTF-8 as U+FFFD; a caller that must refuse those checks
+// first, as foundingText does.
+func plainSortedJSON(fields map[string]string) []byte {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(fields); err != nil {
-		return nil, err
-	}
-	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+	_ = enc.Encode(fields)
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 }
 
 // prepareFoundingRequest is the request to prepare a founding, field for

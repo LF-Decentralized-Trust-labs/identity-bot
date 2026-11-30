@@ -431,7 +431,7 @@ func TestAMachineStoppedPartwayThroughItsCommitFinishesIt(t *testing.T) {
 	founded(t, m, owner, a)
 }
 
-// The two-way check (D30 in spirit, ADR-038 decision 3): a third party who
+// The two-way check, ADR-038 decision 3: a third party who
 // holds the claim token and names somebody else's identity as owner is
 // refused, and one who replays a captured prepare or commit gains nothing.
 func TestAThirdPartyWithTheClaimTokenGainsNothing(t *testing.T) {

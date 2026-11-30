@@ -9,40 +9,19 @@ import (
 	"identity-agent-core/login"
 )
 
-// Proving that whoever is claiming a computer controls the identity they claim
-// as.
+// Proving that whoever claims a machine controls the identities the claim
+// names, used by the request to prepare a founding (a_machine_founds_by_prepare_and_commit.go).
 //
-// WHAT THIS REPLACES. The whole of the old check was two string comparisons:
-// the presented token against the expected one, and the presented identifier
-// against the expected one. The claimant also supplied the public key that
-// would be sealed in as the owner's, and it was taken at face value. So the
-// token was a bearer secret — whoever held it could claim as any identifier
-// they liked, with any key, and the machine would seal it in permanently.
-//
-// A machine in a data centre survived that only because of WHEN it is told who
-// to expect: while it is reachable by the host that started it and by nobody
-// else. That window, not the token, was doing the work. A computer on an
-// ordinary network has no such window — it is reachable from the moment it
-// starts — so the same code there is a race that anybody on the network can
-// enter.
-//
-// So the fix is not a second mechanism for computers you are sitting at. It is
-// the missing half of the first one: MAKE THE CLAIMANT PROVE CONTROL. Once a
-// claim proves who is making it, where the machine sits stops mattering, and
-// both cases become the same exchange.
-//
-// WHAT IS PROVEN, AND WHAT IS NOT. This establishes that whoever sent the claim
-// holds the private key of the identifier they are claiming as. It does not
-// establish that they are the person the machine was meant for. On a machine
-// that was told an identifier in advance, that second question is answered by
-// the comparison against what it was told. On a machine offered from its own
-// screen there is nothing to compare against, so the answer is: the first valid
-// claim wins, and the code was only ever displayed on the machine itself. That
-// is a race an attacker has to win while standing at your desk, rather than
-// something they can do later from a photograph — which is worth stating
-// plainly rather than implying the signature settles it.
+// A claim proves that its sender holds the key of each identifier it names,
+// from that identifier's own key log, and puts the log to the witnesses it
+// designates. It does not establish that the sender is the person the
+// machine was meant for. On a machine told an identifier in advance, that is
+// answered by the comparison against what it was told. On a computer offered
+// from its own screen, the first valid claim wins, and the code was only ever
+// shown on that screen: a race an attacker has to win at the desk.
 
-// pairingChallenge is the nonce a claimant has to sign.
+// newPairingChallenge is 32 random bytes as unpadded base64url: an offer's
+// challenge, which the claimer signs, and an exchange's identifier.
 //
 // Signed over rather than merely echoed, and bound to this machine and this
 // offer, so a signature captured from one exchange cannot be replayed into

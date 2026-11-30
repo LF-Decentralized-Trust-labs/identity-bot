@@ -84,7 +84,7 @@ class RootSeedHandoff {
     http.Client? client,
   }) async {
     // THIS COMPUTER, deliberately. A handoff gives the seed to the core beside
-    // you; sending it to an agent elsewhere would put a root seed on a machine
+    // you; sending it to an Identity Agent elsewhere would put a root seed on a machine
     // that is not meant to hold one — and a controller has no root seed to hand
     // over in the first place.
     final url = baseUrl ?? AgentConfig.coreBaseUrl;
@@ -95,12 +95,14 @@ class RootSeedHandoff {
     // ever have, and sending it to hardware somebody else operates cannot be
     // undone by unpairing or by deleting the instance.
     //
-    // A remote agent gets a DELEGATION instead, through /api/pairing/adopt: it
-    // mints its own key, the root signs over it, and the root never moves.
+    // An Identity Agent on another machine is founded instead, through
+    // /api/pairing/adopt: the machine derives its own keys and founds its own
+    // root, a pairwise owner identity of this device anchors that founding in
+    // its own key log, and the root seed never moves.
     if (!isLocalCore(url)) {
       debugPrint('[RootSeedHandoff] refusing to send the root seed to a remote '
-          'core at $url — a remote agent is adopted with a delegation, not '
-          'given the seed');
+          'core at $url — an Identity Agent on another machine is founded '
+          'with its own keys and an anchoring owner identity, never given the seed');
       return false;
     }
 
