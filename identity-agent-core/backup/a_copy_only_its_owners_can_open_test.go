@@ -70,19 +70,19 @@ func TestTheOwnersCopyIsCheckedFromTheBytesSent(t *testing.T) {
 	sealedDelta := archive(ExportRequest{SnapshotType: SnapshotDelta, SealToPublicKeys: [][]byte{owner}})
 	withSeed := archive(ExportRequest{SnapshotType: SnapshotFull, BIP39Seed: seed, SealToPublicKeys: [][]byte{owner}})
 
-	if err := checkTheOwnersCopy(sealedFull); err != nil {
+	if err := checkTheOwnersCopy(sealedFull, nil); err != nil {
 		t.Fatalf("a complete archive sealed to the owner was refused: %v", err)
 	}
-	if err := checkTheOwnersCopy(nil); !errors.Is(err, ErrNotComplete) {
+	if err := checkTheOwnersCopy(nil, nil); !errors.Is(err, ErrNotComplete) {
 		t.Fatalf("nothing at all was accepted: %v", err)
 	}
-	if err := checkTheOwnersCopy(sealedDelta); !errors.Is(err, ErrNotComplete) {
+	if err := checkTheOwnersCopy(sealedDelta, nil); !errors.Is(err, ErrNotComplete) {
 		t.Fatalf("a delta was accepted: %v", err)
 	}
-	if err := checkTheOwnersCopy(withSeed); !errors.Is(err, ErrOpenableWithoutTheOwner) {
+	if err := checkTheOwnersCopy(withSeed, nil); !errors.Is(err, ErrOpenableWithoutTheOwner) {
 		t.Fatalf("an archive a seed opens was accepted: %v", err)
 	}
-	if err := checkTheOwnersCopy(sealedFull[:6]); !errors.Is(err, ErrNotComplete) {
+	if err := checkTheOwnersCopy(sealedFull[:6], nil); !errors.Is(err, ErrNotComplete) {
 		t.Fatalf("a cut-off archive was accepted: %v", err)
 	}
 }

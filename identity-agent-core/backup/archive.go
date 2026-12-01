@@ -4,7 +4,9 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 
 	"identity-agent-core/secureenclave"
 )
@@ -39,6 +41,10 @@ type ExportRequest struct {
 	// whether to ask for shares.
 	DuressPolicy            []byte
 	AuthenticatorPublicKeys []string
+
+	// ArchiveSigner signs an archive whose only ways in are its owners'
+	// sealed slots as the Identity Agent's own identity. Nil signs nothing.
+	ArchiveSigner ArchiveSigner
 }
 
 // ExportResult describes a completed export.
@@ -62,6 +68,11 @@ type ExportResult struct {
 	// contents checked. An archive that was never verified leaves this empty,
 	// so "we made a backup" and "we made a backup that opens" stay separable.
 	VerifiedAt string
+
+	// RecoveryByApproval is, for an archive written for an Identity Agent with
+	// an owner, RecoveryByApprovalEligible or why the archive is not eligible
+	// for a restore by an owner's approval. Empty otherwise.
+	RecoveryByApproval string
 }
 
 // CreateArchive builds an encrypted .iab from collected data.
@@ -383,11 +394,38 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 
 	manifest.KeySlots = append(manifest.KeySlots, req.GuardianSlots...)
 
+	// Signed by the identity itself, where only its owners can open it. Last
+	// but the writer's mark, since the signature covers the rest of the header.
+	notSigned := ""
+	if req.ArchiveSigner != nil && !OnlyOwnersCanOpen(manifest) {
+		notSigned = "it has a way in other than an owner's sealed slot"
+	}
+	if req.ArchiveSigner != nil && OnlyOwnersCanOpen(manifest) {
+		// The writer's name and key first, as the mark will set them, since
+		// the identity's signature covers them; finishArchive marks it again
+		// over the signed header.
+		probe := &ArchiveFile{Manifest: manifest, Ciphertext: ciphertext}
+		if err := markWhoWroteIt(probe, req, c.DataDir); err != nil {
+			return nil, err
+		}
+		manifest = probe.Manifest
+		if err := signAsTheIdentity(&manifest, ciphertext, bek, req.ArchiveSigner); errors.Is(err, ErrCannotSignAsTheIdentity) {
+			log.Printf("[backup] archive written without its identity's signature: %v", err)
+			notSigned = err.Error()
+		} else if err != nil {
+			return nil, fmt.Errorf("the archive could not be signed by its identity: %w", err)
+		}
+	}
+
 	result, err := finishArchive(manifest, ciphertext, tiers, snapshotType, req, c.DataDir)
 	seed := wordsSeedOf(req)
 	defer wipe(seed)
-	return checkedAtCreation(result, err, atCreation{
-		bek: bek, collected: bundle, writer: writerKeyOf(req, c.DataDir), seed: seed})
+	result, err = checkedAtCreation(result, err, atCreation{
+		bek: bek, collected: bundle, writer: writerKeyOf(req, c.DataDir), seed: seed, signer: req.ArchiveSigner})
+	if result != nil && req.ArchiveSigner != nil {
+		result.RecoveryByApproval = recoveryByApproval(result.Manifest, notSigned)
+	}
+	return result, err
 }
 
 // checkedAtCreation runs checkAtCreation on what finishArchive produced: the

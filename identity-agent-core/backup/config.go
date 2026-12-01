@@ -126,6 +126,10 @@ type HistoryEntry struct {
 	// incremental one does not, so it is not a recovery point no matter how
 	// recent it is.
 	SelfSufficient bool `json:"self_sufficient"`
+
+	// RecoveryByApproval is, on an Identity Agent with an owner, whether this
+	// archive can be restored by an owner's approval ("eligible"), or why not.
+	RecoveryByApproval string `json:"recovery_by_approval,omitempty"`
 }
 
 // StatusResponse is returned by GET /api/backup/status.
@@ -171,9 +175,14 @@ type StatusResponse struct {
 	LocalDisaster string `json:"local_disaster,omitempty"`
 	// SetAgainAfterRestore is what a restore onto this machine left out and
 	// it still lacks, said so a screen can ask the owner for each.
-	SetAgainAfterRestore []string       `json:"set_again_after_restore,omitempty"`
-	History              []HistoryEntry `json:"history"`
-	ConsecutiveFailures  int            `json:"consecutive_failures"`
+	SetAgainAfterRestore []string `json:"set_again_after_restore,omitempty"`
+	// RecoveryByApproval is, on an Identity Agent with an owner, what the
+	// newest complete archive says: "eligible" for a restore by an owner's
+	// approval, or "not eligible for recovery by approval" and why. Empty
+	// where no such archive has been made.
+	RecoveryByApproval  string         `json:"recovery_by_approval,omitempty"`
+	History             []HistoryEntry `json:"history"`
+	ConsecutiveFailures int            `json:"consecutive_failures"`
 }
 
 // ConfigStore persists backup config, history, and delta state.
@@ -380,9 +389,21 @@ func (s *ConfigStore) BuildStatus(cfg Config, hist []HistoryEntry, failures int)
 		Destinations:        cfg.Destinations,
 		RedundancyWarning:   RedundancyWarnings(cfg.Destinations),
 		AntiDeadlockWarning: AntiDeadlockWarning(cfg.Destinations),
+		RecoveryByApproval:  newestRecoveryByApproval(hist),
 		History:             hist,
 		ConsecutiveFailures: failures,
 	}
+}
+
+// newestRecoveryByApproval is what the newest successful complete run said of
+// a restore by an owner's approval. History is newest first.
+func newestRecoveryByApproval(hist []HistoryEntry) string {
+	for _, h := range hist {
+		if h.Success && h.SelfSufficient && h.RecoveryByApproval != "" {
+			return h.RecoveryByApproval
+		}
+	}
+	return ""
 }
 
 // UpsertDestination adds or updates a destination by ID.

@@ -190,6 +190,14 @@ func manifestIsCanonical(arch *ArchiveFile) error {
 	if err != nil {
 		return err
 	}
+	// A header signed by its identity has one spelling of an empty array,
+	// [], and Go reads null back as null, so the comparison below would let
+	// the second spelling through.
+	if CarriesTheIdentitysSignature(arch.Manifest) &&
+		(arch.Manifest.Tiers == nil || arch.Manifest.Sections == nil || arch.Manifest.KeySlots == nil) {
+		return fmt.Errorf("this archive's header writes an empty list as null, and a header " +
+			"signed by its identity writes it as []")
+	}
 	if !bytes.Equal(canonical, arch.RawManifest) {
 		return fmt.Errorf(
 			"this archive's header is not in the form this software writes, so part of it " +

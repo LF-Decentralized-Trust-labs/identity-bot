@@ -187,6 +187,7 @@ type atCreation struct {
 	seed        []byte // from the recovery words, when the mark was made with them
 	firstFactor []byte
 	shares      map[string][]byte
+	signer      ArchiveSigner
 }
 
 // wordsSeedOf is the seed a restore would check a mark made from the recovery
@@ -236,6 +237,11 @@ func checkAtCreation(result *ExportResult, held atCreation) error {
 	arch, err := DecodeArchive(result.Bytes)
 	if err != nil {
 		return fmt.Errorf("the archive could not be read back: %w", err)
+	}
+	if CarriesTheIdentitysSignature(arch.Manifest) {
+		if err := checkTheIdentitySigned(arch, held.bek, held.signer); err != nil {
+			return fmt.Errorf("the archive's signature by its identity does not check: %w", err)
+		}
 	}
 	if !OnlyOwnersCanOpen(arch.Manifest) {
 		return nil

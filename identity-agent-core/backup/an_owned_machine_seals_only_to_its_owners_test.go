@@ -103,13 +103,13 @@ func TestAnOwnedMachineSendsNothingAnotherKeyOpens(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := mayLeaveAnOwnedMachine(true, withSeed.Bytes); !errors.Is(err, ErrOpenableWithoutTheOwner) {
+	if err := mayLeaveAnOwnedMachine(true, withSeed.Bytes, nil); !errors.Is(err, ErrOpenableWithoutTheOwner) {
 		t.Fatalf("an archive the machine's seed opens may leave an owned machine: %v", err)
 	}
-	if err := mayLeaveAnOwnedMachine(true, sealed.Bytes); err != nil {
+	if err := mayLeaveAnOwnedMachine(true, sealed.Bytes, nil); err != nil {
 		t.Fatalf("an archive sealed to the owner may not leave: %v", err)
 	}
-	if err := mayLeaveAnOwnedMachine(false, withSeed.Bytes); err != nil {
+	if err := mayLeaveAnOwnedMachine(false, withSeed.Bytes, nil); err != nil {
 		t.Fatalf("a machine with no owners was held to them: %v", err)
 	}
 }
