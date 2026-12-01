@@ -233,7 +233,8 @@ key, made for this exchange, as a founding's comes from its offered keys.
    M's witnesses the device does not approve; it waits.
 5. **The new machine is safe:** the same check as at founding, in the same order, against the
    restore binding: the report data, debugging off (allowed in a development build), an accepted
-   measurement, and last the AMD signature chain. One function serves founding and restore.
+   measurement, and last the AMD signature chain; and the offer has not expired. One function
+   serves founding and restore.
 6. **It can open the archive:** the device derives the owner seal key of X (Amendment 5), opens its
    slot, and checks the key against the commitment. It holds the key in memory only, and wipes it if
    the person does not approve.
