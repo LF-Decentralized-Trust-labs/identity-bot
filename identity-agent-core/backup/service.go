@@ -73,6 +73,11 @@ type Service struct {
 	// Nil is read as no owner. See ErrOwnerGaveNoSealKey.
 	HasAnOwner func() bool
 
+	// ArchiveSigner signs, as the Identity Agent's own identity, the archives
+	// only its owners can open, and finds its key state again to check them.
+	// Nil signs nothing.
+	ArchiveSigner ArchiveSigner
+
 	// Google is the app's OAuth client and where its endpoints are; nil reads
 	// the client from the environment.
 	Google     *GoogleSignIn
@@ -388,6 +393,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		ExternalPointers:     pointers,
 		DeltaStateDigestQB64: chainDigest,
 		SealToPublicKeys:     sealTo,
+		ArchiveSigner:        s.archiveSignerFor(sealTo),
 		// Who holds a share, as this identity chose. A scheduled backup runs
 		// with nobody present, so the stored choice is the only way it reaches
 		// an archive — passing it per-export would mean shares existed only
@@ -448,7 +454,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 
 	// The last check before anything leaves: on an owned machine the header
 	// of the bytes about to be sent must show only owners' sealed keys.
-	if err := mayLeaveAnOwnedMachine(len(sealTo) > 0, result.Bytes); err != nil {
+	if err := mayLeaveAnOwnedMachine(len(sealTo) > 0, result.Bytes, s.ArchiveSigner); err != nil {
 		log.Printf("[backup] not sent to any destination: %v", err)
 		recordFailure(opts.Tiers, err, time.Since(start))
 		return nil, err
@@ -941,4 +947,13 @@ func (s *Service) withOwnPrefix(dest Destination) Destination {
 		dest.CloudPrefix = s.ownAID()
 	}
 	return dest
+}
+
+// archiveSignerFor is the signer an export uses: only on a machine with an
+// owner sealed in, whose archives are sealed to its owners.
+func (s *Service) archiveSignerFor(sealTo [][]byte) ArchiveSigner {
+	if len(sealTo) == 0 || s.HasAnOwner == nil || !s.HasAnOwner() {
+		return nil
+	}
+	return s.ArchiveSigner
 }

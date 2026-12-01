@@ -4,7 +4,9 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 
 	"identity-agent-core/secureenclave"
 )
@@ -39,6 +41,10 @@ type ExportRequest struct {
 	// whether to ask for shares.
 	DuressPolicy            []byte
 	AuthenticatorPublicKeys []string
+
+	// ArchiveSigner signs an archive whose only ways in are its owners'
+	// sealed slots as the Identity Agent's own identity. Nil signs nothing.
+	ArchiveSigner ArchiveSigner
 }
 
 // ExportResult describes a completed export.
@@ -383,11 +389,29 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 
 	manifest.KeySlots = append(manifest.KeySlots, req.GuardianSlots...)
 
+	// Signed by the identity itself, where only its owners can open it. Last
+	// but the writer's mark, since the signature covers the rest of the header.
+	if req.ArchiveSigner != nil && OnlyOwnersCanOpen(manifest) {
+		// The writer's name and key first, as the mark will set them, since
+		// the identity's signature covers them; finishArchive marks it again
+		// over the signed header.
+		probe := &ArchiveFile{Manifest: manifest, Ciphertext: ciphertext}
+		if err := markWhoWroteIt(probe, req, c.DataDir); err != nil {
+			return nil, err
+		}
+		manifest = probe.Manifest
+		if err := signAsTheIdentity(&manifest, ciphertext, bek, req.ArchiveSigner); errors.Is(err, ErrCannotSignAsTheIdentity) {
+			log.Printf("[backup] archive written without its identity's signature: %v", err)
+		} else if err != nil {
+			return nil, fmt.Errorf("the archive could not be signed by its identity: %w", err)
+		}
+	}
+
 	result, err := finishArchive(manifest, ciphertext, tiers, snapshotType, req, c.DataDir)
 	seed := wordsSeedOf(req)
 	defer wipe(seed)
 	return checkedAtCreation(result, err, atCreation{
-		bek: bek, collected: bundle, writer: writerKeyOf(req, c.DataDir), seed: seed})
+		bek: bek, collected: bundle, writer: writerKeyOf(req, c.DataDir), seed: seed, signer: req.ArchiveSigner})
 }
 
 // checkedAtCreation runs checkAtCreation on what finishArchive produced: the

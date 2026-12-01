@@ -148,6 +148,19 @@ type Manifest struct {
 	// and no further, which is what AND has to mean to be worth saying.
 	AndWrappedBEKB64 string `json:"and_wrapped_bek_b64,omitempty"`
 	AndNonceB64      string `json:"and_nonce_b64,omitempty"`
+
+	// The identity's own signature, on an archive of an Identity Agent with
+	// owners (an_archive_is_signed_by_its_identity.go). KelSN and KelSAID are
+	// where the identity's key log stood when the archive was made;
+	// CiphertextDigestQB64 is the ciphertext's Blake3 digest;
+	// ContentKeyCommitmentB64 commits to the content key; IdentitySigs are the
+	// identity's indexed signatures over the archive text. Absent on every
+	// other archive. The writer's mark covers them.
+	KelSN                   string   `json:"kel_sn,omitempty"`
+	KelSAID                 string   `json:"kel_said,omitempty"`
+	CiphertextDigestQB64    string   `json:"ciphertext_digest_qb64,omitempty"`
+	ContentKeyCommitmentB64 string   `json:"content_key_commitment_b64,omitempty"`
+	IdentitySigs            []string `json:"identity_sigs,omitempty"`
 }
 
 // PayloadBundle is the plaintext structure encrypted under the BEK.
@@ -187,6 +200,10 @@ func NewManifest(aid string, tiers []string, snapshotType string) Manifest {
 		Tiers:         tiers,
 		SnapshotType:  snapshotType,
 		SlotPolicy:    PolicyOR,
+		// Written as [], never null: the header's one form has one spelling
+		// of an empty array.
+		Sections: []SectionMeta{},
+		KeySlots: []KeySlot{},
 	}
 }
 
