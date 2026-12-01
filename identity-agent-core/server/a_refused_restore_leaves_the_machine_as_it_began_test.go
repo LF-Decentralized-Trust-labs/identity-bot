@@ -110,6 +110,11 @@ func TestARefusedRestoreLeavesTheMachineAsItBegan(t *testing.T) {
 			}},
 		{name: "the log moved after the approval", code: "log_not_as_approved",
 			rig: func(t *testing.T, w *aCheckWorld, svc *recovery.Service, guarded func()) {
+				// The old machine's rotation sets off a backup there, written
+				// into its data directory: done before the directory goes.
+				if sch := w.machine.backupService().Scheduler; sch != nil {
+					t.Cleanup(func() { sch.Stop(); sch.Wait() })
+				}
 				adopt := svc.AdoptWitnessedLog
 				svc.AdoptWitnessedLog = func(aid string) (*recovery.BeyondBackup, error) {
 					guarded()
