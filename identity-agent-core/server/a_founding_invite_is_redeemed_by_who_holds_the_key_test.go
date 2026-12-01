@@ -323,7 +323,7 @@ func TestEveryFieldTheRedeemRecordsIsSigned(t *testing.T) {
 // or presents a log the route cannot verify.
 func TestADevicesOwnRedeemIsAcceptedByTheRoute(t *testing.T) {
 	t.Setenv("IA_ALLOW_LOCAL_SITES", "1") // the organisation is on this machine in the test
-	device := agentWithDerivedIdentity(t)
+	device := adoptingOwner(t)            // can mint the identity it would own a machine with
 	if err := device.initLoginHandler(); err != nil {
 		t.Skipf("login engine unavailable: %v", err)
 	}

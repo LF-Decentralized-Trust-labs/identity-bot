@@ -145,3 +145,25 @@ func signOrgRedeemFor(t *testing.T, s *CoreServer, orgURL string) error {
 	}, ScanDecision{Approved: true})
 	return err
 }
+
+// A device that cannot mint the identity it would own the organisation's
+// machine with has no recovery key to hand over, so it refuses to sign for
+// the organisation and sends nothing: the organisation is not founded without
+// a key to restore its backups with, and the invite is not spent.
+func TestSigningForAnOrganisationWithNoRecoveryKeySendsNothing(t *testing.T) {
+	body := map[string]string{}
+	org := captureRedeem(t, &body)
+	defer org.Close()
+
+	s := agentWithDerivedIdentity(t) // no KERI engine, so it can mint no identity
+	if err := s.initLoginHandler(); err != nil {
+		t.Skipf("login engine unavailable: %v", err)
+	}
+	err := signOrgRedeemFor(t, s, org.URL)
+	if err == nil || !strings.Contains(err.Error(), "could hand over no key") {
+		t.Fatalf("signed for an organisation with no recovery key to hand it: %v", err)
+	}
+	if len(body) != 0 {
+		t.Fatalf("a redeem reached the organisation: %v", body)
+	}
+}
