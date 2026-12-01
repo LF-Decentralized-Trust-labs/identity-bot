@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,18 +14,69 @@ import (
 	"identity-agent-core/store"
 )
 
+// The contents of a fully migrated identity database, built once for the whole
+// test run. Every watcher test needs the same database and the migrations are
+// the same, so the first test that needs one migrates it and the rest get a
+// copy: migrating again in every test is what made a run of them under the
+// race detector take longer than a test run is allowed to.
+var (
+	migratedDBOnce  sync.Once
+	migratedDB      []byte
+	migratedDBError error
+)
+
+// migratedDatabase is the contents of a fully migrated identity database, built
+// on first use. A test copies them to a file of its own and opens that, so its
+// watcher writes nothing into what the next test copies.
+func migratedDatabase(t *testing.T) []byte {
+	t.Helper()
+	migratedDBOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "watcher-migrations-")
+		if err != nil {
+			migratedDBError = err
+			return
+		}
+		defer os.RemoveAll(dir)
+		path := filepath.Join(dir, "identity.db")
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			migratedDBError = err
+			return
+		}
+		if err := store.ApplyIdentityMigrations(db); err != nil {
+			db.Close()
+			migratedDBError = err
+			return
+		}
+		// Closed before it is read: a closed database is one whole file, while
+		// an open one may have a journal beside it that the copy would lose.
+		if err := db.Close(); err != nil {
+			migratedDBError = err
+			return
+		}
+		if migratedDB, err = os.ReadFile(path); err != nil {
+			migratedDBError = err
+		}
+	})
+	if migratedDBError != nil {
+		t.Fatalf("building the migrated database: %v", migratedDBError)
+	}
+	return migratedDB
+}
+
 // migratedWatcher is a watcher over a fully migrated identity database whose
 // standing watcher cannot be reached, so only this Identity Agent's own memory decides.
 func migratedWatcher(t *testing.T) (*Service, *sql.DB) {
 	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "identity.db"))
+	path := filepath.Join(t.TempDir(), "identity.db")
+	if err := os.WriteFile(path, migratedDatabase(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	if err := store.ApplyIdentityMigrations(db); err != nil {
-		t.Fatal(err)
-	}
 	ws := NewService(NewSQLiteStore(db))
 	if err := ws.Store.SetConfig("default_l2_url", "http://127.0.0.1:1/public/kel-digest"); err != nil {
 		t.Fatal(err)
