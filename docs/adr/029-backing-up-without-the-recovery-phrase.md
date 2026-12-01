@@ -196,12 +196,15 @@ signature and its check does not change.
 **The signature is the machine's own key alone.** It is one indexed signature by the writing
 machine's own key, at that key's place in M's key state in force at `kel_sn`, never M's whole signing
 threshold. After an ownership ceremony the owners' keys are in M's key state beside the machine's,
-with every key required, and a daily backup cannot wait for the owners to co-sign. The signature
-proves the archive was made by the machine that holds one of M's own keys at that point in M's
-history, and a restore checks, after decrypting, that the archive's root seed derives that very
-key. It does not prove the owners agreed to this backup; they need not, since they approve the
-restore. A machine that holds no key in M's key state (M's keys were handed to its owners) writes
-its archive without these fields; that archive is not eligible for a restore by approval, and the
+with every key required, and a daily backup cannot wait for the owners to co-sign. The machine's
+key is at index 0 of every key state in which it holds one (a founding by an exchange has one key;
+an ownership ceremony puts the identity's own key first), so the signature is at index 0 and the
+owner's device checks it against that key, telling it from the owners' keys by the log alone. The
+signature proves the archive was made by the machine that holds M's own key at that point in M's
+history, and a restore checks again, after decrypting, that the archive's root seed derives that
+very key. It does not prove the owners agreed to this backup; they need not, since they approve the
+restore. A machine whose key is not at index 0 of M's key state (M's keys were handed to its
+owners, so it holds none) writes its archive without these fields; that archive is not eligible for a restore by approval, and the
 machine's backup status says so and why. The form of a signature follows its key's type. A
 production build today writes and accepts Ed25519 only, because the engine refuses a post-quantum
 key in an establishment event; the indexed post-quantum form is the engine's own when it lands. The header's byte form is fixed in the contract, so
@@ -246,8 +249,10 @@ software is accepted; and the six-digit number. The number connects two screens.
 machine somebody else set up, which shows a matching number of its own.
 
 **Freshness of the archive.** Several archives can share one place in M's log. The device keeps the
-creation time of every archive of M it has seen (approved, checked, or saved as the owners' copy)
-and says when the one offered is older than the newest. Nothing proves no newer archive exists; the
+creation time of an archive of M once the machine has answered that it went live or passed a check,
+or once the owner saved it as the owners' copy, never on an offer alone, since a forged archive
+dated in the future would otherwise make every real archive look older. It says when the one
+offered is older than the newest it kept. Nothing proves no newer archive exists; the
 owner chooses which file to restore.
 
 **M is checked from M's witnesses, never from a copy the carrier supplied.** The device and the

@@ -132,7 +132,7 @@ All are absent from an archive written before ADR-029 Amendment 6.
 | `kel_sn`, `kel_said` | the place and digest (`d`) of the latest event of M's key log when the archive was made |
 | `ciphertext_digest_qb64` | Blake3-256 of the ciphertext: every byte of the file after the header |
 | `content_key_commitment_b64` | HMAC-SHA256 keyed by the 32-byte content key over the ASCII bytes `identity-agent-backup-content-key-commitment-v1` |
-| `identity_sigs` | one signature over the archive text, by the writing machine's own key at its index in M's key state in force at `kel_sn` |
+| `identity_sigs` | one signature over the archive text, by the writing machine's own key, which is the key at index 0 of M's key state in force at `kel_sn` |
 
 **The unsigned header** is the header in its one form with `auth_tag_b64` and
 `identity_sigs` left out. `unsigned_header_digest` is its Blake3-256.
@@ -161,14 +161,19 @@ key state, read from M's log.
 M's signature is the writing machine's own key alone, never M's whole signing
 threshold. After an ownership ceremony the owners' keys are in M's key state
 beside the machine's, with every key required, and a daily backup cannot wait
-for the owners to co-sign. What the signature proves is that the archive was
-made by the machine holding one of M's own keys at that point in M's history;
+for the owners to co-sign. The machine's key is at index 0 of every key state
+in which it holds one: a founding by an exchange has one key, and an ownership
+ceremony puts the identity's own key first. So the signature is at index 0,
+and a reader tells the machine's key from the owners' by the key log alone.
+What the signature proves is that the archive was made by the machine holding
+M's own key at that point in M's history;
 after decrypting, a restore checks that the archive's root seed derives that
 very key. It does not prove that the owners agreed to this backup. They need
 not: they approve the restore.
 
-A machine that holds no key in M's key state in force (M's keys were handed to
-its owners) writes its archive without the added fields. Such an archive is not
+A machine whose key is not at index 0 of M's key state in force (M's keys were
+handed to its owners, so it holds none) writes its archive without the added
+fields. Such an archive is not
 eligible, and the machine's backup status says so: `recovery_by_approval` reads
 `not eligible for recovery by approval:` and the reason. Where the archive is
 eligible it reads `eligible`.
@@ -386,9 +391,10 @@ It stops at the first failure and releases nothing before step 9.
    Agent, or it finds X as ADR-087's "The way out" does; both logs say X owns M
    (`../owned/owned.md`).
 4. **M's log, from M's witnesses:** it verifies; `kel_said` is at `kel_sn`; M's
-   one signature over the archive text checks under a key in the key state in
-   force there (the device cannot tell which of those keys is the machine's;
-   the machine checks that after decrypting, in its step 8); no establishment event after `kel_sn` names owners. Its tip becomes
+   one signature over the archive text is at index 0 and checks under the key at
+   index 0 of the key state in force there, the machine's own; the machine
+   also checks, after decrypting, that the archive's seed derives it (its
+   step 8); no establishment event after `kel_sn` names owners. Its tip becomes
    `witnessed_sn` and `witnessed_said`. Without enough witnesses answering it
    waits (`witnesses_unreachable`).
 5. **The writer:** where the device recorded M's backup signing key, the
@@ -407,8 +413,11 @@ It stops at the first failure and releases nothing before step 9.
      check that restores a copy and wipes it";
    - the identity, by the name the device holds;
    - the archive's date and age; whether M's log changed after it, and when;
-     whether the device has seen a newer archive of M (it keeps the
-     `created_at` of every archive of M it has approved, checked or saved);
+     whether the device has seen a newer archive of M. It records an
+     archive's `created_at` only once the machine has answered `live` or
+     `passed` for it, or the owner saved it as the owners' copy, never on an
+     offer alone: a forged archive dated in the future would otherwise make
+     every real archive look older;
    - where the machine is (`machine_origin`) and that its software and firmware
      are accepted, and, for `restore_identity`, in these words or their
      equivalent: "Only continue if you set up this machine yourself just now.
@@ -443,8 +452,8 @@ a code and leaves the exchange `offered`.
    ADR-029 Amendment 4 waits. A restart during that wait ends it, since the
    content key is held in memory only.
 6. M's log, read by the machine from M's witnesses: verifies; `kel_said` at
-   `kel_sn`; M's one signature over the archive text checks under a key in the
-   key state in force there; X owns M, at least
+   `kel_sn`; M's one signature over the archive text is at index 0 and checks
+   under the key at index 0 of the key state in force there; X owns M, at least
    `owned_anchored`; no establishment event after `kel_sn` names owners; its
    tip equals (`witnessed_sn`, `witnessed_said`) for `restore_identity`, or
    holds that event for `backup_check`.
@@ -493,7 +502,8 @@ exchange is `check_machine_spent`.
 | `owner_identity_given_up` | device | the owner identity it holds for M was given up |
 | `witnesses_unreachable` | device, machine | M's or X's witnesses did not answer in enough number; a wait |
 | `archive_not_in_log` | device, machine | `kel_said` is not M's event at `kel_sn` |
-| `identity_signature_invalid` | device, machine | `identity_sigs` is not exactly one signature over the archive text by a key in M's key state at `kel_sn`, or, after decrypting, the archive's seed does not derive that key |
+| `identity_signature_invalid` | device, machine | `identity_sigs` is not exactly one signature over the archive text that checks under the key at index 0 of M's key state at `kel_sn`, or, after decrypting, the archive's seed does not derive that key |
+| `not_the_machines_key` | device, machine | the one signature is at an index other than 0: by an owner's key, not the machine's |
 | `ownership_changed` | device, machine | an establishment event after `kel_sn` names owners |
 | `writer_key_mismatch` | device | the header's writer key is not the one recorded for M |
 | `still_running` | device | an address proved M's key in force |
@@ -536,7 +546,7 @@ independently by a Python script written from its note.
 | `content_key_commitment` | a content key to its commitment |
 | `canonical_header` | headers to their one-form bytes: a real archive's header; one with every optional member present, every slot member included; one with empty optional members absent; a string holding every character of the escape table and U+007F; empty lists written `[]`; and refusals for a duplicate member, an unknown member, other member order, an empty list written `null` in a header with the added fields, and a character escaped another way (`\u0008` for `\b`, upper-case hex, `&` unescaped) |
 | `archive_text` | a header to its ciphertext's digest, the unsigned header's digest, the archive text's bytes and M's signature, for a full archive and a delta |
-| `identity_sigs_by_type` | the one signature: by the only key, by the machine's key among others after a ceremony, and refused for two signatures, another key's index, a key outside the key state and none. Ed25519 only: no key state lists another type yet |
+| `identity_sigs_by_type` | the one signature: by the only key, by the machine's key at index 0 among others after a ceremony, and refused for a key at index 1 and a signature at another key's index (`not_the_machines_key`), two signatures, a key outside the key state and none. Ed25519 only: no key state lists another type yet |
 | `identity_sigs_after_rotation` | a signature by the key in force at `kel_sn` that verifies against that key state and not against the keys in force after later rotations |
 | `checked_when_made` | an archive that passes the creation check and one failing each part of it: the ciphertext, the content key, the log's event at `kel_sn`, a slot changed after signing, a field missing, a passphrase layer, and 64 and 65 sealed slots |
 
