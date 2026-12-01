@@ -505,6 +505,11 @@ func (s *CoreServer) startWhatNeedsTheIdentityIfOpen() {
 }
 
 func (s *CoreServer) startWhatNeedsTheIdentity() {
+	if s.aRestoreIsGoingLive() {
+		// Held until the restore goes live, which starts it.
+		workHeldForARestore.Store(s, true)
+		return
+	}
 	if s.lock != nil {
 		s.lock.mu.Lock()
 		if s.lock.workStarted {

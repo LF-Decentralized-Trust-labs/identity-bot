@@ -49,5 +49,7 @@ func (s *SQLiteStore) PutBack(path string) error {
 		return fmt.Errorf("put the database back: %w", err)
 	}
 	conn.Close()
-	return s.ImportSnapshot(path)
+	// Every row, the exchanges still live included: this is this machine's
+	// own database as it was.
+	return s.importSnapshot(path, &ImportReport{}, true)
 }

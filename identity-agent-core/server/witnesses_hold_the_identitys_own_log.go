@@ -395,6 +395,9 @@ func (s *CoreServer) keepWitnessing(running context.Context, stop <-chan struct{
 			return
 		case <-kick:
 		}
+		if s.aRestoreIsGoingLive() {
+			continue // the jobs wait; a tick after the restore goes live kicks them
+		}
 		s.witnessing.witnessMu.Lock()
 		jobs := make([]witnessJob, 0, len(s.witnessing.witnessJobs))
 		for _, job := range s.witnessing.witnessJobs {
@@ -514,6 +517,9 @@ func rawEventsOf(events []store.EventRecord) ([][]byte, error) {
 // appends to its log and on every tick, so no witness is left with a gap it
 // would have to hold the next event back for.
 func (s *CoreServer) witnessOwnLog() {
+	if s.aRestoreIsGoingLive() {
+		return // the restore sends its own rotation; nothing else goes out as it
+	}
 	// An owner identity's log whose witnesses did not all take it is sent
 	// again until they do: a tick starts a pass for it once its gap has
 	// passed, and not before.

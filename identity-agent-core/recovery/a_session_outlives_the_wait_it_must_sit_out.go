@@ -309,5 +309,6 @@ func (s *Service) InProgress() []Session {
 // the identity's witnesses. Forgetting it would leave a half-restored
 // identity with nothing to finish it.
 func mustBeKept(sess Session) bool {
-	return sess.State == SessionActivating || sess.Stage != "" || sess.WaitingFor != nil || sess.Duplicity != nil
+	return sess.State == SessionActivating || sess.Stage != "" || sess.WaitingFor != nil || sess.Duplicity != nil ||
+		sess.PuttingBack != ""
 }

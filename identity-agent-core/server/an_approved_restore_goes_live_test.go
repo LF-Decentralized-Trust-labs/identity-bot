@@ -82,7 +82,8 @@ func TestTheDeviceRefusesARestoreWhileTheIdentityStillAnswers(t *testing.T) {
 	}
 }
 
-// While a restore is going live the machine proves no key as the identity.
+// While a restore is going live the machine proves no key as the identity,
+// and answers nothing but the restore's own routes.
 func TestNothingIsProvedAsTheIdentityWhileItIsRestored(t *testing.T) {
 	w := aCheckOfABackup(t)
 	w.told(t, store.ExchangeKindRestoreIdentity)
@@ -94,6 +95,24 @@ func TestNothingIsProvedAsTheIdentityWhileItIsRestored(t *testing.T) {
 	w.fresh.buildRouter().ServeHTTP(rec, httptest.NewRequest("GET", "/api/identity/proof?aid="+w.aid+"&origin=https://x.example&challenge=c", strings.NewReader("")))
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("a key was proved while the identity is being restored: %d %s", rec.Code, rec.Body)
+	}
+	// Nothing else answers as the identity either, whoever asks; the
+	// restore's own routes do.
+	for _, r := range []*http.Request{
+		local("GET", "/api/identity", ""),
+		local("POST", "/api/backup/trigger", "{}"),
+		local("GET", "/api/contacts", ""),
+		httptest.NewRequest("POST", "/didcomm", strings.NewReader("{}")),
+		httptest.NewRequest("GET", "/.well-known/did.json", nil),
+	} {
+		rec := httptest.NewRecorder()
+		w.fresh.buildRouter().ServeHTTP(rec, r)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("%s %s answered %d while the identity is being restored", r.Method, r.URL.Path, rec.Code)
+		}
+	}
+	if state, _ := w.status(t, id); state == "" {
+		t.Fatal("the restore's own status route did not answer")
 	}
 }
 

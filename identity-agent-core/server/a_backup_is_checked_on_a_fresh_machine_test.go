@@ -30,6 +30,22 @@ type aCheckWorld struct {
 	ownerSeed             []byte
 	aid, ownerAID         string
 	archive               []byte
+	// patience is how long the test waits, at its end, for the work a
+	// restore started on the fresh machine.
+	patience time.Duration
+}
+
+// waitsForItsWork waits, when the test ends and before its directories go,
+// for the work a restore on s started, up to *patience.
+func waitsForItsWork(t *testing.T, s *CoreServer, patience *time.Duration) {
+	t.Cleanup(func() {
+		done := make(chan struct{})
+		go func() { s.restoreWork().Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(*patience):
+		}
+	})
 }
 
 func aCheckOfABackup(t *testing.T) *aCheckWorld {
@@ -56,6 +72,8 @@ func aCheckOfABackup(t *testing.T) *aCheckWorld {
 	// behind its own address does.
 	fm := &foundingMachine{CoreServer: w.fresh, srv: w.freshSrv}
 	fm.knowsItsAddress(t)
+	w.patience = 60 * time.Second
+	waitsForItsWork(t, w.fresh, &w.patience)
 
 	w.owner.localOwnerSecret = testOwnerSecret
 	stub := make([]byte, secureenclave.MeasurementSize)

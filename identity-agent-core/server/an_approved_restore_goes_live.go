@@ -7,22 +7,31 @@ package server
 // Amendment 2): the witnessed log installed, the archive imported, the
 // recovery rotation made from the tip the owner approved, and its receipts.
 // Until the witnesses hold the rotation with receipts to its threshold the
-// machine does not answer as the identity: it proves no key and publishes no
-// address. Then it publishes its address, signed by the identity, makes a new
-// archive sealed to the owners, and answers live.
+// machine proves no key as the identity and publishes no address. Then it
+// checks what it is about to announce, publishes its address, signed by the
+// identity, answers live, and only then makes a new archive sealed to the
+// owners.
+//
+// Only the exchange drives the restore's recovery session: the recovery
+// routes refuse it (recovery.ErrDrivenByItsExchange), except an owner's
+// abandon, which puts it back and is answered "abandoned". A refusal is
+// written to the session before anything is put back, so a machine that stops
+// part-way through a put-back finishes it when it starts.
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"strings"
+	"sync"
 	"time"
 
 	"identity-agent-core/backup"
-	"identity-agent-core/endpointrecord"
 	"identity-agent-core/recovery"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
@@ -31,9 +40,19 @@ import (
 // goLive is the stage after the checks of a restore that goes live. It runs
 // on the check's goroutine, with the archive already open in memory. The
 // restore's session is named by the exchange (recovery.SessionIDFor), so the
-// exchange always finds its own.
+// exchange always finds its own; the approval is kept with the exchange, so
+// what it approved is known after a restart.
 func (s *CoreServer) goLive(run *restoreRun, approval *restoreApproval, payload *recovery.RestoredPayload) {
-	if err := s.DataStore.MoveExchange(run.id, restoreStateOpening, restoreStateRestoring); err != nil {
+	if held, err := s.DataStore.GetIdentity(); err != nil || held != nil {
+		// Nothing a refusal puts back could be told from what is here.
+		s.endTheRestore(run.id, run, refusedAs("machine_holds_an_identity", "this machine holds an identity"))
+		return
+	}
+	text, err := approval.text()
+	if err == nil {
+		err = s.DataStore.BeginRestoring(run.id, string(text))
+	}
+	if err != nil {
 		s.endTheRestore(run.id, run, refusedAs("internal", "%v", err))
 		return
 	}
@@ -41,7 +60,7 @@ func (s *CoreServer) goLive(run *restoreRun, approval *restoreApproval, payload 
 	run.state, run.code = restoreStateRestoring, ""
 	run.mu.Unlock()
 	sessionID := recovery.SessionIDFor(run.id)
-	_, err := s.recoveryService().RestoreApproved(sessionID, run.raw, payload, approval.WitnessedSAID)
+	_, err = s.recoveryService().RestoreApproved(sessionID, payload, approval.WitnessedSAID)
 	if stage, _ := s.recoveryService().Stage(sessionID); err != nil && stage == "" {
 		// Nothing imported, or an import that did not finish: neither is
 		// carried on without the archive opened again.
@@ -66,6 +85,10 @@ func (s *CoreServer) carryOnTheRestore(id string, run *restoreRun, err error) {
 		time.Sleep(restoreWitnessRetry)
 		_, err = s.recoveryService().Resume(sessionID)
 	}
+	if errors.Is(err, recovery.ErrNoSuchSession) {
+		s.decideWithoutItsSession(id, run)
+		return
+	}
 	if err != nil {
 		s.endTheRestore(id, run, restoreRefusalOf(err))
 		return
@@ -76,12 +99,105 @@ func (s *CoreServer) carryOnTheRestore(id string, run *restoreRun, err error) {
 	s.goneLive(id, run)
 }
 
-// goneLive is a restore whose rotation is receipted: the machine answers as
-// the identity and the exchange ends live.
-func (s *CoreServer) goneLive(id string, run *restoreRun) {
-	s.answerAsTheIdentity(id)
-	s.endTheRestore(id, run, nil)
+// decideWithoutItsSession ends a restore whose session is gone, by what the
+// machine holds: the identity, finished as the exchange approved, goes live;
+// nothing, which only an owner's abandon leaves, is refused "abandoned";
+// anything else stays restoring, refused, and proves nothing as the identity.
+func (s *CoreServer) decideWithoutItsSession(id string, run *restoreRun) {
+	if err := s.whatLiveWouldAnnounce(id); err == nil {
+		s.goneLive(id, run)
+		return
+	}
+	if held, err := s.DataStore.GetIdentity(); err == nil && held == nil {
+		s.endTheRestore(id, run, refusedAs(recovery.AbandonedByAnOwner, "the restore's session was abandoned"))
+		return
+	}
+	s.endTheRestore(id, run, refusedAs("internal", "the restore's session is gone and the machine holds an identity it did not finish"))
 }
+
+// whatLiveWouldAnnounce checks, before a restore answers live, everything
+// live says: the machine holds the identity the exchange was for, holds its
+// key, its log holds the recovery rotation made from the tip the owner
+// approved, and the identity's witnesses hold that rotation with receipts.
+func (s *CoreServer) whatLiveWouldAnnounce(id string) error {
+	ex, err := s.DataStore.FoundingExchange(id)
+	if err != nil {
+		return err
+	}
+	approval, err := readRestoreApproval(ex.SignedText)
+	if err != nil || approval.WitnessedSAID == "" {
+		return fmt.Errorf("the approval the restore was made from is not kept")
+	}
+	held, err := s.DataStore.GetIdentity()
+	if err != nil || held == nil || held.AID != ex.MachineAID {
+		return fmt.Errorf("this machine does not hold %s", ex.MachineAID)
+	}
+	seed, err := s.identitySigningSeed()
+	if err != nil {
+		return fmt.Errorf("this machine does not hold the identity's key: %w", err)
+	}
+	clear(seed)
+	if !s.rotatedFrom(held.AID, approval.WitnessedSAID) {
+		return fmt.Errorf("the identity's log holds no rotation made from the tip the owner approved")
+	}
+	ok, why, err := s.restoredRotationIsReceipted(held.AID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("the recovery rotation is not receipted: %s", why)
+	}
+	return nil
+}
+
+// rotatedFrom is whether aid's stored log holds a rotation whose prior event
+// is tip.
+func (s *CoreServer) rotatedFrom(aid, tip string) bool {
+	events, err := s.DataStore.GetEvents(aid)
+	if err != nil {
+		return false
+	}
+	for _, ev := range events {
+		var body struct {
+			T string `json:"t"`
+			P string `json:"p"`
+		}
+		if json.Unmarshal([]byte(ev.EventJSON), &body) == nil && body.T == "rot" && body.P == tip {
+			return true
+		}
+	}
+	return false
+}
+
+// goneLive is a restore whose rotation is receipted: once what live announces
+// is checked, the machine publishes its address, the exchange ends live, and
+// then the first archive is made, so no copy of the live exchange is in it.
+// A check that fails leaves the exchange restoring, refused, and proving
+// nothing as the identity.
+func (s *CoreServer) goneLive(id string, run *restoreRun) {
+	if err := s.whatLiveWouldAnnounce(id); err != nil {
+		log.Printf("[restore] the restore does not go live: %v", err)
+		s.holdRestoring(id, run, "internal")
+		return
+	}
+	s.publishTheRestoredAddress(id)
+	s.endTheRestore(id, run, nil)
+	// What a start does for an identity, held while the restore went live.
+	s.reviveAssetIdentities()
+	if _, held := workHeldForARestore.LoadAndDelete(s); held {
+		s.startWhatNeedsTheIdentityIfOpen()
+	}
+	result, err := s.backupService().ExportWithReason("", "", "", nil, backup.ReasonAskedFor)
+	if err != nil {
+		log.Printf("[restore] the restored identity's first archive was not made: %v", err)
+		return
+	}
+	aRestoredIdentityMadeItsFirstArchive(result)
+}
+
+// aRestoredIdentityMadeItsFirstArchive is told of the archive a restore makes
+// once live. Nothing in use; a test keeps it.
+var aRestoredIdentityMadeItsFirstArchive = func(*backup.ExportResult) {}
 
 // restoreReceiptsWait is how long a restore going live waits for its
 // identity's witnesses. A variable so a test need not wait.
@@ -106,11 +222,18 @@ func restoreRefusalOf(err error) *restoreRefusal {
 	var cannot *recovery.ErrRestoreCannotFinish
 	var dup *recovery.ErrDuplicitousHistory
 	var moved *recovery.ErrLogNotAsApproved
+	var puttingBack *recovery.ErrPuttingBack
 	switch {
 	case errors.As(err, &rr):
 		return rr
-	case errors.Is(err, recovery.ErrImportInterrupted):
+	case errors.As(err, &puttingBack):
+		return refusedAs(puttingBack.Code, "%v", err)
+	case errors.Is(err, recovery.ErrMachineHoldsAnIdentity):
+		return refusedAs("machine_holds_an_identity", "%v", err)
+	case errors.Is(err, recovery.ErrImportInterrupted), errors.Is(err, recovery.ErrIdentityNotHeld):
 		return refusedAs("interrupted", "%v", err)
+	case errors.Is(err, recovery.ErrKeyNotHeldHere):
+		return refusedAs("seed_does_not_match_log", "%v", err)
 	case errors.As(err, &moved):
 		return refusedAs("log_not_as_approved", "%v", err)
 	case errors.As(err, &owned):
@@ -124,26 +247,27 @@ func restoreRefusalOf(err error) *restoreRefusal {
 }
 
 // endTheRestore ends a restore that goes live: live where refusal is nil.
-// Otherwise it is refused, and whatever its import wrote is put back first,
-// so the machine is as it began (recovery.EndApproved). Where the put-back
-// fails the exchange stays restoring with its refusal recorded, so this
-// machine still answers as nobody and takes no other exchange, and a restart
-// tries the put-back again. Only a restore that went live takes the
-// expectation: a refused one leaves it as it was (ADR-034 Amendment 3), and
-// spends nothing.
+// Otherwise it is refused: the refusal is written to the restore's session,
+// then whatever its import wrote is put back (recovery.EndApproved), and the
+// exchange ends refused only once the machine is as it began: no identity, and
+// the root seed its offer's key derives from. Until then the exchange stays
+// restoring with its code, so this machine proves nothing as the identity and
+// takes no other exchange, and a restart finishes the put-back. Only a restore
+// that went live takes the expectation: a refused one leaves it as it was
+// (ADR-034 Amendment 3), and spends nothing.
 func (s *CoreServer) endTheRestore(id string, run *restoreRun, refusal *restoreRefusal) {
 	state, code := restoreStateLive, ""
 	if refusal != nil {
 		state, code = restoreStateRefused, refusal.Code
 		log.Printf("[restore] the restore ended refused: %v", refusal)
-		if err := s.recoveryService().EndApproved(recovery.SessionIDFor(id)); err != nil {
+		if err := s.recoveryService().EndApproved(recovery.SessionIDFor(id), code); err != nil {
 			log.Printf("[restore] what the refused restore wrote could not be put back yet: %v", err)
-			if err := s.DataStore.RefuseRestoreStillPuttingBack(id, code); err != nil {
-				log.Printf("[restore] could not record the refusal: %v", err)
-			}
-			if run != nil {
-				s.forgetRun(id)
-			}
+			s.holdRestoring(id, run, code)
+			return
+		}
+		if ex, err := s.DataStore.FoundingExchange(id); err == nil && ex.State == restoreStateRestoring && !s.isAsItBegan(id) {
+			log.Printf("[restore] the refused restore left an identity or another seed on this machine")
+			s.holdRestoring(id, run, code)
 			return
 		}
 		if e, ok := s.KeriDriver.(interface{ Forget(aid string) }); ok {
@@ -171,24 +295,53 @@ func (s *CoreServer) endTheRestore(id string, run *restoreRun, refusal *restoreR
 	}
 }
 
-// answerAsTheIdentity is what a restored machine does once its rotation is
-// receipted: it publishes where it is reached, signed by the identity
-// (ADR-062), and makes a new archive sealed to the owners, since every older
-// archive holds keys no longer in force. Neither failing stops it going live;
-// each is said.
-func (s *CoreServer) answerAsTheIdentity(id string) {
+// holdRestoring keeps a refused restore restoring, with its code: the machine
+// is not yet as it began, so it proves nothing as the identity and takes no
+// other exchange. A restart tries again.
+func (s *CoreServer) holdRestoring(id string, run *restoreRun, code string) {
+	if err := s.DataStore.RefuseRestoreStillPuttingBack(id, code); err != nil {
+		log.Printf("[restore] could not record the refusal: %v", err)
+	}
+	if run != nil {
+		s.forgetRun(id)
+	}
+}
+
+// isAsItBegan is whether this machine holds no identity and the root seed the
+// exchange's offer was signed from.
+func (s *CoreServer) isAsItBegan(id string) bool {
+	if held, err := s.DataStore.GetIdentity(); err != nil || held != nil {
+		return false
+	}
+	ex, err := s.DataStore.FoundingExchange(id)
+	if err != nil || len(ex.StatusKey) != ed25519.SeedSize {
+		return err == nil // an exchange kept from before its key was kept
+	}
+	key, err := secureenclave.BackupSigningKey(s.DataDir)
+	if err != nil {
+		return false
+	}
+	defer clear(key)
+	offered := ed25519.NewKeyFromSeed(ex.StatusKey)
+	defer clear(offered)
+	return key.Public().(ed25519.PublicKey).Equal(offered.Public())
+}
+
+// publishTheRestoredAddress publishes where the restored identity is reached,
+// signed by the identity (ADR-062): the origin the exchange's offer named. A
+// failure is said and does not stop it going live (ADR-029 Amendment 8,
+// limit 12).
+func (s *CoreServer) publishTheRestoredAddress(id string) {
 	ex, err := s.DataStore.FoundingExchange(id)
 	if err != nil {
 		return
 	}
 	origin := restoreOriginOf(ex)
-	if origin != "" {
-		if err := s.publishOwnAddress(context.Background(), origin); err != nil {
-			log.Printf("[restore] the restored identity's address was not published: %v", err)
-		}
+	if origin == "" {
+		return
 	}
-	if _, err := s.backupService().ExportWithReason("", "", "", nil, backup.ReasonAskedFor); err != nil {
-		log.Printf("[restore] the restored identity's first archive was not made: %v", err)
+	if err := s.publishOwnAddress(context.Background(), origin); err != nil {
+		log.Printf("[restore] the restored identity's address was not published: %v", err)
 	}
 }
 
@@ -196,9 +349,6 @@ func (s *CoreServer) answerAsTheIdentity(id string) {
 // identity, where it holds the identity's key, and sends it to the identity's
 // witnesses.
 func (s *CoreServer) publishOwnAddress(ctx context.Context, origin string) error {
-	if s.WitnessService == nil {
-		return fmt.Errorf("witness service unavailable: nowhere to publish")
-	}
 	identity, err := s.DataStore.GetIdentity()
 	if err != nil || identity == nil {
 		return fmt.Errorf("no identity to publish an address for")
@@ -208,14 +358,7 @@ func (s *CoreServer) publishOwnAddress(ctx context.Context, origin string) error
 		return err
 	}
 	defer clear(seed)
-	record, err := endpointrecord.Sign(identity.AID, origin, issueTimeFor(identity.AID), seed)
-	if err != nil {
-		return err
-	}
-	return s.WitnessService.PublishEndpointRecord(ctx, identity.AID, map[string]interface{}{
-		"type": record.Type, "aid": record.AID, "origin": record.Origin,
-		"issued": record.Issued, "signature": record.Signature,
-	})
+	return s.signAndSendEndpointRecord(ctx, identity.AID, origin, seed)
 }
 
 // restoreOriginOf is the origin a restore exchange's offer named.
@@ -244,14 +387,51 @@ func (s *CoreServer) restoreStatusKey(id string) ([]byte, error) {
 }
 
 // aRestoreIsGoingLive reports whether this machine is restoring an identity it
-// must not yet answer as: the import has begun and the rotation is not yet
-// receipted.
+// must not yet answer as: a restore exchange is restoring. It fails closed: a
+// store that cannot say counts as one.
 func (s *CoreServer) aRestoreIsGoingLive() bool {
 	if s.DataStore == nil {
 		return false
 	}
 	ex, err := s.DataStore.LiveExchange()
-	return err == nil && ex.Kind == store.ExchangeKindRestoreIdentity && ex.State == restoreStateRestoring
+	if errors.Is(err, store.ErrNoSuchExchange) {
+		return false
+	}
+	if err != nil {
+		return true
+	}
+	return ex.Kind == store.ExchangeKindRestoreIdentity && ex.State == restoreStateRestoring
+}
+
+// answeredWhileRestoring is what a machine restoring an identity still
+// answers: the restore's own routes, its health, and the recovery session
+// routes, which refuse to carry an approved restore on themselves
+// (recovery.ErrDrivenByItsExchange) and let an owner abandon it.
+func answeredWhileRestoring(r *http.Request) bool {
+	p := r.URL.Path
+	switch {
+	case p == "/api/health",
+		strings.HasPrefix(p, "/api/restore/") && !strings.HasPrefix(p, "/api/restore/device/"),
+		strings.HasPrefix(p, "/api/recovery/sessions"),
+		p == "/api/identity/proof": // answers 503 itself, and says why
+		return true
+	}
+	return false
+}
+
+// refuseWhileRestoring answers 503 to every request but the restore's own
+// while a restore is going live: from the import until the rotation is
+// receipted the machine holds the identity and is not yet it, so it signs,
+// proves, publishes, pairs, backs up and serves nothing as it, whoever asks.
+func (s *CoreServer) refuseWhileRestoring(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if answeredWhileRestoring(r) || !s.aRestoreIsGoingLive() {
+			next.ServeHTTP(w, r)
+			return
+		}
+		writeError(w, http.StatusServiceUnavailable, "Restoring",
+			"this machine is restoring an identity and answers as it once the restore goes live")
+	})
 }
 
 // refuseToAnswerAsTheIdentityYet answers 503 while a restore is going live.
@@ -264,40 +444,95 @@ func (s *CoreServer) refuseToAnswerAsTheIdentityYet(w http.ResponseWriter) bool 
 	return true
 }
 
+// finishPuttingBack finishes, at start, every put-back a machine stopped
+// part-way through, whether or not its exchange's record survived, and
+// answers the codes they were refused with, by session.
+func (s *CoreServer) finishPuttingBack() map[string]string {
+	marked := s.recoveryService().PuttingBack()
+	for sessionID, code := range marked {
+		if err := s.recoveryService().EndApproved(sessionID, code); err != nil {
+			log.Printf("[restore] a put-back a restart found could not be finished: %v", err)
+		}
+	}
+	return marked
+}
+
 // resumeARestoreGoingLive carries on, after a restart, a restore whose
 // exchange is restoring, from what its session on disk says:
-//   - a refusal recorded while what the import wrote was put back is put back
-//     again, and ends refused;
+//   - a put-back that was under way (finishPuttingBack has finished it), or
+//     a refusal recorded on the exchange, ends refused with its code once the
+//     machine is as it began;
 //   - a session past its import is carried on, since the content key is not
 //     needed again from there;
-//   - a session whose import had not been recorded as finished is ended
-//     interrupted, and what it wrote put back;
-//   - no session, and the identity the exchange was for held here, is a
-//     restore that finished and had not yet been marked live: it goes live;
-//   - no session and no identity ended before it imported anything:
-//     interrupted.
-func (s *CoreServer) resumeARestoreGoingLive(ex *store.FoundingExchange) bool {
+//   - a session whose import had not been recorded as finished is put back
+//     and refused interrupted;
+//   - no session: decided by what the machine holds, as when a session goes
+//     missing while it runs (decideWithoutItsSession), except that nothing
+//     held is "interrupted".
+func (s *CoreServer) resumeARestoreGoingLive(ex *store.FoundingExchange, puttingBack map[string]string) bool {
 	if ex.Kind != store.ExchangeKindRestoreIdentity || ex.State != restoreStateRestoring {
 		return false
+	}
+	sessionID := recovery.SessionIDFor(ex.ID)
+	if code, ok := puttingBack[sessionID]; ok {
+		s.endTheRestore(ex.ID, nil, refusedAs(code, "refused before the restart"))
+		return true
 	}
 	if ex.Refusal != "" {
 		s.endTheRestore(ex.ID, nil, refusedAs(ex.Refusal, "refused before the restart"))
 		return true
 	}
-	sessionID := recovery.SessionIDFor(ex.ID)
 	stage, held := s.recoveryService().Stage(sessionID)
 	switch {
 	case held && stage != "":
-		go func() {
+		s.inRestoreWork(func() {
+			defer s.endARestoreThatPanicked(ex.ID)
 			_, err := s.recoveryService().Resume(sessionID)
 			s.carryOnTheRestore(ex.ID, nil, err)
-		}()
+		})
 	case held:
 		s.endTheRestore(ex.ID, nil, refusedAs("interrupted", "%v", recovery.ErrImportInterrupted))
-	case ex.MachineAID != "" && s.thisIdentityAgentsIdentifier() == ex.MachineAID:
-		go s.goneLive(ex.ID, nil)
 	default:
+		if s.whatLiveWouldAnnounce(ex.ID) == nil {
+			s.inRestoreWork(func() {
+				defer s.endARestoreThatPanicked(ex.ID)
+				s.goneLive(ex.ID, nil)
+			})
+			return true
+		}
 		s.endTheRestore(ex.ID, nil, refusedAs("interrupted", "the restore's session was not found after a restart"))
 	}
 	return true
+}
+
+// workHeldForARestore marks a server whose start held back the work that
+// needs the identity because a restore was going live.
+var workHeldForARestore sync.Map // *CoreServer -> bool
+
+// restoreWorkOf counts, per server, the work a restore runs on its own, so
+// it can be waited for.
+var restoreWorkOf sync.Map // *CoreServer -> *sync.WaitGroup
+
+func (s *CoreServer) restoreWork() *sync.WaitGroup {
+	v, _ := restoreWorkOf.LoadOrStore(s, &sync.WaitGroup{})
+	return v.(*sync.WaitGroup)
+}
+
+// inRestoreWork runs fn as the server's background work, which stopping the
+// server waits for, and counts it as restore work.
+func (s *CoreServer) inRestoreWork(fn func()) {
+	wg := s.restoreWork()
+	wg.Add(1)
+	if !s.inBackground(func(context.Context) { defer wg.Done(); fn() }) {
+		wg.Done()
+	}
+}
+
+// endARestoreThatPanicked refuses, as internal, a restore whose goroutine
+// panicked, putting back what it wrote.
+func (s *CoreServer) endARestoreThatPanicked(id string) {
+	if p := recover(); p != nil {
+		log.Printf("[restore] the restore stopped: %v", p)
+		s.endTheRestore(id, nil, refusedAs("internal", "the restore stopped: %v", p))
+	}
 }

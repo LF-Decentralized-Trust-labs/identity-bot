@@ -43,8 +43,8 @@ func TestNoFoundingIsOfferedWhileAnotherKindIsUnderWay(t *testing.T) {
 	}
 }
 
-// A store that holds a live founding when it is upgraded through migrations
-// 65 and 66 keeps it live, as a founding, with no refusal.
+// A store that holds a live founding when it is upgraded through migration
+// 65 and those after it keeps it live, as a founding, with no refusal.
 func TestALiveFoundingSurvivesTheUpgradeThatGivesExchangesAKind(t *testing.T) {
 	db := freshDatabase(t)
 	if err := applyMigrationsUpTo(db, 64); err != nil {

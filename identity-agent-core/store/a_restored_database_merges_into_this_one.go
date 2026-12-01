@@ -59,10 +59,15 @@ type ImportReport struct {
 // ImportSnapshotReport is ImportSnapshot, and also reports what it kept.
 func (s *SQLiteStore) ImportSnapshotReport(path string) (ImportReport, error) {
 	var report ImportReport
-	return report, s.importSnapshot(path, &report)
+	return report, s.importSnapshot(path, &report, false)
 }
 
-func (s *SQLiteStore) importSnapshot(path string, report *ImportReport) error {
+// importSnapshot copies a backed-up database into this one. A restore copies
+// only the exchanges that ended: an exchange still live in the backup belongs
+// to the machine the backup was made on, and copied here it would replace this
+// machine's own (one exchange is live at a time). A put-back (everyRow) is
+// this machine's own database as it was, and copies every row.
+func (s *SQLiteStore) importSnapshot(path string, report *ImportReport, everyRow bool) error {
 	// A restore brings an identity with it, and a machine being founded takes
 	// no identity but the one its founding commits.
 	if _, err := s.LiveFoundingExchange(); err == nil {
@@ -188,6 +193,12 @@ func (s *SQLiteStore) importSnapshot(path string, report *ImportReport) error {
 		}
 		if o.name == "machine_owner_identities" || o.name == "owner_log_reservations" {
 			continue // merged by mergeOwnerLogs, with the logs they describe
+		}
+		if o.name == "founding_exchanges" && !everyRow {
+			if err := copyEndedExchanges(ctx, tx, conn); err != nil {
+				return err
+			}
+			continue
 		}
 		if err := copyTable(ctx, tx, conn, o.name, shadow[o.name]); err != nil {
 			return err
@@ -460,6 +471,28 @@ func createIfAbsent(ctx context.Context, tx *sql.Tx, conn *sql.Conn, o object) e
 	}
 	if err := execOneStatementTx(ctx, tx, o.ddl, o.name); err != nil {
 		return fmt.Errorf("recreate %s from the backup: %w", o.name, err)
+	}
+	return nil
+}
+
+// copyEndedExchanges copies the backup's exchanges that ended, and none that
+// this database already holds.
+func copyEndedExchanges(ctx context.Context, tx *sql.Tx, conn *sql.Conn) error {
+	live, err := columnsOn(ctx, conn, "main", "founding_exchanges")
+	if err != nil {
+		return err
+	}
+	backed, err := columnsOn(ctx, conn, "restored", "founding_exchanges")
+	if err != nil {
+		return err
+	}
+	cols := strings.Join(sharedColumns(backed, live), ", ")
+	if cols == "" {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`INSERT OR IGNORE INTO main.founding_exchanges (%s)
+		SELECT %s FROM restored.founding_exchanges WHERE live IS NULL`, cols, cols)); err != nil {
+		return fmt.Errorf("restore the founding_exchanges table: %w", err)
 	}
 	return nil
 }

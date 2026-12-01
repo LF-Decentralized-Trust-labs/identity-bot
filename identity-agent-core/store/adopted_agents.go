@@ -148,21 +148,21 @@ func (s *SQLiteStore) SaveAdoptedAgent(a AdoptedAgent) error {
 // proved itself. Unlike a later adoption attempt, which leaves those as the
 // adoption settled them, a restore is a new ceremony on new hardware, and the
 // old values describe a machine that is gone. Nothing else of the record
-// changes.
-func (s *SQLiteStore) MoveAdoptedAgent(aid, url, measurement string, sealed bool) error {
+// changes. A device that held no record of the identity gains one, as a.
+func (s *SQLiteStore) MoveAdoptedAgent(a AdoptedAgent) error {
 	proved := 0
-	if sealed {
+	if a.Sealed {
 		proved = 1
 	}
 	res, err := s.db.Exec(`UPDATE adopted_agents SET url = ?, measurement = ?, sealed = ? WHERE aid = ?`,
-		url, measurement, proved, aid)
+		a.URL, a.Measurement, proved, a.AID)
 	if err != nil {
 		return fmt.Errorf("could not record where the restored identity runs: %w", err)
 	}
-	if n, _ := res.RowsAffected(); n != 1 {
-		return fmt.Errorf("no record of %s to move", aid)
+	if n, _ := res.RowsAffected(); n == 1 {
+		return nil
 	}
-	return nil
+	return s.SaveAdoptedAgent(a)
 }
 
 // ListAdoptedAgents returns every machine this identity has adopted, newest

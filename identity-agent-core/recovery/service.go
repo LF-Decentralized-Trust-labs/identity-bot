@@ -110,6 +110,10 @@ type Session struct {
 	// tip of the identity's witnessed log the owner approved. The recovery
 	// rotation is made from that tip and no other.
 	ApprovedTip string `json:"approved_tip,omitempty"`
+	// PuttingBack is, for a restore by approval being ended, the code it was
+	// refused with, written before anything is put back. A session so marked
+	// is never carried on: a restart finishes putting it back.
+	PuttingBack string `json:"putting_back,omitempty"`
 }
 
 // VerifyRequest opens and validates an archive without persisting state.
@@ -445,7 +449,7 @@ func (s *Service) GetSession(id string) (*Session, error) {
 	defer s.mu.Unlock()
 	rec, ok := s.sessions[id]
 	if !ok {
-		return nil, fmt.Errorf("recovery session not found")
+		return nil, ErrNoSuchSession
 	}
 	sess := rec.Session
 	// A finished session keeps the state it finished in. This ran
@@ -472,7 +476,11 @@ func (s *Service) RecordRotation(sessionID string, result RotationResult) (*Sess
 	rec, ok := s.sessions[sessionID]
 	if !ok {
 		s.mu.Unlock()
-		return nil, fmt.Errorf("recovery session not found")
+		return nil, ErrNoSuchSession
+	}
+	if rec.Session.ApprovedTip != "" {
+		s.mu.Unlock()
+		return nil, ErrDrivenByItsExchange
 	}
 	s.Rotation.MarkCompleted(sessionID, result)
 	rec.Session.RotationDone = true
@@ -511,7 +519,11 @@ func (s *Service) Cancel(sessionID string) (*Session, error) {
 	rec, ok := s.sessions[sessionID]
 	if !ok {
 		s.mu.Unlock()
-		return nil, fmt.Errorf("recovery session not found")
+		return nil, ErrNoSuchSession
+	}
+	if rec.Session.ApprovedTip != "" {
+		s.mu.Unlock()
+		return nil, ErrDrivenByItsExchange
 	}
 	if rec.Session.State == SessionActivated {
 		s.mu.Unlock()
@@ -623,7 +635,11 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 	rec, ok := s.sessions[sessionID]
 	if !ok {
 		s.mu.Unlock()
-		return nil, fmt.Errorf("recovery session not found")
+		return nil, ErrNoSuchSession
+	}
+	if rec.Session.ApprovedTip != "" {
+		s.mu.Unlock()
+		return nil, ErrDrivenByItsExchange
 	}
 	// One activation at a time. Two at once would each import the archive and
 	// each rotate, so the second is refused while the first runs.

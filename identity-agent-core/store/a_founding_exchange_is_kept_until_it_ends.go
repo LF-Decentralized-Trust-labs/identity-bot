@@ -124,6 +124,57 @@ type FoundingExchange struct {
 	StatusKey []byte
 }
 
+// RestoreApproval is what an owner's device keeps of a restore it approved a
+// machine to make: public values only, enough to ask the machine what became
+// of it and to record where the identity then runs.
+type RestoreApproval struct {
+	ExchangeID, IdentityAID, OwnerAID, Origin, BackupSigningKey string
+	ArchiveMadeAt, Measurement, ApprovedAt                       string
+	Development                                                  bool
+}
+
+// KeepRestoreApproval keeps what a device approved; the same exchange again
+// replaces it.
+func (s *SQLiteStore) KeepRestoreApproval(a RestoreApproval) error {
+	dev := 0
+	if a.Development {
+		dev = 1
+	}
+	_, err := s.db.Exec(`INSERT OR REPLACE INTO restore_approvals (exchange_id, identity_aid, owner_aid, origin,
+		backup_signing_key, archive_made_at, measurement, development, approved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.ExchangeID, a.IdentityAID, a.OwnerAID, a.Origin, a.BackupSigningKey, a.ArchiveMadeAt, a.Measurement, dev, a.ApprovedAt)
+	if err != nil {
+		return fmt.Errorf("could not keep what was approved: %w", err)
+	}
+	return nil
+}
+
+// RestoreApprovalOf is what this device approved for an exchange, or
+// ErrNoSuchExchange.
+func (s *SQLiteStore) RestoreApprovalOf(id string) (*RestoreApproval, error) {
+	var a RestoreApproval
+	var dev int
+	err := s.db.QueryRow(`SELECT exchange_id, identity_aid, owner_aid, origin, backup_signing_key, archive_made_at,
+		measurement, development, approved_at FROM restore_approvals WHERE exchange_id = ?`, id).Scan(&a.ExchangeID,
+		&a.IdentityAID, &a.OwnerAID, &a.Origin, &a.BackupSigningKey, &a.ArchiveMadeAt, &a.Measurement, &dev, &a.ApprovedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNoSuchExchange
+	}
+	if err != nil {
+		return nil, fmt.Errorf("could not read what was approved: %w", err)
+	}
+	a.Development = dev == 1
+	return &a, nil
+}
+
+// ForgetRestoreApprovals forgets what was approved for an exchange, and every
+// approval made before olderThan.
+func (s *SQLiteStore) ForgetRestoreApprovals(id string, olderThan time.Time) error {
+	_, err := s.db.Exec(`DELETE FROM restore_approvals WHERE exchange_id = ? OR approved_at < ?`,
+		id, olderThan.UTC().Format(time.RFC3339))
+	return err
+}
+
 // Live reports whether the exchange has not ended.
 func (e FoundingExchange) Live() bool {
 	return e.State == ExchangeOffered || e.State == ExchangePrepared || e.State == ExchangeCommitting
@@ -413,6 +464,23 @@ func (s *SQLiteStore) MoveExchange(id, from, to string) error {
 	return s.durablyLocking("founding_exchanges", false, func(tx *sql.Tx) error {
 		res, err := tx.Exec(`UPDATE founding_exchanges SET state = ? WHERE exchange_id = ? AND state = ? AND live = 1 AND kind != ?`,
 			to, id, from, ExchangeKindFounding)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return ErrExchangeMoved
+		}
+		return nil
+	})
+}
+
+// BeginRestoring moves a restore exchange from opening to restoring and keeps
+// with it the owner's approval text, which names the tip of the identity's
+// log the restore rotates from. It is erased when the exchange ends.
+func (s *SQLiteStore) BeginRestoring(id, approvalText string) error {
+	return s.durablyLocking("founding_exchanges", false, func(tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE founding_exchanges SET state = 'restoring', signed_text = ?
+			WHERE exchange_id = ? AND state = 'opening' AND live = 1 AND kind = ?`, approvalText, id, ExchangeKindRestoreIdentity)
 		if err != nil {
 			return err
 		}

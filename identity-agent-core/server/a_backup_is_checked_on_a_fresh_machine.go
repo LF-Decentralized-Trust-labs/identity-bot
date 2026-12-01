@@ -449,7 +449,9 @@ func (s *CoreServer) handleRestoreApprove(w http.ResponseWriter, r *http.Request
 	if run.kind == store.ExchangeKindBackupCheck {
 		s.markTheCheckSpent()
 	}
-	go s.carryOnWithTheCheck(run, approval, sealed)
+	// Counted as the server's background work, so stopping the server waits
+	// for it rather than leaving it writing into the data directory.
+	s.inRestoreWork(func() { s.carryOnWithTheCheck(run, approval, sealed) })
 	writeJSONStatus(w, http.StatusAccepted, map[string]any{"state": restoreStateOpening})
 }
 
@@ -621,18 +623,21 @@ type parsedRecordEvent struct {
 	Kt json.RawMessage `json:"kt"`
 }
 
-// recordEvent reads a key event from a record: its event_json, or the
-// published bytes.
+// recordEvent reads a key event from a record: its published bytes, or, for a
+// record that carries none, its event_json.
 func recordEvent(rec map[string]interface{}) parsedRecordEvent {
 	var ev parsedRecordEvent
-	if js, ok := rec["event_json"].(string); ok && js != "" {
-		_ = json.Unmarshal([]byte(js), &ev)
-		return ev
-	}
-	if b64, ok := rec["raw_bytes_b64"].(string); ok {
+	// The signed bytes first: they are what the log's verification checked.
+	// The text a sender writes beside them is not, so a threshold read from it
+	// could be any the sender liked.
+	if b64, ok := rec["raw_bytes_b64"].(string); ok && b64 != "" {
 		if raw, err := base64.StdEncoding.DecodeString(b64); err == nil {
 			_ = json.Unmarshal(raw, &ev)
+			return ev
 		}
+	}
+	if js, ok := rec["event_json"].(string); ok && js != "" {
+		_ = json.Unmarshal([]byte(js), &ev)
 	}
 	return ev
 }
@@ -666,7 +671,7 @@ func placeInRecords(records []map[string]interface{}, sn string) (backup.KeyLogP
 // --- the check ---
 
 // carryOnWithTheCheck runs steps 6 to 8 of a check run and answers. Witnesses
-// that do not answer are waited for, up to restoreWitnessWait.
+// that do not answer are waited for, up to restoreCheckWitnessWait.
 func (s *CoreServer) carryOnWithTheCheck(run *restoreRun, approval *restoreApproval, sealed []byte) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -1034,11 +1039,14 @@ func (s *CoreServer) endRestoreExchangesLeftByARestart() {
 		return
 	}
 	_ = os.RemoveAll(filepath.Join(s.DataDir, "restore-scratch"))
+	// First every put-back a stop interrupted: it may put back the exchange's
+	// own record, so the exchange is read after it.
+	puttingBack := s.finishPuttingBack()
 	ex, err := s.DataStore.LiveExchange()
 	if err != nil || !isARestoreKind(ex.Kind) {
 		return
 	}
-	if s.resumeARestoreGoingLive(ex) {
+	if s.resumeARestoreGoingLive(ex, puttingBack) {
 		return
 	}
 	state, code := restoreStateExpired, ""

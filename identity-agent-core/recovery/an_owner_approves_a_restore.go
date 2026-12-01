@@ -19,6 +19,31 @@ func SessionIDFor(exchangeID string) string {
 
 var restoreByApprovalSessions = uuid.MustParse("6f1c2a52-7d0e-4c55-9a43-1f8e2b7c9d10")
 
+// ErrNoSuchSession is a session this machine does not hold.
+var ErrNoSuchSession = errors.New("recovery session not found")
+
+// ErrDrivenByItsExchange refuses to finish, cancel or record a rotation for a
+// restore by an owner's approval through the recovery routes: only its
+// exchange carries it on or ends it, so that what its exchange says is what
+// the machine holds.
+var ErrDrivenByItsExchange = errors.New("this restore was approved by an owner through an exchange, and only that exchange carries it on")
+
+// ErrMachineHoldsAnIdentity refuses a restore by approval on a machine that
+// already holds an identity: nothing a refusal puts back could be told apart
+// from what was there.
+var ErrMachineHoldsAnIdentity = errors.New("this machine already holds an identity, so it takes no restore by approval")
+
+// AbandonedByAnOwner is the code an approved restore that an owner abandoned
+// through the recovery routes is put back with.
+const AbandonedByAnOwner = "abandoned"
+
+// ErrPuttingBack refuses to carry on a restore whose put-back has begun.
+type ErrPuttingBack struct{ Code string }
+
+func (e *ErrPuttingBack) Error() string {
+	return "this restore was refused (" + e.Code + ") and what it wrote is being put back"
+}
+
 // ErrImportInterrupted is a restore whose import began and was not recorded
 // as finished: the machine stopped part-way through it. It cannot be carried
 // on without its archive opened again, and is ended (EndApproved).
@@ -31,14 +56,18 @@ var ErrImportInterrupted = errors.New("this restore's import was interrupted, so
 // import, the recovery rotation and its receipts, each stage written down
 // before the next. approvedTip is the digest of the tip of the identity's
 // witnessed log the owner approved; the rotation is made from it and no
-// other. raw is kept as the session's archive, ciphertext only.
+// other. The session keeps no archive: an approved restore is never imported
+// again, and is carried on past its import or ended.
 //
 // It answers as Activate does: a session finished, a wait the caller asks
 // again about with Resume, or a refusal. id is the session's, from
 // SessionIDFor. A restore whose session has no stage when this answers did
 // not import anything, or did not finish its import, and cannot be asked
 // again (Stage).
-func (s *Service) RestoreApproved(id string, raw []byte, payload *RestoredPayload, approvedTip string) (*Session, error) {
+func (s *Service) RestoreApproved(id string, payload *RestoredPayload, approvedTip string) (*Session, error) {
+	if !s.holdsNoIdentityRecord() {
+		return nil, ErrMachineHoldsAnIdentity
+	}
 	if err := VerifyOwnKeyLog(payload, s.OwnKeyFrom); err != nil {
 		return nil, err
 	}
@@ -63,7 +92,7 @@ func (s *Service) RestoreApproved(id string, raw []byte, payload *RestoredPayloa
 		ArchiveCreatedAt: payload.Manifest.CreatedAt, PairwiseChecks: pairwise.Checked,
 		PairwiseUnchecked: pairwise.NotChecked, PairwiseNotReproduced: pairwise.NotReproduced,
 	}
-	rec := &sessionRecord{Session: sess, Archive: raw}
+	rec := &sessionRecord{Session: sess}
 	s.mu.Lock()
 	if _, held := s.sessions[id]; held {
 		s.mu.Unlock()
@@ -98,7 +127,12 @@ func (s *Service) Resume(id string) (*Session, error) {
 	rec, ok := s.sessions[id]
 	if !ok {
 		s.mu.Unlock()
-		return nil, fmt.Errorf("recovery session not found")
+		return nil, ErrNoSuchSession
+	}
+	if rec.Session.PuttingBack != "" {
+		code := rec.Session.PuttingBack
+		s.mu.Unlock()
+		return nil, &ErrPuttingBack{Code: code}
 	}
 	if s.activating[id] {
 		s.mu.Unlock()
@@ -132,8 +166,25 @@ func (s *Service) Stage(id string) (string, bool) {
 	return rec.Session.Stage, true
 }
 
+// PuttingBack is every restore by approval whose put-back has begun and not
+// finished, by session: a machine that stopped part-way through one finishes it
+// when it starts (EndApproved with the code it was marked with).
+func (s *Service) PuttingBack() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[string]string{}
+	for id, rec := range s.sessions {
+		if rec.Session.PuttingBack != "" {
+			out[id] = rec.Session.PuttingBack
+		}
+	}
+	return out
+}
+
 // EndApproved ends a restore by an owner's approval that will not finish,
-// wherever it stopped. What its import wrote is put back, from what was kept
+// wherever it stopped, refused with code. The code is written to the session
+// before anything is put back, so a machine that stops part-way through never
+// carries the restore on: it finishes the put-back when it starts. What its import wrote is put back, from what was kept
 // just before the import wrote anything, so the machine is as it began: no
 // identity, and the root seed of its own it held before. A restore that wrote
 // nothing is only forgotten. It answers nil where this machine holds no such
@@ -145,7 +196,7 @@ func (s *Service) Stage(id string) (string, bool) {
 // derived from it), so the import keeps that seed and this puts it back. And a
 // failed import, or a restore stopped before its import was recorded, is put
 // back too, where Abandon refuses both.
-func (s *Service) EndApproved(id string) error {
+func (s *Service) EndApproved(id, code string) error {
 	s.mu.Lock()
 	rec, ok := s.sessions[id]
 	if !ok {
@@ -160,6 +211,21 @@ func (s *Service) EndApproved(id string) error {
 	s.mu.Unlock()
 	if sess.ApprovedTip == "" {
 		return &ErrCannotAbandon{Why: "it is not a restore by an owner's approval"}
+	}
+	if sess.PuttingBack == "" {
+		if code == "" {
+			code = "interrupted"
+		}
+		s.mu.Lock()
+		rec.Session.PuttingBack = code
+		rec.Archive = nil
+		s.mu.Unlock()
+		if err := s.writeSession(rec); err != nil {
+			s.mu.Lock()
+			rec.Session.PuttingBack = ""
+			s.mu.Unlock()
+			return fmt.Errorf("could not record that this restore is being put back: %w", err)
+		}
 	}
 	_, err := os.Stat(filepath.Join(s.beforeDir(id), "record.json"))
 	switch {

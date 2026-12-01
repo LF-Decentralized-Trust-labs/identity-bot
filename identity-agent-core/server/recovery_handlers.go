@@ -256,8 +256,13 @@ func (s *CoreServer) handleRecoveryRotation(w http.ResponseWriter, r *http.Reque
 	}
 	// The session first: a rotation is not undone, so none is made for a
 	// recovery that is not there to record it.
-	if _, err := s.recoveryService().GetSession(sessionID); err != nil {
+	if sess, err := s.recoveryService().GetSession(sessionID); err != nil {
 		writeError(w, http.StatusNotFound, "Session not found", err.Error())
+		return
+	} else if sess.ApprovedTip != "" {
+		// A restore by an owner's approval makes its own rotation, from the
+		// tip the owner approved, and only its exchange carries it on.
+		writeError(w, http.StatusConflict, "Carried on by its exchange", recovery.ErrDrivenByItsExchange.Error())
 		return
 	}
 
@@ -843,6 +848,9 @@ func statusForActivateError(err error) int {
 	if secureenclave.IsRootSeedRefusal(err) {
 		return http.StatusPreconditionFailed
 	}
+	if errors.Is(err, recovery.ErrDrivenByItsExchange) {
+		return http.StatusConflict
+	}
 	switch err.(type) {
 	case *recovery.ErrCancelWindowActive:
 		return http.StatusConflict
@@ -1154,6 +1162,10 @@ func (s *CoreServer) restoredRotationIsReceipted(aid string) (bool, string, erro
 	events, err := s.DataStore.GetEvents(aid)
 	if err != nil {
 		return false, "", fmt.Errorf("the restored key log could not be read: %w", err)
+	}
+	if len(events) == 0 {
+		// Nothing restored is nothing receipted.
+		return false, "", fmt.Errorf("this machine holds no key log of %s", aid)
 	}
 	presented := ownLogForVerification(events)
 	keys := witness.WitnessKeysInForce(presented)

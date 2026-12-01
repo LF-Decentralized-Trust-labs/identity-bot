@@ -1439,6 +1439,25 @@ ALTER TABLE founding_exchanges ADD COLUMN refusal TEXT NOT NULL DEFAULT '';
 		SQL: `
 ALTER TABLE founding_exchanges ADD COLUMN status_key BLOB;
 `},
+	{
+		Version:     69,
+		Description: "An owner's device keeps what it approved a machine to restore, so it learns the outcome after it restarts",
+		SQL: `
+-- ADR-029 Amendment 8. Public values only: no content key, nothing secret.
+-- A row is removed once the device has learned the outcome, or once it is
+-- older than a restore can take.
+CREATE TABLE IF NOT EXISTS restore_approvals (
+    exchange_id        TEXT PRIMARY KEY,
+    identity_aid       TEXT NOT NULL,
+    owner_aid          TEXT NOT NULL,
+    origin             TEXT NOT NULL,
+    backup_signing_key TEXT NOT NULL,
+    archive_made_at    TEXT NOT NULL DEFAULT '',
+    measurement        TEXT NOT NULL DEFAULT '',
+    development        INTEGER NOT NULL DEFAULT 0,
+    approved_at        TEXT NOT NULL
+);
+`},
 }
 
 // execMigration runs a migration's SQL. A migration that is one ALTER TABLE ... ADD

@@ -70,8 +70,10 @@ func (w *aCheckWorld) restartedFresh(t *testing.T) {
 // and not the identity's, nothing proved as the identity at any point before
 // its rotation is receipted, the offer's signing key erased, the machine not
 // spent, and the expectation it was told kept, so the same carrier can begin
-// again. Each failure is made through the real routes, with the step's own
-// hook wrapped only to time it.
+// again. The restore runs through the real routes. Three steps fail by
+// replacing that step's hook with one that refuses (the witnessed log read,
+// the rotation, the receipts); one wraps the hook to move the log first; one
+// fails a real database write; one sends a wrong content key.
 func TestARefusedRestoreLeavesTheMachineAsItBegan(t *testing.T) {
 	duplicity := &recovery.ErrDuplicitousHistory{Duplicity: recovery.Duplicity{At: 1, Why: "a rival event"}}
 	cases := []struct {
@@ -303,6 +305,9 @@ func TestARestartPartWayThroughTheImportEndsItInterrupted(t *testing.T) {
 	svc := w.fresh.recoveryService()
 	stopped := make(chan struct{})
 	never := make(chan struct{})
+	// The stopped goroutine never ends, as on a machine that stopped: the
+	// test does not wait for it.
+	w.patience = 0
 	svc.AdoptWitnessedLog = func(string) (*recovery.BeyondBackup, error) {
 		close(stopped)
 		<-never // the machine stopped here

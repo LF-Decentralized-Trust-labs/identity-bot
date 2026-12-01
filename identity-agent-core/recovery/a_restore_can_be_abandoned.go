@@ -120,7 +120,13 @@ func (s *Service) Abandon(id string) error {
 	rec, ok := s.sessions[id]
 	if !ok {
 		s.mu.Unlock()
-		return fmt.Errorf("recovery session not found")
+		return ErrNoSuchSession
+	}
+	if rec.Session.ApprovedTip != "" {
+		// Its exchange learns of it from what the machine then holds
+		// (abandoned).
+		s.mu.Unlock()
+		return s.EndApproved(id, AbandonedByAnOwner)
 	}
 	if s.activating[id] {
 		s.mu.Unlock()
