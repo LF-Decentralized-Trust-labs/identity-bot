@@ -19,23 +19,42 @@
 
 ## Summary
 
-<!-- One sentence that expands the title by a single notch: the title says the
-     outcome, this says the same thing with just enough substance that somebody can
-     tell whether it concerns them. State what the change does, in the present
-     tense, as a fact about the software once this merges.
+<!-- Two sentences: where the change sits, then what it does.
 
-         <What the change now does.>
+         <The capability this touches, and what it does for a person.>
+         <What the code does once this pull request merges, stated as fact.>
 
-     Plain text. A second sentence only when one cannot carry it; never a third.
+     The first sentence places the change. A reader often does not know which
+     part of the Identity Agent a pull request belongs to, so name the capability
+     as a person knows it (backups, setting up a rented machine, signing in to a
+     website, two Identity Agents reaching each other through a URL relay) and
+     what it does for them. Go up only as far as the change needs to make sense.
+     Never open with a function, file, pin or ADR number; those go under What
+     This Is.
 
-     Do not write a before-and-after. "It used to do X, now it does Y" is two facts
-     where one is wanted, and it spends the first half of the sentence on code that
-     is about to stop existing. What was wrong belongs under Why.
+     The second sentence says what this pull request does to it. The test: could
+     it be the title, if the title had room?
 
-     A summary that names only the problem is the other mistake, and a worse one:
-     the reader cannot tell whether this PR causes that problem, fixes it, or merely
-     describes it. The test: could this sentence be the title, if the title had room?
-     If it reads like the opening of Why, it is the wrong shape. -->
+     For example: "URL relays let two Identity Agents reach each other, and what
+     passes through them must stay encrypted. This pull request changes which key
+     encrypts each message, so a relay can never read one."
+
+     Plain text. A third sentence only for a short example that makes it concrete.
+
+     The Summary is about the result, not a before-and-after: what is wrong on
+     main today belongs under Why. A summary that names only the problem is the
+     other mistake: the reader cannot tell whether this pull request causes that
+     problem, fixes it, or merely describes it.
+
+     WHICH CODE EACH SENTENCE DESCRIBES. This whole page is read as describing
+     the code in this pull request, so a sentence about the code after the merge
+     needs no marker. A sentence about the code on main before the merge must say
+     so ("Currently, on main, ..."), and the turn to the fix must be just as plain
+     ("With this pull request, ..."). A word like "now" or "no longer" is fine
+     once the reader knows which side of the merge it is on, and unclear standing
+     alone. The test: for every sentence about behaviour, could a reader who has
+     not seen the diff tell whether it describes main today or main after this
+     merge? -->
 
 ## What This Is
 
@@ -45,9 +64,22 @@
 
 ## Why
 
-<!-- One or two plain sentences on why this is worth doing — what it makes
-     possible, or what it costs to leave alone. This is where what was wrong goes,
-     since the Summary states only what the change does. Don't repeat the Summary. -->
+<!-- Two things, the use case first:
+     - The use case. Who needs this and what they are trying to do, as one
+       concrete example a general person or developer could have: "Ann keeps her
+       key on her phone and wants to add an AI agent from her laptop." Say what
+       that person cannot do, or what goes wrong for them, on main today.
+     - The technical reason. What is wrong in the code on main today, said so
+       plainly ("Currently, on main, ..."), or what it costs to leave alone.
+     The example must be one that can actually happen: check where each part
+     runs and where each key lives before writing it. Don't repeat the Summary. -->
+
+## How This Came About
+
+<!-- The immediate history: what started this work. An earlier pull request it
+     follows up, an issue, an ADR, a failure anybody could hit. One to three
+     sentences, naming it so the reviewer can open it. Not a history of the
+     investigation. -->
 
 ## Affected
 
@@ -83,7 +115,7 @@
 ## Testing
 
 <!-- What you ran and what you saw. For a change in behaviour, name the case that
-     would have failed before. "The tests pass" on its own is not evidence.
+     fails on main and passes with this pull request. "The tests pass" on its own is not evidence.
      Say plainly what you did not test, and why.
 
      DO NOT REPORT A KNOWN FAILURE THAT IS NOT YOURS. A pre-existing red test
@@ -93,8 +125,8 @@
      or log it once and say nothing further.
 
      COUNTS ARE NOT EVIDENCE. "28 of 29 packages pass" is the same sentence on
-     every pull request and reads as a standing fault. Name the case that would
-     have failed before, and what you did not test. Nothing else earns a line. -->
+     every pull request and reads as a standing fault. Name the case that fails
+     on main and passes with this pull request, and what you did not test. Nothing else earns a line. -->
 
 <!-- Optional, one line each, no heading. Delete the ones that don't apply.
 
