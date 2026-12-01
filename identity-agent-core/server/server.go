@@ -253,6 +253,10 @@ type CoreServer struct {
 	// for. Empty means no policy, which is refused rather than read as "any" —
 	// see acceptableMeasurement.
 	AcceptedMeasurements [][]byte
+	// MinimumTCB is the firmware level this owner's device accepts beside each
+	// measurement, by its lowercase hex, for a restore by approval. Empty means
+	// the device's list names none.
+	MinimumTCB map[string]secureenclave.ReportedTCB
 
 	// measurementPolicy, when set, decides the policy at the moment of each
 	// adoption (see currentMeasurements); AcceptedMeasurements is then unused.
@@ -883,6 +887,7 @@ func (s *CoreServer) Start() error {
 	// a commit that stopped partway is finished, and a prepared founding is
 	// ended at its expiry from here on.
 	s.resumeFoundingExchange()
+	s.endRestoreExchangesLeftByARestart()
 
 	if s.UpdateService != nil {
 		healthURL := fmt.Sprintf("http://127.0.0.1:%d/api/health", s.Port)
@@ -1482,6 +1487,8 @@ func (s *CoreServer) buildRouterOf(addons []Addon, extras []func(chi.Router)) ch
 		s.serviceProviderRoutes(r)
 		s.mountBackupRoutes(r)
 		s.mountRecoveryRoutes(r)
+		s.mountRestoreRoutes(r)
+		s.mountRestoreDeviceRoutes(r)
 		r.Get("/ws/events", s.handleWebSocketEvents)
 
 		s.mountLoginRoutes(r)

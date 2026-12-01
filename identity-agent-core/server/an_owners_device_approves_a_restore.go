@@ -1,0 +1,647 @@
+package server
+
+// The owner's device's side of a restore by an owner's approval (ADR-029
+// Amendment 6, contracts/recovery/recovery-exchange.md, "The owner's device, in
+// order").
+//
+// The device reads the code a carrier shows, fetches the offer from the
+// machine itself with its own nonce, and checks, in order and before it
+// releases anything: the archive's header; the machine (the one attestation
+// check, chain last, against the restore binding and the nonce); that it owns
+// the identity, from both logs; the identity's log from its witnesses and the
+// archive's signature at index 0 under the key in force at its place; and that
+// its own owner seal key opens the archive. It then answers what a screen shows
+// and holds the content key in memory until the person approves or declines.
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	keri "github.com/grapeid/keri-go"
+
+	"identity-agent-core/backup"
+	"identity-agent-core/drivers"
+	"identity-agent-core/iacrypto"
+	"identity-agent-core/login"
+	"identity-agent-core/ownership"
+	"identity-agent-core/secureenclave"
+	"identity-agent-core/store"
+)
+
+// restoreLook is one code a person scanned, as the device checked it, kept in
+// memory only.
+type restoreLook struct {
+	ID         string
+	origin     string
+	offer      restoreOffer
+	manifest   backup.Manifest
+	owner      store.MachineOwnerIdentity
+	contentKey []byte
+	witnessed  backup.KeyLogPlace
+	created    time.Time
+}
+
+var restoreLooksOf sync.Map // *CoreServer -> *sync.Map of id -> *restoreLook
+
+func (s *CoreServer) restoreLooks() *sync.Map {
+	v, _ := restoreLooksOf.LoadOrStore(s, &sync.Map{})
+	return v.(*sync.Map)
+}
+
+// restoreHTTP is how the device reaches a machine. A variable so a test can
+// point it at a test server.
+var restoreHTTP = &http.Client{Timeout: 30 * time.Second}
+
+func (s *CoreServer) mountRestoreDeviceRoutes(r chi.Router) {
+	r.Post("/restore/device/look", s.handleRestoreLook)
+	r.Post("/restore/device/approve", s.handleRestoreDeviceApprove)
+	r.Post("/restore/device/decline", s.handleRestoreDeviceDecline)
+	r.Post("/restore/device/outcome", s.handleRestoreDeviceOutcome)
+}
+
+// restoreConsent is what the consent call answers for a screen to show.
+type restoreConsent struct {
+	LookID           string `json:"look_id"`
+	Purpose          string `json:"purpose"`
+	Identifier       string `json:"identifier"`
+	ArchiveMadeAt    string `json:"archive_made_at"`
+	ChangedAfter     bool   `json:"changed_after"`
+	NewerArchiveSeen string `json:"newer_archive_seen,omitempty"`
+	MachineOrigin    string `json:"machine_origin"`
+	Measurement      string `json:"measurement"`
+	MatchNumber      string `json:"match_number"`
+	DevelopmentOnly  bool   `json:"development_attestation,omitempty"`
+}
+
+func (s *CoreServer) handleRestoreLook(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Code string `json:"code"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRestoreRequest)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid request", err.Error())
+		return
+	}
+	look, consent, err := s.lookAtARestore(body.Code)
+	if err != nil {
+		var rr *restoreRefusal
+		if !errors.As(err, &rr) {
+			rr = refusedAs("internal", "%v", err)
+		}
+		// A refusal after the device knows it owns the identity is said to the
+		// machine too, signed, so the carrier can say why.
+		if look != nil && look.owner.AID != "" {
+			_ = s.declineTo(look, rr.Code)
+		}
+		writeRestoreRefusal(w, http.StatusUnprocessableEntity, rr)
+		return
+	}
+	s.restoreLooks().Store(look.ID, look)
+	writeJSON(w, consent)
+}
+
+// lookAtARestore is the device's steps 1 to 7.
+func (s *CoreServer) lookAtARestore(code string) (*restoreLook, *restoreConsent, error) {
+	origin, exchangeID, err := readRestoreCode(code)
+	if err != nil {
+		return nil, nil, refusedAs("origin_mismatch", "%v", err)
+	}
+	nonce := randomB64url()
+	offer, err := fetchRestoreOffer(origin, exchangeID, nonce)
+	if err != nil {
+		return nil, nil, err
+	}
+	if offer.MachineOrigin != origin || offer.ExchangeID != exchangeID {
+		return nil, nil, refusedAs("origin_mismatch", "the offer is not the code's machine or exchange")
+	}
+	offer.nonce = nonce
+	look := &restoreLook{ID: randomB64url(), origin: origin, offer: *offer, created: time.Now()}
+
+	// Step 1: the header.
+	header, err := base64.StdEncoding.DecodeString(offer.HeaderB64)
+	if err != nil {
+		return nil, nil, refusedAs("header_not_canonical", "the header is unreadable")
+	}
+	if d, _ := backup.HeaderDigest(header); d != offer.HeaderDigest {
+		return nil, nil, refusedAs("header_not_canonical", "the header is not the one its digest names")
+	}
+	arch := &backup.ArchiveFile{RawManifest: header}
+	if err := json.Unmarshal(header, &arch.Manifest); err != nil {
+		return nil, nil, refusedAs("header_not_canonical", "%v", err)
+	}
+	if err := backup.HeaderIsCanonical(arch); err != nil {
+		return nil, nil, refusedAs("header_not_canonical", "%v", err)
+	}
+	if err := backup.CheckEligible(arch.Manifest); err != nil {
+		if errors.Is(err, backup.ErrNotEligibleForApproval) {
+			return nil, nil, refusedAs("archive_not_eligible", "%v", err)
+		}
+		return nil, nil, refusedAs("archive_needs_more_than_an_owner", "%v", err)
+	}
+	m := arch.Manifest
+	look.manifest = m
+
+	// Step 2: the offer and the machine, before anything about the identity
+	// is asked of anybody.
+	expires, err := time.Parse(time.RFC3339, offer.ExpiresAt)
+	if err != nil || time.Now().After(expires) || time.Until(expires) > restoreOfferLife {
+		return nil, nil, refusedAs("offer_expired", "the offer expires at %s", offer.ExpiresAt)
+	}
+	binding, err := iacrypto.RestoreBinding(offer.ExchangeID, offer.Purpose, offer.MachineOrigin,
+		offer.RestorePublicKeyB64, offer.BackupSigningKey, offer.HeaderDigest, offer.ExpiresAt)
+	if err != nil || binding != offer.AttestationBinding {
+		return nil, nil, refusedAs("attestation_binding_mismatch", "the offer's binding is not the one its fields give")
+	}
+	report, err := checkTheReport(offer.Attestation,
+		secureenclave.BindReportData(iacrypto.RestoreReportValue(binding, nonce)),
+		s.acceptableMeasurement, s.verifySNPChain, s.minimumTCB)
+	if err != nil {
+		var a *attestationRefusal
+		if errors.As(err, &a) {
+			return nil, nil, refusedAs(a.code, "%v", a.err)
+		}
+		return nil, nil, refusedAs("attestation_chain_invalid", "%v", err)
+	}
+
+	// Step 3: ownership.
+	owner, err := s.ownerIdentityOf(m.IdentityAID)
+	if err != nil {
+		return nil, nil, err
+	}
+	look.owner = owner
+
+	// Step 4: the identity's log, from its witnesses.
+	start, err := s.whereTheIdentityStarted(m.IdentityAID)
+	if err != nil {
+		return look, nil, err
+	}
+	witnessed, err := s.readTheWitnessedLog(m.IdentityAID, start, 1, len(start))
+	if err != nil {
+		return look, nil, witnessedLogRefusal(err)
+	}
+	records := append(start, witnessed.beyond...)
+	place, ok := placeInRecords(records, m.KelSN)
+	if !ok || place.SAID != m.KelSAID {
+		return look, nil, refusedAs("archive_not_in_log", "the identity's log does not hold %s at %s", m.KelSAID, m.KelSN)
+	}
+	text, _ := backup.ArchiveText(m)
+	if _, err := backup.VerifyIdentitySigs(text, m.IdentitySigs, place); errors.Is(err, backup.ErrNotTheMachinesKey) {
+		return look, nil, refusedAs("not_the_machines_key", "%v", err)
+	} else if err != nil {
+		return look, nil, refusedAs("identity_signature_invalid", "%v", err)
+	}
+	kelSN, _ := strconv.ParseUint(m.KelSN, 16, 64)
+	changedAfter := false
+	for _, rec := range records {
+		ev := recordEvent(rec)
+		at, _ := strconv.ParseUint(ev.S, 16, 64)
+		if at <= kelSN {
+			continue
+		}
+		changedAfter = true
+		if e := eventOf(rec); e.establishment() && carriesAnOwnerSeal(e) {
+			return look, nil, refusedAs("ownership_changed", "an establishment event at %d names owners", at)
+		}
+	}
+	tip := recordEvent(records[len(records)-1])
+	look.witnessed = backup.KeyLogPlace{SN: tip.S, SAID: tip.D}
+	ownerLog, _ := json.Marshal(s.kelToPresent(owner.AID))
+	var ownerRecords []map[string]interface{}
+	_ = json.Unmarshal(ownerLog, &ownerRecords)
+	if err := ownedFromBothLogs(records, ownerRecords, owner.AID); err != nil {
+		return look, nil, err
+	}
+
+	// Step 5: the writer, where the device recorded it.
+	if recorded := s.recordedWriterOf(m.IdentityAID); recorded != "" && recorded != m.WriterKeyB64 {
+		return look, nil, refusedAs("writer_key_mismatch", "the archive's writer key is not the one recorded for this identity")
+	}
+
+	// Step 6, M still running, is for a restore that goes live only.
+	if offer.Purpose != restoreRoleCheck {
+		return look, nil, refusedAs("restore_stage_not_built", "a restore that goes live is not built yet")
+	}
+
+	// Step 7: it can open.
+	root, err := secureenclave.LoadRootSeed(s.DataDir)
+	if err != nil {
+		return look, nil, refusedAs("cannot_open", "this device has no root seed: %v", err)
+	}
+	priv, _, err := backup.DeriveOwnerSealKeypair(root, owner.KeyIndex)
+	clear(root)
+	if err != nil {
+		return look, nil, refusedAs("cannot_open", "%v", err)
+	}
+	key, ok := backup.SealedSlotOpensWithKey(m, priv)
+	clear(priv)
+	if !ok {
+		return look, nil, refusedAs("cannot_open", "no owner seal key of this owner identity opens a slot")
+	}
+	if !backup.ContentKeyMatches(m, key) {
+		clear(key)
+		return look, nil, refusedAs("content_key_mismatch", "the opened key does not match the archive's commitment")
+	}
+	look.contentKey = key
+
+	match, _ := iacrypto.RestoreMatchNumber(binding)
+	consent := &restoreConsent{
+		LookID: look.ID, Purpose: offer.Purpose, Identifier: m.IdentityAID, ArchiveMadeAt: m.CreatedAt,
+		ChangedAfter: changedAfter, MachineOrigin: origin, Measurement: report.MeasurementHex(), MatchNumber: match,
+		DevelopmentOnly: report.DebugAllowed(),
+	}
+	if newest := s.newestArchiveSeen(m.IdentityAID); newest != "" && newest > m.CreatedAt {
+		consent.NewerArchiveSeen = newest
+	}
+	return look, consent, nil
+}
+
+// ownerIdentityOf is the owner identity this device holds for an Identity
+// Agent: the one whose log anchors it and that was not given up.
+func (s *CoreServer) ownerIdentityOf(m string) (store.MachineOwnerIdentity, error) {
+	ids, err := s.DataStore.MachineOwnerIdentities()
+	if err != nil {
+		return store.MachineOwnerIdentity{}, refusedAs("internal", "%v", err)
+	}
+	givenUp := false
+	for _, id := range ids {
+		if id.AnchoredM != m {
+			continue
+		}
+		if id.GivenUpFor != "" {
+			givenUp = true
+			continue
+		}
+		return id, nil
+	}
+	if givenUp {
+		return store.MachineOwnerIdentity{}, refusedAs("owner_identity_given_up", "the owner identity this device holds for %s was given up", m)
+	}
+	return store.MachineOwnerIdentity{}, refusedAs("not_an_owner", "this device holds no owner identity that owns %s", m)
+}
+
+// whereTheIdentityStarted is the identity's inception as this device checked
+// it when it founded the identity: the starting point that names its
+// witnesses.
+func (s *CoreServer) whereTheIdentityStarted(m string) ([]map[string]interface{}, error) {
+	attempts, err := s.DataStore.FoundingAttempts()
+	if err != nil {
+		return nil, refusedAs("internal", "%v", err)
+	}
+	for _, a := range attempts {
+		if a.MachineAID == m && len(a.CheckedEvent) > 0 {
+			// Kept as the attachment that followed the event: a count of one
+			// controller signature, then the signature.
+			sig := a.CheckedSignature
+			if strings.HasPrefix(sig, "-AAB") {
+				sig = sig[len("-AAB"):]
+			}
+			return []map[string]interface{}{{
+				"raw_bytes_b64":  base64.StdEncoding.EncodeToString(a.CheckedEvent),
+				"cesr_signature": sig,
+			}}, nil
+		}
+	}
+	return nil, refusedAs("not_an_owner", "this device keeps no record of how %s was founded", m)
+}
+
+// ownedFromBothLogs is ADR-087 decision 3 on the identity's log and the
+// owner identity's.
+func ownedFromBothLogs(machine, owner []map[string]interface{}, ownerAID string) error {
+	mm, err := drivers.SignedMessagesFromRecords(machine)
+	if err != nil {
+		return refusedAs("not_owned", "%v", err)
+	}
+	om, err := drivers.SignedMessagesFromRecords(owner)
+	if err != nil {
+		return refusedAs("owner_log_invalid", "%v", err)
+	}
+	if got := ownership.Check(ownership.Log{Messages: mm}, ownership.Log{Messages: om}, ownership.Options{}); !got.Owned() || got.Owner != ownerAID {
+		return refusedAs("not_owned", "%s: %s", got.Reason, got.Detail)
+	}
+	return nil
+}
+
+// recordedWriterOf is the backup signing key this device recorded for an
+// Identity Agent, or empty.
+func (s *CoreServer) recordedWriterOf(m string) string {
+	agents, err := s.DataStore.ListAdoptedAgents()
+	if err != nil {
+		return ""
+	}
+	for _, a := range agents {
+		if a.AID == m {
+			return a.BackupSigningKeyB64
+		}
+	}
+	return ""
+}
+
+func fetchRestoreOffer(origin, exchangeID, nonce string) (*restoreOffer, error) {
+	resp, err := restoreHTTP.Get(origin + "/api/restore/exchanges/" + exchangeID + "/offer?nonce=" + nonce)
+	if err != nil {
+		return nil, refusedAs("origin_mismatch", "the machine could not be reached at %s: %v", origin, err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxRestoreRequest))
+	if resp.StatusCode != http.StatusOK {
+		return nil, refusedAs("exchange_unknown", "the machine answered %d: %s", resp.StatusCode, raw)
+	}
+	var offer restoreOffer
+	if err := json.Unmarshal(raw, &offer); err != nil {
+		return nil, refusedAs("exchange_unknown", "the offer is unreadable: %v", err)
+	}
+	return &offer, nil
+}
+
+func randomB64url() string {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// --- approve and decline ---
+
+func (s *CoreServer) takeLook(id string) *restoreLook {
+	v, ok := s.restoreLooks().LoadAndDelete(id)
+	if !ok {
+		return nil
+	}
+	return v.(*restoreLook)
+}
+
+func (s *CoreServer) handleRestoreDeviceApprove(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		LookID string `json:"look_id"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRestoreRequest)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid request", err.Error())
+		return
+	}
+	look := s.takeLook(body.LookID)
+	if look == nil {
+		writeError(w, http.StatusNotFound, "Nothing to approve", "look at the code again")
+		return
+	}
+	defer clear(look.contentKey)
+	approvalBody, err := s.sealAndSign(look)
+	if err != nil {
+		writeRestoreRefusal(w, http.StatusUnprocessableEntity, refusedAs(codeOf(err), "%v", err))
+		return
+	}
+	raw, _ := json.Marshal(approvalBody)
+	resp, err := restoreHTTP.Post(look.origin+"/api/restore/approve", "application/json", bytes.NewReader(raw))
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "The machine did not answer", err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	answer, _ := io.ReadAll(io.LimitReader(resp.Body, maxRestoreRequest))
+	s.restoreLooks().Store("approved:"+look.offer.ExchangeID, look)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(resp.StatusCode)
+	_, _ = w.Write(answer)
+}
+
+// sealAndSign seals the content key to the restore key and signs the approval
+// as the owner identity, by the key its log puts in force, at index 0.
+func (s *CoreServer) sealAndSign(look *restoreLook) (*restoreApprovalBody, error) {
+	o, m := look.offer, look.manifest
+	restorePub, err := base64.StdEncoding.DecodeString(o.RestorePublicKeyB64)
+	if err != nil {
+		return nil, refusedAs("sealed_key_mismatch", "the restore key is unreadable")
+	}
+	aad, err := restoreAAD(o.ExchangeID, o.HeaderDigest, look.owner.AID, o.RestorePublicKeyB64)
+	if err != nil {
+		return nil, err
+	}
+	sealed, err := backup.SealContentKey(restorePub, look.contentKey, aad, nil)
+	if err != nil {
+		return nil, refusedAs("sealed_key_mismatch", "%v", err)
+	}
+	digest, _ := backup.SealedKeyDigest(sealed)
+	report, _ := base64.StdEncoding.DecodeString(o.Attestation)
+	parsed, err := secureenclave.ParseSNPReport(report)
+	if err != nil {
+		return nil, refusedAs("attestation_missing", "%v", err)
+	}
+	nonce, err := reportNonceOf(o, parsed)
+	if err != nil {
+		return nil, err
+	}
+	a := restoreApproval{
+		AttestationNonce: nonce, BackupSigningKey: o.BackupSigningKey, CiphertextDigest: m.CiphertextDigestQB64,
+		ExchangeID: o.ExchangeID, ExpiresAt: o.ExpiresAt, HeaderDigest: o.HeaderDigest, Identifier: m.IdentityAID,
+		KelSAID: m.KelSAID, KelSN: m.KelSN, MachineOrigin: o.MachineOrigin, Measurement: parsed.MeasurementHex(),
+		OwnerAID: look.owner.AID, RestorePublicKeyB64: o.RestorePublicKeyB64, Role: o.Purpose, SealedKeyDigest: digest,
+		WitnessedSAID: look.witnessed.SAID, WitnessedSN: look.witnessed.SN,
+	}
+	text, err := a.text()
+	if err != nil {
+		return nil, err
+	}
+	sig, err := s.signIndexedAsOwnerIdentity(look.owner, text)
+	if err != nil {
+		return nil, err
+	}
+	body := &restoreApprovalBody{ExchangeID: o.ExchangeID}
+	body.Approvals = append(body.Approvals, struct {
+		Text         string                   `json:"text"`
+		Signatures   []string                 `json:"signatures"`
+		OwnerKEL     []map[string]interface{} `json:"owner_kel"`
+		SealedKeyB64 string                   `json:"sealed_key_b64"`
+	}{Text: string(text), Signatures: []string{sig}, OwnerKEL: s.ownerRecords(look.owner.AID),
+		SealedKeyB64: base64.StdEncoding.EncodeToString(sealed)})
+	return body, nil
+}
+
+// reportNonceOf is the nonce this device's look attested: the one whose report
+// data the report carries. The device keeps none apart from the look, so it is
+// read back by trying the one it sent, kept in the offer it fetched.
+func reportNonceOf(o restoreOffer, report *secureenclave.ParsedReport) (string, error) {
+	if o.nonce != "" && bytes.Equal(report.ReportData,
+		secureenclave.BindReportData(iacrypto.RestoreReportValue(o.AttestationBinding, o.nonce))) {
+		return o.nonce, nil
+	}
+	return "", refusedAs("attestation_binding_mismatch", "the report does not cover this device's nonce")
+}
+
+// signIndexedAsOwnerIdentity signs text as an owner identity this device
+// minted, with its key at index 0 of its key state in force.
+func (s *CoreServer) signIndexedAsOwnerIdentity(owner store.MachineOwnerIdentity, text []byte) (string, error) {
+	seed, err := s.pairwiseSigningSeed(owner.KeyIndex)
+	if err != nil {
+		return "", err
+	}
+	defer clear(seed)
+	priv := ed25519.NewKeyFromSeed(seed)
+	defer clear(priv)
+	return keri.EncodeIndexedSignature(ed25519.Sign(priv, text), keri.SamePlace(0))
+}
+
+func (s *CoreServer) ownerRecords(aid string) []map[string]interface{} {
+	raw, _ := json.Marshal(s.kelToPresent(aid))
+	var out []map[string]interface{}
+	_ = json.Unmarshal(raw, &out)
+	return out
+}
+
+func (s *CoreServer) handleRestoreDeviceDecline(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		LookID string `json:"look_id"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRestoreRequest)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid request", err.Error())
+		return
+	}
+	look := s.takeLook(body.LookID)
+	if look == nil {
+		writeError(w, http.StatusNotFound, "Nothing to decline", "look at the code again")
+		return
+	}
+	clear(look.contentKey)
+	if err := s.declineTo(look, "declined"); err != nil {
+		writeError(w, http.StatusBadGateway, "The machine did not take the decline", err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"declined": true})
+}
+
+// declineTo tells the machine, signed by the owner identity, why it declined.
+func (s *CoreServer) declineTo(look *restoreLook, code string) error {
+	text, err := restoreDeclineText(code, look.offer.ExchangeID, look.owner.AID)
+	if err != nil {
+		return err
+	}
+	sig, err := s.signIndexedAsOwnerIdentity(look.owner, text)
+	if err != nil {
+		return err
+	}
+	raw, _ := json.Marshal(map[string]any{"text": string(text), "signatures": []string{sig}, "owner_kel": s.ownerRecords(look.owner.AID)})
+	resp, err := restoreHTTP.Post(look.origin+"/api/restore/decline", "application/json", bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("the machine answered %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// --- the outcome ---
+
+// handleRestoreDeviceOutcome asks the machine what became of an exchange this
+// device approved, checks the signed answer against the offer's attested key,
+// and records the archive's date once the machine answers passed (or live),
+// never before.
+func (s *CoreServer) handleRestoreDeviceOutcome(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ExchangeID string `json:"exchange_id"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRestoreRequest)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid request", err.Error())
+		return
+	}
+	v, ok := s.restoreLooks().Load("approved:" + body.ExchangeID)
+	if !ok {
+		writeError(w, http.StatusNotFound, "Not approved here", "this device approved no such exchange")
+		return
+	}
+	look := v.(*restoreLook)
+	state, code, err := askWhatBecameOfIt(look)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "No signed answer", err.Error())
+		return
+	}
+	if state == restoreStatePassed || state == restoreStateLive {
+		s.recordArchiveSeen(look.manifest.IdentityAID, look.manifest.CreatedAt)
+		s.restoreLooks().Delete("approved:" + body.ExchangeID)
+	}
+	writeJSON(w, map[string]any{"state": state, "code": code})
+}
+
+func askWhatBecameOfIt(look *restoreLook) (state, code string, err error) {
+	nonce := randomB64url()
+	resp, err := restoreHTTP.Get(look.origin + "/api/restore/exchanges/" + look.offer.ExchangeID + "?nonce=" + nonce)
+	if err != nil {
+		return "", "", err
+	}
+	defer resp.Body.Close()
+	var answer struct {
+		Answer    string `json:"answer"`
+		Signature string `json:"signature"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxRestoreRequest)).Decode(&answer); err != nil {
+		return "", "", err
+	}
+	key, err := base64.StdEncoding.DecodeString(look.offer.BackupSigningKey)
+	if err != nil {
+		return "", "", err
+	}
+	if ok, err := login.VerifyString(answer.Answer, answer.Signature, key); err != nil || !ok {
+		return "", "", fmt.Errorf("the answer is not signed by the machine's attested key")
+	}
+	var fields map[string]string
+	if err := json.Unmarshal([]byte(answer.Answer), &fields); err != nil {
+		return "", "", err
+	}
+	if fields["exchange_id"] != look.offer.ExchangeID || fields["nonce"] != nonce || fields["role"] != restoreRoleStatus {
+		return "", "", fmt.Errorf("the answer is not about this question")
+	}
+	return fields["state"], fields["code"], nil
+}
+
+// The creation time of the newest archive of each Identity Agent this device
+// has seen restore or pass a check (for "you have seen a newer backup").
+
+const archivesSeenFile = "archives_seen.json"
+
+var archivesSeenMu sync.Mutex
+
+func (s *CoreServer) newestArchiveSeen(m string) string {
+	archivesSeenMu.Lock()
+	defer archivesSeenMu.Unlock()
+	seen := map[string]string{}
+	if raw, err := os.ReadFile(filepath.Join(s.DataDir, archivesSeenFile)); err == nil {
+		_ = json.Unmarshal(raw, &seen)
+	}
+	return seen[m]
+}
+
+func (s *CoreServer) recordArchiveSeen(m, createdAt string) {
+	archivesSeenMu.Lock()
+	defer archivesSeenMu.Unlock()
+	path := filepath.Join(s.DataDir, archivesSeenFile)
+	seen := map[string]string{}
+	if raw, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(raw, &seen)
+	}
+	if createdAt > seen[m] {
+		seen[m] = createdAt
+		raw, _ := json.Marshal(seen)
+		_ = os.WriteFile(path, raw, 0o600)
+	}
+}
+
+// minimumTCB is the firmware level this device accepts beside a measurement.
+// It travels in the signed measurement list beside each measurement
+// (contracts/recovery/recovery-exchange.md); a list that names none answers
+// false, which a production device refuses and a development build allows.
+func (s *CoreServer) minimumTCB(measurement []byte) (secureenclave.ReportedTCB, bool) {
+	floor, ok := s.MinimumTCB[hex.EncodeToString(measurement)]
+	return floor, ok
+}

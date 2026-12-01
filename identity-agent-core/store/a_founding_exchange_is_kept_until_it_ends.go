@@ -277,6 +277,10 @@ func (s *SQLiteStore) EndFoundingExchange(id string) (*FoundingExchange, error) 
 // holds only what an ended exchange keeps, in a transaction that overwrites
 // what it deletes, and then checkpoints and truncates the write-ahead log.
 func (s *SQLiteStore) endExchange(id string, from []string, to string, keepIndex bool) error {
+	return s.endExchangeWith(id, from, to, keepIndex, "")
+}
+
+func (s *SQLiteStore) endExchangeWith(id string, from []string, to string, keepIndex bool, refusal string) error {
 	err := s.durablyLocking("founding_exchanges", true, func(tx *sql.Tx) error {
 		e, err := foundingExchange(tx, `exchange_id = ?`, id)
 		if err != nil {
@@ -298,8 +302,14 @@ func (s *SQLiteStore) endExchange(id string, from []string, to string, keepIndex
 		if keepIndex {
 			index = e.DerivationIndex
 		}
-		if _, err := tx.Exec(`INSERT INTO founding_exchanges (exchange_id, state, derivation_index, ended_at, kind)
-			VALUES (?, ?, ?, ?, ?)`, id, to, index, time.Now().UTC().Format(time.RFC3339), e.Kind); err != nil {
+		// A restore keeps the identity it was for, which is public, so its
+		// status can still name it; a founding keeps nothing more than before.
+		machine := ""
+		if e.Kind != ExchangeKindFounding {
+			machine = e.MachineAID
+		}
+		if _, err := tx.Exec(`INSERT INTO founding_exchanges (exchange_id, state, derivation_index, ended_at, kind, machine_aid, refusal)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`, id, to, index, time.Now().UTC().Format(time.RFC3339), e.Kind, machine, refusal); err != nil {
 			return fmt.Errorf("could not keep what an ended exchange keeps: %w", err)
 		}
 		return nil
@@ -358,4 +368,60 @@ func (s *SQLiteStore) FoundingOwnerLogs() (map[string]string, error) {
 		out[owner] = kel
 	}
 	return out, rows.Err()
+}
+
+// ErrExchangeLive is an exchange begun while another has not ended.
+var ErrExchangeLive = errors.New("this machine holds an exchange that has not ended")
+
+// OfferRestoreExchange keeps a restore exchange as offered, unless any
+// exchange has not ended. A restore keeps its kind, the identity it is for
+// (MachineAID), when its offer expires and its offer's public parts; its
+// restore key and any content key are never kept.
+func (s *SQLiteStore) OfferRestoreExchange(e FoundingExchange) error {
+	if e.ID == "" || (e.Kind != ExchangeKindRestoreIdentity && e.Kind != ExchangeKindBackupCheck) {
+		return fmt.Errorf("a restore exchange needs its identifier and its kind")
+	}
+	return s.durablyLocking("founding_exchanges", false, func(tx *sql.Tx) error {
+		if _, err := foundingExchange(tx, `live = 1`); err == nil {
+			return ErrExchangeLive
+		} else if !errors.Is(err, ErrNoSuchExchange) {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO founding_exchanges
+			(exchange_id, state, live, derivation_index, offer, machine_aid, expires_at, kind)
+			VALUES (?, ?, 1, 0, ?, ?, ?, ?)`, e.ID, ExchangeOffered, e.Offer, e.MachineAID, e.ExpiresAt, e.Kind); err != nil {
+			return fmt.Errorf("could not keep the restore exchange: %w", err)
+		}
+		return nil
+	})
+}
+
+// MoveExchange moves a restore exchange from one state to another it stays
+// live in, or answers ErrExchangeMoved.
+func (s *SQLiteStore) MoveExchange(id, from, to string) error {
+	return s.durablyLocking("founding_exchanges", false, func(tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE founding_exchanges SET state = ? WHERE exchange_id = ? AND state = ? AND live = 1 AND kind != ?`,
+			to, id, from, ExchangeKindFounding)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return ErrExchangeMoved
+		}
+		return nil
+	})
+}
+
+// EndRestoreExchange ends a live restore exchange in state, with the code it
+// was refused with, keeping its identifier, kind, state, the identity it was
+// for and the code.
+func (s *SQLiteStore) EndRestoreExchange(id, state, refusal string) error {
+	e, err := s.FoundingExchange(id)
+	if err != nil {
+		return err
+	}
+	if e.Kind == ExchangeKindFounding {
+		return fmt.Errorf("%s is a founding, not a restore", id)
+	}
+	return s.endExchangeWith(id, []string{ExchangeOffered, "opening"}, state, false, refusal)
 }

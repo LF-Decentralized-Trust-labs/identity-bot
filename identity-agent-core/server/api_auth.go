@@ -332,6 +332,15 @@ var publicRoutes = map[string]string{
 	"GET /api/pairing/owner-logs":               "the owner logs a machine founded on, served beside its own: each is the owner identity's own signed log, which anybody resolving that identity reads, and the machine's inception already names it",
 	"POST /api/pairing/cancel":                  "the claimer ends a prepared founding by its own signature",
 	"POST /api/pairing/cancel-on-this-computer": "the person at a computer that showed a pairing code ends its founding from that screen, before any owner exists",
+	// A restore by an owner's approval (ADR-034 Amendment 3). Each runs only
+	// while the machine holds no identity and was told to expect a restore,
+	// and each is checked by what it carries.
+	"POST /api/restore/begin":               "whoever set up a machine told to expect a restore hands it the archive, proved by the claim token",
+	"GET /api/restore/exchanges/{id}/offer": "a restore's offer: the archive's clear header and the machine's own attested keys",
+	"GET /api/restore/exchanges/{id}":       "anybody may ask what became of a restore; the answer is signed by the machine's attested key",
+	"POST /api/restore/approve":             "the owner identity the machine was told to expect approves a restore by its own signatures",
+	"POST /api/restore/decline":             "the owner identity the machine was told to expect declines a restore by its own signatures",
+	"POST /api/restore/cancel":              "whoever set up the machine ends a restore not yet approved, proved by the claim token",
 }
 
 // scopedRoutes are reachable by a caller presenting capability scopes rather

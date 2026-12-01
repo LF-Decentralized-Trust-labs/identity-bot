@@ -25,6 +25,13 @@ func (s *CoreServer) refuseARestoreWhileBeingFounded(w http.ResponseWriter) bool
 			return false
 		}
 	}
+	if _, restore := expectedRestore(); restore {
+		// A machine told to expect a restore is restored by its owner's
+		// approval alone, never by a recovery phrase (ADR-034 Amendment 3).
+		writeError(w, http.StatusConflict, "This machine is waiting for a restore by approval",
+			"it was told to expect a restore approved from its owner's own device, so it takes no recovery phrase")
+		return true
+	}
 	if !expectedAdoptionHeld() {
 		return false
 	}
@@ -37,6 +44,11 @@ func (s *CoreServer) refuseARestoreWhileBeingFounded(w http.ResponseWriter) bool
 // while a restore this Identity Agent holds is under way, until that restore
 // finishes or is cancelled or abandoned.
 func (s *CoreServer) refuseAFoundingWhileRestoring(w http.ResponseWriter) bool {
+	if _, restore := expectedRestore(); restore {
+		writeError(w, http.StatusConflict, "This machine is waiting for a restore",
+			"it was told to expect a restore, so it is not founded")
+		return true
+	}
 	if s.DataStore == nil || len(s.recoveryService().InProgress()) == 0 {
 		return false
 	}

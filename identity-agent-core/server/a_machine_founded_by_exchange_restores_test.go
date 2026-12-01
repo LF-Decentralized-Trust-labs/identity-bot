@@ -27,6 +27,14 @@ import (
 // machine, the witness, and the seed the owner identity signs requests with.
 func aMachineFoundedByExchange(t *testing.T) (*foundingMachine, *ownerLogWitness, []byte) {
 	t.Helper()
+	var owner *CoreServer
+	return aMachineFoundedByExchangeWithItsOwner(t, &owner)
+}
+
+// aMachineFoundedByExchangeWithItsOwner is aMachineFoundedByExchange that
+// also hands back the owner's device.
+func aMachineFoundedByExchangeWithItsOwner(t *testing.T, ownerOut **CoreServer) (*foundingMachine, *ownerLogWitness, []byte) {
+	t.Helper()
 	aMachineThatMayFound(t)
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
@@ -38,6 +46,7 @@ func aMachineFoundedByExchange(t *testing.T) (*foundingMachine, *ownerLogWitness
 		t.Fatal(err)
 	}
 	owner := adoptingOwnerFrom(t, phraseSeed)
+	*ownerOut = owner
 	rec, a := adoptWith(t, owner, map[string]interface{}{"box_url": m.srv.URL, "adoption_code": code})
 	if a.State != store.AttemptFounded {
 		t.Fatalf("the founding did not complete: %d %s", rec.Code, rec.Body.String())
