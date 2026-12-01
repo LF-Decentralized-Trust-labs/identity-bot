@@ -194,6 +194,7 @@ func TestAnActivateRefusalCarriesItsCode(t *testing.T) {
 		t.Fatalf("a recovery inside its window answered %d %q, want code %q", code, body,
 			recovery.CodeCancelWindowActive)
 	}
+	aSentenceIsKept(t, body, "recovery cancel window active until")
 
 	// Held, so somebody has a chance to notice and stop it.
 	heldMachine, ownerSeed := anOwnedMachine(t)
@@ -211,6 +212,7 @@ func TestAnActivateRefusalCarriesItsCode(t *testing.T) {
 	if code != http.StatusConflict || theCodeIn(body) != recovery.CodeHeldForDuress {
 		t.Fatalf("a held recovery answered %d %q, want code %q", code, body, recovery.CodeHeldForDuress)
 	}
+	aSentenceIsKept(t, body, "this identity holds a recovery for 24 hours")
 
 	// The words at the end of the wait that do not open the archive.
 	wordsMachine, ownerSeed := anOwnedMachine(t)
@@ -224,6 +226,7 @@ func TestAnActivateRefusalCarriesItsCode(t *testing.T) {
 		t.Fatalf("a wrong phrase at the end answered %d %q, want code %q", code, body,
 			recovery.CodeWordsDoNotOpen)
 	}
+	aSentenceIsKept(t, body, "those words do not open this archive")
 
 	// A second activation while one is running.
 	busyMachine, ownerSeed := anOwnedMachine(t)
@@ -252,6 +255,16 @@ func TestAnActivateRefusalCarriesItsCode(t *testing.T) {
 	if code != http.StatusConflict || theCodeIn(body) != recovery.CodeActivationInProgress {
 		t.Fatalf("a second activation answered %d %q, want code %q", code, body,
 			recovery.CodeActivationInProgress)
+	}
+	aSentenceIsKept(t, body, "this recovery is being activated now")
+}
+
+// aSentenceIsKept fails when a refusal body no longer says what a client
+// matching on today's words expects.
+func aSentenceIsKept(t *testing.T, body, says string) {
+	t.Helper()
+	if !strings.Contains(body, says) {
+		t.Fatalf("a refusal no longer says %q: %s", says, body)
 	}
 }
 
