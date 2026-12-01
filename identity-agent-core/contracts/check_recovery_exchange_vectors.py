@@ -291,9 +291,9 @@ def shared_secret(dh, kem_context):
     return labeled_expand(KEM_SUITE, prk, b"shared_secret", kem_context, 32)
 
 
-def key_schedule(ss):
+def key_schedule(ss, info=INFO):
     psk_id_hash = labeled_extract(HPKE_SUITE, b"", b"psk_id_hash", b"")
-    info_hash = labeled_extract(HPKE_SUITE, b"", b"info_hash", INFO)
+    info_hash = labeled_extract(HPKE_SUITE, b"", b"info_hash", info)
     ctx = b"\x00" + psk_id_hash + info_hash
     secret = labeled_extract(HPKE_SUITE, ss, b"secret", b"")
     return labeled_expand(HPKE_SUITE, secret, b"key", ctx, 32), labeled_expand(HPKE_SUITE, secret, b"base_nonce", ctx, 12)
@@ -391,7 +391,40 @@ def tcb_ok(hexv, m):
     return all(got[k] >= m[k] for k in got)
 
 
+# One of RFC 9180's published test vectors for exactly this suite (mode 0,
+# DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-256-GCM), so a mistake both
+# implementations here shared would still be caught.
+RFC9180 = {
+    "info": "4f6465206f6e2061204772656369616e2055726e",
+    "ikmE": "2cd7c601cefb3d42a62b04b7a9041494c06c7843818e0ce28a8f704ae7ab20f9",
+    "ikmR": "dac33b0e9db1b59dbbea58d59a14e7b5896e9bdf98fad6891e99d1686492b9ee",
+    "pkRm": "430f4b9859665145a6b1ba274024487bd66f03a2dd577d7753c68d7d7d00c00c",
+    "enc": "6c93e09869df3402d7bf231bf540fadd35cd56be14f97178f0954db94b7fc256",
+    "shared_secret": "3101c54c3a4f87439eaac080699ed9bbcc726ffe44e860c0424ccb7e3e2ead7b",
+    "key": "f50b0609186798729ed0564b36ef2ef8044f1f9d05636874d1f46c819c7a669f",
+    "base_nonce": "151d9929e2449747889bc923",
+    "aad": "436f756e742d30",
+    "pt": "4265617574792069732074727574682c20747275746820626561757479",
+    "ct": "e5d84cd531cfb583096e7cfa9641bd3079cf3a91cda813c52deb5f512be9931980a41de125a925cdad859d5b7a",
+}
+
+
+def check_rfc9180():
+    r = {k: bytes.fromhex(v) for k, v in RFC9180.items()}
+    _, pk_r = derive_key_pair(r["ikmR"])
+    same("RFC 9180 pkRm", pk_r.hex(), RFC9180["pkRm"])
+    sk_e, enc = derive_key_pair(r["ikmE"])
+    same("RFC 9180 enc", enc.hex(), RFC9180["enc"])
+    ss = shared_secret(dh_checked(sk_e, pk_r), enc + pk_r)
+    same("RFC 9180 shared_secret", ss.hex(), RFC9180["shared_secret"])
+    key, nonce = key_schedule(ss, r["info"])
+    same("RFC 9180 key", key.hex(), RFC9180["key"])
+    same("RFC 9180 base_nonce", nonce.hex(), RFC9180["base_nonce"])
+    same("RFC 9180 ct", AESGCM(key).encrypt(nonce, r["pt"], r["aad"]).hex(), RFC9180["ct"])
+
+
 def main():
+    check_rfc9180()
     if len(sys.argv) != 2:
         fail("usage: check_recovery_exchange_vectors.py <vectors.json>")
     v = json.load(open(sys.argv[1], encoding="utf-8"))
