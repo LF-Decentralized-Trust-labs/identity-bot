@@ -1,6 +1,7 @@
 package recovery
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -45,17 +46,26 @@ func (p *RestoredPayload) Wipe() {
 	}
 }
 
-// CheckItWouldRestore runs, against scratch, every check a restore makes
-// before it writes anything: each section it reads is read, each path it
-// would write resolves inside a data directory, and the archive's database is
-// unpacked and brought to this build's schema. It writes nothing anywhere else,
-// and removes scratch before it returns.
+// CheckItWouldRestore runs every check a restore makes before it writes
+// anything: each section it reads is read, and each path it would write
+// resolves inside a data directory. Where scratch is given, a place on a
+// sealed machine's encrypted volume, the archive's database is also unpacked
+// there and brought to this build's schema, and scratch is removed before this
+// returns. Where it is empty, nothing touches a disk: the database is checked
+// to be one only as far as its header says (DatabaseCheckedInMemory), since
+// migrating it needs a file.
 func CheckItWouldRestore(scratch string, payload *RestoredPayload) error {
-	if err := os.MkdirAll(scratch, 0o700); err != nil {
-		return fmt.Errorf("make the scratch place: %w", err)
+	dataDir := scratch
+	if dataDir == "" {
+		// Paths are only resolved against it; with no store nothing is written.
+		dataDir = filepath.Join(string(filepath.Separator), "a-check-run-writes-nothing")
+	} else {
+		if err := os.MkdirAll(scratch, 0o700); err != nil {
+			return fmt.Errorf("make the scratch place: %w", err)
+		}
+		defer os.RemoveAll(scratch)
 	}
-	defer os.RemoveAll(scratch)
-	s := &Service{DataDir: scratch}
+	s := &Service{DataDir: dataDir}
 	checked, err := s.checkBeforeWriting(payload)
 	if err != nil {
 		return err
@@ -63,14 +73,19 @@ func CheckItWouldRestore(scratch string, payload *RestoredPayload) error {
 	if checked.cleanup != nil {
 		defer checked.cleanup()
 	}
-	if raw, ok := payload.Bundle.Sections["sqlite_identity_db"]; ok && len(raw) > 0 {
-		path := filepath.Join(scratch, "identity.db")
-		if err := unpackTheDatabase(path, raw); err != nil {
-			return fmt.Errorf("unpack the backed-up database: %w", err)
-		}
-		if err := store.PrepareSnapshotForImport(path); err != nil {
-			return err
-		}
+	raw, ok := payload.Bundle.Sections["sqlite_identity_db"]
+	if !ok || len(raw) == 0 {
+		return nil
 	}
-	return nil
+	if scratch == "" {
+		if !bytes.HasPrefix(raw, []byte("SQLite format 3\x00")) {
+			return fmt.Errorf("the archive's database is not an SQLite database")
+		}
+		return nil
+	}
+	path := filepath.Join(scratch, "identity.db")
+	if err := unpackTheDatabase(path, raw); err != nil {
+		return fmt.Errorf("unpack the backed-up database: %w", err)
+	}
+	return store.PrepareSnapshotForImport(path)
 }

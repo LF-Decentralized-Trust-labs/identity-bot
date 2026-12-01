@@ -106,6 +106,18 @@
         "name": "a changed enc",
         "aad": "{\"exchange_id\":\"Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4\",\"header_digest\":\"ELs4BIwZCJR_RmIviW4kN1UPejj_UFsxyF1pcngiQ4Uj\",\"owner_aid\":\"EOwnerIdentityOfTheVector000000000000000000\",\"restore_public_key_b64\":\"3ocZN5VHr81O+UH7dxJZwgApQ3iPS46gyz7xJ1iRh2Q=\",\"role\":\"restore_content_key\"}",
         "sealed_key_b64": "WATeoNBaPyKIYBTPRbt300v10XYTsLRCIvmwh+RdZEzGS5znaeUJbBGnQP7njL7VKeW9dHgNsYVI2k1diBu1u3KxCRuORD5zl/NcWKsV2UQ="
+      },
+      {
+        "name": "an all-zero enc, whose shared secret RFC 9180 refuses",
+        "aad": "{\"exchange_id\":\"Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4\",\"header_digest\":\"ELs4BIwZCJR_RmIviW4kN1UPejj_UFsxyF1pcngiQ4Uj\",\"owner_aid\":\"EOwnerIdentityOfTheVector000000000000000000\",\"restore_public_key_b64\":\"3ocZN5VHr81O+UH7dxJZwgApQ3iPS46gyz7xJ1iRh2Q=\",\"role\":\"restore_content_key\"}",
+        "sealed_key_b64": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADGS5znaeUJbBGnQP7njL7VKeW9dHgNsYVI2k1diBu1u3KxCRuORD5zl/NcWKsV2UQ="
+      }
+    ],
+    "refused_to_seal": [
+      {
+        "name": "an all-zero restore key, whose shared secret RFC 9180 refuses",
+        "aad": "{\"exchange_id\":\"Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4\",\"header_digest\":\"ELs4BIwZCJR_RmIviW4kN1UPejj_UFsxyF1pcngiQ4Uj\",\"owner_aid\":\"EOwnerIdentityOfTheVector000000000000000000\",\"restore_public_key_b64\":\"3ocZN5VHr81O+UH7dxJZwgApQ3iPS46gyz7xJ1iRh2Q=\",\"role\":\"restore_content_key\"}",
+        "sealed_key_b64": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
       }
     ]
   },

@@ -103,3 +103,6 @@ func RestorePrivateKeyFromSeed(seed []byte) (kem.PrivateKey, []byte, error) {
 	raw, err := pub.MarshalBinary()
 	return priv, raw, err
 }
+
+// FreeBytes is the space free to this process on the file system holding dir.
+func FreeBytes(dir string) (int64, error) { return freeBytes(dir) }

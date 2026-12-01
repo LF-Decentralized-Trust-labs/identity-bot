@@ -65,6 +65,7 @@ type rxHPKE struct {
 	SealedB64        string          `json:"sealed_key_b64"`
 	SealedDigest     string          `json:"sealed_key_digest"`
 	Refused          []rxHPKERefusal `json:"refused"`
+	RefusedToSeal    []rxHPKERefusal `json:"refused_to_seal"`
 }
 
 type rxHPKERefusal struct {
@@ -219,9 +220,11 @@ func computeRecoveryExchangeVectors() (rxVectors, error) {
 	v.HPKE = rxHPKE{RestorePublicB64: restoreB64, AAD: string(aad), SealedB64: base64.StdEncoding.EncodeToString(sealed), SealedDigest: digest}
 	changedEnc := append([]byte(nil), sealed...)
 	changedEnc[3] ^= 1
+	zeroEnc := append(make([]byte, 32), sealed[32:]...)
 	for _, r := range []rxHPKERefusal{
 		{"another aad", string(aad) + " ", base64.StdEncoding.EncodeToString(sealed)},
 		{"a changed enc", string(aad), base64.StdEncoding.EncodeToString(changedEnc)},
+		{"an all-zero enc, whose shared secret RFC 9180 refuses", string(aad), base64.StdEncoding.EncodeToString(zeroEnc)},
 	} {
 		raw, _ := base64.StdEncoding.DecodeString(r.SealedB64)
 		if _, err := backup.OpenContentKey(restorePriv, raw, []byte(r.AAD)); err == nil {
@@ -229,6 +232,12 @@ func computeRecoveryExchangeVectors() (rxVectors, error) {
 		}
 		v.HPKE.Refused = append(v.HPKE.Refused, r)
 	}
+	zeroKey := make([]byte, 32)
+	if _, err := backup.SealContentKey(zeroKey, rxSeed(0x6b), aad, rxSeed(0x0d)); err == nil {
+		return v, errors.New("a content key was sealed to an all-zero restore key")
+	}
+	v.HPKE.RefusedToSeal = append(v.HPKE.RefusedToSeal, rxHPKERefusal{Name: "an all-zero restore key, whose shared secret RFC 9180 refuses",
+		AAD: string(aad), SealedB64: base64.StdEncoding.EncodeToString(zeroKey)})
 
 	ownerAID := "EOwnerIdentityOfTheVector000000000000000000"
 	signAsOwner := func(text []byte) string {

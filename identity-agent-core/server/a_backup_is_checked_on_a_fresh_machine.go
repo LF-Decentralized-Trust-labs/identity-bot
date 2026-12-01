@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -191,11 +192,25 @@ type restoreOffer struct {
 	nonce string
 }
 
+// writeRestoreRefusal answers a refusal's code and its words, except for
+// internal, whose words could say something about this machine and are only
+// logged.
 func writeRestoreRefusal(w http.ResponseWriter, status int, r *restoreRefusal) {
+	if r.Code == "internal" {
+		log.Printf("[restore] refused as internal: %s", r.Detail)
+		writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": r.Code, "code": r.Code})
+		return
+	}
 	writeJSONStatus(w, status, map[string]any{"error": r.Code, "code": r.Code, "details": r.Detail})
 }
 
+// restoreClaimTokenHeader carries the claim token on a begin, whose body is
+// the archive itself, so the token is checked before a byte of it is read.
+const restoreClaimTokenHeader = "X-Claim-Token"
+
 func (s *CoreServer) handleRestoreBegin(w http.ResponseWriter, r *http.Request) {
+	// Everything cheap first, and nothing of the body read until the caller
+	// has shown it is whoever set this machine up.
 	if s.refuseWhileACheckIsSpent(w) {
 		return
 	}
@@ -208,27 +223,22 @@ func (s *CoreServer) handleRestoreBegin(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusForbidden, "Not told", "this machine was not told to expect a restore")
 		return
 	}
-	var body struct {
-		ClaimToken string `json:"claim_token"`
-		ArchiveB64 string `json:"archive_b64"`
-	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRestoreArchive*4/3+4096))
-	if err := dec.Decode(&body); err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			writeRestoreRefusal(w, http.StatusRequestEntityTooLarge, refusedAs("archive_too_large", "the archive is over %d bytes", maxRestoreArchive))
-			return
-		}
-		writeError(w, http.StatusBadRequest, "Invalid request", err.Error())
-		return
-	}
-	if !constantTimeEqual(body.ClaimToken, expect.ClaimToken) {
+	if !constantTimeEqual(r.Header.Get(restoreClaimTokenHeader), expect.ClaimToken) {
 		writeError(w, http.StatusForbidden, "Wrong claim token", "only whoever set this machine up begins its restore")
 		return
 	}
-	raw, err := base64.StdEncoding.DecodeString(body.ArchiveB64)
+	if _, err := s.DataStore.LiveExchange(); err == nil {
+		writeRestoreRefusal(w, http.StatusConflict, refusedAs("exchange_in_progress", "this machine holds another exchange"))
+		return
+	}
+	if r.ContentLength > maxRestoreArchive {
+		writeRestoreRefusal(w, http.StatusRequestEntityTooLarge, refusedAs("archive_too_large", "the archive is over %d bytes", maxRestoreArchive))
+		return
+	}
+	// Read as it streams in, refused the moment it passes the cap.
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxRestoreArchive+1))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "Unreadable archive", err.Error())
+		writeError(w, http.StatusBadRequest, "The archive did not arrive", err.Error())
 		return
 	}
 	if len(raw) > maxRestoreArchive {
@@ -709,13 +719,35 @@ func (s *CoreServer) checkTheArchiveRestores(run *restoreRun, approval *restoreA
 	if _, carried, err := backup.SealRecipientsIn(payload.Bundle.Sections); err != nil || !carried {
 		return refusedAs("archive_damaged", "the archive does not carry the keys its backups are sealed to")
 	}
-	// What a restore would check before writing, against a scratch place on
-	// this machine's own volume, removed afterwards.
-	if err := recovery.CheckItWouldRestore(s.restoreScratch(run.id), payload); err != nil {
+	// What a restore would check before writing. On a sealed machine the
+	// database is unpacked and migrated in a scratch place on its encrypted
+	// volume, if there is room; anywhere else nothing of the plaintext touches
+	// a disk, and the check stays in memory.
+	scratch := ""
+	if dataDirIsOnTheSealedVolume(s.DataDir) {
+		scratch = s.restoreScratch(run.id)
+		need := int64(2*len(payload.Bundle.Sections["sqlite_identity_db"])) + restoreScratchMargin
+		if free, err := restoreFreeBytes(s.DataDir); err != nil || free < need {
+			return refusedAs("no_room", "the sealed volume has %d bytes free, and checking this archive needs %d", free, need)
+		}
+	} else {
+		log.Printf("[restore] this machine's data directory is not on a sealed volume: the check runs in memory, and the archive's database is checked by its header only")
+	}
+	if err := recovery.CheckItWouldRestore(scratch, payload); err != nil {
 		return refusedAs("archive_damaged", "%v", err)
 	}
 	return nil
 }
+
+// restoreScratchMargin is room kept free beside a check's scratch copy.
+const restoreScratchMargin = 64 << 20
+
+// dataDirIsOnTheSealedVolume is the sealed volume's own question: a variable
+// so a test can stand either kind of machine.
+var dataDirIsOnTheSealedVolume = secureenclave.DataDirIsOnTheSealedVolume
+
+// restoreFreeBytes is the free space on the volume a check would unpack on.
+var restoreFreeBytes = backup.FreeBytes
 
 // witnessedLogRefusal maps what the witnessed log refused to the contract's codes.
 func witnessedLogRefusal(err error) error {

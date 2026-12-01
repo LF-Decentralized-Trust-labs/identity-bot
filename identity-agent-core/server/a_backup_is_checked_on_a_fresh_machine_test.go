@@ -1,11 +1,15 @@
 package server
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -87,8 +91,9 @@ func (w *aCheckWorld) told(t *testing.T, kind string) int {
 // code to show.
 func (w *aCheckWorld) begun(t *testing.T) (string, string) {
 	t.Helper()
-	code, out := callRestore(t, w.fresh.buildRouter(), httptest.NewRequest("POST", "/api/restore/begin",
-		strings.NewReader(jsonOf(map[string]string{"claim_token": "tok-check", "archive_b64": base64.StdEncoding.EncodeToString(w.archive)}))))
+	req := httptest.NewRequest("POST", "/api/restore/begin", bytes.NewReader(w.archive))
+	req.Header.Set(restoreClaimTokenHeader, "tok-check")
+	code, out := callRestore(t, w.fresh.buildRouter(), req)
 	if code != http.StatusCreated {
 		t.Fatalf("begin: %d %v", code, out)
 	}
@@ -334,5 +339,114 @@ func TestARestartEndsAnInterruptedExchange(t *testing.T) {
 	}
 	if _, err := w.fresh.DataStore.LiveExchange(); err == nil {
 		t.Fatal("an exchange a restart interrupted is still live")
+	}
+}
+
+// countingReader counts what is read of it.
+type countingReader struct {
+	n, size int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	if c.n >= c.size {
+		return 0, io.EOF
+	}
+	k := int64(len(p))
+	if k > c.size-c.n {
+		k = c.size - c.n
+	}
+	c.n += k
+	return int(k), nil
+}
+
+// A begin with the wrong claim token is refused before a byte of its body is
+// read, however large; and one over the cap is refused as archive_too_large
+// without reading past it.
+func TestABeginIsJudgedBeforeItsArchiveIsRead(t *testing.T) {
+	w := aCheckOfABackup(t)
+	w.told(t, store.ExchangeKindBackupCheck)
+	body := &countingReader{size: 2 << 30}
+	req := httptest.NewRequest("POST", "/api/restore/begin", body)
+	req.Header.Set(restoreClaimTokenHeader, "not the token")
+	if st, _ := callRestore(t, w.fresh.buildRouter(), req); st != http.StatusForbidden {
+		t.Fatalf("a wrong token: %d", st)
+	}
+	if body.n != 0 {
+		t.Fatalf("%d bytes of the body were read before the token was checked", body.n)
+	}
+	big := &countingReader{size: maxRestoreArchive + 10}
+	req = httptest.NewRequest("POST", "/api/restore/begin", big)
+	req.Header.Set(restoreClaimTokenHeader, "tok-check")
+	st, out := callRestore(t, w.fresh.buildRouter(), req)
+	if st != http.StatusRequestEntityTooLarge || out["code"] != "archive_too_large" {
+		t.Fatalf("an archive over the cap: %d %v", st, out)
+	}
+	if big.n > maxRestoreArchive+1 {
+		t.Fatalf("%d bytes were read past the cap", big.n)
+	}
+}
+
+// approveAndSettle runs a check to its answer.
+func (w *aCheckWorld) approveAndSettle(t *testing.T) (string, string) {
+	t.Helper()
+	code, id := w.begun(t)
+	st, consent := w.looked(t, code)
+	if st != http.StatusOK {
+		t.Fatalf("look: %d %v", st, consent)
+	}
+	if st, out := callRestore(t, w.owner.buildRouter(), local("POST", "/api/restore/device/approve",
+		jsonOf(map[string]string{"look_id": consent["look_id"].(string)}))); st != http.StatusAccepted {
+		t.Fatalf("approve: %d %v", st, out)
+	}
+	return w.settled(t, id)
+}
+
+// On a machine whose data directory is not on a sealed volume the check runs
+// in memory: nothing of the archive is unpacked on disk (a file stands where
+// the scratch place would be, so any attempt to make it would fail).
+func TestACheckOffASealedVolumeStaysInMemory(t *testing.T) {
+	w := aCheckOfABackup(t)
+	prev := dataDirIsOnTheSealedVolume
+	dataDirIsOnTheSealedVolume = func(string) bool { return false }
+	t.Cleanup(func() { dataDirIsOnTheSealedVolume = prev })
+	if err := os.WriteFile(filepath.Join(w.fresh.DataDir, "restore-scratch"), []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.told(t, store.ExchangeKindBackupCheck)
+	if state, code := w.approveAndSettle(t); state != restoreStatePassed {
+		t.Fatalf("an in-memory check ended %s (%s)", state, code)
+	}
+}
+
+// On a sealed volume the check unpacks and migrates the database in a scratch
+// place there, removed afterwards; with too little room it is refused no_room.
+func TestACheckOnASealedVolumeUsesItAndNeedsRoom(t *testing.T) {
+	prevSealed, prevFree := dataDirIsOnTheSealedVolume, restoreFreeBytes
+	t.Cleanup(func() { dataDirIsOnTheSealedVolume, restoreFreeBytes = prevSealed, prevFree })
+	dataDirIsOnTheSealedVolume = func(string) bool { return true }
+
+	w := aCheckOfABackup(t)
+	w.told(t, store.ExchangeKindBackupCheck)
+	if state, code := w.approveAndSettle(t); state != restoreStatePassed {
+		t.Fatalf("a check on the sealed volume ended %s (%s)", state, code)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(w.fresh.DataDir, "restore-scratch")); len(entries) != 0 {
+		t.Fatalf("the scratch place kept %d entries", len(entries))
+	}
+
+	w2 := aCheckOfABackup(t)
+	restoreFreeBytes = func(string) (int64, error) { return 1024, nil }
+	w2.told(t, store.ExchangeKindBackupCheck)
+	if state, code := w2.approveAndSettle(t); state != restoreStateRefused || code != "no_room" {
+		t.Fatalf("a full sealed volume ended %s (%s)", state, code)
+	}
+}
+
+// internal says its code and nothing else to whoever asked.
+func TestInternalSaysNothingButItsCode(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeRestoreRefusal(rec, http.StatusUnprocessableEntity, refusedAs("internal", "open /secret/path: permission denied"))
+	if strings.Contains(rec.Body.String(), "secret") || !strings.Contains(rec.Body.String(), `"code":"internal"`) {
+		t.Fatalf("internal said %s", rec.Body.String())
 	}
 }

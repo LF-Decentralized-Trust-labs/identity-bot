@@ -86,6 +86,11 @@ type restoreConsent struct {
 	Measurement      string `json:"measurement"`
 	MatchNumber      string `json:"match_number"`
 	DevelopmentOnly  bool   `json:"development_attestation,omitempty"`
+	// FirmwareNotChecked is that this device's list sets no minimum firmware
+	// level for the machine's software, so its firmware was not checked. Only
+	// a development build goes on without one; a production build refuses
+	// (tcb_policy_missing).
+	FirmwareNotChecked bool `json:"firmware_not_checked,omitempty"`
 }
 
 func (s *CoreServer) handleRestoreLook(w http.ResponseWriter, r *http.Request) {
@@ -237,6 +242,9 @@ func (s *CoreServer) lookAtARestore(code string) (*restoreLook, *restoreConsent,
 		LookID: look.ID, Purpose: offer.Purpose, Identifier: m.IdentityAID, ArchiveMadeAt: m.CreatedAt,
 		ChangedAfter: changedAfter, MachineOrigin: origin, Measurement: report.MeasurementHex(), MatchNumber: match,
 		DevelopmentOnly: report.DebugAllowed(),
+	}
+	if _, has := s.minimumTCB(report.Measurement); !has {
+		consent.FirmwareNotChecked = true
 	}
 	if newest := s.newestArchiveSeen(m.IdentityAID); newest != "" && newest > m.CreatedAt {
 		consent.NewerArchiveSeen = newest

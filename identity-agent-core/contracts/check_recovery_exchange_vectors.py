@@ -299,16 +299,27 @@ def key_schedule(ss):
     return labeled_expand(HPKE_SUITE, secret, b"key", ctx, 32), labeled_expand(HPKE_SUITE, secret, b"base_nonce", ctx, 12)
 
 
+def dh_checked(sk, pk):
+    """X25519, refusing the all-zero shared secret as RFC 9180 section 7.1.4 requires."""
+    try:
+        dh = sk.exchange(X25519PublicKey.from_public_bytes(pk))
+    except ValueError:
+        raise ValueError("an all-zero shared secret")
+    if dh == bytes(32):
+        raise ValueError("an all-zero shared secret")
+    return dh
+
+
 def seal(pk_r, ikm_e, pt, aad):
     sk_e, enc = derive_key_pair(ikm_e)
-    dh = sk_e.exchange(X25519PublicKey.from_public_bytes(pk_r))
+    dh = dh_checked(sk_e, pk_r)
     key, nonce = key_schedule(shared_secret(dh, enc + pk_r))
     return enc + AESGCM(key).encrypt(nonce, pt, aad)
 
 
 def open_sealed(sk_r, pk_r, sealed, aad):
     enc, ct = sealed[:32], sealed[32:]
-    dh = sk_r.exchange(X25519PublicKey.from_public_bytes(enc))
+    dh = dh_checked(sk_r, enc)
     key, nonce = key_schedule(shared_secret(dh, enc + pk_r))
     return AESGCM(key).decrypt(nonce, ct, aad)
 
@@ -407,6 +418,12 @@ def main():
             open_sealed(sk_r, pk_r, base64.b64decode(r["sealed_key_b64"]), r["aad"].encode())
             fail("hpke %s opened" % r["name"])
         except (InvalidTag, ValueError):
+            pass
+    for r in h["refused_to_seal"]:
+        try:
+            seal(base64.b64decode(r["sealed_key_b64"]), seeds["hpke_ikm_e"], seeds["content_key"], r["aad"].encode())
+            fail("hpke sealed to %s" % r["name"])
+        except ValueError:
             pass
 
     owner = Ed25519PrivateKey.from_private_bytes(seeds["owner_ed25519"])
