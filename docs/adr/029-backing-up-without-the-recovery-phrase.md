@@ -275,11 +275,12 @@ and the seal keys the archive carries. Decryption works on a scratch copy; any r
 wipes it and the content key, answers the exchange as refused with a code, and leaves the machine
 with no identity.
 
-**Then it goes live, as a restore already does.** It installs the witnessed log, imports the archive,
-records its root seed as the machine's own and never as from a phrase, makes the recovery rotation
-from the witnessed tip (ADR-061 Amendment 2), waits for its receipts, gives the owners their way back
-into an encrypted volume, publishes its new address signed by M (ADR-062), and makes a new archive
-sealed to the owners at once. The import is staged and resumes after a restart; the content key is
+**Then it goes live.** As a restore already does, it installs the witnessed log, imports the
+archive, records its root seed as the machine's own and never as from a phrase, makes the recovery
+rotation from the witnessed tip (ADR-061 Amendment 2), waits for its receipts, and gives the owners
+their way back into an encrypted volume. Added here: it then publishes its new address signed by M
+(ADR-062), and makes a new archive sealed to the owners at once, since every older archive holds keys
+no longer in force. The import is staged and resumes after a restart; the content key is
 not needed again once the import has begun. A restore that began and cannot finish is abandoned by
 the owner, X by its signature (ADR-050 Amendment 2). The machine's own wait before a restore
 finishes is its own setting, off unless its owner turned it on, so a new machine has none. The
