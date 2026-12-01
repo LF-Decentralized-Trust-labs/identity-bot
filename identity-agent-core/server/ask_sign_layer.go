@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
@@ -49,7 +50,9 @@ func (s *CoreServer) mintPairwiseIn(pool, name string) (aid, oobi string, seed [
 }
 
 // mintPairwiseWithTheSeedInUse is mintPairwiseIn for a caller that already
-// holds seedInUse for reading.
+// holds seedInUse for reading. It lets seedInUse go while it chooses
+// witnesses and takes it again, so on return the caller still holds it, and
+// an identifier it returns was made from the seed stored then.
 func (s *CoreServer) mintPairwiseWithTheSeedInUse(pool, name string) (aid, oobi string, seed []byte, idx int, err error) {
 	rootSeed, rerr := ensureRootSeed(s.DataDir)
 	if rerr != nil {
@@ -92,7 +95,19 @@ func (s *CoreServer) mintPairwiseWithTheSeedInUse(pool, name string) (aid, oobi 
 	var witnesses []string
 	var toad int
 	if s.WitnessService != nil {
+		// Choosing witnesses asks each candidate whether it is the service it
+		// is pinned to, over the network. seedInUse is let go for that, so a
+		// person's seed being handed over does not wait on a witness, and is
+		// taken again before anything is made. If the root seed gave way
+		// meanwhile, the keys above are from a seed no longer stored, and
+		// nothing is made from them.
+		s.seedInUse.RUnlock()
 		witnesses, toad = s.WitnessService.WitnessesForNewIdentity(witness.AidKindPairwise, pubQB64)
+		s.seedInUse.RLock()
+		if now, lerr := secureenclave.LoadRootSeed(s.DataDir); lerr != nil || !bytes.Equal(now, rootSeed) {
+			return "", "", nil, 0, fmt.Errorf("this Identity Agent's root seed changed while a pairwise " +
+				"identifier was being made from it, so none was made; ask again")
+		}
 		if len(witnesses) == 0 {
 			// An honest answer, not a failure: with no reachable witness whose
 			// key is known, naming one would put an unverifiable observer into

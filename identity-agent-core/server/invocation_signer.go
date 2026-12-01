@@ -93,10 +93,16 @@ func (sg *invocationSigner) KeepChainStart(start activitylog.ChainStart) error {
 
 // init derives (or restores) the signer identity lazily, on first sign — server
 // dependencies (root seed, KERI driver) are ready by then.
+//
+// The whole of it runs with seedInUse held, so the seed read at the top is the
+// seed the signer recorded at the bottom was made from: a root seed that gives
+// way to another does so before or after, never between.
 func (sg *invocationSigner) init() error {
 	if sg.done {
 		return nil
 	}
+	sg.s.seedInUse.RLock()
+	defer sg.s.seedInUse.RUnlock()
 	rootSeed, err := secureenclave.LoadRootSeed(sg.s.DataDir)
 	if err != nil {
 		return fmt.Errorf("invocation signer: root seed unavailable: %w", err)

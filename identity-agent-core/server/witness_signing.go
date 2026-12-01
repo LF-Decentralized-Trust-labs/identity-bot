@@ -60,7 +60,16 @@ func (s *CoreServer) witnessKeyPath() string {
 
 // witnessSigningKey returns the seed and identifier this agent witnesses with,
 // allocating them on first use.
+//
+// The key is made once this Identity Agent has an identity: one with none
+// witnesses for nobody, and its root seed may yet give way to the one its
+// person's recovery words produce
+// (a_persons_seed_takes_the_place_of_a_seed_made_here.go). The whole of it
+// runs with seedInUse held, so the seed read at the top is the seed the key
+// recorded at the bottom was made from.
 func (s *CoreServer) witnessSigningKey() (seed []byte, aid string, err error) {
+	s.seedInUse.RLock()
+	defer s.seedInUse.RUnlock()
 	witnessKeyMu.Lock()
 	defer witnessKeyMu.Unlock()
 
@@ -97,6 +106,10 @@ func (s *CoreServer) witnessSigningKey() (seed []byte, aid string, err error) {
 
 	if s.DataStore == nil {
 		return nil, "", fmt.Errorf("no store to allocate a witnessing key from")
+	}
+	if s.unclaimed() {
+		return nil, "", fmt.Errorf("this Identity Agent has no identity yet, and makes its " +
+			"witnessing key once it has one")
 	}
 	idx, aerr := s.DataStore.AllocateNextRelationshipIndex(witnessSigningPurpose)
 	if aerr != nil {
