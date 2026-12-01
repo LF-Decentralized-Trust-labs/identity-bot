@@ -227,10 +227,13 @@ that is not `offered` is `already_approved_or_ended`.
 
 ## The machine's offer
 
-**Begin.** `POST /api/restore/begin`, body `{"claim_token","archive_b64"}`,
-read as a stream, accepted only while the machine holds the restore
-expectation that token belongs to (ADR-034 Amendment 3) and no other exchange.
-A second begin while one is `offered` is `exchange_in_progress`. The machine
+**Begin.** `POST /api/restore/begin`, the claim token in the `X-Claim-Token`
+header and the archive's bytes as the body, accepted only while the machine
+holds the restore expectation that token belongs to (ADR-034 Amendment 3) and
+no other exchange. The token, the machine's state and a declared length over
+the cap are judged before any of the body is read; the body is read as it
+streams, refused the moment it passes the cap. A begin while an exchange is
+held is `exchange_in_progress`. The machine
 checks the header (one form, eligible), mints the exchange identifier, the
 expiry and a fresh X25519 restore key held in memory only, and answers the
 offer below without an attestation.
@@ -386,11 +389,12 @@ It stops at the first failure and releases nothing before step 9.
    is `tcb_below_minimum`. The publisher raises the minimum by issuing the next
    signed list. A production device refuses a restore when the list carries no
    minimum for the measurement (`tcb_policy_missing`); a development build
-   allows it.
+   goes on and says so in its consent answer (`firmware_not_checked`).
 3. **Ownership:** it holds X for M and X is not given up for another Identity
    Agent, or it finds X as ADR-087's "The way out" does; both logs say X owns M
    (`../owned/owned.md`).
-4. **M's log, from M's witnesses:** it verifies; `kel_said` is at `kel_sn`; M's
+4. **M's log, from M's witnesses,** starting from M's inception as this device
+   checked it at founding (with no such record, `not_an_owner`): it verifies; `kel_said` is at `kel_sn`; M's
    one signature over the archive text is at index 0 and checks under the key at
    index 0 of the key state in force there, the machine's own; the machine
    also checks, after decrypting, that the archive's seed derives it (its
@@ -451,7 +455,8 @@ a code and leaves the exchange `offered`.
    they have not answered 24 hours after the approval, as the restore of
    ADR-029 Amendment 4 waits. A restart during that wait ends it, since the
    content key is held in memory only.
-6. M's log, read by the machine from M's witnesses: verifies; `kel_said` at
+6. After decrypting (step 7), M's log, read by the machine from M's witnesses,
+   the archive's own log the starting point that names them: verifies; `kel_said` at
    `kel_sn`; M's one signature over the archive text is at index 0 and checks
    under the key at index 0 of the key state in force there; X owns M, at least
    `owned_anchored`; no establishment event after `kel_sn` names owners; its
@@ -464,17 +469,20 @@ a code and leaves the exchange `offered`.
    archive restores M; its key log is M's witnessed log up to `kel_sn`; its root
    seed derives `writer_key_b64`, the key that made `identity_sigs` (at its
    generation at `kel_sn`), and the keys of M's witnessed tip, through M's
-   founding salt; it carries `backup_seal_keys`; there is room.
+   founding salt; it carries `backup_seal_keys`; on a sealed volume, at least
+   twice the archive's database plus 64 MiB free (`no_room`).
 
 Then, for `restore_identity`, ADR-029 Amendment 4's restore runs. Its recovery
 rotation is made with `witnessed_said` as its prior event, or the restore is
 refused (`log_not_as_approved`). Between the import and the rotation's receipts
 the machine does not answer as M or publish an address.
 
-For `backup_check` the machine stops after step 8. Its scratch copy lives in
-memory or on its sealed volume, never on unencrypted disk, in swap or in a log;
-a crash leaves nothing its sealed volume does not lose with its key, and it
-erases the scratch area again when it starts. It wipes the scratch copy and the
+For `backup_check` the machine stops after step 8. Where its data directory is
+on its sealed volume (the question the sealed volume's seed protection asks),
+the database is unpacked and migrated in a scratch place there, erased
+afterwards and again when it starts; anywhere else nothing is unpacked, the
+check stays in memory, and the database is checked by its header only.
+Nothing of it goes to unencrypted disk, swap or a log. It wipes the scratch copy and the
 content key, answers `passed`, and is spent: every later expectation and
 exchange is `check_machine_spent`.
 
@@ -527,7 +535,10 @@ exchange is `check_machine_spent`.
 | `writer_key_not_derived` | machine | the archive's seed does not derive `writer_key_b64` |
 | `seed_does_not_match_log` | machine | the archive's seed does not derive the keys of M's witnessed tip |
 | `duplicity` | machine | M's witnesses hold two histories |
-| `no_room` | machine | not enough space to decrypt and check |
+| `no_room` | machine | not enough space on the sealed volume to check |
+| `interrupted` | machine | a restart ended an exchange that was `opening` |
+| `restore_stage_not_built` | device, machine | a restore that goes live, until its stage is built |
+| `internal` | device, machine | a fault of the machine or device; answered with the code only, no words |
 | `check_machine_spent` | machine | a check machine that has answered |
 | `restore_by_approval_only` | machine | a recovery phrase offered for an eligible archive |
 
@@ -561,7 +572,7 @@ checked by a script that comes with the exchange (needs `blake3` and
 |---|---|
 | `restore_binding` | offer fields and a nonce to the binding, the report data and the six-digit number, for each purpose |
 | `minimum_tcb` | reported TCB values at, above and below a minimum in each of the four components |
-| `hpke` | a restore key pair and a fixed `ikmE` (RFC 9180 `DeriveKeyPair`) to `aad`, `enc`, the ciphertext and its digest; opening it; refusals on open with a changed `aad`, a changed `enc`, and an all-zero public key |
+| `hpke` | a restore key pair and a fixed `ikmE` (RFC 9180 `DeriveKeyPair`) to `aad`, `enc`, the ciphertext and its digest; opening it; refusals on open with a changed `aad`, a changed `enc` and an all-zero `enc`, and to seal to an all-zero public key |
 | `approval_text` | fields to the text and X's signatures, for each role; and which fields the machine supplies. Ed25519 only, as above |
 | `decline_text` | fields to the text and signatures |
 | `restore_status` | every state's text and signature under the offer's key |
