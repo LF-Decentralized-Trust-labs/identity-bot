@@ -169,6 +169,11 @@ class BackupStatus {
   /// in one room is what most people will have.
   final String? localDisaster;
 
+  /// What a restore onto this machine left out and it still lacks, so a
+  /// screen can ask the owner for each. Empty when a restore left nothing
+  /// behind.
+  final List<String> setAgainAfterRestore;
+
   final List<BackupRun> history;
 
   BackupStatus({
@@ -185,6 +190,7 @@ class BackupStatus {
     this.lastCopyOnDeviceAt,
     this.protection,
     this.localDisaster,
+    this.setAgainAfterRestore = const [],
     this.history = const [],
   });
 
@@ -261,6 +267,10 @@ class BackupStatus {
       lastCopyOnDeviceAt: json['last_copy_on_device_at'],
       protection: json['protection'],
       localDisaster: json['local_disaster'],
+      setAgainAfterRestore:
+          (json['set_again_after_restore'] as List<dynamic>? ?? const [])
+              .map((e) => e.toString())
+              .toList(),
       history: (json['history'] as List<dynamic>? ?? const [])
           .map((h) => BackupRun.fromJson(h as Map<String, dynamic>))
           .toList(),
