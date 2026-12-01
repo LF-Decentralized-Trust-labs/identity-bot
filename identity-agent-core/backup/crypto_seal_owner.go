@@ -129,36 +129,58 @@ func openAnySealed(priv []byte, slots []sealedSlot) []byte {
 	return nil
 }
 
-// openSealedWithSeed opens a sealed slot with a key the seed gives: its own key first, which seals an
-// Identity Agent with no owners, and then the owner key at every index from the base to the bound.
+// openSealedWithSeed opens a sealed slot with a key the seed gives (sealKeyThatOpens) and returns what the
+// slot held.
+func openSealedWithSeed(seed []byte, slots []KeySlot) ([]byte, error) {
+	_, secret, err := sealKeyThatOpens(seed, slots)
+	return secret, err
+}
+
+// SealedSlotKeyFrom is the public half of the key the seed gives that opens one of the archive's sealed
+// slots, found as a restore finds it: the seed's own key, or an owner identity's key at an index a restore
+// searches. ok is false where none does.
+func SealedSlotKeyFrom(m Manifest, bip39Seed []byte) (pub []byte, ok bool) {
+	priv, _, err := sealKeyThatOpens(bip39Seed, m.KeySlots)
+	if err != nil {
+		return nil, false
+	}
+	defer wipe(priv)
+	pub, err = PublicFromPrivate(priv)
+	return pub, err == nil
+}
+
+// sealKeyThatOpens finds the key the seed gives that opens a sealed slot: its own key first, which seals
+// an Identity Agent with no owners, and then the owner key at every index from the base to the bound.
+// It returns that private key and what the slot held.
 //
 // The owner search runs to the bound whether or not a key has already opened a slot, and says nothing
 // about which index did, so how long it takes and what it returns are the same for every index.
-func openSealedWithSeed(seed []byte, slots []KeySlot) ([]byte, error) {
+func sealKeyThatOpens(seed []byte, slots []KeySlot) (priv, secret []byte, err error) {
 	sealed := sealedSlotsOf(slots)
 	if len(sealed) == 0 {
-		return nil, ErrNoSealKeyFromTheseWords
+		return nil, nil, ErrNoSealKeyFromTheseWords
 	}
 	own, _, err := DeriveSealKeypair(seed)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if secret := openAnySealed(own, sealed); secret != nil {
-		return secret, nil
+		return own, secret, nil
 	}
-	var found []byte
+	wipe(own)
 	for i := uint32(0); i < OwnerIdentitySearchBound; i++ {
-		priv, err := deriveOwnerSealPrivate(seed, OwnerIdentityIndexBase+i)
+		k, err := deriveOwnerSealPrivate(seed, OwnerIdentityIndexBase+i)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		if secret := openAnySealed(priv, sealed); secret != nil && found == nil {
-			found = secret
+		if opened := openAnySealed(k, sealed); opened != nil && secret == nil {
+			priv, secret = k, opened
+			continue
 		}
-		wipe(priv)
+		wipe(k)
 	}
-	if found == nil {
-		return nil, ErrNoSealKeyFromTheseWords
+	if secret == nil {
+		return nil, nil, ErrNoSealKeyFromTheseWords
 	}
-	return found, nil
+	return priv, secret, nil
 }

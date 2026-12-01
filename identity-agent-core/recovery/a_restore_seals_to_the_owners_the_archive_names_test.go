@@ -14,7 +14,8 @@ import (
 
 // aMachinesArchiveBefore is an archive an Identity Agent with owners wrote
 // before it carried the keys its backups are sealed to: its own root seed, and
-// slots sealed to the owners whose phrases are given.
+// slots sealed to the owners whose phrases are given, each to the key of the
+// owner identity at sealKeyIndex.
 func aMachinesArchiveBefore(t *testing.T, owners ...string) []byte {
 	t.Helper()
 	var pubs [][]byte
@@ -23,7 +24,7 @@ func aMachinesArchiveBefore(t *testing.T, owners ...string) []byte {
 		if err != nil {
 			t.Fatal(err)
 		}
-		pub, err := backup.DeriveSealPublicKey(seed)
+		_, pub, err := backup.DeriveOwnerSealKeypair(seed, sealKeyIndex)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -55,6 +56,8 @@ func aMachinesArchiveBefore(t *testing.T, owners ...string) []byte {
 	return result.Bytes
 }
 
+const sealKeyIndex = backup.OwnerIdentityIndexBase + 7
+
 func sealKeysOn(t *testing.T, dir string) []string {
 	t.Helper()
 	cfg, err := backup.NewConfigStore(dir).LoadConfig()
@@ -64,10 +67,13 @@ func sealKeysOn(t *testing.T, dir string) []string {
 	return cfg.SealToPublicKeysB64
 }
 
+// sealKeyOf is the key an owner with these words hands the Identity Agent it
+// owns through the owner identity at sealKeyIndex, an index past the first so
+// that finding it takes the restore's search.
 func sealKeyOf(t *testing.T, mnemonic string) string {
 	t.Helper()
 	seed, _ := backup.MnemonicToBIP39Seed(mnemonic, "")
-	pub, err := backup.DeriveSealPublicKey(seed)
+	_, pub, err := backup.DeriveOwnerSealKeypair(seed, sealKeyIndex)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,8 +81,9 @@ func sealKeyOf(t *testing.T, mnemonic string) string {
 }
 
 // An archive made before it carried its owners' keys, restored by an owner
-// whose key unwrapped one of its sealed slots: that owner's key is recorded,
-// since it is shown to be one the archive was sealed to.
+// whose key unwrapped one of its sealed slots: that key, found from the words
+// alone, is recorded, since it is shown to be one the archive was sealed to.
+// It is the owner identity's key, never the words' own.
 func TestAnOlderArchiveRecordsTheRestoringOwnerOnlyWhenSealedToThem(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	archive := aMachinesArchiveBefore(t, ownerMnemonic)
@@ -89,7 +96,7 @@ func TestAnOlderArchiveRecordsTheRestoringOwnerOnlyWhenSealedToThem(t *testing.T
 		t.Fatal(err)
 	}
 	if got := sealKeysOn(t, dir); len(got) != 1 || got[0] != sealKeyOf(t, ownerMnemonic) {
-		t.Fatalf("recorded %v, want the restoring owner's key", got)
+		t.Fatalf("recorded %v, want the key of the restoring owner's identity that opened it", got)
 	}
 	for _, n := range payload.notes {
 		if strings.Contains(n, "no key to seal") {
