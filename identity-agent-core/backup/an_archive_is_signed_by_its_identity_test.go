@@ -51,7 +51,7 @@ func (l *aKeyLog) Sign(text []byte, place KeyLogPlace) ([]string, error) {
 }
 
 func signWithHeld(text []byte, place KeyLogPlace, held map[string]ed25519.PrivateKey) ([]string, error) {
-	for i, k := range place.Keys {
+	for i, k := range place.Keys[:min(1, len(place.Keys))] {
 		if priv, ok := held[k]; ok {
 			sig, err := keri.EncodeIndexedSignature(ed25519.Sign(priv, text), keri.SamePlace(i))
 			if err != nil {
@@ -340,12 +340,13 @@ type archiveTextVector struct {
 }
 
 type sigsVector struct {
-	Name  string             `json:"name"`
-	Text  string             `json:"text"`
-	Place archiveVectorPlace `json:"place"`
-	Sigs  []string           `json:"identity_sigs"`
-	OK    bool               `json:"ok"`
-	Key   string             `json:"signed_by,omitempty"`
+	Name    string             `json:"name"`
+	Text    string             `json:"text"`
+	Place   archiveVectorPlace `json:"place"`
+	Sigs    []string           `json:"identity_sigs"`
+	OK      bool               `json:"ok"`
+	Key     string             `json:"signed_by,omitempty"`
+	Refusal string             `json:"refusal,omitempty"`
 }
 
 type checkedVector struct {
@@ -515,15 +516,15 @@ func computeArchiveVectors() (archiveVectors, error) {
 	for _, c := range []sigsVector{
 		{Name: "one Ed25519 key, threshold 1", Place: vectorPlace(log.places["0"]), Sigs: v.ArchiveText[0].IdentitySigs, OK: true},
 		{Name: "the machine's own key at index 0 of two, threshold 2", Place: vectorPlace(ceremony), Sigs: []string{own0}, OK: true},
-		{Name: "a key at index 1 of two", Place: vectorPlace(ceremony), Sigs: []string{own1}, OK: true},
+		{Name: "a key at index 1 of two", Place: vectorPlace(ceremony), Sigs: []string{own1}, OK: false, Refusal: "not_the_machines_key"},
 		{Name: "two signatures", Place: vectorPlace(ceremony), Sigs: []string{own0, own1}, OK: false},
-		{Name: "a signature at another key's index", Place: vectorPlace(ceremony), Sigs: []string{atWrongIndex}, OK: false},
+		{Name: "a signature at another key's index", Place: vectorPlace(ceremony), Sigs: []string{atWrongIndex}, OK: false, Refusal: "not_the_machines_key"},
 		{Name: "a key not in the key state", Place: vectorPlace(ceremony), Sigs: []string{outsider}, OK: false},
 		{Name: "no signature", Place: vectorPlace(ceremony), Sigs: []string{}, OK: false},
 	} {
 		c.Text = string(text)
 		key, err := VerifyIdentitySigs(text, c.Sigs, c.Place.place())
-		if (err == nil) != c.OK {
+		if (err == nil) != c.OK || (c.Refusal != "") != errors.Is(err, ErrNotTheMachinesKey) {
 			return v, errors.New("signature vector " + c.Name + " does not hold")
 		}
 		c.Key = key

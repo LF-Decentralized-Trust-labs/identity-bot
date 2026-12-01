@@ -14,8 +14,12 @@ package backup
 // key. The identity signs first; the writer's mark is then made over the
 // header with these signatures in it, as it always was.
 //
-// The signature is one indexed signature, by the Identity Agent's own key at
-// its place in the key state in force, of whatever type that key is. It does
+// The signature is one indexed signature, by the Identity Agent's own key, of
+// whatever type that key is. That key is at index 0 of the key state in force
+// wherever the machine holds one: a founding by an exchange has one key, and an
+// ownership ceremony puts the identity's own key first. So the signature is at
+// index 0, and anybody can tell from the key log alone which key is the
+// machine's. It does
 // not meet the identity's whole signing threshold, and is not meant to: after
 // an ownership ceremony the owners' keys are in the key state too, and a
 // daily backup does not wait for them. What it proves is that the archive was
@@ -62,9 +66,9 @@ type KeyLogPlace struct {
 type ArchiveSigner interface {
 	// Place is where the identity's key log stands now.
 	Place() (KeyLogPlace, error)
-	// Sign signs text with this Identity Agent's own key, at its index in the
+	// Sign signs text with this Identity Agent's own key, at index 0 of the
 	// key state at place, as one indexed signature, or answers
-	// ErrCannotSignAsTheIdentity where it holds no key in that key state.
+	// ErrCannotSignAsTheIdentity where its key is not at index 0 there.
 	Sign(text []byte, place KeyLogPlace) ([]string, error)
 	// KeysAt is the key state in force at sn in the identity's own key log.
 	KeysAt(sn string) (KeyLogPlace, error)
@@ -137,8 +141,8 @@ func ArchiveText(m Manifest) ([]byte, error) {
 }
 
 // VerifyIdentitySigs checks that sigs is exactly one indexed signature over
-// text by the key at its index in place's key list, verified by that key's own
-// type, and answers that key. It does not ask for the identity's whole signing
+// text by the key at index 0 of place's key list, the machine's own, verified
+// by that key's own type, and answers that key. It does not ask for the identity's whole signing
 // threshold: the signature is the writing machine's own key's (see the top of
 // this file), and whoever restores checks that the archive's seed derives the
 // key answered.
@@ -153,6 +157,10 @@ func VerifyIdentitySigs(text []byte, sigs []string, place KeyLogPlace) (string, 
 	i := sig.At.Index
 	if i < 0 || i >= len(place.Keys) {
 		return "", fmt.Errorf("the identity's signature names key %d, and the key state in force has %d", i, len(place.Keys))
+	}
+	if i != 0 {
+		return "", fmt.Errorf("%w: the identity's signature is by key %d, and an archive is signed by the machine's own key, at index 0",
+			ErrNotTheMachinesKey, i)
 	}
 	if err := keri.VerifySignature(place.Keys[i], text, sig.Raw); err != nil {
 		return "", fmt.Errorf("the identity's signature by key %d does not check: %w", i, err)
@@ -198,6 +206,10 @@ var (
 	ErrArchiveNotInLog          = errors.New("the archive's place in its identity's key log is not that log's")
 	ErrIdentitySignatureInvalid = errors.New("the archive's signatures by its identity do not check")
 )
+
+// ErrNotTheMachinesKey is that an archive's signature is by a key of the
+// identity other than the one at index 0, the machine's own.
+var ErrNotTheMachinesKey = errors.New("the archive is not signed by the machine's own key")
 
 // ErrNotEligible is that a complete archive signed by its identity is not one
 // a restore by an owner's approval can open: a slot not sealed to an owner, a

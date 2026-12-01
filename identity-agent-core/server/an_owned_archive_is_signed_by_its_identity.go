@@ -72,6 +72,9 @@ func (a identityArchiveSigner) Sign(text []byte, place backup.KeyLogPlace) ([]st
 	if at < 0 {
 		return nil, fmt.Errorf("%w: the key it holds is not in the key state in force", backup.ErrCannotSignAsTheIdentity)
 	}
+	if at != 0 {
+		return nil, fmt.Errorf("%w: its key is at index %d of the key state, and an archive is signed at index 0", backup.ErrCannotSignAsTheIdentity, at)
+	}
 	// Its own key alone, whatever the threshold: see backup.ArchiveSigner. The
 	// owners' keys, after an ownership ceremony, sign nothing here.
 	sig, err := keri.EncodeIndexedSignature(ed25519.Sign(priv, text), keri.SamePlace(at))

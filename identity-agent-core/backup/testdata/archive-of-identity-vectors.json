@@ -184,7 +184,7 @@
       "name": "a real archive's header",
       "manifest": {
         "format_version": 1,
-        "created_at": "2026-12-01T04:55:35Z",
+        "created_at": "2026-12-01T05:05:51Z",
         "tiers": [
           "tier1"
         ],
@@ -200,26 +200,26 @@
           {
             "type": "sealed_x25519_v1",
             "policy": "or",
-            "wrapped_bek_b64": "YnZP863hX14YV/rn2WqHUIvsoNu7ry4DuFixlvLbosoPbz/fHKRN1eK+o1awUUFT",
-            "nonce_b64": "15fLpckQg/gM6OVk",
-            "ephemeral_pub_b64": "2G/Cgg/8Vl1ncyz/ltZzWntF9hYiNl9RkC83stteWjs="
+            "wrapped_bek_b64": "10xEt3rJraYl5VQiFSPjfPT/YPZDmLx7BGrmYJ+pFxqVF9xo1Yue29MZ6I91Iiz8",
+            "nonce_b64": "zAbQEGxVPoVgc53+",
+            "ephemeral_pub_b64": "nU2caWhcxoV7V5SaV37fFM+g4zWuUtY2YY4l/36iDCg="
           }
         ],
         "slot_policy": "or",
         "self_sufficient": true,
-        "payload_nonce_b64": "fuh2dotPeWisi/Iq",
+        "payload_nonce_b64": "saga55Deg/9kUql/",
         "written_by": "machine",
         "writer_key_b64": "IVL40Zt5HSRFMkLhXy6rbLfP+ntqXtMAl5YOBpiB2xI=",
-        "auth_tag_b64": "o3p/yOJsor8nBHzbjV7/ozXPqtvsKAEhwroUae59KLywT1HtZEQpSGogB0gYNx/Ytm2pw+KTHqnCpNl0uJQDCQ==",
+        "auth_tag_b64": "FDLMGh07bBy5oYWUaq8FwZ7jeLxL07enmmyFtAjVHyVMcrjz63ig9lE+AqdW6Hb3SjY9j1zy6AzMQzzT8hq0CQ==",
         "kel_sn": "0",
         "kel_said": "EInceptionDigest0000000000000000000000000000",
-        "ciphertext_digest_qb64": "ENm2O7GzUYBashOLS-0JQvfb8ZeQVreKXu3GE1Gwyjwb",
-        "content_key_commitment_b64": "oMx94SEUDuR+CFD1S6yK2+EMrV75LDu5s+eualTSBEI=",
+        "ciphertext_digest_qb64": "EFJwne1XmVoOOHC8lYkj9McQdYCfWtFYcLEGGeTLxcwL",
+        "content_key_commitment_b64": "pRcjr0ir97CoZy673VuFS1nBhVm0oYhes5LyT3woN7M=",
         "identity_sigs": [
-          "AACr41MP9JCPzQ8NA_TOUqN1KHXKqNl5p96y6aRbiRScHb8XxnVOgwnhCKgzX4KxTDes4fN2JaisLeqm8DLJoK8B"
+          "AABTmHDOkSkHrcKiav3Ab9ciZh_s2icgH612q3KG81poDtA1asSzaSVLzlLzDRFnLj5bpTPkFOI8zw537FV_h48K"
         ]
       },
-      "bytes": "{\"format_version\":1,\"created_at\":\"2026-12-01T04:55:35Z\",\"tiers\":[\"tier1\"],\"snapshot_type\":\"full\",\"sections\":[{\"name\":\"identity_state\",\"digest_blake3_qb64\":\"EHams0ixFEpw3cNMgxrg0I2W5yuWvM63u9mK-2Dop62U\",\"size_plaintext\":14}],\"key_slots\":[{\"type\":\"sealed_x25519_v1\",\"policy\":\"or\",\"wrapped_bek_b64\":\"YnZP863hX14YV/rn2WqHUIvsoNu7ry4DuFixlvLbosoPbz/fHKRN1eK+o1awUUFT\",\"nonce_b64\":\"15fLpckQg/gM6OVk\",\"ephemeral_pub_b64\":\"2G/Cgg/8Vl1ncyz/ltZzWntF9hYiNl9RkC83stteWjs=\"}],\"slot_policy\":\"or\",\"self_sufficient\":true,\"payload_nonce_b64\":\"fuh2dotPeWisi/Iq\",\"written_by\":\"machine\",\"writer_key_b64\":\"IVL40Zt5HSRFMkLhXy6rbLfP+ntqXtMAl5YOBpiB2xI=\",\"auth_tag_b64\":\"o3p/yOJsor8nBHzbjV7/ozXPqtvsKAEhwroUae59KLywT1HtZEQpSGogB0gYNx/Ytm2pw+KTHqnCpNl0uJQDCQ==\",\"kel_sn\":\"0\",\"kel_said\":\"EInceptionDigest0000000000000000000000000000\",\"ciphertext_digest_qb64\":\"ENm2O7GzUYBashOLS-0JQvfb8ZeQVreKXu3GE1Gwyjwb\",\"content_key_commitment_b64\":\"oMx94SEUDuR+CFD1S6yK2+EMrV75LDu5s+eualTSBEI=\",\"identity_sigs\":[\"AACr41MP9JCPzQ8NA_TOUqN1KHXKqNl5p96y6aRbiRScHb8XxnVOgwnhCKgzX4KxTDes4fN2JaisLeqm8DLJoK8B\"]}",
+      "bytes": "{\"format_version\":1,\"created_at\":\"2026-12-01T05:05:51Z\",\"tiers\":[\"tier1\"],\"snapshot_type\":\"full\",\"sections\":[{\"name\":\"identity_state\",\"digest_blake3_qb64\":\"EHams0ixFEpw3cNMgxrg0I2W5yuWvM63u9mK-2Dop62U\",\"size_plaintext\":14}],\"key_slots\":[{\"type\":\"sealed_x25519_v1\",\"policy\":\"or\",\"wrapped_bek_b64\":\"10xEt3rJraYl5VQiFSPjfPT/YPZDmLx7BGrmYJ+pFxqVF9xo1Yue29MZ6I91Iiz8\",\"nonce_b64\":\"zAbQEGxVPoVgc53+\",\"ephemeral_pub_b64\":\"nU2caWhcxoV7V5SaV37fFM+g4zWuUtY2YY4l/36iDCg=\"}],\"slot_policy\":\"or\",\"self_sufficient\":true,\"payload_nonce_b64\":\"saga55Deg/9kUql/\",\"written_by\":\"machine\",\"writer_key_b64\":\"IVL40Zt5HSRFMkLhXy6rbLfP+ntqXtMAl5YOBpiB2xI=\",\"auth_tag_b64\":\"FDLMGh07bBy5oYWUaq8FwZ7jeLxL07enmmyFtAjVHyVMcrjz63ig9lE+AqdW6Hb3SjY9j1zy6AzMQzzT8hq0CQ==\",\"kel_sn\":\"0\",\"kel_said\":\"EInceptionDigest0000000000000000000000000000\",\"ciphertext_digest_qb64\":\"EFJwne1XmVoOOHC8lYkj9McQdYCfWtFYcLEGGeTLxcwL\",\"content_key_commitment_b64\":\"pRcjr0ir97CoZy673VuFS1nBhVm0oYhes5LyT3woN7M=\",\"identity_sigs\":[\"AABTmHDOkSkHrcKiav3Ab9ciZh_s2icgH612q3KG81poDtA1asSzaSVLzlLzDRFnLj5bpTPkFOI8zw537FV_h48K\"]}",
       "refused": false
     },
     {
@@ -347,8 +347,8 @@
       "identity_sigs": [
         "ABAoXfDZCsTngFw1Ha25WL6MPcT6nPXwn_x4Hnc0CNQiua-DyYQF8rWZR9PTyFMC0jd0Dh7-JKLMcxBNU01gKaEM"
       ],
-      "ok": true,
-      "signed_by": "DF4hLAmA5LOfwJchE0qgIQk3Tt_SYMDT0Dy1AcjWVFep"
+      "ok": false,
+      "refusal": "not_the_machines_key"
     },
     {
       "name": "two signatures",
@@ -383,7 +383,8 @@
       "identity_sigs": [
         "ABAEnI6arXV2ZojCm31pH-17V3wyEB1L5OsiYTzg-TXrcXVH5quJuTTIwN2DsOY8EcHusPSGpPxUINKQh63CRZ4P"
       ],
-      "ok": false
+      "ok": false,
+      "refusal": "not_the_machines_key"
     },
     {
       "name": "a key not in the key state",

@@ -17,8 +17,8 @@ the contract alone:
   the archive text in the one form (keys sorted, no whitespace, every value a
   string);
 - the one signature an archive carries: CESR indexed Ed25519 (code A, one
-  index character; 88 characters), verified under the key at its index in the
-  key state; the identity's whole threshold is not asked for, since it is the
+  index character; 88 characters) at index 0, the machine's own key, verified
+  under the key at index 0 of the key state; the identity's whole threshold is not asked for, since it is the
   writing machine's own key;
 - the check when an archive is made, giving the same refusal for each case.
 
@@ -81,7 +81,7 @@ def verify_sig(text, sigs, place):
     if len(sigs) != 1:
         return None
     i, raw = indexed_sig(sigs[0])
-    if i is None or i >= len(place["keys"]):
+    if i is None or i != 0 or not place["keys"]:
         return None
     try:
         Ed25519PublicKey.from_public_bytes(verkey_raw(place["keys"][i])).verify(raw, text)
@@ -282,6 +282,8 @@ def main():
         key = verify_sig(s["text"].encode(), s["identity_sigs"], s["place"])
         same("identity_sigs_by_type %s" % s["name"], key is not None, s["ok"])
         same("identity_sigs_by_type %s signed by" % s["name"], key or "", s.get("signed_by", ""))
+        if s.get("refusal") == "not_the_machines_key" and indexed_sig(s["identity_sigs"][0])[0] == 0:
+            fail("identity_sigs_by_type %s: refused as not the machine's key, and it is at index 0" % s["name"])
 
     r = v["identity_sigs_after_rotation"]
     if not verify_sig(r["text"].encode(), r["identity_sigs"], r["place_at_kel_sn"]):
