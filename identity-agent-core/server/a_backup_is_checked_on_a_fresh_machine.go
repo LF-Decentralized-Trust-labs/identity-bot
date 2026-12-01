@@ -424,27 +424,15 @@ func (s *CoreServer) checkTheApprovalLocally(run *restoreRun, body *restoreAppro
 	if len(a.OwnerKEL) > maxRestoreLogEvents {
 		return nil, nil, refusedAs("request_too_large", "the owner's key log is over %d events", maxRestoreLogEvents)
 	}
-	approval, err := readRestoreApproval(a.Text)
-	if err != nil {
-		return nil, nil, refusedAs("text_mismatch", "%v", err)
-	}
 	m := run.arch.Manifest
-	own := restoreApproval{
-		AttestationNonce: approval.AttestationNonce, BackupSigningKey: run.backupSigningKey,
-		CiphertextDigest: m.CiphertextDigestQB64, ExchangeID: run.id, ExpiresAt: run.expiresAt,
-		HeaderDigest: run.headerDigest, Identifier: m.IdentityAID, KelSAID: m.KelSAID, KelSN: m.KelSN,
-		MachineOrigin: run.origin, Measurement: measurement, OwnerAID: approval.OwnerAID,
-		RestorePublicKeyB64: run.restorePub, Role: approval.Role, SealedKeyDigest: approval.SealedKeyDigest,
-		WitnessedSAID: approval.WitnessedSAID, WitnessedSN: approval.WitnessedSN,
-	}
-	if approval.Role != run.kind {
-		return nil, nil, refusedAs("wrong_purpose", "the approval is for %s, and this machine was told to expect %s", approval.Role, run.kind)
-	}
-	if own != approval {
-		return nil, nil, refusedAs("text_mismatch", "a field the machine supplies differs from its own value")
-	}
-	if approval.OwnerAID != run.expect.OwnerAID || !containsString(nonces, approval.AttestationNonce) {
-		return nil, nil, refusedAs("not_the_expected_owner", "the approval is not by the owner identity this machine expects, or names a nonce it did not attest")
+	approval, rerr := judgeTheApprovalText(machineValues{
+		Kind: run.kind, ExchangeID: run.id, ExpiresAt: run.expiresAt, Origin: run.origin,
+		RestorePublicKeyB64: run.restorePub, BackupSigningKey: run.backupSigningKey, HeaderDigest: run.headerDigest,
+		CiphertextDigest: m.CiphertextDigestQB64, Identifier: m.IdentityAID, KelSN: m.KelSN, KelSAID: m.KelSAID,
+		Measurement: measurement, ExpectedOwner: run.expect.OwnerAID, Nonces: nonces,
+	}, a.Text)
+	if rerr != nil {
+		return nil, nil, rerr
 	}
 	if err := verifyOwnerSignatures(approval.OwnerAID, a.OwnerKEL, []byte(a.Text), a.Signatures); err != nil {
 		var rr *restoreRefusal
@@ -465,7 +453,42 @@ func (s *CoreServer) checkTheApprovalLocally(run *restoreRun, body *restoreAppro
 	if err != nil {
 		return nil, nil, refusedAs("sealed_key_mismatch", "the sealed key is unreadable")
 	}
-	return &approval, sealed, nil
+	return approval, sealed, nil
+}
+
+// machineValues are the values a machine supplies itself to an approval, and
+// what it checks the rest against (contracts/recovery/recovery-exchange.md, the
+// approval's table).
+type machineValues struct {
+	Kind, ExchangeID, ExpiresAt, Origin, RestorePublicKeyB64, BackupSigningKey string
+	HeaderDigest, CiphertextDigest, Identifier, KelSN, KelSAID, Measurement    string
+	ExpectedOwner                                                              string
+	Nonces                                                                     []string
+}
+
+// judgeTheApprovalText is the machine's step 2 and 3 on an approval's text:
+// the one form, the role, every field it supplies equal to its own, and the
+// owner identity and nonce it expects. Signatures are checked afterwards.
+func judgeTheApprovalText(own machineValues, text string) (*restoreApproval, *restoreRefusal) {
+	approval, err := readRestoreApproval(text)
+	if err != nil {
+		return nil, refusedAs("text_mismatch", "%v", err)
+	}
+	if approval.Role != own.Kind {
+		return nil, refusedAs("wrong_purpose", "the approval is for %s, and this machine was told to expect %s", approval.Role, own.Kind)
+	}
+	want := approval
+	want.BackupSigningKey, want.CiphertextDigest, want.ExchangeID = own.BackupSigningKey, own.CiphertextDigest, own.ExchangeID
+	want.ExpiresAt, want.HeaderDigest, want.Identifier = own.ExpiresAt, own.HeaderDigest, own.Identifier
+	want.KelSAID, want.KelSN, want.MachineOrigin = own.KelSAID, own.KelSN, own.Origin
+	want.Measurement, want.RestorePublicKeyB64 = own.Measurement, own.RestorePublicKeyB64
+	if want != approval {
+		return nil, refusedAs("text_mismatch", "a field the machine supplies differs from its own value")
+	}
+	if approval.OwnerAID != own.ExpectedOwner || !containsString(own.Nonces, approval.AttestationNonce) {
+		return nil, refusedAs("not_the_expected_owner", "the approval is not by the owner identity this machine expects, or names a nonce it did not attest")
+	}
+	return &approval, nil
 }
 
 // verifyOwnerSignatures checks indexed signatures over text by the keys an

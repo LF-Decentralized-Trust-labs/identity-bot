@@ -131,41 +131,16 @@ func (s *CoreServer) lookAtARestore(code string) (*restoreLook, *restoreConsent,
 	offer.nonce = nonce
 	look := &restoreLook{ID: randomB64url(), origin: origin, offer: *offer, created: time.Now()}
 
-	// Step 1: the header.
-	header, err := base64.StdEncoding.DecodeString(offer.HeaderB64)
-	if err != nil {
-		return nil, nil, refusedAs("header_not_canonical", "the header is unreadable")
+	// Steps 1 and the start of 2: the header, the offer's life and its binding.
+	mp, binding, rerr := judgeTheOffer(*offer, time.Now())
+	if rerr != nil {
+		return nil, nil, rerr
 	}
-	if d, _ := backup.HeaderDigest(header); d != offer.HeaderDigest {
-		return nil, nil, refusedAs("header_not_canonical", "the header is not the one its digest names")
-	}
-	arch := &backup.ArchiveFile{RawManifest: header}
-	if err := json.Unmarshal(header, &arch.Manifest); err != nil {
-		return nil, nil, refusedAs("header_not_canonical", "%v", err)
-	}
-	if err := backup.HeaderIsCanonical(arch); err != nil {
-		return nil, nil, refusedAs("header_not_canonical", "%v", err)
-	}
-	if err := backup.CheckEligible(arch.Manifest); err != nil {
-		if errors.Is(err, backup.ErrNotEligibleForApproval) {
-			return nil, nil, refusedAs("archive_not_eligible", "%v", err)
-		}
-		return nil, nil, refusedAs("archive_needs_more_than_an_owner", "%v", err)
-	}
-	m := arch.Manifest
+	m := *mp
 	look.manifest = m
 
-	// Step 2: the offer and the machine, before anything about the identity
-	// is asked of anybody.
-	expires, err := time.Parse(time.RFC3339, offer.ExpiresAt)
-	if err != nil || time.Now().After(expires) || time.Until(expires) > restoreOfferLife {
-		return nil, nil, refusedAs("offer_expired", "the offer expires at %s", offer.ExpiresAt)
-	}
-	binding, err := iacrypto.RestoreBinding(offer.ExchangeID, offer.Purpose, offer.MachineOrigin,
-		offer.RestorePublicKeyB64, offer.BackupSigningKey, offer.HeaderDigest, offer.ExpiresAt)
-	if err != nil || binding != offer.AttestationBinding {
-		return nil, nil, refusedAs("attestation_binding_mismatch", "the offer's binding is not the one its fields give")
-	}
+	// The rest of step 2: the machine, before anything about the identity is
+	// asked of anybody.
 	report, err := checkTheReport(offer.Attestation,
 		secureenclave.BindReportData(iacrypto.RestoreReportValue(binding, nonce)),
 		s.acceptableMeasurement, s.verifySNPChain, s.minimumTCB)
@@ -644,4 +619,41 @@ func (s *CoreServer) recordArchiveSeen(m, createdAt string) {
 func (s *CoreServer) minimumTCB(measurement []byte) (secureenclave.ReportedTCB, bool) {
 	floor, ok := s.MinimumTCB[hex.EncodeToString(measurement)]
 	return floor, ok
+}
+
+// judgeTheOffer is the device's checks of an offer that need no network: the
+// header is the one its digest names, in its one form and eligible; the offer
+// is still alive and expires no more than 15 minutes ahead; and its binding is
+// the one its fields give.
+func judgeTheOffer(offer restoreOffer, now time.Time) (*backup.Manifest, string, *restoreRefusal) {
+	header, err := base64.StdEncoding.DecodeString(offer.HeaderB64)
+	if err != nil {
+		return nil, "", refusedAs("header_not_canonical", "the header is unreadable")
+	}
+	if d, _ := backup.HeaderDigest(header); d != offer.HeaderDigest {
+		return nil, "", refusedAs("header_not_canonical", "the header is not the one its digest names")
+	}
+	arch := &backup.ArchiveFile{RawManifest: header}
+	if err := json.Unmarshal(header, &arch.Manifest); err != nil {
+		return nil, "", refusedAs("header_not_canonical", "%v", err)
+	}
+	if err := backup.HeaderIsCanonical(arch); err != nil {
+		return nil, "", refusedAs("header_not_canonical", "%v", err)
+	}
+	if err := backup.CheckEligible(arch.Manifest); err != nil {
+		if errors.Is(err, backup.ErrNotEligibleForApproval) {
+			return nil, "", refusedAs("archive_not_eligible", "%v", err)
+		}
+		return nil, "", refusedAs("archive_needs_more_than_an_owner", "%v", err)
+	}
+	expires, err := time.Parse(time.RFC3339, offer.ExpiresAt)
+	if err != nil || now.After(expires) || expires.Sub(now) > restoreOfferLife {
+		return nil, "", refusedAs("offer_expired", "the offer expires at %s", offer.ExpiresAt)
+	}
+	binding, err := iacrypto.RestoreBinding(offer.ExchangeID, offer.Purpose, offer.MachineOrigin,
+		offer.RestorePublicKeyB64, offer.BackupSigningKey, offer.HeaderDigest, offer.ExpiresAt)
+	if err != nil || binding != offer.AttestationBinding {
+		return nil, "", refusedAs("attestation_binding_mismatch", "the offer's binding is not the one its fields give")
+	}
+	return &arch.Manifest, binding, nil
 }

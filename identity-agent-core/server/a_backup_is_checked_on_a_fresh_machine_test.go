@@ -319,3 +319,20 @@ func TestTheMachineReadsTheWitnessesItselfAndRefusesAnotherTip(t *testing.T) {
 		t.Fatal("a refused check kept an identity")
 	}
 }
+
+// A restart ends a restore exchange it interrupted: its restore key was in
+// memory only. One not yet approved ends expired, and the machine is told as
+// before; its scratch place is erased.
+func TestARestartEndsAnInterruptedExchange(t *testing.T) {
+	w := aCheckOfABackup(t)
+	w.told(t, store.ExchangeKindBackupCheck)
+	_, id := w.begun(t)
+	restoreRunsOf.Delete(w.fresh)
+	w.fresh.endRestoreExchangesLeftByARestart()
+	if state, _ := w.status(t, id); state != restoreStateExpired {
+		t.Fatalf("after a restart the exchange is %s", state)
+	}
+	if _, err := w.fresh.DataStore.LiveExchange(); err == nil {
+		t.Fatal("an exchange a restart interrupted is still live")
+	}
+}
