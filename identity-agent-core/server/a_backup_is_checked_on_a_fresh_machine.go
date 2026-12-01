@@ -116,8 +116,9 @@ func (s *CoreServer) restoreRuns() *restoreRuns {
 func (s *CoreServer) restoreRun(id string) *restoreRun {
 	rr := s.restoreRuns()
 	rr.mu.Lock()
-	defer rr.mu.Unlock()
-	return rr.runs[id]
+	run := rr.runs[id]
+	rr.mu.Unlock()
+	return run
 }
 
 func (s *CoreServer) mountRestoreRoutes(r chi.Router) {
@@ -324,6 +325,14 @@ func (s *CoreServer) offerOf(run *restoreRun, nonce string) (restoreOffer, error
 	if nonce == "" {
 		return out, nil
 	}
+	// The first nonces are kept: a flood of reads cannot push an owner's
+	// device's nonce out. Past them, no more reports are made.
+	run.mu.Lock()
+	full := len(run.nonces) >= restoreNoncesKept
+	run.mu.Unlock()
+	if full {
+		return out, errTooManyOfferReads
+	}
 	value := iacrypto.RestoreReportValue(binding, nonce)
 	var report []byte
 	if rep, rerr := snpReportForOffer(value); rerr == nil && rep != nil {
@@ -341,19 +350,24 @@ func (s *CoreServer) offerOf(run *restoreRun, nonce string) (restoreOffer, error
 		run.mu.Lock()
 		run.measurement = parsed.MeasurementHex()
 		run.nonces = append(run.nonces, nonce)
-		if len(run.nonces) > restoreNoncesKept {
-			run.nonces = run.nonces[len(run.nonces)-restoreNoncesKept:]
-		}
 		run.mu.Unlock()
 	}
 	out.Attestation = base64.StdEncoding.EncodeToString(report)
 	return out, nil
 }
 
+// errTooManyOfferReads is an offer read more often than it keeps nonces.
+var errTooManyOfferReads = errors.New("this exchange's offer has been read as often as it attests")
+
 func (s *CoreServer) handleRestoreOffer(w http.ResponseWriter, r *http.Request) {
 	run := s.restoreRun(chi.URLParam(r, "id"))
 	if run == nil {
 		writeRestoreRefusal(w, http.StatusNotFound, refusedAs("exchange_unknown", "no such exchange"))
+		return
+	}
+	// An offer past its life is ended here, which frees its archive.
+	if state, _ := s.stateOf(run); state != restoreStateOffered {
+		writeRestoreRefusal(w, http.StatusGone, refusedAs("offer_expired", "the exchange is %s", state))
 		return
 	}
 	nonce := r.URL.Query().Get("nonce")
@@ -362,8 +376,12 @@ func (s *CoreServer) handleRestoreOffer(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	offer, err := s.offerOf(run, nonce)
+	if errors.Is(err, errTooManyOfferReads) {
+		writeError(w, http.StatusTooManyRequests, "Read too often", err.Error())
+		return
+	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "No offer", err.Error())
+		writeRestoreRefusal(w, http.StatusInternalServerError, refusedAs("internal", "%v", err))
 		return
 	}
 	writeJSON(w, offer)
@@ -404,15 +422,46 @@ func (s *CoreServer) handleRestoreApprove(w http.ResponseWriter, r *http.Request
 			"a restore that goes live is not built on this machine yet"))
 		return
 	}
+	if beforeTheApprovalMoves != nil {
+		beforeTheApprovalMoves()
+	}
+	// The state, the expiry and the move together, under the run's lock, so a
+	// cancel, a decline or an expiry in between either ends the exchange first
+	// or finds it opening, never both.
+	run.mu.Lock()
+	if rerr := run.stillOffered(); rerr != nil {
+		run.mu.Unlock()
+		writeRestoreRefusal(w, http.StatusConflict, rerr)
+		return
+	}
 	if err := s.DataStore.MoveExchange(run.id, store.ExchangeOffered, restoreStateOpening); err != nil {
+		run.mu.Unlock()
 		writeRestoreRefusal(w, http.StatusConflict, refusedAs("already_approved_or_ended", "%v", err))
 		return
 	}
-	run.mu.Lock()
 	run.state, run.approval, run.waitingSince = restoreStateOpening, &body, time.Now()
 	run.mu.Unlock()
+	// Spent from here: a check that a restart interrupts after its approval
+	// is not run again on this machine.
+	s.markTheCheckSpent()
 	go s.carryOnWithTheCheck(run, approval, sealed)
 	writeJSONStatus(w, http.StatusAccepted, map[string]any{"state": restoreStateOpening})
+}
+
+// beforeTheApprovalMoves lets a test act between an approval's checks and the
+// exchange's move. Nil outside tests.
+var beforeTheApprovalMoves func()
+
+// stillOffered refuses an exchange no longer offered or past its expiry. The
+// caller holds run.mu.
+func (run *restoreRun) stillOffered() *restoreRefusal {
+	if run.state != restoreStateOffered {
+		return refusedAs("already_approved_or_ended", "the exchange is %s", run.state)
+	}
+	if t, _ := time.Parse(time.RFC3339, run.expiresAt); time.Now().After(t) {
+		return refusedAs("offer_expired", "the offer expired at %s", run.expiresAt)
+	}
+	return nil
 }
 
 // checkTheApprovalLocally is the machine's steps 1 to 5: nothing here moves
@@ -441,15 +490,20 @@ func (s *CoreServer) checkTheApprovalLocally(run *restoreRun, body *restoreAppro
 		CiphertextDigest: m.CiphertextDigestQB64, Identifier: m.IdentityAID, KelSN: m.KelSN, KelSAID: m.KelSAID,
 		Measurement: measurement, ExpectedOwner: run.expect.OwnerAID, Nonces: nonces,
 	}, a.Text)
-	if rerr != nil {
+	if rerr != nil && rerr.Code != "not_the_expected_owner" {
 		return nil, nil, rerr
 	}
+	// The signatures before who signed: nothing about the expected owner is
+	// said to a caller that cannot sign as the identity it names.
 	if err := verifyOwnerSignatures(approval.OwnerAID, a.OwnerKEL, []byte(a.Text), a.Signatures); err != nil {
 		var rr *restoreRefusal
 		if errors.As(err, &rr) {
 			return nil, nil, rr
 		}
 		return nil, nil, refusedAs("signature_invalid", "%v", err)
+	}
+	if rerr != nil {
+		return nil, nil, rerr
 	}
 	if c := s.askTheWitnesses(approval.OwnerAID, a.OwnerKEL); c.Designated > 0 {
 		if c.Contradicted {
@@ -496,7 +550,9 @@ func judgeTheApprovalText(own machineValues, text string) (*restoreApproval, *re
 		return nil, refusedAs("text_mismatch", "a field the machine supplies differs from its own value")
 	}
 	if approval.OwnerAID != own.ExpectedOwner || !containsString(own.Nonces, approval.AttestationNonce) {
-		return nil, refusedAs("not_the_expected_owner", "the approval is not by the owner identity this machine expects, or names a nonce it did not attest")
+		// Answered with the approval read, so the caller checks signatures
+		// before saying this.
+		return &approval, refusedAs("not_the_expected_owner", "the approval is not by the owner identity this machine expects, or names a nonce it did not attest")
 	}
 	return &approval, nil
 }
@@ -607,8 +663,19 @@ func placeInRecords(records []map[string]interface{}, sn string) (backup.KeyLogP
 // carryOnWithTheCheck runs steps 6 to 8 of a check run and answers. Witnesses
 // that do not answer are waited for, up to restoreWitnessWait.
 func (s *CoreServer) carryOnWithTheCheck(run *restoreRun, approval *restoreApproval, sealed []byte) {
+	defer func() {
+		if p := recover(); p != nil {
+			s.endTheCheck(run, refusedAs("internal", "the check stopped: %v", p))
+		}
+	}()
+	payload, writer, err := s.openTheArchive(run, approval, sealed)
+	if err != nil {
+		s.endTheCheck(run, err)
+		return
+	}
+	defer payload.Wipe()
 	for {
-		err := s.checkTheArchiveRestores(run, approval, sealed)
+		err := s.checkWhatItRestores(run, approval, payload, writer)
 		if codeOf(err) == "witnesses_unreachable" && time.Since(run.waitingSince) < restoreCheckWitnessWait {
 			run.mu.Lock()
 			run.code = "witnesses_unreachable"
@@ -625,43 +692,47 @@ func (s *CoreServer) carryOnWithTheCheck(run *restoreRun, approval *restoreAppro
 // again. A variable so a test need not wait.
 var restoreWitnessRetry = 30 * time.Second
 
-// checkTheArchiveRestores opens the archive with the content key the owner's
-// device sealed and checks what it restores, writing nothing durable.
-func (s *CoreServer) checkTheArchiveRestores(run *restoreRun, approval *restoreApproval, sealed []byte) error {
+// openTheArchive is step 7: it opens the content key the owner's device
+// sealed and decrypts the archive into memory, once. The caller wipes it.
+func (s *CoreServer) openTheArchive(run *restoreRun, approval *restoreApproval, sealed []byte) (*recovery.RestoredPayload, []byte, error) {
 	arch := run.arch
 	m := arch.Manifest
-	// Step 7.
 	if d, _ := backup.CiphertextDigest(arch.Ciphertext); d != m.CiphertextDigestQB64 {
-		return refusedAs("ciphertext_mismatch", "the ciphertext is not the one the header names")
+		return nil, nil, refusedAs("ciphertext_mismatch", "the ciphertext is not the one the header names")
 	}
 	writer, err := base64.StdEncoding.DecodeString(m.WriterKeyB64)
 	if err != nil {
-		return refusedAs("ciphertext_mismatch", "the header's writer key is unreadable")
+		return nil, nil, refusedAs("ciphertext_mismatch", "the header's writer key is unreadable")
 	}
 	if err := backup.CheckWhoWroteIt(arch, nil, writer); err != nil {
-		return refusedAs("ciphertext_mismatch", "the writer's mark does not check: %v", err)
+		return nil, nil, refusedAs("ciphertext_mismatch", "the writer's mark does not check: %v", err)
 	}
 	if d, _ := backup.SealedKeyDigest(sealed); d != approval.SealedKeyDigest {
-		return refusedAs("sealed_key_mismatch", "the sealed key is not the one the approval names")
+		return nil, nil, refusedAs("sealed_key_mismatch", "the sealed key is not the one the approval names")
 	}
 	aad, err := restoreAAD(run.id, run.headerDigest, approval.OwnerAID, run.restorePub)
 	if err != nil {
-		return refusedAs("internal", "%v", err)
+		return nil, nil, refusedAs("internal", "%v", err)
 	}
 	key, err := backup.OpenContentKey(run.restoreKey, sealed, aad)
 	if err != nil {
-		return refusedAs("sealed_key_mismatch", "%v", err)
+		return nil, nil, refusedAs("sealed_key_mismatch", "%v", err)
 	}
 	defer clear(key)
 	if !backup.ContentKeyMatches(m, key) {
-		return refusedAs("content_key_mismatch", "the opened key does not match the archive's commitment")
+		return nil, nil, refusedAs("content_key_mismatch", "the opened key does not match the archive's commitment")
 	}
-	// Decrypted into memory, never written.
 	payload, err := recovery.OpenWithContentKey(arch, key)
 	if err != nil {
-		return refusedAs("archive_damaged", "%v", err)
+		return nil, nil, refusedAs("archive_damaged", "%v", err)
 	}
-	defer payload.Wipe()
+	return payload, writer, nil
+}
+
+// checkWhatItRestores is steps 6 and 8 on the decrypted archive, writing
+// nothing durable. It may be asked again while the witnesses do not answer.
+func (s *CoreServer) checkWhatItRestores(run *restoreRun, approval *restoreApproval, payload *recovery.RestoredPayload, writer []byte) error {
+	m := run.arch.Manifest
 	seed := payload.RootSeed()
 
 	// Step 6: M's log, read by the machine from M's witnesses, the archive's
@@ -779,15 +850,14 @@ func (s *CoreServer) endTheCheck(run *restoreRun, err error) {
 		log.Printf("[restore] the check run ended refused: %v", err)
 	}
 	_ = os.RemoveAll(s.restoreScratch(run.id))
-	if werr := os.WriteFile(filepath.Join(s.DataDir, checkSpentMarker), []byte(time.Now().UTC().Format(time.RFC3339)), 0o600); werr != nil {
-		log.Printf("[restore] could not record that this machine is spent: %v", werr)
-	}
-	if eerr := s.DataStore.EndRestoreExchange(run.id, state, code); eerr != nil {
+	s.markTheCheckSpent()
+	if eerr := s.DataStore.EndRestoreExchange(run.id, []string{restoreStateOpening}, state, code); eerr != nil {
 		log.Printf("[restore] could not end the exchange: %v", eerr)
 	}
 	run.mu.Lock()
 	run.state, run.code, run.restoreKey, run.arch, run.approval = state, code, nil, nil, nil
 	run.mu.Unlock()
+	s.forgetRun(run.id)
 	forgetExpectedClaim()
 }
 
@@ -818,12 +888,12 @@ func (s *CoreServer) handleRestoreDecline(w http.ResponseWriter, r *http.Request
 		writeRestoreRefusal(w, http.StatusNotFound, refusedAs("exchange_unknown", "no such exchange"))
 		return
 	}
-	if fields["owner_aid"] != run.expect.OwnerAID {
-		writeRestoreRefusal(w, http.StatusForbidden, refusedAs("not_the_expected_owner", "the decline is not by the owner identity this machine expects"))
-		return
-	}
 	if err := verifyOwnerSignatures(fields["owner_aid"], body.OwnerKEL, []byte(body.Text), body.Signatures); err != nil {
 		writeRestoreRefusal(w, http.StatusForbidden, refusedAs(codeOf(err), "%v", err))
+		return
+	}
+	if fields["owner_aid"] != run.expect.OwnerAID {
+		writeRestoreRefusal(w, http.StatusForbidden, refusedAs("not_the_expected_owner", "the decline is not by the owner identity this machine expects"))
 		return
 	}
 	if err := s.endBeforeApproval(run, restoreStateRefused, fields["code"]); err != nil {
@@ -866,11 +936,21 @@ func (s *CoreServer) endBeforeApproval(run *restoreRun, state, code string) erro
 	if run.state != restoreStateOffered {
 		return fmt.Errorf("the exchange is %s", run.state)
 	}
-	if err := s.DataStore.EndRestoreExchange(run.id, state, code); err != nil {
+	if err := s.DataStore.EndRestoreExchange(run.id, []string{restoreStateOffered}, state, code); err != nil {
 		return err
 	}
 	run.state, run.code, run.restoreKey, run.arch = state, code, nil, nil
+	s.forgetRun(run.id)
 	return nil
+}
+
+// forgetRun drops an ended exchange from memory, archive and keys with it;
+// its end stays in the store, which status reads.
+func (s *CoreServer) forgetRun(id string) {
+	rr := s.restoreRuns()
+	rr.mu.Lock()
+	delete(rr.runs, id)
+	rr.mu.Unlock()
 }
 
 // stateOf is what the machine says of an exchange: expired once its offer's
@@ -942,11 +1022,19 @@ func (s *CoreServer) endRestoreExchangesLeftByARestart() {
 	if ex.State == restoreStateOpening {
 		state, code = restoreStateRefused, "interrupted"
 	}
-	if err := s.DataStore.EndRestoreExchange(ex.ID, state, code); err != nil {
+	if err := s.DataStore.EndRestoreExchange(ex.ID, []string{ex.State}, state, code); err != nil {
 		log.Printf("[restore] could not end the exchange a restart interrupted: %v", err)
 	}
 }
 
 func constantTimeEqual(a, b string) bool {
 	return a != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+}
+
+// markTheCheckSpent records that this machine has taken a check's approval,
+// so it takes nothing more until its store is erased.
+func (s *CoreServer) markTheCheckSpent() {
+	if err := os.WriteFile(filepath.Join(s.DataDir, checkSpentMarker), []byte(time.Now().UTC().Format(time.RFC3339)), 0o600); err != nil {
+		log.Printf("[restore] could not record that this machine is spent: %v", err)
+	}
 }

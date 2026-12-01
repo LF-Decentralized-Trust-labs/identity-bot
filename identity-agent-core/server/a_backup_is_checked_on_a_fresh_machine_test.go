@@ -450,3 +450,128 @@ func TestInternalSaysNothingButItsCode(t *testing.T) {
 		t.Fatalf("internal said %s", rec.Body.String())
 	}
 }
+
+// lookedAndSigned is the owner's device looking at a begun exchange and
+// signing its approval, without sending it.
+func (w *aCheckWorld) lookedAndSigned(t *testing.T) (string, *restoreApprovalBody) {
+	t.Helper()
+	code, id := w.begun(t)
+	st, consent := w.looked(t, code)
+	if st != http.StatusOK {
+		t.Fatalf("look: %d %v", st, consent)
+	}
+	look := w.owner.takeLook(consent["look_id"].(string))
+	body, err := w.owner.sealAndSign(look)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id, body
+}
+
+func (w *aCheckWorld) approve(t *testing.T, body *restoreApprovalBody) (int, map[string]any) {
+	t.Helper()
+	return callRestore(t, w.fresh.buildRouter(), httptest.NewRequest("POST", "/api/restore/approve", strings.NewReader(jsonOf(body))))
+}
+
+// A cancel that lands between an approval's checks and its move wins: the
+// approval is refused, the exchange ends expired, and nothing runs.
+func TestACancelBetweenAnApprovalsChecksAndItsMoveWins(t *testing.T) {
+	w := aCheckOfABackup(t)
+	w.told(t, store.ExchangeKindBackupCheck)
+	id, body := w.lookedAndSigned(t)
+	beforeTheApprovalMoves = func() {
+		callRestore(t, w.fresh.buildRouter(), httptest.NewRequest("POST", "/api/restore/cancel",
+			strings.NewReader(jsonOf(map[string]string{"claim_token": "tok-check", "exchange_id": id}))))
+	}
+	t.Cleanup(func() { beforeTheApprovalMoves = nil })
+	if st, out := w.approve(t, body); st != http.StatusConflict || out["code"] != "already_approved_or_ended" {
+		t.Fatalf("an approval after a cancel: %d %v", st, out)
+	}
+	if state, _ := w.status(t, id); state != restoreStateExpired {
+		t.Fatalf("the exchange is %s", state)
+	}
+	if w.fresh.aCheckIsSpent() {
+		t.Fatal("a cancelled check spent the machine")
+	}
+}
+
+// An offer that expires while an approval is being checked is refused at the
+// move, not accepted.
+func TestAnApprovalAfterTheOfferExpiredIsRefused(t *testing.T) {
+	w := aCheckOfABackup(t)
+	w.told(t, store.ExchangeKindBackupCheck)
+	id, body := w.lookedAndSigned(t)
+	beforeTheApprovalMoves = func() {
+		run := w.fresh.restoreRun(id)
+		run.mu.Lock()
+		run.expiresAt = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
+		run.mu.Unlock()
+	}
+	t.Cleanup(func() { beforeTheApprovalMoves = nil })
+	if st, out := w.approve(t, body); st != http.StatusConflict || out["code"] != "offer_expired" {
+		t.Fatalf("an approval after expiry: %d %v", st, out)
+	}
+}
+
+// A flood of offer reads cannot push out the nonce the owner's device read
+// first: past 16 the offer is not attested again, and the device's approval
+// still stands.
+func TestAFloodOfOfferReadsLeavesTheFirstNonce(t *testing.T) {
+	w := aCheckOfABackup(t)
+	w.told(t, store.ExchangeKindBackupCheck)
+	id, body := w.lookedAndSigned(t)
+	refused := 0
+	for i := 0; i < 20; i++ {
+		st, _ := callRestore(t, w.fresh.buildRouter(), httptest.NewRequest("GET",
+			"/api/restore/exchanges/"+id+"/offer?nonce="+randomB64url(), nil))
+		if st == http.StatusTooManyRequests {
+			refused++
+		}
+	}
+	if refused != 20-(restoreNoncesKept-1) {
+		t.Fatalf("%d of 20 reads were refused", refused)
+	}
+	if st, out := w.approve(t, body); st != http.StatusAccepted {
+		t.Fatalf("the device's approval after a flood: %d %v", st, out)
+	}
+	if state, code := w.settled(t, id); state != restoreStatePassed {
+		t.Fatalf("the check ended %s (%s)", state, code)
+	}
+}
+
+// A machine told to expect a restore that goes live refuses its approval,
+// until that stage is built.
+func TestARestoreThatGoesLiveIsNotBuiltYet(t *testing.T) {
+	w := aCheckOfABackup(t)
+	deviceGoesOnWithARestoreForATest = true
+	t.Cleanup(func() { deviceGoesOnWithARestoreForATest = false })
+	w.told(t, store.ExchangeKindRestoreIdentity)
+	id, body := w.lookedAndSigned(t)
+	if st, out := w.approve(t, body); st != http.StatusNotImplemented || out["code"] != "restore_stage_not_built" {
+		t.Fatalf("a restore that goes live: %d %v", st, out)
+	}
+	if state, _ := w.status(t, id); state != restoreStateOffered {
+		t.Fatalf("the exchange is %s", state)
+	}
+}
+
+// A check that fails in a way nobody foresaw ends refused as internal, and
+// the machine goes on running.
+func TestACheckThatPanicsEndsRefusedAndTheMachineGoesOn(t *testing.T) {
+	w := aCheckOfABackup(t)
+	w.told(t, store.ExchangeKindBackupCheck)
+	id, body := w.lookedAndSigned(t)
+	beforeTheApprovalMoves = func() {
+		run := w.fresh.restoreRun(id)
+		run.mu.Lock()
+		run.arch = nil // what a lost race used to leave behind
+		run.mu.Unlock()
+	}
+	t.Cleanup(func() { beforeTheApprovalMoves = nil })
+	if st, out := w.approve(t, body); st != http.StatusAccepted {
+		t.Fatalf("approve: %d %v", st, out)
+	}
+	if state, code := w.settled(t, id); state != restoreStateRefused || code != "internal" {
+		t.Fatalf("the check ended %s (%s)", state, code)
+	}
+}

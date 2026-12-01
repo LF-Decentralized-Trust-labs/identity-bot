@@ -115,6 +115,7 @@ func (s *CoreServer) handleRestoreLook(w http.ResponseWriter, r *http.Request) {
 		writeRestoreRefusal(w, http.StatusUnprocessableEntity, rr)
 		return
 	}
+	s.pruneLooks()
 	s.restoreLooks().Store(look.ID, look)
 	writeJSON(w, consent)
 }
@@ -212,7 +213,7 @@ func (s *CoreServer) lookAtARestore(code string) (*restoreLook, *restoreConsent,
 	}
 
 	// Step 6, M still running, is for a restore that goes live only.
-	if offer.Purpose != restoreRoleCheck {
+	if offer.Purpose != restoreRoleCheck && !deviceGoesOnWithARestoreForATest {
 		return look, nil, refusedAs("restore_stage_not_built", "a restore that goes live is not built yet")
 	}
 
@@ -359,11 +360,36 @@ func randomB64url() string {
 // --- approve and decline ---
 
 func (s *CoreServer) takeLook(id string) *restoreLook {
+	s.pruneLooks()
 	v, ok := s.restoreLooks().LoadAndDelete(id)
 	if !ok {
 		return nil
 	}
 	return v.(*restoreLook)
+}
+
+// How long the device holds what it looked at: a content key no longer than
+// an offer lives, and what it approved long enough to ask what became of it.
+const (
+	restoreLookLife     = restoreOfferLife
+	restoreApprovedLife = restoreCheckWitnessWait + time.Hour
+)
+
+// pruneLooks wipes and forgets every look older than its life.
+func (s *CoreServer) pruneLooks() {
+	now := time.Now()
+	s.restoreLooks().Range(func(k, v any) bool {
+		look := v.(*restoreLook)
+		life := restoreLookLife
+		if key, _ := k.(string); strings.HasPrefix(key, "approved:") {
+			life = restoreApprovedLife
+		}
+		if now.Sub(look.created) > life {
+			clear(look.contentKey)
+			s.restoreLooks().Delete(k)
+		}
+		return true
+	})
 }
 
 func (s *CoreServer) handleRestoreDeviceApprove(w http.ResponseWriter, r *http.Request) {
@@ -380,6 +406,10 @@ func (s *CoreServer) handleRestoreDeviceApprove(w http.ResponseWriter, r *http.R
 		return
 	}
 	defer clear(look.contentKey)
+	if time.Since(look.created) > restoreLookLife {
+		writeRestoreRefusal(w, http.StatusGone, refusedAs("offer_expired", "look at the code again"))
+		return
+	}
 	approvalBody, err := s.sealAndSign(look)
 	if err != nil {
 		writeRestoreRefusal(w, http.StatusUnprocessableEntity, refusedAs(codeOf(err), "%v", err))
@@ -393,7 +423,9 @@ func (s *CoreServer) handleRestoreDeviceApprove(w http.ResponseWriter, r *http.R
 	}
 	defer resp.Body.Close()
 	answer, _ := io.ReadAll(io.LimitReader(resp.Body, maxRestoreRequest))
-	s.restoreLooks().Store("approved:"+look.offer.ExchangeID, look)
+	approved := &restoreLook{ID: look.ID, origin: look.origin, offer: look.offer, manifest: look.manifest,
+		owner: look.owner, witnessed: look.witnessed, created: time.Now()}
+	s.restoreLooks().Store("approved:"+look.offer.ExchangeID, approved)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(answer)
@@ -539,6 +571,7 @@ func (s *CoreServer) handleRestoreDeviceOutcome(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusBadRequest, "Invalid request", err.Error())
 		return
 	}
+	s.pruneLooks()
 	v, ok := s.restoreLooks().Load("approved:" + body.ExchangeID)
 	if !ok {
 		writeError(w, http.StatusNotFound, "Not approved here", "this device approved no such exchange")
@@ -665,3 +698,7 @@ func judgeTheOffer(offer restoreOffer, now time.Time) (*backup.Manifest, string,
 	}
 	return &arch.Manifest, binding, nil
 }
+
+// deviceGoesOnWithARestoreForATest lets a test take a restore that goes live
+// past the device, to see the machine refuse it. False outside tests.
+var deviceGoesOnWithARestoreForATest bool

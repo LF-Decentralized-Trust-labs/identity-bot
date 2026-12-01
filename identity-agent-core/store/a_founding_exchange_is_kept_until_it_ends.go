@@ -412,10 +412,11 @@ func (s *SQLiteStore) MoveExchange(id, from, to string) error {
 	})
 }
 
-// EndRestoreExchange ends a live restore exchange in state, with the code it
-// was refused with, keeping its identifier, kind, state, the identity it was
-// for and the code.
-func (s *SQLiteStore) EndRestoreExchange(id, state, refusal string) error {
+// EndRestoreExchange ends a restore exchange that is in one of the states
+// from, in state, with the code it was refused with, keeping its identifier,
+// kind, state, the identity it was for and the code. An exchange in any other
+// state is left as it is (ErrExchangeMoved).
+func (s *SQLiteStore) EndRestoreExchange(id string, from []string, state, refusal string) error {
 	e, err := s.FoundingExchange(id)
 	if err != nil {
 		return err
@@ -423,5 +424,5 @@ func (s *SQLiteStore) EndRestoreExchange(id, state, refusal string) error {
 	if e.Kind == ExchangeKindFounding {
 		return fmt.Errorf("%s is a founding, not a restore", id)
 	}
-	return s.endExchangeWith(id, []string{ExchangeOffered, "opening"}, state, false, refusal)
+	return s.endExchangeWith(id, from, state, false, refusal)
 }
