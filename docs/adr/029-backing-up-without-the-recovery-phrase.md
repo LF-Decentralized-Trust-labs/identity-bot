@@ -9,6 +9,7 @@
 **Amended:** 2026-11-30 — an owned machine sends a destination only what its owners can open, verified at creation (see "Amendment, 2026-11-30: an owned machine sends a destination only what its owners can open" at the end)
 **Amended:** 2026-11-30 — Amendment 4: a restore onto a new machine finishes there: the Identity Agent follows the witnessed log and makes the recovery rotation of a key it holds, the owners' seal keys travel in the archive, the contacts check says what it proved, and the machine says what it must be given again (see "Amendment 4, 2026-11-30: a restore onto a new machine finishes there" at the end)
 **Amended:** 2026-11-30 — Amendment 5: an owner seals each Identity Agent it owns to a key of that owner identity's own, found again from the recovery phrase alone (see "Amendment 5, 2026-11-30: a key for each owner identity" at the end)
+**Amended:** 2026-11-30 — Amendment 6: an Identity Agent with owners is restored onto a new machine by an owner's approval from the owner's own device, which opens its slot and sends the content key only to a machine whose hardware vouches for the key it is sent to; the archive carries the identity's signature, where its key log stood, and a commitment to the content key; the same exchange, run as a check, restores and wipes (see "Amendment 6, 2026-11-30: an owner's device approves a restore onto a new machine" at the end)
 
 ## Context
 
@@ -158,3 +159,210 @@ Where Amendment 4 records "the restoring owner's key", it is the key this search
 ### Consequences
 
 A machine founded under this amendment that is lost or seized gives away one owned Identity Agent's backups, not the owner's own or any other machine's, and two such machines one person owns hold unrelated keys. A machine sealed the old way, or restored from an archive sealed the old way, still holds its owner's own key until it is founded again. The base index of the owner identity pool can no longer move without a new label. A device that has lost both its store and its own backup restarts that pool at the base; before it mints again it has to pass every index an owner identity of its seed already holds (ADR-087, "The way out"), or a new owner identity would share an earlier one's index, and with it its keys.
+
+## Amendment 6, 2026-11-30: an owner's device approves a restore onto a new machine
+
+### Context
+
+An Identity Agent with owners keeps its key in its machine's root seed, and since the amendment of
+2026-11-30 its archives are sealed to its owners alone. The only way to restore one was to type an
+owner's recovery phrase into the restore. That phrase is the root of the owner's own identity, and
+the restore runs on software and a machine that are not the owner's device. An owner's device can
+open its own slot and needs to give away nothing but the one archive's content key.
+
+Below, **M** is the identity being restored and **X** the owner identity that owns it (ADR-087).
+The exact texts, encodings, limits, ordered checks and refusal codes are in
+`identity-agent-core/contracts/recovery/recovery-exchange.md`, which is the one place they are stated.
+This amendment states the decisions.
+
+### Decision
+
+**Three parties.** *The new machine* holds no identity, has been told to expect this restore
+(ADR-034 Amendment 3), and is the only party that ever holds the content key or M's data. *A computer
+carrying messages*, such as the owner's desktop acting as a controller, hands the machine the archive
+and the claim token, shows the code the owner's device scans, and reads the exchange's status. It
+holds no key, signs nothing, is believed for nothing, and never receives the content key or M. *The
+owner's device* holds X's keys and the seed the owner seal key comes from (Amendment 5), and releases
+nothing until its checks pass.
+
+**What an archive of an Identity Agent with owners carries.** Its clear header gains five fields:
+where M's key log stood when it was made (`kel_sn`, `kel_said`), the ciphertext's digest, a
+commitment to the content key, and M's own signature (`identity_sigs`) over a short archive text.
+That text names M, the place in M's log, the creation time, the ciphertext's digest, the commitment,
+and the digest of the rest of the header, so M's signature covers every slot, the policy and the
+writer's key. M signs first and the writer's mark is then made as today, so the mark covers M's
+signature and its check does not change.
+
+**The signature is the machine's own key alone.** It is one indexed signature by the writing
+machine's own key, at that key's place in M's key state in force at `kel_sn`, never M's whole signing
+threshold. After an ownership ceremony the owners' keys are in M's key state beside the machine's,
+with every key required, and a daily backup cannot wait for the owners to co-sign. The machine's
+key is at index 0 of every key state in which it holds one (a founding by an exchange has one key;
+an ownership ceremony puts the identity's own key first), so the signature is at index 0 and the
+owner's device checks it against that key, telling it from the owners' keys by the log alone. The
+signature proves the archive was made by the machine that holds M's own key at that point in M's
+history, and a restore checks again, after decrypting, that the archive's root seed derives that
+very key. It does not prove the owners agreed to this backup; they need not, since they approve the
+restore. A machine whose key is not at index 0 of M's key state (M's keys were handed to its
+owners, so it holds none) writes its archive without these fields; that archive is not eligible for a restore by approval, and the
+machine's backup status says so and why. The form of a signature follows its key's type. A
+production build today writes and accepts Ed25519 only, because the engine refuses a post-quantum
+key in an establishment event; the indexed post-quantum form is the engine's own when it lands. The header's byte form is fixed in the contract, so
+another implementation can write and check it. The fields are optional in the format,
+`format_version` stays 1, and an archive without them reads and restores as before.
+
+**Checked when made.** Where an archive is checked at creation (the amendment of 2026-11-30), the
+check also verifies M's signature against the machine's own key log, the commitment against the
+content key it still holds, the ciphertext's digest, and that the archive is one this exchange
+restores. An archive that fails is not sent or handed over.
+
+**What the content key travels in.** HPKE (RFC 9180), base mode, DHKEM(X25519, HKDF-SHA256),
+HKDF-SHA256, AES-256-GCM, sealed to a restore key the machine made for this exchange alone. Its
+associated data is built only from values both sides hold before anything is sealed: the exchange,
+the restore key, the header's digest and X. X then signs the approval, which names the sealed key's
+digest. Nothing is circular.
+
+**What the hardware vouches for.** The machine's report covers the `IA-BOX-RESTORE-V1` binding: the
+exchange, its purpose, the restore key, the machine's backup signing key, the header's digest, its
+expiry, and the origin at which it is reached, together with a fresh nonce from the owner's device.
+The owner's device checks the report before it asks anybody anything about M or opens any slot: the
+binding, debugging off, an accepted measurement, a firmware level at or above a minimum, and last the
+AMD signature chain, which is the only step that goes to the network, as at founding. The minimum
+firmware level travels in the same signed measurement list the device already trusts (ADR-076,
+ADR-078), so the publisher raises it by issuing the next list. A production build never accepts a
+development attestation. The same check, in the same order, serves founding. The device must reach
+the machine itself to ask for the report with its nonce; a device that cannot reach the machine
+cannot restore.
+
+**What the owner identity signs.** One approval, by the keys X's own log puts in force and to X's
+threshold, naming every value that decides the outcome: the purpose, the exchange, its expiry, the
+machine's origin, restore key, backup signing key and measurement, the device's attestation nonce,
+M, the archive's header and ciphertext digests and its place in M's log, X, the tip of M's log the
+device read from M's witnesses, and the sealed key's digest. The contract says which of these the
+machine supplies itself and which it takes from the approval and then checks. Approvals travel as a
+list; today the machine refuses any list that is not exactly one.
+
+**What the person is shown.** Whether this is a restore that goes live or a check that wipes; which
+identity, by the name the device holds; the archive's date and age, whether M changed after it, and
+whether the device has seen a newer archive of M; where the machine is (its origin) and that its
+software is accepted; and the six-digit number. The number connects two screens. It does not stop a
+machine somebody else set up, which shows a matching number of its own.
+
+**Freshness of the archive.** Several archives can share one place in M's log. The device keeps the
+creation time of an archive of M once the machine has answered that it went live or passed a check,
+or once the owner saved it as the owners' copy, never on an offer alone, since a forged archive
+dated in the future would otherwise make every real archive look older. It says when the one
+offered is older than the newest it kept. Nothing proves no newer archive exists; the
+owner chooses which file to restore.
+
+**M is checked from M's witnesses, never from a copy the carrier supplied.** The device and the
+machine each read M's log from M's witnesses. The machine's tip must equal the one the device
+approved, place and digest, or it refuses: the log moved, so something still acts as M. X's log is
+read the same way where X names witnesses, and is otherwise judged as ADR-087 decision 4 judges it.
+The recovery rotation is made from that tip and no other.
+
+**Only a correct approval moves the exchange.** The routes are reached without authentication, and
+the exchange identifier is on a screen. Requests are bounded in size; checks that need no network
+come first; a request that is not a correctly signed approval by the expected owner identity is
+answered with a code and changes nothing. Once a correct approval is accepted, the exchange either
+goes on or ends refused; witnesses that do not answer are waited for, within a stated time, and do
+not end it.
+
+**What is written, and when.** Nothing of M is written to the machine's store before every check that
+can refuse without writing has passed: the approval, both logs, the archive's origin and content, the
+seed's keys, ownership not changed, and the contacts check. Then the restore of Amendment 4 runs: the
+import is written, staged, on the machine's sealed volume, and the recovery rotation is made and
+receipted after it. Between the import and the receipts the machine does not answer as M or publish
+an address (a requirement on the implementation, not yet true of the code). A restore that cannot finish there waits and resumes, or is abandoned by X's signature
+(ADR-050 Amendment 2), which puts back the empty machine. The content key is held in memory only and
+is not needed again once the import has begun.
+
+**Going live.** As a restore already does, the machine installs the witnessed log, imports, records
+its root seed as its own and never as from a phrase, makes the recovery rotation from the witnessed
+tip (ADR-061 Amendment 2), waits for its receipts, and gives the owners their way into an encrypted
+volume. Added here: it then publishes its new address signed by M (ADR-062) and makes a new archive
+sealed to the owners at once. The owner's device checks the new address proves M's key (ADR-087
+decision 5) and records the address and measurement against M. M's backup signing key is unchanged,
+since it is derived from the same seed. The machine signs every answer about the exchange with the
+key its offer was attested with, kept with the exchange after the import replaces the seed it came
+from, never with a key the restored seed derives, which the old machine could also derive.
+
+**The check run.** The same exchange with the role `backup_check`, onto a fresh machine told to
+expect a check. It runs the same checks, decrypts and checks the restored data in memory or on its
+sealed volume, never on unencrypted disk, swap or logs, writes nothing durable, sends nothing to a
+witness and answers as M to nobody. It then wipes, answers with a signed result, and is spent. A
+crash leaves nothing to clean that its sealed volume does not lose with its key. It proves this
+owner's key opens this archive, the copy is intact, and current software restores it on another
+machine. The old machine answering is expected, and the log moving is not a refusal here.
+
+**A recovery phrase is never accepted by this exchange,** and the phrase routes refuse an archive this
+exchange restores. That refusal is policy, not cryptography: the phrase still derives the owner seal
+key, and other software can open the slot with it. An owner archive this exchange does not restore
+(a delta, a split, one with a passphrase layer, one made before this amendment) still opens with the
+phrase, as before.
+
+**When the old machine still answers,** the device refuses a restore. It cannot tell a stopped machine
+from one a network attacker hides, so this is a probe, not a proof. Where the device holds no address
+for M and finds none signed by M, it says it cannot check, and the person must say M is stopped.
+
+**Which machine the owner meant.** The device proves the machine is genuine, runs accepted software
+on accepted firmware, and is reached at the origin the person is shown. It cannot tell one genuine
+machine from another: without somebody outside the exchange vouching for which machine was set up for
+this owner, the binding is the person's own knowledge of the machine and nothing more. The device says
+so in those words before the person approves. A provider's signed statement that closes this is not
+specified yet (gap 1 under Consequences). Where there is no provider, on somebody's own hardware, the
+person's knowledge is the whole of the binding and always will be. A device that recorded M's old
+backup signing key compares it with the archive's writer key; a device that did not relies on M's
+signatures, which prove the same origin. Neither says anything about the new machine.
+
+**Refusals are codes,** listed in the contract with the party that gives each. A screen words them.
+
+**Not built, and what the format allows for it.**
+- *Keys derived through a new founding salt after a restore.* This is what ends the old machine's
+  power (below). Not built.
+- *More than one owner's approval as a cryptographic threshold.* The approvals are a list, each with
+  its own sealed key, and each slot already has `threshold_m` and `threshold_n`; a policy `threshold`
+  would make each slot hold a share. Until then any single owner restores, as the Decision says.
+- *A waiting period, or notice to other owners.* The machine's own restore wait exists and is off on
+  a new machine.
+- *A machine that cannot prove what it runs.* Refused by a production device.
+- *An archive split across holders, or with a passphrase layer.* Refused by this exchange.
+
+### Consequences
+
+The owner's phrase stays on the owner's device. The content key goes only to a machine whose hardware
+vouches for the key it is sealed to, for one archive, one exchange and one origin, and only after the
+device and the machine have each proved from both key logs, read from their witnesses, that X owns M.
+
+**What this protects against, and what it does not.** It protects an Identity Agent whose machine is
+lost or destroyed. It does not protect against a machine that is stolen and still running. That
+machine keeps M's root seed and founding salt. It can block a restore by signing as M, since the
+device then sees M answering. After a restore it can derive the keys the recovery rotation put in
+force and sign as M, on the current history. "M is really lost" is a liveness probe a network
+attacker can fake. The follow-up that closes this is moving a restored M to keys derived through a
+new founding salt, held only by the new machine.
+
+**Somebody with the hardware in their hands.** Confidential computing keeps the provider and
+whoever rents the machine out of its memory only as far as the processor and its firmware hold.
+Somebody who holds the machine physically, or the provider operating it, may read memory through
+attacks on firmware with known flaws or through physical attacks on memory. The minimum firmware
+level refuses known-flawed firmware the publisher has listed; it cannot refuse a flaw nobody has
+published, and no check here stops a physical attack on a machine somebody holds.
+
+**Gap 1: the machine is not bound to the owner who meant it.** A carrier that is not the owner's
+can show a code for a genuine, attested machine it rents, and every check passes. Meanwhile the
+renter gains custody: it can switch M off, see when and from where M is contacted at its new
+address, and hold M hostage to the rent. With physical access and flawed firmware it may gain more
+(above). It cannot otherwise read M or act as M, and the owners' way into the volume is sealed to
+the owners. What closes this is a relationship proved by both sides: the owner identity signs the
+request to rent a machine for M, before it is rented, naming the provider the owner chose; the
+provider signs a statement naming that request and the machine it rented, by its attested key; the
+device checks both against the provider the owner chose and shows the provider by name. No provider
+signs anything about a machine today, and renting one takes no signature from the owner, so this
+needs the owner's device to take part before the machine exists, and a provider to sign. Until it is
+built, an M held hostage is restored again once it stops answering, and moving a running M by the
+owner's signature is not built either.
+
+**Policy chosen here, not protection.** Any single owner can restore. There is no wait and no notice
+to anybody else. A tricked owner whose machine is really down can restore M onto somebody else's
+hardware (gap 1).

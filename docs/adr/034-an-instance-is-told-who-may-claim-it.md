@@ -6,6 +6,7 @@
 **Refined by:** ADR-036 (the identifier sent ahead is pairwise, never a root)
 **Amended:** 2026-11-30 — From the moment a machine prepares a founding, it keeps the exchange, and the claim it admitted, in its store until the founding is committed or ends (see Amendment 1)
 **Amended:** 2026-11-30 — A founding that expires or is cancelled leaves the machine told as it was before prepare, until a commit or a restart (see Amendment 2)
+**Amended:** 2026-11-30 — A machine can be told to expect a restore of a named identity, approved by a named owner identity, in place of a founding (see Amendment 3)
 
 ## Context
 
@@ -252,3 +253,86 @@ for themselves on hardware somebody else pays for.
 
 A restart still leaves the machine untold, and whoever set it up re-arms it then (decision 6).
 
+
+## Amendment 3 (2026-11-30): a machine told to expect a restore
+
+**Status:** Accepted. **Amends:** decisions 2, 4 and 5, and the paragraph on unauthenticated routes.
+**Relates to:** ADR-029 Amendment 6 (the recovery exchange), ADR-087 decision 5 and Amendment 1,
+Amendments 1 and 2 above.
+
+### What changes
+
+An Identity Agent with owners is brought back onto a new machine from its backup. Until now a
+machine could only be told to expect a founding, and a machine told anything refused every restore,
+because a restore would give it an identity the claimer had not asked for. A new machine set up to
+receive a restore therefore had no way to be told so, and no way in at all.
+
+### Decision
+
+1. **Whoever sets the machine up may tell it to expect a restore instead of a founding.** It uses the
+   same route, `POST /api/provisioning/expect`, while it is still the only party that can reach the
+   machine (decision 3). Besides the claim token and the owner identity, the request names what is
+   expected (`expect`), the identity to be restored (`identifier`), and the origin at which it will be
+   reached (`origin`). `expect` is `restore_identity`
+   for a restore that goes live, or `backup_check` for a run that checks an archive restores and then
+   wipes everything it restored (ADR-029 Amendment 6). Without `expect`, a founding is expected, as
+   before.
+2. **The expectation holds five things:** the claim token, what is expected, the identifier of the
+   identity to be restored, the owner identity whose approval it will accept, and the origin at which
+   the machine will be reached (`origin`), which its offer and its hardware's statement then name. A restore is
+   approved by that owner identity's signature, and that identity must be an owner of the identifier
+   in its own key log and anchor it there (ADR-087 decision 3). The machine checks both logs itself
+   before it opens anything. Naming them in the expectation decides which identity may arrive; it
+   never stands in for that check.
+3. **A screen code never sets a restore expectation.** A computer showing a pairing code accepts only
+   a founding from it. A restore is for a machine that proves what software it runs; a restore onto a
+   machine that cannot is not built.
+4. **What a restore expectation opens.** It opens only the routes of the recovery exchange: begin an
+   exchange with an archive, read its offer, approve or decline it, cancel it, and ask what became of
+   it. Each runs only while the machine holds no identity and the expectation stands, and each is
+   checked by what it carries: begin and cancel by the claim token, approve by the owner identity's
+   signature, decline by the same signature, and the offer and status by nothing, since they disclose
+   only the archive's clear header and the machine's own attested keys. Only a correctly signed
+   approval or decline by the expected owner identity changes an exchange; anything else is answered
+   with a code and changes nothing. The archive is read as a stream, up to a stated size.
+5. **What stays closed.** The founding routes (begin, prepare, commit) are refused. So is every
+   restore by recovery phrase: a machine told to expect a restore is restored by its owner's approval
+   alone. Every route that needs an owner stays closed until the restore has written the identity,
+   and is then the restored identity's owner's.
+6. **One expectation, and one exchange, at a time.** The first expectation wins, of either kind
+   (decision 4). A machine told to expect a founding refuses a restore expectation and every restore,
+   as before. A machine told to expect a restore refuses a founding expectation. The same restore
+   expectation it already holds is answered as already held. A founding and a restore are kept in
+   one exchange store, each exchange with its kind, so "one exchange at a time" is one rule. The
+   refusal of a restore on a machine that holds an expectation now tells the two kinds apart: a
+   founding expectation refuses every restore; a restore expectation refuses every restore but the
+   exchange it admits.
+7. **How it ends.**
+   - *Restart.* The expectation is memory, as decision 6 says. An exchange that was begun and not
+     approved is forgotten with it, archive included. An exchange whose approval was accepted, but
+     whose import had not begun, ends: the content key is held in memory only, so it is gone, and
+     nothing was written. Whoever set the machine up tells it again. Once the import has begun, the
+     machine holds the identity, the restore resumes from the stage it reached (ADR-029 Amendment 4),
+     and no expectation is needed any longer.
+   - *Expiry and cancellation.* An exchange that expires before it is approved, is cancelled, or is
+     declined by the owner's device leaves the machine told as it was before the exchange began, as
+     Amendment 2 says for a founding. The same party may begin again with the same claim token.
+   - *Refusal after approval.* A restore refused after it was approved leaves the machine with no
+     identity and the expectation as it was. The machine has wiped what it opened.
+   - *Success.* A restore that goes live clears the expectation, as a commit does. A check run that
+     has answered, whether it passed or not, clears the expectation and refuses every later
+     expectation and exchange until its store is erased (Amendment 1 item 8). It is spent.
+8. **Unauthenticated routes.** The routes of item 4 join those Amendment 1 item 7 lists. The status
+   answer is signed, as a founding's is (ADR-087 Amendment 1 item 2), and tells only what the offer
+   already told: whether a restore is under way, and its outcome.
+
+### What stays as it was
+
+Every other decision of this ADR and of Amendments 1 and 2. A founding expectation still refuses
+every restore. Who sets the machine up still decides what it accepts, and still cannot decide that a
+stranger's approval counts: only the owner identity the restored identity's own log names, and
+anchors, can approve.
+
+### What existing deployments must do
+
+Nothing. No machine holds a restore expectation before this ships.

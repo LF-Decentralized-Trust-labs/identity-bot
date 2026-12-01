@@ -1,0 +1,572 @@
+# A restore by an owner's approval: what is signed, what the hardware vouches for, and how the content key travels (ADR-029 Amendment 6, ADR-034 Amendment 3)
+
+An Identity Agent with owners is restored onto a new machine by an exchange
+between three parties: the new machine, a computer that only carries messages
+(the carrier), and the owner's device. The device opens its own slot of the
+archive and sends the content key, sealed by HPKE, to a key the machine's
+attestation covers, with an approval signed by the owner identity. This
+document is the one place the exchange's texts, encodings, limits, ordered
+checks and refusal codes are stated.
+
+Below, **M** is the identity being restored and **X** the owner identity that
+owns it (ADR-087).
+
+Worked examples are produced with the code and listed under "Test vectors" at
+the end. Until they exist this document is the specification they are checked
+against.
+
+## Encodings
+
+- **Text.** Every signed text is in the one form of
+  `../founding/founding-exchange.md`, "The one form of every text": one JSON
+  object whose every value is a string, keys sorted, no whitespace, with that
+  document's escaping rules. Each carries a `role`. A text is read only if
+  encoding it again in the one form gives the same bytes.
+- **Signatures by an identity** are CESR indexed signatures over the text's
+  UTF-8 bytes, each indexed by its key's position in the establishment event
+  in force, written as a JSON array of qb64 strings. X's approval carries
+  signatures by X's keys that together meet X's signing threshold. M's archive
+  carries one signature, by the writing machine's own key (below). The form of
+  a signature follows its key's type (ADR-022). A production build today writes
+  and accepts Ed25519 only, because the engine refuses a post-quantum key in an
+  establishment event, so no key state lists one; when that lands, the indexed
+  post-quantum form is the engine's own, and these texts are signed in it
+  unchanged.
+- **The machine's signatures** are Ed25519 by its backup signing key, written
+  in CESR under `0B`, as a founding's status answer is.
+- **Digests** are Blake3-256 in CESR under `E` (qb64), unless a field says
+  otherwise.
+- **`_b64` fields** are standard base64 with padding (RFC 4648 section 4).
+- **Identifiers and nonces** (`exchange_id`, `attestation_nonce`, `nonce`) are
+  32 random bytes as unpadded base64url.
+- **Times** are UTC, RFC 3339, to the second (`2026-11-30T12:00:00Z`).
+- **`kel_sn`, `witnessed_sn`** are sequence numbers in lowercase hex without
+  leading zeros, as KERI writes `s`.
+- **An origin** is scheme, host and port as RFC 6454 serialises it
+  (`https://box.example:8443`, no path, no trailing slash).
+
+## Limits
+
+| What | Limit | Refusal |
+|---|---|---|
+| An archive uploaded at begin, read as a stream | 512 MiB | `archive_too_large` |
+| Any other request body | 4 MiB | `request_too_large` |
+| A key log carried in a request | 4096 events | `request_too_large` |
+| Sealed slots in an eligible archive | 64 (ADR-029 Amendment 5) | `archive_needs_more_than_an_owner` |
+| Approvals in one request | exactly 1 | `approvals_count` |
+| An offer's life | 15 minutes from begin | `offer_expired` |
+
+## The archive header
+
+### Its one form
+
+The header (manifest) is one JSON object, no whitespace, members in this
+order, a member written only where the table says:
+
+| # | Member | Written |
+|---|---|---|
+| 1 | `format_version` (number) | always |
+| 2 | `created_at` | always |
+| 3 | `identity_aid` | when not empty |
+| 4 | `tiers` (array of strings) | always |
+| 5 | `snapshot_type` | always |
+| 6 | `sections` (array of `{"name","digest_blake3_qb64","size_plaintext"}` in that order) | always |
+| 7 | `key_slots` (array, below) | always |
+| 8 | `slot_policy` | always |
+| 9 | `argon2_params` (`{"memory_kib","iterations","parallelism","salt_len"}`) | when present |
+| 10 | `delta_state_digest_blake3_qb64` | when not empty |
+| 11 | `self_sufficient` (boolean) | always |
+| 12 | `external_pointers` (array of `{"domain","locator","key_ref","size_bytes","archived_at"}`, the last two when not zero or empty) | when not empty |
+| 13 | `payload_nonce_b64` | always |
+| 14 | `written_by` | when not empty |
+| 15 | `writer_key_b64` | when not empty |
+| 16 | `auth_tag_b64` | when not empty |
+| 17 | `bootstrap_b64`, then `bootstrap_nonce_b64` | when not empty |
+| 18 | `and_wrapped_bek_b64`, then `and_nonce_b64` | when not empty |
+| 19 | `kel_sn`, `kel_said`, `ciphertext_digest_qb64`, `content_key_commitment_b64` | when not empty |
+| 20 | `identity_sigs` (array of qb64 strings) | when not empty |
+
+A key slot's members, in order: `type`; `policy` when not empty;
+`wrapped_bek_b64`; `nonce_b64`; then, each when not empty or zero,
+`argon2_salt_b64`, `guardian_group_aid`, `threshold_m`, `threshold_n`,
+`ephemeral_pub_b64`. Numbers are integers in decimal, `true` and `false` are
+lower case.
+
+**Strings.** Each character is written as itself in UTF-8, except:
+
+| Character | Written as |
+|---|---|
+| quotation mark | `\"` |
+| reverse solidus | `\\` |
+| U+0008 | `\b` |
+| U+000C | `\f` |
+| U+000A | `\n` |
+| U+000D | `\r` |
+| U+0009 | `\t` |
+| any other character below U+0020 | `\u00` and two lower-case hex digits, such as `\u001f` |
+| `<` | `\u003c` |
+| `>` | `\u003e` |
+| `&` | `\u0026` |
+| U+2028 | `\u2028` |
+| U+2029 | `\u2029` |
+
+U+007F and every other character are written as themselves. This is what Go's
+`encoding/json` writes at the release `go.mod` names (`go 1.25.0`; `\b` and
+`\f` since Go 1.22). Text that is not valid UTF-8 is refused, never replaced.
+
+**Arrays.** `tiers`, `sections` and `key_slots` are always written; an empty one
+is written `[]`, never `null`. A header that carries the added fields below and
+writes any of them as `null` is refused. An eligible archive always has all
+three non-empty. A header without the added fields is read in either form, as
+before.
+
+A reader refuses a header with a duplicate member, a member this table does not
+name, or bytes other than this form gives (`header_not_canonical`).
+
+### Fields this exchange adds
+
+All are absent from an archive written before ADR-029 Amendment 6.
+
+| Field | Value |
+|---|---|
+| `kel_sn`, `kel_said` | the place and digest (`d`) of the latest event of M's key log when the archive was made |
+| `ciphertext_digest_qb64` | Blake3-256 of the ciphertext: every byte of the file after the header |
+| `content_key_commitment_b64` | HMAC-SHA256 keyed by the 32-byte content key over the ASCII bytes `identity-agent-backup-content-key-commitment-v1` |
+| `identity_sigs` | one signature over the archive text, by the writing machine's own key, which is the key at index 0 of M's key state in force at `kel_sn` |
+
+**The unsigned header** is the header in its one form with `auth_tag_b64` and
+`identity_sigs` left out. `unsigned_header_digest` is its Blake3-256.
+
+**Order of writing.** Encrypt; compute the ciphertext's digest and the
+commitment; build the unsigned header; sign the archive text as M; put the
+signature in `identity_sigs`; then make the writer's mark (`auth_tag_b64`)
+over the header and the ciphertext, as it is made today. The mark therefore
+covers `identity_sigs`.
+
+### The archive text (role `archive_of_identity`)
+
+`{"ciphertext_digest","complete","content_key_commitment_b64","created_at","identifier","kel_said","kel_sn","role","unsigned_header_digest"}`
+
+`ciphertext_digest` is `ciphertext_digest_qb64`; `complete` is `true` when
+`snapshot_type` is `full` and `self_sufficient` is true, else `false`;
+`identifier` is `identity_aid`; the rest are the header's fields of the same
+name and the digest above. A reader rebuilds it from the header alone, so a
+device checks M's signature without the ciphertext, and M's signature covers
+every slot, the policy and the writer's key. Signatures made by the keys in
+force at `kel_sn` still verify after M rotates: they are judged against that
+key state, read from M's log.
+
+### Why one signature, by the machine's own key
+
+M's signature is the writing machine's own key alone, never M's whole signing
+threshold. After an ownership ceremony the owners' keys are in M's key state
+beside the machine's, with every key required, and a daily backup cannot wait
+for the owners to co-sign. The machine's key is at index 0 of every key state
+in which it holds one: a founding by an exchange has one key, and an ownership
+ceremony puts the identity's own key first. So the signature is at index 0,
+and a reader tells the machine's key from the owners' by the key log alone.
+What the signature proves is that the archive was made by the machine holding
+M's own key at that point in M's history;
+after decrypting, a restore checks that the archive's root seed derives that
+very key. It does not prove that the owners agreed to this backup. They need
+not: they approve the restore.
+
+A machine whose key is not at index 0 of M's key state in force (M's keys were
+handed to its owners, so it holds none) writes its archive without the added
+fields. Such an archive is not
+eligible, and the machine's backup status says so: `recovery_by_approval` reads
+`not eligible for recovery by approval:` and the reason. Where the archive is
+eligible it reads `eligible`.
+
+### Checked when made
+
+Where the writer checks an archive at creation, before it is sent to a
+destination or handed over as the owners' copy, it also checks: the header is
+in its one form; the archive is eligible (below); M's signature verifies
+against the machine's own key log at `kel_sn`; the commitment matches the
+content key it still holds; the ciphertext's digest is right. An archive that
+fails is not sent.
+
+### What this exchange restores
+
+An archive is **eligible** when, read from its header: every added field is
+present; `complete` is `true`; every key slot is `sealed_x25519_v1`, at most
+64; `slot_policy` is `or`; `and_wrapped_bek_b64` and `bootstrap_b64` are
+absent. Otherwise `archive_not_eligible` (an added field missing, or not
+complete) or `archive_needs_more_than_an_owner` (anything else).
+
+**Phrase routes.** Every route that restores from a recovery phrase refuses an
+eligible archive (`restore_by_approval_only`). This is policy, not
+cryptography: the phrase still derives the owner seal key, and other software
+can open the slot with it. An archive that is not eligible is not refused by
+this rule.
+
+`header_digest` is Blake3-256 of the header's bytes exactly as in the file
+(after the four-byte length, before the ciphertext).
+
+## The exchange's states
+
+One exchange store holds foundings and restores, each exchange with its kind;
+a machine holds one exchange at a time.
+
+| `state` | Meaning | Moves to |
+|---|---|---|
+| `offered` | begun, waiting for an approval | `opening`, `expired`, `refused` (decline) |
+| `opening` | a correctly signed approval by the expected owner identity was accepted; checking and decrypting, nothing of M written | `restoring`, `passed`, `refused` |
+| `restoring` | the import has begun (`restore_identity`) | `live`, or back to no identity if abandoned |
+| `live` | restored, rotated, receipted, answering as M | — |
+| `passed` | a check run restored, checked and wiped (`backup_check`) | — |
+| `refused` | ended; `code` says why; what was opened is wiped | — |
+| `expired` | not approved in time, or cancelled | — |
+| `unknown` | the machine holds no exchange with this identifier | — |
+
+Only a correctly signed approval or decline by the expected owner identity
+changes an `offered` exchange (or a cancel with the claim token). Any other
+request is answered with a code and changes nothing. Approving an exchange
+that is not `offered` is `already_approved_or_ended`.
+
+## The machine's offer
+
+**Begin.** `POST /api/restore/begin`, body `{"claim_token","archive_b64"}`,
+read as a stream, accepted only while the machine holds the restore
+expectation that token belongs to (ADR-034 Amendment 3) and no other exchange.
+A second begin while one is `offered` is `exchange_in_progress`. The machine
+checks the header (one form, eligible), mints the exchange identifier, the
+expiry and a fresh X25519 restore key held in memory only, and answers the
+offer below without an attestation.
+
+**Read.** `GET /api/restore/exchanges/{id}/offer?nonce=<attestation_nonce>`
+returns the same offer with a report made now over the binding and that nonce.
+It mints nothing: the same exchange always has the same restore key. The
+machine keeps at most the 16 newest nonces it attested for an exchange; an
+approval naming an older one is `not_the_expected_owner`.
+
+**What `machine_origin` proves, and what it does not.** The device fetches the
+offer itself, from that origin, with its own nonce, so a report that covers the
+binding and the nonce proves the device reached a genuine machine running
+accepted software, attested for this exchange, at that address, and that M's
+new address will be there. It does not prove who set the machine up, or that
+it is the machine the owner intended (ADR-029 Amendment 6, gap 1). The nonce
+flow needs the device to reach the machine directly, not through the carrier: a
+device that cannot reach the machine's origin cannot restore.
+
+| Field | Value |
+|---|---|
+| `exchange_id`, `purpose`, `expires_at` | `purpose` is `restore_identity` or `backup_check`, as the machine was told |
+| `machine_origin` | the origin whoever set the machine up told it, in the expectation (ADR-034 Amendment 3); a machine told none refuses begin |
+| `header_b64`, `header_digest` | the header's bytes, and their digest |
+| `restore_public_key_b64` | the X25519 restore key, 32 bytes |
+| `backup_signing_key` | the machine's Ed25519 backup signing key, as a founding offer carries it |
+| `attestation` | the SEV-SNP report, standard base64; on a read only |
+| `attestation_binding` | the restore binding |
+
+### The restore binding (`IA-BOX-RESTORE-V1`)
+
+Blake3-256 over the ASCII label `IA-BOX-RESTORE-V1`, then `exchange_id`,
+`purpose`, `machine_origin`, `restore_public_key_b64`, `backup_signing_key`,
+`header_digest` and `expires_at`, each as its text preceded by its length in
+bytes as four bytes big-endian; written as unpadded base64url. The report's
+64-byte report data is Blake3-256 of the ASCII `IA-SNP-BIND-V1`, a line feed,
+the binding's text, a line feed and `attestation_nonce`, followed by 32 zero
+bytes.
+
+### The number both screens show
+
+Decode the binding to its 32 bytes; read the first four as an unsigned
+big-endian integer; take it modulo 1,000,000; write six decimal digits with
+leading zeros. **Its limit:** it shows the two screens are looking at the same
+exchange. It does not authenticate the machine: a machine somebody else set up
+shows a matching number of its own.
+
+### The code the carrier shows
+
+`identity-agent://restore?at=<machine_origin, percent-encoded>&x=<exchange_id>`
+(ADR-041). The device fetches the offer from that origin and refuses an offer
+whose `machine_origin` differs (`origin_mismatch`).
+
+## The content key, sealed (HPKE)
+
+RFC 9180, `mode_base`: KEM `DHKEM(X25519, HKDF-SHA256)` (`0x0020`), KDF
+`HKDF-SHA256` (`0x0001`), AEAD `AES-256-GCM` (`0x0002`); `pkR` the restore key;
+`info` the ASCII bytes `identity-agent-restore-content-key-v1`; plaintext the
+32-byte content key; one single-shot seal.
+
+**`aad`** is the UTF-8 bytes of the one-form text
+`{"exchange_id","header_digest","owner_aid","restore_public_key_b64","role"}`
+with `role` `restore_content_key`. Every value is known to both sides before
+anything is sealed, and nothing in it depends on the seal or the approval.
+
+`sealed_key_b64` is `enc` (32 bytes) then the ciphertext with its tag (48), 80
+bytes. `sealed_key_digest` is Blake3-256 of those 80 bytes. The machine opens
+with the `aad` it builds itself from its own values and the approval's
+`owner_aid`; any failure, including a public key RFC 9180 rejects or an
+all-zero shared secret, is `sealed_key_mismatch`.
+
+## The approval (role `restore_identity` or `backup_check`)
+
+`{"attestation_nonce","backup_signing_key","ciphertext_digest","exchange_id","expires_at","header_digest","identifier","kel_said","kel_sn","machine_origin","measurement","owner_aid","restore_public_key_b64","role","sealed_key_digest","witnessed_said","witnessed_sn"}`
+
+| Field | Machine supplies its own value, and the text must equal it | Machine takes it from the approval, then checks |
+|---|---|---|
+| `backup_signing_key`, `exchange_id`, `expires_at`, `header_digest`, `machine_origin`, `restore_public_key_b64` | its offer | |
+| `ciphertext_digest`, `identifier`, `kel_said`, `kel_sn` | its header (`ciphertext_digest_qb64`, `identity_aid`) | |
+| `measurement` | lowercase hex of its own report's measurement | |
+| `role` | its `purpose` | |
+| `owner_aid` | | equals the owner identity its expectation names |
+| `attestation_nonce` | | one it attested for this exchange |
+| `witnessed_said`, `witnessed_sn` | | equal the tip of M's log it reads itself from M's witnesses (`restore_identity`); are on that log (`backup_check`) |
+| `sealed_key_digest` | | equals Blake3-256 of the sealed key received |
+
+`POST /api/restore/approve`:
+
+```json
+{"exchange_id": "…",
+ "approvals": [{"text": "<the approval text, exactly as signed>",
+                "signatures": ["…"],
+                "owner_kel": [ … X's key log … ],
+                "sealed_key_b64": "…"}]}
+```
+
+The carried `owner_kel` is a starting point. M's log is never taken from a
+request: the machine reads it from M's witnesses.
+
+## The decline (role `decline_restore`)
+
+`{"code","exchange_id","owner_aid","role"}`, sent to `POST /api/restore/decline`
+as `{"text","signatures","owner_kel"}`. `code` is a device refusal code below,
+or `declined`. Checked as an approval's signatures are; it ends an `offered`
+exchange as `refused` with that code. It names its exchange, so it cannot end
+another.
+
+## Cancel
+
+`POST /api/restore/cancel` with `{"claim_token","exchange_id"}` ends an
+`offered` exchange as `expired`. A restore past `opening` is not cancelled:
+once importing it is abandoned by its owner (ADR-050 Amendment 2). A check run
+is never cancelled.
+
+## The answer about an exchange (role `restore_status`)
+
+`GET /api/restore/exchanges/{id}?nonce=<fresh>` answers
+`{"answer": <text>, "signature": "0B…"}`, the text being
+`{"code","exchange_id","identifier","nonce","role","state"}`. `identifier` is
+M for every state but `unknown`, where the machine holds no exchange with that
+exchange identifier and it is empty; `code` is empty unless `refused`, or
+`witnesses_unreachable` while `opening` waits. The machine
+signs with the backup signing key its offer was attested with, keeping that
+key with the exchange, on its sealed volume so it survives a restart, after the
+import replaces the seed it came from; never with a key the restored seed
+derives. The key is erased when the exchange ends. A device reads nothing from an answer
+whose signature, exchange or nonce is not the ones it asked with. `live` is
+believed only once the new address proves M's key (ADR-087 decision 5).
+
+## The owner's device, in order
+
+It stops at the first failure and releases nothing before step 9.
+
+1. **The header:** one form, eligible, ADR-029 Amendment 5's slot bound.
+2. **The offer and the machine,** before anything about M is asked of anybody:
+   the offer's `machine_origin` is the code's; `expires_at` is ahead and at most
+   15 minutes; the report data is the binding's with this device's fresh nonce;
+   debugging is off (a development build may allow it); the measurement is
+   accepted; the report's reported TCB meets the minimum (below); and last the
+   AMD signature chain is valid (`attestation_chain_invalid`, or
+   `attestation_chain_unavailable`, a wait). A production build refuses a
+   development attestation. The chain is checked last, as at founding: it is
+   the only step that goes to the network, and comparing fields of a report not
+   yet known to be genuine decides nothing, since every one of those
+   comparisons is a refusal and none is an acceptance until the chain passes.
+
+   **The minimum TCB.** A measurement says which software was launched, not
+   which firmware it runs on. The device's policy carries, beside each accepted
+   measurement in the signed measurement list it already trusts (ADR-076,
+   ADR-078), a `minimum_reported_tcb` of four security version numbers:
+   `bootloader`, `tee`, `snp` and `microcode`, as the SEV-SNP report's
+   REPORTED_TCB field holds them. A report below the minimum in any of the four
+   is `tcb_below_minimum`. The publisher raises the minimum by issuing the next
+   signed list. A production device refuses a restore when the list carries no
+   minimum for the measurement (`tcb_policy_missing`); a development build
+   allows it.
+3. **Ownership:** it holds X for M and X is not given up for another Identity
+   Agent, or it finds X as ADR-087's "The way out" does; both logs say X owns M
+   (`../owned/owned.md`).
+4. **M's log, from M's witnesses:** it verifies; `kel_said` is at `kel_sn`; M's
+   one signature over the archive text is at index 0 and checks under the key at
+   index 0 of the key state in force there, the machine's own; the machine
+   also checks, after decrypting, that the archive's seed derives it (its
+   step 8); no establishment event after `kel_sn` names owners. Its tip becomes
+   `witnessed_sn` and `witnessed_said`. Without enough witnesses answering it
+   waits (`witnesses_unreachable`).
+5. **The writer:** where the device recorded M's backup signing key, the
+   header's `writer_key_b64` equals it (`writer_key_mismatch`). Where it holds
+   no record, M's signature in step 4 stands in, since both keys come from M's
+   seed. Neither says anything about the new machine.
+6. **M still running** (`restore_identity`): the address it holds for M, or
+   else the newest address M signed (ADR-062), proves M's key in force
+   (`still_running`). With no address at all it shows that it cannot check, and
+   the person must say M is stopped.
+7. **It can open:** the owner seal key of X opens a slot and the key matches the
+   commitment (`cannot_open`, `content_key_mismatch`). The key stays in memory
+   and is wiped if the person does not approve.
+8. **The person approves,** shown:
+   - what this is: "a restore that moves the identity to this machine" or "a
+     check that restores a copy and wipes it";
+   - the identity, by the name the device holds;
+   - the archive's date and age; whether M's log changed after it, and when;
+     whether the device has seen a newer archive of M. It records an
+     archive's `created_at` only once the machine has answered `live` or
+     `passed` for it, or the owner saved it as the owners' copy, never on an
+     offer alone: a forged archive dated in the future would otherwise make
+     every real archive look older;
+   - where the machine is (`machine_origin`) and that its software and firmware
+     are accepted, and, for `restore_identity`, in these words or their
+     equivalent: "Only continue if you set up this machine yourself just now.
+     Your phone checks that the machine is genuine; it cannot tell a machine
+     you rented from one somebody else rented.";
+   - the six-digit number.
+9. **It seals and signs,** and posts the approval. On a refusal after step 3
+   passed, it posts a decline with the code, signed by X. Where it holds no owner
+   identity for M (`not_an_owner`, `owner_identity_given_up`), or refused before
+   step 3, it sends nothing, and the exchange expires.
+
+## The new machine, in order
+
+On approve. Steps 1 to 4 need no network; a failure in steps 1 to 5 answers
+a code and leaves the exchange `offered`.
+
+1. Sizes within the limits; the exchange exists and is `offered`; not past
+   `expires_at`.
+2. Exactly one approval; its text is in the one form; every field the machine
+   supplies equals its own value.
+3. `owner_aid` is the owner identity the expectation names; `attestation_nonce`
+   is one it attested for this exchange.
+4. The signatures meet X's threshold under the key state of the carried X log,
+   which verifies.
+5. X's log as X's witnesses hold it, where X names witnesses, is the carried
+   log or extends it and puts the same keys in force; otherwise it is judged as
+   ADR-087 decision 4 says. Now the exchange moves to `opening`; every later
+   failure ends it `refused`, except that witnesses not answering is a wait,
+   not a failure: the exchange stays `opening` with `code`
+   `witnesses_unreachable`, the machine asks again, and it is refused only if
+   they have not answered 24 hours after the approval, as the restore of
+   ADR-029 Amendment 4 waits. A restart during that wait ends it, since the
+   content key is held in memory only.
+6. M's log, read by the machine from M's witnesses: verifies; `kel_said` at
+   `kel_sn`; M's one signature over the archive text is at index 0 and checks
+   under the key at index 0 of the key state in force there; X owns M, at least
+   `owned_anchored`; no establishment event after `kel_sn` names owners; its
+   tip equals (`witnessed_sn`, `witnessed_said`) for `restore_identity`, or
+   holds that event for `backup_check`.
+7. The ciphertext's digest; the writer's mark with `writer_key_b64`; the sealed
+   key's digest; HPKE opens it with the machine's own `aad`; the key matches the
+   commitment.
+8. After decrypting, before writing: the sections match their digests; the
+   archive restores M; its key log is M's witnessed log up to `kel_sn`; its root
+   seed derives `writer_key_b64`, the key that made `identity_sigs` (at its
+   generation at `kel_sn`), and the keys of M's witnessed tip, through M's
+   founding salt; it carries `backup_seal_keys`; there is room.
+
+Then, for `restore_identity`, ADR-029 Amendment 4's restore runs. Its recovery
+rotation is made with `witnessed_said` as its prior event, or the restore is
+refused (`log_not_as_approved`). Between the import and the rotation's receipts
+the machine does not answer as M or publish an address.
+
+For `backup_check` the machine stops after step 8. Its scratch copy lives in
+memory or on its sealed volume, never on unencrypted disk, in swap or in a log;
+a crash leaves nothing its sealed volume does not lose with its key, and it
+erases the scratch area again when it starts. It wipes the scratch copy and the
+content key, answers `passed`, and is spent: every later expectation and
+exchange is `check_machine_spent`.
+
+## Refusal codes
+
+| Code | Given by | Means |
+|---|---|---|
+| `archive_too_large` | machine | the upload is over its limit |
+| `request_too_large` | machine | a body or a key log is over its limit |
+| `archive_not_eligible` | device, machine | an added field is missing, or the archive is not complete |
+| `archive_needs_more_than_an_owner` | device, machine | split, a passphrase layer, a slot not sealed to an owner, a policy other than `or`, or over 64 slots |
+| `header_not_canonical` | device, machine | the header is not in its one form, or has a duplicate or unknown member |
+| `exchange_in_progress` | machine | begin while another exchange is held |
+| `origin_mismatch` | device | the offer's origin is not the code's |
+| `offer_expired` | device, machine | past `expires_at`, or further ahead than 15 minutes |
+| `attestation_missing` | device | no report, on a build that requires one |
+| `attestation_chain_invalid` | device | the report is not signed by the AMD part it names |
+| `attestation_chain_unavailable` | device | AMD's service did not answer; a wait |
+| `attestation_binding_mismatch` | device | the report covers another binding or nonce |
+| `debug_allowed` | device | the machine was started with debugging allowed |
+| `measurement_not_accepted` | device | software the device has not accepted, or a development attestation in a production build |
+| `tcb_below_minimum` | device | the report's firmware is below the minimum the list sets |
+| `tcb_policy_missing` | device | a production device's list sets no minimum for this measurement |
+| `not_an_owner` | device | this device holds no owner identity that owns M |
+| `owner_identity_given_up` | device | the owner identity it holds for M was given up |
+| `witnesses_unreachable` | device, machine | M's or X's witnesses did not answer in enough number; a wait |
+| `archive_not_in_log` | device, machine | `kel_said` is not M's event at `kel_sn` |
+| `identity_signature_invalid` | device, machine | `identity_sigs` is not exactly one signature over the archive text that checks under the key at index 0 of M's key state at `kel_sn`, or, after decrypting, the archive's seed does not derive that key |
+| `not_the_machines_key` | device, machine | the one signature is at an index other than 0: by an owner's key, not the machine's |
+| `ownership_changed` | device, machine | an establishment event after `kel_sn` names owners |
+| `writer_key_mismatch` | device | the header's writer key is not the one recorded for M |
+| `still_running` | device | an address proved M's key in force |
+| `cannot_open` | device | no owner seal key of X opens a slot |
+| `content_key_mismatch` | device, machine | the opened key does not match the commitment |
+| `declined` | device | the person did not approve |
+| `exchange_unknown` | machine | no such exchange |
+| `already_approved_or_ended` | machine | the exchange is not `offered` |
+| `approvals_count` | machine | not exactly one approval |
+| `wrong_purpose` | machine | the role is not the machine's purpose |
+| `text_mismatch` | machine | the text is not in the one form, or a field the machine supplies differs |
+| `not_the_expected_owner` | machine | `owner_aid` is not the expectation's, or the nonce is not one this exchange attested |
+| `owner_log_invalid` | machine | X's log does not verify, or the carried log is not the one X's witnesses hold |
+| `signature_invalid` | machine | X's signatures do not meet its threshold |
+| `not_owned` | machine | the two logs do not show X owns M |
+| `log_not_as_approved` | machine | M's witnessed tip is not the approved one, or the rotation's prior event would not be `witnessed_said` |
+| `ciphertext_mismatch` | machine | the ciphertext's digest or the writer's mark does not check |
+| `sealed_key_mismatch` | machine | the sealed key's digest is not the one signed, or HPKE does not open it |
+| `archive_damaged` | machine | a section does not match its digest or cannot be read |
+| `not_this_identity` | machine | the archive restores another identity, or a key log other than M's witnessed log |
+| `writer_key_not_derived` | machine | the archive's seed does not derive `writer_key_b64` |
+| `seed_does_not_match_log` | machine | the archive's seed does not derive the keys of M's witnessed tip |
+| `duplicity` | machine | M's witnesses hold two histories |
+| `no_room` | machine | not enough space to decrypt and check |
+| `check_machine_spent` | machine | a check machine that has answered |
+| `restore_by_approval_only` | machine | a recovery phrase offered for an eligible archive |
+
+## Test vectors
+
+Each vector file is produced by the code that the pull request named beside it
+adds, from published seeds as `../README.md` describes, and checked
+independently by a Python script written from its note.
+
+**The archive's signature** (the pull request that signs archives):
+`../../backup/testdata/archive-of-identity-vectors.json`, checked by
+`../check_archive_of_identity_vectors.py` (needs `blake3` and `cryptography`).
+
+| Vector | What it pins |
+|---|---|
+| `content_key_commitment` | a content key to its commitment |
+| `canonical_header` | headers to their one-form bytes: a real archive's header; one with every optional member present, every slot member included; one with empty optional members absent; a string holding every character of the escape table and U+007F; empty lists written `[]`; and refusals for a duplicate member, an unknown member, other member order, an empty list written `null` in a header with the added fields, and a character escaped another way (`\u0008` for `\b`, upper-case hex, `&` unescaped) |
+| `archive_text` | a header to its ciphertext's digest, the unsigned header's digest, the archive text's bytes and M's signature, for a full archive and a delta |
+| `identity_sigs_by_type` | the one signature: by the only key, by the machine's key at index 0 among others after a ceremony, and refused for a key at index 1 and a signature at another key's index (`not_the_machines_key`), two signatures, a key outside the key state and none. Ed25519 only: no key state lists another type yet |
+| `identity_sigs_after_rotation` | a signature by the key in force at `kel_sn` that verifies against that key state and not against the keys in force after later rotations |
+| `checked_when_made` | an archive that passes the creation check and one failing each part of it: the ciphertext, the content key, the log's event at `kel_sn`, a slot changed after signing, a field missing, a passphrase layer, and 64 and 65 sealed slots |
+
+Pinned by that pull request's tests rather than vectors: the writer's mark
+covering `identity_sigs`, and the machine's backup status.
+
+**The exchange** (the pull requests that build it): `../../server/recovery-exchange-vectors.json`,
+checked by a script that comes with the exchange (needs `blake3` and
+`cryptography`, and implements HPKE from RFC 9180 itself).
+
+| Vector | What it pins |
+|---|---|
+| `restore_binding` | offer fields and a nonce to the binding, the report data and the six-digit number, for each purpose |
+| `minimum_tcb` | reported TCB values at, above and below a minimum in each of the four components |
+| `hpke` | a restore key pair and a fixed `ikmE` (RFC 9180 `DeriveKeyPair`) to `aad`, `enc`, the ciphertext and its digest; opening it; refusals on open with a changed `aad`, a changed `enc`, and an all-zero public key |
+| `approval_text` | fields to the text and X's signatures, for each role; and which fields the machine supplies. Ed25519 only, as above |
+| `decline_text` | fields to the text and signatures |
+| `restore_status` | every state's text and signature under the offer's key |
+| `header_digest` | an archive's bytes to `header_digest` |
+| `machine_refusals` | an honest approval, and one differing in one thing for each machine code a vector can show, each saying whether the exchange stays `offered` |
+| `device_refusals` | for each device refusal that needs no network, the inputs and the code |
+| `phrase_refused` | an eligible archive with a phrase (`restore_by_approval_only`); a delta, a split and a pre-amendment owner archive that the phrase still opens |
+| `two_purposes` | each role refused by a machine told the other (`wrong_purpose`), and a `backup_check` accepted after M's log moved |
