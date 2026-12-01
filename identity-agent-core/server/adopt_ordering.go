@@ -35,16 +35,6 @@ func checkOfferBeforeAnchoring(offer *pairingBeginResponse,
 			"with no attestation may be an ordinary computer, or a sealed one whose proof was " +
 			"removed in transit, and those look the same from here — so neither is taken on trust")
 	}
-
-	raw, err := base64.StdEncoding.DecodeString(offer.Attestation)
-	if err != nil {
-		return fmt.Errorf("this box's attestation could not be read: %w", err)
-	}
-	report, err := secureenclave.ParseSNPReport(raw)
-	if err != nil {
-		return fmt.Errorf("this box's attestation is not usable: %w", err)
-	}
-
 	// The report must be about THESE keys. Without this it says only that some
 	// sealed machine exists somewhere, which is true of every sealed machine
 	// and says nothing about the one being adopted — a genuine report from any
@@ -54,14 +44,55 @@ func checkOfferBeforeAnchoring(offer *pairingBeginResponse,
 	if err != nil {
 		return fmt.Errorf("this box's offer is incomplete: %w", err)
 	}
-	if !bytes.Equal(report.ReportData, secureenclave.BindReportData(expected)) {
-		return fmt.Errorf("this box's hardware vouched for different keys than the ones it " +
-			"offered, so the keys did not come from the machine the proof describes")
+	_, err = checkTheReport(offer.Attestation, secureenclave.BindReportData(expected),
+		acceptableMeasurement, verifyChain, nil)
+	return err
+}
+
+// attestationRefusal is a report refused, with the restore exchange's stable
+// code beside the words founding has always said.
+type attestationRefusal struct {
+	code string
+	err  error
+}
+
+func (a *attestationRefusal) Error() string { return a.err.Error() }
+func (a *attestationRefusal) Unwrap() error { return a.err }
+
+func refuseReport(code string, err error) error { return &attestationRefusal{code: code, err: err} }
+
+// tcbMinimum is the firmware level a device accepts beside a measurement, or
+// found false where its policy names none.
+type tcbMinimum func(measurement []byte) (secureenclave.ReportedTCB, bool)
+
+// checkTheReport is the one check of a machine's attestation report, for a
+// founding and a restore alike. In order: the report data is wantReportData,
+// debugging is off (a development build may allow it), the measurement is
+// accepted, the firmware meets the minimum (where minimum is given), and last
+// the AMD signature chain. The chain is last because it is the only step that
+// goes to the network, and every earlier comparison of a report not yet known
+// to be genuine can only refuse it: nothing is accepted until the chain passes.
+func checkTheReport(attestationB64 string, wantReportData []byte, acceptableMeasurement func([]byte) bool,
+	verifyChain func([]byte) error, minimum tcbMinimum) (*secureenclave.ParsedReport, error) {
+	if attestationB64 == "" {
+		return nil, refuseReport("attestation_missing", fmt.Errorf("the machine did not prove what it is"))
+	}
+	raw, err := base64.StdEncoding.DecodeString(attestationB64)
+	if err != nil {
+		return nil, refuseReport("attestation_missing", fmt.Errorf("this box's attestation could not be read: %w", err))
+	}
+	report, err := secureenclave.ParseSNPReport(raw)
+	if err != nil {
+		return nil, refuseReport("attestation_missing", fmt.Errorf("this box's attestation is not usable: %w", err))
+	}
+	if !bytes.Equal(report.ReportData, wantReportData) {
+		return nil, refuseReport("attestation_binding_mismatch", fmt.Errorf("this box's hardware vouched for different keys than the ones it "+
+			"offered, so the keys did not come from the machine the proof describes"))
 	}
 
 	if secureenclave.DebugReportRefused(report.DebugAllowed(), buildmode.IsDev()) {
-		return fmt.Errorf("this box was started in a state where whoever runs the hardware can " +
-			"read its memory, so nothing it holds would be private")
+		return nil, refuseReport("debug_allowed", fmt.Errorf("this box was started in a state where whoever runs the hardware can "+
+			"read its memory, so nothing it holds would be private"))
 	}
 	if report.DebugAllowed() && buildmode.IsDev() {
 		// A development owner adopts a debug-attested box on purpose. The AMD KDS
@@ -71,11 +102,20 @@ func checkOfferBeforeAnchoring(offer *pairingBeginResponse,
 	}
 
 	if acceptableMeasurement == nil {
-		return fmt.Errorf("this owner has no statement of which software is acceptable, and " +
-			"treating that as 'any' would adopt a box running anything")
+		return nil, refuseReport("measurement_not_accepted", fmt.Errorf("this owner has no statement of which software is acceptable, and "+
+			"treating that as 'any' would adopt a box running anything"))
 	}
 	if !acceptableMeasurement(report.Measurement) {
-		return fmt.Errorf("this box launched software this owner has not accepted")
+		return nil, refuseReport("measurement_not_accepted", fmt.Errorf("this box launched software this owner has not accepted"))
+	}
+	if minimum != nil {
+		floor, ok := minimum(report.Measurement)
+		switch {
+		case !ok && !buildmode.IsDev():
+			return nil, refuseReport("tcb_policy_missing", fmt.Errorf("this device's list sets no minimum firmware level for this software"))
+		case ok && !secureenclave.TCBOf(report.ReportedTCB).AtLeast(floor):
+			return nil, refuseReport("tcb_below_minimum", fmt.Errorf("this box runs firmware below the minimum this device accepts"))
+		}
 	}
 
 	// And last, the check that makes the rest of them evidence.
@@ -86,17 +126,13 @@ func checkOfferBeforeAnchoring(offer *pairingBeginResponse,
 	// every check so far. The signature, verified back to AMD's root, is what
 	// separates "this machine says it is sealed" from "this machine is sealed".
 	//
-	// Left until last on purpose. It is the only step that goes to the network,
-	// and there is no reason to ask AMD about a report that already failed on
-	// its own contents.
-	//
 	// Deliberately not the operator's verification. The host running the
 	// instance verifies chains too, and that establishes nothing for an owner:
 	// it is the party a sealed VM exists to exclude, vouching for itself. This
 	// runs on the owner's own machine, against AMD, or it is not a check.
 	if verifyChain == nil {
-		return fmt.Errorf("this owner cannot check whether the proof came from real AMD " +
-			"hardware, and a proof nobody checked is a claim")
+		return nil, refuseReport("attestation_chain_invalid", fmt.Errorf("this owner cannot check whether the proof came from real AMD "+
+			"hardware, and a proof nobody checked is a claim"))
 	}
 	if err := verifyChain(raw); err != nil {
 		// An unreachable service is not a forgery. Kept separate because the
@@ -104,13 +140,13 @@ func checkOfferBeforeAnchoring(offer *pairingBeginResponse,
 		// says and must not be adopted, while an outage means nothing is known
 		// yet and the answer is to try again.
 		if errors.Is(err, secureenclave.ErrChainUnavailable) {
-			return fmt.Errorf("whether this box is genuine AMD hardware could not be "+
+			return nil, refuseReport("attestation_chain_unavailable", fmt.Errorf("whether this box is genuine AMD hardware could not be "+
 				"established, so it was not adopted rather than adopted on an unchecked "+
-				"proof — this is usually temporary: %w", err)
+				"proof — this is usually temporary: %w", err))
 		}
-		return fmt.Errorf("this box's proof did not come from the AMD part it names: %w", err)
+		return nil, refuseReport("attestation_chain_invalid", fmt.Errorf("this box's proof did not come from the AMD part it names: %w", err))
 	}
-	return nil
+	return report, nil
 }
 
 // acceptableMeasurement answers whether this owner accepts the software a box
