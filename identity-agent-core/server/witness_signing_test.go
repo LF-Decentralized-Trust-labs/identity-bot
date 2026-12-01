@@ -13,8 +13,7 @@ import (
 )
 
 // An agent that has been given key material, which witnessing requires — it
-// derives its witnessing key from the same seed as everything else it holds —
-// and that has an identity, which it must before it makes that key.
+// derives its witnessing key from the same seed as everything else it holds.
 func witnessWithSeed(t *testing.T, mark byte) *CoreServer {
 	t.Helper()
 	s := witnessWithStore(t)
@@ -25,6 +24,14 @@ func witnessWithSeed(t *testing.T, mark byte) *CoreServer {
 	if err := secureenclave.StoreDeviceLocalSeed(s.DataDir, seed); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
+	return s
+}
+
+// A witness: an agent given key material that also has an identity, which it
+// must before it makes its witnessing key.
+func aWitnessWithSeed(t *testing.T, mark byte) *CoreServer {
+	t.Helper()
+	s := witnessWithSeed(t, mark)
 	if err := s.DataStore.SaveIdentity(store.IdentityState{AID: fmt.Sprintf("EWITNESS%d", mark), PublicKey: "DKEY"}); err != nil {
 		t.Fatalf("identity: %v", err)
 	}
@@ -35,7 +42,7 @@ func witnessWithSeed(t *testing.T, mark byte) *CoreServer {
 // witness's identifier — which is written in the key event itself — can check
 // the signature. No fetch, no address, nothing that can answer wrongly.
 func TestAReceiptChecksOutAgainstTheWitnessIdentifierAlone(t *testing.T) {
-	s := witnessWithSeed(t, 1)
+	s := aWitnessWithSeed(t, 1)
 	const said = "EEventSAID0123456789ABCDEFGHIJKLMNOPQRSTUVW"
 
 	witnessAID, sig, err := s.signWitnessReceipt(said)
@@ -59,7 +66,7 @@ func TestAReceiptChecksOutAgainstTheWitnessIdentifierAlone(t *testing.T) {
 // A receipt for one event must not verify for another, or it attests to nothing
 // in particular.
 func TestAReceiptDoesNotCoverADifferentEvent(t *testing.T) {
-	s := witnessWithSeed(t, 1)
+	s := aWitnessWithSeed(t, 1)
 	witnessAID, sig, err := s.signWitnessReceipt("EEventSAID0123456789ABCDEFGHIJKLMNOPQRSTUVW")
 	if err != nil {
 		t.Fatalf("could not witness: %v", err)
@@ -75,7 +82,7 @@ func TestAReceiptDoesNotCoverADifferentEvent(t *testing.T) {
 // itself would silently invalidate every receipt it had already issued, and the
 // controllers relying on them would have no way to see it happen.
 func TestTheWitnessKeepsTheSameIdentityAcrossCalls(t *testing.T) {
-	s := witnessWithSeed(t, 1)
+	s := aWitnessWithSeed(t, 1)
 	first, _, err := s.signWitnessReceipt("EEventSAID0123456789ABCDEFGHIJKLMNOPQRSTUVW")
 	if err != nil {
 		t.Fatalf("could not witness: %v", err)
@@ -92,7 +99,7 @@ func TestTheWitnessKeepsTheSameIdentityAcrossCalls(t *testing.T) {
 // Two agents must not witness under the same identifier, or a receipt says
 // nothing about which of them saw the event.
 func TestTwoAgentsWitnessUnderDifferentIdentifiers(t *testing.T) {
-	a, b := witnessWithSeed(t, 1), witnessWithSeed(t, 9)
+	a, b := aWitnessWithSeed(t, 1), aWitnessWithSeed(t, 9)
 	const said = "EEventSAID0123456789ABCDEFGHIJKLMNOPQRSTUVW"
 	aidA, _, err := a.signWitnessReceipt(said)
 	if err != nil {
