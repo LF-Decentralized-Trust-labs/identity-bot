@@ -23,6 +23,18 @@ import (
 // keep no copy of the founding salt or the prepared event. After commit only
 // the identifier and the state stay; the salt has moved to the identity.
 
+// The kinds of an exchange (ADR-034 Amendment 3). A machine holds one
+// exchange at a time, of any kind.
+const (
+	ExchangeKindFounding        = "founding"
+	ExchangeKindRestoreIdentity = "restore_identity"
+	ExchangeKindBackupCheck     = "backup_check"
+)
+
+// ErrAnotherKindOfExchange is an exchange asked for while one of another kind
+// is under way.
+var ErrAnotherKindOfExchange = errors.New("this machine holds an exchange of another kind")
+
 // The states of an exchange.
 const (
 	ExchangeOffered    = "offered"
@@ -59,7 +71,8 @@ func noIdentityWhileBeingFounded(q sqlExecer, aid string) error {
 		return err
 	}
 	var state, machine string
-	err := q.QueryRow(`SELECT state, machine_aid FROM founding_exchanges WHERE live = 1`).Scan(&state, &machine)
+	err := q.QueryRow(`SELECT state, machine_aid FROM founding_exchanges WHERE live = 1 AND kind = ?`,
+		ExchangeKindFounding).Scan(&state, &machine)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil
@@ -73,7 +86,9 @@ func noIdentityWhileBeingFounded(q sqlExecer, aid string) error {
 
 // FoundingExchange is one exchange as a machine keeps it.
 type FoundingExchange struct {
-	ID              string
+	ID string
+	// Kind is ExchangeKindFounding, or a kind of restore.
+	Kind            string
 	State           string
 	DerivationIndex int
 	Salt            []byte
@@ -102,6 +117,8 @@ type FoundingExchange struct {
 	PreparedAt string
 	ExpiresAt  string
 	EndedAt    string
+	// Refusal is the stable code an exchange that ended refused ended with.
+	Refusal string
 }
 
 // Live reports whether the exchange has not ended.
@@ -111,14 +128,14 @@ func (e FoundingExchange) Live() bool {
 
 const exchangeColumns = `exchange_id, state, derivation_index, salt, challenge, offer, expected, request,
 	signed_text, claimer_signature, founder_signature, claimer_kel, founder_kel, prepared_event,
-	prepared_signature, machine_aid, owner_kel, prepared_at, expires_at, ended_at`
+	prepared_signature, machine_aid, owner_kel, prepared_at, expires_at, ended_at, kind, refusal`
 
 func scanExchange(r rowScanner) (*FoundingExchange, error) {
 	var e FoundingExchange
 	if err := r.Scan(&e.ID, &e.State, &e.DerivationIndex, &e.Salt, &e.Challenge, &e.Offer, &e.Expected,
 		&e.Request, &e.SignedText, &e.ClaimerSignature, &e.FounderSignature, &e.ClaimerKEL, &e.FounderKEL,
 		&e.PreparedEvent, &e.PreparedSignature, &e.MachineAID, &e.OwnerKEL, &e.PreparedAt, &e.ExpiresAt,
-		&e.EndedAt); err != nil {
+		&e.EndedAt, &e.Kind, &e.Refusal); err != nil {
 		return nil, err
 	}
 	return &e, nil
@@ -143,9 +160,16 @@ func (s *SQLiteStore) FoundingExchange(id string) (*FoundingExchange, error) {
 	return foundingExchange(s.db, `exchange_id = ?`, id)
 }
 
-// LiveFoundingExchange returns the exchange that has not ended, or
-// ErrNoSuchExchange where there is none.
+// LiveFoundingExchange returns the founding that has not ended, or
+// ErrNoSuchExchange where there is none, which is also the answer while an
+// exchange of another kind is under way (LiveExchange).
 func (s *SQLiteStore) LiveFoundingExchange() (*FoundingExchange, error) {
+	return foundingExchange(s.db, `live = 1 AND kind = ?`, ExchangeKindFounding)
+}
+
+// LiveExchange returns the exchange of any kind that has not ended, or
+// ErrNoSuchExchange where there is none.
+func (s *SQLiteStore) LiveExchange() (*FoundingExchange, error) {
 	return foundingExchange(s.db, `live = 1`)
 }
 
@@ -160,6 +184,9 @@ func (s *SQLiteStore) OfferFoundingExchange(e FoundingExchange) (*FoundingExchan
 	created := false
 	err := s.durablyLocking("founding_exchanges", false, func(tx *sql.Tx) error {
 		live, err := foundingExchange(tx, `live = 1`)
+		if err == nil && live.Kind != ExchangeKindFounding {
+			return ErrAnotherKindOfExchange
+		}
 		if err == nil {
 			kept = live
 			return nil
@@ -271,8 +298,8 @@ func (s *SQLiteStore) endExchange(id string, from []string, to string, keepIndex
 		if keepIndex {
 			index = e.DerivationIndex
 		}
-		if _, err := tx.Exec(`INSERT INTO founding_exchanges (exchange_id, state, derivation_index, ended_at)
-			VALUES (?, ?, ?, ?)`, id, to, index, time.Now().UTC().Format(time.RFC3339)); err != nil {
+		if _, err := tx.Exec(`INSERT INTO founding_exchanges (exchange_id, state, derivation_index, ended_at, kind)
+			VALUES (?, ?, ?, ?, ?)`, id, to, index, time.Now().UTC().Format(time.RFC3339), e.Kind); err != nil {
 			return fmt.Errorf("could not keep what an ended exchange keeps: %w", err)
 		}
 		return nil

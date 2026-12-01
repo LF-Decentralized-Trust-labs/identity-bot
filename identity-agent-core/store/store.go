@@ -802,6 +802,7 @@ type Store interface {
 	// a_founding_attempt_is_written_before_anything_is_sent.go.
 	FoundingExchange(id string) (*FoundingExchange, error)
 	LiveFoundingExchange() (*FoundingExchange, error)
+	LiveExchange() (*FoundingExchange, error)
 	OfferFoundingExchange(e FoundingExchange) (*FoundingExchange, bool, error)
 	PrepareFoundingExchange(e FoundingExchange) error
 	CommitFoundingExchange(id string, event EventRecord, identity IdentityState, ownerKEL string) error

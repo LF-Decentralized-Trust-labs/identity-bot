@@ -1418,6 +1418,21 @@ CREATE TABLE IF NOT EXISTS founding_attempts (
     updated_at         TEXT NOT NULL DEFAULT ''
 );
 `},
+	{
+		Version:     65,
+		Description: "A machine keeps a founding and a restore in one exchange store, each exchange with its kind",
+		SQL: `
+-- ADR-034 Amendment 3: one exchange at a time, of either kind. kind is
+-- founding, restore_identity or backup_check; every exchange kept before is a
+-- founding.
+ALTER TABLE founding_exchanges ADD COLUMN kind TEXT NOT NULL DEFAULT 'founding';
+`},
+	{
+		Version:     66,
+		Description: "An exchange that ended refused keeps the reason's code",
+		SQL: `
+ALTER TABLE founding_exchanges ADD COLUMN refusal TEXT NOT NULL DEFAULT '';
+`},
 }
 
 // execMigration runs a migration's SQL. A migration that is one ALTER TABLE ... ADD
