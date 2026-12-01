@@ -7,6 +7,7 @@
 **Amended:** 2026-11-29: a recovery phrase is 12 words for a new identity, and a 24-word phrase stays valid; no key is stronger than the phrase (see "Amendment 1" at the end)
 **Amended:** 2026-11-30: an identity founded by an exchange derives its classical and post-quantum keys at its own index and through its founding salt (§1, §6), and its founding anchors only the owner seal, its messaging keyset being anchored by a later event (§5); a break-glass new root of an identity that has owners names a fresh owner identity for each, which anchors its founding, and the old root's owners are no longer the default (§3) (see ADR-087 Amendment 1)
 **Amended:** 2026-11-30: where an Identity Agent itself holds the key, it carries out section 10's recovery: it takes the witnessed log as section 9 combines copies, stops on duplicity, installs that log, and makes the recovery rotation itself from its tip (see "Amendment 2" at the end)
+**Amended:** 2026-12-01: the seed the phrase produces takes the place of a seed the core made for itself before it was handed over, while nothing depends on that seed (see "Amendment 3" at the end)
 **Amends:** ADR-044 (the paragraphs on rotations appended unsigned and on keys held by the app, and the sentence that signing is never split into a prepare and a commit), ADR-022 (how post-quantum pre-rotation is committed and revealed)
 **Relates to:** ADR-016 (Witness protocol), ADR-029 (Backing up without the recovery phrase), ADR-031 (Who witnesses what), ADR-037 (One KERI engine on every platform), ADR-039 (A backup is of an identity), ADR-049 (One signing form), ADR-060 (One accepted string per spelling)
 
@@ -1170,3 +1171,11 @@ Section 10 describes a recovery that an app carries out, holding the phrase. An 
 4. It makes the recovery rotation itself from that tip. It reveals the key the tip committed to and commits to the next pair, as section 6 says. The rotation is signed, added only signed, and sent to the witnesses. The recovery is done once they hold it with receipts to its threshold.
 
 The rotation moves the identity on from the restored keys. It does not stop the old instance from signing. Anything the old instance signs afterwards is a second history, which witnesses and watchers see as duplicity. It does not shut out anybody who holds the same seed: rotating protects against losing one key, not the seed (section 10).
+
+## Amendment 3 (2026-12-01): the phrase's seed takes the place of one the core made first
+
+Section 1 has every key come from the phrase. A core started with a relay named has made a root seed of its own before the front end that holds the phrase can hand it the phrase's. The core now takes the phrase's seed in its place while nothing depends on the one it made, and refuses it otherwise. The front end treats any answer but a success as a stop, and does not found. ADR-029 Amendment 9 states the conditions and the limits.
+
+Section 5 still holds as written: a core that holds a different seed, or none, cannot add a key of its own to an event, and no proof that the core holds the phrase's seed is needed to sign one. That is also why a founding succeeded on a core that had kept its own seed. What needs the core to hold the phrase's seed is everything the core derives by itself: the per-relationship keys, the sign-in keys, the credential vault's key, and the key that locks its backups.
+
+An identity founded before this, on a core that kept its own seed, has signing keys from the phrase and messaging keys the front end derived from the phrase and handed over (section 8). The keys its core derived by itself are from the core's own seed, and nothing yet moves them onto the phrase. *A fix is known and not built* (ADR-029 Amendment 9, the first limit).

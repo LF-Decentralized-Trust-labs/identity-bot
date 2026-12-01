@@ -26,22 +26,26 @@ mnemonic (user-held, platform secure storage via SecureKeyStore)
               └─ credential-vault encryption key (HKDF from the same root)
 ```
 
-At identity creation — and again on recovery by phrase — the client computes
-the BIP39 seed and posts it to its local core (`/api/keystore/root-seed`,
-local-owner only, idempotent, refuses to replace a different established
-seed). The one seed it does replace is a seed the core made for itself
-before the handoff, as a core started with a relay named does to enrol, and
-only while nothing depends on that seed: no identity, no owner, no founding
-or restore under way, and nothing made from it but its relay enrolments,
-which are made again from the new seed. The core never sees the mnemonic
-words and no endpoint ever returns the seed.
+At identity creation the client computes the BIP39 seed and posts it to its
+local core (`/api/keystore/root-seed`). The route answers the owner, by any
+proof the core takes of one, and is refused outright on a machine that
+answers to somebody else. It is idempotent, and it refuses to replace a
+different established seed. The one seed it does replace is a seed the core
+made for itself before the handoff, as a core started with a relay named
+does to enrol, and only while nothing depends on that seed: no identity, no
+owner, no founding, restore or recovery under way, nothing in the credential
+vault, no messaging keys prepared, and nothing made from it but its relay
+enrolments, which are given up and made again from the new seed. The core
+never sees the mnemonic words and no endpoint ever returns the seed. A
+recovery does not use this route: the restore writes the seed the archive
+carries.
 
 An identity founded on a device whose core kept a seed of its own (a device
 that started its core with a relay named, before the core replaced such a
 seed) has keys from the phrase and a core root seed the phrase does not
 produce. Its backups are opened only by that device, and backup status says
 so (`opens_only_on_this_device`). Moving such a device onto the phrase's
-seed is not built.
+seed is not built (ADR-029 Amendment 9 states the limits).
 
 **Recovery = re-enter the phrase.** On a new device the same handoff reseats
 the core's root, and every derived key re-derives. Backup archives restore

@@ -74,14 +74,15 @@ type CoreServer struct {
 	controllerRequestsRetired map[string]retiredOffer
 	controllerRequestLimiter  *ipRateLimiter
 	DataStore                 store.Store
-	// pairwiseReg is what this core publishes for its pairwise identifiers
-	// (pairwise_registry.go).
-	// seedInUse is held for reading while a pairwise identifier is minted from
-	// the root seed or a relay enrolment is made or read back from it, and
+	// seedInUse is held for reading by whatever reads the root seed and then
+	// records a key made from it (a pairwise identifier, a relay enrolment,
+	// the witnessing key, the log signer), from the read to the record, and
 	// for writing while a person's seed takes the place of one made here
 	// (a_persons_seed_takes_the_place_of_a_seed_made_here.go). So nothing is
-	// minted from a seed that is being given up.
-	seedInUse      sync.RWMutex
+	// made from a seed that is being given up.
+	seedInUse sync.RWMutex
+	// pairwiseReg is what this core publishes for its pairwise identifiers
+	// (pairwise_registry.go).
 	pairwiseMu     sync.Mutex
 	pairwiseFileMu sync.Mutex
 	pairwiseReg    *pairwiseRegistry
