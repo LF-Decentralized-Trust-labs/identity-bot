@@ -125,8 +125,11 @@ func TestADestinationAControllerAddedHoldsOnlyWhatAnOwnerOpens(t *testing.T) {
 	}
 }
 
-// An Identity Agent with no owners, such as a person's own on their own
-// computer, still seals with its own seed, which opens and restores its archive.
+// An Identity Agent with no owners still seals with its own seed, which opens
+// and restores its archive. Where that seed is one the machine made for
+// itself, as here, and not one a recovery phrase produces, nothing but this
+// machine opens the archive: it is written, and status says so and does not
+// count it as verified.
 func TestAnIdentityAgentWithNoOwnerStillSealsWithItsOwnSeed(t *testing.T) {
 	s := aRentedMachine(t, false, 14)
 	dest := t.TempDir()
@@ -146,8 +149,12 @@ func TestAnIdentityAgentWithNoOwnerStillSealsWithItsOwnSeed(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("its own seed does not restore its archive: %v", err)
 	}
-	if st, _ := s.backupService().Status(); st.VerifiedBy != backup.VerifiedByThisDeviceKey {
-		t.Fatalf("an Identity Agent with no owner verified by %q", st.VerifiedBy)
+	st, _ := s.backupService().Status()
+	if st.VerifiedBy != "" || st.LastVerifiedAt != "" {
+		t.Fatalf("an archive only this machine opens is recorded as verified by %q", st.VerifiedBy)
+	}
+	if st.OpensOnlyOnThisDevice == nil || st.OpensOnlyOnThisDevice.Code != backup.CodeOpensOnlyOnThisDevice {
+		t.Fatalf("status does not say the archive opens only on this machine: %+v", st.OpensOnlyOnThisDevice)
 	}
 }
 
