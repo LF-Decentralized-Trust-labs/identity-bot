@@ -3,6 +3,7 @@
 **Status:** Accepted
 **Date:** 2026-10-26
 **Amended:** 2026-11-30 — a controller may ask for a complete backup that only an owner can open (see Amendment 1)
+**Amended:** 2026-11-30 — the owner-only list's recovery entry also covers abandoning a restore and setting whether a restore waits before it may be finished (see Amendment 2)
 **Amends:** ADR-044 (An authorized controller does the application's work; the owner key does the root of trust)
 **Relates to:** ADR-043 (A developer mode rooted in a separate trust anchor), ADR-045 (Every asset gets an identity and a grant from one schema template)
 
@@ -211,3 +212,30 @@ archive the machine itself, or a passphrase, can open.
 **Hand the controller the newest archive a destination holds.** Rejected. It may be a delta,
 which restores nothing on its own, and it may be old. The copy is made and checked at the
 moment it is handed over, so it is complete, current and only an owner's key opens it.
+
+## Amendment 2 (2026-11-30): abandoning a restore and whether a restore waits are the owner's
+
+**Status:** Accepted. **Amends:** the owner-only list's entry for recovery.
+**Relates to:** ADR-029 (backing up without the recovery phrase).
+
+### What changes
+
+The owner-only list says:
+
+> recovery: verifying a recovery archive, starting, activating or cancelling a recovery,
+> setting who holds a recovery and the duress policy, and agreeing to hold, approving or
+> giving up a share of somebody else's recovery;
+
+That entry also covers two more actions:
+
+- abandoning a restore that has begun and cannot finish, which puts back what it wrote
+  (ADR-029 Amendment 4), by `POST /api/recovery/sessions/{id}/abandon`; and
+- setting whether a restore started on this Identity Agent waits out a cancel window before it
+  may be finished, by `PUT /api/recovery/restore-wait`.
+
+Each decides whether and when an identity comes to exist on this machine, which is what the
+entry closes to a controller in every other case.
+
+### What stays
+
+Every other entry of the list, and the rest of this one.
