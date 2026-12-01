@@ -256,7 +256,17 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 func isARefusal(err error) bool {
 	var owned *ErrOwnershipChangedSinceBackup
 	var cannot *ErrRestoreCannotFinish
-	return errors.As(err, &owned) || errors.As(err, &cannot)
+	var moved *ErrLogNotAsApproved
+	return errors.As(err, &owned) || errors.As(err, &cannot) || errors.As(err, &moved)
+}
+
+// ErrLogNotAsApproved is a restore by an owner's approval whose identity's
+// log, at the rotation, does not end where the owner approved: something
+// still acts as the identity.
+type ErrLogNotAsApproved struct{ Approved, Tip string }
+
+func (e *ErrLogNotAsApproved) Error() string {
+	return fmt.Sprintf("the identity's log ends at %s, and its owner approved a restore from %s", e.Tip, e.Approved)
 }
 
 // passOrRetry passes a wait or a refusal on as it is, and makes anything else
@@ -337,6 +347,12 @@ func (s *Service) rotateTheRestoredIdentity(sessionID string, rec *sessionRecord
 	from := rec.Session.RotateFrom
 	s.mu.Unlock()
 	result := s.rotationMadeFrom(aid, from)
+	s.mu.Lock()
+	approved := rec.Session.ApprovedTip
+	s.mu.Unlock()
+	if result == nil && approved != "" && s.tipOf(aid) != approved {
+		return &ErrLogNotAsApproved{Approved: approved, Tip: s.tipOf(aid)}
+	}
 	if result == nil {
 		if tip := s.tipOf(aid); tip != "" && tip != from {
 			s.mu.Lock()

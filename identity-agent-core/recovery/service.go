@@ -106,6 +106,10 @@ type Session struct {
 	// RotateFrom is the digest of the tip the restore's rotation is made
 	// from, written before it is made.
 	RotateFrom string `json:"rotate_from,omitempty"`
+	// ApprovedTip is, for a restore by an owner's approval, the digest of the
+	// tip of the identity's witnessed log the owner approved. The recovery
+	// rotation is made from that tip and no other.
+	ApprovedTip string `json:"approved_tip,omitempty"`
 }
 
 // VerifyRequest opens and validates an archive without persisting state.
@@ -748,6 +752,17 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 	if sess.IdentityAID != "" && restoredAID != sess.IdentityAID {
 		return nil, fmt.Errorf("those words open a different identity than the one this recovery started for")
 	}
+	return s.activateOpened(sessionID, rec, payload, restoredAID)
+}
+
+// activateOpened is an activation once its archive is open: the duress
+// policy, the witnessed log, the import and the stages after it. A restore by
+// a phrase reaches it from Activate, and a restore by an owner's approval from
+// RestoreApproved, so both take one path.
+func (s *Service) activateOpened(sessionID string, rec *sessionRecord, payload *RestoredPayload, restoredAID string) (*Session, error) {
+	s.mu.Lock()
+	sess := rec.Session
+	s.mu.Unlock()
 
 	// The third gate. Whether this person is acting freely, which neither the
 	// phrase nor an authentication provider can answer — somebody being forced
