@@ -1,6 +1,10 @@
 package backup
 
-import "identity-agent-core/secureenclave"
+import (
+	"bytes"
+
+	"identity-agent-core/secureenclave"
+)
 
 // A backup only the device that wrote it can open, said as that.
 //
@@ -74,4 +78,13 @@ func notVerifiedByThisDevicesKey(hist []HistoryEntry) []HistoryEntry {
 		}
 	}
 	return out
+}
+
+// theSeedStoredHereIs reports whether seed, which an archive was locked
+// under, is the root seed this device stores. A seed the request gave instead
+// (the one a recovery phrase produces, say) is one somebody else can bring,
+// so an archive locked under it is not one only this device opens.
+func theSeedStoredHereIs(dataDir string, seed []byte) bool {
+	stored, err := secureenclave.LoadRootSeed(dataDir)
+	return err == nil && len(seed) > 0 && bytes.Equal(stored, seed)
 }

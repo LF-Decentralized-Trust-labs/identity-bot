@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -101,9 +100,11 @@ func (s *CoreServer) nothingOutsideHoldsThisMachinesSeed() error {
 			return fmt.Errorf("keys were made from this seed in the %q pool", pool)
 		}
 	}
-	// The identifiers this Identity Agent published are the relay enrolments
-	// and nothing else.
-	enrolments := map[string]bool{}
+	// Every identifier minted from the seed took an index from a pool, so the
+	// counters above have already said that nothing but relay enrolments was
+	// ever made: however many of those there were, each is given up. A name
+	// or a domain at a public relay is an address somebody may have been
+	// given, and is not.
 	for _, kind := range []relayKind{privateRelay, publicRelay} {
 		rec, found, err := loadRelayEnrollment(s.DataDir, kind.record)
 		if err != nil {
@@ -112,25 +113,16 @@ func (s *CoreServer) nothingOutsideHoldsThisMachinesSeed() error {
 		if !found {
 			continue
 		}
-		// A name or a domain at a public relay is an address somebody may
-		// have been given, and is not given up here.
 		for _, a := range rec.Allocations {
 			if a.Kind != "" && a.Kind != relay.KindPrivate {
 				return errors.New("this Identity Agent holds a public address at a relay")
 			}
 		}
-		enrolments[rec.AID] = true
 	}
-	s.pairwiseFileMu.Lock()
-	minted, err := s.readMintedPairwise()
-	s.pairwiseFileMu.Unlock()
-	if err != nil {
-		return fmt.Errorf("the record of identifiers made from this seed could not be read: %w", err)
-	}
-	for aid := range minted {
-		if !enrolments[aid] {
-			return errors.New("an identifier other than a relay enrolment was made from this seed")
-		}
+	// Messaging keys prepared from the seed are an anchor a founding may
+	// commit to.
+	if _, err := os.Stat(s.messagingKeyPath()); err == nil || !os.IsNotExist(err) {
+		return errors.New("messaging keys were prepared from this seed")
 	}
 	// Sign-in relationships keep their own counter.
 	if s.loginHandler != nil && s.loginHandler.Store != nil &&
@@ -149,8 +141,10 @@ func (s *CoreServer) nothingOutsideHoldsThisMachinesSeed() error {
 	} else if s.assetStoreErr != nil {
 		return errors.New("the assets held here could not be read")
 	}
-	// The credential vault is sealed under a key the seed derives.
-	if s.Vault != nil && len(s.Vault.ListServices()) > 0 {
+	// The credential vault is sealed under a key the seed derives. Asked of
+	// the file, not of the vault: opening it would have this process hold the
+	// old seed's key, and what it lists leaves out the secrets it keeps.
+	if s.Vault != nil && s.Vault.Exists() {
 		return errors.New("the credential vault is sealed under this seed")
 	}
 	// An archive this machine wrote is opened by its seed. One is refused
@@ -174,8 +168,8 @@ func (s *CoreServer) nothingOutsideHoldsThisMachinesSeed() error {
 }
 
 // dropWhatTheOldSeedMade forgets what was made from the seed a person's seed
-// has just replaced: each relay enrolment record, and the enrolment
-// identifiers this Identity Agent published. The index each used is not given
+// has just replaced: the vault key held in memory, each relay enrolment
+// record, and every identifier this Identity Agent minted and published. The index each used is not given
 // out again. It returns the relay manager running on the old enrolment, if
 // any, for giveUpTheRelayOf to end once the locks this runs under are let go.
 func (s *CoreServer) dropWhatTheOldSeedMade() *relay.Manager {
@@ -183,12 +177,15 @@ func (s *CoreServer) dropWhatTheOldSeedMade() *relay.Manager {
 	old := s.RelayManager
 	s.mu.Unlock()
 
-	gone := map[string]bool{}
+	// The vault key this process holds, if anything asked for it, derives from
+	// the old seed. Kept, it would seal what is stored next under a key no
+	// later start derives.
+	if s.Vault != nil {
+		s.Vault.ForgetKey()
+	}
+
 	s.relayRecordMu.Lock()
 	for _, kind := range []relayKind{privateRelay, publicRelay} {
-		if rec, found, err := loadRelayEnrollment(s.DataDir, kind.record); err == nil && found {
-			gone[rec.AID] = true
-		}
 		if err := os.Remove(relayEnrollmentPath(s.DataDir, kind.record)); err != nil && !os.IsNotExist(err) {
 			// Left behind, it is found unusable at the next enrolment, which
 			// makes a fresh one: its key is no longer the one this seed derives.
@@ -197,26 +194,16 @@ func (s *CoreServer) dropWhatTheOldSeedMade() *relay.Manager {
 	}
 	s.relayRecordMu.Unlock()
 
+	// Every identifier this Identity Agent minted was a relay enrolment (the
+	// pools said so), whether or not an enrolment record still names it: a
+	// device told of another relay enrols again and leaves the first behind.
+	// All of them go, from the record and from what is published.
 	s.pairwiseFileMu.Lock()
-	if all, err := s.readMintedPairwise(); err == nil {
-		for aid := range gone {
-			delete(all, aid)
-		}
-		if body, err := json.Marshal(all); err == nil {
-			if err := atomicfile.Write(filepath.Join(s.DataDir, pairwiseFile), body, 0o600); err != nil {
-				log.Printf("[pairwise] the identifiers made from the seed given up were not removed from the record: %v", err)
-			}
-		}
+	if err := atomicfile.Write(filepath.Join(s.DataDir, pairwiseFile), []byte("{}"), 0o600); err != nil {
+		log.Printf("[pairwise] the identifiers made from the seed given up were not removed from the record: %v", err)
 	}
 	s.pairwiseFileMu.Unlock()
-	r := s.pairwise()
-	r.Lock()
-	for aid := range gone {
-		delete(r.keys, aid)
-		delete(r.kels, aid)
-		delete(r.checks, aid)
-	}
-	r.Unlock()
+	s.forgetPublishedPairwise()
 	return old
 }
 

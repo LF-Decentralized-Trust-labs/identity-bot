@@ -231,6 +231,10 @@ type Service struct {
 	// restored log as the identity's key history, its key generation set to
 	// the witnessed tip's. Asked again, it installs nothing twice. Nil skips it.
 	AdoptWitnessedLog func(identityAID string) (*BeyondBackup, error)
+	// TheRootSeedChanged is called once a restore has written the archive's
+	// root seed in place of the one stored, so whatever the process holds
+	// that the old seed derived is dropped. Nil does nothing.
+	TheRootSeedChanged func()
 	// OwnKeyFrom answers nil where seed derives identity's key in force, by
 	// the signer's own derivation. Nil skips the own-key check.
 	OwnKeyFrom func(identity *store.IdentityState, seed []byte) error
@@ -1004,6 +1008,11 @@ func (s *Service) restoreTheKeyMaterial(payload *RestoredPayload) error {
 		}
 		if err := secureenclave.RecordSeedOrigin(s.DataDir, origin); err != nil {
 			return fmt.Errorf("record where the restored seed came from: %w", err)
+		}
+		// Whatever this process derived from the seed that was here before
+		// and still holds (the credential vault's key) is forgotten.
+		if s.TheRootSeedChanged != nil {
+			s.TheRootSeedChanged()
 		}
 	}
 	if raw, ok := payload.Bundle.Sections["login_relationships"]; ok && len(raw) > 0 {

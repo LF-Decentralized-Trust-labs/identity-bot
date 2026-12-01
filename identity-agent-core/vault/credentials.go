@@ -137,6 +137,26 @@ func (cv *CredentialVault) Reload() {
 	cv.loadErr = nil
 }
 
+// ForgetKey drops the vault key this process holds and what was loaded with
+// it, so the next use asks the key provider again. Called when the root seed
+// the key derives from is replaced: a key kept from the old seed would seal
+// what is stored next under a key no later start can derive.
+func (cv *CredentialVault) ForgetKey() {
+	cv.mu.Lock()
+	defer cv.mu.Unlock()
+	clear(cv.key)
+	cv.key = nil
+	cv.loaded = false
+	cv.loadErr = nil
+}
+
+// Exists reports whether a sealed vault is on disk, without opening it or
+// asking for its key. Whatever it holds, it is sealed under the vault key.
+func (cv *CredentialVault) Exists() bool {
+	_, err := os.Stat(cv.vaultPath())
+	return err == nil || !os.IsNotExist(err)
+}
+
 func (cv *CredentialVault) vaultPath() string {
 	return filepath.Join(cv.dataDir, vaultFileName)
 }

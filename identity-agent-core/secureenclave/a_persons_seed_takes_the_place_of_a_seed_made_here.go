@@ -43,6 +43,11 @@ var ErrADifferentSeedIsEstablished = errors.New("a different root seed is alread
 // own and nothing depends on it" are answered by writing one.
 var ErrStoredSeedUnreadable = errors.New("a root seed is stored and could not be read")
 
+// ErrAskAgainWithItsLocks is what nothingDependsOnIt answers when the caller
+// cannot say without locks it does not hold yet. GiveAPersonsRootSeed returns
+// it as it is, having written nothing, and the caller asks again with them.
+var ErrAskAgainWithItsLocks = errors.New("whether anything depends on this machine's own seed is asked with the caller's locks held")
+
 // What giving a person's seed did.
 const (
 	// PersonsSeedStored is a seed stored where there was none.
@@ -86,7 +91,12 @@ func ThisMachinesOwnSeedIsStored(dataDir string) bool {
 //     nothingDependsOnIt answers nil, seed replaces it. nothingDependsOnIt is
 //     called with the seed lock held, so no seed is made or replaced between
 //     its answer and the write; replaced runs after the write, still under the
-//     lock, to drop whatever was made from the old seed.
+//     lock, to drop whatever was made from the old seed. Where
+//     nothingDependsOnIt answers ErrAskAgainWithItsLocks, that is returned
+//     and nothing is written.
+//   - Where the same seed is stored and its origin was never recorded (the
+//     machine stopped between the two writes), the origin is recorded, and
+//     what the seed before it made is dropped if still nothing depends on it.
 //   - Anything else is refused with ErrADifferentSeedIsEstablished, a root-seed
 //     refusal (IsRootSeedRefusal) or ErrStoredSeedUnreadable, and nothing is
 //     written.
@@ -102,8 +112,20 @@ func GiveAPersonsRootSeed(dataDir string, seed []byte, nothingDependsOnIt func()
 	outcome := PersonsSeedStored
 	switch {
 	case err == nil && bytes.Equal(existing, seed):
-		// A store whose origin was not then written is finished here.
+		// A store whose origin was not then written is finished here: this
+		// process, or the machine, stopped between the two. Where that store
+		// replaced a seed made here, what the old seed made was not dropped
+		// either, and still nothing depends on it, so it is dropped now.
 		if aPersonsRootSeedIsRecorded(dataDir) && !SeedCameFromAPhrase(dataDir) {
+			if nothingDependsOnIt != nil {
+				why := nothingDependsOnIt()
+				if errors.Is(why, ErrAskAgainWithItsLocks) {
+					return "", ErrAskAgainWithItsLocks
+				}
+				if why == nil && replaced != nil {
+					replaced()
+				}
+			}
 			if rerr := RecordSeedOrigin(dataDir, SeedFromPhrase); rerr != nil {
 				return "", fmt.Errorf("record where this seed came from: %w", rerr)
 			}
@@ -116,7 +138,9 @@ func GiveAPersonsRootSeed(dataDir string, seed []byte, nothingDependsOnIt func()
 		if nothingDependsOnIt == nil {
 			return "", ErrADifferentSeedIsEstablished
 		}
-		if why := nothingDependsOnIt(); why != nil {
+		if why := nothingDependsOnIt(); errors.Is(why, ErrAskAgainWithItsLocks) {
+			return "", ErrAskAgainWithItsLocks
+		} else if why != nil {
 			return "", fmt.Errorf("%w: %w", ErrADifferentSeedIsEstablished, why)
 		}
 		outcome = PersonsSeedReplacedThisMachinesOwn

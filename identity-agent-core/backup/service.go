@@ -427,7 +427,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 			recordFailure(opts.Tiers, err, time.Since(start))
 			return nil, err
 		}
-	} else if mnemonic == "" && s.onlyThisDevicesSeedOpensWhatItWrites(len(sealTo)) {
+	} else if mnemonic == "" && s.onlyThisDevicesSeedOpensWhatItWrites(len(sealTo)) && theSeedStoredHereIs(s.DataDir, seedBytes) {
 		// It reopened, with a seed that exists only on this device. That is
 		// not a backup proven to open where it would be needed, so it is kept
 		// and not recorded as verified

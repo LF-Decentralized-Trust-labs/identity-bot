@@ -226,7 +226,7 @@ func (s *CoreServer) handleSetRootSeed(w http.ResponseWriter, r *http.Request) {
 	// founded Identity Agent's backup holds one of them for as long as it
 	// runs, and the same seed handed to it again must not wait for that.
 	outcome, gaveUp, err := s.giveAPersonsSeed(seed, false)
-	if errors.Is(err, errAskedWithoutTheFoundingLocks) {
+	if errors.Is(err, secureenclave.ErrAskAgainWithItsLocks) {
 		outcome, gaveUp, err = s.giveAPersonsSeed(seed, true)
 	}
 	if gaveUp.replaced {
@@ -278,17 +278,13 @@ func (s *CoreServer) handleSetRootSeed(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// errAskedWithoutTheFoundingLocks is giveAPersonsSeed finding, without the
-// founding locks, a seed this machine made for itself: whether anything
-// depends on it is answered only with them held.
-var errAskedWithoutTheFoundingLocks = errors.New("whether this machine's own seed may be replaced is asked with the founding locks held")
-
 // giveAPersonsSeed stores seed as this Identity Agent's root seed
 // (secureenclave.GiveAPersonsRootSeed). With foundingLocks it may replace a
 // seed this machine made for itself, where nothing depends on that one;
-// without them it answers errAskedWithoutTheFoundingLocks instead of deciding.
+// without them it answers secureenclave.ErrAskAgainWithItsLocks instead of
+// deciding.
 func (s *CoreServer) giveAPersonsSeed(seed []byte, foundingLocks bool) (outcome string, gaveUp whatWasGivenUp, err error) {
-	mayReplace := func() error { return errAskedWithoutTheFoundingLocks }
+	mayReplace := func() error { return secureenclave.ErrAskAgainWithItsLocks }
 	if foundingLocks {
 		backup.FoundingGate.Lock()
 		defer backup.FoundingGate.Unlock()

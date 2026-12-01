@@ -149,3 +149,72 @@ func TestASeedMadeHereIsNeverWrittenOverAPersonsGivenAtTheSameMoment(t *testing.
 		}
 	}
 }
+
+// A machine stopped after a person's seed replaced the one it made and before
+// that was recorded holds the person's seed, still recorded as its own. The
+// same seed handed again records it, and drops what the old seed made where
+// still nothing depends on it; where something does, it records and drops
+// nothing; and where the caller cannot say yet, nothing is written.
+func TestAReplacementStoppedHalfwayIsFinishedByTheSameSeedAgain(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	stoppedHalfway := func() string {
+		dir := t.TempDir()
+		if _, err := secureenclave.EnsureRootSeed(dir); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := secureenclave.GiveAPersonsRootSeed(dir, aPersonsSeed(), nothingDepends, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := secureenclave.RecordSeedOrigin(dir, secureenclave.SeedIsDeviceLocal); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	dir := stoppedHalfway()
+	if _, err := secureenclave.GiveAPersonsRootSeed(dir, aPersonsSeed(),
+		func() error { return secureenclave.ErrAskAgainWithItsLocks },
+		func() { t.Fatal("dropped before the caller could say") }); !errors.Is(err, secureenclave.ErrAskAgainWithItsLocks) {
+		t.Fatalf("the caller was not asked again: %v", err)
+	}
+	if secureenclave.SeedCameFromAPhrase(dir) {
+		t.Fatal("the origin was recorded before the caller could say")
+	}
+	dropped := false
+	if outcome, err := secureenclave.GiveAPersonsRootSeed(dir, aPersonsSeed(), nothingDepends, func() { dropped = true }); err != nil ||
+		outcome != secureenclave.PersonsSeedUnchanged {
+		t.Fatalf("the same seed again: %q %v", outcome, err)
+	}
+	if !dropped || !secureenclave.SeedCameFromAPhrase(dir) {
+		t.Fatalf("not finished: dropped %v, recorded as from a phrase %v", dropped, secureenclave.SeedCameFromAPhrase(dir))
+	}
+
+	dir = stoppedHalfway()
+	if _, err := secureenclave.GiveAPersonsRootSeed(dir, aPersonsSeed(),
+		func() error { return errors.New("this Identity Agent holds an identity") },
+		func() { t.Fatal("dropped what something depends on") }); err != nil {
+		t.Fatal(err)
+	}
+	if !secureenclave.SeedCameFromAPhrase(dir) {
+		t.Fatal("the origin was not recorded")
+	}
+}
+
+// Where the caller cannot say yet whether anything depends on a seed made
+// here, nothing is written and it is asked again.
+func TestASeedMadeHereIsNotReplacedBeforeTheCallerCanSay(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	dir := t.TempDir()
+	own, err := secureenclave.EnsureRootSeed(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := secureenclave.GiveAPersonsRootSeed(dir, aPersonsSeed(),
+		func() error { return secureenclave.ErrAskAgainWithItsLocks }, nil); !errors.Is(err, secureenclave.ErrAskAgainWithItsLocks) ||
+		errors.Is(err, secureenclave.ErrADifferentSeedIsEstablished) {
+		t.Fatalf("not asked again: %v", err)
+	}
+	if !bytes.Equal(storedSeed(t, dir), own) {
+		t.Fatal("the seed was replaced before the caller could say")
+	}
+}
