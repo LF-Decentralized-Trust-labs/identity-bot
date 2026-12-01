@@ -272,12 +272,14 @@ receive a restore therefore had no way to be told so, and no way in at all.
 1. **Whoever sets the machine up may tell it to expect a restore instead of a founding.** It uses the
    same route, `POST /api/provisioning/expect`, while it is still the only party that can reach the
    machine (decision 3). Besides the claim token and the owner identity, the request names what is
-   expected (`expect`) and the identity to be restored (`identifier`). `expect` is `restore_identity`
+   expected (`expect`), the identity to be restored (`identifier`), and the origin at which it will be
+   reached (`origin`). `expect` is `restore_identity`
    for a restore that goes live, or `backup_check` for a run that checks an archive restores and then
    wipes everything it restored (ADR-029 Amendment 6). Without `expect`, a founding is expected, as
    before.
-2. **The expectation holds four things:** the claim token, what is expected, the identifier of the
-   identity to be restored, and the owner identity whose approval it will accept. A restore is
+2. **The expectation holds five things:** the claim token, what is expected, the identifier of the
+   identity to be restored, the owner identity whose approval it will accept, and the origin at which
+   the machine will be reached (`origin`), which its offer and its hardware's statement then name. A restore is
    approved by that owner identity's signature, and that identity must be an owner of the identifier
    in its own key log and anchor it there (ADR-087 decision 3). The machine checks both logs itself
    before it opens anything. Naming them in the expectation decides which identity may arrive; it

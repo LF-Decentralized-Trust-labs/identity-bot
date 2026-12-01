@@ -86,12 +86,38 @@ order, a member written only where the table says:
 A key slot's members, in order: `type`; `policy` when not empty;
 `wrapped_bek_b64`; `nonce_b64`; then, each when not empty or zero,
 `argon2_salt_b64`, `guardian_group_aid`, `threshold_m`, `threshold_n`,
-`ephemeral_pub_b64`. Numbers are integers in decimal. Strings escape `"`,
-`\` and control characters as JSON requires, and also `<`, `>`, `&`, U+2028
-and U+2029 as `<`, `>`, `&`, ` `, ` ` (lower-case
-hex). Text that is not valid UTF-8 is refused. An array a writer leaves empty is
-written `null`; an eligible archive always has non-empty `tiers`, `sections`
-and `key_slots`.
+`ephemeral_pub_b64`. Numbers are integers in decimal, `true` and `false` are
+lower case.
+
+**Strings.** Each character is written as itself in UTF-8, except:
+
+| Character | Written as |
+|---|---|
+| quotation mark | `\"` |
+| reverse solidus | `\\` |
+| U+0008 | `\b` |
+| U+000C | `\f` |
+| U+000A | `\n` |
+| U+000D | `\r` |
+| U+0009 | `\t` |
+| any other character below U+0020 | `\u00` and two lower-case hex digits, such as `\u001f` |
+| `<` | `\u003c` |
+| `>` | `\u003e` |
+| `&` | `\u0026` |
+| U+2028 | `\u2028` |
+| U+2029 | `\u2029` |
+
+U+007F and every other character are written as themselves. This is what Go's
+`encoding/json` writes at the release `go.mod` names (`go 1.25.0`; `\b` and
+`\f` since Go 1.22). Text that is not valid UTF-8 is refused, never replaced.
+
+**Arrays.** `tiers`, `sections` and `key_slots` are always written; an empty one
+is written `[]`, never `null`. A header that carries the added fields below and
+writes any of them as `null` is refused. An eligible archive always has all
+three non-empty. *(For the first pull request: the writer makes these three
+arrays non-nil, and the canonical check refuses `null` for them in a header
+that carries the added fields. A header without the added fields is read as
+today, where Go reads back either form.)*
 
 A reader refuses a header with a duplicate member, a member this table does not
 name, or bytes other than this form gives (`header_not_canonical`).
@@ -188,12 +214,23 @@ offer below without an attestation.
 
 **Read.** `GET /api/restore/exchanges/{id}/offer?nonce=<attestation_nonce>`
 returns the same offer with a report made now over the binding and that nonce.
-It mints nothing: the same exchange always has the same restore key.
+It mints nothing: the same exchange always has the same restore key. The
+machine keeps at most the 16 newest nonces it attested for an exchange; an
+approval naming an older one is `not_the_expected_owner`.
+
+**What `machine_origin` proves, and what it does not.** The device fetches the
+offer itself, from that origin, with its own nonce, so a report that covers the
+binding and the nonce proves the device reached a genuine machine running
+accepted software, attested for this exchange, at that address, and that M's
+new address will be there. It does not prove who set the machine up, or that
+it is the machine the owner intended (ADR-029 Amendment 6, gap 1). The nonce
+flow needs the device to reach the machine directly, not through the carrier: a
+device that cannot reach the machine's origin cannot restore.
 
 | Field | Value |
 |---|---|
 | `exchange_id`, `purpose`, `expires_at` | `purpose` is `restore_identity` or `backup_check`, as the machine was told |
-| `machine_origin` | the origin at which the machine serves this exchange |
+| `machine_origin` | the origin whoever set the machine up told it, in the expectation (ADR-034 Amendment 3); a machine told none refuses begin |
 | `header_b64`, `header_digest` | the header's bytes, and their digest |
 | `restore_public_key_b64` | the X25519 restore key, 32 bytes |
 | `backup_signing_key` | the machine's Ed25519 backup signing key, as a founding offer carries it |
@@ -290,11 +327,13 @@ is never cancelled.
 `GET /api/restore/exchanges/{id}?nonce=<fresh>` answers
 `{"answer": <text>, "signature": "0B…"}`, the text being
 `{"code","exchange_id","identifier","nonce","role","state"}`. `identifier` is
-M for every state but `unknown`, where the machine holds no exchange of that
-identifier and it is empty; `code` is empty unless `refused`. The machine
+M for every state but `unknown`, where the machine holds no exchange with that
+exchange identifier and it is empty; `code` is empty unless `refused`, or
+`witnesses_unreachable` while `opening` waits. The machine
 signs with the backup signing key its offer was attested with, keeping that
-key with the exchange after the import replaces the seed it came from, never
-with a key the restored seed derives. A device reads nothing from an answer
+key with the exchange, on its sealed volume so it survives a restart, after the
+import replaces the seed it came from; never with a key the restored seed
+derives. The key is erased when the exchange ends. A device reads nothing from an answer
 whose signature, exchange or nonce is not the ones it asked with. `live` is
 believed only once the new address proves M's key (ADR-087 decision 5).
 
@@ -305,11 +344,26 @@ It stops at the first failure and releases nothing before step 9.
 1. **The header:** one form, eligible, ADR-029 Amendment 5's slot bound.
 2. **The offer and the machine,** before anything about M is asked of anybody:
    the offer's `machine_origin` is the code's; `expires_at` is ahead and at most
-   15 minutes; the report's AMD signature chain is valid (`attestation_chain_invalid`,
-   or `attestation_chain_unavailable`, a wait); the report data is the binding's
-   with this device's fresh nonce; debugging is off (a development build may
-   allow it); the measurement is accepted. A production build refuses a
-   development attestation.
+   15 minutes; the report data is the binding's with this device's fresh nonce;
+   debugging is off (a development build may allow it); the measurement is
+   accepted; the report's reported TCB meets the minimum (below); and last the
+   AMD signature chain is valid (`attestation_chain_invalid`, or
+   `attestation_chain_unavailable`, a wait). A production build refuses a
+   development attestation. The chain is checked last, as at founding: it is
+   the only step that goes to the network, and comparing fields of a report not
+   yet known to be genuine decides nothing, since every one of those
+   comparisons is a refusal and none is an acceptance until the chain passes.
+
+   **The minimum TCB.** A measurement says which software was launched, not
+   which firmware it runs on. The device's policy carries, beside each accepted
+   measurement in the signed measurement list it already trusts (ADR-076,
+   ADR-078), a `minimum_reported_tcb` of four security version numbers:
+   `bootloader`, `tee`, `snp` and `microcode`, as the SEV-SNP report's
+   REPORTED_TCB field holds them. A report below the minimum in any of the four
+   is `tcb_below_minimum`. The publisher raises the minimum by issuing the next
+   signed list. A production device refuses a restore when the list carries no
+   minimum for the measurement (`tcb_policy_missing`); a development build
+   allows it.
 3. **Ownership:** it holds X for M and X is not given up for another Identity
    Agent, or it finds X as ADR-087's "The way out" does; both logs say X owns M
    (`../owned/owned.md`).
@@ -336,11 +390,16 @@ It stops at the first failure and releases nothing before step 9.
    - the archive's date and age; whether M's log changed after it, and when;
      whether the device has seen a newer archive of M (it keeps the
      `created_at` of every archive of M it has approved, checked or saved);
-   - where the machine is (`machine_origin`), that its software is accepted,
-     and the question "Is this the machine you set up?";
+   - where the machine is (`machine_origin`) and that its software and firmware
+     are accepted, and, for `restore_identity`, in these words or their
+     equivalent: "Only continue if you set up this machine yourself just now.
+     Your phone checks that the machine is genuine; it cannot tell a machine
+     you rented from one somebody else rented.";
    - the six-digit number.
-9. **It seals and signs,** and posts the approval; or, on a refusal after step 2,
-   posts a decline with the code.
+9. **It seals and signs,** and posts the approval. On a refusal after step 3
+   passed, it posts a decline with the code, signed by X. Where it holds no owner
+   identity for M (`not_an_owner`, `owner_identity_given_up`), or refused before
+   step 3, it sends nothing, and the exchange expires.
 
 ## The new machine, in order
 
@@ -358,7 +417,12 @@ a code and leaves the exchange `offered`.
 5. X's log as X's witnesses hold it, where X names witnesses, is the carried
    log or extends it and puts the same keys in force; otherwise it is judged as
    ADR-087 decision 4 says. Now the exchange moves to `opening`; every later
-   failure ends it `refused`.
+   failure ends it `refused`, except that witnesses not answering is a wait,
+   not a failure: the exchange stays `opening` with `code`
+   `witnesses_unreachable`, the machine asks again, and it is refused only if
+   they have not answered 24 hours after the approval, as the restore of
+   ADR-029 Amendment 4 waits. A restart during that wait ends it, since the
+   content key is held in memory only.
 6. M's log, read by the machine from M's witnesses: verifies; `kel_said` at
    `kel_sn`; M's signatures over the archive text check; X owns M, at least
    `owned_anchored`; no establishment event after `kel_sn` names owners; its
@@ -402,6 +466,8 @@ exchange is `check_machine_spent`.
 | `attestation_binding_mismatch` | device | the report covers another binding or nonce |
 | `debug_allowed` | device | the machine was started with debugging allowed |
 | `measurement_not_accepted` | device | software the device has not accepted, or a development attestation in a production build |
+| `tcb_below_minimum` | device | the report's firmware is below the minimum the list sets |
+| `tcb_policy_missing` | device | a production device's list sets no minimum for this measurement |
 | `not_an_owner` | device | this device holds no owner identity that owns M |
 | `owner_identity_given_up` | device | the owner identity it holds for M was given up |
 | `witnesses_unreachable` | device, machine | M's or X's witnesses did not answer in enough number; a wait |
@@ -445,7 +511,7 @@ ML-DSA-65 where `dilithium_py` is installed.
 
 | Vector | What it pins |
 |---|---|
-| `canonical_header` | headers to their one-form bytes: every optional member present and absent, the escaped characters, a key slot of each type; and refusals for a duplicate member, an unknown member and other member order |
+| `canonical_header` | headers to their one-form bytes: every optional member present and absent; a string holding every character of the escape table and U+007F; empty `tiers` written `[]`; a key slot of each type; and refusals for a duplicate member, an unknown member, other member order, an empty array written `null` in a header with the added fields, and a character escaped another way (`\u0008` for `\b`, upper-case hex) |
 | `archive_text` | a header to the unsigned header's digest, the archive text's bytes and M's signatures, for a full archive and a delta |
 | `identity_sigs_by_type` | the archive text signed by an Ed25519 key, by an ML-DSA-65 key, and by both to a threshold of two |
 | `identity_sigs_after_rotation` | an archive signed by the keys in force at `kel_sn` that verifies against a log rotated twice since |
@@ -456,6 +522,7 @@ ML-DSA-65 where `dilithium_py` is installed.
 | `checked_when_made` | an archive that passes the creation check, and one failing each part of it |
 | `eligibility` | an eligible header and one refused for each rule |
 | `restore_binding` | offer fields and a nonce to the binding, the report data and the six-digit number, for each purpose |
+| `minimum_tcb` | reported TCB values at, above and below a minimum in each of the four components |
 | `hpke` | a restore key pair and a fixed `ikmE` (RFC 9180 `DeriveKeyPair`) to `aad`, `enc`, the ciphertext and its digest; opening it; refusals on open with a changed `aad`, a changed `enc`, and an all-zero public key |
 | `approval_text` | fields to the text and X's signatures, for each role, by an Ed25519 key and by an ML-DSA-65 key; and which fields the machine supplies |
 | `decline_text` | fields to the text and signatures |

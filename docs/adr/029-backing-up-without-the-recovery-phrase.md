@@ -212,8 +212,13 @@ digest. Nothing is circular.
 exchange, its purpose, the restore key, the machine's backup signing key, the header's digest, its
 expiry, and the origin at which it is reached, together with a fresh nonce from the owner's device.
 The owner's device checks the report before it asks anybody anything about M or opens any slot: the
-AMD signature chain first, then the binding, debugging off and an accepted measurement. A production
-build never accepts a development attestation. The same check, in the same order, serves founding.
+binding, debugging off, an accepted measurement, a firmware level at or above a minimum, and last the
+AMD signature chain, which is the only step that goes to the network, as at founding. The minimum
+firmware level travels in the same signed measurement list the device already trusts (ADR-076,
+ADR-078), so the publisher raises it by issuing the next list. A production build never accepts a
+development attestation. The same check, in the same order, serves founding. The device must reach
+the machine itself to ask for the report with its nonce; a device that cannot reach the machine
+cannot restore.
 
 **What the owner identity signs.** One approval, by the keys X's own log puts in force and to X's
 threshold, naming every value that decides the outcome: the purpose, the exchange, its expiry, the
@@ -244,7 +249,8 @@ The recovery rotation is made from that tip and no other.
 the exchange identifier is on a screen. Requests are bounded in size; checks that need no network
 come first; a request that is not a correctly signed approval by the expected owner identity is
 answered with a code and changes nothing. Once a correct approval is accepted, the exchange either
-goes on or ends refused.
+goes on or ends refused; witnesses that do not answer are waited for, within a stated time, and do
+not end it.
 
 **What is written, and when.** Nothing of M is written to the machine's store before every check that
 can refuse without writing has passed: the approval, both logs, the archive's origin and content, the
@@ -283,17 +289,15 @@ phrase, as before.
 from one a network attacker hides, so this is a probe, not a proof. Where the device holds no address
 for M and finds none signed by M, it says it cannot check, and the person must say M is stopped.
 
-**A machine somebody else set up.** A carrier that is not the owner's can show a code for a genuine,
-attested machine the carrier rents. Every check passes, because that machine runs accepted software
-and obeys M's owners. The renter cannot read M or act as M, and the owners' way into the volume is
-sealed to the owners. The renter does hold the hardware: it can switch M off, watch who connects to
-M's new address, and hold M hostage to the rent. What stands against it is the person: the device
-shows the machine's origin and asks the person to confirm it is the machine they set up, and the
-expectation that admits the restore was set by whoever rented it. A device that recorded M's old
+**Which machine the owner meant.** The device proves the machine is genuine, runs accepted software
+on accepted firmware, and is reached at the origin the person is shown. It cannot tell one genuine
+machine from another: without somebody outside the exchange vouching for which machine was set up for
+this owner, the binding is the person's own knowledge of the machine and nothing more. The device says
+so in those words before the person approves. A provider's signed statement that closes this is not
+specified yet (gap 1 under Consequences). Where there is no provider, on somebody's own hardware, the
+person's knowledge is the whole of the binding and always will be. A device that recorded M's old
 backup signing key compares it with the archive's writer key; a device that did not relies on M's
-signatures, which prove the same origin. Neither says anything about the new machine. Moving a
-running M to a machine of the owner's choosing, by the owner's signature, is not built; until it is,
-an M held hostage is restored again once it stops answering.
+signatures, which prove the same origin. Neither says anything about the new machine.
 
 **Refusals are codes,** listed in the contract with the party that gives each. A screen words them.
 
@@ -322,6 +326,27 @@ force and sign as M, on the current history. "M is really lost" is a liveness pr
 attacker can fake. The follow-up that closes this is moving a restored M to keys derived through a
 new founding salt, held only by the new machine.
 
+**Somebody with the hardware in their hands.** Confidential computing keeps the provider and
+whoever rents the machine out of its memory only as far as the processor and its firmware hold.
+Somebody who holds the machine physically, or the provider operating it, may read memory through
+attacks on firmware with known flaws or through physical attacks on memory. The minimum firmware
+level refuses known-flawed firmware the publisher has listed; it cannot refuse a flaw nobody has
+published, and no check here stops a physical attack on a machine somebody holds.
+
+**Gap 1: the machine is not bound to the owner who meant it.** A carrier that is not the owner's
+can show a code for a genuine, attested machine it rents, and every check passes. Meanwhile the
+renter gains custody: it can switch M off, see when and from where M is contacted at its new
+address, and hold M hostage to the rent. With physical access and flawed firmware it may gain more
+(above). It cannot otherwise read M or act as M, and the owners' way into the volume is sealed to
+the owners. What closes this is a relationship proved by both sides: the owner identity signs the
+request to rent a machine for M, before it is rented, naming the provider the owner chose; the
+provider signs a statement naming that request and the machine it rented, by its attested key; the
+device checks both against the provider the owner chose and shows the provider by name. No provider
+signs anything about a machine today, and renting one takes no signature from the owner, so this
+needs the owner's device to take part before the machine exists, and a provider to sign. Until it is
+built, an M held hostage is restored again once it stops answering, and moving a running M by the
+owner's signature is not built either.
+
 **Policy chosen here, not protection.** Any single owner can restore. There is no wait and no notice
 to anybody else. A tricked owner whose machine is really down can restore M onto somebody else's
-hardware (above).
+hardware (gap 1).
