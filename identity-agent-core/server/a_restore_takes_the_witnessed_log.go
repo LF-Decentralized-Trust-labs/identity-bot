@@ -70,7 +70,28 @@ type witnessedLog struct {
 // witnesses that can be located are too few ever to reach that number, the
 // restore is refused for good rather than asked again.
 func (s *CoreServer) takeTheWitnessedLog(aid string, held []store.EventRecord, identity *store.IdentityState, seeds [][]byte) (*witnessedLog, error) {
-	presented := ownLogForVerification(held)
+	out, err := s.readTheWitnessedLog(aid, ownLogForVerification(held), witnessThresholdOfHeld(held), len(held))
+	if err != nil || out.noWitnesses {
+		return out, err
+	}
+	for _, rec := range out.beyond {
+		if ev := eventOf(rec); ev.establishment() && carriesAnOwnerSeal(ev) {
+			return nil, &recovery.ErrOwnershipChangedSinceBackup{At: ev.sn(), Digest: witness.EventDigestOf(rec)}
+		}
+	}
+	if len(seeds) > 0 && identity != nil {
+		if err := s.keysAreThisSeeds(identity, out.beyond, seeds); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// readTheWitnessedLog is takeTheWitnessedLog's reading and combining of the
+// witnesses' copies, from presented (a verified log of aid, held records long,
+// whose witness threshold is heldThreshold), with none of its judgements about
+// what the events beyond say.
+func (s *CoreServer) readTheWitnessedLog(aid string, presented []map[string]interface{}, heldThreshold, held int) (*witnessedLog, error) {
 	keys := witness.WitnessKeysInForce(presented)
 	if len(keys) == 0 {
 		return &witnessedLog{noWitnesses: true}, nil
@@ -116,7 +137,7 @@ func (s *CoreServer) takeTheWitnessedLog(aid string, held []store.EventRecord, i
 		return nil, err
 	}
 
-	wait.Needed = len(keys) - witnessThresholdOfHeld(held) + 1
+	wait.Needed = len(keys) - heldThreshold + 1
 	if wait.Needed < 1 {
 		wait.Needed = 1
 	}
@@ -124,7 +145,7 @@ func (s *CoreServer) takeTheWitnessedLog(aid string, held []store.EventRecord, i
 		wait.Needed = len(keys)
 	}
 	wait.Answered = len(copies)
-	firstRestore := len(held) == 1 && wait.Answered == 0 && empty >= wait.Needed
+	firstRestore := held == 1 && wait.Answered == 0 && empty >= wait.Needed
 	if wait.Answered < wait.Needed && !firstRestore {
 		return nil, tooFewAnswered(wait)
 	}
@@ -173,16 +194,6 @@ func (s *CoreServer) takeTheWitnessedLog(aid string, held []store.EventRecord, i
 	out := &witnessedLog{}
 	if len(current) > len(presented) {
 		out.beyond = current[len(presented):]
-	}
-	for _, rec := range out.beyond {
-		if ev := eventOf(rec); ev.establishment() && carriesAnOwnerSeal(ev) {
-			return nil, &recovery.ErrOwnershipChangedSinceBackup{At: ev.sn(), Digest: witness.EventDigestOf(rec)}
-		}
-	}
-	if len(seeds) > 0 && identity != nil {
-		if err := s.keysAreThisSeeds(identity, out.beyond, seeds); err != nil {
-			return nil, err
-		}
 	}
 	return out, nil
 }
