@@ -153,7 +153,7 @@ The Decision says "the sealing keypair is derived from the same BIP39 seed the p
 - **An Identity Agent with no owners is unchanged.** It still seals to, and is opened with, the seed's own key.
 - **No fallback.** Archives made before this amendment are not kept openable by any route of their own. An Identity Agent founded before it holds its owner's own key; it cannot tell that key from any other, so it is not detected. Nothing was in production; such an Identity Agent is founded again.
 
-A check that a restore key is none of the Identity Agent's own (`IsOwnBackupSealKey`) counts every owner key in the searched range as its own. The committed vectors are in `identity-agent-core/backup/testdata/seal-owner-vectors.json`, and `identity-agent-core/contracts/founding/founding-exchange.md` states the key for another implementation.
+Where Amendment 4 records "the restoring owner's key", it is the key this search found. A check that a restore key is none of the Identity Agent's own (`IsOwnBackupSealKey`) counts every owner key in the searched range as its own. The committed vectors are in `identity-agent-core/backup/testdata/seal-owner-vectors.json`, and `identity-agent-core/contracts/founding/founding-exchange.md` states the key for another implementation.
 
 ### Consequences
 
