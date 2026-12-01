@@ -133,6 +133,9 @@ type CoreServer struct {
 	// relayRecordMu orders every read-modify-write of a relay enrolment
 	// record, which the relay manager and the owner's routes both change.
 	relayRecordMu sync.Mutex
+	// relayEnrolMu has one relay start at a time read back or make the
+	// enrolment (loadRelayEnrolment). Taken before seedInUse.
+	relayEnrolMu sync.Mutex
 	// recordingCredential makes keeping an issued credential one step with
 	// finding whether it is kept (a_credential_is_issued_by_the_device_that_holds_the_key.go).
 	recordingCredential sync.Mutex

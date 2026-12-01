@@ -2,16 +2,19 @@ package server
 
 import (
 	"crypto/ed25519"
+	"fmt"
 	"strings"
 	"testing"
 
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
 	"identity-agent-core/secureenclave"
+	"identity-agent-core/store"
 )
 
 // An agent that has been given key material, which witnessing requires — it
-// derives its witnessing key from the same seed as everything else it holds.
+// derives its witnessing key from the same seed as everything else it holds —
+// and that has an identity, which it must before it makes that key.
 func witnessWithSeed(t *testing.T, mark byte) *CoreServer {
 	t.Helper()
 	s := witnessWithStore(t)
@@ -21,6 +24,9 @@ func witnessWithSeed(t *testing.T, mark byte) *CoreServer {
 	}
 	if err := secureenclave.StoreDeviceLocalSeed(s.DataDir, seed); err != nil {
 		t.Fatalf("seed: %v", err)
+	}
+	if err := s.DataStore.SaveIdentity(store.IdentityState{AID: fmt.Sprintf("EWITNESS%d", mark), PublicKey: "DKEY"}); err != nil {
+		t.Fatalf("identity: %v", err)
 	}
 	return s
 }

@@ -135,7 +135,13 @@ type relayEnrolment struct {
 // seed the enrolment recorded at the bottom was made from: a person's seed
 // that takes the place of one made here does so before or after, never
 // between.
+//
+// One at a time (relayEnrolMu): two relay starts that both found no enrolment
+// recorded would each make one, and the record would be left naming the one
+// that is not running.
 func (s *CoreServer) loadRelayEnrolment(kind relayKind, base string) (*relayEnrolment, error) {
+	s.relayEnrolMu.Lock()
+	defer s.relayEnrolMu.Unlock()
 	s.seedInUse.RLock()
 	defer s.seedInUse.RUnlock()
 	rootSeed, err := secureenclave.LoadRootSeed(s.DataDir)
