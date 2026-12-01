@@ -7,6 +7,7 @@
 **Amended:** 2026-11-15 — a key for each utility app, held in the core (see "Amendment, 2026-11-15: a key for each utility app, held in the core" at the end)
 **Amended:** 2026-11-30 — where an identity has a founding salt, the signing key checked is the one its root seed derives through that salt (see ADR-087 Amendment 1)
 **Amended:** 2026-11-30 — an owned machine sends a destination only what its owners can open, verified at creation (see "Amendment, 2026-11-30: an owned machine sends a destination only what its owners can open" at the end)
+**Amended:** 2026-11-30 — Amendment 4: a restore onto a new machine finishes there: the Identity Agent follows the witnessed log and makes the recovery rotation of a key it holds, the owners' seal keys travel in the archive, the contacts check says what it proved, and the machine says what it must be given again (see "Amendment 4, 2026-11-30: a restore onto a new machine finishes there" at the end)
 **Amended:** 2026-11-30 — Amendment 5: an owner seals each Identity Agent it owns to a key of that owner identity's own, found again from the recovery phrase alone (see "Amendment 5, 2026-11-30: a key for each owner identity" at the end)
 
 ## Context
@@ -117,6 +118,26 @@ A copy of the backup for the owner's own computer is made the same way (ADR-050 
 ### Consequences
 
 Nothing restores without an owner, which was already so: no restore path ever took a machine's own seed. The machine can no longer reopen what it sends, so its check stops at the content key, before that key is discarded.
+
+## Amendment 4, 2026-11-30: a restore onto a new machine finishes there
+
+### Context
+
+A recovery was activated only after its rotation was recorded, and the only way to record one extended an identity already on the machine. On a new machine there is none until the recovery is activated, so no restore onto one could finish. The keys an owned machine seals its backups to were kept with where it backs up to, which a restore does not carry, so a restored owned machine sealed to nobody, or to whoever's words opened the archive.
+
+### Decision
+
+- **The key history comes from the witnesses**, taken and installed as ADR-061 Amendment 2 says. The archive supplies the data and the seed; the witnesses supply the key history. The person is told how many events came from the witnesses, and of which kinds. A restore whose witnesses cannot all be found in enough number is refused for good, saying which.
+- **A restore stops where ownership changed after the backup.** If an establishment event taken from the witnesses names owners, the restore is refused before anything is written, naming the event, because the restored machine would obey the backup's owner. Every other anchor of the taken events that no restored record matches is listed as made after the backup and not on this device.
+- **A restore that cannot finish can be abandoned.** Before the import writes anything, it keeps what it will replace. The owner may abandon a restore that began and has not finished, and everything it wrote is put back, on disk and in memory. A machine acting for the owner may not: abandoning is closed to controllers (ADR-050). This is allowed only where the machine held no identity before the restore began.
+- **The rotation follows the witnessed tip.** Where the Identity Agent holds the restored identity's key, as one with owners always does, it then makes the recovery rotation itself from that tip (ADR-061 Amendment 2). The recovery counts as done only once the witnesses the log names hold the rotation with receipts to its threshold. Until then it waits, saying why. An activation is written down before the import and at each stage it reaches. One that waits or stops resumes from there and never imports the archive again. It cannot be cancelled once the import has begun, and it is never forgotten as abandoned. The owners' way back into an encrypted volume is given only when the restore finishes. An identity that names no witnesses is told its rotation is held on this machine only. Where the app that signs for the identity holds the key, the restore finishes without a rotation here, and that app makes any rotation through prepare and commit.
+- **The owners' seal keys travel in the archive.** They are public. They are carried in the encrypted payload as a section of their own, `backup_seal_keys`, a JSON list of base64 X25519 public keys. This needs no new format version, because an archive names and digests every section and a restore passes over a section it does not know. A restore onto a machine with no seal keys records exactly that set. A machine that already has keys keeps them, and the person is told if they differ from the archive's. An archive made before this carries none. A restore of one records the restoring owner's key only if that key unwrapped one of the archive's `sealed_x25519_v1` slots. Otherwise it records nothing and says the machine has no key to seal to.
+- **What the contacts check proves.** A contact's pairwise identifier is the digest of an inception over the two keys the root seed derives at its relationship index. The check builds that inception again from the archive's root seed, which on a machine with owners is the machine's and not the owner's words, and compares the identifier with the recorded one. A contact it makes differently is listed as not reproduced, with the reason. A contact with no pairwise identifier is listed as not checked. Neither is counted as checked, and neither refuses the restore. A contact's own key is not an expectation. The restore is refused only if the identity's own key in force is derived neither from the archive's root seed nor from the words.
+- **What a restored machine must be given again.** A restored machine does not get back where it backs up to, whether and when it does, or who holds a share of its recovery. The sign-ins to destinations are sealed to the old machine's hardware. The restore records that it was made, and status lists which of these the machine still lacks until each is given again. Where the machine keeps its data on an encrypted volume, its owners are given a way back into it with its seal keys, as adoption gives them, once the restore finishes. A volume that already has one is left as it is.
+
+### Consequences
+
+A restore onto a new machine can be finished with only the calls a client makes. A backup older than the identity's latest key events still restores, with its key history brought up to date from the witnesses. The archive gains one section of public keys.
 
 ## Amendment 5, 2026-11-30: a key for each owner identity
 

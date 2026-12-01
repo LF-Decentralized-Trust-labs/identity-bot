@@ -268,3 +268,16 @@ func rawData(data []interface{}) ([]json.RawMessage, error) {
 	}
 	return out, nil
 }
+
+// Forget drops every name the engine holds aid under, so it serves that
+// identity's key log, and signs for it, no more. For an identity that is no
+// longer on this machine, such as one an abandoned restore wrote.
+func (e *Engine) Forget(aid string) {
+	e.state.mu.Lock()
+	defer e.state.mu.Unlock()
+	for name, id := range e.state.identities {
+		if id.AID == aid {
+			delete(e.state.identities, name)
+		}
+	}
+}

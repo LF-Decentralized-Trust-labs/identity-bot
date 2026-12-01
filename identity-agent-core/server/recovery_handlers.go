@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"identity-agent-core/drivers"
 	"identity-agent-core/recovery"
 	"identity-agent-core/store"
+	"identity-agent-core/witness"
 
 	"github.com/google/uuid"
 	keri "github.com/grapeid/keri-go"
@@ -38,6 +40,9 @@ func (s *CoreServer) mountRecoveryRoutes(r chi.Router) {
 		r.Post("/sessions/{id}/rotation", s.handleRecoveryRotation)
 		r.Post("/sessions/{id}/activate", s.handleRecoveryActivate)
 		r.Post("/sessions/{id}/cancel", s.handleRecoveryCancel)
+		// Abandoning a restore that began and cannot finish, which puts back
+		// what it wrote. The owner only, never a controller.
+		r.Post("/sessions/{id}/abandon", s.handleRecoveryAbandon)
 		// What this identity has chosen about being coerced. Off unless
 		// somebody turned it on.
 		r.Get("/duress-policy", s.handleGetDuressPolicy)
@@ -144,6 +149,17 @@ func (s *CoreServer) recoveryService() *recovery.Service {
 	}
 	func() {
 		s.RecoveryService = recovery.NewService(s.DataDir, s.DataStore, s.backupService())
+		s.RecoveryService.RotateRestored = s.rotateTheRestoredIdentity
+		s.RecoveryService.GiveTheOwnersTheVolume = s.addVolumeRecovery
+		s.RecoveryService.CheckWitnessedLog = s.checkTheWitnessedLogBeforeARestore
+		s.RecoveryService.AdoptWitnessedLog = s.adoptTheWitnessedLog
+		s.RecoveryService.OwnKeyFrom = func(identity *store.IdentityState, seed []byte) error {
+			if !seedMakesKey(identity, seed) {
+				return errKeyElsewhere
+			}
+			return nil
+		}
+		s.RecoveryService.RotationReceipted = s.restoredRotationIsReceipted
 		// Sessions that were waiting out their window when this agent last
 		// stopped. Loaded here rather than in a startup hook so it happens on
 		// the first use of recovery however the agent was started — a session
@@ -336,6 +352,32 @@ func (s *CoreServer) handleRecoveryActivate(w http.ResponseWriter, r *http.Reque
 		}
 		if secureenclave.IsRootSeedRefusal(err) {
 			writeRootSeedRefused(w, err.Error())
+			return
+		}
+		// A wait and a refusal on duplicity carry what a screen needs to say
+		// them, beside the sentence.
+		var waiting *recovery.ErrWaitingForWitnesses
+		var dup *recovery.ErrDuplicitousHistory
+		switch {
+		case errors.As(err, &waiting):
+			jsonreply.Write(w, status, map[string]any{"error": "Waiting for the witnesses",
+				"details": err.Error(), "waiting_for": waiting.WaitingForWitnesses})
+			return
+		case errors.As(err, &dup):
+			jsonreply.Write(w, status, map[string]any{"error": "Duplicitous key log",
+				"details": err.Error(), "duplicity": dup.Duplicity})
+			return
+		}
+		var owned *recovery.ErrOwnershipChangedSinceBackup
+		var cannot *recovery.ErrRestoreCannotFinish
+		switch {
+		case errors.As(err, &owned):
+			jsonreply.Write(w, status, map[string]any{"error": "Ownership changed after this backup",
+				"details": err.Error(), "ownership_changed": owned})
+			return
+		case errors.As(err, &cannot):
+			jsonreply.Write(w, status, map[string]any{"error": "This restore cannot finish here",
+				"details": err.Error(), "cannot_finish": cannot.WaitingForWitnesses})
 			return
 		}
 		writeError(w, status, title, err.Error())
@@ -776,6 +818,15 @@ func statusForActivateError(err error) int {
 		return http.StatusConflict
 	case *recovery.ErrNotAuthenticated:
 		return http.StatusForbidden
+	case *recovery.ErrDuplicitousHistory, *recovery.ErrOwnershipChangedSinceBackup, *recovery.ErrRestoreCannotFinish:
+		return http.StatusConflict
+	case *recovery.ErrWaitingForWitnesses:
+		return http.StatusServiceUnavailable
+	}
+	if errors.Is(err, recovery.ErrActivationInProgress) {
+		return http.StatusConflict
+	}
+	switch err.(type) {
 	default:
 		return http.StatusBadRequest
 	}
@@ -1013,4 +1064,122 @@ func (s *CoreServer) commitRecoveryRotation(w http.ResponseWriter, req recovery.
 		return recovery.RotationResult{}, false
 	}
 	return recovery.RotationResult{AID: own.AID, NewPublicKey: ev.Keys[0], SequenceNumber: res.SN}, true
+}
+
+// rotateTheRestoredIdentity makes the recovery rotation of the identity a
+// restore has just written, where this Identity Agent holds its key: the key
+// log is handed to the engine from the store, the key the last establishment
+// event committed to is derived from the restored root seed and revealed, a
+// fresh pair is committed to with the post-quantum commitment, and the
+// rotation is recorded and sent to the witnesses as every rotation this
+// Identity Agent makes of its own identity is (recordOwnRotation).
+func (s *CoreServer) rotateTheRestoredIdentity(aid string) (*recovery.RotationResult, error) {
+	if s.KeriDriver == nil {
+		return nil, fmt.Errorf("this Identity Agent has no KERI engine to rotate with")
+	}
+	if err := s.reloadIdentityIntoDriver(); err != nil {
+		return nil, fmt.Errorf("the restored key log could not be handed to the engine: %w", err)
+	}
+	if s.keyIsElsewhere() {
+		return nil, recovery.ErrKeyHeldElsewhere
+	}
+	keys, err := s.ownRotationKeys()
+	if errors.Is(err, errKeyElsewhere) {
+		return nil, recovery.ErrKeyHeldElsewhere
+	}
+	if err != nil {
+		return nil, err
+	}
+	rotated, err := s.rotateCarryingTheCommitment(aid, keys.Current, keys.Next)
+	if errors.Is(err, errKeyElsewhere) {
+		return nil, recovery.ErrKeyHeldElsewhere
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.recordOwnRotation(rotated)
+	return &recovery.RotationResult{
+		AID:            rotated.AID,
+		NewPublicKey:   rotated.NewPublicKey,
+		SequenceNumber: rotated.SequenceNumber,
+		RotatedAt:      time.Now().UTC().Format(time.RFC3339),
+	}, nil
+}
+
+// restoreWitnessWait bounds how long one activation waits for the witnesses to
+// take and receipt the restored identity's rotation before it answers that it
+// is waiting.
+var restoreWitnessWait = 20 * time.Second
+
+// restoredRotationIsReceipted sends the restored identity's log to the
+// witnesses it names, as its own log is always sent (sendLogToWitnesses), and
+// answers whether they now hold it, the rotation included, with receipts to
+// its threshold (witness.Corroborate). An identity that names no witnesses
+// has nobody to wait for.
+func (s *CoreServer) restoredRotationIsReceipted(aid string) (bool, string, error) {
+	events, err := s.DataStore.GetEvents(aid)
+	if err != nil {
+		return false, "", fmt.Errorf("the restored key log could not be read: %w", err)
+	}
+	presented := ownLogForVerification(events)
+	keys := witness.WitnessKeysInForce(presented)
+	if len(keys) == 0 {
+		return true, "", nil
+	}
+	// The witnesses in force at the end of the log and the threshold its last
+	// establishment event set, both read from the log itself.
+	if before := s.askTheWitnesses(aid, presented); before.Corroborated() {
+		return true, "", nil
+	} else if s.WitnessService != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), restoreWitnessWait)
+		s.sendLogToWitnesses(ctx, aid, keys, before.Required)
+		cancel()
+	}
+	c := s.askTheWitnesses(aid, presented)
+	if c.Corroborated() {
+		return true, "", nil
+	}
+	if c.Contradicted {
+		return false, "", fmt.Errorf("a witness holds another history than the restored one: %s", c.Why)
+	}
+	return false, "", &recovery.ErrWaitingForWitnesses{WaitingForWitnesses: recovery.WaitingForWitnesses{
+		For: "receipts", Named: c.Designated, Answered: c.Held, Needed: c.Required,
+		Reason: fmt.Sprintf("the rotation this recovery made is held with receipts by %d of the %d "+
+			"witnesses this identity names, and %d must hold it. It is being sent again; ask again shortly",
+			c.Held, c.Designated, c.Required)}}
+}
+
+// handleRecoveryAbandon ends a restore that has begun and not finished and puts
+// back what its import replaced (recovery.Service.Abandon). The owner only:
+// the person at this computer, or an owner proving it by signing. Never a
+// controller, which the gate would otherwise admit, since abandoning removes
+// an identity's key material.
+func (s *CoreServer) handleRecoveryAbandon(w http.ResponseWriter, r *http.Request) {
+	if !s.isOwner(r) {
+		writeError(w, http.StatusForbidden, "Not the owner",
+			"a restore is abandoned by the owner, never by a machine acting for them")
+		return
+	}
+	id := chi.URLParam(r, "id")
+	abandoned := ""
+	if sess, gerr := s.recoveryService().GetSession(id); gerr == nil {
+		abandoned = sess.IdentityAID
+	}
+	err := s.recoveryService().Abandon(id)
+	var cannot *recovery.ErrCannotAbandon
+	switch {
+	case err == nil:
+		// In memory too: the engine the restore handed the identity's key log
+		// to stops serving it and signing for it.
+		if e, ok := s.KeriDriver.(interface{ Forget(aid string) }); ok && abandoned != "" {
+			e.Forget(abandoned)
+		}
+		jsonreply.Write(w, http.StatusOK, map[string]any{"abandoned": true})
+	case errors.As(err, &cannot):
+		writeError(w, http.StatusConflict, "Cannot abandon this restore", err.Error())
+	case strings.Contains(err.Error(), "not found"):
+		writeError(w, http.StatusNotFound, "Not found", err.Error())
+	default:
+		writeError(w, http.StatusInternalServerError, "Could not abandon this restore", err.Error())
+	}
 }

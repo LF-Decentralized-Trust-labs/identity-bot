@@ -1,0 +1,773 @@
+package server
+
+import (
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"identity-agent-core/backup"
+	"identity-agent-core/drivers"
+	"identity-agent-core/iacrypto"
+	"identity-agent-core/keriengine"
+	"identity-agent-core/login"
+	"identity-agent-core/recovery"
+	"identity-agent-core/secureenclave"
+	"identity-agent-core/secureenclave/seedwraptest"
+	"identity-agent-core/store"
+	"identity-agent-core/witness"
+)
+
+// aWitnessThatMayStopTakingEvents is bob's witness surface behind a front at
+// the address a listed witness operator serves (its routes at the root, as
+// bob's are under /api) that, while closed, still answers reads and refuses
+// every event sent to it, as a witness does that is up and not accepting new
+// events.
+type aWitnessThatMayStopTakingEvents struct {
+	url    string
+	closed atomic.Bool
+}
+
+func frontOf(t *testing.T, bob *peerAgent) *aWitnessThatMayStopTakingEvents {
+	t.Helper()
+	target, err := url.Parse(bob.base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	f := &aWitnessThatMayStopTakingEvents{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if f.closed.Load() && r.Method != http.MethodGet {
+			http.Error(w, "not taking events now", http.StatusServiceUnavailable)
+			return
+		}
+		if !strings.HasPrefix(r.URL.Path, "/api/") {
+			r.URL.Path = "/api" + r.URL.Path
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	f.url = srv.URL
+	return f
+}
+
+// anOwnedMachineWitnessedBy is anOwnedMachine whose identity names bob as its
+// one witness, and whose founding bob holds with its receipt.
+func anOwnedMachineWitnessedBy(t *testing.T, bob *peerAgent) (*CoreServer, []byte) {
+	t.Helper()
+	s, ownerSeed := anOwnedMachineNaming(t, 1, nil, bob)
+	takesTheFounding(t, s, bob)
+	return s, ownerSeed
+}
+
+// anOwnedMachineNaming is anOwnedMachine whose identity names the given
+// witnesses with threshold toad, founded with the keys its seed derives at
+// generations 0 and 1, or, where next is given, committing to that seed's key
+// instead: a next key somebody else holds. No witness has taken the founding.
+func anOwnedMachineNaming(t *testing.T, toad int, next []byte, witnesses ...*peerAgent) (*CoreServer, []byte) {
+	t.Helper()
+	s := aCoreThatHoldsItsKey(t)
+	root, err := ensureRootSeed(s.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedAt := func(gen int) []byte {
+		seed, err := backup.DerivePairwiseSeed(root, 0, gen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return seed
+	}
+	if next == nil {
+		next = seedAt(1)
+	}
+	var keys []string
+	for _, w := range witnesses {
+		keys = append(keys, w.witnessKey)
+	}
+	icp, err := keriengine.New().Incept(drivers.InceptionRequest{
+		PublicKey: verkeyOf(seedAt(0)), NextPublicKey: verkeyOf(next), Name: "owned",
+		Witnesses: keys, Toad: toad,
+		Sign: func(raw []byte) (string, error) { return signEventBytes(raw, seedAt(0)) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := base64.StdEncoding.DecodeString(icp.RawBytesB64)
+	sig, err := signEventBytes(raw, seedAt(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DataStore.SaveIdentity(store.IdentityState{AID: icp.AID, PublicKey: icp.PublicKey,
+		NextKeyDigest: icp.NextKeyDigest, EventCount: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DataStore.SaveEvent(store.EventRecord{AID: icp.AID, SequenceNumber: 0, EventType: "icp",
+		EventJSON: string(raw), PublicKey: icp.PublicKey, NextKeyDigest: icp.NextKeyDigest,
+		RawBytesB64: icp.RawBytesB64, CesrSignature: sig, Signatures: []string{sig}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reloadIdentityIntoDriver(); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range witnesses {
+		w.willWitnessFor(t, icp.AID)
+	}
+	ownerSeed, _ := sealTestOwner(t, s)
+	phraseSeed, _ := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
+	pub, _ := backup.DeriveSealPublicKey(phraseSeed)
+	if err := s.recordBackupSealKeys([]string{backup.EncodeB64(pub)}); err != nil {
+		t.Fatal(err)
+	}
+	return s, ownerSeed
+}
+
+// takesTheFounding has each witness take s's events so far.
+func takesTheFounding(t *testing.T, s *CoreServer, witnesses ...*peerAgent) {
+	t.Helper()
+	aid := s.thisIdentityAgentsIdentifier()
+	events, _ := s.DataStore.GetEvents(aid)
+	for _, w := range witnesses {
+		for _, ev := range events {
+			raw, _ := base64.StdEncoding.DecodeString(ev.RawBytesB64)
+			if err := w.takes(t, aid, raw, ev.CesrSignature); err != nil {
+				t.Fatalf("the witness would not take event %d: %v", ev.SequenceNumber, err)
+			}
+		}
+	}
+}
+
+// interacts adds an interaction to s's identity, as its machine does when it
+// anchors anything, and returns the event as published and its signature.
+func interacts(t *testing.T, s *CoreServer, data string) ([]byte, string) {
+	t.Helper()
+	aid := s.thisIdentityAgentsIdentifier()
+	got, err := s.KeriDriver.Interact(aid, []interface{}{map[string]interface{}{"d": data}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.saveOwnInteraction(got.AID, got.IxnEvent, got.RawBytesB64, got.SequenceNumber, ""); err != nil {
+		t.Fatal(err)
+	}
+	events, _ := s.DataStore.GetEvents(aid)
+	last := events[len(events)-1]
+	raw, _ := base64.StdEncoding.DecodeString(last.RawBytesB64)
+	return raw, last.CesrSignature
+}
+
+// pointThePoolAt lists each witness at its address, as the registry of witness
+// operators lists them.
+func pointThePoolAt(t *testing.T, at map[*peerAgent]string) {
+	t.Helper()
+	prior := witness.BootstrapWitnesses
+	var pool []witness.BootstrapWitness
+	for w, url := range at {
+		pool = append(pool, witness.BootstrapWitness{AID: "E" + w.witnessKey, WitnessKey: w.witnessKey, URL: url, Operator: "tests"})
+	}
+	witness.BootstrapWitnesses = func() []witness.BootstrapWitness { return pool }
+	t.Cleanup(func() { witness.BootstrapWitnesses = prior })
+}
+
+// withAKeyTheSeedDoesNotMake is the machine's identity rotated to a key it
+// committed to at founding that its seed does not make: as somebody else
+// holding the next key would rotate it.
+func rotatesToAKeySomebodyElseHolds(t *testing.T, s *CoreServer, held []byte, w *peerAgent) {
+	t.Helper()
+	aid := s.thisIdentityAgentsIdentifier()
+	s.eventSigners.Store(aid, held)
+	after := make([]byte, 32)
+	after[0] = 9
+	rotated, err := s.KeriDriver.RotateAid(aid, verkeyOf(held), verkeyOf(after))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := base64.StdEncoding.DecodeString(rotated.RawBytesB64)
+	if err := w.takes(t, aid, raw, rotated.Signatures[0]); err != nil {
+		t.Fatalf("the witness would not take the rotation: %v", err)
+	}
+}
+
+// rotatesAndBobTakesIt rotates s's identity, as its owner would on the machine
+// the backup came from, and bob witnesses the rotation.
+func rotatesAndBobTakesIt(t *testing.T, s *CoreServer, bob *peerAgent) {
+	t.Helper()
+	keys, err := s.ownRotationKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	aid := s.thisIdentityAgentsIdentifier()
+	rotated, err := s.rotateCarryingTheCommitment(aid, keys.Current, keys.Next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.recordOwnRotation(rotated)
+	raw, _ := base64.StdEncoding.DecodeString(rotated.RawBytesB64)
+	if err := bob.takes(t, aid, raw, rotated.Signatures[0]); err != nil {
+		t.Fatalf("the witness would not take the rotation: %v", err)
+	}
+}
+
+// theOnlySession is the one recovery session s holds.
+func theOnlySession(t *testing.T, s *CoreServer) recovery.Session {
+	t.Helper()
+	w := httptest.NewRecorder()
+	s.buildRouter().ServeHTTP(w, local("GET", "/api/recovery/sessions", ""))
+	var out struct {
+		Sessions []recovery.Session `json:"sessions"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	if len(out.Sessions) != 1 {
+		t.Fatalf("%d sessions held: %s", len(out.Sessions), w.Body)
+	}
+	return out.Sessions[0]
+}
+
+// activateAgain is the client's activate call on the session s holds.
+func activateAgain(t *testing.T, s *CoreServer, mnemonic string, writer []byte) *httptest.ResponseRecorder {
+	t.Helper()
+	sess := theOnlySession(t, s)
+	body, _ := json.Marshal(map[string]any{"mnemonic": mnemonic,
+		"expected_writer_key_b64": base64.StdEncoding.EncodeToString(writer)})
+	w := httptest.NewRecorder()
+	s.buildRouter().ServeHTTP(w, local("POST", "/api/recovery/sessions/"+sess.ID+"/activate", string(body)))
+	return w
+}
+
+// restartsItsRecoveryService has s read its recovery sessions from disk again,
+// as it does after a restart.
+func restartsItsRecoveryService(s *CoreServer) {
+	recoveryMu.Lock()
+	s.RecoveryService = nil
+	recoveryMu.Unlock()
+	s.recoveryService().CancelGate.Now = func() time.Time { return time.Now().Add(96 * time.Hour) }
+}
+
+// The witnessed log is the backup's, so the restore rotates; the rotation
+// counts as done only once the witness holds it with its receipt. While the
+// witness is not taking events the activation waits, saying why, and the
+// session is written down at the stage it reached: after a restart the next
+// activation does not import again or rotate again, and finishes once the
+// witness takes the rotation.
+func TestARestoreRotatesOnlyFromTheWitnessedLogAndWaitsForItsReceipts(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	bob := startPeer(t, "bob")
+	front := frontOf(t, bob)
+	machine, ownerSeed := anOwnedMachineWitnessedBy(t, bob)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+	writer := writerOf(t, machine)
+
+	restored := aFreshMachine(t)
+	pointTheBootstrapPoolAt(t, bob.witnessKey, front.url)
+	front.closed.Store(true)
+	w := restoreThrough(t, restored, archive, sealTestMnemonic, writer)
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "witnesses") {
+		t.Fatalf("the activation did not wait for the witness's receipt: %d %s", w.Code, w.Body)
+	}
+	sess := theOnlySession(t, restored)
+	if sess.State != recovery.SessionActivating || sess.Stage != recovery.StageRotated || sess.Waiting == "" {
+		t.Fatalf("the session does not say it is waiting at its rotation: %+v", sess)
+	}
+	aid := machine.thisIdentityAgentsIdentifier()
+	events, _ := restored.DataStore.GetEvents(aid)
+	if len(events) != 2 {
+		t.Fatalf("%d events after the rotation, want 2", len(events))
+	}
+
+	restartsItsRecoveryService(restored)
+	front.closed.Store(false)
+	if w := activateAgain(t, restored, sealTestMnemonic, writer); w.Code != http.StatusOK {
+		t.Fatalf("once the witness takes the rotation the restore does not finish: %d %s", w.Code, w.Body)
+	}
+	if again, _ := restored.DataStore.GetEvents(aid); len(again) != 2 {
+		t.Fatalf("resuming made %d events, want the same 2", len(again))
+	}
+	held, _ := bob.svc.Store.GetKelEvents(aid)
+	if len(held) != 2 {
+		t.Fatalf("the witness holds %d events, want 2", len(held))
+	}
+}
+
+// The old machine anchored two things after its last backup, and the witness
+// holds them. The restore takes that witnessed history as the identity's key
+// log, says so, and makes its rotation from the witnessed tip.
+func TestARestoreAfterInteractionsTakesTheWitnessedLogAndRotatesFromItsTip(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	bob := startPeer(t, "bob")
+	machine, ownerSeed := anOwnedMachineWitnessedBy(t, bob)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+	aid := machine.thisIdentityAgentsIdentifier()
+	for _, d := range []string{"one", "two"} {
+		raw, sig := interacts(t, machine, d)
+		if err := bob.takes(t, aid, raw, sig); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	restored := aFreshMachine(t)
+	pointTheBootstrapPoolAt(t, bob.witnessKey, frontOf(t, bob).url)
+	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine))
+	if w.Code != http.StatusOK {
+		t.Fatalf("a backup older than two interactions was not restored: %d %s", w.Code, w.Body)
+	}
+	var sess recovery.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &sess)
+	if b := sess.WitnessedBeyondBackup; b == nil || b.Events != 2 || b.Interactions != 2 || b.Establishment != 0 {
+		t.Fatalf("the session does not say what the witnessed log held beyond the backup: %+v", b)
+	}
+	if !strings.Contains(strings.Join(sess.Warnings, " "), "2 event(s)") {
+		t.Fatalf("the person is not told: %v", sess.Warnings)
+	}
+	// What those interactions anchored is not on this device, and is listed.
+	if got := sess.WitnessedBeyondBackup.NotOnThisDevice; len(got) != 2 || got[0].Kind != "data" || got[0].SN != 1 {
+		t.Fatalf("the anchors made after the backup are not listed: %+v", got)
+	}
+	events, _ := restored.DataStore.GetEvents(aid)
+	if len(events) != 4 || events[3].EventType != "rot" {
+		t.Fatalf("restored log %d events, last %q; want icp, ixn, ixn, rot", len(events), events[len(events)-1].EventType)
+	}
+	ev := eventOf(map[string]interface{}{"raw_bytes_b64": events[3].RawBytesB64})
+	var body struct {
+		P string `json:"p"`
+	}
+	_ = json.Unmarshal([]byte(ev.raw), &body)
+	if body.P != witnessDigest(events[2]) {
+		t.Fatal("the restore's rotation was not made from the witnessed tip")
+	}
+	if id, _ := restored.DataStore.GetIdentity(); id.KeyGeneration != 1 {
+		t.Fatalf("restored at generation %d, want 1", id.KeyGeneration)
+	}
+}
+
+// The owner rotated on the old machine after the backup. The restore adopts
+// that rotation, makes its own from it, and signs with the generation after.
+func TestARestoreAfterARotationAdoptsItAndRotatesOn(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	bob := startPeer(t, "bob")
+	machine, ownerSeed := anOwnedMachineWitnessedBy(t, bob)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+	rotatesAndBobTakesIt(t, machine, bob)
+
+	restored := aFreshMachine(t)
+	pointTheBootstrapPoolAt(t, bob.witnessKey, frontOf(t, bob).url)
+	if w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine)); w.Code != http.StatusOK {
+		t.Fatalf("a backup older than a rotation was not restored: %d %s", w.Code, w.Body)
+	}
+	aid := machine.thisIdentityAgentsIdentifier()
+	events, _ := restored.DataStore.GetEvents(aid)
+	if len(events) != 3 || events[1].EventType != "rot" || events[2].EventType != "rot" {
+		t.Fatalf("restored log has %d events; want icp, the witnessed rot, the restore's rot", len(events))
+	}
+	id, _ := restored.DataStore.GetIdentity()
+	if id.KeyGeneration != 2 {
+		t.Fatalf("restored at generation %d, want 2", id.KeyGeneration)
+	}
+	seed, err := restored.identitySigningSeed()
+	if err != nil {
+		t.Fatalf("the restored machine does not sign with the generation after the witnessed one: %v", err)
+	}
+	pub, _ := login.DecodeVerkey(id.PublicKey)
+	if !ed25519.Verify(pub, []byte("x"), ed25519.Sign(ed25519.NewKeyFromSeed(seed), []byte("x"))) {
+		t.Fatal("what it signs does not verify under the key in force")
+	}
+}
+
+// A witness holds a rotation revealing a key the identity's seed does not
+// make: somebody else held the key it committed to. Refused as duplicity,
+// with the event, and nothing is written.
+func TestARestoreRefusesAKeyHistoryTheSeedDidNotMake(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	bob := startPeer(t, "bob")
+	stranger := make([]byte, 32)
+	stranger[0] = 7
+	machine, ownerSeed := anOwnedMachineNaming(t, 1, stranger, bob)
+	takesTheFounding(t, machine, bob)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+	rotatesToAKeySomebodyElseHolds(t, machine, stranger, bob)
+
+	restored := aFreshMachine(t)
+	pointTheBootstrapPoolAt(t, bob.witnessKey, frontOf(t, bob).url)
+	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine))
+	var body struct {
+		Duplicity recovery.Duplicity `json:"duplicity"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &body)
+	if w.Code != http.StatusConflict || body.Duplicity.At != 1 || body.Duplicity.Rival == "" {
+		t.Fatalf("a key history the seed did not make was not refused with the event: %d %s", w.Code, w.Body)
+	}
+	theStoreIsEmpty(t, restored)
+}
+
+// Two witnesses hold two different interactions at one place, each validly
+// signed: the identity signed two histories. Refused with both events.
+func TestARestoreRefusesTwoHistories(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	bob, carol := startPeer(t, "bob"), startPeer(t, "carol")
+	machine, ownerSeed := anOwnedMachineNaming(t, 1, nil, bob, carol)
+	takesTheFounding(t, machine, bob, carol)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+	aid := machine.thisIdentityAgentsIdentifier()
+
+	// A twin of the machine, holding the same seed and log, signs another
+	// interaction at the same place.
+	twin := aCoreThatHoldsItsKey(t)
+	root, _ := secureenclave.LoadRootSeed(machine.DataDir)
+	if err := secureenclave.StoreDeviceLocalSeed(twin.DataDir, root); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := machine.DataStore.GetIdentity()
+	_ = twin.DataStore.SaveIdentity(*id)
+	icps, _ := machine.DataStore.GetEvents(aid)
+	_ = twin.DataStore.SaveEvent(icps[0])
+	if err := twin.reloadIdentityIntoDriver(); err != nil {
+		t.Fatal(err)
+	}
+	raw, sig := interacts(t, machine, "one history")
+	if err := bob.takes(t, aid, raw, sig); err != nil {
+		t.Fatal(err)
+	}
+	raw, sig = interacts(t, twin, "another history")
+	if err := carol.takes(t, aid, raw, sig); err != nil {
+		t.Fatal(err)
+	}
+
+	restored := aFreshMachine(t)
+	pointThePoolAt(t, map[*peerAgent]string{bob: frontOf(t, bob).url, carol: frontOf(t, carol).url})
+	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine))
+	var body struct {
+		Duplicity recovery.Duplicity `json:"duplicity"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &body)
+	if w.Code != http.StatusConflict || body.Duplicity.At != 1 || body.Duplicity.Held == "" || body.Duplicity.Rival == "" ||
+		body.Duplicity.Held == body.Duplicity.Rival {
+		t.Fatalf("two histories were not refused with both events: %d %s", w.Code, w.Body)
+	}
+	theStoreIsEmpty(t, restored)
+}
+
+// Two witnesses, either enough to receipt (threshold 1). The one holding the
+// identity's newest event is blocked and a lagging one answers: one answer is
+// not enough to be sure the newest event is among them, so the restore waits
+// rather than rotating from an old place. Once both answer, it adopts the
+// newest history.
+func TestARestoreIsNotFooledByALaggingWitness(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	bob, carol := startPeer(t, "bob"), startPeer(t, "carol")
+	machine, ownerSeed := anOwnedMachineNaming(t, 1, nil, bob, carol)
+	takesTheFounding(t, machine, bob, carol)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+	rotatesAndBobTakesIt(t, machine, bob) // carol lags
+
+	restored := aFreshMachine(t)
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	pointThePoolAt(t, map[*peerAgent]string{bob: gone.URL, carol: frontOf(t, carol).url})
+	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine))
+	var body struct {
+		Waiting recovery.WaitingForWitnesses `json:"waiting_for"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &body)
+	if w.Code != http.StatusServiceUnavailable || body.Waiting.Answered != 1 || body.Waiting.Needed != 2 ||
+		len(body.Waiting.Unreached) != 1 {
+		t.Fatalf("one lagging witness was taken as enough: %d %s", w.Code, w.Body)
+	}
+	theStoreIsEmpty(t, restored)
+
+	pointThePoolAt(t, map[*peerAgent]string{bob: frontOf(t, bob).url, carol: frontOf(t, carol).url})
+	if w := activateAgain(t, restored, sealTestMnemonic, writerOf(t, machine)); w.Code != http.StatusOK {
+		t.Fatalf("with both answering the restore does not finish: %d %s", w.Code, w.Body)
+	}
+	if id, _ := restored.DataStore.GetIdentity(); id.KeyGeneration != 2 {
+		t.Fatalf("restored at generation %d, want 2: the newest history was not adopted", id.KeyGeneration)
+	}
+}
+
+// An identity whose founding no witness ever took: every witness answers
+// holding nothing, which for a log that is only its inception is the truth,
+// and the restore goes on.
+func TestARestoreOfAnIdentityNoWitnessHasYetTakenGoesOn(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	bob := startPeer(t, "bob")
+	machine, ownerSeed := anOwnedMachineNaming(t, 1, nil, bob)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+
+	restored := aFreshMachine(t)
+	pointTheBootstrapPoolAt(t, bob.witnessKey, frontOf(t, bob).url)
+	if w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine)); w.Code != http.StatusOK {
+		t.Fatalf("a first restore of an unwitnessed founding did not go on: %d %s", w.Code, w.Body)
+	}
+}
+
+// A witness the identity names that the registry does not list is not found.
+// With none of its witnesses findable the restore can never finish here: it is
+// refused for good, saying which witness and that the restore can be
+// abandoned, not asked again.
+func TestARestoreWhoseWitnessesCannotBeFoundIsRefusedForGood(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	bob := startPeer(t, "bob")
+	machine, ownerSeed := anOwnedMachineWitnessedBy(t, bob)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+
+	restored := aFreshMachine(t)
+	pointThePoolAt(t, map[*peerAgent]string{})
+	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine))
+	var body struct {
+		Cannot recovery.WaitingForWitnesses `json:"cannot_finish"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &body)
+	if w.Code != http.StatusConflict || len(body.Cannot.Unlocated) != 1 || body.Cannot.Unlocated[0] != bob.witnessKey ||
+		!strings.Contains(body.Cannot.Reason, "Abandon") {
+		t.Fatalf("the restore was not refused for good, naming the witness: %d %s", w.Code, w.Body)
+	}
+	theStoreIsEmpty(t, restored)
+}
+
+// The owner changed after the backup: a rotation of the identity names an
+// owner again. The restored machine would obey the backup's owner, so the
+// restore is refused before anything is written, naming the event.
+func TestARestoreIsRefusedWhenOwnershipChangedAfterTheBackup(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	bob := startPeer(t, "bob")
+	machine, ownerSeed := anOwnedMachineWitnessedBy(t, bob)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+
+	keys, err := machine.ownRotationKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, _ := iacrypto.NextKeyDigest(keys.Next)
+	newOwner, _ := keriengine.OwnerSeal("E" + strings.Repeat("N", 43))
+	var seal map[string]interface{}
+	_ = json.Unmarshal(newOwner, &seal)
+	aid := machine.thisIdentityAgentsIdentifier()
+	rotated, err := machine.KeriDriver.RotateToMultisig(aid, []string{keys.Current}, []string{next}, "1", "1",
+		[]interface{}{seal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine.recordOwnRotation(rotated)
+	raw, _ := base64.StdEncoding.DecodeString(rotated.RawBytesB64)
+	if err := bob.takes(t, aid, raw, rotated.Signatures[0]); err != nil {
+		t.Fatal(err)
+	}
+
+	restored := aFreshMachine(t)
+	pointTheBootstrapPoolAt(t, bob.witnessKey, frontOf(t, bob).url)
+	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine))
+	var body struct {
+		Owned recovery.ErrOwnershipChangedSinceBackup `json:"ownership_changed"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &body)
+	if w.Code != http.StatusConflict || body.Owned.At != 1 || body.Owned.Digest == "" {
+		t.Fatalf("a backup from before an ownership change was not refused, naming the event: %d %s", w.Code, w.Body)
+	}
+	theStoreIsEmpty(t, restored)
+}
+
+// A rotation after the backup that one of two witnesses holds, where the
+// threshold is two, is not in force by section 9's rule: the restore waits
+// rather than adopting the longest single copy.
+func TestARestoreDoesNotAdoptARotationTooFewWitnessesHold(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	bob, carol := startPeer(t, "bob"), startPeer(t, "carol")
+	machine, ownerSeed := anOwnedMachineNaming(t, 2, nil, bob, carol)
+	takesTheFounding(t, machine, bob, carol)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+	rotatesAndBobTakesIt(t, machine, bob)
+
+	restored := aFreshMachine(t)
+	pointThePoolAt(t, map[*peerAgent]string{bob: frontOf(t, bob).url, carol: frontOf(t, carol).url})
+	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine))
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "establishment event at 1") {
+		t.Fatalf("a rotation one of two witnesses holds was adopted: %d %s", w.Code, w.Body)
+	}
+	theStoreIsEmpty(t, restored)
+}
+
+// The witness cannot be reached. The restore waits, saying why, and writes
+// nothing; once the witness answers, the same session finishes.
+func TestARestoreWaitsWhileTheWitnessesCannotBeReached(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	bob := startPeer(t, "bob")
+	machine, ownerSeed := anOwnedMachineWitnessedBy(t, bob)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+	writer := writerOf(t, machine)
+
+	restored := aFreshMachine(t)
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	pointTheBootstrapPoolAt(t, bob.witnessKey, gone.URL)
+	w := restoreThrough(t, restored, archive, sealTestMnemonic, writer)
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "answered holding") {
+		t.Fatalf("an unreachable witness did not make the restore wait: %d %s", w.Code, w.Body)
+	}
+	theStoreIsEmpty(t, restored)
+
+	pointTheBootstrapPoolAt(t, bob.witnessKey, frontOf(t, bob).url)
+	if w := activateAgain(t, restored, sealTestMnemonic, writer); w.Code != http.StatusOK {
+		t.Fatalf("once the witness answers the restore does not finish: %d %s", w.Code, w.Body)
+	}
+	if _, err := secureenclave.LoadRootSeed(restored.DataDir); err != nil {
+		t.Fatalf("nothing was restored: %v", err)
+	}
+}
+
+// witnessDigest is the digest a stored event names itself by.
+func witnessDigest(ev store.EventRecord) string {
+	var body struct {
+		D string `json:"d"`
+	}
+	_ = json.Unmarshal([]byte(ev.EventJSON), &body)
+	return body.D
+}
+
+// abandons asks, as the person at this computer, for the restore to be
+// abandoned.
+func abandons(t *testing.T, s *CoreServer, id string, req func(method, path, body string) *http.Request) *httptest.ResponseRecorder {
+	t.Helper()
+	w := httptest.NewRecorder()
+	s.buildRouter().ServeHTTP(w, req("POST", "/api/recovery/sessions/"+id+"/abandon", ""))
+	return w
+}
+
+// A restore waiting for witnesses that will not take its rotation is stuck: it
+// cannot be cancelled and never expires. Abandoned by the person at this
+// computer, after a restart, it puts the machine back as it was: no identity,
+// no events, no seed, the backup settings it had, and no session. Asked from
+// elsewhere it is refused; asked again it finds nothing.
+func TestAStuckRestoreIsAbandonedAndTheMachineIsAsItWas(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	bob := startPeer(t, "bob")
+	front := frontOf(t, bob)
+	machine, ownerSeed := anOwnedMachineWitnessedBy(t, bob)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+
+	restored := aFreshMachine(t)
+	configBefore, _ := restored.backupService().LoadConfig()
+	pointTheBootstrapPoolAt(t, bob.witnessKey, front.url)
+	front.closed.Store(true)
+	if w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine)); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("the restore did not wait: %d %s", w.Code, w.Body)
+	}
+	id := theOnlySession(t, restored).ID
+	if _, err := secureenclave.LoadRootSeed(restored.DataDir); err != nil {
+		t.Fatal("the restore wrote no seed, so abandoning it proves nothing")
+	}
+
+	restartsItsRecoveryService(restored)
+	if w := abandons(t, restored, id, remote); w.Code == http.StatusOK {
+		t.Fatal("an unsigned request from elsewhere abandoned the restore")
+	}
+	// A machine the owner authorised acts for the owner, and still may not.
+	ctlSeed := make([]byte, ed25519.SeedSize)
+	ctlSeed[0] = 42
+	ctlPub := ed25519.NewKeyFromSeed(ctlSeed).Public().(ed25519.PublicKey)
+	ctl := iacrypto.NonTransferableAIDQB64(ctlPub)
+	if _, err := restored.controllers().Grant(ControllerGrant{ControllerAID: ctl, PublicKey: iacrypto.VerkeyQB64(ctlPub),
+		Label: "a laptop", Grade: GradeEnrolled}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	restored.buildRouter().ServeHTTP(w, asThatMachine(t, ctl, "POST", "/api/recovery/sessions/"+id+"/abandon", "",
+		ctlSeed, "", time.Time{}))
+	if w.Code == http.StatusOK {
+		t.Fatal("a controller abandoned the restore")
+	}
+	aid := machine.thisIdentityAgentsIdentifier()
+	if kel, err := restored.KeriDriver.GetKel(aid); err != nil || kel == nil {
+		t.Fatalf("the engine does not hold the restored log, so forgetting it proves nothing: %v", err)
+	}
+	if w := abandons(t, restored, id, local); w.Code != http.StatusOK {
+		t.Fatalf("the person at this computer could not abandon the restore: %d %s", w.Code, w.Body)
+	}
+	theStoreIsEmpty(t, restored)
+	if _, err := restored.KeriDriver.GetKel(aid); err == nil {
+		t.Fatal("the engine still serves the abandoned identity's key log")
+	}
+	if events, _ := restored.DataStore.GetEvents(machine.thisIdentityAgentsIdentifier()); len(events) != 0 {
+		t.Fatalf("%d events left", len(events))
+	}
+	configAfter, _ := restored.backupService().LoadConfig()
+	if a, b := fmt.Sprint(configBefore), fmt.Sprint(configAfter); a != b {
+		t.Fatalf("the backup settings were not put back:\n%s\n%s", a, b)
+	}
+	if _, err := os.Stat(filepath.Join(restored.DataDir, "secureenclave", "root_seed.origin")); !os.IsNotExist(err) {
+		t.Fatalf("the seed's origin record was left: %v", err)
+	}
+	w = httptest.NewRecorder()
+	restored.buildRouter().ServeHTTP(w, local("GET", "/api/recovery/sessions", ""))
+	if strings.Contains(w.Body.String(), id) {
+		t.Fatalf("the session was left: %s", w.Body)
+	}
+	if w := abandons(t, restored, id, local); w.Code != http.StatusNotFound {
+		t.Fatalf("abandoning again: %d %s", w.Code, w.Body)
+	}
+}
+
+// A machine that held an identity before the restore began is never wiped by
+// abandoning it: abandon removes only what a restore wrote onto an empty
+// machine.
+func TestARestoreOnAMachineThatHeldAnIdentityCannotBeAbandoned(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	bob := startPeer(t, "bob")
+	front := frontOf(t, bob)
+	machine, ownerSeed := anOwnedMachineWitnessedBy(t, bob)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+
+	restored := aFreshMachine(t)
+	aMachineThatMayFound(t)
+	if _, err := ensureRootSeed(restored.DataDir); err != nil {
+		t.Fatal(err)
+	}
+	foundedHere(t, restored)
+	pointTheBootstrapPoolAt(t, bob.witnessKey, front.url)
+	front.closed.Store(true)
+	_ = restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine))
+	id := theOnlySession(t, restored).ID
+	if w := abandons(t, restored, id, local); w.Code != http.StatusConflict ||
+		!strings.Contains(w.Body.String(), "held an identity before") {
+		t.Fatalf("a restore over an identity was abandoned: %d %s", w.Code, w.Body)
+	}
+}
+
+// A restore that finished is not there to abandon.
+func TestAFinishedRestoreCannotBeAbandoned(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	machine, ownerSeed := anOwnedMachine(t)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+	restored := aFreshMachine(t)
+	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine))
+	var sess recovery.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &sess)
+	if w.Code != http.StatusOK || sess.ID == "" {
+		t.Fatalf("restore: %d %s", w.Code, w.Body)
+	}
+	if w := abandons(t, restored, sess.ID, local); w.Code != http.StatusNotFound {
+		t.Fatalf("a finished restore was abandoned: %d %s", w.Code, w.Body)
+	}
+	if _, err := restored.identitySigningSeed(); err != nil {
+		t.Fatalf("the finished restore was touched: %v", err)
+	}
+}

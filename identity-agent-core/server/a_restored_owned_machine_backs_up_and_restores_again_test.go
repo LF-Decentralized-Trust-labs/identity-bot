@@ -1,0 +1,659 @@
+package server
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	keri "github.com/grapeid/keri-go"
+
+	"identity-agent-core/backup"
+	"identity-agent-core/drivers"
+	"identity-agent-core/iacrypto"
+	"identity-agent-core/keriengine"
+	"identity-agent-core/login"
+	"identity-agent-core/recovery"
+	"identity-agent-core/secureenclave"
+	"identity-agent-core/secureenclave/seedwraptest"
+	"identity-agent-core/store"
+)
+
+// foundedHere founds s's identity through the founding route, with the keys
+// s's root seed derives at index 0, generations 0 and 1, as a core that holds
+// its own key founds one.
+func foundedHere(t *testing.T, s *CoreServer) string {
+	t.Helper()
+	root, err := secureenclave.LoadRootSeed(s.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := func(gen int) string {
+		seed, err := backup.DerivePairwiseSeed(root, 0, gen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey))
+	}
+	body, _ := json.Marshal(map[string]any{"public_key": key(0), "next_public_key": key(1)})
+	w := httptest.NewRecorder()
+	s.handleInception(w, ownerRequest(http.MethodPost, "/api/inception", bytes.NewReader(body), s))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("founding: %d %s", w.Code, w.Body)
+	}
+	var out struct {
+		AID string `json:"aid"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	return out.AID
+}
+
+// aCoreThatHoldsItsKey is an Identity Agent with a store and an engine that
+// signs, before any root seed is given to it.
+func aCoreThatHoldsItsKey(t *testing.T) *CoreServer {
+	t.Helper()
+	aMachineThatMayFound(t)
+	s := newAuthTestServer(t)
+	ds, err := store.NewSQLiteStore(s.DataDir)
+	if err != nil {
+		t.Skipf("data store unavailable: %v", err)
+	}
+	t.Cleanup(func() { ds.Close() })
+	s.DataStore = ds
+	s.EventHub = NewEventHub()
+	s.KeriDriver = keriengine.New()
+	s.engineSigns()
+	endsItsBackgroundWork(t, s)
+	return s
+}
+
+// anOwnedMachine is an organisation's Identity Agent on a machine: a root seed
+// of the machine's own, an identity founded from it, an owner sealed in, the
+// owner's key to seal backups to, and one credential. The owner's recovery
+// phrase is sealTestMnemonic; the owner signs requests with the seed
+// sealTestOwner returns.
+func anOwnedMachine(t *testing.T) (s *CoreServer, ownerSeed []byte) {
+	t.Helper()
+	s = aCoreThatHoldsItsKey(t)
+	if _, err := ensureRootSeed(s.DataDir); err != nil {
+		t.Fatal(err)
+	}
+	foundedHere(t, s)
+	ownerSeed, _ = sealTestOwner(t, s)
+	ownerPhraseSeed, err := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := backup.DeriveSealPublicKey(ownerPhraseSeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.recordBackupSealKeys([]string{backup.EncodeB64(pub)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DataStore.SaveCredential(store.CredentialRecord{
+		SAID: "ECREDENTIALKEPT", IssuerAID: "EISSUEROFTHECREDENTIAL", HolderAID: s.thisIdentityAgentsIdentifier(),
+		Status: "issued", Format: "acdc", CredentialType: "membership",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return s, ownerSeed
+}
+
+// aPersonsOwnIdentity is a person's identity on their own computer: the root
+// seed their words produce, given through the route a phone gives it, and an
+// identity founded from it.
+func aPersonsOwnIdentity(t *testing.T) *CoreServer {
+	t.Helper()
+	s := aCoreThatHoldsItsKey(t)
+	// The root-seed route asks this machine's own key protection, which a
+	// test cannot rely on: a container reports hardware it cannot use. It
+	// answers as a machine that can protect the seed.
+	keyProtectionAnswers(t, secureenclave.Capability{Status: secureenclave.Usable, Kind: secureenclave.KindTPM2})
+	phraseSeed, err := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	s.buildRouter().ServeHTTP(w, local("POST", "/api/keystore/root-seed",
+		`{"seed_b64":"`+base64.StdEncoding.EncodeToString(phraseSeed)+`"}`))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("setting the person's root seed: %d %s", w.Code, w.Body)
+	}
+	foundedHere(t, s)
+	return s
+}
+
+// meetsAContact has s meet a contact through its address, as every contact is
+// met: s mints its own pairwise identity for it from its root seed.
+func meetsAContact(t *testing.T, s *CoreServer) *store.ContactRecord {
+	t.Helper()
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	peer := keriengine.New()
+	signer, _ := keri.GenerateSigner(true)
+	next, _ := keri.GenerateSigner(true)
+	key, _ := signer.PublicKey()
+	nextKey, _ := next.PublicKey()
+	icp, err := peer.Incept(drivers.InceptionRequest{
+		PublicKey: key, NextPublicKey: nextKey, Name: "peer", Sign: signingWith(signer),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kel, _ := peer.GetKel("peer")
+	srv := aPeerServing(t, icp.AID, key, kel.KEL)
+	c, _, err := s.EnsureKeriContact(srv.URL + "/oobi/" + icp.AID)
+	if err != nil {
+		t.Fatalf("meeting a contact: %v", err)
+	}
+	if c.RelationshipAID == "" {
+		t.Fatal("no pairwise identity was minted for the contact")
+	}
+	return c
+}
+
+// sendsTo has s's schedule send its backups to a folder.
+func sendsTo(t *testing.T, s *CoreServer) string {
+	t.Helper()
+	dest := t.TempDir()
+	cfg, _ := s.backupService().LoadConfig()
+	cfg.Enabled = true
+	cfg.Destinations = []backup.Destination{{ID: "d", Type: backup.DestLocalPath, Enabled: true, LocalPath: dest}}
+	if err := s.backupService().SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	return dest
+}
+
+// aScheduledArchive is the newest archive s's schedule sends, asked for by its
+// owner.
+func aScheduledArchive(t *testing.T, s *CoreServer, ownerSeed []byte) []byte {
+	t.Helper()
+	dest := sendsTo(t, s)
+	target := s.thisIdentityAgentsIdentifier()
+	got := scheduledArchivesIn(t, s, s.buildRouter(), func() *http.Request {
+		resetSeenSignatures(t)
+		return signedFor(t, target, "POST", "/api/backup/trigger", "", ownerSeed, time.Now())
+	}, dest)
+	return got[len(got)-1]
+}
+
+// aFreshMachine is a new Identity Agent as it starts: built by New, with an
+// empty store, on a machine able to hold a root seed.
+func aFreshMachine(t *testing.T) *CoreServer {
+	t.Helper()
+	s, err := New(Config{DataDir: t.TempDir(), Port: 0, EntityType: "individual", LocalOwnerSecret: testOwnerSecret})
+	if err != nil {
+		t.Skipf("a core could not be started: %v", err)
+	}
+	t.Cleanup(s.Stop)
+	return s
+}
+
+// restoreThrough runs a recovery on s with exactly the calls a client makes, in
+// order: verify, start, read the session, and, once the waiting period has
+// passed on s's clock, activate. Nothing is marked by hand. It returns the
+// first answer that is not a success, or activate's. writer is the machine's
+// backup signing key, which the owner's device recorded when it paired the
+// machine; nil for an archive marked from the words.
+func restoreThrough(t *testing.T, s *CoreServer, archive []byte, mnemonic string, writer []byte) *httptest.ResponseRecorder {
+	t.Helper()
+	router := s.buildRouter()
+	call := func(method, path string, body map[string]any) *httptest.ResponseRecorder {
+		raw := ""
+		if body != nil {
+			b, _ := json.Marshal(body)
+			raw = string(b)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, local(method, path, raw))
+		return w
+	}
+	opening := map[string]any{"archive_b64": base64.StdEncoding.EncodeToString(archive), "mnemonic": mnemonic}
+	finishing := map[string]any{"mnemonic": mnemonic}
+	if writer != nil {
+		opening["expected_writer_key_b64"] = base64.StdEncoding.EncodeToString(writer)
+		finishing["expected_writer_key_b64"] = base64.StdEncoding.EncodeToString(writer)
+	}
+	if w := call("POST", "/api/recovery/verify", opening); w.Code != http.StatusOK {
+		return w
+	}
+	w := call("POST", "/api/recovery/start", opening)
+	if w.Code != http.StatusCreated {
+		return w
+	}
+	var sess recovery.Session
+	if err := json.Unmarshal(w.Body.Bytes(), &sess); err != nil {
+		t.Fatal(err)
+	}
+	if w := call("GET", "/api/recovery/sessions/"+sess.ID, nil); w.Code != http.StatusOK {
+		return w
+	}
+	// The wait, passed on this Identity Agent's clock: the one thing changed
+	// here, and only the time.
+	s.recoveryService().CancelGate.Now = func() time.Time { return time.Now().Add(96 * time.Hour) }
+	return call("POST", "/api/recovery/sessions/"+sess.ID+"/activate", finishing)
+}
+
+// rotatedOnceByTheRestore fails unless after's identity is before's carried
+// one recovery rotation further: a signed rotation at the next place,
+// revealing the key before's last event committed to, which after now signs
+// with and which verifies under the identity's key.
+func rotatedOnceByTheRestore(t *testing.T, before, after *CoreServer) {
+	t.Helper()
+	was, _ := before.DataStore.GetIdentity()
+	now, _ := after.DataStore.GetIdentity()
+	if now == nil || now.AID != was.AID {
+		t.Fatalf("restored %+v, want %s", now, was.AID)
+	}
+	if got := iacrypto.Blake3QB64Must([]byte(now.PublicKey)); got != was.NextKeyDigest {
+		t.Fatalf("the key in force %s is not the one the archived identity committed to", now.PublicKey)
+	}
+	if now.KeyGeneration != was.KeyGeneration+1 {
+		t.Fatalf("restored at generation %d, want %d", now.KeyGeneration, was.KeyGeneration+1)
+	}
+	events, _ := after.DataStore.GetEvents(now.AID)
+	wasEvents, _ := before.DataStore.GetEvents(was.AID)
+	if len(events) != len(wasEvents)+1 {
+		t.Fatalf("%d events after the restore, want %d", len(events), len(wasEvents)+1)
+	}
+	last := events[len(events)-1]
+	if last.EventType != "rot" || last.SequenceNumber != len(wasEvents) || len(last.Signatures) == 0 {
+		t.Fatalf("the restore's rotation is not a signed rotation at %d: %+v", len(wasEvents), last)
+	}
+	seed, err := after.identitySigningSeed()
+	if err != nil {
+		t.Fatalf("the restored Identity Agent cannot sign as its identity: %v", err)
+	}
+	pub, err := login.DecodeVerkey(now.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := []byte("signed after a restore")
+	if !ed25519.Verify(pub, msg, ed25519.Sign(ed25519.NewKeyFromSeed(seed), msg)) {
+		t.Fatal("what the restored key signs does not verify under the identity's key")
+	}
+}
+
+// An owned machine is backed up, restored onto a fresh machine with its
+// owner's phrase, backed up again there, and that second archive restores with
+// the owner's phrase too. A restore once recorded the machine's own seed as
+// one the owner's words reproduce, so every later archive was marked as
+// written from recovery words nobody holds, and refused.
+func TestARestoredOwnedMachineCanBeBackedUpAndRestoredAgain(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	machine, ownerSeed := anOwnedMachine(t)
+	writer := writerOf(t, machine)
+	first := aScheduledArchive(t, machine, ownerSeed)
+
+	restored := aFreshMachine(t)
+	if w := restoreThrough(t, restored, first, sealTestMnemonic, writer); w.Code != http.StatusOK {
+		t.Fatalf("the owner could not restore the machine: %d %s", w.Code, w.Body)
+	}
+	if secureenclave.SeedCameFromAPhrase(restored.DataDir) {
+		t.Fatal("the machine's own seed is recorded as one the owner's words reproduce")
+	}
+
+	second := aScheduledArchive(t, restored, ownerSeed)
+	again := aFreshMachine(t)
+	if w := restoreThrough(t, again, second, sealTestMnemonic, writerOf(t, restored)); w.Code != http.StatusOK {
+		t.Fatalf("the owner could not restore the restored machine's next archive: %d %s", w.Code, w.Body)
+	}
+	// The next archive carries the rotated keys: restoring it reveals the
+	// key the first restore's rotation committed to.
+	rotatedOnceByTheRestore(t, restored, again)
+}
+
+// An owned machine that has met a contact is backed up and restored with its
+// owner's phrase. Its pairwise identities derive from the machine's own seed,
+// carried in the archive, and not from the owner's phrase, so the check that
+// the restored seed reproduces them must use that seed. It used the phrase's,
+// and compared what it derived with the contact's own key rather than this
+// machine's pairwise key, so a good archive was refused.
+func TestAnOwnedMachineThatHasMetAContactRestoresWithItsOwnersPhrase(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	machine, ownerSeed := anOwnedMachine(t)
+	c := meetsAContact(t, machine)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+
+	restored := aFreshMachine(t)
+	body, _ := json.Marshal(map[string]any{
+		"archive_b64": base64.StdEncoding.EncodeToString(archive), "mnemonic": sealTestMnemonic,
+		"expected_writer_key_b64": base64.StdEncoding.EncodeToString(writerOf(t, machine)),
+	})
+	w := httptest.NewRecorder()
+	restored.buildRouter().ServeHTTP(w, local("POST", "/api/recovery/verify", string(body)))
+	var verified recovery.VerifyResponse
+	_ = json.Unmarshal(w.Body.Bytes(), &verified)
+	if w.Code != http.StatusOK || len(verified.PairwiseChecks) != 1 ||
+		verified.PairwiseChecks[0].PairwiseAID != c.RelationshipAID || len(verified.PairwiseUnchecked) != 0 {
+		t.Fatalf("the contact's pairwise identity was not checked: %d %s", w.Code, w.Body)
+	}
+	if w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine)); w.Code != http.StatusOK {
+		t.Fatalf("the owner could not restore a machine that has met a contact: %d %s", w.Code, w.Body)
+	}
+	got, err := restored.DataStore.GetContact(c.AID)
+	if err != nil || got == nil || got.RelationshipAID != c.RelationshipAID || got.RelationshipIndex != c.RelationshipIndex {
+		t.Fatalf("the contact did not come back as it was: %+v %v", got, err)
+	}
+}
+
+// After an owned machine is restored onto a fresh store with its owner's
+// phrase it is the same Identity Agent: the same identifier, signing with the
+// restored keys; the same owner, whose signed requests it accepts; its
+// credential and contact; and its next scheduled archive is sealed to its
+// owners alone and verified at creation.
+func TestAnOwnedMachineRestoredOnAFreshStoreIsTheSameIdentityAgent(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	machine, ownerSeed := anOwnedMachine(t)
+	c := meetsAContact(t, machine)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+
+	restored := aFreshMachine(t)
+	var volumeGivenTo []string
+	restored.volumeRecovery = func(keys []string) error { volumeGivenTo = keys; return nil }
+	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine))
+	if w.Code != http.StatusOK {
+		t.Fatalf("the owner could not restore the machine: %d %s", w.Code, w.Body)
+	}
+
+	// The owners are given a way back into the encrypted volume, with the
+	// restored keys, as adoption gives them one.
+	cfg, _ := restored.backupService().LoadConfig()
+	if len(volumeGivenTo) == 0 || strings.Join(volumeGivenTo, ",") != strings.Join(cfg.SealToPublicKeysB64, ",") {
+		t.Fatalf("the volume was given to %v, want %v", volumeGivenTo, cfg.SealToPublicKeysB64)
+	}
+	// What the restore could not bring back is said, at the end of the
+	// restore and in status, until it is given again.
+	var sess recovery.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &sess)
+	if !strings.Contains(strings.Join(sess.Warnings, " "), backup.SetAgainDestinations) {
+		t.Fatalf("the restore did not say what it left out: %v", sess.Warnings)
+	}
+	// This identity names no witnesses, so the restore says its rotation is
+	// held here only, and has nobody's receipts to wait for.
+	if !strings.Contains(strings.Join(sess.Warnings, " "), "names no witnesses") {
+		t.Fatalf("the restore did not say the identity names no witnesses: %v", sess.Warnings)
+	}
+	if st, _ := restored.backupService().Status(); strings.Join(st.SetAgainAfterRestore, ",") !=
+		backup.SetAgainDestinations+","+backup.SetAgainSchedule {
+		t.Fatalf("status says %v must be set again", st.SetAgainAfterRestore)
+	}
+
+	// The same identifier, rotated once by the restore, and it signs with
+	// the key the rotation revealed.
+	aid := restored.thisIdentityAgentsIdentifier()
+	if aid == "" || aid != machine.thisIdentityAgentsIdentifier() {
+		t.Fatalf("restored as %q, want %q", aid, machine.thisIdentityAgentsIdentifier())
+	}
+	rotatedOnceByTheRestore(t, machine, restored)
+	if !bytes.Equal(writerOf(t, restored), writerOf(t, machine)) {
+		t.Fatal("the restored machine signs its backups with a different key than its owner recorded")
+	}
+
+	// The owner seal is intact, and the owner's signed request is accepted.
+	before, _ := machine.sealedOwnerAuthority()
+	after, err := restored.sealedOwnerAuthority()
+	if err != nil || after.AID != before.AID || after.PublicKey != before.PublicKey {
+		t.Fatalf("the owner seal did not come back: %+v %v", after, err)
+	}
+	router := restored.buildRouter()
+	resetSeenSignatures(t)
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, signedFor(t, aid, "GET", "/api/backup/status", "", ownerSeed, time.Now()))
+	if w.Code != http.StatusOK {
+		t.Fatalf("the owner's signed request was refused: %d %s", w.Code, w.Body)
+	}
+	strangerSeed, _ := signingPair(t, 90)
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, signedFor(t, aid, "GET", "/api/backup/status", "", strangerSeed, time.Now()))
+	if w.Code == http.StatusOK {
+		t.Fatal("a request signed by somebody else was accepted as the owner's")
+	}
+
+	// The credential and the contact survive.
+	if cred, err := restored.DataStore.GetCredential("ECREDENTIALKEPT"); err != nil || cred == nil {
+		t.Fatalf("the credential did not survive: %v", err)
+	}
+	got, err := restored.DataStore.GetContact(c.AID)
+	if err != nil || got == nil || got.RelationshipAID != c.RelationshipAID || got.PublicKey != c.PublicKey {
+		t.Fatalf("the contact did not survive: %+v %v", got, err)
+	}
+
+	// The next scheduled archive is sealed to the owners alone, the machine's
+	// seed does not open it, the owner's phrase does, and it was verified at
+	// creation.
+	next := aScheduledArchive(t, restored, ownerSeed)
+	arch, err := backup.DecodeArchive(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !backup.OnlyOwnersCanOpen(arch.Manifest) {
+		t.Fatalf("the restored machine sent an archive with another way in: %+v", arch.Manifest.KeySlots)
+	}
+	machineSeed, _ := secureenclave.LoadRootSeed(restored.DataDir)
+	if _, _, err := backup.OpenArchive(next, backup.OpenRequest{BIP39Seed: machineSeed}); err == nil {
+		t.Fatal("the restored machine's own seed opens what it sent")
+	}
+	if _, err := recovery.RestoreFromArchive(next, recovery.OpenRequest{
+		Mnemonic: sealTestMnemonic, ExpectedWriterKey: writerOf(t, restored),
+	}); err != nil {
+		t.Fatalf("the owner's phrase does not open the next archive: %v", err)
+	}
+	st, err := restored.backupService().Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.SetAgainAfterRestore) != 0 {
+		t.Fatalf("given its destination and schedule again, status still asks for %v", st.SetAgainAfterRestore)
+	}
+	if st.LastVerifiedAt == "" || st.VerifiedBy != backup.VerifiedByContentKeyAtCreation {
+		t.Fatalf("the next archive was verified at %q by %q", st.LastVerifiedAt, st.VerifiedBy)
+	}
+}
+
+// otherWords are a valid recovery phrase that is not the owner's.
+const otherWords = "legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title"
+
+// theStoreIsEmpty fails unless s holds no identity, no root seed, no contact
+// and no credential.
+func theStoreIsEmpty(t *testing.T, s *CoreServer) {
+	t.Helper()
+	if id, _ := s.DataStore.GetIdentity(); id != nil {
+		t.Fatalf("an identity was written: %+v", id)
+	}
+	if _, err := secureenclave.LoadRootSeed(s.DataDir); !errors.Is(err, secureenclave.ErrNoRootSeed) {
+		t.Fatalf("a root seed was written: %v", err)
+	}
+	if cs, _ := s.DataStore.GetContacts(); len(cs) != 0 {
+		t.Fatalf("%d contacts were written", len(cs))
+	}
+	if cr, _ := s.DataStore.GetCredentials(); len(cr) != 0 {
+		t.Fatalf("%d credentials were written", len(cr))
+	}
+}
+
+// A restore with words that are not an owner's is refused, saying the words
+// do not open the archive, and the fresh machine is left empty: whether the
+// wrong words come at the start or only at the end, after the wait.
+func TestAWrongPhraseRestoresNothingOntoAFreshMachine(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	machine, ownerSeed := anOwnedMachine(t)
+	meetsAContact(t, machine)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+	writer := writerOf(t, machine)
+
+	atTheStart := aFreshMachine(t)
+	w := restoreThrough(t, atTheStart, archive, otherWords, writer)
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "archive open failed") {
+		t.Fatalf("other words were not refused clearly at the start: %d %s", w.Code, w.Body)
+	}
+	theStoreIsEmpty(t, atTheStart)
+
+	atTheEnd := aFreshMachine(t)
+	router := atTheEnd.buildRouter()
+	body, _ := json.Marshal(map[string]any{
+		"archive_b64":             base64.StdEncoding.EncodeToString(archive),
+		"mnemonic":                sealTestMnemonic,
+		"expected_writer_key_b64": base64.StdEncoding.EncodeToString(writer),
+	})
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, local("POST", "/api/recovery/start", string(body)))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("start: %d %s", w.Code, w.Body)
+	}
+	var sess recovery.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &sess)
+	atTheEnd.recoveryService().CancelGate.Now = func() time.Time { return time.Now().Add(96 * time.Hour) }
+	body, _ = json.Marshal(map[string]any{
+		"mnemonic":                otherWords,
+		"expected_writer_key_b64": base64.StdEncoding.EncodeToString(writer),
+	})
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, local("POST", "/api/recovery/sessions/"+sess.ID+"/activate", string(body)))
+	if w.Code == http.StatusOK || !strings.Contains(w.Body.String(), "those words do not open this archive") {
+		t.Fatalf("other words were not refused clearly at the end: %d %s", w.Code, w.Body)
+	}
+	theStoreIsEmpty(t, atTheEnd)
+}
+
+// A person's own identity, whose root seed their words produce, is restored
+// exactly as before: the seed is recorded as from the phrase, nothing is
+// recorded to seal backups to, and the next archive is marked from the words
+// and restores with them.
+func TestAPersonsOwnIdentityIsRestoredFromTheirPhraseAsBefore(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	person := aPersonsOwnIdentity(t)
+	c := meetsAContact(t, person)
+
+	archiveOf := func(s *CoreServer) []byte {
+		t.Helper()
+		dest := sendsTo(t, s)
+		got := scheduledArchivesIn(t, s, s.buildRouter(), func() *http.Request {
+			return local("POST", "/api/backup/trigger", "")
+		}, dest)
+		return got[len(got)-1]
+	}
+	first := archiveOf(person)
+
+	restored := aFreshMachine(t)
+	if w := restoreThrough(t, restored, first, sealTestMnemonic, writerOf(t, person)); w.Code != http.StatusOK {
+		t.Fatalf("the person could not restore their identity: %d %s", w.Code, w.Body)
+	}
+	rotatedOnceByTheRestore(t, person, restored)
+	if !secureenclave.SeedCameFromAPhrase(restored.DataDir) {
+		t.Fatal("a person's own seed is not recorded as the one their words produce")
+	}
+	if cfg, _ := restored.backupService().LoadConfig(); len(cfg.SealToPublicKeysB64) != 0 {
+		t.Fatalf("a person's own identity was given keys to seal to: %v", cfg.SealToPublicKeysB64)
+	}
+	if got, _ := restored.DataStore.GetContact(c.AID); got == nil || got.RelationshipAID != c.RelationshipAID {
+		t.Fatalf("the contact did not come back: %+v", got)
+	}
+
+	second := archiveOf(restored)
+	arch, err := backup.DecodeArchive(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if arch.Manifest.WrittenBy != backup.WrittenBySeed {
+		t.Fatalf("the next archive is marked %q, not from the words", arch.Manifest.WrittenBy)
+	}
+	again := aFreshMachine(t)
+	if w := restoreThrough(t, again, second, sealTestMnemonic, nil); w.Code != http.StatusOK {
+		t.Fatalf("the person could not restore their next archive: %d %s", w.Code, w.Body)
+	}
+	rotatedOnceByTheRestore(t, restored, again)
+}
+
+// Where the identity's key is held by the app that signs for it, the core
+// cannot sign a rotation, so the restore completes without making one and says
+// so: that app rotates through prepare and commit, as it makes every event.
+func TestARestoreWhoseKeyTheAppHoldsCompletesWithoutARotationHere(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	person := aPersonsOwnIdentity(t)
+	id, _ := person.DataStore.GetIdentity()
+	id.HandedOver = true
+	if err := person.DataStore.SaveIdentity(*id); err != nil {
+		t.Fatal(err)
+	}
+	dest := sendsTo(t, person)
+	archives := scheduledArchivesIn(t, person, person.buildRouter(), func() *http.Request {
+		return local("POST", "/api/backup/trigger", "")
+	}, dest)
+
+	restored := aFreshMachine(t)
+	w := restoreThrough(t, restored, archives[len(archives)-1], sealTestMnemonic, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("the restore did not complete: %d %s", w.Code, w.Body)
+	}
+	var sess recovery.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &sess)
+	if sess.State != recovery.SessionActivated || sess.RotationDone {
+		t.Fatalf("the session says %q, rotation done %v", sess.State, sess.RotationDone)
+	}
+	before, _ := person.DataStore.GetEvents(id.AID)
+	after, _ := restored.DataStore.GetEvents(id.AID)
+	if len(after) != len(before) {
+		t.Fatalf("an event was added for a key held elsewhere: %d, want %d", len(after), len(before))
+	}
+}
+
+// An owned machine with two owners' keys to seal to is restored by one of
+// them. Both keys come back, so the machine's next archive is sealed to both
+// and the other owner's words restore it.
+func TestEveryOwnersSealKeyComesBackWithARestore(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	machine, ownerSeed := anOwnedMachine(t)
+	keyOf := func(words string) string {
+		seed, _ := backup.MnemonicToBIP39Seed(words, "")
+		pub, err := backup.DeriveSealPublicKey(seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return backup.EncodeB64(pub)
+	}
+	both := []string{keyOf(sealTestMnemonic), keyOf(otherWords)}
+	if err := machine.recordBackupSealKeys(both); err != nil {
+		t.Fatal(err)
+	}
+	archive := aScheduledArchive(t, machine, ownerSeed)
+
+	restored := aFreshMachine(t)
+	if w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine)); w.Code != http.StatusOK {
+		t.Fatalf("the owner could not restore the machine: %d %s", w.Code, w.Body)
+	}
+	cfg, _ := restored.backupService().LoadConfig()
+	if strings.Join(cfg.SealToPublicKeysB64, ",") != strings.Join(both, ",") {
+		t.Fatalf("restored seal keys %v, want %v", cfg.SealToPublicKeysB64, both)
+	}
+	next := aScheduledArchive(t, restored, ownerSeed)
+	again := aFreshMachine(t)
+	if w := restoreThrough(t, again, next, otherWords, writerOf(t, restored)); w.Code != http.StatusOK {
+		t.Fatalf("the other owner could not restore the restored machine: %d %s", w.Code, w.Body)
+	}
+}
+
+// A machine that cannot protect a root seed (no key hardware it can use, or
+// no wrapper) is refused the restore, with the root-seed refusal and its
+// reason, and nothing is written: the same rule the root-seed route applies.
+func TestARestoreOntoAMachineThatCannotHoldASeedIsRefusedAndWritesNothing(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	machine, ownerSeed := anOwnedMachine(t)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+
+	restored := aFreshMachine(t)
+	seedwraptest.ThisMachineCannot(t, secureenclave.Capability{Status: secureenclave.Present,
+		Kind: secureenclave.KindTPM2, Reason: "device_node_missing"}, false)
+	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine))
+	if w.Code != http.StatusPreconditionFailed || !strings.Contains(w.Body.String(), "root_seed_refused") {
+		t.Fatalf("a machine that cannot hold a seed was not refused plainly: %d %s", w.Code, w.Body)
+	}
+	theStoreIsEmpty(t, restored)
+}

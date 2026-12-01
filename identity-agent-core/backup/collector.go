@@ -147,6 +147,12 @@ func (c *Collector) collectTier1(bundle *PayloadBundle) error {
 		return fmt.Errorf("root seed: the backup was not made, because the seed it must carry could not be read: %w", err)
 	}
 
+	// Who this Identity Agent's backups are sealed to, so a restore onto a
+	// fresh store seals to the same owners.
+	if err := c.collectSealRecipients(bundle); err != nil {
+		return err
+	}
+
 	// What this identity chose about being coerced, in tier 1.
 	//
 	// It lived only in the tier-3 sweep, which nothing requests: the default
