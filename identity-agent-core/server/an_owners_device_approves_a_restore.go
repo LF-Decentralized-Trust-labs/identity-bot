@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -35,8 +36,11 @@ import (
 	keri "github.com/grapeid/keri-go"
 
 	"identity-agent-core/backup"
+	"identity-agent-core/didcomm"
 	"identity-agent-core/drivers"
+	"identity-agent-core/endpointrecord"
 	"identity-agent-core/iacrypto"
+	"identity-agent-core/internal/boundedread"
 	"identity-agent-core/login"
 	"identity-agent-core/ownership"
 	"identity-agent-core/secureenclave"
@@ -53,7 +57,11 @@ type restoreLook struct {
 	owner      store.MachineOwnerIdentity
 	contentKey []byte
 	witnessed  backup.KeyLogPlace
-	created    time.Time
+	// measurement and development are what the machine's report said, for the
+	// record of where the identity runs once it is live.
+	measurement string
+	development bool
+	created     time.Time
 }
 
 var restoreLooksOf sync.Map // *CoreServer -> *sync.Map of id -> *restoreLook
@@ -91,6 +99,10 @@ type restoreConsent struct {
 	// a development build goes on without one; a production build refuses
 	// (tcb_policy_missing).
 	FirmwareNotChecked bool `json:"firmware_not_checked,omitempty"`
+	// RunningNotChecked is, for a restore that goes live, that this device
+	// holds no address for the identity, so it could not ask whether the
+	// identity still answers there: the person must say it has stopped.
+	RunningNotChecked bool `json:"running_not_checked,omitempty"`
 }
 
 func (s *CoreServer) handleRestoreLook(w http.ResponseWriter, r *http.Request) {
@@ -212,9 +224,18 @@ func (s *CoreServer) lookAtARestore(code string) (*restoreLook, *restoreConsent,
 		return look, nil, refusedAs("writer_key_mismatch", "the archive's writer key is not the one recorded for this identity")
 	}
 
-	// Step 6, M still running, is for a restore that goes live only.
-	if offer.Purpose != restoreRoleCheck && !deviceGoesOnWithARestoreForATest {
-		return look, nil, refusedAs("restore_stage_not_built", "a restore that goes live is not built yet")
+	// Step 6, for a restore that goes live: the identity must not answer at
+	// the address this device holds for it. A probe, not a proof: an address
+	// a network attacker hides answers nothing either (ADR-029 Amendment 6).
+	runningNotChecked := false
+	if offer.Purpose == restoreRoleRestore {
+		address := s.recordedAddressOf(m.IdentityAID)
+		switch {
+		case address == "":
+			runningNotChecked = true
+		case addressProvesTheKey(address, m.IdentityAID, records) == nil:
+			return look, nil, refusedAs("still_running", "%s proved the identity's key in force", address)
+		}
 	}
 
 	// Step 7: it can open.
@@ -247,6 +268,8 @@ func (s *CoreServer) lookAtARestore(code string) (*restoreLook, *restoreConsent,
 	if _, has := s.minimumTCB(report.Measurement); !has {
 		consent.FirmwareNotChecked = true
 	}
+	consent.RunningNotChecked = runningNotChecked
+	look.measurement, look.development = report.MeasurementHex(), report.DebugAllowed()
 	if newest := s.newestArchiveSeen(m.IdentityAID); newest != "" && newest > m.CreatedAt {
 		consent.NewerArchiveSeen = newest
 	}
@@ -424,7 +447,8 @@ func (s *CoreServer) handleRestoreDeviceApprove(w http.ResponseWriter, r *http.R
 	defer resp.Body.Close()
 	answer, _ := io.ReadAll(io.LimitReader(resp.Body, maxRestoreRequest))
 	approved := &restoreLook{ID: look.ID, origin: look.origin, offer: look.offer, manifest: look.manifest,
-		owner: look.owner, witnessed: look.witnessed, created: time.Now()}
+		owner: look.owner, witnessed: look.witnessed, created: time.Now(),
+		measurement: look.measurement, development: look.development}
 	s.restoreLooks().Store("approved:"+look.offer.ExchangeID, approved)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(resp.StatusCode)
@@ -583,6 +607,15 @@ func (s *CoreServer) handleRestoreDeviceOutcome(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusBadGateway, "No signed answer", err.Error())
 		return
 	}
+	if state == restoreStateLive {
+		// Believed only once the new address proves the identity's key in
+		// force (ADR-087 decision 5); then this device's record of where the
+		// identity runs moves there.
+		if err := s.theRestoredIdentityAnswersThere(look); err != nil {
+			writeJSON(w, map[string]any{"state": restoreStateRestoring, "code": "", "waiting": err.Error()})
+			return
+		}
+	}
 	if state == restoreStatePassed || state == restoreStateLive {
 		s.recordArchiveSeen(look.manifest.IdentityAID, look.manifest.CreatedAt)
 		s.restoreLooks().Delete("approved:" + body.ExchangeID)
@@ -699,6 +732,87 @@ func judgeTheOffer(offer restoreOffer, now time.Time) (*backup.Manifest, string,
 	return &arch.Manifest, binding, nil
 }
 
-// deviceGoesOnWithARestoreForATest lets a test take a restore that goes live
-// past the device, to see the machine refuse it. False outside tests.
-var deviceGoesOnWithARestoreForATest bool
+// recordedAddressOf is where this device last knew an Identity Agent to run.
+func (s *CoreServer) recordedAddressOf(m string) string {
+	agents, err := s.DataStore.ListAdoptedAgents()
+	if err != nil {
+		return ""
+	}
+	for _, a := range agents {
+		if a.AID == m {
+			return a.URL
+		}
+	}
+	return ""
+}
+
+// addressProvesTheKey asks address to prove it holds aid's key in force, as
+// records (aid's verified log) put it.
+func addressProvesTheKey(address, aid string, records []map[string]interface{}) error {
+	origin, err := endpointrecord.OriginOf(address)
+	if err != nil {
+		return err
+	}
+	var events []map[string]interface{}
+	key := ""
+	for _, rec := range records {
+		raw, err := drivers.DecodeRawBytes(fmt.Sprint(rec["raw_bytes_b64"]))
+		if err != nil {
+			return err
+		}
+		var ev map[string]interface{}
+		if err := json.Unmarshal(raw, &ev); err != nil {
+			return err
+		}
+		events = append(events, ev)
+		if e := recordEvent(rec); (e.T == "icp" || e.T == "rot" || e.T == "dip" || e.T == "drt") && len(e.K) > 0 {
+			key = e.K[0]
+		}
+	}
+	challenge := randomB64url()
+	q := url.Values{"aid": {aid}, "origin": {origin}, "challenge": {challenge}}
+	resp, err := restoreHTTP.Get(address + "/api/identity/proof?" + q.Encode())
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("the address answered %d", resp.StatusCode)
+	}
+	var proof didcomm.KeyProof
+	if err := boundedread.Decode(resp.Body, boundedread.Document, &proof); err != nil {
+		return err
+	}
+	return didcomm.CheckKeyProof(&proof, aid, origin, challenge, events, key, time.Now())
+}
+
+// theRestoredIdentityAnswersThere checks the restored identity's new address
+// proves its key in force, read again from its witnesses, and moves this
+// device's record of it there.
+func (s *CoreServer) theRestoredIdentityAnswersThere(look *restoreLook) error {
+	m := look.manifest.IdentityAID
+	start, err := s.whereTheIdentityStarted(m)
+	if err != nil {
+		return err
+	}
+	witnessed, err := s.readTheWitnessedLog(m, start, 1, len(start))
+	if err != nil {
+		return err
+	}
+	records := append(start, witnessed.beyond...)
+	if err := addressProvesTheKey(look.origin, m, records); err != nil {
+		return fmt.Errorf("the new address does not yet prove the identity's key: %w", err)
+	}
+	agents, err := s.DataStore.ListAdoptedAgents()
+	if err != nil {
+		return err
+	}
+	for _, a := range agents {
+		if a.AID != m {
+			continue
+		}
+		a.URL, a.Measurement, a.Sealed = look.origin, look.measurement, !look.development
+		return s.DataStore.SaveAdoptedAgent(a)
+	}
+	return nil
+}

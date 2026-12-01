@@ -31,6 +31,11 @@ import (
 // an anonymous caller cannot make it mint any (the same bound as
 // handleGetDIDCommDID's).
 func (s *CoreServer) handleIdentityProof(w http.ResponseWriter, r *http.Request) {
+	// Not as an identity a restore is still bringing back (ADR-029
+	// Amendment 8): until its rotation is receipted, nothing proves its key.
+	if s.refuseToAnswerAsTheIdentityYet(w) {
+		return
+	}
 	if !s.proofLimiter.allow(clientIP(r)) {
 		w.Header().Set("Retry-After", "1")
 		jsonError(w, "too many requests from this address", http.StatusTooManyRequests)

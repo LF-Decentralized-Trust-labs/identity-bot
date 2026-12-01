@@ -19,6 +19,7 @@ package server
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -87,6 +88,7 @@ type restoreRun struct {
 	id, kind, origin, expiresAt string
 	expect                      restoreExpectation
 	header                      []byte
+	raw                         []byte
 	headerDigest                string
 	arch                        *backup.ArchiveFile
 	restoreKey                  kem.PrivateKey
@@ -284,10 +286,15 @@ func (s *CoreServer) beginRestore(expect restoreExpectation, raw []byte) (*resto
 	if err != nil {
 		return nil, refusedAs("internal", "%v", err)
 	}
-	signing, err := secureenclave.BackupSigningPublicKey(s.DataDir)
+	signingKey, err := secureenclave.BackupSigningKey(s.DataDir)
 	if err != nil {
 		return nil, refusedAs("internal", "this machine cannot say what it signs with: %v", err)
 	}
+	signing := signingKey.Public().(ed25519.PublicKey)
+	// Kept with the exchange: a restore's import replaces the seed this key
+	// comes from, and its answers stay signed by the key its offer attested.
+	statusKey := append([]byte(nil), signingKey.Seed()...)
+	clear(signingKey)
 	id := make([]byte, 32)
 	_, _ = rand.Read(id)
 	run := &restoreRun{
@@ -298,8 +305,9 @@ func (s *CoreServer) beginRestore(expect restoreExpectation, raw []byte) (*resto
 		backupSigningKey: base64.StdEncoding.EncodeToString(signing), state: restoreStateOffered,
 	}
 	offerJSON, _ := json.Marshal(map[string]string{"purpose": run.kind, "origin": run.origin, "header_digest": headerDigest})
+	run.raw = raw
 	if err := s.DataStore.OfferRestoreExchange(store.FoundingExchange{ID: run.id, Kind: run.kind,
-		Offer: string(offerJSON), ExpiresAt: run.expiresAt, MachineAID: expect.Identifier}); err != nil {
+		Offer: string(offerJSON), ExpiresAt: run.expiresAt, MachineAID: expect.Identifier, StatusKey: statusKey}); err != nil {
 		if errors.Is(err, store.ErrAnotherKindOfExchange) || errors.Is(err, store.ErrExchangeLive) {
 			return nil, refusedAs("exchange_in_progress", "this machine holds another exchange")
 		}
@@ -417,11 +425,6 @@ func (s *CoreServer) handleRestoreApprove(w http.ResponseWriter, r *http.Request
 		writeRestoreRefusal(w, http.StatusUnprocessableEntity, rerr)
 		return
 	}
-	if run.kind != store.ExchangeKindBackupCheck {
-		writeRestoreRefusal(w, http.StatusNotImplemented, refusedAs("restore_stage_not_built",
-			"a restore that goes live is not built on this machine yet"))
-		return
-	}
 	if beforeTheApprovalMoves != nil {
 		beforeTheApprovalMoves()
 	}
@@ -441,9 +444,11 @@ func (s *CoreServer) handleRestoreApprove(w http.ResponseWriter, r *http.Request
 	}
 	run.state, run.approval, run.waitingSince = restoreStateOpening, &body, time.Now()
 	run.mu.Unlock()
-	// Spent from here: a check that a restart interrupts after its approval
+	// A check is spent from here: one a restart interrupts after its approval
 	// is not run again on this machine.
-	s.markTheCheckSpent()
+	if run.kind == store.ExchangeKindBackupCheck {
+		s.markTheCheckSpent()
+	}
 	go s.carryOnWithTheCheck(run, approval, sealed)
 	writeJSONStatus(w, http.StatusAccepted, map[string]any{"state": restoreStateOpening})
 }
@@ -682,6 +687,10 @@ func (s *CoreServer) carryOnWithTheCheck(run *restoreRun, approval *restoreAppro
 			run.mu.Unlock()
 			time.Sleep(restoreWitnessRetry)
 			continue
+		}
+		if err == nil && run.kind == store.ExchangeKindRestoreIdentity {
+			s.goLive(run, approval, payload)
+			return
 		}
 		s.endTheCheck(run, err)
 		return
@@ -990,12 +999,11 @@ func (s *CoreServer) handleRestoreStatus(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "This question cannot be answered", err.Error())
 		return
 	}
-	key, err := secureenclave.BackupSigningKey(s.DataDir)
+	seed, err := s.restoreStatusKey(id)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "This machine cannot sign its answer", err.Error())
 		return
 	}
-	seed := key.Seed()
 	sig, err := signEventBytes(text, seed)
 	clear(seed)
 	if err != nil {
@@ -1016,6 +1024,9 @@ func (s *CoreServer) endRestoreExchangesLeftByARestart() {
 	_ = os.RemoveAll(filepath.Join(s.DataDir, "restore-scratch"))
 	ex, err := s.DataStore.LiveExchange()
 	if err != nil || !isARestoreKind(ex.Kind) {
+		return
+	}
+	if s.resumeARestoreGoingLive(ex) {
 		return
 	}
 	state, code := restoreStateExpired, ""
