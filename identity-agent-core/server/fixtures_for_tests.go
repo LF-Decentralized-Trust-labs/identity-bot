@@ -16,6 +16,7 @@ import (
 	"identity-agent-core/keriengine"
 	"identity-agent-core/login"
 	"identity-agent-core/permission"
+	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 	"identity-agent-core/vault"
 	"io"
@@ -183,7 +184,20 @@ func everyPublicRoute() map[string]string {
 // this; tests about the ordinary case must not.
 func agentWithDerivedIdentity(t coretypes.TB) *CoreServer {
 	t.Helper()
+	return agentWithIdentityDerivedFrom(t, nil)
+}
+
+// agentWithIdentityDerivedFrom is agentWithDerivedIdentity whose root seed is
+// phraseSeed, the seed a person's recovery words produce, or a new one where
+// it is nil.
+func agentWithIdentityDerivedFrom(t coretypes.TB, phraseSeed []byte) *CoreServer {
+	t.Helper()
 	dir := t.TempDir()
+	if phraseSeed != nil {
+		if err := secureenclave.StoreIdentityRootSeed(dir, phraseSeed); err != nil {
+			t.Fatal(err)
+		}
+	}
 	ds, err := store.NewSQLiteStore(dir)
 	if err != nil {
 		t.Skipf("data store unavailable: %v", err)

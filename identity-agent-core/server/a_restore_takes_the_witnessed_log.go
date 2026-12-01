@@ -337,7 +337,10 @@ func (s *CoreServer) keysAreThisSeeds(identity *store.IdentityState, beyond []ma
 			continue
 		}
 		gen++
-		at := store.IdentityState{DerivationIndex: identity.DerivationIndex, KeyGeneration: gen, PublicKey: ev.key()}
+		// The identity's own key path, its founding salt included: a key
+		// derived at its index without the salt is not one it holds.
+		at := store.IdentityState{DerivationIndex: identity.DerivationIndex, FoundingSalt: identity.FoundingSalt,
+			KeyGeneration: gen, PublicKey: ev.key()}
 		ours := false
 		for _, seed := range seeds {
 			if seedMakesKey(&at, seed) {

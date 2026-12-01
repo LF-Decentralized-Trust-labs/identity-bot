@@ -175,6 +175,9 @@ func (s *CoreServer) recoveryService() *recovery.Service {
 }
 
 func (s *CoreServer) handleRecoveryVerify(w http.ResponseWriter, r *http.Request) {
+	if s.refuseARestoreWhileBeingFounded(w) {
+		return
+	}
 	// The archive travels in this body, so the bound is the archive's: the same
 	// one the gate reads a signed request up to (signedBodyBounds).
 	r.Body = http.MaxBytesReader(w, r.Body, maxRecoveryBody)
@@ -201,6 +204,9 @@ func (s *CoreServer) handleRecoveryVerify(w http.ResponseWriter, r *http.Request
 }
 
 func (s *CoreServer) handleRecoveryStart(w http.ResponseWriter, r *http.Request) {
+	if s.refuseARestoreWhileBeingFounded(w) {
+		return
+	}
 	// The archive travels in this body, so the bound is the archive's: the same
 	// one the gate reads a signed request up to (signedBodyBounds).
 	r.Body = http.MaxBytesReader(w, r.Body, maxRecoveryBody)
@@ -314,6 +320,9 @@ var activateRecovery = func(s *CoreServer, id string, req recovery.ActivateReque
 }
 
 func (s *CoreServer) handleRecoveryActivate(w http.ResponseWriter, r *http.Request) {
+	if s.refuseARestoreWhileBeingFounded(w) {
+		return
+	}
 	sessionID := chi.URLParam(r, "id")
 	// The recovery phrase again. It is not held while the waiting period runs,
 	// so the archive is opened here rather than kept open across two days.
