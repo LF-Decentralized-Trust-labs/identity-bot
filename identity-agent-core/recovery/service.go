@@ -575,6 +575,26 @@ func (e *ErrWordsDoNotOpen) Error() string {
 
 func (e *ErrWordsDoNotOpen) Unwrap() error { return e.Err }
 
+// theArchiveItselfIsWhatFailed says whether an archive refused something about
+// itself rather than the words. Those refusals keep their own sentences and
+// codes: an archive that may have been replaced or altered, one that says
+// nothing about who wrote it, one from another machine, one this Identity
+// Agent has no record of the machines of, one that needs shares, one that needs
+// a passphrase, and one that is only part of a backup.
+//
+// Every other failure is wrapped as the words, as it was before the refusals
+// were split, so a new kind of error defaults to asking for the words again.
+func theArchiveItselfIsWhatFailed(err error) bool {
+	var needs *backup.ErrNeedsShares
+	return errors.As(err, &needs) ||
+		errors.Is(err, backup.ErrArchiveAltered) ||
+		errors.Is(err, backup.ErrArchiveUnattributed) ||
+		errors.Is(err, backup.ErrWriterKeyMismatch) ||
+		errors.Is(err, backup.ErrPassphraseRequired) ||
+		errors.Is(err, backup.ErrNoRecordOfItsMachines) ||
+		errors.Is(err, ErrIncrementalBackup)
+}
+
 // ActivateRequest carries what finishing a recovery needs and nothing else.
 type ActivateRequest struct {
 	Mnemonic   string `json:"mnemonic"`
@@ -735,6 +755,21 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 		// Not marked failed. A mistyped phrase is the ordinary case at this
 		// point, and burning the session for it would mean starting the wait
 		// again from the beginning.
+		//
+		// Only the archive's own refusals are carried as they are. Every other
+		// failure is wrapped as the words, so a screen asks somebody to retype
+		// them; a refusal of the archive itself — one that may have been
+		// replaced or altered, one that says nothing about who wrote it, one
+		// from another machine, one that needs shares or a passphrase, one
+		// that is only part of a backup — keeps its own sentence and code.
+		if theArchiveItselfIsWhatFailed(err) {
+			return nil, err
+		}
+		// Already said to be the words: saying so twice doubles the sentence.
+		var words *ErrWordsDoNotOpen
+		if errors.As(err, &words) {
+			return nil, err
+		}
 		return nil, &ErrWordsDoNotOpen{Err: err}
 	}
 	// The phrase must produce the identity this session was started for.

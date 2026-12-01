@@ -49,7 +49,7 @@ func TestAnArchiveWrittenByAStrangerIsRefused(t *testing.T) {
 	if err == nil {
 		t.Fatal("an archive written by somebody else passed as this owner's")
 	}
-	if !strings.Contains(err.Error(), "may have been replaced") {
+	if !strings.Contains(err.Error(), "either the words are wrong or the backup is not this person's") {
 		t.Fatalf("refused without saying what it means: %v", err)
 	}
 }

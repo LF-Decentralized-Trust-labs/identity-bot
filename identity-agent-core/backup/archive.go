@@ -551,6 +551,10 @@ var ErrWordsDoNotOpen = errors.New("those words do not open this backup")
 // ErrPassphraseRequired refuses to open an AND archive with no passphrase.
 var ErrPassphraseRequired = errors.New("this archive requires a passphrase as well as a key, and none was given")
 
+// ErrPassphraseDidNotOpen is a passphrase that did not open the second layer of
+// an archive that requires both factors.
+var ErrPassphraseDidNotOpen = errors.New("the passphrase did not open the second layer")
+
 // firstFactorFrom recovers the secret the shares were combined with.
 //
 // The owner reaches it either way. When the words wrote the archive, the key
@@ -783,7 +787,7 @@ func OpenArchive(data []byte, req OpenRequest) (*PayloadBundle, *Manifest, error
 			return nil, nil, fmt.Errorf("this archive requires two factors but its second layer is unreadable: %w", err)
 		}
 		if bek, err = UnwrapBEK(combined, wrapped, andNonce); err != nil {
-			return nil, nil, fmt.Errorf("the passphrase did not open the second layer: %w", err)
+			return nil, nil, fmt.Errorf("%w: %w", ErrPassphraseDidNotOpen, err)
 		}
 	}
 

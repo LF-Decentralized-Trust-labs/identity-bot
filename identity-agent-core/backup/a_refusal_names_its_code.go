@@ -23,6 +23,16 @@ const (
 	// CodeNoOwnerKeyToSealTo is an owner's copy refused because this machine
 	// was never given an owner's key to seal a backup to.
 	CodeNoOwnerKeyToSealTo = "no_owner_key_to_seal_to"
+	// CodeArchiveReplaced is a machine-signed archive whose signature does not
+	// hold. Only that gets it; a seed mark the words do not reproduce gets
+	// words_do_not_open.
+	CodeArchiveReplaced = "archive_replaced"
+	// CodeArchiveUnattributed is an archive that carries nothing saying who
+	// wrote it.
+	CodeArchiveUnattributed = "archive_unattributed"
+	// CodeWriterKeyMismatch is a machine-signed archive whose writer key is not
+	// the one the restoring Identity Agent expected.
+	CodeWriterKeyMismatch = "writer_key_mismatch"
 )
 
 // RefusalCode names the refusal err is, in the words above, or is empty when
@@ -30,6 +40,13 @@ const (
 //
 // It reads through the wrappers a restore puts around an open failure, so a
 // code survives being carried up to the route that answers it.
+//
+// A code is a hint for a screen, not evidence. Before the words are proved,
+// which refusal comes back is chosen by the archive's own unproved header and
+// by the writer key the request supplies, so a code never shows that the words
+// were right or that the archive has the origin it claims. That is accepted by
+// design: the codes tell a screen what to say next, while the proof that
+// matters is the successful open that follows.
 func RefusalCode(err error) string {
 	var needs *ErrNeedsShares
 	switch {
@@ -43,6 +60,12 @@ func RefusalCode(err error) string {
 		return CodeNoRecordOfItsMachines
 	case errors.Is(err, ErrNoOwnerToSealTo):
 		return CodeNoOwnerKeyToSealTo
+	case errors.Is(err, ErrArchiveAltered):
+		return CodeArchiveReplaced
+	case errors.Is(err, ErrArchiveUnattributed):
+		return CodeArchiveUnattributed
+	case errors.Is(err, ErrWriterKeyMismatch):
+		return CodeWriterKeyMismatch
 	}
 	return ""
 }

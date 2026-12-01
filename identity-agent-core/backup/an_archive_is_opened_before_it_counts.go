@@ -251,6 +251,9 @@ func checkAtCreation(result *ExportResult, held atCreation) error {
 		attributed = false
 		log.Printf("[backup] archive not counted as verified: it carries no writer's mark, " +
 			"so a restore would refuse it unless told to accept one nobody can attribute")
+	} else if errors.Is(err, ErrWordsDoNotMatchThisBackup) {
+		return fmt.Errorf("the archive's mark of who wrote it does not check against the words " +
+			"this machine made it with")
 	} else if err != nil {
 		return fmt.Errorf("the archive's mark of who wrote it does not check: %w", err)
 	}
