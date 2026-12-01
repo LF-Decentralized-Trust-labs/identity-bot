@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"identity-agent-core/backup"
 	"identity-agent-core/store"
 )
 
@@ -95,3 +96,67 @@ func TestNothingIsProvedAsTheIdentityWhileItIsRestored(t *testing.T) {
 		t.Fatalf("a key was proved while the identity is being restored: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// Two-party checks, through the real routes. A stranger's device that holds no
+// owner identity of this identity reads the code and is refused before it
+// releases anything. A machine whose setter named a stranger's owner identity
+// as the one to expect takes that stranger's correctly signed approval only
+// as far as opening the key: the stranger cannot open the identity's backup,
+// so the restore is refused and the machine holds nothing.
+func TestAStrangerNamingSomebodyElsesIdentityIsRefused(t *testing.T) {
+	w := aCheckOfABackup(t)
+	w.founded.srv.Close()
+	stranger, _ := ownerFromThePhrase(t)
+	stranger.localOwnerSecret = testOwnerSecret
+	acceptsThatBox(stranger)
+	stranger.MinimumTCB = w.owner.MinimumTCB
+
+	// A stranger's device reads the owner's code.
+	w.told(t, store.ExchangeKindRestoreIdentity)
+	code, id := w.begun(t)
+	st, out := callRestore(t, stranger.buildRouter(), local("POST", "/api/restore/device/look", jsonOf(map[string]string{"code": code})))
+	if st != http.StatusUnprocessableEntity || out["code"] != "not_an_owner" {
+		t.Fatalf("a stranger's device: %d %v", st, out)
+	}
+	callRestore(t, w.fresh.buildRouter(), httptest.NewRequest("POST", "/api/restore/cancel",
+		strings.NewReader(jsonOf(map[string]string{"claim_token": "tok-check", "exchange_id": id}))))
+	resetExpectedClaimForTest()
+
+	// A machine told to expect the stranger's owner identity.
+	xs, _, err := stranger.mintAnIdentityToClaimAMachineWith(machineKindOrganisation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	callRestore(t, w.fresh.buildRouter(), httptest.NewRequest("POST", "/api/provisioning/expect",
+		strings.NewReader(jsonOf(map[string]string{"claim_token": "tok-check", "owner_aid": xs,
+			"expect": store.ExchangeKindRestoreIdentity, "identifier": w.aid, "origin": w.freshSrv.URL}))))
+	_, id = w.begun(t)
+	nonce := randomB64url()
+	offer, err := fetchRestoreOffer(w.freshSrv.URL, id, nonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _, rerr := judgeTheOffer(*offer, time.Now())
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	x, _, _ := stranger.DataStore.MachineOwnerIdentity(xs)
+	look := &restoreLook{origin: w.freshSrv.URL, offer: *offer, manifest: *m, owner: x,
+		contentKey: make([]byte, 32), witnessed: backupPlace(m.KelSN, m.KelSAID)}
+	look.offer.nonce = nonce
+	body, err := stranger.sealAndSign(look)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, out := w.approve(t, body); st != http.StatusAccepted {
+		t.Fatalf("the stranger's correctly signed approval was not even checked: %d %v", st, out)
+	}
+	if state, c := w.settledLive(t, id); state != restoreStateRefused || c != "content_key_mismatch" {
+		t.Fatalf("the stranger's restore ended %s (%s)", state, c)
+	}
+	if id, _ := w.fresh.DataStore.GetIdentity(); id != nil {
+		t.Fatal("a stranger's approval left an identity on the machine")
+	}
+}
+
+func backupPlace(sn, said string) backup.KeyLogPlace { return backup.KeyLogPlace{SN: sn, SAID: said} }

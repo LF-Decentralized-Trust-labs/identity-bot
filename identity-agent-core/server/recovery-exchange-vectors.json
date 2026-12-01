@@ -243,6 +243,62 @@
       "key": "Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
     },
     {
+      "name": "restoring ",
+      "fields": {
+        "code": "",
+        "exchange_id": "Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4",
+        "identifier": "EIdentityOfTheVectorExchange00000000000000",
+        "nonce": "status-nonce",
+        "role": "restore_status",
+        "state": "restoring"
+      },
+      "text": "{\"code\":\"\",\"exchange_id\":\"Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4\",\"identifier\":\"EIdentityOfTheVectorExchange00000000000000\",\"nonce\":\"status-nonce\",\"role\":\"restore_status\",\"state\":\"restoring\"}",
+      "signature": "0BD_Nta4Qq3CWHqhFR4txh80Nh9SyRqYz-1RuXu-mGCFfNy4-3slQX611KPLFNMPcH0dEBbkW3X4mST66Qj17OIL",
+      "key": "Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
+    },
+    {
+      "name": "restoring witnesses_unreachable",
+      "fields": {
+        "code": "witnesses_unreachable",
+        "exchange_id": "Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4",
+        "identifier": "EIdentityOfTheVectorExchange00000000000000",
+        "nonce": "status-nonce",
+        "role": "restore_status",
+        "state": "restoring"
+      },
+      "text": "{\"code\":\"witnesses_unreachable\",\"exchange_id\":\"Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4\",\"identifier\":\"EIdentityOfTheVectorExchange00000000000000\",\"nonce\":\"status-nonce\",\"role\":\"restore_status\",\"state\":\"restoring\"}",
+      "signature": "0BA0IwNQHVwKlcGWUzPsZ_GFXUAoWwTlNNBlt2YE9frSLQMpfrS5Z8Y5NoF0nA6pHZx1ru2ccdGjGRF4fUijtGIE",
+      "key": "Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
+    },
+    {
+      "name": "live ",
+      "fields": {
+        "code": "",
+        "exchange_id": "Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4",
+        "identifier": "EIdentityOfTheVectorExchange00000000000000",
+        "nonce": "status-nonce",
+        "role": "restore_status",
+        "state": "live"
+      },
+      "text": "{\"code\":\"\",\"exchange_id\":\"Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4\",\"identifier\":\"EIdentityOfTheVectorExchange00000000000000\",\"nonce\":\"status-nonce\",\"role\":\"restore_status\",\"state\":\"live\"}",
+      "signature": "0BAI0HdK11o5gnLRgBPsOya2e7xVbsvkKOOoogChUzUDgOMQG5rmYJeypnyBIfbsJtp2gnIs4iDN4gZEA_f6odsN",
+      "key": "Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
+    },
+    {
+      "name": "refused still_running",
+      "fields": {
+        "code": "still_running",
+        "exchange_id": "Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4",
+        "identifier": "EIdentityOfTheVectorExchange00000000000000",
+        "nonce": "status-nonce",
+        "role": "restore_status",
+        "state": "refused"
+      },
+      "text": "{\"code\":\"still_running\",\"exchange_id\":\"Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4\",\"identifier\":\"EIdentityOfTheVectorExchange00000000000000\",\"nonce\":\"status-nonce\",\"role\":\"restore_status\",\"state\":\"refused\"}",
+      "signature": "0BDaZMA0DzaKN8FkR1rhfLvvN7xSYSTVu5mbsnwEAJns62hD2gbdteC_2MBlXAwJ3hyfhMlO6AN-Hyg_XRfsr7UI",
+      "key": "Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
+    },
+    {
       "name": "refused log_not_as_approved",
       "fields": {
         "code": "log_not_as_approved",

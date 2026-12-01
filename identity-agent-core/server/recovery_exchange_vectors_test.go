@@ -262,6 +262,8 @@ func computeRecoveryExchangeVectors() (rxVectors, error) {
 	for _, st := range []struct{ state, code, identifier string }{
 		{restoreStateOffered, "", header.IdentityAID}, {restoreStateOpening, "", header.IdentityAID},
 		{restoreStateOpening, "witnesses_unreachable", header.IdentityAID}, {restoreStatePassed, "", header.IdentityAID},
+		{restoreStateRestoring, "", header.IdentityAID}, {restoreStateRestoring, "witnesses_unreachable", header.IdentityAID},
+		{restoreStateLive, "", header.IdentityAID}, {restoreStateRefused, "still_running", header.IdentityAID},
 		{restoreStateRefused, "log_not_as_approved", header.IdentityAID}, {restoreStateExpired, "", header.IdentityAID},
 		{restoreStateUnknown, "", ""},
 	} {
