@@ -412,7 +412,9 @@ It stops at the first failure and releases nothing before step 9.
    seed. Neither says anything about the new machine.
 6. **M still running** (`restore_identity`): the address it holds for M proves
    M's key in force (`still_running`). With no address it says so in the consent
-   answer (`running_not_checked`), and the person must say M is stopped.
+   answer (`running_not_checked`), and the person must say M is stopped: the
+   approval then carries `"identity_stopped": true`, or the device refuses it
+   (`stop_not_confirmed`).
 7. **It can open:** the owner seal key of X opens a slot and the key matches the
    commitment (`cannot_open`, `content_key_mismatch`). The key stays in memory
    and is wiped if the person does not approve.
@@ -432,7 +434,11 @@ It stops at the first failure and releases nothing before step 9.
      Your phone checks that the machine is genuine; it cannot tell a machine
      you rented from one somebody else rented.";
    - the six-digit number.
-9. **It seals and signs,** and posts the approval. On a refusal after step 3
+9. **It seals and signs,** and posts the approval. It keeps what it approved,
+   public values only (the exchange, M, X, the origin, the attested backup
+   signing key, the archive's date, the measurement and whether the report was
+   a development one), on its own store, so it asks what became of the exchange
+   after it restarts too. On a refusal after step 3
    passed, it posts a decline with the code, signed by X. Where it holds no owner
    identity for M (`not_an_owner`, `owner_identity_given_up`), or refused before
    step 3, it sends nothing, and the exchange expires.
@@ -476,22 +482,41 @@ a code and leaves the exchange `offered`.
    founding salt; it carries `backup_seal_keys`; on a sealed volume, at least
    twice the archive's database plus 64 MiB free (`no_room`).
 
-Then, for `restore_identity`, ADR-029 Amendment 4's restore runs and the
-exchange is `restoring`. Its recovery rotation is made with `witnessed_said` as
-its prior event, or the restore is refused (`log_not_as_approved`). Between the
-import and the rotation's receipts the machine proves no key as M
-(`GET /api/identity/proof` answers 503) and publishes no address. Then it
-publishes its address signed by M, makes a new archive sealed to the owners,
-and answers `live`. A restore refused at any step after the approval puts back
-whatever its import wrote, so the machine is as it began: no identity, and its
-own root seed. Until that is done the exchange stays `restoring` with its code
-and the machine proves nothing as M. A refused restore is not spent and leaves
-the expectation as it was, so the carrier may begin again. A restart carries a
+Then, for `restore_identity`, a machine that holds an identity by now is
+refused (`machine_holds_an_identity`) and what it holds is left alone.
+Otherwise ADR-029 Amendment 4's restore runs and the exchange is `restoring`,
+the approval kept with it. Its recovery rotation is made with `witnessed_said`
+as its prior event, or the restore is refused (`log_not_as_approved`), and with
+a key the archive's seed derives here, or it is refused
+(`seed_does_not_match_log`). Between the import and the rotation's receipts the
+machine proves no key as M (`GET /api/identity/proof` answers 503), publishes
+no address and takes no backup. Before it answers `live` it checks what that
+says: it holds M and M's key, M's log holds the rotation made from
+`witnessed_said`, and M's witnesses hold it with receipts. Then it publishes
+its address signed by M, answers `live`, and only then makes a new archive
+sealed to the owners, so no copy of the exchange is in it. A restore imports no
+exchange that was live where the archive was made.
+
+Only the exchange carries the restore on. The machine's recovery routes refuse
+to finish, cancel or record a rotation for its session (409). An owner may
+abandon it there: what it wrote is put back and the exchange is refused
+`abandoned`.
+
+A restore refused at any step after the approval writes its code beside the
+restore before anything is put back, then puts back whatever its import wrote,
+so the machine is as it began: no identity, and its own root seed. Until that
+is done the exchange stays `restoring` with its code and the machine proves
+nothing as M; a machine that stops part-way through finishes the put-back when
+it starts. A refused restore is not spent and leaves the expectation as it was,
+so the carrier may begin again; the expectation is held in memory only, so
+after a restart whoever set the machine up tells it again. A restart carries a
 restore on from where it stopped: past the import it carries on; part-way
-through the import it puts back what was written and is refused
-`interrupted`; finished and not yet marked live, it goes `live`. On `live`, the owner's device asks
-the new origin to prove M's key in force, read again from M's witnesses, and
-only then records the new address.
+through the import it puts back what was written and is refused `interrupted`;
+finished and not yet marked live, it goes `live` once the same checks pass. On
+`live`, the owner's device asks the new origin to prove M's key in force, read
+again from M's witnesses, and only then records the new address, the
+measurement, and that the hardware proved itself (not for a development
+report).
 
 For `backup_check` the machine stops after step 8. Where its data directory is
 on its sealed volume (the question the sealed volume's seed protection asks),
@@ -558,6 +583,9 @@ exchange is `check_machine_spent`.
 | `internal` | device, machine | a fault of the machine or device; answered with the code only, no words |
 | `check_machine_spent` | machine | a check machine that has answered |
 | `restore_by_approval_only` | machine | a recovery phrase offered for an eligible archive |
+| `abandoned` | machine | an owner abandoned the restore through the machine's recovery routes, and what it wrote was put back |
+| `machine_holds_an_identity` | machine | the machine held an identity when the restore was to begin |
+| `stop_not_confirmed` | device | the device could not ask whether M still runs, and the person did not say it stopped |
 
 ## Test vectors
 

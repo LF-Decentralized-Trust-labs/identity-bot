@@ -275,7 +275,7 @@ can refuse without writing has passed: the approval, both logs, the archive's or
 seed's keys, ownership not changed, and the contacts check. Then the restore of Amendment 4 runs: the
 import is written, staged, on the machine's sealed volume, and the recovery rotation is made and
 receipted after it. Between the import and the receipts the machine does not answer as M or publish
-an address (a requirement on the implementation, not yet true of the code). A restore that cannot finish there waits and resumes, or is abandoned by X's signature
+an address: it answers only the restore's own routes and its health (Amendment 8). A restore that cannot finish there waits and resumes, or is abandoned by X's signature
 (ADR-050 Amendment 2), which puts back the empty machine. The content key is held in memory only and
 is not needed again once the import has begun.
 
@@ -410,17 +410,32 @@ codes.
   archive imported, the recovery rotation, its receipts. The rotation is made from the tip of the
   identity's witnessed log the owner approved, and from no other: a log that ends elsewhere by then
   is refused (`log_not_as_approved`).
-- **Until the witnesses hold the rotation with receipts to its threshold,** the machine proves no key
-  as the identity and publishes no address. Then it publishes its address, signed by the identity
-  (ADR-062), makes a new archive sealed to the owners, and answers `live`.
-- **A restore refused at any step after the approval puts back whatever its import wrote,** so the
-  machine is as it began: no identity, and the root seed of its own it held before. Until that is
-  done the exchange stays `restoring` with its code, and the machine proves nothing as the identity.
-  A refused restore is not spent and leaves the machine's expectation as it was (ADR-034 Amendment
-  3); only a restore that goes live takes it.
+- **Until the witnesses hold the rotation with receipts to its threshold,** the machine answers as
+  nobody: every route but the restore's own, its health and the recovery session routes answers 503,
+  it publishes no address (its own, or a pairwise identity's when a URL relay reports a change), and
+  it takes no backup. A machine that already holds an identity when the restore would begin is
+  refused (`machine_holds_an_identity`) and left as it is.
+- **Before it answers `live` it checks what that says:** it holds the identity the exchange was for
+  and its key, the identity's log holds the rotation made from the approved tip (the approval is
+  kept with the exchange), and the witnesses hold it with receipts. Then it publishes its address,
+  signed by the identity (ADR-062), answers `live`, and only then makes a new archive sealed to the
+  owners, so the archive holds no live exchange. A restore never imports an exchange that was live
+  where its archive was made.
+- **Only the exchange carries the restore on.** The machine's recovery routes refuse to finish,
+  cancel or record a rotation for its session. An owner may abandon it there: what it wrote is put
+  back and the exchange is refused `abandoned`.
+- **A restore refused at any step after the approval writes its code beside the restore before
+  anything is put back,** then puts back whatever its import wrote, so the machine is as it began: no
+  identity, and the root seed of its own it held before. The exchange ends refused only once the
+  machine is so; until then it stays `restoring` with its code, and the machine answers as nobody. A
+  machine that stops part-way through a put-back finishes it when it starts, whether or not the
+  exchange's own record survived. A refused restore is not spent and leaves the machine's
+  expectation as it was (ADR-034 Amendment 3); only a restore that goes live takes it. The
+  expectation is held in memory, so after a restart whoever set the machine up tells it again.
 - **A restart carries a restore on from where it stopped.** Past the import it carries on, since the
   content key is not needed again; part-way through the import it puts back what was written and is
-  refused `interrupted`; finished and not yet marked live, it goes live. Before the import the
+  refused `interrupted`; finished and not yet marked live, it goes live once the checks before
+  `live` pass, and otherwise stays `restoring`, refused. Before the import the
   exchange ends, since the content key is held in memory only. The restore's session is named by its
   exchange, so a restart finds it by the exchange alone.
 - **The answers about a restore stay signed by the key its offer was attested with,** kept with the
@@ -428,9 +443,12 @@ codes.
   exchange that ends any other way erases it: the seed it comes from is still the machine's, or has
   been put back.
 - **The owner's device records where the restored identity now runs,** what that hardware reported it
-  runs, and that the hardware proved itself, in place of what it held for the lost machine.
+  runs, and that the hardware proved itself (not for a development report), in place of what it held
+  for the lost machine, or as a new record where it held none. What it approved is kept on its store,
+  public values only, so it learns the outcome after it restarts.
 - **The owner's device** refuses while the identity proves its key at the address the device holds
-  for it (`still_running`), and says when it holds none, so the person must say it has stopped. It
+  for it (`still_running`), and says when it holds none, so the person must say it has stopped; it
+  sends no approval until they do (`stop_not_confirmed`). It
   believes `live` only once the new address proves the identity's key in force, read again from the
   identity's witnesses, and then moves its record of the identity there.
 - **Any single owner restores,** as the Decision says. The approval request carries exactly one
@@ -478,6 +496,13 @@ Each limit says which kind it is: a known fix not built yet, accepted by design,
     *Known fix, not built:* publishing again until a witness holds it.
 13. **Witnesses that do not answer for 24 hours** end the restore refused, and what its import wrote is
     put back. *Accepted by design:* the identity's history must be read before anything is restored.
+    A restore refused after its rotation reached any witness has still rotated the identity: the
+    rotation stays with those witnesses, and the next restore of the same archive adopts it, since the
+    archive's seed derives its keys. Where fewer witnesses than the threshold hold it, the witnesses
+    no longer agree on the identity's log, and every later restore waits on them, since nothing sends
+    that rotation on to the rest. *Known fix, not built:* a restore that finds a rotation of its own
+    seed held by some witnesses sends it on to the others, as an owner's log is sent until its
+    witnesses hold it whole.
 14. **An older archive can be restored.** Somebody who holds an older valid archive of the identity
     can hand it to the machine; where the device has seen no newer one, nothing says a newer one
     exists, and the identity's data goes back to that date (deleted things return) while its key
@@ -488,9 +513,20 @@ Each limit says which kind it is: a known fix not built yet, accepted by design,
     owner's device from getting a report until the offer expires. *Known fix, not built:* a read of
     the offer needs a secret carried only in the code the machine shows, beside the exchange
     identifier.
-16. **A put-back that fails part-way through the database** leaves the machine's store emptied, the
-    exchange's own record with it. The machine then holds no identity and its own root seed (the files
-    are put back first), and answers `unknown` about the exchange. *Known fix, not built:* putting the
-    database back in one transaction.
+16. **An identity that names no witnesses goes live with no receipts:** nothing outside the machine
+    holds its recovery rotation. *Accepted by design:* such an identity chose to rest on no
+    witnesses, and a restore cannot give it any.
+17. **Work an add-on runs is not held while a restore goes live.** From the import to `live` the
+    machine answers only the restore's own routes, its health and the recovery session routes; it
+    anchors nothing, sends nothing of the identity's log but the restore's rotation, publishes no
+    address, takes no backup, revives no asset identity, and holds back the work a start begins for
+    the identity until the restore goes live. An add-on a downstream build includes that was already
+    running when the import began runs on, and may read the restored identity. *Known fix, not
+    built:* the identity is kept apart, out of the store the rest of the Identity Agent reads, until
+    it goes live.
+18. **An identity whose key state holds its owners' keys** is not known to restore correctly. The
+    recovery rotation is made with the machine's key alone, and no test restores an identity after a
+    ceremony that added its owners' keys to its key state. *No fix known yet, still being
+    investigated.*
 
 The contract, `identity-agent-core/contracts/recovery/recovery-exchange.md`, states the codes.

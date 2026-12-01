@@ -265,6 +265,9 @@ func computeRecoveryExchangeVectors() (rxVectors, error) {
 		{restoreStateRestoring, "", header.IdentityAID}, {restoreStateRestoring, "witnesses_unreachable", header.IdentityAID},
 		{restoreStateLive, "", header.IdentityAID}, {restoreStateRefused, "still_running", header.IdentityAID},
 		{restoreStateRefused, "log_not_as_approved", header.IdentityAID}, {restoreStateExpired, "", header.IdentityAID},
+		{restoreStateRefused, "abandoned", header.IdentityAID}, {restoreStateRefused, "interrupted", header.IdentityAID},
+		{restoreStateRefused, "machine_holds_an_identity", header.IdentityAID},
+		{restoreStateRestoring, "duplicity", header.IdentityAID},
 		{restoreStateUnknown, "", ""},
 	} {
 		text, _ := restoreStatusText(st.code, exchangeID, st.identifier, "status-nonce", st.state)
