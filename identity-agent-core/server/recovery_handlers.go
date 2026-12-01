@@ -47,6 +47,10 @@ func (s *CoreServer) mountRecoveryRoutes(r chi.Router) {
 		// somebody turned it on.
 		r.Get("/duress-policy", s.handleGetDuressPolicy)
 		r.Put("/duress-policy", s.handlePutDuressPolicy)
+		// Whether a restore here waits out a cancel window before it may be
+		// activated. Off unless the owner turned it on.
+		r.Get("/restore-wait", s.handleGetRestoreWait)
+		r.Put("/restore-wait", s.handlePutRestoreWait)
 		r.Post("/retrieve", s.handleRecoveryRetrieve)
 		r.Post("/root-aid-rotation", s.handleRecoveryRootAIDRotation)
 		r.Post("/root-aid-rotation/prepare", s.handleRecoveryRootAIDPrepare)
@@ -756,6 +760,27 @@ func (s *CoreServer) handleRecoveryCancel(w http.ResponseWriter, r *http.Request
 		return
 	}
 	jsonreply.Write(w, http.StatusOK, sess)
+}
+
+func (s *CoreServer) handleGetRestoreWait(w http.ResponseWriter, r *http.Request) {
+	jsonreply.Write(w, http.StatusOK, s.recoveryService().LoadRestoreWait())
+}
+
+// handlePutRestoreWait records whether a restore started here waits out a
+// cancel window before it may be activated. It applies to restores started
+// after it.
+func (s *CoreServer) handlePutRestoreWait(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxRecoveryBody)
+	var choice recovery.RestoreWait
+	if err := json.NewDecoder(r.Body).Decode(&choice); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid request", err.Error())
+		return
+	}
+	if err := s.recoveryService().SaveRestoreWait(choice); err != nil {
+		writeError(w, http.StatusInternalServerError, "Could not record the choice", err.Error())
+		return
+	}
+	jsonreply.Write(w, http.StatusOK, choice)
 }
 
 func (s *CoreServer) handleGetDuressPolicy(w http.ResponseWriter, r *http.Request) {

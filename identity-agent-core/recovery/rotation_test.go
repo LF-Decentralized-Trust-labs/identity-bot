@@ -64,6 +64,9 @@ func TestActivateAfterRotationWhenWindowElapsed(t *testing.T) {
 
 func TestCancelWindowBlocksActivate(t *testing.T) {
 	svc := NewService(t.TempDir(), nil, nil)
+	if err := svc.SaveRestoreWait(RestoreWait{Wait: true}); err != nil {
+		t.Fatal(err)
+	}
 	archive := buildTestArchive(t, testMnemonic, nil)
 	sess, err := svc.Start(StartRequest{
 		ArchiveB64: encodeB64(archive),

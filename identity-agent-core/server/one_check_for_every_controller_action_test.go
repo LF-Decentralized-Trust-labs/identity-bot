@@ -171,6 +171,7 @@ func TestTheOwnerOnlyListIsTheOneTheADRRecords(t *testing.T) {
 		"POST /api/recovery/sessions/{id}/abandon",
 		"PUT /api/recovery/who-holds-this",
 		"PUT /api/recovery/duress-policy",
+		"PUT /api/recovery/restore-wait",
 		"POST /api/recovery/holdings",
 		"POST /api/recovery/holdings/approve",
 		"POST /api/recovery/holdings/stop",
