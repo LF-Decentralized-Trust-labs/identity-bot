@@ -213,7 +213,7 @@ a machine holds one exchange at a time.
 |---|---|---|
 | `offered` | begun, waiting for an approval | `opening`, `expired`, `refused` (decline) |
 | `opening` | a correctly signed approval by the expected owner identity was accepted; checking and decrypting, nothing of M written | `restoring`, `passed`, `refused` |
-| `restoring` | the import has begun (`restore_identity`) | `live`, or back to no identity if abandoned |
+| `restoring` | the checks passed and the restore is under way (`restore_identity`); with a `code`, it was refused and the machine is still putting back what its import wrote | `live`, `refused` |
 | `live` | restored, rotated, receipted, answering as M | — |
 | `passed` | a check run restored, checked and wiped (`backup_check`) | — |
 | `refused` | ended; `code` says why; what was opened is wiped | — |
@@ -241,8 +241,8 @@ offer below without an attestation.
 **Read.** `GET /api/restore/exchanges/{id}/offer?nonce=<attestation_nonce>`
 returns the same offer with a report made now over the binding and that nonce.
 It mints nothing: the same exchange always has the same restore key. The
-machine keeps at most the 16 newest nonces it attested for an exchange; an
-approval naming an older one is `not_the_expected_owner`.
+machine attests at most 16 nonces for an exchange and answers a later read 429;
+an approval naming a nonce it did not attest is `not_the_expected_owner`.
 
 **What `machine_origin` proves, and what it does not.** The device fetches the
 offer itself, from that origin, with its own nonce, so a report that covers the
@@ -355,11 +355,16 @@ is never cancelled.
 `{"code","exchange_id","identifier","nonce","role","state"}`. `identifier` is
 M for every state but `unknown`, where the machine holds no exchange with that
 exchange identifier and it is empty; `code` is empty unless `refused`, or
-`witnesses_unreachable` while `opening` waits. The machine
+`witnesses_unreachable` while `opening` or `restoring` waits for witnesses, or,
+while `restoring`, the code a restore was refused with while the machine puts
+back what its import wrote. The machine
 signs with the backup signing key its offer was attested with, keeping that
 key with the exchange, on its sealed volume so it survives a restart, after the
 import replaces the seed it came from; never with a key the restored seed
-derives. The key is erased when the exchange ends. A device reads nothing from an answer
+derives. The key is erased when the exchange ends, unless it ends `live`, since
+then the seed it came from has been replaced; otherwise that seed is still the
+machine's, or has been put back, and later answers are signed with the same
+key derived again. A device reads nothing from an answer
 whose signature, exchange or nonce is not the ones it asked with. `live` is
 believed only once the new address proves M's key (ADR-087 decision 5).
 
@@ -477,8 +482,14 @@ its prior event, or the restore is refused (`log_not_as_approved`). Between the
 import and the rotation's receipts the machine proves no key as M
 (`GET /api/identity/proof` answers 503) and publishes no address. Then it
 publishes its address signed by M, makes a new archive sealed to the owners,
-and answers `live`. A restore refused after its import began is abandoned,
-which leaves the machine with no identity. On `live`, the owner's device asks
+and answers `live`. A restore refused at any step after the approval puts back
+whatever its import wrote, so the machine is as it began: no identity, and its
+own root seed. Until that is done the exchange stays `restoring` with its code
+and the machine proves nothing as M. A refused restore is not spent and leaves
+the expectation as it was, so the carrier may begin again. A restart carries a
+restore on from where it stopped: past the import it carries on; part-way
+through the import it puts back what was written and is refused
+`interrupted`; finished and not yet marked live, it goes `live`. On `live`, the owner's device asks
 the new origin to prove M's key in force, read again from M's witnesses, and
 only then records the new address.
 
@@ -543,7 +554,7 @@ exchange is `check_machine_spent`.
 | `seed_does_not_match_log` | machine | the archive's seed does not derive the keys of M's witnessed tip |
 | `duplicity` | machine | M's witnesses hold two histories |
 | `no_room` | machine | not enough space on the sealed volume to check |
-| `interrupted` | machine | a restart ended an exchange that was `opening`, or a restore whose session a restart lost |
+| `interrupted` | machine | a restart ended an exchange that was `opening`, or a restore whose import had not finished |
 | `internal` | device, machine | a fault of the machine or device; answered with the code only, no words |
 | `check_machine_spent` | machine | a check machine that has answered |
 | `restore_by_approval_only` | machine | a recovery phrase offered for an eligible archive |

@@ -305,7 +305,8 @@ phrase, as before.
 
 **When the old machine still answers,** the device refuses a restore. It cannot tell a stopped machine
 from one a network attacker hides, so this is a probe, not a proof. Where the device holds no address
-for M and finds none signed by M, it says it cannot check, and the person must say M is stopped.
+for M, it says it cannot check, and the person must say M is stopped; it does not yet look for the
+newest address M signed (Amendment 8, limit 8).
 
 **Which machine the owner meant.** The device proves the machine is genuine, runs accepted software
 on accepted firmware, and is reached at the origin the person is shown. It cannot tell one genuine
@@ -412,11 +413,22 @@ codes.
 - **Until the witnesses hold the rotation with receipts to its threshold,** the machine proves no key
   as the identity and publishes no address. Then it publishes its address, signed by the identity
   (ADR-062), makes a new archive sealed to the owners, and answers `live`.
-- **A restore refused after its import began is abandoned by the machine,** which puts back the empty
-  machine it began on. A restart after the import began carries the restore on from its stage; one
-  before it ends the exchange, since the content key is held in memory only.
+- **A restore refused at any step after the approval puts back whatever its import wrote,** so the
+  machine is as it began: no identity, and the root seed of its own it held before. Until that is
+  done the exchange stays `restoring` with its code, and the machine proves nothing as the identity.
+  A refused restore is not spent and leaves the machine's expectation as it was (ADR-034 Amendment
+  3); only a restore that goes live takes it.
+- **A restart carries a restore on from where it stopped.** Past the import it carries on, since the
+  content key is not needed again; part-way through the import it puts back what was written and is
+  refused `interrupted`; finished and not yet marked live, it goes live. Before the import the
+  exchange ends, since the content key is held in memory only. The restore's session is named by its
+  exchange, so a restart finds it by the exchange alone.
 - **The answers about a restore stay signed by the key its offer was attested with,** kept with the
-  exchange after the import replaces the seed it came from, and after the exchange ends `live`.
+  exchange after the import replaces the seed it came from, and after the exchange ends `live`. An
+  exchange that ends any other way erases it: the seed it comes from is still the machine's, or has
+  been put back.
+- **The owner's device records where the restored identity now runs,** what that hardware reported it
+  runs, and that the hardware proved itself, in place of what it held for the lost machine.
 - **The owner's device** refuses while the identity proves its key at the address the device holds
   for it (`still_running`), and says when it holds none, so the person must say it has stopped. It
   believes `live` only once the new address proves the identity's key in force, read again from the
@@ -450,7 +462,8 @@ Each limit says which kind it is: a known fix not built yet, accepted by design,
    carries the minimum beside each measurement.
 7. **A device with no record of the owner identity it holds for the identity** refuses
    (`not_an_owner`). *Known fix, not built:* finding the owner identity again from the seed alone
-   (ADR-087, "The way out").
+   (ADR-087, "The way out"), and reading the identity's inception from its witnesses in place of the
+   record of the founding the device kept, which the device checks the archive against.
 8. **A device with no address recorded for the identity** cannot ask whether it still runs, and asks
    the person. *Known fix, not built:* reading the newest address the identity signed from its
    witnesses.
@@ -463,7 +476,21 @@ Each limit says which kind it is: a known fix not built yet, accepted by design,
 12. **An address that could not be published** leaves the identity live with its old address still
     published until it is published again; the owner's device follows the origin it approved.
     *Known fix, not built:* publishing again until a witness holds it.
-13. **Witnesses that do not answer for 24 hours** end the restore refused. *Accepted by design:* the
-    identity's history must be read before anything is restored.
+13. **Witnesses that do not answer for 24 hours** end the restore refused, and what its import wrote is
+    put back. *Accepted by design:* the identity's history must be read before anything is restored.
+14. **An older archive can be restored.** Somebody who holds an older valid archive of the identity
+    can hand it to the machine; where the device has seen no newer one, nothing says a newer one
+    exists, and the identity's data goes back to that date (deleted things return) while its key
+    history is current (Amendment 6). *Known fix, not built:* the identity anchors each archive's
+    header digest in its key log, so the device reads the newest from the witnessed log.
+15. **The offer can be read until it attests no more.** The machine attests at most 16 nonces for an
+    exchange, so anybody who learns the exchange identifier can read the offer 16 times and stop the
+    owner's device from getting a report until the offer expires. *Known fix, not built:* a read of
+    the offer needs a secret carried only in the code the machine shows, beside the exchange
+    identifier.
+16. **A put-back that fails part-way through the database** leaves the machine's store emptied, the
+    exchange's own record with it. The machine then holds no identity and its own root seed (the files
+    are put back first), and answers `unknown` about the exchange. *Known fix, not built:* putting the
+    database back in one transaction.
 
 The contract, `identity-agent-core/contracts/recovery/recovery-exchange.md`, states the codes.
