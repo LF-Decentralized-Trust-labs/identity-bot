@@ -45,7 +45,7 @@ func TestAnAddressAStrangerChoosesNeverReachesAnInternalService(t *testing.T) {
 	t.Setenv("IA_ALLOW_LOCAL_SITES", "")
 	name, hits := internalStandIn(t)
 
-	s := agentWithDerivedIdentity(t)
+	s := adoptingOwner(t) // can mint the identity it would own a machine with
 	if err := s.initLoginHandler(); err != nil {
 		t.Skipf("login engine unavailable: %v", err)
 	}

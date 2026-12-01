@@ -36,7 +36,7 @@ func aRealPhoneAccepting(t *testing.T) *aRealPhone {
 	got := map[string]string{}
 	org := captureRedeem(t, &got)
 	t.Cleanup(org.Close)
-	s := agentWithDerivedIdentity(t)
+	s := adoptingOwner(t) // can mint the identity it would own a machine with
 	if err := s.initLoginHandler(); err != nil {
 		t.Skipf("login engine unavailable: %v", err)
 	}
