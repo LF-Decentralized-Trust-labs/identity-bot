@@ -58,7 +58,7 @@ func (s *CoreServer) identitySigningSeed() ([]byte, error) {
 // identitySigningSeedFrom is the one derivation of the identity's current signing key from a root seed, checked
 // against the public key the identity recorded (errKeyElsewhere when it is another).
 func identitySigningSeedFrom(identity *store.IdentityState, rootSeed []byte) ([]byte, error) {
-	seed, err := backup.DerivePairwiseSeed(rootSeed, identity.DerivationIndex, identity.KeyGeneration)
+	seed, err := ownKeyPathOf(identity).SigningSeed(rootSeed, identity.KeyGeneration)
 	if err != nil {
 		return nil, fmt.Errorf("%w: could not derive this identity's signing key: %w", errKeyUnavailable, err)
 	}
@@ -93,8 +93,9 @@ func (s *CoreServer) ownKeyAt(key string) ([]byte, int, error) {
 	if err != nil {
 		return nil, 0, fmt.Errorf("%w: %w", errKeyUnavailable, err)
 	}
+	path := ownKeyPathOf(identity)
 	for gen := 0; gen <= identity.KeyGeneration+2; gen++ {
-		seed, err := backup.DerivePairwiseSeed(rootSeed, identity.DerivationIndex, gen)
+		seed, err := path.SigningSeed(rootSeed, gen)
 		if err != nil {
 			return nil, 0, fmt.Errorf("%w: %w", errKeyUnavailable, err)
 		}
@@ -119,14 +120,14 @@ func (s *CoreServer) foundingSeedForKey(key string, raw []byte) ([]byte, error) 
 	if err != nil {
 		return nil, err
 	}
-	seed, err := backup.DerivePairwiseSeed(rootSeed, 0, 0)
+	seed, err := deviceFoundingPath.SigningSeed(rootSeed, 0)
 	if err != nil {
 		return nil, err
 	}
 	if iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)) != key {
 		return nil, errKeyElsewhere
 	}
-	nextSeed, err := backup.DerivePairwiseSeed(rootSeed, 0, 1)
+	nextSeed, err := deviceFoundingPath.SigningSeed(rootSeed, 1)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +141,7 @@ func (s *CoreServer) foundingSeedForKey(key string, raw []byte) ([]byte, error) 
 		return nil, err
 	}
 	allowed := [][]string{{classical}}
-	if withPQ, _ := s.postQuantumPreRotationAt(next, 0); len(withPQ) == 2 {
+	if withPQ, _ := s.postQuantumPreRotationAt(deviceFoundingPath, next, 0); len(withPQ) == 2 {
 		allowed = append(allowed, withPQ)
 	}
 	for _, want := range allowed {
@@ -150,6 +151,29 @@ func (s *CoreServer) foundingSeedForKey(key string, raw []byte) ([]byte, error) 
 	}
 	return nil, fmt.Errorf("%w: the founding commits to a next key this Identity Agent does not derive", errKeyElsewhere)
 }
+
+// ownKeyPathOf is where identity's own keys are derived: its index and, for
+// an identity founded by an exchange, its founding salt (ADR-087 Amendment 1
+// item 4). Every derivation of this Identity Agent's own classical or
+// post-quantum keys goes through it.
+func ownKeyPathOf(identity *store.IdentityState) backup.OwnKeyPath {
+	return backup.OwnKeyPath{Index: identity.DerivationIndex, Salt: identity.FoundingSalt}
+}
+
+// ownKeyPath is ownKeyPathOf for the identity this Identity Agent holds, or
+// the device founding path where it holds none yet.
+func (s *CoreServer) ownKeyPath() backup.OwnKeyPath {
+	if s.DataStore != nil {
+		if identity, err := s.DataStore.GetIdentity(); err == nil && identity != nil {
+			return ownKeyPathOf(identity)
+		}
+	}
+	return deviceFoundingPath
+}
+
+// deviceFoundingPath is where an identity founded on the device that holds its
+// recovery phrase takes its keys: branch 0, with no founding salt.
+var deviceFoundingPath = backup.OwnKeyPath{Index: 0}
 
 var errKeyUnavailable = errors.New("this machine holds the identity's key and cannot read it right now")
 
@@ -189,7 +213,7 @@ func (s *CoreServer) foundingKeyIsOurs(publicKey, nextPublicKey string) bool {
 		return false
 	}
 	for gen, offered := range []string{publicKey, nextPublicKey} {
-		seed, err := backup.DerivePairwiseSeed(rootSeed, 0, gen)
+		seed, err := deviceFoundingPath.SigningSeed(rootSeed, gen)
 		if err != nil {
 			return false
 		}

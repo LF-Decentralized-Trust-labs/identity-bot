@@ -310,8 +310,10 @@ func TestEveryFieldTheRedeemRecordsIsSigned(t *testing.T) {
 			t.Errorf("%s is received and recorded but not in what the owner signs", tag)
 		}
 	}
-	// And it can never be mistaken for what a machine's claimant signs.
-	if want == string(claimSigningInput("t", "t", "E1", "D1")) {
+	// And it can never be mistaken for what a machine's claimer signs.
+	claim, _ := prepareFoundingText(prepareFoundingRequest{AdoptionCode: "t", OwnerAID: "E1"},
+		pairingBeginResponse{Challenge: "t", PublicKey: "D1"}, prepareFoundingRole)
+	if want == string(claim) {
 		t.Error("a redeem's signed text equals a pairing claim's")
 	}
 }

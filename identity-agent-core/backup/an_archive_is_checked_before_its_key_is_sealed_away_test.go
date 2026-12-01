@@ -234,6 +234,7 @@ func TestTheWritersMarkIsCheckedAtCreation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	aFoundedIdentity(t, st)
 	defer st.Close()
 	ownerSeed, _ := MnemonicToBIP39Seed(testMnemonic, "")
 	owner, _ := DeriveSealPublicKey(ownerSeed)

@@ -132,7 +132,40 @@ func (s *Service) ExportWithReason(mnemonic, passphrase, destPath string, tiers 
 	return s.exportWithReason(mnemonic, "", passphrase, destPath, tiers, reason)
 }
 
+// ErrBeingFounded is a backup or export asked of an Identity Agent that is
+// not founded: one with no identity of its own, or one whose founding is
+// under way. "Before it is founded a machine refuses every backup and
+// export" (ADR-087 Amendment 1 item 4): a prepared founding's salt is erased
+// if it never commits, and a copy taken before then would outlive that
+// erasure. Before founding there is no identity whose keys, credentials or
+// relationships a backup exists to carry.
+var ErrBeingFounded = errors.New("this Identity Agent is not founded yet, and takes no backup or export until it is")
+
+// FoundingGate is held for writing by whatever begins a founding, and for
+// reading by a backup from its check that nothing is being founded to the
+// end of its collection, so no founding salt can enter a backup's snapshot
+// between the two.
+var FoundingGate sync.RWMutex
+
+// BeingFounded reports whether this Identity Agent is not founded: it holds
+// no identity of its own, or a founding exchange that has not ended.
+func (s *Service) BeingFounded() bool {
+	if s.Store == nil {
+		return false
+	}
+	if _, err := s.Store.LiveFoundingExchange(); err == nil {
+		return true
+	}
+	id, err := s.Store.GetIdentity()
+	return err != nil || id == nil
+}
+
 func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath string, tiers []string, reason string) (*ExportResult, error) {
+	FoundingGate.RLock()
+	defer FoundingGate.RUnlock()
+	if s.BeingFounded() {
+		return nil, ErrBeingFounded
+	}
 	start := time.Now()
 	collector := s.Collector()
 	opts := DefaultCollectOptions(tiers)
@@ -533,7 +566,9 @@ func (s *Service) pushToDestinations(cfg Config, result *ExportResult) []string 
 		case DestLocalPath:
 			err = s.pushLocalDestination(d, result)
 		case DestPairedAgent:
-			err = s.Pusher.Push(d.PairedURL, s.ownAID(), result.Bytes)
+			if err = s.aMachineNamedNotAnchored(d.PairedURL); err == nil {
+				err = s.Pusher.Push(d.PairedURL, s.ownAID(), result.Bytes)
+			}
 		case DestCloudUser:
 			err = s.pushCloudDestination(d, result)
 		case DestCloudHosted:
@@ -551,6 +586,27 @@ func (s *Service) pushToDestinations(cfg Config, result *ExportResult) []string 
 		destIDs = append(destIDs, d.ID)
 	}
 	return destIDs
+}
+
+// aMachineNamedNotAnchored refuses to send a backup to a machine this
+// device recorded as founded and never checked and anchored (ADR-087
+// decision 14). A destination this device founded nothing at, such as a
+// peer that holds archives for others, is not a machine of its own and is
+// not judged here.
+func (s *Service) aMachineNamedNotAnchored(url string) error {
+	if s.Store == nil {
+		return nil
+	}
+	agents, err := s.Store.ListAdoptedAgents()
+	if err != nil {
+		return err
+	}
+	for _, a := range agents {
+		if a.URL == url && a.Standing == "" {
+			return fmt.Errorf("the machine at %s is named and not anchored by its owner identity, so no backup is sent to it", url)
+		}
+	}
+	return nil
 }
 
 func (s *Service) pushCloudDestination(dest Destination, result *ExportResult) error {

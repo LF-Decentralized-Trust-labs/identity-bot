@@ -10,6 +10,7 @@ import (
 
 	"identity-agent-core/backup"
 	"identity-agent-core/secureenclave"
+	"identity-agent-core/store"
 )
 
 // PUT /api/backup/config decoded a whole config and saved it verbatim, so every
@@ -155,6 +156,12 @@ func TestAnExportCannotChooseWhereOnTheMachineItLands(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := exportServer(t, dir)
+	// A backup is of a founded Identity Agent: one with an identity of its own.
+	key, _ := deviceFoundingPath.SigningSeed(seed, 0)
+	if err := s.DataStore.SaveIdentity(store.IdentityState{AID: "EAnExportingIdentity000000000000000000000000",
+		PublicKey: verkeyOf(key)}); err != nil {
+		t.Fatal(err)
+	}
 
 	victim := filepath.Join(t.TempDir(), "important.txt")
 	if err := os.WriteFile(victim, []byte("not an archive"), 0600); err != nil {

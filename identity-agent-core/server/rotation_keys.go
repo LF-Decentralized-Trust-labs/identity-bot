@@ -4,7 +4,6 @@ import (
 	"crypto/ed25519"
 	"fmt"
 
-	"identity-agent-core/backup"
 	"identity-agent-core/iacrypto"
 )
 
@@ -54,13 +53,12 @@ func (s *CoreServer) ownRotationKeys() (*rotationKeys, error) {
 
 	// The successor committed to at inception becomes the current key of the
 	// rotation, and the one after it becomes the new commitment.
-	currentSeed, err := backup.DerivePairwiseSeed(
-		rootSeed, identity.DerivationIndex, identity.KeyGeneration+1)
+	path := ownKeyPathOf(identity)
+	currentSeed, err := path.SigningSeed(rootSeed, identity.KeyGeneration+1)
 	if err != nil {
 		return nil, fmt.Errorf("could not derive the committed key: %w", err)
 	}
-	nextSeed, err := backup.DerivePairwiseSeed(
-		rootSeed, identity.DerivationIndex, identity.KeyGeneration+2)
+	nextSeed, err := path.SigningSeed(rootSeed, identity.KeyGeneration+2)
 	if err != nil {
 		return nil, fmt.Errorf("could not derive its successor: %w", err)
 	}

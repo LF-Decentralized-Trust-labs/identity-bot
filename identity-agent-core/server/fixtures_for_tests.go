@@ -10,7 +10,6 @@ import (
 	"identity-agent-core/activitylog"
 	"identity-agent-core/asset"
 	"identity-agent-core/authprovider"
-	"identity-agent-core/backup"
 	"identity-agent-core/drivers"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/coretypes"
@@ -196,7 +195,7 @@ func agentWithDerivedIdentity(t coretypes.TB) *CoreServer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seed, err := backup.DerivePairwiseSeed(rootSeed, 0, 0)
+	seed, err := deviceFoundingPath.SigningSeed(rootSeed, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

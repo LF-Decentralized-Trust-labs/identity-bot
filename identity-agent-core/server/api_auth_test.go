@@ -421,16 +421,20 @@ func TestNoHandlerUsesLoopbackAsTheOwnerTest(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read %s: %v", name, err)
 			}
-			// Two routes, both of which run before an owner exists and both of
-			// which only keep an on-screen code — and who took it — off the
-			// network: issuing the code, and reading back what happened to it.
-			// A third would not be covered by that reasoning, so it fails here
-			// and has to be argued for rather than assumed.
-			if n := strings.Count(string(src), "isLocalOwnerRequest(r)"); n != 2 {
-				t.Errorf("%s gates on being local %d times, expected 2 (issuing the code, "+
-					"and reading back what happened to it). Both run before an owner exists, "+
-					"which is the only reason the exemption holds. Anything else in this "+
-					"file must use s.isOwner(r)", name, n)
+			// Three routes, all of which run before an owner exists and act only
+			// on what this computer's own screen shows: issuing the code,
+			// reading back what happened to it, and ending a founding begun
+			// from it. The third is the cancellation from the computer's own
+			// screen that ADR-087 Amendment 1 item 1 and ADR-034 Amendment 1
+			// item 7 name: whoever scans a displayed code first holds the
+			// exchange, so the person at the screen may end it. A fourth would
+			// not be covered by that reasoning, so it fails here and has to be
+			// argued for rather than assumed.
+			if n := strings.Count(string(src), "isLocalOwnerRequest(r)"); n != 3 {
+				t.Errorf("%s gates on being local %d times, expected 3 (issuing the code, "+
+					"reading back what happened to it, and cancelling a founding begun from it). "+
+					"All run before an owner exists, which is the only reason the exemption holds. "+
+					"Anything else in this file must use s.isOwner(r)", name, n)
 			}
 			continue
 		}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"identity-agent-core/internal/jsonreply"
+	"identity-agent-core/store"
 )
 
 // Signing a request to a machine you own, as the identity that owns it.
@@ -66,19 +67,42 @@ type signAsMachineOwnerResponse struct {
 }
 
 // theMachineThisOwnerAdopted is the identity the machine adopted by ownerAID
-// signs as, from this device's record of the adoption, or "" when none is
-// recorded.
+// signs as, from this device's record of the founding, or "" when none is
+// recorded. A machine that is named and not anchored is never the default
+// target (ADR-087 decision 14).
 func (s *CoreServer) theMachineThisOwnerAdopted(ownerAID string) string {
 	agents, err := s.DataStore.ListAdoptedAgents()
 	if err != nil {
 		return ""
 	}
 	for _, a := range agents {
-		if a.OwnerAID == ownerAID {
+		if a.OwnerAID == ownerAID && a.Standing != "" {
 			return a.SignsAsAID
 		}
 	}
 	return ""
+}
+
+// whyNotAnchored says why owner may not sign an owner request for the
+// Identity Agent target, or "" where it may: owner's own log anchors target's
+// founding and this device recorded the founding with that standing (ADR-087
+// decision 14). A machine whose owner seal names owner, and that owner's log
+// does not anchor, is named and not owned.
+func (s *CoreServer) whyNotAnchored(owner store.MachineOwnerIdentity, target string) string {
+	if owner.AnchoredM != target {
+		return "the owner identity's log anchors no founding of " + target + ", so that Identity Agent is named and not owned"
+	}
+	agents, err := s.DataStore.ListAdoptedAgents()
+	if err != nil {
+		return "this device cannot read its record of the machines it founded"
+	}
+	for _, a := range agents {
+		if a.OwnerAID == owner.AID && a.SignsAsAID == target && a.Standing != "" {
+			return ""
+		}
+	}
+	return "this device has not checked that " + target + " is founded and anchored, so it is named and not owned; " +
+		"finish or resume its founding"
 }
 
 func (s *CoreServer) handleSignAsAMachineOwner(w http.ResponseWriter, r *http.Request) {
@@ -148,7 +172,13 @@ func (s *CoreServer) handleSignAsAMachineOwner(w http.ResponseWriter, r *http.Re
 	// (ADR-087 decision 7). Whatever it anchored may one day be founded by a
 	// machine this device never finished founding, and that machine must gain
 	// an owner that signs nothing.
-	if owner.GivenUpFor != "" {
+	// It may still sign for the Identity Agent it was given up for, where
+	// this device later completed that founding itself (ADR-087 Amendment 2):
+	// whyNotAnchored below requires the anchor and this device's record of
+	// the machine, which is written only after the commit answer names the M
+	// it checked and the address proved it holds M's key. For every other
+	// Identity Agent it signs nothing.
+	if owner.GivenUpFor != "" && (req.For == nil || strings.TrimSpace(*req.For) != owner.GivenUpFor) {
 		writeError(w, http.StatusForbidden,
 			"that identity was given up, so it signs no request to a machine again",
 			"a machine founded since is owned by the identity minted in its place")
@@ -186,6 +216,15 @@ func (s *CoreServer) handleSignAsAMachineOwner(w http.ResponseWriter, r *http.Re
 			"this device has no record of the machine that identity owns, so it cannot say which Identity Agent the request is for",
 			"give \"for\": the identifier of the Identity Agent the request is for")
 		return
+	}
+
+	// Signed only for an Identity Agent this owner identity anchors. A
+	// request for nobody, asked for explicitly, names no Identity Agent.
+	if target != "" {
+		if why := s.whyNotAnchored(owner, target); why != "" {
+			writeError(w, http.StatusForbidden, "That Identity Agent is not anchored by this owner identity", why)
+			return
+		}
 	}
 
 	sig, err := SignOwnerRequest(target, method, path, stamp, body, seed)

@@ -5,6 +5,7 @@
 **Builds on:** ADR-032 (an identity can name who owns it, from its first event)
 **Refined by:** ADR-036 (the identifier sent ahead is pairwise, never a root)
 **Amended:** 2026-11-30 — From the moment a machine prepares a founding, it keeps the exchange, and the claim it admitted, in its store until the founding is committed or ends (see Amendment 1)
+**Amended:** 2026-11-30 — A founding that expires or is cancelled leaves the machine told as it was before prepare, until a commit or a restart (see Amendment 2)
 
 ## Context
 
@@ -219,3 +220,35 @@ still holds for an expectation that has admitted no claim.
 ### What existing deployments must do
 
 Nothing. No machine prepares a founding before ADR-087 ships, so no exchange exists to keep.
+
+## Amendment 2 (2026-11-30): a founding that ends without a commit leaves the machine told
+
+**Status:** Accepted. **Amends:** Amendment 1, item 3. **Relates to:** ADR-087 Amendment 1 (expiry
+and cancellation).
+
+### What changes
+
+Amendment 1 item 3 says: *"After expiry or cancellation the machine is untold, as after a restart
+under decision 6, and whoever set it up tells it again."* It now reads:
+
+After expiry or cancellation the machine keeps, in memory, the expectation it held before prepare,
+exactly as it was: the same claimer may begin and prepare again with the same claim token, and every
+other expectation is refused as before. The expectation is cleared when a founding commits, and lost
+at a restart as decision 6 has it; a prepared exchange restored at a restart (Amendment 1 item 4)
+puts its claim back, and that claim is kept in the same way when the exchange then expires or is
+cancelled. A request made at a computer's own screen, where whoever
+scanned the code first holds the exchange, cancels any founding begun from that scan and clears the
+expectation the scan set, whether or not a founding is under way, so the person there can have
+another device scan. It never clears an expectation that whoever set the machine up gave it. The stored copy of the claim that Amendment 1 item 2 describes is still removed with the
+exchange.
+
+### Why
+
+An untold machine that is already reachable is claimed by whoever reaches it first: anybody could
+post their own expectation to a rented machine whose founding expired or was cancelled, and found it
+for themselves on hardware somebody else pays for.
+
+### What stays as it was
+
+A restart still leaves the machine untold, and whoever set it up re-arms it then (decision 6).
+

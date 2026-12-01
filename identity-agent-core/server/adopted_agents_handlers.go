@@ -34,6 +34,13 @@ func (s *CoreServer) handleListAdoptedAgents(w http.ResponseWriter, r *http.Requ
 	if agents == nil {
 		agents = []store.AdoptedAgent{}
 	}
+	// A machine whose founding this device did not check and anchor is listed
+	// as exactly that, and never as owned (ADR-087 decision 14).
+	for i := range agents {
+		if agents[i].Standing == "" {
+			agents[i].Standing = "named_not_anchored"
+		}
+	}
 	writeJSON(w, map[string]interface{}{
 		"agents": agents,
 		"count":  len(agents),

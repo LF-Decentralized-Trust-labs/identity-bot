@@ -2510,6 +2510,11 @@ class CoreService {
 
     /// Where the publisher's bundle comes from; a seam for tests.
     List<MeasurementBundleSource>? measurementSources,
+
+    /// The person's explicit choice to found a machine that names no
+    /// witnesses: it can be anchored and never confirmed. Left false, such a
+    /// founding is refused.
+    bool acceptNeverConfirmed = false,
   }) async {
     // The core uses a list for an hour after its witnesses were asked, so hand
     // it one again before every adoption (ADR-078). Never throws, and a refusal
@@ -2525,20 +2530,76 @@ class CoreService {
         'kind': kind,
         if (acceptedMeasurements.isNotEmpty)
           'accepted_measurements': acceptedMeasurements,
+        if (acceptNeverConfirmed) 'accept_never_confirmed': true,
       }),
     );
+    return _theFoundingAttempt(response, 'Adoption failed');
+  }
+
+  /// Every founding this device has begun, the newest first, each with its
+  /// state: founded, refused, expired, abandoned, or a state it is resumed
+  /// from. A founding is kept by the core before anything is sent to the
+  /// machine, so one interrupted by a restart is listed here.
+  Future<List<Map<String, dynamic>>> foundingAttempts() async {
+    final response = await _client.get(Uri.parse('$baseUrl/api/pairing/attempts'));
+    if (response.statusCode != 200) {
+      throw Exception('Could not list the foundings: ${response.statusCode}');
+    }
+    final body = jsonDecode(response.body) as Map<String, dynamic>;
+    return [
+      for (final a in (body['attempts'] as List? ?? const []))
+        Map<String, dynamic>.from(a as Map),
+    ];
+  }
+
+  /// Resumes a founding from where it stopped. A founding whose machine did
+  /// not answer is asked about again, never treated as failed.
+  Future<Map<String, dynamic>> resumeFoundingAttempt(String attemptId) async {
+    final response = await _client.post(Uri.parse(
+        '$baseUrl/api/pairing/attempts/${Uri.encodeComponent(attemptId)}/resume'));
+    return _theFoundingAttempt(response, 'The founding could not be resumed');
+  }
+
+  /// Gives a founding up at the person's word. Where the owner identity has
+  /// already anchored the machine, the core gives that identity up for good,
+  /// and the next founding names a fresh one.
+  Future<Map<String, dynamic>> abandonFoundingAttempt(String attemptId) async {
+    final response = await _client.post(Uri.parse(
+        '$baseUrl/api/pairing/attempts/${Uri.encodeComponent(attemptId)}/abandon'));
     if (response.statusCode == 200) {
       return jsonDecode(response.body) as Map<String, dynamic>;
     }
+    _throwTheRefusal(response, 'The founding could not be given up');
+  }
+
+  /// A founding's answer: the attempt, with its state and reason, whatever
+  /// the status (founded, waiting, refused, expired, abandoned), so a screen
+  /// switches on [FoundingAttempt.state] and [FoundingAttempt.reason]. Only an
+  /// answer that carries no attempt is thrown.
+  Map<String, dynamic> _theFoundingAttempt(http.Response response, String what) {
+    try {
+      final body = jsonDecode(response.body);
+      if (body is Map<String, dynamic> && body.containsKey('state') && body.containsKey('attempt_id')) {
+        return body;
+      }
+    } on FormatException {
+      // Not an attempt; said below.
+    }
+    _throwTheRefusal(response, what);
+  }
+
+  Never _throwTheRefusal(http.Response response, String what) {
     RootSeedRefused.throwIfRefused(response);
-    // The agent's refusals are already written for a person; this only strips
+    // The core's refusals are already written for a person; this only strips
     // the JSON wrapper so a screen does not have to.
     try {
       final body = jsonDecode(response.body) as Map<String, dynamic>;
-      final detail = (body['details'] ?? body['detail'] ?? body['error'] ?? '').toString();
-      throw Exception(detail.isNotEmpty ? detail : 'Adoption failed (${response.statusCode})');
+      final detail =
+          (body['error'] is String && body['state'] == 'refused' ? body['error'] : null) ??
+              body['details'] ?? body['detail'] ?? body['error'] ?? '';
+      throw Exception(detail.toString().isNotEmpty ? detail.toString() : '$what (${response.statusCode})');
     } on FormatException {
-      throw Exception('Adoption failed (${response.statusCode})');
+      throw Exception('$what (${response.statusCode})');
     }
   }
 
@@ -3697,9 +3758,19 @@ class AdoptedAgent {
     this.ownerAid = '',
     this.adoptedAt = '',
     this.lastSeenAt = '',
+    this.standing = 'named_not_anchored',
   });
 
   final String aid;
+
+  /// What founding it established: 'anchored' where the owner identity's own
+  /// key log anchors it, 'confirmed' where witnesses also hold both logs, and
+  /// 'named_not_anchored' otherwise. A machine that is named and not anchored
+  /// is never shown or used as one of yours.
+  final String standing;
+
+  /// Whether the owner identity's log anchors this machine.
+  bool get isAnchored => standing == 'anchored' || standing == 'confirmed';
 
   /// What it signs as, under this owner's authority.
   final String signsAsAid;
@@ -3736,6 +3807,7 @@ class AdoptedAgent {
         sealed: (json['sealed'] ?? false) as bool,
         measurement: (json['measurement'] ?? '') as String,
         ownerAid: (json['owner_aid'] ?? '') as String,
+        standing: (json['standing'] ?? 'named_not_anchored') as String,
         adoptedAt: (json['adopted_at'] ?? '') as String,
         lastSeenAt: (json['last_seen_at'] ?? '') as String,
       );
@@ -3886,4 +3958,69 @@ class InvitingAppRefused implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// A founding of a machine as the core keeps it, read from what the founding
+/// routes answer.
+class FoundingAttempt {
+  const FoundingAttempt({
+    required this.id,
+    required this.state,
+    this.reason = '',
+    this.error = '',
+    this.machineUrl = '',
+    this.machineAid = '',
+    this.ownerAid = '',
+    this.standing = '',
+    this.expiresAt = '',
+  });
+
+  final String id;
+
+  /// founded, refused, expired or abandoned when it has ended; otherwise the
+  /// step it resumes from (started, offered, prepare_sent, checked, anchored,
+  /// commit_sent, committed).
+  final String state;
+
+  /// A code to switch on. What a resumable attempt waits for:
+  /// waiting_for_machine, waiting_for_attestation_service,
+  /// waiting_for_owner_log, waiting_for_witnesses, waiting_for_proof,
+  /// cannot_sign (this device could not sign the request yet). Why it ended:
+  /// update_needed, machine_refused, attestation_refused,
+  /// unreadable_measurement, owner_identity_cannot_anchor,
+  /// check_failed:<the check of the prepared founding that failed>, expired,
+  /// abandoned, abandoned_outcome_unknown (resuming asks the machine again),
+  /// founded_before_abandon (the machine had committed, so it was founded),
+  /// internal. A code not listed here is passed through as the core sent it.
+  final String reason;
+
+  /// The same in words, for a person.
+  final String error;
+  final String machineUrl;
+  final String machineAid;
+  final String ownerAid;
+
+  /// anchored or confirmed, once founded.
+  final String standing;
+
+  /// When a prepared founding expires, while it waits for its commit.
+  final String expiresAt;
+
+  bool get hasEnded => const {'founded', 'refused', 'expired', 'abandoned'}.contains(state);
+  bool get needsAnUpdate => reason == 'update_needed';
+
+  /// The check of the prepared founding that failed, or '' where none did.
+  String get failedCheck => reason.startsWith('check_failed:') ? reason.substring('check_failed:'.length) : '';
+
+  factory FoundingAttempt.fromJson(Map<String, dynamic> json) => FoundingAttempt(
+        id: (json['attempt_id'] ?? '') as String,
+        state: (json['state'] ?? '') as String,
+        reason: (json['reason'] ?? '') as String,
+        error: (json['error'] ?? '') as String,
+        machineUrl: (json['machine_url'] ?? '') as String,
+        machineAid: (json['machine_aid'] ?? '') as String,
+        ownerAid: (json['owner_aid'] ?? '') as String,
+        standing: (json['standing'] ?? '') as String,
+        expiresAt: (json['expires_at'] ?? '') as String,
+      );
 }

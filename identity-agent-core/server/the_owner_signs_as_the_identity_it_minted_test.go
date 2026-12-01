@@ -52,7 +52,8 @@ func TestSigningForAMachineUsesTheIdentityThatAdoptedIt(t *testing.T) {
 	s := adoptingOwner(t)
 	owner := mintedToOwnAMachine(t, s)
 
-	rec := askToSignAs(t, s, `{"owner_aid":"`+owner+`","method":"get","path":"/api/identity","for":"EThatMachine"}`)
+	anchoredMachine(t, s, owner, aMachine)
+	rec := askToSignAs(t, s, `{"owner_aid":"`+owner+`","method":"get","path":"/api/identity","for":"`+aMachine+`"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("signing refused: %d %s", rec.Code, rec.Body.String())
 	}
@@ -151,14 +152,11 @@ func TestAControllerCannotAskThisDeviceToSignAsTheOwner(t *testing.T) {
 func TestSigningForAMachineNamesThatMachine(t *testing.T) {
 	s := adoptingOwner(t)
 	owner := mintedToOwnAMachine(t, s)
-	if err := s.DataStore.SaveAdoptedAgent(store.AdoptedAgent{AID: "EThePairingAID",
-		SignsAsAID: "EWhatTheMachineSignsAs", URL: "https://machine.example", OwnerAID: owner}); err != nil {
-		t.Fatal(err)
-	}
+	anchoredMachine(t, s, owner, aMachine)
 	rec := askToSignAs(t, s, `{"owner_aid":"`+owner+`","method":"GET","path":"/api/identity"}`)
 	var out signAsMachineOwnerResponse
 	json.NewDecoder(rec.Body).Decode(&out)
-	if out.For != "EWhatTheMachineSignsAs" {
+	if out.For != aMachine {
 		t.Fatalf("the request was signed for %q, not the machine this owner adopted", out.For)
 	}
 	rec = askToSignAs(t, s, `{"owner_aid":"`+owner+`","method":"GET","path":"/api/identity","for":""}`)
@@ -188,5 +186,19 @@ func TestASignatureCannotBeMadeForLater(t *testing.T) {
 	rec := askToSignAs(t, s, `{"owner_aid":"`+owner+`","method":"GET","path":"/api/identity","for":"EThatMachine","timestamp":"`+later+`"}`)
 	if rec.Code == http.StatusOK {
 		t.Fatalf("a signature for three days from now was made: %s", rec.Body.String())
+	}
+}
+
+// anchoredMachine records, as a founding does, that owner's own log anchors
+// the founding of the machine m and that this device checked it, so owner may
+// sign owner requests for m (ADR-087 decision 14).
+func anchoredMachine(t *testing.T, s *CoreServer, owner, m string) {
+	t.Helper()
+	if _, err := s.anchorInOwnerLog(owner, m, 0, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DataStore.SaveAdoptedAgent(store.AdoptedAgent{AID: m, SignsAsAID: m,
+		URL: "https://machine.example", OwnerAID: owner, Standing: string(ownerLogAnchored)}); err != nil {
+		t.Fatal(err)
 	}
 }

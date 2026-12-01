@@ -12,6 +12,7 @@ import (
 
 	"identity-agent-core/buildmode"
 	"identity-agent-core/secureenclave"
+	"identity-agent-core/store"
 
 	"identity-agent-core/internal/jsonreply"
 )
@@ -41,6 +42,10 @@ type pairingOffer struct {
 	// AttestationBinding names what the report's REPORT_DATA is bound to, so a
 	// verifier can recompute it rather than trust the pairing.
 	AttestationBinding string `json:"attestation_binding,omitempty"`
+	// Founding is "prepared" while a founding is prepared and waiting for its
+	// commit, and absent otherwise, so whoever set the machine up can tell a
+	// machine mid-founding from one waiting to be claimed.
+	Founding string `json:"founding,omitempty"`
 	// There is deliberately no adoption code in this struct.
 	//
 	// There used to be, and it was the whole defect. The comment above it said
@@ -92,7 +97,7 @@ func (s *CoreServer) handleProvisioningPairing(w http.ResponseWriter, r *http.Re
 	// before a restart is read back from disk at startup, so this is the same
 	// address it has always published.
 	if pairingOnce.offer != nil {
-		writePairingOffer(w, s.withAttestation(pairingOnce.offer))
+		writePairingOffer(w, s.withFoundingState(s.withAttestation(pairingOnce.offer)))
 		return
 	}
 
@@ -134,7 +139,7 @@ func (s *CoreServer) handleProvisioningPairing(w http.ResponseWriter, r *http.Re
 	}
 
 	pairingOnce.offer = offer
-	writePairingOffer(w, s.withAttestation(pairingOnce.offer))
+	writePairingOffer(w, s.withFoundingState(s.withAttestation(pairingOnce.offer)))
 }
 
 // withAttestation returns the offer with a fresh proof of what this agent is
@@ -243,6 +248,26 @@ func (s *CoreServer) restorePairingOffer() {
 }
 
 // newPairingOffer builds the offer an instance publishes.
+// aFoundingIsPrepared reports whether this machine holds a prepared
+// founding.
+func (s *CoreServer) aFoundingIsPrepared() bool {
+	if s.DataStore == nil {
+		return false
+	}
+	ex, err := s.DataStore.LiveFoundingExchange()
+	return err == nil && ex.State == store.ExchangePrepared
+}
+
+// withFoundingState says on the offer whether a founding is prepared.
+func (s *CoreServer) withFoundingState(offer *pairingOffer) *pairingOffer {
+	if offer == nil || !s.aFoundingIsPrepared() {
+		return offer
+	}
+	out := *offer
+	out.Founding = store.ExchangePrepared
+	return &out
+}
+
 func newPairingOffer(aid, oobi string) (*pairingOffer, error) {
 	return &pairingOffer{AID: aid, OOBI: oobi}, nil
 }
@@ -260,6 +285,25 @@ var expectedClaim struct {
 	token    string
 	ownerAID string
 	set      bool
+	// fromScreen is an expectation set by presenting the code this computer
+	// showed on its own screen: the person at that screen may release it.
+	fromScreen bool
+}
+
+// markExpectationFromScreen records that the expectation just set came from
+// the code shown on this computer's own screen.
+func markExpectationFromScreen() {
+	expectedClaim.Lock()
+	defer expectedClaim.Unlock()
+	expectedClaim.fromScreen = expectedClaim.set
+}
+
+// expectationIsFromScreen reports whether the expectation held came from
+// this computer's own screen.
+func expectationIsFromScreen() bool {
+	expectedClaim.Lock()
+	defer expectedClaim.Unlock()
+	return expectedClaim.set && expectedClaim.fromScreen
 }
 
 // SetExpectedClaim tells this instance which claim it will accept.
@@ -278,6 +322,7 @@ func SetExpectedClaim(token, ownerAID string) error {
 		return fmt.Errorf("this instance has already been told what to expect")
 	}
 	expectedClaim.token, expectedClaim.ownerAID, expectedClaim.set = token, ownerAID, true
+	expectedClaim.fromScreen = false
 	return nil
 }
 
@@ -286,6 +331,33 @@ func SetExpectedClaim(token, ownerAID string) error {
 // An empty token means nobody has told it, and adoption must refuse rather than
 // fall back to something guessable. Refusing is the safe direction: a box
 // nobody can claim is recoverable, a box anybody can claim is not.
+// holdExpectedClaim puts back the claim a prepared exchange admitted, after a
+// restart: while an exchange is prepared the machine counts as told
+// (ADR-034 Amendment 1 item 5).
+func holdExpectedClaim(token, ownerAID string, fromScreen bool) {
+	expectedClaim.Lock()
+	defer expectedClaim.Unlock()
+	expectedClaim.token, expectedClaim.ownerAID, expectedClaim.set = token, ownerAID, token != "" && ownerAID != ""
+	expectedClaim.fromScreen = fromScreen
+}
+
+// forgetExpectedClaim removes the expectation once a founding commits: the
+// machine is founded and refuses every later claim. An exchange that expires
+// or is cancelled leaves it as it was before prepare (ADR-034 Amendment 2),
+// except a cancellation at a computer's own screen.
+func forgetExpectedClaim() {
+	expectedClaim.Lock()
+	defer expectedClaim.Unlock()
+	expectedClaim.token, expectedClaim.ownerAID, expectedClaim.set = "", "", false
+	expectedClaim.fromScreen = false
+}
+
+// expectedAdoptionHeld reports whether this machine holds an expectation.
+func expectedAdoptionHeld() bool {
+	_, _, told := expectedAdoption()
+	return told
+}
+
 func expectedAdoption() (token, ownerAID string, told bool) {
 	expectedClaim.Lock()
 	defer expectedClaim.Unlock()
@@ -364,7 +436,8 @@ func (s *CoreServer) handleProvisioningExpect(w http.ResponseWriter, r *http.Req
 	// and first-write-wins means they get it. That is bounded by the code never
 	// leaving the screen, and it is why the screen goes on to show WHICH
 	// identity took the machine.
-	if code, live := localPairingOffer(); live {
+	code, fromScreen := localPairingOffer()
+	if fromScreen {
 		if subtle.ConstantTimeCompare([]byte(code), []byte(body.ClaimToken)) != 1 {
 			writeError(w, http.StatusForbidden, "Wrong code",
 				"this computer is showing a code on its own screen, and only whoever can "+
@@ -373,6 +446,16 @@ func (s *CoreServer) handleProvisioningExpect(w http.ResponseWriter, r *http.Req
 		}
 	}
 	if err := SetExpectedClaim(body.ClaimToken, body.OwnerAID); err != nil {
+		// While a founding is prepared the machine counts as told: the same
+		// expectation it holds is answered as held, and a different one is
+		// refused (ADR-034 Amendment 1 item 5).
+		if s.aFoundingIsPrepared() {
+			token, owner, _ := expectedAdoption()
+			if subtle.ConstantTimeCompare([]byte(token), []byte(body.ClaimToken)) == 1 && owner == body.OwnerAID {
+				writeJSON(w, map[string]any{"ok": true, "already_held": true})
+				return
+			}
+		}
 		// Both failures are the caller's, and they are different: one is a
 		// malformed request, the other is arriving second.
 		if strings.Contains(err.Error(), "already been told") {
@@ -381,6 +464,9 @@ func (s *CoreServer) handleProvisioningExpect(w http.ResponseWriter, r *http.Req
 		}
 		writeError(w, http.StatusBadRequest, "Incomplete claim expectation", err.Error())
 		return
+	}
+	if fromScreen {
+		markExpectationFromScreen()
 	}
 	writeJSON(w, map[string]any{"ok": true})
 }

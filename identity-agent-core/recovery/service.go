@@ -1230,7 +1230,15 @@ func (s *Service) knownMachines() []store.AdoptedAgent {
 	if err != nil {
 		return nil
 	}
-	return machines
+	// A machine named and not anchored is not treated as one's own (ADR-087
+	// decision 14), so no archive is attributed to it.
+	out := machines[:0]
+	for _, m := range machines {
+		if m.Standing != "" {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // decodeWriterKey reads a machine signing key somebody supplied.

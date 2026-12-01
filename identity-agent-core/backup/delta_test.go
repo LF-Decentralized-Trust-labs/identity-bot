@@ -126,6 +126,7 @@ func TestDeltaMismatchFailsafe(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
+	aFoundedIdentity(t, st)
 
 	svc := NewService(dir, st)
 	collector := svc.Collector()

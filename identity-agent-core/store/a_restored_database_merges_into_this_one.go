@@ -63,6 +63,11 @@ func (s *SQLiteStore) ImportSnapshotReport(path string) (ImportReport, error) {
 }
 
 func (s *SQLiteStore) importSnapshot(path string, report *ImportReport) error {
+	// A restore brings an identity with it, and a machine being founded takes
+	// no identity but the one its founding commits.
+	if _, err := s.LiveFoundingExchange(); err == nil {
+		return ErrBeingFounded
+	}
 	// Safe to have been done already: migrations skip versions the file has,
 	// and the two refusals below are pure checks. The restore runs this in its
 	// preflight so that a backup which cannot be used is refused before

@@ -3,6 +3,9 @@ package server
 import (
 	"crypto/rand"
 	"encoding/base32"
+	"encoding/json"
+	"errors"
+	"identity-agent-core/store"
 	"net/http"
 	"strings"
 	"sync"
@@ -179,4 +182,55 @@ func localOfferExpiry() time.Time {
 	localOffer.Lock()
 	defer localOffer.Unlock()
 	return localOffer.expires
+}
+
+// handleCancelFoundingHere ends the founding of a computer that showed a
+// pairing code, asked from that computer's own screen: there, whoever scans
+// first holds the exchange, so the person at the screen may end it.
+func (s *CoreServer) handleCancelFoundingHere(w http.ResponseWriter, r *http.Request) {
+	if !s.isLocalOwnerRequest(r) {
+		writeError(w, http.StatusForbidden, "Not from this computer",
+			"a founding is cancelled here only from this computer's own screen")
+		return
+	}
+	foundingMu.Lock()
+	defer foundingMu.Unlock()
+	ex, err := s.DataStore.LiveFoundingExchange()
+	if errors.Is(err, store.ErrNoSuchExchange) {
+		// No founding is under way: what a scan of this screen told the
+		// computer is released, so the person here can have another device
+		// scan (ADR-034 Amendment 2). Never what whoever set it up told it.
+		if !expectationIsFromScreen() {
+			writeError(w, http.StatusForbidden, "Not a computer showing a code",
+				"this machine was told by whoever set it up who may claim it, and is not released from its screen")
+			return
+		}
+		clearLocalPairingOffer()
+		forgetExpectedClaim()
+		writeJSON(w, map[string]string{"state": "untold"})
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Could not read the exchange", err.Error())
+		return
+	}
+	if ex.State == store.ExchangeCommitting {
+		s.writeCommittedRefusal(w, ex.ID)
+		return
+	}
+	if ex.State == store.ExchangePrepared {
+		var expected expectedAtPrepare
+		_ = json.Unmarshal([]byte(ex.Expected), &expected)
+		if !expected.FromScreen {
+			writeError(w, http.StatusForbidden, "Not a computer showing a code",
+				"this machine was told by whoever set it up who may claim it, so only that claimer may cancel")
+			return
+		}
+	} else if _, live := localPairingOffer(); !live && !expectationIsFromScreen() {
+		writeError(w, http.StatusForbidden, "Not a computer showing a code",
+			"only a founding begun from a code shown on this screen is cancelled from it")
+		return
+	}
+	clearLocalPairingOffer()
+	s.endTheExchange(w, ex.ID, true)
 }

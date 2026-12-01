@@ -82,7 +82,7 @@ func TestADestinationAControllerAddedHoldsOnlyWhatAnOwnerOpens(t *testing.T) {
 
 	dest := t.TempDir()
 	w := httptest.NewRecorder()
-	router.ServeHTTP(w, asThatMachine(t, aid, "POST", "/api/backup/destinations",
+	router.ServeHTTP(w, asThatMachineTo(t, rentedMachineAID, aid, "POST", "/api/backup/destinations",
 		`{"destination":{"id":"chosen","type":"local_path","enabled":true,"local_path":"`+dest+`"}}`,
 		seed, "", time.Time{}))
 	if w.Code != http.StatusOK {
@@ -90,7 +90,7 @@ func TestADestinationAControllerAddedHoldsOnlyWhatAnOwnerOpens(t *testing.T) {
 	}
 
 	archives := scheduledArchivesIn(t, s, router, func() *http.Request {
-		return asThatMachine(t, aid, "POST", "/api/backup/trigger", "", seed, "", time.Time{})
+		return asThatMachineTo(t, rentedMachineAID, aid, "POST", "/api/backup/trigger", "", seed, "", time.Time{})
 	}, dest)
 	machineSeed, _ := secureenclave.LoadRootSeed(s.DataDir)
 	for _, raw := range archives {

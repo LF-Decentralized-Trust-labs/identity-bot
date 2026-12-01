@@ -4,6 +4,7 @@
 **Date:** 2026-11-19
 **Deciders:** Rob Andersen
 **Amended:** 2026-11-30 — A prepared founding expires after 24 hours, its keys are destroyed by erasing a founding salt that every key of M is derived through, an exchange is defined and the answer about it is signed, and a break-glass new root names a fresh owner identity (see Amendment 1)
+**Amended:** 2026-11-30 — An owner identity given up while its machine could not be reached signs owner requests for that machine alone, where its device later completes the founding itself (see Amendment 2)
 **Amends:** ADR-032 (an identity can name who owns it, from its first event): what "owned" means to a verifier; ADR-036 (a computer you pair with does not publish who you are): one sentence of "What this costs" and one of decision 4; ADR-038 (who claims a machine is not who owns what it founds): which identity anchors, and that the owner's proof is kept. Each is named in "What this amends".
 **Builds on:** ADR-031 (who witnesses what), ADR-032, ADR-034 (an instance is told who may claim it), ADR-036, ADR-038, ADR-061 (every key event is signed before it is added), ADR-062 (an address is believed only when its owner signed it), ADR-070 (witness classes and valid receipts), ADR-075 (a contact is refused on proof of duplicity)
 
@@ -330,3 +331,37 @@ no check.
 Nothing more. No machine prepares a founding before this ships. The test vectors for "every point
 at which a founding can be interrupted" include a founding that expired, one that was cancelled,
 and a commit whose answer was lost, followed by a forged "expired".
+
+## Amendment 2 (2026-11-30): a given-up owner identity whose machine turns out founded
+
+**Status:** Accepted. **Amends:** decision 7. **Supersedes:** in Amendment 1 item 2, the phrase "X
+owns it as decision 7 says", where the case below applies.
+
+### What changes
+
+Decision 7 says a given-up X "never again anchors or signs an owner request as X", and that a
+machine it anchored "gains an owner that signs nothing". Amendment 1 item 2 says that if M turns out
+to have been committed, "X owns it as decision 7 says".
+
+### Decision
+
+Where the owner's device that gave X up later completes M's founding itself, X signs owner requests
+for that M alone. Completing it means all three: the machine's answer to the commit names the M the
+device checked, the address proves it holds M's key (decision 5), and the device records M. X still
+never anchors again, and is never used for any other Identity Agent.
+
+### Why
+
+A person may abandon a founding while the machine cannot be reached (decision 7). Without this, a
+machine that had in fact committed is left founded with an owner nobody can ever direct.
+
+### The limit
+
+X cannot extend its own key log again. Nothing that keeps M usable needs it to: an owner carried
+over by a rotation of M does not anchor again (decision 9), the way back from a duplicitous owner log
+is a rotation of M that X requests and a fresh owner identity anchors (decision 10), and a
+break-glass new root names fresh owner identities in any case (Amendment 1 item 6). What X loses is
+its own future: a rotation of X, or a new anchor after a recovery of X removes one, is not made. An
+owner that wants X replaced as M's owner does so by the ownership ceremony, in which a fresh owner
+identity enters M's owner set and anchors that rotation.
+

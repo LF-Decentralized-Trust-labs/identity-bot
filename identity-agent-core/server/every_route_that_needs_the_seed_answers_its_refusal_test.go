@@ -97,23 +97,20 @@ func TestProvisioningPairingAnswersTheRootSeedRefusal(t *testing.T) {
 	theRefusalWasAnswered(t, "provisioning pairing", w)
 }
 
-// Adopting a machine mints the identity it answers to, which needs the seed.
+// Founding a machine mints the identity it answers to, which needs the seed.
 func TestAdoptAnswersTheRootSeedRefusal(t *testing.T) {
 	if buildmode.IsDev() {
 		t.Skip("a development build is exempt")
 	}
 	s := adoptingOwner(t)
-	var sent pairingCompleteRequest
-	box := adoptingMachine(t, &sent)
-	defer box.Close()
-
 	// The owner's seed is gone from this computer and it can no longer wrap one.
 	if err := os.Remove(filepath.Join(s.DataDir, "secureenclave", "root_seed.key")); err != nil {
 		t.Fatal(err)
 	}
 	seedwraptest.ThisMachineIsAPhoneWithNoWrapper(t)
 
-	theRefusalWasAnswered(t, "adopt", adoptFrom(t, s, box.URL))
+	rec, _ := adopt(t, s, "http://127.0.0.1:1", "code", "")
+	theRefusalWasAnswered(t, "adopt", rec)
 }
 
 // The refusal survives identitySigningSeed and ownKeyAt: it is still the

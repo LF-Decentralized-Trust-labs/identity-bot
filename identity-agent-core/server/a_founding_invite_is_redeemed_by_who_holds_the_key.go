@@ -1,8 +1,6 @@
 package server
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"log"
 
@@ -70,10 +68,7 @@ const signerRedeemRole = "redeem_signer_invite"
 // an extension which mounts its own redeem route, and a device that redeems,
 // build the same bytes from the same function.
 func SignerRedeemSigningInput(a SignerAcceptance) []byte {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(map[string]string{
+	return plainSortedJSON(map[string]string{
 		"role":                           signerRedeemRole,
 		"invite_token":                   a.InviteToken,
 		"pairwise_aid":                   a.PairwiseAID,
@@ -89,7 +84,6 @@ func SignerRedeemSigningInput(a SignerAcceptance) []byte {
 		"vouch_sig":                      a.VouchSig,
 		"vouch_payload":                  a.VouchPayload,
 	})
-	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 }
 
 // verifyTheRedeemerHoldsTheIdentity is the gate this file exists for. It runs

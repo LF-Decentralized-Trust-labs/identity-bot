@@ -18,6 +18,7 @@ func TestABackupAskedForStraightAfterAnotherIsStillFull(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	aFoundedIdentity(t, st)
 	defer st.Close()
 	svc := NewService(dir, st)
 	tiers := []string{TierCritical, TierImportant}
@@ -51,6 +52,7 @@ func TestABackupAskedForBetweenScheduledRunsChangesNothingADestinationSees(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
+	aFoundedIdentity(t, st)
 	defer st.Close()
 	svc := NewService(dir, st)
 	dest := t.TempDir()
@@ -123,6 +125,7 @@ func TestAFailedBackupAskedForIsNotABackupRunThatFailed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	aFoundedIdentity(t, st)
 	defer st.Close()
 	svc := NewService(dir, st)
 	// No words, no seed and nobody to seal to: no archive can be made.

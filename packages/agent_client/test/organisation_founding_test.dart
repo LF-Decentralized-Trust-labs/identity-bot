@@ -34,7 +34,7 @@ void main() {
       ));
       req.response
         ..statusCode = 200
-        ..write(jsonEncode({'root_aid': 'EORGROOT'}));
+        ..write(jsonEncode({'root_aid': 'EORGROOT', 'attempt_id': 'A1', 'state': 'founded'}));
       await req.response.close();
     });
     // This stands in for the core on this computer. A client sending anywhere

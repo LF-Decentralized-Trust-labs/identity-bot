@@ -19,6 +19,7 @@ func anOwnedService(t *testing.T) (*Service, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	aFoundedIdentity(t, st)
 	t.Cleanup(func() { st.Close() })
 	svc := NewService(dir, st)
 	// The machine's own root seed, which it signs its archives with, kept the
@@ -85,6 +86,7 @@ func TestAnOwnedMachineSendsNothingAnotherKeyOpens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	aFoundedIdentity(t, st)
 	defer st.Close()
 	c := &Collector{DataDir: t.TempDir(), Store: st}
 	ownerSeed, _ := MnemonicToBIP39Seed(testMnemonic, "")

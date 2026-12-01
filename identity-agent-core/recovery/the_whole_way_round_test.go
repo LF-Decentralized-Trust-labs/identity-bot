@@ -317,7 +317,7 @@ func TestAgreeingAgainReturnsTheSameKey(t *testing.T) {
 func TestTheSecondBackupKeepsTheSameHolders(t *testing.T) {
 	a := startAHoldingServer(t)
 	b := startAHoldingServer(t)
-	machines := []store.AdoptedAgent{{AID: "EPhone", URL: a.URL}, {AID: "ELaptop", URL: b.URL}}
+	machines := []store.AdoptedAgent{{Standing: "anchored", AID: "EPhone", URL: a.URL}, {Standing: "anchored", AID: "ELaptop", URL: b.URL}}
 
 	first, couldNotAsk := HoldersFromPairedMachines(machines, "EMyIdentity", HoldingPolicy{}, a.Client(), nil)
 	if len(first) != 2 || len(couldNotAsk) != 0 {
@@ -474,10 +474,10 @@ func TestThePairedMachinesBecomeHolders(t *testing.T) {
 	off.Close() // a laptop that is shut
 
 	machines := []store.AdoptedAgent{
-		{AID: "EPhone", URL: a.URL},
-		{AID: "ELaptop", URL: b.URL},
-		{AID: "EShutLaptop", URL: off.URL},
-		{AID: "ENoAddress"},
+		{Standing: "anchored", AID: "EPhone", URL: a.URL},
+		{Standing: "anchored", AID: "ELaptop", URL: b.URL},
+		{Standing: "anchored", AID: "EShutLaptop", URL: off.URL},
+		{Standing: "anchored", AID: "ENoAddress"},
 	}
 	holders, couldNotAsk := HoldersFromPairedMachines(machines, "EMyIdentity", HoldingPolicy{}, a.Client(), nil)
 
@@ -725,7 +725,7 @@ func TestAnArchiveFromSomebodyElsesMachineIsRefused(t *testing.T) {
 
 	// The owner paired only one of them.
 	paired := []store.AdoptedAgent{{
-		AID: "EMyComputer", URL: "https://example",
+		AID: "EMyComputer", URL: "https://example", Standing: "anchored",
 		BackupSigningKeyB64: backup.EncodeB64(real.pub),
 	}}
 
@@ -875,7 +875,7 @@ func TestAskingAMachineToHoldCarriesTheOwnersSignature(t *testing.T) {
 	}))
 	defer fussy.Close()
 
-	machines := []store.AdoptedAgent{{AID: "ELaptop", URL: fussy.URL}}
+	machines := []store.AdoptedAgent{{Standing: "anchored", AID: "ELaptop", URL: fussy.URL}}
 
 	// Nothing to sign with: refused, and it says which kind of refusal it is.
 	_, couldNotAsk := HoldersFromPairedMachines(machines, "EMyIdentity", HoldingPolicy{},
@@ -910,5 +910,15 @@ func TestAskingAMachineToHoldCarriesTheOwnersSignature(t *testing.T) {
 	}
 	if _, err := time.Parse(time.RFC3339, sawStamp); err != nil {
 		t.Fatalf("the timestamp is not something a machine can check a window against: %q", sawStamp)
+	}
+}
+
+// A machine named and not anchored by its owner identity is never asked to
+// hold anything for its owner (ADR-087 decision 14).
+func TestAMachineNamedAndNotAnchoredIsNotAskedToHold(t *testing.T) {
+	holders, couldNotAsk := HoldersFromPairedMachines([]store.AdoptedAgent{{AID: "ENamed", URL: "http://127.0.0.1:1"}},
+		"EMyIdentity", HoldingPolicy{}, nil, nil)
+	if len(holders) != 0 || len(couldNotAsk) != 1 || !strings.Contains(couldNotAsk[0].Why, "not anchored") {
+		t.Fatalf("a machine named and not anchored was asked to hold: %v %v", holders, couldNotAsk)
 	}
 }

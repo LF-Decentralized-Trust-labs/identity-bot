@@ -15,18 +15,19 @@ import (
 	"identity-agent-core/secureenclave"
 )
 
-// checkOfferBeforeDelegating decides whether a box may be vouched for.
+// checkOfferBeforeAnchoring decides whether a machine's offer may be founded
+// on.
 //
-// Everything here has to happen before the delegation is issued, because after
-// that there is nothing left to decide: the owner's signature over the box's
-// keys exists, it verifies, and any party checking the chain later will find it
+// Everything here has to happen before the owner identity anchors the
+// founding, because an anchor is never withdrawn: once the owner's log seals
+// an event over these keys, any party checking the two logs later finds them
 // sound. A check that runs afterwards can only discover that the owner already
 // said something they did not mean.
 //
-// acceptableMeasurement decides whether the software the box launched is
+// acceptableMeasurement decides whether the software the machine launched is
 // software this owner accepts. Which measurements those are is a question about
 // who publishes and approves them, so it is answered elsewhere and passed in.
-func checkOfferBeforeDelegating(offer *pairingBeginResponse,
+func checkOfferBeforeAnchoring(offer *pairingBeginResponse,
 	acceptableMeasurement func([]byte) bool, verifyChain func([]byte) error) error {
 
 	if offer.Attestation == "" {
@@ -49,7 +50,7 @@ func checkOfferBeforeDelegating(offer *pairingBeginResponse,
 	// and says nothing about the one being adopted — a genuine report from any
 	// of them would pass.
 	expected, err := iacrypto.PairingOfferBinding(
-		offer.PublicKey, offer.NextPublicKey, offer.BackupSigningKey)
+		offer.PublicKey, offer.NextPublicKey, offer.NextPostQuantumDigest, offer.BackupSigningKey)
 	if err != nil {
 		return fmt.Errorf("this box's offer is incomplete: %w", err)
 	}
@@ -161,7 +162,7 @@ func (s *CoreServer) verifySNPChain(report []byte) error {
 		// A development build trusts the development attestation root instead of
 		// AMD, because a development box cannot produce an AMD-signed report. This
 		// is the ONE step whose trust root differs between dev and prod — every
-		// other check in checkOfferBeforeDelegating is identical. Production below
+		// other check in checkOfferBeforeAnchoring is identical. Production below
 		// trusts only AMD, so it refuses a development report's signature; and a
 		// development report also carries the debug bit, which production refuses
 		// before this runs.

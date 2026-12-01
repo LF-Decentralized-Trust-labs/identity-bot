@@ -76,6 +76,10 @@ func (s *CoreServer) handleBackupOwnersCopy(w http.ResponseWriter, r *http.Reque
 	defer release()
 
 	result, err := s.backupService().ExportForTheOwnersDevice()
+	if errors.Is(err, backup.ErrBeingFounded) {
+		writeError(w, http.StatusConflict, "This machine is being founded", err.Error())
+		return
+	}
 	if errors.Is(err, backup.ErrNoOwnerToSealTo) || errors.Is(err, backup.ErrOpenableWithoutTheOwner) {
 		writeError(w, http.StatusConflict, refusedOwnersCopy, err.Error())
 		return

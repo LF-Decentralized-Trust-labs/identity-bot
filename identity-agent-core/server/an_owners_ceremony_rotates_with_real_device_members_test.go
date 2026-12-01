@@ -598,7 +598,7 @@ func TestACeremonyThatKeepsTheBoxesKeyCommitsItsPostQuantumDigestToo(t *testing.
 	if own, _ := w.s.DataStore.GetIdentity(); own != nil {
 		gen = own.KeyGeneration + 1
 	}
-	want, pq := w.s.postQuantumPreRotationAt(c.OwnNextPublicKey, gen)
+	want, pq := w.s.postQuantumPreRotationAt(w.s.ownKeyPath(), c.OwnNextPublicKey, gen)
 	if pq == nil || len(want) != 2 {
 		t.Fatalf("this core derives no post-quantum digest for the test: %v", want)
 	}

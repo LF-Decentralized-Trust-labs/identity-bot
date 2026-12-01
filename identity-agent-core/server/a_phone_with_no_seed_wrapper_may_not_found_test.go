@@ -52,16 +52,17 @@ func TestAPhoneWithNoSeedWrapperIsRefusedFoundingWhileBeingPaired(t *testing.T) 
 	if buildmode.IsDev() {
 		t.Skip("a development build is exempt")
 	}
-	machine, srv, code := pairableComputer(t)
-	_ = beginAt(t, srv.URL)
+	m := aFoundingMachine(t)
+	machine, code := m.CoreServer, m.offeredFromItsScreen(t)
+	_, _ = boxPairingBegin(m.srv.Client(), m.srv.URL)
 	seedwraptest.ThisMachineIsAPhoneWithNoWrapper(t)
 
 	body := `{"found_as_root":true,"owner_aid":"EOWNER","adoption_code":"` + code + `"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/pairing/complete", strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/api/pairing/prepare", strings.NewReader(body))
 	req.RemoteAddr = "127.0.0.1:1234"
 	req.Header.Set(LocalOwnerSecretHeader, testOwnerSecret)
 	rec := httptest.NewRecorder()
-	machine.handlePairingComplete(rec, req)
+	machine.handlePairingPrepare(rec, req)
 	if rec.Code != http.StatusPreconditionFailed {
 		t.Fatalf("a phone with no wrapper founded its own root while being paired: %d %s", rec.Code, rec.Body.String())
 	}

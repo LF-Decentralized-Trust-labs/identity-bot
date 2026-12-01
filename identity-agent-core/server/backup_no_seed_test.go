@@ -26,6 +26,17 @@ func exportServer(t *testing.T, dir string) *CoreServer {
 		t.Skipf("data store unavailable: %v", err)
 	}
 	t.Cleanup(func() { ds.Close() })
+	// A backup is of a founded Identity Agent: one with an identity of its
+	// own, here the one its stored seed derives where it holds one.
+	key := "DAnIdentityWhoseKeyIsHeldElsewhere000000000"
+	if seed, err := secureenclave.LoadRootSeed(dir); err == nil {
+		if derived, derr := deviceFoundingPath.SigningSeed(seed, 0); derr == nil {
+			key = verkeyOf(derived)
+		}
+	}
+	if err := ds.SaveIdentity(store.IdentityState{AID: "EAnIdentityThatTakesBackups0000000000000000", PublicKey: key}); err != nil {
+		t.Fatal(err)
+	}
 	return &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds}
 }
 

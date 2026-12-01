@@ -264,9 +264,9 @@ func (s *SQLiteStore) GetIdentity() (*IdentityState, error) {
 	var state IdentityState
 	err := s.db.QueryRow(
 		`SELECT aid, public_key, next_key_digest, created, event_count,
-		        derivation_index, key_generation, handed_over FROM identity ORDER BY rowid LIMIT 1`,
+		        derivation_index, key_generation, handed_over, founding_salt FROM identity ORDER BY rowid LIMIT 1`,
 	).Scan(&state.AID, &state.PublicKey, &state.NextKeyDigest, &state.Created, &state.EventCount,
-		&state.DerivationIndex, &state.KeyGeneration, &state.HandedOver)
+		&state.DerivationIndex, &state.KeyGeneration, &state.HandedOver, &state.FoundingSalt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -300,6 +300,9 @@ func (s *SQLiteStore) SaveRestoredIdentity(events []EventRecord, state IdentityS
 }
 
 func saveIdentity(ex sqlExecer, state IdentityState) error {
+	if err := noIdentityWhileBeingFounded(ex, state.AID); err != nil {
+		return err
+	}
 	_, err := ex.Exec(`
 		-- Pinned to one row, deliberately.
 		--
@@ -314,8 +317,8 @@ func saveIdentity(ex sqlExecer, state IdentityState) error {
 		-- An agent has exactly one identity, so rowid 1 is that identity and the
 		-- conflict clause now has something to conflict with.
 		INSERT INTO identity (rowid, aid, public_key, next_key_digest, created, event_count,
-		                      derivation_index, key_generation, handed_over)
-		VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)
+		                      derivation_index, key_generation, handed_over, founding_salt)
+		VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(rowid) DO UPDATE SET
 			aid = excluded.aid,
 			public_key = excluded.public_key,
@@ -324,14 +327,24 @@ func saveIdentity(ex sqlExecer, state IdentityState) error {
 			event_count = excluded.event_count,
 			derivation_index = excluded.derivation_index,
 			key_generation = excluded.key_generation,
-			handed_over = excluded.handed_over`,
+			handed_over = excluded.handed_over,
+			founding_salt = excluded.founding_salt`,
 		state.AID, state.PublicKey, state.NextKeyDigest, state.Created, state.EventCount,
-		state.DerivationIndex, state.KeyGeneration, state.HandedOver,
+		state.DerivationIndex, state.KeyGeneration, state.HandedOver, saltOrNull(state.FoundingSalt),
 	)
 	if err != nil {
 		return fmt.Errorf("failed to save identity: %w", err)
 	}
 	return nil
+}
+
+// saltOrNull stores an identity with no founding salt as NULL, so "none" is
+// one value and never an empty blob.
+func saltOrNull(salt []byte) any {
+	if len(salt) == 0 {
+		return nil
+	}
+	return salt
 }
 
 // ── Contacts ─────────────────────────────────────────────────────────────────
