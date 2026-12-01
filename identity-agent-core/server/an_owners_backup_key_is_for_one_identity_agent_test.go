@@ -2,37 +2,25 @@ package server
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"net/http"
 	"testing"
 
 	"identity-agent-core/backup"
-	"identity-agent-core/iacrypto"
 	"identity-agent-core/recovery"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 )
 
-// ownerFromThePhrase is an owner's device whose root seed is the one
-// sealTestMnemonic produces, so what it seals to can be restored from those
-// words.
+// ownerFromThePhrase is an owner's device and the BIP39 seed its recovery
+// phrase produces, which is its root seed. The seed is a fresh one for each
+// test, so the owner identities it mints are too: stand-in witnesses outlive
+// a test, and an identity minted twice from one seed would look extended
+// elsewhere.
 func ownerFromThePhrase(t *testing.T) (*CoreServer, []byte) {
 	t.Helper()
 	owner := adoptingOwner(t)
-	seed, err := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
+	seed, err := secureenclave.LoadRootSeed(owner.DataDir)
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := secureenclave.StoreDeviceLocalSeed(owner.DataDir, seed); err != nil {
-		t.Fatal(err)
-	}
-	signing, err := deviceFoundingPath.SigningSeed(seed, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, _ := owner.DataStore.GetIdentity()
-	id.PublicKey = iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(signing).Public().(ed25519.PublicKey))
-	if err := owner.DataStore.SaveIdentity(*id); err != nil {
 		t.Fatal(err)
 	}
 	return owner, seed
@@ -105,19 +93,15 @@ func TestEachMachineAPersonOwnsSealsToAKeyOfItsOwn(t *testing.T) {
 		t.Fatalf("machine A's key does not open its archive: %v", err)
 	}
 
-	fresh, err := store.NewSQLiteStore(t.TempDir())
+	// Opened from the phrase's seed alone, as on a new device with nothing
+	// else: no record of the owner identity, no store.
+	got, err := recovery.RestoreFromArchive(res.Bytes, recovery.OpenRequest{
+		BIP39Seed: seed, ExpectedWriterKey: writerOfMachine(t, mA)})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("the owner's phrase alone does not restore machine A's archive: %v", err)
 	}
-	defer fresh.Close()
-	req := recovery.VerifyRequest{ArchiveB64: backup.EncodeB64(res.Bytes), Mnemonic: sealTestMnemonic}
-	req.ExpectedWriterKeyB64 = backup.EncodeB64(writerOfMachine(t, mA))
-	got, err := recovery.NewService(t.TempDir(), fresh, nil).Verify(req)
-	if err != nil {
-		t.Fatalf("the owner's words alone do not restore machine A's archive: %v", err)
-	}
-	if got.IdentityAID != aA.MachineAID {
-		t.Fatalf("the restore opened %s, want machine A %s", got.IdentityAID, aA.MachineAID)
+	if got.Manifest.IdentityAID != aA.MachineAID {
+		t.Fatalf("the restore opened %s, want machine A %s", got.Manifest.IdentityAID, aA.MachineAID)
 	}
 }
 
