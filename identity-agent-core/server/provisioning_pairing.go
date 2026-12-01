@@ -288,6 +288,57 @@ var expectedClaim struct {
 	// fromScreen is an expectation set by presenting the code this computer
 	// showed on its own screen: the person at that screen may release it.
 	fromScreen bool
+	// kind is what is expected: a founding (store.ExchangeKindFounding, also
+	// when empty) or a kind of restore (ADR-034 Amendment 3). A restore also
+	// names the identity to be restored and the origin the machine is reached
+	// at.
+	kind, identifier, origin string
+}
+
+// restoreExpectation is what a machine told to expect a restore holds.
+type restoreExpectation struct {
+	ClaimToken, OwnerAID, Kind, Identifier, Origin string
+}
+
+// SetExpectedRestore tells this instance to expect a restore of identifier,
+// approved by ownerAID, reached at origin (ADR-034 Amendment 3). First write
+// wins, of either kind.
+func SetExpectedRestore(e restoreExpectation) error {
+	if e.ClaimToken == "" || e.OwnerAID == "" || e.Identifier == "" || !isAnOrigin(e.Origin) ||
+		(e.Kind != store.ExchangeKindRestoreIdentity && e.Kind != store.ExchangeKindBackupCheck) {
+		return fmt.Errorf("a restore expectation needs a token, the owner identity, the identity, an origin and what is expected")
+	}
+	expectedClaim.Lock()
+	defer expectedClaim.Unlock()
+	if expectedClaim.set {
+		return fmt.Errorf("this instance has already been told what to expect")
+	}
+	expectedClaim.token, expectedClaim.ownerAID, expectedClaim.set = e.ClaimToken, e.OwnerAID, true
+	expectedClaim.kind, expectedClaim.identifier, expectedClaim.origin = e.Kind, e.Identifier, e.Origin
+	expectedClaim.fromScreen = false
+	return nil
+}
+
+// expectedRestore returns the restore expectation held, if one is.
+func expectedRestore() (restoreExpectation, bool) {
+	expectedClaim.Lock()
+	defer expectedClaim.Unlock()
+	if !expectedClaim.set || !isARestoreKind(expectedClaim.kind) {
+		return restoreExpectation{}, false
+	}
+	return restoreExpectation{ClaimToken: expectedClaim.token, OwnerAID: expectedClaim.ownerAID,
+		Kind: expectedClaim.kind, Identifier: expectedClaim.identifier, Origin: expectedClaim.origin}, true
+}
+
+// anyExpectationHeld reports whether this machine holds an expectation of any kind.
+func anyExpectationHeld() bool {
+	expectedClaim.Lock()
+	defer expectedClaim.Unlock()
+	return expectedClaim.set
+}
+
+func isARestoreKind(kind string) bool {
+	return kind == store.ExchangeKindRestoreIdentity || kind == store.ExchangeKindBackupCheck
 }
 
 // markExpectationFromScreen records that the expectation just set came from
@@ -323,6 +374,7 @@ func SetExpectedClaim(token, ownerAID string) error {
 	}
 	expectedClaim.token, expectedClaim.ownerAID, expectedClaim.set = token, ownerAID, true
 	expectedClaim.fromScreen = false
+	expectedClaim.kind, expectedClaim.identifier, expectedClaim.origin = "", "", ""
 	return nil
 }
 
@@ -339,6 +391,7 @@ func holdExpectedClaim(token, ownerAID string, fromScreen bool) {
 	defer expectedClaim.Unlock()
 	expectedClaim.token, expectedClaim.ownerAID, expectedClaim.set = token, ownerAID, token != "" && ownerAID != ""
 	expectedClaim.fromScreen = fromScreen
+	expectedClaim.kind, expectedClaim.identifier, expectedClaim.origin = "", "", ""
 }
 
 // forgetExpectedClaim removes the expectation once a founding commits: the
@@ -350,6 +403,7 @@ func forgetExpectedClaim() {
 	defer expectedClaim.Unlock()
 	expectedClaim.token, expectedClaim.ownerAID, expectedClaim.set = "", "", false
 	expectedClaim.fromScreen = false
+	expectedClaim.kind, expectedClaim.identifier, expectedClaim.origin = "", "", ""
 }
 
 // expectedAdoptionHeld reports whether this machine holds an expectation.
@@ -358,9 +412,14 @@ func expectedAdoptionHeld() bool {
 	return told
 }
 
+// expectedAdoption returns the founding expectation held. A restore
+// expectation is not one: told is false while one is held (expectedRestore).
 func expectedAdoption() (token, ownerAID string, told bool) {
 	expectedClaim.Lock()
 	defer expectedClaim.Unlock()
+	if isARestoreKind(expectedClaim.kind) {
+		return "", "", false
+	}
 	return expectedClaim.token, expectedClaim.ownerAID, expectedClaim.set
 }
 
@@ -406,16 +465,24 @@ func (s *CoreServer) handleProvisioningExpect(w http.ResponseWriter, r *http.Req
 			return
 		}
 	}
-	if s.refuseAFoundingWhileRestoring(w) {
-		return
-	}
-
 	var body struct {
 		ClaimToken string `json:"claim_token"`
 		OwnerAID   string `json:"owner_aid"`
+		// Expect, Identifier and Origin tell it to expect a restore instead
+		// (ADR-034 Amendment 3). Without Expect a founding is expected.
+		Expect     string `json:"expect,omitempty"`
+		Identifier string `json:"identifier,omitempty"`
+		Origin     string `json:"origin,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRestoreRequest)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
+		return
+	}
+	if body.Expect != "" && body.Expect != store.ExchangeKindFounding {
+		s.expectARestore(w, body.ClaimToken, body.OwnerAID, body.Expect, body.Identifier, body.Origin)
+		return
+	}
+	if s.refuseWhileACheckIsSpent(w) || s.refuseAFoundingWhileRestoring(w) {
 		return
 	}
 	// A computer offered from its own screen is told who to expect BY WHOEVER

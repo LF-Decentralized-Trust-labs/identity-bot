@@ -104,3 +104,11 @@ func (sealedVolumeWrapper) Wrap(p []byte) ([]byte, error) {
 func (sealedVolumeWrapper) Unwrap(b []byte) ([]byte, error) {
 	return append([]byte(nil), b...), nil
 }
+
+// DataDirIsOnTheSealedVolume reports whether dataDir is on a sealed machine's
+// encrypted volume: this process is inside a confidential guest and the
+// directory is on the dm-crypt volume. It is the same question the sealed
+// volume's seed protection asks before it claims to protect a seed there.
+func DataDirIsOnTheSealedVolume(dataDir string) bool {
+	return wrapperWorksAt(sealedVolumeWrapper{}, dataDir)
+}

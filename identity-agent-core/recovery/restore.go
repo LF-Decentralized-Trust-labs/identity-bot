@@ -192,27 +192,36 @@ func RestoreFromArchive(data []byte, req OpenRequest) (*RestoredPayload, error) 
 		out.wordsSealKey, out.wordsOpenASealedSlot = backup.SealedSlotKeyFrom(*manifest, out.wordsSeed)
 	}
 
+	if err := out.readSections(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// readSections reads the identity, its key log and its contacts from the
+// payload's sections.
+func (out *RestoredPayload) readSections() error {
+	bundle := out.Bundle
 	if raw, ok := bundle.Sections["identity_state"]; ok && len(raw) > 0 {
 		var id store.IdentityState
 		if err := json.Unmarshal(raw, &id); err != nil {
-			return nil, fmt.Errorf("identity_state parse: %w", err)
+			return fmt.Errorf("identity_state parse: %w", err)
 		}
 		out.Identity = &id
 	}
 
 	if raw, ok := bundle.Sections["kel_events"]; ok && len(raw) > 0 {
 		if err := json.Unmarshal(raw, &out.KelEvents); err != nil {
-			return nil, fmt.Errorf("kel_events parse: %w", err)
+			return fmt.Errorf("kel_events parse: %w", err)
 		}
 	}
 
 	if raw, ok := bundle.Sections["contacts"]; ok && len(raw) > 0 {
 		if err := json.Unmarshal(raw, &out.Contacts); err != nil {
-			return nil, fmt.Errorf("contacts parse: %w", err)
+			return fmt.Errorf("contacts parse: %w", err)
 		}
 	}
-
-	return out, nil
+	return nil
 }
 
 // BIP39Seed resolves the BIP39 seed bytes from an open request.

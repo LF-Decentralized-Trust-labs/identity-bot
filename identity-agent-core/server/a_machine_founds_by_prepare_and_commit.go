@@ -946,7 +946,7 @@ func (s *CoreServer) handleFoundingStatus(w http.ResponseWriter, r *http.Request
 	foundingMu.Lock()
 	s.endAnExpiredExchange()
 	state, expiresAt, identifier := "unknown", "", ""
-	if ex, err := s.DataStore.FoundingExchange(id); err == nil {
+	if ex, err := s.DataStore.FoundingExchange(id); err == nil && ex.Kind == store.ExchangeKindFounding {
 		state = ex.State
 		switch ex.State {
 		case store.ExchangePrepared:

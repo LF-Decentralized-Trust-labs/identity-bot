@@ -10,6 +10,7 @@
 **Amended:** 2026-11-30 — Amendment 4: a restore onto a new machine finishes there: the Identity Agent follows the witnessed log and makes the recovery rotation of a key it holds, the owners' seal keys travel in the archive, the contacts check says what it proved, and the machine says what it must be given again (see "Amendment 4, 2026-11-30: a restore onto a new machine finishes there" at the end)
 **Amended:** 2026-11-30 — Amendment 5: an owner seals each Identity Agent it owns to a key of that owner identity's own, found again from the recovery phrase alone (see "Amendment 5, 2026-11-30: a key for each owner identity" at the end)
 **Amended:** 2026-11-30 — Amendment 6: an Identity Agent with owners is restored onto a new machine by an owner's approval from the owner's own device, which opens its slot and sends the content key only to a machine whose hardware vouches for the key it is sent to; the archive carries the identity's signature, where its key log stood, and a commitment to the content key; the same exchange, run as a check, restores and wipes (see "Amendment 6, 2026-11-30: an owner's device approves a restore onto a new machine" at the end)
+**Amended:** 2026-12-01 — Amendment 7: the machine reads the identity's witnessed log after it decrypts the archive, from the archive's own log; the owner's device reads it from the inception it checked at founding; a check run unpacks only on a sealed volume and otherwise stays in memory; a development build says when firmware was not checked (see "Amendment 7, 2026-12-01: where the witnessed log is read from, and where a check keeps its scratch" at the end)
 
 ## Context
 
@@ -366,3 +367,34 @@ owner's signature is not built either.
 **Policy chosen here, not protection.** Any single owner can restore. There is no wait and no notice
 to anybody else. A tricked owner whose machine is really down can restore M onto somebody else's
 hardware (gap 1).
+
+## Amendment 7, 2026-12-01: where the witnessed log is read from, and where a check keeps its scratch
+
+### Context
+
+Amendment 6 says: "The device and the machine each read M's log from M's witnesses." It does not say
+where each learns which witnesses those are. It says a check run "decrypts and checks the restored data
+in memory or on its sealed volume", without saying which. And it says the device checks "a firmware
+level at or above a minimum", without saying what a device does whose list names none.
+
+### Decision
+
+- **The machine reads M's log after it decrypts the archive.** Only the archive's own log names M's
+  witnesses; the approval carries no copy of M's log. The machine checks the approval and opens the
+  content key first, decrypts into memory, and then reads M's log from the witnesses the archive's log
+  names. Nothing is written before every check that can refuse without writing has passed, as
+  Amendment 6 says.
+- **The owner's device reads M's log from the inception it checked when it founded M.** A device with
+  no such record does not approve.
+- **Where a check run keeps its scratch.** Where the machine's data directory is on its sealed volume
+  (the question the sealed volume's protection of the seed asks), the archive's database is unpacked
+  and migrated in a scratch place there, if the volume has room, and erased afterwards. On any other
+  machine nothing is unpacked: the check stays in memory and the database is checked by its header
+  only. Nothing of the archive is written to unencrypted disk or a log, and what is decrypted is
+  wiped from memory after the check; the memory is not locked, so swap is not prevented. This
+  replaces Amendment 6's "never on unencrypted disk, swap or logs".
+- **A device whose list names no minimum firmware level.** A production build refuses. A development
+  build goes on and says, in what it shows the person, that the firmware was not checked.
+
+The contract, `identity-agent-core/contracts/recovery/recovery-exchange.md`, states the order and the
+codes.

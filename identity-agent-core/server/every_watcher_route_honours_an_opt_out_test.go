@@ -98,6 +98,9 @@ func TestEveryWatcherRouteHonoursAnOptOut(t *testing.T) {
 		publication  = "a document the owner chose to publish"
 		watcherOther = "a coverage summary with no per-identity data"
 	)
+	// A restore by approval runs only on a machine that holds no identity yet,
+	// so it has no watcher and nothing a watcher saw to say.
+	restoring := "a restore by approval runs only before this machine holds an identity"
 	saysNothingTheWatcherSaw := map[string]string{
 		"GET /oobi/{aid}":            discovery,
 		"GET /public/oobi/{aid}":     discovery,
@@ -147,6 +150,12 @@ func TestEveryWatcherRouteHonoursAnOptOut(t *testing.T) {
 		"POST /api/pairing/prepare":                             pairing,
 		"GET /api/pairing/exchanges/{id}":                       pairing,
 		"POST /api/pairing/cancel":                              pairing,
+		"POST /api/restore/begin":                               restoring,
+		"GET /api/restore/exchanges/{id}/offer":                 restoring,
+		"GET /api/restore/exchanges/{id}":                       restoring,
+		"POST /api/restore/approve":                             restoring,
+		"POST /api/restore/decline":                             restoring,
+		"POST /api/restore/cancel":                              restoring,
 		"GET /api/pairing/owner-logs":                           pairing,
 		"POST /api/pairing/cancel-on-this-computer":             pairing,
 		"POST /api/pairing/offer-this-computer":                 pairing,

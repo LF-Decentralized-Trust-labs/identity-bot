@@ -121,3 +121,14 @@ func SeedCameFromAPhrase(dataDir string) bool {
 	}
 	return strings.TrimSpace(string(raw)) == SeedFromPhrase
 }
+
+// BackupSigningPublicKeyFromSeed is the backup signing key a root seed
+// derives: what a restore checks an archive's writer's key against.
+func BackupSigningPublicKeyFromSeed(rootSeed []byte) (ed25519.PublicKey, error) {
+	priv, err := backupSigningKeyFromSeed(rootSeed)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(priv)
+	return append(ed25519.PublicKey(nil), priv.Public().(ed25519.PublicKey)...), nil
+}

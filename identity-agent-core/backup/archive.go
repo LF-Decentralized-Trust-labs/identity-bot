@@ -851,6 +851,9 @@ func decryptBody(bek []byte, arch *ArchiveFile) (*PayloadBundle, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The whole decrypted body, wiped once its sections are read out: they
+	// are copies, and the caller wipes those.
+	defer clear(plain)
 	bundle, err := DeserializePayloadBundle(plain)
 	if err != nil {
 		return nil, err

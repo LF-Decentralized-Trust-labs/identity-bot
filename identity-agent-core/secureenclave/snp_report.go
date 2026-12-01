@@ -167,3 +167,18 @@ func allZero(b []byte) bool {
 	}
 	return true
 }
+
+// ReportedTCB is a report's REPORTED_TCB as its four security version numbers.
+type ReportedTCB struct{ Bootloader, TEE, SNP, Microcode uint8 }
+
+// TCBOf reads the four security version numbers of a REPORTED_TCB field: the
+// boot loader (byte 0), the TEE (byte 1), SNP (byte 6) and the microcode
+// (byte 7).
+func TCBOf(v uint64) ReportedTCB {
+	return ReportedTCB{Bootloader: uint8(v), TEE: uint8(v >> 8), SNP: uint8(v >> 48), Microcode: uint8(v >> 56)}
+}
+
+// AtLeast reports whether every component is at or above floor's.
+func (t ReportedTCB) AtLeast(floor ReportedTCB) bool {
+	return t.Bootloader >= floor.Bootloader && t.TEE >= floor.TEE && t.SNP >= floor.SNP && t.Microcode >= floor.Microcode
+}
