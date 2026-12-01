@@ -56,28 +56,13 @@ func SealRecipientsIn(sections map[string][]byte) (keys []string, found bool, er
 	return keys, true, nil
 }
 
-// ASealedSlotOpensWith reports whether the seal key the given seed derives
+// ASealedSlotOpensWith reports whether a seal key the given seed derives
 // unwraps one of the archive's sealed_x25519_v1 slots: whether that seed's
 // holder is one of the recipients this archive was sealed to, and not merely
-// somebody whose words opened another kind of slot.
+// somebody whose words opened another kind of slot. The key is the seed's own
+// or the key of one of its owner identities, found as a restore finds it
+// (SealedSlotKeyFrom).
 func ASealedSlotOpensWith(m Manifest, bip39Seed []byte) bool {
-	priv, _, err := DeriveSealKeypair(bip39Seed)
-	if err != nil {
-		return false
-	}
-	for _, slot := range m.KeySlots {
-		if slot.Type != SlotSealedX25519 {
-			continue
-		}
-		eph, e1 := DecodeB64(slot.EphemeralPubB64)
-		wrapped, e2 := DecodeB64(slot.WrappedBEKB64)
-		nonce, e3 := DecodeB64(slot.NonceB64)
-		if e1 != nil || e2 != nil || e3 != nil {
-			continue
-		}
-		if _, err := UnsealBEK(priv, eph, wrapped, nonce); err == nil {
-			return true
-		}
-	}
-	return false
+	_, ok := SealedSlotKeyFrom(m, bip39Seed)
+	return ok
 }

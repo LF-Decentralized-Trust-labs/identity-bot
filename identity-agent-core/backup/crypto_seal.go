@@ -58,8 +58,10 @@ const (
 	X25519KeyLen = 32
 )
 
-// DeriveSealKeypair derives the X25519 keypair used to seal backup keys to an
-// owner, from the same BIP39 seed their phrase produces.
+// DeriveSealKeypair derives the X25519 keypair an identity's own backups are
+// sealed to, from the same BIP39 seed their phrase produces. It is never what
+// an owner hands an Identity Agent it owns: that is a key for that one owner
+// identity (DeriveOwnerSealKeypair).
 //
 // Derived rather than random so that recovery needs nothing but the phrase. A
 // randomly generated sealing key would be one more thing to back up, and a

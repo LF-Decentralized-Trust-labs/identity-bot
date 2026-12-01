@@ -78,6 +78,9 @@ type RestoredPayload struct {
 	// archive's sealed_x25519_v1 slots: whether whoever restores is one of the
 	// recipients the archive was sealed to.
 	wordsOpenASealedSlot bool
+	// wordsSealKey is the public half of the key the words gave that
+	// unwrapped a sealed slot: their own, or one of their owner identities'.
+	wordsSealKey []byte
 	// wasSplit is that holders' shares were needed to open this archive.
 	wasSplit bool
 	// sessionID is the recovery this payload is restored for, when it is.
@@ -186,7 +189,7 @@ func RestoreFromArchive(data []byte, req OpenRequest) (*RestoredPayload, error) 
 		if out.wordsSeed, err = BIP39Seed(req); err != nil {
 			return nil, err
 		}
-		out.wordsOpenASealedSlot = backup.ASealedSlotOpensWith(*manifest, out.wordsSeed)
+		out.wordsSealKey, out.wordsOpenASealedSlot = backup.SealedSlotKeyFrom(*manifest, out.wordsSeed)
 	}
 
 	if raw, ok := bundle.Sections["identity_state"]; ok && len(raw) > 0 {

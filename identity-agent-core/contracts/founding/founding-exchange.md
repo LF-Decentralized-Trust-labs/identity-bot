@@ -35,7 +35,7 @@ The claimer signs, with the key its own key log puts in force:
 
 | Field in the text | From |
 |---|---|
-| `backup_seal_public_keys_b64` | the request's keys, in the order sent, joined by one comma |
+| `backup_seal_public_keys_b64` | the request's keys, in the order sent, joined by one comma (each is the key below) |
 | `challenge` | the offer |
 | `claim_token` | the request's `adoption_code` |
 | `exchange_id` | the request |
@@ -91,3 +91,34 @@ classical key *j* at `m/44'/0'/0'/index'/j'` and post-quantum key *j* at
 The independent check rebuilds the classical keys, the commitment and every
 salted seed; it does not rebuild ML-DSA-65 key generation, so the post-quantum
 digests are checked by the Go tests only.
+
+## The key the machine's backups are sealed to (ADR-029 Amendment 5)
+
+Each key in `backup_seal_public_keys_b64` is the X25519 public key of the owner
+identity the owner seal names, never the owner's own key. With *seed* the
+owner's BIP39 seed and *i* that owner identity's derivation index:
+
+- private key: HKDF-SHA256 with input key *seed*, salt
+  `identity-agent-backup-seal-salt-v1`, info `identity-agent-backup-seal-owner-v1`
+  followed by *i* in four bytes, big-endian; 32 bytes, used as an X25519 private
+  key;
+- public key: X25519 of it with the base point.
+
+Owner identities are minted from the pool whose base index is **2000001**, one
+index each, never reused. That base is part of this contract: a restore from the
+recovery phrase alone derives the key at every index from 2000001 to 2001024
+(1024 indexes) and tries each against every sealed slot, after the phrase's own
+key. A device mints no owner identity and derives no key outside that range, and
+a restore refuses an archive with more than 64 sealed slots before it searches. A restore that
+finds no key there says so, rather than that the phrase is wrong.
+
+The same keys open the owner recovery slot of a machine's sealed disk: the
+machine seals that slot's secret to each key in `backup_seal_public_keys_b64`,
+so whatever opens it from the recovery phrase needs the same search. Nothing in
+this repository opens that slot yet.
+
+Worked examples: `../../backup/testdata/seal-owner-vectors.json`, checked
+independently by `../check_owner_seal_key_vectors.py` (standard library only).
+The Go reading is `backup.DeriveOwnerSealKeypair`. No client in this repository
+derives this key in another language: a phone runs the same core. An
+implementation that does derive it checks its keys against those vectors.

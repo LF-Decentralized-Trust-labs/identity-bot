@@ -1858,6 +1858,9 @@ func (s *SQLiteStore) AllocateNextRelationshipIndex(namespace string) (int, erro
 		return 0, err
 	}
 
+	if err := refusePastPool(namespace, nextIdx); err != nil {
+		return 0, err
+	}
 	// allocate current, bump
 	_, err = tx.Exec(`UPDATE relationship_counters SET next_index = next_index + 1 WHERE namespace = ?`, namespace)
 	if err != nil {
@@ -2054,6 +2057,27 @@ FROM signing_requests WHERE status = 'pending' ORDER BY created_at ASC`)
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// MachinesPoolLast is the last index an owner identity may be minted at. A
+// restore from the recovery phrase finds an owner identity's backup key by
+// trying every index from the machines pool's base, 1024 of them (ADR-029
+// Amendment 5), so an owner identity past that would seal backups nobody could
+// find the key to open.
+const MachinesPoolLast = 2000001 + 1024 - 1
+
+// ErrMachinesPoolFull is that this device has minted every owner identity a
+// restore from its recovery phrase can find again.
+var ErrMachinesPoolFull = fmt.Errorf("this device has minted all %d owner identities a restore from its "+
+	"recovery phrase can find again, so it mints no more", MachinesPoolLast-2000001+1)
+
+// refusePastPool refuses an index past the last a pool may hand out. Only the
+// machines pool has such a limit.
+func refusePastPool(namespace string, idx int) error {
+	if namespace == "machines" && idx > MachinesPoolLast {
+		return ErrMachinesPoolFull
+	}
+	return nil
 }
 
 // PoolBase is where a pairwise pool's indices start.

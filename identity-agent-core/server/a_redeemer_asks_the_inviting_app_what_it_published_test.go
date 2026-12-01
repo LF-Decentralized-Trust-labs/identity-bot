@@ -84,7 +84,7 @@ func askWhatWasPublished(s *CoreServer, token string) *httptest.ResponseRecorder
 
 func redeemedAgent(t *testing.T, app *anInvitingApp) *CoreServer {
 	t.Helper()
-	s := agentWithDerivedIdentity(t)
+	s := adoptingOwner(t) // can mint the identity it would own a machine with
 	if err := s.initLoginHandler(); err != nil {
 		t.Skipf("login engine unavailable: %v", err)
 	}
@@ -187,7 +187,7 @@ func TestTheInvitingAppsRefusalIsPassedOn(t *testing.T) {
 // identity it minted for a machine.
 func TestTheRedeemNamesTheInviteAndTheIdentityMintedForAMachine(t *testing.T) {
 	app := newInvitingApp(t)
-	s := agentWithDerivedIdentity(t)
+	s := adoptingOwner(t) // can mint the identity it would own a machine with
 	if err := s.initLoginHandler(); err != nil {
 		t.Skipf("login engine unavailable: %v", err)
 	}

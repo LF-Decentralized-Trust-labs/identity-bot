@@ -1057,11 +1057,9 @@ func (s *Service) sealKeysToRestore(payload *RestoredPayload, checked *checkedPa
 			"one of them. It sends no backup anywhere until its owner gives it one.")
 		return nil, nil
 	}
-	pub, err := backup.DeriveSealPublicKey(payload.wordsSeed)
-	if err != nil {
-		return nil, fmt.Errorf("derive the restoring owner's seal key: %w", err)
-	}
-	return []string{backup.EncodeB64(pub)}, nil
+	// The key that opened it, which for an owned machine is the owner
+	// identity's key and not the words' own.
+	return []string{backup.EncodeB64(payload.wordsSealKey)}, nil
 }
 
 // checkedPayload is everything an archive's sections mean, read and validated

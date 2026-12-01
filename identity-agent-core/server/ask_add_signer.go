@@ -182,27 +182,6 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 		afterNextPQ = commitAfterNext.PostQuantum
 	}
 
-	// What this organisation will seal its backups and its disk to.
-	//
-	// Derived here because this is the only moment the owner is present. An
-	// organisation holds its own signing seed and the founder never sees it —
-	// there is no phrase to write down — so an archive only the owner can open
-	// is the one way an organisation survives losing the machine it runs on.
-	// On rented hardware it is also the owner's only way back into an encrypted
-	// disk whose other key moves with the software's measurement.
-	//
-	// Public halves only: they lock things TO this owner and open nothing.
-	// Not fatal if the key cannot be derived — an organisation with an owner it
-	// can verify and no recovery is a problem to fix, while refusing here would
-	// leave one with no owner at all, which cannot be repaired later.
-	sealKey := ""
-	if keys, kerr := s.ownerBackupSealPublicKeys(); kerr == nil && len(keys) > 0 {
-		sealKey = keys[0]
-	} else if kerr != nil {
-		log.Printf("[sign_org] signing for %s without a recovery key (%v) — this organisation "+
-			"will not be able to write a backup anybody can restore", p.OrgAID, kerr)
-	}
-
 	// The identity this person will claim a machine with, minted now.
 	//
 	// A machine is told which identity may claim it BEFORE it starts, so that
@@ -212,17 +191,35 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 	// identity that the machine had never been told to expect, so it refused
 	// its own owner and nothing about the flow could recover.
 	//
-	// Not fatal if it cannot be minted, for the same reason as the recovery key
-	// below: agreeing to own an organisation without ever renting a machine is
-	// an ordinary thing to do, and refusing here would leave an organisation
-	// with no owner at all, which cannot be repaired afterwards.
-	machineOwnerAID := ""
-	if aid, _, merr := s.mintAnIdentityToClaimAMachineWith(machineKindOrganisation); merr == nil {
-		machineOwnerAID = aid
-	} else {
-		log.Printf("[sign_org] signing for %s without an identity to claim a machine with "+
-			"(%v) — founding on rented hardware will refuse until one exists", p.OrgAID, merr)
+	// Required, with the recovery key derived from it below: an organisation
+	// whose owner hands it no recovery key writes backups nobody can restore,
+	// and on rented hardware has no way back into its own disk. Both come
+	// before the redeem is sent, so a failure here leaves the invite unspent
+	// and the person can try again.
+	machineOwnerAID, _, merr := s.mintAnIdentityToClaimAMachineWith(machineKindOrganisation)
+	if merr != nil {
+		return nil, fmt.Errorf("this device could not mint the identity it would own %s's machine with, "+
+			"so it could hand over no key to restore that organisation's backups with: %w", p.OrgAID, merr)
 	}
+
+	// What this organisation will seal its backups and its disk to.
+	//
+	// Derived here because this is the only moment the owner is present. An
+	// organisation holds its own signing seed and the founder never sees it —
+	// there is no phrase to write down — so an archive only the owner can open
+	// is the one way an organisation survives losing the machine it runs on.
+	// On rented hardware it is also the owner's only way back into an encrypted
+	// disk whose other key moves with the software's measurement.
+	//
+	// It is the key for the owner identity minted just above, so it opens this
+	// organisation's backups and nothing else this owner has. Public halves
+	// only: they lock things TO this owner and open nothing.
+	keys, kerr := s.ownerBackupSealPublicKeys(machineOwnerAID)
+	if kerr != nil || len(keys) == 0 {
+		return nil, fmt.Errorf("this device could not derive the key %s's backups would be sealed to, "+
+			"so that organisation could write no backup anybody could restore: %v", p.OrgAID, kerr)
+	}
+	sealKey := keys[0]
 
 	// PROVE THIS DEVICE HOLDS THE IDENTITY IT NAMES. The organisation refuses a
 	// redeem without it, because the invite token alone is carried in a link
