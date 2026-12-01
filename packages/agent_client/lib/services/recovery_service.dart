@@ -237,6 +237,11 @@ class RecoverySession {
   final String assuranceBand;
   final bool rotationDone;
 
+  /// Whether the recovery may be activated now. Otherwise it may be after
+  /// [completeAfter]. A restore waits only where its Identity Agent's owner
+  /// chose that it should.
+  final bool canFinishNow;
+
   /// How many contact logs in the restored backup were not put back, because
   /// this machine already held a verified log for that contact (or the backup's
   /// row stated a key its own events do not establish). Set once the recovery
@@ -268,6 +273,7 @@ class RecoverySession {
     required this.cancelWindow,
     required this.assuranceBand,
     required this.rotationDone,
+    this.canFinishNow = false,
     this.contactLogsKept = 0,
     this.pairwiseUnchecked = const [],
     this.warnings = const [],
@@ -287,6 +293,7 @@ class RecoverySession {
       cancelWindow: json['cancel_window'] ?? '',
       assuranceBand: json['assurance_band'] ?? '',
       rotationDone: json['rotation_done'] ?? false,
+      canFinishNow: json['can_finish_now'] == true,
       contactLogsKept: json['contact_logs_kept'] ?? 0,
       pairwiseUnchecked:
           PairwiseNotChecked.listFrom(json['pairwise_unchecked']),
