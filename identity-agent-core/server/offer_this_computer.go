@@ -108,6 +108,9 @@ func (s *CoreServer) handleOfferThisComputer(w http.ResponseWriter, r *http.Requ
 			return
 		}
 	}
+	if s.refuseAFoundingWhileRestoring(w) {
+		return
+	}
 	if _, _, told := expectedAdoption(); told {
 		writeError(w, http.StatusConflict, "Already promised to somebody",
 			"this computer was set up for a specific identity before it started, and "+

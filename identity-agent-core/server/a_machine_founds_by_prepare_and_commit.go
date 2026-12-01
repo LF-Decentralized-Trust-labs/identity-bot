@@ -148,6 +148,9 @@ func foundingKeysOf(root []byte, path backup.OwnKeyPath) (key, next, pqDigest st
 // handlePairingBegin offers the keys this machine will found with, and begins
 // an exchange. Asked again, it returns the same offer, after a restart too.
 func (s *CoreServer) handlePairingBegin(w http.ResponseWriter, r *http.Request) {
+	if s.refuseAFoundingWhileRestoring(w) {
+		return
+	}
 	if err := s.refuseIfAlreadyPaired(w); err != nil {
 		return
 	}
@@ -268,6 +271,9 @@ const maxPrepareBody = 256 << 10
 // ADR-038 Amendment 2 numbers the checks, and answers with the prepared
 // inception, having added nothing to any log.
 func (s *CoreServer) handlePairingPrepare(w http.ResponseWriter, r *http.Request) {
+	if s.refuseAFoundingWhileRestoring(w) {
+		return
+	}
 	// 0. This machine may found where it runs, with its root seed protected,
 	// and has not founded already.
 	if err := s.refuseIfAlreadyPaired(w); err != nil {

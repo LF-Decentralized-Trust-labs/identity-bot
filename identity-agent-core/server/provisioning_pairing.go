@@ -406,6 +406,9 @@ func (s *CoreServer) handleProvisioningExpect(w http.ResponseWriter, r *http.Req
 			return
 		}
 	}
+	if s.refuseAFoundingWhileRestoring(w) {
+		return
+	}
 
 	var body struct {
 		ClaimToken string `json:"claim_token"`
