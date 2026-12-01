@@ -209,6 +209,9 @@ func UnwrapBEK(kek, wrapped, nonce []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(nonce) != gcm.NonceSize() {
+		return nil, fmt.Errorf("bek unwrap failed: the nonce is %d bytes, not %d", len(nonce), gcm.NonceSize())
+	}
 	plain, err := gcm.Open(nil, nonce, wrapped, nil)
 	if err != nil {
 		return nil, fmt.Errorf("bek unwrap failed: %w", err)
@@ -251,6 +254,9 @@ func DecryptPayload(bek, ciphertext, nonce []byte) ([]byte, error) {
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
 		return nil, err
+	}
+	if len(nonce) != gcm.NonceSize() {
+		return nil, fmt.Errorf("payload decrypt failed: the nonce is %d bytes, not %d", len(nonce), gcm.NonceSize())
 	}
 	plain, err := gcm.Open(nil, nonce, ciphertext, nil)
 	if err != nil {

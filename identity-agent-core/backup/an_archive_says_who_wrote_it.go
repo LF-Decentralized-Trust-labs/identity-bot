@@ -61,12 +61,13 @@ const (
 var ErrArchiveUnattributed = fmt.Errorf("this archive does not say who wrote it")
 
 // ErrWordsDoNotMatchThisBackup is a seed-marked archive whose mark the words
-// given do not reproduce.
+// given do not reproduce, and none of whose ways in those words open.
 //
-// A different mark cannot tell a phrase that is wrong from an archive that is
-// not this person's, and a mistyped phrase is by far the common case, so this
-// is a words refusal rather than a claim that the archive was replaced.
-var ErrWordsDoNotMatchThisBackup = theseWordsDoNotMatchThisBackup{}
+// Nothing here tells a phrase that is wrong from an archive that is not this
+// person's, and a mistyped phrase is by far the common case, so this is a
+// words refusal rather than a claim that the archive was replaced. Words that
+// do open a way in get ErrMarkNotMadeWithTheseWords instead.
+var ErrWordsDoNotMatchThisBackup error = theseWordsDoNotMatchThisBackup{}
 
 type theseWordsDoNotMatchThisBackup struct{}
 
@@ -76,6 +77,45 @@ func (theseWordsDoNotMatchThisBackup) Error() string {
 }
 
 func (theseWordsDoNotMatchThisBackup) Unwrap() error { return ErrWordsDoNotOpen }
+
+// ErrMarkNotMadeWithTheseWords is a seed-marked archive that the words given
+// open, and whose mark those same words do not reproduce: the words are right
+// and the archive is not as its writer left it. It was marked with other
+// words, or changed after it was marked.
+var ErrMarkNotMadeWithTheseWords = errors.New(
+	"these words open this backup, but its mark of who wrote it was not made " +
+		"with them — it may have been replaced or altered")
+
+// theseWordsOpenAWayIn says whether the seed opens the envelope or a key slot
+// of the archive. It proves the words and nothing about the archive's origin:
+// anybody can seal a slot to an owner's public key.
+//
+// It tells whoever asks nothing they could not already work out: somebody
+// holding the archive can try words against its slots without asking.
+func theseWordsOpenAWayIn(arch *ArchiveFile, seed []byte) bool {
+	m := &arch.Manifest
+	if m.BootstrapB64 != "" {
+		_, err := openBootstrapWith(seed, m)
+		return err == nil
+	}
+	if kek, err := DeriveBackupKEK(seed); err == nil {
+		defer wipe(kek)
+		for _, slot := range m.KeySlots {
+			if slot.Type != SlotSeedHD {
+				continue
+			}
+			if secret, err := tryUnwrapSlot(kek, slot); err == nil {
+				wipe(secret)
+				return true
+			}
+		}
+	}
+	if secret, err := openSealedWithSeed(seed, m.KeySlots); err == nil {
+		wipe(secret)
+		return true
+	}
+	return false
+}
 
 // ErrArchiveAltered is a machine-signed archive whose contents no longer match
 // its signature, which is what a substituted or edited one looks like.
@@ -170,6 +210,14 @@ func CheckWhoWroteIt(arch *ArchiveFile, seed []byte, expectedWriterKey []byte) e
 			return err
 		}
 		if !hmac.Equal(claimed, want) {
+			// The mark alone cannot tell wrong words from an archive that is
+			// not this person's. A way in can: a key slot and the envelope are
+			// each encrypted, with authentication, under a key the words give,
+			// so words that open one are the right words for this archive and
+			// it is the mark that is wrong.
+			if theseWordsOpenAWayIn(arch, seed) {
+				return ErrMarkNotMadeWithTheseWords
+			}
 			return ErrWordsDoNotMatchThisBackup
 		}
 		return nil

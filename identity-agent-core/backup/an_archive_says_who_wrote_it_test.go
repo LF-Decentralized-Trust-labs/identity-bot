@@ -54,6 +54,132 @@ func TestAnArchiveWrittenByAStrangerIsRefused(t *testing.T) {
 	}
 }
 
+// Words that open one of the archive's ways in are the right words, so a mark
+// they do not reproduce means the archive is not as its writer left it. Words
+// that open nothing leave only the words refusal. One archive for each way in:
+// a slot under the words' key, a slot sealed to the key the words give, and
+// the envelope of an archive split across holders.
+func TestWordsThatOpenAnArchiveWhoseMarkTheyDidNotMakeAreNotCalledWrong(t *testing.T) {
+	seed := theOwnersSeed(t)
+	ownerKey, err := DeriveSealPublicKey(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stranger := make([]byte, 64)
+	if _, err := rand.Read(stranger); err != nil {
+		t.Fatal(err)
+	}
+	split := HowTheWayInIsSplit{Needed: 2}
+	for i, id := range []string{"EHolderA", "EHolderB", "EHolderC"} {
+		holderSeed := make([]byte, 64)
+		holderSeed[0] = byte(i + 1)
+		_, pub, err := DeriveSealKeypair(holderSeed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		split.Holders = append(split.Holders, ShareHolder{ID: id, Kind: "witness", PublicKeyB64: EncodeB64(pub)})
+	}
+
+	for what, req := range map[string]ExportRequest{
+		"a slot under the words' key":        {BIP39Seed: seed},
+		"a slot sealed to the words' key":    {SealToPublicKeys: [][]byte{ownerKey}},
+		"the envelope of a split archive":    {BIP39Seed: seed, Split: split},
+		"a sealed slot and a split envelope": {BIP39Seed: seed, Split: split, SealToPublicKeys: [][]byte{ownerKey}},
+	} {
+		req.Bundle = &PayloadBundle{Sections: map[string][]byte{}}
+		made, err := (&Collector{}).CreateArchive(CollectOptions{Tiers: []string{TierCritical}}, req)
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		arch, err := DecodeArchive(made.Bytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Marked by somebody who is not the owner, as a substituted archive is.
+		if err := SignWithSeed(arch, stranger); err != nil {
+			t.Fatal(err)
+		}
+		arch.RawManifest = nil
+
+		err = CheckWhoWroteIt(arch, seed, nil)
+		if !errors.Is(err, ErrMarkNotMadeWithTheseWords) || RefusalCode(err) != CodeArchiveReplaced {
+			t.Fatalf("%s: the right words on an archive marked by another were answered %v (code %q), want %q",
+				what, err, RefusalCode(err), CodeArchiveReplaced)
+		}
+		if errors.Is(err, ErrWordsDoNotOpen) {
+			t.Fatalf("%s: the right words were called wrong: %v", what, err)
+		}
+
+		// Words that are neither the marker's nor the owner's open nothing.
+		wrong := make([]byte, 64)
+		wrong[0] = 0xee
+		err = CheckWhoWroteIt(arch, wrong, nil)
+		if !errors.Is(err, ErrWordsDoNotMatchThisBackup) || RefusalCode(err) != CodeWordsDoNotOpen {
+			t.Fatalf("%s: wrong words were answered %v (code %q), want %q",
+				what, err, RefusalCode(err), CodeWordsDoNotOpen)
+		}
+	}
+}
+
+// Once the words have opened an archive, a passphrase or a set of shares that
+// does not open the rest is refused under its own name, not as the words.
+func TestWhatFailsAfterTheWordsOpenedIsNotCalledTheWords(t *testing.T) {
+	bundle := func() *PayloadBundle { return &PayloadBundle{Sections: map[string][]byte{}} }
+	twoFactor, err := (&Collector{}).CreateArchive(CollectOptions{Tiers: []string{TierCritical}},
+		ExportRequest{Mnemonic: wordsForTest, Passphrase: "the second factor", Bundle: bundle()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = OpenArchive(twoFactor.Bytes, OpenRequest{Mnemonic: wordsForTest, Passphrase: "not it"})
+	if !errors.Is(err, ErrPassphraseDidNotOpen) || RefusalCode(err) != CodePassphraseDidNotOpen {
+		t.Fatalf("a wrong passphrase was answered %v (code %q), want %q", err, RefusalCode(err), CodePassphraseDidNotOpen)
+	}
+
+	split := HowTheWayInIsSplit{Needed: 2}
+	for i, id := range []string{"EHolderA", "EHolderB", "EHolderC"} {
+		holderSeed := make([]byte, 64)
+		holderSeed[0] = byte(i + 1)
+		_, pub, err := DeriveSealKeypair(holderSeed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		split.Holders = append(split.Holders, ShareHolder{ID: id, Kind: "witness", PublicKeyB64: EncodeB64(pub)})
+	}
+	shared, err := (&Collector{}).CreateArchive(CollectOptions{Tiers: []string{TierCritical}},
+		ExportRequest{Mnemonic: wordsForTest, Split: split, Bundle: bundle()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	notAShare := []byte("0123456789abcdef0123456789abcdef")
+	_, _, err = OpenArchive(shared.Bytes, OpenRequest{Mnemonic: wordsForTest,
+		Shares: map[string][]byte{"EHolderA": notAShare, "EHolderB": notAShare}})
+	var bad *ErrSharesDoNotOpen
+	if !errors.As(err, &bad) || bad.Gathered != 2 || RefusalCode(err) != CodeSharesDoNotOpen {
+		t.Fatalf("enough shares that do not open the archive were answered %v (code %q), want %q",
+			err, RefusalCode(err), CodeSharesDoNotOpen)
+	}
+	if !strings.Contains(err.Error(), "2 share(s) came back, which is enough") {
+		t.Fatalf("the refusal no longer says how many shares came back: %v", err)
+	}
+}
+
+// A nonce of the wrong length is refused before use.
+func TestANonceOfTheWrongLengthIsRefusedBeforeUse(t *testing.T) {
+	key := make([]byte, 32)
+	wrapped, _, err := WrapBEK(key, make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{0, 8, 16} {
+		if _, err := UnwrapBEK(key, wrapped, make([]byte, n)); err == nil || !strings.Contains(err.Error(), "nonce") {
+			t.Fatalf("a key was unwrapped with a nonce of %d bytes: %v", n, err)
+		}
+		if _, err := DecryptPayload(key, wrapped, make([]byte, n)); err == nil || !strings.Contains(err.Error(), "nonce") {
+			t.Fatalf("a body was decrypted with a nonce of %d bytes: %v", n, err)
+		}
+	}
+}
+
 // The owner's own archive passes.
 func TestAnOwnersOwnArchivePasses(t *testing.T) {
 	seed := theOwnersSeed(t)

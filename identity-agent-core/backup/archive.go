@@ -551,6 +551,15 @@ var ErrWordsDoNotOpen = errors.New("those words do not open this backup")
 // ErrPassphraseRequired refuses to open an AND archive with no passphrase.
 var ErrPassphraseRequired = errors.New("this archive requires a passphrase as well as a key, and none was given")
 
+// ErrSharesDoNotOpen is enough shares that do not open the archive. The words
+// opened its envelope, so they are not what failed.
+type ErrSharesDoNotOpen struct{ Gathered int }
+
+func (e *ErrSharesDoNotOpen) Error() string {
+	return fmt.Sprintf("%d share(s) came back, which is enough, and they do not open this "+
+		"backup — at least one holder returned something that is not its share", e.Gathered)
+}
+
 // ErrPassphraseDidNotOpen is a passphrase that did not open the second layer of
 // an archive that requires both factors.
 var ErrPassphraseDidNotOpen = errors.New("the passphrase did not open the second layer")
@@ -650,10 +659,7 @@ func OpenArchive(data []byte, req OpenRequest) (*PayloadBundle, *Manifest, error
 			// hides the one condition the owner most needs told — that a
 			// holder handed back something wrong.
 			if len(req.Shares) >= env.Split.Needed {
-				return nil, &arch.Manifest, fmt.Errorf(
-					"%d share(s) came back, which is enough, and they do not open this "+
-						"backup — at least one holder returned something that is not its share",
-					len(req.Shares))
+				return nil, &arch.Manifest, &ErrSharesDoNotOpen{Gathered: len(req.Shares)}
 			}
 			return nil, &arch.Manifest, &ErrNeedsShares{
 				Bootstrap: env, Gathered: len(req.Shares),
@@ -785,6 +791,10 @@ func OpenArchive(data []byte, req OpenRequest) (*PayloadBundle, *Manifest, error
 		andNonce, err := DecodeB64(arch.Manifest.AndNonceB64)
 		if err != nil {
 			return nil, nil, fmt.Errorf("this archive requires two factors but its second layer is unreadable: %w", err)
+		}
+		if len(andNonce) != GCMNonceLen {
+			return nil, nil, fmt.Errorf("this archive requires two factors but its second layer is unreadable: "+
+				"its nonce is %d bytes, not %d", len(andNonce), GCMNonceLen)
 		}
 		if bek, err = UnwrapBEK(combined, wrapped, andNonce); err != nil {
 			return nil, nil, fmt.Errorf("%w: %w", ErrPassphraseDidNotOpen, err)
