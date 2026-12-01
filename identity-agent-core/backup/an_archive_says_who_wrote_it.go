@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"golang.org/x/crypto/hkdf"
@@ -58,6 +59,18 @@ const (
 // looks like, and a caller has to be able to tell "made before we recorded
 // this" from "the tag is wrong", which is somebody having substituted one.
 var ErrArchiveUnattributed = fmt.Errorf("this archive does not say who wrote it")
+
+// ErrNoRecordOfItsMachines refuses a machine-signed archive on a machine that
+// has no record of which machines the identity has.
+//
+// A named error rather than a sentence, because a front end must tell it from
+// the other answers an archive can be refused with (see RefusalCode), and
+// matching on the English wording breaks when it changes.
+var ErrNoRecordOfItsMachines = errors.New(
+	"this archive was written by one of this identity's machines, and this " +
+		"agent has no record of which machines those are. Restore this " +
+		"identity's own backup first — that is what lists them — or supply " +
+		"the machine's signing key")
 
 // SignWithSeed authenticates an archive with a key the recovery words derive.
 func SignWithSeed(arch *ArchiveFile, seed []byte) error {
@@ -147,11 +160,7 @@ func CheckWhoWroteIt(arch *ArchiveFile, seed []byte, expectedWriterKey []byte) e
 			// machine to check its computer's. That is the order the design
 			// already has: the words plus shares bring the identity back, and
 			// the recovered identity opens everything else.
-			return fmt.Errorf(
-				"this archive was written by one of this identity's machines, and this " +
-					"agent has no record of which machines those are. Restore this " +
-					"identity's own backup first — that is what lists them — or supply " +
-					"the machine's signing key")
+			return ErrNoRecordOfItsMachines
 		}
 		if arch.Manifest.WriterKeyB64 != EncodeB64(expectedWriterKey) {
 			return fmt.Errorf(

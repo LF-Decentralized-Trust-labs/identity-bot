@@ -5497,6 +5497,27 @@ func writeError(w http.ResponseWriter, status int, errMsg string, details string
 	jsonreply.Write(w, status, ErrorResponse{Error: errMsg, Details: details})
 }
 
+// refusalCode names the refusal an error is, in the short snake_case words a
+// front end keys on (backup.RefusalCode and recovery.RefusalCode), and is
+// empty when it is not one of the refusals that carry a code. The sentences in
+// a body can be reworded; the codes cannot.
+//
+// The backup package is asked first, because a refusal of its own wrapped in
+// one of the recovery package's — the words refusal at activation wraps
+// whatever the archive refused with — must be named by its own code.
+func refusalCode(err error) string {
+	if code := backup.RefusalCode(err); code != "" {
+		return code
+	}
+	return recovery.RefusalCode(err)
+}
+
+// writeRefused answers a refusal in the body writeError writes, with the
+// refusal's code in it when it has one.
+func writeRefused(w http.ResponseWriter, status int, errMsg string, err error) {
+	jsonreply.Write(w, status, ErrorResponse{Error: errMsg, Details: err.Error(), Code: refusalCode(err)})
+}
+
 // handleGetTasks returns all background tasks tracked in the database.
 // Tasks are always automated — created and resolved by the identity agent,
 // never manually initiated by the user. They provide a status window into

@@ -559,6 +559,22 @@ func (e *ErrNotAuthenticated) Error() string {
 		e.Required, e.Got.Level)
 }
 
+// ErrWordsDoNotOpen refuses an activation whose phrase does not open the
+// archive. The words are asked for again at the end of the wait, and a
+// mistyped phrase is the ordinary mistake there, so the session is not burned
+// for it. It wraps what the archive itself refused with, so a refusal of its
+// own — needing shares, above all — is still readable underneath it.
+type ErrWordsDoNotOpen struct{ Err error }
+
+func (e *ErrWordsDoNotOpen) Error() string {
+	if e.Err == nil {
+		return "those words do not open this archive"
+	}
+	return "those words do not open this archive: " + e.Err.Error()
+}
+
+func (e *ErrWordsDoNotOpen) Unwrap() error { return e.Err }
+
 // ActivateRequest carries what finishing a recovery needs and nothing else.
 type ActivateRequest struct {
 	Mnemonic   string `json:"mnemonic"`
@@ -719,7 +735,7 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 		// Not marked failed. A mistyped phrase is the ordinary case at this
 		// point, and burning the session for it would mean starting the wait
 		// again from the beginning.
-		return nil, fmt.Errorf("those words do not open this archive: %w", err)
+		return nil, &ErrWordsDoNotOpen{Err: err}
 	}
 	// The phrase must produce the identity this session was started for.
 	// Without this, a DIFFERENT valid archive-and-phrase pair supplied here

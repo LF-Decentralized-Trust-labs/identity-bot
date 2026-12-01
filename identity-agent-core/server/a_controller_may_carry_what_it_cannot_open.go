@@ -81,7 +81,7 @@ func (s *CoreServer) handleBackupOwnersCopy(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if errors.Is(err, backup.ErrNoOwnerToSealTo) || errors.Is(err, backup.ErrOpenableWithoutTheOwner) {
-		writeError(w, http.StatusConflict, refusedOwnersCopy, err.Error())
+		writeRefused(w, http.StatusConflict, refusedOwnersCopy, err)
 		return
 	}
 	if errors.Is(err, backup.ErrNotComplete) {
