@@ -145,10 +145,19 @@ func TestTwoRivalLogsCheckedAtOnceAreNotBothAccepted(t *testing.T) {
 			t.Fatalf("round %d: neither of two rival logs was refused", round)
 		}
 		// Whichever check ran second was judged against the first, so exactly
-		// one of the two logs is the one kept. The alert the refusal raises is
-		// not asserted beside that: the two checks read and write the one store
-		// at the same moment, and a write that loses its race is refused by the
-		// store — the watcher keeps the refusal and loses only the record.
+		// one of the two logs is the one kept, and the refusal raised the
+		// duplicity alert the hold relies on: it is recorded and still open.
+		alerts, err := ws.Store.listDuplicityAlerts(honest.AID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		open := false
+		for _, a := range alerts {
+			open = open || (isDuplicity(a) && !a.Resolved)
+		}
+		if !open {
+			t.Fatalf("round %d: a rival log was refused and no open duplicity alert was recorded", round)
+		}
 		kept, err := ws.Store.getSeenLog(honest.AID)
 		if err != nil {
 			t.Fatal(err)
