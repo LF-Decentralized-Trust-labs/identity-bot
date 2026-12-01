@@ -290,7 +290,9 @@ receive a restore therefore had no way to be told so, and no way in at all.
    it. Each runs only while the machine holds no identity and the expectation stands, and each is
    checked by what it carries: begin and cancel by the claim token, approve by the owner identity's
    signature, decline by the same signature, and the offer and status by nothing, since they disclose
-   only the archive's clear header and the machine's own attested keys.
+   only the archive's clear header and the machine's own attested keys. Only a correctly signed
+   approval or decline by the expected owner identity changes an exchange; anything else is answered
+   with a code and changes nothing. The archive is read as a stream, up to a stated size.
 5. **What stays closed.** The founding routes (begin, prepare, commit) are refused. So is every
    restore by recovery phrase: a machine told to expect a restore is restored by its owner's approval
    alone. Every route that needs an owner stays closed until the restore has written the identity,
@@ -298,7 +300,11 @@ receive a restore therefore had no way to be told so, and no way in at all.
 6. **One expectation, and one exchange, at a time.** The first expectation wins, of either kind
    (decision 4). A machine told to expect a founding refuses a restore expectation and every restore,
    as before. A machine told to expect a restore refuses a founding expectation. The same restore
-   expectation it already holds is answered as already held.
+   expectation it already holds is answered as already held. A founding and a restore are kept in
+   one exchange store, each exchange with its kind, so "one exchange at a time" is one rule. The
+   refusal of a restore on a machine that holds an expectation now tells the two kinds apart: a
+   founding expectation refuses every restore; a restore expectation refuses every restore but the
+   exchange it admits.
 7. **How it ends.**
    - *Restart.* The expectation is memory, as decision 6 says. An exchange that was begun and not
      approved is forgotten with it, archive included. An exchange whose approval was accepted, but
