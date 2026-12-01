@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -10,6 +9,7 @@ import (
 
 	"identity-agent-core/backup"
 	"identity-agent-core/buildmode"
+	"identity-agent-core/relay"
 	"identity-agent-core/secureenclave"
 
 	"identity-agent-core/internal/jsonreply"
@@ -220,17 +220,23 @@ func (s *CoreServer) handleSetRootSeed(w http.ResponseWriter, r *http.Request) {
 	// again. Every other seed already here is refused as before: a person's
 	// own, and a machine's own once anything depends on it.
 	//
-	// No founding begins and no backup is collected meanwhile (the founding
-	// locks), and no pairwise identifier is minted from the seed being given
-	// up (seedInUse).
-	backup.FoundingGate.Lock()
-	foundingMu.Lock()
-	s.seedInUse.Lock()
-	outcome, err := secureenclave.GiveAPersonsRootSeed(s.DataDir, seed,
-		s.nothingOutsideHoldsThisMachinesSeed, s.dropWhatTheOldSeedMade)
-	s.seedInUse.Unlock()
-	foundingMu.Unlock()
-	backup.FoundingGate.Unlock()
+	// No pairwise identifier is minted from a seed being given up (seedInUse).
+	// Where one may be given up, no founding begins and no backup is collected
+	// meanwhile either (the founding locks). Those are taken only then: a
+	// founded Identity Agent's backup holds one of them for as long as it
+	// runs, and the same seed handed to it again must not wait for that.
+	outcome, gaveUp, err := s.giveAPersonsSeed(seed, false)
+	if errors.Is(err, errAskedWithoutTheFoundingLocks) {
+		outcome, gaveUp, err = s.giveAPersonsSeed(seed, true)
+	}
+	if gaveUp.replaced {
+		// Whatever the answer below: the seed changed, so the relay session
+		// on the old enrolment ends and this Identity Agent enrols again.
+		log.Printf("[keystore] the seed this machine made for itself, which nothing depended on, " +
+			"has given way to its owner's: this Identity Agent's root seed is now the one their " +
+			"recovery words produce")
+		s.giveUpTheRelayOf(gaveUp.relay)
+	}
 
 	switch {
 	case err == nil:
@@ -267,22 +273,42 @@ func (s *CoreServer) handleSetRootSeed(w http.ResponseWriter, r *http.Request) {
 	switch outcome {
 	case secureenclave.PersonsSeedUnchanged:
 		jsonResponse(w, map[string]any{"status": "unchanged"})
-	case secureenclave.PersonsSeedReplacedThisMachinesOwn:
-		log.Printf("[keystore] the seed this machine made for itself, which nothing depended on, " +
-			"has given way to its owner's: this Identity Agent's root seed is now the one their " +
-			"recovery words produce")
-		// Enrolled again, from the new seed, where this Identity Agent is
-		// running and open.
-		s.mu.Lock()
-		running := s.running
-		s.mu.Unlock()
-		if running {
-			s.runSeedWork(func(ctx context.Context, _ <-chan struct{}) { s.startRelayUnder(ctx) })
-		}
-		jsonreply.Write(w, http.StatusCreated, map[string]any{"status": "stored"})
 	default:
 		jsonreply.Write(w, http.StatusCreated, map[string]any{"status": "stored"})
 	}
+}
+
+// errAskedWithoutTheFoundingLocks is giveAPersonsSeed finding, without the
+// founding locks, a seed this machine made for itself: whether anything
+// depends on it is answered only with them held.
+var errAskedWithoutTheFoundingLocks = errors.New("whether this machine's own seed may be replaced is asked with the founding locks held")
+
+// giveAPersonsSeed stores seed as this Identity Agent's root seed
+// (secureenclave.GiveAPersonsRootSeed). With foundingLocks it may replace a
+// seed this machine made for itself, where nothing depends on that one;
+// without them it answers errAskedWithoutTheFoundingLocks instead of deciding.
+func (s *CoreServer) giveAPersonsSeed(seed []byte, foundingLocks bool) (outcome string, gaveUp whatWasGivenUp, err error) {
+	mayReplace := func() error { return errAskedWithoutTheFoundingLocks }
+	if foundingLocks {
+		backup.FoundingGate.Lock()
+		defer backup.FoundingGate.Unlock()
+		foundingMu.Lock()
+		defer foundingMu.Unlock()
+		mayReplace = s.nothingOutsideHoldsThisMachinesSeed
+	}
+	s.seedInUse.Lock()
+	defer s.seedInUse.Unlock()
+	outcome, err = secureenclave.GiveAPersonsRootSeed(s.DataDir, seed, mayReplace, func() {
+		gaveUp = whatWasGivenUp{replaced: true, relay: s.dropWhatTheOldSeedMade()}
+	})
+	return outcome, gaveUp, err
+}
+
+// whatWasGivenUp is whether a seed this machine made for itself was replaced,
+// and the relay manager that ran on its enrolment, if one did.
+type whatWasGivenUp struct {
+	replaced bool
+	relay    *relay.Manager
 }
 
 // handleRootSeedStatus reports whether a root seed is established (never the

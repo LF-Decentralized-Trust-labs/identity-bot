@@ -161,37 +161,27 @@ func (s *CoreServer) nothingOutsideHoldsThisMachinesSeed() error {
 	}
 	if status, err := s.backupService().Status(); err != nil {
 		return fmt.Errorf("whether a backup was written under this seed could not be read: %w", err)
-	} else if status.LastBackupAt != "" || len(status.History) > 0 {
+	} else if status.LastBackupAt != "" {
 		return errors.New("a backup was written under this seed")
+	} else {
+		for _, run := range status.History {
+			if run.Success {
+				return errors.New("a backup was written under this seed")
+			}
+		}
 	}
 	return nil
 }
 
-// dropWhatTheOldSeedMade gives up what was made from the seed a person's seed
-// has just replaced: the relay session and its addresses, each relay enrolment
-// record, and the enrolment identifiers this Identity Agent published. The
-// index each used is not given out again. The caller starts the relay again,
-// which enrols from the new seed at a new address.
-func (s *CoreServer) dropWhatTheOldSeedMade() {
-	// The addresses are given back while the manager that holds the enrolment
-	// key still runs. Nobody was given one: a private address is handed out
-	// per relationship, and there is no relationship. A relay that cannot be
-	// reached keeps the address reserved for an enrolment that no longer
-	// exists.
+// dropWhatTheOldSeedMade forgets what was made from the seed a person's seed
+// has just replaced: each relay enrolment record, and the enrolment
+// identifiers this Identity Agent published. The index each used is not given
+// out again. It returns the relay manager running on the old enrolment, if
+// any, for giveUpTheRelayOf to end once the locks this runs under are let go.
+func (s *CoreServer) dropWhatTheOldSeedMade() *relay.Manager {
 	s.mu.Lock()
 	old := s.RelayManager
 	s.mu.Unlock()
-	if old != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		for _, a := range old.Allocations() {
-			if err := old.Release(ctx, a.Label); err != nil {
-				log.Printf("[relay] an address of the enrolment given up was not given back: %v", err)
-			}
-		}
-		cancel()
-	}
-	// Ends the session and whatever is still enrolling under the old seed.
-	s.nextRelayGeneration()
 
 	gone := map[string]bool{}
 	s.relayRecordMu.Lock()
@@ -227,4 +217,34 @@ func (s *CoreServer) dropWhatTheOldSeedMade() {
 		delete(r.checks, aid)
 	}
 	r.Unlock()
+	return old
+}
+
+// giveUpTheRelayOf ends the relay session that ran on an enrolment made from a
+// seed since replaced, gives its addresses back, and enrols again from the
+// new seed, at a new address. Called with no lock held: ending a session waits
+// for it, and a request it is serving may be waiting on one.
+//
+// Nobody was given the old address. A private address is handed out per
+// relationship and there was none, and an Identity Agent holding a public
+// name or domain is not one whose seed is replaced. A relay that cannot be
+// reached keeps the address reserved for an enrolment that no longer exists.
+func (s *CoreServer) giveUpTheRelayOf(old *relay.Manager) {
+	if old != nil {
+		ctx, cancel := context.WithTimeout(s.backgroundContext(), 3*time.Second)
+		for _, a := range old.Allocations() {
+			if err := old.Release(ctx, a.Label); err != nil {
+				log.Printf("[relay] an address of the enrolment given up was not given back: %v", err)
+			}
+		}
+		cancel()
+	}
+	// Ends that session, and whatever was still enrolling.
+	s.nextRelayGeneration()
+	s.mu.Lock()
+	running := s.running
+	s.mu.Unlock()
+	if running {
+		s.runSeedWork(func(ctx context.Context, _ <-chan struct{}) { s.startRelayUnder(ctx) })
+	}
 }

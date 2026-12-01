@@ -29,8 +29,19 @@ mnemonic (user-held, platform secure storage via SecureKeyStore)
 At identity creation — and again on recovery by phrase — the client computes
 the BIP39 seed and posts it to its local core (`/api/keystore/root-seed`,
 local-owner only, idempotent, refuses to replace a different established
-seed). The core never sees the mnemonic words and no endpoint ever returns
-the seed.
+seed). The one seed it does replace is a seed the core made for itself
+before the handoff, as a core started with a relay named does to enrol, and
+only while nothing depends on that seed: no identity, no owner, no founding
+or restore under way, and nothing made from it but its relay enrolments,
+which are made again from the new seed. The core never sees the mnemonic
+words and no endpoint ever returns the seed.
+
+An identity founded on a device whose core kept a seed of its own (a device
+that started its core with a relay named, before the core replaced such a
+seed) has keys from the phrase and a core root seed the phrase does not
+produce. Its backups are opened only by that device, and backup status says
+so (`opens_only_on_this_device`). Moving such a device onto the phrase's
+seed is not built.
 
 **Recovery = re-enter the phrase.** On a new device the same handoff reseats
 the core's root, and every derived key re-derives. Backup archives restore
