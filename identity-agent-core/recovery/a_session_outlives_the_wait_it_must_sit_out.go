@@ -298,7 +298,7 @@ func (s *Service) InProgress() []Session {
 				sess.State = SessionPending
 			}
 		}
-		out = append(out, sess)
+		out = append(out, s.withWhenItCanFinish(sess))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].StartedAt < out[j].StartedAt })
 	return out

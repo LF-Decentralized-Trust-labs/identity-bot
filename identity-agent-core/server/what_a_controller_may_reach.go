@@ -122,6 +122,7 @@ var controllerOwnerOnly = map[string]string{
 	// the owner is being forced, so anything that could switch it off could
 	// disable the protection and then use the recovery it protected against.
 	"PUT /api/recovery/duress-policy":           "this decides what happens if the owner is being coerced",
+	"PUT /api/recovery/restore-wait":            "this decides whether a restore here waits before it may replace this identity",
 	"PUT /api/recovery/who-holds-this":          "this decides what it takes to get back into this identity",
 	"POST /api/recovery/start":                  "starting a recovery begins replacing this identity",
 	"POST /api/recovery/sessions/{id}/activate": "activating a recovery replaces this identity and everything it held",

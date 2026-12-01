@@ -59,6 +59,12 @@ type Session struct {
 	CancelWindow  string        `json:"cancel_window"`
 	AssuranceBand AssuranceBand `json:"assurance_band"`
 	RotationDone  bool          `json:"rotation_done"`
+
+	// CanFinishNow is whether this recovery may be activated now, read on
+	// this Identity Agent's clock; otherwise it may be after CompleteAfter.
+	// With no wait chosen (RestoreWait) it may be as soon as it is started.
+	CanFinishNow bool `json:"can_finish_now"`
+
 	// ArchiveCreatedAt and Warnings are as in VerifyResponse.
 	ArchiveCreatedAt string   `json:"archive_created_at,omitempty"`
 	Warnings         []string `json:"warnings,omitempty"`
@@ -328,7 +334,9 @@ func (s *Service) Verify(req VerifyRequest) (*VerifyResponse, error) {
 	}, nil
 }
 
-// Start creates a recovery session with assurance-graduated cancel-window delay.
+// Start creates a recovery session. It may be activated at once, or, where
+// this Identity Agent chose to wait (RestoreWait), after an
+// assurance-graduated cancel window.
 func (s *Service) Start(req StartRequest) (*Session, error) {
 	raw, objectKey, err := s.archiveFrom(req.ArchiveB64, req.ArchiveRef, req.ArchiveName)
 	if err != nil {
@@ -359,7 +367,11 @@ func (s *Service) Start(req StartRequest) (*Session, error) {
 	}
 
 	started := time.Now().UTC()
-	completeAfter, window, band, _ := s.CancelGate.Schedule(started)
+	completeAfter, window, band := s.scheduleFrom(started)
+	state := SessionPending
+	if window == 0 {
+		state = SessionVerified
+	}
 
 	id := uuid.New().String()
 	// The identity this session is for. Taken from the restored identity when
@@ -381,7 +393,7 @@ func (s *Service) Start(req StartRequest) (*Session, error) {
 		ArchiveCreatedAt:      madeAt,
 		Warnings:              warnings,
 		ID:                    id,
-		State:                 SessionPending,
+		State:                 state,
 		IdentityAID:           aid,
 		StartedAt:             started.Format(time.RFC3339),
 		CompleteAfter:         completeAfter.Format(time.RFC3339),
@@ -419,6 +431,7 @@ func (s *Service) Start(req StartRequest) (*Session, error) {
 	}
 
 	s.finishedWith(req.ArchiveRef)
+	sess = s.withWhenItCanFinish(sess)
 	return &sess, nil
 }
 
@@ -445,6 +458,7 @@ func (s *Service) GetSession(id string) (*Session, error) {
 			sess.State = SessionPending
 		}
 	}
+	sess = s.withWhenItCanFinish(sess)
 	return &sess, nil
 }
 

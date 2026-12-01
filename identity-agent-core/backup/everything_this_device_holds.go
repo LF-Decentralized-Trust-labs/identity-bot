@@ -187,6 +187,15 @@ func skipReason(rel string) string {
 		return "not carried: where this machine backs up to, and the keys to its sign-ins, belong to this machine"
 	}
 
+	if slashed == "restore_wait.json" || strings.HasPrefix(slashed, "restore_wait.json.") {
+		// WHETHER A RESTORE ONTO THIS MACHINE WAITS before it may be finished.
+		// It is the choice of this machine's owner about restores made here,
+		// not a fact about the identity. Carried, a restore would write the
+		// old machine's choice over the new one's, and a restore in place
+		// would undo a choice made since the archive.
+		return "not carried: whether a restore here waits is this machine's own setting"
+	}
+
 	// SQLite's write-ahead log and shared-memory files are only meaningful
 	// beside the exact database they belong to, mid-transaction. Restoring a
 	// stale one next to a restored database is worse than not having it.
