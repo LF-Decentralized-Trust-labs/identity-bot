@@ -482,7 +482,9 @@ on its sealed volume (the question the sealed volume's seed protection asks),
 the database is unpacked and migrated in a scratch place there, erased
 afterwards and again when it starts; anywhere else nothing is unpacked, the
 check stays in memory, and the database is checked by its header only.
-Nothing of it goes to unencrypted disk, swap or a log. It wipes the scratch copy and the
+Nothing of it is written to unencrypted disk or a log; what is decrypted is
+wiped from memory afterwards. The memory is not locked, so swap is not
+prevented. It wipes the scratch copy and the
 content key, answers `passed`, and is spent: every later expectation and
 exchange is `check_machine_spent`.
 

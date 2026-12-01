@@ -390,7 +390,9 @@ level at or above a minimum", without saying what a device does whose list names
   (the question the sealed volume's protection of the seed asks), the archive's database is unpacked
   and migrated in a scratch place there, if the volume has room, and erased afterwards. On any other
   machine nothing is unpacked: the check stays in memory and the database is checked by its header
-  only. Nothing of the archive goes to unencrypted disk, swap or a log.
+  only. Nothing of the archive is written to unencrypted disk or a log, and what is decrypted is
+  wiped from memory after the check; the memory is not locked, so swap is not prevented. This
+  replaces Amendment 6's "never on unencrypted disk, swap or logs".
 - **A device whose list names no minimum firmware level.** A production build refuses. A development
   build goes on and says, in what it shows the person, that the firmware was not checked.
 
