@@ -1326,6 +1326,9 @@ func (s *FileStore) AllocateNextRelationshipIndex(namespace string) (int, error)
 			idx = 1
 		}
 	}
+	if err := refusePastPool(namespace, idx); err != nil {
+		return 0, err
+	}
 	s.counters[namespace] = idx + 1
 	if err := s.saveCountersLocked(); err != nil {
 		return 0, err

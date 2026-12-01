@@ -67,6 +67,11 @@ func (s *CoreServer) recordBackupSealKeys(keysB64 []string) error {
 	if len(keysB64) == 0 {
 		return fmt.Errorf("no recovery keys given")
 	}
+	// A restore searches no more sealed slots than this, so more keys would
+	// write archives no owner could restore.
+	if len(keysB64) > backup.MaxSealedSlots {
+		return fmt.Errorf("%d recovery keys given, and a restore searches at most %d", len(keysB64), backup.MaxSealedSlots)
+	}
 	for i, encoded := range keysB64 {
 		raw, err := backup.DecodeB64(encoded)
 		if err != nil {

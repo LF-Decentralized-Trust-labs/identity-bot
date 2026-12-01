@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"identity-agent-core/internal/contractcheck"
@@ -219,5 +220,76 @@ func TestNoTwoOwnerIdentitiesShareAnIndex(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+	}
+}
+
+// No owner identity is minted past the last index a restore searches, in
+// either store, so no backup is sealed to a key the phrase cannot find. The
+// refused index is not used up.
+func TestNoOwnerIdentityIsMintedPastWhatARestoreSearches(t *testing.T) {
+	if store.MachinesPoolLast != OwnerIdentityIndexBase+OwnerIdentitySearchBound-1 {
+		t.Fatalf("the store stops minting at %d, and a restore searches to %d",
+			store.MachinesPoolLast, OwnerIdentityIndexBase+OwnerIdentitySearchBound-1)
+	}
+	sq, err := store.NewSQLiteStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sq.Close()
+	if _, err := sq.AllocateNextRelationshipIndex("machines"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sq.DB().Exec(`UPDATE relationship_counters SET next_index = ? WHERE namespace = 'machines'`,
+		store.MachinesPoolLast); err != nil {
+		t.Fatal(err)
+	}
+	fileDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(fileDir, "counters.json"),
+		[]byte(fmt.Sprintf(`{"machines":%d}`, store.MachinesPoolLast)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fs, err := store.NewFileStore(fileDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, st := range map[string]interface {
+		AllocateNextRelationshipIndex(string) (int, error)
+	}{"sqlite": sq, "file": fs} {
+		if idx, err := st.AllocateNextRelationshipIndex("machines"); err != nil || idx != store.MachinesPoolLast {
+			t.Fatalf("%s: the last searched index was not minted: %d %v", name, idx, err)
+		}
+		for i := 0; i < 2; i++ {
+			if idx, err := st.AllocateNextRelationshipIndex("machines"); !errors.Is(err, store.ErrMachinesPoolFull) {
+				t.Fatalf("%s: minted %d past what a restore searches (%v)", name, idx, err)
+			}
+		}
+	}
+}
+
+// An archive with more sealed slots than a restore searches is refused before
+// the search runs, rather than costing the whole range for every slot.
+func TestAnArchiveWithTooManySealedSlotsIsRefused(t *testing.T) {
+	mnemonic := readIdentityKeyVectors(t).Phrases[0].Mnemonic
+	var pubs [][]byte
+	for i := 0; i <= MaxSealedSlots; i++ {
+		priv := make([]byte, X25519KeyLen)
+		priv[0], priv[1] = byte(i), 1
+		pub, err := PublicFromPrivate(priv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pubs = append(pubs, pub)
+	}
+	res, err := (&Collector{DataDir: t.TempDir()}).CreateArchive(
+		CollectOptions{Tiers: []string{TierCritical}},
+		ExportRequest{
+			Bundle:           &PayloadBundle{Ordered: []PayloadSection{{Name: "test", Data: []byte("data")}}},
+			SealToPublicKeys: pubs,
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := OpenArchive(res.Bytes, OpenRequest{Mnemonic: mnemonic}); !errors.Is(err, ErrTooManySealedSlots) {
+		t.Fatalf("an archive with %d sealed slots was answered with %v", len(pubs), err)
 	}
 }

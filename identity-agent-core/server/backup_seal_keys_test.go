@@ -97,6 +97,13 @@ func TestMalformedRecoveryKeysAreRefused(t *testing.T) {
 		"wrong length":   {backup.EncodeB64([]byte("too short"))},
 		"empty list":     {},
 		"one bad of two": {backup.EncodeB64(make([]byte, backup.X25519KeyLen)), "!!!!"},
+		"more than a restore searches": func() []string {
+			k := make([]string, backup.MaxSealedSlots+1)
+			for i := range k {
+				k[i] = backup.EncodeB64(make([]byte, backup.X25519KeyLen))
+			}
+			return k
+		}(),
 	}
 	for name, keys := range cases {
 		t.Run(name, func(t *testing.T) {

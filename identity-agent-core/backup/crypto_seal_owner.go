@@ -42,6 +42,16 @@ const (
 	OwnerIdentitySearchBound = 1024
 )
 
+// MaxSealedSlots is the most sealed slots an archive may carry for a restore from the recovery phrase to
+// search. Each slot costs the whole range of owner identity keys, OwnerIdentitySearchBound X25519 exchanges,
+// so an archive with many slots could make a restore run for minutes; an Identity Agent has one slot per
+// owner, and 64 owners is far past any that seals to them.
+const MaxSealedSlots = 64
+
+// ErrTooManySealedSlots is that an archive carries more sealed slots than a restore searches.
+var ErrTooManySealedSlots = fmt.Errorf("this backup carries more than %d sealed slots, more than a restore "+
+	"from the recovery phrase searches, so it is not opened", MaxSealedSlots)
+
 // ErrOwnerIndexOutOfBound is that an owner identity's derivation index is outside the indexes a restore
 // searches, so a key derived for it could seal backups nobody could find the key to open.
 var ErrOwnerIndexOutOfBound = fmt.Errorf("an owner identity's index must be from %d to %d, the indexes a restore searches",
@@ -132,7 +142,8 @@ func openAnySealed(priv []byte, slots []sealedSlot) []byte {
 // openSealedWithSeed opens a sealed slot with a key the seed gives (sealKeyThatOpens) and returns what the
 // slot held.
 func openSealedWithSeed(seed []byte, slots []KeySlot) ([]byte, error) {
-	_, secret, err := sealKeyThatOpens(seed, slots)
+	priv, secret, err := sealKeyThatOpens(seed, slots)
+	wipe(priv)
 	return secret, err
 }
 
@@ -159,6 +170,9 @@ func sealKeyThatOpens(seed []byte, slots []KeySlot) (priv, secret []byte, err er
 	sealed := sealedSlotsOf(slots)
 	if len(sealed) == 0 {
 		return nil, nil, ErrNoSealKeyFromTheseWords
+	}
+	if len(sealed) > MaxSealedSlots {
+		return nil, nil, ErrTooManySealedSlots
 	}
 	own, _, err := DeriveSealKeypair(seed)
 	if err != nil {
