@@ -108,8 +108,14 @@ Owner identities are minted from the pool whose base index is **2000001**, one
 index each, never reused. That base is part of this contract: a restore from the
 recovery phrase alone derives the key at every index from 2000001 to 2001024
 (1024 indexes) and tries each against every sealed slot, after the phrase's own
-key. A device derives no key for an index outside that range. A restore that
+key. A device mints no owner identity and derives no key outside that range, and
+a restore refuses an archive with more than 64 sealed slots before it searches. A restore that
 finds no key there says so, rather than that the phrase is wrong.
+
+The same keys open the owner recovery slot of a machine's sealed disk: the
+machine seals that slot's secret to each key in `backup_seal_public_keys_b64`,
+so whatever opens it from the recovery phrase needs the same search. Nothing in
+this repository opens that slot yet.
 
 Worked examples: `../../backup/testdata/seal-owner-vectors.json`, checked
 independently by `../check_owner_seal_key_vectors.py` (standard library only).
