@@ -19,8 +19,8 @@ import (
 // this Identity Agent's owner turns it on, and then it applies exactly as
 // before. Every other check on a restore is unchanged either way.
 //
-// It is this Identity Agent's own setting, not the restored identity's: it is
-// kept beside it and is never carried in a backup.
+// It is this Identity Agent's own setting, not the restored identity's: a
+// backup leaves it out and a restore never writes it (backup.skipReason).
 
 // RestoreWait is whether a restore started on this Identity Agent waits out a
 // cancel window before it may be activated.
