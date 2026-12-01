@@ -230,7 +230,8 @@ type Host interface {
 	// it is asked to seal to the restore key, which is the add-on's consent.
 	SealBackupOpenReply(appAID string, maxEpoch uint32, fileID []byte, slots [][]byte, restoreKey, digest []byte) (reply []byte, index int, err error)
 	// IsOwnBackupSealKey is whether pub is a key this Identity Agent opens
-	// backups with: the person's, or the key of an app named in epochs (the
+	// backups with: the person's, an owner identity's at any index a restore
+	// searches, or the key of an app named in epochs (the
 	// app's identifier to the epoch it is at) at that epoch or an earlier one.
 	// With no root seed, a key of the wrong length or an epoch past
 	// MaxBackupEpoch it answers true, so a check that wants "not ours"

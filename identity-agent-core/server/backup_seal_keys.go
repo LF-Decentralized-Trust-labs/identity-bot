@@ -25,18 +25,32 @@ import (
 	"identity-agent-core/secureenclave"
 )
 
-// ownerBackupSealPublicKeys returns the public keys an adopted device should
-// seal its backups to — this owner's, derived from the root seed held here.
+// ownerBackupSealPublicKeys returns the public keys an Identity Agent this
+// device owns should seal its backups to: the key for ownerAID, the owner
+// identity this device minted for that one Identity Agent (the identity in its
+// owner seal), derived from the root seed and that identity's derivation index.
+//
+// One key per owner identity, so the key one machine is given opens that
+// machine's backups and nothing else this owner has. Keyed on the index, not
+// the identifier, so the recovery phrase alone finds it again
+// (backup.DeriveOwnerSealKeypair).
 //
 // It returns a list because an organisation has one owner per signer, and any
 // of them must be able to restore the company's data alone. Today that list
 // has one entry; the shape is here so adding signers does not change the wire.
-func (s *CoreServer) ownerBackupSealPublicKeys() ([]string, error) {
+func (s *CoreServer) ownerBackupSealPublicKeys(ownerAID string) ([]string, error) {
+	if s.DataStore == nil {
+		return nil, fmt.Errorf("this device keeps no record of the owner identities it minted")
+	}
+	id, minted, err := s.DataStore.MachineOwnerIdentity(ownerAID)
+	if err != nil || !minted {
+		return nil, fmt.Errorf("this device did not mint %s, so it has no key to open that Identity Agent's backups with", ownerAID)
+	}
 	seed, err := secureenclave.LoadRootSeed(s.DataDir)
 	if err != nil {
 		return nil, fmt.Errorf("no root seed on this device, so there is nothing to derive a recovery key from: %w", err)
 	}
-	pub, err := backup.DeriveSealPublicKey(seed)
+	_, pub, err := backup.DeriveOwnerSealKeypair(seed, id.KeyIndex)
 	if err != nil {
 		return nil, err
 	}

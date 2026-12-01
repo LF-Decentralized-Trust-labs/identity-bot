@@ -6,6 +6,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"identity-agent-core/backup"
+	"identity-agent-core/secureenclave"
 )
 
 // What a person's agent actually sends when they agree to own an organisation.
@@ -67,7 +70,9 @@ func TestSigningForAnOrganisationSendsWhatItRefusesWithout(t *testing.T) {
 	org := captureRedeem(t, &body)
 	defer org.Close()
 
-	s := agentWithDerivedIdentity(t)
+	// With a KERI engine, as a running device has, so it can mint the identity
+	// it would claim a machine with, whose key it hands over.
+	s := adoptingOwner(t)
 	// The relationship this signs under is derived by the login engine, so the
 	// action genuinely needs it — the same dependency the real path has.
 	if err := s.initLoginHandler(); err != nil {
@@ -97,6 +102,16 @@ func TestSigningForAnOrganisationSendsWhatItRefusesWithout(t *testing.T) {
 	if body["backup_seal_public_key_b64"] == "" {
 		t.Error("no recovery key was sent, so this organisation can write no backup anybody " +
 			"could restore, and on rented hardware has no way back into its own disk")
+	}
+	// It is the key of the owner identity minted for this organisation in the
+	// same step, never the signer's own.
+	if id, minted, err := s.DataStore.MachineOwnerIdentity(body["machine_owner_aid"]); err != nil || !minted {
+		t.Errorf("no owner identity was minted to go with the recovery key (%v)", err)
+	} else if seed, err := secureenclave.LoadRootSeed(s.DataDir); err != nil {
+		t.Fatal(err)
+	} else if _, want, err := backup.DeriveOwnerSealKeypair(seed, id.KeyIndex); err != nil ||
+		body["backup_seal_public_key_b64"] != backup.EncodeB64(want) {
+		t.Errorf("the recovery key sent is not the key of the owner identity sent (%v)", err)
 	}
 
 	// The vouch is signed with the same key that was handed over, or the

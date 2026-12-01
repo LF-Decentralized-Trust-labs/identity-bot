@@ -512,34 +512,9 @@ func firstFactorFrom(seed []byte, manifest *Manifest) ([]byte, error) {
 	if len(manifest.KeySlots) == 0 {
 		return DeriveBackupKEK(seed)
 	}
-	priv, _, err := DeriveSealKeypair(seed)
-	if err != nil {
-		return nil, err
-	}
-	for _, slot := range manifest.KeySlots {
-		if slot.Type != SlotSealedX25519 {
-			continue
-		}
-		eph, err := DecodeB64(slot.EphemeralPubB64)
-		if err != nil {
-			continue
-		}
-		wrapped, err := DecodeB64(slot.WrappedBEKB64)
-		if err != nil {
-			continue
-		}
-		nonce, err := DecodeB64(slot.NonceB64)
-		if err != nil {
-			continue
-		}
-		if secret, err := UnsealBEK(priv, eph, wrapped, nonce); err == nil {
-			return secret, nil
-		}
-	}
-	// Indistinguishable from a wrong phrase, deliberately: an archive sealed
-	// to somebody else and an archive opened with the wrong words are the same
-	// answer to whoever is holding it.
-	return nil, fmt.Errorf("those words do not open this backup")
+	// The words' own key, or the owner key of any owner identity they minted
+	// (openSealedWithSeed). Which index opened it is not said.
+	return openSealedWithSeed(seed, manifest.KeySlots)
 }
 
 func openBootstrapWith(seed []byte, manifest *Manifest) (*WhatTheWordsOpen, error) {
@@ -662,12 +637,11 @@ func OpenArchive(data []byte, req OpenRequest) (*PayloadBundle, *Manifest, error
 		return nil, nil, fmt.Errorf("this archive requires a passphrase as well as a key, and none was given")
 	}
 
+	// A seed opens a sealed slot with its own key or, where it owns the
+	// Identity Agent that wrote the archive, with the key of the owner identity
+	// it minted for it; both are searched once, over every sealed slot.
 	sealPriv := req.SealPrivateKey
-	if len(sealPriv) == 0 && len(bip39Seed) > 0 {
-		if priv, _, derr := DeriveSealKeypair(bip39Seed); derr == nil {
-			sealPriv = priv
-		}
-	}
+	sealedTried := false
 
 	var bek []byte
 	var unwrapErr error
@@ -675,7 +649,12 @@ func OpenArchive(data []byte, req OpenRequest) (*PayloadBundle, *Manifest, error
 		switch slot.Type {
 		case SlotSealedX25519:
 			if len(sealPriv) == 0 {
-				continue
+				if sealedTried || len(bip39Seed) == 0 {
+					continue
+				}
+				sealedTried = true
+				bek, unwrapErr = openSealedWithSeed(bip39Seed, arch.Manifest.KeySlots)
+				break
 			}
 			ephPub, err := DecodeB64(slot.EphemeralPubB64)
 			if err != nil {

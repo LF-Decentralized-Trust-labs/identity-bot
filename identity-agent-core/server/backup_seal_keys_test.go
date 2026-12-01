@@ -6,6 +6,7 @@ import (
 
 	"identity-agent-core/backup"
 	"identity-agent-core/secureenclave"
+	"identity-agent-core/store"
 )
 
 // The 256-bit test vector. Kept in step with the phrase length the code
@@ -24,8 +25,19 @@ func seedOnDisk(t *testing.T) *CoreServer {
 	if err := secureenclave.StoreDeviceLocalSeed(dir, seed); err != nil {
 		t.Fatalf("store root seed: %v", err)
 	}
-	return &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: dir}
+	ds, err := store.NewSQLiteStore(dir)
+	if err != nil {
+		t.Fatalf("store: %v", err)
+	}
+	t.Cleanup(func() { _ = ds.Close() })
+	if err := ds.RememberMachineOwnerIdentity(sealTestOwnerAID, backup.OwnerIdentityIndexBase, machineKindIndividual); err != nil {
+		t.Fatal(err)
+	}
+	return &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds}
 }
+
+// sealTestOwnerAID is the owner identity seedOnDisk records at the first index of the pool.
+const sealTestOwnerAID = "Eanowneridentityforonemachine"
 
 // What the owner sends must be the PUBLIC half and nothing else. Sending the
 // private half would hand the adopted device the ability to read every archive
@@ -33,7 +45,7 @@ func seedOnDisk(t *testing.T) *CoreServer {
 func TestOwnerPublishesOnlyThePublicHalf(t *testing.T) {
 	s := seedOnDisk(t)
 
-	keys, err := s.ownerBackupSealPublicKeys()
+	keys, err := s.ownerBackupSealPublicKeys(sealTestOwnerAID)
 	if err != nil {
 		t.Fatalf("derive: %v", err)
 	}
@@ -42,12 +54,16 @@ func TestOwnerPublishesOnlyThePublicHalf(t *testing.T) {
 	}
 
 	seed, _ := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
-	priv, pub, err := backup.DeriveSealKeypair(seed)
+	priv, pub, err := backup.DeriveOwnerSealKeypair(seed, backup.OwnerIdentityIndexBase)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if keys[0] != backup.EncodeB64(pub) {
-		t.Fatal("the key sent is not this owner's sealing public key")
+		t.Fatal("the key sent is not the key of the owner identity minted for this machine")
+	}
+	// Never the owner's own key, which opens the owner's own identity's backups.
+	if _, own, _ := backup.DeriveSealKeypair(seed); keys[0] == backup.EncodeB64(own) {
+		t.Fatal("the machine was handed the key to its owner's own backups")
 	}
 	if keys[0] == backup.EncodeB64(priv) {
 		t.Fatal("the private half was sent")
@@ -57,9 +73,19 @@ func TestOwnerPublishesOnlyThePublicHalf(t *testing.T) {
 // A device with no root seed has nothing to derive from, and must say so
 // rather than publish something useless.
 func TestDerivingWithoutARootSeedFails(t *testing.T) {
-	s := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: t.TempDir()}
-	if _, err := s.ownerBackupSealPublicKeys(); err == nil {
+	s := seedOnDisk(t)
+	s.DataDir = t.TempDir()
+	if _, err := s.ownerBackupSealPublicKeys(sealTestOwnerAID); err == nil {
 		t.Fatal("a device with no root seed produced a recovery key")
+	}
+}
+
+// A key is only for an owner identity this device minted: there is no index to
+// derive any other from, and a key for one it did not mint would open nothing.
+func TestNoKeyForAnOwnerIdentityThisDeviceDidNotMint(t *testing.T) {
+	s := seedOnDisk(t)
+	if _, err := s.ownerBackupSealPublicKeys("Esomebodyelsesidentity"); err == nil {
+		t.Fatal("a key was derived for an owner identity this device never minted")
 	}
 }
 
@@ -104,7 +130,7 @@ func TestABadKeyStoresNothing(t *testing.T) {
 // side accepts and stores.
 func TestWhatTheOwnerSendsTheDeviceAccepts(t *testing.T) {
 	owner := seedOnDisk(t)
-	keys, err := owner.ownerBackupSealPublicKeys()
+	keys, err := owner.ownerBackupSealPublicKeys(sealTestOwnerAID)
 	if err != nil {
 		t.Fatal(err)
 	}

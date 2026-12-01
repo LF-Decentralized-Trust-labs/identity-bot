@@ -182,27 +182,6 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 		afterNextPQ = commitAfterNext.PostQuantum
 	}
 
-	// What this organisation will seal its backups and its disk to.
-	//
-	// Derived here because this is the only moment the owner is present. An
-	// organisation holds its own signing seed and the founder never sees it —
-	// there is no phrase to write down — so an archive only the owner can open
-	// is the one way an organisation survives losing the machine it runs on.
-	// On rented hardware it is also the owner's only way back into an encrypted
-	// disk whose other key moves with the software's measurement.
-	//
-	// Public halves only: they lock things TO this owner and open nothing.
-	// Not fatal if the key cannot be derived — an organisation with an owner it
-	// can verify and no recovery is a problem to fix, while refusing here would
-	// leave one with no owner at all, which cannot be repaired later.
-	sealKey := ""
-	if keys, kerr := s.ownerBackupSealPublicKeys(); kerr == nil && len(keys) > 0 {
-		sealKey = keys[0]
-	} else if kerr != nil {
-		log.Printf("[sign_org] signing for %s without a recovery key (%v) — this organisation "+
-			"will not be able to write a backup anybody can restore", p.OrgAID, kerr)
-	}
-
 	// The identity this person will claim a machine with, minted now.
 	//
 	// A machine is told which identity may claim it BEFORE it starts, so that
@@ -213,7 +192,7 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 	// its own owner and nothing about the flow could recover.
 	//
 	// Not fatal if it cannot be minted, for the same reason as the recovery key
-	// below: agreeing to own an organisation without ever renting a machine is
+	// after it: agreeing to own an organisation without ever renting a machine is
 	// an ordinary thing to do, and refusing here would leave an organisation
 	// with no owner at all, which cannot be repaired afterwards.
 	machineOwnerAID := ""
@@ -222,6 +201,36 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 	} else {
 		log.Printf("[sign_org] signing for %s without an identity to claim a machine with "+
 			"(%v) — founding on rented hardware will refuse until one exists", p.OrgAID, merr)
+	}
+
+	// What this organisation will seal its backups and its disk to.
+	//
+	// Derived here because this is the only moment the owner is present. An
+	// organisation holds its own signing seed and the founder never sees it —
+	// there is no phrase to write down — so an archive only the owner can open
+	// is the one way an organisation survives losing the machine it runs on.
+	// On rented hardware it is also the owner's only way back into an encrypted
+	// disk whose other key moves with the software's measurement.
+	//
+	// It is the key for the owner identity minted just above, so it opens this
+	// organisation's backups and nothing else this owner has; with no owner
+	// identity there is no key.
+	//
+	// Public halves only: they lock things TO this owner and open nothing.
+	// Not fatal if the key cannot be derived — an organisation with an owner it
+	// can verify and no recovery is a problem to fix, while refusing here would
+	// leave one with no owner at all, which cannot be repaired later.
+	sealKey := ""
+	kerr := fmt.Errorf("there is no identity to claim a machine with, so no key for one")
+	var keys []string
+	if machineOwnerAID != "" {
+		keys, kerr = s.ownerBackupSealPublicKeys(machineOwnerAID)
+	}
+	if kerr == nil && len(keys) > 0 {
+		sealKey = keys[0]
+	} else if kerr != nil {
+		log.Printf("[sign_org] signing for %s without a recovery key (%v) — this organisation "+
+			"will not be able to write a backup anybody can restore", p.OrgAID, kerr)
 	}
 
 	// PROVE THIS DEVICE HOLDS THE IDENTITY IT NAMES. The organisation refuses a

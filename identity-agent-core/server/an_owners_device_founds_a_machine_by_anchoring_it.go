@@ -559,7 +559,9 @@ func (s *CoreServer) signedPrepareRequest(a *store.FoundingAttempt, params attem
 	if err != nil {
 		return nil, err
 	}
-	sealKeys, err := s.ownerBackupSealPublicKeys()
+	// Keyed on the identity the owner seal names, which anchors (decision 11),
+	// not the claimer: that is the owner identity minted for this one machine.
+	sealKeys, err := s.ownerBackupSealPublicKeys(a.OwnerAID)
 	if err != nil {
 		return nil, fmt.Errorf("the machine would be founded with no way to back up: %w", err)
 	}
