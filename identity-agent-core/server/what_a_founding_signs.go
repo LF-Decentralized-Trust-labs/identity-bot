@@ -20,7 +20,7 @@ import (
 //
 // Every text is one JSON object of strings, keys in sorted order, no
 // whitespace, written in ADR-030 Amendment 1's form: "<", ">" and "&" as
-// themselves, U+2028 and U+2029 as   and  , the quotation mark and
+// themselves, U+2028 and U+2029 as \u2028 and \u2029, the quotation mark and
 // backslash as \" and \\, control characters below U+0020 as \b, \f, \n, \r
 // or \t where those exist and \u00XX otherwise, everything else as UTF-8. A
 // value that is not valid UTF-8 is refused, never replaced. Each text carries
