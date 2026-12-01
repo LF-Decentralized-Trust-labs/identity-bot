@@ -567,6 +567,9 @@ func (e *ErrNotAuthenticated) Error() string {
 type ErrWordsDoNotOpen struct{ Err error }
 
 func (e *ErrWordsDoNotOpen) Error() string {
+	if e.Err == nil {
+		return "those words do not open this archive"
+	}
 	return "those words do not open this archive: " + e.Err.Error()
 }
 

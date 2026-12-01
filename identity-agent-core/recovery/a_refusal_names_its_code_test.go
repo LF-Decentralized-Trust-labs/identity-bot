@@ -2,6 +2,7 @@ package recovery
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -43,5 +44,23 @@ func TestACodeSurvivesBeingWrapped(t *testing.T) {
 	wrapped := &ErrWordsDoNotOpen{Err: held}
 	if got := RefusalCode(wrapped); got != CodeHeldForDuress {
 		t.Fatalf("a wrapped duress hold was named %q, want %q (%v)", got, CodeHeldForDuress, wrapped)
+	}
+}
+
+// The words refusal says what it has always said, byte for byte, so a client
+// that matches on today's words still matches. With no cause it gives the
+// sentence alone and does not panic.
+func TestTheWordsRefusalSaysWhatItAlwaysSaid(t *testing.T) {
+	cause := errors.New("this archive requires a passphrase as well as a key, and none was given")
+	if got, want := (&ErrWordsDoNotOpen{Err: cause}).Error(),
+		"those words do not open this archive: this archive requires a passphrase as well as a key, and none was given"; got != want {
+		t.Fatalf("the words refusal reads %q, want %q", got, want)
+	}
+	if got, want := fmt.Sprintf("%v", fmt.Errorf("those words do not open this archive: %w", cause)),
+		(&ErrWordsDoNotOpen{Err: cause}).Error(); got != want {
+		t.Fatalf("the words refusal reads %q, main's wrapper reads %q", want, got)
+	}
+	if got, want := (&ErrWordsDoNotOpen{}).Error(), "those words do not open this archive"; got != want {
+		t.Fatalf("with no cause it reads %q, want %q", got, want)
 	}
 }

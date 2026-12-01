@@ -18,7 +18,7 @@ const (
 	// passphrase, opened with none given.
 	CodePassphraseRequired = "passphrase_required"
 	// CodeNoRecordOfItsMachines is a machine-signed archive refused because
-	// this agent has no record of which machines the identity has.
+	// this Identity Agent has no record of which machines the identity has.
 	CodeNoRecordOfItsMachines = "no_record_of_machines"
 	// CodeNoOwnerKeyToSealTo is an owner's copy refused because this machine
 	// was never given an owner's key to seal a backup to.

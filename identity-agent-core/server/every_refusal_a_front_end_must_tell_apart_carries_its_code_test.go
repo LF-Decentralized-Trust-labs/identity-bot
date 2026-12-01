@@ -268,7 +268,7 @@ func activateRequest(t *testing.T, s *CoreServer, id, mnemonic string, writerKey
 // answers with 409.
 func TestTheOwnersCopyNamesNoOwnerKeyToSealTo(t *testing.T) {
 	// A founded machine that was never given an owner's key, as a person's own
-	// agent is before its owner seals one in.
+	// Identity Agent is before its owner seals one in.
 	s := aRentedMachine(t, false, 11)
 	w := httptest.NewRecorder()
 	s.buildRouter().ServeHTTP(w, local("POST", "/api/backup/owners-copy", ""))
