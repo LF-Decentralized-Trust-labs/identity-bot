@@ -492,7 +492,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 	}
 
 	s.recordSuccess(opts.Tiers, result.Size, destIDs, time.Since(start), result.SnapshotType,
-		result.VerifiedBy, survived, result.Manifest.SelfSufficient)
+		result.VerifiedBy, survived, result.Manifest.SelfSufficient, result.RecoveryByApproval)
 	s.failures = 0
 	return result, nil
 }
@@ -746,23 +746,24 @@ func (s *Service) SaveDestinationCredentials(creds RemoteCredentialSecrets) (str
 	return id, s.CredentialStore.Save(id, creds)
 }
 
-func (s *Service) recordSuccess(tiers []string, size int, dests []string, dur time.Duration, snapshotType string, verifiedBy string, survived, selfSufficient bool) {
+func (s *Service) recordSuccess(tiers []string, size int, dests []string, dur time.Duration, snapshotType string, verifiedBy string, survived, selfSufficient bool, byApproval string) {
 	if snapshotType == "" {
 		snapshotType = SnapshotFull
 	}
 	_ = s.ConfigStore.AppendHistory(HistoryEntry{
-		ID:             uuid.New().String(),
-		Timestamp:      time.Now().UTC().Format(time.RFC3339),
-		Tiers:          tiers,
-		SizeBytes:      size,
-		SnapshotType:   snapshotType,
-		Success:        true,
-		DurationMs:     dur.Milliseconds(),
-		Destinations:   dests,
-		Verified:       verifiedBy != "",
-		VerifiedBy:     verifiedBy,
-		OffDevice:      survived,
-		SelfSufficient: selfSufficient,
+		ID:                 uuid.New().String(),
+		Timestamp:          time.Now().UTC().Format(time.RFC3339),
+		Tiers:              tiers,
+		SizeBytes:          size,
+		SnapshotType:       snapshotType,
+		Success:            true,
+		DurationMs:         dur.Milliseconds(),
+		Destinations:       dests,
+		Verified:           verifiedBy != "",
+		VerifiedBy:         verifiedBy,
+		OffDevice:          survived,
+		SelfSufficient:     selfSufficient,
+		RecoveryByApproval: byApproval,
 	})
 }
 

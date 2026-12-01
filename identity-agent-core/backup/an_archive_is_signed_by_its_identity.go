@@ -14,11 +14,18 @@ package backup
 // key. The identity signs first; the writer's mark is then made over the
 // header with these signatures in it, as it always was.
 //
-// The signatures are indexed signatures of whatever types the key state in
-// force lists, meeting its threshold. Where this Identity Agent's own keys do
-// not meet that threshold (an identity whose owners hold keys of their own
-// in its key state), it signs nothing, and the archive is written without these
-// fields, as before.
+// The signature is one indexed signature, by the Identity Agent's own key at
+// its place in the key state in force, of whatever type that key is. It does
+// not meet the identity's whole signing threshold, and is not meant to: after
+// an ownership ceremony the owners' keys are in the key state too, and a
+// daily backup does not wait for them. What it proves is that the archive was
+// made by the machine that holds one of the identity's own keys at that point
+// in its history; a restore checks, after decrypting, that the archive's root
+// seed derives that very key. It does not prove the owners agreed to this
+// backup, and they need not: they approve the restore. Where this Identity
+// Agent holds no key in the key state (its keys were handed to its owners),
+// the archive is written without these fields, and status says it cannot be
+// recovered by an owner's approval, and why.
 
 import (
 	"crypto/hmac"
@@ -55,18 +62,19 @@ type KeyLogPlace struct {
 type ArchiveSigner interface {
 	// Place is where the identity's key log stands now.
 	Place() (KeyLogPlace, error)
-	// Sign signs text with the keys this Identity Agent holds of the key state
-	// at place, as indexed signatures that together meet its threshold, or
-	// answers ErrCannotSignAsTheIdentity.
+	// Sign signs text with this Identity Agent's own key, at its index in the
+	// key state at place, as one indexed signature, or answers
+	// ErrCannotSignAsTheIdentity where it holds no key in that key state.
 	Sign(text []byte, place KeyLogPlace) ([]string, error)
 	// KeysAt is the key state in force at sn in the identity's own key log.
 	KeysAt(sn string) (KeyLogPlace, error)
 }
 
-// ErrCannotSignAsTheIdentity is that this Identity Agent does not hold keys of
-// its identity that meet the threshold in force. The archive is then written
-// without the identity's signature, as before.
-var ErrCannotSignAsTheIdentity = errors.New("this Identity Agent does not hold keys of its identity that meet the threshold in force")
+// ErrCannotSignAsTheIdentity is that this Identity Agent holds no key in its
+// identity's key state in force. The archive is then written without the
+// identity's signature, as before, and is not eligible for a restore by an
+// owner's approval.
+var ErrCannotSignAsTheIdentity = errors.New("this Identity Agent holds no key in its identity's key state in force")
 
 // ContentKeyCommitment is HMAC-SHA256 keyed by the content key over
 // ContentKeyCommitmentLabel, as standard base64.
@@ -128,41 +136,28 @@ func ArchiveText(m Manifest) ([]byte, error) {
 	})
 }
 
-// VerifyIdentitySigs checks that sigs are indexed signatures over text, each by
-// the key at its index in place's key list, that together meet place's
-// threshold. Each key verifies by its own type.
-func VerifyIdentitySigs(text []byte, sigs []string, place KeyLogPlace) error {
-	if len(sigs) == 0 {
-		return errors.New("the archive carries no signature by its identity")
+// VerifyIdentitySigs checks that sigs is exactly one indexed signature over
+// text by the key at its index in place's key list, verified by that key's own
+// type, and answers that key. It does not ask for the identity's whole signing
+// threshold: the signature is the writing machine's own key's (see the top of
+// this file), and whoever restores checks that the archive's seed derives the
+// key answered.
+func VerifyIdentitySigs(text []byte, sigs []string, place KeyLogPlace) (string, error) {
+	if len(sigs) != 1 {
+		return "", fmt.Errorf("an archive carries one signature by its identity's own key, and this one carries %d", len(sigs))
 	}
-	var positions []int
-	seen := map[int]bool{}
-	for _, s := range sigs {
-		sig, err := keri.ParseIndexedSignature(s)
-		if err != nil {
-			return fmt.Errorf("a signature by the identity is unreadable: %w", err)
-		}
-		i := sig.At.Index
-		if i < 0 || i >= len(place.Keys) {
-			return fmt.Errorf("a signature by the identity names key %d, and the key state in force has %d", i, len(place.Keys))
-		}
-		if seen[i] {
-			return fmt.Errorf("two signatures by the identity name key %d", i)
-		}
-		seen[i] = true
-		if err := keri.VerifySignature(place.Keys[i], text, sig.Raw); err != nil {
-			return fmt.Errorf("the identity's signature by key %d does not check: %w", i, err)
-		}
-		positions = append(positions, i)
-	}
-	ok, err := keri.SatisfiesThreshold(place.Threshold, positions)
+	sig, err := keri.ParseIndexedSignature(sigs[0])
 	if err != nil {
-		return fmt.Errorf("the key state's threshold cannot be read: %w", err)
+		return "", fmt.Errorf("the identity's signature is unreadable: %w", err)
 	}
-	if !ok {
-		return errors.New("the identity's signatures do not meet the threshold of the keys in force")
+	i := sig.At.Index
+	if i < 0 || i >= len(place.Keys) {
+		return "", fmt.Errorf("the identity's signature names key %d, and the key state in force has %d", i, len(place.Keys))
 	}
-	return nil
+	if err := keri.VerifySignature(place.Keys[i], text, sig.Raw); err != nil {
+		return "", fmt.Errorf("the identity's signature by key %d does not check: %w", i, err)
+	}
+	return place.Keys[i], nil
 }
 
 // signAsTheIdentity fills in the fields an archive signed by its identity
@@ -206,7 +201,8 @@ var (
 
 // ErrNotEligible is that a complete archive signed by its identity is not one
 // a restore by an owner's approval can open: a slot not sealed to an owner, a
-// policy other than or, a passphrase layer or a split.
+// policy other than or, a passphrase layer, a split, or more sealed slots than
+// a restore searches (MaxSealedSlots).
 var ErrNotEligible = errors.New("this archive carries its identity's signature and has a way in other than an owner's sealed slot")
 
 // checkTheIdentitySigned checks an archive's identity fields: every one is
@@ -245,13 +241,31 @@ func checkTheIdentitySigned(arch *ArchiveFile, bek []byte, signer ArchiveSigner)
 	if err != nil {
 		return err
 	}
-	if err := VerifyIdentitySigs(text, m.IdentitySigs, place); err != nil {
+	if _, err := VerifyIdentitySigs(text, m.IdentitySigs, place); err != nil {
 		return fmt.Errorf("%w: %v", ErrIdentitySignatureInvalid, err)
 	}
 	if m.SnapshotType == SnapshotFull && m.SelfSufficient {
-		if !OnlyOwnersCanOpen(m) || m.BootstrapB64 != "" || m.SlotPolicy != PolicyOR {
+		if !OnlyOwnersCanOpen(m) || m.BootstrapB64 != "" || m.SlotPolicy != PolicyOR ||
+			len(m.KeySlots) > MaxSealedSlots {
 			return ErrNotEligible
 		}
 	}
 	return nil
+}
+
+// RecoveryByApprovalEligible is what status says of an archive a restore by an
+// owner's approval can open.
+const RecoveryByApprovalEligible = "eligible"
+
+// recoveryByApproval says whether an archive written for an Identity Agent
+// with an owner is eligible for a restore by an owner's approval, or why not.
+func recoveryByApproval(m Manifest, notSigned string) string {
+	switch {
+	case notSigned != "":
+		return "not eligible for recovery by approval: " + notSigned
+	case m.SnapshotType != SnapshotFull || !m.SelfSufficient:
+		return "not eligible for recovery by approval: it is not a complete archive"
+	default:
+		return RecoveryByApprovalEligible
+	}
 }

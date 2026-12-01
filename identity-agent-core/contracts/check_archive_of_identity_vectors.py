@@ -16,9 +16,10 @@ the contract alone:
 - the unsigned header (auth_tag_b64 and identity_sigs left out), its digest, and
   the archive text in the one form (keys sorted, no whitespace, every value a
   string);
-- each signature: CESR indexed Ed25519 (code A, one index character; 88
-  characters), verified under the key at its index, the positions meeting the
-  threshold (an integer, or a list of fractions summing to at least one);
+- the one signature an archive carries: CESR indexed Ed25519 (code A, one
+  index character; 88 characters), verified under the key at its index in the
+  key state; the identity's whole threshold is not asked for, since it is the
+  writing machine's own key;
 - the check when an archive is made, giving the same refusal for each case.
 
 Run: python3 -I check_archive_of_identity_vectors.py <archive-of-identity-vectors.json>
@@ -29,7 +30,6 @@ import hashlib
 import hmac
 import json
 import sys
-from fractions import Fraction
 
 import blake3
 from cryptography.exceptions import InvalidSignature
@@ -74,28 +74,20 @@ def indexed_sig(sig):
     return index, raw
 
 
-def meets(threshold, positions):
-    if isinstance(threshold, str):
-        return len(set(positions)) >= int(threshold, 16)
-    if isinstance(threshold, list) and all(isinstance(w, str) for w in threshold):
-        return sum((Fraction(threshold[i]) for i in set(positions)), Fraction(0)) >= 1
-    fail("a threshold this check does not read: %r" % (threshold,))
-
-
-def verify_sigs(text, sigs, place):
-    if not sigs:
-        return False
-    seen = []
-    for s in sigs:
-        i, raw = indexed_sig(s)
-        if i is None or i >= len(place["keys"]) or i in seen:
-            return False
-        try:
-            Ed25519PublicKey.from_public_bytes(verkey_raw(place["keys"][i])).verify(raw, text)
-        except InvalidSignature:
-            return False
-        seen.append(i)
-    return meets(place["threshold"], seen)
+def verify_sig(text, sigs, place):
+    """The one signature an archive carries, by the key at its index in the key
+    state; the identity's whole threshold is not asked for. Answers that key,
+    or None."""
+    if len(sigs) != 1:
+        return None
+    i, raw = indexed_sig(sigs[0])
+    if i is None or i >= len(place["keys"]):
+        return None
+    try:
+        Ed25519PublicKey.from_public_bytes(verkey_raw(place["keys"][i])).verify(raw, text)
+    except InvalidSignature:
+        return None
+    return place["keys"][i]
 
 
 # --- the header's one form ----------------------------------------------------
@@ -250,12 +242,12 @@ def checked(case, label):
     place = case["place"]
     if place["sn"] != h["kel_sn"] or place["said"] != h["kel_said"]:
         return "archive_not_in_log"
-    if not verify_sigs(archive_text(h), h["identity_sigs"], place):
+    if not verify_sig(archive_text(h), h["identity_sigs"], place):
         return "identity_signature_invalid"
     if h["snapshot_type"] == "full" and h["self_sufficient"]:
         slots = h["key_slots"]
-        if (not slots or any(s["type"] != "sealed_x25519_v1" for s in slots) or h.get("and_wrapped_bek_b64")
-                or h.get("bootstrap_b64") or h["slot_policy"] != "or"):
+        if (not slots or len(slots) > 64 or any(s["type"] != "sealed_x25519_v1" for s in slots)
+                or h.get("and_wrapped_bek_b64") or h.get("bootstrap_b64") or h["slot_policy"] != "or"):
             return "archive_needs_more_than_an_owner"
     return ""
 
@@ -283,16 +275,18 @@ def main():
         same("archive_text %s unsigned header" % a["name"], unsigned_digest(h), a["unsigned_header_digest"])
         same("archive_text %s text" % a["name"], archive_text(h).decode(), a["text"])
         same("archive_text %s header" % a["name"], canonical(h).decode(), a["header"])
-        if not verify_sigs(a["text"].encode(), a["identity_sigs"], a["place"]):
+        if not verify_sig(a["text"].encode(), a["identity_sigs"], a["place"]):
             fail("archive_text %s: the identity's signatures do not verify" % a["name"])
 
     for s in v["identity_sigs_by_type"]:
-        same("identity_sigs_by_type %s" % s["name"], verify_sigs(s["text"].encode(), s["identity_sigs"], s["place"]), s["ok"])
+        key = verify_sig(s["text"].encode(), s["identity_sigs"], s["place"])
+        same("identity_sigs_by_type %s" % s["name"], key is not None, s["ok"])
+        same("identity_sigs_by_type %s signed by" % s["name"], key or "", s.get("signed_by", ""))
 
     r = v["identity_sigs_after_rotation"]
-    if not verify_sigs(r["text"].encode(), r["identity_sigs"], r["place_at_kel_sn"]):
+    if not verify_sig(r["text"].encode(), r["identity_sigs"], r["place_at_kel_sn"]):
         fail("after rotation: the signatures do not verify against the key state at kel_sn")
-    if verify_sigs(r["text"].encode(), r["identity_sigs"], r["place_now"]):
+    if verify_sig(r["text"].encode(), r["identity_sigs"], r["place_now"]):
         fail("after rotation: the signatures verify against the keys in force now, which never signed")
 
     for case in v["checked_when_made"]:

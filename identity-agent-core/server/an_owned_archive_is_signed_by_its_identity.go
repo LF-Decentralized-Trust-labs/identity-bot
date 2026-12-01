@@ -49,7 +49,7 @@ func (a identityArchiveSigner) KeysAt(sn string) (backup.KeyLogPlace, error) {
 
 // Sign signs text with the identity's key this Identity Agent holds, at its
 // place in the key state, and answers backup.ErrCannotSignAsTheIdentity where
-// that key is not in the key state or alone does not meet its threshold.
+// it holds no key in that key state (its keys were handed to its owners).
 func (a identityArchiveSigner) Sign(text []byte, place backup.KeyLogPlace) ([]string, error) {
 	seed, err := a.s.identitySigningSeed()
 	if errors.Is(err, errKeyElsewhere) {
@@ -72,9 +72,8 @@ func (a identityArchiveSigner) Sign(text []byte, place backup.KeyLogPlace) ([]st
 	if at < 0 {
 		return nil, fmt.Errorf("%w: the key it holds is not in the key state in force", backup.ErrCannotSignAsTheIdentity)
 	}
-	if ok, terr := keri.SatisfiesThreshold(place.Threshold, []int{at}); terr != nil || !ok {
-		return nil, fmt.Errorf("%w: its key alone does not meet the threshold", backup.ErrCannotSignAsTheIdentity)
-	}
+	// Its own key alone, whatever the threshold: see backup.ArchiveSigner. The
+	// owners' keys, after an ownership ceremony, sign nothing here.
 	sig, err := keri.EncodeIndexedSignature(ed25519.Sign(priv, text), keri.SamePlace(at))
 	if err != nil {
 		return nil, err

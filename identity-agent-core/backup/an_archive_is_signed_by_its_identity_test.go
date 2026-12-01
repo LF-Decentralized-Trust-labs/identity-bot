@@ -16,7 +16,12 @@ import (
 	"identity-agent-core/internal/contractcheck"
 )
 
-const archiveOfIdentityVectorsPath = "testdata/archive-of-identity-vectors.json"
+const (
+	archiveOfIdentityVectorsPath = "testdata/archive-of-identity-vectors.json"
+	// realArchiveHeaderPath is the header of an archive the real writer made,
+	// signed by its identity, kept so the canonical-header vectors include one.
+	realArchiveHeaderPath = "testdata/archive-of-identity-real-header.json"
+)
 
 // keyFrom is an Ed25519 key from a published seed: 32 copies of b.
 func keyFrom(b byte) ed25519.PrivateKey {
@@ -46,23 +51,16 @@ func (l *aKeyLog) Sign(text []byte, place KeyLogPlace) ([]string, error) {
 }
 
 func signWithHeld(text []byte, place KeyLogPlace, held map[string]ed25519.PrivateKey) ([]string, error) {
-	var sigs []string
-	var at []int
 	for i, k := range place.Keys {
-		priv, ok := held[k]
-		if !ok {
-			continue
+		if priv, ok := held[k]; ok {
+			sig, err := keri.EncodeIndexedSignature(ed25519.Sign(priv, text), keri.SamePlace(i))
+			if err != nil {
+				return nil, err
+			}
+			return []string{sig}, nil
 		}
-		s, err := keri.EncodeIndexedSignature(ed25519.Sign(priv, text), keri.SamePlace(i))
-		if err != nil {
-			return nil, err
-		}
-		sigs, at = append(sigs, s), append(at, i)
 	}
-	if ok, err := keri.SatisfiesThreshold(place.Threshold, at); err != nil || !ok {
-		return nil, ErrCannotSignAsTheIdentity
-	}
-	return sigs, nil
+	return nil, ErrCannotSignAsTheIdentity
 }
 
 func heldKeys(keys ...ed25519.PrivateKey) map[string]ed25519.PrivateKey {
@@ -131,7 +129,7 @@ func TestAnOwnersOnlyArchiveIsSignedByItsIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyIdentitySigs(text, m.IdentitySigs, log.places["0"]); err != nil {
+	if _, err := VerifyIdentitySigs(text, m.IdentitySigs, log.places["0"]); err != nil {
 		t.Fatalf("the identity's signature does not check: %v", err)
 	}
 	if err := CheckWhoWroteIt(arch, nil, writer); err != nil {
@@ -184,24 +182,61 @@ func TestADeltaIsSignedAndSaysItIsNotComplete(t *testing.T) {
 	}
 }
 
-// Where this Identity Agent's own keys do not meet the threshold, the archive
-// is written without the identity's fields, as before; and with no signer, an
-// archive is unchanged.
-func TestAnArchiveTheIdentityCannotSignIsWrittenAsBefore(t *testing.T) {
-	a, b := keyFrom(0x51), keyFrom(0x52)
-	log := &aKeyLog{
-		places: map[string]KeyLogPlace{"3": {SN: "3", SAID: "EThird", Keys: []string{verkey(a), verkey(b)}, Threshold: json.RawMessage(`"2"`)}},
-		now:    "3", held: heldKeys(a),
+// After an ownership ceremony the owners' keys are in the key state with every
+// key required, and the machine still signs with its own key alone: the archive
+// is signed and eligible. Where the machine holds no key in the key state, as
+// after a hand-over, the archive is written as before and says why it is not
+// eligible; with no signer, an archive is unchanged.
+func TestTheMachineSignsWithItsOwnKeyAloneAndSaysWhenItCannot(t *testing.T) {
+	own, owner1, owner2 := keyFrom(0x51), keyFrom(0x52), keyFrom(0x53)
+	ceremony := &aKeyLog{
+		places: map[string]KeyLogPlace{"3": {SN: "3", SAID: "EThird", Keys: []string{verkey(own), verkey(owner1), verkey(owner2)}, Threshold: json.RawMessage(`"3"`)}},
+		now:    "3", held: heldKeys(own),
 	}
-	for name, signer := range map[string]ArchiveSigner{"below threshold": log, "no signer": nil} {
-		result, _ := ownersOnlyArchive(t, signer, SnapshotFull)
-		arch, _ := DecodeArchive(result.Bytes)
-		if CarriesTheIdentitysSignature(arch.Manifest) {
-			t.Fatalf("%s: the archive carries identity fields", name)
-		}
-		if err := mayLeaveAnOwnedMachine(true, result.Bytes, signer); err != nil {
-			t.Fatalf("%s: an unsigned owners-only archive may not leave: %v", name, err)
-		}
+	result, _ := ownersOnlyArchive(t, ceremony, SnapshotFull)
+	arch, _ := DecodeArchive(result.Bytes)
+	text, _ := ArchiveText(arch.Manifest)
+	if key, err := VerifyIdentitySigs(text, arch.Manifest.IdentitySigs, ceremony.places["3"]); err != nil || key != verkey(own) {
+		t.Fatalf("after a ceremony the archive is not signed by the machine's own key: %q %v", key, err)
+	}
+	if result.RecoveryByApproval != RecoveryByApprovalEligible {
+		t.Fatalf("after a ceremony the archive is %q", result.RecoveryByApproval)
+	}
+
+	handedOver := &aKeyLog{
+		places: map[string]KeyLogPlace{"4": {SN: "4", SAID: "EFourth", Keys: []string{verkey(owner1), verkey(owner2)}, Threshold: json.RawMessage(`"2"`)}},
+		now:    "4", held: heldKeys(own),
+	}
+	result, _ = ownersOnlyArchive(t, handedOver, SnapshotFull)
+	arch, _ = DecodeArchive(result.Bytes)
+	if CarriesTheIdentitysSignature(arch.Manifest) {
+		t.Fatal("a machine that holds no key in the key state signed its archive")
+	}
+	if !strings.HasPrefix(result.RecoveryByApproval, "not eligible for recovery by approval: ") ||
+		!strings.Contains(result.RecoveryByApproval, "holds no key") {
+		t.Fatalf("the archive does not say why it is not eligible: %q", result.RecoveryByApproval)
+	}
+	if err := mayLeaveAnOwnedMachine(true, result.Bytes, handedOver); err != nil {
+		t.Fatalf("an unsigned owners-only archive may not leave: %v", err)
+	}
+
+	result, _ = ownersOnlyArchive(t, nil, SnapshotFull)
+	arch, _ = DecodeArchive(result.Bytes)
+	if CarriesTheIdentitysSignature(arch.Manifest) || result.RecoveryByApproval != "" {
+		t.Fatalf("an archive with no signer changed: %+v %q", arch.Manifest, result.RecoveryByApproval)
+	}
+}
+
+// Status says what the newest complete archive said of a restore by approval.
+func TestStatusSaysWhetherTheNewestArchiveIsEligible(t *testing.T) {
+	hist := []HistoryEntry{
+		{Success: true, SelfSufficient: false, RecoveryByApproval: "not eligible for recovery by approval: it is not a complete archive"},
+		{Success: true, SelfSufficient: true, RecoveryByApproval: "not eligible for recovery by approval: this Identity Agent holds no key in its identity's key state in force"},
+		{Success: true, SelfSufficient: true, RecoveryByApproval: RecoveryByApprovalEligible},
+	}
+	got := (&ConfigStore{dir: t.TempDir()}).BuildStatus(Config{}, hist, 0).RecoveryByApproval
+	if got != hist[1].RecoveryByApproval {
+		t.Fatalf("status says %q, want the newest complete archive's %q", got, hist[1].RecoveryByApproval)
 	}
 }
 
@@ -310,6 +345,7 @@ type sigsVector struct {
 	Place archiveVectorPlace `json:"place"`
 	Sigs  []string           `json:"identity_sigs"`
 	OK    bool               `json:"ok"`
+	Key   string             `json:"signed_by,omitempty"`
 }
 
 type checkedVector struct {
@@ -380,9 +416,11 @@ func computeArchiveVectors() (archiveVectors, error) {
 		"\\u003c \\u003e \\u0026, U+2028 and U+2029 as \\u2028 \\u2029, everything else itself); refused: a reader refuses those bytes. " +
 		"archive_text: the unsigned header (the header with auth_tag_b64 and identity_sigs left out) is Blake3-256 qb64; the text is " +
 		"the one form of ciphertext_digest, complete, content_key_commitment_b64, created_at, identifier, kel_said, kel_sn, role " +
-		"(archive_of_identity) and unsigned_header_digest; identity_sigs are CESR indexed Ed25519 signatures over it by the keys of " +
-		"place, meeting its threshold. Keys are Ed25519 from seeds_hex. The post-quantum case is not here: CESR assigns no code " +
-		"for an indexed ML-DSA-65 signature, so no default build writes one."
+		"(archive_of_identity) and unsigned_header_digest; identity_sigs is one CESR indexed signature over it by the writing machine's own key at its index in " +
+		"place, of that key's type; the identity's whole signing threshold is not asked for. It proves the archive was made by " +
+		"the machine holding one of the identity's own keys at that point in its history, not that the owners agreed. Keys are " +
+		"Ed25519 from seeds_hex. A production build writes and accepts Ed25519 only today: the engine refuses a post-quantum key " +
+		"in an establishment event, so no key state lists one."
 	v.Seeds = map[string]string{"identity_key_1": hex.EncodeToString(bytes.Repeat([]byte{0x31}, 32)),
 		"identity_key_2": hex.EncodeToString(bytes.Repeat([]byte{0x32}, 32)), "machine_backup_key": hex.EncodeToString(bytes.Repeat([]byte{0x42}, 32))}
 	_, _, bek := aVectorHeader()
@@ -398,10 +436,36 @@ func computeArchiveVectors() (archiveVectors, error) {
 	empty.Sections, empty.KeySlots = []SectionMeta{}, []KeySlot{}
 	signedEmpty := empty
 	signedEmpty.KelSN = "0"
-	for _, c := range []struct {
+	every := m
+	every.Argon2Params = &Argon2Params{MemoryKiB: 65536, Iterations: 3, Parallelism: 4, SaltLen: 16}
+	every.DeltaStateDigestQB64 = "EDeltaStateDigest000000000000000000000000000"
+	every.ExternalPointers = []ExternalDataPointer{{Domain: "media", Locator: "s3://bucket/x", KeyRef: "k1", SizeBytes: 12, ArchivedAt: "2026-11-30T00:00:00Z"}, {Domain: "d", Locator: "l", KeyRef: "r"}}
+	every.AuthTagB64 = "dGFn"
+	every.BootstrapB64, every.BootstrapNonceB64 = "Ym9vdA==", "Ym4="
+	every.AndWrappedBEKB64, every.AndNonceB64 = "YW5k", "YW4="
+	every.KeySlots = append(every.KeySlots,
+		KeySlot{Type: SlotPassphrase, Policy: PolicyAND, WrappedBEKB64: "", NonceB64: "", Argon2SaltB64: "c2FsdA=="},
+		KeySlot{Type: SlotGuardianMS, WrappedBEKB64: "Zw==", NonceB64: "bg==", GuardianGroup: "EGuardianGroup", ThresholdM: 2, ThresholdN: 3})
+	every.KelSN, every.KelSAID = "1a", "EKelSaid"
+	every.CiphertextDigestQB64, every.ContentKeyCommitmentB64 = "ECipher", "Y29tbWl0"
+	every.IdentitySigs = []string{"AASig"}
+	cases := []struct {
 		name string
 		m    Manifest
-	}{{"complete owners-only header", m}, {"every escaped character", esc}, {"empty lists written []", empty}} {
+	}{{"complete owners-only header", m}, {"every optional member present", every}, {"every escaped character", esc}, {"empty lists written []", empty}}
+	if real, err := os.ReadFile(realArchiveHeaderPath); err == nil {
+		var rm Manifest
+		if err := json.Unmarshal(real, &rm); err != nil {
+			return v, err
+		}
+		cases = append(cases, struct {
+			name string
+			m    Manifest
+		}{"a real archive's header", rm})
+	} else {
+		return v, err
+	}
+	for _, c := range cases {
 		raw, err := json.Marshal(c.m)
 		if err != nil {
 			return v, err
@@ -439,29 +503,30 @@ func computeArchiveVectors() (archiveVectors, error) {
 		v.ArchiveText = append(v.ArchiveText, archiveTextVector{c.name, string(header), hex.EncodeToString(ct), unsigned, string(text), vectorPlace(log.places["0"]), sm.IdentitySigs})
 	}
 
-	// Signatures by type and threshold.
+	// Signatures: one, by the machine's own key at its index, of that key's
+	// type; the identity's whole threshold is not asked for.
 	k1, k2 := keyFrom(0x31), keyFrom(0x32)
 	text := []byte(v.ArchiveText[0].Text)
-	two := KeyLogPlace{SN: "2", SAID: "ESecond", Keys: []string{verkey(k1), verkey(k2)}, Threshold: json.RawMessage(`"2"`)}
-	both, err := signWithHeld(text, two, heldKeys(k1, k2))
-	if err != nil {
-		return v, err
-	}
-	weighted := two
-	weighted.Threshold = json.RawMessage(`["1/2","1/2"]`)
-	one, _ := keri.EncodeIndexedSignature(ed25519.Sign(k1, text), keri.SamePlace(0))
+	ceremony := KeyLogPlace{SN: "2", SAID: "ESecond", Keys: []string{verkey(k1), verkey(k2)}, Threshold: json.RawMessage(`"2"`)}
+	own0, _ := keri.EncodeIndexedSignature(ed25519.Sign(k1, text), keri.SamePlace(0))
+	own1, _ := keri.EncodeIndexedSignature(ed25519.Sign(k2, text), keri.SamePlace(1))
 	atWrongIndex, _ := keri.EncodeIndexedSignature(ed25519.Sign(k1, text), keri.SamePlace(1))
+	outsider, _ := keri.EncodeIndexedSignature(ed25519.Sign(keyFrom(0x39), text), keri.SamePlace(0))
 	for _, c := range []sigsVector{
 		{Name: "one Ed25519 key, threshold 1", Place: vectorPlace(log.places["0"]), Sigs: v.ArchiveText[0].IdentitySigs, OK: true},
-		{Name: "two Ed25519 keys, threshold 2, both signed", Place: vectorPlace(two), Sigs: both, OK: true},
-		{Name: "two Ed25519 keys, threshold 2, one signed", Place: vectorPlace(two), Sigs: []string{one}, OK: false},
-		{Name: "two keys, weighted 1/2 each, both signed", Place: vectorPlace(weighted), Sigs: both, OK: true},
-		{Name: "a signature at another key's index", Place: vectorPlace(two), Sigs: []string{atWrongIndex, both[1]}, OK: false},
+		{Name: "the machine's own key at index 0 of two, threshold 2", Place: vectorPlace(ceremony), Sigs: []string{own0}, OK: true},
+		{Name: "a key at index 1 of two", Place: vectorPlace(ceremony), Sigs: []string{own1}, OK: true},
+		{Name: "two signatures", Place: vectorPlace(ceremony), Sigs: []string{own0, own1}, OK: false},
+		{Name: "a signature at another key's index", Place: vectorPlace(ceremony), Sigs: []string{atWrongIndex}, OK: false},
+		{Name: "a key not in the key state", Place: vectorPlace(ceremony), Sigs: []string{outsider}, OK: false},
+		{Name: "no signature", Place: vectorPlace(ceremony), Sigs: []string{}, OK: false},
 	} {
 		c.Text = string(text)
-		if got := VerifyIdentitySigs(text, c.Sigs, c.Place.place()) == nil; got != c.OK {
+		key, err := VerifyIdentitySigs(text, c.Sigs, c.Place.place())
+		if (err == nil) != c.OK {
 			return v, errors.New("signature vector " + c.Name + " does not hold")
 		}
+		c.Key = key
 		v.SigsByType = append(v.SigsByType, c)
 	}
 
@@ -474,7 +539,10 @@ func computeArchiveVectors() (archiveVectors, error) {
 	v.AfterRotation.AtKelSN = vectorPlace(log.places["0"])
 	v.AfterRotation.Now = vectorPlace(now)
 	v.AfterRotation.VerifiesAt = "place_at_kel_sn"
-	if VerifyIdentitySigs(text, v.AfterRotation.Sigs, log.places["0"]) != nil || VerifyIdentitySigs(text, v.AfterRotation.Sigs, now) == nil {
+	if _, err := VerifyIdentitySigs(text, v.AfterRotation.Sigs, log.places["0"]); err != nil {
+		return v, err
+	}
+	if _, err := VerifyIdentitySigs(text, v.AfterRotation.Sigs, now); err == nil {
 		return v, errors.New("the after-rotation vector does not hold")
 	}
 
@@ -514,6 +582,16 @@ func computeArchiveVectors() (archiveVectors, error) {
 		checked("a slot changed after signing", func(m *Manifest) { m.KeySlots[0].NonceB64 = "b3RoZXI=" }, nil, nil, p0),
 		checked("a field missing", func(m *Manifest) { m.ContentKeyCommitmentB64 = "" }, nil, nil, p0),
 		checked("signed as a complete archive with a passphrase layer", func(m *Manifest) { m.AndWrappedBEKB64 = "YW5k" }, nil, nil, p0),
+		checked("signed as a complete archive with 64 sealed slots", func(m *Manifest) {
+			for len(m.KeySlots) < MaxSealedSlots {
+				m.KeySlots = append(m.KeySlots, m.KeySlots[0])
+			}
+		}, nil, nil, p0),
+		checked("signed as a complete archive with 65 sealed slots", func(m *Manifest) {
+			for len(m.KeySlots) <= MaxSealedSlots {
+				m.KeySlots = append(m.KeySlots, m.KeySlots[0])
+			}
+		}, nil, nil, p0),
 	} {
 		if err != nil {
 			return v, err
@@ -532,6 +610,13 @@ func esc2(m Manifest) []byte {
 // The committed vectors are what this code computes, each refusal is the one
 // named, and an independent implementation written from the note agrees.
 func TestArchiveOfIdentityVectorsHold(t *testing.T) {
+	if contractcheck.Writing(t) {
+		result, _ := ownersOnlyArchive(t, oneKeyLog(), SnapshotFull)
+		arch, _ := DecodeArchive(result.Bytes)
+		if err := os.WriteFile(realArchiveHeaderPath, append(arch.RawManifest, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	got, err := computeArchiveVectors()
 	if err != nil {
 		t.Fatal(err)
@@ -539,7 +624,8 @@ func TestArchiveOfIdentityVectorsHold(t *testing.T) {
 	for _, c := range got.CheckedWhenMade {
 		want := map[string]string{"passes": "", "the ciphertext changed": "ciphertext_mismatch", "another content key": "content_key_mismatch",
 			"the log holds another event at kel_sn": "archive_not_in_log", "a slot changed after signing": "identity_signature_invalid",
-			"a field missing": "archive_not_eligible", "signed as a complete archive with a passphrase layer": "archive_needs_more_than_an_owner"}[c.Name]
+			"a field missing": "archive_not_eligible", "signed as a complete archive with a passphrase layer": "archive_needs_more_than_an_owner",
+			"signed as a complete archive with 64 sealed slots": "", "signed as a complete archive with 65 sealed slots": "archive_needs_more_than_an_owner"}[c.Name]
 		if c.Refusal != want {
 			t.Fatalf("%s: refused as %q, want %q", c.Name, c.Refusal, want)
 		}
