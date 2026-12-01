@@ -253,6 +253,58 @@ func TestTheWritersMarkIsCheckedAtCreation(t *testing.T) {
 	}
 }
 
+// A mark made from recovery words that the words this machine holds do not
+// reproduce fails the check at creation, in the check's own words: there is
+// nobody at creation to ask for other words, so it does not say "either the
+// words are wrong". That holds whether or not the held words open the archive.
+func TestAMarkTheHeldWordsDidNotMakeFailsTheCheckAtCreation(t *testing.T) {
+	ownerSeed, _ := MnemonicToBIP39Seed(testMnemonic, "")
+	owner, err := DeriveSealPublicKey(ownerSeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := bytes.Repeat([]byte{7}, 64)
+	third := bytes.Repeat([]byte{8}, 64)
+
+	made, err := (&Collector{}).CreateArchive(CollectOptions{Tiers: []string{TierCritical}},
+		ExportRequest{SealToPublicKeys: [][]byte{owner}, Bundle: &PayloadBundle{Sections: map[string][]byte{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	arch, err := DecodeArchive(made.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !OnlyOwnersCanOpen(arch.Manifest) {
+		t.Fatal("the archive has a way in other than an owner's sealed slot, so its mark is not checked at creation")
+	}
+	if err := SignWithSeed(arch, other); err != nil {
+		t.Fatal(err)
+	}
+	marked, err := EncodeArchive(arch)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for what, held := range map[string][]byte{
+		"words that open the archive": ownerSeed,
+		"words that open nothing":     third,
+	} {
+		err := checkAtCreation(&ExportResult{Bytes: marked}, atCreation{seed: held})
+		if err == nil {
+			t.Fatalf("%s: a mark the held words did not make passed the check at creation", what)
+		}
+		if !strings.Contains(err.Error(), "does not check against the words this machine made it with") {
+			t.Fatalf("%s: the check at creation refused in other words: %v", what, err)
+		}
+		for _, notForHere := range []string{"either the words are wrong", "these words open this backup"} {
+			if strings.Contains(err.Error(), notForHere) {
+				t.Fatalf("%s: the check at creation answered as a restore would: %v", what, err)
+			}
+		}
+	}
+}
+
 // keyForms is a key as raw bytes and in each text form it could be written in.
 func keyForms(key []byte) [][]byte {
 	return [][]byte{key,
