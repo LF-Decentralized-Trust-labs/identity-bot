@@ -201,7 +201,7 @@ func (s *CoreServer) handleRecoveryVerify(w http.ResponseWriter, r *http.Request
 
 	result, err := s.recoveryService().Verify(req)
 	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, "Verify failed", err.Error())
+		writeRefused(w, http.StatusUnprocessableEntity, "Verify failed", err)
 		return
 	}
 	jsonreply.Write(w, http.StatusOK, result)
@@ -226,7 +226,7 @@ func (s *CoreServer) handleRecoveryStart(w http.ResponseWriter, r *http.Request)
 
 	sess, err := s.recoveryService().Start(req)
 	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, "Start failed", err.Error())
+		writeRefused(w, http.StatusUnprocessableEntity, "Start failed", err)
 		return
 	}
 	jsonreply.Write(w, http.StatusCreated, sess)
@@ -393,7 +393,7 @@ func (s *CoreServer) handleRecoveryActivate(w http.ResponseWriter, r *http.Reque
 				"details": err.Error(), "cannot_finish": cannot.WaitingForWitnesses})
 			return
 		}
-		writeError(w, status, title, err.Error())
+		writeRefused(w, status, title, err)
 		return
 	}
 	jsonreply.Write(w, http.StatusOK, sess)

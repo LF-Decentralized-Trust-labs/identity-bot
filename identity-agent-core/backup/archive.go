@@ -539,6 +539,18 @@ func seedFrom(req OpenRequest) ([]byte, error) {
 	return MnemonicToBIP39Seed(req.Mnemonic, "")
 }
 
+// ErrWordsDoNotOpen refuses the words given for a bootstrap envelope: a phrase
+// that opens no envelope and a phrase that opens the wrong identity are both
+// this one refusal.
+//
+// A named error rather than a sentence, because a front end must tell it from
+// the other answers a wrong-looking phrase can be given (see RefusalCode), and
+// matching on the English sentence breaks when the wording changes.
+var ErrWordsDoNotOpen = errors.New("those words do not open this backup")
+
+// ErrPassphraseRequired refuses to open an AND archive with no passphrase.
+var ErrPassphraseRequired = errors.New("this archive requires a passphrase as well as a key, and none was given")
+
 // firstFactorFrom recovers the secret the shares were combined with.
 //
 // The owner reaches it either way. When the words wrote the archive, the key
@@ -580,7 +592,7 @@ func openBootstrapWithFactor(firstFactor []byte, manifest *Manifest) (*WhatTheWo
 		// The same message a wrong phrase has always produced. A phrase that
 		// opens no envelope and a phrase that opens the wrong identity are
 		// both "these words do not open this backup".
-		return nil, fmt.Errorf("those words do not open this backup")
+		return nil, ErrWordsDoNotOpen
 	}
 	unpadded, err := UnpadEnvelope(plain)
 	if err != nil {
@@ -672,7 +684,7 @@ func OpenArchive(data []byte, req OpenRequest) (*PayloadBundle, *Manifest, error
 	// yielding a secret actually means.
 	requireAll := arch.Manifest.SlotPolicy == PolicyAND
 	if requireAll && req.Passphrase == "" {
-		return nil, nil, fmt.Errorf("this archive requires a passphrase as well as a key, and none was given")
+		return nil, nil, ErrPassphraseRequired
 	}
 
 	// A seed opens a sealed slot with its own key or, where it owns the
