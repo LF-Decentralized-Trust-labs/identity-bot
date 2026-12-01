@@ -606,7 +606,7 @@ class RecoveryService {
         jsonDecode(resp.body) as Map<String, dynamic>);
   }
 
-  /// Every recovery this agent is holding, so a screen can offer to resume
+  /// Every recovery this Identity Agent is holding, so a screen can offer to resume
   /// one that outlived the window it was started in.
   Future<List<RecoverySession>> listSessions() async {
     final resp = await _client.get(Uri.parse('$_base/sessions'));

@@ -34,14 +34,14 @@ void main() {
     svc = RecoveryService(baseUrl: 'http://agent.test', client: client);
   });
 
-  test('a screen can list the recoveries the agent is holding', () async {
+  test('a screen can list the recoveries the Identity Agent is holding', () async {
     final sessions = await svc.listSessions();
     expect(paths.single, '/api/recovery/sessions');
     expect(sessions.map((s) => s.id), ['s1', 's2']);
     expect(sessions.first.state, 'pending_cancel_window');
   });
 
-  test('an agent holding nothing lists nothing', () async {
+  test('an Identity Agent holding nothing lists nothing', () async {
     final sessions = await RecoveryService(
             baseUrl: 'http://agent.test',
             client: MockClient(
