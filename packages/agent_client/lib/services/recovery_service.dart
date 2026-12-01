@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'root_seed_handoff.dart';
 import 'the_agent_this_app_talks_to.dart';
 
 class PairwiseCheck {
@@ -202,6 +203,15 @@ class RecoveryVerifyResult {
   /// They do not stop the restore.
   final List<PairwiseNotChecked> pairwiseNotReproduced;
 
+  /// When the archive says it was made, read from inside it once it has been
+  /// proved authentic. The name it was stored under is not to be believed;
+  /// this is.
+  final String archiveCreatedAt;
+
+  /// Things to tell the person before they go on: an archive that is older
+  /// than one this device has seen, or named as newer than it is.
+  final List<String> warnings;
+
   RecoveryVerifyResult({
     required this.valid,
     this.identityAid,
@@ -209,6 +219,8 @@ class RecoveryVerifyResult {
     required this.pairwiseChecks,
     this.pairwiseUnchecked = const [],
     this.pairwiseNotReproduced = const [],
+    this.archiveCreatedAt = '',
+    this.warnings = const [],
   });
 
   factory RecoveryVerifyResult.fromJson(Map<String, dynamic> json) {
@@ -223,6 +235,10 @@ class RecoveryVerifyResult {
           PairwiseNotChecked.listFrom(json['pairwise_unchecked']),
       pairwiseNotReproduced:
           PairwiseNotChecked.listFrom(json['pairwise_not_reproduced']),
+      archiveCreatedAt: (json['archive_created_at'] ?? '').toString(),
+      warnings: (json['warnings'] as List<dynamic>? ?? [])
+          .map((e) => e.toString())
+          .toList(),
     );
   }
 }
@@ -236,6 +252,10 @@ class RecoverySession {
   final String cancelWindow;
   final String assuranceBand;
   final bool rotationDone;
+
+  /// When the archive being restored says it was made, read from inside it
+  /// once it has been proved authentic.
+  final String archiveCreatedAt;
 
   /// Whether the recovery may be activated now. Otherwise it may be after
   /// [completeAfter]. A restore waits only where its Identity Agent's owner
@@ -273,6 +293,7 @@ class RecoverySession {
     required this.cancelWindow,
     required this.assuranceBand,
     required this.rotationDone,
+    this.archiveCreatedAt = '',
     this.canFinishNow = false,
     this.contactLogsKept = 0,
     this.pairwiseUnchecked = const [],
@@ -293,6 +314,7 @@ class RecoverySession {
       cancelWindow: json['cancel_window'] ?? '',
       assuranceBand: json['assurance_band'] ?? '',
       rotationDone: json['rotation_done'] ?? false,
+      archiveCreatedAt: (json['archive_created_at'] ?? '').toString(),
       canFinishNow: json['can_finish_now'] == true,
       contactLogsKept: json['contact_logs_kept'] ?? 0,
       pairwiseUnchecked:
@@ -458,6 +480,7 @@ class RecoveryService {
     String? archiveRef,
     String? passphrase,
     String? archiveName,
+    String? expectedWriterKeyB64,
   }) async {
     _exactlyOneArchive(archiveB64, archiveRef);
     final resp = await _client.post(
@@ -469,6 +492,8 @@ class RecoveryService {
         if (archiveB64 != null) 'archive_b64': archiveB64,
         if (archiveRef != null) 'archive_ref': archiveRef,
         if (archiveName != null) 'archive_name': archiveName,
+        if (expectedWriterKeyB64 != null)
+          'expected_writer_key_b64': expectedWriterKeyB64,
       }),
     );
     if (resp.statusCode != 200) {
@@ -484,6 +509,7 @@ class RecoveryService {
     String? archiveRef,
     String? passphrase,
     String? archiveName,
+    String? expectedWriterKeyB64,
   }) async {
     _exactlyOneArchive(archiveB64, archiveRef);
     final resp = await _client.post(
@@ -495,6 +521,8 @@ class RecoveryService {
         if (archiveB64 != null) 'archive_b64': archiveB64,
         if (archiveRef != null) 'archive_ref': archiveRef,
         if (archiveName != null) 'archive_name': archiveName,
+        if (expectedWriterKeyB64 != null)
+          'expected_writer_key_b64': expectedWriterKeyB64,
       }),
     );
     if (resp.statusCode != 201) {
@@ -529,6 +557,10 @@ class RecoveryService {
       return RecoverySession.fromJson(
           jsonDecode(resp.body) as Map<String, dynamic>);
     }
+    // A machine that cannot hold the identity's root seed is refused before
+    // anything is written, and that answer must reach a screen as itself
+    // rather than as a bare failure.
+    RootSeedRefused.throwIfRefused(resp);
     throw _activationRefusal(resp);
   }
 
@@ -567,6 +599,31 @@ class RecoveryService {
 
   Future<RecoverySession> getSession(String id) async {
     final resp = await _client.get(Uri.parse('$_base/sessions/$id'));
+    if (resp.statusCode != 200) {
+      throw Exception(_errorMessage(resp));
+    }
+    return RecoverySession.fromJson(
+        jsonDecode(resp.body) as Map<String, dynamic>);
+  }
+
+  /// Every recovery this Identity Agent is holding, so a screen can offer to resume
+  /// one that outlived the window it was started in.
+  Future<List<RecoverySession>> listSessions() async {
+    final resp = await _client.get(Uri.parse('$_base/sessions'));
+    if (resp.statusCode != 200) {
+      throw Exception(_errorMessage(resp));
+    }
+    final body = jsonDecode(resp.body) as Map<String, dynamic>;
+    return (body['sessions'] as List<dynamic>? ?? [])
+        .map((s) => RecoverySession.fromJson(s as Map<String, dynamic>))
+        .toList();
+  }
+
+  /// Stops a recovery during its cancel window, answering the session in its
+  /// new state. No phrase is asked for, on purpose: the window exists so
+  /// somebody who did NOT start the recovery can stop it.
+  Future<RecoverySession> cancel(String id) async {
+    final resp = await _client.post(Uri.parse('$_base/sessions/$id/cancel'));
     if (resp.statusCode != 200) {
       throw Exception(_errorMessage(resp));
     }
