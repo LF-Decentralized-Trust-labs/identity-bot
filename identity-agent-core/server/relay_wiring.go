@@ -130,7 +130,14 @@ type relayEnrolment struct {
 // yet, and that has never held a seed, gets one of its own here so it can be
 // reached to be claimed. Any other machine uses the seed it has, and the relay
 // waits if it cannot be read: a relay is never a reason to make a new one.
+//
+// The whole of it runs with seedInUse held, so the seed read at the top is the
+// seed the enrolment recorded at the bottom was made from: a person's seed
+// that takes the place of one made here does so before or after, never
+// between.
 func (s *CoreServer) loadRelayEnrolment(kind relayKind, base string) (*relayEnrolment, error) {
+	s.seedInUse.RLock()
+	defer s.seedInUse.RUnlock()
 	rootSeed, err := secureenclave.LoadRootSeed(s.DataDir)
 	if errors.Is(err, secureenclave.ErrNoRootSeed) && s.unclaimed() {
 		rootSeed, err = ensureRootSeed(s.DataDir)
@@ -154,7 +161,7 @@ func (s *CoreServer) loadRelayEnrolment(kind relayKind, base string) (*relayEnro
 	if s.KeriDriver == nil {
 		return nil, fmt.Errorf("no KERI engine to mint an enrolment identifier with")
 	}
-	aid, _, seed, idx, err := s.mintPairwiseIn(kind.pool, kind.name)
+	aid, _, seed, idx, err := s.mintPairwiseWithTheSeedInUse(kind.pool, kind.name)
 	if err != nil {
 		return nil, fmt.Errorf("mint an enrolment identifier: %w", err)
 	}

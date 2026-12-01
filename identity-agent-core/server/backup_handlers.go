@@ -166,7 +166,7 @@ func (s *CoreServer) handleBackupExport(w http.ResponseWriter, r *http.Request) 
 	if err := backup.KeepTheNewestExports(filepath.Dir(req.DestPath), name); err != nil {
 		log.Printf("[backup] could not remove older exported archives: %v", err)
 	}
-	jsonreply.Write(w, http.StatusOK, map[string]interface{}{
+	reply := map[string]interface{}{
 		"success":         true,
 		"path":            req.DestPath,
 		"size_bytes":      result.Size,
@@ -174,7 +174,13 @@ func (s *CoreServer) handleBackupExport(w http.ResponseWriter, r *http.Request) 
 		"snapshot_type":   result.SnapshotType,
 		"self_sufficient": result.Manifest.SelfSufficient,
 		"format_version":  result.Manifest.FormatVersion,
-	})
+	}
+	if result.OpensOnlyOnThisDevice {
+		// Written, and said for what it is: nothing but this device opens it.
+		reply["opens_only_on_this_device"] = backup.OpensOnlyHere{
+			Code: backup.CodeOpensOnlyOnThisDevice, Reason: backup.WhyItOpensOnlyOnThisDevice}
+	}
+	jsonreply.Write(w, http.StatusOK, reply)
 }
 
 func (s *CoreServer) handleBackupStatus(w http.ResponseWriter, r *http.Request) {

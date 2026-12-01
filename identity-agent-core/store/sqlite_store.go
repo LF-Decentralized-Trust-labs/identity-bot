@@ -1803,6 +1803,32 @@ func (s *SQLiteStore) scanServiceProviders(rows *sql.Rows) ([]ServiceProviderRec
 	return records, nil
 }
 
+// RelationshipIndexesAllocated is how many indexes each pool has ever handed
+// out: the count of pairwise keys ever derived in it. A pool with a counter
+// and no range of its own (PoolBase) is counted as used.
+func (s *SQLiteStore) RelationshipIndexesAllocated() (map[string]int, error) {
+	rows, err := s.db.Query(`SELECT namespace, next_index FROM relationship_counters`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var pool string
+		var next int
+		if err := rows.Scan(&pool, &next); err != nil {
+			return nil, err
+		}
+		base, err := PoolBase(pool)
+		if err != nil {
+			out[pool] = 1
+			continue
+		}
+		out[pool] = next - base
+	}
+	return out, rows.Err()
+}
+
 // AllocateNextRelationshipIndex atomically allocates and returns the next
 // never-reused index for the namespace from the persisted high-water mark
 // counter table. Separate namespaces ("contacts", "login") ensure independent

@@ -427,6 +427,13 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 			recordFailure(opts.Tiers, err, time.Since(start))
 			return nil, err
 		}
+	} else if mnemonic == "" && s.onlyThisDevicesSeedOpensWhatItWrites(len(sealTo)) {
+		// It reopened, with a seed that exists only on this device. That is
+		// not a backup proven to open where it would be needed, so it is kept
+		// and not recorded as verified
+		// (a_backup_only_this_device_opens_says_so.go).
+		result.OpensOnlyOnThisDevice = true
+		log.Printf("[backup] archive kept, and NOT recorded as verified: %s", WhyItOpensOnlyOnThisDevice)
 	} else {
 		result.VerifiedAt = time.Now().UTC().Format(time.RFC3339)
 		result.VerifiedBy = VerifiedByThisDeviceKey
@@ -789,11 +796,18 @@ func (s *Service) Status() (StatusResponse, error) {
 	if err != nil {
 		return StatusResponse{}, err
 	}
+	// Where only this device opens what it writes, a run recorded as verified
+	// by this device's key before that was known is not counted as verified.
+	onlyHere := s.opensOnlyHere(cfg)
+	if onlyHere != nil {
+		hist = notVerifiedByThisDevicesKey(hist)
+	}
 	status := s.ConfigStore.BuildStatus(cfg, hist, s.failures)
 	if len(cfg.SealToPublicKeysB64) == 0 && s.ownedWithNoSealKey() {
 		status.Protection = ErrOwnerGaveNoSealKey.Error()
 	}
 	status.LastCopyOnDeviceAt = NewestExportAt(filepath.Join(s.DataDir, "exports"))
+	status.OpensOnlyOnThisDevice = onlyHere
 	status.SetAgainAfterRestore = SetAgainAfterRestore(cfg)
 	return status, nil
 }

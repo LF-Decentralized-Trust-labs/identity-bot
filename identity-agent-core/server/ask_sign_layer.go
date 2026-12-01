@@ -43,6 +43,14 @@ func (s *CoreServer) mintPairwise(name string) (aid, oobi string, seed []byte, e
 // index was not written down can never sign again and can never be rotated or
 // revoked. Callers that intend to use the identity later must store it.
 func (s *CoreServer) mintPairwiseIn(pool, name string) (aid, oobi string, seed []byte, idx int, err error) {
+	s.seedInUse.RLock()
+	defer s.seedInUse.RUnlock()
+	return s.mintPairwiseWithTheSeedInUse(pool, name)
+}
+
+// mintPairwiseWithTheSeedInUse is mintPairwiseIn for a caller that already
+// holds seedInUse for reading.
+func (s *CoreServer) mintPairwiseWithTheSeedInUse(pool, name string) (aid, oobi string, seed []byte, idx int, err error) {
 	rootSeed, rerr := ensureRootSeed(s.DataDir)
 	if rerr != nil {
 		return "", "", nil, 0, rerr
