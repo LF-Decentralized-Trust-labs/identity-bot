@@ -112,6 +112,10 @@ func anOwnedMachine(t *testing.T) (s *CoreServer, ownerSeed []byte) {
 func aPersonsOwnIdentity(t *testing.T) *CoreServer {
 	t.Helper()
 	s := aCoreThatHoldsItsKey(t)
+	// The root-seed route asks this machine's own key protection, which a
+	// test cannot rely on: a container reports hardware it cannot use. It
+	// answers as a machine that can protect the seed.
+	keyProtectionAnswers(t, secureenclave.Capability{Status: secureenclave.Usable, Kind: secureenclave.KindTPM2})
 	phraseSeed, err := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
 	if err != nil {
 		t.Fatal(err)
@@ -634,4 +638,22 @@ func TestEveryOwnersSealKeyComesBackWithARestore(t *testing.T) {
 	if w := restoreThrough(t, again, next, otherWords, writerOf(t, restored)); w.Code != http.StatusOK {
 		t.Fatalf("the other owner could not restore the restored machine: %d %s", w.Code, w.Body)
 	}
+}
+
+// A machine that cannot protect a root seed (no key hardware it can use, or
+// no wrapper) is refused the restore, with the root-seed refusal and its
+// reason, and nothing is written: the same rule the root-seed route applies.
+func TestARestoreOntoAMachineThatCannotHoldASeedIsRefusedAndWritesNothing(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	machine, ownerSeed := anOwnedMachine(t)
+	archive := aScheduledArchive(t, machine, ownerSeed)
+
+	restored := aFreshMachine(t)
+	seedwraptest.ThisMachineCannot(t, secureenclave.Capability{Status: secureenclave.Present,
+		Kind: secureenclave.KindTPM2, Reason: "device_node_missing"}, false)
+	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine))
+	if w.Code != http.StatusPreconditionFailed || !strings.Contains(w.Body.String(), "root_seed_refused") {
+		t.Fatalf("a machine that cannot hold a seed was not refused plainly: %d %s", w.Code, w.Body)
+	}
+	theStoreIsEmpty(t, restored)
 }
