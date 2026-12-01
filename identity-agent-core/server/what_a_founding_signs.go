@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"identity-agent-core/didcomm"
+	"identity-agent-core/internal/oneform"
 )
 
 // What each party signs in a founding by an exchange (ADR-038 Amendment 2,
@@ -51,16 +52,10 @@ func foundingText(fields map[string]string) ([]byte, error) {
 }
 
 // plainSortedJSON is the one writer of a signed text in ADR-030 Amendment 1's
-// form: one JSON object of strings, keys sorted, no whitespace, "<", ">" and
-// "&" as themselves. encoding/json escapes U+2028 and U+2029 and writes bytes
-// that are not valid UTF-8 as U+FFFD; a caller that must refuse those checks
-// first, as foundingText does.
+// form (oneform.Unchecked); a caller that must refuse text that is not valid
+// UTF-8 checks first, as foundingText does.
 func plainSortedJSON(fields map[string]string) []byte {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(fields)
-	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	return oneform.Unchecked(fields)
 }
 
 // prepareFoundingRequest is the request to prepare a founding, field for
