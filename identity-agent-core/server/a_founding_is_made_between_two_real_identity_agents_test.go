@@ -139,7 +139,14 @@ func (m *foundingMachine) offeredFromItsScreen(t *testing.T) string {
 // stand-in machine's report proves.
 func adoptingOwner(t *testing.T) *CoreServer {
 	t.Helper()
-	s := agentWithDerivedIdentity(t)
+	return adoptingOwnerFrom(t, nil)
+}
+
+// adoptingOwnerFrom is adoptingOwner whose root seed is the one phraseSeed
+// gives: the seed of the owner's recovery words.
+func adoptingOwnerFrom(t *testing.T, phraseSeed []byte) *CoreServer {
+	t.Helper()
+	s := agentWithIdentityDerivedFrom(t, phraseSeed)
 	eng := keriengine.New()
 	if err := eng.Start(); err != nil {
 		t.Skipf("KERI engine unavailable: %v", err)
