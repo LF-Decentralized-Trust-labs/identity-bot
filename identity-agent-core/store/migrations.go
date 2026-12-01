@@ -1433,6 +1433,12 @@ ALTER TABLE founding_exchanges ADD COLUMN kind TEXT NOT NULL DEFAULT 'founding';
 		SQL: `
 ALTER TABLE founding_exchanges ADD COLUMN refusal TEXT NOT NULL DEFAULT '';
 `},
+	{
+		Version:     67,
+		Description: "A restore keeps the key its offer was attested with, so its answers stay signed by it after the import replaces the seed it came from",
+		SQL: `
+ALTER TABLE founding_exchanges ADD COLUMN status_key BLOB;
+`},
 }
 
 // execMigration runs a migration's SQL. A migration that is one ALTER TABLE ... ADD

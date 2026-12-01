@@ -119,6 +119,9 @@ type FoundingExchange struct {
 	EndedAt    string
 	// Refusal is the stable code an exchange that ended refused ended with.
 	Refusal string
+	// StatusKey is, for a restore, the seed of the Ed25519 key its offer was
+	// attested with, which signs every answer about it.
+	StatusKey []byte
 }
 
 // Live reports whether the exchange has not ended.
@@ -128,14 +131,14 @@ func (e FoundingExchange) Live() bool {
 
 const exchangeColumns = `exchange_id, state, derivation_index, salt, challenge, offer, expected, request,
 	signed_text, claimer_signature, founder_signature, claimer_kel, founder_kel, prepared_event,
-	prepared_signature, machine_aid, owner_kel, prepared_at, expires_at, ended_at, kind, refusal`
+	prepared_signature, machine_aid, owner_kel, prepared_at, expires_at, ended_at, kind, refusal, status_key`
 
 func scanExchange(r rowScanner) (*FoundingExchange, error) {
 	var e FoundingExchange
 	if err := r.Scan(&e.ID, &e.State, &e.DerivationIndex, &e.Salt, &e.Challenge, &e.Offer, &e.Expected,
 		&e.Request, &e.SignedText, &e.ClaimerSignature, &e.FounderSignature, &e.ClaimerKEL, &e.FounderKEL,
 		&e.PreparedEvent, &e.PreparedSignature, &e.MachineAID, &e.OwnerKEL, &e.PreparedAt, &e.ExpiresAt,
-		&e.EndedAt, &e.Kind, &e.Refusal); err != nil {
+		&e.EndedAt, &e.Kind, &e.Refusal, &e.StatusKey); err != nil {
 		return nil, err
 	}
 	return &e, nil
@@ -304,12 +307,15 @@ func (s *SQLiteStore) endExchangeWith(id string, from []string, to string, keepI
 		}
 		// A restore keeps the identity it was for, which is public, so its
 		// status can still name it; a founding keeps nothing more than before.
+		// and the key its answers are signed with, which is the offer's own
+		// and no secret of the identity.
 		machine := ""
+		var statusKey []byte
 		if e.Kind != ExchangeKindFounding {
-			machine = e.MachineAID
+			machine, statusKey = e.MachineAID, e.StatusKey
 		}
-		if _, err := tx.Exec(`INSERT INTO founding_exchanges (exchange_id, state, derivation_index, ended_at, kind, machine_aid, refusal)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`, id, to, index, time.Now().UTC().Format(time.RFC3339), e.Kind, machine, refusal); err != nil {
+		if _, err := tx.Exec(`INSERT INTO founding_exchanges (exchange_id, state, derivation_index, ended_at, kind, machine_aid, refusal, status_key)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, to, index, time.Now().UTC().Format(time.RFC3339), e.Kind, machine, refusal, statusKey); err != nil {
 			return fmt.Errorf("could not keep what an ended exchange keeps: %w", err)
 		}
 		return nil
@@ -388,8 +394,8 @@ func (s *SQLiteStore) OfferRestoreExchange(e FoundingExchange) error {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO founding_exchanges
-			(exchange_id, state, live, derivation_index, offer, machine_aid, expires_at, kind)
-			VALUES (?, ?, 1, 0, ?, ?, ?, ?)`, e.ID, ExchangeOffered, e.Offer, e.MachineAID, e.ExpiresAt, e.Kind); err != nil {
+			(exchange_id, state, live, derivation_index, offer, machine_aid, expires_at, kind, status_key)
+			VALUES (?, ?, 1, 0, ?, ?, ?, ?, ?)`, e.ID, ExchangeOffered, e.Offer, e.MachineAID, e.ExpiresAt, e.Kind, e.StatusKey); err != nil {
 			return fmt.Errorf("could not keep the restore exchange: %w", err)
 		}
 		return nil
