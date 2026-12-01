@@ -27,7 +27,7 @@ func witnessWithSeed(t *testing.T, mark byte) *CoreServer {
 	return s
 }
 
-// A witness: an agent given key material that also has an identity, which it
+// A witness: an Identity Agent given key material that also has an identity, which it
 // must before it makes its witnessing key.
 func aWitnessWithSeed(t *testing.T, mark byte) *CoreServer {
 	t.Helper()
