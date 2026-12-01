@@ -166,6 +166,9 @@ func TestTheOwnerOnlyListIsTheOneTheADRRecords(t *testing.T) {
 		"POST /api/recovery/sessions/{id}/activate",
 		"POST /api/recovery/sessions/{id}/rotation",
 		"POST /api/recovery/sessions/{id}/cancel",
+		// Abandoning a restore removes the key material it wrote (ADR-029
+		// Amendment 4).
+		"POST /api/recovery/sessions/{id}/abandon",
 		"PUT /api/recovery/who-holds-this",
 		"PUT /api/recovery/duress-policy",
 		"POST /api/recovery/holdings",

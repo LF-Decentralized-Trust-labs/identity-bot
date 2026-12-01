@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -43,6 +44,9 @@ const (
 	// SessionCancelled is a recovery somebody stopped during its window, which
 	// is what the window is for.
 	SessionCancelled SessionState = "cancelled"
+	// SessionActivating is a recovery being activated: written to disk before
+	// the import begins, with each stage it reaches (Session.Stage).
+	SessionActivating SessionState = "activating"
 )
 
 // Session is a recovery workflow instance.
@@ -62,13 +66,40 @@ type Session struct {
 	// recovery should proceed, when the identity asks for them.
 	DuressApprovals []string               `json:"duress_approvals,omitempty"`
 	PairwiseChecks  []PairwiseVerification `json:"pairwise_checks,omitempty"`
-	ManifestSummary map[string]interface{} `json:"manifest_summary,omitempty"`
-	Error           string                 `json:"error,omitempty"`
+	// PairwiseUnchecked: see VerifyResponse.
+	PairwiseUnchecked []PairwiseNotChecked `json:"pairwise_unchecked,omitempty"`
+	// PairwiseNotReproduced: see VerifyResponse.
+	PairwiseNotReproduced []PairwiseNotChecked   `json:"pairwise_not_reproduced,omitempty"`
+	ManifestSummary       map[string]interface{} `json:"manifest_summary,omitempty"`
+	Error                 string                 `json:"error,omitempty"`
 	// ContactLogsKept is how many contact logs in the restored backup were not
 	// put back because this machine already held a verified log for that
 	// contact which the backup's does not carry on from. Set when the recovery
 	// is activated.
 	ContactLogsKept int `json:"contact_logs_kept,omitempty"`
+	// Stage is how far an activation has got: "" before the import,
+	// StageWritten once the archive is restored, StageRotated once the
+	// recovery rotation is made (or not made here, where the app holds the
+	// key). An activation resumes from it.
+	Stage string `json:"stage,omitempty"`
+	// ArchiveEvents is how many events of the identity's log the archive
+	// carried, so a resumed activation can tell whether its rotation was made.
+	ArchiveEvents int `json:"archive_events,omitempty"`
+	// Waiting is why an activation is waiting, or was refused, while it is.
+	Waiting string `json:"waiting,omitempty"`
+	// WaitingFor is what it waits on, and Duplicity what refused it, with the
+	// fields a screen needs.
+	WaitingFor *WaitingForWitnesses `json:"waiting_for,omitempty"`
+	Duplicity  *Duplicity           `json:"duplicity,omitempty"`
+	// WitnessedBeyondBackup is what the witnessed log held beyond the
+	// backup's, installed as the identity's key history.
+	WitnessedBeyondBackup *BeyondBackup `json:"witnessed_beyond_backup,omitempty"`
+	// FreshMachine is that this machine held no identity and no root seed
+	// when the import began: only then may the restore be abandoned.
+	FreshMachine bool `json:"fresh_machine,omitempty"`
+	// RotateFrom is the digest of the tip the restore's rotation is made
+	// from, written before it is made.
+	RotateFrom string `json:"rotate_from,omitempty"`
 }
 
 // VerifyRequest opens and validates an archive without persisting state.
@@ -102,6 +133,13 @@ type VerifyResponse struct {
 	Warnings       []string               `json:"warnings,omitempty"`
 	SectionCount   int                    `json:"section_count"`
 	PairwiseChecks []PairwiseVerification `json:"pairwise_checks,omitempty"`
+	// PairwiseUnchecked are the contacts whose pairwise identity could not be
+	// checked, and why. Never counted among the checks.
+	PairwiseUnchecked []PairwiseNotChecked `json:"pairwise_unchecked,omitempty"`
+	// PairwiseNotReproduced are the contacts whose pairwise identity the
+	// archive's root seed makes differently, and why. They do not refuse the
+	// restore.
+	PairwiseNotReproduced []PairwiseNotChecked `json:"pairwise_not_reproduced,omitempty"`
 }
 
 // StartRequest begins a gated recovery session after successful verify.
@@ -165,9 +203,40 @@ type Service struct {
 	RequiredLevel authprovider.Level
 	Rotation      *RotationTracker
 	AuthProvider  AuthProviderGate
+	// RotateRestored makes the recovery rotation of a restored identity whose
+	// key this Identity Agent holds, signed and sent to its witnesses, and
+	// answers ErrKeyHeldElsewhere where the key is held by the app that signs
+	// for the identity. Nil leaves the rotation to be recorded before
+	// activation, through RecordRotation.
+	RotateRestored func(identityAID string) (*RotationResult, error)
+	// GiveTheOwnersTheVolume gives the owners whose seal keys are given a way
+	// back into this machine's encrypted volume, as adoption does, and does
+	// nothing where there is no such volume. Nil where nothing can.
+	GiveTheOwnersTheVolume func(sealPublicKeysB64 []string) error
+	// CheckWitnessedLog reads the restored identity's log from its witnesses
+	// before anything is written (ADR-061 section 10): it answers
+	// ErrDuplicitousHistory on duplicity, ErrWaitingForWitnesses where too few
+	// witnesses holding the log answer, and otherwise what the witnessed log
+	// holds beyond the archive's. A note is what the person is told, such as
+	// that the identity names no witnesses. Nil skips it.
+	CheckWitnessedLog func(in WitnessCheck) (beyond *BeyondBackup, note string, err error)
+	// AdoptWitnessedLog reads the witnessed log again after the import, checks
+	// it as CheckWitnessedLog does, and installs what it holds beyond the
+	// restored log as the identity's key history, its key generation set to
+	// the witnessed tip's. Asked again, it installs nothing twice. Nil skips it.
+	AdoptWitnessedLog func(identityAID string) (*BeyondBackup, error)
+	// OwnKeyFrom answers nil where seed derives identity's key in force, by
+	// the signer's own derivation. Nil skips the own-key check.
+	OwnKeyFrom func(identity *store.IdentityState, seed []byte) error
+	// RotationReceipted sends the identity's log to its witnesses and answers
+	// whether they hold the rotation with receipts to their threshold, and why
+	// not. Nil counts a rotation done once made.
+	RotationReceipted func(identityAID string) (held bool, why string, err error)
 
 	mu       sync.Mutex
 	sessions map[string]*sessionRecord
+	// activating holds the sessions an activation is running for now.
+	activating map[string]bool
 
 	fetchedMu sync.Mutex
 	fetched   map[string]*fetchedArchive
@@ -234,11 +303,10 @@ func (s *Service) Verify(req VerifyRequest) (*VerifyResponse, error) {
 		return nil, err
 	}
 
-	seed, err := BIP39Seed(OpenRequest{Mnemonic: req.Mnemonic, Passphrase: req.Passphrase})
-	if err != nil {
+	if err := VerifyOwnKeyLog(payload, s.OwnKeyFrom); err != nil {
 		return nil, err
 	}
-	checks, err := VerifyPairwiseContacts(seed, payload.Contacts)
+	pairwise, err := VerifyPairwiseContacts(payload.PairwiseRoot(), payload.Contacts)
 	if err != nil {
 		return nil, err
 	}
@@ -249,12 +317,14 @@ func (s *Service) Verify(req VerifyRequest) (*VerifyResponse, error) {
 	}
 	madeAt, warnings := s.whenItWasMade(payload.Manifest.CreatedAt, objectKey)
 	return &VerifyResponse{
-		Valid:            true,
-		ArchiveCreatedAt: madeAt,
-		Warnings:         warnings,
-		IdentityAID:      aid,
-		SectionCount:     len(payload.Manifest.Sections),
-		PairwiseChecks:   checks,
+		Valid:                 true,
+		ArchiveCreatedAt:      madeAt,
+		Warnings:              warnings,
+		IdentityAID:           aid,
+		SectionCount:          len(payload.Manifest.Sections),
+		PairwiseChecks:        pairwise.Checked,
+		PairwiseUnchecked:     pairwise.NotChecked,
+		PairwiseNotReproduced: pairwise.NotReproduced,
 	}, nil
 }
 
@@ -280,11 +350,10 @@ func (s *Service) Start(req StartRequest) (*Session, error) {
 		return nil, err
 	}
 
-	seed, err := BIP39Seed(OpenRequest{Mnemonic: req.Mnemonic})
-	if err != nil {
+	if err := VerifyOwnKeyLog(payload, s.OwnKeyFrom); err != nil {
 		return nil, err
 	}
-	checks, err := VerifyPairwiseContacts(seed, payload.Contacts)
+	pairwise, err := VerifyPairwiseContacts(payload.PairwiseRoot(), payload.Contacts)
 	if err != nil {
 		return nil, err
 	}
@@ -309,16 +378,18 @@ func (s *Service) Start(req StartRequest) (*Session, error) {
 
 	madeAt, warnings := s.whenItWasMade(payload.Manifest.CreatedAt, objectKey)
 	sess := Session{
-		ArchiveCreatedAt: madeAt,
-		Warnings:         warnings,
-		ID:               id,
-		State:            SessionPending,
-		IdentityAID:      aid,
-		StartedAt:        started.Format(time.RFC3339),
-		CompleteAfter:    completeAfter.Format(time.RFC3339),
-		CancelWindow:     window.String(),
-		AssuranceBand:    band,
-		PairwiseChecks:   checks,
+		ArchiveCreatedAt:      madeAt,
+		Warnings:              warnings,
+		ID:                    id,
+		State:                 SessionPending,
+		IdentityAID:           aid,
+		StartedAt:             started.Format(time.RFC3339),
+		CompleteAfter:         completeAfter.Format(time.RFC3339),
+		CancelWindow:          window.String(),
+		AssuranceBand:         band,
+		PairwiseChecks:        pairwise.Checked,
+		PairwiseUnchecked:     pairwise.NotChecked,
+		PairwiseNotReproduced: pairwise.NotReproduced,
 		ManifestSummary: map[string]interface{}{
 			"format_version": payload.Manifest.FormatVersion,
 			"tiers":          payload.Manifest.Tiers,
@@ -366,7 +437,7 @@ func (s *Service) GetSession(id string) (*Session, error) {
 	// never see that it had worked — and the natural response to that is to
 	// activate again.
 	switch sess.State {
-	case SessionActivated, SessionFailed:
+	case SessionActivated, SessionFailed, SessionActivating:
 	default:
 		if sess.RotationDone {
 			sess.State = SessionRotated
@@ -427,6 +498,14 @@ func (s *Service) Cancel(sessionID string) (*Session, error) {
 	if rec.Session.State == SessionActivated {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("this recovery has already completed and cannot be cancelled")
+	}
+	// Once an activation has begun the import (written down before it begins,
+	// as State activating), the identity may be written in part; a cancel
+	// then would leave it so. It is refused, and activating again finishes it.
+	if rec.Session.State == SessionActivating || rec.Session.Stage != "" || s.activating[sessionID] {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("this recovery has begun restoring the identity, so it can no longer be " +
+			"cancelled: activate it again to finish it")
 	}
 	rec.Session.State = SessionCancelled
 	rec.Archive = nil
@@ -512,9 +591,30 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 		s.mu.Unlock()
 		return nil, fmt.Errorf("recovery session not found")
 	}
+	// One activation at a time. Two at once would each import the archive and
+	// each rotate, so the second is refused while the first runs.
+	if s.activating[sessionID] {
+		s.mu.Unlock()
+		return nil, ErrActivationInProgress
+	}
+	if s.activating == nil {
+		s.activating = map[string]bool{}
+	}
+	s.activating[sessionID] = true
 	sess := rec.Session
 	archive := rec.Archive
 	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.activating, sessionID)
+		s.mu.Unlock()
+	}()
+
+	// Past the import, a recovery is finished from the stage it reached and
+	// never imported again: what was restored may already have been used.
+	if sess.Stage != "" {
+		return s.finishActivation(sessionID, rec)
+	}
 
 	// A recovery happens once.
 	//
@@ -534,8 +634,16 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 			Remaining:     remaining,
 		}
 	}
-	if err := s.Rotation.RequireCompleted(sessionID); err != nil {
-		return nil, err
+	// A rotation recorded before activation can only come from the rotation
+	// route, which extends an identity already on this machine: on a fresh one
+	// there is none until the restore below writes it. So where this Identity
+	// Agent can make the rotation itself, it does, after the restore
+	// (rotateTheRestoredIdentity); only a library user with no rotator still
+	// has to record one first.
+	if s.RotateRestored == nil {
+		if err := s.Rotation.RequireCompleted(sessionID); err != nil {
+			return nil, err
+		}
 	}
 	// The second gate. Controlling the identity is not the same as being the
 	// person it belongs to, and until now completing a recovery asked only the
@@ -629,46 +737,66 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 		return nil, err
 	}
 
+	// The identity's witnessed log, before anything is written (ADR-061
+	// section 10): a backup the identity has moved on from is refused, and a
+	// question the witnesses cannot answer yet is waited on.
+	if s.CheckWitnessedLog != nil {
+		beyond, note, err := s.CheckWitnessedLog(WitnessCheck{AID: restoredAID, Archived: payload.KelEvents,
+			Identity: payload.Identity, Seeds: [][]byte{payload.rootSeed(), payload.wordsSeed}})
+		if err != nil {
+			s.recordWaiting(rec, err)
+			return nil, err
+		}
+		if note != "" {
+			payload.notes = append(payload.notes, note)
+		}
+		if beyond != nil && beyond.Events > 0 {
+			payload.notes = append(payload.notes, fmt.Sprintf("This identity's witnesses hold %d event(s) of its "+
+				"key log made after this backup (%d rotation(s), %d interaction(s)). Its key history is "+
+				"installed as they hold it; everything else is as it was on the backup's date.",
+				beyond.Events, beyond.Establishment, beyond.Interactions))
+		}
+	}
+
+	fresh := s.holdsNoIdentity()
+	s.mu.Lock()
+	rec.Session.State = SessionActivating
+	rec.Session.Waiting, rec.Session.WaitingFor, rec.Session.Duplicity = "", nil, nil
+	rec.Session.FreshMachine = fresh
+	s.mu.Unlock()
+	payload.sessionID = sessionID
+	if err := s.writeSession(rec); err != nil {
+		return nil, fmt.Errorf("could not record that this recovery is being activated: %w", err)
+	}
+
 	var contactLogsKept int
 	if err := s.applyPayloadReporting(payload, &contactLogsKept); err != nil {
-		// Stopped before anything but files the archive holds was written,
-		// and for a reason that passes: the session is left as it was, archive
-		// and all, so finishing is asking again.
 		var again *ErrRestoreCanBeRetried
 		if errors.As(err, &again) {
 			return nil, err
 		}
-		// Refused before anything was written, for a reason about this machine
-		// rather than this recovery: the session is left as it was, so it is
-		// not burned by having waited out its window on the wrong computer.
 		if secureenclave.IsRootSeedRefusal(err) {
 			return nil, err
 		}
 		s.mu.Lock()
 		rec.Session.State = SessionFailed
 		rec.Session.Error = err.Error()
-		sess = rec.Session
 		s.mu.Unlock()
-		// The recovery is over, so the sealed archive stops being held. The
-		// record stays, without it, so somebody can still read what went wrong.
 		s.ForgetFailed(sessionID)
 		return nil, err
 	}
 
 	s.mu.Lock()
-	rec.Session.State = SessionActivated
+	rec.Session.Stage = StageWritten
+	rec.Session.ArchiveEvents = len(payload.KelEvents)
 	rec.Session.ContactLogsKept = contactLogsKept
-	sess = rec.Session
-	// The archive has served its purpose, so it stops being held anywhere:
-	// removed from disk below, and dropped from memory here. Keeping it in RAM
-	// while deleting the file is not "no longer holding somebody's sealed
-	// identity", which is what the comment here used to claim.
-	rec.Archive = nil
-	delete(s.sessions, sessionID)
+	rec.Session.Warnings = append(rec.Session.Warnings, payload.notes...)
 	s.mu.Unlock()
-	s.Rotation.Forget(sessionID)
-	s.forgetSession(sessionID)
-	return &sess, nil
+	if err := s.writeSession(rec); err != nil {
+		return nil, &ErrRestoreCanBeRetried{Err: fmt.Errorf(
+			"the identity was restored and that could not be recorded: %w", err)}
+	}
+	return s.finishActivation(sessionID, rec)
 }
 
 func (s *Service) applyPayload(payload *RestoredPayload) error {
@@ -730,6 +858,11 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 	if checked.cleanup != nil {
 		defer checked.cleanup()
 	}
+	if payload.sessionID != "" {
+		if err := s.keepWhatTheImportReplaces(payload.sessionID, checked); err != nil {
+			return &ErrRestoreCanBeRetried{Err: err}
+		}
+	}
 
 	// The files first, by path, before the key material and the identity.
 	//
@@ -748,6 +881,10 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 	}
 
 	if err := s.restoreTheKeyMaterial(payload); err != nil {
+		return err
+	}
+	machineSeed := payload.rootSeed() != nil && !payload.TheWordsReproduceItsRootSeed()
+	if err := s.restoreWhatBackupsNeed(payload, checked, machineSeed); err != nil {
 		return err
 	}
 	kept, err := s.restoreTheDatabase(checked)
@@ -816,18 +953,26 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 // credential vault. It is carried unwrapped inside the encrypted payload
 // deliberately: the on-disk copy may be sealed to the old device's hardware,
 // and a recovery onto new hardware must never need the old secure element.
-// StoreIdentityRootSeed wraps it under THIS device's key and refuses, writing
-// nothing, on a machine that has none.
+//
+// It is stored and recorded as what it is. A person's own seed is the one
+// their words produce: stored as their root identity, and recorded as from the
+// phrase, so their words check this machine's later archives. An Identity
+// Agent with owners carries a seed of its own, which no owner's words
+// reproduce: stored and recorded as the machine's, as founding stores and
+// records it (EnsureRootSeed). Recorded as from the phrase, every later archive
+// given that seed was marked with a key no owner holds, and refused. Either
+// way it is wrapped under THIS device's key, and nothing is written on a
+// machine that cannot hold a root seed (applyPayload asks first).
 func (s *Service) restoreTheKeyMaterial(payload *RestoredPayload) error {
 	if raw, ok := payload.Bundle.Sections["root_seed"]; ok && len(raw) >= 32 {
-		if err := secureenclave.StoreIdentityRootSeed(s.DataDir, raw); err != nil {
+		keep, origin := secureenclave.StoreDeviceLocalSeed, secureenclave.SeedIsDeviceLocal
+		if payload.TheWordsReproduceItsRootSeed() {
+			keep, origin = secureenclave.StoreIdentityRootSeed, secureenclave.SeedFromPhrase
+		}
+		if err := keep(s.DataDir, raw); err != nil {
 			return fmt.Errorf("reseat root seed: %w", err)
 		}
-		// This seed arrived inside an archive the recovery words opened, so
-		// those words reproduce it and this machine's own backups can be
-		// marked with it.
-		if err := secureenclave.RecordSeedOrigin(
-			s.DataDir, secureenclave.SeedFromPhrase); err != nil {
+		if err := secureenclave.RecordSeedOrigin(s.DataDir, origin); err != nil {
 			return fmt.Errorf("record where the restored seed came from: %w", err)
 		}
 	}
@@ -840,6 +985,85 @@ func (s *Service) restoreTheKeyMaterial(payload *RestoredPayload) error {
 	return nil
 }
 
+// restoreWhatBackupsNeed gives a restored Identity Agent what its backups
+// need and the archive holds, and records what it does not.
+//
+// The keys its backups are sealed to are kept with where the machine backs up
+// to, which is the machine's and is not carried as a file, so the archive
+// carries them in a section of their own and that set is restored exactly:
+// every owner's key, not only the one restoring. A machine that already holds
+// keys, as on a restore in place, keeps its own, which are newer than the
+// archive's and may have dropped an owner since; the person is told when the
+// two differ. An archive made before the
+// section existed carries none. For a machine with owners (machineSeed) the
+// restoring owner's key is recorded then, and only if it unwrapped one of this
+// archive's sealed slots, so it is one of the keys the archive was sealed to.
+// Words that opened the archive through any other slot record nothing, and the
+// person is told the machine has no key to seal its backups to.
+//
+// Where the machine backs up to, whether and when, and who holds a share of
+// its recovery are not restored. The restore is recorded so status says which
+// of them the machine still lacks (backup.SetAgainAfterRestore), and the
+// person is told at the end of the restore.
+func (s *Service) restoreWhatBackupsNeed(payload *RestoredPayload, checked *checkedPayload, machineSeed bool) error {
+	keys, err := s.sealKeysToRestore(payload, checked, machineSeed)
+	if err != nil {
+		return err
+	}
+	configs := backup.NewConfigStore(s.DataDir)
+	if s.BackupService != nil && s.BackupService.ConfigStore != nil {
+		configs = s.BackupService.ConfigStore
+	}
+	cfg, err := configs.LoadConfig()
+	if err != nil {
+		return fmt.Errorf("read who this machine seals its backups to: %w", err)
+	}
+	switch {
+	case keys == nil:
+	case len(cfg.SealToPublicKeysB64) == 0:
+		cfg.SealToPublicKeysB64 = keys
+	case strings.Join(cfg.SealToPublicKeysB64, ",") != strings.Join(keys, ","):
+		// A restore in place: the keys this machine holds now are newer than
+		// the archive's, which may name an owner since removed. Kept, and said.
+		payload.notes = append(payload.notes, "This Identity Agent already seals its backups to keys "+
+			"that differ from the ones this backup names. It keeps its own; the backup's are not restored.")
+	}
+	cfg.Restored = &backup.WhatARestoreLeftOut{
+		At:       time.Now().UTC().Format(time.RFC3339),
+		WasSplit: payload.wasSplit,
+	}
+	if err := configs.SaveConfig(cfg); err != nil {
+		return fmt.Errorf("record who this machine seals its backups to: %w", err)
+	}
+	if missing := backup.SetAgainAfterRestore(cfg); len(missing) > 0 {
+		payload.notes = append(payload.notes, "These belong to the machine the backup was made on and "+
+			"were not restored, so this Identity Agent needs them again: "+strings.Join(missing, "; ")+".")
+	}
+	return nil
+}
+
+// sealKeysToRestore is the set of keys restoreWhatBackupsNeed records, or nil
+// for none.
+func (s *Service) sealKeysToRestore(payload *RestoredPayload, checked *checkedPayload, machineSeed bool) ([]string, error) {
+	if checked.sealKeysCarried {
+		return checked.sealKeys, nil
+	}
+	if !machineSeed {
+		return nil, nil
+	}
+	if !payload.wordsOpenASealedSlot {
+		payload.notes = append(payload.notes, "This Identity Agent has no key to seal its backups to: "+
+			"the archive does not say whose keys they were, and the words that opened it are not "+
+			"one of them. It sends no backup anywhere until its owner gives it one.")
+		return nil, nil
+	}
+	pub, err := backup.DeriveSealPublicKey(payload.wordsSeed)
+	if err != nil {
+		return nil, fmt.Errorf("derive the restoring owner's seal key: %w", err)
+	}
+	return []string{backup.EncodeB64(pub)}, nil
+}
+
 // checkedPayload is everything an archive's sections mean, read and validated
 // before the restore has written anything.
 type checkedPayload struct {
@@ -849,6 +1073,11 @@ type checkedPayload struct {
 	credentials []store.CredentialRecord
 	settings    *store.SettingsData
 	pending     []store.PendingRequest
+
+	// sealKeys are the keys the archive says its backups were sealed to, and
+	// sealKeysCarried whether it says at all.
+	sealKeys        []string
+	sealKeysCarried bool
 
 	// databasePath is the archive's database, unpacked to a working copy and
 	// already migrated to this build's schema — so importing it is a copy
@@ -884,6 +1113,11 @@ func (s *Service) checkBeforeWriting(payload *RestoredPayload) (*checkedPayload,
 		if err := json.Unmarshal(raw, &checked.pending); err != nil {
 			return nil, fmt.Errorf("pending requests in this archive could not be read: %w", err)
 		}
+	}
+
+	var serr error
+	if checked.sealKeys, checked.sealKeysCarried, serr = backup.SealRecipientsIn(payload.Bundle.Sections); serr != nil {
+		return nil, serr
 	}
 
 	// A section name is the one part of an archive that becomes a filesystem

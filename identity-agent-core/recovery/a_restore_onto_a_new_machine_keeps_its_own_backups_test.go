@@ -1,7 +1,6 @@
 package recovery
 
 import (
-	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -101,8 +100,9 @@ func TestARestoreOntoANewMachineLeavesItsOwnBackupsWorking(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dirB, "kept.json")); string(b) != `{"kept":true}` {
 		t.Fatalf("the identity's own files did not come back: %q", b)
 	}
-	if b, _ := os.ReadFile(filepath.Join(dirB, "backup_config.json")); !bytes.Equal(b, configB) {
-		t.Fatalf("the new machine lost its own destinations: %s", b)
+	if cfg, err := backup.NewConfigStore(dirB).LoadConfig(); err != nil ||
+		len(cfg.Destinations) != 1 || cfg.Destinations[0].ID != "drive-B" {
+		t.Fatalf("the new machine lost its own destinations: %+v %v", cfg.Destinations, err)
 	}
 	reopened, err := backup.NewCredentialStore(dirB)
 	if err != nil {
