@@ -72,6 +72,8 @@ func (s *CoreServer) backupService() *backup.Service {
 			_, err := s.sealedOwnerAuthority()
 			return !errors.Is(err, errNoOwnerSealed)
 		}
+		// What only its owners can open, it signs as its own identity.
+		s.BackupService.ArchiveSigner = s.archiveSigner()
 	}
 	return s.BackupService
 }
