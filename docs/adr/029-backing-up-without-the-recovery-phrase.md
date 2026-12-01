@@ -187,18 +187,29 @@ nothing until its checks pass.
 
 **What an archive of an Identity Agent with owners carries.** Its clear header gains five fields:
 where M's key log stood when it was made (`kel_sn`, `kel_said`), the ciphertext's digest, a
-commitment to the content key, and M's own signatures (`identity_sigs`) over a short archive text.
+commitment to the content key, and M's own signature (`identity_sigs`) over a short archive text.
 That text names M, the place in M's log, the creation time, the ciphertext's digest, the commitment,
 and the digest of the rest of the header, so M's signature covers every slot, the policy and the
-writer's key. The signatures are indexed signatures of whatever types the key state in force at
-`kel_sn` lists, meeting its threshold, so an archive stays checkable after M rotates to keys of
-another type. M signs first and the writer's mark is then made as today, so the mark covers M's
-signatures and its check does not change. The header's byte form is fixed in the contract, so
+writer's key. M signs first and the writer's mark is then made as today, so the mark covers M's
+signature and its check does not change.
+
+**The signature is the machine's own key alone.** It is one indexed signature by the writing
+machine's own key, at that key's place in M's key state in force at `kel_sn`, never M's whole signing
+threshold. After an ownership ceremony the owners' keys are in M's key state beside the machine's,
+with every key required, and a daily backup cannot wait for the owners to co-sign. The signature
+proves the archive was made by the machine that holds one of M's own keys at that point in M's
+history, and a restore checks, after decrypting, that the archive's root seed derives that very
+key. It does not prove the owners agreed to this backup; they need not, since they approve the
+restore. A machine that holds no key in M's key state (M's keys were handed to its owners) writes
+its archive without these fields; that archive is not eligible for a restore by approval, and the
+machine's backup status says so and why. The form of a signature follows its key's type. A
+production build today writes and accepts Ed25519 only, because the engine refuses a post-quantum
+key in an establishment event; the indexed post-quantum form is the engine's own when it lands. The header's byte form is fixed in the contract, so
 another implementation can write and check it. The fields are optional in the format,
 `format_version` stays 1, and an archive without them reads and restores as before.
 
 **Checked when made.** Where an archive is checked at creation (the amendment of 2026-11-30), the
-check also verifies M's signatures against the machine's own key log, the commitment against the
+check also verifies M's signature against the machine's own key log, the commitment against the
 content key it still holds, the ciphertext's digest, and that the archive is one this exchange
 restores. An archive that fails is not sent or handed over.
 

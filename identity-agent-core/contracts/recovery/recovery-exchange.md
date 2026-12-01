@@ -22,13 +22,16 @@ against.
   object whose every value is a string, keys sorted, no whitespace, with that
   document's escaping rules. Each carries a `role`. A text is read only if
   encoding it again in the one form gives the same bytes.
-- **Signatures by an identity** (M or X) are CESR indexed signatures, one per
-  signing key, of the type that key's entry in the key state in force lists
-  (an Ed25519 key gives an Ed25519 signature, an ML-DSA-65 key an ML-DSA-65
-  signature, ADR-022), each over the text's UTF-8 bytes, indexed by the key's
-  position in that establishment event, together meeting its signing
-  threshold. They are written as a JSON array of qb64 strings. No signature
-  is assumed to be a single Ed25519 key's.
+- **Signatures by an identity** are CESR indexed signatures over the text's
+  UTF-8 bytes, each indexed by its key's position in the establishment event
+  in force, written as a JSON array of qb64 strings. X's approval carries
+  signatures by X's keys that together meet X's signing threshold. M's archive
+  carries one signature, by the writing machine's own key (below). The form of
+  a signature follows its key's type (ADR-022). A production build today writes
+  and accepts Ed25519 only, because the engine refuses a post-quantum key in an
+  establishment event, so no key state lists one; when that lands, the indexed
+  post-quantum form is the engine's own, and these texts are signed in it
+  unchanged.
 - **The machine's signatures** are Ed25519 by its backup signing key, written
   in CESR under `0B`, as a founding's status answer is.
 - **Digests** are Blake3-256 in CESR under `E` (qb64), unless a field says
@@ -114,10 +117,8 @@ U+007F and every other character are written as themselves. This is what Go's
 **Arrays.** `tiers`, `sections` and `key_slots` are always written; an empty one
 is written `[]`, never `null`. A header that carries the added fields below and
 writes any of them as `null` is refused. An eligible archive always has all
-three non-empty. *(For the first pull request: the writer makes these three
-arrays non-nil, and the canonical check refuses `null` for them in a header
-that carries the added fields. A header without the added fields is read as
-today, where Go reads back either form.)*
+three non-empty. A header without the added fields is read in either form, as
+before.
 
 A reader refuses a header with a duplicate member, a member this table does not
 name, or bytes other than this form gives (`header_not_canonical`).
@@ -131,14 +132,14 @@ All are absent from an archive written before ADR-029 Amendment 6.
 | `kel_sn`, `kel_said` | the place and digest (`d`) of the latest event of M's key log when the archive was made |
 | `ciphertext_digest_qb64` | Blake3-256 of the ciphertext: every byte of the file after the header |
 | `content_key_commitment_b64` | HMAC-SHA256 keyed by the 32-byte content key over the ASCII bytes `identity-agent-backup-content-key-commitment-v1` |
-| `identity_sigs` | M's signatures over the archive text, by the keys in force at `kel_sn` |
+| `identity_sigs` | one signature over the archive text, by the writing machine's own key at its index in M's key state in force at `kel_sn` |
 
 **The unsigned header** is the header in its one form with `auth_tag_b64` and
 `identity_sigs` left out. `unsigned_header_digest` is its Blake3-256.
 
 **Order of writing.** Encrypt; compute the ciphertext's digest and the
 commitment; build the unsigned header; sign the archive text as M; put the
-signatures in `identity_sigs`; then make the writer's mark (`auth_tag_b64`)
+signature in `identity_sigs`; then make the writer's mark (`auth_tag_b64`)
 over the header and the ciphertext, as it is made today. The mark therefore
 covers `identity_sigs`.
 
@@ -150,16 +151,33 @@ covers `identity_sigs`.
 `snapshot_type` is `full` and `self_sufficient` is true, else `false`;
 `identifier` is `identity_aid`; the rest are the header's fields of the same
 name and the digest above. A reader rebuilds it from the header alone, so a
-device checks M's signatures without the ciphertext, and M's signature covers
+device checks M's signature without the ciphertext, and M's signature covers
 every slot, the policy and the writer's key. Signatures made by the keys in
 force at `kel_sn` still verify after M rotates: they are judged against that
 key state, read from M's log.
+
+### Why one signature, by the machine's own key
+
+M's signature is the writing machine's own key alone, never M's whole signing
+threshold. After an ownership ceremony the owners' keys are in M's key state
+beside the machine's, with every key required, and a daily backup cannot wait
+for the owners to co-sign. What the signature proves is that the archive was
+made by the machine holding one of M's own keys at that point in M's history;
+after decrypting, a restore checks that the archive's root seed derives that
+very key. It does not prove that the owners agreed to this backup. They need
+not: they approve the restore.
+
+A machine that holds no key in M's key state in force (M's keys were handed to
+its owners) writes its archive without the added fields. Such an archive is not
+eligible, and the machine's backup status says so: `recovery_by_approval` reads
+`not eligible for recovery by approval:` and the reason. Where the archive is
+eligible it reads `eligible`.
 
 ### Checked when made
 
 Where the writer checks an archive at creation, before it is sent to a
 destination or handed over as the owners' copy, it also checks: the header is
-in its one form; the archive is eligible (below); M's signatures verify
+in its one form; the archive is eligible (below); M's signature verifies
 against the machine's own key log at `kel_sn`; the commitment matches the
 content key it still holds; the ciphertext's digest is right. An archive that
 fails is not sent.
@@ -368,13 +386,14 @@ It stops at the first failure and releases nothing before step 9.
    Agent, or it finds X as ADR-087's "The way out" does; both logs say X owns M
    (`../owned/owned.md`).
 4. **M's log, from M's witnesses:** it verifies; `kel_said` is at `kel_sn`; M's
-   signatures over the archive text check against the key state in force
-   there; no establishment event after `kel_sn` names owners. Its tip becomes
+   one signature over the archive text checks under a key in the key state in
+   force there (the device cannot tell which of those keys is the machine's;
+   the machine checks that after decrypting, in its step 8); no establishment event after `kel_sn` names owners. Its tip becomes
    `witnessed_sn` and `witnessed_said`. Without enough witnesses answering it
    waits (`witnesses_unreachable`).
 5. **The writer:** where the device recorded M's backup signing key, the
    header's `writer_key_b64` equals it (`writer_key_mismatch`). Where it holds
-   no record, M's signatures in step 4 stand in, since both keys come from M's
+   no record, M's signature in step 4 stands in, since both keys come from M's
    seed. Neither says anything about the new machine.
 6. **M still running** (`restore_identity`): the address it holds for M, or
    else the newest address M signed (ADR-062), proves M's key in force
@@ -424,7 +443,8 @@ a code and leaves the exchange `offered`.
    ADR-029 Amendment 4 waits. A restart during that wait ends it, since the
    content key is held in memory only.
 6. M's log, read by the machine from M's witnesses: verifies; `kel_said` at
-   `kel_sn`; M's signatures over the archive text check; X owns M, at least
+   `kel_sn`; M's one signature over the archive text checks under a key in the
+   key state in force there; X owns M, at least
    `owned_anchored`; no establishment event after `kel_sn` names owners; its
    tip equals (`witnessed_sn`, `witnessed_said`) for `restore_identity`, or
    holds that event for `backup_check`.
@@ -433,7 +453,8 @@ a code and leaves the exchange `offered`.
    commitment.
 8. After decrypting, before writing: the sections match their digests; the
    archive restores M; its key log is M's witnessed log up to `kel_sn`; its root
-   seed derives `writer_key_b64` and the keys of M's witnessed tip through M's
+   seed derives `writer_key_b64`, the key that made `identity_sigs` (at its
+   generation at `kel_sn`), and the keys of M's witnessed tip, through M's
    founding salt; it carries `backup_seal_keys`; there is room.
 
 Then, for `restore_identity`, ADR-029 Amendment 4's restore runs. Its recovery
@@ -472,7 +493,7 @@ exchange is `check_machine_spent`.
 | `owner_identity_given_up` | device | the owner identity it holds for M was given up |
 | `witnesses_unreachable` | device, machine | M's or X's witnesses did not answer in enough number; a wait |
 | `archive_not_in_log` | device, machine | `kel_said` is not M's event at `kel_sn` |
-| `identity_signature_invalid` | device, machine | M's signatures over the archive text do not check |
+| `identity_signature_invalid` | device, machine | `identity_sigs` is not exactly one signature over the archive text by a key in M's key state at `kel_sn`, or, after decrypting, the archive's seed does not derive that key |
 | `ownership_changed` | device, machine | an establishment event after `kel_sn` names owners |
 | `writer_key_mismatch` | device | the header's writer key is not the one recorded for M |
 | `still_running` | device | an address proved M's key in force |
@@ -502,31 +523,39 @@ exchange is `check_machine_spent`.
 
 ## Test vectors
 
-To be produced with the code, in `../../server/recovery-exchange-vectors.json`
-and `../../backup/testdata/archive-of-identity-vectors.json`, from published
-seeds as `../README.md` describes, and checked independently by
-`../check_recovery_exchange_vectors.py`, which needs the `blake3` and
-`cryptography` modules, implements HPKE from RFC 9180 itself, and checks
-ML-DSA-65 where `dilithium_py` is installed.
+Each vector file is produced by the code that the pull request named beside it
+adds, from published seeds as `../README.md` describes, and checked
+independently by a Python script written from its note.
+
+**The archive's signature** (the pull request that signs archives):
+`../../backup/testdata/archive-of-identity-vectors.json`, checked by
+`../check_archive_of_identity_vectors.py` (needs `blake3` and `cryptography`).
 
 | Vector | What it pins |
 |---|---|
-| `canonical_header` | headers to their one-form bytes: every optional member present and absent; a string holding every character of the escape table and U+007F; empty `tiers` written `[]`; a key slot of each type; and refusals for a duplicate member, an unknown member, other member order, an empty array written `null` in a header with the added fields, and a character escaped another way (`\u0008` for `\b`, upper-case hex) |
-| `archive_text` | a header to the unsigned header's digest, the archive text's bytes and M's signatures, for a full archive and a delta |
-| `identity_sigs_by_type` | the archive text signed by an Ed25519 key, by an ML-DSA-65 key, and by both to a threshold of two |
-| `identity_sigs_after_rotation` | an archive signed by the keys in force at `kel_sn` that verifies against a log rotated twice since |
-| `identity_sigs_refused` | a signature by a key not in force at `kel_sn`; below the threshold; `kel_said` not at `kel_sn`; a changed slot or commitment after signing |
-| `identity_sigs_inside_header` | a file whose writer's mark checks, and the same with one byte of `identity_sigs` changed, whose mark does not |
 | `content_key_commitment` | a content key to its commitment |
-| `header_and_ciphertext_digest` | a small archive's bytes to `header_digest` and `ciphertext_digest_qb64` |
-| `checked_when_made` | an archive that passes the creation check, and one failing each part of it |
-| `eligibility` | an eligible header and one refused for each rule |
+| `canonical_header` | headers to their one-form bytes: a real archive's header; one with every optional member present, every slot member included; one with empty optional members absent; a string holding every character of the escape table and U+007F; empty lists written `[]`; and refusals for a duplicate member, an unknown member, other member order, an empty list written `null` in a header with the added fields, and a character escaped another way (`\u0008` for `\b`, upper-case hex, `&` unescaped) |
+| `archive_text` | a header to its ciphertext's digest, the unsigned header's digest, the archive text's bytes and M's signature, for a full archive and a delta |
+| `identity_sigs_by_type` | the one signature: by the only key, by the machine's key among others after a ceremony, and refused for two signatures, another key's index, a key outside the key state and none. Ed25519 only: no key state lists another type yet |
+| `identity_sigs_after_rotation` | a signature by the key in force at `kel_sn` that verifies against that key state and not against the keys in force after later rotations |
+| `checked_when_made` | an archive that passes the creation check and one failing each part of it: the ciphertext, the content key, the log's event at `kel_sn`, a slot changed after signing, a field missing, a passphrase layer, and 64 and 65 sealed slots |
+
+Pinned by that pull request's tests rather than vectors: the writer's mark
+covering `identity_sigs`, and the machine's backup status.
+
+**The exchange** (the pull requests that build it): `../../server/recovery-exchange-vectors.json`,
+checked by a script that comes with the exchange (needs `blake3` and
+`cryptography`, and implements HPKE from RFC 9180 itself).
+
+| Vector | What it pins |
+|---|---|
 | `restore_binding` | offer fields and a nonce to the binding, the report data and the six-digit number, for each purpose |
 | `minimum_tcb` | reported TCB values at, above and below a minimum in each of the four components |
 | `hpke` | a restore key pair and a fixed `ikmE` (RFC 9180 `DeriveKeyPair`) to `aad`, `enc`, the ciphertext and its digest; opening it; refusals on open with a changed `aad`, a changed `enc`, and an all-zero public key |
-| `approval_text` | fields to the text and X's signatures, for each role, by an Ed25519 key and by an ML-DSA-65 key; and which fields the machine supplies |
+| `approval_text` | fields to the text and X's signatures, for each role; and which fields the machine supplies. Ed25519 only, as above |
 | `decline_text` | fields to the text and signatures |
 | `restore_status` | every state's text and signature under the offer's key |
+| `header_digest` | an archive's bytes to `header_digest` |
 | `machine_refusals` | an honest approval, and one differing in one thing for each machine code a vector can show, each saying whether the exchange stays `offered` |
 | `device_refusals` | for each device refusal that needs no network, the inputs and the code |
 | `phrase_refused` | an eligible archive with a phrase (`restore_by_approval_only`); a delta, a split and a pre-amendment owner archive that the phrase still opens |
