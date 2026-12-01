@@ -307,12 +307,17 @@ func (s *SQLiteStore) endExchangeWith(id string, from []string, to string, keepI
 		}
 		// A restore keeps the identity it was for, which is public, so its
 		// status can still name it; a founding keeps nothing more than before.
-		// and the key its answers are signed with, which is the offer's own
-		// and no secret of the identity.
+		// A restore that went live also keeps the key its answers are signed
+		// with, the offer's own: the identity's restored seed has replaced the
+		// one it derives from. Every other restore erases it, since the seed
+		// it derives from is still the machine's.
 		machine := ""
 		var statusKey []byte
 		if e.Kind != ExchangeKindFounding {
-			machine, statusKey = e.MachineAID, e.StatusKey
+			machine = e.MachineAID
+		}
+		if e.Kind == ExchangeKindRestoreIdentity && to == "live" {
+			statusKey = e.StatusKey
 		}
 		if _, err := tx.Exec(`INSERT INTO founding_exchanges (exchange_id, state, derivation_index, ended_at, kind, machine_aid, refusal, status_key)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, to, index, time.Now().UTC().Format(time.RFC3339), e.Kind, machine, refusal, statusKey); err != nil {
@@ -408,6 +413,23 @@ func (s *SQLiteStore) MoveExchange(id, from, to string) error {
 	return s.durablyLocking("founding_exchanges", false, func(tx *sql.Tx) error {
 		res, err := tx.Exec(`UPDATE founding_exchanges SET state = ? WHERE exchange_id = ? AND state = ? AND live = 1 AND kind != ?`,
 			to, id, from, ExchangeKindFounding)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return ErrExchangeMoved
+		}
+		return nil
+	})
+}
+
+// RefuseRestoreStillPuttingBack records the code a restore was refused with
+// while it is still restoring: what its import wrote has not been put back
+// yet, so the exchange stays live until it has (EndRestoreExchange).
+func (s *SQLiteStore) RefuseRestoreStillPuttingBack(id, refusal string) error {
+	return s.durablyLocking("founding_exchanges", false, func(tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE founding_exchanges SET refusal = ? WHERE exchange_id = ? AND live = 1 AND kind = ?`,
+			refusal, id, ExchangeKindRestoreIdentity)
 		if err != nil {
 			return err
 		}

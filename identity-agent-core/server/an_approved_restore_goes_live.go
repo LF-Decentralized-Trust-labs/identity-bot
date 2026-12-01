@@ -29,30 +29,35 @@ import (
 )
 
 // goLive is the stage after the checks of a restore that goes live. It runs
-// on the check's goroutine, with the archive already open in memory.
+// on the check's goroutine, with the archive already open in memory. The
+// restore's session is named by the exchange (recovery.SessionIDFor), so the
+// exchange always finds its own.
 func (s *CoreServer) goLive(run *restoreRun, approval *restoreApproval, payload *recovery.RestoredPayload) {
 	if err := s.DataStore.MoveExchange(run.id, restoreStateOpening, restoreStateRestoring); err != nil {
-		s.endTheRestore(run.id, run, refusedAs("internal", "%v", err), "")
+		s.endTheRestore(run.id, run, refusedAs("internal", "%v", err))
 		return
 	}
 	run.mu.Lock()
 	run.state, run.code = restoreStateRestoring, ""
 	run.mu.Unlock()
-	sess, err := s.recoveryService().RestoreApproved(run.raw, payload, approval.WitnessedSAID)
-	sessionID := ""
-	if sess != nil {
-		sessionID = sess.ID
-	} else if in := s.recoveryService().InProgress(); len(in) == 1 {
-		sessionID = in[0].ID
+	sessionID := recovery.SessionIDFor(run.id)
+	_, err := s.recoveryService().RestoreApproved(sessionID, run.raw, payload, approval.WitnessedSAID)
+	if stage, _ := s.recoveryService().Stage(sessionID); err != nil && stage == "" {
+		// Nothing imported, or an import that did not finish: neither is
+		// carried on without the archive opened again.
+		s.endTheRestore(run.id, run, restoreRefusalOf(err))
+		return
 	}
-	s.carryOnTheRestore(run.id, run, sessionID, err)
+	s.carryOnTheRestore(run.id, run, err)
 }
 
-// carryOnTheRestore waits out the restore's waits, asking again, and ends the
-// exchange live or refused. err is what the last step answered.
-func (s *CoreServer) carryOnTheRestore(id string, run *restoreRun, sessionID string, err error) {
+// carryOnTheRestore waits out the restore's waits after its import, asking
+// again, and ends the exchange live or refused. err is what the last step
+// answered.
+func (s *CoreServer) carryOnTheRestore(id string, run *restoreRun, err error) {
+	sessionID := recovery.SessionIDFor(id)
 	since := time.Now()
-	for err != nil && isAWait(err) && sessionID != "" && time.Since(since) < restoreCheckWitnessWait {
+	for err != nil && isAWait(err) && time.Since(since) < restoreReceiptsWait {
 		if run != nil {
 			run.mu.Lock()
 			run.code = "witnesses_unreachable"
@@ -62,12 +67,29 @@ func (s *CoreServer) carryOnTheRestore(id string, run *restoreRun, sessionID str
 		_, err = s.recoveryService().Resume(sessionID)
 	}
 	if err != nil {
-		s.endTheRestore(id, run, restoreRefusalOf(err), sessionID)
+		s.endTheRestore(id, run, restoreRefusalOf(err))
 		return
 	}
-	s.answerAsTheIdentity(id)
-	s.endTheRestore(id, run, nil, sessionID)
+	if aRestoreStopsBeforeItIsMarkedLive() {
+		return
+	}
+	s.goneLive(id, run)
 }
+
+// goneLive is a restore whose rotation is receipted: the machine answers as
+// the identity and the exchange ends live.
+func (s *CoreServer) goneLive(id string, run *restoreRun) {
+	s.answerAsTheIdentity(id)
+	s.endTheRestore(id, run, nil)
+}
+
+// restoreReceiptsWait is how long a restore going live waits for its
+// identity's witnesses. A variable so a test need not wait.
+var restoreReceiptsWait = restoreCheckWitnessWait
+
+// aRestoreStopsBeforeItIsMarkedLive stops a finished restore's goroutine
+// where a test asks, as a machine that stopped there would. False in use.
+var aRestoreStopsBeforeItIsMarkedLive = func() bool { return false }
 
 // isAWait is a restore step the witnesses have not answered yet, or that can
 // be asked again.
@@ -87,6 +109,8 @@ func restoreRefusalOf(err error) *restoreRefusal {
 	switch {
 	case errors.As(err, &rr):
 		return rr
+	case errors.Is(err, recovery.ErrImportInterrupted):
+		return refusedAs("interrupted", "%v", err)
 	case errors.As(err, &moved):
 		return refusedAs("log_not_as_approved", "%v", err)
 	case errors.As(err, &owned):
@@ -99,33 +123,52 @@ func restoreRefusalOf(err error) *restoreRefusal {
 	return refusedAs("internal", "%v", err)
 }
 
-// endTheRestore ends a restore that goes live: live where refusal is nil;
-// otherwise refused, and a restore whose import had begun is abandoned, which
-// puts back the empty machine it began on.
-func (s *CoreServer) endTheRestore(id string, run *restoreRun, refusal *restoreRefusal, sessionID string) {
+// endTheRestore ends a restore that goes live: live where refusal is nil.
+// Otherwise it is refused, and whatever its import wrote is put back first,
+// so the machine is as it began (recovery.EndApproved). Where the put-back
+// fails the exchange stays restoring with its refusal recorded, so this
+// machine still answers as nobody and takes no other exchange, and a restart
+// tries the put-back again. Only a restore that went live takes the
+// expectation: a refused one leaves it as it was (ADR-034 Amendment 3), and
+// spends nothing.
+func (s *CoreServer) endTheRestore(id string, run *restoreRun, refusal *restoreRefusal) {
 	state, code := restoreStateLive, ""
 	if refusal != nil {
 		state, code = restoreStateRefused, refusal.Code
 		log.Printf("[restore] the restore ended refused: %v", refusal)
-		if sessionID != "" {
-			if err := s.recoveryService().Abandon(sessionID); err != nil {
-				log.Printf("[restore] could not put back what the refused restore wrote: %v", err)
-			} else if e, ok := s.KeriDriver.(interface{ Forget(aid string) }); ok && run != nil {
-				e.Forget(run.expect.Identifier)
+		if err := s.recoveryService().EndApproved(recovery.SessionIDFor(id)); err != nil {
+			log.Printf("[restore] what the refused restore wrote could not be put back yet: %v", err)
+			if err := s.DataStore.RefuseRestoreStillPuttingBack(id, code); err != nil {
+				log.Printf("[restore] could not record the refusal: %v", err)
+			}
+			if run != nil {
+				s.forgetRun(id)
+			}
+			return
+		}
+		if e, ok := s.KeriDriver.(interface{ Forget(aid string) }); ok {
+			if ex, err := s.DataStore.FoundingExchange(id); err == nil && ex.MachineAID != "" {
+				e.Forget(ex.MachineAID)
 			}
 		}
 	}
+	from := []string{restoreStateRestoring}
 	if run != nil {
-		_ = s.DataStore.EndRestoreExchange(id, []string{restoreStateOpening, restoreStateRestoring}, state, code)
+		from = []string{restoreStateOpening, restoreStateRestoring}
+	}
+	if err := s.DataStore.EndRestoreExchange(id, from, state, code); err != nil {
+		log.Printf("[restore] could not end the exchange: %v", err)
+	}
+	if run != nil {
 		run.mu.Lock()
 		run.state, run.code, run.restoreKey, run.arch, run.approval, run.raw = state, code, nil, nil, nil, nil
 		run.mu.Unlock()
 		s.forgetRun(id)
-	} else {
-		_ = s.DataStore.EndRestoreExchange(id, []string{restoreStateRestoring}, state, code)
 	}
 	_ = os.RemoveAll(s.restoreScratch(id))
-	forgetExpectedClaim()
+	if refusal == nil {
+		forgetExpectedClaim()
+	}
 }
 
 // answerAsTheIdentity is what a restored machine does once its rotation is
@@ -221,21 +264,40 @@ func (s *CoreServer) refuseToAnswerAsTheIdentityYet(w http.ResponseWriter) bool 
 	return true
 }
 
-// resumeARestoreGoingLive carries on, after a restart, a restore whose import
-// had begun: the content key is not needed again from there.
+// resumeARestoreGoingLive carries on, after a restart, a restore whose
+// exchange is restoring, from what its session on disk says:
+//   - a refusal recorded while what the import wrote was put back is put back
+//     again, and ends refused;
+//   - a session past its import is carried on, since the content key is not
+//     needed again from there;
+//   - a session whose import had not been recorded as finished is ended
+//     interrupted, and what it wrote put back;
+//   - no session, and the identity the exchange was for held here, is a
+//     restore that finished and had not yet been marked live: it goes live;
+//   - no session and no identity ended before it imported anything:
+//     interrupted.
 func (s *CoreServer) resumeARestoreGoingLive(ex *store.FoundingExchange) bool {
 	if ex.Kind != store.ExchangeKindRestoreIdentity || ex.State != restoreStateRestoring {
 		return false
 	}
-	in := s.recoveryService().InProgress()
-	if len(in) != 1 {
-		s.endTheRestore(ex.ID, nil, refusedAs("interrupted", "the restore's session was not found after a restart"), "")
+	if ex.Refusal != "" {
+		s.endTheRestore(ex.ID, nil, refusedAs(ex.Refusal, "refused before the restart"))
 		return true
 	}
-	id := in[0].ID
-	go func() {
-		_, err := s.recoveryService().Resume(id)
-		s.carryOnTheRestore(ex.ID, nil, id, err)
-	}()
+	sessionID := recovery.SessionIDFor(ex.ID)
+	stage, held := s.recoveryService().Stage(sessionID)
+	switch {
+	case held && stage != "":
+		go func() {
+			_, err := s.recoveryService().Resume(sessionID)
+			s.carryOnTheRestore(ex.ID, nil, err)
+		}()
+	case held:
+		s.endTheRestore(ex.ID, nil, refusedAs("interrupted", "%v", recovery.ErrImportInterrupted))
+	case ex.MachineAID != "" && s.thisIdentityAgentsIdentifier() == ex.MachineAID:
+		go s.goneLive(ex.ID, nil)
+	default:
+		s.endTheRestore(ex.ID, nil, refusedAs("interrupted", "the restore's session was not found after a restart"))
+	}
 	return true
 }

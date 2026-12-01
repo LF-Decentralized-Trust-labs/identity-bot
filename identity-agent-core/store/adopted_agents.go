@@ -142,6 +142,29 @@ func (s *SQLiteStore) SaveAdoptedAgent(a AdoptedAgent) error {
 	return nil
 }
 
+// MoveAdoptedAgent records that an adopted identity was restored onto other
+// hardware by its owner's approval (ADR-029 Amendment 8): where it is now
+// reached, what that hardware reported it runs, and whether the hardware
+// proved itself. Unlike a later adoption attempt, which leaves those as the
+// adoption settled them, a restore is a new ceremony on new hardware, and the
+// old values describe a machine that is gone. Nothing else of the record
+// changes.
+func (s *SQLiteStore) MoveAdoptedAgent(aid, url, measurement string, sealed bool) error {
+	proved := 0
+	if sealed {
+		proved = 1
+	}
+	res, err := s.db.Exec(`UPDATE adopted_agents SET url = ?, measurement = ?, sealed = ? WHERE aid = ?`,
+		url, measurement, proved, aid)
+	if err != nil {
+		return fmt.Errorf("could not record where the restored identity runs: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return fmt.Errorf("no record of %s to move", aid)
+	}
+	return nil
+}
+
 // ListAdoptedAgents returns every machine this identity has adopted, newest
 // first — which is the order somebody who just adopted one wants to see.
 func (s *SQLiteStore) ListAdoptedAgents() ([]AdoptedAgent, error) {

@@ -45,13 +45,21 @@ func (s *Service) beforeDir(id string) string { return filepath.Join(s.sessionsD
 
 // holdsNoIdentity is whether this machine holds no identity and no root seed.
 func (s *Service) holdsNoIdentity() bool {
+	if !s.holdsNoIdentityRecord() {
+		return false
+	}
+	_, err := secureenclave.LoadRootSeed(s.DataDir)
+	return errors.Is(err, secureenclave.ErrNoRootSeed)
+}
+
+// holdsNoIdentityRecord is whether this machine's store holds no identity.
+func (s *Service) holdsNoIdentityRecord() bool {
 	if s.Store != nil {
 		if id, err := s.Store.GetIdentity(); err != nil || id != nil {
 			return false
 		}
 	}
-	_, err := secureenclave.LoadRootSeed(s.DataDir)
-	return errors.Is(err, secureenclave.ErrNoRootSeed)
+	return true
 }
 
 // keepWhatTheImportReplaces keeps, before the import writes anything, each
@@ -127,6 +135,15 @@ func (s *Service) Abandon(id string) error {
 		return &ErrCannotAbandon{Why: "this machine held an identity before this restore began, " +
 			"and abandoning could remove what was here"}
 	}
+	if err := s.putBack(id); err != nil {
+		return err
+	}
+	return s.endSession(id)
+}
+
+// putBack puts back everything an import replaced, from what was kept just
+// before it wrote anything.
+func (s *Service) putBack(id string) error {
 	dir := s.beforeDir(id)
 	raw, err := os.ReadFile(filepath.Join(dir, "record.json"))
 	var kept whatTheImportReplaced
@@ -135,15 +152,6 @@ func (s *Service) Abandon(id string) error {
 	}
 	if err != nil {
 		return fmt.Errorf("what this restore replaced cannot be read, so nothing was put back: %w", err)
-	}
-	if kept.Database {
-		sqlStore, ok := s.Store.(*store.SQLiteStore)
-		if !ok {
-			return fmt.Errorf("the identity database cannot be put back here")
-		}
-		if err := sqlStore.PutBack(filepath.Join(dir, "identity.db")); err != nil {
-			return fmt.Errorf("put the identity database back: %w", err)
-		}
 	}
 	for _, rel := range kept.Existed {
 		body, err := os.ReadFile(filepath.Join(dir, "files", rel))
@@ -159,10 +167,27 @@ func (s *Service) Abandon(id string) error {
 			return fmt.Errorf("remove %s: %w", rel, err)
 		}
 	}
+	// The database last: the root seed and the files are put back first, so
+	// a database that cannot be put back never leaves this machine holding the
+	// restored identity's seed.
+	if kept.Database {
+		sqlStore, ok := s.Store.(*store.SQLiteStore)
+		if !ok {
+			return fmt.Errorf("the identity database cannot be put back here")
+		}
+		if err := sqlStore.PutBack(filepath.Join(dir, "identity.db")); err != nil {
+			return fmt.Errorf("put the identity database back: %w", err)
+		}
+	}
+	return nil
+}
+
+// endSession forgets a session and what was kept for it.
+func (s *Service) endSession(id string) error {
 	s.mu.Lock()
 	delete(s.sessions, id)
 	s.mu.Unlock()
 	s.Rotation.Forget(id)
 	s.forgetSession(id)
-	return os.RemoveAll(dir)
+	return os.RemoveAll(s.beforeDir(id))
 }

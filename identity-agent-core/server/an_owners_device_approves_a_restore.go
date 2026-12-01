@@ -57,10 +57,9 @@ type restoreLook struct {
 	owner      store.MachineOwnerIdentity
 	contentKey []byte
 	witnessed  backup.KeyLogPlace
-	// measurement and development are what the machine's report said, for the
-	// record of where the identity runs once it is live.
+	// measurement is what the machine's report said it runs, for the record
+	// of where the identity runs once it is live.
 	measurement string
-	development bool
 	created     time.Time
 }
 
@@ -269,7 +268,7 @@ func (s *CoreServer) lookAtARestore(code string) (*restoreLook, *restoreConsent,
 		consent.FirmwareNotChecked = true
 	}
 	consent.RunningNotChecked = runningNotChecked
-	look.measurement, look.development = report.MeasurementHex(), report.DebugAllowed()
+	look.measurement = report.MeasurementHex()
 	if newest := s.newestArchiveSeen(m.IdentityAID); newest != "" && newest > m.CreatedAt {
 		consent.NewerArchiveSeen = newest
 	}
@@ -448,7 +447,7 @@ func (s *CoreServer) handleRestoreDeviceApprove(w http.ResponseWriter, r *http.R
 	answer, _ := io.ReadAll(io.LimitReader(resp.Body, maxRestoreRequest))
 	approved := &restoreLook{ID: look.ID, origin: look.origin, offer: look.offer, manifest: look.manifest,
 		owner: look.owner, witnessed: look.witnessed, created: time.Now(),
-		measurement: look.measurement, development: look.development}
+		measurement: look.measurement}
 	s.restoreLooks().Store("approved:"+look.offer.ExchangeID, approved)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(resp.StatusCode)
@@ -803,16 +802,8 @@ func (s *CoreServer) theRestoredIdentityAnswersThere(look *restoreLook) error {
 	if err := addressProvesTheKey(look.origin, m, records); err != nil {
 		return fmt.Errorf("the new address does not yet prove the identity's key: %w", err)
 	}
-	agents, err := s.DataStore.ListAdoptedAgents()
-	if err != nil {
-		return err
-	}
-	for _, a := range agents {
-		if a.AID != m {
-			continue
-		}
-		a.URL, a.Measurement, a.Sealed = look.origin, look.measurement, !look.development
-		return s.DataStore.SaveAdoptedAgent(a)
-	}
-	return nil
+	// The hardware proved itself: its report was checked before anything was
+	// released. That it allows debugging is said in the consent, and is not
+	// what sealed records.
+	return s.DataStore.MoveAdoptedAgent(m, look.origin, look.measurement, true)
 }

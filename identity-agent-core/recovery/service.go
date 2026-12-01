@@ -803,7 +803,11 @@ func (s *Service) activateOpened(sessionID string, rec *sessionRecord, payload *
 		}
 	}
 
-	fresh := s.holdsNoIdentity()
+	// A restore by an owner's approval begins on a machine that holds a root
+	// seed of its own and no identity: its offer was signed with a key
+	// derived from that seed. The import keeps the seed and a refused restore
+	// puts it back (EndApproved), so the machine counts as fresh.
+	fresh := s.holdsNoIdentity() || (sess.ApprovedTip != "" && s.holdsNoIdentityRecord())
 	s.mu.Lock()
 	rec.Session.State = SessionActivating
 	rec.Session.Waiting, rec.Session.WaitingFor, rec.Session.Duplicity = "", nil, nil

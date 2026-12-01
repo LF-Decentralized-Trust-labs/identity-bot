@@ -13,9 +13,9 @@ package server
 // One exchange, two purposes. backup_check stops there: nothing of the
 // identity is written durably, the machine answers passed, wipes, and is spent.
 // restore_identity is the same exchange with one more stage, the durable
-// restore of ADR-029 Amendment 4 and going live; it is not built here, and a
-// machine told to expect one refuses its approval until it is
-// (restoreStageNotBuilt).
+// restore of ADR-029 Amendment 4 and going live (an_approved_restore_goes_live.go,
+// ADR-029 Amendment 8); refused, it leaves the machine as it began and is not
+// spent.
 
 import (
 	"bytes"
@@ -853,6 +853,18 @@ func (s *CoreServer) restoreScratch(id string) string {
 
 // endTheCheck answers a check run, wipes what it held, and spends the machine.
 func (s *CoreServer) endTheCheck(run *restoreRun, err error) {
+	if run.kind == store.ExchangeKindRestoreIdentity {
+		// Only a check run is spent; a restore that goes live and is
+		// refused leaves the machine and its expectation as they were.
+		var refusal *restoreRefusal
+		if err != nil {
+			refusal = restoreRefusalOf(err)
+		} else {
+			refusal = refusedAs("internal", "a restore that goes live ended without going live")
+		}
+		s.endTheRestore(run.id, run, refusal)
+		return
+	}
 	state, code := restoreStatePassed, ""
 	if err != nil {
 		state, code = restoreStateRefused, codeOf(err)
