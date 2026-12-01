@@ -405,10 +405,9 @@ It stops at the first failure and releases nothing before step 9.
    header's `writer_key_b64` equals it (`writer_key_mismatch`). Where it holds
    no record, M's signature in step 4 stands in, since both keys come from M's
    seed. Neither says anything about the new machine.
-6. **M still running** (`restore_identity`): the address it holds for M, or
-   else the newest address M signed (ADR-062), proves M's key in force
-   (`still_running`). With no address at all it shows that it cannot check, and
-   the person must say M is stopped.
+6. **M still running** (`restore_identity`): the address it holds for M proves
+   M's key in force (`still_running`). With no address it says so in the consent
+   answer (`running_not_checked`), and the person must say M is stopped.
 7. **It can open:** the owner seal key of X opens a slot and the key matches the
    commitment (`cannot_open`, `content_key_mismatch`). The key stays in memory
    and is wiped if the person does not approve.
@@ -472,10 +471,16 @@ a code and leaves the exchange `offered`.
    founding salt; it carries `backup_seal_keys`; on a sealed volume, at least
    twice the archive's database plus 64 MiB free (`no_room`).
 
-Then, for `restore_identity`, ADR-029 Amendment 4's restore runs. Its recovery
-rotation is made with `witnessed_said` as its prior event, or the restore is
-refused (`log_not_as_approved`). Between the import and the rotation's receipts
-the machine does not answer as M or publish an address.
+Then, for `restore_identity`, ADR-029 Amendment 4's restore runs and the
+exchange is `restoring`. Its recovery rotation is made with `witnessed_said` as
+its prior event, or the restore is refused (`log_not_as_approved`). Between the
+import and the rotation's receipts the machine proves no key as M
+(`GET /api/identity/proof` answers 503) and publishes no address. Then it
+publishes its address signed by M, makes a new archive sealed to the owners,
+and answers `live`. A restore refused after its import began is abandoned,
+which leaves the machine with no identity. On `live`, the owner's device asks
+the new origin to prove M's key in force, read again from M's witnesses, and
+only then records the new address.
 
 For `backup_check` the machine stops after step 8. Where its data directory is
 on its sealed volume (the question the sealed volume's seed protection asks),
@@ -538,8 +543,7 @@ exchange is `check_machine_spent`.
 | `seed_does_not_match_log` | machine | the archive's seed does not derive the keys of M's witnessed tip |
 | `duplicity` | machine | M's witnesses hold two histories |
 | `no_room` | machine | not enough space on the sealed volume to check |
-| `interrupted` | machine | a restart ended an exchange that was `opening` |
-| `restore_stage_not_built` | device, machine | a restore that goes live, until its stage is built |
+| `interrupted` | machine | a restart ended an exchange that was `opening`, or a restore whose session a restart lost |
 | `internal` | device, machine | a fault of the machine or device; answered with the code only, no words |
 | `check_machine_spent` | machine | a check machine that has answered |
 | `restore_by_approval_only` | machine | a recovery phrase offered for an eligible archive |
