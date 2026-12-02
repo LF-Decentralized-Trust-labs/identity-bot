@@ -1059,11 +1059,29 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 	// (which an owner check would read as a stage it is not at). Neither store
 	// offers one transaction across the two, so the order is the guarantee.
 	if s.Store != nil {
+		// Where the merge of the archive's database has recorded the
+		// identity, its key log was made, in the same write, the log the
+		// proof checked (store.RecordFirstIdentity), and nothing parsed from
+		// the archive's own section is written over it: on a machine no rule
+		// would hold those events to the seed.
+		recordedByTheMerge := ""
+		if heldBefore == "" {
+			id, err := s.Store.GetIdentity()
+			if err != nil {
+				return fmt.Errorf("whether the archive's database recorded the identity could not be read: %w", err)
+			}
+			if id != nil {
+				recordedByTheMerge = id.AID
+			}
+		}
 		for _, ev := range payload.KelEvents {
 			// On a device that already held this identity, its key log is
 			// what the device holds, and nothing of the archive's is written
 			// over it: an archive's events are what its writer put there.
 			if heldBefore != "" && ev.AID == heldBefore {
+				continue
+			}
+			if recordedByTheMerge != "" && ev.AID == recordedByTheMerge {
 				continue
 			}
 			if err := s.Store.SaveEvent(ev); err != nil {
