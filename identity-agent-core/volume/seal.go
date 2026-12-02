@@ -15,20 +15,23 @@ import (
 // machine's operator cannot read it.
 //
 // Run before anything mounts that volume. It asks the processor for a key
-// derived from this software's measurement, and uses it to open the volume — or
-// to create it, the first time.
+// derived from this software's launch measurement and its launch policy
+// (secureenclave.DeriveKey), and uses it to open the volume — or to create it,
+// the first time.
 //
 // The key is never written down, never printed, and never passed as an
 // argument. It exists in this process's memory for as long as it takes to hand
 // it to cryptsetup on a pipe, and is asked for again on the next boot. There is
 // nothing for an operator to find, because there is nothing stored: the
-// processor will only hand this key to software that measures the same, and the
-// operator cannot ask for it at all.
+// processor will only hand this key to software that measures the same and was
+// launched with the same policy, and the operator cannot ask for it at all.
 //
-// What this protects, honestly: the disk, at rest and in the operator's hands.
-// What it does not protect: an operator who launches this exact software and
-// lets it decrypt the volume itself. That is a different problem and a harder
-// one, and saying so is better than implying otherwise.
+// What this protects: the disk, at rest and in the operator's hands, against
+// any other launch on any processor — other software, or this software started
+// with a different policy, debugging allowed included.
+// What it does not protect: an operator who launches this exact software the
+// same way on the same processor and lets it decrypt the volume itself. Then
+// the software is what stands between the operator and the data.
 //
 //	identity-agent-core seal-volume /dev/vdb tenant-data
 func seal(args []string) error {
@@ -45,10 +48,11 @@ func seal(args []string) error {
 		return fmt.Errorf("no volume at %s to prepare: %w", device, err)
 	}
 
-	// Bound to the measurement, so only this software can open the volume. A
-	// different agent on the same machine derives a different key and simply
-	// cannot read it.
-	key, err := secureenclave.DeriveKey("tenant-data-volume-v1")
+	// Bound to the measurement and the launch policy, so only this software,
+	// launched this way, can open the volume. Any other launch on the same
+	// machine derives a different key and cannot read it. One key is asked for,
+	// and nothing else is ever tried.
+	key, err := launchKey()
 	if err != nil {
 		return fmt.Errorf("could not derive the volume key, so this volume cannot be "+
 			"protected from the machine's operator: %w", err)
@@ -91,15 +95,45 @@ func seal(args []string) error {
 	}
 
 	if err := run(key, "cryptsetup", "open", "--key-file", "-", device, name); err != nil {
-		// The volume exists and this software cannot open it. That means the
-		// software changed: a different measurement derives a different key.
-		// Said plainly, because the instinct is to reformat and that would
-		// destroy the identity this volume exists to keep.
-		return fmt.Errorf("this volume was encrypted by different software and cannot be "+
-			"opened by this build. Its data is intact; recovering it needs the owner's key, "+
-			"not a reformat: %w", err)
+		return notOpenedBy(device, err)
 	}
 	return nil
+}
+
+// volumeKeyPurpose names the key a data volume is sealed with. It is part of
+// what the key is derived from, so it never changes in place
+// (secureenclave's TestThePurposeStringsHaveNotChanged).
+const volumeKeyPurpose = "tenant-data-volume-v2"
+
+// launchKey is the key this launch seals its data volume with. A test in this
+// package stands a different launch in its place.
+var launchKey = func() ([]byte, error) { return secureenclave.DeriveKey(volumeKeyPurpose) }
+
+// cryptsetupBadPassphrase is cryptsetup's exit status for "no key available
+// with this passphrase" (cryptsetup(8), RETURN CODES: 2).
+const cryptsetupBadPassphrase = 2
+
+// notOpenedBy says why this launch could not open an existing volume.
+//
+// The instinct on a volume that will not open is to reformat it, and that
+// destroys the identity it holds, so the answer says plainly that the data is
+// intact, why this launch cannot reach it, and what can.
+func notOpenedBy(device string, err error) error {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != cryptsetupBadPassphrase {
+		return fmt.Errorf("could not open the encrypted volume at %s. Its data has not been "+
+			"touched, and it must not be reformatted: %w", device, err)
+	}
+	way := "This volume carries no way back in for an owner, so it opens only for the " +
+		"launch it was sealed to; its identity is reached by restoring it from its backup."
+	if has, herr := hasOwnerRecovery(device); herr == nil && has {
+		way = "Its owners' way back in is sealed in the volume's header: an owner opens it " +
+			"with their recovery secret, or restores the identity from its backup."
+	}
+	return fmt.Errorf("this volume was sealed to a different launch (other software, or this "+
+		"software launched with another policy, host data or ID block), and this launch "+
+		"cannot open it. "+
+		"Its data is intact and must not be reformatted. %s: %w", way, err)
 }
 
 // isLUKS reports whether a volume has already been prepared.

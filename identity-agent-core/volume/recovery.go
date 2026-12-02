@@ -14,17 +14,16 @@ import (
 
 	"identity-agent-core/backup"
 	"identity-agent-core/iacrypto"
-	"identity-agent-core/secureenclave"
 )
 
 // A way back in when the processor stops handing over the key.
 //
-// The volume opens with a key derived from this software's measurement, which
-// is what keeps the operator out. It is also what makes the volume fragile: the
-// measurement moves whenever the image is rebuilt, and the key the processor
-// derives moves with the firmware level — so an ordinary security patch from
-// the processor's manufacturer, applied by an operator who has done nothing
-// wrong, leaves every volume on the machine unopenable.
+// The volume opens with a key derived from this software's launch measurement
+// and launch policy, which is what keeps the operator out. It is also what
+// makes the volume fragile: the measurement moves whenever the image is
+// rebuilt, and a change to how the processor derives the key — a firmware
+// update applied by an operator who has done nothing wrong — can leave every
+// volume on the machine unopenable.
 //
 // Without a second way in, that is not an outage. It is permanent data loss on
 // a maintenance event nobody chose.
@@ -271,9 +270,9 @@ func padOwners(slot *ownerRecoverySlot) error {
 
 // HasOwnerRecovery reports whether this volume carries an owner's way back in.
 //
-// Exported because the agent needs to tell its owner. A volume encrypted to a
-// launch measurement and nothing else is one firmware update from being
-// unopenable, and that is a fact its owner is entitled to see before it
+// Exported because the Identity Agent needs to tell its owner. A volume
+// encrypted to its launch and nothing else is one image or firmware update from
+// being unopenable, and that is a fact its owner is entitled to see before it
 // happens rather than after.
 func HasOwnerRecovery(device string) (bool, error) { return hasOwnerRecovery(device) }
 
@@ -378,7 +377,7 @@ func addOwnerRecoveryCommand(args []string) error {
 		return nil
 	}
 
-	key, err := secureenclave.DeriveKey("tenant-data-volume-v1")
+	key, err := launchKey()
 	if err != nil {
 		return fmt.Errorf("could not derive this volume's current key, so no recovery slot "+
 			"can be added to it: %w", err)
