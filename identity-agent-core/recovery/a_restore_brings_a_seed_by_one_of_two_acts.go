@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"identity-agent-core/backup"
+	"testing"
 
 	"identity-agent-core/devicekind"
 	"identity-agent-core/secureenclave"
@@ -206,6 +207,22 @@ func (p *RestoredPayload) identifier() string {
 	return p.Identity.AID
 }
 
+// betweenTheWordsCheckAndTheStore is nil in a running core
+// (WhileARestoredSeedWaitsToBeStored).
+var betweenTheWordsCheckAndTheStore func()
+
+// WhileARestoredSeedWaitsToBeStored has a restore that stores a person's seed
+// run do between checking the seed against the words held and storing it,
+// and returns what puts that back. For a test of what reaches the device in
+// between: it panics outside a test binary.
+func WhileARestoredSeedWaitsToBeStored(do func()) (restore func()) {
+	if !testing.Testing() {
+		panic("recovery.WhileARestoredSeedWaitsToBeStored is for tests")
+	}
+	betweenTheWordsCheckAndTheStore = do
+	return func() { betweenTheWordsCheckAndTheStore = nil }
+}
+
 // storeTheSeedByItsAct stores the archive's root seed by act, and says whether
 // the stored seed changed.
 func (s *Service) storeTheSeedByItsAct(act seedAct, payload *RestoredPayload) (changed bool, err error) {
@@ -220,6 +237,9 @@ func (s *Service) storeTheSeedByItsAct(act seedAct, payload *RestoredPayload) (c
 		defer release()
 		if err := theWordsHeldMake(s.DataDir, root); err != nil {
 			return false, err
+		}
+		if betweenTheWordsCheckAndTheStore != nil {
+			betweenTheWordsCheckAndTheStore()
 		}
 		outcome, err = secureenclave.StoreIdentityRootSeed(s.DataDir, root)
 	case aMachinesSeedIsReplaced:

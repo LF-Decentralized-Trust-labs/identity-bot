@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"identity-agent-core/backup"
+	"identity-agent-core/recovery"
 	"identity-agent-core/secureenclave"
 )
 
@@ -244,5 +245,47 @@ func TestASeedAndWordsSentAtOnceAreNotBothKeptUnmatched(t *testing.T) {
 				t.Fatalf("the second was not refused by the code: %d %s", w2.Code, w2.Body)
 			}
 		})
+	}
+}
+
+// A restore from the words that stores a person's seed takes the same lock:
+// words that do not make the restored seed, sent while the restore is between
+// its check and its store, are compared once the seed is stored, and refused.
+func TestWordsSentWhileARestoreStoresItsSeedAreComparedWithIt(t *testing.T) {
+	rl := aPhonesWorld(t)
+	phone := aStartedDevice(t, rl)
+	if w := handsOver(t, phone); w.Code != http.StatusCreated {
+		t.Fatal(w.Body)
+	}
+	foundsWithTheWordsKey(t, phone)
+	archive, _ := theCopyKeptOnTheDevice(t, phone, "kept.iab")
+
+	fresh := aStartedDevice(t, rl)
+	var once sync.Once
+	words := make(chan *httptest.ResponseRecorder, 1)
+	t.Cleanup(recovery.WhileARestoredSeedWaitsToBeStored(func() {
+		once.Do(func() {
+			go func() { words <- holdsThePhrase(t, fresh, otherPhrase, false) }()
+			select {
+			case w := <-words:
+				words <- w
+			case <-time.After(300 * time.Millisecond):
+			}
+		})
+	}))
+	restored := restoreThrough(t, fresh, archive, sealTestMnemonic, nil)
+	var w *httptest.ResponseRecorder
+	select {
+	case w = <-words:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the restore never reached the point between its check and its store")
+	}
+	seed, seedErr := secureenclave.LoadRootSeed(fresh.DataDir)
+	held, wordsErr := secureenclave.LoadRecoveryPhrase(fresh.DataDir)
+	if seedErr == nil && wordsErr == nil && !theseWordsMake(held, seed) {
+		t.Fatalf("the restore (%d) and the words (%d %s) were both kept, unmatched", restored.Code, w.Code, w.Body)
+	}
+	if w.Code != http.StatusConflict || codeOfTheAnswer(w) != theWordsDoNotMakeTheSeedCode {
+		t.Fatalf("the words sent during the restore: %d %s", w.Code, w.Body)
 	}
 }
