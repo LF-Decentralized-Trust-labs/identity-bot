@@ -105,8 +105,15 @@ func checkTheReport(attestationB64 string, wantReportData []byte, acceptableMeas
 		return nil, refuseReport("measurement_not_accepted", fmt.Errorf("this owner has no statement of which software is acceptable, and "+
 			"treating that as 'any' would adopt a box running anything"))
 	}
+	unlisted := false
 	if !acceptableMeasurement(report.Measurement) {
-		return nil, refuseReport("measurement_not_accepted", fmt.Errorf("this box launched software this owner has not accepted"))
+		if !buildmode.IsDev() {
+			return nil, refuseReport("measurement_not_accepted", fmt.Errorf("this box launched software this owner has not accepted"))
+		}
+		// A development owner goes on, and accepts this measurement only if
+		// the chain below shows the report came from the hardware vendor's
+		// part (see the end of this function).
+		unlisted = true
 	}
 	if minimum != nil {
 		floor, ok := minimum(report.Measurement)
@@ -145,6 +152,25 @@ func checkTheReport(attestationB64 string, wantReportData []byte, acceptableMeas
 				"proof — this is usually temporary: %w", err))
 		}
 		return nil, refuseReport("attestation_chain_invalid", fmt.Errorf("this box's proof did not come from the AMD part it names: %w", err))
+	}
+	if buildmode.IsDev() {
+		// Development only. The development root's key is public in the
+		// source, so a development owner already accepts a report anybody can
+		// produce. A report that root signed must therefore carry the
+		// development measurement, and nothing else. A report that chained to
+		// the hardware vendor is accepted at any measurement: that gives up
+		// nothing the public development key has not already given up, and it
+		// lets development run the real chain check against real hardware.
+		// Production refused an unlisted measurement above and never gets here.
+		if secureenclave.VerifyDevSNPReport(raw) == nil {
+			if !bytes.Equal(report.Measurement, secureenclave.DevMeasurement()) {
+				return nil, refuseReport("measurement_not_accepted", fmt.Errorf("this box's proof is signed by the "+
+					"development root at a measurement other than the development one"))
+			}
+		} else if unlisted {
+			log.Printf("[identity-agent-core] *** DEVELOPMENT BUILD *** accepting a hardware-attested machine at measurement %x "+
+				"without a measurement list; production refuses this", report.Measurement)
+		}
 	}
 	return report, nil
 }
@@ -195,14 +221,19 @@ func (s *CoreServer) verifySNPChain(report []byte) error {
 		return s.snpChainVerifier(report)
 	}
 	if buildmode.IsDev() {
-		// A development build trusts the development attestation root instead of
-		// AMD, because a development box cannot produce an AMD-signed report. This
-		// is the ONE step whose trust root differs between dev and prod — every
-		// other check in checkOfferBeforeAnchoring is identical. Production below
-		// trusts only AMD, so it refuses a development report's signature; and a
-		// development report also carries the debug bit, which production refuses
-		// before this runs.
-		return secureenclave.VerifyDevSNPReport(report)
+		// A development build also trusts the development attestation root,
+		// because a development machine without sealed hardware cannot produce
+		// a report the hardware vendor signed. Tried first, as it needs no
+		// network; a report it does not verify goes to the vendor's chain
+		// below, exactly as in production, so a development machine on real
+		// hardware is checked the real way. Production trusts only the vendor,
+		// so it refuses a development report's signature; and a development
+		// report also carries the debug bit, which production refuses before
+		// this runs. Which measurement each root may vouch for is decided in
+		// checkTheReport.
+		if secureenclave.VerifyDevSNPReport(report) == nil {
+			return nil
+		}
 	}
 	s.snpVerifierOnce.Do(func() {
 		s.snpVerifier = secureenclave.NewAMDKDSVerifier(os.Getenv("AGENT_SNP_PRODUCT"))
