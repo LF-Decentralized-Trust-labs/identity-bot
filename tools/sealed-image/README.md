@@ -107,8 +107,10 @@ states each input and why, and ADR-043 Amendment 2 its limits). So the same
 image opens its volume only when it is launched the same way on the same
 processor: with the same command line, the same policy, the same host data and
 the same ID block, or none. The key can also change with the platform's firmware
-level. A launch whose key differs is refused at `seal-volume` with its data
-untouched; the identity on it is then reached by restoring it onto a new machine
+level. The data device is checked before it is used: its volume header must
+have exactly the shape this software formats, or the device is neither opened
+nor formatted. A launch whose key differs is refused at `seal-volume` with its
+data untouched; the identity on it is then reached by restoring it onto a new machine
 from its backup, and the volume also carries its owners' recovery slot where one
 was added.
 

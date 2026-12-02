@@ -245,6 +245,21 @@ platform reported when the volume was sealed, which is not necessarily the one a
 it accepted the machine. A volume whose key changes this way is reached by a restore. Other processor
 families are to be confirmed on hardware.
 
+**The volume's header is checked before it is used.** The data device is supplied by the machine's host,
+so the machine trusts nothing on it that it has not checked itself. Before any open it reads the volume's
+LUKS2 header (both binary headers, the JSON metadata and the keyslot area) into memory and checks it as an
+allow-list against what it formats: version 2 with correct checksums and two identical copies; the launch
+keyslot, and the owners' recovery keyslot only with its record, each encrypted with aes-xts-plain64 under
+argon2id at or above this software's costs; one crypt data segment with this software's cipher, sector size
+and offset; one digest binding those keyslots to it; no requirements, no flags and no other token or object.
+Anything else is refused, and the device is neither opened nor formatted. It then unwraps its own keyslot
+from that checked copy, checks the result against the digest, and opens the volume with the resulting
+volume key and the checked copy of the header, so what was checked is what is used. A change to the header,
+such as adding the owners' recovery keyslot, is made to a checked copy in memory, checked again, and only
+then written back to the device. A blank device is formatted with this software's parameters and then
+checked in the same way. The data directory is accepted only on the mapping the machine opened this way in
+the current boot.
+
 **A requirement on whoever launches a sealed machine.** The host data given at launch is always mixed into
 the key (table 16). A machine must be given the same host data at every launch, or none at every launch, or
 its volume will not open. The same holds for the ID block.
