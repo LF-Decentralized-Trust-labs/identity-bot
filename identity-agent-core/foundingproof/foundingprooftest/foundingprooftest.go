@@ -77,9 +77,10 @@ type Signature struct {
 
 // Log is a key log being built, in order.
 type Log struct {
-	AID    string
-	Events []drivers.SignedEventBytes
-	saids  []string
+	AID       string
+	Events    []drivers.SignedEventBytes
+	saids     []string
+	witnesses []string
 }
 
 func signed(raw []byte, sigs []Signature) drivers.SignedEventBytes {
@@ -173,4 +174,133 @@ func (l *Log) RotateOwn(c Chain, g int) *Log {
 func (l *Log) Raw(i int) []byte {
 	raw, _ := base64.StdEncoding.DecodeString(l.Events[i].RawB64)
 	return raw
+}
+
+// A witnessed, owned log: the shape of an organisation's Identity Agent that
+// a restore by an owner's approval brings back. Its founding names witnesses
+// and an owner, each ownership change carries owner seals, and each owner has
+// a log of its own that anchors the event it entered by.
+
+// Witness is one witness, by its signing seed.
+type Witness struct{ Seed []byte }
+
+// AID is the witness's identifier: its key, which cannot rotate.
+func (w Witness) AID() string {
+	return iacrypto.NonTransferableAIDQB64(ed25519.NewKeyFromSeed(w.Seed).Public().(ed25519.PublicKey))
+}
+
+// WitnessesOf is n witnesses, from seeds that begin with b.
+func WitnessesOf(b byte, n int) []Witness {
+	out := make([]Witness, n)
+	for i := range out {
+		seed := make([]byte, ed25519.SeedSize)
+		seed[0], seed[1] = b, byte(i+1)
+		out[i] = Witness{Seed: seed}
+	}
+	return out
+}
+
+func aidsOf(ws []Witness) []string {
+	out := make([]string, len(ws))
+	for i, w := range ws {
+		out[i] = w.AID()
+	}
+	return out
+}
+
+// OwnerSeal is the seal by which an identity's log names owner, whose log is
+// l: an event seal of the owner's inception.
+func OwnerSeal(l *Log) json.RawMessage {
+	return json.RawMessage(fmt.Sprintf(`{"i":%q,"s":"0","d":%q}`, l.AID, l.saids[0]))
+}
+
+// FoundedWitnessedAndOwned is the log of an identity founded with generation
+// 0 of c, committing to generation 1, naming witnesses (every one of which
+// must receipt) and the owners whose logs are given.
+func FoundedWitnessedAndOwned(c Chain, witnesses []Witness, owners ...*Log) *Log {
+	seed, pub := c.Key(0)
+	toad := len(witnesses)
+	var seals []json.RawMessage
+	for _, o := range owners {
+		seals = append(seals, OwnerSeal(o))
+	}
+	raw, err := keri.BuildInception(keri.InceptionInput{Keys: []string{pub}, NextDigests: []string{c.Commitment(1)},
+		Witnesses: aidsOf(witnesses), Toad: &toad, Data: seals,
+		Isith: threshold(1), Nsith: threshold(1), Derivation: string(keri.DerivationSelfAddressing)})
+	if err != nil {
+		panic(err)
+	}
+	ev, err := keri.ParseEvent(raw)
+	if err != nil {
+		panic(err)
+	}
+	return &Log{AID: ev.Identifier, Events: []drivers.SignedEventBytes{signed(raw, []Signature{{Seed: seed}})},
+		saids: []string{ev.SAID}, witnesses: aidsOf(witnesses)}
+}
+
+// RotateNamingOwners is Rotate for a witnessed log, keeping its witnesses and
+// carrying owners' seals: an ownership change where owners are given, and a
+// rotation that leaves the owners as they were where none are.
+func (l *Log) RotateNamingOwners(keys, next []string, signersNeeded int, owners []*Log, sigs ...Signature) *Log {
+	toad := len(l.witnesses)
+	var seals []json.RawMessage
+	for _, o := range owners {
+		seals = append(seals, OwnerSeal(o))
+	}
+	raw, err := keri.BuildRotation(keri.RotationInput{Prefix: l.AID, Keys: keys, PriorSAID: l.saids[len(l.saids)-1],
+		SN: len(l.Events), NextDigests: next, Isith: threshold(signersNeeded), Nsith: threshold(1),
+		PriorWitnesses: l.witnesses, Toad: &toad, Data: seals})
+	if err != nil {
+		panic(err)
+	}
+	ev, err := keri.ParseEvent(raw)
+	if err != nil {
+		panic(err)
+	}
+	l.Events = append(l.Events, signed(raw, sigs))
+	l.saids = append(l.saids, ev.SAID)
+	return l
+}
+
+// Anchor adds to an owner's log an interaction that seals event sn of the
+// identity whose log is of, signed with generation g of c, the owner's own
+// key in force.
+func (l *Log) Anchor(of *Log, sn int, c Chain, g int) *Log {
+	seal := json.RawMessage(fmt.Sprintf(`{"i":%q,"s":"%x","d":%q}`, of.AID, sn, of.saids[sn]))
+	raw, err := keri.BuildInteraction(keri.InteractionInput{Prefix: l.AID, PriorSAID: l.saids[len(l.saids)-1],
+		SN: len(l.Events), Data: []json.RawMessage{seal}})
+	if err != nil {
+		panic(err)
+	}
+	ev, err := keri.ParseEvent(raw)
+	if err != nil {
+		panic(err)
+	}
+	seed, _ := c.Key(g)
+	l.Events = append(l.Events, signed(raw, []Signature{{Seed: seed}}))
+	l.saids = append(l.saids, ev.SAID)
+	return l
+}
+
+// Receipts are receipts of every event of the log by every witness it
+// names, keyed by event digest, as a witnessed log is read.
+func (l *Log) Receipts(witnesses []Witness) map[string][]drivers.WitnessReceipt {
+	out := map[string][]drivers.WitnessReceipt{}
+	for i := range l.Events {
+		raw := l.Raw(i)
+		for at, w := range witnesses {
+			sig, err := drivers.SignEventReceipt(raw, w.Seed, at)
+			if err != nil {
+				panic(err)
+			}
+			out[l.saids[i]] = append(out[l.saids[i]], drivers.WitnessReceipt{WitnessAID: w.AID(), CesrSignature: sig})
+		}
+	}
+	return out
+}
+
+// Upto is the first n events of the log, as a copy cut short there.
+func (l *Log) Upto(n int) *Log {
+	return &Log{AID: l.AID, Events: append([]drivers.SignedEventBytes(nil), l.Events[:n]...),
+		saids: append([]string(nil), l.saids[:n]...), witnesses: l.witnesses}
 }

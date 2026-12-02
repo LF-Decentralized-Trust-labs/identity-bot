@@ -250,34 +250,34 @@ func TestAnArchiveWhoseSeedDoesNotMakeItsOwnKeyIsRefused(t *testing.T) {
 }
 
 // An identity whose keys were handed to its owners is restored where its log
-// proves that, on a machine, and never on a person's device.
+// proves that, on a machine, inside a restore an owner of it approved, and
+// never on a person's device.
 func TestAHandedOverIdentitysArchiveIsHeldToWhatItsLogProves(t *testing.T) {
-	seed := bytes.Repeat([]byte{7}, 64)
-	chain, owner := foundingprooftest.Of(seed), foundingprooftest.Of(bytes.Repeat([]byte{8}, 64))
-	k1, _ := chain.Key(1)
-	o0, _ := owner.Key(0)
-	o1, _ := owner.Key(1)
-	l := foundingprooftest.Founded(chain, false).Rotate(
-		[]string{chain.Public(1), owner.Public(0)}, []string{owner.Commitment(1)}, 2,
-		foundingprooftest.Signature{Seed: k1, At: 0}, foundingprooftest.Signature{Seed: o0, At: 1, CurrentOnly: true}).
-		Rotate([]string{owner.Public(1)}, []string{owner.Commitment(2)}, 1, foundingprooftest.Signature{Seed: o1})
-	payload := func(root []byte) *RestoredPayload {
+	o := foundingprooftest.AnOrganisationHandedOverThenChangedTwice()
+	l := o.Log
+	payload := func(root []byte, handOver *foundingproof.HandOver) *RestoredPayload {
 		return &RestoredPayload{
-			Identity:  &store.IdentityState{AID: l.AID, PublicKey: owner.Public(1), HandedOver: true, KeyGeneration: 1},
+			Identity:  &store.IdentityState{AID: l.AID, PublicKey: o.BKeys.Public(1), HandedOver: true, KeyGeneration: 1},
 			KelEvents: aSignedLogAsStored(l),
 			wordsSeed: bytes.Repeat([]byte{9}, 64), // an owner's words, which make no seed of this machine's
 			Bundle:    &backup.PayloadBundle{Sections: map[string][]byte{"root_seed": root}},
+			handOver:  handOver,
 		}
 	}
-	if err := VerifyOwnKeyLog(payload(seed), devicekind.Machine, l.AID); err != nil {
-		t.Fatalf("a handed-over identity whose log proves it was refused on a machine: %v", err)
+	approved := o.ApprovedBy(o.B, l)
+	if err := VerifyOwnKeyLog(payload(o.Seed, approved), devicekind.Machine, l.AID); err != nil {
+		t.Fatalf("a handed-over identity whose log proves it, approved by an owner now, was refused on a machine: %v", err)
 	}
-	if err := VerifyOwnKeyLog(payload(seed), devicekind.PersonsDevice, l.AID); RefusalCode(err) != CodeSeedDoesNotMakeThisKey {
+	// Outside a restore an owner approved, the same archive is refused.
+	if err := VerifyOwnKeyLog(payload(o.Seed, nil), devicekind.Machine, l.AID); !errors.Is(err, foundingproof.ErrHandOverNotBorneOut) {
+		t.Fatalf("a handed-over identity was restored with no approved restore: %v", err)
+	}
+	if err := VerifyOwnKeyLog(payload(o.Seed, approved), devicekind.PersonsDevice, l.AID); RefusalCode(err) != CodeSeedDoesNotMakeThisKey {
 		t.Fatalf("a handed-over identity was not refused on a person's device: %v", err)
 	}
 	// The flag alone proves nothing: with a seed that made no key of the log
 	// the archive is refused, whatever flag it carries.
-	if err := VerifyOwnKeyLog(payload(bytes.Repeat([]byte{5}, 64)), devicekind.Machine, l.AID); RefusalCode(err) != CodeSeedDoesNotMakeThisKey {
+	if err := VerifyOwnKeyLog(payload(bytes.Repeat([]byte{5}, 64), approved), devicekind.Machine, l.AID); RefusalCode(err) != CodeSeedDoesNotMakeThisKey {
 		t.Fatalf("an archive marked handed over, with a seed that made none of its keys, was not refused: %v", err)
 	}
 }

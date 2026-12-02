@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"identity-agent-core/foundingproof"
 )
 
 // SessionIDFor is the session of the restore an exchange approved: named by
@@ -64,10 +66,17 @@ var ErrImportInterrupted = errors.New("this restore's import was interrupted, so
 // SessionIDFor. A restore whose session has no stage when this answers did
 // not import anything, or did not finish its import, and cannot be asked
 // again (Stage).
-func (s *Service) RestoreApproved(id string, payload *RestoredPayload, approvedTip string) (*Session, error) {
+//
+// handOver is the evidence the exchange gathered of this restore: the
+// identity's log as its witnesses hold it, their receipts, and the owner who
+// approved it with that owner's log. An identity whose keys its machine
+// handed to its owners is recorded only with it (foundingproof.HandOver), and
+// only a restore by approval gives it.
+func (s *Service) RestoreApproved(id string, payload *RestoredPayload, approvedTip string, handOver *foundingproof.HandOver) (*Session, error) {
 	if !s.holdsNoIdentityRecord() {
 		return nil, ErrMachineHoldsAnIdentity
 	}
+	payload.handOver = handOver
 	// As a restore by the words is asked at its start: this machine takes the
 	// archive's root seed by act 3, and that seed makes its identity's key.
 	if _, err := s.whichSeedActThisRestoreTakes(payload); err != nil {

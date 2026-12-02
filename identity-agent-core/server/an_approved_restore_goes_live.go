@@ -61,7 +61,10 @@ func (s *CoreServer) goLive(run *restoreRun, approval *restoreApproval, payload 
 	run.state, run.code = restoreStateRestoring, ""
 	run.mu.Unlock()
 	sessionID := recovery.SessionIDFor(run.id)
-	_, err = s.recoveryService().RestoreApproved(sessionID, payload, approval.WitnessedSAID)
+	run.mu.Lock()
+	handOver := run.handOver
+	run.mu.Unlock()
+	_, err = s.recoveryService().RestoreApproved(sessionID, payload, approval.WitnessedSAID, handOver)
 	if stage, _ := s.recoveryService().Stage(sessionID); err != nil && stage == "" {
 		// Nothing imported, or an import that did not finish: neither is
 		// carried on without the archive opened again.

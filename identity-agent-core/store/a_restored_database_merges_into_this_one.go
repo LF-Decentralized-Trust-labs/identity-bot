@@ -751,7 +751,7 @@ func mergeTheIdentityRow(ctx context.Context, tx *sql.Tx, with SeedAndKind) erro
 			foundingproof.ErrSeedDoesNotMakeThisKey, row.AID, err)
 	}
 	proof, err := foundingproof.Check(foundingproof.Inputs{Kind: with.Kind, Seed: with.Seed, AID: row.AID,
-		Log: signed, Index: row.DerivationIndex, Salt: row.FoundingSalt})
+		Log: signed, Index: row.DerivationIndex, Salt: row.FoundingSalt, HandOver: with.HandOver})
 	if err != nil {
 		return err
 	}

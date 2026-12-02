@@ -42,6 +42,7 @@ import (
 	"identity-agent-core/backup"
 	"identity-agent-core/buildmode"
 	"identity-agent-core/drivers"
+	"identity-agent-core/foundingproof"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/ownership"
 	"identity-agent-core/recovery"
@@ -101,6 +102,10 @@ type restoreRun struct {
 	// waitingSince is when an approval accepted began waiting for witnesses.
 	waitingSince time.Time
 	approval     *restoreApprovalBody
+	// handOver is the evidence a restore that goes live records an identity
+	// whose keys were handed to its owners with: gathered by the check, once
+	// every step of it has passed (handOverEvidence).
+	handOver *foundingproof.HandOver
 }
 
 type restoreRuns struct {
@@ -843,6 +848,15 @@ func (s *CoreServer) checkWhatItRestores(run *restoreRun, approval *restoreAppro
 	if got := ownership.Check(ownership.Log{Messages: machineMsgs}, ownership.Log{Messages: ownerMsgs}, ownership.Options{}); !got.Owned() || got.Owner != approval.OwnerAID {
 		return refusedAs("not_owned", "%s: %s", got.Reason, got.Detail)
 	}
+	if run.kind == store.ExchangeKindRestoreIdentity {
+		h, err := s.handOverEvidence(m.IdentityAID, records, approval.OwnerAID, run.approval.Approvals[0].OwnerKEL)
+		if err != nil {
+			return refusedAs("not_this_identity", "%v", err)
+		}
+		run.mu.Lock()
+		run.handOver = h
+		run.mu.Unlock()
+	}
 
 	// Step 8, after decrypting: the archive is M's, made by the machine whose
 	// seed it carries.
@@ -1120,4 +1134,49 @@ func (s *CoreServer) markTheCheckSpent() {
 	if err := os.WriteFile(filepath.Join(s.DataDir, checkSpentMarker), []byte(time.Now().UTC().Format(time.RFC3339)), 0o600); err != nil {
 		log.Printf("[restore] could not record that this machine is spent: %v", err)
 	}
+}
+
+// handOverEvidence is what a restore that goes live gives the proof its
+// identity record is written behind (foundingproof.HandOver): records, the
+// identity's log as the check took it from its witnesses, with the receipts
+// those witnesses hold for it, asked for now; and the owner who approved the
+// restore, with that owner's log, whose signatures over the approval the
+// check has verified. An identity whose keys its machine handed to its owners
+// is recorded only where these bear the hand-over out; for any other identity
+// they are not read. Receipts that fall short are handed on as they are, and
+// judged there.
+func (s *CoreServer) handOverEvidence(aid string, records []map[string]interface{}, owner string, ownerLog []map[string]interface{}) (*foundingproof.HandOver, error) {
+	witnessed, err := signedEventsOfRecords(records)
+	if err != nil {
+		return nil, fmt.Errorf("the identity's witnessed log: %w", err)
+	}
+	approverLog, err := signedEventsOfRecords(ownerLog)
+	if err != nil {
+		return nil, fmt.Errorf("the owner identity's log: %w", err)
+	}
+	return &foundingproof.HandOver{Witnessed: witnessed, Receipts: s.askTheWitnesses(aid, records).Receipts,
+		Approver: owner, ApproverLog: approverLog}, nil
+}
+
+// signedEventsOfRecords is a verified log's records as signed events: each
+// event's bytes and every controller signature it carries.
+func signedEventsOfRecords(records []map[string]interface{}) ([]drivers.SignedEventBytes, error) {
+	out := make([]drivers.SignedEventBytes, 0, len(records))
+	for i, rec := range records {
+		rawB64, _ := rec["raw_bytes_b64"].(string)
+		raw, err := drivers.DecodeRawBytes(rawB64)
+		if err != nil || len(raw) == 0 {
+			return nil, fmt.Errorf("event %d carries no signed bytes", i)
+		}
+		var sigs []string
+		for _, sig := range drivers.RecordSignatures(rec) {
+			at, err := drivers.ReadControllerSignature(sig)
+			if err != nil {
+				return nil, fmt.Errorf("event %d: %w", i, err)
+			}
+			sigs = append(sigs, at.QB64)
+		}
+		out = append(out, drivers.SignedEventBytes{RawB64: base64.StdEncoding.EncodeToString(raw), Sigs: sigs})
+	}
+	return out, nil
 }

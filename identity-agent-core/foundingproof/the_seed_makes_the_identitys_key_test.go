@@ -30,6 +30,29 @@ func mustRefuse(t *testing.T, what string, p foundingproof.Proof, err error) {
 	}
 }
 
+// mustRefuseTheLog is mustRefuse where the log itself shows no hand-over by
+// this seed: the refusal is not for want of a restore an owner approved,
+// which would hide whether the log was judged at all.
+func mustRefuseTheLog(t *testing.T, what string, p foundingproof.Proof, err error) {
+	t.Helper()
+	mustRefuse(t, what, p, err)
+	if errors.Is(err, foundingproof.ErrHandOverNotBorneOut) {
+		t.Fatalf("%s: refused only for want of an approved restore, so the log was taken for a hand-over: %v", what, err)
+	}
+}
+
+// onlyTheRestoreIsMissing fails unless the log shows a hand-over by this
+// seed, and the check refused it only because no restore an owner approved
+// bears it out (a_hand_over_is_accepted_only_inside_an_approved_restore_test.go
+// gives one).
+func onlyTheRestoreIsMissing(t *testing.T, what string, p foundingproof.Proof, err error) {
+	t.Helper()
+	mustRefuse(t, what, p, err)
+	if !errors.Is(err, foundingproof.ErrHandOverNotBorneOut) {
+		t.Fatalf("%s: the log was not taken for a hand-over by this seed: %v", what, err)
+	}
+}
+
 func TestTheSeedThatFoundedAnIdentityProvesIt(t *testing.T) {
 	seed := seedOf(1)
 	chain := foundingprooftest.Of(seed)
@@ -175,29 +198,25 @@ func handedOver(chain, owner foundingprooftest.Chain, finished bool) *foundingpr
 // The one exception: keys handed to the owners, where the log proves both
 // that the seed's key was in force immediately before the ownership-change
 // rotation and that the rotation is the next establishment event, signed by
-// the seed's key. On a machine only.
+// the seed's key. On a machine only, and only inside a restore an owner
+// approved: without one, the log is taken for a hand-over and still refused.
 func TestKeysHandedToTheOwnersAreProvedByTheLogOnAMachineOnly(t *testing.T) {
 	seed := seedOf(7)
 	chain, owner := foundingprooftest.Of(seed), foundingprooftest.Of(seedOf(8))
 
 	l := handedOver(chain, owner, true)
 	p, err := check(devicekind.Machine, seed, l, ownkeys.Path{})
-	if err != nil || !p.HandedOver() || p.Generation() != 1 || p.PublicKey() != owner.Public(1) {
-		t.Fatalf("a handed-over identity on a machine: handed over %v generation %d key %s (%v)",
-			p.HandedOver(), p.Generation(), p.PublicKey(), err)
-	}
+	onlyTheRestoreIsMissing(t, "a handed-over identity on a machine, outside a restore an owner approved", p, err)
 	p, err = check(devicekind.PersonsDevice, seed, l, ownkeys.Path{})
-	mustRefuse(t, "a handed-over identity on a person's device", p, err)
+	mustRefuseTheLog(t, "a handed-over identity on a person's device", p, err)
 
 	// Stopped after its first rotation: the seed's key is still named, the
 	// keys are not yet the owners' alone.
 	half := handedOver(chain, owner, false)
 	p, err = check(devicekind.Machine, seed, half, ownkeys.Path{})
-	if err != nil || p.HandedOver() || p.Generation() != 1 {
-		t.Fatalf("a hand-over stopped half way: handed over %v generation %d (%v)", p.HandedOver(), p.Generation(), err)
-	}
+	onlyTheRestoreIsMissing(t, "a hand-over stopped half way, outside a restore an owner approved", p, err)
 	p, err = check(devicekind.PersonsDevice, seed, half, ownkeys.Path{})
-	mustRefuse(t, "a hand-over stopped half way, on a person's device", p, err)
+	mustRefuseTheLog(t, "a hand-over stopped half way, on a person's device", p, err)
 }
 
 // "The log holds a rotation to keys this seed does not make" is true of every
@@ -206,7 +225,7 @@ func TestSomebodyElsesHandedOverIdentityIsNotThisSeeds(t *testing.T) {
 	l := handedOver(foundingprooftest.Of(seedOf(7)), foundingprooftest.Of(seedOf(8)), true)
 	for _, kind := range []devicekind.Kind{devicekind.Machine, devicekind.PersonsDevice} {
 		p, err := check(kind, seedOf(9), l, ownkeys.Path{})
-		mustRefuse(t, "a seed that makes no key of this log, on "+kind.String(), p, err)
+		mustRefuseTheLog(t, "a seed that makes no key of this log, on "+kind.String(), p, err)
 	}
 }
 
@@ -224,7 +243,7 @@ func TestARotationAwayThatTheSeedDidNotSignIsNotAHandOver(t *testing.T) {
 	l := foundingprooftest.FoundedCommittingTo(chain, []string{other.Commitment(1)}).
 		Rotate([]string{other.Public(1)}, []string{other.Commitment(2)}, 1, foundingprooftest.Signature{Seed: o1, At: 0})
 	p, err := check(devicekind.Machine, seed, l, ownkeys.Path{})
-	mustRefuse(t, "a rotation away the seed's key did not sign", p, err)
+	mustRefuseTheLog(t, "a rotation away the seed's key did not sign", p, err)
 }
 
 // A rotation that names the seed's next key beside an owner's, and that only
@@ -241,7 +260,7 @@ func TestAHandOverTheSeedsKeyDidNotSignProvesNothing(t *testing.T) {
 		foundingprooftest.Signature{Seed: o0, At: 1, CurrentOnly: true}).
 		Rotate([]string{owner.Public(1)}, []string{owner.Commitment(2)}, 1, foundingprooftest.Signature{Seed: o1, At: 0})
 	p, err := check(devicekind.Machine, seed, l, ownkeys.Path{})
-	mustRefuse(t, "a hand-over the seed's key did not sign", p, err)
+	mustRefuseTheLog(t, "a hand-over the seed's key did not sign", p, err)
 }
 
 // The seed must have made the identity from its founding to the hand-over. A
@@ -264,7 +283,7 @@ func TestAHandOverOfAnIdentitySomebodyElseFoundedIsNotThisSeeds(t *testing.T) {
 			foundingprooftest.Signature{Seed: k2, At: 0}, foundingprooftest.Signature{Seed: o0, At: 1, CurrentOnly: true}).
 		Rotate([]string{owner.Public(1)}, []string{owner.Commitment(2)}, 1, foundingprooftest.Signature{Seed: o1, At: 0})
 	p, err := check(devicekind.Machine, seed, l, ownkeys.Path{})
-	mustRefuse(t, "a hand-over of an identity another seed founded", p, err)
+	mustRefuseTheLog(t, "a hand-over of an identity another seed founded", p, err)
 
 	// The same shape founded by this seed is its identity: one rotation of
 	// its own, then the hand-over.
@@ -273,10 +292,7 @@ func TestAHandOverOfAnIdentitySomebodyElseFoundedIsNotThisSeeds(t *testing.T) {
 			foundingprooftest.Signature{Seed: k2, At: 0}, foundingprooftest.Signature{Seed: o0, At: 1, CurrentOnly: true}).
 		Rotate([]string{owner.Public(1)}, []string{owner.Commitment(2)}, 1, foundingprooftest.Signature{Seed: o1, At: 0})
 	p, err = check(devicekind.Machine, seed, own, ownkeys.Path{})
-	if err != nil || !p.HandedOver() || p.Generation() != 2 {
-		t.Fatalf("an identity this seed founded, rotated and handed over: handed over %v generation %d (%v)",
-			p.HandedOver(), p.Generation(), err)
-	}
+	onlyTheRestoreIsMissing(t, "an identity this seed founded, rotated and handed over", p, err)
 }
 
 // A log that does not verify proves nothing, whoever's key it names.

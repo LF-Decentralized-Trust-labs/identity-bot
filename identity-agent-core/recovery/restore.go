@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"identity-agent-core/backup"
+	"identity-agent-core/foundingproof"
 	"identity-agent-core/store"
 )
 
@@ -90,6 +91,10 @@ type RestoredPayload struct {
 	wasSplit bool
 	// sessionID is the recovery this payload is restored for, when it is.
 	sessionID string
+	// handOver is the evidence of the restore an owner approved that this
+	// payload is restored by, where it is: what an identity whose keys were
+	// handed to its owners is recorded with (foundingproof.HandOver).
+	handOver *foundingproof.HandOver
 	// notes are what a restore of this payload has to tell the person.
 	notes []string
 }

@@ -1083,7 +1083,7 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 	if err := s.restoreWhatBackupsNeed(payload, checked, machineSeed); err != nil {
 		return err
 	}
-	kept, err := s.restoreTheDatabase(checked)
+	kept, err := s.restoreTheDatabase(checked, payload.handOver)
 	if err != nil {
 		return err
 	}
@@ -1212,7 +1212,8 @@ func (s *Service) recordTheRestoredIdentity(payload *RestoredPayload, heldBefore
 	// and refused by it.
 	log, logErr := store.SignedLogOf(payload.KelEvents)
 	proof, err := foundingproof.Check(foundingproof.Inputs{Kind: s.Kind, Seed: seed, AID: payload.Identity.AID,
-		Log: log, Index: payload.Identity.DerivationIndex, Salt: payload.Identity.FoundingSalt})
+		Log: log, Index: payload.Identity.DerivationIndex, Salt: payload.Identity.FoundingSalt,
+		HandOver: payload.handOver})
 	if err != nil {
 		if logErr != nil {
 			return fmt.Errorf("save identity: %w: %v", err, logErr)
@@ -1533,7 +1534,7 @@ func unpackTheDatabase(path string, raw []byte) error {
 // and carries across everything the parsed sections do not know about.
 //
 // See SQLiteStore.ImportSnapshot for why this is not simply a file write.
-func (s *Service) restoreTheDatabase(checked *checkedPayload) (int, error) {
+func (s *Service) restoreTheDatabase(checked *checkedPayload, handOver *foundingproof.HandOver) (int, error) {
 	if checked.databasePath == "" {
 		return 0, nil
 	}
@@ -1548,7 +1549,8 @@ func (s *Service) restoreTheDatabase(checked *checkedPayload) (int, error) {
 	if err != nil && !errors.Is(err, secureenclave.ErrNoRootSeed) {
 		return 0, fmt.Errorf("the root seed could not be read to check the restored identity against: %w", err)
 	}
-	report, err := sqlStore.ImportSnapshotProving(checked.databasePath, store.SeedAndKind{Seed: seed, Kind: s.Kind})
+	report, err := sqlStore.ImportSnapshotProving(checked.databasePath, store.SeedAndKind{Seed: seed, Kind: s.Kind,
+		HandOver: handOver})
 	return report.ContactLogsKept, err
 }
 

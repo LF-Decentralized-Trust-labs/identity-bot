@@ -236,6 +236,9 @@ func decodePublicKeyBytes(s string) ([]byte, error) {
 type ErrOwnKeyNotReproduced struct {
 	AID string
 	Why string
+	// cause is the check's own refusal, where it gave one, so that what it
+	// wraps (foundingproof.ErrHandOverNotBorneOut) can still be asked about.
+	cause error
 }
 
 func (e *ErrOwnKeyNotReproduced) Error() string {
@@ -246,7 +249,12 @@ func (e *ErrOwnKeyNotReproduced) Error() string {
 	return fmt.Sprintf("this archive's root seed is not shown to make the key of %s, so it is not restored: %s", who, e.Why)
 }
 
-func (e *ErrOwnKeyNotReproduced) Unwrap() error { return foundingproof.ErrSeedDoesNotMakeThisKey }
+func (e *ErrOwnKeyNotReproduced) Unwrap() []error {
+	if e.cause != nil {
+		return []error{foundingproof.ErrSeedDoesNotMakeThisKey, e.cause}
+	}
+	return []error{foundingproof.ErrSeedDoesNotMakeThisKey}
+}
 
 // VerifyOwnKeyLog refuses, before anything is written, an archive whose root
 // seed does not make its identity's key, by the one check a first identity
@@ -295,14 +303,14 @@ func VerifyOwnKeyLog(p *RestoredPayload, kind devicekind.Kind, databaseHolds str
 	// and refused by it with the reason kept here.
 	log, logErr := store.SignedLogOf(p.KelEvents)
 	if _, err := foundingproof.Check(foundingproof.Inputs{Kind: kind, Seed: seed, AID: aid, Log: log,
-		Index: p.Identity.DerivationIndex, Salt: p.Identity.FoundingSalt}); err != nil {
+		Index: p.Identity.DerivationIndex, Salt: p.Identity.FoundingSalt, HandOver: p.handOver}); err != nil {
 		switch {
 		case len(p.KelEvents) == 0:
 			return &ErrOwnKeyNotReproduced{AID: aid, Why: "the archive carries no key log for the identity"}
 		case logErr != nil:
 			return &ErrOwnKeyNotReproduced{AID: aid, Why: logErr.Error()}
 		}
-		return &ErrOwnKeyNotReproduced{AID: aid, Why: err.Error()}
+		return &ErrOwnKeyNotReproduced{AID: aid, Why: err.Error(), cause: err}
 	}
 	if p.Identity.PublicKey == "" {
 		return &ErrOwnKeyNotReproduced{AID: aid, Why: "the archive does not say which key the identity is in force with"}
