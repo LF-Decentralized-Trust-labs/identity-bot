@@ -262,7 +262,15 @@ func computeRecoveryExchangeVectors() (rxVectors, error) {
 	for _, st := range []struct{ state, code, identifier string }{
 		{restoreStateOffered, "", header.IdentityAID}, {restoreStateOpening, "", header.IdentityAID},
 		{restoreStateOpening, "witnesses_unreachable", header.IdentityAID}, {restoreStatePassed, "", header.IdentityAID},
+		{restoreStateRestoring, "", header.IdentityAID}, {restoreStateRestoring, "witnesses_unreachable", header.IdentityAID},
+		{restoreStateLive, "", header.IdentityAID}, {restoreStateRefused, "still_running", header.IdentityAID},
 		{restoreStateRefused, "log_not_as_approved", header.IdentityAID}, {restoreStateExpired, "", header.IdentityAID},
+		{restoreStateRefused, "abandoned", header.IdentityAID}, {restoreStateRefused, "interrupted", header.IdentityAID},
+		{restoreStateRefused, "machine_holds_an_identity", header.IdentityAID},
+		{restoreStateRefused, "no_witnesses", header.IdentityAID}, {restoreStateRefused, "more_than_one_key", header.IdentityAID},
+		{restoreStateRefused, "keys_moved_since_this_backup", header.IdentityAID},
+		{restoreStateRefused, "cannot_open", header.IdentityAID},
+		{restoreStateRestoring, "duplicity", header.IdentityAID},
 		{restoreStateUnknown, "", ""},
 	} {
 		text, _ := restoreStatusText(st.code, exchangeID, st.identifier, "status-nonce", st.state)

@@ -13,12 +13,13 @@ package server
 // One exchange, two purposes. backup_check stops there: nothing of the
 // identity is written durably, the machine answers passed, wipes, and is spent.
 // restore_identity is the same exchange with one more stage, the durable
-// restore of ADR-029 Amendment 4 and going live; it is not built here, and a
-// machine told to expect one refuses its approval until it is
-// (restoreStageNotBuilt).
+// restore of ADR-029 Amendment 4 and going live (an_approved_restore_goes_live.go,
+// ADR-029 Amendment 8); refused, it leaves the machine as it began and is not
+// spent.
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -41,6 +42,7 @@ import (
 	"identity-agent-core/backup"
 	"identity-agent-core/buildmode"
 	"identity-agent-core/drivers"
+	"identity-agent-core/foundingproof"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/ownership"
 	"identity-agent-core/recovery"
@@ -87,6 +89,7 @@ type restoreRun struct {
 	id, kind, origin, expiresAt string
 	expect                      restoreExpectation
 	header                      []byte
+	raw                         []byte
 	headerDigest                string
 	arch                        *backup.ArchiveFile
 	restoreKey                  kem.PrivateKey
@@ -99,6 +102,10 @@ type restoreRun struct {
 	// waitingSince is when an approval accepted began waiting for witnesses.
 	waitingSince time.Time
 	approval     *restoreApprovalBody
+	// handOver is the evidence a restore that goes live records an identity
+	// whose keys were handed to its owners with: gathered by the check, once
+	// every step of it has passed (handOverEvidence).
+	handOver *foundingproof.HandOver
 }
 
 type restoreRuns struct {
@@ -284,10 +291,15 @@ func (s *CoreServer) beginRestore(expect restoreExpectation, raw []byte) (*resto
 	if err != nil {
 		return nil, refusedAs("internal", "%v", err)
 	}
-	signing, err := secureenclave.BackupSigningPublicKey(s.DataDir)
+	signingKey, err := secureenclave.BackupSigningKey(s.DataDir)
 	if err != nil {
 		return nil, refusedAs("internal", "this machine cannot say what it signs with: %v", err)
 	}
+	signing := signingKey.Public().(ed25519.PublicKey)
+	// Kept with the exchange: a restore's import replaces the seed this key
+	// comes from, and its answers stay signed by the key its offer attested.
+	statusKey := append([]byte(nil), signingKey.Seed()...)
+	clear(signingKey)
 	id := make([]byte, 32)
 	_, _ = rand.Read(id)
 	run := &restoreRun{
@@ -298,8 +310,9 @@ func (s *CoreServer) beginRestore(expect restoreExpectation, raw []byte) (*resto
 		backupSigningKey: base64.StdEncoding.EncodeToString(signing), state: restoreStateOffered,
 	}
 	offerJSON, _ := json.Marshal(map[string]string{"purpose": run.kind, "origin": run.origin, "header_digest": headerDigest})
+	run.raw = raw
 	if err := s.DataStore.OfferRestoreExchange(store.FoundingExchange{ID: run.id, Kind: run.kind,
-		Offer: string(offerJSON), ExpiresAt: run.expiresAt, MachineAID: expect.Identifier}); err != nil {
+		Offer: string(offerJSON), ExpiresAt: run.expiresAt, MachineAID: expect.Identifier, StatusKey: statusKey}); err != nil {
 		if errors.Is(err, store.ErrAnotherKindOfExchange) || errors.Is(err, store.ErrExchangeLive) {
 			return nil, refusedAs("exchange_in_progress", "this machine holds another exchange")
 		}
@@ -417,11 +430,6 @@ func (s *CoreServer) handleRestoreApprove(w http.ResponseWriter, r *http.Request
 		writeRestoreRefusal(w, http.StatusUnprocessableEntity, rerr)
 		return
 	}
-	if run.kind != store.ExchangeKindBackupCheck {
-		writeRestoreRefusal(w, http.StatusNotImplemented, refusedAs("restore_stage_not_built",
-			"a restore that goes live is not built on this machine yet"))
-		return
-	}
 	if beforeTheApprovalMoves != nil {
 		beforeTheApprovalMoves()
 	}
@@ -441,10 +449,14 @@ func (s *CoreServer) handleRestoreApprove(w http.ResponseWriter, r *http.Request
 	}
 	run.state, run.approval, run.waitingSince = restoreStateOpening, &body, time.Now()
 	run.mu.Unlock()
-	// Spent from here: a check that a restart interrupts after its approval
+	// A check is spent from here: one a restart interrupts after its approval
 	// is not run again on this machine.
-	s.markTheCheckSpent()
-	go s.carryOnWithTheCheck(run, approval, sealed)
+	if run.kind == store.ExchangeKindBackupCheck {
+		s.markTheCheckSpent()
+	}
+	// Counted as the server's background work, so stopping the server waits
+	// for it rather than leaving it writing into the data directory.
+	s.inRestoreWork(func() { s.carryOnWithTheCheck(run, approval, sealed) })
 	writeJSONStatus(w, http.StatusAccepted, map[string]any{"state": restoreStateOpening})
 }
 
@@ -614,20 +626,70 @@ type parsedRecordEvent struct {
 	D  string          `json:"d"`
 	K  []string        `json:"k"`
 	Kt json.RawMessage `json:"kt"`
+	// B are an inception's witnesses; Br and Ba a rotation's cuts and adds.
+	B  []string `json:"b"`
+	Br []string `json:"br"`
+	Ba []string `json:"ba"`
 }
 
-// recordEvent reads a key event from a record: its event_json, or the
-// published bytes.
+// whatARestoreThatGoesLiveRefuses is what refuses a restore that goes live
+// for the key state at the tip of the identity's verified log, sn, before
+// anything is approved or written: an identity that names no witnesses, so
+// nothing outside the machine would hold its recovery rotation or show an
+// older archive or a second machine (no_witnesses); and an identity whose key
+// state holds more than one key, which a recovery rotation made with the
+// machine's key alone would drop or could not make (more_than_one_key).
+func whatARestoreThatGoesLiveRefuses(records []map[string]interface{}, sn string) *restoreRefusal {
+	want, err := strconv.ParseUint(sn, 16, 64)
+	if err != nil {
+		return refusedAs("archive_not_in_log", "no place %q in the identity's log", sn)
+	}
+	witnesses := map[string]bool{}
+	for _, rec := range records {
+		ev := recordEvent(rec)
+		at, err := strconv.ParseUint(ev.S, 16, 64)
+		if err != nil || at > want {
+			break
+		}
+		switch ev.T {
+		case "icp", "dip":
+			witnesses = map[string]bool{}
+			for _, b := range ev.B {
+				witnesses[b] = true
+			}
+		case "rot", "drt":
+			for _, b := range ev.Br {
+				delete(witnesses, b)
+			}
+			for _, b := range ev.Ba {
+				witnesses[b] = true
+			}
+		}
+	}
+	if len(witnesses) == 0 {
+		return refusedAs("no_witnesses", "the identity names no witnesses, so nothing outside the machine would hold its recovery")
+	}
+	if place, ok := placeInRecords(records, sn); ok && len(place.Keys) > 1 {
+		return refusedAs("more_than_one_key", "the identity's key state holds %d keys, and a restore rotates with the machine's alone", len(place.Keys))
+	}
+	return nil
+}
+
+// recordEvent reads a key event from a record: its published bytes, or, for a
+// record that carries none, its event_json.
 func recordEvent(rec map[string]interface{}) parsedRecordEvent {
 	var ev parsedRecordEvent
-	if js, ok := rec["event_json"].(string); ok && js != "" {
-		_ = json.Unmarshal([]byte(js), &ev)
-		return ev
-	}
-	if b64, ok := rec["raw_bytes_b64"].(string); ok {
+	// The signed bytes first: they are what the log's verification checked.
+	// The text a sender writes beside them is not, so a threshold read from it
+	// could be any the sender liked.
+	if b64, ok := rec["raw_bytes_b64"].(string); ok && b64 != "" {
 		if raw, err := base64.StdEncoding.DecodeString(b64); err == nil {
 			_ = json.Unmarshal(raw, &ev)
+			return ev
 		}
+	}
+	if js, ok := rec["event_json"].(string); ok && js != "" {
+		_ = json.Unmarshal([]byte(js), &ev)
 	}
 	return ev
 }
@@ -661,7 +723,7 @@ func placeInRecords(records []map[string]interface{}, sn string) (backup.KeyLogP
 // --- the check ---
 
 // carryOnWithTheCheck runs steps 6 to 8 of a check run and answers. Witnesses
-// that do not answer are waited for, up to restoreWitnessWait.
+// that do not answer are waited for, up to restoreCheckWitnessWait.
 func (s *CoreServer) carryOnWithTheCheck(run *restoreRun, approval *restoreApproval, sealed []byte) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -682,6 +744,10 @@ func (s *CoreServer) carryOnWithTheCheck(run *restoreRun, approval *restoreAppro
 			run.mu.Unlock()
 			time.Sleep(restoreWitnessRetry)
 			continue
+		}
+		if err == nil && run.kind == store.ExchangeKindRestoreIdentity {
+			s.goLive(run, approval, payload)
+			return
 		}
 		s.endTheCheck(run, err)
 		return
@@ -766,6 +832,11 @@ func (s *CoreServer) checkWhatItRestores(run *restoreRun, approval *restoreAppro
 	if run.kind == store.ExchangeKindRestoreIdentity && recordEvent(records[len(records)-1]).S != approval.WitnessedSN {
 		return refusedAs("log_not_as_approved", "the identity's witnesses hold events beyond the approved tip")
 	}
+	if run.kind == store.ExchangeKindRestoreIdentity {
+		if rr := whatARestoreThatGoesLiveRefuses(records, approval.WitnessedSN); rr != nil {
+			return rr
+		}
+	}
 	machineMsgs, err := drivers.SignedMessagesFromRecords(records)
 	if err != nil {
 		return refusedAs("not_this_identity", "%v", err)
@@ -776,6 +847,15 @@ func (s *CoreServer) checkWhatItRestores(run *restoreRun, approval *restoreAppro
 	}
 	if got := ownership.Check(ownership.Log{Messages: machineMsgs}, ownership.Log{Messages: ownerMsgs}, ownership.Options{}); !got.Owned() || got.Owner != approval.OwnerAID {
 		return refusedAs("not_owned", "%s: %s", got.Reason, got.Detail)
+	}
+	if run.kind == store.ExchangeKindRestoreIdentity {
+		h, err := s.handOverEvidence(m.IdentityAID, records, approval.OwnerAID, run.approval.Approvals[0].OwnerKEL)
+		if err != nil {
+			return refusedAs("not_this_identity", "%v", err)
+		}
+		run.mu.Lock()
+		run.handOver = h
+		run.mu.Unlock()
 	}
 
 	// Step 8, after decrypting: the archive is M's, made by the machine whose
@@ -825,11 +905,14 @@ func witnessedLogRefusal(err error) error {
 	var waiting *recovery.ErrWaitingForWitnesses
 	var owned *recovery.ErrOwnershipChangedSinceBackup
 	var dup *recovery.ErrDuplicitousHistory
+	var keysMoved *recovery.ErrKeysMovedSinceBackup
 	switch {
 	case errors.As(err, &waiting):
 		return refusedAs("witnesses_unreachable", "%v", err)
 	case errors.As(err, &owned):
 		return refusedAs("ownership_changed", "%v", err)
+	case errors.As(err, &keysMoved):
+		return refusedAs("keys_moved_since_this_backup", "%v", err)
 	case errors.As(err, &dup):
 		return refusedAs("duplicity", "%v", err)
 	}
@@ -844,6 +927,18 @@ func (s *CoreServer) restoreScratch(id string) string {
 
 // endTheCheck answers a check run, wipes what it held, and spends the machine.
 func (s *CoreServer) endTheCheck(run *restoreRun, err error) {
+	if run.kind == store.ExchangeKindRestoreIdentity {
+		// Only a check run is spent; a restore that goes live and is
+		// refused leaves the machine and its expectation as they were.
+		var refusal *restoreRefusal
+		if err != nil {
+			refusal = restoreRefusalOf(err)
+		} else {
+			refusal = refusedAs("internal", "a restore that goes live ended without going live")
+		}
+		s.endTheRestore(run.id, run, refusal)
+		return
+	}
 	state, code := restoreStatePassed, ""
 	if err != nil {
 		state, code = restoreStateRefused, codeOf(err)
@@ -990,12 +1085,11 @@ func (s *CoreServer) handleRestoreStatus(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "This question cannot be answered", err.Error())
 		return
 	}
-	key, err := secureenclave.BackupSigningKey(s.DataDir)
+	seed, err := s.restoreStatusKey(id)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "This machine cannot sign its answer", err.Error())
 		return
 	}
-	seed := key.Seed()
 	sig, err := signEventBytes(text, seed)
 	clear(seed)
 	if err != nil {
@@ -1014,8 +1108,14 @@ func (s *CoreServer) endRestoreExchangesLeftByARestart() {
 		return
 	}
 	_ = os.RemoveAll(filepath.Join(s.DataDir, "restore-scratch"))
+	// First every put-back a stop interrupted: it may put back the exchange's
+	// own record, so the exchange is read after it.
+	puttingBack := s.finishPuttingBack()
 	ex, err := s.DataStore.LiveExchange()
 	if err != nil || !isARestoreKind(ex.Kind) {
+		return
+	}
+	if s.resumeARestoreGoingLive(ex, puttingBack) {
 		return
 	}
 	state, code := restoreStateExpired, ""
@@ -1037,4 +1137,51 @@ func (s *CoreServer) markTheCheckSpent() {
 	if err := os.WriteFile(filepath.Join(s.DataDir, checkSpentMarker), []byte(time.Now().UTC().Format(time.RFC3339)), 0o600); err != nil {
 		log.Printf("[restore] could not record that this machine is spent: %v", err)
 	}
+}
+
+// handOverEvidence is what a restore that goes live gives the proof its
+// identity record is written behind (foundingproof.HandOver): records, the
+// identity's log as the check took it from its witnesses, with the receipts
+// those witnesses hold for it, asked for now; and the owner who approved the
+// restore, with that owner's log, whose signatures over the approval the
+// check has verified. An identity whose keys its machine handed to its owners
+// is recorded only where these bear the hand-over out; for any other identity
+// they are not read. Receipts that fall short are handed on as they are, and
+// judged there. Today no handed-over identity gets this far: the check above
+// refuses it first (foundingproof.HandOver says how), so the evidence is read
+// by nothing yet.
+func (s *CoreServer) handOverEvidence(aid string, records []map[string]interface{}, owner string, ownerLog []map[string]interface{}) (*foundingproof.HandOver, error) {
+	witnessed, err := signedEventsOfRecords(records)
+	if err != nil {
+		return nil, fmt.Errorf("the identity's witnessed log: %w", err)
+	}
+	approverLog, err := signedEventsOfRecords(ownerLog)
+	if err != nil {
+		return nil, fmt.Errorf("the owner identity's log: %w", err)
+	}
+	return &foundingproof.HandOver{Witnessed: witnessed, Receipts: s.askTheWitnesses(aid, records).Receipts,
+		Approver: owner, ApproverLog: approverLog}, nil
+}
+
+// signedEventsOfRecords is a verified log's records as signed events: each
+// event's bytes and every controller signature it carries.
+func signedEventsOfRecords(records []map[string]interface{}) ([]drivers.SignedEventBytes, error) {
+	out := make([]drivers.SignedEventBytes, 0, len(records))
+	for i, rec := range records {
+		rawB64, _ := rec["raw_bytes_b64"].(string)
+		raw, err := drivers.DecodeRawBytes(rawB64)
+		if err != nil || len(raw) == 0 {
+			return nil, fmt.Errorf("event %d carries no signed bytes", i)
+		}
+		var sigs []string
+		for _, sig := range drivers.RecordSignatures(rec) {
+			at, err := drivers.ReadControllerSignature(sig)
+			if err != nil {
+				return nil, fmt.Errorf("event %d: %w", i, err)
+			}
+			sigs = append(sigs, at.QB64)
+		}
+		out = append(out, drivers.SignedEventBytes{RawB64: base64.StdEncoding.EncodeToString(raw), Sigs: sigs})
+	}
+	return out, nil
 }

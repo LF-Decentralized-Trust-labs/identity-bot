@@ -105,6 +105,11 @@ type Corroboration struct {
 	// not hold) or it is the log of an identifier other than ownerAID. Nothing a
 	// witness says can corroborate a log that is not a log of that identifier.
 	Unverified string
+	// Receipts are the receipts the witnesses' copies carried, by event
+	// digest, as ReceiptsMet counted them. Each proves itself: a caller that
+	// must show the log was receipted to somebody else hands these on, and
+	// they are checked again there (drivers.WitnessingByEvent).
+	Receipts map[string][]drivers.WitnessReceipt
 	// Answers is one entry per designated witness that was asked, in the order
 	// the log designates them, so a caller can check what each one holds
 	// further than this does. A witness that could not be asked is not here
@@ -427,6 +432,7 @@ func corroborateThrough(client *http.Client, pool []BootstrapWitness, ownerAID s
 	}
 
 	out.ReceiptsMet, out.Unreceipted, out.Required = receiptsToThreshold(ownerAID, presented, receipts)
+	out.Receipts = receipts
 	if out.Required < 1 {
 		out.Required = 1
 	}

@@ -45,6 +45,48 @@ def same(what, got, want):
 
 # --- CESR ---------------------------------------------------------------------
 
+# The codes a machine refuses with (the contract's "Refusal codes", those a
+# machine gives), and which code each state may carry in an answer about an
+# exchange.
+MACHINE_CODES = {
+    "archive_too_large", "request_too_large", "archive_not_eligible", "archive_needs_more_than_an_owner",
+    "header_not_canonical", "exchange_in_progress", "offer_expired", "witnesses_unreachable",
+    "archive_not_in_log", "identity_signature_invalid", "not_the_machines_key", "ownership_changed",
+    "content_key_mismatch", "exchange_unknown", "already_approved_or_ended", "approvals_count",
+    "wrong_purpose", "text_mismatch", "not_the_expected_owner", "owner_log_invalid", "signature_invalid",
+    "not_owned", "log_not_as_approved", "ciphertext_mismatch", "sealed_key_mismatch", "archive_damaged",
+    "not_this_identity", "writer_key_not_derived", "seed_does_not_match_log", "duplicity", "no_room",
+    "interrupted", "internal", "check_machine_spent", "restore_by_approval_only", "abandoned",
+    "machine_holds_an_identity", "no_witnesses", "more_than_one_key", "keys_moved_since_this_backup",
+}
+# The codes a device refuses with, any of which a decline can carry; they
+# reach an answer about an exchange only as refused.
+DEVICE_CODES = {
+    "archive_not_eligible", "archive_needs_more_than_an_owner", "header_not_canonical", "origin_mismatch",
+    "offer_expired", "attestation_missing", "attestation_chain_invalid", "attestation_chain_unavailable",
+    "attestation_binding_mismatch", "debug_allowed", "measurement_not_accepted", "tcb_below_minimum",
+    "tcb_policy_missing", "not_an_owner", "owner_identity_given_up", "witnesses_unreachable",
+    "archive_not_in_log", "identity_signature_invalid", "not_the_machines_key", "ownership_changed",
+    "writer_key_mismatch", "still_running", "cannot_open", "content_key_mismatch", "declined", "internal",
+    "stop_not_confirmed", "no_witnesses", "more_than_one_key",
+}
+REFUSED_CODES = MACHINE_CODES | DEVICE_CODES
+
+
+def status_is_one_the_contract_gives(state, code, name):
+    allowed = {
+        "offered": {""}, "opening": {"", "witnesses_unreachable"},
+        # restoring carries witnesses_unreachable while it waits, or the code
+        # it was refused with while the machine puts back what it wrote
+        "restoring": {""} | MACHINE_CODES, "live": {""}, "passed": {""},
+        "refused": REFUSED_CODES, "expired": {""}, "unknown": {""},
+    }
+    if state not in allowed:
+        fail("status %s: no such state %r" % (name, state))
+    if code not in allowed[state]:
+        fail("status %s: %r is not a code %s carries" % (name, code, state))
+
+
 def qb64(code, raw):
     pad = (3 - len(raw) % 3) % 3
     text = base64.urlsafe_b64encode(b"\0" * pad + raw).decode().rstrip("=")
@@ -469,6 +511,7 @@ def main():
     machine = Ed25519PrivateKey.from_private_bytes(seeds["machine_backup_ed25519"])
     machine_pub = machine.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     for s in v["restore_status"]:
+        status_is_one_the_contract_gives(s["fields"]["state"], s["fields"]["code"], s["name"])
         same("status %s" % s["name"], one_form(s["fields"]).decode(), s["text"])
         same("status key", base64.b64decode(s["key"]), machine_pub)
         if not verify_0b(s["text"].encode(), s["signature"], s["key"]):

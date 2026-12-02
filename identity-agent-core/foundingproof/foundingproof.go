@@ -18,6 +18,7 @@
 package foundingproof
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
@@ -31,6 +32,7 @@ import (
 	"identity-agent-core/devicekind"
 	"identity-agent-core/drivers"
 	"identity-agent-core/iacrypto"
+	"identity-agent-core/ownership"
 	"identity-agent-core/ownkeys"
 )
 
@@ -41,6 +43,17 @@ const Code = "seed_does_not_make_this_key"
 // here does not derive the key the identity names, in either of the two ways
 // Check accepts. Why is wrapped around it.
 var ErrSeedDoesNotMakeThisKey = errors.New("the root seed stored here does not make this identity's key")
+
+// ErrHandOverNotBorneOut is wrapped, beside ErrSeedDoesNotMakeThisKey, around
+// a refusal of an identity whose log does show its keys handed to its owners
+// by this seed, where the restore does not bear the hand-over out: there is
+// no restore an owner approved, the log is not the witnesses' whole and
+// receipted, or the approver is not an owner now.
+var ErrHandOverNotBorneOut = errors.New("the hand-over the log shows is not borne out by an approved restore")
+
+func handOverRefused(format string, args ...any) error {
+	return fmt.Errorf("%w: %w: %s", ErrSeedDoesNotMakeThisKey, ErrHandOverNotBorneOut, fmt.Sprintf(format, args...))
+}
 
 func refused(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrSeedDoesNotMakeThisKey, fmt.Sprintf(format, args...))
@@ -62,6 +75,57 @@ type Inputs struct {
 	// salt where it has one.
 	Index int
 	Salt  []byte
+	// HandOver is what the second case is accepted with: the evidence of a
+	// restore an owner approved. Nil everywhere else, and then the second
+	// case is refused, whatever the log shows.
+	HandOver *HandOver
+}
+
+// HandOver is the evidence a restore by an owner's approval gives the check,
+// for an identity whose keys its machine handed to its owners. The log alone
+// shows that the stored seed made the machine's keys up to the hand-over; it
+// does not show that the log is the whole of it, or that whoever approved the
+// restore is an owner now. These do.
+//
+// No route reaches the check of this evidence today. A restore by an owner's
+// approval refuses a handed-over identity before anything is written: an
+// archive made after the hand-over carries no identity signature by a key the
+// machine holds, so it is refused as soon as it is handed to the machine
+// (archive_not_eligible), and one made before
+// it is refused when the machine reads the witnessed log, whose events beyond
+// the archive move the keys from the seed's to other keys
+// (keys_moved_since_this_backup).
+// Every other restore
+// gives no evidence, so the second case is refused there. The route that
+// would reach it, in which the owners sign the rotation that names the new
+// machine's key, is not built. The evidence and its check are kept so that
+// route has them to use.
+type HandOver struct {
+	// Witnessed is the identity's key log as the machine took it when it read
+	// the witnesses: the archive's own events followed by the events the
+	// witnesses showed beyond them, each as signed. It is not the bytes each
+	// witness served. What binds it to the witnesses is Receipts and the
+	// check that the log checked is this log, whole.
+	//
+	// Receipts are the witnesses' receipts of its events, by event digest.
+	// Each proves itself, whenever it is checked, against the witness keys
+	// the log designates at that event: a receipt from any other key, or a
+	// second receipt from one witness, does not count towards a threshold.
+	// Every establishment event must carry them to the threshold it set.
+	// That the log is whole comes from the read itself: the machine asks the
+	// witnesses for anything further, and refuses a restore whose witnesses
+	// hold events beyond the tip the owner approved. It holds at the moment of
+	// that read, and of the witnesses the machine could find in its registry.
+	Witnessed []drivers.SignedEventBytes
+	Receipts  map[string][]drivers.WitnessReceipt
+	// Approver is the owner identity that approved the restore, and
+	// ApproverLog its key log, each event as signed. The approval's own
+	// signatures are checked against that log by the exchange that carried
+	// it; this check asks whether the identity's log, in its newest state,
+	// names the approver as an owner, and whether the approver's log anchors
+	// that (ADR-087 decision 3).
+	Approver    string
+	ApproverLog []drivers.SignedEventBytes
 }
 
 // Proof is what Check answers: that the stored seed makes the identity's key,
@@ -150,19 +214,31 @@ func (p Proof) Events() int { return p.events }
 //     seed's is taken only on a machine, whose owners are brought in
 //     alongside its own key.
 //
-//  2. The keys were handed to the owners, and the log proves it. Both must
-//     hold: (a) the stored seed made the identity up to the hand-over: every
-//     establishment event from the founding to the one immediately before the
-//     ownership-change rotation names one key, the seed's, at consecutive
-//     generations, and commits to the seed's next; and (b) that rotation is
-//     the very next establishment event, reveals the key the seed derives
-//     next, carries that key's signature, and commits to no key of the
-//     seed's. Every event after it is signed by the keys the one before
-//     committed to, which verifying the log established.
+//  2. The keys were handed to the owners, and the log proves it. It is
+//     accepted only on a machine that waits to be owned, inside a restore an
+//     owner approved (in.HandOver), and only where all four of these hold:
+//     (a) the log is the one the identity's witnesses hold, whole, and every
+//     establishment event of it carries its witnesses' receipts to its
+//     threshold (HandOver.holdsFor); (b) the stored seed made the machine's
+//     keys the log listed: every establishment event from the founding to the
+//     one immediately before the ownership-change rotation names one key, the
+//     seed's, at consecutive generations, and commits to the seed's next, and
+//     that rotation is the very next establishment event, reveals the key the
+//     seed derives next, carries that key's signature, and commits to no key
+//     of the seed's; (c) every event after it is signed by the keys the one
+//     before committed to, which verifying the log established; and (d) the
+//     owner who approved the restore is named an owner by the log's newest
+//     establishment event, and the owner's own log anchors that
+//     (HandOver.holdsFor).
 //     "The log holds a rotation to keys this seed does not make" is not
-//     enough: that is true of every identity that is not this device's. A
-//     person's device never holds such an identity, so there this case is
-//     never accepted.
+//     enough: that is true of every identity that is not this device's. Nor
+//     is the log alone. The hand-over rotation is signed by the key the seed
+//     derives next, and whoever holds a backup holds the seed: they can make
+//     a hand-over to keys of their own that passes (b) and (c). Only (a) and
+//     (d) stop it: the witnesses must hold that log, and an owner named in it
+//     now must approve. A person's device never holds such an identity, so
+//     there this case is never accepted. No route gives the evidence today
+//     (HandOver), so this case is refused on every route.
 //
 // A front end only, and a core told no kind, hold no identity: refused.
 func Check(in Inputs) (Proof, error) {
@@ -281,7 +357,7 @@ func Check(in Inputs) (Proof, error) {
 			if len(before.ev.Keys) != 1 || before.ev.Keys[0] != key {
 				continue
 			}
-			// (a) The seed's key was the one key in force, committed to the
+			// (b) The seed's key was the one key in force, committed to the
 			// seed's next.
 			if commits, err := keys.committedToBy(before.ev, g); err != nil || !commits {
 				continue
@@ -297,7 +373,8 @@ func Check(in Inputs) (Proof, error) {
 				continue
 			}
 			// (b) The very next establishment event reveals the seed's next
-			// key, is signed by it, and commits to no key of the seed's.
+			// key, is signed by it, and commits to no key of the seed's. (c)
+			// holds of every event after it: the log verified.
 			next, err := keys.public(g + 1)
 			if err != nil {
 				return Proof{}, refused("a key could not be derived from the stored seed: %v", err)
@@ -326,6 +403,14 @@ func Check(in Inputs) (Proof, error) {
 							"handed to its owners, and does not commit to that key's successor", in.AID)
 					}
 				}
+			}
+			// (a) and (d): only inside a restore an owner approved.
+			if in.HandOver == nil {
+				return Proof{}, handOverRefused("the log of %s shows its keys handed to its owners, which is "+
+					"accepted only inside a restore an owner of it approved", in.AID)
+			}
+			if err := in.HandOver.holdsFor(in.AID, in.Log); err != nil {
+				return Proof{}, err
 			}
 			proof.generation = g + 1
 			// Handed over once an event after the ownership change stands:
@@ -715,4 +800,62 @@ func aFixtureMadeInThisTestBinary(in Inputs) (Proof, bool) {
 		}
 	}
 	return p, true
+}
+
+// holdsFor refuses, with ErrSeedDoesNotMakeThisKey, a hand-over the restore's
+// evidence does not bear out: (a) the log checked is not the witnessed log,
+// whole, receipted at every establishment event to its threshold; or (d) the
+// approver is not an owner of the identity now, by both logs.
+func (h *HandOver) holdsFor(aid string, log []drivers.SignedEventBytes) error {
+	// (a) The witnessed log, whole: event for event the log checked, and no
+	// event more. A log the witnesses hold further is not this one cut short.
+	if len(h.Witnessed) != len(log) {
+		return handOverRefused("the log of %s checked holds %d events and its witnesses hold %d: a hand-over is "+
+			"accepted only on the log the witnesses hold, whole", aid, len(log), len(h.Witnessed))
+	}
+	raws := make([][]byte, len(log))
+	for i := range log {
+		mine, err1 := base64.StdEncoding.Strict().DecodeString(log[i].RawB64)
+		theirs, err2 := base64.StdEncoding.Strict().DecodeString(h.Witnessed[i].RawB64)
+		if err1 != nil || err2 != nil || !bytes.Equal(mine, theirs) {
+			return handOverRefused("event %d of the log of %s checked is not the event its witnesses hold there", i, aid)
+		}
+		raws[i] = mine
+	}
+	rows := drivers.WitnessingByEvent(drivers.ValidateKELInput{AID: aid, RawEvents: raws, Receipts: h.Receipts})
+	for i, raw := range raws {
+		ev, err := keri.ParseEvent(raw)
+		if err != nil {
+			return handOverRefused("event %d of the log of %s cannot be read: %v", i, aid, err)
+		}
+		if !ev.Establishment() {
+			continue
+		}
+		row, ok := rows[ev.SAID]
+		if !ok || !row.Known || !row.Met || len(row.Designated) == 0 || row.Threshold < 1 {
+			return handOverRefused("the establishment event at %d of the log of %s is not receipted by its witnesses "+
+				"to the threshold it set", ev.SN, aid)
+		}
+	}
+
+	// (d) The approver is an owner now: the identity's log, in its newest
+	// state, names it, and its own log anchors the event it entered by.
+	if h.Approver == "" || len(h.ApproverLog) == 0 {
+		return handOverRefused("the restore names no owner who approved it")
+	}
+	machine, err := drivers.StoredLogMessages(log)
+	if err != nil {
+		return handOverRefused("the log of %s cannot be read: %v", aid, err)
+	}
+	owner, err := drivers.StoredLogMessages(h.ApproverLog)
+	if err != nil {
+		return handOverRefused("the log of the owner who approved the restore cannot be read: %v", err)
+	}
+	got := ownership.Check(ownership.Log{Messages: machine, Receipts: h.Receipts}, ownership.Log{Messages: owner},
+		ownership.Options{})
+	if !got.Owned() || got.Owner != h.Approver || got.Machine != aid {
+		return handOverRefused("%s, who approved the restore, is not an owner of %s now (%s: %s)", h.Approver, aid,
+			got.Reason, got.Detail)
+	}
+	return nil
 }

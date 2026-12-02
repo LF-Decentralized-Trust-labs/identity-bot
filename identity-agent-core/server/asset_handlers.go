@@ -217,6 +217,9 @@ func (s *CoreServer) reviveAssetIdentities() {
 	if s.assetHandler == nil || s.KeriDriver == nil {
 		return
 	}
+	if s.aRestoreIsGoingLive() {
+		return // revived when the restore goes live
+	}
 	assets, err := s.assetHandler.Store.ListAssets()
 	if err != nil {
 		log.Printf("[identity-agent-core] the assets cannot be listed to be revived: %v", err)

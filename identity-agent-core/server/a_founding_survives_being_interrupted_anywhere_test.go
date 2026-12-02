@@ -578,6 +578,8 @@ func TestAMachineFoundedAgainIsRecordedAsTheNewFounding(t *testing.T) {
 func aBootstrapWitness(t *testing.T) *ownerLogWitness {
 	t.Helper()
 	w := &ownerLogWitness{peer: startPeer(t, "witness")}
+	// It keeps the address records it is sent, as a witness does.
+	w.peer.core.DataStore = w.peer.store
 	r := chi.NewRouter()
 	w.peer.core.mountWitnessRoutes(r)
 	r.Get("/health", func(rw http.ResponseWriter, _ *http.Request) {

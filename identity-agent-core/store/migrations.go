@@ -1434,6 +1434,12 @@ ALTER TABLE founding_exchanges ADD COLUMN kind TEXT NOT NULL DEFAULT 'founding';
 ALTER TABLE founding_exchanges ADD COLUMN refusal TEXT NOT NULL DEFAULT '';
 `},
 	{
+		Version:     67,
+		Description: "A restore keeps the key its offer was attested with, so its answers stay signed by it after the import replaces the seed it came from",
+		SQL: `
+ALTER TABLE founding_exchanges ADD COLUMN status_key BLOB;
+`},
+	{
 		Version:     68,
 		Description: "An alert's kind is part of what identifies it, and one presented log has one open alert against its rival",
 		SQL: `
@@ -1496,6 +1502,25 @@ DELETE FROM watcher_alert_ack WHERE alert_id NOT IN (SELECT id FROM duplicity_al
 CREATE UNIQUE INDEX IF NOT EXISTS idx_duplicity_alerts_open_fork
     ON duplicity_alerts(aid, sequence_num, our_digest, their_digest)
     WHERE kind = 'duplicity' AND COALESCE(resolved, 0) = 0;
+`},
+	{
+		Version:     69,
+		Description: "An owner's device keeps what it approved a machine to restore, so it learns the outcome after it restarts",
+		SQL: `
+-- ADR-029 Amendment 8. Public values only: no content key, nothing secret.
+-- A row is removed once the device has learned the outcome, or once it is
+-- older than a restore can take.
+CREATE TABLE IF NOT EXISTS restore_approvals (
+    exchange_id        TEXT PRIMARY KEY,
+    identity_aid       TEXT NOT NULL,
+    owner_aid          TEXT NOT NULL,
+    origin             TEXT NOT NULL,
+    backup_signing_key TEXT NOT NULL,
+    archive_made_at    TEXT NOT NULL DEFAULT '',
+    measurement        TEXT NOT NULL DEFAULT '',
+    development        INTEGER NOT NULL DEFAULT 0,
+    approved_at        TEXT NOT NULL
+);
 `},
 }
 

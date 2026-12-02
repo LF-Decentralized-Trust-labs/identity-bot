@@ -25,18 +25,36 @@ import (
 // reached at its own origin, that has been told nothing yet.
 type aCheckWorld struct {
 	machine, owner, fresh *CoreServer
+	founded               *foundingMachine
+	wit                   *ownerLogWitness
 	freshSrv              *httptest.Server
 	ownerSeed             []byte
 	aid, ownerAID         string
 	archive               []byte
+	// patience is how long the test waits, at its end, for the work a
+	// restore started on the fresh machine.
+	patience time.Duration
+}
+
+// waitsForItsWork waits, when the test ends and before its directories go,
+// for the work a restore on s started, up to *patience.
+func waitsForItsWork(t *testing.T, s *CoreServer, patience *time.Duration) {
+	t.Cleanup(func() {
+		done := make(chan struct{})
+		go func() { s.restoreWork().Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(*patience):
+		}
+	})
 }
 
 func aCheckOfABackup(t *testing.T) *aCheckWorld {
 	t.Helper()
 	aMachineThatMayFound(t)
 	w := &aCheckWorld{}
-	m, _, ownerSeed := aMachineFoundedByExchangeWithItsOwner(t, &w.owner)
-	w.machine, w.ownerSeed = m.CoreServer, ownerSeed
+	m, wit, ownerSeed := aMachineFoundedByExchangeWithItsOwner(t, &w.owner)
+	w.machine, w.ownerSeed, w.founded, w.wit = m.CoreServer, ownerSeed, m, wit
 	w.aid = w.machine.thisIdentityAgentsIdentifier()
 	x, err := w.owner.ownerIdentityOf(w.aid)
 	if err != nil {
@@ -51,6 +69,12 @@ func aCheckOfABackup(t *testing.T) *aCheckWorld {
 	}
 	w.freshSrv = httptest.NewServer(w.fresh.buildRouter())
 	t.Cleanup(w.freshSrv.Close)
+	// The fresh machine is reached at its origin and knows it, as one set up
+	// behind its own address does.
+	fm := &foundingMachine{CoreServer: w.fresh, srv: w.freshSrv}
+	fm.knowsItsAddress(t)
+	w.patience = 60 * time.Second
+	waitsForItsWork(t, w.fresh, &w.patience)
 
 	w.owner.localOwnerSecret = testOwnerSecret
 	stub := make([]byte, secureenclave.MeasurementSize)
@@ -537,22 +561,6 @@ func TestAFloodOfOfferReadsLeavesTheFirstNonce(t *testing.T) {
 	}
 	if state, code := w.settled(t, id); state != restoreStatePassed {
 		t.Fatalf("the check ended %s (%s)", state, code)
-	}
-}
-
-// A machine told to expect a restore that goes live refuses its approval,
-// until that stage is built.
-func TestARestoreThatGoesLiveIsNotBuiltYet(t *testing.T) {
-	w := aCheckOfABackup(t)
-	deviceGoesOnWithARestoreForATest = true
-	t.Cleanup(func() { deviceGoesOnWithARestoreForATest = false })
-	w.told(t, store.ExchangeKindRestoreIdentity)
-	id, body := w.lookedAndSigned(t)
-	if st, out := w.approve(t, body); st != http.StatusNotImplemented || out["code"] != "restore_stage_not_built" {
-		t.Fatalf("a restore that goes live: %d %v", st, out)
-	}
-	if state, _ := w.status(t, id); state != restoreStateOffered {
-		t.Fatalf("the exchange is %s", state)
 	}
 }
 

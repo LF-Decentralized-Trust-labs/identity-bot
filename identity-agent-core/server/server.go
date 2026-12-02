@@ -1270,6 +1270,9 @@ func (s *CoreServer) buildRouterOf(addons []Addon, extras []func(chi.Router)) ch
 	// A locked identity answers only the lock routes, before anything else
 	// looks at the request (the_lock.go).
 	r.Use(s.refuseWhileLocked)
+	// A machine restoring an identity answers nothing as it until the
+	// restore goes live (an_approved_restore_goes_live.go).
+	r.Use(s.refuseWhileRestoring)
 	r.Use(s.refuseWhatBelongsToTheAgent(r))
 	r.Use(s.authorize(r))
 

@@ -66,6 +66,22 @@ func (e *ErrOwnershipChangedSinceBackup) Error() string {
 		"Restore a backup made after that event", e.At, e.Digest)
 }
 
+// ErrKeysMovedSinceBackup refuses a restore whose identity's witnessed log,
+// after the backup was made, moves the identity's keys from the ones the
+// backup's seed makes to other keys: a rotation, signed by the seed's next
+// key, that names keys the seed does not make beside the seed's, followed by
+// an establishment event that names none of the seed's. This machine cannot
+// hold those keys. Who holds them is not checked.
+type ErrKeysMovedSinceBackup struct {
+	At int `json:"at"`
+}
+
+func (e *ErrKeysMovedSinceBackup) Error() string {
+	return fmt.Sprintf("the witnessed log moves this identity's keys from the ones this backup's seed makes "+
+		"to other keys at event %d, after this backup was made; this machine cannot hold them, and does not "+
+		"check who does", e.At)
+}
+
 // ErrRestoreCannotFinish refuses for good a restore whose identity's
 // witnesses cannot be found in enough number ever to answer. It is final, not
 // a wait: the person abandons the restore (Service.Abandon).
@@ -174,6 +190,15 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 	s.mu.Unlock()
 	aid := sess.IdentityAID
 
+	// A restore by approval past its import is carried on only while this
+	// machine still holds what it imported: one whose put-back began, by
+	// hand or by a stop part-way through, is not finished from what is left.
+	if sess.ApprovedTip != "" && s.Store != nil {
+		if held, err := s.Store.GetIdentity(); err != nil || held == nil || held.AID != aid {
+			return nil, ErrIdentityNotHeld
+		}
+	}
+
 	if sess.Stage == StageWritten {
 		if s.AdoptWitnessedLog != nil {
 			beyond, err := s.AdoptWitnessedLog(aid)
@@ -200,8 +225,11 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 	}
 
 	s.mu.Lock()
-	rotated := rec.Session.RotationDone
+	rotated, approved := rec.Session.RotationDone, rec.Session.ApprovedTip != ""
 	s.mu.Unlock()
+	if approved && !rotated {
+		return nil, ErrKeyNotHeldHere
+	}
 	if rotated && s.RotationReceipted != nil {
 		held, why, err := s.RotationReceipted(aid)
 		if err == nil && !held {
@@ -262,7 +290,28 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 func isARefusal(err error) bool {
 	var owned *ErrOwnershipChangedSinceBackup
 	var cannot *ErrRestoreCannotFinish
-	return errors.As(err, &owned) || errors.As(err, &cannot)
+	var moved *ErrLogNotAsApproved
+	var keysMoved *ErrKeysMovedSinceBackup
+	return errors.As(err, &owned) || errors.As(err, &cannot) || errors.As(err, &moved) || errors.As(err, &keysMoved) ||
+		errors.Is(err, ErrKeyNotHeldHere) || errors.Is(err, ErrIdentityNotHeld)
+}
+
+// ErrIdentityNotHeld refuses to carry on a restore by approval past its
+// import on a machine that no longer holds the identity it imported.
+var ErrIdentityNotHeld = errors.New("this machine no longer holds the identity this restore imported")
+
+// ErrKeyNotHeldHere refuses a restore by an owner's approval whose identity's
+// key in force is not one this machine derives: the rotation it must make
+// cannot be made.
+var ErrKeyNotHeldHere = errors.New("this machine does not hold the restored identity's key, so it cannot make the rotation a restore by approval makes")
+
+// ErrLogNotAsApproved is a restore by an owner's approval whose identity's
+// log, at the rotation, does not end where the owner approved: something
+// still acts as the identity.
+type ErrLogNotAsApproved struct{ Approved, Tip string }
+
+func (e *ErrLogNotAsApproved) Error() string {
+	return fmt.Sprintf("the identity's log ends at %s, and its owner approved a restore from %s", e.Tip, e.Approved)
 }
 
 // passOrRetry passes a wait or a refusal on as it is, and makes anything else
@@ -343,6 +392,12 @@ func (s *Service) rotateTheRestoredIdentity(sessionID string, rec *sessionRecord
 	from := rec.Session.RotateFrom
 	s.mu.Unlock()
 	result := s.rotationMadeFrom(aid, from)
+	s.mu.Lock()
+	approved := rec.Session.ApprovedTip
+	s.mu.Unlock()
+	if result == nil && approved != "" && s.tipOf(aid) != approved {
+		return &ErrLogNotAsApproved{Approved: approved, Tip: s.tipOf(aid)}
+	}
 	if result == nil {
 		if tip := s.tipOf(aid); tip != "" && tip != from {
 			s.mu.Lock()
@@ -356,6 +411,12 @@ func (s *Service) rotateTheRestoredIdentity(sessionID string, rec *sessionRecord
 	if result == nil {
 		made, err := s.RotateRestored(aid)
 		if errors.Is(err, ErrKeyHeldElsewhere) {
+			if approved != "" {
+				// A restore by approval rotates with the key the archive's
+				// seed derives, here; a key that is not here means the seed
+				// held is not the identity's.
+				return ErrKeyNotHeldHere
+			}
 			return nil
 		}
 		var waiting *ErrWaitingForWitnesses

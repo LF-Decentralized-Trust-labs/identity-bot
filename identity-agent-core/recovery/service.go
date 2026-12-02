@@ -108,6 +108,14 @@ type Session struct {
 	// RotateFrom is the digest of the tip the restore's rotation is made
 	// from, written before it is made.
 	RotateFrom string `json:"rotate_from,omitempty"`
+	// ApprovedTip is, for a restore by an owner's approval, the digest of the
+	// tip of the identity's witnessed log the owner approved. The recovery
+	// rotation is made from that tip and no other.
+	ApprovedTip string `json:"approved_tip,omitempty"`
+	// PuttingBack is, for a restore by approval being ended, the code it was
+	// refused with, written before anything is put back. A session so marked
+	// is never carried on: a restart finishes putting it back.
+	PuttingBack string `json:"putting_back,omitempty"`
 }
 
 // VerifyRequest opens and validates an archive without persisting state.
@@ -478,7 +486,7 @@ func (s *Service) GetSession(id string) (*Session, error) {
 	defer s.mu.Unlock()
 	rec, ok := s.sessions[id]
 	if !ok {
-		return nil, fmt.Errorf("recovery session not found")
+		return nil, ErrNoSuchSession
 	}
 	sess := rec.Session
 	// A finished session keeps the state it finished in. This ran
@@ -505,7 +513,11 @@ func (s *Service) RecordRotation(sessionID string, result RotationResult) (*Sess
 	rec, ok := s.sessions[sessionID]
 	if !ok {
 		s.mu.Unlock()
-		return nil, fmt.Errorf("recovery session not found")
+		return nil, ErrNoSuchSession
+	}
+	if rec.Session.ApprovedTip != "" {
+		s.mu.Unlock()
+		return nil, ErrDrivenByItsExchange
 	}
 	s.Rotation.MarkCompleted(sessionID, result)
 	rec.Session.RotationDone = true
@@ -544,7 +556,11 @@ func (s *Service) Cancel(sessionID string) (*Session, error) {
 	rec, ok := s.sessions[sessionID]
 	if !ok {
 		s.mu.Unlock()
-		return nil, fmt.Errorf("recovery session not found")
+		return nil, ErrNoSuchSession
+	}
+	if rec.Session.ApprovedTip != "" {
+		s.mu.Unlock()
+		return nil, ErrDrivenByItsExchange
 	}
 	if rec.Session.State == SessionActivated {
 		s.mu.Unlock()
@@ -685,7 +701,11 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 	rec, ok := s.sessions[sessionID]
 	if !ok {
 		s.mu.Unlock()
-		return nil, fmt.Errorf("recovery session not found")
+		return nil, ErrNoSuchSession
+	}
+	if rec.Session.ApprovedTip != "" {
+		s.mu.Unlock()
+		return nil, ErrDrivenByItsExchange
 	}
 	// One activation at a time. Two at once would each import the archive and
 	// each rotate, so the second is refused while the first runs.
@@ -831,6 +851,17 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 	if sess.IdentityAID != "" && restoredAID != sess.IdentityAID {
 		return nil, fmt.Errorf("those words open a different identity than the one this recovery started for")
 	}
+	return s.activateOpened(sessionID, rec, payload, restoredAID)
+}
+
+// activateOpened is an activation once its archive is open: the duress
+// policy, the witnessed log, the import and the stages after it. A restore by
+// a phrase reaches it from Activate, and a restore by an owner's approval from
+// RestoreApproved, so both take one path.
+func (s *Service) activateOpened(sessionID string, rec *sessionRecord, payload *RestoredPayload, restoredAID string) (*Session, error) {
+	s.mu.Lock()
+	sess := rec.Session
+	s.mu.Unlock()
 
 	// The third gate. Whether this person is acting freely, which neither the
 	// phrase nor an authentication provider can answer — somebody being forced
@@ -871,6 +902,10 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 		}
 	}
 
+	// A restore by an owner's approval begins on a machine that holds a root
+	// seed of its own and no identity: its offer was signed with a key
+	// derived from that seed. Act 3 sets aside what that seed made and a
+	// refused restore puts it back, so the machine counts as fresh.
 	fresh := s.nothingHereIsLostByPuttingBack()
 	s.mu.Lock()
 	rec.Session.State = SessionActivating
@@ -1048,7 +1083,7 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 	if err := s.restoreWhatBackupsNeed(payload, checked, machineSeed); err != nil {
 		return err
 	}
-	kept, err := s.restoreTheDatabase(checked)
+	kept, err := s.restoreTheDatabase(checked, payload.handOver)
 	if err != nil {
 		return err
 	}
@@ -1177,7 +1212,8 @@ func (s *Service) recordTheRestoredIdentity(payload *RestoredPayload, heldBefore
 	// and refused by it.
 	log, logErr := store.SignedLogOf(payload.KelEvents)
 	proof, err := foundingproof.Check(foundingproof.Inputs{Kind: s.Kind, Seed: seed, AID: payload.Identity.AID,
-		Log: log, Index: payload.Identity.DerivationIndex, Salt: payload.Identity.FoundingSalt})
+		Log: log, Index: payload.Identity.DerivationIndex, Salt: payload.Identity.FoundingSalt,
+		HandOver: payload.handOver})
 	if err != nil {
 		if logErr != nil {
 			return fmt.Errorf("save identity: %w: %v", err, logErr)
@@ -1498,7 +1534,7 @@ func unpackTheDatabase(path string, raw []byte) error {
 // and carries across everything the parsed sections do not know about.
 //
 // See SQLiteStore.ImportSnapshot for why this is not simply a file write.
-func (s *Service) restoreTheDatabase(checked *checkedPayload) (int, error) {
+func (s *Service) restoreTheDatabase(checked *checkedPayload, handOver *foundingproof.HandOver) (int, error) {
 	if checked.databasePath == "" {
 		return 0, nil
 	}
@@ -1513,7 +1549,8 @@ func (s *Service) restoreTheDatabase(checked *checkedPayload) (int, error) {
 	if err != nil && !errors.Is(err, secureenclave.ErrNoRootSeed) {
 		return 0, fmt.Errorf("the root seed could not be read to check the restored identity against: %w", err)
 	}
-	report, err := sqlStore.ImportSnapshotProving(checked.databasePath, store.SeedAndKind{Seed: seed, Kind: s.Kind})
+	report, err := sqlStore.ImportSnapshotProving(checked.databasePath, store.SeedAndKind{Seed: seed, Kind: s.Kind,
+		HandOver: handOver})
 	return report.ContactLogsKept, err
 }
 

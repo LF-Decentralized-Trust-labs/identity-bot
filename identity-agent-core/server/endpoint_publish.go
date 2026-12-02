@@ -110,6 +110,17 @@ func (s *CoreServer) PublishEndpointLocation(ctx context.Context, aid, address s
 	if err != nil {
 		return err
 	}
+	return s.signAndSendEndpointRecord(ctx, aid, origin, seed)
+}
+
+// signAndSendEndpointRecord signs an endpoint record for aid naming origin
+// with seed, and sends it to aid's witnesses. Every address this Identity
+// Agent publishes, for a pairwise identity or for its own restored one
+// (publishOwnAddress), goes through here.
+func (s *CoreServer) signAndSendEndpointRecord(ctx context.Context, aid, origin string, seed []byte) error {
+	if s.WitnessService == nil {
+		return fmt.Errorf("witness service unavailable — nowhere to publish")
+	}
 	record, err := endpointrecord.Sign(aid, origin, issueTimeFor(aid), seed)
 	if err != nil {
 		return err
@@ -131,6 +142,12 @@ func (s *CoreServer) PublishEndpointLocation(ctx context.Context, aid, address s
 // stop and look elsewhere.
 func (s *CoreServer) onRelayEndpointChanged(aid string) func(url string, active bool) {
 	return func(url string, active bool) {
+		if s.aRestoreIsGoingLive() {
+			// Not as an identity a restore is still bringing back: the address
+			// it publishes is its own, once it goes live.
+			log.Printf("[endpoint] not publishing an address for %s while a restore goes live", aid)
+			return
+		}
 		ctx := s.AppCtx
 		if ctx == nil {
 			ctx = context.Background()

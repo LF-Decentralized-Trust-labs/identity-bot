@@ -11,6 +11,7 @@
 **Amended:** 2026-11-30 — Amendment 5: an owner seals each Identity Agent it owns to a key of that owner identity's own, found again from the recovery phrase alone (see "Amendment 5, 2026-11-30: a key for each owner identity" at the end)
 **Amended:** 2026-11-30 — Amendment 6: an Identity Agent with owners is restored onto a new machine by an owner's approval from the owner's own device, which opens its slot and sends the content key only to a machine whose hardware vouches for the key it is sent to; the archive carries the identity's signature, where its key log stood, and a commitment to the content key; the same exchange, run as a check, restores and wipes (see "Amendment 6, 2026-11-30: an owner's device approves a restore onto a new machine" at the end)
 **Amended:** 2026-12-01 — Amendment 7: the machine reads the identity's witnessed log after it decrypts the archive, from the archive's own log; the owner's device reads it from the inception it checked at founding; a check run unpacks only on a sealed volume and otherwise stays in memory; a development build says when firmware was not checked (see "Amendment 7, 2026-12-01: where the witnessed log is read from, and where a check keeps its scratch" at the end)
+**Amended:** 2026-12-01 — Amendment 8: a restore by an owner's approval goes live: what the machine does after its checks, what it does not answer until then, what the owner's device believes, and the limits of the whole exchange, each with its kind (see "Amendment 8, 2026-12-01: a restore by approval goes live, and its limits" at the end)
 **Amended:** 2026-12-01 — Amendment 9: a device with no owner whose root seed is not the one a recovery phrase produces writes a backup only that device opens, and says so; a seed a device made for itself gives way to the phrase's while nothing depends on it (see "Amendment 9, 2026-12-01: a root device whose seed is its own" at the end)
 **Amended:** 2026-12-01 — Amendment 10: a root seed reaches a device by one of three acts and nothing else makes or replaces one; the core is told what kind of device it runs on before it starts; an identity is first recorded only where the stored seed makes its key; what a backup status may say depends on the kind of device, and a backup only its writer could open is not written. It supersedes parts of Amendment 9 (see "Amendment 10, 2026-12-01: where a root seed may come from, and where an identity may be recorded" at the end)
 
@@ -277,7 +278,8 @@ can refuse without writing has passed: the approval, both logs, the archive's or
 seed's keys, ownership not changed, and the contacts check. Then the restore of Amendment 4 runs: the
 import is written, staged, on the machine's sealed volume, and the recovery rotation is made and
 receipted after it. Between the import and the receipts the machine does not answer as M or publish
-an address (a requirement on the implementation, not yet true of the code). A restore that cannot finish there waits and resumes, or is abandoned by X's signature
+an address: it answers only the restore's own routes, its health and the recovery session routes
+(Amendment 8). A restore that cannot finish there waits and resumes, or is abandoned by X's signature
 (ADR-050 Amendment 2), which puts back the empty machine. The content key is held in memory only and
 is not needed again once the import has begun.
 
@@ -307,7 +309,8 @@ phrase, as before.
 
 **When the old machine still answers,** the device refuses a restore. It cannot tell a stopped machine
 from one a network attacker hides, so this is a probe, not a proof. Where the device holds no address
-for M and finds none signed by M, it says it cannot check, and the person must say M is stopped.
+for M, it says it cannot check, and the person must say M is stopped; it does not yet look for the
+newest address M signed (Amendment 8, limit 8).
 
 **Which machine the owner meant.** The device proves the machine is genuine, runs accepted software
 on accepted firmware, and is reached at the origin the person is shown. It cannot tell one genuine
@@ -401,6 +404,150 @@ level at or above a minimum", without saying what a device does whose list names
 
 The contract, `identity-agent-core/contracts/recovery/recovery-exchange.md`, states the order and the
 codes.
+
+## Amendment 8, 2026-12-01: a restore by approval goes live, and its limits
+
+### Decision
+
+- **After every check a check run makes,** a restore with the role `restore_identity` takes the one
+  path every restore takes (Amendment 4, ADR-061 Amendment 2): the witnessed log installed, the
+  archive imported, the recovery rotation, its receipts. The rotation is made from the tip of the
+  identity's witnessed log the owner approved, and from no other: a log that ends elsewhere by then
+  is refused (`log_not_as_approved`).
+- **Until the witnesses hold the rotation with receipts to its threshold,** the machine answers as
+  nobody: every route but the restore's own, its health and the recovery session routes answers 503,
+  it publishes no address (its own, or a pairwise identity's when a URL relay reports a change), and
+  it takes no backup. A machine that already holds an identity when the restore would begin is
+  refused (`machine_holds_an_identity`) and left as it is.
+- **Before it answers `live` it checks what that says:** it holds the identity the exchange was for
+  and its key, the identity's log holds the rotation made from the approved tip (the approval is
+  kept with the exchange), and the witnesses hold it with receipts. Then it publishes its address,
+  signed by the identity (ADR-062), answers `live`, and only then makes a new archive sealed to the
+  owners, so the archive holds no live exchange. A restore never imports an exchange that was live
+  where its archive was made.
+- **Only the exchange carries the restore on.** The machine's recovery routes refuse to finish,
+  cancel or record a rotation for its session. An owner may abandon it there: what it wrote is put
+  back and the exchange is refused `abandoned`.
+- **A restore refused at any step after the approval writes its code beside the restore before
+  anything is put back,** then puts back whatever its import wrote, so the machine is as it began: no
+  identity, and the root seed of its own it held before. The exchange ends refused only once the
+  machine is so; until then it stays `restoring` with its code, and the machine answers as nobody. A
+  machine that stops part-way through a put-back finishes it when it starts, whether or not the
+  exchange's own record survived. A refused restore is not spent and leaves the machine's
+  expectation as it was (ADR-034 Amendment 3); only a restore that goes live takes it. The
+  expectation is held in memory, so after a restart whoever set the machine up tells it again.
+- **A restart carries a restore on from where it stopped.** Past the import it carries on, since the
+  content key is not needed again; part-way through the import it puts back what was written and is
+  refused `interrupted`; finished and not yet marked live, it goes live once the checks before
+  `live` pass, waiting for witnesses that cannot be asked for as long as it runs. It stays
+  `restoring`, refused, only where a fact of the machine fails (limit 19); a finished restore is
+  never refused once nothing is left to put back. Before the import the
+  exchange ends, since the content key is held in memory only. The restore's session is named by its
+  exchange, so a restart finds it by the exchange alone.
+- **The answers about a restore stay signed by the key its offer was attested with,** kept with the
+  exchange after the import replaces the seed it came from, and after the exchange ends `live`. An
+  exchange that ends any other way erases it: the seed it comes from is still the machine's, or has
+  been put back.
+- **The owner's device records where the restored identity now runs,** what that hardware reported it
+  runs, and that the hardware proved itself (not for a development report), in place of what it held
+  for the lost machine, or as a new record where it held none. What it approved is kept on its store,
+  public values only, so it learns the outcome after it restarts.
+- **The owner's device** refuses while the identity proves its key at the address the device holds
+  for it (`still_running`), and says when it holds none, so the person must say it has stopped; it
+  sends no approval until they do (`stop_not_confirmed`). It
+  believes `live` only once the new address proves the identity's key in force, read again from the
+  identity's witnesses, and then moves its record of the identity there.
+- **A restore that goes live is refused for two key states,** by the device before it approves and by
+  the machine before it writes: an identity whose key state at the tip names no witnesses
+  (`no_witnesses`), and one whose key state holds more than one key (`more_than_one_key`).
+- **Any single owner restores,** as the Decision says. The approval request carries exactly one
+  approval.
+
+### Limits
+
+Each limit says which kind it is: a known fix not built yet, accepted by design, or no fix known.
+
+1. **One owner's approval is enough.** With more than one owner, one owner's approval alone restores
+   the identity onto a machine of that owner's choosing. *Known fix, not built:* each owner's slot
+   holds a share of the content key, so that a threshold of owners' approvals is needed to open it.
+2. **A machine that is stolen and still running.** It keeps the identity's root seed and founding
+   salt. It can block a restore by answering as the identity, and after a restore it can derive the
+   keys the recovery rotation put in force and sign as the identity. *Known fix, not built:* a
+   restored identity moves to keys derived through a new founding salt held only by the new machine.
+3. **"Still running" is a probe.** A network attacker can hide an address that still answers, and
+   nothing proves a machine is gone. *Accepted by design:* the probe stops the ordinary mistake, and
+   limit 2's fix is what ends a machine that comes back.
+4. **The owner's device cannot tell one genuine machine from another** (Amendment 6, gap 1).
+   Somebody else's genuine rented machine passes every check; its renter gains custody of the
+   identity's machine. *Known fix, not built:* the provider's signed statement naming the owner's
+   signed request and the machine it rented.
+5. **Somebody with the hardware in their hands.** The minimum firmware level refuses firmware with
+   published flaws; an unpublished flaw or a physical attack on memory is not refused. *No fix known*
+   within the exchange.
+6. **The minimum firmware level is not yet read from the signed measurement list,** so a production
+   device refuses every restore and check (`tcb_policy_missing`). *Known fix, not built:* the list
+   carries the minimum beside each measurement.
+7. **A device with no record of the owner identity it holds for the identity** refuses
+   (`not_an_owner`). *Known fix, not built:* finding the owner identity again from the seed alone
+   (ADR-087, "The way out"), and reading the identity's inception from its witnesses in place of the
+   record of the founding the device kept, which the device checks the archive against.
+8. **A device with no address recorded for the identity** cannot ask whether it still runs, and asks
+   the person. *Known fix, not built:* reading the newest address the identity signed from its
+   witnesses.
+9. **What is decrypted is wiped, but the memory is not locked,** so swap is not prevented (Amendment
+   7). *Known fix, not built:* locked memory for the decrypted archive.
+10. **Off a sealed volume a check reads the archive's database by its header only** (Amendment 7).
+    *Accepted by design:* nothing of the plaintext goes to unencrypted disk.
+11. **The new archive after a restore is made on the machine,** not sent anywhere: where the machine
+    backs up to is not restored and must be given again (Amendment 4). *Accepted by design.*
+12. **An address that could not be published** leaves the identity live with its old address still
+    published until it is published again; the owner's device follows the origin it approved.
+    *Known fix, not built:* publishing again until a witness holds it.
+13. **Witnesses that do not answer for 24 hours** end the restore refused, and what its import wrote is
+    put back. *Accepted by design:* the identity's history must be read before anything is restored.
+    A restore refused after its rotation reached any witness has still rotated the identity: the
+    rotation stays with those witnesses, and the next restore of the same archive adopts it, since the
+    archive's seed derives its keys. Where fewer witnesses than the threshold hold it, the witnesses
+    no longer agree on the identity's log, and every later restore waits on them, since nothing sends
+    that rotation on to the rest. *Known fix, not built:* a restore that finds a rotation of its own
+    seed held by some witnesses sends it on to the others, as an owner's log is sent until its
+    witnesses hold it whole.
+14. **An older archive can be restored.** Somebody who holds an older valid archive of the identity
+    can hand it to the machine; where the device has seen no newer one, nothing says a newer one
+    exists, and the identity's data goes back to that date (deleted things return) while its key
+    history is current (Amendment 6). *Known fix, not built:* the identity anchors each archive's
+    header digest in its key log, so the device reads the newest from the witnessed log.
+15. **The offer can be read until it attests no more.** The machine attests at most 16 nonces for an
+    exchange, so anybody who learns the exchange identifier can read the offer 16 times and stop the
+    owner's device from getting a report until the offer expires. *Known fix, not built:* a read of
+    the offer needs a secret carried only in the code the machine shows, beside the exchange
+    identifier.
+16. **An identity that names no witnesses is not restored by approval** (`no_witnesses`): nothing
+    outside the machine would hold its recovery rotation, and nothing shows an older archive, a
+    second machine, or a rotation the old machine made. *Known fix, not built:* restore it on an
+    explicit statement by the owner, shown in the consent, that the identity has stopped and this is
+    its newest archive, or once the identity anchors its archives' digests in its key log (limit 14).
+17. **Work an add-on runs is not held while a restore goes live.** From the import to `live` the
+    machine answers only the restore's own routes, its health and the recovery session routes; it
+    anchors nothing, sends nothing of the identity's log but the restore's rotation, publishes no
+    address, takes no backup, revives no asset identity, and holds back the work a start begins for
+    the identity until the restore goes live. An add-on a downstream build includes that was already
+    running when the import began runs on, and may read the restored identity. *Known fix, not
+    built:* the identity is kept apart, out of the store the rest of the Identity Agent reads, until
+    it goes live.
+18. **An identity whose key state holds its owners' keys is not restored by approval**
+    (`more_than_one_key`). The recovery rotation is made with the machine's key alone. Run against
+    the key engine, it is refused where the owners' commitments must also be opened, and is added,
+    dropping the owners' keys from the key state, where the machine's commitment alone meets the next
+    threshold. *Known fix, not built:* the recovery rotation is prepared on the machine and co-signed
+    by the owners through prepare and commit, as the ceremony that added them was.
+19. **A finished restore whose machine no longer holds what live announces stays `restoring`.**
+    Where the machine does not hold the identity, its key, or the rotation from the approved tip once
+    nothing is left to put back, it answers as nobody and is neither live nor refused, and only
+    erasing its store frees it. *Known fix, not built:* keep the import's record until the exchange
+    ends, so such a machine can still be put back.
+
+The contract, `identity-agent-core/contracts/recovery/recovery-exchange.md`, states the codes.
 
 ## Amendment 9, 2026-12-01: a root device whose seed is its own
 
@@ -554,11 +701,20 @@ is given the stored seed, the identity's key log and the kind of device, and acc
   founding salt where it has one, the key the log's newest establishment event names, and that
   event commits to the key the seed derives next.
 - *The keys were handed to the owners, and the log proves it.* Only on a machine that waits to be
-  owned. The seed made every key of the identity from its founding to the key in force
-  immediately before the hand-over. The hand-over is the very next establishment event, is signed
-  by the key the seed derives next, and commits to none of the seed's keys. "The log holds a
-  rotation to keys this seed does not make" is not enough: that is true of every identity that is
-  not this machine's.
+  owned, and only inside a restore an owner approved (Amendment 6), which gives the check its
+  evidence. Four things must hold. (a) The log is the one the identity's witnesses hold, whole,
+  and every establishment event carries its witnesses' receipts to its threshold: a log cut short
+  before a later change fails here. (b) The seed made every key of the identity from its founding
+  to the key in force immediately before the hand-over, and the hand-over is the very next
+  establishment event, is signed by the key the seed derives next, and commits to none of the
+  seed's keys. (c) Every event after it is signed by the keys the one before committed to. (d) The
+  owner who approved the restore is named an owner by the log's newest establishment event, and
+  that owner's own log anchors it (ADR-087 decision 3). "The log holds a rotation to keys this
+  seed does not make" is not enough: that is true of every identity that is not this machine's.
+  Nor is the log alone: the hand-over is signed by the key the seed derives next, which whoever
+  holds a backup holds, so (b) and (c) pass for a hand-over they make to keys of their own. Only
+  (a) and (d) stop it. No route gives the check that evidence today, so this case is refused on
+  every route (see "Limits").
 
 Every route an identity arrives by writes through it: a founding the front end signs, a founding
 the core signs, a machine founded by an exchange, a restore (including the identity row a restored
@@ -697,10 +853,26 @@ Each says which kind it is.
 - **The check of the words against the seed (decision 8) compares two things the same front end
   sent.** It catches a mistake, and not a front end that means to deceive. *Accepted by design:* a
   front end a person runs acts as that person.
-- **The second case of decision 3 checks the log it is given, not that the witnesses hold the same
-  log, and not who approved.** A log cut short before a later change of owners would pass. *A fix
-  is known and not built:* the restore an owner approves reads the witnessed log whole and checks
-  that the approving owner is an owner in its newest state.
+- **An identity whose machine handed its keys to its owners is not restored onto a new machine by
+  any route.** The second case of decision 3 is accepted only with the evidence of a restore an
+  owner approved, and that restore refuses such an identity before it writes anything: an archive
+  made after the hand-over is not eligible (`archive_not_eligible`), and one made before it is
+  refused when the machine reads the witnessed log, whose events beyond the archive move the keys
+  from the ones the archive's seed makes to other keys (`keys_moved_since_this_backup`). An
+  earlier form of this decision accepted such an identity on any restore onto a machine, on its
+  log alone. *A fix is known and not built:* a restore in which the owners sign the rotation that
+  names the new machine's key, which gives decision 3 its evidence.
+- **A restored Identity Agent witnesses with the witnessing key it had before, and its log signer
+  goes on signing with the key it had before.** Both are derived from the root seed the archive
+  carries. A witness promises to receipt only the first event it sees at each place. What it saw
+  first is in the identity database, which the archive carries, so a restored witness holds it only
+  up to the moment the archive was made: an event it receipted after that it no longer holds, and
+  it could receipt a conflicting one at the same place with the same key. Two restores of one
+  archive would both witness, and both sign the log, as the same keys. *A fix is known and not
+  built:* a restore draws new bytes for the witnessing key and the log signer, so the restored
+  Identity Agent is a new witness, which anybody who named the old one replaces, and a new log
+  signer whose first entry names the last entry of the old one it holds. Until then, a machine that
+  witnesses for other identities is not to be restored from a backup: nothing in the code stops it.
 - **An Identity Agent with owners learns that an owner's device opened one of its backups only
   when it is itself restored by that owner.** The machine that wrote a backup is not yet told when
   an owner opens one in a check, so its status stays "written, not yet opened by an owner". *A fix

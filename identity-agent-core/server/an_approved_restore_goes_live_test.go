@@ -1,0 +1,181 @@
+package server
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"identity-agent-core/backup"
+	"identity-agent-core/store"
+)
+
+// settledLive waits for a restore that goes live to end.
+func (w *aCheckWorld) settledLive(t *testing.T, id string) (string, string) {
+	t.Helper()
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		if state, code := w.status(t, id); state != restoreStateOpening && state != restoreStateRestoring {
+			return state, code
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("the restore did not settle")
+	return "", ""
+}
+
+// An owner restores an Identity Agent whose machine is lost onto a fresh
+// machine, through the real routes: the machine checks everything a check run
+// checks, restores the identity, makes the recovery rotation from the tip the
+// owner approved, waits for its witness's receipt, and answers live; the
+// owner's device finds the identity's key proved at the new address and moves
+// its record there. The identity is the same, signing with keys its restored
+// seed derives through its founding salt.
+func TestAnOwnerRestoresAnIdentityOntoAFreshMachine(t *testing.T) {
+	w := aCheckOfABackup(t)
+	w.founded.srv.Close() // the old machine is lost
+	if code := w.told(t, store.ExchangeKindRestoreIdentity); code != http.StatusOK {
+		t.Fatalf("expect: %d", code)
+	}
+	code, id := w.begun(t)
+	st, consent := w.looked(t, code)
+	if st != http.StatusOK {
+		t.Fatalf("the device refused the restore: %d %v", st, consent)
+	}
+	if consent["purpose"] != restoreRoleRestore {
+		t.Fatalf("the consent does not say this is a restore that goes live: %v", consent)
+	}
+	if st, out := callRestore(t, w.owner.buildRouter(), local("POST", "/api/restore/device/approve",
+		jsonOf(map[string]string{"look_id": consent["look_id"].(string)}))); st != http.StatusAccepted {
+		t.Fatalf("approve: %d %v", st, out)
+	}
+	if state, c := w.settledLive(t, id); state != restoreStateLive {
+		t.Fatalf("the restore ended %s (%s)", state, c)
+	}
+	if got := w.fresh.thisIdentityAgentsIdentifier(); got != w.aid {
+		t.Fatalf("the fresh machine holds %q, want %q", got, w.aid)
+	}
+	signsThroughItsSalt(t, w.fresh)
+	rotatedOnceByTheRestore(t, w.machine, w.fresh)
+	if held := w.wit.holds(t, w.aid); len(held) != 2 {
+		t.Fatalf("the witness holds %d events, want the inception and the recovery rotation", len(held))
+	}
+
+	st, out := callRestore(t, w.owner.buildRouter(), local("POST", "/api/restore/device/outcome", jsonOf(map[string]string{"exchange_id": id})))
+	if st != http.StatusOK || out["state"] != restoreStateLive {
+		t.Fatalf("the device was not told the identity is live: %d %v", st, out)
+	}
+	if got := w.owner.recordedAddressOf(w.aid); got != w.freshSrv.URL {
+		t.Fatalf("the device's record of the identity is at %q, want %q", got, w.freshSrv.URL)
+	}
+}
+
+// The device refuses a restore while the identity still answers at the
+// address it holds for it.
+func TestTheDeviceRefusesARestoreWhileTheIdentityStillAnswers(t *testing.T) {
+	w := aCheckOfABackup(t)
+	w.told(t, store.ExchangeKindRestoreIdentity)
+	code, _ := w.begun(t)
+	if st, out := w.looked(t, code); st != http.StatusUnprocessableEntity || out["code"] != "still_running" {
+		t.Fatalf("a restore while the identity still answers: %d %v", st, out)
+	}
+}
+
+// While a restore is going live the machine proves no key as the identity,
+// and answers nothing but the restore's own routes.
+func TestNothingIsProvedAsTheIdentityWhileItIsRestored(t *testing.T) {
+	w := aCheckOfABackup(t)
+	w.told(t, store.ExchangeKindRestoreIdentity)
+	_, id := w.begun(t)
+	if err := w.fresh.DataStore.MoveExchange(id, store.ExchangeOffered, restoreStateRestoring); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	w.fresh.buildRouter().ServeHTTP(rec, httptest.NewRequest("GET", "/api/identity/proof?aid="+w.aid+"&origin=https://x.example&challenge=c", strings.NewReader("")))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("a key was proved while the identity is being restored: %d %s", rec.Code, rec.Body)
+	}
+	// Nothing else answers as the identity either, whoever asks; the
+	// restore's own routes do.
+	for _, r := range []*http.Request{
+		local("GET", "/api/identity", ""),
+		local("POST", "/api/backup/trigger", "{}"),
+		local("GET", "/api/contacts", ""),
+		httptest.NewRequest("POST", "/didcomm", strings.NewReader("{}")),
+		httptest.NewRequest("GET", "/.well-known/did.json", nil),
+	} {
+		rec := httptest.NewRecorder()
+		w.fresh.buildRouter().ServeHTTP(rec, r)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("%s %s answered %d while the identity is being restored", r.Method, r.URL.Path, rec.Code)
+		}
+	}
+	if state, _ := w.status(t, id); state == "" {
+		t.Fatal("the restore's own status route did not answer")
+	}
+}
+
+// Two-party checks, through the real routes. A stranger's device that holds no
+// owner identity of this identity reads the code and is refused before it
+// releases anything. A machine whose setter named a stranger's owner identity
+// as the one to expect takes that stranger's correctly signed approval only
+// as far as opening the key: the stranger cannot open the identity's backup,
+// so the restore is refused and the machine holds nothing.
+func TestAStrangerNamingSomebodyElsesIdentityIsRefused(t *testing.T) {
+	w := aCheckOfABackup(t)
+	w.founded.srv.Close()
+	stranger, _ := ownerFromThePhrase(t)
+	stranger.localOwnerSecret = testOwnerSecret
+	acceptsThatBox(stranger)
+	stranger.MinimumTCB = w.owner.MinimumTCB
+
+	// A stranger's device reads the owner's code.
+	w.told(t, store.ExchangeKindRestoreIdentity)
+	code, id := w.begun(t)
+	st, out := callRestore(t, stranger.buildRouter(), local("POST", "/api/restore/device/look", jsonOf(map[string]string{"code": code})))
+	if st != http.StatusUnprocessableEntity || out["code"] != "not_an_owner" {
+		t.Fatalf("a stranger's device: %d %v", st, out)
+	}
+	callRestore(t, w.fresh.buildRouter(), httptest.NewRequest("POST", "/api/restore/cancel",
+		strings.NewReader(jsonOf(map[string]string{"claim_token": "tok-check", "exchange_id": id}))))
+	resetExpectedClaimForTest()
+
+	// A machine told to expect the stranger's owner identity.
+	xs, _, err := stranger.mintAnIdentityToClaimAMachineWith(machineKindOrganisation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	callRestore(t, w.fresh.buildRouter(), httptest.NewRequest("POST", "/api/provisioning/expect",
+		strings.NewReader(jsonOf(map[string]string{"claim_token": "tok-check", "owner_aid": xs,
+			"expect": store.ExchangeKindRestoreIdentity, "identifier": w.aid, "origin": w.freshSrv.URL}))))
+	_, id = w.begun(t)
+	nonce := randomB64url()
+	offer, err := fetchRestoreOffer(w.freshSrv.URL, id, nonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _, rerr := judgeTheOffer(*offer, time.Now())
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	x, _, _ := stranger.DataStore.MachineOwnerIdentity(xs)
+	look := &restoreLook{origin: w.freshSrv.URL, offer: *offer, manifest: *m, owner: x,
+		contentKey: make([]byte, 32), witnessed: backupPlace(m.KelSN, m.KelSAID)}
+	look.offer.nonce = nonce
+	body, err := stranger.sealAndSign(look)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, out := w.approve(t, body); st != http.StatusAccepted {
+		t.Fatalf("the stranger's correctly signed approval was not even checked: %d %v", st, out)
+	}
+	if state, c := w.settledLive(t, id); state != restoreStateRefused || c != "content_key_mismatch" {
+		t.Fatalf("the stranger's restore ended %s (%s)", state, c)
+	}
+	if id, _ := w.fresh.DataStore.GetIdentity(); id != nil {
+		t.Fatal("a stranger's approval left an identity on the machine")
+	}
+}
+
+func backupPlace(sn, said string) backup.KeyLogPlace { return backup.KeyLogPlace{SN: sn, SAID: said} }

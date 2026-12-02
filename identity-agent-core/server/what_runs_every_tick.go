@@ -31,6 +31,9 @@ func (s *CoreServer) keepAnchoring(stop <-chan struct{}) {
 
 // tick is what runs every anchorTick.
 func (s *CoreServer) tick() {
+	if s.aRestoreIsGoingLive() {
+		return // nothing is anchored, adopted or witnessed as an identity not yet live
+	}
 	if _, err := s.anchorRecord(); err != nil && !errors.Is(err, errKeyElsewhere) {
 		log.Printf("[record] anchoring: %v", err)
 	}

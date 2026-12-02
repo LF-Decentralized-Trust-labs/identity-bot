@@ -59,6 +59,10 @@ var ErrFirstIdentityNotProved = fmt.Errorf("%w: no proof was given for this iden
 type SeedAndKind struct {
 	Seed []byte
 	Kind devicekind.Kind
+	// HandOver is the evidence of a restore an owner approved, which an
+	// identity whose keys were handed to its owners is recorded with
+	// (foundingproof.HandOver). Nil for every other restore.
+	HandOver *foundingproof.HandOver
 }
 
 // heldIdentifier is the identifier of the identity recorded, or empty.

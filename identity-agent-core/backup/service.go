@@ -170,12 +170,15 @@ var ErrBeingFounded = errors.New("this Identity Agent is not founded yet, and ta
 var FoundingGate sync.RWMutex
 
 // BeingFounded reports whether this Identity Agent is not founded: it holds
-// no identity of its own, or a founding exchange that has not ended.
+// no identity of its own, or an exchange of any kind that has not ended. A
+// restore going live holds the identity before it is the identity's to back
+// up, and a copy of its database taken then would carry the live exchange to
+// whichever machine restores it.
 func (s *Service) BeingFounded() bool {
 	if s.Store == nil {
 		return false
 	}
-	if _, err := s.Store.LiveFoundingExchange(); err == nil {
+	if _, err := s.Store.LiveExchange(); !errors.Is(err, store.ErrNoSuchExchange) {
 		return true
 	}
 	id, err := s.Store.GetIdentity()

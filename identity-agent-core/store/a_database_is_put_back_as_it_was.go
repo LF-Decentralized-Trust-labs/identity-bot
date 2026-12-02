@@ -12,11 +12,13 @@ import (
 var ErrSnapshotHoldsAnIdentity = errors.New("a database is put back only from a snapshot that holds no identity")
 
 // PutBack makes this database hold exactly what the snapshot at path held:
-// every row of every table is removed, then the snapshot is brought in as a
-// restore brings one in (ImportSnapshot). It is how an abandoned restore
-// leaves the database as it found it, from a snapshot taken before it wrote
-// anything. The schema history is kept, and a table a virtual table stores
-// itself in is emptied through that virtual table, never directly.
+// every row of every table is removed and the snapshot brought in as a restore
+// brings one in, in one transaction, so nobody reading the database ever finds
+// it emptied and not yet filled, and a put-back that fails leaves it as it was.
+// It is how an abandoned restore leaves the database as it found it, from a
+// snapshot taken before it wrote anything. The schema history is kept, and a
+// table a virtual table stores itself in is emptied through that virtual
+// table, never directly.
 //
 // The identity record is not emptied and copied like the rest, since it is
 // written only behind proof (the_first_identity_record_needs_proof.go). A
@@ -35,14 +37,23 @@ func (s *SQLiteStore) PutBack(path string) error {
 	if err != nil {
 		return fmt.Errorf("put the database back: %w", err)
 	}
-	defer conn.Close()
 	before, err := identifierInSnapshot(ctx, conn, path)
+	conn.Close()
 	if err != nil {
 		return err
 	}
 	if before != "" {
 		return fmt.Errorf("%w: the snapshot to put back holds %s, so nothing was put back", ErrSnapshotHoldsAnIdentity, before)
 	}
+	// Every row, the exchanges still live included: this is this machine's
+	// own database as it was.
+	return s.importSnapshot(path, SeedAndKind{}, &ImportReport{}, true)
+}
+
+// emptyEveryTable removes every row of every table of main, in tx, but the
+// schema history and the tables a virtual table stores itself in. The
+// identity record goes by removeTheIdentityRecordOfARestorePutBack.
+func emptyEveryTable(ctx context.Context, conn *sql.Conn, tx *sql.Tx) error {
 	objects, err := objectsIn(ctx, conn, "main")
 	if err != nil {
 		return err
@@ -57,11 +68,6 @@ func (s *SQLiteStore) PutBack(path string) error {
 	if err != nil {
 		return err
 	}
-	tx, err := conn.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("put the database back: %w", err)
-	}
-	defer tx.Rollback()
 	for _, o := range objects {
 		if o.kind != "table" || shadow[o.name] || o.name == "identity_schema_migrations" {
 			continue
@@ -76,11 +82,7 @@ func (s *SQLiteStore) PutBack(path string) error {
 			return fmt.Errorf("empty %s: %w", o.name, err)
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("put the database back: %w", err)
-	}
-	conn.Close()
-	return s.ImportSnapshot(path)
+	return nil
 }
 
 // removeTheIdentityRecordOfARestorePutBack removes the identity record an

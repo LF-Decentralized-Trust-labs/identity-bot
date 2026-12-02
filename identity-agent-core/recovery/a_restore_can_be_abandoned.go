@@ -101,7 +101,13 @@ func (s *Service) Abandon(id string) error {
 	rec, ok := s.sessions[id]
 	if !ok {
 		s.mu.Unlock()
-		return fmt.Errorf("recovery session not found")
+		return ErrNoSuchSession
+	}
+	if rec.Session.ApprovedTip != "" {
+		// Its exchange learns of it from what the machine then holds
+		// (abandoned).
+		s.mu.Unlock()
+		return s.EndApproved(id, AbandonedByAnOwner)
 	}
 	if s.activating[id] {
 		s.mu.Unlock()
@@ -116,6 +122,15 @@ func (s *Service) Abandon(id string) error {
 		return &ErrCannotAbandon{Why: "this machine held an identity before this restore began, " +
 			"and abandoning could remove what was here"}
 	}
+	if err := s.putBack(id); err != nil {
+		return err
+	}
+	return s.endSession(id)
+}
+
+// putBack puts back everything an import replaced, from what was kept just
+// before it wrote anything.
+func (s *Service) putBack(id string) error {
 	dir := s.beforeDir(id)
 	raw, err := os.ReadFile(filepath.Join(dir, "record.json"))
 	var kept whatTheImportReplaced
@@ -124,15 +139,6 @@ func (s *Service) Abandon(id string) error {
 	}
 	if err != nil {
 		return fmt.Errorf("what this restore replaced cannot be read, so nothing was put back: %w", err)
-	}
-	if kept.Database {
-		sqlStore, ok := s.Store.(*store.SQLiteStore)
-		if !ok {
-			return fmt.Errorf("the identity database cannot be put back here")
-		}
-		if err := sqlStore.PutBack(filepath.Join(dir, "identity.db")); err != nil {
-			return fmt.Errorf("put the identity database back: %w", err)
-		}
 	}
 	for _, rel := range kept.Existed {
 		body, err := os.ReadFile(filepath.Join(dir, "files", rel))
@@ -148,11 +154,18 @@ func (s *Service) Abandon(id string) error {
 			return fmt.Errorf("remove %s: %w", rel, err)
 		}
 	}
-	s.mu.Lock()
-	delete(s.sessions, id)
-	s.mu.Unlock()
-	s.Rotation.Forget(id)
-	s.forgetSession(id)
+	// The database last: the root seed and the files are put back first, so
+	// a database that cannot be put back never leaves this machine holding the
+	// restored identity's seed.
+	if kept.Database {
+		sqlStore, ok := s.Store.(*store.SQLiteStore)
+		if !ok {
+			return fmt.Errorf("the identity database cannot be put back here")
+		}
+		if err := sqlStore.PutBack(filepath.Join(dir, "identity.db")); err != nil {
+			return fmt.Errorf("put the identity database back: %w", err)
+		}
+	}
 	// The root seed that was here before is back. What the act that replaced
 	// a machine's own seed set aside is taken up again, and then whatever
 	// this process derived from the restored seed, or loaded under it, is
@@ -164,5 +177,15 @@ func (s *Service) Abandon(id string) error {
 	if s.TheRootSeedChanged != nil {
 		s.TheRootSeedChanged()
 	}
-	return os.RemoveAll(dir)
+	return nil
+}
+
+// endSession forgets a session and what was kept for it.
+func (s *Service) endSession(id string) error {
+	s.mu.Lock()
+	delete(s.sessions, id)
+	s.mu.Unlock()
+	s.Rotation.Forget(id)
+	s.forgetSession(id)
+	return os.RemoveAll(s.beforeDir(id))
 }

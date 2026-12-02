@@ -121,6 +121,60 @@ type FoundingExchange struct {
 	EndedAt    string
 	// Refusal is the stable code an exchange that ended refused ended with.
 	Refusal string
+	// StatusKey is, for a restore, the seed of the Ed25519 key its offer was
+	// attested with, which signs every answer about it.
+	StatusKey []byte
+}
+
+// RestoreApproval is what an owner's device keeps of a restore it approved a
+// machine to make: public values only, enough to ask the machine what became
+// of it and to record where the identity then runs.
+type RestoreApproval struct {
+	ExchangeID, IdentityAID, OwnerAID, Origin, BackupSigningKey string
+	ArchiveMadeAt, Measurement, ApprovedAt                      string
+	Development                                                 bool
+}
+
+// KeepRestoreApproval keeps what a device approved; the same exchange again
+// replaces it.
+func (s *SQLiteStore) KeepRestoreApproval(a RestoreApproval) error {
+	dev := 0
+	if a.Development {
+		dev = 1
+	}
+	_, err := s.db.Exec(`INSERT OR REPLACE INTO restore_approvals (exchange_id, identity_aid, owner_aid, origin,
+		backup_signing_key, archive_made_at, measurement, development, approved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.ExchangeID, a.IdentityAID, a.OwnerAID, a.Origin, a.BackupSigningKey, a.ArchiveMadeAt, a.Measurement, dev, a.ApprovedAt)
+	if err != nil {
+		return fmt.Errorf("could not keep what was approved: %w", err)
+	}
+	return nil
+}
+
+// RestoreApprovalOf is what this device approved for an exchange, or
+// ErrNoSuchExchange.
+func (s *SQLiteStore) RestoreApprovalOf(id string) (*RestoreApproval, error) {
+	var a RestoreApproval
+	var dev int
+	err := s.db.QueryRow(`SELECT exchange_id, identity_aid, owner_aid, origin, backup_signing_key, archive_made_at,
+		measurement, development, approved_at FROM restore_approvals WHERE exchange_id = ?`, id).Scan(&a.ExchangeID,
+		&a.IdentityAID, &a.OwnerAID, &a.Origin, &a.BackupSigningKey, &a.ArchiveMadeAt, &a.Measurement, &dev, &a.ApprovedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNoSuchExchange
+	}
+	if err != nil {
+		return nil, fmt.Errorf("could not read what was approved: %w", err)
+	}
+	a.Development = dev == 1
+	return &a, nil
+}
+
+// ForgetRestoreApprovals forgets what was approved for an exchange, and every
+// approval made before olderThan.
+func (s *SQLiteStore) ForgetRestoreApprovals(id string, olderThan time.Time) error {
+	_, err := s.db.Exec(`DELETE FROM restore_approvals WHERE exchange_id = ? OR approved_at < ?`,
+		id, olderThan.UTC().Format(time.RFC3339))
+	return err
 }
 
 // Live reports whether the exchange has not ended.
@@ -130,14 +184,14 @@ func (e FoundingExchange) Live() bool {
 
 const exchangeColumns = `exchange_id, state, derivation_index, salt, challenge, offer, expected, request,
 	signed_text, claimer_signature, founder_signature, claimer_kel, founder_kel, prepared_event,
-	prepared_signature, machine_aid, owner_kel, prepared_at, expires_at, ended_at, kind, refusal`
+	prepared_signature, machine_aid, owner_kel, prepared_at, expires_at, ended_at, kind, refusal, status_key`
 
 func scanExchange(r rowScanner) (*FoundingExchange, error) {
 	var e FoundingExchange
 	if err := r.Scan(&e.ID, &e.State, &e.DerivationIndex, &e.Salt, &e.Challenge, &e.Offer, &e.Expected,
 		&e.Request, &e.SignedText, &e.ClaimerSignature, &e.FounderSignature, &e.ClaimerKEL, &e.FounderKEL,
 		&e.PreparedEvent, &e.PreparedSignature, &e.MachineAID, &e.OwnerKEL, &e.PreparedAt, &e.ExpiresAt,
-		&e.EndedAt, &e.Kind, &e.Refusal); err != nil {
+		&e.EndedAt, &e.Kind, &e.Refusal, &e.StatusKey); err != nil {
 		return nil, err
 	}
 	return &e, nil
@@ -314,12 +368,20 @@ func (s *SQLiteStore) endExchangeWith(id string, from []string, to string, keepI
 		}
 		// A restore keeps the identity it was for, which is public, so its
 		// status can still name it; a founding keeps nothing more than before.
+		// A restore that went live also keeps the key its answers are signed
+		// with, the offer's own: the identity's restored seed has replaced the
+		// one it derives from. Every other restore erases it, since the seed
+		// it derives from is still the machine's.
 		machine := ""
+		var statusKey []byte
 		if e.Kind != ExchangeKindFounding {
 			machine = e.MachineAID
 		}
-		if _, err := tx.Exec(`INSERT INTO founding_exchanges (exchange_id, state, derivation_index, ended_at, kind, machine_aid, refusal)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`, id, to, index, time.Now().UTC().Format(time.RFC3339), e.Kind, machine, refusal); err != nil {
+		if e.Kind == ExchangeKindRestoreIdentity && to == "live" {
+			statusKey = e.StatusKey
+		}
+		if _, err := tx.Exec(`INSERT INTO founding_exchanges (exchange_id, state, derivation_index, ended_at, kind, machine_aid, refusal, status_key)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, to, index, time.Now().UTC().Format(time.RFC3339), e.Kind, machine, refusal, statusKey); err != nil {
 			return fmt.Errorf("could not keep what an ended exchange keeps: %w", err)
 		}
 		return nil
@@ -398,8 +460,8 @@ func (s *SQLiteStore) OfferRestoreExchange(e FoundingExchange) error {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO founding_exchanges
-			(exchange_id, state, live, derivation_index, offer, machine_aid, expires_at, kind)
-			VALUES (?, ?, 1, 0, ?, ?, ?, ?)`, e.ID, ExchangeOffered, e.Offer, e.MachineAID, e.ExpiresAt, e.Kind); err != nil {
+			(exchange_id, state, live, derivation_index, offer, machine_aid, expires_at, kind, status_key)
+			VALUES (?, ?, 1, 0, ?, ?, ?, ?, ?)`, e.ID, ExchangeOffered, e.Offer, e.MachineAID, e.ExpiresAt, e.Kind, e.StatusKey); err != nil {
 			return fmt.Errorf("could not keep the restore exchange: %w", err)
 		}
 		return nil
@@ -412,6 +474,40 @@ func (s *SQLiteStore) MoveExchange(id, from, to string) error {
 	return s.durablyLocking("founding_exchanges", false, func(tx *sql.Tx) error {
 		res, err := tx.Exec(`UPDATE founding_exchanges SET state = ? WHERE exchange_id = ? AND state = ? AND live = 1 AND kind != ?`,
 			to, id, from, ExchangeKindFounding)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return ErrExchangeMoved
+		}
+		return nil
+	})
+}
+
+// BeginRestoring moves a restore exchange from opening to restoring and keeps
+// with it the owner's approval text, which names the tip of the identity's
+// log the restore rotates from. It is erased when the exchange ends.
+func (s *SQLiteStore) BeginRestoring(id, approvalText string) error {
+	return s.durablyLocking("founding_exchanges", false, func(tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE founding_exchanges SET state = 'restoring', signed_text = ?
+			WHERE exchange_id = ? AND state = 'opening' AND live = 1 AND kind = ?`, approvalText, id, ExchangeKindRestoreIdentity)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return ErrExchangeMoved
+		}
+		return nil
+	})
+}
+
+// RefuseRestoreStillPuttingBack records the code a restore was refused with
+// while it is still restoring: what its import wrote has not been put back
+// yet, so the exchange stays live until it has (EndRestoreExchange).
+func (s *SQLiteStore) RefuseRestoreStillPuttingBack(id, refusal string) error {
+	return s.durablyLocking("founding_exchanges", false, func(tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE founding_exchanges SET refusal = ? WHERE exchange_id = ? AND live = 1 AND kind = ?`,
+			refusal, id, ExchangeKindRestoreIdentity)
 		if err != nil {
 			return err
 		}

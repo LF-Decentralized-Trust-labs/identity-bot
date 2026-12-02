@@ -262,8 +262,13 @@ func (s *CoreServer) handleRecoveryRotation(w http.ResponseWriter, r *http.Reque
 	}
 	// The session first: a rotation is not undone, so none is made for a
 	// recovery that is not there to record it.
-	if _, err := s.recoveryService().GetSession(sessionID); err != nil {
+	if sess, err := s.recoveryService().GetSession(sessionID); err != nil {
 		writeError(w, http.StatusNotFound, "Session not found", err.Error())
+		return
+	} else if sess.ApprovedTip != "" {
+		// A restore by an owner's approval makes its own rotation, from the
+		// tip the owner approved, and only its exchange carries it on.
+		writeError(w, http.StatusConflict, "Carried on by its exchange", recovery.ErrDrivenByItsExchange.Error())
 		return
 	}
 
@@ -398,10 +403,15 @@ func (s *CoreServer) handleRecoveryActivate(w http.ResponseWriter, r *http.Reque
 		}
 		var owned *recovery.ErrOwnershipChangedSinceBackup
 		var cannot *recovery.ErrRestoreCannotFinish
+		var keysMoved *recovery.ErrKeysMovedSinceBackup
 		switch {
 		case errors.As(err, &owned):
 			jsonreply.Write(w, status, map[string]any{"error": "Ownership changed after this backup",
 				"details": err.Error(), "ownership_changed": owned})
+			return
+		case errors.As(err, &keysMoved):
+			jsonreply.Write(w, status, map[string]any{"error": "Keys moved since this backup",
+				"code": "keys_moved_since_this_backup", "details": err.Error(), "keys_moved_since_this_backup": keysMoved})
 			return
 		case errors.As(err, &cannot):
 			jsonreply.Write(w, status, map[string]any{"error": "This restore cannot finish here",
@@ -858,6 +868,9 @@ func statusForActivateError(err error) int {
 	if secureenclave.IsRootSeedRefusal(err) {
 		return http.StatusPreconditionFailed
 	}
+	if errors.Is(err, recovery.ErrDrivenByItsExchange) {
+		return http.StatusConflict
+	}
 	// This device does not take this restore: it is the wrong kind of device,
 	// it holds a root seed the restore does not replace, or the archive's
 	// seed does not make its identity's key. Each has its code.
@@ -875,7 +888,8 @@ func statusForActivateError(err error) int {
 		return http.StatusConflict
 	case *recovery.ErrNotAuthenticated:
 		return http.StatusForbidden
-	case *recovery.ErrDuplicitousHistory, *recovery.ErrOwnershipChangedSinceBackup, *recovery.ErrRestoreCannotFinish:
+	case *recovery.ErrDuplicitousHistory, *recovery.ErrOwnershipChangedSinceBackup, *recovery.ErrRestoreCannotFinish,
+		*recovery.ErrKeysMovedSinceBackup:
 		return http.StatusConflict
 	case *recovery.ErrWaitingForWitnesses:
 		return http.StatusServiceUnavailable
@@ -1180,6 +1194,10 @@ func (s *CoreServer) restoredRotationIsReceipted(aid string) (bool, string, erro
 	if err != nil {
 		return false, "", fmt.Errorf("the restored key log could not be read: %w", err)
 	}
+	if len(events) == 0 {
+		// Nothing restored is nothing receipted.
+		return false, "", fmt.Errorf("this machine holds no key log of %s", aid)
+	}
 	presented := ownLogForVerification(events)
 	keys := witness.WitnessKeysInForce(presented)
 	if len(keys) == 0 {
@@ -1214,7 +1232,10 @@ func (s *CoreServer) restoredRotationIsReceipted(aid string) (bool, string, erro
 // controller, which the gate would otherwise admit, since abandoning removes
 // an identity's key material.
 func (s *CoreServer) handleRecoveryAbandon(w http.ResponseWriter, r *http.Request) {
-	if !s.isOwner(r) {
+	// The owner, by a signature the gate already checked and spent, or as
+	// the person at this computer; never a controller acting for them.
+	_, aController := TheControllerThatAsked(r)
+	if aController || (!theGateAdmittedTheOwner(r) && !s.isOwner(r)) {
 		writeError(w, http.StatusForbidden, "Not the owner",
 			"a restore is abandoned by the owner, never by a machine acting for them")
 		return

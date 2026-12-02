@@ -782,6 +782,7 @@ type Store interface {
 	// has not finished adopting one: the machine knows who owns it, and
 	// without these the owner knows nothing about the machine.
 	SaveAdoptedAgent(a AdoptedAgent) error
+	MoveAdoptedAgent(a AdoptedAgent) error
 	ListAdoptedAgents() ([]AdoptedAgent, error)
 	// An identity minted for a machine that does not exist yet. See
 	// machine_owner_identities.go for why the index is kept rather than handed
@@ -808,6 +809,11 @@ type Store interface {
 	OfferRestoreExchange(e FoundingExchange) error
 	MoveExchange(id, from, to string) error
 	EndRestoreExchange(id string, from []string, state, refusal string) error
+	RefuseRestoreStillPuttingBack(id, refusal string) error
+	BeginRestoring(id, approvalText string) error
+	KeepRestoreApproval(a RestoreApproval) error
+	RestoreApprovalOf(id string) (*RestoreApproval, error)
+	ForgetRestoreApprovals(id string, olderThan time.Time) error
 	OfferFoundingExchange(e FoundingExchange) (*FoundingExchange, bool, error)
 	PrepareFoundingExchange(e FoundingExchange) error
 	CommitFoundingExchange(id string, event EventRecord, identity IdentityState, ownerKEL string, proof foundingproof.Proof) error
