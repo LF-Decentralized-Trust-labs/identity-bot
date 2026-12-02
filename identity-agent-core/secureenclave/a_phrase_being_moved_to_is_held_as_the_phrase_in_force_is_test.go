@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-const anotherPhrase = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong"
+const anotherPhrase = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote"
 
 // While an identity moves to a new phrase both phrases are needed, and losing
 // either loses the identity (ADR-061 section 10). The one moved to is wrapped

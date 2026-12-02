@@ -36,14 +36,14 @@ class KeyEventRefused implements Exception {
   /// this device until the seed it holds is the one their words produce.
   bool get theSeedDoesNotMakeThisKey => code == seedDoesNotMakeThisKey;
 
-  /// The code of a founding the core refuses because the recovery phrase it
-  /// holds is not 24 words: a new identity is founded on 24.
-  static const aNewIdentityNeeds24Words = 'a_new_identity_needs_24_words';
+  /// The code of a founding the core refuses because what it holds as the
+  /// recovery phrase is not one: 24 words of the list, checksum matching.
+  static const notARecoveryPhrase = 'not_a_recovery_phrase';
 
-  /// Whether the core refused a founding because the phrase it holds is not
-  /// 24 words. A stop and never a retry: the person is given a 24-word phrase
-  /// to found on.
-  bool get aNewIdentityNeedsTwentyFourWords => code == aNewIdentityNeeds24Words;
+  /// Whether the core refused a founding because the words it holds are not a
+  /// recovery phrase. A stop and never a retry: the person founds on a
+  /// 24-word phrase.
+  bool get theWordsHeldAreNotAPhrase => code == notARecoveryPhrase;
   @override
   String toString() => '$what was refused ($statusCode $code): $body';
 }
@@ -964,7 +964,7 @@ class TheKeyEventsThisDeviceMakes {
       res = await _post(what, '/api/events/commit',
           {'raw_b64': r.bytesB64, 'sigs': r.signatures});
     } on KeyEventRefused catch (e) {
-      if (e.theSeedDoesNotMakeThisKey || e.aNewIdentityNeedsTwentyFourWords) {
+      if (e.theSeedDoesNotMakeThisKey || e.theWordsHeldAreNotAPhrase) {
         // This device's own core says its root seed does not make the key
         // that signed this. Nothing another core or a witness answers changes
         // that here, so the event is not sent on: it ends as refused, for the
@@ -1115,7 +1115,7 @@ class TheKeyEventsThisDeviceMakes {
   static bool _forGood(KeyEventRefused e) =>
       e.code == 'waiting_for_signatures' ||
       e.theSeedDoesNotMakeThisKey ||
-      e.aNewIdentityNeedsTwentyFourWords ||
+      e.theWordsHeldAreNotAPhrase ||
       (e.statusCode >= 400 &&
           e.statusCode < 500 &&
           !const {401, 408, 409, 425, 429}.contains(e.statusCode));

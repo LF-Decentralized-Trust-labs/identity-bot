@@ -309,7 +309,7 @@ func TestAWrongLengthPhraseAtActivationSaysItIsNotAPhrase(t *testing.T) {
 		t.Fatalf("a phrase of the wrong length answered %d %q, want code %q", code, body,
 			recovery.CodeNotARecoveryPhrase)
 	}
-	aSentenceIsKept(t, body, "a recovery phrase is 12 or 24 words, got 11")
+	aSentenceIsKept(t, body, "a recovery phrase is 24 words, got 11")
 	if n := strings.Count(body, "those words do not open this archive"); n != 1 {
 		t.Fatalf("the words sentence appears %d times in %q, want once", n, body)
 	}

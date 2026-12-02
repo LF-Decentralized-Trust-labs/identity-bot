@@ -27,7 +27,7 @@ void main() {
   late ACore core;
 
   const phrase =
-      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art';
 
   setUpAll(() async {
     bin = await buildTheCore('witnessed-founding-core', dev: true);

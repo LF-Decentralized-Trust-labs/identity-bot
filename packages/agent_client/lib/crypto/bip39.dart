@@ -4,7 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:pointycastle/export.dart';
 import 'wordlist.dart';
 
-/// Words that are not a recovery phrase: a count that is not 12 or 24, a word
+/// Words that are not a recovery phrase: a count that is not 24, a word
 /// the BIP39 list does not hold, or a checksum that does not match (a word
 /// mistyped or out of place). Nothing was derived from them. It never carries
 /// the words.
@@ -19,17 +19,18 @@ class NotARecoveryPhrase implements Exception {
 }
 
 class Bip39 {
-  /// Generates a recovery phrase.
+  /// How many words a recovery phrase has: 256 bits of entropy and 8 of
+  /// checksum.
+  static const int phraseWords = 24;
+
+  /// Generates a recovery phrase: 256 bits, so 24 words.
   ///
-  /// 256 bits by default, so 24 words: a new identity is founded on 24, and a
-  /// core on a person's device refuses a founding on a held phrase of any
-  /// other length. A 12-word phrase (128 bits) of an identity already founded
-  /// stays valid for ever, and `strength: 128` still makes one. The phrase is
-  /// not a password on the identity, it IS the identity, so only the two
-  /// lengths [validateMnemonic] accepts are allowed here.
+  /// A recovery phrase is 24 words everywhere, made, held and read, and the
+  /// core refuses any other length. The phrase is not a password on the
+  /// identity, it IS the identity, so no other strength is made here.
   static List<String> generateMnemonic({int strength = 256}) {
-    if (strength != 128 && strength != 256) {
-      throw ArgumentError.value(strength, 'strength', 'a recovery phrase is 128 or 256 bits');
+    if (strength != 256) {
+      throw ArgumentError.value(strength, 'strength', 'a recovery phrase is 256 bits, 24 words');
     }
     final random = Random.secure();
     final entropy = Uint8List(strength ~/ 8);
@@ -69,8 +70,8 @@ class Bip39 {
   ///
   /// The phrase is checked against the word list and its checksum first, and
   /// [NotARecoveryPhrase] is thrown where it fails, before anything is derived.
-  /// PBKDF2 makes a seed from any string at all, so twelve words that are not
-  /// a phrase (one mistyped, one out of place) used to be taken as a valid
+  /// PBKDF2 makes a seed from any string at all, so twenty-four words that are
+  /// not a phrase (one mistyped, one out of place) used to be taken as a valid
   /// phrase that happened to be the wrong one.
   static Uint8List mnemonicToSeed(List<String> mnemonic, {String passphrase = ''}) {
     // Exactly as the list spells them: a capital letter is a different string
@@ -92,13 +93,11 @@ class Bip39 {
     return pbkdf2.process(Uint8List.fromList(mnemonicStr.codeUnits));
   }
 
-  /// True for a phrase of exactly 12 or 24 words, all from the wordlist, whose
-  /// last word carries the right checksum (4 bits at 12 words, 8 at 24). Any
-  /// other count is refused: BIP39 defines 15, 18 and 21 too, but no identity
-  /// here was ever given one, so accepting them would only widen what a restore
-  /// trusts.
+  /// True for a phrase of exactly 24 words, all from the wordlist, whose last
+  /// word carries the right checksum (8 bits). Any other count is refused:
+  /// BIP39 defines 12, 15, 18 and 21 too, but a recovery phrase here is 24.
   static bool validateMnemonic(List<String> words) {
-    if (words.length != 12 && words.length != 24) return false;
+    if (words.length != phraseWords) return false;
     final bits = StringBuffer();
     for (final word in words) {
       final index = bip39EnglishWords.indexOf(word.toLowerCase());
@@ -106,7 +105,7 @@ class Bip39 {
       bits.write(index.toRadixString(2).padLeft(11, '0'));
     }
     final all = bits.toString();
-    final checksumLength = words.length ~/ 3; // 4 bits at 12 words, 8 at 24
+    final checksumLength = words.length ~/ 3; // 8 bits at 24 words
     final entropyBits = all.length - checksumLength;
     final entropy = Uint8List(entropyBits ~/ 8);
     for (int i = 0; i < entropy.length; i++) {

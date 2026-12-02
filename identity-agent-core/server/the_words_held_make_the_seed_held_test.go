@@ -11,8 +11,8 @@ import (
 )
 
 // otherPhrase is a recovery phrase that is not the one the tests' person
-// holds (BIP39's published twelve words for all ones).
-const otherPhrase = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong"
+// holds (BIP39's published twenty-four words for all ones).
+const otherPhrase = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote"
 
 func holdsThePhrase(t *testing.T, s *CoreServer, phrase string, replace bool) *httptest.ResponseRecorder {
 	t.Helper()
@@ -113,7 +113,7 @@ func TestWordsThatAreNotARecoveryPhraseAreNotHeld(t *testing.T) {
 	phone := aStartedDevice(t, rl)
 	for name, phrase := range map[string]string{
 		"a word the list does not hold":  strings.Replace(sealTestMnemonic, "art", "arf", 1),
-		"a checksum that does not match": strings.TrimSpace(strings.Repeat("abandon ", 12)),
+		"a checksum that does not match": strings.TrimSpace(strings.Repeat("abandon ", 24)),
 	} {
 		w := holdsThePhrase(t, phone, phrase, false)
 		if w.Code != http.StatusBadRequest || codeOfTheAnswer(w) != backup.CodeNotARecoveryPhrase {

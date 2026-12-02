@@ -68,7 +68,7 @@ const holderRecoveryPhrase = "recovery-phrase"
 // copied over the other and still open.
 const holderPhraseMovingTo = "recovery-phrase-moving-to"
 
-// the longest phrase accepted (12 or 24 words): 24 words of at most 8 letters and 23 spaces,
+// the longest phrase accepted: 24 words of at most 8 letters and 23 spaces,
 // with room to spare. Anything longer is not a phrase.
 const maxRecoveryPhraseBytes = 512
 

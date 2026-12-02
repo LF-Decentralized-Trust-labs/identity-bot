@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"identity-agent-core/backup"
 	"identity-agent-core/drivers"
@@ -45,7 +44,7 @@ func (s *CoreServer) proofThisSeedMakes(aid string, log []drivers.SignedEventByt
 // it founds, in one write, behind the proof: both are kept or neither is, and
 // neither is kept where the stored seed does not make the founding's key.
 func (s *CoreServer) recordAFounding(event store.EventRecord, state store.IdentityState, path backup.OwnKeyPath) error {
-	if err := s.refuseAFoundingOnWordsThatAreNotTwentyFour(); err != nil {
+	if err := s.refuseAFoundingOnWordsHeldThatAreNotAPhrase(); err != nil {
 		return err
 	}
 	proof, err := s.proofThisSeedMakes(state.AID, []drivers.SignedEventBytes{
@@ -143,21 +142,15 @@ func (s *CoreServer) namesThisIdentity(name, aid string) bool {
 	return err == nil && kel != nil && kel.AID == aid
 }
 
-// errAFoundingNeedsTwentyFourWords refuses a founding on a person's device
-// whose core holds a recovery phrase that is not 24 words.
-var errAFoundingNeedsTwentyFourWords = errors.New("a new identity is founded on a recovery phrase of 24 words")
-
-// aFoundingNeedsTwentyFourWordsCode is its stable code.
-const aFoundingNeedsTwentyFourWordsCode = "a_new_identity_needs_24_words"
-
-// refuseAFoundingOnWordsThatAreNotTwentyFour refuses a founding on a person's
-// device where the recovery phrase this core holds is not 24 words. A new
-// identity is founded on 24 words. This is the one place a phrase's length is
-// held to that: wherever a phrase is read (a handover, a backup, a recovery)
-// it is 12 or 24 words, so an identity already founded on 12 keeps working.
-// Where the core holds no phrase there is nothing to count, and words that
-// are held and cannot be read refuse the founding.
-func (s *CoreServer) refuseAFoundingOnWordsThatAreNotTwentyFour() error {
+// refuseAFoundingOnWordsHeldThatAreNotAPhrase refuses a founding on a
+// person's device where what this core holds as its person's recovery phrase
+// is not one: 24 words of BIP39's list whose checksum matches. The route that
+// holds a phrase takes nothing else, so this is words kept by a build that
+// took another length. Nothing moves an identity from such words: it is
+// founded again on 24. Where the core holds no phrase there is nothing to
+// check, and words that are held and cannot be read refuse the founding. The
+// refusal is backup.ErrNotARecoveryPhrase, as everywhere a phrase is read.
+func (s *CoreServer) refuseAFoundingOnWordsHeldThatAreNotAPhrase() error {
 	if !s.isAPersonsDevice() {
 		return nil
 	}
@@ -167,24 +160,24 @@ func (s *CoreServer) refuseAFoundingOnWordsThatAreNotTwentyFour() error {
 	case errors.Is(err, secureenclave.ErrNoRecoveryPhrase):
 		return nil
 	default:
-		return fmt.Errorf("the recovery phrase held here could not be read to see that it is 24 words, so nothing was founded: %w", err)
+		return fmt.Errorf("the recovery phrase held here could not be read to see that it is one, so nothing was founded: %w", err)
 	}
 	defer clear(phrase)
-	if n := len(strings.Fields(string(phrase))); n != 24 {
-		return fmt.Errorf("%w: the phrase held here is %d words", errAFoundingNeedsTwentyFourWords, n)
+	if err := backup.CheckRecoveryPhrase(string(phrase)); err != nil {
+		return fmt.Errorf("nothing was founded on the words held here: %w", err)
 	}
 	return nil
 }
 
-// refuseIfAFoundingNeedsTwentyFourWords answers 409 with that code where err
-// is that refusal, and reports whether it did.
-func refuseIfAFoundingNeedsTwentyFourWords(w http.ResponseWriter, err error) bool {
-	if !errors.Is(err, errAFoundingNeedsTwentyFourWords) {
+// refuseIfTheWordsHeldAreNotAPhrase answers 409 with not_a_recovery_phrase
+// where err is that refusal, and reports whether it did.
+func refuseIfTheWordsHeldAreNotAPhrase(w http.ResponseWriter, err error) bool {
+	if !errors.Is(err, backup.ErrNotARecoveryPhrase) {
 		return false
 	}
 	jsonreply.Write(w, http.StatusConflict, ErrorResponse{
-		Error:   "A new identity is founded on 24 words",
+		Error:   "These words are not a recovery phrase",
 		Details: err.Error(),
-		Code:    aFoundingNeedsTwentyFourWordsCode})
+		Code:    backup.CodeNotARecoveryPhrase})
 	return true
 }

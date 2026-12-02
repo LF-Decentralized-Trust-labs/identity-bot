@@ -2068,7 +2068,7 @@ func (s *CoreServer) handleInception(w http.ResponseWriter, r *http.Request) {
 	// The founding and the identity's first record, in one write, behind the
 	// proof that this Identity Agent's root seed makes the founding's key.
 	if err := s.recordAFounding(eventRecord, identityState, deviceFoundingPath); err != nil {
-		if refuseIfTheSeedDoesNotMakeTheKey(w, err) || refuseIfAFoundingNeedsTwentyFourWords(w, err) {
+		if refuseIfTheSeedDoesNotMakeTheKey(w, err) || refuseIfTheWordsHeldAreNotAPhrase(w, err) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "Failed to persist the founding", err.Error())

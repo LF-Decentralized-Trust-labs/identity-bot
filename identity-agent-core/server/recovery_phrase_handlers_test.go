@@ -15,7 +15,7 @@ import (
 	"identity-agent-core/store"
 )
 
-const thePhrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+const thePhrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
 
 func phraseCall(s *CoreServer, method, path string, body any, owner bool) *httptest.ResponseRecorder {
 	var rd bytes.Reader
@@ -151,7 +151,7 @@ func movingToCall(s *CoreServer, method string, body any, owner bool) *httptest.
 func TestThePhraseMovedToIsHeldWrappedBesideThePhraseInForce(t *testing.T) {
 	s := rootSeedServer(t)
 	seedwraptest.ThisMachineCannot(t, secureenclave.Capability{Status: secureenclave.Usable, Kind: secureenclave.KindTPM2}, true)
-	const other = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong"
+	const other = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote"
 
 	phraseCall(s, http.MethodPut, phrasePath, map[string]string{"phrase": thePhrase}, true)
 	if w := movingToCall(s, http.MethodPut, map[string]string{"phrase": other}, true); w.Code != http.StatusCreated {
@@ -239,7 +239,7 @@ func TestAPairedComputerRefusesToHoldThePhrase(t *testing.T) {
 func TestADifferentPhraseIsRefusedUnlessTheCallerIsReplacing(t *testing.T) {
 	s := rootSeedServer(t)
 	seedwraptest.ThisMachineCannot(t, secureenclave.Capability{Status: secureenclave.Usable, Kind: secureenclave.KindTPM2}, true)
-	const other = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong"
+	const other = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote"
 	opened := func(call func(method, path string, body any) *httptest.ResponseRecorder, path string) string {
 		var got recoveryPhraseBody
 		_ = json.Unmarshal(call(http.MethodPost, path, nil).Body.Bytes(), &got)
@@ -276,16 +276,14 @@ func TestADifferentPhraseIsRefusedUnlessTheCallerIsReplacing(t *testing.T) {
 	}
 }
 
-// Only the two lengths a recovery phrase has are filed: 12 and 24 words.
-func TestOnlyTwelveOrTwentyFourWordsAreFiledAsAPhrase(t *testing.T) {
-	for _, n := range []int{11, 13, 15, 18, 21, 25} {
+// Only the one length a recovery phrase has is filed: 24 words.
+func TestOnlyTwentyFourWordsAreFiledAsAPhrase(t *testing.T) {
+	for _, n := range []int{11, 12, 13, 15, 18, 21, 25} {
 		if aPlausiblePhrase(strings.TrimSpace(strings.Repeat("abandon ", n))) {
 			t.Errorf("%d words were taken as a phrase", n)
 		}
 	}
-	for _, n := range []int{12, 24} {
-		if !aPlausiblePhrase(strings.TrimSpace(strings.Repeat("abandon ", n))) {
-			t.Errorf("%d words were refused as a phrase", n)
-		}
+	if !aPlausiblePhrase(strings.TrimSpace(strings.Repeat("abandon ", 24))) {
+		t.Error("24 words were refused as a phrase")
 	}
 }

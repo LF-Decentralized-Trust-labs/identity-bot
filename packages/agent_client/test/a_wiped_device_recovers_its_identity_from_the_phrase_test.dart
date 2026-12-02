@@ -33,7 +33,7 @@ void main() {
   late ACore before, after;
   late TheWitnessesOfThisDevicesEvents witnesses;
   final seed = Bip39.mnemonicToSeed(
-      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art'
           .split(' '));
   const anchor = [
     {
@@ -341,7 +341,7 @@ void main() {
       'an identity whose keys in force commit to keys this phrase does not '
       'derive is not recovered with it', () async {
     final stranger = Bip39.mnemonicToSeed(
-        'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong'.split(' '));
+        'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote'.split(' '));
     final aid = await aFounding([
       await km.nextKeyDigest(KeyManager.keyAt(stranger, 1).publicKeyEncoded)
     ]);
@@ -402,7 +402,7 @@ void main() {
       'key but another post-quantum one is not a move to this phrase',
       () async {
     final old = Bip39.mnemonicToSeed(
-        'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong'.split(' '));
+        'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote'.split(' '));
     final someOtherPq = (await km.postQuantumNext(
             KeyManager.slip10Ed25519(old, KeyPaths.postQuantum(5))))
         .digest;
@@ -420,7 +420,7 @@ void main() {
       'the same step 1 committing to this phrase\'s post-quantum generation 0 '
       'is not refused as another phrase\'s', () async {
     final old = Bip39.mnemonicToSeed(
-        'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong'.split(' '));
+        'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote'.split(' '));
     final pq0 = (await km.postQuantumNext(
             KeyManager.slip10Ed25519(seed, KeyPaths.postQuantum(0))))
         .digest;

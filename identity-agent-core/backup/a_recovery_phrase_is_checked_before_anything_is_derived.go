@@ -10,23 +10,23 @@ import (
 // A recovery phrase is checked against BIP39's word list and checksum before
 // anything is derived from it.
 //
-// PBKDF2 makes a seed from any string at all, so twelve words that are not a
+// PBKDF2 makes a seed from any string at all, so twenty-four words that are not a
 // phrase (one mistyped, one in the wrong place) used to be taken as a valid
 // phrase that happened to be the wrong one: a restore answered that the words
 // do not open the archive, and a founding would have made an identity from
 // words no word list contains. A phrase carries its own check (the last word
-// holds 4 bits of a hash of the rest at 12 words, 8 at 24), so a mistyped one
+// holds 8 bits of a hash of the rest), so a mistyped one
 // is told apart from a wrong one, and said so, before a key exists.
 
 // ErrNotARecoveryPhrase is words that are not a recovery phrase: a count
-// that is not 12 or 24, a word the list does not hold, or a checksum that
+// that is not 24, a word the list does not hold, or a checksum that
 // does not match.
 var ErrNotARecoveryPhrase = errors.New("these words are not a recovery phrase")
 
 // CodeNotARecoveryPhrase is the stable code a route answers with it.
 const CodeNotARecoveryPhrase = "not_a_recovery_phrase"
 
-// CheckRecoveryPhrase reports whether phrase is a BIP39 phrase of 12 or 24
+// CheckRecoveryPhrase reports whether phrase is a BIP39 phrase of 24
 // English words whose checksum matches. The error is ErrNotARecoveryPhrase,
 // saying which of the three it failed without repeating any word.
 func CheckRecoveryPhrase(phrase string) error {
@@ -45,7 +45,7 @@ func CheckRecoveryPhrase(phrase string) error {
 			bits = append(bits, byte(index>>b)&1)
 		}
 	}
-	checksumBits := len(words) / 3 // 4 at 12 words, 8 at 24
+	checksumBits := len(words) / 3 // 8 at 24 words
 	entropyBits := len(bits) - checksumBits
 	entropy := make([]byte, entropyBits/8)
 	for i := 0; i < entropyBits; i++ {

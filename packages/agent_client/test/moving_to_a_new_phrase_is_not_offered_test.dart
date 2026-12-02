@@ -31,9 +31,9 @@ void main() {
   late KeyMath km;
   late ACore core;
   const old =
-      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art';
   const fresh =
-      'legal winner thank year wave sausage worth useful legal winner thank yellow';
+      'legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title';
   final oldSeed = Bip39.mnemonicToSeed(old.split(' '));
   final newSeed = Bip39.mnemonicToSeed(fresh.split(' '));
 

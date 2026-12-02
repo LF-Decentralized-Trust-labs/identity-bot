@@ -221,27 +221,29 @@ func DecryptPayload(bek, ciphertext, nonce []byte) ([]byte, error) {
 // Mirrors the Flutter Bip39.mnemonicToSeed implementation (PBKDF2-HMAC-SHA512).
 func MnemonicToBIP39Seed(mnemonic string, passphrase string) ([]byte, error) {
 	words := strings.Fields(strings.TrimSpace(mnemonic))
-	// Exactly 12 or 24, never another count. A new identity gets 12 words (BIP39,
-	// 128 bits), because people copy twelve words down accurately and make
-	// mistakes with twenty-four; a 24-word phrase (256 bits) stays valid for
-	// ever. A recovery phrase is not a password on the identity, it is the
-	// identity, so a count BIP39 does not define (11, 13, 15, 18, 21, 25...) is
-	// refused rather than trusted: it is a mistyped phrase, or not a phrase.
+	// Exactly 24 words (BIP39, 256 bits), never another count. A recovery
+	// phrase is not a password on the identity, it is the identity, so any
+	// other count is refused rather than trusted: it is a mistyped phrase, a
+	// phrase of another length, or not a phrase.
 	//
 	// And every word is in BIP39's list with the checksum matching, before
 	// anything is derived (CheckRecoveryPhrase): PBKDF2 would make a seed from
-	// any twelve strings.
+	// any twenty-four strings.
 	if err := CheckRecoveryPhrase(mnemonic); err != nil {
 		return nil, err
 	}
 	return bip39PBKDF2(strings.Join(words, " "), passphrase)
 }
 
+// RecoveryPhraseWords is how many words a recovery phrase has: BIP39's 256
+// bits of entropy and 8 of checksum.
+const RecoveryPhraseWords = 24
+
 // checkRecoveryPhraseLength is the one place the count of words in a recovery
-// phrase is decided: 12 or 24.
+// phrase is decided: 24.
 func checkRecoveryPhraseLength(n int) error {
-	if n != 12 && n != 24 {
-		return fmt.Errorf("a recovery phrase is 12 or 24 words, got %d", n)
+	if n != RecoveryPhraseWords {
+		return fmt.Errorf("a recovery phrase is %d words, got %d", RecoveryPhraseWords, n)
 	}
 	return nil
 }

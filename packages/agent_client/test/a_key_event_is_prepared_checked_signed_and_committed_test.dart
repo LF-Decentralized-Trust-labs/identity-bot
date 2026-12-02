@@ -42,7 +42,7 @@ void main() {
   late String base;
   late KeyMath km;
   final mnemonic =
-      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art';
   final Uint8List seed = Bip39.mnemonicToSeed(mnemonic.split(' '));
 
   setUpAll(() async {

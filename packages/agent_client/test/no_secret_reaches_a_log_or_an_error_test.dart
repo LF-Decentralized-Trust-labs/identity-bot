@@ -51,9 +51,9 @@ void main() {
   late String bin;
   late KeyMath km;
   const old =
-      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art';
   const fresh =
-      'legal winner thank year wave sausage worth useful legal winner thank yellow';
+      'legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title';
 
   setUpAll(() async {
     bin = await buildTheCore('no-secret-core', dev: true);

@@ -26,7 +26,7 @@ void main() {
   late ACore core;
   late AWitness w1, w2;
   const phrase =
-      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art';
   final seed = Bip39.mnemonicToSeed(phrase.split(' '));
   final anchor = [
     {

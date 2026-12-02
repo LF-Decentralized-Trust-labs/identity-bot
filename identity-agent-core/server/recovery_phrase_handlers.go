@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"identity-agent-core/backup"
 	"log"
 	"net/http"
@@ -43,13 +44,13 @@ type holdPhraseBody struct {
 	Replace bool   `json:"replace,omitempty"`
 }
 
-// aPlausiblePhrase is whether s is shaped like a BIP39 phrase: 12 or 24
-// lowercase words, single-spaced, the two counts backup.MnemonicToBIP39Seed
+// aPlausiblePhrase is whether s is shaped like a BIP39 phrase: 24
+// lowercase words, single-spaced, the count backup.MnemonicToBIP39Seed
 // accepts. The word list and the checksum are checked after it
 // (backup.CheckRecoveryPhrase); this is the form the phrase is held in.
 func aPlausiblePhrase(s string) bool {
 	words := strings.Split(s, " ")
-	if n := len(words); n != 12 && n != 24 {
+	if len(words) != backup.RecoveryPhraseWords {
 		return false
 	}
 	for _, w := range words {
@@ -104,8 +105,17 @@ func (s *CoreServer) holdPhrase(w http.ResponseWriter, r *http.Request, op phras
 		return
 	}
 	var req holdPhraseBody
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil || !aPlausiblePhrase(req.Phrase) {
-		jsonError(w, "body must be {\"phrase\": \"<12 or 24 lowercase words, single-spaced>\"}", http.StatusBadRequest)
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		jsonError(w, "body must be {\"phrase\": \"<24 lowercase words, single-spaced>\"}", http.StatusBadRequest)
+		return
+	}
+	if !aPlausiblePhrase(req.Phrase) {
+		// The same refusal, by the same code, as words the list or the
+		// checksum refuses: a count that is not 24 is not a recovery phrase.
+		jsonreply.Write(w, http.StatusBadRequest, ErrorResponse{
+			Error:   "These words are not a recovery phrase",
+			Details: fmt.Sprintf("a recovery phrase is %d lowercase words, single-spaced", backup.RecoveryPhraseWords),
+			Code:    backup.CodeNotARecoveryPhrase})
 		return
 	}
 	// A recovery phrase and nothing else: every word in BIP39's list, and

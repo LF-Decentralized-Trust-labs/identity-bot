@@ -5,48 +5,54 @@ import 'package:test/test.dart';
 // BIP39's published test phrases (the Trezor vectors), so nothing here wrote them.
 const twelveZeros =
     'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
-const twelveSevenFs =
-    'legal winner thank year wave sausage worth useful legal winner thank yellow';
-const twelveEightZeros =
-    'letter advice cage absurd amount doctor acoustic avoid letter advice cage above';
 const twelveFFs = 'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong';
 const twentyFourZeros =
     'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art';
+const twentyFourSevenFs =
+    'legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title';
+const twentyFourEightZeros =
+    'letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic bless';
 const twentyFourFFs =
     'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote';
 
 List<String> w(String s) => s.split(' ');
 
-/// The seed of the first phrase under the passphrase TREZOR, as BIP39 publishes it.
+/// The seed of the all-zero 24-word phrase under the passphrase TREZOR, as
+/// BIP39 publishes it.
 const trezorSeedHex =
-    'c55257c360c07c72029aebc1b53c05ed0362ada38ead3e3e9efa3708e53495531f09a6987599d18264c1e1c92f2cf141630c7a3c4ab7c81b2f001698e7463b04';
+    'bda85446c68413707090a52022edd26a1c9462295029f2e60cd7c4f2bbd3097170af7a4d73245cafa9c3cca8d561a7c3de6f5d4a10be8ed2a5e608d68f92fcc8';
 
 String hexOf(List<int> b) => b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
 
 void main() {
-  test('twelve and twenty-four words with the right checksum are phrases', () {
-    for (final p in [twelveZeros, twelveSevenFs, twelveEightZeros, twelveFFs, twentyFourZeros, twentyFourFFs]) {
+  test('twenty-four words with the right checksum are a phrase', () {
+    for (final p in [twentyFourZeros, twentyFourSevenFs, twentyFourEightZeros, twentyFourFFs]) {
       expect(Bip39.validateMnemonic(w(p)), isTrue, reason: p);
     }
   });
 
+  test('twelve words are not a recovery phrase, though BIP39 defines them', () {
+    for (final p in [twelveZeros, twelveFFs]) {
+      expect(Bip39.validateMnemonic(w(p)), isFalse, reason: p);
+      expect(() => Bip39.mnemonicToSeed(w(p)), throwsA(isA<NotARecoveryPhrase>()), reason: p);
+    }
+  });
+
   test('every other count is refused, whatever the words', () {
-    for (final n in [0, 1, 11, 13, 15, 18, 21, 23, 25]) {
+    for (final n in [0, 1, 11, 12, 13, 15, 18, 21, 23, 25]) {
       final words = List.filled(n, 'abandon');
       expect(Bip39.validateMnemonic(words), isFalse, reason: '$n words');
     }
-    // 15, 18 and 21 words with correct checksums (BIP39's all-zero vectors for
-    // 160, 192 and 224 bits) are still not accepted.
-    for (final entry in {15: 'address', 18: 'agent', 21: 'admit'}.entries) {
+    // 12, 15, 18 and 21 words with correct checksums (BIP39's all-zero
+    // vectors for 128, 160, 192 and 224 bits) are still not accepted.
+    for (final entry in {12: 'about', 15: 'address', 18: 'agent', 21: 'admit'}.entries) {
       final words = [...List.filled(entry.key - 1, 'abandon'), entry.value];
       expect(Bip39.validateMnemonic(words), isFalse, reason: '${entry.key} words');
     }
   });
 
-  test('a wrong checksum is refused at 12 words and at 24', () {
+  test('a wrong checksum is refused', () {
     // The last word of each phrase carries the checksum; "abandon" is wrong here.
-    expect(Bip39.validateMnemonic(w(twelveZeros.replaceFirst(RegExp(r'about$'), 'abandon'))), isFalse);
-    expect(Bip39.validateMnemonic(w(twelveFFs.replaceFirst(RegExp(r'wrong$'), 'zoo'))), isFalse);
     expect(Bip39.validateMnemonic(w(twentyFourZeros.replaceFirst(RegExp(r'art$'), 'abandon'))), isFalse);
     expect(Bip39.validateMnemonic(w(twentyFourFFs.replaceFirst(RegExp(r'vote$'), 'zoo'))), isFalse);
   });
@@ -56,11 +62,12 @@ void main() {
       'from a word outside the list, a wrong checksum, another count, or a '
       'capital letter', () {
     final notPhrases = [
-      w(twelveZeros.replaceFirst('about', 'aboot')),
-      List.filled(12, 'abandon'),
-      w(twelveFFs).reversed.toList(),
+      w(twentyFourZeros.replaceFirst(RegExp(r'art$'), 'arrt')),
+      List.filled(24, 'abandon'),
+      w(twentyFourFFs).reversed.toList(),
+      w(twelveZeros),
       [...List.filled(14, 'abandon'), 'address'],
-      ['Abandon', ...w(twelveZeros).skip(1)],
+      ['Abandon', ...w(twentyFourZeros).skip(1)],
       <String>[],
     ];
     for (final words in notPhrases) {
@@ -71,30 +78,25 @@ void main() {
     // The refusal never carries the words.
     expect(const NotARecoveryPhrase().toString(), isNot(contains('abandon')));
     expect(NotARecoveryPhrase.code, 'not_a_recovery_phrase');
-    // And a phrase that is one still gives BIP39's published seed.
-    expect(hexOf(Bip39.mnemonicToSeed(w(twelveZeros), passphrase: 'TREZOR')),
-        trezorSeedHex);
   });
 
   test('a word outside the list is refused', () {
-    expect(Bip39.validateMnemonic(w(twelveZeros.replaceFirst('about', 'aboot'))), isFalse);
+    expect(Bip39.validateMnemonic(w(twentyFourZeros.replaceFirst(RegExp(r'art$'), 'arrt'))), isFalse);
   });
 
-  test('a new phrase is twenty-four words by default, twelve on request, and valid', () {
+  test('a new phrase is twenty-four words, valid, and no other strength is made', () {
     for (var i = 0; i < 20; i++) {
-      final a = Bip39.generateMnemonic(strength: 128);
-      expect(a.length, 12);
+      final a = Bip39.generateMnemonic();
+      expect(a.length, 24);
       expect(Bip39.validateMnemonic(a), isTrue);
-      final b = Bip39.generateMnemonic();
-      expect(b.length, 24);
-      expect(Bip39.validateMnemonic(b), isTrue);
       expect(a.every(bip39EnglishWords.contains), isTrue);
     }
-    expect(() => Bip39.generateMnemonic(strength: 160), throwsArgumentError);
-    expect(() => Bip39.generateMnemonic(strength: 192), throwsArgumentError);
+    for (final bits in [128, 160, 192, 224]) {
+      expect(() => Bip39.generateMnemonic(strength: bits), throwsArgumentError, reason: '$bits bits');
+    }
   });
 
-  test('twelve words give the seed BIP39 publishes', () {
-    expect(hexOf(Bip39.mnemonicToSeed(w(twelveZeros), passphrase: 'TREZOR')), trezorSeedHex);
+  test('twenty-four words give the seed BIP39 publishes', () {
+    expect(hexOf(Bip39.mnemonicToSeed(w(twentyFourZeros), passphrase: 'TREZOR')), trezorSeedHex);
   });
 }

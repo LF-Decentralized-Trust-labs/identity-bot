@@ -28,7 +28,7 @@ import 'support/the_core.dart';
 /// with the stored rows marked as the upgrade marks them.
 void main() {
   final seed = Bip39.mnemonicToSeed(
-      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art'
           .split(' '));
   String key(int i) => KeyManager.publicKeyAt(seed, i);
   late String bin;
@@ -421,7 +421,7 @@ void main() {
       () async {
     // The core made the keys itself, from a seed that is not this phrase's.
     final stranger = Bip39.mnemonicToSeed(
-        'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong'.split(' '));
+        'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote'.split(' '));
     final (core, aid, _) = await storedByInception(messagingPhrase: stranger);
     await askedForTheFounding();
 

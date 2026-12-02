@@ -193,13 +193,21 @@ func TestAVerifyRefusalCarriesItsCode(t *testing.T) {
 				Mnemonic: sealTestMnemonic, Bundle: anEmptyBundle()}),
 			body: map[string]any{"mnemonic": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon"},
 			code: backup.CodeNotARecoveryPhrase,
-			says: "a recovery phrase is 12 or 24 words, got 11",
+			says: "a recovery phrase is 24 words, got 11",
 		},
 		{
-			what: "twelve words that are not a recovery phrase",
+			what: "twelve words BIP39 calls a phrase",
 			archive: anArchiveBuiltHere(t, backup.ExportRequest{
 				Mnemonic: sealTestMnemonic, Bundle: anEmptyBundle()}),
-			body: map[string]any{"mnemonic": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon"},
+			body: map[string]any{"mnemonic": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"},
+			code: backup.CodeNotARecoveryPhrase,
+			says: "a recovery phrase is 24 words, got 12",
+		},
+		{
+			what: "twenty-four words that are not a recovery phrase",
+			archive: anArchiveBuiltHere(t, backup.ExportRequest{
+				Mnemonic: sealTestMnemonic, Bundle: anEmptyBundle()}),
+			body: map[string]any{"mnemonic": strings.TrimSpace(strings.Repeat("abandon ", 24))},
 			code: backup.CodeNotARecoveryPhrase,
 			says: "the checksum does not match",
 		},

@@ -9,13 +9,9 @@ import (
 	"testing"
 )
 
-// BIP39's published phrases pass, at both lengths.
+// BIP39's published 24-word phrases pass.
 func TestAPublishedRecoveryPhrasePassesTheCheck(t *testing.T) {
-	for _, phrase := range []string{
-		twelveWordsZeros, twelveWordsFFs, twelveWords7Fs, testMnemonic,
-		"legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title",
-		"zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote",
-	} {
+	for _, phrase := range []string{testMnemonic, twentyFourWords7Fs, twentyFourWordsFFs} {
 		if err := CheckRecoveryPhrase(phrase); err != nil {
 			t.Errorf("a published phrase was refused (%d words): %v", len(strings.Fields(phrase)), err)
 		}
@@ -27,15 +23,17 @@ func TestAPublishedRecoveryPhrasePassesTheCheck(t *testing.T) {
 // Without the check PBKDF2 makes a seed from any of these, and each was a
 // valid phrase that happened to be the wrong one.
 func TestWordsThatAreNotARecoveryPhraseDeriveNothing(t *testing.T) {
-	swapped := strings.Fields(twelveWordsFFs)
-	swapped[0], swapped[11] = swapped[11], swapped[0]
+	swapped := strings.Fields(twentyFourWords7Fs)
+	swapped[0], swapped[23] = swapped[23], swapped[0]
 	for name, phrase := range map[string]string{
-		"a word the list does not hold":      strings.Replace(twelveWordsZeros, "about", "abuot", 1),
-		"a capital letter":                   "Abandon" + strings.TrimPrefix(twelveWordsZeros, "abandon"),
-		"twelve words whose checksum fails":  strings.TrimSpace(strings.Repeat("abandon ", 12)),
-		"two words out of place":             strings.Join(swapped, " "),
-		"a published phrase's wrong last":    "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong",
-		"fifteen words, which BIP39 defines": strings.TrimSpace(strings.Repeat("abandon ", 14)) + " address",
+		"a word the list does not hold":           strings.TrimSuffix(testMnemonic, "art") + "arrt",
+		"a capital letter":                        "Abandon" + strings.TrimPrefix(testMnemonic, "abandon"),
+		"twenty-four words whose checksum fails":  strings.TrimSpace(strings.Repeat("abandon ", 24)),
+		"two words out of place":                  strings.Join(swapped, " "),
+		"a published phrase's wrong last":         "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong",
+		"fifteen words, which BIP39 defines":      strings.TrimSpace(strings.Repeat("abandon ", 14)) + " address",
+		"twelve words, which BIP39 defines":       twelveWordsZeros,
+		"twelve other words, with their checksum": twelveWordsFFs,
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := CheckRecoveryPhrase(phrase)
