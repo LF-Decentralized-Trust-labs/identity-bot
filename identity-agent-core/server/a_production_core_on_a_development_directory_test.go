@@ -5,14 +5,17 @@ import (
 	"encoding/hex"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"identity-agent-core/secureenclave"
+	"identity-agent-core/store"
 )
 
 // A production core refuses what only a development owner accepts, even
@@ -92,6 +95,28 @@ func TestAProductionCoreOnADevelopmentDirectoryRefusesWhatOnlyDevelopmentAccepts
 			s.acceptableMeasurement, s.verifySNPChain, s.minimumTCB); err == nil {
 			t.Errorf("a restore's look accepted %s", name)
 		}
+	}
+
+	// A founding attempt a development core kept here, whose stored offer
+	// says a measurement went unchecked, is answered without it: a production
+	// answer carries only what a production build decided.
+	unchecked := hex.EncodeToString(launchedAt(anUnlistedMeasurement))
+	if err := s.DataStore.SaveFoundingAttempt(store.FoundingAttempt{ID: "kept-by-development", MachineURL: "http://machine",
+		State: store.AttemptFounded, Offer: `{"unchecked_measurement":"` + unchecked + `"}`}); err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := s.DataStore.FoundingAttempt("kept-by-development"); err != nil || kept.UncheckedMeasurement != unchecked {
+		t.Fatalf("the store did not read the kept field back, so this case proves nothing: %+v %v", kept, err)
+	}
+	rec := httptest.NewRecorder()
+	s.handleListFoundingAttempts(rec, httptest.NewRequest(http.MethodGet, "/api/pairing/attempts", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "kept-by-development") ||
+		strings.Contains(rec.Body.String(), "unchecked_measurement") {
+		t.Fatalf("a production core's list of attempts says a measurement went unchecked: %d %s", rec.Code, rec.Body.String())
+	}
+	_, resumed := resume(t, s, "kept-by-development")
+	if resumed.ID != "kept-by-development" || resumed.UncheckedMeasurement != "" {
+		t.Fatalf("a production core's answer about a kept attempt says a measurement went unchecked: %+v", resumed)
 	}
 }
 

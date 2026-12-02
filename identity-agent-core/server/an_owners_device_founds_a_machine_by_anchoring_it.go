@@ -184,7 +184,7 @@ func (s *CoreServer) handleListFoundingAttempts(w http.ResponseWriter, r *http.R
 	if all == nil {
 		all = []store.FoundingAttempt{}
 	}
-	writeJSON(w, map[string]interface{}{"attempts": all, "count": len(all)})
+	writeJSON(w, map[string]interface{}{"attempts": foundingAnswers(all), "count": len(all)})
 }
 
 // handleResumeFoundingAttempt advances an attempt from where it stopped.
@@ -221,7 +221,7 @@ func (s *CoreServer) handleAbandonFoundingAttempt(w http.ResponseWriter, r *http
 		// The machine had committed the founding: it is not given up.
 		status = http.StatusConflict
 	}
-	writeJSONStatus(w, status, a)
+	writeJSONStatus(w, status, foundingAnswer(*a))
 }
 
 // abandonOnceTheMachineIsAsked gives an attempt up only after learning what
@@ -380,7 +380,7 @@ func (s *CoreServer) advanceAndAnswer(w http.ResponseWriter, id string) {
 	case store.AttemptAbandoned:
 		status = http.StatusConflict
 	}
-	writeJSONStatus(w, status, a)
+	writeJSONStatus(w, status, foundingAnswer(*a))
 }
 
 // The reason an attempt carries beside its state, for a screen to switch on:
