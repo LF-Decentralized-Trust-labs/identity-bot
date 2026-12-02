@@ -117,10 +117,13 @@ func TestADifferentLaunchCannotOpenTheVolume(t *testing.T) {
 	if err == nil {
 		t.Fatal("a different launch opened the volume")
 	}
-	for _, says := range []string{"sealed to a different launch", "intact", "must not be reformatted", "restoring it from its backup"} {
+	for _, says := range []string{"sealed to a different launch", "intact", "must not be reformatted", "restoring it onto a new machine from its backup"} {
 		if !strings.Contains(err.Error(), says) {
 			t.Errorf("the refusal does not say %q:\n%v", says, err)
 		}
+	}
+	if strings.Contains(err.Error(), "recovery slot") {
+		t.Errorf("the refusal mentions a recovery slot the volume does not carry:\n%v", err)
 	}
 	if *asked != 1 {
 		t.Errorf("the refused boot asked for %d keys; it asks for its own once and tries nothing else", *asked)
@@ -140,8 +143,9 @@ func TestADifferentLaunchCannotOpenTheVolume(t *testing.T) {
 	}
 }
 
-// Where the owners were given a way back in, the refusal points to it.
-func TestARefusedLaunchPointsToTheOwnersWayBackIn(t *testing.T) {
+// Where the owners were given a recovery slot, the refusal says the volume
+// carries it, and says only that.
+func TestARefusedLaunchMentionsTheOwnersRecoverySlot(t *testing.T) {
 	device := sealedHost(t)
 
 	launch(t, 0xA1)
@@ -158,8 +162,8 @@ func TestARefusedLaunchPointsToTheOwnersWayBackIn(t *testing.T) {
 	if err == nil {
 		t.Fatal("a different launch opened the volume")
 	}
-	if !strings.Contains(err.Error(), "owners' way back in is sealed in the volume's header") {
-		t.Errorf("the refusal does not point to the owners' way back in:\n%v", err)
+	if !strings.Contains(err.Error(), "also carries its owners' recovery slot") {
+		t.Errorf("the refusal does not mention the owners' recovery slot:\n%v", err)
 	}
 }
 

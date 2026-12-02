@@ -117,23 +117,23 @@ const cryptsetupBadPassphrase = 2
 //
 // The instinct on a volume that will not open is to reformat it, and that
 // destroys the identity it holds, so the answer says plainly that the data is
-// intact, why this launch cannot reach it, and what can.
+// intact, why this launch cannot reach it, and how the identity is reached: by
+// a restore from its backup onto a new machine. Where the owners were given a
+// recovery slot it says the volume carries one, and nothing more.
 func notOpenedBy(device string, err error) error {
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() != cryptsetupBadPassphrase {
 		return fmt.Errorf("could not open the encrypted volume at %s. Its data has not been "+
 			"touched, and it must not be reformatted: %w", device, err)
 	}
-	way := "This volume carries no way back in for an owner, so it opens only for the " +
-		"launch it was sealed to; its identity is reached by restoring it from its backup."
+	slot := ""
 	if has, herr := hasOwnerRecovery(device); herr == nil && has {
-		way = "Its owners' way back in is sealed in the volume's header: an owner opens it " +
-			"with their recovery secret, or restores the identity from its backup."
+		slot = " The volume also carries its owners' recovery slot."
 	}
 	return fmt.Errorf("this volume was sealed to a different launch (other software, or this "+
 		"software launched with another policy, host data or ID block), and this launch "+
-		"cannot open it. "+
-		"Its data is intact and must not be reformatted. %s: %w", way, err)
+		"cannot open it. Its data is intact and must not be reformatted.%s The identity on it "+
+		"is reached by restoring it onto a new machine from its backup (%w)", slot, err)
 }
 
 // isLUKS reports whether a volume has already been prepared.
