@@ -70,8 +70,9 @@ func backupSigningKeyFromSeed(rootSeed []byte) (ed25519.PrivateKey, error) {
 //
 // Two machines hold a root seed and they are not the same thing. On a device
 // its owner carries, it is derived from the recovery words, so those words
-// reproduce it. On a paired machine it is minted on the spot and random —
-// ensureRootSeed says so plainly: "there is no phrase for it".
+// reproduce it. On a machine that waits to be owned it is made at the
+// machine's first start and random, and MakeThisMachinesOwnSeed says so
+// plainly: "there is no phrase for it".
 //
 // Both are 64 bytes and neither says which it is, which is how every scheduled
 // backup a paired machine took came to be marked as though the owner's words

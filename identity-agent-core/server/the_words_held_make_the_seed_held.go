@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/subtle"
 	"errors"
+	"identity-agent-core/recovery"
 	"log"
 	"net/http"
 
@@ -28,7 +29,7 @@ import (
 // matching words and show its person others.
 
 // theWordsDoNotMakeTheSeedCode is the stable code of both refusals.
-const theWordsDoNotMakeTheSeedCode = "the_words_held_do_not_make_this_seed"
+const theWordsDoNotMakeTheSeedCode = recovery.CodeTheWordsHeldDoNotMakeThisSeed
 
 // refuseASeedTheHeldWordsDoNotMake answers the refusal, and reports true,
 // where this Identity Agent holds recovery words that do not make seed. Where

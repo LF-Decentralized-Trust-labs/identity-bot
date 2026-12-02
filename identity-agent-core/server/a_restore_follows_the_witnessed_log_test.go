@@ -211,7 +211,9 @@ func rotatesAndBobTakesIt(t *testing.T, s *CoreServer, bob *peerAgent) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.recordOwnRotation(rotated)
+	if err := s.recordOwnRotation(rotated); err != nil {
+		t.Fatal(err)
+	}
 	raw, _ := base64.StdEncoding.DecodeString(rotated.RawBytesB64)
 	if err := bob.takes(t, aid, raw, rotated.Signatures[0]); err != nil {
 		t.Fatalf("the witness would not take the rotation: %v", err)
@@ -563,7 +565,9 @@ func TestARestoreIsRefusedWhenOwnershipChangedAfterTheBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	machine.recordOwnRotation(rotated)
+	if err := machine.recordOwnRotation(rotated); err != nil {
+		t.Fatal(err)
+	}
 	raw, _ := base64.StdEncoding.DecodeString(rotated.RawBytesB64)
 	if err := bob.takes(t, aid, raw, rotated.Signatures[0]); err != nil {
 		t.Fatal(err)
@@ -744,7 +748,7 @@ func TestARestoreOntoAMachineThatHoldsAnIdentityIsRefusedAtTheStart(t *testing.T
 	own, _ := secureenclave.LoadRootSeed(restored.DataDir)
 
 	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine))
-	if w.Code == http.StatusOK || codeOfTheAnswer(w) != recovery.CodeADifferentSeedIsHeld {
+	if w.Code == http.StatusOK || codeOfTheAnswer(w) != recovery.CodeAnotherIdentityIsHeld {
 		t.Fatalf("a restore onto a machine that holds an identity: %d %s", w.Code, w.Body)
 	}
 	if id, _ := restored.DataStore.GetIdentity(); id == nil || id.AID != held {

@@ -159,7 +159,7 @@ func TestAnExistingUnwrappedPhoneIdentityIsRefusedInProductionUntilItIsWrapped(t
 				t.Fatalf("a production build served an unwrapped seed: %v", err)
 			}
 			if _, err := thisMachinesSeedForATest(dir); !IsRootSeedRefusal(err) {
-				t.Fatalf("EnsureRootSeed served it: %v", err)
+				t.Fatalf("a machine's first start served it: %v", err)
 			}
 			if err := ProtectExistingSeed(dir); !IsRootSeedRefusal(err) {
 				t.Fatalf("launch did not report the refusal: %v", err)
@@ -199,7 +199,7 @@ func TestAnExistingUnwrappedPhoneIdentityIsRefusedInProductionUntilItIsWrapped(t
 	}
 }
 
-// EnsureRootSeed makes the machine's own seed, which on a phone in a production
+// A machine's first start makes its own seed (MakeThisMachinesOwnSeed), which on a phone in a production
 // build must be wrapped as well: a phone paired to an identity kept elsewhere
 // still has one (owner's rule, 2026-11-05). Nothing is written without a wrapper.
 func TestProductionRefusesAPhonesOwnSeedUnwrapped(t *testing.T) {

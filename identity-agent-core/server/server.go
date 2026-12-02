@@ -536,6 +536,9 @@ func New(cfg Config) (*CoreServer, error) {
 		kind:               kind,
 	}
 	s.logTheKind(cfg.DeviceKind)
+	// Every establishment event added to this core's own identity's key log
+	// is held to its seed where it is saved, whichever route it comes by.
+	dataStore.HoldOwnEstablishmentEventsTo(s.whatAnEventOfThisIdentityMustPass)
 	s.checkEntityTypeDeclared()
 	s.settleTheLock(cfg)
 	if err := s.loadChallengeState(cfg.DataDir); err != nil {
@@ -2065,7 +2068,7 @@ func (s *CoreServer) handleInception(w http.ResponseWriter, r *http.Request) {
 	// The founding and the identity's first record, in one write, behind the
 	// proof that this Identity Agent's root seed makes the founding's key.
 	if err := s.recordAFounding(eventRecord, identityState, deviceFoundingPath); err != nil {
-		if refuseIfTheSeedDoesNotMakeTheKey(w, err) {
+		if refuseIfTheSeedDoesNotMakeTheKey(w, err) || refuseIfAFoundingNeedsTwentyFourWords(w, err) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "Failed to persist the founding", err.Error())
@@ -2210,6 +2213,9 @@ func (s *CoreServer) handleStoreEvent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.DataStore.SaveEvent(req); err != nil {
+		if refuseIfTheSeedDoesNotMakeTheKey(w, err) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "Failed to persist event", err.Error())
 		return
 	}
@@ -2261,12 +2267,21 @@ func (s *CoreServer) handleRotation(w http.ResponseWriter, r *http.Request) {
 		writeKeyNotHeldHere(w)
 		return
 	}
+	if refuseIfTheSeedDoesNotMakeTheKey(w, err) {
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Rotation failed", err.Error())
 		return
 	}
 
-	s.recordOwnRotation(result)
+	if err := s.recordOwnRotation(result); err != nil {
+		if refuseIfTheSeedDoesNotMakeTheKey(w, err) {
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "Rotation failed", err.Error())
+		return
+	}
 
 	jsonreply.Write(w, http.StatusOK, result)
 }
@@ -2274,7 +2289,11 @@ func (s *CoreServer) handleRotation(w http.ResponseWriter, r *http.Request) {
 // recordOwnRotation stores a rotation this Identity Agent made of its own
 // identity, with the signatures the engine added it with, moves the identity's
 // record on, and brings its witnesses up to date.
-func (s *CoreServer) recordOwnRotation(result *drivers.DriverRotationResponse) {
+//
+// Where the store does not keep the rotation, the engine is put back to what
+// the store holds and the error is answered: a rotation the engine added and
+// the store refused would otherwise be signed from and served until a restart.
+func (s *CoreServer) recordOwnRotation(result *drivers.DriverRotationResponse) error {
 	now := time.Now().UTC().Format(time.RFC3339)
 	eventJSON, _ := json.Marshal(result.RotationEvent)
 	eventRecord := store.EventRecord{
@@ -2294,7 +2313,11 @@ func (s *CoreServer) recordOwnRotation(result *drivers.DriverRotationResponse) {
 		eventRecord.CesrSignature = result.Signatures[0]
 	}
 	if err := s.DataStore.SaveEvent(eventRecord); err != nil {
-		log.Printf("[identity-agent-core] Warning: failed to persist rotation event: %v", err)
+		log.Printf("[identity-agent-core] the rotation was not kept, so it is not in force: %v", err)
+		if rerr := s.reloadIdentityIntoDriver(); rerr != nil {
+			log.Printf("[identity-agent-core] the engine could not be put back to the stored key log: %v", rerr)
+		}
+		return fmt.Errorf("the rotation was not kept: %w", err)
 	}
 
 	identity, _ := s.DataStore.GetIdentity()
@@ -2317,6 +2340,7 @@ func (s *CoreServer) recordOwnRotation(result *drivers.DriverRotationResponse) {
 	log.Printf("[identity-agent-core] ROTATION: Key rotated for AID: %s (sn: %d)", result.AID, result.SequenceNumber)
 	s.broadcastWitnessEvent(eventRecord)
 	s.notifyBackupEvent(backup.EventKeyRotation)
+	return nil
 }
 
 // refuseAnIdentityNotOurOwn answers, and returns true, where name is not how

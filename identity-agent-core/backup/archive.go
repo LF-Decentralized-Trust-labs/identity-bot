@@ -966,7 +966,7 @@ func markWhoWroteIt(arch *ArchiveFile, req ExportRequest, dataDir string) error 
 	// Deciding this from BIP39Seed was wrong, and wrong in the worst way: on a
 	// root device that field holds the seed the owner's words derive, and on a
 	// PAIRED machine it holds a device-local random seed with no phrase behind
-	// it at all — ensureRootSeed mints one and says so. Both arrive here as
+	// it at all — the machine made it at its first start, and said so. Both arrive here as
 	// bytes, indistinguishable.
 	//
 	// So every scheduled backup a paired machine took was marked as though the

@@ -298,11 +298,20 @@ func (s *CoreServer) handleRecoveryRotation(w http.ResponseWriter, r *http.Reque
 			writeKeyNotHeldHere(w)
 			return
 		}
+		if refuseIfTheSeedDoesNotMakeTheKey(w, err) {
+			return
+		}
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "Rotation failed", err.Error())
 			return
 		}
-		s.recordOwnRotation(rotated)
+		if err := s.recordOwnRotation(rotated); err != nil {
+			if refuseIfTheSeedDoesNotMakeTheKey(w, err) {
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "Rotation failed", err.Error())
+			return
+		}
 		rotResult = recovery.RotationResult{
 			AID:            rotated.AID,
 			NewPublicKey:   rotated.NewPublicKey,
@@ -853,7 +862,8 @@ func statusForActivateError(err error) int {
 	// it holds a root seed the restore does not replace, or the archive's
 	// seed does not make its identity's key. Each has its code.
 	switch recovery.RefusalCode(err) {
-	case recovery.CodeNotOnThisKindOfDevice, recovery.CodeADifferentSeedIsHeld, recovery.CodeSeedDoesNotMakeThisKey:
+	case recovery.CodeNotOnThisKindOfDevice, recovery.CodeADifferentSeedIsHeld, recovery.CodeSeedDoesNotMakeThisKey,
+		recovery.CodeAnotherIdentityIsHeld, recovery.CodeTheWordsHeldDoNotMakeThisSeed:
 		return http.StatusConflict
 	}
 	switch err.(type) {
@@ -1144,7 +1154,9 @@ func (s *CoreServer) rotateTheRestoredIdentity(aid string) (*recovery.RotationRe
 	if err != nil {
 		return nil, err
 	}
-	s.recordOwnRotation(rotated)
+	if err := s.recordOwnRotation(rotated); err != nil {
+		return nil, err
+	}
 	return &recovery.RotationResult{
 		AID:            rotated.AID,
 		NewPublicKey:   rotated.NewPublicKey,

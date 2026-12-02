@@ -611,6 +611,10 @@ func writeEventError(w http.ResponseWriter, err error) {
 		unsignedLg *keriengine.ErrUnsignedHistory
 	)
 	switch {
+	case errors.Is(err, errAFoundingNeedsTwentyFourWords):
+		// A stop, not a retry: a new identity is founded on 24 words.
+		jsonreply.Write(w, http.StatusConflict, map[string]any{"error": aFoundingNeedsTwentyFourWordsCode,
+			"code": aFoundingNeedsTwentyFourWordsCode, "details": err.Error()})
 	case errors.Is(err, foundingproof.ErrSeedDoesNotMakeThisKey):
 		// A stop, not a retry: the founding, or the rotation, is signed with
 		// a key the root seed stored on this device does not derive.

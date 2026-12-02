@@ -59,7 +59,11 @@ const (
 // theKindThisCoreServesAs settles the kind a core serves as from what was
 // declared and what it holds, or refuses to serve.
 func theKindThisCoreServesAs(declared devicekind.Kind, dataDir string, st store.Store) (devicekind.Kind, error) {
-	if _, err := devicekind.Parse(string(declared)); err != nil {
+	// As read, so that a value with a space or a line end around it is the
+	// kind it names, whether it came from the environment or from a program
+	// that set Config.DeviceKind itself.
+	declared, err := devicekind.Parse(string(declared))
+	if err != nil {
 		return "", &ErrDeviceKind{Code: codeKindDoesNotFit, Detail: err.Error()}
 	}
 	holdsASeed := secureenclave.ARootSeedIsStored(dataDir)

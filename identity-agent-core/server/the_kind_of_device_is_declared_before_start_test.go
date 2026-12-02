@@ -153,6 +153,13 @@ func TestTheKindIsReadFromTheEnvironmentAndAMisspeltOneIsRefused(t *testing.T) {
 		t.Fatalf("no declaration was read as %q", got)
 	}
 
+	// A program that sets the kind itself, with a space or a line end around
+	// it, serves as the kind it names and not as one nobody knows.
+	padded, err := aCoreOver(t, t.TempDir(), " machine\n")
+	if err != nil || padded.DeviceKind() != devicekind.Machine {
+		t.Fatalf("a padded kind: %v, serves as %q", err, padded.DeviceKind())
+	}
+
 	t.Setenv(devicekind.EnvVar, "machnie")
 	cfg := DefaultConfig()
 	cfg.DataDir, cfg.Port, cfg.LocalOwnerSecret = t.TempDir(), 0, testOwnerSecret

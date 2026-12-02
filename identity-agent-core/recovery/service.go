@@ -897,7 +897,9 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 		// on a device that takes it.
 		var kind *ErrNotOnThisKindOfDevice
 		var different *ErrADifferentSeedIsHeld
-		if errors.As(err, &kind) || errors.As(err, &different) {
+		var another *ErrAnotherIdentityIsHeld
+		if errors.As(err, &kind) || errors.As(err, &different) || errors.As(err, &another) ||
+			errors.Is(err, ErrTheWordsHeldDoNotMakeThisSeed) {
 			s.mu.Lock()
 			rec.Session.State = SessionPending
 			s.mu.Unlock()
@@ -979,12 +981,12 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 	}
 	// Whether this device held the identity before the restore: a restore in
 	// place, whose record the archive's then updates.
-	heldBefore := false
+	heldBefore := ""
 	if s.Store != nil {
 		if id, err := s.Store.GetIdentity(); err != nil {
 			return fmt.Errorf("whether this device holds an identity could not be read: %w", err)
-		} else if id != nil && id.AID != "" {
-			heldBefore = true
+		} else if id != nil {
+			heldBefore = id.AID
 		}
 	}
 	checked, err := s.checkBeforeWriting(payload)
@@ -1058,12 +1060,18 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 	// offers one transaction across the two, so the order is the guarantee.
 	if s.Store != nil {
 		for _, ev := range payload.KelEvents {
+			// On a device that already held this identity, its key log is
+			// what the device holds, and nothing of the archive's is written
+			// over it: an archive's events are what its writer put there.
+			if heldBefore != "" && ev.AID == heldBefore {
+				continue
+			}
 			if err := s.Store.SaveEvent(ev); err != nil {
 				return fmt.Errorf("save kel event: %w", err)
 			}
 		}
 		if payload.Identity != nil {
-			if err := s.recordTheRestoredIdentity(payload, heldBefore); err != nil {
+			if err := s.recordTheRestoredIdentity(payload, heldBefore != ""); err != nil {
 				return err
 			}
 		}
@@ -1120,9 +1128,10 @@ func (s *Service) recordTheRestoredIdentity(payload *RestoredPayload, heldBefore
 		return fmt.Errorf("read the identity record: %w", err)
 	}
 	if heldBefore {
-		if err := s.Store.SaveIdentity(*payload.Identity); err != nil {
-			return fmt.Errorf("save identity: %w", err)
-		}
+		// A restore in place: the record this device holds stands. What an
+		// archive says of the identity (its key, its generation, whether its
+		// keys were handed over) is not believed over what was written here
+		// behind proof and moved on with the identity's own events.
 		return nil
 	}
 	if held != nil && held.AID != "" {

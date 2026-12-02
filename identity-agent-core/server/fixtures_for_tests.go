@@ -152,7 +152,9 @@ func moveTheKeyElsewhere(t coretypes.TB, s *CoreServer) *elsewhere {
 	}
 	owner, _ := s.DataStore.GetIdentity()
 	owner.DerivationIndex += 1000
-	if err := s.DataStore.SaveIdentity(*owner); err != nil {
+	// As only a test can: a save never moves where an identity's keys are
+	// derived.
+	if err := store.RecordAFixtureIdentity(s.DataStore, *owner); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.identitySigningSeed(); err == nil {

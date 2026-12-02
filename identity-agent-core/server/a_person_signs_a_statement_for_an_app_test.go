@@ -298,7 +298,7 @@ func TestADeviceWithoutTheRootKeyOffersNothingToSign(t *testing.T) {
 	w := aStatementWorldWith(t, true)
 	id, _ := w.person.DataStore.GetIdentity()
 	id.PublicKey = "DsomeOtherDevicesKeyXXXXXXXXXXXXXXXXXXXXXXXXXX"
-	if err := w.person.DataStore.SaveIdentity(*id); err != nil {
+	if err := store.RecordAFixtureIdentity(w.person.DataStore, *id); err != nil {
 		t.Fatal("cannot change the stored key: ", err)
 	}
 	s := w.start(t, "Team reviews", "my-note/1\nI agree.", "")

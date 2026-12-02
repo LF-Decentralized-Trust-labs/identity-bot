@@ -2,8 +2,10 @@ package recovery
 
 import (
 	"bytes"
+	"crypto/subtle"
 	"errors"
 	"fmt"
+	"identity-agent-core/backup"
 
 	"identity-agent-core/devicekind"
 	"identity-agent-core/secureenclave"
@@ -47,6 +49,22 @@ func (e *ErrADifferentSeedIsHeld) Error() string {
 	return "this device holds a different root seed, which this restore does not replace: " + e.Why
 }
 
+// ErrAnotherIdentityIsHeld refuses a restore onto a device that already holds
+// an identity other than the archive's, whatever seed the archive carries: an
+// Identity Agent holds one identity, and a restore does not change which.
+type ErrAnotherIdentityIsHeld struct{ Held, Archive string }
+
+func (e *ErrAnotherIdentityIsHeld) Error() string {
+	return fmt.Sprintf("this device holds the identity %s, and this archive is of %s: a restore never changes "+
+		"which identity a device holds", e.Held, e.Archive)
+}
+
+// ErrTheWordsHeldDoNotMakeThisSeed refuses a restore that would store, on a
+// person's device, a root seed the recovery words that device holds do not
+// make: the same thing the handover route refuses, by the same code.
+var ErrTheWordsHeldDoNotMakeThisSeed = errors.New("this device holds recovery words, and the root seed this " +
+	"restore would store is not the one they make")
+
 // seedARestoreStores is the root seed a restore of this archive stores: the
 // one the archive carries, or, for an archive that carries none restored onto
 // a person's device, the one the recovery words that opened it produce, which
@@ -85,6 +103,21 @@ func (s *Service) whichSeedActThisRestoreTakes(payload *RestoredPayload) (seedAc
 		return 0, &ErrNotOnThisKindOfDevice{Kind: s.Kind, Why: "an identity is restored only onto a person's " +
 			"device or onto a machine that waits to be owned"}
 	}
+	// A device that holds an identity takes a restore of that identity only
+	// (a restore in place), whatever seed the archive carries.
+	held := ""
+	if s.Store != nil {
+		id, err := s.Store.GetIdentity()
+		if err != nil {
+			return 0, fmt.Errorf("whether this device holds an identity could not be read: %w", err)
+		}
+		if id != nil {
+			held = id.AID
+		}
+	}
+	if of := payload.identifier(); held != "" && of != "" && of != held {
+		return 0, &ErrAnotherIdentityIsHeld{Held: held, Archive: of}
+	}
 	root := payload.seedARestoreStores(s.Kind)
 	if root == nil {
 		return noSeedInTheArchive, nil
@@ -107,6 +140,11 @@ func (s *Service) whichSeedActThisRestoreTakes(payload *RestoredPayload) (seedAc
 		if lerr == nil && !same {
 			return 0, &ErrADifferentSeedIsHeld{Why: "it is not the seed these recovery words produce; " +
 				"reset this device's Identity Agent data to recover onto it"}
+		}
+		// Where this device holds its person's recovery words, the seed
+		// stored is the one they make, as at a handover.
+		if err := theWordsHeldMake(s.DataDir, root); err != nil {
+			return 0, err
 		}
 		return aPersonsSeedArrives, nil
 	}
@@ -137,6 +175,37 @@ func (s *Service) whichSeedActThisRestoreTakes(payload *RestoredPayload) (seedAc
 	return aMachinesSeedIsReplaced, nil
 }
 
+// theWordsHeldMake refuses root where this device holds recovery words that
+// do not make it. Where it holds none there is nothing to compare. Words that
+// are held and cannot be read refuse: the seed is not stored unchecked.
+func theWordsHeldMake(dataDir string, root []byte) error {
+	phrase, err := secureenclave.LoadRecoveryPhrase(dataDir)
+	switch {
+	case err == nil:
+	case errors.Is(err, secureenclave.ErrNoRecoveryPhrase):
+		return nil
+	case secureenclave.IsRootSeedRefusal(err):
+		return err
+	default:
+		return fmt.Errorf("the recovery words held here could not be read to check the restored seed against them: %w", err)
+	}
+	defer clear(phrase)
+	made, err := backup.MnemonicToBIP39Seed(string(phrase), "")
+	if err != nil || subtle.ConstantTimeCompare(made, root) != 1 {
+		return ErrTheWordsHeldDoNotMakeThisSeed
+	}
+	return nil
+}
+
+// identifier is the identifier of the identity the archive is of, where it
+// names one.
+func (p *RestoredPayload) identifier() string {
+	if p == nil || p.Identity == nil {
+		return ""
+	}
+	return p.Identity.AID
+}
+
 // storeTheSeedByItsAct stores the archive's root seed by act, and says whether
 // the stored seed changed.
 func (s *Service) storeTheSeedByItsAct(act seedAct, payload *RestoredPayload) (changed bool, err error) {
@@ -144,6 +213,11 @@ func (s *Service) storeTheSeedByItsAct(act seedAct, payload *RestoredPayload) (c
 	var outcome string
 	switch act {
 	case aPersonsSeedArrives:
+		// Asked again where the seed is stored: the words may have been
+		// given to this device to hold since the restore began.
+		if err := theWordsHeldMake(s.DataDir, root); err != nil {
+			return false, err
+		}
 		outcome, err = secureenclave.StoreIdentityRootSeed(s.DataDir, root)
 	case aMachinesSeedIsReplaced:
 		outcome, err = secureenclave.ReplaceThisMachinesSeedWithARestoredOne(s.DataDir, root, func() error {

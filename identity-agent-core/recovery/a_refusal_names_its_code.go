@@ -38,6 +38,12 @@ const (
 	// word not in the list, a checksum that does not match), told apart from
 	// a phrase that is one and does not open this archive.
 	CodeNotARecoveryPhrase = backup.CodeNotARecoveryPhrase
+	// CodeAnotherIdentityIsHeld is a restore onto a device that holds an
+	// identity other than the archive's.
+	CodeAnotherIdentityIsHeld = "another_identity_is_held"
+	// CodeTheWordsHeldDoNotMakeThisSeed is a restore that would store a root
+	// seed the recovery words the device holds do not make.
+	CodeTheWordsHeldDoNotMakeThisSeed = "the_words_held_do_not_make_this_seed"
 	// CodeADifferentSeedIsHeld is a restore onto a device that holds a root
 	// seed other than the archive's, which the restore does not replace.
 	CodeADifferentSeedIsHeld = "a_different_root_seed_is_established"
@@ -55,6 +61,7 @@ func RefusalCode(err error) string {
 	var words *ErrWordsDoNotOpen
 	var kind *ErrNotOnThisKindOfDevice
 	var different *ErrADifferentSeedIsHeld
+	var another *ErrAnotherIdentityIsHeld
 	switch {
 	case errors.Is(err, backup.ErrNotARecoveryPhrase):
 		return CodeNotARecoveryPhrase
@@ -64,6 +71,10 @@ func RefusalCode(err error) string {
 		return CodeNotOnThisKindOfDevice
 	case errors.As(err, &different):
 		return CodeADifferentSeedIsHeld
+	case errors.As(err, &another):
+		return CodeAnotherIdentityIsHeld
+	case errors.Is(err, ErrTheWordsHeldDoNotMakeThisSeed):
+		return CodeTheWordsHeldDoNotMakeThisSeed
 	case errors.As(err, &held):
 		return CodeHeldForDuress
 	case errors.As(err, &window):

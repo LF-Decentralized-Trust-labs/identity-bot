@@ -28,10 +28,10 @@ import (
 // at its URL relay with it and may have offered itself. A restore then brings
 // the seed of the identity being restored, which is a different seed. In the
 // same act, before the new seed is stored, the machine drops everything the
-// old seed made (setAsideWhatThisMachinesSeedMade): a founding exchange begun
-// with keys from it, the pairing offer, every identifier it minted and
-// published, the relay enrolment, and the credential vault sealed under its
-// key.
+// old seed made (setAsideWhatThisMachinesSeedMade): the pairing offer, every
+// identifier it minted and published, the relay enrolment, and the credential
+// vault sealed under its key. A founding under way is not among them: a
+// machine being founded is refused a restore, and the act refuses too.
 //
 // Dropped is not yet given up. Until the restore is live it can still be put
 // back, and the machine has to stay reachable where its owner expects it. So
@@ -148,13 +148,15 @@ func (s *CoreServer) setAsideWhatThisMachinesSeedMade(sessionID string) error {
 	s.relayEnrolMu.Lock()
 	defer s.relayEnrolMu.Unlock()
 
-	// A founding begun with keys from the old seed is ended, and its salt
-	// erased with it: nothing can finish it once the seed is gone.
+	// A founding under way was begun with keys from the seed being replaced,
+	// and its prepared event and salt cannot be set aside and taken up again
+	// like a file. So the seed is not replaced while one is: a restore is
+	// refused on a machine being founded before it starts, and this holds the
+	// same line where the act itself is reached. Nothing of a founding is
+	// ever ended here.
 	if ex, err := s.DataStore.LiveFoundingExchange(); err == nil {
-		if _, err := s.DataStore.EndFoundingExchange(ex.ID); err != nil {
-			return fmt.Errorf("the founding begun with this machine's own seed could not be ended: %w", err)
-		}
-		log.Printf("[restore] the founding begun with this machine's own seed is ended: its seed is being replaced")
+		return fmt.Errorf("a founding of this machine is under way (exchange %s), and its seed is not replaced "+
+			"until that founding is finished or cancelled", ex.ID)
 	} else if !errors.Is(err, store.ErrNoSuchExchange) {
 		return fmt.Errorf("whether a founding is under way could not be read: %w", err)
 	}
