@@ -101,7 +101,7 @@ func TestThisSoftwaresFormatAgainstRealCryptsetup(t *testing.T) {
 	token := map[string]any{"type": RecoveryTokenType, "keyslots": []string{RecoverySlot}}
 	var owners []map[string]string
 	for range luks2test.PadTo {
-		owners = append(owners, map[string]string{"epk_b64": b64(random(t, 32)), "wrapped_b64": b64(random(t, 48)), "nonce_b64": b64(random(t, 12))})
+		owners = append(owners, map[string]string{"epk_b64": b64(random(t, 32)), "wrapped_b64": b64(random(t, 48)), "nonce_b64": b64(random(t, 12)), "owner_bytes_b64": b64(random(t, 32))})
 	}
 	token["owners"] = owners
 	tokenJSON, _ := json.Marshal(token)

@@ -69,11 +69,13 @@ const (
 )
 
 // RecoveryTokenType is the one token this software writes: the owners'
-// recovery record, naming the recovery slot.
-const RecoveryTokenType = "identity-agent-owner-recovery-v1"
+// recovery record, naming the recovery slot. Version 2 carries 32 owner bytes
+// in every entry (ADR-089 Amendment 1).
+const RecoveryTokenType = "identity-agent-owner-recovery-v2"
 
 // The owners' recovery record's bounds. Each entry is an X25519 ephemeral
-// public key, an AES-256-GCM sealed 32-byte secret and its nonce; the list is
+// public key, an AES-256-GCM sealed 32-byte secret, its nonce and 32 owner
+// bytes (an owner identity's, or random for an entry that has none); the list is
 // padded to a multiple of recoveryPadTo and is never longer than
 // recoveryOwnersMax.
 const (
@@ -82,6 +84,7 @@ const (
 	recoveryEPKLen     = 32
 	recoveryWrappedLen = 48
 	recoveryNonceLen   = 12
+	recoveryOwnerLen   = 32
 )
 
 // FormatArgs are the cryptsetup luksFormat options that produce the shape this

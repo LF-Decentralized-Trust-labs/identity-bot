@@ -141,7 +141,7 @@ func (h *Header) AddRecovery(tb testing.TB, secret []byte) {
 	h.AddSlot(tb, luks2.RecoverySlot, secret, 2*luks2.HeaderSize+AreaSize)
 	owners := make([]any, PadTo)
 	for i := range owners {
-		owners[i] = map[string]any{"epk_b64": B64(Random(tb, 32)), "wrapped_b64": B64(Random(tb, 48)), "nonce_b64": B64(Random(tb, 12))}
+		owners[i] = map[string]any{"epk_b64": B64(Random(tb, 32)), "wrapped_b64": B64(Random(tb, 48)), "nonce_b64": B64(Random(tb, 12)), "owner_bytes_b64": B64(Random(tb, 32))}
 	}
 	h.Meta["tokens"] = map[string]any{"0": map[string]any{
 		"type": luks2.RecoveryTokenType, "keyslots": []any{luks2.RecoverySlot}, "owners": owners,

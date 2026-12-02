@@ -391,6 +391,7 @@ type recoveryToken struct {
 		EPK     string `json:"epk_b64"`
 		Wrapped string `json:"wrapped_b64"`
 		Nonce   string `json:"nonce_b64"`
+		Owner   string `json:"owner_bytes_b64"`
 	} `json:"owners"`
 }
 
@@ -521,7 +522,7 @@ func checkRecoveryToken(raw []byte) error {
 		for _, f := range []struct {
 			s string
 			n int
-		}{{o.EPK, recoveryEPKLen}, {o.Wrapped, recoveryWrappedLen}, {o.Nonce, recoveryNonceLen}} {
+		}{{o.EPK, recoveryEPKLen}, {o.Wrapped, recoveryWrappedLen}, {o.Nonce, recoveryNonceLen}, {o.Owner, recoveryOwnerLen}} {
 			if b, err := base64.StdEncoding.Strict().DecodeString(f.s); err != nil || len(b) != f.n {
 				return refuse("recovery entry %d is not well formed", i)
 			}

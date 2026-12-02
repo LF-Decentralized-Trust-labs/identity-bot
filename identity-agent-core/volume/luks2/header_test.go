@@ -229,11 +229,14 @@ func TestAMalformedRecoveryRecordIsRefused(t *testing.T) {
 		name   string
 		mutate func(tok map[string]any)
 	}{
-		{"another type", func(tok map[string]any) { tok["type"] = "identity-agent-owner-recovery-v2" }},
+		{"another type", func(tok map[string]any) { tok["type"] = "identity-agent-owner-recovery-v1" }},
 		{"naming the launch slot", func(tok map[string]any) { tok["keyslots"] = []any{"0"} }},
 		{"seven entries", func(tok map[string]any) { tok["owners"] = tok["owners"].([]any)[:7] }},
 		{"a short entry", func(tok map[string]any) {
 			tok["owners"].([]any)[3].(map[string]any)["nonce_b64"] = b64([]byte("short"))
+		}},
+		{"an entry without owner bytes", func(tok map[string]any) {
+			delete(tok["owners"].([]any)[5].(map[string]any), "owner_bytes_b64")
 		}},
 		{"an extra member", func(tok map[string]any) { tok["note"] = "x" }},
 		{"overlapping keyslot areas", nil},
