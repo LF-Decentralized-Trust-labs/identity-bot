@@ -189,10 +189,12 @@ development root, could not found on it at all. A development owner must be able
 
 **This is a fact of the binary.** Which of the two an owner does is decided by the build mode, which is
 fixed when the binary is built (section 1). No environment variable, setting or request field changes
-it. What a data directory or database holds does not change it either: anything a core kept between
-steps is checked again under the running build's own rules before it is acted on. A founding attempt
-kept part way has its machine's report checked again at every step after the offer, without the
-network, and in full, the vendor's chain included, immediately before the owner identity anchors the
-founding; one that no longer passes is refused before anything is sent to the machine. The tests that
+it. What a data directory or database holds does not change it either: a founding attempt kept part way
+is checked again by the core that resumes it before that core acts on it. Before the owner identity
+anchors the founding, everything is checked again under the running build's rules, the vendor's chain
+included immediately before anchoring, and one that no longer passes is refused before anything is
+sent to the machine. After it anchors, what distinguishes the two builds is checked again (the report's
+binding and the debug marker); one that fails is held, nothing given up, until the person abandons it,
+which asks the machine first. The tests that
 pin this read the mode's own source, and start a production core on a directory a development core
 wrote, with every related setting at its most permissive and founding attempts kept in every state.
