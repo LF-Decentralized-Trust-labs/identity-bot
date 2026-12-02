@@ -128,10 +128,11 @@ func TestAStopAfterThePutBackBeforeTheSessionIsForgottenIsNotLive(t *testing.T) 
 	w.afterTheRestart(t, id, seed)
 }
 
-// A refused restore whose database could not be put back, after the store's
-// tables were emptied, is put back when the machine starts again, its own
-// exchange record with it, and ends refused with its code.
-func TestAPutBackThatEmptiedTheStoreIsFinishedAtStart(t *testing.T) {
+// A refused restore whose database could not be put back leaves the store as
+// it was, in one transaction: the exchange stays restoring with its code and
+// the machine proves nothing as the identity. When the machine starts again
+// the put-back is finished and the exchange ends refused with that code.
+func TestAPutBackOfTheDatabaseThatFailsIsFinishedAtStart(t *testing.T) {
 	w := aCheckOfABackup(t)
 	w.founded.srv.Close()
 	seed, _ := secureenclave.LoadRootSeed(w.fresh.DataDir)
@@ -150,11 +151,11 @@ func TestAPutBackThatEmptiedTheStoreIsFinishedAtStart(t *testing.T) {
 	exchange.Store(id)
 	w.approveRestore(t, code, false)
 	afterAPass(t, "the put-back failed", func() bool {
-		_, err := w.fresh.DataStore.LiveExchange()
-		return err != nil
+		state, c := w.status(t, id)
+		return state == restoreStateRestoring && c == "duplicity"
 	})
-	if st := w.proofAnswers(t); st == http.StatusOK {
-		t.Fatal("a machine part-way through a put-back proves the identity's key")
+	if st := w.proofAnswers(t); st != http.StatusServiceUnavailable {
+		t.Fatalf("a machine part-way through a put-back answered %d to a proof", st)
 	}
 	if err := os.Chmod(kept(id), 0o600); err != nil {
 		t.Fatal(err)

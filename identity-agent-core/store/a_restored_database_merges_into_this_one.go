@@ -70,7 +70,7 @@ func (s *SQLiteStore) ImportSnapshotReport(path string) (ImportReport, error) {
 func (s *SQLiteStore) importSnapshot(path string, report *ImportReport, everyRow bool) error {
 	// A restore brings an identity with it, and a machine being founded takes
 	// no identity but the one its founding commits.
-	if _, err := s.LiveFoundingExchange(); err == nil {
+	if _, err := s.LiveFoundingExchange(); err == nil && !everyRow {
 		return ErrBeingFounded
 	}
 	// Safe to have been done already: migrations skip versions the file has,
@@ -151,6 +151,13 @@ func (s *SQLiteStore) importSnapshot(path string, report *ImportReport, everyRow
 		return fmt.Errorf("prepare the restore: %w", err)
 	}
 	defer tx.Rollback()
+	if everyRow {
+		// A put-back: what is here goes in the same transaction the snapshot
+		// comes in by.
+		if err := emptyEveryTable(ctx, conn, tx); err != nil {
+			return err
+		}
+	}
 
 	// Virtual tables first: creating one creates the tables it stores itself
 	// in, which the copy below then fills. Creating those directly instead

@@ -129,8 +129,8 @@ type FoundingExchange struct {
 // of it and to record where the identity then runs.
 type RestoreApproval struct {
 	ExchangeID, IdentityAID, OwnerAID, Origin, BackupSigningKey string
-	ArchiveMadeAt, Measurement, ApprovedAt                       string
-	Development                                                  bool
+	ArchiveMadeAt, Measurement, ApprovedAt                      string
+	Development                                                 bool
 }
 
 // KeepRestoreApproval keeps what a device approved; the same exchange again
