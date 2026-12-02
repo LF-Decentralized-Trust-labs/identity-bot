@@ -3,6 +3,7 @@
 **Status:** Accepted — core mechanism implemented (see *What is shipped, and what is still to build*).
 **Date:** 2026-10-18 (status updated 2026-10-19)
 **Amended:** 2026-12-01: a development owner checks a machine launched for development on real sealed hardware against the hardware vendor's chain as well as the development root, and accepts it at any measurement, saying so; neither realm's owner founds on the other's machine (§2, §3; see "Amendment 1" at the end)
+**Amended:** 2026-12-01: what a sealed machine's data key is bound to: the launch measurement and the guest policy, on the chip's own key; the guest-policy binding of section 4 is built (see "Amendment 2" at the end)
 **Relates to:** ADR-011 (build versioning: development vs release builds), ADR-027 (hardware-gated signing key custody), ADR-028 (reporting what a machine can protect a key with), ADR-042 (how an Identity Agent is reached; the confidential-VM substrate)
 
 ## Context
@@ -75,6 +76,8 @@ guest policy (including the debug marker) into the key-derivation request, so th
 different key for a debug guest and the production key is simply unobtainable to it, and binding a mode tag into each record's authenticated
 associated data, so a cross-mode record fails to decrypt cryptographically rather than by a check the code
 could skip.
+The first of these, the guest-policy binding, is built: Amendment 2 states what the key is bound to and
+its limits. The mode tag in each record's associated data is not yet built.
 
 ### 5. Protocol-level domain separation for unattested clients
 
@@ -139,9 +142,10 @@ The core mechanism this ADR decides is now implemented in the core. Shipped:
 
 Still to build (each lands with its own code and tests, and is not implied by this record): the turnkey
 single-input build-and-deploy pipeline and standing development-scoped infrastructure (witnesses, relays,
-tunnels, update channel — deployment concerns, §4 service layer); per-mode data-at-rest sealing bound to
-the hardware guest policy, provable only on sealed hardware (§4 data-at-rest layer); authenticated
-provisioning (§6); and the visible development marker on mobile.
+tunnels, update channel — deployment concerns, §4 service layer); the mode tag bound into each record's
+authenticated associated data (§4 data-at-rest layer; the storage key's binding to the hardware guest
+policy is built, Amendment 2, and is provable only on sealed hardware); authenticated provisioning (§6);
+and the visible development marker on mobile.
 
 ## Amendment 1 (2026-12-01): a development owner checks real hardware by the vendor's chain
 
@@ -198,3 +202,63 @@ binding and the debug marker); one that fails is held, nothing given up, until t
 which asks the machine first. The tests that
 pin this read the mode's own source, and start a production core on a directory a development core
 wrote, with every related setting at its most permissive and founding attempts kept in every state.
+
+## Amendment 2 (2026-12-01): what a sealed machine's data key is bound to
+
+Section 4 asks that a sealed machine derive its storage key so that a debug or development launch cannot
+derive the production key. This states what the key is bound to, what that protects against and what it
+does not.
+
+**What the key is bound to.** A sealed machine's data volume is opened with a key the processor derives at
+each boot and that is never stored. The request (AMD SEV-SNP firmware ABI, publication 56860 revision
+1.54, tables 17 and 18) names the chip's own endorsement key, the VCEK (ROOT_KEY_SELECT 0, KEY_SEL 1),
+and selects the launch measurement and the guest policy. The firmware always mixes in the VMPL (0 here),
+the host data given at launch and the ID or author key given at launch (table 16). Image ID, family ID,
+guest SVN and TCB version are not selected: the first three come from an ID block whose holder chooses
+them, and the measurement already names the software. The key is the 32-byte DERIVED_KEY at offset 20h of
+the response (table 19). A response that is not 64 bytes, or has a non-zero status, non-zero reserved
+bytes or an all-zero key, is refused, and the volume stays closed.
+
+Naming the VCEK, rather than leaving the choice to the firmware, keeps the key this chip's own. Left to
+the firmware, a VLEK would be used where one is installed: a key loaded onto a provider's machines from a
+seed held by the manufacturer's key service, so not unique to one chip, and installing one later would
+change the key. Where the host has disabled the VCEK for the guest or masked the chip key, the firmware
+refuses the request and the volume stays closed. The key selector was introduced in ABI revision 1.54;
+firmware older than that may refuse a request that sets it, and the volume then stays closed.
+
+**What it protects against.** Any other launch, on this processor or any other: different software, or the
+same software launched with a different policy (debugging allowed included), different host data or a
+different ID block, derives a different key and cannot open the volume. Such a launch is refused with the
+volume untouched. The identity is then reached by restoring it onto a new machine from its backup
+(ADR-029).
+
+**What it does not protect against.**
+
+- *The same software, launched the same way on the same processor by its operator,* derives the same key
+  and opens the volume. The software itself then stands between the operator and the data. Accepted by
+  design: it is what lets a machine reopen its own storage after a restart with nothing stored.
+- *A change to an older firmware level on the same chip.* No TCB version is selected, so the guest names
+  no level and the key cannot be relied on to refuse an older one. The owner's device checks the firmware
+  level against a minimum at adoption and restore (ADR-029), not at every boot. A fix is known and not
+  built: select the TCB version and name a level recorded in the volume's header, which the firmware allows
+  at or below its committed level (table 17), and move the record forward when the committed level rises,
+  so an older level cannot derive the key.
+- *Other hardware.* The key is not portable between processors, so moving a machine to other hardware is
+  a restore. Accepted by design.
+
+**The firmware level the key depends on.** The chip key is derived from chip-unique secrets and a TCB
+version (the ABI's section 2.3), and the version used to derive it for key derivation never exceeds the
+committed level (its section 3.3). Reports are signed with the chip key at the reported level, which the
+hypervisor sets and the firmware keeps at or below the installed level (its sections 3.4 and 7.3). The
+specification does not name the level used for key derivation when no TCB version is selected. Read with
+those sections, the key
+depends on the firmware level the platform uses: a firmware update that raises it can change the key, and
+the volume is then reached by a restore, unless the platform's operator holds the level where it was. If
+that level is the reported one, an operator can hold it or lower it, and so keep the key the same across an
+update or change it (which only closes the volume), but cannot raise it above what the chip has installed.
+This is open in the design and is to be confirmed on hardware, by comparing keys before and after the host
+changes its firmware or its reported level.
+
+**A requirement on whoever launches a sealed machine.** The host data given at launch is always mixed into
+the key (table 16). A machine must be given the same host data at every launch, or none at every launch, or
+its volume will not open. The same holds for the ID block.
