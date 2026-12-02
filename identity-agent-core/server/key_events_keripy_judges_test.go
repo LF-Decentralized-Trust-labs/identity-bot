@@ -109,8 +109,8 @@ func founding(t *testing.T, s *CoreServer, key, next []byte, extra map[string]an
 	return res["d"].(string), map[string]string{"s": "0", "d": res["d"].(string)}
 }
 
-// reserveFor is the seed of the post-quantum key committed beside next, as
-// the front end that holds the keys derives it (thePostQuantumReserveBeside).
+// reserveFor is the seed of the post-quantum key committed beside next. How
+// it is chosen is thePostQuantumReserveBeside's, outside this file.
 func reserveFor(next []byte) []byte { return thePostQuantumReserveBeside(next) }
 
 func tipOf(res map[string]any) map[string]string {
