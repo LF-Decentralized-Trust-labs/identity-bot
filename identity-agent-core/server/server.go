@@ -805,6 +805,10 @@ func (s *CoreServer) Start() error {
 	if err := secureenclave.FinishRecordingWhereTheSeedCameFrom(s.DataDir); err != nil {
 		log.Printf("[identity-agent-core] where this Identity Agent's root seed came from could not be recorded: %v", err)
 	}
+	// A restore that replaced this machine's seed and was stopped part-way
+	// (the process ended) is settled before anything reads the seed or the
+	// relay enrolment.
+	s.settleWhatARestoreSetAside()
 	// A machine that waits to be owned makes its own root seed the first time
 	// it starts. Nothing else, and no other kind of device, makes one.
 	if err := s.aMachineMakesItsOwnSeedAtItsFirstStart(); err != nil {

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"identity-agent-core/devicekind"
 	"io"
 	"log"
 	"net/http"
@@ -149,8 +150,8 @@ func foundingKeysOf(root []byte, path backup.OwnKeyPath) (key, next, pqDigest st
 // an exchange. Asked again, it returns the same offer, after a restart too.
 func (s *CoreServer) handlePairingBegin(w http.ResponseWriter, r *http.Request) {
 	// A machine offers the keys it would be founded with. A person's device
-	// is never offered to be owned.
-	if s.refuseOnAPersonsDevice(w, "offering this Identity Agent to be owned") {
+	// is never offered to be owned, and neither is a front end.
+	if s.refuseUnlessThisIs(w, devicekind.Machine, "offering this Identity Agent to be owned") {
 		return
 	}
 	if s.refuseAFoundingWhileRestoring(w) {

@@ -333,6 +333,11 @@ func (s *Service) Verify(req VerifyRequest) (*VerifyResponse, error) {
 		return nil, err
 	}
 
+	// A check answers what a restore here would: this device takes the
+	// archive's root seed, and that seed makes its identity's key.
+	if _, err := s.whichSeedActThisRestoreTakes(payload); err != nil {
+		return nil, err
+	}
 	if err := s.verifyOwnKeyLog(payload); err != nil {
 		return nil, err
 	}
@@ -382,13 +387,15 @@ func (s *Service) Start(req StartRequest) (*Session, error) {
 		return nil, err
 	}
 
-	if err := s.verifyOwnKeyLog(payload); err != nil {
-		return nil, err
-	}
 	// Whether this device takes the archive's root seed at all is said now,
 	// before any wait: the wrong kind of device, or one that holds a root
-	// seed the restore does not replace, is told at the start.
+	// seed the restore does not replace, is told at the start. Asked before
+	// the identity's key log is checked against the seed, so a device of
+	// the wrong kind is told that, and not that a seed does not fit.
 	if _, err := s.whichSeedActThisRestoreTakes(payload); err != nil {
+		return nil, err
+	}
+	if err := s.verifyOwnKeyLog(payload); err != nil {
 		return nil, err
 	}
 	pairwise, err := VerifyPairwiseContacts(payload.PairwiseRoot(), payload.Contacts)

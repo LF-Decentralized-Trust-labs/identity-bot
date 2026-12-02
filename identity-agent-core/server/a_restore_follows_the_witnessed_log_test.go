@@ -385,10 +385,13 @@ func TestARestoreAfterARotationAdoptsItAndRotatesOn(t *testing.T) {
 	}
 }
 
-// A witness holds a rotation revealing a key the identity's seed does not
-// make: somebody else held the key it committed to. Refused as duplicity,
-// with the event, and nothing is written.
-func TestARestoreRefusesAKeyHistoryTheSeedDidNotMake(t *testing.T) {
+// An identity whose founding commits to a key its machine's seed does not
+// make (somebody else held the next key) is not restored at all: the archive's
+// own log fails the proof, by its code, before any witness is asked, and
+// nothing is written. A witness holding the rotation that key then made
+// changes nothing. Before the proof this restore went as far as the witnessed
+// log and was refused there, as duplicity.
+func TestARestoreRefusesAnIdentityWhoseFoundingCommitsToAKeyItsSeedDoesNotMake(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
 	bob := startPeer(t, "bob")
@@ -402,12 +405,8 @@ func TestARestoreRefusesAKeyHistoryTheSeedDidNotMake(t *testing.T) {
 	restored := aFreshMachine(t)
 	pointTheBootstrapPoolAt(t, bob.witnessKey, frontOf(t, bob).url)
 	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine))
-	var body struct {
-		Duplicity recovery.Duplicity `json:"duplicity"`
-	}
-	_ = json.Unmarshal(w.Body.Bytes(), &body)
-	if w.Code != http.StatusConflict || body.Duplicity.At != 1 || body.Duplicity.Rival == "" {
-		t.Fatalf("a key history the seed did not make was not refused with the event: %d %s", w.Code, w.Body)
+	if w.Code == http.StatusOK || codeOfTheAnswer(w) != recovery.CodeSeedDoesNotMakeThisKey {
+		t.Fatalf("an identity its seed did not make was not refused by its code: %d %s", w.Code, w.Body)
 	}
 	theStoreIsEmpty(t, restored)
 }

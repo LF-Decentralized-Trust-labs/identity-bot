@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,8 @@ import (
 	"identity-agent-core/atomicfile"
 	"identity-agent-core/backup"
 	"identity-agent-core/devicekind"
+	"identity-agent-core/iacrypto"
+	"identity-agent-core/relay"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 )
@@ -58,6 +61,10 @@ type setAsideRecord struct {
 	// Files are the other files set aside, by their name in the data
 	// directory.
 	Files []string `json:"files,omitempty"`
+	// OwnKey is the public key the replaced seed derives as an identity's
+	// first key. It tells, after a stop, whether the seed stored now is still
+	// the one that made what is set aside. A public key, never the seed.
+	OwnKey string `json:"own_key"`
 }
 
 // setAsideRelay is one relay enrolment made from the replaced seed: its
@@ -111,14 +118,26 @@ func (s *CoreServer) setAsideWhatThisMachinesSeedMade(sessionID string) error {
 	} else if id != nil && id.AID != "" {
 		return errors.New("this machine holds an identity, whose keys its seed makes")
 	}
-	if _, found, err := s.whatIsSetAside(); err != nil {
-		return err
-	} else if found {
-		return errors.New("what an earlier restore set aside is still here; that restore is finished or put back first")
-	}
 	old, err := secureenclave.LoadRootSeed(s.DataDir)
 	if err != nil {
 		return fmt.Errorf("the seed being replaced could not be read: %w", err)
+	}
+	ownKey, err := theFirstKeyOf(old)
+	if err != nil {
+		return fmt.Errorf("the seed being replaced could not be told apart from the one that replaces it: %w", err)
+	}
+	if left, found, err := s.whatIsSetAside(); err != nil {
+		return err
+	} else if found {
+		// What is set aside while the seed stored is still the one that made
+		// it is what an act left that stopped before it replaced the seed.
+		// It is taken up again, and this act starts afresh. Anything else
+		// belongs to a restore that replaced the seed and has neither
+		// finished nor been put back.
+		if left.OwnKey == "" || left.OwnKey != ownKey {
+			return errors.New("what an earlier restore set aside is still here; that restore is finished or put back first")
+		}
+		s.takeUpWhatWasSetAsideHere()
 	}
 
 	// No founding begins, and no relay enrolment is made, while what the old
@@ -143,7 +162,7 @@ func (s *CoreServer) setAsideWhatThisMachinesSeedMade(sessionID string) error {
 	if err := os.MkdirAll(filepath.Join(dir, "files"), 0o700); err != nil {
 		return fmt.Errorf("make room to set aside what this machine's seed made: %w", err)
 	}
-	rec := setAsideRecord{Session: sessionID, At: time.Now().UTC().Format(time.RFC3339)}
+	rec := setAsideRecord{Session: sessionID, At: time.Now().UTC().Format(time.RFC3339), OwnKey: ownKey}
 
 	s.relayRecordMu.Lock()
 	for _, kind := range []relayKind{privateRelay, publicRelay} {
@@ -252,19 +271,28 @@ func (s *CoreServer) theRelayEnrolmentSetAside(kind relayKind, base string) *rel
 // A relay that cannot be reached keeps the old address reserved for an
 // enrolment that no longer exists.
 func (s *CoreServer) giveUpWhatWasSetAside() {
+	if s.giveUpWhatWasSetAsideOn(s.currentRelay()) {
+		s.startTheRelayAgain()
+	}
+}
+
+// giveUpWhatWasSetAsideOn is giveUpWhatWasSetAside without the relay started
+// again: rm is the relay session running, or nil where none is. It reports
+// whether anything was set aside.
+func (s *CoreServer) giveUpWhatWasSetAsideOn(rm *relay.Manager) bool {
 	rec, found, err := s.whatIsSetAside()
 	if err != nil {
 		log.Printf("[restore] what the restore set aside could not be read, so it was not given up: %v", err)
-		return
+		return false
 	}
 	if !found {
-		return
+		return false
 	}
 	setAside := map[string]bool{}
 	for _, r := range rec.Relays {
 		setAside[r.Record.AID] = true
 	}
-	if rm := s.currentRelay(); rm != nil && setAside[rm.Config().EnrollmentAID] {
+	if rm != nil && setAside[rm.Config().EnrollmentAID] {
 		ctx, cancel := context.WithTimeout(s.backgroundContext(), 3*time.Second)
 		for _, a := range rm.Allocations() {
 			if err := rm.Release(ctx, a.Label); err != nil {
@@ -284,20 +312,28 @@ func (s *CoreServer) giveUpWhatWasSetAside() {
 	s.forgetPublishedPairwise()
 	s.restoreMintedPairwise()
 	log.Printf("[restore] the restore is live: what this machine's replaced seed made is given up")
-	s.startTheRelayAgain()
+	return true
 }
 
 // takeUpWhatWasSetAside is run once a restore that replaced this machine's
 // own seed has been put back: the old seed is stored again, so what it made
 // is moved back and used again.
 func (s *CoreServer) takeUpWhatWasSetAside() {
+	if s.takeUpWhatWasSetAsideHere() {
+		s.startTheRelayAgain()
+	}
+}
+
+// takeUpWhatWasSetAsideHere is takeUpWhatWasSetAside without the relay
+// started again. It reports whether anything was set aside.
+func (s *CoreServer) takeUpWhatWasSetAsideHere() bool {
 	rec, found, err := s.whatIsSetAside()
 	if err != nil {
 		log.Printf("[restore] what the restore set aside could not be read, so it was not taken up again: %v", err)
-		return
+		return false
 	}
 	if !found {
-		return
+		return false
 	}
 	dir := s.setAsideDir()
 	s.relayRecordMu.Lock()
@@ -323,7 +359,63 @@ func (s *CoreServer) takeUpWhatWasSetAside() {
 	s.restoreMintedPairwise()
 	s.restorePairingOffer()
 	log.Printf("[restore] the restore was put back: what this machine's own seed made is taken up again")
-	s.startTheRelayAgain()
+	return true
+}
+
+// theFirstKeyOf is the public key seed derives as an identity's first key.
+func theFirstKeyOf(seed []byte) (string, error) {
+	key, err := deviceFoundingPath.SigningSeed(seed, 0)
+	if err != nil {
+		return "", err
+	}
+	defer clear(key)
+	return iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(key).Public().(ed25519.PublicKey)), nil
+}
+
+// settleWhatARestoreSetAside is run at start. A restore that replaced this
+// machine's seed sets aside what the old seed made, and gives it up or takes
+// it up again when it finishes or is put back. Where the process stopped in
+// between, what was set aside is still there and nothing would ever settle
+// it. So, where no restore is still under way:
+//
+//   - The seed stored is still the one that made it: the process stopped
+//     after setting it aside and before the seed was replaced. It is taken up
+//     again, and the machine is as it was.
+//   - The seed stored is the restored one and the machine holds the restored
+//     identity: the restore went live and the process stopped before it gave
+//     the old seed's things up. They are given up now. No session is running
+//     on the old enrolment at start, so its address is not given back to the
+//     relay and stays reserved there.
+//
+// A restore still under way settles it itself when it finishes or is put
+// back, and anything else is left as it is and said. No relay session is
+// started or asked for here: the start that calls this starts the relay
+// after it, from what is then recorded.
+func (s *CoreServer) settleWhatARestoreSetAside() {
+	rec, found, err := s.whatIsSetAside()
+	if err != nil {
+		log.Printf("[restore] what a restore set aside could not be read at start, and is left: %v", err)
+		return
+	}
+	if !found || s.aRecoveryIsNotYetLive() {
+		return
+	}
+	stillTheOldSeed := false
+	if seed, err := secureenclave.LoadRootSeed(s.DataDir); err == nil {
+		key, kerr := theFirstKeyOf(seed)
+		stillTheOldSeed = kerr == nil && rec.OwnKey != "" && key == rec.OwnKey
+	}
+	switch {
+	case stillTheOldSeed:
+		log.Printf("[restore] a restore set this machine's own things aside and stopped before it replaced the seed")
+		s.takeUpWhatWasSetAsideHere()
+	case !s.unclaimed():
+		log.Printf("[restore] a restore went live and stopped before it gave up what the replaced seed made")
+		s.giveUpWhatWasSetAsideOn(nil)
+	default:
+		log.Printf("[restore] what a restore set aside is left as it is: this machine holds a restored seed, no " +
+			"identity, and no restore under way")
+	}
 }
 
 // startTheRelayAgain ends the relay session that is running, or still

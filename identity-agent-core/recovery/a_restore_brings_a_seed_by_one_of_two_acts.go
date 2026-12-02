@@ -79,6 +79,12 @@ const (
 // act does not replace, or an identity already held on a machine whose seed
 // would be replaced.
 func (s *Service) whichSeedActThisRestoreTakes(payload *RestoredPayload) (seedAct, error) {
+	// A front end only, and a core told no kind, hold no identity: nothing
+	// is restored onto either.
+	if s.Kind != devicekind.PersonsDevice && s.Kind != devicekind.Machine {
+		return 0, &ErrNotOnThisKindOfDevice{Kind: s.Kind, Why: "an identity is restored only onto a person's " +
+			"device or onto a machine that waits to be owned"}
+	}
 	root := payload.seedARestoreStores(s.Kind)
 	if root == nil {
 		return noSeedInTheArchive, nil

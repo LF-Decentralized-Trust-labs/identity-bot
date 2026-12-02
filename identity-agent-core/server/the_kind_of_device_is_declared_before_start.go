@@ -29,7 +29,8 @@ import (
 //   - A machine that waits to be owned makes its own seed the first time it
 //     starts (act 2), and that seed is replaced only by a restore, while the
 //     machine holds no identity (act 3). It refuses a person's seed.
-//   - A front end only holds no seed and founds nothing.
+//   - A front end only holds no seed, founds nothing, and is not offered to
+//     be owned either.
 //
 // A core that was told nothing and holds nothing is a front end only: the
 // default is the kind that makes nothing. A core that was told nothing and
@@ -128,19 +129,6 @@ func (s *CoreServer) refuseUnlessThisIs(w http.ResponseWriter, kind devicekind.K
 	jsonreply.Write(w, http.StatusConflict, ErrorResponse{
 		Error:   "Not on this kind of device",
 		Details: what + " is done only on " + kind.String() + ", and this is " + s.deviceKind().String(),
-		Code:    codeNotOnThisKindOfDevice})
-	return true
-}
-
-// refuseOnAPersonsDevice answers 409 with the code not_on_this_kind_of_device,
-// and reports true, where this core runs on a person's device.
-func (s *CoreServer) refuseOnAPersonsDevice(w http.ResponseWriter, what string) bool {
-	if !s.isAPersonsDevice() {
-		return false
-	}
-	jsonreply.Write(w, http.StatusConflict, ErrorResponse{
-		Error:   "Not on this kind of device",
-		Details: what + " is not done on a person's device",
 		Code:    codeNotOnThisKindOfDevice})
 	return true
 }
