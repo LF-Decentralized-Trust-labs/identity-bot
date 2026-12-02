@@ -237,28 +237,32 @@ it is the owner's device, not the key, that judges the machine.
 **The firmware level the key depends on.** The chip key is derived from chip-unique secrets and a TCB
 version (the ABI's section 2.3). The specification does not name the level used for key derivation when no
 TCB version is selected. The manufacturer's published firmware source for the Genoa processor family (the
-AMD-ASPFW repository, `sev_mcmd.c`) derives the key from the chip key held at the reported level, which
-the platform's operator sets at or below the committed level (the ABI's section 8.6.2). On that family
-the key therefore changes whenever the reported level changes, including at a firmware update that is
-committed, and returns if the operator sets the level back. The level a volume is keyed at is the one the
-platform reported when the volume was sealed, which is not necessarily the one an owner's device saw when
-it accepted the machine. A volume whose key changes this way is reached by a restore. Other processor
-families are to be confirmed on hardware.
+AMD-ASPFW repository at commit 3ca6650d, `fw/psp_bl_uapps/sev_uapp/src/sev_mcmd.c`) derives the key from the
+chip key held at the reported level, which the platform's operator sets at or below the committed level (the
+ABI's section 8.6.2). On that family the key therefore changes whenever the reported level changes,
+including at a firmware update that raises it, and returns if the operator sets the level back. The level a
+volume is keyed at is the one the platform reported when the volume was sealed, which is not necessarily the
+one an owner's device saw when it accepted the machine. A volume whose key changes this way is reached by a
+restore. Other processor families are to be confirmed on hardware.
 
 **The volume's header is checked before it is used.** The data device is supplied by the machine's host,
 so the machine trusts nothing on it that it has not checked itself. Before any open it reads the volume's
 LUKS2 header (both binary headers, the JSON metadata and the keyslot area) into memory and checks it as an
-allow-list against what it formats: version 2 with correct checksums and two identical copies; the launch
-keyslot, and the owners' recovery keyslot only with its record, each encrypted with aes-xts-plain64 under
-argon2id at or above this software's costs; one crypt data segment with this software's cipher, sector size
-and offset; one digest binding those keyslots to it; no requirements, no flags and no other token or object.
-Anything else is refused, and the device is neither opened nor formatted. It then unwraps its own keyslot
+allow-list against what it formats: version 2 with correct checksums and two identical copies; every member
+name spelt exactly as written; the launch keyslot, and the owners' recovery keyslot only with its record,
+each encrypted with aes-xts-plain64 under argon2id at exactly the costs this software writes; one crypt data
+segment with this software's cipher, sector size and offset; one digest binding those keyslots to it; no
+requirements, no flags and no other token or object. Anything else is refused, and the device is neither
+opened nor formatted. It then unwraps its own keyslot
 from that checked copy, checks the result against the digest, and opens the volume with the resulting
 volume key and the checked copy of the header, so what was checked is what is used. A change to the header,
 such as adding the owners' recovery keyslot, is made to a checked copy in memory, checked again, and only
-then written back to the device. A blank device is formatted with this software's parameters and then
-checked in the same way. The data directory is accepted only on the mapping the machine opened this way in
-the current boot.
+then written back to the device. A blank device, one whose whole header region is zero, is formatted with
+this software's parameters and then checked in the same way; a device that is neither blank nor carries a
+header is left as it is. The data directory is accepted only on the mapping the machine opened this way in
+the current boot. The image activates no swap and mounts no partition its host offers, and the volume is
+not opened while any swap area is active, so keys held in the guest's memory are not written to a disk the
+host supplies.
 
 **A requirement on whoever launches a sealed machine.** The host data given at launch is always mixed into
 the key (table 16). A machine must be given the same host data at every launch, or none at every launch, or
@@ -269,6 +273,11 @@ its volume will not open. The same holds for the ID block.
 - *The same software, launched the same way on the same processor by its operator,* derives the same key
   and opens the volume. The software itself then stands between the operator and the data. Accepted by
   design: it is what lets a machine reopen its own storage after a restart with nothing stored.
+- *Another instance's volume.* Every instance of one image on one processor, launched the same way with
+  the same host data, derives the same key. So a host can give one instance another instance's volume, and
+  that instance opens it and acts as the identity it holds. A fix is known and not built: bind a volume to
+  its owner through something the host cannot choose and the owner's device checks, so that an instance
+  opens only the volume of the identity it was adopted for.
 - *A change to an older firmware level on the same chip.* No TCB version is selected, so the guest names
   no level, and the key cannot be relied on to refuse an older one where the reported level allows it.
   The owner's device checks the firmware level against a minimum at adoption and restore (ADR-029), not
@@ -284,6 +293,12 @@ its volume will not open. The same holds for the ID block.
   so whoever holds the disk can return it to an earlier state, or run a copy of it, and the same launch
   opens either. A fix is known and not built: authenticated encryption of the volume for integrity, and a
   state the machine checks against one held outside it for freshness.
+- *The owners' recovery record.* Whoever holds the disk can replace the owners' recovery keyslot and its
+  record with well-formed ones that open nothing for the owners; the header check accepts them, and the
+  owners learn of it only when they need the recovery. The data stays confidential; what is lost is the
+  owners' way back in. A fix is known and not built: detect it, by the owner's device opening its own entry
+  in the record from time to time, or by anchoring a digest of the record where the host cannot change it,
+  such as the identity's key log, and checking the volume's record against it.
 - *A service module above the guest.* The software requests its key at the most privileged level, VMPL 0,
   and so does not run beneath a service module placed above it. Accepted by design: such a component would
   change the measurement.
