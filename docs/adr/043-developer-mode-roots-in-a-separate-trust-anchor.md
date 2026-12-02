@@ -216,8 +216,9 @@ and selects the launch measurement and the guest policy. The firmware always mix
 the host data given at launch and the ID or author key given at launch (table 16). Image ID, family ID,
 guest SVN and TCB version are not selected: the first three come from an ID block whose holder chooses
 them, and the measurement already names the software. The key is the 32-byte DERIVED_KEY at offset 20h of
-the response (table 19). A response that is not 64 bytes, or has a non-zero status, non-zero reserved
-bytes or an all-zero key, is refused, and the volume stays closed.
+the response (table 19). A response that is not 64 bytes, or has a non-zero status or an all-zero key, is
+refused, and the volume stays closed. The bytes the specification reserves before the key do not decide
+it.
 
 Naming the VCEK, rather than leaving the choice to the firmware, keeps the key this chip's own. Left to
 the firmware, a VLEK would be used where one is installed: a key loaded onto a provider's machines from a
@@ -230,7 +231,23 @@ firmware older than that may refuse a request that sets it, and the volume then 
 same software launched with a different policy (debugging allowed included), different host data or a
 different ID block, derives a different key and cannot open the volume. Such a launch is refused with the
 volume untouched. The identity is then reached by restoring it onto a new machine from its backup
-(ADR-029).
+(ADR-029). The key protects a volume that exists; at a machine's first launch, when no volume exists yet,
+it is the owner's device, not the key, that judges the machine.
+
+**The firmware level the key depends on.** The chip key is derived from chip-unique secrets and a TCB
+version (the ABI's section 2.3). The specification does not name the level used for key derivation when no
+TCB version is selected. The manufacturer's published firmware source for the Genoa processor family (the
+AMD-ASPFW repository, `sev_mcmd.c`) derives the key from the chip key held at the reported level, which
+the platform's operator sets at or below the committed level (the ABI's section 8.6.2). On that family
+the key therefore changes whenever the reported level changes, including at a firmware update that is
+committed, and returns if the operator sets the level back. The level a volume is keyed at is the one the
+platform reported when the volume was sealed, which is not necessarily the one an owner's device saw when
+it accepted the machine. A volume whose key changes this way is reached by a restore. Other processor
+families are to be confirmed on hardware.
+
+**A requirement on whoever launches a sealed machine.** The host data given at launch is always mixed into
+the key (table 16). A machine must be given the same host data at every launch, or none at every launch, or
+its volume will not open. The same holds for the ID block.
 
 **What it does not protect against.**
 
@@ -238,27 +255,22 @@ volume untouched. The identity is then reached by restoring it onto a new machin
   and opens the volume. The software itself then stands between the operator and the data. Accepted by
   design: it is what lets a machine reopen its own storage after a restart with nothing stored.
 - *A change to an older firmware level on the same chip.* No TCB version is selected, so the guest names
-  no level and the key cannot be relied on to refuse an older one. The owner's device checks the firmware
-  level against a minimum at adoption and restore (ADR-029), not at every boot. A fix is known and not
-  built: select the TCB version and name a level recorded in the volume's header, which the firmware allows
-  at or below its committed level (table 17), and move the record forward when the committed level rises,
-  so an older level cannot derive the key.
+  no level, and the key cannot be relied on to refuse an older one where the reported level allows it.
+  The owner's device checks the firmware level against a minimum at adoption and restore (ADR-029), not
+  at every boot. A fix is known and not built: select the TCB version and name a level recorded with the
+  volume, which the firmware allows at or below its committed level (table 17), and move the record
+  forward when the committed level rises. An older level then cannot derive the key, and the volume stays
+  openable across an update.
+- *The processor's manufacturer.* It issues the certificates of the chip key and could derive the chip
+  key, and so the volume key. Accepted by design: every key this request may select is rooted in the
+  manufacturer's secrets. A later key selector that named a root the manufacturer does not hold would
+  change this.
+- *An earlier copy of the volume.* The volume is encrypted but has no integrity or freshness protection,
+  so whoever holds the disk can return it to an earlier state, or run a copy of it, and the same launch
+  opens either. A fix is known and not built: authenticated encryption of the volume for integrity, and a
+  state the machine checks against one held outside it for freshness.
+- *A service module above the guest.* The software requests its key at the most privileged level, VMPL 0,
+  and so does not run beneath a service module placed above it. Accepted by design: such a component would
+  change the measurement.
 - *Other hardware.* The key is not portable between processors, so moving a machine to other hardware is
   a restore. Accepted by design.
-
-**The firmware level the key depends on.** The chip key is derived from chip-unique secrets and a TCB
-version (the ABI's section 2.3), and the version used to derive it for key derivation never exceeds the
-committed level (its section 3.3). Reports are signed with the chip key at the reported level, which the
-hypervisor sets and the firmware keeps at or below the installed level (its sections 3.4 and 7.3). The
-specification does not name the level used for key derivation when no TCB version is selected. Read with
-those sections, the key
-depends on the firmware level the platform uses: a firmware update that raises it can change the key, and
-the volume is then reached by a restore, unless the platform's operator holds the level where it was. If
-that level is the reported one, an operator can hold it or lower it, and so keep the key the same across an
-update or change it (which only closes the volume), but cannot raise it above what the chip has installed.
-This is open in the design and is to be confirmed on hardware, by comparing keys before and after the host
-changes its firmware or its reported level.
-
-**A requirement on whoever launches a sealed machine.** The host data given at launch is always mixed into
-the key (table 16). A machine must be given the same host data at every launch, or none at every launch, or
-its volume will not open. The same holds for the ID block.

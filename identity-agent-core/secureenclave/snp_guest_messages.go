@@ -167,27 +167,24 @@ const (
 //     without one it can only be zero, and with one it would tie the key to a
 //     number the ID key's holder sets rather than to the software.
 //
-//   - TCB_VERSION, not selected. The chip key itself is derived from
-//     chip-unique secrets and a TCB version (ABI 1.54 section 2.3), and the
-//     version used for key derivation never exceeds the committed level
-//     (section 3.3). Attestation reports are signed with the chip key at the
-//     reported level, which the hypervisor sets and which the firmware keeps
-//     at or below the installed level (sections 3.4 and 7.3). The
-//     specification does not name the level used for key derivation when this
-//     field is not selected; read with those sections, the key depends on the
-//     firmware level the platform uses, so a firmware update that raises it
-//     can change the key, and the volume is then reached by a restore. This is
-//     to be confirmed on hardware: the probe in snp_key_hardware_probe_test.go
-//     compares keys before and after the host changes its firmware or its
-//     reported level.
-//     Selecting the field lets the guest name a level, at or below the
-//     committed level, which the key is then derived at. That is what a
-//     forward-only ratchet would use: a level recorded beside the volume,
-//     moved up when the committed level rises, so an older firmware level
-//     cannot derive the key. It is a known fix, not built. Without it the key
-//     cannot be relied on to refuse an older firmware level on the same chip;
-//     the owner's device checks the firmware level against a minimum when it
-//     adopts or restores a machine, not at every boot.
+//   - TCB_VERSION, not selected. The chip key is derived from chip-unique
+//     secrets and a TCB version (ABI 1.54 section 2.3). The specification does
+//     not name the level used for key derivation when this field is not
+//     selected. The manufacturer's published firmware source for the Genoa
+//     processor family (the AMD-ASPFW repository, sev_mcmd.c) derives the key
+//     from the chip key held at the reported level, which the platform's
+//     operator sets at or below the committed level (section 8.6.2). On that
+//     family the key therefore changes whenever the reported level changes,
+//     including at a committed firmware update, and returns if the operator
+//     sets the level back; the level a volume is keyed at is the one the
+//     platform reported when it was sealed. Other families are to be confirmed
+//     on hardware, with the probe in snp_key_hardware_probe_test.go. Selecting
+//     the field lets the guest name a level, at or below the committed level,
+//     which the key is then derived at. A level recorded with the volume and
+//     moved forward when the committed level rises would keep the volume
+//     openable across an update and stop an older level from deriving its key.
+//     It is a known fix, not built. Without it the key cannot be relied on to
+//     refuse an older firmware level on the same chip.
 //
 // The host data given at launch is always mixed in (table 16), so whoever
 // launches a sealed machine must give the same host data, or none, at every
