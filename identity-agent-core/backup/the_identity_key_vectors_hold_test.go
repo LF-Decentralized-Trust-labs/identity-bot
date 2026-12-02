@@ -14,6 +14,7 @@ import (
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/contractcheck"
 	"identity-agent-core/keymath"
+	"identity-agent-core/ownkeys"
 
 	keri "github.com/grapeid/keri-go"
 )
@@ -149,7 +150,7 @@ func computeIdentityKeyVectors(in identityKeyVectors) (identityKeyVectors, error
 	if err != nil {
 		return out, err
 	}
-	priv, _ := deriveSLIP10Ed25519(seed, path)
+	priv, _ := ownkeys.DeriveAt(seed, path)
 	out.Published.PrivateKeyHex = hex.EncodeToString(priv)
 	out.Published.PublicKeyHex = hex.EncodeToString(ed25519.NewKeyFromSeed(priv).Public().(ed25519.PublicKey))
 
@@ -286,7 +287,7 @@ func TestTheIdentityKeyVectorsHold(t *testing.T) {
 				t.Fatal(err)
 			}
 			bip39, _ := hex.DecodeString(p.BIP39SeedHex)
-			s, _ := deriveSLIP10Ed25519(bip39, path)
+			s, _ := ownkeys.DeriveAt(bip39, path)
 			if hex.EncodeToString(s) != k.SeedHex {
 				t.Fatalf("key %d is not the key at %s", k.Index, k.Path)
 			}

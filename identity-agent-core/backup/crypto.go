@@ -7,11 +7,11 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/sha512"
 	"encoding/base64"
-	"encoding/binary"
 	"fmt"
 	"strings"
+
+	"identity-agent-core/ownkeys"
 
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/hkdf"
@@ -88,69 +88,21 @@ func DeriveCeremonyInvitesTagKey(bip39Seed []byte) ([]byte, error) {
 // next key of generation j at PostQuantumBranch/j, the messaging keyset of
 // generation g at MessagingBranch/g.
 const (
-	PostQuantumBranch = 7000001
+	PostQuantumBranch = ownkeys.PostQuantumBranch
 	MessagingBranch   = 7000002
 )
 
 // DerivePairwisePostQuantumSeed derives the seed of the post-quantum next key
-// that sits beside classical key [generation] of one relationship: path
-// m/44'/0'/0'/relationshipIndex'/(PostQuantumBranch+generation)'.
-//
-// It is inside the relationship's own branch, at an index no classical
-// generation reaches, so it is never the same 32 bytes as the classical key of
-// that relationship or the post-quantum key of the identity's own
-// PostQuantumBranch (one secret behind two keys would let obtaining either
-// give both, ADR-061 section 1). Fixed, so the phrase alone reproduces it.
+// that sits beside classical key [generation] of one relationship
+// (ownkeys.DerivePairwisePostQuantumSeed).
 func DerivePairwisePostQuantumSeed(bip39Seed []byte, relationshipIndex, generation int) ([]byte, error) {
-	if generation < 0 || generation > 1<<20 {
-		return nil, fmt.Errorf("key generation %d is out of range", generation)
-	}
-	return DerivePairwiseSeed(bip39Seed, relationshipIndex, PostQuantumBranch+generation)
+	return ownkeys.DerivePairwisePostQuantumSeed(bip39Seed, relationshipIndex, generation)
 }
 
-// DerivePairwiseSeed derives an Ed25519 seed for a contact index using BIP32/SLIP-0010 HD from the root keystore seed.
-// Path: m / 44' / 0' / 0' / contactIndex' / keyIndex'
-// This is the architected derivation (replaces previous HKDF). Deterministic, matches across engines for restore.
-// Go<->Rust (mobile bridge) cross vector deferred to mobile QA (verified 2026-06-23 during mobile build/QA; desktop Go+keripy golden complete here).
+// DerivePairwiseSeed derives an Ed25519 seed by SLIP-0010 from the root seed,
+// at m / 44' / 0' / 0' / contactIndex' / keyIndex' (ownkeys.DerivePairwiseSeed).
 func DerivePairwiseSeed(bip39Seed []byte, contactIndex, keyIndex int) ([]byte, error) {
-	if len(bip39Seed) < 32 {
-		return nil, fmt.Errorf("bip39 seed must be at least 32 bytes")
-	}
-	path := []uint32{
-		0x8000002C, // purpose' = 44'
-		0x80000000, // coin_type' = 0'
-		0x80000000, // account' = 0'
-		uint32(contactIndex) | 0x80000000,
-		uint32(keyIndex) | 0x80000000,
-	}
-	return deriveSLIP10Ed25519(bip39Seed, path)
-}
-
-// deriveMaster and ckd implement SLIP-0010 for Ed25519 (master "ed25519 seed", hardened children).
-func deriveMaster(bip39 []byte) (k, c []byte) {
-	h := hmac.New(sha512.New, []byte("ed25519 seed"))
-	h.Write(bip39)
-	I := h.Sum(nil)
-	return I[:32], I[32:]
-}
-
-func ckd(kPar, cPar []byte, i uint32) (k, c []byte) {
-	data := make([]byte, 1+32+4)
-	data[0] = 0x00
-	copy(data[1:33], kPar)
-	binary.BigEndian.PutUint32(data[33:], i)
-	h := hmac.New(sha512.New, cPar)
-	h.Write(data)
-	I := h.Sum(nil)
-	return I[:32], I[32:]
-}
-
-func deriveSLIP10Ed25519(seed []byte, path []uint32) ([]byte, error) {
-	k, c := deriveMaster(seed)
-	for _, idx := range path {
-		k, c = ckd(k, c, idx)
-	}
-	return k, nil
+	return ownkeys.DerivePairwiseSeed(bip39Seed, contactIndex, keyIndex)
 }
 
 // PairwisePublicKey returns the Ed25519 public key for a derived pairwise seed.
