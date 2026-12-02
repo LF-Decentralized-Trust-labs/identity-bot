@@ -59,6 +59,11 @@ func seal(args []string) error {
 		return fmt.Errorf("no volume at %s to prepare: %w", device, err)
 	}
 
+	// Nothing is derived while a swap area is active.
+	if err := noSwapIsActive(); err != nil {
+		return err
+	}
+
 	// Bound to the measurement and the launch policy, so only this software,
 	// launched this way, can open the volume. One key is asked for, and nothing
 	// else is ever tried.
@@ -68,10 +73,6 @@ func seal(args []string) error {
 			"protected from the machine's operator: %w", err)
 	}
 	defer zero(key)
-
-	if err := noSwapIsActive(); err != nil {
-		return err
-	}
 
 	// What is on the device decides, read here and nowhere else: nothing on
 	// it is parsed by anything but this software's own check.
@@ -130,8 +131,8 @@ func seal(args []string) error {
 	}
 
 	if fresh {
-		// The mapping was made in this boot from a volume key generated in this
-		// boot, so the filesystem made here is the first thing on it.
+		// The filesystem is made on the mapping this boot opened, from the
+		// header this boot formatted and then checked.
 		if out, err := exec.Command("mkfs.ext4", "-q", "/dev/mapper/"+name).CombinedOutput(); err != nil {
 			return fmt.Errorf("could not put a filesystem on the encrypted volume: %w (%s)",
 				err, strings.TrimSpace(string(out)))

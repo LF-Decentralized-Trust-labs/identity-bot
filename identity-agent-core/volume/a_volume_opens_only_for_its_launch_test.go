@@ -328,7 +328,7 @@ func TestOnlyTheMappingThisBootMadeIsAccepted(t *testing.T) {
 	}
 	for name, table := range map[string]string{
 		"a linear target":     "0 4096 linear 254:16 32768\n",
-		"another cipher":      "0 4096 crypt cipher_null-ecb - 0 254:16 32768\n",
+		"another cipher":      "0 4096 crypt cipher_null-ecb :64:logon:x 0 254:16 32768\n",
 		"a 32-byte key":       "0 4096 crypt aes-xts-plain64 :32:logon:x 0 254:16 32768\n",
 		"another device":      "0 4096 crypt aes-xts-plain64 :64:logon:x 0 254:17 32768\n",
 		"another offset":      "0 4096 crypt aes-xts-plain64 :64:logon:x 0 254:16 0\n",
@@ -360,20 +360,49 @@ func TestAMappingTheCheckRefusesIsClosed(t *testing.T) {
 	}
 }
 
-// With any swap area active, nothing is opened or formatted.
+// With any swap area active, nothing is derived, opened or formatted.
 func TestNothingIsOpenedWhileSwapIsActive(t *testing.T) {
 	h := sealedHost(t)
-	launch(t, 0xA1)
 	swaps := "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n/dev/vdc                                partition\t1048572\t\t0\t\t-2\n"
 	if err := os.WriteFile(h.swaps, []byte(swaps), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	asked := launch(t, 0xA1)
 	before := h.contents(t)
 	err := seal([]string{h.device})
+	if *asked != 0 {
+		t.Fatal("the launch key was derived while swap was active")
+	}
 	if err == nil || !strings.Contains(err.Error(), "swap is active (/dev/vdc)") {
 		t.Fatalf("want a refusal naming the active swap, got %v", err)
 	}
 	if h.formats != 0 || len(h.opened) != 0 || !bytes.Equal(before, h.contents(t)) {
 		t.Fatal("the volume was formatted, opened or changed while swap was active")
+	}
+}
+
+// Adding the owners' recovery slot derives nothing while swap is active.
+func TestNoRecoverySlotIsAddedWhileSwapIsActive(t *testing.T) {
+	h := sealedHost(t)
+	launch(t, 0xA1)
+	if err := seal([]string{h.device}); err != nil {
+		t.Fatal(err)
+	}
+	swaps := "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n/dev/vdc                                partition\t1048572\t\t0\t\t-2\n"
+	if err := os.WriteFile(h.swaps, []byte(swaps), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	asked := launch(t, 0xA1)
+	before := h.contents(t)
+	_, pub := ownerKey(t)
+	err := addOwnerRecoveryCommand([]string{h.device, pub})
+	if err == nil || !strings.Contains(err.Error(), "swap is active (/dev/vdc)") {
+		t.Fatalf("want a refusal naming the active swap, got %v", err)
+	}
+	if *asked != 0 {
+		t.Fatal("the launch key was derived while swap was active")
+	}
+	if !bytes.Equal(before, h.contents(t)) {
+		t.Fatal("the volume was changed while swap was active")
 	}
 }

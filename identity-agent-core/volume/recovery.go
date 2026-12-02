@@ -350,6 +350,11 @@ func addOwnerRecoveryCommand(args []string) error {
 	}
 	device := args[0]
 
+	// Nothing is derived while a swap area is active.
+	if err := noSwapIsActive(); err != nil {
+		return err
+	}
+
 	already, err := hasOwnerRecovery(device)
 	if err != nil {
 		return err
