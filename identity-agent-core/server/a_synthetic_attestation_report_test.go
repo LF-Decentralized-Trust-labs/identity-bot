@@ -1,6 +1,8 @@
 package server
 
 import (
+	"encoding/binary"
+
 	"identity-agent-core/buildmode"
 	"identity-agent-core/secureenclave"
 )
@@ -17,9 +19,11 @@ func syntheticReport(bindTo string, measurement byte) []byte {
 // set or not, whatever the build.
 func syntheticReportLaunched(bindTo string, measurement byte, debug bool) []byte {
 	raw := make([]byte, secureenclave.ReportSize)
+	policy := secureenclave.LaunchPolicyProduction
 	if debug {
-		raw[0x08+2] |= 0x08 // POLICY bit 19, debugging allowed
+		policy = secureenclave.LaunchPolicyDevelopment // production's, with debugging allowed
 	}
+	binary.LittleEndian.PutUint64(raw[0x08:], policy)      // POLICY
 	copy(raw[0x50:], secureenclave.BindReportData(bindTo)) // REPORT_DATA
 	for i := 0; i < secureenclave.MeasurementSize; i++ {
 		raw[0x90+i] = measurement
