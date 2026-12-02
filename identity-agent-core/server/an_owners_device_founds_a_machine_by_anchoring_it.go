@@ -466,6 +466,9 @@ func (s *CoreServer) advanceAttempt(a *store.FoundingAttempt) error {
 func (s *CoreServer) foundingStep(a *store.FoundingAttempt) error {
 	var params attemptParams
 	_ = json.Unmarshal([]byte(a.Params), &params)
+	if err := s.checkTheKeptOfferAgain(a, params); err != nil {
+		return err
+	}
 	client := foundingClient()
 	switch a.State {
 	case store.AttemptStarted:
@@ -506,13 +509,9 @@ func (s *CoreServer) takeTheOffer(a *store.FoundingAttempt, params attemptParams
 	} else if err != nil {
 		return wait(reasonWaitingForMachine, "the machine did not offer its keys: %v", err)
 	}
-	accept := s.acceptableMeasurement
-	if len(params.AcceptedMeasurements) > 0 {
-		extra, err := parseMeasurements(params.AcceptedMeasurements)
-		if err != nil {
-			return refuse(reasonUnreadableMeasurement, "unreadable measurement: %v", err)
-		}
-		accept = s.acceptableOrOwnerNamed(extra)
+	accept, err := s.acceptableFor(params)
+	if err != nil {
+		return err
 	}
 	report, measurementNotChecked, err := checkTheOffersReport(offer, accept, s.verifySNPChain)
 	if errors.Is(err, secureenclave.ErrChainUnavailable) {
