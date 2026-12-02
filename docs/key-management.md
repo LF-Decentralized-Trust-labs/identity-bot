@@ -8,11 +8,9 @@ same client code makes keys, and the same core derives them.
 
 The BIP39 recovery phrase made at onboarding, and shown to the person to write
 down, is the only secret a person must safeguard. It is 24 words (BIP39, 256
-bits of entropy) for a new identity: on a person's device a founding is
-refused (`a_new_identity_needs_24_words`) when the phrase the core holds is
-any other length. A 12-word phrase of an identity already founded stays
-valid, and hands its seed over, backs up and recovers as before. Exactly
-those two lengths are read, and a phrase is
+bits of entropy) everywhere: where one is made, held, handed over and read.
+No other length is a recovery phrase, twelve words whose checksum matches
+included, and a phrase is
 checked against BIP39's word list and its checksum before anything is derived
 from it, in the client and in the core. Words that fail are answered
 `not_a_recovery_phrase`: a mistyped phrase is told apart from a phrase that is

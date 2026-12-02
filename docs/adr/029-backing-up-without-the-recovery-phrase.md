@@ -612,11 +612,9 @@ a person's device left by an earlier build with a seed its words do not make.
 
 **8. The words are checked where the core can check them.** A phrase is checked against BIP39's
 word list and checksum before anything is derived from it, in the client library and in the core,
-and words that fail are answered `not_a_recovery_phrase`. A phrase is 12 or 24 words wherever one
-is read: a handover, a backup, a recovery. **A new identity is founded on 24.** On a person's
-device a founding is refused (`a_new_identity_needs_24_words`) when the phrase the core holds is
-not 24 words, and that is the one place the length is held to 24, so an identity already founded
-on 12 words hands its seed over, backs up, rotates and recovers as before. A backup never carries
+and words that fail are answered `not_a_recovery_phrase`. **A recovery phrase is 24 words**
+wherever one is made, held, handed over or read, and any other count is answered by that same
+code, twelve words whose checksum matches included (ADR-061 Amendment 4). A backup never carries
 the words a device holds. While the core holds its person's words, it refuses a root seed those words do not make
 (`the_words_held_do_not_make_this_seed`), whether the seed comes by the handover or by a restore,
 and a person's device that holds a seed refuses to hold words that do not make it.

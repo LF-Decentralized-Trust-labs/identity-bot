@@ -8,7 +8,7 @@
 **Amended:** 2026-11-30: an identity founded by an exchange derives its classical and post-quantum keys at its own index and through its founding salt (§1, §6), and its founding anchors only the owner seal, its messaging keyset being anchored by a later event (§5); a break-glass new root of an identity that has owners names a fresh owner identity for each, which anchors its founding, and the old root's owners are no longer the default (§3) (see ADR-087 Amendment 1)
 **Amended:** 2026-11-30: where an Identity Agent itself holds the key, it carries out section 10's recovery: it takes the witnessed log as section 9 combines copies, stops on duplicity, installs that log, and makes the recovery rotation itself from its tip (see "Amendment 2" at the end)
 **Amended:** 2026-12-01: the seed the phrase produces takes the place of a seed the core made for itself before it was handed over, while nothing depends on that seed (see "Amendment 3" at the end)
-**Amended:** 2026-12-01: a core records an identity only where the root seed it holds makes that identity's key, so the phrase's seed is handed over before a founding or a recovery; a person's device refuses a rotation its seed does not derive; the move to a new phrase is not offered (see "Amendment 4" at the end)
+**Amended:** 2026-12-01: a core records an identity only where the root seed it holds makes that identity's key, so the phrase's seed is handed over before a founding or a recovery; a person's device refuses a rotation its seed does not derive; a recovery phrase is 24 words and nothing else, which supersedes Amendment 1's 12; the move to a new phrase is not offered (see "Amendment 4" at the end)
 **Amends:** ADR-044 (the paragraphs on rotations appended unsigned and on keys held by the app, and the sentence that signing is never split into a prepare and a commit), ADR-022 (how post-quantum pre-rotation is committed and revealed)
 **Relates to:** ADR-016 (Witness protocol), ADR-029 (Backing up without the recovery phrase), ADR-031 (Who witnesses what), ADR-037 (One KERI engine on every platform), ADR-039 (A backup is of an identity), ADR-049 (One signing form), ADR-060 (One accepted string per spelling)
 
@@ -1189,7 +1189,17 @@ ADR-029 Amendment 10 states the rule, the three kinds of device, the three acts 
 
 **Section 3.** A founding committed through prepare and commit is refused with `seed_does_not_make_this_key`, and nothing is kept, where the stored seed does not derive the key the founding names and the key it commits to. So the front end hands the seed over before it founds, and stops on any answer but a success. On a person's device a rotation is refused the same way unless the stored seed derives the key it reveals and the key it commits to.
 
-**Amendment 1** said a recovery phrase is 12 words for a new identity. A new identity is now founded on 24 words, and a 12-word phrase of an identity already founded stays valid. The length is held to 24 in one place: on a person's device a founding is refused with `a_new_identity_needs_24_words` when the phrase the core holds is not 24 words. Wherever a phrase is read (a handover, a backup, a recovery) it is 12 or 24 words with a valid checksum, as before, and the client library's generator makes 24 by default.
+**Amendment 1 is superseded in what it says of a phrase's length.** It made a recovery phrase 12 words for a new identity and kept 24 valid. A recovery phrase is now 24 words (BIP39, 256 bits) and nothing else, wherever one is made, held, handed over or read:
+
+- The client library's generator makes 24 words and refuses to make any other length.
+- The core holds only 24 words as a person's recovery phrase, derives a seed, a backup key or a recovery from 24 words only, and refuses a founding on a person's device whose core holds words that are not such a phrase.
+- Every one of these refusals is `not_a_recovery_phrase`, the code for a word the list does not hold or a checksum that does not match, and its detail says a recovery phrase is 24 words. Twelve words whose checksum matches are refused like any other count.
+
+Amendment 1's reasoning about how strong a phrase is, and that no key is stronger than the phrase, stands. Its 128-bit figures describe a length that is no longer made or read.
+
+**An identity founded on 12 words between 2026-11-30 and this amendment is founded again on 24.** Nothing moves it: the move to a new phrase is not offered (section 10 as amended below), and its 12 words open no backup and begin no recovery. No identity is known to have been founded on 12 words outside of testing.
+
+**This changes a published contract.** `backup/identity-key-vectors.json` held four phrases, two of 12 words and two of 24. The two 12-word entries are removed, because an implementation that follows this contract derives nothing from them. The two 24-word entries are unchanged, byte for byte, so an implementation that checked against them needs no change.
 
 **Section 5** still holds as written. A core that holds a different seed, or none, cannot add a key of its own to an event. It now also records no identity.
 
