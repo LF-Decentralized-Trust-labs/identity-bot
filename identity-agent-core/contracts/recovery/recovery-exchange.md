@@ -373,6 +373,13 @@ It stops at the first failure and releases nothing before step 9.
    15 minutes; the report data is the binding's with this device's fresh nonce;
    debugging is off in a production build (`debug_allowed`), and the debug
    marker is set in a development build (`launched_as_production`); the
+   report's launch policy, the whole 64-bit value, is one the build accepts
+   and the report names no migration agent
+   (`launch_settings_not_accepted`: the measurement does not cover how a
+   machine was launched, and the accepted values are in
+   `secureenclave/launch-settings-vectors.json`. A launcher that asks for
+   something stricter, such as SMT off or a single socket, is refused too
+   until its value is added: accepted by design); the
    measurement is accepted (a development build goes on at an unlisted
    measurement only where the report chains to the hardware vendor and carries
    the debug marker, and says so in its consent answer,
@@ -513,6 +520,7 @@ exchange is `check_machine_spent`.
 | `attestation_binding_mismatch` | device | the report covers another binding or nonce |
 | `debug_allowed` | device | the machine was started with debugging allowed; a production device refuses a development attestation with this code |
 | `launched_as_production` | device | a development device was shown a machine started without debugging allowed: a machine launched for production |
+| `launch_settings_not_accepted` | device | the machine was launched with a launch policy that is not on the build's list of whole values (a migration agent allowed, or any setting not decided on), or its report names a migration agent |
 | `measurement_not_accepted` | device | software the device has not accepted, or, on a development device, a report the development root signed at a measurement other than the development one |
 | `tcb_below_minimum` | device | the report's firmware is below the minimum the list sets |
 | `tcb_policy_missing` | device | a production device's list sets no minimum for this measurement |
