@@ -89,6 +89,14 @@ data directory is on an encrypted device. **An image booted without a second
 disk comes up but does not start the agent.** This applies to the default
 (`VERITY=0`) image too, which used to boot from its own writable root.
 
+### No swap, and no other partition is mounted
+
+The image masks `swap.target` and systemd's GPT partition discovery
+(`systemd-gpt-auto-generator`), mounts the data volume `nodev,nosuid`, and
+`seal-volume` refuses to open the volume while any swap area is active. The
+command line an instance is booted with should also carry `systemd.swap=0
+systemd.gpt_auto=0`.
+
 ### The command line is part of the measurement
 
 Because the measurement covers the kernel command line, reproducing the image
