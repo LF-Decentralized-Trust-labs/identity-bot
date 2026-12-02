@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"identity-agent-core/devicekind"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -25,6 +26,7 @@ func aCoreOn(t *testing.T, goos, dir string) (*CoreServer, http.Handler) {
 	cfg.DataDir = dir
 	cfg.LocalOwnerSecret = testOwnerSecret
 	cfg.ProfileID = "profile-a"
+	cfg.DeviceKind = devicekind.PersonsDevice
 	s, err := New(cfg) // no GateMode: the core decides by what it runs on
 	if err != nil {
 		t.Fatal(err)
@@ -116,7 +118,7 @@ func TestALinuxCoreAndABoxAreNotGated(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(s.DataDir, "gate")); !os.IsNotExist(err) {
 		t.Fatalf("a gate was made on a box: %v", err)
 	}
-	if err := secureenclave.StoreIdentityRootSeed(s.DataDir, make([]byte, 32)); err != nil {
+	if _, err := secureenclave.StoreIdentityRootSeed(s.DataDir, make([]byte, 32)); err != nil {
 		t.Fatalf("a box stores its seed as before: %v", err)
 	}
 }
@@ -188,7 +190,7 @@ func TestDeletingTheGateAndRestartingDoesNotReopenTheIdentity(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	dir := t.TempDir()
 	s, h := aGatedCore(t, dir)
-	if err := secureenclave.StoreIdentityRootSeed(dir, make([]byte, 32)); err != nil {
+	if _, err := secureenclave.StoreIdentityRootSeed(dir, make([]byte, 32)); err != nil {
 		t.Fatal(err)
 	}
 	askTheLock(t, h, http.MethodPost, "/api/lock/lock", "", true)
@@ -215,7 +217,7 @@ func TestAFailedFoundingStoresNoSeedAndTheNextStartRetries(t *testing.T) {
 	if st := stateOf(t, h); st.State != "ungated" {
 		t.Fatalf("%+v", st)
 	}
-	if err := secureenclave.StoreIdentityRootSeed(dir, make([]byte, 32)); err == nil {
+	if _, err := secureenclave.StoreIdentityRootSeed(dir, make([]byte, 32)); err == nil {
 		t.Fatal("a seed was stored into an ungated profile in a build that has gates")
 	}
 	restore()

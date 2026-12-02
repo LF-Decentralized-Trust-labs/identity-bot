@@ -2,6 +2,8 @@ package server
 
 import (
 	"bytes"
+	"identity-agent-core/devicekind"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -17,7 +19,7 @@ import (
 // key the root seed alone gives at that place.
 func TestAnIdentityFoundedByAnExchangeSignsThroughItsSalt(t *testing.T) {
 	s := agentWithDerivedIdentity(t)
-	root, err := ensureRootSeed(s.DataDir)
+	root, err := seedwraptest.AStartedMachinesSeed(s.DataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +29,7 @@ func TestAnIdentityFoundedByAnExchangeSignsThroughItsSalt(t *testing.T) {
 	next, _ := path.SigningSeed(root, 1)
 	key := verkeyOf(seed)
 	nextKey := verkeyOf(next)
-	if err := s.DataStore.SaveIdentity(store.IdentityState{
+	if err := store.RecordAFixtureIdentity(s.DataStore, store.IdentityState{
 		AID: "ESALTED", PublicKey: key, NextKeyDigest: iacrypto.Blake3QB64Must([]byte(nextKey)),
 		DerivationIndex: 3000001, FoundingSalt: salt,
 	}); err != nil {
@@ -69,13 +71,13 @@ func TestAnIdentityFoundedByAnExchangeSignsThroughItsSalt(t *testing.T) {
 // carries it and a restore finds the identity's keys again.
 func TestARestoreBringsASaltedIdentitysKeysBack(t *testing.T) {
 	s := agentWithDerivedIdentity(t)
-	root, err := ensureRootSeed(s.DataDir)
+	root, err := seedwraptest.AStartedMachinesSeed(s.DataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	salt := bytes.Repeat([]byte{0x33}, backup.FoundingSaltSize)
 	seed, _ := backup.OwnKeyPath{Index: 3000002, Salt: salt}.SigningSeed(root, 0)
-	if err := s.DataStore.SaveIdentity(store.IdentityState{
+	if err := store.RecordAFixtureIdentity(s.DataStore, store.IdentityState{
 		AID: "ESALTED", PublicKey: verkeyOf(seed), DerivationIndex: 3000002, FoundingSalt: salt,
 	}); err != nil {
 		t.Fatal(err)
@@ -96,7 +98,7 @@ func TestARestoreBringsASaltedIdentitysKeysBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { fresh.Close() })
-	if err := fresh.ImportSnapshot(file); err != nil {
+	if _, err := fresh.ImportSnapshotProving(file, store.SeedAndKind{Seed: root, Kind: devicekind.Machine}); err != nil {
 		t.Fatal(err)
 	}
 	id, err := fresh.GetIdentity()

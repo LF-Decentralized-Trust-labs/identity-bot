@@ -150,6 +150,12 @@ func (s *CoreServer) rotateCarryingTheCommitment(name, newPublicKey, newNextPubl
 	if err := s.mayRotateHere(name); err != nil {
 		return nil, err
 	}
+	// On a person's device the keys asked for are the ones its seed derives
+	// next, or nothing is built: asked before the engine adds anything, so a
+	// refusal leaves the engine and the store agreeing.
+	if err := s.refuseKeysThisSeedDoesNotDeriveNext(name, newPublicKey, newNextPublicKey); err != nil {
+		return nil, err
+	}
 	// The generation the identity is rotating INTO, so the commitment made here
 	// is not the one the founding event already made.
 	generation := 1

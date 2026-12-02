@@ -1,7 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
+	"identity-agent-core/secureenclave"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -52,6 +55,12 @@ func TestTheScreenTellsYouWhenThereIsNoBackupAtAll(t *testing.T) {
 // The three facts reach the wire under names the screen can read.
 func TestTheScreenCanShowLastBackupLastVerifiedAndLastOffDevice(t *testing.T) {
 	dir := t.TempDir()
+	// A person's device that holds the seed its recovery words produce: the
+	// only kind whose status may count a run it reopened as verified.
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	if _, err := secureenclave.StoreIdentityRootSeed(dir, bytes.Repeat([]byte{7}, 64)); err != nil {
+		t.Fatal(err)
+	}
 	s := exportServer(t, dir)
 	svc := s.backupService()
 

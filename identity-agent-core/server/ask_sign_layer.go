@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"identity-agent-core/drivers"
 	"identity-agent-core/store"
@@ -44,17 +45,14 @@ func (s *CoreServer) mintPairwise(name string) (aid, oobi string, seed []byte, e
 // index was not written down can never sign again and can never be rotated or
 // revoked. Callers that intend to use the identity later must store it.
 func (s *CoreServer) mintPairwiseIn(pool, name string) (aid, oobi string, seed []byte, idx int, err error) {
-	s.seedInUse.RLock()
-	defer s.seedInUse.RUnlock()
-	return s.mintPairwiseWithTheSeedInUse(pool, name)
-}
-
-// mintPairwiseWithTheSeedInUse is mintPairwiseIn for a caller that already
-// holds seedInUse for reading. It lets seedInUse go while it chooses
-// witnesses and takes it again, so on return the caller still holds it, and
-// an identifier it returns was made from the seed stored then.
-func (s *CoreServer) mintPairwiseWithTheSeedInUse(pool, name string) (aid, oobi string, seed []byte, idx int, err error) {
-	rootSeed, rerr := ensureRootSeed(s.DataDir)
+	// A person's device makes no key before its identity is recorded, other
+	// than its founding's own: until then nothing is made from its seed that
+	// anybody could be given.
+	if s.isAPersonsDevice() && s.unclaimed() {
+		return "", "", nil, 0, errNoIdentityYetOnAPersonsDevice
+	}
+	// Read, never made (storedRootSeed).
+	rootSeed, rerr := storedRootSeed(s.DataDir)
 	if rerr != nil {
 		return "", "", nil, 0, rerr
 	}
@@ -96,18 +94,10 @@ func (s *CoreServer) mintPairwiseWithTheSeedInUse(pool, name string) (aid, oobi 
 	var toad int
 	if s.WitnessService != nil {
 		// Choosing witnesses asks each candidate whether it is the service it
-		// is pinned to, over the network. seedInUse is let go for that, so a
-		// person's seed being handed over does not wait on a witness, and is
-		// taken again before anything is made. If the root seed gave way
-		// meanwhile, the keys above are from a seed no longer stored, and
-		// nothing is made from them.
-		func() {
-			s.seedInUse.RUnlock()
-			// Taken again however the choice ends, so the caller's own
-			// release is never one too many.
-			defer s.seedInUse.RLock()
-			witnesses, toad = s.WitnessService.WitnessesForNewIdentity(witness.AidKindPairwise, pubQB64)
-		}()
+		// is pinned to, over the network. If a restore replaced this
+		// machine's own seed meanwhile, the keys above are from a seed no
+		// longer stored, and nothing is made from them.
+		witnesses, toad = s.WitnessService.WitnessesForNewIdentity(witness.AidKindPairwise, pubQB64)
 		if now, lerr := secureenclave.LoadRootSeed(s.DataDir); lerr != nil || !bytes.Equal(now, rootSeed) {
 			return "", "", nil, 0, fmt.Errorf("this Identity Agent's root seed changed while a pairwise " +
 				"identifier was being made from it, so none was made; ask again")
@@ -210,23 +200,23 @@ func (s *CoreServer) mintPairwiseWithTheSeedInUse(pool, name string) (aid, oobi 
 	return icp.AID, oobi, seed, idx, nil
 }
 
-// ensureRootSeed loads this device's root seed, bootstrapping one if there is
-// none yet.
+// storedRootSeed reads this device's root seed. It never makes one.
 //
-// A freshly provisioned instance has never been through onboarding, so it has
-// no seed at all — and it needs one before it can generate any key, including
-// the one it offers when it is paired.
-//
-// WHICH SEED IT ENDS UP WITH IS THE WHOLE QUESTION, and it follows from what
-// the machine is. A computer that IS somebody's identity is handed the seed
-// their phrase produces, because losing that machine must not lose the
-// identity. A computer that merely ANSWERS to somebody bootstraps one of its
-// own here and is refused theirs — it holds its own key, and their root stays
-// on the device they carry. A device-local seed has no phrase; it is recovered
-// from this machine's own backup archive.
-func ensureRootSeed(dataDir string) ([]byte, error) {
-	return secureenclave.EnsureRootSeed(dataDir)
+// A root seed reaches a device by one of three acts and nothing else
+// (secureenclave, "a root seed comes by three acts"): a person's seed arrives
+// on a person's device, a machine that waits to be owned makes its own the
+// first time it starts, and an owner-approved restore replaces that machine's
+// seed. So everything that needs a key reads the seed here, and where none is
+// stored it answers secureenclave.ErrNoRootSeed, which a route carries to its
+// caller as the code no_root_seed.
+func storedRootSeed(dataDir string) ([]byte, error) {
+	return secureenclave.LoadRootSeed(dataDir)
 }
+
+// errNoIdentityYetOnAPersonsDevice refuses a pairwise identifier asked of a
+// person's device that holds no identity yet.
+var errNoIdentityYetOnAPersonsDevice = errors.New("this device holds no identity yet, and makes no " +
+	"identifier of its own before it does")
 
 // injectSig adds a "sig" field to an Ask JSON object.
 func injectSig(askBytes []byte, sig string) ([]byte, error) {

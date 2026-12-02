@@ -114,10 +114,16 @@ final _listening = RegExp(r'Server listening on [0-9.]+:(\d+)\s*$');
 /// inside a test's own 30 s limit, so the core's log is not lost to it), fails
 /// the test with everything it logged. [arguments] are given to the binary,
 /// for a test of a core that never answers.
+///
+/// [deviceKind] is the kind of device the core is told it runs on before it
+/// starts (`IDENTITY_AGENT_DEVICE_KIND`): a person's device unless a test says
+/// otherwise, which is what a front end that founds a person's identity
+/// declares. Null declares nothing, as a core started with no kind.
 Future<TheCoreRunning> startTheCore(String bin,
     {required String dataDir,
     required String ownerSecret,
     Duration within = const Duration(seconds: 15),
+    String? deviceKind = 'persons-device',
     List<String> arguments = const []}) async {
   final p = await Process.start(bin, arguments, environment: {
     ...Platform.environment,
@@ -125,6 +131,7 @@ Future<TheCoreRunning> startTheCore(String bin,
     'HOST': '127.0.0.1',
     'AGENT_DATA_DIR': dataDir,
     'IDENTITY_AGENT_LOCAL_OWNER_SECRET': ownerSecret,
+    if (deviceKind != null) 'IDENTITY_AGENT_DEVICE_KIND': deviceKind,
   });
   final logs = StringBuffer();
   final port = Completer<int>();

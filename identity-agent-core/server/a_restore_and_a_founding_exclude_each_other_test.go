@@ -87,6 +87,34 @@ func TestARestoreIsRefusedOnAMachineBeingFounded(t *testing.T) {
 	})
 }
 
+// The act that replaces a machine's seed never ends a founding under way. A
+// restore is refused on a machine being founded before it reaches that act
+// (above), and the act holds the same line by itself: asked while a founding
+// is offered, it refuses, sets nothing aside, and the founding is still the
+// one under way.
+func TestReplacingAMachinesSeedNeverEndsAFoundingUnderWay(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	aMachineThatMayFound(t)
+	m := aFoundingMachine(t)
+	if _, err := boxPairingBegin(m.srv.Client(), m.srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	before, err := m.DataStore.LiveFoundingExchange()
+	if err != nil {
+		t.Fatalf("no founding is under way: %v", err)
+	}
+	if err := m.setAsideWhatThisMachinesSeedMade("a-restore"); err == nil || !strings.Contains(err.Error(), "founding") {
+		t.Fatalf("the seed's replacement went ahead over a founding under way: %v", err)
+	}
+	after, err := m.DataStore.LiveFoundingExchange()
+	if err != nil || after.ID != before.ID || !bytes.Equal(after.Salt, before.Salt) {
+		t.Fatalf("the founding under way is no longer there as it was (%v)", err)
+	}
+	if m.aRestoreSetSomethingAside() {
+		t.Fatal("something was set aside")
+	}
+}
+
 // The exclusion survives the Identity Agent restarting. A machine whose
 // founding was offered or prepared, then restarted, still refuses a restore:
 // the exchange it keeps is what the founding derives from, and a restore would

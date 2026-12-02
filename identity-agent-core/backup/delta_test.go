@@ -17,7 +17,7 @@ func TestDeltaRoundtrip(t *testing.T) {
 	}
 	defer st.Close()
 
-	svc := NewService(dir, st)
+	svc := aServiceOnAPersonsDevice(dir, st)
 	opts := DefaultCollectOptions([]string{TierCritical, TierImportant})
 
 	collector := svc.Collector()
@@ -128,7 +128,7 @@ func TestDeltaMismatchFailsafe(t *testing.T) {
 	defer st.Close()
 	aFoundedIdentity(t, st)
 
-	svc := NewService(dir, st)
+	svc := aServiceOnAPersonsDevice(dir, st)
 	collector := svc.Collector()
 	opts := DefaultCollectOptions([]string{TierCritical})
 

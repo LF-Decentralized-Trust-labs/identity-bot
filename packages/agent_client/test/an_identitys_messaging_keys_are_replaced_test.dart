@@ -23,7 +23,7 @@ void main() {
   late ACore core;
   late AWitness w1, w2;
   const phrase =
-      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art';
   final seed = Bip39.mnemonicToSeed(phrase.split(' '));
 
   setUpAll(() async {
@@ -105,6 +105,7 @@ void main() {
     // Founded anchoring no keyset of this phrase's, as an identity founded
     // before the fixed branch is in effect.
     final pq = KeyManager.slip10Ed25519(seed, KeyPaths.postQuantum(0));
+    await handTheSeedTo(core.base, seed);
     final icp = await preparedAndSigned(core.client, core.base, core.km, seed, 0, {
       't': 'icp',
       'k': [KeyManager.keyAt(seed, 0).publicKeyEncoded],

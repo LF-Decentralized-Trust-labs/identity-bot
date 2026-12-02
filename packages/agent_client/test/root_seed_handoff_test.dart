@@ -5,6 +5,10 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:agent_client/services/root_seed_handoff.dart';
 
+/// BIP39's published twenty-four words for all zeros: a handover derives the seed
+/// from a recovery phrase, and words that are not one derive nothing.
+final aPhrase = [...List.filled(23, 'abandon'), 'art'];
+
 void main() {
   test('handoff posts the standard BIP39 seed to the local keystore', () async {
     late Uri capturedUri;
@@ -16,7 +20,7 @@ void main() {
     });
 
     final ok = await RootSeedHandoff.register(
-      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art'
           .split(' '),
       baseUrl: 'http://127.0.0.1:5050',
       client: client,
@@ -31,8 +35,8 @@ void main() {
     // matches the core's Go derivation byte-for-byte.
     expect(
       seedHex,
-      '5eb00bbddcf069084889a8ab9155568165f5c453ccb85e70811aaed6f6da5fc1'
-      '9a5ac40b389cd370d086206dec8aa6c43daea6690f20ad3d8d48b2d2ce9e38e4',
+      '408b285c123836004f4b8842c89324c1f01382450c0d439af345ba7fc49acf70'
+      '5489c6fc77dbd4e3dc1dd8cc6bc9f043db8ada1e243c4a0eafb290d399480840',
     );
   });
 
@@ -42,7 +46,7 @@ void main() {
         409));
     await expectLater(
       RootSeedHandoff.register(
-        const ['abandon', 'ability'],
+        aPhrase,
         baseUrl: 'http://127.0.0.1:5050',
         client: client,
       ),
@@ -59,7 +63,7 @@ void main() {
         MockClient((req) async => throw http.ClientException('refused'));
     await expectLater(
       RootSeedHandoff.register(
-        const ['abandon', 'ability'],
+        aPhrase,
         baseUrl: 'http://127.0.0.1:5050',
         client: client,
       ),
@@ -75,7 +79,7 @@ void main() {
       asked = true;
       return http.Response('{}', 201);
     });
-    final ok = await RootSeedHandoff.register(const ['abandon', 'ability'],
+    final ok = await RootSeedHandoff.register(aPhrase,
         baseUrl: 'https://elsewhere.example', client: client);
     expect(ok, isFalse);
     expect(asked, isFalse);
@@ -87,7 +91,7 @@ void main() {
         412));
     await expectLater(
       RootSeedHandoff.register(
-        const ['abandon', 'ability'],
+        aPhrase,
         baseUrl: 'http://127.0.0.1:5050',
         client: client,
       ),
@@ -102,7 +106,7 @@ void main() {
     for (final body in ['', '{"error":"Rotation required"}', 'not json']) {
       final client = MockClient((req) async => http.Response(body, 412));
       await expectLater(
-        RootSeedHandoff.register(const ['abandon', 'ability'],
+        RootSeedHandoff.register(aPhrase,
             baseUrl: 'http://127.0.0.1:5050', client: client),
         throwsA(isA<RootSeedNotEstablished>()
             .having((e) => e.statusCode, 'statusCode', 412)),
@@ -115,7 +119,7 @@ void main() {
     final client = MockClient((req) async => http.Response(
         '{"error":"refused","code":"root_seed_refused"}', 400));
     await expectLater(
-      RootSeedHandoff.register(const ['abandon', 'ability'],
+      RootSeedHandoff.register(aPhrase,
           baseUrl: 'http://127.0.0.1:5050', client: client),
       throwsA(isA<RootSeedRefused>()),
     );

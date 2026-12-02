@@ -15,6 +15,7 @@ import (
 
 	"identity-agent-core/atomicfile"
 	"identity-agent-core/backup/remote"
+	"identity-agent-core/devicekind"
 	"identity-agent-core/store"
 
 	"github.com/google/uuid"
@@ -72,6 +73,22 @@ type Service struct {
 	// HasAnOwner reports whether an owner is sealed into this Identity Agent.
 	// Nil is read as no owner. See ErrOwnerGaveNoSealKey.
 	HasAnOwner func() bool
+
+	// Kind is the declared kind of device this Identity Agent runs on, which
+	// decides what its backup status may say and whether it writes a backup
+	// at all (what_a_backup_status_may_say.go). Undeclared is no kind that
+	// may say "verified".
+	Kind devicekind.Kind
+	// TheSeedMakesTheIdentitysKey reports whether the root seed stored here
+	// derives the key this Identity Agent's identity is in force with. Nil is
+	// read as no.
+	TheSeedMakesTheIdentitysKey func() bool
+	// TheSeedIsATwentyFourWordPhrases reports whether the stored root seed
+	// is known to be one a 24-word recovery phrase makes
+	// (secureenclave.SeedIsKnownToComeFromTwentyFourWords). Only then does a
+	// person's device back up and call a backup verified: this version opens
+	// an archive with 24 words alone. Nil is false.
+	TheSeedIsATwentyFourWordPhrases func() bool
 
 	// ArchiveSigner signs, as the Identity Agent's own identity, the archives
 	// only its owners can open, and finds its key state again to check them.
@@ -226,6 +243,18 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 			forceFull = true
 			chainReset = true
 		}
+	}
+
+	// No backup that only its writer could open. Asked before anything is
+	// collected, and answered with its own code. An Identity Agent with an
+	// owner and no key to seal to is answered by that refusal instead, where
+	// the backup was to go to a destination.
+	if cfg, cerr := s.ConfigStore.LoadConfig(); cerr != nil {
+		recordFailure(opts.Tiers, cerr, time.Since(start))
+		return nil, cerr
+	} else if s.nothingElseCouldOpenWhatItWrites(cfg) && (standalone || !s.ownedWithNoSealKey()) {
+		log.Printf("[backup] %v", ErrNothingElseCouldOpenIt)
+		return nil, ErrNothingElseCouldOpenIt
 	}
 
 	// A destination that has never received a FULL archive gets one.
@@ -414,10 +443,12 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		Passphrase: passphrase,
 	}, archiveBundle); verr != nil {
 		if errors.Is(verr, ErrNoKeyToVerifyWith) && result.VerifiedAtCreation {
-			// Nothing here reopens it, and it was checked with its content
-			// key before that key was wiped. See checkAtCreation.
-			result.VerifiedAt = time.Now().UTC().Format(time.RFC3339)
-			result.VerifiedBy = VerifiedByContentKeyAtCreation
+			// Nothing here reopens it. It was checked with its content key
+			// before that key was wiped (checkAtCreation), which shows it
+			// holds what was collected. That is not called verified: this
+			// machine cannot open its own backups, so it does not say it
+			// did. Its status waits for an owner's device to open one.
+			log.Printf("[backup] archive written and checked at creation; it is its owners' to open")
 		} else if errors.Is(verr, ErrNoKeyToVerifyWith) {
 			// Kept, and honestly labelled. See ErrNoKeyToVerifyWith.
 			log.Printf("[backup] archive kept UNVERIFIED: %v", verr)
@@ -427,16 +458,18 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 			recordFailure(opts.Tiers, err, time.Since(start))
 			return nil, err
 		}
-	} else if mnemonic == "" && s.onlyThisDevicesSeedOpensWhatItWrites(len(sealTo)) && theSeedStoredHereIs(s.DataDir, seedBytes) {
-		// It reopened, with a seed that exists only on this device. That is
-		// not a backup proven to open where it would be needed, so it is kept
-		// and not recorded as verified
-		// (a_backup_only_this_device_opens_says_so.go).
-		result.OpensOnlyOnThisDevice = true
-		log.Printf("[backup] archive kept, and NOT recorded as verified: %s", WhyItOpensOnlyOnThisDevice)
-	} else {
+	} else if s.isAPersonsDeviceWhoseSeedMakesItsKey() {
+		// It reopened, on a person's device whose stored seed makes the
+		// identity's key: the seed is the one the recovery words produce, so
+		// a fresh device given the words opens this archive too.
 		result.VerifiedAt = time.Now().UTC().Format(time.RFC3339)
 		result.VerifiedBy = VerifiedByThisDeviceKey
+	} else {
+		// It reopened with a key this device holds, which on anything but a
+		// person's device is not a key somebody can bring to another one. It
+		// is kept, and not called verified.
+		log.Printf("[backup] archive reopened here and kept; it is not recorded as verified, " +
+			"since this is not a person's device whose root seed makes its identity's key")
 	}
 
 	if destPath != "" {
@@ -499,7 +532,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 	}
 
 	s.recordSuccess(opts.Tiers, result.Size, destIDs, time.Since(start), result.SnapshotType,
-		result.VerifiedBy, survived, result.Manifest.SelfSufficient, result.RecoveryByApproval)
+		result.VerifiedBy, result.VerifiedAtCreation && result.VerifiedBy == "", survived, result.Manifest.SelfSufficient, result.RecoveryByApproval)
 	s.failures = 0
 	return result, nil
 }
@@ -753,7 +786,7 @@ func (s *Service) SaveDestinationCredentials(creds RemoteCredentialSecrets) (str
 	return id, s.CredentialStore.Save(id, creds)
 }
 
-func (s *Service) recordSuccess(tiers []string, size int, dests []string, dur time.Duration, snapshotType string, verifiedBy string, survived, selfSufficient bool, byApproval string) {
+func (s *Service) recordSuccess(tiers []string, size int, dests []string, dur time.Duration, snapshotType string, verifiedBy string, checkedAtCreation, survived, selfSufficient bool, byApproval string) {
 	if snapshotType == "" {
 		snapshotType = SnapshotFull
 	}
@@ -768,6 +801,7 @@ func (s *Service) recordSuccess(tiers []string, size int, dests []string, dur ti
 		Destinations:       dests,
 		Verified:           verifiedBy != "",
 		VerifiedBy:         verifiedBy,
+		CheckedAtCreation:  checkedAtCreation,
 		OffDevice:          survived,
 		SelfSufficient:     selfSufficient,
 		RecoveryByApproval: byApproval,
@@ -796,18 +830,33 @@ func (s *Service) Status() (StatusResponse, error) {
 	if err != nil {
 		return StatusResponse{}, err
 	}
-	// Where only this device opens what it writes, a run recorded as verified
-	// by this device's key before that was known is not counted as verified.
-	onlyHere := s.opensOnlyHere(cfg)
-	if onlyHere != nil {
-		hist = notVerifiedByThisDevicesKey(hist)
+	// What status may say depends on the kind of device
+	// (what_a_backup_status_may_say.go). Only a person's device whose seed
+	// makes its identity's key counts a run it reopened as verified. Every
+	// other device shows no run as verified, whatever an earlier build
+	// recorded.
+	owned := s.sealsToAnOwner(cfg) || (s.HasAnOwner != nil && s.HasAnOwner())
+	if owned || !s.isAPersonsDeviceWhoseSeedMakesItsKey() {
+		hist = withNoRunVerified(hist)
 	}
 	status := s.ConfigStore.BuildStatus(cfg, hist, s.failures)
+	if owned && status.LastBackupAt != "" {
+		// An Identity Agent with owners cannot open its own backups: what it
+		// says is whether an owner's device has opened one.
+		status.OwnersCheck = &OwnersCheck{State: WrittenNotYetOpenedByAnOwner}
+		if cfg.OpenedByAnOwnerAt != "" {
+			status.OwnersCheck = &OwnersCheck{State: VerifiedByAnOwner, At: cfg.OpenedByAnOwnerAt}
+			status.LastVerifiedAt, status.VerifiedBy = cfg.OpenedByAnOwnerAt, VerifiedByAnOwnersDevice
+			status.Health = healthFrom(BackupFacts{LastBackupAt: status.LastBackupAt,
+				LastVerifiedAt: status.LastVerifiedAt, LastOffDeviceAt: status.LastOffDeviceAt,
+				LocalDisaster: status.LocalDisaster}, s.failures, ownersCheckIsStaleAfter)
+		}
+	}
 	if len(cfg.SealToPublicKeysB64) == 0 && s.ownedWithNoSealKey() {
 		status.Protection = ErrOwnerGaveNoSealKey.Error()
 	}
 	status.LastCopyOnDeviceAt = NewestExportAt(filepath.Join(s.DataDir, "exports"))
-	status.OpensOnlyOnThisDevice = onlyHere
+	status.NotBackedUp = s.notBackedUp(cfg)
 	status.SetAgainAfterRestore = SetAgainAfterRestore(cfg)
 	return status, nil
 }

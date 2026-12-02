@@ -59,7 +59,7 @@ func cutByARotation(t *testing.T) (s *CoreServer, aid string, saids []string, wi
 		t.Fatal(err)
 	}
 	rotEv, _ := keri.ParseEvent(rot)
-	if err := ds.SaveIdentity(store.IdentityState{AID: icpEv.Identifier, PublicKey: pub0}); err != nil {
+	if err := store.RecordAFixtureIdentity(ds, store.IdentityState{AID: icpEv.Identifier, PublicKey: pub0}); err != nil {
 		t.Fatal(err)
 	}
 	for i, raw := range [][]byte{icp, rot} {

@@ -20,10 +20,10 @@ func signingIndexForID(id string) int {
 	return assetIndexBase + int(crc32.ChecksumIEEE([]byte(id))&0x0FFFFFFF)
 }
 
-// ensureRootSeed is the controller root seed (secureenclave.EnsureRootSeed):
-// the one stored, never replaced when it cannot be read.
-func ensureRootSeed(dataDir string) ([]byte, error) {
-	return secureenclave.EnsureRootSeed(dataDir)
+// storedRootSeed is the root seed stored here. It is read, never made: where
+// none is stored an asset has no key (secureenclave.ErrNoRootSeed).
+func storedRootSeed(dataDir string) ([]byte, error) {
+	return secureenclave.LoadRootSeed(dataDir)
 }
 
 // AssetSigningSeed re-derives an asset's Ed25519 signing seed from the controller root seed
@@ -60,7 +60,7 @@ func DeriveAssetKeypair(dataDir string, signingIndex int) (pub, nextPub ed25519.
 // deriveAssetKeypair derives the current + next Ed25519 public keys for an asset at the
 // given signing index, used at inception so the asset's KEL key == the key it signs with.
 func deriveAssetKeypair(dataDir string, signingIndex int) (pub, nextPub ed25519.PublicKey, err error) {
-	root, err := ensureRootSeed(dataDir)
+	root, err := storedRootSeed(dataDir)
 	if err != nil {
 		return nil, nil, err
 	}

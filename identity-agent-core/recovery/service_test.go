@@ -36,7 +36,7 @@ func TestRetrieveFromBackupOnlyDevice(t *testing.T) {
 	}
 	_ = path
 
-	svc := NewService(dir, nil, backupSvc)
+	svc := aServiceOnAPersonsDevice(dir, nil, backupSvc)
 	resp, err := svc.Retrieve(RetrieveRequest{
 		Source:      SourceBackupOnlyDevice,
 		IdentityAID: owner,
@@ -65,7 +65,7 @@ func TestRetrieveFromLocalFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	svc := NewService(dir, nil, nil)
+	svc := aServiceOnAPersonsDevice(dir, nil, nil)
 	resp, err := svc.Retrieve(RetrieveRequest{
 		Source:    SourceLocalFile,
 		LocalPath: path,
@@ -79,7 +79,7 @@ func TestRetrieveFromLocalFile(t *testing.T) {
 }
 
 func TestRetrieveFromCloudStub(t *testing.T) {
-	svc := NewService(t.TempDir(), nil, nil)
+	svc := aServiceOnAPersonsDevice(t.TempDir(), nil, nil)
 	_, err := svc.Retrieve(RetrieveRequest{Source: SourceCloud, CloudRef: "s3://bucket/key"})
 	if err == nil {
 		t.Fatal("cloud retrieve stub must error")
@@ -91,7 +91,7 @@ func TestRetrieveFromCloudStub(t *testing.T) {
 // unmeasured result, or it would shorten a waiting period and satisfy a
 // recovery's required level.
 func TestRecoveryStillSeesAnUnmeasuredAuthenticator(t *testing.T) {
-	svc := NewService(t.TempDir(), nil, nil)
+	svc := aServiceOnAPersonsDevice(t.TempDir(), nil, nil)
 	got := authprovider.Of(svc.Authenticator)
 	if got.Measured || got.Level != authprovider.LevelUnknown || got.Score != 0 {
 		t.Fatalf("recovery's authenticator answered %+v, want unmeasured", got)

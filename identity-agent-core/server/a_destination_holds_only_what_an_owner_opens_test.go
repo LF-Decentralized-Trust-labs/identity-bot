@@ -2,6 +2,7 @@ package server
 
 import (
 	"crypto/ed25519"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -115,22 +116,28 @@ func TestADestinationAControllerAddedHoldsOnlyWhatAnOwnerOpens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Nothing here reopens it, so it was checked at creation with its content
-	// key, and status says so rather than claiming more.
-	if st.LastVerifiedAt == "" || st.VerifiedBy != backup.VerifiedByContentKeyAtCreation {
-		t.Fatalf("verified at %q by %q", st.LastVerifiedAt, st.VerifiedBy)
+	// Nothing here reopens it. It was checked at creation with its content
+	// key, and status does not call that verified: it says the backup is
+	// written and no owner has opened one yet.
+	if st.LastVerifiedAt != "" || st.VerifiedBy != "" || st.OwnersCheck == nil ||
+		st.OwnersCheck.State != backup.WrittenNotYetOpenedByAnOwner {
+		t.Fatalf("verified at %q by %q, owners' check %+v", st.LastVerifiedAt, st.VerifiedBy, st.OwnersCheck)
+	}
+	if len(st.History) == 0 || !st.History[0].CheckedAtCreation {
+		t.Fatalf("the run is not recorded as checked at creation: %+v", st.History)
 	}
 	if st.Health == "red" {
 		t.Fatalf("health is red for a fresh, verified copy: %+v", st)
 	}
 }
 
-// An Identity Agent with no owners still seals with its own seed, which opens
-// and restores its archive. Where that seed is one the machine made for
-// itself, as here, and not one a recovery phrase produces, nothing but this
-// machine opens the archive: it is written, and status says so and does not
-// count it as verified.
-func TestAnIdentityAgentWithNoOwnerStillSealsWithItsOwnSeed(t *testing.T) {
+// An Identity Agent with an identity, no owner to seal to, and a root seed it
+// made for itself, which no recovery words make, writes no backup: nothing but
+// that machine could open one (ADR-029 Amendment 10, decision 7). The schedule's run and a copy asked
+// for by name are both refused by the code nothing_else_could_open_it, nothing
+// reaches the destination or the device, and status says "not backed up" with
+// that reason and calls nothing verified.
+func TestAnIdentityAgentWithNoOwnerAndASeedOfItsOwnWritesNoBackup(t *testing.T) {
 	s := aRentedMachine(t, false, 14)
 	dest := t.TempDir()
 	cfg, _ := s.backupService().LoadConfig()
@@ -139,22 +146,39 @@ func TestAnIdentityAgentWithNoOwnerStillSealsWithItsOwnSeed(t *testing.T) {
 	if err := s.backupService().SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
+	sch := s.backupService().Scheduler
+	sch.SetDebounceInterval(10 * time.Millisecond)
+	sch.SetSeedProvider(func() ([]byte, error) { return secureenclave.LoadRootSeed(s.DataDir) })
 	router := s.buildRouter()
-	archives := scheduledArchivesIn(t, s, router, func() *http.Request {
-		return local("POST", "/api/backup/trigger", "")
-	}, dest)
-	machineSeed, _ := secureenclave.LoadRootSeed(s.DataDir)
-	if _, err := recovery.RestoreFromArchive(archives[0], recovery.OpenRequest{
-		BIP39Seed: machineSeed, ExpectedWriterKey: writerOf(t, s),
-	}); err != nil {
-		t.Fatalf("its own seed does not restore its archive: %v", err)
+	for what, ask := range map[string]*http.Request{
+		"a scheduled run":          local("POST", "/api/backup/trigger", ""),
+		"a copy asked for by name": local("POST", "/api/backup/export", `{"dest_path":"kept.iab"}`),
+	} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, ask)
+		if w.Code != http.StatusConflict || codeOfTheAnswer(w) != backup.CodeNothingElseCouldOpenIt {
+			t.Fatalf("%s was not refused by its code: %d %s", what, w.Code, w.Body)
+		}
 	}
-	st, _ := s.backupService().Status()
-	if st.VerifiedBy != "" || st.LastVerifiedAt != "" {
-		t.Fatalf("an archive only this machine opens is recorded as verified by %q", st.VerifiedBy)
+	// And a run the schedule makes by itself writes nothing either.
+	if _, err := s.backupService().ExportWithReason("", "", "", nil, "daily_timer"); !errors.Is(err, backup.ErrNothingElseCouldOpenIt) {
+		t.Fatalf("a scheduled export: %v", err)
 	}
-	if st.OpensOnlyOnThisDevice == nil || st.OpensOnlyOnThisDevice.Code != backup.CodeOpensOnlyOnThisDevice {
-		t.Fatalf("status does not say the archive opens only on this machine: %+v", st.OpensOnlyOnThisDevice)
+	sch.Wait()
+	if got := readArchives(t, dest); len(got) != 0 {
+		t.Fatalf("%d archive(s) reached the destination", len(got))
+	}
+	if kept, _ := os.ReadDir(filepath.Join(s.DataDir, "exports")); len(kept) != 0 {
+		t.Fatalf("%d archive(s) were written to the device", len(kept))
+	}
+	st := backupStatusAtTheDevice(t, s)
+	if st.NotBackedUp == nil || st.NotBackedUp.Code != backup.CodeNothingElseCouldOpenIt ||
+		st.NotBackedUp.Reason != backup.WhyNothingElseCouldOpenIt {
+		t.Fatalf("status does not say why this machine is not backed up: %+v", st.NotBackedUp)
+	}
+	if st.VerifiedBy != "" || st.LastVerifiedAt != "" || st.LastBackupAt != "" || st.OwnersCheck != nil {
+		t.Fatalf("status of a machine that writes no backup: verified by %q at %q, last backup %q, owners' check %+v",
+			st.VerifiedBy, st.LastVerifiedAt, st.LastBackupAt, st.OwnersCheck)
 	}
 }
 

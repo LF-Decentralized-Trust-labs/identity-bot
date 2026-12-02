@@ -17,7 +17,7 @@ void main() {
   late KeyMath km;
   late ACore core;
   const words =
-      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art';
   const schema = 'Eschema';
   const holder = 'Eholder';
 

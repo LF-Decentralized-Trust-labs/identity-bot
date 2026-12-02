@@ -73,12 +73,6 @@ type ExportResult struct {
 	// an owner, RecoveryByApprovalEligible or why the archive is not eligible
 	// for a restore by an owner's approval. Empty otherwise.
 	RecoveryByApproval string
-
-	// OpensOnlyOnThisDevice says the only key that opens this archive is the
-	// root seed of the device that wrote it, which no recovery phrase
-	// produces and no owner holds. Such an archive is kept and is not
-	// recorded as verified (a_backup_only_this_device_opens_says_so.go).
-	OpensOnlyOnThisDevice bool
 }
 
 // CreateArchive builds an encrypted .iab from collected data.
@@ -972,7 +966,7 @@ func markWhoWroteIt(arch *ArchiveFile, req ExportRequest, dataDir string) error 
 	// Deciding this from BIP39Seed was wrong, and wrong in the worst way: on a
 	// root device that field holds the seed the owner's words derive, and on a
 	// PAIRED machine it holds a device-local random seed with no phrase behind
-	// it at all — ensureRootSeed mints one and says so. Both arrive here as
+	// it at all — the machine made it at its first start, and said so. Both arrive here as
 	// bytes, indistinguishable.
 	//
 	// So every scheduled backup a paired machine took was marked as though the

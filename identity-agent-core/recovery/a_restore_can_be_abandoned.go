@@ -2,14 +2,12 @@ package recovery
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"identity-agent-core/atomicfile"
 	"identity-agent-core/backup"
-	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 )
 
@@ -20,8 +18,10 @@ import (
 // A restore that waits on witnesses that never answer would then be stuck for
 // good. Abandon is the deliberate way out: it puts back everything the import
 // replaced, from what was kept just before it wrote anything, and ends the
-// session. It is allowed only where this machine held no identity and no root
-// seed when the import began, so it only ever removes what this restore wrote.
+// session. It is allowed only where this machine held no identity when the
+// import began, and no root seed but one a machine that waits to be owned made
+// for itself, which is kept and put back, so it only ever removes what this
+// restore wrote.
 // The owners' way into an encrypted volume is given only when a restore
 // finishes, so an unfinished one added nothing there.
 
@@ -42,17 +42,6 @@ type whatTheImportReplaced struct {
 }
 
 func (s *Service) beforeDir(id string) string { return filepath.Join(s.sessionsDir(), id+".before") }
-
-// holdsNoIdentity is whether this machine holds no identity and no root seed.
-func (s *Service) holdsNoIdentity() bool {
-	if s.Store != nil {
-		if id, err := s.Store.GetIdentity(); err != nil || id != nil {
-			return false
-		}
-	}
-	_, err := secureenclave.LoadRootSeed(s.DataDir)
-	return errors.Is(err, secureenclave.ErrNoRootSeed)
-}
 
 // keepWhatTheImportReplaces keeps, before the import writes anything, each
 // file it is to write that exists now and the identity database, and records
@@ -164,5 +153,16 @@ func (s *Service) Abandon(id string) error {
 	s.mu.Unlock()
 	s.Rotation.Forget(id)
 	s.forgetSession(id)
+	// The root seed that was here before is back. What the act that replaced
+	// a machine's own seed set aside is taken up again, and then whatever
+	// this process derived from the restored seed, or loaded under it, is
+	// forgotten: after the files are back, so that what is read next is what
+	// is on disk now.
+	if s.TheRestoreWasPutBack != nil {
+		s.TheRestoreWasPutBack(id)
+	}
+	if s.TheRootSeedChanged != nil {
+		s.TheRootSeedChanged()
+	}
 	return os.RemoveAll(dir)
 }

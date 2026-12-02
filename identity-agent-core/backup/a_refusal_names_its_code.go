@@ -77,6 +77,8 @@ func RefusalCode(err error) string {
 	var needs *ErrNeedsShares
 	var badShares *ErrSharesDoNotOpen
 	switch {
+	case errors.Is(err, ErrNotARecoveryPhrase):
+		return CodeNotARecoveryPhrase
 	case errors.As(err, &badShares):
 		return CodeSharesDoNotOpen
 	case errors.Is(err, ErrPassphraseDidNotOpen):

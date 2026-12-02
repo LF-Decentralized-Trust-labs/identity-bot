@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,7 +10,6 @@ import (
 	"testing"
 
 	"identity-agent-core/backup"
-	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 )
 
@@ -152,13 +152,13 @@ func TestAnExportCannotChooseWhereOnTheMachineItLands(t *testing.T) {
 	// hole this package closed on the read side with the arrow reversed.
 	dir := t.TempDir()
 	seed, _ := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
-	if err := secureenclave.StoreDeviceLocalSeed(dir, seed); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(dir, seed); err != nil {
 		t.Fatal(err)
 	}
 	s := exportServer(t, dir)
 	// A backup is of a founded Identity Agent: one with an identity of its own.
 	key, _ := deviceFoundingPath.SigningSeed(seed, 0)
-	if err := s.DataStore.SaveIdentity(store.IdentityState{AID: "EAnExportingIdentity000000000000000000000000",
+	if err := store.RecordAFixtureIdentity(s.DataStore, store.IdentityState{AID: "EAnExportingIdentity000000000000000000000000",
 		PublicKey: verkeyOf(key)}); err != nil {
 		t.Fatal(err)
 	}

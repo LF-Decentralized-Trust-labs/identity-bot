@@ -59,7 +59,7 @@ void main() {
   late KeyMath km;
   late ACore core;
   final seed = Bip39.mnemonicToSeed(
-      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art'
           .split(' '));
   Map<String, String> anchorOf(String name) => {
         'i': 'E${name}Anchored${'A' * 30}'.substring(0, 44),

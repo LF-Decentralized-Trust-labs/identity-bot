@@ -41,6 +41,9 @@ func RestoreFile(dataDir, rel string, raw []byte) error {
 	if isTheLegacyLog(rel) {
 		return fmt.Errorf("%s is restored through FilesToRestore, which decides where it goes", rel)
 	}
+	if err := refuseTheSeedsOwnFile(dataDir, rel); err != nil {
+		return err
+	}
 	dest := filepath.Join(dataDir, rel)
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return fmt.Errorf("make room for %s: %w", rel, err)

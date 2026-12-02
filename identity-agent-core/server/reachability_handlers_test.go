@@ -277,7 +277,7 @@ func TestARelayThatGivesUpSaysWhy(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(s.DataDir, "secureenclave")); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DataStore.SaveIdentity(store.IdentityState{AID: "ECLAIMEDIDENTITY"}); err != nil {
+	if err := store.RecordAFixtureIdentity(s.DataStore, store.IdentityState{AID: "ECLAIMEDIDENTITY"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(filepath.Join(s.DataDir, relayEnrollmentFileName)); err != nil {

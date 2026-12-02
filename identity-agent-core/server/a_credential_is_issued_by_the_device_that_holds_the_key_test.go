@@ -36,6 +36,8 @@ func foundedAppHeld(t *testing.T) (*CoreServer, string, [][]byte) {
 // core still refuses to issue it by itself, as it cannot sign the anchor.
 func TestACredentialOfAnAppHeldIdentityIsKeptOnceTheAppAnchorsIt(t *testing.T) {
 	s, aid, k := foundedAppHeld(t)
+	// The identity's key is not this Identity Agent's to sign with.
+	moveTheKeyElsewhere(t, s)
 
 	if code, out := call(t, s, s.handleIssueCredential, "/api/credential/issue", map[string]any{
 		"claims": map[string]any{"name": "Ada"}, "schema_said": "Eschema", "holder_aid": "Eholder"}); code != http.StatusConflict || out["error"] != "key_not_held_here" {

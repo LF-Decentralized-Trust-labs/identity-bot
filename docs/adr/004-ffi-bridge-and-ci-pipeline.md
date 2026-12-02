@@ -9,6 +9,10 @@ removed from this repository, and the `scripts/build-*` scripts are the build.
 **Updated:** 2026-02-22
 **Supersedes:** None
 **Related:** ADR-002 (KERI Driver Pattern), ADR-003 (Adaptive Architecture)
+**Note (2026-12-02):** In the Go Mobile Core half that still stands, `storeIdentity()` is removed
+from the client library, and with it the core's `POST /api/store/identity`. An identity's first
+record is written only behind proof that the device's root seed makes its key (ADR-029 Amendment
+10, decision 3). The decision below is kept as it was made.
 
 ## Context
 

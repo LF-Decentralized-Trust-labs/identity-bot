@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"identity-agent-core/devicekind"
 	"identity-agent-core/secureenclave/seedwraptest"
 	"identity-agent-core/store"
 	"net/http"
@@ -27,7 +28,7 @@ import (
 func rootSeedServer(t *testing.T) *CoreServer {
 	t.Helper()
 	keyProtectionAnswers(t, secureenclave.Capability{Status: secureenclave.Usable, Kind: secureenclave.KindTPM2})
-	return &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: t.TempDir()}
+	return &CoreServer{kind: devicekind.PersonsDevice, localOwnerSecret: testOwnerSecret, DataDir: t.TempDir()}
 }
 
 // keyProtectionAnswers makes this machine's key-protection check answer c
@@ -181,10 +182,11 @@ func TestPhraseAloneRederivesHDKeys(t *testing.T) {
 // machine they do not hold, silently, because everything would keep working.
 func TestAPairedComputerRefusesARootSeed(t *testing.T) {
 	s := agentWithNoIdentity(t)
+	s.kind = devicekind.PersonsDevice
 
 	// What being paired looks like: an identity of its own, and an owner it was
 	// sealed to that is somebody else.
-	if err := s.DataStore.SaveIdentity(store.IdentityState{
+	if err := store.RecordAFixtureIdentity(s.DataStore, store.IdentityState{
 		AID: "EThisComputersOwnIdentity", PublicKey: "DItsOwnKey",
 	}); err != nil {
 		t.Fatal(err)
@@ -220,6 +222,7 @@ func TestAPairedComputerRefusesARootSeed(t *testing.T) {
 // no second device.
 func TestAComputerThatIsTheIdentityStillTakesItsOwnSeed(t *testing.T) {
 	s := agentWithNoIdentity(t)
+	s.kind = devicekind.PersonsDevice
 	keyProtectionAnswers(t, secureenclave.Capability{Status: secureenclave.Usable, Kind: secureenclave.KindTPM2})
 
 	body := []byte(`{"seed_b64":"` + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{4}, 64)) + `"}`)
@@ -382,7 +385,7 @@ func TestFoundingByRootSeedOnASealedHostAndAPhoneAndNotADesktop(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c.stand(t)
 			keyProtectionAnswers(t, c.cap)
-			s := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: t.TempDir()}
+			s := &CoreServer{kind: devicekind.PersonsDevice, localOwnerSecret: testOwnerSecret, DataDir: t.TempDir()}
 			if w := postSeed(s, b64, false); w.Code != c.wantCode {
 				t.Fatalf("got %d: %s", w.Code, w.Body.String())
 			}

@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/ed25519"
 	"encoding/json"
+	"identity-agent-core/devicekind"
 	"net/http"
 	"os"
 	"testing"
@@ -113,6 +114,9 @@ type aHandedOverIdentity struct {
 func handOverBox(t *testing.T, commitBoxNext bool) *aHandedOverIdentity {
 	t.Helper()
 	s := appHeldCore(t)
+	// A machine: its identity is shared with, and handed to, its owners'
+	// devices, which a person's own identity never is.
+	s.kind = devicekind.Machine
 	h := &aHandedOverIdentity{s: s, box: signerSeeds(3, 0), a: signerSeeds(3, 10), c: signerSeeds(3, 20)}
 	box, a, c := h.box, h.a, h.c
 
@@ -280,6 +284,9 @@ func jsonIndent(v any) ([]byte, error) { return json.MarshalIndent(v, "", " ") }
 // needs a device's signature is refused and the ceremony ends "failed".
 func TestTheCeremonysRotationNeedsSignaturesOnlyTheDevicesCanMake(t *testing.T) {
 	s := appHeldCore(t)
+	// A machine: its identity is shared with, and handed to, its owners'
+	// devices, which a person's own identity never is.
+	s.kind = devicekind.Machine
 	box, a := signerSeeds(2, 0), signerSeeds(2, 10)
 	icp, code, out := prepareRaw(t, s, map[string]any{
 		"t": "icp", "k": verkeysOf(box[0]), "kt": "1", "n": digestsOfSigners(t, box[1]), "nt": "1"})

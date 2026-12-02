@@ -3,12 +3,12 @@ package server
 import (
 	"crypto/ed25519"
 	"fmt"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"strings"
 	"testing"
 
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
-	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 )
 
@@ -21,7 +21,7 @@ func witnessWithSeed(t *testing.T, mark byte) *CoreServer {
 	for i := range seed {
 		seed[i] = byte(i) + mark
 	}
-	if err := secureenclave.StoreDeviceLocalSeed(s.DataDir, seed); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(s.DataDir, seed); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 	return s
@@ -32,7 +32,7 @@ func witnessWithSeed(t *testing.T, mark byte) *CoreServer {
 func aWitnessWithSeed(t *testing.T, mark byte) *CoreServer {
 	t.Helper()
 	s := witnessWithSeed(t, mark)
-	if err := s.DataStore.SaveIdentity(store.IdentityState{AID: fmt.Sprintf("EWITNESS%d", mark), PublicKey: "DKEY"}); err != nil {
+	if err := store.RecordAFixtureIdentity(s.DataStore, store.IdentityState{AID: fmt.Sprintf("EWITNESS%d", mark), PublicKey: "DKEY"}); err != nil {
 		t.Fatalf("identity: %v", err)
 	}
 	return s

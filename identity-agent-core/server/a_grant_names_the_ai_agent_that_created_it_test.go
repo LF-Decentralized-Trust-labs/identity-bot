@@ -344,7 +344,7 @@ func TestAGrantWhoseCreatorWasRevokedWhileItWaitedIsNotIssued(t *testing.T) {
 			// on: the grant that waits is built again and asked for afresh.
 			owner, _ := c.s.DataStore.GetIdentity()
 			owner.DerivationIndex -= 1000
-			if err := c.s.DataStore.SaveIdentity(*owner); err != nil {
+			if err := store.RecordAFixtureIdentity(c.s.DataStore, *owner); err != nil {
 				t.Fatal(err)
 			}
 			rec, _ := c.s.DataStore.GetCredential(revoke(c))

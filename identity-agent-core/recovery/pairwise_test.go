@@ -1,9 +1,13 @@
 package recovery
 
 import (
-	"crypto/ed25519"
+	"bytes"
 	"encoding/base64"
 	"errors"
+	keri "github.com/grapeid/keri-go"
+	"identity-agent-core/devicekind"
+	"identity-agent-core/foundingproof"
+	"identity-agent-core/foundingproof/foundingprooftest"
 	"strings"
 	"testing"
 
@@ -107,7 +111,7 @@ func TestVerifyListsAContactTheSeedDoesNotReproduce(t *testing.T) {
 	}}
 	archive := buildTestArchive(t, testMnemonic, contacts)
 
-	svc := NewService(t.TempDir(), nil, nil)
+	svc := aServiceOnAPersonsDevice(t.TempDir(), nil, nil)
 	got, err := svc.Verify(VerifyRequest{
 		ArchiveB64: encodeB64(archive),
 		Mnemonic:   testMnemonic,
@@ -162,32 +166,118 @@ func TestTheRootSeedMakesEachPairwiseIdentityAgain(t *testing.T) {
 	}
 }
 
-// The identity's own key in force is what refuses a restore: an archive whose
-// root seed and words make neither it is refused, whatever its contacts.
+// aSignedLogAsStored is l as the store keeps a key log.
+func aSignedLogAsStored(l *foundingprooftest.Log) []store.EventRecord {
+	out := make([]store.EventRecord, 0, len(l.Events))
+	for i, ev := range l.Events {
+		rec := store.EventRecord{AID: l.AID, SequenceNumber: i, RawBytesB64: ev.RawB64, Signatures: ev.Sigs,
+			CesrSignature: ev.Sigs[0], EventJSON: string(l.Raw(i))}
+		if parsed, err := keri.ParseEvent(l.Raw(i)); err == nil {
+			rec.EventType = parsed.Ilk
+			if len(parsed.Keys) > 0 {
+				rec.PublicKey = parsed.Keys[0]
+			}
+			if len(parsed.NextDigest) > 0 {
+				rec.NextKeyDigest = parsed.NextDigest[0]
+			}
+		}
+		out = append(out, rec)
+	}
+	return out
+}
+
+// ADR-029 Amendment 10, decision 3, for a restore, before anything is written: an archive is restored
+// only where its root seed makes its identity's key, by the one check a first
+// identity record is written behind, and nothing about the archive lets the
+// check be passed over. Each case that could be taken for "nothing to check"
+// is a refusal: no published key, no key log, a log kept without its signed
+// bytes, and an archive that names no identity while its database holds one.
 func TestAnArchiveWhoseSeedDoesNotMakeItsOwnKeyIsRefused(t *testing.T) {
 	seed, _ := backup.MnemonicToBIP39Seed(testMnemonic, "")
-	child, _ := backup.DerivePairwiseSeed(seed, 0, 0)
-	own := iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(child).Public().(ed25519.PublicKey))
-	payload := func(key string) *RestoredPayload {
-		return &RestoredPayload{
-			Identity:  &store.IdentityState{AID: "EAid", PublicKey: key},
-			KelEvents: []store.EventRecord{{AID: "EAid", RawBytesB64: "eyJ9"}},
+	chain := foundingprooftest.Of(seed)
+	l := foundingprooftest.Founded(chain, true)
+	payload := func(change func(*RestoredPayload)) *RestoredPayload {
+		p := &RestoredPayload{
+			Identity:  &store.IdentityState{AID: l.AID, PublicKey: chain.Public(0)},
+			KelEvents: aSignedLogAsStored(l),
 			wordsSeed: seed,
+			Bundle:    &backup.PayloadBundle{Sections: map[string][]byte{"root_seed": seed}},
 		}
-	}
-	// Stands for the signer's derivation, which lives with the signer.
-	keyFrom := func(id *store.IdentityState, seed []byte) error {
-		child, _ := backup.DerivePairwiseSeed(seed, id.DerivationIndex, id.KeyGeneration)
-		if iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(child).Public().(ed25519.PublicKey)) != id.PublicKey {
-			return errors.New("elsewhere")
+		if change != nil {
+			change(p)
 		}
-		return nil
+		return p
 	}
-	if err := VerifyOwnKeyLog(payload(own), keyFrom); err != nil {
+	if err := VerifyOwnKeyLog(payload(nil), devicekind.PersonsDevice, l.AID); err != nil {
 		t.Fatalf("the identity's own key was refused: %v", err)
 	}
-	var wrong *ErrOwnKeyNotReproduced
-	if err := VerifyOwnKeyLog(payload("DAnotThisIdentitysKeyAAAAAAAAAAAAAAAAAAAAAAA"), keyFrom); !errors.As(err, &wrong) {
-		t.Fatalf("a key the seed does not make was not refused: %v", err)
+	otherSeed := bytes.Repeat([]byte{3}, 64)
+	refusals := map[string]struct {
+		kind     devicekind.Kind
+		database string
+		change   func(*RestoredPayload)
+	}{
+		"the words make another seed than the key's": {devicekind.PersonsDevice, l.AID, func(p *RestoredPayload) {
+			p.wordsSeed = otherSeed
+			p.Bundle.Sections["root_seed"] = otherSeed
+		}},
+		"on a person's device the archive's seed is not the words'": {devicekind.PersonsDevice, l.AID, func(p *RestoredPayload) {
+			p.wordsSeed = otherSeed // the archive's seed still makes the key; the words do not make that seed
+		}},
+		"no published key": {devicekind.PersonsDevice, l.AID, func(p *RestoredPayload) { p.Identity.PublicKey = "" }},
+		"no key log":       {devicekind.PersonsDevice, l.AID, func(p *RestoredPayload) { p.KelEvents = nil }},
+		"a log kept without its signed bytes": {devicekind.PersonsDevice, l.AID, func(p *RestoredPayload) {
+			p.KelEvents[0].RawBytesB64 = ""
+		}},
+		"no identity named while the database holds one": {devicekind.PersonsDevice, l.AID, func(p *RestoredPayload) { p.Identity = nil }},
+		"the database holds another identity":            {devicekind.PersonsDevice, "EAnotherIdentityInTheDatabase", nil},
+		"a front end only":                               {devicekind.FrontEndOnly, l.AID, nil},
+		"no declared kind":                               {devicekind.Undeclared, l.AID, nil},
+	}
+	for name, c := range refusals {
+		var wrong *ErrOwnKeyNotReproduced
+		err := VerifyOwnKeyLog(payload(c.change), c.kind, c.database)
+		if !errors.As(err, &wrong) || !errors.Is(err, foundingproof.ErrSeedDoesNotMakeThisKey) ||
+			RefusalCode(err) != CodeSeedDoesNotMakeThisKey {
+			t.Errorf("%s: want the refusal %q, got %v", name, CodeSeedDoesNotMakeThisKey, err)
+		}
+	}
+	// An archive that names no identity and whose database holds none has
+	// nothing to restore an identity from, and nothing to refuse.
+	if err := VerifyOwnKeyLog(payload(func(p *RestoredPayload) { p.Identity = nil }), devicekind.PersonsDevice, ""); err != nil {
+		t.Fatalf("an archive with no identity anywhere: %v", err)
+	}
+}
+
+// An identity whose keys were handed to its owners is restored where its log
+// proves that, on a machine, and never on a person's device.
+func TestAHandedOverIdentitysArchiveIsHeldToWhatItsLogProves(t *testing.T) {
+	seed := bytes.Repeat([]byte{7}, 64)
+	chain, owner := foundingprooftest.Of(seed), foundingprooftest.Of(bytes.Repeat([]byte{8}, 64))
+	k1, _ := chain.Key(1)
+	o0, _ := owner.Key(0)
+	o1, _ := owner.Key(1)
+	l := foundingprooftest.Founded(chain, false).Rotate(
+		[]string{chain.Public(1), owner.Public(0)}, []string{owner.Commitment(1)}, 2,
+		foundingprooftest.Signature{Seed: k1, At: 0}, foundingprooftest.Signature{Seed: o0, At: 1, CurrentOnly: true}).
+		Rotate([]string{owner.Public(1)}, []string{owner.Commitment(2)}, 1, foundingprooftest.Signature{Seed: o1})
+	payload := func(root []byte) *RestoredPayload {
+		return &RestoredPayload{
+			Identity:  &store.IdentityState{AID: l.AID, PublicKey: owner.Public(1), HandedOver: true, KeyGeneration: 1},
+			KelEvents: aSignedLogAsStored(l),
+			wordsSeed: bytes.Repeat([]byte{9}, 64), // an owner's words, which make no seed of this machine's
+			Bundle:    &backup.PayloadBundle{Sections: map[string][]byte{"root_seed": root}},
+		}
+	}
+	if err := VerifyOwnKeyLog(payload(seed), devicekind.Machine, l.AID); err != nil {
+		t.Fatalf("a handed-over identity whose log proves it was refused on a machine: %v", err)
+	}
+	if err := VerifyOwnKeyLog(payload(seed), devicekind.PersonsDevice, l.AID); RefusalCode(err) != CodeSeedDoesNotMakeThisKey {
+		t.Fatalf("a handed-over identity was not refused on a person's device: %v", err)
+	}
+	// The flag alone proves nothing: with a seed that made no key of the log
+	// the archive is refused, whatever flag it carries.
+	if err := VerifyOwnKeyLog(payload(bytes.Repeat([]byte{5}, 64)), devicekind.Machine, l.AID); RefusalCode(err) != CodeSeedDoesNotMakeThisKey {
+		t.Fatalf("an archive marked handed over, with a seed that made none of its keys, was not refused: %v", err)
 	}
 }

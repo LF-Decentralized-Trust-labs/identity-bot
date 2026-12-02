@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"os"
 	"testing"
 
@@ -22,7 +23,7 @@ func TestMessagingKeysComeFromThePhraseAlone(t *testing.T) {
 	}
 	s := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds, EventHub: NewEventHub()}
 	endsItsBackgroundWork(t, s)
-	root, err := ensureRootSeed(dir)
+	root, err := seedwraptest.AStartedMachinesSeed(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

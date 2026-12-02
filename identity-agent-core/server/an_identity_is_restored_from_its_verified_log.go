@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"identity-agent-core/drivers"
 	"identity-agent-core/internal/jsonreply"
 	"identity-agent-core/keriengine"
 	"identity-agent-core/store"
@@ -80,12 +81,29 @@ func (s *CoreServer) handleRestoreIdentity(w http.ResponseWriter, r *http.Reques
 		}
 		records = append(records, rec)
 	}
+	// The identity's first record here, so it is written only where the root
+	// seed stored on this device makes the key the log puts in force: the
+	// seed the recovery words produce is handed over before this route is
+	// asked (ADR-061 Amendment 4).
+	signed := make([]drivers.SignedEventBytes, 0, len(records))
+	for _, rec := range records {
+		signed = append(signed, drivers.SignedEventBytes{RawB64: rec.RawBytesB64, Sigs: rec.ControllerSignatures()})
+	}
+	proof, err := s.proofThisSeedMakes(req.AID, signed, deviceFoundingPath)
+	if err != nil {
+		if refuseIfTheSeedDoesNotMakeTheKey(w, err) {
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "The identity could not be checked against this device's root seed", err.Error())
+		return
+	}
 	if err := s.DataStore.SaveRestoredIdentity(records, store.IdentityState{AID: req.AID, PublicKey: state.K[0],
 		NextKeyDigest: firstOr(state.N), Created: time.Now().UTC().Format(time.RFC3339),
-		EventCount: len(records)}); err != nil {
+		EventCount: len(records)}, proof); err != nil {
 		writeError(w, http.StatusInternalServerError, "The identity could not be stored", err.Error())
 		return
 	}
+	s.anIdentityWasRecorded()
 	s.reloadIdentityIntoDriver()
 	log.Printf("[identity-agent-core] RESTORE: installed the verified key log of %s (%d events)", req.AID, len(records))
 	s.inBackground(func(context.Context) { s.witnessOwnLog() })

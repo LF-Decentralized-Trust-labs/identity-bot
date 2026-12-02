@@ -370,7 +370,7 @@ func TestARotationNeitherBreaksAnOldMessageNorLetsTheRetiredKeyVouch(t *testing.
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = rebuilt.Close() })
-	if err := rebuilt.SaveIdentity(store.IdentityState{AID: m.receiver.thisIdentityAgentsIdentifier(), PublicKey: "DPUB"}); err != nil {
+	if err := store.RecordAFixtureIdentity(rebuilt, store.IdentityState{AID: m.receiver.thisIdentityAgentsIdentifier(), PublicKey: "DPUB"}); err != nil {
 		t.Fatal(err)
 	}
 	m.receiver.DataStore = rebuilt

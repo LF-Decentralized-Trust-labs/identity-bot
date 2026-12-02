@@ -55,9 +55,32 @@ class RootSeedRefused implements Exception {
 /// on any other device. [statusCode] is the core's status, or null when no
 /// answer came; [message] is its reason, in its own words.
 class RootSeedNotEstablished implements Exception {
-  RootSeedNotEstablished(this.message, {this.statusCode});
+  RootSeedNotEstablished(this.message, {this.statusCode, this.code});
   final String message;
   final int? statusCode;
+
+  /// The core's stable code for why, where it gave one:
+  /// [aDifferentSeedIsEstablished], [notOnThisKindOfDevice],
+  /// [theWordsHeldDoNotMakeThisSeed].
+  final String? code;
+
+  /// The core holds recovery words (a front end puts them there until its
+  /// person has confirmed they are written down), and the seed it was handed
+  /// is not the one those words make. Nothing was stored: an identity founded
+  /// on it could not be recovered with the words its person was shown.
+  static const theWordsHeldDoNotMakeThisSeed =
+      'the_words_held_do_not_make_this_seed';
+
+  /// Another root seed is stored on this device, and a person's seed is never
+  /// replaced: the device's Identity Agent data is reset to found on it, or
+  /// the identity is recovered with the phrase that seed came from.
+  static const aDifferentSeedIsEstablished =
+      'a_different_root_seed_is_established';
+
+  /// The core was not started as a person's device, so it takes no person's
+  /// root seed: a machine that waits to be owned keeps the seed it made, and
+  /// a front end only holds none.
+  static const notOnThisKindOfDevice = 'not_on_this_kind_of_device';
   @override
   String toString() => message;
 }
@@ -67,9 +90,11 @@ class RootSeedNotEstablished implements Exception {
 /// asset signing, audit signing, the credential vault) from a root seed. This
 /// handoff makes those the SAME root: after identity creation or recovery, the
 /// standard BIP39 seed of the phrase is posted once to the local core's
-/// keystore, so the phrase alone recovers everything on any platform. The core
-/// never sees the words, only the derived 64-byte seed; the core refuses to
-/// replace an established different seed (409).
+/// keystore, so the phrase alone recovers everything on any platform. The
+/// handoff gives the core the 64-byte seed the words produce, and the core
+/// refuses to replace an established different seed (409). The handoff comes
+/// before the founding: the core records an identity only where the root seed
+/// it holds makes that identity's key.
 class RootSeedHandoff {
   /// Whether a core URL is this device's own.
   ///
@@ -163,7 +188,7 @@ class RootSeedHandoff {
           '[RootSeedHandoff] core refused seed handoff (${resp.statusCode}): ${resp.body}');
       RootSeedRefused.throwIfRefused(resp);
       throw RootSeedNotEstablished(_whyNotEstablished(resp),
-          statusCode: resp.statusCode);
+          statusCode: resp.statusCode, code: _codeIn(resp.body));
     } on RootSeedRefused {
       rethrow;
     } on RootSeedNotEstablished {
@@ -194,6 +219,17 @@ class RootSeedHandoff {
     } catch (_) {}
     return 'the Identity Agent on this device did not take the root seed '
         '(${resp.statusCode})';
+  }
+
+  /// The stable code in an answer, or null.
+  static String? _codeIn(String body) {
+    try {
+      final j = jsonDecode(body);
+      if (j is Map && j['code'] is String && (j['code'] as String).isNotEmpty) {
+        return j['code'] as String;
+      }
+    } catch (_) {}
+    return null;
   }
 
   static String _reasonIn(String body) {

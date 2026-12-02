@@ -8,7 +8,7 @@ import (
 
 func TestSchedulerDebounce(t *testing.T) {
 	dir := t.TempDir()
-	svc := NewService(dir, nil)
+	svc := aServiceOnAPersonsDevice(dir, nil)
 	svc.Scheduler.SetDebounceInterval(50 * time.Millisecond)
 
 	cfg := DefaultConfig()
@@ -36,7 +36,7 @@ func TestSchedulerDebounce(t *testing.T) {
 // A lock suspends the scheduler: its timers end, a pending backup does not
 // fire, and the daily timer can start again on unlock. Stop stays final.
 func TestSchedulerSuspendEndsTimersAndStartDailyBeginsThemAgain(t *testing.T) {
-	svc := NewService(t.TempDir(), nil)
+	svc := aServiceOnAPersonsDevice(t.TempDir(), nil)
 	svc.Scheduler.SetDebounceInterval(30 * time.Millisecond)
 	cfg := DefaultConfig()
 	cfg.Enabled = true

@@ -80,9 +80,16 @@ class BackupRun {
   final List<String> destinations;
   final String? error;
 
-  /// This archive was reopened and its contents checked before it was kept.
-  /// A run without it succeeded at making a file, which is a different claim.
+  /// This archive was reopened and its contents checked before it was kept,
+  /// on a person's device whose root seed makes its identity's key. A run
+  /// without it succeeded at making a file, which is a different claim.
   final bool verified;
+
+  /// On a machine with owners, which cannot reopen what it writes: the archive
+  /// was decrypted with its content key before that key was discarded, and
+  /// held what was collected. Not verification: no owner's key was shown to
+  /// open it.
+  final bool checkedAtCreation;
 
   /// It reached somewhere losing this device does not reach.
   final bool offDevice;
@@ -99,6 +106,7 @@ class BackupRun {
     required this.destinations,
     this.error,
     this.verified = false,
+    this.checkedAtCreation = false,
     this.offDevice = false,
     this.selfSufficient = false,
   });
@@ -112,6 +120,7 @@ class BackupRun {
         destinations: List<String>.from(json['destinations'] ?? const []),
         error: json['error'],
         verified: json['verified'] ?? false,
+        checkedAtCreation: json['checked_at_creation'] ?? false,
         offDevice: json['off_device'] ?? false,
         selfSufficient: json['self_sufficient'] ?? false,
       );
@@ -137,12 +146,12 @@ class BackupStatus {
 
   /// How the newest archive was verified, or null when it was not.
   ///
-  /// `this-device-key`: reopened with a key the Identity Agent holds.
-  /// `content-key-at-creation`: on a machine with owners, checked while it
-  /// still held the content key, before that key was discarded. That proves
-  /// the archive decrypts and holds what was collected, and, where it is split
-  /// across holders, that their shares reach the key. It does not prove that
-  /// an owner's key opens it, or that a copy at a destination is still intact.
+  /// `this-device-key`: on a person's device whose root seed makes its
+  /// identity's key, the archive was reopened with that seed, which is the one
+  /// the recovery words produce, so a fresh device given the words opens it.
+  /// `an-owners-device`: on an Identity Agent with owners, an owner's device
+  /// opened one of its backups (see [ownersCheck]). Nothing else is called
+  /// verified.
   final String? verifiedBy;
 
   /// The most recent archive that reached somewhere the loss of this device
@@ -174,13 +183,25 @@ class BackupStatus {
   /// behind.
   final List<String> setAgainAfterRestore;
 
-  /// Set where a backup this Identity Agent writes can be opened only by the
-  /// device it runs on: its root seed is its own, not the one a recovery
-  /// phrase produces, and no owner's key is sealed to. The code is
-  /// `opens_only_on_this_device`, and the reason is the core's own sentence.
-  /// Null where a backup can be opened elsewhere. A screen that shows a
-  /// backup as protecting anything must read this first.
-  final ({String code, String reason})? opensOnlyOnThisDevice;
+  /// Set where the Identity Agent writes no backup, because nothing but the
+  /// device it runs on could open one: it has an identity, has no owner whose
+  /// key a backup is sealed to, and is not a person's device whose root seed
+  /// makes its identity's key. The code is `nothing_else_could_open_it`, or
+  /// `words_from_an_earlier_version` on a person's device whose seed an
+  /// earlier version was handed and whose 24 words have not been held there
+  /// since; the reason is the core's own sentence. Null where it writes
+  /// backups. A screen shows this as "not backed up", with the reason.
+  final ({String code, String reason})? notBackedUp;
+
+  /// On an Identity Agent with owners that has written a backup: whether an
+  /// owner's device has opened one. Such an Identity Agent cannot open its
+  /// own backups, so it never says it verified one. [state] is
+  /// `written_not_yet_opened_by_an_owner`, or `verified_by_an_owner` with
+  /// [at] the time an owner's device opened one. Null on a person's device.
+  final ({String state, String? at})? ownersCheck;
+
+  /// Whether [ownersCheck] says an owner's device has opened a backup.
+  bool get verifiedByAnOwner => ownersCheck?.state == 'verified_by_an_owner';
 
   final List<BackupRun> history;
 
@@ -199,7 +220,8 @@ class BackupStatus {
     this.protection,
     this.localDisaster,
     this.setAgainAfterRestore = const [],
-    this.opensOnlyOnThisDevice,
+    this.notBackedUp,
+    this.ownersCheck,
     this.history = const [],
   });
 
@@ -280,18 +302,28 @@ class BackupStatus {
           (json['set_again_after_restore'] as List<dynamic>? ?? const [])
               .map((e) => e.toString())
               .toList(),
-      opensOnlyOnThisDevice: _opensOnlyHere(json['opens_only_on_this_device']),
+      notBackedUp: _notBackedUp(json['not_backed_up']),
+      ownersCheck: _ownersCheck(json['owners_check']),
       history: (json['history'] as List<dynamic>? ?? const [])
           .map((h) => BackupRun.fromJson(h as Map<String, dynamic>))
           .toList(),
     );
   }
 
-  static ({String code, String reason})? _opensOnlyHere(Object? said) {
+  static ({String code, String reason})? _notBackedUp(Object? said) {
     if (said is! Map) return null;
     return (
       code: (said['code'] ?? '').toString(),
       reason: (said['reason'] ?? '').toString()
+    );
+  }
+
+  static ({String state, String? at})? _ownersCheck(Object? said) {
+    if (said is! Map) return null;
+    final at = said['at'];
+    return (
+      state: (said['state'] ?? '').toString(),
+      at: at == null || '$at'.isEmpty ? null : '$at'
     );
   }
 }
@@ -525,6 +557,15 @@ class BackupService {
         if (destPath != null) 'dest_path': destPath,
       }),
     );
+    // No copy is written that nothing but the device it is on could open
+    // (`nothing_else_could_open_it`): nothing was attempted, and asking again
+    // changes nothing. The person is shown the core's reason.
+    final code = _codeOf(resp.body);
+    if (resp.statusCode == 409 &&
+        (code == BackupImpossible.nothingElseCouldOpenIt ||
+            code == BackupImpossible.wordsFromAnEarlierVersion)) {
+      throw BackupImpossible(_reasonOf(resp.body), code: code);
+    }
     if (resp.statusCode != 200) {
       final body = resp.body;
       throw Exception('Export failed: $body');
@@ -582,13 +623,18 @@ class BackupService {
   /// button should say which it does: a person told "scheduled" who goes and
   /// checks within five minutes finds nothing yet.
   ///
-  /// Throws [BackupImpossible] when the agent has no way to reach its own root
-  /// seed. The core checks that before answering rather than reporting
-  /// "scheduled" for a run that will skip quietly minutes later.
+  /// Throws [BackupImpossible] when the Identity Agent has no way to reach
+  /// its own root seed, or writes no backup because nothing but its own
+  /// device could open one ([BackupImpossible.code] says which). The core
+  /// checks that before answering rather than reporting "scheduled" for a run
+  /// that will skip quietly minutes later.
   static Future<void> requestScheduledRun() async {
     final resp = await _client.post(Uri.parse('$_base/trigger'));
     if (resp.statusCode == 409) {
-      throw BackupImpossible(_detailOf(resp.body));
+      final code = _codeOf(resp.body);
+      throw BackupImpossible(
+          code.isEmpty ? _detailOf(resp.body) : _reasonOf(resp.body),
+          code: code.isEmpty ? null : code);
     }
     if (resp.statusCode != 200) throw Exception('Trigger failed: ${resp.body}');
   }
@@ -716,6 +762,27 @@ class BackupService {
   /// Pulls the core's own sentence out of an error body, so the reason a
   /// person is shown is the one the core actually gave rather than a status
   /// code dressed up as an explanation.
+  /// The stable code in an error body, or empty.
+  static String _codeOf(String body) {
+    try {
+      final m = jsonDecode(body);
+      if (m is Map && m['code'] is String) return m['code'] as String;
+    } catch (_) {}
+    return '';
+  }
+
+  /// The core's reason in an error body: its details, or its headline.
+  static String _reasonOf(String body) {
+    try {
+      final m = jsonDecode(body);
+      if (m is Map) {
+        final said = '${m['details'] ?? m['error'] ?? ''}';
+        if (said.isNotEmpty) return said;
+      }
+    } catch (_) {}
+    return body;
+  }
+
   static String _detailOf(String body) {
     try {
       final m = jsonDecode(body) as Map<String, dynamic>;
@@ -754,13 +821,28 @@ class OwnersCopy {
         digest = '';
 }
 
-/// This agent cannot take a backup at all, and the core said why.
+/// This Identity Agent cannot take a backup at all, and the core said why.
 ///
 /// Distinct from a failure, because nothing was attempted and retrying changes
-/// nothing. The usual cause is an agent with no route to its own root seed.
+/// nothing. One cause is an Identity Agent with no route to its own root seed.
+/// Another has a code, [nothingElseCouldOpenIt]: it writes no backup because
+/// nothing but the device it runs on could open one.
 class BackupImpossible implements Exception {
   final String reason;
-  BackupImpossible(this.reason);
+
+  /// The core's stable code for why, where it gave one.
+  final String? code;
+
+  /// The code of a backup that is not written because nothing but the device
+  /// writing it could open it.
+  static const nothingElseCouldOpenIt = 'nothing_else_could_open_it';
+
+  /// The code of a backup that is not written on a person's device whose
+  /// root seed an earlier version was handed: its words may be 12, which
+  /// open nothing this version writes. Holding the 24 words that make the
+  /// seed once lets it back up again.
+  static const wordsFromAnEarlierVersion = 'words_from_an_earlier_version';
+  BackupImpossible(this.reason, {this.code});
   @override
   String toString() => reason;
 }

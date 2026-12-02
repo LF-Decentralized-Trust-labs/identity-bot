@@ -81,7 +81,7 @@ func TestAnythingAddedToTheAgentLaterIsBackedUpAndComesBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := NewService(newDir, newStore, nil).applyPayload(payload); err != nil {
+	if err := aServiceOnAPersonsDevice(newDir, newStore, nil).applyPayload(payload); err != nil {
 		t.Fatalf("the restore failed: %v", err)
 	}
 

@@ -193,6 +193,99 @@ Future<SignedCopy> signedInteraction(
       'after': {'s': after.sn.toRadixString(16), 'd': after.digest},
     });
 
+/// Hands [seed], the seed a recovery phrase makes, to the core at [base] as
+/// its root seed, as a front end does before it founds: the core records a
+/// founding only where the root seed it holds makes the founding's key. The
+/// same seed handed again changes nothing.
+Future<void> handTheSeedTo(String base, Uint8List seed) async {
+  final res = await http.post(Uri.parse('$base/api/keystore/root-seed'),
+      headers: const {
+        'Content-Type': 'application/json',
+        'X-Local-Owner-Secret': ownerSecret
+      },
+      body: jsonEncode({'seed_b64': base64Encode(seed)}));
+  expect(res.statusCode, anyOf(200, 201), reason: res.body);
+}
+
+/// Builds the tool that commits an event to a stopped core's data as a build
+/// before the seed rule did, and returns its path: the core's own test binary
+/// for its server package, which holds that tool as a test
+/// (`TestCommitAsABuildBeforeTheSeedRuleDid`). A development build, so it reads
+/// a root seed a development core stored.
+Future<String> buildTheEarlierBuildsCommit() async {
+  final dir = await Directory.systemTemp.createTemp('earlier-build-commit');
+  final bin = '${dir.path}/server.test${Platform.isWindows ? '.exe' : ''}';
+  final built = await Process.run(
+      'go',
+      [
+        'test',
+        '-c',
+        '-ldflags',
+        '-X identity-agent-core/buildmode.rawMode=dev',
+        '-o',
+        bin,
+        './server'
+      ],
+      workingDirectory: '../../identity-agent-core');
+  if (built.exitCode != 0) {
+    fail('the tool could not be built for this test: ${built.stderr}');
+  }
+  return bin;
+}
+
+/// Commits the signed event to the data in [data] as a build before the seed
+/// rule did: that build kept any event that was signed, so a device it left
+/// can hold an identity, or a rotation, whose keys its root seed does not
+/// derive. This build's core refuses both, so a test of what this client does
+/// with such a device has it made by [tool] ([buildTheEarlierBuildsCommit]).
+/// The core that owns [data] must not be running.
+Future<void> commitAsAnEarlierBuildDid(
+    String tool, Directory data, String rawB64, List<String> sigs) async {
+  final r = await Process.run(
+      tool,
+      [
+        '-test.run',
+        r'^TestCommitAsABuildBeforeTheSeedRuleDid$',
+        '-test.count=1',
+        '-test.v'
+      ],
+      environment: {
+        ...Platform.environment,
+        'IDENTITY_AGENT_TEST_EARLIER_BUILD_DIR': data.path,
+        'IDENTITY_AGENT_TEST_EARLIER_BUILD_EVENT':
+            jsonEncode({'raw_b64': rawB64, 'sigs': sigs}),
+      },
+      workingDirectory: '../../identity-agent-core/server');
+  if (r.exitCode != 0 ||
+      !'${r.stdout}'
+          .contains('--- PASS: TestCommitAsABuildBeforeTheSeedRuleDid')) {
+    fail('the event was not committed as an earlier build did: '
+        '${r.stdout}\n${r.stderr}');
+  }
+}
+
+/// Whether [res] is the core refusing an event because its root seed does not
+/// derive the event's keys.
+bool refusedAsNotTheSeedsKey(http.Response res) {
+  try {
+    return res.statusCode == 409 &&
+        (jsonDecode(res.body) as Map)['code'] == 'seed_does_not_make_this_key';
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Commits a signed event to the core at [base] directly, and answers with
+/// the core's answer whatever it is.
+Future<http.Response> askToCommit(
+        String base, String rawB64, List<String> sigs) =>
+    http.post(Uri.parse('$base/api/events/commit'),
+        headers: const {
+          'Content-Type': 'application/json',
+          'X-Local-Owner-Secret': ownerSecret
+        },
+        body: jsonEncode({'raw_b64': rawB64, 'sigs': sigs}));
+
 /// Commits a signed event to the core at [base] directly.
 Future<void> commitTo(String base, String rawB64, List<String> sigs) async {
   final res = await http.post(Uri.parse('$base/api/events/commit'),
@@ -293,6 +386,24 @@ Map<String, Object?> proposalOf(List<AWitness> witnesses) => {
       ],
       'toad': witnesses.length ~/ 2 + 1,
     };
+
+/// Commits the signed event to [core], and returns the core that now holds
+/// it. Where this build's core refuses the event because its root seed does
+/// not derive the event's keys, the event is one only an earlier build kept:
+/// the core is stopped, the event is committed to its data as that build did
+/// ([commitAsAnEarlierBuildDid]), and a core is started on the same data.
+Future<ACore> committedAsSomeBuildDid(ACore core, String bin, KeyMath km,
+    String tool, String rawB64, List<String> sigs) async {
+  final res = await askToCommit(core.base, rawB64, sigs);
+  if (!refusedAsNotTheSeedsKey(res)) {
+    expect(res.statusCode, anyOf(200, 201), reason: res.body);
+    return core;
+  }
+  final data = core.dataDir!;
+  await core.close();
+  await commitAsAnEarlierBuildDid(tool, data, rawB64, sigs);
+  return anotherCore(bin, km, dataDir: data);
+}
 
 /// Leaves the events of [aid] at [sns] in the core's data in [data] as an
 /// earlier version left them: without a signature, and marked, as the upgrade

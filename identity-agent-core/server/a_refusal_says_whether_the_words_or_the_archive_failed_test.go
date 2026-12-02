@@ -290,9 +290,10 @@ func TestAPersonsOwnSeedMarkedArchiveWithOtherWordsIsAnsweredAsTheWords(t *testi
 	theWordsAreNotBlamed(t, answer)
 }
 
-// A phrase of the wrong length is a phrase that does not open the archive, so
-// it keeps the words code.
-func TestAWrongLengthPhraseAtActivationKeepsTheWordsCode(t *testing.T) {
+// A phrase of the wrong length is not a recovery phrase at all. It is still
+// answered as the words, once, and carries the code that tells a mistyped
+// phrase apart from a phrase that is valid and is not this identity's.
+func TestAWrongLengthPhraseAtActivationSaysItIsNotAPhrase(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	machine, ownerSeed := anOwnedMachine(t)
 	archive := aScheduledArchive(t, machine, ownerSeed)
@@ -304,11 +305,11 @@ func TestAWrongLengthPhraseAtActivationKeepsTheWordsCode(t *testing.T) {
 
 	elevenWords := "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon"
 	code, body := activateThroughTheRoute(t, restoring, sess.ID, elevenWords, writer)
-	if code != http.StatusBadRequest || theCodeIn(body) != recovery.CodeWordsDoNotOpen {
+	if code != http.StatusBadRequest || theCodeIn(body) != recovery.CodeNotARecoveryPhrase {
 		t.Fatalf("a phrase of the wrong length answered %d %q, want code %q", code, body,
-			recovery.CodeWordsDoNotOpen)
+			recovery.CodeNotARecoveryPhrase)
 	}
-	aSentenceIsKept(t, body, "a recovery phrase is 12 or 24 words, got 11")
+	aSentenceIsKept(t, body, "a recovery phrase is 24 words, got 11")
 	if n := strings.Count(body, "those words do not open this archive"); n != 1 {
 		t.Fatalf("the words sentence appears %d times in %q, want once", n, body)
 	}

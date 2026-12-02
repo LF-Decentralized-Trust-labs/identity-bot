@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log"
 	"time"
+
+	"identity-agent-core/foundingproof"
 )
 
 // What a machine keeps of a founding, from its offer until it ends (ADR-087
@@ -233,7 +235,12 @@ func (s *SQLiteStore) PrepareFoundingExchange(e FoundingExchange) error {
 // committing with the owner log the commit presented. From here the founding
 // stands; what is left of the commit is finished from this record, after a
 // restart too, and then FinishFoundingExchange erases it.
-func (s *SQLiteStore) CommitFoundingExchange(id string, event EventRecord, identity IdentityState, ownerKEL string) error {
+//
+// The founded identity's record is its first, so it is written behind proof
+// that this machine's root seed makes the founding's key
+// (RecordFirstIdentity). A commit asked again finds the record there and
+// leaves it.
+func (s *SQLiteStore) CommitFoundingExchange(id string, event EventRecord, identity IdentityState, ownerKEL string, proof foundingproof.Proof) error {
 	return s.durablyLocking("founding_exchanges", false, func(tx *sql.Tx) error {
 		res, err := tx.Exec(`UPDATE founding_exchanges SET state = ?, owner_kel = ? WHERE exchange_id = ? AND state = ?`,
 			ExchangeCommitting, ownerKEL, id, ExchangePrepared)
@@ -247,10 +254,13 @@ func (s *SQLiteStore) CommitFoundingExchange(id string, event EventRecord, ident
 		if err := tx.QueryRow(`SELECT aid FROM identity ORDER BY rowid LIMIT 1`).Scan(&held); err == nil && held != identity.AID {
 			return fmt.Errorf("%w: it holds %s", ErrAlreadyHoldsAnIdentity, held)
 		}
-		if err := saveEvent(tx, event); err != nil {
+		if err := s.saveEvent(tx, event); err != nil {
 			return fmt.Errorf("could not keep the founding: %w", err)
 		}
-		return saveIdentity(tx, identity)
+		if held == identity.AID {
+			return updateIdentity(tx, identity)
+		}
+		return recordFirstIdentity(tx, identity, proof)
 	})
 }
 

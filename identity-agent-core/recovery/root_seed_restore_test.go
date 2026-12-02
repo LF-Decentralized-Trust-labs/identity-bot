@@ -2,6 +2,7 @@ package recovery
 
 import (
 	"bytes"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"testing"
 
 	"identity-agent-core/backup"
@@ -20,7 +21,7 @@ func TestRootSeedBackupAndReseat(t *testing.T) {
 
 	// Old device: seed exists; the collector captures it.
 	oldDir := t.TempDir()
-	if err := secureenclave.StoreDeviceLocalSeed(oldDir, seed); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(oldDir, seed); err != nil {
 		t.Fatalf("store on old device: %v", err)
 	}
 	st, err := store.NewSQLiteStore(oldDir)
@@ -40,7 +41,9 @@ func TestRootSeedBackupAndReseat(t *testing.T) {
 
 	// New device: restore reseats the seed from the archive payload.
 	newDir := t.TempDir()
-	svc := &Service{DataDir: newDir}
+	// A machine that has started, and so made a seed of its own, which the
+	// restore replaces with the archive's.
+	svc := aServiceOnAMachine(t, newDir, nil, nil)
 	if err := svc.applyPayload(&RestoredPayload{Bundle: bundle}); err != nil {
 		t.Fatalf("apply: %v", err)
 	}

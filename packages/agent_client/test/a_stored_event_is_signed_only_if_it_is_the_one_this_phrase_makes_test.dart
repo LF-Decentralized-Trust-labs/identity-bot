@@ -28,16 +28,18 @@ import 'support/the_core.dart';
 /// with the stored rows marked as the upgrade marks them.
 void main() {
   final seed = Bip39.mnemonicToSeed(
-      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art'
           .split(' '));
   String key(int i) => KeyManager.publicKeyAt(seed, i);
   late String bin;
+  late String tool;
   late KeyMath km;
   final cores = <ACore>[];
 
   setUpAll(() async {
     bin = await buildTheCore('late-signing-core', dev: true);
     km = await keyMathOf(bin);
+    tool = await buildTheEarlierBuildsCommit();
   });
 
   setUp(() {
@@ -69,6 +71,7 @@ void main() {
     var core = await anotherCore(bin, km);
     cores.add(core);
     await readyCore?.call(core);
+    await handTheSeedTo(core.base, seed);
     var aid = '';
     final placed = <(int, String)>[];
     var gen = 0;
@@ -82,7 +85,11 @@ void main() {
       if (body['t'] == 'rot') gen++;
       final signed =
           await preparedAndSigned(core.client, core.base, core.km, seed, gen, b);
-      await commitTo(core.base, signed.rawB64, signed.sigs);
+      // Some of these are events only an earlier build kept: a founding or a
+      // rotation whose keys the device's root seed does not derive.
+      final holds = await committedAsSomeBuildDid(
+          core, bin, km, tool, signed.rawB64, signed.sigs);
+      if (!identical(holds, core)) cores.add(core = holds);
       final ev = await km.parseEvent(base64Decode(signed.rawB64));
       if (sn == 0) aid = ev.i;
       placed.add((sn, ev.d));
@@ -414,7 +421,7 @@ void main() {
       () async {
     // The core made the keys itself, from a seed that is not this phrase's.
     final stranger = Bip39.mnemonicToSeed(
-        'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong'.split(' '));
+        'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote'.split(' '));
     final (core, aid, _) = await storedByInception(messagingPhrase: stranger);
     await askedForTheFounding();
 

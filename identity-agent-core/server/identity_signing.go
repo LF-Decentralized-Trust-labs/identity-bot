@@ -48,7 +48,7 @@ func (s *CoreServer) identitySigningSeed() ([]byte, error) {
 	// key is still this machine's. A seed that derives some other key than the
 	// one this identity published, such as a machine's own device-local seed,
 	// means the key is held on another device.
-	rootSeed, err := ensureRootSeed(s.DataDir)
+	rootSeed, err := storedRootSeed(s.DataDir)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errKeyUnavailable, err)
 	}
@@ -89,7 +89,7 @@ func (s *CoreServer) ownKeyAt(key string) ([]byte, int, error) {
 	if _, err := s.identitySigningSeed(); err != nil {
 		return nil, 0, err
 	}
-	rootSeed, err := ensureRootSeed(s.DataDir)
+	rootSeed, err := storedRootSeed(s.DataDir)
 	if err != nil {
 		return nil, 0, fmt.Errorf("%w: %w", errKeyUnavailable, err)
 	}

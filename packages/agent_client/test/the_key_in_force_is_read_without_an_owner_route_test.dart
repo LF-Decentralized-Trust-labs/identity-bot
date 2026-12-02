@@ -240,7 +240,7 @@ void main() {
     tearDown(() => core.close());
 
     final seed = Bip39.mnemonicToSeed(
-        'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+        'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art'
             .split(' '));
     const anchor = [
       {
@@ -342,14 +342,14 @@ void main() {
         'the app rotates, interacts and signs as its identity reading no owner '
         'route at all', () async {
       await SecureKeyStore.saveMnemonic(
-          'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+          'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art'
               .split(' '));
       final keri =
           LocalCoreKeriService(baseUrl: core.base, client: reads, keyMath: km);
       final founded = await keri.inceptAid(
           name: 'me',
           code:
-              'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about');
+              'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art');
       reads.reads.clear();
       await keri.rotateAid(name: founded.aid);
       await keri.interactAid(name: founded.aid, sealData: const [

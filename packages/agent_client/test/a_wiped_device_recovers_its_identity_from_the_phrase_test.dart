@@ -27,12 +27,13 @@ import 'support/the_core.dart';
 
 void main() {
   late String bin;
+  late String tool;
   late KeyMath km;
   late AWitness w1, w2, w3;
   late ACore before, after;
   late TheWitnessesOfThisDevicesEvents witnesses;
   final seed = Bip39.mnemonicToSeed(
-      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art'
           .split(' '));
   const anchor = [
     {
@@ -45,6 +46,7 @@ void main() {
   setUpAll(() async {
     bin = await buildTheCore('recovery-core', dev: true);
     km = await keyMathOf(bin);
+    tool = await buildTheEarlierBuildsCommit();
     w1 = await AWitness.start(km);
     w2 = await AWitness.start(km);
     w3 = await AWitness.start(km);
@@ -247,6 +249,7 @@ void main() {
   /// Founds an identity on [before] revealing this phrase's key 0 and
   /// committing to [next], anchoring nothing, witnessed by all three.
   Future<String> aFounding(List<String> next) async {
+    await handTheSeedTo(before.base, seed);
     final icp = await preparedAndSigned(
         before.client, before.base, before.km, seed, 0, {
       't': 'icp',
@@ -258,7 +261,10 @@ void main() {
       'b': [w1.aid, w2.aid, w3.aid],
       'bt': '2',
     });
-    await commitTo(before.base, icp.rawB64, icp.sigs);
+    // A founding that commits to keys its device's seed does not derive is
+    // one only an earlier build kept.
+    before = await committedAsSomeBuildDid(
+        before, bin, km, tool, icp.rawB64, icp.sigs);
     final ev = await km.parseEvent(base64Decode(icp.rawB64));
     await witnesses.receipt(
         aid: ev.i,
@@ -335,7 +341,7 @@ void main() {
       'an identity whose keys in force commit to keys this phrase does not '
       'derive is not recovered with it', () async {
     final stranger = Bip39.mnemonicToSeed(
-        'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong'.split(' '));
+        'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote'.split(' '));
     final aid = await aFounding([
       await km.nextKeyDigest(KeyManager.keyAt(stranger, 1).publicKeyEncoded)
     ]);
@@ -364,6 +370,7 @@ void main() {
   /// Founds an identity on [by]'s key 0, committing to [next]: what an old
   /// phrase's step 1 looks like to a device holding only the new phrase.
   Future<String> aFoundingBy(Uint8List by, List<String> next) async {
+    await handTheSeedTo(before.base, by);
     final icp =
         await preparedAndSigned(before.client, before.base, before.km, by, 0, {
       't': 'icp',
@@ -375,7 +382,10 @@ void main() {
       'b': [w1.aid, w2.aid, w3.aid],
       'bt': '2',
     });
-    await commitTo(before.base, icp.rawB64, icp.sigs);
+    // A founding that commits to keys its device's seed does not derive is
+    // one only an earlier build kept.
+    before = await committedAsSomeBuildDid(
+        before, bin, km, tool, icp.rawB64, icp.sigs);
     final ev = await km.parseEvent(base64Decode(icp.rawB64));
     await witnesses.receipt(
         aid: ev.i,
@@ -392,7 +402,7 @@ void main() {
       'key but another post-quantum one is not a move to this phrase',
       () async {
     final old = Bip39.mnemonicToSeed(
-        'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong'.split(' '));
+        'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote'.split(' '));
     final someOtherPq = (await km.postQuantumNext(
             KeyManager.slip10Ed25519(old, KeyPaths.postQuantum(5))))
         .digest;
@@ -410,7 +420,7 @@ void main() {
       'the same step 1 committing to this phrase\'s post-quantum generation 0 '
       'is not refused as another phrase\'s', () async {
     final old = Bip39.mnemonicToSeed(
-        'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong'.split(' '));
+        'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote'.split(' '));
     final pq0 = (await km.postQuantumNext(
             KeyManager.slip10Ed25519(seed, KeyPaths.postQuantum(0))))
         .digest;

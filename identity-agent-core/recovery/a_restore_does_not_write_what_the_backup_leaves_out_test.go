@@ -13,7 +13,7 @@ import (
 // and the identity database outside its own checked section.
 func TestARestoreDoesNotWriteWhatTheBackupLeavesOut(t *testing.T) {
 	dir := t.TempDir()
-	svc := NewService(dir, nil, nil)
+	svc := aServiceOnAPersonsDevice(dir, nil, nil)
 	extra := map[string][]byte{backup.FileSectionPrefix + "kept.json": []byte(`{"kept":true}`)}
 	refused := []string{"controller_grants.json", "agent_bodies.json", "mcp_tokens.json", "identity.db",
 		"secureenclave/machine_key.sep", "recovery_sessions/x.json"}

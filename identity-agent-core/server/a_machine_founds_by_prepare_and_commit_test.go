@@ -625,8 +625,8 @@ func TestNothingElseFoundsAMachineWhileItIsBeingFounded(t *testing.T) {
 	_, got, _ := c.prepare(t, m)
 
 	for name, call := range map[string]func(http.ResponseWriter, *http.Request){
-		"inception": m.handleInception, "store identity": m.handleStoreIdentity,
-		"restore": m.handleRestoreIdentity, "prepare an event": m.handlePrepareEvent,
+		"inception": m.handleInception,
+		"restore":   m.handleRestoreIdentity, "prepare an event": m.handlePrepareEvent,
 	} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{}`))
@@ -637,7 +637,7 @@ func TestNothingElseFoundsAMachineWhileItIsBeingFounded(t *testing.T) {
 			t.Errorf("%s was answered %d while the machine is being founded", name, rec.Code)
 		}
 	}
-	if err := m.DataStore.SaveIdentity(store.IdentityState{AID: "EOther"}); !errors.Is(err, store.ErrBeingFounded) {
+	if err := store.RecordAFixtureIdentity(m.DataStore, store.IdentityState{AID: "EOther"}); !errors.Is(err, store.ErrBeingFounded) {
 		t.Fatalf("the store saved another identity during a founding: %v", err)
 	}
 	if err := m.SealOwnerAuthority(OwnerAuthority{AID: "EOther", PublicKey: verkeyOf(bytes.Repeat([]byte{4}, 32))}); err == nil {

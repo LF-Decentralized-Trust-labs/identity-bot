@@ -82,7 +82,7 @@ func FactsFrom(hist []HistoryEntry, dests []Destination, dataDir string, consecu
 		}
 	}
 
-	f.Health = healthFrom(f, consecutiveFailures)
+	f.Health = healthFrom(f, consecutiveFailures, 7*24*time.Hour)
 	return f
 }
 
@@ -92,7 +92,11 @@ func FactsFrom(hist []HistoryEntry, dests []Destination, dataDir string, consecu
 // the two cases that used to read green: every archive is on the device that
 // made it, and no archive has ever been opened. Both mean a person who lost
 // this machine would find out, on the day, that they had nothing.
-func healthFrom(f BackupFacts, consecutiveFailures int) string {
+//
+// verifiedIsStaleAfter is how old the last proof that an archive opens may be
+// before it no longer counts: a week where this device reopens each archive
+// it writes, and longer where the proof is an owner's device opening one.
+func healthFrom(f BackupFacts, consecutiveFailures int, verifiedIsStaleAfter time.Duration) string {
 	if consecutiveFailures >= 3 {
 		return "red"
 	}
@@ -125,7 +129,7 @@ func healthFrom(f BackupFacts, consecutiveFailures int) string {
 
 	// A recent copy that is off-device, and an older proof that archives open,
 	// is worth distinguishing from both being current.
-	if v := ageOf(f.LastVerifiedAt); v < 0 || v > 7*24*time.Hour {
+	if v := ageOf(f.LastVerifiedAt); v < 0 || v > verifiedIsStaleAfter {
 		return "yellow"
 	}
 

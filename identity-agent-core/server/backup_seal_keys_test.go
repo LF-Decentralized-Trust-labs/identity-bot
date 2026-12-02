@@ -1,11 +1,11 @@
 package server
 
 import (
+	"identity-agent-core/secureenclave/seedwraptest"
 	"strings"
 	"testing"
 
 	"identity-agent-core/backup"
-	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 )
 
@@ -22,7 +22,7 @@ func seedOnDisk(t *testing.T) *CoreServer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := secureenclave.StoreDeviceLocalSeed(dir, seed); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(dir, seed); err != nil {
 		t.Fatalf("store root seed: %v", err)
 	}
 	ds, err := store.NewSQLiteStore(dir)

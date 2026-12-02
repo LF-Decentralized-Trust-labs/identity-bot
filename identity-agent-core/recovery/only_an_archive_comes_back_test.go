@@ -34,7 +34,7 @@ func TestLocalRetrievalHandsBackArchivesAndNothingElse(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	svc := NewService(dir, nil, nil)
+	svc := aServiceOnAPersonsDevice(dir, nil, nil)
 
 	for _, path := range []string{
 		seed,
@@ -95,7 +95,7 @@ func TestBackupOnlyRetrievalChecksWhatItIsGiven(t *testing.T) {
 	// identifier or the name is ever used to build a path — so the test passes
 	// whether or not the checks exist, which is exactly what it did.
 	dir := t.TempDir()
-	svc := NewService(dir, nil, nil)
+	svc := aServiceOnAPersonsDevice(dir, nil, nil)
 	bsvc := backup.NewService(dir, nil)
 	svc.BackupService = bsvc
 

@@ -12,6 +12,7 @@
 **Amended:** 2026-11-30 — Amendment 6: an Identity Agent with owners is restored onto a new machine by an owner's approval from the owner's own device, which opens its slot and sends the content key only to a machine whose hardware vouches for the key it is sent to; the archive carries the identity's signature, where its key log stood, and a commitment to the content key; the same exchange, run as a check, restores and wipes (see "Amendment 6, 2026-11-30: an owner's device approves a restore onto a new machine" at the end)
 **Amended:** 2026-12-01 — Amendment 7: the machine reads the identity's witnessed log after it decrypts the archive, from the archive's own log; the owner's device reads it from the inception it checked at founding; a check run unpacks only on a sealed volume and otherwise stays in memory; a development build says when firmware was not checked (see "Amendment 7, 2026-12-01: where the witnessed log is read from, and where a check keeps its scratch" at the end)
 **Amended:** 2026-12-01 — Amendment 9: a device with no owner whose root seed is not the one a recovery phrase produces writes a backup only that device opens, and says so; a seed a device made for itself gives way to the phrase's while nothing depends on it (see "Amendment 9, 2026-12-01: a root device whose seed is its own" at the end)
+**Amended:** 2026-12-01 — Amendment 10: a root seed reaches a device by one of three acts and nothing else makes or replaces one; the core is told what kind of device it runs on before it starts; an identity is first recorded only where the stored seed makes its key; what a backup status may say depends on the kind of device, and a backup only its writer could open is not written. It supersedes parts of Amendment 9 (see "Amendment 10, 2026-12-01: where a root seed may come from, and where an identity may be recorded" at the end)
 
 ## Context
 
@@ -468,3 +469,288 @@ recorded as verified.
 
 A device's backup status no longer calls verified what only that device can open. A person founding on
 a device whose core had already started is recovered by their words and a copy of the backup.
+
+## Amendment 10, 2026-12-01: where a root seed may come from, and where an identity may be recorded
+
+### Context
+
+Amendment 9 let the seed a recovery phrase produces take the place of a seed a device had made for
+itself, while nothing depended on the made seed. Deciding that nothing depends on a seed means
+listing everything a seed can make, today and in every later change.
+
+This amendment takes the other way. A person's device never makes a seed, so there is none to
+replace. An identity is recorded, and its key log kept, only where the stored seed derives its key,
+whichever route the identity arrives by.
+
+### What this supersedes
+
+- **Amendment 9, Decision, first bullet** ("A seed the device made for itself gives way to the one
+  the phrase produces…"). A person's device makes no seed, so none gives way. The code that
+  replaced one at the handover is removed.
+- **Amendment 9, Decision, second bullet** ("Nothing is made from a seed while it is being
+  replaced…"). A person's seed is never replaced. The one replacement left is act 3 below, on a
+  machine that holds no identity, and it sets aside what the old seed made in the same act.
+- **Amendment 9, Decision, fourth bullet** (an archive locked under a seed not recorded as from a
+  phrase is written and marked `opens_only_on_this_device`). Such an archive is not written. The
+  status value is removed.
+- **Amendment 9, Decision, sixth bullet**, in part. A machine with owners still seals to its
+  owners, and its archive is still checked at creation. "Verified at creation" no longer stands:
+  status does not call that check verified (decision 6 below).
+- **Amendment 9, Limits**: the first, second, third, fourth, sixth and seventh. Each is restated
+  under "Limits" below as it now stands, or said there to be closed. The fifth (two cores on one
+  data directory) stands.
+- **The amendment of 2026-11-30 on an owned machine**: "An Identity Agent with no owner seals with
+  its own seed, as before." It now does so only where it is a person's device whose seed makes its
+  identity's key. That amendment's check at creation still runs, and status no longer calls its
+  result verified.
+- **The Decision**: "a root device reads its own wrapped seed from disk. Both derive the same key
+  the phrase would have derived." On a person's device this now holds by a check, stated below. A
+  machine's own seed is 64 random bytes, and no phrase makes it.
+
+Amendment 9's third and fifth bullets stand: the witnessing key is made once the Identity Agent
+has an identity, and a front end stops where the seed is not taken.
+
+### Decision
+
+**1. The core is told what kind of device it runs on, before it starts.** The core is the same code
+on a phone, on a machine its owner rents and beside a front end for an Identity Agent kept
+elsewhere, and it cannot tell which it is.
+
+| Kind | Declared by | What it may do |
+|---|---|---|
+| A person's device | The phone entry point declares it itself. A desktop front end sets `IDENTITY_AGENT_DEVICE_KIND=persons-device`. | Take act 1. It never makes a seed, and makes no key before its identity is recorded other than its founding's own. Its relay starts once its identity is recorded. It refuses the two routes that offer a machine to be owned. |
+| A machine that waits to be owned | `IDENTITY_AGENT_DEVICE_KIND=machine`. | Act 2 at its first start, then act 3 if it is restored onto. It enrols at its relay and answers the offer routes before it has an identity. It refuses act 1. |
+| A front end only | `IDENTITY_AGENT_DEVICE_KIND=front-end`. It is also what a core is when nothing was declared and it holds nothing. | No seed, and no founding. It refuses the two offer routes too. |
+
+A core that holds a root seed or an identity and was told no kind does not serve, and says the
+kind is missing (`device_kind_not_declared`). A core declared a front end that holds either does
+not serve (`device_kind_does_not_fit`). A value that is none of the three is refused, never taken
+for no declaration. The kind says which acts are possible. It never makes one happen: a production
+build still refuses a person's root seed on hardware that cannot protect it.
+
+**2. A root seed reaches a device by one of three acts, and nothing else makes or replaces one.**
+
+1. *A person's seed arrives*, on a person's device that holds none: by the handover route, or by a
+   restore from the recovery words. The same seed again changes nothing. A different seed already
+   stored is refused (`a_different_root_seed_is_established`), whoever made it.
+2. *A machine that waits to be owned starts for the first time* and makes its own seed.
+3. *A restore replaces that machine's own seed* with the seed of the identity being restored, while
+   the machine holds no identity. Before the new seed is stored the machine sets aside everything
+   the old seed made: its relay enrolment, the identifiers it minted, its offer to be owned, and
+   the credential vault it sealed. A machine being founded is refused a restore, so no founding
+   under way is ever ended by one. The old relay address is given back to the
+   relay only once the restore is live. A restore that is put back takes it all up again, with
+   the old seed. A machine whose process ends part-way settles this when it next starts.
+
+Everything else reads the seed and answers `no_root_seed` where there is none. A test fails the
+build if anything but the three acts writes a root seed.
+
+**3. An identity is first recorded only where the stored seed makes its key.** The store has one
+way to write a first identity record, and it takes a proof that one function makes. The function
+is given the stored seed, the identity's key log and the kind of device, and accepts two cases:
+
+- *The seed makes the key in force.* The seed derives, at the identity's place and through its
+  founding salt where it has one, the key the log's newest establishment event names, and that
+  event commits to the key the seed derives next.
+- *The keys were handed to the owners, and the log proves it.* Only on a machine that waits to be
+  owned. The seed made every key of the identity from its founding to the key in force
+  immediately before the hand-over. The hand-over is the very next establishment event, is signed
+  by the key the seed derives next, and commits to none of the seed's keys. "The log holds a
+  rotation to keys this seed does not make" is not enough: that is true of every identity that is
+  not this machine's.
+
+Every route an identity arrives by writes through it: a founding the front end signs, a founding
+the core signs, a machine founded by an exchange, a restore (including the identity row a restored
+database carries, which is copied through the same function or not at all), and a log installed
+from the witnesses. A refusal carries `seed_does_not_make_this_key` and saves nothing. Any other
+write only updates the record that is there and cannot change its identifier, and a restore that
+is put back removes the record it wrote. A test fails the build if any other code writes the
+identity table.
+
+On a person's device the first case is held to what decision 4 holds every later event to: the
+newest establishment event names only keys the seed derives and commits only to the key the seed
+derives next. A key beside the seed's is taken only on a machine, whose owners are brought in
+alongside its own key.
+
+In the same write as the first record, the key log stored for the identity is made the log the
+proof checked. Rows of an identity can be stored before it is recorded: a restore copies its
+archive's rows, or saves its events, before the record. A row the proof did not check is removed,
+not refused: nothing on the device depended on it, since the identity was not yet held, and a
+refusal would let whoever stored it first stop the person's restore on that device. A checked
+event keeps only the signatures checked. A checked event that is not stored refuses the record.
+Once the merge of an archive's database has recorded the identity, the restore saves none of the
+events the archive carries in its own key log section over the log the proof checked.
+
+The restore's own early check refuses each case it used to pass unchecked: an archive whose
+payload names no identity while its database holds one, an identity with no key, an identity with
+no key events. `POST /api/store/identity`, which saved a record straight from its request body,
+and the client library's `storeIdentity` are removed.
+
+**4. On a person's device every later establishment event is checked the same way, where it is
+saved.** An establishment event is added to the identity's key log only if the stored seed derives
+every key it names and the key it commits to (`seed_does_not_make_this_key`). The check is made in
+the one place events are saved, so it holds for every route: an event the front end signed and
+committed, a rotation the core builds by name, a recovery's rotation, an event stored as given,
+and a log taken from the witnesses. A test fails the build if anything else writes the key log
+table. The route that stores an event as given refuses an establishment event of any identifier
+but the one the device holds (`not_the_identity_held`), read from the event's bytes: on a device
+that holds none, any identity's could become the one it holds.
+
+The identity record then follows its stored log, with no exception. Where its keys are derived
+never changes. The key moves only to one the newest establishment event names, and the commitment
+only to one that event commits to, or to none only where it commits to none. Where no log of the
+identity is stored, neither moves, nor the generation. The generation never goes back, and never
+past the establishment events the log holds. A record whose keys were handed to its owners is not
+taken back. Which of the seed's keys the generation names is not checked where the record is
+saved, since the store holds no seed: a wrong one names no key the log does not already hold, and
+only stops the device signing. In a test binary only, an identity a test made up has no log, and
+is not held to one.
+
+A database is put back only from a snapshot that holds no identity, the only snapshot a restore
+that is abandoned takes.
+
+A restore onto a device that already holds the identity (a restore in place) takes neither its
+record nor its key log from the archive: what the device holds stands. A device that holds an
+identity is refused a restore of any other, whatever seed the archive carries
+(`another_identity_is_held`).
+
+**5. Moving an identity to a new recovery phrase is not offered.** The move (ADR-061 section 10)
+finishes without changing the seed the core stores. The client library answers "not offered", and
+decision 4 refuses the rotation that would begin it.
+
+**6. What a backup status may say depends on the kind of device.**
+
+- *A person's device* says "verified" when the archive just written reopens and matches, the
+  stored seed makes the identity's key, and the seed is recorded as a 24-word phrase's. That record
+  is written in four ways and no other: act 1 stores the seed (handed over, or stored by a
+  restore); a restore opened with the 24 words that make the stored seed finds it stored already;
+  those words are given to the device to hold; or the device already holds them when its core
+  starts. The handover trusts the front end that hands the seed over (see "Limits"), and the
+  others take the seed from 24 words or check 24 words against it. A backup does not carry the
+  record, and a restore refuses to write it from an archive, as it refuses the seed's file. A
+  fresh device with the words then opens that archive.
+- *An Identity Agent with owners* cannot open its own backups, and never says it did. Its status
+  is "written, not yet opened by an owner" until an owner's device has opened one, and "verified
+  by an owner", with the date, from then.
+- *Anything else* never says "verified".
+
+Apart from that record of a 24-word phrase, the status never depends on where the seed came from.
+A run an earlier build recorded as verified is shown as these rules have it. The record itself is
+left as written.
+
+**7. No backup that only its writer could open.** An Identity Agent that has an identity, has no
+owner to seal to, and is not a person's device whose seed makes its identity's key writes no
+archive. Export and a scheduled run answer `nothing_else_could_open_it`, and status says "not
+backed up" with that reason. Two cases reach it: a machine that founded itself with no owner, and
+a person's device whose stored seed does not make its identity's key.
+
+A person's device whose seed makes its identity's key, and is recorded only as a phrase's, writes
+no archive either. That is what an earlier version recorded, when a recovery phrase could be 12
+words, and this version opens an archive with 24 words only. Export and a scheduled run answer
+`words_from_an_earlier_version`, and status says "not backed up" with that reason, until the 24
+words that make the seed are held on the device once. A device that already holds them when this
+version's core starts is settled then, and goes on backing up.
+
+**8. The words are checked where the core can check them.** A phrase is checked against BIP39's
+word list and checksum before anything is derived from it, in the client library and in the core,
+and words that fail are answered `not_a_recovery_phrase`. **A recovery phrase is 24 words**
+wherever one is made, held, handed over or read, and any other count is answered by that same
+code, twelve words whose checksum matches included (ADR-061 Amendment 4). A backup never carries
+the words a device holds. While the core holds its person's words, it refuses a root seed those words do not make
+(`the_words_held_do_not_make_this_seed`), whether the seed comes by the handover or by a restore,
+and a person's device that holds a seed refuses to hold words that do not make it. Each check and
+the store that follows it run under one lock, so a seed and words sent at once are compared one
+after the other. A founding on a person's device is refused by the same code where the words held
+do not make the stored seed. The handover takes exactly the 64 bytes a phrase makes.
+
+The route that founds a new root beside an old one stays switched off. It does not write through
+decision 3, so with the store as it now is it cannot record its new root even switched on.
+
+### Limits
+
+Each says which kind it is.
+
+- **A person's device whose stored seed does not make its identity's key keeps that seed.** It
+  writes no backup (decision 7), cannot be recovered from its words, and cannot rotate its key
+  (decision 4). *Accepted by design:* it is founded again. Its relationships keep working until
+  then.
+- **A person's device that holds a seed and no identity refuses any other seed.** *Accepted by
+  design:* the device's Identity Agent data is reset, and it then founds on the seed handed over.
+- **A person's device whose seed an earlier version was handed is not backed up until the 24 words
+  that make its seed are held there once** (decision 7). The seed does not show how many words made
+  it. *Accepted by design:* holding the words once settles it, and a device whose core already
+  holds them is settled when it starts. Where the words are 12, nothing this version writes opens
+  with them, and no backup is written. *Accepted by design:* the identity is founded again on 24
+  words (ADR-061 Amendment 4).
+- **The record that a seed handed over is a 24-word phrase's trusts the front end that handed it
+  over,** as the handover itself does. *Accepted by design:* a front end a person runs acts as that
+  person, and this version's front end derives a seed from 24 words only.
+- **Moving an identity to a new phrase is not offered** (decision 5), so a person whose words
+  somebody else has learned cannot end that by a move. *A fix is known and not built:* the move
+  redesigned so that the stored seed is replaced as a fourth act and every relationship is
+  re-keyed.
+- **The core holds its person's words until they are confirmed written down, the front end reads
+  them back for each signature, a recovery sends them to the core three times, and an export can
+  take them** (`docs/key-management.md`). *A fix is known and not built:* recovery and export take
+  the 64-byte seed, and the hold is removed.
+- **The check of the words against the seed (decision 8) compares two things the same front end
+  sent.** It catches a mistake, and not a front end that means to deceive. *Accepted by design:* a
+  front end a person runs acts as that person.
+- **The second case of decision 3 checks the log it is given, not that the witnesses hold the same
+  log, and not who approved.** A log cut short before a later change of owners would pass. *A fix
+  is known and not built:* the restore an owner approves reads the witnessed log whole and checks
+  that the approving owner is an owner in its newest state.
+- **An Identity Agent with owners learns that an owner's device opened one of its backups only
+  when it is itself restored by that owner.** The machine that wrote a backup is not yet told when
+  an owner opens one in a check, so its status stays "written, not yet opened by an owner". *A fix
+  is known and not built:* the check run reports back to the machine that wrote the backup.
+- **A relay that cannot be reached when a restore goes live, or a machine whose process ends at
+  that moment, leaves the replaced seed's address reserved** at the relay for an enrolment that
+  no longer exists. *Accepted by design:* only the machine that was replaced was given that
+  address.
+- **While a restore that replaced a machine's seed can still be put back, the old relay
+  enrolment's key is kept on the machine,** under its hardware wrapper, apart from the root seed.
+  *Accepted by design:* without it a restore that is put back could not use its address again, and
+  the address could not be given back.
+- **The replaced seed's relay enrolment stays known to the relay and to any witness its founding
+  event was sent to, and that event stays in the machine's store.** *Accepted by design:* once
+  the restore is live its key is deleted, and nothing ties it to the restored identity.
+- **A device stopped between storing a seed and recording where it came from** was Amendment 9's
+  sixth limit. *Closed:* the record is finished at the next start from what the seed's own
+  envelope says, and no status depends on it.
+- **A seed stored before its holder was recorded anywhere** was Amendment 9's seventh limit. On a
+  person's device it is *closed:* no status depends on that record. On a machine such a seed is
+  not taken for the machine's own, so that machine is not restored onto. *Accepted by design:*
+  its Identity Agent data is reset first.
+- **Two cores running on one data directory are not ordered against each other.** *A fix is known
+  and not built:* a lock on the data directory, taken at start.
+- **On a desktop the kind of device is an environment variable,** which a program running as the
+  same user can set before the core starts. *Accepted by design:* that program is already inside
+  what a desktop trusts, and a production desktop build holds no person's root seed whatever the
+  kind. Declared `machine`, a core holds its identity's later establishment events to no seed
+  (decision 4 is a person's device's rule), takes a founding that names a key beside its seed's,
+  takes a log whose keys were handed to owners, and backs up only to owners' keys. It also makes a
+  seed of its own at its first start and refuses the handover, so a person's seed reaches it only
+  by a restore.
+- **A restore writes an archive's files by their paths.** It refuses the root seed's file, the
+  record of where the seed came from, and the recovery words' files by name, read as Windows reads
+  one (case not told apart, a trailing dot or space dropped), and by the file system's own identity
+  of the file and its folder, so another spelling of any of them is refused where it exists. *Not
+  tested on Windows:* a short (8.3) name is refused by that identity, which this project runs on
+  macOS and Linux only. *Accepted by design:* a short name of a folder or file that does not exist
+  yet names nothing of the seed's.
+- **The route that founds a new root beside an old one cannot finish.** *A fix is known and not
+  built:* it writes its new root through decision 3.
+- **Wrapping a seed under a Windows machine's hardware is not tested by this project.** *A fix is
+  known and not built:* a run on a Windows machine with a TPM. A production desktop build holds no
+  person's root seed, so this matters for a development build.
+
+### Consequences
+
+A person who founds on a device whose core had already started is recovered by their words and a
+copy of the backup, on any fresh device started the same way. A device whose seed does not make
+an identity's key says so at founding and stops. A backup status calls verified only what a fresh
+device given the words, or an owner's device, opens.
+
+Whoever starts a core that holds an identity must now declare its kind. A core updated without the
+declaration does not start, and says what to set.

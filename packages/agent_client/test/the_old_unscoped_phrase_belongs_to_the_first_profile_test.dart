@@ -6,7 +6,7 @@ import 'package:test/test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _phrase =
-    'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+    'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art';
 
 /// A phrase an earlier version kept under no profile belongs to the profile the
 /// installation began with. Offered to whichever profile is open, it founded

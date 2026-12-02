@@ -42,7 +42,7 @@ func TestARetiredDirectIngressSettingStopsTheAgentStarting(t *testing.T) {
 // may carry it as markup, on either listener.
 func TestTheOobiPageDoesNotEchoActionAsMarkup(t *testing.T) {
 	s := directAgent(t)
-	if err := s.DataStore.SaveIdentity(store.IdentityState{AID: allowedAID}); err != nil {
+	if err := store.RecordAFixtureIdentity(s.DataStore, store.IdentityState{AID: allowedAID}); err != nil {
 		t.Fatal(err)
 	}
 	payload := `"><script>alert(1)</script>`
@@ -66,7 +66,7 @@ func TestTheOobiPageDoesNotEchoActionAsMarkup(t *testing.T) {
 // On the direct listener the OOBI points at a route that listener serves.
 func TestTheOobiPageLinksToARouteTheDirectListenerServes(t *testing.T) {
 	s := directAgent(t)
-	if err := s.DataStore.SaveIdentity(store.IdentityState{AID: allowedAID}); err != nil {
+	if err := store.RecordAFixtureIdentity(s.DataStore, store.IdentityState{AID: allowedAID}); err != nil {
 		t.Fatal(err)
 	}
 	body := askDirectHTML(s.directRouter(), "/"+allowedAID+"/oobi?action=add_contact").Body.String()

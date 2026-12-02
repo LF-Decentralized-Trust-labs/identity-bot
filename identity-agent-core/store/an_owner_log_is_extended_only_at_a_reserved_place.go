@@ -249,7 +249,7 @@ func (s *SQLiteStore) KeepOwnerLogEvent(ev EventRecord) error {
 	case kept != ev.RawBytesB64:
 		return fmt.Errorf("a different event is already kept at sequence number %d of %s", ev.SequenceNumber, ev.AID)
 	}
-	if err := saveEvent(tx, ev); err != nil {
+	if err := s.saveEvent(tx, ev); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`UPDATE owner_log_reservations SET state = ? WHERE owner_aid = ? AND seq_num = ?`,

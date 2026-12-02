@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"identity-agent-core/secureenclave/seedwraptest"
+	"identity-agent-core/store"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -230,7 +232,7 @@ func TestAHandOverCeremonyWithRealDevicesIsAppliedAndDropsTheBox(t *testing.T) {
 	// The mark holds on its own: with the record put back to a key the box
 	// derives and the next key it would commit to (a record every other check
 	// accepts), nothing here goes on to sign or rotate for the identity.
-	root, err := ensureRootSeed(w.s.DataDir)
+	root, err := seedwraptest.AStartedMachinesSeed(w.s.DataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +257,7 @@ func TestAHandOverCeremonyWithRealDevicesIsAppliedAndDropsTheBox(t *testing.T) {
 	// so it is the mark, and nothing else, that refuses above.
 	unmarked := back
 	unmarked.HandedOver = false
-	_ = w.s.DataStore.SaveIdentity(unmarked)
+	_ = store.RecordAFixtureIdentity(w.s.DataStore, unmarked)
 	if _, err := w.s.identitySigningSeed(); err != nil {
 		t.Fatalf("the record the test puts back is not one the box would sign for, so it tests nothing: %v", err)
 	}

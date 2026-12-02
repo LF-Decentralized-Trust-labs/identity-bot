@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,24 +15,51 @@ import (
 	"github.com/LF-Decentralized-Trust-labs/identity-bot/identity-agent-core/relayproto"
 
 	"identity-agent-core/backup"
+	"identity-agent-core/devicekind"
+	"identity-agent-core/foundingproof"
 	"identity-agent-core/relay/relaytest"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/secureenclave/seedwraptest"
+	"identity-agent-core/store"
 )
 
-// The order a phone does things in, which nothing here followed before: its
-// Identity Agent is started with its relays named, at the first launch, and
-// only later does onboarding hand it the seed the recovery words produce.
+// The order a phone does things in: its Identity Agent is started with its
+// relays named, at the first launch, and only later does onboarding hand it
+// the seed the recovery words produce. The root seed of a person's device is
+// the one their recovery words make, or the device has no identity (ADR-029
+// Amendment 10, decisions 2 and 3).
 
 // aStartedDevice is a new Identity Agent as a front end on a phone starts it:
-// built by New, on a store opened as a running one opens it, with a private
-// relay named, and started. It has enrolled with the relay before it returns,
-// so it has made a root seed of its own.
+// built by New as a person's device, on a store opened as a running one opens
+// it, with a private relay named, and started. It has made nothing: no root
+// seed, no relay enrolment, no key. Its relay waits for an identity.
 func aStartedDevice(t *testing.T, rl *relaytest.Relay) *CoreServer {
+	t.Helper()
+	s := aStartedCore(t, rl, devicekind.PersonsDevice)
+	s.waitUntilTheRelayWaits(t)
+	nothingWasMadeOn(t, s)
+	return s
+}
+
+// aStartedMachine is a new Identity Agent as a machine that waits to be owned
+// starts: built by New as a machine, with a private relay named, and started.
+// It has made its own root seed and enrolled with the relay before it returns.
+func aStartedMachine(t *testing.T, rl *relaytest.Relay) *CoreServer {
+	t.Helper()
+	s := aStartedCore(t, rl, devicekind.Machine)
+	s.waitForRelay(t)
+	if !secureenclave.ThisMachinesOwnSeedIsStored(s.DataDir) {
+		t.Fatal("a machine that waits to be owned started and has not made a root seed of its own")
+	}
+	return s
+}
+
+func aStartedCore(t *testing.T, rl *relaytest.Relay, kind devicekind.Kind) *CoreServer {
 	t.Helper()
 	t.Setenv("RELAY_BASE_URL", rl.URL())
 	t.Setenv("PUBLIC_RELAY_BASE_URL", "")
-	s, err := New(Config{DataDir: t.TempDir(), Port: 0, EntityType: "individual", LocalOwnerSecret: testOwnerSecret})
+	s, err := New(Config{DataDir: t.TempDir(), Port: 0, EntityType: "individual", LocalOwnerSecret: testOwnerSecret,
+		DeviceKind: kind})
 	if err != nil {
 		t.Skipf("a core could not be started: %v", err)
 	}
@@ -40,21 +68,93 @@ func aStartedDevice(t *testing.T, rl *relaytest.Relay) *CoreServer {
 	if err := s.Start(); err != nil {
 		t.Fatal(err)
 	}
-	s.waitForRelay(t)
-	if !secureenclave.ThisMachinesOwnSeedIsStored(s.DataDir) {
-		t.Fatal("a started device with a relay named has not made a seed of its own, " +
-			"so this is not the order a phone goes through")
-	}
 	return s
+}
+
+// waitUntilTheRelayWaits returns once s's relay start has found it must wait:
+// there is no enrolment to make yet.
+func (s *CoreServer) waitUntilTheRelayWaits(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		s.mu.Lock()
+		rm, failed := s.RelayManager, s.relayFailure
+		s.mu.Unlock()
+		if rm != nil {
+			t.Fatal("a relay came up on a device that holds no identity")
+		}
+		if failed != nil && failed.code == "waiting" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the relay neither came up nor waited: %+v", failed)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// nothingWasMadeOn fails if s holds a root seed, a relay enrolment, a minted
+// identifier or an allocated key index: anything a seed makes.
+func nothingWasMadeOn(t *testing.T, s *CoreServer) {
+	t.Helper()
+	if secureenclave.ARootSeedIsStored(s.DataDir) {
+		t.Fatal("a root seed is stored on a device nobody gave one to")
+	}
+	for _, kind := range []relayKind{privateRelay, publicRelay} {
+		if _, found, _ := loadRelayEnrollment(s.DataDir, kind.record); found {
+			t.Fatalf("a %s relay enrolment was made before any identity", kind.mode)
+		}
+	}
+	if minted, err := s.readMintedPairwise(); err != nil || len(minted) != 0 {
+		t.Fatalf("identifiers were minted before any identity: %v (%v)", minted, err)
+	}
+	pools, err := s.DataStore.(*store.SQLiteStore).RelationshipIndexesAllocated()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for pool, n := range pools {
+		if n != 0 {
+			t.Fatalf("%d key index(es) were allocated in the %q pool before any identity", n, pool)
+		}
+	}
+	for _, left := range []string{"witness_signing.json", pairingOfferFileName, "messaging_keys.json"} {
+		if _, err := os.Stat(filepath.Join(s.DataDir, left)); err == nil {
+			t.Fatalf("%s was written before any identity", left)
+		}
+	}
+}
+
+// What a front end asks its core before it hands the seed over, on a first
+// launch and on the recovery screen. None of it makes anything.
+func asksWhatAFrontEndAsksBeforeTheHandoff(t *testing.T, s *CoreServer) {
+	t.Helper()
+	rt := s.buildRouter()
+	for _, c := range [][2]string{
+		{"GET", "/api/health"}, {"GET", "/api/local-owner/proof?nonce=0123456789abcdef0123"},
+		{"DELETE", "/api/controller/front-end-for"}, {"POST", "/api/measurement-list"},
+		{"GET", "/api/identity"}, {"GET", "/api/security/enclave"},
+		{"GET", "/api/recovery/sessions"}, {"GET", "/api/backup/status"}, {"GET", "/api/keystore/root-seed"},
+	} {
+		body := ""
+		if c[0] == "POST" {
+			body = `{}`
+		}
+		rt.ServeHTTP(httptest.NewRecorder(), local(c[0], c[1], body))
+	}
 }
 
 // handsOver gives s the seed the test phrase produces, through the route a
 // front end uses, and returns the answer.
 func handsOver(t *testing.T, s *CoreServer) *httptest.ResponseRecorder {
 	t.Helper()
+	return handsOverTheSeed(t, s, thePhrasesSeed(t))
+}
+
+func handsOverTheSeed(t *testing.T, s *CoreServer, seed []byte) *httptest.ResponseRecorder {
+	t.Helper()
 	w := httptest.NewRecorder()
 	s.buildRouter().ServeHTTP(w, local("POST", "/api/keystore/root-seed",
-		`{"seed_b64":"`+base64.StdEncoding.EncodeToString(thePhrasesSeed(t))+`"}`))
+		`{"seed_b64":"`+base64.StdEncoding.EncodeToString(seed)+`"}`))
 	return w
 }
 
@@ -67,21 +167,41 @@ func thePhrasesSeed(t *testing.T) []byte {
 	return seed
 }
 
+// codeOfTheAnswer is the stable code an answer carries, or empty.
+func codeOfTheAnswer(w *httptest.ResponseRecorder) string {
+	var out struct {
+		Code string `json:"code"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	return out.Code
+}
+
+// commitsAFoundingSignedWith prepares a founding of the identity the keys
+// seed derives, signs it with them as a front end that holds the recovery
+// words does, and commits it. It returns the commit's status and answer.
+func commitsAFoundingSignedWith(t *testing.T, s *CoreServer, seed []byte) (int, map[string]any) {
+	t.Helper()
+	k0, err := backup.DerivePairwiseSeed(seed, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k1, _ := backup.DerivePairwiseSeed(seed, 0, 1)
+	code, out := call(t, s, s.handlePrepareEvent, "/api/events/prepare", map[string]any{
+		"t": "icp", "k": []string{verkeyOf(k0)}, "kt": "1", "n": []string{digestOfSeed(t, k1)}, "nt": "1"})
+	if code != http.StatusOK {
+		return code, out
+	}
+	icp := preparedBytes(t, out)
+	return call(t, s, s.handleCommitEvent, "/api/events/commit", map[string]any{
+		"raw_b64": base64.StdEncoding.EncodeToString(icp), "sigs": []string{appSign(t, k0, icp, true)}})
+}
+
 // foundsWithTheWordsKey founds s's identity as a front end that holds the
 // recovery words does: the founding is prepared by the core, signed with the
 // key the words derive, and committed.
 func foundsWithTheWordsKey(t *testing.T, s *CoreServer) string {
 	t.Helper()
-	k0, err := backup.DerivePairwiseSeed(thePhrasesSeed(t), 0, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	k1, _ := backup.DerivePairwiseSeed(thePhrasesSeed(t), 0, 1)
-	_, out := call(t, s, s.handlePrepareEvent, "/api/events/prepare", map[string]any{
-		"t": "icp", "k": []string{verkeyOf(k0)}, "kt": "1", "n": []string{digestOfSeed(t, k1)}, "nt": "1"})
-	icp := preparedBytes(t, out)
-	if code, out := call(t, s, s.handleCommitEvent, "/api/events/commit", map[string]any{
-		"raw_b64": base64.StdEncoding.EncodeToString(icp), "sigs": []string{appSign(t, k0, icp, true)}}); code != http.StatusCreated {
+	if code, out := commitsAFoundingSignedWith(t, s, thePhrasesSeed(t)); code != http.StatusCreated {
 		t.Fatalf("founding: %d %v", code, out)
 	}
 	own, _ := s.DataStore.GetIdentity()
@@ -91,13 +211,20 @@ func foundsWithTheWordsKey(t *testing.T, s *CoreServer) string {
 	return own.AID
 }
 
-// theCopyKeptOnTheDevice asks s for a backup by name only, as a front end
-// does for the copy it keeps on the device, and returns the archive and the
-// route's answer.
-func theCopyKeptOnTheDevice(t *testing.T, s *CoreServer, name string) ([]byte, map[string]any) {
+// theCopyAskedFor asks s for a backup by name only, as a front end does for
+// the copy it keeps on the device, and returns the route's answer.
+func theCopyAskedFor(t *testing.T, s *CoreServer, name string) *httptest.ResponseRecorder {
 	t.Helper()
 	w := httptest.NewRecorder()
 	s.buildRouter().ServeHTTP(w, local("POST", "/api/backup/export", `{"dest_path":"`+name+`"}`))
+	return w
+}
+
+// theCopyKeptOnTheDevice is theCopyAskedFor that must succeed, with the
+// archive written.
+func theCopyKeptOnTheDevice(t *testing.T, s *CoreServer, name string) ([]byte, map[string]any) {
+	t.Helper()
+	w := theCopyAskedFor(t, s, name)
 	if w.Code != http.StatusOK {
 		t.Fatalf("the copy kept on the device: %d %s", w.Code, w.Body)
 	}
@@ -138,52 +265,63 @@ func aPhonesWorld(t *testing.T) *relaytest.Relay {
 	return rl
 }
 
-// A person founds their identity on a phone, keeps a copy of its backup, and
-// recovers it on a fresh device with only their words and that file. The
-// recovered device's own next backup recovers again on a third.
+// holdsTheWordsSeed fails unless s's stored root seed is the one the test
+// phrase produces, recorded as from a phrase and not as a machine's own.
+func holdsTheWordsSeed(t *testing.T, s *CoreServer) {
+	t.Helper()
+	held, err := secureenclave.LoadRootSeed(s.DataDir)
+	if err != nil || !bytes.Equal(held, thePhrasesSeed(t)) {
+		t.Fatalf("the device's root seed is not the one its words produce (%v)", err)
+	}
+	if !secureenclave.SeedCameFromAPhrase(s.DataDir) || secureenclave.ThisMachinesOwnSeedIsStored(s.DataDir) {
+		t.Fatal("the device's seed is not recorded as the one its words produce")
+	}
+}
+
+// enrolsFromTheWordsSeed fails unless s's relay comes up on an enrolment the
+// words' seed made.
+func enrolsFromTheWordsSeed(t *testing.T, s *CoreServer) {
+	t.Helper()
+	s.waitForRelay(t)
+	rec, found, err := loadRelayEnrollment(s.DataDir, privateRelay.record)
+	if err != nil || !found {
+		t.Fatalf("the device enrolled and recorded no enrolment (%v)", err)
+	}
+	if _, err := s.reuseRelayEnrolment(thePhrasesSeed(t), rec); err != nil {
+		t.Fatalf("the enrolment is not made from the seed the words produce: %v", err)
+	}
+}
+
+// A person founds their identity on a phone whose core had already started,
+// keeps a copy of its backup, and recovers it on two fresh devices, each
+// started as the phone was, with only their words and that file. A recovered
+// device's own next backup recovers again on a further one.
+//
+// ADR-029 Amendment 10, decisions 2, 3 and 6: the phone's core makes no seed
+// of its own at start, so the backup is locked under the key the words make.
 func TestAPhoneFoundedAfterItsCoreStartedRecoversFromItsWordsAndItsBackup(t *testing.T) {
 	rl := aPhonesWorld(t)
 	phone := aStartedDevice(t, rl)
-	enrolledAs, _, _ := loadRelayEnrollment(phone.DataDir, privateRelay.record)
+
+	// What a front end asks before it hands the seed over makes nothing.
+	asksWhatAFrontEndAsksBeforeTheHandoff(t, phone)
+	nothingWasMadeOn(t, phone)
 
 	if w := handsOver(t, phone); w.Code != http.StatusCreated {
 		t.Fatalf("the seed the recovery words produce was not taken: %d %s", w.Code, w.Body)
 	}
-	held, err := secureenclave.LoadRootSeed(phone.DataDir)
-	if err != nil || !bytes.Equal(held, thePhrasesSeed(t)) {
-		t.Fatalf("the phone's root seed is not the one its words produce (%v)", err)
-	}
-	if !secureenclave.SeedCameFromAPhrase(phone.DataDir) || secureenclave.ThisMachinesOwnSeedIsStored(phone.DataDir) {
-		t.Fatal("the phone's seed is not recorded as the one its words produce")
-	}
-
-	// What was made from the seed given up is gone, and made again.
-	if _, published := phone.getPairwiseKey(enrolledAs.AID); published {
-		t.Fatal("the enrolment identifier made from the seed given up is still published")
-	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		rec, found, _ := loadRelayEnrollment(phone.DataDir, privateRelay.record)
-		phone.mu.Lock()
-		rm := phone.RelayManager
-		phone.mu.Unlock()
-		if found && rec.AID != enrolledAs.AID && rm != nil && rm.URL() != "" && rm.Config().EnrollmentAID == rec.AID {
-			if _, err := phone.reuseRelayEnrolment(held, rec); err != nil {
-				t.Fatalf("the new enrolment is not made from the new seed: %v", err)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the phone did not enrol with its relay again from its new seed")
-		}
-		time.Sleep(20 * time.Millisecond)
+	holdsTheWordsSeed(t, phone)
+	// The seed alone starts no relay: the device still holds no identity.
+	phone.waitUntilTheRelayWaits(t)
+	if _, found, _ := loadRelayEnrollment(phone.DataDir, privateRelay.record); found {
+		t.Fatal("the phone enrolled at its relay before it held an identity")
 	}
 
 	aid := foundsWithTheWordsKey(t, phone)
-	first, answer := theCopyKeptOnTheDevice(t, phone, "kept-first.iab")
-	if _, said := answer["opens_only_on_this_device"]; said {
-		t.Fatal("the phone's copy is said to open only on the phone")
-	}
+	// The core enrols once the identity is recorded, with nothing asked of it.
+	enrolsFromTheWordsSeed(t, phone)
+
+	first, _ := theCopyKeptOnTheDevice(t, phone, "kept-first.iab")
 	arch, err := backup.DecodeArchive(first)
 	if err != nil {
 		t.Fatal(err)
@@ -191,181 +329,92 @@ func TestAPhoneFoundedAfterItsCoreStartedRecoversFromItsWordsAndItsBackup(t *tes
 	if arch.Manifest.WrittenBy != backup.WrittenBySeed {
 		t.Fatalf("the phone's copy is marked %q, not from the words", arch.Manifest.WrittenBy)
 	}
-	if st := backupStatusAtTheDevice(t, phone); st.OpensOnlyOnThisDevice != nil {
-		t.Fatalf("status says the phone's backups open only on the phone: %+v", st.OpensOnlyOnThisDevice)
+	if st := backupStatusAtTheDevice(t, phone); st.NotBackedUp != nil || st.OwnersCheck != nil {
+		t.Fatalf("status says of the phone's backups: not backed up %+v, owners' check %+v", st.NotBackedUp, st.OwnersCheck)
+	}
+	// With nothing but what a fresh device would have: the words.
+	if _, _, err := backup.OpenArchive(first, backup.OpenRequest{Mnemonic: sealTestMnemonic}); err != nil {
+		t.Fatalf("the words do not open the phone's backup: %v", err)
 	}
 
-	// A fresh device, started as the phone was, given only the words and the file.
-	tablet := aStartedDevice(t, rl)
-	if w := restoreThrough(t, tablet, first, sealTestMnemonic, nil); w.Code != http.StatusOK {
-		t.Fatalf("the identity was not recovered on a fresh device: %d %s", w.Code, w.Body)
-	}
-	if id, _ := tablet.DataStore.GetIdentity(); id == nil || id.AID != aid {
-		t.Fatalf("the fresh device holds %+v, not the identity %s", id, aid)
-	}
-	if got, err := secureenclave.LoadRootSeed(tablet.DataDir); err != nil || !bytes.Equal(got, thePhrasesSeed(t)) ||
-		!secureenclave.SeedCameFromAPhrase(tablet.DataDir) {
-		t.Fatalf("the recovered device's root seed is not the one the words produce (%v)", err)
-	}
-
-	// And the recovered device's own next copy recovers on a third.
-	second, _ := theCopyKeptOnTheDevice(t, tablet, "kept-second.iab")
-	third := aStartedDevice(t, rl)
-	if w := restoreThrough(t, third, second, sealTestMnemonic, nil); w.Code != http.StatusOK {
-		t.Fatalf("the recovered device's own backup was not recovered: %d %s", w.Code, w.Body)
-	}
-	if id, _ := third.DataStore.GetIdentity(); id == nil || id.AID != aid {
-		t.Fatalf("the third device holds %+v, not the identity %s", id, aid)
-	}
-}
-
-const aDifferentSeedIsEstablished = "a different root seed is already established on this agent — " +
-	"recover with the original seed phrase, or reset the agent's data directory to start over"
-
-func refusedAsADifferentSeed(t *testing.T, s *CoreServer, w *httptest.ResponseRecorder, before []byte) {
-	t.Helper()
-	var out struct {
-		Error string `json:"error"`
-	}
-	_ = json.Unmarshal(w.Body.Bytes(), &out)
-	if w.Code != http.StatusConflict || out.Error != aDifferentSeedIsEstablished {
-		t.Fatalf("the seed was not refused as it always was: %d %s", w.Code, w.Body)
-	}
-	after, err := secureenclave.LoadRootSeed(s.DataDir)
-	if err != nil || !bytes.Equal(after, before) {
-		t.Fatalf("a refused seed changed the one stored (%v)", err)
-	}
-	if secureenclave.SeedCameFromAPhrase(s.DataDir) {
-		t.Fatal("a refused seed left the stored one recorded as from a phrase")
-	}
-}
-
-// An Identity Agent that founded its identity from the seed it made for
-// itself keeps that seed: a person's seed handed to it is refused, 409, in the
-// words it always was.
-func TestAPersonsSeedIsRefusedOnceAnIdentityIsFoundedFromTheMachinesOwn(t *testing.T) {
-	seedwraptest.ThisMachineCanProtectASeed(t)
-	keyProtectionAnswers(t, secureenclave.Capability{Status: secureenclave.Usable, Kind: secureenclave.KindTPM2})
-	s := aCoreThatHoldsItsKey(t)
-	own, err := ensureRootSeed(s.DataDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	foundedHere(t, s)
-	refusedAsADifferentSeed(t, s, handsOver(t, s), own)
-}
-
-// Nor does it give way once anything else was made from it: a pairwise
-// identifier somebody may have been given, with no identity founded yet.
-func TestAPersonsSeedIsRefusedOnceAnIdentifierWasMadeFromTheMachinesOwn(t *testing.T) {
-	s := aStartedDevice(t, aPhonesWorld(t))
-	own, err := secureenclave.LoadRootSeed(s.DataDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, _, err := s.mintPairwise("somebody"); err != nil {
-		t.Fatal(err)
-	}
-	refusedAsADifferentSeed(t, s, handsOver(t, s), own)
-}
-
-// A person's own seed, once stored, is never replaced by another.
-func TestAPersonsSeedIsNotReplacedByAnother(t *testing.T) {
-	seedwraptest.ThisMachineCanProtectASeed(t)
-	keyProtectionAnswers(t, secureenclave.Capability{Status: secureenclave.Usable, Kind: secureenclave.KindTPM2})
-	s := aCoreThatHoldsItsKey(t)
-	other := bytes.Repeat([]byte{7}, 64)
-	if _, err := secureenclave.GiveAPersonsRootSeed(s.DataDir, other, nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	w := handsOver(t, s)
-	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "a different root seed is already established") {
-		t.Fatalf("a second person's seed was not refused: %d %s", w.Code, w.Body)
-	}
-	if got, _ := secureenclave.LoadRootSeed(s.DataDir); !bytes.Equal(got, other) {
-		t.Fatal("a person's seed was replaced by another")
-	}
-}
-
-// A machine with an owner is unaffected: it is refused a person's seed for
-// answering to somebody, keeps the seed it made, and its backups are still
-// its owners' to open and are verified as before.
-func TestAnOwnedMachineKeepsTheSeedItMadeAndBacksUpAsBefore(t *testing.T) {
-	seedwraptest.ThisMachineCanProtectASeed(t)
-	keyProtectionAnswers(t, secureenclave.Capability{Status: secureenclave.Usable, Kind: secureenclave.KindTPM2})
-	machine, ownerSeed := anOwnedMachine(t)
-	own, err := secureenclave.LoadRootSeed(machine.DataDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	w := handsOver(t, machine)
-	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "This computer answers to somebody") {
-		t.Fatalf("an owned machine was not refused a person's seed for answering to somebody: %d %s", w.Code, w.Body)
-	}
-	if after, _ := secureenclave.LoadRootSeed(machine.DataDir); !bytes.Equal(after, own) {
-		t.Fatal("an owned machine's seed changed")
-	}
-	raw := aScheduledArchive(t, machine, ownerSeed)
-	arch, err := backup.DecodeArchive(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if arch.Manifest.WrittenBy != backup.WrittenByMachine || !backup.OnlyOwnersCanOpen(arch.Manifest) {
-		t.Fatalf("an owned machine's archive is marked %q and is not its owners' alone to open", arch.Manifest.WrittenBy)
-	}
-	st := backupStatusOf(t, machine, machine.thisIdentityAgentsIdentifier(), ownerSeed)
-	if st.OpensOnlyOnThisDevice != nil {
-		t.Fatalf("an owned machine's backups are said to open only on it: %+v", st.OpensOnlyOnThisDevice)
-	}
-	if st.VerifiedBy != backup.VerifiedByContentKeyAtCreation || st.LastVerifiedAt == "" {
-		t.Fatalf("an owned machine's backup is no longer verified as before: by %q at %q", st.VerifiedBy, st.LastVerifiedAt)
-	}
-}
-
-// A device with no owner whose identity was founded while its seed was its
-// own (as every phone founded before this was) still writes its copy, and
-// neither the route nor status calls it verified: both say, by code, that it
-// opens only on this device. The words do not open it.
-func TestABackupOnlyItsOwnDeviceOpensIsWrittenAndSaidToBeThat(t *testing.T) {
-	seedwraptest.ThisMachineCanProtectASeed(t)
-	keyProtectionAnswers(t, secureenclave.Capability{Status: secureenclave.Usable, Kind: secureenclave.KindTPM2})
-	aMachineThatMayFound(t)
-	s := aCoreThatHoldsItsKey(t)
-	if _, err := ensureRootSeed(s.DataDir); err != nil {
-		t.Fatal(err)
-	}
-	foundsWithTheWordsKey(t, s)
-
-	raw, answer := theCopyKeptOnTheDevice(t, s, "kept-here-only.iab")
-	said, _ := answer["opens_only_on_this_device"].(map[string]any)
-	if said == nil || said["code"] != backup.CodeOpensOnlyOnThisDevice || said["reason"] != backup.WhyItOpensOnlyOnThisDevice {
-		t.Fatalf("the route did not say the copy opens only on this device: %v", answer)
-	}
-	if _, _, err := backup.OpenArchive(raw, backup.OpenRequest{Mnemonic: sealTestMnemonic}); err == nil {
-		t.Fatal("the words opened it, so this is not the archive the test is about")
-	}
-
-	// A scheduled run too, which is what status counts.
-	dest := sendsTo(t, s)
-	scheduledArchivesIn(t, s, s.buildRouter(), func() *http.Request {
-		return local("POST", "/api/backup/trigger", "")
-	}, dest)
-	st := backupStatusAtTheDevice(t, s)
-	if st.OpensOnlyOnThisDevice == nil || st.OpensOnlyOnThisDevice.Code != backup.CodeOpensOnlyOnThisDevice ||
-		st.OpensOnlyOnThisDevice.Reason != backup.WhyItOpensOnlyOnThisDevice {
-		t.Fatalf("status does not say this device's backups open only here: %+v", st.OpensOnlyOnThisDevice)
-	}
-	if st.VerifiedBy != "" || st.LastVerifiedAt != "" {
-		t.Fatalf("a backup only this device opens is recorded as verified: by %q at %q", st.VerifiedBy, st.LastVerifiedAt)
-	}
-	if st.LastBackupAt == "" || st.LastCopyOnDeviceAt == "" {
-		t.Fatalf("the backup was not written: last run %q, copy on the device %q", st.LastBackupAt, st.LastCopyOnDeviceAt)
-	}
-	for _, h := range st.History {
-		if h.Verified || h.VerifiedBy != "" {
-			t.Fatalf("a run is shown as verified: %+v", h)
+	// Two fresh devices, started as the phone was, given only the words and
+	// the file.
+	recoversOnto := func(what string, archive []byte) *CoreServer {
+		t.Helper()
+		fresh := aStartedDevice(t, rl)
+		asksWhatAFrontEndAsksBeforeTheHandoff(t, fresh)
+		if w := restoreThrough(t, fresh, archive, sealTestMnemonic, nil); w.Code != http.StatusOK {
+			t.Fatalf("%s: the identity was not recovered: %d %s", what, w.Code, w.Body)
 		}
+		if id, _ := fresh.DataStore.GetIdentity(); id == nil || id.AID != aid {
+			t.Fatalf("%s holds %+v, not the identity %s", what, id, aid)
+		}
+		holdsTheWordsSeed(t, fresh)
+		if err := fresh.keyCanSign(); err != nil {
+			t.Fatalf("%s cannot sign as the identity it recovered: %v", what, err)
+		}
+		// Live, it enrols at its relay.
+		fresh.waitForRelay(t)
+		return fresh
 	}
+	tablet := recoversOnto("a fresh device", first)
+	recoversOnto("a second fresh device, from the same file", first)
+
+	// And a recovered device's own next copy recovers on a third.
+	second, _ := theCopyKeptOnTheDevice(t, tablet, "kept-second.iab")
+	recoversOnto("a third device, from the recovered device's own backup", second)
+}
+
+// A person's device that holds a root seed its person's words do not make, and
+// no identity, refuses the seed its person's words produce, by a stable code,
+// and after its data is reset it founds correctly. Nothing is replaced.
+func TestADeviceHoldingAnotherSeedRefusesItsPersonsAndFoundsAfterAReset(t *testing.T) {
+	rl := aPhonesWorld(t)
+	phone := aStartedDevice(t, rl)
+	left := bytes.Repeat([]byte{0x5a}, 64)
+	if _, err := secureenclave.StoreIdentityRootSeed(phone.DataDir, left); err != nil {
+		t.Fatal(err)
+	}
+	w := handsOver(t, phone)
+	if w.Code != http.StatusConflict || codeOfTheAnswer(w) != codeADifferentSeedIsEstablished {
+		t.Fatalf("a different seed was not refused by its code: %d %s", w.Code, w.Body)
+	}
+	if got, _ := secureenclave.LoadRootSeed(phone.DataDir); !bytes.Equal(got, left) {
+		t.Fatal("the seed stored was replaced")
+	}
+	// A founding signed with the words' key is refused too, and saves nothing.
+	if code, out := commitsAFoundingSignedWith(t, phone, thePhrasesSeed(t)); code != http.StatusConflict ||
+		out["code"] != foundingproof.Code {
+		t.Fatalf("a founding whose key this device's seed does not make: %d %v", code, out)
+	}
+	if id, _ := phone.DataStore.GetIdentity(); id != nil {
+		t.Fatalf("a refused founding recorded %+v", id)
+	}
+
+	// Reset: a new data directory. It founds.
+	reset := aStartedDevice(t, rl)
+	if w := handsOver(t, reset); w.Code != http.StatusCreated {
+		t.Fatalf("after a reset the seed was not taken: %d %s", w.Code, w.Body)
+	}
+	foundsWithTheWordsKey(t, reset)
+}
+
+// A person's own seed, once stored, is never replaced by another, and the
+// same seed handed again changes nothing (ADR-029 Amendment 10, decision 2).
+func TestAPersonsSeedIsNotReplacedByAnother(t *testing.T) {
+	phone := aStartedDevice(t, aPhonesWorld(t))
+	if w := handsOver(t, phone); w.Code != http.StatusCreated {
+		t.Fatalf("handoff: %d %s", w.Code, w.Body)
+	}
+	if w := handsOver(t, phone); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "unchanged") {
+		t.Fatalf("the same seed again: %d %s", w.Code, w.Body)
+	}
+	w := handsOverTheSeed(t, phone, bytes.Repeat([]byte{7}, 64))
+	if w.Code != http.StatusConflict || codeOfTheAnswer(w) != codeADifferentSeedIsEstablished ||
+		!strings.Contains(w.Body.String(), "a different root seed is already established") {
+		t.Fatalf("a second seed was not refused: %d %s", w.Code, w.Body)
+	}
+	holdsTheWordsSeed(t, phone)
 }
 
 // The same seed handed again to a founded Identity Agent, as a front end does
@@ -391,8 +440,8 @@ func TestTheSameSeedHandedAgainDoesNotWaitForABackup(t *testing.T) {
 // A person recovers from their words and their witnesses alone, on a device
 // whose core had started: the front end hands the seed over, then gives the
 // core the identity's log as signed. The device holds the seed the words
-// produce, recorded as from a phrase, and a backup it then writes is opened
-// by the words and is not said to open only there.
+// produce, and a backup it then writes is opened by the words. Without the
+// seed handed over first, the log is refused and nothing is installed.
 func TestAnIdentityRestoredFromItsLogOnAStartedDeviceKeepsTheSeedItsWordsMake(t *testing.T) {
 	rl := aPhonesWorld(t)
 
@@ -401,43 +450,53 @@ func TestAnIdentityRestoredFromItsLogOnAStartedDeviceKeepsTheSeedItsWordsMake(t 
 	if w := handsOver(t, first); w.Code != http.StatusCreated {
 		t.Fatalf("handoff on the first device: %d %s", w.Code, w.Body)
 	}
-	k0, _ := backup.DerivePairwiseSeed(thePhrasesSeed(t), 0, 0)
-	k1, _ := backup.DerivePairwiseSeed(thePhrasesSeed(t), 0, 1)
-	_, out := call(t, first, first.handlePrepareEvent, "/api/events/prepare", map[string]any{
-		"t": "icp", "k": []string{verkeyOf(k0)}, "kt": "1", "n": []string{digestOfSeed(t, k1)}, "nt": "1"})
-	icp := preparedBytes(t, out)
-	sig := appSign(t, k0, icp, true)
-	if code, out := call(t, first, first.handleCommitEvent, "/api/events/commit", map[string]any{
-		"raw_b64": base64.StdEncoding.EncodeToString(icp), "sigs": []string{sig}}); code != http.StatusCreated {
-		t.Fatalf("founding: %d %v", code, out)
+	aid := foundsWithTheWordsKey(t, first)
+	events, err := first.DataStore.GetEvents(aid)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("the founded identity's log: %v (%v)", events, err)
 	}
-	own, _ := first.DataStore.GetIdentity()
+	theLog := map[string]any{"aid": aid, "events": []map[string]any{
+		{"raw_b64": events[0].RawBytesB64, "sigs": events[0].ControllerSignatures()}}}
 
-	// The new device: started, then handed the seed, then given the log.
+	// The new device: started, and given the log before the seed. Refused.
 	fresh := aStartedDevice(t, rl)
 	asksWhatAFrontEndAsksBeforeTheHandoff(t, fresh)
+	if code, out := call(t, fresh, fresh.handleRestoreIdentity, "/api/identity/restore", theLog); code != http.StatusConflict ||
+		out["code"] != foundingproof.Code {
+		t.Fatalf("a log installed on a device that holds no seed: %d %v", code, out)
+	}
+	if id, _ := fresh.DataStore.GetIdentity(); id != nil {
+		t.Fatalf("a refused log left %+v", id)
+	}
+	if evs, _ := fresh.DataStore.GetEvents(aid); len(evs) != 0 {
+		t.Fatal("a refused log left its events")
+	}
+	// Nor with another phrase's seed.
+	other := aStartedDevice(t, rl)
+	if w := handsOverTheSeed(t, other, bytes.Repeat([]byte{3}, 64)); w.Code != http.StatusCreated {
+		t.Fatalf("handoff: %d %s", w.Code, w.Body)
+	}
+	if code, out := call(t, other, other.handleRestoreIdentity, "/api/identity/restore", theLog); code != http.StatusConflict ||
+		out["code"] != foundingproof.Code {
+		t.Fatalf("a log installed over another phrase's seed: %d %v", code, out)
+	}
+
+	// Handed the seed, then given the log.
 	if w := handsOver(t, fresh); w.Code != http.StatusCreated {
 		t.Fatalf("the seed the recovery words produce was not taken: %d %s", w.Code, w.Body)
 	}
-	if code, out := call(t, fresh, fresh.handleRestoreIdentity, "/api/identity/restore", map[string]any{
-		"aid": own.AID, "events": []map[string]any{
-			{"raw_b64": base64.StdEncoding.EncodeToString(icp), "sigs": []string{sig}}}}); code != http.StatusCreated {
+	if code, out := call(t, fresh, fresh.handleRestoreIdentity, "/api/identity/restore", theLog); code != http.StatusCreated {
 		t.Fatalf("installing the identity's log: %d %v", code, out)
 	}
-	if id, _ := fresh.DataStore.GetIdentity(); id == nil || id.AID != own.AID {
-		t.Fatalf("the device holds %+v, not %s", id, own.AID)
+	if id, _ := fresh.DataStore.GetIdentity(); id == nil || id.AID != aid {
+		t.Fatalf("the device holds %+v, not %s", id, aid)
 	}
-	if got, err := secureenclave.LoadRootSeed(fresh.DataDir); err != nil || !bytes.Equal(got, thePhrasesSeed(t)) ||
-		!secureenclave.SeedCameFromAPhrase(fresh.DataDir) {
-		t.Fatalf("the device's root seed is not the one the words produce, recorded as from a phrase (%v)", err)
-	}
+	holdsTheWordsSeed(t, fresh)
+	enrolsFromTheWordsSeed(t, fresh)
 
-	raw, answer := theCopyKeptOnTheDevice(t, fresh, "kept-after-the-log.iab")
-	if _, said := answer["opens_only_on_this_device"]; said {
-		t.Fatal("the backup is said to open only on this device")
-	}
-	if st := backupStatusAtTheDevice(t, fresh); st.OpensOnlyOnThisDevice != nil {
-		t.Fatalf("status says this device's backups open only here: %+v", st.OpensOnlyOnThisDevice)
+	raw, _ := theCopyKeptOnTheDevice(t, fresh, "kept-after-the-log.iab")
+	if st := backupStatusAtTheDevice(t, fresh); st.NotBackedUp != nil {
+		t.Fatalf("status says this device is not backed up: %+v", st.NotBackedUp)
 	}
 	arch, err := backup.DecodeArchive(raw)
 	if err != nil {

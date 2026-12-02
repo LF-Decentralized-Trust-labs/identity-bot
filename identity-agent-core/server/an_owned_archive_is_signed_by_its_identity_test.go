@@ -80,7 +80,9 @@ func TestAnOwnedMachineSignsItsArchivesAsItsIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	machine.recordOwnRotation(rotated)
+	if err := machine.recordOwnRotation(rotated); err != nil {
+		t.Fatal(err)
+	}
 	afterAPass(t, "the witness holds the rotation", func() bool {
 		machine.witnessOwnLog()
 		return len(wit.holds(t, aid)) == 2

@@ -23,7 +23,7 @@ void main() {
   late String bin;
   late KeyMath km;
   const words =
-      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art';
   final cores = <ACore>[];
 
   setUpAll(() async {

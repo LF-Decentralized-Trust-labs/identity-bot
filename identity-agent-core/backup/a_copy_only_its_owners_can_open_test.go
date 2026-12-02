@@ -34,7 +34,7 @@ func TestOnlyAnArchiveSealedWhollyToOwnersIsTheOwnersCopy(t *testing.T) {
 // A machine never given an owner's key has no owner's copy to make, and says
 // so before collecting anything.
 func TestAMachineWithNoOwnersKeyMakesNoOwnersCopy(t *testing.T) {
-	svc := NewService(t.TempDir(), nil)
+	svc := aServiceOnAPersonsDevice(t.TempDir(), nil)
 	if _, err := svc.ExportForTheOwnersDevice(); !errors.Is(err, ErrNoOwnerToSealTo) {
 		t.Fatalf("a machine with no owner's key made a copy: %v", err)
 	}

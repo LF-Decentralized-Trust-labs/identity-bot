@@ -210,7 +210,7 @@ func startedSessionHeldForDuress(t *testing.T, dir string) (*Service, *Session) 
 	archive := buildTestArchiveWith(t, testMnemonic, nil,
 		map[string][]byte{"file:duress_policy.json": body})
 
-	svc := NewService(dir, nil, nil)
+	svc := aServiceOnAPersonsDevice(dir, nil, nil)
 	sess, err := svc.Start(StartRequest{
 		ArchiveB64: base64.StdEncoding.EncodeToString(archive),
 		Mnemonic:   testMnemonic,
@@ -279,7 +279,7 @@ func TestAFailedRecoveryStopsHoldingTheArchive(t *testing.T) {
 	}
 
 	// And it is gone from disk too, while the session itself survives.
-	restarted := NewService(dir, nil, nil)
+	restarted := aServiceOnAPersonsDevice(dir, nil, nil)
 	if _, err := restarted.LoadSessions(); err != nil {
 		t.Fatal(err)
 	}

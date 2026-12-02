@@ -220,7 +220,9 @@ func TestAMachineFoundedByExchangeThatRotatedAfterItsBackupIsRestored(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	machine.recordOwnRotation(rotated)
+	if err := machine.recordOwnRotation(rotated); err != nil {
+		t.Fatal(err)
+	}
 	signsThroughItsSalt(t, machine)
 	afterAPass(t, "the witness holds the rotation made after the backup", func() bool {
 		machine.witnessOwnLog()

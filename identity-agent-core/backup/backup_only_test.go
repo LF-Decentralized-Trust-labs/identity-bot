@@ -10,7 +10,7 @@ import (
 // ACT2 — backup-only device stores opaque blob; cannot unwrap BEK.
 func TestBackupOnlyDeviceOpaqueStorage(t *testing.T) {
 	dir := t.TempDir()
-	svc := NewService(dir, nil)
+	svc := aServiceOnAPersonsDevice(dir, nil)
 
 	// This machine has to have offered before it holds anything for anybody,
 	// and the identifier has to be one. Both were added when the receiving path

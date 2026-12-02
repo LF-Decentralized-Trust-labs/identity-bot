@@ -18,8 +18,8 @@ import (
 
 	"identity-agent-core/backup"
 	"identity-agent-core/internal/backoff"
+	"identity-agent-core/recovery"
 	"identity-agent-core/relay"
-	"identity-agent-core/secureenclave"
 )
 
 // Wiring a relay in (ADR-048).
@@ -126,16 +126,19 @@ type relayEnrolment struct {
 // one. Reusing it is what keeps the address stable across restarts: the relay
 // knows the address by the enrolment identifier.
 //
-// The enrolment key derives from the root seed. A machine nobody has claimed
-// yet, and that has never held a seed, gets one of its own here so it can be
-// reached to be claimed. Any other machine uses the seed it has, and the relay
-// waits if it cannot be read: a relay is never a reason to make a new one.
+// The enrolment key derives from the root seed, which is read here and never
+// made: a relay is not a reason to make a seed. Where none is stored there is
+// no enrolment, and the relay waits (errRelayWaits). A machine that waits to
+// be owned made its seed at its first start, so it enrols at once and can be
+// reached to be owned. A person's device also waits until it holds an
+// identity, and while a recovery onto it is not yet live: until then nothing
+// is made from its seed that anybody could be given, and a recovered identity
+// does not answer at its address before its witnesses hold its rotation.
 //
-// It runs with seedInUse held, which the mint inside it lets go only to ask
-// witnesses, making nothing if the seed changed meanwhile. So the enrolment
-// recorded at the bottom was made from the seed stored then: a person's seed
-// that takes the place of one made here does so before or after an enrolment
-// is made, never under one.
+// While a restore that replaced a machine's own seed can still be put back,
+// the enrolment that seed made is the one used: it was set aside with its
+// key, and the machine stays reachable where its owner expects it until the
+// restore is live (a_restore_replaces_a_machines_own_seed.go).
 //
 // One at a time (relayEnrolMu): two relay starts that both found no enrolment
 // recorded would each make one, and the record would be left naming the one
@@ -143,11 +146,23 @@ type relayEnrolment struct {
 func (s *CoreServer) loadRelayEnrolment(kind relayKind, base string) (*relayEnrolment, error) {
 	s.relayEnrolMu.Lock()
 	defer s.relayEnrolMu.Unlock()
-	s.seedInUse.RLock()
-	defer s.seedInUse.RUnlock()
-	rootSeed, err := secureenclave.LoadRootSeed(s.DataDir)
-	if errors.Is(err, secureenclave.ErrNoRootSeed) && s.unclaimed() {
-		rootSeed, err = ensureRootSeed(s.DataDir)
+	if e := s.theRelayEnrolmentSetAside(kind, base); e != nil {
+		log.Printf("[relay] using the %s enrolment a restore set aside (%s) until that restore is live or put back", kind.mode, e.record.AID)
+		return e, nil
+	}
+	if s.isAPersonsDevice() {
+		if s.unclaimed() {
+			return nil, fmt.Errorf("%w: this device holds no identity yet", errRelayWaits)
+		}
+		if s.aRecoveryIsNotYetLive() {
+			return nil, fmt.Errorf("%w: a recovery onto this device is not yet live", errRelayWaits)
+		}
+	}
+	rootSeed, err := storedRootSeed(s.DataDir)
+	if isNoRootSeed(err) && s.unclaimed() {
+		// Nothing is wrong: this core holds neither a seed nor an identity
+		// (a front end only, or a machine that could not make its seed yet).
+		return nil, fmt.Errorf("%w: %w", errRelayWaits, err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("no root seed to derive an enrolment key from: %w", err)
@@ -168,7 +183,7 @@ func (s *CoreServer) loadRelayEnrolment(kind relayKind, base string) (*relayEnro
 	if s.KeriDriver == nil {
 		return nil, fmt.Errorf("no KERI engine to mint an enrolment identifier with")
 	}
-	aid, _, seed, idx, err := s.mintPairwiseWithTheSeedInUse(kind.pool, kind.name)
+	aid, _, seed, idx, err := s.mintPairwiseIn(kind.pool, kind.name)
 	if err != nil {
 		return nil, fmt.Errorf("mint an enrolment identifier: %w", err)
 	}
@@ -189,6 +204,34 @@ func (s *CoreServer) loadRelayEnrolment(kind relayKind, base string) (*relayEnro
 			"and this Identity Agent's address will change: %v", kind.mode, serr)
 	}
 	return &relayEnrolment{record: rec, seed: seed, kel: stream}, nil
+}
+
+// errRelayWaits is why no relay enrolment is made yet: nothing is wrong, and
+// the relay is started once what it waits for is there.
+var errRelayWaits = errors.New("the relay waits")
+
+// theRelayNoLongerWaits starts the relay once an identity has been recorded
+// or a recovery has gone live, where the relay was waiting for that. It does
+// nothing where a relay is already running or this core is not.
+func (s *CoreServer) theRelayNoLongerWaits() {
+	s.mu.Lock()
+	waiting := s.running && s.RelayManager == nil && s.relayFailure != nil && s.relayFailure.code == "waiting"
+	s.mu.Unlock()
+	if !waiting {
+		return
+	}
+	s.runSeedWork(func(ctx context.Context, _ <-chan struct{}) { s.startRelayUnder(ctx) })
+}
+
+// aRecoveryIsNotYetLive reports whether a recovery has begun restoring onto
+// this device and has not finished.
+func (s *CoreServer) aRecoveryIsNotYetLive() bool {
+	for _, sess := range s.recoveryService().InProgress() {
+		if sess.Stage != "" || sess.State == recovery.SessionActivating {
+			return true
+		}
+	}
+	return false
 }
 
 // reuseRelayEnrolment rebuilds an enrolment from its record. The key is
@@ -335,6 +378,12 @@ func (s *CoreServer) runRelay(ctx context.Context, gen int) {
 		return
 	}
 	e, err := s.loadRelayEnrolment(kind, base)
+	if errors.Is(err, errRelayWaits) {
+		// Not a failure: the relay is started again once what it waits for
+		// is there (theRelayNoLongerWaits).
+		s.relayGaveUp(gen, "waiting", "This Identity Agent enrols at its relay once it can: "+err.Error())
+		return
+	}
 	if err != nil {
 		s.relayGaveUp(gen, "no_enrolment", "This Identity Agent could not make its relay enrolment: "+err.Error())
 		return

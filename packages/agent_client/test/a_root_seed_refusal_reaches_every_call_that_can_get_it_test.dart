@@ -47,12 +47,12 @@ void main() {
       keyMath: km,
     );
     await SecureKeyStore.saveMnemonic(
-        'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'.split(' '));
+        'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art'.split(' '));
     await expectLater(
         keri.inceptAid(
             name: 'x',
             code:
-                'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'),
+                'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art'),
         _theRefusal());
   });
 
@@ -67,7 +67,7 @@ void main() {
       keyMath: km,
     );
     const phrase =
-        'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+        'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art';
     await SecureKeyStore.saveMnemonic(phrase.split(' '));
     await expectLater(keri.inceptAid(name: 'x', code: phrase), _theRefusal());
   });

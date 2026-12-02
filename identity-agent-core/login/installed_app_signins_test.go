@@ -2,14 +2,13 @@ package login
 
 import (
 	"encoding/json"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"identity-agent-core/secureenclave"
 )
 
 func TestOnlyAnInstalledAppsSignInIsKeptInTheInstalledAppList(t *testing.T) {
@@ -76,7 +75,7 @@ func aPersonWhoApprovedAnInstalledApp(t *testing.T, endBase string, makeRelation
 	h := &Handler{Store: store, dataDir: t.TempDir(), HTTPClient: &http.Client{Timeout: 5 * time.Second}}
 	root := make([]byte, 64)
 	copy(root, "testrootseedforhdderivationtestonly0000000000000000000000000000")
-	if err := secureenclave.StoreDeviceLocalSeed(h.dataDir, root); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(h.dataDir, root); err != nil {
 		t.Fatal(err)
 	}
 	if h.InstalledApps, err = NewInstalledAppSignInStore(t.TempDir()); err != nil {
