@@ -18,6 +18,7 @@ import (
 	"identity-agent-core/relay"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
+	"identity-agent-core/vault"
 )
 
 // A restore replaces the seed a machine made for itself (act 3 of the three
@@ -27,10 +28,10 @@ import (
 // at its URL relay with it and may have offered itself. A restore then brings
 // the seed of the identity being restored, which is a different seed. In the
 // same act, before the new seed is stored, the machine drops everything the
-// old seed made (setAsideWhatThisMachinesSeedMade): the credential vault's
-// key held in memory, a founding exchange begun with keys from it, the
-// pairing offer, every identifier it minted and published, and the relay
-// enrolment.
+// old seed made (setAsideWhatThisMachinesSeedMade): a founding exchange begun
+// with keys from it, the pairing offer, every identifier it minted and
+// published, the relay enrolment, and the credential vault sealed under its
+// key.
 //
 // Dropped is not yet given up. Until the restore is live it can still be put
 // back, and the machine has to stay reachable where its owner expects it. So
@@ -190,7 +191,9 @@ func (s *CoreServer) setAsideWhatThisMachinesSeedMade(sessionID string) error {
 	// The record is written before anything is moved: a stop after this and
 	// before the seed is replaced leaves a record naming files that are still
 	// in place, which taking up again handles.
-	for _, name := range []string{relayEnrollmentFileName, publicRelayEnrollmentFileName, pairwiseFile, pairingOfferFileName} {
+	// The credential vault's file is among them: it is sealed under a key the
+	// old seed derives, and no key of the restored seed opens it.
+	for _, name := range []string{relayEnrollmentFileName, publicRelayEnrollmentFileName, pairwiseFile, pairingOfferFileName, vault.FileName} {
 		if _, err := os.Stat(filepath.Join(s.DataDir, name)); err == nil {
 			rec.Files = append(rec.Files, name)
 		}
@@ -214,10 +217,9 @@ func (s *CoreServer) setAsideWhatThisMachinesSeedMade(sessionID string) error {
 	// What this process holds from the old seed. The relay session keeps
 	// running on the enrolment key it was given, so the machine stays
 	// reachable where its owner expects it; its identifier stays published
-	// for as long, and nothing else the old seed minted does.
-	if s.Vault != nil {
-		s.Vault.ForgetKey()
-	}
+	// for as long, and nothing else the old seed minted does. The vault's
+	// key is forgotten once the new seed is stored, by the restore itself
+	// (recovery.Service.TheRootSeedChanged).
 	pairingOnce.Lock()
 	pairingOnce.offer = nil
 	pairingOnce.Unlock()

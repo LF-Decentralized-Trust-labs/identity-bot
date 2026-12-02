@@ -28,6 +28,11 @@ import (
 // key derived from the identity's root seed (never stored on disk).
 const vaultFileName = "service_credentials.enc"
 
+// FileName is the name of the sealed vault's file in the data directory. It
+// is sealed under a key the root seed derives, so whatever replaces that seed
+// has to set this file aside with it.
+const FileName = vaultFileName
+
 // vaultEnvelope is the on-disk format of the encrypted vault.
 type vaultEnvelope struct {
 	Version    int    `json:"version"`

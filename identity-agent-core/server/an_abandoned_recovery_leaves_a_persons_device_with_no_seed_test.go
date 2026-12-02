@@ -59,6 +59,12 @@ func TestAnAbandonedRecoveryLeavesAPersonsDeviceWithNoSeed(t *testing.T) {
 	holdsTheWordsSeed(t, fresh)
 	fresh.waitUntilTheRelayWaits(t)
 	theDeviceEnrolledNowhere(t, fresh, rl)
+	// Its relay asked to start again while the recovery waits, as a start of
+	// the process would ask, still waits: the device now holds a seed and an
+	// identity, and is not yet that identity to anybody.
+	fresh.startTheRelayAgain()
+	fresh.waitUntilTheRelayWaits(t)
+	theDeviceEnrolledNowhere(t, fresh, rl)
 
 	if w := abandons(t, fresh, theOnlySession(t, fresh).ID, local); w.Code != http.StatusOK {
 		t.Fatalf("the recovery was not abandoned: %d %s", w.Code, w.Body)

@@ -621,14 +621,15 @@ func TestAPersonsOwnIdentityIsRestoredFromTheirPhraseAsBefore(t *testing.T) {
 	rotatedOnceByTheRestore(t, restored, again)
 }
 
-// A restore of a person's own identity always makes its recovery rotation
-// here, with the key the restored seed derives (rule 18). An archive whose
-// record says the keys were handed to owners is not believed for saying so:
-// on a person's device the record is written from what the identity's own
-// log proves, which is that the words' seed makes the key in force. It used
-// to be passed as "key held elsewhere", and the restore went live with no
-// rotation.
-func TestARestoreOfAPersonsIdentityRotatesWhateverItsRecordClaims(t *testing.T) {
+// A person's device whose record says its identity's key is held elsewhere
+// cannot sign as the identity, so it is not a device whose seed makes its
+// identity's key: asked for a backup, it writes none and says why by its
+// code. The backup it wrote before restores onto a fresh person's device,
+// which makes the recovery rotation itself with the key the restored seed
+// derives (rule 18) and signs as the identity. Whether an identity's keys
+// were handed over is never taken from a record: the store writes it from
+// what the proof established (TestAFirstIdentityRecordIsWrittenOnlyBehindItsProof).
+func TestADeviceWhoseRecordSaysItsKeyIsHeldElsewhereWritesNoBackup(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	person := aPersonsOwnIdentity(t)
 	id, _ := person.DataStore.GetIdentity()
@@ -636,8 +637,7 @@ func TestARestoreOfAPersonsIdentityRotatesWhateverItsRecordClaims(t *testing.T) 
 	archives := scheduledArchivesIn(t, person, person.buildRouter(), func() *http.Request {
 		return local("POST", "/api/backup/trigger", "")
 	}, dest)
-	// Marked as handed over after the backup's own run, so the record the
-	// archive carries is what a restore reads.
+
 	id.HandedOver = true
 	if err := person.DataStore.SaveIdentity(*id); err != nil {
 		t.Fatal(err)
@@ -645,6 +645,9 @@ func TestARestoreOfAPersonsIdentityRotatesWhateverItsRecordClaims(t *testing.T) 
 	marked := theCopyAskedFor(t, person, "marked.iab")
 	if marked.Code != http.StatusConflict || codeOfTheAnswer(marked) != backup.CodeNothingElseCouldOpenIt {
 		t.Fatalf("a device whose key is marked as held elsewhere wrote a backup: %d %s", marked.Code, marked.Body)
+	}
+	if st := backupStatusAtTheDevice(t, person); st.NotBackedUp == nil || st.NotBackedUp.Code != backup.CodeNothingElseCouldOpenIt {
+		t.Fatalf("status does not say the device is not backed up: %+v", st.NotBackedUp)
 	}
 
 	restored := aFreshPersonsDevice(t)

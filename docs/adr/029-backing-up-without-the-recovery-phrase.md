@@ -535,9 +535,9 @@ build still refuses a person's root seed on hardware that cannot protect it.
 3. *A restore replaces that machine's own seed* with the seed of the identity being restored, while
    the machine holds no identity. Before the new seed is stored the machine sets aside everything
    the old seed made: its relay enrolment, the identifiers it minted, its offer to be owned, any
-   founding begun, and the credential vault's key held in memory. The old relay address is given
-   back to the relay only once the restore is live. A restore that is put back takes it all up
-   again, with the old seed.
+   founding begun, and the credential vault it sealed. The old relay address is given back to the
+   relay only once the restore is live. A restore that is put back takes it all up again, with
+   the old seed. A machine whose process ends part-way settles this when it next starts.
 
 Everything else reads the seed and answers `no_root_seed` where there is none. A test fails the
 build if anything but the three acts writes a root seed.

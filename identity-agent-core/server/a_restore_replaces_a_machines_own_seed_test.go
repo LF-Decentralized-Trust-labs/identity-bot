@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 	"identity-agent-core/backup"
 	"identity-agent-core/devicekind"
+	"identity-agent-core/endpoint"
 	"identity-agent-core/relay/relaytest"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/vault"
@@ -52,7 +54,7 @@ type whatAStartedMachineMade struct {
 
 // aMachineThatStartedAndOfferedItself is a machine that waits to be owned,
 // started with a relay named, which has enrolled, been asked for its offer
-// and had its vault read.
+// and kept a credential in its vault.
 func aMachineThatStartedAndOfferedItself(t *testing.T, rl *relaytest.Relay) (*CoreServer, whatAStartedMachineMade) {
 	t.Helper()
 	resetPairingOfferForTest()
@@ -63,7 +65,11 @@ func aMachineThatStartedAndOfferedItself(t *testing.T, rl *relaytest.Relay) (*Co
 	if w.Code != http.StatusOK {
 		t.Fatalf("the machine did not offer itself: %d %s", w.Code, w.Body)
 	}
-	_ = s.Vault.ListServices() // the vault is read, as a screen that lists it would
+	// Something kept in the credential vault, sealed under a key the
+	// machine's own seed derives.
+	if err := s.Vault.SetCredential("kept-by-the-machine", []string{"example.org"}, map[string]string{"Authorization": "Bearer m"}); err != nil {
+		t.Fatalf("the machine could not keep a credential: %v", err)
+	}
 
 	var made whatAStartedMachineMade
 	var err error
@@ -88,6 +94,16 @@ func aMachineThatStartedAndOfferedItself(t *testing.T, rl *relaytest.Relay) (*Co
 		t.Fatalf("the started machine holds no address at its relay: %v", made.labels)
 	}
 	return s, made
+}
+
+// theIdentifiersIn is the identifiers a record of minted identifiers holds.
+func theIdentifiersIn(t *testing.T, record []byte) map[string]mintedPairwise {
+	t.Helper()
+	all := map[string]mintedPairwise{}
+	if err := json.Unmarshal(record, &all); err != nil || len(all) == 0 {
+		t.Fatalf("the record of minted identifiers holds none (%v)", err)
+	}
+	return all
 }
 
 // theRelaySessionIsOn waits until s's relay session is up on the enrolment
@@ -120,9 +136,19 @@ func TestARestoreOntoAStartedMachineReplacesItsSeedAndGivesUpWhatTheOldSeedMade(
 	rl := aPhonesWorld(t)
 	source, ownerSeed := anOwnedMachine(t)
 	meetsAContact(t, source)
+	// The identity being restored has minted an identifier of its own, so its
+	// archive carries a record under the same name as the one the machine's
+	// replaced seed is set aside with.
+	source.EndpointService = endpoint.New(nil, 0)
+	if _, _, _, err := source.mintPairwise("check"); err != nil {
+		t.Fatal(err)
+	}
+	sourcesMinted, err := os.ReadFile(filepath.Join(source.DataDir, pairwiseFile))
+	if err != nil || len(sourcesMinted) == 0 {
+		t.Fatalf("the identity being restored has no record of an identifier it minted (%v)", err)
+	}
 	archive := aScheduledArchive(t, source, ownerSeed)
 	sourceSeed, _ := secureenclave.LoadRootSeed(source.DataDir)
-	sourcesMinted, _ := os.ReadFile(filepath.Join(source.DataDir, pairwiseFile))
 
 	target, made := aMachineThatStartedAndOfferedItself(t, rl)
 	if bytes.Equal(made.seed, sourceSeed) {
@@ -178,19 +204,33 @@ func TestARestoreOntoAStartedMachineReplacesItsSeedAndGivesUpWhatTheOldSeedMade(
 	if raw, err := os.ReadFile(filepath.Join(target.DataDir, pairingOfferFileName)); err == nil && bytes.Equal(raw, made.offer) {
 		t.Fatal("the offer the replaced seed made is still kept")
 	}
-	if len(sourcesMinted) > 0 {
-		if got, _ := os.ReadFile(filepath.Join(target.DataDir, pairwiseFile)); !bytes.Equal(got, sourcesMinted) {
-			t.Fatal("the restored identity's own record of the identifiers it minted is not in place")
+	restoredMinted, err := target.readMintedPairwise()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for aid := range theIdentifiersIn(t, sourcesMinted) {
+		if _, kept := restoredMinted[aid]; !kept {
+			t.Fatalf("the restored identity's record of %s, an identifier it minted, is not in place: "+
+				"it was set aside with what the machine's replaced seed made", aid)
 		}
 	}
+	if _, kept := restoredMinted[made.enrolment.AID]; kept {
+		t.Fatal("the enrolment identifier the replaced seed minted is still recorded as this machine's")
+	}
 
-	// The vault's key is the one the restored seed derives, whatever read
-	// the vault before the restore.
+	// The vault the replaced seed sealed is gone with it, and the vault's key
+	// is the one the restored seed derives: what is kept now is read after a
+	// restart. Left in place, the old vault would be a file no key of this
+	// machine opens, and nothing could be kept again.
+	if target.Vault.HasService("kept-by-the-machine") {
+		t.Fatal("what the replaced seed's vault held is served by the restored Identity Agent")
+	}
 	if err := target.Vault.SetCredential("example", []string{"example.com"}, map[string]string{"Authorization": "Bearer x"}); err != nil {
 		t.Fatalf("storing a credential after the restore: %v", err)
 	}
-	if again := aVaultOpenedAfresh(target.DataDir); again.Writable() != nil || !again.HasService("example") {
-		t.Fatal("a credential stored after the restore is not read after a restart")
+	again := aVaultOpenedAfresh(target.DataDir)
+	if err := again.Writable(); err != nil || !again.HasService("example") || again.HasService("kept-by-the-machine") {
+		t.Fatalf("after the restore and a restart the vault is not the restored seed's alone (%v)", err)
 	}
 }
 
@@ -239,6 +279,12 @@ func TestARestoreThatIsPutBackTakesUpWhatTheMachinesOwnSeedMade(t *testing.T) {
 		t.Fatal("the old address was lost when the session started again")
 	}
 
+	// Something is kept in the vault while the restore waits, under the
+	// restored seed's key.
+	if err := target.Vault.SetCredential("kept-while-waiting", []string{"example.net"}, map[string]string{"Authorization": "Bearer w"}); err != nil {
+		t.Fatalf("keeping a credential while the restore waits: %v", err)
+	}
+
 	if w := abandons(t, target, id, local); w.Code != http.StatusOK {
 		t.Fatalf("the restore was not put back: %d %s", w.Code, w.Body)
 	}
@@ -263,6 +309,18 @@ func TestARestoreThatIsPutBackTakesUpWhatTheMachinesOwnSeedMade(t *testing.T) {
 	theRelaySessionIsOn(t, target, made.enrolment.AID, "after the put-back")
 	if !rl.Holds(made.labels[0]) {
 		t.Fatal("the machine lost its address at the relay")
+	}
+	// Its vault is the one its own seed sealed, with what it held, and what
+	// is kept next is read after a restart beside it.
+	if !target.Vault.HasService("kept-by-the-machine") || target.Vault.HasService("kept-while-waiting") {
+		t.Fatal("the machine's own vault is not back as it was")
+	}
+	if err := target.Vault.SetCredential("kept-after", []string{"example.com"}, map[string]string{"Authorization": "Bearer a"}); err != nil {
+		t.Fatalf("keeping a credential after the put-back: %v", err)
+	}
+	if again := aVaultOpenedAfresh(target.DataDir); again.Writable() != nil ||
+		!again.HasService("kept-by-the-machine") || !again.HasService("kept-after") {
+		t.Fatal("after the put-back and a restart the machine's vault does not hold what it kept")
 	}
 	// And it still answers its offer, with the offer it had made.
 	w := httptest.NewRecorder()
@@ -420,40 +478,45 @@ func TestAMachineStoppedAsItsRestoreWentLiveGivesUpTheOldSeedsThingsAtItsNextSta
 	}
 }
 
-// A person founds on a device whose core had started, stores a credential,
-// and the core is started again: the credential is read. A vault that was
-// asked for its key before the seed arrived remembered it had none, and
-// forgets that when the seed is stored.
-func TestACredentialStoredAfterTheHandoffIsReadAfterARestart(t *testing.T) {
+// A device holds a vault sealed under its person's seed and no seed (its
+// seed's file was lost, and the vault's was not). Asked before the seed
+// arrives, the vault is locked. When the seed is handed over the vault opens,
+// with nothing started again: the Identity Agent forgets what it found when
+// it had no key.
+func TestAVaultLockedForWantOfASeedOpensWhenTheSeedArrives(t *testing.T) {
 	phone := aStartedDevice(t, aPhonesWorld(t))
-	asksWhatAFrontEndAsksBeforeTheHandoff(t, phone)
-	_ = phone.Vault.ListServices()
+	sealed := vault.NewCredentialVault(phone.DataDir)
+	sealed.SetKeyProvider(func() ([]byte, error) { return backup.DeriveVaultKEK(thePhrasesSeed(t)) })
+	if err := sealed.SetCredential("kept-before", []string{"example.com"}, map[string]string{"Authorization": "Bearer x"}); err != nil {
+		t.Fatal(err)
+	}
+	if phone.Vault.HasService("kept-before") || phone.Vault.Writable() == nil {
+		t.Fatal("a vault with no seed to open it was open")
+	}
+
 	if w := handsOver(t, phone); w.Code != http.StatusCreated {
-		t.Fatalf("the seed was not taken after what a front end asks first: %d %s", w.Code, w.Body)
+		t.Fatalf("the seed was not taken: %d %s", w.Code, w.Body)
 	}
-	foundsWithTheWordsKey(t, phone)
-	if err := phone.Vault.SetCredential("example", []string{"example.com"}, map[string]string{"Authorization": "Bearer x"}); err != nil {
-		t.Fatalf("storing a credential: %v", err)
-	}
-	again := aVaultOpenedAfresh(phone.DataDir)
-	if err := again.Writable(); err != nil {
-		t.Fatalf("after a restart the vault written after the handoff does not open: %v", err)
-	}
-	if !again.HasService("example") {
-		t.Fatal("the credential stored after the handoff is gone after a restart")
+	if err := phone.Vault.Writable(); err != nil || !phone.Vault.HasService("kept-before") {
+		t.Fatalf("the vault did not open when its seed arrived (%v)", err)
 	}
 }
 
-// The same on a device an identity was recovered onto: what is stored in the
-// vault after the restore is read after a restart, whatever read the vault
-// before the restore.
-func TestACredentialStoredAfterARestoreIsReadAfterARestart(t *testing.T) {
+// A person recovers onto a device whose vault had been read before the
+// recovery, and so found empty. What their backup carried in the vault is
+// there after the restore, and what is kept next is kept beside it: the
+// Identity Agent forgets what it had loaded when the restore stores the seed.
+// Otherwise the next thing kept would be written over the restored vault.
+func TestWhatABackupsVaultHeldIsThereAfterARestoreOntoADeviceThatHadReadItsVault(t *testing.T) {
 	rl := aPhonesWorld(t)
 	phone := aStartedDevice(t, rl)
 	if w := handsOver(t, phone); w.Code != http.StatusCreated {
 		t.Fatalf("handoff: %d %s", w.Code, w.Body)
 	}
 	foundsWithTheWordsKey(t, phone)
+	if err := phone.Vault.SetCredential("carried", []string{"example.org"}, map[string]string{"Authorization": "Bearer c"}); err != nil {
+		t.Fatalf("keeping a credential: %v", err)
+	}
 	first, _ := theCopyKeptOnTheDevice(t, phone, "kept-first.iab")
 
 	tablet := aStartedDevice(t, rl)
@@ -462,14 +525,14 @@ func TestACredentialStoredAfterARestoreIsReadAfterARestart(t *testing.T) {
 	if w := restoreThrough(t, tablet, first, sealTestMnemonic, nil); w.Code != http.StatusOK {
 		t.Fatalf("restore: %d %s", w.Code, w.Body)
 	}
+	if !tablet.Vault.HasService("carried") {
+		t.Fatal("what the backup's vault held is not there after the restore")
+	}
 	if err := tablet.Vault.SetCredential("example", []string{"example.com"}, map[string]string{"Authorization": "Bearer x"}); err != nil {
-		t.Fatalf("storing a credential after the restore: %v", err)
+		t.Fatalf("keeping a credential after the restore: %v", err)
 	}
 	again := aVaultOpenedAfresh(tablet.DataDir)
-	if err := again.Writable(); err != nil {
-		t.Fatalf("after a restore and a restart the vault does not open: %v", err)
-	}
-	if !again.HasService("example") {
-		t.Fatal("the credential stored after the restore is gone after a restart")
+	if err := again.Writable(); err != nil || !again.HasService("carried") || !again.HasService("example") {
+		t.Fatalf("after a restore and a restart the vault does not hold both (%v)", err)
 	}
 }
