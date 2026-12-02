@@ -171,11 +171,12 @@ const (
 //     secrets and a TCB version (ABI 1.54 section 2.3). The specification does
 //     not name the level used for key derivation when this field is not
 //     selected. The manufacturer's published firmware source for the Genoa
-//     processor family (the AMD-ASPFW repository, sev_mcmd.c) derives the key
-//     from the chip key held at the reported level, which the platform's
-//     operator sets at or below the committed level (section 8.6.2). On that
-//     family the key therefore changes whenever the reported level changes,
-//     including at a committed firmware update, and returns if the operator
+//     processor family (the AMD-ASPFW repository at commit 3ca6650d,
+//     fw/psp_bl_uapps/sev_uapp/src/sev_mcmd.c) derives the key from the chip
+//     key held at the reported level, which the platform's operator sets at or
+//     below the committed level (section 8.6.2). On that family the key
+//     therefore changes whenever the reported level changes, including at a
+//     firmware update that raises it, and returns if the operator
 //     sets the level back; the level a volume is keyed at is the one the
 //     platform reported when it was sealed. Other families are to be confirmed
 //     on hardware, with the probe in snp_key_hardware_probe_test.go. Selecting
