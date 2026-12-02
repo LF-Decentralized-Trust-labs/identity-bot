@@ -16,8 +16,6 @@ import (
 // getting a field width wrong here produces a garbage report rather than an
 // error, so they are laid out to match rather than to look tidy.
 
-const snpGuestDevice = "/dev/sev-guest"
-
 // snpReportReq is struct snp_report_req.
 type snpReportReq struct {
 	UserData [ReportDataSize]byte
@@ -29,15 +27,6 @@ type snpReportReq struct {
 // 32 bytes are a header and whose report begins at offset 32.
 type snpReportResp struct {
 	Data [4000]byte
-}
-
-// snpGuestRequestIoctl is struct snp_guest_request_ioctl.
-type snpGuestRequestIoctl struct {
-	MsgVersion uint8
-	_          [7]byte // alignment before the 64-bit pointers
-	ReqData    uint64
-	RespData   uint64
-	FWErr      uint64
 }
 
 // snpGetReportIoctl is SNP_GET_REPORT — _IOWR('S', 0x0, struct snp_guest_request_ioctl).
