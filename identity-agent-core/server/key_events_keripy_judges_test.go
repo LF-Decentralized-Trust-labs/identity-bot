@@ -1,11 +1,9 @@
 package server
 
 import (
-	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
-	"identity-agent-core/devicekind"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -111,29 +109,9 @@ func founding(t *testing.T, s *CoreServer, key, next []byte, extra map[string]an
 	return res["d"].(string), map[string]string{"s": "0", "d": res["d"].(string)}
 }
 
-// reserveFor is the seed of the post-quantum key committed beside next. For
-// a key of the front end's own line (appSeeds) it is the one the device's
-// root seed derives beside that key, as a front end that holds the recovery
-// words derives it, so the commitment is one the device's own seed makes. For
-// any other key it is another seed derived from it.
-func reserveFor(next []byte) []byte {
-	for g := 0; g < 32; g++ {
-		own, err := deviceFoundingPath.SigningSeed(appRootSeed, g+1)
-		if err != nil {
-			break
-		}
-		if bytes.Equal(own, next) {
-			reserve, err := deviceFoundingPath.PostQuantumSeed(appRootSeed, g)
-			if err != nil {
-				panic(err)
-			}
-			return reserve
-		}
-	}
-	r := append([]byte{}, next...)
-	r[31] ^= 0x5A
-	return r
-}
+// reserveFor is the seed of the post-quantum key committed beside next, as
+// the front end that holds the keys derives it (thePostQuantumReserveBeside).
+func reserveFor(next []byte) []byte { return thePostQuantumReserveBeside(next) }
 
 func tipOf(res map[string]any) map[string]string {
 	return map[string]string{"s": res["s"].(string), "d": res["d"].(string)}
@@ -210,12 +188,11 @@ func TestKeripyJudges(t *testing.T) {
 	})
 
 	t.Run("move to a new phrase", func(t *testing.T) {
-		s := appHeldCore(t)
-		// The move is not offered, and a person's device refuses its first
-		// step (the rotation commits to a key its seed does not derive). The
-		// two events stay here as a shape for keripy to judge, made on a
-		// core that is not a person's device.
-		s.kind = devicekind.Machine
+		// The two rotations of a move to another phrase's keys, as a shape
+		// for keripy to judge. They are made on a core whose rotations are
+		// not held to its seed, since the first commits the identity to keys
+		// that seed does not derive.
+		s := aCoreNotHeldToItsSeed(t)
 		aid, after := founding(t, s, k[0], k[1], nil)
 		// Step 1 reveals the old phrase's key and commits to the new phrase's keys.
 		_, res := prepareAndCommit(t, s, map[string]any{"aid": aid, "t": "rot", "k": []string{verkeyOf(k[1])}, "kt": "1",

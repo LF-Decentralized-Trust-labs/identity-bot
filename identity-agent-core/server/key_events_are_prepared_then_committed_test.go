@@ -98,6 +98,42 @@ func appHeldCore(t *testing.T) *CoreServer {
 	return s
 }
 
+// aCoreNotHeldToItsSeed is appHeldCore as a machine: a core whose identity's
+// rotations are not held to its root seed, as a machine's are not, because a
+// machine's keys are rotated to its owners'. A test that needs a key log of a
+// shape a person's device refuses (a rotation to keys its seed does not
+// derive) makes it here, through the same routes.
+func aCoreNotHeldToItsSeed(t *testing.T) *CoreServer {
+	t.Helper()
+	s := appHeldCore(t)
+	s.kind = devicekind.Machine
+	return s
+}
+
+// thePostQuantumReserveBeside is the seed of the post-quantum key committed
+// beside next. For a key of the front end's own line (appSeeds) it is the one
+// the device's root seed derives beside that key, as a front end that holds
+// the recovery words derives it, so the commitment is one the device's own
+// seed makes. For any other key it is another seed derived from it.
+func thePostQuantumReserveBeside(next []byte) []byte {
+	for g := 0; g < 32; g++ {
+		own, err := deviceFoundingPath.SigningSeed(appRootSeed, g+1)
+		if err != nil {
+			break
+		}
+		if bytes.Equal(own, next) {
+			reserve, err := deviceFoundingPath.PostQuantumSeed(appRootSeed, g)
+			if err != nil {
+				panic(err)
+			}
+			return reserve
+		}
+	}
+	r := append([]byte{}, next...)
+	r[31] ^= 0x5A
+	return r
+}
+
 func call(t *testing.T, s *CoreServer, h http.HandlerFunc, path string, body any) (int, map[string]any) {
 	t.Helper()
 	b, _ := json.Marshal(body)
