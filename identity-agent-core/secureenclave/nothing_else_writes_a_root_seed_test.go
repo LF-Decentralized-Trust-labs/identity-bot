@@ -71,6 +71,8 @@ var whereTheSeedFileIsNamed = map[string]string{
 	filepath.Join("secureenclave", "seedwrap.go"):              "the path itself",
 	filepath.Join("recovery", "a_restore_can_be_abandoned.go"): "keeps the file before a restore and puts it back, or removes it, when the restore is abandoned",
 	filepath.Join("backup", "everything_this_device_holds.go"): "says how a backup carries it",
+	filepath.Join("backup", "a_restore_never_writes_the_seeds_own_files.go"): "refuses a restore that would write it, " +
+		"by any spelling",
 }
 
 var (
