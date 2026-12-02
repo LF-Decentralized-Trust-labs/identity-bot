@@ -283,8 +283,12 @@ its volume will not open. The same holds for the ID block.
   The owner's device checks the firmware level against a minimum at adoption and restore (ADR-029), not
   at every boot. A fix is known and not built: select the TCB version and name a level recorded with the
   volume, which the firmware allows at or below its committed level (table 17), and move the record
-  forward when the committed level rises. An older level then cannot derive the key, and the volume stays
-  openable across an update.
+  forward when the committed level rises. The volume then stays openable across an update. That alone
+  does not protect what is already on the disk: moving a key slot forward leaves the volume key
+  unchanged, so whoever kept a copy of the old header and can run firmware at the old level still opens
+  it. After an update that fixes a flaw, the volume is encrypted again under a new key at the new level,
+  which protects what is written from then on, and the identity's keys that were on the disk before are
+  rotated by its owners.
 - *The processor's manufacturer.* It issues the certificates of the chip key and could derive the chip
   key, and so the volume key. Accepted by design: every key this request may select is rooted in the
   manufacturer's secrets. A later key selector that named a root the manufacturer does not hold would
