@@ -75,7 +75,7 @@ func (w *aCheckWorld) handsItsKeysToAnOwner(t *testing.T) {
 // the checks a restore that goes live makes of it (one key, witnesses, owned
 // by the approver), and the device approves. The machine refuses when it
 // reads the witnessed log, whose events beyond the archive hand the seed's
-// keys to the owner: keys_moved_since_this_backup, not duplicity. Nothing is
+// keys to the owner's: keys_moved_since_this_backup. Nothing is
 // imported, and the fresh machine is left exactly as it began.
 func TestARestoreFromBeforeAHandOverIsRefusedAndLeavesTheMachineAsItBegan(t *testing.T) {
 	w := aCheckOfABackup(t)

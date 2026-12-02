@@ -67,20 +67,19 @@ func (e *ErrOwnershipChangedSinceBackup) Error() string {
 }
 
 // ErrKeysMovedSinceBackup refuses a restore whose identity's witnessed log,
-// after the backup, hands the keys its seed made to other holders: a rotation
-// that names the seed's next key beside keys the seed does not make, and an
-// establishment event after it that names only theirs. Nothing duplicitous
-// happened; the identity's keys moved after the backup was made, so a machine
-// restoring this archive cannot hold them. The identity is restored by its
-// new holders, not from this archive.
+// after the backup was made, moves the identity's keys from the ones the
+// backup's seed makes to other keys: a rotation, signed by the seed's next
+// key, that names keys the seed does not make beside the seed's, followed by
+// an establishment event that names none of the seed's. This machine cannot
+// hold those keys. Who holds them is not checked.
 type ErrKeysMovedSinceBackup struct {
 	At int `json:"at"`
 }
 
 func (e *ErrKeysMovedSinceBackup) Error() string {
-	return fmt.Sprintf("this identity's keys were handed to other holders after this backup was made (its key "+
-		"log moved them at %d), so this machine cannot hold them. A restore from this backup cannot bring the "+
-		"identity back; its owners restore it, by a restore they sign, which is not yet built", e.At)
+	return fmt.Sprintf("the witnessed log moves this identity's keys from the ones this backup's seed makes "+
+		"to other keys at event %d, after this backup was made; this machine cannot hold them, and does not "+
+		"check who does", e.At)
 }
 
 // ErrRestoreCannotFinish refuses for good a restore whose identity's

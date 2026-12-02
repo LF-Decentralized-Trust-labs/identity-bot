@@ -599,7 +599,7 @@ exchange is `check_machine_spent`.
 | `not_this_identity` | machine | the archive restores another identity, or a key log other than M's witnessed log |
 | `writer_key_not_derived` | machine | the archive's seed does not derive `writer_key_b64` |
 | `seed_does_not_match_log` | machine | the archive's seed does not derive the keys of M's witnessed tip |
-| `keys_moved_since_this_backup` | machine | after the archive was made, M's witnessed log handed the keys its seed made to other holders: a rotation naming the seed's next key beside theirs, then an establishment event naming only theirs. Not duplicity: this machine cannot hold M's keys, and the archive does not restore M |
+| `keys_moved_since_this_backup` | machine | after the archive was made, M's witnessed log moves M's keys from the ones the archive's seed makes to other keys: a rotation naming the seed's next key beside keys the seed does not make, then an establishment event naming none of the seed's. This machine cannot hold them, and does not check who does |
 | `duplicity` | machine | M's witnesses hold two histories |
 | `no_room` | machine | not enough space on the sealed volume to check |
 | `interrupted` | machine | a restart ended an exchange that was `opening`, or a restore whose import had not finished |

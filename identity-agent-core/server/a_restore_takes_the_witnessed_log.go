@@ -5,9 +5,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
+	"identity-agent-core/backup"
 	"identity-agent-core/drivers"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/recovery"
@@ -343,7 +345,8 @@ func witnessThresholdOfRecords(records []map[string]interface{}) int {
 func (s *CoreServer) keysAreThisSeeds(identity *store.IdentityState, beyond []map[string]interface{}, seeds [][]byte) error {
 	gen := identity.KeyGeneration
 	// handedOverAt is the place of a rotation beyond the backup that named the
-	// seed's next key beside keys of other holders: the start of a hand-over.
+	// seed's next key beside keys the seed does not make, where no rotation
+	// since has named the seed's keys alone again.
 	handedOverAt := -1
 	for _, rec := range beyond {
 		ev := eventOf(rec)
@@ -362,13 +365,21 @@ func (s *CoreServer) keysAreThisSeeds(identity *store.IdentityState, beyond []ma
 				break
 			}
 		}
-		if ours && len(ev.K) > 1 && handedOverAt < 0 {
-			handedOverAt = ev.sn()
+		if ours {
+			// The post-quantum key the seed committed beside its classical
+			// one (ADR-061) is the seed's too: only keys it does not make
+			// count.
+			switch other := keysNoSeedMakes(identity, gen, ev.K, seeds); {
+			case other > 0 && handedOverAt < 0:
+				handedOverAt = ev.sn()
+			case other == 0:
+				handedOverAt = -1
+			}
 		}
 		if !ours && handedOverAt >= 0 {
-			// Not duplicity: the keys this seed made were handed to other
-			// holders after the backup, by a rotation the seed's own next key
-			// signed.
+			// The log moved the keys from this seed's to others, by a
+			// rotation the seed's next key signed, after the backup. Who
+			// holds the others is not checked here.
 			return &recovery.ErrKeysMovedSinceBackup{At: handedOverAt}
 		}
 		if !ours {
@@ -620,4 +631,44 @@ func seedMakesKey(identity *store.IdentityState, seed []byte) bool {
 	pub := ed25519.NewKeyFromSeed(derived).Public().(ed25519.PublicKey)
 	same, _, _, err := recovery.PublicKeysEqual(identity.PublicKey, recovery.NormalizePublicKeyB64(pub))
 	return err == nil && same
+}
+
+// keysNoSeedMakes counts the keys of an establishment event at generation gen
+// of the identity's own path that none of seeds makes: neither the classical
+// key of gen nor the post-quantum key committed beside it at gen-1.
+func keysNoSeedMakes(identity *store.IdentityState, gen int, keys []string, seeds [][]byte) int {
+	path := backup.OwnKeyPath{Index: identity.DerivationIndex, Salt: identity.FoundingSalt}
+	var postQuantum []string
+	if gen > 0 {
+		for _, seed := range seeds {
+			pqSeed, err := path.PostQuantumSeed(seed, gen-1)
+			if err != nil {
+				continue
+			}
+			if pq, err := iacrypto.PostQuantumNextKeyFromSeed(pqSeed); err == nil {
+				postQuantum = append(postQuantum, pq.Verkey)
+				clear(pq.Seed)
+			}
+			clear(pqSeed)
+		}
+	}
+	other := 0
+	for _, k := range keys {
+		if slices.Contains(postQuantum, k) {
+			continue
+		}
+		at := store.IdentityState{DerivationIndex: identity.DerivationIndex, FoundingSalt: identity.FoundingSalt,
+			KeyGeneration: gen, PublicKey: k}
+		own := false
+		for _, seed := range seeds {
+			if seedMakesKey(&at, seed) {
+				own = true
+				break
+			}
+		}
+		if !own {
+			other++
+		}
+	}
+	return other
 }
