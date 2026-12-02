@@ -16,8 +16,8 @@ import (
 )
 
 // The environment a test in another language sets to have this test binary
-// commit one event to a core's data directory as a build before the seed rule
-// did.
+// commit one event to a core's data directory past the seed checks, standing
+// a store no route of this build leaves.
 const (
 	earlierBuildDirEnv   = "IDENTITY_AGENT_TEST_EARLIER_BUILD_DIR"
 	earlierBuildEventEnv = "IDENTITY_AGENT_TEST_EARLIER_BUILD_EVENT"

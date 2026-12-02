@@ -69,13 +69,18 @@ class MovingToANewPhraseIsNotOffered implements Exception {
 /// first step is in the identity's log, is not finished by this version. The
 /// new phrase's keys control the identity, this device's Identity Agent holds
 /// the old phrase's seed, and so this device signs nothing more for the
-/// identity. The phrase moved to is kept: the identity is recovered with it.
+/// identity. The phrase moved to is kept. Where the move's second step is in
+/// the log, the identity is recovered with the new phrase; where only its
+/// first is, this version recovers it with neither phrase (ADR-061
+/// Amendment 4).
 class AMoveAnEarlierVersionBeganIsNotFinished implements Exception {
   @override
   String toString() => 'an earlier version began moving this identity to a new '
       'recovery phrase, and the new phrase\'s keys now control it. This version '
-      'does not finish the move, and this device cannot sign for the identity: '
-      'recover it with the new phrase';
+      'does not finish the move, and this device cannot sign for the identity. '
+      'Keep both phrases: where the move\'s second step reached the identity\'s '
+      'log, the new phrase recovers it; where only its first step did, this '
+      'version cannot recover it with either phrase';
 }
 
 /// Whether the move to a new recovery phrase is offered. It is not: see

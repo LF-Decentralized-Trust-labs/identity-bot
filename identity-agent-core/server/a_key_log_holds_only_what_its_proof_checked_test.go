@@ -107,9 +107,9 @@ func TestTheStoreRouteKeepsNoEstablishmentEventOfAnIdentityNotHeld(t *testing.T)
 }
 
 // Rows of an identity written into the key log before the identity is
-// recorded (by any door: a build before this one, or the store itself) are
-// not kept once it is: the first record makes the stored log the log its
-// proof checked. Both forms are tried: a stranger's rotations at two places,
+// recorded (by any door: a store this build did not write, or the store
+// itself) are not kept once it is: the first record makes the stored log the
+// log its proof checked. Both forms are tried: a stranger's rotations at two places,
 // and a rotation the words' key signs that commits to another seed. The
 // restore then succeeds, the engine holds the founding alone, and the record
 // cannot be moved to the stranger's key.

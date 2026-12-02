@@ -578,6 +578,8 @@ archive's rows, or saves its events, before the record. A row the proof did not 
 not refused: nothing on the device depended on it, since the identity was not yet held, and a
 refusal would let whoever stored it first stop the person's restore on that device. A checked
 event keeps only the signatures checked. A checked event that is not stored refuses the record.
+Once the merge of an archive's database has recorded the identity, the restore saves none of the
+events the archive carries in its own key log section over the log the proof checked.
 
 The restore's own early check refuses each case it used to pass unchecked: an archive whose
 payload names no identity while its database holds one, an identity with no key, an identity with
@@ -619,9 +621,14 @@ decision 4 refuses the rotation that would begin it.
 **6. What a backup status may say depends on the kind of device.**
 
 - *A person's device* says "verified" when the archive just written reopens and matches, the
-  stored seed makes the identity's key, and the seed is recorded as a 24-word phrase's: handed to
-  this version, restored here from 24 words, or one whose 24 words were held here and checked
-  against it. A fresh device with the words then opens that archive.
+  stored seed makes the identity's key, and the seed is recorded as a 24-word phrase's. That record
+  is written in four ways and no other: act 1 stores the seed (handed over, or stored by a
+  restore); a restore opened with the 24 words that make the stored seed finds it stored already;
+  those words are given to the device to hold; or the device already holds them when its core
+  starts. The handover trusts the front end that hands the seed over (see "Limits"), and the
+  others take the seed from 24 words or check 24 words against it. A backup does not carry the
+  record, and a restore refuses to write it from an archive, as it refuses the seed's file. A
+  fresh device with the words then opens that archive.
 - *An Identity Agent with owners* cannot open its own backups, and never says it did. Its status
   is "written, not yet opened by an owner" until an owner's device has opened one, and "verified
   by an owner", with the date, from then.
@@ -641,7 +648,8 @@ A person's device whose seed makes its identity's key, and is recorded only as a
 no archive either. That is what an earlier version recorded, when a recovery phrase could be 12
 words, and this version opens an archive with 24 words only. Export and a scheduled run answer
 `words_from_an_earlier_version`, and status says "not backed up" with that reason, until the 24
-words that make the seed are held on the device once.
+words that make the seed are held on the device once. A device that already holds them when this
+version's core starts is settled then, and goes on backing up.
 
 **8. The words are checked where the core can check them.** A phrase is checked against BIP39's
 word list and checksum before anything is derived from it, in the client library and in the core,
@@ -670,9 +678,10 @@ Each says which kind it is.
   design:* the device's Identity Agent data is reset, and it then founds on the seed handed over.
 - **A person's device whose seed an earlier version was handed is not backed up until the 24 words
   that make its seed are held there once** (decision 7). The seed does not show how many words made
-  it. *Accepted by design:* holding the words once settles it. Where the words are 12, nothing this
-  version writes opens with them, and no backup is written. *Accepted by design:* the identity is
-  founded again on 24 words (ADR-061 Amendment 4).
+  it. *Accepted by design:* holding the words once settles it, and a device whose core already
+  holds them is settled when it starts. Where the words are 12, nothing this version writes opens
+  with them, and no backup is written. *Accepted by design:* the identity is founded again on 24
+  words (ADR-061 Amendment 4).
 - **The record that a seed handed over is a 24-word phrase's trusts the front end that handed it
   over,** as the handover itself does. *Accepted by design:* a front end a person runs acts as that
   person, and this version's front end derives a seed from 24 words only.
@@ -723,12 +732,13 @@ Each says which kind it is.
   takes a log whose keys were handed to owners, and backs up only to owners' keys. It also makes a
   seed of its own at its first start and refuses the handover, so a person's seed reaches it only
   by a restore.
-- **A restore writes an archive's files by their paths.** It refuses the root seed's file and the
-  recovery words' files by name, read as Windows reads one (case not told apart, a trailing dot
-  or space dropped), and by the file system's own identity of the file and its folder, so another
-  spelling of either is refused where it exists. *Not tested on Windows:* a short (8.3) name is
-  refused by that identity, which this project runs on macOS and Linux only. *Accepted by design:*
-  a short name of a folder or file that does not exist yet names nothing of the seed's.
+- **A restore writes an archive's files by their paths.** It refuses the root seed's file, the
+  record of where the seed came from, and the recovery words' files by name, read as Windows reads
+  one (case not told apart, a trailing dot or space dropped), and by the file system's own identity
+  of the file and its folder, so another spelling of any of them is refused where it exists. *Not
+  tested on Windows:* a short (8.3) name is refused by that identity, which this project runs on
+  macOS and Linux only. *Accepted by design:* a short name of a folder or file that does not exist
+  yet names nothing of the seed's.
 - **The route that founds a new root beside an old one cannot finish.** *A fix is known and not
   built:* it writes its new root through decision 3.
 - **Wrapping a seed under a Windows machine's hardware is not tested by this project.** *A fix is

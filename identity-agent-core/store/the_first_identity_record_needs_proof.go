@@ -295,9 +295,9 @@ var ErrStoredLogIsNotTheProvedLog = errors.New("the key log stored for this iden
 //
 // Rows of an identity can be in the key log before the identity is recorded:
 // a restore copies its archive's rows first, a restore saves the archive's
-// events first, and a build before this one stored any event as given. None
-// of them was held to the device's rule, which applies once an identity is
-// held. So when the identity is recorded:
+// events first, and a store this build did not write may hold rows of any
+// kind. None of them was held to the device's rule, which applies once an
+// identity is held. So when the identity is recorded:
 //
 //   - a row the proof did not check (another event at a place the proof
 //     covers, or a place it does not) is removed. Nothing on the device
