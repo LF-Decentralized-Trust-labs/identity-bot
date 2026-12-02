@@ -92,6 +92,13 @@ void main() {
     expect(waiting.expiresAt, isNotEmpty);
   });
 
+  test('a measurement a development build did not check is read, and is empty otherwise', () {
+    final unchecked = FoundingAttempt.fromJson(
+        {'attempt_id': 'A', 'state': 'founded', 'unchecked_measurement': 'ab' * 48});
+    expect(unchecked.uncheckedMeasurement, 'ab' * 48);
+    expect(FoundingAttempt.fromJson({'attempt_id': 'B', 'state': 'founded'}).uncheckedMeasurement, isEmpty);
+  });
+
   test('an answer that carries no attempt is thrown with the core\'s words', () async {
     final c = core((r) => http.Response(jsonEncode({'error': 'No such attempt', 'details': 'none here'}), 404), []);
     await expectLater(c.resumeFoundingAttempt('A1'), throwsA(predicate((e) => e.toString().contains('none here'))));

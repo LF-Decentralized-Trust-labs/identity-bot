@@ -21,10 +21,13 @@ import (
 // The answer is the same shape as every other dev/prod split in this system: a
 // SEPARATE TRUST ROOT. A development build signs its report with a development
 // attestation key and a development verifier trusts THAT key; a production build
-// trusts only AMD and so rejects a development report outright. The adopt path is
-// otherwise unchanged — parse, check the binding, refuse a debug report unless
-// this is a dev build, check the measurement, then verify. Only what "verify"
-// trusts differs, which is the one thing that has to.
+// trusts only AMD and so rejects a development report outright. The adopt path
+// runs the same steps in the same order — parse, check the binding, the debug
+// marker, the measurement, then verify — and the build mode decides three of
+// them: a development owner requires the debug marker where production refuses
+// it, it trusts this key as well as AMD's chain, and it accepts this key's report
+// only at the development measurement but an AMD-chained one at any measurement
+// (ADR-043 Amendment 1; see checkTheReport in the server package).
 //
 // TWO THINGS KEEP A DEVELOPMENT REPORT OUT OF PRODUCTION, either sufficient:
 //   - It carries the POLICY debug bit, which a production verifier refuses before
@@ -129,8 +132,8 @@ func GenerateDevSNPReport(value string, measurement []byte) ([]byte, error) {
 }
 
 // VerifyDevSNPReport reports nil when report was signed by the development
-// attestation key. It is the development build's stand-in for the AMD chain
-// check: the only step whose trust root differs between dev and prod.
+// attestation key. A development build tries it before the AMD chain check;
+// a production build never calls it.
 //
 // It intentionally does NOT accept a report unless the signature is the
 // development key's — a report signed by anything else (a real AMD part, a

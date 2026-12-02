@@ -184,7 +184,7 @@ func (s *CoreServer) handleListFoundingAttempts(w http.ResponseWriter, r *http.R
 	if all == nil {
 		all = []store.FoundingAttempt{}
 	}
-	writeJSON(w, map[string]interface{}{"attempts": all, "count": len(all)})
+	writeJSON(w, map[string]interface{}{"attempts": foundingAnswers(all), "count": len(all)})
 }
 
 // handleResumeFoundingAttempt advances an attempt from where it stopped.
@@ -221,7 +221,7 @@ func (s *CoreServer) handleAbandonFoundingAttempt(w http.ResponseWriter, r *http
 		// The machine had committed the founding: it is not given up.
 		status = http.StatusConflict
 	}
-	writeJSONStatus(w, status, a)
+	writeJSONStatus(w, status, foundingAnswer(*a))
 }
 
 // abandonOnceTheMachineIsAsked gives an attempt up only after learning what
@@ -380,7 +380,7 @@ func (s *CoreServer) advanceAndAnswer(w http.ResponseWriter, id string) {
 	case store.AttemptAbandoned:
 		status = http.StatusConflict
 	}
-	writeJSONStatus(w, status, a)
+	writeJSONStatus(w, status, foundingAnswer(*a))
 }
 
 // The reason an attempt carries beside its state, for a screen to switch on:
@@ -466,6 +466,9 @@ func (s *CoreServer) advanceAttempt(a *store.FoundingAttempt) error {
 func (s *CoreServer) foundingStep(a *store.FoundingAttempt) error {
 	var params attemptParams
 	_ = json.Unmarshal([]byte(a.Params), &params)
+	if err := s.checkTheKeptOfferAgain(a, params); err != nil {
+		return err
+	}
 	client := foundingClient()
 	switch a.State {
 	case store.AttemptStarted:
@@ -506,23 +509,22 @@ func (s *CoreServer) takeTheOffer(a *store.FoundingAttempt, params attemptParams
 	} else if err != nil {
 		return wait(reasonWaitingForMachine, "the machine did not offer its keys: %v", err)
 	}
-	accept := s.acceptableMeasurement
-	if len(params.AcceptedMeasurements) > 0 {
-		extra, err := parseMeasurements(params.AcceptedMeasurements)
-		if err != nil {
-			return refuse(reasonUnreadableMeasurement, "unreadable measurement: %v", err)
-		}
-		accept = s.acceptableOrOwnerNamed(extra)
+	accept, err := s.acceptableFor(params)
+	if err != nil {
+		return err
 	}
-	if err := checkOfferBeforeAnchoring(offer, accept, s.verifySNPChain); errors.Is(err, secureenclave.ErrChainUnavailable) {
+	report, measurementNotChecked, err := checkTheOffersReport(offer, accept, s.verifySNPChain)
+	if errors.Is(err, secureenclave.ErrChainUnavailable) {
 		// Nothing is known yet: the service that says whether the proof is
 		// genuine did not answer. Resumed later, with the same owner identity.
 		return wait(reasonWaitingForAttestation, "%v", err)
 	} else if err != nil {
 		return refuse(reasonAttestationRefused, "%v", err)
 	}
-	raw, _ := json.Marshal(offer)
-	a.Offer, a.ExchangeID, a.State = string(raw), offer.ExchangeID, store.AttemptOffered
+	kept := keptOfferOf(offer, report, measurementNotChecked)
+	raw, _ := json.Marshal(kept)
+	a.Offer, a.ExchangeID, a.State, a.UncheckedMeasurement = string(raw), offer.ExchangeID, store.AttemptOffered,
+		kept.UncheckedMeasurement
 	return nil
 }
 

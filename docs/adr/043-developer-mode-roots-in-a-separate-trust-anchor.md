@@ -2,6 +2,7 @@
 
 **Status:** Accepted — core mechanism implemented (see *What is shipped, and what is still to build*).
 **Date:** 2026-10-18 (status updated 2026-10-19)
+**Amended:** 2026-12-01: a development owner checks a machine launched for development on real sealed hardware against the hardware vendor's chain as well as the development root, and accepts it at any measurement, saying so; neither realm's owner founds on the other's machine (§2, §3; see "Amendment 1" at the end)
 **Relates to:** ADR-011 (build versioning: development vs release builds), ADR-027 (hardware-gated signing key custody), ADR-028 (reporting what a machine can protect a key with), ADR-042 (how an Identity Agent is reached; the confidential-VM substrate)
 
 ## Context
@@ -42,9 +43,13 @@ legibility; it is **not** the boundary. The boundary is the trust anchor.
 
 ### 2. Dev and prod are rooted in separate trust anchors; each trusts only its own
 
-A production verifier carries production roots only; a development verifier carries development roots only. A
-dev-rooted peer, credential, or measurement is therefore simply not in a prod verifier's trust set, and vice
-versa — independent of any field anyone reports. Because the anchors are disjoint, a recompiled public-source
+A production verifier carries production roots only, and refuses a machine attestation that carries the
+hardware's debug marker. A development verifier carries the development roots, and the hardware vendor's
+root only for a machine attestation that carries the debug marker, so a development machine on real
+hardware is checked the real way; it accepts a development-root report only at the development measurement
+(Amendment 1). So neither realm's owner founds on the other's machine: a dev-rooted peer, credential, or
+measurement is simply not in a prod verifier's trust set, and a machine launched for production is not in a
+dev verifier's — independent of any field anyone reports. Because the anchors are disjoint, a recompiled public-source
 build claiming `MODE=prod` still presents a dev-rooted (or no) credential, and production rejects it on the
 credential, not on the claim. Verification fails closed.
 
@@ -55,8 +60,10 @@ credential, not on the claim. Verification fails closed.
   lets functional flows run on a developer's own machine.
 - **Debug-attested** — on a confidential VM with a hardware root (ADR-042's substrate). Real attestation
   flows, but with the hardware's debug marker set, which a production verifier rejects; the build additionally
-  uses a dev measurement allowlist and a dev signing identity. This keeps the attestation-*verification* code
-  path exercised in development instead of only in production.
+  uses a dev signing identity. Such a machine's measurement is not checked against a list: a development
+  owner accepts its report at any measurement once it chains to the hardware vendor, and its answer says
+  the measurement was not checked (Amendment 1). This keeps the attestation-*verification* code path
+  exercised in development instead of only in production.
 
 ### 4. Non-interoperability holds at every layer — peer, service, and data at rest
 
@@ -118,7 +125,9 @@ The core mechanism this ADR decides is now implemented in the core. Shipped:
   `buildmode.IsDev()` and logged loudly. Debug-attested introduces a **dev attestation root**
   (`secureenclave/snp_dev_attestation.go`): a dev build generates a structurally-real SNP report with the
   debug bit set, signed by a development attestation key the dev verifier trusts and a production verifier
-  rejects (round-trip and prod-rejects-dev tests in `server/snp_dev_adopt_test.go`).
+  rejects (round-trip and prod-rejects-dev tests in `server/snp_dev_adopt_test.go`). A dev verifier also
+  checks a report that carries the debug marker against the hardware vendor's chain, exactly as production
+  checks a report, and refuses one without the marker (Amendment 1).
 - **Authorisation does not differ by mode.** Who may do what — a controller's
   requests, an AI agent's capability calls — is decided identically in a dev and a
   prod build (ADR-050). The mode relaxes attestation and the gates that rest on it,
@@ -133,3 +142,59 @@ single-input build-and-deploy pipeline and standing development-scoped infrastru
 tunnels, update channel — deployment concerns, §4 service layer); per-mode data-at-rest sealing bound to
 the hardware guest policy, provable only on sealed hardware (§4 data-at-rest layer); authenticated
 provisioning (§6); and the visible development marker on mobile.
+
+## Amendment 1 (2026-12-01): a development owner checks real hardware by the vendor's chain
+
+**What changed.** Section 2 said a development verifier carries development roots only, and section 3
+said a debug-attested development build uses a development measurement allowlist. Both are corrected in
+place. When a development owner checks a machine's attestation report, before founding on it or at a
+restore's look, it now:
+
+- refuses a report without the hardware's debug marker, as `launched_as_production`. A machine should be
+  launched with the marker for development and never for production (the limit below says what follows
+  when a launcher does otherwise), and a development-root report always carries it;
+- tries the development attestation root first, which needs no network. A report that root signed is
+  accepted only at the development measurement, whatever the owner's list says;
+- otherwise checks the report against the hardware vendor's chain, exactly as a production owner does:
+  the same verifier, the same time limit, and the same answer when the vendor's certificate service does
+  not respond, which is to wait, never to accept;
+- accepts a report that chains to the vendor at any measurement. The owner's answer says so, and keeps
+  saying so: every answer about the founding attempt carries `unchecked_measurement`, the measurement in
+  hex, and a restore's look carries `measurement_not_checked`. The owner also logs it.
+
+A production owner is unchanged: it refuses the debug marker and a measurement it has not accepted. So a
+production owner accepts only a machine launched for production, and a development owner only one
+launched for development, or the development root's own report: section 4's refusal between the realms
+holds for founding and restoring too. A machine's side is unchanged: on sealed hardware it offers the
+hardware's report in either build mode, and a development machine without one offers the development
+report.
+
+**Why.** A machine on real sealed hardware is attested by whatever launched it, against the hardware
+vendor's chain and its expected launch measurement, before anybody may found on it. A development machine
+there must therefore keep offering its hardware report, and a development owner, which trusted only the
+development root, could not found on it at all. A development owner must be able to check that report.
+
+**What this protects against, and what it does not.**
+
+- *The measurement of a development machine on real hardware is not checked against any list.* Accepted
+  by design. A development build's own attestation root is public in the source, so anybody can produce a
+  report a development owner accepts, at the development measurement; a development owner never had a
+  measurement guarantee to lose, and accepting any measurement the vendor's chain vouches for gives up
+  nothing further. The owner's answer states it, so a person sees it.
+- *The debug marker is set by whoever launches the machine, not by the software inside it.* A machine
+  running a production build, launched with the marker by a careless or hostile launcher, is founded by a
+  development owner, and its memory is open to whoever runs the hardware. A production owner refuses it.
+  A known fix, not yet built: the machine's build mode bound into what it offers and checked by both
+  sides, so a development owner refuses a production build however it was launched.
+
+**This is a fact of the binary.** Which of the two an owner does is decided by the build mode, which is
+fixed when the binary is built (section 1). No environment variable, setting or request field changes
+it. What a data directory or database holds does not change it either: a founding attempt kept part way
+is checked again by the core that resumes it before that core acts on it. Before the owner identity
+anchors the founding, everything is checked again under the running build's rules, the vendor's chain
+included immediately before anchoring, and one that no longer passes is refused before anything is
+sent to the machine. After it anchors, what distinguishes the two builds is checked again (the report's
+binding and the debug marker); one that fails is held, nothing given up, until the person abandons it,
+which asks the machine first. The tests that
+pin this read the mode's own source, and start a production core on a directory a development core
+wrote, with every related setting at its most permissive and founding attempts kept in every state.

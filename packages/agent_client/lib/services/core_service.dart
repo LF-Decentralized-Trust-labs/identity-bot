@@ -3973,6 +3973,7 @@ class FoundingAttempt {
     this.ownerAid = '',
     this.standing = '',
     this.expiresAt = '',
+    this.uncheckedMeasurement = '',
   });
 
   final String id;
@@ -4006,6 +4007,12 @@ class FoundingAttempt {
   /// When a prepared founding expires, while it waits for its commit.
   final String expiresAt;
 
+  /// The machine's launch measurement, in hex, where a development build
+  /// founded on it without the measurement being on any list (the report
+  /// chained to the hardware vendor, so its software was not checked). Empty
+  /// otherwise, and always in a production build, which refuses instead.
+  final String uncheckedMeasurement;
+
   bool get hasEnded => const {'founded', 'refused', 'expired', 'abandoned'}.contains(state);
   bool get needsAnUpdate => reason == 'update_needed';
 
@@ -4022,5 +4029,6 @@ class FoundingAttempt {
         ownerAid: (json['owner_aid'] ?? '') as String,
         standing: (json['standing'] ?? '') as String,
         expiresAt: (json['expires_at'] ?? '') as String,
+        uncheckedMeasurement: (json['unchecked_measurement'] ?? '') as String,
       );
 }
