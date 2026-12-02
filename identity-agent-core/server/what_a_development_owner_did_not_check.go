@@ -12,11 +12,11 @@ type keptOffer struct {
 	UncheckedMeasurement string `json:"unchecked_measurement,omitempty"`
 }
 
-// keptOfferOf is offer with what the check of its report, report, did not
-// check.
-func keptOfferOf(offer *pairingBeginResponse, report *secureenclave.ParsedReport) keptOffer {
+// keptOfferOf is offer with the measurement of its report, report, where the
+// check of it said the measurement went unchecked (measurementNotChecked).
+func keptOfferOf(offer *pairingBeginResponse, report *secureenclave.ParsedReport, measurementNotChecked bool) keptOffer {
 	kept := keptOffer{pairingBeginResponse: offer}
-	if report != nil && report.MeasurementNotChecked {
+	if report != nil && measurementNotChecked {
 		kept.UncheckedMeasurement = report.MeasurementHex()
 	}
 	return kept

@@ -893,15 +893,15 @@ func TestTheCheckItselfSaysAMeasurementWentUnchecked(t *testing.T) {
 	vendor.checks(owner)
 	asked := 0
 	listChangesDuringTheCheck := func([]byte) bool { asked++; return asked > 1 }
-	report, err := checkTheOffersReport(offer, listChangesDuringTheCheck, owner.verifySNPChain)
+	report, notChecked, err := checkTheOffersReport(offer, listChangesDuringTheCheck, owner.verifySNPChain)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !report.MeasurementNotChecked || keptOfferOf(offer, report).UncheckedMeasurement == "" {
+	if !notChecked || keptOfferOf(offer, report, notChecked).UncheckedMeasurement == "" {
 		t.Fatal("the check accepted an unlisted measurement and did not say so")
 	}
-	listed, err := checkTheOffersReport(offer, func([]byte) bool { return true }, owner.verifySNPChain)
-	if err != nil || listed.MeasurementNotChecked {
+	_, listedNotChecked, err := checkTheOffersReport(offer, func([]byte) bool { return true }, owner.verifySNPChain)
+	if err != nil || listedNotChecked {
 		t.Fatalf("a listed measurement was said to be unchecked: %v", err)
 	}
 }
