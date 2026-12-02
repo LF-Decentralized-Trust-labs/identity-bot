@@ -3,6 +3,7 @@ package backup
 import (
 	"bytes"
 	"errors"
+	"identity-agent-core/devicekind"
 	"testing"
 
 	"identity-agent-core/secureenclave"
@@ -22,6 +23,7 @@ func anOwnedService(t *testing.T) (*Service, string) {
 	aFoundedIdentity(t, st)
 	t.Cleanup(func() { st.Close() })
 	svc := NewService(dir, st)
+	svc.Kind = devicekind.Machine
 	// The machine's own root seed, which it signs its archives with, kept the
 	// way the server's tests keep one.
 	restoreCap := secureenclave.UseCapabilityDetector(func() secureenclave.Capability {
@@ -29,7 +31,7 @@ func anOwnedService(t *testing.T) (*Service, string) {
 	})
 	restoreWrap := secureenclave.UseSeedWrapper(seedwraptest.Wrapper{Works: true})
 	t.Cleanup(func() { restoreWrap(); restoreCap() })
-	if err := secureenclave.StoreDeviceLocalSeed(dir, bytes.Repeat([]byte{9}, 64)); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(dir, bytes.Repeat([]byte{9}, 64)); err != nil {
 		t.Fatal(err)
 	}
 	ownerSeed, _ := MnemonicToBIP39Seed(testMnemonic, "")
@@ -128,10 +130,20 @@ func TestAMachineThatBecameOwnedSendsAFreshFullArchive(t *testing.T) {
 	machineSeed := EncodeB64(bytes.Repeat([]byte{6}, 64))
 	tiers := []string{TierCritical}
 
+	// The archive an earlier build wrote while the machine had no owner,
+	// opened by its own seed. No such archive is written any more
+	// (ErrNothingElseCouldOpenIt), so it is written here as a device that
+	// may write with its seed does, to leave the destination as that build
+	// left it.
+	if _, err := svc.exportWithReason("", machineSeed, "", "", tiers, "daily_timer"); !errors.Is(err, ErrNothingElseCouldOpenIt) {
+		t.Fatalf("a machine with no owner wrote an archive only it could open: %v", err)
+	}
+	svc.Kind, svc.TheSeedMakesTheIdentitysKey = devicekind.PersonsDevice, func() bool { return true }
 	before, err := svc.exportWithReason("", machineSeed, "", "", tiers, "daily_timer")
 	if err != nil || OnlyOwnersCanOpen(before.Manifest) {
-		t.Fatalf("an unowned machine should seal with its own seed: %v", err)
+		t.Fatalf("the archive from before it was owned: %v", err)
 	}
+	svc.Kind, svc.TheSeedMakesTheIdentitysKey = devicekind.Machine, nil
 
 	cfg, _ = svc.LoadConfig()
 	cfg.SealToPublicKeysB64 = owners

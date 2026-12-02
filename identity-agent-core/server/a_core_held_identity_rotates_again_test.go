@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/ed25519"
 	"encoding/json"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -29,7 +30,7 @@ func TestACoreHeldIdentityRotatesAgain(t *testing.T) {
 		KeriDriver: keriengine.New()}
 	endsItsBackgroundWork(t, s)
 	s.engineSigns()
-	root, err := ensureRootSeed(dir)
+	root, err := seedwraptest.AStartedMachinesSeed(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

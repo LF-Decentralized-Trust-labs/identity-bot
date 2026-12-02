@@ -1,6 +1,10 @@
 package recovery
 
-import "errors"
+import (
+	"errors"
+
+	"identity-agent-core/foundingproof"
+)
 
 // The codes of the refusals a front end has to tell apart from others that
 // share a status. They ride in an HTTP error body's "code" field beside the
@@ -23,6 +27,15 @@ const (
 	// CodeIncrementalBackup is an archive holding only what changed since the
 	// last backup, which cannot be restored on its own.
 	CodeIncrementalBackup = "incremental_backup"
+	// CodeSeedDoesNotMakeThisKey is a restore whose root seed is not shown to
+	// make its identity's key (foundingproof.Code).
+	CodeSeedDoesNotMakeThisKey = foundingproof.Code
+	// CodeNotOnThisKindOfDevice is a restore whose root seed this kind of
+	// device does not take.
+	CodeNotOnThisKindOfDevice = "not_on_this_kind_of_device"
+	// CodeADifferentSeedIsHeld is a restore onto a device that holds a root
+	// seed other than the archive's, which the restore does not replace.
+	CodeADifferentSeedIsHeld = "a_different_root_seed_is_established"
 )
 
 // RefusalCode names the refusal err is, in the words above, or is empty when
@@ -35,7 +48,15 @@ func RefusalCode(err error) string {
 	var held *ErrHeldForDuress
 	var window *ErrCancelWindowActive
 	var words *ErrWordsDoNotOpen
+	var kind *ErrNotOnThisKindOfDevice
+	var different *ErrADifferentSeedIsHeld
 	switch {
+	case errors.Is(err, foundingproof.ErrSeedDoesNotMakeThisKey):
+		return CodeSeedDoesNotMakeThisKey
+	case errors.As(err, &kind):
+		return CodeNotOnThisKindOfDevice
+	case errors.As(err, &different):
+		return CodeADifferentSeedIsHeld
 	case errors.As(err, &held):
 		return CodeHeldForDuress
 	case errors.As(err, &window):

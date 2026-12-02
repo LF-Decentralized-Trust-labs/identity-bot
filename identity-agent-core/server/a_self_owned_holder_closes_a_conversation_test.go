@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -28,7 +29,7 @@ func (k anEd25519Key) Sign(d []byte) ([]byte, error) { return ed25519.Sign(k.pri
 // no Identity Agent that has an owner of its own gives the same.
 func TestTheHolderOfASelfOwnedAgentClosesAndStandsAsOwner(t *testing.T) {
 	s := agentWithDerivedIdentity(t)
-	rootSeed, err := ensureRootSeed(s.DataDir)
+	rootSeed, err := seedwraptest.AStartedMachinesSeed(s.DataDir)
 	if err != nil {
 		t.Fatal(err)
 	}

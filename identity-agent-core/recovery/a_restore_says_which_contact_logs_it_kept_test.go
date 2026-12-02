@@ -42,7 +42,7 @@ func TestARestoreSaysHowManyContactLogsItKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	var kept int
-	if err := NewService(newDir, newStore, nil).applyPayloadReporting(payload, &kept); err != nil {
+	if err := aServiceOnAPersonsDevice(newDir, newStore, nil).applyPayloadReporting(payload, &kept); err != nil {
 		t.Fatalf("the restore failed: %v", err)
 	}
 	if kept != 1 {

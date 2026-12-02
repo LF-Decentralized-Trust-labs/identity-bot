@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"identity-agent-core/buildmode"
+	"identity-agent-core/devicekind"
 	"identity-agent-core/internal/jsonreply"
 	"identity-agent-core/secureenclave"
 )
@@ -38,12 +39,23 @@ func writeRootSeedRefused(w http.ResponseWriter, detail string) {
 // refuseIfRootSeedRefused answers 412 with the refusal body when err is the
 // root-seed refusal, and reports whether it did.
 //
-// The refusal comes out of ensureRootSeed on any path that needs key material
+// The refusal comes out of reading the root seed on any path that needs key material
 // (pairing a non-root computer, minting an owner or pairwise identity). Left to
 // each caller's own error branch it surfaced as an untyped 500 or 503, which a
 // client cannot tell from a fault. Same status and body as
 // refuseIfThisComputerMayNotFound, so a client handles one shape.
+//
+// It also answers the other reason no key could be made: no root seed is
+// stored here. Nothing makes one for a route that needs it, so that is a
+// refusal with its own code (no_root_seed), 409, and never a fault.
 func refuseIfRootSeedRefused(w http.ResponseWriter, err error) bool {
+	if isNoRootSeed(err) {
+		jsonreply.Write(w, http.StatusConflict, ErrorResponse{
+			Error:   "No root seed is stored here",
+			Details: err.Error(),
+			Code:    noRootSeedCode})
+		return true
+	}
 	if !secureenclave.IsRootSeedRefusal(err) {
 		return false
 	}
@@ -64,6 +76,17 @@ func refuseIfRootSeedRefused(w http.ResponseWriter, err error) bool {
 // Placed before anything is read or generated, so a machine that may not found
 // never produces key material it would then have to throw away.
 func (s *CoreServer) refuseIfThisComputerMayNotFound(w http.ResponseWriter) bool {
+	// A front end only founds nothing and holds no identity: it reaches an
+	// Identity Agent kept elsewhere (the_kind_of_device_is_declared_before_start.go).
+	if s.deviceKind() == devicekind.FrontEndOnly {
+		jsonreply.Write(w, http.StatusConflict, ErrorResponse{
+			Error: "an identity cannot be created on this computer",
+			Details: "this Identity Agent's core runs as a front end only, which holds no root seed and founds " +
+				"nothing. An identity is founded on a person's device or on a machine that waits to be owned, " +
+				"and the kind is declared before the core starts (" + devicekind.EnvVar + ")",
+			Code: codeNotOnThisKindOfDevice})
+		return true
+	}
 	v := secureenclave.MayFoundAnIdentityHere(s.DataDir)
 	if secureenclave.FoundingPermitted(v, buildmode.IsDev()) {
 		// WHERE IT RUNS IS NOT ENOUGH; THE ROOT SEED HAS TO BE ABLE TO BE

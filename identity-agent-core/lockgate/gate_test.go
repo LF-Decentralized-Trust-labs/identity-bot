@@ -49,7 +49,7 @@ func (r *rig) result(score int) ProviderResult {
 func (r *rig) storeSeed() []byte {
 	r.t.Helper()
 	seed := bytes.Repeat([]byte{7}, 32)
-	if err := secureenclave.StoreIdentityRootSeed(r.dir, seed); err != nil {
+	if _, err := secureenclave.StoreIdentityRootSeed(r.dir, seed); err != nil {
 		r.t.Fatal(err)
 	}
 	return seed

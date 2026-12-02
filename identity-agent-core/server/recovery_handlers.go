@@ -157,12 +157,13 @@ func (s *CoreServer) recoveryService() *recovery.Service {
 		s.RecoveryService.GiveTheOwnersTheVolume = s.addVolumeRecovery
 		s.RecoveryService.CheckWitnessedLog = s.checkTheWitnessedLogBeforeARestore
 		s.RecoveryService.AdoptWitnessedLog = s.adoptTheWitnessedLog
-		s.RecoveryService.OwnKeyFrom = func(identity *store.IdentityState, seed []byte) error {
-			if !seedMakesKey(identity, seed) {
-				return errKeyElsewhere
-			}
-			return nil
+		s.RecoveryService.Kind = s.deviceKind()
+		s.RecoveryService.SetAsideWhatThisMachinesSeedMade = s.setAsideWhatThisMachinesSeedMade
+		s.RecoveryService.TheRestoreIsLive = func(string) {
+			s.giveUpWhatWasSetAside()
+			s.theRelayNoLongerWaits()
 		}
+		s.RecoveryService.TheRestoreWasPutBack = func(string) { s.takeUpWhatWasSetAside() }
 		s.RecoveryService.RotationReceipted = s.restoredRotationIsReceipted
 		s.RecoveryService.TheRootSeedChanged = func() {
 			if s.Vault != nil {
@@ -847,6 +848,13 @@ func statusForActivateError(err error) int {
 	}
 	if secureenclave.IsRootSeedRefusal(err) {
 		return http.StatusPreconditionFailed
+	}
+	// This device does not take this restore: it is the wrong kind of device,
+	// it holds a root seed the restore does not replace, or the archive's
+	// seed does not make its identity's key. Each has its code.
+	switch recovery.RefusalCode(err) {
+	case recovery.CodeNotOnThisKindOfDevice, recovery.CodeADifferentSeedIsHeld, recovery.CodeSeedDoesNotMakeThisKey:
+		return http.StatusConflict
 	}
 	switch err.(type) {
 	case *recovery.ErrCancelWindowActive:

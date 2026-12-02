@@ -205,7 +205,7 @@ func TestOnlyTheOwnerReachesThePhraseMovedTo(t *testing.T) {
 func TestAPairedComputerRefusesToHoldThePhrase(t *testing.T) {
 	s := agentWithNoIdentity(t)
 	seedwraptest.ThisMachineCannot(t, secureenclave.Capability{Status: secureenclave.Usable, Kind: secureenclave.KindTPM2}, true)
-	if err := s.DataStore.SaveIdentity(store.IdentityState{
+	if err := store.RecordAFixtureIdentity(s.DataStore, store.IdentityState{
 		AID: "EThisComputersOwnIdentity", PublicKey: "DItsOwnKey",
 	}); err != nil {
 		t.Fatal(err)

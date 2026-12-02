@@ -77,6 +77,10 @@ var pairingOnce struct {
 // instance has been paired it stops answering, because by then there is an
 // owner and this is no longer the only way in.
 func (s *CoreServer) handleProvisioningPairing(w http.ResponseWriter, r *http.Request) {
+	// A machine offers itself to be owned. A person's device is never offered.
+	if s.refuseOnAPersonsDevice(w, "offering this Identity Agent to be owned") {
+		return
+	}
 	// Already has an identity? Then it has been paired, and an unauthenticated
 	// caller has no business here any more.
 	if s.DataStore != nil {

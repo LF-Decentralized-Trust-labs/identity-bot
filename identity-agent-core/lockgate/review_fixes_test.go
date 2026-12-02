@@ -151,7 +151,7 @@ func TestAProfileThatMustBeGatedRefusesASeedWhileItHasNoGate(t *testing.T) {
 	t.Cleanup(Install())
 	dir := t.TempDir()
 	Require(dir)
-	err := secureenclave.StoreIdentityRootSeed(dir, make([]byte, 32))
+	_, err := secureenclave.StoreIdentityRootSeed(dir, make([]byte, 32))
 	if err == nil || !strings.Contains(err.Error(), "gate") {
 		t.Fatalf("a seed was stored with no gate: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestAProfileThatMustBeGatedRefusesASeedWhileItHasNoGate(t *testing.T) {
 	if err := s.Found(); err != nil {
 		t.Fatal(err)
 	}
-	if err := secureenclave.StoreIdentityRootSeed(dir, make([]byte, 32)); err != nil {
+	if _, err := secureenclave.StoreIdentityRootSeed(dir, make([]byte, 32)); err != nil {
 		t.Fatalf("once gated it stores: %v", err)
 	}
 }
@@ -185,7 +185,7 @@ func TestAGateThatCouldNotBeFoundedAtStartIsFoundedWhenTheHostIsRegistered(t *te
 	if err := s.Found(); !errors.Is(err, ErrHardwareLayerMissing) {
 		t.Fatalf("founding with no host should fail, got %v", err)
 	}
-	if err := secureenclave.StoreIdentityRootSeed(dir, make([]byte, 32)); err == nil {
+	if _, err := secureenclave.StoreIdentityRootSeed(dir, make([]byte, 32)); err == nil {
 		t.Fatal("a seed was stored with no host and no gate")
 	}
 	if s.P.Gated() {
@@ -195,7 +195,7 @@ func TestAGateThatCouldNotBeFoundedAtStartIsFoundedWhenTheHostIsRegistered(t *te
 	// The app registers its host.
 	restore := secureenclave.UseSeedWrapper(seedwraptest.Wrapper{Works: true})
 	t.Cleanup(restore)
-	if err := secureenclave.StoreIdentityRootSeed(dir, make([]byte, 32)); err != nil {
+	if _, err := secureenclave.StoreIdentityRootSeed(dir, make([]byte, 32)); err != nil {
 		t.Fatalf("the store did not retry the founding: %v", err)
 	}
 	if !s.P.Gated() || s.State() != StateOpen {

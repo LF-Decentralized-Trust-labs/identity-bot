@@ -11,7 +11,7 @@ import (
 // The root seed of an identity is what the person's recovery phrase
 // reproduces. Whoever copies it becomes that identity, permanently, with
 // nothing to detect it and no rotation that undoes it. The device-local seed
-// EnsureRootSeed makes for a machine belongs to nobody and is recovered from
+// MakeThisMachinesOwnSeed makes for a machine belongs to nobody and is recovered from
 // that machine's own backup.
 //
 // They used to go through one function that quietly fell back to a plain
@@ -22,7 +22,8 @@ import (
 //   - StoreIdentityRootSeed — the person's root. Refuses, before writing
 //     anything, unless this machine can protect it; and can never produce the
 //     plaintext envelope outside a development build.
-//   - StoreDeviceLocalSeed — the machine's own. May be stored unwrapped.
+//   - storeDeviceLocalSeed — the machine's own, written by the two acts that
+//     make or replace it. May be stored unwrapped in a development build.
 //
 // The check lives here rather than in each caller because a check in the
 // caller is a convention, and the root-seed route was the only one that kept it.
@@ -156,18 +157,6 @@ func CheckRootSeedMayLiveHere(dataDir string) error {
 		reason = "key hardware is usable but " + whyNotWrappedAt(dataDir)
 	}
 	return cannotLiveHere(cap, reason)
-}
-
-// StoreIdentityRootSeed persists a person's root seed. It refuses, having
-// written nothing, where the machine cannot protect it; and outside a
-// development build it cannot write the plaintext envelope at all.
-func StoreIdentityRootSeed(dataDir string, seed []byte) error {
-	if err := CheckRootSeedMayLiveHere(dataDir); err != nil {
-		return err
-	}
-	// Production: a wrapper is mandatory, so the check inside storeSeed is a
-	// second, independent lock on the same door.
-	return storeSeedAs(dataDir, seed, platformSeedWrapper(), !isDevBuild(), holderIdentity)
 }
 
 // IsRootSeedRefusal reports whether err is the refusal above.

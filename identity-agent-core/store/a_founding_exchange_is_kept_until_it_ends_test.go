@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"errors"
+	"identity-agent-core/foundingproof"
 	"os"
 	"path/filepath"
 	"testing"
@@ -135,10 +136,22 @@ func TestACommittedExchangeKeepsOnlyItsIdentifierAndState(t *testing.T) {
 	ev := EventRecord{AID: "EM", SequenceNumber: 0, EventType: "icp", EventJSON: "{}", PublicKey: "DK",
 		RawBytesB64: "cmF3", CesrSignature: "AAsig", Timestamp: "2026-11-30T00:00:00Z"}
 	id := IdentityState{AID: "EM", PublicKey: "DK", EventCount: 1, DerivationIndex: 3000001, FoundingSalt: testSalt}
-	if err := s.CommitFoundingExchange("X1", ev, id, `[{"owner":"log"}]`); err != nil {
+	proof := foundingproof.OfAFixture(id.AID, id.PublicKey, "", id.DerivationIndex, 0, id.FoundingSalt, false)
+	// Without proof that this machine's seed makes the founding's key, the
+	// commit keeps nothing.
+	if err := s.CommitFoundingExchange("X1", ev, id, `[{"owner":"log"}]`, foundingproof.Proof{}); !errors.Is(err, foundingproof.ErrSeedDoesNotMakeThisKey) {
+		t.Fatalf("a founding was committed with no proof: %v", err)
+	}
+	if got, _ := s.GetIdentity(); got != nil {
+		t.Fatal("a commit refused for want of proof recorded an identity")
+	}
+	if live, err := s.LiveFoundingExchange(); err != nil || live.State != ExchangePrepared {
+		t.Fatalf("a commit refused for want of proof moved the exchange: %v %v", live, err)
+	}
+	if err := s.CommitFoundingExchange("X1", ev, id, `[{"owner":"log"}]`, proof); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CommitFoundingExchange("X1", ev, id, ""); !errors.Is(err, ErrExchangeMoved) {
+	if err := s.CommitFoundingExchange("X1", ev, id, "", proof); !errors.Is(err, ErrExchangeMoved) {
 		t.Fatalf("an exchange was committed twice: %v", err)
 	}
 	if ended, err := s.EndFoundingExchange("X1"); err != nil || ended.State != ExchangeCommitting {

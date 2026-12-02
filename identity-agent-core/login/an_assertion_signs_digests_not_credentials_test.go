@@ -1,10 +1,9 @@
 package login
 
 import (
+	"identity-agent-core/secureenclave/seedwraptest"
 	"strings"
 	"testing"
-
-	"identity-agent-core/secureenclave"
 )
 
 // ADR-071. The assertion a person's Identity Agent signs names each credential
@@ -18,7 +17,7 @@ func TestAnAssertionSignsTheDigestsOfTheCredentialsAndTheCredentialsTravelBeside
 	h := &Handler{Store: store, DevRelay: "http://127.0.0.1:8765", dataDir: t.TempDir()}
 	root := make([]byte, 64)
 	copy(root, "testrootseedforhdderivationtestonly0000000000000000000000000000")
-	if err := secureenclave.StoreDeviceLocalSeed(h.dataDir, root); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(h.dataDir, root); err != nil {
 		t.Fatal(err)
 	}
 	const body = "SECRET-CREDENTIAL-BODY"

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"identity-agent-core/devicekind"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -81,7 +82,7 @@ func aCoreThatHoldsItsKey(t *testing.T) *CoreServer {
 func anOwnedMachine(t *testing.T) (s *CoreServer, ownerSeed []byte) {
 	t.Helper()
 	s = aCoreThatHoldsItsKey(t)
-	if _, err := ensureRootSeed(s.DataDir); err != nil {
+	if _, err := seedwraptest.AStartedMachinesSeed(s.DataDir); err != nil {
 		t.Fatal(err)
 	}
 	foundedHere(t, s)
@@ -112,6 +113,7 @@ func anOwnedMachine(t *testing.T) (s *CoreServer, ownerSeed []byte) {
 func aPersonsOwnIdentity(t *testing.T) *CoreServer {
 	t.Helper()
 	s := aCoreThatHoldsItsKey(t)
+	s.kind = devicekind.PersonsDevice
 	// The root-seed route asks this machine's own key protection, which a
 	// test cannot rely on: a container reports hardware it cannot use. It
 	// answers as a machine that can protect the seed.
@@ -184,11 +186,39 @@ func aScheduledArchive(t *testing.T, s *CoreServer, ownerSeed []byte) []byte {
 	return got[len(got)-1]
 }
 
-// aFreshMachine is a new Identity Agent as it starts: built by New, with an
-// empty store, on a machine able to hold a root seed.
+// aFreshMachine is a new Identity Agent as a machine that waits to be owned
+// starts: built by New, with an empty store, on a machine able to hold a root
+// seed, and holding the seed it makes for itself the first time it starts.
 func aFreshMachine(t *testing.T) *CoreServer {
 	t.Helper()
-	s, err := New(Config{DataDir: t.TempDir(), Port: 0, EntityType: "individual", LocalOwnerSecret: testOwnerSecret})
+	s := aFreshCoreOfKind(t, devicekind.Machine)
+	if err := s.aMachineMakesItsOwnSeedAtItsFirstStart(); err != nil {
+		t.Fatal(err)
+	}
+	own, err := secureenclave.LoadRootSeed(s.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	theSeedAFreshMachineMade[s] = own
+	t.Cleanup(func() { delete(theSeedAFreshMachineMade, s) })
+	return s
+}
+
+// theSeedAFreshMachineMade is the root seed each fresh machine made for
+// itself, so a test can tell that a refused restore left it in place.
+var theSeedAFreshMachineMade = map[*CoreServer][]byte{}
+
+// aFreshPersonsDevice is a new Identity Agent as a person's device starts it:
+// built by New, with an empty store, holding no root seed.
+func aFreshPersonsDevice(t *testing.T) *CoreServer {
+	t.Helper()
+	return aFreshCoreOfKind(t, devicekind.PersonsDevice)
+}
+
+func aFreshCoreOfKind(t *testing.T, kind devicekind.Kind) *CoreServer {
+	t.Helper()
+	s, err := New(Config{DataDir: t.TempDir(), Port: 0, EntityType: "individual", LocalOwnerSecret: testOwnerSecret,
+		DeviceKind: kind})
 	if err != nil {
 		t.Skipf("a core could not be started: %v", err)
 	}
@@ -453,8 +483,16 @@ func TestAnOwnedMachineRestoredOnAFreshStoreIsTheSameIdentityAgent(t *testing.T)
 	if len(st.SetAgainAfterRestore) != 0 {
 		t.Fatalf("given its destination and schedule again, status still asks for %v", st.SetAgainAfterRestore)
 	}
-	if st.LastVerifiedAt == "" || st.VerifiedBy != backup.VerifiedByContentKeyAtCreation {
-		t.Fatalf("the next archive was verified at %q by %q", st.LastVerifiedAt, st.VerifiedBy)
+	// This machine was restored by an owner whose own key opened its backup,
+	// so its status says an owner has opened one, and when. It never says it
+	// verified a backup itself.
+	if st.OwnersCheck == nil || st.OwnersCheck.State != backup.VerifiedByAnOwner || st.OwnersCheck.At == "" ||
+		st.LastVerifiedAt != st.OwnersCheck.At || st.VerifiedBy != backup.VerifiedByAnOwnersDevice {
+		t.Fatalf("the restored machine's status: owners' check %+v, verified at %q by %q",
+			st.OwnersCheck, st.LastVerifiedAt, st.VerifiedBy)
+	}
+	if len(st.History) == 0 || st.History[0].Verified || !st.History[0].CheckedAtCreation {
+		t.Fatalf("the next archive is recorded as %+v", st.History)
 	}
 }
 
@@ -468,7 +506,18 @@ func theStoreIsEmpty(t *testing.T, s *CoreServer) {
 	if id, _ := s.DataStore.GetIdentity(); id != nil {
 		t.Fatalf("an identity was written: %+v", id)
 	}
-	if _, err := secureenclave.LoadRootSeed(s.DataDir); !errors.Is(err, secureenclave.ErrNoRootSeed) {
+	// No root seed was written: a person's device still holds none, and a
+	// machine still holds the one it made for itself when it started, with
+	// nothing that seed made set aside.
+	held, err := secureenclave.LoadRootSeed(s.DataDir)
+	if own, isAMachine := theSeedAFreshMachineMade[s]; isAMachine {
+		if err != nil || !bytes.Equal(held, own) || !secureenclave.ThisMachinesOwnSeedIsStored(s.DataDir) {
+			t.Fatalf("the machine's own root seed was replaced (%v)", err)
+		}
+		if s.aRestoreSetSomethingAside() {
+			t.Fatal("what the machine's own seed made was set aside by a restore that was refused")
+		}
+	} else if !errors.Is(err, secureenclave.ErrNoRootSeed) {
 		t.Fatalf("a root seed was written: %v", err)
 	}
 	if cs, _ := s.DataStore.GetContacts(); len(cs) != 0 {
@@ -542,7 +591,7 @@ func TestAPersonsOwnIdentityIsRestoredFromTheirPhraseAsBefore(t *testing.T) {
 	}
 	first := archiveOf(person)
 
-	restored := aFreshMachine(t)
+	restored := aFreshPersonsDevice(t)
 	if w := restoreThrough(t, restored, first, sealTestMnemonic, writerOf(t, person)); w.Code != http.StatusOK {
 		t.Fatalf("the person could not restore their identity: %d %s", w.Code, w.Body)
 	}
@@ -565,43 +614,55 @@ func TestAPersonsOwnIdentityIsRestoredFromTheirPhraseAsBefore(t *testing.T) {
 	if arch.Manifest.WrittenBy != backup.WrittenBySeed {
 		t.Fatalf("the next archive is marked %q, not from the words", arch.Manifest.WrittenBy)
 	}
-	again := aFreshMachine(t)
+	again := aFreshPersonsDevice(t)
 	if w := restoreThrough(t, again, second, sealTestMnemonic, nil); w.Code != http.StatusOK {
 		t.Fatalf("the person could not restore their next archive: %d %s", w.Code, w.Body)
 	}
 	rotatedOnceByTheRestore(t, restored, again)
 }
 
-// Where the identity's key is held by the app that signs for it, the core
-// cannot sign a rotation, so the restore completes without making one and says
-// so: that app rotates through prepare and commit, as it makes every event.
-func TestARestoreWhoseKeyTheAppHoldsCompletesWithoutARotationHere(t *testing.T) {
+// A restore of a person's own identity always makes its recovery rotation
+// here, with the key the restored seed derives (rule 18). An archive whose
+// record says the keys were handed to owners is not believed for saying so:
+// on a person's device the record is written from what the identity's own
+// log proves, which is that the words' seed makes the key in force. It used
+// to be passed as "key held elsewhere", and the restore went live with no
+// rotation.
+func TestARestoreOfAPersonsIdentityRotatesWhateverItsRecordClaims(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	person := aPersonsOwnIdentity(t)
 	id, _ := person.DataStore.GetIdentity()
-	id.HandedOver = true
-	if err := person.DataStore.SaveIdentity(*id); err != nil {
-		t.Fatal(err)
-	}
 	dest := sendsTo(t, person)
 	archives := scheduledArchivesIn(t, person, person.buildRouter(), func() *http.Request {
 		return local("POST", "/api/backup/trigger", "")
 	}, dest)
+	// Marked as handed over after the backup's own run, so the record the
+	// archive carries is what a restore reads.
+	id.HandedOver = true
+	if err := person.DataStore.SaveIdentity(*id); err != nil {
+		t.Fatal(err)
+	}
+	marked := theCopyAskedFor(t, person, "marked.iab")
+	if marked.Code != http.StatusConflict || codeOfTheAnswer(marked) != backup.CodeNothingElseCouldOpenIt {
+		t.Fatalf("a device whose key is marked as held elsewhere wrote a backup: %d %s", marked.Code, marked.Body)
+	}
 
-	restored := aFreshMachine(t)
+	restored := aFreshPersonsDevice(t)
 	w := restoreThrough(t, restored, archives[len(archives)-1], sealTestMnemonic, nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("the restore did not complete: %d %s", w.Code, w.Body)
 	}
 	var sess recovery.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &sess)
-	if sess.State != recovery.SessionActivated || sess.RotationDone {
+	if sess.State != recovery.SessionActivated || !sess.RotationDone {
 		t.Fatalf("the session says %q, rotation done %v", sess.State, sess.RotationDone)
 	}
-	before, _ := person.DataStore.GetEvents(id.AID)
-	after, _ := restored.DataStore.GetEvents(id.AID)
-	if len(after) != len(before) {
-		t.Fatalf("an event was added for a key held elsewhere: %d, want %d", len(after), len(before))
+	got, _ := restored.DataStore.GetIdentity()
+	if got == nil || got.HandedOver || got.KeyGeneration != id.KeyGeneration+1 {
+		t.Fatalf("the restored record is %+v", got)
+	}
+	if err := restored.keyCanSign(); err != nil {
+		t.Fatalf("the restored device cannot sign as its identity: %v", err)
 	}
 }
 

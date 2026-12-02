@@ -2,8 +2,10 @@ package server
 
 import (
 	"net/http"
+	"strings"
 
 	"identity-agent-core/internal/jsonreply"
+	"identity-agent-core/secureenclave"
 )
 
 // How a handler answers in JSON. Every route uses these, whichever part of the
@@ -23,5 +25,10 @@ func writeJSONStatus(w http.ResponseWriter, status int, v interface{}) {
 }
 
 func jsonError(w http.ResponseWriter, message string, status int) {
-	jsonreply.Write(w, status, map[string]string{"error": message})
+	body := map[string]string{"error": message}
+	// As writeError does: no root seed stored here is said by its code.
+	if strings.Contains(message, secureenclave.ErrNoRootSeed.Error()) {
+		body["code"] = noRootSeedCode
+	}
+	jsonreply.Write(w, status, body)
 }

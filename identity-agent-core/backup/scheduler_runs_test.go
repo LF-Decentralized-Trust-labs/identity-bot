@@ -23,7 +23,7 @@ func TestAScheduledBackupActuallyRuns(t *testing.T) {
 		t.Skipf("data store unavailable: %v", err)
 	}
 	aFoundedIdentity(t, st)
-	svc := NewService(dir, st)
+	svc := aServiceOnAPersonsDevice(dir, st)
 	cfgStore := svc.ConfigStore
 	cfg, _ := cfgStore.LoadConfig()
 	cfg.Enabled = true
@@ -66,7 +66,7 @@ func TestAScheduledBackupActuallyRuns(t *testing.T) {
 // The old behaviour is the reason this went unnoticed: the trigger answered
 // "scheduled" and the only evidence was a log line five minutes later.
 func TestAnAgentThatCannotReachItsSeedSaysSo(t *testing.T) {
-	svc := NewService(t.TempDir(), nil)
+	svc := aServiceOnAPersonsDevice(t.TempDir(), nil)
 	if err := svc.Scheduler.CanRun(); err == nil {
 		t.Fatal("an agent with no seed provider reported that it could take a backup")
 	}

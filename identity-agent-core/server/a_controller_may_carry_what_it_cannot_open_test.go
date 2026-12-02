@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"crypto/ed25519"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -36,7 +37,7 @@ func aRentedMachine(t *testing.T, owned bool, own byte) *CoreServer {
 	t.Cleanup(func() { ds.Close() })
 	s.DataStore = ds
 	machineSeed := bytes.Repeat([]byte{own}, 64)
-	if err := secureenclave.StoreDeviceLocalSeed(s.DataDir, machineSeed); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(s.DataDir, machineSeed); err != nil {
 		t.Fatal(err)
 	}
 	// A machine that takes backups is founded: it holds the identity its own
@@ -45,7 +46,7 @@ func aRentedMachine(t *testing.T, owned bool, own byte) *CoreServer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ds.SaveIdentity(store.IdentityState{AID: rentedMachineAID, PublicKey: verkeyOf(key)}); err != nil {
+	if err := store.RecordAFixtureIdentity(ds, store.IdentityState{AID: rentedMachineAID, PublicKey: verkeyOf(key)}); err != nil {
 		t.Fatal(err)
 	}
 	if owned {

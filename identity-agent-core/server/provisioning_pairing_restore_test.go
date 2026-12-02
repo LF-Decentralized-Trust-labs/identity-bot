@@ -108,7 +108,7 @@ func TestAClaimedAgentRestoresNothing(t *testing.T) {
 	if err := savePairingOffer(dir, storedPairingOffer{AID: "EOLD", PublicKey: "cHVia2V5"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := ds.SaveIdentity(store.IdentityState{AID: "EOWNED", PublicKey: "DKEY"}); err != nil {
+	if err := store.RecordAFixtureIdentity(ds, store.IdentityState{AID: "EOWNED", PublicKey: "DKEY"}); err != nil {
 		t.Skipf("cannot save identity: %v", err)
 	}
 	resetPairingOfferForTest()

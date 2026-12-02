@@ -30,7 +30,7 @@ func TestASealedHostStoresTheIdentityRootSeedAndSaysItIsTheVolume(t *testing.T) 
 	if err := CheckRootSeedMayLiveHere(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
-	if err := StoreIdentityRootSeed(dir, theSeed()); err != nil {
+	if _, err := StoreIdentityRootSeed(dir, theSeed()); err != nil {
 		t.Fatalf("a sealed host refused a root identity: %v", err)
 	}
 	p, scheme, _, err := RootSeedProtection(dir)
@@ -56,7 +56,7 @@ func TestTheSealedVolumeSchemeIsNotAvailableOutsideASealedMachine(t *testing.T) 
 			r2 := UseSeedWrapper(SealedVolumeSeedWrapper())
 			defer func() { r2(); r1() }()
 			dir := t.TempDir()
-			if err := StoreIdentityRootSeed(dir, theSeed()); !IsRootSeedRefusal(err) {
+			if _, err := StoreIdentityRootSeed(dir, theSeed()); !IsRootSeedRefusal(err) {
 				t.Fatalf("want refusal, got %v", err)
 			}
 			if _, serr := os.Stat(rootSeedPath(dir)); !errors.Is(serr, os.ErrNotExist) {
@@ -85,7 +85,7 @@ func TestAProductionDesktopStillRefusesToHoldARootIdentity(t *testing.T) {
 	if err := CheckRootSeedMayLiveHere(t.TempDir()); !IsRootSeedRefusal(err) {
 		t.Fatalf("check: want refusal, got %v", err)
 	}
-	if err := StoreIdentityRootSeed(dir, theSeed()); !IsRootSeedRefusal(err) {
+	if _, err := StoreIdentityRootSeed(dir, theSeed()); !IsRootSeedRefusal(err) {
 		t.Fatalf("store: want refusal, got %v", err)
 	}
 	if _, serr := os.Stat(rootSeedPath(dir)); !errors.Is(serr, os.ErrNotExist) {
@@ -96,7 +96,7 @@ func TestAProductionDesktopStillRefusesToHoldARootIdentity(t *testing.T) {
 func TestAWrappedSeedRecordsItIsHardwareWrapped(t *testing.T) {
 	machine(t, Capability{Status: Usable, Kind: KindTPM2}, true)
 	dir := t.TempDir()
-	if err := StoreIdentityRootSeed(dir, theSeed()); err != nil {
+	if _, err := StoreIdentityRootSeed(dir, theSeed()); err != nil {
 		t.Fatal(err)
 	}
 	if p, _, _, _ := RootSeedProtection(dir); p != ProtectionHardwareWrapped {

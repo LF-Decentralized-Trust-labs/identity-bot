@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -230,7 +231,7 @@ func TestAHandOverCeremonyWithRealDevicesIsAppliedAndDropsTheBox(t *testing.T) {
 	// The mark holds on its own: with the record put back to a key the box
 	// derives and the next key it would commit to (a record every other check
 	// accepts), nothing here goes on to sign or rotate for the identity.
-	root, err := ensureRootSeed(w.s.DataDir)
+	root, err := seedwraptest.AStartedMachinesSeed(w.s.DataDir)
 	if err != nil {
 		t.Fatal(err)
 	}

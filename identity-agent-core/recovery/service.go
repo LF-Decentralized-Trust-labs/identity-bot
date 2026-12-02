@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"identity-agent-core/backup"
+	"identity-agent-core/devicekind"
+	"identity-agent-core/foundingproof"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 
@@ -231,13 +233,31 @@ type Service struct {
 	// restored log as the identity's key history, its key generation set to
 	// the witnessed tip's. Asked again, it installs nothing twice. Nil skips it.
 	AdoptWitnessedLog func(identityAID string) (*BeyondBackup, error)
-	// TheRootSeedChanged is called once a restore has written the archive's
-	// root seed in place of the one stored, so whatever the process holds
-	// that the old seed derived is dropped. Nil does nothing.
+	// Kind is the declared kind of the device this recovery runs on. It
+	// decides which act a restored root seed may be stored by
+	// (whichSeedActThisRestoreTakes); undeclared, no restore that carries a
+	// root seed is made here.
+	Kind devicekind.Kind
+	// TheRootSeedChanged is called once a restore has stored the archive's
+	// root seed, so whatever the process holds that an earlier seed derived
+	// is dropped. Nil does nothing.
 	TheRootSeedChanged func()
-	// OwnKeyFrom answers nil where seed derives identity's key in force, by
-	// the signer's own derivation. Nil skips the own-key check.
-	OwnKeyFrom func(identity *store.IdentityState, seed []byte) error
+	// SetAsideWhatThisMachinesSeedMade is called by the act that replaces a
+	// machine's own seed with a restored one, before the new seed is stored
+	// and with the seed lock held: it drops everything the machine's own seed
+	// made, keeping apart what a put-back needs and the relay address that is
+	// given up once the restore is live. An error leaves the seed as it was.
+	// sessionID is the recovery it is for, or empty. Nil drops nothing.
+	SetAsideWhatThisMachinesSeedMade func(sessionID string) error
+	// TheRestoreIsLive is called once a restore has finished: the witnesses
+	// hold its rotation. What was set aside for a put-back is no longer
+	// needed, and the replaced seed's relay address is given up. Nil does
+	// nothing.
+	TheRestoreIsLive func(sessionID string)
+	// TheRestoreWasPutBack is called once an abandoned restore has put back
+	// what its import replaced, the root seed among it, so what was set aside
+	// is taken up again. Nil does nothing.
+	TheRestoreWasPutBack func(sessionID string)
 	// RotationReceipted sends the identity's log to its witnesses and answers
 	// whether they hold the rotation with receipts to their threshold, and why
 	// not. Nil counts a rotation done once made.
@@ -313,7 +333,7 @@ func (s *Service) Verify(req VerifyRequest) (*VerifyResponse, error) {
 		return nil, err
 	}
 
-	if err := VerifyOwnKeyLog(payload, s.OwnKeyFrom); err != nil {
+	if err := s.verifyOwnKeyLog(payload); err != nil {
 		return nil, err
 	}
 	pairwise, err := VerifyPairwiseContacts(payload.PairwiseRoot(), payload.Contacts)
@@ -362,7 +382,13 @@ func (s *Service) Start(req StartRequest) (*Session, error) {
 		return nil, err
 	}
 
-	if err := VerifyOwnKeyLog(payload, s.OwnKeyFrom); err != nil {
+	if err := s.verifyOwnKeyLog(payload); err != nil {
+		return nil, err
+	}
+	// Whether this device takes the archive's root seed at all is said now,
+	// before any wait: the wrong kind of device, or one that holds a root
+	// seed the restore does not replace, is told at the start.
+	if _, err := s.whichSeedActThisRestoreTakes(payload); err != nil {
 		return nil, err
 	}
 	pairwise, err := VerifyPairwiseContacts(payload.PairwiseRoot(), payload.Contacts)
@@ -838,7 +864,7 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 		}
 	}
 
-	fresh := s.holdsNoIdentity()
+	fresh := s.nothingHereIsLostByPuttingBack()
 	s.mu.Lock()
 	rec.Session.State = SessionActivating
 	rec.Session.Waiting, rec.Session.WaitingFor, rec.Session.Duplicity = "", nil, nil
@@ -856,6 +882,19 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 			return nil, err
 		}
 		if secureenclave.IsRootSeedRefusal(err) {
+			return nil, err
+		}
+		// Refused for what THIS device is or holds, before anything was
+		// written: the wrong kind of device, or a root seed the restore does
+		// not replace. The recovery itself is not at fault, and is finished
+		// on a device that takes it.
+		var kind *ErrNotOnThisKindOfDevice
+		var different *ErrADifferentSeedIsHeld
+		if errors.As(err, &kind) || errors.As(err, &different) {
+			s.mu.Lock()
+			rec.Session.State = SessionPending
+			s.mu.Unlock()
+			_ = s.writeSession(rec)
 			return nil, err
 		}
 		s.mu.Lock()
@@ -931,6 +970,16 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 	if err := secureenclave.CheckRootSeedMayLiveHere(s.DataDir); err != nil {
 		return err
 	}
+	// Whether this device held the identity before the restore: a restore in
+	// place, whose record the archive's then updates.
+	heldBefore := false
+	if s.Store != nil {
+		if id, err := s.Store.GetIdentity(); err != nil {
+			return fmt.Errorf("whether this device holds an identity could not be read: %w", err)
+		} else if id != nil && id.AID != "" {
+			heldBefore = true
+		}
+	}
 	checked, err := s.checkBeforeWriting(payload)
 	if err != nil {
 		return err
@@ -938,13 +987,34 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 	if checked.cleanup != nil {
 		defer checked.cleanup()
 	}
+	// Which act the archive's root seed is stored by, and whether this device
+	// takes it: its kind, the seed it holds, and for a machine whether it
+	// holds an identity. Refused here, nothing has been written.
+	act, err := s.whichSeedActThisRestoreTakes(payload)
+	if err != nil {
+		return err
+	}
 	if payload.sessionID != "" {
 		if err := s.keepWhatTheImportReplaces(payload.sessionID, checked); err != nil {
 			return &ErrRestoreCanBeRetried{Err: err}
 		}
 	}
 
-	// The files first, by path, before the key material and the identity.
+	// Where the restore replaces the seed a machine made for itself, that is
+	// done before any of the archive's files is written. The act sets aside
+	// what the old seed made (its relay enrolment, the identifiers it minted,
+	// its offer), by the same names the archive's own files are written
+	// under: done after them, it would set the restored identity's files
+	// aside in place of the machine's. A file that then fails leaves the
+	// restored seed stored, and the next attempt finds it there unchanged.
+	if act == aMachinesSeedIsReplaced {
+		if err := s.restoreTheKeyMaterial(payload, act); err != nil {
+			return err
+		}
+	}
+
+	// The files next, by path, before a person's key material and the
+	// identity.
 	//
 	// A file can fail for an ordinary reason: a database that is open and
 	// busy for longer than a restore waits. They used to go last, in whatever
@@ -960,8 +1030,10 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 		}
 	}
 
-	if err := s.restoreTheKeyMaterial(payload); err != nil {
-		return err
+	if act != aMachinesSeedIsReplaced {
+		if err := s.restoreTheKeyMaterial(payload, act); err != nil {
+			return err
+		}
 	}
 	machineSeed := payload.rootSeed() != nil && !payload.TheWordsReproduceItsRootSeed()
 	if err := s.restoreWhatBackupsNeed(payload, checked, machineSeed); err != nil {
@@ -984,8 +1056,8 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 			}
 		}
 		if payload.Identity != nil {
-			if err := s.Store.SaveIdentity(*payload.Identity); err != nil {
-				return fmt.Errorf("save identity: %w", err)
+			if err := s.recordTheRestoredIdentity(payload, heldBefore); err != nil {
+				return err
 			}
 		}
 		for _, c := range payload.Contacts {
@@ -1026,40 +1098,129 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 	return nil
 }
 
+// recordTheRestoredIdentity writes the restored identity's record.
+//
+// An identity this device held before the restore (a restore in place) has
+// its record updated from the archive's. One it did not hold is a first
+// record, and is written only behind proof that the root seed stored now, the
+// archive's, makes the key the archive's own key log names
+// (store.RecordFirstIdentity). The database merge has usually written it
+// already, by the same proof, and then nothing is written here: what that
+// proof established of the key and its generation stands.
+func (s *Service) recordTheRestoredIdentity(payload *RestoredPayload, heldBefore bool) error {
+	held, err := s.Store.GetIdentity()
+	if err != nil {
+		return fmt.Errorf("read the identity record: %w", err)
+	}
+	if heldBefore {
+		if err := s.Store.SaveIdentity(*payload.Identity); err != nil {
+			return fmt.Errorf("save identity: %w", err)
+		}
+		return nil
+	}
+	if held != nil && held.AID != "" {
+		if held.AID != payload.Identity.AID {
+			return fmt.Errorf("save identity: %w: the archive's database holds %s and the archive names %s",
+				store.ErrIdentifierMayNotChange, held.AID, payload.Identity.AID)
+		}
+		// The parsed section has the final say over what it alone states:
+		// when the identity was made and how long its log is. What the proof
+		// established stays.
+		held.Created = payload.Identity.Created
+		if payload.Identity.EventCount > held.EventCount {
+			held.EventCount = payload.Identity.EventCount
+		}
+		if err := s.Store.SaveIdentity(*held); err != nil {
+			return fmt.Errorf("save identity: %w", err)
+		}
+		return nil
+	}
+	seed, err := secureenclave.LoadRootSeed(s.DataDir)
+	if err != nil && !errors.Is(err, secureenclave.ErrNoRootSeed) {
+		return fmt.Errorf("save identity: the root seed could not be read to check the identity against: %w", err)
+	}
+	// A log that cannot be read as signed is given to the check as no log,
+	// and refused by it.
+	log, logErr := store.SignedLogOf(payload.KelEvents)
+	proof, err := foundingproof.Check(foundingproof.Inputs{Kind: s.Kind, Seed: seed, AID: payload.Identity.AID,
+		Log: log, Index: payload.Identity.DerivationIndex, Salt: payload.Identity.FoundingSalt})
+	if err != nil {
+		if logErr != nil {
+			return fmt.Errorf("save identity: %w: %v", err, logErr)
+		}
+		return fmt.Errorf("save identity: %w", err)
+	}
+	if err := s.Store.RecordFirstIdentity(*payload.Identity, proof); err != nil {
+		return fmt.Errorf("save identity: %w", err)
+	}
+	return nil
+}
+
+// verifyOwnKeyLog is VerifyOwnKeyLog for this device, with what the archive's
+// own database holds read from it.
+func (s *Service) verifyOwnKeyLog(payload *RestoredPayload) error {
+	holds, err := s.identifierInTheArchivesDatabase(payload)
+	if err != nil {
+		return err
+	}
+	return VerifyOwnKeyLog(payload, s.Kind, holds)
+}
+
+// identifierInTheArchivesDatabase is the identifier of the identity record the
+// archive's database section holds, or empty where the archive carries no
+// database or the database holds none. The database is unpacked to a working
+// copy to be read, and the copy removed.
+func (s *Service) identifierInTheArchivesDatabase(payload *RestoredPayload) (string, error) {
+	if payload == nil || payload.Bundle == nil {
+		return "", nil
+	}
+	raw, ok := payload.Bundle.Sections["sqlite_identity_db"]
+	if !ok || len(raw) == 0 {
+		return "", nil
+	}
+	dir, err := os.MkdirTemp(s.DataDir, backup.RestoringPrefix)
+	if err != nil {
+		return "", fmt.Errorf("make room to read the backed-up database: %w", err)
+	}
+	backup.InUse(dir)
+	defer func() {
+		backup.NoLongerInUse(dir)
+		os.RemoveAll(dir)
+	}()
+	path := filepath.Join(dir, "identity.db")
+	if err := unpackTheDatabase(path, raw); err != nil {
+		return "", fmt.Errorf("unpack the backed-up database: %w", err)
+	}
+	return store.IdentifierInDatabaseFile(path)
+}
+
 // restoreTheKeyMaterial writes the parts of an archive that exist nowhere else.
 //
-// The root keystore seed is the HD derivation root for every pairwise contact,
-// login relationship, asset signing and audit signing key, and for the
-// credential vault. It is carried unwrapped inside the encrypted payload
-// deliberately: the on-disk copy may be sealed to the old device's hardware,
-// and a recovery onto new hardware must never need the old secure element.
+// The root seed derives every pairwise contact, sign-in relationship, asset
+// and log-signing key, and the credential vault's key. It is carried
+// unwrapped inside the encrypted payload deliberately: the copy on the device
+// the backup was made on may be sealed to that device's hardware, and a
+// recovery onto new hardware must never need the old secure element.
 //
-// It is stored and recorded as what it is. A person's own seed is the one
-// their words produce: stored as their root identity, and recorded as from the
-// phrase, so their words check this machine's later archives. An Identity
-// Agent with owners carries a seed of its own, which no owner's words
-// reproduce: stored and recorded as the machine's, as founding stores and
-// records it (EnsureRootSeed). Recorded as from the phrase, every later archive
-// given that seed was marked with a key no owner holds, and refused. Either
-// way it is wrapped under THIS device's key, and nothing is written on a
-// machine that cannot hold a root seed (applyPayload asks first).
-func (s *Service) restoreTheKeyMaterial(payload *RestoredPayload) error {
-	if raw, ok := payload.Bundle.Sections["root_seed"]; ok && len(raw) >= 32 {
-		keep, origin := secureenclave.StoreDeviceLocalSeed, secureenclave.SeedIsDeviceLocal
-		if payload.TheWordsReproduceItsRootSeed() {
-			keep, origin = secureenclave.StoreIdentityRootSeed, secureenclave.SeedFromPhrase
-		}
-		if err := keep(s.DataDir, raw); err != nil {
-			return fmt.Errorf("reseat root seed: %w", err)
-		}
-		if err := secureenclave.RecordSeedOrigin(s.DataDir, origin); err != nil {
-			return fmt.Errorf("record where the restored seed came from: %w", err)
-		}
-		// Whatever this process derived from the seed that was here before
-		// and still holds (the credential vault's key) is forgotten.
-		if s.TheRootSeedChanged != nil {
-			s.TheRootSeedChanged()
-		}
+// It is stored by the act that fits what it is (act, decided before anything
+// was written by whichSeedActThisRestoreTakes): a person's own seed arrives on
+// a person's device, and a machine's own seed takes the place of the seed a
+// machine that waits to be owned made for itself, whose enrolment, offer and
+// anything else it made are set aside in that same act. Either way it is
+// wrapped under THIS device's key, and nothing is written on a machine that
+// cannot hold a root seed (applyPayload asks first).
+func (s *Service) restoreTheKeyMaterial(payload *RestoredPayload, act seedAct) error {
+	changed, err := s.storeTheSeedByItsAct(act, payload)
+	if err != nil {
+		return err
+	}
+	if act != noSeedInTheArchive && s.TheRootSeedChanged != nil {
+		// Whatever this process derived from a seed that was here before and
+		// still holds (the credential vault's key) is forgotten. Asked where
+		// the seed did not change too: forgetting a key that is derived again
+		// costs nothing.
+		_ = changed
+		s.TheRootSeedChanged()
 	}
 	if raw, ok := payload.Bundle.Sections["login_relationships"]; ok && len(raw) > 0 {
 		path := filepath.Join(s.DataDir, "login_relationships.json")
@@ -1112,6 +1273,12 @@ func (s *Service) restoreWhatBackupsNeed(payload *RestoredPayload, checked *chec
 		// the archive's, which may name an owner since removed. Kept, and said.
 		payload.notes = append(payload.notes, "This Identity Agent already seals its backups to keys "+
 			"that differ from the ones this backup names. It keeps its own; the backup's are not restored.")
+	}
+	// An owner's own key opened this archive, on this machine: the one way a
+	// machine with owners comes to know that an owner has opened one of its
+	// backups (backup.OwnersCheck).
+	if machineSeed && payload.wordsOpenASealedSlot {
+		cfg.OpenedByAnOwnerAt = time.Now().UTC().Format(time.RFC3339)
 	}
 	cfg.Restored = &backup.WhatARestoreLeftOut{
 		At:       time.Now().UTC().Format(time.RFC3339),
@@ -1305,7 +1472,14 @@ func (s *Service) restoreTheDatabase(checked *checkedPayload) (int, error) {
 	if !ok {
 		return 0, nil
 	}
-	report, err := sqlStore.ImportSnapshotReport(checked.databasePath)
+	// The seed stored now is the archive's, stored a moment ago by its act:
+	// the identity row is copied only where that seed makes the key the
+	// backup's own log names (store.ImportSnapshot).
+	seed, err := secureenclave.LoadRootSeed(s.DataDir)
+	if err != nil && !errors.Is(err, secureenclave.ErrNoRootSeed) {
+		return 0, fmt.Errorf("the root seed could not be read to check the restored identity against: %w", err)
+	}
+	report, err := sqlStore.ImportSnapshotProving(checked.databasePath, store.SeedAndKind{Seed: seed, Kind: s.Kind})
 	return report.ContactLogsKept, err
 }
 

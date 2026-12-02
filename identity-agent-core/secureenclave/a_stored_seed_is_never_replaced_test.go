@@ -11,7 +11,7 @@ import (
 func TestAStoredSeedThatCannotBeReadIsNeverReplaced(t *testing.T) {
 	aDevelopmentBuild(t)
 	dir := t.TempDir()
-	first, err := EnsureRootSeed(dir)
+	first, err := thisMachinesSeedForATest(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -20,7 +20,7 @@ func TestAStoredSeedThatCannotBeReadIsNeverReplaced(t *testing.T) {
 	if err := os.Chmod(path, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := EnsureRootSeed(dir); err == nil {
+	if _, err := thisMachinesSeedForATest(dir); err == nil {
 		t.Fatal("a seed that cannot be read was not reported")
 	}
 	os.Chmod(path, 0o600)
@@ -28,7 +28,7 @@ func TestAStoredSeedThatCannotBeReadIsNeverReplaced(t *testing.T) {
 	if !bytes.Equal(before, after) {
 		t.Fatal("the stored seed was replaced")
 	}
-	again, err := EnsureRootSeed(dir)
+	again, err := thisMachinesSeedForATest(dir)
 	if err != nil || !bytes.Equal(again, first) {
 		t.Fatal("the seed read back is not the one stored")
 	}

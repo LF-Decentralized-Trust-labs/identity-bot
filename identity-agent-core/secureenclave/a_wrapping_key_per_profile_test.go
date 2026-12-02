@@ -124,7 +124,7 @@ func TestAGatedProfilesSeedIsWrappedUnderItsOwnKey(t *testing.T) {
 	seed := testSeed()
 
 	theGateIs(t, dirA, gA)
-	if err := StoreDeviceLocalSeed(dirA, seed); err != nil {
+	if err := storeDeviceLocalSeed(dirA, seed); err != nil {
 		t.Fatal(err)
 	}
 	r := UseGate(func(d string) (GateSealer, bool) { return gB, d == dirB })
@@ -139,7 +139,7 @@ func TestAGatedProfilesSeedIsWrappedUnderItsOwnKey(t *testing.T) {
 		return ""
 	})
 	defer r2()
-	if err := StoreDeviceLocalSeed(dirB, seed); err != nil {
+	if err := storeDeviceLocalSeed(dirB, seed); err != nil {
 		t.Fatal(err)
 	}
 
@@ -172,7 +172,7 @@ func TestAGatedProfilesSeedReadsBackUnderTheKeyItNames(t *testing.T) {
 	dir := t.TempDir()
 	theGateIs(t, dir, aTestGate{"profile-a", true})
 	seed := testSeed()
-	if err := StoreDeviceLocalSeed(dir, seed); err != nil {
+	if err := storeDeviceLocalSeed(dir, seed); err != nil {
 		t.Fatal(err)
 	}
 	got, err := LoadRootSeed(dir)
@@ -202,7 +202,7 @@ func TestAnEnvelopeWithNoKeyNameStillOpensUnderTheDeviceWideKey(t *testing.T) {
 	dir := t.TempDir()
 	seed := testSeed()
 	// No gate, so no profile: the device-wide key, as before.
-	if err := StoreDeviceLocalSeed(dir, seed); err != nil {
+	if err := storeDeviceLocalSeed(dir, seed); err != nil {
 		t.Fatal(err)
 	}
 	if k := envOf(t, dir).Key; k != "" {
@@ -222,7 +222,7 @@ func TestAnEnvelopeNamingAKeyIsRefusedWhereKeysCannotBeNamed(t *testing.T) {
 	withWrapper(t, hw)
 	dir := t.TempDir()
 	theGateIs(t, dir, aTestGate{"profile-a", true})
-	if err := StoreDeviceLocalSeed(dir, testSeed()); err != nil {
+	if err := storeDeviceLocalSeed(dir, testSeed()); err != nil {
 		t.Fatal(err)
 	}
 	withWrapper(t, hw.base) // the same hardware, now without a key per name
@@ -343,7 +343,7 @@ func TestAnAndroidProfileUsesItsOwnKeystoreAlias(t *testing.T) {
 	dir := t.TempDir()
 	theGateIs(t, dir, aTestGate{"profile-a", true})
 	seed := testSeed()
-	if err := StoreDeviceLocalSeed(dir, seed); err != nil {
+	if err := storeDeviceLocalSeed(dir, seed); err != nil {
 		t.Fatal(err)
 	}
 	if k := envOf(t, dir).Key; k != nameA {
@@ -378,7 +378,7 @@ func TestAnAndroidAppWithNoPerProfileHostKeepsTheDeviceWideKey(t *testing.T) {
 	defer UseSeedWrapper(declaredHostSeedWrapper())()
 	dir := t.TempDir()
 	theGateIs(t, dir, aTestGate{"profile-a", true})
-	if err := StoreDeviceLocalSeed(dir, testSeed()); err != nil {
+	if err := storeDeviceLocalSeed(dir, testSeed()); err != nil {
 		t.Fatal(err)
 	}
 	if k := envOf(t, dir).Key; k != "" {

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"identity-agent-core/devicekind"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -31,6 +32,7 @@ func aGatedCore(t *testing.T, dir string) (*CoreServer, http.Handler) {
 	cfg.DataDir = dir
 	cfg.LocalOwnerSecret = testOwnerSecret
 	cfg.ProfileID = "profile-a"
+	cfg.DeviceKind = devicekind.PersonsDevice
 	cfg.GateMode = lockgate.ModePhone
 	s, err := New(cfg)
 	if err != nil {
@@ -172,7 +174,7 @@ func TestACoreStartedOnALoggedOutProfileIsLockedAndOnALoggedInOneIsOpen(t *testi
 	for i := range seed {
 		seed[i] = 9
 	}
-	if err := secureenclave.StoreIdentityRootSeed(dir, seed); err != nil {
+	if _, err := secureenclave.StoreIdentityRootSeed(dir, seed); err != nil {
 		t.Fatal(err)
 	}
 	s1.Stop() // the operating system killed the app: no log-out
@@ -289,6 +291,7 @@ func TestADesktopCoreStaysLockedWithoutARootDeviceVoucher(t *testing.T) {
 	cfg.DataDir = t.TempDir()
 	cfg.LocalOwnerSecret = testOwnerSecret
 	cfg.ProfileID = "profile-a"
+	cfg.DeviceKind = devicekind.PersonsDevice
 	cfg.GateMode = lockgate.ModeController
 	s, err := New(cfg)
 	if err != nil {
@@ -309,7 +312,7 @@ func TestADesktopCoreStaysLockedWithoutARootDeviceVoucher(t *testing.T) {
 func TestAnIdentityWithASeedBeforeGatesIsServedAsItWasAndSaysSo(t *testing.T) {
 	dir := t.TempDir()
 	// A seed stored while nothing is gated: made before gates existed.
-	if err := secureenclave.StoreIdentityRootSeed(dir, make([]byte, 32)); err != nil {
+	if _, err := secureenclave.StoreIdentityRootSeed(dir, make([]byte, 32)); err != nil {
 		t.Fatal(err)
 	}
 	_, h := aGatedCore(t, dir)

@@ -59,29 +59,6 @@ func (s *CoreServer) handlePrepareMessagingKeys(w http.ResponseWriter, r *http.R
 	})
 }
 
-// fileMessagingKeysFor files the derived keyset under an identity founded
-// elsewhere.
-//
-// Separate from preparing them because the identifier does not exist until the
-// event has been built. Same keys either way: derivation is from the root seed
-// at a recorded branch, so this is the same set that was sealed into the event.
-func (s *CoreServer) fileMessagingKeysFor(aid string) error {
-	if aid == "" {
-		return nil
-	}
-	if has, err := s.hasKeySet(aid); err != nil || has {
-		return err
-	}
-	ks, idx, err := s.deriveMessagingKeys(aid)
-	if err != nil {
-		return err
-	}
-	if err := s.storeKeySetFor(aid, ks); err != nil {
-		return err
-	}
-	return s.recordMessagingKeyIndex(aid, idx)
-}
-
 // warnIfIdentityCommitsToNothing says so when an identity has been founded
 // without committing to its messaging keys.
 //

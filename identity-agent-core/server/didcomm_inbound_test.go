@@ -235,7 +235,7 @@ func serverWithIdentity(t *testing.T, aid string) *CoreServer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ds.SaveIdentity(store.IdentityState{
+	if err := store.RecordAFixtureIdentity(ds, store.IdentityState{
 		AID: aid, PublicKey: "DPUB", Created: "2026-07-31T00:00:00Z",
 	}); err != nil {
 		t.Fatal(err)

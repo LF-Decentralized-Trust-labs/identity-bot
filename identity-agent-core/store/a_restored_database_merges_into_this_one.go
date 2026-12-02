@@ -4,10 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"strings"
 
 	"identity-agent-core/drivers"
+	"identity-agent-core/foundingproof"
 )
 
 // ImportSnapshot brings the contents of a backed-up database into this one.
@@ -42,8 +45,19 @@ import (
 // silently deleting rows somebody added since the backup is the worse failure.
 // Two kinds of table are the exception, both because adding would corrupt
 // rather than accumulate — see copyTable.
+//
+// THE IDENTITY ROW IS THE ONE EXCEPTION TO "TABLES ARE COPIED". It says which
+// identity this Identity Agent is, so it is written only as every first
+// identity record is: behind proof that the root seed stored on this device
+// makes the key the backup's own key log names for it (RecordFirstIdentity,
+// the_first_identity_record_needs_proof.go). with is that seed and the kind
+// of device. Where this database already holds that same identity its record
+// is updated from the backup's; where it holds another the restore is
+// refused; and where no seed is given, as by ImportSnapshot itself, the
+// identity row is not copied. A restore gives the seed it has just stored
+// (ImportSnapshotProving).
 func (s *SQLiteStore) ImportSnapshot(path string) error {
-	_, err := s.ImportSnapshotReport(path)
+	_, err := s.ImportSnapshotProving(path, SeedAndKind{})
 	return err
 }
 
@@ -58,11 +72,18 @@ type ImportReport struct {
 
 // ImportSnapshotReport is ImportSnapshot, and also reports what it kept.
 func (s *SQLiteStore) ImportSnapshotReport(path string) (ImportReport, error) {
-	var report ImportReport
-	return report, s.importSnapshot(path, &report)
+	return s.ImportSnapshotProving(path, SeedAndKind{})
 }
 
-func (s *SQLiteStore) importSnapshot(path string, report *ImportReport) error {
+// ImportSnapshotProving is ImportSnapshotReport that also brings the backup's
+// identity record, where with, the root seed stored on this device and its
+// kind, proves it (mergeTheIdentityRow).
+func (s *SQLiteStore) ImportSnapshotProving(path string, with SeedAndKind) (ImportReport, error) {
+	var report ImportReport
+	return report, s.importSnapshot(path, with, &report)
+}
+
+func (s *SQLiteStore) importSnapshot(path string, with SeedAndKind, report *ImportReport) error {
 	// A restore brings an identity with it, and a machine being founded takes
 	// no identity but the one its founding commits.
 	if _, err := s.LiveFoundingExchange(); err == nil {
@@ -189,11 +210,18 @@ func (s *SQLiteStore) importSnapshot(path string, report *ImportReport) error {
 		if o.name == "machine_owner_identities" || o.name == "owner_log_reservations" {
 			continue // merged by mergeOwnerLogs, with the logs they describe
 		}
+		if o.name == identityTable {
+			continue // written by mergeTheIdentityRow, behind its proof
+		}
 		if err := copyTable(ctx, tx, conn, o.name, shadow[o.name]); err != nil {
 			return err
 		}
 	}
 	if err := mergeOwnerLogs(ctx, tx); err != nil {
+		return err
+	}
+	// After the key logs are in: the proof reads the backup's own log.
+	if err := mergeTheIdentityRow(ctx, tx, with); err != nil {
 		return err
 	}
 
@@ -465,6 +493,10 @@ func createIfAbsent(ctx context.Context, tx *sql.Tx, conn *sql.Conn, o object) e
 }
 
 func copyTable(ctx context.Context, tx *sql.Tx, conn *sql.Conn, name string, isShadow bool) error {
+	// Never the identity row: it has one writer (mergeTheIdentityRow).
+	if name == identityTable {
+		return fmt.Errorf("the identity table is not copied; it is written only behind its proof")
+	}
 	live, err := columnsOn(ctx, conn, "main", name)
 	if err != nil {
 		return err
@@ -600,7 +632,77 @@ func copyTable(ctx context.Context, tx *sql.Tx, conn *sql.Conn, name string, isS
 // and duplicating rows is recoverable in a way that deleting them is not. It
 // is the same reason the sweep carries files it does not recognise.
 var singleRowCoreTables = map[string]bool{
-	"identity": true, "profile": true, "settings": true, "endpoint": true,
+	"profile": true, "settings": true, "endpoint": true,
+}
+
+// identityTable is the table that says which identity this Identity Agent is.
+const identityTable = "identity"
+
+// mergeTheIdentityRow brings the backup's identity record into this database
+// as a first identity record is always written: behind proof that the root
+// seed stored here makes the key the backup's own key log names.
+//
+//   - The backup holds no identity record: nothing is written.
+//   - This database holds that same identity: its record is updated from the
+//     backup's (a restore in place).
+//   - This database holds another identity: the restore is refused.
+//   - This database holds none: the backup's key log for the identity is
+//     checked with the stored seed (foundingproof.Check), and the record is
+//     written from what that proves. A log the seed does not make the key of
+//     refuses the whole restore, which is rolled back. With no seed given the
+//     row is not copied.
+func mergeTheIdentityRow(ctx context.Context, tx *sql.Tx, with SeedAndKind) error {
+	var row IdentityState
+	err := tx.QueryRowContext(ctx, `SELECT aid, public_key, next_key_digest, created, event_count,
+		        derivation_index, key_generation, handed_over, founding_salt
+		   FROM restored.identity ORDER BY rowid LIMIT 1`).
+		Scan(&row.AID, &row.PublicKey, &row.NextKeyDigest, &row.Created, &row.EventCount,
+			&row.DerivationIndex, &row.KeyGeneration, &row.HandedOver, &row.FoundingSalt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the identity record from the backup: %w", err)
+	}
+	if row.AID == "" {
+		return nil
+	}
+	held, err := heldIdentifier(tx)
+	if err != nil {
+		return err
+	}
+	if held != "" {
+		if held != row.AID {
+			return fmt.Errorf("%w: it holds %s, and the backup is of %s", ErrIdentifierMayNotChange, held, row.AID)
+		}
+		return updateIdentity(tx, row)
+	}
+	if len(with.Seed) == 0 {
+		log.Printf("[store] the backup's identity record was not copied: no root seed was given to prove it with")
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT aid, seq_num, event_type, event_json, public_key, next_key_digest,
+		        timestamp, cesr_signature, raw_bytes_b64, signatures, unsigned_at_upgrade
+		   FROM restored.kel WHERE aid = ? ORDER BY seq_num ASC`, row.AID)
+	if err != nil {
+		return fmt.Errorf("read the backup's key log of %s: %w", row.AID, err)
+	}
+	events, err := scanEvents(rows)
+	rows.Close()
+	if err != nil {
+		return fmt.Errorf("read the backup's key log of %s: %w", row.AID, err)
+	}
+	signed, err := SignedLogOf(events)
+	if err != nil {
+		return fmt.Errorf("%w: the backup's key log of %s cannot be checked: %v",
+			foundingproof.ErrSeedDoesNotMakeThisKey, row.AID, err)
+	}
+	proof, err := foundingproof.Check(foundingproof.Inputs{Kind: with.Kind, Seed: with.Seed, AID: row.AID,
+		Log: signed, Index: row.DerivationIndex, Salt: row.FoundingSalt})
+	if err != nil {
+		return err
+	}
+	return recordFirstIdentity(tx, row, proof)
 }
 
 // hasNothingToMatchRowsOn reports whether a table has no primary key and no

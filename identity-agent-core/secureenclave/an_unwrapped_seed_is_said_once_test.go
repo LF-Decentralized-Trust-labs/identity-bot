@@ -41,7 +41,7 @@ func TestAnUnwrappedSeedIsSaidOnceAndNotOncePerStore(t *testing.T) {
 	dir := t.TempDir()
 	seed := make([]byte, 64)
 	for i := 0; i < 3; i++ {
-		if err := StoreDeviceLocalSeed(dir, seed); err != nil {
+		if err := storeDeviceLocalSeed(dir, seed); err != nil {
 			t.Fatalf("store %d: %v", i, err)
 		}
 	}
@@ -83,7 +83,7 @@ func TestAStoreThatFailedClaimsNothingAndSilencesNothing(t *testing.T) {
 	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := StoreDeviceLocalSeed(blocker, make([]byte, 64)); err == nil {
+	if err := storeDeviceLocalSeed(blocker, make([]byte, 64)); err == nil {
 		t.Fatal("a store under a regular file succeeded")
 	}
 	if strings.Contains(out.String(), "stored UNWRAPPED") {
@@ -93,7 +93,7 @@ func TestAStoreThatFailedClaimsNothingAndSilencesNothing(t *testing.T) {
 
 	// And the real one that follows must still be able to speak.
 	out.Reset()
-	if err := StoreDeviceLocalSeed(t.TempDir(), make([]byte, 64)); err != nil {
+	if err := storeDeviceLocalSeed(t.TempDir(), make([]byte, 64)); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "stored UNWRAPPED") {
@@ -126,7 +126,7 @@ func TestAnUnwrappedStoreIsRefusedInProductionAndSaysNothing(t *testing.T) {
 	t.Cleanup(func() { unwrappedSeedWarning = sync.Once{} })
 
 	dir := t.TempDir()
-	if err := StoreDeviceLocalSeed(dir, make([]byte, 64)); !IsRootSeedRefusal(err) {
+	if err := storeDeviceLocalSeed(dir, make([]byte, 64)); !IsRootSeedRefusal(err) {
 		t.Fatalf("a production build stored an unwrapped device seed: %v", err)
 	}
 	if _, err := os.Stat(rootSeedPath(dir)); !os.IsNotExist(err) {
@@ -163,7 +163,7 @@ func TestAProductionBuildNeverServesAnUnwrappedSeedOnAnyPlatform(t *testing.T) {
 
 			dir := t.TempDir()
 			isDevBuild = func() bool { return true }
-			if err := StoreDeviceLocalSeed(dir, testSeed()); err != nil {
+			if err := storeDeviceLocalSeed(dir, testSeed()); err != nil {
 				t.Fatal(err)
 			}
 			before, _ := os.ReadFile(rootSeedPath(dir))
@@ -207,7 +207,7 @@ func TestTheUnwrappedWarningAsksTheCapabilitySeamNotTheHardware(t *testing.T) {
 			unwrappedSeedWarning = sync.Once{}
 			t.Cleanup(func() { unwrappedSeedWarning = sync.Once{} })
 
-			if err := StoreDeviceLocalSeed(t.TempDir(), make([]byte, 64)); err != nil {
+			if err := storeDeviceLocalSeed(t.TempDir(), make([]byte, 64)); err != nil {
 				t.Fatal(err)
 			}
 			if strings.Contains(out.String(), "stored UNWRAPPED") {

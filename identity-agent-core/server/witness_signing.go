@@ -62,14 +62,11 @@ func (s *CoreServer) witnessKeyPath() string {
 // allocating them on first use.
 //
 // The key is made once this Identity Agent has an identity: one with none
-// witnesses for nobody, and its root seed may yet give way to the one its
-// person's recovery words produce
-// (a_persons_seed_takes_the_place_of_a_seed_made_here.go). The whole of it
-// runs with seedInUse held, so the seed read at the top is the seed the key
-// recorded at the bottom was made from.
+// witnesses for nobody. A person's device makes no key before its identity is
+// recorded, and a machine's own seed may yet be replaced by a restore while it
+// holds no identity (a_restore_replaces_a_machines_own_seed.go), which would
+// leave a witnessing key no stored seed derives.
 func (s *CoreServer) witnessSigningKey() (seed []byte, aid string, err error) {
-	s.seedInUse.RLock()
-	defer s.seedInUse.RUnlock()
 	witnessKeyMu.Lock()
 	defer witnessKeyMu.Unlock()
 

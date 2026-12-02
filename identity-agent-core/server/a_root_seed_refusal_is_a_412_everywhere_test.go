@@ -74,9 +74,10 @@ func TestTheActivateRouteAndItsStatusFunctionAgree(t *testing.T) {
 	}
 }
 
-// A refusal from ensureRootSeed on a path that needs key material is the same
-// 412 and body as founding, not an untyped 500 or 503.
-func TestARootSeedRefusalFromEnsureRootSeedIsA412(t *testing.T) {
+// A machine that cannot protect a root seed is refused the founding offer with
+// the same 412 and body as any founding, before anything is read, and a route
+// that only needs the seed answers that none is stored: neither makes a seed.
+func TestARouteThatNeedsTheSeedOnAMachineThatCannotHoldOneMakesNone(t *testing.T) {
 	if buildmode.IsDev() {
 		t.Skip("a development build is exempt")
 	}
@@ -85,21 +86,18 @@ func TestARootSeedRefusalFromEnsureRootSeedIsA412(t *testing.T) {
 	t.Cleanup(resetPairingOfferForTest)
 	s := agentWithNoIdentity(t)
 
-	check := func(name string, w *httptest.ResponseRecorder) {
-		t.Helper()
-		if w.Code != http.StatusPreconditionFailed {
-			t.Fatalf("%s: got %d, want 412: %s", name, w.Code, w.Body)
-		}
-		if !strings.Contains(w.Body.String(), rootSeedRefusalTitle) {
-			t.Fatalf("%s: not the refusal body: %s", name, w.Body)
-		}
-	}
-
 	w := httptest.NewRecorder()
 	s.handleMintMachineOwner(w, httptest.NewRequest(http.MethodPost, "/api/machines/owner-identity", nil))
-	check("/machines/owner-identity", w)
+	if w.Code != http.StatusConflict || codeOfTheAnswer(w) != noRootSeedCode {
+		t.Fatalf("/machines/owner-identity: got %d, want 409 %s: %s", w.Code, noRootSeedCode, w.Body)
+	}
 
 	w = httptest.NewRecorder()
 	s.handlePairingBegin(w, httptest.NewRequest(http.MethodPost, "/api/pairing/begin", nil))
-	check("pairing begin", w)
+	if w.Code != http.StatusPreconditionFailed || !strings.Contains(w.Body.String(), rootSeedRefusalTitle) {
+		t.Fatalf("pairing begin: got %d, want the 412 refusal: %s", w.Code, w.Body)
+	}
+	if secureenclave.ARootSeedIsStored(s.DataDir) {
+		t.Fatal("a route made a root seed on a machine that cannot hold one")
+	}
 }

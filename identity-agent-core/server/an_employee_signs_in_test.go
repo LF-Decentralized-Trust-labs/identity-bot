@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,7 +19,6 @@ import (
 	"identity-agent-core/backup"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
-	"identity-agent-core/secureenclave"
 )
 
 // An employee signs in to their organisation's website, and a stranger does not.
@@ -61,7 +61,7 @@ func theirAgent(t *testing.T, index int) (*login.Handler, *login.SiteRelationshi
 	for i := range root {
 		root[i] = byte(i + 7)
 	}
-	if err := secureenclave.StoreDeviceLocalSeed(dir, root); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(dir, root); err != nil {
 		t.Fatalf("store root seed: %v", err)
 	}
 

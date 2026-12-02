@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"io"
 	"net/http"
 	"strings"
@@ -20,7 +21,6 @@ import (
 	"identity-agent-core/endpoint"
 	"identity-agent-core/relay"
 	"identity-agent-core/relay/relaytest"
-	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 )
 
@@ -77,7 +77,7 @@ func relayWorld(t *testing.T, mode relayproto.Mode) (*CoreServer, *relaytest.Rel
 	rl := relaytest.New(mode)
 	t.Cleanup(rl.Close)
 	dir := t.TempDir()
-	if err := secureenclave.StoreDeviceLocalSeed(dir, deterministicRootSeed()); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(dir, deterministicRootSeed()); err != nil {
 		t.Fatal(err)
 	}
 	kind := privateRelay
@@ -461,7 +461,7 @@ func TestARelayedRequestIsNeverAnsweredWithAPage(t *testing.T) {
 	s, rl, _, cancel := relayWorld(t, relayproto.ModePublic)
 	defer cancel()
 	aid := "E" + strings.Repeat("P", 43)
-	if err := s.DataStore.SaveIdentity(store.IdentityState{AID: aid}); err != nil {
+	if err := store.RecordAFixtureIdentity(s.DataStore, store.IdentityState{AID: aid}); err != nil {
 		t.Fatal(err)
 	}
 	go s.startRelay()
@@ -498,7 +498,7 @@ func TestAPrivateAddressDoesNotKnowTheRootIdentity(t *testing.T) {
 	s, rl, _, cancel := relayWorld(t, relayproto.ModePrivate)
 	defer cancel()
 	root := "E" + strings.Repeat("R", 43)
-	if err := s.DataStore.SaveIdentity(store.IdentityState{AID: root}); err != nil {
+	if err := store.RecordAFixtureIdentity(s.DataStore, store.IdentityState{AID: root}); err != nil {
 		t.Fatal(err)
 	}
 	go s.startRelay()
@@ -529,7 +529,7 @@ func TestAPublicAddressServesTheRootIdentity(t *testing.T) {
 	s, rl, _, cancel := relayWorld(t, relayproto.ModePublic)
 	defer cancel()
 	root := "E" + strings.Repeat("R", 43)
-	if err := s.DataStore.SaveIdentity(store.IdentityState{AID: root}); err != nil {
+	if err := store.RecordAFixtureIdentity(s.DataStore, store.IdentityState{AID: root}); err != nil {
 		t.Fatal(err)
 	}
 	go s.startRelay()

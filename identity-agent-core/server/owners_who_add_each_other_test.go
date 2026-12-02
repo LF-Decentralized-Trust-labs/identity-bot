@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,7 +19,6 @@ import (
 	"identity-agent-core/drivers/driverfake"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
-	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 	"identity-agent-core/witness"
 
@@ -80,7 +80,7 @@ func startOwnerPeerServing(t *testing.T, aid string, serveKeyHistory bool) *owne
 
 	// The agent checks a published key history and mints the relationship
 	// identifier an added contact gets, so the added contact is verified.
-	if err := secureenclave.StoreDeviceLocalSeed(dir, bytes.Repeat([]byte{7}, 32)); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(dir, bytes.Repeat([]byte{7}, 32)); err != nil {
 		t.Skipf("root seed unavailable: %v", err)
 	}
 	engine := &driverfake.Engine{

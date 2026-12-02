@@ -30,7 +30,7 @@ func TestPairingStopsAnsweringOncePaired(t *testing.T) {
 	if err != nil {
 		t.Skipf("data store unavailable: %v", err)
 	}
-	if err := ds.SaveIdentity(store.IdentityState{AID: "EPAIREDALREADY", PublicKey: "DKEY"}); err != nil {
+	if err := store.RecordAFixtureIdentity(ds, store.IdentityState{AID: "EPAIREDALREADY", PublicKey: "DKEY"}); err != nil {
 		t.Skipf("cannot save identity: %v", err)
 	}
 	s := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds}

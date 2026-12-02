@@ -29,6 +29,7 @@ import (
 	"identity-agent-core/avatar"
 	"identity-agent-core/backup"
 	"identity-agent-core/buildmode"
+	"identity-agent-core/devicekind"
 	"identity-agent-core/drivers"
 	"identity-agent-core/endpoint"
 	"identity-agent-core/iacrypto"
@@ -74,15 +75,9 @@ type CoreServer struct {
 	controllerRequestsRetired map[string]retiredOffer
 	controllerRequestLimiter  *ipRateLimiter
 	DataStore                 store.Store
-	// seedInUse is held for reading by whatever reads the root seed and then
-	// records a key made from it (a pairwise identifier, a relay enrolment,
-	// the witnessing key, the log signer) while it does, and for writing
-	// while a person's seed takes the place of one made here
-	// (a_persons_seed_takes_the_place_of_a_seed_made_here.go). A pairwise
-	// mint, and so a relay enrolment, lets it go only to ask witnesses, and
-	// makes nothing if the seed changed meanwhile. So nothing is made from a
-	// seed that is being given up.
-	seedInUse sync.RWMutex
+	// kind is the kind of device this core serves as, settled by New from
+	// what was declared (the_kind_of_device_is_declared_before_start.go).
+	kind devicekind.Kind
 	// pairwiseReg is what this core publishes for its pairwise identifiers
 	// (pairwise_registry.go).
 	pairwiseMu     sync.Mutex
@@ -136,7 +131,7 @@ type CoreServer struct {
 	// record, which the relay manager and the owner's routes both change.
 	relayRecordMu sync.Mutex
 	// relayEnrolMu has one relay start at a time read back or make the
-	// enrolment (loadRelayEnrolment). Taken before seedInUse.
+	// enrolment (loadRelayEnrolment).
 	relayEnrolMu sync.Mutex
 	// recordingCredential makes keeping an issued credential one step with
 	// finding whether it is kept (a_credential_is_issued_by_the_device_that_holds_the_key.go).
@@ -386,6 +381,16 @@ type Config struct {
 	// to DataDir for local tools.
 	LocalOwnerSecret string
 
+	// DeviceKind is the kind of device this core runs on: a person's device,
+	// a machine that waits to be owned, or a front end only. It is declared
+	// by whoever starts the core, before it starts, because it decides what
+	// may put a root seed here and the core cannot tell which it is
+	// (the_kind_of_device_is_declared_before_start.go). The core's own binary
+	// reads it from IDENTITY_AGENT_DEVICE_KIND. Left empty, a core that holds
+	// neither a root seed nor an identity is a front end only, and one that
+	// holds either does not serve.
+	DeviceKind devicekind.Kind
+
 	// ProfileID names the identity this core serves, for its lock (the_lock.go).
 	// Left empty it is the data directory's own name.
 	ProfileID string
@@ -439,6 +444,9 @@ func DefaultConfig() Config {
 		RequireOwnerAtInception: requireOwner,
 		GateMode:                gateModeFromTheEnvironment(),
 		LocalOwnerSecret:        takeLocalOwnerSecretFromEnv(),
+		// Taken as it is written: New refuses a value that is not a kind, so
+		// a misspelt declaration is never read as none.
+		DeviceKind: devicekind.Kind(strings.TrimSpace(os.Getenv(devicekind.EnvVar))),
 	}
 }
 
@@ -451,6 +459,15 @@ func New(cfg Config) (*CoreServer, error) {
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("failed to initialize store: %w", err)
+	}
+
+	// The kind of device, before anything else is made or read: a core that
+	// holds a root seed or an identity and was told no kind does not serve.
+	kind, err := theKindThisCoreServesAs(cfg.DeviceKind, cfg.DataDir, dataStore)
+	if err != nil {
+		cancel()
+		dataStore.Close()
+		return nil, err
 	}
 
 	// The owner's measurement policy, read before anything can be adopted.
@@ -516,7 +533,9 @@ func New(cfg Config) (*CoreServer, error) {
 		localOwnerSecret:   localOwnerSecret,
 		AppCtx:             ctx,
 		cancel:             cancel,
+		kind:               kind,
 	}
+	s.logTheKind(cfg.DeviceKind)
 	s.checkEntityTypeDeclared()
 	s.settleTheLock(cfg)
 	if err := s.loadChallengeState(cfg.DataDir); err != nil {
@@ -779,6 +798,18 @@ func (s *CoreServer) Start() error {
 	// so it can be told.
 	if err := secureenclave.ProtectExistingSeed(s.DataDir); err != nil {
 		log.Printf("[identity-agent-core] the root seed is stored unwrapped and cannot be wrapped yet, so nothing is derived from it: %v", err)
+	}
+
+	// An act that stored a seed and stopped before recording where it came
+	// from is finished from what the seed's own envelope says.
+	if err := secureenclave.FinishRecordingWhereTheSeedCameFrom(s.DataDir); err != nil {
+		log.Printf("[identity-agent-core] where this Identity Agent's root seed came from could not be recorded: %v", err)
+	}
+	// A machine that waits to be owned makes its own root seed the first time
+	// it starts. Nothing else, and no other kind of device, makes one.
+	if err := s.aMachineMakesItsOwnSeedAtItsFirstStart(); err != nil {
+		log.Printf("[identity-agent-core] this machine has no root seed and could not make one, so it "+
+			"offers no key and enrols at no relay until it can: %v", err)
 	}
 
 	// Build the router now that all overlay routes (MountExtraRoutes) are
@@ -1476,7 +1507,6 @@ func (s *CoreServer) buildRouterOf(addons []Addon, extras []func(chi.Router)) ch
 		r.Put("/share-actions/{id}", s.handleUpdateShareAction)
 		r.Delete("/share-actions/{id}", s.handleDeleteShareAction)
 
-		r.Post("/store/identity", s.handleStoreIdentity)
 		r.Post("/messaging-keys/prepare", s.handlePrepareMessagingKeys)
 		r.Post("/store/event", s.handleStoreEvent)
 		r.Post("/events/signature", s.handleAttachEventSignature)
@@ -2021,11 +2051,6 @@ func (s *CoreServer) handleInception(w http.ResponseWriter, r *http.Request) {
 		Signatures:    result.Signatures,
 		CesrSignature: result.Signatures[0],
 	}
-	if err := s.DataStore.SaveEvent(eventRecord); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to persist inception event", err.Error())
-		return
-	}
-
 	identityState := store.IdentityState{
 		AID:           result.AID,
 		PublicKey:     result.PublicKey,
@@ -2033,8 +2058,13 @@ func (s *CoreServer) handleInception(w http.ResponseWriter, r *http.Request) {
 		Created:       now,
 		EventCount:    1,
 	}
-	if err := s.DataStore.SaveIdentity(identityState); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to persist identity state", err.Error())
+	// The founding and the identity's first record, in one write, behind the
+	// proof that this Identity Agent's root seed makes the founding's key.
+	if err := s.recordAFounding(eventRecord, identityState, deviceFoundingPath); err != nil {
+		if refuseIfTheSeedDoesNotMakeTheKey(w, err) {
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "Failed to persist the founding", err.Error())
 		return
 	}
 
@@ -2130,65 +2160,6 @@ func (s *CoreServer) handleHybridInception(w http.ResponseWriter, r *http.Reques
 	}
 
 	jsonreply.Write(w, http.StatusCreated, resp)
-}
-
-func (s *CoreServer) handleStoreIdentity(w http.ResponseWriter, r *http.Request) {
-	if s.refuseWhileBeingFounded(w) {
-		return
-	}
-	// Storing one somebody else made puts an identity on this machine just as
-	// surely as founding it here, and this route is what decides which identity
-	// this agent IS. Composed with the route above it, two ungated calls made a
-	// founding out of parts.
-	//
-	// The platform's answer rather than a flat refusal, because the question is
-	// the same one founding asks and on a phone the answer is yes. Nothing in
-	// the client tree calls this today — both storage routes are reachable only
-	// by something hand-rolling HTTP — so this costs nothing now and is correct
-	// the day something does.
-	if s.refuseIfThisComputerMayNotFound(w) {
-		return
-	}
-
-	var req store.IdentityState
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
-		return
-	}
-
-	if req.AID == "" || req.PublicKey == "" {
-		writeError(w, http.StatusBadRequest, "Missing required fields", "aid and public_key are required")
-		return
-	}
-
-	if req.Created == "" {
-		req.Created = time.Now().UTC().Format(time.RFC3339)
-	}
-
-	if err := s.DataStore.SaveIdentity(req); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to persist identity state", err.Error())
-		return
-	}
-
-	log.Printf("[identity-agent-core] STORE: Identity saved - AID: %s", req.AID)
-
-	// The keys people encrypt to it with, derived from the same root seed as
-	// everything else. Without this an identity founded elsewhere has messaging
-	// keys minted at random on first use, which the recovery phrase cannot
-	// reproduce — so restoring it produces an identity that can prove who it is
-	// and can never be sent anything.
-	if err := s.fileMessagingKeysFor(req.AID); err != nil {
-		log.Printf("[identity-agent-core] STORE: could not derive messaging keys for %s: %v",
-			req.AID, err)
-	}
-
-	// Same guarantee on the mobile path, where inception happens in the Rust
-	// bridge and only the result is persisted here.
-	if _, aerr := s.ensureAvatar(); aerr != nil {
-		log.Printf("[identity-agent-core] STORE: could not generate an avatar: %v", aerr)
-	}
-
-	jsonreply.Write(w, http.StatusCreated, map[string]string{"status": "saved", "aid": req.AID})
 }
 
 func (s *CoreServer) handleStoreEvent(w http.ResponseWriter, r *http.Request) {
@@ -5506,7 +5477,16 @@ func eventRecordsToKEDs(records []store.EventRecord) []map[string]interface{} {
 }
 
 func writeError(w http.ResponseWriter, status int, errMsg string, details string) {
-	jsonreply.Write(w, status, ErrorResponse{Error: errMsg, Details: details})
+	resp := ErrorResponse{Error: errMsg, Details: details}
+	// An answer that could not be given because no root seed is stored here
+	// carries its code whichever route gave it. Nothing makes a seed for a
+	// route that needs one, so every such route can answer this, and a front
+	// end tells it from a fault by the code and not by the sentence.
+	if strings.Contains(details, secureenclave.ErrNoRootSeed.Error()) ||
+		strings.Contains(errMsg, secureenclave.ErrNoRootSeed.Error()) {
+		resp.Code = noRootSeedCode
+	}
+	jsonreply.Write(w, status, resp)
 }
 
 // refusalCode names the refusal an error is, in the short snake_case words a

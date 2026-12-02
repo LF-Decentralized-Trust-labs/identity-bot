@@ -7,7 +7,7 @@ import (
 )
 
 func TestRotationMandatoryBeforeActivate(t *testing.T) {
-	svc := NewService(t.TempDir(), nil, nil)
+	svc := aServiceOnAPersonsDevice(t.TempDir(), nil, nil)
 	// Past the longest window. An agent with no assurance provider now waits
 	// 72 hours rather than the minimum, because an unmeasured band is not a
 	// reason to wait less.
@@ -32,7 +32,7 @@ func TestRotationMandatoryBeforeActivate(t *testing.T) {
 }
 
 func TestActivateAfterRotationWhenWindowElapsed(t *testing.T) {
-	svc := NewService(t.TempDir(), nil, nil)
+	svc := aServiceOnAPersonsDevice(t.TempDir(), nil, nil)
 	svc.CancelGate.Now = func() time.Time { return time.Now().Add(96 * time.Hour) }
 
 	archive := buildTestArchive(t, testMnemonic, nil)
@@ -45,7 +45,7 @@ func TestActivateAfterRotationWhenWindowElapsed(t *testing.T) {
 	}
 
 	_, err = svc.RecordRotation(sess.ID, RotationResult{
-		AID:            "EtestRecoveryAID",
+		AID:            testRecoveryAID,
 		NewPublicKey:   "newpub",
 		SequenceNumber: 1,
 	})
@@ -63,7 +63,7 @@ func TestActivateAfterRotationWhenWindowElapsed(t *testing.T) {
 }
 
 func TestCancelWindowBlocksActivate(t *testing.T) {
-	svc := NewService(t.TempDir(), nil, nil)
+	svc := aServiceOnAPersonsDevice(t.TempDir(), nil, nil)
 	if err := svc.SaveRestoreWait(RestoreWait{Wait: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestCancelWindowBlocksActivate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = svc.RecordRotation(sess.ID, RotationResult{AID: "EtestRecoveryAID", NewPublicKey: "x", SequenceNumber: 1})
+	_, _ = svc.RecordRotation(sess.ID, RotationResult{AID: testRecoveryAID, NewPublicKey: "x", SequenceNumber: 1})
 
 	_, err = svc.Activate(sess.ID, ActivateRequest{Mnemonic: testMnemonic})
 	if err == nil {

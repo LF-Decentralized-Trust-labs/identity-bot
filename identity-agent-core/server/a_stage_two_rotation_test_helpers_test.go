@@ -16,7 +16,15 @@ func aStageOneIdentity(t *testing.T) (s *CoreServer, aid string, k [][]byte, pq 
 	t.Helper()
 	s = appHeldCore(t)
 	k = appSeeds(3)
-	pq = [][]byte{append([]byte{0xB1}, make([]byte, 31)...), append([]byte{0xB2}, make([]byte, 31)...)}
+	// The post-quantum keys the device's own root seed derives beside its
+	// classical ones, as the front end that holds the recovery words does.
+	for g := 0; g < 2; g++ {
+		seed, err := deviceFoundingPath.PostQuantumSeed(appRootSeed, g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pq = append(pq, seed)
+	}
 	for _, seed := range pq {
 		key, err := keymath.PostQuantumNextKey(seed)
 		if err != nil {

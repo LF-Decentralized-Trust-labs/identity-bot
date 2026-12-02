@@ -96,6 +96,12 @@ type Config struct {
 	// Restored is set by a restore onto this machine, for what it left out
 	// (SetAgainAfterRestore).
 	Restored *WhatARestoreLeftOut `json:"restored,omitempty"`
+
+	// OpenedByAnOwnerAt is when an owner's device last opened one of this
+	// Identity Agent's backups, or empty where none has: what its status
+	// calls "verified by an owner" (OwnersCheck). Recorded by the machine,
+	// never taken from a request.
+	OpenedByAnOwnerAt string `json:"opened_by_an_owner_at,omitempty"`
 }
 
 // HistoryEntry is one backup run.
@@ -114,9 +120,13 @@ type HistoryEntry struct {
 	// before it was kept. A run without it succeeded at making a file, which is
 	// a different claim.
 	Verified bool `json:"verified"`
-	// VerifiedBy says how: VerifiedByThisDeviceKey or
-	// VerifiedByContentKeyAtCreation. Empty when not verified.
+	// VerifiedBy says how: VerifiedByThisDeviceKey. Empty when not verified.
 	VerifiedBy string `json:"verified_by,omitempty"`
+	// CheckedAtCreation records, for an archive this machine cannot reopen
+	// (one sealed to its owners alone), that it was decrypted with its
+	// content key before that key was discarded and held what was collected.
+	// It is not verification: no owner's key was shown to open it.
+	CheckedAtCreation bool `json:"checked_at_creation,omitempty"`
 
 	// OffDevice records that the archive reached somewhere the loss of this
 	// device does not reach. A run without it produced a copy, not a backup.
@@ -149,25 +159,28 @@ type StatusResponse struct {
 	LastVerifiedAt  string `json:"last_verified_at,omitempty"`
 	LastOffDeviceAt string `json:"last_off_device_at,omitempty"`
 	Protection      string `json:"protection,omitempty"`
-	// VerifiedBy says how the newest archive was verified, or is empty when
-	// it was not. "this-device-key": reopened with a key this device holds.
-	// "content-key-at-creation": on a machine with owners, checked while it
-	// still held the content key, before that key was discarded: the writer's
-	// mark checks, the body decrypts and holds what was collected, and for an
-	// archive split across holders every way to reassemble the key gives it
-	// back. It does not prove that an owner's key opens the archive, or that a
-	// copy at a destination is still intact.
+	// VerifiedBy says how LastVerifiedAt was earned, or is empty when nothing
+	// is verified. "this-device-key": on a person's device whose root seed
+	// makes its identity's key, the archive was reopened with that seed, which
+	// is the one the recovery words produce. "an-owners-device": on an
+	// Identity Agent with owners, an owner's device opened one of its backups
+	// (see OwnersCheck).
 	VerifiedBy string `json:"verified_by,omitempty"`
 	// LastCopyOnDeviceAt is when the newest complete archive the export route
 	// wrote was made, or empty when it has written none that is still there.
 	// A copy on this device, not a backup run: it went nowhere else.
 	LastCopyOnDeviceAt string `json:"last_copy_on_device_at,omitempty"`
-	// OpensOnlyOnThisDevice is set where a backup this Identity Agent writes
-	// can be opened only by this device: its root seed is its own, not one a
-	// recovery phrase produces, and no owner's key is sealed to. It carries a
-	// code (CodeOpensOnlyOnThisDevice) and the reason. Such a backup is not
-	// counted as verified, however recently one was made.
-	OpensOnlyOnThisDevice *OpensOnlyHere `json:"opens_only_on_this_device,omitempty"`
+	// NotBackedUp is set where this Identity Agent writes no backup, because
+	// nothing but this device could open one: it has an identity, has no
+	// owner's key to seal to, and is not a person's device whose root seed
+	// makes its identity's key. It carries a code
+	// (CodeNothingElseCouldOpenIt) and the reason.
+	NotBackedUp *NotBackedUp `json:"not_backed_up,omitempty"`
+	// OwnersCheck is set on an Identity Agent with owners that has written a
+	// backup: whether an owner's device has opened one, and when. Such an
+	// Identity Agent cannot open its own backups, so it never says it
+	// verified one itself.
+	OwnersCheck *OwnersCheck `json:"owners_check,omitempty"`
 	// LocalDisaster says what a fire, a burglary or a flood in one place would
 	// take, or is empty when something would survive it.
 	//

@@ -13,6 +13,7 @@ import (
 
 	"identity-agent-core/atomicfile"
 	"identity-agent-core/drivers"
+	"identity-agent-core/foundingproof"
 )
 
 type EventRecord struct {
@@ -766,7 +767,7 @@ type Store interface {
 	SetAsideEventsFrom(aid string, fromSN int) error
 	// SaveRestoredIdentity saves an identity's whole key log and its record
 	// together: all of it or none.
-	SaveRestoredIdentity(events []EventRecord, state IdentityState) error
+	SaveRestoredIdentity(events []EventRecord, state IdentityState, proof foundingproof.Proof) error
 	// SupersededEvents are what SaveSupersedingEvent moved aside for aid,
 	// oldest first.
 	SupersededEvents(aid string) ([]EventRecord, error)
@@ -808,7 +809,7 @@ type Store interface {
 	EndRestoreExchange(id string, from []string, state, refusal string) error
 	OfferFoundingExchange(e FoundingExchange) (*FoundingExchange, bool, error)
 	PrepareFoundingExchange(e FoundingExchange) error
-	CommitFoundingExchange(id string, event EventRecord, identity IdentityState, ownerKEL string) error
+	CommitFoundingExchange(id string, event EventRecord, identity IdentityState, ownerKEL string, proof foundingproof.Proof) error
 	FinishFoundingExchange(id string) error
 	EndFoundingExchange(id string) (*FoundingExchange, error)
 	KeepFoundingOwnerLog(owner, machine, kel string) error
@@ -819,7 +820,14 @@ type Store interface {
 	MarkAdoptedAgentSeen(aid string) error
 	ForgetAdoptedAgent(aid string) error
 	GetIdentity() (*IdentityState, error)
+	// SaveIdentity updates the identity record that is there. It never
+	// creates one and refuses a change of identifier.
 	SaveIdentity(state IdentityState) error
+	// RecordFirstIdentity writes the first identity record, behind proof that
+	// this device's root seed makes the identity's key
+	// (the_first_identity_record_needs_proof.go). What the record says of the
+	// key is taken from the proof.
+	RecordFirstIdentity(state IdentityState, proof foundingproof.Proof) error
 	SaveContact(contact ContactRecord) error
 	GetContacts() ([]ContactRecord, error)
 	GetContact(aid string) (*ContactRecord, error)
@@ -1121,13 +1129,13 @@ func (s *FileStore) SupersededEvents(aid string) ([]EventRecord, error) {
 
 // SaveRestoredIdentity writes the log first and the identity record last, so
 // an identity is never recorded over a log that is not all there.
-func (s *FileStore) SaveRestoredIdentity(events []EventRecord, state IdentityState) error {
+func (s *FileStore) SaveRestoredIdentity(events []EventRecord, state IdentityState, proof foundingproof.Proof) error {
 	for _, ev := range events {
 		if err := s.SaveEvent(ev); err != nil {
 			return err
 		}
 	}
-	return s.SaveIdentity(state)
+	return s.RecordFirstIdentity(state, proof)
 }
 
 func (s *FileStore) GetEvents(aid string) ([]EventRecord, error) {
@@ -1192,11 +1200,43 @@ func (s *FileStore) GetIdentity() (*IdentityState, error) {
 	return &state, nil
 }
 
+// SaveIdentity updates the identity record that is there, as the SQLite store
+// does: it never creates one and refuses a change of identifier.
 func (s *FileStore) SaveIdentity(state IdentityState) error {
+	held, err := s.GetIdentity()
+	if err != nil {
+		return err
+	}
+	if held == nil || held.AID == "" {
+		return ErrNoIdentityToUpdate
+	}
+	if held.AID != state.AID {
+		return fmt.Errorf("%w: it holds %s, not %s", ErrIdentifierMayNotChange, held.AID, state.AID)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
 	return s.writeJSON(filepath.Join(s.dir, "identity.json"), state)
+}
+
+// RecordFirstIdentity writes the first identity record, behind proof, as the
+// SQLite store does.
+func (s *FileStore) RecordFirstIdentity(state IdentityState, proof foundingproof.Proof) error {
+	if !proof.Holds() || proof.AID() == "" || proof.AID() != state.AID {
+		return ErrFirstIdentityNotProved
+	}
+	held, err := s.GetIdentity()
+	if err != nil {
+		return err
+	}
+	if held != nil && held.AID != "" && !proof.OfAFixtureIdentity() {
+		if held.AID != state.AID {
+			return fmt.Errorf("%w: it holds %s, not %s", ErrIdentifierMayNotChange, held.AID, state.AID)
+		}
+		return fmt.Errorf("the identity %s is already recorded here; a record that is there is updated, not recorded again", held.AID)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.writeJSON(filepath.Join(s.dir, "identity.json"), asProved(state, proof))
 }
 
 func (s *FileStore) SaveContact(contact ContactRecord) error {

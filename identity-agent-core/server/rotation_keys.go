@@ -46,7 +46,7 @@ func (s *CoreServer) ownRotationKeys() (*rotationKeys, error) {
 		return nil, fmt.Errorf("this identity was handed to its owners' devices: %w", errKeyElsewhere)
 	}
 
-	rootSeed, err := ensureRootSeed(s.DataDir)
+	rootSeed, err := storedRootSeed(s.DataDir)
 	if err != nil {
 		return nil, fmt.Errorf("no key material to derive from: %w", err)
 	}

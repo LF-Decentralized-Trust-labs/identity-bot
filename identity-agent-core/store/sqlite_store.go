@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"identity-agent-core/foundingproof"
 	"identity-agent-core/sqlitedb"
 	"log"
 	"os"
@@ -276,13 +277,23 @@ func (s *SQLiteStore) GetIdentity() (*IdentityState, error) {
 	return &state, nil
 }
 
+// SaveIdentity updates the identity record that is there. It never creates
+// one, and it refuses a change of identifier: a first record is written only
+// by RecordFirstIdentity, behind the proof that this device's root seed makes
+// the identity's key.
 func (s *SQLiteStore) SaveIdentity(state IdentityState) error {
-	return saveIdentity(s.db, state)
+	return updateIdentity(s.db, state)
 }
 
-// SaveRestoredIdentity saves an identity's whole key log and its record in one
-// transaction, so a restore that fails partway leaves nothing behind it.
-func (s *SQLiteStore) SaveRestoredIdentity(events []EventRecord, state IdentityState) error {
+// RecordFirstIdentity writes the first identity record
+// (the_first_identity_record_needs_proof.go).
+func (s *SQLiteStore) RecordFirstIdentity(state IdentityState, proof foundingproof.Proof) error {
+	return recordFirstIdentity(s.db, state, proof)
+}
+
+// SaveRestoredIdentity saves an identity's whole key log and its first record
+// in one transaction, so a restore that fails partway leaves nothing behind it.
+func (s *SQLiteStore) SaveRestoredIdentity(events []EventRecord, state IdentityState, proof foundingproof.Proof) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -293,49 +304,10 @@ func (s *SQLiteStore) SaveRestoredIdentity(events []EventRecord, state IdentityS
 			return err
 		}
 	}
-	if err := saveIdentity(tx, state); err != nil {
+	if err := recordFirstIdentity(tx, state, proof); err != nil {
 		return err
 	}
 	return tx.Commit()
-}
-
-func saveIdentity(ex sqlExecer, state IdentityState) error {
-	if err := noIdentityWhileBeingFounded(ex, state.AID); err != nil {
-		return err
-	}
-	_, err := ex.Exec(`
-		-- Pinned to one row, deliberately.
-		--
-		-- The table has no primary key, so ON CONFLICT(rowid) never fired and
-		-- every save INSERTED. GetIdentity reads LIMIT 1 and returns the oldest
-		-- row, so an agent went on reading its original identity for ever while
-		-- each update piled up behind it, unread. Rotation was the case that
-		-- exposed it: an identity that advanced its keys would keep reporting
-		-- the ones it started with, and derive every future rotation from the
-		-- wrong place.
-		--
-		-- An agent has exactly one identity, so rowid 1 is that identity and the
-		-- conflict clause now has something to conflict with.
-		INSERT INTO identity (rowid, aid, public_key, next_key_digest, created, event_count,
-		                      derivation_index, key_generation, handed_over, founding_salt)
-		VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(rowid) DO UPDATE SET
-			aid = excluded.aid,
-			public_key = excluded.public_key,
-			next_key_digest = excluded.next_key_digest,
-			created = excluded.created,
-			event_count = excluded.event_count,
-			derivation_index = excluded.derivation_index,
-			key_generation = excluded.key_generation,
-			handed_over = excluded.handed_over,
-			founding_salt = excluded.founding_salt`,
-		state.AID, state.PublicKey, state.NextKeyDigest, state.Created, state.EventCount,
-		state.DerivationIndex, state.KeyGeneration, state.HandedOver, saltOrNull(state.FoundingSalt),
-	)
-	if err != nil {
-		return fmt.Errorf("failed to save identity: %w", err)
-	}
-	return nil
 }
 
 // saltOrNull stores an identity with no founding salt as NULL, so "none" is

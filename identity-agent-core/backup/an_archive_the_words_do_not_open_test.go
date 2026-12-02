@@ -23,7 +23,7 @@ func aCollectorForAnIdentity(t *testing.T, aid string) *Collector {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	if err := st.SaveIdentity(store.IdentityState{
+	if err := store.RecordAFixtureIdentity(st, store.IdentityState{
 		AID: aid, PublicKey: "dGVzdA==", NextKeyDigest: "d",
 		Created: "2026-01-01T00:00:00Z", EventCount: 1,
 	}); err != nil {

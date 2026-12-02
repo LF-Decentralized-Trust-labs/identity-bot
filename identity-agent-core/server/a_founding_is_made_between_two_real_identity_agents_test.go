@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"identity-agent-core/devicekind"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -58,6 +59,11 @@ func aFoundingMachine(t *testing.T) *foundingMachine {
 	})
 	aMachineThatCanAttest(t)
 	machine := agentWithNoIdentity(t)
+	// A machine that waits to be owned, started: it has made its own seed.
+	machine.kind = devicekind.Machine
+	if err := machine.aMachineMakesItsOwnSeedAtItsFirstStart(); err != nil {
+		t.Fatal(err)
+	}
 	wireAFoundingMachine(t, machine)
 	m := &foundingMachine{CoreServer: machine}
 	m.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

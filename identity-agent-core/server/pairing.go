@@ -112,7 +112,7 @@ func measurementOf(attestationB64 string) string {
 // with the request. The index is the only thing written down, which is why
 // losing it means never being able to sign to that machine again.
 func (s *CoreServer) pairwiseSigningSeed(idx int) ([]byte, error) {
-	rootSeed, err := ensureRootSeed(s.DataDir)
+	rootSeed, err := storedRootSeed(s.DataDir)
 	if err != nil {
 		return nil, err
 	}

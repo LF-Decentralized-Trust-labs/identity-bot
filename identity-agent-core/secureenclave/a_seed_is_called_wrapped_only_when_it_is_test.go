@@ -77,7 +77,7 @@ func TestAnAppsKeystoreWrapperProtectsTheSeed(t *testing.T) {
 			defer r()
 
 			dir := t.TempDir()
-			if err := StoreDeviceLocalSeed(dir, theSeed()); err != nil {
+			if err := storeDeviceLocalSeed(dir, theSeed()); err != nil {
 				t.Fatal(err)
 			}
 			p, got, _, err := RootSeedProtection(dir)
@@ -115,7 +115,7 @@ func TestAnAppWrapperDoesNotCountWhereTheHardwareWasNotProven(t *testing.T) {
 				t.Fatalf("a phone with %s hardware was reported wrapped (%q)", name, SeedWrapScheme())
 			}
 			dir := t.TempDir()
-			if err := StoreIdentityRootSeed(dir, theSeed()); err == nil {
+			if _, err := StoreIdentityRootSeed(dir, theSeed()); err == nil {
 				if p, _, _, _ := RootSeedProtection(dir); p == ProtectionHardwareWrapped {
 					t.Fatal("recorded as hardware-wrapped")
 				}
@@ -182,7 +182,7 @@ func TestAnAppCannotDeclareHardwareItsKeyDoesNotProve(t *testing.T) {
 			r := UseSeedWrapper(w)
 			defer r()
 			dir := t.TempDir()
-			if err := StoreDeviceLocalSeed(dir, theSeed()); err == nil {
+			if err := storeDeviceLocalSeed(dir, theSeed()); err == nil {
 				if p, _, _, _ := RootSeedProtection(dir); p == ProtectionHardwareWrapped {
 					t.Fatal("recorded as hardware-wrapped")
 				}
@@ -201,7 +201,7 @@ func TestAnAppThatAttestsOneKeyAndHoldsAnotherStoresNothing(t *testing.T) {
 	r := UseSeedWrapper(declaredHostSeedWrapper())
 	defer r()
 	dir := t.TempDir()
-	if err := StoreDeviceLocalSeed(dir, theSeed()); err == nil {
+	if err := storeDeviceLocalSeed(dir, theSeed()); err == nil {
 		t.Fatal("stored")
 	}
 	if _, err := os.Stat(rootSeedPath(dir)); !errors.Is(err, os.ErrNotExist) {
@@ -217,7 +217,7 @@ func TestAStoredSeedStaysReadableWhenTheChainCanNoLongerBeChecked(t *testing.T) 
 	r := UseSeedWrapper(declaredHostSeedWrapper())
 	defer r()
 	dir := t.TempDir()
-	if err := StoreDeviceLocalSeed(dir, theSeed()); err != nil {
+	if err := storeDeviceLocalSeed(dir, theSeed()); err != nil {
 		t.Fatal(err)
 	}
 	attestationRoots = nil // the build no longer trusts what signed the chain
@@ -302,7 +302,7 @@ func TestAWrapperThatLeaksTheSeedIsNotRecordedAsWrapping(t *testing.T) {
 			r := UseSeedWrapper(w)
 			defer r()
 			dir := t.TempDir()
-			err := StoreDeviceLocalSeed(dir, theSeed())
+			err := storeDeviceLocalSeed(dir, theSeed())
 			if err == nil {
 				t.Fatal("stored")
 			}
@@ -364,7 +364,7 @@ func TestAStoredSeedOpensWhenTheChainCannotBeReadAtAll(t *testing.T) {
 	r := UseSeedWrapper(declaredHostSeedWrapper())
 	defer r()
 	dir := t.TempDir()
-	if err := StoreDeviceLocalSeed(dir, theSeed()); err != nil {
+	if err := storeDeviceLocalSeed(dir, theSeed()); err != nil {
 		t.Fatal(err)
 	}
 	h.chain = nil

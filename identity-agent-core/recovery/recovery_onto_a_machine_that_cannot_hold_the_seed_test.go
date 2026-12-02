@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"errors"
+	"identity-agent-core/devicekind"
 	"os"
 	"path/filepath"
 	"testing"
@@ -47,9 +48,9 @@ func TestRecoveryOntoAMachineThatCannotProtectASeedIsRefusedAndWritesNothing(t *
 			seedwraptest.ThisMachineCannot(t, c.cap, c.wrapper)
 			bundle, _ := archiveWithARootSeed(t)
 			dir := t.TempDir()
-			svc := &Service{DataDir: dir}
+			svc := &Service{DataDir: dir, Kind: devicekind.PersonsDevice}
 
-			err := svc.applyPayload(&RestoredPayload{Bundle: bundle})
+			err := svc.applyPayload(&RestoredPayload{Bundle: bundle, wordsSeed: bundle.Sections["root_seed"]})
 			if err == nil {
 				t.Fatal("recovery onto a machine that cannot protect a root seed succeeded")
 			}
@@ -76,7 +77,7 @@ func TestRecoveryOntoAMachineThatCanProtectASeedStillWorks(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	bundle, seed := archiveWithARootSeed(t)
 	dir := t.TempDir()
-	if err := (&Service{DataDir: dir}).applyPayload(&RestoredPayload{Bundle: bundle}); err != nil {
+	if err := (&Service{DataDir: dir, Kind: devicekind.PersonsDevice}).applyPayload(&RestoredPayload{Bundle: bundle, wordsSeed: bundle.Sections["root_seed"]}); err != nil {
 		t.Fatalf("recovery onto a capable machine failed: %v", err)
 	}
 	got, err := secureenclave.LoadRootSeed(dir)
@@ -106,7 +107,7 @@ func TestRecoveryOntoASealedHostOrAPhoneWorksAndRecordsTheProtection(t *testing.
 			c.stand(t)
 			bundle, seed := archiveWithARootSeed(t)
 			dir := t.TempDir()
-			if err := (&Service{DataDir: dir}).applyPayload(&RestoredPayload{Bundle: bundle}); err != nil {
+			if err := (&Service{DataDir: dir, Kind: devicekind.PersonsDevice}).applyPayload(&RestoredPayload{Bundle: bundle, wordsSeed: bundle.Sections["root_seed"]}); err != nil {
 				t.Fatalf("recovery was refused: %v", err)
 			}
 			got, err := secureenclave.LoadRootSeed(dir)
@@ -134,7 +135,7 @@ func TestRecoveryOntoAProductionMacIsRefusedAndAnIPhoneIsNot(t *testing.T) {
 	}
 	bundle, _ := archiveWithARootSeed(t)
 	macDir := t.TempDir()
-	if err := (&Service{DataDir: macDir}).applyPayload(&RestoredPayload{Bundle: bundle}); !secureenclave.IsRootSeedRefusal(err) {
+	if err := (&Service{DataDir: macDir, Kind: devicekind.PersonsDevice}).applyPayload(&RestoredPayload{Bundle: bundle, wordsSeed: bundle.Sections["root_seed"]}); !secureenclave.IsRootSeedRefusal(err) {
 		t.Fatalf("a production Mac must be refused, got %v", err)
 	}
 	if _, lerr := secureenclave.LoadRootSeed(macDir); !errors.Is(lerr, secureenclave.ErrNoRootSeed) {
@@ -142,7 +143,7 @@ func TestRecoveryOntoAProductionMacIsRefusedAndAnIPhoneIsNot(t *testing.T) {
 	}
 
 	seedwraptest.ThisMachineIsAnIPhone(t)
-	if err := (&Service{DataDir: t.TempDir()}).applyPayload(&RestoredPayload{Bundle: bundle}); err != nil {
+	if err := (&Service{DataDir: t.TempDir(), Kind: devicekind.PersonsDevice}).applyPayload(&RestoredPayload{Bundle: bundle, wordsSeed: bundle.Sections["root_seed"]}); err != nil {
 		t.Fatalf("an iPhone was refused: %v", err)
 	}
 }
@@ -155,10 +156,12 @@ func TestARefusedActivationOnTheWrongMachineLeavesTheSessionToFinishElsewhere(t 
 		t.Skip("a development build is exempt")
 	}
 	dir := t.TempDir()
-	svc := NewService(dir, nil, nil)
-	seed := make([]byte, 64)
-	for i := range seed {
-		seed[i] = byte(3*i + 1)
+	svc := aServiceOnAPersonsDevice(dir, nil, nil)
+	// A person's own identity: the root seed the archive carries is the one
+	// their recovery words produce.
+	seed, err := backup.MnemonicToBIP39Seed(testMnemonic, "")
+	if err != nil {
+		t.Fatal(err)
 	}
 	archive := buildTestArchiveWith(t, testMnemonic, nil, map[string][]byte{"root_seed": seed})
 	sess, err := svc.Start(StartRequest{ArchiveB64: base64.StdEncoding.EncodeToString(archive), Mnemonic: testMnemonic})
@@ -206,7 +209,7 @@ func TestRecoveryOntoAPhoneWhoseAppSuppliesNoKeyIsRefusedInProduction(t *testing
 	seedwraptest.ThisMachineIsAPhoneWithNoWrapper(t)
 	bundle, _ := archiveWithARootSeed(t)
 	dir := t.TempDir()
-	err := (&Service{DataDir: dir}).applyPayload(&RestoredPayload{Bundle: bundle})
+	err := (&Service{DataDir: dir, Kind: devicekind.PersonsDevice}).applyPayload(&RestoredPayload{Bundle: bundle, wordsSeed: bundle.Sections["root_seed"]})
 	if !secureenclave.IsRootSeedRefusal(err) {
 		t.Fatalf("want refusal, got %v", err)
 	}
@@ -227,7 +230,7 @@ func TestRecoveryOfAnArchiveWithNoSeedSectionIsCheckedToo(t *testing.T) {
 	}
 	seedwraptest.ThisMachineIsAPhoneWithNoWrapper(t)
 	dir := t.TempDir()
-	err := (&Service{DataDir: dir}).applyPayload(&RestoredPayload{Bundle: noSeed()})
+	err := (&Service{DataDir: dir, Kind: devicekind.PersonsDevice}).applyPayload(&RestoredPayload{Bundle: noSeed()})
 	if !secureenclave.IsRootSeedRefusal(err) {
 		t.Fatalf("want a refusal, got %v", err)
 	}
@@ -236,7 +239,7 @@ func TestRecoveryOfAnArchiveWithNoSeedSectionIsCheckedToo(t *testing.T) {
 	}
 
 	seedwraptest.ThisMachineCanProtectASeed(t)
-	if err := (&Service{DataDir: t.TempDir()}).applyPayload(&RestoredPayload{Bundle: noSeed()}); err != nil {
+	if err := (&Service{DataDir: t.TempDir(), Kind: devicekind.PersonsDevice}).applyPayload(&RestoredPayload{Bundle: noSeed()}); err != nil {
 		t.Fatalf("a capable machine was refused: %v", err)
 	}
 }

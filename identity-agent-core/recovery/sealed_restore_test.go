@@ -2,6 +2,7 @@ package recovery
 
 import (
 	"encoding/json"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"strings"
 	"testing"
 
@@ -57,7 +58,7 @@ func sealedArchiveFor(t *testing.T, mnemonics ...string) []byte {
 	for i := range machineSeed {
 		machineSeed[i] = byte(i + 7)
 	}
-	if err := secureenclave.StoreDeviceLocalSeed(dir, machineSeed); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(dir, machineSeed); err != nil {
 		t.Fatal(err)
 	}
 	pub, err := secureenclave.BackupSigningPublicKey(dir)

@@ -2,12 +2,11 @@ package login
 
 import (
 	"encoding/json"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"identity-agent-core/secureenclave"
 )
 
 func aRelationshipFor(t *testing.T, siteOOBI string) (*Handler, *SiteRelationship) {
@@ -19,7 +18,7 @@ func aRelationshipFor(t *testing.T, siteOOBI string) (*Handler, *SiteRelationshi
 	h := &Handler{Store: store, dataDir: t.TempDir(), HTTPClient: &http.Client{}}
 	root := make([]byte, 64)
 	copy(root, "a root seed for the registration tests, nothing else 000000000000")
-	if err := secureenclave.StoreDeviceLocalSeed(h.dataDir, root); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(h.dataDir, root); err != nil {
 		t.Fatal(err)
 	}
 	rel, err := h.getOrCreateRelationship("ESite", &ChallengeBundle{SiteAID: "ESite", SiteOOBI: siteOOBI})

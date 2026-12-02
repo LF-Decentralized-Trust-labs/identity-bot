@@ -36,7 +36,7 @@ func TestProductionRefusesAPhoneWhoseAppSuppliesNoSeedKey(t *testing.T) {
 
 	for name, f := range map[string]func() error{
 		"check": func() error { return CheckRootSeedMayLiveHere(dir) },
-		"store": func() error { return StoreIdentityRootSeed(dir, theSeed()) },
+		"store": func() error { _, err := StoreIdentityRootSeed(dir, theSeed()); return err },
 	} {
 		err := f()
 		var refusal *ErrRootSeedCannotLiveHere
@@ -63,7 +63,7 @@ func TestProductionRefusesAPhoneWhoseSeedKeyDoesNotWork(t *testing.T) {
 	standAPhone(t, false)
 	r := UseSeedWrapper(fakeWrap{works: false})
 	defer r()
-	if err := StoreIdentityRootSeed(t.TempDir(), theSeed()); !IsRootSeedRefusal(err) {
+	if _, err := StoreIdentityRootSeed(t.TempDir(), theSeed()); !IsRootSeedRefusal(err) {
 		t.Fatalf("want refusal, got %v", err)
 	}
 }
@@ -75,7 +75,7 @@ func TestProductionAcceptsAPhoneWhoseAppSuppliesItsKey(t *testing.T) {
 	r := UseSeedWrapper(fakeWrap{works: true})
 	defer r()
 	dir := t.TempDir()
-	if err := StoreIdentityRootSeed(dir, theSeed()); err != nil {
+	if _, err := StoreIdentityRootSeed(dir, theSeed()); err != nil {
 		t.Fatal(err)
 	}
 	st := ReportSeedProtection(dir)
@@ -95,7 +95,7 @@ func TestDevelopmentAllowsAPhoneWithNoSeedKeyAndFlagsItWhereTheAppReadsIt(t *tes
 	if st := ReportSeedProtection(dir); st.HardwareProtected || st.NotProtectedWhy == "" || !st.DevelopmentBuild {
 		t.Fatalf("pre-store state %+v", st)
 	}
-	if err := StoreIdentityRootSeed(dir, theSeed()); err != nil {
+	if _, err := StoreIdentityRootSeed(dir, theSeed()); err != nil {
 		t.Fatalf("a development build was refused: %v", err)
 	}
 	p, scheme, why, err := RootSeedProtection(dir)
@@ -135,7 +135,7 @@ func TestAnExistingUnwrappedPhoneIdentityIsRefusedInProductionUntilItIsWrapped(t
 				if err := os.WriteFile(rootSeedPath(dir), theSeed(), 0o600); err != nil {
 					t.Fatal(err)
 				}
-			} else if err := StoreIdentityRootSeed(dir, theSeed()); err != nil {
+			} else if _, err := StoreIdentityRootSeed(dir, theSeed()); err != nil {
 				t.Fatal(err)
 			}
 
@@ -158,7 +158,7 @@ func TestAnExistingUnwrappedPhoneIdentityIsRefusedInProductionUntilItIsWrapped(t
 			if got, err := LoadRootSeed(dir); !IsRootSeedRefusal(err) || got != nil {
 				t.Fatalf("a production build served an unwrapped seed: %v", err)
 			}
-			if _, err := EnsureRootSeed(dir); !IsRootSeedRefusal(err) {
+			if _, err := thisMachinesSeedForATest(dir); !IsRootSeedRefusal(err) {
 				t.Fatalf("EnsureRootSeed served it: %v", err)
 			}
 			if err := ProtectExistingSeed(dir); !IsRootSeedRefusal(err) {
@@ -176,7 +176,7 @@ func TestAnExistingUnwrappedPhoneIdentityIsRefusedInProductionUntilItIsWrapped(t
 				t.Fatalf("existing identity not reported as unprotected: %+v", st)
 			}
 			// ...and a NEW identity is refused in this production build too.
-			if err := StoreIdentityRootSeed(t.TempDir(), theSeed()); !IsRootSeedRefusal(err) {
+			if _, err := StoreIdentityRootSeed(t.TempDir(), theSeed()); !IsRootSeedRefusal(err) {
 				t.Fatalf("a new identity was admitted: %v", err)
 			}
 
@@ -205,21 +205,21 @@ func TestAnExistingUnwrappedPhoneIdentityIsRefusedInProductionUntilItIsWrapped(t
 func TestProductionRefusesAPhonesOwnSeedUnwrapped(t *testing.T) {
 	standAPhone(t, false)
 	dir := t.TempDir()
-	_, err := EnsureRootSeed(dir)
+	_, err := thisMachinesSeedForATest(dir)
 	if !IsRootSeedRefusal(err) {
 		t.Fatalf("want a refusal, got %v", err)
 	}
 	if _, serr := os.Stat(rootSeedPath(dir)); !errors.Is(serr, os.ErrNotExist) {
 		t.Fatalf("a seed file exists after the refusal: %v", serr)
 	}
-	if err := StoreDeviceLocalSeed(dir, theSeed()); !IsRootSeedRefusal(err) {
+	if err := storeDeviceLocalSeed(dir, theSeed()); !IsRootSeedRefusal(err) {
 		t.Fatalf("StoreDeviceLocalSeed: want a refusal, got %v", err)
 	}
 
 	// With a working wrapper the phone's own seed is made, wrapped.
 	r := UseSeedWrapper(fakeWrap{works: true})
 	defer r()
-	if _, err := EnsureRootSeed(dir); err != nil {
+	if _, err := thisMachinesSeedForATest(dir); err != nil {
 		t.Fatal(err)
 	}
 	if p, _, _, _ := RootSeedProtection(dir); p != ProtectionHardwareWrapped {
@@ -233,16 +233,16 @@ func TestProductionRefusesAPhonesOwnSeedUnwrapped(t *testing.T) {
 // Enclave wrapper have no wrapper, and so write nothing.
 func TestOnlyADevelopmentBuildMayKeepItsOwnSeedUnwrapped(t *testing.T) {
 	standAPhone(t, true)
-	if _, err := EnsureRootSeed(t.TempDir()); err != nil {
+	if _, err := thisMachinesSeedForATest(t.TempDir()); err != nil {
 		t.Fatalf("development build: %v", err)
 	}
 	standAPhone(t, false)
 	thisIsAPhone = func() bool { return false }
 	dir := t.TempDir()
-	if _, err := EnsureRootSeed(dir); !IsRootSeedRefusal(err) {
+	if _, err := thisMachinesSeedForATest(dir); !IsRootSeedRefusal(err) {
 		t.Fatalf("a production machine with no wrapper stored its own seed: %v", err)
 	}
-	if err := StoreDeviceLocalSeed(dir, theSeed()); !IsRootSeedRefusal(err) {
+	if err := storeDeviceLocalSeed(dir, theSeed()); !IsRootSeedRefusal(err) {
 		t.Fatalf("StoreDeviceLocalSeed: want a refusal, got %v", err)
 	}
 	if _, serr := os.Stat(rootSeedPath(dir)); !errors.Is(serr, os.ErrNotExist) {
@@ -250,7 +250,7 @@ func TestOnlyADevelopmentBuildMayKeepItsOwnSeedUnwrapped(t *testing.T) {
 	}
 	r := UseSeedWrapper(fakeWrap{works: true})
 	defer r()
-	if _, err := EnsureRootSeed(dir); err != nil {
+	if _, err := thisMachinesSeedForATest(dir); err != nil {
 		t.Fatalf("with a working wrapper: %v", err)
 	}
 }

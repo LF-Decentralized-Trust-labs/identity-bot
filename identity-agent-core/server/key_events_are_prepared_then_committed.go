@@ -14,9 +14,11 @@ import (
 
 	"identity-agent-core/backup"
 	"identity-agent-core/drivers"
+	"identity-agent-core/foundingproof"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/jsonreply"
 	"identity-agent-core/keriengine"
+	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 	"identity-agent-core/witness"
 
@@ -379,6 +381,14 @@ func (s *CoreServer) commitOwnEvent(w http.ResponseWriter, c eventCommitter, nam
 func (s *CoreServer) commitAndNote(c eventCommitter, name string, raw []byte, ev *keri.Event,
 	sigs []string) (*keriengine.CommitResult, error) {
 
+	// On a person's device a rotation is committed only where the root seed
+	// stored here derives the key it reveals and the key it commits to. That
+	// keeps the stored seed making the key in force after founding as at it,
+	// and it is what stops the identity being moved onto another phrase's
+	// keys while this device goes on holding the first phrase's seed.
+	if err := s.refuseARotationThisSeedDoesNotMake(raw, ev); err != nil {
+		return nil, err
+	}
 	res, err := c.Commit(name, raw, sigs, func(k drivers.KELKeep) error {
 		return s.keepCommittedEvent(k, ev)
 	})
@@ -392,6 +402,69 @@ func (s *CoreServer) commitAndNote(c eventCommitter, name string, raw []byte, ev
 		s.afterCommit(ev)
 	}
 	return res, nil
+}
+
+// refuseARotationThisSeedDoesNotMake refuses, on a person's device, a rotation
+// of this Identity Agent's own identity whose keys the stored root seed does
+// not derive (foundingproof.CheckARotation). Any other event, and any other
+// kind of device, passes.
+func (s *CoreServer) refuseARotationThisSeedDoesNotMake(raw []byte, ev *keri.Event) error {
+	if !s.isAPersonsDevice() || (ev.Ilk != "rot" && ev.Ilk != "drt") {
+		return nil
+	}
+	own, err := s.DataStore.GetIdentity()
+	if err != nil || own == nil || own.AID != ev.Identifier {
+		return nil
+	}
+	// A rotation the log already holds, committed again (more signatures, or
+	// an answer that was lost), was checked when it was first kept.
+	if s.theLogAlreadyHolds(ev) {
+		return nil
+	}
+	seed, err := secureenclave.LoadRootSeed(s.DataDir)
+	if isNoRootSeed(err) {
+		return fmt.Errorf("%w: no root seed is stored here", foundingproof.ErrSeedDoesNotMakeThisKey)
+	}
+	if err != nil {
+		return fmt.Errorf("the root seed could not be read to check the rotation against: %w", err)
+	}
+	// The generation the identity is at is found from the seed and the key
+	// in force, not taken from the record alone: a record written by a build
+	// that did not follow the generation is still checked rightly.
+	generation := -1
+	path := ownKeyPathOf(own)
+	for g := 0; g <= own.EventCount+1; g++ {
+		at := *own
+		at.KeyGeneration = g
+		if seedMakesKey(&at, seed) {
+			generation = g
+			break
+		}
+	}
+	if generation < 0 {
+		return fmt.Errorf("%w: it does not derive the key this identity is in force with, so this device "+
+			"does not rotate it", foundingproof.ErrSeedDoesNotMakeThisKey)
+	}
+	return foundingproof.CheckARotation(seed, path.Index, path.Salt, generation, raw)
+}
+
+// theLogAlreadyHolds reports whether this Identity Agent's stored log holds
+// ev itself, at its place: the same event by its own digest.
+func (s *CoreServer) theLogAlreadyHolds(ev *keri.Event) bool {
+	events, err := s.DataStore.GetEvents(ev.Identifier)
+	if err != nil {
+		return false
+	}
+	for _, rec := range events {
+		if uint64(rec.SequenceNumber) != ev.SN {
+			continue
+		}
+		var held struct {
+			D string `json:"d"`
+		}
+		return json.Unmarshal([]byte(rec.EventJSON), &held) == nil && held.D != "" && held.D == ev.SAID
+	}
+	return false
 }
 
 // ownerNamedIn is the owner a founding's first seal names, if it names one.
@@ -431,6 +504,19 @@ func (s *CoreServer) keepCommittedEvent(k drivers.KELKeep, ev *keri.Event) error
 	if err != nil {
 		return err
 	}
+	// A founding: the event and the identity's first record are kept in one
+	// write, and only where the root seed stored here makes the founding's
+	// key (recordAFounding). Refused, nothing is saved.
+	if ev.Ilk == "icp" {
+		own, err := s.DataStore.GetIdentity()
+		if err != nil {
+			return err
+		}
+		if own == nil {
+			return s.recordAFounding(rec, store.IdentityState{AID: ev.Identifier, PublicKey: rec.PublicKey,
+				NextKeyDigest: rec.NextKeyDigest, Created: rec.Timestamp, EventCount: 1}, deviceFoundingPath)
+		}
+	}
 	save := s.DataStore.SaveEvent
 	if k.Supersedes > 0 && !s.alreadyKept(rec) {
 		save = s.DataStore.SaveSupersedingEvent
@@ -443,9 +529,6 @@ func (s *CoreServer) keepCommittedEvent(k drivers.KELKeep, ev *keri.Event) error
 		return err
 	}
 	switch {
-	case ev.Ilk == "icp" && own == nil:
-		return s.DataStore.SaveIdentity(store.IdentityState{AID: ev.Identifier, PublicKey: rec.PublicKey,
-			NextKeyDigest: rec.NextKeyDigest, Created: rec.Timestamp, EventCount: 1})
 	case own == nil:
 		return fmt.Errorf("no identity record to move on")
 	case k.Supersedes == 0 && k.SN+1 < own.EventCount, ev.Ilk == "icp":
@@ -528,6 +611,11 @@ func writeEventError(w http.ResponseWriter, err error) {
 		unsignedLg *keriengine.ErrUnsignedHistory
 	)
 	switch {
+	case errors.Is(err, foundingproof.ErrSeedDoesNotMakeThisKey):
+		// A stop, not a retry: the founding, or the rotation, is signed with
+		// a key the root seed stored on this device does not derive.
+		jsonreply.Write(w, http.StatusConflict, map[string]any{"error": seedDoesNotMakeThisKeyCode,
+			"code": seedDoesNotMakeThisKeyCode, "details": err.Error()})
 	case errors.As(err, &moved):
 		jsonreply.Write(w, http.StatusConflict, map[string]any{"error": "tip_moved", "details": err.Error(),
 			"tip": map[string]string{"s": fmt.Sprintf("%x", moved.Tip.SN), "d": moved.Tip.SAID}})

@@ -33,6 +33,11 @@ import (
 // data directory, restored to the same relative path.
 const FileSectionPrefix = "file:"
 
+// SetAsideByARestoreDir is the directory, in the data directory, where what a
+// machine's own root seed made is kept while a restore that replaced that
+// seed can still be put back.
+const SetAsideByARestoreDir = "set-aside-by-a-restore"
+
 // skipReason says why a path is not carried, or "" when it is.
 //
 // Written as one function so the whole policy is readable in one place. Every
@@ -55,6 +60,13 @@ func skipReason(rel string) string {
 	if strings.HasPrefix(slashed, snapshotPrefix) || strings.HasPrefix(slashed, restoringPrefix) ||
 		strings.Contains(slashed, "/"+snapshotPrefix) || strings.Contains(slashed, "/"+restoringPrefix) {
 		return "this agent's own working copy, being written right now or left by a run that died"
+	}
+
+	// What a machine's own seed made, set aside while a restore that replaced
+	// that seed can still be put back. It belongs to the machine and to a
+	// seed that is not the identity's.
+	if slashed == SetAsideByARestoreDir || strings.HasPrefix(slashed, SetAsideByARestoreDir+"/") {
+		return "what this machine's replaced seed made, set aside until its restore is live or put back"
 	}
 
 	// A write in progress, or a copy left by one that stopped part way. It is

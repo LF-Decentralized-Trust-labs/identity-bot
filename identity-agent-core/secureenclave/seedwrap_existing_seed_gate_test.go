@@ -39,7 +39,7 @@ func TestAnExistingSeedIsNotWrappedUnderTheTPMWithoutOptIn(t *testing.T) {
 	t.Run("unwrapped envelope", func(t *testing.T) {
 		withWrapper(t, nil)
 		dir := t.TempDir()
-		if err := StoreDeviceLocalSeed(dir, seed); err != nil {
+		if err := storeDeviceLocalSeed(dir, seed); err != nil {
 			t.Fatal(err)
 		}
 		withWrapper(t, tpmStandIn())
@@ -77,7 +77,7 @@ func TestAnExistingSeedIsWrappedUnderTheTPMWithOptIn(t *testing.T) {
 	t.Setenv(TPMWrapExistingSeedEnv, "1")
 	withWrapper(t, nil)
 	dir := t.TempDir()
-	if err := StoreDeviceLocalSeed(dir, testSeed()); err != nil {
+	if err := storeDeviceLocalSeed(dir, testSeed()); err != nil {
 		t.Fatal(err)
 	}
 	withWrapper(t, tpmStandIn())
@@ -95,7 +95,7 @@ func TestANewSeedIsWrappedUnderTheTPMWithoutOptIn(t *testing.T) {
 	t.Setenv(TPMWrapExistingSeedEnv, "")
 	withWrapper(t, tpmStandIn())
 	dir := t.TempDir()
-	if err := StoreDeviceLocalSeed(dir, testSeed()); err != nil {
+	if err := storeDeviceLocalSeed(dir, testSeed()); err != nil {
 		t.Fatal(err)
 	}
 	if w := envelopeWrap(t, dir); w != tpmSeedScheme {

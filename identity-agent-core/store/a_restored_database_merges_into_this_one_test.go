@@ -197,10 +197,7 @@ func TestAVirtualTableDoesNotAbortTheRestore(t *testing.T) {
 		`INSERT INTO downstream_fts (body) VALUES ('findable text')`); err != nil {
 		t.Fatal(err)
 	}
-	if err := from.SaveIdentity(IdentityState{
-		AID: "EWithFTS", PublicKey: "dGVzdA==", NextKeyDigest: "d",
-		Created: "2026-01-01T00:00:00Z", EventCount: 1,
-	}); err != nil {
+	if err := from.SaveContact(ContactRecord{AID: "EAContactBesideTheFTS", Alias: "beside", Status: "accepted"}); err != nil {
 		t.Fatal(err)
 	}
 	snap := snapshotOf(t, from)
@@ -210,8 +207,8 @@ func TestAVirtualTableDoesNotAbortTheRestore(t *testing.T) {
 		t.Fatalf("a virtual table aborted the restore: %v", err)
 	}
 	// The rest of the restore actually happened.
-	got, err := into.GetIdentity()
-	if err != nil || got == nil || got.AID != "EWithFTS" {
+	got, err := into.GetContact("EAContactBesideTheFTS")
+	if err != nil || got == nil || got.Alias != "beside" {
 		t.Fatalf("nothing else was restored: %+v %v", got, err)
 	}
 	// And the searchable content came across.

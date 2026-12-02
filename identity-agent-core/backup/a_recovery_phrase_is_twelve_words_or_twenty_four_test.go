@@ -40,8 +40,8 @@ func TestOnlyTwelveOrTwentyFourWordsAreAPhrase(t *testing.T) {
 			t.Errorf("a backup key was derived from %d words", n)
 		}
 	}
-	for _, n := range []int{12, 24} {
-		if _, err := MnemonicToBIP39Seed(words(n), ""); err != nil {
+	for n, phrase := range map[int]string{12: twelveWordsZeros, 24: testMnemonic} {
+		if _, err := MnemonicToBIP39Seed(phrase, ""); err != nil {
 			t.Errorf("%d words were refused: %v", n, err)
 		}
 	}

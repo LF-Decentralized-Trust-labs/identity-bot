@@ -24,10 +24,10 @@ func TestTwoIdentityAgentsCarryAnAIAgentsMessageAndADirectory(t *testing.T) {
 	ida, _ := a.DataStore.GetIdentity()
 	idb, _ := b.DataStore.GetIdentity()
 	ida.AID, idb.AID = "EALPHA", "EBETA"
-	if err := a.DataStore.SaveIdentity(*ida); err != nil {
+	if err := store.RecordAFixtureIdentity(a.DataStore, *ida); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.DataStore.SaveIdentity(*idb); err != nil {
+	if err := store.RecordAFixtureIdentity(b.DataStore, *idb); err != nil {
 		t.Fatal(err)
 	}
 	serve := func(s *CoreServer) *httptest.Server {

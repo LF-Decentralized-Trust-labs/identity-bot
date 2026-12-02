@@ -22,9 +22,12 @@ import (
 // anActivation is a recovery waited out and ready to activate, on a machine
 // with a store, whose Identity Agent holds the restored identity's key.
 type anActivation struct {
-	dir     string
-	store   *store.SQLiteStore
-	session string
+	// onAMachine is that the device is a machine that waits to be owned, and
+	// not a person's device.
+	onAMachine bool
+	dir        string
+	store      *store.SQLiteStore
+	session    string
 	// rotations counts the rotations made, and failRotation, when set, is
 	// returned by the next one: before the rotation is made, or after it is
 	// made and before it is recorded, as rotationLands says.
@@ -45,9 +48,7 @@ func anActivationReady(t *testing.T) *anActivation {
 		t.Skipf("data store unavailable: %v", err)
 	}
 	t.Cleanup(func() { ds.Close() })
-	events, _ := json.Marshal([]store.EventRecord{{AID: "EtestRecoveryAID", SequenceNumber: 0, EventType: "icp",
-		EventJSON: `{"t":"icp","d":"EtestRecoveryAID","s":"0"}`}})
-	archive := buildTestArchiveWith(t, testMnemonic, nil, map[string][]byte{"kel_events": events})
+	archive := buildTestArchive(t, testMnemonic, nil)
 	a := &anActivation{dir: dir, store: ds}
 	a.receipted.Store(true)
 	svc := a.service(t)
@@ -63,7 +64,10 @@ func anActivationReady(t *testing.T) *anActivation {
 // the sessions on disk, as it does after a restart.
 func (a *anActivation) service(t *testing.T) *Service {
 	t.Helper()
-	svc := NewService(a.dir, a.store, nil)
+	svc := aServiceOnAPersonsDevice(a.dir, a.store, nil)
+	if a.onAMachine {
+		svc = aServiceOnAMachine(t, a.dir, a.store, nil)
+	}
 	if _, err := svc.LoadSessions(); err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +82,7 @@ func (a *anActivation) service(t *testing.T) *Service {
 		}
 		a.rotations.Add(1)
 		if err := a.store.SaveEvent(store.EventRecord{AID: aid, SequenceNumber: 1, EventType: "rot",
-			PublicKey: "DArotated", EventJSON: `{"t":"rot","p":"EtestRecoveryAID","d":"Erotated","s":"1"}`}); err != nil {
+			PublicKey: "DArotated", EventJSON: `{"t":"rot","p":"` + testRecoveryAID + `","d":"Erotated","s":"1"}`}); err != nil {
 			return nil, err
 		}
 		if err := a.failRotation; err != nil {
@@ -223,6 +227,9 @@ func stoppedDuringTheImport(t *testing.T) *anActivation {
 	defer func(was time.Duration) { backup.RestoreWaitsForABusyDatabase = was }(backup.RestoreWaitsForABusyDatabase)
 	backup.RestoreWaitsForABusyDatabase = 200 * time.Millisecond
 	a := anActivationReady(t)
+	// An Identity Agent with owners, whose archive carries a machine's own
+	// seed, restored onto a machine.
+	a.onAMachine = true
 	keys, _ := json.Marshal([]string{sealKeyOf(t, testMnemonic)})
 	archive := buildTestArchiveWith(t, testMnemonic, nil, map[string][]byte{
 		"root_seed": bytes.Repeat([]byte{9}, 64), backup.SealRecipientsSection: keys,

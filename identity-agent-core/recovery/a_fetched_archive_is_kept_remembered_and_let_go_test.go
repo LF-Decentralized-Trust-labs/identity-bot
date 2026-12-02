@@ -32,12 +32,12 @@ func fetchedInto(t *testing.T, svc *Service, archive []byte, key string) (ref st
 func TestOpeningAnArchiveForRestoreIsRemembered(t *testing.T) {
 	dir := t.TempDir()
 	bs := backup.NewService(dir, nil)
-	svc := NewService(dir, nil, bs)
+	svc := aServiceOnAPersonsDevice(dir, nil, bs)
 	archive := buildTestArchive(t, testMnemonic, nil)
 	if !bs.ConfigStore.NewestArchiveSeen().IsZero() {
 		t.Fatal("a new machine has seen nothing")
 	}
-	ref, _ := fetchedInto(t, svc, archive, "EtestRecoveryAID/backup-full-x.iab")
+	ref, _ := fetchedInto(t, svc, archive, testRecoveryAID+"/backup-full-x.iab")
 	got, err := svc.Verify(VerifyRequest{ArchiveRef: ref, Mnemonic: testMnemonic})
 	if err != nil {
 		t.Fatal(err)
@@ -56,11 +56,11 @@ func TestOpeningAnArchiveForRestoreIsRemembered(t *testing.T) {
 func TestAnOlderArchiveThanOneAlreadySeenIsWarnedAbout(t *testing.T) {
 	dir := t.TempDir()
 	bs := backup.NewService(dir, nil)
-	svc := NewService(dir, nil, bs)
+	svc := aServiceOnAPersonsDevice(dir, nil, bs)
 	archive := buildTestArchive(t, testMnemonic, nil)
 
 	bs.ConfigStore.NoteArchiveSeen(time.Now().UTC().Add(48 * time.Hour).Format(time.RFC3339))
-	ref, _ := fetchedInto(t, svc, archive, "EtestRecoveryAID/backup-full-x.iab")
+	ref, _ := fetchedInto(t, svc, archive, testRecoveryAID+"/backup-full-x.iab")
 	got, err := svc.Verify(VerifyRequest{ArchiveRef: ref, Mnemonic: testMnemonic})
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func TestAnOlderArchiveThanOneAlreadySeenIsWarnedAbout(t *testing.T) {
 	}
 
 	// The same through Start, which is what records the session the person acts on.
-	ref, _ = fetchedInto(t, svc, archive, "EtestRecoveryAID/backup-full-x.iab")
+	ref, _ = fetchedInto(t, svc, archive, testRecoveryAID+"/backup-full-x.iab")
 	sess, err := svc.Start(StartRequest{ArchiveRef: ref, Mnemonic: testMnemonic})
 	if err != nil {
 		t.Fatal(err)
@@ -84,13 +84,13 @@ func TestAnOlderArchiveThanOneAlreadySeenIsWarnedAbout(t *testing.T) {
 // running its cleanup. Fails if eviction is removed.
 func TestFetchingMoreThanTheLimitLetsTheOldestGo(t *testing.T) {
 	dir := t.TempDir()
-	svc := NewService(dir, nil, backup.NewService(dir, nil))
+	svc := aServiceOnAPersonsDevice(dir, nil, backup.NewService(dir, nil))
 	archive := buildTestArchive(t, testMnemonic, nil)
 
 	var refs []string
 	var released []func() bool
 	for i := 0; i <= maxFetched; i++ {
-		ref, rel := fetchedInto(t, svc, archive, "EtestRecoveryAID/backup-full-x.iab")
+		ref, rel := fetchedInto(t, svc, archive, testRecoveryAID+"/backup-full-x.iab")
 		refs = append(refs, ref)
 		released = append(released, rel)
 		time.Sleep(5 * time.Millisecond) // distinct "made" times
@@ -116,9 +116,9 @@ func TestFetchingMoreThanTheLimitLetsTheOldestGo(t *testing.T) {
 // needs and the file is removed. Fails if Start does not call finishedWith.
 func TestAFetchedArchiveIsLetGoOnceARecoveryHasStarted(t *testing.T) {
 	dir := t.TempDir()
-	svc := NewService(dir, nil, backup.NewService(dir, nil))
+	svc := aServiceOnAPersonsDevice(dir, nil, backup.NewService(dir, nil))
 	archive := buildTestArchive(t, testMnemonic, nil)
-	ref, released := fetchedInto(t, svc, archive, "EtestRecoveryAID/backup-full-x.iab")
+	ref, released := fetchedInto(t, svc, archive, testRecoveryAID+"/backup-full-x.iab")
 
 	// Verify alone does not let it go: the person goes on to Start.
 	if _, err := svc.Verify(VerifyRequest{ArchiveRef: ref, Mnemonic: testMnemonic}); err != nil {

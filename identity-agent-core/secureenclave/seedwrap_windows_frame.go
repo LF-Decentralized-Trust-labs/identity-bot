@@ -49,7 +49,7 @@ const tpmSeedScheme = "tpm2-rsa2048-oaep"
 // Why it is off: the TPM wrapper has not been proven on Windows to open a seed
 // after a reboot, as another user, or as a service. The wrap-and-open check at
 // store time proves only that THIS process can open it. If a later open failed,
-// EnsureRootSeed refuses to make a new seed and every key derived from the old
+// nothing makes a new seed in its place and every key derived from the old
 // one is unreadable until restored from backup. Wrapping a NEW seed risks
 // nothing that exists; wrapping an existing one does. Turn this on only after a
 // Windows test has shown an open after a reboot and as the service user.

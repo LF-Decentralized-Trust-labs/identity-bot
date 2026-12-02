@@ -33,7 +33,7 @@ func aMachinesArchiveBefore(t *testing.T, owners ...string) []byte {
 	identity, _ := json.Marshal(store.IdentityState{AID: "EAmachinewithowners", PublicKey: "DAkey"})
 	machineSeed := bytes.Repeat([]byte{9}, 64)
 	dir := t.TempDir()
-	if err := secureenclave.StoreDeviceLocalSeed(dir, machineSeed); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(dir, machineSeed); err != nil {
 		t.Fatal(err)
 	}
 	pub, err := secureenclave.BackupSigningPublicKey(dir)
@@ -92,7 +92,7 @@ func TestAnOlderArchiveRecordsTheRestoringOwnerOnlyWhenSealedToThem(t *testing.T
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	if err := NewService(dir, nil, nil).applyPayload(payload); err != nil {
+	if err := aServiceOnAMachine(t, dir, nil, nil).applyPayload(payload); err != nil {
 		t.Fatal(err)
 	}
 	if got := sealKeysOn(t, dir); len(got) != 1 || got[0] != sealKeyOf(t, ownerMnemonic) {
@@ -118,7 +118,7 @@ func TestWordsThatOpenAnotherKindOfSlotRecordNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	if err := NewService(dir, nil, nil).applyPayload(payload); err != nil {
+	if err := aServiceOnAMachine(t, dir, nil, nil).applyPayload(payload); err != nil {
 		t.Fatal(err)
 	}
 	if got := sealKeysOn(t, dir); len(got) != 0 {
@@ -144,7 +144,7 @@ func TestAnArchiveBringsBackEveryOwnersSealKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	if err := NewService(dir, nil, nil).applyPayload(payload); err != nil {
+	if err := aServiceOnAMachine(t, dir, nil, nil).applyPayload(payload); err != nil {
 		t.Fatal(err)
 	}
 	if got := sealKeysOn(t, dir); strings.Join(got, ",") != strings.Join(keys, ",") {
@@ -172,7 +172,7 @@ func TestARestoreInPlaceKeepsTheMachinesOwnSealKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := NewService(dir, nil, nil).applyPayload(payload); err != nil {
+	if err := aServiceOnAMachine(t, dir, nil, nil).applyPayload(payload); err != nil {
 		t.Fatal(err)
 	}
 	if got := sealKeysOn(t, dir); strings.Join(got, ",") != strings.Join(own, ",") {

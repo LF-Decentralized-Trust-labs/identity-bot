@@ -28,7 +28,7 @@ func aServiceSignedInTo(t *testing.T, d *fakedrive.Drive) (*Service, Destination
 	}
 	t.Cleanup(func() { remoteBackendFactory = orig })
 
-	svc := NewService(t.TempDir(), nil)
+	svc := aServiceOnAPersonsDevice(t.TempDir(), nil)
 	svc.Google = &GoogleSignIn{ClientID: driveTestClient, Endpoints: d.Endpoints()}
 	redirect := "http://127.0.0.1:53682/callback"
 	authURL, state, err := svc.StartGoogleSignIn(redirect)
@@ -113,7 +113,7 @@ func TestDriveSignInRefusesWhatIsNotExactlyTheAppFolder(t *testing.T) {
 			d := fakedrive.New(driveTestClient)
 			defer d.Close()
 			setup(d)
-			svc := NewService(t.TempDir(), nil)
+			svc := aServiceOnAPersonsDevice(t.TempDir(), nil)
 			svc.Google = &GoogleSignIn{ClientID: driveTestClient, Endpoints: d.Endpoints()}
 			authURL, state, _ := svc.StartGoogleSignIn(redirect)
 			u, _ := url.Parse(authURL)
@@ -136,7 +136,7 @@ func TestDriveSignInRefusesWhatIsNotExactlyTheAppFolder(t *testing.T) {
 func TestDriveSignInStateIsOneUseAndTheRedirectIsFixed(t *testing.T) {
 	d := fakedrive.New(driveTestClient)
 	defer d.Close()
-	svc := NewService(t.TempDir(), nil)
+	svc := aServiceOnAPersonsDevice(t.TempDir(), nil)
 	svc.Google = &GoogleSignIn{ClientID: driveTestClient, Endpoints: d.Endpoints()}
 	redirect := "http://127.0.0.1:9/cb"
 	authURL, state, _ := svc.StartGoogleSignIn(redirect)
@@ -170,7 +170,7 @@ func TestDriveSignInStateIsOneUseAndTheRedirectIsFixed(t *testing.T) {
 
 func TestDriveSignInNeedsAClientFromTheBuild(t *testing.T) {
 	t.Setenv(GoogleClientIDEnv, "")
-	svc := NewService(t.TempDir(), nil)
+	svc := aServiceOnAPersonsDevice(t.TempDir(), nil)
 	if _, _, err := svc.StartGoogleSignIn("http://127.0.0.1:1/cb"); err == nil || !strings.Contains(err.Error(), GoogleClientIDEnv) {
 		t.Fatalf("with no client the error must say what is missing, got %v", err)
 	}
@@ -310,7 +310,7 @@ func TestARefusedGrantIsCancelledAtGoogle(t *testing.T) {
 	d := fakedrive.New(driveTestClient)
 	defer d.Close()
 	d.GrantedScope = "https://www.googleapis.com/auth/drive"
-	svc := NewService(t.TempDir(), nil)
+	svc := aServiceOnAPersonsDevice(t.TempDir(), nil)
 	svc.Google = &GoogleSignIn{ClientID: driveTestClient, Endpoints: d.Endpoints()}
 	redirect := "http://127.0.0.1:1/cb"
 	authURL, state, _ := svc.StartGoogleSignIn(redirect)

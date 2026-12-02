@@ -2,11 +2,11 @@ package server
 
 import (
 	"bytes"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"testing"
 
 	"identity-agent-core/backup"
 	"identity-agent-core/didcomm"
-	"identity-agent-core/secureenclave"
 )
 
 func sameKeys(a, b *didcomm.KeySet) bool {
@@ -100,7 +100,7 @@ func TestARestoredAgentDerivesTheSameMessagingKeys(t *testing.T) {
 	}
 
 	original := witnessWithStore(t)
-	if err := secureenclave.StoreDeviceLocalSeed(original.DataDir, seed); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(original.DataDir, seed); err != nil {
 		t.Fatal(err)
 	}
 	ks1, idx, err := original.deriveMessagingKeys("EIdentity")
@@ -110,7 +110,7 @@ func TestARestoredAgentDerivesTheSameMessagingKeys(t *testing.T) {
 
 	// A different device, same recovery phrase, and the branch that was recorded.
 	restored := witnessWithStore(t)
-	if err := secureenclave.StoreDeviceLocalSeed(restored.DataDir, seed); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(restored.DataDir, seed); err != nil {
 		t.Fatal(err)
 	}
 	if err := restored.recordMessagingKeyIndex("EIdentity", idx); err != nil {
