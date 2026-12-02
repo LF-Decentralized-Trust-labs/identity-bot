@@ -371,17 +371,18 @@ It stops at the first failure and releases nothing before step 9.
 2. **The offer and the machine,** before anything about M is asked of anybody:
    the offer's `machine_origin` is the code's; `expires_at` is ahead and at most
    15 minutes; the report data is the binding's with this device's fresh nonce;
-   debugging is off (a development build may allow it); the measurement is
-   accepted (a development build goes on at an unlisted measurement only where
-   the report chains to the hardware vendor and carries the debug marker, and
-   says so in its consent answer, `measurement_not_checked`; ADR-043
-   Amendment 1); the report's
-   reported TCB meets the minimum (below); and last the AMD signature chain is
-   valid (`attestation_chain_invalid`, or `attestation_chain_unavailable`, a
-   wait). A production build refuses a development attestation, as
-   `debug_allowed`. A development build refuses a report without the debug
-   marker, as `launched_as_production`, and also accepts a report signed by
-   the development attestation root, only at the development measurement. The chain is checked last, as at founding: it is
+   debugging is off in a production build (`debug_allowed`), and the debug
+   marker is set in a development build (`launched_as_production`); the
+   measurement is accepted (a development build goes on at an unlisted
+   measurement only where the report chains to the hardware vendor and carries
+   the debug marker, and says so in its consent answer,
+   `measurement_not_checked`; ADR-043 Amendment 1); the report's reported TCB
+   meets the minimum (below); and last the AMD signature chain is valid
+   (`attestation_chain_invalid`, or `attestation_chain_unavailable`, a wait).
+   A production build so refuses a development attestation, as
+   `debug_allowed`. A development build also accepts a report signed by the
+   development attestation root, only at the development measurement. The
+   chain is checked last, as at founding: it is
    the only step that goes to the network, and comparing fields of a report not
    yet known to be genuine decides nothing, since every one of those
    comparisons is a refusal and none is an acceptance until the chain passes.

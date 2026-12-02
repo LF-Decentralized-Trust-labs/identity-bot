@@ -115,9 +115,10 @@ func checkTheReportFully(attestationB64 string, wantReportData []byte, acceptabl
 	if buildmode.IsDev() && !report.DebugAllowed() {
 		// A development owner founds only on a machine launched for
 		// development, whose report carries the debug marker: a development
-		// root report always does, and a machine on real hardware is launched
-		// with it for development and never for production. So neither realm's
-		// owner founds on, or restores onto, the other's machine.
+		// root report always does, and a machine on real hardware should be
+		// launched with it for development and never for production (ADR-043
+		// Amendment 1 states what follows when a launcher does otherwise). So
+		// neither realm's owner founds on, or restores onto, the other's machine.
 		return nil, false, refuseReport("launched_as_production", fmt.Errorf("this machine was launched as production; "+
 			"a development build founds on, or restores onto, only a machine launched for development"))
 	}

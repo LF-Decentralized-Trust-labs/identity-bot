@@ -150,9 +150,9 @@ said a debug-attested development build uses a development measurement allowlist
 place. When a development owner checks a machine's attestation report, before founding on it or at a
 restore's look, it now:
 
-- refuses a report without the hardware's debug marker, as `launched_as_production`. A machine is launched
-  with the marker for development and never for production, and a development-root report always
-  carries it;
+- refuses a report without the hardware's debug marker, as `launched_as_production`. A machine should be
+  launched with the marker for development and never for production (the limit below says what follows
+  when a launcher does otherwise), and a development-root report always carries it;
 - tries the development attestation root first, which needs no network. A report that root signed is
   accepted only at the development measurement, whatever the owner's list says;
 - otherwise checks the report against the hardware vendor's chain, exactly as a production owner does:
