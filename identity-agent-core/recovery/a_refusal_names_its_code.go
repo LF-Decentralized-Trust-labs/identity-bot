@@ -20,6 +20,9 @@ const (
 	// CodeWordsDoNotOpen is the words given to finish a recovery that do not
 	// open the archive.
 	CodeWordsDoNotOpen = "words_do_not_open"
+	// CodeIncrementalBackup is an archive holding only what changed since the
+	// last backup, which cannot be restored on its own.
+	CodeIncrementalBackup = "incremental_backup"
 )
 
 // RefusalCode names the refusal err is, in the words above, or is empty when
@@ -41,6 +44,8 @@ func RefusalCode(err error) string {
 		return CodeWordsDoNotOpen
 	case errors.Is(err, ErrActivationInProgress):
 		return CodeActivationInProgress
+	case errors.Is(err, ErrIncrementalBackup):
+		return CodeIncrementalBackup
 	}
 	return ""
 }
