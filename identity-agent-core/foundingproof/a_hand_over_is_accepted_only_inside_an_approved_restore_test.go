@@ -29,9 +29,10 @@ func notBorneOut(t *testing.T, what string, p foundingproof.Proof, err error) {
 	}
 }
 
-// All four holding: a handed-over identity with two later
-// ownership changes, approved by an owner it names now, is recorded.
-func TestAHandedOverIdentityChangedTwiceSinceIsRecordedOnAPresentOwnersApproval(t *testing.T) {
+// All four holding: the check accepts a handed-over identity with two later
+// ownership changes, approved by an owner it names now. This is a test of the
+// check alone: no restore reaches it today (foundingproof.HandOver).
+func TestTheHandOverCheckAcceptsAnIdentityChangedTwiceSinceOnAPresentOwnersApproval(t *testing.T) {
 	o := foundingprooftest.AnOrganisationHandedOverThenChangedTwice()
 	p, err := checkOnAMachine(o.Seed, o.Log, o.ApprovedBy(o.B, o.Log))
 	if err != nil || !p.Holds() || !p.HandedOver() || p.Generation() != 1 || p.PublicKey() != o.BKeys.Public(1) {
@@ -77,10 +78,11 @@ func TestALogCutShortBeforeALaterOwnershipChangeIsRefused(t *testing.T) {
 	notBorneOut(t, "a log one of its two witnesses receipted", p, err)
 }
 
-// (a) and (d): a backup whose log hands the keys to somebody no owner is,
-// approved by that somebody, is refused. Whoever holds the keys is not an
-// owner by holding them: the log names A, and only A anchors that.
-func TestAHandOverToKeysNoApprovingOwnerHoldsIsRefused(t *testing.T) {
+// (d): a backup whose log hands the keys to an outsider, approved by that
+// outsider, is refused, because the log names A as the owner and not the
+// outsider. The outsider anchoring the hand-over in its own log does not make
+// it an owner.
+func TestAHandOverApprovedBySomebodyTheLogDoesNotNameAnOwnerIsRefused(t *testing.T) {
 	o := foundingprooftest.AnOrganisationHandedOverThenChangedTwice()
 	outsiderChain, outsiderKeys := foundingprooftest.Of(seedOf(45)), foundingprooftest.Of(seedOf(46))
 	outsider := foundingprooftest.Founded(outsiderChain, false)
@@ -103,4 +105,32 @@ func TestAHandOverWhoseMachineKeysTheSeedDoesNotMakeIsRefused(t *testing.T) {
 	o := foundingprooftest.AnOrganisationHandedOverThenChangedTwice()
 	p, err := checkOnAMachine(seedOf(47), o.Log, o.ApprovedBy(o.B, o.Log))
 	mustRefuseTheLog(t, "another seed, approved by a present owner", p, err)
+}
+
+// (a): each receipt proves itself against the witness keys the log designates.
+// A receipt signed by a key the log does not name, or a second receipt from
+// the one witness that did sign, does not stand in for the witness that did
+// not.
+func TestOnlyReceiptsFromEachDesignatedWitnessOnceCount(t *testing.T) {
+	o := foundingprooftest.AnOrganisationHandedOverThenChangedTwice()
+	if p, err := checkOnAMachine(o.Seed, o.Log, o.ApprovedBy(o.B, o.Log)); err != nil || !p.Holds() {
+		t.Fatalf("with every witness's receipt: %v", err)
+	}
+	stranger := foundingprooftest.WitnessesOf(0x60, 1)
+	strangers := o.Log.Receipts(stranger)
+
+	undesignated := o.ApprovedBy(o.B, o.Log)
+	twice := o.ApprovedBy(o.B, o.Log)
+	for said, rs := range undesignated.Receipts {
+		undesignated.Receipts[said] = append(rs[:1:1], strangers[said]...)
+		twice.Receipts[said] = append(rs[:1:1], rs[0])
+	}
+	t.Run("a key the log does not name", func(t *testing.T) {
+		p, err := checkOnAMachine(o.Seed, o.Log, undesignated)
+		notBorneOut(t, "one designated witness's receipt and one from a key the log does not name", p, err)
+	})
+	t.Run("one witness twice", func(t *testing.T) {
+		p, err := checkOnAMachine(o.Seed, o.Log, twice)
+		notBorneOut(t, "one witness's receipt sent twice", p, err)
+	})
 }

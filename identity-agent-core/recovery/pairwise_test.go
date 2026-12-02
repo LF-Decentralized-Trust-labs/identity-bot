@@ -249,9 +249,11 @@ func TestAnArchiveWhoseSeedDoesNotMakeItsOwnKeyIsRefused(t *testing.T) {
 	}
 }
 
-// An identity whose keys were handed to its owners is restored where its log
-// proves that, on a machine, inside a restore an owner of it approved, and
-// never on a person's device.
+// An archive of an identity whose keys were handed to its owners passes the
+// early check only on a machine, with the evidence of a restore an owner of
+// it approved, and never on a person's device. A test of the check: no
+// restore gives that evidence for such an identity today
+// (foundingproof.HandOver).
 func TestAHandedOverIdentitysArchiveIsHeldToWhatItsLogProves(t *testing.T) {
 	o := foundingprooftest.AnOrganisationHandedOverThenChangedTwice()
 	l := o.Log

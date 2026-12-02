@@ -10,8 +10,10 @@ import (
 )
 
 // The database merge of a restore writes the identity row of an identity
-// whose keys its machine handed to its owners only with the evidence of the
-// restore an owner approved, and only where the approver is an owner now.
+// whose keys its machine handed to its owners only with the evidence of a
+// restore an owner approved, and only where the approver is an owner now. A
+// test of the merge's check: no restore gives that evidence for such an
+// identity today (foundingproof.HandOver).
 func TestAHandedOverIdentityMergesOnlyWithItsApprovedRestore(t *testing.T) {
 	o := foundingprooftest.AnOrganisationHandedOverThenChangedTwice()
 	present := o.ApprovedBy(o.B, o.Log)

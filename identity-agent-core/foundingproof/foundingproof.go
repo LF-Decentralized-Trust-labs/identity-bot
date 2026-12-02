@@ -86,14 +86,34 @@ type Inputs struct {
 // shows that the stored seed made the machine's keys up to the hand-over; it
 // does not show that the log is the whole of it, or that whoever approved the
 // restore is an owner now. These do.
+//
+// No route reaches the check of this evidence today. A restore by an owner's
+// approval refuses a handed-over identity before anything is written: an
+// archive made after the hand-over carries no identity signature by a key the
+// machine holds, so it is refused as soon as it is handed to the machine
+// (archive_not_eligible), and one made before
+// it is refused when the machine reads the witnessed log, whose events beyond
+// the archive name keys the archive's seed does not make. Every other restore
+// gives no evidence, so the second case is refused there. The route that
+// would reach it, in which the owners sign the rotation that names the new
+// machine's key, is not built. The evidence and its check are kept so that
+// route has them to use.
 type HandOver struct {
-	// Witnessed is the identity's key log as the machine read it from the
-	// identity's witnesses, each event as signed, and Receipts the receipts
-	// those witnesses gave its events, by event digest. The log checked must
-	// be this log, whole, and every establishment event of it must carry
-	// receipts from the witnesses in force at it, to the threshold it set:
-	// a log cut short before a later change is not the one the witnesses
-	// hold.
+	// Witnessed is the identity's key log as the machine took it when it read
+	// the witnesses: the archive's own events followed by the events the
+	// witnesses showed beyond them, each as signed. It is not the bytes each
+	// witness served. What binds it to the witnesses is Receipts and the
+	// check that the log checked is this log, whole.
+	//
+	// Receipts are the witnesses' receipts of its events, by event digest.
+	// Each proves itself, whenever it is checked, against the witness keys
+	// the log designates at that event: a receipt from any other key, or a
+	// second receipt from one witness, does not count towards a threshold.
+	// Every establishment event must carry them to the threshold it set.
+	// That the log is whole comes from the read itself: the machine asks the
+	// witnesses for anything further, and refuses a restore whose witnesses
+	// hold events beyond the tip the owner approved. It holds at the moment of
+	// that read, and of the witnesses the machine could find in its registry.
 	Witnessed []drivers.SignedEventBytes
 	Receipts  map[string][]drivers.WitnessReceipt
 	// Approver is the owner identity that approved the restore, and
@@ -210,11 +230,13 @@ func (p Proof) Events() int { return p.events }
 //     (HandOver.holdsFor).
 //     "The log holds a rotation to keys this seed does not make" is not
 //     enough: that is true of every identity that is not this device's. Nor
-//     is the log alone: a backup whose log goes on to an attacker's keys
-//     passes (b) and (c) only if the attacker held the owners' keys, and then
-//     fails (a) unless the witnesses hold it and (d) unless a present owner
-//     approves. A person's device never holds such an identity, so there this
-//     case is never accepted.
+//     is the log alone. The hand-over rotation is signed by the key the seed
+//     derives next, and whoever holds a backup holds the seed: they can make
+//     a hand-over to keys of their own that passes (b) and (c). Only (a) and
+//     (d) stop it: the witnesses must hold that log, and an owner named in it
+//     now must approve. A person's device never holds such an identity, so
+//     there this case is never accepted. No route gives the evidence today
+//     (HandOver), so this case is refused on every route.
 //
 // A front end only, and a core told no kind, hold no identity: refused.
 func Check(in Inputs) (Proof, error) {

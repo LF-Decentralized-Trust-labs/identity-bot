@@ -1144,7 +1144,9 @@ func (s *CoreServer) markTheCheckSpent() {
 // check has verified. An identity whose keys its machine handed to its owners
 // is recorded only where these bear the hand-over out; for any other identity
 // they are not read. Receipts that fall short are handed on as they are, and
-// judged there.
+// judged there. Today no handed-over identity gets this far: the check above
+// refuses it first (foundingproof.HandOver says how), so the evidence is read
+// by nothing yet.
 func (s *CoreServer) handOverEvidence(aid string, records []map[string]interface{}, owner string, ownerLog []map[string]interface{}) (*foundingproof.HandOver, error) {
 	witnessed, err := signedEventsOfRecords(records)
 	if err != nil {
