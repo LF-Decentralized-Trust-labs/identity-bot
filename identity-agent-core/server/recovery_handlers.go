@@ -1201,7 +1201,10 @@ func (s *CoreServer) restoredRotationIsReceipted(aid string) (bool, string, erro
 // controller, which the gate would otherwise admit, since abandoning removes
 // an identity's key material.
 func (s *CoreServer) handleRecoveryAbandon(w http.ResponseWriter, r *http.Request) {
-	if !s.isOwner(r) {
+	// The owner, by a signature the gate already checked and spent, or as
+	// the person at this computer; never a controller acting for them.
+	_, aController := TheControllerThatAsked(r)
+	if aController || (!theGateAdmittedTheOwner(r) && !s.isOwner(r)) {
 		writeError(w, http.StatusForbidden, "Not the owner",
 			"a restore is abandoned by the owner, never by a machine acting for them")
 		return

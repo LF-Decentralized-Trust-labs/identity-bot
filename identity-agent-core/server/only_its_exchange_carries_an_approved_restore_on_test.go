@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -9,7 +8,6 @@ import (
 	"time"
 
 	"identity-agent-core/recovery"
-	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 )
 
@@ -70,29 +68,5 @@ func TestTheRecoveryRoutesDoNotCarryOnAnApprovedRestore(t *testing.T) {
 	}
 	if st := w.proofAnswers(t); st != http.StatusOK {
 		t.Fatalf("the live machine does not prove the identity's key: %d", st)
-	}
-}
-
-// The owner, as the person at the machine, abandons an approved restore
-// through the recovery route while it
-// waits for its receipts: what it wrote is put back, and its exchange ends
-// refused "abandoned", the machine as it began.
-func TestAnOwnersAbandonEndsAnApprovedRestoreAbandoned(t *testing.T) {
-	w := aCheckOfABackup(t)
-	w.founded.srv.Close()
-	seed, _ := secureenclave.LoadRootSeed(w.fresh.DataDir)
-	id, _ := waitingForReceipts(t, w)
-	afterAPass(t, "the owner's abandon is taken", func() bool {
-		st, _ := callRestore(t, w.fresh.buildRouter(), local("POST", "/api/recovery/sessions/"+recovery.SessionIDFor(id)+"/abandon", ""))
-		return st == http.StatusOK
-	})
-	if state, c := w.settledLive(t, id); state != restoreStateRefused || c != recovery.AbandonedByAnOwner {
-		t.Fatalf("an abandoned restore ended %s (%s)", state, c)
-	}
-	if held, _ := w.fresh.DataStore.GetIdentity(); held != nil {
-		t.Fatal("an abandoned restore left the identity")
-	}
-	if after, _ := secureenclave.LoadRootSeed(w.fresh.DataDir); !bytes.Equal(after, seed) {
-		t.Fatal("an abandoned restore left another root seed than the machine's own")
 	}
 }

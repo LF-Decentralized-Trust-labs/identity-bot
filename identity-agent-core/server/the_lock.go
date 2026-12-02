@@ -506,9 +506,16 @@ func (s *CoreServer) startWhatNeedsTheIdentityIfOpen() {
 
 func (s *CoreServer) startWhatNeedsTheIdentity() {
 	if s.aRestoreIsGoingLive() {
-		// Held until the restore goes live, which starts it.
+		// Held until the restore goes live, which starts it. Asked again
+		// after the mark is set: a restore that went live in between has
+		// already looked for the mark, so this start goes on itself.
 		workHeldForARestore.Store(s, true)
-		return
+		if s.aRestoreIsGoingLive() {
+			return
+		}
+		if _, held := workHeldForARestore.LoadAndDelete(s); !held {
+			return // the restore going live took the mark, and starts it
+		}
 	}
 	if s.lock != nil {
 		s.lock.mu.Lock()

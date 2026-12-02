@@ -205,10 +205,21 @@ func (s *Service) EndApproved(id, code string) error {
 	}
 	if s.activating[id] {
 		s.mu.Unlock()
-		return &ErrCannotAbandon{Why: "it is being activated now"}
+		return &ErrCannotAbandon{Why: "it is being activated or put back now"}
 	}
+	// One at a time: an owner's abandon and the exchange's own end never put
+	// back at once.
+	if s.activating == nil {
+		s.activating = map[string]bool{}
+	}
+	s.activating[id] = true
 	sess := rec.Session
 	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.activating, id)
+		s.mu.Unlock()
+	}()
 	if sess.ApprovedTip == "" {
 		return &ErrCannotAbandon{Why: "it is not a restore by an owner's approval"}
 	}
