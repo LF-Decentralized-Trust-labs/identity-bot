@@ -514,16 +514,18 @@ func (s *CoreServer) takeTheOffer(a *store.FoundingAttempt, params attemptParams
 		}
 		accept = s.acceptableOrOwnerNamed(extra)
 	}
-	if err := checkOfferBeforeAnchoring(offer, accept, s.verifySNPChain); errors.Is(err, secureenclave.ErrChainUnavailable) {
+	report, err := checkTheOffersReport(offer, accept, s.verifySNPChain)
+	if errors.Is(err, secureenclave.ErrChainUnavailable) {
 		// Nothing is known yet: the service that says whether the proof is
 		// genuine did not answer. Resumed later, with the same owner identity.
 		return wait(reasonWaitingForAttestation, "%v", err)
 	} else if err != nil {
 		return refuse(reasonAttestationRefused, "%v", err)
 	}
-	a.UncheckedMeasurement = measurementNotChecked(offer.Attestation, accept)
-	raw, _ := json.Marshal(offer)
-	a.Offer, a.ExchangeID, a.State = string(raw), offer.ExchangeID, store.AttemptOffered
+	kept := keptOfferOf(offer, report)
+	raw, _ := json.Marshal(kept)
+	a.Offer, a.ExchangeID, a.State, a.UncheckedMeasurement = string(raw), offer.ExchangeID, store.AttemptOffered,
+		kept.UncheckedMeasurement
 	return nil
 }
 

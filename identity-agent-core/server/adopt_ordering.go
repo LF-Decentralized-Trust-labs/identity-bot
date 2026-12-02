@@ -29,9 +29,17 @@ import (
 // who publishes and approves them, so it is answered elsewhere and passed in.
 func checkOfferBeforeAnchoring(offer *pairingBeginResponse,
 	acceptableMeasurement func([]byte) bool, verifyChain func([]byte) error) error {
+	_, err := checkTheOffersReport(offer, acceptableMeasurement, verifyChain)
+	return err
+}
+
+// checkTheOffersReport is checkOfferBeforeAnchoring, answering the report it
+// accepted as well, for a caller that tells the person what was checked.
+func checkTheOffersReport(offer *pairingBeginResponse,
+	acceptableMeasurement func([]byte) bool, verifyChain func([]byte) error) (*secureenclave.ParsedReport, error) {
 
 	if offer.Attestation == "" {
-		return fmt.Errorf("this box did not prove what it is, so it was not adopted. A machine " +
+		return nil, fmt.Errorf("this box did not prove what it is, so it was not adopted. A machine " +
 			"with no attestation may be an ordinary computer, or a sealed one whose proof was " +
 			"removed in transit, and those look the same from here — so neither is taken on trust")
 	}
@@ -42,11 +50,10 @@ func checkOfferBeforeAnchoring(offer *pairingBeginResponse,
 	expected, err := iacrypto.PairingOfferBinding(
 		offer.PublicKey, offer.NextPublicKey, offer.NextPostQuantumDigest, offer.BackupSigningKey)
 	if err != nil {
-		return fmt.Errorf("this box's offer is incomplete: %w", err)
+		return nil, fmt.Errorf("this box's offer is incomplete: %w", err)
 	}
-	_, err = checkTheReport(offer.Attestation, secureenclave.BindReportData(expected),
+	return checkTheReport(offer.Attestation, secureenclave.BindReportData(expected),
 		acceptableMeasurement, verifyChain, nil)
-	return err
 }
 
 // attestationRefusal is a report refused, with the restore exchange's stable
@@ -171,13 +178,15 @@ func checkTheReport(attestationB64 string, wantReportData []byte, acceptableMeas
 		// the hardware vendor is accepted at any measurement: that gives up
 		// nothing the public development key has not already given up, and it
 		// lets development run the real chain check against real hardware.
-		// Production refused an unlisted measurement above and never gets here.
+		// The report says so, for the caller to tell the person. Production
+		// refused an unlisted measurement above and never gets here.
 		if secureenclave.VerifyDevSNPReport(raw) == nil {
 			if !bytes.Equal(report.Measurement, secureenclave.DevMeasurement()) {
 				return nil, refuseReport("measurement_not_accepted", fmt.Errorf("this box's proof is signed by the "+
 					"development root at a measurement other than the development one"))
 			}
 		} else if unlisted {
+			report.MeasurementNotChecked = true
 			log.Printf("[identity-agent-core] *** DEVELOPMENT BUILD *** accepting a hardware-attested machine at measurement %x "+
 				"without a measurement list; production refuses this", report.Measurement)
 		}

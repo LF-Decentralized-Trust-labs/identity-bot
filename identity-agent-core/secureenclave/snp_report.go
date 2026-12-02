@@ -76,6 +76,12 @@ type ParsedReport struct {
 	// supplied, never attested as true. Read it if you like; do not trust it.
 	HostData []byte
 
+	// MeasurementNotChecked is set by an owner's check of the report, never
+	// by parsing: a development build accepted this report, which chained to
+	// the hardware vendor and carries the debug marker, at a measurement on
+	// no list. Never set in a production build.
+	MeasurementNotChecked bool
+
 	Policy       uint64
 	PlatformInfo uint64
 	ReportedTCB  uint64

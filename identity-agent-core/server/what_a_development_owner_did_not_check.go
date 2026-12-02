@@ -1,33 +1,23 @@
 package server
 
-import (
-	"encoding/base64"
+import "identity-agent-core/secureenclave"
 
-	"identity-agent-core/buildmode"
-	"identity-agent-core/secureenclave"
-)
+// keptOffer is a machine's offer as an owner's device keeps it with a
+// founding attempt: the offer as received and, where a development build
+// accepted it at a measurement on no list, that measurement in hex. Kept in
+// the one JSON value, so the attempt's every later answer carries it. Absent
+// in a production build, which keeps the offer as received.
+type keptOffer struct {
+	*pairingBeginResponse
+	UncheckedMeasurement string `json:"unchecked_measurement,omitempty"`
+}
 
-// measurementNotChecked is the measurement a development build accepted a
-// machine's report at without its being on the owner's list, in hex, or
-// empty.
-//
-// A development owner accepts a report that chained to the hardware vendor at
-// any measurement (checkTheReport). It says so to the person, beside the log
-// line, so somebody looking at a development owner's answer can see the
-// software the machine launched was not checked. Called only once the report
-// has been accepted. A production build refuses an unlisted measurement and
-// this is always empty there.
-func measurementNotChecked(attestationB64 string, accept func([]byte) bool) string {
-	if !buildmode.IsDev() || accept == nil {
-		return ""
+// keptOfferOf is offer with what the check of its report, report, did not
+// check.
+func keptOfferOf(offer *pairingBeginResponse, report *secureenclave.ParsedReport) keptOffer {
+	kept := keptOffer{pairingBeginResponse: offer}
+	if report != nil && report.MeasurementNotChecked {
+		kept.UncheckedMeasurement = report.MeasurementHex()
 	}
-	raw, err := base64.StdEncoding.DecodeString(attestationB64)
-	if err != nil {
-		return ""
-	}
-	report, err := secureenclave.ParseSNPReport(raw)
-	if err != nil || accept(report.Measurement) {
-		return ""
-	}
-	return report.MeasurementHex()
+	return kept
 }

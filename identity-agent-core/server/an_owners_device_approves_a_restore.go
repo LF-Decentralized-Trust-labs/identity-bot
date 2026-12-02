@@ -93,8 +93,11 @@ type restoreConsent struct {
 	FirmwareNotChecked bool `json:"firmware_not_checked,omitempty"`
 	// MeasurementNotChecked is that a development build accepted the
 	// machine's measurement without its being on this device's list,
-	// because the report chained to the hardware vendor. Never set in a
-	// production build, which refuses (measurement_not_accepted).
+	// because the report chained to the hardware vendor and carries the
+	// debug marker (checkTheReport decides it). A report the development
+	// root signed is accepted only at the development measurement, which is
+	// a check, so it never sets this. Never set in a production build, which
+	// refuses (measurement_not_accepted).
 	MeasurementNotChecked bool `json:"measurement_not_checked,omitempty"`
 }
 
@@ -249,7 +252,7 @@ func (s *CoreServer) lookAtARestore(code string) (*restoreLook, *restoreConsent,
 		ChangedAfter: changedAfter, MachineOrigin: origin, Measurement: report.MeasurementHex(), MatchNumber: match,
 		DevelopmentOnly: report.DebugAllowed(),
 	}
-	consent.MeasurementNotChecked = measurementNotChecked(offer.Attestation, s.acceptableMeasurement) != ""
+	consent.MeasurementNotChecked = report.MeasurementNotChecked
 	if _, has := s.minimumTCB(report.Measurement); !has {
 		consent.FirmwareNotChecked = true
 	}
