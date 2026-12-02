@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"identity-agent-core/sqlitedb"
 	"identity-agent-core/store"
 
 	_ "modernc.org/sqlite"
@@ -48,7 +49,7 @@ func TestACheckFoldsWhatTheOptOutHidesAndKeepsWhatTheOwnerNeeds(t *testing.T) {
 }
 
 func TestOnlyTheNewestCheckOfAnIdentityIsKept(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "t.db"))
+	db, err := sqlitedb.Open(filepath.Join(t.TempDir(), "t.db"), sqlitedb.Settings{ForeignKeys: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +73,7 @@ func TestOnlyTheNewestCheckOfAnIdentityIsKept(t *testing.T) {
 
 func aFreshService(t *testing.T) (*Service, *sql.DB) {
 	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "t.db"))
+	db, err := sqlitedb.Open(filepath.Join(t.TempDir(), "t.db"), sqlitedb.Settings{ForeignKeys: true})
 	if err != nil {
 		t.Fatal(err)
 	}

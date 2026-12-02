@@ -875,23 +875,40 @@ func hasNaturalIdentity(ctx context.Context, conn *sql.Conn, table string) bool 
 // mergeDuplicityAlerts adds the backup's alerts to this database's, and lets a
 // backup resolve an alert but never reopen one.
 //
-// An alert is identified by what it says and when (aid, sequence number, both
-// digests, time seen), so a backup row that matches a local one is the same
-// alert. Replacing the local row with the backup's would set an alert that was
-// dealt with after the backup was taken back to unresolved, and clear its note.
-// So a matching alert keeps everything it has locally, with one exception: if
-// it is still open here and the backup has it resolved, the backup's
-// resolution and note are taken. Alerts only the backup has are added.
+// An alert is identified by what it says, when, and what kind it is (aid,
+// sequence number, both digests, time seen, kind), and an alert about a watcher
+// also by that watcher's address, so a backup row that matches a local one is
+// the same alert. Replacing the local row with the backup's would set an alert
+// that was dealt with after the backup was taken back to unresolved, and clear
+// its note. So a matching alert keeps everything it has locally, with one
+// exception: if it is still open here and the backup has it resolved, the
+// backup's resolution and note are taken. Alerts only the backup has are added.
 //
-// source_url is deliberately not part of the identity. Two sources reporting
-// one conflict are one conflict to resolve; keying on the source would turn it
-// into several rows that are resolved separately and reopened independently,
-// and since source_url may be NULL, which a unique index never treats as equal,
-// the same alert would also be duplicated by every restore.
+// For a duplicity alert, source_url is deliberately not part of the identity.
+// Two sources reporting one conflict are one conflict to resolve; keying on the
+// source would turn it into several rows that are resolved separately and
+// reopened independently. An alert about a watcher is about that watcher, so
+// there the address is what tells two of them apart.
 func mergeDuplicityAlerts(ctx context.Context, tx *sql.Tx, shared []string) error {
-	const same = `m.aid = r.aid AND m.sequence_num = r.sequence_num
+	same := `m.aid = r.aid AND m.sequence_num = r.sequence_num
 	          AND m.our_digest = r.our_digest AND m.their_digest = r.their_digest
 	          AND m.detected_at = r.detected_at`
+	// A backup from before an alert had a kind can still be merged. When both
+	// tables have the column, a watcher alert and a duplicity alert that share
+	// the other five values are not the same alert, and neither are the alerts
+	// about two watchers.
+	matchKind := false
+	for _, c := range shared {
+		if c == `"kind"` {
+			matchKind = true
+			break
+		}
+	}
+	if matchKind {
+		same += `
+	          AND COALESCE(m.kind, 'duplicity') = COALESCE(r.kind, 'duplicity')
+	          AND (COALESCE(m.kind, 'duplicity') <> 'watcher' OR COALESCE(m.source_url, '') = COALESCE(r.source_url, ''))`
+	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE main.duplicity_alerts AS m
 		   SET resolved = 1,
@@ -913,7 +930,7 @@ func mergeDuplicityAlerts(ctx context.Context, tx *sql.Tx, shared []string) erro
 		cols, cols)); err != nil {
 		return fmt.Errorf("restore the duplicity_alerts table: %w", err)
 	}
-	return carryAlertAcknowledgements(ctx, tx)
+	return carryAlertAcknowledgements(ctx, tx, matchKind)
 }
 
 // sharedColumns lists the quoted columns present in both.
@@ -933,7 +950,7 @@ func sharedColumns(backed, live []string) []string {
 // carryAlertAcknowledgements copies the backup's "owner has seen this" onto the
 // matching alert here, matched on the alert's identity, never on its row number.
 // An alert already acknowledged here keeps its own time.
-func carryAlertAcknowledgements(ctx context.Context, tx *sql.Tx) error {
+func carryAlertAcknowledgements(ctx context.Context, tx *sql.Tx, matchKind bool) error {
 	var n int
 	if err := tx.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM restored.sqlite_master WHERE type='table' AND name='watcher_alert_ack'`).Scan(&n); err != nil {
@@ -941,6 +958,12 @@ func carryAlertAcknowledgements(ctx context.Context, tx *sql.Tx) error {
 	}
 	if n == 0 {
 		return nil
+	}
+	sameKind := ""
+	if matchKind {
+		sameKind = `
+		   AND COALESCE(m.kind, 'duplicity') = COALESCE(r.kind, 'duplicity')
+		   AND (COALESCE(m.kind, 'duplicity') <> 'watcher' OR COALESCE(m.source_url, '') = COALESCE(r.source_url, ''))`
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT OR IGNORE INTO main.watcher_alert_ack (alert_id, acknowledged_at)
@@ -950,7 +973,7 @@ func carryAlertAcknowledgements(ctx context.Context, tx *sql.Tx) error {
 		  JOIN main.duplicity_alerts m
 		    ON m.aid = r.aid AND m.sequence_num = r.sequence_num
 		   AND m.our_digest = r.our_digest AND m.their_digest = r.their_digest
-		   AND m.detected_at = r.detected_at`); err != nil {
+		   AND m.detected_at = r.detected_at`+sameKind); err != nil {
 		return fmt.Errorf("restore alert acknowledgements: %w", err)
 	}
 	return nil

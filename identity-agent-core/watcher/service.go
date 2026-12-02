@@ -430,9 +430,11 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 		alert := heldAlert
 		if alert == nil {
 			var err error
-			if _, alert, err = s.recordDuplicity(in.AID, seq, digest, l2URL, existing, l2Resp, evidence); err != nil {
-				// The refusal stands: a store fault must not let a proven fork
-				// through. Only the record of it is lost, and that is said.
+			if _, alert, err = s.recordDuplicityContext(ctx, in.AID, seq, digest, l2URL, existing, l2Resp, evidence); err != nil {
+				// This check is refused all the same: a store fault must not
+				// let a proven fork through. With no alert kept, nothing holds
+				// the identifier at its next check (ADR-075 Amendment 1,
+				// limit a), and that is said.
 				log.Printf("[watcher] could not keep the duplicity alert for %s at %d: %v", in.AID, seq, err)
 				alert = nil
 			}
@@ -511,6 +513,32 @@ func (s *Service) openAlert(aid string, seq int, digest string) *DuplicityAlert 
 	return nil
 }
 
+// openAlertForFork returns the open alert for this presented log. When more
+// than one is open, the one whose rival digest matches is preferred, so a
+// read-back returns the alert holding this fork's evidence. An alert with
+// another rival digest is still the same presented log, so it keeps a retry
+// from adding a second one when the rival cannot be named again.
+func (s *Service) openAlertForFork(aid string, seq int, ourDigest, theirDigest string) *DuplicityAlert {
+	alerts, err := s.Store.listDuplicityAlerts(aid)
+	if err != nil {
+		return nil
+	}
+	var fallback *DuplicityAlert
+	for _, a := range alerts {
+		if a.SequenceNum != seq || a.OurDigest != ourDigest || a.Resolved || !isDuplicity(a) {
+			continue
+		}
+		a := a
+		if a.TheirDigest == theirDigest {
+			return &a
+		}
+		if fallback == nil {
+			fallback = &a
+		}
+	}
+	return fallback
+}
+
 func isDuplicity(a DuplicityAlert) bool { return a.Kind == "" || a.Kind == AlertKindDuplicity }
 
 // forkedByOpenAlert returns an open duplicity alert that holds the presented log,
@@ -573,11 +601,10 @@ func (s *Service) forkedByOpenAlert(ctx context.Context, in VerifyKelInput, answ
 }
 
 func (s *Service) recordDuplicity(aid string, seq int, ourDigest, sourceURL string, existing *FirstSeenRecord, l2 *DigestResponse, evidence string) (int64, *DuplicityAlert, error) {
-	// A retry of a log already alerted is the same alert, not another one to
-	// resolve: the owner closes it once and the log passes.
-	if open := s.openAlert(aid, seq, ourDigest); open != nil {
-		return open.ID, open, nil
-	}
+	return s.recordDuplicityContext(context.Background(), aid, seq, ourDigest, sourceURL, existing, l2, evidence)
+}
+
+func (s *Service) recordDuplicityContext(ctx context.Context, aid string, seq int, ourDigest, sourceURL string, existing *FirstSeenRecord, l2 *DigestResponse, evidence string) (int64, *DuplicityAlert, error) {
 	their := ""
 	if existing != nil && existing.KelDigest != ourDigest {
 		their = existing.KelDigest
@@ -585,17 +612,60 @@ func (s *Service) recordDuplicity(aid string, seq int, ourDigest, sourceURL stri
 	if l2 != nil && l2.Digest != nil && *l2.Digest != ourDigest {
 		their = *l2.Digest
 	}
-	alert := DuplicityAlert{
-		AID: aid, SequenceNum: seq,
-		OurDigest: ourDigest, TheirDigest: their,
-		SourceURL: sourceURL, DetectedAt: s.now().UTC(), Evidence: evidence,
+	// The write can lose to another writer of this one store, such as the
+	// check of the other rival log. This check is refused either way, but the
+	// open alert is what holds the identifier at its next check, so the alert
+	// must not be lost with the write. Every attempt first reads whether an
+	// alert about this fork is already open; a write that loses the race is
+	// found by the next attempt's read.
+	//
+	// The write is detached from the caller's request: a caller who gives up,
+	// or a client timeout, must not drop the alert. No deadline is put on an
+	// attempt either: the store's own busy timeout bounds it, and a shorter one
+	// here would abandon a write the store was about to take. A refused write
+	// is tried again for alertWriteBudget, counted from the first refusal, so a
+	// store that waits out its busy timeout before refusing still gets a
+	// second attempt.
+	writeCtx := context.WithoutCancel(ctx)
+	var deadline time.Time
+	for attempt := 0; ; attempt++ {
+		if open := s.openAlertForFork(aid, seq, ourDigest, their); open != nil {
+			return open.ID, open, nil
+		}
+		alert := DuplicityAlert{
+			AID: aid, SequenceNum: seq,
+			OurDigest: ourDigest, TheirDigest: their,
+			SourceURL: sourceURL, DetectedAt: s.now().UTC(), Evidence: evidence,
+		}
+		id, err := s.insertDuplicityAlert(writeCtx, alert)
+		if err == nil {
+			// The store may have answered with an alert another writer kept
+			// for this fork a moment ago. What is handed back is the row as
+			// stored, not what this caller tried to write.
+			if stored, readErr := s.Store.getAlert(id); readErr == nil && stored != nil {
+				return id, stored, nil
+			}
+			alert.ID = id
+			return id, &alert, nil
+		}
+		if !isBusyOrLocked(err) {
+			return 0, nil, err
+		}
+		if deadline.IsZero() {
+			deadline = time.Now().Add(alertWriteBudget)
+		}
+		wait := time.Duration(attempt+1) * alertWriteRetry
+		if wait > alertWriteMaxRetry {
+			wait = alertWriteMaxRetry
+		}
+		if remaining := time.Until(deadline); wait > remaining {
+			wait = remaining
+		}
+		if wait <= 0 {
+			return 0, nil, err
+		}
+		time.Sleep(wait)
 	}
-	id, err := s.Store.InsertDuplicityAlert(alert)
-	if err != nil {
-		return 0, nil, err
-	}
-	alert.ID = id
-	return id, &alert, nil
 }
 
 // Disclosable returns this watcher's first-seen record for aid at seq, or nil
@@ -703,7 +773,7 @@ func (s *Service) AcknowledgeAlert(id int64) error {
 }
 
 // ResolveAlert closes alert id with the owner's note. The alert is kept, marked
-// resolved: it is an audit record and is never deleted.
+// resolved, as an audit record: resolving never deletes it.
 func (s *Service) ResolveAlert(id int64, note string) error {
 	if err := s.alertVisible(id); err != nil {
 		return err
