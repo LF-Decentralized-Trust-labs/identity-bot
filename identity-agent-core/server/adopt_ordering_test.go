@@ -90,6 +90,9 @@ func TestAnUnattestedBoxIsRefused(t *testing.T) {
 // Software the owner has not accepted is refused even when the box is
 // genuinely sealed and genuinely holds the keys.
 func TestSoftwareTheOwnerHasNotAcceptedIsNotAdopted(t *testing.T) {
+	// A development owner accepts any measurement a genuine vendor chain
+	// vouches for; the development tests pin that.
+	onlyInAProductionBuild(t)
 	if err := checkOfferBeforeAnchoring(offerWithReport(t, true, 0x99), acceptOnly(0x11), chainAlwaysGenuine); err == nil {
 		t.Fatal("a box running unapproved software was adopted")
 	}
