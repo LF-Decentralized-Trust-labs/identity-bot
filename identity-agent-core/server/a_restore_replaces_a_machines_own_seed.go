@@ -354,9 +354,9 @@ func (s *CoreServer) takeUpWhatWasSetAsideHere() bool {
 	if err := os.RemoveAll(dir); err != nil {
 		log.Printf("[restore] what the restore set aside could not be removed: %v", err)
 	}
-	if s.Vault != nil {
-		s.Vault.ForgetKey()
-	}
+	// The credential vault's file is back with the rest. What the vault held
+	// in memory under the restored seed is forgotten by the put-back itself,
+	// once this returns (recovery.Service.TheRootSeedChanged).
 	s.forgetPublishedPairwise()
 	s.restoreMintedPairwise()
 	s.restorePairingOffer()

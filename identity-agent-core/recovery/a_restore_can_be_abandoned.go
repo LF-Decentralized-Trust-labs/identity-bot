@@ -153,14 +153,16 @@ func (s *Service) Abandon(id string) error {
 	s.mu.Unlock()
 	s.Rotation.Forget(id)
 	s.forgetSession(id)
-	// The root seed that was here before is back, so whatever this process
-	// derived from the restored one is forgotten, and what the act that
-	// replaced a machine's own seed set aside is taken up again.
-	if s.TheRootSeedChanged != nil {
-		s.TheRootSeedChanged()
-	}
+	// The root seed that was here before is back. What the act that replaced
+	// a machine's own seed set aside is taken up again, and then whatever
+	// this process derived from the restored seed, or loaded under it, is
+	// forgotten: after the files are back, so that what is read next is what
+	// is on disk now.
 	if s.TheRestoreWasPutBack != nil {
 		s.TheRestoreWasPutBack(id)
+	}
+	if s.TheRootSeedChanged != nil {
+		s.TheRootSeedChanged()
 	}
 	return os.RemoveAll(dir)
 }
