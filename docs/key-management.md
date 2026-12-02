@@ -178,9 +178,14 @@ material.
 - **An Identity Agent with no owner to seal to, which is not a person's
   device whose seed makes its key, writes no backup.** Nothing but that
   device could open one. Export answers `nothing_else_could_open_it`, and the
-  status says "not backed up" with that reason. A person's device left by an
-  older build with a seed its words do not make is in this state: its
+  status says "not backed up" with that reason. A person's device whose
+  stored seed does not make its identity's key is in this state: its
   identity is founded again.
+- **A person's device whose seed an earlier version was handed writes no
+  backup until the 24 words that make its seed are held there once.** That
+  version made 12-word phrases, and the seed does not show which made it.
+  Export answers `words_from_an_earlier_version`, and the status says "not
+  backed up" with that reason.
 
 ## What KERI does and does not govern
 

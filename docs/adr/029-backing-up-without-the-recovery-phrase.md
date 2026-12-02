@@ -475,13 +475,12 @@ a device whose core had already started is recovered by their words and a copy o
 ### Context
 
 Amendment 9 let the seed a recovery phrase produces take the place of a seed a device had made for
-itself, while nothing depended on the made seed. That treated the result and left the cause. Any
-code that needed a root seed could still make one, and "nothing depends on it" had to list
-everything a seed can make, today and in every later change. Nothing compared an identity with the
-seed of the device recording it, whichever route the identity arrived by.
+itself, while nothing depended on the made seed. Deciding that nothing depends on a seed means
+listing everything a seed can make, today and in every later change.
 
-This amendment removes the cause. A person's device never makes a seed, so there is none to
-replace, and an identity is recorded only where the stored seed derives its key.
+This amendment takes the other way. A person's device never makes a seed, so there is none to
+replace. An identity is recorded, and its key log kept, only where the stored seed derives its key,
+whichever route the identity arrives by.
 
 ### What this supersedes
 
@@ -568,6 +567,18 @@ write only updates the record that is there and cannot change its identifier, an
 is put back removes the record it wrote. A test fails the build if any other code writes the
 identity table.
 
+On a person's device the first case is held to what decision 4 holds every later event to: the
+newest establishment event names only keys the seed derives and commits only to the key the seed
+derives next. A key beside the seed's is taken only on a machine, whose owners are brought in
+alongside its own key.
+
+In the same write as the first record, the key log stored for the identity is made the log the
+proof checked. Rows of an identity can be stored before it is recorded: a restore copies its
+archive's rows, or saves its events, before the record. A row the proof did not check is removed,
+not refused: nothing on the device depended on it, since the identity was not yet held, and a
+refusal would let whoever stored it first stop the person's restore on that device. A checked
+event keeps only the signatures checked. A checked event that is not stored refuses the record.
+
 The restore's own early check refuses each case it used to pass unchecked: an archive whose
 payload names no identity while its database holds one, an identity with no key, an identity with
 no key events. `POST /api/store/identity`, which saved a record straight from its request body,
@@ -579,8 +590,22 @@ every key it names and the key it commits to (`seed_does_not_make_this_key`). Th
 the one place events are saved, so it holds for every route: an event the front end signed and
 committed, a rotation the core builds by name, a recovery's rotation, an event stored as given,
 and a log taken from the witnesses. A test fails the build if anything else writes the key log
-table. The identity record is then moved only to a key its own stored log names, and where its
-keys are derived never changes.
+table. The route that stores an event as given refuses an establishment event of any identifier
+but the one the device holds (`not_the_identity_held`), read from the event's bytes: on a device
+that holds none, any identity's could become the one it holds.
+
+The identity record then follows its stored log, with no exception. Where its keys are derived
+never changes. The key moves only to one the newest establishment event names, and the commitment
+only to one that event commits to, or to none only where it commits to none. Where no log of the
+identity is stored, neither moves, nor the generation. The generation never goes back, and never
+past the establishment events the log holds. A record whose keys were handed to its owners is not
+taken back. Which of the seed's keys the generation names is not checked where the record is
+saved, since the store holds no seed: a wrong one names no key the log does not already hold, and
+only stops the device signing. In a test binary only, an identity a test made up has no log, and
+is not held to one.
+
+A database is put back only from a snapshot that holds no identity, the only snapshot a restore
+that is abandoned takes.
 
 A restore onto a device that already holds the identity (a restore in place) takes neither its
 record nor its key log from the archive: what the device holds stands. A device that holds an
@@ -593,22 +618,30 @@ decision 4 refuses the rotation that would begin it.
 
 **6. What a backup status may say depends on the kind of device.**
 
-- *A person's device* says "verified" when the archive just written reopens and matches, and the
-  stored seed makes the identity's key. Nothing but the words' seed can be stored there, so a
-  fresh device with the words opens that archive.
+- *A person's device* says "verified" when the archive just written reopens and matches, the
+  stored seed makes the identity's key, and the seed is recorded as a 24-word phrase's: handed to
+  this version, restored here from 24 words, or one whose 24 words were held here and checked
+  against it. A fresh device with the words then opens that archive.
 - *An Identity Agent with owners* cannot open its own backups, and never says it did. Its status
   is "written, not yet opened by an owner" until an owner's device has opened one, and "verified
   by an owner", with the date, from then.
 - *Anything else* never says "verified".
 
-The status never depends on the record of where the seed came from. A run an earlier build
-recorded as verified is shown as these rules have it. The record itself is left as written.
+Apart from that record of a 24-word phrase, the status never depends on where the seed came from.
+A run an earlier build recorded as verified is shown as these rules have it. The record itself is
+left as written.
 
 **7. No backup that only its writer could open.** An Identity Agent that has an identity, has no
 owner to seal to, and is not a person's device whose seed makes its identity's key writes no
 archive. Export and a scheduled run answer `nothing_else_could_open_it`, and status says "not
 backed up" with that reason. Two cases reach it: a machine that founded itself with no owner, and
-a person's device left by an earlier build with a seed its words do not make.
+a person's device whose stored seed does not make its identity's key.
+
+A person's device whose seed makes its identity's key, and is recorded only as a phrase's, writes
+no archive either. That is what an earlier version recorded, when a recovery phrase could be 12
+words, and this version opens an archive with 24 words only. Export and a scheduled run answer
+`words_from_an_earlier_version`, and status says "not backed up" with that reason, until the 24
+words that make the seed are held on the device once.
 
 **8. The words are checked where the core can check them.** A phrase is checked against BIP39's
 word list and checksum before anything is derived from it, in the client library and in the core,
@@ -617,7 +650,10 @@ wherever one is made, held, handed over or read, and any other count is answered
 code, twelve words whose checksum matches included (ADR-061 Amendment 4). A backup never carries
 the words a device holds. While the core holds its person's words, it refuses a root seed those words do not make
 (`the_words_held_do_not_make_this_seed`), whether the seed comes by the handover or by a restore,
-and a person's device that holds a seed refuses to hold words that do not make it.
+and a person's device that holds a seed refuses to hold words that do not make it. Each check and
+the store that follows it run under one lock, so a seed and words sent at once are compared one
+after the other. A founding on a person's device is refused by the same code where the words held
+do not make the stored seed. The handover takes exactly the 64 bytes a phrase makes.
 
 The route that founds a new root beside an old one stays switched off. It does not write through
 decision 3, so with the store as it now is it cannot record its new root even switched on.
@@ -626,13 +662,20 @@ decision 3, so with the store as it now is it cannot record its new root even sw
 
 Each says which kind it is.
 
-- **An identity founded by an earlier build, on a device that kept a seed of its own, keeps that
-  seed.** It writes no backup (decision 7), cannot be recovered from its words, and cannot rotate
-  its key (decision 4). *Accepted by design:* it is founded again. Its relationships keep working
-  until then.
-- **A person's device left by an earlier build with a made seed and no identity refuses its
-  person's seed.** *Accepted by design:* the device's Identity Agent data is reset, and it then
-  founds correctly.
+- **A person's device whose stored seed does not make its identity's key keeps that seed.** It
+  writes no backup (decision 7), cannot be recovered from its words, and cannot rotate its key
+  (decision 4). *Accepted by design:* it is founded again. Its relationships keep working until
+  then.
+- **A person's device that holds a seed and no identity refuses any other seed.** *Accepted by
+  design:* the device's Identity Agent data is reset, and it then founds on the seed handed over.
+- **A person's device whose seed an earlier version was handed is not backed up until the 24 words
+  that make its seed are held there once** (decision 7). The seed does not show how many words made
+  it. *Accepted by design:* holding the words once settles it. Where the words are 12, nothing this
+  version writes opens with them, and no backup is written. *Accepted by design:* the identity is
+  founded again on 24 words (ADR-061 Amendment 4).
+- **The record that a seed handed over is a 24-word phrase's trusts the front end that handed it
+  over,** as the handover itself does. *Accepted by design:* a front end a person runs acts as that
+  person, and this version's front end derives a seed from 24 words only.
 - **Moving an identity to a new phrase is not offered** (decision 5), so a person whose words
   somebody else has learned cannot end that by a move. *A fix is known and not built:* the move
   redesigned so that the stored seed is replaced as a fourth act and every relationship is
@@ -675,7 +718,11 @@ Each says which kind it is.
 - **On a desktop the kind of device is an environment variable,** which a program running as the
   same user can set before the core starts. *Accepted by design:* that program is already inside
   what a desktop trusts, and a production desktop build holds no person's root seed whatever the
-  kind.
+  kind. Declared `machine`, a core holds its identity's later establishment events to no seed
+  (decision 4 is a person's device's rule), takes a founding that names a key beside its seed's,
+  takes a log whose keys were handed to owners, and backs up only to owners' keys. It also makes a
+  seed of its own at its first start and refuses the handover, so a person's seed reaches it only
+  by a restore.
 - **The route that founds a new root beside an old one cannot finish.** *A fix is known and not
   built:* it writes its new root through decision 3.
 - **Wrapping a seed under a Windows machine's hardware is not tested by this project.** *A fix is
@@ -686,9 +733,8 @@ Each says which kind it is.
 
 A person who founds on a device whose core had already started is recovered by their words and a
 copy of the backup, on any fresh device started the same way. A device whose seed does not make
-its identity's key says so at founding and stops, where before it founded and its backups were
-lost. A backup status no longer calls verified what only its writer, or nobody on that machine,
-can open.
+an identity's key says so at founding and stops. A backup status calls verified only what a fresh
+device given the words, or an owner's device, opens.
 
 Whoever starts a core that holds an identity must now declare its kind. A core updated without the
 declaration does not start, and says what to set.

@@ -8,6 +8,9 @@ entirely on 2026-10-19. `keri-go`, compiled into the Go backend and run
 in-process, is the sole KERI engine on every platform; there is no Python
 fallback. This ADR is kept as the historical record of the driver pattern.
 **Supersedes:** KERI-related sections of ADR 001
+**Note (2026-12-02):** `POST /api/store/identity`, named below among the storage endpoints, is
+removed. An identity's first record is written only behind proof that the device's root seed makes
+its key (ADR-029 Amendment 10, decision 3). The decision below is kept as it was made.
 
 ## Context
 

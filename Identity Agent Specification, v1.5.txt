@@ -28,7 +28,7 @@ Everything about "Running the box," key architecture, and network flow.
 The Agent utilizes a hierarchical split-key architecture to ensure the Root Authority is never exposed to daily operations or specific devices.
 3.1 Hierarchy of Authority
 * Level 1: Root Authority (The Identity Owner):
-   * Source: A 128-bit Salt represented as a human-readable 12-word Mnemonic (BIP-39).
+   * Source: A 256-bit Salt represented as a human-readable 24-word Mnemonic (BIP-39).
    * Role: The "CEO." Used only to recover the system or authorize new Controllers. It is never stored persistently on any active device.
 * Level 2: Device Authority (Authorized Controllers):
    * Source: Unique, isolated private keys generated inside the Secure Enclave of each device (Phone, Laptop).
@@ -38,7 +38,7 @@ The Agent utilizes a hierarchical split-key architecture to ensure the Root Auth
    * Source: Keys stored in the Backend Server's encrypted database.
    * Role: Signs operational data (communications, data access) as authorized by the Controllers.
 3.2 Initialization & Setup Wizard The setup process prioritizes "Secure Defaults" while offering "Sovereign Control" for advanced users.
-* Step 1: Generation: The App generates the 128-bit Salt and displays the 12-word Mnemonic.
+* Step 1: Generation: The App generates the 256-bit Salt and displays the 24-word Mnemonic.
 * Step 2: Seed Phrase Backup (Mandatory):
    * User must prove they have backed up the phrase (e.g., re-enter word #4 and #9).
    * Option: "Write to NFC Tag" (if hardware supported).
@@ -47,7 +47,7 @@ The Agent utilizes a hierarchical split-key architecture to ensure the Root Auth
       * Benefit: The user can authorize new devices (Section 4A) simply by scanning a QR code and confirming with FaceID.
    * Sovereign Mode (Cold Admin): The user selects "Do not store Root Key on device."
       * Benefit: Maximum security. The device holds only a Level 2 Device Key.
-      * Trade-off: To authorize any new device or server in the future, the user must physically re-enter their 12-word Seed Phrase or scan their backup NFC tag to temporarily reconstruct the Root Key.
+      * Trade-off: To authorize any new device or server in the future, the user must physically re-enter their 24-word Seed Phrase or scan their backup NFC tag to temporarily reconstruct the Root Key.
 * Step 4: Device Authorization: The App generates a unique Level 2 Device Key for the current device and adds it to the Access Control List (ACL).
 4. Traffic Control: Ingress & Egress Architecture
 Every request follows a strict "Deterministic First" path.
