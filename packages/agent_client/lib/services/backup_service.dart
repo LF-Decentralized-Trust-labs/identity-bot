@@ -186,9 +186,11 @@ class BackupStatus {
   /// Set where the Identity Agent writes no backup, because nothing but the
   /// device it runs on could open one: it has an identity, has no owner whose
   /// key a backup is sealed to, and is not a person's device whose root seed
-  /// makes its identity's key. The code is `nothing_else_could_open_it`, and
-  /// the reason is the core's own sentence. Null where it writes backups. A
-  /// screen shows this as "not backed up", with the reason.
+  /// makes its identity's key. The code is `nothing_else_could_open_it`, or
+  /// `words_from_an_earlier_version` on a person's device whose seed an
+  /// earlier version was handed and whose 24 words have not been held there
+  /// since; the reason is the core's own sentence. Null where it writes
+  /// backups. A screen shows this as "not backed up", with the reason.
   final ({String code, String reason})? notBackedUp;
 
   /// On an Identity Agent with owners that has written a backup: whether an
@@ -558,10 +560,11 @@ class BackupService {
     // No copy is written that nothing but the device it is on could open
     // (`nothing_else_could_open_it`): nothing was attempted, and asking again
     // changes nothing. The person is shown the core's reason.
+    final code = _codeOf(resp.body);
     if (resp.statusCode == 409 &&
-        _codeOf(resp.body) == BackupImpossible.nothingElseCouldOpenIt) {
-      throw BackupImpossible(_reasonOf(resp.body),
-          code: BackupImpossible.nothingElseCouldOpenIt);
+        (code == BackupImpossible.nothingElseCouldOpenIt ||
+            code == BackupImpossible.wordsFromAnEarlierVersion)) {
+      throw BackupImpossible(_reasonOf(resp.body), code: code);
     }
     if (resp.statusCode != 200) {
       final body = resp.body;
@@ -833,6 +836,12 @@ class BackupImpossible implements Exception {
   /// The code of a backup that is not written because nothing but the device
   /// writing it could open it.
   static const nothingElseCouldOpenIt = 'nothing_else_could_open_it';
+
+  /// The code of a backup that is not written on a person's device whose
+  /// root seed an earlier version was handed: its words may be 12, which
+  /// open nothing this version writes. Holding the 24 words that make the
+  /// seed once lets it back up again.
+  static const wordsFromAnEarlierVersion = 'words_from_an_earlier_version';
   BackupImpossible(this.reason, {this.code});
   @override
   String toString() => reason;

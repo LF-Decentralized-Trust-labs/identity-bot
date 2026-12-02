@@ -24,6 +24,23 @@ void main() {
     expect(s.verifiedByAnOwner, isFalse);
   });
 
+  test(
+      'a status says when no backup is written because the seed came to an '
+      'earlier version', () {
+    final s = BackupStatus.fromJson({
+      'enabled': true,
+      'health': 'red',
+      'not_backed_up': {
+        'code': BackupImpossible.wordsFromAnEarlierVersion,
+        'reason': 'this identity\'s root seed was given to this Identity '
+            'Agent by an earlier version, which made 12-word recovery phrases',
+      },
+    });
+    expect(s.notBackedUp?.code, 'words_from_an_earlier_version');
+    expect(s.notBackedUp?.reason, contains('12-word'));
+    expect(s.verifiedByAnOwner, isFalse);
+  });
+
   test('a status that says nothing of it means backups are written', () {
     final s = BackupStatus.fromJson({'enabled': true, 'health': 'green'});
     expect(s.notBackedUp, isNull);
