@@ -192,6 +192,24 @@ func (s *CoreServer) theWordsHeldShowTheSeedIsATwentyFourWordPhrases(phrase []by
 	}
 }
 
+// theWordsAlreadyHeldShowTheSeedIsATwentyFourWordPhrases is
+// theWordsHeldShowTheSeedIsATwentyFourWordPhrases at start, with the words
+// this device already holds: a person's device an earlier version left with
+// its words held and its seed recorded only as a phrase's would otherwise
+// write no backup until it was handed the same words again. Words that are
+// not 24 of BIP39's list with the checksum matching, or that do not make the
+// stored seed, change nothing.
+func (s *CoreServer) theWordsAlreadyHeldShowTheSeedIsATwentyFourWordPhrases() {
+	release := secureenclave.WordsAndSeedOneAtATime()
+	defer release()
+	phrase, err := secureenclave.LoadRecoveryPhrase(s.DataDir)
+	if err != nil {
+		return
+	}
+	defer clear(phrase)
+	s.theWordsHeldShowTheSeedIsATwentyFourWordPhrases(phrase)
+}
+
 // handleRecoveryPhraseStatus says whether a phrase is held and what protects it,
 // never the phrase.
 func (s *CoreServer) handleRecoveryPhraseStatus(w http.ResponseWriter, r *http.Request) {

@@ -87,8 +87,10 @@ const (
 	SeedFromPhrase = "phrase"
 	// SeedFromATwentyFourWordPhrase means the recovery words reproduce this
 	// seed and are 24 words: the seed was handed to this version, which
-	// takes only a 24-word phrase's, or restored here from 24 words, or the
-	// 24 words that make it were held here. SeedFromPhrase is what an earlier
+	// takes only a 24-word phrase's, or a restore opened with the 24 words
+	// that make it stored it or found it stored, or those words were given to
+	// this device to hold, or found held here at start. A restore never
+	// writes this record from an archive. SeedFromPhrase is what an earlier
 	// version wrote, when a phrase could be 12 words, and says nothing of the
 	// count; a backup only 12 words would open is opened by nothing this
 	// version runs.
@@ -142,13 +144,21 @@ func SeedIsKnownToComeFromTwentyFourWords(dataDir string) bool {
 }
 
 // RecordThatTwentyFourWordsMakeTheSeed records that the stored seed is a
-// 24-word phrase's, where the record says a phrase made it. The caller has
-// just checked that 24 words make the stored seed. A device's own seed is
-// left as it is recorded.
+// 24-word phrase's, where the record says a phrase made it, or where there is
+// no record and the seed's envelope does not say it is the machine's own. The
+// caller has just checked that 24 words make the stored seed. A seed recorded
+// as a machine's own is left as it is recorded.
 func RecordThatTwentyFourWordsMakeTheSeed(dataDir string) error {
 	seedStoreMu.Lock()
 	defer seedStoreMu.Unlock()
-	if !SeedCameFromAPhrase(dataDir) {
+	if !ARootSeedIsStored(dataDir) {
+		return nil
+	}
+	if _, err := os.Stat(seedOriginPath(dataDir)); err == nil {
+		if !SeedCameFromAPhrase(dataDir) {
+			return nil
+		}
+	} else if !thisSeedIsRecordedAsAPersons(dataDir) {
 		return nil
 	}
 	return RecordSeedOrigin(dataDir, SeedFromATwentyFourWordPhrase)

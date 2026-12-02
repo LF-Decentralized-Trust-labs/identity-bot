@@ -808,6 +808,10 @@ func (s *CoreServer) Start() error {
 	if err := secureenclave.FinishRecordingWhereTheSeedCameFrom(s.DataDir); err != nil {
 		log.Printf("[identity-agent-core] where this Identity Agent's root seed came from could not be recorded: %v", err)
 	}
+	// A person's device an earlier version left holding its 24 words, and a
+	// seed recorded only as a phrase's, is shown to be a 24-word phrase's by
+	// the words it already holds, so its backups go on after the update.
+	s.theWordsAlreadyHeldShowTheSeedIsATwentyFourWordPhrases()
 	// A restore that replaced this machine's seed and was stopped part-way
 	// (the process ended) is settled before anything reads the seed or the
 	// relay enrolment.
