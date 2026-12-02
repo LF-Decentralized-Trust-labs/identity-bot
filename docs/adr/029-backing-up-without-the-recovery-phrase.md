@@ -723,6 +723,12 @@ Each says which kind it is.
   takes a log whose keys were handed to owners, and backs up only to owners' keys. It also makes a
   seed of its own at its first start and refuses the handover, so a person's seed reaches it only
   by a restore.
+- **A restore writes an archive's files by their paths.** It refuses the root seed's file and the
+  recovery words' files by name, read as Windows reads one (case not told apart, a trailing dot
+  or space dropped), and by the file system's own identity of the file and its folder, so another
+  spelling of either is refused where it exists. *Not tested on Windows:* a short (8.3) name is
+  refused by that identity, which this project runs on macOS and Linux only. *Accepted by design:*
+  a short name of a folder or file that does not exist yet names nothing of the seed's.
 - **The route that founds a new root beside an old one cannot finish.** *A fix is known and not
   built:* it writes its new root through decision 3.
 - **Wrapping a seed under a Windows machine's hardware is not tested by this project.** *A fix is
