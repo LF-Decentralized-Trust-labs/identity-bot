@@ -77,6 +77,22 @@ func appHeldCore(t *testing.T) *CoreServer {
 	return s
 }
 
+// aCoreNotHeldToItsSeed is the core a test makes a key log on whose shape is
+// one no single seed derives, such as a rotation to another phrase's keys.
+func aCoreNotHeldToItsSeed(t *testing.T) *CoreServer {
+	t.Helper()
+	return appHeldCore(t)
+}
+
+// thePostQuantumReserveBeside is the seed of the post-quantum key committed
+// beside next: another seed, derived from it so each establishment event
+// commits to a different one.
+func thePostQuantumReserveBeside(next []byte) []byte {
+	r := append([]byte{}, next...)
+	r[31] ^= 0x5A
+	return r
+}
+
 func call(t *testing.T, s *CoreServer, h http.HandlerFunc, path string, body any) (int, map[string]any) {
 	t.Helper()
 	b, _ := json.Marshal(body)
