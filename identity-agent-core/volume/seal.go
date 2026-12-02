@@ -130,9 +130,10 @@ func notOpenedBy(device string, err error) error {
 	if has, herr := hasOwnerRecovery(device); herr == nil && has {
 		slot = " The volume also carries its owners' recovery slot."
 	}
-	return fmt.Errorf("this volume was sealed to a different launch (other software, or this "+
-		"software launched with another policy, host data or ID block), and this launch "+
-		"cannot open it. Its data is intact and must not be reformatted.%s The identity on it "+
+	return fmt.Errorf("this launch derives a different key from the one this volume was "+
+		"sealed with, so it cannot open it: the software, its launch policy, host data or ID "+
+		"block, the processor, or the platform's firmware level differs from when the volume "+
+		"was sealed. Its data is intact and must not be reformatted.%s The identity on it "+
 		"is reached by restoring it onto a new machine from its backup (%w)", slot, err)
 }
 

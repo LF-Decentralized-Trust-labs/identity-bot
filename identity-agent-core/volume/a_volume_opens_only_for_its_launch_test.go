@@ -117,7 +117,7 @@ func TestADifferentLaunchCannotOpenTheVolume(t *testing.T) {
 	if err == nil {
 		t.Fatal("a different launch opened the volume")
 	}
-	for _, says := range []string{"sealed to a different launch", "intact", "must not be reformatted", "restoring it onto a new machine from its backup"} {
+	for _, says := range []string{"derives a different key from the one this volume was sealed with", "the processor", "firmware level", "intact", "must not be reformatted", "restoring it onto a new machine from its backup"} {
 		if !strings.Contains(err.Error(), says) {
 			t.Errorf("the refusal does not say %q:\n%v", says, err)
 		}
@@ -190,8 +190,8 @@ func TestAnOpenFailureThatIsNotTheKeyIsNotCalledADifferentLaunch(t *testing.T) {
 	if err == nil {
 		t.Fatal("a busy device was reported as opened")
 	}
-	if strings.Contains(err.Error(), "different launch") {
-		t.Errorf("a busy device was reported as sealed to a different launch:\n%v", err)
+	if strings.Contains(err.Error(), "derives a different key") {
+		t.Errorf("a busy device was reported as a different key:\n%v", err)
 	}
 	if !strings.Contains(err.Error(), "must not be reformatted") {
 		t.Errorf("the failure does not warn against a reformat:\n%v", err)
