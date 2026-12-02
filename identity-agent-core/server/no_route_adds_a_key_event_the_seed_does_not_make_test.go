@@ -263,3 +263,62 @@ func TestAMachineThatHoldsAnIdentityIsRefusedARestoreOfAnotherFromTheSameSeed(t 
 		t.Fatal("something was set aside")
 	}
 }
+
+// A restore that takes the witnessed log adds no rotation the seed does not
+// make. A person founds on their device, naming a witness, and backs up. A
+// rotation is then published to the witness that reveals the words' next key
+// and commits the identity to another seed's key: validly signed, and what
+// their own device refuses to add. A recovery onto a fresh device from the
+// backup and the words reads that log from the witness. The rotation is not
+// in the fresh device's key log, and its record names no key but the words'.
+func TestARestoreThatTakesTheWitnessedLogAddsNoRotationTheSeedDoesNotMake(t *testing.T) {
+	rl := aPhonesWorld(t)
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	bob := startPeer(t, "bob")
+
+	phone := aStartedDevice(t, rl)
+	if w := handsOver(t, phone); w.Code != http.StatusCreated {
+		t.Fatalf("handoff: %d %s", w.Code, w.Body)
+	}
+	k0, k1 := theWordsKey(t, 0), theWordsKey(t, 1)
+	code, out := call(t, phone, phone.handlePrepareEvent, "/api/events/prepare", map[string]any{
+		"t": "icp", "k": []string{verkeyOf(k0)}, "kt": "1", "n": []string{digestOfSeed(t, k1)}, "nt": "1",
+		"b": []string{bob.witnessKey}, "bt": "1"})
+	if code != http.StatusOK {
+		t.Fatalf("prepare the founding: %d %v", code, out)
+	}
+	icp := preparedBytes(t, out)
+	if code, out := call(t, phone, phone.handleCommitEvent, "/api/events/commit", map[string]any{
+		"raw_b64": base64.StdEncoding.EncodeToString(icp), "sigs": []string{appSign(t, k0, icp, true)}}); code != http.StatusCreated {
+		t.Fatalf("founding: %d %v", code, out)
+	}
+	aid := phone.thisIdentityAgentsIdentifier()
+	bob.willWitnessFor(t, aid)
+	takesTheFounding(t, phone, bob)
+	archive, _ := theCopyKeptOnTheDevice(t, phone, "kept.iab")
+
+	// The rotation away, which the phone itself refuses, goes to the witness.
+	code, out, away := commitsARotation(t, phone, aid, 0, aid, k1, anotherSeedsKey(t, 2))
+	if code != http.StatusConflict || out["code"] != foundingproof.Code || away == nil {
+		t.Fatalf("the phone took the rotation away: %d %v", code, out)
+	}
+	if err := bob.takes(t, aid, away, appSign(t, k1, away, true)); err != nil {
+		t.Fatalf("the witness would not take the rotation: %v", err)
+	}
+
+	fresh := aStartedDevice(t, rl)
+	pointTheBootstrapPoolAt(t, bob.witnessKey, frontOf(t, bob).url)
+	w := restoreThrough(t, fresh, archive, sealTestMnemonic, nil)
+	events, _ := fresh.DataStore.GetEvents(aid)
+	for _, ev := range events {
+		if ev.EventType == "rot" {
+			t.Fatalf("the rotation the seed does not make is in the fresh device's key log (%d events)", len(events))
+		}
+	}
+	if id, _ := fresh.DataStore.GetIdentity(); id != nil && id.PublicKey != verkeyOf(k0) {
+		t.Fatalf("the fresh device's record names %s, which is not the words' founding key", id.PublicKey)
+	}
+	if w.Code == http.StatusOK || codeOfTheAnswer(w) != foundingproof.Code {
+		t.Fatalf("the recovery was not refused by the seed's code: %d %s", w.Code, w.Body)
+	}
+}
