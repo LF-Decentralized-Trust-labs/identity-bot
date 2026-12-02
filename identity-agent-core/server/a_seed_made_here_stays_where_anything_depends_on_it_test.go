@@ -104,7 +104,13 @@ func TestASeedMadeHereStaysForEachThingThatDependsOnIt(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "a public address at a relay"},
-		"a record of minted identifiers that cannot be read": {func(t *testing.T, s *CoreServer) {
+		"a relay enrolment record that cannot be read": {func(t *testing.T, s *CoreServer) {
+			// The relay session is ended first, and the record written under
+			// its lock: a running session records the addresses it holds and
+			// would write a readable record over this one.
+			s.nextRelayGeneration()
+			s.relayRecordMu.Lock()
+			defer s.relayRecordMu.Unlock()
 			if err := os.WriteFile(filepath.Join(s.DataDir, relayEnrollmentFileName), []byte("{not json"), 0o600); err != nil {
 				t.Fatal(err)
 			}

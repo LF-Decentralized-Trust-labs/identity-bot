@@ -101,9 +101,13 @@ func (s *CoreServer) mintPairwiseWithTheSeedInUse(pool, name string) (aid, oobi 
 		// taken again before anything is made. If the root seed gave way
 		// meanwhile, the keys above are from a seed no longer stored, and
 		// nothing is made from them.
-		s.seedInUse.RUnlock()
-		witnesses, toad = s.WitnessService.WitnessesForNewIdentity(witness.AidKindPairwise, pubQB64)
-		s.seedInUse.RLock()
+		func() {
+			s.seedInUse.RUnlock()
+			// Taken again however the choice ends, so the caller's own
+			// release is never one too many.
+			defer s.seedInUse.RLock()
+			witnesses, toad = s.WitnessService.WitnessesForNewIdentity(witness.AidKindPairwise, pubQB64)
+		}()
 		if now, lerr := secureenclave.LoadRootSeed(s.DataDir); lerr != nil || !bytes.Equal(now, rootSeed) {
 			return "", "", nil, 0, fmt.Errorf("this Identity Agent's root seed changed while a pairwise " +
 				"identifier was being made from it, so none was made; ask again")

@@ -423,7 +423,9 @@ recorded as verified.
   writes a seed. Any other stored seed is refused as before (`docs/key-management.md`).
 - **Nothing is made from a seed while it is being replaced.** Whatever reads the root seed and then
   records a key made from it (a pairwise identifier, a relay enrolment, the witnessing key, the log
-  signer) holds the seed in use from the read to the record, and the replacement waits for it.
+  signer) holds the seed in use while it does, and the replacement waits for it. A pairwise mint, and
+  so a relay enrolment, lets the seed go only to ask witnesses, and makes nothing if the seed changed
+  meanwhile.
 - **The witnessing key is made once the Identity Agent has an identity.**
 - **A root device reads its own wrapped seed from disk, and that seed is the phrase's only where it is
   recorded as from a phrase.** Where a device has no owner, no key to seal to, and a seed not so
@@ -433,7 +435,9 @@ recorded as verified.
   verified by this device's key before this is shown as not verified; the record itself is left as
   written.
 - **A front end stops where the seed is not taken.** The client library's handoff reports any answer
-  but a success as an error with the core's reason, and a front end does not found after one.
+  but a success as an error with the core's reason, and a front end does not found after one. The
+  client library's recovery from the phrase and the witnesses alone (ADR-061 section 10) hands the
+  seed over the same way before it installs the log, and stops the same way.
 - A machine with owners is unchanged: it seals to its owners and is verified at creation (the
   amendment of 2026-11-30 on an owned machine).
 

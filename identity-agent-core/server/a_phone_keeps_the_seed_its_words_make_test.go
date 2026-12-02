@@ -387,3 +387,67 @@ func TestTheSameSeedHandedAgainDoesNotWaitForABackup(t *testing.T) {
 		t.Fatal("the same seed handed again waited for a backup to finish")
 	}
 }
+
+// A person recovers from their words and their witnesses alone, on a device
+// whose core had started: the front end hands the seed over, then gives the
+// core the identity's log as signed. The device holds the seed the words
+// produce, recorded as from a phrase, and a backup it then writes is opened
+// by the words and is not said to open only there.
+func TestAnIdentityRestoredFromItsLogOnAStartedDeviceKeepsTheSeedItsWordsMake(t *testing.T) {
+	rl := aPhonesWorld(t)
+
+	// The identity, founded on another device with the words' key.
+	first := aStartedDevice(t, rl)
+	if w := handsOver(t, first); w.Code != http.StatusCreated {
+		t.Fatalf("handoff on the first device: %d %s", w.Code, w.Body)
+	}
+	k0, _ := backup.DerivePairwiseSeed(thePhrasesSeed(t), 0, 0)
+	k1, _ := backup.DerivePairwiseSeed(thePhrasesSeed(t), 0, 1)
+	_, out := call(t, first, first.handlePrepareEvent, "/api/events/prepare", map[string]any{
+		"t": "icp", "k": []string{verkeyOf(k0)}, "kt": "1", "n": []string{digestOfSeed(t, k1)}, "nt": "1"})
+	icp := preparedBytes(t, out)
+	sig := appSign(t, k0, icp, true)
+	if code, out := call(t, first, first.handleCommitEvent, "/api/events/commit", map[string]any{
+		"raw_b64": base64.StdEncoding.EncodeToString(icp), "sigs": []string{sig}}); code != http.StatusCreated {
+		t.Fatalf("founding: %d %v", code, out)
+	}
+	own, _ := first.DataStore.GetIdentity()
+
+	// The new device: started, then handed the seed, then given the log.
+	fresh := aStartedDevice(t, rl)
+	asksWhatAFrontEndAsksBeforeTheHandoff(t, fresh)
+	if w := handsOver(t, fresh); w.Code != http.StatusCreated {
+		t.Fatalf("the seed the recovery words produce was not taken: %d %s", w.Code, w.Body)
+	}
+	if code, out := call(t, fresh, fresh.handleRestoreIdentity, "/api/identity/restore", map[string]any{
+		"aid": own.AID, "events": []map[string]any{
+			{"raw_b64": base64.StdEncoding.EncodeToString(icp), "sigs": []string{sig}}}}); code != http.StatusCreated {
+		t.Fatalf("installing the identity's log: %d %v", code, out)
+	}
+	if id, _ := fresh.DataStore.GetIdentity(); id == nil || id.AID != own.AID {
+		t.Fatalf("the device holds %+v, not %s", id, own.AID)
+	}
+	if got, err := secureenclave.LoadRootSeed(fresh.DataDir); err != nil || !bytes.Equal(got, thePhrasesSeed(t)) ||
+		!secureenclave.SeedCameFromAPhrase(fresh.DataDir) {
+		t.Fatalf("the device's root seed is not the one the words produce, recorded as from a phrase (%v)", err)
+	}
+
+	raw, answer := theCopyKeptOnTheDevice(t, fresh, "kept-after-the-log.iab")
+	if _, said := answer["opens_only_on_this_device"]; said {
+		t.Fatal("the backup is said to open only on this device")
+	}
+	if st := backupStatusAtTheDevice(t, fresh); st.OpensOnlyOnThisDevice != nil {
+		t.Fatalf("status says this device's backups open only here: %+v", st.OpensOnlyOnThisDevice)
+	}
+	arch, err := backup.DecodeArchive(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if arch.Manifest.WrittenBy != backup.WrittenBySeed {
+		t.Fatalf("the backup is marked %q, not from the words", arch.Manifest.WrittenBy)
+	}
+	third := aStartedDevice(t, rl)
+	if w := restoreThrough(t, third, raw, sealTestMnemonic, nil); w.Code != http.StatusOK {
+		t.Fatalf("that backup was not recovered with the words: %d %s", w.Code, w.Body)
+	}
+}

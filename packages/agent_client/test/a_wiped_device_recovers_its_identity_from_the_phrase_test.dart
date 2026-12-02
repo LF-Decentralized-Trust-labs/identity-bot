@@ -292,6 +292,46 @@ void main() {
   });
 
   test(
+      'the core is handed the phrase\'s seed before the identity is installed, '
+      'and one that does not take it stops the recovery with its reason',
+      () async {
+    final used = await anIdentityInUse();
+    FlutterSecureStorage.setMockInitialValues({});
+    SecureKeyStore.holdPhraseWith(InMemoryPhraseHolder());
+
+    // A core that answers the handoff as one holding a different seed does.
+    after.client.answerInstead['/api/keystore/root-seed'] =
+        (409, 'a_different_seed');
+    try {
+      await expectLater(
+          RecoveringThisIdentity(after.client, after.base, km).recover(seed,
+              aid: used.aid,
+              witnessAddresses: addresses(),
+              agentBase: before.base),
+          throwsA(isA<RootSeedNotEstablished>()
+              .having((e) => e.statusCode, 'statusCode', 409)));
+    } finally {
+      after.client.answerInstead.remove('/api/keystore/root-seed');
+    }
+    expect(await heldBy(after), isNull);
+    expect(after.client.visited, isNot(contains('POST /api/identity/restore')));
+
+    // Taken, the seed is there before the log is installed.
+    after.client.visited.clear();
+    await RecoveringThisIdentity(after.client, after.base, km).recover(seed,
+        aid: used.aid, witnessAddresses: addresses(), agentBase: before.base);
+    final handed = after.client.visited.indexOf('POST /api/keystore/root-seed');
+    final installed = after.client.visited.indexOf('POST /api/identity/restore');
+    expect(handed, greaterThanOrEqualTo(0));
+    expect(installed, greaterThan(handed));
+    expect(await heldBy(after), used.aid);
+    final status = await http.get(
+        Uri.parse('${after.base}/api/keystore/root-seed'),
+        headers: const {'X-Local-Owner-Secret': ownerSecret});
+    expect((jsonDecode(status.body) as Map)['established'], isTrue);
+  });
+
+  test(
       'an identity whose keys in force commit to keys this phrase does not '
       'derive is not recovered with it', () async {
     final stranger = Bip39.mnemonicToSeed(

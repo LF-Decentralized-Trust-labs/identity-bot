@@ -5,7 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../crypto/keys.dart';
 import 'key_math.dart';
-import 'root_seed_handoff.dart' show RootSeedRefused;
+import 'root_seed_handoff.dart';
 import 'the_identity_this_device_holds.dart';
 import 'the_key_events_this_device_makes.dart';
 import 'the_key_state_this_device_reads.dart';
@@ -49,8 +49,10 @@ class RecoveryStopped implements Exception {
 ///  2. every establishment event from this phrase's first is checked to reveal
 ///     this phrase's keys at consecutive positions, giving the key in force,
 ///     and the messaging generation the log anchors last is found by deriving;
-///  3. the log, as signed, is installed in this device's core, which verifies
-///     the whole chain again, and the core is handed that messaging seed;
+///  3. this device's core is handed the phrase's seed as its root seed
+///     ([RootSeedHandoff.registerSeed]), then the log, as signed, is installed
+///     in it, which verifies the whole chain again, and the core is handed
+///     that messaging seed;
 ///  4. this device's record starts from the log's tip.
 class RecoveringThisIdentity {
   RecoveringThisIdentity(this._client, this._coreBase, this._km,
@@ -118,7 +120,17 @@ class RecoveringThisIdentity {
           ? null
           : await _messagingGenerationOf(seed, anchored.last);
 
-      // 3: installed, and the messaging seed handed over.
+      // 3: the core is handed the phrase's seed first, so every key it
+      // derives by itself (per relationship, for sign-ins, the credential
+      // vault, the key that locks its backups) comes from the phrase too, as
+      // on the device the identity was founded on. A core that does not take
+      // it stops the recovery here, with its reason, before anything is
+      // installed: an identity installed over some other seed writes backups
+      // only that device opens.
+      await RootSeedHandoff.registerSeed(seed,
+          baseUrl: _coreBase, client: _client);
+
+      // Then the log is installed, and the messaging seed handed over.
       final res =
           await _client.post(Uri.parse('$_coreBase/api/identity/restore'),
               headers: const {'Content-Type': 'application/json'},

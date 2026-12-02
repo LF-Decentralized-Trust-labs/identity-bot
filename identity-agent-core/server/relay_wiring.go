@@ -131,10 +131,11 @@ type relayEnrolment struct {
 // reached to be claimed. Any other machine uses the seed it has, and the relay
 // waits if it cannot be read: a relay is never a reason to make a new one.
 //
-// The whole of it runs with seedInUse held, so the seed read at the top is the
-// seed the enrolment recorded at the bottom was made from: a person's seed
-// that takes the place of one made here does so before or after, never
-// between.
+// It runs with seedInUse held, which the mint inside it lets go only to ask
+// witnesses, making nothing if the seed changed meanwhile. So the enrolment
+// recorded at the bottom was made from the seed stored then: a person's seed
+// that takes the place of one made here does so before or after an enrolment
+// is made, never under one.
 //
 // One at a time (relayEnrolMu): two relay starts that both found no enrolment
 // recorded would each make one, and the record would be left naming the one

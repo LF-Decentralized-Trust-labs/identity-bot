@@ -106,6 +106,22 @@ class RootSeedHandoff {
     String? baseUrl,
     http.Client? client,
   }) async {
+    final seed = Bip39.mnemonicToSeed(mnemonic);
+    try {
+      return await registerSeed(seed, baseUrl: baseUrl, client: client);
+    } finally {
+      seed.fillRange(0, seed.length, 0);
+    }
+  }
+
+  /// [register] for a caller that holds the phrase's 64-byte BIP39 seed and
+  /// not its words. The same answers, and the same errors. [seed] is the
+  /// caller's to wipe.
+  static Future<bool> registerSeed(
+    Uint8List seed, {
+    String? baseUrl,
+    http.Client? client,
+  }) async {
     // THIS COMPUTER, deliberately. A handoff gives the seed to the core beside
     // you; sending it to an Identity Agent elsewhere would put a root seed on a machine
     // that is not meant to hold one — and a controller has no root seed to hand
@@ -131,13 +147,7 @@ class RootSeedHandoff {
 
     final c = ProvingThisComputer.over(client);
     try {
-      final seed = Bip39.mnemonicToSeed(mnemonic);
-      final String body;
-      try {
-        body = jsonEncode({'seed_b64': base64Encode(seed)});
-      } finally {
-        seed.fillRange(0, seed.length, 0);
-      }
+      final body = jsonEncode({'seed_b64': base64Encode(seed)});
       final resp = await c
           .post(
             Uri.parse('$url/api/keystore/root-seed'),

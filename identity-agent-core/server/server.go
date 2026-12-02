@@ -76,10 +76,12 @@ type CoreServer struct {
 	DataStore                 store.Store
 	// seedInUse is held for reading by whatever reads the root seed and then
 	// records a key made from it (a pairwise identifier, a relay enrolment,
-	// the witnessing key, the log signer), from the read to the record, and
-	// for writing while a person's seed takes the place of one made here
-	// (a_persons_seed_takes_the_place_of_a_seed_made_here.go). So nothing is
-	// made from a seed that is being given up.
+	// the witnessing key, the log signer) while it does, and for writing
+	// while a person's seed takes the place of one made here
+	// (a_persons_seed_takes_the_place_of_a_seed_made_here.go). A pairwise
+	// mint, and so a relay enrolment, lets it go only to ask witnesses, and
+	// makes nothing if the seed changed meanwhile. So nothing is made from a
+	// seed that is being given up.
 	seedInUse sync.RWMutex
 	// pairwiseReg is what this core publishes for its pairwise identifiers
 	// (pairwise_registry.go).
