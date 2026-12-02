@@ -198,10 +198,14 @@ func (s *CoreServer) theWordsHeldShowTheSeedIsATwentyFourWordPhrases(phrase []by
 // its words held and its seed recorded only as a phrase's would otherwise
 // write no backup until it was handed the same words again. Words that are
 // not 24 of BIP39's list with the checksum matching, or that do not make the
-// stored seed, change nothing.
+// stored seed, change nothing. A seed already recorded as a 24-word phrase's
+// is left alone, so the words are not opened at every start.
 func (s *CoreServer) theWordsAlreadyHeldShowTheSeedIsATwentyFourWordPhrases() {
 	release := secureenclave.WordsAndSeedOneAtATime()
 	defer release()
+	if secureenclave.SeedIsKnownToComeFromTwentyFourWords(s.DataDir) {
+		return
+	}
 	phrase, err := secureenclave.LoadRecoveryPhrase(s.DataDir)
 	if err != nil {
 		return
