@@ -129,6 +129,22 @@ func FoundedCommittingTo(c Chain, next []string) *Log {
 		saids: []string{ev.SAID}}
 }
 
+// FoundedNaming is the log of an identity founded naming keys, any one of
+// which signs, committing to next, signed by sigs. The founding seed's key
+// need not be among them.
+func FoundedNaming(c Chain, keys, next []string, sigs ...Signature) *Log {
+	raw, err := keri.BuildInception(keri.InceptionInput{Keys: keys, NextDigests: next,
+		Isith: threshold(1), Nsith: threshold(1), Derivation: string(keri.DerivationSelfAddressing)})
+	if err != nil {
+		panic(err)
+	}
+	ev, err := keri.ParseEvent(raw)
+	if err != nil {
+		panic(err)
+	}
+	return &Log{AID: ev.Identifier, Events: []drivers.SignedEventBytes{signed(raw, sigs)}, saids: []string{ev.SAID}}
+}
+
 // Rotate adds a rotation naming keys, committing to next, signed by sigs,
 // where signersNeeded of the keys must sign.
 func (l *Log) Rotate(keys, next []string, signersNeeded int, sigs ...Signature) *Log {

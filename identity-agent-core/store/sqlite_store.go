@@ -297,7 +297,15 @@ func (s *SQLiteStore) SaveIdentity(state IdentityState) error {
 // RecordFirstIdentity writes the first identity record
 // (the_first_identity_record_needs_proof.go).
 func (s *SQLiteStore) RecordFirstIdentity(state IdentityState, proof foundingproof.Proof) error {
-	return recordFirstIdentity(s.db, state, proof)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := recordFirstIdentity(tx, state, proof); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // SaveRestoredIdentity saves an identity's whole key log and its first record

@@ -14,7 +14,7 @@ import (
 	"identity-agent-core/foundingproof/foundingprooftest"
 )
 
-// Rule 2: a first identity record is written only by one function, which
+// A first identity record is written only by one function, which
 // needs proof that the stored seed derives the key in force.
 
 func eventsOf(l *foundingprooftest.Log) []EventRecord {
@@ -59,8 +59,14 @@ func TestAFirstIdentityRecordIsWrittenOnlyBehindItsProof(t *testing.T) {
 		t.Fatalf("a refused record left %+v", got)
 	}
 
-	// With its proof it is recorded, and what the record says of the key is
-	// what the proof established, whatever the caller said.
+	// With its proof, and its log stored, it is recorded, and what the
+	// record says of the key is what the proof established, whatever the
+	// caller said.
+	for _, ev := range eventsOf(l) {
+		if err := st.SaveEvent(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := st.RecordFirstIdentity(state, proofOf(t, devicekind.PersonsDevice, seed, l)); err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +139,7 @@ func aSnapshotHolding(t *testing.T, seed []byte, l *foundingprooftest.Log) strin
 
 // The database merge on a restore writes the identity row as every first
 // record is written: behind proof that the seed stored here makes the key the
-// backup's own log names. It used to clear and copy the row before any check.
+// backup's own log names, and is never cleared and copied as other rows are.
 func TestARestoresMergeCopiesTheIdentityRowOnlyBehindItsProof(t *testing.T) {
 	seed := bytes.Repeat([]byte{1}, 64)
 	chain := foundingprooftest.Of(seed)
@@ -259,11 +265,30 @@ func TestAPutBackRemovesTheRecordARestoreWroteAndWritesNone(t *testing.T) {
 	}
 	// A snapshot that holds an identity is not put back over an empty store:
 	// that would write an identity record with no proof.
-	if err := st.PutBack(aSnapshotHolding(t, seed, l)); !errors.Is(err, ErrIdentifierMayNotChange) {
+	if err := st.PutBack(aSnapshotHolding(t, seed, l)); !errors.Is(err, ErrSnapshotHoldsAnIdentity) {
 		t.Fatalf("a put-back wrote an identity record: %v", err)
 	}
 	if got, _ := st.GetIdentity(); got != nil {
 		t.Fatalf("a refused put-back left %+v", got)
+	}
+}
+
+// A snapshot that holds an identity is not put back at all, over that same
+// identity either: a put-back empties the key log, and the merge that follows
+// takes no row of the identity held, so its log would be left empty. Nothing
+// is changed.
+func TestAPutBackOfASnapshotHoldingAnIdentityIsRefused(t *testing.T) {
+	seed := bytes.Repeat([]byte{1}, 64)
+	st, _, l := aStoreHoldingAnIdentity(t, seed)
+	snap := snapshotOf(t, st)
+	if err := st.PutBack(snap); !errors.Is(err, ErrSnapshotHoldsAnIdentity) {
+		t.Fatalf("a snapshot holding the identity held was put back: %v", err)
+	}
+	if evs, _ := st.GetEvents(l.AID); len(evs) != 1 {
+		t.Fatalf("after a refused put-back the key log holds %d events", len(evs))
+	}
+	if got, _ := st.GetIdentity(); got == nil || got.AID != l.AID {
+		t.Fatalf("after a refused put-back the record is %+v", got)
 	}
 }
 

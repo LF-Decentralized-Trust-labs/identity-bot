@@ -16,11 +16,11 @@ import (
 	"identity-agent-core/secureenclave/seedwraptest"
 )
 
-// Rule 1, by every route that reaches the identity's key log or its record:
+// ADR-029 Amendment 10, decision 4, by every route that reaches the identity's key log or its record:
 // on a person's device no route adds an establishment event the stored seed
 // does not make, and none moves the record to a key the log does not name.
 // The rule is held where events are saved (the store), so each test here is
-// of a route that used to go round the one route that checked.
+// of a different route to it.
 
 // aFoundedPhone is a started person's device, handed its seed and founded
 // with the words' key.
@@ -320,5 +320,37 @@ func TestARestoreThatTakesTheWitnessedLogAddsNoRotationTheSeedDoesNotMake(t *tes
 	}
 	if w.Code == http.StatusOK || codeOfTheAnswer(w) != foundingproof.Code {
 		t.Fatalf("the recovery was not refused by the seed's code: %d %s", w.Code, w.Body)
+	}
+}
+
+// A founding on a person's device names only the keys the seed makes: one
+// that names the words' key and another key beside it, any one of which
+// signs, is refused by the code, and nothing is recorded or backed up.
+// Whoever held the other key could otherwise rotate the identity at its
+// witnesses alone.
+func TestAFoundingThatNamesAnotherKeyBesideTheSeedsIsRefused(t *testing.T) {
+	phone := aStartedDevice(t, aPhonesWorld(t))
+	if w := handsOver(t, phone); w.Code != http.StatusCreated {
+		t.Fatal(w.Body)
+	}
+	k0, k1 := theWordsKey(t, 0), theWordsKey(t, 1)
+	o0, o1 := anotherSeedsKey(t, 0), anotherSeedsKey(t, 1)
+	code, out := call(t, phone, phone.handlePrepareEvent, "/api/events/prepare", map[string]any{
+		"t": "icp", "k": []string{verkeyOf(k0), verkeyOf(o0)}, "kt": "1",
+		"n": []string{digestOfSeed(t, k1), digestOfSeed(t, o1)}, "nt": "1"})
+	if code != http.StatusOK {
+		t.Fatalf("prepare: %d %v", code, out)
+	}
+	icp := preparedBytes(t, out)
+	code, out = call(t, phone, phone.handleCommitEvent, "/api/events/commit", map[string]any{
+		"raw_b64": base64.StdEncoding.EncodeToString(icp), "sigs": []string{appSign(t, k0, icp, true)}})
+	if code != http.StatusConflict || out["code"] != foundingproof.Code {
+		t.Fatalf("a founding naming another key beside the seed's: %d %v", code, out)
+	}
+	if own, _ := phone.DataStore.GetIdentity(); own != nil {
+		t.Fatalf("it was recorded: %+v", own)
+	}
+	if w := theCopyAskedFor(t, phone, "kept.iab"); w.Code == http.StatusOK {
+		t.Fatalf("a backup was written of it: %s", w.Body)
 	}
 }

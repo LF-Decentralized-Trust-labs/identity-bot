@@ -77,7 +77,7 @@ func TestAWrongDerivationIndexIsCaughtBeforeRotating(t *testing.T) {
 
 	identity, _ := s.DataStore.GetIdentity()
 	identity.DerivationIndex = 8 // the branch this identity did not come from
-	if err := s.DataStore.SaveIdentity(*identity); err != nil {
+	if err := store.RecordAFixtureIdentity(s.DataStore, *identity); err != nil {
 		t.Fatal(err)
 	}
 

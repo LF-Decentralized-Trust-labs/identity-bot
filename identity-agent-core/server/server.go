@@ -2208,6 +2208,10 @@ func (s *CoreServer) handleStoreEvent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if s.refuseAnEstablishmentOfAnIdentityNotHeld(w, req) {
+		return
+	}
+
 	if req.Timestamp == "" {
 		req.Timestamp = time.Now().UTC().Format(time.RFC3339)
 	}
@@ -2227,6 +2231,48 @@ func (s *CoreServer) handleStoreEvent(w http.ResponseWriter, r *http.Request) {
 	s.broadcastWitnessEvent(req)
 
 	jsonreply.Write(w, http.StatusCreated, map[string]string{"status": "saved", "aid": req.AID, "event_type": req.EventType})
+}
+
+// notTheIdentityHeldCode is the code of an establishment event this route
+// refuses because it is not of the identity this device holds.
+const notTheIdentityHeldCode = "not_the_identity_held"
+
+// refuseAnEstablishmentOfAnIdentityNotHeld refuses, with 409 and
+// not_the_identity_held, an establishment event of any identifier but the
+// one this device holds, read from the event's bytes whatever type the
+// request says. On a device that holds no identity, any identity's event is
+// refused: whichever identity it comes to hold, its log is the one its proof
+// checks, and a row stored here first would only be removed then. Nothing
+// else stores another identity's key log through this route: a contact's log
+// is kept with the contact, an owner identity's by its own writer, and a
+// record identity's by the core that makes it. Events that change no keys
+// (interactions, receipts) are stored as before.
+func (s *CoreServer) refuseAnEstablishmentOfAnIdentityNotHeld(w http.ResponseWriter, req store.EventRecord) bool {
+	establishes, err := store.EstablishesKeys(req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "The event cannot be read", err.Error())
+		return true
+	}
+	if !establishes {
+		return false
+	}
+	own, err := s.DataStore.GetIdentity()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Could not read this Identity Agent's identity", err.Error())
+		return true
+	}
+	if own != nil && own.AID != "" && own.AID == req.AID {
+		return false
+	}
+	held := "no identity"
+	if own != nil && own.AID != "" {
+		held = own.AID
+	}
+	jsonreply.Write(w, http.StatusConflict, ErrorResponse{
+		Error:   "That is not the identity this Identity Agent holds",
+		Details: fmt.Sprintf("this Identity Agent holds %s, and stores no establishment event of %s", held, req.AID),
+		Code:    notTheIdentityHeldCode})
+	return true
 }
 
 func (s *CoreServer) handleRotation(w http.ResponseWriter, r *http.Request) {

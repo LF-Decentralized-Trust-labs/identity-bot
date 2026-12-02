@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1236,7 +1237,53 @@ func (s *FileStore) RecordFirstIdentity(state IdentityState, proof foundingproof
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !proof.OfAFixtureIdentity() {
+		if err := s.keepOnlyTheProvedLog(state.AID, proof); err != nil {
+			return err
+		}
+	}
 	return s.writeJSON(filepath.Join(s.dir, "identity.json"), asProved(state, proof))
+}
+
+// keepOnlyTheProvedLog is theStoredLogIsTheProvedLog for this store: the
+// events of aid kept are the ones proof checked, each once, with the
+// signatures it checked, and a checked event that is not stored refuses the
+// record. Called with s.mu held.
+func (s *FileStore) keepOnlyTheProvedLog(aid string, proof foundingproof.Proof) error {
+	events, err := s.loadEvents()
+	if err != nil {
+		return err
+	}
+	proved := map[int]foundingproof.Checked{}
+	for _, e := range proof.Log() {
+		proved[e.SN] = e
+	}
+	found := map[int]bool{}
+	kept := events[:0:0]
+	for _, e := range events {
+		if e.AID != aid {
+			kept = append(kept, e)
+			continue
+		}
+		raw, _, rerr := whatAnEventIs(e)
+		want, ok := proved[e.SequenceNumber]
+		if rerr != nil || !ok || found[e.SequenceNumber] || !bytes.Equal(raw, want.Raw) {
+			continue
+		}
+		found[e.SequenceNumber] = true
+		e.Signatures = slices.Clone(want.Sigs)
+		e.CesrSignature = ""
+		if len(want.Sigs) > 0 {
+			e.CesrSignature = want.Sigs[0]
+		}
+		kept = append(kept, e)
+	}
+	for sn := range proved {
+		if !found[sn] {
+			return fmt.Errorf("%w: the event at %d of %s is not stored", ErrStoredLogIsNotTheProvedLog, sn, aid)
+		}
+	}
+	return s.writeJSON(filepath.Join(s.dir, "kel.json"), kept)
 }
 
 func (s *FileStore) SaveContact(contact ContactRecord) error {

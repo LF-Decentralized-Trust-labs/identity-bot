@@ -97,6 +97,15 @@ func (s *SQLiteStore) holdAnOwnEstablishmentToTheRule(ex sqlExecer, record Event
 	return s.ownRule(own, raw, held)
 }
 
+// EstablishesKeys reports whether record is an establishment event, read as
+// the store reads it: from the bytes that were signed, or its JSON, and never
+// only from the type the record says it is. An event that says it is one and
+// carries nothing to read is an error.
+func EstablishesKeys(record EventRecord) (bool, error) {
+	_, establishes, err := whatAnEventIs(record)
+	return establishes, err
+}
+
 // whatAnEventIs is an event's bytes and whether it is an establishment event,
 // read from the bytes that were signed, or from its JSON where a record
 // carries no bytes. What a record says its type is counts only towards

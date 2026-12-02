@@ -7,6 +7,10 @@ import (
 	"fmt"
 )
 
+// ErrSnapshotHoldsAnIdentity refuses a put-back from a snapshot that holds
+// an identity record.
+var ErrSnapshotHoldsAnIdentity = errors.New("a database is put back only from a snapshot that holds no identity")
+
 // PutBack makes this database hold exactly what the snapshot at path held:
 // every row of every table is removed, then the snapshot is brought in as a
 // restore brings one in (ImportSnapshot). It is how an abandoned restore
@@ -16,11 +20,15 @@ import (
 //
 // The identity record is not emptied and copied like the rest, since it is
 // written only behind proof (the_first_identity_record_needs_proof.go). A
-// put-back is allowed only where no identity was held before the restore, so
-// the snapshot holds none, and the record the restore wrote is removed
-// (removeTheIdentityRecordOfARestorePutBack). A snapshot that does hold an
-// identity is put back only over that same identity, whose record stays and
-// is updated from the snapshot's; over any other, nothing is changed.
+// put-back is allowed only from a snapshot that holds no identity: one taken
+// before a restore onto a device that held none, which is the only put-back
+// there is. The record that restore wrote is removed
+// (removeTheIdentityRecordOfARestorePutBack). A snapshot that holds an
+// identity is refused with ErrSnapshotHoldsAnIdentity and nothing is changed,
+// whatever this database holds: over another identity it would write a record
+// with no proof, and over the same one it would empty that identity's key log,
+// which the merge then does not take back from the snapshot (copyTable takes
+// no key log row of the identity held).
 func (s *SQLiteStore) PutBack(path string) error {
 	ctx := context.Background()
 	conn, err := s.db.Conn(ctx)
@@ -32,13 +40,8 @@ func (s *SQLiteStore) PutBack(path string) error {
 	if err != nil {
 		return err
 	}
-	var now string
-	if err := conn.QueryRowContext(ctx, `SELECT aid FROM identity ORDER BY rowid LIMIT 1`).Scan(&now); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("put the database back: %w", err)
-	}
-	if before != "" && before != now {
-		return fmt.Errorf("%w: the snapshot to put back holds %s and this database does not, and an identity "+
-			"record is not written without its proof, so nothing was put back", ErrIdentifierMayNotChange, before)
+	if before != "" {
+		return fmt.Errorf("%w: the snapshot to put back holds %s, so nothing was put back", ErrSnapshotHoldsAnIdentity, before)
 	}
 	objects, err := objectsIn(ctx, conn, "main")
 	if err != nil {
@@ -64,10 +67,8 @@ func (s *SQLiteStore) PutBack(path string) error {
 			continue
 		}
 		if o.name == identityTable {
-			if before == "" {
-				if err := removeTheIdentityRecordOfARestorePutBack(ctx, tx); err != nil {
-					return err
-				}
+			if err := removeTheIdentityRecordOfARestorePutBack(ctx, tx); err != nil {
+				return err
 			}
 			continue
 		}

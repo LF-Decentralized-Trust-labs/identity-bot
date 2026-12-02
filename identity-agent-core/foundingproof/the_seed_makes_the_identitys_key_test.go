@@ -11,7 +11,7 @@ import (
 	"identity-agent-core/ownkeys"
 )
 
-// Rule 2: a first identity record is written only behind proof that the
+// A first identity record is written only behind proof that the
 // stored seed derives the key in force, with one exception, for an identity
 // whose keys were handed to its owners, that holds only when the log proves
 // it.
@@ -124,6 +124,34 @@ func TestOwnersAlongsideLeaveTheSeedMakingAKeyInForce(t *testing.T) {
 	p, err := check(devicekind.Machine, seed, l, ownkeys.Path{})
 	if err != nil || p.Generation() != 1 || p.HandedOver() {
 		t.Fatalf("owners alongside: generation %d handed over %v (%v)", p.Generation(), p.HandedOver(), err)
+	}
+}
+
+// On a person's device the key in force is the seed's alone. A founding that
+// names another key beside the seed's, or commits to another next key beside
+// the seed's, is refused there, as every later event is: whoever held that
+// other key could rotate the identity at its witnesses alone. On a machine,
+// owners are brought in beside its key, and it is proved.
+func TestOnAPersonsDeviceTheFoundingNamesOnlyTheSeedsKeys(t *testing.T) {
+	seed := seedOf(5)
+	chain := foundingprooftest.Of(seed)
+	other := foundingprooftest.Of(seedOf(6))
+	k0, _ := chain.Key(0)
+	for what, l := range map[string]*foundingprooftest.Log{
+		"another key beside the seed's": foundingprooftest.FoundedNaming(chain,
+			[]string{chain.Public(0), other.Public(0)}, []string{chain.Commitment(1), other.Commitment(1)},
+			foundingprooftest.Signature{Seed: k0, At: 0}),
+		"another next key beside the seed's": foundingprooftest.FoundedNaming(chain,
+			[]string{chain.Public(0)}, []string{chain.Commitment(1), other.Commitment(1)},
+			foundingprooftest.Signature{Seed: k0, At: 0}),
+	} {
+		p, err := check(devicekind.PersonsDevice, seed, l, ownkeys.Path{})
+		mustRefuse(t, what+" on a person's device", p, err)
+		if what == "another key beside the seed's" {
+			if p, err := check(devicekind.Machine, seed, l, ownkeys.Path{}); err != nil || !p.Holds() {
+				t.Fatalf("%s on a machine: %v", what, err)
+			}
+		}
 	}
 }
 
@@ -286,7 +314,7 @@ func TestTheZeroProofProvesNothing(t *testing.T) {
 	}
 }
 
-// Rule 1, after founding: on a person's device a rotation is committed only
+// After founding, on a person's device a rotation is committed only
 // where the stored seed derives the key it reveals and the key it commits to.
 func TestARotationIsCheckedAgainstTheSeed(t *testing.T) {
 	seed := seedOf(15)

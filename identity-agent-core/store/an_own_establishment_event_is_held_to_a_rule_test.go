@@ -125,6 +125,68 @@ func TestTheIdentityRecordIsMovedOnlyToAKeyItsLogNames(t *testing.T) {
 	_ = l
 }
 
+// The record follows its log with no exception. Where no log of the identity
+// is stored, a save moves neither its key, its commitment, where its keys are
+// derived, nor its generation. Where one is, the commitment is not emptied
+// while the log commits to a key, the generation goes neither back nor past
+// the establishment events the log holds, and a record handed over to its
+// owners is not taken back.
+func TestTheIdentityRecordFollowsItsKeyLogWithNoException(t *testing.T) {
+	seed := bytes.Repeat([]byte{1}, 64)
+	other := foundingprooftest.Of(bytes.Repeat([]byte{2}, 64))
+
+	st, chain, _ := aStoreHoldingAnIdentity(t, seed)
+	held, _ := st.GetIdentity()
+	for what, change := range map[string]func(*IdentityState){
+		"an empty commitment":              func(s *IdentityState) { s.NextKeyDigest = "" },
+		"a generation past the log":        func(s *IdentityState) { s.KeyGeneration = 2 },
+		"a generation before the founding": func(s *IdentityState) { s.KeyGeneration = -1 },
+	} {
+		moved := *held
+		change(&moved)
+		if err := st.SaveIdentity(moved); !errors.Is(err, ErrRecordDoesNotFollowItsKeyLog) {
+			t.Fatalf("a save moved the record to %s: %v", what, err)
+		}
+	}
+	handed := *held
+	handed.HandedOver = true
+	if err := st.SaveIdentity(handed); err != nil {
+		t.Fatalf("marking the keys handed over: %v", err)
+	}
+	back := handed
+	back.HandedOver = false
+	if err := st.SaveIdentity(back); !errors.Is(err, ErrRecordDoesNotFollowItsKeyLog) {
+		t.Fatalf("a save took back a hand-over: %v", err)
+	}
+	_ = chain
+
+	// No log stored: nothing that says where the key is moves.
+	st, chain, l := aStoreHoldingAnIdentity(t, seed)
+	if _, err := st.db.Exec(`DELETE FROM kel WHERE aid = ?`, l.AID); err != nil {
+		t.Fatal(err)
+	}
+	held, _ = st.GetIdentity()
+	for what, change := range map[string]func(*IdentityState){
+		"another key":        func(s *IdentityState) { s.PublicKey = other.Public(0) },
+		"another commitment": func(s *IdentityState) { s.NextKeyDigest = other.Commitment(1) },
+		"another index":      func(s *IdentityState) { s.DerivationIndex = 7 },
+		"another generation": func(s *IdentityState) { s.KeyGeneration = 1 },
+	} {
+		moved := *held
+		change(&moved)
+		if err := st.SaveIdentity(moved); !errors.Is(err, ErrRecordDoesNotFollowItsKeyLog) {
+			t.Fatalf("with no log stored, a save moved the record to %s: %v", what, err)
+		}
+	}
+	// What says nothing of the key is still saved.
+	counted := *held
+	counted.EventCount = 3
+	if err := st.SaveIdentity(counted); err != nil {
+		t.Fatalf("with no log stored, a save of the event count: %v", err)
+	}
+	_ = chain
+}
+
 // A restore onto a store that already holds the identity takes neither the
 // identity's key log nor its record from the backup. Here the backup's
 // database holds the same identity with a rotation to another seed's key and
@@ -218,7 +280,8 @@ var keyLogTableWrite = regexp.MustCompile("(?is)\\b(insert\\s+(or\\s+\\w+\\s+)?i
 
 // Nothing writes the key log table but the store's one insert, the two
 // functions that move superseded events out of it, the merge of an owner
-// identity's log, and the migrations. And nothing calls that insert but
+// identity's log, the first identity record's making its stored log the log
+// its proof checked, and the migrations. And nothing calls that insert but
 // saveEvent, which holds an event of the identity held to the device's rule,
 // and that merge, which is of other identities' logs. This fails the build
 // when any other code in this module does either: a second way into the key
@@ -228,6 +291,7 @@ func TestNothingElseWritesTheKeyLogTable(t *testing.T) {
 		filepath.Join("store", "sqlite_store.go"): {"func insertEvent(", "func (s *SQLiteStore) SaveSupersedingEvent(",
 			"func (s *SQLiteStore) SetAsideEventsFrom("},
 		filepath.Join("store", "a_restored_database_merges_into_this_one.go"): {"func mergeOwnerIdentity("},
+		filepath.Join("store", "the_first_identity_record_needs_proof.go"):    {"func theStoredLogIsTheProvedLog("},
 		filepath.Join("store", "migrations.go"):                               nil,
 	}
 	inserters := map[string][]string{

@@ -3,10 +3,9 @@
 // the identity names (ADR-029 Amendment 10).
 //
 // An identity is never recorded on a device whose stored seed does not derive
-// that identity's key. Before this check, an identity founded with the key a
-// person's recovery words derive could be recorded on a device whose stored
-// seed was another one; everything the device then derived, and every backup
-// it wrote, belonged to no words anybody held.
+// that identity's key: everything the device derives, and every backup it
+// writes, comes from that seed, so it must be the one the identity's own key
+// belongs to.
 //
 // The check sits at the writer and not at each caller. The store takes a
 // Proof to write a first identity record (store.RecordFirstIdentity), a Proof
@@ -77,8 +76,29 @@ type Proof struct {
 	salt       []byte
 	handedOver bool
 	events     int
+	log        []Checked
 	// fixture marks a proof OfAFixture made, in a test binary.
 	fixture bool
+}
+
+// Checked is one event of the key log a proof checked, as it was signed: its
+// sequence number, its bytes and its signatures.
+type Checked struct {
+	SN   int
+	Raw  []byte
+	Sigs []string
+}
+
+// Log is the key log this proof checked, event by event, from the founding.
+// A store makes the identity's stored log this log when it writes the first
+// record, so that nothing the proof did not check stays in it. A proof of a
+// made-up identity (OfAFixture) has none.
+func (p Proof) Log() []Checked {
+	out := make([]Checked, len(p.log))
+	for i, e := range p.log {
+		out[i] = Checked{SN: e.SN, Raw: slices.Clone(e.Raw), Sigs: slices.Clone(e.Sigs)}
+	}
+	return out
 }
 
 // OfAFixtureIdentity reports whether this proof is of an identity a test made
@@ -123,9 +143,12 @@ func (p Proof) Events() int { return p.events }
 //  1. The seed makes the key in force. The stored seed derives, at the
 //     identity's index and through its founding salt where it has one, a key
 //     the log's newest establishment event names, and that event commits to
-//     the key the seed derives next. Where the event names that one key and
-//     nothing else, its commitment is exactly that next key's digest, alone or
-//     with the post-quantum commitment the seed derives beside it.
+//     the key the seed derives next. Where the event names the seed's keys
+//     and nothing else, its commitment is exactly that next key's digest,
+//     alone or with the post-quantum commitment the seed derives beside it.
+//     On a person's device it must name nothing else: a key beside the
+//     seed's is taken only on a machine, whose owners are brought in
+//     alongside its own key.
 //
 //  2. The keys were handed to the owners, and the log proves it. Both must
 //     hold: (a) the stored seed made the identity up to the hand-over: every
@@ -168,12 +191,14 @@ func Check(in Inputs) (Proof, error) {
 	}
 
 	var est []establishment
+	checked := make([]Checked, 0, len(in.Log))
 	for i, e := range in.Log {
 		raw, _ := base64.StdEncoding.Strict().DecodeString(e.RawB64)
 		ev, err := keri.ParseEvent(raw)
 		if err != nil {
 			return Proof{}, refused("event %d of the key log cannot be read: %v", i, err)
 		}
+		checked = append(checked, Checked{SN: int(ev.SN), Raw: slices.Clone(raw), Sigs: slices.Clone(e.Sigs)})
 		if ev.Establishment() {
 			// Keys are compared in their one canonical spelling, whatever
 			// spelling the event used.
@@ -194,7 +219,8 @@ func Check(in Inputs) (Proof, error) {
 	furthest := len(est)
 
 	newest := est[len(est)-1]
-	proof := Proof{holds: true, aid: in.AID, index: in.Index, salt: slices.Clone(in.Salt), events: len(in.Log)}
+	proof := Proof{holds: true, aid: in.AID, index: in.Index, salt: slices.Clone(in.Salt), events: len(in.Log),
+		log: checked}
 	if len(newest.ev.Keys) > 0 {
 		proof.publicKey = newest.ev.Keys[0]
 	}
@@ -212,12 +238,22 @@ func Check(in Inputs) (Proof, error) {
 		if err != nil {
 			return Proof{}, refused("a key could not be derived from the stored seed: %v", err)
 		}
-		if !slices.Contains(newest.ev.Keys, key) {
-			// The post-quantum key the seed committed to, revealed alone
-			// (ADR-061 section 5), is the seed's key in force as well.
-			if own, err := keys.namesOnlyTheSeedsKeysOf(newest.ev, g); err != nil || !own {
-				continue
-			}
+		// The post-quantum key the seed committed to, revealed alone
+		// (ADR-061 section 5), is the seed's key in force as well.
+		own, err := keys.namesOnlyTheSeedsKeysOf(newest.ev, g)
+		if err != nil {
+			return Proof{}, refused("a key could not be derived from the stored seed: %v", err)
+		}
+		if !own && !slices.Contains(newest.ev.Keys, key) {
+			continue
+		}
+		// On a person's device the key in force is the seed's alone, as it
+		// is for every event added after the founding
+		// (CheckAnOwnEstablishment): a key beside it, which no seed here
+		// makes, could rotate the identity on its own.
+		if !own && in.Kind == devicekind.PersonsDevice {
+			return Proof{}, refused("the newest establishment event of %s names a key this device's root seed "+
+				"does not derive beside its own", in.AID)
 		}
 		commits, err := keys.committedToBy(newest.ev, g)
 		if err != nil {
@@ -575,37 +611,21 @@ func (k *seedKeys) commitsOnlyToTheSeedsNext(ev *keri.Event, g int) (bool, error
 // g, commits to the key the seed derives next. Where ev names only the seed's
 // own keys, its commitment must be exactly the next key's digest, or that and
 // the post-quantum commitment the seed derives beside it (ADR-061 section 1).
-// Where it names other keys too (owners brought in alongside), the next key's
-// digest must be among its commitments.
+// Where it names other keys too (owners brought in alongside, on a machine),
+// the next key's digest must be among its commitments. An event that names
+// one key, the seed's, names only the seed's keys, so the second case always
+// names more than one.
 func (k *seedKeys) committedToBy(ev *keri.Event, g int) (bool, error) {
-	classical, err := k.digest(g + 1)
-	if err != nil {
-		return false, err
-	}
 	if own, err := k.namesOnlyTheSeedsKeysOf(ev, g); err != nil {
 		return false, err
 	} else if own {
 		return k.commitsOnlyToTheSeedsNext(ev, g)
 	}
-	if len(ev.Keys) != 1 {
-		return slices.Contains(ev.NextDigest, classical), nil
-	}
-	if slices.Equal(ev.NextDigest, []string{classical}) {
-		return true, nil
-	}
-	if len(ev.NextDigest) != 2 || ev.NextDigest[0] != classical {
-		return false, nil
-	}
-	pqSeed, err := k.path.PostQuantumSeed(k.seed, g)
+	classical, err := k.digest(g + 1)
 	if err != nil {
 		return false, err
 	}
-	defer clear(pqSeed)
-	pq, err := iacrypto.PostQuantumNextKeyFromSeed(pqSeed)
-	if err != nil {
-		return false, err
-	}
-	return ev.NextDigest[1] == pq.Digest, nil
+	return slices.Contains(ev.NextDigest, classical), nil
 }
 
 // OfAFixture is a Proof for an identity a test made up, whose key no seed
@@ -624,8 +644,8 @@ func OfAFixture(aid, publicKey, nextDigest string, index, generation int, salt [
 }
 
 // OfAFixtureWhateverItsLog is OfAFixture for an identity whose key log is
-// real and whose keys the device's seed does not make: a device as a build
-// before this check left it. Check answers this proof for it, real log or
+// real and whose keys the device's seed does not make: a store no route of
+// this build leaves. Check answers this proof for it, real log or
 // not. For the one tool that stands such a device for a test that runs the
 // real binary, which is the only caller: a test of this module that used it
 // would switch the check off for every later test of the same identifier.
@@ -649,6 +669,18 @@ func aFixture(aid, publicKey, nextDigest string, index, generation int, salt []b
 	}
 	fixtures.Unlock()
 	return p
+}
+
+// IsAMadeUpIdentity reports whether aid is an identity a test made up with
+// OfAFixture in this test binary. Never true outside a test binary.
+func IsAMadeUpIdentity(aid string) bool {
+	if !testing.Testing() {
+		return false
+	}
+	fixtures.Lock()
+	defer fixtures.Unlock()
+	_, made := fixtures.made[aid]
+	return made
 }
 
 // fixtures are the identities tests made up in this test binary (OfAFixture).
