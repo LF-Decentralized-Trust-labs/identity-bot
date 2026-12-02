@@ -701,11 +701,18 @@ is given the stored seed, the identity's key log and the kind of device, and acc
   founding salt where it has one, the key the log's newest establishment event names, and that
   event commits to the key the seed derives next.
 - *The keys were handed to the owners, and the log proves it.* Only on a machine that waits to be
-  owned. The seed made every key of the identity from its founding to the key in force
-  immediately before the hand-over. The hand-over is the very next establishment event, is signed
-  by the key the seed derives next, and commits to none of the seed's keys. "The log holds a
-  rotation to keys this seed does not make" is not enough: that is true of every identity that is
-  not this machine's.
+  owned, and only inside a restore an owner approved (Amendment 6), which gives the check its
+  evidence. Four things must hold. (a) The log is the one the identity's witnesses hold, whole,
+  and every establishment event carries its witnesses' receipts to its threshold: a log cut short
+  before a later change fails here. (b) The seed made every key of the identity from its founding
+  to the key in force immediately before the hand-over, and the hand-over is the very next
+  establishment event, is signed by the key the seed derives next, and commits to none of the
+  seed's keys. (c) Every event after it is signed by the keys the one before committed to. (d) The
+  owner who approved the restore is named an owner by the log's newest establishment event, and
+  that owner's own log anchors it (ADR-087 decision 3). "The log holds a rotation to keys this
+  seed does not make" is not enough: that is true of every identity that is not this machine's.
+  Nor is the log alone: a backup whose log goes on to somebody else's keys fails (a) unless the
+  witnesses hold it and (d) unless a present owner approves.
 
 Every route an identity arrives by writes through it: a founding the front end signs, a founding
 the core signs, a machine founded by an exchange, a restore (including the identity row a restored
