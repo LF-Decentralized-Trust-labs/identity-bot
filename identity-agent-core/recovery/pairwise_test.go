@@ -186,10 +186,10 @@ func aSignedLogAsStored(l *foundingprooftest.Log) []store.EventRecord {
 	return out
 }
 
-// Rule 2, for a restore, before anything is written: an archive is restored
+// ADR-029 Amendment 10, decision 3, for a restore, before anything is written: an archive is restored
 // only where its root seed makes its identity's key, by the one check a first
 // identity record is written behind, and nothing about the archive lets the
-// check be passed over. Each of what used to be passed as "nothing to check"
+// check be passed over. Each case that could be taken for "nothing to check"
 // is a refusal: no published key, no key log, a log kept without its signed
 // bytes, and an archive that names no identity while its database holds one.
 func TestAnArchiveWhoseSeedDoesNotMakeItsOwnKeyIsRefused(t *testing.T) {
@@ -276,7 +276,7 @@ func TestAHandedOverIdentitysArchiveIsHeldToWhatItsLogProves(t *testing.T) {
 		t.Fatalf("a handed-over identity was not refused on a person's device: %v", err)
 	}
 	// The flag alone proves nothing: with a seed that made no key of the log
-	// the archive is refused, where it used to be passed for carrying the flag.
+	// the archive is refused, whatever flag it carries.
 	if err := VerifyOwnKeyLog(payload(bytes.Repeat([]byte{5}, 64)), devicekind.Machine, l.AID); RefusalCode(err) != CodeSeedDoesNotMakeThisKey {
 		t.Fatalf("an archive marked handed over, with a seed that made none of its keys, was not refused: %v", err)
 	}

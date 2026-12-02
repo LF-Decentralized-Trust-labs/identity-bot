@@ -25,8 +25,9 @@ import (
 
 // The order a phone does things in: its Identity Agent is started with its
 // relays named, at the first launch, and only later does onboarding hand it
-// the seed the recovery words produce. Rule 1: the root seed of a person's
-// device is the one their recovery words make, or the device has no identity.
+// the seed the recovery words produce. The root seed of a person's device is
+// the one their recovery words make, or the device has no identity (ADR-029
+// Amendment 10, decisions 2 and 3).
 
 // aStartedDevice is a new Identity Agent as a front end on a phone starts it:
 // built by New as a person's device, on a store opened as a running one opens
@@ -296,9 +297,8 @@ func enrolsFromTheWordsSeed(t *testing.T, s *CoreServer) {
 // started as the phone was, with only their words and that file. A recovered
 // device's own next backup recovers again on a further one.
 //
-// Rules 1, 3 and 9. On main this fails at the first recovery: the phone's
-// core made a seed of its own at start, kept it, and locked the backup under
-// a key the words do not make.
+// ADR-029 Amendment 10, decisions 2, 3 and 6: the phone's core makes no seed
+// of its own at start, so the backup is locked under the key the words make.
 func TestAPhoneFoundedAfterItsCoreStartedRecoversFromItsWordsAndItsBackup(t *testing.T) {
 	rl := aPhonesWorld(t)
 	phone := aStartedDevice(t, rl)
@@ -365,7 +365,7 @@ func TestAPhoneFoundedAfterItsCoreStartedRecoversFromItsWordsAndItsBackup(t *tes
 	recoversOnto("a third device, from the recovered device's own backup", second)
 }
 
-// A device left by an older build with a root seed its words do not make, and
+// A person's device that holds a root seed its person's words do not make, and
 // no identity, refuses the seed its person's words produce, by a stable code,
 // and after its data is reset it founds correctly. Nothing is replaced.
 func TestADeviceHoldingAnotherSeedRefusesItsPersonsAndFoundsAfterAReset(t *testing.T) {
@@ -400,7 +400,7 @@ func TestADeviceHoldingAnotherSeedRefusesItsPersonsAndFoundsAfterAReset(t *testi
 }
 
 // A person's own seed, once stored, is never replaced by another, and the
-// same seed handed again changes nothing (rule 4).
+// same seed handed again changes nothing (ADR-029 Amendment 10, decision 2).
 func TestAPersonsSeedIsNotReplacedByAnother(t *testing.T) {
 	phone := aStartedDevice(t, aPhonesWorld(t))
 	if w := handsOver(t, phone); w.Code != http.StatusCreated {

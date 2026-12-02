@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// Rules 3 and 4: only three acts put a root seed on a device, and a stored
+// Only three acts (ADR-029 Amendment 10, decision 2) put a root seed on a device, and a stored
 // seed is never replaced except by the third, which drops what the replaced
 // seed made before the new one is stored.
 

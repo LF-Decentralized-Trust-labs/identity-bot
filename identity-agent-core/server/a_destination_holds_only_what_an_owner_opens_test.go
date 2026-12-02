@@ -133,7 +133,7 @@ func TestADestinationAControllerAddedHoldsOnlyWhatAnOwnerOpens(t *testing.T) {
 
 // An Identity Agent with an identity, no owner to seal to, and a root seed it
 // made for itself, which no recovery words make, writes no backup: nothing but
-// that machine could open one (rule 10). The schedule's run and a copy asked
+// that machine could open one (ADR-029 Amendment 10, decision 7). The schedule's run and a copy asked
 // for by name are both refused by the code nothing_else_could_open_it, nothing
 // reaches the destination or the device, and status says "not backed up" with
 // that reason and calls nothing verified.

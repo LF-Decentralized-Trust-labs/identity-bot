@@ -255,8 +255,8 @@ func (e *ErrOwnKeyNotReproduced) Unwrap() error { return foundingproof.ErrSeedDo
 //
 // Nothing about the archive lets the check be passed over. An archive that
 // names an identity with no published key, or with no key log, or whose log's
-// events are kept without their signed bytes, is refused: each used to be
-// passed as "nothing to check". An identity whose keys were handed to its
+// events are kept without their signed bytes, is refused: none is taken for
+// "nothing to check". An identity whose keys were handed to its
 // owners is held to what its log proves of that, and is never accepted on a
 // person's device. And on a person's device the archive's root seed is the
 // one the recovery words produce: an archive that carries any other seed is

@@ -16,7 +16,8 @@ import (
 )
 
 // The kind of device a core runs on is declared before it starts, and decides
-// which of the three acts may put a root seed there (rules 3 and 4).
+// which of the three acts may put a root seed there (ADR-029 Amendment 10,
+// decisions 1 and 2).
 
 // aCoreOver is a core made by New over dir, told kind, or the error New
 // answered.

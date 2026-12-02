@@ -18,7 +18,8 @@ import (
 
 // Every route that has to derive from the root seed answers the same way
 // where no root seed is stored: 409, one title, and the code `no_root_seed` a
-// client keys on. Nothing makes a seed for a route that needs one (rule 3),
+// client keys on. Nothing makes a seed for a route that needs one (decision 2 of
+// ADR-029 Amendment 10),
 // so this is a refusal and never a fault. Taking refuseIfRootSeedRefused out
 // of any one of these handlers turns its answer into a 500 or 503 and fails
 // the matching test below.

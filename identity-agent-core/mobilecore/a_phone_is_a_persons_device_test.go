@@ -18,7 +18,7 @@ func TestThePhoneEntryPointDeclaresAPersonsDevice(t *testing.T) {
 		t.Run("environment says "+env, func(t *testing.T) {
 			t.Setenv(devicekind.EnvVar, env)
 			// A relay named, as a phone names its own before it starts the
-			// core: on main this is what made a seed at the first start.
+			// core: the relay waits, and nothing makes a seed for it.
 			t.Setenv("RELAY_BASE_URL", "https://relay.invalid")
 			t.Setenv("PUBLIC_RELAY_BASE_URL", "")
 			if err := DeclareLocalOwnerSecret(strings.Repeat("s", 40)); err != nil {

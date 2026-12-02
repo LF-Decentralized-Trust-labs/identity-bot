@@ -21,7 +21,8 @@ import (
 // Act 3: a restore replaces the seed a machine that waits to be owned made
 // for itself, and in the same act the machine sets aside everything that seed
 // made. Its old relay address is given up at the relay only once the restore
-// is live, and a restore that is put back takes it all up again (rule 4).
+// is live, and a restore that is put back takes it all up again (ADR-029
+// Amendment 10, decision 2, act 3).
 //
 // The restore here is the one this build can make: an Identity Agent with
 // owners, restored with an owner's recovery words onto a machine that started,

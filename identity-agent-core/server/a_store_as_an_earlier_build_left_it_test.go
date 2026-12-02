@@ -24,12 +24,11 @@ const (
 )
 
 // TestCommitAsABuildBeforeTheSeedRuleDid is a tool, and does nothing unless
-// its environment names a data directory. A device that an earlier build left
-// can hold an identity its stored root seed does not make, or a key log with
-// a rotation that seed does not derive: that build kept any event that was
-// signed. This build keeps neither, so a test of what a client does on such a
-// device (packages/agent_client runs the real binary, and checks an event
-// before it signs it late) cannot make one through the routes any more.
+// its environment names a data directory. It stands a store as no route of
+// this build leaves one: an identity its stored root seed does not make, or a
+// key log with a rotation that seed does not derive. A test of what a client
+// does on such a store (packages/agent_client runs the real binary, and
+// checks an event before it signs it late) cannot make one through the routes.
 //
 // It commits the one event given, through the real commit handler, with the
 // two seed checks stood down the only ways a test binary can: the founding's

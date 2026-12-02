@@ -626,7 +626,7 @@ func TestAPersonsOwnIdentityIsRestoredFromTheirPhraseAsBefore(t *testing.T) {
 // identity's key: asked for a backup, it writes none and says why by its
 // code. The backup it wrote before restores onto a fresh person's device,
 // which makes the recovery rotation itself with the key the restored seed
-// derives (rule 18) and signs as the identity. Whether an identity's keys
+// derives and signs as the identity. Whether an identity's keys
 // were handed over is never taken from a record: the store writes it from
 // what the proof established (TestAFirstIdentityRecordIsWrittenOnlyBehindItsProof).
 func TestADeviceWhoseRecordSaysItsKeyIsHeldElsewhereWritesNoBackup(t *testing.T) {

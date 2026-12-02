@@ -733,7 +733,7 @@ func TestAStuckRestoreIsAbandonedAndTheMachineIsAsItWas(t *testing.T) {
 
 // A machine that holds an identity is never restored over: its root seed
 // makes that identity's keys, and a restore replaces a machine's seed only
-// while it holds no identity (rule 4). It is refused at the start, by its
+// while it holds no identity (ADR-029 Amendment 10, decision 2, act 3). It is refused at the start, by its
 // code, with nothing written, and the machine is the identity it was.
 func TestARestoreOntoAMachineThatHoldsAnIdentityIsRefusedAtTheStart(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)

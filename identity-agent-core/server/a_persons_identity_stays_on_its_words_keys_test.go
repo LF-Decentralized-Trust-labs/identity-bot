@@ -14,7 +14,7 @@ import (
 	keri "github.com/grapeid/keri-go"
 )
 
-// Rule 1 after founding: on a person's device the identity's keys stay the
+// After founding, on a person's device the identity's keys stay the
 // ones its stored seed, the seed its person's words make, derives.
 
 // theWordsKey is the signing seed the test phrase derives at generation g.

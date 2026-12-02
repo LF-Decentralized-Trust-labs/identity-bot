@@ -10,13 +10,11 @@ import (
 // A recovery phrase is checked against BIP39's word list and checksum before
 // anything is derived from it.
 //
-// PBKDF2 makes a seed from any string at all, so twenty-four words that are not a
-// phrase (one mistyped, one in the wrong place) used to be taken as a valid
-// phrase that happened to be the wrong one: a restore answered that the words
-// do not open the archive, and a founding would have made an identity from
-// words no word list contains. A phrase carries its own check (the last word
-// holds 8 bits of a hash of the rest), so a mistyped one
-// is told apart from a wrong one, and said so, before a key exists.
+// PBKDF2 makes a seed from any string at all, so words that are not a phrase
+// (one mistyped, one in the wrong place) would otherwise be taken as a valid
+// phrase that happens to be the wrong one. A phrase carries its own check (the
+// last word holds 8 bits of a hash of the rest), so a mistyped one is told
+// apart from a wrong one, and said so, before a key exists.
 
 // ErrNotARecoveryPhrase is words that are not a recovery phrase: a count
 // that is not 24, a word the list does not hold, or a checksum that

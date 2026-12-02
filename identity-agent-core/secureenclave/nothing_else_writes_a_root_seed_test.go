@@ -8,10 +8,11 @@ import (
 	"testing"
 )
 
-// Rule 3: a root seed reaches a device by one of three acts, and nothing else
-// makes or replaces one. This fails the build when any other code in this
-// module calls an act, writes the seed's file, or draws a new seed: a fourth
-// maker is how a device came to hold a seed its person's words do not make.
+// A root seed reaches a device by one of three acts, and nothing else makes
+// or replaces one (ADR-029 Amendment 10, decision 2). This fails the build
+// when any other code in this module calls an act, writes the seed's file, or
+// draws a new seed: a fourth maker could leave a device holding a seed its
+// person's words do not make.
 //
 // It holds three lists.
 //
