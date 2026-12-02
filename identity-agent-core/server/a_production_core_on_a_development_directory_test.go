@@ -19,7 +19,9 @@ import (
 )
 
 // A production core refuses what only a development owner accepts, even
-// started on a data directory a development core wrote, with every setting
+// started on a data directory a development core wrote, including a founding
+// a development core kept part way, which is checked again under this build's
+// rules before anything is sent or anchored, with every setting
 // that speaks of mode, development, debugging, measurement or attestation at
 // its most permissive. The build mode is a fact of the binary: nothing a
 // directory, the environment or a setting holds can make a production core
@@ -117,6 +119,22 @@ func TestAProductionCoreOnADevelopmentDirectoryRefusesWhatOnlyDevelopmentAccepts
 	_, resumed := resume(t, s, "kept-by-development")
 	if resumed.ID != "kept-by-development" || resumed.UncheckedMeasurement != "" {
 		t.Fatalf("a production core's answer about a kept attempt says a measurement went unchecked: %+v", resumed)
+	}
+
+	// An attempt a development core kept part way, in any state after it
+	// took the offer, is checked again under this build's rules before the
+	// production core sends anything to the machine: a development-root
+	// report, or a vendor-chained one with the debug marker, is refused.
+	for name, report := range map[string]func(string) []byte{
+		"development root": theDevelopmentReportAt(t, secureenclave.DevMeasurement()),
+		"debug marker":     vendor.launchedAs(t, 0x11, true),
+	} {
+		for _, state := range theStatesAfterTheOffer {
+			id := "kept-" + strings.ReplaceAll(name, " ", "-") + "-" + state
+			machine, hits := aCountingMachine(t)
+			keepAnAttempt(t, s, id, state, machine.URL, report)
+			refusedWithNothingSent(t, s, id, hits, "read its memory")
+		}
 	}
 }
 
