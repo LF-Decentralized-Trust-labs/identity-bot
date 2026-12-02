@@ -293,6 +293,9 @@ func (h *Handler) identifyEnrollingMachine(reportB64, publicKey string) (securee
 		return secureenclave.MachineIdentity{}, "the attestation report says debug access is " +
 			"permitted, so the host can read this machine's memory"
 	}
+	if err := parsed.LaunchSettingsRefused(buildmode.IsDev()); err != nil {
+		return secureenclave.MachineIdentity{}, err.Error()
+	}
 	if parsed.DebugAllowed() && buildmode.IsDev() {
 		log.Printf("[identity-agent-core] *** DEVELOPMENT BUILD *** enrolling a debug-attested machine (%s) — allowed only because this is a development build; production refuses it", parsed.ChipIDHex())
 	}

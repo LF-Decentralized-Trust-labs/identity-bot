@@ -229,7 +229,8 @@ digest. Nothing is circular.
 exchange, its purpose, the restore key, the machine's backup signing key, the header's digest, its
 expiry, and the origin at which it is reached, together with a fresh nonce from the owner's device.
 The owner's device checks the report before it asks anybody anything about M or opens any slot: the
-binding, debugging off, an accepted measurement, a firmware level at or above a minimum, and last the
+binding, debugging off, launch settings on the device's list (the whole launch policy, and no
+migration agent named), an accepted measurement, a firmware level at or above a minimum, and last the
 AMD signature chain, which is the only step that goes to the network, as at founding. The minimum
 firmware level travels in the same signed measurement list the device already trusts (ADR-076,
 ADR-078), so the publisher raises it by issuing the next list. A production build never accepts a

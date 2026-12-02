@@ -31,6 +31,7 @@ class SnpReport {
   static const int _measurementStart = 0x90; // 48 bytes
   static const int _measurementEnd = 0xC0;
   static const int _policyOffset = 0x08; // 8 bytes
+  static const int _reportIdMaOffset = 0x160; // 32 bytes
   static const int _tcbOffset = 0x180; // 8 bytes, little-endian
   static const int _chipIdOffset = 0x1A0; // 64 bytes
   static const int _signatureOffset = 0x2A0; // r then s
@@ -65,8 +66,18 @@ class SnpReport {
   Uint8List get reportedTcb =>
       Uint8List.sublistView(raw, _tcbOffset, _tcbOffset + 8);
 
-  int get _policy => ByteData.sublistView(raw, _policyOffset, _policyOffset + 8)
-      .getUint64(0, Endian.little);
+  /// The whole launch policy, all 64 bits, read as two halves so that no bit
+  /// is lost on a platform whose integers are narrower.
+  BigInt get policy {
+    final view = ByteData.sublistView(raw, _policyOffset, _policyOffset + 8);
+    return (BigInt.from(view.getUint32(4, Endian.little)) << 32) |
+        BigInt.from(view.getUint32(0, Endian.little));
+  }
+
+  /// The report id of this machine's migration agent, where it has one
+  /// ([LaunchSettings.namesAMigrationAgent]).
+  Uint8List get reportIdMa =>
+      Uint8List.sublistView(raw, _reportIdMaOffset, _reportIdMaOffset + 32);
 
   /// Whether the host was permitted to attach a debugger to this guest.
   ///
@@ -74,7 +85,7 @@ class SnpReport {
   /// measurement — and describe a guest the operator could read the memory of.
   /// Checking the signature and not this would verify a machine that is sealed
   /// in name only.
-  bool get debugAllowed => (_policy & (1 << 19)) != 0;
+  bool get debugAllowed => (policy >> 19).isOdd;
 
   /// The bytes the signature covers.
   Uint8List get signedBytes => Uint8List.sublistView(raw, 0, signedLength);
@@ -107,7 +118,8 @@ class SnpReport {
   ///
   /// Compared in full, not by prefix: a report carrying the right first bytes
   /// and arbitrary remainder must not pass.
-  bool isBoundTo(String value) => constantTimeEquals(bindReportData(value), reportData);
+  bool isBoundTo(String value) =>
+      constantTimeEquals(bindReportData(value), reportData);
 }
 
 /// Recomputes what a guest puts in REPORT_DATA when it binds a report to a

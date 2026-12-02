@@ -20,7 +20,8 @@ import (
 //   - before it anchors (offered, prepare_sent, checked), everything, under
 //     the running build's rules: the report is bound to the kept offer's keys,
 //     the debug marker is refused in a production build and required in a
-//     development build, the measurement is one this owner accepts now (or,
+//     development build, the launch settings are ones this build accepts,
+//     the measurement is one this owner accepts now (or,
 //     in a development build, the development measurement for the development
 //     root, or any measurement for a report that chains to the hardware
 //     vendor). Without the network at offered and prepare_sent; at checked,
@@ -51,8 +52,11 @@ func (s *CoreServer) checkTheKeptOfferAgain(a *store.FoundingAttempt, params att
 // theKeptOfferIsOfThisBuild checks, after the owner identity anchored the
 // founding, that the kept offer is one this build could have founded on: its
 // report is bound to the kept keys, it carries the debug marker in a
-// development build and not in a production one, and a report the
-// development root signed is at the development measurement.
+// development build and not in a production one, its launch settings are
+// ones this build accepts, and a report the development root signed is at the
+// development measurement. A founding anchored by a build that did not check
+// the launch settings, on a machine launched with ones this build refuses, is
+// therefore held here.
 //
 // The debug marker is what tells the two builds' foundings apart: every
 // report a development build accepts carries it, and a production build

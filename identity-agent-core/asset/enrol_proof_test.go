@@ -4,12 +4,14 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"testing"
 
+	"identity-agent-core/buildmode"
 	"identity-agent-core/secureenclave"
 )
 
@@ -207,6 +209,51 @@ func TestABoundAttestationRecordsWhichMachine(t *testing.T) {
 	}
 }
 
+// The measurement does not cover how a machine was launched. A report from a
+// machine launched with a migration agent allowed, with one named, with a
+// setting nobody has decided on, or for the other realm, does not identify the
+// machine: it is enrolled with no hardware identity and a warning, as a
+// machine with no usable report is.
+func TestAMachineLaunchedWithSettingsNotAcceptedIsNotIdentified(t *testing.T) {
+	other := secureenclave.LaunchPolicyDevelopment
+	if buildmode.IsDev() {
+		other = secureenclave.LaunchPolicyProduction
+	}
+	for name, change := range map[string]func(r []byte){
+		"a migration agent allowed": func(r []byte) {
+			binary.LittleEndian.PutUint64(r[0x08:], binary.LittleEndian.Uint64(r[0x08:])|1<<18)
+		},
+		"a setting a later firmware defines": func(r []byte) {
+			binary.LittleEndian.PutUint64(r[0x08:], binary.LittleEndian.Uint64(r[0x08:])|1<<21)
+		},
+		"a migration agent's report id": func(r []byte) { r[0x160] = 0x5A },
+		"launched for the other realm":  func(r []byte) { binary.LittleEndian.PutUint64(r[0x08:], other) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newEnrolHandler(t, newFakeKeri(t))
+			token := issueToken(t, h, "the server", "host", "")
+			m := newTestMachine(t)
+			report := reportBoundTo(m.pub)
+			change(report)
+			w := enrolRaw(t, h, map[string]string{
+				"token": token.Token, "public_key": m.pub, "next_public_key": m.next,
+				"signature":          m.sign(token.Token),
+				"attestation_report": base64.StdEncoding.EncodeToString(report),
+			})
+			if w.Code != http.StatusCreated {
+				t.Fatalf("enrolment failed: %d %s", w.Code, w.Body)
+			}
+			out := decodeEnrolResponse(t, w)
+			if out.Asset.MachineIDKind != "" || out.Asset.MachineIDValue != "" {
+				t.Errorf("the machine was identified by its hardware: %q %q", out.Asset.MachineIDKind, out.Asset.MachineIDValue)
+			}
+			if out.MachineWarning == "" {
+				t.Error("nothing warned that the machine was not identified")
+			}
+		})
+	}
+}
+
 // --- helpers ---
 
 type enrolResponse struct {
@@ -229,6 +276,11 @@ func decodeEnrolResponse(t *testing.T, w *httptest.ResponseRecorder) enrolRespon
 // binding and the fields, which is exactly what this handler decides on.
 func reportBoundTo(value string) []byte {
 	r := make([]byte, secureenclave.ReportSize)
+	policy := secureenclave.LaunchPolicyProduction
+	if buildmode.IsDev() {
+		policy = secureenclave.LaunchPolicyDevelopment
+	}
+	binary.LittleEndian.PutUint64(r[0x08:], policy)     // POLICY, as this build launches a machine
 	copy(r[0x50:], secureenclave.BindReportData(value)) // REPORT_DATA
 	for i := 0; i < secureenclave.ChipIDSize; i++ {
 		r[0x1A0+i] = 0x5A // CHIP_ID — non-zero, or it reads as masked

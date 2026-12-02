@@ -199,6 +199,10 @@ class SealedMachineCheck {
       case AttestationFailure.debuggable:
         return 'This machine was started in a way that lets whoever runs it read the '
             'memory inside. The attestation is genuine and the machine is not sealed.';
+      case AttestationFailure.launchSettingsNotAccepted:
+        return 'This machine was started with settings this app does not accept, such '
+            'as one that lets what it holds be moved to another machine. The '
+            'attestation is genuine and the machine is not known to be sealed.';
       case AttestationFailure.signatureInvalid:
         return 'This attestation is not signed by the processor it claims to come from.';
       case AttestationFailure.chainBroken:

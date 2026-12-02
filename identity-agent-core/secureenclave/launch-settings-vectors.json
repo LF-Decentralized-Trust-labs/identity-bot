@@ -1,0 +1,34 @@
+{
+  "about": "Which launch settings (the SEV-SNP guest POLICY, and the migration agent's report id) an owner accepts. The Go check (secureenclave/launch_settings.go) and the Dart verifier (packages/agent_client/lib/attestation/launch_settings.dart) are both tested against this file, so the two cannot differ.",
+  "accepted": {
+    "production": ["0x30000"],
+    "development": ["0xb0000", "0x80000"]
+  },
+  "policies": [
+    {"policy": "0x30000", "production": true, "development": false, "what": "launched for production"},
+    {"policy": "0xb0000", "production": false, "development": true, "what": "launched for development on real hardware: production's, with debugging allowed"},
+    {"policy": "0x80000", "production": false, "development": true, "what": "a development attestation report: the debug bit alone"},
+    {"policy": "0x70000", "production": false, "development": false, "what": "a migration agent allowed"},
+    {"policy": "0xf0000", "production": false, "development": false, "what": "a migration agent and debugging allowed"},
+    {"policy": "0x0", "production": false, "development": false, "what": "no settings at all, which no hardware produces"},
+    {"policy": "0x20000", "production": false, "development": false, "what": "SMT not allowed: not one of the listed values"},
+    {"policy": "0xa0000", "production": false, "development": false, "what": "debugging allowed, SMT not allowed"},
+    {"policy": "0x130000", "production": false, "development": false, "what": "single socket asked for"},
+    {"policy": "0x1b0000", "production": false, "development": false, "what": "development with single socket asked for"},
+    {"policy": "0x230000", "production": false, "development": false, "what": "bit 21, which a later firmware defines"},
+    {"policy": "0x430000", "production": false, "development": false, "what": "bit 22, which a later firmware defines"},
+    {"policy": "0x2b0000", "production": false, "development": false, "what": "development with bit 21"},
+    {"policy": "0x30001", "production": false, "development": false, "what": "a minimum firmware minor version asked for"},
+    {"policy": "0x30100", "production": false, "development": false, "what": "a minimum firmware major version asked for"},
+    {"policy": "0x100030000", "production": false, "development": false, "what": "bit 32 set, beyond a 32-bit read"},
+    {"policy": "0x8000000000030000", "production": false, "development": false, "what": "the top bit set"}
+  ],
+  "migration_agent_ids": [
+    {"id": "0000000000000000000000000000000000000000000000000000000000000000", "names_one": false, "what": "all zeros: none, as a development attestation report leaves it"},
+    {"id": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "names_one": false, "what": "all ones: none, as the hardware writes it"},
+    {"id": "0000000000000000000000000000000000000000000000000000000000000001", "names_one": true, "what": "one bit set"},
+    {"id": "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe", "names_one": true, "what": "one bit clear"},
+    {"id": "00000000000000000000000000000000ffffffffffffffffffffffffffffffff", "names_one": true, "what": "half zeros, half ones"},
+    {"id": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a", "names_one": true, "what": "an id"}
+  ]
+}

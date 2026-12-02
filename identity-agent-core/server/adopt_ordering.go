@@ -86,8 +86,9 @@ func checkTheReport(attestationB64 string, wantReportData []byte, acceptableMeas
 // build accepted the report at a measurement on no list (measurementNotChecked),
 // which a production build never does. In order: the report data is
 // wantReportData, debugging is off in a production build and required in a
-// development build, the measurement is accepted, the firmware meets the
-// minimum (where minimum is given), and last the AMD signature chain. The chain is last because it is the only step that
+// development build, the launch settings are ones this build accepts
+// (secureenclave.LaunchSettingsRefused), the measurement is accepted, the
+// firmware meets the minimum (where minimum is given), and last the AMD signature chain. The chain is last because it is the only step that
 // goes to the network, and every earlier comparison of a report not yet known
 // to be genuine can only refuse it: nothing is accepted until the chain passes.
 func checkTheReportFully(attestationB64 string, wantReportData []byte, acceptableMeasurement func([]byte) bool,
@@ -121,6 +122,12 @@ func checkTheReportFully(attestationB64 string, wantReportData []byte, acceptabl
 		// neither realm's owner founds on, or restores onto, the other's machine.
 		return nil, false, refuseReport("launched_as_production", fmt.Errorf("this machine was launched as production; "+
 			"a development build founds on, or restores onto, only a machine launched for development"))
+	}
+	// Debugging is one launch setting of several. The others are held to a
+	// list of whole values, so a machine launched with a migration agent, or
+	// with a setting nobody has decided on, is refused in either build.
+	if err := report.LaunchSettingsRefused(buildmode.IsDev()); err != nil {
+		return nil, false, refuseReport("launch_settings_not_accepted", err)
 	}
 	if report.DebugAllowed() && buildmode.IsDev() {
 		// A development owner adopts a debug-attested box on purpose. The AMD KDS
