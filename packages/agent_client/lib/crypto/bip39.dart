@@ -21,12 +21,13 @@ class NotARecoveryPhrase implements Exception {
 class Bip39 {
   /// Generates a recovery phrase.
   ///
-  /// 128 bits by default, so 12 words: people copy twelve words down accurately
-  /// and make mistakes with twenty-four. A 24-word phrase (256 bits) from an
-  /// earlier identity stays valid for ever, and `strength: 256` still makes one.
-  /// The phrase is not a password on the identity, it IS the identity, so only
-  /// the two lengths [validateMnemonic] accepts are allowed here.
-  static List<String> generateMnemonic({int strength = 128}) {
+  /// 256 bits by default, so 24 words: a new identity is founded on 24, and a
+  /// core on a person's device refuses a founding on a held phrase of any
+  /// other length. A 12-word phrase (128 bits) of an identity already founded
+  /// stays valid for ever, and `strength: 128` still makes one. The phrase is
+  /// not a password on the identity, it IS the identity, so only the two
+  /// lengths [validateMnemonic] accepts are allowed here.
+  static List<String> generateMnemonic({int strength = 256}) {
     if (strength != 128 && strength != 256) {
       throw ArgumentError.value(strength, 'strength', 'a recovery phrase is 128 or 256 bits');
     }

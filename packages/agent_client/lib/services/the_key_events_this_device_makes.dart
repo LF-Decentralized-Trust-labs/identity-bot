@@ -35,6 +35,15 @@ class KeyEventRefused implements Exception {
   /// shown the core's reason ([body]), and nothing is founded or rotated on
   /// this device until the seed it holds is the one their words produce.
   bool get theSeedDoesNotMakeThisKey => code == seedDoesNotMakeThisKey;
+
+  /// The code of a founding the core refuses because the recovery phrase it
+  /// holds is not 24 words: a new identity is founded on 24.
+  static const aNewIdentityNeeds24Words = 'a_new_identity_needs_24_words';
+
+  /// Whether the core refused a founding because the phrase it holds is not
+  /// 24 words. A stop and never a retry: the person is given a 24-word phrase
+  /// to found on.
+  bool get aNewIdentityNeedsTwentyFourWords => code == aNewIdentityNeeds24Words;
   @override
   String toString() => '$what was refused ($statusCode $code): $body';
 }
@@ -955,7 +964,7 @@ class TheKeyEventsThisDeviceMakes {
       res = await _post(what, '/api/events/commit',
           {'raw_b64': r.bytesB64, 'sigs': r.signatures});
     } on KeyEventRefused catch (e) {
-      if (e.theSeedDoesNotMakeThisKey) {
+      if (e.theSeedDoesNotMakeThisKey || e.aNewIdentityNeedsTwentyFourWords) {
         // This device's own core says its root seed does not make the key
         // that signed this. Nothing another core or a witness answers changes
         // that here, so the event is not sent on: it ends as refused, for the
@@ -1106,6 +1115,7 @@ class TheKeyEventsThisDeviceMakes {
   static bool _forGood(KeyEventRefused e) =>
       e.code == 'waiting_for_signatures' ||
       e.theSeedDoesNotMakeThisKey ||
+      e.aNewIdentityNeedsTwentyFourWords ||
       (e.statusCode >= 400 &&
           e.statusCode < 500 &&
           !const {401, 408, 409, 425, 429}.contains(e.statusCode));

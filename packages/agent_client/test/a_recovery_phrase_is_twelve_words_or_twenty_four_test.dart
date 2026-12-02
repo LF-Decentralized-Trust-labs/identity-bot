@@ -80,12 +80,12 @@ void main() {
     expect(Bip39.validateMnemonic(w(twelveZeros.replaceFirst('about', 'aboot'))), isFalse);
   });
 
-  test('a new phrase is twelve words by default, twenty-four on request, and valid', () {
+  test('a new phrase is twenty-four words by default, twelve on request, and valid', () {
     for (var i = 0; i < 20; i++) {
-      final a = Bip39.generateMnemonic();
+      final a = Bip39.generateMnemonic(strength: 128);
       expect(a.length, 12);
       expect(Bip39.validateMnemonic(a), isTrue);
-      final b = Bip39.generateMnemonic(strength: 256);
+      final b = Bip39.generateMnemonic();
       expect(b.length, 24);
       expect(Bip39.validateMnemonic(b), isTrue);
       expect(a.every(bip39EnglishWords.contains), isTrue);

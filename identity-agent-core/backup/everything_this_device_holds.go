@@ -97,6 +97,15 @@ func skipReason(rel string) string {
 		// must not depend on the old device's secure element.
 		return "captured as root_seed, unwrapped"
 	}
+	if strings.HasPrefix(slashed, "secureenclave/recovery_phrase") {
+		// The recovery words a device holds until its person has written
+		// them down, and the words an identity is moving to. They are wrapped
+		// for this device alone, so a copy opens nowhere else, and a restored
+		// device that found one could not read the words it seemed to hold.
+		// The words are what a person keeps: a backup is opened with them and
+		// never carries them.
+		return "not carried: the recovery words held here are wrapped for this device alone"
+	}
 	if strings.HasPrefix(slashed, "local-owner-secret") {
 		// What makes a request from this computer the owner's, for one start of
 		// this core on this computer. A new one is chosen at every start, so a
