@@ -304,8 +304,9 @@ func (h *Handler) getOrCreateRelationship(siteAID string, bundle *ChallengeBundl
 	if rel, ok := h.Store.Get(siteAID); ok {
 		return &rel, nil
 	}
-	// The one stored, never replaced when it cannot be read.
-	rootSeed, rerr := secureenclave.EnsureRootSeed(h.dataDir)
+	// Read, never made: where no root seed is stored there is no key to make
+	// a relationship from (secureenclave.ErrNoRootSeed).
+	rootSeed, rerr := secureenclave.LoadRootSeed(h.dataDir)
 	if rerr != nil {
 		return nil, rerr
 	}

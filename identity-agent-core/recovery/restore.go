@@ -74,6 +74,11 @@ type RestoredPayload struct {
 	// a person's own identity, and a machine's own for an Identity Agent with
 	// owners, which nobody's words reproduce.
 	wordsSeed []byte
+	// openedWithTwentyFourWords is that wordsSeed was made here from the
+	// recovery words themselves, which are taken only as 24 words of BIP39's
+	// list whose checksum matches, and not handed over as a seed, whose
+	// words' count nothing shows.
+	openedWithTwentyFourWords bool
 	// wordsOpenASealedSlot is whether the words' seal key unwraps one of the
 	// archive's sealed_x25519_v1 slots: whether whoever restores is one of the
 	// recipients the archive was sealed to.
@@ -125,6 +130,12 @@ type ContactPairwiseExpectation struct {
 	PairwisePublicKey string `json:"pairwise_public_key,omitempty"`
 }
 
+// ErrIncrementalBackup refuses an archive that holds only what changed since
+// the last one. Restoring it alone would quietly leave out everything that did
+// not change.
+var ErrIncrementalBackup = errors.New(
+	"this archive is an incremental backup and cannot be restored on its own")
+
 // RestoreFromArchive decrypts a .iab with the seed, validates Blake3 section digests,
 // and parses identity/contacts payloads.
 func RestoreFromArchive(data []byte, req OpenRequest) (*RestoredPayload, error) {
@@ -173,10 +184,9 @@ func RestoreFromArchive(data []byte, req OpenRequest) (*RestoredPayload, error) 
 	// partial one can go and find the full snapshot it extends. Somebody handed
 	// a quietly incomplete restore finds out months later, if ever.
 	if !manifest.SelfSufficient && manifest.SnapshotType == backup.SnapshotDelta {
-		return nil, fmt.Errorf(
-			"this archive is an incremental backup and cannot be restored on its own: "+
-				"it holds only what changed, taken %s. Restore the most recent FULL "+
-				"backup instead", manifest.CreatedAt)
+		return nil, fmt.Errorf("%w: it holds only what changed, taken %s. "+
+			"Restore the most recent FULL backup instead",
+			ErrIncrementalBackup, manifest.CreatedAt)
 	}
 
 	out := &RestoredPayload{
@@ -189,6 +199,7 @@ func RestoreFromArchive(data []byte, req OpenRequest) (*RestoredPayload, error) 
 		if out.wordsSeed, err = BIP39Seed(req); err != nil {
 			return nil, err
 		}
+		out.openedWithTwentyFourWords = len(req.BIP39Seed) == 0
 		out.wordsSealKey, out.wordsOpenASealedSlot = backup.SealedSlotKeyFrom(*manifest, out.wordsSeed)
 	}
 
@@ -244,7 +255,7 @@ func checkWhoWroteIt(data []byte, req OpenRequest) error {
 	seed := req.BIP39Seed
 	if len(seed) == 0 && req.Mnemonic != "" {
 		if seed, err = backup.MnemonicToBIP39Seed(req.Mnemonic, ""); err != nil {
-			return err
+			return &ErrWordsDoNotOpen{Err: err}
 		}
 	}
 

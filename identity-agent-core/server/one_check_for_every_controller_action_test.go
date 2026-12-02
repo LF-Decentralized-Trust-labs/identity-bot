@@ -133,7 +133,6 @@ func TestTheOwnerOnlyListIsTheOneTheADRRecords(t *testing.T) {
 		"POST /api/pairing/attempts/{id}/resume",
 		"POST /api/pairing/attempts/{id}/abandon",
 		"POST /api/store/event",
-		"POST /api/store/identity",
 		"POST /api/contacts",
 		"PUT /api/contacts/{aid}",
 		"POST /api/contacts/resolve",

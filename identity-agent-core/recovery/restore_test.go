@@ -3,6 +3,9 @@ package recovery
 import (
 	"crypto/ed25519"
 	"encoding/json"
+	"identity-agent-core/devicekind"
+	"identity-agent-core/foundingproof/foundingprooftest"
+	"identity-agent-core/secureenclave"
 	"testing"
 
 	"identity-agent-core/backup"
@@ -45,12 +48,58 @@ func TestRestoreValidSeedPassesIntegrity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if payload.Identity == nil || payload.Identity.AID != "EtestRecoveryAID" {
+	if payload.Identity == nil || payload.Identity.AID != testRecoveryAID {
 		t.Fatalf("identity aid mismatch: %+v", payload.Identity)
 	}
 	if len(payload.Contacts) != 1 {
 		t.Fatalf("contacts len %d", len(payload.Contacts))
 	}
+}
+
+// theTestIdentityOf is the identity a test archive holds: founded with the
+// keys root derives, or, where root is nil, the keys the seed mnemonic
+// produces derives, as a person's own identity is.
+func theTestIdentityOf(t testing.TB, mnemonic string, root []byte) *foundingprooftest.Log {
+	t.Helper()
+	if root == nil {
+		seed, err := backup.MnemonicToBIP39Seed(mnemonic, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		root = seed
+	}
+	return foundingprooftest.Founded(foundingprooftest.Of(root), false)
+}
+
+// testRecoveryAID is the identifier of the identity a test archive made with
+// testMnemonic holds.
+var testRecoveryAID = func() string {
+	seed, err := backup.MnemonicToBIP39Seed(testMnemonic, "")
+	if err != nil {
+		panic(err)
+	}
+	return foundingprooftest.Founded(foundingprooftest.Of(seed), false).AID
+}()
+
+// aServiceOnAPersonsDevice is NewService as a person's device makes it: the
+// kind of device a recovery from recovery words is made on.
+func aServiceOnAPersonsDevice(dataDir string, st store.Store, backupSvc *backup.Service) *Service {
+	svc := NewService(dataDir, st, backupSvc)
+	svc.Kind = devicekind.PersonsDevice
+	return svc
+}
+
+// aServiceOnAMachine is NewService as a machine that waits to be owned makes
+// it, once that machine has started and so made its own root seed: the kind
+// of device an Identity Agent with owners is restored onto.
+func aServiceOnAMachine(t testing.TB, dataDir string, st store.Store, backupSvc *backup.Service) *Service {
+	t.Helper()
+	if _, err := secureenclave.MakeThisMachinesOwnSeed(dataDir); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(dataDir, st, backupSvc)
+	svc.Kind = devicekind.Machine
+	return svc
 }
 
 func buildTestArchive(t *testing.T, mnemonic string, contacts []ContactPairwiseExpectation) []byte {
@@ -64,15 +113,21 @@ func buildTestArchiveWith(t *testing.T, mnemonic string,
 	contacts []ContactPairwiseExpectation, extra map[string][]byte) []byte {
 	t.Helper()
 
+	// A real identity, founded with the keys the archive's root seed derives
+	// (the one the test names, or the recovery words' own), with its founding
+	// event as signed: an archive is restored only where its seed makes its
+	// identity's key.
+	founded := theTestIdentityOf(t, mnemonic, extra["root_seed"])
 	identity := store.IdentityState{
-		AID:           "EtestRecoveryAID",
-		PublicKey:     "dGVzdA==",
+		AID:           founded.AID,
+		PublicKey:     aSignedLogAsStored(founded)[0].PublicKey,
 		NextKeyDigest: "digest",
 		Created:       "2026-01-01T00:00:00Z",
 		EventCount:    1,
 	}
 	idJSON, _ := json.Marshal(identity)
 	contactsJSON, _ := json.Marshal(contacts)
+	eventsJSON, _ := json.Marshal(aSignedLogAsStored(founded))
 
 	bundle := &backup.PayloadBundle{
 		Ordered: []backup.PayloadSection{
@@ -83,6 +138,10 @@ func buildTestArchiveWith(t *testing.T, mnemonic string,
 			"identity_state": idJSON,
 			"contacts":       contactsJSON,
 		},
+	}
+	if _, given := extra["kel_events"]; !given {
+		bundle.Sections["kel_events"] = eventsJSON
+		bundle.Ordered = append(bundle.Ordered, backup.PayloadSection{Name: "kel_events", Data: eventsJSON})
 	}
 	for k, v := range extra {
 		bundle.Sections[k] = v
@@ -111,7 +170,7 @@ func buildTestArchiveWith(t *testing.T, mnemonic string,
 		t.Fatal(err)
 	}
 
-	manifest := backup.NewManifest("EtestRecoveryAID", []string{backup.TierCritical}, "full")
+	manifest := backup.NewManifest(founded.AID, []string{backup.TierCritical}, "full")
 	manifest.PayloadNonceB64 = backup.EncodeB64(nonce)
 	manifest.KeySlots = []backup.KeySlot{{
 		Type: backup.SlotSeedHD, WrappedBEKB64: backup.EncodeB64(wrapped), NonceB64: backup.EncodeB64(wrapNonce),

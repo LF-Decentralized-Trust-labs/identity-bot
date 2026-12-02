@@ -68,6 +68,11 @@ func (s *CoreServer) backupService() *backup.Service {
 		s.BackupService = backup.NewService(s.DataDir, s.DataStore)
 		// A record that is there and cannot be read counts as an owner, so
 		// a read fault never lets this machine seal with its own seed.
+		s.BackupService.Kind = s.deviceKind()
+		s.BackupService.TheSeedMakesTheIdentitysKey = func() bool { return s.keyCanSign() == nil }
+		s.BackupService.TheSeedIsATwentyFourWordPhrases = func() bool {
+			return secureenclave.SeedIsKnownToComeFromTwentyFourWords(s.DataDir)
+		}
 		s.BackupService.HasAnOwner = func() bool {
 			_, err := s.sealedOwnerAuthority()
 			return !errors.Is(err, errNoOwnerSealed)
@@ -113,8 +118,9 @@ func (s *CoreServer) handleBackupExport(w http.ResponseWriter, r *http.Request) 
 	if req.Mnemonic == "" && seed == "" && !s.hasSealRecipients() {
 		local, err := secureenclave.LoadRootSeed(s.DataDir)
 		// A seed that exists and is refused is not "no seed": say the refusal,
-		// in the one shape every root-seed refusal has.
-		if refuseIfRootSeedRefused(w, err) {
+		// in the one shape every root-seed refusal has. No seed at all is
+		// said below, with what to do about it.
+		if !isNoRootSeed(err) && refuseIfRootSeedRefused(w, err) {
 			return
 		}
 		if err != nil {
@@ -158,6 +164,13 @@ func (s *CoreServer) handleBackupExport(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusConflict, "This machine is being founded", err.Error())
 		return
 	}
+	if errors.Is(err, backup.ErrNothingElseCouldOpenIt) {
+		// No archive is written that only the device writing it could open.
+		why := s.backupService().WhyNoBackupIsWritten()
+		jsonreply.Write(w, http.StatusConflict, ErrorResponse{Error: "No backup is written",
+			Details: why.Reason, Code: why.Code})
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Export failed", err.Error())
 		return
@@ -166,7 +179,7 @@ func (s *CoreServer) handleBackupExport(w http.ResponseWriter, r *http.Request) 
 	if err := backup.KeepTheNewestExports(filepath.Dir(req.DestPath), name); err != nil {
 		log.Printf("[backup] could not remove older exported archives: %v", err)
 	}
-	jsonreply.Write(w, http.StatusOK, map[string]interface{}{
+	reply := map[string]interface{}{
 		"success":         true,
 		"path":            req.DestPath,
 		"size_bytes":      result.Size,
@@ -174,7 +187,8 @@ func (s *CoreServer) handleBackupExport(w http.ResponseWriter, r *http.Request) 
 		"snapshot_type":   result.SnapshotType,
 		"self_sufficient": result.Manifest.SelfSufficient,
 		"format_version":  result.Manifest.FormatVersion,
-	})
+	}
+	jsonreply.Write(w, http.StatusOK, reply)
 }
 
 func (s *CoreServer) handleBackupStatus(w http.ResponseWriter, r *http.Request) {
@@ -248,6 +262,10 @@ func (s *CoreServer) handleBackupPutConfig(w http.ResponseWriter, r *http.Reques
 	for _, d := range cfg.Destinations {
 		elsewhereWas[d.ID] = d.Elsewhere
 	}
+	// What only the machine records of itself: when an owner's device opened
+	// one of its backups. It is what status calls "verified by an owner", so
+	// it is never taken from a request.
+	openedByAnOwnerWas := cfg.OpenedByAnOwnerAt
 
 	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid config", err.Error())
@@ -282,6 +300,8 @@ func (s *CoreServer) handleBackupPutConfig(w http.ResponseWriter, r *http.Reques
 		}
 		cfg.Destinations[i].Elsewhere = elsewhereWas[id]
 	}
+
+	cfg.OpenedByAnOwnerAt = openedByAnOwnerWas
 
 	// Recipients are not settable here.
 	//
@@ -470,7 +490,12 @@ func (s *CoreServer) handleBackupTrigger(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if sch := s.backupService().Scheduler; sch != nil {
-		if err := sch.CanRun(); err != nil {
+		if err := sch.CanRun(); errors.Is(err, backup.ErrNothingElseCouldOpenIt) {
+			why := s.backupService().WhyNoBackupIsWritten()
+			jsonreply.Write(w, http.StatusConflict, ErrorResponse{Error: "No backup is written",
+				Details: why.Reason, Code: why.Code})
+			return
+		} else if err != nil {
 			writeError(w, http.StatusConflict, "This agent cannot take a backup", err.Error())
 			return
 		}

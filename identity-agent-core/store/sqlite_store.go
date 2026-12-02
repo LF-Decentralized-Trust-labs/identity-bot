@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"identity-agent-core/foundingproof"
 	"identity-agent-core/sqlitedb"
 	"log"
 	"os"
@@ -20,6 +21,9 @@ import (
 type SQLiteStore struct {
 	db  *sql.DB
 	dir string
+	// ownRule is what an establishment event of the identity held must pass
+	// to be saved (an_own_establishment_event_is_held_to_a_rule.go).
+	ownRule OwnEstablishmentRule
 }
 
 // NewSQLiteStore opens (or creates) identity.db in the given data directory,
@@ -59,7 +63,7 @@ func (s *SQLiteStore) DB() *sql.DB {
 // ── Events / KEL ─────────────────────────────────────────────────────────────
 
 func (s *SQLiteStore) SaveEvent(record EventRecord) error {
-	return saveEvent(s.db, record)
+	return s.saveEvent(s.db, record)
 }
 
 // sqlExecer is what a write needs, so the same statement runs alone or inside a
@@ -67,9 +71,15 @@ func (s *SQLiteStore) SaveEvent(record EventRecord) error {
 type sqlExecer interface {
 	Exec(query string, args ...any) (sql.Result, error)
 	QueryRow(query string, args ...any) *sql.Row
+	Query(query string, args ...any) (*sql.Rows, error)
 }
 
-func saveEvent(ex sqlExecer, record EventRecord) error {
+// insertEvent writes one event into the key log table. It is the one
+// statement that does, and only saveEvent (which holds an event of the
+// identity held to the rule a device of its kind sets) and the merge of an
+// owner identity's log call it. A test fails the build if anything else
+// writes that table.
+func insertEvent(ex sqlExecer, record EventRecord) error {
 	// The signature and the canonical bytes are written, and were not.
 	//
 	// Both columns existed and neither was in the statement, so a signature
@@ -159,7 +169,7 @@ func (s *SQLiteStore) SaveSupersedingEvent(record EventRecord) error {
 	if _, err := tx.Exec(`DELETE FROM kel WHERE aid = ? AND seq_num >= ?`, aid, fromSN); err != nil {
 		return fmt.Errorf("could not move the superseded events out of the log: %w", err)
 	}
-	if err := saveEvent(tx, record); err != nil {
+	if err := s.saveEvent(tx, record); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -276,66 +286,45 @@ func (s *SQLiteStore) GetIdentity() (*IdentityState, error) {
 	return &state, nil
 }
 
+// SaveIdentity updates the identity record that is there. It never creates
+// one, and it refuses a change of identifier: a first record is written only
+// by RecordFirstIdentity, behind the proof that this device's root seed makes
+// the identity's key.
 func (s *SQLiteStore) SaveIdentity(state IdentityState) error {
-	return saveIdentity(s.db, state)
+	return updateIdentity(s.db, state)
 }
 
-// SaveRestoredIdentity saves an identity's whole key log and its record in one
-// transaction, so a restore that fails partway leaves nothing behind it.
-func (s *SQLiteStore) SaveRestoredIdentity(events []EventRecord, state IdentityState) error {
+// RecordFirstIdentity writes the first identity record
+// (the_first_identity_record_needs_proof.go).
+func (s *SQLiteStore) RecordFirstIdentity(state IdentityState, proof foundingproof.Proof) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := recordFirstIdentity(tx, state, proof); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// SaveRestoredIdentity saves an identity's whole key log and its first record
+// in one transaction, so a restore that fails partway leaves nothing behind it.
+func (s *SQLiteStore) SaveRestoredIdentity(events []EventRecord, state IdentityState, proof foundingproof.Proof) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	for _, ev := range events {
-		if err := saveEvent(tx, ev); err != nil {
+		if err := s.saveEvent(tx, ev); err != nil {
 			return err
 		}
 	}
-	if err := saveIdentity(tx, state); err != nil {
+	if err := recordFirstIdentity(tx, state, proof); err != nil {
 		return err
 	}
 	return tx.Commit()
-}
-
-func saveIdentity(ex sqlExecer, state IdentityState) error {
-	if err := noIdentityWhileBeingFounded(ex, state.AID); err != nil {
-		return err
-	}
-	_, err := ex.Exec(`
-		-- Pinned to one row, deliberately.
-		--
-		-- The table has no primary key, so ON CONFLICT(rowid) never fired and
-		-- every save INSERTED. GetIdentity reads LIMIT 1 and returns the oldest
-		-- row, so an agent went on reading its original identity for ever while
-		-- each update piled up behind it, unread. Rotation was the case that
-		-- exposed it: an identity that advanced its keys would keep reporting
-		-- the ones it started with, and derive every future rotation from the
-		-- wrong place.
-		--
-		-- An agent has exactly one identity, so rowid 1 is that identity and the
-		-- conflict clause now has something to conflict with.
-		INSERT INTO identity (rowid, aid, public_key, next_key_digest, created, event_count,
-		                      derivation_index, key_generation, handed_over, founding_salt)
-		VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(rowid) DO UPDATE SET
-			aid = excluded.aid,
-			public_key = excluded.public_key,
-			next_key_digest = excluded.next_key_digest,
-			created = excluded.created,
-			event_count = excluded.event_count,
-			derivation_index = excluded.derivation_index,
-			key_generation = excluded.key_generation,
-			handed_over = excluded.handed_over,
-			founding_salt = excluded.founding_salt`,
-		state.AID, state.PublicKey, state.NextKeyDigest, state.Created, state.EventCount,
-		state.DerivationIndex, state.KeyGeneration, state.HandedOver, saltOrNull(state.FoundingSalt),
-	)
-	if err != nil {
-		return fmt.Errorf("failed to save identity: %w", err)
-	}
-	return nil
 }
 
 // saltOrNull stores an identity with no founding salt as NULL, so "none" is
@@ -1018,7 +1007,7 @@ func (s *SQLiteStore) KeepCredentialEvent(ev CredentialTELEvent, anchor *EventRe
 		return err
 	}
 	if anchor != nil {
-		if err := saveEvent(tx, *anchor); err != nil {
+		if err := s.saveEvent(tx, *anchor); err != nil {
 			return err
 		}
 	}
@@ -1063,7 +1052,7 @@ func (s *SQLiteStore) KeepRegistry(r CredentialRegistry, anchor *EventRecord) er
 		return err
 	}
 	if anchor != nil {
-		if err := saveEvent(tx, *anchor); err != nil {
+		if err := s.saveEvent(tx, *anchor); err != nil {
 			return err
 		}
 	}
@@ -1082,7 +1071,7 @@ func (s *SQLiteStore) KeepEvents(events ...EventRecord) error {
 	}
 	defer tx.Rollback()
 	for _, ev := range events {
-		if err := saveEvent(tx, ev); err != nil {
+		if err := s.saveEvent(tx, ev); err != nil {
 			return err
 		}
 	}
@@ -1097,7 +1086,7 @@ func (s *SQLiteStore) KeepRecordAnchor(ev EventRecord, a RecordAnchor) error {
 		return fmt.Errorf("failed to keep the anchor: %w", err)
 	}
 	defer tx.Rollback()
-	if err := saveEvent(tx, ev); err != nil {
+	if err := s.saveEvent(tx, ev); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`INSERT INTO record_anchors (seq, said, statement, digest, created_at) VALUES (?, ?, ?, ?, ?)`,
@@ -1801,6 +1790,32 @@ func (s *SQLiteStore) scanServiceProviders(rows *sql.Rows) ([]ServiceProviderRec
 		records = []ServiceProviderRecord{}
 	}
 	return records, nil
+}
+
+// RelationshipIndexesAllocated is how many indexes each pool has ever handed
+// out: the count of pairwise keys ever derived in it. A pool with a counter
+// and no range of its own (PoolBase) is counted as used.
+func (s *SQLiteStore) RelationshipIndexesAllocated() (map[string]int, error) {
+	rows, err := s.db.Query(`SELECT namespace, next_index FROM relationship_counters`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var pool string
+		var next int
+		if err := rows.Scan(&pool, &next); err != nil {
+			return nil, err
+		}
+		base, err := PoolBase(pool)
+		if err != nil {
+			out[pool] = 1
+			continue
+		}
+		out[pool] = next - base
+	}
+	return out, rows.Err()
 }
 
 // AllocateNextRelationshipIndex atomically allocates and returns the next

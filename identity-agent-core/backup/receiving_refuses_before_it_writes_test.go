@@ -16,7 +16,7 @@ import (
 func serviceWithOffer(t *testing.T, o Offer) (*Service, string) {
 	t.Helper()
 	root := t.TempDir()
-	svc := NewService(root, nil)
+	svc := aServiceOnAPersonsDevice(root, nil)
 	cfg, err := svc.ConfigStore.LoadConfig()
 	if err != nil {
 		t.Fatal(err)

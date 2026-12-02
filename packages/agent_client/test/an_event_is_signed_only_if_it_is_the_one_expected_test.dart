@@ -192,10 +192,10 @@ void main() {
 
   group('moving to a new phrase', () {
     final oldSeed = Bip39.mnemonicToSeed(
-        'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+        'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art'
             .split(' '));
     final newSeed = Bip39.mnemonicToSeed(
-        'legal winner thank year wave sausage worth useful legal winner thank yellow'
+        'legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title'
             .split(' '));
     String keyOf(Uint8List seed, int g) =>
         KeyManager.keyAt(seed, g).publicKeyEncoded;

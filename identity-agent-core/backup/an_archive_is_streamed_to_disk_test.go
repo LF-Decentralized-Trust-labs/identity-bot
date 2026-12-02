@@ -45,7 +45,7 @@ func (b *streamingBackend) PullTo(ctx context.Context, key string, w io.Writer) 
 
 func aStreamingDestination(t *testing.T, midway func(dir string)) (*Service, Destination, *streamingBackend, []byte) {
 	t.Helper()
-	svc := NewService(t.TempDir(), nil)
+	svc := aServiceOnAPersonsDevice(t.TempDir(), nil)
 	credID, err := svc.SaveDestinationCredentials(RemoteCredentialSecrets{AccessKey: "k", SecretKey: "s"})
 	if err != nil {
 		t.Fatal(err)

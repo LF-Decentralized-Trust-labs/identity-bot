@@ -121,6 +121,27 @@ func TestADebuggableMachineIsRefused(t *testing.T) {
 	}
 }
 
+// The measurement does not cover how a machine was launched, so an offer is
+// not signed for a machine launched with a migration agent allowed, with a
+// setting nobody has decided on, or with a migration agent named. The same
+// report launched as production is signed for.
+func TestAMachineLaunchedWithSettingsNotAcceptedIsRefused(t *testing.T) {
+	box, binding := offerFor(t)
+	check := func(change func(raw []byte)) error {
+		raw := syntheticReportLaunched(binding, 0x11, false)
+		change(raw)
+		return CheckBoxOfferBeforeSigning(BoxOffer{InceptionEvent: box.InceptionEvent, Report: raw}, anyMeasurement)
+	}
+	if err := check(func([]byte) {}); err != nil {
+		t.Fatalf("a machine launched for production was refused: %v", err)
+	}
+	for name, c := range launchSettingsNobodyAccepted {
+		if err := check(c.change); err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 // The published description of how the binding was computed must describe the
 // binding that was actually used. It was fixed text naming the transport
 // certificate, so once the binding became something else the description named

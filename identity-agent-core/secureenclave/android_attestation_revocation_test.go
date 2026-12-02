@@ -137,7 +137,7 @@ func TestARevokedLeafIsRefused(t *testing.T) {
 	dir := t.TempDir()
 	r := UseSeedWrapper(declaredHostSeedWrapper())
 	defer r()
-	if err := StoreDeviceLocalSeed(dir, theSeed()); err == nil {
+	if err := storeDeviceLocalSeed(dir, theSeed()); err == nil {
 		t.Fatal("a seed was stored under a revoked key")
 	}
 	if _, err := os.Stat(rootSeedPath(dir)); !os.IsNotExist(err) {
@@ -243,7 +243,7 @@ func TestNoListInDevelopmentIsAllowedAndFlagged(t *testing.T) {
 	r := UseSeedWrapper(declaredHostSeedWrapper())
 	defer r()
 	dir := t.TempDir()
-	if err := StoreDeviceLocalSeed(dir, theSeed()); err != nil {
+	if err := storeDeviceLocalSeed(dir, theSeed()); err != nil {
 		t.Fatal(err)
 	}
 	p, _, why, err := RootSeedProtection(dir)
@@ -263,7 +263,7 @@ func TestACheckedChainCarriesNoFlag(t *testing.T) {
 	r := UseSeedWrapper(declaredHostSeedWrapper())
 	defer r()
 	dir := t.TempDir()
-	if err := StoreDeviceLocalSeed(dir, theSeed()); err != nil {
+	if err := storeDeviceLocalSeed(dir, theSeed()); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, why, _ := RootSeedProtection(dir); why != "" {
@@ -438,7 +438,7 @@ func TestAWrappedSeedStillOpensWithNoStatusList(t *testing.T) {
 	r := UseSeedWrapper(declaredHostSeedWrapper())
 	defer r()
 	dir := t.TempDir()
-	if err := StoreDeviceLocalSeed(dir, theSeed()); err != nil {
+	if err := storeDeviceLocalSeed(dir, theSeed()); err != nil {
 		t.Fatal(err)
 	}
 	googleIsUnreachable(t) // a fresh data directory: no copy kept, and no network
@@ -569,7 +569,7 @@ func TestADevelopmentCoreAcceptsARuntimeDeclarationFlagged(t *testing.T) {
 	r := UseSeedWrapper(declaredHostSeedWrapper())
 	defer r()
 	dir := t.TempDir()
-	if err := StoreDeviceLocalSeed(dir, theSeed()); err != nil {
+	if err := storeDeviceLocalSeed(dir, theSeed()); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, why, _ := RootSeedProtection(dir); !strings.Contains(why, "declared by the app at runtime") {

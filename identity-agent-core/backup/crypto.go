@@ -7,11 +7,11 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/sha512"
 	"encoding/base64"
-	"encoding/binary"
 	"fmt"
 	"strings"
+
+	"identity-agent-core/ownkeys"
 
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/hkdf"
@@ -88,69 +88,21 @@ func DeriveCeremonyInvitesTagKey(bip39Seed []byte) ([]byte, error) {
 // next key of generation j at PostQuantumBranch/j, the messaging keyset of
 // generation g at MessagingBranch/g.
 const (
-	PostQuantumBranch = 7000001
+	PostQuantumBranch = ownkeys.PostQuantumBranch
 	MessagingBranch   = 7000002
 )
 
 // DerivePairwisePostQuantumSeed derives the seed of the post-quantum next key
-// that sits beside classical key [generation] of one relationship: path
-// m/44'/0'/0'/relationshipIndex'/(PostQuantumBranch+generation)'.
-//
-// It is inside the relationship's own branch, at an index no classical
-// generation reaches, so it is never the same 32 bytes as the classical key of
-// that relationship or the post-quantum key of the identity's own
-// PostQuantumBranch (one secret behind two keys would let obtaining either
-// give both, ADR-061 section 1). Fixed, so the phrase alone reproduces it.
+// that sits beside classical key [generation] of one relationship
+// (ownkeys.DerivePairwisePostQuantumSeed).
 func DerivePairwisePostQuantumSeed(bip39Seed []byte, relationshipIndex, generation int) ([]byte, error) {
-	if generation < 0 || generation > 1<<20 {
-		return nil, fmt.Errorf("key generation %d is out of range", generation)
-	}
-	return DerivePairwiseSeed(bip39Seed, relationshipIndex, PostQuantumBranch+generation)
+	return ownkeys.DerivePairwisePostQuantumSeed(bip39Seed, relationshipIndex, generation)
 }
 
-// DerivePairwiseSeed derives an Ed25519 seed for a contact index using BIP32/SLIP-0010 HD from the root keystore seed.
-// Path: m / 44' / 0' / 0' / contactIndex' / keyIndex'
-// This is the architected derivation (replaces previous HKDF). Deterministic, matches across engines for restore.
-// Go<->Rust (mobile bridge) cross vector deferred to mobile QA (verified 2026-06-23 during mobile build/QA; desktop Go+keripy golden complete here).
+// DerivePairwiseSeed derives an Ed25519 seed by SLIP-0010 from the root seed,
+// at m / 44' / 0' / 0' / contactIndex' / keyIndex' (ownkeys.DerivePairwiseSeed).
 func DerivePairwiseSeed(bip39Seed []byte, contactIndex, keyIndex int) ([]byte, error) {
-	if len(bip39Seed) < 32 {
-		return nil, fmt.Errorf("bip39 seed must be at least 32 bytes")
-	}
-	path := []uint32{
-		0x8000002C, // purpose' = 44'
-		0x80000000, // coin_type' = 0'
-		0x80000000, // account' = 0'
-		uint32(contactIndex) | 0x80000000,
-		uint32(keyIndex) | 0x80000000,
-	}
-	return deriveSLIP10Ed25519(bip39Seed, path)
-}
-
-// deriveMaster and ckd implement SLIP-0010 for Ed25519 (master "ed25519 seed", hardened children).
-func deriveMaster(bip39 []byte) (k, c []byte) {
-	h := hmac.New(sha512.New, []byte("ed25519 seed"))
-	h.Write(bip39)
-	I := h.Sum(nil)
-	return I[:32], I[32:]
-}
-
-func ckd(kPar, cPar []byte, i uint32) (k, c []byte) {
-	data := make([]byte, 1+32+4)
-	data[0] = 0x00
-	copy(data[1:33], kPar)
-	binary.BigEndian.PutUint32(data[33:], i)
-	h := hmac.New(sha512.New, cPar)
-	h.Write(data)
-	I := h.Sum(nil)
-	return I[:32], I[32:]
-}
-
-func deriveSLIP10Ed25519(seed []byte, path []uint32) ([]byte, error) {
-	k, c := deriveMaster(seed)
-	for _, idx := range path {
-		k, c = ckd(k, c, idx)
-	}
-	return k, nil
+	return ownkeys.DerivePairwiseSeed(bip39Seed, contactIndex, keyIndex)
 }
 
 // PairwisePublicKey returns the Ed25519 public key for a derived pairwise seed.
@@ -209,6 +161,9 @@ func UnwrapBEK(kek, wrapped, nonce []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(nonce) != gcm.NonceSize() {
+		return nil, fmt.Errorf("bek unwrap failed: the nonce is %d bytes, not %d", len(nonce), gcm.NonceSize())
+	}
 	plain, err := gcm.Open(nil, nonce, wrapped, nil)
 	if err != nil {
 		return nil, fmt.Errorf("bek unwrap failed: %w", err)
@@ -252,6 +207,9 @@ func DecryptPayload(bek, ciphertext, nonce []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(nonce) != gcm.NonceSize() {
+		return nil, fmt.Errorf("payload decrypt failed: the nonce is %d bytes, not %d", len(nonce), gcm.NonceSize())
+	}
 	plain, err := gcm.Open(nil, nonce, ciphertext, nil)
 	if err != nil {
 		return nil, fmt.Errorf("payload decrypt failed: %w", err)
@@ -263,23 +221,29 @@ func DecryptPayload(bek, ciphertext, nonce []byte) ([]byte, error) {
 // Mirrors the Flutter Bip39.mnemonicToSeed implementation (PBKDF2-HMAC-SHA512).
 func MnemonicToBIP39Seed(mnemonic string, passphrase string) ([]byte, error) {
 	words := strings.Fields(strings.TrimSpace(mnemonic))
-	// Exactly 12 or 24, never another count. A new identity gets 12 words (BIP39,
-	// 128 bits), because people copy twelve words down accurately and make
-	// mistakes with twenty-four; a 24-word phrase (256 bits) stays valid for
-	// ever. A recovery phrase is not a password on the identity, it is the
-	// identity, so a count BIP39 does not define (11, 13, 15, 18, 21, 25...) is
-	// refused rather than trusted: it is a mistyped phrase, or not a phrase.
-	if err := checkRecoveryPhraseLength(len(words)); err != nil {
+	// Exactly 24 words (BIP39, 256 bits), never another count. A recovery
+	// phrase is not a password on the identity, it is the identity, so any
+	// other count is refused rather than trusted: it is a mistyped phrase, a
+	// phrase of another length, or not a phrase.
+	//
+	// And every word is in BIP39's list with the checksum matching, before
+	// anything is derived (CheckRecoveryPhrase): PBKDF2 would make a seed from
+	// any twenty-four strings.
+	if err := CheckRecoveryPhrase(mnemonic); err != nil {
 		return nil, err
 	}
 	return bip39PBKDF2(strings.Join(words, " "), passphrase)
 }
 
+// RecoveryPhraseWords is how many words a recovery phrase has: BIP39's 256
+// bits of entropy and 8 of checksum.
+const RecoveryPhraseWords = 24
+
 // checkRecoveryPhraseLength is the one place the count of words in a recovery
-// phrase is decided: 12 or 24.
+// phrase is decided: 24.
 func checkRecoveryPhraseLength(n int) error {
-	if n != 12 && n != 24 {
-		return fmt.Errorf("a recovery phrase is 12 or 24 words, got %d", n)
+	if n != RecoveryPhraseWords {
+		return fmt.Errorf("a recovery phrase is %d words, got %d", RecoveryPhraseWords, n)
 	}
 	return nil
 }

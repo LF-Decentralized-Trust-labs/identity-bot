@@ -108,19 +108,22 @@ func TestRequireItselfRefusesASeedWhenFoundingFailedAnotherWay(t *testing.T) {
 	}
 	// Not required: the store goes ahead (this is what Require changes).
 	probe := t.TempDir()
-	if err := secureenclave.StoreIdentityRootSeed(probe, make([]byte, 32)); err != nil {
+	if _, err := secureenclave.StoreIdentityRootSeed(probe, make([]byte, 32)); err != nil {
 		t.Fatalf("with the wrapper working a seed stores in an ungated profile: %v", err)
 	}
 	RequireFounding(r.dir, r.s)
-	err := secureenclave.StoreIdentityRootSeed(r.dir, make([]byte, 32))
+	_, err := secureenclave.StoreIdentityRootSeed(r.dir, make([]byte, 32))
 	if !errors.Is(err, secureenclave.ErrGateRequired) {
 		t.Fatalf("the refusal did not come from the requirement: %v", err)
 	}
 	if _, serr := os.Stat(filepath.Join(r.dir, "root_seed.json")); serr == nil {
 		t.Fatal("a seed was written")
 	}
-	Require(probe)
-	if err := secureenclave.StoreIdentityRootSeed(probe, make([]byte, 32)); !errors.Is(err, secureenclave.ErrGateRequired) {
+	// A profile that holds no seed yet: the same seed handed again to one
+	// that holds it changes nothing, and so writes nothing to refuse.
+	required := t.TempDir()
+	Require(required)
+	if _, err := secureenclave.StoreIdentityRootSeed(required, make([]byte, 32)); !errors.Is(err, secureenclave.ErrGateRequired) {
 		t.Fatalf("Require alone did not refuse: %v", err)
 	}
 }

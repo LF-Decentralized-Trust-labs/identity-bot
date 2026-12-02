@@ -43,7 +43,7 @@ func TestABackupGoesOnlyToAMachineItsOwnerAnchors(t *testing.T) {
 // Identity Agent, and one with none takes no backup.
 func aFoundedIdentity(t *testing.T, st *store.SQLiteStore) {
 	t.Helper()
-	if err := st.SaveIdentity(store.IdentityState{AID: "EAFoundedIdentityForTheBackupTests0000000000", PublicKey: "DKey"}); err != nil {
+	if err := store.RecordAFixtureIdentity(st, store.IdentityState{AID: "EAFoundedIdentityForTheBackupTests0000000000", PublicKey: "DKey"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -58,7 +58,7 @@ func TestOnlyAFoundedIdentityAgentTakesABackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	svc := NewService(dir, st)
+	svc := aServiceOnAPersonsDevice(dir, st)
 	if !svc.BeingFounded() {
 		t.Fatal("an Identity Agent with no identity reads as founded")
 	}

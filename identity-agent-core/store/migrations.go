@@ -1440,6 +1440,70 @@ ALTER TABLE founding_exchanges ADD COLUMN refusal TEXT NOT NULL DEFAULT '';
 ALTER TABLE founding_exchanges ADD COLUMN status_key BLOB;
 `},
 	{
+		Version:     68,
+		Description: "An alert's kind is part of what identifies it, and one presented log has one open alert against its rival",
+		SQL: `
+-- A watcher alert and a duplicity alert can otherwise share every value that
+-- identified a row, including the second they were detected in. The duplicity
+-- insert was then silently ignored, and with no duplicity alert open nothing
+-- held the identifier. The kind is now part of the identity, so the two are
+-- kept apart. So is the watcher's address, for an alert about a watcher: two
+-- watchers flagged in one check answer the same digest in the same second, and
+-- each is an alert of its own. A duplicity alert's source is not part of its
+-- identity.
+DROP INDEX IF EXISTS idx_duplicity_alerts_identity;
+DELETE FROM duplicity_alerts WHERE id NOT IN (
+    SELECT MIN(id) FROM duplicity_alerts
+     GROUP BY aid, sequence_num, our_digest, their_digest, detected_at, kind,
+              CASE WHEN kind = 'watcher' THEN COALESCE(source_url, '') ELSE '' END);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_duplicity_alerts_identity
+    ON duplicity_alerts(aid, sequence_num, our_digest, their_digest, detected_at, kind,
+                        (CASE WHEN kind = 'watcher' THEN COALESCE(source_url, '') ELSE '' END));
+
+-- Two writers in different seconds used to be able to add two open alerts for
+-- the same presented log and rival. One open alert is enough: a resolve of that
+-- one must free the log. Rows already duplicated are collapsed, keeping the
+-- oldest. Before the others go, the oldest takes what they hold: the earliest
+-- time the owner acknowledged any of them, and, when it has no evidence of its
+-- own, the evidence of the oldest row that has some.
+-- This is about a contact's fork only: alerts about watchers are not collapsed.
+INSERT OR REPLACE INTO watcher_alert_ack (alert_id, acknowledged_at)
+SELECT (SELECT MIN(k.id) FROM duplicity_alerts k
+         WHERE k.kind = 'duplicity' AND COALESCE(k.resolved, 0) = 0
+           AND k.aid = d.aid AND k.sequence_num = d.sequence_num
+           AND k.our_digest = d.our_digest AND k.their_digest = d.their_digest),
+       MIN(a.acknowledged_at)
+  FROM watcher_alert_ack a
+  JOIN duplicity_alerts d ON d.id = a.alert_id
+ WHERE d.kind = 'duplicity' AND COALESCE(d.resolved, 0) = 0
+ GROUP BY d.aid, d.sequence_num, d.our_digest, d.their_digest;
+UPDATE duplicity_alerts AS keep
+   SET evidence_json = (SELECT d.evidence_json FROM duplicity_alerts d
+                         WHERE d.kind = 'duplicity' AND COALESCE(d.resolved, 0) = 0
+                           AND d.aid = keep.aid AND d.sequence_num = keep.sequence_num
+                           AND d.our_digest = keep.our_digest AND d.their_digest = keep.their_digest
+                           AND d.evidence_json <> ''
+                         ORDER BY d.id LIMIT 1)
+ WHERE keep.kind = 'duplicity' AND COALESCE(keep.resolved, 0) = 0 AND keep.evidence_json = ''
+   AND EXISTS (SELECT 1 FROM duplicity_alerts d
+                WHERE d.kind = 'duplicity' AND COALESCE(d.resolved, 0) = 0
+                  AND d.aid = keep.aid AND d.sequence_num = keep.sequence_num
+                  AND d.our_digest = keep.our_digest AND d.their_digest = keep.their_digest
+                  AND d.evidence_json <> '');
+DELETE FROM duplicity_alerts
+ WHERE kind = 'duplicity'
+   AND COALESCE(resolved, 0) = 0
+   AND id NOT IN (
+    SELECT MIN(id) FROM duplicity_alerts
+     WHERE kind = 'duplicity' AND COALESCE(resolved, 0) = 0
+     GROUP BY aid, sequence_num, our_digest, their_digest);
+-- An acknowledgement of an alert that is gone points at nothing.
+DELETE FROM watcher_alert_ack WHERE alert_id NOT IN (SELECT id FROM duplicity_alerts);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_duplicity_alerts_open_fork
+    ON duplicity_alerts(aid, sequence_num, our_digest, their_digest)
+    WHERE kind = 'duplicity' AND COALESCE(resolved, 0) = 0;
+`},
+	{
 		Version:     69,
 		Description: "An owner's device keeps what it approved a machine to restore, so it learns the outcome after it restarts",
 		SQL: `

@@ -33,6 +33,11 @@ import (
 // data directory, restored to the same relative path.
 const FileSectionPrefix = "file:"
 
+// SetAsideByARestoreDir is the directory, in the data directory, where what a
+// machine's own root seed made is kept while a restore that replaced that
+// seed can still be put back.
+const SetAsideByARestoreDir = "set-aside-by-a-restore"
+
 // skipReason says why a path is not carried, or "" when it is.
 //
 // Written as one function so the whole policy is readable in one place. Every
@@ -55,6 +60,13 @@ func skipReason(rel string) string {
 	if strings.HasPrefix(slashed, snapshotPrefix) || strings.HasPrefix(slashed, restoringPrefix) ||
 		strings.Contains(slashed, "/"+snapshotPrefix) || strings.Contains(slashed, "/"+restoringPrefix) {
 		return "this agent's own working copy, being written right now or left by a run that died"
+	}
+
+	// What a machine's own seed made, set aside while a restore that replaced
+	// that seed can still be put back. It belongs to the machine and to a
+	// seed that is not the identity's.
+	if slashed == SetAsideByARestoreDir || strings.HasPrefix(slashed, SetAsideByARestoreDir+"/") {
+		return "what this machine's replaced seed made, set aside until its restore is live or put back"
 	}
 
 	// A write in progress, or a copy left by one that stopped part way. It is
@@ -84,6 +96,24 @@ func skipReason(rel string) string {
 		// sealed to this device's hardware, and a restore onto new hardware
 		// must not depend on the old device's secure element.
 		return "captured as root_seed, unwrapped"
+	}
+	if slashed == "secureenclave/root_seed.origin" {
+		// The record of where this device's root seed came from: a 24-word
+		// phrase, a phrase an earlier version was handed, or the machine's
+		// own. It is a fact of how the seed reached this device, written by
+		// the act that stored it (ADR-029 Amendment 10). A restore stores the
+		// seed by its own act and records it then; a copy from the archive
+		// would say how the seed reached the device that wrote it.
+		return "not carried: where the root seed came from is recorded by the act that stores it"
+	}
+	if strings.HasPrefix(slashed, "secureenclave/recovery_phrase") {
+		// The recovery words a device holds until its person has written
+		// them down, and the words an identity is moving to. They are wrapped
+		// for this device alone, so a copy opens nowhere else, and a restored
+		// device that found one could not read the words it seemed to hold.
+		// The words are what a person keeps: a backup is opened with them and
+		// never carries them.
+		return "not carried: the recovery words held here are wrapped for this device alone"
 	}
 	if strings.HasPrefix(slashed, "local-owner-secret") {
 		// What makes a request from this computer the owner's, for one start of

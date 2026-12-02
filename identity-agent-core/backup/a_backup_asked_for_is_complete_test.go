@@ -20,7 +20,7 @@ func TestABackupAskedForStraightAfterAnotherIsStillFull(t *testing.T) {
 	}
 	aFoundedIdentity(t, st)
 	defer st.Close()
-	svc := NewService(dir, st)
+	svc := aServiceOnAPersonsDevice(dir, st)
 	tiers := []string{TierCritical, TierImportant}
 
 	first, err := svc.ExportWithSeed(testMnemonic, "", "", "", tiers)
@@ -54,7 +54,7 @@ func TestABackupAskedForBetweenScheduledRunsChangesNothingADestinationSees(t *te
 	}
 	aFoundedIdentity(t, st)
 	defer st.Close()
-	svc := NewService(dir, st)
+	svc := aServiceOnAPersonsDevice(dir, st)
 	dest := t.TempDir()
 	cfg, _ := svc.LoadConfig()
 	cfg.Enabled = true
@@ -127,7 +127,7 @@ func TestAFailedBackupAskedForIsNotABackupRunThatFailed(t *testing.T) {
 	}
 	aFoundedIdentity(t, st)
 	defer st.Close()
-	svc := NewService(dir, st)
+	svc := aServiceOnAPersonsDevice(dir, st)
 	// No words, no seed and nobody to seal to: no archive can be made.
 	if _, err := svc.ExportWithSeed("", "", "", "", nil); err == nil {
 		t.Fatal("an archive nobody could open was made")

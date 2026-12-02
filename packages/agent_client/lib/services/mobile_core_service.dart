@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'backend_process_service.dart';
@@ -229,30 +228,6 @@ class MobileCoreService {
       await Future.delayed(const Duration(milliseconds: 200));
     }
     return false;
-  }
-
-  Future<void> storeIdentity({
-    required String aid,
-    required String publicKey,
-    String? nextKeyDigest,
-    int eventCount = 1,
-  }) async {
-    final response = await _http.post(
-      Uri.parse('$baseUrl/api/store/identity'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'aid': aid,
-        'public_key': publicKey,
-        if (nextKeyDigest != null) 'next_key_digest': nextKeyDigest,
-        'event_count': eventCount,
-      }),
-    );
-
-    if (response.statusCode != 201) {
-      final body = jsonDecode(response.body);
-      throw Exception(
-          body['error'] ?? 'Store identity failed: ${response.statusCode}');
-    }
   }
 
   void dispose() {

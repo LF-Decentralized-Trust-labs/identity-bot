@@ -44,7 +44,7 @@ func (m *mockRemoteBackend) List(ctx context.Context, prefix string) ([]string, 
 
 func TestServiceCloudPushUsesEncryptedBytes(t *testing.T) {
 	dir := t.TempDir()
-	svc := NewService(dir, nil)
+	svc := aServiceOnAPersonsDevice(dir, nil)
 	credID, err := svc.SaveDestinationCredentials(RemoteCredentialSecrets{
 		AccessKey: "key",
 		SecretKey: "secret",

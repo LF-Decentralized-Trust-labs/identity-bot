@@ -70,8 +70,9 @@ func backupSigningKeyFromSeed(rootSeed []byte) (ed25519.PrivateKey, error) {
 //
 // Two machines hold a root seed and they are not the same thing. On a device
 // its owner carries, it is derived from the recovery words, so those words
-// reproduce it. On a paired machine it is minted on the spot and random —
-// ensureRootSeed says so plainly: "there is no phrase for it".
+// reproduce it. On a machine that waits to be owned it is made at the
+// machine's first start and random, and MakeThisMachinesOwnSeed says so
+// plainly: "there is no phrase for it".
 //
 // Both are 64 bytes and neither says which it is, which is how every scheduled
 // backup a paired machine took came to be marked as though the owner's words
@@ -84,6 +85,16 @@ const (
 	// SeedFromPhrase means the recovery words reproduce this seed, so an
 	// archive marked with it can be checked by whoever holds them.
 	SeedFromPhrase = "phrase"
+	// SeedFromATwentyFourWordPhrase means the recovery words reproduce this
+	// seed and are 24 words: the seed was handed to this version, which
+	// takes only a 24-word phrase's, or a restore opened with the 24 words
+	// that make it stored it or found it stored, or those words were given to
+	// this device to hold, or found held here at start. A restore never
+	// writes this record from an archive. SeedFromPhrase is what an earlier
+	// version wrote, when a phrase could be 12 words, and says nothing of the
+	// count; a backup only 12 words would open is opened by nothing this
+	// version runs.
+	SeedFromATwentyFourWordPhrase = "phrase-24"
 	// SeedIsDeviceLocal means this seed was minted here and belongs to no
 	// identity. Nobody's words reproduce it.
 	SeedIsDeviceLocal = "device"
@@ -95,9 +106,9 @@ func seedOriginPath(dataDir string) string {
 
 // RecordSeedOrigin writes down where this machine's root seed came from.
 func RecordSeedOrigin(dataDir, origin string) error {
-	if origin != SeedFromPhrase && origin != SeedIsDeviceLocal {
-		return fmt.Errorf("a seed origin is %q or %q, not %q",
-			SeedFromPhrase, SeedIsDeviceLocal, origin)
+	if origin != SeedFromPhrase && origin != SeedFromATwentyFourWordPhrase && origin != SeedIsDeviceLocal {
+		return fmt.Errorf("a seed origin is %q, %q or %q, not %q",
+			SeedFromPhrase, SeedFromATwentyFourWordPhrase, SeedIsDeviceLocal, origin)
 	}
 	if err := os.MkdirAll(filepath.Dir(seedOriginPath(dataDir)), 0o700); err != nil {
 		return err
@@ -119,7 +130,38 @@ func SeedCameFromAPhrase(dataDir string) bool {
 	if err != nil {
 		return false
 	}
-	return strings.TrimSpace(string(raw)) == SeedFromPhrase
+	origin := strings.TrimSpace(string(raw))
+	return origin == SeedFromPhrase || origin == SeedFromATwentyFourWordPhrase
+}
+
+// SeedIsKnownToComeFromTwentyFourWords reports whether the record of where
+// this device's root seed came from says a 24-word recovery phrase made it
+// (SeedFromATwentyFourWordPhrase), so a fresh device given those words opens
+// what this device backs up.
+func SeedIsKnownToComeFromTwentyFourWords(dataDir string) bool {
+	raw, err := os.ReadFile(seedOriginPath(dataDir))
+	return err == nil && strings.TrimSpace(string(raw)) == SeedFromATwentyFourWordPhrase
+}
+
+// RecordThatTwentyFourWordsMakeTheSeed records that the stored seed is a
+// 24-word phrase's, where the record says a phrase made it, or where there is
+// no record and the seed's envelope does not say it is the machine's own. The
+// caller has just checked that 24 words make the stored seed. A seed recorded
+// as a machine's own is left as it is recorded.
+func RecordThatTwentyFourWordsMakeTheSeed(dataDir string) error {
+	seedStoreMu.Lock()
+	defer seedStoreMu.Unlock()
+	if !ARootSeedIsStored(dataDir) {
+		return nil
+	}
+	if _, err := os.Stat(seedOriginPath(dataDir)); err == nil {
+		if !SeedCameFromAPhrase(dataDir) {
+			return nil
+		}
+	} else if !thisSeedIsRecordedAsAPersons(dataDir) {
+		return nil
+	}
+	return RecordSeedOrigin(dataDir, SeedFromATwentyFourWordPhrase)
 }
 
 // BackupSigningPublicKeyFromSeed is the backup signing key a root seed

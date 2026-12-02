@@ -2,6 +2,8 @@ package server
 
 import (
 	"encoding/json"
+	"identity-agent-core/devicekind"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -34,10 +36,18 @@ func exportServer(t *testing.T, dir string) *CoreServer {
 			key = verkeyOf(derived)
 		}
 	}
-	if err := ds.SaveIdentity(store.IdentityState{AID: "EAnIdentityThatTakesBackups0000000000000000", PublicKey: key}); err != nil {
+	if err := store.RecordAFixtureIdentity(ds, store.IdentityState{AID: "EAnIdentityThatTakesBackups0000000000000000", PublicKey: key}); err != nil {
 		t.Fatal(err)
 	}
-	return &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds}
+	// A person's device: where it holds the seed its person's recovery words
+	// produce, that seed makes its identity's key, it is recorded as a 24-word
+	// phrase's, and its backups are ones the words open.
+	if secureenclave.ARootSeedIsStored(dir) {
+		if err := secureenclave.RecordSeedOrigin(dir, secureenclave.SeedFromATwentyFourWordPhrase); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return &CoreServer{kind: devicekind.PersonsDevice, localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds}
 }
 
 // Taking a backup must not require anybody to hand over their recovery phrase.
@@ -63,7 +73,8 @@ func TestARootDeviceBacksUpWithoutBeingGivenAPhrase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := secureenclave.StoreDeviceLocalSeed(dir, seed); err != nil {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	if _, err := secureenclave.StoreIdentityRootSeed(dir, seed); err != nil {
 		t.Fatalf("store root seed: %v", err)
 	}
 	s := exportServer(t, dir)
@@ -87,7 +98,8 @@ func TestARootDeviceBacksUpWithoutBeingGivenAPhrase(t *testing.T) {
 func TestWhatItWroteOpensWithTheOwnersPhrase(t *testing.T) {
 	dir := t.TempDir()
 	seed, _ := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
-	if err := secureenclave.StoreDeviceLocalSeed(dir, seed); err != nil {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	if _, err := secureenclave.StoreIdentityRootSeed(dir, seed); err != nil {
 		t.Fatal(err)
 	}
 	s := exportServer(t, dir)
@@ -129,6 +141,11 @@ func TestADeviceWithNoWayInRefusesToWriteAnArchive(t *testing.T) {
 // Removing the requirement must not remove the capability.
 func TestAPhraseIsStillHonouredWhenOneIsGiven(t *testing.T) {
 	dir := t.TempDir()
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	seed, _ := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
+	if _, err := secureenclave.StoreIdentityRootSeed(dir, seed); err != nil {
+		t.Fatal(err)
+	}
 	s := exportServer(t, dir)
 
 	body := `{"mnemonic":"` + sealTestMnemonic + `","dest_path":"out.iab"}`

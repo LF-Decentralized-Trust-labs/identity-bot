@@ -6,8 +6,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"identity-agent-core/devicekind"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/recovery"
+	"identity-agent-core/secureenclave"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -76,7 +78,12 @@ func (c *twoCores) openRequester(t *testing.T) *CoreServer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: c.dir, DataStore: rds, EventHub: NewEventHub()}
+	// A machine with a root seed of its own, which does not make the
+	// identity's key: that key is on the device.
+	if _, err := secureenclave.MakeThisMachinesOwnSeed(c.dir); err != nil {
+		t.Fatal(err)
+	}
+	r := &CoreServer{kind: devicekind.Machine, localOwnerSecret: testOwnerSecret, DataDir: c.dir, DataStore: rds, EventHub: NewEventHub()}
 	r.KeriDriver = keriengine.New()
 	r.engineSigns()
 	r.reloadIdentityIntoDriver()

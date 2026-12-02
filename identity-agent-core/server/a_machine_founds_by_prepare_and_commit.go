@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"identity-agent-core/devicekind"
 	"io"
 	"log"
 	"net/http"
@@ -148,13 +149,19 @@ func foundingKeysOf(root []byte, path backup.OwnKeyPath) (key, next, pqDigest st
 // handlePairingBegin offers the keys this machine will found with, and begins
 // an exchange. Asked again, it returns the same offer, after a restart too.
 func (s *CoreServer) handlePairingBegin(w http.ResponseWriter, r *http.Request) {
+	// A machine offers the keys it would be founded with. A person's device
+	// is never offered to be owned, and neither is a front end.
+	if s.refuseUnlessThisIs(w, devicekind.Machine, "offering this Identity Agent to be owned") {
+		return
+	}
 	if s.refuseAFoundingWhileRestoring(w) {
 		return
 	}
 	if err := s.refuseIfAlreadyPaired(w); err != nil {
 		return
 	}
-	// Before a root seed is made or an index allocated.
+	// Before an index is allocated. The root seed is read, never made here: a
+	// machine that waits to be owned made its own when it first started.
 	if s.refuseIfThisComputerMayNotFound(w) {
 		return
 	}
@@ -172,7 +179,7 @@ func (s *CoreServer) handlePairingBegin(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	rootSeed, err := ensureRootSeed(s.DataDir)
+	rootSeed, err := storedRootSeed(s.DataDir)
 	if err != nil {
 		if refuseIfRootSeedRefused(w, err) {
 			return
@@ -608,7 +615,7 @@ func (s *CoreServer) buildTheFounding(ex *store.FoundingExchange, offer pairingB
 	if err != nil {
 		return nil, "", "", err
 	}
-	root, err := ensureRootSeed(s.DataDir)
+	root, err := storedRootSeed(s.DataDir)
 	if err != nil {
 		return nil, "", "", err
 	}
@@ -828,13 +835,25 @@ func (s *CoreServer) commitThePreparedBytes(ex *store.FoundingExchange, ownerKEL
 		DerivationIndex: ex.DerivationIndex, KeyGeneration: 0, FoundingSalt: ex.Salt,
 	}
 	_, err = c.Commit("", ex.PreparedEvent, []string{ex.PreparedSignature}, func(k drivers.KELKeep) error {
-		return s.DataStore.CommitFoundingExchange(ex.ID, store.EventRecord{
+		event := store.EventRecord{
 			AID: ev.Identifier, SequenceNumber: 0, EventType: "icp", EventJSON: string(ex.PreparedEvent),
 			PublicKey: ev.Keys[0], NextKeyDigest: nextDigest, Timestamp: now,
 			RawBytesB64: base64.StdEncoding.EncodeToString(ex.PreparedEvent), CesrSignature: k.Signature,
 			Signatures: k.Signatures,
-		}, identity, ownerKEL)
+		}
+		// The founded identity's record is its first: written behind the
+		// proof that this machine's root seed makes the founding's key, at
+		// the exchange's index and through its salt.
+		proof, err := s.proofThisSeedMakes(ev.Identifier, []drivers.SignedEventBytes{
+			{RawB64: event.RawBytesB64, Sigs: event.ControllerSignatures()}}, ownKeyPathOf(&identity))
+		if err != nil {
+			return err
+		}
+		return s.DataStore.CommitFoundingExchange(ex.ID, event, identity, ownerKEL, proof)
 	})
+	if err == nil {
+		s.anIdentityWasRecorded()
+	}
 	return err
 }
 
@@ -1206,7 +1225,7 @@ func (s *CoreServer) aKeptExchangeChecksOut(ex *store.FoundingExchange) error {
 			return err
 		}
 	}
-	root, err := ensureRootSeed(s.DataDir)
+	root, err := storedRootSeed(s.DataDir)
 	if err != nil {
 		return fmt.Errorf("%w: the root seed cannot be read: %v", errCouldNotCheck, err)
 	}

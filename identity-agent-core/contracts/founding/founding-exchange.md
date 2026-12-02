@@ -18,7 +18,7 @@ checked independently by `../check_founding_salt_key_vectors.py`. Both need the
 
 One JSON object whose every value is a string, keys sorted, no whitespace.
 `<`, `>` and `&` are written as themselves. U+2028 and U+2029 are written as
-the six-character escapes ` ` and ` `. The quotation mark and the
+the six-character escapes `\u2028` and `\u2029`. The quotation mark and the
 backslash are `\"` and `\\`; control characters below U+0020 are `\b`, `\f`,
 `\n`, `\r` or `\t` where those exist and `\u00XX` in lower-case hex otherwise.
 Every other character is itself, in UTF-8. A value that is not valid UTF-8 is

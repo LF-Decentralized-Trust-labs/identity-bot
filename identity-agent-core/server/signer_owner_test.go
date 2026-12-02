@@ -29,7 +29,7 @@ func orgServer(t *testing.T) (*CoreServer, string) {
 	}
 	t.Cleanup(func() { ds.Close() })
 	// The org's own identity — what the agent would wrongly fall back to.
-	if err := ds.SaveIdentity(store.IdentityState{
+	if err := store.RecordAFixtureIdentity(ds, store.IdentityState{
 		AID:       "EORGITSELF",
 		PublicKey: "DORGOWNKEY",
 	}); err != nil {

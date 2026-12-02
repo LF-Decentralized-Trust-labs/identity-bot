@@ -2,6 +2,9 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"identity-agent-core/store"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -27,6 +30,37 @@ func breakGlassOn(t *testing.T) {
 	prior := recovery.RootAIDRotationEnabled
 	recovery.RootAIDRotationEnabled = true
 	t.Cleanup(func() { recovery.RootAIDRotationEnabled = prior })
+}
+
+// movesTheIdentityRecordAsOnlyATestDoes is a store that lets the new root
+// beside an old one take the old root's place in the identity record, which
+// the store itself refuses: a record is first written only behind proof that
+// the device's root seed makes its key, and its identifier never changes.
+//
+// That route is switched off (recovery.RootAIDRotationEnabled), and stays off
+// until it writes its new root through that proof. These tests switch it on
+// to keep what it does to the two key logs tested, and stand in for the one
+// step it cannot take yet with the replacement only a test binary can make
+// (store.RecordAFixtureIdentity). With the store as it ships the route
+// cannot finish even switched on:
+// TestTheNewRootBesideAnOldOneCannotTakeTheIdentityRecord.
+type movesTheIdentityRecordAsOnlyATestDoes struct{ store.Store }
+
+func (m movesTheIdentityRecordAsOnlyATestDoes) SaveIdentity(state store.IdentityState) error {
+	err := m.Store.SaveIdentity(state)
+	if errors.Is(err, store.ErrIdentifierMayNotChange) {
+		return store.RecordAFixtureIdentity(m.Store, state)
+	}
+	return err
+}
+
+// theSQLiteStoreOf is s's store as the SQLite store it is, through the
+// stand-in above where a test put one over it.
+func theSQLiteStoreOf(s *CoreServer) *store.SQLiteStore {
+	if m, ok := s.DataStore.(movesTheIdentityRecordAsOnlyATestDoes); ok {
+		return m.Store.(*store.SQLiteStore)
+	}
+	return s.DataStore.(*store.SQLiteStore)
 }
 
 type brokenGlass struct {
@@ -79,6 +113,7 @@ func aRootToBreakGlassWith(t *testing.T, opt breakGlassSetup) *brokenGlass {
 	t.Helper()
 	breakGlassOn(t)
 	s := appHeldCore(t)
+	s.DataStore = movesTheIdentityRecordAsOnlyATestDoes{s.DataStore}
 	if opt.core != nil {
 		opt.core(s)
 	}
@@ -129,6 +164,26 @@ func aRootToBreakGlassWith(t *testing.T, opt breakGlassSetup) *brokenGlass {
 
 func (b *brokenGlass) rotate(t *testing.T) (int, map[string]any) {
 	return call(t, b.s, b.s.handleRecoveryRootAIDRotation, "/api/recovery/root-aid-rotation", b.req)
+}
+
+// The new root beside an old one is switched off, and with the store as it
+// ships it cannot take the old root's place in the identity record even
+// switched on: an identity record is first written only behind proof that the
+// device's root seed makes its key, and its identifier never changes. The
+// identity this Identity Agent holds stays the old root.
+func TestTheNewRootBesideAnOldOneCannotTakeTheIdentityRecord(t *testing.T) {
+	b := aRootToBreakGlassOn(t)
+	b.s.DataStore = b.s.DataStore.(movesTheIdentityRecordAsOnlyATestDoes).Store
+	code, out := b.rotate(t)
+	if code == http.StatusOK {
+		t.Fatalf("the new root took the identity record: %v", out)
+	}
+	if !strings.Contains(fmt.Sprint(out), "identifier does not change") {
+		t.Fatalf("refused for another reason: %d %v", code, out)
+	}
+	if own, _ := b.s.DataStore.GetIdentity(); own == nil || own.AID != b.oldAID {
+		t.Fatalf("the identity held is now %+v, not the old root %s", own, b.oldAID)
+	}
 }
 
 func TestBreakGlassRotationLogsAreWritten(t *testing.T) {

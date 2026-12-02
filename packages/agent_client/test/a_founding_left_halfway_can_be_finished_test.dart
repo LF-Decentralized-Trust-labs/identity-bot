@@ -37,7 +37,7 @@ void main() {
   // The BIP39 seed of a phrase: the founding is checked against what that
   // phrase makes (key 0, a commitment to key 1).
   final seed = Bip39.mnemonicToSeed(
-      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art'
           .split(' '));
   final key = KeyManager.publicKeyAt(seed, 0);
   final next = KeyManager.publicKeyAt(seed, 1);

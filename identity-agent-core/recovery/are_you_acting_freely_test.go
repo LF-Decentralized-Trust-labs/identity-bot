@@ -134,7 +134,7 @@ func TestBothMeansBoth(t *testing.T) {
 
 func TestAChosenPolicySurvivesAndABadOneIsNeverStored(t *testing.T) {
 	dir := t.TempDir()
-	svc := NewService(dir, nil, nil)
+	svc := aServiceOnAPersonsDevice(dir, nil, nil)
 
 	if p := svc.LoadDuressPolicy(); p.Protection != DuressNone {
 		t.Fatalf("a fresh identity already has protection %q", p.Protection)
@@ -183,7 +183,7 @@ func TestRequiringPeopleWhoCannotAnswerIsRefused(t *testing.T) {
 	}
 
 	// And it is not stored either, so it cannot arrive by another route.
-	svc := NewService(t.TempDir(), nil, nil)
+	svc := aServiceOnAPersonsDevice(t.TempDir(), nil, nil)
 	if err := svc.SaveDuressPolicy(DuressPolicy{
 		Protection: DuressTrustedContacts,
 		Contacts:   []TrustedContact{{AID: "EA"}},
@@ -243,7 +243,7 @@ func TestTheChosenPolicyActuallyReachesAnArchive(t *testing.T) {
 	// it, and it was absent from every archive: the one place a recovering
 	// device can learn it.
 	dir := t.TempDir()
-	svc := NewService(dir, nil, nil)
+	svc := aServiceOnAPersonsDevice(dir, nil, nil)
 	if err := svc.SaveDuressPolicy(DuressPolicy{
 		Protection: DuressWait, WaitHours: 72,
 	}); err != nil {

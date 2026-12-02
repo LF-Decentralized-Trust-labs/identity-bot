@@ -66,7 +66,7 @@ class _Reads extends TheKeyStateThisDeviceReads {
 void main() {
   const agent = 'https://my-agent.example.org';
   final phrase = Bip39.mnemonicToSeed(
-      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art'
           .split(' '));
 
   setUp(() => PostQuantumCodes.useAssignedCodesInATest(true));

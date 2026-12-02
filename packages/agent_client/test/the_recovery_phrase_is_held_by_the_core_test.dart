@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:agent_client/crypto/bip39.dart';
 import 'package:agent_client/services/profile_scope.dart';
 import 'package:agent_client/services/root_seed_handoff.dart';
 import 'package:agent_client/services/secure_key_store.dart';
@@ -10,7 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:test/test.dart';
 
 const _phrase =
-    'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+    'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art';
 const _core = 'http://127.0.0.1:5050';
 
 /// A core, as far as the phrase routes go. [refuse] answers every route with the
@@ -49,6 +50,16 @@ class _FakeCore {
             }
             final body = jsonDecode(req.body) as Map;
             final phrase = body['phrase'] as String;
+            // As the core answers: a recovery phrase is 24 words.
+            if (phrase.split(' ').length != 24) {
+              return http.Response(
+                  jsonEncode({
+                    'error': 'These words are not a recovery phrase',
+                    'details': 'a recovery phrase is 24 lowercase words, single-spaced',
+                    'code': 'not_a_recovery_phrase'
+                  }),
+                  400);
+            }
             if (held != null && held != phrase && body['replace'] != true) {
               return _aDifferentPhraseIsHeld();
             }
@@ -121,6 +132,23 @@ void main() {
     expect(await SecureKeyStore.loadMnemonic(), _phrase.split(' '));
     expect(core.held, _phrase);
     expect(await legacy.readAll(), isEmpty);
+  });
+
+  test(
+      'the twelve words an earlier version left are said to be so, and stay '
+      'where they are', () async {
+    const twelve =
+        'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+    FlutterSecureStorage.setMockInitialValues({'agent_mnemonic': twelve});
+    final core = _FakeCore();
+    SecureKeyStore.holdPhraseWith(
+        CorePhraseHolder(baseUrl: _core, client: core.client));
+
+    await expectLater(SecureKeyStore.loadMnemonic(),
+        throwsA(isA<AnEarlierVersionsTwelveWords>()));
+    expect(core.held, isNull);
+    expect(await legacy.read(key: 'agent_mnemonic'), twelve,
+        reason: 'the only copy of the words is not destroyed');
   });
 
   test(
@@ -205,7 +233,7 @@ void main() {
   test('moving the profile-scoped phrase leaves a different unscoped one alone',
       () async {
     final scoped = await ProfileScope.key('mnemonic');
-    final other = _phrase.replaceFirst('about', 'above');
+    final other = _phrase.replaceFirst(RegExp(r'art$'), 'arm');
     FlutterSecureStorage.setMockInitialValues(
         {scoped: _phrase, 'agent_mnemonic': other});
     final core = _FakeCore();
@@ -280,7 +308,7 @@ void migrationSafety() {
   test('an old phrase that differs from the one the core holds is not deleted',
       () async {
     FlutterSecureStorage.setMockInitialValues({'agent_mnemonic': _phrase});
-    final core = _FakeCore()..held = _phrase.replaceFirst('about', 'above');
+    final core = _FakeCore()..held = _phrase.replaceFirst(RegExp(r'art$'), 'arm');
     SecureKeyStore.holdPhraseWith(
         CorePhraseHolder(baseUrl: _core, client: core.client));
     expect(await SecureKeyStore.migrateLegacyMnemonic(), isFalse);
@@ -300,7 +328,7 @@ void migrationSafety() {
   });
 }
 
-const _movingTo = 'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong';
+const _movingTo = 'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote';
 
 /// The core's answer to a different phrase held, as the core gives it.
 http.Response _aDifferentPhraseIsHeld() => http.Response(
@@ -437,7 +465,7 @@ void phraseBeingMovedTo() {
       () async {
     final key = await ProfileScope.key('mnemonic_moving_to');
     await storage.write(key: key, value: _movingTo);
-    core.movingTo = _movingTo.replaceFirst('wrong', 'wrote');
+    core.movingTo = _movingTo.replaceFirst(RegExp(r'vote$'), 'wrote');
     await SecureKeyStore.loadPhraseMovingTo();
     expect(await storage.read(key: key), _movingTo);
   });

@@ -2,6 +2,7 @@ package recovery
 
 import (
 	"encoding/json"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"strings"
 	"testing"
 
@@ -57,7 +58,7 @@ func sealedArchiveFor(t *testing.T, mnemonics ...string) []byte {
 	for i := range machineSeed {
 		machineSeed[i] = byte(i + 7)
 	}
-	if err := secureenclave.StoreDeviceLocalSeed(dir, machineSeed); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(dir, machineSeed); err != nil {
 		t.Fatal(err)
 	}
 	pub, err := secureenclave.BackupSigningPublicKey(dir)
@@ -104,20 +105,20 @@ func TestRestoreSealedArchiveFromThePhraseAlone(t *testing.T) {
 	}
 }
 
-// A 12-word phrase (what a new identity gets) brings the identity back the same
-// way, and a phrase of any other length is refused before any key is tried.
-func TestRestoreSealedArchiveFromATwelveWordPhrase(t *testing.T) {
+// A phrase of any length but 24 is refused before any key is tried, among
+// them twelve words whose checksum matches, by the code of words that are not
+// a recovery phrase.
+func TestRestoreSealedArchiveRefusesAPhraseThatIsNotTwentyFourWords(t *testing.T) {
 	const twelve = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
-	archive := sealedArchiveFor(t, twelve)
+	archive := sealedArchiveFor(t, testMnemonic)
 
-	payload, err := RestoreFromArchive(archive, OpenRequest{Mnemonic: twelve, ExpectedWriterKey: machineSigningKeyForTest})
-	if err != nil {
-		t.Fatalf("restore from twelve words: %v", err)
+	if _, err := RestoreFromArchive(archive, OpenRequest{Mnemonic: testMnemonic, ExpectedWriterKey: machineSigningKeyForTest}); err != nil {
+		t.Fatalf("restore from its own words: %v", err)
 	}
-	if payload.Identity == nil || payload.Identity.AID != "EAtestidentityaidforsealedrestore" {
-		t.Fatalf("wrong identity restored: %+v", payload.Identity)
+	if _, err := RestoreFromArchive(archive, OpenRequest{Mnemonic: twelve, ExpectedWriterKey: machineSigningKeyForTest}); RefusalCode(err) != CodeNotARecoveryPhrase {
+		t.Fatalf("twelve words with a matching checksum: %v", err)
 	}
-	for _, n := range []int{11, 13, 15, 18, 21, 25} {
+	for _, n := range []int{11, 12, 13, 15, 18, 21, 25} {
 		bad := strings.TrimSpace(strings.Repeat("abandon ", n))
 		if _, err := RestoreFromArchive(archive, OpenRequest{Mnemonic: bad, ExpectedWriterKey: machineSigningKeyForTest}); err == nil {
 			t.Fatalf("a %d-word phrase restored the archive", n)

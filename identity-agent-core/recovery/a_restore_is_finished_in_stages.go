@@ -254,6 +254,12 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 	s.mu.Unlock()
 	s.Rotation.Forget(sessionID)
 	s.forgetSession(sessionID)
+	// The restore is live. What the act that replaced a machine's own seed
+	// set aside is given up now, and not before: until here the restore could
+	// still have been put back.
+	if s.TheRestoreIsLive != nil {
+		s.TheRestoreIsLive(sessionID)
+	}
 	// What the import replaced was kept only so an unfinished restore could
 	// be abandoned. A finished one has no use for it, and on a restore in
 	// place it is a whole copy of the identity it replaced.

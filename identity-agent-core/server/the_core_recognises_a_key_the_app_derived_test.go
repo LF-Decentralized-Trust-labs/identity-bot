@@ -4,12 +4,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"os"
 	"testing"
 
 	"identity-agent-core/drivers"
 	"identity-agent-core/keriengine"
-	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 )
 
@@ -41,7 +41,7 @@ func TestTheCoreRecognisesAKeyTheAppDerived(t *testing.T) {
 	bip39, _ := hex.DecodeString(ph.BIP39SeedHex)
 
 	dir := t.TempDir()
-	if err := secureenclave.StoreDeviceLocalSeed(dir, bip39); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(dir, bip39); err != nil {
 		t.Fatal(err)
 	}
 	ds, err := store.NewSQLiteStore(dir)
@@ -53,7 +53,7 @@ func TestTheCoreRecognisesAKeyTheAppDerived(t *testing.T) {
 
 	// At each generation the core's own key is the key the app wrote.
 	for gen, k := range ph.Keys {
-		if err := ds.SaveIdentity(store.IdentityState{AID: "EOURS", PublicKey: k.PublicKeyQB64, KeyGeneration: gen}); err != nil {
+		if err := store.RecordAFixtureIdentity(ds, store.IdentityState{AID: "EOURS", PublicKey: k.PublicKeyQB64, KeyGeneration: gen}); err != nil {
 			t.Fatal(err)
 		}
 		seed, err := s.identitySigningSeed()

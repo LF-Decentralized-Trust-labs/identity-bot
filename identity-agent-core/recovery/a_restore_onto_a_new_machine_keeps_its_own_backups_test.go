@@ -93,7 +93,7 @@ func TestARestoreOntoANewMachineLeavesItsOwnBackupsWorking(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := NewService(dirB, nil, nil).applyPayload(payload); err != nil {
+	if err := aServiceOnAPersonsDevice(dirB, nil, nil).applyPayload(payload); err != nil {
 		t.Fatal(err)
 	}
 

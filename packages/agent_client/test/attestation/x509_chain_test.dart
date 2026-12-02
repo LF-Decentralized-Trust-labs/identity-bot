@@ -203,6 +203,7 @@ void main() {
     /// accepted the certificates, their validity, and their authority to sign.
     test('the real chain passes the walk', () {
       final report = Uint8List(SnpReport.reportSize);
+      report[0x0A] = 0x03; // POLICY 0x30000: launched for production
       report.setRange(0x50, 0x50 + 64, bindReportData('a-connection'));
 
       final v = AttestationVerifier(
@@ -230,6 +231,7 @@ void main() {
       // intermediate, which breaks the signature linkage rather than the CA
       // flag — both must be refused.
       final report = Uint8List(SnpReport.reportSize);
+      report[0x0A] = 0x03; // POLICY 0x30000: launched for production
       report.setRange(0x50, 0x50 + 64, bindReportData('c'));
       final v = AttestationVerifier(
         trustedRootFingerprints: {AmdRoots.genoa},
@@ -247,6 +249,7 @@ void main() {
 
     test('an expired chain is refused', () {
       final report = Uint8List(SnpReport.reportSize);
+      report[0x0A] = 0x03; // POLICY 0x30000: launched for production
       report.setRange(0x50, 0x50 + 64, bindReportData('d'));
       final v = AttestationVerifier(
         trustedRootFingerprints: {AmdRoots.genoa},
@@ -265,6 +268,7 @@ void main() {
 
     test('a chain longer than any legitimate one is refused', () {
       final report = Uint8List(SnpReport.reportSize);
+      report[0x0A] = 0x03; // POLICY 0x30000: launched for production
       report.setRange(0x50, 0x50 + 64, bindReportData('e'));
       final v = AttestationVerifier(
         trustedRootFingerprints: {AmdRoots.genoa},

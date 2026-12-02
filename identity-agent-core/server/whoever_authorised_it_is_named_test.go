@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"identity-agent-core/store"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -221,7 +222,7 @@ func TestAGrantIsNotIssuedUnsignedWhereTheKeyIsElsewhere(t *testing.T) {
 	owner, _ := s.DataStore.GetIdentity()
 	elsewhere, _ := keri.GenerateSigner(true)
 	owner.PublicKey, _ = elsewhere.PublicKey()
-	if err := s.DataStore.SaveIdentity(*owner); err != nil {
+	if err := store.RecordAFixtureIdentity(s.DataStore, *owner); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := s.DataStore.GetEvents(owner.AID)

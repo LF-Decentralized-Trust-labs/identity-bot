@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -631,7 +632,7 @@ func TestAnIdentityComesBackThroughTheRecoveryService(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer newStore.Close()
-	svc := NewService(newDir, newStore, nil)
+	svc := aServiceOnAPersonsDevice(newDir, newStore, nil)
 
 	// Verifying must not report a split archive as broken.
 	verified, err := svc.Verify(VerifyRequest{
@@ -677,7 +678,7 @@ func TestTheServiceSaysSharesAreNeededRatherThanFailing(t *testing.T) {
 	}
 	defer newStore.Close()
 
-	_, err = NewService(newDir, newStore, nil).Verify(VerifyRequest{
+	_, err = aServiceOnAPersonsDevice(newDir, newStore, nil).Verify(VerifyRequest{
 		ArchiveB64: backup.EncodeB64(archive),
 		Mnemonic:   testPhrase,
 	})
@@ -771,7 +772,7 @@ func aMachineThatWritesBackups(t *testing.T, ownerPub []byte, fill byte) aWritte
 	for i := range seed {
 		seed[i] = fill
 	}
-	if err := secureenclave.StoreDeviceLocalSeed(dir, seed); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(dir, seed); err != nil {
 		t.Fatal(err)
 	}
 	pub, err := secureenclave.BackupSigningPublicKey(dir)

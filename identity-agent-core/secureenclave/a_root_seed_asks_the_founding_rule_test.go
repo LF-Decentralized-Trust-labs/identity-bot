@@ -48,7 +48,7 @@ func TestAProductionMacIsRefusedARootSeedAndAnIPhoneIsNot(t *testing.T) {
 	} else if !strings.Contains(err.Error(), "cannot prove") {
 		t.Fatalf("the refusal should give the founding reason: %v", err)
 	}
-	if err := StoreIdentityRootSeed(dir, theSeed()); !IsRootSeedRefusal(err) {
+	if _, err := StoreIdentityRootSeed(dir, theSeed()); !IsRootSeedRefusal(err) {
 		t.Fatalf("store: a production Mac must be refused, got %v", err)
 	}
 	if _, serr := os.Stat(rootSeedPath(dir)); !errors.Is(serr, os.ErrNotExist) {
@@ -58,7 +58,7 @@ func TestAProductionMacIsRefusedARootSeedAndAnIPhoneIsNot(t *testing.T) {
 	// An iPhone: same enclave, same wrapper, and a platform that attests.
 	r := UseFoundingVerdict(func() FoundingVerdict { return FoundingVerdict{Permitted: true, Platform: "ios"} })
 	defer r()
-	if err := StoreIdentityRootSeed(dir, theSeed()); err != nil {
+	if _, err := StoreIdentityRootSeed(dir, theSeed()); err != nil {
 		t.Fatalf("an iPhone was refused: %v", err)
 	}
 }
@@ -159,7 +159,7 @@ func TestASealedGuestWithoutItsVolumeMountedRefusesTheRootSeed(t *testing.T) {
 		t.Fatalf("want a refusal saying the sealed volume is not mounted, got %v", err)
 	}
 	dir := t.TempDir()
-	if err := StoreIdentityRootSeed(dir, theSeed()); !IsRootSeedRefusal(err) {
+	if _, err := StoreIdentityRootSeed(dir, theSeed()); !IsRootSeedRefusal(err) {
 		t.Fatalf("store: %v", err)
 	}
 	if _, serr := os.Stat(rootSeedPath(dir)); !errors.Is(serr, os.ErrNotExist) {
@@ -352,7 +352,7 @@ func TestTheDirectoryBeingWrittenIsTheOneChecked(t *testing.T) {
 	if err := CheckRootSeedMayLiveHere("/srv/data"); !IsRootSeedRefusal(err) {
 		t.Fatalf("a data directory off the volume was allowed: %v", err)
 	}
-	if err := StoreIdentityRootSeed("/srv/data", theSeed()); !IsRootSeedRefusal(err) {
+	if _, err := StoreIdentityRootSeed("/srv/data", theSeed()); !IsRootSeedRefusal(err) {
 		t.Fatalf("store off the volume: %v", err)
 	}
 }

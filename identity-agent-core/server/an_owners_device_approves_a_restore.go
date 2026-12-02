@@ -108,6 +108,14 @@ type restoreConsent struct {
 	// holds no address for the identity, so it could not ask whether the
 	// identity still answers there: the person must say it has stopped.
 	RunningNotChecked bool `json:"running_not_checked,omitempty"`
+	// MeasurementNotChecked is that a development build accepted the
+	// machine's measurement without its being on this device's list,
+	// because the report chained to the hardware vendor and carries the
+	// debug marker (checkTheReportFully decides it). A report the development
+	// root signed is accepted only at the development measurement, which is
+	// a check, so it never sets this. Never set in a production build, which
+	// refuses (measurement_not_accepted).
+	MeasurementNotChecked bool `json:"measurement_not_checked,omitempty"`
 }
 
 func (s *CoreServer) handleRestoreLook(w http.ResponseWriter, r *http.Request) {
@@ -164,7 +172,7 @@ func (s *CoreServer) lookAtARestore(code string) (*restoreLook, *restoreConsent,
 
 	// The rest of step 2: the machine, before anything about the identity is
 	// asked of anybody.
-	report, err := checkTheReport(offer.Attestation,
+	report, measurementNotChecked, err := checkTheReportFully(offer.Attestation,
 		secureenclave.BindReportData(iacrypto.RestoreReportValue(binding, nonce)),
 		s.acceptableMeasurement, s.verifySNPChain, s.minimumTCB)
 	if err != nil {
@@ -275,6 +283,7 @@ func (s *CoreServer) lookAtARestore(code string) (*restoreLook, *restoreConsent,
 		ChangedAfter: changedAfter, MachineOrigin: origin, Measurement: report.MeasurementHex(), MatchNumber: match,
 		DevelopmentOnly: report.DebugAllowed(),
 	}
+	consent.MeasurementNotChecked = measurementNotChecked
 	if _, has := s.minimumTCB(report.Measurement); !has {
 		consent.FirmwareNotChecked = true
 	}

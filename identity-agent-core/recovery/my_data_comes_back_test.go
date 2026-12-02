@@ -3,6 +3,8 @@ package recovery
 import (
 	"bytes"
 	"encoding/json"
+	"identity-agent-core/devicekind"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,7 +38,7 @@ func anAgentWithRealDataInIt(t *testing.T) (dir string, st *store.SQLiteStore, s
 	for i := range seed {
 		seed[i] = byte(i + 1)
 	}
-	if err := secureenclave.StoreDeviceLocalSeed(dir, seed); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(dir, seed); err != nil {
 		t.Fatalf("seed the device: %v", err)
 	}
 	// A device its owner carries derives its root seed from the recovery
@@ -53,7 +55,7 @@ func anAgentWithRealDataInIt(t *testing.T) (dir string, st *store.SQLiteStore, s
 	}
 	t.Cleanup(func() { st.Close() })
 
-	if err := st.SaveIdentity(store.IdentityState{
+	if err := store.RecordAFixtureIdentity(st, store.IdentityState{
 		AID:             "EMyIdentityThatMustSurvive",
 		PublicKey:       "DMyKey",
 		DerivationIndex: 0,
@@ -113,7 +115,7 @@ func restoreOntoAnotherDevice(t *testing.T, oldDir string, oldStore *store.SQLit
 	if err != nil {
 		t.Fatalf("the archive did not open on the new device: %v", err)
 	}
-	svc := &Service{DataDir: newDir, Store: newStore}
+	svc := &Service{DataDir: newDir, Store: newStore, Kind: devicekind.PersonsDevice}
 	if err := svc.applyPayload(payload); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
@@ -163,7 +165,7 @@ func TestMyDataComesBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the archive did not open on the new device: %v", err)
 	}
-	svc := &Service{DataDir: newDir, Store: newStore}
+	svc := &Service{DataDir: newDir, Store: newStore, Kind: devicekind.PersonsDevice}
 	if err := svc.applyPayload(payload); err != nil {
 		t.Fatalf("restore: %v", err)
 	}

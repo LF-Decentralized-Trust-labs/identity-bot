@@ -299,7 +299,7 @@ func newWitness() *aWitness {
 
 func (w *aWitness) installOn(t *testing.T, s *CoreServer) {
 	t.Helper()
-	sq := s.DataStore.(*store.SQLiteStore)
+	sq := theSQLiteStoreOf(s)
 	s.WitnessService = witness.NewService(witness.NewSQLiteStore(sq.DB()), sq, s.KeriDriver, witness.BackendDesktop)
 	s.DataStore.SaveContact(store.ContactRecord{AID: "EWitness0", OobiURL: "http://w0.test", Status: "active", IsWitness: true})
 	s.WitnessService.Store.SaveContactMeta(witness.ContactMeta{ContactAID: "EWitness0", WitnessKey: w.name, IsCommercial: true})

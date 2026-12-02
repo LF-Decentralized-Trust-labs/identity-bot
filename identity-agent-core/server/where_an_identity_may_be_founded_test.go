@@ -139,12 +139,6 @@ func TestEveryWayAnIdentityCanBeginIsRefusedOnAMachineThatMayNotFound(t *testing
 			call: (*CoreServer).handleHybridInception,
 		},
 		{
-			what:   "storing an identity somebody else made",
-			method: http.MethodPost, path: "/api/store/identity",
-			body: `{"aid":"EWHATEVER","public_key":"D1"}`,
-			call: (*CoreServer).handleStoreIdentity,
-		},
-		{
 			// The more consequential half of that pair: it writes the event into
 			// this machine's key log AND publishes it to the witnesses.
 			what:   "storing an inception event",

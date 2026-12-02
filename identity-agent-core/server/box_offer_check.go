@@ -105,5 +105,10 @@ func CheckBoxOfferBeforeSigning(offer BoxOffer, measurementIsAllowed func(measur
 		return fmt.Errorf("%w: this machine was started in a state where its memory can be "+
 			"inspected, so nothing it holds is private", ErrOfferUnverified)
 	}
+	// This check accepts no debuggable machine in any build, so the launch
+	// settings it accepts are production's.
+	if err := report.LaunchSettingsRefused(false); err != nil {
+		return fmt.Errorf("%w: %v", ErrOfferUnverified, err)
+	}
 	return nil
 }

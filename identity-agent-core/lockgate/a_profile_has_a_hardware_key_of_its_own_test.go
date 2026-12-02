@@ -29,7 +29,7 @@ func TestAProfilesGateKeyAndSeedAreWrappedUnderItsOwnHardwareKey(t *testing.T) {
 		if err := s.Found(); err != nil {
 			t.Fatal(err)
 		}
-		if err := secureenclave.StoreIdentityRootSeed(dir, bytes.Repeat([]byte{7}, 32)); err != nil {
+		if _, err := secureenclave.StoreIdentityRootSeed(dir, bytes.Repeat([]byte{7}, 32)); err != nil {
 			t.Fatal(err)
 		}
 		return s, dir
@@ -143,7 +143,7 @@ func TestAnEditedGateRecordCannotPointAProfileAtAnotherProfilesKey(t *testing.T)
 		t.Fatalf("open, with the record edited, the profile is %q, want profile-a", got)
 	}
 	// What gets stored is under profile A's key, not B's.
-	if err := secureenclave.StoreIdentityRootSeed(dir, bytes.Repeat([]byte{7}, 32)); err != nil {
+	if _, err := secureenclave.StoreIdentityRootSeed(dir, bytes.Repeat([]byte{7}, 32)); err != nil {
 		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(filepath.Join(dir, "secureenclave", "root_seed.key"))
@@ -160,7 +160,7 @@ func TestAnEditedGateRecordCannotPointAProfileAtAnotherProfilesKey(t *testing.T)
 		t.Fatalf("locked, the profile is %q from the file, want none", got)
 	}
 	// And a locked profile takes no write at all.
-	if err := secureenclave.StoreIdentityRootSeed(dir, bytes.Repeat([]byte{9}, 32)); err == nil {
+	if _, err := secureenclave.StoreIdentityRootSeed(dir, bytes.Repeat([]byte{9}, 32)); err == nil {
 		t.Fatal("a locked profile took a seed")
 	}
 }

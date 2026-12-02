@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"identity-agent-core/backup"
+	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 )
 
@@ -66,7 +67,7 @@ func TestARestoredIdentityIsRestoredAgainFromItsFirstArchive(t *testing.T) {
 	w.freshSrv.Close()
 	resetExpectedClaimForTest()
 	third := aFreshMachineKeepingThePool(t)
-	if _, err := ensureRootSeed(third.DataDir); err != nil {
+	if _, err := secureenclave.MakeThisMachinesOwnSeed(third.DataDir); err != nil {
 		t.Fatal(err)
 	}
 	thirdSrv := httptest.NewServer(third.buildRouter())

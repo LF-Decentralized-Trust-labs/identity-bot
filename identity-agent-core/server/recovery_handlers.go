@@ -157,13 +157,19 @@ func (s *CoreServer) recoveryService() *recovery.Service {
 		s.RecoveryService.GiveTheOwnersTheVolume = s.addVolumeRecovery
 		s.RecoveryService.CheckWitnessedLog = s.checkTheWitnessedLogBeforeARestore
 		s.RecoveryService.AdoptWitnessedLog = s.adoptTheWitnessedLog
-		s.RecoveryService.OwnKeyFrom = func(identity *store.IdentityState, seed []byte) error {
-			if !seedMakesKey(identity, seed) {
-				return errKeyElsewhere
-			}
-			return nil
+		s.RecoveryService.Kind = s.deviceKind()
+		s.RecoveryService.SetAsideWhatThisMachinesSeedMade = s.setAsideWhatThisMachinesSeedMade
+		s.RecoveryService.TheRestoreIsLive = func(string) {
+			s.giveUpWhatWasSetAside()
+			s.theRelayNoLongerWaits()
 		}
+		s.RecoveryService.TheRestoreWasPutBack = func(string) { s.takeUpWhatWasSetAside() }
 		s.RecoveryService.RotationReceipted = s.restoredRotationIsReceipted
+		s.RecoveryService.TheRootSeedChanged = func() {
+			if s.Vault != nil {
+				s.Vault.ForgetKey()
+			}
+		}
 		// Sessions that were waiting out their window when this agent last
 		// stopped. Loaded here rather than in a startup hook so it happens on
 		// the first use of recovery however the agent was started — a session
@@ -297,11 +303,20 @@ func (s *CoreServer) handleRecoveryRotation(w http.ResponseWriter, r *http.Reque
 			writeKeyNotHeldHere(w)
 			return
 		}
+		if refuseIfTheSeedDoesNotMakeTheKey(w, err) {
+			return
+		}
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "Rotation failed", err.Error())
 			return
 		}
-		s.recordOwnRotation(rotated)
+		if err := s.recordOwnRotation(rotated); err != nil {
+			if refuseIfTheSeedDoesNotMakeTheKey(w, err) {
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "Rotation failed", err.Error())
+			return
+		}
 		rotResult = recovery.RotationResult{
 			AID:            rotated.AID,
 			NewPublicKey:   rotated.NewPublicKey,
@@ -851,6 +866,14 @@ func statusForActivateError(err error) int {
 	if errors.Is(err, recovery.ErrDrivenByItsExchange) {
 		return http.StatusConflict
 	}
+	// This device does not take this restore: it is the wrong kind of device,
+	// it holds a root seed the restore does not replace, or the archive's
+	// seed does not make its identity's key. Each has its code.
+	switch recovery.RefusalCode(err) {
+	case recovery.CodeNotOnThisKindOfDevice, recovery.CodeADifferentSeedIsHeld, recovery.CodeSeedDoesNotMakeThisKey,
+		recovery.CodeAnotherIdentityIsHeld, recovery.CodeTheWordsHeldDoNotMakeThisSeed:
+		return http.StatusConflict
+	}
 	switch err.(type) {
 	case *recovery.ErrCancelWindowActive:
 		return http.StatusConflict
@@ -1139,7 +1162,9 @@ func (s *CoreServer) rotateTheRestoredIdentity(aid string) (*recovery.RotationRe
 	if err != nil {
 		return nil, err
 	}
-	s.recordOwnRotation(rotated)
+	if err := s.recordOwnRotation(rotated); err != nil {
+		return nil, err
+	}
 	return &recovery.RotationResult{
 		AID:            rotated.AID,
 		NewPublicKey:   rotated.NewPublicKey,

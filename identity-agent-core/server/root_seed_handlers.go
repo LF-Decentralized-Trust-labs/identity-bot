@@ -1,14 +1,15 @@
 package server
 
 import (
-	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 
 	"identity-agent-core/buildmode"
+	"identity-agent-core/devicekind"
 	"identity-agent-core/secureenclave"
 
 	"identity-agent-core/internal/jsonreply"
@@ -32,14 +33,13 @@ func rootKeyMayLiveHere(permitted, dev bool) bool {
 	return permitted || dev
 }
 
-// One root of trust: the onboarding mnemonic. The client layer (which generates
-// and holds the mnemonic) hands its standard BIP39 seed to the local core here,
-// once, at identity creation or recovery. Every HD-derived key — pairwise
-// contacts, login relationships, asset signing, audit signing, the
-// credential-vault key — then derives from the same root the identity itself
-// does, so the seed phrase alone recovers everything. The core never sees the
-// mnemonic words, only the derived 64-byte seed; the seed is never returned by
-// any endpoint.
+// One root of trust: the recovery words. The front end that holds them hands
+// the standard BIP39 seed they produce to the core here, before it founds or
+// installs an identity. Every key the core derives (pairwise contacts,
+// sign-in relationships, asset signing, the log signer, the credential
+// vault's key) then comes from the same root the identity itself does. The
+// seed is never returned by any route. What the core is given of the words
+// themselves is in docs/key-management.md.
 
 type rootSeedRequest struct {
 	SeedB64 string `json:"seed_b64"`
@@ -80,9 +80,10 @@ func (s *CoreServer) refuseWhenThisComputerAnswersToSomebody(w http.ResponseWrit
 	return true
 }
 
-// handleSetRootSeed installs the mnemonic-derived root seed. Local owner only.
-// Idempotent for the same seed; a DIFFERENT established seed is refused — the
-// HD root of an identity must never silently rotate.
+// handleSetRootSeed takes the root seed a person's recovery words produce, on
+// a person's device. The owner only. The same seed again changes nothing; a
+// DIFFERENT seed already stored is refused, since the root of an identity
+// must never silently change.
 func (s *CoreServer) handleSetRootSeed(w http.ResponseWriter, r *http.Request) {
 	// A MACHINE THAT ANSWERS TO SOMEBODY ELSE TAKES NO ROOT SEED. Ever.
 	//
@@ -104,6 +105,12 @@ func (s *CoreServer) handleSetRootSeed(w http.ResponseWriter, r *http.Request) {
 	// the identity — no phone, keys on this machine — answers to nobody else,
 	// so it is unaffected. That is the whole distinction: whose root this is.
 	if s.refuseWhenThisComputerAnswersToSomebody(w, "a root seed") {
+		return
+	}
+	// A person's seed arrives only on a person's device. A machine that waits
+	// to be owned has made its own and keeps it, and a front end holds none
+	// (the_kind_of_device_is_declared_before_start.go).
+	if s.refuseUnlessThisIs(w, devicekind.PersonsDevice, "handing over the root seed a person's recovery words produce") {
 		return
 	}
 
@@ -176,9 +183,8 @@ func (s *CoreServer) handleSetRootSeed(w http.ResponseWriter, r *http.Request) {
 		// THE SAME RULE NOW HOLDS WHEREVER A PERSON'S ROOT SEED IS WRITTEN.
 		// secureenclave.StoreIdentityRootSeed asks it itself, and recovery asks
 		// it before restoring anything, so recovering onto a machine this route
-		// refuses is refused too. The device-local seeds (EnsureRootSeed, used
-		// by login and asset signing) are not anybody's identity and go through
-		// StoreDeviceLocalSeed.
+		// refuses is refused too. A machine's own seed is not anybody's
+		// identity, and is made by the machine at its first start.
 		//
 		// The way to run a PRODUCTION build on hardware this route refuses is to
 		// fix the hardware, or to hold the identity somewhere else and control
@@ -200,60 +206,95 @@ func (s *CoreServer) handleSetRootSeed(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "seed_b64 is not valid base64", http.StatusBadRequest)
 		return
 	}
-	if len(seed) < 32 || len(seed) > 64 {
-		jsonError(w, "seed must be 32-64 bytes (the standard BIP39 seed is 64)", http.StatusBadRequest)
+	// A person's seed is the one their recovery phrase makes, and BIP39
+	// makes 64 bytes. A seed of another length no words make, so whatever
+	// was founded on it could never be recovered.
+	if len(seed) != bip39SeedBytes {
+		jsonError(w, fmt.Sprintf("seed must be the %d bytes a recovery phrase makes", bip39SeedBytes), http.StatusBadRequest)
 		return
 	}
 
-	existing, lerr := secureenclave.LoadRootSeed(s.DataDir)
+	// While this Identity Agent holds the recovery words, the seed it is
+	// handed is the one they make (the_words_held_make_the_seed_held.go).
+	// The check and the store are one step with the check and the store of
+	// words: see wordsAndSeedOneAtATime.
+	release := s.wordsAndSeedOneAtATime()
+	defer release()
+	if s.refuseASeedTheHeldWordsDoNotMake(w, seed) {
+		return
+	}
+	if betweenTheWordsCheckAndTheStore != nil {
+		betweenTheWordsCheckAndTheStore()
+	}
+
+	// ACT 1: A PERSON'S SEED ARRIVES, ON A PERSON'S DEVICE THAT HOLDS NONE.
+	//
+	// This route and a restore from the recovery words are the two callers of
+	// secureenclave.StoreIdentityRootSeed, and nothing else puts a person's
+	// seed on a device. The same seed again is answered "unchanged". Any
+	// other seed already stored is refused, whoever made it: a person's seed
+	// is never replaced, and on a person's device nothing makes a seed, so a
+	// different one is another phrase's, and the device's Identity Agent data
+	// is reset to found on it.
+	//
+	// The act is one at a time with every other seed act by the keystore's
+	// own lock, and with the words this device is asked to hold by the lock
+	// taken above. A founding under way needs neither: it reads the seed when
+	// it proves the seed makes its key, and a person's seed, once stored,
+	// never changes.
+	outcome, err := secureenclave.StoreIdentityRootSeed(s.DataDir, seed)
+
 	switch {
-	case lerr == nil:
-		if bytes.Equal(existing, seed) {
-			jsonResponse(w, map[string]any{"status": "unchanged"})
-			return
-		}
-		jsonError(w, "a different root seed is already established on this agent — recover with the original seed phrase, or reset the agent's data directory to start over", http.StatusConflict)
+	case err == nil:
+	case errors.Is(err, secureenclave.ErrADifferentSeedIsEstablished):
+		log.Printf("[identity-agent-core] refusing to set a root seed: %v", err)
+		jsonreply.Write(w, http.StatusConflict, map[string]string{
+			"error": "a different root seed is already established on this agent — recover with the original seed phrase, or reset the agent's data directory to start over",
+			"code":  codeADifferentSeedIsEstablished})
 		return
-	case secureenclave.IsRootSeedRefusal(lerr):
-		// A seed is stored and this build refuses to use it (unwrapped, in
-		// production). Not replaced either: the answer is the refusal.
-		writeRootSeedRefused(w, lerr.Error())
+	case secureenclave.IsRootSeedRefusal(err):
+		// This machine cannot protect the seed, or a seed is stored and this
+		// build refuses to use it (unwrapped, in production). Not replaced
+		// either: the answer is the refusal.
+		writeRootSeedRefused(w, err.Error())
 		return
-	case !errors.Is(lerr, secureenclave.ErrNoRootSeed):
+	case errors.Is(err, secureenclave.ErrStoredSeedUnreadable):
 		// A seed is stored and could not be read (a brief unwrap failure, a
 		// damaged file). Only "there is none" may be answered by writing one:
 		// anything else would replace the only copy with a different phrase.
-		log.Printf("[identity-agent-core] refusing to set a root seed: the stored one could not be read: %v", lerr)
+		log.Printf("[identity-agent-core] refusing to set a root seed: the stored one could not be read: %v", err)
 		jsonError(w, "a root seed is stored on this agent and could not be read just now, so it was not replaced — try again, or restore from a backup", http.StatusServiceUnavailable)
 		return
-	}
-
-	if !cap.RootKeyPermitted() && buildmode.IsDev() {
-		// Permitted only by the development-build relaxation, and a store is now
-		// actually about to happen (owner checked, seed valid, none already
-		// established). Loud on purpose: the seed is stored UNWRAPPED on a machine
-		// with no usable key store — exactly what a production build refuses — so
-		// this identity must never be relied on as a production one.
-		log.Printf("[identity-agent-core] *** DEVELOPMENT BUILD *** storing a root key on a machine with no usable hardware key store (%s) — allowed only because this is a development build; the seed is stored UNWRAPPED and this identity must never be relied on as a production identity", cap.String())
-	}
-	if err := secureenclave.StoreIdentityRootSeed(s.DataDir, seed); err != nil {
-		if secureenclave.IsRootSeedRefusal(err) {
-			writeRootSeedRefused(w, err.Error())
-			return
-		}
+	default:
+		log.Printf("[identity-agent-core] the root seed was not stored: %v", err)
 		jsonError(w, "failed to store root seed", http.StatusInternalServerError)
 		return
 	}
-	// AFTER the seed is stored, never before. Claiming a phrase-derived seed
-	// this machine does not have would make it mark its backups with a key
-	// nobody can check them against — and of the two ways to be wrong, that is
-	// the one there is no way back from.
-	if err := secureenclave.RecordSeedOrigin(s.DataDir, secureenclave.SeedFromPhrase); err != nil {
-		jsonError(w, "failed to record where this seed came from", http.StatusInternalServerError)
-		return
+	if outcome == secureenclave.SeedStored && s.Vault != nil {
+		// Nothing can have been sealed under a key of a seed that was not
+		// here, and a vault that looked for its key before the seed arrived
+		// remembered that it had none.
+		s.Vault.ForgetKey()
 	}
-	jsonreply.Write(w, http.StatusCreated, map[string]any{"status": "stored"})
+
+	if outcome != secureenclave.SeedUnchanged && !cap.RootKeyPermitted() && buildmode.IsDev() {
+		// Permitted only by the development-build relaxation, and a store has
+		// actually happened. Loud on purpose: the seed is stored UNWRAPPED on a
+		// machine with no usable key store — exactly what a production build
+		// refuses — so this identity must never be relied on as a production one.
+		log.Printf("[identity-agent-core] *** DEVELOPMENT BUILD *** stored a root key on a machine with no usable hardware key store (%s) — allowed only because this is a development build; the seed is stored UNWRAPPED and this identity must never be relied on as a production identity", cap.String())
+	}
+	switch outcome {
+	case secureenclave.SeedUnchanged:
+		jsonResponse(w, map[string]any{"status": "unchanged"})
+	default:
+		jsonreply.Write(w, http.StatusCreated, map[string]any{"status": "stored"})
+	}
 }
+
+// codeADifferentSeedIsEstablished is the code of a person's seed refused
+// because another root seed is stored here.
+const codeADifferentSeedIsEstablished = "a_different_root_seed_is_established"
 
 // handleRootSeedStatus reports whether a root seed is established (never the
 // seed itself). The owner and its controllers only. Lets the client decide whether a handoff is

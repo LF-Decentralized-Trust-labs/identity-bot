@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/ed25519"
 	"encoding/json"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -22,7 +23,7 @@ func TestAnExportStraightAfterAnotherIsASecondCompleteArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := secureenclave.StoreDeviceLocalSeed(dir, seed); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(dir, seed); err != nil {
 		t.Fatal(err)
 	}
 	s := exportServer(t, dir)
@@ -72,7 +73,7 @@ func TestAnExportStraightAfterAnotherIsASecondCompleteArchive(t *testing.T) {
 func TestStatusSaysWhenTheNewestCopyOnThisDeviceWasMade(t *testing.T) {
 	dir := t.TempDir()
 	seed, _ := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
-	if err := secureenclave.StoreDeviceLocalSeed(dir, seed); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(dir, seed); err != nil {
 		t.Fatal(err)
 	}
 	s := exportServer(t, dir)

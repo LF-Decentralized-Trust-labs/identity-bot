@@ -57,7 +57,7 @@ func TestIdentityRootSeedNeverReachesThePlaintextEnvelope(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			machine(t, m.cap, m.wrapper)
 			dir := t.TempDir()
-			err := StoreIdentityRootSeed(dir, theSeed())
+			_, err := StoreIdentityRootSeed(dir, theSeed())
 			if !IsRootSeedRefusal(err) {
 				t.Fatalf("want refusal, got %v", err)
 			}
@@ -80,7 +80,7 @@ func TestIdentityRootSeedNeverReachesThePlaintextEnvelope(t *testing.T) {
 func TestIdentityRootSeedIsStoredWrappedWhereTheMachineCan(t *testing.T) {
 	machine(t, Capability{Status: Usable, Kind: KindTPM2}, true)
 	dir := t.TempDir()
-	if err := StoreIdentityRootSeed(dir, theSeed()); err != nil {
+	if _, err := StoreIdentityRootSeed(dir, theSeed()); err != nil {
 		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(rootSeedPath(dir))
@@ -98,14 +98,14 @@ func TestIdentityRootSeedIsStoredWrappedWhereTheMachineCan(t *testing.T) {
 func TestDeviceLocalSeedIsStoredUnwrappedOnlyInADevelopmentBuild(t *testing.T) {
 	machine(t, Capability{Status: Absent}, false)
 	prod := t.TempDir()
-	if _, err := EnsureRootSeed(prod); !IsRootSeedRefusal(err) {
+	if _, err := thisMachinesSeedForATest(prod); !IsRootSeedRefusal(err) {
 		t.Fatalf("a production build stored its own seed unwrapped: %v", err)
 	}
 	if _, serr := os.Stat(rootSeedPath(prod)); !errors.Is(serr, os.ErrNotExist) {
 		t.Fatalf("a seed file exists after the refusal: %v", serr)
 	}
 	aDevelopmentBuild(t)
-	if _, err := EnsureRootSeed(t.TempDir()); err != nil {
+	if _, err := thisMachinesSeedForATest(t.TempDir()); err != nil {
 		t.Fatalf("a development build must not be refused: %v", err)
 	}
 }

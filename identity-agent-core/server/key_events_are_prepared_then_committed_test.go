@@ -1,9 +1,13 @@
 package server
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"identity-agent-core/devicekind"
+	"identity-agent-core/secureenclave"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,13 +25,23 @@ import (
 	keri "github.com/grapeid/keri-go"
 )
 
-// appSeeds stand in for the app's keys: derived where the app derives them
-// and never given to the core.
+// appRootSeed stands in for the seed a person's recovery words produce: what
+// the front end that holds the words derives its keys from, and what it hands
+// its core (appHeldCore).
+var appRootSeed = bytes.Repeat([]byte{0xA9}, 64)
+
+// appSeeds stand in for the front end's keys: the identity's own keys of
+// generations 0 to n-1, derived from the words' seed where the front end
+// derives them. The core is never given them. It holds the same root seed, as
+// a person's device does, so an identity founded with them is one its seed
+// makes the key of.
 func appSeeds(n int) [][]byte {
 	out := make([][]byte, n)
 	for i := range out {
-		seed := make([]byte, 32)
-		seed[0], seed[1] = 0xA9, byte(i+1)
+		seed, err := deviceFoundingPath.SigningSeed(appRootSeed, i)
+		if err != nil {
+			panic(err)
+		}
 		out[i] = seed
 	}
 	return out
@@ -62,19 +76,62 @@ func appSign(t *testing.T, seed, raw []byte, opens bool) string {
 	return qb64
 }
 
+// appHeldCore is the core of a person's device whose front end signs its
+// identity's events: it holds the root seed the front end's keys come from
+// (appRootSeed), handed over as a front end hands it, and no identity yet.
 func appHeldCore(t *testing.T) *CoreServer {
 	t.Helper()
 	aMachineThatMayFound(t)
+	seedwraptest.ThisMachineCanProtectASeed(t)
 	dir := t.TempDir()
 	ds, err := store.NewSQLiteStore(dir)
 	if err != nil {
 		t.Skipf("data store unavailable: %v", err)
 	}
-	s := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds, EventHub: NewEventHub(),
-		KeriDriver: keriengine.New()}
+	if _, err := secureenclave.StoreIdentityRootSeed(dir, appRootSeed); err != nil {
+		t.Fatal(err)
+	}
+	s := &CoreServer{kind: devicekind.PersonsDevice, localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds,
+		EventHub: NewEventHub(), KeriDriver: keriengine.New()}
 	endsItsBackgroundWork(t, s)
 	s.engineSigns()
 	return s
+}
+
+// aCoreNotHeldToItsSeed is appHeldCore as a machine: a core whose identity's
+// rotations are not held to its root seed, as a machine's are not, because a
+// machine's keys are rotated to its owners'. A test that needs a key log of a
+// shape a person's device refuses (a rotation to keys its seed does not
+// derive) makes it here, through the same routes.
+func aCoreNotHeldToItsSeed(t *testing.T) *CoreServer {
+	t.Helper()
+	s := appHeldCore(t)
+	s.kind = devicekind.Machine
+	return s
+}
+
+// thePostQuantumReserveBeside is the seed of the post-quantum key committed
+// beside next. For a key of the front end's own line (appSeeds) it is the one
+// the device's root seed derives beside that key, as a front end that holds
+// the recovery words derives it, so the commitment is one the device's own
+// seed makes. For any other key it is another seed derived from it.
+func thePostQuantumReserveBeside(next []byte) []byte {
+	for g := 0; g < 32; g++ {
+		own, err := deviceFoundingPath.SigningSeed(appRootSeed, g+1)
+		if err != nil {
+			break
+		}
+		if bytes.Equal(own, next) {
+			reserve, err := deviceFoundingPath.PostQuantumSeed(appRootSeed, g)
+			if err != nil {
+				panic(err)
+			}
+			return reserve
+		}
+	}
+	r := append([]byte{}, next...)
+	r[31] ^= 0x5A
+	return r
 }
 
 func call(t *testing.T, s *CoreServer, h http.HandlerFunc, path string, body any) (int, map[string]any) {
@@ -302,7 +359,7 @@ func TestACoreHeldRotationIsStoredSigned(t *testing.T) {
 		KeriDriver: keriengine.New()}
 	endsItsBackgroundWork(t, s)
 	s.engineSigns()
-	root, err := ensureRootSeed(dir)
+	root, err := seedwraptest.AStartedMachinesSeed(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +473,7 @@ func TestAFoundingWithAForeignNextKeyIsNotSignedHere(t *testing.T) {
 		KeriDriver: keriengine.New()}
 	endsItsBackgroundWork(t, s)
 	s.engineSigns()
-	root, err := ensureRootSeed(dir)
+	root, err := seedwraptest.AStartedMachinesSeed(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

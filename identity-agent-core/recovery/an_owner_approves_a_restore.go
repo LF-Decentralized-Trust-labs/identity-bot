@@ -68,7 +68,12 @@ func (s *Service) RestoreApproved(id string, payload *RestoredPayload, approvedT
 	if !s.holdsNoIdentityRecord() {
 		return nil, ErrMachineHoldsAnIdentity
 	}
-	if err := VerifyOwnKeyLog(payload, s.OwnKeyFrom); err != nil {
+	// As a restore by the words is asked at its start: this machine takes the
+	// archive's root seed by act 3, and that seed makes its identity's key.
+	if _, err := s.whichSeedActThisRestoreTakes(payload); err != nil {
+		return nil, err
+	}
+	if err := s.verifyOwnKeyLog(payload); err != nil {
 		return nil, err
 	}
 	pairwise, err := VerifyPairwiseContacts(payload.PairwiseRoot(), payload.Contacts)
@@ -252,4 +257,15 @@ func (s *Service) EndApproved(id, code string) error {
 		return fmt.Errorf("whether this restore wrote anything cannot be read: %w", err)
 	}
 	return s.endSession(id)
+}
+
+// holdsNoIdentityRecord is whether this machine's store holds no identity. A
+// store that cannot be read is not taken to hold none.
+func (s *Service) holdsNoIdentityRecord() bool {
+	if s.Store != nil {
+		if id, err := s.Store.GetIdentity(); err != nil || id != nil {
+			return false
+		}
+	}
+	return true
 }

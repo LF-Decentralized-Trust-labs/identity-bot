@@ -64,7 +64,7 @@ func witnessedIdentityAs(t *testing.T, n int, change func([]byte) []byte) receip
 	raw = change(raw)
 	ev, _ := keri.ParseEvent(raw)
 	w.said = ev.SAID
-	if err := ds.SaveIdentity(store.IdentityState{AID: ev.Identifier, PublicKey: pub}); err != nil {
+	if err := store.RecordAFixtureIdentity(ds, store.IdentityState{AID: ev.Identifier, PublicKey: pub}); err != nil {
 		t.Fatal(err)
 	}
 	if err := ds.SaveEvent(store.EventRecord{

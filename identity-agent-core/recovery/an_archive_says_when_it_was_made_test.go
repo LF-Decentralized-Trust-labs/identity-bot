@@ -13,7 +13,7 @@ import (
 // when the archive is not what its name says or what this device has seen.
 func TestRestoreShowsWhenTheArchiveWasMadeAndWarnsOfARenamedOldOne(t *testing.T) {
 	dir := t.TempDir()
-	svc := NewService(dir, nil, backup.NewService(dir, nil))
+	svc := aServiceOnAPersonsDevice(dir, nil, backup.NewService(dir, nil))
 	archive := buildTestArchive(t, testMnemonic, nil)
 
 	fetch := func(key string) string {
@@ -29,7 +29,7 @@ func TestRestoreShowsWhenTheArchiveWasMadeAndWarnsOfARenamedOldOne(t *testing.T)
 	}
 
 	// Made now, named for 2031: an old archive wearing a later name.
-	ref := fetch("EtestRecoveryAID/backup-full-20310101-000000.iab")
+	ref := fetch(testRecoveryAID + "/backup-full-20310101-000000.iab")
 	got, err := svc.Verify(VerifyRequest{ArchiveRef: ref, Mnemonic: testMnemonic})
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +42,7 @@ func TestRestoreShowsWhenTheArchiveWasMadeAndWarnsOfARenamedOldOne(t *testing.T)
 	}
 
 	// An archive named truthfully is not warned about.
-	ref = fetch("EtestRecoveryAID/backup-full-" + strings.NewReplacer("-", "", ":", "", "T", "-", "Z", "").Replace(got.ArchiveCreatedAt) + ".iab")
+	ref = fetch(testRecoveryAID + "/backup-full-" + strings.NewReplacer("-", "", ":", "", "T", "-", "Z", "").Replace(got.ArchiveCreatedAt) + ".iab")
 	got, err = svc.Verify(VerifyRequest{ArchiveRef: ref, Mnemonic: testMnemonic})
 	if err != nil || len(got.Warnings) != 0 {
 		t.Fatalf("%v %v", got, err)
@@ -58,7 +58,7 @@ func TestRestoreShowsWhenTheArchiveWasMadeAndWarnsOfARenamedOldOne(t *testing.T)
 // name it was found under comes back with it and is checked the same way.
 func TestAnArchiveFromAFolderOrABackupServerIsHeldToItsOwnTimeToo(t *testing.T) {
 	dir := t.TempDir()
-	svc := NewService(dir, nil, backup.NewService(dir, nil))
+	svc := aServiceOnAPersonsDevice(dir, nil, backup.NewService(dir, nil))
 	archive := buildTestArchive(t, testMnemonic, nil)
 
 	local := filepath.Join(t.TempDir(), "backup-full-20310101-000000.iab")

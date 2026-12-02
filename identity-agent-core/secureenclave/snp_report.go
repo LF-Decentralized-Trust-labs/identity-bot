@@ -29,6 +29,7 @@ const (
 	offReportData   = 0x50  // 64 bytes
 	offMeasurement  = 0x90  // 48 bytes
 	offHostData     = 0xC0  // 32 bytes
+	offReportIDMA   = 0x160 // 32 bytes
 	offReportedTCB  = 0x180 // uint64
 	offChipID       = 0x1A0 // 64 bytes
 	offSignature    = 0x2A0 // to the end of the report
@@ -75,6 +76,10 @@ type ParsedReport struct {
 	// HostData is supplied by the HYPERVISOR, not the guest. Attested as
 	// supplied, never attested as true. Read it if you like; do not trust it.
 	HostData []byte
+
+	// ReportIDMA is the report id of the machine's migration agent, when it
+	// has one (NamesAMigrationAgent).
+	ReportIDMA []byte
 
 	Policy       uint64
 	PlatformInfo uint64
@@ -140,6 +145,7 @@ func ParseSNPReport(raw []byte) (*ParsedReport, error) {
 		Measurement:  bytes.Clone(raw[offMeasurement : offMeasurement+MeasurementSize]),
 		ReportData:   bytes.Clone(raw[offReportData : offReportData+ReportDataSize]),
 		HostData:     bytes.Clone(raw[offHostData : offHostData+32]),
+		ReportIDMA:   bytes.Clone(raw[offReportIDMA : offReportIDMA+32]),
 		Policy:       binary.LittleEndian.Uint64(raw[offPolicy : offPolicy+8]),
 		PlatformInfo: binary.LittleEndian.Uint64(raw[offPlatformInfo : offPlatformInfo+8]),
 		ReportedTCB:  binary.LittleEndian.Uint64(raw[offReportedTCB : offReportedTCB+8]),

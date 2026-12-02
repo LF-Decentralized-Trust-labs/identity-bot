@@ -78,6 +78,7 @@ void main() {
   // and no way to check it must not be believed.
   test('an attestation with no certificates is unproven, not sealed', () async {
     final report = Uint8List(SnpReport.reportSize);
+    report[0x0A] = 0x03; // POLICY 0x30000: launched for production
     report.setRange(0x50, 0x50 + 64, bindReportData('x'));
     final s = await checkWith(jsonEncode({
       'sealedHardware': {
@@ -93,6 +94,7 @@ void main() {
   test('a report belonging to another machine is a failure, not a gap',
       () async {
     final report = Uint8List(SnpReport.reportSize);
+    report[0x0A] = 0x03; // POLICY 0x30000: launched for production
     report.setRange(0x50, 0x50 + 64, bindReportData('somebody-else'));
     final s = await checkWith(jsonEncode({
       'sealedHardware': {
@@ -111,6 +113,7 @@ void main() {
 
   test('a chain that does not reach the pinned root fails', () async {
     final report = Uint8List(SnpReport.reportSize);
+    report[0x0A] = 0x03; // POLICY 0x30000: launched for production
     report.setRange(0x50, 0x50 + 64, bindReportData('me'));
     final s = await checkWith(jsonEncode({
       'sealedHardware': {

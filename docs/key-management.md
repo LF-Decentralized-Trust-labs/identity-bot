@@ -1,64 +1,210 @@
-# Key Management — One Root of Trust
+# Key Management: One Root of Trust
 
-This document states the Identity Agent's key-management model in one place.
-It applies identically to desktop and mobile: the same client code generates
-keys, and the same embedded core derives HD keys.
+This document states the Identity Agent's key-management model in one place,
+as the code stands today. It applies identically to desktop and mobile: the
+same client code makes keys, and the same core derives them.
 
-## The mnemonic is the sole root of trust
+## The recovery phrase is the root of a person's identity
 
-The BIP39 mnemonic generated at onboarding (and shown once to the user as the
-recovery phrase) is the ONLY secret a user must safeguard. It is 12 words
-(BIP39, 128 bits of entropy) for a new identity, and a 24-word phrase from an
-earlier identity stays valid; the core accepts exactly those two lengths. Everything else is
-derived from it or recoverable with it:
+The BIP39 recovery phrase made at onboarding, and shown to the person to write
+down, is the only secret a person must safeguard. It is 24 words (BIP39, 256
+bits of entropy) everywhere: where one is made, held, handed over and read.
+No other length is a recovery phrase, twelve words whose checksum matches
+included, and a phrase is
+checked against BIP39's word list and its checksum before anything is derived
+from it, in the client and in the core. Words that fail are answered
+`not_a_recovery_phrase`: a mistyped phrase is told apart from a phrase that is
+valid and wrong.
 
 ```
-mnemonic (user-held, platform secure storage via SecureKeyStore)
-  └─ BIP39 seed (64 bytes, standard PBKDF2-HMAC-SHA512)
-      ├─ root identity AID keys        (client layer: crypto/keys.dart)
-      └─ core root seed (handed off once via POST /api/keystore/root-seed)
-          └─ SLIP-0010 HD derivation m/44'/0'/0'/index'/key'
-             (backup.DerivePairwiseSeed)
-              ├─ pairwise contact relationship keys
-              ├─ per-site login relationship keys
-              ├─ asset signing keys
-              ├─ invocation-log (audit) signing key
-              └─ credential-vault encryption key (HKDF from the same root)
+recovery phrase (the person's)
+  └─ BIP39 seed (64 bytes, PBKDF2-HMAC-SHA512)   = the device's root seed
+      └─ SLIP-0010 derivation m/44'/0'/0'/index'/generation'
+          ├─ the identity's own signing keys (index 0)
+          ├─ per-relationship keys (contacts, sign-ins, assets)
+          ├─ the invocation log's signing key
+          └─ the credential vault's encryption key (HKDF from the same root)
 ```
 
-At identity creation — and again on recovery by phrase — the client computes
-the BIP39 seed and posts it to its local core (`/api/keystore/root-seed`,
-local-owner only, idempotent, refuses to replace a different established
-seed). The core never sees the mnemonic words and no endpoint ever returns
-the seed.
+**On a person's device, the root seed the core stores is the seed the
+person's words make, or the device has no identity.** The front end derives
+the identity's signing keys from the phrase, and the core derives every other
+key from the root seed it stores. Those are one root only if the stored seed
+is the phrase's seed. The core makes that so in two ways: nothing on a
+person's device makes a root seed, and an identity is recorded only where the
+stored seed derives the key the identity names.
 
-**Recovery = re-enter the phrase.** On a new device the same handoff reseats
-the core's root, and every derived key re-derives. Backup archives restore
-*state* (contacts, KEL, credentials, settings) and also carry the root seed
-as a belt-and-suspenders copy — but archives are a convenience, not key
-escrow; the phrase alone is sufficient for key material.
+## What kind of device a core runs on
+
+The core is the same code on a phone, on a machine its owner rents, and
+beside a front end that reaches an Identity Agent kept elsewhere. Where a
+root seed may come from differs between them, and the core cannot tell which
+it is. So whoever starts it says, before it starts.
+
+| Kind | How it is declared | Where its root seed comes from |
+|---|---|---|
+| A person's device | The phone entry point (`mobilecore.StartServer`) declares it itself. A desktop front end sets `IDENTITY_AGENT_DEVICE_KIND=persons-device` in the environment it starts the core with. | The seed the person's recovery words make. The core never makes one. |
+| A machine that waits to be owned | `IDENTITY_AGENT_DEVICE_KIND=machine`, or `Config.DeviceKind` for a program built on the core. | 64 random bytes the machine makes the first time it starts. No words make it. |
+| A front end only | `IDENTITY_AGENT_DEVICE_KIND=front-end`. **It is also what a core is when nothing was declared and it holds nothing.** | It holds none, and founds nothing. |
+
+A core that holds a root seed or an identity and was told no kind does not
+serve. It exits saying the kind is missing (`device_kind_not_declared`).
+Started as a front end it would silently be unable to sign, and guessing the
+other way could make a seed where a person's belongs. A core declared a front
+end that holds either does not serve (`device_kind_does_not_fit`).
+
+The kind says which of the acts below are possible. It never makes one
+happen: a production build still refuses a person's root seed on hardware
+that cannot protect it.
+
+## The three acts by which a root seed reaches a device
+
+Nothing else makes or replaces a root seed. Everything else reads it, and
+answers `no_root_seed` where there is none.
+
+1. **A person's seed arrives**, on a person's device that holds none. The
+   front end posts the 64-byte seed the words make to its local core
+   (`POST /api/keystore/root-seed`), or a restore from the recovery words
+   stores it. The route answers the owner only, is refused on a machine that
+   answers to somebody else, and is refused on any device that is not a
+   person's (`not_on_this_kind_of_device`). The same seed again changes
+   nothing. A different seed already stored is refused
+   (`a_different_root_seed_is_established`): a person's seed is never
+   replaced.
+2. **A machine that waits to be owned starts for the first time** and makes
+   its own seed. It then enrols at its URL relay, if one is named, and can be
+   offered to an owner.
+3. **A restore replaces that machine's own seed** with the seed of the
+   identity being restored, while the machine holds no identity. In the same
+   act the machine sets aside everything its old seed made. Its old relay
+   address is given back to the relay only once the restore is live, and a
+   restore that is put back takes everything up again.
+
+The front end hands the seed over before it founds. Any answer but a success
+is a stop: the client library throws `RootSeedNotEstablished` or
+`RootSeedRefused`, with the core's reason, and a front end does not found
+after one. On a person's device the core's relay starts once the identity is
+recorded, not before.
+
+## An identity is recorded only where the seed makes its key
+
+The store has one way to write a first identity record, and it takes a proof
+that only one function makes (`foundingproof.Check`): the stored root seed
+derives the key the identity's newest establishment event names, and that
+event commits to the key the seed derives next. Every route an identity
+arrives by goes through it: a founding the front end signs, a founding the
+core signs, a machine founded by an exchange, a restore from a backup
+(including the row a restored database carries), and a log installed from the
+witnesses. A refusal carries the code `seed_does_not_make_this_key`, and
+nothing is saved.
+
+On a machine that waits to be owned one more case is accepted: the identity's
+key log shows the seed made every key from the founding up to a rotation,
+signed by the seed's next key, that handed the keys to the owners' devices.
+
+On a person's device every later establishment event is held to the seed
+too, by the same code: it is added to the identity's key log only if the
+stored seed derives every key it names and the key it commits to. That is
+checked where events are saved, so it holds for every route an event can come
+by (an event the front end commits, a rotation the core builds, a recovery's
+rotation, an event stored as given, a log taken from the witnesses). The
+identity record then moves only to a key its own stored log names. A restore
+onto a device that already holds the identity takes neither its record nor
+its key log from the archive.
+
+**Moving an identity to a new recovery phrase is not offered.** The move as
+designed (ADR-061 section 10) finishes without changing the seed the core
+stores, so afterwards the key in force would come from words that seed does
+not match. The client library answers "not offered", and the core refuses the
+rotation that would begin it.
+
+## Where the recovery words are today
+
+This is what the code does now. It is stated plainly because part of it is a
+limit that has a known fix, not yet built.
+
+- The front end makes the words and gives them to its core to hold
+  (`PUT /api/keystore/recovery-phrase`), wrapped under the device's hardware
+  key like the root seed. The hold is for the time until the person confirms
+  the words are written down, and it is deleted then.
+- While the words are held, the front end reads them back from the core for
+  each signature it makes with the identity's key
+  (`POST /api/keystore/recovery-phrase/open`).
+- A recovery from a backup sends the words to the core three times: to check
+  the archive, to start the recovery, and to finish it. A backup export can
+  take them too.
+- The handover gives the core the 64-byte seed the words make, never the
+  words.
+- While the core holds the words, it refuses a seed they do not make
+  (`the_words_held_do_not_make_this_seed`), and on a person's device that
+  holds a seed it refuses to hold words that do not make it. A front end that
+  showed one phrase and handed over the seed of another is caught at
+  founding.
+- A backup never carries the words a device holds, and a restore writes none.
+- No route returns the root seed.
+
+*A fix is known and not built:* recovery and export take the 64-byte seed
+and never the words, and the hold is removed.
+
+## Recovery
+
+- **From the words and a backup, on a person's device.** The device holds no
+  seed. The core opens the archive, checks it, stores the words' seed (act
+  1), restores through the proof above, makes the recovery rotation, and
+  starts its relay once the restore is live. A restore that is abandoned
+  removes the seed again, so the device is as it began. A device that already
+  holds a different seed is refused.
+- **From the words and the identity's witnesses alone** (ADR-061 section 10).
+  The front end hands the seed over first, then installs the witnessed log
+  (`POST /api/identity/restore`), which passes the same proof.
+- **An Identity Agent with owners, onto a machine.** The archive carries the
+  machine's own seed, which takes the place of the seed the new machine made
+  (act 3). It is restored only onto a machine that waits to be owned and
+  holds no identity.
+
+A backup archive restores state (contacts, the key log, credentials,
+settings). For a person's identity the words alone are enough for the key
+material.
+
+## What a backup status may say
+
+- **A person's device** counts a backup as verified when the archive just
+  written reopens and matches, and the stored seed makes the identity's key.
+  A fresh device with the words then opens it.
+- **An Identity Agent with owners** cannot open its own backups, so it never
+  says it did. Its status is "written, not yet opened by an owner" until an
+  owner's device has opened one, and "verified by an owner" with the date
+  from then.
+- **An Identity Agent with no owner to seal to, which is not a person's
+  device whose seed makes its key, writes no backup.** Nothing but that
+  device could open one. Export answers `nothing_else_could_open_it`, and the
+  status says "not backed up" with that reason. A person's device whose
+  stored seed does not make its identity's key is in this state: its
+  identity is founded again.
+- **A person's device whose seed an earlier version was handed writes no
+  backup until the 24 words that make its seed are held there once.** That
+  version made 12-word phrases, and the seed does not show which made it.
+  Export answers `words_from_an_earlier_version`, and the status says "not
+  backed up" with that reason.
 
 ## What KERI does and does not govern
 
-KERI governs *events*: inception, rotation, the KEL, signatures, and their
-verification. It deliberately does not prescribe how implementations generate,
-derive, or store private keys — that is key management, and this document is
-its specification for this codebase. Hierarchical derivation of per-relationship
-AIDs from one root (BIP32/SLIP-0010) is an implementation choice that keeps
-thousands of pairwise keys recoverable from a single secret; each derived AID
-is still an ordinary KERI AID with its own KEL.
+KERI governs *events*: inception, rotation, the key log, signatures, and
+their verification. It does not prescribe how an implementation generates,
+derives or stores private keys. That is key management, and this document is
+its specification for this codebase. Deriving per-relationship identifiers
+from one root (BIP32/SLIP-0010) is an implementation choice that keeps many
+pairwise keys recoverable from a single secret. Each derived identifier is
+still an ordinary KERI identifier with its own key log.
 
-## At-rest protection (defense in depth, never part of recovery)
+## At-rest protection (defence in depth, never part of recovery)
 
 The core's root seed is stored in `secureenclave/root_seed.key`, wrapped under
-a platform hardware key where one is usable (Secure Enclave on Apple silicon;
-TPM/StrongBox/TEE behind the same seam later). Hardware wrapping is a
-device-local confidentiality layer only: losing the device or its secure
-element never loses anything the phrase (or an archive) cannot restore, and no
-hardware element is ever the sole holder of unrecoverable material.
+a platform hardware key where one is usable. Beside it the core records
+whether the seed is a person's or the machine's own; that record chooses a
+backup's mark and is never taken as proof of anything. Hardware wrapping is a
+device-local confidentiality layer only: losing a person's device or its
+secure element never loses anything the words and a backup cannot restore.
 
-A core that mints keys before any handoff (headless or development setups that
-never complete interactive onboarding) falls back to a random device-local
-root, logged loudly as a warning — those HD keys are recoverable only from
-backup archives, not the phrase. Interactive onboarding always performs the
-handoff, so user-facing installs never operate in this mode.
+The limits of this model, each with its kind and its fix where one is known,
+are in ADR-029 Amendment 10.

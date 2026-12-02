@@ -10,6 +10,7 @@ import (
 	"identity-agent-core/activitylog"
 	"identity-agent-core/asset"
 	"identity-agent-core/authprovider"
+	"identity-agent-core/devicekind"
 	"identity-agent-core/drivers"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/coretypes"
@@ -151,7 +152,9 @@ func moveTheKeyElsewhere(t coretypes.TB, s *CoreServer) *elsewhere {
 	}
 	owner, _ := s.DataStore.GetIdentity()
 	owner.DerivationIndex += 1000
-	if err := s.DataStore.SaveIdentity(*owner); err != nil {
+	// As only a test can: a save never moves where an identity's keys are
+	// derived.
+	if err := store.RecordAFixtureIdentity(s.DataStore, *owner); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.identitySigningSeed(); err == nil {
@@ -188,24 +191,29 @@ func agentWithDerivedIdentity(t coretypes.TB) *CoreServer {
 }
 
 // agentWithIdentityDerivedFrom is agentWithDerivedIdentity whose root seed is
-// phraseSeed, the seed a person's recovery words produce, or a new one where
-// it is nil.
+// phraseSeed, the seed a person's recovery words produce, on a person's
+// device; or, where it is nil, a machine that waits to be owned and has made
+// its own seed. Each gets its seed by the act its kind of device takes one by.
 func agentWithIdentityDerivedFrom(t coretypes.TB, phraseSeed []byte) *CoreServer {
 	t.Helper()
 	dir := t.TempDir()
+	kind := devicekind.Machine
 	if phraseSeed != nil {
-		if err := secureenclave.StoreIdentityRootSeed(dir, phraseSeed); err != nil {
+		kind = devicekind.PersonsDevice
+		if _, err := secureenclave.StoreIdentityRootSeed(dir, phraseSeed); err != nil {
 			t.Fatal(err)
 		}
+	} else if _, err := secureenclave.MakeThisMachinesOwnSeed(dir); err != nil {
+		t.Fatal(err)
 	}
 	ds, err := store.NewSQLiteStore(dir)
 	if err != nil {
 		t.Skipf("data store unavailable: %v", err)
 	}
-	s := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds, EventHub: NewEventHub()}
+	s := &CoreServer{kind: kind, localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds, EventHub: NewEventHub()}
 	endsItsBackgroundWork(t, s)
 
-	rootSeed, err := ensureRootSeed(dir)
+	rootSeed, err := storedRootSeed(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +222,7 @@ func agentWithIdentityDerivedFrom(t coretypes.TB, phraseSeed []byte) *CoreServer
 		t.Fatal(err)
 	}
 	pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
-	if err := ds.SaveIdentity(store.IdentityState{
+	if err := store.RecordAFixtureIdentity(ds, store.IdentityState{
 		AID:             "EOURS",
 		PublicKey:       iacrypto.VerkeyQB64(pub),
 		DerivationIndex: 0,
@@ -747,7 +755,7 @@ func foundOrganisation(t coretypes.TB, s *CoreServer, witnesses []string, toad i
 	}
 	icp, _ := json.Marshal(kel.KEL[0])
 	owner.AID, owner.NextKeyDigest = root.AID, root.NextKeyDigest
-	if err := s.DataStore.SaveIdentity(*owner); err != nil {
+	if err := store.RecordAFixtureIdentity(s.DataStore, *owner); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DataStore.SaveEvent(store.EventRecord{

@@ -3,6 +3,7 @@
 package server
 
 import (
+	"identity-agent-core/store"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -48,7 +49,7 @@ func TestAnIdentityWhoseLogStopsBeforeStageTwoIsNotTakenOnTheClassicalKeyAlone(t
 	events, _ := s.DataStore.GetEvents(aid)
 	for _, keep := range []int{0, 1} {
 		b := appHeldCore(t)
-		if err := b.DataStore.SaveIdentity(*own); err != nil {
+		if err := store.RecordAFixtureIdentity(b.DataStore, *own); err != nil {
 			t.Fatal(err)
 		}
 		for _, ev := range events[:keep] {

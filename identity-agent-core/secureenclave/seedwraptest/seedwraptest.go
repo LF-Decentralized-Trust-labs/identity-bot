@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"errors"
+	"sync"
 	"testing"
 
 	"identity-agent-core/secureenclave"
@@ -155,4 +156,33 @@ func (Wrapper) xor(p []byte) []byte {
 		out[i] = b ^ 0xA5
 	}
 	return out
+}
+
+// machineSeedMu orders the tests that stand a machine with a seed they know.
+var machineSeedMu sync.Mutex
+
+// ThisMachinesOwnSeedIs has the machine at dataDir hold seed as the seed it
+// made for itself: made at its first start where it holds none (act 2), or
+// taking the place of the one it made, as a restore replaces it (act 3).
+func ThisMachinesOwnSeedIs(dataDir string, seed []byte) error {
+	machineSeedMu.Lock()
+	defer machineSeedMu.Unlock()
+	if secureenclave.ARootSeedIsStored(dataDir) {
+		_, err := secureenclave.ReplaceThisMachinesSeedWithARestoredOne(dataDir, seed, nil)
+		return err
+	}
+	restore := secureenclave.UseTheSeedAMachineMakes(seed)
+	defer restore()
+	_, err := secureenclave.MakeThisMachinesOwnSeed(dataDir)
+	return err
+}
+
+// AStartedMachinesSeed is the root seed of the machine at dataDir, made as a
+// machine that waits to be owned makes it at its first start where it holds
+// none.
+func AStartedMachinesSeed(dataDir string) ([]byte, error) {
+	if _, err := secureenclave.MakeThisMachinesOwnSeed(dataDir); err != nil {
+		return nil, err
+	}
+	return secureenclave.LoadRootSeed(dataDir)
 }

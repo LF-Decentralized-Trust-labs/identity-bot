@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"identity-agent-core/didcomm"
@@ -190,13 +191,13 @@ func TestTheFoundingExchangeVectorsHold(t *testing.T) {
 }
 
 // The texts are written in the one form: "&" and the other HTML characters
-// as themselves, U+2028 escaped, and text that is not valid UTF-8 refused.
+// as themselves, U+2028 and U+2029 escaped, and text that is not valid UTF-8 refused.
 func TestAFoundingTextIsWrittenInTheOneForm(t *testing.T) {
-	text, err := foundingText(map[string]string{"b": "a&b<c>", "a": "line\u2028sep"})
+	text, err := foundingText(map[string]string{"b": "a&b<c>", "a": "line\u2028sep\u2029end"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(text) != "{\"a\":\"line\\u2028sep\",\"b\":\"a&b<c>\"}" {
+	if string(text) != "{\"a\":\"line\\u2028sep\\u2029end\",\"b\":\"a&b<c>\"}" {
 		t.Fatalf("the text is %s", text)
 	}
 	if _, err := foundingText(map[string]string{"a": "\xff"}); err == nil {
@@ -208,5 +209,23 @@ func TestAFoundingTextIsWrittenInTheOneForm(t *testing.T) {
 	b, _ := prepareFoundingText(req, pairingBeginResponse{}, foundedOwnerRole)
 	if bytes.Equal(a, b) {
 		t.Fatal("a claimer's signature would serve as a founding owner's")
+	}
+}
+
+// The contract shows the two escapes as text a reader can see. A file that
+// holds the raw characters instead shows nothing there, and another
+// implementation reading it could write different bytes.
+func TestTheFoundingContractShowsItsEscapesAsVisibleText(t *testing.T) {
+	doc, err := os.ReadFile("../contracts/founding/founding-exchange.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.ContainsAny(string(doc), "\u2028\u2029") {
+		t.Fatal("the contract holds a raw U+2028 or U+2029 where it should show the escape")
+	}
+	for _, escape := range []string{"`\\u2028`", "`\\u2029`"} {
+		if !strings.Contains(string(doc), escape) {
+			t.Fatalf("the contract does not show %s", escape)
+		}
 	}
 }

@@ -201,7 +201,7 @@ func TestNothingIsWrittenIntoALogWhoseKeyIsElsewhere(t *testing.T) {
 	// this Identity Agent derives.
 	elsewhere, _ := keri.GenerateSigner(true)
 	owner.PublicKey, _ = elsewhere.PublicKey()
-	if err := s.DataStore.SaveIdentity(*owner); err != nil {
+	if err := store.RecordAFixtureIdentity(s.DataStore, *owner); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.identitySigningSeed(); err == nil {

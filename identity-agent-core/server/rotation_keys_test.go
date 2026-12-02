@@ -2,6 +2,7 @@ package server
 
 import (
 	"crypto/ed25519"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"testing"
 
 	"identity-agent-core/backup"
@@ -22,7 +23,7 @@ import (
 // index written down.
 func foundLikePairingDoes(t *testing.T, s *CoreServer, index int) (current, next string) {
 	t.Helper()
-	rootSeed, err := ensureRootSeed(s.DataDir)
+	rootSeed, err := seedwraptest.AStartedMachinesSeed(s.DataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +36,7 @@ func foundLikePairingDoes(t *testing.T, s *CoreServer, index int) (current, next
 	}
 	current, next = pub(0), pub(1)
 
-	if err := s.DataStore.SaveIdentity(store.IdentityState{
+	if err := store.RecordAFixtureIdentity(s.DataStore, store.IdentityState{
 		AID: "EORG", PublicKey: current,
 		// What the inception committed to: the digest of the successor.
 		NextKeyDigest:   iacrypto.Blake3QB64Must([]byte(next)),
@@ -76,7 +77,7 @@ func TestAWrongDerivationIndexIsCaughtBeforeRotating(t *testing.T) {
 
 	identity, _ := s.DataStore.GetIdentity()
 	identity.DerivationIndex = 8 // the branch this identity did not come from
-	if err := s.DataStore.SaveIdentity(*identity); err != nil {
+	if err := store.RecordAFixtureIdentity(s.DataStore, *identity); err != nil {
 		t.Fatal(err)
 	}
 
@@ -185,7 +186,7 @@ func TestSavingTheIdentityUpdatesItRatherThanAddingAnother(t *testing.T) {
 	}
 
 	for i, key := range []string{"DFIRST", "DSECOND", "DTHIRD"} {
-		if err := ds.SaveIdentity(store.IdentityState{
+		if err := store.RecordAFixtureIdentity(ds, store.IdentityState{
 			AID: "EORG", PublicKey: key, NextKeyDigest: "EDIGEST",
 			Created: "2026-08-01T00:00:00Z", EventCount: i + 1,
 			DerivationIndex: 7, KeyGeneration: i,

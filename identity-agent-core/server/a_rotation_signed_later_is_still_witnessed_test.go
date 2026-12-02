@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -91,7 +92,7 @@ func foundOnDerivedKeys(t *testing.T, witnesses []string) *CoreServer {
 	e := keriengine.New()
 	s.KeriDriver = e
 	s.engineSigns()
-	root, err := ensureRootSeed(s.DataDir)
+	root, err := seedwraptest.AStartedMachinesSeed(s.DataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +115,7 @@ func foundOnDerivedKeys(t *testing.T, witnesses []string) *CoreServer {
 		t.Fatal(err)
 	}
 	body, _ := json.Marshal(kel.KEL[0])
-	if err := s.DataStore.SaveIdentity(store.IdentityState{AID: icp.AID, PublicKey: pub0, NextKeyDigest: icp.NextKeyDigest}); err != nil {
+	if err := store.RecordAFixtureIdentity(s.DataStore, store.IdentityState{AID: icp.AID, PublicKey: pub0, NextKeyDigest: icp.NextKeyDigest}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DataStore.SaveEvent(store.EventRecord{AID: icp.AID, SequenceNumber: 0, EventType: "icp",
@@ -213,7 +214,7 @@ func (w *lateSignedWorld) rotate(t *testing.T) (int, string) {
 		t.Fatal(err)
 	}
 	id, _ := w.s.DataStore.GetIdentity()
-	root, _ := ensureRootSeed(w.s.DataDir)
+	root, _ := seedwraptest.AStartedMachinesSeed(w.s.DataDir)
 	seed, _ := backup.DerivePairwiseSeed(root, id.DerivationIndex, id.KeyGeneration+1)
 	raw, _ := base64.StdEncoding.DecodeString(res.RawBytesB64)
 	sig, err := signEventBytes(raw, seed)

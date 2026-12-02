@@ -33,7 +33,7 @@ func anAgentHoldingKeys(t *testing.T) (*CoreServer, []map[string]interface{}) {
 	s.EndpointService = endpoint.New(nil, 8080)
 	s.EndpointService.SetOverrideURL(proofAgentURL)
 	s.proofLimiter = newIPRateLimiter(600, time.Minute)
-	if err := s.DataStore.SaveIdentity(store.IdentityState{AID: proofAgentAID}); err != nil {
+	if err := store.RecordAFixtureIdentity(s.DataStore, store.IdentityState{AID: proofAgentAID}); err != nil {
 		t.Fatal(err)
 	}
 	ks, err := didcomm.GenerateKeySet(proofAgentAID)
@@ -143,7 +143,7 @@ func TestANewAgentAnswersForItsOwnIdentifier(t *testing.T) {
 	s.EndpointService = endpoint.New(nil, 8080)
 	s.EndpointService.SetOverrideURL(proofAgentURL)
 	s.proofLimiter = newIPRateLimiter(600, time.Minute)
-	if err := s.DataStore.SaveIdentity(store.IdentityState{AID: proofAgentAID}); err != nil {
+	if err := store.RecordAFixtureIdentity(s.DataStore, store.IdentityState{AID: proofAgentAID}); err != nil {
 		t.Fatal(err)
 	}
 	if has, _ := s.hasKeySet(proofAgentAID); has {

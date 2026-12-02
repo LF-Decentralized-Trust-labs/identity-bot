@@ -201,7 +201,7 @@ func TestARegistryWhoseInceptionWasDiscardedIsMadeAgain(t *testing.T) {
 	// On next use a registry is made again, anchored in the key log as it now
 	// is: the one the discarded events anchored is not issued into.
 	owner.DerivationIndex -= 1000 // the key is back here, as where the device that held it is this one
-	if err := s.DataStore.SaveIdentity(*owner); err != nil {
+	if err := store.RecordAFixtureIdentity(s.DataStore, *owner); err != nil {
 		t.Fatal(err)
 	}
 	made, err := s.ensureRegistry(owner.AID)

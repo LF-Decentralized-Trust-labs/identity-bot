@@ -26,7 +26,6 @@ func TestAPhoneWithNoSeedWrapperIsRefusedFoundingByEveryRoute(t *testing.T) {
 		{"founding directly", "/api/inception", `{"public_key":"D1","next_public_key":"D2"}`, (*CoreServer).handleInception},
 		{"root rotation that mints a root", "/api/recovery/root-aid-rotation", `{}`, (*CoreServer).handleRecoveryRootAIDRotation},
 		{"hybrid inception", "/api/hybrid-inception", `{}`, (*CoreServer).handleHybridInception},
-		{"storing an identity", "/api/store/identity", `{"aid":"EWHATEVER","public_key":"D1"}`, (*CoreServer).handleStoreIdentity},
 		{"storing an inception event", "/api/store/event", `{"aid":"EWHATEVER","event_type":"icp","sequence_number":0}`, (*CoreServer).handleStoreEvent},
 	}
 	for _, d := range doors {

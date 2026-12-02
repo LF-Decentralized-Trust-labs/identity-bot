@@ -28,7 +28,7 @@ func TestAStatementForAnotherAgentIsNotBelieved(t *testing.T) {
 	s := agentWithNoIdentity(t)
 	aid, _ := anAuthorisedMachine(t, s, GradeEnrolled)
 	seed := rootDeviceSeeds[t.Name()]
-	if err := s.DataStore.SaveIdentity(store.IdentityState{AID: "EThisAgent"}); err != nil {
+	if err := store.RecordAFixtureIdentity(s.DataStore, store.IdentityState{AID: "EThisAgent"}); err != nil {
 		t.Fatal(err)
 	}
 	at := time.Now().UTC()

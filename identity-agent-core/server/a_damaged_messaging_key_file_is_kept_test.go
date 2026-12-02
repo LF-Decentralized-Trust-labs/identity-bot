@@ -47,9 +47,6 @@ func TestADamagedMessagingKeyFileIsNeverReplaced(t *testing.T) {
 	if _, err := s.hasKeySet("Eheld"); !errors.Is(err, coretypes.ErrKeysUnavailable) {
 		t.Errorf("asking whether keys exist: %v, want the keys unavailable", err)
 	}
-	if err := s.fileMessagingKeysFor("Efounded"); !errors.Is(err, coretypes.ErrKeysUnavailable) {
-		t.Errorf("filing derived keys: %v, want the keys unavailable", err)
-	}
 
 	after, err := os.ReadFile(s.didcommKeysPath())
 	if err != nil {

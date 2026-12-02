@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:ed25519_edwards/ed25519_edwards.dart' as ed;
 import 'package:http/http.dart' as http;
 import '../crypto/bip39.dart';
@@ -53,6 +54,41 @@ DateTime? _issuedAt(String dt) {
   }
   return DateTime.tryParse(dt);
 }
+
+/// The move to a new recovery phrase was asked for, and it is not offered.
+/// Nothing was signed and nothing was kept.
+class MovingToANewPhraseIsNotOffered implements Exception {
+  @override
+  String toString() => 'moving this identity to a new recovery phrase is not '
+      'offered: the device\'s Identity Agent would go on holding the root '
+      'seed of the first phrase, could write no backup and could not be '
+      'recovered';
+}
+
+/// A move to a new recovery phrase that an earlier version began, and whose
+/// first step is in the identity's log, is not finished by this version. The
+/// new phrase's keys control the identity, this device's Identity Agent holds
+/// the old phrase's seed, and so this device signs nothing more for the
+/// identity. The phrase moved to is kept. Where the move's second step is in
+/// the log, the identity is recovered with the new phrase; where only its
+/// first is, this version recovers it with neither phrase (ADR-061
+/// Amendment 4).
+class AMoveAnEarlierVersionBeganIsNotFinished implements Exception {
+  @override
+  String toString() => 'an earlier version began moving this identity to a new '
+      'recovery phrase, and the new phrase\'s keys now control it. This version '
+      'does not finish the move, and this device cannot sign for the identity. '
+      'Keep both phrases: where the move\'s second step reached the identity\'s '
+      'log, the new phrase recovers it; where only its first step did, this '
+      'version cannot recover it with either phrase';
+}
+
+/// Whether the move to a new recovery phrase is offered. It is not: see
+/// [LocalCoreKeriService.moveToANewPhrase]. Nothing turns it on. It is a
+/// variable so that the move's own steps stay compiled and analysed until the
+/// move is designed again, and a test of that work can turn it on.
+@visibleForTesting
+bool movingToANewPhraseIsOffered = false;
 
 /// KERI against the Identity Agent core running on this machine.
 ///
@@ -240,6 +276,8 @@ class LocalCoreKeriService extends KeriService {
     // device sends the founding to them itself.
     final seed = Bip39.mnemonicToSeed(code.split(' '));
     try {
+      // The founding hands the seed to the core before anything else, and
+      // stops on anything but a success (TheKeyEventsThisDeviceMakes.found).
       final chosen =
           await TheWitnessesAFoundingNames(_client, _baseUrl, _km).choose();
       final founded = await _makesFounding(TheWitnessesOfThisDevicesEvents(
@@ -292,7 +330,16 @@ class LocalCoreKeriService extends KeriService {
   ///
   /// The new phrase's messaging keys are not anchored by the move: the
   /// identity keeps the keyset it is reached on until its keys are replaced.
+  ///
+  /// NOT OFFERED. It answers [MovingToANewPhraseIsNotOffered], having signed
+  /// and kept nothing ([movingToANewPhraseIsOffered]). The move finishes
+  /// without changing the root seed the device's core holds, so after it the
+  /// key in force would come from words that seed does not match: that device
+  /// could write no backup and could never be recovered, and its core refuses
+  /// the rotation. It is offered again once the core replaces its seed in the
+  /// same act and every relationship is moved onto the new phrase's keys.
   Future<RotationResult> moveToANewPhrase({required List<String> words}) async {
+    if (!movingToANewPhraseIsOffered) throw MovingToANewPhraseIsNotOffered();
     final old = await SecureKeyStore.loadMnemonic();
     if (old == null)
       throw Exception('No identity keys found in secure storage.');
@@ -317,6 +364,7 @@ class LocalCoreKeriService extends KeriService {
   /// it moved first, to keys of their own), the move cannot happen: the record
   /// of it is dropped and [TheOldPhraseNoLongerControlsTheIdentity] is thrown.
   Future<RotationResult> finishMovingToANewPhrase() async {
+    if (!movingToANewPhraseIsOffered) throw MovingToANewPhraseIsNotOffered();
     final words = await SecureKeyStore.loadPhraseMovingTo();
     if (words == null) throw StateError('no move to a new phrase is under way');
     return _finishMove(words);
@@ -536,11 +584,47 @@ class LocalCoreKeriService extends KeriService {
     return g;
   }
 
-  /// Finishes a move to a new phrase under way, before anything is signed.
+  /// Settles a move to a new phrase under way, before anything is signed.
+  ///
+  /// Where the move is offered it is finished. It is not offered
+  /// ([movingToANewPhraseIsOffered]), so a move an earlier version kept is
+  /// settled here instead, and never left to refuse every signing for good:
+  ///
+  ///   - Its first step is not in the identity's log: the phrase in force
+  ///     still controls the identity, and its core's seed still makes the key.
+  ///     The move is dropped (the phrase kept to move to is forgotten) and the
+  ///     identity signs as it did. Nothing it signed is lost: a first step
+  ///     signed and never committed is refused by the core, as any event its
+  ///     seed does not make, and is let go as any refused event is.
+  ///   - Its first step is in the log: the new phrase's keys control the
+  ///     identity, and this device's core, whose seed is the old phrase's,
+  ///     signs nothing more for it. The phrase moved to is kept, since it is
+  ///     what controls the identity, and [AMoveAnEarlierVersionBeganIsNotFinished]
+  ///     says so.
   Future<void> _finishAnyMoveUnderWay() async {
-    if (await SecureKeyStore.loadPhraseMovingTo() != null) {
+    final words = await SecureKeyStore.loadPhraseMovingTo();
+    if (words == null) return;
+    if (movingToANewPhraseIsOffered) {
       await finishMovingToANewPhrase();
+      return;
     }
+    final old = await SecureKeyStore.loadMnemonic();
+    if (old == null) {
+      throw Exception('No identity keys found in secure storage.');
+    }
+    final oldSeed = Bip39.mnemonicToSeed(old);
+    try {
+      final state = await _keyState(oldSeed);
+      if (!state.movingToThisPhrase) {
+        await SecureKeyStore.clearPhraseMovingTo();
+        return;
+      }
+    } on TheKeyInForceIsNotThisPhrases {
+      // The old phrase's keys are no longer in force.
+    } finally {
+      oldSeed.fillRange(0, oldSeed.length, 0);
+    }
+    throw AMoveAnEarlierVersionBeganIsNotFinished();
   }
 
   @override

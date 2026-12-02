@@ -51,9 +51,9 @@ void main() {
   late String bin;
   late KeyMath km;
   const old =
-      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art';
   const fresh =
-      'legal winner thank year wave sausage worth useful legal winner thank yellow';
+      'legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title';
 
   setUpAll(() async {
     bin = await buildTheCore('no-secret-core', dev: true);
@@ -130,18 +130,20 @@ void main() {
       // interaction it signs, and has the core keep.
       await each(() async =>
           keri.issueCredential(claims: {'a': 'b'}, schemaSaid: 'E'));
+      // A move to a new phrase is not offered: its refusal is an error whose
+      // text is read too, and it was handed the new phrase's words.
       await each(() async => keri.moveToANewPhrase(words: fresh.split(' ')));
       // A refusal, so an error's text is read too; the refused rotation then
       // holds its place, so the next is refused as well.
       core.client.answerTheNextCommit = (403, 'not_authorised');
       await each(() async => keri.rotateAid(name: aid));
       await each(() async => keri.rotateAid(name: aid));
-      // A wiped device recovers from the new phrase.
+      // A wiped device recovers from the phrase.
       FlutterSecureStorage.setMockInitialValues({});
       SecureKeyStore.holdPhraseWith(InMemoryPhraseHolder());
       await each(() async =>
           RecoveringThisIdentity(other.client, other.base, km).recover(
-              Bip39.mnemonicToSeed(fresh.split(' ')),
+              Bip39.mnemonicToSeed(old.split(' ')),
               aid: aid,
               witnessAddresses: {w1.aid: w1.base, w2.aid: w2.base},
               agentBase: core.base));
@@ -152,12 +154,12 @@ void main() {
       printed.writeln(line);
     }));
 
-    // Two flows fail on purpose (the refused rotation, keymath refusing a
-    // short seed); every other flow, the credential's issuing among them, ran
+    // Three flows fail on purpose (the move that is not offered, the refused
+    // rotation, keymath refusing a short seed); every other flow, the credential's issuing among them, ran
     // to the end. The identity is witnessed, and its witnesses hold no other
     // event where the core refused one, so the refusal is let go of and the
     // rotation after it is made.
-    expect(errors, hasLength(2), reason: errors.join('\n---\n'));
+    expect(errors, hasLength(3), reason: errors.join('\n---\n'));
     expect(ownerSignatures, isNotEmpty);
     // What the cores wrote is read once it has all arrived.
     await Future<void>.delayed(const Duration(milliseconds: 500));
@@ -186,7 +188,7 @@ void main() {
             reason: 'the phrase\'s words reached $where');
       }
     }
-    // The flows ran: the move and the recovery reached the second phrase.
+    // The flows ran to the recovery on the wiped device.
     expect(await SecureKeyStore.loadMnemonic(), isNull,
         reason: 'the wiped device holds no phrase until it is given one');
   }, timeout: const Timeout(Duration(minutes: 3)));

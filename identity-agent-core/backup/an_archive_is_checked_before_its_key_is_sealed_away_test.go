@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"identity-agent-core/devicekind"
 	"io"
 	"log"
 	"net/http"
@@ -13,14 +15,18 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"identity-agent-core/store"
 )
 
 // An owned machine cannot reopen what it sends, so each archive is checked at
 // creation with its content key, on the finished bytes, before that key is
-// wiped. Status then reports it verified, says how, and can read green.
-func TestAnOwnedMachinesArchiveIsVerifiedAtCreation(t *testing.T) {
+// wiped. That check is recorded, and it is not called verified (ADR-029
+// Amendment 10, decision 6): the machine cannot open its own backups, so it never says it did.
+// Status says "written, not yet opened by an owner" until an owner's device
+// has opened one, and "verified by an owner" with the date from then.
+func TestAnOwnedMachinesArchiveIsCheckedAtCreationAndVerifiedOnlyByAnOwner(t *testing.T) {
 	svc, dest := anOwnedService(t)
 	cfg, _ := svc.LoadConfig()
 	cfg.Destinations[0].Elsewhere = true
@@ -43,16 +49,47 @@ func TestAnOwnedMachinesArchiveIsVerifiedAtCreation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.VerifiedBy != VerifiedByContentKeyAtCreation || r.VerifiedAt == "" {
-		t.Fatalf("not verified at creation: %q %q", r.VerifiedBy, r.VerifiedAt)
+	if !r.VerifiedAtCreation || r.VerifiedBy != "" || r.VerifiedAt != "" {
+		t.Fatalf("checked at creation %v, and called verified by %q at %q", r.VerifiedAtCreation, r.VerifiedBy, r.VerifiedAt)
 	}
 	st, err := svc.Status()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.VerifiedBy != VerifiedByContentKeyAtCreation || st.LastVerifiedAt == "" || st.Health != "green" {
-		t.Fatalf("status: verified by %q at %q, health %s (%s / %s)",
-			st.VerifiedBy, st.LastVerifiedAt, st.Health, st.Protection, st.LocalDisaster)
+	if st.OwnersCheck == nil || st.OwnersCheck.State != WrittenNotYetOpenedByAnOwner || st.OwnersCheck.At != "" {
+		t.Fatalf("status does not say written, not yet opened by an owner: %+v", st.OwnersCheck)
+	}
+	if st.VerifiedBy != "" || st.LastVerifiedAt != "" || st.Health == "green" || st.NotBackedUp != nil {
+		t.Fatalf("status before an owner has opened one: verified by %q at %q, health %s, not backed up %+v",
+			st.VerifiedBy, st.LastVerifiedAt, st.Health, st.NotBackedUp)
+	}
+	if len(st.History) == 0 || st.History[0].Verified || st.History[0].VerifiedBy != "" || !st.History[0].CheckedAtCreation {
+		t.Fatalf("the run is recorded as %+v", st.History)
+	}
+	// A run an earlier build recorded as verified at creation is shown as
+	// what it was: checked, and not verified.
+	hist, _ := svc.ConfigStore.LoadHistory()
+	hist[0].Verified, hist[0].VerifiedBy = true, VerifiedByContentKeyAtCreation
+	raw, _ := json.Marshal(hist)
+	if err := os.WriteFile(svc.ConfigStore.historyPath(), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := svc.Status(); st.LastVerifiedAt != "" || st.VerifiedBy != "" || st.History[0].Verified {
+		t.Fatalf("an earlier build's record is still shown as verified: %q %q %+v", st.LastVerifiedAt, st.VerifiedBy, st.History[0])
+	}
+	// An owner's device opens one.
+	opened := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	if err := svc.RecordOpenedByAnOwner(opened); err != nil {
+		t.Fatal(err)
+	}
+	st, err = svc.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.OwnersCheck == nil || st.OwnersCheck.State != VerifiedByAnOwner || st.OwnersCheck.At != opened.Format(time.RFC3339) ||
+		st.VerifiedBy != VerifiedByAnOwnersDevice || st.LastVerifiedAt != opened.Format(time.RFC3339) || st.Health != "green" {
+		t.Fatalf("status after an owner opened one: %+v, verified by %q at %q, health %s (%s / %s)",
+			st.OwnersCheck, st.VerifiedBy, st.LastVerifiedAt, st.Health, st.Protection, st.LocalDisaster)
 	}
 	if _, _, err := OpenArchive(r.Bytes, OpenRequest{Mnemonic: testMnemonic}); err != nil {
 		t.Fatalf("the owner's phrase does not open it: %v", err)
@@ -120,26 +157,92 @@ func TestTheOwnersCopyIsVerifiedAtCreation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.VerifiedBy != VerifiedByContentKeyAtCreation {
-		t.Fatalf("the owner's copy was verified by %q", r.VerifiedBy)
+	if !r.VerifiedAtCreation || r.VerifiedBy != "" {
+		t.Fatalf("the owner's copy: checked at creation %v, called verified by %q", r.VerifiedAtCreation, r.VerifiedBy)
 	}
 }
 
-// An Identity Agent with no owner reopens its archive with its own key, as
-// before, and says so.
-func TestAnIdentityAgentWithNoOwnerVerifiesWithItsOwnKey(t *testing.T) {
-	svc, _ := anOwnedService(t)
+// A person's device whose stored seed makes its identity's key reopens its
+// archive with that seed, and says it is verified (ADR-029 Amendment 10,
+// decision 6). Where its seed
+// does not make the key, or it is not a person's device at all, and it has
+// no owner to seal to, it writes no archive and says why (decision 7).
+func TestOnlyAPersonsDeviceWhoseSeedMakesItsKeyVerifiesWithItsOwnKey(t *testing.T) {
+	svc, dest := anOwnedService(t)
 	cfg, _ := svc.LoadConfig()
 	cfg.SealToPublicKeysB64 = nil
 	if err := svc.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
+	notWritten := func(what string) {
+		t.Helper()
+		r, err := svc.exportWithReason(testMnemonic, "", "", "", []string{TierCritical}, "daily_timer")
+		if !errors.Is(err, ErrNothingElseCouldOpenIt) || r != nil {
+			t.Fatalf("%s: want no archive and %q, got %v", what, CodeNothingElseCouldOpenIt, err)
+		}
+		if entries, _ := os.ReadDir(dest); len(entries) != 0 {
+			t.Fatalf("%s: an archive reached the destination", what)
+		}
+		st, err := svc.Status()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.NotBackedUp == nil || st.NotBackedUp.Code != CodeNothingElseCouldOpenIt || st.NotBackedUp.Reason != WhyNothingElseCouldOpenIt ||
+			st.LastVerifiedAt != "" || st.VerifiedBy != "" || st.OwnersCheck != nil {
+			t.Fatalf("%s: status says %+v, verified by %q at %q", what, st.NotBackedUp, st.VerifiedBy, st.LastVerifiedAt)
+		}
+	}
+	svc.Kind, svc.TheSeedMakesTheIdentitysKey = devicekind.Machine, func() bool { return true }
+	notWritten("a machine with no owner")
+	svc.Kind = devicekind.FrontEndOnly
+	notWritten("a front end only")
+	svc.Kind = devicekind.Undeclared
+	notWritten("no declared kind")
+	svc.Kind, svc.TheSeedMakesTheIdentitysKey = devicekind.PersonsDevice, func() bool { return false }
+	notWritten("a person's device whose seed does not make its identity's key")
+	svc.TheSeedMakesTheIdentitysKey = nil
+	notWritten("a person's device that cannot say whether its seed makes the key")
+
+	// A person's device whose seed makes its key, and whose seed an earlier
+	// version was handed, is not backed up either, and says why.
+	svc.TheSeedMakesTheIdentitysKey = func() bool { return true }
+	for what, isTwentyFour := range map[string]func() bool{
+		"whose seed is not known to be a 24-word phrase's": func() bool { return false },
+		"that cannot say what its seed's phrase was":       nil,
+	} {
+		svc.TheSeedIsATwentyFourWordPhrases = isTwentyFour
+		if _, err := svc.exportWithReason(testMnemonic, "", "", "", []string{TierCritical}, "daily_timer"); !errors.Is(err, ErrNothingElseCouldOpenIt) {
+			t.Fatalf("a person's device %s wrote a backup: %v", what, err)
+		}
+		st, err := svc.Status()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.NotBackedUp == nil || st.NotBackedUp.Code != CodeWordsFromAnEarlierVersion || st.LastVerifiedAt != "" ||
+			svc.WhyNoBackupIsWritten().Code != CodeWordsFromAnEarlierVersion {
+			t.Fatalf("a person's device %s: status says %+v, verified at %q", what, st.NotBackedUp, st.LastVerifiedAt)
+		}
+	}
+
+	svc.TheSeedIsATwentyFourWordPhrases = func() bool { return true }
 	r, err := svc.exportWithReason(testMnemonic, "", "", "", []string{TierCritical}, "daily_timer")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if r.VerifiedBy != VerifiedByThisDeviceKey || r.VerifiedAtCreation {
 		t.Fatalf("verified by %q (at creation %v)", r.VerifiedBy, r.VerifiedAtCreation)
+	}
+	st, err := svc.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.NotBackedUp != nil || st.VerifiedBy != VerifiedByThisDeviceKey || st.LastVerifiedAt == "" || st.OwnersCheck != nil {
+		t.Fatalf("a person's device's status: %+v, verified by %q at %q", st.NotBackedUp, st.VerifiedBy, st.LastVerifiedAt)
+	}
+	// The same history, read on a device that may not say verified, is not.
+	svc.Kind = devicekind.Machine
+	if st, _ := svc.Status(); st.LastVerifiedAt != "" || st.VerifiedBy != "" {
+		t.Fatalf("a run this device reopened is shown as verified on a machine: %q %q", st.VerifiedBy, st.LastVerifiedAt)
 	}
 }
 
@@ -158,8 +261,8 @@ func TestASplitArchiveIsVerifiedThroughItsShares(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Manifest.BootstrapB64 == "" || r.VerifiedBy != VerifiedByContentKeyAtCreation {
-		t.Fatalf("split %v, verified by %q", r.Manifest.BootstrapB64 != "", r.VerifiedBy)
+	if r.Manifest.BootstrapB64 == "" || !r.VerifiedAtCreation || r.VerifiedBy != "" {
+		t.Fatalf("split %v, checked at creation %v, called verified by %q", r.Manifest.BootstrapB64 != "", r.VerifiedAtCreation, r.VerifiedBy)
 	}
 
 	// With one share that does not reach the key, the run fails.
@@ -253,6 +356,58 @@ func TestTheWritersMarkIsCheckedAtCreation(t *testing.T) {
 	}
 }
 
+// A mark made from recovery words that the words this machine holds do not
+// reproduce fails the check at creation, in the check's own words: there is
+// nobody at creation to ask for other words, so it does not say "either the
+// words are wrong". That holds whether or not the held words open the archive.
+func TestAMarkTheHeldWordsDidNotMakeFailsTheCheckAtCreation(t *testing.T) {
+	ownerSeed, _ := MnemonicToBIP39Seed(testMnemonic, "")
+	owner, err := DeriveSealPublicKey(ownerSeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := bytes.Repeat([]byte{7}, 64)
+	third := bytes.Repeat([]byte{8}, 64)
+
+	made, err := (&Collector{}).CreateArchive(CollectOptions{Tiers: []string{TierCritical}},
+		ExportRequest{SealToPublicKeys: [][]byte{owner}, Bundle: &PayloadBundle{Sections: map[string][]byte{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	arch, err := DecodeArchive(made.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !OnlyOwnersCanOpen(arch.Manifest) {
+		t.Fatal("the archive has a way in other than an owner's sealed slot, so its mark is not checked at creation")
+	}
+	if err := SignWithSeed(arch, other); err != nil {
+		t.Fatal(err)
+	}
+	marked, err := EncodeArchive(arch)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for what, held := range map[string][]byte{
+		"words that open the archive": ownerSeed,
+		"words that open nothing":     third,
+	} {
+		err := checkAtCreation(&ExportResult{Bytes: marked}, atCreation{seed: held})
+		if err == nil {
+			t.Fatalf("%s: a mark the held words did not make passed the check at creation", what)
+		}
+		if !strings.Contains(err.Error(), "does not check against the words this machine made it with") {
+			t.Fatalf("%s: the check at creation refused in other words: %v", what, err)
+		}
+		for _, notForHere := range []string{"either the words are wrong", "these words open this backup"} {
+			if strings.Contains(err.Error(), notForHere) {
+				t.Fatalf("%s: the check at creation answered as a restore would: %v", what, err)
+			}
+		}
+	}
+}
+
 // keyForms is a key as raw bytes and in each text form it could be written in.
 func keyForms(key []byte) [][]byte {
 	return [][]byte{key,
@@ -267,9 +422,6 @@ func keyForms(key []byte) [][]byte {
 // paired machine.
 func TestTheContentKeyIsInNeitherTheOwnersCopyNorAPush(t *testing.T) {
 	svc, _ := anOwnedService(t)
-	if err := svc.Store.SaveIdentity(store.IdentityState{AID: "Eidentity"}); err != nil {
-		t.Fatal(err)
-	}
 	var pushed []byte
 	machine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		pushed, _ = io.ReadAll(r.Body)
@@ -330,9 +482,10 @@ func TestAnArchiveMarkedFromTheWordsIsCheckedWithThem(t *testing.T) {
 	if arch.Manifest.WrittenBy != WrittenBySeed || !OnlyOwnersCanOpen(arch.Manifest) {
 		t.Fatalf("not the case under test: written by %q, slots %+v", arch.Manifest.WrittenBy, arch.Manifest.KeySlots)
 	}
-	// It passed the check at creation. This device was also given the words,
-	// so it reopens the archive with them, and says so.
-	if !r.VerifiedAtCreation || r.VerifiedBy != VerifiedByThisDeviceKey {
-		t.Fatalf("checked at creation %v, verified by %q", r.VerifiedAtCreation, r.VerifiedBy)
+	// It passed the check at creation, and this machine reopened it with the
+	// words it was given. A machine with owners still does not call it
+	// verified: that is for an owner's device to say.
+	if !r.VerifiedAtCreation || r.VerifiedBy != "" {
+		t.Fatalf("checked at creation %v, called verified by %q", r.VerifiedAtCreation, r.VerifiedBy)
 	}
 }

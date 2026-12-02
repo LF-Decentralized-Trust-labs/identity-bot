@@ -4,10 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"strings"
 
 	"identity-agent-core/drivers"
+	"identity-agent-core/foundingproof"
 )
 
 // ImportSnapshot brings the contents of a backed-up database into this one.
@@ -42,8 +45,19 @@ import (
 // silently deleting rows somebody added since the backup is the worse failure.
 // Two kinds of table are the exception, both because adding would corrupt
 // rather than accumulate — see copyTable.
+//
+// THE IDENTITY ROW IS THE ONE EXCEPTION TO "TABLES ARE COPIED". It says which
+// identity this Identity Agent is, so it is written only as every first
+// identity record is: behind proof that the root seed stored on this device
+// makes the key the backup's own key log names for it (RecordFirstIdentity,
+// the_first_identity_record_needs_proof.go). with is that seed and the kind
+// of device. Where this database already holds that same identity its record
+// is updated from the backup's; where it holds another the restore is
+// refused; and where no seed is given, as by ImportSnapshot itself, the
+// identity row is not copied. A restore gives the seed it has just stored
+// (ImportSnapshotProving).
 func (s *SQLiteStore) ImportSnapshot(path string) error {
-	_, err := s.ImportSnapshotReport(path)
+	_, err := s.ImportSnapshotProving(path, SeedAndKind{})
 	return err
 }
 
@@ -58,8 +72,15 @@ type ImportReport struct {
 
 // ImportSnapshotReport is ImportSnapshot, and also reports what it kept.
 func (s *SQLiteStore) ImportSnapshotReport(path string) (ImportReport, error) {
+	return s.ImportSnapshotProving(path, SeedAndKind{})
+}
+
+// ImportSnapshotProving is ImportSnapshotReport that also brings the backup's
+// identity record, where with, the root seed stored on this device and its
+// kind, proves it (mergeTheIdentityRow).
+func (s *SQLiteStore) ImportSnapshotProving(path string, with SeedAndKind) (ImportReport, error) {
 	var report ImportReport
-	return report, s.importSnapshot(path, &report, false)
+	return report, s.importSnapshot(path, with, &report, false)
 }
 
 // importSnapshot copies a backed-up database into this one. A restore copies
@@ -67,7 +88,7 @@ func (s *SQLiteStore) ImportSnapshotReport(path string) (ImportReport, error) {
 // to the machine the backup was made on, and copied here it would replace this
 // machine's own (one exchange is live at a time). A put-back (everyRow) is
 // this machine's own database as it was, and copies every row.
-func (s *SQLiteStore) importSnapshot(path string, report *ImportReport, everyRow bool) error {
+func (s *SQLiteStore) importSnapshot(path string, with SeedAndKind, report *ImportReport, everyRow bool) error {
 	// A restore brings an identity with it, and a machine being founded takes
 	// no identity but the one its founding commits.
 	if _, err := s.LiveFoundingExchange(); err == nil && !everyRow {
@@ -207,11 +228,18 @@ func (s *SQLiteStore) importSnapshot(path string, report *ImportReport, everyRow
 			}
 			continue
 		}
+		if o.name == identityTable {
+			continue // written by mergeTheIdentityRow, behind its proof
+		}
 		if err := copyTable(ctx, tx, conn, o.name, shadow[o.name]); err != nil {
 			return err
 		}
 	}
 	if err := mergeOwnerLogs(ctx, tx); err != nil {
+		return err
+	}
+	// After the key logs are in: the proof reads the backup's own log.
+	if err := mergeTheIdentityRow(ctx, tx, with); err != nil {
 		return err
 	}
 
@@ -505,6 +533,10 @@ func copyEndedExchanges(ctx context.Context, tx *sql.Tx, conn *sql.Conn) error {
 }
 
 func copyTable(ctx context.Context, tx *sql.Tx, conn *sql.Conn, name string, isShadow bool) error {
+	// Never the identity row: it has one writer (mergeTheIdentityRow).
+	if name == identityTable {
+		return fmt.Errorf("the identity table is not copied; it is written only behind its proof")
+	}
 	live, err := columnsOn(ctx, conn, "main", name)
 	if err != nil {
 		return err
@@ -617,10 +649,20 @@ func copyTable(ctx context.Context, tx *sql.Tx, conn *sql.Conn, name string, isS
 	// An owner identity's key log is not replaced event by event: a backup's
 	// event at a place this device has since signed another at would leave a
 	// log made of two. Those logs are merged whole, by mergeOwnerLogs.
+	//
+	// Nor is the key log of the identity this database already holds taken
+	// from a backup at all (a restore in place). What this device holds of
+	// its own identity was added event by event under its own rule, and is
+	// at least as new as any backup of it. A backup's rows are whatever its
+	// writer put there, and taking them would let a backup put an event into
+	// this identity's log that no route here would have added. Where the
+	// identity has moved on elsewhere, the restore reads that from its
+	// witnesses, and adds it through the store like any other event.
 	except := ""
 	if name == "kel" {
 		except = ` WHERE aid NOT IN (SELECT aid FROM restored.machine_owner_identities
-			UNION SELECT aid FROM main.machine_owner_identities)`
+			UNION SELECT aid FROM main.machine_owner_identities
+			UNION SELECT aid FROM main.identity)`
 	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
 		`INSERT OR REPLACE INTO main."%s" (%s) SELECT %s FROM restored."%s"`+except,
@@ -640,7 +682,80 @@ func copyTable(ctx context.Context, tx *sql.Tx, conn *sql.Conn, name string, isS
 // and duplicating rows is recoverable in a way that deleting them is not. It
 // is the same reason the sweep carries files it does not recognise.
 var singleRowCoreTables = map[string]bool{
-	"identity": true, "profile": true, "settings": true, "endpoint": true,
+	"profile": true, "settings": true, "endpoint": true,
+}
+
+// identityTable is the table that says which identity this Identity Agent is.
+const identityTable = "identity"
+
+// mergeTheIdentityRow brings the backup's identity record into this database
+// as a first identity record is always written: behind proof that the root
+// seed stored here makes the key the backup's own key log names.
+//
+//   - The backup holds no identity record: nothing is written.
+//   - This database holds that same identity (a restore in place): its
+//     record stands, and nothing of the backup's is written over it.
+//   - This database holds another identity: the restore is refused.
+//   - This database holds none: the backup's key log for the identity is
+//     checked with the stored seed (foundingproof.Check), and the record is
+//     written from what that proves. A log the seed does not make the key of
+//     refuses the whole restore, which is rolled back. With no seed given the
+//     row is not copied.
+func mergeTheIdentityRow(ctx context.Context, tx *sql.Tx, with SeedAndKind) error {
+	var row IdentityState
+	err := tx.QueryRowContext(ctx, `SELECT aid, public_key, next_key_digest, created, event_count,
+		        derivation_index, key_generation, handed_over, founding_salt
+		   FROM restored.identity ORDER BY rowid LIMIT 1`).
+		Scan(&row.AID, &row.PublicKey, &row.NextKeyDigest, &row.Created, &row.EventCount,
+			&row.DerivationIndex, &row.KeyGeneration, &row.HandedOver, &row.FoundingSalt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the identity record from the backup: %w", err)
+	}
+	if row.AID == "" {
+		return nil
+	}
+	held, err := heldIdentifier(tx)
+	if err != nil {
+		return err
+	}
+	if held != "" {
+		if held != row.AID {
+			return fmt.Errorf("%w: it holds %s, and the backup is of %s", ErrIdentifierMayNotChange, held, row.AID)
+		}
+		// A restore in place: the record this database holds stands. It was
+		// written behind proof and moved on with the identity's own events,
+		// and a backup's row is only what its writer says of the identity.
+		return nil
+	}
+	if len(with.Seed) == 0 {
+		log.Printf("[store] the backup's identity record was not copied: no root seed was given to prove it with")
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT aid, seq_num, event_type, event_json, public_key, next_key_digest,
+		        timestamp, cesr_signature, raw_bytes_b64, signatures, unsigned_at_upgrade
+		   FROM restored.kel WHERE aid = ? ORDER BY seq_num ASC`, row.AID)
+	if err != nil {
+		return fmt.Errorf("read the backup's key log of %s: %w", row.AID, err)
+	}
+	events, err := scanEvents(rows)
+	rows.Close()
+	if err != nil {
+		return fmt.Errorf("read the backup's key log of %s: %w", row.AID, err)
+	}
+	signed, err := SignedLogOf(events)
+	if err != nil {
+		return fmt.Errorf("%w: the backup's key log of %s cannot be checked: %v",
+			foundingproof.ErrSeedDoesNotMakeThisKey, row.AID, err)
+	}
+	proof, err := foundingproof.Check(foundingproof.Inputs{Kind: with.Kind, Seed: with.Seed, AID: row.AID,
+		Log: signed, Index: row.DerivationIndex, Salt: row.FoundingSalt})
+	if err != nil {
+		return err
+	}
+	return recordFirstIdentity(tx, row, proof)
 }
 
 // hasNothingToMatchRowsOn reports whether a table has no primary key and no
@@ -813,23 +928,40 @@ func hasNaturalIdentity(ctx context.Context, conn *sql.Conn, table string) bool 
 // mergeDuplicityAlerts adds the backup's alerts to this database's, and lets a
 // backup resolve an alert but never reopen one.
 //
-// An alert is identified by what it says and when (aid, sequence number, both
-// digests, time seen), so a backup row that matches a local one is the same
-// alert. Replacing the local row with the backup's would set an alert that was
-// dealt with after the backup was taken back to unresolved, and clear its note.
-// So a matching alert keeps everything it has locally, with one exception: if
-// it is still open here and the backup has it resolved, the backup's
-// resolution and note are taken. Alerts only the backup has are added.
+// An alert is identified by what it says, when, and what kind it is (aid,
+// sequence number, both digests, time seen, kind), and an alert about a watcher
+// also by that watcher's address, so a backup row that matches a local one is
+// the same alert. Replacing the local row with the backup's would set an alert
+// that was dealt with after the backup was taken back to unresolved, and clear
+// its note. So a matching alert keeps everything it has locally, with one
+// exception: if it is still open here and the backup has it resolved, the
+// backup's resolution and note are taken. Alerts only the backup has are added.
 //
-// source_url is deliberately not part of the identity. Two sources reporting
-// one conflict are one conflict to resolve; keying on the source would turn it
-// into several rows that are resolved separately and reopened independently,
-// and since source_url may be NULL, which a unique index never treats as equal,
-// the same alert would also be duplicated by every restore.
+// For a duplicity alert, source_url is deliberately not part of the identity.
+// Two sources reporting one conflict are one conflict to resolve; keying on the
+// source would turn it into several rows that are resolved separately and
+// reopened independently. An alert about a watcher is about that watcher, so
+// there the address is what tells two of them apart.
 func mergeDuplicityAlerts(ctx context.Context, tx *sql.Tx, shared []string) error {
-	const same = `m.aid = r.aid AND m.sequence_num = r.sequence_num
+	same := `m.aid = r.aid AND m.sequence_num = r.sequence_num
 	          AND m.our_digest = r.our_digest AND m.their_digest = r.their_digest
 	          AND m.detected_at = r.detected_at`
+	// A backup from before an alert had a kind can still be merged. When both
+	// tables have the column, a watcher alert and a duplicity alert that share
+	// the other five values are not the same alert, and neither are the alerts
+	// about two watchers.
+	matchKind := false
+	for _, c := range shared {
+		if c == `"kind"` {
+			matchKind = true
+			break
+		}
+	}
+	if matchKind {
+		same += `
+	          AND COALESCE(m.kind, 'duplicity') = COALESCE(r.kind, 'duplicity')
+	          AND (COALESCE(m.kind, 'duplicity') <> 'watcher' OR COALESCE(m.source_url, '') = COALESCE(r.source_url, ''))`
+	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE main.duplicity_alerts AS m
 		   SET resolved = 1,
@@ -851,7 +983,7 @@ func mergeDuplicityAlerts(ctx context.Context, tx *sql.Tx, shared []string) erro
 		cols, cols)); err != nil {
 		return fmt.Errorf("restore the duplicity_alerts table: %w", err)
 	}
-	return carryAlertAcknowledgements(ctx, tx)
+	return carryAlertAcknowledgements(ctx, tx, matchKind)
 }
 
 // sharedColumns lists the quoted columns present in both.
@@ -871,7 +1003,7 @@ func sharedColumns(backed, live []string) []string {
 // carryAlertAcknowledgements copies the backup's "owner has seen this" onto the
 // matching alert here, matched on the alert's identity, never on its row number.
 // An alert already acknowledged here keeps its own time.
-func carryAlertAcknowledgements(ctx context.Context, tx *sql.Tx) error {
+func carryAlertAcknowledgements(ctx context.Context, tx *sql.Tx, matchKind bool) error {
 	var n int
 	if err := tx.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM restored.sqlite_master WHERE type='table' AND name='watcher_alert_ack'`).Scan(&n); err != nil {
@@ -879,6 +1011,12 @@ func carryAlertAcknowledgements(ctx context.Context, tx *sql.Tx) error {
 	}
 	if n == 0 {
 		return nil
+	}
+	sameKind := ""
+	if matchKind {
+		sameKind = `
+		   AND COALESCE(m.kind, 'duplicity') = COALESCE(r.kind, 'duplicity')
+		   AND (COALESCE(m.kind, 'duplicity') <> 'watcher' OR COALESCE(m.source_url, '') = COALESCE(r.source_url, ''))`
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT OR IGNORE INTO main.watcher_alert_ack (alert_id, acknowledged_at)
@@ -888,7 +1026,7 @@ func carryAlertAcknowledgements(ctx context.Context, tx *sql.Tx) error {
 		  JOIN main.duplicity_alerts m
 		    ON m.aid = r.aid AND m.sequence_num = r.sequence_num
 		   AND m.our_digest = r.our_digest AND m.their_digest = r.their_digest
-		   AND m.detected_at = r.detected_at`); err != nil {
+		   AND m.detected_at = r.detected_at`+sameKind); err != nil {
 		return fmt.Errorf("restore alert acknowledgements: %w", err)
 	}
 	return nil
@@ -1039,7 +1177,17 @@ func mergeOwnerLogs(ctx context.Context, tx *sql.Tx) error {
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("list the owner identities: %w", err)
 	}
+	// The identity this database holds is never one of the owner identities
+	// a machine keeps, whatever a backup lists: its key log is extended only
+	// through saveEvent, which holds each event to the rule the device set.
+	var held string
+	if err := tx.QueryRowContext(ctx, `SELECT aid FROM main.identity ORDER BY rowid LIMIT 1`).Scan(&held); err != nil && err != sql.ErrNoRows {
+		return fmt.Errorf("read the identity held: %w", err)
+	}
 	for _, aid := range owners {
+		if aid == held {
+			continue
+		}
 		if err := mergeOwnerIdentity(ctx, tx, aid); err != nil {
 			return err
 		}
@@ -1118,7 +1266,7 @@ func mergeOwnerIdentity(ctx context.Context, tx *sql.Tx, aid string) error {
 			return fmt.Errorf("restore the key log of owner identity %s: %w", aid, err)
 		}
 		for _, ev := range offered.events[from:] {
-			if err := saveEvent(tx, ev); err != nil {
+			if err := insertEvent(tx, ev); err != nil {
 				return fmt.Errorf("restore the key log of owner identity %s: %w", aid, err)
 			}
 		}

@@ -2,6 +2,8 @@ package recovery
 
 import (
 	"bytes"
+	"identity-agent-core/devicekind"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,7 +32,7 @@ func machineWithAnIdentity(t *testing.T, aid string) (string, *store.SQLiteStore
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SaveIdentity(store.IdentityState{
+	if err := store.RecordAFixtureIdentity(st, store.IdentityState{
 		AID: aid, PublicKey: "dGVzdA==", NextKeyDigest: "digest",
 		Created: "2026-01-01T00:00:00Z", EventCount: 1,
 	}); err != nil {
@@ -125,7 +127,7 @@ func TestAnIdentityThatWasBackedUpComesBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the archive would not open from its own phrase: %v", err)
 	}
-	if err := NewService(newDir, newStore, nil).applyPayload(payload); err != nil {
+	if err := aServiceOnAPersonsDevice(newDir, newStore, nil).applyPayload(payload); err != nil {
 		t.Fatalf("the restore failed: %v", err)
 	}
 
@@ -167,16 +169,16 @@ func TestTheDatabaseDoesNotOverwriteWhatTheSectionsRestored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The two copies now disagree. Whichever is applied second wins, and it
-	// has to be this one.
-	payload.Identity.AID = "EWhatTheSectionsSay"
+	// The two copies now disagree, in what the parsed section alone states.
+	// Whichever is applied second wins, and it has to be this one.
+	payload.Identity.Created = "2031-12-31T00:00:00Z"
 
 	newDir := t.TempDir()
 	newStore, err := store.NewSQLiteStore(newDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := NewService(newDir, newStore, nil).applyPayload(payload); err != nil {
+	if err := aServiceOnAPersonsDevice(newDir, newStore, nil).applyPayload(payload); err != nil {
 		t.Fatal(err)
 	}
 	// Read it back through a NEW connection rather than the one the restore
@@ -195,7 +197,7 @@ func TestTheDatabaseDoesNotOverwriteWhatTheSectionsRestored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got == nil || got.AID != "EWhatTheSectionsSay" {
+	if got == nil || got.AID != "EWhatTheDatabaseHolds" || got.Created != "2031-12-31T00:00:00Z" {
 		t.Fatalf("the database copy overwrote the restored sections: got %+v", got)
 	}
 }
@@ -223,7 +225,7 @@ func TestTheDatabaseIsStillUsableAfterARestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := NewService(newDir, newStore, nil).applyPayload(payload); err != nil {
+	if err := aServiceOnAPersonsDevice(newDir, newStore, nil).applyPayload(payload); err != nil {
 		t.Fatal(err)
 	}
 
@@ -275,7 +277,7 @@ func TestATableThisCoreDoesNotKnowAboutComesBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := NewService(newDir, newStore, nil).applyPayload(payload); err != nil {
+	if err := aServiceOnAPersonsDevice(newDir, newStore, nil).applyPayload(payload); err != nil {
 		t.Fatal(err)
 	}
 
@@ -312,7 +314,7 @@ func TestAnUnusableDatabaseSectionRefusesBeforeWritingAnything(t *testing.T) {
 	for i := range seed {
 		seed[i] = byte(i + 1)
 	}
-	if err := secureenclave.StoreDeviceLocalSeed(oldDir, seed); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(oldDir, seed); err != nil {
 		t.Fatal(err)
 	}
 	archive := archiveOf(t, oldDir, oldStore)
@@ -336,7 +338,7 @@ func TestAnUnusableDatabaseSectionRefusesBeforeWritingAnything(t *testing.T) {
 	}
 	defer newStore.Close()
 
-	if err := NewService(newDir, newStore, nil).applyPayload(payload); err == nil {
+	if err := aServiceOnAPersonsDevice(newDir, newStore, nil).applyPayload(payload); err == nil {
 		t.Fatal("an unusable database section was accepted silently")
 	}
 
@@ -427,7 +429,7 @@ func TestAFailedRestoreLeavesAnExistingIdentityAlone(t *testing.T) {
 	for i := range fromArchive {
 		fromArchive[i] = 0xAA
 	}
-	if err := secureenclave.StoreDeviceLocalSeed(oldDir, fromArchive); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(oldDir, fromArchive); err != nil {
 		t.Fatal(err)
 	}
 	archive := archiveOf(t, oldDir, oldStore)
@@ -440,7 +442,7 @@ func TestAFailedRestoreLeavesAnExistingIdentityAlone(t *testing.T) {
 	for i := range alreadyHere {
 		alreadyHere[i] = 0x55
 	}
-	if err := secureenclave.StoreDeviceLocalSeed(newDir, alreadyHere); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(newDir, alreadyHere); err != nil {
 		t.Fatal(err)
 	}
 
@@ -451,7 +453,7 @@ func TestAFailedRestoreLeavesAnExistingIdentityAlone(t *testing.T) {
 	// Something unrelated to key material goes wrong part-way through.
 	payload.Bundle.Sections["credentials"] = []byte("{not json")
 
-	if err := NewService(newDir, newStore, nil).applyPayload(payload); err == nil {
+	if err := aServiceOnAPersonsDevice(newDir, newStore, nil).applyPayload(payload); err == nil {
 		t.Fatal("a malformed section was accepted silently")
 	}
 
@@ -531,7 +533,7 @@ func TestABackupFromANewerBuildDoesNotReseatTheSeedFirst(t *testing.T) {
 	for i := range fromArchive {
 		fromArchive[i] = 0xAA
 	}
-	if err := secureenclave.StoreDeviceLocalSeed(oldDir, fromArchive); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(oldDir, fromArchive); err != nil {
 		t.Fatal(err)
 	}
 	// A backup whose schema this build does not understand. Refused, by
@@ -550,7 +552,7 @@ func TestABackupFromANewerBuildDoesNotReseatTheSeedFirst(t *testing.T) {
 	for i := range alreadyHere {
 		alreadyHere[i] = 0x55
 	}
-	if err := secureenclave.StoreDeviceLocalSeed(newDir, alreadyHere); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(newDir, alreadyHere); err != nil {
 		t.Fatal(err)
 	}
 
@@ -558,7 +560,9 @@ func TestABackupFromANewerBuildDoesNotReseatTheSeedFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = NewService(newDir, newStore, nil).applyPayload(payload)
+	onAMachine := NewService(newDir, newStore, nil)
+	onAMachine.Kind = devicekind.Machine
+	err = onAMachine.applyPayload(payload)
 	if err == nil {
 		t.Fatal("a backup from a newer build was accepted")
 	}

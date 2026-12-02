@@ -15,7 +15,7 @@ import (
 func rootAgent(t *testing.T, seed []byte) *CoreServer {
 	t.Helper()
 	s := contactAndAgent(t, "accepted", seed)
-	if err := s.DataStore.SaveIdentity(store.IdentityState{AID: "ERootIdentityAID0001", PublicKey: "DRoot", EventCount: 1}); err != nil {
+	if err := store.RecordAFixtureIdentity(s.DataStore, store.IdentityState{AID: "ERootIdentityAID0001", PublicKey: "DRoot", EventCount: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DataStore.SaveEvent(store.EventRecord{

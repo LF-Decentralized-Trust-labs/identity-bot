@@ -2,6 +2,7 @@ package recovery
 
 import (
 	"errors"
+	"identity-agent-core/foundingproof"
 	"testing"
 
 	"identity-agent-core/store"
@@ -30,6 +31,11 @@ func (r *recordingStore) SaveEvent(ev store.EventRecord) error {
 func (r *recordingStore) SaveIdentity(id store.IdentityState) error {
 	r.order = append(r.order, "identity")
 	return r.Store.SaveIdentity(id)
+}
+
+func (r *recordingStore) RecordFirstIdentity(id store.IdentityState, proof foundingproof.Proof) error {
+	r.order = append(r.order, "identity")
+	return r.Store.RecordFirstIdentity(id, proof)
 }
 
 func aPayloadOfAnIdentityWithEvents(t *testing.T) *RestoredPayload {
@@ -61,7 +67,7 @@ func TestARestoreWritesTheEventsBeforeTheIdentityRow(t *testing.T) {
 	}
 	defer inner.Close()
 	rec := &recordingStore{Store: inner}
-	if err := NewService(newDir, rec, nil).applyPayload(payload); err != nil {
+	if err := aServiceOnAPersonsDevice(newDir, rec, nil).applyPayload(payload); err != nil {
 		t.Fatal(err)
 	}
 	last := -1
@@ -89,7 +95,7 @@ func TestARestoreThatStopsOnAnEventLeavesNoIdentityRow(t *testing.T) {
 	}
 	defer inner.Close()
 	rec := &recordingStore{Store: inner, failEvent: 2}
-	if err := NewService(newDir, rec, nil).applyPayload(payload); err == nil {
+	if err := aServiceOnAPersonsDevice(newDir, rec, nil).applyPayload(payload); err == nil {
 		t.Fatal("the restore reported success though an event could not be written")
 	}
 	if id, _ := inner.GetIdentity(); id != nil {

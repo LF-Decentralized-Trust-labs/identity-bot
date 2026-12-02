@@ -220,24 +220,22 @@ func whyNotWrapped() string {
 	}
 }
 
-// StoreDeviceLocalSeed persists a seed that belongs to THIS MACHINE and to no
-// person: the device-local root EnsureRootSeed makes for a machine that has
-// none. It is wrapped under the platform hardware key when one is usable and
-// otherwise stored unwrapped, which is acceptable for a key that is not anybody's
-// identity and is recoverable from this machine's own backup.
+// storeDeviceLocalSeed persists a seed that belongs to THIS MACHINE and to no
+// person. It is what acts 2 and 3 write with (MakeThisMachinesOwnSeed,
+// ReplaceThisMachinesSeedWithARestoredOne) and nothing else calls it.
 //
-// It must never be given the seed that is a PERSON's root identity — the one
+// It must never be given the seed that is a PERSON's root identity, the one
 // their recovery phrase reproduces. That goes through StoreIdentityRootSeed,
 // which refuses to write it where it cannot be protected.
 //
-// IN A PRODUCTION BUILD IT MUST BE WRAPPED TOO, ON EVERY PLATFORM (owner's rule,
-// 2026-11-05: block any production running without it). A machine paired to an
-// identity kept elsewhere still holds a seed of its own, and a plain file there
-// is the failure this layer exists to stop: a Windows machine with no TPM, a
-// macOS build without the Secure Enclave wrapper, a phone whose app registers
-// no key. It is refused, with nothing written, where there is no working
-// wrapper. A development build may store it unwrapped, and says so.
-func StoreDeviceLocalSeed(dataDir string, seed []byte) error {
+// IN A PRODUCTION BUILD IT MUST BE WRAPPED TOO, ON EVERY PLATFORM. A machine
+// paired to an identity kept elsewhere still holds a seed of its own, and a
+// plain file there is the failure this layer exists to stop: a Windows machine
+// with no TPM, a macOS build without the Secure Enclave wrapper, a phone whose
+// front end registers no key. It is refused, with nothing written, where there
+// is no working wrapper. A development build may store it unwrapped, and says
+// so.
+func storeDeviceLocalSeed(dataDir string, seed []byte) error {
 	return storeSeedAs(dataDir, seed, platformSeedWrapper(), !isDevBuild(), holderDevice)
 }
 

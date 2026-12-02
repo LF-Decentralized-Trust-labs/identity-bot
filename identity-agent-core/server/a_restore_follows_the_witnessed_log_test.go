@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
@@ -77,7 +78,7 @@ func anOwnedMachineWitnessedBy(t *testing.T, bob *peerAgent) (*CoreServer, []byt
 func anOwnedMachineNaming(t *testing.T, toad int, next []byte, witnesses ...*peerAgent) (*CoreServer, []byte) {
 	t.Helper()
 	s := aCoreThatHoldsItsKey(t)
-	root, err := ensureRootSeed(s.DataDir)
+	root, err := seedwraptest.AStartedMachinesSeed(s.DataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +109,7 @@ func anOwnedMachineNaming(t *testing.T, toad int, next []byte, witnesses ...*pee
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DataStore.SaveIdentity(store.IdentityState{AID: icp.AID, PublicKey: icp.PublicKey,
+	if err := store.RecordAFixtureIdentity(s.DataStore, store.IdentityState{AID: icp.AID, PublicKey: icp.PublicKey,
 		NextKeyDigest: icp.NextKeyDigest, EventCount: 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +211,9 @@ func rotatesAndBobTakesIt(t *testing.T, s *CoreServer, bob *peerAgent) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.recordOwnRotation(rotated)
+	if err := s.recordOwnRotation(rotated); err != nil {
+		t.Fatal(err)
+	}
 	raw, _ := base64.StdEncoding.DecodeString(rotated.RawBytesB64)
 	if err := bob.takes(t, aid, raw, rotated.Signatures[0]); err != nil {
 		t.Fatalf("the witness would not take the rotation: %v", err)
@@ -384,10 +387,13 @@ func TestARestoreAfterARotationAdoptsItAndRotatesOn(t *testing.T) {
 	}
 }
 
-// A witness holds a rotation revealing a key the identity's seed does not
-// make: somebody else held the key it committed to. Refused as duplicity,
-// with the event, and nothing is written.
-func TestARestoreRefusesAKeyHistoryTheSeedDidNotMake(t *testing.T) {
+// An identity whose founding commits to a key its machine's seed does not
+// make (somebody else held the next key) is not restored at all: the archive's
+// own log fails the proof, by its code, before any witness is asked, and
+// nothing is written. A witness holding the rotation that key then made
+// changes nothing. Before the proof this restore went as far as the witnessed
+// log and was refused there, as duplicity.
+func TestARestoreRefusesAnIdentityWhoseFoundingCommitsToAKeyItsSeedDoesNotMake(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
 	bob := startPeer(t, "bob")
@@ -401,12 +407,8 @@ func TestARestoreRefusesAKeyHistoryTheSeedDidNotMake(t *testing.T) {
 	restored := aFreshMachine(t)
 	pointTheBootstrapPoolAt(t, bob.witnessKey, frontOf(t, bob).url)
 	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine))
-	var body struct {
-		Duplicity recovery.Duplicity `json:"duplicity"`
-	}
-	_ = json.Unmarshal(w.Body.Bytes(), &body)
-	if w.Code != http.StatusConflict || body.Duplicity.At != 1 || body.Duplicity.Rival == "" {
-		t.Fatalf("a key history the seed did not make was not refused with the event: %d %s", w.Code, w.Body)
+	if w.Code == http.StatusOK || codeOfTheAnswer(w) != recovery.CodeSeedDoesNotMakeThisKey {
+		t.Fatalf("an identity its seed did not make was not refused by its code: %d %s", w.Code, w.Body)
 	}
 	theStoreIsEmpty(t, restored)
 }
@@ -426,11 +428,11 @@ func TestARestoreRefusesTwoHistories(t *testing.T) {
 	// interaction at the same place.
 	twin := aCoreThatHoldsItsKey(t)
 	root, _ := secureenclave.LoadRootSeed(machine.DataDir)
-	if err := secureenclave.StoreDeviceLocalSeed(twin.DataDir, root); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(twin.DataDir, root); err != nil {
 		t.Fatal(err)
 	}
 	id, _ := machine.DataStore.GetIdentity()
-	_ = twin.DataStore.SaveIdentity(*id)
+	_ = store.RecordAFixtureIdentity(twin.DataStore, *id)
 	icps, _ := machine.DataStore.GetEvents(aid)
 	_ = twin.DataStore.SaveEvent(icps[0])
 	if err := twin.reloadIdentityIntoDriver(); err != nil {
@@ -563,7 +565,9 @@ func TestARestoreIsRefusedWhenOwnershipChangedAfterTheBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	machine.recordOwnRotation(rotated)
+	if err := machine.recordOwnRotation(rotated); err != nil {
+		t.Fatal(err)
+	}
 	raw, _ := base64.StdEncoding.DecodeString(rotated.RawBytesB64)
 	if err := bob.takes(t, aid, raw, rotated.Signatures[0]); err != nil {
 		t.Fatal(err)
@@ -712,8 +716,10 @@ func TestAStuckRestoreIsAbandonedAndTheMachineIsAsItWas(t *testing.T) {
 	if a, b := fmt.Sprint(configBefore), fmt.Sprint(configAfter); a != b {
 		t.Fatalf("the backup settings were not put back:\n%s\n%s", a, b)
 	}
-	if _, err := os.Stat(filepath.Join(restored.DataDir, "secureenclave", "root_seed.origin")); !os.IsNotExist(err) {
-		t.Fatalf("the seed's origin record was left: %v", err)
+	// The machine's own seed is back, recorded as its own, as it was.
+	if raw, err := os.ReadFile(filepath.Join(restored.DataDir, "secureenclave", "root_seed.origin")); err != nil ||
+		string(raw) != secureenclave.SeedIsDeviceLocal {
+		t.Fatalf("the seed's origin record after the put-back is %q (%v)", raw, err)
 	}
 	w = httptest.NewRecorder()
 	restored.buildRouter().ServeHTTP(w, local("GET", "/api/recovery/sessions", ""))
@@ -725,30 +731,37 @@ func TestAStuckRestoreIsAbandonedAndTheMachineIsAsItWas(t *testing.T) {
 	}
 }
 
-// A machine that held an identity before the restore began is never wiped by
-// abandoning it: abandon removes only what a restore wrote onto an empty
-// machine.
-func TestARestoreOnAMachineThatHeldAnIdentityCannotBeAbandoned(t *testing.T) {
+// A machine that holds an identity is never restored over: its root seed
+// makes that identity's keys, and a restore replaces a machine's seed only
+// while it holds no identity (ADR-029 Amendment 10, decision 2, act 3). It is refused at the start, by its
+// code, with nothing written, and the machine is the identity it was.
+func TestARestoreOntoAMachineThatHoldsAnIdentityIsRefusedAtTheStart(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
 	bob := startPeer(t, "bob")
-	front := frontOf(t, bob)
 	machine, ownerSeed := anOwnedMachineWitnessedBy(t, bob)
 	archive := aScheduledArchive(t, machine, ownerSeed)
 
 	restored := aFreshMachine(t)
 	aMachineThatMayFound(t)
-	if _, err := ensureRootSeed(restored.DataDir); err != nil {
-		t.Fatal(err)
+	held := foundedHere(t, restored)
+	own, _ := secureenclave.LoadRootSeed(restored.DataDir)
+
+	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine))
+	if w.Code == http.StatusOK || codeOfTheAnswer(w) != recovery.CodeAnotherIdentityIsHeld {
+		t.Fatalf("a restore onto a machine that holds an identity: %d %s", w.Code, w.Body)
 	}
-	foundedHere(t, restored)
-	pointTheBootstrapPoolAt(t, bob.witnessKey, front.url)
-	front.closed.Store(true)
-	_ = restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine))
-	id := theOnlySession(t, restored).ID
-	if w := abandons(t, restored, id, local); w.Code != http.StatusConflict ||
-		!strings.Contains(w.Body.String(), "held an identity before") {
-		t.Fatalf("a restore over an identity was abandoned: %d %s", w.Code, w.Body)
+	if id, _ := restored.DataStore.GetIdentity(); id == nil || id.AID != held {
+		t.Fatalf("the machine now holds %+v, not %s", id, held)
+	}
+	if after, _ := secureenclave.LoadRootSeed(restored.DataDir); !bytes.Equal(after, own) {
+		t.Fatal("the machine's root seed was replaced")
+	}
+	if restored.aRestoreSetSomethingAside() {
+		t.Fatal("what the machine's seed made was set aside")
+	}
+	if err := restored.keyCanSign(); err != nil {
+		t.Fatalf("the machine can no longer sign as its identity: %v", err)
 	}
 }
 

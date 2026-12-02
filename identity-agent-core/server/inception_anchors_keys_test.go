@@ -2,6 +2,7 @@ package server
 
 import (
 	"crypto/ed25519"
+	"identity-agent-core/foundingproof"
 	"net/http"
 	"testing"
 
@@ -20,6 +21,10 @@ import (
 // test can assert on what the agent committed to.
 func fakeInceptionDriver(t *testing.T, aid string, seen *map[string]interface{}) *driverfake.Engine {
 	t.Helper()
+	// The identity this stand-in engine names is made up, with an event and a
+	// signature that are not real: known as a test's own, so its founding is
+	// recorded.
+	foundingproof.OfAFixture(aid, "", "", 0, 0, nil, false)
 	return &driverfake.Engine{
 		InceptFunc: func(req drivers.InceptionRequest) (*drivers.DriverInceptionResponse, error) {
 			anchors := make([]interface{}, 0, len(req.AnchorData))

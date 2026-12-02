@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"identity-agent-core/keymath"
+	"identity-agent-core/testbinary"
 	"log"
 	"sync"
 
 	keri "github.com/grapeid/keri-go"
 
+	"identity-agent-core/devicekind"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/server"
 )
@@ -25,6 +27,9 @@ func StartServer(dataDir string, port int) error {
 	if instance != nil {
 		return fmt.Errorf("server already running")
 	}
+	if err := testbinary.RefuseAProgramLinkedAsATest(); err != nil {
+		return err
+	}
 
 	// Where the core keeps its copy of Google's attestation revocation list.
 	secureenclave.DeclareAttestationStatusDir(dataDir)
@@ -33,6 +38,11 @@ func StartServer(dataDir string, port int) error {
 		DataDir:          dataDir,
 		Port:             port,
 		LocalOwnerSecret: declaredLocalOwnerSecret,
+		// A phone is a person's device, and says so itself, so that no front
+		// end on a phone can leave it out: its core takes the root seed its
+		// person's recovery words produce, never makes one of its own, and is
+		// never offered to be owned (ADR-029 Amendment 10).
+		DeviceKind: devicekind.PersonsDevice,
 	}
 
 	srv, err := server.New(cfg)

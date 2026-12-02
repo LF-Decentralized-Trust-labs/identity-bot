@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"identity-agent-core/secureenclave/seedwraptest"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -63,7 +64,7 @@ func aCheckOfABackup(t *testing.T) *aCheckWorld {
 	w.archive = aScheduledArchive(t, w.machine, ownerSeed)
 
 	w.fresh = aFreshMachineKeepingThePool(t)
-	if _, err := ensureRootSeed(w.fresh.DataDir); err != nil {
+	if _, err := seedwraptest.AStartedMachinesSeed(w.fresh.DataDir); err != nil {
 		t.Fatal(err)
 	}
 	w.freshSrv = httptest.NewServer(w.fresh.buildRouter())

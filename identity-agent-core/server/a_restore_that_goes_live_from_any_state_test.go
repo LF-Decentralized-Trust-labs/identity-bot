@@ -310,7 +310,7 @@ func TestAMachineThatHoldsAnIdentityTakesNoRestore(t *testing.T) {
 	w.founded.srv.Close()
 	w.told(t, store.ExchangeKindRestoreIdentity)
 	code, id := w.begun(t)
-	if err := w.fresh.DataStore.SaveIdentity(store.IdentityState{AID: "EAnIdentityAlreadyHere0000000000000000000000"}); err != nil {
+	if err := store.RecordAFixtureIdentity(w.fresh.DataStore, store.IdentityState{AID: "EAnIdentityAlreadyHere0000000000000000000000"}); err != nil {
 		t.Fatal(err)
 	}
 	w.approveRestore(t, code, false)

@@ -67,7 +67,7 @@ void main() {
   });
 
   final seed = Bip39.mnemonicToSeed(
-      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art'
           .split(' '));
   const anchor = [
     {
@@ -294,7 +294,7 @@ void main() {
       'a place_taken the witnesses "confirm" with an event that does not '
       'verify is not believed', () async {
     final s2 = Bip39.mnemonicToSeed(
-        'legal winner thank year wave sausage worth useful legal winner thank yellow'
+        'legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title'
             .split(' '));
     final more = await anotherCore(bin, km);
     addTearDown(more.close);
@@ -307,7 +307,7 @@ void main() {
         more.base,
         more.km,
         Bip39.mnemonicToSeed(
-            'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong'.split(' ')),
+            'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote'.split(' ')),
         founded.aid,
         0,
         (sn: 0, digest: founded.digest),
@@ -332,7 +332,7 @@ void main() {
       'it go, which needs enough witnesses to show no copy of the log has it',
       () async {
     final s3 = Bip39.mnemonicToSeed(
-        'letter advice cage absurd amount doctor acoustic avoid letter advice cage above'
+        'letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic bless'
             .split(' '));
     final more = await anotherCore(bin, km);
     addTearDown(more.close);
@@ -474,7 +474,7 @@ void main() {
       'a tip_moved before signing is prepared again after the tip read again, '
       'three times at most, and never for a recovery rotation', () async {
     final s4 = Bip39.mnemonicToSeed(
-        'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong'.split(' '));
+        'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote'.split(' '));
     final more = await anotherCore(bin, km);
     addTearDown(more.close);
     var reads = 0;

@@ -23,7 +23,7 @@ func TestEachRefusalNamesItsCode(t *testing.T) {
 	}
 
 	// The wrong words, on an archive the words open the envelope of.
-	other := "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong"
+	other := "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote"
 	wordsOnly, _, _ := aSplitArchive(t, 3, 1)
 	_, _, err = OpenBootstrap(wordsOnly, OpenRequest{Mnemonic: other})
 	if err == nil {
@@ -98,7 +98,7 @@ func TestEachRefusalNamesItsCode(t *testing.T) {
 	}
 
 	// And an owner's copy from a machine given no owner's key to seal to.
-	svc := NewService(t.TempDir(), nil)
+	svc := aServiceOnAPersonsDevice(t.TempDir(), nil)
 	if _, err := svc.ExportForTheOwnersDevice(); !errors.Is(err, ErrNoOwnerToSealTo) {
 		t.Fatalf("an owner's copy was not refused for having nobody to seal to: %v", err)
 	} else if got := RefusalCode(err); got != CodeNoOwnerKeyToSealTo {

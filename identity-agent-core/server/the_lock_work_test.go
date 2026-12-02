@@ -107,7 +107,7 @@ func TestNothingSignsAfterALock(t *testing.T) {
 	if sig, err := s.signEventFor("EOther", "", []byte("an event")); err == nil {
 		t.Fatalf("signed after the lock: %s", sig)
 	}
-	if seed, err := ensureRootSeed(dir); err == nil {
+	if seed, err := seedwraptest.AStartedMachinesSeed(dir); err == nil {
 		t.Fatalf("a locked profile gave up a seed (%d bytes)", len(seed))
 	}
 }

@@ -19,7 +19,7 @@ func startedFrom(t *testing.T, svc *Service) *Session {
 // By default a restore waits for nothing: it may be activated as soon as it
 // has been started, and its session says so.
 func TestARestoreMayBeFinishedAsSoonAsItIsStartedByDefault(t *testing.T) {
-	svc := NewService(t.TempDir(), nil, nil)
+	svc := aServiceOnAPersonsDevice(t.TempDir(), nil, nil)
 	if svc.LoadRestoreWait().Wait {
 		t.Fatal("a restore waits unless somebody chose that it should")
 	}
@@ -34,7 +34,7 @@ func TestARestoreMayBeFinishedAsSoonAsItIsStartedByDefault(t *testing.T) {
 	if listed := svc.InProgress(); len(listed) != 1 || !listed[0].CanFinishNow {
 		t.Fatalf("the listed session does not say it can finish now: %+v", listed)
 	}
-	_, _ = svc.RecordRotation(sess.ID, RotationResult{AID: "EtestRecoveryAID", NewPublicKey: "x", SequenceNumber: 1})
+	_, _ = svc.RecordRotation(sess.ID, RotationResult{AID: testRecoveryAID, NewPublicKey: "x", SequenceNumber: 1})
 	activated, err := svc.Activate(sess.ID, ActivateRequest{Mnemonic: testMnemonic})
 	if err != nil {
 		t.Fatalf("a restore with no wait was not activated at once: %v", err)
@@ -48,11 +48,11 @@ func TestARestoreMayBeFinishedAsSoonAsItIsStartedByDefault(t *testing.T) {
 // longest where nothing measured the band, and says until when.
 func TestWithTheWaitChosenARestoreWaitsOutItsWindow(t *testing.T) {
 	dir := t.TempDir()
-	if err := NewService(dir, nil, nil).SaveRestoreWait(RestoreWait{Wait: true}); err != nil {
+	if err := aServiceOnAPersonsDevice(dir, nil, nil).SaveRestoreWait(RestoreWait{Wait: true}); err != nil {
 		t.Fatal(err)
 	}
 	// Kept across a restart: a new service reads what was chosen.
-	svc := NewService(dir, nil, nil)
+	svc := aServiceOnAPersonsDevice(dir, nil, nil)
 	if !svc.LoadRestoreWait().Wait {
 		t.Fatal("the choice to wait was not kept")
 	}
@@ -63,7 +63,7 @@ func TestWithTheWaitChosenARestoreWaitsOutItsWindow(t *testing.T) {
 		t.Fatalf("a restore that waits says it can finish %v, after %s, in state %s",
 			sess.CanFinishNow, after.Sub(started), sess.State)
 	}
-	_, _ = svc.RecordRotation(sess.ID, RotationResult{AID: "EtestRecoveryAID", NewPublicKey: "x", SequenceNumber: 1})
+	_, _ = svc.RecordRotation(sess.ID, RotationResult{AID: testRecoveryAID, NewPublicKey: "x", SequenceNumber: 1})
 	if _, err := svc.Activate(sess.ID, ActivateRequest{Mnemonic: testMnemonic}); err == nil {
 		t.Fatal("a restore that waits was activated inside its window")
 	} else if _, ok := err.(*ErrCancelWindowActive); !ok {

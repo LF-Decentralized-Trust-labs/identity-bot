@@ -8,6 +8,8 @@ import (
 	keri "github.com/grapeid/keri-go"
 
 	"identity-agent-core/backup"
+	"identity-agent-core/devicekind"
+	"identity-agent-core/foundingproof"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/keriengine"
 	"identity-agent-core/store"
@@ -225,36 +227,85 @@ func decodePublicKeyBytes(s string) ([]byte, error) {
 	return raw, nil
 }
 
-// ErrOwnKeyNotReproduced refuses a restore whose identity's key in force is
-// made neither by the archive's root seed nor by the words that opened it, at
-// the place the identity records: the archive's seed and its identity do not
-// belong together.
+// ErrOwnKeyNotReproduced refuses a restore whose identity's key the archive's
+// root seed does not make: the seed and the identity in it do not belong
+// together, or the archive does not carry what would show that they do. It is
+// the refusal an identity record is refused with wherever one is first
+// written (foundingproof.ErrSeedDoesNotMakeThisKey), met here before anything
+// is written.
 type ErrOwnKeyNotReproduced struct {
 	AID string
+	Why string
 }
 
 func (e *ErrOwnKeyNotReproduced) Error() string {
-	return fmt.Sprintf("this archive's root seed does not make the key identity %s is in force with, "+
-		"so the seed and the identity in it do not belong together", e.AID)
+	who := "the identity in it"
+	if e.AID != "" {
+		who = "identity " + e.AID
+	}
+	return fmt.Sprintf("this archive's root seed is not shown to make the key of %s, so it is not restored: %s", who, e.Why)
 }
 
-// VerifyOwnKeyLog refuses an archive whose identity's own key in force is not
-// derived, at the place the identity records, from the archive's root seed or
-// from the words' seed (a person's identity whose app holds its key derives
-// from the words). keyFrom is the signer's own derivation, the single one
-// (it answers nil where seed derives the identity's key in force), so this
-// check cannot drift from how keys are made; nil skips the check. Checked
-// where the archive carries the identity's published key log and the key is
-// not handed to its owners' devices.
-func VerifyOwnKeyLog(p *RestoredPayload, keyFrom func(*store.IdentityState, []byte) error) error {
-	if keyFrom == nil || p == nil || p.Identity == nil || p.Identity.HandedOver || p.Identity.PublicKey == "" ||
-		len(p.KelEvents) == 0 || p.KelEvents[len(p.KelEvents)-1].RawBytesB64 == "" {
+func (e *ErrOwnKeyNotReproduced) Unwrap() error { return foundingproof.ErrSeedDoesNotMakeThisKey }
+
+// VerifyOwnKeyLog refuses, before anything is written, an archive whose root
+// seed does not make its identity's key, by the one check a first identity
+// record is written behind (foundingproof.Check), given the archive's seed,
+// its key log and the kind of device this is.
+//
+// Nothing about the archive lets the check be passed over. An archive that
+// names an identity with no published key, or with no key log, or whose log's
+// events are kept without their signed bytes, is refused: none is taken for
+// "nothing to check". An identity whose keys were handed to its
+// owners is held to what its log proves of that, and is never accepted on a
+// person's device. And on a person's device the archive's root seed is the
+// one the recovery words produce: an archive that carries any other seed is
+// not a person's own identity.
+//
+// databaseHolds is the identifier of the identity record the archive's own
+// database carries, or empty. An archive that names no identity while its
+// database holds one is refused: the database would otherwise bring an
+// identity nothing had checked.
+func VerifyOwnKeyLog(p *RestoredPayload, kind devicekind.Kind, databaseHolds string) error {
+	if p == nil {
+		return &ErrOwnKeyNotReproduced{Why: "there is no archive"}
+	}
+	if p.Identity == nil || p.Identity.AID == "" {
+		if databaseHolds != "" {
+			return &ErrOwnKeyNotReproduced{AID: databaseHolds, Why: "the archive names no identity, and its database holds one"}
+		}
 		return nil
 	}
-	for _, seed := range [][]byte{p.rootSeed(), p.wordsSeed} {
-		if len(seed) > 0 && keyFrom(p.Identity, seed) == nil {
-			return nil
-		}
+	aid := p.Identity.AID
+	if databaseHolds != "" && databaseHolds != aid {
+		return &ErrOwnKeyNotReproduced{AID: aid, Why: "the archive's database holds another identity, " + databaseHolds}
 	}
-	return &ErrOwnKeyNotReproduced{AID: p.Identity.AID}
+	seed := p.rootSeed()
+	if kind == devicekind.PersonsDevice {
+		if seed != nil && !p.TheWordsReproduceItsRootSeed() {
+			return &ErrOwnKeyNotReproduced{AID: aid, Why: "the root seed the archive carries is not the one " +
+				"the recovery words produce, as a person's own identity's is"}
+		}
+		seed = p.wordsSeed
+	}
+	if seed == nil {
+		seed = p.wordsSeed
+	}
+	// A log that cannot be read as signed is given to the check as no log,
+	// and refused by it with the reason kept here.
+	log, logErr := store.SignedLogOf(p.KelEvents)
+	if _, err := foundingproof.Check(foundingproof.Inputs{Kind: kind, Seed: seed, AID: aid, Log: log,
+		Index: p.Identity.DerivationIndex, Salt: p.Identity.FoundingSalt}); err != nil {
+		switch {
+		case len(p.KelEvents) == 0:
+			return &ErrOwnKeyNotReproduced{AID: aid, Why: "the archive carries no key log for the identity"}
+		case logErr != nil:
+			return &ErrOwnKeyNotReproduced{AID: aid, Why: logErr.Error()}
+		}
+		return &ErrOwnKeyNotReproduced{AID: aid, Why: err.Error()}
+	}
+	if p.Identity.PublicKey == "" {
+		return &ErrOwnKeyNotReproduced{AID: aid, Why: "the archive does not say which key the identity is in force with"}
+	}
+	return nil
 }

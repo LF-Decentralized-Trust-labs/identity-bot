@@ -350,8 +350,10 @@ func TestWithNoRootDeviceNobodyCanVouch(t *testing.T) {
 // A controller cannot install the key that vouches for it.
 //
 // This is the attack a reviewer proved on this branch, and it needed no
-// authentication at all: a controller is permitted by default, POST
-// /api/store/identity was named nowhere, and ownerAuthority() falls back to the
+// authentication at all: a controller is permitted by default, a route that
+// saved an identity record from its request body (since removed: a first
+// identity record is written only behind proof) was named nowhere, and
+// ownerAuthority() falls back to the
 // agent's own identity record when nothing is anchored or sealed. So the machine
 // wrote its own key in as the owner, signed a statement vouching for itself at
 // the strongest level, and every gate a statement could open opened — and it was then the owner
@@ -366,7 +368,6 @@ func TestAControllerCannotInstallTheKeyThatVouchesForIt(t *testing.T) {
 
 	// The first lock: the routes that decide who the owner is are closed.
 	for _, route := range []struct{ method, path, pattern string }{
-		{"POST", "/api/store/identity", "/api/store/identity"},
 		{"POST", "/api/contacts", "/api/contacts"},
 		{"PUT", "/api/contacts/BSomebody", "/api/contacts/{aid}"},
 		{"POST", "/api/contacts/resolve", "/api/contacts/resolve"},
@@ -406,7 +407,7 @@ func TestAVoucherIsOnlyBelievedFromTheSealedRecord(t *testing.T) {
 		attacker[i] = byte(i + 90)
 	}
 	pub := ed25519.NewKeyFromSeed(attacker).Public().(ed25519.PublicKey)
-	if err := s.DataStore.SaveIdentity(store.IdentityState{
+	if err := store.RecordAFixtureIdentity(s.DataStore, store.IdentityState{
 		AID:       "BWhateverTheCallerWrote",
 		PublicKey: iacrypto.VerkeyQB64(pub),
 	}); err != nil {
@@ -473,7 +474,6 @@ func TestEveryOwnerRouteHasHadADecisionMadeAboutIt(t *testing.T) {
 	// sealedOwnerAuthority actually read, rather than by guessing which routes
 	// sound dangerous.
 	for _, mustBeClosed := range []string{
-		"POST /api/store/identity",
 		"POST /api/contacts",
 		"PUT /api/contacts/{aid}",
 		"DELETE /api/contacts/{aid}",

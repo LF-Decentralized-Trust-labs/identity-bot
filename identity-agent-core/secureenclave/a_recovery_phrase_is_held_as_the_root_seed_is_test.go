@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-const aPhrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+const aPhrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
 
 func asBuild(t *testing.T, dev bool) {
 	t.Helper()

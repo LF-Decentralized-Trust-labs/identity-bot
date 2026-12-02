@@ -4,6 +4,7 @@
 **Date:** 2026-11-12
 **Deciders:** Rob Andersen
 **Amends:** ADR-024 (KERI Network Participation)
+**Amended:** 2026-12-01 — an alert's kind is part of what identifies it, and what a duplicity alert that cannot be written costs (see Amendment 1)
 
 ---
 
@@ -177,3 +178,63 @@ the kept log cannot settle (a delegated rotation at a taken place).
   moved on.
 - A route to list standing watchers and the screens for proven duplicity and a
   flagged watcher are not part of this decision (see the watcher screens).
+
+## Amendment 1 (2026-12-01): An Alert About a Watcher Does Not Hide a Duplicity Alert, and What a Lost Alert Costs
+
+**The open alert is the hold.** A refusal on proof refuses the one check that
+found the fork. What holds the identifier at the checks after it is the open
+duplicity alert: while a duplicity alert about an identifier is open, no check
+of it comes back confirmed unless the default standing watcher positively
+matches the log. So an alert that is not stored costs more than a record: with
+none open, nothing stops the log kept first from being confirmed at its next
+check.
+
+**An alert's kind is part of what identifies it.** An alert is identified by
+its identifier, sequence number, both digests, the second it was detected in
+and its kind, and an alert about a watcher also by that watcher's address.
+Before this amendment the kind was not part of that. A watcher flagged in the
+same check as a proven fork could raise an alert with the same five values, and
+the store then ignored the duplicity alert as one it already had: the proof was
+not kept and no duplicity alert was open. An alert about a watcher now neither
+hides nor resolves a duplicity alert, here or when a backup is restored, and an
+alert about one watcher never stands in for an alert about another flagged in
+the same second.
+
+**One presented log has one open alert against its rival.** However many checks
+find it, and whichever second each writes in, the store keeps one. Open
+duplicates already stored are collapsed to the oldest when the store is
+upgraded; the oldest takes the evidence, where it had none, and the earliest
+time the owner acknowledged any of them. Alerts about watchers are not
+collapsed.
+
+**An alert resolved and raised again within a second is a new alert.** An
+alert's time is kept to the second. A log refused again within the second its
+earlier alert was resolved in gets a new open alert, stored under the next
+second, so the resolved one is never handed back as the alert that holds. The
+time is moved on by at most sixty seconds. Past that the write is refused, and
+limit (a) below applies.
+
+**The write is not dropped with the caller, and waits for a busy store.** The
+alert's write is detached from the request that caused it: a cancelled request
+or a client timeout does not stop it. An attempt waits for a locked store as
+long as the store's own busy timeout, five seconds as an Identity Agent opens
+its store. A write the store still refuses as busy or locked is tried again for
+two seconds, counted from that first refusal, and every attempt first reads
+whether an alert for this log is already open. A check that finds a fork while
+the store is locked is therefore answered later than before: after about ten
+seconds when the lock outlasts everything, and never later than two busy
+timeouts and the two seconds.
+
+### Limits
+
+(a) **Known fix, not built.** When the alert cannot be written (the store stays
+locked past its busy timeout and the retry, or the write fails for another
+reason), that check is refused but nothing holds the identifier afterwards, so
+the log kept first comes back confirmed at its next check. The fix is to keep
+the pending alert in memory and write it before answering the next check about
+that identifier.
+
+(b) **Known fix, not built.** The two logs of one fork can each be refused on
+their own proof and each record an alert, so resolving one leaves the other
+open. The fix is one alert per pair of rival digests, whichever of the two logs
+was presented.

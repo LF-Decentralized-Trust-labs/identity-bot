@@ -17,7 +17,7 @@ import (
 
 func startedSession(t *testing.T, dir string) (*Service, *Session) {
 	t.Helper()
-	svc := NewService(dir, nil, nil)
+	svc := aServiceOnAPersonsDevice(dir, nil, nil)
 	archive := buildTestArchive(t, testMnemonic, nil)
 	sess, err := svc.Start(StartRequest{
 		ArchiveB64: base64.StdEncoding.EncodeToString(archive),
@@ -34,7 +34,7 @@ func TestARecoveryOutlivesTheAgentThatStartedIt(t *testing.T) {
 	_, sess := startedSession(t, dir)
 
 	// The agent stops and starts. Everything in memory is gone.
-	restarted := NewService(dir, nil, nil)
+	restarted := aServiceOnAPersonsDevice(dir, nil, nil)
 	if _, ok := restarted.sessions[sess.ID]; ok {
 		t.Fatal("test is not exercising a restart")
 	}
@@ -172,7 +172,7 @@ func TestAnAbandonedRecoveryIsNotKeptForever(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	restarted := NewService(dir, nil, nil)
+	restarted := aServiceOnAPersonsDevice(dir, nil, nil)
 	n, err := restarted.LoadSessions()
 	if err != nil {
 		t.Fatal(err)
@@ -251,7 +251,7 @@ func TestARotationSurvivesTheRestartToo(t *testing.T) {
 	}
 
 	// The agent stops and starts.
-	restarted := NewService(dir, nil, nil)
+	restarted := aServiceOnAPersonsDevice(dir, nil, nil)
 	if _, err := restarted.LoadSessions(); err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +356,7 @@ func TestAnUnwantedRecoveryCanBeStopped(t *testing.T) {
 	}
 
 	// And it stays cancelled across a restart.
-	restarted := NewService(dir, nil, nil)
+	restarted := aServiceOnAPersonsDevice(dir, nil, nil)
 	if n, err := restarted.LoadSessions(); err != nil || n != 0 {
 		t.Fatalf("a cancelled recovery came back: %d %v", n, err)
 	}
@@ -368,7 +368,7 @@ func TestAnArchiveThatNamesNoIdentityIsRefused(t *testing.T) {
 	// identity. Start could produce exactly that: an identity section carrying
 	// a blank AID overwrote a perfectly good manifest AID.
 	dir := t.TempDir()
-	svc := NewService(dir, nil, nil)
+	svc := aServiceOnAPersonsDevice(dir, nil, nil)
 	sess, err := svc.Start(StartRequest{
 		ArchiveB64: base64.StdEncoding.EncodeToString(buildTestArchive(t, testMnemonic, nil)),
 		Mnemonic:   testMnemonic,
@@ -407,7 +407,7 @@ func TestARecoveryCanBeFoundAgainWithoutItsId(t *testing.T) {
 	}
 
 	// It survives the restart too, which is the case that matters.
-	restarted := NewService(dir, nil, nil)
+	restarted := aServiceOnAPersonsDevice(dir, nil, nil)
 	if _, err := restarted.LoadSessions(); err != nil {
 		t.Fatal(err)
 	}

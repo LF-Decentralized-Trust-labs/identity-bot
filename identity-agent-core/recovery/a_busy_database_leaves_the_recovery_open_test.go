@@ -43,7 +43,7 @@ func TestABusyDatabaseLeavesTheRecoveryOpen(t *testing.T) {
 	backup.RestoreWaitsForABusyDatabase = 200 * time.Millisecond
 
 	dir := t.TempDir()
-	svc := NewService(dir, nil, nil)
+	svc := aServiceOnAPersonsDevice(dir, nil, nil)
 	archive := buildTestArchiveWith(t, testMnemonic, nil, map[string][]byte{
 		backup.FileSectionPrefix + "ai-memory.db": databaseBytes(t, "a conversation from the archive"),
 	})

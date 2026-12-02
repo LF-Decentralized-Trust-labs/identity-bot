@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -74,6 +75,13 @@ type FoundingAttempt struct {
 	Error     string `json:"error,omitempty"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
+
+	// UncheckedMeasurement is the measurement a development build accepted
+	// the machine at without its being on any list, in hex. It is kept
+	// beside the offer, in the offer's JSON, and read back from there, so it
+	// stays on every answer about the attempt. Never set in a production
+	// build.
+	UncheckedMeasurement string `json:"unchecked_measurement,omitempty"`
 }
 
 const attemptColumns = `attempt_id, exchange_id, machine_url, claimer_aid, owner_aid, kind, params, offer,
@@ -86,6 +94,12 @@ func scanAttempt(r rowScanner) (*FoundingAttempt, error) {
 		&a.Offer, &a.PrepareRequest, &a.CheckedEvent, &a.CheckedSignature, &a.MachineAID, &a.AnchorSAID,
 		&a.ExpiresAt, &a.Standing, &a.State, &a.Reason, &a.Error, &a.CreatedAt, &a.UpdatedAt); err != nil {
 		return nil, err
+	}
+	var kept struct {
+		UncheckedMeasurement string `json:"unchecked_measurement"`
+	}
+	if json.Unmarshal([]byte(a.Offer), &kept) == nil {
+		a.UncheckedMeasurement = kept.UncheckedMeasurement
 	}
 	return &a, nil
 }

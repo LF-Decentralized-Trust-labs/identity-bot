@@ -68,8 +68,14 @@ func (sch *Scheduler) CanRun() error {
 		return ErrOwnerGaveNoSealKey
 	}
 	// An owned machine seals to its owners and needs no seed provider.
-	if cfg, err := sch.svc.ConfigStore.LoadConfig(); err == nil && len(cfg.SealToPublicKeysB64) > 0 {
+	cfg, err := sch.svc.ConfigStore.LoadConfig()
+	if err == nil && len(cfg.SealToPublicKeysB64) > 0 {
 		return nil
+	}
+	// No backup is written that nothing but this device could open: said
+	// here, when one is asked for, and not found out when the run is skipped.
+	if err == nil && !sch.svc.BeingFounded() && sch.svc.nothingElseCouldOpenWhatItWrites(cfg) {
+		return ErrNothingElseCouldOpenIt
 	}
 	sch.mu.Lock()
 	defer sch.mu.Unlock()
