@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"identity-agent-core/sqlitedb"
 	"identity-agent-core/store"
 
 	_ "modernc.org/sqlite"
@@ -15,7 +16,7 @@ import (
 func TestVerifyKelFirstContactAndRepeat(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "test.db")
-	db, err := sql.Open("sqlite", dbPath)
+	db, err := sqlitedb.Open(dbPath, sqlitedb.Settings{ForeignKeys: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +69,7 @@ func TestVerifyKelFirstContactAndRepeat(t *testing.T) {
 
 func TestAPublicWatcherServiceAnswersItsDigest(t *testing.T) {
 	dir := t.TempDir()
-	db, _ := sql.Open("sqlite", filepath.Join(dir, "w.db"))
+	db, _ := sqlitedb.Open(filepath.Join(dir, "w.db"), sqlitedb.Settings{ForeignKeys: true})
 	defer db.Close()
 	applyWatcherTables(t, db)
 	ws := NewService(NewSQLiteStore(db))

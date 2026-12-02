@@ -1,11 +1,11 @@
 package watcher
 
 import (
-	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"identity-agent-core/sqlitedb"
 	"identity-agent-core/store"
 
 	_ "modernc.org/sqlite"
@@ -13,7 +13,7 @@ import (
 
 func optOutTestService(t *testing.T) (*Service, *SQLiteStore) {
 	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "w.db"))
+	db, err := sqlitedb.Open(filepath.Join(t.TempDir(), "w.db"), sqlitedb.Settings{ForeignKeys: true})
 	if err != nil {
 		t.Fatal(err)
 	}

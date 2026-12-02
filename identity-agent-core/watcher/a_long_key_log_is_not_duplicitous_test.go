@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/LF-Decentralized-Trust-labs/identity-bot/identity-agent-core/witnessproto"
+	"identity-agent-core/sqlitedb"
 	"identity-agent-core/store"
 )
 
@@ -38,7 +39,7 @@ func migratedDatabase(t *testing.T) []byte {
 		}
 		defer os.RemoveAll(dir)
 		path := filepath.Join(dir, "identity.db")
-		db, err := sql.Open("sqlite", path)
+		db, err := sqlitedb.Open(path, sqlitedb.Settings{ForeignKeys: true})
 		if err != nil {
 			migratedDBError = err
 			return
@@ -66,13 +67,24 @@ func migratedDatabase(t *testing.T) []byte {
 
 // migratedWatcher is a watcher over a fully migrated identity database whose
 // standing watcher cannot be reached, so only this Identity Agent's own memory decides.
+//
+// The store is opened as a running Identity Agent opens it (sqlitedb.Open), so
+// a write that meets a locked database waits and journals as it would there.
 func migratedWatcher(t *testing.T) (*Service, *sql.DB) {
+	t.Helper()
+	ws, db, _ := migratedWatcherAt(t)
+	return ws, db
+}
+
+// migratedWatcherAt is migratedWatcher and the path of its database, for a
+// test that opens a second connection to it.
+func migratedWatcherAt(t *testing.T) (*Service, *sql.DB, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "identity.db")
 	if err := os.WriteFile(path, migratedDatabase(t), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("sqlite", path)
+	db, err := sqlitedb.Open(path, sqlitedb.Settings{ForeignKeys: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +93,7 @@ func migratedWatcher(t *testing.T) (*Service, *sql.DB) {
 	if err := ws.Store.SetConfig("default_l2_url", "http://127.0.0.1:1/public/kel-digest"); err != nil {
 		t.Fatal(err)
 	}
-	return ws, db
+	return ws, db, path
 }
 
 // keyLog is an identity's log of n events, numbered as KERI numbers them.

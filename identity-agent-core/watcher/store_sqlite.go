@@ -1,9 +1,11 @@
 package watcher
 
 import (
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -67,32 +69,101 @@ func (s *SQLiteStore) listFirstSeen(aid string) ([]FirstSeenRecord, error) {
 }
 
 func (s *SQLiteStore) InsertDuplicityAlert(alert DuplicityAlert) (int64, error) {
-	detectedAt := alert.DetectedAt.UTC().Format(time.RFC3339)
+	return s.InsertDuplicityAlertContext(context.Background(), alert)
+}
+
+// alertSecondsMoved bounds how far an alert's time is moved to keep it apart
+// from resolved alerts with its identity (see InsertDuplicityAlertContext).
+const alertSecondsMoved = 60
+
+// InsertDuplicityAlertContext is InsertDuplicityAlert under the caller's
+// context. A context with no deadline leaves the wait for a busy database to
+// the store's own busy timeout.
+//
+// It returns the id of the alert that now stands for what was asked: the row
+// it wrote, or the row already stored that made the store ignore the write.
+func (s *SQLiteStore) InsertDuplicityAlertContext(ctx context.Context, alert DuplicityAlert) (int64, error) {
 	if alert.Kind == "" {
 		alert.Kind = AlertKindDuplicity
 	}
-	// An alert is identified by what it says and when (migration 46), so the
-	// same one seen again within the same second is the same alert.
-	res, err := s.db.Exec(`
-		INSERT OR IGNORE INTO duplicity_alerts (
-			aid, sequence_num, our_digest, their_digest, source_url, detected_at, resolved, resolution_note, kind, evidence_json
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		alert.AID, alert.SequenceNum, alert.OurDigest, alert.TheirDigest,
-		alert.SourceURL, detectedAt,
-		boolToInt(alert.Resolved), alert.ResolutionNote, alert.Kind, alert.Evidence,
-	)
+	// One transaction: its first statement is the write, which takes the
+	// store's write lock, so no other writer resolves or adds an alert between
+	// an ignored write and the reads that find the row it was ignored for.
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
-	if n, _ := res.RowsAffected(); n > 0 {
-		return res.LastInsertId()
+	defer tx.Rollback()
+	at := alert.DetectedAt.UTC()
+	for moved := 0; moved <= alertSecondsMoved; moved++ {
+		detectedAt := at.Format(time.RFC3339)
+		// An alert is identified by what it says, when, and what kind it is,
+		// and an alert about a watcher also by that watcher's address
+		// (migration 68). So the same one seen again within the same second is
+		// the same alert, a duplicity never collides with a watcher alert, and
+		// two watchers flagged in one second are two alerts.
+		res, err := tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO duplicity_alerts (
+				aid, sequence_num, our_digest, their_digest, source_url, detected_at, resolved, resolution_note, kind, evidence_json
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			alert.AID, alert.SequenceNum, alert.OurDigest, alert.TheirDigest,
+			alert.SourceURL, detectedAt,
+			boolToInt(alert.Resolved), alert.ResolutionNote, alert.Kind, alert.Evidence,
+		)
+		if err != nil {
+			return 0, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			id, err := res.LastInsertId()
+			if err != nil {
+				return 0, err
+			}
+			return id, tx.Commit()
+		}
+		// The write was ignored. Read back the row with this identity; another
+		// kind, or another watcher, with the same values is not the alert that
+		// was asked for.
+		var id int64
+		var resolved int
+		err = tx.QueryRowContext(ctx, `
+			SELECT id, COALESCE(resolved, 0) FROM duplicity_alerts
+			 WHERE aid = ? AND sequence_num = ? AND our_digest = ? AND their_digest = ? AND detected_at = ?
+			   AND COALESCE(kind, 'duplicity') = ?
+			   AND (COALESCE(kind, 'duplicity') <> 'watcher' OR COALESCE(source_url, '') = ?)`,
+			alert.AID, alert.SequenceNum, alert.OurDigest, alert.TheirDigest, detectedAt, alert.Kind, alert.SourceURL).Scan(&id, &resolved)
+		if err == nil {
+			if resolved == 0 || alert.Resolved {
+				return id, tx.Commit()
+			}
+			// The alert with this identity was resolved within this same
+			// second, and a resolved alert holds nothing. What was asked for
+			// is an open one, and the second is the finest an alert's time
+			// goes, so the new alert is kept under the next second.
+			at = at.Add(time.Second)
+			continue
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
+		// The open-alert index can ignore a write for the same fork made in
+		// another second. That alert is the one that was asked for.
+		err = tx.QueryRowContext(ctx, `
+			SELECT id FROM duplicity_alerts
+			 WHERE aid = ? AND sequence_num = ? AND our_digest = ? AND their_digest = ?
+			   AND COALESCE(kind, 'duplicity') = ? AND COALESCE(resolved, 0) = 0
+			 ORDER BY id LIMIT 1`,
+			alert.AID, alert.SequenceNum, alert.OurDigest, alert.TheirDigest, alert.Kind).Scan(&id)
+		if err == nil {
+			return id, tx.Commit()
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
+		return 0, fmt.Errorf("the %s alert for %s at %d was not stored, and no stored alert accounts for it",
+			alert.Kind, alert.AID, alert.SequenceNum)
 	}
-	var id int64
-	err = s.db.QueryRow(`
-		SELECT id FROM duplicity_alerts
-		 WHERE aid = ? AND sequence_num = ? AND our_digest = ? AND their_digest = ? AND detected_at = ?`,
-		alert.AID, alert.SequenceNum, alert.OurDigest, alert.TheirDigest, detectedAt).Scan(&id)
-	return id, err
+	return 0, fmt.Errorf("the %s alert for %s at %d was not stored: an alert with its identity was resolved in each of the %d seconds from %s",
+		alert.Kind, alert.AID, alert.SequenceNum, alertSecondsMoved+1, alert.DetectedAt.UTC().Format(time.RFC3339))
 }
 
 func (s *SQLiteStore) listDuplicityAlerts(aid string) ([]DuplicityAlert, error) {

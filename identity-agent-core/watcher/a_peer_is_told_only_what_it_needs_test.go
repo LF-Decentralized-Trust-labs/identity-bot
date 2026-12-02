@@ -2,7 +2,6 @@ package watcher
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,12 +10,13 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"identity-agent-core/sqlitedb"
 	"identity-agent-core/store"
 )
 
 func storedService(t *testing.T) *Service {
 	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "w.db"))
+	db, err := sqlitedb.Open(filepath.Join(t.TempDir(), "w.db"), sqlitedb.Settings{ForeignKeys: true})
 	if err != nil {
 		t.Fatal(err)
 	}
