@@ -405,7 +405,9 @@ It stops at the first failure and releases nothing before step 9.
    also checks, after decrypting, that the archive's seed derives it (its
    step 8); no establishment event after `kel_sn` names owners. Its tip becomes
    `witnessed_sn` and `witnessed_said`. Without enough witnesses answering it
-   waits (`witnesses_unreachable`).
+   waits (`witnesses_unreachable`). For `restore_identity`, the key state at the
+   tip must name at least one witness (`no_witnesses`) and hold exactly one key
+   (`more_than_one_key`); the machine checks the same at its step 6.
 5. **The writer:** where the device recorded M's backup signing key, the
    header's `writer_key_b64` equals it (`writer_key_mismatch`). Where it holds
    no record, M's signature in step 4 stands in, since both keys come from M's
@@ -512,7 +514,11 @@ so the carrier may begin again; the expectation is held in memory only, so
 after a restart whoever set the machine up tells it again. A restart carries a
 restore on from where it stopped: past the import it carries on; part-way
 through the import it puts back what was written and is refused `interrupted`;
-finished and not yet marked live, it goes `live` once the same checks pass. On
+finished and not yet marked live, it goes `live` once the same checks pass,
+waiting for witnesses that cannot be asked (`witnesses_unreachable`) for as
+long as it runs; it stays `restoring`, refused, only where a fact of the machine
+fails (it does not hold M, or M's key, or the rotation from `witnessed_said`).
+A restore that finished is never refused once nothing is left to put back. On
 `live`, the owner's device asks the new origin to prove M's key in force, read
 again from M's witnesses, and only then records the new address, the
 measurement, and that the hardware proved itself (not for a development
@@ -586,6 +592,8 @@ exchange is `check_machine_spent`.
 | `abandoned` | machine | an owner abandoned the restore through the machine's recovery routes, and what it wrote was put back |
 | `machine_holds_an_identity` | machine | the machine held an identity when the restore was to begin |
 | `stop_not_confirmed` | device | the device could not ask whether M still runs, and the person did not say it stopped |
+| `no_witnesses` | device, machine | `restore_identity`: M's key state at the tip names no witnesses, so nothing outside the machine would hold its recovery |
+| `more_than_one_key` | device, machine | `restore_identity`: M's key state at the tip holds more than one key, and the recovery rotation is the machine's alone |
 
 ## Test vectors
 

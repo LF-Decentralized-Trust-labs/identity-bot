@@ -57,11 +57,20 @@ MACHINE_CODES = {
     "not_owned", "log_not_as_approved", "ciphertext_mismatch", "sealed_key_mismatch", "archive_damaged",
     "not_this_identity", "writer_key_not_derived", "seed_does_not_match_log", "duplicity", "no_room",
     "interrupted", "internal", "check_machine_spent", "restore_by_approval_only", "abandoned",
-    "machine_holds_an_identity",
+    "machine_holds_an_identity", "no_witnesses", "more_than_one_key",
 }
-# A device's own refusals and a decline reach an answer about an exchange
-# only as refused.
-REFUSED_CODES = MACHINE_CODES | {"declined", "still_running"}
+# The codes a device refuses with, any of which a decline can carry; they
+# reach an answer about an exchange only as refused.
+DEVICE_CODES = {
+    "archive_not_eligible", "archive_needs_more_than_an_owner", "header_not_canonical", "origin_mismatch",
+    "offer_expired", "attestation_missing", "attestation_chain_invalid", "attestation_chain_unavailable",
+    "attestation_binding_mismatch", "debug_allowed", "measurement_not_accepted", "tcb_below_minimum",
+    "tcb_policy_missing", "not_an_owner", "owner_identity_given_up", "witnesses_unreachable",
+    "archive_not_in_log", "identity_signature_invalid", "not_the_machines_key", "ownership_changed",
+    "writer_key_mismatch", "still_running", "cannot_open", "content_key_mismatch", "declined", "internal",
+    "stop_not_confirmed", "no_witnesses", "more_than_one_key",
+}
+REFUSED_CODES = MACHINE_CODES | DEVICE_CODES
 
 
 def status_is_one_the_contract_gives(state, code, name):

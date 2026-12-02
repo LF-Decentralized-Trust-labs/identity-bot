@@ -217,6 +217,11 @@ func (s *CoreServer) lookAtARestore(code string) (*restoreLook, *restoreConsent,
 	}
 	tip := recordEvent(records[len(records)-1])
 	look.witnessed = backup.KeyLogPlace{SN: tip.S, SAID: tip.D}
+	if offer.Purpose == restoreRoleRestore {
+		if rr := whatARestoreThatGoesLiveRefuses(records, tip.S); rr != nil {
+			return look, nil, rr
+		}
+	}
 	ownerLog, _ := json.Marshal(s.kelToPresent(owner.AID))
 	var ownerRecords []map[string]interface{}
 	_ = json.Unmarshal(ownerLog, &ownerRecords)

@@ -369,6 +369,48 @@
       "key": "Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
     },
     {
+      "name": "refused no_witnesses",
+      "fields": {
+        "code": "no_witnesses",
+        "exchange_id": "Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4",
+        "identifier": "EIdentityOfTheVectorExchange00000000000000",
+        "nonce": "status-nonce",
+        "role": "restore_status",
+        "state": "refused"
+      },
+      "text": "{\"code\":\"no_witnesses\",\"exchange_id\":\"Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4\",\"identifier\":\"EIdentityOfTheVectorExchange00000000000000\",\"nonce\":\"status-nonce\",\"role\":\"restore_status\",\"state\":\"refused\"}",
+      "signature": "0BApv04Vic9Wdod8DHQD6V3DIz0vgZztYchTpuyWzIVSbGRUAqmzt7SSHI7q_dK5NxMlQgt9n5ZDQcMR27vA58AB",
+      "key": "Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
+    },
+    {
+      "name": "refused more_than_one_key",
+      "fields": {
+        "code": "more_than_one_key",
+        "exchange_id": "Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4",
+        "identifier": "EIdentityOfTheVectorExchange00000000000000",
+        "nonce": "status-nonce",
+        "role": "restore_status",
+        "state": "refused"
+      },
+      "text": "{\"code\":\"more_than_one_key\",\"exchange_id\":\"Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4\",\"identifier\":\"EIdentityOfTheVectorExchange00000000000000\",\"nonce\":\"status-nonce\",\"role\":\"restore_status\",\"state\":\"refused\"}",
+      "signature": "0BCScGpg0zGMXhdPZQ2IzihAqRqDfJWghzUrUseO_xCMaUlm_0chdOkzaa2LBTtRnGf5lg0bALquBsp9qnlq7vQK",
+      "key": "Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
+    },
+    {
+      "name": "refused cannot_open",
+      "fields": {
+        "code": "cannot_open",
+        "exchange_id": "Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4",
+        "identifier": "EIdentityOfTheVectorExchange00000000000000",
+        "nonce": "status-nonce",
+        "role": "restore_status",
+        "state": "refused"
+      },
+      "text": "{\"code\":\"cannot_open\",\"exchange_id\":\"Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4\",\"identifier\":\"EIdentityOfTheVectorExchange00000000000000\",\"nonce\":\"status-nonce\",\"role\":\"restore_status\",\"state\":\"refused\"}",
+      "signature": "0BDFkE14hsto4moIAzXzZlsnQKASWoJpr61fD2ZhSyab1kuaQeKIfLLQP8IScaNQoLdRUdoSjxPiWllmGMxBXKMO",
+      "key": "Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
+    },
+    {
       "name": "restoring duplicity",
       "fields": {
         "code": "duplicity",

@@ -621,6 +621,53 @@ type parsedRecordEvent struct {
 	D  string          `json:"d"`
 	K  []string        `json:"k"`
 	Kt json.RawMessage `json:"kt"`
+	// B are an inception's witnesses; Br and Ba a rotation's cuts and adds.
+	B  []string `json:"b"`
+	Br []string `json:"br"`
+	Ba []string `json:"ba"`
+}
+
+// whatARestoreThatGoesLiveRefuses is what refuses a restore that goes live
+// for the key state at the tip of the identity's verified log, sn, before
+// anything is approved or written: an identity that names no witnesses, so
+// nothing outside the machine would hold its recovery rotation or show an
+// older archive or a second machine (no_witnesses); and an identity whose key
+// state holds more than one key, which a recovery rotation made with the
+// machine's key alone would drop or could not make (more_than_one_key).
+func whatARestoreThatGoesLiveRefuses(records []map[string]interface{}, sn string) *restoreRefusal {
+	want, err := strconv.ParseUint(sn, 16, 64)
+	if err != nil {
+		return refusedAs("archive_not_in_log", "no place %q in the identity's log", sn)
+	}
+	witnesses := map[string]bool{}
+	for _, rec := range records {
+		ev := recordEvent(rec)
+		at, err := strconv.ParseUint(ev.S, 16, 64)
+		if err != nil || at > want {
+			break
+		}
+		switch ev.T {
+		case "icp", "dip":
+			witnesses = map[string]bool{}
+			for _, b := range ev.B {
+				witnesses[b] = true
+			}
+		case "rot", "drt":
+			for _, b := range ev.Br {
+				delete(witnesses, b)
+			}
+			for _, b := range ev.Ba {
+				witnesses[b] = true
+			}
+		}
+	}
+	if len(witnesses) == 0 {
+		return refusedAs("no_witnesses", "the identity names no witnesses, so nothing outside the machine would hold its recovery")
+	}
+	if place, ok := placeInRecords(records, sn); ok && len(place.Keys) > 1 {
+		return refusedAs("more_than_one_key", "the identity's key state holds %d keys, and a restore rotates with the machine's alone", len(place.Keys))
+	}
+	return nil
 }
 
 // recordEvent reads a key event from a record: its published bytes, or, for a
@@ -779,6 +826,11 @@ func (s *CoreServer) checkWhatItRestores(run *restoreRun, approval *restoreAppro
 	}
 	if run.kind == store.ExchangeKindRestoreIdentity && recordEvent(records[len(records)-1]).S != approval.WitnessedSN {
 		return refusedAs("log_not_as_approved", "the identity's witnesses hold events beyond the approved tip")
+	}
+	if run.kind == store.ExchangeKindRestoreIdentity {
+		if rr := whatARestoreThatGoesLiveRefuses(records, approval.WitnessedSN); rr != nil {
+			return rr
+		}
 	}
 	machineMsgs, err := drivers.SignedMessagesFromRecords(records)
 	if err != nil {
