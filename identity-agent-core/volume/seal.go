@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -68,19 +69,36 @@ func seal(args []string) error {
 	}
 	defer zero(key)
 
-	formatted, err := isLUKS(device)
+	if err := noSwapIsActive(); err != nil {
+		return err
+	}
+
+	// What is on the device decides, read here and nowhere else: nothing on
+	// it is parsed by anything but this software's own check.
+	region, err := readHeaderRegion(device)
 	if err != nil {
 		return err
 	}
 	fresh := false
-	if !formatted {
-		// First boot: a new device, formatted here with this software's
-		// parameters (luks2.FormatArgs), then read back and checked like any
-		// other boot's, so the same check holds from the first boot.
+	switch {
+	case allZero(region):
+		// First boot. The device is blank: every byte of the header region
+		// this software would write is zero. It is formatted with this
+		// software's parameters (luks2.FormatArgs), then read back and checked
+		// like any other boot's, so the same check holds from the first boot.
+		// The device can change between the format and the re-read; the
+		// re-read is what is checked and used, so a change there ends in a
+		// refusal, or in a volume that does not open for this launch: the
+		// host can deny the volume, never hand the machine one it chose. A
+		// launcher must supply a new data device that reads as zeros, as a
+		// new sparse or qcow2 image does.
 		if err := formatVolume(device, key); err != nil {
 			return fmt.Errorf("could not encrypt the volume: %w", err)
 		}
 		fresh = true
+	case !carriesLUKSMagic(region):
+		return fmt.Errorf("%s is not blank and does not carry a volume this software made, so "+
+			"nothing is written to it: a format would destroy whatever it holds", device)
 	}
 
 	hdr, err := readCheckedHeader(device)
@@ -102,6 +120,9 @@ func seal(args []string) error {
 	}
 	opened, err := checkOpened(name, device, hdr)
 	if err != nil {
+		if cerr := closeMapping(name); cerr != nil {
+			return fmt.Errorf("%w; and the mapping could not be closed: %v", err, cerr)
+		}
 		return err
 	}
 	if err := recordOpened(opened); err != nil {
@@ -155,20 +176,80 @@ func differentLaunch(hdr *luks2.Header) error {
 		"is reached by restoring it onto a new machine from its backup", slot)
 }
 
-// isLUKS reports whether a volume has already been prepared.
-func isLUKS(device string) (bool, error) {
-	err := exec.Command("cryptsetup", "isLuks", device).Run()
-	if err == nil {
-		return true, nil
+// The LUKS header magics: "LUKS" BA BE for a primary header, at offset 0, and
+// "SKUL" BA BE for a LUKS2 secondary header, which sits at one of the offsets
+// the LUKS2 on-disk format allows for it (16 KiB doubling to 4 MiB).
+var (
+	luksPrimaryMagic   = []byte{'L', 'U', 'K', 'S', 0xBA, 0xBE}
+	luksSecondaryMagic = []byte{'S', 'K', 'U', 'L', 0xBA, 0xBE}
+	luksSecondaryAt    = []int64{0x4000, 0x8000, 0x10000, 0x20000, 0x40000, 0x80000, 0x100000, 0x200000, 0x400000}
+)
+
+// carriesLUKSMagic reports whether a header region carries a LUKS magic at
+// any offset the on-disk format places one (table 1).
+func carriesLUKSMagic(region []byte) bool {
+	if bytes.HasPrefix(region, luksPrimaryMagic) {
+		return true
 	}
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		// A clean "no" from cryptsetup. Any other failure is not an answer and
-		// must not be read as one, because reading it as "no" reformats.
-		return false, nil
+	for _, off := range luksSecondaryAt {
+		if int(off)+len(luksSecondaryMagic) <= len(region) &&
+			bytes.Equal(region[off:int(off)+len(luksSecondaryMagic)], luksSecondaryMagic) {
+			return true
+		}
 	}
-	return false, fmt.Errorf("could not tell whether %s is already encrypted, and "+
-		"guessing would risk reformatting a volume that holds an identity: %w", device, err)
+	return false
+}
+
+func allZero(b []byte) bool {
+	for _, x := range b {
+		if x != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// readHeaderRegion reads the region of device this software's header
+// occupies, refusing a device too small to hold this software's volume.
+func readHeaderRegion(device string) ([]byte, error) {
+	f, err := os.Open(device)
+	if err != nil {
+		return nil, fmt.Errorf("could not read the volume at %s: %w", device, err)
+	}
+	defer f.Close()
+	size, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return nil, fmt.Errorf("could not tell the size of %s: %w", device, err)
+	}
+	if size < luks2.DataOffset+1<<20 {
+		return nil, fmt.Errorf("%s is %d bytes, too small to hold this software's volume, so nothing "+
+			"is written to it", device, size)
+	}
+	region := make([]byte, luks2.DataOffset)
+	if n, err := f.ReadAt(region, 0); n != len(region) {
+		return nil, fmt.Errorf("could not read the start of %s: %w", device, err)
+	}
+	return region, nil
+}
+
+// procSwaps lists the swap areas the kernel has active.
+var procSwaps = "/proc/swaps"
+
+// noSwapIsActive refuses to go on while any swap area is active. Keys this
+// software holds in memory must stay in the guest's memory, and a swap area
+// is a disk the host supplies.
+func noSwapIsActive() error {
+	b, err := os.ReadFile(procSwaps)
+	if err != nil {
+		return fmt.Errorf("could not tell whether any swap is active, so the volume is not opened: %w", err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n")[1:] {
+		if f := strings.Fields(line); len(f) > 0 {
+			return fmt.Errorf("swap is active (%s), so the volume is not opened: its keys would be "+
+				"held where memory can be written to a disk", f[0])
+		}
+	}
+	return nil
 }
 
 // run passes the key on a pipe.

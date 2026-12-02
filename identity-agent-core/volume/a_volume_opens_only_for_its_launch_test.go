@@ -20,21 +20,9 @@ import (
 // seal runs for real here. What stands in: the launch's key (launchKey), since
 // no test machine has the processor that derives it; the format (formatVolume),
 // written by luks2test the way cryptsetup writes it; the activation, the
-// mapping check and its record, which need the kernel; and cryptsetup's isLuks
-// and mkfs, as shell scripts. Real cryptsetup is exercised by the luks2
+// mapping check and its record, which need the kernel; the list of active swap
+// areas; and mkfs, as a shell script. Real cryptsetup is exercised by the luks2
 // package's test and by TestOwnerRecoveryAgainstARealVolume.
-
-const standInCryptsetup = `#!/bin/sh
-# A stand-in for cryptsetup isLuks: yes when the device starts with the LUKS
-# magic.
-case "$1" in
-isLuks)
-  [ "$(head -c 6 "$2" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = "4c554b53babe" ] && exit 0
-  exit 1 ;;
-*)
-  echo "stand-in cryptsetup: $1 not supported" >&2; exit 1 ;;
-esac
-`
 
 // host is what a test sees of one machine's volume commands.
 type host struct {
@@ -45,6 +33,9 @@ type host struct {
 	mkfs      string
 	record    []opened
 	openErr   error
+	checkErr  error
+	closed    []string
+	swaps     string
 }
 
 type openCall struct {
@@ -63,8 +54,7 @@ func sealedHost(t *testing.T) *host {
 	bin := t.TempDir()
 	h.mkfs = filepath.Join(bin, "mkfs-calls")
 	for name, body := range map[string]string{
-		"cryptsetup": standInCryptsetup,
-		"mkfs.ext4":  "#!/bin/sh\necho \"$@\" >> " + h.mkfs + "\nexit 0\n",
+		"mkfs.ext4": "#!/bin/sh\necho \"$@\" >> " + h.mkfs + "\nexit 0\n",
 	} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
@@ -80,7 +70,14 @@ func sealedHost(t *testing.T) *host {
 		t.Fatal(err)
 	}
 
-	pf, pa, pc, pr := formatVolume, activate, checkOpened, recordOpened
+	h.swaps = filepath.Join(t.TempDir(), "swaps")
+	if err := os.WriteFile(h.swaps, []byte("Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	pf, pa, pc, pr, pcl, ps := formatVolume, activate, checkOpened, recordOpened, closeMapping, procSwaps
+	procSwaps = h.swaps
+	closeMapping = func(name string) error { h.closed = append(h.closed, name); return nil }
 	formatVolume = func(device string, key []byte) error {
 		h.formats++
 		h.formatted = luks2test.New(t, key)
@@ -91,10 +88,15 @@ func sealedHost(t *testing.T) *host {
 		return h.openErr
 	}
 	checkOpened = func(name, device string, hdr *luks2.Header) (opened, error) {
+		if h.checkErr != nil {
+			return opened{}, h.checkErr
+		}
 		return opened{mapping: "253:0", uuid: "CRYPT-LUKS2-" + strings.ReplaceAll(hdr.UUID, "-", "") + "-" + name}, nil
 	}
 	recordOpened = func(o opened) error { h.record = append(h.record, o); return nil }
-	t.Cleanup(func() { formatVolume, activate, checkOpened, recordOpened = pf, pa, pc, pr })
+	t.Cleanup(func() {
+		formatVolume, activate, checkOpened, recordOpened, closeMapping, procSwaps = pf, pa, pc, pr, pcl, ps
+	})
 	return h
 }
 
@@ -339,5 +341,39 @@ func TestOnlyTheMappingThisBootMadeIsAccepted(t *testing.T) {
 		if err := mappingIsTheOneOpened(table, "254:16", size); err == nil {
 			t.Errorf("%s was accepted", name)
 		}
+	}
+}
+
+// A mapping the check refuses is closed again before seal returns.
+func TestAMappingTheCheckRefusesIsClosed(t *testing.T) {
+	h := sealedHost(t)
+	launch(t, 0xA1)
+	h.checkErr = errors.New("the mapping tenant-data is not the volume this boot opened")
+	if err := seal([]string{h.device}); err == nil {
+		t.Fatal("a refused mapping was accepted")
+	}
+	if len(h.closed) != 1 || h.closed[0] != "tenant-data" {
+		t.Fatalf("closed %v, want tenant-data", h.closed)
+	}
+	if len(h.record) != 0 || h.mkfsCalls(t) != 0 {
+		t.Fatal("a refused mapping was recorded or given a filesystem")
+	}
+}
+
+// With any swap area active, nothing is opened or formatted.
+func TestNothingIsOpenedWhileSwapIsActive(t *testing.T) {
+	h := sealedHost(t)
+	launch(t, 0xA1)
+	swaps := "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n/dev/vdc                                partition\t1048572\t\t0\t\t-2\n"
+	if err := os.WriteFile(h.swaps, []byte(swaps), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := h.contents(t)
+	err := seal([]string{h.device})
+	if err == nil || !strings.Contains(err.Error(), "swap is active (/dev/vdc)") {
+		t.Fatalf("want a refusal naming the active swap, got %v", err)
+	}
+	if h.formats != 0 || len(h.opened) != 0 || !bytes.Equal(before, h.contents(t)) {
+		t.Fatal("the volume was formatted, opened or changed while swap was active")
 	}
 }

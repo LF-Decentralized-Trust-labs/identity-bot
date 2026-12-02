@@ -179,6 +179,15 @@ func keyOfSize(field string, size int) bool {
 	return len(field) == 2*size
 }
 
+// closeMapping closes a mapping this boot opened and then refused. A test in
+// this package stands another in its place.
+var closeMapping = func(name string) error {
+	if out, err := exec.Command("cryptsetup", "close", name).CombinedOutput(); err != nil {
+		return fmt.Errorf("cryptsetup close: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
 // recordOpened records, for the Identity Agent, which mapping this boot opened
 // and checked, so its data directory can be held to that one mapping
 // (secureenclave's storage check). A test in this package stands another in
