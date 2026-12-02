@@ -103,12 +103,14 @@ image and the values that go into it, and what boots them is outside it.
 The key that opens the second disk is asked of the processor at every boot and
 never stored. It is bound to the launch measurement and the guest policy, on
 the processor's own chip key (`identity-agent-core/secureenclave/snp_guest_messages.go`
-states each input and why). So the same image opens its volume only when it is
-launched the same way on the same processor: with the same command line, the
-same policy, the same host data and the same ID block, or none. A launch that
-differs in any of these is refused at `seal-volume` with its data untouched, and
-the volume is then reached through its owners' way back in or a restore from
-backup.
+states each input and why, and ADR-043 Amendment 2 its limits). So the same
+image opens its volume only when it is launched the same way on the same
+processor: with the same command line, the same policy, the same host data and
+the same ID block, or none. The key can also change with the platform's firmware
+level. A launch whose key differs is refused at `seal-volume` with its data
+untouched; the identity on it is then reached by restoring it onto a new machine
+from its backup, and the volume also carries its owners' recovery slot where one
+was added.
 
 To see what the processor derives on a given machine, a probe is built as a
 test binary and run inside a guest. It prints digests of the keys under several

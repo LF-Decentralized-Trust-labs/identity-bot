@@ -214,9 +214,10 @@ install -d -m 0700 "$WORK/root/var/lib/identity-agent"
 # keys being written to the plain root filesystem.
 # Encrypting the volume before anything mounts it.
 #
-# The key comes from the processor, derived from this software's measurement,
-# so only this software can open the volume — and the machine's operator cannot
-# ask for it at all. Nothing is stored: the key is asked for again on the next
+# The key comes from the processor, derived from this software's launch
+# measurement and launch policy on this chip's own key (ADR-043 Amendment 2),
+# so only this software, launched this way, can open the volume — and the
+# machine's operator cannot ask for it at all. Nothing is stored: the key is asked for again on the next
 # boot, so there is no wrapped blob for anyone to find or to roll back.
 #
 # What this protects is the disk, at rest and in the operator's hands. It does
@@ -371,8 +372,8 @@ ReadWritePaths=/var/lib/identity-agent
 # it makes fails with "Failed to acquire read lock on device".
 #
 # What that broke: adding the owner's recovery key slot at adoption. The volume
-# stayed encrypted to the launch measurement and to nothing else, so a firmware
-# update that moved the measurement would have locked the instance out of its own
+# stayed encrypted to its launch and to nothing else, so an image or firmware
+# update that changed the key would have locked the instance out of its own
 # disk for good — the exact loss the recovery slot exists to prevent. Adoption
 # still reported success, because this is not fatal to adoption.
 #

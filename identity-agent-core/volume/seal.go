@@ -76,8 +76,8 @@ func seal(args []string) error {
 		// volume can become unopenable by moving. And it is the wrong defence
 		// here: Argon2's memory hardness exists to make dictionary attacks on
 		// human-chosen passphrases expensive, and neither key on this volume is
-		// one. Both are 32 bytes of randomness — one derived from the launch
-		// measurement, one the recovery secret — so no dictionary exists to
+		// one. Both are 32 bytes of randomness — one the processor derives for
+		// this launch, one the recovery secret — so no dictionary exists to
 		// slow down, and the cost buys nothing while spending the whole guest.
 		if err := run(key, "cryptsetup", "luksFormat", "--type", "luks2",
 			"--pbkdf", pbkdfAlgorithm, "--pbkdf-memory", pbkdfMemoryKB,
@@ -187,8 +187,8 @@ func zero(b []byte) {
 // 32MB fits alongside a running agent in the smallest instance. The default
 // sized itself against free memory and, at adoption, took the whole guest with
 // it: the kernel's out-of-memory killer took cryptsetup mid-operation while it
-// was adding the owner's recovery slot, so the volume was left encrypted to the
-// launch measurement and to nothing else.
+// was adding the owner's recovery slot, so the volume was left encrypted to its
+// launch and to nothing else.
 const (
 	pbkdfAlgorithm = "argon2id"
 	pbkdfMemoryKB  = "32768"
