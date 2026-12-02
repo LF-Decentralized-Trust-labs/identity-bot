@@ -210,6 +210,12 @@ func (s *CoreServer) handleSetRootSeed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// While this Identity Agent holds the recovery words, the seed it is
+	// handed is the one they make (the_words_held_make_the_seed_held.go).
+	if s.refuseASeedTheHeldWordsDoNotMake(w, seed) {
+		return
+	}
+
 	// ACT 1: A PERSON'S SEED ARRIVES, ON A PERSON'S DEVICE THAT HOLDS NONE.
 	//
 	// This route and a restore from the recovery words are the two callers of

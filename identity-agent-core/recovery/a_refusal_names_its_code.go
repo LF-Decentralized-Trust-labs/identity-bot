@@ -3,6 +3,7 @@ package recovery
 import (
 	"errors"
 
+	"identity-agent-core/backup"
 	"identity-agent-core/foundingproof"
 )
 
@@ -33,6 +34,10 @@ const (
 	// CodeNotOnThisKindOfDevice is a restore whose root seed this kind of
 	// device does not take.
 	CodeNotOnThisKindOfDevice = "not_on_this_kind_of_device"
+	// CodeNotARecoveryPhrase is words that are not a recovery phrase at all (a
+	// word not in the list, a checksum that does not match), told apart from
+	// a phrase that is one and does not open this archive.
+	CodeNotARecoveryPhrase = backup.CodeNotARecoveryPhrase
 	// CodeADifferentSeedIsHeld is a restore onto a device that holds a root
 	// seed other than the archive's, which the restore does not replace.
 	CodeADifferentSeedIsHeld = "a_different_root_seed_is_established"
@@ -51,6 +56,8 @@ func RefusalCode(err error) string {
 	var kind *ErrNotOnThisKindOfDevice
 	var different *ErrADifferentSeedIsHeld
 	switch {
+	case errors.Is(err, backup.ErrNotARecoveryPhrase):
+		return CodeNotARecoveryPhrase
 	case errors.Is(err, foundingproof.ErrSeedDoesNotMakeThisKey):
 		return CodeSeedDoesNotMakeThisKey
 	case errors.As(err, &kind):

@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"identity-agent-core/backup"
 	"log"
 	"net/http"
 	"strings"
@@ -43,10 +44,9 @@ type holdPhraseBody struct {
 }
 
 // aPlausiblePhrase is whether s is shaped like a BIP39 phrase: 12 or 24
-// lowercase words, the two counts backup.MnemonicToBIP39Seed accepts. It does
-// not check the wordlist or the checksum (the front end that made the phrase
-// did, and so does nothing in this core), only that this is not an arbitrary
-// blob being filed here.
+// lowercase words, single-spaced, the two counts backup.MnemonicToBIP39Seed
+// accepts. The word list and the checksum are checked after it
+// (backup.CheckRecoveryPhrase); this is the form the phrase is held in.
 func aPlausiblePhrase(s string) bool {
 	words := strings.Split(s, " ")
 	if n := len(words); n != 12 && n != 24 {
@@ -106,6 +106,21 @@ func (s *CoreServer) holdPhrase(w http.ResponseWriter, r *http.Request, op phras
 	var req holdPhraseBody
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil || !aPlausiblePhrase(req.Phrase) {
 		jsonError(w, "body must be {\"phrase\": \"<12 or 24 lowercase words, single-spaced>\"}", http.StatusBadRequest)
+		return
+	}
+	// A recovery phrase and nothing else: every word in BIP39's list, and
+	// the checksum matching. Words that are not a phrase recover nothing, so
+	// they are not held as though they did.
+	if err := backup.CheckRecoveryPhrase(req.Phrase); err != nil {
+		jsonreply.Write(w, http.StatusBadRequest, ErrorResponse{
+			Error: "These words are not a recovery phrase", Details: err.Error(), Code: backup.CodeNotARecoveryPhrase})
+		return
+	}
+	// The words in force make the root seed this device holds, where it
+	// holds one (the_words_held_make_the_seed_held.go). The phrase an
+	// identity is moving to is a different phrase by definition, and is not
+	// compared.
+	if op.what == inForcePhrase.what && s.refuseWordsThatDoNotMakeTheSeedHeld(w, []byte(req.Phrase)) {
 		return
 	}
 	store := op.store

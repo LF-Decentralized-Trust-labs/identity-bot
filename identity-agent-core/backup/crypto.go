@@ -227,7 +227,11 @@ func MnemonicToBIP39Seed(mnemonic string, passphrase string) ([]byte, error) {
 	// ever. A recovery phrase is not a password on the identity, it is the
 	// identity, so a count BIP39 does not define (11, 13, 15, 18, 21, 25...) is
 	// refused rather than trusted: it is a mistyped phrase, or not a phrase.
-	if err := checkRecoveryPhraseLength(len(words)); err != nil {
+	//
+	// And every word is in BIP39's list with the checksum matching, before
+	// anything is derived (CheckRecoveryPhrase): PBKDF2 would make a seed from
+	// any twelve strings.
+	if err := CheckRecoveryPhrase(mnemonic); err != nil {
 		return nil, err
 	}
 	return bip39PBKDF2(strings.Join(words, " "), passphrase)
