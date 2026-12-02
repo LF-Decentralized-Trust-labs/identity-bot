@@ -208,12 +208,12 @@ func TestARestoresMergeCopiesTheIdentityRowOnlyBehindItsProof(t *testing.T) {
 			proofOf(t, devicekind.PersonsDevice, seed, l)); err != nil {
 			t.Fatal(err)
 		}
-		// A restore in place: the record is updated from the backup's, with
-		// no seed needed.
+		// A restore in place: the record this device holds stands, and
+		// nothing of the backup's is written over it.
 		if err := into.ImportSnapshot(aSnapshotHolding(t, seed, l)); err != nil {
 			t.Fatal(err)
 		}
-		if got, _ := into.GetIdentity(); got == nil || got.AID != l.AID || got.EventCount != 1 {
+		if got, _ := into.GetIdentity(); got == nil || got.AID != l.AID || got.EventCount != 5 {
 			t.Fatalf("a restore in place left %+v", got)
 		}
 	})
@@ -290,7 +290,9 @@ func TestNothingElseWritesTheIdentityTable(t *testing.T) {
 		// SaveIdentity (updateIdentity) and RecordFirstIdentity
 		// (recordFirstIdentity, with the replacement a test's made-up
 		// identity is given in a test binary).
-		filepath.Join("store", "the_first_identity_record_needs_proof.go"): {"func updateIdentity(", "func recordFirstIdentity("},
+		filepath.Join("store", "the_first_identity_record_needs_proof.go"): {"func updateIdentity(", "func recordFirstIdentity(",
+			// A made-up identity's record, in a test binary only.
+			"func (s *SQLiteStore) saveAFixtureIdentity("},
 		// The record an abandoned restore wrote, removed when it is put back.
 		filepath.Join("store", "a_database_is_put_back_as_it_was.go"): {"func removeTheIdentityRecordOfARestorePutBack("},
 		filepath.Join("store", "migrations.go"):                       nil,

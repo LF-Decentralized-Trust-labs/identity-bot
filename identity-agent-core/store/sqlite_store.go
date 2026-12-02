@@ -21,6 +21,9 @@ import (
 type SQLiteStore struct {
 	db  *sql.DB
 	dir string
+	// ownRule is what an establishment event of the identity held must pass
+	// to be saved (an_own_establishment_event_is_held_to_a_rule.go).
+	ownRule OwnEstablishmentRule
 }
 
 // NewSQLiteStore opens (or creates) identity.db in the given data directory,
@@ -60,7 +63,7 @@ func (s *SQLiteStore) DB() *sql.DB {
 // ── Events / KEL ─────────────────────────────────────────────────────────────
 
 func (s *SQLiteStore) SaveEvent(record EventRecord) error {
-	return saveEvent(s.db, record)
+	return s.saveEvent(s.db, record)
 }
 
 // sqlExecer is what a write needs, so the same statement runs alone or inside a
@@ -68,9 +71,15 @@ func (s *SQLiteStore) SaveEvent(record EventRecord) error {
 type sqlExecer interface {
 	Exec(query string, args ...any) (sql.Result, error)
 	QueryRow(query string, args ...any) *sql.Row
+	Query(query string, args ...any) (*sql.Rows, error)
 }
 
-func saveEvent(ex sqlExecer, record EventRecord) error {
+// insertEvent writes one event into the key log table. It is the one
+// statement that does, and only saveEvent (which holds an event of the
+// identity held to the rule a device of its kind sets) and the merge of an
+// owner identity's log call it. A test fails the build if anything else
+// writes that table.
+func insertEvent(ex sqlExecer, record EventRecord) error {
 	// The signature and the canonical bytes are written, and were not.
 	//
 	// Both columns existed and neither was in the statement, so a signature
@@ -160,7 +169,7 @@ func (s *SQLiteStore) SaveSupersedingEvent(record EventRecord) error {
 	if _, err := tx.Exec(`DELETE FROM kel WHERE aid = ? AND seq_num >= ?`, aid, fromSN); err != nil {
 		return fmt.Errorf("could not move the superseded events out of the log: %w", err)
 	}
-	if err := saveEvent(tx, record); err != nil {
+	if err := s.saveEvent(tx, record); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -300,7 +309,7 @@ func (s *SQLiteStore) SaveRestoredIdentity(events []EventRecord, state IdentityS
 	}
 	defer tx.Rollback()
 	for _, ev := range events {
-		if err := saveEvent(tx, ev); err != nil {
+		if err := s.saveEvent(tx, ev); err != nil {
 			return err
 		}
 	}
@@ -990,7 +999,7 @@ func (s *SQLiteStore) KeepCredentialEvent(ev CredentialTELEvent, anchor *EventRe
 		return err
 	}
 	if anchor != nil {
-		if err := saveEvent(tx, *anchor); err != nil {
+		if err := s.saveEvent(tx, *anchor); err != nil {
 			return err
 		}
 	}
@@ -1035,7 +1044,7 @@ func (s *SQLiteStore) KeepRegistry(r CredentialRegistry, anchor *EventRecord) er
 		return err
 	}
 	if anchor != nil {
-		if err := saveEvent(tx, *anchor); err != nil {
+		if err := s.saveEvent(tx, *anchor); err != nil {
 			return err
 		}
 	}
@@ -1054,7 +1063,7 @@ func (s *SQLiteStore) KeepEvents(events ...EventRecord) error {
 	}
 	defer tx.Rollback()
 	for _, ev := range events {
-		if err := saveEvent(tx, ev); err != nil {
+		if err := s.saveEvent(tx, ev); err != nil {
 			return err
 		}
 	}
@@ -1069,7 +1078,7 @@ func (s *SQLiteStore) KeepRecordAnchor(ev EventRecord, a RecordAnchor) error {
 		return fmt.Errorf("failed to keep the anchor: %w", err)
 	}
 	defer tx.Rollback()
-	if err := saveEvent(tx, ev); err != nil {
+	if err := s.saveEvent(tx, ev); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`INSERT INTO record_anchors (seq, said, statement, digest, created_at) VALUES (?, ?, ?, ?, ?)`,

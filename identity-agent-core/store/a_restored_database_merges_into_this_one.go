@@ -609,10 +609,20 @@ func copyTable(ctx context.Context, tx *sql.Tx, conn *sql.Conn, name string, isS
 	// An owner identity's key log is not replaced event by event: a backup's
 	// event at a place this device has since signed another at would leave a
 	// log made of two. Those logs are merged whole, by mergeOwnerLogs.
+	//
+	// Nor is the key log of the identity this database already holds taken
+	// from a backup at all (a restore in place). What this device holds of
+	// its own identity was added event by event under its own rule, and is
+	// at least as new as any backup of it. A backup's rows are whatever its
+	// writer put there, and taking them would let a backup put an event into
+	// this identity's log that no route here would have added. Where the
+	// identity has moved on elsewhere, the restore reads that from its
+	// witnesses, and adds it through the store like any other event.
 	except := ""
 	if name == "kel" {
 		except = ` WHERE aid NOT IN (SELECT aid FROM restored.machine_owner_identities
-			UNION SELECT aid FROM main.machine_owner_identities)`
+			UNION SELECT aid FROM main.machine_owner_identities
+			UNION SELECT aid FROM main.identity)`
 	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
 		`INSERT OR REPLACE INTO main."%s" (%s) SELECT %s FROM restored."%s"`+except,
@@ -643,8 +653,8 @@ const identityTable = "identity"
 // seed stored here makes the key the backup's own key log names.
 //
 //   - The backup holds no identity record: nothing is written.
-//   - This database holds that same identity: its record is updated from the
-//     backup's (a restore in place).
+//   - This database holds that same identity (a restore in place): its
+//     record stands, and nothing of the backup's is written over it.
 //   - This database holds another identity: the restore is refused.
 //   - This database holds none: the backup's key log for the identity is
 //     checked with the stored seed (foundingproof.Check), and the record is
@@ -675,7 +685,10 @@ func mergeTheIdentityRow(ctx context.Context, tx *sql.Tx, with SeedAndKind) erro
 		if held != row.AID {
 			return fmt.Errorf("%w: it holds %s, and the backup is of %s", ErrIdentifierMayNotChange, held, row.AID)
 		}
-		return updateIdentity(tx, row)
+		// A restore in place: the record this database holds stands. It was
+		// written behind proof and moved on with the identity's own events,
+		// and a backup's row is only what its writer says of the identity.
+		return nil
 	}
 	if len(with.Seed) == 0 {
 		log.Printf("[store] the backup's identity record was not copied: no root seed was given to prove it with")
@@ -1124,7 +1137,17 @@ func mergeOwnerLogs(ctx context.Context, tx *sql.Tx) error {
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("list the owner identities: %w", err)
 	}
+	// The identity this database holds is never one of the owner identities
+	// a machine keeps, whatever a backup lists: its key log is extended only
+	// through saveEvent, which holds each event to the rule the device set.
+	var held string
+	if err := tx.QueryRowContext(ctx, `SELECT aid FROM main.identity ORDER BY rowid LIMIT 1`).Scan(&held); err != nil && err != sql.ErrNoRows {
+		return fmt.Errorf("read the identity held: %w", err)
+	}
 	for _, aid := range owners {
+		if aid == held {
+			continue
+		}
 		if err := mergeOwnerIdentity(ctx, tx, aid); err != nil {
 			return err
 		}
@@ -1203,7 +1226,7 @@ func mergeOwnerIdentity(ctx context.Context, tx *sql.Tx, aid string) error {
 			return fmt.Errorf("restore the key log of owner identity %s: %w", aid, err)
 		}
 		for _, ev := range offered.events[from:] {
-			if err := saveEvent(tx, ev); err != nil {
+			if err := insertEvent(tx, ev); err != nil {
 				return fmt.Errorf("restore the key log of owner identity %s: %w", aid, err)
 			}
 		}

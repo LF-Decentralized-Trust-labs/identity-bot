@@ -254,7 +254,7 @@ func (s *SQLiteStore) CommitFoundingExchange(id string, event EventRecord, ident
 		if err := tx.QueryRow(`SELECT aid FROM identity ORDER BY rowid LIMIT 1`).Scan(&held); err == nil && held != identity.AID {
 			return fmt.Errorf("%w: it holds %s", ErrAlreadyHoldsAnIdentity, held)
 		}
-		if err := saveEvent(tx, event); err != nil {
+		if err := s.saveEvent(tx, event); err != nil {
 			return fmt.Errorf("could not keep the founding: %w", err)
 		}
 		if held == identity.AID {

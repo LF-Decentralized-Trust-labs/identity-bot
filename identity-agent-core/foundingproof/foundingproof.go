@@ -369,6 +369,83 @@ func (k *seedKeys) madeEveryKeyUpTo(earlier []establishment, g int) (bool, error
 	return true, nil
 }
 
+// CheckTheKeysOfARotation refuses, with ErrSeedDoesNotMakeThisKey, a rotation
+// about to be built that would reveal the key reveal and commit to the key
+// next, unless they are the keys the stored seed derives after generation.
+// It is asked before an engine builds a rotation by name, so that a refusal
+// leaves the engine as it was.
+func CheckTheKeysOfARotation(seed []byte, index int, salt []byte, generation int, reveal, next string) error {
+	if len(seed) < 32 {
+		return refused("no root seed is stored here")
+	}
+	keys := &seedKeys{seed: seed, path: ownkeys.Path{Index: index, Salt: salt}}
+	for at, given := range map[int]string{generation + 1: reveal, generation + 2: next} {
+		own, err := keys.public(at)
+		if err != nil {
+			return refused("a key could not be derived from the stored seed: %v", err)
+		}
+		if canonical, err := iacrypto.CanonicalVerkeyQB64(given); err == nil {
+			given = canonical
+		}
+		if given != own {
+			if at == generation+1 {
+				return refused("the rotation reveals a key this device's root seed does not derive next")
+			}
+			return refused("the rotation commits to a next key this device's root seed does not derive")
+		}
+	}
+	return nil
+}
+
+// CheckAnOwnEstablishment refuses, with ErrSeedDoesNotMakeThisKey, an
+// establishment event of an identity whose keys the stored seed does not
+// derive: every key it names is the seed's for one generation, and it commits
+// to exactly the seed's next. The generation is any the identity can have
+// reached, none further along than the establishment events its log holds
+// (establishmentsHeld): which one it must be is the key log's own rule, since
+// an event has to reveal what the one before committed to.
+//
+// It is what a person's device holds every event added to its identity's log
+// to, wherever the event comes from. It needs no signature, so it judges an
+// event that is still waiting for one.
+func CheckAnOwnEstablishment(seed []byte, index int, salt []byte, raw []byte, establishmentsHeld int) error {
+	if len(seed) < 32 {
+		return refused("no root seed is stored here")
+	}
+	ev, err := keri.ParseEvent(raw)
+	if err != nil || !ev.Establishment() {
+		return refused("the event is not an establishment event that can be read")
+	}
+	for j, key := range ev.Keys {
+		if canonical, err := iacrypto.CanonicalVerkeyQB64(key); err == nil {
+			ev.Keys[j] = canonical
+		}
+	}
+	keys := &seedKeys{seed: seed, path: ownkeys.Path{Index: index, Salt: salt}}
+	revealsTheSeeds := false
+	for g := 0; g <= establishmentsHeld+1; g++ {
+		own, err := keys.namesOnlyTheSeedsKeysOf(ev, g)
+		if err != nil {
+			return refused("a key could not be derived from the stored seed: %v", err)
+		}
+		if !own {
+			continue
+		}
+		revealsTheSeeds = true
+		commits, err := keys.commitsOnlyToTheSeedsNext(ev, g)
+		if err != nil {
+			return refused("a key could not be derived from the stored seed: %v", err)
+		}
+		if commits {
+			return nil
+		}
+	}
+	if revealsTheSeeds {
+		return refused("the event commits to a next key this device's root seed does not derive")
+	}
+	return refused("the event names a key this device's root seed does not derive")
+}
+
 // establishment is one establishment event of a log, as signed.
 type establishment struct {
 	ev   *keri.Event
