@@ -128,11 +128,14 @@ func (p Proof) Events() int { return p.events }
 //     with the post-quantum commitment the seed derives beside it.
 //
 //  2. The keys were handed to the owners, and the log proves it. Both must
-//     hold: (a) the stored seed derives the one key of an establishment event,
-//     which commits to the seed's next key, so that key was in force
-//     immediately before the ownership-change rotation, and (b) that rotation
-//     is the very next establishment event, reveals the key the seed derives
-//     next, carries that key's signature, and commits to no key of the seed's.
+//     hold: (a) the stored seed made the identity up to the hand-over: every
+//     establishment event from the founding to the one immediately before the
+//     ownership-change rotation names one key, the seed's, at consecutive
+//     generations, and commits to the seed's next; and (b) that rotation is
+//     the very next establishment event, reveals the key the seed derives
+//     next, carries that key's signature, and commits to no key of the
+//     seed's. Every event after it is signed by the keys the one before
+//     committed to, which verifying the log established.
 //     "The log holds a rotation to keys this seed does not make" is not
 //     enough: that is true of every identity that is not this device's. A
 //     person's device never holds such an identity, so there this case is
@@ -243,6 +246,16 @@ func Check(in Inputs) (Proof, error) {
 			if commits, err := keys.committedToBy(before.ev, g); err != nil || !commits {
 				continue
 			}
+			// And the seed made the identity from its founding to there:
+			// every establishment event before it names the seed's one key
+			// of the generation before, committed to the next. A log whose
+			// earlier keys were somebody else's is not this machine's
+			// identity, whatever key it holds at one place in it.
+			if made, err := keys.madeEveryKeyUpTo(est[:i], g); err != nil {
+				return Proof{}, refused("a key could not be derived from the stored seed: %v", err)
+			} else if !made {
+				continue
+			}
 			// (b) The very next establishment event reveals the seed's next
 			// key, is signed by it, and commits to no key of the seed's.
 			next, err := keys.public(g + 1)
@@ -321,6 +334,30 @@ func CheckARotation(seed []byte, index int, salt []byte, generation int, raw []b
 		return refused("the rotation commits to a next key this device's root seed does not derive")
 	}
 	return nil
+}
+
+// madeEveryKeyUpTo reports whether each of earlier, the establishment events
+// before the one at generation g, names exactly the seed's key of its own
+// generation (g-1 for the last of them, counting down to the founding) and
+// commits to the seed's next.
+func (k *seedKeys) madeEveryKeyUpTo(earlier []establishment, g int) (bool, error) {
+	for j, e := range earlier {
+		at := g - (len(earlier) - j)
+		if at < 0 {
+			return false, nil
+		}
+		key, err := k.public(at)
+		if err != nil {
+			return false, err
+		}
+		if len(e.ev.Keys) != 1 || e.ev.Keys[0] != key {
+			return false, nil
+		}
+		if commits, err := k.committedToBy(e.ev, at); err != nil || !commits {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // establishment is one establishment event of a log, as signed.

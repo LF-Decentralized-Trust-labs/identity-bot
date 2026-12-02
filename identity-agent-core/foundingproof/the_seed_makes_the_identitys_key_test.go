@@ -199,6 +199,41 @@ func TestARotationAwayThatTheSeedDidNotSignIsNotAHandOver(t *testing.T) {
 	mustRefuse(t, "a rotation away the seed's key did not sign", p, err)
 }
 
+// The seed must have made the identity from its founding to the hand-over. A
+// log founded by somebody else's key, which then rotated to this seed's key
+// before the keys went to owners, is not this machine's identity: holding one
+// key at one place in a log proves nothing about who founded it.
+func TestAHandOverOfAnIdentitySomebodyElseFoundedIsNotThisSeeds(t *testing.T) {
+	seed := seedOf(12)
+	chain, founder, owner := foundingprooftest.Of(seed), foundingprooftest.Of(seedOf(13)), foundingprooftest.Of(seedOf(14))
+	// Founded by another seed's key 0, committing to this seed's key 1.
+	k1, _ := chain.Key(1)
+	k2, _ := chain.Key(2)
+	o0, _ := owner.Key(0)
+	o1, _ := owner.Key(1)
+	l := foundingprooftest.FoundedCommittingTo(founder, []string{chain.Commitment(1)}).
+		// This seed's key 1 is then in force alone, committed to its key 2.
+		Rotate([]string{chain.Public(1)}, []string{chain.Commitment(2)}, 1, foundingprooftest.Signature{Seed: k1, At: 0}).
+		// And the keys are handed to an owner by a rotation key 2 signs.
+		Rotate([]string{chain.Public(2), owner.Public(0)}, []string{owner.Commitment(1)}, 2,
+			foundingprooftest.Signature{Seed: k2, At: 0}, foundingprooftest.Signature{Seed: o0, At: 1, CurrentOnly: true}).
+		Rotate([]string{owner.Public(1)}, []string{owner.Commitment(2)}, 1, foundingprooftest.Signature{Seed: o1, At: 0})
+	p, err := check(devicekind.Machine, seed, l, ownkeys.Path{})
+	mustRefuse(t, "a hand-over of an identity another seed founded", p, err)
+
+	// The same shape founded by this seed is its identity: one rotation of
+	// its own, then the hand-over.
+	own := foundingprooftest.Founded(chain, false).RotateOwn(chain, 1).
+		Rotate([]string{chain.Public(2), owner.Public(0)}, []string{owner.Commitment(1)}, 2,
+			foundingprooftest.Signature{Seed: k2, At: 0}, foundingprooftest.Signature{Seed: o0, At: 1, CurrentOnly: true}).
+		Rotate([]string{owner.Public(1)}, []string{owner.Commitment(2)}, 1, foundingprooftest.Signature{Seed: o1, At: 0})
+	p, err = check(devicekind.Machine, seed, own, ownkeys.Path{})
+	if err != nil || !p.HandedOver() || p.Generation() != 2 {
+		t.Fatalf("an identity this seed founded, rotated and handed over: handed over %v generation %d (%v)",
+			p.HandedOver(), p.Generation(), err)
+	}
+}
+
 // A log that does not verify proves nothing, whoever's key it names.
 func TestALogThatDoesNotVerifyProvesNothing(t *testing.T) {
 	seed := seedOf(12)
