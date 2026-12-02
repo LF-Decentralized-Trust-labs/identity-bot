@@ -711,8 +711,10 @@ is given the stored seed, the identity's key log and the kind of device, and acc
   owner who approved the restore is named an owner by the log's newest establishment event, and
   that owner's own log anchors it (ADR-087 decision 3). "The log holds a rotation to keys this
   seed does not make" is not enough: that is true of every identity that is not this machine's.
-  Nor is the log alone: a backup whose log goes on to somebody else's keys fails (a) unless the
-  witnesses hold it and (d) unless a present owner approves.
+  Nor is the log alone: the hand-over is signed by the key the seed derives next, which whoever
+  holds a backup holds, so (b) and (c) pass for a hand-over they make to keys of their own. Only
+  (a) and (d) stop it. No route gives the check that evidence today, so this case is refused on
+  every route (see "Limits").
 
 Every route an identity arrives by writes through it: a founding the front end signs, a founding
 the core signs, a machine founded by an exchange, a restore (including the identity row a restored
@@ -851,10 +853,25 @@ Each says which kind it is.
 - **The check of the words against the seed (decision 8) compares two things the same front end
   sent.** It catches a mistake, and not a front end that means to deceive. *Accepted by design:* a
   front end a person runs acts as that person.
-- **The second case of decision 3 checks the log it is given, not that the witnesses hold the same
-  log, and not who approved.** A log cut short before a later change of owners would pass. *A fix
-  is known and not built:* the restore an owner approves reads the witnessed log whole and checks
-  that the approving owner is an owner in its newest state.
+- **An identity whose machine handed its keys to its owners is not restored onto a new machine by
+  any route.** The second case of decision 3 is accepted only with the evidence of a restore an
+  owner approved, and that restore refuses such an identity before it writes anything: an archive
+  made after the hand-over is not eligible (`archive_not_eligible`), and one made before it is
+  refused when the machine reads the witnessed log, whose events beyond the archive name keys the
+  archive's seed does not make. An earlier form of this decision accepted such an identity on any
+  restore onto a machine, on its log alone. *A fix is known and not built:* a restore in which the
+  owners sign the rotation that names the new machine's key, which gives decision 3 its evidence.
+- **A restored Identity Agent witnesses with the witnessing key it had before, and its log signer
+  goes on signing with the key it had before.** Both are derived from the root seed the archive
+  carries. A witness promises to receipt only the first event it sees at each place. What it saw
+  first is in the identity database, which the archive carries, so a restored witness holds it only
+  up to the moment the archive was made: an event it receipted after that it no longer holds, and
+  it could receipt a conflicting one at the same place with the same key. Two restores of one
+  archive would both witness, and both sign the log, as the same keys. *A fix is known and not
+  built:* a restore draws new bytes for the witnessing key and the log signer, so the restored
+  Identity Agent is a new witness, which anybody who named the old one replaces, and a new log
+  signer whose first entry names the last entry of the old one it holds. Until then, a machine that
+  witnesses for other identities is not to be restored from a backup: nothing in the code stops it.
 - **An Identity Agent with owners learns that an owner's device opened one of its backups only
   when it is itself restored by that owner.** The machine that wrote a backup is not yet told when
   an owner opens one in a check, so its status stays "written, not yet opened by an owner". *A fix
