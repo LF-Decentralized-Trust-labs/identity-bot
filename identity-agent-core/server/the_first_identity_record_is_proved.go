@@ -9,6 +9,7 @@ import (
 	"identity-agent-core/drivers"
 	"identity-agent-core/foundingproof"
 	"identity-agent-core/internal/jsonreply"
+	"identity-agent-core/recovery"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 )
@@ -44,7 +45,7 @@ func (s *CoreServer) proofThisSeedMakes(aid string, log []drivers.SignedEventByt
 // it founds, in one write, behind the proof: both are kept or neither is, and
 // neither is kept where the stored seed does not make the founding's key.
 func (s *CoreServer) recordAFounding(event store.EventRecord, state store.IdentityState, path backup.OwnKeyPath) error {
-	if err := s.refuseAFoundingOnWordsHeldThatAreNotAPhrase(); err != nil {
+	if err := s.refuseAFoundingTheWordsHeldDoNotMake(); err != nil {
 		return err
 	}
 	proof, err := s.proofThisSeedMakes(state.AID, []drivers.SignedEventBytes{
@@ -142,15 +143,19 @@ func (s *CoreServer) namesThisIdentity(name, aid string) bool {
 	return err == nil && kel != nil && kel.AID == aid
 }
 
-// refuseAFoundingOnWordsHeldThatAreNotAPhrase refuses a founding on a
-// person's device where what this core holds as its person's recovery phrase
-// is not one: 24 words of BIP39's list whose checksum matches. The route that
-// holds a phrase takes nothing else, so this is words kept by a build that
-// took another length. Nothing moves an identity from such words: it is
-// founded again on 24. Where the core holds no phrase there is nothing to
-// check, and words that are held and cannot be read refuse the founding. The
-// refusal is backup.ErrNotARecoveryPhrase, as everywhere a phrase is read.
-func (s *CoreServer) refuseAFoundingOnWordsHeldThatAreNotAPhrase() error {
+// refuseAFoundingTheWordsHeldDoNotMake refuses a founding on a person's
+// device where it holds recovery words that are not a recovery phrase, or that
+// do not make the root seed stored here. The route that holds a phrase takes
+// only 24 words, so words that are not a phrase were kept by a build that took
+// another length: nothing moves an identity from such words, and it is founded
+// again on 24 (backup.ErrNotARecoveryPhrase, as everywhere a phrase is read).
+// Words that do not make the seed are refused by the code of the handover's
+// check (recovery.ErrTheWordsHeldDoNotMakeThisSeed): the handover and the
+// route that holds words each compare one with the other, and this is the one
+// place that compares them both after both arrived, whichever came first.
+// Where the core holds no words there is nothing to compare; words or a seed
+// that cannot be read refuse the founding.
+func (s *CoreServer) refuseAFoundingTheWordsHeldDoNotMake() error {
 	if !s.isAPersonsDevice() {
 		return nil
 	}
@@ -166,12 +171,31 @@ func (s *CoreServer) refuseAFoundingOnWordsHeldThatAreNotAPhrase() error {
 	if err := backup.CheckRecoveryPhrase(string(phrase)); err != nil {
 		return fmt.Errorf("nothing was founded on the words held here: %w", err)
 	}
+	seed, err := secureenclave.LoadRootSeed(s.DataDir)
+	if isNoRootSeed(err) {
+		return fmt.Errorf("%w: no root seed is stored here", foundingproof.ErrSeedDoesNotMakeThisKey)
+	}
+	if err != nil {
+		return fmt.Errorf("the root seed could not be read to check the words held against it, so nothing was founded: %w", err)
+	}
+	defer clear(seed)
+	if !theseWordsMake(phrase, seed) {
+		return fmt.Errorf("nothing was founded: %w", recovery.ErrTheWordsHeldDoNotMakeThisSeed)
+	}
 	return nil
 }
 
 // refuseIfTheWordsHeldAreNotAPhrase answers 409 with not_a_recovery_phrase
-// where err is that refusal, and reports whether it did.
+// where err is that refusal, or with the_words_held_do_not_make_this_seed
+// where it is that one, and reports whether it did.
 func refuseIfTheWordsHeldAreNotAPhrase(w http.ResponseWriter, err error) bool {
+	if errors.Is(err, recovery.ErrTheWordsHeldDoNotMakeThisSeed) {
+		jsonreply.Write(w, http.StatusConflict, ErrorResponse{
+			Error:   "The recovery words held here do not make this root seed",
+			Details: err.Error(),
+			Code:    theWordsDoNotMakeTheSeedCode})
+		return true
+	}
 	if !errors.Is(err, backup.ErrNotARecoveryPhrase) {
 		return false
 	}

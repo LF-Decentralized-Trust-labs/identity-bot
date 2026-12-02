@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 
@@ -205,15 +206,25 @@ func (s *CoreServer) handleSetRootSeed(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "seed_b64 is not valid base64", http.StatusBadRequest)
 		return
 	}
-	if len(seed) < 32 || len(seed) > 64 {
-		jsonError(w, "seed must be 32-64 bytes (the standard BIP39 seed is 64)", http.StatusBadRequest)
+	// A person's seed is the one their recovery phrase makes, and BIP39
+	// makes 64 bytes. A seed of another length no words make, so whatever
+	// was founded on it could never be recovered.
+	if len(seed) != bip39SeedBytes {
+		jsonError(w, fmt.Sprintf("seed must be the %d bytes a recovery phrase makes", bip39SeedBytes), http.StatusBadRequest)
 		return
 	}
 
 	// While this Identity Agent holds the recovery words, the seed it is
 	// handed is the one they make (the_words_held_make_the_seed_held.go).
+	// The check and the store are one step with the check and the store of
+	// words: see wordsAndSeedOneAtATime.
+	release := s.wordsAndSeedOneAtATime()
+	defer release()
 	if s.refuseASeedTheHeldWordsDoNotMake(w, seed) {
 		return
+	}
+	if betweenTheWordsCheckAndTheStore != nil {
+		betweenTheWordsCheckAndTheStore()
 	}
 
 	// ACT 1: A PERSON'S SEED ARRIVES, ON A PERSON'S DEVICE THAT HOLDS NONE.
@@ -223,13 +234,14 @@ func (s *CoreServer) handleSetRootSeed(w http.ResponseWriter, r *http.Request) {
 	// seed on a device. The same seed again is answered "unchanged". Any
 	// other seed already stored is refused, whoever made it: a person's seed
 	// is never replaced, and on a person's device nothing makes a seed, so a
-	// different one can only have been left by an earlier build or another
-	// phrase, and the device's Identity Agent data is reset to found on it.
+	// different one is another phrase's, and the device's Identity Agent data
+	// is reset to found on it.
 	//
-	// No lock of this package is held around it. The act is one at a time
-	// with every other seed act by the keystore's own lock, and a founding
-	// under way needs none: it reads the seed when it proves the seed makes
-	// its key, and a person's seed, once stored, never changes.
+	// The act is one at a time with every other seed act by the keystore's
+	// own lock, and with the words this device is asked to hold by the lock
+	// taken above. A founding under way needs neither: it reads the seed when
+	// it proves the seed makes its key, and a person's seed, once stored,
+	// never changes.
 	outcome, err := secureenclave.StoreIdentityRootSeed(s.DataDir, seed)
 
 	switch {

@@ -214,7 +214,10 @@ func (s *Service) storeTheSeedByItsAct(act seedAct, payload *RestoredPayload) (c
 	switch act {
 	case aPersonsSeedArrives:
 		// Asked again where the seed is stored: the words may have been
-		// given to this device to hold since the restore began.
+		// given to this device to hold since the restore began. The check
+		// and the store are one step with any check and store of words.
+		release := secureenclave.WordsAndSeedOneAtATime()
+		defer release()
 		if err := theWordsHeldMake(s.DataDir, root); err != nil {
 			return false, err
 		}

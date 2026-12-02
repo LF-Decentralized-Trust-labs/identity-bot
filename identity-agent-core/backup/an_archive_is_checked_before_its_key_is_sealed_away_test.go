@@ -22,8 +22,8 @@ import (
 
 // An owned machine cannot reopen what it sends, so each archive is checked at
 // creation with its content key, on the finished bytes, before that key is
-// wiped. That check is recorded, and it is not called verified (rules 9 and
-// 11): the machine cannot open its own backups, so it never says it did.
+// wiped. That check is recorded, and it is not called verified (ADR-029
+// Amendment 10, decision 6): the machine cannot open its own backups, so it never says it did.
 // Status says "written, not yet opened by an owner" until an owner's device
 // has opened one, and "verified by an owner" with the date from then.
 func TestAnOwnedMachinesArchiveIsCheckedAtCreationAndVerifiedOnlyByAnOwner(t *testing.T) {
@@ -163,9 +163,10 @@ func TestTheOwnersCopyIsVerifiedAtCreation(t *testing.T) {
 }
 
 // A person's device whose stored seed makes its identity's key reopens its
-// archive with that seed, and says it is verified (rule 9). Where its seed
+// archive with that seed, and says it is verified (ADR-029 Amendment 10,
+// decision 6). Where its seed
 // does not make the key, or it is not a person's device at all, and it has
-// no owner to seal to, it writes no archive and says why (rule 10).
+// no owner to seal to, it writes no archive and says why (decision 7).
 func TestOnlyAPersonsDeviceWhoseSeedMakesItsKeyVerifiesWithItsOwnKey(t *testing.T) {
 	svc, dest := anOwnedService(t)
 	cfg, _ := svc.LoadConfig()
@@ -202,7 +203,28 @@ func TestOnlyAPersonsDeviceWhoseSeedMakesItsKeyVerifiesWithItsOwnKey(t *testing.
 	svc.TheSeedMakesTheIdentitysKey = nil
 	notWritten("a person's device that cannot say whether its seed makes the key")
 
+	// A person's device whose seed makes its key, and whose seed an earlier
+	// version was handed, is not backed up either, and says why.
 	svc.TheSeedMakesTheIdentitysKey = func() bool { return true }
+	for what, isTwentyFour := range map[string]func() bool{
+		"whose seed is not known to be a 24-word phrase's": func() bool { return false },
+		"that cannot say what its seed's phrase was":       nil,
+	} {
+		svc.TheSeedIsATwentyFourWordPhrases = isTwentyFour
+		if _, err := svc.exportWithReason(testMnemonic, "", "", "", []string{TierCritical}, "daily_timer"); !errors.Is(err, ErrNothingElseCouldOpenIt) {
+			t.Fatalf("a person's device %s wrote a backup: %v", what, err)
+		}
+		st, err := svc.Status()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.NotBackedUp == nil || st.NotBackedUp.Code != CodeWordsFromAnEarlierVersion || st.LastVerifiedAt != "" ||
+			svc.WhyNoBackupIsWritten().Code != CodeWordsFromAnEarlierVersion {
+			t.Fatalf("a person's device %s: status says %+v, verified at %q", what, st.NotBackedUp, st.LastVerifiedAt)
+		}
+	}
+
+	svc.TheSeedIsATwentyFourWordPhrases = func() bool { return true }
 	r, err := svc.exportWithReason(testMnemonic, "", "", "", []string{TierCritical}, "daily_timer")
 	if err != nil {
 		t.Fatal(err)

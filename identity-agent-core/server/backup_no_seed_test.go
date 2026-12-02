@@ -40,8 +40,13 @@ func exportServer(t *testing.T, dir string) *CoreServer {
 		t.Fatal(err)
 	}
 	// A person's device: where it holds the seed its person's recovery words
-	// produce, that seed makes its identity's key, and its backups are ones
-	// the words open.
+	// produce, that seed makes its identity's key, it is recorded as a 24-word
+	// phrase's, and its backups are ones the words open.
+	if secureenclave.ARootSeedIsStored(dir) {
+		if err := secureenclave.RecordSeedOrigin(dir, secureenclave.SeedFromATwentyFourWordPhrase); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return &CoreServer{kind: devicekind.PersonsDevice, localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds}
 }
 

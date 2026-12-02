@@ -29,10 +29,9 @@ import (
 //     made is dropped.
 //
 // Everything else reads the seed (LoadRootSeed) and answers ErrNoRootSeed
-// where there is none. There used to be a fourth way, and it was the fault:
-// whatever first needed a key made a seed where it found none, so a phone
-// whose core had started held a seed of its own before its person's arrived,
-// kept it, and wrote backups nothing else could open.
+// where there is none. Nothing makes a seed because it needs a key: a
+// person's device holds no seed until its person's arrives, and then holds
+// that one.
 //
 // Which kind of device this is, and so which of the acts may happen here, is
 // declared to the core before it starts (package devicekind) and is asked by
@@ -81,6 +80,21 @@ var newSeed = func() ([]byte, error) {
 // betweenTheSeedAndItsRecord runs, in a test, after an act has stored a seed
 // and before it records where the seed came from: where a stop is injected.
 var betweenTheSeedAndItsRecord func()
+
+// wordsAndSeed is held while a person's recovery words or root seed are
+// compared with the other and stored (WordsAndSeedOneAtATime).
+var wordsAndSeed sync.Mutex
+
+// WordsAndSeedOneAtATime takes the lock under which a person's device
+// compares the recovery words it is given with the root seed it holds, or a
+// root seed with the words, and stores what it was given, and returns its
+// release. Every such check and store takes it, so a seed and words sent at
+// once are compared one after the other and never both kept unmatched. It is
+// taken before any lock of this package's own, never inside one.
+func WordsAndSeedOneAtATime() func() {
+	wordsAndSeed.Lock()
+	return wordsAndSeed.Unlock
+}
 
 // StoreIdentityRootSeed is act 1: it stores seed, the one a person's recovery
 // words produce, as this device's root seed, and records that it came from a
@@ -137,7 +151,11 @@ func StoreIdentityRootSeed(dataDir string, seed []byte) (string, error) {
 	if betweenTheSeedAndItsRecord != nil {
 		betweenTheSeedAndItsRecord()
 	}
-	if err := RecordSeedOrigin(dataDir, SeedFromPhrase); err != nil {
+	// Recorded as a 24-word phrase's: this version's front end derives a
+	// seed from 24 words only, and a restore opens nothing with fewer. The
+	// seed alone does not show the count, so this trusts the front end that
+	// handed it over, as the handover itself does.
+	if err := RecordSeedOrigin(dataDir, SeedFromATwentyFourWordPhrase); err != nil {
 		return "", fmt.Errorf("record where this seed came from: %w", err)
 	}
 	return SeedStored, nil

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"identity-agent-core/devicekind"
 	"identity-agent-core/internal/jsonreply"
 	"identity-agent-core/secureenclave"
 )
@@ -130,8 +131,15 @@ func (s *CoreServer) holdPhrase(w http.ResponseWriter, r *http.Request, op phras
 	// holds one (the_words_held_make_the_seed_held.go). The phrase an
 	// identity is moving to is a different phrase by definition, and is not
 	// compared.
-	if op.what == inForcePhrase.what && s.refuseWordsThatDoNotMakeTheSeedHeld(w, []byte(req.Phrase)) {
-		return
+	if op.what == inForcePhrase.what {
+		release := s.wordsAndSeedOneAtATime()
+		defer release()
+		if s.refuseWordsThatDoNotMakeTheSeedHeld(w, []byte(req.Phrase)) {
+			return
+		}
+		if betweenTheWordsCheckAndTheStore != nil {
+			betweenTheWordsCheckAndTheStore()
+		}
 	}
 	store := op.store
 	if req.Replace {
@@ -154,7 +162,34 @@ func (s *CoreServer) holdPhrase(w http.ResponseWriter, r *http.Request, op phras
 		jsonError(w, "failed to hold "+op.what, http.StatusInternalServerError)
 		return
 	}
+	if op.what == inForcePhrase.what {
+		s.theWordsHeldShowTheSeedIsATwentyFourWordPhrases([]byte(req.Phrase))
+	}
 	jsonreply.Write(w, http.StatusCreated, phraseState(s.DataDir, op))
+}
+
+// theWordsHeldShowTheSeedIsATwentyFourWordPhrases records, on a person's
+// device that holds a root seed phrase makes, that the seed is a 24-word
+// phrase's: the route took phrase only as 24 words of BIP39's list whose
+// checksum matches. A seed an earlier version was handed is recorded only as
+// a phrase's, which could be 12 words, and its backups are not written until
+// this is shown (backup.CodeWordsFromAnEarlierVersion). Called with the words
+// and the seed held still (wordsAndSeedOneAtATime).
+func (s *CoreServer) theWordsHeldShowTheSeedIsATwentyFourWordPhrases(phrase []byte) {
+	if s.deviceKind() != devicekind.PersonsDevice {
+		return
+	}
+	seed, err := secureenclave.LoadRootSeed(s.DataDir)
+	if err != nil {
+		return
+	}
+	defer clear(seed)
+	if !theseWordsMake(phrase, seed) {
+		return
+	}
+	if err := secureenclave.RecordThatTwentyFourWordsMakeTheSeed(s.DataDir); err != nil {
+		log.Printf("[identity-agent-core] the 24 words held make the root seed, and that could not be recorded: %v", err)
+	}
 }
 
 // handleRecoveryPhraseStatus says whether a phrase is held and what protects it,

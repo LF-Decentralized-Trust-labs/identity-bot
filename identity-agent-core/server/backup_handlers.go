@@ -70,6 +70,9 @@ func (s *CoreServer) backupService() *backup.Service {
 		// a read fault never lets this machine seal with its own seed.
 		s.BackupService.Kind = s.deviceKind()
 		s.BackupService.TheSeedMakesTheIdentitysKey = func() bool { return s.keyCanSign() == nil }
+		s.BackupService.TheSeedIsATwentyFourWordPhrases = func() bool {
+			return secureenclave.SeedIsKnownToComeFromTwentyFourWords(s.DataDir)
+		}
 		s.BackupService.HasAnOwner = func() bool {
 			_, err := s.sealedOwnerAuthority()
 			return !errors.Is(err, errNoOwnerSealed)
@@ -163,8 +166,9 @@ func (s *CoreServer) handleBackupExport(w http.ResponseWriter, r *http.Request) 
 	}
 	if errors.Is(err, backup.ErrNothingElseCouldOpenIt) {
 		// No archive is written that only the device writing it could open.
+		why := s.backupService().WhyNoBackupIsWritten()
 		jsonreply.Write(w, http.StatusConflict, ErrorResponse{Error: "No backup is written",
-			Details: backup.WhyNothingElseCouldOpenIt, Code: backup.CodeNothingElseCouldOpenIt})
+			Details: why.Reason, Code: why.Code})
 		return
 	}
 	if err != nil {
@@ -487,8 +491,9 @@ func (s *CoreServer) handleBackupTrigger(w http.ResponseWriter, r *http.Request)
 	}
 	if sch := s.backupService().Scheduler; sch != nil {
 		if err := sch.CanRun(); errors.Is(err, backup.ErrNothingElseCouldOpenIt) {
+			why := s.backupService().WhyNoBackupIsWritten()
 			jsonreply.Write(w, http.StatusConflict, ErrorResponse{Error: "No backup is written",
-				Details: backup.WhyNothingElseCouldOpenIt, Code: backup.CodeNothingElseCouldOpenIt})
+				Details: why.Reason, Code: why.Code})
 			return
 		} else if err != nil {
 			writeError(w, http.StatusConflict, "This agent cannot take a backup", err.Error())

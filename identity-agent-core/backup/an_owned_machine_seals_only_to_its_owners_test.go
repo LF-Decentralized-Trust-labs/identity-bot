@@ -139,6 +139,7 @@ func TestAMachineThatBecameOwnedSendsAFreshFullArchive(t *testing.T) {
 		t.Fatalf("a machine with no owner wrote an archive only it could open: %v", err)
 	}
 	svc.Kind, svc.TheSeedMakesTheIdentitysKey = devicekind.PersonsDevice, func() bool { return true }
+	svc.TheSeedIsATwentyFourWordPhrases = func() bool { return true }
 	before, err := svc.exportWithReason("", machineSeed, "", "", tiers, "daily_timer")
 	if err != nil || OnlyOwnersCanOpen(before.Manifest) {
 		t.Fatalf("the archive from before it was owned: %v", err)

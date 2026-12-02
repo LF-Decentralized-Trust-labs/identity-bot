@@ -83,6 +83,12 @@ type Service struct {
 	// derives the key this Identity Agent's identity is in force with. Nil is
 	// read as no.
 	TheSeedMakesTheIdentitysKey func() bool
+	// TheSeedIsATwentyFourWordPhrases reports whether the stored root seed
+	// is known to be one a 24-word recovery phrase makes
+	// (secureenclave.SeedIsKnownToComeFromTwentyFourWords). Only then does a
+	// person's device back up and call a backup verified: this version opens
+	// an archive with 24 words alone. Nil is false.
+	TheSeedIsATwentyFourWordPhrases func() bool
 
 	// ArchiveSigner signs, as the Identity Agent's own identity, the archives
 	// only its owners can open, and finds its key state again to check them.

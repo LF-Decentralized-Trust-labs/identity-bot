@@ -10,11 +10,8 @@ import (
 // What a backup's status may say, and when no backup is written (ADR-029
 // Amendment 10).
 //
-// "Verified" used to mean that the archive just written was reopened with the
-// key that had just locked it. That proves something only where the key is
-// one a person can bring to another device. A device whose root seed no
-// recovery words make reopened its own archives, called them verified, and
-// was the only thing that could ever open them.
+// Reopening the archive just written with the key that locked it proves
+// something only where that key is one a person can bring to another device.
 //
 // So what status says depends on the declared kind of device, and means
 // "opened with only what a fresh device would have":
@@ -35,9 +32,10 @@ import (
 // archive at all (ErrNothingElseCouldOpenIt): the only thing that could open
 // one is the device that wrote it, and a device lost would be everything
 // lost under a status that said otherwise. That is a server that founded
-// itself with no owner, whose seed no words make, and a person's device whose
-// identity was founded by a build from before the stored seed had to make
-// the identity's key.
+// itself with no owner, whose seed no words make; a person's device whose
+// identity's key its stored seed does not make; and a person's device whose
+// seed an earlier version was handed, which made 12-word phrases, until the
+// 24 words that make it are held there once (CodeWordsFromAnEarlierVersion).
 
 // CodeNothingElseCouldOpenIt is the code of a backup that is not written
 // because nothing but the device writing it could open it.
@@ -52,9 +50,21 @@ const WhyNothingElseCouldOpenIt = "this Identity Agent has no owner whose key a 
 // device writing it could open. No archive is written.
 var ErrNothingElseCouldOpenIt = errors.New("no backup is written: " + WhyNothingElseCouldOpenIt)
 
+// CodeWordsFromAnEarlierVersion is the code of a backup that is not written
+// on a person's device whose root seed an earlier version was handed, which
+// made 12-word recovery phrases.
+const CodeWordsFromAnEarlierVersion = "words_from_an_earlier_version"
+
+// WhyWordsFromAnEarlierVersion is the sentence that goes with the code.
+const WhyWordsFromAnEarlierVersion = "this identity's root seed was given to this Identity Agent by an earlier " +
+	"version, which made 12-word recovery phrases, and this version opens a backup only with 24 words, so it " +
+	"cannot tell that a backup it wrote would open anywhere but here. If this identity's recovery words are 24, " +
+	"give them to this Identity Agent to hold once: they are checked against its root seed, and it backs up " +
+	"again. If they are 12, nothing this version writes opens with them, and the identity is founded again on 24 words"
+
 // NotBackedUp is what status says where this Identity Agent writes no backup.
 type NotBackedUp struct {
-	// Code is CodeNothingElseCouldOpenIt.
+	// Code is CodeNothingElseCouldOpenIt or CodeWordsFromAnEarlierVersion.
 	Code string `json:"code"`
 	// Reason is why, in a sentence.
 	Reason string `json:"reason"`
@@ -83,8 +93,16 @@ type OwnersCheck struct {
 }
 
 // isAPersonsDeviceWhoseSeedMakesItsKey reports whether this is a person's
-// device whose stored root seed makes its identity's key in force.
+// device whose stored root seed makes its identity's key in force, and is
+// known to be a 24-word phrase's: what a fresh device given the words opens.
 func (s *Service) isAPersonsDeviceWhoseSeedMakesItsKey() bool {
+	return s.seedMakesTheKeyOnAPersonsDevice() && s.TheSeedIsATwentyFourWordPhrases != nil &&
+		s.TheSeedIsATwentyFourWordPhrases()
+}
+
+// seedMakesTheKeyOnAPersonsDevice is isAPersonsDeviceWhoseSeedMakesItsKey
+// whatever the words' count.
+func (s *Service) seedMakesTheKeyOnAPersonsDevice() bool {
 	return s.Kind == devicekind.PersonsDevice && s.TheSeedMakesTheIdentitysKey != nil && s.TheSeedMakesTheIdentitysKey()
 }
 
@@ -109,8 +127,23 @@ func (s *Service) notBackedUp(cfg Config) *NotBackedUp {
 	if s.BeingFounded() || !s.nothingElseCouldOpenWhatItWrites(cfg) {
 		return nil
 	}
+	return s.whyNothingElseCouldOpenIt()
+}
+
+// whyNothingElseCouldOpenIt is the code and reason of ErrNothingElseCouldOpenIt
+// on this Identity Agent: a person's device whose seed makes its key and is
+// not known to be a 24-word phrase's is told that, and anything else the
+// general reason.
+func (s *Service) whyNothingElseCouldOpenIt() *NotBackedUp {
+	if s.seedMakesTheKeyOnAPersonsDevice() {
+		return &NotBackedUp{Code: CodeWordsFromAnEarlierVersion, Reason: WhyWordsFromAnEarlierVersion}
+	}
 	return &NotBackedUp{Code: CodeNothingElseCouldOpenIt, Reason: WhyNothingElseCouldOpenIt}
 }
+
+// WhyNoBackupIsWritten is the code and reason to answer ErrNothingElseCouldOpenIt
+// with, on this Identity Agent.
+func (s *Service) WhyNoBackupIsWritten() NotBackedUp { return *s.whyNothingElseCouldOpenIt() }
 
 // withNoRunVerified is hist with no run shown as verified. The record on disk
 // is left as it was written.

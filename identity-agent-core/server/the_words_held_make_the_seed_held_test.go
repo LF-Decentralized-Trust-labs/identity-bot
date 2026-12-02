@@ -4,7 +4,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"identity-agent-core/backup"
 	"identity-agent-core/secureenclave"
@@ -51,8 +53,9 @@ func TestASeedTheHeldWordsDoNotMakeIsRefusedAtTheHandover(t *testing.T) {
 	}
 	nothingWasMadeOn(t, phone)
 
-	// A seed of another length, which no words make, is refused the same way.
-	if w := handsOverTheSeed(t, phone, thePhrasesSeed(t)[:32]); codeOfTheAnswer(w) != theWordsDoNotMakeTheSeedCode {
+	// A seed of another length, which no words make, is refused before it is
+	// compared.
+	if w := handsOverTheSeed(t, phone, thePhrasesSeed(t)[:32]); w.Code != http.StatusBadRequest {
 		t.Fatalf("the first half of the words' seed: %d %s", w.Code, w.Body)
 	}
 	nothingWasMadeOn(t, phone)
@@ -148,4 +151,98 @@ func TestARecoveryStartedWithWordsThatAreNotAPhraseSaysSo(t *testing.T) {
 		t.Fatalf("another person's phrase: %d %s", w.Code, w.Body)
 	}
 	nothingWasMadeOn(t, fresh)
+}
+
+// On a person's device the handover takes the seed a recovery phrase makes,
+// which is 64 bytes, and nothing else: with no words held there is nothing to
+// compare a shorter seed with, and no words could ever make it.
+func TestTheHandoverTakesOnlyTheSixtyFourBytesAPhraseMakes(t *testing.T) {
+	phone := aStartedDevice(t, aPhonesWorld(t))
+	for _, n := range []int{32, 48, 63} {
+		if w := handsOverTheSeed(t, phone, thePhrasesSeed(t)[:n]); w.Code != http.StatusBadRequest {
+			t.Fatalf("a seed of %d bytes: %d %s", n, w.Code, w.Body)
+		}
+		nothingWasMadeOn(t, phone)
+	}
+	if w := handsOver(t, phone); w.Code != http.StatusCreated {
+		t.Fatalf("the 64-byte seed: %d %s", w.Code, w.Body)
+	}
+}
+
+// A founding on a person's device that holds recovery words is refused unless
+// those words make the stored seed, by the code of the two checks above:
+// whichever order a seed and words arrived in, and whatever the two checks
+// let through, nothing is founded on a seed the words do not make.
+func TestAFoundingIsRefusedWhereTheWordsHeldDoNotMakeTheSeed(t *testing.T) {
+	phone := aStartedDevice(t, aPhonesWorld(t))
+	if w := handsOver(t, phone); w.Code != http.StatusCreated {
+		t.Fatal(w.Body)
+	}
+	// Words that do not make the seed, held as two requests at once could
+	// leave them before the checks were taken together.
+	if err := secureenclave.StoreRecoveryPhrase(phone.DataDir, []byte(otherPhrase)); err != nil {
+		t.Fatal(err)
+	}
+	code, out := commitsAFoundingSignedWith(t, phone, thePhrasesSeed(t))
+	if code != http.StatusConflict || out["code"] != theWordsDoNotMakeTheSeedCode {
+		t.Fatalf("a founding where the words held do not make the seed: %d %v", code, out)
+	}
+	if own, _ := phone.DataStore.GetIdentity(); own != nil {
+		t.Fatalf("it was recorded: %+v", own)
+	}
+}
+
+// A seed and words that do not make it, sent at the same moment, are never
+// both kept: the two checks and the two stores are taken one at a time.
+// Each request is held between its check and its store while the other is
+// sent, in both orders.
+func TestASeedAndWordsSentAtOnceAreNotBothKeptUnmatched(t *testing.T) {
+	another, err := backup.MnemonicToBIP39Seed(otherPhrase, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, first := range []string{"the seed", "the words"} {
+		t.Run(first+" first", func(t *testing.T) {
+			phone := aStartedDevice(t, aPhonesWorld(t))
+			sendSeed := func() *httptest.ResponseRecorder { return handsOverTheSeed(t, phone, another) }
+			sendWords := func() *httptest.ResponseRecorder { return holdsThePhrase(t, phone, sealTestMnemonic, false) }
+			firstSend, secondSend := sendSeed, sendWords
+			if first == "the words" {
+				firstSend, secondSend = sendWords, sendSeed
+			}
+			var once sync.Once
+			sent := false
+			second := make(chan *httptest.ResponseRecorder, 1)
+			betweenTheWordsCheckAndTheStore = func() {
+				once.Do(func() {
+					sent = true
+					go func() { second <- secondSend() }()
+					// The other request finishes here unless it waits for
+					// this one.
+					select {
+					case w := <-second:
+						second <- w
+					case <-time.After(300 * time.Millisecond):
+					}
+				})
+			}
+			t.Cleanup(func() { betweenTheWordsCheckAndTheStore = nil })
+			w1 := firstSend()
+			if !sent {
+				// Nothing held the first between its check and its store:
+				// the second is sent after it.
+				second <- secondSend()
+			}
+			w2 := <-second
+			_, seedErr := secureenclave.LoadRootSeed(phone.DataDir)
+			_, wordsErr := secureenclave.LoadRecoveryPhrase(phone.DataDir)
+			if seedErr == nil && wordsErr == nil {
+				t.Fatalf("both were kept, and the words do not make the seed: %d %s / %d %s",
+					w1.Code, w1.Body, w2.Code, w2.Body)
+			}
+			if w2.Code != http.StatusConflict || codeOfTheAnswer(w2) != theWordsDoNotMakeTheSeedCode {
+				t.Fatalf("the second was not refused by the code: %d %s", w2.Code, w2.Body)
+			}
+		})
+	}
 }

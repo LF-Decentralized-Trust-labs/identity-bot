@@ -18,6 +18,7 @@ import (
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/jsonreply"
 	"identity-agent-core/keriengine"
+	"identity-agent-core/recovery"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 	"identity-agent-core/witness"
@@ -616,6 +617,11 @@ func writeEventError(w http.ResponseWriter, err error) {
 		// recovery phrase, so nothing is founded on them.
 		jsonreply.Write(w, http.StatusConflict, map[string]any{"error": backup.CodeNotARecoveryPhrase,
 			"code": backup.CodeNotARecoveryPhrase, "details": err.Error()})
+	case errors.Is(err, recovery.ErrTheWordsHeldDoNotMakeThisSeed):
+		// A stop, not a retry: the words this device holds do not make the
+		// seed it holds, so nothing is founded on that seed.
+		jsonreply.Write(w, http.StatusConflict, map[string]any{"error": theWordsDoNotMakeTheSeedCode,
+			"code": theWordsDoNotMakeTheSeedCode, "details": err.Error()})
 	case errors.Is(err, foundingproof.ErrSeedDoesNotMakeThisKey):
 		// A stop, not a retry: the founding, or the rotation, is signed with
 		// a key the root seed stored on this device does not derive.

@@ -28,6 +28,25 @@ import (
 // mistake and not a front end that means to deceive, which could send
 // matching words and show its person others.
 
+// bip39SeedBytes is the length of the seed a BIP39 recovery phrase makes.
+const bip39SeedBytes = 64
+
+// wordsAndSeedOneAtATime takes the one lock under which a person's seed or
+// words are compared with the other and stored, and returns its release. Each
+// check reads the other thing and then stores its own, so without it a seed
+// and words that do not make it, sent at the same moment, could each pass its
+// check before the other was stored and both be kept. A restore that stores a
+// person's seed takes the same lock (secureenclave.WordsAndSeedOneAtATime),
+// and a founding refuses words held that do not make the stored seed
+// whatever order they came in (refuseAFoundingTheWordsHeldDoNotMake).
+func (s *CoreServer) wordsAndSeedOneAtATime() func() {
+	return secureenclave.WordsAndSeedOneAtATime()
+}
+
+// betweenTheWordsCheckAndTheStore is nil in a running core. A test sets it to
+// hold a request between its check and its store while it sends another.
+var betweenTheWordsCheckAndTheStore func()
+
 // theWordsDoNotMakeTheSeedCode is the stable code of both refusals.
 const theWordsDoNotMakeTheSeedCode = recovery.CodeTheWordsHeldDoNotMakeThisSeed
 
