@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"identity-agent-core/recovery"
-	"identity-agent-core/relay/relaytest"
 	"identity-agent-core/secureenclave"
 )
 
@@ -51,6 +50,9 @@ func TestAnAbandonedRecoveryLeavesAPersonsDeviceWithNoSeed(t *testing.T) {
 		t.Fatalf("handoff: %d %s", w.Code, w.Body)
 	}
 	aid := aPersonsWitnessedIdentityOn(t, phone, bob)
+	// The phone has enrolled at its relay before the backup is written, so
+	// the backup carries the record of that enrolment, as a phone's does.
+	enrolsFromTheWordsSeed(t, phone)
 	archive, _ := theCopyKeptOnTheDevice(t, phone, "kept.iab")
 
 	fresh := aStartedDevice(t, rl)
@@ -59,17 +61,19 @@ func TestAnAbandonedRecoveryLeavesAPersonsDeviceWithNoSeed(t *testing.T) {
 	if w := restoreThrough(t, fresh, archive, sealTestMnemonic, nil); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("the recovery did not wait for the witnesses: %d %s", w.Code, w.Body)
 	}
-	// While it waits: the words' seed is stored, and the device has not
-	// enrolled at its relay, since the recovery is not live.
+	// While it waits: the words' seed is stored, and no relay session is up,
+	// since the recovery is not live.
 	holdsTheWordsSeed(t, fresh)
 	fresh.waitUntilTheRelayWaits(t)
-	theDeviceEnrolledNowhere(t, fresh, rl)
 	// Its relay asked to start again while the recovery waits, as a start of
-	// the process would ask, still waits: the device now holds a seed and an
-	// identity, and is not yet that identity to anybody.
+	// the process would ask, still waits: the device now holds a seed, an
+	// identity and the enrolment record its backup carried, and is not yet
+	// that identity to anybody.
+	if _, found, _ := loadRelayEnrollment(fresh.DataDir, privateRelay.record); !found {
+		t.Fatal("the backup carried no relay enrolment record, so a relay that waits proves less")
+	}
 	fresh.startTheRelayAgain()
 	fresh.waitUntilTheRelayWaits(t)
-	theDeviceEnrolledNowhere(t, fresh, rl)
 
 	if w := abandons(t, fresh, theOnlySession(t, fresh).ID, local); w.Code != http.StatusOK {
 		t.Fatalf("the recovery was not abandoned: %d %s", w.Code, w.Body)
@@ -138,14 +142,4 @@ func TestARecoveryOntoAPersonsDeviceThatHoldsAnotherSeedIsRefusedAtTheStart(t *t
 	}
 	holdsTheWordsSeed(t, same)
 	same.waitForRelay(t)
-}
-
-// theDeviceEnrolledNowhere fails if s recorded a relay enrolment.
-func theDeviceEnrolledNowhere(t *testing.T, s *CoreServer, _ *relaytest.Relay) {
-	t.Helper()
-	for _, kind := range []relayKind{privateRelay, publicRelay} {
-		if _, found, _ := loadRelayEnrollment(s.DataDir, kind.record); found {
-			t.Fatalf("a %s relay enrolment was made before the recovery was live", kind.mode)
-		}
-	}
 }
