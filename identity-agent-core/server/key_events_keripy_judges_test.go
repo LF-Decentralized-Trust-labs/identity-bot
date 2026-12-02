@@ -109,13 +109,9 @@ func founding(t *testing.T, s *CoreServer, key, next []byte, extra map[string]an
 	return res["d"].(string), map[string]string{"s": "0", "d": res["d"].(string)}
 }
 
-// reserveFor is the post-quantum reserve committed beside next: another seed,
-// derived from it so each establishment event commits to a different one.
-func reserveFor(next []byte) []byte {
-	r := append([]byte{}, next...)
-	r[31] ^= 0x5A
-	return r
-}
+// reserveFor is the seed of the post-quantum key committed beside next, as
+// the front end that holds the keys derives it (thePostQuantumReserveBeside).
+func reserveFor(next []byte) []byte { return thePostQuantumReserveBeside(next) }
 
 func tipOf(res map[string]any) map[string]string {
 	return map[string]string{"s": res["s"].(string), "d": res["d"].(string)}
@@ -192,7 +188,11 @@ func TestKeripyJudges(t *testing.T) {
 	})
 
 	t.Run("move to a new phrase", func(t *testing.T) {
-		s := appHeldCore(t)
+		// The two rotations of a move to another phrase's keys, as a shape
+		// for keripy to judge. They are made on a core whose rotations are
+		// not held to its seed, since the first commits the identity to keys
+		// that seed does not derive.
+		s := aCoreNotHeldToItsSeed(t)
 		aid, after := founding(t, s, k[0], k[1], nil)
 		// Step 1 reveals the old phrase's key and commits to the new phrase's keys.
 		_, res := prepareAndCommit(t, s, map[string]any{"aid": aid, "t": "rot", "k": []string{verkeyOf(k[1])}, "kt": "1",
@@ -245,7 +245,7 @@ func TestKeripyJudges(t *testing.T) {
 	t.Run("an owner log anchoring the Identity Agent it owns", func(t *testing.T) {
 		ownerCore, machineCore := appHeldCore(t), appHeldCore(t)
 		owner, after := founding(t, ownerCore, k[0], k[1], nil)
-		machine, _ := founding(t, machineCore, k[2], k[3], map[string]any{"owner_aid": owner})
+		machine, _ := founding(t, machineCore, k[0], k[1], map[string]any{"owner_aid": owner})
 		machineLog, _ := storedLog(t, machineCore, machine)
 		inception, err := keri.EventOfMessage(machineLog[0])
 		if err != nil {
