@@ -139,6 +139,24 @@ func TestTheKeyIsReadFromOffset20h(t *testing.T) {
 	}
 }
 
+// A real key can begin with zero bytes. Only a key that is zero in all 32 bytes
+// at 20h is refused, so a key whose first four bytes are zero is read whole.
+func TestAKeyThatBeginsWithZerosIsAccepted(t *testing.T) {
+	key := counting(0x40)
+	copy(key[:4], []byte{0, 0, 0, 0})
+	rsp := keyResponse(0, key)
+	if len(rsp) != 64 {
+		t.Fatalf("the response is %d bytes, want 64", len(rsp))
+	}
+	got, err := firmwareKeyFrom(rsp)
+	if err != nil {
+		t.Fatalf("a key beginning with zero bytes was refused: %v", err)
+	}
+	if !bytes.Equal(got, key) {
+		t.Fatalf("read %x, want %x", got, key)
+	}
+}
+
 // Every answer that is not a key is refused, and none of them yields bytes.
 func TestAMalformedKeyResponseIsRefused(t *testing.T) {
 	good := keyResponse(0, counting(1))

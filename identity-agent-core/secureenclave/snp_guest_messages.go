@@ -161,17 +161,31 @@ const (
 //     without one it can only be zero, and with one it would tie the key to a
 //     number the ID key's holder sets rather than to the software.
 //
-//   - TCB_VERSION, not selected. Selecting it with the firmware's committed
-//     level would tie each volume to one firmware level, so an ordinary
-//     firmware update would leave every volume openable only through its
-//     owner's recovery path. Not selecting it means the request names no
-//     firmware level, so the key cannot be relied on to refuse an older
-//     firmware level on the same chip. (Which level the chip's key is taken at
-//     when this field is not selected is not stated in the specification; the
-//     hardware probe in snp_key_hardware_probe_test.go shows it on a given
-//     machine.) The owner's device checks the firmware level against a minimum
-//     when it adopts or restores a machine; that check is not repeated at
-//     every boot. This is a stated limit of the design.
+//   - TCB_VERSION, not selected. The chip key itself is derived from
+//     chip-unique secrets and a TCB version (ABI 1.54 section 2.3), and the
+//     version used for key derivation never exceeds the committed level
+//     (section 3.3). Attestation reports are signed with the chip key at the
+//     reported level, which the hypervisor sets and which the firmware keeps
+//     at or below the installed level (sections 3.4 and 7.3). The
+//     specification does not name the level used for key derivation when this
+//     field is not selected; read with those sections, the key depends on the
+//     firmware level the platform uses, so a firmware update that raises it
+//     can change the key, and the volume is then reached by a restore. This is
+//     to be confirmed on hardware: the probe in snp_key_hardware_probe_test.go
+//     compares keys before and after the host changes its firmware or its
+//     reported level.
+//     Selecting the field lets the guest name a level, at or below the
+//     committed level, which the key is then derived at. That is what a
+//     forward-only ratchet would use: a level recorded beside the volume,
+//     moved up when the committed level rises, so an older firmware level
+//     cannot derive the key. It is a known fix, not built. Without it the key
+//     cannot be relied on to refuse an older firmware level on the same chip;
+//     the owner's device checks the firmware level against a minimum when it
+//     adopts or restores a machine, not at every boot.
+//
+// The host data given at launch is always mixed in (table 16), so whoever
+// launches a sealed machine must give the same host data, or none, at every
+// launch of it, or its volume will not open.
 //
 // The VMPL is 0, the most privileged level, so the key cannot be obtained from
 // a less privileged level of the same guest. The root is this chip's VCEK

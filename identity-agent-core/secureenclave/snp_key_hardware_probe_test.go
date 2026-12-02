@@ -31,9 +31,8 @@ import (
 //   - a different image: the selections that include MEASUREMENT differ;
 //   - the same image with a different policy (debugging allowed, say): the
 //     selections that include GUEST_POLICY differ;
-//   - before and after a firmware update: whether the selections without
-//     TCB_VERSION change shows which firmware level the chip's key is taken at
-//     when the guest names none.
+//   - before and after the host changes its firmware or its reported level:
+//     whether the selections without TCB_VERSION change.
 
 func TestFirmwareKeySelectionsOnThisProcessor(t *testing.T) {
 	report, err := getSNPReport(make([]byte, ReportDataSize))
@@ -69,8 +68,8 @@ func TestFirmwareKeySelectionsOnThisProcessor(t *testing.T) {
 		{"MEASUREMENT, GUEST_POLICY, TCB_VERSION committed", selecting(fieldMeasurement|fieldGuestPolicy|fieldTCBVersion, committedTCB)},
 		{"MEASUREMENT only", selecting(fieldMeasurement, 0)},
 		{"GUEST_POLICY only", selecting(fieldGuestPolicy, 0)},
-		{"TCB_VERSION 0 only (no launch fact)", selecting(fieldTCBVersion, 0)},
-		{"nothing selected (no launch fact)", selecting(0, 0)},
+		{"TCB_VERSION=0 selected, nothing else", selecting(fieldTCBVersion, 0)},
+		{"nothing selected", selecting(0, 0)},
 	} {
 		req := c.req
 		rsp, err := askFirmwareForKeyHere(&req)
