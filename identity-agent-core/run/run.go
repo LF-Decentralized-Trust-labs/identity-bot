@@ -11,6 +11,7 @@ package run
 
 import (
 	"fmt"
+	"identity-agent-core/buildmode"
 	"identity-agent-core/keymath"
 	"log"
 	"os"
@@ -53,6 +54,9 @@ func Main(o Options) {
 		sig := make(chan os.Signal, 1)
 		signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 		<-sig
+	}
+	if err := buildmode.RefuseAProgramLinkedAsATest(); err != nil {
+		log.Fatalf("[%s] %v", o.name(), err)
 	}
 	if err := start(o, os.Args[1:], untilTold); err != nil {
 		log.Fatalf("[%s] %v", o.name(), err)

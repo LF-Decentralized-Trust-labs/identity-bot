@@ -94,6 +94,11 @@ A development build trusts the development keys, reports itself as one on
 must never be given to a user. See
 [ADR-043](docs/adr/043-developer-mode-roots-in-a-separate-trust-anchor.md).
 
+Never link a program with `-X testing.testBinary=1`. That is how `go test`
+marks its own binaries, and it switches on what only a test may use, such as
+recording an identity a test made up. The core's program and the phone
+library refuse to start when linked with it, and say so.
+
 ### The tunnel helper
 
 Before it has an identity, an Identity Agent can be reached only through a

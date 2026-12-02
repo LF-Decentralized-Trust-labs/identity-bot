@@ -3,6 +3,7 @@ package mobilecore
 import (
 	"encoding/json"
 	"fmt"
+	"identity-agent-core/buildmode"
 	"identity-agent-core/keymath"
 	"log"
 	"sync"
@@ -25,6 +26,9 @@ func StartServer(dataDir string, port int) error {
 
 	if instance != nil {
 		return fmt.Errorf("server already running")
+	}
+	if err := buildmode.RefuseAProgramLinkedAsATest(); err != nil {
+		return err
 	}
 
 	// Where the core keeps its copy of Google's attestation revocation list.
