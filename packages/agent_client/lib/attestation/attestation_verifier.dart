@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:pointycastle/export.dart';
 
+import 'launch_settings.dart';
 import 'snp_report.dart';
 import 'x509.dart';
 
@@ -30,6 +31,12 @@ enum AttestationFailure {
   /// Genuine, expected software, and the guest was launched with debugging
   /// permitted, so its memory is readable by whoever runs it.
   debuggable,
+
+  /// Genuine, expected software, and launched with settings this client does
+  /// not accept: with a migration agent, which can move what the machine holds
+  /// elsewhere, or with a setting nobody has decided on. The measurement does
+  /// not cover how a machine was launched.
+  launchSettingsNotAccepted,
 }
 
 class AttestationException implements Exception {
@@ -70,6 +77,10 @@ class AttestationVerifier {
 
   /// Off by default. A debuggable guest can be read by whoever launched it, so
   /// accepting one silently would verify a machine that is sealed in name only.
+  ///
+  /// On, this verifier is a development one: it accepts only a machine
+  /// launched for development ([LaunchSettings.accepted]), which carries the
+  /// debug marker, and refuses a machine launched for production.
   final bool allowDebuggableGuest;
 
   /// Verifies a report and the chain that vouches for it.
@@ -129,6 +140,26 @@ class AttestationVerifier {
         AttestationFailure.debuggable,
         'the guest was launched with debugging permitted, so whoever runs it can '
         'read its memory. The report is genuine; the machine is not sealed.',
+      );
+    }
+
+    // Debugging is one launch setting of several. The whole value must be one
+    // this client accepts: production's, or, for a client that allows a
+    // debuggable guest, development's.
+    if (!LaunchSettings.policyAccepted(report.policy,
+        development: allowDebuggableGuest)) {
+      throw AttestationException(
+        AttestationFailure.launchSettingsNotAccepted,
+        'the machine was launched with settings this client does not accept '
+        '(launch policy 0x${report.policy.toRadixString(16)}), so it is not '
+        'known to keep what it holds private.',
+      );
+    }
+    if (LaunchSettings.namesAMigrationAgent(report.reportIdMa)) {
+      throw AttestationException(
+        AttestationFailure.launchSettingsNotAccepted,
+        'the machine was launched with a migration agent, which can move what '
+        'the machine holds somewhere else.',
       );
     }
 
