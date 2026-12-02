@@ -51,6 +51,31 @@ void main() {
     expect(Bip39.validateMnemonic(w(twentyFourFFs.replaceFirst(RegExp(r'vote$'), 'zoo'))), isFalse);
   });
 
+  test(
+      'words that are not a recovery phrase derive nothing: no seed is made '
+      'from a word outside the list, a wrong checksum, another count, or a '
+      'capital letter', () {
+    final notPhrases = [
+      w(twelveZeros.replaceFirst('about', 'aboot')),
+      List.filled(12, 'abandon'),
+      w(twelveFFs).reversed.toList(),
+      [...List.filled(14, 'abandon'), 'address'],
+      ['Abandon', ...w(twelveZeros).skip(1)],
+      <String>[],
+    ];
+    for (final words in notPhrases) {
+      expect(() => Bip39.mnemonicToSeed(words),
+          throwsA(isA<NotARecoveryPhrase>()),
+          reason: '${words.length} words');
+    }
+    // The refusal never carries the words.
+    expect(const NotARecoveryPhrase().toString(), isNot(contains('abandon')));
+    expect(NotARecoveryPhrase.code, 'not_a_recovery_phrase');
+    // And a phrase that is one still gives BIP39's published seed.
+    expect(hexOf(Bip39.mnemonicToSeed(w(twelveZeros), passphrase: 'TREZOR')),
+        trezorSeedHex);
+  });
+
   test('a word outside the list is refused', () {
     expect(Bip39.validateMnemonic(w(twelveZeros.replaceFirst('about', 'aboot'))), isFalse);
   });

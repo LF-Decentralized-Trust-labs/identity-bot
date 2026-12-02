@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:agent_client/crypto/bip39.dart';
-import 'package:agent_client/crypto/keys.dart';
 import 'package:agent_client/services/key_math.dart';
 import 'package:agent_client/services/the_events_this_device_signed.dart';
 import 'package:agent_client/services/the_key_events_this_device_makes.dart';
@@ -145,42 +144,14 @@ void main() {
     expect(kel['signed'], [true, true, true, true],
         reason: 'every event the core holds is signed');
 
-    // Moving to a new phrase: step 1 reveals the old phrase's key 2 and
-    // commits to the new phrase; step 2 reveals the new phrase's key 1.
-    final newSeed = Bip39.mnemonicToSeed(
-        'legal winner thank year wave sausage worth useful legal winner thank yellow'
-            .split(' '));
-    final step1 = await makes.moveToANewPhrase(seed, newSeed,
-        aid: aid,
-        generation: 1,
-        afterSn: 3,
-        afterDigest: finished.single.digest);
-    expect(step1.sn, 4);
-    // Step 1 commits to the new phrase's keys and to none of the old one's:
-    // an old post-quantum reserve left committed would let the old phrase take
-    // the identity back once that key can be revealed.
-    final step1Event = jsonDecode(utf8.decode(base64Decode(step1.bytesB64)))
-        as Map<String, dynamic>;
-    expect(step1Event['n'], [
-      await km.nextKeyDigest(KeyManager.keyAt(newSeed, 1).publicKeyEncoded),
-      (await km.postQuantumNext(
-              KeyManager.slip10Ed25519(newSeed, KeyPaths.postQuantum(0))))
-          .digest
-    ]);
-    expect(step1Event['k'], [KeyManager.keyAt(seed, 2).publicKeyEncoded]);
-    await expectLater(
-        makes.moveToANewPhrase(seed, Uint8List.fromList(seed),
-            aid: aid, generation: 1, afterSn: 4, afterDigest: step1.digest),
-        throwsArgumentError);
-    final step2 = await makes.rotate(newSeed,
-        aid: aid, generation: 0, afterSn: 4, afterDigest: step1.digest);
-    expect(step2.sn, 5);
-
-    // The old phrase's next key is no longer committed to: the core refuses
-    // the rotation it would make.
+    // A rotation that reveals a key the log did not commit to is refused:
+    // the log commits to this seed's key 2, and this reveals its key 3.
     await expectLater(
         makes.rotate(seed,
-            aid: aid, generation: 2, afterSn: 5, afterDigest: step2.digest),
+            aid: aid,
+            generation: 2,
+            afterSn: 3,
+            afterDigest: finished.single.digest),
         throwsA(isA<KeyEventRefused>()
             .having((e) => e.code, 'code', 'not_committed')));
     final after = jsonDecode((await http.get(
@@ -188,6 +159,6 @@ void main() {
             headers: {'X-Local-Owner-Secret': ownerSecret}))
         .body) as Map<String, dynamic>;
     expect([for (final e in after['kel'] as List) e['s']],
-        ['0', '1', '2', '3', '4', '5']);
+        ['0', '1', '2', '3']);
   });
 }

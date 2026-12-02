@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:ed25519_edwards/ed25519_edwards.dart' as ed;
 import 'package:http/http.dart' as http;
 import '../crypto/bip39.dart';
@@ -53,6 +54,23 @@ DateTime? _issuedAt(String dt) {
   }
   return DateTime.tryParse(dt);
 }
+
+/// The move to a new recovery phrase was asked for, and it is not offered.
+/// Nothing was signed and nothing was kept.
+class MovingToANewPhraseIsNotOffered implements Exception {
+  @override
+  String toString() => 'moving this identity to a new recovery phrase is not '
+      'offered: the device\'s Identity Agent would go on holding the root '
+      'seed of the first phrase, could write no backup and could not be '
+      'recovered';
+}
+
+/// Whether the move to a new recovery phrase is offered. It is not: see
+/// [LocalCoreKeriService.moveToANewPhrase]. Nothing turns it on. It is a
+/// variable so that the move's own steps stay compiled and analysed until the
+/// move is designed again, and a test of that work can turn it on.
+@visibleForTesting
+bool movingToANewPhraseIsOffered = false;
 
 /// KERI against the Identity Agent core running on this machine.
 ///
@@ -240,6 +258,8 @@ class LocalCoreKeriService extends KeriService {
     // device sends the founding to them itself.
     final seed = Bip39.mnemonicToSeed(code.split(' '));
     try {
+      // The founding hands the seed to the core before anything else, and
+      // stops on anything but a success (TheKeyEventsThisDeviceMakes.found).
       final chosen =
           await TheWitnessesAFoundingNames(_client, _baseUrl, _km).choose();
       final founded = await _makesFounding(TheWitnessesOfThisDevicesEvents(
@@ -292,7 +312,16 @@ class LocalCoreKeriService extends KeriService {
   ///
   /// The new phrase's messaging keys are not anchored by the move: the
   /// identity keeps the keyset it is reached on until its keys are replaced.
+  ///
+  /// NOT OFFERED. It answers [MovingToANewPhraseIsNotOffered], having signed
+  /// and kept nothing ([movingToANewPhraseIsOffered]). The move finishes
+  /// without changing the root seed the device's core holds, so after it the
+  /// key in force would come from words that seed does not match: that device
+  /// could write no backup and could never be recovered, and its core refuses
+  /// the rotation. It is offered again once the core replaces its seed in the
+  /// same act and every relationship is moved onto the new phrase's keys.
   Future<RotationResult> moveToANewPhrase({required List<String> words}) async {
+    if (!movingToANewPhraseIsOffered) throw MovingToANewPhraseIsNotOffered();
     final old = await SecureKeyStore.loadMnemonic();
     if (old == null)
       throw Exception('No identity keys found in secure storage.');
@@ -317,6 +346,7 @@ class LocalCoreKeriService extends KeriService {
   /// it moved first, to keys of their own), the move cannot happen: the record
   /// of it is dropped and [TheOldPhraseNoLongerControlsTheIdentity] is thrown.
   Future<RotationResult> finishMovingToANewPhrase() async {
+    if (!movingToANewPhraseIsOffered) throw MovingToANewPhraseIsNotOffered();
     final words = await SecureKeyStore.loadPhraseMovingTo();
     if (words == null) throw StateError('no move to a new phrase is under way');
     return _finishMove(words);

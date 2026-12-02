@@ -7,7 +7,7 @@ import 'package:http/http.dart' as http;
 
 import '../crypto/keys.dart';
 import 'key_math.dart';
-import 'root_seed_handoff.dart' show RootSeedRefused;
+import 'root_seed_handoff.dart' show RootSeedHandoff, RootSeedRefused;
 import 'the_event_this_device_expects.dart';
 import 'the_events_this_device_signed.dart';
 import 'the_identity_this_device_holds.dart';
@@ -23,6 +23,18 @@ class KeyEventRefused implements Exception {
   /// `unsigned_history`, `not_authorised`, `key_not_held_here` and the like.
   final String code;
   final String body;
+
+  /// The code of an event the core refuses because the root seed stored on
+  /// this device does not derive the key the event names: a founding signed
+  /// with a key from other words than the ones whose seed the core was handed,
+  /// or a rotation to such a key.
+  static const seedDoesNotMakeThisKey = 'seed_does_not_make_this_key';
+
+  /// Whether the core refused the event because its stored root seed does not
+  /// derive the event's key. This is a stop and never a retry: the person is
+  /// shown the core's reason ([body]), and nothing is founded or rotated on
+  /// this device until the seed it holds is the one their words produce.
+  bool get theSeedDoesNotMakeThisKey => code == seedDoesNotMakeThisKey;
   @override
   String toString() => '$what was refused ($statusCode $code): $body';
 }
@@ -277,6 +289,14 @@ class TheKeyEventsThisDeviceMakes {
   /// generation 0 post-quantum key, and anchoring the generation 0 messaging
   /// keyset, whose seed the core is handed first so it can hold those keys.
   ///
+  /// The root seed is handed to the core first, and nothing further is done
+  /// on anything but a success ([RootSeedRefused], [RootSeedNotEstablished]):
+  /// the core records a founding only where the root seed it holds makes the
+  /// founding's key, and a device that kept some other seed would write
+  /// backups these words never open. Handing over the seed already held
+  /// changes nothing, so a front end that handed it over itself loses nothing
+  /// here. A core on another machine is sent no seed.
+  ///
   /// [whenPrepared] is told the identifier the core prepared, once the
   /// founding is checked and before anything is signed or committed, so a
   /// caller can record which identity this run set out to found.
@@ -284,6 +304,8 @@ class TheKeyEventsThisDeviceMakes {
       {List<String> witnesses = const [],
       int toad = 0,
       Future<void> Function(String aid)? whenPrepared}) async {
+    await RootSeedHandoff.registerSeed(seed,
+        baseUrl: _baseUrl, client: _client);
     final key = KeyManager.publicKeyAt(seed, 0);
     final next = KeyManager.publicKeyAt(seed, 1);
     final pqSeed = KeyManager.slip10Ed25519(seed, KeyPaths.postQuantum(0));
@@ -933,6 +955,13 @@ class TheKeyEventsThisDeviceMakes {
       res = await _post(what, '/api/events/commit',
           {'raw_b64': r.bytesB64, 'sigs': r.signatures});
     } on KeyEventRefused catch (e) {
+      if (e.theSeedDoesNotMakeThisKey) {
+        // This device's own core says its root seed does not make the key
+        // that signed this. Nothing another core or a witness answers changes
+        // that here, so the event is not sent on: it ends as refused, for the
+        // person to see why.
+        throw AnEventWasRefused(await _signed.refused(r, e.code), e);
+      }
       if (e.code == 'place_taken' || e.code == 'tip_moved') {
         return _confirmTheTakenPlace(r, e, set);
       }
@@ -1076,6 +1105,7 @@ class TheKeyEventsThisDeviceMakes {
   /// a lapsed sign-in or a busy core.
   static bool _forGood(KeyEventRefused e) =>
       e.code == 'waiting_for_signatures' ||
+      e.theSeedDoesNotMakeThisKey ||
       (e.statusCode >= 400 &&
           e.statusCode < 500 &&
           !const {401, 408, 409, 425, 429}.contains(e.statusCode));

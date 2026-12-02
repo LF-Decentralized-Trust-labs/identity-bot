@@ -4,6 +4,20 @@ import 'package:crypto/crypto.dart';
 import 'package:pointycastle/export.dart';
 import 'wordlist.dart';
 
+/// Words that are not a recovery phrase: a count that is not 12 or 24, a word
+/// the BIP39 list does not hold, or a checksum that does not match (a word
+/// mistyped or out of place). Nothing was derived from them. It never carries
+/// the words.
+class NotARecoveryPhrase implements Exception {
+  const NotARecoveryPhrase();
+
+  /// The stable code the core answers the same refusal with.
+  static const String code = 'not_a_recovery_phrase';
+
+  @override
+  String toString() => 'These words are not a recovery phrase: check each word and their order.';
+}
+
 class Bip39 {
   /// Generates a recovery phrase.
   ///
@@ -50,7 +64,20 @@ class Bip39 {
     return words;
   }
 
+  /// The 64-byte seed a recovery phrase makes (BIP39).
+  ///
+  /// The phrase is checked against the word list and its checksum first, and
+  /// [NotARecoveryPhrase] is thrown where it fails, before anything is derived.
+  /// PBKDF2 makes a seed from any string at all, so twelve words that are not
+  /// a phrase (one mistyped, one out of place) used to be taken as a valid
+  /// phrase that happened to be the wrong one.
   static Uint8List mnemonicToSeed(List<String> mnemonic, {String passphrase = ''}) {
+    // Exactly as the list spells them: a capital letter is a different string
+    // to PBKDF2, so a phrase that only [validateMnemonic] would pass (it reads
+    // the words in lower case) is put in lower case by the caller first.
+    if (!validateMnemonic(mnemonic) || mnemonic.any((w) => w != w.toLowerCase())) {
+      throw const NotARecoveryPhrase();
+    }
     final mnemonicStr = mnemonic.join(' ');
     final salt = 'mnemonic$passphrase';
 
