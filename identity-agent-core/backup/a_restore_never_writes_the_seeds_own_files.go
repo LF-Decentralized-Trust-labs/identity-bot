@@ -7,8 +7,9 @@ import (
 	"strings"
 )
 
-// A restore never writes the root seed's file, or the files that hold the
-// recovery words, whatever an archive calls a file section.
+// A restore never writes the root seed's file, the record of where the seed
+// came from, or the files that hold the recovery words, whatever an archive
+// calls a file section.
 //
 // skipReason refuses them by name. A name is not the only way to reach a file:
 // on a file system that does not tell case apart, on Windows a trailing dot or
@@ -20,7 +21,8 @@ import (
 
 // theSeedsOwnFile reports whether rel, spelt as Windows reads a name (case
 // not told apart, a trailing dot or space dropped from each part), names the
-// root seed's file or a file of the recovery words.
+// root seed's file, the record of where it came from, or a file of the
+// recovery words.
 func theSeedsOwnFile(rel string) bool {
 	parts := strings.FieldsFunc(filepath.ToSlash(rel), func(r rune) bool { return r == '/' || r == '\\' })
 	kept := parts[:0]
@@ -32,22 +34,26 @@ func theSeedsOwnFile(rel string) bool {
 		kept = append(kept, p)
 	}
 	norm := strings.Join(kept, "/")
-	return norm == "secureenclave/root_seed.key" || strings.HasPrefix(norm, "secureenclave/recovery_phrase")
+	return norm == "secureenclave/root_seed.key" || norm == "secureenclave/root_seed.origin" ||
+		strings.HasPrefix(norm, "secureenclave/recovery_phrase")
 }
 
 // refuseTheSeedsOwnFile answers an error where writing rel under dataDir
-// would write the root seed's file or a file of the recovery words, by any
-// spelling the file system resolves to the same file.
+// would write the root seed's file, the record of where it came from, or a
+// file of the recovery words, by any spelling the file system resolves to the
+// same file.
 func refuseTheSeedsOwnFile(dataDir, rel string) error {
-	refused := fmt.Errorf("a restore does not write %s: it is the root seed's file or the recovery words', "+
-		"which a restore puts in place only by its own act", rel)
+	refused := fmt.Errorf("a restore does not write %s: it is the root seed's file, the record of where the "+
+		"seed came from, or the recovery words', which a restore puts in place only by its own act", rel)
 	if theSeedsOwnFile(rel) {
 		return refused
 	}
 	dest := filepath.Join(dataDir, rel)
 	folder := filepath.Join(dataDir, "secureenclave")
-	if sameExistingFile(dest, filepath.Join(folder, "root_seed.key")) {
-		return refused
+	for _, own := range []string{"root_seed.key", "root_seed.origin"} {
+		if sameExistingFile(dest, filepath.Join(folder, own)) {
+			return refused
+		}
 	}
 	for _, words := range []string{"recovery_phrase.key", "recovery_phrase_moving_to.key"} {
 		if sameExistingFile(dest, filepath.Join(folder, words)) {

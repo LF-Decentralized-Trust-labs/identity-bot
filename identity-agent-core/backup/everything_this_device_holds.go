@@ -97,6 +97,15 @@ func skipReason(rel string) string {
 		// must not depend on the old device's secure element.
 		return "captured as root_seed, unwrapped"
 	}
+	if slashed == "secureenclave/root_seed.origin" {
+		// The record of where this device's root seed came from: a 24-word
+		// phrase, a phrase an earlier version was handed, or the machine's
+		// own. It is a fact of how the seed reached this device, written by
+		// the act that stored it (ADR-029 Amendment 10). A restore stores the
+		// seed by its own act and records it then; a copy from the archive
+		// would say how the seed reached the device that wrote it.
+		return "not carried: where the root seed came from is recorded by the act that stores it"
+	}
 	if strings.HasPrefix(slashed, "secureenclave/recovery_phrase") {
 		// The recovery words a device holds until its person has written
 		// them down, and the words an identity is moving to. They are wrapped

@@ -74,6 +74,11 @@ type RestoredPayload struct {
 	// a person's own identity, and a machine's own for an Identity Agent with
 	// owners, which nobody's words reproduce.
 	wordsSeed []byte
+	// openedWithTwentyFourWords is that wordsSeed was made here from the
+	// recovery words themselves, which are taken only as 24 words of BIP39's
+	// list whose checksum matches, and not handed over as a seed, whose
+	// words' count nothing shows.
+	openedWithTwentyFourWords bool
 	// wordsOpenASealedSlot is whether the words' seal key unwraps one of the
 	// archive's sealed_x25519_v1 slots: whether whoever restores is one of the
 	// recipients the archive was sealed to.
@@ -194,6 +199,7 @@ func RestoreFromArchive(data []byte, req OpenRequest) (*RestoredPayload, error) 
 		if out.wordsSeed, err = BIP39Seed(req); err != nil {
 			return nil, err
 		}
+		out.openedWithTwentyFourWords = len(req.BIP39Seed) == 0
 		out.wordsSealKey, out.wordsOpenASealedSlot = backup.SealedSlotKeyFrom(*manifest, out.wordsSeed)
 	}
 

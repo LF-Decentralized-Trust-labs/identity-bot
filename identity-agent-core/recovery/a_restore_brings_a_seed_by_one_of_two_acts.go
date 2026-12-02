@@ -242,6 +242,9 @@ func (s *Service) storeTheSeedByItsAct(act seedAct, payload *RestoredPayload) (c
 			betweenTheWordsCheckAndTheStore()
 		}
 		outcome, err = secureenclave.StoreIdentityRootSeed(s.DataDir, root)
+		if err == nil {
+			err = recordWhereThePersonsSeedCameFrom(s.DataDir, payload, root)
+		}
 	case aMachinesSeedIsReplaced:
 		outcome, err = secureenclave.ReplaceThisMachinesSeedWithARestoredOne(s.DataDir, root, func() error {
 			if s.SetAsideWhatThisMachinesSeedMade == nil {
@@ -259,6 +262,21 @@ func (s *Service) storeTheSeedByItsAct(act seedAct, payload *RestoredPayload) (c
 		return false, fmt.Errorf("store the restored root seed: %w", err)
 	}
 	return outcome != secureenclave.SeedUnchanged, nil
+}
+
+// recordWhereThePersonsSeedCameFrom records, where a restore opened with the
+// 24 recovery words stored a person's seed or found it stored already, that
+// the seed is a 24-word phrase's: those words make it, as at the handover
+// and at holding the words. A restore records it by this act alone: the
+// record is never one of the files an archive writes back.
+func recordWhereThePersonsSeedCameFrom(dataDir string, payload *RestoredPayload, root []byte) error {
+	if !payload.openedWithTwentyFourWords || subtle.ConstantTimeCompare(payload.wordsSeed, root) != 1 {
+		return nil
+	}
+	if err := secureenclave.RecordThatTwentyFourWordsMakeTheSeed(dataDir); err != nil {
+		return fmt.Errorf("record that 24 words make the restored seed: %w", err)
+	}
+	return nil
 }
 
 // nothingHereIsLostByPuttingBack is whether this device holds nothing a

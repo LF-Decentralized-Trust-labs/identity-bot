@@ -8,7 +8,8 @@ import (
 	"testing"
 )
 
-// A restore writes no file that is the root seed's or the recovery words',
+// A restore writes no file that is the root seed's, the record of where it
+// came from, or the recovery words',
 // by any spelling: case, a trailing dot or space (which Windows drops), the
 // other separator, or another path the file system resolves to the same
 // file. What can be shown on this machine is shown here: the spellings, and
@@ -26,8 +27,18 @@ func TestARestoreNeverWritesTheSeedsOwnFiles(t *testing.T) {
 	if err := os.WriteFile(seed, held, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	origin := filepath.Join(folder, "root_seed.origin")
+	if err := os.WriteFile(origin, []byte("phrase-24"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if runtime.GOOS != "windows" {
 		if err := os.Symlink(folder, filepath.Join(dir, "another-name")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A second name of each file itself, in another folder.
+	for _, own := range []string{"root_seed.key", "root_seed.origin"} {
+		if err := os.Link(filepath.Join(folder, own), filepath.Join(dir, "second-name-of-"+own)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -41,6 +52,12 @@ func TestARestoreNeverWritesTheSeedsOwnFiles(t *testing.T) {
 		"secureenclave/recovery_phrase_moving_to.key...",
 		"another-name/root_seed.key",
 		"another-name/recovery_phrase.key",
+		"secureenclave/root_seed.origin",
+		"SecureEnclave/ROOT_SEED.Origin",
+		"secureenclave/root_seed.origin. ",
+		"another-name/root_seed.origin",
+		"second-name-of-root_seed.key",
+		"second-name-of-root_seed.origin",
 	} {
 		if runtime.GOOS == "windows" && filepath.Dir(rel) == "another-name" {
 			continue
@@ -51,6 +68,9 @@ func TestARestoreNeverWritesTheSeedsOwnFiles(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(seed); !bytes.Equal(got, held) {
 		t.Fatalf("the seed's file was written: %q", got)
+	}
+	if got, _ := os.ReadFile(origin); string(got) != "phrase-24" {
+		t.Fatalf("the record of where the seed came from was written: %q", got)
 	}
 	if _, err := os.Stat(filepath.Join(folder, "recovery_phrase.key")); err == nil {
 		t.Fatal("a file of the recovery words was written")
