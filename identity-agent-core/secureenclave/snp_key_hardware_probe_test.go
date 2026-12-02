@@ -15,8 +15,10 @@ import (
 // can show what it derives from them. This probe asks the firmware for keys
 // under several field selections and prints, for each, the STATUS, whether the
 // reserved bytes 04h–1Fh were zero, and a SHA-256 digest of DERIVED_KEY. It
-// never prints a key. Comparing digests between runs shows which launch facts
-// each selection is bound to.
+// never prints a key. It also prints the report's public fields that are
+// mixed into a key or describe the launch (measurement, policy, VMPL, signing
+// key, host data, ID key digest and the firmware levels), so that a difference
+// between two runs can be attributed.
 //
 // It is a test behind the snphardware build tag, so it is in no binary this
 // repository builds and never runs in the ordinary suite. To run it, build the
@@ -42,6 +44,10 @@ func TestFirmwareKeySelectionsOnThisProcessor(t *testing.T) {
 	committedTCB := binary.LittleEndian.Uint64(report[0x1E0:])
 	t.Logf("measurement   %s", hex.EncodeToString(report[offMeasurement:offMeasurement+MeasurementSize]))
 	t.Logf("policy        %#x", binary.LittleEndian.Uint64(report[offPolicy:]))
+	t.Logf("vmpl          %d", binary.LittleEndian.Uint32(report[0x30:]))
+	t.Logf("signing key   %d (0 VCEK, 1 VLEK, 7 none)", (binary.LittleEndian.Uint32(report[offSignerInfo:])>>2)&7)
+	t.Logf("host data     %s", hex.EncodeToString(report[offHostData:offHostData+32]))
+	t.Logf("id key digest %s", hex.EncodeToString(report[0xE0:0x110]))
 	t.Logf("current tcb   %#016x", binary.LittleEndian.Uint64(report[0x38:]))
 	t.Logf("reported tcb  %#016x", binary.LittleEndian.Uint64(report[offReportedTCB:]))
 	t.Logf("committed tcb %#016x", committedTCB)
