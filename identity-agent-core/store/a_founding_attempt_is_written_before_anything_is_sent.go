@@ -74,6 +74,12 @@ type FoundingAttempt struct {
 	Error     string `json:"error,omitempty"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
+
+	// UncheckedMeasurement is the measurement a development build accepted
+	// the machine at without its being on any list, in hex, on the answer to
+	// the request that checked the offer. Never set in a production build,
+	// and not kept.
+	UncheckedMeasurement string `json:"unchecked_measurement,omitempty"`
 }
 
 const attemptColumns = `attempt_id, exchange_id, machine_url, claimer_aid, owner_aid, kind, params, offer,

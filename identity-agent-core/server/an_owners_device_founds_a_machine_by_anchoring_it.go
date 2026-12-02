@@ -521,6 +521,7 @@ func (s *CoreServer) takeTheOffer(a *store.FoundingAttempt, params attemptParams
 	} else if err != nil {
 		return refuse(reasonAttestationRefused, "%v", err)
 	}
+	a.UncheckedMeasurement = measurementNotChecked(offer.Attestation, accept)
 	raw, _ := json.Marshal(offer)
 	a.Offer, a.ExchangeID, a.State = string(raw), offer.ExchangeID, store.AttemptOffered
 	return nil
