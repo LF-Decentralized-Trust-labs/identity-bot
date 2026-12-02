@@ -94,6 +94,15 @@ func checkTheReport(attestationB64 string, wantReportData []byte, acceptableMeas
 		return nil, refuseReport("debug_allowed", fmt.Errorf("this box was started in a state where whoever runs the hardware can "+
 			"read its memory, so nothing it holds would be private"))
 	}
+	if buildmode.IsDev() && !report.DebugAllowed() {
+		// A development owner founds only on a machine launched for
+		// development, whose report carries the debug marker: a development
+		// root report always does, and a machine on real hardware is launched
+		// with it for development and never for production. So neither realm's
+		// owner founds on, or restores onto, the other's machine.
+		return nil, refuseReport("launched_as_production", fmt.Errorf("this machine was launched as production; "+
+			"a development build founds on, or restores onto, only a machine launched for development"))
+	}
 	if report.DebugAllowed() && buildmode.IsDev() {
 		// A development owner adopts a debug-attested box on purpose. The AMD KDS
 		// chain check below still runs, so this remains a real sealed machine —
@@ -154,9 +163,10 @@ func checkTheReport(attestationB64 string, wantReportData []byte, acceptableMeas
 		return nil, refuseReport("attestation_chain_invalid", fmt.Errorf("this box's proof did not come from the AMD part it names: %w", err))
 	}
 	if buildmode.IsDev() {
-		// Development only. The development root's key is public in the
-		// source, so a development owner already accepts a report anybody can
-		// produce. A report that root signed must therefore carry the
+		// Development only, and only for a report carrying the debug marker
+		// (refused above otherwise). The development root's key is public in
+		// the source, so a development owner already accepts a report anybody
+		// can produce. A report that root signed must therefore carry the
 		// development measurement, and nothing else. A report that chained to
 		// the hardware vendor is accepted at any measurement: that gives up
 		// nothing the public development key has not already given up, and it
