@@ -329,6 +329,12 @@ Environment=TRUST_FORWARDED_HEADERS=1
 Environment=AGENT_SEALED_INSTANCE_INGRESS=1
 Environment="AGENT_BUILD_NAME=__BUILD_NAME__"
 Environment="IDENTITY_AGENT_ENTITY_TYPE=__ENTITY_TYPE__"
+# Every sealed image is a machine that has, or waits for, an owner: it makes its
+# own root seed the first time it starts, and takes no recovery words. The core
+# never guesses its kind of device; without this line a fresh instance starts
+# as a front end only and one that holds a seed refuses to start
+# (docs/key-management.md).
+Environment=IDENTITY_AGENT_DEVICE_KIND=machine
 # Plug-ins live on the encrypted state volume, not in this image.
 #
 # A sealed instance is meant to be the same thing as the computer in front of
