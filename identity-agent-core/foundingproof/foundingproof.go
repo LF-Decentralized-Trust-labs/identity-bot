@@ -93,7 +93,8 @@ type Inputs struct {
 // machine holds, so it is refused as soon as it is handed to the machine
 // (archive_not_eligible), and one made before
 // it is refused when the machine reads the witnessed log, whose events beyond
-// the archive name keys the archive's seed does not make. Every other restore
+// the archive hand the keys to their new holders (keys_moved_since_this_backup).
+// Every other restore
 // gives no evidence, so the second case is refused there. The route that
 // would reach it, in which the owners sign the rotation that names the new
 // machine's key, is not built. The evidence and its check are kept so that

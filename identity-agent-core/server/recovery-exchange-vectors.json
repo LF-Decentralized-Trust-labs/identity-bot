@@ -397,6 +397,20 @@
       "key": "Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
     },
     {
+      "name": "refused keys_moved_since_this_backup",
+      "fields": {
+        "code": "keys_moved_since_this_backup",
+        "exchange_id": "Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4",
+        "identifier": "EIdentityOfTheVectorExchange00000000000000",
+        "nonce": "status-nonce",
+        "role": "restore_status",
+        "state": "refused"
+      },
+      "text": "{\"code\":\"keys_moved_since_this_backup\",\"exchange_id\":\"Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4\",\"identifier\":\"EIdentityOfTheVectorExchange00000000000000\",\"nonce\":\"status-nonce\",\"role\":\"restore_status\",\"state\":\"refused\"}",
+      "signature": "0BCtTOKqu6qJXoop3J-acJ28yLbUXmhSK1IonnCBObhWX-6vqzCXLej3AKzKksqi78pA-I1pF-He3ZJB-WcOu3UG",
+      "key": "Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
+    },
+    {
       "name": "refused cannot_open",
       "fields": {
         "code": "cannot_open",

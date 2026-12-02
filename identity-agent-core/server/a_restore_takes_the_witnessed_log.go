@@ -342,6 +342,9 @@ func witnessThresholdOfRecords(records []map[string]interface{}) int {
 // signer's own (identitySigningSeedFrom).
 func (s *CoreServer) keysAreThisSeeds(identity *store.IdentityState, beyond []map[string]interface{}, seeds [][]byte) error {
 	gen := identity.KeyGeneration
+	// handedOverAt is the place of a rotation beyond the backup that named the
+	// seed's next key beside keys of other holders: the start of a hand-over.
+	handedOverAt := -1
 	for _, rec := range beyond {
 		ev := eventOf(rec)
 		if !ev.establishment() {
@@ -358,6 +361,15 @@ func (s *CoreServer) keysAreThisSeeds(identity *store.IdentityState, beyond []ma
 				ours = true
 				break
 			}
+		}
+		if ours && len(ev.K) > 1 && handedOverAt < 0 {
+			handedOverAt = ev.sn()
+		}
+		if !ours && handedOverAt >= 0 {
+			// Not duplicity: the keys this seed made were handed to other
+			// holders after the backup, by a rotation the seed's own next key
+			// signed.
+			return &recovery.ErrKeysMovedSinceBackup{At: handedOverAt}
 		}
 		if !ours {
 			return &recovery.ErrDuplicitousHistory{Duplicity: recovery.Duplicity{At: ev.sn(), Rival: ev.raw,

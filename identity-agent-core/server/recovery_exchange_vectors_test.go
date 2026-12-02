@@ -268,6 +268,7 @@ func computeRecoveryExchangeVectors() (rxVectors, error) {
 		{restoreStateRefused, "abandoned", header.IdentityAID}, {restoreStateRefused, "interrupted", header.IdentityAID},
 		{restoreStateRefused, "machine_holds_an_identity", header.IdentityAID},
 		{restoreStateRefused, "no_witnesses", header.IdentityAID}, {restoreStateRefused, "more_than_one_key", header.IdentityAID},
+		{restoreStateRefused, "keys_moved_since_this_backup", header.IdentityAID},
 		{restoreStateRefused, "cannot_open", header.IdentityAID},
 		{restoreStateRestoring, "duplicity", header.IdentityAID},
 		{restoreStateUnknown, "", ""},

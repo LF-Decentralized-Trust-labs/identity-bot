@@ -905,11 +905,14 @@ func witnessedLogRefusal(err error) error {
 	var waiting *recovery.ErrWaitingForWitnesses
 	var owned *recovery.ErrOwnershipChangedSinceBackup
 	var dup *recovery.ErrDuplicitousHistory
+	var keysMoved *recovery.ErrKeysMovedSinceBackup
 	switch {
 	case errors.As(err, &waiting):
 		return refusedAs("witnesses_unreachable", "%v", err)
 	case errors.As(err, &owned):
 		return refusedAs("ownership_changed", "%v", err)
+	case errors.As(err, &keysMoved):
+		return refusedAs("keys_moved_since_this_backup", "%v", err)
 	case errors.As(err, &dup):
 		return refusedAs("duplicity", "%v", err)
 	}

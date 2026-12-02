@@ -66,6 +66,23 @@ func (e *ErrOwnershipChangedSinceBackup) Error() string {
 		"Restore a backup made after that event", e.At, e.Digest)
 }
 
+// ErrKeysMovedSinceBackup refuses a restore whose identity's witnessed log,
+// after the backup, hands the keys its seed made to other holders: a rotation
+// that names the seed's next key beside keys the seed does not make, and an
+// establishment event after it that names only theirs. Nothing duplicitous
+// happened; the identity's keys moved after the backup was made, so a machine
+// restoring this archive cannot hold them. The identity is restored by its
+// new holders, not from this archive.
+type ErrKeysMovedSinceBackup struct {
+	At int `json:"at"`
+}
+
+func (e *ErrKeysMovedSinceBackup) Error() string {
+	return fmt.Sprintf("this identity's keys were handed to other holders after this backup was made (its key "+
+		"log moved them at %d), so this machine cannot hold them. A restore from this backup cannot bring the "+
+		"identity back; its owners restore it, by a restore they sign, which is not yet built", e.At)
+}
+
 // ErrRestoreCannotFinish refuses for good a restore whose identity's
 // witnesses cannot be found in enough number ever to answer. It is final, not
 // a wait: the person abandons the restore (Service.Abandon).
@@ -275,7 +292,8 @@ func isARefusal(err error) bool {
 	var owned *ErrOwnershipChangedSinceBackup
 	var cannot *ErrRestoreCannotFinish
 	var moved *ErrLogNotAsApproved
-	return errors.As(err, &owned) || errors.As(err, &cannot) || errors.As(err, &moved) ||
+	var keysMoved *ErrKeysMovedSinceBackup
+	return errors.As(err, &owned) || errors.As(err, &cannot) || errors.As(err, &moved) || errors.As(err, &keysMoved) ||
 		errors.Is(err, ErrKeyNotHeldHere) || errors.Is(err, ErrIdentityNotHeld)
 }
 

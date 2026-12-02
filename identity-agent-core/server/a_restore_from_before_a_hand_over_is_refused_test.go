@@ -74,9 +74,9 @@ func (w *aCheckWorld) handsItsKeysToAnOwner(t *testing.T) {
 // does not hold, and could make no recovery rotation. The key state passes
 // the checks a restore that goes live makes of it (one key, witnesses, owned
 // by the approver), and the device approves. The machine refuses when it
-// reads the witnessed log: the events beyond the archive name keys the
-// archive's seed does not make. Nothing is imported, and the fresh machine is
-// left exactly as it began.
+// reads the witnessed log, whose events beyond the archive hand the seed's
+// keys to the owner: keys_moved_since_this_backup, not duplicity. Nothing is
+// imported, and the fresh machine is left exactly as it began.
 func TestARestoreFromBeforeAHandOverIsRefusedAndLeavesTheMachineAsItBegan(t *testing.T) {
 	w := aCheckOfABackup(t)
 	w.handsItsKeysToAnOwner(t)
@@ -90,14 +90,8 @@ func TestARestoreFromBeforeAHandOverIsRefusedAndLeavesTheMachineAsItBegan(t *tes
 	code, id := w.begun(t)
 	w.approveRestore(t, code, false)
 	state, refusal := w.settledLive(t, id)
-	t.Logf("the restore ended %s (%s)", state, refusal)
-	if state != restoreStateRefused {
-		t.Fatalf("a restore from before a hand-over ended %s (%s)", state, refusal)
-	}
-	for _, passed := range []string{"no_witnesses", "more_than_one_key", "not_owned"} {
-		if refusal == passed {
-			t.Fatalf("refused %s, a check the identity's key state passes", refusal)
-		}
+	if state != restoreStateRefused || refusal != "keys_moved_since_this_backup" {
+		t.Fatalf("a restore from before a hand-over ended %s (%s), want refused (keys_moved_since_this_backup)", state, refusal)
 	}
 	if held, err := w.fresh.DataStore.GetIdentity(); err != nil || held != nil {
 		t.Fatalf("the fresh machine holds %+v (%v)", held, err)

@@ -254,9 +254,12 @@ func restoreRefusalOf(err error) *restoreRefusal {
 	var dup *recovery.ErrDuplicitousHistory
 	var moved *recovery.ErrLogNotAsApproved
 	var puttingBack *recovery.ErrPuttingBack
+	var keysMoved *recovery.ErrKeysMovedSinceBackup
 	switch {
 	case errors.As(err, &rr):
 		return rr
+	case errors.As(err, &keysMoved):
+		return refusedAs("keys_moved_since_this_backup", "%v", err)
 	case errors.As(err, &puttingBack):
 		return refusedAs(puttingBack.Code, "%v", err)
 	case errors.Is(err, recovery.ErrMachineHoldsAnIdentity):

@@ -857,8 +857,8 @@ Each says which kind it is.
   any route.** The second case of decision 3 is accepted only with the evidence of a restore an
   owner approved, and that restore refuses such an identity before it writes anything: an archive
   made after the hand-over is not eligible (`archive_not_eligible`), and one made before it is
-  refused when the machine reads the witnessed log, whose events beyond the archive name keys the
-  archive's seed does not make. An earlier form of this decision accepted such an identity on any
+  refused when the machine reads the witnessed log, whose events beyond the archive hand the keys
+  to their new holders (`keys_moved_since_this_backup`). An earlier form of this decision accepted such an identity on any
   restore onto a machine, on its log alone. *A fix is known and not built:* a restore in which the
   owners sign the rotation that names the new machine's key, which gives decision 3 its evidence.
 - **A restored Identity Agent witnesses with the witnessing key it had before, and its log signer

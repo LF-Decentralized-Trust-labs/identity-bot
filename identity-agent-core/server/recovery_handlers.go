@@ -403,10 +403,15 @@ func (s *CoreServer) handleRecoveryActivate(w http.ResponseWriter, r *http.Reque
 		}
 		var owned *recovery.ErrOwnershipChangedSinceBackup
 		var cannot *recovery.ErrRestoreCannotFinish
+		var keysMoved *recovery.ErrKeysMovedSinceBackup
 		switch {
 		case errors.As(err, &owned):
 			jsonreply.Write(w, status, map[string]any{"error": "Ownership changed after this backup",
 				"details": err.Error(), "ownership_changed": owned})
+			return
+		case errors.As(err, &keysMoved):
+			jsonreply.Write(w, status, map[string]any{"error": "Keys moved since this backup",
+				"code": "keys_moved_since_this_backup", "details": err.Error(), "keys_moved_since_this_backup": keysMoved})
 			return
 		case errors.As(err, &cannot):
 			jsonreply.Write(w, status, map[string]any{"error": "This restore cannot finish here",
@@ -883,7 +888,8 @@ func statusForActivateError(err error) int {
 		return http.StatusConflict
 	case *recovery.ErrNotAuthenticated:
 		return http.StatusForbidden
-	case *recovery.ErrDuplicitousHistory, *recovery.ErrOwnershipChangedSinceBackup, *recovery.ErrRestoreCannotFinish:
+	case *recovery.ErrDuplicitousHistory, *recovery.ErrOwnershipChangedSinceBackup, *recovery.ErrRestoreCannotFinish,
+		*recovery.ErrKeysMovedSinceBackup:
 		return http.StatusConflict
 	case *recovery.ErrWaitingForWitnesses:
 		return http.StatusServiceUnavailable

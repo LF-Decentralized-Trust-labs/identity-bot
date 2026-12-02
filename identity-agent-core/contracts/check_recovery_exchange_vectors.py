@@ -57,7 +57,7 @@ MACHINE_CODES = {
     "not_owned", "log_not_as_approved", "ciphertext_mismatch", "sealed_key_mismatch", "archive_damaged",
     "not_this_identity", "writer_key_not_derived", "seed_does_not_match_log", "duplicity", "no_room",
     "interrupted", "internal", "check_machine_spent", "restore_by_approval_only", "abandoned",
-    "machine_holds_an_identity", "no_witnesses", "more_than_one_key",
+    "machine_holds_an_identity", "no_witnesses", "more_than_one_key", "keys_moved_since_this_backup",
 }
 # The codes a device refuses with, any of which a decline can carry; they
 # reach an answer about an exchange only as refused.
