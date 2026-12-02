@@ -5514,9 +5514,8 @@ func writeError(w http.ResponseWriter, status int, errMsg string, details string
 // empty when it is not one of the refusals that carry a code. The sentences in
 // a body can be reworded; the codes cannot.
 //
-// The backup package is asked first, because a refusal of its own wrapped in
-// one of the recovery package's — the words refusal at activation wraps
-// whatever the archive refused with — must be named by its own code.
+// The backup package is asked first, so a refusal of its own is named by its
+// own code even where one of the recovery package's is wrapped around it.
 func refusalCode(err error) string {
 	if code := backup.RefusalCode(err); code != "" {
 		return code

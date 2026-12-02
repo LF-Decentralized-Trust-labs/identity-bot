@@ -125,6 +125,12 @@ type ContactPairwiseExpectation struct {
 	PairwisePublicKey string `json:"pairwise_public_key,omitempty"`
 }
 
+// ErrIncrementalBackup refuses an archive that holds only what changed since
+// the last one. Restoring it alone would quietly leave out everything that did
+// not change.
+var ErrIncrementalBackup = errors.New(
+	"this archive is an incremental backup and cannot be restored on its own")
+
 // RestoreFromArchive decrypts a .iab with the seed, validates Blake3 section digests,
 // and parses identity/contacts payloads.
 func RestoreFromArchive(data []byte, req OpenRequest) (*RestoredPayload, error) {
@@ -173,10 +179,9 @@ func RestoreFromArchive(data []byte, req OpenRequest) (*RestoredPayload, error) 
 	// partial one can go and find the full snapshot it extends. Somebody handed
 	// a quietly incomplete restore finds out months later, if ever.
 	if !manifest.SelfSufficient && manifest.SnapshotType == backup.SnapshotDelta {
-		return nil, fmt.Errorf(
-			"this archive is an incremental backup and cannot be restored on its own: "+
-				"it holds only what changed, taken %s. Restore the most recent FULL "+
-				"backup instead", manifest.CreatedAt)
+		return nil, fmt.Errorf("%w: it holds only what changed, taken %s. "+
+			"Restore the most recent FULL backup instead",
+			ErrIncrementalBackup, manifest.CreatedAt)
 	}
 
 	out := &RestoredPayload{
@@ -244,7 +249,7 @@ func checkWhoWroteIt(data []byte, req OpenRequest) error {
 	seed := req.BIP39Seed
 	if len(seed) == 0 && req.Mnemonic != "" {
 		if seed, err = backup.MnemonicToBIP39Seed(req.Mnemonic, ""); err != nil {
-			return err
+			return &ErrWordsDoNotOpen{Err: err}
 		}
 	}
 
