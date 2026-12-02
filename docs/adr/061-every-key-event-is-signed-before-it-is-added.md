@@ -1189,6 +1189,8 @@ ADR-029 Amendment 10 states the rule, the three kinds of device, the three acts 
 
 **Section 3.** A founding committed through prepare and commit is refused with `seed_does_not_make_this_key`, and nothing is kept, where the stored seed does not derive the key the founding names and the key it commits to. So the front end hands the seed over before it founds, and stops on any answer but a success. On a person's device a rotation is refused the same way unless the stored seed derives the key it reveals and the key it commits to.
 
+**Amendment 1** said a recovery phrase is 12 words for a new identity. A new identity is now founded on 24 words, and a 12-word phrase of an identity already founded stays valid. The length is held to 24 in one place: on a person's device a founding is refused with `a_new_identity_needs_24_words` when the phrase the core holds is not 24 words. Wherever a phrase is read (a handover, a backup, a recovery) it is 12 or 24 words with a valid checksum, as before, and the client library's generator makes 24 by default.
+
 **Section 5** still holds as written. A core that holds a different seed, or none, cannot add a key of its own to an event. It now also records no identity.
 
 **Section 10, recovery, step 3.** The front end hands the phrase's seed to its new core before it installs the log. `POST /api/identity/restore` verifies the whole chain as before, and then records the identity only where the stored seed makes the key the log puts in force.

@@ -7,9 +7,12 @@ same client code makes keys, and the same core derives them.
 ## The recovery phrase is the root of a person's identity
 
 The BIP39 recovery phrase made at onboarding, and shown to the person to write
-down, is the only secret a person must safeguard. It is 12 words (BIP39, 128
-bits of entropy) for a new identity, and a 24-word phrase from an earlier
-identity stays valid. Exactly those two lengths are accepted, and a phrase is
+down, is the only secret a person must safeguard. It is 24 words (BIP39, 256
+bits of entropy) for a new identity: on a person's device a founding is
+refused (`a_new_identity_needs_24_words`) when the phrase the core holds is
+any other length. A 12-word phrase of an identity already founded stays
+valid, and hands its seed over, backs up and recovers as before. Exactly
+those two lengths are read, and a phrase is
 checked against BIP39's word list and its checksum before anything is derived
 from it, in the client and in the core. Words that fail are answered
 `not_a_recovery_phrase`: a mistyped phrase is told apart from a phrase that is
@@ -101,9 +104,15 @@ On a machine that waits to be owned one more case is accepted: the identity's
 key log shows the seed made every key from the founding up to a rotation,
 signed by the seed's next key, that handed the keys to the owners' devices.
 
-On a person's device a rotation is refused, by the same code, unless the
-stored seed derives the key it reveals and the key it commits to. So the
-identity's keys stay the words' keys after founding.
+On a person's device every later establishment event is held to the seed
+too, by the same code: it is added to the identity's key log only if the
+stored seed derives every key it names and the key it commits to. That is
+checked where events are saved, so it holds for every route an event can come
+by (an event the front end commits, a rotation the core builds, a recovery's
+rotation, an event stored as given, a log taken from the witnesses). The
+identity record then moves only to a key its own stored log names. A restore
+onto a device that already holds the identity takes neither its record nor
+its key log from the archive.
 
 **Moving an identity to a new recovery phrase is not offered.** The move as
 designed (ADR-061 section 10) finishes without changing the seed the core
@@ -133,6 +142,7 @@ limit that has a known fix, not yet built.
   holds a seed it refuses to hold words that do not make it. A front end that
   showed one phrase and handed over the seed of another is caught at
   founding.
+- A backup never carries the words a device holds, and a restore writes none.
 - No route returns the root seed.
 
 *A fix is known and not built:* recovery and export take the 64-byte seed
