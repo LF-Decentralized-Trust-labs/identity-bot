@@ -560,8 +560,9 @@ Every route an identity arrives by writes through it: a founding the front end s
 the core signs, a machine founded by an exchange, a restore (including the identity row a restored
 database carries, which is copied through the same function or not at all), and a log installed
 from the witnesses. A refusal carries `seed_does_not_make_this_key` and saves nothing. Any other
-write only updates the record that is there and cannot change its identifier. A test fails the
-build if any other code writes the identity table.
+write only updates the record that is there and cannot change its identifier, and a restore that
+is put back removes the record it wrote. A test fails the build if any other code writes the
+identity table.
 
 The restore's own early check refuses each case it used to pass unchecked: an archive whose
 payload names no identity while its database holds one, an identity with no key, an identity with
