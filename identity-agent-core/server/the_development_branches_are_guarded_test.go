@@ -21,8 +21,8 @@ import (
 // any reference to the development attestation root (VerifyDevSNPReport,
 // DevAttestationReport, GenerateDevSNPReport) or the development measurement
 // (DevMeasurement), called or passed as a value; any assignment of the
-// unchecked-measurement flag (measurementNotChecked =, or a field or composite
-// literal set to true); a return of true in its place; the development owner's
+// unchecked-measurement flag (measurementNotChecked =, a new one made true with
+// := or var, or a field or composite literal set to true); a return of true in its place; the development owner's
 // refusal of a machine launched as production (launched_as_production); and
 // every string literal saying DEVELOPMENT BUILD. Each must be inside an if
 // that requires buildmode.IsDev(), or after an if in the same block that
@@ -105,6 +105,17 @@ func isADevelopmentStep(n ast.Node, ancestors []ast.Node) bool {
 			}
 		}
 	case *ast.AssignStmt:
+		if n.Tok == token.DEFINE {
+			// A new flag set to true where it is made counts; one made from
+			// what a check answered does not.
+			for i, lhs := range n.Lhs {
+				if id, ok := lhs.(*ast.Ident); ok && id.Name == "measurementNotChecked" &&
+					i < len(n.Rhs) && len(n.Lhs) == len(n.Rhs) && isTrue(n.Rhs[i]) {
+					return true
+				}
+			}
+			return false
+		}
 		if n.Tok != token.ASSIGN {
 			return false
 		}
@@ -114,6 +125,12 @@ func isADevelopmentStep(n ast.Node, ancestors []ast.Node) bool {
 			}
 			if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "MeasurementNotChecked" &&
 				i < len(n.Rhs) && isTrue(n.Rhs[i]) {
+				return true
+			}
+		}
+	case *ast.ValueSpec:
+		for i, name := range n.Names {
+			if name.Name == "measurementNotChecked" && i < len(n.Values) && isTrue(n.Values[i]) {
 				return true
 			}
 		}
