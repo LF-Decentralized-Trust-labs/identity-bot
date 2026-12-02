@@ -3,6 +3,9 @@ package secureenclave
 import (
 	"encoding/binary"
 	"fmt"
+	"log"
+	"strings"
+	"sync"
 	"unsafe"
 )
 
@@ -215,10 +218,15 @@ func sealedKeyRequest() snpKeyRequest {
 // firmwareKeyFrom reads DERIVED_KEY out of a MSG_KEY_RSP payload, refusing any
 // answer that is not a key.
 //
-// Refused: a payload that is not exactly the 64 bytes of MSG_KEY_RSP; a
-// non-zero STATUS, when the firmware wrote no key; reserved bytes 04h–1Fh that
-// are not zero, which is not a response this layout describes; and an all-zero
-// key, which is the state of a buffer nothing wrote to.
+// STATUS and the 32 bytes at 20h decide. Refused: a payload that is not
+// exactly the 64 bytes of MSG_KEY_RSP; a non-zero STATUS, when the firmware
+// wrote no key; and an all-zero key, which is the state of a buffer nothing
+// wrote to.
+//
+// Bytes 04h–1Fh are "Reserved" in the specification, not "must be zero", so a
+// later firmware may define them. They are not read as part of the key and do
+// not refuse it; if any is non-zero, that is logged once per process, naming
+// the offsets and not the values.
 func firmwareKeyFrom(rsp []byte) ([]byte, error) {
 	if len(rsp) != keyRspSize {
 		return nil, fmt.Errorf("the firmware's key response is %d bytes, want %d", len(rsp), keyRspSize)
@@ -226,14 +234,35 @@ func firmwareKeyFrom(rsp []byte) ([]byte, error) {
 	if status := binary.LittleEndian.Uint32(rsp[keyRspStatusOffset:]); status != fwStatusSuccess {
 		return nil, fmt.Errorf("the firmware derived no key: %s", firmwareStatusText(status))
 	}
-	if !allZero(rsp[keyRspReservedFrom:keyRspKeyOffset]) {
-		return nil, fmt.Errorf("the firmware's key response has non-zero bytes where the specification reserves 04h to 1Fh, so it is not read as a key")
+	if set := nonZeroOffsets(rsp, keyRspReservedFrom, keyRspKeyOffset); len(set) > 0 {
+		reservedBytesNoted.Do(func() {
+			noteReservedBytes("the firmware's key response has non-zero bytes in its reserved range 04h-1Fh, at %s; the key at 20h is used as it is", strings.Join(set, ", "))
+		})
 	}
 	key := rsp[keyRspKeyOffset : keyRspKeyOffset+keyRspDerivedKeyLen]
 	if allZero(key) {
 		return nil, fmt.Errorf("the firmware returned an all-zero key, which is not a key")
 	}
 	return append([]byte(nil), key...), nil
+}
+
+// reservedBytesNoted makes the note on reserved bytes once per process, and
+// noteReservedBytes is where it goes; a test in this package reads it.
+var (
+	reservedBytesNoted sync.Once
+	noteReservedBytes  = log.Printf
+)
+
+// nonZeroOffsets names, in hex, the offsets in [from, to) whose byte is not
+// zero.
+func nonZeroOffsets(b []byte, from, to int) []string {
+	var set []string
+	for i := from; i < to; i++ {
+		if b[i] != 0 {
+			set = append(set, fmt.Sprintf("%02Xh", i))
+		}
+	}
+	return set
 }
 
 // firmwareStatusText names a STATUS code from tables 19 and 23.

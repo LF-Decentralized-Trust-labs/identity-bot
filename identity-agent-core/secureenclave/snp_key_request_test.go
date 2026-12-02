@@ -3,7 +3,9 @@ package secureenclave
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"unsafe"
 )
@@ -139,9 +141,42 @@ func TestTheKeyIsReadFromOffset20h(t *testing.T) {
 	}
 }
 
+// Bytes 04h–1Fh are reserved, not "must be zero". A response with some of them
+// set is still read for its key at 20h, and the offsets are noted once.
+func TestReservedBytesDoNotDecideTheKey(t *testing.T) {
+	key := counting(0x60)
+	rsp := keyResponse(0, key)
+	rsp[0x04], rsp[0x11], rsp[0x1F] = 0xFF, 0x01, 0x80
+
+	var notes []string
+	prev := noteReservedBytes
+	noteReservedBytes = func(format string, args ...any) { notes = append(notes, fmt.Sprintf(format, args...)) }
+	reservedBytesNoted = sync.Once{}
+	t.Cleanup(func() { noteReservedBytes = prev; reservedBytesNoted = sync.Once{} })
+
+	for range 2 {
+		got, err := firmwareKeyFrom(rsp)
+		if err != nil {
+			t.Fatalf("a response with reserved bytes set was refused: %v", err)
+		}
+		if !bytes.Equal(got, key) {
+			t.Fatalf("read %x, want the key at 20h %x", got, key)
+		}
+	}
+	if len(notes) != 1 {
+		t.Fatalf("noted %d times over two responses, want once: %q", len(notes), notes)
+	}
+	if !strings.Contains(notes[0], "04h, 11h, 1Fh") {
+		t.Errorf("the note does not name the offsets 04h, 11h and 1Fh: %q", notes[0])
+	}
+	if strings.Contains(notes[0], "ff") || strings.Contains(notes[0], "FF") {
+		t.Errorf("the note carries a value: %q", notes[0])
+	}
+}
+
 // A real key can begin with zero bytes. Only a key that is zero in all 32 bytes
-// at 20h is refused, so a key whose first four bytes are zero is read whole.
-func TestAKeyThatBeginsWithZerosIsAccepted(t *testing.T) {
+// at 20h is refused, so a key that begins with zero bytes is read whole.
+func TestAKeyThatBeginsWithZeroBytesIsAccepted(t *testing.T) {
 	key := counting(0x40)
 	copy(key[:4], []byte{0, 0, 0, 0})
 	rsp := keyResponse(0, key)
@@ -161,9 +196,6 @@ func TestAKeyThatBeginsWithZerosIsAccepted(t *testing.T) {
 func TestAMalformedKeyResponseIsRefused(t *testing.T) {
 	good := keyResponse(0, counting(1))
 
-	reserved := append([]byte(nil), good...)
-	reserved[0x1F] = 1
-
 	for _, c := range []struct {
 		name string
 		rsp  []byte
@@ -175,7 +207,6 @@ func TestAMalformedKeyResponseIsRefused(t *testing.T) {
 		{"invalid parameters", keyResponse(fwStatusInvalidParam, counting(1)), "0x16"},
 		{"invalid key selection", keyResponse(fwStatusInvalidKey, counting(1)), "0x27"},
 		{"another status", keyResponse(0x5, counting(1)), "0x5"},
-		{"reserved bytes set", reserved, "reserves"},
 		{"all-zero key", keyResponse(0, make([]byte, 32)), "all-zero"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
