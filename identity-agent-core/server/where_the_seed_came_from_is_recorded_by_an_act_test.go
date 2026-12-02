@@ -89,8 +89,11 @@ func TestARestoreNeverWritesTheRecordOfWhereTheSeedCameFrom(t *testing.T) {
 				}
 			}
 			raw, _ := theCopyKeptOnTheDevice(t, phone, "kept.iab")
+			// The archive says the seed is the device's own. The restore's own
+			// act never takes a record that says so, so if the archive's copy
+			// were written it would still be there afterwards.
 			archive := anArchiveRewrittenFrom(t, raw, func(sections map[string][]byte) {
-				sections[name] = []byte(secureenclave.SeedFromPhrase)
+				sections[name] = []byte(secureenclave.SeedIsDeviceLocal)
 			})
 			w := restoreThrough(t, phone, archive, sealTestMnemonic, nil)
 			if w.Code != http.StatusOK && !strings.Contains(w.Body.String(), "a restore does not write") {
