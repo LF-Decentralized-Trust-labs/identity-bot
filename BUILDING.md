@@ -125,6 +125,7 @@ The core reads its configuration from the environment:
 |---|---|---|
 | `PORT` | `5050` | The port it listens on. If it is taken, the core takes the next free one. |
 | `AGENT_DATA_DIR` | `./data` | Where the identity, its keys and its records are kept. |
+| `IDENTITY_AGENT_DEVICE_KIND` | unset | The kind of device this core runs on, which decides where its root seed may come from: `persons-device` (a person's own device, which takes the seed their recovery words make and never makes one), `machine` (a machine that has, or waits for, an owner, which makes its own seed the first time it starts) or `front-end` (a front end for an Identity Agent kept elsewhere, which holds no seed and founds nothing). Left unset, a core that holds nothing is a front end only, and a core that already holds a root seed or an identity does not start and says the kind is missing. See `docs/key-management.md`. |
 | `IA_RELAY_URL`, else `IA_DEV_RELAY_URL` | `http://127.0.0.1:8765` | The relay (a site's key registry in development) this agent uses. It is your own setting, so a call to exactly this address is allowed even when it is a local one. |
 | `IA_ALLOW_LOCAL_SITES` | unset | Set to `1` only to test against sites, Ask links or invites that live on this machine or your network. Left unset, the agent refuses to call any private, loopback or link-local address that a site, a scanned code, a credential or a pasted OOBI supplies, other than the relay above and the address of a contact you added. |
 

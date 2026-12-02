@@ -8,6 +8,7 @@
 **Amended:** 2026-11-30: an identity founded by an exchange derives its classical and post-quantum keys at its own index and through its founding salt (§1, §6), and its founding anchors only the owner seal, its messaging keyset being anchored by a later event (§5); a break-glass new root of an identity that has owners names a fresh owner identity for each, which anchors its founding, and the old root's owners are no longer the default (§3) (see ADR-087 Amendment 1)
 **Amended:** 2026-11-30: where an Identity Agent itself holds the key, it carries out section 10's recovery: it takes the witnessed log as section 9 combines copies, stops on duplicity, installs that log, and makes the recovery rotation itself from its tip (see "Amendment 2" at the end)
 **Amended:** 2026-12-01: the seed the phrase produces takes the place of a seed the core made for itself before it was handed over, while nothing depends on that seed (see "Amendment 3" at the end)
+**Amended:** 2026-12-01: a core records an identity only where the root seed it holds makes that identity's key, so the phrase's seed is handed over before a founding or a recovery; a person's device refuses a rotation its seed does not derive; the move to a new phrase is not offered (see "Amendment 4" at the end)
 **Amends:** ADR-044 (the paragraphs on rotations appended unsigned and on keys held by the app, and the sentence that signing is never split into a prepare and a commit), ADR-022 (how post-quantum pre-rotation is committed and revealed)
 **Relates to:** ADR-016 (Witness protocol), ADR-029 (Backing up without the recovery phrase), ADR-031 (Who witnesses what), ADR-037 (One KERI engine on every platform), ADR-039 (A backup is of an identity), ADR-049 (One signing form), ADR-060 (One accepted string per spelling)
 
@@ -1179,3 +1180,19 @@ Section 1 has every key come from the phrase. A core started with a relay named 
 Section 5 still holds as written: a core that holds a different seed, or none, cannot add a key of its own to an event, and no proof that the core holds the phrase's seed is needed to sign one. That is also why a founding succeeded on a core that had kept its own seed. What needs the core to hold the phrase's seed is everything the core derives by itself: the per-relationship keys, the sign-in keys, the credential vault's key, and the key that locks its backups.
 
 An identity founded before this, on a core that kept its own seed, has signing keys from the phrase and messaging keys the front end derived from the phrase and handed over (section 8). The keys its core derived by itself are from the core's own seed, and nothing yet moves them onto the phrase. *A fix is known and not built* (ADR-029 Amendment 9, the first limit).
+
+## Amendment 4 (2026-12-01): the core records an identity only where its seed makes the key
+
+ADR-029 Amendment 10 states the rule, the three kinds of device, the three acts by which a root seed reaches one, and every limit. It supersedes what Amendment 3 above says of a seed taking another's place: a person's device makes no seed, so there is none to replace. This amendment says what changes in this document.
+
+**Section 1.** Every key comes from the phrase because the core checks it. On a person's device the root seed the core stores is the seed the phrase produces, and an identity is recorded only where that seed derives the key the identity's newest establishment event names.
+
+**Section 3.** A founding committed through prepare and commit is refused with `seed_does_not_make_this_key`, and nothing is kept, where the stored seed does not derive the key the founding names and the key it commits to. So the front end hands the seed over before it founds, and stops on any answer but a success. On a person's device a rotation is refused the same way unless the stored seed derives the key it reveals and the key it commits to.
+
+**Section 5** still holds as written. A core that holds a different seed, or none, cannot add a key of its own to an event. It now also records no identity.
+
+**Section 10, recovery, step 3.** The front end hands the phrase's seed to its new core before it installs the log. `POST /api/identity/restore` verifies the whole chain as before, and then records the identity only where the stored seed makes the key the log puts in force.
+
+**Section 10, the move to a new phrase,** is not offered. The two rotations it describes finish without changing the seed the core stores, so afterwards the key in force would come from words that seed does not match, and the device could write no backup and could not be recovered. The client library answers "not offered", and a person's device refuses the first rotation. *A fix is known and not built:* the move redesigned so that the stored seed is replaced with it and every relationship is re-keyed.
+
+**Amendment 3's last paragraph.** An identity founded on a core that kept its own seed is not moved onto the phrase. *Accepted by design:* it is founded again (ADR-029 Amendment 10, the first limit).
