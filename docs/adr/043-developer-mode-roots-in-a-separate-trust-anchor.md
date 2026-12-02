@@ -188,7 +188,11 @@ development root, could not found on it at all. A development owner must be able
   sides, so a development owner refuses a production build however it was launched.
 
 **This is a fact of the binary.** Which of the two an owner does is decided by the build mode, which is
-fixed when the binary is built (section 1). No environment variable, setting, request field, data
-directory or database changes it, and the tests that pin this read the mode's own source and start a
-production core on a directory a development core wrote, with every related setting at its most
-permissive.
+fixed when the binary is built (section 1). No environment variable, setting or request field changes
+it. What a data directory or database holds does not change it either: anything a core kept between
+steps is checked again under the running build's own rules before it is acted on. A founding attempt
+kept part way has its machine's report checked again at every step after the offer, without the
+network, and in full, the vendor's chain included, immediately before the owner identity anchors the
+founding; one that no longer passes is refused before anything is sent to the machine. The tests that
+pin this read the mode's own source, and start a production core on a directory a development core
+wrote, with every related setting at its most permissive and founding attempts kept in every state.
