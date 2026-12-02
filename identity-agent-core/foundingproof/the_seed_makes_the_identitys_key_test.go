@@ -199,6 +199,23 @@ func TestARotationAwayThatTheSeedDidNotSignIsNotAHandOver(t *testing.T) {
 	mustRefuse(t, "a rotation away the seed's key did not sign", p, err)
 }
 
+// A rotation that names the seed's next key beside an owner's, and that only
+// the owner signed, is not a hand-over the seed's key made: the machine did
+// not take part in it. It proves nothing, whether the log's own verification
+// or the proof's check of the signature is what refuses it.
+func TestAHandOverTheSeedsKeyDidNotSignProvesNothing(t *testing.T) {
+	seed := seedOf(15)
+	chain, owner := foundingprooftest.Of(seed), foundingprooftest.Of(seedOf(16))
+	o0, _ := owner.Key(0)
+	o1, _ := owner.Key(1)
+	l := foundingprooftest.Founded(chain, false).Rotate(
+		[]string{chain.Public(1), owner.Public(0)}, []string{owner.Commitment(1)}, 1,
+		foundingprooftest.Signature{Seed: o0, At: 1, CurrentOnly: true}).
+		Rotate([]string{owner.Public(1)}, []string{owner.Commitment(2)}, 1, foundingprooftest.Signature{Seed: o1, At: 0})
+	p, err := check(devicekind.Machine, seed, l, ownkeys.Path{})
+	mustRefuse(t, "a hand-over the seed's key did not sign", p, err)
+}
+
 // The seed must have made the identity from its founding to the hand-over. A
 // log founded by somebody else's key, which then rotated to this seed's key
 // before the keys went to owners, is not this machine's identity: holding one
