@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
 import '../config/agent_config.dart';
+import '../crypto/bip39.dart';
 import 'profile_scope.dart';
 import 'root_seed_handoff.dart';
 import 'the_owner_at_this_computer.dart';
@@ -124,6 +125,11 @@ class CorePhraseHolder implements PhraseHolder {
         'PUT', '', {'phrase': phrase, if (replacing) 'replace': true});
     if (r.statusCode == 409 && _carries(r, ADifferentPhraseIsHeld.code)) {
       throw const ADifferentPhraseIsHeld();
+    }
+    // Words the core does not hold as a phrase: twelve an earlier version
+    // made, or words that are not a phrase at all. Said as what they are.
+    if (_carries(r, NotARecoveryPhrase.code)) {
+      throw NotARecoveryPhrase.of(phrase.split(' '));
     }
     if (r.statusCode != 200 && r.statusCode != 201) {
       throw StateError('the core did not take the recovery phrase '
@@ -290,6 +296,10 @@ class SecureKeyStore {
   /// leaving the original exactly where it was, when the core did not take it
   /// or holds a different phrase. Throws [RootSeedRefused] when this computer
   /// cannot protect the phrase: the old copy is not served in its place.
+  /// Throws [AnEarlierVersionsTwelveWords] where the old copy is the 12 words
+  /// an earlier version made, which this version does not read, and
+  /// [NotARecoveryPhrase] where it is no phrase at all: in both the original
+  /// stays where it was.
   ///
   /// [hasMnemonic] runs it (apps ask that at startup), and so does every [loadMnemonic].
   static Future<bool> migrateLegacyMnemonic() async {

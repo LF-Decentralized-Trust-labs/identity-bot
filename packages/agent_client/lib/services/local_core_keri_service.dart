@@ -65,6 +65,19 @@ class MovingToANewPhraseIsNotOffered implements Exception {
       'recovered';
 }
 
+/// A move to a new recovery phrase that an earlier version began, and whose
+/// first step is in the identity's log, is not finished by this version. The
+/// new phrase's keys control the identity, this device's Identity Agent holds
+/// the old phrase's seed, and so this device signs nothing more for the
+/// identity. The phrase moved to is kept: the identity is recovered with it.
+class AMoveAnEarlierVersionBeganIsNotFinished implements Exception {
+  @override
+  String toString() => 'an earlier version began moving this identity to a new '
+      'recovery phrase, and the new phrase\'s keys now control it. This version '
+      'does not finish the move, and this device cannot sign for the identity: '
+      'recover it with the new phrase';
+}
+
 /// Whether the move to a new recovery phrase is offered. It is not: see
 /// [LocalCoreKeriService.moveToANewPhrase]. Nothing turns it on. It is a
 /// variable so that the move's own steps stay compiled and analysed until the
@@ -566,11 +579,47 @@ class LocalCoreKeriService extends KeriService {
     return g;
   }
 
-  /// Finishes a move to a new phrase under way, before anything is signed.
+  /// Settles a move to a new phrase under way, before anything is signed.
+  ///
+  /// Where the move is offered it is finished. It is not offered
+  /// ([movingToANewPhraseIsOffered]), so a move an earlier version kept is
+  /// settled here instead, and never left to refuse every signing for good:
+  ///
+  ///   - Its first step is not in the identity's log: the phrase in force
+  ///     still controls the identity, and its core's seed still makes the key.
+  ///     The move is dropped (the phrase kept to move to is forgotten) and the
+  ///     identity signs as it did. Nothing it signed is lost: a first step
+  ///     signed and never committed is refused by the core, as any event its
+  ///     seed does not make, and is let go as any refused event is.
+  ///   - Its first step is in the log: the new phrase's keys control the
+  ///     identity, and this device's core, whose seed is the old phrase's,
+  ///     signs nothing more for it. The phrase moved to is kept, since it is
+  ///     what controls the identity, and [AMoveAnEarlierVersionBeganIsNotFinished]
+  ///     says so.
   Future<void> _finishAnyMoveUnderWay() async {
-    if (await SecureKeyStore.loadPhraseMovingTo() != null) {
+    final words = await SecureKeyStore.loadPhraseMovingTo();
+    if (words == null) return;
+    if (movingToANewPhraseIsOffered) {
       await finishMovingToANewPhrase();
+      return;
     }
+    final old = await SecureKeyStore.loadMnemonic();
+    if (old == null) {
+      throw Exception('No identity keys found in secure storage.');
+    }
+    final oldSeed = Bip39.mnemonicToSeed(old);
+    try {
+      final state = await _keyState(oldSeed);
+      if (!state.movingToThisPhrase) {
+        await SecureKeyStore.clearPhraseMovingTo();
+        return;
+      }
+    } on TheKeyInForceIsNotThisPhrases {
+      // The old phrase's keys are no longer in force.
+    } finally {
+      oldSeed.fillRange(0, oldSeed.length, 0);
+    }
+    throw AMoveAnEarlierVersionBeganIsNotFinished();
   }
 
   @override

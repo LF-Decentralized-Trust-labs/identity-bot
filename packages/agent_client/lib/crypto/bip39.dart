@@ -16,6 +16,28 @@ class NotARecoveryPhrase implements Exception {
 
   @override
   String toString() => 'These words are not a recovery phrase: check each word and their order.';
+
+  /// The refusal for [words]: [AnEarlierVersionsTwelveWords] where they are
+  /// twelve words whose checksum matches, and this one otherwise.
+  static NotARecoveryPhrase of(List<String> words) =>
+      Bip39.isAnEarlierVersionsTwelveWords(words)
+          ? const AnEarlierVersionsTwelveWords()
+          : const NotARecoveryPhrase();
+}
+
+/// Twelve words of the BIP39 list whose checksum matches: a recovery phrase
+/// as an earlier version made one. This version reads only 24 words, so
+/// nothing is derived from them, and an identity founded on them is founded
+/// again on 24. They are not mistyped, and the person is not told to check
+/// them.
+class AnEarlierVersionsTwelveWords extends NotARecoveryPhrase {
+  const AnEarlierVersionsTwelveWords();
+
+  @override
+  String toString() =>
+      'These are the 12 recovery words an earlier version made. This version '
+      'reads only 24-word recovery phrases, so nothing is opened or signed with '
+      'them here: the identity is founded again on 24 words.';
 }
 
 class Bip39 {
@@ -70,15 +92,15 @@ class Bip39 {
   ///
   /// The phrase is checked against the word list and its checksum first, and
   /// [NotARecoveryPhrase] is thrown where it fails, before anything is derived.
-  /// PBKDF2 makes a seed from any string at all, so twenty-four words that are
-  /// not a phrase (one mistyped, one out of place) used to be taken as a valid
-  /// phrase that happened to be the wrong one.
+  /// PBKDF2 makes a seed from any string at all, so words that are not a
+  /// phrase (one mistyped, one out of place) would otherwise be taken as a
+  /// valid phrase that happens to be the wrong one.
   static Uint8List mnemonicToSeed(List<String> mnemonic, {String passphrase = ''}) {
     // Exactly as the list spells them: a capital letter is a different string
     // to PBKDF2, so a phrase that only [validateMnemonic] would pass (it reads
     // the words in lower case) is put in lower case by the caller first.
     if (!validateMnemonic(mnemonic) || mnemonic.any((w) => w != w.toLowerCase())) {
-      throw const NotARecoveryPhrase();
+      throw NotARecoveryPhrase.of(mnemonic);
     }
     final mnemonicStr = mnemonic.join(' ');
     final salt = 'mnemonic$passphrase';
@@ -98,6 +120,22 @@ class Bip39 {
   /// BIP39 defines 12, 15, 18 and 21 too, but a recovery phrase here is 24.
   static bool validateMnemonic(List<String> words) {
     if (words.length != phraseWords) return false;
+    return _checksumMatches(words);
+  }
+
+  /// True for twelve words of the list, in lower case, whose checksum (4
+  /// bits) matches: what an earlier version made, and this one does not read.
+  static bool isAnEarlierVersionsTwelveWords(List<String> words) =>
+      words.length == 12 &&
+      words.every((w) => w == w.toLowerCase()) &&
+      _checksumMatches(words);
+
+  /// Whether every word is in the list and the last carries the checksum
+  /// BIP39 sets for that many words (a multiple of three, 12 to 24).
+  static bool _checksumMatches(List<String> words) {
+    if (words.length < 12 || words.length > 24 || words.length % 3 != 0) {
+      return false;
+    }
     final bits = StringBuffer();
     for (final word in words) {
       final index = bip39EnglishWords.indexOf(word.toLowerCase());
@@ -105,7 +143,7 @@ class Bip39 {
       bits.write(index.toRadixString(2).padLeft(11, '0'));
     }
     final all = bits.toString();
-    final checksumLength = words.length ~/ 3; // 8 bits at 24 words
+    final checksumLength = words.length ~/ 3; // 8 bits at 24 words, 4 at 12
     final entropyBits = all.length - checksumLength;
     final entropy = Uint8List(entropyBits ~/ 8);
     for (int i = 0; i < entropy.length; i++) {

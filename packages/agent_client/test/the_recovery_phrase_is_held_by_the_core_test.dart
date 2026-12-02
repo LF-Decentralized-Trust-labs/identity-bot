@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:agent_client/crypto/bip39.dart';
 import 'package:agent_client/services/profile_scope.dart';
 import 'package:agent_client/services/root_seed_handoff.dart';
 import 'package:agent_client/services/secure_key_store.dart';
@@ -49,6 +50,16 @@ class _FakeCore {
             }
             final body = jsonDecode(req.body) as Map;
             final phrase = body['phrase'] as String;
+            // As the core answers: a recovery phrase is 24 words.
+            if (phrase.split(' ').length != 24) {
+              return http.Response(
+                  jsonEncode({
+                    'error': 'These words are not a recovery phrase',
+                    'details': 'a recovery phrase is 24 lowercase words, single-spaced',
+                    'code': 'not_a_recovery_phrase'
+                  }),
+                  400);
+            }
             if (held != null && held != phrase && body['replace'] != true) {
               return _aDifferentPhraseIsHeld();
             }
@@ -121,6 +132,23 @@ void main() {
     expect(await SecureKeyStore.loadMnemonic(), _phrase.split(' '));
     expect(core.held, _phrase);
     expect(await legacy.readAll(), isEmpty);
+  });
+
+  test(
+      'the twelve words an earlier version left are said to be so, and stay '
+      'where they are', () async {
+    const twelve =
+        'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+    FlutterSecureStorage.setMockInitialValues({'agent_mnemonic': twelve});
+    final core = _FakeCore();
+    SecureKeyStore.holdPhraseWith(
+        CorePhraseHolder(baseUrl: _core, client: core.client));
+
+    await expectLater(SecureKeyStore.loadMnemonic(),
+        throwsA(isA<AnEarlierVersionsTwelveWords>()));
+    expect(core.held, isNull);
+    expect(await legacy.read(key: 'agent_mnemonic'), twelve,
+        reason: 'the only copy of the words is not destroyed');
   });
 
   test(

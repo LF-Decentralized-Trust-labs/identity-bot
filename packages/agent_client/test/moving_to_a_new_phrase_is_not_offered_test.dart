@@ -98,6 +98,25 @@ void main() {
   });
 
   test(
+      'a move an earlier version kept, whose first step is not in the log, is '
+      'dropped, and the identity goes on signing with the phrase in force',
+      () async {
+    final aid = await anIdentity();
+    final before = await kel(aid);
+    // What an earlier version left: the phrase it was moving to, kept, and
+    // nothing of the move in the log.
+    expect(await SecureKeyStore.savePhraseMovingTo(fresh.split(' ')), isTrue);
+
+    await service().rotateAid(name: aid);
+
+    expect(await kel(aid), hasLength(before.length + 1),
+        reason: 'the identity signed with the phrase in force');
+    expect(await SecureKeyStore.loadPhraseMovingTo(), isNull,
+        reason: 'the move is dropped, not left to stop every signing');
+    expect(await SecureKeyStore.loadMnemonic(), old.split(' '));
+  });
+
+  test(
       'the core of a person\'s device refuses a rotation that commits the '
       'identity to another phrase\'s key, and the identity goes on signing '
       'with its own', () async {
