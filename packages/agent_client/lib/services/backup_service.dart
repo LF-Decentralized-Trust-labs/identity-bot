@@ -174,6 +174,14 @@ class BackupStatus {
   /// behind.
   final List<String> setAgainAfterRestore;
 
+  /// Set where a backup this Identity Agent writes can be opened only by the
+  /// device it runs on: its root seed is its own, not the one a recovery
+  /// phrase produces, and no owner's key is sealed to. The code is
+  /// `opens_only_on_this_device`, and the reason is the core's own sentence.
+  /// Null where a backup can be opened elsewhere. A screen that shows a
+  /// backup as protecting anything must read this first.
+  final ({String code, String reason})? opensOnlyOnThisDevice;
+
   final List<BackupRun> history;
 
   BackupStatus({
@@ -191,6 +199,7 @@ class BackupStatus {
     this.protection,
     this.localDisaster,
     this.setAgainAfterRestore = const [],
+    this.opensOnlyOnThisDevice,
     this.history = const [],
   });
 
@@ -271,9 +280,18 @@ class BackupStatus {
           (json['set_again_after_restore'] as List<dynamic>? ?? const [])
               .map((e) => e.toString())
               .toList(),
+      opensOnlyOnThisDevice: _opensOnlyHere(json['opens_only_on_this_device']),
       history: (json['history'] as List<dynamic>? ?? const [])
           .map((h) => BackupRun.fromJson(h as Map<String, dynamic>))
           .toList(),
+    );
+  }
+
+  static ({String code, String reason})? _opensOnlyHere(Object? said) {
+    if (said is! Map) return null;
+    return (
+      code: (said['code'] ?? '').toString(),
+      reason: (said['reason'] ?? '').toString()
     );
   }
 }

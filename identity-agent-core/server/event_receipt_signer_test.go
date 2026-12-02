@@ -32,7 +32,7 @@ func receiptSignerFor(signer keri.Signer, key string) func([]byte, []string) (st
 // The agent receipts an event as a witness that the event designates, with the
 // index of its place in the list, and refuses an event that does not designate it.
 func TestTheAgentReceiptsOnlyAnEventThatDesignatesIt(t *testing.T) {
-	s := witnessWithSeed(t, 3)
+	s := aWitnessWithSeed(t, 3)
 	_, aid, err := s.witnessSigningKey()
 	if err != nil {
 		t.Fatal(err)

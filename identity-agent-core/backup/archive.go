@@ -73,6 +73,12 @@ type ExportResult struct {
 	// an owner, RecoveryByApprovalEligible or why the archive is not eligible
 	// for a restore by an owner's approval. Empty otherwise.
 	RecoveryByApproval string
+
+	// OpensOnlyOnThisDevice says the only key that opens this archive is the
+	// root seed of the device that wrote it, which no recovery phrase
+	// produces and no owner holds. Such an archive is kept and is not
+	// recorded as verified (a_backup_only_this_device_opens_says_so.go).
+	OpensOnlyOnThisDevice bool
 }
 
 // CreateArchive builds an encrypted .iab from collected data.

@@ -74,6 +74,15 @@ type CoreServer struct {
 	controllerRequestsRetired map[string]retiredOffer
 	controllerRequestLimiter  *ipRateLimiter
 	DataStore                 store.Store
+	// seedInUse is held for reading by whatever reads the root seed and then
+	// records a key made from it (a pairwise identifier, a relay enrolment,
+	// the witnessing key, the log signer) while it does, and for writing
+	// while a person's seed takes the place of one made here
+	// (a_persons_seed_takes_the_place_of_a_seed_made_here.go). A pairwise
+	// mint, and so a relay enrolment, lets it go only to ask witnesses, and
+	// makes nothing if the seed changed meanwhile. So nothing is made from a
+	// seed that is being given up.
+	seedInUse sync.RWMutex
 	// pairwiseReg is what this core publishes for its pairwise identifiers
 	// (pairwise_registry.go).
 	pairwiseMu     sync.Mutex
@@ -126,6 +135,9 @@ type CoreServer struct {
 	// relayRecordMu orders every read-modify-write of a relay enrolment
 	// record, which the relay manager and the owner's routes both change.
 	relayRecordMu sync.Mutex
+	// relayEnrolMu has one relay start at a time read back or make the
+	// enrolment (loadRelayEnrolment). Taken before seedInUse.
+	relayEnrolMu sync.Mutex
 	// recordingCredential makes keeping an issued credential one step with
 	// finding whether it is kept (a_credential_is_issued_by_the_device_that_holds_the_key.go).
 	recordingCredential sync.Mutex

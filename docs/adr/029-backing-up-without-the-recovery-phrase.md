@@ -11,6 +11,7 @@
 **Amended:** 2026-11-30 — Amendment 5: an owner seals each Identity Agent it owns to a key of that owner identity's own, found again from the recovery phrase alone (see "Amendment 5, 2026-11-30: a key for each owner identity" at the end)
 **Amended:** 2026-11-30 — Amendment 6: an Identity Agent with owners is restored onto a new machine by an owner's approval from the owner's own device, which opens its slot and sends the content key only to a machine whose hardware vouches for the key it is sent to; the archive carries the identity's signature, where its key log stood, and a commitment to the content key; the same exchange, run as a check, restores and wipes (see "Amendment 6, 2026-11-30: an owner's device approves a restore onto a new machine" at the end)
 **Amended:** 2026-12-01 — Amendment 7: the machine reads the identity's witnessed log after it decrypts the archive, from the archive's own log; the owner's device reads it from the inception it checked at founding; a check run unpacks only on a sealed volume and otherwise stays in memory; a development build says when firmware was not checked (see "Amendment 7, 2026-12-01: where the witnessed log is read from, and where a check keeps its scratch" at the end)
+**Amended:** 2026-12-01 — Amendment 9: a device with no owner whose root seed is not the one a recovery phrase produces writes a backup only that device opens, and says so; a seed a device made for itself gives way to the phrase's while nothing depends on it (see "Amendment 9, 2026-12-01: a root device whose seed is its own" at the end)
 
 ## Context
 
@@ -398,3 +399,72 @@ level at or above a minimum", without saying what a device does whose list names
 
 The contract, `identity-agent-core/contracts/recovery/recovery-exchange.md`, states the order and the
 codes.
+
+## Amendment 9, 2026-12-01: a root device whose seed is its own
+
+### Context
+
+The Decision says: "a root device reads its own wrapped seed from disk. Both derive the same key the
+phrase would have derived." That holds only where the seed on disk is the one the phrase produces. An
+Identity Agent started with a relay named enrols at once, and makes a root seed of its own to enrol
+with. A device founded after that, when the seed the phrase produces was refused as a different seed,
+kept the seed it had made: its identity's keys came from the phrase and its root seed did not. Every
+backup it wrote was locked under a key the phrase does not derive, reopened with that same seed, and
+recorded as verified.
+
+### Decision
+
+- **A seed the device made for itself gives way to the one the phrase produces**, on the seed route,
+  while nothing depends on it: no identity, no owner, no founding, restore or recovery under way, no
+  claim expected, nothing in the credential vault, no messaging keys prepared, no sign-in
+  relationship, no asset, no backup written, no public address at a relay, and no key made from it
+  but its relay enrolments. Those are given up, however many there were, and made again from the new
+  seed. The credential vault's key held in memory is forgotten with the seed, as it is when a restore
+  writes a seed. Any other stored seed is refused as before (`docs/key-management.md`).
+- **Nothing is made from a seed while it is being replaced.** Whatever reads the root seed and then
+  records a key made from it (a pairwise identifier, a relay enrolment, the witnessing key, the log
+  signer) holds the seed in use while it does, and the replacement waits for it. A pairwise mint, and
+  so a relay enrolment, lets the seed go only to ask witnesses, and makes nothing if the seed changed
+  meanwhile.
+- **The witnessing key is made once the Identity Agent has an identity.**
+- **A root device reads its own wrapped seed from disk, and that seed is the phrase's only where it is
+  recorded as from a phrase.** Where a device has no owner, no key to seal to, and a seed not so
+  recorded, an archive it locks under that stored seed is written, is not recorded as verified, and
+  the export reply and backup status carry `opens_only_on_this_device` with the reason. An archive
+  locked under a seed or a phrase the request gave is not said to open only there. A run recorded as
+  verified by this device's key before this is shown as not verified; the record itself is left as
+  written.
+- **A front end stops where the seed is not taken.** The client library's handoff reports any answer
+  but a success as an error with the core's reason, and a front end does not found after one. The
+  client library's recovery from the phrase and the witnesses alone (ADR-061 section 10) hands the
+  seed over the same way before it installs the log, and stops the same way.
+- A machine with owners is unchanged: it seals to its owners and is verified at creation (the
+  amendment of 2026-11-30 on an owned machine).
+
+### Limits
+
+- An identity founded while its device kept a seed of its own keeps that seed. Its backups open only
+  on that device. *A fix is known and not built:* handing such a device the phrase's seed, once the
+  phrase is shown to derive the identity's key, and making again what the old seed made.
+- A device that made anything else from its own seed before it was handed the phrase's (an offer to
+  be claimed, a pairing begun) keeps that seed and refuses the phrase's. *Accepted by design:*
+  somebody may hold what was made. The device is reset to found a person's identity on it.
+- A relay that cannot be reached when the seed is replaced keeps the old address reserved for an
+  enrolment that no longer exists. *Accepted by design:* nobody was given that address.
+- The old enrolment's inception stays with the relay and any witness it was sent to, and its event
+  stays in this device's store. *Accepted by design:* its key no longer exists, and nothing ties it
+  to the identity founded afterwards.
+- Two cores running on one data directory are not ordered by the locks above. *A fix is known and
+  not built:* a lock on the data directory, taken at start.
+- A device stopped between storing the seed and recording where it came from says its backups open
+  only there until the same seed is handed to it again, which finishes the replacement. *Accepted by
+  design:* of the two ways to be wrong it is the one that loses nothing.
+- A device whose seed is the phrase's and whose record of that is missing (a seed stored before
+  where it came from was recorded) is told its backups open only there, though the phrase opens
+  them. *A fix is known and not built:* reading who the seed's envelope says holds it, where the
+  record beside it is missing.
+
+### Consequences
+
+A device's backup status no longer calls verified what only that device can open. A person founding on
+a device whose core had already started is recovered by their words and a copy of the backup.

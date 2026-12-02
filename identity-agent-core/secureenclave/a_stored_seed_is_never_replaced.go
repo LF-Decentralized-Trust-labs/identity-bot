@@ -13,6 +13,11 @@ import (
 // of every key derived from it. The one way every part of this agent obtains
 // the root seed.
 func EnsureRootSeed(dataDir string) ([]byte, error) {
+	// Read and, where there is none, made under one lock, with a person's seed
+	// being given (GiveAPersonsRootSeed): one made here is never written over
+	// a seed stored between this read and this write.
+	seedStoreMu.Lock()
+	defer seedStoreMu.Unlock()
 	seed, err := LoadRootSeed(dataDir)
 	if err == nil {
 		return seed, nil

@@ -1,14 +1,15 @@
 package server
 
 import (
-	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
 
+	"identity-agent-core/backup"
 	"identity-agent-core/buildmode"
+	"identity-agent-core/relay"
 	"identity-agent-core/secureenclave"
 
 	"identity-agent-core/internal/jsonreply"
@@ -205,54 +206,105 @@ func (s *CoreServer) handleSetRootSeed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	existing, lerr := secureenclave.LoadRootSeed(s.DataDir)
+	// A SEED THIS MACHINE MADE FOR ITSELF GIVES WAY TO A PERSON'S, WHILE
+	// NOTHING DEPENDS ON IT.
+	//
+	// An Identity Agent started with a relay named has made a seed of its own
+	// before anybody could hand it one (loadRelayEnrolment). Refusing the
+	// person's seed for that left a device whose identity came from the
+	// recovery words and whose root seed did not: its backups opened only on
+	// that device. So that seed is replaced, where this machine has no
+	// identity, no owner, no founding or restore under way, and nothing made
+	// from the seed but its relay enrolments
+	// (nothingOutsideHoldsThisMachinesSeed), which are given up and made
+	// again. Every other seed already here is refused as before: a person's
+	// own, and a machine's own once anything depends on it.
+	//
+	// No pairwise identifier is minted from a seed being given up (seedInUse).
+	// Where one may be given up, no founding begins and no backup is collected
+	// meanwhile either (the founding locks). Those are taken only then: a
+	// founded Identity Agent's backup holds one of them for as long as it
+	// runs, and the same seed handed to it again must not wait for that.
+	outcome, gaveUp, err := s.giveAPersonsSeed(seed, false)
+	if errors.Is(err, secureenclave.ErrAskAgainWithItsLocks) {
+		outcome, gaveUp, err = s.giveAPersonsSeed(seed, true)
+	}
+	if gaveUp.replaced {
+		// Whatever the answer below: the seed changed, so the relay session
+		// on the old enrolment ends and this Identity Agent enrols again.
+		log.Printf("[keystore] the seed this machine made for itself, which nothing depended on, " +
+			"has given way to its owner's: this Identity Agent's root seed is now the one their " +
+			"recovery words produce")
+		s.giveUpTheRelayOf(gaveUp.relay)
+	}
+
 	switch {
-	case lerr == nil:
-		if bytes.Equal(existing, seed) {
-			jsonResponse(w, map[string]any{"status": "unchanged"})
-			return
-		}
+	case err == nil:
+	case errors.Is(err, secureenclave.ErrADifferentSeedIsEstablished):
+		log.Printf("[identity-agent-core] refusing to set a root seed: %v", err)
 		jsonError(w, "a different root seed is already established on this agent — recover with the original seed phrase, or reset the agent's data directory to start over", http.StatusConflict)
 		return
-	case secureenclave.IsRootSeedRefusal(lerr):
-		// A seed is stored and this build refuses to use it (unwrapped, in
-		// production). Not replaced either: the answer is the refusal.
-		writeRootSeedRefused(w, lerr.Error())
+	case secureenclave.IsRootSeedRefusal(err):
+		// This machine cannot protect the seed, or a seed is stored and this
+		// build refuses to use it (unwrapped, in production). Not replaced
+		// either: the answer is the refusal.
+		writeRootSeedRefused(w, err.Error())
 		return
-	case !errors.Is(lerr, secureenclave.ErrNoRootSeed):
+	case errors.Is(err, secureenclave.ErrStoredSeedUnreadable):
 		// A seed is stored and could not be read (a brief unwrap failure, a
 		// damaged file). Only "there is none" may be answered by writing one:
 		// anything else would replace the only copy with a different phrase.
-		log.Printf("[identity-agent-core] refusing to set a root seed: the stored one could not be read: %v", lerr)
+		log.Printf("[identity-agent-core] refusing to set a root seed: the stored one could not be read: %v", err)
 		jsonError(w, "a root seed is stored on this agent and could not be read just now, so it was not replaced — try again, or restore from a backup", http.StatusServiceUnavailable)
 		return
-	}
-
-	if !cap.RootKeyPermitted() && buildmode.IsDev() {
-		// Permitted only by the development-build relaxation, and a store is now
-		// actually about to happen (owner checked, seed valid, none already
-		// established). Loud on purpose: the seed is stored UNWRAPPED on a machine
-		// with no usable key store — exactly what a production build refuses — so
-		// this identity must never be relied on as a production one.
-		log.Printf("[identity-agent-core] *** DEVELOPMENT BUILD *** storing a root key on a machine with no usable hardware key store (%s) — allowed only because this is a development build; the seed is stored UNWRAPPED and this identity must never be relied on as a production identity", cap.String())
-	}
-	if err := secureenclave.StoreIdentityRootSeed(s.DataDir, seed); err != nil {
-		if secureenclave.IsRootSeedRefusal(err) {
-			writeRootSeedRefused(w, err.Error())
-			return
-		}
+	default:
+		log.Printf("[identity-agent-core] the root seed was not stored: %v", err)
 		jsonError(w, "failed to store root seed", http.StatusInternalServerError)
 		return
 	}
-	// AFTER the seed is stored, never before. Claiming a phrase-derived seed
-	// this machine does not have would make it mark its backups with a key
-	// nobody can check them against — and of the two ways to be wrong, that is
-	// the one there is no way back from.
-	if err := secureenclave.RecordSeedOrigin(s.DataDir, secureenclave.SeedFromPhrase); err != nil {
-		jsonError(w, "failed to record where this seed came from", http.StatusInternalServerError)
-		return
+
+	if outcome != secureenclave.PersonsSeedUnchanged && !cap.RootKeyPermitted() && buildmode.IsDev() {
+		// Permitted only by the development-build relaxation, and a store has
+		// actually happened. Loud on purpose: the seed is stored UNWRAPPED on a
+		// machine with no usable key store — exactly what a production build
+		// refuses — so this identity must never be relied on as a production one.
+		log.Printf("[identity-agent-core] *** DEVELOPMENT BUILD *** stored a root key on a machine with no usable hardware key store (%s) — allowed only because this is a development build; the seed is stored UNWRAPPED and this identity must never be relied on as a production identity", cap.String())
 	}
-	jsonreply.Write(w, http.StatusCreated, map[string]any{"status": "stored"})
+	switch outcome {
+	case secureenclave.PersonsSeedUnchanged:
+		jsonResponse(w, map[string]any{"status": "unchanged"})
+	default:
+		jsonreply.Write(w, http.StatusCreated, map[string]any{"status": "stored"})
+	}
+}
+
+// giveAPersonsSeed stores seed as this Identity Agent's root seed
+// (secureenclave.GiveAPersonsRootSeed). With foundingLocks it may replace a
+// seed this machine made for itself, where nothing depends on that one;
+// without them it answers secureenclave.ErrAskAgainWithItsLocks instead of
+// deciding.
+func (s *CoreServer) giveAPersonsSeed(seed []byte, foundingLocks bool) (outcome string, gaveUp whatWasGivenUp, err error) {
+	mayReplace := func() error { return secureenclave.ErrAskAgainWithItsLocks }
+	if foundingLocks {
+		backup.FoundingGate.Lock()
+		defer backup.FoundingGate.Unlock()
+		foundingMu.Lock()
+		defer foundingMu.Unlock()
+		mayReplace = s.nothingOutsideHoldsThisMachinesSeed
+	}
+	s.seedInUse.Lock()
+	defer s.seedInUse.Unlock()
+	outcome, err = secureenclave.GiveAPersonsRootSeed(s.DataDir, seed, mayReplace, func() {
+		gaveUp = whatWasGivenUp{replaced: true, relay: s.dropWhatTheOldSeedMade()}
+	})
+	return outcome, gaveUp, err
+}
+
+// whatWasGivenUp is whether a seed this machine made for itself was replaced,
+// and the relay manager that ran on its enrolment, if one did.
+type whatWasGivenUp struct {
+	replaced bool
+	relay    *relay.Manager
 }
 
 // handleRootSeedStatus reports whether a root seed is established (never the

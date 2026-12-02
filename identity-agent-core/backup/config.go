@@ -162,6 +162,12 @@ type StatusResponse struct {
 	// wrote was made, or empty when it has written none that is still there.
 	// A copy on this device, not a backup run: it went nowhere else.
 	LastCopyOnDeviceAt string `json:"last_copy_on_device_at,omitempty"`
+	// OpensOnlyOnThisDevice is set where a backup this Identity Agent writes
+	// can be opened only by this device: its root seed is its own, not one a
+	// recovery phrase produces, and no owner's key is sealed to. It carries a
+	// code (CodeOpensOnlyOnThisDevice) and the reason. Such a backup is not
+	// counted as verified, however recently one was made.
+	OpensOnlyOnThisDevice *OpensOnlyHere `json:"opens_only_on_this_device,omitempty"`
 	// LocalDisaster says what a fire, a burglary or a flood in one place would
 	// take, or is empty when something would survive it.
 	//

@@ -164,6 +164,11 @@ func (s *CoreServer) recoveryService() *recovery.Service {
 			return nil
 		}
 		s.RecoveryService.RotationReceipted = s.restoredRotationIsReceipted
+		s.RecoveryService.TheRootSeedChanged = func() {
+			if s.Vault != nil {
+				s.Vault.ForgetKey()
+			}
+		}
 		// Sessions that were waiting out their window when this agent last
 		// stopped. Loaded here rather than in a startup hook so it happens on
 		// the first use of recovery however the agent was started — a session
