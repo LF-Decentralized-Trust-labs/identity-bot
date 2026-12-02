@@ -29,11 +29,13 @@ func askFirmwareForKeyHere(req *snpKeyRequest) ([]byte, error) {
 	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(),
 		uintptr(snpGetDerivedKeyIoctl), uintptr(unsafe.Pointer(&arg))); errno != 0 {
 		wipe(resp[:])
-		return nil, fmt.Errorf("SNP_GET_DERIVED_KEY failed: %v (firmware error 0x%x)", errno, arg.FWErr)
+		return nil, fmt.Errorf("SNP_GET_DERIVED_KEY failed: %v (firmware error 0x%x, hypervisor error 0x%x)",
+			errno, arg.FWError, arg.VMMError)
 	}
-	if arg.FWErr != 0 {
+	if arg.FWError != 0 || arg.VMMError != 0 {
 		wipe(resp[:])
-		return nil, fmt.Errorf("the firmware refused to derive a key: 0x%x", arg.FWErr)
+		return nil, fmt.Errorf("the key request was refused (firmware error 0x%x, hypervisor error 0x%x)",
+			arg.FWError, arg.VMMError)
 	}
 	out := append([]byte(nil), resp[:]...)
 	wipe(resp[:])

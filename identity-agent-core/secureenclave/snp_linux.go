@@ -3,7 +3,6 @@
 package secureenclave
 
 import (
-	"encoding/binary"
 	"fmt"
 	"os"
 	"unsafe"
@@ -11,29 +10,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The guest side of SEV-SNP attestation, against the kernel's sev-guest ABI
-// (uapi/linux/sev-guest.h). The structures below mirror that header exactly;
-// getting a field width wrong here produces a garbage report rather than an
-// error, so they are laid out to match rather than to look tidy.
-
-// snpReportReq is struct snp_report_req.
-type snpReportReq struct {
-	UserData [ReportDataSize]byte
-	VMPL     uint32
-	_        [28]byte
-}
-
-// snpReportResp is struct snp_report_resp: a 4000-byte buffer whose first
-// 32 bytes are a header and whose report begins at offset 32.
-type snpReportResp struct {
-	Data [4000]byte
-}
-
-// snpGetReportIoctl is SNP_GET_REPORT — _IOWR('S', 0x0, struct snp_guest_request_ioctl).
-const snpGetReportIoctl = 0xC0205300
-
-// reportOffset is where the report itself starts inside snp_report_resp.Data.
-const reportOffset = 32
+// The guest side of SEV-SNP attestation. The request, the response and the
+// envelope they travel in are defined in snp_guest_messages.go, each field
+// citing the specification's table.
 
 func snpAvailable() bool {
 	_, err := os.Stat(snpGuestDevice)
@@ -58,34 +37,19 @@ func getSNPReport(reportData []byte) ([]byte, error) {
 	var resp snpReportResp
 
 	arg := snpGuestRequestIoctl{
-		MsgVersion: 1,
+		MsgVersion: snpMessageVersion,
 		ReqData:    uint64(uintptr(unsafe.Pointer(&req))),
 		RespData:   uint64(uintptr(unsafe.Pointer(&resp))),
 	}
 
 	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(),
 		uintptr(snpGetReportIoctl), uintptr(unsafe.Pointer(&arg))); errno != 0 {
-		return nil, fmt.Errorf("SNP_GET_REPORT failed: %v (firmware error 0x%x)", errno, arg.FWErr)
+		return nil, fmt.Errorf("SNP_GET_REPORT failed: %v (firmware error 0x%x, hypervisor error 0x%x)",
+			errno, arg.FWError, arg.VMMError)
 	}
-	if arg.FWErr != 0 {
-		return nil, fmt.Errorf("SNP firmware refused the report request: 0x%x", arg.FWErr)
+	if arg.FWError != 0 || arg.VMMError != 0 {
+		return nil, fmt.Errorf("the report request was refused (firmware error 0x%x, hypervisor error 0x%x)",
+			arg.FWError, arg.VMMError)
 	}
-
-	// The response header's first four bytes are STATUS. A non-zero status means
-	// no report was written — and the buffer we allocated is zeroed, so copying
-	// it anyway yields 1184 zero bytes that are the right length and carry every
-	// field a caller expects to read. Nothing downstream distinguishes that from
-	// a real report by shape; it has to be caught here.
-	if status := binary.LittleEndian.Uint32(resp.Data[0:4]); status != 0 {
-		return nil, fmt.Errorf("SNP_GET_REPORT returned status 0x%x — no report was produced", status)
-	}
-	// REPORT_SIZE follows it. A short report is a truncated one, and reading past
-	// what the firmware wrote returns whatever the buffer held.
-	if size := binary.LittleEndian.Uint32(resp.Data[4:8]); size < ReportSize {
-		return nil, fmt.Errorf("SNP_GET_REPORT wrote %d bytes, want at least %d", size, ReportSize)
-	}
-
-	report := make([]byte, ReportSize)
-	copy(report, resp.Data[reportOffset:reportOffset+ReportSize])
-	return report, nil
+	return reportFrom(resp.Data[:])
 }

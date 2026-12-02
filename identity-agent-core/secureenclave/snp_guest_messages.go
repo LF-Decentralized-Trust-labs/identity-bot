@@ -39,19 +39,23 @@ type snpGuestRequestIoctl struct {
 	// request and the response buffer.
 	ReqData  uint64
 	RespData uint64
-	// FWErr is exitinfo2: the error the request came back with.
-	FWErr uint64
+	// FWError and VMMError are the two halves of exitinfo2: bits 31:0 are the
+	// firmware's error code and bits 63:32 the hypervisor's, laid out as the
+	// header's anonymous struct inside the union.
+	FWError  uint32
+	VMMError uint32
 }
 
 // The guest device's ioctl numbers (sev-guest.h): _IOWR('S', nr, struct
 // snp_guest_request_ioctl), which is direction 3 in bits 31:30, the 32-byte
 // argument size in bits 29:16, 'S' (53h) in bits 15:8 and nr in bits 7:0.
 const (
+	snpGetReportIoctl     = 0xC0205300 // SNP_GET_REPORT, nr 0
 	snpGetDerivedKeyIoctl = 0xC0205301 // SNP_GET_DERIVED_KEY, nr 1
 )
 
 // snpMessageVersion is the message version this code speaks: version 1 of
-// MSG_KEY_REQ (ABI 1.54 table 100, message type 3).
+// MSG_KEY_REQ and MSG_REPORT_REQ (ABI 1.54 table 100, message types 3 and 5).
 const snpMessageVersion = 1
 
 // ---------------------------------------------------------------------------
@@ -114,7 +118,8 @@ const (
 	keyRspDerivedKeyLen = 0x20
 )
 
-// The STATUS codes MSG_KEY_RSP names (ABI 1.54 table 19).
+// The STATUS codes MSG_KEY_RSP and MSG_REPORT_RSP name (ABI 1.54 tables 19 and
+// 23).
 const (
 	fwStatusSuccess      = 0x00
 	fwStatusInvalidParam = 0x16
@@ -214,7 +219,7 @@ func firmwareKeyFrom(rsp []byte) ([]byte, error) {
 	return append([]byte(nil), key...), nil
 }
 
-// firmwareStatusText names a STATUS code from table 19.
+// firmwareStatusText names a STATUS code from tables 19 and 23.
 func firmwareStatusText(status uint32) string {
 	switch status {
 	case fwStatusInvalidParam:
@@ -223,4 +228,52 @@ func firmwareStatusText(status uint32) string {
 		return "status 0x27, invalid key selection (the chip key is masked or disabled for this guest, or the selected key is not installed)"
 	}
 	return fmt.Sprintf("status 0x%x", status)
+}
+
+// ---------------------------------------------------------------------------
+// Attestation: MSG_REPORT_REQ and MSG_REPORT_RSP (ABI 1.54 section 7.3).
+
+// snpReportReq is MSG_REPORT_REQ (ABI 1.54 table 20), which sev-guest.h names
+// struct snp_report_req. 96 bytes.
+type snpReportReq struct {
+	// UserData is REPORT_DATA at 00h, 512 bits, copied into the report.
+	UserData [ReportDataSize]byte
+	// VMPL is the VMPL at 40h to put in the report.
+	VMPL uint32
+	// Reserved is 44h–5Fh, which sev-guest.h names rsvd[28]. ABI 1.54 places
+	// KEY_SEL in bits 1:0 of 44h; zero lets the firmware sign with the VCEK, or
+	// a VLEK where one is installed, and the report says which in SIGNING_KEY.
+	Reserved [28]byte
+}
+
+// snpReportResp is struct snp_report_resp (sev-guest.h): a 4000-byte buffer
+// holding MSG_REPORT_RSP (ABI 1.54 table 23).
+type snpReportResp struct {
+	Data [4000]byte
+}
+
+// MSG_REPORT_RSP (ABI 1.54 table 23).
+const (
+	reportRspStatusOffset = 0x00 // STATUS, 32 bits
+	reportRspSizeOffset   = 0x04 // REPORT_SIZE, 32 bits
+	reportRspReportOffset = 0x20 // REPORT; 08h–1Fh are reserved
+)
+
+// reportFrom reads the attestation report out of a MSG_REPORT_RSP payload.
+func reportFrom(rsp []byte) ([]byte, error) {
+	if len(rsp) < reportRspReportOffset+ReportSize {
+		return nil, fmt.Errorf("the firmware's report response is %d bytes, too short to hold a report", len(rsp))
+	}
+	// A non-zero STATUS means no report was written, and a zeroed buffer would
+	// otherwise be read as a report of the right length with every field
+	// present.
+	if status := binary.LittleEndian.Uint32(rsp[reportRspStatusOffset:]); status != fwStatusSuccess {
+		return nil, fmt.Errorf("the firmware produced no report: %s", firmwareStatusText(status))
+	}
+	// A short report is a truncated one, and reading past what the firmware
+	// wrote returns whatever the buffer held.
+	if size := binary.LittleEndian.Uint32(rsp[reportRspSizeOffset:]); size < ReportSize {
+		return nil, fmt.Errorf("the firmware wrote a %d-byte report, want at least %d", size, ReportSize)
+	}
+	return append([]byte(nil), rsp[reportRspReportOffset:reportRspReportOffset+ReportSize]...), nil
 }
