@@ -391,7 +391,12 @@ func aHardwareVendorStandIn(t *testing.T) *aHardwareVendor {
 // everything before them, with SHA-384.
 func signedAt(t *testing.T, key *ecdsa.PrivateKey, value string, m byte) []byte {
 	t.Helper()
-	raw := syntheticReport(value, m)
+	return signedLaunched(t, key, syntheticReport(value, m))
+}
+
+// signedLaunched is raw signed by key.
+func signedLaunched(t *testing.T, key *ecdsa.PrivateKey, raw []byte) []byte {
+	t.Helper()
 	digest := sha512.Sum384(raw[:0x2A0])
 	r, s, err := ecdsa.Sign(rand.Reader, key, digest[:])
 	if err != nil {
@@ -410,9 +415,16 @@ func signedAt(t *testing.T, key *ecdsa.PrivateKey, value string, m byte) []byte 
 	return raw
 }
 
-// reportAt is the vendor's chip signing a report at measurement m.
+// reportAt is the vendor's chip signing a report at measurement m, launched
+// as the build under test launches a machine (syntheticReport).
 func (v *aHardwareVendor) reportAt(t *testing.T, m byte) func(string) []byte {
 	return func(value string) []byte { return signedAt(t, v.chip, value, m) }
+}
+
+// launchedAs is the vendor's chip signing a report at measurement m, launched
+// with the debug marker or not, whatever the build.
+func (v *aHardwareVendor) launchedAs(t *testing.T, m byte, debug bool) func(string) []byte {
+	return func(value string) []byte { return signedLaunched(t, v.chip, syntheticReportLaunched(value, m, debug)) }
 }
 
 // checks makes s check reports the real way: its own development and vendor
@@ -569,6 +581,21 @@ func TestAProductionOwnerRefusesAVendorChainedMachineAtAnUnlistedMeasurement(t *
 	answerKeysAreMains(t, rec.Body.Bytes())
 }
 
+// A production owner refuses a genuine vendor-chained report that carries the
+// debug marker, at a measurement it lists, through POST /api/pairing/adopt:
+// a machine launched for development is never founded by a production owner.
+func TestAProductionOwnerRefusesAMachineLaunchedForDevelopment(t *testing.T) {
+	onlyInAProductionBuild(t)
+	vendor := aHardwareVendorStandIn(t)
+	m, owner, code := aFoundingOffering(t, vendor.launchedAs(t, anUnlistedMeasurement, true), vendor,
+		launchedAt(anUnlistedMeasurement))
+	rec, a := adopt(t, owner, m.srv.URL, code, "")
+	notFounded(t, m, rec, a, "a production owner founded on a machine launched for development")
+	if !strings.Contains(a.Error, "read its memory") {
+		t.Fatalf("the refusal is not the debug marker's: %s", rec.Body.String())
+	}
+}
+
 // answerKeysAreMains fails if a founding attempt's answer has a key the
 // answer did not have before development owners could accept an unlisted
 // measurement.
@@ -620,10 +647,11 @@ func TestNoDevelopmentBranchRunsInAProductionBuild(t *testing.T) {
 
 	vendor := aHardwareVendorStandIn(t)
 	for name, report := range map[string]func(string) []byte{
-		"a development-root report":                    theDevelopmentReportAt(t, secureenclave.DevMeasurement()),
-		"a vendor-chained report at an unlisted value": vendor.reportAt(t, anUnlistedMeasurement),
+		"a development-root report":                             theDevelopmentReportAt(t, secureenclave.DevMeasurement()),
+		"a vendor-chained report at an unlisted value":          vendor.reportAt(t, anUnlistedMeasurement),
+		"a vendor-chained report with the debug marker, listed": vendor.launchedAs(t, 0x11, true),
 	} {
-		m, owner, code := aFoundingOffering(t, report, vendor, secureenclave.DevMeasurement())
+		m, owner, code := aFoundingOffering(t, report, vendor, secureenclave.DevMeasurement(), launchedAt(0x11))
 		rec, a := adopt(t, owner, m.srv.URL, code, "")
 		notFounded(t, m, rec, a, "a production owner accepted "+name)
 	}
@@ -756,5 +784,124 @@ func TestADevelopmentRestoreLookSaysAMeasurementWentUnchecked(t *testing.T) {
 	}
 	if out["measurement_not_checked"] != true || out["measurement"] != hex.EncodeToString(launchedAt(anUnlistedMeasurement)) {
 		t.Fatalf("the look does not say the measurement went unchecked: %v", out)
+	}
+}
+
+// A development owner refuses a machine launched as production: a genuine
+// vendor-chained report without the debug marker, listed or not, through
+// POST /api/pairing/adopt and the restore look. Neither realm's owner founds
+// on the other's machine.
+func TestADevelopmentOwnerRefusesAMachineLaunchedAsProduction(t *testing.T) {
+	onlyInADevelopmentBuild(t)
+	vendor := aHardwareVendorStandIn(t)
+	for name, listed := range map[string][][]byte{
+		"unlisted": {secureenclave.DevMeasurement()},
+		"listed":   {secureenclave.DevMeasurement(), launchedAt(anUnlistedMeasurement)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, owner, code := aFoundingOffering(t, vendor.launchedAs(t, anUnlistedMeasurement, false), vendor, listed...)
+			rec, a := adopt(t, owner, m.srv.URL, code, "")
+			notFounded(t, m, rec, a, "a development owner founded on a machine launched as production")
+			if !strings.Contains(a.Error, "launched as production") {
+				t.Fatalf("the refusal does not say why: %s", rec.Body.String())
+			}
+		})
+	}
+
+	w := aCheckOfABackup(t)
+	if code := w.told(t, store.ExchangeKindBackupCheck); code != http.StatusOK {
+		t.Fatalf("expect: %d", code)
+	}
+	code, _ := w.begun(t)
+	hardwareThatGives(t, vendor.launchedAs(t, stubBoxMeasurement, false))
+	vendor.checks(w.owner)
+	st, out := w.looked(t, code)
+	if st != http.StatusUnprocessableEntity || out["code"] != "launched_as_production" {
+		t.Fatalf("a development owner's look did not refuse a machine launched as production: %d %v", st, out)
+	}
+}
+
+// A development owner refuses a genuine vendor-chained report with the debug
+// marker that is bound to other keys, through POST /api/pairing/adopt.
+func TestADevelopmentOwnerRefusesAReportBoundToOtherKeys(t *testing.T) {
+	onlyInADevelopmentBuild(t)
+	vendor := aHardwareVendorStandIn(t)
+	other := vendor.reportAt(t, anUnlistedMeasurement)
+	m, owner, code := aFoundingOffering(t, func(string) []byte { return other("other keys") }, vendor,
+		secureenclave.DevMeasurement())
+	rec, a := adopt(t, owner, m.srv.URL, code, "")
+	notFounded(t, m, rec, a, "a development owner founded on a report bound to other keys")
+	if !strings.Contains(a.Error, "different keys") {
+		t.Fatalf("the refusal is not the binding's: %s", rec.Body.String())
+	}
+}
+
+// A development owner's restore look refuses a genuine vendor-chained report
+// with the debug marker that is bound to another nonce, and releases nothing.
+func TestADevelopmentRestoreLookRefusesAReportForAnotherNonce(t *testing.T) {
+	onlyInADevelopmentBuild(t)
+	w := aCheckOfABackup(t)
+	if code := w.told(t, store.ExchangeKindBackupCheck); code != http.StatusOK {
+		t.Fatalf("expect: %d", code)
+	}
+	code, _ := w.begun(t)
+	vendor := aHardwareVendorStandIn(t)
+	signed := vendor.reportAt(t, anUnlistedMeasurement)
+	hardwareThatGives(t, func(v string) []byte { return signed(v + "-another-nonce") })
+	vendor.checks(w.owner)
+	st, out := w.looked(t, code)
+	if st != http.StatusUnprocessableEntity || out["code"] != "attestation_binding_mismatch" {
+		t.Fatalf("a report for another nonce was not refused: %d %v", st, out)
+	}
+	if _, has := out["look_id"]; has {
+		t.Fatalf("a refused look released something: %v", out)
+	}
+}
+
+// The measurement a development owner did not check stays with the founding
+// attempt: read back from the device's store, as a resume or the list of
+// attempts answers it, not only on the answer that checked the offer.
+func TestAnUncheckedMeasurementStaysWithTheAttempt(t *testing.T) {
+	onlyInADevelopmentBuild(t)
+	vendor := aHardwareVendorStandIn(t)
+	m, owner, code := aFoundingOffering(t, vendor.reportAt(t, anUnlistedMeasurement), vendor,
+		secureenclave.DevMeasurement())
+	_, a := adopt(t, owner, m.srv.URL, code, "")
+	if a.State != store.AttemptFounded {
+		t.Fatalf("not founded: %+v", a)
+	}
+	want := hex.EncodeToString(launchedAt(anUnlistedMeasurement))
+	kept, err := owner.DataStore.FoundingAttempt(a.ID)
+	if err != nil || kept.UncheckedMeasurement != want {
+		t.Fatalf("the device's store does not keep the unchecked measurement: %+v %v", kept, err)
+	}
+	rec, again := resume(t, owner, a.ID)
+	if again.UncheckedMeasurement != want {
+		t.Fatalf("a resumed attempt's answer lost the unchecked measurement: %s", rec.Body.String())
+	}
+}
+
+// The check itself says a measurement went unchecked, so what a caller tells
+// the person is what was decided, even where the owner's list changes while
+// the chain is being checked.
+func TestTheCheckItselfSaysAMeasurementWentUnchecked(t *testing.T) {
+	onlyInADevelopmentBuild(t)
+	vendor := aHardwareVendorStandIn(t)
+	offer := aDevelopmentBoxOffer(t)
+	offer.Attestation = base64.StdEncoding.EncodeToString(vendor.reportAt(t, anUnlistedMeasurement)(bindingOf(t, *offer)))
+	owner := &CoreServer{}
+	vendor.checks(owner)
+	asked := 0
+	listChangesDuringTheCheck := func([]byte) bool { asked++; return asked > 1 }
+	report, err := checkTheOffersReport(offer, listChangesDuringTheCheck, owner.verifySNPChain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.MeasurementNotChecked || keptOfferOf(offer, report).UncheckedMeasurement == "" {
+		t.Fatal("the check accepted an unlisted measurement and did not say so")
+	}
+	listed, err := checkTheOffersReport(offer, func([]byte) bool { return true }, owner.verifySNPChain)
+	if err != nil || listed.MeasurementNotChecked {
+		t.Fatalf("a listed measurement was said to be unchecked: %v", err)
 	}
 }

@@ -69,14 +69,16 @@ func TestAProductionCoreOnADevelopmentDirectoryRefusesWhatOnlyDevelopmentAccepts
 		t.Fatalf("a production core would not start on the directory: %v", err)
 	}
 	endsItsBackgroundWork(t, s)
-	s.AcceptedMeasurements = append(s.AcceptedMeasurements, secureenclave.DevMeasurement())
-	s.MinimumTCB = map[string]secureenclave.ReportedTCB{dev: {}, hex.EncodeToString(launchedAt(anUnlistedMeasurement)): {}}
+	s.AcceptedMeasurements = append(s.AcceptedMeasurements, secureenclave.DevMeasurement(), launchedAt(0x11))
+	s.MinimumTCB = map[string]secureenclave.ReportedTCB{dev: {}, hex.EncodeToString(launchedAt(anUnlistedMeasurement)): {},
+		hex.EncodeToString(launchedAt(0x11)): {}}
 	vendor := aHardwareVendorStandIn(t)
 	vendor.checks(s)
 
 	for name, report := range map[string]func(string) []byte{
 		"a development-root report at the development measurement": theDevelopmentReportAt(t, secureenclave.DevMeasurement()),
-		"a vendor-chained report at a measurement nobody listed":     vendor.reportAt(t, anUnlistedMeasurement),
+		"a vendor-chained report at a measurement nobody listed":   vendor.reportAt(t, anUnlistedMeasurement),
+		"a vendor-chained report with the debug marker, listed":    vendor.launchedAs(t, 0x11, true),
 	} {
 		// Founding asks this, and a restore's look the same with a firmware
 		// minimum: both are asked.
@@ -89,9 +91,6 @@ func TestAProductionCoreOnADevelopmentDirectoryRefusesWhatOnlyDevelopmentAccepts
 		if _, err := checkTheReport(offer.Attestation, secureenclave.BindReportData(bound),
 			s.acceptableMeasurement, s.verifySNPChain, s.minimumTCB); err == nil {
 			t.Errorf("a restore's look accepted %s", name)
-		}
-		if got := measurementNotChecked(offer.Attestation, s.acceptableMeasurement); got != "" {
-			t.Errorf("a production core says a measurement went unchecked for %s", name)
 		}
 	}
 }
