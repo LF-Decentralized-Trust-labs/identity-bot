@@ -5,9 +5,6 @@ package secureenclave
 import (
 	"fmt"
 	"os"
-	"unsafe"
-
-	"golang.org/x/sys/unix"
 )
 
 // The guest side of SEV-SNP attestation. The request, the response and the
@@ -23,33 +20,24 @@ func getSNPReport(reportData []byte) ([]byte, error) {
 	if len(reportData) != ReportDataSize {
 		return nil, fmt.Errorf("report data must be %d bytes", ReportDataSize)
 	}
-	f, err := os.OpenFile(snpGuestDevice, os.O_RDWR, 0)
+	req := new(snpReportReq)
+	copy(req.UserData[:], reportData)
+	resp := new(snpReportResp)
+
+	fwErr, vmmErr, errno, err := sendGuestRequest(snpGetReportIoctl, req, resp)
 	if err != nil {
 		// Not an SNP guest, or the guest driver is missing. Either way this
 		// process cannot prove anything about itself, and saying so is the
 		// honest answer.
 		return nil, fmt.Errorf("no SEV-SNP guest device: %w", err)
 	}
-	defer f.Close()
-
-	var req snpReportReq
-	copy(req.UserData[:], reportData)
-	var resp snpReportResp
-
-	arg := snpGuestRequestIoctl{
-		MsgVersion: snpMessageVersion,
-		ReqData:    uint64(uintptr(unsafe.Pointer(&req))),
-		RespData:   uint64(uintptr(unsafe.Pointer(&resp))),
-	}
-
-	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(),
-		uintptr(snpGetReportIoctl), uintptr(unsafe.Pointer(&arg))); errno != 0 {
+	if errno != nil {
 		return nil, fmt.Errorf("SNP_GET_REPORT failed: %v (firmware error 0x%x, hypervisor error 0x%x)",
-			errno, arg.FWError, arg.VMMError)
+			errno, fwErr, vmmErr)
 	}
-	if arg.FWError != 0 || arg.VMMError != 0 {
+	if fwErr != 0 || vmmErr != 0 {
 		return nil, fmt.Errorf("the report request was refused (firmware error 0x%x, hypervisor error 0x%x)",
-			arg.FWError, arg.VMMError)
+			fwErr, vmmErr)
 	}
 	return reportFrom(resp.Data[:])
 }

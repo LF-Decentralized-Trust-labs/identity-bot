@@ -3,6 +3,7 @@ package secureenclave
 import (
 	"encoding/binary"
 	"fmt"
+	"unsafe"
 )
 
 // THE MESSAGES A GUEST SENDS THE PROCESSOR'S SECURITY FIRMWARE, AND ITS ANSWERS.
@@ -36,9 +37,11 @@ type snpGuestRequestIoctl struct {
 	MsgVersion uint8
 	_          [7]byte // alignment before the 64-bit fields, as the C compiler lays it out
 	// ReqData and RespData are req_data and resp_data: the addresses of the
-	// request and the response buffer.
-	ReqData  uint64
-	RespData uint64
+	// request and the response buffer. Typed as pointers, not integers, so the
+	// collector sees them and keeps what they point to (8 bytes each on the
+	// 64-bit targets this runs on, as __u64 is).
+	ReqData  unsafe.Pointer
+	RespData unsafe.Pointer
 	// FWError and VMMError are the two halves of exitinfo2: bits 31:0 are the
 	// firmware's error code and bits 63:32 the hypervisor's, laid out as the
 	// header's anonymous struct inside the union.
