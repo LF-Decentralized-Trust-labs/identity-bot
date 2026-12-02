@@ -13,7 +13,7 @@ import (
 
 // The core's own program, linked with -X testing.testBinary=1, stops before
 // it does anything and says why: that flag switches on what only tests may
-// use (buildmode.RefuseAProgramLinkedAsATest).
+// use (testbinary.RefuseAProgramLinkedAsATest).
 func TestTheCoreLinkedAsATestDoesNotStart(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the core")

@@ -1,4 +1,4 @@
-package buildmode
+package testbinary
 
 import (
 	"errors"

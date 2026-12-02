@@ -1,4 +1,6 @@
-package buildmode
+// Package testbinary refuses a program that was linked as a test binary. It
+// is apart from buildmode, whose mode nothing may read at run time.
+package testbinary
 
 import (
 	"errors"

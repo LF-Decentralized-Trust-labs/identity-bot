@@ -3,8 +3,8 @@ package mobilecore
 import (
 	"encoding/json"
 	"fmt"
-	"identity-agent-core/buildmode"
 	"identity-agent-core/keymath"
+	"identity-agent-core/testbinary"
 	"log"
 	"sync"
 
@@ -27,7 +27,7 @@ func StartServer(dataDir string, port int) error {
 	if instance != nil {
 		return fmt.Errorf("server already running")
 	}
-	if err := buildmode.RefuseAProgramLinkedAsATest(); err != nil {
+	if err := testbinary.RefuseAProgramLinkedAsATest(); err != nil {
 		return err
 	}
 
