@@ -144,7 +144,7 @@ func (p Proof) Events() int { return p.events }
 // A front end only, and a core told no kind, hold no identity: refused.
 func Check(in Inputs) (Proof, error) {
 	// An identity a test made up, in a test binary only (OfAFixture).
-	if p, ok := aFixtureMadeInThisTestBinary(in.AID); ok {
+	if p, ok := aFixtureMadeInThisTestBinary(in); ok {
 		return p, nil
 	}
 	switch in.Kind {
@@ -213,7 +213,11 @@ func Check(in Inputs) (Proof, error) {
 			return Proof{}, refused("a key could not be derived from the stored seed: %v", err)
 		}
 		if !slices.Contains(newest.ev.Keys, key) {
-			continue
+			// The post-quantum key the seed committed to, revealed alone
+			// (ADR-061 section 5), is the seed's key in force as well.
+			if own, err := keys.namesOnlyTheSeedsKeysOf(newest.ev, g); err != nil || !own {
+				continue
+			}
 		}
 		commits, err := keys.committedToBy(newest.ev, g)
 		if err != nil {
@@ -301,10 +305,15 @@ func Check(in Inputs) (Proof, error) {
 }
 
 // CheckARotation refuses, with ErrSeedDoesNotMakeThisKey, a rotation whose
-// keys the stored seed does not derive: the one key it reveals, at the
-// generation after the one the identity is at (generation), and the key it
+// keys the stored seed does not derive: every key it reveals, at the
+// generation after the one the identity is at (generation), and the keys it
 // commits to. It is what keeps the stored seed making the key in force after
 // founding, on a person's device.
+//
+// A rotation reveals the classical key of the next generation, the
+// post-quantum key committed beside it, or both (ADR-061 sections 5 and 6),
+// and commits to the classical key after that, alone or with the next
+// post-quantum commitment.
 func CheckARotation(seed []byte, index int, salt []byte, generation int, raw []byte) error {
 	if len(seed) < 32 {
 		return refused("no root seed is stored here")
@@ -314,19 +323,19 @@ func CheckARotation(seed []byte, index int, salt []byte, generation int, raw []b
 		return refused("the event is not a rotation that can be read")
 	}
 	keys := &seedKeys{seed: seed, path: ownkeys.Path{Index: index, Salt: salt}}
-	reveals, err := keys.public(generation + 1)
-	if err != nil {
-		return refused("a key could not be derived from the stored seed: %v", err)
-	}
 	for j, key := range ev.Keys {
 		if canonical, err := iacrypto.CanonicalVerkeyQB64(key); err == nil {
 			ev.Keys[j] = canonical
 		}
 	}
-	if len(ev.Keys) != 1 || ev.Keys[0] != reveals {
+	own, err := keys.namesOnlyTheSeedsKeysOf(ev, generation+1)
+	if err != nil {
+		return refused("a key could not be derived from the stored seed: %v", err)
+	}
+	if !own {
 		return refused("the rotation reveals a key this device's root seed does not derive next")
 	}
-	commits, err := keys.committedToBy(ev, generation+1)
+	commits, err := keys.commitsOnlyToTheSeedsNext(ev, generation+1)
 	if err != nil {
 		return refused("a key could not be derived from the stored seed: %v", err)
 	}
@@ -419,9 +428,75 @@ func (k *seedKeys) digest(g int) (string, error) {
 	return iacrypto.NextKeyDigest(key)
 }
 
+// postQuantum is the post-quantum key the seed derives at generation g: its
+// public key and the digest that commits to it.
+func (k *seedKeys) postQuantum(g int) (verkey, digest string, err error) {
+	pqSeed, err := k.path.PostQuantumSeed(k.seed, g)
+	if err != nil {
+		return "", "", err
+	}
+	defer clear(pqSeed)
+	pq, err := iacrypto.PostQuantumNextKeyFromSeed(pqSeed)
+	if err != nil {
+		return "", "", err
+	}
+	defer clear(pq.Seed)
+	return pq.Verkey, pq.Digest, nil
+}
+
+// namesOnlyTheSeedsKeysOf reports whether every key ev names is one the seed
+// derives for generation g: the classical key of g, or the post-quantum key
+// committed beside it at g-1. One of each at most, and at least one.
+func (k *seedKeys) namesOnlyTheSeedsKeysOf(ev *keri.Event, g int) (bool, error) {
+	if len(ev.Keys) == 0 || len(ev.Keys) > 2 || (len(ev.Keys) == 2 && ev.Keys[0] == ev.Keys[1]) {
+		return false, nil
+	}
+	classical, err := k.public(g)
+	if err != nil {
+		return false, err
+	}
+	for _, key := range ev.Keys {
+		if key == classical {
+			continue
+		}
+		if g == 0 {
+			return false, nil
+		}
+		pq, _, err := k.postQuantum(g - 1)
+		if err != nil {
+			return false, err
+		}
+		if key != pq {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// commitsOnlyToTheSeedsNext reports whether ev, at generation g, commits to
+// exactly the classical key the seed derives next, alone or with the
+// post-quantum commitment the seed derives beside it (ADR-061 section 1).
+func (k *seedKeys) commitsOnlyToTheSeedsNext(ev *keri.Event, g int) (bool, error) {
+	classical, err := k.digest(g + 1)
+	if err != nil {
+		return false, err
+	}
+	if slices.Equal(ev.NextDigest, []string{classical}) {
+		return true, nil
+	}
+	if len(ev.NextDigest) != 2 || ev.NextDigest[0] != classical {
+		return false, nil
+	}
+	_, digest, err := k.postQuantum(g)
+	if err != nil {
+		return false, err
+	}
+	return ev.NextDigest[1] == digest, nil
+}
+
 // committedToBy reports whether ev, which names the seed's key of generation
-// g, commits to the key the seed derives next. Where ev names that one key
-// alone, its commitment must be exactly the next key's digest, or that and
+// g, commits to the key the seed derives next. Where ev names only the seed's
+// own keys, its commitment must be exactly the next key's digest, or that and
 // the post-quantum commitment the seed derives beside it (ADR-061 section 1).
 // Where it names other keys too (owners brought in alongside), the next key's
 // digest must be among its commitments.
@@ -429,6 +504,11 @@ func (k *seedKeys) committedToBy(ev *keri.Event, g int) (bool, error) {
 	classical, err := k.digest(g + 1)
 	if err != nil {
 		return false, err
+	}
+	if own, err := k.namesOnlyTheSeedsKeysOf(ev, g); err != nil {
+		return false, err
+	} else if own {
+		return k.commitsOnlyToTheSeedsNext(ev, g)
 	}
 	if len(ev.Keys) != 1 {
 		return slices.Contains(ev.NextDigest, classical), nil
@@ -457,9 +537,26 @@ func (k *seedKeys) committedToBy(ev *keri.Event, g int) (bool, error) {
 //
 // The made-up identity is remembered for the life of the test binary, so that
 // a test which backs it up and restores it elsewhere, to test something other
-// than this check, finds it proved there too (Check). Nothing outside a test
+// than this check, finds it proved there too (Check). It is found there only
+// while it has no key log that verifies as its own, which is what made up
+// means: an identity with a real log is checked as a real one, whatever a
+// test recorded of it elsewhere in the same binary. Nothing outside a test
 // binary reads what is remembered.
 func OfAFixture(aid, publicKey, nextDigest string, index, generation int, salt []byte, handedOver bool) Proof {
+	return aFixture(aid, publicKey, nextDigest, index, generation, salt, handedOver, false)
+}
+
+// OfAFixtureWhateverItsLog is OfAFixture for an identity whose key log is
+// real and whose keys the device's seed does not make: a device as a build
+// before this check left it. Check answers this proof for it, real log or
+// not. For the one tool that stands such a device for a test that runs the
+// real binary, which is the only caller: a test of this module that used it
+// would switch the check off for every later test of the same identifier.
+func OfAFixtureWhateverItsLog(aid, publicKey, nextDigest string) Proof {
+	return aFixture(aid, publicKey, nextDigest, 0, 0, nil, false, true)
+}
+
+func aFixture(aid, publicKey, nextDigest string, index, generation int, salt []byte, handedOver, whateverItsLog bool) Proof {
 	if !testing.Testing() {
 		panic("foundingproof.OfAFixture is for tests")
 	}
@@ -467,9 +564,12 @@ func OfAFixture(aid, publicKey, nextDigest string, index, generation int, salt [
 		generation: generation, salt: slices.Clone(salt), handedOver: handedOver, fixture: true}
 	fixtures.Lock()
 	if fixtures.made == nil {
-		fixtures.made = map[string]Proof{}
+		fixtures.made, fixtures.whateverItsLog = map[string]Proof{}, map[string]bool{}
 	}
 	fixtures.made[aid] = p
+	if whateverItsLog {
+		fixtures.whateverItsLog[aid] = true
+	}
 	fixtures.Unlock()
 	return p
 }
@@ -477,17 +577,33 @@ func OfAFixture(aid, publicKey, nextDigest string, index, generation int, salt [
 // fixtures are the identities tests made up in this test binary (OfAFixture).
 var fixtures struct {
 	sync.Mutex
-	made map[string]Proof
+	made           map[string]Proof
+	whateverItsLog map[string]bool
 }
 
 // aFixtureMadeInThisTestBinary is the proof of an identity a test made up
-// with OfAFixture, in a test binary. Outside one it is never found.
-func aFixtureMadeInThisTestBinary(aid string) (Proof, bool) {
+// with OfAFixture, in a test binary, where in has no key log that verifies as
+// that identity's own. Outside a test binary it is never found.
+func aFixtureMadeInThisTestBinary(in Inputs) (Proof, bool) {
 	if !testing.Testing() {
 		return Proof{}, false
 	}
 	fixtures.Lock()
-	defer fixtures.Unlock()
-	p, ok := fixtures.made[aid]
-	return p, ok
+	p, made := fixtures.made[in.AID]
+	whatever := fixtures.whateverItsLog[in.AID]
+	fixtures.Unlock()
+	if !made {
+		return Proof{}, false
+	}
+	if whatever {
+		return p, true
+	}
+	if in.AID != "" && len(in.Log) > 0 {
+		if messages, err := drivers.StoredLogMessages(in.Log); err == nil {
+			if _, err := drivers.VerifiedLogOf(in.AID, messages); err == nil {
+				return Proof{}, false
+			}
+		}
+	}
+	return p, true
 }
