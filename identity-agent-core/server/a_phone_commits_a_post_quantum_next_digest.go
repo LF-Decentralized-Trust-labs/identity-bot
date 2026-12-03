@@ -152,24 +152,18 @@ func aRotationCommitsTo(ev *keri.Event, want ownerCommitment) string {
 }
 
 // checkTheDigestsSent is what the organisation's side refuses of what an
-// invited owner's device sent, with the reason, or "" when it will do. A
-// post-quantum digest is optional (an owner whose device made none is held to
-// its classical key alone), but one sent must be a digest, must not be the
-// classical one again, and in a hand-over must come with its partner for the
-// second rotation: half a commitment would put two shapes of owner into one
-// weighted threshold.
+// invited owner's device sent, with the reason, or "" when it will do. An
+// owner's next key is never committed to without the post-quantum key of the
+// same generation beside it (the key derivation contract), so the digest is
+// required. It must be a digest, must not be the classical one again, and in a
+// hand-over must come with its partner for the second rotation.
 //
-// Optional here is safe only because the device decides for itself: when asked
-// to sign, it derives its own classical and post-quantum next digests and
-// refuses a rotation missing either (aRotationCommitsTo), so a digest stripped
-// on the way in yields a ceremony its device will not sign, never a weaker
-// commitment. That check is the gate; this one only keeps out malformed input.
+// The device also decides for itself: when asked to sign, it derives its own
+// classical and post-quantum next digests and refuses a rotation missing either
+// (aRotationCommitsTo).
 func checkTheDigestsSent(handOver bool, nextPublicKey string, more CeremonyExtras) string {
 	if more.NextPostQuantumDigest == "" {
-		if more.AfterNextPostQuantumDigest != "" {
-			return "a post-quantum commitment for the second rotation came without one for the first"
-		}
-		return ""
+		return "the post-quantum commitment beside the next owner key was not sent, and an owner's next key is never committed to without it"
 	}
 	if !isABlake3Digest(more.NextPostQuantumDigest) {
 		return "the post-quantum commitment sent is not a digest"

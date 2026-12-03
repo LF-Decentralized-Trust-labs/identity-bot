@@ -234,8 +234,8 @@ func TestTheOrganisationRefusesAPostQuantumDigestThatIsNotOne(t *testing.T) {
 	if why := ok(true, full); why != "" {
 		t.Fatalf("what a real phone sent was refused: %s", why)
 	}
-	if why := ok(true, CeremonyExtras{}); why != "" {
-		t.Errorf("an owner with no post-quantum commitment at all was refused: %s", why)
+	if why := ok(false, CeremonyExtras{}); why == "" {
+		t.Error("an owner with no post-quantum commitment at all was taken")
 	}
 	for name, more := range map[string]CeremonyExtras{
 		"text that is not a digest":        {NextPostQuantumDigest: "not-a-digest", AfterNextPostQuantumDigest: full.AfterNextPostQuantumDigest},

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"identity-agent-core/iacrypto"
 	"testing"
 )
 
@@ -38,7 +39,7 @@ func TestNothingHappensUntilEverybodyHasAccepted(t *testing.T) {
 	}
 	ceremonyMu.Unlock()
 
-	c, complete, err := s.recordAcceptance("tok-a", "EADA", "DADA", "DADA-NEXT")
+	c, complete, err := s.recordAcceptance("tok-a", "EADA", "DADA", "DADA-NEXT", aPostQuantumCommitment())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +53,7 @@ func TestNothingHappensUntilEverybodyHasAccepted(t *testing.T) {
 		t.Errorf("outstanding is %v — it should name who is still missing", got)
 	}
 
-	_, complete, err = s.recordAcceptance("tok-b", "EGRACE", "DGRACE", "DGRACE-NEXT")
+	_, complete, err = s.recordAcceptance("tok-b", "EGRACE", "DGRACE", "DGRACE-NEXT", aPostQuantumCommitment())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,8 +72,8 @@ func TestScanningTwiceDoesNotReplaceTheKeyAlreadyGiven(t *testing.T) {
 	s.saveCeremony(collecting("Ada"))
 	ceremonyMu.Unlock()
 
-	s.recordAcceptance("tok-a", "EADA", "DADA", "DADA-NEXT")
-	s.recordAcceptance("tok-a", "EIMPOSTER", "DIMPOSTER", "DIMPOSTER-NEXT")
+	s.recordAcceptance("tok-a", "EADA", "DADA", "DADA-NEXT", aPostQuantumCommitment())
+	s.recordAcceptance("tok-a", "EIMPOSTER", "DIMPOSTER", "DIMPOSTER-NEXT", aPostQuantumCommitment())
 
 	ceremonyMu.Lock()
 	c, _ := s.loadCeremony()
@@ -87,7 +88,7 @@ func TestScanningTwiceDoesNotReplaceTheKeyAlreadyGiven(t *testing.T) {
 func TestATokenFromNoCeremonyFallsThrough(t *testing.T) {
 	s := ceremonyServer(t)
 
-	c, complete, err := s.recordAcceptance("some-other-token", "EX", "DX", "DX-NEXT")
+	c, complete, err := s.recordAcceptance("some-other-token", "EX", "DX", "DX-NEXT", aPostQuantumCommitment())
 	if err != nil {
 		t.Fatalf("a founding-signer redemption errored: %v", err)
 	}
@@ -166,7 +167,7 @@ func TestALateAcceptanceIntoAnAppliedCeremonyIsIgnored(t *testing.T) {
 	ceremonyMu.Unlock()
 	s.finishCeremony(ceremonyApplied, "", "EROT")
 
-	c, complete, err := s.recordAcceptance("tok-a", "EADA", "DADA", "DADA-NEXT")
+	c, complete, err := s.recordAcceptance("tok-a", "EADA", "DADA", "DADA-NEXT", aPostQuantumCommitment())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,4 +216,14 @@ func TestAnInvitedOwnerCanAcceptWithoutAlreadyBeingTheOwner(t *testing.T) {
 		t.Fatal("an invited owner cannot accept their own invitation without the " +
 			"current owner's signature, so no ceremony can ever complete")
 	}
+}
+
+// aPostQuantumCommitment is a post-quantum commitment beside a next owner
+// key, which an acceptance always carries.
+func aPostQuantumCommitment() CeremonyExtras {
+	k, err := iacrypto.PostQuantumNextKeyFromSeed(seedOf(206))
+	if err != nil {
+		panic(err)
+	}
+	return CeremonyExtras{NextPostQuantumDigest: k.Digest}
 }
