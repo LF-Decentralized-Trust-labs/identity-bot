@@ -38,7 +38,7 @@ func TestClaimsMappingAndIDTokenWrapsAssertion(t *testing.T) {
 	}
 	// A genuine identity, whose identifier is the digest of its own inception:
 	// an assertion carries that inception so a site can tie the key to it.
-	icp, err := iacrypto.BuildEd25519Inception(pub, ed25519.NewKeyFromSeed(next).Public().(ed25519.PublicKey))
+	icp, err := iacrypto.BuildEd25519InceptionOfAnEarlierScheme(pub, ed25519.NewKeyFromSeed(next).Public().(ed25519.PublicKey))
 	if err != nil {
 		t.Fatal(err)
 	}

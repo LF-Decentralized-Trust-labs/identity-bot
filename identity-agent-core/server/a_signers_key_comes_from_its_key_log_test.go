@@ -23,7 +23,7 @@ func aMintedSigner(t *testing.T, s *CoreServer) (aid string, pub ed25519.PublicK
 	t.Helper()
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	nextPub, _, _ := ed25519.GenerateKey(rand.Reader)
-	icp, err := iacrypto.BuildEd25519Inception(pub, nextPub)
+	icp, err := iacrypto.BuildEd25519InceptionOfAnEarlierScheme(pub, nextPub)
 	if err != nil {
 		t.Fatal(err)
 	}

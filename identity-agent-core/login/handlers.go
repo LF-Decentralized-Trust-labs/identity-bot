@@ -335,7 +335,7 @@ func (h *Handler) getOrCreateRelationship(siteAID string, bundle *ChallengeBundl
 		}
 		pairwiseAID, inceptionB64 = resp.AID, resp.RawBytesB64
 	} else {
-		res, err := iacrypto.BuildEd25519Inception(pub, nextPub)
+		res, err := iacrypto.BuildEd25519InceptionOfAnEarlierScheme(pub, nextPub)
 		if err != nil || res.AID == "" {
 			return nil, fmt.Errorf("failed to mint relationship AID via keri-go: %w", err)
 		}
@@ -475,7 +475,7 @@ func (h *Handler) relationshipKeyLog(rel *SiteRelationship, seed []byte) (string
 		}
 		pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
 		nextPub := ed25519.NewKeyFromSeed(next).Public().(ed25519.PublicKey)
-		res, err := iacrypto.BuildEd25519Inception(pub, nextPub)
+		res, err := iacrypto.BuildEd25519InceptionOfAnEarlierScheme(pub, nextPub)
 		if err != nil {
 			return "", err
 		}

@@ -44,7 +44,7 @@ func aPairwiseIdentityFrom(t *testing.T, b byte) aPairwiseIdentity {
 	seed := seedOf(b)
 	pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
 	next := ed25519.NewKeyFromSeed(seedOf(b + 100)).Public().(ed25519.PublicKey)
-	icp, err := iacrypto.BuildEd25519Inception(pub, next)
+	icp, err := iacrypto.BuildEd25519InceptionOfAnEarlierScheme(pub, next)
 	if err != nil {
 		t.Fatal(err)
 	}

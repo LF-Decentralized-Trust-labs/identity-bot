@@ -180,7 +180,7 @@ func relationshipIdentifierAt(rootSeed []byte, index int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	raw, err := keriengine.InceptionOf(
+	raw, err := keriengine.InceptionOfAnEarlierScheme(
 		iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(first).Public().(ed25519.PublicKey)),
 		iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(next).Public().(ed25519.PublicKey)))
 	if err != nil {
