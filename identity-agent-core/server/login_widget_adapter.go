@@ -46,7 +46,7 @@ func (s *CoreServer) assetThatMaySign(assetID, audience, askedFrom string) (foun
 	if found.ApprovalPending {
 		return nil, "", http.StatusConflict, "this asset is waiting for the device that holds the identity's key to approve it, so it cannot sign anything yet"
 	}
-	if found.SigningIndex == 0 {
+	if !found.HasKey() {
 		return nil, "", http.StatusConflict, "asset has no signing key (re-create the asset to provision one)"
 	}
 
@@ -182,7 +182,7 @@ func (s *CoreServer) createSignedAssetChallengeOn(assetID, audience, askedFrom s
 			bundle.RelationshipAnchorAID = found.DelegatorAID
 		}
 	}
-	seed, derr := asset.AssetSigningSeed(s.DataDir, found.SigningIndex)
+	seed, derr := asset.AssetSigningSeed(s.DataDir, *found)
 	if derr != nil {
 		return "", "", http.StatusInternalServerError, "asset seed: " + derr.Error()
 	}

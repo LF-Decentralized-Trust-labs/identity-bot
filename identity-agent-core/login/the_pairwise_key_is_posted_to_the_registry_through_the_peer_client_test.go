@@ -44,4 +44,3 @@ func TestThePairwiseKeyIsPostedToTheRegistryThroughThePeerClient(t *testing.T) {
 		t.Fatalf("the registry POST was not made through the peer client: %v", calls)
 	}
 }
-

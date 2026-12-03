@@ -177,7 +177,7 @@ func aPushedWorld(t *testing.T) *aPushWorld {
 	t.Cleanup(rl.Close)
 	iw.org.grantPushClient = rl.Caller()
 	a, _, _ := iw.org.assetHandler.Store.GetAsset("the-website")
-	pub, _, err := asset.DeriveAssetKeypair(iw.org.DataDir, a.SigningIndex)
+	pub, _, err := asset.DeriveAssetKeypair(iw.org.DataDir, a)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -115,7 +115,7 @@ func (s *CoreServer) mintStatementAsk(found *asset.Asset, audience, statement, t
 	if err := shownAudience(audience); err != nil {
 		return StatementAsk{}, &SignInRefused{http.StatusBadRequest, "what is asking cannot be shown to a person: " + err.Error()}
 	}
-	seed, err := asset.AssetSigningSeed(s.DataDir, found.SigningIndex)
+	seed, err := asset.AssetSigningSeed(s.DataDir, *found)
 	if err != nil {
 		return StatementAsk{}, fmt.Errorf("asset seed: %w", err)
 	}

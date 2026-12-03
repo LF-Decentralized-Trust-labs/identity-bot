@@ -65,11 +65,11 @@ func aWebsiteFor(t *testing.T, s *CoreServer, policy asset.EnrollmentPolicy) *aW
 	root := owner.AID
 
 	const index = 11
-	pub, next, err := asset.DeriveAssetKeypair(s.DataDir, index)
+	pub, next, err := asset.DeriveAssetKeypair(s.DataDir, asset.Asset{SigningIndex: index})
 	if err != nil {
 		t.Fatal(err)
 	}
-	dip, err := s.KeriDriver.CreateDelegatedInception(iacrypto.VerkeyQB64(pub), iacrypto.VerkeyQB64(next), "the-website", root, asset.FoundingSigner(s.DataDir, index))
+	dip, err := s.KeriDriver.CreateDelegatedInception(iacrypto.VerkeyQB64(pub), iacrypto.VerkeyQB64(next), "the-website", root, asset.FoundingSigner(s.DataDir, asset.Asset{SigningIndex: index}))
 	if err != nil {
 		t.Fatal(err)
 	}

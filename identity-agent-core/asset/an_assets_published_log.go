@@ -23,10 +23,10 @@ import (
 // link — calls this rather than signing again.
 func PublishedLog(dataDir string, a Asset, rawEventsB64 []string) (events, signatures []string) {
 	signatures = make([]string, len(rawEventsB64))
-	if a.SigningIndex == 0 {
+	if !a.HasKey() {
 		return rawEventsB64, signatures
 	}
-	seed, err := AssetSigningSeed(dataDir, a.SigningIndex)
+	seed, err := AssetSigningSeed(dataDir, a)
 	if err != nil {
 		log.Printf("[keri] the log of %s is served unsigned: %v", a.PairwiseAID, err)
 		return rawEventsB64, signatures

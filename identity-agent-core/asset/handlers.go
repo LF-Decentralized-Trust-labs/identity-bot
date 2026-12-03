@@ -191,14 +191,12 @@ func (h *Handler) HandleCreateAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Derive the asset's signing keypair from the controller root seed (HD), keyed by a
-	// stable per-asset index. The private seed is never stored — re-derived on demand
-	// (root + SigningIndex) so the agent can sign challenges on behalf of this asset.
-	// (Previously the keypair was random and the private half discarded, so the asset
-	// could never sign at all.)
-	id := genID()
-	signingIndex := signingIndexForID(id)
-	pub, nextPub, derr := deriveAssetKeypair(h.dataDir, signingIndex)
+	// The asset's key is made from the owner's root and the asset's own id
+	// (the key derivation contract, purpose 3). The private seed is never
+	// stored: it is made again on demand, so this Identity Agent can sign
+	// challenges on behalf of the asset.
+	keyed, pub, nextPub, derr := h.aNewAssetsKey()
+	id := keyed.ID
 	if derr != nil {
 		h.writeJSON(w, map[string]string{"error": "derive asset key: " + derr.Error()}, http.StatusInternalServerError)
 		return
@@ -260,7 +258,7 @@ func (h *Handler) HandleCreateAsset(w http.ResponseWriter, r *http.Request) {
 			awaiting = prepared
 		} else {
 			resp, err := h.KeriDriver.CreateDelegatedInception(pubB64, nextB64, body.DisplayName, rootAID,
-				FoundingSigner(h.dataDir, signingIndex))
+				FoundingSigner(h.dataDir, keyed))
 			if err != nil {
 				h.writeJSON(w, map[string]string{"error": err.Error()}, http.StatusInternalServerError)
 				return
@@ -276,7 +274,7 @@ func (h *Handler) HandleCreateAsset(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		resp, err := h.KeriDriver.CreateInceptionNamed(pubB64, nextB64, body.DisplayName,
-			FoundingSigner(h.dataDir, signingIndex))
+			FoundingSigner(h.dataDir, keyed))
 		if err != nil {
 			h.writeJSON(w, map[string]string{"error": err.Error()}, http.StatusInternalServerError)
 			return
@@ -297,7 +295,7 @@ func (h *Handler) HandleCreateAsset(w http.ResponseWriter, r *http.Request) {
 		DeviceFrontEnds:   body.DeviceFrontEnds,
 		InstalledApp:      body.InstalledApp,
 		FrontEndsDeclared: DeclaresFrontEnds(body.AssetType, body.DeviceFrontEnds),
-		SigningIndex:      signingIndex,
+		KeyScheme:         KeySchemeOfTheContract,
 		CreatedAt:         time.Now().UTC(),
 		UpdatedAt:         time.Now().UTC(),
 	}

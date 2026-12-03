@@ -2,46 +2,75 @@ package asset
 
 import (
 	"crypto/ed25519"
-	"hash/crc32"
+	"crypto/rand"
+	"fmt"
 
 	"identity-agent-core/backup"
 	"identity-agent-core/drivers"
+	"identity-agent-core/keyderivation"
 	"identity-agent-core/login"
 	"identity-agent-core/secureenclave"
 )
 
-// assetIndexBase keeps asset HD indices in a high namespace, separate from the low
-// sequential indices used by per-user login relationships, so the two never collide.
-const assetIndexBase = 0x40000000
+// An asset's key is purpose 3 of the key derivation contract
+// (contracts/key-derivation/): made from the owner's root and the asset's own
+// id, 16 random bytes written as 32 lower-case hexadecimal characters. Two
+// assets cannot share a key, because two ids cannot be the same without a
+// broken random source, and the key is found again from the words and the
+// asset's record. An asset made before this (KeyScheme 0) keeps the index it
+// was made at, and is read and signed for as it was.
 
-// signingIndexForID derives a stable HD index for an asset from its immutable ID.
-// Deterministic + stable (survives restarts), unique per asset for any realistic count.
-func signingIndexForID(id string) int {
-	return assetIndexBase + int(crc32.ChecksumIEEE([]byte(id))&0x0FFFFFFF)
+// KeySchemeOfTheContract is the KeyScheme of an asset whose key is made by the
+// key derivation contract.
+const KeySchemeOfTheContract = 1
+
+// HasKey reports whether this Identity Agent makes a key for the asset: one
+// made from its id, or one of the earlier scheme at its index. An asset
+// enrolled with a key held elsewhere has neither.
+func (a Asset) HasKey() bool {
+	return a.KeyScheme == KeySchemeOfTheContract || a.SigningIndex != 0
 }
 
-// storedRootSeed is the root seed stored here. It is read, never made: where
-// none is stored an asset has no key (secureenclave.ErrNoRootSeed).
-func storedRootSeed(dataDir string) ([]byte, error) {
-	return secureenclave.LoadRootSeed(dataDir)
+// newAssetID is a new asset's id: 16 random bytes in lower-case hexadecimal.
+// Where the operating system cannot give random bytes, no asset is made.
+func newAssetID() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("no random bytes for the asset's id, so no asset was made: %w", err)
+	}
+	return fmt.Sprintf("%x", b), nil
 }
 
-// AssetSigningSeed re-derives an asset's Ed25519 signing seed from the controller root seed
-// (secure storage) and the asset's persisted SigningIndex. The raw seed is never
-// stored — only the root (in the enclave) and the index (on the asset record).
-func AssetSigningSeed(dataDir string, signingIndex int) ([]byte, error) {
+// assetSeedAt is the asset's key of generation.
+func assetSeedAt(root []byte, a Asset, generation uint32) ([]byte, error) {
+	if a.KeyScheme == KeySchemeOfTheContract {
+		key, err := keyderivation.Ed25519Key(root, keyderivation.Asset, 0, []byte(a.ID), generation)
+		if err != nil {
+			return nil, err
+		}
+		return key.Seed(), nil
+	}
+	if a.SigningIndex != 0 {
+		return backup.DerivePairwiseSeed(root, a.SigningIndex, int(generation))
+	}
+	return nil, fmt.Errorf("%s has no key this Identity Agent makes", a.DisplayName)
+}
+
+// AssetSigningSeed is the asset's signing seed, made again from the owner's
+// root seed. The raw seed is never stored.
+func AssetSigningSeed(dataDir string, a Asset) ([]byte, error) {
 	root, err := secureenclave.LoadRootSeed(dataDir)
 	if err != nil {
 		return nil, err
 	}
-	return backup.DerivePairwiseSeed(root, signingIndex, 0)
+	return assetSeedAt(root, a, 0)
 }
 
-// FoundingSigner signs an asset's founding with the key derived at
-// signingIndex, which the engine does not hold until the asset exists.
-func FoundingSigner(dataDir string, signingIndex int) drivers.FoundingSigner {
+// FoundingSigner signs an asset's founding with its key, which the engine
+// does not hold until the asset exists.
+func FoundingSigner(dataDir string, a Asset) drivers.FoundingSigner {
 	return func(raw []byte) (string, error) {
-		seed, err := AssetSigningSeed(dataDir, signingIndex)
+		seed, err := AssetSigningSeed(dataDir, a)
 		if err != nil {
 			return "", err
 		}
@@ -49,30 +78,36 @@ func FoundingSigner(dataDir string, signingIndex int) drivers.FoundingSigner {
 	}
 }
 
-// DeriveAssetKeypair re-derives an asset's current + next Ed25519 public keys
-// (HD: root + signing index). The derivation is deterministic, so an asset's
-// inception event — and therefore its AID — can be regenerated after a restart
-// (the KERI driver's state is in-memory).
-func DeriveAssetKeypair(dataDir string, signingIndex int) (pub, nextPub ed25519.PublicKey, err error) {
-	return deriveAssetKeypair(dataDir, signingIndex)
+// DeriveAssetKeypair makes the asset's current and next public keys again, so
+// its founding event, and so its identifier, can be made again after a
+// restart (the engine's state is in memory).
+func DeriveAssetKeypair(dataDir string, a Asset) (pub, nextPub ed25519.PublicKey, err error) {
+	root, err := secureenclave.LoadRootSeed(dataDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	seed, err := assetSeedAt(root, a, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	nextSeed, err := assetSeedAt(root, a, 1)
+	if err != nil {
+		return nil, nil, err
+	}
+	return ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey),
+		ed25519.NewKeyFromSeed(nextSeed).Public().(ed25519.PublicKey), nil
 }
 
-// deriveAssetKeypair derives the current + next Ed25519 public keys for an asset at the
-// given signing index, used at inception so the asset's KEL key == the key it signs with.
-func deriveAssetKeypair(dataDir string, signingIndex int) (pub, nextPub ed25519.PublicKey, err error) {
-	root, err := storedRootSeed(dataDir)
+// aNewAssetsKey is the id and the keys of an asset about to be made.
+func (h *Handler) aNewAssetsKey() (Asset, ed25519.PublicKey, ed25519.PublicKey, error) {
+	id, err := newAssetID()
 	if err != nil {
-		return nil, nil, err
+		return Asset{}, nil, nil, err
 	}
-	seed, err := backup.DerivePairwiseSeed(root, signingIndex, 0)
+	a := Asset{ID: id, KeyScheme: KeySchemeOfTheContract}
+	pub, nextPub, err := DeriveAssetKeypair(h.dataDir, a)
 	if err != nil {
-		return nil, nil, err
+		return Asset{}, nil, nil, err
 	}
-	nextSeed, err := backup.DerivePairwiseSeed(root, signingIndex, 1)
-	if err != nil {
-		return nil, nil, err
-	}
-	pub = ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
-	nextPub = ed25519.NewKeyFromSeed(nextSeed).Public().(ed25519.PublicKey)
-	return pub, nextPub, nil
+	return a, pub, nextPub, nil
 }

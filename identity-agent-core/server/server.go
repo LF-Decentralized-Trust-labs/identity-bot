@@ -5466,20 +5466,20 @@ func (s *CoreServer) reviveAssetIdentity(a asset.Asset) error {
 	if s.KeriDriver == nil {
 		return fmt.Errorf("keri driver unavailable")
 	}
-	if a.SigningIndex == 0 {
+	if !a.HasKey() {
 		return fmt.Errorf("asset has no signing index")
 	}
 	if a.ApprovalPending {
 		return fmt.Errorf("%q has not been approved by the device that holds the identity's key yet, so it is not revived", a.DisplayName)
 	}
-	pub, nextPub, err := asset.DeriveAssetKeypair(s.DataDir, a.SigningIndex)
+	pub, nextPub, err := asset.DeriveAssetKeypair(s.DataDir, a)
 	if err != nil {
 		return fmt.Errorf("derive asset keys: %w", err)
 	}
 	pubB64, nextB64 := iacrypto.VerkeyQB64(pub), iacrypto.VerkeyQB64(nextPub)
 	if a.DelegationModel == "delegated" && a.DelegatorAID != "" {
 		resp, derr := s.KeriDriver.ReinstateDelegatedIdentity(pubB64, nextB64, a.DisplayName, a.DelegatorAID,
-			asset.FoundingSigner(s.DataDir, a.SigningIndex))
+			asset.FoundingSigner(s.DataDir, a))
 		if derr != nil {
 			return fmt.Errorf("delegated re-inception: %w", derr)
 		}
@@ -5489,7 +5489,7 @@ func (s *CoreServer) reviveAssetIdentity(a asset.Asset) error {
 		return nil
 	}
 	resp, ierr := s.KeriDriver.CreateInceptionNamed(pubB64, nextB64, a.DisplayName,
-		asset.FoundingSigner(s.DataDir, a.SigningIndex))
+		asset.FoundingSigner(s.DataDir, a))
 	if ierr != nil {
 		return fmt.Errorf("re-inception: %w", ierr)
 	}

@@ -55,10 +55,10 @@ func (h *Handler) prepareApproval(rootAID, pub, nextPub string) (*drivers.Prepar
 // this agent whose approval is pending: its keys are re-derived, so the
 // inception is the one it was made with.
 func (h *Handler) PrepareApprovalOf(a Asset) (*drivers.PreparedDelegation, error) {
-	if !a.ApprovalPending || a.DelegatorAID == "" || a.SigningIndex == 0 {
+	if !a.ApprovalPending || a.DelegatorAID == "" || !a.HasKey() {
 		return nil, fmt.Errorf("%s is not an asset waiting for its approval", a.DisplayName)
 	}
-	pub, nextPub, err := deriveAssetKeypair(h.dataDir, a.SigningIndex)
+	pub, nextPub, err := DeriveAssetKeypair(h.dataDir, a)
 	if err != nil {
 		return nil, fmt.Errorf("derive the key of %s: %w", a.DisplayName, err)
 	}
@@ -86,7 +86,7 @@ func (h *Handler) storeAwaitingApproval(a Asset, p *drivers.PreparedDelegation) 
 	return nil
 }
 
-func (h *Handler) provisionAwaitingApproval(d delegatedAsset, id string, signingIndex int, rootAID, displayName string,
+func (h *Handler) provisionAwaitingApproval(d delegatedAsset, id string, rootAID, displayName string,
 	pub, nextPub ed25519.PublicKey) (*Asset, error) {
 	p, err := h.prepareApproval(rootAID, iacrypto.VerkeyQB64(pub), iacrypto.VerkeyQB64(nextPub))
 	if err != nil {
@@ -102,7 +102,7 @@ func (h *Handler) provisionAwaitingApproval(d delegatedAsset, id string, signing
 		DelegationModel:  "delegated",
 		DelegatorAID:     rootAID,
 		ApprovalPending:  true,
-		SigningIndex:     signingIndex,
+		KeyScheme:        KeySchemeOfTheContract,
 		Capabilities:     d.capabilities,
 		AgentConfig:      d.cfg,
 		GrantValidUntil:  d.validUntil,

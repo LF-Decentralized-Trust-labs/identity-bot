@@ -162,7 +162,7 @@ func (s *CoreServer) adoptDelegation(row waitingRow, signature string) error {
 		}
 		if err := s.withSignature(p.Delegation.IxnRaw, signature, func() error {
 			_, err := preparer.AppendPreparedDelegation(p.Delegation.Delegator, a.DisplayName, p.Delegation, keep,
-				asset.FoundingSigner(s.DataDir, a.SigningIndex))
+				asset.FoundingSigner(s.DataDir, a))
 			return err
 		}); err != nil {
 			return err

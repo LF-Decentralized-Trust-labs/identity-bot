@@ -143,6 +143,10 @@ type Asset struct {
 	// asset's signing key. Re-derive the seed on demand (root + SigningIndex) — the
 	// raw private key is never persisted. >0 means the asset can sign login challenges.
 	SigningIndex int `json:"signing_index,omitempty"`
+	// KeyScheme is 1 for an asset whose key is made from its id by the key
+	// derivation contract (purpose 3), and 0 (absent) for one made at
+	// SigningIndex before it.
+	KeyScheme int `json:"key_scheme,omitempty"`
 	// Capabilities is the capability ceiling for an ai_agent asset: the ids this
 	// agent may invoke through the governed endpoint. It is the granted scope a
 	// capability-endowment ACDC can later formalize; for now it is the

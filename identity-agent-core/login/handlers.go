@@ -661,17 +661,17 @@ func (h *Handler) prepareLogin(req StartLoginRequest) (*ChallengeBundle, *SiteRe
 	}()
 
 	preview := &LoginPreviewResponse{
-		Pending:               true,
-		SessionToken:          req.SessionToken,
-		SiteAID:               bundle.SiteAID,
-		SiteOOBI:              bundle.SiteOOBI,
-		Audience:              bundle.Audience,
-		RequestedDisclosures:  bundle.RequestedDisclosures,
-		DisclosurePreview:     h.previewDisclosures(rel, bundle),
-		RequestedCredentials:  h.previewRequestedCredentials(bundle),
-		RequestedScore:        bundle.RequestedScore,
-		Expiry:                bundle.Expiry,
-		PairwiseAID:           rel.PairwiseAID,
+		Pending:              true,
+		SessionToken:         req.SessionToken,
+		SiteAID:              bundle.SiteAID,
+		SiteOOBI:             bundle.SiteOOBI,
+		Audience:             bundle.Audience,
+		RequestedDisclosures: bundle.RequestedDisclosures,
+		DisclosurePreview:    h.previewDisclosures(rel, bundle),
+		RequestedCredentials: h.previewRequestedCredentials(bundle),
+		RequestedScore:       bundle.RequestedScore,
+		Expiry:               bundle.Expiry,
+		PairwiseAID:          rel.PairwiseAID,
 		// The consent screen names the delegator where there is one: every
 		// site it founds sees this same identifier for the person.
 		RelationshipAnchorAID: anchorShown(bundle.SiteAID, party),

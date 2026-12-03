@@ -226,7 +226,7 @@ func (s *CoreServer) reviveAssetIdentities() {
 		return
 	}
 	for _, a := range assets {
-		if a.ApprovalPending || a.SigningIndex == 0 {
+		if a.ApprovalPending || !a.HasKey() {
 			continue
 		}
 		if k, err := s.KeriDriver.GetKel(a.DisplayName); err == nil && k != nil && k.AID == a.PairwiseAID {

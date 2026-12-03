@@ -16,18 +16,18 @@ import (
 func TestAnAgentsPublishedLogCarriesItsOwnSignature(t *testing.T) {
 	s := agentWithDerivedIdentity(t)
 	const index = 7
-	pub, nextPub, err := asset.DeriveAssetKeypair(s.DataDir, index)
+	pub, nextPub, err := asset.DeriveAssetKeypair(s.DataDir, asset.Asset{SigningIndex: index})
 	if err != nil {
 		t.Fatal(err)
 	}
 	e := keriengine.New()
-	rootPub, rootNext, _ := asset.DeriveAssetKeypair(s.DataDir, 99)
-	rootSeed, _ := asset.AssetSigningSeed(s.DataDir, 99)
+	rootPub, rootNext, _ := asset.DeriveAssetKeypair(s.DataDir, asset.Asset{SigningIndex: 99})
+	rootSeed, _ := asset.AssetSigningSeed(s.DataDir, asset.Asset{SigningIndex: 99})
 	signsWithSeeds(e, rootSeed)
 	if _, err := e.CreateInceptionNamed(iacrypto.VerkeyQB64(rootPub), iacrypto.VerkeyQB64(rootNext), "owner"); err != nil {
 		t.Fatal(err)
 	}
-	dip, err := e.CreateDelegatedInception(iacrypto.VerkeyQB64(pub), iacrypto.VerkeyQB64(nextPub), "Research assistant", "owner", asset.FoundingSigner(s.DataDir, index))
+	dip, err := e.CreateDelegatedInception(iacrypto.VerkeyQB64(pub), iacrypto.VerkeyQB64(nextPub), "Research assistant", "owner", asset.FoundingSigner(s.DataDir, asset.Asset{SigningIndex: index}))
 	if err != nil {
 		t.Fatal(err)
 	}
