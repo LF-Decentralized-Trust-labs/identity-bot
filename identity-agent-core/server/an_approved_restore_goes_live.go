@@ -337,6 +337,19 @@ func (s *CoreServer) endTheRestore(id string, run *restoreRun, refusal *restoreR
 	}
 	_ = os.RemoveAll(s.restoreScratch(id))
 	if refusal == nil {
+		// The identity is back, at the origin the restore named: kept now, so
+		// the machine proves its keys there.
+		kind, origin := "", ""
+		if run != nil {
+			kind, origin = run.kind, run.origin
+		} else if held, ok := expectedRestore(); ok {
+			kind, origin = held.Kind, held.Origin
+		}
+		if kind == store.ExchangeKindRestoreIdentity {
+			if err := s.recordServedOrigin(origin); err != nil {
+				log.Printf("[restore] WARNING: the identity is back, and the origin it is reached at could not be kept: %v", err)
+			}
+		}
 		forgetExpectedClaim()
 	}
 }

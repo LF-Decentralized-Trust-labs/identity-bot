@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"identity-agent-core/atomicfile"
+	"identity-agent-core/endpointrecord"
 )
 
 // A machine somebody else set up is reached through them, at an address only
@@ -22,10 +23,13 @@ import (
 // reach it (POST /api/provisioning/expect, `origin`). That is the window in
 // which it is configured at all.
 //
-// The origin is kept in the data directory, so it outlives a restart, and it
-// is one of the machine's own origins from then on. It is changed only while
-// the machine is still unclaimed: an expectation is refused once it has an
-// identity, so whoever set it up cannot move it after its owner has it.
+// The origin is held with the expectation, in memory, as the expectation is.
+// It is kept in the data directory, and becomes one of the machine's own
+// origins, only when the founding that expectation admitted commits (or the
+// restore it came with goes live): an origin told by somebody whose claim never
+// founded the machine is forgotten with their expectation, at the latest at a
+// restart. Once the machine has an identity every expectation is refused, so
+// the kept origin is not moved after its owner has it.
 
 const servedOriginFile = "served-origin"
 
@@ -35,8 +39,8 @@ func (s *CoreServer) recordServedOrigin(origin string) error {
 	if origin == "" {
 		return nil
 	}
-	if !isAnOrigin(origin) {
-		return fmt.Errorf("%q is not an origin: a scheme (http or https) and a host, with no path", origin)
+	if !isAServedOrigin(origin) {
+		return fmt.Errorf("%q is not an origin an owner's device can dial: a scheme (http or https) and a host, with no path", origin)
 	}
 	if s.DataDir != "" {
 		if err := atomicfile.Write(filepath.Join(s.DataDir, servedOriginFile), []byte(origin+"\n"), 0o600); err != nil {
@@ -66,9 +70,20 @@ func (s *CoreServer) loadServedOrigin() {
 		return
 	}
 	origin := strings.TrimSpace(string(raw))
-	if !isAnOrigin(origin) {
+	if !isAServedOrigin(origin) {
 		log.Printf("[provisioning] WARNING: the kept origin %q is not an origin, so it is not one of this machine's own", origin)
 		return
 	}
 	s.EndpointService.SetServedOrigin(origin)
+}
+
+// isAServedOrigin is an origin with nothing else in it that the key proof's
+// own reading (endpointrecord.OriginOf) accepts, so that a told origin is one
+// an owner's device can ever match, never one kept and then silently unmet.
+func isAServedOrigin(origin string) bool {
+	if !isAnOrigin(origin) {
+		return false
+	}
+	_, err := endpointrecord.OriginOf(origin)
+	return err == nil
 }

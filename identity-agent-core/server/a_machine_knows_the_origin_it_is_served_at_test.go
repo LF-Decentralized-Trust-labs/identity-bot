@@ -6,19 +6,17 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
-	"identity-agent-core/didcomm"
 	"identity-agent-core/endpoint"
-	"identity-agent-core/iacrypto"
 	"identity-agent-core/store"
 )
 
-// A machine somebody else set up is told the origin it is served at, on the
-// expectation that names who may claim it, and from then on proves its keys
-// there; nobody else moves it.
+// A machine somebody else set up is told the origin it is served at, with the
+// expectation that names who may claim it. It is kept, and becomes one of the
+// machine's own origins, only when the founding that expectation admitted
+// commits; nobody else's origin ever is.
 
 const (
 	hostOrigin    = "http://127.0.0.1:39559"
@@ -38,7 +36,6 @@ func aMachineNobodyHasClaimed(t *testing.T) *CoreServer {
 	t.Cleanup(func() { forgetExpectedClaim(); clearLocalPairingOffer() })
 	s := agentWithNoIdentity(t)
 	s.EndpointService = endpoint.New(nil, 8080)
-	s.proofLimiter = newIPRateLimiter(600, time.Minute)
 	return s
 }
 
@@ -48,60 +45,78 @@ func expect(s *CoreServer, body string) *httptest.ResponseRecorder {
 	return w
 }
 
-// itsFoundedNow gives the machine an identity and the messaging keys it proves
-// them with, as a founding leaves it, and returns the log that commits to them.
-func itsFoundedNow(t *testing.T, s *CoreServer) []map[string]interface{} {
-	t.Helper()
-	if err := store.RecordAFixtureIdentity(s.DataStore, store.IdentityState{AID: proofAgentAID}); err != nil {
-		t.Fatal(err)
-	}
-	ks, err := didcomm.GenerateKeySet(proofAgentAID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.storeKeySetFor(proofAgentAID, ks); err != nil {
-		t.Fatal(err)
-	}
-	return []map[string]interface{}{{"t": "icp", "i": proofAgentAID, "a": []interface{}{anchorOf(t, ks)}}}
-}
-
 func ownsOrigin(s *CoreServer, origin string) bool {
 	return slices.Contains(s.EndpointService.OwnURLs(), origin)
 }
 
-func TestAMachineProvesItsKeysAtTheOriginItIsServedAt(t *testing.T) {
-	s := aMachineNobodyHasClaimed(t)
-	if w := expect(s, `{"claim_token":"`+servedClaim+`","owner_aid":"`+servedOwner+`","origin":"`+hostOrigin+`"}`); w.Code != http.StatusOK {
-		t.Fatalf("the expectation was refused: %d %s", w.Code, w.Body)
-	}
-	log := itsFoundedNow(t, s)
-	p := theProofIn(t, askForProof(s, hostOrigin, proofFresh))
-	if err := didcomm.CheckKeyProof(p, proofAgentAID, hostOrigin, proofFresh, log, "", time.Now()); err != nil {
-		t.Fatalf("the proof at the origin it is served at does not verify: %v", err)
-	}
-	// It is an address the machine answers for, not one it publishes.
-	if got := s.EndpointService.CurrentURL(); strings.HasPrefix(got, hostOrigin) {
-		t.Errorf("the origin it is served at became the address it publishes: %s", got)
+func keptOrigin(s *CoreServer) string {
+	b, _ := os.ReadFile(filepath.Join(s.DataDir, servedOriginFile))
+	return string(b)
+}
+
+// The whole founding, through the owner's device and the machine's routes: the
+// machine answers at an address that is not its loopback, as one behind its
+// host does, and the owner's device founds it only because the machine proves
+// its keys at the origin it was told. Without the origin the founding stays
+// committed, waiting for that proof.
+func TestAFoundingCompletesWhereTheMachineIsServed(t *testing.T) {
+	for _, told := range []bool{true, false} {
+		aMachineThatMayFound(t)
+		m := aFoundingMachine(t)
+		m.EndpointService = endpoint.New(nil, 1) // its loopback is not where the owner reaches it
+		owner := adoptingOwner(t)
+		claimer, _, _, err := owner.mintAMachineOwnerIdentity("claimer", machineKindIndividual)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code := m.offeredFromItsScreen(t)
+		origin := ""
+		if told {
+			origin = m.srv.URL
+		}
+		// As the host tells it; the route itself refuses an origin with a code
+		// from a screen, which this harness uses to skip the witnesses.
+		forgetExpectedClaim()
+		if err := setExpectedFounding(code, claimer, origin); err != nil {
+			t.Fatal(err)
+		}
+		rec, a := adopt(t, owner, m.srv.URL, code, claimer)
+		if told {
+			if rec.Code != http.StatusOK || a.State != store.AttemptFounded {
+				t.Fatalf("told its origin, the founding did not complete: %d %s %s", rec.Code, a.State, a.Error)
+			}
+			if !ownsOrigin(m.CoreServer, m.srv.URL) || keptOrigin(m.CoreServer) != m.srv.URL+"\n" {
+				t.Fatalf("the founded machine does not keep the origin it was told: %v", m.EndpointService.OwnURLs())
+			}
+		} else if a.State != store.AttemptCommitted || a.Reason != reasonWaitingForProof {
+			t.Fatalf("not told its origin, the founding is %s (%s), and should wait for the proof", a.State, a.Reason)
+		}
 	}
 }
 
-// Without being told, the same machine refuses, as on main: the origin is the
-// host's, and it is not one of the machine's own.
-func TestAMachineNotToldWhereItIsServedSignsNothingThere(t *testing.T) {
+// Somebody who reaches an unclaimed machine first and tells it their own
+// origin gets nothing kept: after a restart the machine has forgotten them,
+// and a later founding keeps only the origin its own expectation carried.
+func TestAnOriginToldBySomebodyFirstIsNotKept(t *testing.T) {
 	s := aMachineNobodyHasClaimed(t)
-	if w := expect(s, `{"claim_token":"`+servedClaim+`","owner_aid":"`+servedOwner+`"}`); w.Code != http.StatusOK {
+	if w := expect(s, `{"claim_token":"`+servedRemain+`","owner_aid":"`+servedOther+`","origin":"`+hostElsewhere+`"}`); w.Code != http.StatusOK {
 		t.Fatalf("the expectation was refused: %d %s", w.Code, w.Body)
 	}
-	itsFoundedNow(t, s)
-	if w := askForProof(s, hostOrigin, proofFresh); w.Code != http.StatusForbidden {
-		t.Fatalf("it signed for an origin nobody told it: %d", w.Code)
+	if ownsOrigin(s, hostElsewhere) || keptOrigin(s) != "" {
+		t.Fatal("an origin was kept before any founding")
+	}
+	forgetExpectedClaim() // a restart: what it was told lives in memory
+	again := &CoreServer{DataDir: s.DataDir, EndpointService: endpoint.New(nil, 8080)}
+	again.loadServedOrigin()
+	if ownsOrigin(again, hostElsewhere) {
+		t.Fatal("after a restart the machine answers for an origin nobody founded it with")
 	}
 }
 
-func TestTheOriginOutlivesARestart(t *testing.T) {
+func TestAKeptOriginOutlivesARestart(t *testing.T) {
 	s := aMachineNobodyHasClaimed(t)
-	if w := expect(s, `{"claim_token":"`+servedClaim+`","owner_aid":"`+servedOwner+`","origin":"`+hostOrigin+`"}`); w.Code != http.StatusOK {
-		t.Fatalf("the expectation was refused: %d %s", w.Code, w.Body)
+	if err := s.recordServedOrigin(hostOrigin); err != nil {
+		t.Fatal(err)
 	}
 	again := &CoreServer{DataDir: s.DataDir, EndpointService: endpoint.New(nil, 8080)}
 	again.loadServedOrigin()
@@ -111,7 +126,7 @@ func TestTheOriginOutlivesARestart(t *testing.T) {
 }
 
 // Whoever arrives second, with another claim and another origin, moves
-// neither: the machine still answers for the first origin and not theirs.
+// neither: the expectation holds the first origin.
 func TestASecondCallerCannotMoveTheOrigin(t *testing.T) {
 	s := aMachineNobodyHasClaimed(t)
 	if w := expect(s, `{"claim_token":"`+servedClaim+`","owner_aid":"`+servedOwner+`","origin":"`+hostOrigin+`"}`); w.Code != http.StatusOK {
@@ -120,28 +135,44 @@ func TestASecondCallerCannotMoveTheOrigin(t *testing.T) {
 	if w := expect(s, `{"claim_token":"`+servedRemain+`","owner_aid":"`+servedOther+`","origin":"`+hostElsewhere+`"}`); w.Code != http.StatusConflict {
 		t.Fatalf("a second caller was answered %d", w.Code)
 	}
-	if ownsOrigin(s, hostElsewhere) || !ownsOrigin(s, hostOrigin) {
-		t.Fatalf("a second caller moved the origin: %v", s.EndpointService.OwnURLs())
+	if got := expectedOrigin(); got != hostOrigin {
+		t.Fatalf("a second caller moved the origin held to %q", got)
 	}
-	if kept, _ := os.ReadFile(filepath.Join(s.DataDir, servedOriginFile)); strings.TrimSpace(string(kept)) != hostOrigin {
-		t.Fatalf("a second caller changed the kept origin to %q", kept)
+}
+
+// While a founding is prepared the same claim is answered as held only with
+// the same origin: told another, the host would be answered yes for an origin
+// nothing holds.
+func TestAPreparedFoundingHoldsOnlyItsOwnOrigin(t *testing.T) {
+	aMachineThatMayFound(t)
+	m := aFoundingMachine(t)
+	owner := adoptingOwner(t)
+	code := m.offeredFromItsScreen(t)
+	c := claimFor(t, owner, m, code, false)
+	c.prepare(t, m)
+	clearLocalPairingOffer() // as the host re-arms it: the code is no longer on its screen
+	if status, _ := post(t, m, "/api/provisioning/expect", mustJSON(t, map[string]string{
+		"claim_token": code, "owner_aid": c.attempt.ClaimerAID})); status != http.StatusOK {
+		t.Fatalf("the prepared claim with its own (no) origin was answered %d", status)
+	}
+	if status, _ := post(t, m, "/api/provisioning/expect", mustJSON(t, map[string]string{
+		"claim_token": code, "owner_aid": c.attempt.ClaimerAID, "origin": hostElsewhere})); status != http.StatusConflict {
+		t.Fatalf("the prepared claim with another origin was answered %d", status)
 	}
 }
 
 // Once the machine has an identity, nobody tells it anything, its origin
 // included.
-func TestAFoundedMachinesOriginIsNotMoved(t *testing.T) {
+func TestAFoundedMachineIsToldNoOrigin(t *testing.T) {
 	s := aMachineNobodyHasClaimed(t)
-	if w := expect(s, `{"claim_token":"`+servedClaim+`","owner_aid":"`+servedOwner+`","origin":"`+hostOrigin+`"}`); w.Code != http.StatusOK {
-		t.Fatalf("the expectation was refused: %d %s", w.Code, w.Body)
+	if err := store.RecordAFixtureIdentity(s.DataStore, store.IdentityState{AID: proofAgentAID}); err != nil {
+		t.Fatal(err)
 	}
-	itsFoundedNow(t, s)
-	forgetExpectedClaim() // as a commit leaves it
 	if w := expect(s, `{"claim_token":"`+servedRemain+`","owner_aid":"`+servedOther+`","origin":"`+hostElsewhere+`"}`); w.Code != http.StatusConflict {
 		t.Fatalf("a founded machine was told something: %d", w.Code)
 	}
-	if ownsOrigin(s, hostElsewhere) {
-		t.Fatal("a founded machine was moved to another origin")
+	if ownsOrigin(s, hostElsewhere) || expectedOrigin() != "" {
+		t.Fatal("a founded machine took an origin")
 	}
 }
 
@@ -153,9 +184,6 @@ func TestAnOriginThatIsNotOneIsRefusedAndNothingIsHeld(t *testing.T) {
 		}
 		if expectedAdoptionHeld() {
 			t.Errorf("after refusing %s the machine holds an expectation anyway", bad)
-		}
-		if _, err := os.Stat(filepath.Join(s.DataDir, servedOriginFile)); err == nil {
-			t.Errorf("%s was kept", bad)
 		}
 	}
 }
@@ -171,32 +199,22 @@ func TestACodeFromAScreenDoesNotSayWhereTheMachineIsServed(t *testing.T) {
 	if w := expect(s, `{"claim_token":"`+servedClaim+`","owner_aid":"`+servedOwner+`","origin":"`+hostOrigin+`"}`); w.Code != http.StatusForbidden {
 		t.Fatalf("a code from the screen said where the machine is served: %d", w.Code)
 	}
-	if ownsOrigin(s, hostOrigin) || expectedAdoptionHeld() {
+	if expectedAdoptionHeld() || expectedOrigin() != "" {
 		t.Fatal("the refused expectation left something behind")
 	}
 }
 
 // A restore names the origin the machine is reached at already (ADR-034
-// Amendment 3); the machine answers for it as for a founding's.
-func TestARestoreExpectationMakesItsOriginTheMachinesOwn(t *testing.T) {
+// Amendment 3); it is held with the restore and kept when the restore goes
+// live, never before.
+func TestARestoreHoldsItsOriginUntilItGoesLive(t *testing.T) {
 	s := aMachineNobodyHasClaimed(t)
 	body := `{"claim_token":"` + servedClaim + `","owner_aid":"` + servedOwner + `","expect":"` + store.ExchangeKindRestoreIdentity +
 		`","identifier":"EAnIdentityToBringBack","origin":"` + hostOrigin + `"}`
 	if w := expect(s, body); w.Code != http.StatusOK {
 		t.Fatalf("the restore expectation was refused: %d %s", w.Code, w.Body)
 	}
-	if !ownsOrigin(s, hostOrigin) {
-		t.Fatalf("the machine does not answer for the origin its restore names: %v", s.EndpointService.OwnURLs())
+	if expectedOrigin() != hostOrigin || ownsOrigin(s, hostOrigin) || keptOrigin(s) != "" {
+		t.Fatal("a restore's origin was kept before the restore went live, or not held")
 	}
-}
-
-func anchorOf(t *testing.T, ks *didcomm.KeySet) map[string]interface{} {
-	t.Helper()
-	dsa, _ := ks.DsaPub.MarshalBinary()
-	kem, _ := ks.KemPub.MarshalBinary()
-	anchor, err := iacrypto.KeySetAnchor(ks.XPub[:], kem, ks.EdPub, dsa)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return anchor
 }

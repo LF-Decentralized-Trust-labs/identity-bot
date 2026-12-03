@@ -179,13 +179,6 @@ func (s *CoreServer) expectARestore(w http.ResponseWriter, token, owner, kind, i
 		writeError(w, status, "Not told", err.Error())
 		return
 	}
-	// The machine is reached at the origin the restore names, so it proves its
-	// keys there once the identity is back.
-	if err := s.recordServedOrigin(origin); err != nil {
-		forgetExpectedClaim()
-		writeError(w, http.StatusInternalServerError, "Not told", err.Error())
-		return
-	}
 	writeJSON(w, map[string]any{"ok": true})
 }
 

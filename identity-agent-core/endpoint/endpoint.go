@@ -200,9 +200,9 @@ func (es *EndpointService) Refresh() {
 // and an agent that took its own origins from one could be told by a proxy that
 // the proxy's address is its own, which is the very relay this list exists to
 // refuse. The served origin is not read off a request in that sense: it is
-// told once, by whoever set the machine up, before it could be claimed, and is
-// never changed after the machine is founded. It is configuration delivered
-// the only way a sealed machine can receive it.
+// told by whoever set the machine up, with who may claim it, before anybody
+// else could reach it, and is kept only when that claim founds the machine. It
+// is configuration delivered the only way a sealed machine can receive it.
 func (es *EndpointService) OwnURLs() []string {
 	es.mu.RLock()
 	override, served := es.overrideURL, es.servedOrigin

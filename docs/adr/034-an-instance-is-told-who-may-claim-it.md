@@ -276,7 +276,8 @@ receive a restore therefore had no way to be told so, and no way in at all.
    reached (`origin`). `expect` is `restore_identity`
    for a restore that goes live, or `backup_check` for a run that checks an archive restores and then
    wipes everything it restored (ADR-029 Amendment 6). Without `expect`, a founding is expected, as
-   before.
+   before, and `origin`, if sent, is the origin the machine is served at (ADR-062, amendment of
+   2026-12-03).
 2. **The expectation holds five things:** the claim token, what is expected, the identifier of the
    identity to be restored, the owner identity whose approval it will accept, and the origin at which
    the machine will be reached (`origin`), which its offer and its hardware's statement then name. A restore is

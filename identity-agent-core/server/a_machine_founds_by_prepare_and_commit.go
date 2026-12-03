@@ -113,6 +113,9 @@ type expectedAtPrepare struct {
 	// FromScreen is a computer that showed a pairing code on its own screen,
 	// where the person at that screen may cancel a prepared founding.
 	FromScreen bool `json:"from_screen,omitempty"`
+	// Origin is the origin whoever set the machine up said it serves it at,
+	// held with the claim and kept when the founding commits.
+	Origin string `json:"origin,omitempty"`
 }
 
 // snpReportForOffer is where a machine's own attestation comes from, behind a
@@ -443,7 +446,7 @@ func (s *CoreServer) handlePairingPrepare(w http.ResponseWriter, r *http.Request
 	defer foundingMu.Unlock()
 	now := time.Now().UTC().Truncate(time.Second)
 	expectedJSON, _ := json.Marshal(expectedAtPrepare{ClaimToken: expected, OwnerAID: expectedOwner,
-		FromScreen: !s.mustBeCorroborated()})
+		FromScreen: !s.mustBeCorroborated(), Origin: expectedOrigin()})
 	claimerKEL, _ := json.Marshal(req.OwnerKEL)
 	founderKEL := []byte("")
 	if req.FoundedOwner != nil {
@@ -900,6 +903,15 @@ func (s *CoreServer) finishTheCommit(ex *store.FoundingExchange) error {
 		return err
 	}
 	s.sendTheFoundingToItsWitnesses(ex)
+	// The origin held with the claim this founding admitted, and no other:
+	// kept now, so the owner's device can have the machine prove its keys
+	// where it reaches it.
+	var expected expectedAtPrepare
+	if err := json.Unmarshal([]byte(ex.Expected), &expected); err == nil && expected.Origin != "" {
+		if err := s.recordServedOrigin(expected.Origin); err != nil {
+			return err
+		}
+	}
 	clearLocalPairingOffer()
 	forgetExpectedClaim()
 	return s.DataStore.FinishFoundingExchange(ex.ID)
@@ -1180,7 +1192,7 @@ func (s *CoreServer) takeUpTheKeptExchange() {
 			var expected expectedAtPrepare
 			_ = json.Unmarshal([]byte(ex.Expected), &expected)
 			// While an exchange is prepared the machine counts as told.
-			holdExpectedClaim(expected.ClaimToken, expected.OwnerAID, expected.FromScreen)
+			holdExpectedClaim(expected.ClaimToken, expected.OwnerAID, expected.FromScreen, expected.Origin)
 		}
 	case store.ExchangeCommitting:
 		if err := s.finishTheCommit(ex); err != nil {

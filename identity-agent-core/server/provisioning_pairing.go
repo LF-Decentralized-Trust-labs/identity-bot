@@ -370,6 +370,14 @@ func expectationIsFromScreen() bool {
 // later, from anywhere else, must not be able to point it at a claim of their
 // own.
 func SetExpectedClaim(token, ownerAID string) error {
+	return setExpectedFounding(token, ownerAID, "")
+}
+
+// setExpectedFounding is SetExpectedClaim with the origin whoever set the
+// machine up serves it at, held with the expectation (empty for none). It is
+// kept, and becomes one of the machine's own origins, only when the founding
+// it came with commits (a_machine_knows_the_origin_it_is_served_at.go).
+func setExpectedFounding(token, ownerAID, origin string) error {
 	if token == "" || ownerAID == "" {
 		return fmt.Errorf("a claim expectation needs both a token and the AID it will be presented by")
 	}
@@ -380,8 +388,15 @@ func SetExpectedClaim(token, ownerAID string) error {
 	}
 	expectedClaim.token, expectedClaim.ownerAID, expectedClaim.set = token, ownerAID, true
 	expectedClaim.fromScreen = false
-	expectedClaim.kind, expectedClaim.identifier, expectedClaim.origin = "", "", ""
+	expectedClaim.kind, expectedClaim.identifier, expectedClaim.origin = "", "", origin
 	return nil
+}
+
+// expectedOrigin is the origin held with the expectation, of either kind.
+func expectedOrigin() string {
+	expectedClaim.Lock()
+	defer expectedClaim.Unlock()
+	return expectedClaim.origin
 }
 
 // expectedAdoption returns the claim this box will accept.
@@ -392,12 +407,12 @@ func SetExpectedClaim(token, ownerAID string) error {
 // holdExpectedClaim puts back the claim a prepared exchange admitted, after a
 // restart: while an exchange is prepared the machine counts as told
 // (ADR-034 Amendment 1 item 5).
-func holdExpectedClaim(token, ownerAID string, fromScreen bool) {
+func holdExpectedClaim(token, ownerAID string, fromScreen bool, origin string) {
 	expectedClaim.Lock()
 	defer expectedClaim.Unlock()
 	expectedClaim.token, expectedClaim.ownerAID, expectedClaim.set = token, ownerAID, token != "" && ownerAID != ""
 	expectedClaim.fromScreen = fromScreen
-	expectedClaim.kind, expectedClaim.identifier, expectedClaim.origin = "", "", ""
+	expectedClaim.kind, expectedClaim.identifier, expectedClaim.origin = "", "", origin
 }
 
 // forgetExpectedClaim removes the expectation once a founding commits: the
@@ -477,7 +492,8 @@ func (s *CoreServer) handleProvisioningExpect(w http.ResponseWriter, r *http.Req
 		// Expect, Identifier and Origin tell it to expect a restore instead
 		// (ADR-034 Amendment 3). Without Expect a founding is expected, and
 		// Origin, where it is sent, is the origin whoever set the machine up
-		// serves it at (a_machine_knows_the_origin_it_is_served_at.go).
+		// serves it at, kept if that founding commits
+		// (a_machine_knows_the_origin_it_is_served_at.go).
 		Expect     string `json:"expect,omitempty"`
 		Identifier string `json:"identifier,omitempty"`
 		Origin     string `json:"origin,omitempty"`
@@ -529,19 +545,20 @@ func (s *CoreServer) handleProvisioningExpect(w http.ResponseWriter, r *http.Req
 				"the origin a machine is served at is told by whoever set it up, never with a code from its screen")
 			return
 		}
-		if !isAnOrigin(body.Origin) {
+		if !isAServedOrigin(body.Origin) {
 			writeError(w, http.StatusBadRequest, "Not an origin",
-				"origin is a scheme (http or https) and a host, with no path: "+body.Origin)
+				"origin is a scheme (http or https) and a host, with no path, that an owner's device can dial: "+body.Origin)
 			return
 		}
 	}
-	if err := SetExpectedClaim(body.ClaimToken, body.OwnerAID); err != nil {
+	if err := setExpectedFounding(body.ClaimToken, body.OwnerAID, body.Origin); err != nil {
 		// While a founding is prepared the machine counts as told: the same
 		// expectation it holds is answered as held, and a different one is
 		// refused (ADR-034 Amendment 1 item 5).
 		if s.aFoundingIsPrepared() {
 			token, owner, _ := expectedAdoption()
-			if subtle.ConstantTimeCompare([]byte(token), []byte(body.ClaimToken)) == 1 && owner == body.OwnerAID {
+			if subtle.ConstantTimeCompare([]byte(token), []byte(body.ClaimToken)) == 1 && owner == body.OwnerAID &&
+				expectedOrigin() == body.Origin {
 				writeJSON(w, map[string]any{"ok": true, "already_held": true})
 				return
 			}
@@ -553,13 +570,6 @@ func (s *CoreServer) handleProvisioningExpect(w http.ResponseWriter, r *http.Req
 			return
 		}
 		writeError(w, http.StatusBadRequest, "Incomplete claim expectation", err.Error())
-		return
-	}
-	// Only by whoever was first to say what to expect: a later caller, refused
-	// above, never moves it.
-	if err := s.recordServedOrigin(body.Origin); err != nil {
-		forgetExpectedClaim()
-		writeError(w, http.StatusInternalServerError, "Not told", err.Error())
 		return
 	}
 	if fromScreen {
