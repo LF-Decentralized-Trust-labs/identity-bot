@@ -37,6 +37,7 @@ func TestAFoundingEventReadsAsOneAndJSONThatLooksLikeItDoesNot(t *testing.T) {
 		"\xa1av\x71KERI10CBOR000000_",
 		`{"vv":"KERI10MGPK000000_"}`,
 		`{"v":"KERICAAJSONAAAA.","t":"icp"}`,
+		`{"v":"KERICAACAAJSONAAEt.","t":"icp"}`,
 	} {
 		if !ReadsAsOne([]byte(s)) {
 			t.Errorf("%s does not read as a KERI message", s)
