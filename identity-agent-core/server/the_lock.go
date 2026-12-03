@@ -52,6 +52,17 @@ const DrainWithin = 30 * time.Second
 // them to return before going ahead.
 const cancelGrace = 3 * time.Second
 
+// isForgettingAFrontEnd is the request an app that holds its identity sends as
+// it starts, before the person has logged in: forget any record that this core
+// is only a front end. It removes one file about this computer, reads no seed
+// and answers nothing about the identity, so a locked core takes it. Refused, it
+// stopped the app at its splash with no way to log in; excused in the app
+// instead, it would leave a stale record that locks the person out of the
+// identity they then open.
+func isForgettingAFrontEnd(r *http.Request) bool {
+	return r.Method == http.MethodDelete && r.URL.Path == "/api/controller/front-end-for"
+}
+
 func isALockRoute(path string) bool {
 	switch path {
 	case lockStatePath, lockUnlockPath, lockLockPath, lockSecretPath,
@@ -254,7 +265,7 @@ func refuseLocked(w http.ResponseWriter) {
 // routes; an open one counts what is running so a lock can wait for it.
 func (l *theLock) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isALockRoute(r.URL.Path) || isTheHealthProbe(r) {
+		if isALockRoute(r.URL.Path) || isTheHealthProbe(r) || isForgettingAFrontEnd(r) {
 			next.ServeHTTP(w, r)
 			return
 		}

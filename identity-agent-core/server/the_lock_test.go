@@ -108,6 +108,9 @@ func TestALockedCoreAnswersOnlyTheLockRoutesAndReadsNoSeed(t *testing.T) {
 		if method == http.MethodGet && route == "/api/health" {
 			return nil // public, reveals nothing, answered while locked on purpose
 		}
+		if method == http.MethodDelete && route == "/api/controller/front-end-for" {
+			return nil // forgetting a front-end record, answered while locked on purpose (below)
+		}
 		path := strings.NewReplacer("{", "", "}", "").Replace(route)
 		w := askTheLock(t, h, method, path, `{}`, true)
 		checked++
@@ -346,5 +349,49 @@ func TestASecondLogOutWhileOneIsRunningSaysSoAndIsNotAFailedLogOut(t *testing.T)
 	}
 	if w := askTheLock(t, h, http.MethodPost, "/api/lock/unlock", aLogIn(80), true); w.Code != http.StatusConflict {
 		t.Fatalf("an unlock during a lock: %d", w.Code)
+	}
+}
+
+// An app that holds its identity starts with it locked, and the first thing it
+// asks its core is to forget any record that this core is only a front end. A
+// locked core refused that with 423, and the app stopped at its splash with no
+// way to log in. Answering it would be wrong only if it revealed or changed the
+// identity; it removes one file about this computer. A stale record must go,
+// or the identity the person then opens refuses every request as belonging to
+// an agent elsewhere.
+func TestALockedCoreForgetsAFrontEndRecordButBecomesNoFrontEnd(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	s, h := aGatedCore(t, t.TempDir())
+	if w := askTheLock(t, h, http.MethodPost, "/api/lock/lock", "", true); w.Code != 200 {
+		t.Fatalf("log out: %d %s", w.Code, w.Body.String())
+	}
+	// A record left behind from when this installation was a front end.
+	if err := os.WriteFile(s.frontEndFile(), []byte(`{"agent_aid":"EAGENT","agent_url":"https://box.example.test"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	forgetTheCachedFrontEnd()
+	// Only the app on this computer may ask: without the local owner proof it is
+	// still refused, and the record stays.
+	if w := askTheLock(t, h, http.MethodDelete, "/api/controller/front-end-for", "", false); w.Code == http.StatusOK {
+		t.Fatalf("a request without the local owner proof forgot the record: %s", w.Body.String())
+	}
+	if _, err := os.Stat(s.frontEndFile()); err != nil {
+		t.Fatalf("a refused request removed the record: %v", err)
+	}
+	if w := askTheLock(t, h, http.MethodDelete, "/api/controller/front-end-for", "", true); w.Code != http.StatusOK {
+		t.Fatalf("forgetting a front-end record while locked: %d %s", w.Code, w.Body.String())
+	}
+	if _, err := os.Stat(s.frontEndFile()); !os.IsNotExist(err) {
+		t.Fatalf("the stale record is still there: %v", err)
+	}
+	if st := stateOf(t, h); st.State != "locked" {
+		t.Fatalf("forgetting the record must not open the identity: %+v", st)
+	}
+	if w := askTheLock(t, h, http.MethodPost, "/api/controller/front-end-for",
+		`{"agent_aid":"EAGENT","agent_url":"https://box.example.test"}`, true); w.Code != http.StatusLocked {
+		t.Fatalf("becoming a front end while locked must still be refused: %d %s", w.Code, w.Body.String())
+	}
+	if w := askTheLock(t, h, http.MethodGet, "/api/controller/front-end-for", "", true); w.Code != http.StatusLocked {
+		t.Fatalf("reading the record while locked must still be refused: %d", w.Code)
 	}
 }
