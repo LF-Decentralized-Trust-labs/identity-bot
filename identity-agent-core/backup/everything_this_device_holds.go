@@ -90,6 +90,8 @@ func skipReason(rel string) string {
 		return "captured as sqlite_identity_db"
 	case "login_relationships.json":
 		return "captured as login_relationships"
+	case "login_forgotten_parties.json":
+		return "captured as login_forgotten_parties"
 	}
 	if slashed == "secureenclave/root_seed.key" {
 		// Carried unwrapped as root_seed, deliberately: the on-disk copy may be

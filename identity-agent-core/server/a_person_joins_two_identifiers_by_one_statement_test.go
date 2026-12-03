@@ -70,7 +70,7 @@ func (w *joinWorld) aPerson(sites ...string) *CoreServer {
 		w.t.Skipf("login engine unavailable: %v", err)
 	}
 	for _, s := range sites {
-		if _, err := p.loginHandler.GetOrCreateRelationship(s, &login.ChallengeBundle{SiteAID: s, SiteOOBI: "http://127.0.0.1:1/oobi/" + s}); err != nil {
+		if _, err := p.loginHandler.GetOrCreateRelationship(login.PartyForATest(s), &login.ChallengeBundle{SiteAID: s, SiteOOBI: "http://127.0.0.1:1/oobi/" + s}); err != nil {
 			w.t.Fatal(err)
 		}
 	}
@@ -84,6 +84,9 @@ func (w *joinWorld) aPerson(sites ...string) *CoreServer {
 		}
 		return ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey), nil
 	}
+	// Each place stands for itself here, as no log is served for any of them,
+	// so the joining's own mechanism is what these tests reach.
+	p.verifyParty = func(aid, _, _ string) (login.VerifiedParty, error) { return login.PartyForATest(aid), nil }
 	p.siteIsDelegatedBy = func(site, _, org, _ string) error {
 		if site == org || w.runs[site] {
 			return nil
@@ -95,7 +98,7 @@ func (w *joinWorld) aPerson(sites ...string) *CoreServer {
 }
 
 func (w *joinWorld) identifierOf(p *CoreServer, site string) string {
-	rel, ok := p.loginHandler.Store.Get(site)
+	rel, ok := p.loginHandler.Store.Get(login.IdentifierForATest(site))
 	if !ok {
 		w.t.Fatalf("no identifier at %s", site)
 	}
@@ -198,7 +201,7 @@ func TestNotNowSignsNothingAndSaysNothing(t *testing.T) {
 	if w.hits.Load() != 0 {
 		t.Fatal("something reached the organisation after the person said not now")
 	}
-	if _, ok := p.loginHandler.Store.Get("ENOTES"); ok {
+	if _, ok := p.loginHandler.Store.Get(login.IdentifierForATest("ENOTES")); ok {
 		t.Fatal("an identifier for the site was made for a person who said not now")
 	}
 }
@@ -213,7 +216,7 @@ func TestAPersonIsNotAskedToJoinFromAnIdentifierTheyDoNotHold(t *testing.T) {
 	if _, err := w.approve(p, ask, true); err == nil {
 		t.Fatal("signed for an identifier the person does not hold")
 	}
-	if _, ok := p.loginHandler.Store.Get("ECHAT"); ok {
+	if _, ok := p.loginHandler.Store.Get(login.IdentifierForATest("ECHAT")); ok {
 		t.Fatal("an identifier was made to sign for")
 	}
 	if w.hits.Load() != 0 {
@@ -238,8 +241,8 @@ func (w *joinWorld) post(token string, body bindingRedeem) (int, string) {
 // invite named by its code, for a test that wants to send it by hand or to change it first.
 func (w *joinWorld) link(p *CoreServer, token, role, recordSite, newSite string, change func(*binding.Statement)) bindingRedeem {
 	w.t.Helper()
-	rec, _ := p.loginHandler.Store.Get(recordSite)
-	nw, err := p.loginHandler.GetOrCreateRelationship(newSite, &login.ChallengeBundle{SiteAID: newSite, SiteOOBI: "http://127.0.0.1:1/oobi/" + newSite})
+	rec, _ := p.loginHandler.Store.Get(login.IdentifierForATest(recordSite))
+	nw, err := p.loginHandler.GetOrCreateRelationship(login.PartyForATest(newSite), &login.ChallengeBundle{SiteAID: newSite, SiteOOBI: "http://127.0.0.1:1/oobi/" + newSite})
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -402,7 +405,7 @@ func TestTheOwnersJoinNeedsTheOwnersOwnKeyAndNobodyElseCanTakeTheRole(t *testing
 	w := newJoinWorld(t)
 	owner := w.aPerson("EORGSITE")
 	ownerAID := w.identifierOf(owner, "EORGSITE")
-	rel, _ := owner.loginHandler.Store.Get("EORGSITE")
+	rel, _ := owner.loginHandler.Store.Get(login.IdentifierForATest("EORGSITE"))
 	// The organisation's owner is sealed to the owner's identifier and key.
 	seed, _ := owner.loginHandler.RelationshipSeed(&rel)
 	if err := w.org.SealOwnerAuthority(OwnerAuthority{AID: ownerAID, PublicKey: iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey))}); err != nil {
@@ -445,7 +448,7 @@ func TestAPersonIsNeverAskedToJoinFromASiteTheOrganisationDoesNotRun(t *testing.
 	if w.hits.Load() != 0 {
 		t.Fatal("the person's identifier at another site was sent")
 	}
-	if _, ok := p.loginHandler.Store.Get("ENOTES"); ok {
+	if _, ok := p.loginHandler.Store.Get(login.IdentifierForATest("ENOTES")); ok {
 		t.Fatal("an identifier was made")
 	}
 	// And the new side: a site that is not the organisation's is not one an identifier is made at.
@@ -524,7 +527,7 @@ func TestAnAskNamingAnOrganisationThatDidNotSignItIsRefusedAndNothingIsSent(t *t
 	if w.hits.Load() != 0 {
 		t.Fatal("a statement was sent for an Ask the organisation did not sign")
 	}
-	if _, ok := p.loginHandler.Store.Get("ENOTES"); ok {
+	if _, ok := p.loginHandler.Store.Get(login.IdentifierForATest("ENOTES")); ok {
 		t.Fatal("an identifier was made for it")
 	}
 }
@@ -784,7 +787,7 @@ func (w *joinWorld) tryForged(p *CoreServer, ask []byte) {
 	if w.hits.Load() != 0 {
 		w.t.Fatal("a statement was sent")
 	}
-	if _, ok := p.loginHandler.Store.Get("ENOTES"); ok {
+	if _, ok := p.loginHandler.Store.Get(login.IdentifierForATest("ENOTES")); ok {
 		w.t.Fatal("an identifier was made for the site")
 	}
 }
@@ -885,7 +888,7 @@ func TestAJoiningTheOrganisationDidNotTakeLeavesNoNewIdentifier(t *testing.T) {
 		if w.hits.Load() != 1 {
 			t.Fatalf("%d statements reached the organisation, want 1", w.hits.Load())
 		}
-		if _, ok := p.loginHandler.Store.Get("ENOTES"); ok {
+		if _, ok := p.loginHandler.Store.Get(login.IdentifierForATest("ENOTES")); ok {
 			t.Fatal("the identifier made for the site was kept after the organisation refused")
 		}
 	})
@@ -900,7 +903,7 @@ func TestAJoiningTheOrganisationDidNotTakeLeavesNoNewIdentifier(t *testing.T) {
 		if _, err := w.approve(p, ask, true); err == nil {
 			t.Fatal("a statement that never arrived was taken as made")
 		}
-		if _, ok := p.loginHandler.Store.Get("ENOTES"); ok {
+		if _, ok := p.loginHandler.Store.Get(login.IdentifierForATest("ENOTES")); ok {
 			t.Fatal("the identifier made for the site was kept although the statement never arrived")
 		}
 	})
@@ -912,7 +915,7 @@ func TestAJoiningTheOrganisationDidNotTakeLeavesNoNewIdentifier(t *testing.T) {
 		if _, err := w.approve(p, w.askFor("tok-unknown", binding.RolePerson, "ENOTES", "ECHAT"), true); err == nil {
 			t.Fatal("an invite the organisation does not hold was taken")
 		}
-		if after, ok := p.loginHandler.Store.Get("ENOTES"); !ok || after.PairwiseAID != before {
+		if after, ok := p.loginHandler.Store.Get(login.IdentifierForATest("ENOTES")); !ok || after.PairwiseAID != before {
 			t.Fatal("the identifier the person already had at the site was removed by a refused joining")
 		}
 	})

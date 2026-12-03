@@ -10,43 +10,45 @@ import (
 	"identity-agent-core/atomicfile"
 )
 
+// RelationshipStore is a person's relationships with named parties, by the
+// identifier each key is made from (VerifiedParty.Identifier), and the record
+// of the parties they forgot.
+//
+// There is no counter. A relationship of the key derivation contract (scheme
+// 1) is found from the party's identifier and its instance, so nothing is
+// allocated and nothing can be handed out twice. A relationship made before
+// it (scheme 0) keeps the index it was made with and is read and signed for as
+// it was.
 type RelationshipStore struct {
 	mu        sync.RWMutex
 	path      string
 	items     map[string]SiteRelationship
-	highWater int // never-decrementing high-water mark for RelationshipIndex; survives deletes
+	forgotten map[string]uint32
 }
+
+// ForgottenPartiesFile is where the parties a person forgot are kept, by the
+// identifier a key with each is made from, with the instance the next
+// relationship with that party takes. It travels in the backup.
+const ForgottenPartiesFile = "login_forgotten_parties.json"
 
 func NewRelationshipStore(dataDir string) (*RelationshipStore, error) {
 	path := filepath.Join(dataDir, "login_relationships.json")
-	s := &RelationshipStore{path: path, items: map[string]SiteRelationship{}}
+	s := &RelationshipStore{path: path, items: map[string]SiteRelationship{}, forgotten: map[string]uint32{}}
 	if err := s.load(); err != nil {
 		return nil, err
 	}
-	s.loadHighWater()
-	// ensure highWater >= max in items
-	for _, r := range s.items {
-		if r.RelationshipIndex > s.highWater {
-			s.highWater = r.RelationshipIndex
+	if b, err := os.ReadFile(s.forgottenPath()); err == nil {
+		if err := json.Unmarshal(b, &s.forgotten); err != nil {
+			return nil, fmt.Errorf("the record of forgotten parties is not readable: %w", err)
 		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
 	}
 	return s, nil
 }
 
-func (s *RelationshipStore) loadHighWater() {
-	hpath := s.path + ".highwater"
-	if b, err := os.ReadFile(hpath); err == nil {
-		var hw int
-		fmt.Sscanf(string(b), "%d", &hw)
-		if hw > s.highWater {
-			s.highWater = hw
-		}
-	}
-}
-
-func (s *RelationshipStore) saveHighWaterLocked() error {
-	hpath := s.path + ".highwater"
-	return atomicfile.Write(hpath, []byte(fmt.Sprintf("%d\n", s.highWater)), 0600)
+func (s *RelationshipStore) forgottenPath() string {
+	return filepath.Join(filepath.Dir(s.path), ForgottenPartiesFile)
 }
 
 func (s *RelationshipStore) Get(siteAID string) (SiteRelationship, bool) {
@@ -71,47 +73,61 @@ func (s *RelationshipStore) Put(rel SiteRelationship) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Security: do not persist raw private seeds in the main relationships JSON.
-	// The AID (PairwiseAID) is the handle; secrets live in secure storage.
+	// The AID (PairwiseAID) is the handle; keys are made again from the root.
 	rel.SeedB64 = ""
-	// Assign stable monotonic index from highWater (never reuses after delete).
-	if rel.RelationshipIndex == 0 {
-		s.highWater++
-		rel.RelationshipIndex = s.highWater
-	} else if rel.RelationshipIndex > s.highWater {
-		s.highWater = rel.RelationshipIndex
-	}
 	s.items[rel.SiteAID] = rel
 	return s.saveLocked()
 }
 
-// Delete removes the relationship at siteAID. Its index is not given out again:
-// the high-water mark is kept, so a later relationship never reuses its key.
-func (s *RelationshipStore) Delete(siteAID string) error {
+// NextInstance is the instance the next relationship with the party whose
+// identifier is context takes: 0, or one past the last one forgotten.
+func (s *RelationshipStore) NextInstance(context string) uint32 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.forgotten[context]
+}
+
+// Forget ends this person's use of their identifier with a party: the next
+// relationship with it takes the next instance, so the party sees a new
+// person. A relationship whose key an organisation holds as an owner's is
+// not forgotten: the owner key comes from this identifier, and forgetting it
+// would leave an organisation unable to be changed by the owner it lists.
+func (s *RelationshipStore) Forget(context string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.items[siteAID]; !ok {
+	rel, ok := s.items[context]
+	if !ok {
 		return nil
 	}
-	delete(s.items, siteAID)
+	if rel.Owner {
+		return fmt.Errorf("%s holds this person's owner key, so the relationship with it is not forgotten "+
+			"while that organisation lists them as an owner", context)
+	}
+	if rel.Scheme >= 1 && rel.Instance+1 > s.forgotten[context] {
+		s.forgotten[context] = rel.Instance + 1
+		b, err := json.MarshalIndent(s.forgotten, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := atomicfile.Write(s.forgottenPath(), b, 0o600); err != nil {
+			return err
+		}
+	}
+	delete(s.items, context)
 	return s.saveLocked()
 }
 
-// AllocateNextRelationshipIndex atomically allocates and returns the next never-reused index,
-// bumping the highWater under lock and persisting it. Mirrors the main Store's counter.
-func (s *RelationshipStore) AllocateNextRelationshipIndex() int {
+// Discard removes a relationship that was made and never used, such as one a
+// joining that failed made. Nothing is recorded: nobody was shown its
+// identifier, so making it again makes the same one.
+func (s *RelationshipStore) Discard(context string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.highWater++
-	_ = s.saveHighWaterLocked() // best effort
-	return s.highWater
-}
-
-// NextRelationshipIndex kept for backward compat / peek (returns without bumping).
-// The highWater is a persisted monotonic counter; not recomputed from live items.
-func (s *RelationshipStore) NextRelationshipIndex() int {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.highWater + 1
+	if _, ok := s.items[context]; !ok {
+		return nil
+	}
+	delete(s.items, context)
+	return s.saveLocked()
 }
 
 func (s *RelationshipStore) load() error {
@@ -133,10 +149,7 @@ func (s *RelationshipStore) saveLocked() error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
 		return err
 	}
-	if err := atomicfile.Write(s.path, b, 0o600); err != nil {
-		return err
-	}
-	return s.saveHighWaterLocked()
+	return atomicfile.Write(s.path, b, 0o600)
 }
 
 func (s *RelationshipStore) DevRelayOOBI(pairwiseAID, relayBase string) string {

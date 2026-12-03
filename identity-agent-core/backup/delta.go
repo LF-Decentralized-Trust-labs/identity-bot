@@ -36,11 +36,12 @@ type DeltaState struct {
 //
 // Correctness beats size here and it is not close. The seed is 64 bytes.
 var tier1SectionNames = map[string]bool{
-	"identity_state":      true,
-	"kel_events":          true,
-	"sqlite_identity_db":  true,
-	"login_relationships": true,
-	"root_seed":           true,
+	"identity_state":          true,
+	"kel_events":              true,
+	"sqlite_identity_db":      true,
+	"login_relationships":     true,
+	"login_forgotten_parties": true,
+	"root_seed":               true,
 }
 
 // isTier2Or3Section reports whether a section belongs to the tiers a delta may

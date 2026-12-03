@@ -1,13 +1,11 @@
 package login
 
 import (
-	"crypto/ed25519"
-
-	"encoding/base64"
-	"identity-agent-core/iacrypto"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"identity-agent-core/secureenclave/seedwraptest"
 )
 
 // The registry POST is reached (the relationship has a seed and an inception),
@@ -18,29 +16,26 @@ func TestThePairwiseKeyIsPostedToTheRegistryThroughThePeerClient(t *testing.T) {
 		calls = append(calls, "registry "+r.URL.Path)
 	}))
 	defer reg.Close()
+	store, err := NewRelationshipStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	h := &Handler{
+		Store:      store,
+		dataDir:    t.TempDir(),
 		HTTPClient: &http.Client{Transport: recordingTransport{"plain", &calls}},
 		PeerClient: func(string) *http.Client {
 			return &http.Client{Transport: countingTransport{"guarded", &calls}}
 		},
 	}
-	seed := make([]byte, 32)
-	for i := range seed {
-		seed[i] = byte(i + 1)
-	}
-	next := make([]byte, 32)
-	next[0] = 9
-	pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
-	nextPub := ed25519.NewKeyFromSeed(next).Public().(ed25519.PublicKey)
-	icp, err := iacrypto.BuildEd25519InceptionOfAnEarlierScheme(pub, nextPub)
-	if err != nil {
+	root := make([]byte, 64)
+	copy(root, "a root seed for the registry test, and for nothing else 00000000")
+	if err := seedwraptest.ThisMachinesOwnSeedIs(h.dataDir, root); err != nil {
 		t.Fatal(err)
 	}
-	rel := &SiteRelationship{
-		PairwiseAID:  icp.AID,
-		RelayOOBI:    reg.URL + "/oobi/" + icp.AID,
-		SeedB64:      b64(seed),
-		InceptionB64: icp.RawBytesB64,
+	rel, err := h.getOrCreateRelationship(partyForATest("Esite"), &ChallengeBundle{SiteOOBI: reg.URL + "/oobi/Esite"})
+	if err != nil {
+		t.Fatal(err)
 	}
 	if err := h.registerPairwiseOnDevRelay(rel, nil); err != nil {
 		t.Fatal(err)
@@ -50,4 +45,3 @@ func TestThePairwiseKeyIsPostedToTheRegistryThroughThePeerClient(t *testing.T) {
 	}
 }
 
-func b64(b []byte) string { return base64.StdEncoding.EncodeToString(b) }

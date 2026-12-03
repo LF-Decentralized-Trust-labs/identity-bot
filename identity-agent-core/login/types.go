@@ -131,11 +131,24 @@ type SiteRelationship struct {
 	SiteAID     string `json:"site_aid"`
 	PairwiseAID string `json:"pairwise_aid"`
 	// SeedB64 kept for compat but not used for secrets (re-derive from root + RelationshipIndex)
-	SeedB64           string `json:"seed_b64"`
-	RelayOOBI         string `json:"relay_oobi"`
-	DisplayName       string `json:"display_name,omitempty"`
-	Email             string `json:"email,omitempty"`
-	RelationshipIndex int    `json:"relationship_index,omitempty"` // stable index for HD derivation (do not hash AID)
+	SeedB64     string `json:"seed_b64"`
+	RelayOOBI   string `json:"relay_oobi"`
+	DisplayName string `json:"display_name,omitempty"`
+	Email       string `json:"email,omitempty"`
+	// RelationshipIndex is the index a relationship of the earlier scheme
+	// (scheme 0) was made at. A relationship of the key derivation contract
+	// has none.
+	RelationshipIndex int `json:"relationship_index,omitempty"`
+	// Scheme is the key derivation scheme the relationship's keys come from:
+	// 0 (absent) for the earlier tree, 1 for the key derivation contract,
+	// whose keys are made from SiteAID (the party's verified identifier) and
+	// Instance.
+	Scheme   int    `json:"scheme,omitempty"`
+	Instance uint32 `json:"instance,omitempty"`
+	// Owner is set while an organisation holds this person's owner key, made
+	// from this relationship's identifier; such a relationship is not
+	// forgotten.
+	Owner bool `json:"owner,omitempty"`
 	// InceptionB64 is the pairwise identity's inception exactly as it was
 	// serialised (standard base64). It travels in every assertion's key log,
 	// which is the only thing that ties the pairwise key to the identifier.

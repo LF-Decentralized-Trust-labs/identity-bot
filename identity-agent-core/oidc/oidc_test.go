@@ -1,7 +1,6 @@
 package oidc
 
 import (
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -11,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
+	"identity-agent-core/secureenclave/seedwraptest"
 )
 
 func TestDiscoveryConformance(t *testing.T) {
@@ -27,33 +26,34 @@ func TestDiscoveryConformance(t *testing.T) {
 }
 
 func TestClaimsMappingAndIDTokenWrapsAssertion(t *testing.T) {
-	seed := make([]byte, ed25519.SeedSize)
-	for i := range seed {
-		seed[i] = byte(i + 0x29)
+	dir := t.TempDir()
+	root := make([]byte, 64)
+	for i := range root {
+		root[i] = byte(i + 0x29)
 	}
-	pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
-	next := make([]byte, ed25519.SeedSize)
-	for i := range next {
-		next[i] = byte(i + 0x51)
-	}
-	// A genuine identity, whose identifier is the digest of its own inception:
-	// an assertion carries that inception so a site can tie the key to it.
-	icp, err := iacrypto.BuildEd25519InceptionOfAnEarlierScheme(pub, ed25519.NewKeyFromSeed(next).Public().(ed25519.PublicKey))
-	if err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(dir, root); err != nil {
 		t.Fatal(err)
 	}
-	aid := icp.AID
-
 	bundle := login.ChallengeBundle{
 		V: "ASK1", T: 1,
 		SiteAID: "Esite", Audience: "https://rp.example", Nonce: "nonce-1",
 		RequestedDisclosures: []string{"display_name", "email"},
 	}
-	rel := login.SiteRelationship{
-		SiteAID: "Esite", PairwiseAID: aid, SeedB64: base64.StdEncoding.EncodeToString(seed),
-		DisplayName: "Alice", Email: "alice@example.com", InceptionB64: icp.RawBytesB64,
+	h, err := login.NewHandler(dir, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	h, err := login.NewHandler(t.TempDir(), nil)
+	// A genuine relationship, whose identifier is the digest of its own
+	// founding event: an assertion carries that event so a site can tie the
+	// key to it.
+	made, err := h.GetOrCreateRelationship(login.PartyForATest("Esite"), &bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel := *made
+	rel.DisplayName, rel.Email = "Alice", "alice@example.com"
+	aid := rel.PairwiseAID
+	seed, err := h.RelationshipSeed(&rel)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -44,15 +44,15 @@ func TestLoginPairwiseAndDisclosures(t *testing.T) {
 	if err := seedwraptest.ThisMachinesOwnSeedIs(h.dataDir, dummyRoot); err != nil {
 		t.Fatal(err)
 	}
-	relA, err := h.getOrCreateRelationship("EsiteAAA", bundleA)
+	relA, err := h.getOrCreateRelationship(partyForATest("EsiteAAA"), bundleA)
 	if err != nil {
 		t.Fatal(err)
 	}
-	relA2, err := h.getOrCreateRelationship("EsiteAAA", bundleA)
+	relA2, err := h.getOrCreateRelationship(partyForATest("EsiteAAA"), bundleA)
 	if err != nil {
 		t.Fatal(err)
 	}
-	relB, err := h.getOrCreateRelationship("EsiteBBB", bundleB)
+	relB, err := h.getOrCreateRelationship(partyForATest("EsiteBBB"), bundleB)
 	if err != nil {
 		t.Fatal(err)
 	}

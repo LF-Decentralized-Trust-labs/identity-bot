@@ -60,7 +60,7 @@ func TestAnAddressAStrangerChoosesNeverReachesAnInternalService(t *testing.T) {
 	_ = json.Unmarshal(bind, &bm)
 	bm["site_aid"], bm["record_site_aid"], bm["org_aid"] = "ESITE", "EREC", "EORGAID"
 	bind = signedAsOrganisation(t, bm, orgSeed)
-	if _, err := h.GetOrCreateRelationship("EREC", &login.ChallengeBundle{SiteAID: "EREC", SiteOOBI: "http://127.0.0.1:1/oobi/EREC"}); err != nil {
+	if _, err := h.GetOrCreateRelationship(login.PartyForATest("EREC"), &login.ChallengeBundle{SiteAID: "EREC", SiteOOBI: "http://127.0.0.1:1/oobi/EREC"}); err != nil {
 		t.Skipf("no relationship to join from: %v", err)
 	}
 

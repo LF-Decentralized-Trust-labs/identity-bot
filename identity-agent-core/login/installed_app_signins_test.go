@@ -82,11 +82,11 @@ func aPersonWhoApprovedAnInstalledApp(t *testing.T, endBase string, makeRelation
 		t.Fatal(err)
 	}
 	if makeRelationship {
-		if _, err := h.getOrCreateRelationship("EsiteAAA", &ChallengeBundle{SiteAID: "EsiteAAA"}); err != nil {
+		if _, err := h.getOrCreateRelationship(partyForATest("EsiteAAA"), &ChallengeBundle{SiteAID: "EsiteAAA"}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	rec := InstalledAppSignIn{Key: aTestKey, SiteAID: "EsiteAAA", RelationshipKey: "EsiteAAA", EndBase: endBase, ApprovedAt: time.Now()}
+	rec := InstalledAppSignIn{Key: aTestKey, SiteAID: "EsiteAAA", RelationshipKey: identifierForATest("EsiteAAA"), EndBase: endBase, ApprovedAt: time.Now()}
 	if err := h.InstalledApps.Put(rec); err != nil {
 		t.Fatal(err)
 	}
@@ -130,12 +130,11 @@ func TestEndingASignInSignsNothingTheHostChoosesToName(t *testing.T) {
 func TestEndingASignInNeverMakesARelationship(t *testing.T) {
 	host := anEndHost(t, theHonestAsk())
 	h, rec := aPersonWhoApprovedAnInstalledApp(t, host.srv.URL, false)
-	before := h.Store.AllocateNextRelationshipIndex()
 	_, status, err := h.EndInstalledAppSignIn(rec.SiteAID, rec.Key)
 	if err == nil || status != http.StatusConflict {
 		t.Fatalf("%d %v", status, err)
 	}
-	if _, made := h.Store.Get("EsiteAAA"); made || h.Store.AllocateNextRelationshipIndex() != before+1 || atomic.LoadInt32(&host.endPosts) != 0 {
+	if _, made := h.Store.Get(identifierForATest("EsiteAAA")); made || len(h.Store.All()) != 0 || atomic.LoadInt32(&host.endPosts) != 0 {
 		t.Fatal("ending made a relationship or posted without one")
 	}
 }
@@ -178,7 +177,7 @@ func TestATimeoutAfterTheHostMayHaveAcceptedKeepsTheRecordButARefusalDropsIt(t *
 			h, _ := aPersonWhoApprovedAnInstalledApp(t, srv.URL, true)
 			_ = h.InstalledApps.Delete("EsiteAAA", aTestKey) // nothing recorded before this sign-in
 			h.HTTPClient = &http.Client{Timeout: 100 * time.Millisecond}
-			rel, _ := h.Store.Get("EsiteAAA")
+			rel, _ := h.Store.Get(identifierForATest("EsiteAAA"))
 			b := &ChallengeBundle{SiteAID: "EsiteAAA", BrowserKey: aTestKey, FrontEnd: FrontEndInstalledApp,
 				Audience: "https://a.example", Nonce: "n", Expiry: time.Now().Add(time.Minute).UTC().Format(time.RFC3339), CallbackURL: srv.URL + "/api/login/callback"}
 			_, err := h.completeLogin(&pendingLogin{Bundle: b, Relationship: &rel})

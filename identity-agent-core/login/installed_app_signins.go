@@ -176,10 +176,8 @@ func (h *Handler) recordInstalledAppSignIn(rel *SiteRelationship, b *ChallengeBu
 		return func() {}, nil
 	}
 	prev, had := h.InstalledApps.Get(b.SiteAID, b.BrowserKey)
-	relKey := b.SiteAID
-	if b.RelationshipAnchorAID != "" {
-		relKey = b.RelationshipAnchorAID
-	}
+	// The relationship is kept under the identifier its key was made from.
+	relKey := rel.SiteAID
 	err = h.InstalledApps.Put(InstalledAppSignIn{
 		Key: b.BrowserKey, SiteAID: b.SiteAID, SiteOOBI: b.SiteOOBI, Audience: b.Audience,
 		PairwiseAID: rel.PairwiseAID, ApprovedAt: time.Now().UTC(),
@@ -338,10 +336,8 @@ func (h *Handler) recordBrowserSignIn(rel *SiteRelationship, b *ChallengeBundle)
 		return nil, err
 	}
 	prev, had := h.BrowserSignIns.Get(b.SiteAID, b.BrowserKey)
-	relKey := b.SiteAID
-	if b.RelationshipAnchorAID != "" {
-		relKey = b.RelationshipAnchorAID
-	}
+	// The relationship is kept under the identifier its key was made from.
+	relKey := rel.SiteAID
 	err = h.BrowserSignIns.Put(InstalledAppSignIn{
 		Key: b.BrowserKey, SiteAID: b.SiteAID, SiteOOBI: b.SiteOOBI, Audience: b.Audience,
 		PairwiseAID: rel.PairwiseAID, ApprovedAt: time.Now().UTC(), RelationshipKey: relKey,

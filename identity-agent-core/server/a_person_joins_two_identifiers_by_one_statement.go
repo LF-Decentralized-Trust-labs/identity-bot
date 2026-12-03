@@ -93,7 +93,11 @@ func (bindSiteAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, error
 	}
 	// Refused before it is shown: a person cannot be asked to join an identifier
 	// they do not hold, and asking would only invite an approval that signs nothing.
-	if _, ok := s.loginHandler.Store.Get(p.RecordSiteAID); !ok {
+	_, recParty, err := s.thePartiesOfAJoining(p)
+	if err != nil {
+		return GenericPreview{}, err
+	}
+	if _, ok := s.loginHandler.RelationshipWith(recParty); !ok {
 		return GenericPreview{}, errors.New("you have no identifier at the place this joins you from, so there is nothing to join this to")
 	}
 	org := firstOf(p.OrgName, p.OrgAID)
@@ -196,14 +200,18 @@ func (bindSiteAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[s
 	}
 	// The record's identifier must be one this person already holds. It is looked up
 	// and never made: making one would sign for an identifier nobody had.
-	recRel, ok := s.loginHandler.Store.Get(p.RecordSiteAID)
+	siteParty, recParty, err := s.thePartiesOfAJoining(p)
+	if err != nil {
+		return nil, err
+	}
+	recRel, ok := s.loginHandler.RelationshipWith(recParty)
 	if !ok || recRel.PairwiseAID == "" {
 		return nil, errors.New("you have no identifier at the place this joins you from")
 	}
 	// An identifier made here for the site is kept only if the organisation takes the
 	// statement: a refusal, or a statement that never arrived, leaves the person as they were.
-	_, hadOne := s.loginHandler.Store.Get(p.SiteAID)
-	newRel, rerr := s.loginHandler.GetOrCreateRelationship(p.SiteAID, &login.ChallengeBundle{SiteAID: p.SiteAID, SiteOOBI: p.SiteOOBI})
+	_, hadOne := s.loginHandler.RelationshipWith(siteParty)
+	newRel, rerr := s.loginHandler.GetOrCreateRelationship(siteParty, &login.ChallengeBundle{SiteAID: p.SiteAID, SiteOOBI: p.SiteOOBI})
 	if rerr != nil || newRel == nil || newRel.PairwiseAID == "" {
 		return nil, fmt.Errorf("derive the identifier for the site: %w", rerr)
 	}
@@ -211,7 +219,7 @@ func (bindSiteAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[s
 	if !hadOne {
 		defer func() {
 			if !taken {
-				_ = s.loginHandler.Store.Delete(p.SiteAID)
+				_ = s.loginHandler.Store.Discard(siteParty.Identifier())
 			}
 		}()
 	}
@@ -583,4 +591,23 @@ func (s *CoreServer) RecordOf(id string) []string {
 		return []string{id}
 	}
 	return s.assetHandler.Store.RecordOf(id)
+}
+
+// thePartiesOfAJoining verifies both places a joining names, each from its own
+// key log (and its delegator's, the organisation's, where it is delegated),
+// and refuses a joining whose two places make the person's key from one
+// identifier: the person already has one identifier there, and a statement
+// joining it to itself proves nothing.
+func (s *CoreServer) thePartiesOfAJoining(p bindSitePayload) (site, record login.VerifiedParty, err error) {
+	if site, err = s.theVerifiedParty(p.SiteAID, p.SiteOOBI, p.OrgOOBI); err != nil {
+		return site, record, fmt.Errorf("the site could not be verified: %w", err)
+	}
+	if record, err = s.theVerifiedParty(p.RecordSiteAID, p.RecordSiteOOBI, p.OrgOOBI); err != nil {
+		return site, record, fmt.Errorf("the place this joins you from could not be verified: %w", err)
+	}
+	if site.Identifier() == record.Identifier() {
+		return site, record, fmt.Errorf("you already have one identifier with %s at both places, so there is nothing to join",
+			site.Identifier())
+	}
+	return site, record, nil
 }

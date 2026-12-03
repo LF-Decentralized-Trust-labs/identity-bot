@@ -57,7 +57,7 @@ func TestASignInIsSpentOnlyByAnAcceptedAnswer(t *testing.T) {
 			h := aPersonsIdentityAgent(t)
 			req := aBrowserKeyChallenge(t, w, aBrowserKey)
 			bundle := w.org.challenges[req.SessionToken]
-			rel, err := h.GetOrCreateRelationship(bundle.SiteAID, &bundle)
+			rel, err := h.GetOrCreateRelationship(login.PartyForATest(bundle.SiteAID), &bundle)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -116,7 +116,7 @@ func TestTwoAcceptedAnswersAtOnceSpendTheSignInOnce(t *testing.T) {
 	h := aPersonsIdentityAgent(t)
 	req := aBrowserKeyChallenge(t, w, aBrowserKey)
 	bundle := w.org.challenges[req.SessionToken]
-	rel, err := h.GetOrCreateRelationship(bundle.SiteAID, &bundle)
+	rel, err := h.GetOrCreateRelationship(login.PartyForATest(bundle.SiteAID), &bundle)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestARefusedAnswerIsRecordedOnTheOpenSignIn(t *testing.T) {
 	h := aPersonsIdentityAgent(t)
 	req := aBrowserKeyChallenge(t, w, aBrowserKey)
 	bundle := w.org.challenges[req.SessionToken]
-	rel, _ := h.GetOrCreateRelationship(bundle.SiteAID, &bundle)
+	rel, _ := h.GetOrCreateRelationship(login.PartyForATest(bundle.SiteAID), &bundle)
 	forged := bundle
 	forged.BrowserKey = anotherBrowserKey
 	a, _ := h.BuildAssertion(rel, &forged, nil)
@@ -181,7 +181,7 @@ func TestARefusedAnswerPutsNoPostedTextOnThePage(t *testing.T) {
 	h := aPersonsIdentityAgent(t)
 	req := aBrowserKeyChallenge(t, w, aBrowserKey)
 	bundle := w.org.challenges[req.SessionToken]
-	rel, _ := h.GetOrCreateRelationship(bundle.SiteAID, &bundle)
+	rel, _ := h.GetOrCreateRelationship(login.PartyForATest(bundle.SiteAID), &bundle)
 	a, _ := h.BuildAssertion(rel, &bundle, nil)
 	raw, _ := json.Marshal(a)
 	var m map[string]interface{}

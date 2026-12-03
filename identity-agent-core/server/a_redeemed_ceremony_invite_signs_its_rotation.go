@@ -19,7 +19,6 @@ import (
 	"identity-agent-core/backup"
 	"identity-agent-core/drivers"
 	"identity-agent-core/iacrypto"
-	"identity-agent-core/login"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/witness"
 
@@ -40,22 +39,25 @@ func (s *CoreServer) mountCeremonySigningRoutes(r chi.Router) {
 	r.Post("/api/redeemed-invites/ceremony-signature", s.handleSignACeremonyRotation)
 }
 
-// ceremonyKeyGenerations are the keys of a relationship a ceremony uses: 0 is
-// the key the owner accepted with, signing the first rotation; 1 is the key it
+// ceremonyKeyStages are the owner keys one ceremony uses, counted from the
+// generation the organisation's log showed was next at the redeem: 0 is the
+// key the owner accepted with, signing the first rotation; 1 is the key it
 // committed to there, which a hand-over reveals and signs the second with.
-const ceremonyKeyGenerations = 2
+// The generations themselves have no limit: they are read from the log.
+const ceremonyKeyStages = 2
 
 func (s *CoreServer) handleSignACeremonyRotation(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		InviteToken string `json:"invite_token"`
-		Generation  int    `json:"generation"`
-		RawB64      string `json:"raw_b64"`
+		// Generation is the stage of this ceremony's keys, 0 or 1.
+		Generation int    `json:"generation"`
+		RawB64     string `json:"raw_b64"`
 	}
 	if json.NewDecoder(io.LimitReader(r.Body, maxKeyEventBody)).Decode(&body) != nil || body.InviteToken == "" || body.RawB64 == "" {
 		http.Error(w, "invite_token, generation and raw_b64 required", http.StatusBadRequest)
 		return
 	}
-	if body.Generation < 0 || body.Generation >= ceremonyKeyGenerations {
+	if body.Generation < 0 || body.Generation >= ceremonyKeyStages {
 		http.Error(w, "only the key in force and the one it committed to sign a ceremony's rotations", http.StatusBadRequest)
 		return
 	}
@@ -69,13 +71,16 @@ func (s *CoreServer) handleSignACeremonyRotation(w http.ResponseWriter, r *http.
 		http.Error(w, "raw_b64 is not base64", http.StatusBadRequest)
 		return
 	}
+	// An owner key signs a key event only here, and only an establishment
+	// event of the organisation that invited this device (the key derivation
+	// contract, purpose 7). An ownership change is a rotation.
 	ev, err := keri.ParseEvent(raw)
 	if err != nil || ev.Ilk != "rot" || ev.Identifier != in.siteAID {
 		http.Error(w, "that is not a rotation of the organisation that invited this Identity Agent", http.StatusBadRequest)
 		return
 	}
-	rel, err := s.loginHandler.GetOrCreateRelationship(in.siteAID, &login.ChallengeBundle{SiteAID: in.siteAID, SiteOOBI: in.siteOOBI})
-	if err != nil || rel == nil || rel.RelationshipIndex <= 0 {
+	rel, ok := s.relationshipThisInviteWasRedeemedWith(in)
+	if !ok {
 		http.Error(w, "the key this invitation was accepted with could not be loaded", http.StatusInternalServerError)
 		return
 	}
@@ -84,20 +89,14 @@ func (s *CoreServer) handleSignACeremonyRotation(w http.ResponseWriter, r *http.
 		http.Error(w, "this device has no root seed to sign with", http.StatusInternalServerError)
 		return
 	}
-	seed, err := backup.DerivePairwiseSeed(root, rel.RelationshipIndex, body.Generation)
+	defer zero(root)
+	generation := in.ownerGeneration + uint32(body.Generation)
+	key, err := ownerKeyAt(root, rel.PairwiseAID, generation)
 	if err != nil {
 		http.Error(w, "the key could not be derived", http.StatusInternalServerError)
 		return
 	}
-	key := ed25519.NewKeyFromSeed(seed)
-	defer func() {
-		for i := range seed {
-			seed[i] = 0
-		}
-		for i := range key {
-			key[i] = 0
-		}
-	}()
+	defer zero(key)
 	mine := iacrypto.VerkeyQB64(key.Public().(ed25519.PublicKey))
 	revealed := false
 	for _, k := range ev.Keys {
@@ -106,7 +105,7 @@ func (s *CoreServer) handleSignACeremonyRotation(w http.ResponseWriter, r *http.
 		}
 	}
 	if !revealed {
-		http.Error(w, fmt.Sprintf("that rotation does not reveal this device's key (generation %d)", body.Generation), http.StatusConflict)
+		http.Error(w, fmt.Sprintf("that rotation does not reveal this device's owner key (generation %d)", generation), http.StatusConflict)
 		return
 	}
 
@@ -118,7 +117,7 @@ func (s *CoreServer) handleSignACeremonyRotation(w http.ResponseWriter, r *http.
 	// the owner's next key or quietly drops the post-quantum commitment.
 	// Checked against what this device derives from its own phrase, here,
 	// because the phrase is only here.
-	want, cerr := ownerCommitmentAt(root, rel.RelationshipIndex, body.Generation+1)
+	want, cerr := ownerCommitmentAt(root, rel.PairwiseAID, generation+1)
 	if cerr != nil {
 		http.Error(w, "what this rotation should commit this device to could not be worked out, so it was not signed", http.StatusInternalServerError)
 		return
@@ -159,6 +158,15 @@ func (s *CoreServer) handleSignACeremonyRotation(w http.ResponseWriter, r *http.
 			"a signature it cannot remember is one it could be asked to contradict", http.StatusInternalServerError)
 		return
 	}
+	// THE LOG NAMES THIS DEVICE'S IDENTIFIER AS AN OWNER. The first rotation
+	// of a ceremony names its owners by a seal; a hand-over's second follows
+	// the first, which this device signed and which named it. An owner key
+	// signs nothing for an organisation that does not name its context as an
+	// owner.
+	if p := ceremonyPlaceOf(k, ev); p != placeFollowsSigned && p != placeSignedAlready && !eventNamesOwner(raw, rel.PairwiseAID) {
+		http.Error(w, fmt.Sprintf("that rotation does not name %s as an owner, so this device's owner key does not sign it", rel.PairwiseAID), http.StatusConflict)
+		return
+	}
 	logChecked := false
 	if ceremonyPlaceOf(k, ev) == placeNeedsTheLog {
 		if why, code := s.followsTheOrganisationsLog(in, ev); why != "" {
@@ -194,6 +202,23 @@ func (s *CoreServer) handleSignACeremonyRotation(w http.ResponseWriter, r *http.
 		return
 	}
 	writeJSON(w, map[string]string{"signature_b64": base64.StdEncoding.EncodeToString(ed25519.Sign(key, raw))})
+}
+
+// eventNamesOwner reports whether the event's anchors hold a seal naming
+// owner, the form an ownership change names its owners in (ownerAnchorSeal).
+func eventNamesOwner(raw []byte, owner string) bool {
+	var ev struct {
+		A []map[string]interface{} `json:"a"`
+	}
+	if json.Unmarshal(raw, &ev) != nil {
+		return false
+	}
+	for _, seal := range ev.A {
+		if i, _ := seal["i"].(string); i == owner {
+			return true
+		}
+	}
+	return false
 }
 
 // Where a rotation goes, as what this device already signed decides it.
@@ -292,6 +317,11 @@ type keptCeremonyInvite struct {
 	SiteAID  string    `json:"site_aid"`
 	SiteOOBI string    `json:"site_oobi"`
 	At       time.Time `json:"at"`
+	// Party is the identifier the relationship this invite was redeemed with
+	// is kept under, and OwnerGeneration the owner key generation the
+	// organisation's log showed was next at the redeem.
+	Party           string `json:"party,omitempty"`
+	OwnerGeneration uint32 `json:"owner_generation,omitempty"`
 	// Signed is the event this device signed at each place of the
 	// organisation's key history, by place: what it will sign again, and the
 	// only thing it will sign there.
@@ -337,6 +367,7 @@ func (s *CoreServer) keepCeremonyInvite(token string, in redeemedInvite) error {
 	kept := s.readCeremonyInvites()
 	k := kept[token]
 	k.Base, k.SiteAID, k.SiteOOBI, k.At = in.base, in.siteAID, in.siteOOBI, time.Now().UTC()
+	k.Party, k.OwnerGeneration = in.party, in.ownerGeneration
 	kept[token] = k
 	return s.writeCeremonyInvites(kept)
 }
@@ -418,7 +449,8 @@ func (s *CoreServer) recallRedeemedInvite(token string) (redeemedInvite, bool) {
 	if !ok {
 		return redeemedInvite{}, false
 	}
-	in := redeemedInvite{base: k.Base, siteAID: k.SiteAID, siteOOBI: k.SiteOOBI, ceremony: true, at: k.At}
+	in := redeemedInvite{base: k.Base, siteAID: k.SiteAID, siteOOBI: k.SiteOOBI, ceremony: true, at: k.At,
+		party: k.Party, ownerGeneration: k.OwnerGeneration}
 	s.redeemedInvites.remember(token, in)
 	return in, true
 }

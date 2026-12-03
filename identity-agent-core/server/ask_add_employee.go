@@ -100,7 +100,13 @@ func (addEmployeeAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (ma
 	if anchorAID == "" {
 		anchorAID, anchorOOBI = p.SiteAID, p.SiteOOBI
 	}
-	rel, rerr := s.loginHandler.GetOrCreateRelationship(anchorAID, &login.ChallengeBundle{SiteAID: anchorAID, SiteOOBI: anchorOOBI})
+	// The organisation is verified first: its key log must derive the
+	// identifier the key is made from (the key derivation contract, purpose 2).
+	party, perr := s.theVerifiedParty(anchorAID, anchorOOBI, p.OrgOOBI)
+	if perr != nil {
+		return nil, fmt.Errorf("the organization could not be verified, so no identifier was made for it: %w", perr)
+	}
+	rel, rerr := s.loginHandler.GetOrCreateRelationship(party, &login.ChallengeBundle{SiteAID: anchorAID, SiteOOBI: anchorOOBI})
 	if rerr != nil || rel == nil || rel.PairwiseAID == "" {
 		return nil, fmt.Errorf("derive org relationship: %w", rerr)
 	}

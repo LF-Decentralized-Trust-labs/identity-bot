@@ -170,9 +170,17 @@ func (s *CoreServer) createSignedAssetChallengeOn(assetID, audience, askedFrom s
 	// already knows" instead of creating a fresh per-site account. The scanner
 	// independently verifies the delegation (the asset's dip event) before
 	// honoring the anchor.
-	if src := found.Policy.MembershipSource; src != "" && src != "asset" && found.DelegatorAID != "" {
-		bundle.RelationshipAnchorAID = found.DelegatorAID
+	//
+	// A person's key with a delegated asset is made from its delegator's
+	// identifier whatever the asset asks, because the scanner reads that from
+	// the asset's own log (the key derivation contract, purpose 2). So the
+	// delegator's introduction always goes with a delegated asset's challenge:
+	// without it the scanner cannot verify the delegation and refuses.
+	if found.DelegatorAID != "" {
 		bundle.RelationshipAnchorOOBI = fmt.Sprintf("%s/public/oobi/%s", publicURL, found.DelegatorAID)
+		if src := found.Policy.MembershipSource; src != "" && src != "asset" {
+			bundle.RelationshipAnchorAID = found.DelegatorAID
+		}
 	}
 	seed, derr := asset.AssetSigningSeed(s.DataDir, found.SigningIndex)
 	if derr != nil {

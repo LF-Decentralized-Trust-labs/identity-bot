@@ -87,6 +87,14 @@ type redeemedInvite struct {
 	publishedPath string
 	siteAID       string
 	siteOOBI      string
+	// party is the verified identifier the relationship this invite was
+	// redeemed with is kept under (login.VerifiedParty.Identifier): the
+	// organisation's own, or its delegator's.
+	party string
+	// ownerGeneration is the generation of the person's owner key the
+	// organisation's log showed was next at the redeem: the key a ceremony
+	// this invite brought them into reveals first.
+	ownerGeneration uint32
 	// ceremony is an invite that brought this Identity Agent into an ownership ceremony,
 	// which goes on after the acceptance: the other owners have still to accept
 	// and then every device signs, so it is remembered for longer.
@@ -173,8 +181,8 @@ func (s *CoreServer) handleWhatTheInvitingAppPublished(w http.ResponseWriter, r 
 		http.Error(w, "the app that issued that invite publishes nothing against it", http.StatusNotFound)
 		return
 	}
-	rel, err := s.loginHandler.GetOrCreateRelationship(in.siteAID, &login.ChallengeBundle{SiteAID: in.siteAID, SiteOOBI: in.siteOOBI})
-	if err != nil || rel == nil {
+	rel, ok := s.relationshipThisInviteWasRedeemedWith(in)
+	if !ok {
 		http.Error(w, "the key this invite was redeemed with could not be loaded", http.StatusInternalServerError)
 		return
 	}
@@ -287,4 +295,22 @@ func VerifyInvitePoll(r *http.Request, token, redeemerKey string, now time.Time)
 		return "", errors.New("not the agent that redeemed this invite")
 	}
 	return nonce, nil
+}
+
+// relationshipThisInviteWasRedeemedWith is the relationship the redeem made,
+// looked up and never made here: the party was verified at the redeem, and a
+// later use relies on that row.
+func (s *CoreServer) relationshipThisInviteWasRedeemedWith(in redeemedInvite) (*login.SiteRelationship, bool) {
+	if s.loginHandler == nil {
+		return nil, false
+	}
+	party := in.party
+	if party == "" {
+		party = in.siteAID
+	}
+	rel, ok := s.loginHandler.Store.Get(party)
+	if !ok || rel.PairwiseAID == "" {
+		return nil, false
+	}
+	return &rel, true
 }

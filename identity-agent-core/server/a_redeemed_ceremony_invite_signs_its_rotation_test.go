@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"identity-agent-core/backup"
 	"identity-agent-core/drivers"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
@@ -30,7 +29,9 @@ type aCeremonyDevice struct {
 	served  []map[string]interface{} // what the organisation's address serves
 	r       chi.Router
 	root    []byte
-	relIdx  int
+	// owner is this device's identifier with the organisation, which its
+	// owner keys are made from and which the organisation's log names.
+	owner string
 }
 
 func aCeremonyDeviceOf(t *testing.T) *aCeremonyDevice {
@@ -53,11 +54,13 @@ func aCeremonyDeviceOf(t *testing.T) *aCeremonyDevice {
 	if err := d.s.keepCeremonyInvite("tok", in); err != nil {
 		t.Fatal(err)
 	}
-	rel, err := d.s.loginHandler.GetOrCreateRelationship(in.siteAID, &login.ChallengeBundle{SiteAID: in.siteAID, SiteOOBI: in.siteOOBI})
+	rel, err := d.s.loginHandler.GetOrCreateRelationship(login.PartyForATest(in.siteAID), &login.ChallengeBundle{SiteAID: in.siteAID, SiteOOBI: in.siteOOBI})
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.relIdx = rel.RelationshipIndex
+	d.owner = rel.PairwiseAID
+	ownerSealOf = d.owner
+	t.Cleanup(func() { ownerSealOf = "" })
 	if d.root, err = secureenclave.LoadRootSeed(d.s.DataDir); err != nil {
 		t.Fatal(err)
 	}
@@ -68,11 +71,11 @@ func aCeremonyDeviceOf(t *testing.T) *aCeremonyDevice {
 
 func (d *aCeremonyDevice) pub(t *testing.T, gen int) ed25519.PublicKey {
 	t.Helper()
-	sd, err := backup.DerivePairwiseSeed(d.root, d.relIdx, gen)
+	k, err := ownerKeyAt(d.root, d.owner, uint32(gen))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return ed25519.NewKeyFromSeed(sd).Public().(ed25519.PublicKey)
+	return k.Public().(ed25519.PublicKey)
 }
 
 func (d *aCeremonyDevice) ask(token string, gen int, raw []byte) *httptest.ResponseRecorder {
@@ -86,7 +89,7 @@ func (d *aCeremonyDevice) ask(token string, gen int, raw []byte) *httptest.Respo
 // digest of that generation's key and its post-quantum partner.
 func (d *aCeremonyDevice) commits(t *testing.T, gen int) ownerCommitment {
 	t.Helper()
-	c, err := ownerCommitmentAt(d.root, d.relIdx, gen)
+	c, err := ownerCommitmentAt(d.root, d.owner, uint32(gen))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,6 +118,10 @@ func (d *aCeremonyDevice) rotation(t *testing.T, prefix string, sn uint64, prior
 	return ceremonyRotationCommitting(t, prefix, sn, prior, keys, next)
 }
 
+// ownerSealOf is the owner the rotations a test builds name by a seal, as an
+// ownership change names its owners; empty names nobody.
+var ownerSealOf string
+
 // ceremonyRotationCommitting is a rotation revealing [keys] and committing to
 // exactly [next].
 func ceremonyRotationCommitting(t *testing.T, prefix string, sn uint64, prior string, keys []ed25519.PublicKey, next []string) ([]byte, string) {
@@ -123,7 +130,16 @@ func ceremonyRotationCommitting(t *testing.T, prefix string, sn uint64, prior st
 	for _, k := range keys {
 		ks = append(ks, iacrypto.VerkeyQB64(k))
 	}
-	raw, err := keri.BuildRotation(keri.RotationInput{Prefix: prefix, Keys: ks, PriorSAID: prior, SN: int(sn), NextDigests: next})
+	// A ceremony's rotation names its owners by a seal (ownerAnchorSeal).
+	var data []json.RawMessage
+	if ownerSealOf != "" {
+		seal, err := ownerAnchorSeal(ownerSealOf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data = append(data, seal)
+	}
+	raw, err := keri.BuildRotation(keri.RotationInput{Prefix: prefix, Keys: ks, PriorSAID: prior, SN: int(sn), NextDigests: next, Data: data})
 	if err != nil {
 		t.Fatal(err)
 	}

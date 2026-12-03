@@ -67,14 +67,14 @@ func aPairwiseIdentityFrom(t *testing.T, b byte) aPairwiseIdentity {
 func redeemBody(t *testing.T, token string, id aPairwiseIdentity, signer []byte) map[string]interface{} {
 	t.Helper()
 	return signedRedeem(t, SignerAcceptance{
-		InviteToken:   token,
-		PairwiseAID:   id.aid,
-		PublicKey:     id.key,
-		NextPublicKey: "DNEXTKEYNOTCHECKEDHERE",
-		Name:          "Sam Founder",
-		VouchSig:      "a vouch the founding path does not read",
-		VouchPayload:  "{}",
-		OwnerKEL:      id.kel,
+		InviteToken:  token,
+		PairwiseAID:  id.aid,
+		PublicKey:    id.key,
+		OwnerKeys:    testOwnerKeys(),
+		Name:         "Sam Founder",
+		VouchSig:     "a vouch the founding path does not read",
+		VouchPayload: "{}",
+		OwnerKEL:     id.kel,
 	}, func(text []byte) string {
 		sig, err := login.SignString(string(text), signer)
 		if err != nil {
@@ -87,15 +87,38 @@ func redeemBody(t *testing.T, token string, id aPairwiseIdentity, signer []byte)
 // signedRedeem is the request body for a, with its signed text signed by sign.
 func signedRedeem(t *testing.T, a SignerAcceptance, sign func([]byte) string) map[string]interface{} {
 	t.Helper()
+	ownerSig, err := login.SignString(string(SignerRedeemSigningInput(a)), redeemOwnerKeySeed())
+	if err != nil {
+		t.Fatal(err)
+	}
 	return map[string]interface{}{
-		"pairwise_aid":    a.PairwiseAID,
-		"name":            a.Name,
-		"public_key":      a.PublicKey,
-		"next_public_key": a.NextPublicKey,
-		"vouch_sig":       a.VouchSig,
-		"vouch_payload":   a.VouchPayload,
-		"owner_kel":       a.OwnerKEL,
-		"owner_signature": sign(SignerRedeemSigningInput(a)),
+		"pairwise_aid":                         a.PairwiseAID,
+		"name":                                 a.Name,
+		"public_key":                           a.PublicKey,
+		"owner_key":                            a.OwnerKey,
+		"owner_next_key":                       a.OwnerNextKey,
+		"owner_next_post_quantum_digest":       a.OwnerNextPostQuantumDigest,
+		"owner_after_next_key":                 a.OwnerAfterNextKey,
+		"owner_after_next_post_quantum_digest": a.OwnerAfterNextPostQuantumDigest,
+		"oobi":                                 a.OOBI,
+		"machine_owner_aid":                    a.MachineOwnerAID,
+		"backup_seal_public_key_b64":           a.BackupSealPublicKeyB64,
+		"vouch_sig":                            a.VouchSig,
+		"vouch_payload":                        a.VouchPayload,
+		"owner_kel":                            a.OwnerKEL,
+		"owner_signature":                      sign(SignerRedeemSigningInput(a)),
+		"owner_key_signature":                  ownerSig,
+	}
+}
+
+// redeemOwnerKeySeed is the seed of the owner key a test's redeem gives, and
+// testOwnerKeys the owner keys it gives with it.
+func redeemOwnerKeySeed() []byte { return seedOf(201) }
+
+func testOwnerKeys() OwnerKeys {
+	return OwnerKeys{
+		OwnerKey:     iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(redeemOwnerKeySeed()).Public().(ed25519.PublicKey)),
+		OwnerNextKey: iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(seedOf(202)).Public().(ed25519.PublicKey)),
 	}
 }
 
@@ -266,7 +289,7 @@ func TestALogThatVerifiesButWhoseKeyDidNotSignIsRefused(t *testing.T) {
 // decodes and records from, so a field added there and not passed into what is
 // signed fails here without anybody remembering to list it.
 func TestEveryFieldTheRedeemRecordsIsSigned(t *testing.T) {
-	proof := map[string]bool{"owner_kel": true, "owner_signature": true}
+	proof := map[string]bool{"owner_kel": true, "owner_signature": true, "owner_key_signature": true}
 	var tags []string
 	var walk func(reflect.Type, []int)
 	paths := map[string][]int{}
@@ -327,7 +350,7 @@ func TestADevicesOwnRedeemIsAcceptedByTheRoute(t *testing.T) {
 	if err := device.initLoginHandler(); err != nil {
 		t.Skipf("login engine unavailable: %v", err)
 	}
-	rel, err := device.loginHandler.GetOrCreateRelationship("EORGAID",
+	rel, err := device.loginHandler.GetOrCreateRelationship(login.PartyForATest("EORGAID"),
 		&login.ChallengeBundle{SiteAID: "EORGAID"})
 	if err != nil {
 		t.Fatal(err)
@@ -350,12 +373,15 @@ func TestADevicesOwnRedeemIsAcceptedByTheRoute(t *testing.T) {
 // refused before reaching the guard, and pass while testing nothing.
 func aProvenAcceptance(t *testing.T, token string, id aPairwiseIdentity) SignerAcceptance {
 	t.Helper()
-	a := SignerAcceptance{InviteToken: token, PairwiseAID: id.aid, PublicKey: id.key, OwnerKEL: id.kel}
+	a := SignerAcceptance{InviteToken: token, PairwiseAID: id.aid, PublicKey: id.key, OwnerKEL: id.kel, OwnerKeys: testOwnerKeys()}
 	sig, err := login.SignString(string(SignerRedeemSigningInput(a)), id.seed)
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.OwnerSignature = sig
+	if a.OwnerKeySignature, err = login.SignString(string(SignerRedeemSigningInput(a)), redeemOwnerKeySeed()); err != nil {
+		t.Fatal(err)
+	}
 	return a
 }
 
@@ -371,16 +397,17 @@ func TestTheSignedRedeemTextIsPlainSortedJSON(t *testing.T) {
 	}{{
 		in: SignerAcceptance{InviteToken: "tok", PairwiseAID: "EA", PublicKey: "DK",
 			OOBI: "https://x/oobi?a=1&b=2", Name: "Ann <Ops>"},
-		want: `{"after_next_post_quantum_digest":"","after_next_public_key":"","backup_seal_public_key_b64":"",` +
-			`"invite_token":"tok","machine_owner_aid":"","name":"Ann <Ops>","next_post_quantum_digest":"",` +
-			`"next_public_key":"","oobi":"https://x/oobi?a=1&b=2","pairwise_aid":"EA","public_key":"DK",` +
+		want: `{"backup_seal_public_key_b64":"","invite_token":"tok","machine_owner_aid":"","name":"Ann <Ops>",` +
+			`"oobi":"https://x/oobi?a=1&b=2","owner_after_next_key":"","owner_after_next_post_quantum_digest":"",` +
+			`"owner_key":"","owner_next_key":"","owner_next_post_quantum_digest":"","pairwise_aid":"EA","public_key":"DK",` +
 			`"role":"redeem_signer_invite","vouch_payload":"","vouch_sig":""}`,
 	}, {
 		in: SignerAcceptance{InviteToken: "tok", PairwiseAID: "EA", PublicKey: "DK",
 			Name: "Zoë\u2028Line\u2029Para\t\"q\"\\"},
-		want: `{"after_next_post_quantum_digest":"","after_next_public_key":"","backup_seal_public_key_b64":"",` +
-			`"invite_token":"tok","machine_owner_aid":"","name":"Zoë\u2028Line\u2029Para\t\"q\"\\",` +
-			`"next_post_quantum_digest":"","next_public_key":"","oobi":"","pairwise_aid":"EA","public_key":"DK",` +
+		want: `{"backup_seal_public_key_b64":"","invite_token":"tok","machine_owner_aid":"",` +
+			`"name":"Zoë\u2028Line\u2029Para\t\"q\"\\","oobi":"","owner_after_next_key":"",` +
+			`"owner_after_next_post_quantum_digest":"","owner_key":"","owner_next_key":"",` +
+			`"owner_next_post_quantum_digest":"","pairwise_aid":"EA","public_key":"DK",` +
 			`"role":"redeem_signer_invite","vouch_payload":"","vouch_sig":""}`,
 	}}
 	for i, v := range vectors {
@@ -443,8 +470,14 @@ func TestACeremonyInviteIsRedeemedOnlyOnProof(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"accepted"`) {
 		t.Fatalf("a proven ceremony redeem was not accepted: %d %s", rec.Code, rec.Body)
 	}
-	if got := accepted(); got.PairwiseAID != joiner.aid || got.PublicKey != joiner.key {
+	// What goes in the organisation's key state is the owner key, never the
+	// identifier's own key: the two are made for different purposes.
+	owner := testOwnerKeys()
+	if got := accepted(); got.PairwiseAID != joiner.aid || got.PublicKey != owner.OwnerKey || got.NextPublicKey != owner.OwnerNextKey {
 		t.Fatalf("the acceptance recorded is not the one proven: %+v", got)
+	}
+	if got := accepted(); got.PublicKey == joiner.key {
+		t.Fatal("the organisation would list the identifier's own key as an owner key")
 	}
 	nothingWasSealed(t, s)
 }
@@ -458,7 +491,7 @@ func redeemAsController(t *testing.T, c *rotatingController, kel []map[string]in
 		t.Fatal(err)
 	}
 	return signedRedeem(t, SignerAcceptance{
-		InviteToken: "tok-a", PairwiseAID: c.aid, PublicKey: key, NextPublicKey: "DNEXT",
+		InviteToken: "tok-a", PairwiseAID: c.aid, PublicKey: key, OwnerKeys: testOwnerKeys(),
 		VouchSig: "v", OwnerKEL: kel,
 	}, func(text []byte) string { return sign(t, signer, text) })
 }
