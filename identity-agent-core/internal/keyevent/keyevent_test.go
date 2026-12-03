@@ -23,10 +23,23 @@ func TestAFoundingEventReadsAsOneAndJSONThatLooksLikeItDoesNot(t *testing.T) {
 		`{"v":"IALOGIN10JSON","t":"login-assertion","d":"E","i":"E","s":"0"}`,
 		`{"v":"VOUCH1","action":"sign_org"}`,
 		`{"backup_seal_public_key_b64":"","invite_token":"t","role":"redeem_signer_invite"}`,
-		`{"v":"KERI10JSON000000_","t":"exn","d":"E"}`,
+		`{"v":"KEI10JSON000000_"}`,
+		`{"note":"twelve bytes in","v":"KERI10JSON000000_"}`,
 	} {
 		if ReadsAsOne([]byte(s)) {
 			t.Errorf("%s reads as a key event", s)
+		}
+	}
+	// Any KERI message near the start is taken for one, in any serialisation:
+	// a key that must not sign key events must not sign these either.
+	for _, s := range []string{
+		`{"v":"KERI10JSON000000_","t":"exn","d":"E"}`,
+		"\xa1av\x71KERI10CBOR000000_",
+		`{"vv":"KERI10MGPK000000_"}`,
+		`{"v":"KERICAAJSONAAAA.","t":"icp"}`,
+	} {
+		if !ReadsAsOne([]byte(s)) {
+			t.Errorf("%s does not read as a KERI message", s)
 		}
 	}
 }

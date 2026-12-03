@@ -167,6 +167,16 @@ func theOwnerKeySignedTheRedeem(a SignerAcceptance) error {
 	if a.OwnerKey == "" || a.OwnerNextKey == "" {
 		return fmt.Errorf("a redeem has to give the key %s will own the organization with, and the one it commits to", a.PairwiseAID)
 	}
+	// An owner's next key is never committed to without the post-quantum key
+	// of the same generation beside it (the key derivation contract), so a
+	// redeem that gives a next owner key without its post-quantum digest, or
+	// the key after next without its own, is refused.
+	if !isABlake3Digest(a.OwnerNextPostQuantumDigest) {
+		return fmt.Errorf("a redeem has to give the post-quantum digest beside the next owner key")
+	}
+	if a.OwnerAfterNextKey != "" && !isABlake3Digest(a.OwnerAfterNextPostQuantumDigest) {
+		return fmt.Errorf("a redeem that gives the owner key after next has to give its post-quantum digest too")
+	}
 	owner := []string{a.OwnerKey, a.OwnerNextKey}
 	if a.OwnerAfterNextKey != "" {
 		owner = append(owner, a.OwnerAfterNextKey)

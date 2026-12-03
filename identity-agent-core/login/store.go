@@ -99,6 +99,10 @@ func (s *RelationshipStore) Forget(context string) error {
 	if !ok {
 		return nil
 	}
+	// Owner is set when an organisation takes this person's owner key. A route
+	// that lets a person forget a party must also clear it when that
+	// organisation no longer lists them as an owner, or they could never
+	// forget an organisation they have left.
 	if rel.Owner {
 		return fmt.Errorf("%s holds this person's owner key, so the relationship with it is not forgotten "+
 			"while that organisation lists them as an owner", context)

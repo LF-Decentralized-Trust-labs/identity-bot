@@ -46,9 +46,29 @@ func TestARedeemIsRefusedUnlessItsOwnerKeySignedIt(t *testing.T) {
 	if rec := redeemAt(t, r, "tok-a", byAnother); rec.Code != http.StatusForbidden {
 		t.Fatalf("an owner key signature made by another key was taken: %d %s", rec.Code, rec.Body)
 	}
+	// The next owner key without its post-quantum digest, and the key after
+	// next without its own: an owner's next key is never committed to without
+	// the post-quantum key beside it.
+	for name, change := range map[string]func(map[string]interface{}){
+		"no post-quantum digest beside the next owner key": func(b map[string]interface{}) { b["owner_next_post_quantum_digest"] = "" },
+		"the key after next with no post-quantum digest": func(b map[string]interface{}) {
+			b["owner_after_next_key"] = iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(seedOf(204)).Public().(ed25519.PublicKey))
+		},
+	} {
+		body := redeemBody(t, "tok-a", owner, owner.seed)
+		change(body)
+		body["owner_signature"], _ = resignedRedeem(t, body, owner.seed)
+		body["owner_key_signature"] = ownerKeySignatureOver(t, body)
+		if rec := redeemAt(t, r, "tok-a", body); rec.Code != http.StatusForbidden {
+			t.Fatalf("%s was taken: %d %s", name, rec.Code, rec.Body)
+		}
+	}
 	// Nor the key after next, which a hand-over's second rotation commits to.
 	after := redeemBody(t, "tok-a", owner, owner.seed)
 	after["owner_after_next_key"] = owner.key
+	if pq, err := iacrypto.PostQuantumNextKeyFromSeed(seedOf(205)); err == nil {
+		after["owner_after_next_post_quantum_digest"] = pq.Digest
+	}
 	after["owner_signature"], _ = resignedRedeem(t, after, owner.seed)
 	after["owner_key_signature"] = ownerKeySignatureOver(t, after)
 	if rec := redeemAt(t, r, "tok-a", after); rec.Code != http.StatusForbidden {

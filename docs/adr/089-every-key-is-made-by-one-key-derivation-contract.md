@@ -53,14 +53,18 @@ The identity's own keys are not made by this contract. They stay where ADR-061 s
 
 - No counter is left on the sign-in store, and a restore cannot hand one key to two relationships
   there.
-- Forgetting a party records the next instance, so the party sees a new person. A recovery from
-  the words alone, with no backup, has no such record and returns to the first instance: a
-  forgotten party then sees the old identifier again. This is accepted by design, because the
-  record is the only thing that can say a party was forgotten; a backup carries it.
+- Forgetting a party records the next instance, so the party sees a new person. The record is kept
+  on the device that forgot, and travels in its backup. A recovery from the words alone, with no
+  backup, has no such record and returns to the first instance, and so does a second device that
+  holds the same words: a forgotten party then sees the old identifier again. This is accepted by
+  design, because the record is the only thing that can say a party was forgotten.
 - A party that founds a new identity has a new identifier, and the person's key with it is a
   different key: the party sees a new person. This is by design: the identifier is the binding.
 - Every site one organisation delegates sees the same identifier for the person, because the
   context is the organisation's. This is intended and stated. It is also why ADR-082 is
-  withdrawn: a person never holds two identifiers with one organisation to join.
+  withdrawn: a person never holds two identifiers with one organisation to join. The same holds
+  for organisations one delegator founds: a person who owns two of them has one identifier with
+  both, made from the delegator's, and so one owner key in both, because an owner key is made from
+  that identifier. Each organisation can see the owner key the other lists.
 - Contacts, URL relay enrolments, the witnessing key and the log signer still make their keys on
   the earlier tree; they move to the contract with their own change.

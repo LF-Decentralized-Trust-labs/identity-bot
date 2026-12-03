@@ -116,9 +116,17 @@ func signedRedeem(t *testing.T, a SignerAcceptance, sign func([]byte) string) ma
 func redeemOwnerKeySeed() []byte { return seedOf(201) }
 
 func testOwnerKeys() OwnerKeys {
+	pq := func(b byte) string {
+		k, err := iacrypto.PostQuantumNextKeyFromSeed(seedOf(b))
+		if err != nil {
+			panic(err)
+		}
+		return k.Digest
+	}
 	return OwnerKeys{
-		OwnerKey:     iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(redeemOwnerKeySeed()).Public().(ed25519.PublicKey)),
-		OwnerNextKey: iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(seedOf(202)).Public().(ed25519.PublicKey)),
+		OwnerKey:                   iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(redeemOwnerKeySeed()).Public().(ed25519.PublicKey)),
+		OwnerNextKey:               iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(seedOf(202)).Public().(ed25519.PublicKey)),
+		OwnerNextPostQuantumDigest: pq(203),
 	}
 }
 

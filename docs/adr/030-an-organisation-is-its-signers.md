@@ -198,4 +198,8 @@ It is read from the organisation's own key log, never from a counter on the owne
 generation the newest establishment event commits to for this owner, or for an owner the log has
 never named, the first. There is no limit on how many ownership changes an owner can sign. The
 owner's device signs a ceremony's rotation with its owner key only where that rotation names the
-owner's identifier, or follows one it signed that did.
+owner's identifier, or follows one it signed that did. The `generation` a front end gives when it
+asks the device to sign (`POST /api/redeemed-invites/ceremony-signature`) is the stage of this
+ceremony's keys: 0 for the owner key the organisation's log showed was next at the redeem, which
+signs the first rotation, and 1 for the one it commits to, which a hand-over's second rotation
+reveals. It is not an absolute generation.

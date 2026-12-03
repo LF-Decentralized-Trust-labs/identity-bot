@@ -1,25 +1,28 @@
-// Package keyevent says whether bytes would be read as a KERI key event.
+// Package keyevent says whether bytes could be read as a KERI message.
 package keyevent
 
-import keri "github.com/grapeid/keri-go"
+import "regexp"
 
-// ReadsAsOne reports whether a KERI parser would read raw as a key event: a
-// KERI version string at the place a parser reads it first, and an event of
-// a kind a key event log holds. A key whose purpose is not to sign key events
-// must never sign bytes for which this is true, beyond the one founding event
-// it is made for.
+// versionString is a KERI version string in any serialisation, CESR 1.0 or
+// 2.0. A parser sniffs for it near the start of the bytes before anything
+// else, and keripy looks for it within the first twelve.
+var versionString = regexp.MustCompile(
+	`KERI(?:[0-9a-f]{2}(?:JSON|CBOR|MGPK|CESR)[0-9a-f]{6}_|[A-Za-z0-9_-]{3}(?:JSON|CBOR|MGPK|CESR)[A-Za-z0-9_-]{4}\.)`)
+
+// sniffWindow is how far into the bytes a version string may begin and still
+// be found by a parser that sniffs, as keripy's does.
+const sniffWindow = 12
+
+// ReadsAsOne reports whether a KERI parser could take raw for a KERI message,
+// a key event among them: a KERI version string, in JSON, CBOR, MessagePack
+// or CESR, beginning within the first sniffWindow bytes. It errs towards
+// yes. A key whose purpose is not to sign key events must never sign bytes for
+// which this is true, beyond the one founding event it is made for.
 func ReadsAsOne(raw []byte) bool {
-	proto, _, err := keri.DetectVersion(raw)
-	if err != nil || proto != "KERI" {
-		return false
+	end := sniffWindow + 17
+	if len(raw) < end {
+		end = len(raw)
 	}
-	ev, err := keri.ParseEvent(raw)
-	if err != nil {
-		return false
-	}
-	switch ev.Ilk {
-	case "icp", "rot", "ixn", "dip", "drt":
-		return true
-	}
-	return false
+	loc := versionString.FindIndex(raw[:end])
+	return loc != nil && loc[0] <= sniffWindow
 }
