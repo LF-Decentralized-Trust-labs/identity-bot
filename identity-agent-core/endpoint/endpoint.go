@@ -34,6 +34,9 @@ type EndpointService struct {
 	tunnelManager *tunnel.Manager
 	relayManager  *relay.Manager
 	overrideURL   string
+	// servedOrigin is the origin whoever set this machine up serves it at,
+	// told before the machine could be claimed. See SetServedOrigin.
+	servedOrigin string
 	// observedURL is where a trusted proxy said this agent is actually being
 	// reached. See SetObservedURL.
 	observedURL string
@@ -78,6 +81,21 @@ func (es *EndpointService) SetTunnelManager(tm *tunnel.Manager) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	es.tunnelManager = tm
+}
+
+// SetServedOrigin records the origin this machine is served at, as told by
+// whoever set it up, so that it is one of its own origins (OwnURLs). It is not
+// an address it publishes: what it publishes is unchanged.
+//
+// A sealed machine on a confidential VM is reached through its host, at an
+// address only the host knows, and its environment is part of its measured
+// image, so it cannot be configured with PUBLIC_URL per machine. The host
+// tells it instead, in the window before it can be claimed, on the same
+// expectation that names who may claim it (ADR-062, Amendment of 2026-12-03).
+func (es *EndpointService) SetServedOrigin(origin string) {
+	es.mu.Lock()
+	es.servedOrigin = strings.TrimRight(origin, "/")
+	es.mu.Unlock()
 }
 
 func (es *EndpointService) SetOverrideURL(url string) {
@@ -171,7 +189,8 @@ func (es *EndpointService) Refresh() {
 
 // OwnURLs is every address this agent has been CONFIGURED with, or holds
 // itself, not only the one it publishes: an explicit override, its relay, its
-// tunnel, a configured public URL, and loopback. The direct listener's address is not
+// tunnel, a configured public URL, the origin whoever set it up serves it at
+// (SetServedOrigin), and loopback. The direct listener's address is not
 // among them: it carries no management traffic. A request signed for an origin that is
 // none of these was not meant for this agent.
 //
@@ -180,14 +199,17 @@ func (es *EndpointService) Refresh() {
 // saved from it, are left out on purpose: a forwarding header is the sender's,
 // and an agent that took its own origins from one could be told by a proxy that
 // the proxy's address is its own, which is the very relay this list exists to
-// refuse.
+// refuse. The served origin is not read off a request in that sense: it is
+// told once, by whoever set the machine up, before it could be claimed, and is
+// never changed after the machine is founded. It is configuration delivered
+// the only way a sealed machine can receive it.
 func (es *EndpointService) OwnURLs() []string {
 	es.mu.RLock()
-	override := es.overrideURL
+	override, served := es.overrideURL, es.servedOrigin
 	tm, rm, port := es.tunnelManager, es.relayManager, es.localPort
 	es.mu.RUnlock()
 
-	urls := []string{override, os.Getenv("PUBLIC_URL")}
+	urls := []string{override, os.Getenv("PUBLIC_URL"), served}
 	if rm != nil {
 		urls = append(urls, rm.URL())
 	}

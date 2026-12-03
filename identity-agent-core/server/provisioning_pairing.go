@@ -475,7 +475,9 @@ func (s *CoreServer) handleProvisioningExpect(w http.ResponseWriter, r *http.Req
 		ClaimToken string `json:"claim_token"`
 		OwnerAID   string `json:"owner_aid"`
 		// Expect, Identifier and Origin tell it to expect a restore instead
-		// (ADR-034 Amendment 3). Without Expect a founding is expected.
+		// (ADR-034 Amendment 3). Without Expect a founding is expected, and
+		// Origin, where it is sent, is the origin whoever set the machine up
+		// serves it at (a_machine_knows_the_origin_it_is_served_at.go).
 		Expect     string `json:"expect,omitempty"`
 		Identifier string `json:"identifier,omitempty"`
 		Origin     string `json:"origin,omitempty"`
@@ -521,6 +523,18 @@ func (s *CoreServer) handleProvisioningExpect(w http.ResponseWriter, r *http.Req
 			return
 		}
 	}
+	if body.Origin != "" {
+		if fromScreen {
+			writeError(w, http.StatusForbidden, "Not from a screen",
+				"the origin a machine is served at is told by whoever set it up, never with a code from its screen")
+			return
+		}
+		if !isAnOrigin(body.Origin) {
+			writeError(w, http.StatusBadRequest, "Not an origin",
+				"origin is a scheme (http or https) and a host, with no path: "+body.Origin)
+			return
+		}
+	}
 	if err := SetExpectedClaim(body.ClaimToken, body.OwnerAID); err != nil {
 		// While a founding is prepared the machine counts as told: the same
 		// expectation it holds is answered as held, and a different one is
@@ -539,6 +553,13 @@ func (s *CoreServer) handleProvisioningExpect(w http.ResponseWriter, r *http.Req
 			return
 		}
 		writeError(w, http.StatusBadRequest, "Incomplete claim expectation", err.Error())
+		return
+	}
+	// Only by whoever was first to say what to expect: a later caller, refused
+	// above, never moves it.
+	if err := s.recordServedOrigin(body.Origin); err != nil {
+		forgetExpectedClaim()
+		writeError(w, http.StatusInternalServerError, "Not told", err.Error())
 		return
 	}
 	if fromScreen {

@@ -536,6 +536,7 @@ func New(cfg Config) (*CoreServer, error) {
 		kind:               kind,
 	}
 	s.logTheKind(cfg.DeviceKind)
+	s.loadServedOrigin()
 	// Every establishment event added to this core's own identity's key log
 	// is held to its seed where it is saved, whichever route it comes by.
 	dataStore.HoldOwnEstablishmentEventsTo(s.whatAnEventOfThisIdentityMustPass)
