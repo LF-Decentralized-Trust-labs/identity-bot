@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"identity-agent-core/binding"
 	"identity-agent-core/iacrypto"
+	"identity-agent-core/internal/keyevent"
 	"identity-agent-core/login"
 
 	keri "github.com/grapeid/keri-go"
@@ -188,10 +188,8 @@ func TestWhatARelationshipOrOwnerKeySignsIsNeverAKeyEvent(t *testing.T) {
 	vouch, _ := json.Marshal(map[string]string{"v": "VOUCH1", "action": "sign_org", "signer_aid": "EA", "org_aid": "EB", "name": "n"})
 	redeem := SignerRedeemSigningInput(SignerAcceptance{InviteToken: "t", PairwiseAID: "EA", PublicKey: "DK", OwnerKeys: testOwnerKeys()})
 	poll := []byte(InvitePollText("tok", "2026-12-03T00:00:00Z", "nonce"))
-	statement := binding.Statement{V: binding.Version, Org: "EO", Site: "ES", Record: "ER", New: "EN", Invite: "d", Role: binding.RolePerson}
-	stmt, _ := json.Marshal(statement)
-	for name, b := range map[string][]byte{"the vouch": vouch, "the redeem's text": redeem, "the invite poll": poll, "the joining statement": stmt} {
-		if _, err := keri.ParseEvent(b); err == nil {
+	for name, b := range map[string][]byte{"the vouch": vouch, "the redeem's text": redeem, "the invite poll": poll} {
+		if keyevent.ReadsAsOne(b) {
 			t.Errorf("%s reads as a key event", name)
 		}
 	}

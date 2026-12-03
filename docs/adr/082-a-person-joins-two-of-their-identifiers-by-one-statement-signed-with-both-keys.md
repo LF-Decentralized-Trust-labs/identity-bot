@@ -1,6 +1,8 @@
 # ADR-082: A Person Joins Two of Their Identifiers to One Record by One Statement Signed With Both Keys
 
-**Status:** Proposed (2026-11-15)
+**Status:** Withdrawn (2026-12-03), superseded by ADR-089
+
+> **Withdrawn.** Under ADR-089 a person's key with a named party is made from the identifier the party's own key log fixes, and for a site an organisation delegates that is the organisation's identifier. Every site an organisation runs, its own identifier or one it delegates, therefore sees one identifier for the person, made from the organisation's. There are never two identifiers to join, so the statement, the Ask (`t = 7`, now deprecated), the four routes and the stores below were removed. This record is kept as the history of the decision.
 **Date:** 2026-11-15
 **Deciders:** to be decided; the statement, the Ask and the routes below become public wire once this ships, and another party checks the statement
 **Builds on:** ADR-045 (an asset has an identity and a grant), ADR-072 (a utility app is reached through its own back end), ADR-077 (a conversation's entries are checked by a bundle)

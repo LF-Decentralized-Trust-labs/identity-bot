@@ -84,13 +84,6 @@ func (s *Store) ReserveEmployeeInvite(token string, signer bool) (EmployeeInvite
 	return s.reserveInvite(token, signer, "")
 }
 
-// ReserveBindingInvite is ReserveEmployeeInvite for an invite to join an
-// identifier to a record. An invite is accepted only for its own purpose, so a
-// binding invite cannot be redeemed to become an employee, nor the reverse.
-func (s *Store) ReserveBindingInvite(token string) (EmployeeInvite, error) {
-	return s.reserveInvite(token, false, PurposeBinding)
-}
-
 func (s *Store) reserveInvite(token string, signer bool, purpose string) (EmployeeInvite, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -2,12 +2,14 @@ package login
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"identity-agent-core/internal/keyevent"
 	"identity-agent-core/keyderivation"
 	"identity-agent-core/secureenclave/seedwraptest"
 
@@ -198,5 +200,36 @@ func TestAPartyWithNoKeyLogIsRefused(t *testing.T) {
 	// The zero party, which nothing but a verification makes, makes nothing.
 	if _, err := h.getOrCreateRelationship(VerifiedParty{}, nil); err == nil {
 		t.Fatal("a relationship was made with no verified party")
+	}
+}
+
+// A person's key with a named party signs one key event, its own founding
+// event, and nothing else it signs reads as one: no KERI parser takes the
+// sign-in's signed body or the score attestation for an event.
+func TestNothingARelationshipKeySignsBesidesItsFoundingIsAKeyEvent(t *testing.T) {
+	h := aHandlerWithRoot(t, aTestRoot(13))
+	bundle := &ChallengeBundle{V: "ASK1", T: 1, SiteAID: "Esite", Audience: "https://a.example", Nonce: "n",
+		RequestedDisclosures: []string{"display_name"}}
+	rel, err := h.getOrCreateRelationship(partyForATest("a website"), bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	founding, _ := base64.StdEncoding.DecodeString(rel.InceptionB64)
+	if !keyevent.ReadsAsOne(founding) {
+		t.Fatal("the founding event does not read as one, so this test cannot tell")
+	}
+	a, _, err := h.buildAssertionWithCredentials(rel, bundle, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	score, _ := json.Marshal(ScoreAttestation{RelationshipAID: rel.PairwiseAID, Band: "green", Score: 75,
+		ScoreAsOf: "2026-12-03T00:00:00Z", FreshnessWindowSeconds: 60})
+	for name, b := range map[string][]byte{
+		"the sign-in's signed body": []byte(canonicalAssertionBody(*a)),
+		"the score attestation":     score,
+	} {
+		if keyevent.ReadsAsOne(b) {
+			t.Errorf("%s reads as a key event", name)
+		}
 	}
 }

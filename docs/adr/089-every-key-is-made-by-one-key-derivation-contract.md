@@ -3,6 +3,7 @@
 **Status:** Accepted (2026-12-03)
 **Date:** 2026-12-03
 **Deciders:** Rob Andersen
+**Supersedes:** ADR-082 (joining two of a person's identifiers with an organisation by one statement): under decision 4 there are never two to join
 **Builds on:** ADR-061 (an identity's own keys from its recovery phrase), ADR-022 (the hybrid post-quantum suite), ADR-030 Amendment 2 (an owner holds a key of its own)
 
 ---
@@ -59,6 +60,7 @@ The identity's own keys are not made by this contract. They stay where ADR-061 s
 - A party that founds a new identity has a new identifier, and the person's key with it is a
   different key: the party sees a new person. This is by design: the identifier is the binding.
 - Every site one organisation delegates sees the same identifier for the person, because the
-  context is the organisation's. This is intended and stated.
+  context is the organisation's. This is intended and stated. It is also why ADR-082 is
+  withdrawn: a person never holds two identifiers with one organisation to join.
 - Contacts, URL relay enrolments, the witnessing key and the log signer still make their keys on
   the earlier tree; they move to the contract with their own change.

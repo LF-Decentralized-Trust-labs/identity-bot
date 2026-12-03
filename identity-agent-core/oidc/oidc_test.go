@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"identity-agent-core/internal/keyevent"
 	"identity-agent-core/login"
 	"identity-agent-core/secureenclave/seedwraptest"
 )
@@ -68,6 +69,12 @@ func TestClaimsMappingAndIDTokenWrapsAssertion(t *testing.T) {
 	parts := strings.Split(idToken, ".")
 	if len(parts) != 3 {
 		t.Fatalf("expected JWT, got %d parts", len(parts))
+	}
+	// What the relationship's key signs here is the token's two segments, and a
+	// KERI parser never reads them as a key event: the key signs no key event
+	// but its own founding event.
+	if keyevent.ReadsAsOne([]byte(parts[0] + "." + parts[1])) {
+		t.Fatal("the token's signed segments read as a key event")
 	}
 	payloadJSON, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {

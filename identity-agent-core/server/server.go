@@ -188,11 +188,6 @@ type CoreServer struct {
 	founding sync.Mutex
 
 	loginHandler *login.Handler
-	// siteIsDelegatedBy replaces the login handler's check that a site is an organisation's,
-	// for a test that has no log to read.
-	siteIsDelegatedBy func(siteAID, siteOOBI, orgAID, orgOOBI string) error
-	// organisationKeyOf replaces reading an organisation's key from its key log, for a test that serves none.
-	organisationKeyOf func(oobi, aid string) ([]byte, error)
 	// verifyParty and organisationsEvents stand in for verifying a named
 	// party's key log and reading an organisation's, in tests that stand up
 	// no log. A test's stand-in makes its party with login.PartyForATest,
@@ -1569,7 +1564,6 @@ func (s *CoreServer) buildRouterOf(addons []Addon, extras []func(chi.Router)) ch
 			s.mountEmployeeRoutes(r)
 			s.mountSignerRoutes(r)
 		}
-		s.mountBindingRoutes(r)
 		s.mountOwnerCeremonyRoutes(r)
 		s.mountVerificationRoutes(r)
 		s.mountWitnessRoutes(r)
