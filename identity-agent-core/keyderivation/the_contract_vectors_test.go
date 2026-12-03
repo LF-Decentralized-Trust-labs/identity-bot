@@ -164,7 +164,7 @@ func TestEveryKeyIsTheOneTheContractsVectorsGive(t *testing.T) {
 				t.Fatalf("%s: public key %s, want %s", v.Name, got, v.PublicHex)
 			}
 		case MLDSA65:
-			key, err := PostQuantumKey(root, p, v.Instance, ctx, v.Generation)
+			key, err := DerivePostQuantumKey(root, p, v.Instance, ctx, v.Generation)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -218,7 +218,7 @@ func TestBothBuildersMakeTheFoundingEventOfANamedPartyByteForByte(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		pq1, err := PostQuantumKey(root, NamedParty, r.Instance, ctx, 1)
+		pq1, err := DerivePostQuantumKey(root, NamedParty, r.Instance, ctx, 1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -226,7 +226,7 @@ func TestBothBuildersMakeTheFoundingEventOfANamedPartyByteForByte(t *testing.T) 
 		if hex.EncodeToString(pub0) != r.Key0Hex || hex.EncodeToString(pub1) != r.Key1Hex {
 			t.Fatalf("%s: the classical keys are not the vectors'", r.Name)
 		}
-		if hex.EncodeToString(pq1.Seed) != r.PostQuantumSeed {
+		if hex.EncodeToString(pq1.seed) != r.PostQuantumSeed {
 			t.Fatalf("%s: the post-quantum seed is not the vectors'", r.Name)
 		}
 		if want, _ := iacrypto.MLDSA65VerkeyQB64(unhex(t, r.PostQuantumKey)); pq1.Verkey != want {

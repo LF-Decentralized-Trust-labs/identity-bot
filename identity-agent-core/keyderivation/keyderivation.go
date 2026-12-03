@@ -230,17 +230,36 @@ func Ed25519Key(root []byte, p Purpose, instance uint32, context []byte, generat
 	return ed25519.NewKeyFromSeed(seed), nil
 }
 
-// PostQuantumKey is the ML-DSA-65 key of this purpose, instance, context and
-// generation: the child seed at algorithm 1, used as the 32-byte seed of
-// FIPS 204 key generation. Its Digest is the commitment to it: the BLAKE3-256
-// digest, under the code E, of the 2,608-character text of the public key
-// under the code 2AAE.
-func PostQuantumKey(root []byte, p Purpose, instance uint32, context []byte, generation uint32) (iacrypto.PostQuantumNextKey, error) {
+// PostQuantumKey is an ML-DSA-65 key made by this contract. It keeps its
+// seed to itself: a caller can sign with it and commit to it, and cannot take
+// the seed and make a key of another algorithm from it.
+type PostQuantumKey struct {
+	// Verkey is the public key's text form under the code 2AAE.
+	Verkey string
+	// Digest is the commitment to it: the BLAKE3-256 digest, under the code
+	// E, of the 2,608 characters of Verkey.
+	Digest string
+	seed   []byte
+}
+
+// Sign is the ML-DSA-65 signature over msg, deterministic and with no context.
+func (k PostQuantumKey) Sign(msg []byte) ([]byte, error) {
+	return iacrypto.SignMLDSA65FromSeed(k.seed, msg)
+}
+
+// DerivePostQuantumKey is the ML-DSA-65 key of this purpose, instance,
+// context and generation: the child seed at algorithm 1, used as the 32-byte
+// seed of FIPS 204 key generation.
+func DerivePostQuantumKey(root []byte, p Purpose, instance uint32, context []byte, generation uint32) (PostQuantumKey, error) {
 	seed, err := childSeed(root, p, instance, context, MLDSA65, generation)
 	if err != nil {
-		return iacrypto.PostQuantumNextKey{}, err
+		return PostQuantumKey{}, err
 	}
-	return iacrypto.PostQuantumNextKeyFromSeed(seed)
+	k, err := iacrypto.PostQuantumNextKeyFromSeed(seed)
+	if err != nil {
+		return PostQuantumKey{}, err
+	}
+	return PostQuantumKey{Verkey: k.Verkey, Digest: k.Digest, seed: k.Seed}, nil
 }
 
 // Founding is the founding event of an identifier made from keys of this
@@ -272,7 +291,7 @@ func NamedPartyFounding(root []byte, party string, instance uint32) (Founding, e
 	if err != nil {
 		return Founding{}, err
 	}
-	pq1, err := PostQuantumKey(root, NamedParty, instance, context, 1)
+	pq1, err := DerivePostQuantumKey(root, NamedParty, instance, context, 1)
 	if err != nil {
 		return Founding{}, err
 	}

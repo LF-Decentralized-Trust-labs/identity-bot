@@ -431,8 +431,8 @@ func InceptionOf(publicKey, nextPublicKey, postQuantumNextDigest string) ([]byte
 // witnesses, nothing anchored and one next-key digest, exactly as
 // CreateInceptionNamed makes it, so the key log of a pairwise identifier made
 // before every founding committed to a post-quantum key can be shown again
-// from its keys after the engine that made it has stopped holding it. Nothing
-// new is founded with it.
+// from its keys after the engine that made it has stopped holding it. It is
+// for relationships of the earlier scheme only.
 func InceptionOfAnEarlierScheme(publicKey, nextPublicKey string) ([]byte, error) {
 	_, _, raw, err := inceptionOver(publicKey, nextPublicKey, nil, nil, 0, nil, "")
 	return raw, err

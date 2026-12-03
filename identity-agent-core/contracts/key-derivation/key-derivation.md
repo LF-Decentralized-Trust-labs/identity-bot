@@ -31,7 +31,7 @@ These keep the derivation they have, on the earlier tree under
 | Its messaging keysets | `m/44'/0'/0'/7000002'/g'` |
 | A machine founded by an exchange | `m/44'/0'/0'/r'/j'` through its founding salt (ADR-087 Amendment 1) |
 | The record identity | `m/44'/0'/0'/10000001'/j'` |
-| The backup, vault, sealing and tag keys, and a utility app's sealing key | HKDF-SHA256 with their own labels |
+| The backup, vault and tag keys, the key a machine's backups are sealed to by an owner identity's position (`backup.DeriveOwnerSealKeypair`, label `…-owner-v1`), and a utility app's sealing key | HKDF-SHA256 with their own labels |
 
 ## The root
 
@@ -230,6 +230,12 @@ writes `E` only; writing `H` or `I` is work in the engine and its builders, and
 none in the derivation.
 
 ## The sealing key of a machine's owner
+
+This is the key for an owner identity made at purpose 8, named by its 32
+bytes. It is a different key from the one sealed to today, which is named by
+the owner identity's position (label `identity-agent-backup-seal-owner-v1`),
+and it takes that key's place when owner identities are made at purpose 8; a
+backup sealed to the earlier key is opened with the earlier key.
 
 It is not a child of the path. It is HKDF-SHA256 (RFC 5869) with the 64-byte
 root as the input key, the ASCII bytes `identity-agent-backup-seal-salt-v1` as

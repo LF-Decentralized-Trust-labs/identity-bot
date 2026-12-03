@@ -47,9 +47,10 @@ func BuildEd25519Inception(pubRaw32, nextPubRaw32 []byte, postQuantumNextDigest 
 
 // BuildEd25519InceptionOfAnEarlierScheme builds the founding event pairwise
 // identifiers had before every founding event committed to a post-quantum
-// key: one next-key digest and nothing else. It exists so the identifier of a
-// relationship made that way can be built again from its keys. Nothing new is
-// founded with it.
+// key: one next-key digest and nothing else. It is for relationships of the
+// earlier scheme (scheme 0 of the key derivation contract): building the
+// identifier of one again from its keys, and the sign-in store, which still
+// makes its relationships that way until it moves to the contract.
 func BuildEd25519InceptionOfAnEarlierScheme(pubRaw32, nextPubRaw32 []byte) (*Ed25519InceptionResult, error) {
 	return buildEd25519Inception(pubRaw32, nextPubRaw32, "")
 }
