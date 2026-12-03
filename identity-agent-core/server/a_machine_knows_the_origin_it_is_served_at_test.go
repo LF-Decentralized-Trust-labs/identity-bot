@@ -39,9 +39,13 @@ func aMachineNobodyHasClaimed(t *testing.T) *CoreServer {
 	return s
 }
 
+// expect tells the machine what to expect through its own router, as a caller
+// over the network does: the route is open to anybody while it is unclaimed.
 func expect(s *CoreServer, body string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
-	s.handleProvisioningExpect(w, remote(http.MethodPost, "/api/provisioning/expect", body))
+	r := remote(http.MethodPost, "/api/provisioning/expect", body)
+	r.Header.Set("Content-Type", "application/json")
+	s.buildRouter().ServeHTTP(w, r)
 	return w
 }
 
