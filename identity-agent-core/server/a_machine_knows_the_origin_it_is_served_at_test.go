@@ -218,3 +218,27 @@ func TestARestoreHoldsItsOriginUntilItGoesLive(t *testing.T) {
 		t.Fatal("a restore's origin was kept before the restore went live, or not held")
 	}
 }
+
+// A machine restarted while a founding is prepared holds the claim it admitted
+// again, its origin with it, so the founding it then commits keeps that origin.
+func TestARestartWhilePreparedHoldsTheAdmittedOrigin(t *testing.T) {
+	aMachineThatMayFound(t)
+	m := aFoundingMachine(t)
+	owner := adoptingOwner(t)
+	code := m.offeredFromItsScreen(t)
+	c := claimFor(t, owner, m, code, false)
+	forgetExpectedClaim()
+	if err := setExpectedFounding(code, c.attempt.ClaimerAID, hostOrigin); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, body := c.prepare(t, m); status != http.StatusOK {
+		t.Fatalf("prepare: %d %s", status, body)
+	}
+	m.restart(t)
+	if got := expectedOrigin(); got != hostOrigin {
+		t.Fatalf("after a restart while prepared the machine holds origin %q, not the one its claim came with", got)
+	}
+	if ownsOrigin(m.CoreServer, hostOrigin) {
+		t.Fatal("the origin became the machine's own before the founding committed")
+	}
+}

@@ -322,6 +322,18 @@ func (s *CoreServer) endTheRestore(id string, run *restoreRun, refusal *restoreR
 			}
 		}
 	}
+	// What was restored, and where the machine is reached, read before the
+	// exchange is ended: from the run, or after a restart from what the
+	// exchange kept of its offer, since the expectation did not outlive it.
+	kind, origin := "", ""
+	if run != nil {
+		kind, origin = run.kind, run.origin
+	} else if ex, err := s.DataStore.FoundingExchange(id); err == nil {
+		var kept struct{ Purpose, Origin string }
+		if json.Unmarshal([]byte(ex.Offer), &kept) == nil {
+			kind, origin = kept.Purpose, kept.Origin
+		}
+	}
 	from := []string{restoreStateRestoring}
 	if run != nil {
 		from = []string{restoreStateOpening, restoreStateRestoring}
@@ -339,12 +351,6 @@ func (s *CoreServer) endTheRestore(id string, run *restoreRun, refusal *restoreR
 	if refusal == nil {
 		// The identity is back, at the origin the restore named: kept now, so
 		// the machine proves its keys there.
-		kind, origin := "", ""
-		if run != nil {
-			kind, origin = run.kind, run.origin
-		} else if held, ok := expectedRestore(); ok {
-			kind, origin = held.Kind, held.Origin
-		}
 		if kind == store.ExchangeKindRestoreIdentity {
 			if err := s.recordServedOrigin(origin); err != nil {
 				log.Printf("[restore] WARNING: the identity is back, and the origin it is reached at could not be kept: %v", err)

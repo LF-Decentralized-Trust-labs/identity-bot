@@ -869,6 +869,15 @@ func (s *CoreServer) finishTheCommit(ex *store.FoundingExchange) error {
 		return fmt.Errorf("the kept request cannot be read: %w", err)
 	}
 	owner, ownerKey, _ := req.ownerIdentity()
+	// The origin held with the claim this founding admitted, and no other,
+	// kept first: so the owner's device can have the machine prove its keys
+	// where it reaches it, and so a fault here repeats none of the steps below.
+	var expected expectedAtPrepare
+	if err := json.Unmarshal([]byte(ex.Expected), &expected); err == nil && expected.Origin != "" {
+		if err := s.recordServedOrigin(expected.Origin); err != nil {
+			return err
+		}
+	}
 	// The owner the founding names is sealed as the owner authority, the key
 	// its log put in force at prepare.
 	if sealed, err := s.sealedOwnerAuthority(); errors.Is(err, errNoOwnerSealed) {
@@ -903,15 +912,6 @@ func (s *CoreServer) finishTheCommit(ex *store.FoundingExchange) error {
 		return err
 	}
 	s.sendTheFoundingToItsWitnesses(ex)
-	// The origin held with the claim this founding admitted, and no other:
-	// kept now, so the owner's device can have the machine prove its keys
-	// where it reaches it.
-	var expected expectedAtPrepare
-	if err := json.Unmarshal([]byte(ex.Expected), &expected); err == nil && expected.Origin != "" {
-		if err := s.recordServedOrigin(expected.Origin); err != nil {
-			return err
-		}
-	}
 	clearLocalPairingOffer()
 	forgetExpectedClaim()
 	return s.DataStore.FinishFoundingExchange(ex.ID)
