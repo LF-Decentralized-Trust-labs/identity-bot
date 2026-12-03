@@ -167,11 +167,19 @@ func theOwnerKeySignedTheRedeem(a SignerAcceptance) error {
 	if a.OwnerKey == "" || a.OwnerNextKey == "" {
 		return fmt.Errorf("a redeem has to give the key %s will own the organization with, and the one it commits to", a.PairwiseAID)
 	}
-	if a.OwnerKey == a.PublicKey || a.OwnerNextKey == a.PublicKey {
-		return fmt.Errorf("the owner key given is %s's own key, and an owner key is a key of its own", a.PairwiseAID)
+	owner := []string{a.OwnerKey, a.OwnerNextKey}
+	if a.OwnerAfterNextKey != "" {
+		owner = append(owner, a.OwnerAfterNextKey)
 	}
-	if a.OwnerKey == a.OwnerNextKey {
-		return fmt.Errorf("the owner key and the one it commits to are the same key")
+	seen := map[string]bool{}
+	for _, k := range owner {
+		if k == a.PublicKey {
+			return fmt.Errorf("an owner key given is %s's own key, and an owner key is a key of its own", a.PairwiseAID)
+		}
+		if seen[k] {
+			return fmt.Errorf("the owner keys given for two generations are the same key")
+		}
+		seen[k] = true
 	}
 	if a.OwnerKeySignature == "" {
 		return fmt.Errorf("this redeem carries no owner_key_signature, so the owner key it gives was not shown to agree to it")

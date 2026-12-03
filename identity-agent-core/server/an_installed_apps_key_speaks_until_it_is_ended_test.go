@@ -417,7 +417,7 @@ func TestThePersonCanEndTheirOwnGrantAndNoOneElseCan(t *testing.T) {
 	other, _, _ := theirAgent(t, 1000777)
 	other.HTTPClient = &http.Client{Timeout: 10 * time.Second}
 	// The other person's one relationship is elsewhere: their identifier is
-	// their own, and not the person's at this app.
+	// their own, and not the person's at the website.
 	if _, err := other.GetOrCreateRelationship(login.PartyForATest("DSomewhereElse"), &login.ChallengeBundle{SiteAID: "DSomewhereElse"}); err != nil {
 		t.Fatal(err)
 	}

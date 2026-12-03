@@ -46,6 +46,14 @@ func TestARedeemIsRefusedUnlessItsOwnerKeySignedIt(t *testing.T) {
 	if rec := redeemAt(t, r, "tok-a", byAnother); rec.Code != http.StatusForbidden {
 		t.Fatalf("an owner key signature made by another key was taken: %d %s", rec.Code, rec.Body)
 	}
+	// Nor the key after next, which a hand-over's second rotation commits to.
+	after := redeemBody(t, "tok-a", owner, owner.seed)
+	after["owner_after_next_key"] = owner.key
+	after["owner_signature"], _ = resignedRedeem(t, after, owner.seed)
+	after["owner_key_signature"] = ownerKeySignatureOver(t, after)
+	if rec := redeemAt(t, r, "tok-a", after); rec.Code != http.StatusForbidden {
+		t.Fatalf("an owner key after next that is the identifier's own was taken: %d %s", rec.Code, rec.Body)
+	}
 	nothingWasSealed(t, s)
 	if rec := redeemAt(t, r, "tok-a", redeemBody(t, "tok-a", owner, owner.seed)); rec.Code != http.StatusOK {
 		t.Fatalf("an honest redeem was refused: %d %s", rec.Code, rec.Body)
@@ -221,6 +229,13 @@ func TestAnOwnerKeyIsMadeOnlyWhereItMaySign(t *testing.T) {
 			})
 		}
 	}
+}
+
+// ownerKeySignatureOver is the test owner key's signature over a body's text.
+func ownerKeySignatureOver(t *testing.T, body map[string]interface{}) string {
+	t.Helper()
+	sig, _ := resignedRedeem(t, body, redeemOwnerKeySeed())
+	return sig
 }
 
 // resignedRedeem signs a redeem body's text again, after a change, with seed
