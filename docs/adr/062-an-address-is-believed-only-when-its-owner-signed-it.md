@@ -259,3 +259,45 @@ built from the URL it dialled spelled as `endpointrecord.CheckOrigin` expects
 ML-DSA-65 as well as Ed25519. An identifier whose log anchors no keyset is
 checked by the identity's signature over the keys, as before
 (`CheckKeysBelongTo`, "vouched").
+
+**Amended 2026-12-03 — a machine somebody else set up is told the origin it is served at.**
+Rollout step b says a sealed instance behind a proxy is configured with the
+proxy's public origin as `PUBLIC_URL`. A sealed machine on a confidential VM
+cannot be: its environment is part of its measured image, the same for every
+machine, while the origin each machine is served at is known only to the host
+that serves it. Without it the machine signs for no origin an owner dials, and
+a founding stops after the commit, waiting for the address to prove it holds
+the machine's keys.
+
+1. **Who tells it, and when.** Whoever set the machine up tells it, on the
+   expectation that names who may claim it (`POST /api/provisioning/expect`,
+   `origin`, the field a restore expectation already carries, ADR-034
+   Amendment 3), in the window before anybody else can reach it. An origin the
+   key proof's own reading of an origin would refuse is refused here.
+2. **When it becomes the machine's own.** It is held with the expectation, in
+   memory, and goes with it. It is kept in the machine's data directory, and is
+   one of its own origins (`OwnURLs`) from then on, only when the founding that
+   expectation admitted commits, or the restore it came with goes live: an
+   origin it signs a key proof for and accepts a controller's request for. It is
+   not the address the machine publishes, which is unchanged.
+3. **Why this is configuration and not an address read off a request.** It
+   comes with the claim that founds the machine and from the party that names
+   who may make it. A second caller is refused as for any expectation, the same
+   claim told again while a founding is prepared is answered as held only with
+   the same origin, an expectation is refused once the machine has an identity,
+   and a computer offered from its own screen is never told one with the code
+   from that screen. Somebody who reaches an unclaimed machine first and tells
+   it an origin has it forgotten with their expectation, at the latest at a
+   restart, unless their claim founds the machine. A forwarding header is none
+   of these, which is why one is still never an origin.
+
+Limits.
+- *Accepted by design:* the host chooses the origin. That gives it nothing it
+  lacked, since it already decides every route to the machine, and the owner
+  still checks the proof against the origin it dialled.
+- *Known fix, not built yet:* once the machine is founded nobody can change the
+  origin, so a machine its host moves to another address proves its keys
+  nowhere new. A machine founded before this amendment, by a host that told it
+  no origin, is in the same position: its founding stays committed and waiting
+  for the proof. The fix is a route on which the owner, by signature, tells the
+  machine an origin of its own.
