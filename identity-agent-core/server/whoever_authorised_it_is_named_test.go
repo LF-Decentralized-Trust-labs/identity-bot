@@ -342,3 +342,32 @@ func TestABorrowedMachinesRecordMatchesItsGrant(t *testing.T) {
 		}
 	}
 }
+
+// A borrowed machine granted before ends were kept to the whole second has a
+// record finer than its grant, and is read as its grant states it rather than
+// refused. A record lengthened past its grant is still refused.
+func TestABorrowedMachineGrantedEarlierStillMatchesItsGrant(t *testing.T) {
+	s, _ := grantWorld(t)
+	kept, err := s.grantController(aGrant(GradeScoped), time.Now().UTC(), coretypes.Authority{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	earlier := kept
+	earlier.ExpiresAt = kept.ExpiresAt.Add(400 * time.Millisecond)
+	if err := s.controllers().Put(earlier); err != nil {
+		t.Fatal(err)
+	}
+	read, _, _ := s.controllers().Get(kept.ControllerAID)
+	if err := s.rowIsItsGrant(read); err != nil {
+		t.Fatalf("a machine granted earlier is refused: %v", err)
+	}
+	lengthened := kept
+	lengthened.ExpiresAt = kept.ExpiresAt.Add(time.Hour)
+	if err := s.controllers().Put(lengthened); err != nil {
+		t.Fatal(err)
+	}
+	read, _, _ = s.controllers().Get(kept.ControllerAID)
+	if err := s.rowIsItsGrant(read); err == nil {
+		t.Fatal("a record lengthened past its grant is admitted")
+	}
+}

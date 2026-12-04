@@ -219,6 +219,14 @@ func (c *controllerGrants) load() (map[string]ControllerGrant, error) {
 		return nil, fmt.Errorf("the record of which machines may act for this identity is "+
 			"not readable as JSON, so it was left untouched rather than replaced: %w", err)
 	}
+	// A grant recorded before ends were kept to the whole second is read as
+	// ending on the second its Controller Grant states (Check). This only
+	// ever shortens it, and a record that disagrees with its grant by more
+	// than that still disagrees.
+	for aid, g := range out {
+		g.ExpiresAt = g.ExpiresAt.Truncate(time.Second)
+		out[aid] = g
+	}
 	return out, nil
 }
 

@@ -195,6 +195,11 @@ class AskingToActForAnIdentity {
         yourAuthorisationEnds: body['your_authorisation_ends'] == null
             ? null
             : DateTime.tryParse(body['your_authorisation_ends'].toString()),
+        // An Identity Agent that does not say is one that predates saying,
+        // and its requests are held to no such check.
+        yourGrantStands: body['your_grant_stands'] != false,
+        whyYourGrantDoesNotStand:
+            (body['why_your_grant_does_not_stand'] ?? '').toString(),
       );
     } finally {
       // Closes only the wrapper. The transport underneath belongs to this
@@ -425,6 +430,8 @@ class WhatThisMachineWasTold {
     this.yourLabel = '',
     this.yourGrade = '',
     this.yourAuthorisationEnds,
+    this.yourGrantStands = true,
+    this.whyYourGrantDoesNotStand = '',
   });
 
   /// Which identity this machine is now a front end for. Recorded alongside the
@@ -438,6 +445,12 @@ class WhatThisMachineWasTold {
   /// Whether they said they are keeping it, or using it for now.
   final String yourGrade;
   final DateTime? yourAuthorisationEnds;
+
+  /// Whether what this machine asks can still rest on its grant. False means
+  /// it can still read, but everything it asks to do will be refused until the
+  /// owner approves it again; [whyYourGrantDoesNotStand] says why.
+  final bool yourGrantStands;
+  final String whyYourGrantDoesNotStand;
 
   bool get theyAreKeepingIt => yourGrade == 'enrolled';
 }

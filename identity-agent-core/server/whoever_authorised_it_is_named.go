@@ -64,21 +64,9 @@ func (s *CoreServer) authorityOf(r *http.Request) (coretypes.Authority, func(), 
 			release()
 			return coretypes.Authority{}, func() {}, fmt.Errorf("this machine's grant has been removed")
 		}
-		// A mark that the grant waits for another device is believed only
-		// where the key really is elsewhere.
-		if current.CredentialSAID == "" && (!current.CredentialPending || !s.keyIsElsewhere()) {
+		if err := s.thisMachinesGrantStands(current); err != nil {
 			release()
-			return coretypes.Authority{}, func() {}, fmt.Errorf("this machine was paired before machines were given grants, and needs the owner's approval before what it asks for can rest on it")
-		}
-		if current.CredentialSAID != "" {
-			if err := s.grantStillStands(current.CredentialSAID); err != nil {
-				release()
-				return coretypes.Authority{}, func() {}, err
-			}
-			if err := s.rowIsItsGrant(current); err != nil {
-				release()
-				return coretypes.Authority{}, func() {}, err
-			}
+			return coretypes.Authority{}, func() {}, err
 		}
 		signed, sig, err := s.theRequestAsSigned(r, grant)
 		if err != nil {
@@ -106,6 +94,25 @@ func (s *CoreServer) authorityOf(r *http.Request) (coretypes.Authority, func(), 
 		}}, release, nil
 	}
 	return coretypes.Authority{}, release, nil
+}
+
+// thisMachinesGrantStands is whether what a machine asks can rest on its
+// grant: the one check authorityOf applies before a machine's request
+// authorises anything, and what the machine is told about itself
+// (handleWhoThisAgentIs), so it learns it can no longer act before it tries.
+func (s *CoreServer) thisMachinesGrantStands(current ControllerGrant) error {
+	// A mark that the grant waits for another device is believed only
+	// where the key really is elsewhere.
+	if current.CredentialSAID == "" && (!current.CredentialPending || !s.keyIsElsewhere()) {
+		return fmt.Errorf("this machine was paired before machines were given grants, and needs the owner's approval before what it asks for can rest on it")
+	}
+	if current.CredentialSAID == "" {
+		return nil
+	}
+	if err := s.grantStillStands(current.CredentialSAID); err != nil {
+		return err
+	}
+	return s.rowIsItsGrant(current)
 }
 
 // theRequestAsSigned is the string a controller signed for r and its
