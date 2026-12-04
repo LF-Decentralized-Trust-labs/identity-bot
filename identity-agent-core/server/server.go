@@ -188,11 +188,13 @@ type CoreServer struct {
 	founding sync.Mutex
 
 	loginHandler *login.Handler
-	// siteIsDelegatedBy replaces the login handler's check that a site is an organisation's,
-	// for a test that has no log to read.
-	siteIsDelegatedBy func(siteAID, siteOOBI, orgAID, orgOOBI string) error
-	// organisationKeyOf replaces reading an organisation's key from its key log, for a test that serves none.
-	organisationKeyOf func(oobi, aid string) ([]byte, error)
+	// verifyParty and organisationsEvents stand in for verifying a named
+	// party's key log and reading an organisation's, in tests that stand up
+	// no log. A test's stand-in makes its party with login.PartyForATest,
+	// which works only in a test binary. Nil (always, outside tests) is the
+	// real check.
+	verifyParty         func(aid, oobi, delegatorOOBI string) (login.VerifiedParty, error)
+	organisationsEvents func(aid, oobi string) ([]*keri.Event, error)
 	// redeemedInvites remembers where, and as whom, this agent redeemed an invite,
 	// so it can later ask the inviting app what it published for it.
 	redeemedInvites   redeemedInviteBook
@@ -1563,7 +1565,6 @@ func (s *CoreServer) buildRouterOf(addons []Addon, extras []func(chi.Router)) ch
 			s.mountEmployeeRoutes(r)
 			s.mountSignerRoutes(r)
 		}
-		s.mountBindingRoutes(r)
 		s.mountOwnerCeremonyRoutes(r)
 		s.mountVerificationRoutes(r)
 		s.mountWitnessRoutes(r)
@@ -5460,20 +5461,20 @@ func (s *CoreServer) reviveAssetIdentity(a asset.Asset) error {
 	if s.KeriDriver == nil {
 		return fmt.Errorf("keri driver unavailable")
 	}
-	if a.SigningIndex == 0 {
+	if !a.HasKey() {
 		return fmt.Errorf("asset has no signing index")
 	}
 	if a.ApprovalPending {
 		return fmt.Errorf("%q has not been approved by the device that holds the identity's key yet, so it is not revived", a.DisplayName)
 	}
-	pub, nextPub, err := asset.DeriveAssetKeypair(s.DataDir, a.SigningIndex)
+	pub, nextPub, err := asset.DeriveAssetKeypair(s.DataDir, a)
 	if err != nil {
 		return fmt.Errorf("derive asset keys: %w", err)
 	}
 	pubB64, nextB64 := iacrypto.VerkeyQB64(pub), iacrypto.VerkeyQB64(nextPub)
 	if a.DelegationModel == "delegated" && a.DelegatorAID != "" {
 		resp, derr := s.KeriDriver.ReinstateDelegatedIdentity(pubB64, nextB64, a.DisplayName, a.DelegatorAID,
-			asset.FoundingSigner(s.DataDir, a.SigningIndex))
+			asset.FoundingSigner(s.DataDir, a))
 		if derr != nil {
 			return fmt.Errorf("delegated re-inception: %w", derr)
 		}
@@ -5483,7 +5484,7 @@ func (s *CoreServer) reviveAssetIdentity(a asset.Asset) error {
 		return nil
 	}
 	resp, ierr := s.KeriDriver.CreateInceptionNamed(pubB64, nextB64, a.DisplayName,
-		asset.FoundingSigner(s.DataDir, a.SigningIndex))
+		asset.FoundingSigner(s.DataDir, a))
 	if ierr != nil {
 		return fmt.Errorf("re-inception: %w", ierr)
 	}

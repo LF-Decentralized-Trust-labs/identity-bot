@@ -1,6 +1,8 @@
 package server
 
 import (
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,7 +10,11 @@ import (
 	"testing"
 
 	"identity-agent-core/backup"
+	"identity-agent-core/iacrypto"
+	"identity-agent-core/login"
 	"identity-agent-core/secureenclave"
+
+	keri "github.com/grapeid/keri-go"
 )
 
 // What a person's agent actually sends when they agree to own an organisation.
@@ -88,14 +94,19 @@ func TestSigningForAnOrganisationSendsWhatItRefusesWithout(t *testing.T) {
 		t.Error("no public key was sent, so the organisation cannot verify its own owner " +
 			"and refuses the request outright")
 	}
-	if body["next_public_key"] == "" {
-		t.Error("no rotation key was sent, so this owner could never be replaced — which is " +
+	// The owner keys: the key this person owns the organisation with, which
+	// is not the identifier's own, and the one it commits to.
+	if body["owner_key"] == "" || body["owner_key"] == body["public_key"] {
+		t.Errorf("the owner key sent was %q: an owner key is a key of its own, not the identifier's", body["owner_key"])
+	}
+	if body["owner_next_key"] == "" || body["owner_key_signature"] == "" {
+		t.Error("no rotation key was sent, or the owner key did not sign, so this owner could never be replaced — which is " +
 			"the one thing founding an organisation as its own root exists to keep possible")
 	}
 	// The key after that, which a ceremony that hands an identity over commits
 	// to in its second rotation: without it such a ceremony cannot be built.
-	if body["after_next_public_key"] == "" || body["after_next_public_key"] == body["next_public_key"] {
-		t.Errorf("the key after the next was %q: a hand-over ceremony cannot build its second rotation", body["after_next_public_key"])
+	if body["owner_after_next_key"] == "" || body["owner_after_next_key"] == body["owner_next_key"] {
+		t.Errorf("the key after the next was %q: a hand-over ceremony cannot build its second rotation", body["owner_after_next_key"])
 	}
 	// And the recovery key, which decides whether the organisation can ever be
 	// restored after losing the machine it runs on.
@@ -131,6 +142,7 @@ func TestSigningForAnOrganisationSendsWhatItRefusesWithout(t *testing.T) {
 // for it.
 func signOrgRedeemFor(t *testing.T, s *CoreServer, orgURL string) error {
 	t.Helper()
+	standInForTheOrganisationsLog(t, s)
 	ask, _ := json.Marshal(signerPayload{
 		OrgName:     "Test Organisation",
 		OrgAID:      "EORGAID",
@@ -166,4 +178,24 @@ func TestSigningForAnOrganisationWithNoRecoveryKeySendsNothing(t *testing.T) {
 	if len(body) != 0 {
 		t.Fatalf("a redeem reached the organisation: %v", body)
 	}
+}
+
+// standInForTheOrganisationsLog makes s take the organisation a test names as
+// verified, and read its key log as a founding that names no owner key of
+// this device, for a test whose organisation serves no log.
+func standInForTheOrganisationsLog(t *testing.T, s *CoreServer) {
+	t.Helper()
+	pub := ed25519.NewKeyFromSeed(seedOf(150)).Public().(ed25519.PublicKey)
+	next := ed25519.NewKeyFromSeed(seedOf(151)).Public().(ed25519.PublicKey)
+	icp, err := iacrypto.BuildEd25519InceptionOfAnEarlierScheme(pub, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := base64.StdEncoding.DecodeString(icp.RawBytesB64)
+	ev, err := keri.ParseEvent(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.verifyParty = func(aid, _, _ string) (login.VerifiedParty, error) { return login.PartyForATest(aid), nil }
+	s.organisationsEvents = func(string, string) ([]*keri.Event, error) { return []*keri.Event{ev}, nil }
 }

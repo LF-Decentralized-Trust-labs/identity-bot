@@ -46,7 +46,7 @@ func (s *CoreServer) assetSigner(aid string) (coretypes.KeySigner, error) {
 			if a.ApprovalPending {
 				return nil, fmt.Errorf("%s has not been approved yet, so it cannot act", aid)
 			}
-			seed, err := asset.AssetSigningSeed(s.DataDir, a.SigningIndex)
+			seed, err := asset.AssetSigningSeed(s.DataDir, a)
 			if err != nil {
 				return nil, fmt.Errorf("the signing key of %s is unavailable: %w", aid, err)
 			}

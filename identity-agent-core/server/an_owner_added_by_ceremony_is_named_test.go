@@ -170,18 +170,16 @@ func TestRedeemingACeremonyInviteThroughTheRouteNamesTheOwner(t *testing.T) {
 	}
 
 	oobi := anOwnersAddress(t, s, owner, key)
-	proof, err := login.SignString(string(SignerRedeemSigningInput(SignerAcceptance{
-		InviteToken: "tok-a", PairwiseAID: owner, PublicKey: key, NextPublicKey: "DNEXT", OOBI: oobi,
-		Name: row.Name, VouchSig: row.VouchSig, VouchPayload: row.VouchPayload,
-	})), seed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, _ := json.Marshal(map[string]interface{}{
-		"pairwise_aid": owner, "public_key": key, "next_public_key": "DNEXT",
-		"name": row.Name, "vouch_sig": row.VouchSig, "vouch_payload": row.VouchPayload,
-		"oobi": oobi, "owner_kel": id.kel, "owner_signature": proof,
-	})
+	body, _ := json.Marshal(signedRedeem(t, SignerAcceptance{
+		InviteToken: "tok-a", PairwiseAID: owner, PublicKey: key, OwnerKeys: testOwnerKeys(), OOBI: oobi,
+		Name: row.Name, VouchSig: row.VouchSig, VouchPayload: row.VouchPayload, OwnerKEL: id.kel,
+	}, func(text []byte) string {
+		sig, err := login.SignString(string(text), seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sig
+	}))
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/signer/invites/tok-a/redeem", bytes.NewReader(body)))
 	if rec.Code != http.StatusOK {

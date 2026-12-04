@@ -296,12 +296,13 @@ func TestNoSectionIsCollectedAndThenIgnored(t *testing.T) {
 
 	consumed := map[string]bool{
 		// Read back as raw sections by applyPayload.
-		"login_relationships": true,
-		"root_seed":           true,
-		"sqlite_identity_db":  true,
-		"credentials":         true,
-		"settings":            true,
-		"pending_requests":    true,
+		"login_relationships":     true,
+		"login_forgotten_parties": true,
+		"root_seed":               true,
+		"sqlite_identity_db":      true,
+		"credentials":             true,
+		"settings":                true,
+		"pending_requests":        true,
 		// Parsed into typed fields by RestoreFromArchive and applied from there.
 		"identity_state": true,
 		"kel_events":     true,
@@ -455,5 +456,20 @@ func TestAnIncrementalArchiveWillNotRestoreOnItsOwn(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "incremental") {
 		t.Errorf("the refusal should say why, said: %v", err)
+	}
+}
+
+// The parties a person forgot come back with a restore, so a party forgotten
+// before the backup is not handed the person's old identifier again.
+func TestTheForgottenPartiesComeBack(t *testing.T) {
+	oldDir, oldStore, _ := anAgentWithRealDataInIt(t)
+	record := []byte(`{"EBfdlu8R27Fbx-ehrqwImnK-8Cm79sqbAQ4MmvEAYqao": 2}`)
+	if err := os.WriteFile(filepath.Join(oldDir, "login_forgotten_parties.json"), record, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	newDir, _ := restoreOntoAnotherDevice(t, oldDir, oldStore)
+	got, err := os.ReadFile(filepath.Join(newDir, "login_forgotten_parties.json"))
+	if err != nil || string(got) != string(record) {
+		t.Fatalf("the forgotten parties did not come back: %q (%v)", got, err)
 	}
 }

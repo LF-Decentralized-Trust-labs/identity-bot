@@ -154,3 +154,52 @@ It establishes that whoever redeemed holds the identifier they named. Where the 
 already names its owner, that settles who may found. Where the inception names nobody, the
 invite goes to whoever first proves an identity of their own, as it did before. An invite to a
 person not yet known can say nothing more about who they are.
+
+## Amendment 2 (2026-12-03): an owner holds a key of its own
+
+**Status:** Accepted. **Amends:** Amendment 1's "What is signed" and the keys a ceremony records.
+**Relates to:** ADR-089 (every key is made by the key derivation contract).
+
+An owner's identifier with an organisation (purpose 2 of the key derivation contract) is what
+the organisation shows, signs in and answers to. The key the organisation puts in its own list
+of keys is a different key: the owner key, purpose 7, made from that identifier. So the key in
+an organisation's key state is never the key that signs the owner's sign-ins, vouch and
+statements.
+
+### What is sent and signed
+
+`public_key` stays the identifier's key in force. The redeem gives the owner keys beside it:
+`owner_key`, `owner_next_key`, `owner_next_post_quantum_digest`, and, for the second rotation of
+a hand-over, `owner_after_next_key` and `owner_after_next_post_quantum_digest`. They take the
+place of `next_public_key`, `next_post_quantum_digest`, `after_next_public_key` and
+`after_next_post_quantum_digest`, which are no longer sent. The signed text is the same form,
+with these fifteen keys:
+
+```
+{"backup_seal_public_key_b64":"…","invite_token":"…","machine_owner_aid":"…","name":"…","oobi":"…","owner_after_next_key":"…","owner_after_next_post_quantum_digest":"…","owner_key":"…","owner_next_key":"…","owner_next_post_quantum_digest":"…","pairwise_aid":"…","public_key":"…","role":"redeem_signer_invite","vouch_payload":"…","vouch_sig":"…"}
+```
+
+Two signatures are made over it: `owner_signature` by the identifier's key in force, as before,
+and `owner_key_signature` by the owner key. The first says the owner keys are the identifier's;
+the second says the owner key agrees that it belongs with this identifier at this invite. Each
+side is proved. A redeem with no owner key, an owner key that is the identifier's own key, or an
+owner key signature that does not verify is refused with `403 Forbidden`, as Amendment 1's
+refusals are.
+
+### What a ceremony records
+
+A ceremony puts the owner keys, not the identifier's key, in the organisation's rotation, and
+the seal that names the owner still names the identifier. The founding path, which seals the
+identifier and its own key as the owner authority, does not change.
+
+### Which owner key comes next
+
+It is read from the organisation's own key log, never from a counter on the owner's device: the
+generation the newest establishment event commits to for this owner, or for an owner the log has
+never named, the first. There is no limit on how many ownership changes an owner can sign. The
+owner's device signs a ceremony's rotation with its owner key only where that rotation names the
+owner's identifier, or follows one it signed that did. The `generation` a front end gives when it
+asks the device to sign (`POST /api/redeemed-invites/ceremony-signature`) is the stage of this
+ceremony's keys: 0 for the owner key the organisation's log showed was next at the redeem, which
+signs the first rotation, and 1 for the one it commits to, which a hand-over's second rotation
+reveals. It is not an absolute generation.

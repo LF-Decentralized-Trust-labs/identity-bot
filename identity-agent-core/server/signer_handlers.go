@@ -174,14 +174,12 @@ func (s *CoreServer) mintSignerAsk(orgName, orgAID, orgOOBI, inviteToken string)
 // to SignerRedeemSigningInput: a field added here and recorded without being
 // signed fails TestEveryFieldTheRedeemRecordsIsSigned, which reads this type.
 type signerRedeemRequest struct {
-	PairwiseAID   string `json:"pairwise_aid"`
-	Name          string `json:"name"`
-	OOBI          string `json:"oobi"`
-	PublicKey     string `json:"public_key"`
-	NextPublicKey string `json:"next_public_key"`
-	// What an invited owner's device adds in an ownership ceremony: see
-	// CeremonyExtras. Ignored by every other redemption.
-	CeremonyExtras
+	PairwiseAID string `json:"pairwise_aid"`
+	Name        string `json:"name"`
+	OOBI        string `json:"oobi"`
+	PublicKey   string `json:"public_key"`
+	// The keys the person owns the organisation with: see OwnerKeys.
+	OwnerKeys
 	VouchSig     string `json:"vouch_sig"`
 	VouchPayload string `json:"vouch_payload"`
 	// BackupSealPublicKeyB64 is the X25519 key this organisation will seal
@@ -211,6 +209,8 @@ type signerRedeemRequest struct {
 	// carried in a link.
 	OwnerKEL       []map[string]interface{} `json:"owner_kel"`
 	OwnerSignature string                   `json:"owner_signature"`
+	// OwnerKeySignature is the owner key's own signature over the same text.
+	OwnerKeySignature string `json:"owner_key_signature"`
 }
 
 // acceptance is the request as the owner half of a redeem takes it. Every field
@@ -222,8 +222,7 @@ func (b signerRedeemRequest) acceptance(token string) SignerAcceptance {
 		PairwiseAID:            b.PairwiseAID,
 		Name:                   b.Name,
 		PublicKey:              b.PublicKey,
-		NextPublicKey:          b.NextPublicKey,
-		CeremonyExtras:         b.CeremonyExtras,
+		OwnerKeys:              b.OwnerKeys,
 		VouchSig:               b.VouchSig,
 		VouchPayload:           b.VouchPayload,
 		BackupSealPublicKeyB64: b.BackupSealPublicKeyB64,
@@ -231,6 +230,7 @@ func (b signerRedeemRequest) acceptance(token string) SignerAcceptance {
 		MachineOwnerAID:        b.MachineOwnerAID,
 		OwnerKEL:               b.OwnerKEL,
 		OwnerSignature:         b.OwnerSignature,
+		OwnerKeySignature:      b.OwnerKeySignature,
 	}
 }
 
@@ -351,11 +351,13 @@ func (s *CoreServer) handleRedeemSignerInvite(w http.ResponseWriter, r *http.Req
 // SignerAcceptance is what somebody presented when they agreed to own an
 // organisation.
 type SignerAcceptance struct {
-	InviteToken   string
-	PairwiseAID   string
-	PublicKey     string
-	NextPublicKey string
-	CeremonyExtras
+	InviteToken string
+	PairwiseAID string
+	// PublicKey is the key in force of the identity in PairwiseAID: the
+	// person's identifier with the organisation (purpose 2 of the key
+	// derivation contract), which signs this redeem.
+	PublicKey string
+	OwnerKeys
 	BackupSealPublicKeyB64 string
 	// OOBI is where the owner's key event log can be fetched. It is what lets
 	// the name they signed be shown beside them afterwards
@@ -377,6 +379,24 @@ type SignerAcceptance struct {
 	// recorded (a_founding_invite_is_redeemed_by_who_holds_the_key.go).
 	OwnerKEL       []map[string]interface{}
 	OwnerSignature string
+	// OwnerKeySignature is OwnerKey's own signature over the same text, so
+	// the owner key is shown to agree that it belongs with this identifier at
+	// this invite.
+	OwnerKeySignature string
+}
+
+// OwnerKeys are the keys a person owns an organisation with (purpose 7 of the
+// key derivation contract), made from their identifier with it and distinct
+// from that identifier's own key. The organisation puts OwnerKey in its own
+// list of keys and commits to OwnerNextKey with its post-quantum partner; in
+// a hand-over, whose second rotation reveals OwnerNextKey, it commits to
+// OwnerAfterNextKey. Public halves and digests only.
+type OwnerKeys struct {
+	OwnerKey                        string `json:"owner_key"`
+	OwnerNextKey                    string `json:"owner_next_key"`
+	OwnerNextPostQuantumDigest      string `json:"owner_next_post_quantum_digest"`
+	OwnerAfterNextKey               string `json:"owner_after_next_key"`
+	OwnerAfterNextPostQuantumDigest string `json:"owner_after_next_post_quantum_digest"`
 }
 
 // SignerAccepted says what agreeing turned out to mean: one more acceptance in
@@ -432,8 +452,14 @@ func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance) (SignerAccepted, e
 	// An invite that belongs to an ownership ceremony is collecting keys from
 	// several people; the founding path below is for the FIRST owner, where
 	// there is nothing yet to rotate from.
+	// What a ceremony puts in the organisation's key state is the owner keys;
+	// the seal that names the owner names the identifier.
 	ceremony, complete, cerr := s.recordAcceptance(
-		a.InviteToken, a.PairwiseAID, a.PublicKey, a.NextPublicKey, a.CeremonyExtras)
+		a.InviteToken, a.PairwiseAID, a.OwnerKey, a.OwnerNextKey, CeremonyExtras{
+			NextPostQuantumDigest:      a.OwnerNextPostQuantumDigest,
+			AfterNextPublicKey:         a.OwnerAfterNextKey,
+			AfterNextPostQuantumDigest: a.OwnerAfterNextPostQuantumDigest,
+		})
 	if cerr != nil {
 		return SignerAccepted{}, fmt.Errorf("could not record your acceptance: %w", cerr)
 	}

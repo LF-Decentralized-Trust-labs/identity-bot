@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"identity-agent-core/backup"
 	"identity-agent-core/enrolsecret"
 	"identity-agent-core/iacrypto"
+	"identity-agent-core/keyderivation"
 	"identity-agent-core/login"
 	"identity-agent-core/secureenclave"
 
@@ -43,7 +45,7 @@ func aRealPhoneAccepting(t *testing.T) *aRealPhone {
 	if err := signOrgRedeemFor(t, s, org.URL); err != nil {
 		t.Fatalf("the phone could not accept: %v", err)
 	}
-	rel, err := s.loginHandler.GetOrCreateRelationship("EORGAID", &login.ChallengeBundle{SiteAID: "EORGAID"})
+	rel, err := s.loginHandler.GetOrCreateRelationship(login.PartyForATest("EORGAID"), &login.ChallengeBundle{SiteAID: "EORGAID"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,14 +56,14 @@ func aRealPhoneAccepting(t *testing.T) *aRealPhone {
 	return &aRealPhone{s: s, body: got, rel: rel, root: root, token: "tok"}
 }
 
-// key is the phone's classical key of [gen] for the organisation.
+// key is the phone's owner key of [gen] for the organisation.
 func (p *aRealPhone) key(t *testing.T, gen int) aSigner {
 	t.Helper()
-	sd, err := backup.DerivePairwiseSeed(p.root, p.rel.RelationshipIndex, gen)
+	k, err := ownerKeyAt(p.root, p.rel.PairwiseAID, uint32(gen))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return aSigner{sd}
+	return aSigner{k.Seed()}
 }
 
 // What the phone sends: a post-quantum digest for the key it rotates into and
@@ -73,12 +75,61 @@ func TestAnOwnersPhoneSendsAPostQuantumDigestBesideEachClassicalOne(t *testing.T
 		gen  int
 		sent string
 		name string
-	}{{1, p.body["next_post_quantum_digest"], "next"}, {2, p.body["after_next_post_quantum_digest"], "after_next"}} {
+	}{{1, p.body["owner_next_post_quantum_digest"], "next"}, {2, p.body["owner_after_next_post_quantum_digest"], "after_next"}} {
 		if !isABlake3Digest(c.sent) {
 			t.Fatalf("the %s post-quantum digest sent is %q, not a digest", c.name, c.sent)
 		}
-		// Recomputed here from the path the ADR names, not through the code under test.
-		sd, err := backup.DerivePairwiseSeed(p.root, p.rel.RelationshipIndex, backup.PostQuantumBranch+c.gen)
+		// Recomputed here through the key derivation contract's own package
+		// (held to its published vectors), not through the code under test.
+		pq, err := keyderivation.DerivePostQuantumKey(p.root, keyderivation.OrganisationOwner, 0, []byte(p.rel.PairwiseAID), uint32(c.gen))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pq.Digest != c.sent {
+			t.Errorf("the %s post-quantum digest is not the one of the owner key of generation %d", c.name, c.gen)
+		}
+		if classical := digestOfSeed(t, p.key(t, c.gen).seed); classical == c.sent {
+			t.Errorf("the %s post-quantum digest is the classical one again", c.name)
+		}
+	}
+	if p.body["owner_next_post_quantum_digest"] == p.body["owner_after_next_post_quantum_digest"] {
+		t.Error("one post-quantum key stands behind both rotations")
+	}
+	// The classical digest this phone will insist on is that of the key it sent.
+	if want := digestOfSeed(t, p.key(t, 1).seed); verkeyOf(p.key(t, 1).seed) != p.body["owner_next_key"] || want == "" {
+		t.Error("the classical next key sent is not the owner key of generation 1")
+	}
+	if verkeyOf(p.key(t, 0).seed) != p.body["owner_key"] || p.body["owner_key"] == p.body["public_key"] {
+		t.Error("the owner key sent is not the owner key of generation 0, or is the identifier's own key")
+	}
+}
+
+// A secret is never behind two keys: the owner keys of each generation, their
+// post-quantum partners, the identifier's own keys and the identity's own
+// post-quantum keys are all different keys.
+func TestAPhonesOwnerKeysAreNotAnyOtherKey(t *testing.T) {
+	p := aRealPhoneAccepting(t)
+	seen := map[string]string{}
+	add := func(name, key string) {
+		t.Helper()
+		if other, dup := seen[key]; dup {
+			t.Errorf("%s and %s are the same key", name, other)
+		}
+		seen[key] = name
+	}
+	idSeed, err := p.s.loginHandler.RelationshipSeed(p.rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add("the identifier's own key", verkeyOf(idSeed))
+	for g := 0; g <= 3; g++ {
+		add(fmt.Sprintf("owner key %d", g), verkeyOf(p.key(t, g).seed))
+		c, err := ownerCommitmentAt(p.root, p.rel.PairwiseAID, uint32(g))
+		if err != nil {
+			t.Fatal(err)
+		}
+		add(fmt.Sprintf("owner post-quantum %d", g), c.PostQuantum)
+		sd, err := backup.DerivePairwiseSeed(p.root, backup.PostQuantumBranch, g)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -86,48 +137,7 @@ func TestAnOwnersPhoneSendsAPostQuantumDigestBesideEachClassicalOne(t *testing.T
 		if err != nil {
 			t.Fatal(err)
 		}
-		if pq.Digest != c.sent {
-			t.Errorf("the %s post-quantum digest is not the one of the key at m/44'/0'/0'/%d'/%d'", c.name, p.rel.RelationshipIndex, backup.PostQuantumBranch+c.gen)
-		}
-		if classical := digestOfSeed(t, p.key(t, c.gen).seed); classical == c.sent {
-			t.Errorf("the %s post-quantum digest is the classical one again", c.name)
-		}
-	}
-	if p.body["next_post_quantum_digest"] == p.body["after_next_post_quantum_digest"] {
-		t.Error("one post-quantum key stands behind both rotations")
-	}
-	// The classical digest this phone will insist on is that of the key it sent.
-	if want := digestOfSeed(t, p.key(t, 1).seed); verkeyOf(p.key(t, 1).seed) != p.body["next_public_key"] || want == "" {
-		t.Error("the classical next key sent is not the key of generation 1")
-	}
-}
-
-// A secret is never behind two keys: the post-quantum seeds of a relationship
-// are not its classical seeds, and not the identity's own post-quantum seeds
-// (ADR-061 section 1).
-func TestAPhonesPostQuantumKeysAreNotAnyOtherKey(t *testing.T) {
-	p := aRealPhoneAccepting(t)
-	seen := map[string]string{}
-	add := func(name string, sd []byte, err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if other, dup := seen[string(sd)]; dup {
-			t.Errorf("%s and %s are the same 32 bytes", name, other)
-		}
-		seen[string(sd)] = name
-	}
-	for g := 0; g <= 3; g++ {
-		sd, err := backup.DerivePairwiseSeed(p.root, p.rel.RelationshipIndex, g)
-		add("classical", sd, err)
-		sd, err = backup.DerivePairwisePostQuantumSeed(p.root, p.rel.RelationshipIndex, g)
-		add("relationship post-quantum", sd, err)
-		sd, err = backup.DerivePairwiseSeed(p.root, backup.PostQuantumBranch, g)
-		add("identity post-quantum", sd, err)
-	}
-	if _, err := backup.DerivePairwisePostQuantumSeed(p.root, p.rel.RelationshipIndex, -1); err == nil {
-		t.Error("a negative generation was derived")
+		add(fmt.Sprintf("identity post-quantum %d", g), pq.Digest)
 	}
 }
 
@@ -154,10 +164,10 @@ func TestAHandOverWithPostQuantumDigestsFromRealPhonesIsApplied(t *testing.T) {
 		p   *aRealPhone
 	}{{"tok-a", pa}, {"tok-c", pc}} {
 		var err error
-		last, complete, err = w.s.recordAcceptance(a.tok, a.p.body["pairwise_aid"], a.p.body["public_key"], a.p.body["next_public_key"], CeremonyExtras{
-			NextPostQuantumDigest:      a.p.body["next_post_quantum_digest"],
-			AfterNextPublicKey:         a.p.body["after_next_public_key"],
-			AfterNextPostQuantumDigest: a.p.body["after_next_post_quantum_digest"],
+		last, complete, err = w.s.recordAcceptance(a.tok, a.p.body["pairwise_aid"], a.p.body["owner_key"], a.p.body["owner_next_key"], CeremonyExtras{
+			NextPostQuantumDigest:      a.p.body["owner_next_post_quantum_digest"],
+			AfterNextPublicKey:         a.p.body["owner_after_next_key"],
+			AfterNextPostQuantumDigest: a.p.body["owner_after_next_post_quantum_digest"],
 		})
 		if err != nil {
 			t.Fatalf("the organisation refused what a real phone sent: %v", err)
@@ -183,7 +193,7 @@ func TestAHandOverWithPostQuantumDigestsFromRealPhonesIsApplied(t *testing.T) {
 		t.Fatalf("the first rotation commits to %d digests under nt %s: want both phones' classical and post-quantum digests under one share each", len(ev1.NextDigest), body.Nt)
 	}
 	for _, p := range []*aRealPhone{pa, pc} {
-		for _, d := range []string{digestOfSeed(t, p.key(t, 1).seed), p.body["next_post_quantum_digest"]} {
+		for _, d := range []string{digestOfSeed(t, p.key(t, 1).seed), p.body["owner_next_post_quantum_digest"]} {
 			placeOfDigest(t, raw1, d)
 		}
 	}
@@ -200,7 +210,7 @@ func TestAHandOverWithPostQuantumDigestsFromRealPhonesIsApplied(t *testing.T) {
 		t.Fatalf("the second rotation commits to %d digests, want both phones' two", len(ev2.NextDigest))
 	}
 	for _, p := range []*aRealPhone{pa, pc} {
-		for _, d := range []string{digestOfSeed(t, p.key(t, 2).seed), p.body["after_next_post_quantum_digest"]} {
+		for _, d := range []string{digestOfSeed(t, p.key(t, 2).seed), p.body["owner_after_next_post_quantum_digest"]} {
 			placeOfDigest(t, raw2, d)
 		}
 	}
@@ -217,15 +227,15 @@ func TestAHandOverWithPostQuantumDigestsFromRealPhonesIsApplied(t *testing.T) {
 // What the organisation refuses of what an owner's device sent.
 func TestTheOrganisationRefusesAPostQuantumDigestThatIsNotOne(t *testing.T) {
 	good := aRealPhoneAccepting(t).body
-	next := good["next_public_key"]
+	next := good["owner_next_key"]
 	classical, _ := keri.NextDigest(next)
 	ok := func(handOver bool, more CeremonyExtras) string { return checkTheDigestsSent(handOver, next, more) }
-	full := CeremonyExtras{NextPostQuantumDigest: good["next_post_quantum_digest"], AfterNextPostQuantumDigest: good["after_next_post_quantum_digest"]}
+	full := CeremonyExtras{NextPostQuantumDigest: good["owner_next_post_quantum_digest"], AfterNextPostQuantumDigest: good["owner_after_next_post_quantum_digest"]}
 	if why := ok(true, full); why != "" {
 		t.Fatalf("what a real phone sent was refused: %s", why)
 	}
-	if why := ok(true, CeremonyExtras{}); why != "" {
-		t.Errorf("an owner with no post-quantum commitment at all was refused: %s", why)
+	if why := ok(false, CeremonyExtras{}); why == "" {
+		t.Error("an owner with no post-quantum commitment at all was taken")
 	}
 	for name, more := range map[string]CeremonyExtras{
 		"text that is not a digest":        {NextPostQuantumDigest: "not-a-digest", AfterNextPostQuantumDigest: full.AfterNextPostQuantumDigest},
@@ -245,8 +255,8 @@ func TestTheOrganisationRefusesAPostQuantumDigestThatIsNotOne(t *testing.T) {
 	w := (&aCeremonyWorld{}).begin(t, true, func(*aCeremonyWorld) []CeremonyInvitee {
 		return []CeremonyInvitee{{Name: "A", TokenDigest: enrolsecret.Digest("tok-a")}}
 	})
-	if _, _, err := w.s.recordAcceptance("tok-a", deviceA, good["public_key"], next, CeremonyExtras{
-		NextPostQuantumDigest: "junk", AfterNextPublicKey: good["after_next_public_key"], AfterNextPostQuantumDigest: full.AfterNextPostQuantumDigest}); err == nil {
+	if _, _, err := w.s.recordAcceptance("tok-a", deviceA, good["owner_key"], next, CeremonyExtras{
+		NextPostQuantumDigest: "junk", AfterNextPublicKey: good["owner_after_next_key"], AfterNextPostQuantumDigest: full.AfterNextPostQuantumDigest}); err == nil {
 		t.Fatal("a junk digest was recorded")
 	}
 	if w.ceremony(t).Invited[0].Accepted() {

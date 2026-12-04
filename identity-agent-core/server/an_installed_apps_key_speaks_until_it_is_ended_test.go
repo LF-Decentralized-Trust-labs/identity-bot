@@ -397,10 +397,13 @@ func TestThePersonCanEndTheirOwnGrantAndNoOneElseCan(t *testing.T) {
 		var ask map[string]string
 		_ = json.Unmarshal(begin.Body.Bytes(), &ask)
 		bundle := &login.ChallengeBundle{SiteAID: ask["site_aid"], Audience: ask["audience"], Nonce: ask["nonce"], BrowserKey: ask["browser_key"], FrontEnd: ask["front_end"]}
-		rel, err := who.GetOrCreateRelationship(a.PairwiseAID, bundle)
-		if err != nil {
-			t.Fatal(err)
+		// The relationship each has, whatever identifier its key was made
+		// from (the website's delegator's, for the person who signed in).
+		all := who.Store.All()
+		if len(all) != 1 {
+			t.Fatalf("%d relationships, want the one", len(all))
 		}
+		rel := &all[0]
 		as, err := who.BuildAssertion(rel, bundle, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -413,9 +416,9 @@ func TestThePersonCanEndTheirOwnGrantAndNoOneElseCan(t *testing.T) {
 	// Another person, with a perfectly good assertion of their own, cannot end it.
 	other, _, _ := theirAgent(t, 1000777)
 	other.HTTPClient = &http.Client{Timeout: 10 * time.Second}
-	// The same root seed names relationships by their order, so the other
-	// person's first is made elsewhere: their identifier at this app is their own.
-	if _, err := other.GetOrCreateRelationship("DSomewhereElse", &login.ChallengeBundle{SiteAID: "DSomewhereElse"}); err != nil {
+	// The other person's one relationship is elsewhere: their identifier is
+	// their own, and not the person's at the website.
+	if _, err := other.GetOrCreateRelationship(login.PartyForATest("DSomewhereElse"), &login.ChallengeBundle{SiteAID: "DSomewhereElse"}); err != nil {
 		t.Fatal(err)
 	}
 	if code := endAs(other, iw.key); code == 200 {

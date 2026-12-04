@@ -69,7 +69,7 @@ func TestAnAssertionForAnotherBrowserKeyIsRefusedAtTheCallback(t *testing.T) {
 			// The person's agent signs a sign-in for the wrong key.
 			forged := bundle
 			forged.BrowserKey = wrong
-			rel, err := h.GetOrCreateRelationship(bundle.SiteAID, &bundle)
+			rel, err := h.GetOrCreateRelationship(login.PartyForATest(bundle.SiteAID), &bundle)
 			if err != nil {
 				t.Fatal(err)
 			}

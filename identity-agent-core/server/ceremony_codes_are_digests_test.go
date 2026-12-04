@@ -24,11 +24,11 @@ func TestACeremonyOnDiskHoldsNoInviteCode(t *testing.T) {
 	if strings.Contains(string(raw), "tok-a") {
 		t.Errorf("the ceremony file holds an invite code in the clear:\n%s", raw)
 	}
-	got, complete, err := s.recordAcceptance("tok-a", "EAda", "key", "next")
+	got, complete, err := s.recordAcceptance("tok-a", "EAda", "key", "next", aPostQuantumCommitment())
 	if err != nil || got == nil || !complete {
 		t.Fatalf("the code did not still redeem its invite: %v %v %v", got, complete, err)
 	}
-	if got, _, _ := s.recordAcceptance("tok-b", "EX", "k", "n"); got != nil {
+	if got, _, _ := s.recordAcceptance("tok-b", "EX", "k", "n", aPostQuantumCommitment()); got != nil {
 		t.Error("a wrong code redeemed an invite")
 	}
 }
@@ -48,7 +48,7 @@ func TestACeremonyWithClearCodesIsMigrated(t *testing.T) {
 	if strings.Contains(string(raw), "clear-code") {
 		t.Errorf("the clear code is still on disk:\n%s", raw)
 	}
-	if got, _, err := s.recordAcceptance("clear-code", "EAda", "k", "n"); err != nil || got == nil {
+	if got, _, err := s.recordAcceptance("clear-code", "EAda", "k", "n", aPostQuantumCommitment()); err != nil || got == nil {
 		t.Fatalf("a migrated code no longer redeems: %v %v", got, err)
 	}
 }

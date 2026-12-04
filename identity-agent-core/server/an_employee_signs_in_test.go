@@ -81,7 +81,7 @@ func theirAgent(t *testing.T, index int) (*login.Handler, *login.SiteRelationshi
 
 	// A genuine identity: its identifier is the digest of its own inception,
 	// which is what lets a site tie the key to it.
-	icp, err := iacrypto.BuildEd25519Inception(pub, nextPub)
+	icp, err := iacrypto.BuildEd25519InceptionOfAnEarlierScheme(pub, nextPub)
 	if err != nil {
 		t.Fatalf("mint inception: %v", err)
 	}

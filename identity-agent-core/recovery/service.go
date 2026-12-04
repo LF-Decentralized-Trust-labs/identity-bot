@@ -1298,6 +1298,12 @@ func (s *Service) restoreTheKeyMaterial(payload *RestoredPayload, act seedAct) e
 			return fmt.Errorf("write login_relationships: %w", err)
 		}
 	}
+	if raw, ok := payload.Bundle.Sections["login_forgotten_parties"]; ok && len(raw) > 0 {
+		path := filepath.Join(s.DataDir, "login_forgotten_parties.json")
+		if err := atomicfile.Write(path, raw, 0600); err != nil {
+			return fmt.Errorf("write login_forgotten_parties: %w", err)
+		}
+	}
 	return nil
 }
 

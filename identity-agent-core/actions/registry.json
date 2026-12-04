@@ -140,7 +140,7 @@
       "name": "Join a site with one identity",
       "summary": "An organization asks a person to say that their identifier at one of the organization's sites and an identifier they already have with the organization are the same person; the person's Identity Agent signs one statement with both keys.",
       "who_mints": "organization",
-      "status": "active",
+      "status": "deprecated",
       "version": "1.0",
       "request_schema": {
         "org_name": { "type": "string", "required": true, "kind": "open" },

@@ -143,6 +143,10 @@ type Asset struct {
 	// asset's signing key. Re-derive the seed on demand (root + SigningIndex) — the
 	// raw private key is never persisted. >0 means the asset can sign login challenges.
 	SigningIndex int `json:"signing_index,omitempty"`
+	// KeyScheme is 1 for an asset whose key is made from its id by the key
+	// derivation contract (purpose 3), and 0 (absent) for one made at
+	// SigningIndex before it.
+	KeyScheme int `json:"key_scheme,omitempty"`
 	// Capabilities is the capability ceiling for an ai_agent asset: the ids this
 	// agent may invoke through the governed endpoint. It is the granted scope a
 	// capability-endowment ACDC can later formalize; for now it is the
@@ -321,39 +325,15 @@ type EmployeeInvite struct {
 	// individual an ACTIVE super-admin immediately (they're a founding signer,
 	// there's no one above them to approve), and requires a vouch signature.
 	IsSigner bool `json:"is_signer,omitempty"`
-	// Purpose is "" for an invitation to be an employee or a signer, and
-	// PurposeBinding for one to join an identifier to a record (ADR-082). An
-	// invite of one purpose is not accepted as the other.
-	Purpose string `json:"purpose,omitempty"`
-	// BindRole is the role a binding invite joins an identifier in: person or owner.
-	BindRole string `json:"bind_role,omitempty"`
-	// RecordIdentifiers are the identifiers the record already holds, one of
-	// which the redeemer must sign with.
-	RecordIdentifiers []string  `json:"record_identifiers,omitempty"`
-	UseCount          int       `json:"use_count"`
-	CreatedAt         time.Time `json:"created_at"`
-	Revoked           bool      `json:"revoked"`
-	// ExpiresAt, when set, is when the invite stops being accepted. A binding
-	// invite always has one; an invite without one does not expire.
+	// Purpose is "" for an invitation to be an employee or a signer. An invite
+	// of one purpose is not accepted as another.
+	Purpose   string    `json:"purpose,omitempty"`
+	UseCount  int       `json:"use_count"`
+	CreatedAt time.Time `json:"created_at"`
+	Revoked   bool      `json:"revoked"`
+	// ExpiresAt, when set, is when the invite stops being accepted; an invite
+	// without one does not expire.
 	ExpiresAt time.Time `json:"expires_at,omitzero"`
-}
-
-// PurposeBinding marks an invite to join an identifier to a record.
-const PurposeBinding = "binding"
-
-// Binding is one identifier joined to a record by a person's statement signed
-// with both keys (ADR-082). Statement is the signed bytes and the two
-// signatures are kept so the joining can be shown to be theirs.
-type Binding struct {
-	Record       string    `json:"record"`
-	New          string    `json:"new"`
-	Role         string    `json:"role"`
-	Site         string    `json:"site"`
-	InviteDigest string    `json:"invite"`
-	Statement    string    `json:"statement"`
-	RecordSig    string    `json:"record_sig"`
-	NewSig       string    `json:"new_sig"`
-	At           time.Time `json:"at"`
 }
 
 // Employee is a first-class org roster entry — employment is org-scoped, not

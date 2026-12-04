@@ -21,7 +21,7 @@ func aRelationshipFor(t *testing.T, siteOOBI string) (*Handler, *SiteRelationshi
 	if err := seedwraptest.ThisMachinesOwnSeedIs(h.dataDir, root); err != nil {
 		t.Fatal(err)
 	}
-	rel, err := h.getOrCreateRelationship("ESite", &ChallengeBundle{SiteAID: "ESite", SiteOOBI: siteOOBI})
+	rel, err := h.getOrCreateRelationship(partyForATest("ESite"), &ChallengeBundle{SiteAID: "ESite", SiteOOBI: siteOOBI})
 	if err != nil {
 		t.Fatal(err)
 	}

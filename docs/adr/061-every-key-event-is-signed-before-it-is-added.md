@@ -83,8 +83,10 @@ every path below, for one fixed phrase, with the keys it must give.
 |---|---|---|
 | Classical signing key *j* | `m/44'/0'/0'/0'/j'` | committed by the establishment event at position *j* − 1, revealed by the one at position *j* (key 0 founds the identity) |
 | Post-quantum next key, generation *j* | `m/44'/0'/0'/7000001'/j'` | committed by the establishment event at position *j*; revealed, if ever, by the one at position *j* + 1 |
-| Post-quantum next key beside classical key *j* of a relationship (an owner's own device in an ownership change, section 6) | `m/44'/0'/0'/r'/(7000001+j)'`, *r* the relationship's index | committed by the ownership change that rotates the owner into classical key *j*; revealed, if ever, by the one after |
+| Post-quantum next key beside classical key *j* of a relationship (an owner's own device in an ownership change, section 6) | `m/44'/0'/0'/r'/(7000001+j)'`, *r* the relationship's index (superseded: see the note below) | committed by the ownership change that rotates the owner into classical key *j*; revealed, if ever, by the one after |
 | Messaging keyset, generation *g* | `m/44'/0'/0'/7000002'/g'` | anchored at founding (*g* = 0); a later generation when messaging keys are replaced |
+
+*Note (2026-12-03): the third row is superseded.* An owner's keys in an ownership change, classical and post-quantum, are now owner keys of their own, made by the key derivation contract (ADR-089, purpose 7) from the owner's identifier with the organisation, the post-quantum key of generation *j* beside the classical key of generation *j* (ADR-030 Amendment 2). Nothing new is made at `m/44'/0'/0'/r'/(7000001+j)'`. The identity's own keys, the other rows, do not change.
 
 An establishment event's **position** is how many establishment events come
 before it: founding is 0, the first rotation 1, and so on. Superseded

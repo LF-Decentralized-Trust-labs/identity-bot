@@ -123,6 +123,12 @@ func (c *Collector) collectTier1(bundle *PayloadBundle) error {
 	if data, err := os.ReadFile(loginPath); err == nil {
 		c.addRawSection(bundle, "login_relationships", data)
 	}
+	// The parties the person forgot, with the instance the next relationship
+	// with each takes: without it a restore would make a forgotten party's
+	// identifier again (the key derivation contract, purpose 2).
+	if data, err := os.ReadFile(filepath.Join(c.DataDir, "login_forgotten_parties.json")); err == nil {
+		c.addRawSection(bundle, "login_forgotten_parties", data)
+	}
 
 	// The root keystore seed — the HD derivation root every pairwise/login/asset/
 	// audit key and the credential-vault key re-derive from. Captured UNWRAPPED

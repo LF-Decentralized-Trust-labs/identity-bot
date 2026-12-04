@@ -399,11 +399,41 @@ func inceptionOver(publicKey, nextPublicKey string, data []json.RawMessage, witn
 	return pub, nextDigest, raw, nil
 }
 
-// InceptionOf is the inception event of these keys with no witnesses and
-// nothing anchored, exactly as CreateInceptionNamed makes it, so the key log of
-// an identity made that way can be shown again from its keys after the engine
-// that made it has stopped holding it.
-func InceptionOf(publicKey, nextPublicKey string) ([]byte, error) {
+// InceptionOf is the founding event of a pairwise identifier made from these
+// keys: no witnesses, nothing anchored, and two next-key digests, the
+// classical next key's and then the post-quantum commitment beside it, with
+// the next threshold "1". The key derivation contract
+// (contracts/key-derivation/key-derivation.md) fixes these bytes for a
+// relationship with a named party, and its vectors hold this and the phone's
+// builder (iacrypto.BuildEd25519Inception) to them byte for byte.
+//
+// The post-quantum digest is required: an identifier is the digest of its
+// founding event, so one founded without the commitment cannot gain it.
+func InceptionOf(publicKey, nextPublicKey, postQuantumNextDigest string) ([]byte, error) {
+	if len(postQuantumNextDigest) != 44 || postQuantumNextDigest[0] != 'E' {
+		return nil, fmt.Errorf("a founding event commits to a post-quantum next key: its digest is "+
+			"44 characters under the code E, not %q", postQuantumNextDigest)
+	}
+	next, err := normaliseKey(nextPublicKey, true)
+	if err != nil {
+		return nil, fmt.Errorf("the next signing key: %w", err)
+	}
+	classical, err := iacrypto.NextKeyDigest(next)
+	if err != nil {
+		return nil, fmt.Errorf("committing to the next key: %w", err)
+	}
+	_, _, raw, err := inceptionOver(publicKey, nextPublicKey, nil, nil, 0,
+		[]string{classical, postQuantumNextDigest}, "1")
+	return raw, err
+}
+
+// InceptionOfAnEarlierScheme is the inception event of these keys with no
+// witnesses, nothing anchored and one next-key digest, exactly as
+// CreateInceptionNamed makes it, so the key log of a pairwise identifier made
+// before every founding committed to a post-quantum key can be shown again
+// from its keys after the engine that made it has stopped holding it. It is
+// for relationships of the earlier scheme only.
+func InceptionOfAnEarlierScheme(publicKey, nextPublicKey string) ([]byte, error) {
 	_, _, raw, err := inceptionOver(publicKey, nextPublicKey, nil, nil, 0, nil, "")
 	return raw, err
 }

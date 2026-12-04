@@ -60,7 +60,7 @@ func TestAnEmptyTokenRedeemsNoCeremonyInvite(t *testing.T) {
 	if err := s.saveCeremony(c); err != nil {
 		t.Fatal(err)
 	}
-	got, complete, err := s.recordAcceptance("", "EOwner", "key", "next")
+	got, complete, err := s.recordAcceptance("", "EOwner", "key", "next", aPostQuantumCommitment())
 	if err != nil || got != nil || complete {
 		t.Fatalf("an empty token redeemed an invite: %v %v %v", got, complete, err)
 	}

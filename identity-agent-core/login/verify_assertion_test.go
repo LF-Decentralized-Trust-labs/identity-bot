@@ -26,7 +26,7 @@ func aRealIdentity(t *testing.T) (aid string, seed []byte, keyLog string) {
 	}
 	pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
 	nextPub := ed25519.NewKeyFromSeed(next).Public().(ed25519.PublicKey)
-	icp, err := iacrypto.BuildEd25519Inception(pub, nextPub)
+	icp, err := iacrypto.BuildEd25519InceptionOfAnEarlierScheme(pub, nextPub)
 	if err != nil {
 		t.Fatal(err)
 	}

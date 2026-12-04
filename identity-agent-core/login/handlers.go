@@ -23,18 +23,34 @@ import (
 	keri "github.com/grapeid/keri-go"
 )
 
-// loadRelationshipSeed re-derives the seed on demand from protected root + persisted RelationshipIndex.
-// No per-rel secret files. Legacy SeedB64 fallback only for old data.
+// loadRelationshipSeed makes the relationship's key in force again from the
+// protected root: from the party's identifier and the instance for a
+// relationship of the key derivation contract, from its index for one of the
+// earlier scheme. No relationship keeps a secret of its own.
 func loadRelationshipSeed(h *Handler, rel *SiteRelationship) ([]byte, error) {
-	if h != nil && h.dataDir != "" && rel != nil && rel.RelationshipIndex > 0 {
-		if root, err := secureenclave.LoadRootSeed(h.dataDir); err == nil {
-			return backup.DerivePairwiseSeed(root, rel.RelationshipIndex, 0)
+	return relationshipSeedAt(h, rel, 0)
+}
+
+// relationshipSeedAt is the relationship's key of generation.
+func relationshipSeedAt(h *Handler, rel *SiteRelationship, generation uint32) ([]byte, error) {
+	if rel == nil || h == nil || h.dataDir == "" {
+		return nil, fmt.Errorf("no relationship, or nowhere to read a root seed from")
+	}
+	root, err := secureenclave.LoadRootSeed(h.dataDir)
+	if err != nil {
+		return nil, err
+	}
+	if rel.Scheme >= 1 {
+		key, err := namedPartyKey(root, partyOfRelationship(rel), rel.Instance, generation)
+		if err != nil {
+			return nil, err
 		}
+		return key.Seed(), nil
 	}
-	if rel != nil && rel.SeedB64 != "" {
-		return base64.StdEncoding.DecodeString(rel.SeedB64)
+	if rel.RelationshipIndex > 0 {
+		return backup.DerivePairwiseSeed(root, rel.RelationshipIndex, int(generation))
 	}
-	return nil, fmt.Errorf("no seed available for relationship %s (root + index required)", rel.PairwiseAID)
+	return nil, fmt.Errorf("no key can be made for relationship %s: it has neither a scheme nor an index", rel.PairwiseAID)
 }
 
 type Handler struct {
@@ -236,24 +252,6 @@ func (h *Handler) verifyDelegationAnchor(bundle *ChallengeBundle, site VerifiedI
 	return nil
 }
 
-// SiteIsDelegatedBy says whether siteAID is the organisation's own identifier or a site the
-// organisation delegated, read from the site's own verified log and the organisation's
-// (verifyDelegationAnchor). It is how a person's Identity Agent knows that an identifier an
-// organisation names as one of its sites is one, before anything is said about it.
-func (h *Handler) SiteIsDelegatedBy(siteAID, siteOOBI, orgAID, orgOOBI string) error {
-	if siteAID == "" || orgAID == "" {
-		return fmt.Errorf("a site and an organisation are both needed")
-	}
-	if siteAID == orgAID {
-		return nil
-	}
-	site, err := h.resolveSite(siteOOBI, siteAID)
-	if err != nil {
-		return fmt.Errorf("the site's log does not establish it: %w", err)
-	}
-	return h.verifyDelegationAnchor(&ChallengeBundle{SiteAID: siteAID, RelationshipAnchorAID: orgAID, RelationshipAnchorOOBI: orgOOBI}, site)
-}
-
 // verifyChallengeSig checks the challenge against the site's key from its own
 // verified log, and returns that verified identity so nothing about the site
 // is fetched and read a second time.
@@ -289,19 +287,30 @@ func (h *Handler) resolveSite(siteOOBI, siteAID string) (VerifiedIdentity, error
 	return IdentityFromOOBI(h.peerClient(oobi), oobi, siteAID)
 }
 
-// GetOrCreateRelationship resolves or creates a per-RP pairwise relationship.
-func (h *Handler) GetOrCreateRelationship(siteAID string, bundle *ChallengeBundle) (*SiteRelationship, error) {
-	return h.getOrCreateRelationship(siteAID, bundle)
+// GetOrCreateRelationship is the person's relationship with a verified party,
+// made now if there is none.
+func (h *Handler) GetOrCreateRelationship(party VerifiedParty, bundle *ChallengeBundle) (*SiteRelationship, error) {
+	return h.getOrCreateRelationship(party, bundle)
 }
 
-// RelationshipSeed returns the pairwise Ed25519 seed for local signing, loaded from secure storage
-// (AID is the handle; secret never in main persisted store).
+// RelationshipSeed returns the pairwise Ed25519 seed for local signing, made
+// again from the root (the AID is the handle; no secret is kept with it).
 func (h *Handler) RelationshipSeed(rel *SiteRelationship) ([]byte, error) {
 	return loadRelationshipSeed(h, rel)
 }
 
-func (h *Handler) getOrCreateRelationship(siteAID string, bundle *ChallengeBundle) (*SiteRelationship, error) {
-	if rel, ok := h.Store.Get(siteAID); ok {
+// RelationshipWith is the relationship already kept with a verified party.
+func (h *Handler) RelationshipWith(party VerifiedParty) (SiteRelationship, bool) {
+	return h.Store.Get(party.context)
+}
+
+// getOrCreateRelationship is the relationship kept under the party's
+// identifier, or a new one: its keys made from that identifier at the next
+// instance (purpose 2 of the key derivation contract), and its founding event
+// the one the contract fixes, committing to a post-quantum key beside the
+// classical one. The words alone find it again, given the party's identifier.
+func (h *Handler) getOrCreateRelationship(party VerifiedParty, bundle *ChallengeBundle) (*SiteRelationship, error) {
+	if rel, ok := h.Store.Get(party.context); ok {
 		return &rel, nil
 	}
 	// Read, never made: where no root seed is stored there is no key to make
@@ -310,59 +319,32 @@ func (h *Handler) getOrCreateRelationship(siteAID string, bundle *ChallengeBundl
 	if rerr != nil {
 		return nil, rerr
 	}
-	loginIdx := h.Store.AllocateNextRelationshipIndex()
-
-	pwiseSeed, derr := backup.DerivePairwiseSeed(rootSeed, loginIdx, 0)
-	if derr != nil {
-		return nil, fmt.Errorf("HD derive for login rel failed: %w", derr)
+	instance := h.Store.NextInstance(party.context)
+	founding, err := namedPartyFounding(rootSeed, party, instance)
+	if err != nil {
+		return nil, fmt.Errorf("the relationship with %s could not be founded: %w", party.context, err)
 	}
-	nextPwise, _ := backup.DerivePairwiseSeed(rootSeed, loginIdx, 1)
-	pub := ed25519.NewKeyFromSeed(pwiseSeed).Public().(ed25519.PublicKey)
-	nextPub := ed25519.NewKeyFromSeed(nextPwise).Public().(ed25519.PublicKey)
-	// Mint through a local KERI engine — never fabricate. Desktop: the Python
-	// keripy driver. Driverless (mobile): the keri-go native builder, which uses
-	// the same keri-1.1.17 SerderKERI makify (Blake3 self-addressing) mechanics.
-	var pairwiseAID, inceptionB64 string
-	if h.KeriDriver != nil {
-		resp, err := h.KeriDriver.CreateInceptionNamed(
-			iacrypto.VerkeyQB64(pub),
-			iacrypto.VerkeyQB64(nextPub),
-			"login-rel-"+siteAID,
-			FoundingSigner(pwiseSeed),
-		)
-		if err != nil || resp.AID == "" {
-			return nil, fmt.Errorf("failed to mint real relationship AID via local engine: %w", err)
-		}
-		pairwiseAID, inceptionB64 = resp.AID, resp.RawBytesB64
-	} else {
-		res, err := iacrypto.BuildEd25519Inception(pub, nextPub)
-		if err != nil || res.AID == "" {
-			return nil, fmt.Errorf("failed to mint relationship AID via keri-go: %w", err)
-		}
-		pairwiseAID, inceptionB64 = res.AID, res.RawBytesB64
-	}
-	// Do NOT persist derived seed per-rel. Re-derive from root + RelationshipIndex on demand.
-	// Only root seed protected in enclave; index persisted with the rel record.
 
-	relayBase := h.relayBaseFromOOBI(bundle.SiteOOBI)
+	relayBase := ""
+	if bundle != nil {
+		relayBase = h.relayBaseFromOOBI(bundle.SiteOOBI)
+	}
 	if relayBase == "" {
 		relayBase = h.DevRelay
 	}
-	relayOOBI := h.Store.DevRelayOOBI(pairwiseAID, relayBase)
 	rel := SiteRelationship{
-		SiteAID:           siteAID,
-		PairwiseAID:       pairwiseAID,
-		SeedB64:           "",
-		RelayOOBI:         relayOOBI,
-		DisplayName:       "IA User",
-		Email:             "user@identity.agent",
-		RelationshipIndex: loginIdx, // stable persisted index for HD re-derive from root
-		InceptionB64:      inceptionB64,
+		SiteAID:      party.context,
+		PairwiseAID:  founding.Identifier,
+		RelayOOBI:    h.Store.DevRelayOOBI(founding.Identifier, relayBase),
+		DisplayName:  "IA User",
+		Email:        "user@identity.agent",
+		Scheme:       1,
+		Instance:     instance,
+		InceptionB64: base64.StdEncoding.EncodeToString(founding.Raw),
 	}
 	if err := h.Store.Put(rel); err != nil {
 		return nil, err
 	}
-	_ = bundle
 	return &rel, nil
 }
 
@@ -461,6 +443,19 @@ func (h *Handler) relationshipKeyLog(rel *SiteRelationship, seed []byte) (string
 			return "", fmt.Errorf("the inception kept for %s is not readable: %w", rel.PairwiseAID, err)
 		}
 		raw = b
+	} else if rel.Scheme >= 1 {
+		if h.dataDir == "" {
+			return "", fmt.Errorf("the inception of %s was not kept and cannot be rebuilt here", rel.PairwiseAID)
+		}
+		root, err := secureenclave.LoadRootSeed(h.dataDir)
+		if err != nil {
+			return "", err
+		}
+		founding, err := namedPartyFounding(root, partyOfRelationship(rel), rel.Instance)
+		if err != nil {
+			return "", err
+		}
+		raw = founding.Raw
 	} else {
 		if h.dataDir == "" || rel.RelationshipIndex <= 0 {
 			return "", fmt.Errorf("the inception of %s was not kept and cannot be rebuilt here", rel.PairwiseAID)
@@ -475,7 +470,7 @@ func (h *Handler) relationshipKeyLog(rel *SiteRelationship, seed []byte) (string
 		}
 		pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
 		nextPub := ed25519.NewKeyFromSeed(next).Public().(ed25519.PublicKey)
-		res, err := iacrypto.BuildEd25519Inception(pub, nextPub)
+		res, err := iacrypto.BuildEd25519InceptionOfAnEarlierScheme(pub, nextPub)
 		if err != nil {
 			return "", err
 		}
@@ -613,14 +608,21 @@ func (h *Handler) prepareLogin(req StartLoginRequest) (*ChallengeBundle, *SiteRe
 	// and harvest the scanner's constant membership AID. Fail closed — a bad
 	// anchor rejects the login rather than silently downgrading to a fresh
 	// per-site identity.
-	relKey := bundle.SiteAID
-	if bundle.RelationshipAnchorAID != "" {
-		if err := h.verifyDelegationAnchor(bundle, site); err != nil {
-			return nil, nil, nil, fmt.Errorf("relationship anchor rejected: %w", err)
-		}
-		relKey = bundle.RelationshipAnchorAID
+	//
+	// Which identifier the person's key is made from is fixed by the site's
+	// own verified log, never by the request: the delegator's where the site's
+	// founding is delegated, the site's own otherwise. A request that names an
+	// anchor other than that is refused, and a delegated site's delegator is
+	// verified with the introduction the request gives for it.
+	party, err := h.partyOfVerifiedLog(bundle.SiteAID, site, bundle.RelationshipAnchorOOBI)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("relationship anchor rejected: %w", err)
 	}
-	rel, err := h.getOrCreateRelationship(relKey, bundle)
+	if bundle.RelationshipAnchorAID != "" && bundle.RelationshipAnchorAID != party.context {
+		return nil, nil, nil, fmt.Errorf("relationship anchor rejected: the site's own log makes the relationship with %s, "+
+			"not with %s, which the request named", party.context, bundle.RelationshipAnchorAID)
+	}
+	rel, err := h.getOrCreateRelationship(party, bundle)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -641,18 +643,20 @@ func (h *Handler) prepareLogin(req StartLoginRequest) (*ChallengeBundle, *SiteRe
 	}()
 
 	preview := &LoginPreviewResponse{
-		Pending:               true,
-		SessionToken:          req.SessionToken,
-		SiteAID:               bundle.SiteAID,
-		SiteOOBI:              bundle.SiteOOBI,
-		Audience:              bundle.Audience,
-		RequestedDisclosures:  bundle.RequestedDisclosures,
-		DisclosurePreview:     h.previewDisclosures(rel, bundle),
-		RequestedCredentials:  h.previewRequestedCredentials(bundle),
-		RequestedScore:        bundle.RequestedScore,
-		Expiry:                bundle.Expiry,
-		PairwiseAID:           rel.PairwiseAID,
-		RelationshipAnchorAID: bundle.RelationshipAnchorAID,
+		Pending:              true,
+		SessionToken:         req.SessionToken,
+		SiteAID:              bundle.SiteAID,
+		SiteOOBI:             bundle.SiteOOBI,
+		Audience:             bundle.Audience,
+		RequestedDisclosures: bundle.RequestedDisclosures,
+		DisclosurePreview:    h.previewDisclosures(rel, bundle),
+		RequestedCredentials: h.previewRequestedCredentials(bundle),
+		RequestedScore:       bundle.RequestedScore,
+		Expiry:               bundle.Expiry,
+		PairwiseAID:          rel.PairwiseAID,
+		// The consent screen names the delegator where there is one: every
+		// site it founds sees this same identifier for the person.
+		RelationshipAnchorAID: anchorShown(bundle.SiteAID, party),
 		FrontEnd:              bundle.FrontEnd,
 		LastsUntilEnded:       bundle.FrontEnd == FrontEndInstalledApp,
 		DevicePlatform:        bundle.DevicePlatform,
@@ -969,4 +973,13 @@ func (h *Handler) checkTrustGate() error {
 		return nil
 	}
 	return fmt.Errorf("trust gate blocked: %s", h.TrustGate.TrustBlockedReason())
+}
+
+// anchorShown is the delegator a sign-in's identifier is made with, or "" when
+// it is made with the site's own identifier.
+func anchorShown(siteAID string, party VerifiedParty) string {
+	if party.context == siteAID {
+		return ""
+	}
+	return party.context
 }

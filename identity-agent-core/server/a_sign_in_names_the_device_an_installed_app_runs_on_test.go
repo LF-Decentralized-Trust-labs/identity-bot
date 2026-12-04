@@ -128,7 +128,7 @@ func TestAnUnprovedInstalledAppsDeviceNameGoesNowhere(t *testing.T) {
 func TestThePersonsAgentRefusesASignedChallengeThatNamesADeviceWrongly(t *testing.T) {
 	w := anAppOffering(t, []string{"browser", "installed_app"}, nil)
 	a, _, _ := w.org.assetHandler.Store.GetAsset("the-website")
-	seed, err := asset.AssetSigningSeed(w.org.DataDir, a.SigningIndex)
+	seed, err := asset.AssetSigningSeed(w.org.DataDir, a)
 	if err != nil {
 		t.Fatal(err)
 	}

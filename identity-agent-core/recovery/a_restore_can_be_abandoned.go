@@ -55,7 +55,7 @@ func (s *Service) keepWhatTheImportReplaces(id string, checked *checkedPayload) 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("make room to keep what the restore replaces: %w", err)
 	}
-	paths := []string{"login_relationships.json", "backup_config.json",
+	paths := []string{"login_relationships.json", "login_forgotten_parties.json", "backup_config.json",
 		filepath.Join("secureenclave", "root_seed.key"), filepath.Join("secureenclave", "root_seed.origin")}
 	for _, f := range checked.files {
 		paths = append(paths, f.rel)

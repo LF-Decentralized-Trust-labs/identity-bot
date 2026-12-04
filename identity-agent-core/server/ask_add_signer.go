@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"identity-agent-core/backup"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/boundedread"
 	"identity-agent-core/login"
@@ -101,7 +100,13 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 	}
 
 	// 2) Derive our stable pairwise AID for the org.
-	rel, rerr := s.loginHandler.GetOrCreateRelationship(p.SiteAID, &login.ChallengeBundle{SiteAID: p.SiteAID, SiteOOBI: p.SiteOOBI})
+	//    The organisation is verified first: its key log must derive the
+	//    identifier the key is made from (the key derivation contract, purpose 2).
+	party, perr := s.theVerifiedParty(p.SiteAID, p.SiteOOBI, p.OrgOOBI)
+	if perr != nil {
+		return nil, fmt.Errorf("the organization could not be verified, so no identifier was made for it: %w", perr)
+	}
+	rel, rerr := s.loginHandler.GetOrCreateRelationship(party, &login.ChallengeBundle{SiteAID: p.SiteAID, SiteOOBI: p.SiteOOBI})
 	if rerr != nil || rel == nil || rel.PairwiseAID == "" {
 		return nil, fmt.Errorf("derive org relationship: %w", rerr)
 	}
@@ -138,49 +143,60 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 		return nil, ferr
 	}
 	profile, _ := s.DataStore.GetProfile()
-	// The key this owner will sign with, and the one they have already
-	// committed to rotating to.
+	// The key this person will own the organisation with, and the ones it
+	// commits to.
 	//
 	// WITHOUT THESE THE ORGANISATION REFUSES THE WHOLE REQUEST, and it is right
 	// to: an organisation that recorded an owner whose signature it could not
-	// check would have an owner in name only, and would find out the first time
-	// that owner tried to do anything. The vouch proves a person stood behind
-	// this organisation once; these are what let it recognise them ever again.
+	// check would have an owner in name only.
 	//
-	// The same relationship key that signed the vouch just above, so the
-	// organisation verifies that signature against the key it was given rather
-	// than against a second key that merely arrived alongside it.
-	pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
-	nextSeed, nerr := s.nextRelationshipSeed(rel)
-	if nerr != nil {
-		return nil, fmt.Errorf("derive the rotation key this owner commits to: %w", nerr)
+	// They are owner keys (purpose 7 of the key derivation contract), made from
+	// this person's identifier with the organisation, and NOT that
+	// identifier's own key: the key in an organisation's list of keys is never
+	// the one that signs this person's sign-ins, vouch and statements. Which
+	// generation comes next is read from the organisation's own key log, never
+	// from a counter here, so an owner who has been through any number of
+	// ownership changes signs the next one with the right key.
+	root, rerr := secureenclave.LoadRootSeed(s.DataDir)
+	if rerr != nil {
+		return nil, fmt.Errorf("no root seed on this device: %w", rerr)
 	}
-	nextPub := ed25519.NewKeyFromSeed(nextSeed).Public().(ed25519.PublicKey)
-	// The key after that, which an ownership ceremony that hands an identity
-	// over commits to in its second rotation. Sent always and used only by such
-	// a ceremony, so an owner never has to be asked again; a public half, as
-	// the other two are.
-	afterNextPub := ""
-	if root, rerr := secureenclave.LoadRootSeed(s.DataDir); rerr == nil {
-		if sd, derr := backup.DerivePairwiseSeed(root, rel.RelationshipIndex, 2); derr == nil {
-			afterNextPub = iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(sd).Public().(ed25519.PublicKey))
-		}
+	defer zero(root)
+	orgEvents, oerr := s.theOrganisationsEvents(p.SiteAID, p.SiteOOBI)
+	if oerr != nil {
+		return nil, fmt.Errorf("which of this person's owner keys comes next is read from the organization's key log: %w", oerr)
 	}
-	// The post-quantum digest that goes beside each classical one (ADR-061
-	// section 6), so an ownership change commits this owner to a key a quantum
-	// computer cannot take from its digest. NOT optional: an owner whose
-	// commitment is classical only would be the weak share of every weighted
-	// next-keys threshold, and the phone refuses to sign a rotation that leaves
-	// its own out (ownerCommitmentAt, aRotationCommitsTo). Sent always and used
-	// only by an ownership ceremony, like the key after next.
-	commitNext, commitAfterNext, cerr := s.commitmentsOfThisDevice(rel)
+	generation, gerr := ownerGenerationIn(root, rel.PairwiseAID, orgEvents)
+	if gerr != nil {
+		return nil, gerr
+	}
+	ownerKey, okerr := ownerKeyAt(root, rel.PairwiseAID, generation)
+	if okerr != nil {
+		return nil, okerr
+	}
+	defer zero(ownerKey)
+	ownerNext, onerr := ownerKeyAt(root, rel.PairwiseAID, generation+1)
+	if onerr != nil {
+		return nil, onerr
+	}
+	defer zero(ownerNext)
+	commitNext, cerr := ownerCommitmentAt(root, rel.PairwiseAID, generation+1)
 	if cerr != nil {
 		return nil, fmt.Errorf("derive the post-quantum commitments this owner makes: %w", cerr)
 	}
-	afterNextPQ := ""
-	if afterNextPub != "" {
-		afterNextPQ = commitAfterNext.PostQuantum
+	// The key after that, which a hand-over's second rotation commits to,
+	// so that rotation is fully known before anybody signs it. Asked for only
+	// while a hand-over takes two rotations.
+	ownerAfterNext, oaerr := ownerKeyAt(root, rel.PairwiseAID, generation+2)
+	if oaerr != nil {
+		return nil, oaerr
 	}
+	defer zero(ownerAfterNext)
+	commitAfterNext, caerr := ownerCommitmentAt(root, rel.PairwiseAID, generation+2)
+	if caerr != nil {
+		return nil, caerr
+	}
+	pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
 
 	// The identity this person will claim a machine with, minted now.
 	//
@@ -229,14 +245,15 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 	// Signed over every field the organisation records, by the key the
 	// relationship's own log puts in force, and presented with that log.
 	acceptance := SignerAcceptance{
-		InviteToken:   p.InviteToken,
-		PairwiseAID:   rel.PairwiseAID,
-		PublicKey:     iacrypto.VerkeyQB64(pub),
-		NextPublicKey: iacrypto.VerkeyQB64(nextPub),
-		CeremonyExtras: CeremonyExtras{
-			NextPostQuantumDigest:      commitNext.PostQuantum,
-			AfterNextPublicKey:         afterNextPub,
-			AfterNextPostQuantumDigest: afterNextPQ,
+		InviteToken: p.InviteToken,
+		PairwiseAID: rel.PairwiseAID,
+		PublicKey:   iacrypto.VerkeyQB64(pub),
+		OwnerKeys: OwnerKeys{
+			OwnerKey:                        iacrypto.VerkeyQB64(ownerKey.Public().(ed25519.PublicKey)),
+			OwnerNextKey:                    iacrypto.VerkeyQB64(ownerNext.Public().(ed25519.PublicKey)),
+			OwnerNextPostQuantumDigest:      commitNext.PostQuantum,
+			OwnerAfterNextKey:               iacrypto.VerkeyQB64(ownerAfterNext.Public().(ed25519.PublicKey)),
+			OwnerAfterNextPostQuantumDigest: commitAfterNext.PostQuantum,
 		},
 		VouchSig:               vouchSig,
 		VouchPayload:           string(vouchPayload),
@@ -245,33 +262,43 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 		MachineOwnerAID:        machineOwnerAID,
 	}
 	fieldsSent := disclosureBody(fields, profile, map[string]string{
-		"pairwise_aid":          acceptance.PairwiseAID,
-		"machine_owner_aid":     acceptance.MachineOwnerAID,
-		"oobi":                  acceptance.OOBI,
-		"vouch_sig":             acceptance.VouchSig,
-		"vouch_payload":         acceptance.VouchPayload,
-		"public_key":            acceptance.PublicKey,
-		"next_public_key":       acceptance.NextPublicKey,
-		"after_next_public_key": acceptance.AfterNextPublicKey,
-		// Digests of keys that stay on this device: public, and useless to
-		// anyone who does not hold the phrase.
-		"next_post_quantum_digest":       acceptance.NextPostQuantumDigest,
-		"after_next_post_quantum_digest": acceptance.AfterNextPostQuantumDigest,
-		"backup_seal_public_key_b64":     acceptance.BackupSealPublicKeyB64,
+		"pairwise_aid":      acceptance.PairwiseAID,
+		"machine_owner_aid": acceptance.MachineOwnerAID,
+		"oobi":              acceptance.OOBI,
+		"vouch_sig":         acceptance.VouchSig,
+		"vouch_payload":     acceptance.VouchPayload,
+		"public_key":        acceptance.PublicKey,
+		// The owner keys, public halves and digests only: they lock nothing
+		// open, and are useless to anyone who does not hold the phrase.
+		"owner_key":                            acceptance.OwnerKey,
+		"owner_next_key":                       acceptance.OwnerNextKey,
+		"owner_next_post_quantum_digest":       acceptance.OwnerNextPostQuantumDigest,
+		"owner_after_next_key":                 acceptance.OwnerAfterNextKey,
+		"owner_after_next_post_quantum_digest": acceptance.OwnerAfterNextPostQuantumDigest,
+		"backup_seal_public_key_b64":           acceptance.BackupSealPublicKeyB64,
 	})
 	// The name is whatever the disclosure put in the request (nothing, when
 	// the action does not declare it), so it is read back from there: what is
 	// signed has to be exactly what is sent.
 	acceptance.Name = fieldsSent["name"]
-	ownerSig, err := login.SignString(string(SignerRedeemSigningInput(acceptance)), seed)
+	signed := string(SignerRedeemSigningInput(acceptance))
+	ownerSig, err := login.SignString(signed, seed)
 	if err != nil {
 		return nil, fmt.Errorf("sign the redeem: %w", err)
+	}
+	// The owner key signs the same text: "I belong with this identifier, at
+	// this invite". The identifier's signature says the owner keys are its;
+	// this says the owner key agrees. Each side is proved.
+	ownerKeySig, err := login.SignString(signed, ownerKey.Seed())
+	if err != nil {
+		return nil, fmt.Errorf("sign the redeem with the owner key: %w", err)
 	}
 	ownerKEL, err := s.relationshipKeyLogRecords(rel, seed)
 	if err != nil {
 		return nil, fmt.Errorf("the key log the organisation checks this redeem against: %w", err)
 	}
 	fieldsSent["owner_signature"] = ownerSig
+	fieldsSent["owner_key_signature"] = ownerKeySig
 	redeem := make(map[string]interface{}, len(fieldsSent)+1)
 	for k, v := range fieldsSent {
 		redeem[k] = v
@@ -308,9 +335,15 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 	}
 	_ = json.Unmarshal(answer, &said)
 	inCeremony := said.Status == "accepted"
+	// An organisation now holds this person's owner key, made from this
+	// relationship's identifier, so the relationship is not forgotten while it does.
+	rel.Owner = true
+	if err := s.loginHandler.Store.Put(*rel); err != nil {
+		log.Printf("[sign_org] the relationship with %s could not be marked as holding an owner key: %v", p.SiteAID, err)
+	}
 	redeemed := redeemedInvite{
-		base: ctx.Base, siteAID: p.SiteAID, siteOOBI: p.SiteOOBI,
-		publishedPath: publishedPathFrom(answer), ceremony: inCeremony,
+		base: ctx.Base, siteAID: p.SiteAID, siteOOBI: p.SiteOOBI, party: party.Identifier(),
+		publishedPath: publishedPathFrom(answer), ceremony: inCeremony, ownerGeneration: generation,
 	}
 	s.redeemedInvites.remember(p.InviteToken, redeemed)
 	if inCeremony {
@@ -370,22 +403,4 @@ func (s *CoreServer) relationshipKeyLogRecords(rel *login.SiteRelationship, seed
 		})
 	}
 	return out, nil
-}
-
-// nextRelationshipSeed is the key this relationship has committed to rotating
-// to — generation 1 of the same derivation that produced the current one.
-//
-// Pre-rotation is not optional in KERI: an inception commits to the NEXT key,
-// and an owner recorded without one could never rotate, which for an
-// organisation means its owner could never be replaced. That is the single
-// thing the whole found-as-root shape exists to keep possible.
-func (s *CoreServer) nextRelationshipSeed(rel *login.SiteRelationship) ([]byte, error) {
-	if rel == nil || rel.RelationshipIndex <= 0 {
-		return nil, fmt.Errorf("this relationship has no key index, so no rotation key can be derived from it")
-	}
-	root, err := secureenclave.LoadRootSeed(s.DataDir)
-	if err != nil {
-		return nil, fmt.Errorf("no root seed on this device: %w", err)
-	}
-	return backup.DerivePairwiseSeed(root, rel.RelationshipIndex, 1)
 }

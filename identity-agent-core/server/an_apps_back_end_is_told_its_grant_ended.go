@@ -214,7 +214,7 @@ func (s *CoreServer) tellBackEnd(ctx context.Context, r browserKeyRecord, ended 
 		log.Printf("[identity-agent-core] not telling the back end of %s its grant ended: the app is gone or has no identifier", r.Asset)
 		return
 	}
-	seed, err := asset.AssetSigningSeed(s.DataDir, a.SigningIndex)
+	seed, err := asset.AssetSigningSeed(s.DataDir, a)
 	if err != nil {
 		log.Printf("[identity-agent-core] could not sign a grant-ended notice for %s: %v", r.Asset, err)
 		return

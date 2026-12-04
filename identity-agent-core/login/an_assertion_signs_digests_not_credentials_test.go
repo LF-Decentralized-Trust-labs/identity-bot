@@ -29,7 +29,7 @@ func TestAnAssertionSignsTheDigestsOfTheCredentialsAndTheCredentialsTravelBeside
 		Audience: "https://a.example", Nonce: "nonceA",
 		RequestedCredentials: []RequestedCredential{{SchemaSAID: "ESchema"}},
 	}
-	rel, err := h.getOrCreateRelationship("EsiteAAA", bundle)
+	rel, err := h.getOrCreateRelationship(partyForATest("EsiteAAA"), bundle)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 
+	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
 )
 
@@ -55,7 +56,7 @@ const signerRedeemRole = "redeem_signer_invite"
 // captured body is still worth replaying, and everything in it is signed.
 //
 // The form, for an implementation in another language: one JSON object of
-// these fourteen string fields, keys in sorted order, no whitespace, and no
+// these fifteen string fields, keys in sorted order, no whitespace, and no
 // HTML escaping, so "<", ">" and "&" are written as themselves. Two characters
 // ARE escaped, as encoding/json always escapes them: U+2028 is written as the
 // six characters \u2028 and U+2029 as \u2029. Every other character is
@@ -69,20 +70,21 @@ const signerRedeemRole = "redeem_signer_invite"
 // build the same bytes from the same function.
 func SignerRedeemSigningInput(a SignerAcceptance) []byte {
 	return plainSortedJSON(map[string]string{
-		"role":                           signerRedeemRole,
-		"invite_token":                   a.InviteToken,
-		"pairwise_aid":                   a.PairwiseAID,
-		"public_key":                     a.PublicKey,
-		"next_public_key":                a.NextPublicKey,
-		"next_post_quantum_digest":       a.NextPostQuantumDigest,
-		"after_next_public_key":          a.AfterNextPublicKey,
-		"after_next_post_quantum_digest": a.AfterNextPostQuantumDigest,
-		"backup_seal_public_key_b64":     a.BackupSealPublicKeyB64,
-		"machine_owner_aid":              a.MachineOwnerAID,
-		"oobi":                           a.OOBI,
-		"name":                           a.Name,
-		"vouch_sig":                      a.VouchSig,
-		"vouch_payload":                  a.VouchPayload,
+		"role":                                 signerRedeemRole,
+		"invite_token":                         a.InviteToken,
+		"pairwise_aid":                         a.PairwiseAID,
+		"public_key":                           a.PublicKey,
+		"owner_key":                            a.OwnerKey,
+		"owner_next_key":                       a.OwnerNextKey,
+		"owner_next_post_quantum_digest":       a.OwnerNextPostQuantumDigest,
+		"owner_after_next_key":                 a.OwnerAfterNextKey,
+		"owner_after_next_post_quantum_digest": a.OwnerAfterNextPostQuantumDigest,
+		"backup_seal_public_key_b64":           a.BackupSealPublicKeyB64,
+		"machine_owner_aid":                    a.MachineOwnerAID,
+		"oobi":                                 a.OOBI,
+		"name":                                 a.Name,
+		"vouch_sig":                            a.VouchSig,
+		"vouch_payload":                        a.VouchPayload,
 	})
 }
 
@@ -112,6 +114,9 @@ func (s *CoreServer) verifyTheRedeemerHoldsTheIdentity(a SignerAcceptance) error
 	}
 	if err := s.aKeyLogAndSignatureProveControl(a.PairwiseAID, a.PublicKey, a.OwnerKEL,
 		a.OwnerSignature, SignerRedeemSigningInput(a)); err != nil {
+		return err
+	}
+	if err := theOwnerKeySignedTheRedeem(a); err != nil {
 		return err
 	}
 
@@ -147,6 +152,55 @@ func (s *CoreServer) verifyTheRedeemerHoldsTheIdentity(a SignerAcceptance) error
 		log.Printf("[signer] %s redeemed on a history its witnesses did not confirm "+
 			"(%d named, %d answered signed, %d held the events of %d needed)",
 			a.PairwiseAID, c.Designated, c.Asked, c.Held, c.Required)
+	}
+	return nil
+}
+
+// theOwnerKeySignedTheRedeem is the second half of the two-way proof. The
+// identifier's signature says "these owner keys are mine"; the owner key's own
+// signature over the same text, which names the invite, the identifier and
+// the owner keys, says "I belong with this identifier, at this invite". An
+// owner key is never the identifier's own key: the two are made for
+// different purposes, and one key in an organisation's list that also signed
+// the person's sign-ins would tie the two together for anybody who saw both.
+func theOwnerKeySignedTheRedeem(a SignerAcceptance) error {
+	if a.OwnerKey == "" || a.OwnerNextKey == "" {
+		return fmt.Errorf("a redeem has to give the key %s will own the organization with, and the one it commits to", a.PairwiseAID)
+	}
+	// An owner's next key is never committed to without the post-quantum key
+	// of the same generation beside it (the key derivation contract), so a
+	// redeem that gives a next owner key without its post-quantum digest, or
+	// the key after next without its own, is refused.
+	if !isABlake3Digest(a.OwnerNextPostQuantumDigest) {
+		return fmt.Errorf("a redeem has to give the post-quantum digest beside the next owner key")
+	}
+	if a.OwnerAfterNextKey != "" && !isABlake3Digest(a.OwnerAfterNextPostQuantumDigest) {
+		return fmt.Errorf("a redeem that gives the owner key after next has to give its post-quantum digest too")
+	}
+	owner := []string{a.OwnerKey, a.OwnerNextKey}
+	if a.OwnerAfterNextKey != "" {
+		owner = append(owner, a.OwnerAfterNextKey)
+	}
+	seen := map[string]bool{}
+	for _, k := range owner {
+		if k == a.PublicKey {
+			return fmt.Errorf("an owner key given is %s's own key, and an owner key is a key of its own", a.PairwiseAID)
+		}
+		if seen[k] {
+			return fmt.Errorf("the owner keys given for two generations are the same key")
+		}
+		seen[k] = true
+	}
+	if a.OwnerKeySignature == "" {
+		return fmt.Errorf("this redeem carries no owner_key_signature, so the owner key it gives was not shown to agree to it")
+	}
+	key, err := iacrypto.KeyFromVerkeyQB64(a.OwnerKey)
+	if err != nil {
+		return fmt.Errorf("the owner key is not a key: %w", err)
+	}
+	ok, err := login.VerifyString(string(SignerRedeemSigningInput(a)), a.OwnerKeySignature, key)
+	if err != nil || !ok {
+		return fmt.Errorf("the owner key's signature over this redeem does not verify")
 	}
 	return nil
 }

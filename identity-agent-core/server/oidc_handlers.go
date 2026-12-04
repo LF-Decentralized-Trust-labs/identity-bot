@@ -61,7 +61,15 @@ func (s *CoreServer) handleOIDCAuthorize(w http.ResponseWriter, r *http.Request)
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	rel, err := s.loginHandler.GetOrCreateRelationship(auth.ClientID, nil)
+	// A client_id is a party only once its key log has been verified to derive
+	// it (the key derivation contract, purpose 2). One that is not an
+	// identifier with a log at its introduction is refused, and nothing is made.
+	party, err := s.theVerifiedParty(auth.ClientID, "", "")
+	if err != nil {
+		http.Error(w, "the client_id is not an identifier whose key log could be verified: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	rel, err := s.loginHandler.GetOrCreateRelationship(party, nil)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

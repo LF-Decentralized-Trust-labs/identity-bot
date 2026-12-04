@@ -19,11 +19,20 @@ valid and wrong.
 ```
 recovery phrase (the person's)
   └─ BIP39 seed (64 bytes, PBKDF2-HMAC-SHA512)   = the device's root seed
-      └─ SLIP-0010 derivation m/44'/0'/0'/index'/generation'
-          ├─ the identity's own signing keys (index 0)
-          ├─ per-relationship keys (contacts, sign-ins, assets)
-          ├─ the invocation log's signing key
-          └─ the credential vault's encryption key (HKDF from the same root)
+      ├─ SLIP-0010 m/44'/0'/1'/purpose'/n1'…n8'/algorithm'/generation'
+      │    the key derivation contract (ADR-089,
+      │    identity-agent-core/contracts/key-derivation/key-derivation.md)
+      │   ├─ sign-ins and every relationship with a named party (purpose 2)
+      │   ├─ an asset's keys, from its id (purpose 3)
+      │   └─ an owner's keys for an organisation (purpose 7)
+      ├─ SLIP-0010 m/44'/0'/0'/index'/generation'   the earlier tree
+      │   ├─ the identity's own signing keys (index 0), post-quantum next keys
+      │   │    (7000001) and messaging keysets (7000002)
+      │   ├─ contacts and the other pairwise identifiers, URL relay
+      │   │    enrolments, the witnessing key and the log signer: still made
+      │   │    here until they move to the contract
+      │   └─ relationships and assets made before the contract, read as they were
+      └─ the credential vault's encryption key (HKDF from the same root)
 ```
 
 **On a person's device, the root seed the core stores is the seed the

@@ -120,7 +120,7 @@ func TestAnAssertionForAnotherFrontEndIsRefusedAtTheCallback(t *testing.T) {
 			bundle := w.org.challenges[token]
 			forged := bundle
 			forged.FrontEnd = wrong
-			rel, err := h.GetOrCreateRelationship(bundle.SiteAID, &bundle)
+			rel, err := h.GetOrCreateRelationship(login.PartyForATest(bundle.SiteAID), &bundle)
 			if err != nil {
 				t.Fatal(err)
 			}

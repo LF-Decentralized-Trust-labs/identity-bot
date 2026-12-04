@@ -350,7 +350,11 @@ private-use range or inside an implementation.
 - **Rules and vectors:** [statement-signature.md](statement-signature.md),
   `identity-agent-core/statements/testdata/vectors.json`, and ADR-080.
 
-### `t = 7` · `bind_site`
+### `t = 7` · `bind_site` (deprecated)
+- **Deprecated (2026-12-03):** under ADR-089 every site an organization runs, its own
+  identifier or one it delegates, sees one identifier for the person, made from the
+  organization's identifier. There are never two to join, so no Identity Agent takes
+  this Ask any more and the code is never reused. ADR-082 is withdrawn.
 - **Summary:** an organization asks a person to say that their identifier at one of
   the organization's sites and an identifier they already have with it are the same
   person; the person's Identity Agent signs one statement with both keys (ADR-082).
@@ -371,8 +375,7 @@ private-use range or inside an implementation.
   `record_site_aid`, and sends it with both key logs to `redeem_url` and nowhere
   else. Declining signs nothing. It never makes an identifier for `record_site_aid`.
   Both sites must be the organization's own identifier or delegated by it.
-- **Published:** `identity-agent-core/binding/binding-vectors.json`, checked by
-  `identity-agent-core/contracts/check_binding_vectors.py`.
+- **Published:** nothing now: the statement's vectors and checker were removed with it.
 
 ### `t = 8` · `act_for_identity`
 - **Summary:** a computer asks to act for an identity (ADR-041 Amendment 1). It leaves

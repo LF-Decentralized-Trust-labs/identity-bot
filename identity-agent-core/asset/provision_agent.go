@@ -118,18 +118,17 @@ func (h *Handler) provisionDelegated(d delegatedAsset) (*Asset, error) {
 	if err != nil {
 		return nil, err
 	}
-	id := genID()
-	signingIndex := signingIndexForID(id)
-	pub, nextPub, err := deriveAssetKeypair(h.dataDir, signingIndex)
+	keyed, pub, nextPub, err := h.aNewAssetsKey()
+	id := keyed.ID
 	if err != nil {
 		return nil, fmt.Errorf("derive %s key: %w", d.noun, err)
 	}
 	if elsewhere {
-		return h.provisionAwaitingApproval(d, id, signingIndex, rootAID, displayName, pub, nextPub)
+		return h.provisionAwaitingApproval(d, id, rootAID, displayName, pub, nextPub)
 	}
 	resp, err := h.KeriDriver.CreateDelegatedInception(
 		iacrypto.VerkeyQB64(pub), iacrypto.VerkeyQB64(nextPub), displayName, rootAID,
-		FoundingSigner(h.dataDir, signingIndex))
+		FoundingSigner(h.dataDir, keyed))
 	if err != nil {
 		return nil, fmt.Errorf("mint delegated %s AID: %w", d.noun, err)
 	}
@@ -148,7 +147,7 @@ func (h *Handler) provisionDelegated(d delegatedAsset) (*Asset, error) {
 		PairwiseAID:       resp.AID,
 		DelegationModel:   "delegated",
 		DelegatorAID:      resp.DelegatorAID,
-		SigningIndex:      signingIndex,
+		KeyScheme:         KeySchemeOfTheContract,
 		Capabilities:      d.capabilities,
 		AgentConfig:       d.cfg,
 		GrantValidUntil:   d.validUntil,

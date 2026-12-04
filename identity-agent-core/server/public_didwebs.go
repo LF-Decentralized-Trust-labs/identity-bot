@@ -592,8 +592,8 @@ func (s *CoreServer) publicDidWebsPubKey(aid string) string {
 			}
 			// An asset whose key we derive from the owner's seed. Also authoritative,
 			// and cheaper to trust than anything published over the wire.
-			if a.SigningIndex != 0 {
-				if seed, err := asset.AssetSigningSeed(s.DataDir, a.SigningIndex); err == nil {
+			if a.HasKey() {
+				if seed, err := asset.AssetSigningSeed(s.DataDir, a); err == nil {
 					pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
 					return base64.RawURLEncoding.EncodeToString(pub)
 				}

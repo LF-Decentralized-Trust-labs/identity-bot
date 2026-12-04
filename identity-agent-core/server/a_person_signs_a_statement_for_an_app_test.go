@@ -268,7 +268,7 @@ func TestThePersonsAgentRefusesABadStatementBeforeAnyScreen(t *testing.T) {
 	w.asker.org.statementMu.Unlock()
 	ask["statement"] = "my-note/1\nsafe ‮txt.exe"
 	delete(ask, "sig")
-	seed, _ := asset.AssetSigningSeed(w.asker.org.DataDir, 11)
+	seed, _ := asset.AssetSigningSeed(w.asker.org.DataDir, asset.Asset{SigningIndex: 11})
 	unsigned, _ := json.Marshal(ask)
 	sig, _ := login.SignAsk(unsigned, seed)
 	signed, _ := injectSig(unsigned, sig)
@@ -380,7 +380,7 @@ func TestAnExpiredStatementIsNotShown(t *testing.T) {
 	_ = json.Unmarshal(rec.askBytes, &ask)
 	ask["expiry"] = "2020-01-01T00:00:00Z"
 	delete(ask, "sig")
-	seed, _ := asset.AssetSigningSeed(w.asker.org.DataDir, 11)
+	seed, _ := asset.AssetSigningSeed(w.asker.org.DataDir, asset.Asset{SigningIndex: 11})
 	unsigned, _ := json.Marshal(ask)
 	sig, _ := login.SignAsk(unsigned, seed)
 	rec.askBytes, _ = injectSig(unsigned, sig)
