@@ -316,3 +316,58 @@ func TestAMachineSpeaksOnlyForAnActiveSigner(t *testing.T) {
 		t.Fatalf("a machine speaking for an active signer: %v", err)
 	}
 }
+
+// A borrowed machine's grant ends at a moment its credential can state: the
+// credential carries the end to the second, so a record kept to a finer
+// moment never matches it, and the machine would be refused at its first act.
+func TestABorrowedMachinesRecordMatchesItsGrant(t *testing.T) {
+	s, _ := grantWorld(t)
+	now := time.Date(2026, 12, 4, 21, 0, 0, 123456789, time.UTC)
+	for name, ends := range map[string]time.Time{
+		"the default window":      {},
+		"an end it was asked for": now.Add(48*time.Hour + 987654321),
+	} {
+		g := aGrant(GradeScoped)
+		g.ExpiresAt = ends
+		kept, err := s.grantController(g, now, coretypes.Authority{})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if kept.ExpiresAt.Nanosecond() != 0 {
+			t.Fatalf("%s: the grant ends at %v, finer than its credential can say", name, kept.ExpiresAt)
+		}
+		stored, _, _ := s.controllers().Get(g.ControllerAID)
+		if err := s.rowIsItsGrant(stored); err != nil {
+			t.Fatalf("%s: a machine just granted is refused: %v", name, err)
+		}
+	}
+}
+
+// A borrowed machine granted before ends were kept to the whole second has a
+// record finer than its grant, and is read as its grant states it rather than
+// refused. A record lengthened past its grant is still refused.
+func TestABorrowedMachineGrantedEarlierStillMatchesItsGrant(t *testing.T) {
+	s, _ := grantWorld(t)
+	kept, err := s.grantController(aGrant(GradeScoped), time.Now().UTC(), coretypes.Authority{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	earlier := kept
+	earlier.ExpiresAt = kept.ExpiresAt.Add(400 * time.Millisecond)
+	if err := s.controllers().Put(earlier); err != nil {
+		t.Fatal(err)
+	}
+	read, _, _ := s.controllers().Get(kept.ControllerAID)
+	if err := s.rowIsItsGrant(read); err != nil {
+		t.Fatalf("a machine granted earlier is refused: %v", err)
+	}
+	lengthened := kept
+	lengthened.ExpiresAt = kept.ExpiresAt.Add(time.Hour)
+	if err := s.controllers().Put(lengthened); err != nil {
+		t.Fatal(err)
+	}
+	read, _, _ = s.controllers().Get(kept.ControllerAID)
+	if err := s.rowIsItsGrant(read); err == nil {
+		t.Fatal("a record lengthened past its grant is admitted")
+	}
+}
