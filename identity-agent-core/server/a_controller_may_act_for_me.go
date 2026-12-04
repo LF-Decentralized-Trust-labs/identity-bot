@@ -296,6 +296,12 @@ func (c *controllerGrants) Check(g ControllerGrant, now time.Time) (ControllerGr
 		// No expiry: a machine somebody keeps lasts until they say otherwise.
 		g.ExpiresAt = time.Time{}
 	case GradeScoped:
+		// The end is kept to the whole second: the machine's Controller Grant
+		// states it to the second, and a record kept to a finer moment would
+		// never match its grant, so the machine would be refused at its first
+		// act. Truncating only ever shortens the grant, and the checks below
+		// see the end as kept.
+		g.ExpiresAt = g.ExpiresAt.Truncate(time.Second)
 		switch {
 		case g.ExpiresAt.IsZero():
 			// The default window, clamped to the cap. These two constants are
@@ -308,7 +314,7 @@ func (c *controllerGrants) Check(g ControllerGrant, now time.Time) (ControllerGr
 			if window > maxScopedGrantLifetime {
 				window = maxScopedGrantLifetime
 			}
-			g.ExpiresAt = now.Add(window)
+			g.ExpiresAt = now.Add(window).Truncate(time.Second)
 		case !g.ExpiresAt.After(now):
 			// Storing this would report success for an authorisation that never
 			// worked, and the owner would be told their machine was approved. A

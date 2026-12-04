@@ -316,3 +316,29 @@ func TestAMachineSpeaksOnlyForAnActiveSigner(t *testing.T) {
 		t.Fatalf("a machine speaking for an active signer: %v", err)
 	}
 }
+
+// A borrowed machine's grant ends at a moment its credential can state: the
+// credential carries the end to the second, so a record kept to a finer
+// moment never matches it, and the machine would be refused at its first act.
+func TestABorrowedMachinesRecordMatchesItsGrant(t *testing.T) {
+	s, _ := grantWorld(t)
+	now := time.Date(2026, 12, 4, 21, 0, 0, 123456789, time.UTC)
+	for name, ends := range map[string]time.Time{
+		"the default window":      {},
+		"an end it was asked for": now.Add(48*time.Hour + 987654321),
+	} {
+		g := aGrant(GradeScoped)
+		g.ExpiresAt = ends
+		kept, err := s.grantController(g, now, coretypes.Authority{})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if kept.ExpiresAt.Nanosecond() != 0 {
+			t.Fatalf("%s: the grant ends at %v, finer than its credential can say", name, kept.ExpiresAt)
+		}
+		stored, _, _ := s.controllers().Get(g.ControllerAID)
+		if err := s.rowIsItsGrant(stored); err != nil {
+			t.Fatalf("%s: a machine just granted is refused: %v", name, err)
+		}
+	}
+}
