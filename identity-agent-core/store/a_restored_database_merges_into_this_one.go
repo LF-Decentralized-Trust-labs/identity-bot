@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -643,8 +644,27 @@ func copyTable(ctx context.Context, tx *sql.Tx, conn *sql.Conn, name string, isS
 	}
 
 	cols := strings.Join(shared, ", ")
-	if name == "duplicity_alerts" {
+	switch name {
+	case "duplicity_alerts":
 		return mergeDuplicityAlerts(ctx, tx, shared)
+	case "contacts":
+		return mergeContacts(ctx, tx, cols)
+	case "key_draws":
+		// A union: a draw recorded on either side stays recorded.
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+			`INSERT OR IGNORE INTO main.key_draws (%s) SELECT %s FROM restored.key_draws`, cols, cols)); err != nil {
+			return fmt.Errorf("restore the key_draws table: %w", err)
+		}
+		return nil
+	case "relationship_counters":
+		// A counter never goes back: the higher of the two stands, so a
+		// restore in place cannot hand out an index a second time.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO main.relationship_counters (namespace, next_index)
+			SELECT namespace, next_index FROM restored.relationship_counters WHERE true
+			ON CONFLICT(namespace) DO UPDATE SET next_index = MAX(next_index, excluded.next_index)`); err != nil {
+			return fmt.Errorf("restore the relationship_counters table: %w", err)
+		}
+		return nil
 	}
 	// An owner identity's key log is not replaced event by event: a backup's
 	// event at a place this device has since signed another at would leave a
@@ -1255,6 +1275,15 @@ func mergeOwnerIdentity(ctx context.Context, tx *sql.Tx, aid string) error {
 		return err
 	}
 
+	// Where its key comes from. One identifier is one founding from one key,
+	// so the two sides can only differ if one of them is damaged: the restore
+	// is refused rather than either kept.
+	if held.found && offered.found && (held.id.KeyScheme != offered.id.KeyScheme ||
+		held.id.KeyIndex != offered.id.KeyIndex || !bytes.Equal(held.id.KeyBytes, offered.id.KeyBytes)) {
+		return fmt.Errorf("owner identity %s is kept here with another key than the backup's, "+
+			"so the backup is not restored", aid)
+	}
+
 	// The log. Where the two part, only the place is recorded (forkedAt):
 	// the backup's events from there on, and what they anchor, are not kept
 	// as evidence of the duplicity.
@@ -1362,9 +1391,12 @@ func mergeOwnerIdentity(ctx context.Context, tx *sql.Tx, aid string) error {
 			merged.Kind, merged.AnchoredM, merged.GivenUpFor, dup, aid)
 	} else {
 		_, err = tx.ExecContext(ctx, `INSERT INTO main.machine_owner_identities
-			       (aid, key_index, minted_at, kind, anchored_m, given_up_for, duplicitous_at)
-			SELECT aid, key_index, minted_at, ?, ?, ?, ? FROM restored.machine_owner_identities WHERE aid = ?`,
+			       (aid, key_index, minted_at, kind, anchored_m, given_up_for, duplicitous_at, key_scheme, key_bytes)
+			SELECT aid, key_index, minted_at, ?, ?, ?, ?, key_scheme, key_bytes FROM restored.machine_owner_identities WHERE aid = ?`,
 			merged.Kind, merged.AnchoredM, merged.GivenUpFor, dup, aid)
+	}
+	if isUniqueViolation(err) {
+		return fmt.Errorf("owner identity %s in the backup is made from the bytes of another kept here: %w", aid, ErrDrawRepeated)
 	}
 	if err != nil {
 		return fmt.Errorf("restore owner identity %s: %w", aid, err)
@@ -1475,4 +1507,39 @@ func isVerifiedLogOf(aid string, events []EventRecord) bool {
 	}
 	_, err = drivers.VerifiedLogOf(aid, messages)
 	return err == nil
+}
+
+// mergeContacts brings the backup's contacts in without ever taking a key
+// away from a contact or giving one key to two.
+//
+//   - A contact the backup holds and this device does not is added, with its
+//     own identifier and the bytes its key is made from.
+//   - A contact both hold, where this device's row already has its own
+//     identifier, is left as it is here: that identifier is the one the other
+//     party knows, and it is at least as new as the backup's. Otherwise the
+//     backup's row is taken, as every other table's is.
+//   - A contact of the backup whose bytes are the bytes of another contact
+//     here refuses the whole restore. One draw is one contact, so it can only
+//     mean two devices drew the same bytes or one of the two is damaged, and
+//     taking it would delete one of them (a unique index meeting INSERT OR
+//     REPLACE deletes the other row).
+func mergeContacts(ctx context.Context, tx *sql.Tx, cols string) error {
+	var clash string
+	switch err := tx.QueryRowContext(ctx, `SELECT r.aid FROM restored.contacts r
+		JOIN main.contacts m ON m.key_bytes = r.key_bytes AND m.aid <> r.aid
+		WHERE r.key_bytes IS NOT NULL LIMIT 1`).Scan(&clash); {
+	case err == nil:
+		return fmt.Errorf("the backup's contact %s is made from the bytes of another contact here, "+
+			"so the backup is not restored: %w", clash, ErrDrawRepeated)
+	case !errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("compare the backup's contacts with these: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+		`INSERT OR REPLACE INTO main.contacts (%s) SELECT %s FROM restored.contacts r
+		  WHERE NOT EXISTS (SELECT 1 FROM main.contacts m WHERE m.aid = r.aid
+		                     AND (m.relationship_aid <> '' OR m.key_bytes IS NOT NULL))`,
+		cols, cols)); err != nil {
+		return fmt.Errorf("restore the contacts table: %w", err)
+	}
+	return nil
 }

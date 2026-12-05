@@ -20,8 +20,17 @@ import (
 // MachineOwnerIdentity is an owner identity as this device keeps it: where its
 // key comes from, and what its key log cannot say (ADR-087).
 type MachineOwnerIdentity struct {
-	AID      string
-	KeyIndex int
+	AID string
+	// KeyScheme says how its key is made. 0 is the earlier tree: the root
+	// seed at KeyIndex. 1 is the key derivation contract's purpose 8, with
+	// KeyBytes as its context; KeyIndex is then 0.
+	KeyScheme int
+	KeyIndex  int
+	// KeyBytes is the 32 random bytes a scheme 1 owner identity's key, and
+	// the key a machine's backups are sealed to for it, are made from. They
+	// are not secret: the machine it owns keeps them and writes them in the
+	// clear header of every backup.
+	KeyBytes []byte
 	// Kind is what it was minted to own, stored at mint: "individual" for a
 	// person's own machine, "organisation" for an organisation's Identity
 	// Agent, or empty where the mint did not say.
@@ -36,9 +45,11 @@ type MachineOwnerIdentity struct {
 	DuplicitousAt *int
 }
 
-// RememberMachineOwnerIdentity records where a minted identity's key came
-// from and what it was minted to own. The kind is stored once, at mint: a
-// second call for the same identity changes nothing.
+// RememberMachineOwnerIdentity records an owner identity of the earlier scheme,
+// whose key came from the root seed at an index, and what it was minted to own.
+// Nothing new is minted that way (RememberDrawnMachineOwnerIdentity keeps what
+// is): it is here for rows a device already holds and for tests that make
+// them. The kind is stored once, at mint: a second call changes nothing.
 func (s *SQLiteStore) RememberMachineOwnerIdentity(aid string, keyIndex int, kind string) error {
 	if aid == "" || keyIndex <= 0 {
 		return fmt.Errorf("a machine owner identity needs both an identifier and the index its key came from")
@@ -63,14 +74,14 @@ func (s *SQLiteStore) MachineOwnerIndex(aid string) (int, bool, error) {
 	return id.KeyIndex, found, err
 }
 
-const machineOwnerColumns = `aid, key_index, kind, anchored_m, given_up_for, duplicitous_at`
+const machineOwnerColumns = `aid, key_index, kind, anchored_m, given_up_for, duplicitous_at, key_scheme, key_bytes`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
 func scanMachineOwner(r rowScanner) (MachineOwnerIdentity, error) {
 	var id MachineOwnerIdentity
 	var dup sql.NullInt64
-	if err := r.Scan(&id.AID, &id.KeyIndex, &id.Kind, &id.AnchoredM, &id.GivenUpFor, &dup); err != nil {
+	if err := r.Scan(&id.AID, &id.KeyIndex, &id.Kind, &id.AnchoredM, &id.GivenUpFor, &dup, &id.KeyScheme, &id.KeyBytes); err != nil {
 		return id, err
 	}
 	if dup.Valid {
@@ -103,7 +114,7 @@ func machineOwnerIdentity(q interface {
 // MachineOwnerIdentities lists every owner identity this device minted, in
 // the order of the index their keys come from.
 func (s *SQLiteStore) MachineOwnerIdentities() ([]MachineOwnerIdentity, error) {
-	rows, err := s.db.Query(`SELECT ` + machineOwnerColumns + ` FROM machine_owner_identities ORDER BY key_index`)
+	rows, err := s.db.Query(`SELECT ` + machineOwnerColumns + ` FROM machine_owner_identities ORDER BY minted_at, key_index, aid`)
 	if err != nil {
 		return nil, fmt.Errorf("could not list the machine owner identities: %w", err)
 	}

@@ -147,6 +147,14 @@ type ContactRecord struct {
 	IsWitness           bool   `json:"is_witness"`                      // KERI witness role — auto-managed
 	JCard               *JCard `json:"jcard,omitempty"`
 	Photo               string `json:"photo,omitempty"`
+	// KeyScheme says how RelationshipAID's key is made. 0 is the earlier tree:
+	// the root seed at RelationshipIndex. 1 is the key derivation contract's
+	// purpose 1 (package keyderivation), with KeyBytes as its context.
+	KeyScheme int `json:"key_scheme,omitempty"`
+	// KeyBytes is the 32 random bytes a scheme 1 contact's key is made from.
+	// They are never sent to anybody: no API view, no JSON form of this record
+	// carries them. They travel in a backup inside the database itself.
+	KeyBytes []byte `json:"-"`
 }
 
 // TaskRecord represents an automated background task tracked by the Identity Agent.
@@ -788,7 +796,16 @@ type Store interface {
 	// machine_owner_identities.go for why the index is kept rather than handed
 	// out and taken back.
 	RememberMachineOwnerIdentity(aid string, keyIndex int, kind string) error
+	RememberDrawnMachineOwnerIdentity(aid string, ownerBytes []byte, kind string) error
 	MachineOwnerIndex(aid string) (int, bool, error)
+	// The table of draws: every draw of random bytes a key is made from is
+	// recorded before the key is made, and a repeat is refused
+	// (a_draw_of_random_bytes_is_never_used_twice.go).
+	RecordDraw(purpose int, drawn []byte) error
+	DrawWasRecorded(drawn []byte) (bool, error)
+	// GiveContactItsKey writes a contact with its own identifier and the bytes
+	// its key is made from, once.
+	GiveContactItsKey(c ContactRecord) error
 	// What is kept about an owner identity beside its index, and the one way
 	// its key log is extended: at a place reserved before anything is signed.
 	// See an_owner_log_is_extended_only_at_a_reserved_place.go.
@@ -1412,19 +1429,16 @@ func (s *FileStore) AllocateNextRelationshipIndex(namespace string) (int, error)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if err := allocatable(namespace); err != nil {
+		return 0, err
+	}
+	base, _ := PoolBase(namespace)
 	if s.counters == nil {
 		s.counters = map[string]int{}
 	}
 	idx := s.counters[namespace]
 	if idx == 0 {
-		if namespace == "login" {
-			idx = 1000001
-		} else {
-			idx = 1
-		}
-	}
-	if err := refusePastPool(namespace, idx); err != nil {
-		return 0, err
+		idx = base
 	}
 	s.counters[namespace] = idx + 1
 	if err := s.saveCountersLocked(); err != nil {

@@ -25,7 +25,7 @@ func TestIndicesAreAllocatedWhileOtherWritesRun(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			idx, err := s.AllocateNextRelationshipIndex("contacts")
+			idx, err := s.AllocateNextRelationshipIndex("delegated-identity")
 			if err != nil {
 				failed <- fmt.Errorf("an allocation: %w", err)
 				return

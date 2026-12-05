@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"testing"
 )
@@ -23,7 +24,7 @@ func TestPoolsDoNotHandOutTheSameIndex(t *testing.T) {
 	defer s.Close()
 
 	seen := map[int]string{}
-	for _, pool := range []string{"contacts", "login", "machines"} {
+	for _, pool := range []string{"delegated-identity"} {
 		for i := 0; i < 3; i++ {
 			idx, err := s.AllocateNextRelationshipIndex(pool)
 			if err != nil {
@@ -48,11 +49,6 @@ func TestAnUnknownPoolDoesNotSilentlyShareTheContactsRange(t *testing.T) {
 	}
 	defer s.Close()
 
-	contact, cErr := s.AllocateNextRelationshipIndex("contacts")
-	if cErr != nil {
-		t.Fatal(cErr)
-	}
-	_ = contact
 	if _, oErr := s.AllocateNextRelationshipIndex("something-new"); oErr == nil {
 		t.Fatal("a pool nobody assigned a range to was allowed, and it starts where " +
 			"contacts starts — so its first identity would share a key with the first " +
@@ -68,11 +64,7 @@ func TestAnUnknownPoolDoesNotSilentlyShareTheContactsRange(t *testing.T) {
 // identity as belonging to somebody else rather than as missing. So there is
 // one definition, and this checks that allocation actually uses it.
 func TestAPoolIsAllocatedFromTheBaseItIsReadFrom(t *testing.T) {
-	for _, pool := range []string{
-		"contacts", "login", "machines", "delegated-identity",
-		"invocation-log", "messaging-keys", "witnessing",
-		"post-quantum-prerotation", "relay-enrollment", "relay-public-enrollment", "record",
-	} {
+	for _, pool := range []string{"delegated-identity", "post-quantum-prerotation", "record"} {
 		base, err := PoolBase(pool)
 		if err != nil {
 			t.Fatalf("%s has no base: %v", pool, err)
@@ -127,5 +119,29 @@ func TestTheClientsLegacyMessagingBranchIsThePoolBase(t *testing.T) {
 	}
 	if golden.Base != base {
 		t.Errorf("legacy_founding_golden.json says the messaging-keys pool starts at %d, PoolBase says %d", golden.Base, base)
+	}
+}
+
+// Nothing new is made on the earlier tree: every pool a contact, a sign-in, an
+// owner identity, the log signer, the messaging keys, the witnessing key or a
+// relay enrolment was once allocated from is refused, whether or not it has a
+// counter, and its range is still known so a row made from it is read as before.
+func TestNoPoolOfTheEarlierTreeHandsOutAnIndex(t *testing.T) {
+	s, err := NewSQLiteStore(t.TempDir())
+	if err != nil {
+		t.Skipf("store unavailable: %v", err)
+	}
+	defer s.Close()
+	for pool := range earlierPools {
+		if _, err := PoolBase(pool); err != nil {
+			t.Errorf("%s: a row made from it can no longer be read: %v", pool, err)
+		}
+		if _, err := s.AllocateNextRelationshipIndex(pool); !errors.Is(err, ErrPoolOfTheEarlierTree) {
+			t.Errorf("%s handed out an index (%v)", pool, err)
+		}
+	}
+	// The contacts counter exists in every store (migration 18 seeds it).
+	if _, err := s.AllocateNextRelationshipIndex("contacts"); err == nil {
+		t.Error("the contacts pool, which has a counter, still handed out an index")
 	}
 }
