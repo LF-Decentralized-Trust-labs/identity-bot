@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -367,8 +368,15 @@ func (s *SQLiteStore) SaveContact(contact ContactRecord) error {
 	// from one built afresh) cannot take them away or replace them: each of
 	// relationship_aid, relationship_index, key_scheme and key_bytes is kept
 	// where the row already has one.
+	// A record read back and saved again carries the bytes the row already
+	// holds, and is saved with them left as they are; bytes the row does not
+	// hold are refused.
 	if len(contact.KeyBytes) > 0 {
-		return fmt.Errorf("a contact's key is given by GiveContactItsKey, never by SaveContact")
+		var held []byte
+		if err := s.db.QueryRow(`SELECT key_bytes FROM contacts WHERE aid = ?`, contact.AID).Scan(&held); err != nil ||
+			!bytes.Equal(held, contact.KeyBytes) {
+			return fmt.Errorf("a contact's key is given by GiveContactItsKey, never by SaveContact")
+		}
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, err := s.db.Exec(`

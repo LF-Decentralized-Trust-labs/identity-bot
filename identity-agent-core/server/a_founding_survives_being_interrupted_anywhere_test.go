@@ -159,11 +159,10 @@ func TestAPrepareWhoseAnswerWasLostIsSentAgainAndGetsTheSameEvent(t *testing.T) 
 // not accept a machine that can never be confirmed, and the machine names no
 // witnesses. The refusal names the check that failed.
 func TestAFoundingThatFailsTheCheckAnchorsNothing(t *testing.T) {
-	// No witness is offered by any provider, so the machine names none.
-	prior := witness.BootstrapWitnesses
-	witness.BootstrapWitnesses = nil
-	t.Cleanup(func() { witness.BootstrapWitnesses = prior })
+	// The machine has no witnesses to offer, so it names none. The owner's
+	// device has one: an owner identity is made only with a witness.
 	m, owner, code, _ := aFoundingToInterrupt(t)
+	m.WitnessService = nil
 	rec, a := adoptWith(t, owner, map[string]interface{}{"box_url": m.srv.URL, "adoption_code": code})
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("a founding the check refuses was answered %d", rec.Code)

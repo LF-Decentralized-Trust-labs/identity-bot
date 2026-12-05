@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"identity-agent-core/secureenclave/seedwraptest"
 	"strings"
 	"testing"
@@ -137,13 +138,22 @@ func TestABadKeyStoresNothing(t *testing.T) {
 // side accepts and stores.
 func TestWhatTheOwnerSendsTheDeviceAccepts(t *testing.T) {
 	owner := seedOnDisk(t)
-	keys, _, err := owner.ownerBackupSealPublicKeys(sealTestOwnerAID)
-	if err != nil {
+	// An owner identity made from a draw, as one is now.
+	drawn := bytes.Repeat([]byte{0x5c}, store.DrawnSize)
+	ds := owner.DataStore.(*store.SQLiteStore)
+	if err := ds.RecordDraw(8, drawn); err != nil {
 		t.Fatal(err)
+	}
+	if err := ds.RememberDrawnMachineOwnerIdentity("Eanowneridentitymadefromadraw", drawn, machineKindIndividual); err != nil {
+		t.Fatal(err)
+	}
+	keys, ownerBytes, err := owner.ownerBackupSealPublicKeys("Eanowneridentitymadefromadraw")
+	if err != nil || len(ownerBytes) != 1 {
+		t.Fatalf("%v %v", ownerBytes, err)
 	}
 
 	device := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: t.TempDir()}
-	if err := device.recordBackupSealKeys(keys, nil); err != nil {
+	if err := device.recordBackupSealKeys(keys, ownerBytes); err != nil {
 		t.Fatalf("the device refused what the owner sent: %v", err)
 	}
 
@@ -169,6 +179,7 @@ func TestWhatTheOwnerSendsTheDeviceAccepts(t *testing.T) {
 				Ordered: []backup.PayloadSection{{Name: "test", Data: []byte("company data")}},
 			},
 			SealToPublicKeys: [][]byte{raw},
+			SealToOwnerBytes: [][]byte{drawn},
 		},
 	)
 	if err != nil {

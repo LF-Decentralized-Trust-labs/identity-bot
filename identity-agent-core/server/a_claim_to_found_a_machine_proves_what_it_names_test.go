@@ -8,8 +8,8 @@ import (
 
 	keri "github.com/grapeid/keri-go"
 
+	"identity-agent-core/backup"
 	"identity-agent-core/store"
-	"identity-agent-core/witness"
 )
 
 // What a request to prepare a founding must prove, each refusal through the
@@ -138,13 +138,14 @@ func TestAnOwnerProvedWithAKeyItsIdentityRetiredFoundsNothing(t *testing.T) {
 // A machine somebody else set up can always reach a witness, so a history
 // nobody other than the presenter confirms is refused there.
 func TestARentedMachineRefusesAHistoryNoWitnessConfirms(t *testing.T) {
-	prior := witness.BootstrapWitnesses
-	witness.BootstrapWitnesses = nil
-	t.Cleanup(func() { witness.BootstrapWitnesses = prior })
+	// The owner identity is made with a witness, as it must be, and then that
+	// witness can no longer be reached, so nobody confirms its history.
+	wit := aBootstrapWitness(t)
 	aMachineThatMayFound(t)
 	m := aFoundingMachine(t)
 	owner := adoptingOwner(t)
 	c := claimFor(t, owner, m, "provisioned", false)
+	wit.goesDown()
 	if !m.mustBeCorroborated() {
 		t.Fatal("this machine is not one that refuses an unconfirmed history")
 	}
@@ -218,8 +219,8 @@ func TestEachMachineIsFoundedAlikeWithItsOwnOwnerIdentityAndKind(t *testing.T) {
 			t.Fatalf("the %s machine's founding does not name exactly its owner: %v", kind, body.A)
 		}
 		x, _, _ := owner.DataStore.MachineOwnerIdentity(a.OwnerAID)
-		if x.Kind != kind || x.KeyIndex <= 0 {
-			t.Fatalf("the owner identity keeps kind %q at index %d, not %s", x.Kind, x.KeyIndex, kind)
+		if x.Kind != kind || x.KeyScheme != 1 || len(x.KeyBytes) != backup.OwnerBytesLen {
+			t.Fatalf("the owner identity keeps kind %q, scheme %d and %d bytes, not %s from a draw", x.Kind, x.KeyScheme, len(x.KeyBytes), kind)
 		}
 	}
 	if founded[0].OwnerAID == founded[1].OwnerAID {

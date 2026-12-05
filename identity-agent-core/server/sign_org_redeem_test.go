@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"identity-agent-core/backup"
+	"identity-agent-core/keyderivation"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
 	"identity-agent-core/secureenclave"
@@ -120,9 +121,12 @@ func TestSigningForAnOrganisationSendsWhatItRefusesWithout(t *testing.T) {
 		t.Errorf("no owner identity was minted to go with the recovery key (%v)", err)
 	} else if seed, err := secureenclave.LoadRootSeed(s.DataDir); err != nil {
 		t.Fatal(err)
-	} else if _, want, err := backup.DeriveOwnerSealKeypair(seed, id.KeyIndex); err != nil ||
+	} else if _, want, err := keyderivation.MachineOwnerSealKey(seed, id.KeyBytes); err != nil ||
 		body["backup_seal_public_key_b64"] != backup.EncodeB64(want) {
 		t.Errorf("the recovery key sent is not the key of the owner identity sent (%v)", err)
+	} else if body["backup_seal_owner_bytes_b64"] != backup.EncodeB64(id.KeyBytes) {
+		// The bytes go with the key, so the words alone find it again.
+		t.Errorf("the owner bytes sent are %q, not the owner identity's", body["backup_seal_owner_bytes_b64"])
 	}
 
 	// The vouch is signed with the same key that was handed over, or the

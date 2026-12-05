@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"io"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -54,6 +55,19 @@ func anOwnerLogWitness(t *testing.T) *ownerLogWitness {
 			}
 			http.Error(rw, "down", http.StatusServiceUnavailable)
 			return
+		}
+		// It agrees to witness an identifier the first time it is sent its
+		// founding, as a witness an owner identity names must: an owner
+		// identity is kept only once its witness has receipted the founding.
+		if req.Method == http.MethodPost && req.URL.Path == "/witness/event" {
+			body, _ := io.ReadAll(req.Body)
+			var ev struct {
+				AID string `json:"aid"`
+			}
+			if json.Unmarshal(body, &ev) == nil && ev.AID != "" && len(w.holds(t, ev.AID)) == 0 {
+				w.peer.willWitnessFor(t, ev.AID)
+			}
+			req.Body = io.NopCloser(bytes.NewReader(body))
 		}
 		r.ServeHTTP(rw, req)
 	}))
@@ -342,31 +356,8 @@ func TestAnOwnerLogWhoseWitnessHoldsAnotherEventAtAKeptPlaceIsDuplicitous(t *tes
 	}
 }
 
-// An owner identity that names no witnesses is anchored, never confirmed
-// (ADR-087 decision 4), and nothing is queued for it.
-func TestAnOwnerLogNamingNoWitnessesIsAnchoredAndNeverConfirmed(t *testing.T) {
-	// No witness to designate, whatever a core started earlier in this
-	// process left as the bootstrap pool.
-	prior := witness.BootstrapWitnesses
-	witness.BootstrapWitnesses = nil
-	t.Cleanup(func() { witness.BootstrapWitnesses = prior })
-	s := adoptingOwner(t)
-	s.WitnessService = aWitnessServiceFor(t, s)
-	owner := mintedOwnerOf(t, s, machineKindIndividual)
-	if designated, _, err := s.ownerLogWitnessing(owner); err != nil || len(designated) != 0 {
-		t.Fatalf("the owner identity names %v (%v)", designated, err)
-	}
-	ev, err := s.anchorInOwnerLog(owner, aMachine, 0, aMachine)
-	if err != nil || !ev.Written {
-		t.Fatalf("an owner identity naming no witnesses was not anchored: %+v, %v", ev, err)
-	}
-	if got := standingOf(t, s, owner); got != ownerLogAnchored {
-		t.Fatalf("a log naming no witnesses is %s", got)
-	}
-	if hasOwnerLogJob(s) {
-		t.Fatal("a log naming no witnesses was queued for them")
-	}
-}
+// An owner identity that would name no witnesses is never made
+// (TestAnOwnerIdentityNeedsAWitness), so none is anchored unconfirmed.
 
 // A pass does not end an owner log's job on a witness that holds a log of
 // the same length with another copy's event at its last place: the device's
@@ -447,6 +438,9 @@ func TestAnEventKeptAsAPassEndsTheOwnerLogJobIsStillSent(t *testing.T) {
 func TestNoDuplicityIsRecordedOnAWitnessEventThatProvesNone(t *testing.T) {
 	w := anOwnerLogWitness(t)
 	s, owner := aWitnessedOwner(t, w)
+	// Minted while its witness is up: an owner identity is kept only once a
+	// witness holds its founding.
+	other := mintedOwnerOf(t, s, machineKindIndividual)
 	backup := backupOf(t, s)
 	w.goesDown()
 	mine, err := s.anchorInOwnerLog(owner, aMachine, 0, aMachine)
@@ -462,7 +456,6 @@ func TestNoDuplicityIsRecordedOnAWitnessEventThatProvesNone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other := mintedOwnerOf(t, s, machineKindIndividual)
 	elsewhere, err := s.anchorInOwnerLog(other, aMachine, 0, aMachine)
 	if err != nil {
 		t.Fatal(err)

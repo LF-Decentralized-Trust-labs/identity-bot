@@ -200,3 +200,31 @@ func TestARestoredOwnerIdentityKeepsItsBytes(t *testing.T) {
 		t.Fatalf("an owner identity kept with other bytes was merged (%v)", err)
 	}
 }
+
+// A contact read back and saved again, as a caller that changes its status
+// does, keeps its key; a save that names bytes the row does not hold is refused.
+func TestAContactReadAndSavedAgainKeepsItsKey(t *testing.T) {
+	_, s := openStore(t)
+	mine := drawn(0x31)
+	if err := s.RecordDraw(1, mine); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.GiveContactItsKey(ContactRecord{AID: "Ecarol", Alias: "Carol", Status: "accepted", RelationshipAID: "Emine", KeyScheme: 1, KeyBytes: mine}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.GetContact("Ecarol")
+	if err != nil || c == nil || !bytes.Equal(c.KeyBytes, mine) {
+		t.Fatalf("%+v %v", c, err)
+	}
+	c.Status = "witnessing"
+	if err := s.SaveContact(*c); err != nil {
+		t.Fatalf("a contact read back could not be saved again: %v", err)
+	}
+	if again, _ := s.GetContact("Ecarol"); again.Status != "witnessing" || !bytes.Equal(again.KeyBytes, mine) || again.RelationshipAID != "Emine" {
+		t.Fatalf("saved again as %+v", again)
+	}
+	c.KeyBytes = drawn(0x32)
+	if err := s.SaveContact(*c); err == nil {
+		t.Fatal("a save naming other bytes was accepted")
+	}
+}
