@@ -144,7 +144,7 @@ func TestAfterAnOwnershipCeremonyTheArchiveIsSignedByTheMachinesOwnKey(t *testin
 	}
 	ownerSeed, _ := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
 	pub, _ := backup.DeriveSealPublicKey(ownerSeed)
-	if err := s.recordBackupSealKeys([]string{backup.EncodeB64(pub)}); err != nil {
+	if err := s.recordBackupSealKeys([]string{backup.EncodeB64(pub)}, nil); err != nil {
 		t.Fatal(err)
 	}
 	// The machine's owners are its ceremony's devices; that it has an owner is

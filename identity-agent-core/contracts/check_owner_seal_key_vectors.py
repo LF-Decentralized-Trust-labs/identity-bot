@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """An independent check of seal-owner-vectors.json, written without Go.
 
-The key an owner opens one owned Identity Agent's backups with: HKDF-SHA256
+The key an owner opens one owned Identity Agent's backups with, by the earlier
+scheme (an owner identity made since has its key from 32 random bytes, checked
+by check_key_derivation_vectors.py): HKDF-SHA256
 over the BIP39 seed, with the vectors' salt, and as info the vectors' label
 followed by the owner identity's derivation index in four bytes, big endian;
 the 32 bytes are an X25519 private key (RFC 7748). The BIP39 seed is rebuilt
@@ -78,14 +80,14 @@ def main():
     seed = hashlib.pbkdf2_hmac("sha512", v["mnemonic"].encode("utf-8"), b"mnemonic", 2048)
     same("bip39 seed", seed.hex(), v["bip39_seed_hex"])
     salt = v["salt"].encode("ascii")
-    base, bound = v["index_base"], v["search_bound"]
+    base, bound = v["index_base"], v["index_range"]
     own = x25519(hkdf(seed, salt, b"identity-agent-backup-seal-v1", 32), BASE)
     same("own public key", own.hex(), v["own_public_hex"])
     seen = set()
     for k in v["owner_keys"]:
         idx = k["index"]
         if not base <= idx < base + bound:
-            fail("index %d is outside the indexes searched" % idx)
+            fail("index %d is outside the indexes of the earlier scheme" % idx)
         priv = hkdf(seed, salt, v["info"].encode("ascii") + idx.to_bytes(4, "big"), 32)
         same("private key at %d" % idx, priv.hex(), k["private_hex"])
         pub = x25519(priv, BASE)
@@ -95,7 +97,7 @@ def main():
         seen.add(pub)
     for idx in v["refused_indexes"]:
         if base <= idx < base + bound:
-            fail("index %d is listed as refused but is searched" % idx)
+            fail("index %d is listed as refused but is in the range" % idx)
     print("ok: %d owner keys" % len(v["owner_keys"]))
 
 

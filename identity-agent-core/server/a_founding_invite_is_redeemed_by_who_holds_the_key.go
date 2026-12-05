@@ -68,8 +68,11 @@ const signerRedeemRole = "redeem_signer_invite"
 // TestTheSignedRedeemTextIsPlainSortedJSON pin these bytes. Exported so that
 // an extension which mounts its own redeem route, and a device that redeems,
 // build the same bytes from the same function.
+//
+// backup_seal_owner_bytes_b64 is in the text only where the redeem carries
+// it, so the text of a redeem without it is the bytes it always was.
 func SignerRedeemSigningInput(a SignerAcceptance) []byte {
-	return plainSortedJSON(map[string]string{
+	fields := map[string]string{
 		"role":                                 signerRedeemRole,
 		"invite_token":                         a.InviteToken,
 		"pairwise_aid":                         a.PairwiseAID,
@@ -85,7 +88,11 @@ func SignerRedeemSigningInput(a SignerAcceptance) []byte {
 		"name":                                 a.Name,
 		"vouch_sig":                            a.VouchSig,
 		"vouch_payload":                        a.VouchPayload,
-	})
+	}
+	if a.BackupSealOwnerBytesB64 != "" {
+		fields["backup_seal_owner_bytes_b64"] = a.BackupSealOwnerBytesB64
+	}
+	return plainSortedJSON(fields)
 }
 
 // verifyTheRedeemerHoldsTheIdentity is the gate this file exists for. It runs

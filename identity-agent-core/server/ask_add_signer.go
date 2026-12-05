@@ -230,12 +230,15 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 	// It is the key for the owner identity minted just above, so it opens this
 	// organisation's backups and nothing else this owner has. Public halves
 	// only: they lock things TO this owner and open nothing.
-	keys, kerr := s.ownerBackupSealPublicKeys(machineOwnerAID)
+	keys, ownerBytes, kerr := s.ownerBackupSealPublicKeys(machineOwnerAID)
 	if kerr != nil || len(keys) == 0 {
 		return nil, fmt.Errorf("this device could not derive the key %s's backups would be sealed to, "+
 			"so that organisation could write no backup anybody could restore: %v", p.OrgAID, kerr)
 	}
-	sealKey := keys[0]
+	sealKey, sealOwnerBytes := keys[0], ""
+	if len(ownerBytes) > 0 {
+		sealOwnerBytes = ownerBytes[0]
+	}
 
 	// PROVE THIS DEVICE HOLDS THE IDENTITY IT NAMES. The organisation refuses a
 	// redeem without it, because the invite token alone is carried in a link
@@ -255,11 +258,12 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 			OwnerAfterNextKey:               iacrypto.VerkeyQB64(ownerAfterNext.Public().(ed25519.PublicKey)),
 			OwnerAfterNextPostQuantumDigest: commitAfterNext.PostQuantum,
 		},
-		VouchSig:               vouchSig,
-		VouchPayload:           string(vouchPayload),
-		BackupSealPublicKeyB64: sealKey,
-		OOBI:                   rel.RelayOOBI,
-		MachineOwnerAID:        machineOwnerAID,
+		VouchSig:                vouchSig,
+		VouchPayload:            string(vouchPayload),
+		BackupSealPublicKeyB64:  sealKey,
+		BackupSealOwnerBytesB64: sealOwnerBytes,
+		OOBI:                    rel.RelayOOBI,
+		MachineOwnerAID:         machineOwnerAID,
 	}
 	fieldsSent := disclosureBody(fields, profile, map[string]string{
 		"pairwise_aid":      acceptance.PairwiseAID,
@@ -276,6 +280,7 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 		"owner_after_next_key":                 acceptance.OwnerAfterNextKey,
 		"owner_after_next_post_quantum_digest": acceptance.OwnerAfterNextPostQuantumDigest,
 		"backup_seal_public_key_b64":           acceptance.BackupSealPublicKeyB64,
+		"backup_seal_owner_bytes_b64":          acceptance.BackupSealOwnerBytesB64,
 	})
 	// The name is whatever the disclosure put in the request (nothing, when
 	// the action does not declare it), so it is read back from there: what is

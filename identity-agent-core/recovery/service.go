@@ -227,8 +227,9 @@ type Service struct {
 	RotateRestored func(identityAID string) (*RotationResult, error)
 	// GiveTheOwnersTheVolume gives the owners whose seal keys are given a way
 	// back into this machine's encrypted volume, as adoption does, and does
-	// nothing where there is no such volume. Nil where nothing can.
-	GiveTheOwnersTheVolume func(sealPublicKeysB64 []string) error
+	// nothing where there is no such volume. Nil where nothing can. Beside each
+	// key, its owner identity's bytes ("" where it has none).
+	GiveTheOwnersTheVolume func(sealPublicKeysB64, ownerBytesB64 []string) error
 	// CheckWitnessedLog reads the restored identity's log from its witnesses
 	// before anything is written (ADR-061 section 10): it answers
 	// ErrDuplicitousHistory on duplicity, ErrWaitingForWitnesses where too few
@@ -1328,7 +1329,7 @@ func (s *Service) restoreTheKeyMaterial(payload *RestoredPayload, act seedAct) e
 // of them the machine still lacks (backup.SetAgainAfterRestore), and the
 // person is told at the end of the restore.
 func (s *Service) restoreWhatBackupsNeed(payload *RestoredPayload, checked *checkedPayload, machineSeed bool) error {
-	keys, err := s.sealKeysToRestore(payload, checked, machineSeed)
+	keys, ownerBytes, err := s.sealKeysToRestore(payload, checked, machineSeed)
 	if err != nil {
 		return err
 	}
@@ -1343,7 +1344,7 @@ func (s *Service) restoreWhatBackupsNeed(payload *RestoredPayload, checked *chec
 	switch {
 	case keys == nil:
 	case len(cfg.SealToPublicKeysB64) == 0:
-		cfg.SealToPublicKeysB64 = keys
+		cfg.SetSealRecipients(keys, ownerBytes)
 	case strings.Join(cfg.SealToPublicKeysB64, ",") != strings.Join(keys, ","):
 		// A restore in place: the keys this machine holds now are newer than
 		// the archive's, which may name an owner since removed. Kept, and said.
@@ -1372,22 +1373,25 @@ func (s *Service) restoreWhatBackupsNeed(payload *RestoredPayload, checked *chec
 
 // sealKeysToRestore is the set of keys restoreWhatBackupsNeed records, or nil
 // for none.
-func (s *Service) sealKeysToRestore(payload *RestoredPayload, checked *checkedPayload, machineSeed bool) ([]string, error) {
+func (s *Service) sealKeysToRestore(payload *RestoredPayload, checked *checkedPayload, machineSeed bool) (keys, ownerBytes []string, err error) {
 	if checked.sealKeysCarried {
-		return checked.sealKeys, nil
+		return checked.sealKeys, checked.sealOwnerBytes, nil
 	}
 	if !machineSeed {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if !payload.wordsOpenASealedSlot {
 		payload.notes = append(payload.notes, "This Identity Agent has no key to seal its backups to: "+
 			"the archive does not say whose keys they were, and the words that opened it are not "+
 			"one of them. It sends no backup anywhere until its owner gives it one.")
-		return nil, nil
+		return nil, nil, nil
 	}
 	// The key that opened it, which for an owned machine is the owner
-	// identity's key and not the words' own.
-	return []string{backup.EncodeB64(payload.wordsSealKey)}, nil
+	// identity's key and not the words' own, with the bytes its slot carries.
+	if payload.wordsSealOwnerBytes != nil {
+		ownerBytes = []string{backup.EncodeB64(payload.wordsSealOwnerBytes)}
+	}
+	return []string{backup.EncodeB64(payload.wordsSealKey)}, ownerBytes, nil
 }
 
 // checkedPayload is everything an archive's sections mean, read and validated
@@ -1404,6 +1408,9 @@ type checkedPayload struct {
 	// sealKeysCarried whether it says at all.
 	sealKeys        []string
 	sealKeysCarried bool
+	// sealOwnerBytes are the owner bytes beside sealKeys, where the archive
+	// carries them.
+	sealOwnerBytes []string
 
 	// databasePath is the archive's database, unpacked to a working copy and
 	// already migrated to this build's schema — so importing it is a copy
@@ -1443,6 +1450,9 @@ func (s *Service) checkBeforeWriting(payload *RestoredPayload) (*checkedPayload,
 
 	var serr error
 	if checked.sealKeys, checked.sealKeysCarried, serr = backup.SealRecipientsIn(payload.Bundle.Sections); serr != nil {
+		return nil, serr
+	}
+	if checked.sealOwnerBytes, _, serr = backup.SealOwnerBytesIn(payload.Bundle.Sections, checked.sealKeys); serr != nil {
 		return nil, serr
 	}
 

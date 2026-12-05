@@ -11,8 +11,15 @@ import (
 )
 
 const (
-	IABMagic      = "IAB1"
-	FormatVersion = 1
+	IABMagic = "IAB1"
+	// FormatVersion is the newest header this build reads. An archive is
+	// written as version 1 unless a sealed slot carries an owner identity's
+	// bytes (KeySlot.OwnerBytesB64), which is version 2: a reader of version 1
+	// would not know to open that slot from them, and says to update instead.
+	FormatVersion = 2
+	// formatVersionOne is every archive with no slot that carries an owner's
+	// bytes, so a reader built before them still reads it.
+	formatVersionOne = 1
 )
 
 // Tier identifiers used in manifests and export requests.
@@ -81,6 +88,24 @@ type KeySlot struct {
 	// owners would otherwise publish who owns the identity to anyone holding a
 	// copy of it. Finding the right slot is done by trying them.
 	EphemeralPubB64 string `json:"ephemeral_pub_b64,omitempty"`
+	// OwnerBytesB64 is, in a sealed slot, the 32 bytes the owner identity it
+	// is sealed to was made from (standard base64). The owner's key is made
+	// from the owner's root and these bytes (keyderivation.MachineOwnerSealKey),
+	// so the recovery words alone open the slot with them. The bytes are
+	// random and name nobody: they are one owner identity's for one Identity
+	// Agent, and open nothing without that owner's root. A slot sealed to an
+	// owner identity of the earlier scheme, or to anybody else, has none.
+	OwnerBytesB64 string `json:"owner_bytes_b64,omitempty"`
+}
+
+// formatVersionFor is the version a header with these slots is written as.
+func formatVersionFor(slots []KeySlot) int {
+	for _, s := range slots {
+		if s.OwnerBytesB64 != "" {
+			return FormatVersion
+		}
+	}
+	return formatVersionOne
 }
 
 // ExternalDataPointer records lean-residency bulk data (keys/pointers only).
@@ -194,7 +219,7 @@ type ArchiveFile struct {
 
 func NewManifest(aid string, tiers []string, snapshotType string) Manifest {
 	return Manifest{
-		FormatVersion: FormatVersion,
+		FormatVersion: formatVersionOne,
 		CreatedAt:     time.Now().UTC().Format(time.RFC3339),
 		IdentityAID:   aid,
 		Tiers:         tiers,

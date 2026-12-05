@@ -166,6 +166,11 @@ func adoptingOwnerFrom(t *testing.T, phraseSeed []byte) *CoreServer {
 		s.WitnessService = witness.NewService(witness.NewSQLiteStore(sq.DB()), sq, eng, "desktop")
 	}
 	acceptsThatBox(s)
+	// An owner identity is founded only with a witness that receipts it, so
+	// an owner's device has one, unless the test named its own.
+	if witness.BootstrapWitnesses == nil || len(witness.BootstrapWitnesses()) == 0 {
+		aBootstrapWitness(t)
+	}
 	return s
 }
 

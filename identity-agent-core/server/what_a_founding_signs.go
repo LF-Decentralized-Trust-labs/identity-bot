@@ -70,8 +70,13 @@ type prepareFoundingRequest struct {
 	// founds (ADR-038): where a provider was told the claimer, the owner is
 	// never the claimer, so the provider cannot recognise its customer in the
 	// published inception. Absent, the claimer is the owner.
-	FoundedOwner            *foundedOwner            `json:"founded_owner,omitempty"`
-	BackupSealPublicKeysB64 []string                 `json:"backup_seal_public_keys_b64,omitempty"`
+	FoundedOwner            *foundedOwner `json:"founded_owner,omitempty"`
+	BackupSealPublicKeysB64 []string      `json:"backup_seal_public_keys_b64,omitempty"`
+	// BackupSealOwnerBytesB64 are, beside BackupSealPublicKeysB64 and in its
+	// order, the bytes of the owner identity each key belongs to: the machine
+	// writes them in each archive's header, so the owner's recovery words alone
+	// find the key. Absent where the owner identity is of the earlier scheme.
+	BackupSealOwnerBytesB64 []string                 `json:"backup_seal_owner_bytes_b64,omitempty"`
 	OwnerDID                *didcomm.DID             `json:"owner_did,omitempty"`
 	OwnerAgentEndpoint      string                   `json:"owner_agent_endpoint,omitempty"`
 	OwnerOOBI               string                   `json:"owner_oobi,omitempty"`
@@ -107,7 +112,7 @@ func prepareFoundingText(req prepareFoundingRequest, offer pairingBeginResponse,
 	if req.FoundedOwner != nil {
 		founder, founderKey = req.FoundedOwner.AID, req.FoundedOwner.PublicKey
 	}
-	return foundingText(map[string]string{
+	fields := map[string]string{
 		"backup_seal_public_keys_b64":      strings.Join(req.BackupSealPublicKeysB64, ","),
 		"challenge":                        offer.Challenge,
 		"claim_token":                      req.AdoptionCode,
@@ -124,7 +129,13 @@ func prepareFoundingText(req prepareFoundingRequest, offer pairingBeginResponse,
 		"owner_oobi":                       req.OwnerOOBI,
 		"owner_public_key":                 req.OwnerPublicKey,
 		"role":                             role,
-	})
+	}
+	// In the text only where the request carries it, so the text of a request
+	// without it is the bytes it always was.
+	if len(req.BackupSealOwnerBytesB64) > 0 {
+		fields["backup_seal_owner_bytes_b64"] = strings.Join(req.BackupSealOwnerBytesB64, ",")
+	}
+	return foundingText(fields)
 }
 
 // ownerDIDDigest is the lowercase hex SHA-256 of the bytes an owner's key
@@ -163,7 +174,7 @@ func foundingStatusText(exchangeID, expiresAt, identifier, nonce, state string) 
 var (
 	prepareFields = map[string]bool{
 		"exchange_id": true, "adoption_code": true, "owner_aid": true, "owner_public_key": true,
-		"founded_owner": true, "backup_seal_public_keys_b64": true, "owner_did": true,
+		"founded_owner": true, "backup_seal_public_keys_b64": true, "backup_seal_owner_bytes_b64": true, "owner_did": true,
 		"owner_agent_endpoint": true, "owner_oobi": true, "owner_kel": true, "owner_signature": true,
 	}
 	foundedOwnerFields = map[string]bool{"aid": true, "public_key": true, "kel": true, "signature": true}

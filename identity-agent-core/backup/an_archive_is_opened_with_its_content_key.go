@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"errors"
 	"fmt"
+	"identity-agent-core/keyderivation"
 )
 
 // ErrNotEligibleForApproval is an archive a restore by an owner's approval
@@ -48,6 +49,30 @@ func OpenArchiveWithContentKey(arch *ArchiveFile, key []byte) (*PayloadBundle, e
 func SealedSlotOpensWithKey(m Manifest, private []byte) ([]byte, bool) {
 	secret := openAnySealed(private, sealedSlotsOf(m.KeySlots))
 	return secret, secret != nil
+}
+
+// OwnerSlotOpenedFromItsBytes opens a sealed slot as a device with only the
+// owner's root would: for each slot that carries an owner identity's bytes,
+// the key made from the root and THOSE bytes, tried on that slot. It returns
+// what the slot held and the bytes it carries. An owner's device runs it to
+// prove the archive opens from the words alone, and then compares the bytes
+// with the ones it holds for the owner identity.
+func OwnerSlotOpenedFromItsBytes(m Manifest, root []byte) (secret, ownerBytes []byte, ok bool) {
+	for _, sl := range sealedSlotsOf(m.KeySlots) {
+		if sl.ownerBytes == nil {
+			continue
+		}
+		k, _, err := keyderivation.MachineOwnerSealKey(root, sl.ownerBytes)
+		if err != nil {
+			return nil, nil, false
+		}
+		opened, uerr := UnsealBEK(k, sl.eph, sl.wrapped, sl.nonce)
+		wipe(k)
+		if uerr == nil {
+			return opened, sl.ownerBytes, true
+		}
+	}
+	return nil, nil, false
 }
 
 // HeaderIsCanonical refuses a header that is not in its one form

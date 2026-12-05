@@ -87,6 +87,9 @@ type RestoredPayload struct {
 	// wordsSealKey is the public half of the key the words gave that
 	// unwrapped a sealed slot: their own, or one of their owner identities'.
 	wordsSealKey []byte
+	// wordsSealOwnerBytes are the owner bytes the slot the words opened
+	// carries, nil where it was the words' own key.
+	wordsSealOwnerBytes []byte
 	// wasSplit is that holders' shares were needed to open this archive.
 	wasSplit bool
 	// sessionID is the recovery this payload is restored for, when it is.
@@ -205,7 +208,7 @@ func RestoreFromArchive(data []byte, req OpenRequest) (*RestoredPayload, error) 
 			return nil, err
 		}
 		out.openedWithTwentyFourWords = len(req.BIP39Seed) == 0
-		out.wordsSealKey, out.wordsOpenASealedSlot = backup.SealedSlotKeyFrom(*manifest, out.wordsSeed)
+		out.wordsSealKey, out.wordsSealOwnerBytes, out.wordsOpenASealedSlot = backup.SealedSlotKeyFrom(*manifest, out.wordsSeed)
 	}
 
 	if err := out.readSections(); err != nil {

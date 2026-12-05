@@ -388,7 +388,7 @@ func aVectorHeader() (Manifest, []byte, []byte) {
 	ct := bytes.Repeat([]byte{0xc7}, 48)
 	bek := bytes.Repeat([]byte{0x6b}, 32)
 	m := Manifest{
-		FormatVersion: FormatVersion, CreatedAt: "2026-12-01T09:00:00Z", IdentityAID: "EIdentityOfTheVectorArchive0000000000000000",
+		FormatVersion: formatVersionOne, CreatedAt: "2026-12-01T09:00:00Z", IdentityAID: "EIdentityOfTheVectorArchive0000000000000000",
 		Tiers: []string{TierCritical}, SnapshotType: SnapshotFull,
 		Sections:   []SectionMeta{{Name: "identity_state", DigestBlake3QB64: "ESectionDigest00000000000000000000000000000", SizePlaintext: 14}},
 		KeySlots:   []KeySlot{{Type: SlotSealedX25519, Policy: PolicyOR, WrappedBEKB64: "d3JhcHBlZA==", NonceB64: "bm9uY2U=", EphemeralPubB64: "ZXBo"}},

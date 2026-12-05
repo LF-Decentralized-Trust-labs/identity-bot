@@ -45,7 +45,7 @@ const sealTestOwnerAID = "Eanowneridentityforonemachine"
 func TestOwnerPublishesOnlyThePublicHalf(t *testing.T) {
 	s := seedOnDisk(t)
 
-	keys, err := s.ownerBackupSealPublicKeys(sealTestOwnerAID)
+	keys, _, err := s.ownerBackupSealPublicKeys(sealTestOwnerAID)
 	if err != nil {
 		t.Fatalf("derive: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestOwnerPublishesOnlyThePublicHalf(t *testing.T) {
 func TestDerivingWithoutARootSeedFails(t *testing.T) {
 	s := seedOnDisk(t)
 	s.DataDir = t.TempDir()
-	if _, err := s.ownerBackupSealPublicKeys(sealTestOwnerAID); err == nil {
+	if _, _, err := s.ownerBackupSealPublicKeys(sealTestOwnerAID); err == nil {
 		t.Fatal("a device with no root seed produced a recovery key")
 	}
 }
@@ -84,7 +84,7 @@ func TestDerivingWithoutARootSeedFails(t *testing.T) {
 // derive any other from, and a key for one it did not mint would open nothing.
 func TestNoKeyForAnOwnerIdentityThisDeviceDidNotMint(t *testing.T) {
 	s := seedOnDisk(t)
-	if _, err := s.ownerBackupSealPublicKeys("Esomebodyelsesidentity"); err == nil {
+	if _, _, err := s.ownerBackupSealPublicKeys("Esomebodyelsesidentity"); err == nil {
 		t.Fatal("a key was derived for an owner identity this device never minted")
 	}
 }
@@ -108,7 +108,7 @@ func TestMalformedRecoveryKeysAreRefused(t *testing.T) {
 	for name, keys := range cases {
 		t.Run(name, func(t *testing.T) {
 			s := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: t.TempDir()}
-			if err := s.recordBackupSealKeys(keys); err == nil {
+			if err := s.recordBackupSealKeys(keys, nil); err == nil {
 				t.Fatal("a bad recovery key was accepted")
 			}
 		})
@@ -121,7 +121,7 @@ func TestABadKeyStoresNothing(t *testing.T) {
 	s := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: t.TempDir()}
 	good := backup.EncodeB64(make([]byte, backup.X25519KeyLen))
 
-	if err := s.recordBackupSealKeys([]string{good, "!!!!"}); err == nil {
+	if err := s.recordBackupSealKeys([]string{good, "!!!!"}, nil); err == nil {
 		t.Fatal("expected refusal")
 	}
 	cfg, err := s.backupService().LoadConfig()
@@ -137,13 +137,13 @@ func TestABadKeyStoresNothing(t *testing.T) {
 // side accepts and stores.
 func TestWhatTheOwnerSendsTheDeviceAccepts(t *testing.T) {
 	owner := seedOnDisk(t)
-	keys, err := owner.ownerBackupSealPublicKeys(sealTestOwnerAID)
+	keys, _, err := owner.ownerBackupSealPublicKeys(sealTestOwnerAID)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	device := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: t.TempDir()}
-	if err := device.recordBackupSealKeys(keys); err != nil {
+	if err := device.recordBackupSealKeys(keys, nil); err != nil {
 		t.Fatalf("the device refused what the owner sent: %v", err)
 	}
 
@@ -190,7 +190,7 @@ func TestWhatTheOwnerSendsTheDeviceAccepts(t *testing.T) {
 // cannot back up without being handed a phrase later.
 func TestAdoptionWithoutARecoveryKeyIsNotSilent(t *testing.T) {
 	s := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: t.TempDir()}
-	err := s.recordBackupSealKeys(nil)
+	err := s.recordBackupSealKeys(nil, nil)
 	if err == nil {
 		t.Fatal("an empty list should be refused rather than stored as success")
 	}

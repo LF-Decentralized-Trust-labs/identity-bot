@@ -192,6 +192,11 @@ type signerRedeemRequest struct {
 	// organisation survives losing the machine it runs on. Asking for it
 	// later means a window where the answer is "it does not survive".
 	BackupSealPublicKeyB64 string `json:"backup_seal_public_key_b64,omitempty"`
+	// BackupSealOwnerBytesB64 are the 32 bytes of the owner identity
+	// BackupSealPublicKeyB64 belongs to, which the organisation writes in each
+	// archive's header so the owner's recovery words alone find the key.
+	// Absent for an owner identity of the earlier scheme.
+	BackupSealOwnerBytesB64 string `json:"backup_seal_owner_bytes_b64,omitempty"`
 	// MachineOwnerAID is the identity this owner will claim a rented
 	// machine with, minted while they were here rather than at the moment
 	// of claiming.
@@ -218,19 +223,20 @@ type signerRedeemRequest struct {
 // the owner signs.
 func (b signerRedeemRequest) acceptance(token string) SignerAcceptance {
 	return SignerAcceptance{
-		InviteToken:            token,
-		PairwiseAID:            b.PairwiseAID,
-		Name:                   b.Name,
-		PublicKey:              b.PublicKey,
-		OwnerKeys:              b.OwnerKeys,
-		VouchSig:               b.VouchSig,
-		VouchPayload:           b.VouchPayload,
-		BackupSealPublicKeyB64: b.BackupSealPublicKeyB64,
-		OOBI:                   b.OOBI,
-		MachineOwnerAID:        b.MachineOwnerAID,
-		OwnerKEL:               b.OwnerKEL,
-		OwnerSignature:         b.OwnerSignature,
-		OwnerKeySignature:      b.OwnerKeySignature,
+		InviteToken:             token,
+		PairwiseAID:             b.PairwiseAID,
+		Name:                    b.Name,
+		PublicKey:               b.PublicKey,
+		OwnerKeys:               b.OwnerKeys,
+		VouchSig:                b.VouchSig,
+		VouchPayload:            b.VouchPayload,
+		BackupSealPublicKeyB64:  b.BackupSealPublicKeyB64,
+		BackupSealOwnerBytesB64: b.BackupSealOwnerBytesB64,
+		OOBI:                    b.OOBI,
+		MachineOwnerAID:         b.MachineOwnerAID,
+		OwnerKEL:                b.OwnerKEL,
+		OwnerSignature:          b.OwnerSignature,
+		OwnerKeySignature:       b.OwnerKeySignature,
 	}
 }
 
@@ -358,7 +364,8 @@ type SignerAcceptance struct {
 	// derivation contract), which signs this redeem.
 	PublicKey string
 	OwnerKeys
-	BackupSealPublicKeyB64 string
+	BackupSealPublicKeyB64  string
+	BackupSealOwnerBytesB64 string
 	// OOBI is where the owner's key event log can be fetched. It is what lets
 	// the name they signed be shown beside them afterwards
 	// (recordWhatNamesAnOwner). Optional: without it the owner is listed by
@@ -546,7 +553,11 @@ func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance) (SignerAccepted, e
 	// organisation that cannot back up is a real problem — its signing seed
 	// exists in exactly one place and the founder has no copy of it.
 	if a.BackupSealPublicKeyB64 != "" {
-		if err := s.recordBackupSealKeys([]string{a.BackupSealPublicKeyB64}); err != nil {
+		var ownerBytes []string
+		if a.BackupSealOwnerBytesB64 != "" {
+			ownerBytes = []string{a.BackupSealOwnerBytesB64}
+		}
+		if err := s.recordBackupSealKeys([]string{a.BackupSealPublicKeyB64}, ownerBytes); err != nil {
 			log.Printf("[signer] WARNING: the owner was sealed but their recovery key was refused (%v) — this organisation cannot write a backup anybody can open", err)
 		}
 	} else {

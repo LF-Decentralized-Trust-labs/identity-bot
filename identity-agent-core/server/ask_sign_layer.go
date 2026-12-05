@@ -138,7 +138,7 @@ func (s *CoreServer) foundPairwise(m pairwiseMint) (aid, oobi string, key ed2551
 	}
 	if len(witnesses) == 0 {
 		if m.needsWitness {
-			return "", "", nil, errNoWitnessForThisIdentifier
+			return "", "", nil, fmt.Errorf("%w (no witness could be named)", errNoWitnessForThisIdentifier)
 		}
 		// An honest answer, not a failure: with no reachable witness whose
 		// key is known, naming one would put an unverifiable observer into
@@ -231,8 +231,8 @@ func (s *CoreServer) foundPairwise(m pairwiseMint) (aid, oobi string, key ed2551
 				return "", "", nil, fmt.Errorf("%w (%v)", errNoWitnessForThisIdentifier, berr)
 			}
 			events := []witness.SignedEvent{{RawBytesB64: icp.RawBytesB64, CesrSignature: sig}}
-			if held, _ := s.WitnessService.HeldThrough(ctx, aid, events, named, toad); !held {
-				return "", "", nil, errNoWitnessForThisIdentifier
+			if held, herr := s.WitnessService.HeldThrough(ctx, aid, events, named, toad); !held {
+				return "", "", nil, fmt.Errorf("%w (no witness receipted it: %v)", errNoWitnessForThisIdentifier, herr)
 			}
 		} else {
 			// In the background because a witness that is slow or down must

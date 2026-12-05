@@ -204,8 +204,9 @@ func TestRelationshipIndexNoReuseAfterDelete(t *testing.T) {
 	}
 
 	// first
-	idx1, err := fs.AllocateNextRelationshipIndex("contacts")
-	if err != nil || idx1 != 1 {
+	base, _ := store.PoolBase("delegated-identity")
+	idx1, err := fs.AllocateNextRelationshipIndex("delegated-identity")
+	if err != nil || idx1 != base {
 		t.Fatalf("first got %d err=%v", idx1, err)
 	}
 	c1 := store.ContactRecord{AID: "c1", RelationshipIndex: idx1}
@@ -214,8 +215,8 @@ func TestRelationshipIndexNoReuseAfterDelete(t *testing.T) {
 	}
 
 	// allocate top
-	idxTop, err := fs.AllocateNextRelationshipIndex("contacts")
-	if err != nil || idxTop != 2 {
+	idxTop, err := fs.AllocateNextRelationshipIndex("delegated-identity")
+	if err != nil || idxTop != base+1 {
 		t.Fatalf("top got %d", idxTop)
 	}
 	ctop := store.ContactRecord{AID: "ctop", RelationshipIndex: idxTop}
@@ -229,8 +230,8 @@ func TestRelationshipIndexNoReuseAfterDelete(t *testing.T) {
 	}
 
 	// next must be 3, not reuse 2
-	idx3, err := fs.AllocateNextRelationshipIndex("contacts")
-	if err != nil || idx3 != 3 {
+	idx3, err := fs.AllocateNextRelationshipIndex("delegated-identity")
+	if err != nil || idx3 != base+2 {
 		t.Fatalf("after real delete-top got %d (must be strictly > 2)", idx3)
 	}
 }

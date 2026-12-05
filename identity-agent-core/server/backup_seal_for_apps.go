@@ -168,14 +168,20 @@ func (s *CoreServer) isOwnBackupSealKey(pub []byte, epochs map[string]uint32) bo
 	if _, mine, err := backup.DeriveSealKeypair(seed); err != nil || bytes.Equal(mine, pub) {
 		return true
 	}
-	// The key of every owner identity this seed can have minted, each of which
-	// opens the backups of an Identity Agent it owns.
-	owners, err := backup.OwnerSealPublicKeys(seed)
+	// The key of every owner identity this device minted, each of which opens
+	// the backups of an Identity Agent it owns. One it no longer holds was
+	// given up with the Identity Agent it owned.
+	if s.DataStore == nil {
+		return true
+	}
+	owners, err := s.DataStore.MachineOwnerIdentities()
 	if err != nil {
 		return true
 	}
-	for _, k := range owners {
-		if bytes.Equal(k, pub) {
+	for _, o := range owners {
+		priv, k, _, err := ownerSealKeyOf(seed, o)
+		clear(priv)
+		if err != nil || bytes.Equal(k, pub) {
 			return true
 		}
 	}

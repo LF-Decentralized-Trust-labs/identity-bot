@@ -372,6 +372,13 @@ func (s *CoreServer) handlePairingPrepare(w http.ResponseWriter, r *http.Request
 		}
 	}
 
+	// 4b. The owner bytes, where given, go one with each key (ADR-089
+	// Amendment 1).
+	if err := backup.CheckSealOwnerBytes(req.BackupSealPublicKeysB64, req.BackupSealOwnerBytesB64); err != nil {
+		writeError(w, http.StatusBadRequest, "The owner bytes cannot be read", err.Error())
+		return
+	}
+
 	// 5. The exchange is the one this machine offered. Read under the lock,
 	// which is released before the checks that reach the network, so a caller
 	// holding the claim token cannot hold up status, cancel or commit.
@@ -897,10 +904,10 @@ func (s *CoreServer) finishTheCommit(ex *store.FoundingExchange) error {
 	// Who this machine seals its backups and its volume's way back in to. A
 	// failure is loud and does not undo a founding that stands.
 	if len(req.BackupSealPublicKeysB64) > 0 {
-		if err := s.recordBackupSealKeys(req.BackupSealPublicKeysB64); err != nil {
+		if err := s.recordBackupSealKeys(req.BackupSealPublicKeysB64, req.BackupSealOwnerBytesB64); err != nil {
 			log.Printf("[pairing] WARNING: founded, but the recovery keys were refused (%v): this machine cannot back up until they are set", err)
 		}
-		if err := s.addVolumeRecovery(req.BackupSealPublicKeysB64); err != nil {
+		if err := s.addVolumeRecovery(req.BackupSealPublicKeysB64, req.BackupSealOwnerBytesB64); err != nil {
 			log.Printf("[pairing] WARNING: founded, but this machine's encrypted volume has no owner recovery (%v)", err)
 		}
 	} else {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"identity-agent-core/childenv"
+	"identity-agent-core/volume"
 	"os"
 	"os/exec"
 	"strings"
@@ -21,7 +22,10 @@ import (
 //
 // Silently absent where there is no encrypted volume, which is every agent on a
 // machine its user owns. Nothing to recover means nothing to arrange.
-type volumeRecoveryRunner func(keysB64 []string) error
+//
+// Each owner is one argument: its seal key in base64, followed, where its owner
+// identity has bytes, by a colon and those bytes in base64 (volume.OwnerArg).
+type volumeRecoveryRunner func(ownersArgs []string) error
 
 // tenantVolumeDevice is the volume an agent's data lives on where one exists.
 const tenantVolumeDevice = "/dev/vdb"
@@ -36,11 +40,19 @@ var (
 	errRecoveryUnderTest = errors.New("a test reached the real volume; set CoreServer.volumeRecovery")
 )
 
-func (s *CoreServer) addVolumeRecovery(keysB64 []string) error {
-	if s.volumeRecovery != nil {
-		return s.volumeRecovery(keysB64)
+func (s *CoreServer) addVolumeRecovery(keysB64, ownerBytesB64 []string) error {
+	owners := make([]string, len(keysB64))
+	for i, k := range keysB64 {
+		b := ""
+		if i < len(ownerBytesB64) {
+			b = ownerBytesB64[i]
+		}
+		owners[i] = volume.OwnerArg(k, b)
 	}
-	return addVolumeRecoveryVia(tenantVolumeDevice, keysB64)
+	if s.volumeRecovery != nil {
+		return s.volumeRecovery(owners)
+	}
+	return addVolumeRecoveryVia(tenantVolumeDevice, owners)
 }
 
 func addVolumeRecoveryVia(device string, keysB64 []string) error {

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"identity-agent-core/backup"
+	"identity-agent-core/keyderivation"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/secureenclave/seedwraptest"
 	"identity-agent-core/store"
@@ -15,20 +16,20 @@ import (
 // aMachinesArchiveBefore is an archive an Identity Agent with owners wrote
 // before it carried the keys its backups are sealed to: its own root seed, and
 // slots sealed to the owners whose phrases are given, each to the key of the
-// owner identity at sealKeyIndex.
+// owner identity made from sealOwnerBytes, whose bytes its slot carries.
 func aMachinesArchiveBefore(t *testing.T, owners ...string) []byte {
 	t.Helper()
-	var pubs [][]byte
+	var pubs, ownerBytes [][]byte
 	for _, m := range owners {
 		seed, err := backup.MnemonicToBIP39Seed(m, "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, pub, err := backup.DeriveOwnerSealKeypair(seed, sealKeyIndex)
+		_, pub, err := keyderivation.MachineOwnerSealKey(seed, sealOwnerBytes)
 		if err != nil {
 			t.Fatal(err)
 		}
-		pubs = append(pubs, pub)
+		pubs, ownerBytes = append(pubs, pub), append(ownerBytes, sealOwnerBytes)
 	}
 	identity, _ := json.Marshal(store.IdentityState{AID: "EAmachinewithowners", PublicKey: "DAkey"})
 	machineSeed := bytes.Repeat([]byte{9}, 64)
@@ -49,6 +50,7 @@ func aMachinesArchiveBefore(t *testing.T, owners ...string) []byte {
 				{Name: "root_seed", Data: machineSeed},
 			}},
 			SealToPublicKeys: pubs,
+			SealToOwnerBytes: ownerBytes,
 		})
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +58,7 @@ func aMachinesArchiveBefore(t *testing.T, owners ...string) []byte {
 	return result.Bytes
 }
 
-const sealKeyIndex = backup.OwnerIdentityIndexBase + 7
+var sealOwnerBytes = bytes.Repeat([]byte{0x5e}, backup.OwnerBytesLen)
 
 func sealKeysOn(t *testing.T, dir string) []string {
 	t.Helper()
@@ -68,12 +70,11 @@ func sealKeysOn(t *testing.T, dir string) []string {
 }
 
 // sealKeyOf is the key an owner with these words hands the Identity Agent it
-// owns through the owner identity at sealKeyIndex, an index past the first so
-// that finding it takes the restore's search.
+// owns through the owner identity made from sealOwnerBytes.
 func sealKeyOf(t *testing.T, mnemonic string) string {
 	t.Helper()
 	seed, _ := backup.MnemonicToBIP39Seed(mnemonic, "")
-	_, pub, err := backup.DeriveOwnerSealKeypair(seed, sealKeyIndex)
+	_, pub, err := keyderivation.MachineOwnerSealKey(seed, sealOwnerBytes)
 	if err != nil {
 		t.Fatal(err)
 	}

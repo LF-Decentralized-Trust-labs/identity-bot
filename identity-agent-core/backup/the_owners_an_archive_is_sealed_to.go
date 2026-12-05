@@ -29,7 +29,13 @@ func (c *Collector) collectSealRecipients(bundle *PayloadBundle) error {
 	if len(cfg.SealToPublicKeysB64) == 0 {
 		return nil
 	}
-	return c.addJSONSection(bundle, SealRecipientsSection, cfg.SealToPublicKeysB64)
+	if err := c.addJSONSection(bundle, SealRecipientsSection, cfg.SealToPublicKeysB64); err != nil {
+		return err
+	}
+	if !cfg.SealsWithOwnerBytes() {
+		return nil
+	}
+	return c.addJSONSection(bundle, SealOwnerBytesSection, cfg.SealToOwnerBytesB64)
 }
 
 // SealRecipientsIn reads the keys an archive's payload says its Identity Agent
@@ -56,13 +62,54 @@ func SealRecipientsIn(sections map[string][]byte) (keys []string, found bool, er
 	return keys, true, nil
 }
 
-// ASealedSlotOpensWith reports whether a seal key the given seed derives
-// unwraps one of the archive's sealed_x25519_v1 slots: whether that seed's
-// holder is one of the recipients this archive was sealed to, and not merely
-// somebody whose words opened another kind of slot. The key is the seed's own
-// or the key of one of its owner identities, found as a restore finds it
-// (SealedSlotKeyFrom).
-func ASealedSlotOpensWith(m Manifest, bip39Seed []byte) bool {
-	_, ok := SealedSlotKeyFrom(m, bip39Seed)
-	return ok
+// SealOwnerBytesSection is the archive section that carries, beside
+// SealRecipientsSection and in its order, the bytes of the owner identity each
+// key belongs to ("" for a key of the earlier scheme), so a machine restored
+// onto a fresh store writes them in its archives' headers again. Written only
+// where some key has bytes.
+const SealOwnerBytesSection = "backup_seal_owner_bytes"
+
+// SealOwnerBytesIn reads the owner bytes an archive's payload carries beside
+// keys. found is false where it carries none. The list must be as long as
+// keys, and each entry empty or an owner identity's bytes, no two the same,
+// or the section is refused whole.
+func SealOwnerBytesIn(sections map[string][]byte, keys []string) (ownerBytes []string, found bool, err error) {
+	raw, ok := sections[SealOwnerBytesSection]
+	if !ok || len(raw) == 0 {
+		return nil, false, nil
+	}
+	if err := json.Unmarshal(raw, &ownerBytes); err != nil {
+		return nil, true, fmt.Errorf("the owner bytes this archive's backups are sealed with could not be read: %w", err)
+	}
+	if err := CheckSealOwnerBytes(keys, ownerBytes); err != nil {
+		return nil, true, err
+	}
+	return ownerBytes, true, nil
+}
+
+// CheckSealOwnerBytes refuses owner bytes that do not go with keys: a list of
+// another length, an entry that is not an owner identity's bytes, or two
+// entries the same. An empty list goes with any keys.
+func CheckSealOwnerBytes(keys, ownerBytes []string) error {
+	if len(ownerBytes) == 0 {
+		return nil
+	}
+	if len(ownerBytes) != len(keys) {
+		return fmt.Errorf("%d owner bytes given for %d keys; they are given one for each key, in its order",
+			len(ownerBytes), len(keys))
+	}
+	seen := map[string]bool{}
+	for i, b := range ownerBytes {
+		if b == "" {
+			continue
+		}
+		if _, err := ReadOwnerBytes(b); err != nil {
+			return fmt.Errorf("owner bytes %d: %w", i, err)
+		}
+		if seen[b] {
+			return fmt.Errorf("owner bytes %d repeat another key's: each owner identity is made from bytes of its own", i)
+		}
+		seen[b] = true
+	}
+	return nil
 }

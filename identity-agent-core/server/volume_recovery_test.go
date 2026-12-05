@@ -46,7 +46,7 @@ func TestAdoptionSurvivesRecoveryFailing(t *testing.T) {
 	// The handler logs and continues; the call itself returns the failure so
 	// the caller can decide. What must not happen is a panic or a nil-deref
 	// that takes the adoption down with it.
-	if err := s.addVolumeRecovery([]string{"key"}); err == nil {
+	if err := s.addVolumeRecovery([]string{"key"}, nil); err == nil {
 		t.Fatal("a failure was swallowed rather than reported to the caller")
 	}
 }
@@ -60,7 +60,7 @@ func TestRecoveryIsAttemptedWithTheOwnersKeys(t *testing.T) {
 			return nil
 		},
 	}
-	if err := s.addVolumeRecovery([]string{"owner-one", "owner-two"}); err != nil {
+	if err := s.addVolumeRecovery([]string{"owner-one", "owner-two"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 2 || got[0] != "owner-one" || got[1] != "owner-two" {

@@ -38,8 +38,34 @@ import (
 // area, because it is needed precisely when the encrypted area cannot be
 // opened. Storing it inside would be a key locked in the box it opens.
 
-// recoveryTokenType marks the header entry as ours.
-const recoveryTokenType = "identity-agent-owner-recovery-v1"
+// recoveryTokenType marks the header entry as ours: v1 where no owner has
+// owner bytes, v2 where one has (ADR-089 Amendment 1). In v2 every entry
+// carries 32 bytes, the owner identity's own or, for an entry of the earlier
+// scheme and for padding, random ones, so the entries stay alike.
+const (
+	recoveryTokenType   = "identity-agent-owner-recovery-v1"
+	recoveryTokenTypeV2 = "identity-agent-owner-recovery-v2"
+)
+
+// OwnerArg is one owner as add-owner-recovery takes it: the seal key in
+// base64, and where its owner identity has bytes, a colon and those bytes in
+// base64. Standard base64 has no colon, so the two never run together.
+func OwnerArg(keyB64, ownerBytesB64 string) string {
+	if ownerBytesB64 == "" {
+		return keyB64
+	}
+	return keyB64 + ":" + ownerBytesB64
+}
+
+// readOwnerArg reads OwnerArg back.
+func readOwnerArg(arg string) (keyB64 string, ownerBytes []byte, err error) {
+	keyB64, b64, has := strings.Cut(arg, ":")
+	if !has {
+		return keyB64, nil, nil
+	}
+	ownerBytes, err = backup.ReadOwnerBytes(b64)
+	return keyB64, ownerBytes, err
+}
 
 // ownerRecoverySlot is what is written into the volume header.
 //
@@ -85,6 +111,11 @@ type sealedForOwner struct {
 	EphemeralPublicKeyB64 string `json:"epk_b64"`
 	WrappedSecretB64      string `json:"wrapped_b64"`
 	NonceB64              string `json:"nonce_b64"`
+	// OwnerBytesB64, in a v2 record, is the 32 bytes of the owner identity
+	// this entry is sealed to, from which the owner's words make its key
+	// (keyderivation.MachineOwnerSealKey), or random bytes for an entry that
+	// has none. Random and naming nobody, as the rest of the entry.
+	OwnerBytesB64 string `json:"owner_bytes_b64,omitempty"`
 }
 
 // ownerSealKey reads an owner's X25519 sealing key: 32 bytes in base64, in
@@ -122,7 +153,21 @@ func addOwnerRecovery(device string, sealPublicKeysB64 []string, currentKey []by
 		Type:     recoveryTokenType,
 		Keyslots: []string{"1"},
 	}
-	for i, pubB64 := range sealPublicKeysB64 {
+	withBytes := false
+	ownersBytes := make([][]byte, len(sealPublicKeysB64))
+	for i, arg := range sealPublicKeysB64 {
+		_, b, err := readOwnerArg(arg)
+		if err != nil {
+			return fmt.Errorf("owner %d: %w", i, err)
+		}
+		ownersBytes[i] = b
+		withBytes = withBytes || b != nil
+	}
+	if withBytes {
+		slot.Type = recoveryTokenTypeV2
+	}
+	for i, arg := range sealPublicKeysB64 {
+		pubB64, _, _ := readOwnerArg(arg)
 		pub, err := ownerSealKey(pubB64)
 		if err != nil {
 			return fmt.Errorf("owner key %d: %w", i, err)
@@ -131,11 +176,21 @@ func addOwnerRecovery(device string, sealPublicKeysB64 []string, currentKey []by
 		if err != nil {
 			return fmt.Errorf("could not seal the recovery secret to owner key %d: %w", i, err)
 		}
-		slot.Owners = append(slot.Owners, sealedForOwner{
+		entry := sealedForOwner{
 			EphemeralPublicKeyB64: base64.StdEncoding.EncodeToString(epk),
 			WrappedSecretB64:      base64.StdEncoding.EncodeToString(wrapped),
 			NonceB64:              base64.StdEncoding.EncodeToString(nonce),
-		})
+		}
+		if withBytes {
+			b := ownersBytes[i]
+			if b == nil {
+				if b, err = randomOwnerBytes(); err != nil {
+					return err
+				}
+			}
+			entry.OwnerBytesB64 = base64.StdEncoding.EncodeToString(b)
+		}
+		slot.Owners = append(slot.Owners, entry)
 	}
 
 	if err := padOwners(&slot); err != nil {
@@ -200,11 +255,19 @@ func padOwners(slot *ownerRecoverySlot) error {
 		if err != nil {
 			return fmt.Errorf("could not seal a padding entry: %w", err)
 		}
-		slot.Owners = append(slot.Owners, sealedForOwner{
+		entry := sealedForOwner{
 			EphemeralPublicKeyB64: base64.StdEncoding.EncodeToString(epk),
 			WrappedSecretB64:      base64.StdEncoding.EncodeToString(wrapped),
 			NonceB64:              base64.StdEncoding.EncodeToString(nonce),
-		})
+		}
+		if slot.Type == recoveryTokenTypeV2 {
+			b, err := randomOwnerBytes()
+			if err != nil {
+				return err
+			}
+			entry.OwnerBytesB64 = base64.StdEncoding.EncodeToString(b)
+		}
+		slot.Owners = append(slot.Owners, entry)
 	}
 
 	// Otherwise the real entries are the first ones, and padding that can be
@@ -264,7 +327,7 @@ func hasOwnerRecovery(device string) (bool, error) {
 		return false, fmt.Errorf("the volume's header could not be read as JSON: %w", err)
 	}
 	for _, t := range meta.Tokens {
-		if t.Type == recoveryTokenType {
+		if t.Type == recoveryTokenType || t.Type == recoveryTokenTypeV2 {
 			return true, nil
 		}
 	}
@@ -312,7 +375,7 @@ func importToken(device string, body []byte) error {
 
 // addOwnerRecoveryCommand is the operator-facing entry point.
 //
-//	identity-agent-core add-owner-recovery /dev/vdb <owner-seal-key-b64>...
+//	identity-agent-core add-owner-recovery /dev/vdb <owner-seal-key-b64>[:<owner-bytes-b64>]...
 //
 // Idempotent: a volume that already has a way back in is left alone rather than
 // given a second one, because each attempt would consume a key slot and leave a
@@ -355,4 +418,14 @@ func addOwnerRecoveryFor(device string, sealPublicKeysB64 []string, currentKey [
 		return nil
 	}
 	return addOwnerRecovery(device, sealPublicKeysB64, currentKey)
+}
+
+// randomOwnerBytes are bytes for an entry with no owner bytes of its own in a
+// v2 record, so it looks like one that has them.
+func randomOwnerBytes() ([]byte, error) {
+	b := make([]byte, backup.OwnerBytesLen)
+	if _, err := rand.Read(b); err != nil {
+		return nil, fmt.Errorf("could not make bytes for a recovery entry: %w", err)
+	}
+	return b, nil
 }

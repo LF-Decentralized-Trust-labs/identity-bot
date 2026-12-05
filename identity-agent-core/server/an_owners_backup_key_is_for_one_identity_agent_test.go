@@ -127,7 +127,7 @@ func TestASignerHandsTheKeyOfTheIdentityItClaimsAMachineWith(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys, err := owner.ownerBackupSealPublicKeys(aid)
+	keys, _, err := owner.ownerBackupSealPublicKeys(aid)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -127,7 +127,7 @@ func anOwnedMachineNaming(t *testing.T, toad int, next []byte, witnesses ...*pee
 	ownerSeed, _ := sealTestOwner(t, s)
 	phraseSeed, _ := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
 	pub, _ := backup.DeriveSealPublicKey(phraseSeed)
-	if err := s.recordBackupSealKeys([]string{backup.EncodeB64(pub)}); err != nil {
+	if err := s.recordBackupSealKeys([]string{backup.EncodeB64(pub)}, nil); err != nil {
 		t.Fatal(err)
 	}
 	return s, ownerSeed
