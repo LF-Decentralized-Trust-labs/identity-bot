@@ -133,6 +133,9 @@ func (s *CoreServer) theRequestAsSigned(r *http.Request, grant ControllerGrant) 
 
 // grantStillStands refuses a Controller Grant that has been revoked.
 func (s *CoreServer) grantStillStands(said string) error {
+	if s.DataStore == nil {
+		return fmt.Errorf("this machine's grant is not on record")
+	}
 	rec, err := s.DataStore.GetCredential(said)
 	if err != nil || rec == nil {
 		return fmt.Errorf("this machine's grant is not on record")
@@ -891,19 +894,13 @@ func (s *CoreServer) thePersonAsking(r *http.Request) (coretypes.Signer, *corety
 	if r.Header.Get(headerSpeakingFor) != "" || r.Header.Get(headerPersonStatement) != "" || r.Header.Get(headerPersonSalt) != "" {
 		return coretypes.Signer{}, nil, errors.New("a controller speaks as the signer it belongs to, not for a person with their own statement")
 	}
-	// The person is read from the machine's record only where that record is
-	// what its grant says: a signer or an expiry written into the file is
-	// refused, not attributed. A machine with no grant awaits the owner's
-	// approval; one whose grant waits for another device is believed only
-	// where the key really is elsewhere.
+	// The person is read from the machine's record only where its grant still
+	// stands, by the one check every request it signs is held to
+	// (thisMachinesGrantStands): a grant withdrawn, or a signer or an expiry
+	// written into the file, is refused, not attributed.
 	if current, had, err := s.controllers().Get(grant.ControllerAID); err == nil && had {
-		switch {
-		case current.CredentialSAID != "":
-			if err := s.rowIsItsGrant(current); err != nil {
-				return coretypes.Signer{}, nil, err
-			}
-		case !current.CredentialPending || !s.keyIsElsewhere():
-			return coretypes.Signer{}, nil, fmt.Errorf("this machine was paired before machines were given grants, and awaits the owner's approval")
+		if err := s.thisMachinesGrantStands(current); err != nil {
+			return coretypes.Signer{}, nil, err
 		}
 		grant = current
 	}
