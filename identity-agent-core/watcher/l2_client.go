@@ -23,7 +23,10 @@ import (
 // host with no DNS at all, so every L2 query failed and was recorded as the
 // service being unavailable — which reads as an outage rather than as a
 // mistake in a constant.
-const DefaultL2DigestURL = "https://watcher1.grapeid.org/public/kel-digest"
+//
+// A variable so a test run can point it at an address on its own machine; the
+// program never changes it.
+var DefaultL2DigestURL = "https://watcher1.grapeid.org/public/kel-digest"
 
 // L2Client queries commercial watcher /public/kel-digest endpoints. Some of
 // the addresses it is given are hints a peer's introduction carried, so its

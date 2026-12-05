@@ -67,7 +67,7 @@ func aMachineFoundedByExchangeWithItsOwner(t *testing.T, ownerOut **CoreServer) 
 }
 
 // aFreshMachineKeepingThePool is aFreshMachine that finds witnesses in the
-// registry this test gave, which starting a core replaces with its own.
+// list this test gave, put back after the core starts.
 func aFreshMachineKeepingThePool(t *testing.T) *CoreServer {
 	t.Helper()
 	pool := witness.BootstrapPool()

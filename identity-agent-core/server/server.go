@@ -595,16 +595,18 @@ func New(cfg Config) (*CoreServer, error) {
 	wsvc.StartSettlingUnfinalized()
 	// The bootstrap witnesses come from the provider registry, so there is one
 	// list of operators rather than one here and another in the witness engine.
-	witness.BootstrapWitnesses = witness.WitnessesFromRegistry(
-		func() []witness.RegistryWitness {
-			var out []witness.RegistryWitness
-			for _, p := range s.Providers.Offering(provider.CapabilityWitness) {
-				for _, e := range p.EndpointsFor(provider.CapabilityWitness) {
-					out = append(out, witness.RegistryWitness{Operator: p.Operator, URL: e.URL, AID: e.AID, Default: e.Default})
+	if installRegistryWitnesses {
+		witness.BootstrapWitnesses = witness.WitnessesFromRegistry(
+			func() []witness.RegistryWitness {
+				var out []witness.RegistryWitness
+				for _, p := range s.Providers.Offering(provider.CapabilityWitness) {
+					for _, e := range p.EndpointsFor(provider.CapabilityWitness) {
+						out = append(out, witness.RegistryWitness{Operator: p.Operator, URL: e.URL, AID: e.AID, Default: e.Default})
+					}
 				}
-			}
-			return out
-		})
+				return out
+			})
+	}
 
 	// Peers to cross-check with, drawn from contacts and registered services.
 	ws.PeerWatchers = s.peerWatchers
@@ -5779,3 +5781,10 @@ func samePeerHost(a, b string) bool {
 	}
 	return strings.EqualFold(ua.Host, ub.Host)
 }
+
+// installRegistryWitnesses says whether starting a core points the witness
+// package's bootstrap list at the provider registry. It is always true when the
+// program runs. The server package's tests turn it off, so that starting a core
+// in a test never leaves the registry's public witnesses behind for the next
+// test to reach: each test that needs a witness stands its own.
+var installRegistryWitnesses = true

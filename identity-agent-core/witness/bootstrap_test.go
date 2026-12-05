@@ -3,6 +3,7 @@ package witness
 import (
 	"context"
 	"fmt"
+	"identity-agent-core/nopublicnet"
 	"os"
 	"sync"
 	"testing"
@@ -25,7 +26,7 @@ func TestMain(m *testing.M) {
 			Operator:   "example.org",
 		}}
 	}
-	os.Exit(m.Run())
+	os.Exit(nopublicnet.Guard(m.Run))
 }
 
 // An agent with no registry has no bootstrap witnesses, and says so by
