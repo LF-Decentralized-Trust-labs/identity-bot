@@ -471,6 +471,9 @@ func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance) (SignerAccepted, e
 	// and a wrong value harms only that owner's own recovery, so the owner's
 	// word is enough here.
 	if a.BackupSealOwnerBytesB64 != "" {
+		if a.BackupSealPublicKeyB64 == "" {
+			return SignerAccepted{}, fmt.Errorf("%w: owner bytes were sent with no seal key for them to go with", ErrRedeemMalformed)
+		}
 		if err := backup.CheckSealOwnerBytes([]string{a.BackupSealPublicKeyB64}, []string{a.BackupSealOwnerBytesB64}); err != nil {
 			return SignerAccepted{}, fmt.Errorf("%w: %v", ErrRedeemMalformed, err)
 		}

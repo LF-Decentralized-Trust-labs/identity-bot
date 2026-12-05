@@ -11,7 +11,7 @@ package backup
 // An owner identity is made from 32 random bytes (ADR-089 Amendment 1), and its sealing key from the
 // owner's root and those bytes (keyderivation.MachineOwnerSealKey). The machine writes the bytes in each
 // sealed slot's header (KeySlot.OwnerBytesB64), so the recovery words alone find the key: for each slot
-// that carries bytes, one derivation. Nothing is searched.
+// that carries bytes, one derivation, and nothing searched.
 //
 // An owner identity of the earlier scheme was keyed on a derivation index from OwnerIdentityIndexBase
 // (DeriveOwnerSealKeypair), and its slots carry no bytes. For an archive with such a slot, and only then,

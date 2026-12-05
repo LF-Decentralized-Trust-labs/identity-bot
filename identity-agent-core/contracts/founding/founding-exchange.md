@@ -111,7 +111,7 @@ before it checks a redeem's signature over text without it: so the machine or
 organisation is updated before the owner's devices that send it. The machine writes each key's bytes in the sealed slot it
 seals to that key (`owner_bytes_b64`, an archive of `format_version` 2), so a
 restore from the recovery phrase alone makes the key from the bytes in the
-slot, one derivation per slot, and searches nothing.
+slot, one derivation per slot that carries bytes, with no search for those.
 
 An owner identity of the earlier scheme has no bytes, and its key is keyed on a
 derivation index *i*, from **2000001** for 1024 indexes, with *seed* the

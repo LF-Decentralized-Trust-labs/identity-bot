@@ -638,8 +638,7 @@ func OpenArchive(data []byte, req OpenRequest) (*PayloadBundle, *Manifest, error
 	// A header that carries owner bytes says version 2, so a reader built
 	// before them says to update rather than missing them. One that says less
 	// was not written by this software.
-	if arch.Manifest.FormatVersion != formatVersionFor(arch.Manifest.KeySlots) &&
-		arch.Manifest.FormatVersion < FormatVersion {
+	if arch.Manifest.FormatVersion == formatVersionOne && formatVersionFor(arch.Manifest.KeySlots) != formatVersionOne {
 		return nil, &arch.Manifest, fmt.Errorf("this backup's header carries owner bytes but says format %d, "+
 			"which never carries them, so it is not opened", arch.Manifest.FormatVersion)
 	}
