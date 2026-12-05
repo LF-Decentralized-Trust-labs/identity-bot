@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ import (
 
 	"identity-agent-core/backup"
 	"identity-agent-core/internal/backoff"
+	"identity-agent-core/keyderivation"
 	"identity-agent-core/recovery"
 	"identity-agent-core/relay"
 )
@@ -38,8 +40,6 @@ import (
 // relayKind is what differs between a public and a private relay.
 type relayKind struct {
 	mode relayproto.Mode
-	// pool is the pairwise key range the enrolment identifier is minted in.
-	pool string
 	// name prefixes the engine's name for the enrolment identifier.
 	name string
 	// record is the file the enrolment is remembered in.
@@ -49,9 +49,9 @@ type relayKind struct {
 }
 
 var (
-	privateRelay = relayKind{mode: relayproto.ModePrivate, pool: "relay-enrollment", name: "relay",
+	privateRelay = relayKind{mode: relayproto.ModePrivate, name: "relay",
 		record: relayEnrollmentFileName, env: "RELAY_BASE_URL"}
-	publicRelay = relayKind{mode: relayproto.ModePublic, pool: "relay-public-enrollment", name: "relay-public",
+	publicRelay = relayKind{mode: relayproto.ModePublic, name: "relay-public",
 		record: publicRelayEnrollmentFileName, env: "PUBLIC_RELAY_BASE_URL"}
 )
 
@@ -168,30 +168,56 @@ func (s *CoreServer) loadRelayEnrolment(kind relayKind, base string) (*relayEnro
 		return nil, fmt.Errorf("no root seed to derive an enrolment key from: %w", err)
 	}
 	if stored, found, lerr := loadRelayEnrollment(s.DataDir, kind.record); lerr != nil {
-		log.Printf("[relay] the recorded %s enrolment could not be read (%v); minting a fresh one, "+
-			"which changes this Identity Agent's %s address", kind.mode, lerr, kind.mode)
-	} else if found && stored.BaseURL == base {
+		log.Printf("[relay] the recorded %s enrolment could not be read (%v); enrolling again, "+
+			"which may change this Identity Agent's %s address", kind.mode, lerr, kind.mode)
+	} else if found && sameRelay(stored.BaseURL, base) {
 		if e, rerr := s.reuseRelayEnrolment(rootSeed, stored); rerr == nil {
 			log.Printf("[relay] reusing the %s enrolment recorded for %s (%s)", kind.mode, base, stored.AID)
 			return e, nil
 		} else {
-			log.Printf("[relay] the recorded %s enrolment cannot be used (%v); minting a fresh one, "+
-				"which changes this Identity Agent's %s address", kind.mode, rerr, kind.mode)
+			log.Printf("[relay] the recorded %s enrolment cannot be used (%v); enrolling again, "+
+				"which may change this Identity Agent's %s address", kind.mode, rerr, kind.mode)
 		}
 	}
 
 	if s.KeriDriver == nil {
 		return nil, fmt.Errorf("no KERI engine to mint an enrolment identifier with")
 	}
-	aid, _, seed, idx, err := s.mintPairwiseIn(kind.pool, kind.name)
+	// The key is the key derivation contract's: purpose 4, from the relay's
+	// address in its one form, so the words alone make it again; instance 0,
+	// the address this Identity Agent has always had there. A relay whose
+	// address has no one form (http, as in development) cannot be named that
+	// way, so its key is made from 32 random bytes kept in the record instead.
+	m := pairwiseMint{name: kind.name}
+	rec := storedRelayEnrollment{BaseURL: base, Scheme: 1}
+	if form, ferr := relayOneForm(base); ferr == nil {
+		m.purpose, m.context = keyderivation.RelayEnrolment, []byte(string(kind.mode)+":"+form)
+		rec.Purpose, rec.Context = int(keyderivation.RelayEnrolment), string(m.context)
+	} else {
+		m.purpose, rec.Purpose = keyderivation.Contact, int(keyderivation.Contact)
+		log.Printf("[relay] %s is not a relay address in its one form (%v), so its enrolment key is made "+
+			"from random bytes kept with it, and is not made again from the recovery phrase", base, ferr)
+	}
+	// The record is written before the identifier is published: a record that
+	// cannot be kept refuses the enrolment rather than serving an address no
+	// restart will find again.
+	m.keep = func(aid string, context []byte) error {
+		rec.AID = aid
+		if rec.Purpose == int(keyderivation.Contact) {
+			rec.KeyBytesB64 = base64.StdEncoding.EncodeToString(context)
+		}
+		return saveRelayEnrollment(s.DataDir, kind.record, rec)
+	}
+	aid, _, key, err := s.foundPairwise(m)
 	if err != nil {
 		return nil, fmt.Errorf("mint an enrolment identifier: %w", err)
 	}
+	seed := key.Seed()
 	pubB64, ok := s.getPairwiseKey(aid)
 	if !ok {
-		pubB64 = base64.RawURLEncoding.EncodeToString(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey))
+		pubB64 = base64.RawURLEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
 	}
-	rec := storedRelayEnrollment{BaseURL: base, AID: aid, RelationshipIndex: idx, PublicKey: pubB64}
+	rec.PublicKey = pubB64
 	if kel, ok := s.getPairwiseKEL(aid); ok {
 		rec.KEL = kel
 	}
@@ -200,10 +226,78 @@ func (s *CoreServer) loadRelayEnrolment(kind relayKind, base string) (*relayEnro
 		return nil, fmt.Errorf("produce the enrolment identifier's key log: %w", err)
 	}
 	if serr := saveRelayEnrollment(s.DataDir, kind.record, rec); serr != nil {
-		log.Printf("[relay] WARNING: could not record the %s enrolment, so a restart will mint another "+
-			"and this Identity Agent's address will change: %v", kind.mode, serr)
+		return nil, fmt.Errorf("could not record the %s enrolment, so it is not used: %w", kind.mode, serr)
 	}
 	return &relayEnrolment{record: rec, seed: seed, kel: stream}, nil
+}
+
+// relayOneForm is a relay's address in the one form the key derivation
+// contract names it by (keyderivation, purpose 4): https, the host in lower
+// case, a port only where it is not 443, and nothing else. An
+// address that has no such form, such as one served over http, is refused.
+func relayOneForm(base string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(base))
+	if err != nil {
+		return "", err
+	}
+	if u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+		(u.Path != "" && u.Path != "/") || u.Opaque != "" {
+		return "", fmt.Errorf("relay_not_its_one_form: a relay's address is https://, a host and a port only")
+	}
+	// A host that is not plain ASCII labels has no one form here; the check
+	// below refuses it.
+	form := "https://" + strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if port := u.Port(); port != "" && port != "443" {
+		form += ":" + port
+	}
+	if err := keyderivation.Check(keyderivation.RelayEnrolment, 0, []byte("private:"+form), keyderivation.Ed25519, 0); err != nil {
+		return "", err
+	}
+	return form, nil
+}
+
+// sameRelay says whether two spellings of a relay's address are one address:
+// equal as written, or equal in their one form.
+func sameRelay(a, b string) bool {
+	if strings.TrimRight(a, "/") == strings.TrimRight(b, "/") {
+		return true
+	}
+	fa, ea := relayOneForm(a)
+	fb, eb := relayOneForm(b)
+	return ea == nil && eb == nil && fa == fb
+}
+
+// relayEnrolmentSeed re-derives the seed of a recorded enrolment's key, by the
+// scheme it was made under. Nothing about it is stored but what the record
+// says it was made from.
+func relayEnrolmentSeed(rootSeed []byte, stored *storedRelayEnrollment) ([]byte, error) {
+	switch stored.Scheme {
+	case 0:
+		if stored.RelationshipIndex <= 0 {
+			return nil, fmt.Errorf("the %s enrolment record names neither a scheme nor an index", stored.AID)
+		}
+		return backup.DerivePairwiseSeed(rootSeed, stored.RelationshipIndex, 0)
+	case 1:
+		var context []byte
+		switch keyderivation.Purpose(stored.Purpose) {
+		case keyderivation.RelayEnrolment:
+			context = []byte(stored.Context)
+		case keyderivation.Contact:
+			b, err := base64.StdEncoding.DecodeString(stored.KeyBytesB64)
+			if err != nil {
+				return nil, fmt.Errorf("the %s enrolment's bytes are unreadable: %w", stored.AID, err)
+			}
+			context = b
+		default:
+			return nil, fmt.Errorf("the %s enrolment names purpose %d, which no enrolment is made under", stored.AID, stored.Purpose)
+		}
+		key, err := keyderivation.Ed25519Key(rootSeed, keyderivation.Purpose(stored.Purpose), stored.Instance, context, 0)
+		if err != nil {
+			return nil, err
+		}
+		return append([]byte(nil), key.Seed()...), nil
+	}
+	return nil, fmt.Errorf("the %s enrolment is of key scheme %d, which this build does not know", stored.AID, stored.Scheme)
 }
 
 // errRelayWaits is why no relay enrolment is made yet: nothing is wrong, and
@@ -240,7 +334,7 @@ func (s *CoreServer) aRecoveryIsNotYetLive() bool {
 // identifier whose log names a different key, and every admission would fail
 // with no explanation.
 func (s *CoreServer) reuseRelayEnrolment(rootSeed []byte, stored *storedRelayEnrollment) (*relayEnrolment, error) {
-	seed, err := backup.DerivePairwiseSeed(rootSeed, stored.RelationshipIndex, 0)
+	seed, err := relayEnrolmentSeed(rootSeed, stored)
 	if err != nil {
 		return nil, fmt.Errorf("re-derive the enrolment key: %w", err)
 	}

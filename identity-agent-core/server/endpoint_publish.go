@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"identity-agent-core/backup"
 	"identity-agent-core/endpointrecord"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
@@ -66,7 +65,7 @@ func (s *CoreServer) signingSeedForAID(aid string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("root seed unavailable: %w", err)
 	}
-	return backup.DerivePairwiseSeed(root, match.RelationshipIndex, 0)
+	return contactSigningSeed(root, *match)
 }
 
 // lastIssued is when the last record for each identifier was issued from here,

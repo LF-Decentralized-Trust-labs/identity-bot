@@ -2,6 +2,7 @@ package server
 
 import (
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"identity-agent-core/witness"
@@ -13,6 +14,7 @@ import (
 	"identity-agent-core/drivers"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/coretypes"
+	"identity-agent-core/keyderivation"
 	"identity-agent-core/login"
 	"identity-agent-core/secureenclave"
 )
@@ -37,19 +39,28 @@ import (
 // identifier already written in the key event to check the signature — no
 // fetch, no address, nothing that can answer wrongly.
 //
-// Derived from the same root seed as every other key the agent holds, at its
-// own reserved branch, so restoring from the recovery phrase restores the
-// ability to witness rather than silently producing a different witness.
-
-const witnessSigningPurpose = "witnessing"
+// Made from the root seed and 32 random bytes of its own (the key derivation
+// contract's purpose 5), kept in this file, which no backup carries. A restore
+// never brings a witnessing key back: a witness restored from a backup has
+// forgotten what it saw after the backup was made, and with its old key could
+// receipt a second event at a place it had already receipted. So a restored
+// Identity Agent is a new witness, and whoever named the old one names it
+// again (ADR-089 Amendment 1).
 
 type witnessKeyRecord struct {
 	// AID is the non-transferable identifier — the public key with its prefix.
 	AID string `json:"aid"`
-	// Index is the branch of the root seed this key came from. Recorded so the
-	// same key is derived again rather than a new one being allocated, which
+	// Scheme says how the key is made (ADR-089 Amendment 1): 0, the earlier
+	// tree at Index; 1, the key derivation contract's purpose 5 from the 32
+	// random bytes in BytesB64. Written always.
+	Scheme int `json:"scheme"`
+	// Index is the branch of the root seed a scheme 0 key came from. Recorded
+	// so the same key is derived again rather than a new one being made, which
 	// would silently retire every receipt already issued.
 	Index int `json:"index"`
+	// BytesB64 is a scheme 1 key's 32 bytes. This file is never carried in a
+	// backup: a restored Identity Agent is a new witness, with new bytes.
+	BytesB64 string `json:"bytes_b64,omitempty"`
 }
 
 var witnessKeyMu sync.Mutex
@@ -75,9 +86,6 @@ func (s *CoreServer) witnessSigningKey() (seed []byte, aid string, err error) {
 		return nil, "", fmt.Errorf("no key material to witness with: %w", err)
 	}
 
-	// A record that cannot be read is refused, never taken for none: a new
-	// key here would be written over it and retire every receipt already
-	// issued (readKeptRecord).
 	var rec witnessKeyRecord
 	found, rerr := readKeptRecord(s.witnessKeyPath(), "the record of this Identity Agent's witnessing key",
 		"this Identity Agent cannot witness", coretypes.ErrKeysUnavailable, &rec)
@@ -85,13 +93,10 @@ func (s *CoreServer) witnessSigningKey() (seed []byte, aid string, err error) {
 		return nil, "", rerr
 	}
 	if found && rec.AID != "" {
-		seed, derr := backup.DerivePairwiseSeed(rootSeed, rec.Index, 0)
+		seed, derr := witnessSeedOf(rootSeed, rec)
 		if derr != nil {
 			return nil, "", fmt.Errorf("could not derive the witnessing key: %w", derr)
 		}
-		// Checked rather than assumed. A recorded index that no longer produces
-		// the recorded identifier means the seed changed underneath us, and
-		// signing anyway would produce receipts that verify against nothing.
 		pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
 		if got := iacrypto.NonTransferableAIDQB64(pub); got != rec.AID {
 			return nil, "", fmt.Errorf(
@@ -102,31 +107,63 @@ func (s *CoreServer) witnessSigningKey() (seed []byte, aid string, err error) {
 	}
 
 	if s.DataStore == nil {
-		return nil, "", fmt.Errorf("no store to allocate a witnessing key from")
+		return nil, "", fmt.Errorf("no store to record a witnessing key's draw in")
 	}
 	if s.unclaimed() {
 		return nil, "", fmt.Errorf("this Identity Agent has no identity yet, and makes its " +
 			"witnessing key once it has one")
 	}
-	idx, aerr := s.DataStore.AllocateNextRelationshipIndex(witnessSigningPurpose)
-	if aerr != nil {
-		return nil, "", fmt.Errorf("could not allocate a branch for the witnessing key: %w", aerr)
+	// Not while a restore is under way: the key is drawn after the restored
+	// table of draws is in, and a restore put back takes this record with it.
+	if s.aRecoveryIsNotYetLive() {
+		return nil, "", fmt.Errorf("%w: a restore onto this Identity Agent is not yet live, and its "+
+			"witnessing key is made once it is", coretypes.ErrKeysUnavailable)
 	}
-	seed, derr := backup.DerivePairwiseSeed(rootSeed, idx, 0)
+	// Drawn, and a repeat refused outright: a witness whose key repeated
+	// another's could receipt as that witness.
+	drawn, derr := s.drawForAKey(keyderivation.Witnessing, false)
+	if derr != nil {
+		return nil, "", fmt.Errorf("could not make the witnessing key: %w", derr)
+	}
+	rec = witnessKeyRecord{Scheme: 1, BytesB64: base64.StdEncoding.EncodeToString(drawn)}
+	seed, derr = witnessSeedOf(rootSeed, rec)
 	if derr != nil {
 		return nil, "", fmt.Errorf("could not derive the witnessing key: %w", derr)
 	}
 	pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
-	aid = iacrypto.NonTransferableAIDQB64(pub)
-	if aid == "" {
+	rec.AID = iacrypto.NonTransferableAIDQB64(pub)
+	if rec.AID == "" {
 		return nil, "", fmt.Errorf("could not encode the witnessing identifier")
 	}
 
-	data, _ := json.Marshal(witnessKeyRecord{AID: aid, Index: idx})
+	data, _ := json.Marshal(rec)
 	if werr := atomicfile.Write(s.witnessKeyPath(), data, 0600); werr != nil {
 		return nil, "", fmt.Errorf("could not record the witnessing key: %w", werr)
 	}
-	return seed, aid, nil
+	return seed, rec.AID, nil
+}
+
+// witnessSeedOf is the seed of a recorded witnessing key, by its scheme. A
+// record of scheme 0 with no index is damaged, and is never read at index 0.
+func witnessSeedOf(rootSeed []byte, rec witnessKeyRecord) ([]byte, error) {
+	switch rec.Scheme {
+	case 0:
+		if rec.Index <= 0 {
+			return nil, fmt.Errorf("the record names neither a scheme nor an index")
+		}
+		return backup.DerivePairwiseSeed(rootSeed, rec.Index, 0)
+	case 1:
+		b, err := base64.StdEncoding.DecodeString(rec.BytesB64)
+		if err != nil {
+			return nil, fmt.Errorf("the record's bytes are unreadable: %w", err)
+		}
+		key, err := keyderivation.Ed25519Key(rootSeed, keyderivation.Witnessing, 0, b, 0)
+		if err != nil {
+			return nil, err
+		}
+		return append([]byte(nil), key.Seed()...), nil
+	}
+	return nil, fmt.Errorf("the record is of key scheme %d, which this build does not know", rec.Scheme)
 }
 
 // signWitnessReceipt signs a short statement as this agent's witnessing

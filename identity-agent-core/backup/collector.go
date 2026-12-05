@@ -187,6 +187,21 @@ func (c *Collector) collectTier2(bundle *PayloadBundle) error {
 	if err := c.addJSONSection(bundle, "contacts", contacts); err != nil {
 		return err
 	}
+	// The bytes a contact's key is made from (scheme 1) are never in a
+	// contact's JSON form, which every API view shares. They travel here,
+	// beside the contacts, so a restore can check each contact's identifier
+	// against them before it writes anything.
+	var keys []ContactKey
+	for _, ct := range contacts {
+		if ct.KeyScheme == 1 && len(ct.KeyBytes) > 0 {
+			keys = append(keys, ContactKey{AID: ct.AID, KeyScheme: ct.KeyScheme, KeyBytes: ct.KeyBytes})
+		}
+	}
+	if len(keys) > 0 {
+		if err := c.addJSONSection(bundle, ContactKeysSection, keys); err != nil {
+			return err
+		}
+	}
 
 	creds, err := c.Store.GetCredentials()
 	if err != nil {
@@ -306,4 +321,15 @@ func CopyFileSection(bundle *PayloadBundle, name, path string) error {
 	bundle.Sections[name] = data
 	bundle.Ordered = append(bundle.Ordered, PayloadSection{Name: name, Data: data})
 	return nil
+}
+
+// ContactKeysSection is the section that carries, for each contact whose key
+// is made from random bytes, those bytes.
+const ContactKeysSection = "contact_keys"
+
+// ContactKey is one entry of ContactKeysSection.
+type ContactKey struct {
+	AID       string `json:"aid"`
+	KeyScheme int    `json:"key_scheme"`
+	KeyBytes  []byte `json:"key_bytes"`
 }

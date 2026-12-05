@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"identity-agent-core/keyderivation"
 	"identity-agent-core/store"
 	"io"
 	"net/http"
@@ -81,7 +82,7 @@ func (s *CoreServer) handleMintMachineOwner(w http.ResponseWriter, r *http.Reque
 	}
 	aid, oobi, err := s.mintAnIdentityToClaimAMachineWith(req.Kind)
 	if err != nil {
-		if refuseIfRootSeedRefused(w, err) {
+		if refuseIfRootSeedRefused(w, err) || refuseIfADrawIsRefused(w, err) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError,
@@ -103,29 +104,44 @@ func (s *CoreServer) handleMintMachineOwner(w http.ResponseWriter, r *http.Reque
 // claim time, is what stops the two being different identities and the machine
 // refusing its own owner.
 func (s *CoreServer) mintAnIdentityToClaimAMachineWith(kind string) (aid, oobi string, err error) {
-	aid, oobi, _, err = s.mintAMachineOwnerIdentity("machine-owner", kind)
-	return aid, oobi, err
+	return s.mintAMachineOwnerIdentity("machine-owner", kind)
 }
 
-// mintAMachineOwnerIdentity is the one way an owner identity is minted: a
-// pairwise identity in the machines pool, recorded with the index its key
-// comes from and what it was minted to own, and with its key log kept.
+// mintAMachineOwnerIdentity is the one way an owner identity is minted: an
+// identifier of the key derivation contract's purpose 8, made from 32 random
+// bytes, founded with a witness that receipts it, recorded with its bytes and
+// what it was minted to own, and with its key log kept (ADR-089 Amendment 1,
+// ADR-031 Amendment 1).
+//
+// The bytes are not secret. They are what the machine it owns seals its
+// backups to it with (keyderivation.MachineOwnerSealKey): the machine keeps
+// them and writes them in the clear header of every backup, so the recovery
+// phrase and a backup are enough to open it. Two owner identities never share
+// them, whatever a restore of this device does, because they are drawn, never
+// counted.
 //
 // Every mint passes here because each of the three is needed later and none
-// can be recovered: without the index the identity can never sign again,
+// can be recovered: without the bytes the identity can never sign again,
 // without the kind a rebuilt record has to guess it, and without the kept log
 // the identity can neither prove itself after a restart nor have its log
 // extended.
-func (s *CoreServer) mintAMachineOwnerIdentity(name, kind string) (aid, oobi string, idx int, err error) {
-	aid, oobi, _, idx, err = s.mintPairwiseIn("machines", name)
+func (s *CoreServer) mintAMachineOwnerIdentity(name, kind string) (aid, oobi string, err error) {
+	aid, oobi, _, err = s.foundPairwise(pairwiseMint{
+		name:         name,
+		purpose:      keyderivation.MachineOwner,
+		needsWitness: true,
+		// Remembered here rather than handed out and taken back. Adoption looks
+		// it up; bytes that travelled through a caller would have to be
+		// trusted or verified, and neither is needed when this side minted it.
+		keep: func(aid string, ownerBytes []byte) error {
+			if err := s.DataStore.RememberDrawnMachineOwnerIdentity(aid, ownerBytes, kind); err != nil {
+				return fmt.Errorf("could not record the identity for this machine: %w", err)
+			}
+			return nil
+		},
+	})
 	if err != nil {
-		return "", "", 0, fmt.Errorf("could not mint an identity for this machine: %w", err)
-	}
-	// Remembered here rather than handed out and taken back. Adoption looks it
-	// up; an index that travelled through a caller would have to be trusted or
-	// verified, and neither is needed when this side minted it.
-	if err := s.DataStore.RememberMachineOwnerIdentity(aid, idx, kind); err != nil {
-		return "", "", 0, fmt.Errorf("could not record the identity for this machine: %w", err)
+		return "", "", fmt.Errorf("could not mint an identity for this machine: %w", err)
 	}
 	// Its key log is written down too, not only held in memory.
 	//
@@ -135,10 +151,10 @@ func (s *CoreServer) mintAMachineOwnerIdentity(name, kind string) (aid, oobi str
 	// unable to prove itself — and the machine correctly refusing its own
 	// owner, permanently, with no way back.
 	if err := s.persistPairwiseKEL(aid); err != nil {
-		return "", "", 0, fmt.Errorf("could not record this identity's key log, without which "+
+		return "", "", fmt.Errorf("could not record this identity's key log, without which "+
 			"it could not prove itself to the machine later: %w", err)
 	}
-	return aid, oobi, idx, nil
+	return aid, oobi, nil
 }
 
 // persistPairwiseKEL writes a freshly minted pairwise identity's key log to

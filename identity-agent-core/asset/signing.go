@@ -32,11 +32,21 @@ func (a Asset) HasKey() bool {
 }
 
 // newAssetID is a new asset's id: 16 random bytes in lower-case hexadecimal.
-// Where the operating system cannot give random bytes, no asset is made.
-func newAssetID() (string, error) {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("no random bytes for the asset's id, so no asset was made: %w", err)
+// The asset's key is made from its id (purpose 3), so the draw goes through
+// draw, which records it before anything is made from it and draws again on a
+// repeat (ADR-089 Amendment 1). Where no random bytes can be had, no asset is
+// made.
+func newAssetID(draw func(n int) ([]byte, error)) (string, error) {
+	if draw == nil {
+		draw = func(n int) ([]byte, error) {
+			b := make([]byte, n)
+			_, err := rand.Read(b)
+			return b, err
+		}
+	}
+	b, err := draw(16)
+	if err != nil {
+		return "", fmt.Errorf("no asset was made: %w", err)
 	}
 	return fmt.Sprintf("%x", b), nil
 }
@@ -100,7 +110,7 @@ func DeriveAssetKeypair(dataDir string, a Asset) (pub, nextPub ed25519.PublicKey
 
 // aNewAssetsKey is the id and the keys of an asset about to be made.
 func (h *Handler) aNewAssetsKey() (Asset, ed25519.PublicKey, ed25519.PublicKey, error) {
-	id, err := newAssetID()
+	id, err := newAssetID(h.DrawForAnID)
 	if err != nil {
 		return Asset{}, nil, nil, err
 	}

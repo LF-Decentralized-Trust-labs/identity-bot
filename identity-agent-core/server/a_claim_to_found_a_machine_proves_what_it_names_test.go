@@ -53,7 +53,7 @@ func aClaimToRefuse(t *testing.T, separate bool) (*foundingMachine, *CoreServer,
 
 func TestAClaimFromAnotherIdentityThanTheExpectedIsRefused(t *testing.T) {
 	m, owner, c := aClaimToRefuse(t, false)
-	other, _, _, _ := owner.mintAMachineOwnerIdentity("other", machineKindIndividual)
+	other, _, _ := owner.mintAMachineOwnerIdentity("other", machineKindIndividual)
 	c.req.OwnerAID = other
 	refusedNothingPrepared(t, m, c, http.StatusForbidden, "Wrong owner")
 }
@@ -154,7 +154,7 @@ func TestARentedMachineRefusesAHistoryNoWitnessConfirms(t *testing.T) {
 func TestWhoeverScansFirstLocksTheComputerToTheirIdentity(t *testing.T) {
 	m, owner, c := aClaimToRefuse(t, false)
 	second := adoptingOwner(t)
-	them, _, _, _ := second.mintAMachineOwnerIdentity("second", machineKindIndividual)
+	them, _, _ := second.mintAMachineOwnerIdentity("second", machineKindIndividual)
 	if status, _ := post(t, m, "/api/provisioning/expect", mustJSON(t, map[string]string{
 		"claim_token": c.req.AdoptionCode, "owner_aid": them})); status != http.StatusConflict {
 		t.Fatalf("a second scan was told it may claim: %d", status)

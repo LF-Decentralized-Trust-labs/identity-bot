@@ -69,7 +69,7 @@ func TestAFoundingCompletesWhereTheMachineIsServed(t *testing.T) {
 		m := aFoundingMachine(t)
 		m.EndpointService = endpoint.New(nil, 1) // its loopback is not where the owner reaches it
 		owner := adoptingOwner(t)
-		claimer, _, _, err := owner.mintAMachineOwnerIdentity("claimer", machineKindIndividual)
+		claimer, _, err := owner.mintAMachineOwnerIdentity("claimer", machineKindIndividual)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -70,11 +70,11 @@ func TestSigningForAMachineUsesTheIdentityThatAdoptedIt(t *testing.T) {
 	// "get" must still produce the signature the machine checks for "GET".
 	signed := canonicalOwnerRequest(out.For, "GET", "/api/identity", out.Timestamp, nil)
 
-	idx, known, err := s.DataStore.MachineOwnerIndex(owner)
+	id, known, err := s.DataStore.MachineOwnerIdentity(owner)
 	if err != nil || !known {
-		t.Fatalf("the index for %s was not written down (%v)", owner, err)
+		t.Fatalf("%s was not written down (%v)", owner, err)
 	}
-	pub, err := s.pairwisePublicKey(idx)
+	pub, err := s.ownerIdentityPublicKey(id)
 	if err != nil {
 		t.Fatal(err)
 	}

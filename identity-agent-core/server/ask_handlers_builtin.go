@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"strings"
 
 	"identity-agent-core/login"
 )
@@ -207,6 +208,33 @@ type addContactPayload struct {
 	AskerAID   string `json:"asker_aid"`
 	AskerOOBI  string `json:"asker_oobi"`
 	AskerAlias string `json:"asker_alias"`
+	SignerOOBI string `json:"signer_oobi"`
+}
+
+// namesItsSigner refuses an add-contact Ask that asks for somebody other than
+// whoever signed it. The person approves "this one wants to be your contact",
+// and approving makes an identifier of our own for that contact and sends it
+// our details: so the one asked about must be the one asking, proved by the
+// signature the base layer checked against signer_oobi. A signer naming
+// another's address would otherwise send our details where it chose, and set
+// up a relationship the other never asked for.
+func (p addContactPayload) namesItsSigner() error {
+	signer := identifierOfOOBI(p.SignerOOBI)
+	if signer == "" || identifierOfOOBI(p.AskerOOBI) != signer || (p.AskerAID != "" && p.AskerAID != signer) {
+		return fmt.Errorf("this contact request asks for an identifier other than the one that signed it, " +
+			"so it is refused")
+	}
+	return nil
+}
+
+// identifierOfOOBI is the identifier an OOBI address names: its last path
+// segment, as resolveSignerKey reads it.
+func identifierOfOOBI(oobi string) string {
+	aid := strings.TrimRight(oobi, "/")
+	if i := strings.LastIndex(aid, "/"); i >= 0 {
+		aid = aid[i+1:]
+	}
+	return aid
 }
 
 func (addContactAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, error) {
@@ -214,6 +242,9 @@ func (addContactAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, err
 	_ = json.Unmarshal(ctx.AskBytes, &p)
 	if p.AskerOOBI == "" {
 		return GenericPreview{}, fmt.Errorf("add-contact Ask missing asker_oobi")
+	}
+	if err := p.namesItsSigner(); err != nil {
+		return GenericPreview{}, err
 	}
 	name := p.AskerAlias
 	if name == "" {
@@ -243,6 +274,9 @@ func (addContactAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map
 	var p addContactPayload
 	if err := json.Unmarshal(ctx.AskBytes, &p); err != nil || p.AskerOOBI == "" {
 		return nil, fmt.Errorf("add-contact Ask missing asker_oobi")
+	}
+	if err := p.namesItsSigner(); err != nil {
+		return nil, err
 	}
 	// Foundational layer establishes the baseline transactional/keri contact.
 	contact, _, err := s.EnsureKeriContact(p.AskerOOBI)

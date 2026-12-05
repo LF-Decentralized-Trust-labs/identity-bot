@@ -298,7 +298,7 @@ func TestAnEnrolmentFromAnotherRootSeedIsNotReused(t *testing.T) {
 // sharing one would let a relay join the identity's public name to its
 // relationships.
 func TestPublicAndPrivateEnrolmentsAreSeparate(t *testing.T) {
-	if privateRelay.pool == publicRelay.pool || privateRelay.record == publicRelay.record {
+	if privateRelay.name == publicRelay.name || privateRelay.record == publicRelay.record {
 		t.Fatal("public and private relays share an enrolment")
 	}
 }

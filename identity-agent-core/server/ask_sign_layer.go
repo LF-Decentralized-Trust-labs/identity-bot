@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -15,8 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"identity-agent-core/backup"
-	"identity-agent-core/iacrypto"
+	"identity-agent-core/keyderivation"
 	"identity-agent-core/login"
 	"identity-agent-core/secureenclave"
 )
@@ -26,53 +26,87 @@ import (
 // The signer's key is published so the scanner can verify; root anchoring, when actually
 // needed, is a separate credential concern, not part of every transaction.
 
-// mintPairwise derives a fresh pairwise relationship AID from the root seed, registers its key
-// so /public/{aid}/did.json resolves, and returns its AID, OOBI, and signing seed.
+// mintPairwise makes a fresh pairwise identifier for one use (purpose 1, from
+// 32 random bytes), registers its key so /public/{aid}/did.json resolves, and
+// returns its AID, OOBI, and the seed of its key. Nothing is kept from which
+// the key could be made again: the draw's digest is recorded, the bytes are
+// not, so the identifier signs what its caller signs now and never again.
 func (s *CoreServer) mintPairwise(name string) (aid, oobi string, seed []byte, err error) {
-	aid, oobi, seed, _, err = s.mintPairwiseIn("contacts", name)
-	return aid, oobi, seed, err
+	aid, oobi, key, err := s.foundPairwise(pairwiseMint{name: name, purpose: keyderivation.Contact})
+	if err != nil {
+		return "", "", nil, err
+	}
+	return aid, oobi, key.Seed(), nil
 }
 
-// mintPairwiseIn is the same, in a named pool, and it hands back the index.
+// pairwiseMint says how a pairwise identifier's key is made and what is kept
+// of it.
+type pairwiseMint struct {
+	// name is what the engine files the identifier under.
+	name string
+	// purpose, instance and context are the key derivation contract's
+	// (package keyderivation). A nil context is drawn: 32 random bytes,
+	// recorded in the table of draws before any key is made from them.
+	purpose  keyderivation.Purpose
+	instance uint32
+	context  []byte
+	// needsWitness refuses the identifier, with nothing kept and nothing
+	// shown, where no witness can be named or none of those named receipts
+	// its founding.
+	needsWitness bool
+	// keep writes what the caller keeps of the identifier, its context
+	// included, before anything made from its key leaves this process. A
+	// failure stops the mint there. Nil keeps nothing: a one-use identifier.
+	keep func(aid string, context []byte) error
+}
+
+// errNoWitnessForThisIdentifier is that an identifier that must be witnessed
+// could not be: no witness could be named, or none receipted its founding.
+var errNoWitnessForThisIdentifier = errors.New("owner_identity_needs_a_witness: an owner identity is founded " +
+	"only with a witness that receipts it, and none could be named or none receipted; nothing was made")
+
+// foundPairwise makes a pairwise identifier by the key derivation contract and
+// founds it, in the order the rule that a draw is never used twice needs
+// (ADR-089 Amendment 1):
 //
-// THE POOL MATTERS. Every pairwise key is derived from one root seed and an
-// index, so two pools that allocate from the same range hand out the same key
-// for unrelated purposes — and two verifiers holding keys derived from one
-// secret is exactly the correlation a pairwise identifier exists to prevent.
-// A new kind of relationship gets a new pool rather than borrowing one.
+//  1. the draw, recorded before anything is made from it (drawForAKey);
+//  2. the keys and the founding event, made here and shown to nobody, the
+//     event committing to the Ed25519 and the ML-DSA-65 keys of generation 1;
+//  3. what the caller keeps (keep), written before anything leaves;
+//  4. only then is the identifier published, its event written down and sent
+//     to the witnesses it names.
 //
-// THE INDEX MATTERS TOO. It is the only way back to the key: an identity whose
-// index was not written down can never sign again and can never be rotated or
-// revoked. Callers that intend to use the identity later must store it.
-func (s *CoreServer) mintPairwiseIn(pool, name string) (aid, oobi string, seed []byte, idx int, err error) {
+// A failure at 1 to 3 leaves nothing anybody was shown. A failure at 3 leaves
+// only a recorded digest, which costs nothing: those bytes are refused again.
+func (s *CoreServer) foundPairwise(m pairwiseMint) (aid, oobi string, key ed25519.PrivateKey, err error) {
 	// A person's device makes no key before its identity is recorded, other
 	// than its founding's own: until then nothing is made from its seed that
 	// anybody could be given.
 	if s.isAPersonsDevice() && s.unclaimed() {
-		return "", "", nil, 0, errNoIdentityYetOnAPersonsDevice
+		return "", "", nil, errNoIdentityYetOnAPersonsDevice
 	}
 	// Read, never made (storedRootSeed).
 	rootSeed, rerr := storedRootSeed(s.DataDir)
 	if rerr != nil {
-		return "", "", nil, 0, rerr
+		return "", "", nil, rerr
 	}
-	idx, aerr := s.DataStore.AllocateNextRelationshipIndex(pool)
-	if aerr != nil {
-		return "", "", nil, 0, fmt.Errorf("allocate relationship index: %w", aerr)
-	}
-	seed, derr := backup.DerivePairwiseSeed(rootSeed, idx, 0)
-	if derr != nil {
-		return "", "", nil, 0, fmt.Errorf("derive pairwise seed: %w", derr)
-	}
-	nextSeed, _ := backup.DerivePairwiseSeed(rootSeed, idx, 1)
-	pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
-	nextPub := ed25519.NewKeyFromSeed(nextSeed).Public().(ed25519.PublicKey)
 	if s.KeriDriver == nil {
-		return "", "", nil, 0, fmt.Errorf("keri driver required to mint pairwise AID")
+		return "", "", nil, fmt.Errorf("keri driver required to mint pairwise AID")
 	}
-	// Unique driver name per mint (the index is a never-reused counter) so GetKel resolves
-	// this exact pairwise, not a collision on a shared name.
-	uniqueName := fmt.Sprintf("%s-%d", name, idx)
+	drawn := m.context
+	if drawn == nil {
+		if drawn, err = s.drawForAKey(m.purpose, true); err != nil {
+			return "", "", nil, err
+		}
+	}
+	keys, kerr := contractKeysOf(rootSeed, m.purpose, m.instance, drawn)
+	if kerr != nil {
+		return "", "", nil, fmt.Errorf("make the pairwise identifier's keys: %w", kerr)
+	}
+	// One name per key: the engine files each identifier under its own, so
+	// GetKel resolves this exact one.
+	nameHash := sha256.Sum256(append([]byte(keys.PublicKey), 0))
+	uniqueName := fmt.Sprintf("%s-%x", m.name, nameHash[:8])
 
 	// Designate a witness, which until now no pairwise identity had.
 	//
@@ -89,7 +123,6 @@ func (s *CoreServer) mintPairwiseIn(pool, name string) (aid, oobi string, seed [
 	// unique to this identity and already derived, and oneBootstrapFor is
 	// explicitly a spread rather than a security property — so the key is what
 	// is bucketed on.
-	pubQB64 := iacrypto.VerkeyQB64(pub)
 	var witnesses []string
 	var toad int
 	if s.WitnessService != nil {
@@ -97,33 +130,55 @@ func (s *CoreServer) mintPairwiseIn(pool, name string) (aid, oobi string, seed [
 		// is pinned to, over the network. If a restore replaced this
 		// machine's own seed meanwhile, the keys above are from a seed no
 		// longer stored, and nothing is made from them.
-		witnesses, toad = s.WitnessService.WitnessesForNewIdentity(witness.AidKindPairwise, pubQB64)
+		witnesses, toad = s.WitnessService.WitnessesForNewIdentity(witness.AidKindPairwise, keys.PublicKey)
 		if now, lerr := secureenclave.LoadRootSeed(s.DataDir); lerr != nil || !bytes.Equal(now, rootSeed) {
-			return "", "", nil, 0, fmt.Errorf("this Identity Agent's root seed changed while a pairwise " +
+			return "", "", nil, fmt.Errorf("this Identity Agent's root seed changed while a pairwise " +
 				"identifier was being made from it, so none was made; ask again")
 		}
-		if len(witnesses) == 0 {
-			// An honest answer, not a failure: with no reachable witness whose
-			// key is known, naming one would put an unverifiable observer into
-			// an event that can never be amended.
-			log.Printf("[pairwise] no designatable witness for the %s pool — this identity is "+
-				"founded unwitnessed, so nothing can corroborate its history", pool)
+	}
+	if len(witnesses) == 0 {
+		if m.needsWitness {
+			return "", "", nil, errNoWitnessForThisIdentifier
 		}
+		// An honest answer, not a failure: with no reachable witness whose
+		// key is known, naming one would put an unverifiable observer into
+		// an event that can never be amended.
+		log.Printf("[pairwise] no designatable witness for %s — this identity is "+
+			"founded unwitnessed, so nothing can corroborate its history", m.name)
 	}
 
 	icp, ierr := s.KeriDriver.Incept(drivers.InceptionRequest{
-		PublicKey:     pubQB64,
-		NextPublicKey: iacrypto.VerkeyQB64(nextPub),
-		Name:          uniqueName,
-		Witnesses:     witnesses,
-		Toad:          toad,
-		Sign:          login.FoundingSigner(seed),
+		PublicKey:      keys.PublicKey,
+		NextPublicKey:  keys.NextPublicKey,
+		NextKeyDigests: keys.NextDigests,
+		NextThreshold:  "1",
+		Name:           uniqueName,
+		Witnesses:      witnesses,
+		Toad:           toad,
+		Sign:           login.FoundingSigner(keys.Key.Seed()),
 	})
 	if ierr != nil || icp.AID == "" {
-		return "", "", nil, 0, fmt.Errorf("mint pairwise inception: %w", ierr)
+		return "", "", nil, fmt.Errorf("mint pairwise inception: %w", ierr)
 	}
+	raw, derr := base64.StdEncoding.DecodeString(icp.RawBytesB64)
+	if derr != nil || len(raw) == 0 {
+		return "", "", nil, fmt.Errorf("the pairwise founding came back without its bytes")
+	}
+	sig, serr := login.SignString(string(raw), keys.Key.Seed())
+	if serr != nil {
+		return "", "", nil, fmt.Errorf("sign the pairwise founding: %w", serr)
+	}
+
+	// What the caller keeps, before anything leaves.
+	if m.keep != nil {
+		if kerr := m.keep(icp.AID, drawn); kerr != nil {
+			return "", "", nil, kerr
+		}
+	}
+
 	// Publish the key (did.json, for did:webs resolvers) and the KEL (OOBI, which is what a
 	// verifier takes the key from, and how a peer resolves this pairwise AID as a contact).
+	pub := keys.Key.Public().(ed25519.PublicKey)
 	pubB64 := base64.RawURLEncoding.EncodeToString(pub)
 	var mintedKEL []map[string]interface{}
 	if kel, kerr := s.KeriDriver.GetKel(uniqueName); kerr == nil {
@@ -140,65 +195,69 @@ func (s *CoreServer) mintPairwiseIn(pool, name string) (aid, oobi string, seed [
 	// checks a claim against this identity's key log before it will answer to
 	// anybody, and a log with no signature over canonical bytes establishes
 	// nothing — it is a document the claimant could have written.
-	//
-	// Signed here because this is where the key is. The engine produces the
-	// event; only the holder of the seed can authorise it, and that is this
-	// side.
-	//
-	// Not fatal if it cannot be written: the identity exists and most uses of a
-	// pairwise identity never need to prove authorship to a stranger. The one
-	// that does will refuse, with a reason, rather than proceed on an unproven
-	// claim.
-	if raw, derr := base64.StdEncoding.DecodeString(icp.RawBytesB64); derr == nil && len(raw) > 0 {
-		sig, serr := login.SignString(string(raw), seed)
-		if serr == nil {
-			body, _ := json.Marshal(icp.InceptionEvent)
-			if werr := s.DataStore.SaveEvent(store.EventRecord{
-				AID:            icp.AID,
-				SequenceNumber: 0,
-				EventType:      "icp",
-				EventJSON:      string(body),
-				PublicKey:      iacrypto.VerkeyQB64(pub),
-				RawBytesB64:    icp.RawBytesB64,
-				CesrSignature:  sig,
-			}); werr != nil {
-				log.Printf("[pairwise] %s minted, but its key log was not written down (%v) — "+
-					"it will be unable to prove itself to anything that checks", icp.AID, werr)
-			}
+	body, _ := json.Marshal(icp.InceptionEvent)
+	if werr := s.DataStore.SaveEvent(store.EventRecord{
+		AID:            icp.AID,
+		SequenceNumber: 0,
+		EventType:      "icp",
+		EventJSON:      string(body),
+		PublicKey:      keys.PublicKey,
+		RawBytesB64:    icp.RawBytesB64,
+		CesrSignature:  sig,
+	}); werr != nil {
+		if m.needsWitness {
+			return "", "", nil, fmt.Errorf("the identifier's key log was not written down: %w", werr)
+		}
+		log.Printf("[pairwise] %s minted, but its key log was not written down (%v) — "+
+			"it will be unable to prove itself to anything that checks", icp.AID, werr)
+	}
 
-			// Send it to the witnesses it just designated, so somebody other
-			// than us has seen this history.
-			//
-			// Designating a witness and never telling it anything would be
-			// worse than designating none: the event would advertise
-			// corroboration that does not exist, and a verifier that went
-			// looking would find nothing rather than a contradiction.
-			//
-			// Done in the background because a witness that is slow or down
-			// must not hold up minting an identity. The receipts are stored as
-			// they arrive; an identity whose receipts have not landed yet is
-			// correctly reported as uncorroborated rather than as invalid.
-			if s.WitnessService != nil && len(witnesses) > 0 {
-				// To exactly the witnesses the event names: choosing again here
-				// by another digest sent it, most of the time, to a witness it
-				// does not name.
-				aid, named := icp.AID, witnesses
-				s.inBackground(func(ctx context.Context) {
-					ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-					defer cancel()
-					if berr := s.WitnessService.BroadcastToDesignated(ctx, aid, raw, []string{sig}, named, toad); berr != nil {
-						log.Printf("[pairwise] %s designated witnesses but its inception was not "+
-							"accepted by them (%v) — its history is uncorroborated until it is", aid, berr)
-					}
-				})
+	// Send it to the witnesses it just designated, so somebody other than us
+	// has seen this history.
+	//
+	// Designating a witness and never telling it anything would be worse than
+	// designating none: the event would advertise corroboration that does not
+	// exist, and a verifier that went looking would find nothing rather than a
+	// contradiction. To exactly the witnesses the event names.
+	if s.WitnessService != nil && len(witnesses) > 0 {
+		aid, named := icp.AID, witnesses
+		if m.needsWitness {
+			// An identifier that must be witnessed is handed out only once a
+			// witness holds its founding: naming a witness that never saw it
+			// would pass the rule with no witness at all.
+			ctx, cancel := context.WithTimeout(context.Background(), ownerIdentityReceiptWait)
+			defer cancel()
+			if berr := s.WitnessService.BroadcastToDesignated(ctx, aid, raw, []string{sig}, named, toad); berr != nil {
+				return "", "", nil, fmt.Errorf("%w (%v)", errNoWitnessForThisIdentifier, berr)
 			}
+			events := []witness.SignedEvent{{RawBytesB64: icp.RawBytesB64, CesrSignature: sig}}
+			if held, _ := s.WitnessService.HeldThrough(ctx, aid, events, named, toad); !held {
+				return "", "", nil, errNoWitnessForThisIdentifier
+			}
+		} else {
+			// In the background because a witness that is slow or down must
+			// not hold up minting an identity. The receipts are stored as they
+			// arrive; an identity whose receipts have not landed yet is
+			// correctly reported as uncorroborated rather than as invalid.
+			s.inBackground(func(ctx context.Context) {
+				ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+				defer cancel()
+				if berr := s.WitnessService.BroadcastToDesignated(ctx, aid, raw, []string{sig}, named, toad); berr != nil {
+					log.Printf("[pairwise] %s designated witnesses but its inception was not "+
+						"accepted by them (%v) — its history is uncorroborated until it is", aid, berr)
+				}
+			})
 		}
 	}
 
 	publicURL := s.EndpointService.CurrentURL()
 	oobi = fmt.Sprintf("%s/public/oobi/%s", publicURL, icp.AID)
-	return icp.AID, oobi, seed, idx, nil
+	return icp.AID, oobi, keys.Key, nil
 }
+
+// ownerIdentityReceiptWait is how long a mint that needs a witness waits for
+// one to hold its founding.
+var ownerIdentityReceiptWait = 20 * time.Second
 
 // storedRootSeed reads this device's root seed. It never makes one.
 //

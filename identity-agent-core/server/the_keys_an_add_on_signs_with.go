@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"identity-agent-core/asset"
-	"identity-agent-core/backup"
 	"identity-agent-core/didcomm"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/coretypes"
@@ -68,15 +67,15 @@ func (s *CoreServer) logSigner() (signer coretypes.KeySigner, nextPublicKey stri
 	if err != nil {
 		return nil, "", rec, fmt.Errorf("the log signer's key cannot be had: %v", err)
 	}
-	seed, err := backup.DerivePairwiseSeed(root, rec.Index, 0)
+	key, next, have, err := logSignerKeys(s.DataDir, root, rec)
 	if err != nil {
 		return nil, "", rec, err
 	}
-	next, err := backup.DerivePairwiseSeed(root, rec.Index, 1)
-	if err != nil {
-		return nil, "", rec, err
+	if !have {
+		return nil, "", rec, fmt.Errorf("the log signer's key is not on this device: a restore brought its record " +
+			"and not its key, and a new signer is made at the next row signed")
 	}
-	return heldKeyOf(seed), heldKeyOf(next).pub, rec, nil
+	return heldKeyOf(key.Seed()), next, rec, nil
 }
 
 // heldKeySet is the DIDComm keyset of aid, when aid is this Identity Agent's

@@ -175,7 +175,7 @@ func (s *CoreServer) setAsideWhatThisMachinesSeedMade(sessionID string) error {
 			// found unusable by whatever reads it next.
 			continue
 		}
-		key, err := backup.DerivePairwiseSeed(old, stored.RelationshipIndex, 0)
+		key, err := relayEnrolmentSeed(old, stored)
 		if err != nil {
 			s.relayRecordMu.Unlock()
 			return fmt.Errorf("derive the %s relay enrolment's key to set it aside: %w", kind.mode, err)
@@ -195,7 +195,11 @@ func (s *CoreServer) setAsideWhatThisMachinesSeedMade(sessionID string) error {
 	// in place, which taking up again handles.
 	// The credential vault's file is among them: it is sealed under a key the
 	// old seed derives, and no key of the restored seed opens it.
-	for _, name := range []string{relayEnrollmentFileName, publicRelayEnrollmentFileName, pairwiseFile, pairingOfferFileName, vault.FileName} {
+	// The witnessing key and the log signer's key were made under the old
+	// seed too: no archive carries either, so the machine's own would
+	// otherwise survive the seed it no longer derives from.
+	for _, name := range []string{relayEnrollmentFileName, publicRelayEnrollmentFileName, pairwiseFile, pairingOfferFileName, vault.FileName,
+		"witness_signing.json", invocationSignerKeyFile} {
 		if _, err := os.Stat(filepath.Join(s.DataDir, name)); err == nil {
 			rec.Files = append(rec.Files, name)
 		}

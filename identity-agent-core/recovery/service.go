@@ -1129,7 +1129,7 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 			}
 		}
 		for _, c := range payload.Contacts {
-			if err := s.Store.SaveContact(c.ContactRecord); err != nil {
+			if err := s.restoreAContact(c.ContactRecord); err != nil {
 				return fmt.Errorf("save contact %s: %w", c.AID, err)
 			}
 		}
@@ -1844,3 +1844,26 @@ func (e *ErrRestoreCanBeRetried) Error() string {
 }
 
 func (e *ErrRestoreCanBeRetried) Unwrap() error { return e.Err }
+
+// restoreAContact writes a contact from the archive's contacts section. The
+// database the archive carries has, as a rule, already brought it back with
+// our own identifier and the bytes its key is made from, and a save never
+// takes those away (store.SaveContact). Where it has not (a contact of scheme
+// 1 that only the section carries), the bytes are recorded as drawn and the
+// contact given them, once.
+func (s *Service) restoreAContact(c store.ContactRecord) error {
+	if c.KeyScheme == 1 && len(c.KeyBytes) > 0 {
+		held, err := s.Store.GetContact(c.AID)
+		if err != nil {
+			return err
+		}
+		if held == nil || (held.RelationshipAID == "" && held.KeyBytes == nil) {
+			if err := s.Store.RecordDraw(1, c.KeyBytes); err != nil && !errors.Is(err, store.ErrDrawRepeated) {
+				return err
+			}
+			return s.Store.GiveContactItsKey(c)
+		}
+	}
+	c.KeyScheme, c.KeyBytes = 0, nil
+	return s.Store.SaveContact(c)
+}

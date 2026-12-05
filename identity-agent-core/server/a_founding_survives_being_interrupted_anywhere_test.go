@@ -455,7 +455,7 @@ func TestAThirdPartyWithTheClaimTokenGainsNothing(t *testing.T) {
 	forged.FoundedOwner = &foundedOwner{AID: c.attempt.OwnerAID, PublicKey: c.req.FoundedOwner.PublicKey,
 		KEL: c.req.FoundedOwner.KEL}
 	text, _ := prepareFoundingText(forged, c.offer, foundedOwnerRole)
-	mine, _, _, _ := attacker.mintAMachineOwnerIdentity("attacker", machineKindIndividual)
+	mine, _, _ := attacker.mintAMachineOwnerIdentity("attacker", machineKindIndividual)
 	forged.FoundedOwner.Signature, _ = attacker.signAsOwnerIdentity(mine, text)
 	if status, _, body := (aClaim{req: forged, offer: c.offer}).prepare(t, m); status != http.StatusForbidden {
 		t.Fatalf("a founding owner the claimer cannot sign for was accepted: %d %s", status, body)

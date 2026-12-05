@@ -143,7 +143,7 @@ func (s *CoreServer) handlePairingAdopt(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	owner, _, _, err := s.mintAMachineOwnerIdentity("machine-owner", req.Kind)
+	owner, _, err := s.mintAMachineOwnerIdentity("machine-owner", req.Kind)
 	if err != nil {
 		if refuseIfRootSeedRefused(w, err) {
 			return
@@ -610,7 +610,7 @@ func (s *CoreServer) ownerIdentityProof(aid string) (string, []map[string]interf
 	if err != nil || !known {
 		return "", nil, fmt.Errorf("this device did not mint %s", aid)
 	}
-	key, err := s.pairwisePublicKey(id.KeyIndex)
+	key, err := s.ownerIdentityPublicKey(id)
 	if err != nil {
 		return "", nil, err
 	}
@@ -628,7 +628,7 @@ func (s *CoreServer) signAsOwnerIdentity(aid string, text []byte) (string, error
 	if err != nil || !known {
 		return "", fmt.Errorf("this device did not mint %s", aid)
 	}
-	seed, err := s.pairwiseSigningSeed(id.KeyIndex)
+	seed, err := s.ownerIdentitySigningSeed(id)
 	if err != nil {
 		return "", err
 	}

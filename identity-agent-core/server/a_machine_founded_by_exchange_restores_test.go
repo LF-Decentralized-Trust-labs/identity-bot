@@ -59,7 +59,7 @@ func aMachineFoundedByExchangeWithItsOwner(t *testing.T, ownerOut **CoreServer) 
 	if err != nil || !known {
 		t.Fatalf("the device does not hold the owner identity: %v", err)
 	}
-	ownerSeed, err := owner.pairwiseSigningSeed(x.KeyIndex)
+	ownerSeed, err := owner.ownerIdentitySigningSeed(x)
 	if err != nil {
 		t.Fatal(err)
 	}

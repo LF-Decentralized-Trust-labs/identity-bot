@@ -37,8 +37,9 @@ type AskMinter interface {
 }
 
 // Mint builds this agent's add-contact Ask (t=2): "add me as a contact". Signed with a fresh
-// PAIRWISE AID (not the root key); asker_aid/asker_oobi point at that pairwise, which becomes
-// the relationship identifier when the scanner adds us.
+// PAIRWISE AID (not the root key); asker_aid/asker_oobi point at that pairwise, which the
+// scanner records as the contact it adds. It is made for this one Ask and signs only it: nothing
+// is kept from which its key could be made again.
 func (addContactAsk) Mint(s *CoreServer) ([]byte, []byte, error) {
 	alias := ""
 	if id, _ := s.DataStore.GetIdentity(); id != nil {

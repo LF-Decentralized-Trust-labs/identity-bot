@@ -38,13 +38,13 @@ func claimFor(t *testing.T, owner *CoreServer, m *foundingMachine, code string, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	claimer, _, _, err := owner.mintAMachineOwnerIdentity("claimer", machineKindIndividual)
+	claimer, _, err := owner.mintAMachineOwnerIdentity("claimer", machineKindIndividual)
 	if err != nil {
 		t.Fatal(err)
 	}
 	x := claimer
 	if separate {
-		if x, _, _, err = owner.mintAMachineOwnerIdentity("owner", machineKindIndividual); err != nil {
+		if x, _, err = owner.mintAMachineOwnerIdentity("owner", machineKindIndividual); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -329,7 +329,7 @@ func TestACommitNeedsTheOwnerLogToAnchorThePreparedBytes(t *testing.T) {
 	}
 	// Another identity of the same device anchors the same bytes: not the
 	// owner the founding names, and not the log verified at prepare.
-	other, _, _, _ := owner.mintAMachineOwnerIdentity("other", machineKindIndividual)
+	other, _, _ := owner.mintAMachineOwnerIdentity("other", machineKindIndividual)
 	if _, err := owner.anchorInOwnerLog(other, got.Identifier, 0, got.Identifier); err != nil {
 		t.Fatal(err)
 	}
@@ -585,7 +585,7 @@ func TestAnOwnerIdentitySignsOnlyForAMachineItAnchors(t *testing.T) {
 	}
 	// A machine named by an owner seal, and recorded, that the owner
 	// identity's log does not anchor.
-	named, _, _, _ := owner.mintAMachineOwnerIdentity("named", machineKindIndividual)
+	named, _, _ := owner.mintAMachineOwnerIdentity("named", machineKindIndividual)
 	if err := owner.DataStore.SaveAdoptedAgent(store.AdoptedAgent{AID: "ENAMED", SignsAsAID: "ENAMED", URL: "http://x",
 		OwnerAID: named}); err != nil {
 		t.Fatal(err)
@@ -779,7 +779,7 @@ func TestAFoundingThatEndsLeavesTheMachineToldAsItWas(t *testing.T) {
 				t.Fatalf("the founding did not end: %s", ex.State)
 			}
 			stranger := adoptingOwner(t)
-			theirs, _, _, _ := stranger.mintAMachineOwnerIdentity("stranger", machineKindIndividual)
+			theirs, _, _ := stranger.mintAMachineOwnerIdentity("stranger", machineKindIndividual)
 			if status, _ := post(t, m, "/api/provisioning/expect", mustJSON(t, map[string]string{
 				"claim_token": code, "owner_aid": theirs})); status != http.StatusConflict {
 				t.Fatalf("a stranger told the machine whom to expect after the founding %s: %d", how, status)

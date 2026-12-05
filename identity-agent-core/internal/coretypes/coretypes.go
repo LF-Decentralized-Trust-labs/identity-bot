@@ -127,12 +127,31 @@ type TB interface {
 // keys are derived at, and where the log's signed chain begins. It is kept
 // in the data directory as invocation_signer.json.
 type LogSignerRecord struct {
-	AID   string `json:"aid"`
-	Index int    `json:"index"`
+	AID string `json:"aid"`
+	// Scheme says how the signer's key is made (ADR-089 Amendment 1): 0, the
+	// earlier tree at Index; 1, the key derivation contract's purpose 6 from 32
+	// random bytes kept beside this record in a file no backup carries, so a
+	// restore never brings the key back. Written always.
+	Scheme int `json:"scheme"`
+	Index  int `json:"index"`
+	// PublicKey is a scheme 1 signer's Ed25519 key, qb64: the log is checked
+	// against it without the bytes.
+	PublicKey string `json:"public_key,omitempty"`
+	// Earlier are the signers before this one, oldest first: a restore makes a
+	// new signer, and the rows the earlier ones signed are still checked
+	// against their keys. Public halves only.
+	Earlier []EarlierLogSigner `json:"earlier,omitempty"`
 	// ChainStart is where the log's signed chain begins. It lives here, outside
 	// the database the log is in, so somebody who can rewrite that database
 	// cannot move it (activitylog.ChainKeeper).
 	ChainStart *activitylog.ChainStart `json:"chain_start,omitempty"`
+}
+
+// EarlierLogSigner is a log signer this Identity Agent signed with before a
+// restore gave it a new one: its identifier and its public key, qb64.
+type EarlierLogSigner struct {
+	AID       string `json:"aid"`
+	PublicKey string `json:"public_key"`
 }
 
 // OwnEvidence is what is kept with a message from one of this agent's own AI

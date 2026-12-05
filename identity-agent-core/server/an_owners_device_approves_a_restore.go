@@ -557,7 +557,7 @@ func reportNonceOf(o restoreOffer, report *secureenclave.ParsedReport) (string, 
 // signIndexedAsOwnerIdentity signs text as an owner identity this device
 // minted, with its key at index 0 of its key state in force.
 func (s *CoreServer) signIndexedAsOwnerIdentity(owner store.MachineOwnerIdentity, text []byte) (string, error) {
-	seed, err := s.pairwiseSigningSeed(owner.KeyIndex)
+	seed, err := s.ownerIdentitySigningSeed(owner)
 	if err != nil {
 		return "", err
 	}

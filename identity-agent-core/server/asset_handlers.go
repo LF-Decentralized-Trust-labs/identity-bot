@@ -10,6 +10,7 @@ import (
 	"identity-agent-core/asset"
 	"identity-agent-core/drivers"
 	"identity-agent-core/internal/coretypes"
+	"identity-agent-core/keyderivation"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -63,6 +64,7 @@ func (s *CoreServer) initAssetHandler() error {
 		}
 	}
 	h.AskApproval = s.askApproval
+	h.DrawForAnID = func(n int) ([]byte, error) { return s.drawBytes(int(keyderivation.Asset), n, true) }
 	s.assetHandler = h
 	return nil
 }

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -197,8 +196,14 @@ func (s *CoreServer) handlePairingBegin(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "Could not allocate a key index", err.Error())
 		return
 	}
-	salt := make([]byte, backup.FoundingSaltSize)
-	if _, err := rand.Read(salt); err != nil {
+	// The salt is what makes this founding's keys its own whatever the index:
+	// a draw, recorded like every draw a key is made from, so two foundings
+	// never share one (ADR-089 Amendment 1).
+	salt, err := s.drawBytes(drawPurposeFoundingSalt, backup.FoundingSaltSize, true)
+	if err != nil {
+		if refuseIfADrawIsRefused(w, err) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "Could not make a founding salt", err.Error())
 		return
 	}

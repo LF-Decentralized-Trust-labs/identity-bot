@@ -237,6 +237,23 @@ func (out *RestoredPayload) readSections() error {
 			return fmt.Errorf("contacts parse: %w", err)
 		}
 	}
+	// The bytes a contact's key is made from travel beside the contacts, never
+	// in a contact's JSON form (backup.ContactKeysSection).
+	if raw, ok := bundle.Sections[backup.ContactKeysSection]; ok && len(raw) > 0 {
+		var keys []backup.ContactKey
+		if err := json.Unmarshal(raw, &keys); err != nil {
+			return fmt.Errorf("contact keys parse: %w", err)
+		}
+		byAID := map[string]backup.ContactKey{}
+		for _, k := range keys {
+			byAID[k.AID] = k
+		}
+		for i := range out.Contacts {
+			if k, ok := byAID[out.Contacts[i].AID]; ok && k.KeyScheme == 1 {
+				out.Contacts[i].KeyScheme, out.Contacts[i].KeyBytes = 1, k.KeyBytes
+			}
+		}
+	}
 	return nil
 }
 

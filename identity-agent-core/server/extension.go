@@ -1,13 +1,17 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/go-chi/chi/v5"
 
 	"identity-agent-core/asset"
+	"identity-agent-core/internal/keyevent"
+	"identity-agent-core/login"
 )
 
 // This file is the core's OVERLAY EXTENSION SURFACE. It carries no business
@@ -80,10 +84,48 @@ func (s *CoreServer) AssetStore() *asset.Store {
 	return s.assetHandler.Store
 }
 
-// MintPairwise mints a fresh pairwise AID (aid, oobi, seed). Overlays use it to
-// establish org-scoped relationships during their own ceremonies.
-func (s *CoreServer) MintPairwise(name string) (aid, oobi string, seed []byte, err error) {
-	return s.mintPairwise(name)
+// MintPairwise mints a fresh pairwise identifier for one use and returns it,
+// its introduction address, and a signer that signs one message as it. Code
+// linked into this Identity Agent uses it to sign one request in a ceremony of
+// its own.
+//
+// No seed or private key leaves the core: the identifier's key is made from 32
+// random bytes, of which only the digest is kept, and the signer signs once and
+// then forgets the key. It refuses a message that reads as a key event, so
+// nothing signed through it can be taken for an event of the identifier's own
+// log (ADR-089 Amendment 1).
+func (s *CoreServer) MintPairwise(name string) (aid, oobi string, signer OneUseSigner, err error) {
+	aid, oobi, seed, err := s.mintPairwise(name)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return aid, oobi, &oneUseSigner{seed: seed}, nil
+}
+
+// OneUseSigner signs one message as a pairwise identifier MintPairwise made.
+type OneUseSigner interface {
+	// SignString signs message and returns the signature as login.SignString
+	// gives it. A second call, or a message that reads as a key event, is
+	// refused.
+	SignString(message string) (string, error)
+}
+
+type oneUseSigner struct {
+	mu   sync.Mutex
+	seed []byte
+}
+
+func (o *oneUseSigner) SignString(message string) (string, error) {
+	if keyevent.ReadsAsOne([]byte(message)) {
+		return "", fmt.Errorf("a one-use pairwise identifier signs no key event")
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.seed == nil {
+		return "", fmt.Errorf("this pairwise identifier has signed once already, and signs nothing more")
+	}
+	defer func() { clear(o.seed); o.seed = nil }()
+	return login.SignString(message, o.seed)
 }
 
 // PublicURL resolves the agent's externally reachable base URL for a request —
