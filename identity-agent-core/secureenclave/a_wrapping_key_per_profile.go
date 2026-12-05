@@ -36,7 +36,7 @@ import (
 // turn a missing key into a decryption failure that names no cause. Only
 // wrapping (and a wrapper's own Available check) makes a key. It is returned
 // where a wrapper holds a key by name in the platform: iOS and Windows today.
-// Android's app-held key and macOS's key carried inside each blob report a
+// The key Android's host holds and macOS's key carried inside each blob report a
 // missing key in their own words.
 var ErrWrappingKeyGone = errors.New("the hardware key this was wrapped under is not on this device")
 

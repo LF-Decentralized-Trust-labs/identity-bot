@@ -63,7 +63,7 @@ func TestARecoveredIdentityReopensUnderTheGateItsPhoneMade(t *testing.T) {
 		t.Cleanup(secureenclave.UseSeedWrapper(aPhonesOwnKeys{phone: phone}))
 	}
 	// Both phones keep each profile in a folder of the same name, as the
-	// phone apps do, so nothing but the hardware tells the two gates apart.
+	// a front end may, so nothing but the hardware tells the two gates apart.
 	const profile = "data"
 
 	// Phone B holds the identity, gated and logged in, and backs it up.

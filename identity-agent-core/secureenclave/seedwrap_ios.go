@@ -61,13 +61,16 @@ static SecKeyRef sw_findExistingKey(const uint8_t *tagBytes, size_t tagLen, int 
 // sw_findOrCreateKey is for wrapping: the key under the tag, made the first
 // time. Only a key that is not there is made; a lookup that fails any other way
 // (the keychain not yet readable after a restart) makes nothing, so a second
-// key never shares a tag with the first.
-static SecKeyRef sw_findOrCreateKey(const uint8_t *tagBytes, size_t tagLen) {
+// key never shares a tag with the first. *lookup is the keychain's answer to
+// the lookup, so a failure can say why.
+static SecKeyRef sw_findOrCreateKey(const uint8_t *tagBytes, size_t tagLen, int *lookup) {
+    *lookup = (int)errSecSuccess;
     CFDataRef tag = CFDataCreate(NULL, tagBytes, (CFIndex)tagLen);
-    if (!tag) return NULL;
+    if (!tag) { *lookup = (int)errSecAllocate; return NULL; }
 
     OSStatus status = errSecSuccess;
     SecKeyRef key = sw_findKey(tag, &status);
+    *lookup = (int)status;
     if (key != NULL) {
         CFRelease(tag);
         return key;
@@ -204,9 +207,13 @@ func (w *darwinSeedWrapper) ensureKey() error {
 	if len(tag) == 0 {
 		return fmt.Errorf("secure enclave seed-wrap key has no name")
 	}
-	key := C.sw_findOrCreateKey((*C.uint8_t)(unsafe.Pointer(&tag[0])), C.size_t(len(tag)))
+	var lookup C.int
+	key := C.sw_findOrCreateKey((*C.uint8_t)(unsafe.Pointer(&tag[0])), C.size_t(len(tag)), &lookup)
 	if key == 0 {
-		return fmt.Errorf("secure enclave seed-wrap key unavailable")
+		if lookup != C.int(C.errSecItemNotFound) {
+			return fmt.Errorf("secure enclave seed-wrap key %q could not be read from the keychain (OSStatus %d)", w.tag, int(lookup))
+		}
+		return fmt.Errorf("secure enclave seed-wrap key %q could not be made", w.tag)
 	}
 	w.key = key
 	w.ready = true
