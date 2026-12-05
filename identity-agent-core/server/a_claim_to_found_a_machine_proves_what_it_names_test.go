@@ -257,7 +257,15 @@ func TestACommitRecordsTheSealKeysTheVolumeRecoveryAndThePeer(t *testing.T) {
 	if len(cfg.SealToPublicKeysB64) == 0 || strings.Join(cfg.SealToPublicKeysB64, ",") != strings.Join(c.req.BackupSealPublicKeysB64, ",") {
 		t.Fatalf("the seal keys recorded are %v", cfg.SealToPublicKeysB64)
 	}
-	if strings.Join(recovery, ",") != strings.Join(c.req.BackupSealPublicKeysB64, ",") {
+	// The owner bytes are kept beside their key, and given to the volume with it.
+	if len(c.req.BackupSealOwnerBytesB64) != 1 || strings.Join(cfg.SealToOwnerBytesB64, ",") != strings.Join(c.req.BackupSealOwnerBytesB64, ",") {
+		t.Fatalf("the owner bytes recorded are %v, sent %v", cfg.SealToOwnerBytesB64, c.req.BackupSealOwnerBytesB64)
+	}
+	var wantRecovery []string
+	for i, k := range c.req.BackupSealPublicKeysB64 {
+		wantRecovery = append(wantRecovery, k+":"+c.req.BackupSealOwnerBytesB64[i])
+	}
+	if strings.Join(recovery, ",") != strings.Join(wantRecovery, ",") {
 		t.Fatalf("the volume recovery was given %v", recovery)
 	}
 	peers, err := m.loadPeers()

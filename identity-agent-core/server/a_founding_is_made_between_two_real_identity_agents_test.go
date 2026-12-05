@@ -164,6 +164,9 @@ func adoptingOwnerFrom(t *testing.T, phraseSeed []byte) *CoreServer {
 	s.EndpointService = endpoint.New(nil, 0)
 	if sq, ok := s.DataStore.(*store.SQLiteStore); ok {
 		s.WitnessService = witness.NewService(witness.NewSQLiteStore(sq.DB()), sq, eng, "desktop")
+		// As the core wires it: a read of a log this device keeps presents its
+		// inception, so a witness answers what it holds of an owner identity.
+		s.WitnessService.KeyLogOf = s.keyLogOf
 	}
 	acceptsThatBox(s)
 	// An owner identity is founded only with a witness that receipts it, so

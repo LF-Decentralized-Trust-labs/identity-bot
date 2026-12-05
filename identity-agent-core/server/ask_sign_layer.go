@@ -231,8 +231,12 @@ func (s *CoreServer) foundPairwise(m pairwiseMint) (aid, oobi string, key ed2551
 				return "", "", nil, fmt.Errorf("%w (%v)", errNoWitnessForThisIdentifier, berr)
 			}
 			events := []witness.SignedEvent{{RawBytesB64: icp.RawBytesB64, CesrSignature: sig}}
-			if held, herr := s.WitnessService.HeldThrough(ctx, aid, events, named, toad); !held {
-				return "", "", nil, fmt.Errorf("%w (no witness receipted it: %v)", errNoWitnessForThisIdentifier, herr)
+			if held, settled := s.WitnessService.HeldThrough(ctx, aid, events, named, toad); !held {
+				why := "no witness holds it"
+				if !settled {
+					why = "no witness had answered in time"
+				}
+				return "", "", nil, fmt.Errorf("%w (%s)", errNoWitnessForThisIdentifier, why)
 			}
 		} else {
 			// In the background because a witness that is slow or down must

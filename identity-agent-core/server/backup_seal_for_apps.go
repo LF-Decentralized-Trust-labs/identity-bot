@@ -154,7 +154,7 @@ func (s *CoreServer) sealBackupOpenReply(appAID string, maxEpoch uint32, fileID 
 }
 
 // isOwnBackupSealKey is whether pub is a key this Identity Agent can open backups with: the person's key from the
-// seed, the key of any owner identity at an index a restore searches, or the key of any app named in epochs (app
+// seed, the key of any owner identity this device holds, or the key of any app named in epochs (app
 // identifier to the epoch it is at) at that epoch or an earlier one. A restore key must be none of them. With no seed
 // it says true, so a caller that needs "not ours" fails closed.
 func (s *CoreServer) isOwnBackupSealKey(pub []byte, epochs map[string]uint32) bool {

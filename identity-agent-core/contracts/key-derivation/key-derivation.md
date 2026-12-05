@@ -11,9 +11,13 @@ is a second implementation, in Python with the standard library only, written
 from this text.
 
 **Where it is used.** Package `keyderivation` and both builders of a
-pairwise founding event follow it. Relationships made before a caller moves to
-it are on the earlier tree (scheme 0): they are read and signed for as they
-are, and nothing new is made there once that caller has moved.
+pairwise founding event follow it, and every relationship key an Identity Agent
+makes comes from it: contacts and other one-relationship identifiers, sign-ins
+and named parties, assets, URL relay enrolments, the witnessing key, the log
+signer, owner keys and owner identities (ADR-089 Amendment 1). The random
+bytes a purpose 1, 3, 5, 6 or 8 key is made from are recorded before use and
+never used twice. Relationships made before are on the earlier tree (scheme 0):
+they are read and signed for as they are, and nothing new is made there.
 
 *Every claim below that a key "cannot" equal another, or reveals "nothing", is
 a claim about what can be computed: it holds unless SHA-256 or HMAC-SHA512 is

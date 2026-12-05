@@ -145,7 +145,7 @@ func (s *CoreServer) handlePairingAdopt(w http.ResponseWriter, r *http.Request) 
 	}
 	owner, _, err := s.mintAMachineOwnerIdentity("machine-owner", req.Kind)
 	if err != nil {
-		if refuseIfRootSeedRefused(w, err) {
+		if refuseIfRootSeedRefused(w, err) || refuseIfADrawIsRefused(w, err) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "Could not mint an identity for this machine", err.Error())
