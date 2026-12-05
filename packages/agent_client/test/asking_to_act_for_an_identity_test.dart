@@ -166,6 +166,35 @@ void main() {
       // are using for now.
       expect(told.theyAreKeepingIt, isTrue);
       expect(told.yourAuthorisationEnds, isNull);
+      // An Identity Agent that does not say whether the grant stands is one
+      // that predates saying.
+      expect(told.yourGrantStands, isTrue);
+    });
+
+    test('a machine whose grant no longer stands is told why', () async {
+      final asking = AskingToActForAnIdentity(
+        localCoreOrigin: localCore,
+        client: MockClient((req) async => req.url.path == '/api/controller/sign'
+            ? http.Response(
+                jsonEncode({
+                  'controller_aid': 'BTHISMACHINE',
+                  'signature': '0BSIG',
+                  'timestamp': '2026-09-01T00:00:00Z',
+                }),
+                200)
+            : http.Response(
+                jsonEncode({
+                  'aid': 'EMYIDENTITY',
+                  'your_grade': 'scoped',
+                  'your_grant_stands': false,
+                  'why_your_grant_does_not_stand':
+                      "this machine's grant has been withdrawn",
+                }),
+                200)),
+      );
+      final told = await asking.whatTheAgentSays(agent);
+      expect(told!.yourGrantStands, isFalse);
+      expect(told.whyYourGrantDoesNotStand, contains('withdrawn'));
     });
 
     test('running out is nothing yet, not a failure', () async {

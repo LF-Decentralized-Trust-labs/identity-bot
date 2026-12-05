@@ -316,3 +316,137 @@ func TestAMachineSpeaksOnlyForAnActiveSigner(t *testing.T) {
 		t.Fatalf("a machine speaking for an active signer: %v", err)
 	}
 }
+
+// A borrowed machine's grant ends at a moment its credential can state: the
+// credential carries the end to the second, so a record kept to a finer
+// moment never matches it, and the machine would be refused at its first act.
+func TestABorrowedMachinesRecordMatchesItsGrant(t *testing.T) {
+	s, _ := grantWorld(t)
+	now := time.Date(2026, 12, 4, 21, 0, 0, 123456789, time.UTC)
+	for name, ends := range map[string]time.Time{
+		"the default window":      {},
+		"an end it was asked for": now.Add(48*time.Hour + 987654321),
+	} {
+		g := aGrant(GradeScoped)
+		g.ExpiresAt = ends
+		kept, err := s.grantController(g, now, coretypes.Authority{})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if kept.ExpiresAt.Nanosecond() != 0 {
+			t.Fatalf("%s: the grant ends at %v, finer than its credential can say", name, kept.ExpiresAt)
+		}
+		stored, _, _ := s.controllers().Get(g.ControllerAID)
+		if err := s.rowIsItsGrant(stored); err != nil {
+			t.Fatalf("%s: a machine just granted is refused: %v", name, err)
+		}
+	}
+}
+
+// A borrowed machine granted before ends were kept to the whole second has a
+// record finer than its grant, and is read as its grant states it rather than
+// refused. A record lengthened past its grant is still refused.
+func TestABorrowedMachineGrantedEarlierStillMatchesItsGrant(t *testing.T) {
+	s, _ := grantWorld(t)
+	kept, err := s.grantController(aGrant(GradeScoped), time.Now().UTC(), coretypes.Authority{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	earlier := kept
+	earlier.ExpiresAt = kept.ExpiresAt.Add(400 * time.Millisecond)
+	if err := s.controllers().Put(earlier); err != nil {
+		t.Fatal(err)
+	}
+	read, _, _ := s.controllers().Get(kept.ControllerAID)
+	if err := s.rowIsItsGrant(read); err != nil {
+		t.Fatalf("a machine granted earlier is refused: %v", err)
+	}
+	lengthened := kept
+	lengthened.ExpiresAt = kept.ExpiresAt.Add(time.Hour)
+	if err := s.controllers().Put(lengthened); err != nil {
+		t.Fatal(err)
+	}
+	read, _, _ = s.controllers().Get(kept.ControllerAID)
+	if err := s.rowIsItsGrant(read); err == nil {
+		t.Fatal("a record lengthened past its grant is admitted")
+	}
+}
+
+// A machine speaks as its signer only while its grant stands, by the same
+// check every request it signs is held to: once its Controller Grant is
+// withdrawn it speaks for nobody, even with its record kept.
+func TestAMachineWhoseGrantIsWithdrawnSpeaksForNobody(t *testing.T) {
+	w := newControllerWorld(t)
+	resetSeenSignatures(t)
+	s := w.s
+	asked := 0
+	ask := func() *http.Request {
+		t.Helper()
+		asked++ // each request is signed at its own moment, as a machine's are
+		g, _, _ := s.controllers().Get(w.ctlAID)
+		r := asThatMachineAt(t, w.ctlAID, "GET", "/api/people/me/conversations", "", w.ctlSeed,
+			time.Now().Add(-time.Duration(asked)*time.Second))
+		r.Header.Set(headerControllerFor, s.thisIdentityAgentsIdentifier())
+		return withController(r, g)
+	}
+	if _, _, err := s.thePersonAsking(ask()); err != nil {
+		t.Fatalf("a machine whose grant stands cannot speak as its signer: %v", err)
+	}
+	g, _, _ := s.controllers().Get(w.ctlAID)
+	if err := s.withdrawControllerGrant(g.CredentialSAID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.authorityOf(ask()); err == nil {
+		t.Fatal("a request signed by a machine whose grant was withdrawn authorises something")
+	}
+	if p, _, err := s.thePersonAsking(ask()); err == nil {
+		t.Fatalf("a machine whose grant was withdrawn still speaks as %s", p.AID)
+	} else if !strings.Contains(err.Error(), "withdrawn") {
+		t.Fatalf("refused, but not because its grant was withdrawn: %v", err)
+	}
+}
+
+// A borrowed machine's record kept to a finer moment than its grant ends with
+// its grant: lengthened by under a second, it is read as its grant states and
+// is not live at the moment its Controller Grant ends.
+func TestABorrowedMachineLengthenedByUnderASecondEndsWithItsGrant(t *testing.T) {
+	s, _ := grantWorld(t)
+	kept, err := s.grantController(aGrant(GradeScoped), time.Now().UTC(), coretypes.Authority{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	longer := kept
+	longer.ExpiresAt = kept.ExpiresAt.Add(time.Second - time.Nanosecond)
+	if err := s.controllers().Put(longer); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.aMachinesGrantStands(kept.ControllerAID); err != nil {
+		t.Fatalf("a machine whose record is finer than its grant is refused: %v", err)
+	}
+	if _, live, _ := s.controllers().Live(kept.ControllerAID, kept.ExpiresAt); live {
+		t.Fatal("a machine is live at the moment its grant ends")
+	}
+	for name, moved := range map[string]time.Time{
+		"shortened by a second":  kept.ExpiresAt.Add(-time.Second),
+		"lengthened by a second": kept.ExpiresAt.Add(time.Second),
+		"its end removed":        {},
+	} {
+		x := kept
+		x.ExpiresAt = moved
+		if err := s.controllers().Put(x); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.aMachinesGrantStands(kept.ControllerAID); err == nil {
+			t.Fatalf("a record %s still stands", name)
+		}
+	}
+}
+
+// An Identity Agent with no store yet says a machine's grant is not on record,
+// rather than failing while it answers the machine.
+func TestAGrantIsNotOnRecordWithoutAStore(t *testing.T) {
+	s := &CoreServer{}
+	if err := s.grantStillStands("EAGrantNoStoreHolds000000000000000000000000"); err == nil {
+		t.Fatal("a grant stands with no store to hold it")
+	}
+}

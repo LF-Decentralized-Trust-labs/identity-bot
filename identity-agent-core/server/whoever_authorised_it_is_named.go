@@ -64,21 +64,9 @@ func (s *CoreServer) authorityOf(r *http.Request) (coretypes.Authority, func(), 
 			release()
 			return coretypes.Authority{}, func() {}, fmt.Errorf("this machine's grant has been removed")
 		}
-		// A mark that the grant waits for another device is believed only
-		// where the key really is elsewhere.
-		if current.CredentialSAID == "" && (!current.CredentialPending || !s.keyIsElsewhere()) {
+		if err := s.thisMachinesGrantStands(current); err != nil {
 			release()
-			return coretypes.Authority{}, func() {}, fmt.Errorf("this machine was paired before machines were given grants, and needs the owner's approval before what it asks for can rest on it")
-		}
-		if current.CredentialSAID != "" {
-			if err := s.grantStillStands(current.CredentialSAID); err != nil {
-				release()
-				return coretypes.Authority{}, func() {}, err
-			}
-			if err := s.rowIsItsGrant(current); err != nil {
-				release()
-				return coretypes.Authority{}, func() {}, err
-			}
+			return coretypes.Authority{}, func() {}, err
 		}
 		signed, sig, err := s.theRequestAsSigned(r, grant)
 		if err != nil {
@@ -108,6 +96,25 @@ func (s *CoreServer) authorityOf(r *http.Request) (coretypes.Authority, func(), 
 	return coretypes.Authority{}, release, nil
 }
 
+// thisMachinesGrantStands is whether what a machine asks can rest on its
+// grant: the one check authorityOf applies before a machine's request
+// authorises anything, and what the machine is told about itself
+// (handleWhoThisAgentIs), so it learns it can no longer act before it tries.
+func (s *CoreServer) thisMachinesGrantStands(current ControllerGrant) error {
+	// A mark that the grant waits for another device is believed only
+	// where the key really is elsewhere.
+	if current.CredentialSAID == "" && (!current.CredentialPending || !s.keyIsElsewhere()) {
+		return fmt.Errorf("this machine was paired before machines were given grants, and needs the owner's approval before what it asks for can rest on it")
+	}
+	if current.CredentialSAID == "" {
+		return nil
+	}
+	if err := s.grantStillStands(current.CredentialSAID); err != nil {
+		return err
+	}
+	return s.rowIsItsGrant(current)
+}
+
 // theRequestAsSigned is the string a controller signed for r and its
 // signature, rebuilt as of the moment it was signed, so what is kept is exactly
 // what the signature covers whatever has expired since.
@@ -126,6 +133,9 @@ func (s *CoreServer) theRequestAsSigned(r *http.Request, grant ControllerGrant) 
 
 // grantStillStands refuses a Controller Grant that has been revoked.
 func (s *CoreServer) grantStillStands(said string) error {
+	if s.DataStore == nil {
+		return fmt.Errorf("this machine's grant is not on record")
+	}
 	rec, err := s.DataStore.GetCredential(said)
 	if err != nil || rec == nil {
 		return fmt.Errorf("this machine's grant is not on record")
@@ -884,19 +894,13 @@ func (s *CoreServer) thePersonAsking(r *http.Request) (coretypes.Signer, *corety
 	if r.Header.Get(headerSpeakingFor) != "" || r.Header.Get(headerPersonStatement) != "" || r.Header.Get(headerPersonSalt) != "" {
 		return coretypes.Signer{}, nil, errors.New("a controller speaks as the signer it belongs to, not for a person with their own statement")
 	}
-	// The person is read from the machine's record only where that record is
-	// what its grant says: a signer or an expiry written into the file is
-	// refused, not attributed. A machine with no grant awaits the owner's
-	// approval; one whose grant waits for another device is believed only
-	// where the key really is elsewhere.
+	// The person is read from the machine's record only where its grant still
+	// stands, by the one check every request it signs is held to
+	// (thisMachinesGrantStands): a grant withdrawn, or a signer or an expiry
+	// written into the file, is refused, not attributed.
 	if current, had, err := s.controllers().Get(grant.ControllerAID); err == nil && had {
-		switch {
-		case current.CredentialSAID != "":
-			if err := s.rowIsItsGrant(current); err != nil {
-				return coretypes.Signer{}, nil, err
-			}
-		case !current.CredentialPending || !s.keyIsElsewhere():
-			return coretypes.Signer{}, nil, fmt.Errorf("this machine was paired before machines were given grants, and awaits the owner's approval")
+		if err := s.thisMachinesGrantStands(current); err != nil {
+			return coretypes.Signer{}, nil, err
 		}
 		grant = current
 	}
