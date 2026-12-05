@@ -157,7 +157,7 @@ func refuseIfADrawIsRefused(w http.ResponseWriter, err error) bool {
 	}
 	if errors.Is(err, errNoWitnessForThisIdentifier) {
 		jsonreply.Write(w, http.StatusServiceUnavailable, ErrorResponse{
-			Error: "No owner identity was made", Details: err.Error(), Code: codeOwnerIdentityNeedsAWitness})
+			Error: "No owner identity was given", Details: err.Error(), Code: codeOwnerIdentityNeedsAWitness})
 		return true
 	}
 	return false

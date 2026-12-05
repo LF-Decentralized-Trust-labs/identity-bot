@@ -36,7 +36,9 @@ func (s *CoreServer) mintPairwise(name string) (aid, oobi string, seed []byte, e
 	if err != nil {
 		return "", "", nil, err
 	}
-	return aid, oobi, key.Seed(), nil
+	seed = append([]byte(nil), key.Seed()...)
+	clear(key)
+	return aid, oobi, seed, nil
 }
 
 // pairwiseMint says how a pairwise identifier's key is made and what is kept
@@ -50,9 +52,10 @@ type pairwiseMint struct {
 	purpose  keyderivation.Purpose
 	instance uint32
 	context  []byte
-	// needsWitness refuses the identifier, with nothing kept and nothing
-	// shown, where no witness can be named or none of those named receipts
-	// its founding.
+	// needsWitness refuses the identifier where no witness can be named (and
+	// then nothing is kept) or none of those named receipts its founding (and
+	// then what keep wrote stays, so its bytes are never drawn again, but the
+	// identifier is never handed out).
 	needsWitness bool
 	// keep writes what the caller keeps of the identifier, its context
 	// included, before anything made from its key leaves this process. A
@@ -63,7 +66,7 @@ type pairwiseMint struct {
 // errNoWitnessForThisIdentifier is that an identifier that must be witnessed
 // could not be: no witness could be named, or none receipted its founding.
 var errNoWitnessForThisIdentifier = errors.New("owner_identity_needs_a_witness: an owner identity is founded " +
-	"only with a witness that receipts it, and none could be named or none receipted; nothing was made")
+	"only with a witness that receipts it, and none could be named or none receipted; it is not handed out")
 
 // foundPairwise makes a pairwise identifier by the key derivation contract and
 // founds it, in the order the rule that a draw is never used twice needs

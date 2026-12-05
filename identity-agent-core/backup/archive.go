@@ -635,6 +635,14 @@ func OpenArchive(data []byte, req OpenRequest) (*PayloadBundle, *Manifest, error
 				"build understands %d) — update the software and try again",
 			arch.Manifest.FormatVersion, FormatVersion)
 	}
+	// A header that carries owner bytes says version 2, so a reader built
+	// before them says to update rather than missing them. One that says less
+	// was not written by this software.
+	if arch.Manifest.FormatVersion != formatVersionFor(arch.Manifest.KeySlots) &&
+		arch.Manifest.FormatVersion < FormatVersion {
+		return nil, &arch.Manifest, fmt.Errorf("this backup's header carries owner bytes but says format %d, "+
+			"which never carries them, so it is not opened", arch.Manifest.FormatVersion)
+	}
 
 	// An archive whose way in is split across holders. The words open the
 	// envelope; the body needs k shares, and there is no key slot holding the

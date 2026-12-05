@@ -118,7 +118,9 @@ generator is broken, gives two relationships one key just as surely as a counter
    key of generation 1, with a next threshold of one (decision 8). Assets and the record identity keep
    the founding they had.
 8. **An owner identity is founded only with a witness, and handed out only once the witness holds
-   its founding.** With none, nothing is kept and the answer is `owner_identity_needs_a_witness`.
+   its founding.** With no witness to name, nothing is kept. Where one is named and none receipts the
+   founding in time, the record of its bytes stays, so they are never drawn again, and the identity is
+   never handed out. Either way the answer is `owner_identity_needs_a_witness`.
 9. **An owner identity's 32 bytes travel with its sealing key.** The founding claim and the request
    to add a signer carry them beside the key (`backup_seal_owner_bytes_b64`), in the signed text
    only where sent. The machine writes them in each sealed slot of its archives (ADR-029 Amendment
@@ -126,7 +128,9 @@ generator is broken, gives two relationships one key just as surely as a counter
 10. **The witnessing key and the log signer's key are never carried in a backup.** A restored
     Identity Agent makes both again from new bytes. The log signer's record, carried, names every
     earlier signer by its public key, so the rows they signed are still checked; a record that cannot
-    be read is refused, never written over.
+    be read is refused, never written over. A log signer of the earlier scheme, whose key the root
+    alone makes and so a restore would make again, signs no more: at its next row it is kept as an
+    earlier signer and a new one is made from a draw.
 11. **An identifier made for one use stays one use.** The identifier an add-contact request is
     signed with, and the one a linked-in add-on asks for, keep no bytes. The add-on is given a signer
     that signs one message, never a key event, and then forgets the key; no seed leaves the core.
@@ -152,9 +156,6 @@ Each limit says what kind it is.
   longer get receipts from the key they named until they rotate to its new one. *Accepted by
   design*: a witness restored from a backup has forgotten what it saw since, and with its old key
   could receipt a second event where it had receipted one.
-- **An archive sealed to an owner identity of the earlier scheme no longer opens from the words
-  alone.** The device that holds that owner identity still opens it by its index. *Known fix, not
-  built*: that device gives the machine a key with bytes, after which every archive carries them.
 - **An add-contact request's identifier cannot be used again.** The contact the scanner records is
   that one-use identifier, so a message to it later has nobody to answer. *Known fix, not built*: the
   asker keeps the bytes of the identifier it hands out, as a contact does.

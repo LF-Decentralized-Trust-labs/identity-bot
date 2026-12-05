@@ -122,10 +122,10 @@ witnessing exists to prevent.
 
 ## Amendment 1 (2026-12-05): an owner identity is always witnessed, and a restored witness is a new one
 
-- **An owner identity is founded only with a witness that holds its founding.** The identifier an
+- **An owner identity is handed out only once a witness holds its founding.** The identifier an
   owner's device founds to own a machine is relied on by that machine for as long as it runs, and an
   unwitnessed log can be forked with nobody positioned to notice. With no witness to name, or none
-  that holds the founding within the wait, no owner identity is made and the answer is
+  that holds the founding within the wait, no owner identity is handed out and the answer is
   `owner_identity_needs_a_witness` (ADR-089 Amendment 1). Other one-relationship identifiers are
   witnessed where a witness can be named, as before.
 - **A restored Identity Agent witnesses with a new key.** Its witnessing key is never carried in a

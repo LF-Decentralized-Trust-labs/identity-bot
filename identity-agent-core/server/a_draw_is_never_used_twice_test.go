@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,8 +14,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
+
 	"identity-agent-core/drivers"
 	"identity-agent-core/drivers/driverfake"
+	"identity-agent-core/endpoint"
 	"identity-agent-core/login"
 	"identity-agent-core/store"
 )
@@ -245,5 +249,119 @@ func TestARefusedDrawSaysWhy(t *testing.T) {
 	err := &errDraw{Code: codeRandomSourceRepeats}
 	if !errors.Is(err, errRandomSourceRepeats) || errors.Is(&errDraw{Code: codeNoRandomBytes}, errRandomSourceRepeats) {
 		t.Fatal("a refused draw does not say which it is")
+	}
+}
+
+// Through the scan routes: an add-contact request signed by one identifier,
+// asking about an address other than the one its signature was checked
+// against, is refused before it is shown and before anything is kept, even
+// where that address names the same identifier. The same request asking about
+// its own address is shown and kept as exactly the identifier that signed.
+func TestAContactRequestIsKeptOnlyAsTheIdentifierThatSignedIt(t *testing.T) {
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	asker, _ := foundedWith(t, agentWithDerivedIdentity(t), nil, 0)
+	r := chi.NewRouter()
+	r.Get("/public/oobi/{aid}", asker.handleOobiServe)
+	serving := httptest.NewServer(r)
+	t.Cleanup(serving.Close)
+	elsewhere := httptest.NewServer(r) // another address, serving what it chooses
+	t.Cleanup(elsewhere.Close)
+	id, _ := asker.DataStore.GetIdentity()
+	seed, err := asker.identitySigningSeed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signerOOBI := serving.URL + "/public/oobi/" + id.AID
+	signed := func(askerOOBI string) []byte {
+		ask, _ := json.Marshal(map[string]any{"v": "ASK1", "t": 2, "asker_oobi": askerOOBI,
+			"signer_oobi": signerOOBI, "asker_alias": "Asker"})
+		sig, err := login.SignAsk(ask, seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := injectSig(ask, sig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	scanner := agentWithIdentityDerivedFrom(t, bytes.Repeat([]byte{0x44}, 64))
+	scanner.EndpointService = endpoint.New(nil, 0)
+	// The scanner's owner has recorded somebody else at the signer's host, so
+	// the signer's key can be read from this computer's loopback, as from any
+	// address on the open internet. Both addresses are reachable: the refusal
+	// below is the request's, not the network's.
+	if err := scanner.DataStore.SaveContact(store.ContactRecord{AID: "EAnotherPersonAtThatHost",
+		OobiURL: serving.URL + "/public/oobi/EAnotherPersonAtThatHost", Status: "accepted",
+		ContactSource: "owner_added", ContactCategory: "general"}); err != nil {
+		t.Fatal(err)
+	}
+	scan := func(path string, body map[string]any, h http.HandlerFunc) *httptest.ResponseRecorder {
+		raw, _ := json.Marshal(body)
+		rec := httptest.NewRecorder()
+		h(rec, httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw)))
+		return rec
+	}
+
+	other := signed(elsewhere.URL + "/public/oobi/" + id.AID)
+	if rec := scan("/api/scan/decode", map[string]any{"url": serveAsk(t, other)}, scanner.handleScanDecode); rec.Code == http.StatusOK {
+		t.Fatalf("a request about another address was shown: %s", rec.Body.String())
+	}
+	if rec := scan("/api/scan/execute", map[string]any{"url": serveAsk(t, other), "approved": true,
+		"ask_digest": askDigest(other)}, scanner.handleScanExecute); rec.Code == http.StatusOK {
+		t.Fatalf("a request about another address was acted on: %s", rec.Body.String())
+	}
+	if c, _ := scanner.DataStore.GetContact(id.AID); c != nil {
+		t.Fatalf("a refused request kept a contact: %+v", c)
+	}
+
+	own := signed(signerOOBI)
+	rec := scan("/api/scan/execute", map[string]any{"url": serveAsk(t, own), "approved": true,
+		"ask_digest": askDigest(own)}, scanner.handleScanExecute)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("the signer's own request was refused: %d %s", rec.Code, rec.Body.String())
+	}
+	var out map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if c, _ := scanner.DataStore.GetContact(id.AID); c == nil || !strings.Contains(rec.Body.String(), id.AID) {
+		t.Fatalf("the signer was not kept as the contact: %v", out)
+	}
+}
+
+// Through the plug-in point on a running core: the identifier MintPairwise
+// makes is published with its key, and the signer it hands out signs one
+// message as that key, refuses a key event, and signs nothing more.
+func TestMintPairwiseHandsOutASignerForItsIdentifier(t *testing.T) {
+	s := adoptingOwner(t)
+	aid, oobi, signer, err := s.MintPairwise("an-add-on")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if aid == "" || !strings.HasSuffix(oobi, aid) {
+		t.Fatalf("minted %q at %q", aid, oobi)
+	}
+	if _, isSeed := any(signer).(interface{ Seed() []byte }); isSeed {
+		t.Fatal("the signer hands out its seed")
+	}
+	if _, err := signer.SignString(`{"v":"KERI10JSON000000_","t":"ixn","d":"E","i":"` + aid + `","s":"1"}`); err == nil {
+		t.Fatal("the signer signed a key event")
+	}
+	sig, err := signer.SignString("a request")
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := s.DataStore.GetEvents(aid)
+	if err != nil || len(events) == 0 {
+		t.Fatalf("the identifier's founding was not kept: %v", err)
+	}
+	verkey, err := login.DecodeVerkey(events[0].PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := login.VerifyString("a request", sig, verkey); err != nil || !ok {
+		t.Fatalf("the signature is not the identifier's: %v", err)
+	}
+	if _, err := signer.SignString("another request"); err == nil {
+		t.Fatal("the signer signed twice")
 	}
 }

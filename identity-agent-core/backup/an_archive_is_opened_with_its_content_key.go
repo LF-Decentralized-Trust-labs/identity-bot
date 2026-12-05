@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"errors"
 	"fmt"
@@ -57,7 +58,11 @@ func SealedSlotOpensWithKey(m Manifest, private []byte) ([]byte, bool) {
 // what the slot held and the bytes it carries. An owner's device runs it to
 // prove the archive opens from the words alone, and then compares the bytes
 // with the ones it holds for the owner identity.
-func OwnerSlotOpenedFromItsBytes(m Manifest, root []byte) (secret, ownerBytes []byte, ok bool) {
+//
+// Where a slot carrying want opens, that slot is the answer, wherever it is in
+// the header; otherwise the first slot that opens, so a caller can say its
+// bytes are not want.
+func OwnerSlotOpenedFromItsBytes(m Manifest, root, want []byte) (secret, ownerBytes []byte, ok bool) {
 	for _, sl := range sealedSlotsOf(m.KeySlots) {
 		if sl.ownerBytes == nil {
 			continue
@@ -68,11 +73,20 @@ func OwnerSlotOpenedFromItsBytes(m Manifest, root []byte) (secret, ownerBytes []
 		}
 		opened, uerr := UnsealBEK(k, sl.eph, sl.wrapped, sl.nonce)
 		wipe(k)
-		if uerr == nil {
+		if uerr != nil {
+			continue
+		}
+		if bytes.Equal(sl.ownerBytes, want) {
+			wipe(secret)
 			return opened, sl.ownerBytes, true
 		}
+		if secret == nil {
+			secret, ownerBytes, ok = opened, sl.ownerBytes, true
+		} else {
+			wipe(opened)
+		}
 	}
-	return nil, nil, false
+	return secret, ownerBytes, ok
 }
 
 // HeaderIsCanonical refuses a header that is not in its one form

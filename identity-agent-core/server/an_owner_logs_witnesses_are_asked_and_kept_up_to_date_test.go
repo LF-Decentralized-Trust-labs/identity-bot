@@ -22,7 +22,11 @@ import (
 	"github.com/go-chi/chi/v5"
 	keri "github.com/grapeid/keri-go"
 
+	"identity-agent-core/backup"
 	"identity-agent-core/drivers"
+	"identity-agent-core/iacrypto"
+	"identity-agent-core/login"
+	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 	"identity-agent-core/witness"
 )
@@ -356,8 +360,59 @@ func TestAnOwnerLogWhoseWitnessHoldsAnotherEventAtAKeptPlaceIsDuplicitous(t *tes
 	}
 }
 
-// An owner identity that would name no witnesses is never made
-// (TestAnOwnerIdentityNeedsAWitness), so none is anchored unconfirmed.
+// An owner identity of the earlier scheme that names no witnesses is
+// anchored, never confirmed (ADR-087 decision 4), and nothing is queued for
+// it. No such identity is made any more (TestAnOwnerIdentityNeedsAWitness),
+// but one made before is still on a device, and still anchors.
+func TestAnOwnerLogNamingNoWitnessesIsAnchoredAndNeverConfirmed(t *testing.T) {
+	s := adoptingOwner(t)
+	s.WitnessService = aWitnessServiceFor(t, s)
+	owner := anOwnerIdentityOfTheEarlierScheme(t, s)
+	if designated, _, err := s.ownerLogWitnessing(owner); err != nil || len(designated) != 0 {
+		t.Fatalf("the owner identity names %v (%v)", designated, err)
+	}
+	ev, err := s.anchorInOwnerLog(owner, aMachine, 0, aMachine)
+	if err != nil || !ev.Written {
+		t.Fatalf("an owner identity naming no witnesses was not anchored: %+v, %v", ev, err)
+	}
+	if got := standingOf(t, s, owner); got != ownerLogAnchored {
+		t.Fatalf("a log naming no witnesses is %s", got)
+	}
+	if hasOwnerLogJob(s) {
+		t.Fatal("a log naming no witnesses was queued for them")
+	}
+}
+
+// anOwnerIdentityOfTheEarlierScheme founds, as a device did before owner
+// identities were made from a draw, an owner identity at the first index of
+// the earlier pool, naming no witnesses, and keeps it as that scheme did.
+func anOwnerIdentityOfTheEarlierScheme(t *testing.T, s *CoreServer) string {
+	t.Helper()
+	root, err := secureenclave.LoadRootSeed(s.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed, _ := backup.DerivePairwiseSeed(root, backup.OwnerIdentityIndexBase, 0)
+	next, _ := backup.DerivePairwiseSeed(root, backup.OwnerIdentityIndexBase, 1)
+	pub := iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey))
+	nextPub := iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(next).Public().(ed25519.PublicKey))
+	icp, err := s.KeriDriver.Incept(drivers.InceptionRequest{PublicKey: pub, NextPublicKey: nextPub,
+		Name: "an-owner-of-the-earlier-scheme", Sign: login.FoundingSigner(seed)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := base64.StdEncoding.DecodeString(icp.RawBytesB64)
+	sig, _ := login.SignString(string(raw), seed)
+	body, _ := json.Marshal(icp.InceptionEvent)
+	if err := s.DataStore.SaveEvent(store.EventRecord{AID: icp.AID, EventType: "icp", EventJSON: string(body),
+		PublicKey: pub, RawBytesB64: icp.RawBytesB64, CesrSignature: sig}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DataStore.RememberMachineOwnerIdentity(icp.AID, backup.OwnerIdentityIndexBase, machineKindIndividual); err != nil {
+		t.Fatal(err)
+	}
+	return icp.AID
+}
 
 // A pass does not end an owner log's job on a witness that holds a log of
 // the same length with another copy's event at its last place: the device's

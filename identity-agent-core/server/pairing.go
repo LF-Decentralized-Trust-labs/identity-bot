@@ -121,6 +121,7 @@ func (s *CoreServer) ownerIdentitySigningSeed(owner store.MachineOwnerIdentity) 
 	if err != nil {
 		return nil, err
 	}
+	defer clear(rootSeed)
 	switch owner.KeyScheme {
 	case 1:
 		key, err := keyderivation.Ed25519Key(rootSeed, keyderivation.MachineOwner, 0, owner.KeyBytes, 0)

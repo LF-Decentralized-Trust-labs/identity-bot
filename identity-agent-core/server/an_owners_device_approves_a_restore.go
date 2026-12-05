@@ -268,7 +268,7 @@ func (s *CoreServer) lookAtARestore(code string) (*restoreLook, *restoreConsent,
 		// words could not open is not approved. Then the header's bytes must
 		// be this owner identity's: a header naming other bytes would be
 		// opened by a key this owner never gave the machine.
-		opened, headerBytes, ok := backup.OwnerSlotOpenedFromItsBytes(m, root)
+		opened, headerBytes, ok := backup.OwnerSlotOpenedFromItsBytes(m, root, owner.KeyBytes)
 		clear(root)
 		if !ok {
 			return look, nil, refusedAs("cannot_open", "no slot opens with the key of the owner bytes it carries")

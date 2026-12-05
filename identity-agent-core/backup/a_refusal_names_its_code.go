@@ -85,8 +85,7 @@ func RefusalCode(err error) string {
 		return CodePassphraseDidNotOpen
 	case errors.As(err, &needs):
 		return CodeNeedsShares
-	case errors.Is(err, ErrWordsDoNotOpen), errors.Is(err, ErrNoSealKeyFromTheseWords),
-		errors.Is(err, ErrSealedToAnOwnerByPosition):
+	case errors.Is(err, ErrWordsDoNotOpen), errors.Is(err, ErrNoSealKeyFromTheseWords):
 		return CodeWordsDoNotOpen
 	case errors.Is(err, ErrPassphraseRequired):
 		return CodePassphraseRequired

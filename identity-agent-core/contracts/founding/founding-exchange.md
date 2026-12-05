@@ -105,7 +105,10 @@ request sends the bytes beside the key, in `backup_seal_owner_bytes_b64`: one
 entry for each key, in its order, each exactly 32 bytes in standard base64 with
 padding, no two the same, and the empty string for a key of the earlier scheme.
 A machine refuses a request whose owner bytes do not go with its keys (400,
-nothing changed). The machine writes each key's bytes in the sealed slot it
+nothing changed). A machine built before this field refuses a request that
+carries it, as it refuses any field it does not know, and an organisation built
+before it checks a redeem's signature over text without it: so the machine or
+organisation is updated before the owner's devices that send it. The machine writes each key's bytes in the sealed slot it
 seals to that key (`owner_bytes_b64`, an archive of `format_version` 2), so a
 restore from the recovery phrase alone makes the key from the bytes in the
 slot, one derivation per slot, and searches nothing.
@@ -120,11 +123,11 @@ owner's BIP39 seed:
   key;
 - public key: X25519 of it with the base point.
 
-No owner identity is minted that way any more. A device that holds one opens
-its machine's archives by its index; a restore from the recovery phrase alone
-does not search for it, and says so (`backup.ErrSealedToAnOwnerByPosition`)
-rather than that the phrase is wrong. A restore refuses an archive with more
-than 64 sealed slots before it tries any.
+No owner identity is minted that way any more. For an archive with a sealed
+slot that carries no bytes, and only then, a restore from the recovery phrase
+alone still tries every index of that range against those slots, so a machine
+founded before owner bytes can still be recovered from the words. A restore
+refuses an archive with more than 64 sealed slots before it tries any.
 
 The same keys open the owner recovery slot of a machine's sealed disk: the
 machine seals that slot's secret to each key in `backup_seal_public_keys_b64`.

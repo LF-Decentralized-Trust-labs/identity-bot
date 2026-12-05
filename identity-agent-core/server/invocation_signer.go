@@ -182,11 +182,22 @@ func (sg *invocationSigner) init() error {
 		if kerr != nil {
 			return fmt.Errorf("invocation signer: %w", kerr)
 		}
+		publicKey := rec.PublicKey
+		if have && rec.Scheme == 0 {
+			// A signer of the earlier scheme signs no more: its key comes from
+			// the root alone, so a device restored from a backup would make the
+			// same key and could sign a second row where the first signed one.
+			// It is kept as an earlier signer, by its public key, and a new
+			// signer from a draw carries on its chain.
+			publicKey = iacrypto.VerkeyQB64(key.Public().(ed25519.PublicKey))
+			clear(key)
+			have = false
+		}
 		if have {
 			sg.aid, sg.key, sg.done = rec.AID, key, true
 			return nil
 		}
-		earlier = append(append(earlier, rec.Earlier...), coretypes.EarlierLogSigner{AID: rec.AID, PublicKey: rec.PublicKey})
+		earlier = append(append(earlier, rec.Earlier...), coretypes.EarlierLogSigner{AID: rec.AID, PublicKey: publicKey})
 		chainStart = rec.ChainStart
 	}
 

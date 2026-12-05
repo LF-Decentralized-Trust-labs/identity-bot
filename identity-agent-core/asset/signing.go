@@ -2,7 +2,6 @@ package asset
 
 import (
 	"crypto/ed25519"
-	"crypto/rand"
 	"fmt"
 
 	"identity-agent-core/backup"
@@ -38,11 +37,9 @@ func (a Asset) HasKey() bool {
 // made.
 func newAssetID(draw func(n int) ([]byte, error)) (string, error) {
 	if draw == nil {
-		draw = func(n int) ([]byte, error) {
-			b := make([]byte, n)
-			_, err := rand.Read(b)
-			return b, err
-		}
+		// An id drawn with no record of the draw could be drawn again: an
+		// asset is made only where draws are recorded.
+		return "", fmt.Errorf("no asset was made: this handler records no draws")
 	}
 	b, err := draw(16)
 	if err != nil {

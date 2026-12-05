@@ -14,8 +14,9 @@ package backup
 // that carries bytes, one derivation. Nothing is searched.
 //
 // An owner identity of the earlier scheme was keyed on a derivation index from OwnerIdentityIndexBase
-// (DeriveOwnerSealKeypair), and its slots carry no bytes. A device that still holds that owner identity
-// opens them by its index; the words alone do not (ErrSealedToAnOwnerByPosition).
+// (DeriveOwnerSealKeypair), and its slots carry no bytes. For an archive with such a slot, and only then,
+// a restore from the words still tries every index of that scheme's range, as it did: a machine founded
+// before owner bytes is recovered from the words when the owner's device is lost.
 
 import (
 	"crypto/sha256"
@@ -107,12 +108,6 @@ func deriveOwnerSealPrivate(rootSeed []byte, index uint32) ([]byte, error) {
 var ErrNoSealKeyFromTheseWords = fmt.Errorf("no key these words give opens a sealed slot of this backup: " +
 	"neither their own key nor the key of an owner identity whose bytes a slot carries")
 
-// ErrSealedToAnOwnerByPosition is that the words opened no slot, and a sealed slot carries no owner bytes:
-// it may be sealed to an owner identity of the earlier scheme, which only a device that still holds that
-// owner identity opens (by its index). The words alone cannot.
-var ErrSealedToAnOwnerByPosition = fmt.Errorf("this backup is sealed to an owner identity of the earlier " +
-	"scheme, whose key the words alone do not find: open it on the device that holds that owner identity")
-
 // sealedSlot is a sealed_x25519_v1 slot, decoded.
 type sealedSlot struct{ eph, wrapped, nonce, ownerBytes []byte }
 
@@ -173,8 +168,10 @@ func SealedSlotKeyFrom(m Manifest, bip39Seed []byte) (pub, ownerBytes []byte, ok
 
 // sealKeyThatOpens finds the key the seed gives that opens a sealed slot: its own key first, which seals
 // an Identity Agent with no owners, and then, for each slot that carries an owner identity's bytes, the
-// key of that owner identity (keyderivation.MachineOwnerSealKey), tried on that slot. It returns that
-// private key, what the slot held, and the slot's owner bytes.
+// key of that owner identity (keyderivation.MachineOwnerSealKey), tried on that slot. Where a slot carries
+// no bytes, the owner key at every index of the earlier scheme's range is tried on those slots, to the end
+// of the range whether or not one opens, so neither the time taken nor the answer says which index did.
+// It returns that private key, what the slot held, and the slot's owner bytes (nil for the earlier scheme).
 func sealKeyThatOpens(seed []byte, slots []KeySlot) (priv, secret, ownerBytes []byte, err error) {
 	sealed := sealedSlotsOf(slots)
 	if len(sealed) == 0 {
@@ -191,10 +188,10 @@ func sealKeyThatOpens(seed []byte, slots []KeySlot) (priv, secret, ownerBytes []
 		return own, secret, nil, nil
 	}
 	wipe(own)
-	byPosition := false
+	var byIndex []sealedSlot
 	for _, sl := range sealed {
 		if sl.ownerBytes == nil {
-			byPosition = true
+			byIndex = append(byIndex, sl)
 			continue
 		}
 		k, _, err := keyderivation.MachineOwnerSealKey(seed, sl.ownerBytes)
@@ -207,8 +204,21 @@ func sealKeyThatOpens(seed []byte, slots []KeySlot) (priv, secret, ownerBytes []
 		}
 		wipe(k)
 	}
-	if byPosition {
-		return nil, nil, nil, ErrSealedToAnOwnerByPosition
+	if len(byIndex) > 0 {
+		for i := uint32(0); i < OwnerIdentityIndexRange; i++ {
+			k, err := deriveOwnerSealPrivate(seed, OwnerIdentityIndexBase+i)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			if opened := openAnySealed(k, byIndex); opened != nil && secret == nil {
+				priv, secret = k, opened
+				continue
+			}
+			wipe(k)
+		}
+		if secret != nil {
+			return priv, secret, nil, nil
+		}
 	}
 	return nil, nil, nil, ErrNoSealKeyFromTheseWords
 }

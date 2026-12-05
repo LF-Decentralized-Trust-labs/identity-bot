@@ -3,6 +3,7 @@ package asset
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/rand"
 	"fmt"
 	"hash/crc32"
 	"regexp"
@@ -22,6 +23,13 @@ func aHandlerWithARoot(t *testing.T) (*Handler, []byte) {
 	h, err := NewHandler(dir, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// As the core wires it, every id drawn through a record of draws; here a
+	// plain draw stands in for one.
+	h.DrawForAnID = func(n int) ([]byte, error) {
+		b := make([]byte, n)
+		_, err := rand.Read(b)
+		return b, err
 	}
 	return h, root
 }

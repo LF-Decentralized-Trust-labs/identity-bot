@@ -163,7 +163,7 @@ func sealedWithOwnerBytes(t *testing.T, root, ownerBytes []byte) []byte {
 // drawn bytes, from the bytes in its header and nothing searched; the header
 // says version 2; one owner identity's key opens only its own machine's
 // archive; and an archive sealed to an owner identity of the earlier scheme
-// answers that the words alone do not find its key, not that they are wrong.
+// is still opened by the words, through that scheme's range of indexes.
 func TestThePhraseAloneFindsTheOwnerKey(t *testing.T) {
 	mnemonic := readIdentityKeyVectors(t).Phrases[0].Mnemonic
 	seed := seedFor(t, mnemonic)
@@ -189,15 +189,24 @@ func TestThePhraseAloneFindsTheOwnerKey(t *testing.T) {
 		t.Fatalf("another root's archive with the same bytes was answered with %v", err)
 	}
 
-	// The earlier scheme: no bytes in the header, nothing searched.
-	_, pubOld, _ := DeriveOwnerSealKeypair(seed, OwnerIdentityIndexBase)
+	// The earlier scheme: no bytes in the header, so the words try that
+	// scheme's range of indexes and still open it, as before owner bytes.
+	_, pubOld, _ := DeriveOwnerSealKeypair(seed, OwnerIdentityIndexBase+7)
 	old := sealedTo(t, pubOld)
-	if _, m, err := OpenArchive(old, OpenRequest{Mnemonic: mnemonic}); !errors.Is(err, ErrSealedToAnOwnerByPosition) {
-		t.Fatalf("an archive sealed by position was answered with %v", err)
-	} else if m != nil && m.FormatVersion != 1 {
+	if _, m, err := OpenArchive(old, OpenRequest{Mnemonic: mnemonic}); err != nil {
+		t.Fatalf("the words alone do not open an archive of the earlier scheme: %v", err)
+	} else if m.FormatVersion != 1 {
 		t.Fatalf("an archive with no owner bytes is format %d, not 1", m.FormatVersion)
 	}
-	privOld, _, _ := DeriveOwnerSealKeypair(seed, OwnerIdentityIndexBase)
+	privPast, err := deriveOwnerSealPrivate(seed, OwnerIdentityIndexBase+OwnerIdentityIndexRange)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubPast, _ := PublicFromPrivate(privPast)
+	if _, _, err := OpenArchive(sealedTo(t, pubPast), OpenRequest{Mnemonic: mnemonic}); !errors.Is(err, ErrNoSealKeyFromTheseWords) {
+		t.Fatalf("an index past the earlier scheme's range was answered with %v", err)
+	}
+	privOld, _, _ := DeriveOwnerSealKeypair(seed, OwnerIdentityIndexBase+7)
 	if _, _, err := OpenArchive(old, OpenRequest{SealPrivateKey: privOld}); err != nil {
 		t.Fatalf("the device that holds the owner identity of the earlier scheme cannot open its archive: %v", err)
 	}
@@ -251,5 +260,53 @@ func TestAnArchiveWithTooManySealedSlotsIsRefused(t *testing.T) {
 	}
 	if _, _, err := OpenArchive(res.Bytes, OpenRequest{Mnemonic: mnemonic}); !errors.Is(err, ErrTooManySealedSlots) {
 		t.Fatalf("an archive with %d sealed slots was answered with %v", len(pubs), err)
+	}
+}
+
+// Where one root opens two slots of a header, an owner's device finds the slot
+// that carries the bytes it holds, wherever it is, and otherwise answers with
+// the first slot that opens, so a caller can say its bytes are not its own.
+func TestAnOwnersSlotIsFoundAmongOthersTheSameRootOpens(t *testing.T) {
+	root := seedFor(t, readIdentityKeyVectors(t).Phrases[0].Mnemonic)
+	first, mine := bytes.Repeat([]byte{0x11}, OwnerBytesLen), bytes.Repeat([]byte{0x22}, OwnerBytesLen)
+	var pubs [][]byte
+	for _, b := range [][]byte{first, mine} {
+		_, pub, err := keyderivation.MachineOwnerSealKey(root, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pubs = append(pubs, pub)
+	}
+	res, err := (&Collector{DataDir: t.TempDir()}).CreateArchive(CollectOptions{Tiers: []string{TierCritical}},
+		ExportRequest{Bundle: &PayloadBundle{Ordered: []PayloadSection{{Name: "test", Data: []byte("data")}}},
+			SealToPublicKeys: pubs, SealToOwnerBytes: [][]byte{first, mine}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, got, ok := OwnerSlotOpenedFromItsBytes(res.Manifest, root, mine); !ok || !bytes.Equal(got, mine) {
+		t.Fatalf("the owner's own slot, second in the header, was not found: %x", got)
+	}
+	if _, got, ok := OwnerSlotOpenedFromItsBytes(res.Manifest, root, bytes.Repeat([]byte{0x33}, OwnerBytesLen)); !ok || !bytes.Equal(got, first) {
+		t.Fatalf("with no slot of its own, the first slot that opens was not answered: %x", got)
+	}
+}
+
+// A header that carries owner bytes but says version 1 is not opened: a
+// reader of version 1 would not know to read them, so this software never
+// writes one.
+func TestAHeaderWithOwnerBytesThatSaysVersionOneIsNotOpened(t *testing.T) {
+	mnemonic := readIdentityKeyVectors(t).Phrases[0].Mnemonic
+	raw := sealedWithOwnerBytes(t, seedFor(t, mnemonic), bytes.Repeat([]byte{0x5a}, OwnerBytesLen))
+	arch, err := DecodeArchive(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arch.Manifest.FormatVersion = formatVersionOne
+	changed, err := EncodeArchive(arch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := OpenArchive(changed, OpenRequest{Mnemonic: mnemonic}); err == nil || !strings.Contains(err.Error(), "never carries them") {
+		t.Fatalf("a version 1 header with owner bytes was answered %v", err)
 	}
 }

@@ -219,8 +219,11 @@ type addContactPayload struct {
 // another's address would otherwise send our details where it chose, and set
 // up a relationship the other never asked for.
 func (p addContactPayload) namesItsSigner() error {
+	// The address asked about is the very address the signature was checked
+	// against, not one that merely ends the same way: a different address
+	// could serve somebody else's log under that name.
 	signer := identifierOfOOBI(p.SignerOOBI)
-	if signer == "" || identifierOfOOBI(p.AskerOOBI) != signer || (p.AskerAID != "" && p.AskerAID != signer) {
+	if signer == "" || p.AskerOOBI != p.SignerOOBI || (p.AskerAID != "" && p.AskerAID != signer) {
 		return fmt.Errorf("this contact request asks for an identifier other than the one that signed it, " +
 			"so it is refused")
 	}
@@ -279,7 +282,9 @@ func (addContactAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map
 		return nil, err
 	}
 	// Foundational layer establishes the baseline transactional/keri contact.
-	contact, _, err := s.EnsureKeriContact(p.AskerOOBI)
+	// Recorded only as the identifier that signed: an address that answers
+	// with another identifier is refused before anything is kept.
+	contact, _, err := s.ensureKeriContactIs(p.AskerOOBI, identifierOfOOBI(p.SignerOOBI))
 	if err != nil {
 		return nil, err
 	}
