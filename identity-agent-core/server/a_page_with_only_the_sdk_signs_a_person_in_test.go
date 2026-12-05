@@ -30,7 +30,7 @@ const aPagesOrigin = "https://portal.example"
 func TestAPageWithOnlyTheSDKSignsAPersonIn(t *testing.T) {
 	w := anOrganisationWithAWebsite(t, asset.EnrollmentPolicy{Mode: asset.EnrollmentOpen})
 	ia := anOrganisationsAgentOnTheOpenInternet(t, w)
-	page := startAPageWithOnlyTheSDK(t, ia.URL, "the-website", aPagesOrigin)
+	page := startAPageWithOnlyTheSDK(t, ia.URL, theWebsite, aPagesOrigin)
 
 	started := page.say(t, "start")
 	token, _ := started["session_token"].(string)
@@ -79,7 +79,7 @@ func TestAPageSignsInToItsOwnOriginOnly(t *testing.T) {
 	w := anOrganisationWithAWebsite(t, asset.EnrollmentPolicy{Mode: asset.EnrollmentOpen})
 	ia := anOrganisationsAgentOnTheOpenInternet(t, w)
 	start := func(origin, body string) (int, string) {
-		req, _ := http.NewRequest("POST", ia.URL+"/api/login/session/the-website", strings.NewReader(body))
+		req, _ := http.NewRequest("POST", ia.URL+"/api/login/session/5eb5172e000000000000000000000001", strings.NewReader(body))
 		if origin != "" {
 			req.Header.Set("Origin", origin)
 		}
@@ -106,7 +106,7 @@ func TestAPageSignsInToItsOwnOriginOnly(t *testing.T) {
 
 	// An asset that names the origin of its website is not signed in to from
 	// another page.
-	a, ok, err := w.org.assetHandler.Store.GetAsset("the-website")
+	a, ok, err := w.org.assetHandler.Store.GetAsset(theWebsite)
 	if err != nil || !ok {
 		t.Fatalf("no asset: %v", err)
 	}
@@ -127,7 +127,7 @@ func TestAPageSignsInToItsOwnOriginOnly(t *testing.T) {
 func TestOnlyTheStarterIsHandedTheAssertion(t *testing.T) {
 	w := anOrganisationWithAWebsite(t, asset.EnrollmentPolicy{Mode: asset.EnrollmentOpen})
 	ia := anOrganisationsAgentOnTheOpenInternet(t, w)
-	req, _ := http.NewRequest("POST", ia.URL+"/api/login/session/the-website", strings.NewReader(`{}`))
+	req, _ := http.NewRequest("POST", ia.URL+"/api/login/session/5eb5172e000000000000000000000001", strings.NewReader(`{}`))
 	req.Header.Set("Origin", aPagesOrigin)
 	var started struct {
 		Token  string `json:"session_token"`
@@ -149,7 +149,7 @@ func TestOnlyTheStarterIsHandedTheAssertion(t *testing.T) {
 		t.Fatal(err)
 	}
 	read := func(secret string) map[string]any {
-		r, _ := http.NewRequest("GET", ia.URL+"/api/login/session/the-website/"+started.Token, nil)
+		r, _ := http.NewRequest("GET", ia.URL+"/api/login/session/5eb5172e000000000000000000000001/"+started.Token, nil)
 		if secret != "" {
 			r.Header.Set("X-Collector-Secret", secret)
 		}

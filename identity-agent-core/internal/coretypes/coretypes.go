@@ -128,12 +128,12 @@ type TB interface {
 // in the data directory as invocation_signer.json.
 type LogSignerRecord struct {
 	AID string `json:"aid"`
-	// Scheme says how the signer's key is made (ADR-089 Amendment 1): 0, the
-	// earlier tree at Index; 1, the key derivation contract's purpose 6 from 32
-	// random bytes kept beside this record in a file no backup carries, so a
-	// restore never brings the key back. Written always.
+	// Scheme says how the signer's key is made (ADR-089 Amendment 1): always
+	// 1, the key derivation contract's purpose 6 from 32 random bytes kept
+	// beside this record in a file no backup carries, so a restore never
+	// brings the key back. Written always, so a record of any other scheme is
+	// refused.
 	Scheme int `json:"scheme"`
-	Index  int `json:"index"`
 	// PublicKey is a scheme 1 signer's Ed25519 key, qb64: the log is checked
 	// against it without the bytes.
 	PublicKey string `json:"public_key,omitempty"`

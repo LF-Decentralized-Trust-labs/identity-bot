@@ -152,7 +152,7 @@ func TestRenamingTheColumnKeepsWhatWasAlreadyThere(t *testing.T) {
 	s := adoptedStore(t)
 	if err := s.SaveAdoptedAgent(AdoptedAgent{
 		AID: "EPAIRWISE", SignsAsAID: "EMACHINEROOT", URL: "http://x",
-		Kind: "individual", OwnerAID: "EOWNER", OwnerIndex: 2000001,
+		Kind: "individual", OwnerAID: "EOWNER",
 	}); err != nil {
 		t.Fatalf("save: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestRenamingTheColumnKeepsWhatWasAlreadyThere(t *testing.T) {
 	if got[0].SignsAsAID != "EMACHINEROOT" {
 		t.Fatalf("what the machine signs as did not survive the rename: %q", got[0].SignsAsAID)
 	}
-	if got[0].OwnerAID != "EOWNER" || got[0].OwnerIndex != 2000001 {
+	if got[0].OwnerAID != "EOWNER" {
 		t.Fatal("the owner identity did not survive, so this machine could never be signed to again")
 	}
 

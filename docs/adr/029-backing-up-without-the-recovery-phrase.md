@@ -153,12 +153,12 @@ The Decision says "the sealing keypair is derived from the same BIP39 seed the p
 ### Decision
 
 - **One key per owner identity.** Where the identity being backed up has owners, the key an owner hands it is derived from the owner's seed and the derivation index of the owner identity that owner minted for that Identity Agent (the identity its owner seal names): HKDF-SHA256 over the seed, salt `identity-agent-backup-seal-salt-v1`, label `identity-agent-backup-seal-owner-v1` followed by the index in four bytes, big endian, used as an X25519 private key. It is never the seed's own key (`identity-agent-backup-seal-v1`) or a utility app's (`identity-agent-backup-seal-app-v1`). One key opens one owned Identity Agent's backups.
-- **Keyed on the index, so the phrase alone finds it** (replaced by Amendment 11 for new owner identities: they are made from random bytes, carried in each sealed slot; the search below remains only for slots that carry none). An owner identity's identifier also depends on the witnesses chosen when it was minted, so a seed cannot give it back; the index it can. Owner identities are minted from a pool whose base index is **2000001**, one index each, never reused, and that base is part of the contract. A restore from the phrase tries the phrase's own key, then the key at every index from 2000001 to 2001024 against every sealed slot. The bound, **1024 indexes**, is far past what one person mints (one per Identity Agent owned, and a fresh one after a founding is given up, a duplicitous owner log or a break-glass replacement), and searching all of it costs about a thousand derivations per sealed slot. A device mints no owner identity and derives no key past it, and a restore refuses an archive with more than 64 sealed slots before it searches, since each slot costs the whole range, so nothing is sealed that a restore cannot find.
+- **Keyed on the index, so the phrase alone finds it** (replaced by Amendment 11: an owner identity is made from random bytes, carried in each sealed slot, and nothing is searched). An owner identity's identifier also depends on the witnesses chosen when it was minted, so a seed cannot give it back; the index it can. Owner identities are minted from a pool whose base index is **2000001**, one index each, never reused, and that base is part of the contract. A restore from the phrase tries the phrase's own key, then the key at every index from 2000001 to 2001024 against every sealed slot. The bound, **1024 indexes**, is far past what one person mints (one per Identity Agent owned, and a fresh one after a founding is given up, a duplicitous owner log or a break-glass replacement), and searching all of it costs about a thousand derivations per sealed slot. A device mints no owner identity and derives no key past it, and a restore refuses an archive with more than 64 sealed slots before it searches, since each slot costs the whole range, so nothing is sealed that a restore cannot find.
 - **The search reveals nothing about which index opened.** It runs to the bound whether or not a key has already opened a slot, and returns only the opened key. A restore that finds no key says that neither the phrase's own key nor an owner key in the searched range opens a slot, never that the phrase is wrong: it cannot tell those apart.
 - **An Identity Agent with no owners is unchanged.** It still seals to, and is opened with, the seed's own key.
 - **An Identity Agent sealed the old way.** An Identity Agent founded before this amendment seals to its owner's own key, and nothing tells that key from any other, so it is not detected. A restore tries the phrase's own key first, so such an archive still opens, and a machine restored from it records the key that opened it and goes on sealing to its owner's own key. The remedy is to found that Identity Agent again, which gives it the key of a fresh owner identity.
 
-Where Amendment 4 records "the restoring owner's key", it is the key this search found. A check that a restore key is none of the Identity Agent's own (`IsOwnBackupSealKey`) counts every owner key in the searched range as its own. The committed vectors are in `identity-agent-core/backup/testdata/seal-owner-vectors.json`, and `identity-agent-core/contracts/founding/founding-exchange.md` states the key for another implementation.
+Where Amendment 4 records "the restoring owner's key", it is the key this search found. A check that a restore key is none of the Identity Agent's own (`IsOwnBackupSealKey`) counts every owner key in the searched range as its own. The committed vectors were in `identity-agent-core/backup/testdata/seal-owner-vectors.json`, and `identity-agent-core/contracts/founding/founding-exchange.md` stated the key for another implementation (both withdrawn by Amendment 11, with the search).
 
 ### Consequences
 
@@ -943,26 +943,31 @@ from 32 random bytes (ADR-089 Amendment 1), not at an index, so no search can fi
   followed by the 32 bytes, used as an X25519 private key (the key derivation contract,
   `MachineOwnerSealKey`).
 - **The machine writes the bytes in each sealed slot's header** (`owner_bytes_b64`). An archive with
-  any such slot is `format_version` 2; one without stays 1, so a reader built before it still reads
-  it, and a reader of 1 meeting 2 says to update. The bytes are random and name nobody; they open
+  any such slot is `format_version` 2; one without (an Identity Agent with no owners) stays 1, and a
+  reader of 1 meeting 2 says to update. The bytes are random and name nobody; they open
   nothing without that owner's root. The archive also carries them beside the keys it is sealed to
   (section `backup_seal_owner_bytes`), so a machine restored onto a fresh store writes them again.
 - **A restore from the words makes one key per slot that carries bytes**, after the words' own key.
-  Only where a slot carries no bytes, as an archive of a machine founded before this amendment does,
-  does it still try Amendment 5's range of indexes against those slots, so such a machine is still
-  recovered from the words when the owner's device is lost.
+  Nothing is searched: a slot that carries no bytes is opened from the words only by their own key.
+- **An owner's key comes with its bytes.** A machine being founded, and an organisation an owner
+  joins, refuses an owner's seal key sent without the bytes of its owner identity: without them in
+  each header, the owner's words alone could not open the machine's backups.
 - **An owner's device checking a restore opens the archive as the words alone would**, from the
   header's bytes, and then requires them to be the bytes of the owner identity it holds for that
   machine. A header naming other bytes is refused with `header_names_other_owner_bytes`.
-- **The disk's recovery record** is `identity-agent-owner-recovery-v2` where any owner has bytes:
-  every entry, padding included, carries 32 bytes, its owner identity's or random ones.
+- **The disk's recovery record** is `identity-agent-owner-recovery-v2`: every entry, padding
+  included, carries 32 bytes, its owner identity's or random ones. The `-v1` record is no longer
+  written or recognised.
 - **A key is recognised as this device's own** (`isOwnBackupSealKey`) from the owner identities the
   device holds, not from a range of indexes.
 
-Amendment 5's search now runs only for slots that carry no bytes. No new owner identity is made at
-an index, so no new archive needs it.
+Amendment 5's search, its vectors and its key are withdrawn.
+
+**State from before this amendment is not supported.** An archive, a disk recovery record or an
+owner identity made under Amendment 5 is not read: no released adopter depends on one, so nothing is
+kept for it. An Identity Agent founded before this amendment is founded again.
 
 ### Consequences
 
-A restore from the words alone costs one derivation per sealed slot that carries bytes, and the
-search of Amendment 5 only for an archive written before this amendment.
+A restore from the words alone costs one derivation per sealed slot that carries bytes, and nothing
+is searched.

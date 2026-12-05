@@ -372,12 +372,13 @@ func (s *CoreServer) handlePairingPrepare(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	// 4b. The owner bytes, where given, go one with each key (ADR-089
-	// Amendment 1). The owner's word is enough for them: the machine cannot
+	// 4b. The owner bytes go one with each key (ADR-089 Amendment 1): without
+	// them in each archive's header, the owner's words alone could not open
+	// this machine's backups. The owner's word is enough for them: the machine cannot
 	// check that they make the key, which needs the owner's root; they are in
 	// the text the claimer signs; and wrong bytes harm only that owner's own
 	// recovery from the words, never anybody else.
-	if err := backup.CheckSealOwnerBytes(req.BackupSealPublicKeysB64, req.BackupSealOwnerBytesB64); err != nil {
+	if err := backup.CheckOwnersSealKeys(req.BackupSealPublicKeysB64, req.BackupSealOwnerBytesB64); err != nil {
 		writeError(w, http.StatusBadRequest, "The owner bytes cannot be read", err.Error())
 		return
 	}

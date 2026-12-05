@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -138,7 +139,11 @@ func TestAControllerCannotSendAsTheOwnerByDIDComm(t *testing.T) {
 	if err := store.RecordAFixtureIdentity(ds, store.IdentityState{AID: "Etheidentity", PublicKey: "Dkey"}); err != nil {
 		t.Fatalf("identity: %v", err)
 	}
-	if err := ds.RememberMachineOwnerIdentity("Eowner-of-a-machine", 3, ""); err != nil {
+	drawn := bytes.Repeat([]byte{3}, store.DrawnSize)
+	if err := ds.RecordDraw(8, drawn); err != nil {
+		t.Fatalf("draw: %v", err)
+	}
+	if err := ds.RememberDrawnMachineOwnerIdentity("Eowner-of-a-machine", drawn, ""); err != nil {
 		t.Fatalf("machine owner: %v", err)
 	}
 	asController := func(body string) *httptest.ResponseRecorder {

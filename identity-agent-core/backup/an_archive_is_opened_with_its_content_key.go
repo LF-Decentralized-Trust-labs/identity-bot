@@ -45,13 +45,6 @@ func OpenArchiveWithContentKey(arch *ArchiveFile, key []byte) (*PayloadBundle, e
 	return decryptBody(key, arch)
 }
 
-// SealedSlotOpensWithKey opens an archive's sealed slots with one owner seal
-// private key and answers the content key a slot holds, for an owner's device.
-func SealedSlotOpensWithKey(m Manifest, private []byte) ([]byte, bool) {
-	secret := openAnySealed(private, sealedSlotsOf(m.KeySlots))
-	return secret, secret != nil
-}
-
 // OwnerSlotOpenedFromItsBytes opens a sealed slot as a device with only the
 // owner's root would: for each slot that carries an owner identity's bytes,
 // the key made from the root and THOSE bytes, tried on that slot. It returns

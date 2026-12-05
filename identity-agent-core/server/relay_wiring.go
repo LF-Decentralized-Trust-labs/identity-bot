@@ -17,7 +17,6 @@ import (
 
 	"github.com/LF-Decentralized-Trust-labs/identity-bot/identity-agent-core/relayproto"
 
-	"identity-agent-core/backup"
 	"identity-agent-core/internal/backoff"
 	"identity-agent-core/keyderivation"
 	"identity-agent-core/recovery"
@@ -267,16 +266,11 @@ func sameRelay(a, b string) bool {
 	return ea == nil && eb == nil && fa == fb
 }
 
-// relayEnrolmentSeed re-derives the seed of a recorded enrolment's key, by the
-// scheme it was made under. Nothing about it is stored but what the record
+// relayEnrolmentSeed re-derives the seed of a recorded enrolment's key, made
+// by the key derivation contract (scheme 1). Nothing about it is stored but what the record
 // says it was made from.
 func relayEnrolmentSeed(rootSeed []byte, stored *storedRelayEnrollment) ([]byte, error) {
 	switch stored.Scheme {
-	case 0:
-		if stored.RelationshipIndex <= 0 {
-			return nil, fmt.Errorf("the %s enrolment record names neither a scheme nor an index", stored.AID)
-		}
-		return backup.DerivePairwiseSeed(rootSeed, stored.RelationshipIndex, 0)
 	case 1:
 		var context []byte
 		switch keyderivation.Purpose(stored.Purpose) {

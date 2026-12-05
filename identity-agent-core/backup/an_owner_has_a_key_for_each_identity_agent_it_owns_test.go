@@ -2,123 +2,30 @@ package backup
 
 import (
 	"bytes"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 
-	"identity-agent-core/internal/contractcheck"
 	"identity-agent-core/keyderivation"
 )
 
-const ownerSealVectorsPath = "testdata/seal-owner-vectors.json"
-
-type ownerSealVectorKey struct {
-	Index      int    `json:"index"`
-	PrivateHex string `json:"private_hex"`
-	PublicHex  string `json:"public_hex"`
-}
-
-type ownerSealVectors struct {
-	Note           string               `json:"note"`
-	Salt           string               `json:"salt"`
-	Info           string               `json:"info"`
-	IndexBase      int                  `json:"index_base"`
-	IndexRange     int                  `json:"index_range"`
-	Mnemonic       string               `json:"mnemonic"`
-	BIP39SeedHex   string               `json:"bip39_seed_hex"`
-	OwnPublicHex   string               `json:"own_public_hex"`
-	OwnerKeys      []ownerSealVectorKey `json:"owner_keys"`
-	RefusedIndexes []int                `json:"refused_indexes"`
-}
-
-func computeOwnerSealVectors(mnemonic string) (ownerSealVectors, error) {
-	out := ownerSealVectors{
-		Note: "The key an owner opens one owned Identity Agent's backups with. private = HKDF-SHA256(ikm=bip39 seed, " +
-			"salt, info | the owner identity's derivation index in 4 bytes big endian), 32 bytes, as an X25519 private key; " +
-			"public = X25519 of it. This is the earlier scheme: indexes run from index_base, index_range of them; an index " +
-			"outside them is refused. An owner identity made since is made from 32 random bytes and its key from them " +
-			"(contracts/key-derivation, the machine owner's seal key). own_public_hex is the seed's own key (salt, info identity-agent-backup-seal-v1, no index), which " +
-			"no owner key equals. No client in this repository derives this key in another language: a phone runs this core.",
-		Salt:       SealSaltV1,
-		Info:       SealOwnerInfoV1,
-		IndexBase:  OwnerIdentityIndexBase,
-		IndexRange: OwnerIdentityIndexRange,
-		Mnemonic:   mnemonic,
-	}
-	seed, err := MnemonicToBIP39Seed(mnemonic, "")
-	if err != nil {
-		return out, err
-	}
-	out.BIP39SeedHex = hex.EncodeToString(seed)
-	_, own, err := DeriveSealKeypair(seed)
-	if err != nil {
-		return out, err
-	}
-	out.OwnPublicHex = hex.EncodeToString(own)
-	for _, idx := range []int{OwnerIdentityIndexBase, OwnerIdentityIndexBase + 1, OwnerIdentityIndexBase + OwnerIdentityIndexRange - 1} {
-		priv, pub, err := DeriveOwnerSealKeypair(seed, idx)
-		if err != nil {
-			return out, err
-		}
-		out.OwnerKeys = append(out.OwnerKeys, ownerSealVectorKey{idx, hex.EncodeToString(priv), hex.EncodeToString(pub)})
-	}
-	out.RefusedIndexes = []int{OwnerIdentityIndexBase - 1, OwnerIdentityIndexBase + OwnerIdentityIndexRange}
-	return out, nil
-}
-
-// The committed vectors hold, and an independent implementation written from
-// their note agrees.
-func TestOwnerSealKeyVectorsHold(t *testing.T) {
-	got, err := computeOwnerSealVectors(readIdentityKeyVectors(t).Phrases[0].Mnemonic)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := json.MarshalIndent(got, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	out = append(out, '\n')
-	if contractcheck.Writing(t) {
-		if err := os.WriteFile(ownerSealVectorsPath, out, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	committed, err := os.ReadFile(ownerSealVectorsPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(out, committed) {
-		t.Fatalf("%s is not what this core derives:\n%s", ownerSealVectorsPath, out)
-	}
-	contractcheck.IndependentlyWith(t, "../contracts/check_owner_seal_key_vectors.py", ownerSealVectorsPath)
-}
-
 // Each owner identity has a key of its own, never the owner's own key or a
-// utility app's, and an index outside the searched ones gets no key at all.
+// utility app's: two owner identities' bytes make two keys from one root.
 func TestEachOwnerIdentityHasItsOwnKey(t *testing.T) {
 	seed := seedFor(t, readIdentityKeyVectors(t).Phrases[0].Mnemonic)
 	_, own, _ := DeriveSealKeypair(seed)
 	_, app, _ := DeriveAppSealKeypair(seed, "EExampleAppAID0000000000000000000000000000", 1)
-	_, a, err := DeriveOwnerSealKeypair(seed, OwnerIdentityIndexBase)
+	_, a, err := keyderivation.MachineOwnerSealKey(seed, bytes.Repeat([]byte{0xa1}, OwnerBytesLen))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, b, err := DeriveOwnerSealKeypair(seed, OwnerIdentityIndexBase+1)
+	_, b, err := keyderivation.MachineOwnerSealKey(seed, bytes.Repeat([]byte{0xb2}, OwnerBytesLen))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, k := range map[string][]byte{"the next owner identity's": b, "the owner's own": own, "a utility app's": app} {
 		if bytes.Equal(a, k) {
 			t.Fatalf("an owner identity's key is %s key", name)
-		}
-	}
-	for _, idx := range []int{0, 1, OwnerIdentityIndexBase - 1, OwnerIdentityIndexBase + OwnerIdentityIndexRange} {
-		if _, _, err := DeriveOwnerSealKeypair(seed, idx); !errors.Is(err, ErrOwnerIndexOutOfBound) {
-			t.Fatalf("index %d, outside what a restore searches, gave a key (%v)", idx, err)
 		}
 	}
 }
@@ -162,8 +69,7 @@ func sealedWithOwnerBytes(t *testing.T, root, ownerBytes []byte) []byte {
 // The phrase alone opens an archive sealed to an owner identity made from
 // drawn bytes, from the bytes in its header and nothing searched; the header
 // says version 2; one owner identity's key opens only its own machine's
-// archive; and an archive sealed to an owner identity of the earlier scheme
-// is still opened by the words, through that scheme's range of indexes.
+// archive; and a slot whose header carries no bytes is not searched for.
 func TestThePhraseAloneFindsTheOwnerKey(t *testing.T) {
 	mnemonic := readIdentityKeyVectors(t).Phrases[0].Mnemonic
 	seed := seedFor(t, mnemonic)
@@ -189,26 +95,17 @@ func TestThePhraseAloneFindsTheOwnerKey(t *testing.T) {
 		t.Fatalf("another root's archive with the same bytes was answered with %v", err)
 	}
 
-	// The earlier scheme: no bytes in the header, so the words try that
-	// scheme's range of indexes and still open it, as before owner bytes.
-	_, pubOld, _ := DeriveOwnerSealKeypair(seed, OwnerIdentityIndexBase+7)
-	old := sealedTo(t, pubOld)
-	if _, m, err := OpenArchive(old, OpenRequest{Mnemonic: mnemonic}); err != nil {
-		t.Fatalf("the words alone do not open an archive of the earlier scheme: %v", err)
-	} else if m.FormatVersion != 1 {
-		t.Fatalf("an archive with no owner bytes is format %d, not 1", m.FormatVersion)
+	// A slot sealed to an owner key with no bytes in the header is not opened
+	// by the words: nothing in the header says which owner identity's key it
+	// is, and nothing is searched for it. The device that holds the key still
+	// opens it.
+	_, pubNoBytes, _ := keyderivation.MachineOwnerSealKey(seed, bytesB)
+	noBytes := sealedTo(t, pubNoBytes)
+	if _, _, err := OpenArchive(noBytes, OpenRequest{Mnemonic: mnemonic}); !errors.Is(err, ErrNoSealKeyFromTheseWords) {
+		t.Fatalf("a slot with no owner bytes was answered with %v", err)
 	}
-	privPast, err := deriveOwnerSealPrivate(seed, OwnerIdentityIndexBase+OwnerIdentityIndexRange)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pubPast, _ := PublicFromPrivate(privPast)
-	if _, _, err := OpenArchive(sealedTo(t, pubPast), OpenRequest{Mnemonic: mnemonic}); !errors.Is(err, ErrNoSealKeyFromTheseWords) {
-		t.Fatalf("an index past the earlier scheme's range was answered with %v", err)
-	}
-	privOld, _, _ := DeriveOwnerSealKeypair(seed, OwnerIdentityIndexBase+7)
-	if _, _, err := OpenArchive(old, OpenRequest{SealPrivateKey: privOld}); err != nil {
-		t.Fatalf("the device that holds the owner identity of the earlier scheme cannot open its archive: %v", err)
+	if _, _, err := OpenArchive(noBytes, OpenRequest{SealPrivateKey: privB}); err != nil {
+		t.Fatalf("the key a slot is sealed to does not open it: %v", err)
 	}
 }
 
@@ -228,7 +125,7 @@ func TestOwnerBytesGoOneWithEachKey(t *testing.T) {
 		}
 	}
 	if err := CheckSealOwnerBytes([]string{k, k}, []string{b, ""}); err != nil {
-		t.Fatalf("an owner of the earlier scheme beside one with bytes was refused: %v", err)
+		t.Fatalf("a key with no owner bytes beside one with bytes was refused: %v", err)
 	}
 	if err := CheckSealOwnerBytes([]string{k}, nil); err != nil {
 		t.Fatal(err)

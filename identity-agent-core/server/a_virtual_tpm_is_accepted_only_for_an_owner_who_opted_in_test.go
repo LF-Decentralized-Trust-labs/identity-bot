@@ -37,7 +37,7 @@ func aVirtualTPMWorld(t *testing.T, class string, identity func(*asset.Installed
 		}
 		return inner(ev, ch, credKey, now, allowVirtual)
 	}
-	a, _, _ := iw.org.assetHandler.Store.GetAsset("the-website")
+	a, _, _ := iw.org.assetHandler.Store.GetAsset(theWebsite)
 	identity(&a.InstalledApp)
 	if err := iw.org.assetHandler.Store.UpsertAsset(a); err != nil {
 		t.Fatal(err)
@@ -47,7 +47,7 @@ func aVirtualTPMWorld(t *testing.T, class string, identity func(*asset.Installed
 
 func TestAVirtualTPMKeyIsAcceptedAndRecordedAsVirtualOnlyForAnOwnerWhoOptedIn(t *testing.T) {
 	w := aVirtualTPMWorld(t, secureenclave.TPMClassVirtual, func(i *asset.InstalledAppIdentity) { i.TPMKeys, i.VirtualTPMKeys = true, true })
-	f, err := w.org.verifyInstalledAppKey("the-website", w.key, w.proof(), time.Now())
+	f, err := w.org.verifyInstalledAppKey(theWebsite, w.key, w.proof(), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestAVirtualTPMKeyIsAcceptedAndRecordedAsVirtualOnlyForAnOwnerWhoOptedIn(t 
 
 func TestAVirtualTPMKeyIsRefusedInPlainWordsWhenTheOwnerOnlyAcceptedPhysicalChips(t *testing.T) {
 	w := aVirtualTPMWorld(t, secureenclave.TPMClassVirtual, func(i *asset.InstalledAppIdentity) { i.TPMKeys = true })
-	_, err := w.org.verifyInstalledAppKey("the-website", w.key, w.proof(), time.Now())
+	_, err := w.org.verifyInstalledAppKey(theWebsite, w.key, w.proof(), time.Now())
 	if err == nil || err.Error() != errVirtualTPM.Error() {
 		t.Fatalf("refusal = %v", err)
 	}
@@ -76,7 +76,7 @@ func TestAVirtualTPMKeyIsRefusedInPlainWordsWhenTheOwnerOnlyAcceptedPhysicalChip
 // virtual_tpm_keys alone is not tpm_keys: a stored identity that names only it accepts no TPM.
 func TestTheVirtualOptInAloneAcceptsNoTPMAtAll(t *testing.T) {
 	w := aVirtualTPMWorld(t, secureenclave.TPMClassVirtual, func(i *asset.InstalledAppIdentity) { i.VirtualTPMKeys = true })
-	_, err := w.org.verifyInstalledAppKey("the-website", w.key, w.proof(), time.Now())
+	_, err := w.org.verifyInstalledAppKey(theWebsite, w.key, w.proof(), time.Now())
 	if err == nil || err.Error() != errTPMKeysNotAllowed.Error() {
 		t.Fatalf("refusal = %v", err)
 	}
@@ -92,22 +92,22 @@ func TestAVirtualProofTheVerifierLetThroughIsStillRefusedForAnOwnerWhoDidNotOptI
 	verifyTPMInstalledKey = func(ev, ch, credKey []byte, now time.Time, allowVirtual bool) (*secureenclave.InstalledAppKeyFacts, error) {
 		return w.said, nil // a verifier that ignores the owner
 	}
-	if _, err := w.org.verifyInstalledAppKey("the-website", w.key, w.proof(), time.Now()); err == nil || err.Error() != errVirtualTPM.Error() {
+	if _, err := w.org.verifyInstalledAppKey(theWebsite, w.key, w.proof(), time.Now()); err == nil || err.Error() != errVirtualTPM.Error() {
 		t.Fatalf("a virtual proof was kept for an owner who did not opt in: %v", err)
 	}
 	// And a class this build has never heard of is not kept either, opted in or not.
 	w.said.EKIssuer.Class = "cloud-ish"
-	a, _, _ := w.org.assetHandler.Store.GetAsset("the-website")
+	a, _, _ := w.org.assetHandler.Store.GetAsset(theWebsite)
 	a.InstalledApp.VirtualTPMKeys = true
 	_ = w.org.assetHandler.Store.UpsertAsset(a)
-	if _, err := w.org.verifyInstalledAppKey("the-website", w.key, w.proof(), time.Now()); err == nil {
+	if _, err := w.org.verifyInstalledAppKey(theWebsite, w.key, w.proof(), time.Now()); err == nil {
 		t.Fatal("an unknown class was kept")
 	}
 }
 
 func TestAPhysicalChipStillSaysPhysicalForAnOwnerWhoOptedInToVirtual(t *testing.T) {
 	w := aVirtualTPMWorld(t, secureenclave.TPMClassPhysical, func(i *asset.InstalledAppIdentity) { i.TPMKeys, i.VirtualTPMKeys = true, true })
-	f, err := w.org.verifyInstalledAppKey("the-website", w.key, w.proof(), time.Now())
+	f, err := w.org.verifyInstalledAppKey(theWebsite, w.key, w.proof(), time.Now())
 	if err != nil || f.EKClass != secureenclave.TPMClassPhysical {
 		t.Fatalf("%+v %v", f, err)
 	}
@@ -134,8 +134,8 @@ func TestTheCredentialExchangeIsToldVirtualIsAllowedOnlyForAnOwnerWhoOptedIn(t *
 				got = append(got, allowVirtual)
 				return &secureenclave.TPMCredential{}, nil
 			}
-			ask, _ := w.org.beginInstalledAppKey(anAppsRequest("the-website", nil), "", "the-website")
-			_, err := w.org.makeInstalledAppKeyCredential(anAppsRequest("the-website", nil), "", "the-website", ask.ID, TPMCredentialRequest{})
+			ask, _ := w.org.beginInstalledAppKey(anAppsRequest(theWebsite, nil), "", theWebsite)
+			_, err := w.org.makeInstalledAppKeyCredential(anAppsRequest(theWebsite, nil), "", theWebsite, ask.ID, TPMCredentialRequest{})
 			if tc.name == "virtual only, stored that way" {
 				if err == nil || len(got) != 0 {
 					t.Fatalf("a credential was made though tpm_keys is off: %v %v", err, got)
@@ -164,7 +164,7 @@ func TestTheOwnerSeesTheClassOfEachKeyAndIsWarnedAboutAVirtualOne(t *testing.T) 
 		router := chi.NewRouter()
 		router.Get("/assets/{id}/app-key-grants", w.org.handleListAppKeyGrants)
 		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequest("GET", "/assets/the-website/app-key-grants", nil))
+		router.ServeHTTP(rec, httptest.NewRequest("GET", "/assets/5eb5172e000000000000000000000001/app-key-grants", nil))
 		var listed []appKeyGrantView
 		if err := json.Unmarshal(rec.Body.Bytes(), &listed); err != nil || len(listed) != 1 {
 			t.Fatalf("%s", rec.Body.String())

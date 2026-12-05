@@ -196,7 +196,7 @@ type signerRedeemRequest struct {
 	// BackupSealOwnerBytesB64 are the 32 bytes of the owner identity
 	// BackupSealPublicKeyB64 belongs to, which the organisation writes in each
 	// archive's header so the owner's recovery words alone find the key.
-	// Absent for an owner identity of the earlier scheme.
+	// Sent whenever BackupSealPublicKeyB64 is.
 	BackupSealOwnerBytesB64 string `json:"backup_seal_owner_bytes_b64,omitempty"`
 	// MachineOwnerAID is the identity this owner will claim a rented
 	// machine with, minted while they were here rather than at the moment
@@ -470,11 +470,11 @@ func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance) (SignerAccepted, e
 	// owner's root); they are covered by the owner's signature over the redeem,
 	// and a wrong value harms only that owner's own recovery, so the owner's
 	// word is enough here.
-	if a.BackupSealOwnerBytesB64 != "" {
-		if a.BackupSealPublicKeyB64 == "" {
-			return SignerAccepted{}, fmt.Errorf("%w: owner bytes were sent with no seal key for them to go with", ErrRedeemMalformed)
-		}
-		if err := backup.CheckSealOwnerBytes([]string{a.BackupSealPublicKeyB64}, []string{a.BackupSealOwnerBytesB64}); err != nil {
+	if a.BackupSealOwnerBytesB64 != "" && a.BackupSealPublicKeyB64 == "" {
+		return SignerAccepted{}, fmt.Errorf("%w: owner bytes were sent with no seal key for them to go with", ErrRedeemMalformed)
+	}
+	if a.BackupSealPublicKeyB64 != "" {
+		if err := backup.CheckOwnersSealKeys([]string{a.BackupSealPublicKeyB64}, []string{a.BackupSealOwnerBytesB64}); err != nil {
 			return SignerAccepted{}, fmt.Errorf("%w: %v", ErrRedeemMalformed, err)
 		}
 	}
@@ -575,11 +575,7 @@ func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance) (SignerAccepted, e
 	// organisation that cannot back up is a real problem — its signing seed
 	// exists in exactly one place and the founder has no copy of it.
 	if a.BackupSealPublicKeyB64 != "" {
-		var ownerBytes []string
-		if a.BackupSealOwnerBytesB64 != "" {
-			ownerBytes = []string{a.BackupSealOwnerBytesB64}
-		}
-		if err := s.recordBackupSealKeys([]string{a.BackupSealPublicKeyB64}, ownerBytes); err != nil {
+		if err := s.recordBackupSealKeys([]string{a.BackupSealPublicKeyB64}, []string{a.BackupSealOwnerBytesB64}); err != nil {
 			log.Printf("[signer] WARNING: the owner was sealed but their recovery key was refused (%v) — this organisation cannot write a backup anybody can open", err)
 		}
 	} else {

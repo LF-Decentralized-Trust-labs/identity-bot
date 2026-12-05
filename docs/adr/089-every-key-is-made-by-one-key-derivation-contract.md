@@ -122,23 +122,27 @@ generator is broken, gives two relationships one key just as surely as a counter
    founding in time, the record of its bytes stays, so they are never drawn again, and the identity is
    never handed out. Either way the answer is `owner_identity_needs_a_witness`.
 9. **An owner identity's 32 bytes travel with its sealing key.** The founding claim and the request
-   to add a signer carry them beside the key (`backup_seal_owner_bytes_b64`), in the signed text
-   only where sent. The machine writes them in each sealed slot of its archives (ADR-029 Amendment
-   11) and in its disk's recovery record.
+   to add a signer carry them beside the key (`backup_seal_owner_bytes_b64`), in the signed text,
+   and a key sent without them is refused. The machine writes them in each sealed slot of its
+   archives (ADR-029 Amendment 11) and in its disk's recovery record.
 10. **The witnessing key and the log signer's key are never carried in a backup.** A restored
     Identity Agent makes both again from new bytes. The log signer's record, carried, names every
     earlier signer by its public key, so the rows they signed are still checked; a record that cannot
-    be read is refused, never written over. A log signer of the earlier scheme, whose key the root
-    alone makes and so a restore would make again, signs no more: at its next row it is kept as an
-    earlier signer and a new one is made from a draw.
+    be read is refused, never written over.
 11. **An identifier made for one use stays one use.** The identifier an add-contact request is
     signed with, and the one a linked-in add-on asks for, keep no bytes. The add-on is given a signer
     that signs one message, never a key event, and then forgets the key; no seed leaves the core.
 12. **An add-contact request must ask for the identifier that signed it.** Approving one sends this
     Identity Agent's details to the address it names, so a request naming another's address is refused
     before it is shown.
-13. **No index is handed out on the earlier tree's pools any more.** Rows made there are read and
-    signed for as they were (decision 9).
+13. **No index is handed out on the earlier tree's pools any more, and nothing made there is read.**
+    A contact, asset, URL relay enrolment, witnessing key, log signer or owner identity made at an
+    index (scheme 0) is refused where its key would be made, and an archive sealed to an owner
+    identity of that kind is not searched for (ADR-029 Amendment 11).
+14. **State from before this amendment is not supported.** No released adopter depends on it, so
+    nothing is kept to read it: an Identity Agent that holds such state is founded again. Sign-in
+    relationships, which an earlier change moved to the contract, are the one exception: one made
+    before that change is still read at its index.
 
 ### Consequences and limits
 

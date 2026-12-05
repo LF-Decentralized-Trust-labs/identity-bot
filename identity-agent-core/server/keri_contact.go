@@ -380,22 +380,16 @@ func (s *CoreServer) saveKeepingTheIdentifier(contact store.ContactRecord) (stor
 }
 
 // contactSigningSeed re-derives the seed of our own identifier's key with a
-// contact, by the scheme its row was made under: purpose 1 from the row's 32
-// bytes, or the earlier tree at the row's index. Generation 0, the founding key.
+// contact: purpose 1 of the key derivation contract from the row's 32 bytes
+// (scheme 1). Generation 0, the founding key.
 func contactSigningSeed(root []byte, c store.ContactRecord) ([]byte, error) {
-	switch c.KeyScheme {
-	case 1:
-		key, err := keyderivation.Ed25519Key(root, keyderivation.Contact, 0, c.KeyBytes, 0)
-		if err != nil {
-			return nil, fmt.Errorf("make our key with %s: %w", c.AID, err)
-		}
-		defer clear(key)
-		return append([]byte(nil), key.Seed()...), nil
-	case 0:
-		if c.RelationshipIndex <= 0 {
-			return nil, fmt.Errorf("our identifier with %s is kept with neither bytes nor an index", c.AID)
-		}
-		return backup.DerivePairwiseSeed(root, c.RelationshipIndex, 0)
+	if c.KeyScheme != 1 {
+		return nil, fmt.Errorf("our identifier with %s is of key scheme %d, which this build does not know", c.AID, c.KeyScheme)
 	}
-	return nil, fmt.Errorf("our identifier with %s is of key scheme %d, which this build does not know", c.AID, c.KeyScheme)
+	key, err := keyderivation.Ed25519Key(root, keyderivation.Contact, 0, c.KeyBytes, 0)
+	if err != nil {
+		return nil, fmt.Errorf("make our key with %s: %w", c.AID, err)
+	}
+	defer clear(key)
+	return append([]byte(nil), key.Seed()...), nil
 }

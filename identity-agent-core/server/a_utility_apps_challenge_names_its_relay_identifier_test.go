@@ -15,12 +15,12 @@ const aRelayID = "EPK79TkurF8S2rezG3Z8dUiUYkEuYy_9_kZOSBi5HSqI"
 // what the challenge is signed for, in the text the signature covers.
 func TestTheChallengeIsSignedForTheRelayIdentifierRecordedForTheApp(t *testing.T) {
 	w := anAppOffering(t, []string{"browser"}, nil)
-	a, _, _ := w.org.assetHandler.Store.GetAsset("the-website")
+	a, _, _ := w.org.assetHandler.Store.GetAsset(theWebsite)
 	a.RelayID = aRelayID
 	if err := w.org.assetHandler.Store.UpsertAsset(a); err != nil {
 		t.Fatal(err)
 	}
-	token, _, code, msg := w.org.createSignedAssetChallenge("the-website", "https://portal.example", "", nil, aBrowserKey, "browser", w.srv.URL, false)
+	token, _, code, msg := w.org.createSignedAssetChallenge(theWebsite, "https://portal.example", "", nil, aBrowserKey, "browser", w.srv.URL, false)
 	if code != 0 {
 		t.Fatalf("no challenge: %d %s", code, msg)
 	}
@@ -37,7 +37,7 @@ func TestTheChallengeIsSignedForTheRelayIdentifierRecordedForTheApp(t *testing.T
 // challenge that names none.
 func TestAnAppWithNoRecordedRelayIdentifierKeepsItsChallenge(t *testing.T) {
 	w := anAppOffering(t, []string{"browser"}, nil)
-	token, _, code, msg := w.org.createSignedAssetChallenge("the-website", "https://portal.example", "", nil, aBrowserKey, "browser", w.srv.URL, false)
+	token, _, code, msg := w.org.createSignedAssetChallenge(theWebsite, "https://portal.example", "", nil, aBrowserKey, "browser", w.srv.URL, false)
 	if code != 0 {
 		t.Fatalf("no challenge: %d %s", code, msg)
 	}
@@ -51,12 +51,12 @@ func TestAnAppWithNoRecordedRelayIdentifierKeepsItsChallenge(t *testing.T) {
 // know where a session it approved lives.
 func TestTheChallengeIsSignedForTheBackEndRecordedForTheApp(t *testing.T) {
 	w := anAppOffering(t, []string{"browser"}, nil)
-	a, _, _ := w.org.assetHandler.Store.GetAsset("the-website")
+	a, _, _ := w.org.assetHandler.Store.GetAsset(theWebsite)
 	a.RelayID, a.BackEnd = aRelayID, "https://tasks.example.com"
 	if err := w.org.assetHandler.Store.UpsertAsset(a); err != nil {
 		t.Fatal(err)
 	}
-	token, _, code, msg := w.org.createSignedAssetChallenge("the-website", "https://portal.example", "", nil, aBrowserKey, "browser", w.srv.URL, false)
+	token, _, code, msg := w.org.createSignedAssetChallenge(theWebsite, "https://portal.example", "", nil, aBrowserKey, "browser", w.srv.URL, false)
 	if code != 0 {
 		t.Fatalf("no challenge: %d %s", code, msg)
 	}
@@ -69,7 +69,7 @@ func TestTheChallengeIsSignedForTheBackEndRecordedForTheApp(t *testing.T) {
 
 func TestAnAppWithNoRecordedBackEndKeepsItsChallenge(t *testing.T) {
 	w := anAppOffering(t, []string{"browser"}, nil)
-	token, _, _, _ := w.org.createSignedAssetChallenge("the-website", "https://portal.example", "", nil, aBrowserKey, "browser", w.srv.URL, false)
+	token, _, _, _ := w.org.createSignedAssetChallenge(theWebsite, "https://portal.example", "", nil, aBrowserKey, "browser", w.srv.URL, false)
 	if b := w.org.challenges[token]; b.BackEnd != "" || strings.Contains(login.CanonicalChallengeBody(b), `"api"`) {
 		t.Fatalf("a back end nobody recorded was signed: %q", b.BackEnd)
 	}

@@ -261,36 +261,25 @@ func (s *CoreServer) lookAtARestore(code string) (*restoreLook, *restoreConsent,
 	if err != nil {
 		return look, nil, refusedAs("cannot_open", "this device has no root seed: %v", err)
 	}
-	var key []byte
-	if owner.KeyScheme == 1 {
-		// Opened as the words alone would open it: from the bytes in the
-		// header, never from the ones this device holds, so an archive the
-		// words could not open is not approved. Then the header's bytes must
-		// be this owner identity's: a header naming other bytes would be
-		// opened by a key this owner never gave the machine.
-		opened, headerBytes, ok := backup.OwnerSlotOpenedFromItsBytes(m, root, owner.KeyBytes)
+	if owner.KeyScheme != 1 {
 		clear(root)
-		if !ok {
-			return look, nil, refusedAs("cannot_open", "no slot opens with the key of the owner bytes it carries")
-		}
-		if !bytes.Equal(headerBytes, owner.KeyBytes) {
-			clear(opened)
-			return look, nil, refusedAs("header_names_other_owner_bytes",
-				"the slot that opened carries owner bytes other than this owner identity's")
-		}
-		key = opened
-	} else {
-		priv, _, _, err := ownerSealKeyOf(root, owner)
-		clear(root)
-		if err != nil {
-			return look, nil, refusedAs("cannot_open", "%v", err)
-		}
-		opened, ok := backup.SealedSlotOpensWithKey(m, priv)
-		clear(priv)
-		if !ok {
-			return look, nil, refusedAs("cannot_open", "no owner seal key of this owner identity opens a slot")
-		}
-		key = opened
+		return look, nil, refusedAs("cannot_open", "owner identity %s is of key scheme %d, which this build does not know",
+			owner.AID, owner.KeyScheme)
+	}
+	// Opened as the words alone would open it: from the bytes in the header,
+	// never from the ones this device holds, so an archive the words could not
+	// open is not approved. Then the header's bytes must be this owner
+	// identity's: a header naming other bytes would be opened by a key this
+	// owner never gave the machine.
+	key, headerBytes, ok := backup.OwnerSlotOpenedFromItsBytes(m, root, owner.KeyBytes)
+	clear(root)
+	if !ok {
+		return look, nil, refusedAs("cannot_open", "no slot opens with the key of the owner bytes it carries")
+	}
+	if !bytes.Equal(headerBytes, owner.KeyBytes) {
+		clear(key)
+		return look, nil, refusedAs("header_names_other_owner_bytes",
+			"the slot that opened carries owner bytes other than this owner identity's")
 	}
 	if !backup.ContentKeyMatches(m, key) {
 		clear(key)

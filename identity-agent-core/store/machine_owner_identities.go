@@ -21,12 +21,10 @@ import (
 // key comes from, and what its key log cannot say (ADR-087).
 type MachineOwnerIdentity struct {
 	AID string
-	// KeyScheme says how its key is made. 0 is the earlier tree: the root
-	// seed at KeyIndex. 1 is the key derivation contract's purpose 8, with
-	// KeyBytes as its context; KeyIndex is then 0.
+	// KeyScheme says how its key is made: 1, the key derivation contract's
+	// purpose 8, with KeyBytes as its context. Nothing else is read.
 	KeyScheme int
-	KeyIndex  int
-	// KeyBytes is the 32 random bytes a scheme 1 owner identity's key, and
+	// KeyBytes is the 32 random bytes the owner identity's key, and
 	// the key a machine's backups are sealed to for it, are made from. They
 	// are not secret: the machine it owns keeps them and writes them in the
 	// clear header of every backup.
@@ -45,35 +43,6 @@ type MachineOwnerIdentity struct {
 	DuplicitousAt *int
 }
 
-// RememberMachineOwnerIdentity records an owner identity of the earlier scheme,
-// whose key came from the root seed at an index, and what it was minted to own.
-// Nothing new is minted that way (RememberDrawnMachineOwnerIdentity keeps what
-// is): it is here for rows a device already holds and for tests that make
-// them. The kind is stored once, at mint: a second call changes nothing.
-func (s *SQLiteStore) RememberMachineOwnerIdentity(aid string, keyIndex int, kind string) error {
-	if aid == "" || keyIndex <= 0 {
-		return fmt.Errorf("a machine owner identity needs both an identifier and the index its key came from")
-	}
-	_, err := s.db.Exec(`
-		INSERT INTO machine_owner_identities (aid, key_index, kind) VALUES (?, ?, ?)
-		ON CONFLICT(aid) DO NOTHING
-	`, aid, keyIndex, kind)
-	if err != nil {
-		return fmt.Errorf("could not remember the machine owner identity: %w", err)
-	}
-	return nil
-}
-
-// MachineOwnerIndex returns where a minted identity's key came from.
-//
-// Reports whether it was found rather than returning zero, because zero is a
-// real-looking index and a caller that treated it as one would derive the wrong
-// key and adopt a machine nobody could speak to.
-func (s *SQLiteStore) MachineOwnerIndex(aid string) (int, bool, error) {
-	id, found, err := s.MachineOwnerIdentity(aid)
-	return id.KeyIndex, found, err
-}
-
 const machineOwnerColumns = `aid, key_index, kind, anchored_m, given_up_for, duplicitous_at, key_scheme, key_bytes`
 
 type rowScanner interface{ Scan(dest ...any) error }
@@ -81,7 +50,8 @@ type rowScanner interface{ Scan(dest ...any) error }
 func scanMachineOwner(r rowScanner) (MachineOwnerIdentity, error) {
 	var id MachineOwnerIdentity
 	var dup sql.NullInt64
-	if err := r.Scan(&id.AID, &id.KeyIndex, &id.Kind, &id.AnchoredM, &id.GivenUpFor, &dup, &id.KeyScheme, &id.KeyBytes); err != nil {
+	var keyIndex int
+	if err := r.Scan(&id.AID, &keyIndex, &id.Kind, &id.AnchoredM, &id.GivenUpFor, &dup, &id.KeyScheme, &id.KeyBytes); err != nil {
 		return id, err
 	}
 	if dup.Valid {

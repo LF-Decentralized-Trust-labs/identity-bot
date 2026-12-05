@@ -72,7 +72,7 @@ type Asset struct {
 	// that generated a keypair and enrolled with the public half.
 	//
 	// Empty for every asset the agent minted itself, and correctly so: those
-	// keys are recoverable from SigningIndex and the owner's seed, so storing a
+	// keys are recoverable from the asset's id and the owner's seed, so storing a
 	// copy would add a second place for them to drift. An enrolled asset's key
 	// is nowhere in that tree, so if it is not recorded here nothing can ever
 	// verify anything the machine says.
@@ -139,13 +139,10 @@ type Asset struct {
 	// software, at the lower grade. Only the owner's route and an add-on acting for
 	// the owner set it (SetRequireHardwareKey); nothing the app sends is read for it.
 	RequireHardwareKey bool `json:"require_hardware_key"`
-	// SigningIndex is the HD derivation index (from the controller root seed) for this
-	// asset's signing key. Re-derive the seed on demand (root + SigningIndex) — the
-	// raw private key is never persisted. >0 means the asset can sign login challenges.
-	SigningIndex int `json:"signing_index,omitempty"`
 	// KeyScheme is 1 for an asset whose key is made from its id by the key
-	// derivation contract (purpose 3), and 0 (absent) for one made at
-	// SigningIndex before it.
+	// derivation contract (purpose 3), re-derived on demand from the owner's
+	// root and the id: the raw private key is never persisted. 0 (absent) for
+	// an asset enrolled with a key held elsewhere.
 	KeyScheme int `json:"key_scheme,omitempty"`
 	// Capabilities is the capability ceiling for an ai_agent asset: the ids this
 	// agent may invoke through the governed endpoint. It is the granted scope a

@@ -75,7 +75,7 @@ type prepareFoundingRequest struct {
 	// BackupSealOwnerBytesB64 are, beside BackupSealPublicKeysB64 and in its
 	// order, the bytes of the owner identity each key belongs to: the machine
 	// writes them in each archive's header, so the owner's recovery words alone
-	// find the key. Absent where the owner identity is of the earlier scheme.
+	// find the key. One for each key.
 	BackupSealOwnerBytesB64 []string                 `json:"backup_seal_owner_bytes_b64,omitempty"`
 	OwnerDID                *didcomm.DID             `json:"owner_did,omitempty"`
 	OwnerAgentEndpoint      string                   `json:"owner_agent_endpoint,omitempty"`

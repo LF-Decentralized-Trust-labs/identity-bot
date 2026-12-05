@@ -187,8 +187,8 @@ func TestTheEnrolledAssetIsDelegatedAndRecorded(t *testing.T) {
 	}
 	// The field records where a key sits in the owner's derivation tree. This
 	// key is not in it at all, so a number here would be a lie.
-	if out.Asset.SigningIndex != 0 || out.Asset.HasKey() {
-		t.Errorf("a signing index was recorded (%d) for a key the owner never derived", out.Asset.SigningIndex)
+	if out.Asset.KeyScheme != 0 || out.Asset.HasKey() {
+		t.Errorf("a key scheme was recorded (%d) for a key the owner never derived", out.Asset.KeyScheme)
 	}
 	if _, found, _ := h.Store.GetAsset(out.Asset.ID); !found {
 		t.Error("the asset was returned but not stored")

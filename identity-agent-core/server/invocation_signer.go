@@ -12,7 +12,6 @@ import (
 
 	"identity-agent-core/activitylog"
 	"identity-agent-core/atomicfile"
-	"identity-agent-core/backup"
 	"identity-agent-core/drivers"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/coretypes"
@@ -106,24 +105,11 @@ type logSignerBytes struct {
 }
 
 // logSignerKeys are the current signer's key of generation 0 and the public
-// half of its key of generation 1, by the record's scheme. found is false where
-// a scheme 1 record has no bytes beside it here: a record a restore brought
+// half of its key of generation 1, made from the bytes kept beside the record.
+// found is false where the record has no bytes beside it here: a record a restore brought
 // back, whose key stayed on the device it was made on.
 func logSignerKeys(dataDir string, root []byte, rec coretypes.LogSignerRecord) (key ed25519.PrivateKey, next string, found bool, err error) {
 	switch rec.Scheme {
-	case 0:
-		if rec.Index <= 0 {
-			return nil, "", false, fmt.Errorf("the log signer's record names neither a scheme nor an index")
-		}
-		seed, err := backup.DerivePairwiseSeed(root, rec.Index, 0)
-		if err != nil {
-			return nil, "", false, err
-		}
-		nextSeed, err := backup.DerivePairwiseSeed(root, rec.Index, 1)
-		if err != nil {
-			return nil, "", false, err
-		}
-		return ed25519.NewKeyFromSeed(seed), heldKeyOf(nextSeed).pub, true, nil
 	case 1:
 		var kept logSignerBytes
 		found, err := readKeptRecord(filepath.Join(dataDir, invocationSignerKeyFile), "the log signer's key",
@@ -182,22 +168,11 @@ func (sg *invocationSigner) init() error {
 		if kerr != nil {
 			return fmt.Errorf("invocation signer: %w", kerr)
 		}
-		publicKey := rec.PublicKey
-		if have && rec.Scheme == 0 {
-			// A signer of the earlier scheme signs no more: its key comes from
-			// the root alone, so a device restored from a backup would make the
-			// same key and could sign a second row where the first signed one.
-			// It is kept as an earlier signer, by its public key, and a new
-			// signer from a draw carries on its chain.
-			publicKey = iacrypto.VerkeyQB64(key.Public().(ed25519.PublicKey))
-			clear(key)
-			have = false
-		}
 		if have {
 			sg.aid, sg.key, sg.done = rec.AID, key, true
 			return nil
 		}
-		earlier = append(append(earlier, rec.Earlier...), coretypes.EarlierLogSigner{AID: rec.AID, PublicKey: publicKey})
+		earlier = append(append(earlier, rec.Earlier...), coretypes.EarlierLogSigner{AID: rec.AID, PublicKey: rec.PublicKey})
 		chainStart = rec.ChainStart
 	}
 
@@ -288,18 +263,11 @@ func (s *CoreServer) invocationSignerKey(aid string) (ed25519.PublicKey, error) 
 	if rec.AID != aid {
 		return nil, fmt.Errorf("not this agent's log signer (%s)", rec.AID)
 	}
-	if rec.Scheme == 1 {
-		return publicKeyOfQB64(rec.PublicKey)
+	if rec.Scheme != 1 {
+		return nil, fmt.Errorf("%w: the log signer's record is of key scheme %d, which this build does not know",
+			activitylog.ErrCannotCheck, rec.Scheme)
 	}
-	rootSeed, err := secureenclave.LoadRootSeed(s.DataDir)
-	if err != nil {
-		return nil, fmt.Errorf("%w: root seed unavailable: %v", activitylog.ErrCannotCheck, err)
-	}
-	seed, err := backup.DerivePairwiseSeed(rootSeed, rec.Index, 0)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", activitylog.ErrCannotCheck, err)
-	}
-	return ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey), nil
+	return publicKeyOfQB64(rec.PublicKey)
 }
 
 // publicKeyOfQB64 is the Ed25519 key a qb64 verkey names.

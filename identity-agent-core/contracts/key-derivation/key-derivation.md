@@ -16,8 +16,10 @@ makes comes from it: contacts and other one-relationship identifiers, sign-ins
 and named parties, assets, URL relay enrolments, the witnessing key, the log
 signer, owner keys and owner identities (ADR-089 Amendment 1). The random
 bytes a purpose 1, 3, 5, 6 or 8 key is made from are recorded before use and
-never used twice. Relationships made before are on the earlier tree (scheme 0):
-they are read and signed for as they are, and nothing new is made there.
+never used twice. Nothing new is made on the earlier tree (scheme 0), and a key
+made there before is not read: no released adopter depends on one. The one
+exception is a sign-in relationship made before sign-ins moved to this
+contract, which is still read at its index.
 
 *Every claim below that a key "cannot" equal another, or reveals "nothing", is
 a claim about what can be computed: it holds unless SHA-256 or HMAC-SHA512 is
@@ -35,7 +37,7 @@ These keep the derivation they have, on the earlier tree under
 | Its messaging keysets | `m/44'/0'/0'/7000002'/g'` |
 | A machine founded by an exchange | `m/44'/0'/0'/r'/j'` through its founding salt (ADR-087 Amendment 1) |
 | The record identity | `m/44'/0'/0'/10000001'/j'` |
-| The backup, vault and tag keys, the key a machine's backups are sealed to by an owner identity's position (`backup.DeriveOwnerSealKeypair`, label `…-owner-v1`), and a utility app's sealing key | HKDF-SHA256 with their own labels |
+| The backup, vault and tag keys, and a utility app's sealing key | HKDF-SHA256 with their own labels |
 
 ## The root
 
@@ -236,10 +238,9 @@ none in the derivation.
 ## The sealing key of a machine's owner
 
 This is the key for an owner identity made at purpose 8, named by its 32
-bytes. It is a different key from the one sealed to today, which is named by
-the owner identity's position (label `identity-agent-backup-seal-owner-v1`),
-and it takes that key's place when owner identities are made at purpose 8; a
-backup sealed to the earlier key is opened with the earlier key.
+bytes. It replaced a key named by the owner identity's position (label
+`identity-agent-backup-seal-owner-v1`), which is withdrawn: a backup sealed to
+that key is not opened from the words.
 
 It is not a child of the path. It is HKDF-SHA256 (RFC 5869) with the 64-byte
 root as the input key, the ASCII bytes `identity-agent-backup-seal-salt-v1` as

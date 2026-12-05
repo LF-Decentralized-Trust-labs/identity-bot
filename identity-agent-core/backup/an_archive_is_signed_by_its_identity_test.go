@@ -14,6 +14,7 @@ import (
 
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/contractcheck"
+	"identity-agent-core/keyderivation"
 )
 
 const (
@@ -99,7 +100,7 @@ func ownersOnlyArchive(t *testing.T, signer ArchiveSigner, snapshot string) (*Ex
 
 func mustOwnerPub(t *testing.T) []byte {
 	t.Helper()
-	_, pub, err := DeriveOwnerSealKeypair(bytes.Repeat([]byte{7}, 64), OwnerIdentityIndexBase)
+	_, pub, err := keyderivation.MachineOwnerSealKey(bytes.Repeat([]byte{7}, 64), bytes.Repeat([]byte{8}, OwnerBytesLen))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +146,7 @@ func TestAnOwnersOnlyArchiveIsSignedByItsIdentity(t *testing.T) {
 		t.Fatalf("a signed archive is not a good owners' copy: %v", err)
 	}
 	// The owner's key still opens it.
-	priv, _, _ := DeriveOwnerSealKeypair(bytes.Repeat([]byte{7}, 64), OwnerIdentityIndexBase)
+	priv, _, _ := keyderivation.MachineOwnerSealKey(bytes.Repeat([]byte{7}, 64), bytes.Repeat([]byte{8}, OwnerBytesLen))
 	if _, _, err := OpenArchive(result.Bytes, OpenRequest{SealPrivateKey: priv}); err != nil {
 		t.Fatalf("the owner's key does not open a signed archive: %v", err)
 	}

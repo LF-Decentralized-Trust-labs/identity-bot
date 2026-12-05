@@ -64,7 +64,7 @@ func SealRecipientsIn(sections map[string][]byte) (keys []string, found bool, er
 
 // SealOwnerBytesSection is the archive section that carries, beside
 // SealRecipientsSection and in its order, the bytes of the owner identity each
-// key belongs to ("" for a key of the earlier scheme), so a machine restored
+// key belongs to ("" for a key that is not an owner identity's), so a machine restored
 // onto a fresh store writes them in its archives' headers again. Written only
 // where some key has bytes.
 const SealOwnerBytesSection = "backup_seal_owner_bytes"
@@ -89,7 +89,8 @@ func SealOwnerBytesIn(sections map[string][]byte, keys []string) (ownerBytes []s
 
 // CheckSealOwnerBytes refuses owner bytes that do not go with keys: a list of
 // another length, an entry that is not an owner identity's bytes, or two
-// entries the same. An empty list goes with any keys.
+// entries the same. An empty list goes with any keys, and "" with a key that
+// is not an owner identity's (the words' own key, which opens without bytes).
 func CheckSealOwnerBytes(keys, ownerBytes []string) error {
 	if len(ownerBytes) == 0 {
 		return nil
@@ -112,4 +113,21 @@ func CheckSealOwnerBytes(keys, ownerBytes []string) error {
 		seen[b] = true
 	}
 	return nil
+}
+
+// CheckOwnersSealKeys refuses owners' seal keys that do not each come with the
+// bytes of the owner identity they belong to, as an owner hands them to a
+// machine it founds or joins: without the bytes in each archive's header, the
+// owner's words alone could not open the machine's backups.
+func CheckOwnersSealKeys(keys, ownerBytes []string) error {
+	if len(ownerBytes) != len(keys) {
+		return fmt.Errorf("%d owner bytes given for %d keys; each owner's key comes with the bytes of its owner identity",
+			len(ownerBytes), len(keys))
+	}
+	for i, b := range ownerBytes {
+		if b == "" {
+			return fmt.Errorf("key %d comes with no owner bytes; each owner's key comes with the bytes of its owner identity", i)
+		}
+	}
+	return CheckSealOwnerBytes(keys, ownerBytes)
 }

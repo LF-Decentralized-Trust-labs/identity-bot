@@ -93,8 +93,8 @@ type KeySlot struct {
 	// from the owner's root and these bytes (keyderivation.MachineOwnerSealKey),
 	// so the recovery words alone open the slot with them. The bytes are
 	// random and name nobody: they are one owner identity's for one Identity
-	// Agent, and open nothing without that owner's root. A slot sealed to an
-	// owner identity of the earlier scheme, or to anybody else, has none.
+	// Agent, and open nothing without that owner's root. A slot sealed to
+	// anybody else has none.
 	OwnerBytesB64 string `json:"owner_bytes_b64,omitempty"`
 }
 

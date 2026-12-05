@@ -1527,8 +1527,8 @@ CREATE TABLE IF NOT EXISTS restore_approvals (
 		Description: "A key made from random bytes keeps them in its row, and every draw is recorded so none is used twice",
 		SQL: `
 -- ADR-089 Amendment 1. A contact's key and an owner identity's key are made
--- from 32 random bytes kept in the row (scheme 1); a row made before keeps
--- its index (scheme 0). key_draws holds the SHA-256 of every draw that makes
+-- from 32 random bytes kept in the row (scheme 1); a row of any other scheme
+-- is not read. key_draws holds the SHA-256 of every draw that makes
 -- a key: its primary key is what refuses a repeat.
 ALTER TABLE contacts ADD COLUMN key_scheme INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE contacts ADD COLUMN key_bytes BLOB;

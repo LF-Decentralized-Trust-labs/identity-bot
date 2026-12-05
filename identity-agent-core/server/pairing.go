@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"strings"
 
-	"identity-agent-core/backup"
 	"identity-agent-core/didcomm"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/boundedread"
@@ -107,13 +106,12 @@ func measurementOf(attestationB64 string) string {
 }
 
 // ownerIdentitySigningSeed re-derives the seed of the key an owner identity
-// this device minted signs with: for one made from drawn bytes (scheme 1), the
-// key derivation contract's purpose 8 key from those bytes; for one made
-// before, by the earlier tree at the index it was minted at. An owner identity
-// signs with its founding key: its log is never rotated.
+// this device minted signs with: the key derivation contract's purpose 8 key
+// from the bytes it was made from (scheme 1). An owner identity signs with its
+// founding key: its log is never rotated.
 //
 // Held nowhere: the seed is derived when it is needed and goes out of scope
-// with the request. The bytes or the index are the only thing written down,
+// with the request. The bytes are the only thing written down,
 // which is why losing them means never being able to sign to that machine
 // again.
 func (s *CoreServer) ownerIdentitySigningSeed(owner store.MachineOwnerIdentity) ([]byte, error) {
@@ -122,21 +120,15 @@ func (s *CoreServer) ownerIdentitySigningSeed(owner store.MachineOwnerIdentity) 
 		return nil, err
 	}
 	defer clear(rootSeed)
-	switch owner.KeyScheme {
-	case 1:
-		key, err := keyderivation.Ed25519Key(rootSeed, keyderivation.MachineOwner, 0, owner.KeyBytes, 0)
-		if err != nil {
-			return nil, fmt.Errorf("make the key of owner identity %s: %w", owner.AID, err)
-		}
-		defer clear(key)
-		return append([]byte(nil), key.Seed()...), nil
-	case 0:
-		if owner.KeyIndex <= 0 {
-			return nil, fmt.Errorf("owner identity %s is kept with neither bytes nor an index", owner.AID)
-		}
-		return backup.DerivePairwiseSeed(rootSeed, owner.KeyIndex, 0)
+	if owner.KeyScheme != 1 {
+		return nil, fmt.Errorf("owner identity %s is kept under key scheme %d, which this build does not know", owner.AID, owner.KeyScheme)
 	}
-	return nil, fmt.Errorf("owner identity %s is kept under key scheme %d, which this build does not know", owner.AID, owner.KeyScheme)
+	key, err := keyderivation.Ed25519Key(rootSeed, keyderivation.MachineOwner, 0, owner.KeyBytes, 0)
+	if err != nil {
+		return nil, fmt.Errorf("make the key of owner identity %s: %w", owner.AID, err)
+	}
+	defer clear(key)
+	return append([]byte(nil), key.Seed()...), nil
 }
 
 // ownerIdentityPublicKey is the verification key of an owner identity this

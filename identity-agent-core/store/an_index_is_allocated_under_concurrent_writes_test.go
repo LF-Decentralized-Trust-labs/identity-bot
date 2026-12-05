@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"fmt"
 	"sync"
 	"testing"
@@ -38,7 +39,12 @@ func TestIndicesAreAllocatedWhileOtherWritesRun(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			if err := s.RememberMachineOwnerIdentity(fmt.Sprintf("EUnrelated%d", i), i+1, ""); err != nil {
+			drawn := bytes.Repeat([]byte{byte(i + 1)}, DrawnSize)
+			if err := s.RecordDraw(8, drawn); err != nil {
+				failed <- fmt.Errorf("an unrelated write: %w", err)
+				return
+			}
+			if err := s.RememberDrawnMachineOwnerIdentity(fmt.Sprintf("EUnrelated%d", i), drawn, ""); err != nil {
 				failed <- fmt.Errorf("an unrelated write: %w", err)
 			}
 		}(i)

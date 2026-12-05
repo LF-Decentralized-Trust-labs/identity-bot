@@ -427,17 +427,6 @@ func InceptionOf(publicKey, nextPublicKey, postQuantumNextDigest string) ([]byte
 	return raw, err
 }
 
-// InceptionOfAnEarlierScheme is the inception event of these keys with no
-// witnesses, nothing anchored and one next-key digest, exactly as
-// CreateInceptionNamed makes it, so the key log of a pairwise identifier made
-// before every founding committed to a post-quantum key can be shown again
-// from its keys after the engine that made it has stopped holding it. It is
-// for relationships of the earlier scheme only.
-func InceptionOfAnEarlierScheme(publicKey, nextPublicKey string) ([]byte, error) {
-	_, _, raw, err := inceptionOver(publicKey, nextPublicKey, nil, nil, 0, nil, "")
-	return raw, err
-}
-
 func (e *Engine) inceptWith(publicKey, nextPublicKey, name string, data []json.RawMessage, witnesses []string, toad int, nextDigests []string, nextThreshold string, sign drivers.FoundingSigner) (*drivers.DriverInceptionResponse, error) {
 	pub, nextDigest, raw, err := inceptionOver(publicKey, nextPublicKey, data, witnesses, toad, nextDigests, nextThreshold)
 	if err != nil {

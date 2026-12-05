@@ -35,7 +35,8 @@ recovery phrase (the person's)
       ├─ SLIP-0010 m/44'/0'/0'/index'/generation'   the earlier tree
       │   ├─ the identity's own signing keys (index 0), post-quantum next keys
       │   │    (7000001) and messaging keysets (7000002)
-      │   └─ relationships and assets made before the contract, read as they were
+      │   └─ sign-in relationships made before sign-ins moved to the contract,
+      │        read as they were; nothing else made here before is read
       └─ the credential vault's encryption key (HKDF from the same root)
 ```
 

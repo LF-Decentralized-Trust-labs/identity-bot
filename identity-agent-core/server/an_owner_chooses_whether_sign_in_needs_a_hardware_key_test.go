@@ -47,23 +47,23 @@ func newSoftwareKey(t *testing.T) aSoftwareKey {
 // statement for that ask. Nothing vouches for where the key is kept.
 func (k aSoftwareKey) softwareProof(t *testing.T, iw *anInstalledAppWorld) *InstalledAppKeyProof {
 	t.Helper()
-	ask, err := iw.org.beginInstalledAppKey(anAppsRequest("the-website", nil), "", "the-website")
+	ask, err := iw.org.beginInstalledAppKey(anAppsRequest(theWebsite, nil), "", theWebsite)
 	if err != nil {
 		t.Fatal(err)
 	}
-	digest := sha256.Sum256(InstalledAppSignInStatement("the-website", ask.Challenge, k.tp))
+	digest := sha256.Sum256(InstalledAppSignInStatement(theWebsite, ask.Challenge, k.tp))
 	sig, _ := ecdsa.SignASN1(rand.Reader, k.priv, digest[:])
 	return &InstalledAppKeyProof{Platform: PlatformSoftware, Evidence: elliptic.Marshal(elliptic.P256(), k.priv.X, k.priv.Y), Ask: ask.ID, KeySignature: sig}
 }
 
 func (k aSoftwareKey) start(iw *anInstalledAppWorld, p *InstalledAppKeyProof) (BrowserKeySignIn, error) {
-	return iw.org.startFrontEndKeySignIn(anAppsRequest("the-website", nil), "", "the-website", "https://portal.example", k.tp, "installed_app", iw.srv.URL, p)
+	return iw.org.startFrontEndKeySignIn(anAppsRequest(theWebsite, nil), "", theWebsite, "https://portal.example", k.tp, "installed_app", iw.srv.URL, p)
 }
 
 func ownerRequiresHardware(t *testing.T, iw *anInstalledAppWorld, require bool) {
 	t.Helper()
 	iw.org.wireAssetHandlerHooks(iw.org.assetHandler)
-	if _, err := iw.org.assetHandler.SetRequireHardwareKey("the-website", require); err != nil {
+	if _, err := iw.org.assetHandler.SetRequireHardwareKey(theWebsite, require); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -87,7 +87,7 @@ func TestAnAppThatRequiresAHardwareKeyRefusesAKeyHeldInSoftware(t *testing.T) {
 	}
 	// A key the hardware proves still signs in.
 	iw.signedIn(t)
-	if g := iw.org.browserKeys().AppKeyGrants("the-website", time.Now()); len(g) != 1 || g[0].Grade() != KeyGradeHardware {
+	if g := iw.org.browserKeys().AppKeyGrants(theWebsite, time.Now()); len(g) != 1 || g[0].Grade() != KeyGradeHardware {
 		t.Fatalf("a hardware key's sign-in was not kept at the hardware grade: %+v", g)
 	}
 }
@@ -106,7 +106,7 @@ func TestAnAppThatDoesNotRequireOneAcceptsAKeyHeldInSoftwareAtTheLowerGrade(t *t
 	if err != nil || res.State != "verified" || res.FrontEnd != "installed_app" || res.KeyGrade != KeyGradeSoftware {
 		t.Fatalf("the app's back end is not told the sign-in is at the software grade: %+v %v", res, err)
 	}
-	rec, ok := iw.org.browserKeys().Get("the-website", k.tp, time.Now())
+	rec, ok := iw.org.browserKeys().Get(theWebsite, k.tp, time.Now())
 	if !ok || rec.Grade() != KeyGradeSoftware {
 		t.Fatalf("the grant was not kept at the software grade: %+v", rec)
 	}
@@ -114,23 +114,23 @@ func TestAnAppThatDoesNotRequireOneAcceptsAKeyHeldInSoftwareAtTheLowerGrade(t *t
 	if want := time.Now().Add(asset.DefaultSignInLifetime); rec.Until.IsZero() || rec.Until.After(want.Add(time.Minute)) || rec.Until.Before(want.Add(-time.Minute)) {
 		t.Fatalf("a key held in software was given %v, not the sign-in lifetime", rec.Until)
 	}
-	if _, ok := iw.org.browserKeys().Get("the-website", k.tp, time.Now().Add(asset.DefaultSignInLifetime+time.Minute)); ok {
+	if _, ok := iw.org.browserKeys().Get(theWebsite, k.tp, time.Now().Add(asset.DefaultSignInLifetime+time.Minute)); ok {
 		t.Fatal("a key held in software speaks past its lifetime")
 	}
-	if until, ok, _ := iw.org.browserKeySpeaksUntil("the-website", rec.Person, k.tp); !ok || until.IsZero() {
+	if until, ok, _ := iw.org.browserKeySpeaksUntil(theWebsite, rec.Person, k.tp); !ok || until.IsZero() {
 		t.Fatal("the back end is not told when a key held in software stops speaking")
 	}
 	// The owner sees the grade beside the grant.
 	router := chi.NewRouter()
 	router.Get("/assets/{id}/app-key-grants", iw.org.handleListAppKeyGrants)
 	w := httptest.NewRecorder()
-	router.ServeHTTP(w, httptest.NewRequest("GET", "/assets/the-website/app-key-grants", nil))
+	router.ServeHTTP(w, httptest.NewRequest("GET", "/assets/5eb5172e000000000000000000000001/app-key-grants", nil))
 	var listed []appKeyGrantView
 	if err := json.Unmarshal(w.Body.Bytes(), &listed); err != nil || len(listed) != 1 || listed[0].Grade != KeyGradeSoftware || listed[0].Until == nil {
 		t.Fatalf("the owner does not see the grant's grade: %s", w.Body.String())
 	}
 	// And a hardware key's sign-in says hardware.
-	hw, err := iw.start(anAppsRequest("the-website", nil), "the-website", iw.proof())
+	hw, err := iw.start(anAppsRequest(theWebsite, nil), theWebsite, iw.proof())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,8 +192,8 @@ func TestTheCallerCannotPickTheWeakerPathWhenAHardwareKeyIsRequired(t *testing.T
 	if err := approve(t, iw, in); err != nil {
 		t.Fatal(err)
 	}
-	person, ok := iw.org.browserKeys().Whose("the-website", held.tp, time.Now())
-	if !ok || !iw.org.appKeyStillSpeaks("the-website", held.tp, person) {
+	person, ok := iw.org.browserKeys().Whose(theWebsite, held.tp, time.Now())
+	if !ok || !iw.org.appKeyStillSpeaks(theWebsite, held.tp, person) {
 		t.Fatal("a key in software did not speak while software was allowed")
 	}
 	// A hardware key's grant, which the owner's requirement leaves alone.
@@ -207,17 +207,17 @@ func TestTheCallerCannotPickTheWeakerPathWhenAHardwareKeyIsRequired(t *testing.T
 	if err := approve(t, iw, pending); err == nil {
 		t.Fatal("a software sign-in started before the owner required a hardware key was approved after it")
 	}
-	if _, ok := iw.org.browserKeys().Get("the-website", k.tp, time.Now()); ok {
+	if _, ok := iw.org.browserKeys().Get(theWebsite, k.tp, time.Now()); ok {
 		t.Fatal("a software sign-in approved after the owner required a hardware key was kept")
 	}
-	if iw.org.appKeyStillSpeaks("the-website", held.tp, person) {
+	if iw.org.appKeyStillSpeaks(theWebsite, held.tp, person) {
 		t.Fatal("a key in software kept speaking after the owner required a hardware key")
 	}
-	if _, ok := iw.org.browserKeys().Get("the-website", held.tp, time.Now()); ok {
+	if _, ok := iw.org.browserKeys().Get(theWebsite, held.tp, time.Now()); ok {
 		t.Fatal("a key in software's grant was not ended when the owner required a hardware key, so turning it off again would wake it")
 	}
-	hwPerson, ok := iw.org.browserKeys().Whose("the-website", iw.key, time.Now())
-	if !ok || !iw.org.appKeyStillSpeaks("the-website", iw.key, hwPerson) {
+	hwPerson, ok := iw.org.browserKeys().Whose(theWebsite, iw.key, time.Now())
+	if !ok || !iw.org.appKeyStillSpeaks(theWebsite, iw.key, hwPerson) {
 		t.Fatal("requiring a hardware key ended a grant the hardware proved")
 	}
 
@@ -232,18 +232,18 @@ func TestTheCallerCannotPickTheWeakerPathWhenAHardwareKeyIsRequired(t *testing.T
 	if err := approve(t, iw, in); err != nil {
 		t.Fatal(err)
 	}
-	a, _, _ := iw.org.assetHandler.Store.GetAsset("the-website")
+	a, _, _ := iw.org.assetHandler.Store.GetAsset(theWebsite)
 	a.RequireHardwareKey = true
 	_ = iw.org.assetHandler.Store.UpsertAsset(a)
-	latePerson, _ := iw.org.browserKeys().Whose("the-website", late.tp, time.Now())
-	if iw.org.appKeyStillSpeaks("the-website", late.tp, latePerson) {
+	latePerson, _ := iw.org.browserKeys().Whose(theWebsite, late.tp, time.Now())
+	if iw.org.appKeyStillSpeaks(theWebsite, late.tp, latePerson) {
 		t.Fatal("a key in software speaks at an app that requires a hardware key")
 	}
 }
 
 func TestTheAskTellsTheFrontEndWhatTheOwnerAccepts(t *testing.T) {
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
-	ask, err := iw.org.beginInstalledAppKey(anAppsRequest("the-website", nil), "", "the-website")
+	ask, err := iw.org.beginInstalledAppKey(anAppsRequest(theWebsite, nil), "", theWebsite)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,14 +251,14 @@ func TestTheAskTellsTheFrontEndWhatTheOwnerAccepts(t *testing.T) {
 		t.Fatalf("the ask says %v", ask.Accepts)
 	}
 	ownerRequiresHardware(t, iw, true)
-	ask, _ = iw.org.beginInstalledAppKey(anAppsRequest("the-website", nil), "", "the-website")
+	ask, _ = iw.org.beginInstalledAppKey(anAppsRequest(theWebsite, nil), "", theWebsite)
 	if strings.Join(ask.Accepts, ",") != "android,apple" {
 		t.Fatalf("an app that requires a hardware key still says software: %v", ask.Accepts)
 	}
-	a, _, _ := iw.org.assetHandler.Store.GetAsset("the-website")
+	a, _, _ := iw.org.assetHandler.Store.GetAsset(theWebsite)
 	a.InstalledApp.TPMKeys = true
 	_ = iw.org.assetHandler.Store.UpsertAsset(a)
-	ask, _ = iw.org.beginInstalledAppKey(anAppsRequest("the-website", nil), "", "the-website")
+	ask, _ = iw.org.beginInstalledAppKey(anAppsRequest(theWebsite, nil), "", theWebsite)
 	if strings.Join(ask.Accepts, ",") != "android,apple,tpm" {
 		t.Fatalf("an owner who accepts TPM keys is not said to: %v", ask.Accepts)
 	}
@@ -299,13 +299,13 @@ func TestOnlyTheOwnerSetsWhetherAHardwareKeyIsRequired(t *testing.T) {
 	router.Put("/assets/{id}/require-hardware-key", iw.org.assetHandler.HandleSetRequireHardwareKey)
 	put := func(body string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		router.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/assets/the-website/require-hardware-key", bytes.NewBufferString(body)))
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/assets/5eb5172e000000000000000000000001/require-hardware-key", bytes.NewBufferString(body)))
 		return w
 	}
 	if w := put(`{"require_hardware_key": true}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"require_hardware_key":true`) {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
-	if a, _, _ := iw.org.assetHandler.Store.GetAsset("the-website"); !a.RequireHardwareKey {
+	if a, _, _ := iw.org.assetHandler.Store.GetAsset(theWebsite); !a.RequireHardwareKey {
 		t.Fatal("the setting was not kept with the app's record")
 	}
 	for _, bad := range []string{`{}`, `{"require_hardware_key": "yes"}`, `{"require_hardware_key": true, "by": "app"}`} {

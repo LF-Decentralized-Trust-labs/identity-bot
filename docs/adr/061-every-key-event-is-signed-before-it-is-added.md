@@ -1218,5 +1218,7 @@ Amendment 1's reasoning about how strong a phrase is, and that no key is stronge
 
 The pools of the earlier tree (contacts, sign-in, machines, the invocation log, messaging keys,
 witnessing and both relay enrolments) hand out no index any more: every key that came from them is
-made by the key derivation contract (ADR-089 Amendment 1). Their ranges are kept so a row made
-there is read and signed for as it was. A device's own identity keeps the keys section 1 gives it.
+made by the key derivation contract (ADR-089 Amendment 1). Their ranges are kept only so no index
+in them is handed out again. A contact, URL relay enrolment, witnessing key, log signer or owner
+identity made there is not read: state from before that amendment is not supported (its decisions
+13 and 14). A device's own identity keeps the keys section 1 gives it.

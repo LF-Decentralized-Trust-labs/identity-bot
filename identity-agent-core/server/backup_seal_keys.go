@@ -28,25 +28,19 @@ import (
 )
 
 // ownerSealKeyOf is the X25519 key an owned Identity Agent seals its backups
-// to for one owner identity this device minted, by the identity's scheme: from
-// its 32 bytes (keyderivation.MachineOwnerSealKey) for one made from a draw,
-// whose bytes are returned too; from its index (backup.DeriveOwnerSealKeypair)
-// for one of the earlier scheme, with no bytes.
+// to for one owner identity this device minted, made from its 32 bytes
+// (keyderivation.MachineOwnerSealKey), and those bytes.
 func ownerSealKeyOf(root []byte, id store.MachineOwnerIdentity) (private, public, ownerBytes []byte, err error) {
-	switch id.KeyScheme {
-	case 1:
-		private, public, err = keyderivation.MachineOwnerSealKey(root, id.KeyBytes)
-		return private, public, id.KeyBytes, err
-	case 0:
-		private, public, err = backup.DeriveOwnerSealKeypair(root, id.KeyIndex)
-		return private, public, nil, err
+	if id.KeyScheme != 1 {
+		return nil, nil, nil, fmt.Errorf("owner identity %s is of key scheme %d, which this build does not know", id.AID, id.KeyScheme)
 	}
-	return nil, nil, nil, fmt.Errorf("owner identity %s is of key scheme %d, which this build does not know", id.AID, id.KeyScheme)
+	private, public, err = keyderivation.MachineOwnerSealKey(root, id.KeyBytes)
+	return private, public, id.KeyBytes, err
 }
 
 // ownerBackupSealPublicKeys returns the public keys an Identity Agent this
 // device owns should seal its backups to, and beside each the bytes of its
-// owner identity ("" for one of the earlier scheme): the key for ownerAID, the
+// owner identity: the key for ownerAID, the
 // owner identity this device minted for that one Identity Agent (the identity
 // in its owner seal).
 //
@@ -76,11 +70,7 @@ func (s *CoreServer) ownerBackupSealPublicKeys(ownerAID string) (keys, ownerByte
 	if err != nil {
 		return nil, nil, err
 	}
-	keys = []string{backup.EncodeB64(pub)}
-	if b != nil {
-		ownerBytes = []string{backup.EncodeB64(b)}
-	}
-	return keys, ownerBytes, nil
+	return []string{backup.EncodeB64(pub)}, []string{backup.EncodeB64(b)}, nil
 }
 
 // recordBackupSealKeys stores the keys this device will seal its backups to.
@@ -93,10 +83,10 @@ func (s *CoreServer) recordBackupSealKeys(keysB64, ownerBytesB64 []string) error
 	if len(keysB64) == 0 {
 		return fmt.Errorf("no recovery keys given")
 	}
-	// A restore searches no more sealed slots than this, so more keys would
+	// A restore tries no more sealed slots than this, so more keys would
 	// write archives no owner could restore.
 	if len(keysB64) > backup.MaxSealedSlots {
-		return fmt.Errorf("%d recovery keys given, and a restore searches at most %d", len(keysB64), backup.MaxSealedSlots)
+		return fmt.Errorf("%d recovery keys given, and a restore tries at most %d", len(keysB64), backup.MaxSealedSlots)
 	}
 	for i, encoded := range keysB64 {
 		raw, err := backup.DecodeB64(encoded)

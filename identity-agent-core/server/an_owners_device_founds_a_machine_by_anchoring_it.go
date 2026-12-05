@@ -864,14 +864,13 @@ func (s *CoreServer) proveAndRecord(a *store.FoundingAttempt, params attemptPara
 	standing := ownerLogAnchored
 	var offer pairingBeginResponse
 	_ = json.Unmarshal([]byte(a.Offer), &offer)
-	ownerID, _, _ := s.DataStore.MachineOwnerIdentity(a.OwnerAID)
 	// Keyed on M, the identity this device checked and anchored. The
 	// identifier the machine published for discovery is never checked, and a
 	// machine founded again may keep it.
 	agent := store.AdoptedAgent{
 		AID: a.MachineAID, SignsAsAID: a.MachineAID, BackupSigningKeyB64: offer.BackupSigningKey,
 		URL: a.MachineURL, Kind: a.Kind, Sealed: offer.Attestation != "", Measurement: measurementOf(offer.Attestation),
-		OwnerAID: a.OwnerAID, OwnerIndex: ownerID.KeyIndex, Standing: string(standing),
+		OwnerAID: a.OwnerAID, Standing: string(standing),
 	}
 	if err := s.DataStore.SaveAdoptedAgent(agent); errors.Is(err, store.ErrAnotherFounding) {
 		return refuse(reasonInternal, "%v", err)

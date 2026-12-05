@@ -15,23 +15,22 @@ import (
 // what was served.
 func TestAnAgentsPublishedLogCarriesItsOwnSignature(t *testing.T) {
 	s := agentWithDerivedIdentity(t)
-	const index = 7
-	pub, nextPub, err := asset.DeriveAssetKeypair(s.DataDir, asset.Asset{SigningIndex: index})
+	pub, nextPub, err := asset.DeriveAssetKeypair(s.DataDir, asset.Asset{ID: "a9e47000000000000000000000000007", KeyScheme: asset.KeySchemeOfTheContract})
 	if err != nil {
 		t.Fatal(err)
 	}
 	e := keriengine.New()
-	rootPub, rootNext, _ := asset.DeriveAssetKeypair(s.DataDir, asset.Asset{SigningIndex: 99})
-	rootSeed, _ := asset.AssetSigningSeed(s.DataDir, asset.Asset{SigningIndex: 99})
+	rootPub, rootNext, _ := asset.DeriveAssetKeypair(s.DataDir, asset.Asset{ID: "0a4e7000000000000000000000000099", KeyScheme: asset.KeySchemeOfTheContract})
+	rootSeed, _ := asset.AssetSigningSeed(s.DataDir, asset.Asset{ID: "0a4e7000000000000000000000000099", KeyScheme: asset.KeySchemeOfTheContract})
 	signsWithSeeds(e, rootSeed)
 	if _, err := e.CreateInceptionNamed(iacrypto.VerkeyQB64(rootPub), iacrypto.VerkeyQB64(rootNext), "owner"); err != nil {
 		t.Fatal(err)
 	}
-	dip, err := e.CreateDelegatedInception(iacrypto.VerkeyQB64(pub), iacrypto.VerkeyQB64(nextPub), "Research assistant", "owner", asset.FoundingSigner(s.DataDir, asset.Asset{SigningIndex: index}))
+	dip, err := e.CreateDelegatedInception(iacrypto.VerkeyQB64(pub), iacrypto.VerkeyQB64(nextPub), "Research assistant", "owner", asset.FoundingSigner(s.DataDir, asset.Asset{ID: "a9e47000000000000000000000000007", KeyScheme: asset.KeySchemeOfTheContract}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := asset.Asset{PairwiseAID: dip.AID, SigningIndex: index, DisplayName: "Research assistant"}
+	a := asset.Asset{ID: "a9e47000000000000000000000000007", PairwiseAID: dip.AID, KeyScheme: asset.KeySchemeOfTheContract, DisplayName: "Research assistant"}
 
 	rawEvents, sigs := asset.PublishedLog(s.DataDir, a, []string{dip.RawBytesB64})
 	if sigs[0] == "" {

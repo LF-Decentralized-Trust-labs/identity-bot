@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"testing"
 
+	"identity-agent-core/backup"
 	"identity-agent-core/keyderivation"
 	"identity-agent-core/secureenclave/seedwraptest"
 )
@@ -43,7 +44,7 @@ func TestANewAssetsKeyIsMadeFromItsID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(a.ID) || a.KeyScheme != KeySchemeOfTheContract || a.SigningIndex != 0 {
+	if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(a.ID) || a.KeyScheme != KeySchemeOfTheContract {
 		t.Fatalf("a new asset is %+v", a)
 	}
 	want, err := keyderivation.Ed25519Key(root, keyderivation.Asset, 0, []byte(a.ID), 0)
@@ -68,7 +69,7 @@ func TestANewAssetsKeyIsMadeFromItsID(t *testing.T) {
 // one key. Found here: two such ids, which as assets of the earlier scheme
 // share a key, and as assets of the contract have two.
 func TestTwoAssetsWhoseEarlierIndexCollidedHaveTwoKeys(t *testing.T) {
-	h, _ := aHandlerWithARoot(t)
+	h, root := aHandlerWithARoot(t)
 	earlierIndex := func(id string) int { return 0x40000000 + int(crc32.ChecksumIEEE([]byte(id))&0x0FFFFFFF) }
 	seen := map[int]string{}
 	var a, b string
@@ -79,6 +80,13 @@ func TestTwoAssetsWhoseEarlierIndexCollidedHaveTwoKeys(t *testing.T) {
 		}
 		seen[earlierIndex(id)] = id
 	}
+	earlierKey := func(id string) ed25519.PublicKey {
+		seed, err := backup.DerivePairwiseSeed(root, earlierIndex(id), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
+	}
 	key := func(x Asset) ed25519.PublicKey {
 		pub, _, err := DeriveAssetKeypair(h.dataDir, x)
 		if err != nil {
@@ -86,7 +94,7 @@ func TestTwoAssetsWhoseEarlierIndexCollidedHaveTwoKeys(t *testing.T) {
 		}
 		return pub
 	}
-	if !key(Asset{ID: a, SigningIndex: earlierIndex(a)}).Equal(key(Asset{ID: b, SigningIndex: earlierIndex(b)})) {
+	if !earlierKey(a).Equal(earlierKey(b)) {
 		t.Fatal("the ids found do not collide under the earlier index")
 	}
 	if key(Asset{ID: a, KeyScheme: KeySchemeOfTheContract}).Equal(key(Asset{ID: b, KeyScheme: KeySchemeOfTheContract})) {

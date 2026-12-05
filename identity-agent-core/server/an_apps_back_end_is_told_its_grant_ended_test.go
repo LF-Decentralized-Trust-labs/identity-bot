@@ -176,7 +176,7 @@ func aPushedWorld(t *testing.T) *aPushWorld {
 	rl := relaytest.New(relayproto.ModePublic)
 	t.Cleanup(rl.Close)
 	iw.org.grantPushClient = rl.Caller()
-	a, _, _ := iw.org.assetHandler.Store.GetAsset("the-website")
+	a, _, _ := iw.org.assetHandler.Store.GetAsset(theWebsite)
 	pub, _, err := asset.DeriveAssetKeypair(iw.org.DataDir, a)
 	if err != nil {
 		t.Fatal(err)
@@ -188,14 +188,14 @@ func aPushedWorld(t *testing.T) *aPushWorld {
 // back end its session for it, as a host does when the sign-in confirms.
 func (w *aPushWorld) signIn(t *testing.T, address string) string {
 	t.Helper()
-	in, err := w.org.startFrontEndKeySignIn(anAppsRequest("the-website", nil), "", "the-website", address, w.key, "installed_app", w.srv.URL, w.proof())
+	in, err := w.org.startFrontEndKeySignIn(anAppsRequest(theWebsite, nil), "", theWebsite, address, w.key, "installed_app", w.srv.URL, w.proof())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := aPersonsIdentityAgent(t).Approve(login.StartLoginRequest{SessionToken: in.Session, RPSessionURL: w.srv.URL}); err != nil {
 		t.Fatalf("an approved sign-in was refused: %v", err)
 	}
-	person, ok := w.org.browserKeys().Whose("the-website", w.key, time.Now())
+	person, ok := w.org.browserKeys().Whose(theWebsite, w.key, time.Now())
 	if !ok {
 		t.Fatal("the key does not speak after its sign-in")
 	}
@@ -223,7 +223,7 @@ func TestAGrantTheOwnerEndsEndsTheBackEndsSessionThroughTheRelay(t *testing.T) {
 	if _, ok := w.be.sessionFor(w.key); !ok {
 		t.Fatal("the back end holds no session to end")
 	}
-	if _, err := w.org.browserKeys().End("the-website", w.key, ""); err != nil {
+	if _, err := w.org.browserKeys().End(theWebsite, w.key, ""); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, "the back end to end the session", func() bool { _, ok := w.be.sessionFor(w.key); return !ok })
@@ -235,12 +235,12 @@ func TestAGrantTheOwnerEndsEndsTheBackEndsSessionThroughTheRelay(t *testing.T) {
 func TestEveryRoadThatEndsAGrantTellsTheBackEnd(t *testing.T) {
 	roads := map[string]func(w *aPushWorld) error{
 		"the owner switches the front end off": func(w *aPushWorld) error {
-			_, err := w.org.browserKeys().EndKind("the-website", login.FrontEndInstalledApp)
+			_, err := w.org.browserKeys().EndKind(theWebsite, login.FrontEndInstalledApp)
 			return err
 		},
 		"a member is removed": func(w *aPushWorld) error {
-			p, _ := w.org.browserKeys().Whose("the-website", w.key, time.Now())
-			_, err := w.org.browserKeys().End("the-website", "", p)
+			p, _ := w.org.browserKeys().Whose(theWebsite, w.key, time.Now())
+			_, err := w.org.browserKeys().End(theWebsite, "", p)
 			return err
 		},
 	}
@@ -264,7 +264,7 @@ func TestOnlyTheEndedKeysSessionEnds(t *testing.T) {
 	w.be.mu.Lock()
 	w.be.sessions["another-key"] = person
 	w.be.mu.Unlock()
-	if _, err := w.org.browserKeys().End("the-website", w.key, ""); err != nil {
+	if _, err := w.org.browserKeys().End(theWebsite, w.key, ""); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, "the notice", func() bool { _, ok := w.be.sessionFor(w.key); return !ok })
@@ -279,7 +279,7 @@ func TestABackEndThatCannotTakeTheNoticeYetIsToldAgain(t *testing.T) {
 	addr := startBackEnd(t, w.rl, w.be)
 	w.signIn(t, addr)
 	w.be.unavailable.Store(2) // the first two attempts meet a back end that is restarting
-	if _, err := w.org.browserKeys().End("the-website", w.key, ""); err != nil {
+	if _, err := w.org.browserKeys().End(theWebsite, w.key, ""); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, "the retried notice", func() bool { _, ok := w.be.sessionFor(w.key); return !ok })
@@ -293,15 +293,15 @@ func TestAGrantWithNoAddressAndAFrontEndThatIsNotInstalledSendNothing(t *testing
 	startBackEnd(t, w.rl, w.be)
 	bk := w.org.browserKeys()
 	// An installed grant recorded without an address, as one made before this existed.
-	if err := bk.RecordAppKey("the-website", "Eperson", w.key, time.Now(), nil, installedAppFact{}); err != nil {
+	if err := bk.RecordAppKey(theWebsite, "Eperson", w.key, time.Now(), nil, installedAppFact{}); err != nil {
 		t.Fatal(err)
 	}
 	// A browser's record that somehow carries an address: only an installed app's grant is pushed.
-	if err := bk.recordWith("the-website", "Eperson", aBrowserKey, login.FrontEndBrowser, time.Now().Add(time.Hour), time.Now(), nil, nil, w.be.m.URL()); err != nil {
+	if err := bk.recordWith(theWebsite, "Eperson", aBrowserKey, login.FrontEndBrowser, time.Now().Add(time.Hour), time.Now(), nil, nil, w.be.m.URL()); err != nil {
 		t.Fatal(err)
 	}
-	bk.End("the-website", w.key, "")
-	bk.End("the-website", aBrowserKey, "")
+	bk.End(theWebsite, w.key, "")
+	bk.End(theWebsite, aBrowserKey, "")
 	time.Sleep(300 * time.Millisecond)
 	if w.be.got.Load() != 0 {
 		t.Fatalf("%d notices were sent for grants that are not an installed app's with an address", w.be.got.Load())
@@ -314,7 +314,7 @@ func TestARetryDoesNotEndAGrantThePersonHasSinceSignedInAgain(t *testing.T) {
 	addr := startBackEnd(t, w.rl, w.be)
 	w.signIn(t, addr)
 	w.be.unavailable.Store(1) // the first attempt fails, so a retry is waiting
-	if _, err := w.org.browserKeys().End("the-website", w.key, ""); err != nil {
+	if _, err := w.org.browserKeys().End(theWebsite, w.key, ""); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, "the first attempt", func() bool { return w.be.got.Load() >= 1 })
@@ -334,7 +334,7 @@ func TestANoticeTheBackEndRefusesIsNotRepeated(t *testing.T) {
 	addr := startBackEnd(t, w.rl, w.be)
 	w.signIn(t, addr)
 	w.be.refuse.Store(true)
-	if _, err := w.org.browserKeys().End("the-website", w.key, ""); err != nil {
+	if _, err := w.org.browserKeys().End(theWebsite, w.key, ""); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, "the notice", func() bool { return w.be.got.Load() >= 1 })
@@ -393,7 +393,7 @@ func TestANoticeTooOldToBeTakenIsNotSent(t *testing.T) {
 	addr := startBackEnd(t, w.rl, w.be)
 	w.signIn(t, addr)
 	w.be.unavailable.Store(1) // the first attempt fails, so the retry comes after the notice is too old
-	if _, err := w.org.browserKeys().End("the-website", w.key, ""); err != nil {
+	if _, err := w.org.browserKeys().End(theWebsite, w.key, ""); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, "the first attempt", func() bool { return w.be.got.Load() >= 1 })
@@ -411,11 +411,11 @@ func TestARetryStillEndsTheFirstPersonsSessionWhenTheKeyNowSpeaksForSomeoneElse(
 	addr := startBackEnd(t, w.rl, w.be)
 	person := w.signIn(t, addr)
 	w.be.unavailable.Store(1)
-	if _, err := w.org.browserKeys().End("the-website", w.key, ""); err != nil {
+	if _, err := w.org.browserKeys().End(theWebsite, w.key, ""); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, "the first attempt", func() bool { return w.be.got.Load() >= 1 })
-	if err := w.org.browserKeys().RecordAppKeyAt(addr, "the-website", "Esomeone-else", w.key, time.Now(), nil, installedAppFact{}); err != nil {
+	if err := w.org.browserKeys().RecordAppKeyAt(addr, theWebsite, "Esomeone-else", w.key, time.Now(), nil, installedAppFact{}); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, "the retried notice", func() bool { return w.be.got.Load() >= 2 })
@@ -497,7 +497,7 @@ func TestARetryCarriesTheNoticeDatedWhenTheGrantEnded(t *testing.T) {
 	addr := startBackEnd(t, w.rl, w.be)
 	w.signIn(t, addr)
 	w.be.unavailable.Store(1)
-	if _, err := w.org.browserKeys().End("the-website", w.key, ""); err != nil {
+	if _, err := w.org.browserKeys().End(theWebsite, w.key, ""); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, "the retried notice", func() bool { _, ok := w.be.sessionFor(w.key); return !ok })
@@ -523,7 +523,7 @@ func TestANoticeThatWaitedTooLongForAPlaceIsNotSent(t *testing.T) {
 			<-grantEndedSlots
 		}
 	})
-	if _, err := w.org.browserKeys().End("the-website", w.key, ""); err != nil {
+	if _, err := w.org.browserKeys().End(theWebsite, w.key, ""); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(400 * time.Millisecond)
@@ -538,17 +538,17 @@ func TestANoticeThatWaitedTooLongForAPlaceIsNotSent(t *testing.T) {
 // No credential is made for an app this Identity Agent does not know.
 func TestNoTPMCredentialIsMadeForAnAppThatIsNotKnown(t *testing.T) {
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
-	a, _, _ := iw.org.assetHandler.Store.GetAsset("the-website")
+	a, _, _ := iw.org.assetHandler.Store.GetAsset(theWebsite)
 	a.InstalledApp.TPMKeys = true
 	_ = iw.org.assetHandler.Store.UpsertAsset(a)
-	ask, err := iw.org.beginInstalledAppKey(anAppsRequest("the-website", nil), "", "the-website")
+	ask, err := iw.org.beginInstalledAppKey(anAppsRequest(theWebsite, nil), "", theWebsite)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := iw.org.assetHandler.Store.DeleteAsset("the-website"); err != nil {
+	if err := iw.org.assetHandler.Store.DeleteAsset(theWebsite); err != nil {
 		t.Fatal(err)
 	}
-	_, err = iw.org.makeInstalledAppKeyCredential(anAppsRequest("the-website", nil), "", "the-website", ask.ID, TPMCredentialRequest{})
+	_, err = iw.org.makeInstalledAppKeyCredential(anAppsRequest(theWebsite, nil), "", theWebsite, ask.ID, TPMCredentialRequest{})
 	var refused *SignInRefused
 	if !errors.As(err, &refused) || refused.Code != http.StatusNotFound {
 		t.Fatalf("a credential for an app that is gone: %v", err)

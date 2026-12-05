@@ -13,7 +13,7 @@ import (
 
 func aSettledSignIn(t *testing.T, w *aWebsiteWorld) BrowserKeySignIn {
 	t.Helper()
-	in, err := w.org.startBrowserKeySignIn("the-website", "https://portal.example", aBrowserKey, w.srv.URL)
+	in, err := w.org.startBrowserKeySignIn(theWebsite, "https://portal.example", aBrowserKey, w.srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,14 +93,14 @@ func TestASignInTheAgentCannotRecordIsNotStarted(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := len(w.org.challenges)
-	token, _, code, _ := w.org.createSignedAssetChallenge("the-website", "https://portal.example", "", nil, aBrowserKey, "", w.srv.URL, false)
+	token, _, code, _ := w.org.createSignedAssetChallenge(theWebsite, "https://portal.example", "", nil, aBrowserKey, "", w.srv.URL, false)
 	if code != http.StatusInternalServerError || token != "" {
 		t.Fatalf("a sign-in that could not be recorded was started: token=%q code=%d", token, code)
 	}
 	if len(w.org.challenges) != before || len(w.org.challengeStatus) != 0 {
 		t.Fatalf("the refused sign-in is held in memory: %d challenges, %d statuses", len(w.org.challenges), len(w.org.challengeStatus))
 	}
-	if _, err := w.org.startBrowserKeySignIn("the-website", "https://portal.example", aBrowserKey, w.srv.URL); err == nil {
+	if _, err := w.org.startBrowserKeySignIn(theWebsite, "https://portal.example", aBrowserKey, w.srv.URL); err == nil {
 		t.Fatal("an add-on was given a sign-in the agent could not record")
 	}
 	if _, err := w.org.mintCollectorSecret("x"); err == nil || len(w.org.challengeCollector) != 0 {
@@ -137,7 +137,7 @@ func breakTheStateFile(t *testing.T, dir string) (mend func()) {
 // same assertion again inside its window.
 func TestAnAnswerTheAgentCannotRecordSettlesNothing(t *testing.T) {
 	w := anOrganisationWithAWebsite(t, asset.EnrollmentPolicy{Mode: asset.EnrollmentOpen})
-	in, err := w.org.startBrowserKeySignIn("the-website", "https://portal.example", aBrowserKey, w.srv.URL)
+	in, err := w.org.startBrowserKeySignIn(theWebsite, "https://portal.example", aBrowserKey, w.srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestAFailedForgettingReleasesNothingAndLosesNothing(t *testing.T) {
 func TestAnUncollectedResultIsForgottenAfterItsWindow(t *testing.T) {
 	w := anOrganisationWithAWebsite(t, asset.EnrollmentPolicy{Mode: asset.EnrollmentOpen})
 	old := aSettledSignIn(t, w)
-	pending, err := w.org.startBrowserKeySignIn("the-website", "https://portal.example", aBrowserKey, w.srv.URL)
+	pending, err := w.org.startBrowserKeySignIn(theWebsite, "https://portal.example", aBrowserKey, w.srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}

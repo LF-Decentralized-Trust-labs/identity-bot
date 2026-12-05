@@ -22,9 +22,9 @@ import (
 	"github.com/go-chi/chi/v5"
 	keri "github.com/grapeid/keri-go"
 
-	"identity-agent-core/backup"
 	"identity-agent-core/drivers"
 	"identity-agent-core/iacrypto"
+	"identity-agent-core/keyderivation"
 	"identity-agent-core/login"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
@@ -360,14 +360,14 @@ func TestAnOwnerLogWhoseWitnessHoldsAnotherEventAtAKeptPlaceIsDuplicitous(t *tes
 	}
 }
 
-// An owner identity of the earlier scheme that names no witnesses is
-// anchored, never confirmed (ADR-087 decision 4), and nothing is queued for
-// it. No such identity is made any more (TestAnOwnerIdentityNeedsAWitness),
-// but one made before is still on a device, and still anchors.
+// An owner identity that names no witnesses is anchored, never confirmed
+// (ADR-087 decision 4), and nothing is queued for it. A device makes none
+// (TestAnOwnerIdentityNeedsAWitness); one is kept here by hand to hold the
+// rule.
 func TestAnOwnerLogNamingNoWitnessesIsAnchoredAndNeverConfirmed(t *testing.T) {
 	s := adoptingOwner(t)
 	s.WitnessService = aWitnessServiceFor(t, s)
-	owner := anOwnerIdentityOfTheEarlierScheme(t, s)
+	owner := anOwnerIdentityNamingNoWitnesses(t, s)
 	if designated, _, err := s.ownerLogWitnessing(owner); err != nil || len(designated) != 0 {
 		t.Fatalf("the owner identity names %v (%v)", designated, err)
 	}
@@ -383,21 +383,26 @@ func TestAnOwnerLogNamingNoWitnessesIsAnchoredAndNeverConfirmed(t *testing.T) {
 	}
 }
 
-// anOwnerIdentityOfTheEarlierScheme founds, as a device did before owner
-// identities were made from a draw, an owner identity at the first index of
-// the earlier pool, naming no witnesses, and keeps it as that scheme did.
-func anOwnerIdentityOfTheEarlierScheme(t *testing.T, s *CoreServer) string {
+// anOwnerIdentityNamingNoWitnesses founds an owner identity from a recorded
+// draw, as a device does, but naming no witnesses, which a device never does,
+// and keeps it.
+func anOwnerIdentityNamingNoWitnesses(t *testing.T, s *CoreServer) string {
 	t.Helper()
 	root, err := secureenclave.LoadRootSeed(s.DataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	seed, _ := backup.DerivePairwiseSeed(root, backup.OwnerIdentityIndexBase, 0)
-	next, _ := backup.DerivePairwiseSeed(root, backup.OwnerIdentityIndexBase, 1)
-	pub := iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey))
-	nextPub := iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(next).Public().(ed25519.PublicKey))
+	drawn := bytes.Repeat([]byte{0x77}, 32)
+	if err := s.DataStore.RecordDraw(int(keyderivation.MachineOwner), drawn); err != nil {
+		t.Fatal(err)
+	}
+	k0, _ := keyderivation.Ed25519Key(root, keyderivation.MachineOwner, 0, drawn, 0)
+	k1, _ := keyderivation.Ed25519Key(root, keyderivation.MachineOwner, 0, drawn, 1)
+	seed := k0.Seed()
+	pub := iacrypto.VerkeyQB64(k0.Public().(ed25519.PublicKey))
+	nextPub := iacrypto.VerkeyQB64(k1.Public().(ed25519.PublicKey))
 	icp, err := s.KeriDriver.Incept(drivers.InceptionRequest{PublicKey: pub, NextPublicKey: nextPub,
-		Name: "an-owner-of-the-earlier-scheme", Sign: login.FoundingSigner(seed)})
+		Name: "an-owner-naming-no-witnesses", Sign: login.FoundingSigner(seed)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,7 +413,7 @@ func anOwnerIdentityOfTheEarlierScheme(t *testing.T, s *CoreServer) string {
 		PublicKey: pub, RawBytesB64: icp.RawBytesB64, CesrSignature: sig}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DataStore.RememberMachineOwnerIdentity(icp.AID, backup.OwnerIdentityIndexBase, machineKindIndividual); err != nil {
+	if err := s.DataStore.RememberDrawnMachineOwnerIdentity(icp.AID, drawn, machineKindIndividual); err != nil {
 		t.Fatal(err)
 	}
 	return icp.AID

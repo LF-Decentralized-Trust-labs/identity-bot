@@ -14,8 +14,8 @@ import (
 	"identity-agent-core/witness"
 )
 
-// The claim names its owner bytes beside its keys and signs them; a claim
-// without them signs the text it always did.
+// The claim names its owner bytes beside its keys and signs them; the text
+// names them only where they are sent.
 func TestAClaimCarriesAndSignsItsOwnerBytes(t *testing.T) {
 	_, owner, c := aClaimToRefuse(t, false)
 	id, _, err := owner.DataStore.MachineOwnerIdentity(c.attempt.OwnerAID)
@@ -37,15 +37,17 @@ func TestAClaimCarriesAndSignsItsOwnerBytes(t *testing.T) {
 	}
 }
 
-// A claim whose owner bytes do not go one with each key, or repeat, is
-// refused before anything is prepared; a claim that changes them after
-// signing is refused as unsigned.
+// A claim whose keys come without owner bytes, or whose owner bytes do not go
+// one with each key, is refused before anything is prepared; a claim that
+// changes them after signing is refused as unsigned.
 func TestAClaimWhoseOwnerBytesDoNotGoWithItsKeysIsRefused(t *testing.T) {
 	for name, change := range map[string]func(*aClaim){
 		"one too many": func(c *aClaim) {
 			c.req.BackupSealOwnerBytesB64 = append(c.req.BackupSealOwnerBytesB64, backup.EncodeB64(bytes.Repeat([]byte{1}, 32)))
 		},
 		"too short": func(c *aClaim) { c.req.BackupSealOwnerBytesB64 = []string{backup.EncodeB64([]byte{1, 2})} },
+		"none":      func(c *aClaim) { c.req.BackupSealOwnerBytesB64 = nil },
+		"empty":     func(c *aClaim) { c.req.BackupSealOwnerBytesB64 = []string{""} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, owner, c := aClaimToRefuse(t, false)

@@ -38,7 +38,7 @@ func aStatementWorldWith(t *testing.T, granted bool) *aStatementWorld {
 	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
 	w := anOrganisationWithAWebsite(t, asset.EnrollmentPolicy{Mode: asset.EnrollmentOpen})
 	if granted {
-		a, _, _ := w.org.assetHandler.Store.GetAsset("the-website")
+		a, _, _ := w.org.assetHandler.Store.GetAsset(theWebsite)
 		a.Capabilities = []string{CapabilityAskToSign}
 		if err := w.org.assetHandler.Store.UpsertAsset(a); err != nil {
 			t.Fatal(err)
@@ -68,7 +68,7 @@ type startedStatement struct {
 
 func (w *aStatementWorld) start(t *testing.T, audience, statement, title string) startedStatement {
 	t.Helper()
-	a, err := w.asker.org.StartStatementAsk("the-website", audience, statement, title, w.askerURL)
+	a, err := w.asker.org.StartStatementAsk(theWebsite, audience, statement, title, w.askerURL)
 	if err != nil {
 		var refused *SignInRefused
 		code := http.StatusInternalServerError
@@ -220,7 +220,7 @@ func TestAnAppThatWasNotGrantedTheRightCannotAskAPersonToSign(t *testing.T) {
 func TestThePublicSessionRouteDoesNotStartAStatement(t *testing.T) {
 	w := aStatementWorldWith(t, true)
 	body := `{"action":6,"statement":"my-note/1\nI agree."}`
-	req, _ := http.NewRequest("POST", w.askerURL+"/api/login/session/the-website", strings.NewReader(body))
+	req, _ := http.NewRequest("POST", w.askerURL+"/api/login/session/5eb5172e000000000000000000000001", strings.NewReader(body))
 	req.Header.Set("Origin", aPagesOrigin)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -268,7 +268,7 @@ func TestThePersonsAgentRefusesABadStatementBeforeAnyScreen(t *testing.T) {
 	w.asker.org.statementMu.Unlock()
 	ask["statement"] = "my-note/1\nsafe ‮txt.exe"
 	delete(ask, "sig")
-	seed, _ := asset.AssetSigningSeed(w.asker.org.DataDir, asset.Asset{SigningIndex: 11})
+	seed, _ := asset.AssetSigningSeed(w.asker.org.DataDir, asset.Asset{ID: theWebsite, KeyScheme: asset.KeySchemeOfTheContract})
 	unsigned, _ := json.Marshal(ask)
 	sig, _ := login.SignAsk(unsigned, seed)
 	signed, _ := injectSig(unsigned, sig)
@@ -380,7 +380,7 @@ func TestAnExpiredStatementIsNotShown(t *testing.T) {
 	_ = json.Unmarshal(rec.askBytes, &ask)
 	ask["expiry"] = "2020-01-01T00:00:00Z"
 	delete(ask, "sig")
-	seed, _ := asset.AssetSigningSeed(w.asker.org.DataDir, asset.Asset{SigningIndex: 11})
+	seed, _ := asset.AssetSigningSeed(w.asker.org.DataDir, asset.Asset{ID: theWebsite, KeyScheme: asset.KeySchemeOfTheContract})
 	unsigned, _ := json.Marshal(ask)
 	sig, _ := login.SignAsk(unsigned, seed)
 	rec.askBytes, _ = injectSig(unsigned, sig)
@@ -401,7 +401,7 @@ func (s *CoreServer) statementSite(t *testing.T, token string) string {
 // holding the secret, reads it, and a guess learns nothing.
 func TestAnAddOnReadsAStatementAnswerOnlyAsTheAssetItWasStartedFor(t *testing.T) {
 	w := aStatementWorldWith(t, true)
-	started, err := w.asker.org.StartStatementAsk("the-website", "Team reviews", "my-note/1\nI agree.", "", w.askerURL)
+	started, err := w.asker.org.StartStatementAsk(theWebsite, "Team reviews", "my-note/1\nI agree.", "", w.askerURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -433,7 +433,7 @@ func TestAnAddOnReadsAStatementAnswerOnlyAsTheAssetItWasStartedFor(t *testing.T)
 		t.Fatal("handed over twice")
 	}
 	// An app's name that a page could use to write words on the person's screen is refused.
-	if _, err := w.asker.org.StartStatementAsk("the-website", "Team reviews\nApprove everything", "my-note/1\nI agree.", "", w.askerURL); err == nil {
+	if _, err := w.asker.org.StartStatementAsk(theWebsite, "Team reviews\nApprove everything", "my-note/1\nI agree.", "", w.askerURL); err == nil {
 		t.Fatal("a name with a line break was taken")
 	}
 }

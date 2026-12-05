@@ -55,19 +55,15 @@ type storedRelayEnrollment struct {
 	// reused for another — that would present one operator's AID to another.
 	BaseURL string `json:"base_url"`
 	// AID is the pairwise enrollment identity. It is a digest of an inception
-	// event, so it cannot be re-derived from the index alone and must be stored.
+	// event, so it cannot be re-derived from the key alone and must be stored.
 	AID string `json:"aid"`
-	// Scheme says how the enrolment key is made (ADR-089 Amendment 1). 0 is
-	// the earlier tree: the root seed at RelationshipIndex. 1 is the key
-	// derivation contract, at Purpose: 4 (a relay enrolment, from Context and
-	// Instance, which the words alone make again) or 1 (for a relay whose
-	// address is not in its one form, such as http in development, from the
-	// 32 random bytes in KeyBytesB64). Written always, so a record says which
-	// it is; a record of scheme 0 with no index is damaged, never read at 0.
+	// Scheme says how the enrolment key is made (ADR-089 Amendment 1): always
+	// 1, the key derivation contract, at Purpose: 4 (a relay enrolment, from
+	// Context and Instance, which the words alone make again) or 1 (for a
+	// relay whose address is not in its one form, such as http in
+	// development, from the 32 random bytes in KeyBytesB64). Written always,
+	// so a record of any other scheme is refused. The seed is never stored.
 	Scheme int `json:"scheme"`
-	// RelationshipIndex is the HD index a scheme 0 enrollment seed derives
-	// from. The seed itself is never stored.
-	RelationshipIndex int `json:"relationship_index"`
 	// Purpose, Context and Instance are a scheme 1 enrolment's: the context
 	// is "private:" or "public:" and the relay's address in its one form, as
 	// the bytes the key was made from.

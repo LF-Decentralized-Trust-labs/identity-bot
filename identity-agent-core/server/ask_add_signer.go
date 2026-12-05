@@ -235,10 +235,7 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 		return nil, fmt.Errorf("this device could not derive the key %s's backups would be sealed to, "+
 			"so that organisation could write no backup anybody could restore: %v", p.OrgAID, kerr)
 	}
-	sealKey, sealOwnerBytes := keys[0], ""
-	if len(ownerBytes) > 0 {
-		sealOwnerBytes = ownerBytes[0]
-	}
+	sealKey, sealOwnerBytes := keys[0], ownerBytes[0]
 
 	// PROVE THIS DEVICE HOLDS THE IDENTITY IT NAMES. The organisation refuses a
 	// redeem without it, because the invite token alone is carried in a link

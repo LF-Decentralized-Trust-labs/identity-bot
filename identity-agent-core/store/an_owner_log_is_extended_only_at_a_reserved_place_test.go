@@ -1,6 +1,7 @@
 package store
 
 import (
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"errors"
@@ -54,15 +55,28 @@ func reservationFor(l *signedlog.Log) OwnerLogReservation {
 		Digest: digest, RawB64: last.RawBytesB64}
 }
 
-// mintedOwner keeps a founded owner identity and its founding, as a mint does.
-func mintedOwner(t *testing.T, s *SQLiteStore, l *signedlog.Log, index int) {
+// mintedOwner keeps a founded owner identity and its founding, as a mint does:
+// its bytes, made from its identifier and n, drawn and recorded first.
+func mintedOwner(t *testing.T, s *SQLiteStore, l *signedlog.Log, n int) {
 	t.Helper()
-	if err := s.RememberMachineOwnerIdentity(l.AID, index, "individual"); err != nil {
-		t.Fatal(err)
-	}
+	rememberDrawnOwner(t, s, l.AID, n, "individual")
 	if err := s.SaveEvent(ownerLogEvents(l)[0]); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// rememberDrawnOwner keeps an owner identity made from 32 bytes, which come
+// from its identifier and n, with their draw recorded first, as a mint does.
+func rememberDrawnOwner(t *testing.T, s *SQLiteStore, aid string, n int, kind string) []byte {
+	t.Helper()
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s/%d", aid, n)))
+	if err := s.RecordDraw(8, sum[:]); err != nil && !errors.Is(err, ErrDrawRepeated) {
+		t.Fatal(err)
+	}
+	if err := s.RememberDrawnMachineOwnerIdentity(aid, sum[:], kind); err != nil {
+		t.Fatal(err)
+	}
+	return sum[:]
 }
 
 // extended reserves and keeps every event of l after those the store holds.
@@ -275,22 +289,17 @@ func TestAnOwnerIdentityReservesForOneIdentityAgentOnly(t *testing.T) {
 	}
 }
 
-// The kind is kept with the index at mint, and a later call does not change
-// either.
-func TestTheKindIsKeptWithTheIndexAtMint(t *testing.T) {
+// The kind is kept with the bytes at mint, and a later call with the same
+// bytes changes neither.
+func TestTheKindIsKeptWithTheBytesAtMint(t *testing.T) {
 	_, s := openStore(t)
-	if err := s.RememberMachineOwnerIdentity("EOwner", 7, "organisation"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.RememberMachineOwnerIdentity("EOwner", 9, "individual"); err != nil {
+	b := rememberDrawnOwner(t, s, "EOwner", 7, "organisation")
+	if err := s.RememberDrawnMachineOwnerIdentity("EOwner", b, "individual"); err != nil {
 		t.Fatal(err)
 	}
 	id, found, err := s.MachineOwnerIdentity("EOwner")
-	if err != nil || !found || id.KeyIndex != 7 || id.Kind != "organisation" {
+	if err != nil || !found || id.KeyScheme != 1 || string(id.KeyBytes) != string(b) || id.Kind != "organisation" {
 		t.Fatalf("kept %+v (found=%v, %v)", id, found, err)
-	}
-	if idx, found, _ := s.MachineOwnerIndex("EOwner"); !found || idx != 7 {
-		t.Fatalf("the index is %d", idx)
 	}
 	all, err := s.MachineOwnerIdentities()
 	if err != nil || len(all) != 1 || all[0].Kind != "organisation" {
@@ -377,7 +386,7 @@ func TestAnInstallFromBeforeOwnerLogsWereExtendedUpgrades(t *testing.T) {
 	}
 	s := &SQLiteStore{db: db}
 	id, found, err := s.MachineOwnerIdentity("EOld")
-	if err != nil || !found || id.KeyIndex != 5 || id.Kind != "" || id.AnchoredM != "" ||
+	if err != nil || !found || id.KeyScheme != 0 || id.Kind != "" || id.AnchoredM != "" ||
 		id.GivenUpFor != "" || id.DuplicitousAt != nil {
 		t.Fatalf("the earlier row reads %+v (found=%v, %v)", id, found, err)
 	}

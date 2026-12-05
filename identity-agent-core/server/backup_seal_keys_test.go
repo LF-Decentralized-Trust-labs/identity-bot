@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"identity-agent-core/backup"
+	"identity-agent-core/keyderivation"
 	"identity-agent-core/store"
 )
 
@@ -31,14 +32,29 @@ func seedOnDisk(t *testing.T) *CoreServer {
 		t.Fatalf("store: %v", err)
 	}
 	t.Cleanup(func() { _ = ds.Close() })
-	if err := ds.RememberMachineOwnerIdentity(sealTestOwnerAID, backup.OwnerIdentityIndexBase, machineKindIndividual); err != nil {
+	if err := ds.RecordDraw(8, sealTestOwnerBytes); err != nil {
+		t.Fatal(err)
+	}
+	if err := ds.RememberDrawnMachineOwnerIdentity(sealTestOwnerAID, sealTestOwnerBytes, machineKindIndividual); err != nil {
 		t.Fatal(err)
 	}
 	return &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds}
 }
 
-// sealTestOwnerAID is the owner identity seedOnDisk records at the first index of the pool.
+// sealTestOwnerAID is the owner identity seedOnDisk records, made from
+// sealTestOwnerBytes.
 const sealTestOwnerAID = "Eanowneridentityforonemachine"
+
+var sealTestOwnerBytes = bytes.Repeat([]byte{0x4b}, store.DrawnSize)
+
+// ownerBytesFor are distinct owner bytes for n keys, in base64.
+func ownerBytesFor(n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = backup.EncodeB64(bytes.Repeat([]byte{byte(i + 1)}, backup.OwnerBytesLen))
+	}
+	return out
+}
 
 // What the owner sends must be the PUBLIC half and nothing else. Sending the
 // private half would hand the adopted device the ability to read every archive
@@ -46,16 +62,16 @@ const sealTestOwnerAID = "Eanowneridentityforonemachine"
 func TestOwnerPublishesOnlyThePublicHalf(t *testing.T) {
 	s := seedOnDisk(t)
 
-	keys, _, err := s.ownerBackupSealPublicKeys(sealTestOwnerAID)
+	keys, ownerBytes, err := s.ownerBackupSealPublicKeys(sealTestOwnerAID)
 	if err != nil {
 		t.Fatalf("derive: %v", err)
 	}
-	if len(keys) != 1 {
-		t.Fatalf("expected one key, got %d", len(keys))
+	if len(keys) != 1 || len(ownerBytes) != 1 || ownerBytes[0] != backup.EncodeB64(sealTestOwnerBytes) {
+		t.Fatalf("expected one key with its owner bytes, got %d keys and %v", len(keys), ownerBytes)
 	}
 
 	seed, _ := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
-	priv, pub, err := backup.DeriveOwnerSealKeypair(seed, backup.OwnerIdentityIndexBase)
+	priv, pub, err := keyderivation.MachineOwnerSealKey(seed, sealTestOwnerBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,8 +97,8 @@ func TestDerivingWithoutARootSeedFails(t *testing.T) {
 	}
 }
 
-// A key is only for an owner identity this device minted: there is no index to
-// derive any other from, and a key for one it did not mint would open nothing.
+// A key is only for an owner identity this device minted: there are no bytes to
+// make any other from, and a key for one it did not mint would open nothing.
 func TestNoKeyForAnOwnerIdentityThisDeviceDidNotMint(t *testing.T) {
 	s := seedOnDisk(t)
 	if _, _, err := s.ownerBackupSealPublicKeys("Esomebodyelsesidentity"); err == nil {
@@ -98,7 +114,7 @@ func TestMalformedRecoveryKeysAreRefused(t *testing.T) {
 		"wrong length":   {backup.EncodeB64([]byte("too short"))},
 		"empty list":     {},
 		"one bad of two": {backup.EncodeB64(make([]byte, backup.X25519KeyLen)), "!!!!"},
-		"more than a restore searches": func() []string {
+		"more than a restore tries": func() []string {
 			k := make([]string, backup.MaxSealedSlots+1)
 			for i := range k {
 				k[i] = backup.EncodeB64(make([]byte, backup.X25519KeyLen))
@@ -109,7 +125,7 @@ func TestMalformedRecoveryKeysAreRefused(t *testing.T) {
 	for name, keys := range cases {
 		t.Run(name, func(t *testing.T) {
 			s := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: t.TempDir()}
-			if err := s.recordBackupSealKeys(keys, nil); err == nil {
+			if err := s.recordBackupSealKeys(keys, ownerBytesFor(len(keys))); err == nil {
 				t.Fatal("a bad recovery key was accepted")
 			}
 		})
@@ -122,7 +138,7 @@ func TestABadKeyStoresNothing(t *testing.T) {
 	s := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: t.TempDir()}
 	good := backup.EncodeB64(make([]byte, backup.X25519KeyLen))
 
-	if err := s.recordBackupSealKeys([]string{good, "!!!!"}, nil); err == nil {
+	if err := s.recordBackupSealKeys([]string{good, "!!!!"}, ownerBytesFor(2)); err == nil {
 		t.Fatal("expected refusal")
 	}
 	cfg, err := s.backupService().LoadConfig()

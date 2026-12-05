@@ -1279,7 +1279,7 @@ func mergeOwnerIdentity(ctx context.Context, tx *sql.Tx, aid string) error {
 	// so the two sides can only differ if one of them is damaged: the restore
 	// is refused rather than either kept.
 	if held.found && offered.found && (held.id.KeyScheme != offered.id.KeyScheme ||
-		held.id.KeyIndex != offered.id.KeyIndex || !bytes.Equal(held.id.KeyBytes, offered.id.KeyBytes)) {
+		!bytes.Equal(held.id.KeyBytes, offered.id.KeyBytes)) {
 		return fmt.Errorf("owner identity %s is kept here with another key than the backup's, "+
 			"so the backup is not restored", aid)
 	}

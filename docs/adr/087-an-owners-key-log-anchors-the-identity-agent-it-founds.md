@@ -373,6 +373,8 @@ first so no two are made from the same bytes, and is no longer allocated an inde
 "The way out"'s concern that a device which lost its store restarts the pool no longer arises. Its
 founding commits to two next keys, and it is handed out only once a witness holds the founding
 (ADR-031 Amendment 1). The request to prepare a founding carries the owner identity's bytes beside
-each sealing key (`backup_seal_owner_bytes_b64`), signed where sent, and a machine refuses bytes that
-do not go one with each key, or repeat (`contracts/founding/founding-exchange.md`). A row of the
-earlier scheme signs as it did, by its index.
+each sealing key (`backup_seal_owner_bytes_b64`), signed, and a machine refuses a key sent without
+its bytes, and bytes that do not go one with each key or repeat
+(`contracts/founding/founding-exchange.md`). An owner identity made at an index is not read: state
+from before this amendment is not supported, since no released adopter depends on it (ADR-089
+Amendment 1, decisions 13 and 14).

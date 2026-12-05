@@ -147,9 +147,10 @@ type ContactRecord struct {
 	IsWitness           bool   `json:"is_witness"`                      // KERI witness role — auto-managed
 	JCard               *JCard `json:"jcard,omitempty"`
 	Photo               string `json:"photo,omitempty"`
-	// KeyScheme says how RelationshipAID's key is made. 0 is the earlier tree:
-	// the root seed at RelationshipIndex. 1 is the key derivation contract's
-	// purpose 1 (package keyderivation), with KeyBytes as its context.
+	// KeyScheme says how RelationshipAID's key is made: 1, the key derivation
+	// contract's purpose 1 (package keyderivation), with KeyBytes as its
+	// context. 0 where no identifier of ours is kept, or where a save leaves
+	// the one kept as it is; a key of any other scheme is not read.
 	KeyScheme int `json:"key_scheme,omitempty"`
 	// KeyBytes is the 32 random bytes a scheme 1 contact's key is made from.
 	// They are never sent to anybody: no API view, no JSON form of this record
@@ -793,11 +794,9 @@ type Store interface {
 	MoveAdoptedAgent(a AdoptedAgent) error
 	ListAdoptedAgents() ([]AdoptedAgent, error)
 	// An identity minted for a machine that does not exist yet. See
-	// machine_owner_identities.go for why the index is kept rather than handed
-	// out and taken back.
-	RememberMachineOwnerIdentity(aid string, keyIndex int, kind string) error
+	// machine_owner_identities.go for why it is kept rather than handed out
+	// and taken back.
 	RememberDrawnMachineOwnerIdentity(aid string, ownerBytes []byte, kind string) error
-	MachineOwnerIndex(aid string) (int, bool, error)
 	// The table of draws: every draw of random bytes a key is made from is
 	// recorded before the key is made, and a repeat is refused
 	// (a_draw_of_random_bytes_is_never_used_twice.go).

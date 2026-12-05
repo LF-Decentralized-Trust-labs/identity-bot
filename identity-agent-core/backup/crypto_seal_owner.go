@@ -11,37 +11,17 @@ package backup
 // An owner identity is made from 32 random bytes (ADR-089 Amendment 1), and its sealing key from the
 // owner's root and those bytes (keyderivation.MachineOwnerSealKey). The machine writes the bytes in each
 // sealed slot's header (KeySlot.OwnerBytesB64), so the recovery words alone find the key: for each slot
-// that carries bytes, one derivation, and nothing searched.
-//
-// An owner identity of the earlier scheme was keyed on a derivation index from OwnerIdentityIndexBase
-// (DeriveOwnerSealKeypair), and its slots carry no bytes. For an archive with such a slot, and only then,
-// a restore from the words still tries every index of that scheme's range, as it did: a machine founded
-// before owner bytes is recovered from the words when the owner's device is lost.
+// that carries bytes, one derivation, and nothing searched. A sealed slot with no bytes is opened from
+// the words only by their own key.
 
 import (
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/binary"
-	"errors"
 	"fmt"
-
-	"golang.org/x/crypto/curve25519"
-	"golang.org/x/crypto/hkdf"
 
 	"identity-agent-core/keyderivation"
 )
 
 const (
-	// SealOwnerInfoV1 labels the HKDF of an owner's key of the earlier scheme. It is neither
-	// SealInfoV1 (a person's own key) nor SealAppInfoV1 (a utility app's), so none of them is ever another.
-	SealOwnerInfoV1 = "identity-agent-backup-seal-owner-v1"
-
-	// OwnerIdentityIndexBase is the first derivation index an owner identity of the earlier scheme was
-	// minted at, and OwnerIdentityIndexRange how many indexes from it that scheme used. No owner identity
-	// is minted at an index any more.
-	OwnerIdentityIndexBase  = 2000001
-	OwnerIdentityIndexRange = 1024
-
 	// OwnerBytesLen is the length of the random bytes an owner identity is made from.
 	OwnerBytesLen = 32
 )
@@ -55,11 +35,6 @@ const MaxSealedSlots = 64
 var ErrTooManySealedSlots = fmt.Errorf("this backup carries more than %d sealed slots, more than a restore "+
 	"tries, so it is not opened", MaxSealedSlots)
 
-// ErrOwnerIndexOutOfBound is that an owner identity's derivation index is outside the indexes the earlier
-// scheme used.
-var ErrOwnerIndexOutOfBound = fmt.Errorf("an owner identity's index must be from %d to %d",
-	OwnerIdentityIndexBase, OwnerIdentityIndexBase+OwnerIdentityIndexRange-1)
-
 // ReadOwnerBytes reads an owner identity's bytes: exactly OwnerBytesLen bytes, in standard base64 with
 // padding, in that one spelling.
 func ReadOwnerBytes(b64 string) ([]byte, error) {
@@ -68,38 +43,6 @@ func ReadOwnerBytes(b64 string) ([]byte, error) {
 		return nil, fmt.Errorf("an owner identity's bytes are %d bytes in standard base64", OwnerBytesLen)
 	}
 	return raw, nil
-}
-
-// DeriveOwnerSealKeypair derives the X25519 key an owner opens one owned Identity Agent's backups with,
-// from the owner's root seed and the derivation index of the owner identity it minted for that Identity
-// Agent: HKDF-SHA256, salt SealSaltV1, info = SealOwnerInfoV1 then the index in four bytes, big endian.
-// The construction is DeriveAppSealKeypair's, with the index in place of the utility app's identifier
-// and epoch.
-func DeriveOwnerSealKeypair(rootSeed []byte, index int) (private, public []byte, err error) {
-	if len(rootSeed) < 32 {
-		return nil, nil, errors.New("the root seed must be at least 32 bytes")
-	}
-	if index < OwnerIdentityIndexBase || index >= OwnerIdentityIndexBase+OwnerIdentityIndexRange {
-		return nil, nil, ErrOwnerIndexOutOfBound
-	}
-	private, err = deriveOwnerSealPrivate(rootSeed, uint32(index))
-	if err != nil {
-		return nil, nil, err
-	}
-	public, err = curve25519.X25519(private, curve25519.Basepoint)
-	if err != nil {
-		return nil, nil, fmt.Errorf("derive owner seal public key: %w", err)
-	}
-	return private, public, nil
-}
-
-func deriveOwnerSealPrivate(rootSeed []byte, index uint32) ([]byte, error) {
-	info := binary.BigEndian.AppendUint32([]byte(SealOwnerInfoV1), index)
-	private := make([]byte, X25519KeyLen)
-	if _, err := hkdf.New(sha256.New, rootSeed, []byte(SealSaltV1), info).Read(private); err != nil {
-		return nil, fmt.Errorf("hkdf owner seal key: %w", err)
-	}
-	return private, nil
 }
 
 // ErrNoSealKeyFromTheseWords is that no key the words give opens any sealed slot: neither the words' own
@@ -168,10 +111,8 @@ func SealedSlotKeyFrom(m Manifest, bip39Seed []byte) (pub, ownerBytes []byte, ok
 
 // sealKeyThatOpens finds the key the seed gives that opens a sealed slot: its own key first, which seals
 // an Identity Agent with no owners, and then, for each slot that carries an owner identity's bytes, the
-// key of that owner identity (keyderivation.MachineOwnerSealKey), tried on that slot. Where a slot carries
-// no bytes, the owner key at every index of the earlier scheme's range is tried on those slots, to the end
-// of the range whether or not one opens, so neither the time taken nor the answer says which index did.
-// It returns that private key, what the slot held, and the slot's owner bytes (nil for the earlier scheme).
+// key of that owner identity (keyderivation.MachineOwnerSealKey), tried on that slot. It returns that
+// private key, what the slot held, and the slot's owner bytes (nil where it was the seed's own key).
 func sealKeyThatOpens(seed []byte, slots []KeySlot) (priv, secret, ownerBytes []byte, err error) {
 	sealed := sealedSlotsOf(slots)
 	if len(sealed) == 0 {
@@ -188,10 +129,8 @@ func sealKeyThatOpens(seed []byte, slots []KeySlot) (priv, secret, ownerBytes []
 		return own, secret, nil, nil
 	}
 	wipe(own)
-	var byIndex []sealedSlot
 	for _, sl := range sealed {
 		if sl.ownerBytes == nil {
-			byIndex = append(byIndex, sl)
 			continue
 		}
 		k, _, err := keyderivation.MachineOwnerSealKey(seed, sl.ownerBytes)
@@ -203,22 +142,6 @@ func sealKeyThatOpens(seed []byte, slots []KeySlot) (priv, secret, ownerBytes []
 			return k, opened, sl.ownerBytes, nil
 		}
 		wipe(k)
-	}
-	if len(byIndex) > 0 {
-		for i := uint32(0); i < OwnerIdentityIndexRange; i++ {
-			k, err := deriveOwnerSealPrivate(seed, OwnerIdentityIndexBase+i)
-			if err != nil {
-				return nil, nil, nil, err
-			}
-			if opened := openAnySealed(k, byIndex); opened != nil && secret == nil {
-				priv, secret = k, opened
-				continue
-			}
-			wipe(k)
-		}
-		if secret != nil {
-			return priv, secret, nil, nil
-		}
 	}
 	return nil, nil, nil, ErrNoSealKeyFromTheseWords
 }

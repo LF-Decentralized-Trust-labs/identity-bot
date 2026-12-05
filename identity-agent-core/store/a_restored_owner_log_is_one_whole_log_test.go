@@ -134,7 +134,7 @@ func TestARestoredDatabaseNeverEndsWithTwoEventsAtOnePlaceInAnOwnerLog(t *testin
 			t.Fatal(err)
 		}
 		wholeLog(t, into, long)
-		if id, found, _ := into.MachineOwnerIdentity(founded.AID); !found || id.AnchoredM != machineOne || id.KeyIndex != 1 {
+		if id, found, _ := into.MachineOwnerIdentity(founded.AID); !found || id.AnchoredM != machineOne || id.KeyScheme != 1 {
 			t.Fatalf("the identity reads %+v (found=%v)", id, found)
 		}
 	})
@@ -378,7 +378,7 @@ func TestTwoDatabasesThatDisagreeAboutAnOwnerLogAreSettled(t *testing.T) {
 		if res, _ := into.OwnerLogReservations(founded.AID); len(res) != 0 {
 			t.Fatalf("its reservations were taken: %+v", res)
 		}
-		if id.KeyIndex != 1 {
+		if id.KeyScheme != 1 {
 			t.Fatalf("the identity reads %+v", id)
 		}
 	})

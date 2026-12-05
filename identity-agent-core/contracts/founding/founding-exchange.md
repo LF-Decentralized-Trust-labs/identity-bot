@@ -93,50 +93,32 @@ The independent check rebuilds the classical keys, the commitment and every
 salted seed; it does not rebuild ML-DSA-65 key generation, so the post-quantum
 digests are checked by the Go tests only.
 
-## The key the machine's backups are sealed to (ADR-029 Amendment 5, ADR-089 Amendment 1)
+## The key the machine's backups are sealed to (ADR-029 Amendment 11, ADR-089 Amendment 1)
 
 Each key in `backup_seal_public_keys_b64` is the X25519 public key of the owner
 identity the owner seal names, never the owner's own key.
 
-An owner identity made from a draw (the key derivation contract's purpose 8)
-has 32 random bytes, and its key is `keyderivation.MachineOwnerSealKey` of the
-owner's root and those bytes (`../key-derivation/key-derivation.md`). The
-request sends the bytes beside the key, in `backup_seal_owner_bytes_b64`: one
-entry for each key, in its order, each exactly 32 bytes in standard base64 with
-padding, no two the same, and the empty string for a key of the earlier scheme.
-A machine refuses a request whose owner bytes do not go with its keys (400,
-nothing changed). A machine built before this field refuses a request that
-carries it, as it refuses any field it does not know, and an organisation built
-before it checks a redeem's signature over text without it: so the machine or
-organisation is updated before the owner's devices that send it. The machine writes each key's bytes in the sealed slot it
-seals to that key (`owner_bytes_b64`, an archive of `format_version` 2), so a
-restore from the recovery phrase alone makes the key from the bytes in the
-slot, one derivation per slot that carries bytes, with no search for those.
+An owner identity is made from a draw (the key derivation contract's purpose
+8): it has 32 random bytes, and its key is `keyderivation.MachineOwnerSealKey`
+of the owner's root and those bytes (`../key-derivation/key-derivation.md`).
+The request sends the bytes beside the key, in `backup_seal_owner_bytes_b64`:
+one entry for each key, in its order, each exactly 32 bytes in standard base64
+with padding, no two the same. A machine refuses a request with a key that has
+no bytes, or whose owner bytes do not go with its keys (400, nothing changed).
+The machine writes each key's bytes in the sealed slot it seals to that key
+(`owner_bytes_b64`, an archive of `format_version` 2), so a restore from the
+recovery phrase alone makes the key from the bytes in the slot, one derivation
+per slot that carries bytes, and nothing is searched. A restore refuses an
+archive with more than 64 sealed slots before it tries any.
 
-An owner identity of the earlier scheme has no bytes, and its key is keyed on a
-derivation index *i*, from **2000001** for 1024 indexes, with *seed* the
-owner's BIP39 seed:
-
-- private key: HKDF-SHA256 with input key *seed*, salt
-  `identity-agent-backup-seal-salt-v1`, info `identity-agent-backup-seal-owner-v1`
-  followed by *i* in four bytes, big-endian; 32 bytes, used as an X25519 private
-  key;
-- public key: X25519 of it with the base point.
-
-No owner identity is minted that way any more. For an archive with a sealed
-slot that carries no bytes, and only then, a restore from the recovery phrase
-alone still tries every index of that range against those slots, so a machine
-founded before owner bytes can still be recovered from the words. A restore
-refuses an archive with more than 64 sealed slots before it tries any.
+A key made at a derivation index, as owner identities were before ADR-029
+Amendment 11, is not supported: no released adopter depends on one.
 
 The same keys open the owner recovery slot of a machine's sealed disk: the
 machine seals that slot's secret to each key in `backup_seal_public_keys_b64`.
-Where any owner has bytes, the record is `identity-agent-owner-recovery-v2` and
-every entry carries 32 bytes in `owner_bytes_b64`: its owner identity's, or
-random bytes for an entry of the earlier scheme and for padding, so entries stay
-alike. Nothing in this repository opens that slot yet.
+The record is `identity-agent-owner-recovery-v2`, and every entry carries 32
+bytes in `owner_bytes_b64`: its owner identity's, or random bytes for padding,
+so entries stay alike. Nothing in this repository opens that slot yet.
 
-Worked examples of the earlier scheme: `../../backup/testdata/seal-owner-vectors.json`,
-checked independently by `../check_owner_seal_key_vectors.py` (standard library
-only). The key made from bytes is in the key derivation contract's vectors. An
-implementation that derives either key checks its keys against those vectors.
+The key made from bytes is in the key derivation contract's vectors. An
+implementation that derives it checks its keys against those vectors.

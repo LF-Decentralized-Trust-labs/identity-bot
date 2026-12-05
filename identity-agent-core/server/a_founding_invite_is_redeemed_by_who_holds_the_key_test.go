@@ -555,8 +555,8 @@ func TestARetiredKeyIsRefusedWhereTheIdentityNamesWitnesses(t *testing.T) {
 }
 
 // The owner bytes a redeem gives go one with its seal key and are 32 bytes:
-// bytes that are not are refused before anything is sealed, and the invite is
-// kept; bytes that are are kept beside the key, so the organisation's archives
+// a key without them, or bytes that are not, are refused before anything is
+// sealed, and the invite is kept; bytes that are are kept beside the key, so the organisation's archives
 // carry them and the owner's words alone find the key.
 func TestARedeemsOwnerBytesAreCheckedBeforeAnythingIsSealed(t *testing.T) {
 	owner := aPairwiseIdentityFrom(t, 31)
@@ -577,6 +577,10 @@ func TestARedeemsOwnerBytesAreCheckedBeforeAnythingIsSealed(t *testing.T) {
 	}
 	if rec := redeemAt(t, r, "tok-a", withBytes(backup.EncodeB64([]byte{1, 2, 3}))); rec.Code != http.StatusBadRequest {
 		t.Fatalf("owner bytes of the wrong length were answered %d %s", rec.Code, rec.Body)
+	}
+	nothingWasSealed(t, s)
+	if rec := redeemAt(t, r, "tok-a", withBytes("")); rec.Code != http.StatusBadRequest {
+		t.Fatalf("a seal key with no owner bytes was answered %d %s", rec.Code, rec.Body)
 	}
 	nothingWasSealed(t, s)
 	good := backup.EncodeB64(bytes.Repeat([]byte{0x6b}, backup.OwnerBytesLen))

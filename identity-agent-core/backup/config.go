@@ -76,7 +76,7 @@ type Config struct {
 	// SealToOwnerBytesB64 are, beside SealToPublicKeysB64 and in its order, the
 	// bytes of the owner identity each key belongs to, written in its sealed
 	// slot so the owner's words alone find the key (KeySlot.OwnerBytesB64); ""
-	// for a key of the earlier scheme. Empty where no key has bytes.
+	// for a key that is not an owner identity's. Empty where no key has bytes.
 	SealToOwnerBytesB64 []string `json:"seal_to_owner_bytes_b64,omitempty"`
 
 	// Split is who holds a share of this identity's recovery, and how many of

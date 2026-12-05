@@ -10,7 +10,6 @@ import (
 	"sync"
 
 	"identity-agent-core/atomicfile"
-	"identity-agent-core/backup"
 	"identity-agent-core/drivers"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/coretypes"
@@ -50,14 +49,10 @@ import (
 type witnessKeyRecord struct {
 	// AID is the non-transferable identifier — the public key with its prefix.
 	AID string `json:"aid"`
-	// Scheme says how the key is made (ADR-089 Amendment 1): 0, the earlier
-	// tree at Index; 1, the key derivation contract's purpose 5 from the 32
-	// random bytes in BytesB64. Written always.
+	// Scheme says how the key is made (ADR-089 Amendment 1): always 1, the
+	// key derivation contract's purpose 5 from the 32 random bytes in
+	// BytesB64. Written always, so a record of any other scheme is refused.
 	Scheme int `json:"scheme"`
-	// Index is the branch of the root seed a scheme 0 key came from. Recorded
-	// so the same key is derived again rather than a new one being made, which
-	// would silently retire every receipt already issued.
-	Index int `json:"index"`
 	// BytesB64 is a scheme 1 key's 32 bytes. This file is never carried in a
 	// backup: a restored Identity Agent is a new witness, with new bytes.
 	BytesB64 string `json:"bytes_b64,omitempty"`
@@ -143,15 +138,10 @@ func (s *CoreServer) witnessSigningKey() (seed []byte, aid string, err error) {
 	return seed, rec.AID, nil
 }
 
-// witnessSeedOf is the seed of a recorded witnessing key, by its scheme. A
-// record of scheme 0 with no index is damaged, and is never read at index 0.
+// witnessSeedOf is the seed of a recorded witnessing key. Only a key of the
+// key derivation contract (scheme 1) is read.
 func witnessSeedOf(rootSeed []byte, rec witnessKeyRecord) ([]byte, error) {
 	switch rec.Scheme {
-	case 0:
-		if rec.Index <= 0 {
-			return nil, fmt.Errorf("the record names neither a scheme nor an index")
-		}
-		return backup.DerivePairwiseSeed(rootSeed, rec.Index, 0)
 	case 1:
 		b, err := base64.StdEncoding.DecodeString(rec.BytesB64)
 		if err != nil {
