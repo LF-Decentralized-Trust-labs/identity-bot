@@ -4,6 +4,9 @@ package secureenclave
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -60,7 +63,7 @@ func TestTPMWrappedSeedOpensAfterTheKeyHandleIsClosedAndReopened(t *testing.T) {
 	// Open the persisted key by name and free it, twice: the key must still be
 	// there after its handle is gone, and not be recreated under the same name.
 	for i := 0; i < 2; i++ {
-		provider, key, err := openSeedKey(tpmSeedWrapKeyName)
+		provider, key, err := openSeedKey(tpmSeedWrapKeyName, false)
 		if err != nil {
 			t.Fatalf("reopen %d: %v", i, err)
 		}
@@ -70,6 +73,27 @@ func TestTPMWrappedSeedOpensAfterTheKeyHandleIsClosedAndReopened(t *testing.T) {
 	got, err := w.Unwrap(blob)
 	if err != nil || !bytes.Equal(got, seed) {
 		t.Fatalf("the seed did not open after the key handle was closed and reopened: %v", err)
+	}
+}
+
+// Opening under a key that is not there says the key is gone, and makes none:
+// a key made in its place could open nothing the missing one wrapped.
+func TestOpeningUnderAMissingTPMKeyMakesNone(t *testing.T) {
+	w := tpmOrSkip(t)
+	blob, err := w.Wrap(testSeed())
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := make([]byte, 8)
+	if _, err := rand.Read(n); err != nil {
+		t.Fatal(err)
+	}
+	missing := tpmSeedWrapKeyName + ".missing-" + hex.EncodeToString(n)
+	for i := 0; i < 2; i++ {
+		_, err := (&tpmSeedWrapper{keyName: missing}).Unwrap(blob)
+		if !errors.Is(err, ErrWrappingKeyGone) {
+			t.Fatalf("open %d under a missing key: want ErrWrappingKeyGone, got %v", i, err)
+		}
 	}
 }
 

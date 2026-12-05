@@ -3,6 +3,7 @@ package secureenclave
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 )
 
@@ -28,6 +29,16 @@ import (
 // written before this used; it stays the key such an envelope opens with, and it
 // is not deleted here (ADR-074 section 6: that is the one point of no return and
 // it is its own, last, step).
+
+// ErrWrappingKeyGone is a wrapper's answer when the hardware key something was
+// wrapped under is not on this device. Opening never makes a key in its place:
+// a new key under the old name opens nothing the old one wrapped, and would
+// turn a missing key into a decryption failure that names no cause. Only
+// wrapping (and a wrapper's own Available check) makes a key. It is returned
+// where a wrapper holds a key by name in the platform: iOS and Windows today.
+// The key Android's host holds and macOS's key carried inside each blob report a
+// missing key in their own words.
+var ErrWrappingKeyGone = errors.New("the hardware key this was wrapped under is not on this device")
 
 // PerProfileKeys is what a platform wrapper implements to hold a key per
 // profile. A wrapper that does not (the sealed-volume wrapper, a test double) is
