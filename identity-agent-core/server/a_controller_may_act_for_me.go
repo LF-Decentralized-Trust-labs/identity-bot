@@ -219,6 +219,14 @@ func (c *controllerGrants) load() (map[string]ControllerGrant, error) {
 		return nil, fmt.Errorf("the record of which machines may act for this identity is "+
 			"not readable as JSON, so it was left untouched rather than replaced: %w", err)
 	}
+	// A grant recorded before ends were kept to the whole second is read as
+	// ending on the second its Controller Grant states (Check). This only
+	// ever shortens it, and a record that disagrees with its grant by more
+	// than that still disagrees.
+	for aid, g := range out {
+		g.ExpiresAt = g.ExpiresAt.Truncate(time.Second)
+		out[aid] = g
+	}
 	return out, nil
 }
 
@@ -296,8 +304,17 @@ func (c *controllerGrants) Check(g ControllerGrant, now time.Time) (ControllerGr
 		// No expiry: a machine somebody keeps lasts until they say otherwise.
 		g.ExpiresAt = time.Time{}
 	case GradeScoped:
+		// The end is kept to the whole second: the machine's Controller Grant
+		// states it to the second, and a record kept to a finer moment would
+		// never match its grant, so the machine would be refused at its first
+		// act. Truncating only ever shortens the grant, and the checks below
+		// see the end as kept. Whether an end was asked for at all is read
+		// before truncating, so an end within the first second of the zero
+		// time is refused as already expired, not given the default window.
+		noEndAsked := g.ExpiresAt.IsZero()
+		g.ExpiresAt = g.ExpiresAt.Truncate(time.Second)
 		switch {
-		case g.ExpiresAt.IsZero():
+		case noEndAsked:
 			// The default window, clamped to the cap. These two constants are
 			// equal today, but lowering the cap below the default without also
 			// lowering the default would otherwise hand out a grant longer than
@@ -308,7 +325,7 @@ func (c *controllerGrants) Check(g ControllerGrant, now time.Time) (ControllerGr
 			if window > maxScopedGrantLifetime {
 				window = maxScopedGrantLifetime
 			}
-			g.ExpiresAt = now.Add(window)
+			g.ExpiresAt = now.Add(window).Truncate(time.Second)
 		case !g.ExpiresAt.After(now):
 			// Storing this would report success for an authorisation that never
 			// worked, and the owner would be told their machine was approved. A

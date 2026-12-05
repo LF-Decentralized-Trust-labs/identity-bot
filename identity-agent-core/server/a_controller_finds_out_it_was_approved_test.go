@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"identity-agent-core/internal/coretypes"
 )
 
 // A machine finds out it was approved by asking, not by being told.
@@ -100,4 +103,115 @@ func TestAnApprovedMachineIsToldWhichIdentityItActsFor(t *testing.T) {
 	if got.YourAuthorisationEnds == nil {
 		t.Error("a borrowed machine was not told when it stops")
 	}
+}
+
+// A machine is told when what it asks can no longer rest on its grant, by the
+// same check its requests are held to. It can still read, so without being
+// told it would look healthy until the person tried to act and was refused.
+func TestAMachineIsToldWhenItsGrantNoLongerStands(t *testing.T) {
+	s, _ := grantWorld(t)
+	r := s.buildRouter()
+	me := grantFor(44, GradeScoped)
+	if _, err := s.grantController(me, time.Now().UTC(), coretypes.Authority{}); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	ask := func() whoThisAgentIs {
+		t.Helper()
+		asked++ // each request is signed at its own moment, as a machine's are
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, asThatMachineAt(t, me.ControllerAID, "GET", "/api/controller/agent",
+			"", seedForGrant(44), time.Now().Add(-time.Duration(asked)*time.Second)))
+		if w.Code != http.StatusOK {
+			t.Fatalf("the machine could not ask: %d %s", w.Code, w.Body.String())
+		}
+		var got whoThisAgentIs
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := ask(); !got.YourGrantStands || got.WhyYourGrantDoesNotStand != "" {
+		t.Fatalf("a machine just granted was told its grant does not stand: %+v", got)
+	}
+
+	// Its record is changed without its grant: lengthened, as a hand repair
+	// of an expired borrowed machine would.
+	kept, _, _ := s.controllers().Get(me.ControllerAID)
+	kept.ExpiresAt = kept.ExpiresAt.Add(24 * time.Hour)
+	if err := s.controllers().Put(kept); err != nil {
+		t.Fatal(err)
+	}
+	got := ask()
+	if got.YourGrantStands || !strings.Contains(got.WhyYourGrantDoesNotStand, "when its grant ends") {
+		t.Fatalf("a machine whose record no longer matches its grant was not told: %+v", got)
+	}
+	if err := s.aMachinesGrantStands(me.ControllerAID); err == nil {
+		t.Fatal("the check its requests are held to admits what it was told does not stand")
+	}
+}
+
+// What a machine is told about its grant is what its requests are held to, in
+// every state its record can be in.
+func TestWhatAMachineIsToldIsWhatItsRequestsAreHeldTo(t *testing.T) {
+	s, _ := grantWorld(t)
+	resetSeenSignatures(t)
+	r := s.buildRouter()
+	me := grantFor(44, GradeScoped)
+	kept, err := s.grantController(me, time.Now().UTC(), coretypes.Authority{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	agree := func(state string) {
+		t.Helper()
+		asked += 2 // each request is signed at its own moment, as a machine's are
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, asThatMachineAt(t, me.ControllerAID, "GET", "/api/controller/agent",
+			"", seedForGrant(44), time.Now().Add(-time.Duration(asked)*time.Second)))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: the machine could not ask: %d %s", state, w.Code, w.Body.String())
+		}
+		var told whoThisAgentIs
+		if err := json.Unmarshal(w.Body.Bytes(), &told); err != nil {
+			t.Fatal(err)
+		}
+		current, _, _ := s.controllers().Get(me.ControllerAID)
+		req := withController(asThatMachineAt(t, me.ControllerAID, "POST", "/api/controllers", "{}",
+			seedForGrant(44), time.Now().Add(-time.Duration(asked+1)*time.Second)), current)
+		req.Header.Set(headerControllerFor, s.thisIdentityAgentsIdentifier())
+		_, release, held := s.authorityOf(req)
+		release()
+		if told.YourGrantStands != (held == nil) {
+			t.Fatalf("%s: told its grant stands=%v, but its request is held to %v", state, told.YourGrantStands, held)
+		}
+		if held != nil && told.WhyYourGrantDoesNotStand != held.Error() {
+			t.Fatalf("%s: told %q, but refused for %q", state, told.WhyYourGrantDoesNotStand, held)
+		}
+	}
+	agree("just granted")
+	x := kept
+	x.Label = "another label"
+	if err := s.controllers().Put(x); err != nil {
+		t.Fatal(err)
+	}
+	agree("its record no longer its grant")
+	x = kept
+	x.CredentialSAID = ""
+	if err := s.controllers().Put(x); err != nil {
+		t.Fatal(err)
+	}
+	agree("paired before grants")
+	x.CredentialPending = true
+	if err := s.controllers().Put(x); err != nil {
+		t.Fatal(err)
+	}
+	agree("marked as waiting for another device, with the key here")
+	if err := s.controllers().Put(kept); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.withdrawControllerGrant(kept.CredentialSAID); err != nil {
+		t.Fatal(err)
+	}
+	agree("its grant withdrawn")
 }

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
 	"time"
 )
@@ -40,6 +41,13 @@ type whoThisAgentIs struct {
 	// YourAuthorisationEnds when a borrowed one stops.
 	YourGrade             ControllerGrade `json:"your_grade"`
 	YourAuthorisationEnds *time.Time      `json:"your_authorisation_ends,omitempty"`
+	// YourGrantStands says whether what this machine asks can still rest on
+	// its grant, by the same check every request it signs is held to, and
+	// WhyYourGrantDoesNotStand says why not. A machine whose grant no longer
+	// stands can still read, so without this it would look healthy until
+	// the person tried to do something and was refused.
+	YourGrantStands          bool   `json:"your_grant_stands"`
+	WhyYourGrantDoesNotStand string `json:"why_your_grant_does_not_stand,omitempty"`
 }
 
 // handleWhoThisAgentIs answers an authorised machine's "who are you, and what am
@@ -71,6 +79,11 @@ func (s *CoreServer) handleWhoThisAgentIs(w http.ResponseWriter, r *http.Request
 		ends := grant.ExpiresAt
 		out.YourAuthorisationEnds = &ends
 	}
+	out.YourGrantStands = true
+	if err := s.aMachinesGrantStands(grant.ControllerAID); err != nil {
+		out.YourGrantStands = false
+		out.WhyYourGrantDoesNotStand = err.Error()
+	}
 	if s.DataStore != nil {
 		if identity, err := s.DataStore.GetIdentity(); err == nil && identity != nil {
 			out.AID = identity.AID
@@ -83,4 +96,19 @@ func (s *CoreServer) handleWhoThisAgentIs(w http.ResponseWriter, r *http.Request
 		}
 	}
 	writeJSON(w, out)
+}
+
+// aMachinesGrantStands reads the machine's grant as it stands now and applies
+// thisMachinesGrantStands to it.
+func (s *CoreServer) aMachinesGrantStands(aid string) error {
+	s.grantsMu.RLock()
+	defer s.grantsMu.RUnlock()
+	current, had, err := s.controllers().Get(aid)
+	switch {
+	case err != nil:
+		return err
+	case !had:
+		return fmt.Errorf("this machine's grant has been removed")
+	}
+	return s.thisMachinesGrantStands(current)
 }

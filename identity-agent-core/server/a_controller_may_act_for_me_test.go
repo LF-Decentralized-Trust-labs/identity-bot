@@ -351,6 +351,32 @@ func TestABorrowedMachineCannotBeGrantedPastOrForever(t *testing.T) {
 	}
 }
 
+// An end within the first second of the zero time was asked for, and has long
+// passed: it is refused, not read as no end asked and given the default
+// window. Nor does an end past the limit by under a second slip under it.
+func TestABorrowedMachinesEndIsReadBeforeItIsKeptToTheSecond(t *testing.T) {
+	now := time.Date(2026, 12, 31, 23, 59, 59, 999999999, time.UTC)
+
+	nearlyZero := aGrant(GradeScoped)
+	nearlyZero.ExpiresAt = time.Time{}.Add(500 * time.Millisecond)
+	if kept, err := aStore(t).Grant(nearlyZero, now); err == nil {
+		t.Fatalf("an end of %v was given the default window, to %v", nearlyZero.ExpiresAt, kept.ExpiresAt)
+	}
+
+	justPast := aGrant(GradeScoped)
+	justPast.ExpiresAt = now.Add(maxScopedGrantLifetime + 500*time.Millisecond)
+	if kept, err := aStore(t).Grant(justPast, now); err == nil && kept.ExpiresAt.After(now.Add(maxScopedGrantLifetime)) {
+		t.Fatalf("a borrowed machine was kept to %v, past the limit", kept.ExpiresAt)
+	}
+
+	withinThisSecond := aGrant(GradeScoped)
+	soon := time.Date(2026, 12, 4, 21, 0, 0, 100, time.UTC)
+	withinThisSecond.ExpiresAt = soon.Add(800 * time.Millisecond)
+	if _, err := aStore(t).Grant(withinThisSecond, soon); err == nil {
+		t.Fatal("an end kept to a second that has already begun was granted")
+	}
+}
+
 // Granting a machine and then listing it describe it the same way.
 //
 // They did not. The grant route marshalled the struct and the list route built
