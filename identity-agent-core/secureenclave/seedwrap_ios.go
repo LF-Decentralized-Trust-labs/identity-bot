@@ -28,23 +28,53 @@ package secureenclave
 // The tag names the key. A profile has a tag of its own (ADR-074 section 3), made
 // by ProfileKeyName; the device-wide tag below is the one every seed written
 // before that was wrapped under, and it is still what such a seed opens with.
-static SecKeyRef sw_findOrCreateKey(const uint8_t *tagBytes, size_t tagLen) {
-    CFDataRef tag = CFDataCreate(NULL, tagBytes, (CFIndex)tagLen);
-    if (!tag) return NULL;
-
+//
+// sw_findKey only looks: NULL with *status errSecItemNotFound when no key has
+// the tag. Opening uses it alone, so a key that is gone is reported as gone. A
+// fresh key made under the old tag could never open what the old one wrapped,
+// and would only hide why.
+static SecKeyRef sw_findKey(CFDataRef tag, OSStatus *status) {
     CFMutableDictionaryRef query = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (!query) { *status = errSecAllocate; return NULL; }
     CFDictionarySetValue(query, kSecClass, kSecClassKey);
     CFDictionarySetValue(query, kSecAttrApplicationTag, tag);
     CFDictionarySetValue(query, kSecAttrKeyType, kSecAttrKeyTypeECSECPrimeRandom);
     CFDictionarySetValue(query, kSecReturnRef, kCFBooleanTrue);
 
     SecKeyRef key = NULL;
-    OSStatus status = SecItemCopyMatching(query, (CFTypeRef *)&key);
+    *status = SecItemCopyMatching(query, (CFTypeRef *)&key);
     CFRelease(query);
+    if (*status != errSecSuccess) return NULL;
+    return key;
+}
 
-    if (status == errSecSuccess && key != NULL) {
+static SecKeyRef sw_findExistingKey(const uint8_t *tagBytes, size_t tagLen, int *status) {
+    CFDataRef tag = CFDataCreate(NULL, tagBytes, (CFIndex)tagLen);
+    if (!tag) { *status = (int)errSecAllocate; return NULL; }
+    OSStatus st = errSecSuccess;
+    SecKeyRef key = sw_findKey(tag, &st);
+    CFRelease(tag);
+    *status = (int)st;
+    return key;
+}
+
+// sw_findOrCreateKey is for wrapping: the key under the tag, made the first
+// time. Only a key that is not there is made; a lookup that fails any other way
+// (the keychain not yet readable after a restart) makes nothing, so a second
+// key never shares a tag with the first.
+static SecKeyRef sw_findOrCreateKey(const uint8_t *tagBytes, size_t tagLen) {
+    CFDataRef tag = CFDataCreate(NULL, tagBytes, (CFIndex)tagLen);
+    if (!tag) return NULL;
+
+    OSStatus status = errSecSuccess;
+    SecKeyRef key = sw_findKey(tag, &status);
+    if (key != NULL) {
         CFRelease(tag);
         return key;
+    }
+    if (status != errSecItemNotFound) {
+        CFRelease(tag);
+        return NULL;
     }
 
     SecAccessControlRef access = SecAccessControlCreateWithFlags(
@@ -157,7 +187,14 @@ func (w *darwinSeedWrapper) ForKey(name string) SeedWrapper {
 	return &darwinSeedWrapper{tag: name}
 }
 
+// makeKeyMu serialises finding-or-making a key across every wrapper in the
+// process: ForKey hands out a new wrapper each call, so w.mu alone would let two
+// first wraps under one tag both find nothing and both make a key.
+var makeKeyMu sync.Mutex
+
 func (w *darwinSeedWrapper) ensureKey() error {
+	makeKeyMu.Lock()
+	defer makeKeyMu.Unlock()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.ready {
@@ -197,8 +234,37 @@ func (w *darwinSeedWrapper) Wrap(plain []byte) ([]byte, error) {
 	return buf[:int(outLen)], nil
 }
 
+// openKey is the key for opening: the one already in hand, or the one the
+// keychain holds under the tag. It never makes one. A wrapped secret opens only
+// under the key that wrapped it, so a key made now could open nothing, and
+// making it would turn "the key is gone" into a decryption failure that names
+// no cause.
+func (w *darwinSeedWrapper) openKey() (C.SecKeyRef, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.ready {
+		return w.key, nil
+	}
+	tag := []byte(w.tag)
+	if len(tag) == 0 {
+		return 0, fmt.Errorf("secure enclave seed-wrap key has no name")
+	}
+	var status C.int
+	key := C.sw_findExistingKey((*C.uint8_t)(unsafe.Pointer(&tag[0])), C.size_t(len(tag)), &status)
+	if key == 0 {
+		if status == C.int(C.errSecItemNotFound) {
+			return 0, fmt.Errorf("%w: no Secure Enclave key named %q is on this device", ErrWrappingKeyGone, w.tag)
+		}
+		return 0, fmt.Errorf("the Secure Enclave key %q could not be read from the keychain (OSStatus %d)", w.tag, int(status))
+	}
+	w.key = key
+	w.ready = true
+	return key, nil
+}
+
 func (w *darwinSeedWrapper) Unwrap(blob []byte) ([]byte, error) {
-	if err := w.ensureKey(); err != nil {
+	key, err := w.openKey()
+	if err != nil {
 		return nil, err
 	}
 	if len(blob) == 0 {
@@ -206,7 +272,7 @@ func (w *darwinSeedWrapper) Unwrap(blob []byte) ([]byte, error) {
 	}
 	buf := make([]byte, 512)
 	var outLen C.size_t
-	rc := C.sw_decrypt(w.key,
+	rc := C.sw_decrypt(key,
 		(*C.uint8_t)(unsafe.Pointer(&blob[0])), C.size_t(len(blob)),
 		(*C.uint8_t)(unsafe.Pointer(&buf[0])), C.size_t(len(buf)), &outLen)
 	if rc != 0 {

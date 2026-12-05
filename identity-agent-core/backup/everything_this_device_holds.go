@@ -117,6 +117,18 @@ func skipReason(rel string) string {
 		// never carries them.
 		return "not carried: the recovery words held here are wrapped for this device alone"
 	}
+	if theGatesOwnFile(rel) {
+		// The lock of this profile on this device (ADR-074): the gate key held
+		// under this device's hardware key, the copy a restart reopens with, the
+		// record of the optional identity secret, the count of wrong tries, the
+		// log-in answers already used, and the journal of a secret change.
+		// The gate is a device-local layer, like the hardware key under it. A
+		// copy opens on no other device: a restore that wrote one over the gate
+		// the recovering device made would leave that identity locked at its
+		// next start, with a key its own hardware cannot open. A restore keeps
+		// the gate it was made under and seals what it restores under that.
+		return "not carried: the lock of this identity on this device opens only on this device"
+	}
 	if strings.HasPrefix(slashed, "local-owner-secret") {
 		// What makes a request from this computer the owner's, for one start of
 		// this core on this computer. A new one is chosen at every start, so a
@@ -174,6 +186,16 @@ func skipReason(rel string) string {
 		// is nothing to reconcile — but it does mean this rule bounds what an
 		// archive can carry, not what a restore ends up holding.
 		return "not carried: which machines may act is decided now, not restored"
+	}
+	if strings.HasPrefix(slashed, "secureenclave/controller_key.json") ||
+		strings.HasPrefix(slashed, "secureenclave/software_signer.key") {
+		// THIS COMPUTER'S OWN KEYS, for the reason machine_key.sep below is not
+		// carried: the controller key's record names a key in this computer's
+		// own TPM or Secure Enclave, sealed under this device's gate, and the
+		// software signer is a development machine's own key. On another
+		// machine the first names a key that is not there and the second makes
+		// two machines one. Each machine makes its own.
+		return "not carried: this machine's own key, which belongs to this machine"
 	}
 	if strings.HasPrefix(slashed, "secureenclave/machine_key.sep") {
 		// THIS MACHINE'S OWN KEY, and it belongs to the machine rather than to

@@ -99,9 +99,11 @@ func (w *tpmSeedWrapper) Available() bool {
 	})
 }
 
-// openSeedKey opens the wrapping key, making it the first time. The caller frees
-// the key and the provider.
-func openSeedKey(keyName string) (provider, key windows.Handle, err error) {
+// openSeedKey opens the wrapping key, making it the first time when create is
+// set. Wrapping sets it; opening does not, so a key that is gone is reported as
+// gone (ErrWrappingKeyGone) and never replaced by one that opens nothing. The
+// caller frees the key and the provider.
+func openSeedKey(keyName string, create bool) (provider, key windows.Handle, err error) {
 	seedKeyMu.Lock()
 	defer seedKeyMu.Unlock()
 	provider, err = openProvider()
@@ -119,6 +121,9 @@ func openSeedKey(keyName string) (provider, key windows.Handle, err error) {
 	switch {
 	case r == 0:
 		return provider, key, nil
+	case meansNoKeyYet(uint32(r)) && !create:
+		free()
+		return 0, 0, fmt.Errorf("%w: no TPM key named %q", ErrWrappingKeyGone, keyName)
 	case meansNoKeyYet(uint32(r)):
 		key, err = createSeedWrapKey(provider, name)
 		if err != nil {
@@ -215,7 +220,7 @@ func (w *tpmSeedWrapper) Wrap(plain []byte) ([]byte, error) {
 	if len(plain) == 0 {
 		return nil, fmt.Errorf("empty seed")
 	}
-	provider, key, err := openSeedKey(w.keyName)
+	provider, key, err := openSeedKey(w.keyName, true)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +250,7 @@ func (w *tpmSeedWrapper) Unwrap(blob []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	provider, key, err := openSeedKey(w.keyName)
+	provider, key, err := openSeedKey(w.keyName, false)
 	if err != nil {
 		return nil, err
 	}
