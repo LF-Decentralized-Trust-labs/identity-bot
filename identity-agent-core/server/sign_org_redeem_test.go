@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"identity-agent-core/backup"
-	"identity-agent-core/keyderivation"
 	"identity-agent-core/iacrypto"
+	"identity-agent-core/keyderivation"
 	"identity-agent-core/login"
 	"identity-agent-core/secureenclave"
 

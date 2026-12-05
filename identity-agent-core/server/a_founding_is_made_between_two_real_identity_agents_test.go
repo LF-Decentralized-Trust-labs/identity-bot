@@ -4,12 +4,12 @@ import (
 	"encoding/json"
 	"identity-agent-core/devicekind"
 	"net/http"
-	"net/url"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
-	"time"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
