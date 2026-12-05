@@ -308,10 +308,13 @@ func (c *controllerGrants) Check(g ControllerGrant, now time.Time) (ControllerGr
 		// states it to the second, and a record kept to a finer moment would
 		// never match its grant, so the machine would be refused at its first
 		// act. Truncating only ever shortens the grant, and the checks below
-		// see the end as kept.
+		// see the end as kept. Whether an end was asked for at all is read
+		// before truncating, so an end within the first second of the zero
+		// time is refused as already expired, not given the default window.
+		noEndAsked := g.ExpiresAt.IsZero()
 		g.ExpiresAt = g.ExpiresAt.Truncate(time.Second)
 		switch {
-		case g.ExpiresAt.IsZero():
+		case noEndAsked:
 			// The default window, clamped to the cap. These two constants are
 			// equal today, but lowering the cap below the default without also
 			// lowering the default would otherwise hand out a grant longer than
