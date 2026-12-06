@@ -154,7 +154,7 @@ func TestRedeemingACeremonyInviteThroughTheRouteNamesTheOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.assetHandler.Store.CreateEmployeeInvite(asset.EmployeeInvite{
-		Token: "tok-a", Role: "Super Admin", IsSigner: true}); err != nil {
+		Token: "tok-a", Role: "Super Admin", IsSigner: true, SiteAID: org}); err != nil {
 		t.Fatal(err)
 	}
 
