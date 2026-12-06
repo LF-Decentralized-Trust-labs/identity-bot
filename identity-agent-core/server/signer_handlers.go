@@ -539,8 +539,8 @@ func (s *CoreServer) acceptSignerAtItsInvite(a SignerAcceptance) (SignerAccepted
 		// invite was handed back; the seal stands, so the founder's retry is
 		// still a repeat, and the invite is spent now.
 		if sealed, serr := s.sealedOwnerAuthority(); serr == nil && sealed != nil && sealed.AID != "" {
-			if !s.theFounderAsksAgain(a) {
-				return SignerAccepted{}, fmt.Errorf("%w: this organisation's founding owner has agreed already", ErrAnOwnerIsSealed)
+			if err := s.theFounderAsksAgain(a); err != nil {
+				return SignerAccepted{}, err
 			}
 			_, rerr := s.assetHandler.Store.ReserveEmployeeInvite(a.InviteToken, true)
 			if rerr != nil && !errors.Is(rerr, asset.ErrInviteExhausted) {
@@ -579,21 +579,30 @@ func aFoundingRedeemNamesOneIdentity(a SignerAcceptance) error {
 	return nil
 }
 
-// theFounderAsksAgain is whether a founding redeem made once an owner is
+// theFounderAsksAgain decides whether a founding redeem made once an owner is
 // sealed is the founder's own, made again because the answer was lost: it
 // names the identity and the key already sealed, and proves them, and agrees
 // at the invite it names, as the first did. Such a redeem is answered as the
 // first was and records nothing again. Sealing is once, so the owner sealed is
 // the founder.
-func (s *CoreServer) theFounderAsksAgain(a SignerAcceptance) bool {
+//
+// It returns nil for the founder. A redeem naming another identifier or key
+// is refused as ErrAnOwnerIsSealed (409). One naming the sealed identifier and
+// key that does not prove them, or whose vouch does not hold, is refused as
+// ErrRedeemNotProven (403) with the reason, so a founder whose retry fails is
+// told why.
+func (s *CoreServer) theFounderAsksAgain(a SignerAcceptance) error {
 	sealed, err := s.sealedOwnerAuthority()
 	if err != nil || sealed == nil || sealed.AID != a.PairwiseAID || sealed.PublicKey != a.PublicKey {
-		return false
+		return fmt.Errorf("%w: this organisation's founding owner has agreed already", ErrAnOwnerIsSealed)
 	}
-	if s.verifyTheRedeemerHoldsTheIdentity(a, true) != nil {
-		return false
+	if err := s.verifyTheRedeemerHoldsTheIdentity(a, true); err != nil {
+		return fmt.Errorf("%w: %v", ErrRedeemNotProven, err)
 	}
-	return verifyTheFoundingVouch(a, s.theNameThisOrganisationInvitesUnder()) == nil
+	if err := verifyTheFoundingVouch(a, s.theNameThisOrganisationInvitesUnder()); err != nil {
+		return fmt.Errorf("%w: %v", ErrRedeemNotProven, err)
+	}
+	return nil
 }
 
 func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance, founding bool) (SignerAccepted, error) {

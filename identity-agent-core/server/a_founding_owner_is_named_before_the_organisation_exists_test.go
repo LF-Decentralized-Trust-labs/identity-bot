@@ -825,3 +825,21 @@ func TestAnInvitationToFoundAnOrganisationWithNoNameIsRefused(t *testing.T) {
 		t.Fatalf("a nameless founding invitation was agreed to: %v", err)
 	}
 }
+
+// The founder asking again with a vouch that does not hold is told why (403),
+// not that somebody else founded the organisation.
+func TestAFounderWhoseRetryDoesNotProveItselfIsToldWhy(t *testing.T) {
+	founder := aWitnessedIdentityFrom(t, 85)
+	s, r := aBareDesk(t, "")
+	holdsASignerInvite(t, s, "tok", "")
+	a := aProvenFoundingAcceptance(t, s, "tok", founder)
+	if rec := redeemAt(t, r, "tok", foundingBody(a)); rec.Code != http.StatusOK {
+		t.Fatalf("the founding redeem was refused: %d %s", rec.Code, rec.Body.String())
+	}
+	b := a
+	b.Name = "Somebody Else"
+	b = resigned(t, b, founder)
+	if rec := redeemAt(t, r, "tok", foundingBody(b)); rec.Code != http.StatusForbidden {
+		t.Fatalf("the founder's retry with a vouch that does not hold was answered %d %s", rec.Code, rec.Body.String())
+	}
+}
