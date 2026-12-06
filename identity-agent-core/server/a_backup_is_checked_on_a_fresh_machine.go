@@ -86,17 +86,19 @@ func codeOf(err error) string {
 type restoreRun struct {
 	mu sync.Mutex
 
-	id, kind, origin, expiresAt string
-	expect                      restoreExpectation
-	header                      []byte
-	raw                         []byte
-	headerDigest                string
-	arch                        *backup.ArchiveFile
-	restoreKey                  kem.PrivateKey
-	restorePub                  string
-	backupSigningKey            string
-	measurement                 string
-	nonces                      []string
+	// origin is the machine's origin, and url where its restore routes are
+	// reached: the origin, then the path it is served under, if any.
+	id, kind, origin, url, expiresAt string
+	expect                           restoreExpectation
+	header                           []byte
+	raw                              []byte
+	headerDigest                     string
+	arch                             *backup.ArchiveFile
+	restoreKey                       kem.PrivateKey
+	restorePub                       string
+	backupSigningKey                 string
+	measurement                      string
+	nonces                           []string
 
 	state, code string
 	// waitingSince is when an approval accepted began waiting for witnesses.
@@ -157,7 +159,7 @@ func (s *CoreServer) refuseWhileACheckIsSpent(w http.ResponseWriter) bool {
 	return true
 }
 
-func (s *CoreServer) expectARestore(w http.ResponseWriter, token, owner, kind, identifier, origin string) {
+func (s *CoreServer) expectARestore(w http.ResponseWriter, e restoreExpectation) {
 	if s.refuseWhileACheckIsSpent(w) {
 		return
 	}
@@ -166,10 +168,12 @@ func (s *CoreServer) expectARestore(w http.ResponseWriter, token, owner, kind, i
 			"a restore is expected only on a machine set up for it, never from a code on a screen")
 		return
 	}
-	e := restoreExpectation{ClaimToken: token, OwnerAID: owner, Kind: kind, Identifier: identifier, Origin: origin}
+	// The answer names what it now expects, so whoever set the machine up can
+	// tell a restore expectation held from a founding one set by software that
+	// does not read expect (ADR-034 Amendment 4).
 	if err := SetExpectedRestore(e); err != nil {
 		if held, ok := expectedRestore(); ok && held == e {
-			writeJSON(w, map[string]any{"ok": true, "already_held": true})
+			writeJSON(w, map[string]any{"ok": true, "already_held": true, "expect": e.Kind})
 			return
 		}
 		status := http.StatusBadRequest
@@ -179,7 +183,7 @@ func (s *CoreServer) expectARestore(w http.ResponseWriter, token, owner, kind, i
 		writeError(w, status, "Not told", err.Error())
 		return
 	}
-	writeJSON(w, map[string]any{"ok": true})
+	writeJSON(w, map[string]any{"ok": true, "expect": e.Kind})
 }
 
 // --- begin and the offer ---
@@ -188,7 +192,7 @@ type restoreOffer struct {
 	ExchangeID          string `json:"exchange_id"`
 	Purpose             string `json:"purpose"`
 	ExpiresAt           string `json:"expires_at"`
-	MachineOrigin       string `json:"machine_origin"`
+	MachineURL          string `json:"machine_url"`
 	HeaderB64           string `json:"header_b64"`
 	HeaderDigest        string `json:"header_digest"`
 	RestorePublicKeyB64 string `json:"restore_public_key_b64"`
@@ -263,7 +267,7 @@ func (s *CoreServer) handleRestoreBegin(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	offer, _ := s.offerOf(run, "")
-	writeJSONStatus(w, http.StatusCreated, map[string]any{"offer": offer, "code": restoreCode(run.origin, run.id)})
+	writeJSONStatus(w, http.StatusCreated, map[string]any{"offer": offer, "code": restoreCode(run.url, run.id)})
 }
 
 // beginRestore checks the archive's header and mints the exchange.
@@ -303,7 +307,7 @@ func (s *CoreServer) beginRestore(expect restoreExpectation, raw []byte) (*resto
 	id := make([]byte, 32)
 	_, _ = rand.Read(id)
 	run := &restoreRun{
-		id: base64.RawURLEncoding.EncodeToString(id), kind: expect.Kind, origin: expect.Origin, expect: expect,
+		id: base64.RawURLEncoding.EncodeToString(id), kind: expect.Kind, origin: expect.Origin, url: expect.MachineURL(), expect: expect,
 		expiresAt: time.Now().UTC().Add(restoreOfferLife).Truncate(time.Second).Format(time.RFC3339),
 		header:    arch.RawManifest, headerDigest: headerDigest, arch: arch, restoreKey: priv,
 		restorePub:       base64.StdEncoding.EncodeToString(pub),
@@ -327,12 +331,12 @@ func (s *CoreServer) beginRestore(expect restoreExpectation, raw []byte) (*resto
 
 // offerOf is the offer, with a report bound to nonce where one is given.
 func (s *CoreServer) offerOf(run *restoreRun, nonce string) (restoreOffer, error) {
-	binding, err := iacrypto.RestoreBinding(run.id, run.kind, run.origin, run.restorePub, run.backupSigningKey,
+	binding, err := iacrypto.RestoreBinding(run.id, run.kind, run.url, run.restorePub, run.backupSigningKey,
 		run.headerDigest, run.expiresAt)
 	if err != nil {
 		return restoreOffer{}, err
 	}
-	out := restoreOffer{ExchangeID: run.id, Purpose: run.kind, ExpiresAt: run.expiresAt, MachineOrigin: run.origin,
+	out := restoreOffer{ExchangeID: run.id, Purpose: run.kind, ExpiresAt: run.expiresAt, MachineURL: run.url,
 		HeaderB64: base64.StdEncoding.EncodeToString(run.header), HeaderDigest: run.headerDigest,
 		RestorePublicKeyB64: run.restorePub, BackupSigningKey: run.backupSigningKey, AttestationBinding: binding}
 	if nonce == "" {
@@ -497,7 +501,7 @@ func (s *CoreServer) checkTheApprovalLocally(run *restoreRun, body *restoreAppro
 	}
 	m := run.arch.Manifest
 	approval, rerr := judgeTheApprovalText(machineValues{
-		Kind: run.kind, ExchangeID: run.id, ExpiresAt: run.expiresAt, Origin: run.origin,
+		Kind: run.kind, ExchangeID: run.id, ExpiresAt: run.expiresAt, URL: run.url,
 		RestorePublicKeyB64: run.restorePub, BackupSigningKey: run.backupSigningKey, HeaderDigest: run.headerDigest,
 		CiphertextDigest: m.CiphertextDigestQB64, Identifier: m.IdentityAID, KelSN: m.KelSN, KelSAID: m.KelSAID,
 		Measurement: measurement, ExpectedOwner: run.expect.OwnerAID, Nonces: nonces,
@@ -536,10 +540,10 @@ func (s *CoreServer) checkTheApprovalLocally(run *restoreRun, body *restoreAppro
 // what it checks the rest against (contracts/recovery/recovery-exchange.md, the
 // approval's table).
 type machineValues struct {
-	Kind, ExchangeID, ExpiresAt, Origin, RestorePublicKeyB64, BackupSigningKey string
-	HeaderDigest, CiphertextDigest, Identifier, KelSN, KelSAID, Measurement    string
-	ExpectedOwner                                                              string
-	Nonces                                                                     []string
+	Kind, ExchangeID, ExpiresAt, URL, RestorePublicKeyB64, BackupSigningKey string
+	HeaderDigest, CiphertextDigest, Identifier, KelSN, KelSAID, Measurement string
+	ExpectedOwner                                                           string
+	Nonces                                                                  []string
 }
 
 // judgeTheApprovalText is the machine's step 2 and 3 on an approval's text:
@@ -556,7 +560,7 @@ func judgeTheApprovalText(own machineValues, text string) (*restoreApproval, *re
 	want := approval
 	want.BackupSigningKey, want.CiphertextDigest, want.ExchangeID = own.BackupSigningKey, own.CiphertextDigest, own.ExchangeID
 	want.ExpiresAt, want.HeaderDigest, want.Identifier = own.ExpiresAt, own.HeaderDigest, own.Identifier
-	want.KelSAID, want.KelSN, want.MachineOrigin = own.KelSAID, own.KelSN, own.Origin
+	want.KelSAID, want.KelSN, want.MachineURL = own.KelSAID, own.KelSN, own.URL
 	want.Measurement, want.RestorePublicKeyB64 = own.Measurement, own.RestorePublicKeyB64
 	if want != approval {
 		return nil, refusedAs("text_mismatch", "a field the machine supplies differs from its own value")

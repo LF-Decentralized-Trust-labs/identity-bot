@@ -241,7 +241,7 @@ cannot restore.
 
 **What the owner identity signs.** One approval, by the keys X's own log puts in force and to X's
 threshold, naming every value that decides the outcome: the purpose, the exchange, its expiry, the
-machine's origin, restore key, backup signing key and measurement, the device's attestation nonce,
+machine's URL (ADR-034 Amendment 4), restore key, backup signing key and measurement, the device's attestation nonce,
 M, the archive's header and ciphertext digests and its place in M's log, X, the tip of M's log the
 device read from M's witnesses, and the sealed key's digest. The contract says which of these the
 machine supplies itself and which it takes from the approval and then checks. Approvals travel as a

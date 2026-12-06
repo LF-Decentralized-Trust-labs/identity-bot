@@ -7,6 +7,7 @@
 **Amended:** 2026-11-30 — From the moment a machine prepares a founding, it keeps the exchange, and the claim it admitted, in its store until the founding is committed or ends (see Amendment 1)
 **Amended:** 2026-11-30 — A founding that expires or is cancelled leaves the machine told as it was before prepare, until a commit or a restart (see Amendment 2)
 **Amended:** 2026-11-30 — A machine can be told to expect a restore of a named identity, approved by a named owner identity, in place of a founding (see Amendment 3)
+**Amended:** 2026-12-05 — A restore expectation may name the path a machine is served under, the exchange carries the machine's URL, and the answer names what it holds (see Amendment 4)
 
 ## Context
 
@@ -337,3 +338,44 @@ anchors, can approve.
 ### What existing deployments must do
 
 Nothing. No machine holds a restore expectation before this ships.
+
+## Amendment 4 (2026-12-05): a machine served under a path, and an expectation that says what it holds
+
+**Status:** Accepted. **Amends:** Amendment 3 decisions 1 and 2. **Relates to:** ADR-029 Amendment 6
+(the recovery exchange) and `contracts/recovery/recovery-exchange.md`.
+
+### What changes
+
+A provider may publish many machines on one hostname, each under its own path, so the hostname a
+connection names does not say which machine it is for. Amendment 3 had the exchange carry only the
+machine's origin. The owner's device then reached the shared origin, where no machine answers, and a
+restore onto such a machine could not finish. And whoever set a machine up could not tell a machine
+that held the restore it was told from one whose software ignored `expect` and held a founding
+instead, because both answered the same.
+
+### Decision
+
+1. **With a restore, the expectation may also name a path** (`path`): where beneath `origin` the
+   machine is served. It is one or more segments, each `/` then letters, digits, `-`, `_`, `.` or
+   `~`, never `.` or `..`, with no trailing slash, query, fragment or percent-encoding. A path sent
+   with a founding, or one not of that form, is refused and the machine stays untold.
+2. **The exchange carries the machine's URL**, its origin then its path, in place of its origin: the
+   offer's and the approval's `machine_url`, the restore code's `at`, and the value the attestation
+   binding covers. The owner's device reads the offer, approves, declines and asks the outcome at that
+   URL, and records the restored identity there. Where an origin is what is meant (the origin the
+   machine is served at, which it signs key proofs for, and the address it publishes), it stays the
+   origin.
+3. **A restore expectation is answered with what it holds**: `expect` in the answer names the kind of
+   restore now held, also when it was already held. Whoever set the machine up treats an answer
+   without it as a machine that did not take the restore.
+
+### What stays as it was
+
+Everything else in Amendment 3. The path decides only where the machine is reached; who may approve,
+and what the machine checks before it opens anything, are unchanged.
+
+### What existing deployments must do
+
+Nothing. No machine had been set up to receive a restore, and no owner's device had approved one,
+before this ships. The signed approval's field is renamed from `machine_origin` to `machine_url`, and
+the contract's worked examples are produced again with a path in the machine's URL.

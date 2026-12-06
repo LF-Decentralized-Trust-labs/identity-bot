@@ -130,9 +130,12 @@ type FoundingExchange struct {
 // machine to make: public values only, enough to ask the machine what became
 // of it and to record where the identity then runs.
 type RestoreApproval struct {
-	ExchangeID, IdentityAID, OwnerAID, Origin, BackupSigningKey string
-	ArchiveMadeAt, Measurement, ApprovedAt                      string
-	Development                                                 bool
+	// MachineURL is where the machine's restore routes are reached: its
+	// origin, then the path it is served under, if any. Kept in the column
+	// named origin, which held only an origin before paths were allowed.
+	ExchangeID, IdentityAID, OwnerAID, MachineURL, BackupSigningKey string
+	ArchiveMadeAt, Measurement, ApprovedAt                          string
+	Development                                                     bool
 }
 
 // KeepRestoreApproval keeps what a device approved; the same exchange again
@@ -144,7 +147,7 @@ func (s *SQLiteStore) KeepRestoreApproval(a RestoreApproval) error {
 	}
 	_, err := s.db.Exec(`INSERT OR REPLACE INTO restore_approvals (exchange_id, identity_aid, owner_aid, origin,
 		backup_signing_key, archive_made_at, measurement, development, approved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.ExchangeID, a.IdentityAID, a.OwnerAID, a.Origin, a.BackupSigningKey, a.ArchiveMadeAt, a.Measurement, dev, a.ApprovedAt)
+		a.ExchangeID, a.IdentityAID, a.OwnerAID, a.MachineURL, a.BackupSigningKey, a.ArchiveMadeAt, a.Measurement, dev, a.ApprovedAt)
 	if err != nil {
 		return fmt.Errorf("could not keep what was approved: %w", err)
 	}
@@ -158,7 +161,7 @@ func (s *SQLiteStore) RestoreApprovalOf(id string) (*RestoreApproval, error) {
 	var dev int
 	err := s.db.QueryRow(`SELECT exchange_id, identity_aid, owner_aid, origin, backup_signing_key, archive_made_at,
 		measurement, development, approved_at FROM restore_approvals WHERE exchange_id = ?`, id).Scan(&a.ExchangeID,
-		&a.IdentityAID, &a.OwnerAID, &a.Origin, &a.BackupSigningKey, &a.ArchiveMadeAt, &a.Measurement, &dev, &a.ApprovedAt)
+		&a.IdentityAID, &a.OwnerAID, &a.MachineURL, &a.BackupSigningKey, &a.ArchiveMadeAt, &a.Measurement, &dev, &a.ApprovedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNoSuchExchange
 	}

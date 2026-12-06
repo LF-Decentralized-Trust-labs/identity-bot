@@ -52,8 +52,9 @@ import (
 // restoreLook is one code a person scanned, as the device checked it, kept in
 // memory only.
 type restoreLook struct {
-	ID         string
-	origin     string
+	ID string
+	// url is where the machine's restore routes are reached, from the code.
+	url        string
 	offer      restoreOffer
 	manifest   backup.Manifest
 	owner      store.MachineOwnerIdentity
@@ -96,7 +97,7 @@ type restoreConsent struct {
 	ArchiveMadeAt    string `json:"archive_made_at"`
 	ChangedAfter     bool   `json:"changed_after"`
 	NewerArchiveSeen string `json:"newer_archive_seen,omitempty"`
-	MachineOrigin    string `json:"machine_origin"`
+	MachineURL       string `json:"machine_url"`
 	Measurement      string `json:"measurement"`
 	MatchNumber      string `json:"match_number"`
 	DevelopmentOnly  bool   `json:"development_attestation,omitempty"`
@@ -148,20 +149,20 @@ func (s *CoreServer) handleRestoreLook(w http.ResponseWriter, r *http.Request) {
 
 // lookAtARestore is the device's steps 1 to 7.
 func (s *CoreServer) lookAtARestore(code string) (*restoreLook, *restoreConsent, error) {
-	origin, exchangeID, err := readRestoreCode(code)
+	machineURL, exchangeID, err := readRestoreCode(code)
 	if err != nil {
 		return nil, nil, refusedAs("origin_mismatch", "%v", err)
 	}
 	nonce := randomB64url()
-	offer, err := fetchRestoreOffer(origin, exchangeID, nonce)
+	offer, err := fetchRestoreOffer(machineURL, exchangeID, nonce)
 	if err != nil {
 		return nil, nil, err
 	}
-	if offer.MachineOrigin != origin || offer.ExchangeID != exchangeID {
+	if offer.MachineURL != machineURL || offer.ExchangeID != exchangeID {
 		return nil, nil, refusedAs("origin_mismatch", "the offer is not the code's machine or exchange")
 	}
 	offer.nonce = nonce
-	look := &restoreLook{ID: randomB64url(), origin: origin, offer: *offer, created: time.Now()}
+	look := &restoreLook{ID: randomB64url(), url: machineURL, offer: *offer, created: time.Now()}
 
 	// Steps 1 and the start of 2: the header, the offer's life and its binding.
 	mp, binding, rerr := judgeTheOffer(*offer, time.Now())
@@ -290,7 +291,7 @@ func (s *CoreServer) lookAtARestore(code string) (*restoreLook, *restoreConsent,
 	match, _ := iacrypto.RestoreMatchNumber(binding)
 	consent := &restoreConsent{
 		LookID: look.ID, Purpose: offer.Purpose, Identifier: m.IdentityAID, ArchiveMadeAt: m.CreatedAt,
-		ChangedAfter: changedAfter, MachineOrigin: origin, Measurement: report.MeasurementHex(), MatchNumber: match,
+		ChangedAfter: changedAfter, MachineURL: look.url, Measurement: report.MeasurementHex(), MatchNumber: match,
 		DevelopmentOnly: report.DebugAllowed(),
 	}
 	consent.MeasurementNotChecked = measurementNotChecked
@@ -387,10 +388,10 @@ func (s *CoreServer) recordedWriterOf(m string) string {
 	return ""
 }
 
-func fetchRestoreOffer(origin, exchangeID, nonce string) (*restoreOffer, error) {
-	resp, err := restoreHTTP.Get(origin + "/api/restore/exchanges/" + exchangeID + "/offer?nonce=" + nonce)
+func fetchRestoreOffer(machineURL, exchangeID, nonce string) (*restoreOffer, error) {
+	resp, err := restoreHTTP.Get(machineURL + "/api/restore/exchanges/" + exchangeID + "/offer?nonce=" + nonce)
 	if err != nil {
-		return nil, refusedAs("origin_mismatch", "the machine could not be reached at %s: %v", origin, err)
+		return nil, refusedAs("origin_mismatch", "the machine could not be reached at %s: %v", machineURL, err)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxRestoreRequest))
@@ -480,7 +481,7 @@ func (s *CoreServer) handleRestoreDeviceApprove(w http.ResponseWriter, r *http.R
 		return
 	}
 	raw, _ := json.Marshal(approvalBody)
-	resp, err := restoreHTTP.Post(look.origin+"/api/restore/approve", "application/json", bytes.NewReader(raw))
+	resp, err := restoreHTTP.Post(look.url+"/api/restore/approve", "application/json", bytes.NewReader(raw))
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "The machine did not answer", err.Error())
 		return
@@ -490,7 +491,7 @@ func (s *CoreServer) handleRestoreDeviceApprove(w http.ResponseWriter, r *http.R
 	// What was approved is kept on disk, public values only, so this device
 	// learns the outcome after it restarts too.
 	if err := s.DataStore.KeepRestoreApproval(store.RestoreApproval{ExchangeID: look.offer.ExchangeID,
-		IdentityAID: look.manifest.IdentityAID, OwnerAID: look.owner.AID, Origin: look.origin,
+		IdentityAID: look.manifest.IdentityAID, OwnerAID: look.owner.AID, MachineURL: look.url,
 		BackupSigningKey: look.offer.BackupSigningKey, ArchiveMadeAt: look.manifest.CreatedAt,
 		Measurement: look.measurement, Development: look.development,
 		ApprovedAt: time.Now().UTC().Format(time.RFC3339)}); err != nil {
@@ -530,7 +531,7 @@ func (s *CoreServer) sealAndSign(look *restoreLook) (*restoreApprovalBody, error
 	a := restoreApproval{
 		AttestationNonce: nonce, BackupSigningKey: o.BackupSigningKey, CiphertextDigest: m.CiphertextDigestQB64,
 		ExchangeID: o.ExchangeID, ExpiresAt: o.ExpiresAt, HeaderDigest: o.HeaderDigest, Identifier: m.IdentityAID,
-		KelSAID: m.KelSAID, KelSN: m.KelSN, MachineOrigin: o.MachineOrigin, Measurement: parsed.MeasurementHex(),
+		KelSAID: m.KelSAID, KelSN: m.KelSN, MachineURL: o.MachineURL, Measurement: parsed.MeasurementHex(),
 		OwnerAID: look.owner.AID, RestorePublicKeyB64: o.RestorePublicKeyB64, Role: o.Purpose, SealedKeyDigest: digest,
 		WitnessedSAID: look.witnessed.SAID, WitnessedSN: look.witnessed.SN,
 	}
@@ -616,7 +617,7 @@ func (s *CoreServer) declineTo(look *restoreLook, code string) error {
 		return err
 	}
 	raw, _ := json.Marshal(map[string]any{"text": string(text), "signatures": []string{sig}, "owner_kel": s.ownerRecords(look.owner.AID)})
-	resp, err := restoreHTTP.Post(look.origin+"/api/restore/decline", "application/json", bytes.NewReader(raw))
+	resp, err := restoreHTTP.Post(look.url+"/api/restore/decline", "application/json", bytes.NewReader(raw))
 	if err != nil {
 		return err
 	}
@@ -673,7 +674,7 @@ func (s *CoreServer) handleRestoreDeviceOutcome(w http.ResponseWriter, r *http.R
 
 func askWhatBecameOfIt(approved *store.RestoreApproval) (state, code string, err error) {
 	nonce := randomB64url()
-	resp, err := restoreHTTP.Get(approved.Origin + "/api/restore/exchanges/" + approved.ExchangeID + "?nonce=" + nonce)
+	resp, err := restoreHTTP.Get(approved.MachineURL + "/api/restore/exchanges/" + approved.ExchangeID + "?nonce=" + nonce)
 	if err != nil {
 		return "", "", err
 	}
@@ -772,7 +773,7 @@ func judgeTheOffer(offer restoreOffer, now time.Time) (*backup.Manifest, string,
 	if err != nil || now.After(expires) || expires.Sub(now) > restoreOfferLife {
 		return nil, "", refusedAs("offer_expired", "the offer expires at %s", offer.ExpiresAt)
 	}
-	binding, err := iacrypto.RestoreBinding(offer.ExchangeID, offer.Purpose, offer.MachineOrigin,
+	binding, err := iacrypto.RestoreBinding(offer.ExchangeID, offer.Purpose, offer.MachineURL,
 		offer.RestorePublicKeyB64, offer.BackupSigningKey, offer.HeaderDigest, offer.ExpiresAt)
 	if err != nil || binding != offer.AttestationBinding {
 		return nil, "", refusedAs("attestation_binding_mismatch", "the offer's binding is not the one its fields give")
@@ -848,7 +849,7 @@ func (s *CoreServer) theRestoredIdentityAnswersThere(approved *store.RestoreAppr
 		return err
 	}
 	records := append(start, witnessed.beyond...)
-	if err := addressProvesTheKey(approved.Origin, m, records); err != nil {
+	if err := addressProvesTheKey(approved.MachineURL, m, records); err != nil {
 		return fmt.Errorf("the new address does not yet prove the identity's key: %w", err)
 	}
 	// Sealed is that the hardware proved itself, as at an adoption: its report
@@ -858,6 +859,6 @@ func (s *CoreServer) theRestoredIdentityAnswersThere(approved *store.RestoreAppr
 	if x, ok, _ := s.DataStore.MachineOwnerIdentity(approved.OwnerAID); ok {
 		kind = x.Kind
 	}
-	return s.DataStore.MoveAdoptedAgent(store.AdoptedAgent{AID: m, URL: approved.Origin, Kind: kind,
+	return s.DataStore.MoveAdoptedAgent(store.AdoptedAgent{AID: m, URL: approved.MachineURL, Kind: kind,
 		Measurement: approved.Measurement, Sealed: !approved.Development, OwnerAID: approved.OwnerAID})
 }

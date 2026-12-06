@@ -276,7 +276,7 @@ def verify_indexed0(text, sig, key):
 
 def restore_binding(f):
     h = blake3.blake3(b"IA-BOX-RESTORE-V1")
-    for k in ("exchange_id", "purpose", "machine_origin", "restore_public_key_b64", "backup_signing_key",
+    for k in ("exchange_id", "purpose", "machine_url", "restore_public_key_b64", "backup_signing_key",
               "header_digest", "expires_at"):
         v = f[k].encode()
         h.update(struct.pack(">I", len(v)))
@@ -374,7 +374,7 @@ def judge_approval(own, text):
     except ValueError:
         return "text_mismatch"
     names = ["attestation_nonce", "backup_signing_key", "ciphertext_digest", "exchange_id", "expires_at",
-             "header_digest", "identifier", "kel_said", "kel_sn", "machine_origin", "measurement", "owner_aid",
+             "header_digest", "identifier", "kel_said", "kel_sn", "machine_url", "measurement", "owner_aid",
              "restore_public_key_b64", "role", "sealed_key_digest", "witnessed_said", "witnessed_sn"]
     if sorted(fields) != names or any(not isinstance(v, str) for v in fields.values()) or one_form(fields) != text.encode():
         return "text_mismatch"
@@ -383,7 +383,7 @@ def judge_approval(own, text):
     supplied = {"backup_signing_key": "backup_signing_key", "ciphertext_digest": "ciphertext_digest",
                 "exchange_id": "exchange_id", "expires_at": "expires_at", "header_digest": "header_digest",
                 "identifier": "identifier", "kel_said": "kel_said", "kel_sn": "kel_sn",
-                "machine_origin": "machine_origin", "measurement": "measurement",
+                "machine_url": "machine_url", "measurement": "measurement",
                 "restore_public_key_b64": "restore_public_key_b64"}
     if any(fields[k] != own[v] for k, v in supplied.items()):
         return "text_mismatch"
@@ -420,7 +420,7 @@ def judge_offer(o, now):
     exp, n = when(o["expires_at"]), when(now)
     if n > exp or (exp - n).total_seconds() > 15 * 60:
         return "offer_expired"
-    if restore_binding({"exchange_id": o["exchange_id"], "purpose": o["purpose"], "machine_origin": o["machine_origin"],
+    if restore_binding({"exchange_id": o["exchange_id"], "purpose": o["purpose"], "machine_url": o["machine_url"],
                         "restore_public_key_b64": o["restore_public_key_b64"], "backup_signing_key": o["backup_signing_key"],
                         "header_digest": o["header_digest"], "expires_at": o["expires_at"]}) != o["attestation_binding"]:
         return "attestation_binding_mismatch"

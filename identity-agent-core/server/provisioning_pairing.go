@@ -296,23 +296,31 @@ var expectedClaim struct {
 	fromScreen bool
 	// kind is what is expected: a founding (store.ExchangeKindFounding, also
 	// when empty) or a kind of restore (ADR-034 Amendment 3). A restore also
-	// names the identity to be restored and the origin the machine is reached
-	// at.
-	kind, identifier, origin string
+	// names the identity to be restored, the origin the machine is reached
+	// at, and the path beneath that origin it is served under, if any
+	// (ADR-034 Amendment 4).
+	kind, identifier, origin, path string
 }
 
 // restoreExpectation is what a machine told to expect a restore holds.
 type restoreExpectation struct {
 	ClaimToken, OwnerAID, Kind, Identifier, Origin string
+	// Path is where beneath Origin the machine is served, where several
+	// machines share one origin; empty for none (ADR-034 Amendment 4).
+	Path string
 }
+
+// MachineURL is where the machine's restore routes are reached: its origin,
+// then its path.
+func (e restoreExpectation) MachineURL() string { return e.Origin + e.Path }
 
 // SetExpectedRestore tells this instance to expect a restore of identifier,
 // approved by ownerAID, reached at origin (ADR-034 Amendment 3). First write
 // wins, of either kind.
 func SetExpectedRestore(e restoreExpectation) error {
-	if e.ClaimToken == "" || e.OwnerAID == "" || e.Identifier == "" || !isAnOrigin(e.Origin) ||
+	if e.ClaimToken == "" || e.OwnerAID == "" || e.Identifier == "" || !isAnOrigin(e.Origin) || !isAMachinePath(e.Path) ||
 		(e.Kind != store.ExchangeKindRestoreIdentity && e.Kind != store.ExchangeKindBackupCheck) {
-		return fmt.Errorf("a restore expectation needs a token, the owner identity, the identity, an origin and what is expected")
+		return fmt.Errorf("a restore expectation needs a token, the owner identity, the identity, an origin, what is expected, and a path only of the form /segment")
 	}
 	expectedClaim.Lock()
 	defer expectedClaim.Unlock()
@@ -321,6 +329,7 @@ func SetExpectedRestore(e restoreExpectation) error {
 	}
 	expectedClaim.token, expectedClaim.ownerAID, expectedClaim.set = e.ClaimToken, e.OwnerAID, true
 	expectedClaim.kind, expectedClaim.identifier, expectedClaim.origin = e.Kind, e.Identifier, e.Origin
+	expectedClaim.path = e.Path
 	expectedClaim.fromScreen = false
 	return nil
 }
@@ -333,7 +342,8 @@ func expectedRestore() (restoreExpectation, bool) {
 		return restoreExpectation{}, false
 	}
 	return restoreExpectation{ClaimToken: expectedClaim.token, OwnerAID: expectedClaim.ownerAID,
-		Kind: expectedClaim.kind, Identifier: expectedClaim.identifier, Origin: expectedClaim.origin}, true
+		Kind: expectedClaim.kind, Identifier: expectedClaim.identifier, Origin: expectedClaim.origin,
+		Path: expectedClaim.path}, true
 }
 
 // anyExpectationHeld reports whether this machine holds an expectation of any kind.
@@ -389,6 +399,7 @@ func setExpectedFounding(token, ownerAID, origin string) error {
 	expectedClaim.token, expectedClaim.ownerAID, expectedClaim.set = token, ownerAID, true
 	expectedClaim.fromScreen = false
 	expectedClaim.kind, expectedClaim.identifier, expectedClaim.origin = "", "", origin
+	expectedClaim.path = ""
 	return nil
 }
 
@@ -413,6 +424,7 @@ func holdExpectedClaim(token, ownerAID string, fromScreen bool, origin string) {
 	expectedClaim.token, expectedClaim.ownerAID, expectedClaim.set = token, ownerAID, token != "" && ownerAID != ""
 	expectedClaim.fromScreen = fromScreen
 	expectedClaim.kind, expectedClaim.identifier, expectedClaim.origin = "", "", origin
+	expectedClaim.path = ""
 }
 
 // forgetExpectedClaim removes the expectation once a founding commits: the
@@ -425,6 +437,7 @@ func forgetExpectedClaim() {
 	expectedClaim.token, expectedClaim.ownerAID, expectedClaim.set = "", "", false
 	expectedClaim.fromScreen = false
 	expectedClaim.kind, expectedClaim.identifier, expectedClaim.origin = "", "", ""
+	expectedClaim.path = ""
 }
 
 // expectedAdoptionHeld reports whether this machine holds an expectation.
@@ -497,13 +510,23 @@ func (s *CoreServer) handleProvisioningExpect(w http.ResponseWriter, r *http.Req
 		Expect     string `json:"expect,omitempty"`
 		Identifier string `json:"identifier,omitempty"`
 		Origin     string `json:"origin,omitempty"`
+		// Path, with a restore only, is where beneath Origin the machine is
+		// served, where several machines share one origin (ADR-034
+		// Amendment 4).
+		Path string `json:"path,omitempty"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRestoreRequest)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
 		return
 	}
 	if body.Expect != "" && body.Expect != store.ExchangeKindFounding {
-		s.expectARestore(w, body.ClaimToken, body.OwnerAID, body.Expect, body.Identifier, body.Origin)
+		s.expectARestore(w, restoreExpectation{ClaimToken: body.ClaimToken, OwnerAID: body.OwnerAID,
+			Kind: body.Expect, Identifier: body.Identifier, Origin: body.Origin, Path: body.Path})
+		return
+	}
+	if body.Path != "" {
+		writeError(w, http.StatusBadRequest, "Not told",
+			"a path is told only with a restore")
 		return
 	}
 	if s.refuseWhileACheckIsSpent(w) || s.refuseAFoundingWhileRestoring(w) {
