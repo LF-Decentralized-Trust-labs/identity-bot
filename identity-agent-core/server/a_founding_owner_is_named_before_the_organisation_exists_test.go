@@ -86,7 +86,7 @@ func (d *aFoundingDesk) mintsAFoundingInvite(t *testing.T) (link, inviteToken st
 	t.Helper()
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/signer/invites", nil)
-	req.RemoteAddr = "127.0.0.1:5050"
+	req.RemoteAddr = "127.0.0.1:1234"
 	req.Header.Set(LocalOwnerSecretHeader, testOwnerSecret)
 	d.handleCreateSignerInvite(rec, req)
 	if rec.Code != http.StatusOK {
