@@ -141,19 +141,18 @@ func (s *CoreServer) witnessSigningKey() (seed []byte, aid string, err error) {
 // witnessSeedOf is the seed of a recorded witnessing key. Only a key of the
 // key derivation contract (scheme 1) is read.
 func witnessSeedOf(rootSeed []byte, rec witnessKeyRecord) ([]byte, error) {
-	switch rec.Scheme {
-	case 1:
-		b, err := base64.StdEncoding.DecodeString(rec.BytesB64)
-		if err != nil {
-			return nil, fmt.Errorf("the record's bytes are unreadable: %w", err)
-		}
-		key, err := keyderivation.Ed25519Key(rootSeed, keyderivation.Witnessing, 0, b, 0)
-		if err != nil {
-			return nil, err
-		}
-		return append([]byte(nil), key.Seed()...), nil
+	if err := keyderivation.CheckScheme(rec.Scheme); err != nil {
+		return nil, fmt.Errorf("the witnessing key's record is refused: %w", err)
 	}
-	return nil, fmt.Errorf("the record is of key scheme %d, which this build does not know", rec.Scheme)
+	b, err := base64.StdEncoding.DecodeString(rec.BytesB64)
+	if err != nil {
+		return nil, fmt.Errorf("the record's bytes are unreadable: %w", err)
+	}
+	key, err := keyderivation.Ed25519Key(rootSeed, keyderivation.Witnessing, 0, b, 0)
+	if err != nil {
+		return nil, err
+	}
+	return append([]byte(nil), key.Seed()...), nil
 }
 
 // signWitnessReceipt signs a short statement as this agent's witnessing

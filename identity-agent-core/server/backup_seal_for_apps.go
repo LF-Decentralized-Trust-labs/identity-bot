@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"errors"
+	"log"
 
 	"identity-agent-core/backup"
 	"identity-agent-core/secureenclave"
@@ -181,7 +182,14 @@ func (s *CoreServer) isOwnBackupSealKey(pub []byte, epochs map[string]uint32) bo
 	for _, o := range owners {
 		priv, k, _, err := ownerSealKeyOf(seed, o)
 		clear(priv)
-		if err != nil || bytes.Equal(k, pub) {
+		if err != nil {
+			// Its key cannot be made, so whether pub is it cannot be told:
+			// every key is refused, and the reason said. Start refuses a store
+			// holding such a row, so it is a store damaged since.
+			log.Printf("[backup] a restore key cannot be told apart from this Identity Agent's own, so it is refused: %v", err)
+			return true
+		}
+		if bytes.Equal(k, pub) {
 			return true
 		}
 	}

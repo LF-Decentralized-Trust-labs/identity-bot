@@ -823,6 +823,11 @@ func (s *CoreServer) Start() error {
 	// (the process ended) is settled before anything reads the seed or the
 	// relay enrolment.
 	s.settleWhatARestoreSetAside()
+	// State from before this key design is not supported: an Identity Agent
+	// that holds any says so and does not start (ADR-089 Amendment 1).
+	if err := s.stateFromBeforeThisKeyDesign(); err != nil {
+		return err
+	}
 	// A machine that waits to be owned makes its own root seed the first time
 	// it starts. Nothing else, and no other kind of device, makes one.
 	if err := s.aMachineMakesItsOwnSeedAtItsFirstStart(); err != nil {

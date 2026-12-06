@@ -378,6 +378,15 @@ func (s *SQLiteStore) SaveContact(contact ContactRecord) error {
 			return fmt.Errorf("a contact's key is given by GiveContactItsKey, never by SaveContact")
 		}
 	}
+	// Nor is an identifier of ours the row does not hold: one written here
+	// would have no bytes to make its key from (ADR-089 Amendment 1).
+	if contact.RelationshipAID != "" {
+		var held string
+		if err := s.db.QueryRow(`SELECT relationship_aid FROM contacts WHERE aid = ?`, contact.AID).Scan(&held); err != nil ||
+			held != contact.RelationshipAID {
+			return fmt.Errorf("a contact's own identifier is given by GiveContactItsKey, never by SaveContact")
+		}
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, err := s.db.Exec(`
 		INSERT INTO contacts (aid, alias, public_key, oobi_url, verified, discovered_at, status, contact_source, contact_category, relationship_aid, relationship_index, relationship_seed_b64, is_witness, jcard_json, photo, updated_at)
@@ -2132,10 +2141,11 @@ func PoolBase(namespace string) (int, error) {
 // any more (ADR-089 Amendment 1): a contact, an owner identity, a relay
 // enrolment, the witnessing key and the log signer are made by the key
 // derivation contract, from random bytes or from the words, and a sign-in and
-// the messaging keys were moved before. A row made from one of them keeps its
-// index and is read as it always was, so PoolBase still knows their ranges.
-// AllocateNextRelationshipIndex never hands out an index in them again, so no
-// new key can be one a row already holds.
+// the messaging keys were moved before. Nothing made from one of them is read,
+// since state from before is not supported, except a sign-in made before
+// sign-ins moved, which keeps its index and is read as it was; PoolBase still
+// knows their ranges. AllocateNextRelationshipIndex never hands out an index
+// in them again.
 var earlierPools = map[string]bool{
 	"contacts": true, "login": true, "machines": true, "invocation-log": true,
 	"messaging-keys": true, "witnessing": true, "relay-enrollment": true,

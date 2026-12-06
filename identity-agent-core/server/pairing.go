@@ -120,8 +120,8 @@ func (s *CoreServer) ownerIdentitySigningSeed(owner store.MachineOwnerIdentity) 
 		return nil, err
 	}
 	defer clear(rootSeed)
-	if owner.KeyScheme != 1 {
-		return nil, fmt.Errorf("owner identity %s is kept under key scheme %d, which this build does not know", owner.AID, owner.KeyScheme)
+	if err := keyderivation.CheckScheme(owner.KeyScheme); err != nil {
+		return nil, fmt.Errorf("owner identity %s is refused: %w", owner.AID, err)
 	}
 	key, err := keyderivation.Ed25519Key(rootSeed, keyderivation.MachineOwner, 0, owner.KeyBytes, 0)
 	if err != nil {

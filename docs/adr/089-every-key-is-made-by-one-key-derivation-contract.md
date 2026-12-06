@@ -119,8 +119,9 @@ generator is broken, gives two relationships one key just as surely as a counter
    the founding they had.
 8. **An owner identity is founded only with a witness, and handed out only once the witness holds
    its founding.** With no witness to name, nothing is kept. Where one is named and none receipts the
-   founding in time, the record of its bytes stays, so they are never drawn again, and the identity is
-   never handed out. Either way the answer is `owner_identity_needs_a_witness`.
+   founding in time, the identity is never handed out and its record is removed; the digest of its
+   draw stays, so its bytes are never drawn again. Either way the answer is
+   `owner_identity_needs_a_witness`.
 9. **An owner identity's 32 bytes travel with its sealing key.** The founding claim and the request
    to add a signer carry them beside the key (`backup_seal_owner_bytes_b64`), in the signed text,
    and a key sent without them is refused. The machine writes them in each sealed slot of its
@@ -142,11 +143,22 @@ generator is broken, gives two relationships one key just as surely as a counter
 14. **State from before this amendment is not supported.** No released adopter depends on it, so
     nothing is kept to read it: an Identity Agent that holds such state is founded again. Sign-in
     relationships, which an earlier change moved to the contract, are the one exception: one made
-    before that change is still read at its index.
+    before that change is still read at its index. So that such state never half works (a contact
+    that cannot be signed to, an asset taken for one whose key is held elsewhere, a URL relay address
+    changed without a word, a log written unsigned, every restore key refused), an Identity Agent
+    that holds any of it does not start, and says what it holds and that it is founded again: a
+    person's device from its recovery words, which make the same identity, and a machine by its
+    owner. A backup that holds such state is refused whole before anything of it is restored.
 
 ### Consequences and limits
 
 Each limit says what kind it is.
+
+- **An Identity Agent made before this amendment does not start, and what it held is not carried
+  over.** Its contacts' identifiers of ours, its assets, its URL relay addresses, its witnessing key,
+  its log signer and the owner identities it made are not read, and a backup of it is not restored.
+  *Accepted by design*: no released adopter depends on such state, and reading it would keep the
+  index tree, and the restore that sets its counter back, in the code for good.
 
 - **Two devices restored from one backup draw apart.** Each records its own draws, so neither can see
   the other's. Two draws of 32 bytes from working sources do not meet; two clones of one device

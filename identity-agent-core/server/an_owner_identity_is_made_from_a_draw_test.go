@@ -3,9 +3,11 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"identity-agent-core/backup"
 	"identity-agent-core/keyderivation"
@@ -112,5 +114,36 @@ func TestAnOwnersDeviceRefusesAHeaderNamingOtherOwnerBytes(t *testing.T) {
 	code, _ := w.begun(t)
 	if st, out := w.looked(t, code); st != http.StatusUnprocessableEntity || out["code"] != "header_names_other_owner_bytes" {
 		t.Fatalf("a header naming other owner bytes was answered %d %v", st, out)
+	}
+}
+
+// An owner identity whose founding no named witness holds is not handed out,
+// and is not kept either: nothing lists an identity that was never given. Its
+// draw stays recorded, so its bytes are never drawn again.
+func TestAnOwnerIdentityNoWitnessHoldsIsNotKept(t *testing.T) {
+	wit := aBootstrapWitness(t)
+	real := witness.BootstrapWitnesses()
+	// It answers who it is, so it is named, and refuses every event.
+	refusing := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/health" {
+			_ = json.NewEncoder(rw).Encode(map[string]any{"service_aid": wit.peer.witnessKey})
+			return
+		}
+		http.Error(rw, "refused", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(refusing.Close)
+	pool := []witness.BootstrapWitness{real[0]}
+	pool[0].URL = refusing.URL
+	witness.BootstrapWitnesses = func() []witness.BootstrapWitness { return pool }
+	priorWait := ownerIdentityReceiptWait
+	ownerIdentityReceiptWait = 2 * time.Second
+	t.Cleanup(func() { ownerIdentityReceiptWait = priorWait })
+
+	s := adoptingOwner(t)
+	if _, _, err := s.mintAMachineOwnerIdentity("machine-owner", ""); !errors.Is(err, errNoWitnessForThisIdentifier) {
+		t.Fatalf("an owner identity no witness holds was answered %v", err)
+	}
+	if ids, _ := s.DataStore.MachineOwnerIdentities(); len(ids) != 0 {
+		t.Fatalf("an owner identity never handed out is kept: %+v", ids)
 	}
 }

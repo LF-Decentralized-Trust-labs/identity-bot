@@ -383,8 +383,8 @@ func (s *CoreServer) saveKeepingTheIdentifier(contact store.ContactRecord) (stor
 // contact: purpose 1 of the key derivation contract from the row's 32 bytes
 // (scheme 1). Generation 0, the founding key.
 func contactSigningSeed(root []byte, c store.ContactRecord) ([]byte, error) {
-	if c.KeyScheme != 1 {
-		return nil, fmt.Errorf("our identifier with %s is of key scheme %d, which this build does not know", c.AID, c.KeyScheme)
+	if err := keyderivation.CheckScheme(c.KeyScheme); err != nil {
+		return nil, fmt.Errorf("our identifier with %s is refused: %w", c.AID, err)
 	}
 	key, err := keyderivation.Ed25519Key(root, keyderivation.Contact, 0, c.KeyBytes, 0)
 	if err != nil {

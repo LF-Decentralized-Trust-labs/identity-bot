@@ -805,11 +805,17 @@ type Store interface {
 	// GiveContactItsKey writes a contact with its own identifier and the bytes
 	// its key is made from, once.
 	GiveContactItsKey(c ContactRecord) error
-	// What is kept about an owner identity beside its index, and the one way
+	// EarlierSchemeRows names what the store holds that was made at an index
+	// of the earlier tree, which this build does not read (ADR-089 Amendment 1).
+	EarlierSchemeRows() ([]string, error)
+	// What is kept about an owner identity, and the one way
 	// its key log is extended: at a place reserved before anything is signed.
 	// See an_owner_log_is_extended_only_at_a_reserved_place.go.
 	MachineOwnerIdentity(aid string) (MachineOwnerIdentity, bool, error)
 	MachineOwnerIdentities() ([]MachineOwnerIdentity, error)
+	// ForgetOwnerIdentityNeverHandedOut removes the record of an owner identity
+	// whose mint failed after it was kept. Its draw stays recorded.
+	ForgetOwnerIdentityNeverHandedOut(aid string) error
 	GiveUpMachineOwnerIdentity(aid, m string) error
 	MarkMachineOwnerIdentityDuplicitous(aid string, sn int) error
 	ReserveOwnerLogPlace(r OwnerLogReservation, m string) (OwnerLogReservation, error)

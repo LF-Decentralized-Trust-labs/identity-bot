@@ -318,6 +318,15 @@ func PrepareSnapshotForImport(path string) error {
 	if err := ApplyIdentityMigrations(db); err != nil {
 		return fmt.Errorf("bring the backup up to this version: %w", err)
 	}
+	// A backup made before this key design holds keys this build never
+	// reads, and is refused whole rather than restored to fail row by row.
+	if earlier, err := earlierSchemeRowsIn(db, "main"); err != nil {
+		return err
+	} else if len(earlier) > 0 {
+		return fmt.Errorf("%w: this backup was made before the key design this build runs "+
+			"(ADR-089 Amendment 1), and holds %s, which this build does not read",
+			ErrStateFromBeforeThisKeyDesign, strings.Join(earlier, " and "))
+	}
 	return nil
 }
 

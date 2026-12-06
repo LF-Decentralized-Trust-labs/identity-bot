@@ -29,9 +29,9 @@ import (
 // itself early in startup, and it mirrors that established pattern exactly.
 //
 // The signing seed is deliberately NOT stored. It is re-derived from the root
-// seed on demand — from the relay's address (or, for a relay not in its one
-// form, from random bytes kept here), or for a record made before from its
-// index — so the only secret on disk stays the root seed.
+// seed on demand — from the relay's address, or, for a relay not in its one
+// form, from random bytes kept here — so the only secret on disk stays the root
+// seed. A record made at an index before this key design is not read.
 
 // Each mode has its own enrolment, and so its own record: a public address uses
 // an enrolment identifier of its own, never the one private addresses use

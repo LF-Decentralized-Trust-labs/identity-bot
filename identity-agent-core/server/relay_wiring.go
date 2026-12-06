@@ -173,6 +173,13 @@ func (s *CoreServer) loadRelayEnrolment(kind relayKind, base string) (*relayEnro
 		if e, rerr := s.reuseRelayEnrolment(rootSeed, stored); rerr == nil {
 			log.Printf("[relay] reusing the %s enrolment recorded for %s (%s)", kind.mode, base, stored.AID)
 			return e, nil
+		} else if errors.Is(rerr, keyderivation.ErrEarlierScheme) {
+			// Enrolling again would give this Identity Agent another address
+			// at the relay without a word to anybody it gave the old one to.
+			// State from before this key design is not supported: the
+			// Identity Agent is founded again (ADR-089 Amendment 1).
+			return nil, fmt.Errorf("the recorded %s enrolment is not used, and no other is made in its place: %w",
+				kind.mode, rerr)
 		} else {
 			log.Printf("[relay] the recorded %s enrolment cannot be used (%v); enrolling again, "+
 				"which may change this Identity Agent's %s address", kind.mode, rerr, kind.mode)
@@ -270,28 +277,27 @@ func sameRelay(a, b string) bool {
 // by the key derivation contract (scheme 1). Nothing about it is stored but what the record
 // says it was made from.
 func relayEnrolmentSeed(rootSeed []byte, stored *storedRelayEnrollment) ([]byte, error) {
-	switch stored.Scheme {
-	case 1:
-		var context []byte
-		switch keyderivation.Purpose(stored.Purpose) {
-		case keyderivation.RelayEnrolment:
-			context = []byte(stored.Context)
-		case keyderivation.Contact:
-			b, err := base64.StdEncoding.DecodeString(stored.KeyBytesB64)
-			if err != nil {
-				return nil, fmt.Errorf("the %s enrolment's bytes are unreadable: %w", stored.AID, err)
-			}
-			context = b
-		default:
-			return nil, fmt.Errorf("the %s enrolment names purpose %d, which no enrolment is made under", stored.AID, stored.Purpose)
-		}
-		key, err := keyderivation.Ed25519Key(rootSeed, keyderivation.Purpose(stored.Purpose), stored.Instance, context, 0)
-		if err != nil {
-			return nil, err
-		}
-		return append([]byte(nil), key.Seed()...), nil
+	if err := keyderivation.CheckScheme(stored.Scheme); err != nil {
+		return nil, fmt.Errorf("the %s enrolment is refused: %w", stored.AID, err)
 	}
-	return nil, fmt.Errorf("the %s enrolment is of key scheme %d, which this build does not know", stored.AID, stored.Scheme)
+	var context []byte
+	switch keyderivation.Purpose(stored.Purpose) {
+	case keyderivation.RelayEnrolment:
+		context = []byte(stored.Context)
+	case keyderivation.Contact:
+		b, err := base64.StdEncoding.DecodeString(stored.KeyBytesB64)
+		if err != nil {
+			return nil, fmt.Errorf("the %s enrolment's bytes are unreadable: %w", stored.AID, err)
+		}
+		context = b
+	default:
+		return nil, fmt.Errorf("the %s enrolment names purpose %d, which no enrolment is made under", stored.AID, stored.Purpose)
+	}
+	key, err := keyderivation.Ed25519Key(rootSeed, keyderivation.Purpose(stored.Purpose), stored.Instance, context, 0)
+	if err != nil {
+		return nil, err
+	}
+	return append([]byte(nil), key.Seed()...), nil
 }
 
 // errRelayWaits is why no relay enrolment is made yet: nothing is wrong, and

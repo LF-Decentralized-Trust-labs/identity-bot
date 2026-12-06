@@ -123,8 +123,8 @@ type TB interface {
 	Failed() bool
 }
 
-// LogSignerRecord is which identity signs the governance log, the index its
-// keys are derived at, and where the log's signed chain begins. It is kept
+// LogSignerRecord is which identity signs the governance log, how its keys are
+// made, and where the log's signed chain begins. It is kept
 // in the data directory as invocation_signer.json.
 type LogSignerRecord struct {
 	AID string `json:"aid"`

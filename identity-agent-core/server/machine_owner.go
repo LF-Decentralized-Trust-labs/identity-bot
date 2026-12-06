@@ -7,6 +7,7 @@ import (
 	"identity-agent-core/keyderivation"
 	"identity-agent-core/store"
 	"io"
+	"log"
 	"net/http"
 
 	"identity-agent-core/internal/jsonreply"
@@ -138,6 +139,11 @@ func (s *CoreServer) mintAMachineOwnerIdentity(name, kind string) (aid, oobi str
 				return fmt.Errorf("could not record the identity for this machine: %w", err)
 			}
 			return nil
+		},
+		forget: func(aid string) {
+			if err := s.DataStore.ForgetOwnerIdentityNeverHandedOut(aid); err != nil {
+				log.Printf("[owner] %s was never handed out, and could not be forgotten: %v", aid, err)
+			}
 		},
 	})
 	if err != nil {

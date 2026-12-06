@@ -189,6 +189,17 @@ func (s *SQLiteStore) GiveContactItsKey(c ContactRecord) error {
 	return tx.Commit()
 }
 
+// ForgetOwnerIdentityNeverHandedOut removes the record of an owner identity
+// whose mint failed after it was kept (no witness held its founding), so
+// nothing lists an identity that was never handed out. The digest of its draw
+// stays, so its bytes are never drawn again (ADR-089 Amendment 1, decision 8).
+// Its key log stays too: its founding was sent to a witness, and the key log
+// table is written only by its own writers.
+func (s *SQLiteStore) ForgetOwnerIdentityNeverHandedOut(aid string) error {
+	_, err := s.db.Exec(`DELETE FROM machine_owner_identities WHERE aid = ?`, aid)
+	return err
+}
+
 // RememberDrawnMachineOwnerIdentity keeps an owner identity made from 32 drawn
 // bytes (scheme 1, purpose 8), whose draw was recorded first. An identifier
 // already kept is left as it is when its bytes are the same, and refused when

@@ -42,6 +42,7 @@ import (
 	"identity-agent-core/endpointrecord"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/boundedread"
+	"identity-agent-core/keyderivation"
 	"identity-agent-core/login"
 	"identity-agent-core/ownership"
 	"identity-agent-core/secureenclave"
@@ -261,10 +262,9 @@ func (s *CoreServer) lookAtARestore(code string) (*restoreLook, *restoreConsent,
 	if err != nil {
 		return look, nil, refusedAs("cannot_open", "this device has no root seed: %v", err)
 	}
-	if owner.KeyScheme != 1 {
+	if err := keyderivation.CheckScheme(owner.KeyScheme); err != nil {
 		clear(root)
-		return look, nil, refusedAs("cannot_open", "owner identity %s is of key scheme %d, which this build does not know",
-			owner.AID, owner.KeyScheme)
+		return look, nil, refusedAs("cannot_open", "owner identity %s cannot open it: %v", owner.AID, err)
 	}
 	// Opened as the words alone would open it: from the bytes in the header,
 	// never from the ones this device holds, so an archive the words could not

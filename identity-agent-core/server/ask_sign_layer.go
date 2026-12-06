@@ -54,13 +54,15 @@ type pairwiseMint struct {
 	context  []byte
 	// needsWitness refuses the identifier where no witness can be named (and
 	// then nothing is kept) or none of those named receipts its founding (and
-	// then what keep wrote stays, so its bytes are never drawn again, but the
-	// identifier is never handed out).
+	// then forget takes back what keep wrote: the identifier is never handed
+	// out, and its draw stays recorded, so its bytes are never drawn again).
 	needsWitness bool
 	// keep writes what the caller keeps of the identifier, its context
 	// included, before anything made from its key leaves this process. A
 	// failure stops the mint there. Nil keeps nothing: a one-use identifier.
 	keep func(aid string, context []byte) error
+	// forget takes back what keep wrote, where the mint fails after it.
+	forget func(aid string)
 }
 
 // errNoWitnessForThisIdentifier is that an identifier that must be witnessed
@@ -172,10 +174,18 @@ func (s *CoreServer) foundPairwise(m pairwiseMint) (aid, oobi string, key ed2551
 		return "", "", nil, fmt.Errorf("sign the pairwise founding: %w", serr)
 	}
 
-	// What the caller keeps, before anything leaves.
+	// What the caller keeps, before anything leaves, and taken back if the
+	// mint fails after it: an identifier never handed out is not kept.
 	if m.keep != nil {
 		if kerr := m.keep(icp.AID, drawn); kerr != nil {
 			return "", "", nil, kerr
+		}
+		if m.forget != nil {
+			defer func() {
+				if err != nil {
+					m.forget(icp.AID)
+				}
+			}()
 		}
 	}
 

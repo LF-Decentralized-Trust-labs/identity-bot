@@ -2,7 +2,10 @@ package asset
 
 import (
 	"crypto/ed25519"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 
 	"identity-agent-core/drivers"
 	"identity-agent-core/keyderivation"
@@ -25,6 +28,32 @@ const KeySchemeOfTheContract = 1
 // made from its id. An asset enrolled with a key held elsewhere has none.
 func (a Asset) HasKey() bool {
 	return a.KeyScheme == KeySchemeOfTheContract
+}
+
+// EarlierSchemeAssets counts the assets in dataDir's assets.json whose key was
+// made at an index of the earlier tree: a record with a signing index and no
+// key scheme. This build does not read their keys, and would take each for an
+// asset enrolled with a key held elsewhere (ADR-089 Amendment 1). A file that
+// cannot be read counts none: the store reports that itself.
+func EarlierSchemeAssets(dataDir string) int {
+	raw, err := os.ReadFile(filepath.Join(dataDir, "assets.json"))
+	if err != nil {
+		return 0
+	}
+	var held map[string]struct {
+		SigningIndex int `json:"signing_index"`
+		KeyScheme    int `json:"key_scheme"`
+	}
+	if json.Unmarshal(raw, &held) != nil {
+		return 0
+	}
+	n := 0
+	for _, a := range held {
+		if a.SigningIndex != 0 && a.KeyScheme == 0 {
+			n++
+		}
+	}
+	return n
 }
 
 // newAssetID is a new asset's id: 16 random bytes in lower-case hexadecimal.

@@ -109,35 +109,34 @@ type logSignerBytes struct {
 // found is false where the record has no bytes beside it here: a record a restore brought
 // back, whose key stayed on the device it was made on.
 func logSignerKeys(dataDir string, root []byte, rec coretypes.LogSignerRecord) (key ed25519.PrivateKey, next string, found bool, err error) {
-	switch rec.Scheme {
-	case 1:
-		var kept logSignerBytes
-		found, err := readKeptRecord(filepath.Join(dataDir, invocationSignerKeyFile), "the log signer's key",
-			"this Identity Agent cannot sign its log", coretypes.ErrKeysUnavailable, &kept)
-		if err != nil {
-			return nil, "", false, err
-		}
-		if !found || kept.AID != rec.AID {
-			return nil, "", false, nil
-		}
-		b, err := base64.StdEncoding.DecodeString(kept.BytesB64)
-		if err != nil {
-			return nil, "", false, fmt.Errorf("the log signer's bytes are unreadable: %w", err)
-		}
-		k0, err := keyderivation.Ed25519Key(root, keyderivation.LogSigner, 0, b, 0)
-		if err != nil {
-			return nil, "", false, err
-		}
-		if rec.PublicKey != "" && iacrypto.VerkeyQB64(k0.Public().(ed25519.PublicKey)) != rec.PublicKey {
-			return nil, "", false, fmt.Errorf("the log signer's bytes do not make the key its record names")
-		}
-		k1, err := keyderivation.Ed25519Key(root, keyderivation.LogSigner, 0, b, 1)
-		if err != nil {
-			return nil, "", false, err
-		}
-		return k0, iacrypto.VerkeyQB64(k1.Public().(ed25519.PublicKey)), true, nil
+	if err := keyderivation.CheckScheme(rec.Scheme); err != nil {
+		return nil, "", false, fmt.Errorf("the log signer's record is refused: %w", err)
 	}
-	return nil, "", false, fmt.Errorf("the log signer's record is of key scheme %d, which this build does not know", rec.Scheme)
+	var kept logSignerBytes
+	found, err = readKeptRecord(filepath.Join(dataDir, invocationSignerKeyFile), "the log signer's key",
+		"this Identity Agent cannot sign its log", coretypes.ErrKeysUnavailable, &kept)
+	if err != nil {
+		return nil, "", false, err
+	}
+	if !found || kept.AID != rec.AID {
+		return nil, "", false, nil
+	}
+	b, err := base64.StdEncoding.DecodeString(kept.BytesB64)
+	if err != nil {
+		return nil, "", false, fmt.Errorf("the log signer's bytes are unreadable: %w", err)
+	}
+	k0, err := keyderivation.Ed25519Key(root, keyderivation.LogSigner, 0, b, 0)
+	if err != nil {
+		return nil, "", false, err
+	}
+	if rec.PublicKey != "" && iacrypto.VerkeyQB64(k0.Public().(ed25519.PublicKey)) != rec.PublicKey {
+		return nil, "", false, fmt.Errorf("the log signer's bytes do not make the key its record names")
+	}
+	k1, err := keyderivation.Ed25519Key(root, keyderivation.LogSigner, 0, b, 1)
+	if err != nil {
+		return nil, "", false, err
+	}
+	return k0, iacrypto.VerkeyQB64(k1.Public().(ed25519.PublicKey)), true, nil
 }
 
 // init makes (or reads) the signer identity lazily, on first sign — server
@@ -263,9 +262,8 @@ func (s *CoreServer) invocationSignerKey(aid string) (ed25519.PublicKey, error) 
 	if rec.AID != aid {
 		return nil, fmt.Errorf("not this agent's log signer (%s)", rec.AID)
 	}
-	if rec.Scheme != 1 {
-		return nil, fmt.Errorf("%w: the log signer's record is of key scheme %d, which this build does not know",
-			activitylog.ErrCannotCheck, rec.Scheme)
+	if err := keyderivation.CheckScheme(rec.Scheme); err != nil {
+		return nil, fmt.Errorf("%w: the log signer's record is refused: %w", activitylog.ErrCannotCheck, err)
 	}
 	return publicKeyOfQB64(rec.PublicKey)
 }

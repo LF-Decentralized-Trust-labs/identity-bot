@@ -31,8 +31,8 @@ import (
 // to for one owner identity this device minted, made from its 32 bytes
 // (keyderivation.MachineOwnerSealKey), and those bytes.
 func ownerSealKeyOf(root []byte, id store.MachineOwnerIdentity) (private, public, ownerBytes []byte, err error) {
-	if id.KeyScheme != 1 {
-		return nil, nil, nil, fmt.Errorf("owner identity %s is of key scheme %d, which this build does not know", id.AID, id.KeyScheme)
+	if err := keyderivation.CheckScheme(id.KeyScheme); err != nil {
+		return nil, nil, nil, fmt.Errorf("owner identity %s is refused: %w", id.AID, err)
 	}
 	private, public, err = keyderivation.MachineOwnerSealKey(root, id.KeyBytes)
 	return private, public, id.KeyBytes, err

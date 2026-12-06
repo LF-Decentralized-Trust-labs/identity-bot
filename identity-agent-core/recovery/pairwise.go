@@ -101,9 +101,9 @@ func VerifyPairwiseContacts(rootSeed []byte, contacts []ContactPairwiseExpectati
 				Reason: "no pairwise identity is recorded for this contact"})
 			continue
 		}
-		if contact.KeyScheme != 1 {
+		if err := keyderivation.CheckScheme(contact.KeyScheme); err != nil {
 			report.NotReproduced = append(report.NotReproduced, PairwiseNotChecked{ContactAID: contact.AID,
-				Reason: fmt.Sprintf("this contact's identifier is of key scheme %d, which this build does not know", contact.KeyScheme)})
+				Reason: "this contact's identifier is refused: " + err.Error()})
 			continue
 		}
 		report.add(verifyContactOfTheContract(rootSeed, contact))
