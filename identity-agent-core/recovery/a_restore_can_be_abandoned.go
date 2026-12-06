@@ -55,7 +55,11 @@ func (s *Service) keepWhatTheImportReplaces(id string, checked *checkedPayload) 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("make room to keep what the restore replaces: %w", err)
 	}
+	// The witnessing key and the log signer's key are never in an archive, and
+	// are made new once a restore is live; one made under the restored root
+	// before an abandon goes with it.
 	paths := []string{"login_relationships.json", "login_forgotten_parties.json", "backup_config.json",
+		store.WitnessingKeyFile, "invocation_signer_key.json",
 		filepath.Join("secureenclave", "root_seed.key"), filepath.Join("secureenclave", "root_seed.origin")}
 	for _, f := range checked.files {
 		paths = append(paths, f.rel)

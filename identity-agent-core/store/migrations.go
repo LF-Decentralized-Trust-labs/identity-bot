@@ -1522,6 +1522,28 @@ CREATE TABLE IF NOT EXISTS restore_approvals (
     approved_at        TEXT NOT NULL
 );
 `},
+	{
+		Version:     70,
+		Description: "A key made from random bytes keeps them in its row, and every draw is recorded so none is used twice",
+		SQL: `
+-- ADR-089 Amendment 1. A contact's key and an owner identity's key are made
+-- from 32 random bytes kept in the row (scheme 1); a row of any other scheme
+-- is not read. key_draws holds the SHA-256 of every draw that makes
+-- a key: its primary key is what refuses a repeat.
+ALTER TABLE contacts ADD COLUMN key_scheme INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE contacts ADD COLUMN key_bytes BLOB;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_contacts_key_bytes
+    ON contacts(key_bytes) WHERE key_bytes IS NOT NULL;
+ALTER TABLE machine_owner_identities ADD COLUMN key_scheme INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE machine_owner_identities ADD COLUMN key_bytes BLOB;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_machine_owner_identities_key_bytes
+    ON machine_owner_identities(key_bytes) WHERE key_bytes IS NOT NULL;
+CREATE TABLE IF NOT EXISTS key_draws (
+    digest   BLOB PRIMARY KEY,
+    purpose  INTEGER NOT NULL,
+    drawn_at TEXT NOT NULL
+);
+`},
 }
 
 // execMigration runs a migration's SQL. A migration that is one ALTER TABLE ... ADD

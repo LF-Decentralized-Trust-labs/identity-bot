@@ -1,9 +1,11 @@
 package backup
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"errors"
 	"fmt"
+	"identity-agent-core/keyderivation"
 )
 
 // ErrNotEligibleForApproval is an archive a restore by an owner's approval
@@ -43,11 +45,41 @@ func OpenArchiveWithContentKey(arch *ArchiveFile, key []byte) (*PayloadBundle, e
 	return decryptBody(key, arch)
 }
 
-// SealedSlotOpensWithKey opens an archive's sealed slots with one owner seal
-// private key and answers the content key a slot holds, for an owner's device.
-func SealedSlotOpensWithKey(m Manifest, private []byte) ([]byte, bool) {
-	secret := openAnySealed(private, sealedSlotsOf(m.KeySlots))
-	return secret, secret != nil
+// OwnerSlotOpenedFromItsBytes opens a sealed slot as a device with only the
+// owner's root would: for each slot that carries an owner identity's bytes,
+// the key made from the root and THOSE bytes, tried on that slot. It returns
+// what the slot held and the bytes it carries. An owner's device runs it to
+// prove the archive opens from the words alone, and then compares the bytes
+// with the ones it holds for the owner identity.
+//
+// Where a slot carrying want opens, that slot is the answer, wherever it is in
+// the header; otherwise the first slot that opens, so a caller can say its
+// bytes are not want.
+func OwnerSlotOpenedFromItsBytes(m Manifest, root, want []byte) (secret, ownerBytes []byte, ok bool) {
+	for _, sl := range sealedSlotsOf(m.KeySlots) {
+		if sl.ownerBytes == nil {
+			continue
+		}
+		k, _, err := keyderivation.MachineOwnerSealKey(root, sl.ownerBytes)
+		if err != nil {
+			return nil, nil, false
+		}
+		opened, uerr := UnsealBEK(k, sl.eph, sl.wrapped, sl.nonce)
+		wipe(k)
+		if uerr != nil {
+			continue
+		}
+		if bytes.Equal(sl.ownerBytes, want) {
+			wipe(secret)
+			return opened, sl.ownerBytes, true
+		}
+		if secret == nil {
+			secret, ownerBytes, ok = opened, sl.ownerBytes, true
+		} else {
+			wipe(opened)
+		}
+	}
+	return secret, ownerBytes, ok
 }
 
 // HeaderIsCanonical refuses a header that is not in its one form

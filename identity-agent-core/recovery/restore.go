@@ -87,6 +87,9 @@ type RestoredPayload struct {
 	// wordsSealKey is the public half of the key the words gave that
 	// unwrapped a sealed slot: their own, or one of their owner identities'.
 	wordsSealKey []byte
+	// wordsSealOwnerBytes are the owner bytes the slot the words opened
+	// carries, nil where it was the words' own key.
+	wordsSealOwnerBytes []byte
 	// wasSplit is that holders' shares were needed to open this archive.
 	wasSplit bool
 	// sessionID is the recovery this payload is restored for, when it is.
@@ -205,7 +208,7 @@ func RestoreFromArchive(data []byte, req OpenRequest) (*RestoredPayload, error) 
 			return nil, err
 		}
 		out.openedWithTwentyFourWords = len(req.BIP39Seed) == 0
-		out.wordsSealKey, out.wordsOpenASealedSlot = backup.SealedSlotKeyFrom(*manifest, out.wordsSeed)
+		out.wordsSealKey, out.wordsSealOwnerBytes, out.wordsOpenASealedSlot = backup.SealedSlotKeyFrom(*manifest, out.wordsSeed)
 	}
 
 	if err := out.readSections(); err != nil {
@@ -235,6 +238,23 @@ func (out *RestoredPayload) readSections() error {
 	if raw, ok := bundle.Sections["contacts"]; ok && len(raw) > 0 {
 		if err := json.Unmarshal(raw, &out.Contacts); err != nil {
 			return fmt.Errorf("contacts parse: %w", err)
+		}
+	}
+	// The bytes a contact's key is made from travel beside the contacts, never
+	// in a contact's JSON form (backup.ContactKeysSection).
+	if raw, ok := bundle.Sections[backup.ContactKeysSection]; ok && len(raw) > 0 {
+		var keys []backup.ContactKey
+		if err := json.Unmarshal(raw, &keys); err != nil {
+			return fmt.Errorf("contact keys parse: %w", err)
+		}
+		byAID := map[string]backup.ContactKey{}
+		for _, k := range keys {
+			byAID[k.AID] = k
+		}
+		for i := range out.Contacts {
+			if k, ok := byAID[out.Contacts[i].AID]; ok && k.KeyScheme == 1 {
+				out.Contacts[i].KeyScheme, out.Contacts[i].KeyBytes = 1, k.KeyBytes
+			}
 		}
 	}
 	return nil

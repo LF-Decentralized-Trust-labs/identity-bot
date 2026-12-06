@@ -54,18 +54,14 @@ type AdoptedAgent struct {
 	// today — which is exactly what the check at adoption existed to avoid.
 	Sealed      bool   `json:"sealed"`
 	Measurement string `json:"measurement,omitempty"`
-	// OwnerAID is which identity of THIS owner's the machine answers to, and
-	// OwnerIndex is where that identity's key comes from.
+	// OwnerAID is which identity of THIS owner's the machine answers to.
 	//
 	// A machine is adopted by a pairwise identity rather than by the root, so
 	// its published event names nothing that identifies the owner elsewhere.
-	// The index is the only way back to that key: without it there is no
-	// signing to this machine again, no rotation, and no revocation.
-	//
-	// Empty on a machine adopted before this existed, which means the root
-	// owned it — an answer rather than a gap.
-	OwnerAID   string `json:"owner_aid,omitempty"`
-	OwnerIndex int    `json:"owner_index,omitempty"`
+	// That identity's key is made from the bytes this device keeps for it
+	// (machine_owner_identities.go): without them there is no signing to this
+	// machine again, no rotation, and no revocation.
+	OwnerAID string `json:"owner_aid,omitempty"`
 
 	// Standing is what the founding established: "anchored" where the owner
 	// identity's log anchors the machine's founding, "confirmed" where that
@@ -111,12 +107,12 @@ func (s *SQLiteStore) SaveAdoptedAgent(a AdoptedAgent) error {
 	}
 	_, err = s.db.Exec(`
 		INSERT INTO adopted_agents
-			(aid, signs_as_aid, url, kind, label, sealed, measurement, owner_aid, owner_index,
+			(aid, signs_as_aid, url, kind, label, sealed, measurement, owner_aid,
 			 backup_signing_key_b64, standing, adopted_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))
-		-- Deliberately NOT updating owner_aid or owner_index. They are settled
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))
+		-- Deliberately NOT updating owner_aid. It is settled
 		-- when the machine is adopted, and a second adoption quietly rewriting
-		-- them would move a machine to a different identity of this owner's
+		-- it would move a machine to a different identity of this owner's
 		-- with nothing said — after which the first one could no longer reach it.
 		-- Nor the backup signing key, for the same reason and a sharper one:
 		-- it was vouched for by hardware at the one moment that could happen,
@@ -135,7 +131,7 @@ func (s *SQLiteStore) SaveAdoptedAgent(a AdoptedAgent) error {
 				THEN excluded.backup_signing_key_b64
 				ELSE adopted_agents.backup_signing_key_b64 END
 	`, a.AID, a.SignsAsAID, a.URL, a.Kind, a.Label, sealed, a.Measurement,
-		a.OwnerAID, a.OwnerIndex, a.BackupSigningKeyB64, a.Standing, nullIfEmpty(a.AdoptedAt))
+		a.OwnerAID, a.BackupSigningKeyB64, a.Standing, nullIfEmpty(a.AdoptedAt))
 	if err != nil {
 		return fmt.Errorf("could not record the adopted agent: %w", err)
 	}
@@ -170,7 +166,7 @@ func (s *SQLiteStore) MoveAdoptedAgent(a AdoptedAgent) error {
 func (s *SQLiteStore) ListAdoptedAgents() ([]AdoptedAgent, error) {
 	rows, err := s.db.Query(`
 		SELECT aid, signs_as_aid, url, kind, label, sealed, measurement,
-		       owner_aid, owner_index, COALESCE(backup_signing_key_b64, ''), standing,
+		       owner_aid, COALESCE(backup_signing_key_b64, ''), standing,
 		       COALESCE(adopted_at, ''), COALESCE(last_seen_at, '')
 		FROM adopted_agents
 		ORDER BY adopted_at DESC
@@ -185,7 +181,7 @@ func (s *SQLiteStore) ListAdoptedAgents() ([]AdoptedAgent, error) {
 		var a AdoptedAgent
 		var sealed int
 		if err := rows.Scan(&a.AID, &a.SignsAsAID, &a.URL, &a.Kind, &a.Label,
-			&sealed, &a.Measurement, &a.OwnerAID, &a.OwnerIndex, &a.BackupSigningKeyB64, &a.Standing,
+			&sealed, &a.Measurement, &a.OwnerAID, &a.BackupSigningKeyB64, &a.Standing,
 			&a.AdoptedAt, &a.LastSeenAt); err != nil {
 			return nil, err
 		}

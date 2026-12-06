@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
@@ -63,6 +62,10 @@ import (
 )
 
 type CoreServer struct {
+	// activityLogSigner signs the activity log; it is told to forget its key when the
+	// root changes under it.
+	activityLogSigner *invocationSigner
+
 	// statementAsks are the statements this Identity Agent has asked a person to sign, as an
 	// asker, until they are answered or expire (a_person_signs_a_statement_for_an_app.go).
 	statementMu   sync.Mutex
@@ -710,7 +713,8 @@ func New(cfg Config) (*CoreServer, error) {
 		log.Printf("[identity-agent-core] Activity log init failed (non-fatal): %v", err)
 	} else {
 		s.ActivityLog = al
-		s.ActivityLog.SetEventSigner(&invocationSigner{s: s})
+		s.activityLogSigner = &invocationSigner{s: s}
+		s.ActivityLog.SetEventSigner(s.activityLogSigner)
 		// A log signed before where its chain begins was kept outside the
 		// database gets that start now, once, from the first signed row.
 		if err := s.ActivityLog.EnsureChainStart(); err != nil {
@@ -821,6 +825,11 @@ func (s *CoreServer) Start() error {
 	// (the process ended) is settled before anything reads the seed or the
 	// relay enrolment.
 	s.settleWhatARestoreSetAside()
+	// State from before this key design is not supported: an Identity Agent
+	// that holds any says so and does not start (ADR-089 Amendment 1).
+	if err := s.stateFromBeforeThisKeyDesign(); err != nil {
+		return err
+	}
 	// A machine that waits to be owned makes its own root seed the first time
 	// it starts. Nothing else, and no other kind of device, makes one.
 	if err := s.aMachineMakesItsOwnSeedAtItsFirstStart(); err != nil {
@@ -4620,45 +4629,13 @@ func (s *CoreServer) handleAddContact(w http.ResponseWriter, r *http.Request) {
 		Photo:           oobiData.Photo,
 	}
 
-	// Mint using architected HD derivation (BIP32/SLIP-0010 from root keystore seed) + real driver icp.
-	// Assign stable monotonic RelationshipIndex at creation (persisted in record + used for derive).
-	// Never derive index from len() or hash. Re-derive seed on demand from root + index (no per-rel seed files).
-	// Hard error if root seed unavailable for derivation.
-	if contact.RelationshipAID == "" && s.KeriDriver != nil {
-		rootSeed, rerr := secureenclave.LoadRootSeed(s.DataDir)
-		if rerr != nil {
-			writeError(w, http.StatusInternalServerError, "Root keystore seed required for HD pairwise derivation (not found in secure storage)", rerr.Error())
+	// Our own identifier with this contact, made once (keepContactWithItsIdentifier).
+	// A contact added again keeps the one it has.
+	contact, _, err = s.keepContactWithItsIdentifier(contact)
+	if err != nil {
+		if refuseIfADrawIsRefused(w, err) {
 			return
 		}
-		contactIdx, err := s.DataStore.AllocateNextRelationshipIndex("contacts")
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "Failed to allocate relationship index", err.Error())
-			return
-		}
-		contact.RelationshipIndex = contactIdx
-
-		pairwiseSeed, derr := backup.DerivePairwiseSeed(rootSeed, contactIdx, 0)
-		if derr != nil {
-			writeError(w, http.StatusInternalServerError, "Failed to HD-derive pairwise seed", derr.Error())
-			return
-		}
-		// for pre-rot next key, derive keyIndex=1 under same relationship slot
-		nextPairwiseSeed, _ := backup.DerivePairwiseSeed(rootSeed, contactIdx, 1)
-		pub := ed25519.NewKeyFromSeed(pairwiseSeed).Public().(ed25519.PublicKey)
-		nextPub := ed25519.NewKeyFromSeed(nextPairwiseSeed).Public().(ed25519.PublicKey)
-		pubB64 := iacrypto.VerkeyQB64(pub)
-		nextB64 := iacrypto.VerkeyQB64(nextPub)
-		if resp, err := s.KeriDriver.CreateInceptionNamed(pubB64, nextB64, "rel-"+oobiData.AID, login.FoundingSigner(pairwiseSeed)); err == nil && resp.AID != "" {
-			contact.RelationshipAID = resp.AID
-			contact.RelationshipSeedB64 = "" // no per-contact secret; re-derive from root+index
-			log.Printf("[identity-agent-core] CONTACT: HD-derived (index %d) + minted real relationship P-AID %s via local KERI driver for %s", contactIdx, resp.AID, oobiData.AID)
-		} else if err != nil {
-			writeError(w, http.StatusInternalServerError, "Failed to mint relationship icp via driver", err.Error())
-			return
-		}
-	}
-
-	if err := s.DataStore.SaveContact(contact); err != nil {
 		writeError(w, http.StatusInternalServerError, "Failed to save contact", err.Error())
 		return
 	}

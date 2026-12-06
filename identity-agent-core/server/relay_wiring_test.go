@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
@@ -19,6 +20,7 @@ import (
 
 	"identity-agent-core/backup"
 	"identity-agent-core/endpoint"
+	"identity-agent-core/keyderivation"
 	"identity-agent-core/relay"
 	"identity-agent-core/relay/relaytest"
 	"identity-agent-core/store"
@@ -35,15 +37,18 @@ func deterministicRootSeed() []byte {
 }
 
 // recordedEnrolment writes the record a core makes when it mints a relay
-// enrolment identifier at index idx, with a real inception event, so a start
-// can reuse it without a KERI engine.
+// enrolment identifier from 32 drawn bytes (purpose 1, as for a relay whose
+// address is not in its one form), the bytes filled with idx, with a real
+// inception event, so a start can reuse it without a KERI engine.
 func recordedEnrolment(t *testing.T, dir, file, base string, idx int) storedRelayEnrollment {
 	t.Helper()
-	seed, err := backup.DerivePairwiseSeed(deterministicRootSeed(), idx, 0)
+	drawn := bytes.Repeat([]byte{byte(idx)}, 32)
+	cur0, err := keyderivation.Ed25519Key(deterministicRootSeed(), keyderivation.Contact, 0, drawn, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, _ := backup.DerivePairwiseSeed(deterministicRootSeed(), idx, 1)
+	next0, _ := keyderivation.Ed25519Key(deterministicRootSeed(), keyderivation.Contact, 0, drawn, 1)
+	seed, next := cur0.Seed(), next0.Seed()
 	cur, _ := keri.NewSoftwareSigner(seed, true)
 	nxt, _ := keri.NewSoftwareSigner(next, true)
 	pub, _ := cur.PublicKey()
@@ -60,7 +65,8 @@ func recordedEnrolment(t *testing.T, dir, file, base string, idx int) storedRela
 		t.Fatal(err)
 	}
 	rec := storedRelayEnrollment{
-		BaseURL: base, AID: parsed.Identifier, RelationshipIndex: idx,
+		BaseURL: base, AID: parsed.Identifier,
+		Scheme: 1, Purpose: int(keyderivation.Contact), KeyBytesB64: base64.StdEncoding.EncodeToString(drawn),
 		PublicKey: base64.RawURLEncoding.EncodeToString(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)),
 		KEL:       []map[string]interface{}{fields},
 	}
@@ -298,7 +304,7 @@ func TestAnEnrolmentFromAnotherRootSeedIsNotReused(t *testing.T) {
 // sharing one would let a relay join the identity's public name to its
 // relationships.
 func TestPublicAndPrivateEnrolmentsAreSeparate(t *testing.T) {
-	if privateRelay.pool == publicRelay.pool || privateRelay.record == publicRelay.record {
+	if privateRelay.name == publicRelay.name || privateRelay.record == publicRelay.record {
 		t.Fatal("public and private relays share an enrolment")
 	}
 }
@@ -306,7 +312,7 @@ func TestPublicAndPrivateEnrolmentsAreSeparate(t *testing.T) {
 // The enrolment record round-trips, address included.
 func TestRelayEnrollmentRoundTrips(t *testing.T) {
 	dir := t.TempDir()
-	want := storedRelayEnrollment{BaseURL: "https://relay.example", AID: "ERELAYAID", RelationshipIndex: 3,
+	want := storedRelayEnrollment{BaseURL: "https://relay.example", AID: "ERELAYAID", Scheme: 1,
 		PublicKey: "cHVia2V5", Allocations: []relay.Allocation{{Label: "abc", URL: "https://relay.example/abc", Secret: "s"}}}
 	if err := saveRelayEnrollment(dir, relayEnrollmentFileName, want); err != nil {
 		t.Fatal(err)

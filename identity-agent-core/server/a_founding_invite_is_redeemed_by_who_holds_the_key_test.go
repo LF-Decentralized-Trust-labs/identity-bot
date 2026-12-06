@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"identity-agent-core/asset"
+	"identity-agent-core/backup"
 	"identity-agent-core/drivers"
 	"identity-agent-core/drivers/driverfake"
 	"identity-agent-core/iacrypto"
@@ -103,6 +104,7 @@ func signedRedeem(t *testing.T, a SignerAcceptance, sign func([]byte) string) ma
 		"oobi":                                 a.OOBI,
 		"machine_owner_aid":                    a.MachineOwnerAID,
 		"backup_seal_public_key_b64":           a.BackupSealPublicKeyB64,
+		"backup_seal_owner_bytes_b64":          a.BackupSealOwnerBytesB64,
 		"vouch_sig":                            a.VouchSig,
 		"vouch_payload":                        a.VouchPayload,
 		"owner_kel":                            a.OwnerKEL,
@@ -549,5 +551,44 @@ func TestARetiredKeyIsRefusedWhereTheIdentityNamesWitnesses(t *testing.T) {
 		[]map[string]interface{}{inceptionRecordOf(c), rot}, c.signers[1]))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("the whole log, signed by the key in force, was refused: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// The owner bytes a redeem gives go one with its seal key and are 32 bytes:
+// a key without them, or bytes that are not, are refused before anything is
+// sealed, and the invite is kept; bytes that are are kept beside the key, so the organisation's archives
+// carry them and the owner's words alone find the key.
+func TestARedeemsOwnerBytesAreCheckedBeforeAnythingIsSealed(t *testing.T) {
+	owner := aPairwiseIdentityFrom(t, 31)
+	s, r := anOrganisationAnchoring(t, owner.aid, "tok-a")
+	sealKey := backup.EncodeB64(bytes.Repeat([]byte{9}, backup.X25519KeyLen))
+	withBytes := func(ownerBytes string) map[string]interface{} {
+		return signedRedeem(t, SignerAcceptance{
+			InviteToken: "tok-a", PairwiseAID: owner.aid, PublicKey: owner.key, OwnerKeys: testOwnerKeys(),
+			Name: "Sam Founder", VouchSig: "a vouch the founding path does not read", VouchPayload: "{}",
+			OwnerKEL: owner.kel, BackupSealPublicKeyB64: sealKey, BackupSealOwnerBytesB64: ownerBytes,
+		}, func(text []byte) string {
+			sig, err := login.SignString(string(text), owner.seed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return sig
+		})
+	}
+	if rec := redeemAt(t, r, "tok-a", withBytes(backup.EncodeB64([]byte{1, 2, 3}))); rec.Code != http.StatusBadRequest {
+		t.Fatalf("owner bytes of the wrong length were answered %d %s", rec.Code, rec.Body)
+	}
+	nothingWasSealed(t, s)
+	if rec := redeemAt(t, r, "tok-a", withBytes("")); rec.Code != http.StatusBadRequest {
+		t.Fatalf("a seal key with no owner bytes was answered %d %s", rec.Code, rec.Body)
+	}
+	nothingWasSealed(t, s)
+	good := backup.EncodeB64(bytes.Repeat([]byte{0x6b}, backup.OwnerBytesLen))
+	if rec := redeemAt(t, r, "tok-a", withBytes(good)); rec.Code != http.StatusOK {
+		t.Fatalf("a redeem with good owner bytes was refused: %d %s", rec.Code, rec.Body)
+	}
+	cfg, err := s.backupService().LoadConfig()
+	if err != nil || len(cfg.SealToOwnerBytesB64) != 1 || cfg.SealToOwnerBytesB64[0] != good {
+		t.Fatalf("the owner bytes were not kept beside the key: %+v %v", cfg, err)
 	}
 }

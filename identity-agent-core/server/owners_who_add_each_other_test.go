@@ -80,7 +80,7 @@ func startOwnerPeerServing(t *testing.T, aid string, serveKeyHistory bool) *owne
 
 	// The agent checks a published key history and mints the relationship
 	// identifier an added contact gets, so the added contact is verified.
-	if err := seedwraptest.ThisMachinesOwnSeedIs(dir, bytes.Repeat([]byte{7}, 32)); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(dir, bytes.Repeat([]byte{7}, 64)); err != nil {
 		t.Skipf("root seed unavailable: %v", err)
 	}
 	engine := &driverfake.Engine{

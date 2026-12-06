@@ -59,8 +59,15 @@ func unset(method string) error {
 	return fmt.Errorf("driverfake: %s called but not configured for this test", method)
 }
 
+// Incept answers with InceptFunc. A fake that sets only
+// CreateInceptionNamedFunc answers a founding through it too, with the
+// request's key, next key and name: the fake founds by name, as it did before
+// callers asked the engine with a whole request.
 func (e *Engine) Incept(req drivers.InceptionRequest) (*drivers.DriverInceptionResponse, error) {
 	if e.InceptFunc == nil {
+		if e.CreateInceptionNamedFunc != nil {
+			return e.CreateInceptionNamedFunc(req.PublicKey, req.NextPublicKey, req.Name)
+		}
 		return nil, unset("Incept")
 	}
 	return e.InceptFunc(req)

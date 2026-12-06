@@ -365,3 +365,16 @@ its own future: a rotation of X, or a new anchor after a recovery of X removes o
 owner that wants X replaced as M's owner does so by the ownership ceremony, in which a fresh owner
 identity enters M's owner set and anchors that rotation.
 
+
+## Amendment 5 (2026-12-05): an owner identity is made from a draw, and its bytes travel with its sealing key
+
+An owner identity is made from 32 random bytes (the key derivation contract's purpose 8), recorded
+first so no two are made from the same bytes, and is no longer allocated an index from a pool, so
+"The way out"'s concern that a device which lost its store restarts the pool no longer arises. Its
+founding commits to two next keys, and it is handed out only once a witness holds the founding
+(ADR-031 Amendment 1). The request to prepare a founding carries the owner identity's bytes beside
+each sealing key (`backup_seal_owner_bytes_b64`), signed, and a machine refuses a key sent without
+its bytes, and bytes that do not go one with each key or repeat
+(`contracts/founding/founding-exchange.md`). An owner identity made at an index is not read: state
+from before this amendment is not supported, since no released adopter depends on it (ADR-089
+Amendment 1, decisions 13 and 14).

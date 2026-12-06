@@ -20,7 +20,7 @@ func TestARefusalOfASessionWithNoCollectorSecretIsShownToNobody(t *testing.T) {
 	}
 	s.recordRefusal(token, refusalCredentialNotAllowed)
 
-	for _, path := range []string{"/api/login/session/the-website/" + token, "/api/login/challenge/" + token + "/status"} {
+	for _, path := range []string{"/api/login/session/5eb5172e000000000000000000000001/" + token, "/api/login/challenge/" + token + "/status"} {
 		r := chi.NewRouter()
 		s.mountLoginWidgetRoutes(r)
 		r.Get("/api/login/challenge/{token}/status", s.handleChallengeStatus)

@@ -463,7 +463,7 @@ func (s *CoreServer) signReservedOwnerLogEvent(owner string, raw []byte) (string
 		if err := s.reservedEventFollowsTheKeptLog(r); err != nil {
 			return "", err
 		}
-		seed, err := s.pairwiseSigningSeed(id.KeyIndex)
+		seed, err := s.ownerIdentitySigningSeed(id)
 		if err != nil {
 			return "", err
 		}

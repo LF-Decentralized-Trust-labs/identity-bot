@@ -21,7 +21,7 @@ func postASession(t *testing.T, w *aWebsiteWorld, origin, body string) (int, str
 	t.Helper()
 	r := chi.NewRouter()
 	w.org.mountLoginWidgetRoutes(r)
-	req := httptest.NewRequest("POST", "/api/login/session/the-website", strings.NewReader(body))
+	req := httptest.NewRequest("POST", "/api/login/session/5eb5172e000000000000000000000001", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	if origin != "" {
 		req.Header.Set("Origin", origin)
@@ -52,7 +52,7 @@ func TestAPageCannotCallItselfTheInstalledApp(t *testing.T) {
 		}
 	}
 	// The gate is the key, not the word: with the key presented it is let through.
-	if _, _, code, msg := w.org.createSignedAssetChallenge("the-website", "https://portal.example", "", nil, "", "installed_app", w.srv.URL, true); code != 0 {
+	if _, _, code, msg := w.org.createSignedAssetChallenge(theWebsite, "https://portal.example", "", nil, "", "installed_app", w.srv.URL, true); code != 0 {
 		t.Fatalf("an installed app carrying its key was refused: %d %s", code, msg)
 	}
 }
@@ -65,7 +65,7 @@ func TestAPageIsABrowserAndNothingElse(t *testing.T) {
 	}
 	// An installed app's key presented to a page route does not make the page
 	// an installed app either.
-	if _, _, code, _ := w.org.createSignedAssetChallenge("the-website", "https://portal.example", "https://portal.example", nil, "", "installed_app", w.srv.URL, true); code != http.StatusForbidden {
+	if _, _, code, _ := w.org.createSignedAssetChallenge(theWebsite, "https://portal.example", "https://portal.example", nil, "", "installed_app", w.srv.URL, true); code != http.StatusForbidden {
 		t.Fatalf("a request with a browser Origin was let in as an installed app: %d", code)
 	}
 	// A page that names no kind of a declared app is refused, as before.
@@ -83,7 +83,7 @@ func TestAPageIsABrowserAndNothingElse(t *testing.T) {
 func TestTheChallengeNamesTheFrontEndAndTheAssertionRepeatsIt(t *testing.T) {
 	w := anAppOffering(t, []string{"browser"}, nil)
 	h := aPersonsIdentityAgent(t)
-	token, _, code, msg := w.org.createSignedAssetChallenge("the-website", "https://portal.example", "", []string{"display_name"}, "", "browser", w.srv.URL, false)
+	token, _, code, msg := w.org.createSignedAssetChallenge(theWebsite, "https://portal.example", "", []string{"display_name"}, "", "browser", w.srv.URL, false)
 	if code != 0 {
 		t.Fatalf("no challenge: %d %s", code, msg)
 	}
@@ -113,7 +113,7 @@ func TestAnAssertionForAnotherFrontEndIsRefusedAtTheCallback(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := anAppOffering(t, []string{"browser", "installed_app"}, nil)
 			h := aPersonsIdentityAgent(t)
-			token, _, code, msg := w.org.createSignedAssetChallenge("the-website", "https://portal.example", "", nil, "", "browser", w.srv.URL, false)
+			token, _, code, msg := w.org.createSignedAssetChallenge(theWebsite, "https://portal.example", "", nil, "", "browser", w.srv.URL, false)
 			if code != 0 {
 				t.Fatalf("no challenge: %d %s", code, msg)
 			}
@@ -150,11 +150,11 @@ func TestAnAssertionForAnotherFrontEndIsRefusedAtTheCallback(t *testing.T) {
 func TestAChallengeIssuedBeforeASwitchOffIsNotApprovedAfterIt(t *testing.T) {
 	w := anAppOffering(t, []string{"browser"}, nil)
 	h := aPersonsIdentityAgent(t)
-	token, _, code, msg := w.org.createSignedAssetChallenge("the-website", "https://portal.example", "", nil, "", "browser", w.srv.URL, false)
+	token, _, code, msg := w.org.createSignedAssetChallenge(theWebsite, "https://portal.example", "", nil, "", "browser", w.srv.URL, false)
 	if code != 0 {
 		t.Fatalf("no challenge: %d %s", code, msg)
 	}
-	a, _, _ := w.org.assetHandler.Store.GetAsset("the-website")
+	a, _, _ := w.org.assetHandler.Store.GetAsset(theWebsite)
 	a.FrontEndsOff = []string{"browser"}
 	if err := w.org.assetHandler.Store.UpsertAsset(a); err != nil {
 		t.Fatal(err)
@@ -177,7 +177,7 @@ func TestAChallengeIssuedBeforeASwitchOffIsNotApprovedAfterIt(t *testing.T) {
 // needed, none named in the challenge, and a page's sign-in works.
 func TestAnOlderAppSignsInAsBefore(t *testing.T) {
 	w := anOrganisationWithAWebsite(t, asset.EnrollmentPolicy{Mode: asset.EnrollmentOpen})
-	a, _, _ := w.org.assetHandler.Store.GetAsset("the-website")
+	a, _, _ := w.org.assetHandler.Store.GetAsset(theWebsite)
 	a.AssetType = "app"
 	if err := w.org.assetHandler.Store.UpsertAsset(a); err != nil {
 		t.Fatal(err)
@@ -185,7 +185,7 @@ func TestAnOlderAppSignsInAsBefore(t *testing.T) {
 	if code, body := postASession(t, w, "https://portal.example", `{}`); code != http.StatusOK {
 		t.Fatalf("an older app's page sign-in got %d %s", code, body)
 	}
-	token, _, code, _ := w.org.createSignedAssetChallenge("the-website", "https://portal.example", "", nil, aBrowserKey, "", w.srv.URL, false)
+	token, _, code, _ := w.org.createSignedAssetChallenge(theWebsite, "https://portal.example", "", nil, aBrowserKey, "", w.srv.URL, false)
 	if code != 0 || w.org.challenges[token].FrontEnd != "browser" {
 		t.Fatalf("a browser key's sign-in to an older app: %d, names %q", code, w.org.challenges[token].FrontEnd)
 	}

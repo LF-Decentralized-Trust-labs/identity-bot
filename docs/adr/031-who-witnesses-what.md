@@ -119,3 +119,16 @@ Rejected: that operator could reassemble the contact graph from its own logs.
 **No witnesses on pairwise AIDs at all.** Maximum privacy. Rejected: it leaves the
 AIDs used for real relationships with no duplicity detection, which is the failure
 witnessing exists to prevent.
+
+## Amendment 1 (2026-12-05): an owner identity is always witnessed, and a restored witness is a new one
+
+- **An owner identity is handed out only once a witness holds its founding.** The identifier an
+  owner's device founds to own a machine is relied on by that machine for as long as it runs, and an
+  unwitnessed log can be forked with nobody positioned to notice. With no witness to name, or none
+  that holds the founding within the wait, no owner identity is handed out and the answer is
+  `owner_identity_needs_a_witness` (ADR-089 Amendment 1). Other one-relationship identifiers are
+  witnessed where a witness can be named, as before.
+- **A restored Identity Agent witnesses with a new key.** Its witnessing key is never carried in a
+  backup: a witness restored from one has forgotten what it saw since, and with its old key could
+  receipt a second event at a place where it had receipted one. Identities that named its old key
+  name its new one only after they rotate to it.

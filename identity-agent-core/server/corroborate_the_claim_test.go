@@ -65,6 +65,16 @@ func newStandInWitness(t *testing.T) *standInWitness {
 				}
 			}
 		}
+		if ev == nil {
+			// As an Identity Agent sends one: the event's bytes, encoded.
+			if b64, ok := body["event_b64"].(string); ok {
+				raw, _ := base64.StdEncoding.DecodeString(b64)
+				var parsed map[string]interface{}
+				if json.Unmarshal(raw, &parsed) == nil {
+					ev = parsed
+				}
+			}
+		}
 		if aid, _ := ev["i"].(string); aid != "" {
 			w.mu.Lock()
 			w.held[aid] = append(w.held[aid], ev)
@@ -94,6 +104,20 @@ func newStandInWitness(t *testing.T) *standInWitness {
 	})
 	mux.HandleFunc("/witness/kel/", func(rw http.ResponseWriter, r *http.Request) {
 		aid := r.URL.Path[len("/witness/kel/"):]
+		// Its tip, signed with the nonce it was asked with, as a witness
+		// answers: how an owner's device learns its owner identity is held.
+		if held, ok := strings.CutSuffix(aid, "/tip"); ok {
+			w.mu.Lock()
+			kel := w.held[held]
+			w.mu.Unlock()
+			out := witness.TipAnswer{AID: held, Nonce: r.URL.Query().Get("nonce"), SN: len(kel) - 1, WitnessAID: w.key}
+			if out.SN >= 0 {
+				out.SAID = standInDigest(kel[out.SN])
+			}
+			out.Signature, _ = login.SignString(witness.TipStatement(held, out.Nonce, out.SN, out.SAID), bytes.Repeat([]byte{7}, 32))
+			json.NewEncoder(rw).Encode(out)
+			return
+		}
 		// One event of the log, as a witness hands it over by place.
 		place := -1
 		if i := strings.Index(aid, "/event/"); i >= 0 {
@@ -367,7 +391,10 @@ func TestAMachineWithNoWitnessAvailableStillFounds(t *testing.T) {
 	aMachineThatMayFound(t)
 	m := aFoundingMachine(t)
 	machine, code := m.CoreServer, m.offeredFromItsScreen(t)
+	// The owner's device has a witness, as an owner identity needs; the
+	// machine has none to name.
 	owner := adoptingOwner(t)
+	m.WitnessService = nil
 
 	if rec, _ := adopt(t, owner, m.srv.URL, code, ""); rec.Code != http.StatusOK {
 		t.Fatalf("a machine that could reach no witness refused to be claimed: %s", rec.Body.String())

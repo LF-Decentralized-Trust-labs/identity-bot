@@ -163,12 +163,17 @@ func (s *CoreServer) recoveryService() *recovery.Service {
 			s.giveUpWhatWasSetAside()
 			s.theRelayNoLongerWaits()
 		}
-		s.RecoveryService.TheRestoreWasPutBack = func(string) { s.takeUpWhatWasSetAside() }
+		s.RecoveryService.TheRestoreWasPutBack = func(string) {
+			s.takeUpWhatWasSetAside()
+			s.forgetTheLogSignersKey()
+		}
 		s.RecoveryService.RotationReceipted = s.restoredRotationIsReceipted
 		s.RecoveryService.TheRootSeedChanged = func() {
 			if s.Vault != nil {
 				s.Vault.ForgetKey()
 			}
+			// The log signer's key came from the root that is gone.
+			s.forgetTheLogSignersKey()
 		}
 		// Sessions that were waiting out their window when this agent last
 		// stopped. Loaded here rather than in a startup hook so it happens on

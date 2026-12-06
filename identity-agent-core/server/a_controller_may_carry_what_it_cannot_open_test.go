@@ -58,7 +58,7 @@ func aRentedMachine(t *testing.T, owned bool, own byte) *CoreServer {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := s.recordBackupSealKeys([]string{backup.EncodeB64(pub)}); err != nil {
+		if err := s.recordBackupSealKeys([]string{backup.EncodeB64(pub)}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

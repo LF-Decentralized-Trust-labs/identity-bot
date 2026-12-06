@@ -162,7 +162,7 @@ func TestAnAssetWithNoKeyOfItsOwnCannotSpeak(t *testing.T) {
 
 	if err := s.assetHandler.Store.UpsertAsset(asset.Asset{
 		ID: "asset-2", DisplayName: "a website", AssetType: "domain",
-		PairwiseAID: "EDERIVED", SigningIndex: 1073741824,
+		PairwiseAID: "EDERIVED", KeyScheme: asset.KeySchemeOfTheContract,
 	}); err != nil {
 		t.Fatal(err)
 	}

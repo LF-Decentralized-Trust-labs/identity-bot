@@ -59,17 +59,20 @@ func anOrganisationWithAWitnessedWebsite(t *testing.T, policy asset.EnrollmentPo
 	return aWebsiteFor(t, s, policy), peer
 }
 
+// theWebsite is the website asset's id: 32 lower-case hexadecimal characters,
+// as an asset's id is, since its key is made from it.
+const theWebsite = "5eb5172e000000000000000000000001"
+
 func aWebsiteFor(t *testing.T, s *CoreServer, policy asset.EnrollmentPolicy) *aWebsiteWorld {
 	t.Helper()
 	owner, _ := s.DataStore.GetIdentity()
 	root := owner.AID
 
-	const index = 11
-	pub, next, err := asset.DeriveAssetKeypair(s.DataDir, asset.Asset{SigningIndex: index})
+	pub, next, err := asset.DeriveAssetKeypair(s.DataDir, asset.Asset{ID: theWebsite, KeyScheme: asset.KeySchemeOfTheContract})
 	if err != nil {
 		t.Fatal(err)
 	}
-	dip, err := s.KeriDriver.CreateDelegatedInception(iacrypto.VerkeyQB64(pub), iacrypto.VerkeyQB64(next), "the-website", root, asset.FoundingSigner(s.DataDir, asset.Asset{SigningIndex: index}))
+	dip, err := s.KeriDriver.CreateDelegatedInception(iacrypto.VerkeyQB64(pub), iacrypto.VerkeyQB64(next), theWebsite, root, asset.FoundingSigner(s.DataDir, asset.Asset{ID: theWebsite, KeyScheme: asset.KeySchemeOfTheContract}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,9 +84,9 @@ func aWebsiteFor(t *testing.T, s *CoreServer, policy asset.EnrollmentPolicy) *aW
 		t.Fatal(err)
 	}
 	if err := ah.Store.UpsertAsset(asset.Asset{
-		ID: "the-website", DisplayName: "the-website", AssetType: "website",
+		ID: theWebsite, DisplayName: theWebsite, AssetType: "website",
 		PairwiseAID: dip.AID, DelegationModel: "delegated", DelegatorAID: root,
-		SigningIndex: index, Policy: policy,
+		KeyScheme: asset.KeySchemeOfTheContract, Policy: policy,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +117,7 @@ func aPersonsIdentityAgent(t *testing.T) *login.Handler {
 
 func (w *aWebsiteWorld) challenge(t *testing.T) login.StartLoginRequest {
 	t.Helper()
-	token, _, code, msg := w.org.createSignedAssetChallenge("the-website", "https://portal.example", "",
+	token, _, code, msg := w.org.createSignedAssetChallenge(theWebsite, "https://portal.example", "",
 		[]string{"display_name"}, "", "", w.srv.URL, false)
 	if code != 0 {
 		t.Fatalf("the organisation could not issue a challenge: %d %s", code, msg)

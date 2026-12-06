@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"errors"
+	"log"
 
 	"identity-agent-core/backup"
 	"identity-agent-core/secureenclave"
@@ -154,7 +155,7 @@ func (s *CoreServer) sealBackupOpenReply(appAID string, maxEpoch uint32, fileID 
 }
 
 // isOwnBackupSealKey is whether pub is a key this Identity Agent can open backups with: the person's key from the
-// seed, the key of any owner identity at an index a restore searches, or the key of any app named in epochs (app
+// seed, the key of any owner identity this device holds, or the key of any utility app named in epochs (utility app
 // identifier to the epoch it is at) at that epoch or an earlier one. A restore key must be none of them. With no seed
 // it says true, so a caller that needs "not ours" fails closed.
 func (s *CoreServer) isOwnBackupSealKey(pub []byte, epochs map[string]uint32) bool {
@@ -168,13 +169,26 @@ func (s *CoreServer) isOwnBackupSealKey(pub []byte, epochs map[string]uint32) bo
 	if _, mine, err := backup.DeriveSealKeypair(seed); err != nil || bytes.Equal(mine, pub) {
 		return true
 	}
-	// The key of every owner identity this seed can have minted, each of which
-	// opens the backups of an Identity Agent it owns.
-	owners, err := backup.OwnerSealPublicKeys(seed)
+	// The key of every owner identity this device minted, each of which opens
+	// the backups of an Identity Agent it owns. One it no longer holds was
+	// given up with the Identity Agent it owned.
+	if s.DataStore == nil {
+		return true
+	}
+	owners, err := s.DataStore.MachineOwnerIdentities()
 	if err != nil {
 		return true
 	}
-	for _, k := range owners {
+	for _, o := range owners {
+		priv, k, _, err := ownerSealKeyOf(seed, o)
+		clear(priv)
+		if err != nil {
+			// Its key cannot be made, so whether pub is it cannot be told:
+			// every key is refused, and the reason said. Start refuses a store
+			// holding such a row, so it is a store damaged since.
+			log.Printf("[backup] a restore key cannot be told apart from this Identity Agent's own, so it is refused: %v", err)
+			return true
+		}
 		if bytes.Equal(k, pub) {
 			return true
 		}

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"identity-agent-core/backup"
+	"identity-agent-core/keyderivation"
 	"identity-agent-core/recovery"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
@@ -40,7 +41,7 @@ func foundedBy(t *testing.T, owner *CoreServer) (*foundingMachine, store.Foundin
 }
 
 // The key a machine records is the one for the owner identity its owner seal
-// names, from the owner's seed and that identity's index: a different key for
+// names, from the owner's seed and that identity's bytes: a different key for
 // each machine one person owns, never the person's own. An archive of one
 // machine does not open with the other's key, and the owner's words alone
 // restore it on a store that has never seen either.
@@ -56,22 +57,18 @@ func TestEachMachineAPersonOwnsSealsToAKeyOfItsOwn(t *testing.T) {
 		if err != nil || len(cfg.SealToPublicKeysB64) != 1 {
 			t.Fatalf("the machine recorded %v (%v), want one owner key", cfg.SealToPublicKeysB64, err)
 		}
-		id, minted, err := owner.DataStore.MachineOwnerIdentity(a.OwnerAID)
-		if err != nil || !minted {
-			t.Fatalf("the owner device has no record of %s", a.OwnerAID)
-		}
-		priv, pub, err = backup.DeriveOwnerSealKeypair(seed, id.KeyIndex)
-		if err != nil {
-			t.Fatal(err)
-		}
+		priv, pub, bytesOf := ownerKeyOf(t, owner, seed, a.OwnerAID)
 		if cfg.SealToPublicKeysB64[0] != backup.EncodeB64(pub) {
 			t.Fatal("the machine recorded a key that is not its owner identity's")
+		}
+		if len(cfg.SealToOwnerBytesB64) != 1 || cfg.SealToOwnerBytesB64[0] != backup.EncodeB64(bytesOf) {
+			t.Fatalf("the machine recorded owner bytes %v, not its owner identity's", cfg.SealToOwnerBytesB64)
 		}
 		return priv, pub
 	}
 	privA, pubA := keyFor(mA, aA)
 	_, pubB := keyFor(mB, aB)
-	privB, _, _ := backup.DeriveOwnerSealKeypair(seed, mustIndex(t, owner, aB.OwnerAID))
+	privB, _, _ := ownerKeyOf(t, owner, seed, aB.OwnerAID)
 	if bytes.Equal(pubA, pubB) {
 		t.Fatal("two machines one person owns seal to the same key")
 	}
@@ -105,13 +102,19 @@ func TestEachMachineAPersonOwnsSealsToAKeyOfItsOwn(t *testing.T) {
 	}
 }
 
-func mustIndex(t *testing.T, owner *CoreServer, aid string) int {
+// ownerKeyOf is the sealing key of the owner identity aid, made as the words
+// alone make it: from the owner's seed and the identity's 32 bytes.
+func ownerKeyOf(t *testing.T, owner *CoreServer, seed []byte, aid string) (priv, pub, ownerBytes []byte) {
 	t.Helper()
 	id, minted, err := owner.DataStore.MachineOwnerIdentity(aid)
-	if err != nil || !minted {
-		t.Fatalf("no record of %s", aid)
+	if err != nil || !minted || id.KeyScheme != 1 || len(id.KeyBytes) != backup.OwnerBytesLen {
+		t.Fatalf("no owner identity made from a draw for %s: %+v %v", aid, id, err)
 	}
-	return id.KeyIndex
+	priv, pub, err = keyderivation.MachineOwnerSealKey(seed, id.KeyBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return priv, pub, id.KeyBytes
 }
 
 func writerOfMachine(t *testing.T, m *foundingMachine) []byte {
@@ -127,12 +130,12 @@ func TestASignerHandsTheKeyOfTheIdentityItClaimsAMachineWith(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys, err := owner.ownerBackupSealPublicKeys(aid)
+	keys, ownerBytes, err := owner.ownerBackupSealPublicKeys(aid)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, want, _ := backup.DeriveOwnerSealKeypair(seed, mustIndex(t, owner, aid))
-	if keys[0] != backup.EncodeB64(want) {
-		t.Fatal("the key is not the owner identity's")
+	_, want, bytesOf := ownerKeyOf(t, owner, seed, aid)
+	if keys[0] != backup.EncodeB64(want) || len(ownerBytes) != 1 || ownerBytes[0] != backup.EncodeB64(bytesOf) {
+		t.Fatal("the key and bytes are not the owner identity's")
 	}
 }

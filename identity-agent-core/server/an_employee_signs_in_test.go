@@ -149,7 +149,7 @@ func theirOrganisation(t *testing.T, roster map[string]bool) *CoreServer {
 		t.Fatalf("asset handler: %v", err)
 	}
 	if err := ah.Store.UpsertAsset(asset.Asset{
-		ID: "the-website", PairwiseAID: "ESiteAID",
+		ID: theWebsite, PairwiseAID: "ESiteAID",
 		Policy: asset.EnrollmentPolicy{
 			Mode:             asset.EnrollmentInvite,
 			MembershipSource: "roster_e2e",
@@ -504,7 +504,7 @@ func TestTheWidgetEndpointWithholdsIdentityWithoutTheSecret(t *testing.T) {
 		t.Helper()
 		r := chi.NewRouter()
 		s.mountLoginWidgetRoutes(r)
-		req := httptest.NewRequest(http.MethodGet, "/api/login/session/the-website/"+token, nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/login/session/5eb5172e000000000000000000000001/"+token, nil)
 		if offered != "" {
 			req.Header.Set("X-Collector-Secret", offered)
 		}
@@ -565,7 +565,7 @@ func TestThePageIsToldWhyAnAnswerWasRefused(t *testing.T) {
 	poll := func(offered string) map[string]interface{} {
 		r := chi.NewRouter()
 		s.mountLoginWidgetRoutes(r)
-		req := httptest.NewRequest(http.MethodGet, "/api/login/session/the-website/"+token, nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/login/session/5eb5172e000000000000000000000001/"+token, nil)
 		if offered != "" {
 			req.Header.Set("X-Collector-Secret", offered)
 		}

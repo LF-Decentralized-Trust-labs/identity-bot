@@ -159,11 +159,10 @@ func TestAPrepareWhoseAnswerWasLostIsSentAgainAndGetsTheSameEvent(t *testing.T) 
 // not accept a machine that can never be confirmed, and the machine names no
 // witnesses. The refusal names the check that failed.
 func TestAFoundingThatFailsTheCheckAnchorsNothing(t *testing.T) {
-	// No witness is offered by any provider, so the machine names none.
-	prior := witness.BootstrapWitnesses
-	witness.BootstrapWitnesses = nil
-	t.Cleanup(func() { witness.BootstrapWitnesses = prior })
+	// The machine has no witnesses to offer, so it names none. The owner's
+	// device has one: an owner identity is made only with a witness.
 	m, owner, code, _ := aFoundingToInterrupt(t)
+	m.WitnessService = nil
 	rec, a := adoptWith(t, owner, map[string]interface{}{"box_url": m.srv.URL, "adoption_code": code})
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("a founding the check refuses was answered %d", rec.Code)
@@ -455,7 +454,7 @@ func TestAThirdPartyWithTheClaimTokenGainsNothing(t *testing.T) {
 	forged.FoundedOwner = &foundedOwner{AID: c.attempt.OwnerAID, PublicKey: c.req.FoundedOwner.PublicKey,
 		KEL: c.req.FoundedOwner.KEL}
 	text, _ := prepareFoundingText(forged, c.offer, foundedOwnerRole)
-	mine, _, _, _ := attacker.mintAMachineOwnerIdentity("attacker", machineKindIndividual)
+	mine, _, _ := attacker.mintAMachineOwnerIdentity("attacker", machineKindIndividual)
 	forged.FoundedOwner.Signature, _ = attacker.signAsOwnerIdentity(mine, text)
 	if status, _, body := (aClaim{req: forged, offer: c.offer}).prepare(t, m); status != http.StatusForbidden {
 		t.Fatalf("a founding owner the claimer cannot sign for was accepted: %d %s", status, body)

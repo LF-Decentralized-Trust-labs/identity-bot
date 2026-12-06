@@ -95,7 +95,7 @@ func anOwnedMachine(t *testing.T) (s *CoreServer, ownerSeed []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.recordBackupSealKeys([]string{backup.EncodeB64(pub)}); err != nil {
+	if err := s.recordBackupSealKeys([]string{backup.EncodeB64(pub)}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DataStore.SaveCredential(store.CredentialRecord{
@@ -684,7 +684,7 @@ func TestEveryOwnersSealKeyComesBackWithARestore(t *testing.T) {
 		return backup.EncodeB64(pub)
 	}
 	both := []string{keyOf(sealTestMnemonic), keyOf(otherWords)}
-	if err := machine.recordBackupSealKeys(both); err != nil {
+	if err := machine.recordBackupSealKeys(both, nil); err != nil {
 		t.Fatal(err)
 	}
 	archive := aScheduledArchive(t, machine, ownerSeed)

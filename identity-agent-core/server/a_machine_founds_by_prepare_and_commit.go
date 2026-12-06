@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -197,8 +196,14 @@ func (s *CoreServer) handlePairingBegin(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "Could not allocate a key index", err.Error())
 		return
 	}
-	salt := make([]byte, backup.FoundingSaltSize)
-	if _, err := rand.Read(salt); err != nil {
+	// The salt is what makes this founding's keys its own whatever the index:
+	// a draw, recorded like every draw a key is made from, so two foundings
+	// never share one (ADR-089 Amendment 1).
+	salt, err := s.drawBytes(drawPurposeFoundingSalt, backup.FoundingSaltSize, true)
+	if err != nil {
+		if refuseIfADrawIsRefused(w, err) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "Could not make a founding salt", err.Error())
 		return
 	}
@@ -365,6 +370,17 @@ func (s *CoreServer) handlePairingPrepare(w http.ResponseWriter, r *http.Request
 				fmt.Sprintf("backup_seal_public_keys_b64[%d] is not standard base64 of a 32-byte key", i))
 			return
 		}
+	}
+
+	// 4b. The owner bytes go one with each key (ADR-089 Amendment 1): without
+	// them in each archive's header, the owner's words alone could not open
+	// this machine's backups. The owner's word is enough for them: the machine cannot
+	// check that they make the key, which needs the owner's root; they are in
+	// the text the claimer signs; and wrong bytes harm only that owner's own
+	// recovery from the words, never anybody else.
+	if err := backup.CheckOwnersSealKeys(req.BackupSealPublicKeysB64, req.BackupSealOwnerBytesB64); err != nil {
+		writeError(w, http.StatusBadRequest, "The owner bytes cannot be read", err.Error())
+		return
 	}
 
 	// 5. The exchange is the one this machine offered. Read under the lock,
@@ -892,10 +908,10 @@ func (s *CoreServer) finishTheCommit(ex *store.FoundingExchange) error {
 	// Who this machine seals its backups and its volume's way back in to. A
 	// failure is loud and does not undo a founding that stands.
 	if len(req.BackupSealPublicKeysB64) > 0 {
-		if err := s.recordBackupSealKeys(req.BackupSealPublicKeysB64); err != nil {
+		if err := s.recordBackupSealKeys(req.BackupSealPublicKeysB64, req.BackupSealOwnerBytesB64); err != nil {
 			log.Printf("[pairing] WARNING: founded, but the recovery keys were refused (%v): this machine cannot back up until they are set", err)
 		}
-		if err := s.addVolumeRecovery(req.BackupSealPublicKeysB64); err != nil {
+		if err := s.addVolumeRecovery(req.BackupSealPublicKeysB64, req.BackupSealOwnerBytesB64); err != nil {
 			log.Printf("[pairing] WARNING: founded, but this machine's encrypted volume has no owner recovery (%v)", err)
 		}
 	} else {

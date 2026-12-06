@@ -42,6 +42,7 @@ import (
 	"identity-agent-core/endpointrecord"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/boundedread"
+	"identity-agent-core/keyderivation"
 	"identity-agent-core/login"
 	"identity-agent-core/ownership"
 	"identity-agent-core/secureenclave"
@@ -261,15 +262,24 @@ func (s *CoreServer) lookAtARestore(code string) (*restoreLook, *restoreConsent,
 	if err != nil {
 		return look, nil, refusedAs("cannot_open", "this device has no root seed: %v", err)
 	}
-	priv, _, err := backup.DeriveOwnerSealKeypair(root, owner.KeyIndex)
-	clear(root)
-	if err != nil {
-		return look, nil, refusedAs("cannot_open", "%v", err)
+	if err := keyderivation.CheckScheme(owner.KeyScheme); err != nil {
+		clear(root)
+		return look, nil, refusedAs("cannot_open", "owner identity %s cannot open it: %v", owner.AID, err)
 	}
-	key, ok := backup.SealedSlotOpensWithKey(m, priv)
-	clear(priv)
+	// Opened as the words alone would open it: from the bytes in the header,
+	// never from the ones this device holds, so an archive the words could not
+	// open is not approved. Then the header's bytes must be this owner
+	// identity's: a header naming other bytes would be opened by a key this
+	// owner never gave the machine.
+	key, headerBytes, ok := backup.OwnerSlotOpenedFromItsBytes(m, root, owner.KeyBytes)
+	clear(root)
 	if !ok {
-		return look, nil, refusedAs("cannot_open", "no owner seal key of this owner identity opens a slot")
+		return look, nil, refusedAs("cannot_open", "no slot opens with the key of the owner bytes it carries")
+	}
+	if !bytes.Equal(headerBytes, owner.KeyBytes) {
+		clear(key)
+		return look, nil, refusedAs("header_names_other_owner_bytes",
+			"the slot that opened carries owner bytes other than this owner identity's")
 	}
 	if !backup.ContentKeyMatches(m, key) {
 		clear(key)
@@ -557,7 +567,7 @@ func reportNonceOf(o restoreOffer, report *secureenclave.ParsedReport) (string, 
 // signIndexedAsOwnerIdentity signs text as an owner identity this device
 // minted, with its key at index 0 of its key state in force.
 func (s *CoreServer) signIndexedAsOwnerIdentity(owner store.MachineOwnerIdentity, text []byte) (string, error) {
-	seed, err := s.pairwiseSigningSeed(owner.KeyIndex)
+	seed, err := s.ownerIdentitySigningSeed(owner)
 	if err != nil {
 		return "", err
 	}

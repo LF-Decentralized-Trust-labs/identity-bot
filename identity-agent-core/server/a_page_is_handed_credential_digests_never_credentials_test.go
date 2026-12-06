@@ -33,7 +33,7 @@ func TestAPageIsHandedTheDigestsOfTheCredentialsNeverTheCredentials(t *testing.T
 		t.Run(tc.name, func(t *testing.T) {
 			w := anOrganisationWithAWebsite(t, asset.EnrollmentPolicy{Mode: asset.EnrollmentOpen})
 			ia := anOrganisationsAgentOnTheOpenInternet(t, w)
-			req, _ := http.NewRequest("POST", ia.URL+"/api/login/session/the-website",
+			req, _ := http.NewRequest("POST", ia.URL+"/api/login/session/5eb5172e000000000000000000000001",
 				strings.NewReader(`{"requestDisclosures":["display_name"],"audience":"https://portal.example"}`))
 			req.Header.Set("Origin", aPagesOrigin)
 			resp, err := http.DefaultClient.Do(req)
@@ -102,7 +102,7 @@ func TestAPageIsHandedTheDigestsOfTheCredentialsNeverTheCredentials(t *testing.T
 				t.Errorf("a credential's body was kept with the sign-in: %s", kept)
 			}
 
-			r, _ := http.NewRequest("GET", ia.URL+"/api/login/session/the-website/"+started.Token, nil)
+			r, _ := http.NewRequest("GET", ia.URL+"/api/login/session/5eb5172e000000000000000000000001/"+started.Token, nil)
 			r.Header.Set("X-Collector-Secret", started.Secret)
 			got, err := http.DefaultClient.Do(r)
 			if err != nil {

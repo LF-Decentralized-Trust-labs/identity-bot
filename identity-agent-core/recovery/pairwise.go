@@ -5,39 +5,21 @@ import (
 	"encoding/base64"
 	"fmt"
 
-	keri "github.com/grapeid/keri-go"
-
 	"identity-agent-core/backup"
 	"identity-agent-core/devicekind"
 	"identity-agent-core/foundingproof"
 	"identity-agent-core/iacrypto"
-	"identity-agent-core/keriengine"
+	"identity-agent-core/keyderivation"
 	"identity-agent-core/store"
 )
 
 // PairwiseVerification describes one regenerated HD pairwise identity.
 type PairwiseVerification struct {
-	ContactIndex      int    `json:"contact_index"`
 	ContactAID        string `json:"contact_aid,omitempty"`
 	PairwiseAID       string `json:"pairwise_aid"`
 	PublicKeyB64      string `json:"public_key_b64"`
 	ExpectedPublicKey string `json:"expected_public_key"`
 	Matched           bool   `json:"matched"`
-}
-
-// ErrPairwiseMismatch is returned when a derived pairwise key does not match backup records.
-type ErrPairwiseMismatch struct {
-	ContactIndex int
-	Expected     string
-	Derived      string
-	PairwiseAID  string
-}
-
-func (e *ErrPairwiseMismatch) Error() string {
-	return fmt.Sprintf(
-		"pairwise public key mismatch at contact index %d (aid %s): expected %s, derived %s",
-		e.ContactIndex, e.PairwiseAID, e.Expected, e.Derived,
-	)
 }
 
 // PairwiseAIDFromPublicKey derives the KERI-style E-prefixed pairwise AID from an Ed25519 public key.
@@ -67,18 +49,17 @@ type PairwiseNotChecked struct {
 }
 
 // ErrRelationshipNotReproduced is a contact whose pairwise identity the
-// restored root seed does not make at the index the archive records.
+// restored root seed does not make from the bytes the archive records.
 type ErrRelationshipNotReproduced struct {
 	ContactAID      string
-	Index           int
 	RelationshipAID string
 	Derived         string
 }
 
 func (e *ErrRelationshipNotReproduced) Error() string {
-	return fmt.Sprintf("the pairwise identity with contact %s is %s, and this archive's root seed at index %d "+
+	return fmt.Sprintf("the pairwise identity with contact %s is %s, and this archive's root seed with its bytes "+
 		"makes %s: the archive's seed and its contacts do not belong together", e.ContactAID,
-		e.RelationshipAID, e.Index, e.Derived)
+		e.RelationshipAID, e.Derived)
 }
 
 // PairwiseReport is what the contacts check found: the contacts whose pairwise
@@ -100,12 +81,12 @@ type PairwiseReport struct {
 // machine's own seed, which the archive carries, and not the seed of the
 // owner's words (RestoredPayload.PairwiseRoot).
 //
-// A pairwise identity is minted from two keys the root seed derives at the
-// contact's relationship index, the first and the next, with no witnesses and
-// nothing anchored, and its identifier is the digest of that inception event.
-// So the inception is built again from the derived keys, and its identifier is
-// compared with the one the archive records: equal shows the seed and the
-// index make both the key and the next-key commitment. A recorded
+// A pairwise identity is minted from keys the key derivation contract makes
+// from the root seed and the contact's 32 bytes (purpose 1), with no witnesses
+// and nothing anchored, and its identifier is the digest of that inception
+// event. So the inception is built again from those keys, and its identifier
+// is compared with the one the archive records: equal shows the seed and the
+// bytes make both the key and the next-key commitments. A recorded
 // pairwise_public_key is compared too.
 //
 // A contact with no pairwise identity cannot be checked, and one the seed
@@ -120,77 +101,14 @@ func VerifyPairwiseContacts(rootSeed []byte, contacts []ContactPairwiseExpectati
 				Reason: "no pairwise identity is recorded for this contact"})
 			continue
 		}
-		i := contact.RelationshipIndex
-		pub, aid, err := DerivePairwiseAtIndex(rootSeed, i, 0)
-		if err != nil {
-			return report, fmt.Errorf("derive pairwise at index %d: %w", i, err)
+		if err := keyderivation.CheckScheme(contact.KeyScheme); err != nil {
+			report.NotReproduced = append(report.NotReproduced, PairwiseNotChecked{ContactAID: contact.AID,
+				Reason: "this contact's identifier is refused: " + err.Error()})
+			continue
 		}
-		derived := NormalizePublicKeyB64(pub)
-		check := PairwiseVerification{
-			ContactIndex: i,
-			ContactAID:   contact.AID,
-			PairwiseAID:  aid,
-			PublicKeyB64: derived,
-		}
-
-		if expected := contact.PairwisePublicKey; expected != "" {
-			matched, normExpected, normDerived, err := PublicKeysEqual(expected, derived)
-			if err != nil {
-				report.NotReproduced = append(report.NotReproduced, PairwiseNotChecked{ContactAID: contact.AID,
-					Reason: fmt.Sprintf("the pairwise key recorded at index %d cannot be read: %v", i, err)})
-				continue
-			}
-			if !matched {
-				report.NotReproduced = append(report.NotReproduced, PairwiseNotChecked{ContactAID: contact.AID,
-					Reason: (&ErrPairwiseMismatch{ContactIndex: i, Expected: normExpected,
-						Derived: normDerived, PairwiseAID: aid}).Error()})
-				continue
-			}
-			check.ExpectedPublicKey = normExpected
-		}
-
-		if contact.RelationshipAID != "" {
-			made, err := relationshipIdentifierAt(rootSeed, i)
-			if err != nil {
-				return report, fmt.Errorf("contact index %d: %w", i, err)
-			}
-			if made != contact.RelationshipAID {
-				report.NotReproduced = append(report.NotReproduced, PairwiseNotChecked{ContactAID: contact.AID,
-					Reason: (&ErrRelationshipNotReproduced{ContactAID: contact.AID, Index: i,
-						RelationshipAID: contact.RelationshipAID, Derived: made}).Error()})
-				continue
-			}
-			check.PairwiseAID = made
-		}
-		check.Matched = true
-		report.Checked = append(report.Checked, check)
+		report.add(verifyContactOfTheContract(rootSeed, contact))
 	}
 	return report, nil
-}
-
-// relationshipIdentifierAt is the identifier of the pairwise identity the root
-// seed mints at index: its inception over the keys at (index, 0) and (index, 1),
-// as a contact's is minted.
-func relationshipIdentifierAt(rootSeed []byte, index int) (string, error) {
-	first, err := backup.DerivePairwiseSeed(rootSeed, index, 0)
-	if err != nil {
-		return "", err
-	}
-	next, err := backup.DerivePairwiseSeed(rootSeed, index, 1)
-	if err != nil {
-		return "", err
-	}
-	raw, err := keriengine.InceptionOfAnEarlierScheme(
-		iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(first).Public().(ed25519.PublicKey)),
-		iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(next).Public().(ed25519.PublicKey)))
-	if err != nil {
-		return "", fmt.Errorf("build the pairwise inception again: %w", err)
-	}
-	ev, err := keri.ParseEvent(raw)
-	if err != nil {
-		return "", fmt.Errorf("read the pairwise inception built again: %w", err)
-	}
-	return ev.Identifier, nil
 }
 
 // NormalizePublicKeyB64 encodes an Ed25519 public key as standard base64 (no padding).
@@ -316,4 +234,59 @@ func VerifyOwnKeyLog(p *RestoredPayload, kind devicekind.Kind, databaseHolds str
 		return &ErrOwnKeyNotReproduced{AID: aid, Why: "the archive does not say which key the identity is in force with"}
 	}
 	return nil
+}
+
+// add files one contact's outcome where it belongs.
+func (r *PairwiseReport) add(check *PairwiseVerification, notReproduced *PairwiseNotChecked) {
+	switch {
+	case notReproduced != nil:
+		r.NotReproduced = append(r.NotReproduced, *notReproduced)
+	case check != nil:
+		r.Checked = append(r.Checked, *check)
+	}
+}
+
+// verifyContactOfTheContract checks a contact whose identifier was made by the
+// key derivation contract (purpose 1, scheme 1): the archive's root and the
+// contact's 32 bytes must make the identifier the contact records. Its
+// founding names no witness and anchors nothing, and commits to the Ed25519
+// and ML-DSA-65 keys of generation 1, so it is built again exactly.
+func verifyContactOfTheContract(rootSeed []byte, contact ContactPairwiseExpectation) (*PairwiseVerification, *PairwiseNotChecked) {
+	notReproduced := func(reason string) (*PairwiseVerification, *PairwiseNotChecked) {
+		return nil, &PairwiseNotChecked{ContactAID: contact.AID, Reason: reason}
+	}
+	if len(contact.KeyBytes) != keyderivation.RandomContextSize {
+		return notReproduced("the archive does not carry the bytes this contact's key is made from")
+	}
+	key0, err := keyderivation.Ed25519Key(rootSeed, keyderivation.Contact, 0, contact.KeyBytes, 0)
+	if err != nil {
+		return notReproduced(fmt.Sprintf("this contact's key cannot be made from the archive's root: %v", err))
+	}
+	key1, err := keyderivation.Ed25519Key(rootSeed, keyderivation.Contact, 0, contact.KeyBytes, 1)
+	if err != nil {
+		return notReproduced(err.Error())
+	}
+	pq1, err := keyderivation.DerivePostQuantumKey(rootSeed, keyderivation.Contact, 0, contact.KeyBytes, 1)
+	if err != nil {
+		return notReproduced(err.Error())
+	}
+	pub := key0.Public().(ed25519.PublicKey)
+	built, err := iacrypto.BuildEd25519Inception(pub, key1.Public().(ed25519.PublicKey), pq1.Digest)
+	if err != nil {
+		return notReproduced(err.Error())
+	}
+	if contact.RelationshipAID != "" && built.AID != contact.RelationshipAID {
+		return notReproduced((&ErrRelationshipNotReproduced{ContactAID: contact.AID,
+			RelationshipAID: contact.RelationshipAID, Derived: built.AID}).Error())
+	}
+	derived := NormalizePublicKeyB64(pub)
+	check := &PairwiseVerification{ContactAID: contact.AID, PairwiseAID: built.AID, PublicKeyB64: derived, Matched: true}
+	if expected := contact.PairwisePublicKey; expected != "" {
+		matched, normExpected, _, err := PublicKeysEqual(expected, derived)
+		if err != nil || !matched {
+			return notReproduced("the pairwise key the archive records for this contact is not the one its bytes make")
+		}
+		check.ExpectedPublicKey = normExpected
+	}
+	return check, nil
 }

@@ -48,7 +48,7 @@ func TestAStoreFromBeforeFoundingByExchangeUpgrades(t *testing.T) {
 		t.Fatalf("the machines did not come through the upgrade: %v %v", agents, err)
 	}
 	a := agents[0]
-	if a.SignsAsAID != "EOldMachineSigns" || a.OwnerAID != "EOwnerOfIt" || a.OwnerIndex != 7 || a.Standing != "" {
+	if a.SignsAsAID != "EOldMachineSigns" || a.OwnerAID != "EOwnerOfIt" || a.Standing != "" {
 		t.Fatalf("the machine recorded before reads as %+v; it is named and not anchored", a)
 	}
 	if _, err := upgraded.LiveFoundingExchange(); err != ErrNoSuchExchange {

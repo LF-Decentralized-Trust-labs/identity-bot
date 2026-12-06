@@ -1,11 +1,9 @@
 package server
 
 import (
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/boundedread"
 	"log"
 	"net/http"
@@ -17,8 +15,8 @@ import (
 	"identity-agent-core/backup"
 	"identity-agent-core/buildmode"
 	"identity-agent-core/drivers"
+	"identity-agent-core/keyderivation"
 	"identity-agent-core/login"
-	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 	"identity-agent-core/witness"
 )
@@ -212,42 +210,17 @@ func (s *CoreServer) ensureKeriContactIs(oobiURL, expected string) (*store.Conta
 		Photo:           oobiData.Photo,
 	}
 
-	// Mint our per-counterparty pairwise relationship AID via HD derivation (SLIP-0010 from the
-	// root keystore seed) + a real driver inception. Stable monotonic index, persisted; the seed
-	// is re-derived on demand from root + index (never stored per-contact).
-	if s.KeriDriver != nil {
-		rootSeed, rerr := secureenclave.LoadRootSeed(s.DataDir)
-		if rerr != nil {
-			return nil, false, fmt.Errorf("root keystore seed required for HD pairwise derivation: %w", rerr)
-		}
-		idx, aerr := s.DataStore.AllocateNextRelationshipIndex("contacts")
-		if aerr != nil {
-			return nil, false, fmt.Errorf("allocate relationship index: %w", aerr)
-		}
-		contact.RelationshipIndex = idx
-		pwSeed, derr := backup.DerivePairwiseSeed(rootSeed, idx, 0)
-		if derr != nil {
-			return nil, false, fmt.Errorf("HD-derive pairwise seed: %w", derr)
-		}
-		nextSeed, _ := backup.DerivePairwiseSeed(rootSeed, idx, 1)
-		pub := ed25519.NewKeyFromSeed(pwSeed).Public().(ed25519.PublicKey)
-		nextPub := ed25519.NewKeyFromSeed(nextSeed).Public().(ed25519.PublicKey)
-		if icp, ierr := s.KeriDriver.CreateInceptionNamed(
-			iacrypto.VerkeyQB64(pub),
-			iacrypto.VerkeyQB64(nextPub),
-			"rel-"+oobiData.AID,
-			login.FoundingSigner(pwSeed),
-		); ierr == nil && icp.AID != "" {
-			contact.RelationshipAID = icp.AID
-			log.Printf("[identity-agent-core] EnsureKeriContact: HD-derived (index %d) pairwise P-AID %s for %s", idx, icp.AID, oobiData.AID)
-		} else if ierr != nil {
-			return nil, false, fmt.Errorf("mint relationship inception: %w", ierr)
-		}
+	// Our own identifier with this contact, made once. Two introductions of
+	// one peer that race here both reach the one conditional write, and the
+	// second is given the row the first kept.
+	kept, made, kerr := s.keepContactWithItsIdentifier(contact)
+	if kerr != nil {
+		return nil, false, fmt.Errorf("save contact: %w", kerr)
 	}
-
-	if err := s.DataStore.SaveContact(contact); err != nil {
-		return nil, false, fmt.Errorf("save contact: %w", err)
+	if !made {
+		return &kept, false, nil
 	}
+	contact = kept
 	if contact.Verified {
 		s.notifyBackupEvent(backup.EventContactVerified)
 	}
@@ -327,4 +300,96 @@ func isOwnerRelayLocal(rawURL, relay string) bool {
 // owner recorded (oobiMayBeLocal).
 func (s *CoreServer) chosenAddressClient(timeout time.Duration, rawURL string) *http.Client {
 	return witness.GuardedClient(timeout, ownerAllowsLocal(rawURL) || s.oobiMayBeLocal(rawURL, ""))
+}
+
+// keepContactWithItsIdentifier saves a contact with our own identifier for
+// that relationship: a pairwise identifier of the key derivation contract's
+// purpose 1, made from 32 random bytes kept in the contact's row (ADR-089
+// Amendment 1). In the order the rule that a draw is never used twice needs:
+// the draw is recorded, then the key and its founding are made here (shown to
+// nobody, committing to the Ed25519 and ML-DSA-65 keys of generation 1), then
+// the row is written with its bytes in one transaction. Nothing of this
+// identifier is published here.
+//
+// A contact that already has an identifier keeps it: the rest of the record
+// is saved, and made is false. Its identifier is the one the other party
+// knows, and a second founding would leave it signing as nobody.
+//
+// With no engine to found with (a phone's front end) the contact is saved
+// with no identifier of ours, as before.
+func (s *CoreServer) keepContactWithItsIdentifier(contact store.ContactRecord) (kept store.ContactRecord, made bool, err error) {
+	if held, gerr := s.DataStore.GetContact(contact.AID); gerr == nil && held != nil &&
+		(held.RelationshipAID != "" || held.KeyBytes != nil) {
+		return s.saveKeepingTheIdentifier(contact)
+	}
+	if s.KeriDriver == nil {
+		if err := s.DataStore.SaveContact(contact); err != nil {
+			return contact, false, err
+		}
+		return contact, true, nil
+	}
+	rootSeed, rerr := storedRootSeed(s.DataDir)
+	if rerr != nil {
+		return contact, false, fmt.Errorf("root keystore seed required for a contact's own identifier: %w", rerr)
+	}
+	drawn, derr := s.drawForAKey(keyderivation.Contact, true)
+	if derr != nil {
+		return contact, false, derr
+	}
+	keys, kerr := contractKeysOf(rootSeed, keyderivation.Contact, 0, drawn)
+	if kerr != nil {
+		return contact, false, fmt.Errorf("make the contact's own key: %w", kerr)
+	}
+	defer clear(keys.Key)
+	icp, ierr := s.KeriDriver.Incept(drivers.InceptionRequest{
+		PublicKey:      keys.PublicKey,
+		NextPublicKey:  keys.NextPublicKey,
+		NextKeyDigests: keys.NextDigests,
+		NextThreshold:  "1",
+		Name:           "rel-" + contact.AID,
+		Sign:           login.FoundingSigner(keys.Key.Seed()),
+	})
+	if ierr != nil || icp.AID == "" {
+		return contact, false, fmt.Errorf("mint relationship inception: %w", ierr)
+	}
+	contact.RelationshipAID, contact.RelationshipIndex = icp.AID, 0
+	contact.KeyScheme, contact.KeyBytes = 1, drawn
+	switch gerr := s.DataStore.GiveContactItsKey(contact); {
+	case errors.Is(gerr, store.ErrContactHasAKey):
+		contact.RelationshipAID, contact.KeyScheme, contact.KeyBytes = "", 0, nil
+		return s.saveKeepingTheIdentifier(contact)
+	case gerr != nil:
+		return contact, false, gerr
+	}
+	log.Printf("[identity-agent-core] CONTACT: our own identifier %s made for %s", icp.AID, contact.AID)
+	return contact, true, nil
+}
+
+// saveKeepingTheIdentifier saves the rest of a contact that already has an
+// identifier of ours, which the save leaves as it is, and returns the row.
+func (s *CoreServer) saveKeepingTheIdentifier(contact store.ContactRecord) (store.ContactRecord, bool, error) {
+	contact.RelationshipAID, contact.KeyScheme, contact.KeyBytes = "", 0, nil
+	if err := s.DataStore.SaveContact(contact); err != nil {
+		return contact, false, err
+	}
+	held, err := s.DataStore.GetContact(contact.AID)
+	if err != nil || held == nil {
+		return contact, false, fmt.Errorf("the contact was saved and cannot be read back: %v", err)
+	}
+	return *held, false, nil
+}
+
+// contactSigningSeed re-derives the seed of our own identifier's key with a
+// contact: purpose 1 of the key derivation contract from the row's 32 bytes
+// (scheme 1). Generation 0, the founding key.
+func contactSigningSeed(root []byte, c store.ContactRecord) ([]byte, error) {
+	if err := keyderivation.CheckScheme(c.KeyScheme); err != nil {
+		return nil, fmt.Errorf("our identifier with %s is refused: %w", c.AID, err)
+	}
+	key, err := keyderivation.Ed25519Key(root, keyderivation.Contact, 0, c.KeyBytes, 0)
+	if err != nil {
+		return nil, fmt.Errorf("make our key with %s: %w", c.AID, err)
+	}
+	defer clear(key)
+	return append([]byte(nil), key.Seed()...), nil
 }

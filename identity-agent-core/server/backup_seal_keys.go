@@ -22,39 +22,55 @@ import (
 	"fmt"
 
 	"identity-agent-core/backup"
+	"identity-agent-core/keyderivation"
 	"identity-agent-core/secureenclave"
+	"identity-agent-core/store"
 )
 
+// ownerSealKeyOf is the X25519 key an owned Identity Agent seals its backups
+// to for one owner identity this device minted, made from its 32 bytes
+// (keyderivation.MachineOwnerSealKey), and those bytes.
+func ownerSealKeyOf(root []byte, id store.MachineOwnerIdentity) (private, public, ownerBytes []byte, err error) {
+	if err := keyderivation.CheckScheme(id.KeyScheme); err != nil {
+		return nil, nil, nil, fmt.Errorf("owner identity %s is refused: %w", id.AID, err)
+	}
+	private, public, err = keyderivation.MachineOwnerSealKey(root, id.KeyBytes)
+	return private, public, id.KeyBytes, err
+}
+
 // ownerBackupSealPublicKeys returns the public keys an Identity Agent this
-// device owns should seal its backups to: the key for ownerAID, the owner
-// identity this device minted for that one Identity Agent (the identity in its
-// owner seal), derived from the root seed and that identity's derivation index.
+// device owns should seal its backups to, and beside each the bytes of its
+// owner identity: the key for ownerAID, the
+// owner identity this device minted for that one Identity Agent (the identity
+// in its owner seal).
 //
 // One key per owner identity, so the key one machine is given opens that
-// machine's backups and nothing else this owner has. Keyed on the index, not
-// the identifier, so the recovery phrase alone finds it again
-// (backup.DeriveOwnerSealKeypair).
+// machine's backups and nothing else this owner has. The machine writes the
+// bytes in each archive's header, so the recovery phrase alone finds the key
+// again.
 //
 // It returns a list because an organisation has one owner per signer, and any
 // of them must be able to restore the company's data alone. Today that list
 // has one entry; the shape is here so adding signers does not change the wire.
-func (s *CoreServer) ownerBackupSealPublicKeys(ownerAID string) ([]string, error) {
+func (s *CoreServer) ownerBackupSealPublicKeys(ownerAID string) (keys, ownerBytes []string, err error) {
 	if s.DataStore == nil {
-		return nil, fmt.Errorf("this device keeps no record of the owner identities it minted")
+		return nil, nil, fmt.Errorf("this device keeps no record of the owner identities it minted")
 	}
 	id, minted, err := s.DataStore.MachineOwnerIdentity(ownerAID)
 	if err != nil || !minted {
-		return nil, fmt.Errorf("this device did not mint %s, so it has no key to open that Identity Agent's backups with", ownerAID)
+		return nil, nil, fmt.Errorf("this device did not mint %s, so it has no key to open that Identity Agent's backups with", ownerAID)
 	}
 	seed, err := secureenclave.LoadRootSeed(s.DataDir)
 	if err != nil {
-		return nil, fmt.Errorf("no root seed on this device, so there is nothing to derive a recovery key from: %w", err)
+		return nil, nil, fmt.Errorf("no root seed on this device, so there is nothing to derive a recovery key from: %w", err)
 	}
-	_, pub, err := backup.DeriveOwnerSealKeypair(seed, id.KeyIndex)
+	defer clear(seed)
+	priv, pub, b, err := ownerSealKeyOf(seed, id)
+	clear(priv)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return []string{backup.EncodeB64(pub)}, nil
+	return []string{backup.EncodeB64(pub)}, []string{backup.EncodeB64(b)}, nil
 }
 
 // recordBackupSealKeys stores the keys this device will seal its backups to.
@@ -63,14 +79,14 @@ func (s *CoreServer) ownerBackupSealPublicKeys(ownerAID string) ([]string, error
 // becomes an archive nobody can open, and that is only discovered on the day
 // somebody needs it — so a bad key is refused now, loudly, rather than written
 // down and trusted later.
-func (s *CoreServer) recordBackupSealKeys(keysB64 []string) error {
+func (s *CoreServer) recordBackupSealKeys(keysB64, ownerBytesB64 []string) error {
 	if len(keysB64) == 0 {
 		return fmt.Errorf("no recovery keys given")
 	}
-	// A restore searches no more sealed slots than this, so more keys would
+	// A restore tries no more sealed slots than this, so more keys would
 	// write archives no owner could restore.
 	if len(keysB64) > backup.MaxSealedSlots {
-		return fmt.Errorf("%d recovery keys given, and a restore searches at most %d", len(keysB64), backup.MaxSealedSlots)
+		return fmt.Errorf("%d recovery keys given, and a restore tries at most %d", len(keysB64), backup.MaxSealedSlots)
 	}
 	for i, encoded := range keysB64 {
 		raw, err := backup.DecodeB64(encoded)
@@ -82,10 +98,14 @@ func (s *CoreServer) recordBackupSealKeys(keysB64 []string) error {
 		}
 	}
 
+	if err := backup.CheckSealOwnerBytes(keysB64, ownerBytesB64); err != nil {
+		return err
+	}
+
 	cfg, err := s.backupService().LoadConfig()
 	if err != nil {
 		return fmt.Errorf("load backup config: %w", err)
 	}
-	cfg.SealToPublicKeysB64 = keysB64
+	cfg.SetSealRecipients(keysB64, ownerBytesB64)
 	return s.backupService().SaveConfig(cfg)
 }

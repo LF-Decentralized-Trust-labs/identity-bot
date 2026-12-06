@@ -1213,3 +1213,12 @@ Amendment 1's reasoning about how strong a phrase is, and that no key is stronge
 - *Only the first step is in the log.* The old phrase's key is in force and commits to the new phrase's, which ADR-029 Amendment 10, decision 3, accepts for neither seed, so this version recovers the identity from neither phrase, by the witnesses or by a backup. The core still derives the key in force, so it can go on writing backups under the old phrase's seed that no restore records the identity from. *A fix is known and not built:* a recovery with the new phrase makes the second step itself, as section 10 describes, and a backup status proves the stored log with the stored seed as a restore does.
 
 **Amendment 3's last paragraph.** An identity whose stored seed does not make its key is not moved onto the phrase. *Accepted by design:* it is founded again (ADR-029 Amendment 10, the first limit).
+
+## Amendment 5 (2026-12-05): no relationship is made at an index any more
+
+The pools of the earlier tree (contacts, sign-in, machines, the invocation log, messaging keys,
+witnessing and both relay enrolments) hand out no index any more: every key that came from them is
+made by the key derivation contract (ADR-089 Amendment 1). Their ranges are kept only so no index
+in them is handed out again. A contact, URL relay enrolment, witnessing key, log signer or owner
+identity made there is not read: state from before that amendment is not supported (its decisions
+13 and 14). A device's own identity keeps the keys section 1 gives it.

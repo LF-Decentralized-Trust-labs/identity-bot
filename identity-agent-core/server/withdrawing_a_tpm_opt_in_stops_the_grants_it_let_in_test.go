@@ -14,16 +14,16 @@ import (
 
 func (w *virtualWorld) grantSpeaks(t *testing.T) bool {
 	t.Helper()
-	person, ok := w.org.browserKeys().Whose("the-website", w.key, time.Now())
+	person, ok := w.org.browserKeys().Whose(theWebsite, w.key, time.Now())
 	if !ok {
 		t.Fatal("no grant is held for the key")
 	}
-	return w.org.appKeyStillSpeaks("the-website", w.key, person)
+	return w.org.appKeyStillSpeaks(theWebsite, w.key, person)
 }
 
 func (w *virtualWorld) ownerSays(t *testing.T, set func(*asset.InstalledAppIdentity)) {
 	t.Helper()
-	a, _, _ := w.org.assetHandler.Store.GetAsset("the-website")
+	a, _, _ := w.org.assetHandler.Store.GetAsset(theWebsite)
 	set(&a.InstalledApp)
 	if err := w.org.assetHandler.Store.UpsertAsset(a); err != nil {
 		t.Fatal(err)

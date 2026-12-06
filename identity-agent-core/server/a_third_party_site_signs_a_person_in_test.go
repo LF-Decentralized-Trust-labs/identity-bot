@@ -61,7 +61,7 @@ func TestAThirdPartysSiteSignsAPersonInThroughTheSDK(t *testing.T) {
 	}))
 	t.Cleanup(ia.Close)
 
-	site := startThirdPartySite(t, ia.URL, "the-website")
+	site := startThirdPartySite(t, ia.URL, theWebsite)
 
 	start := func() (token string) {
 		var out struct {

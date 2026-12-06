@@ -527,7 +527,7 @@ func TestAGivenUpOwnerIdentityAnchorsNothingAndSignsNoOwnerRequestAndStillSignsI
 	if err != nil {
 		t.Fatalf("a given-up owner identity could not sign its claim: %v", err)
 	}
-	pub, _ := s.pairwisePublicKey(id.KeyIndex)
+	pub, _ := s.ownerIdentityPublicKey(id)
 	verkey, _ := login.DecodeVerkey(pub)
 	if ok, err := login.VerifyString(string(claim), sig, verkey); err != nil || !ok {
 		t.Fatalf("the claim does not verify: %v", err)
@@ -1173,7 +1173,7 @@ func TestAnInteractionThatIsNotExactlyOneEventSealIsNotAnAnchor(t *testing.T) {
 		t.Fatal(err)
 	}
 	id, _, _ := s.DataStore.MachineOwnerIdentity(owner)
-	seed, err := s.pairwiseSigningSeed(id.KeyIndex)
+	seed, err := s.ownerIdentitySigningSeed(id)
 	if err != nil {
 		t.Fatal(err)
 	}

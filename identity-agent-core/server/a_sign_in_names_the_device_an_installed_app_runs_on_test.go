@@ -12,7 +12,7 @@ func (iw *anInstalledAppWorld) previewWith(t *testing.T, name string) *login.Log
 	t.Helper()
 	p := iw.proof()
 	p.DeviceName = name
-	in, err := iw.start(anAppsRequest("the-website", nil), "the-website", p)
+	in, err := iw.start(anAppsRequest(theWebsite, nil), theWebsite, p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestADeviceNameIsOptionalAndCleaned(t *testing.T) {
 // browser's does not, and a caller cannot give the core a device to sign.
 func TestOnlyAProvedInstalledAppNamesADevice(t *testing.T) {
 	w := anAppOffering(t, []string{"browser", "installed_app"}, nil)
-	token, _, code, msg := w.org.createSignedAssetChallengeOn("the-website", "https://portal.example", "", nil, "", "browser", w.srv.URL, false,
+	token, _, code, msg := w.org.createSignedAssetChallengeOn(theWebsite, "https://portal.example", "", nil, "", "browser", w.srv.URL, false,
 		&installedAppFact{Platform: "apple", DeviceName: "Ann's iPhone"})
 	if code != 0 {
 		t.Fatal(code, msg)
@@ -117,7 +117,7 @@ func TestAnUnprovedInstalledAppsDeviceNameGoesNowhere(t *testing.T) {
 	p := iw.proof()
 	p.DeviceName = "Ann's Pixel"
 	p.KeySignature = []byte("not the key's signature")
-	if _, err := iw.start(anAppsRequest("the-website", nil), "the-website", p); err == nil {
+	if _, err := iw.start(anAppsRequest(theWebsite, nil), theWebsite, p); err == nil {
 		t.Fatal("an installed app whose key did not sign got a sign-in")
 	}
 }
@@ -127,7 +127,7 @@ func TestAnUnprovedInstalledAppsDeviceNameGoesNowhere(t *testing.T) {
 // proves, or a name not fit to show. Fails without CheckDevice in prepareLogin.
 func TestThePersonsAgentRefusesASignedChallengeThatNamesADeviceWrongly(t *testing.T) {
 	w := anAppOffering(t, []string{"browser", "installed_app"}, nil)
-	a, _, _ := w.org.assetHandler.Store.GetAsset("the-website")
+	a, _, _ := w.org.assetHandler.Store.GetAsset(theWebsite)
 	seed, err := asset.AssetSigningSeed(w.org.DataDir, a)
 	if err != nil {
 		t.Fatal(err)
@@ -139,7 +139,7 @@ func TestThePersonsAgentRefusesASignedChallengeThatNamesADeviceWrongly(t *testin
 			b.FrontEnd, b.DevicePlatform, b.DeviceName = "installed_app", "apple", "a\u202eb"
 		},
 	} {
-		token, _, code, msg := w.org.createSignedAssetChallengeOn("the-website", "https://portal.example", "", nil, "", "browser", w.srv.URL, false, nil)
+		token, _, code, msg := w.org.createSignedAssetChallengeOn(theWebsite, "https://portal.example", "", nil, "", "browser", w.srv.URL, false, nil)
 		if code != 0 {
 			t.Fatal(code, msg)
 		}
@@ -198,11 +198,11 @@ func TestAVirtualTPMIsNamedAsOneOnTheConsent(t *testing.T) {
 	}
 	// A TPM proof with no class is refused, not shown as "a computer".
 	w0 := anAppOffering(t, []string{"browser", "installed_app"}, nil)
-	if _, _, code, _ := w0.org.createSignedAssetChallengeOn("the-website", "https://portal.example", "", nil, strings.Repeat("A", 43), "installed_app", w0.srv.URL, true, &installedAppFact{Platform: "tpm"}); code == 0 {
+	if _, _, code, _ := w0.org.createSignedAssetChallengeOn(theWebsite, "https://portal.example", "", nil, strings.Repeat("A", 43), "installed_app", w0.srv.URL, true, &installedAppFact{Platform: "tpm"}); code == 0 {
 		t.Fatal("a TPM proof with no class got a sign-in")
 	}
 	w := anAppOffering(t, []string{"browser", "installed_app"}, nil)
-	token, _, code, msg := w.org.createSignedAssetChallengeOn("the-website", "https://portal.example", "", nil, strings.Repeat("A", 43), "installed_app", w.srv.URL, true, &virtual)
+	token, _, code, msg := w.org.createSignedAssetChallengeOn(theWebsite, "https://portal.example", "", nil, strings.Repeat("A", 43), "installed_app", w.srv.URL, true, &virtual)
 	if code != 0 {
 		t.Fatal(code, msg)
 	}
@@ -234,7 +234,7 @@ func TestTheSignInConsentListsTheFrontEndDeviceAndLasting(t *testing.T) {
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
 	p := iw.proof()
 	p.DeviceName = "Ann's Pixel"
-	in, err := iw.start(anAppsRequest("the-website", nil), "the-website", p)
+	in, err := iw.start(anAppsRequest(theWebsite, nil), theWebsite, p)
 	if err != nil {
 		t.Fatal(err)
 	}

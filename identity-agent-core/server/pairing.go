@@ -12,11 +12,12 @@ import (
 	"net/http"
 	"strings"
 
-	"identity-agent-core/backup"
 	"identity-agent-core/didcomm"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/boundedread"
+	"identity-agent-core/keyderivation"
 	"identity-agent-core/secureenclave"
+	"identity-agent-core/store"
 )
 
 // What the owner's device sends to a machine it founds, and the helpers both
@@ -104,29 +105,40 @@ func measurementOf(attestationB64 string) string {
 	return hex.EncodeToString(report.Measurement)
 }
 
-// pairwiseSigningSeed re-derives the private half of one of this device's
-// pairwise identities, such as an owner identity, from the index it was
-// minted at.
+// ownerIdentitySigningSeed re-derives the seed of the key an owner identity
+// this device minted signs with: the key derivation contract's purpose 8 key
+// from the bytes it was made from (scheme 1). An owner identity signs with its
+// founding key: its log is never rotated.
 //
 // Held nowhere: the seed is derived when it is needed and goes out of scope
-// with the request. The index is the only thing written down, which is why
-// losing it means never being able to sign to that machine again.
-func (s *CoreServer) pairwiseSigningSeed(idx int) ([]byte, error) {
+// with the request. The bytes are the only thing written down,
+// which is why losing them means never being able to sign to that machine
+// again.
+func (s *CoreServer) ownerIdentitySigningSeed(owner store.MachineOwnerIdentity) ([]byte, error) {
 	rootSeed, err := storedRootSeed(s.DataDir)
 	if err != nil {
 		return nil, err
 	}
-	return backup.DerivePairwiseSeed(rootSeed, idx, 0)
+	defer clear(rootSeed)
+	if err := keyderivation.CheckScheme(owner.KeyScheme); err != nil {
+		return nil, fmt.Errorf("owner identity %s is refused: %w", owner.AID, err)
+	}
+	key, err := keyderivation.Ed25519Key(rootSeed, keyderivation.MachineOwner, 0, owner.KeyBytes, 0)
+	if err != nil {
+		return nil, fmt.Errorf("make the key of owner identity %s: %w", owner.AID, err)
+	}
+	defer clear(key)
+	return append([]byte(nil), key.Seed()...), nil
 }
 
-// pairwisePublicKey is the verification key for one of this device's pairwise
-// identities, re-derived from the root seed and the index it was minted at,
-// rather than stored as a second copy of the same fact.
-func (s *CoreServer) pairwisePublicKey(idx int) (string, error) {
-	seed, err := s.pairwiseSigningSeed(idx)
+// ownerIdentityPublicKey is the verification key of an owner identity this
+// device minted, re-derived rather than stored as a second copy of the fact.
+func (s *CoreServer) ownerIdentityPublicKey(owner store.MachineOwnerIdentity) (string, error) {
+	seed, err := s.ownerIdentitySigningSeed(owner)
 	if err != nil {
-		return "", fmt.Errorf("derive the key at index %d: %w", idx, err)
+		return "", err
 	}
+	defer clear(seed)
 	pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
 	return iacrypto.VerkeyQB64(pub), nil
 }

@@ -1,8 +1,10 @@
 package store
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"identity-agent-core/foundingproof"
 	"identity-agent-core/sqlitedb"
@@ -360,15 +362,31 @@ func (s *SQLiteStore) SaveContact(contact ContactRecord) error {
 		contact.RelationshipSeedB64 = ""
 	}
 
-	// Allocate via persisted monotonic counter (never reuses even after deletes).
-	if contact.RelationshipIndex == 0 {
-		idx, err := s.AllocateNextRelationshipIndex("contacts")
-		if err != nil {
-			return fmt.Errorf("allocate relationship index: %w", err)
+	// SaveContact never allocates an index and never gives a contact its key.
+	// A contact's own identifier and the key it is made from are written once,
+	// by GiveContactItsKey, so a save made from a record read before that (or
+	// from one built afresh) cannot take them away or replace them: each of
+	// relationship_aid, relationship_index, key_scheme and key_bytes is kept
+	// where the row already has one.
+	// A record read back and saved again carries the bytes the row already
+	// holds, and is saved with them left as they are; bytes the row does not
+	// hold are refused.
+	if len(contact.KeyBytes) > 0 {
+		var held []byte
+		if err := s.db.QueryRow(`SELECT key_bytes FROM contacts WHERE aid = ?`, contact.AID).Scan(&held); err != nil ||
+			!bytes.Equal(held, contact.KeyBytes) {
+			return fmt.Errorf("a contact's key is given by GiveContactItsKey, never by SaveContact")
 		}
-		contact.RelationshipIndex = idx
 	}
-
+	// Nor is an identifier of ours the row does not hold: one written here
+	// would have no bytes to make its key from (ADR-089 Amendment 1).
+	if contact.RelationshipAID != "" {
+		var held string
+		if err := s.db.QueryRow(`SELECT relationship_aid FROM contacts WHERE aid = ?`, contact.AID).Scan(&held); err != nil ||
+			held != contact.RelationshipAID {
+			return fmt.Errorf("a contact's own identifier is given by GiveContactItsKey, never by SaveContact")
+		}
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, err := s.db.Exec(`
 		INSERT INTO contacts (aid, alias, public_key, oobi_url, verified, discovered_at, status, contact_source, contact_category, relationship_aid, relationship_index, relationship_seed_b64, is_witness, jcard_json, photo, updated_at)
@@ -381,8 +399,8 @@ func (s *SQLiteStore) SaveContact(contact ContactRecord) error {
 			status              = excluded.status,
 			contact_source      = excluded.contact_source,
 			contact_category    = excluded.contact_category,
-			relationship_aid    = excluded.relationship_aid,
-			relationship_index  = excluded.relationship_index,
+			relationship_aid    = CASE WHEN contacts.relationship_aid <> '' THEN contacts.relationship_aid ELSE excluded.relationship_aid END,
+			relationship_index  = CASE WHEN contacts.relationship_aid <> '' OR contacts.key_bytes IS NOT NULL THEN contacts.relationship_index ELSE excluded.relationship_index END,
 			relationship_seed_b64 = excluded.relationship_seed_b64,
 			is_witness          = excluded.is_witness,
 			jcard_json          = excluded.jcard_json,
@@ -401,7 +419,7 @@ func (s *SQLiteStore) SaveContact(contact ContactRecord) error {
 
 func (s *SQLiteStore) GetContacts() ([]ContactRecord, error) {
 	rows, err := s.db.Query(
-		`SELECT aid, alias, public_key, oobi_url, verified, discovered_at, status, contact_source, contact_category, relationship_aid, relationship_index, relationship_seed_b64, is_witness, jcard_json, photo
+		`SELECT aid, alias, public_key, oobi_url, verified, discovered_at, status, contact_source, contact_category, relationship_aid, relationship_index, relationship_seed_b64, is_witness, jcard_json, photo, key_scheme, key_bytes
 		 FROM contacts ORDER BY alias ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query contacts: %w", err)
@@ -412,7 +430,7 @@ func (s *SQLiteStore) GetContacts() ([]ContactRecord, error) {
 
 func (s *SQLiteStore) GetContact(aid string) (*ContactRecord, error) {
 	rows, err := s.db.Query(
-		`SELECT aid, alias, public_key, oobi_url, verified, discovered_at, status, contact_source, contact_category, relationship_aid, relationship_index, relationship_seed_b64, is_witness, jcard_json, photo
+		`SELECT aid, alias, public_key, oobi_url, verified, discovered_at, status, contact_source, contact_category, relationship_aid, relationship_index, relationship_seed_b64, is_witness, jcard_json, photo, key_scheme, key_bytes
 		 FROM contacts WHERE aid = ?`, aid)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query contact: %w", err)
@@ -439,7 +457,7 @@ func (s *SQLiteStore) DeleteContact(aid string) error {
 
 func (s *SQLiteStore) GetContactsByStatus(status string) ([]ContactRecord, error) {
 	rows, err := s.db.Query(
-		`SELECT aid, alias, public_key, oobi_url, verified, discovered_at, status, contact_source, contact_category, relationship_aid, relationship_index, relationship_seed_b64, is_witness, jcard_json, photo
+		`SELECT aid, alias, public_key, oobi_url, verified, discovered_at, status, contact_source, contact_category, relationship_aid, relationship_index, relationship_seed_b64, is_witness, jcard_json, photo, key_scheme, key_bytes
 		 FROM contacts WHERE status = ? ORDER BY alias ASC`, status)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query contacts by status: %w", err)
@@ -455,7 +473,7 @@ func (s *SQLiteStore) scanContacts(rows *sql.Rows) ([]ContactRecord, error) {
 		var jcardJSON string
 		if err := rows.Scan(&c.AID, &c.Alias, &c.PublicKey, &c.OobiURL,
 			&c.Verified, &c.DiscoveredAt, &c.Status, &c.ContactSource, &c.ContactCategory, &c.RelationshipAID, &c.RelationshipIndex, &c.RelationshipSeedB64, &c.IsWitness,
-			&jcardJSON, &c.Photo); err != nil {
+			&jcardJSON, &c.Photo, &c.KeyScheme, &c.KeyBytes); err != nil {
 			return nil, fmt.Errorf("failed to scan contact: %w", err)
 		}
 		if jcardJSON != "" {
@@ -1829,6 +1847,12 @@ func (s *SQLiteStore) RelationshipIndexesAllocated() (map[string]int, error) {
 // otherwise have this one refused at once, and the mint that asked for the
 // index fail.
 func (s *SQLiteStore) AllocateNextRelationshipIndex(namespace string) (int, error) {
+	// A pool of the earlier tree is refused whether or not it has a counter:
+	// a caller that still asks for one fails at once rather than making a key
+	// there (ADR-089 Amendment 1).
+	if err := allocatable(namespace); err != nil {
+		return 0, err
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
@@ -1873,9 +1897,6 @@ func (s *SQLiteStore) AllocateNextRelationshipIndex(namespace string) (int, erro
 		return 0, err
 	}
 
-	if err := refusePastPool(namespace, nextIdx); err != nil {
-		return 0, err
-	}
 	// allocate current, bump
 	_, err = tx.Exec(`UPDATE relationship_counters SET next_index = next_index + 1 WHERE namespace = ?`, namespace)
 	if err != nil {
@@ -2074,27 +2095,6 @@ FROM signing_requests WHERE status = 'pending' ORDER BY created_at ASC`)
 	return out, rows.Err()
 }
 
-// MachinesPoolLast is the last index an owner identity may be minted at. A
-// restore from the recovery phrase finds an owner identity's backup key by
-// trying every index from the machines pool's base, 1024 of them (ADR-029
-// Amendment 5), so an owner identity past that would seal backups nobody could
-// find the key to open.
-const MachinesPoolLast = 2000001 + 1024 - 1
-
-// ErrMachinesPoolFull is that this device has minted every owner identity a
-// restore from its recovery phrase can find again.
-var ErrMachinesPoolFull = fmt.Errorf("this device has minted all %d owner identities a restore from its "+
-	"recovery phrase can find again, so it mints no more", MachinesPoolLast-2000001+1)
-
-// refusePastPool refuses an index past the last a pool may hand out. Only the
-// machines pool has such a limit.
-func refusePastPool(namespace string, idx int) error {
-	if namespace == "machines" && idx > MachinesPoolLast {
-		return ErrMachinesPoolFull
-	}
-	return nil
-}
-
 // PoolBase is where a pairwise pool's indices start.
 //
 // One definition, because a second would drift and the failure is silent: a
@@ -2136,6 +2136,34 @@ func PoolBase(namespace string) (int, error) {
 	return 0, fmt.Errorf("pairwise pool %q has no range of its own — give it one in "+
 		"PoolBase, because a pool without one shares keys with another", namespace)
 }
+
+// earlierPools are the pools of the earlier tree that nothing allocates from
+// any more (ADR-089 Amendment 1): a contact, an owner identity, a relay
+// enrolment, the witnessing key and the log signer are made by the key
+// derivation contract, from random bytes or from the words, and a sign-in and
+// the messaging keys were moved before. Nothing made from one of them is read,
+// since state from before is not supported, except a sign-in made before
+// sign-ins moved, which keeps its index and is read as it was; PoolBase still
+// knows their ranges. AllocateNextRelationshipIndex never hands out an index
+// in them again.
+var earlierPools = map[string]bool{
+	"contacts": true, "login": true, "machines": true, "invocation-log": true,
+	"messaging-keys": true, "witnessing": true, "relay-enrollment": true,
+	"relay-public-enrollment": true,
+}
+
+// allocatable refuses a pool of the earlier tree and a pool with no range.
+func allocatable(namespace string) error {
+	if earlierPools[namespace] {
+		return fmt.Errorf("%w: %q", ErrPoolOfTheEarlierTree, namespace)
+	}
+	_, err := PoolBase(namespace)
+	return err
+}
+
+// ErrPoolOfTheEarlierTree is that a pool of the earlier tree was asked for an
+// index. Nothing new is made there.
+var ErrPoolOfTheEarlierTree = errors.New("nothing new is made on the earlier tree's pools")
 
 func (s *SQLiteStore) SavePendingIssuance(signingRequestID, body string) error {
 	_, err := s.db.Exec(`INSERT INTO pending_issuances (signing_request_id, body, created_at) VALUES (?, ?, ?)

@@ -227,8 +227,9 @@ type Service struct {
 	RotateRestored func(identityAID string) (*RotationResult, error)
 	// GiveTheOwnersTheVolume gives the owners whose seal keys are given a way
 	// back into this machine's encrypted volume, as adoption does, and does
-	// nothing where there is no such volume. Nil where nothing can.
-	GiveTheOwnersTheVolume func(sealPublicKeysB64 []string) error
+	// nothing where there is no such volume. Nil where nothing can. Beside each
+	// key, its owner identity's bytes ("" where it has none).
+	GiveTheOwnersTheVolume func(sealPublicKeysB64, ownerBytesB64 []string) error
 	// CheckWitnessedLog reads the restored identity's log from its witnesses
 	// before anything is written (ADR-061 section 10): it answers
 	// ErrDuplicitousHistory on duplicity, ErrWaitingForWitnesses where too few
@@ -1129,7 +1130,7 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 			}
 		}
 		for _, c := range payload.Contacts {
-			if err := s.Store.SaveContact(c.ContactRecord); err != nil {
+			if err := s.restoreAContact(c.ContactRecord); err != nil {
 				return fmt.Errorf("save contact %s: %w", c.AID, err)
 			}
 		}
@@ -1328,7 +1329,7 @@ func (s *Service) restoreTheKeyMaterial(payload *RestoredPayload, act seedAct) e
 // of them the machine still lacks (backup.SetAgainAfterRestore), and the
 // person is told at the end of the restore.
 func (s *Service) restoreWhatBackupsNeed(payload *RestoredPayload, checked *checkedPayload, machineSeed bool) error {
-	keys, err := s.sealKeysToRestore(payload, checked, machineSeed)
+	keys, ownerBytes, err := s.sealKeysToRestore(payload, checked, machineSeed)
 	if err != nil {
 		return err
 	}
@@ -1343,7 +1344,7 @@ func (s *Service) restoreWhatBackupsNeed(payload *RestoredPayload, checked *chec
 	switch {
 	case keys == nil:
 	case len(cfg.SealToPublicKeysB64) == 0:
-		cfg.SealToPublicKeysB64 = keys
+		cfg.SetSealRecipients(keys, ownerBytes)
 	case strings.Join(cfg.SealToPublicKeysB64, ",") != strings.Join(keys, ","):
 		// A restore in place: the keys this machine holds now are newer than
 		// the archive's, which may name an owner since removed. Kept, and said.
@@ -1372,22 +1373,25 @@ func (s *Service) restoreWhatBackupsNeed(payload *RestoredPayload, checked *chec
 
 // sealKeysToRestore is the set of keys restoreWhatBackupsNeed records, or nil
 // for none.
-func (s *Service) sealKeysToRestore(payload *RestoredPayload, checked *checkedPayload, machineSeed bool) ([]string, error) {
+func (s *Service) sealKeysToRestore(payload *RestoredPayload, checked *checkedPayload, machineSeed bool) (keys, ownerBytes []string, err error) {
 	if checked.sealKeysCarried {
-		return checked.sealKeys, nil
+		return checked.sealKeys, checked.sealOwnerBytes, nil
 	}
 	if !machineSeed {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if !payload.wordsOpenASealedSlot {
 		payload.notes = append(payload.notes, "This Identity Agent has no key to seal its backups to: "+
 			"the archive does not say whose keys they were, and the words that opened it are not "+
 			"one of them. It sends no backup anywhere until its owner gives it one.")
-		return nil, nil
+		return nil, nil, nil
 	}
 	// The key that opened it, which for an owned machine is the owner
-	// identity's key and not the words' own.
-	return []string{backup.EncodeB64(payload.wordsSealKey)}, nil
+	// identity's key and not the words' own, with the bytes its slot carries.
+	if payload.wordsSealOwnerBytes != nil {
+		ownerBytes = []string{backup.EncodeB64(payload.wordsSealOwnerBytes)}
+	}
+	return []string{backup.EncodeB64(payload.wordsSealKey)}, ownerBytes, nil
 }
 
 // checkedPayload is everything an archive's sections mean, read and validated
@@ -1404,6 +1408,9 @@ type checkedPayload struct {
 	// sealKeysCarried whether it says at all.
 	sealKeys        []string
 	sealKeysCarried bool
+	// sealOwnerBytes are the owner bytes beside sealKeys, where the archive
+	// carries them.
+	sealOwnerBytes []string
 
 	// databasePath is the archive's database, unpacked to a working copy and
 	// already migrated to this build's schema — so importing it is a copy
@@ -1445,6 +1452,9 @@ func (s *Service) checkBeforeWriting(payload *RestoredPayload) (*checkedPayload,
 	if checked.sealKeys, checked.sealKeysCarried, serr = backup.SealRecipientsIn(payload.Bundle.Sections); serr != nil {
 		return nil, serr
 	}
+	if checked.sealOwnerBytes, _, serr = backup.SealOwnerBytesIn(payload.Bundle.Sections, checked.sealKeys); serr != nil {
+		return nil, serr
+	}
 
 	// A section name is the one part of an archive that becomes a filesystem
 	// path, so every one is resolved here. A name that does not land inside
@@ -1467,8 +1477,21 @@ func (s *Service) checkBeforeWriting(payload *RestoredPayload) (*checkedPayload,
 	for _, f := range left {
 		log.Printf("[recovery] not restoring %s from the archive: %s", f.Path, f.Reason)
 	}
+	// An archive whose record files were made before this key design is
+	// refused whole, here, before anything is written: restored, they would
+	// leave an Identity Agent that refuses to start (ADR-089 Amendment 1).
+	// The same check start applies to the data directory.
+	var earlier []string
 	for _, f := range files {
+		if what := store.EarlierSchemeFile(filepath.ToSlash(f.Rel), f.Raw); what != "" {
+			earlier = append(earlier, what)
+		}
 		checked.files = append(checked.files, fileSection{rel: f.Rel, raw: f.Raw})
+	}
+	if len(earlier) > 0 {
+		return nil, fmt.Errorf("%w: this backup was made before the key design this build runs "+
+			"(ADR-089 Amendment 1), and holds %s, which this build does not read",
+			store.ErrStateFromBeforeThisKeyDesign, strings.Join(earlier, ", "))
 	}
 
 	// The database, unpacked and brought to this build's schema — here, before
@@ -1844,3 +1867,28 @@ func (e *ErrRestoreCanBeRetried) Error() string {
 }
 
 func (e *ErrRestoreCanBeRetried) Unwrap() error { return e.Err }
+
+// restoreAContact writes a contact from the archive's contacts section. The
+// database the archive carries has, as a rule, already brought it back with
+// our own identifier and the bytes its key is made from, and a save never
+// takes those away (store.SaveContact). Where it has not (a contact of scheme
+// 1 that only the section carries), the bytes are recorded as drawn and the
+// contact given them, once.
+func (s *Service) restoreAContact(c store.ContactRecord) error {
+	if c.KeyScheme == 1 && len(c.KeyBytes) > 0 {
+		held, err := s.Store.GetContact(c.AID)
+		if err != nil {
+			return err
+		}
+		if held == nil || (held.RelationshipAID == "" && held.KeyBytes == nil) {
+			if err := s.Store.RecordDraw(1, c.KeyBytes); err != nil && !errors.Is(err, store.ErrDrawRepeated) {
+				return err
+			}
+			return s.Store.GiveContactItsKey(c)
+		}
+	}
+	// The rest of the contact, saved around whatever identifier of ours the
+	// row already holds: a save never writes one (store.SaveContact).
+	c.RelationshipAID, c.KeyScheme, c.KeyBytes = "", 0, nil
+	return s.Store.SaveContact(c)
+}

@@ -90,3 +90,16 @@ func TestTheExclusionDoesNotReachTheIdentitysOwnData(t *testing.T) {
 		}
 	}
 }
+
+// The witnessing key and the log signer's key are never carried: a restored
+// Identity Agent with either would be a second holder of a key the first may
+// still be using, and could sign a second event where the first signed one.
+// The log signer's record, which names its keys by their public halves only,
+// is carried (above).
+func TestTheWitnessingKeyAndTheLogSignersKeyAreNotCarried(t *testing.T) {
+	for _, f := range []string{"witness_signing.json", "invocation_signer_key.json"} {
+		if reason := skipReason(f); reason == "" || !strings.HasPrefix(reason, "not carried") {
+			t.Errorf("%s is carried (%q)", f, reason)
+		}
+	}
+}

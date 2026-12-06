@@ -73,6 +73,11 @@ type Config struct {
 	// write archives forever and open none of them. For an organisation there
 	// is one per signer, and any single one restores the data.
 	SealToPublicKeysB64 []string `json:"seal_to_public_keys_b64,omitempty"`
+	// SealToOwnerBytesB64 are, beside SealToPublicKeysB64 and in its order, the
+	// bytes of the owner identity each key belongs to, written in its sealed
+	// slot so the owner's words alone find the key (KeySlot.OwnerBytesB64); ""
+	// for a key that is not an owner identity's. Empty where no key has bytes.
+	SealToOwnerBytesB64 []string `json:"seal_to_owner_bytes_b64,omitempty"`
 
 	// Split is who holds a share of this identity's recovery, and how many of
 	// them are needed.
@@ -460,4 +465,28 @@ func ValidateDestination(dest Destination) error {
 		return nil
 	}
 	return nil
+}
+
+// SealsWithOwnerBytes reports whether any key this Identity Agent seals to
+// has its owner identity's bytes.
+func (c Config) SealsWithOwnerBytes() bool {
+	for _, b := range c.SealToOwnerBytesB64 {
+		if b != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// SetSealRecipients sets the keys this Identity Agent seals to and the owner
+// bytes beside them, together, so the two lists never go out of step.
+func (c *Config) SetSealRecipients(keys, ownerBytes []string) {
+	c.SealToPublicKeysB64 = keys
+	c.SealToOwnerBytesB64 = nil
+	for _, b := range ownerBytes {
+		if b != "" {
+			c.SealToOwnerBytesB64 = ownerBytes
+			break
+		}
+	}
 }

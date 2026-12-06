@@ -2,6 +2,8 @@ package server
 
 import (
 	"testing"
+
+	"identity-agent-core/store"
 )
 
 // The identity that will claim a machine exists before anybody asks for one.
@@ -29,11 +31,11 @@ func TestAnIdentityToClaimWithCanBeMintedWithoutARequest(t *testing.T) {
 		t.Fatal("minted an identity nobody could resolve")
 	}
 
-	// Recorded, not handed out and taken back. Adoption looks the index up; an
-	// identity whose index was lost can never be re-derived, which means never
+	// Recorded, not handed out and taken back. Adoption looks the bytes up; an
+	// identity whose bytes were lost can never be made again, which means never
 	// signing to that machine again -- no rotation, no revocation, no recovery.
-	if _, ok, err := s.DataStore.MachineOwnerIndex(aid); err != nil || !ok {
-		t.Fatalf("the derivation index was not recorded, so this identity could never "+
+	if id, ok, err := s.DataStore.MachineOwnerIdentity(aid); err != nil || !ok || len(id.KeyBytes) != store.DrawnSize {
+		t.Fatalf("the bytes were not recorded, so this identity could never "+
 			"be used again (found=%v, err=%v)", ok, err)
 	}
 }

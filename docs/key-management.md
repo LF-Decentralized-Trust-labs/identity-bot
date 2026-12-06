@@ -22,18 +22,29 @@ recovery phrase (the person's)
       ├─ SLIP-0010 m/44'/0'/1'/purpose'/n1'…n8'/algorithm'/generation'
       │    the key derivation contract (ADR-089,
       │    identity-agent-core/contracts/key-derivation/key-derivation.md)
+      │   ├─ a contact and every other one-relationship identifier, from
+      │   │    32 random bytes (purpose 1)
       │   ├─ sign-ins and every relationship with a named party (purpose 2)
-      │   ├─ an asset's keys, from its id (purpose 3)
-      │   └─ an owner's keys for an organisation (purpose 7)
+      │   ├─ an asset's keys, from its random id (purpose 3)
+      │   ├─ a URL relay enrolment, from the relay's address (purpose 4)
+      │   ├─ the witnessing key and the log signer, from 32 random bytes
+      │   │    never carried in a backup (purposes 5 and 6)
+      │   ├─ an owner's keys for an organisation (purpose 7)
+      │   └─ an owner identity for a machine, from 32 random bytes, and the
+      │        key its backups are sealed to (purpose 8)
       ├─ SLIP-0010 m/44'/0'/0'/index'/generation'   the earlier tree
       │   ├─ the identity's own signing keys (index 0), post-quantum next keys
       │   │    (7000001) and messaging keysets (7000002)
-      │   ├─ contacts and the other pairwise identifiers, URL relay
-      │   │    enrolments, the witnessing key and the log signer: still made
-      │   │    here until they move to the contract
-      │   └─ relationships and assets made before the contract, read as they were
+      │   └─ sign-in relationships made before sign-ins moved to the contract,
+      │        read as they were; nothing else made here before is read
       └─ the credential vault's encryption key (HKDF from the same root)
 ```
+
+**Random bytes are used once.** Every draw a key is made from is recorded,
+by its SHA-256, before the key exists, and a repeat is drawn again or refused
+(ADR-089 Amendment 1). The row that keeps the bytes is written before anything
+made from the key leaves the device, so a key made from random bytes is never
+one the device cannot make again from its backup.
 
 **On a person's device, the root seed the core stores is the seed the
 person's words make, or the device has no identity.** The front end derives

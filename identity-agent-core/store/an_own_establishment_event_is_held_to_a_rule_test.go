@@ -263,9 +263,7 @@ func TestABackupNamingTheIdentityHeldAsAnOwnerIdentityDoesNotExtendItsKeyLog(t *
 	if err := from.SaveEvent(theEventAt(away, 1, "rot")); err != nil {
 		t.Fatal(err)
 	}
-	if err := from.RememberMachineOwnerIdentity(l.AID, 7, "individual"); err != nil {
-		t.Fatal(err)
-	}
+	rememberDrawnOwner(t, from, l.AID, 7, "individual")
 	if err := into.ImportSnapshot(snapshotOf(t, from)); err != nil {
 		t.Logf("the restore was refused: %v", err)
 	}

@@ -2,10 +2,8 @@ package asset
 
 import (
 	"crypto/ed25519"
-	"crypto/rand"
 	"fmt"
 
-	"identity-agent-core/backup"
 	"identity-agent-core/drivers"
 	"identity-agent-core/keyderivation"
 	"identity-agent-core/login"
@@ -17,26 +15,32 @@ import (
 // id, 16 random bytes written as 32 lower-case hexadecimal characters. Two
 // assets cannot share a key, because two ids cannot be the same without a
 // broken random source, and the key is found again from the words and the
-// asset's record. An asset made before this (KeyScheme 0) keeps the index it
-// was made at, and is read and signed for as it was.
+// asset's record.
 
 // KeySchemeOfTheContract is the KeyScheme of an asset whose key is made by the
 // key derivation contract.
 const KeySchemeOfTheContract = 1
 
 // HasKey reports whether this Identity Agent makes a key for the asset: one
-// made from its id, or one of the earlier scheme at its index. An asset
-// enrolled with a key held elsewhere has neither.
+// made from its id. An asset enrolled with a key held elsewhere has none.
 func (a Asset) HasKey() bool {
-	return a.KeyScheme == KeySchemeOfTheContract || a.SigningIndex != 0
+	return a.KeyScheme == KeySchemeOfTheContract
 }
 
 // newAssetID is a new asset's id: 16 random bytes in lower-case hexadecimal.
-// Where the operating system cannot give random bytes, no asset is made.
-func newAssetID() (string, error) {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("no random bytes for the asset's id, so no asset was made: %w", err)
+// The asset's key is made from its id (purpose 3), so the draw goes through
+// draw, which records it before anything is made from it and draws again on a
+// repeat (ADR-089 Amendment 1). Where no random bytes can be had, no asset is
+// made.
+func newAssetID(draw func(n int) ([]byte, error)) (string, error) {
+	if draw == nil {
+		// An id drawn with no record of the draw could be drawn again: an
+		// asset is made only where draws are recorded.
+		return "", fmt.Errorf("no asset was made: this handler records no draws")
+	}
+	b, err := draw(16)
+	if err != nil {
+		return "", fmt.Errorf("no asset was made: %w", err)
 	}
 	return fmt.Sprintf("%x", b), nil
 }
@@ -49,9 +53,6 @@ func assetSeedAt(root []byte, a Asset, generation uint32) ([]byte, error) {
 			return nil, err
 		}
 		return key.Seed(), nil
-	}
-	if a.SigningIndex != 0 {
-		return backup.DerivePairwiseSeed(root, a.SigningIndex, int(generation))
 	}
 	return nil, fmt.Errorf("%s has no key this Identity Agent makes", a.DisplayName)
 }
@@ -100,7 +101,7 @@ func DeriveAssetKeypair(dataDir string, a Asset) (pub, nextPub ed25519.PublicKey
 
 // aNewAssetsKey is the id and the keys of an asset about to be made.
 func (h *Handler) aNewAssetsKey() (Asset, ed25519.PublicKey, ed25519.PublicKey, error) {
-	id, err := newAssetID()
+	id, err := newAssetID(h.DrawForAnID)
 	if err != nil {
 		return Asset{}, nil, nil, err
 	}

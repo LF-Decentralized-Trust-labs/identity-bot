@@ -617,7 +617,7 @@ func (s *CoreServer) whyAControllerMayNotSendAs(aid string) string {
 	} else if id != nil && id.AID == aid {
 		return "a message from the identity itself is the owner speaking, so it is sent from the device holding its key"
 	}
-	if _, owns, err := s.DataStore.MachineOwnerIndex(aid); err != nil {
+	if _, owns, err := s.DataStore.MachineOwnerIdentity(aid); err != nil {
 		return "who this would be sent as cannot be checked"
 	} else if owns {
 		return "a message from the identity that owns a machine is the owner speaking to it, so it is sent from the device holding the key"

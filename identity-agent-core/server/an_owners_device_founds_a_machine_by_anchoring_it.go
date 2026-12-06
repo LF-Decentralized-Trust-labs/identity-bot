@@ -143,9 +143,9 @@ func (s *CoreServer) handlePairingAdopt(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	owner, _, _, err := s.mintAMachineOwnerIdentity("machine-owner", req.Kind)
+	owner, _, err := s.mintAMachineOwnerIdentity("machine-owner", req.Kind)
 	if err != nil {
-		if refuseIfRootSeedRefused(w, err) {
+		if refuseIfRootSeedRefused(w, err) || refuseIfADrawIsRefused(w, err) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "Could not mint an identity for this machine", err.Error())
@@ -563,14 +563,14 @@ func (s *CoreServer) signedPrepareRequest(a *store.FoundingAttempt, params attem
 	}
 	// Keyed on the identity the owner seal names, which anchors (decision 11),
 	// not the claimer: that is the owner identity minted for this one machine.
-	sealKeys, err := s.ownerBackupSealPublicKeys(a.OwnerAID)
+	sealKeys, sealOwnerBytes, err := s.ownerBackupSealPublicKeys(a.OwnerAID)
 	if err != nil {
 		return nil, fmt.Errorf("the machine would be founded with no way to back up: %w", err)
 	}
 	req := &prepareFoundingRequest{
 		ExchangeID: offer.ExchangeID, AdoptionCode: params.AdoptionCode,
 		OwnerAID: a.ClaimerAID, OwnerPublicKey: claimerKey, OwnerKEL: claimerKEL,
-		BackupSealPublicKeysB64: sealKeys, OwnerAgentEndpoint: params.Endpoint,
+		BackupSealPublicKeysB64: sealKeys, BackupSealOwnerBytesB64: sealOwnerBytes, OwnerAgentEndpoint: params.Endpoint,
 	}
 	if ks, err := s.keySetFor(a.OwnerAID); err == nil {
 		if did, err := ks.DID(); err == nil {
@@ -610,7 +610,7 @@ func (s *CoreServer) ownerIdentityProof(aid string) (string, []map[string]interf
 	if err != nil || !known {
 		return "", nil, fmt.Errorf("this device did not mint %s", aid)
 	}
-	key, err := s.pairwisePublicKey(id.KeyIndex)
+	key, err := s.ownerIdentityPublicKey(id)
 	if err != nil {
 		return "", nil, err
 	}
@@ -628,7 +628,7 @@ func (s *CoreServer) signAsOwnerIdentity(aid string, text []byte) (string, error
 	if err != nil || !known {
 		return "", fmt.Errorf("this device did not mint %s", aid)
 	}
-	seed, err := s.pairwiseSigningSeed(id.KeyIndex)
+	seed, err := s.ownerIdentitySigningSeed(id)
 	if err != nil {
 		return "", err
 	}
@@ -864,14 +864,13 @@ func (s *CoreServer) proveAndRecord(a *store.FoundingAttempt, params attemptPara
 	standing := ownerLogAnchored
 	var offer pairingBeginResponse
 	_ = json.Unmarshal([]byte(a.Offer), &offer)
-	ownerID, _, _ := s.DataStore.MachineOwnerIdentity(a.OwnerAID)
 	// Keyed on M, the identity this device checked and anchored. The
 	// identifier the machine published for discovery is never checked, and a
 	// machine founded again may keep it.
 	agent := store.AdoptedAgent{
 		AID: a.MachineAID, SignsAsAID: a.MachineAID, BackupSigningKeyB64: offer.BackupSigningKey,
 		URL: a.MachineURL, Kind: a.Kind, Sealed: offer.Attestation != "", Measurement: measurementOf(offer.Attestation),
-		OwnerAID: a.OwnerAID, OwnerIndex: ownerID.KeyIndex, Standing: string(standing),
+		OwnerAID: a.OwnerAID, Standing: string(standing),
 	}
 	if err := s.DataStore.SaveAdoptedAgent(agent); errors.Is(err, store.ErrAnotherFounding) {
 		return refuse(reasonInternal, "%v", err)

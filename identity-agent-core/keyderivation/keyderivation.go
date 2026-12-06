@@ -25,6 +25,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -43,6 +44,26 @@ const RootSize = 64
 // Scheme is the third step of every path made here. The earlier tree, which
 // holds the identity's own keys and the rows made before this contract, is 0.
 const Scheme = 1
+
+// ErrEarlierScheme refuses a key recorded as made at an index of the earlier
+// tree (scheme 0). State from before ADR-089 Amendment 1 is not supported, so
+// nothing made there is read but the identity's own keys and a sign-in made
+// before sign-ins moved to this contract: an Identity Agent that holds any
+// other is founded again.
+var ErrEarlierScheme = errors.New("it was made at an index of the earlier tree (key scheme 0), which this build does not read")
+
+// CheckScheme refuses a recorded key scheme other than this contract's: with
+// ErrEarlierScheme for 0, and as a scheme this build does not know for any
+// other.
+func CheckScheme(scheme int) error {
+	switch scheme {
+	case Scheme:
+		return nil
+	case 0:
+		return ErrEarlierScheme
+	}
+	return fmt.Errorf("it is of key scheme %d, which this build does not know", scheme)
+}
 
 // RandomContextSize is the length of every context that is drawn at random.
 const RandomContextSize = 32

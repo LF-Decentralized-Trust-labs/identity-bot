@@ -14,7 +14,7 @@ import (
 func anAppOffering(t *testing.T, offered, off []string) *aWebsiteWorld {
 	t.Helper()
 	w := anOrganisationWithAWebsite(t, asset.EnrollmentPolicy{Mode: asset.EnrollmentOpen})
-	a, _, err := w.org.assetHandler.Store.GetAsset("the-website")
+	a, _, err := w.org.assetHandler.Store.GetAsset(theWebsite)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +30,7 @@ func anAppOffering(t *testing.T, offered, off []string) *aWebsiteWorld {
 // what a request must prove to be an installed app is tested apart (see
 // TestAPageCannotCallItselfTheInstalledApp).
 func theChallengeFor(w *aWebsiteWorld, key, frontEnd string) (int, string) {
-	_, _, code, msg := w.org.createSignedAssetChallenge("the-website", "https://portal.example", "", nil, key, frontEnd, w.srv.URL, true)
+	_, _, code, msg := w.org.createSignedAssetChallenge(theWebsite, "https://portal.example", "", nil, key, frontEnd, w.srv.URL, true)
 	return code, msg
 }
 
@@ -89,7 +89,7 @@ func TestTheLoginRoutesCarryTheFrontEndSetting(t *testing.T) {
 	w := anAppOffering(t, []string{"browser", "installed_app"}, []string{"installed_app"})
 	for fe, want := range map[string]int{"installed_app": http.StatusForbidden, "browser": http.StatusOK} {
 		req := httptest.NewRequest("POST", "/api/login/challenge", strings.NewReader(
-			`{"asset_id":"the-website","audience":"https://portal.example","front_end":"`+fe+`","browser_key":"`+aBrowserKey+`"}`))
+			`{"asset_id":"5eb5172e000000000000000000000001","audience":"https://portal.example","front_end":"`+fe+`","browser_key":"`+aBrowserKey+`"}`))
 		rec := httptest.NewRecorder()
 		w.org.handleCreateAssetChallenge(rec, req)
 		if rec.Code != want {
@@ -111,7 +111,7 @@ func TestAnAssetThatIsNotAnAppIsNotAskedForAFrontEnd(t *testing.T) {
 func TestABrowserKeyCannotSignInAsAnotherFrontEnd(t *testing.T) {
 	w := anAppOffering(t, []string{"browser", "installed_app"}, []string{"browser"})
 	// A public route proves nothing, so it passes no proof: the kind is refused.
-	if _, _, code, _ := w.org.createSignedAssetChallenge("the-website", "https://portal.example", "", nil, aBrowserKey, "installed_app", w.srv.URL, false); code != http.StatusForbidden {
+	if _, _, code, _ := w.org.createSignedAssetChallenge(theWebsite, "https://portal.example", "", nil, aBrowserKey, "installed_app", w.srv.URL, false); code != http.StatusForbidden {
 		t.Fatalf("a browser key signed in as an installed app: %d", code)
 	}
 	if code, _ := theChallengeFor(w, aBrowserKey, "browser"); code != http.StatusForbidden {

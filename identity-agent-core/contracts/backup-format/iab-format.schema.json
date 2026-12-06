@@ -33,14 +33,20 @@
         "type": "object",
         "required": ["type", "wrapped_bek_b64", "nonce_b64"],
         "properties": {
-          "type": { "enum": ["seed_hd_v1", "passphrase_argon2id_v1", "guardian_multisig_v1"] },
+          "type": { "enum": ["seed_hd_v1", "passphrase_argon2id_v1", "guardian_multisig_v1", "sealed_x25519_v1"] },
           "policy": { "enum": ["or", "and"] },
           "wrapped_bek_b64": { "type": "string" },
           "nonce_b64": { "type": "string" },
           "argon2_salt_b64": { "type": "string" },
           "guardian_group_aid": { "type": "string" },
           "threshold_m": { "type": "integer" },
-          "threshold_n": { "type": "integer" }
+          "threshold_n": { "type": "integer" },
+          "ephemeral_pub_b64": { "type": "string" },
+          "owner_bytes_b64": {
+            "description": "In a sealed slot, the 32 random bytes of the owner identity it is sealed to, in standard base64: the owner's words make its key from them. An archive with any slot carrying it is format_version 2.",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9+/]{43}=$"
+          }
         }
       }
     },

@@ -10,6 +10,7 @@ import (
 
 	"identity-agent-core/activitylog"
 	"identity-agent-core/atomicfile"
+	"identity-agent-core/store"
 )
 
 // Everything on this device, rather than everything somebody remembered to list.
@@ -75,6 +76,20 @@ func skipReason(rel string) string {
 	// is private key material: a holding in shares_held, the messaging keys.
 	if atomicfile.IsTemp(base) {
 		return "a write in progress, or a copy left by one that stopped; the file it was writing is carried itself"
+	}
+
+	// The witnessing key and the log signer's key. A restore never brings
+	// either back: a witness restored from a backup has forgotten what it saw
+	// since, and with its old key could receipt a second event at a place it
+	// had already receipted; a log signer's chain would fork the same way. So
+	// a restored Identity Agent makes both again, from new bytes (ADR-089
+	// Amendment 1). The log signer's record, which names it and every earlier
+	// signer by public key only, is carried.
+	switch slashed {
+	case store.WitnessingKeyFile:
+		return "not carried: a restored Identity Agent is a new witness, with a key of its own"
+	case "invocation_signer_key.json":
+		return "not carried: a restored Identity Agent signs its log with a new key"
 	}
 
 	// Already captured by name, in a form that is consistent rather than a

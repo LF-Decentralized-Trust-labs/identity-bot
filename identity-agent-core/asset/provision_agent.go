@@ -158,7 +158,11 @@ func (h *Handler) provisionDelegated(d delegatedAsset) (*Asset, error) {
 		CreatedAt:         now,
 		UpdatedAt:         now,
 	}
-	h.Store.UpsertAsset(asset)
+	if err := h.Store.UpsertAsset(asset); err != nil {
+		// The id is the bytes the asset's key is made from: an asset whose row
+		// was not kept could never sign again, so it is not handed out.
+		return nil, fmt.Errorf("keep the %s: %w", d.noun, err)
+	}
 	return &asset, nil
 }
 

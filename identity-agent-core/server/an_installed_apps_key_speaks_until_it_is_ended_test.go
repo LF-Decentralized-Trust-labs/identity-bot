@@ -51,7 +51,7 @@ type anInstalledAppWorld struct {
 func anInstalledAppsWorld(t *testing.T, offered, off []string) *anInstalledAppWorld {
 	t.Helper()
 	w := anAppOffering(t, offered, off)
-	a, _, _ := w.org.assetHandler.Store.GetAsset("the-website")
+	a, _, _ := w.org.assetHandler.Store.GetAsset(theWebsite)
 	a.InstalledApp = asset.InstalledAppIdentity{AndroidPackage: theAndroidPackage, AndroidSigners: []string{theAndroidSigner}, AppleAppID: "TEAM123456.org.example.portal"}
 	if err := w.org.assetHandler.Store.UpsertAsset(a); err != nil {
 		t.Fatal(err)
@@ -96,7 +96,7 @@ func anInstalledAppsWorld(t *testing.T, offered, off []string) *anInstalledAppWo
 // ask the core issued, the stand-in hardware's evidence, and the key's own
 // signature over the sign-in statement for that ask.
 func (iw *anInstalledAppWorld) proof() *InstalledAppKeyProof {
-	return iw.proofFor("the-website", iw.priv)
+	return iw.proofFor(theWebsite, iw.priv)
 }
 
 func (iw *anInstalledAppWorld) proofFor(assetID string, signer *ecdsa.PrivateKey) *InstalledAppKeyProof {
@@ -162,7 +162,7 @@ func (iw *anInstalledAppWorld) start(r *http.Request, assetID string, p *Install
 
 func (iw *anInstalledAppWorld) signedIn(t *testing.T) {
 	t.Helper()
-	in, err := iw.start(anAppsRequest("the-website", nil), "the-website", iw.proof())
+	in, err := iw.start(anAppsRequest(theWebsite, nil), theWebsite, iw.proof())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,25 +176,25 @@ func TestAProvedInstalledAppsSignInSpeaksUntilItIsEndedAndABrowsersLapses(t *tes
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
 	long := time.Now().Add(100 * 24 * time.Hour)
 	iw.signedIn(t)
-	if _, ok := iw.org.browserKeys().Whose("the-website", iw.key, time.Now()); !ok {
+	if _, ok := iw.org.browserKeys().Whose(theWebsite, iw.key, time.Now()); !ok {
 		t.Fatal("the proved key does not speak after its sign-in")
 	}
-	if _, ok := iw.org.browserKeys().Whose("the-website", iw.key, long); !ok {
+	if _, ok := iw.org.browserKeys().Whose(theWebsite, iw.key, long); !ok {
 		t.Fatal("an app-key grant lapsed")
 	}
-	grants := iw.org.browserKeys().AppKeyGrants("the-website", time.Now())
+	grants := iw.org.browserKeys().AppKeyGrants(theWebsite, time.Now())
 	if len(grants) != 1 || grants[0].Proof == nil || grants[0].Proof.Platform != "android" || grants[0].Proof.Level != "strongbox" {
 		t.Fatalf("the grant does not say how its key was proved: %+v", grants)
 	}
 	// A browser's session still lapses.
-	in, err := iw.org.startFrontEndKeySignIn(anAppsRequest("the-website", nil), "", "the-website", "x", aBrowserKey, "browser", iw.srv.URL, nil)
+	in, err := iw.org.startFrontEndKeySignIn(anAppsRequest(theWebsite, nil), "", theWebsite, "x", aBrowserKey, "browser", iw.srv.URL, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := aPersonsIdentityAgent(t).Approve(login.StartLoginRequest{SessionToken: in.Session, RPSessionURL: iw.srv.URL}); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := iw.org.browserKeys().Whose("the-website", aBrowserKey, long); ok {
+	if _, ok := iw.org.browserKeys().Whose(theWebsite, aBrowserKey, long); ok {
 		t.Fatal("a browser's session did not lapse")
 	}
 }
@@ -208,7 +208,7 @@ func TestAProvedInstalledAppsSignInSpeaksUntilItIsEndedAndABrowsersLapses(t *tes
 func TestAnInstalledAppSignInRestsOnProofAndNotOnTheCallersWord(t *testing.T) {
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
 	other, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	app := func() *http.Request { return anAppsRequest("the-website", nil) }
+	app := func() *http.Request { return anAppsRequest(theWebsite, nil) }
 	good := func() *InstalledAppKeyProof { return iw.proof() }
 	for name, c := range map[string]struct {
 		req   func() *http.Request
@@ -217,41 +217,41 @@ func TestAnInstalledAppSignInRestsOnProofAndNotOnTheCallersWord(t *testing.T) {
 		mod   func()
 		why   string // what the refusal says
 	}{
-		"no proof":       {req: app, asset: "the-website", why: "needs a hardware attestation"},
-		"empty evidence": {req: app, asset: "the-website", proof: func() *InstalledAppKeyProof { return &InstalledAppKeyProof{Platform: "android"} }, why: "needs a hardware attestation"},
-		"a request no app signed": {req: func() *http.Request { return httptest.NewRequest("POST", "/x", nil) }, asset: "the-website", proof: good,
+		"no proof":       {req: app, asset: theWebsite, why: "needs a hardware attestation"},
+		"empty evidence": {req: app, asset: theWebsite, proof: func() *InstalledAppKeyProof { return &InstalledAppKeyProof{Platform: "android"} }, why: "needs a hardware attestation"},
+		"a request no app signed": {req: func() *http.Request { return httptest.NewRequest("POST", "/x", nil) }, asset: theWebsite, proof: good,
 			why: "only an app's back end"},
-		"another app's asset": {req: func() *http.Request { return anAppsRequest("some-other-app", nil) }, asset: "the-website", proof: good,
+		"another app's asset": {req: func() *http.Request { return anAppsRequest("some-other-app", nil) }, asset: theWebsite, proof: good,
 			why: "its own asset only"},
 		"a page, by Origin": {req: func() *http.Request {
-			return anAppsRequest("the-website", map[string]string{"Origin": "https://evil.example"})
-		}, asset: "the-website", proof: good,
+			return anAppsRequest(theWebsite, map[string]string{"Origin": "https://evil.example"})
+		}, asset: theWebsite, proof: good,
 			why: "web page"},
-		"a page, by Fetch Metadata": {req: func() *http.Request { return anAppsRequest("the-website", map[string]string{"Sec-Fetch-Mode": "cors"}) }, asset: "the-website", proof: good,
+		"a page, by Fetch Metadata": {req: func() *http.Request { return anAppsRequest(theWebsite, map[string]string{"Sec-Fetch-Mode": "cors"}) }, asset: theWebsite, proof: good,
 			why: "web page"},
-		"an unknown platform": {req: app, asset: "the-website", proof: func() *InstalledAppKeyProof {
+		"an unknown platform": {req: app, asset: theWebsite, proof: func() *InstalledAppKeyProof {
 			p := good()
 			p.Platform = "toaster"
 			return p
 		}, why: "not 'toaster'"},
-		"another key than the attested": {req: app, asset: "the-website", proof: good, mod: func() { iw.said.Public = &other.PublicKey },
+		"another key than the attested": {req: app, asset: theWebsite, proof: good, mod: func() { iw.said.Public = &other.PublicKey },
 			why: "attested key is not the key"},
-		"another package": {req: app, asset: "the-website", proof: good, mod: func() { iw.said.AppPackages = []string{"org.evil"} },
+		"another package": {req: app, asset: theWebsite, proof: good, mod: func() { iw.said.AppPackages = []string{"org.evil"} },
 			why: "not made by the program the owner named"},
-		"no program stated, though a package is": {req: app, asset: "the-website", proof: good, mod: func() { iw.said.AppIDPresent = false },
+		"no program stated, though a package is": {req: app, asset: theWebsite, proof: good, mod: func() { iw.said.AppIDPresent = false },
 			why: "not made by the program the owner named"},
-		"no package stated": {req: app, asset: "the-website", proof: good, mod: func() { iw.said.AppPackages = nil },
+		"no package stated": {req: app, asset: theWebsite, proof: good, mod: func() { iw.said.AppPackages = nil },
 			why: "not made by the program the owner named"},
-		"another signing certificate": {req: app, asset: "the-website", proof: good, mod: func() { iw.said.AppSigners = [][]byte{bytes.Repeat([]byte{1}, 32)} },
+		"another signing certificate": {req: app, asset: theWebsite, proof: good, mod: func() { iw.said.AppSigners = [][]byte{bytes.Repeat([]byte{1}, 32)} },
 			why: "certificate the owner did not name"},
-		"one certificate of two is not the owner's": {req: app, asset: "the-website", proof: good,
+		"one certificate of two is not the owner's": {req: app, asset: theWebsite, proof: good,
 			mod: func() { iw.said.AppSigners = [][]byte{bytes.Repeat([]byte{0xab}, 32), bytes.Repeat([]byte{1}, 32)} },
 			why: "certificate the owner did not name"},
-		"no signing certificate stated": {req: app, asset: "the-website", proof: good, mod: func() { iw.said.AppSigners = nil },
+		"no signing certificate stated": {req: app, asset: theWebsite, proof: good, mod: func() { iw.said.AppSigners = nil },
 			why: "names no signing certificate"},
-		"a TPM key the owner did not accept": {req: app, asset: "the-website", proof: good, mod: func() { iw.said.Platform = "tpm" },
+		"a TPM key the owner did not accept": {req: app, asset: theWebsite, proof: good, mod: func() { iw.said.Platform = "tpm" },
 			why: "has not allowed sign-in from a Windows computer's security chip"},
-		"a platform that vouches as another": {req: app, asset: "the-website", proof: func() *InstalledAppKeyProof {
+		"a platform that vouches as another": {req: app, asset: theWebsite, proof: func() *InstalledAppKeyProof {
 			p := good()
 			p.Platform = "apple" // the stand-in attests android
 			return p
@@ -278,21 +278,21 @@ func TestAnInstalledAppSignInRestsOnProofAndNotOnTheCallersWord(t *testing.T) {
 		})
 	}
 	// The same proof, with nothing wrong, starts: the cases above fail for their one fault.
-	if _, err := iw.start(app(), "the-website", good()); err != nil {
+	if _, err := iw.start(app(), theWebsite, good()); err != nil {
 		t.Fatalf("a proof with nothing wrong was refused: %v", err)
 	}
 	// An owner who named nothing accepts no installed-app key at all.
-	a, _, _ := iw.org.assetHandler.Store.GetAsset("the-website")
+	a, _, _ := iw.org.assetHandler.Store.GetAsset(theWebsite)
 	a.InstalledApp = asset.InstalledAppIdentity{}
 	_ = iw.org.assetHandler.Store.UpsertAsset(a)
-	if _, err := iw.start(app(), "the-website", good()); err == nil || !strings.Contains(err.Error(), "has not said which installed program") {
+	if _, err := iw.start(app(), theWebsite, good()); err == nil || !strings.Contains(err.Error(), "has not said which installed program") {
 		t.Fatalf("an installed-app key was accepted for an app whose owner named no program: %v", err)
 	}
 }
 
 func TestAPublicRouteCannotStartAnInstalledAppSignIn(t *testing.T) {
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
-	_, _, code, _ := iw.org.createSignedAssetChallenge("the-website", "https://portal.example", "", nil, iw.key, "installed_app", iw.srv.URL, false)
+	_, _, code, _ := iw.org.createSignedAssetChallenge(theWebsite, "https://portal.example", "", nil, iw.key, "installed_app", iw.srv.URL, false)
 	if code != http.StatusForbidden {
 		t.Fatalf("a public route started an installed-app sign-in: %d", code)
 	}
@@ -301,7 +301,7 @@ func TestAPublicRouteCannotStartAnInstalledAppSignIn(t *testing.T) {
 // A browser sign-in through the host is still the caller's own app's.
 func TestABrowserSignInIsForTheCallingAppsOwnAssetToo(t *testing.T) {
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
-	if _, err := iw.org.startFrontEndKeySignIn(anAppsRequest("some-other-app", nil), "", "the-website", "x", aBrowserKey, "browser", iw.srv.URL, nil); err == nil {
+	if _, err := iw.org.startFrontEndKeySignIn(anAppsRequest("some-other-app", nil), "", theWebsite, "x", aBrowserKey, "browser", iw.srv.URL, nil); err == nil {
 		t.Fatal("an app started a browser sign-in for another app's asset")
 	}
 }
@@ -309,13 +309,13 @@ func TestABrowserSignInIsForTheCallingAppsOwnAssetToo(t *testing.T) {
 func TestSwitchingOffTheInstalledAppFrontEndStopsAGrantAtOnceAndEndsIt(t *testing.T) {
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
 	iw.signedIn(t)
-	roster := keysSpeakingAt{s: iw.org, asset: "the-website"}
-	person, _ := iw.org.browserKeys().Whose("the-website", iw.key, time.Now())
+	roster := keysSpeakingAt{s: iw.org, asset: theWebsite}
+	person, _ := iw.org.browserKeys().Whose(theWebsite, iw.key, time.Now())
 	verkey := aMachineVerkeyOf(t, iw.pub)
 	if !roster.KeySpeaksFor(person, "", verkey) {
 		t.Fatal("the grant does not speak before the owner switches the front end off")
 	}
-	a, _, _ := iw.org.assetHandler.Store.GetAsset("the-website")
+	a, _, _ := iw.org.assetHandler.Store.GetAsset(theWebsite)
 	a.FrontEndsOff = []string{"installed_app"}
 	_ = iw.org.assetHandler.Store.UpsertAsset(a)
 	if roster.KeySpeaksFor(person, "", verkey) {
@@ -323,7 +323,7 @@ func TestSwitchingOffTheInstalledAppFrontEndStopsAGrantAtOnceAndEndsIt(t *testin
 	}
 	// Switching it back on does not wake it: the route that saves the setting ends it.
 	iw.org.wireAssetHandlerHooks(iw.org.assetHandler)
-	iw.org.assetHandler.OnFrontEndsSwitchedOff("the-website", []string{"installed_app"})
+	iw.org.assetHandler.OnFrontEndsSwitchedOff(theWebsite, []string{"installed_app"})
 	a.FrontEndsOff = nil
 	_ = iw.org.assetHandler.Store.UpsertAsset(a)
 	if roster.KeySpeaksFor(person, "", verkey) {
@@ -334,10 +334,10 @@ func TestSwitchingOffTheInstalledAppFrontEndStopsAGrantAtOnceAndEndsIt(t *testin
 func TestARemovedMembersGrantCannotWakeWhenTheyAreAddedAgain(t *testing.T) {
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
 	iw.signedIn(t)
-	person, _ := iw.org.browserKeys().Whose("the-website", iw.key, time.Now())
+	person, _ := iw.org.browserKeys().Whose(theWebsite, iw.key, time.Now())
 	iw.org.wireAssetHandlerHooks(iw.org.assetHandler)
-	iw.org.assetHandler.OnMemberRemoved("the-website", person)
-	if _, ok := iw.org.browserKeys().Whose("the-website", iw.key, time.Now()); ok {
+	iw.org.assetHandler.OnMemberRemoved(theWebsite, person)
+	if _, ok := iw.org.browserKeys().Whose(theWebsite, iw.key, time.Now()); ok {
 		t.Fatal("a removed member's grant is still held")
 	}
 }
@@ -345,11 +345,11 @@ func TestARemovedMembersGrantCannotWakeWhenTheyAreAddedAgain(t *testing.T) {
 func TestAGrantOfADeletedAssetSpeaksForNoOne(t *testing.T) {
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
 	iw.signedIn(t)
-	person, _ := iw.org.browserKeys().Whose("the-website", iw.key, time.Now())
-	if err := iw.org.assetHandler.Store.DeleteAsset("the-website"); err != nil {
+	person, _ := iw.org.browserKeys().Whose(theWebsite, iw.key, time.Now())
+	if err := iw.org.assetHandler.Store.DeleteAsset(theWebsite); err != nil {
 		t.Fatal(err)
 	}
-	if (keysSpeakingAt{s: iw.org, asset: "the-website"}).KeySpeaksFor(person, "", aMachineVerkeyOf(t, iw.pub)) {
+	if (keysSpeakingAt{s: iw.org, asset: theWebsite}).KeySpeaksFor(person, "", aMachineVerkeyOf(t, iw.pub)) {
 		t.Fatal("a deleted asset's grant still speaks")
 	}
 }
@@ -361,24 +361,24 @@ func TestTheOwnerCanListAndEndAGrant(t *testing.T) {
 	router.Get("/assets/{id}/app-key-grants", iw.org.handleListAppKeyGrants)
 	router.Delete("/assets/{id}/app-key-grants/{key}", iw.org.handleEndAppKeyGrant)
 	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest("GET", "/assets/the-website/app-key-grants", nil))
+	router.ServeHTTP(rec, httptest.NewRequest("GET", "/assets/5eb5172e000000000000000000000001/app-key-grants", nil))
 	var listed []appKeyGrantView
 	if err := json.Unmarshal(rec.Body.Bytes(), &listed); err != nil || len(listed) != 1 || listed[0].Key != iw.key || listed[0].Platform != "android" {
 		t.Fatalf("the owner does not see the grant: %s", rec.Body.String())
 	}
 	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest("DELETE", "/assets/the-website/app-key-grants/"+iw.key, nil))
+	router.ServeHTTP(rec, httptest.NewRequest("DELETE", "/assets/5eb5172e000000000000000000000001/app-key-grants/"+iw.key, nil))
 	if rec.Code != 200 {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
-	if _, ok := iw.org.browserKeys().Whose("the-website", iw.key, time.Now()); ok {
+	if _, ok := iw.org.browserKeys().Whose(theWebsite, iw.key, time.Now()); ok {
 		t.Fatal("the grant speaks after the owner ended it")
 	}
 }
 
 func TestThePersonCanEndTheirOwnGrantAndNoOneElseCan(t *testing.T) {
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
-	in, err := iw.start(anAppsRequest("the-website", nil), "the-website", iw.proof())
+	in, err := iw.start(anAppsRequest(theWebsite, nil), theWebsite, iw.proof())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +386,7 @@ func TestThePersonCanEndTheirOwnGrantAndNoOneElseCan(t *testing.T) {
 	if _, err := person.Approve(login.StartLoginRequest{SessionToken: in.Session, RPSessionURL: iw.srv.URL}); err != nil {
 		t.Fatal(err)
 	}
-	a, _, _ := iw.org.assetHandler.Store.GetAsset("the-website")
+	a, _, _ := iw.org.assetHandler.Store.GetAsset(theWebsite)
 	endAs := func(who *login.Handler, key string) int {
 		begin := httptest.NewRecorder()
 		bb, _ := json.Marshal(map[string]string{"site_aid": a.PairwiseAID, "key": key})
@@ -424,13 +424,13 @@ func TestThePersonCanEndTheirOwnGrantAndNoOneElseCan(t *testing.T) {
 	if code := endAs(other, iw.key); code == 200 {
 		t.Fatal("someone else ended the person's grant")
 	}
-	if _, ok := iw.org.browserKeys().Whose("the-website", iw.key, time.Now()); !ok {
+	if _, ok := iw.org.browserKeys().Whose(theWebsite, iw.key, time.Now()); !ok {
 		t.Fatal("the grant was ended by someone it is not for")
 	}
 	if code := endAs(person, iw.key); code != 200 {
 		t.Fatalf("the person could not end their own grant: %d", code)
 	}
-	if _, ok := iw.org.browserKeys().Whose("the-website", iw.key, time.Now()); ok {
+	if _, ok := iw.org.browserKeys().Whose(theWebsite, iw.key, time.Now()); ok {
 		t.Fatal("the grant speaks after the person ended it")
 	}
 }
@@ -462,7 +462,7 @@ func TestOnlyAnInstalledAppRecordMayHaveNoLapseTime(t *testing.T) {
 
 func TestTheConsentSaysAnInstalledAppsApprovalLastsUntilEnded(t *testing.T) {
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
-	in, err := iw.start(anAppsRequest("the-website", nil), "the-website", iw.proof())
+	in, err := iw.start(anAppsRequest(theWebsite, nil), theWebsite, iw.proof())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -497,10 +497,10 @@ func TestAnAddonsFoundCallerIsHeldToItsOwnAsset(t *testing.T) {
 		return r
 	}
 	start := func(r *http.Request, caller string) error {
-		_, err := iw.org.startFrontEndKeySignIn(r, caller, "the-website", "https://portal.example", iw.key, "installed_app", iw.srv.URL, iw.proof())
+		_, err := iw.org.startFrontEndKeySignIn(r, caller, theWebsite, "https://portal.example", iw.key, "installed_app", iw.srv.URL, iw.proof())
 		return err
 	}
-	if err := start(plain(nil), "the-website"); err != nil {
+	if err := start(plain(nil), theWebsite); err != nil {
 		t.Fatalf("the asset's own app, found by its add-on, was refused: %v", err)
 	}
 	if err := start(plain(nil), "some-other-app"); err == nil {
@@ -509,10 +509,10 @@ func TestAnAddonsFoundCallerIsHeldToItsOwnAsset(t *testing.T) {
 	if err := start(plain(nil), ""); err == nil {
 		t.Fatal("a caller no one found started a sign-in")
 	}
-	if err := start(plain(map[string]string{"Origin": "https://evil.example"}), "the-website"); err == nil {
+	if err := start(plain(map[string]string{"Origin": "https://evil.example"}), theWebsite); err == nil {
 		t.Fatal("a page started an installed-app sign-in through an add-on's route")
 	}
-	if err := start(anAppsRequest("some-other-app", nil), "the-website"); err == nil {
+	if err := start(anAppsRequest("some-other-app", nil), theWebsite); err == nil {
 		t.Fatal("the core's own check of who signed was overridden by the add-on's word")
 	}
 }
@@ -523,7 +523,7 @@ func TestAnInstalledAppsAttestationIsFreshAndItsKeySignsEachSignIn(t *testing.T)
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
 	other, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	startWith := func(p *InstalledAppKeyProof) error {
-		_, err := iw.start(anAppsRequest("the-website", nil), "the-website", p)
+		_, err := iw.start(anAppsRequest(theWebsite, nil), theWebsite, p)
 		return err
 	}
 
@@ -537,7 +537,7 @@ func TestAnInstalledAppsAttestationIsFreshAndItsKeySignsEachSignIn(t *testing.T)
 	}
 
 	// Evidence anyone could hold is not enough: the key must sign this sign-in.
-	forged := iw.proofFor("the-website", other) // someone else's key signs
+	forged := iw.proofFor(theWebsite, other) // someone else's key signs
 	if err := startWith(forged); err == nil {
 		t.Fatal("a sign-in naming the key was started by someone who does not hold it")
 	}
@@ -555,7 +555,7 @@ func TestAnInstalledAppsAttestationIsFreshAndItsKeySignsEachSignIn(t *testing.T)
 		t.Fatal("a signature made for another ask opened this one")
 	}
 	named := iw.proof()
-	named.KeySignature = iw.signs(iw.priv, "the-website", iw.asked, "another-key-thumbprint")
+	named.KeySignature = iw.signs(iw.priv, theWebsite, iw.asked, "another-key-thumbprint")
 	if err := startWith(named); err == nil {
 		t.Fatal("a signature over another key's name opened this one")
 	}
@@ -583,22 +583,22 @@ func TestAnInstalledAppsAttestationIsFreshAndItsKeySignsEachSignIn(t *testing.T)
 	}
 	borrowed := iw.proof()
 	borrowed.Ask = theirs.ID
-	borrowed.KeySignature = iw.signs(iw.priv, "the-website", theirs.Challenge, iw.key) // everything else is right
+	borrowed.KeySignature = iw.signs(iw.priv, theWebsite, theirs.Challenge, iw.key) // everything else is right
 	iw.asked = theirs.Challenge
 	if err := startWith(borrowed); err == nil {
 		t.Fatal("another app's ask was used for this asset")
 	}
 
 	// A page cannot ask, and an app cannot hold unbounded asks open.
-	if _, err := iw.org.beginInstalledAppKey(anAppsRequest("the-website", map[string]string{"Origin": "https://evil.example"}), "", "the-website"); err == nil {
+	if _, err := iw.org.beginInstalledAppKey(anAppsRequest(theWebsite, map[string]string{"Origin": "https://evil.example"}), "", theWebsite); err == nil {
 		t.Fatal("a web page was given an ask")
 	}
-	if _, err := iw.org.beginInstalledAppKey(anAppsRequest("some-other-app", nil), "", "the-website"); err == nil {
+	if _, err := iw.org.beginInstalledAppKey(anAppsRequest("some-other-app", nil), "", theWebsite); err == nil {
 		t.Fatal("another app was given an ask for this asset")
 	}
 	var last error
 	for i := 0; i < installedAppAsksPerAsset+1; i++ {
-		_, last = iw.org.beginInstalledAppKey(anAppsRequest("the-website", nil), "", "the-website")
+		_, last = iw.org.beginInstalledAppKey(anAppsRequest(theWebsite, nil), "", theWebsite)
 	}
 	if last == nil {
 		t.Fatal("an app held more asks open than the cap")
@@ -609,7 +609,7 @@ func TestAnInstalledAppsAttestationIsFreshAndItsKeySignsEachSignIn(t *testing.T)
 // verifier is given is not the challenge the app holds.
 func TestATPMSignInIsGivenTheCoresSecretCredentialKey(t *testing.T) {
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
-	a, _, _ := iw.org.assetHandler.Store.GetAsset("the-website")
+	a, _, _ := iw.org.assetHandler.Store.GetAsset(theWebsite)
 	a.InstalledApp.TPMKeys = true
 	_ = iw.org.assetHandler.Store.UpsertAsset(a)
 	// A real TPM proof names the issuer of its chip's endorsement key and its class.
@@ -622,14 +622,14 @@ func TestATPMSignInIsGivenTheCoresSecretCredentialKey(t *testing.T) {
 		return inner(ev, ch, credKey, now, allowVirtual)
 	}
 	p := iw.proof()
-	if _, err := iw.start(anAppsRequest("the-website", nil), "the-website", p); err != nil {
+	if _, err := iw.start(anAppsRequest(theWebsite, nil), theWebsite, p); err != nil {
 		t.Fatal(err)
 	}
 	if len(gotKey) < secureenclave.TPMCredentialKeyLen || bytes.Equal(gotKey, gotChallenge) || bytes.Equal(gotKey, iw.asked) {
 		t.Fatal("the TPM check was not given a secret key of the core's own")
 	}
 	// What the app was told is the challenge and the ask's name, nothing else.
-	ask, _ := iw.org.beginInstalledAppKey(anAppsRequest("the-website", nil), "", "the-website")
+	ask, _ := iw.org.beginInstalledAppKey(anAppsRequest(theWebsite, nil), "", theWebsite)
 	raw, _ := json.Marshal(ask)
 	if bytes.Contains(raw, []byte("credential")) {
 		t.Fatalf("the ask hands the app something about the credential key: %s", raw)
@@ -640,23 +640,23 @@ func TestATPMSignInIsGivenTheCoresSecretCredentialKey(t *testing.T) {
 func TestALiveAppKeyGrantIsNotReplacedByAnotherPerson(t *testing.T) {
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
 	iw.signedIn(t)
-	owner, _ := iw.org.browserKeys().Whose("the-website", iw.key, time.Now())
+	owner, _ := iw.org.browserKeys().Whose(theWebsite, iw.key, time.Now())
 	fact := installedAppFact{Platform: "android", Level: "tee", Proved: time.Now()}
 
-	if err := iw.org.browserKeys().RecordAppKey("the-website", "Esomeone-else", iw.key, time.Now(), nil, fact); !errors.Is(err, errGrantHeld) {
+	if err := iw.org.browserKeys().RecordAppKey(theWebsite, "Esomeone-else", iw.key, time.Now(), nil, fact); !errors.Is(err, errGrantHeld) {
 		t.Fatalf("another person replaced a live grant: %v", err)
 	}
-	if now, _ := iw.org.browserKeys().Whose("the-website", iw.key, time.Now()); now != owner {
+	if now, _ := iw.org.browserKeys().Whose(theWebsite, iw.key, time.Now()); now != owner {
 		t.Fatalf("the grant now speaks for %q, not %q", now, owner)
 	}
 	// The same person signing in again refreshes it, and once it ends the key may speak for someone else.
-	if err := iw.org.browserKeys().RecordAppKey("the-website", owner, iw.key, time.Now(), nil, fact); err != nil {
+	if err := iw.org.browserKeys().RecordAppKey(theWebsite, owner, iw.key, time.Now(), nil, fact); err != nil {
 		t.Fatalf("the person could not sign in again: %v", err)
 	}
-	if _, err := iw.org.browserKeys().End("the-website", iw.key, ""); err != nil {
+	if _, err := iw.org.browserKeys().End(theWebsite, iw.key, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := iw.org.browserKeys().RecordAppKey("the-website", "Esomeone-else", iw.key, time.Now(), nil, fact); err != nil {
+	if err := iw.org.browserKeys().RecordAppKey(theWebsite, "Esomeone-else", iw.key, time.Now(), nil, fact); err != nil {
 		t.Fatalf("an ended grant still held the key: %v", err)
 	}
 }
@@ -668,8 +668,8 @@ func TestAnAppleAppAttestKeySpeaksForThePersonByAnAssertion(t *testing.T) {
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
 	iw.said.Platform = "apple"
 	iw.signedIn(t)
-	person, _ := iw.org.browserKeys().Whose("the-website", iw.key, time.Now())
-	roster := keysSpeakingAt{s: iw.org, asset: "the-website"}
+	person, _ := iw.org.browserKeys().Whose(theWebsite, iw.key, time.Now())
+	roster := keysSpeakingAt{s: iw.org, asset: theWebsite}
 	id, err := iacrypto.MachineAIDForKey(elliptic.Marshal(elliptic.P256(), iw.pub.X, iw.pub.Y))
 	if err != nil {
 		t.Fatal(err)
@@ -717,7 +717,7 @@ func TestAnAppleAppAttestKeySpeaksForThePersonByAnAssertion(t *testing.T) {
 		t.Fatalf("a signer's identifier that is not its key was accepted: %v", err)
 	}
 	// The owner's program is the one asked on every use.
-	as, _, _ := iw.org.assetHandler.Store.GetAsset("the-website")
+	as, _, _ := iw.org.assetHandler.Store.GetAsset(theWebsite)
 	as.InstalledApp.AppleAppID = "TEAM123456.org.evil"
 	_ = iw.org.assetHandler.Store.UpsertAsset(as)
 	if err := check(assert(hash), nil); err == nil {
@@ -728,9 +728,9 @@ func TestAnAppleAppAttestKeySpeaksForThePersonByAnAssertion(t *testing.T) {
 // The public begin route is capped by caller, so one caller cannot stop the others ending grants.
 func TestOneCallerCannotFillTheNoncesThatEndGrants(t *testing.T) {
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
-	a, _, _ := iw.org.assetHandler.Store.GetAsset("the-website")
+	a, _, _ := iw.org.assetHandler.Store.GetAsset(theWebsite)
 	// The begin route only answers for a live grant, so there has to be one.
-	in, err := iw.start(anAppsRequest("the-website", nil), "the-website", iw.proof())
+	in, err := iw.start(anAppsRequest(theWebsite, nil), theWebsite, iw.proof())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -777,7 +777,7 @@ func TestOneCallerCannotFillTheNoncesThatEndGrants(t *testing.T) {
 // restarted since it started) is refused and nothing is kept.
 func TestACallbackWithNoProofHeldKeepsNoAppKeyGrant(t *testing.T) {
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
-	in, err := iw.start(anAppsRequest("the-website", nil), "the-website", iw.proof())
+	in, err := iw.start(anAppsRequest(theWebsite, nil), theWebsite, iw.proof())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -787,10 +787,10 @@ func TestACallbackWithNoProofHeldKeepsNoAppKeyGrant(t *testing.T) {
 	if _, err := aPersonsIdentityAgent(t).Approve(login.StartLoginRequest{SessionToken: in.Session, RPSessionURL: iw.srv.URL}); err == nil {
 		t.Fatal("an installed-app sign-in with no proof held was approved")
 	}
-	if _, ok := iw.org.browserKeys().Whose("the-website", iw.key, time.Now()); ok {
+	if _, ok := iw.org.browserKeys().Whose(theWebsite, iw.key, time.Now()); ok {
 		t.Fatal("a grant was kept for a key the core held no proof for")
 	}
-	if grants := iw.org.browserKeys().AppKeyGrants("the-website", time.Now()); len(grants) != 0 {
+	if grants := iw.org.browserKeys().AppKeyGrants(theWebsite, time.Now()); len(grants) != 0 {
 		t.Fatalf("grants held: %+v", grants)
 	}
 }
@@ -800,16 +800,16 @@ func TestACallbackWithNoProofHeldKeepsNoAppKeyGrant(t *testing.T) {
 func TestRemovingAMemberThroughTheRouteEndsTheirGrant(t *testing.T) {
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
 	iw.signedIn(t)
-	person, _ := iw.org.browserKeys().Whose("the-website", iw.key, time.Now())
+	person, _ := iw.org.browserKeys().Whose(theWebsite, iw.key, time.Now())
 	iw.org.wireAssetHandlerHooks(iw.org.assetHandler)
 	router := chi.NewRouter()
 	router.Delete("/assets/{id}/members/{aid}", iw.org.assetHandler.HandleRemoveMember)
 	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest("DELETE", "/assets/the-website/members/"+person, nil))
+	router.ServeHTTP(rec, httptest.NewRequest("DELETE", "/assets/5eb5172e000000000000000000000001/members/"+person, nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
-	if _, ok := iw.org.browserKeys().Whose("the-website", iw.key, time.Now()); ok {
+	if _, ok := iw.org.browserKeys().Whose(theWebsite, iw.key, time.Now()); ok {
 		t.Fatal("a removed member's grant is still held after the owner removed them")
 	}
 }
@@ -823,12 +823,12 @@ func TestAnAppleInstalledAppKeyIsHeldToAnAssertionAtSignIn(t *testing.T) {
 	other, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	for name, sign := range map[string]func(ask []byte) []byte{
 		"a plain signature": func(ask []byte) []byte {
-			d := sha256.Sum256(InstalledAppSignInStatement("the-website", ask, iw.key))
+			d := sha256.Sum256(InstalledAppSignInStatement(theWebsite, ask, iw.key))
 			sig, _ := ecdsa.SignASN1(rand.Reader, iw.priv, d[:])
 			return sig
 		},
 		"an assertion by another key": func(ask []byte) []byte {
-			d := sha256.Sum256(InstalledAppSignInStatement("the-website", ask, iw.key))
+			d := sha256.Sum256(InstalledAppSignInStatement(theWebsite, ask, iw.key))
 			return anAppAttestAssertion(other, "TEAM123456.org.example.portal", 3, d[:])
 		},
 		"an assertion over other words": func(ask []byte) []byte {
@@ -836,7 +836,7 @@ func TestAnAppleInstalledAppKeyIsHeldToAnAssertionAtSignIn(t *testing.T) {
 			return anAppAttestAssertion(iw.priv, "TEAM123456.org.example.portal", 3, d[:])
 		},
 		"an assertion for another program": func(ask []byte) []byte {
-			d := sha256.Sum256(InstalledAppSignInStatement("the-website", ask, iw.key))
+			d := sha256.Sum256(InstalledAppSignInStatement(theWebsite, ask, iw.key))
 			return anAppAttestAssertion(iw.priv, "TEAM123456.org.evil", 3, d[:])
 		},
 		"no signature": func([]byte) []byte { return nil },
@@ -844,14 +844,14 @@ func TestAnAppleInstalledAppKeyIsHeldToAnAssertionAtSignIn(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p := iw.proof()
 			p.KeySignature = sign(iw.asked)
-			_, err := iw.start(anAppsRequest("the-website", nil), "the-website", p)
+			_, err := iw.start(anAppsRequest(theWebsite, nil), theWebsite, p)
 			var refused *SignInRefused
 			if !errors.As(err, &refused) || !strings.Contains(refused.Reason, "did not sign this sign-in") {
 				t.Fatalf("an Apple key's sign-in with %s was not refused for it: %v", name, err)
 			}
 		})
 	}
-	if _, err := iw.start(anAppsRequest("the-website", nil), "the-website", iw.proof()); err != nil {
+	if _, err := iw.start(anAppsRequest(theWebsite, nil), theWebsite, iw.proof()); err != nil {
 		t.Fatalf("a proper assertion was refused: %v", err)
 	}
 }
@@ -861,9 +861,9 @@ func TestAnAppleInstalledAppKeyIsHeldToAnAssertionAtSignIn(t *testing.T) {
 func TestTheEndNonceCapCountsTheVisitorBehindAProxyNotTheProxy(t *testing.T) {
 	t.Setenv("TRUSTED_PROXIES", "10.0.0.1")
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
-	a, _, _ := iw.org.assetHandler.Store.GetAsset("the-website")
+	a, _, _ := iw.org.assetHandler.Store.GetAsset(theWebsite)
 	// The begin route only answers for a live grant, so there has to be one.
-	in, err := iw.start(anAppsRequest("the-website", nil), "the-website", iw.proof())
+	in, err := iw.start(anAppsRequest(theWebsite, nil), theWebsite, iw.proof())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -900,7 +900,7 @@ func TestTheEndNonceCapCountsTheVisitorBehindAProxyNotTheProxy(t *testing.T) {
 // it with the signed end the app's host already takes.
 func TestThePersonsIdentityAgentListsAnInstalledAppTheyApprovedAndEndsIt(t *testing.T) {
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
-	in, err := iw.start(anAppsRequest("the-website", nil), "the-website", iw.proof())
+	in, err := iw.start(anAppsRequest(theWebsite, nil), theWebsite, iw.proof())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -924,7 +924,7 @@ func TestThePersonsIdentityAgentListsAnInstalledAppTheyApprovedAndEndsIt(t *test
 	if len(got) != 1 || got[0].Key != iw.key {
 		t.Fatalf("the approved sign-in is not listed: %+v", got)
 	}
-	if _, ok := iw.org.browserKeys().Whose("the-website", iw.key, time.Now()); !ok {
+	if _, ok := iw.org.browserKeys().Whose(theWebsite, iw.key, time.Now()); !ok {
 		t.Fatal("the grant is not live before it is ended")
 	}
 	body, _ := json.Marshal(map[string]string{"site_aid": got[0].SiteAID, "key": got[0].Key})
@@ -933,7 +933,7 @@ func TestThePersonsIdentityAgentListsAnInstalledAppTheyApprovedAndEndsIt(t *test
 	if rec.Code != 200 {
 		t.Fatalf("ending it: %d %s", rec.Code, rec.Body.String())
 	}
-	if _, ok := iw.org.browserKeys().Whose("the-website", iw.key, time.Now()); ok {
+	if _, ok := iw.org.browserKeys().Whose(theWebsite, iw.key, time.Now()); ok {
 		t.Fatal("the grant still speaks after the person ended it from their list")
 	}
 	if len(list()) != 0 {
@@ -952,7 +952,7 @@ func TestThePersonsIdentityAgentListsAnInstalledAppTheyApprovedAndEndsIt(t *test
 // list, and the person is told it had already been ended.
 func TestEndingASignInTheOwnerAlreadyEndedDropsItFromTheListAndSaysSo(t *testing.T) {
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
-	in, err := iw.start(anAppsRequest("the-website", nil), "the-website", iw.proof())
+	in, err := iw.start(anAppsRequest(theWebsite, nil), theWebsite, iw.proof())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -960,10 +960,10 @@ func TestEndingASignInTheOwnerAlreadyEndedDropsItFromTheListAndSaysSo(t *testing
 	if _, err := person.Approve(login.StartLoginRequest{SessionToken: in.Session, RPSessionURL: iw.srv.URL}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := iw.org.browserKeys().End("the-website", iw.key, ""); err != nil {
+	if _, err := iw.org.browserKeys().End(theWebsite, iw.key, ""); err != nil {
 		t.Fatal(err)
 	}
-	a, _, _ := iw.org.assetHandler.Store.GetAsset("the-website")
+	a, _, _ := iw.org.assetHandler.Store.GetAsset(theWebsite)
 	body, _ := json.Marshal(map[string]string{"site_aid": a.PairwiseAID, "key": iw.key})
 	rec := httptest.NewRecorder()
 	person.HandleEndInstalledAppSignIn(rec, httptest.NewRequest("POST", "/x", bytes.NewReader(body)))
@@ -997,8 +997,8 @@ func TestAnInstalledAppsKeySignsAListAsItSignsAnythingElse(t *testing.T) {
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
 	iw.said.Platform = "apple"
 	iw.signedIn(t)
-	person, _ := iw.org.browserKeys().Whose("the-website", iw.key, time.Now())
-	if rec, ok := iw.org.browserKeys().Find(person, iw.key, time.Now()); !ok || rec.Asset != "the-website" {
+	person, _ := iw.org.browserKeys().Whose(theWebsite, iw.key, time.Now())
+	if rec, ok := iw.org.browserKeys().Find(person, iw.key, time.Now()); !ok || rec.Asset != theWebsite {
 		t.Fatalf("an installed app's grant, which has no lapse time, was not found for a list: %+v %v", rec, ok)
 	}
 	id, err := iacrypto.MachineAIDForKey(elliptic.Marshal(elliptic.P256(), iw.pub.X, iw.pub.Y))
@@ -1023,14 +1023,14 @@ func TestAnInstalledAppsKeySignsAListAsItSignsAnythingElse(t *testing.T) {
 	if err := check(assertion); err != nil {
 		t.Fatalf("an App Attest assertion over a list was refused: %v", err)
 	}
-	if found.Asset != "the-website" {
+	if found.Asset != theWebsite {
 		t.Fatalf("the list was read at %q, want the asset the key signed in to", found.Asset)
 	}
 	plain, _ := ecdsa.SignASN1(rand.Reader, iw.priv, hash[:])
 	if err := check(base64.RawURLEncoding.EncodeToString(plain)); err == nil {
 		t.Fatal("a plain signature was read as an Apple key's list")
 	}
-	as, _, _ := iw.org.assetHandler.Store.GetAsset("the-website")
+	as, _, _ := iw.org.assetHandler.Store.GetAsset(theWebsite)
 	as.InstalledApp.AppleAppID = "TEAM123456.org.evil"
 	_ = iw.org.assetHandler.Store.UpsertAsset(as)
 	if err := check(assertion); err == nil {
@@ -1043,7 +1043,7 @@ func TestAnInstalledAppsKeySignsAListAsItSignsAnythingElse(t *testing.T) {
 // for the evidence, and the credential is made from the core's own secret for it.
 func TestTheCoreMakesATPMCredentialOnlyForAnAsksOwnApp(t *testing.T) {
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
-	a, _, _ := iw.org.assetHandler.Store.GetAsset("the-website")
+	a, _, _ := iw.org.assetHandler.Store.GetAsset(theWebsite)
 	a.InstalledApp.TPMKeys = true
 	_ = iw.org.assetHandler.Store.UpsertAsset(a)
 	var madeWith []byte
@@ -1053,12 +1053,12 @@ func TestTheCoreMakesATPMCredentialOnlyForAnAsksOwnApp(t *testing.T) {
 		madeWith = key
 		return &secureenclave.TPMCredential{CredentialBlob: []byte{0, 1, 2}, Secret: []byte{0, 1, 3}}, nil
 	}
-	ask, err := iw.org.beginInstalledAppKey(anAppsRequest("the-website", nil), "", "the-website")
+	ask, err := iw.org.beginInstalledAppKey(anAppsRequest(theWebsite, nil), "", theWebsite)
 	if err != nil {
 		t.Fatal(err)
 	}
 	req := TPMCredentialRequest{}
-	if _, err := iw.org.makeInstalledAppKeyCredential(anAppsRequest("the-website", nil), "", "the-website", ask.ID, req); err != nil {
+	if _, err := iw.org.makeInstalledAppKeyCredential(anAppsRequest(theWebsite, nil), "", theWebsite, ask.ID, req); err != nil {
 		t.Fatalf("the app's own ask was refused: %v", err)
 	}
 	iw.org.installedAppAskMu.Lock()
@@ -1068,25 +1068,25 @@ func TestTheCoreMakesATPMCredentialOnlyForAnAsksOwnApp(t *testing.T) {
 		t.Fatal("the credential was not made from the core's own secret for the ask")
 	}
 	// The ask is still open: the evidence spends it.
-	if _, err := iw.org.takeInstalledAppAsk(ask.ID, "the-website", time.Now()); err != nil {
+	if _, err := iw.org.takeInstalledAppAsk(ask.ID, theWebsite, time.Now()); err != nil {
 		t.Fatalf("making a credential spent the ask: %v", err)
 	}
 
 	// Another app's ask, a page, and an ask nobody issued get nothing.
-	ask, _ = iw.org.beginInstalledAppKey(anAppsRequest("the-website", nil), "", "the-website")
+	ask, _ = iw.org.beginInstalledAppKey(anAppsRequest(theWebsite, nil), "", theWebsite)
 	if _, err := iw.org.makeInstalledAppKeyCredential(anAppsRequest("some-other-app", nil), "", "some-other-app", ask.ID, req); err == nil {
 		t.Fatal("another app's ask was used to make a credential")
 	}
-	if _, err := iw.org.makeInstalledAppKeyCredential(anAppsRequest("the-website", map[string]string{"Origin": "https://evil.example"}), "", "the-website", ask.ID, req); err == nil {
+	if _, err := iw.org.makeInstalledAppKeyCredential(anAppsRequest(theWebsite, map[string]string{"Origin": "https://evil.example"}), "", theWebsite, ask.ID, req); err == nil {
 		t.Fatal("a web page got a credential")
 	}
-	if _, err := iw.org.makeInstalledAppKeyCredential(anAppsRequest("the-website", nil), "", "the-website", "no-such-ask", req); err == nil {
+	if _, err := iw.org.makeInstalledAppKeyCredential(anAppsRequest(theWebsite, nil), "", theWebsite, "no-such-ask", req); err == nil {
 		t.Fatal("an ask nobody issued got a credential")
 	}
 	// The cap.
 	var last error
 	for i := 0; i < installedAppCredentialsPerAsk+1; i++ {
-		_, last = iw.org.makeInstalledAppKeyCredential(anAppsRequest("the-website", nil), "", "the-website", ask.ID, req)
+		_, last = iw.org.makeInstalledAppKeyCredential(anAppsRequest(theWebsite, nil), "", theWebsite, ask.ID, req)
 	}
 	if last == nil {
 		t.Fatal("one ask has no limit on the credentials made for it")
@@ -1098,29 +1098,29 @@ func TestTheCoreMakesATPMCredentialOnlyForAnAsksOwnApp(t *testing.T) {
 func TestAnAppsMachineEndsItsOwnKeysGrantAndNoOneElses(t *testing.T) {
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
 	iw.signedIn(t)
-	if _, ok := iw.org.browserKeys().Whose("the-website", iw.key, time.Now()); !ok {
+	if _, ok := iw.org.browserKeys().Whose(theWebsite, iw.key, time.Now()); !ok {
 		t.Fatal("the key does not speak after its sign-in")
 	}
-	person, _ := iw.org.browserKeys().Whose("the-website", iw.key, time.Now())
-	if !iw.org.appKeyStillSpeaks("the-website", iw.key, person) || iw.org.appKeyStillSpeaks("some-other-app", iw.key, person) || iw.org.appKeyStillSpeaks("the-website", iw.key, "another") {
+	person, _ := iw.org.browserKeys().Whose(theWebsite, iw.key, time.Now())
+	if !iw.org.appKeyStillSpeaks(theWebsite, iw.key, person) || iw.org.appKeyStillSpeaks("some-other-app", iw.key, person) || iw.org.appKeyStillSpeaks(theWebsite, iw.key, "another") {
 		t.Fatal("a key speaks for its own person at its own app, and for no other")
 	}
 	if _, err := iw.org.endAppKey(anAppsRequest("some-other-app", nil), "some-other-app", iw.key); err != nil {
 		t.Fatal(err) // another app's own asset has nothing under this key: it ends nothing
 	}
-	if _, ok := iw.org.browserKeys().Whose("the-website", iw.key, time.Now()); !ok {
+	if _, ok := iw.org.browserKeys().Whose(theWebsite, iw.key, time.Now()); !ok {
 		t.Fatal("another app ended this app's key")
 	}
-	if _, err := iw.org.endAppKey(anAppsRequest("the-website", map[string]string{"Origin": "https://evil.example"}), "the-website", iw.key); err == nil {
+	if _, err := iw.org.endAppKey(anAppsRequest(theWebsite, map[string]string{"Origin": "https://evil.example"}), theWebsite, iw.key); err == nil {
 		t.Fatal("a web page's request ended an app's key")
 	}
-	if n, err := iw.org.endAppKey(anAppsRequest("the-website", nil), "the-website", iw.key); err != nil || n != 1 {
+	if n, err := iw.org.endAppKey(anAppsRequest(theWebsite, nil), theWebsite, iw.key); err != nil || n != 1 {
 		t.Fatalf("the app ending its own key: %d %v", n, err)
 	}
-	if _, ok := iw.org.browserKeys().Whose("the-website", iw.key, time.Now()); ok || iw.org.appKeyStillSpeaks("the-website", iw.key, person) {
+	if _, ok := iw.org.browserKeys().Whose(theWebsite, iw.key, time.Now()); ok || iw.org.appKeyStillSpeaks(theWebsite, iw.key, person) {
 		t.Fatal("the grant spoke after the app ended it")
 	}
-	if _, err := iw.org.endAppKey(anAppsRequest("the-website", nil), "the-website", ""); err == nil {
+	if _, err := iw.org.endAppKey(anAppsRequest(theWebsite, nil), theWebsite, ""); err == nil {
 		t.Fatal("an end that names no key was taken")
 	}
 }
@@ -1132,17 +1132,17 @@ func TestATPMKeyTheOwnerHasNotAllowedIsRefusedInPlainWordsAndAnAcceptedOneNamesI
 	iw := anInstalledAppsWorld(t, []string{"browser", "installed_app"}, nil)
 	iw.said.Platform = "tpm"
 	iw.said.EKIssuer = &secureenclave.EKIssuer{Subject: "CN=IFX-KEYID-1", SHA256: "ab", Class: secureenclave.TPMClassPhysical}
-	_, err := iw.start(anAppsRequest("the-website", nil), "the-website", iw.proof())
+	_, err := iw.start(anAppsRequest(theWebsite, nil), theWebsite, iw.proof())
 	const sentence = "This app's owner has not allowed sign-in from a Windows computer's security chip. Ask them to allow it, or sign in from a phone."
 	var refused *SignInRefused
 	if !errors.As(err, &refused) || refused.Reason != sentence {
 		t.Fatalf("refusal = %v", err)
 	}
 
-	a, _, _ := iw.org.assetHandler.Store.GetAsset("the-website")
+	a, _, _ := iw.org.assetHandler.Store.GetAsset(theWebsite)
 	a.InstalledApp.TPMKeys = true
 	_ = iw.org.assetHandler.Store.UpsertAsset(a)
-	f, err := iw.org.verifyInstalledAppKey("the-website", iw.key, iw.proof(), time.Now())
+	f, err := iw.org.verifyInstalledAppKey(theWebsite, iw.key, iw.proof(), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1162,16 +1162,16 @@ func TestACredentialIsRefusedInPlainWordsWhenTPMKeysAreNotAllowedOrTheTPMIsVirtu
 		made++
 		return nil, fmt.Errorf("%w: %w: certified by MSFT-KEYID-1", secureenclave.ErrNotAttested, secureenclave.ErrVirtualTPM)
 	}
-	ask, _ := iw.org.beginInstalledAppKey(anAppsRequest("the-website", nil), "", "the-website")
-	_, err := iw.org.makeInstalledAppKeyCredential(anAppsRequest("the-website", nil), "", "the-website", ask.ID, TPMCredentialRequest{})
+	ask, _ := iw.org.beginInstalledAppKey(anAppsRequest(theWebsite, nil), "", theWebsite)
+	_, err := iw.org.makeInstalledAppKeyCredential(anAppsRequest(theWebsite, nil), "", theWebsite, ask.ID, TPMCredentialRequest{})
 	var refused *SignInRefused
 	if !errors.As(err, &refused) || refused.Reason != errTPMKeysNotAllowed.Error() || made != 0 {
 		t.Fatalf("not allowed: %v (the TPM was asked %d times)", err, made)
 	}
-	a, _, _ := iw.org.assetHandler.Store.GetAsset("the-website")
+	a, _, _ := iw.org.assetHandler.Store.GetAsset(theWebsite)
 	a.InstalledApp.TPMKeys = true
 	_ = iw.org.assetHandler.Store.UpsertAsset(a)
-	_, err = iw.org.makeInstalledAppKeyCredential(anAppsRequest("the-website", nil), "", "the-website", ask.ID, TPMCredentialRequest{})
+	_, err = iw.org.makeInstalledAppKeyCredential(anAppsRequest(theWebsite, nil), "", theWebsite, ask.ID, TPMCredentialRequest{})
 	if !errors.As(err, &refused) || refused.Reason != errVirtualTPM.Error() || strings.Contains(refused.Reason, "MSFT") {
 		t.Fatalf("virtual: %v", err)
 	}

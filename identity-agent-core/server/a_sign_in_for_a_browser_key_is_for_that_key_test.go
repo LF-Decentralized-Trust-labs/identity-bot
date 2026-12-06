@@ -19,7 +19,7 @@ const anotherBrowserKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
 func aBrowserKeyChallenge(t *testing.T, w *aWebsiteWorld, key string) login.StartLoginRequest {
 	t.Helper()
-	token, _, code, msg := w.org.createSignedAssetChallenge("the-website", "https://portal.example", "", []string{"display_name"}, key, "", w.srv.URL, false)
+	token, _, code, msg := w.org.createSignedAssetChallenge(theWebsite, "https://portal.example", "", []string{"display_name"}, key, "", w.srv.URL, false)
 	if code != 0 {
 		t.Fatalf("no challenge for browser key %q: %d %s", key, code, msg)
 	}
@@ -104,7 +104,7 @@ func TestAnAssertionForAnotherBrowserKeyIsRefusedAtTheCallback(t *testing.T) {
 // A site does not sign a challenge naming something that is not a thumbprint.
 func TestAChallengeNamingAMalformedBrowserKeyIsNotIssued(t *testing.T) {
 	w := anOrganisationWithAWebsite(t, asset.EnrollmentPolicy{Mode: asset.EnrollmentOpen})
-	_, _, code, _ := w.org.createSignedAssetChallenge("the-website", "https://portal.example", "", nil, "not-a-thumbprint", "", w.srv.URL, false)
+	_, _, code, _ := w.org.createSignedAssetChallenge(theWebsite, "https://portal.example", "", nil, "not-a-thumbprint", "", w.srv.URL, false)
 	if code != http.StatusBadRequest {
 		t.Fatalf("code %d, want 400", code)
 	}
@@ -115,7 +115,7 @@ func TestAChallengeNamingAMalformedBrowserKeyIsNotIssued(t *testing.T) {
 func TestAnAddOnStartsASignInForABrowserKeyAndReadsItsResultWithTheSecret(t *testing.T) {
 	w := anOrganisationWithAWebsite(t, asset.EnrollmentPolicy{Mode: asset.EnrollmentOpen})
 	h := aPersonsIdentityAgent(t)
-	in, err := w.org.startBrowserKeySignIn("the-website", "https://portal.example", aBrowserKey, w.srv.URL)
+	in, err := w.org.startBrowserKeySignIn(theWebsite, "https://portal.example", aBrowserKey, w.srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestAnAddOnStartsASignInForABrowserKeyAndReadsItsResultWithTheSecret(t *tes
 		t.Fatalf("after the person approved: %+v %v", res, err)
 	}
 	// A sign-in that was not for a browser's key is not read this way, even with its secret.
-	token, _, code, msg := w.org.createSignedAssetChallenge("the-website", "https://portal.example", "", nil, "", "", w.srv.URL, false)
+	token, _, code, msg := w.org.createSignedAssetChallenge(theWebsite, "https://portal.example", "", nil, "", "", w.srv.URL, false)
 	if code != 0 {
 		t.Fatal(msg)
 	}
@@ -158,7 +158,7 @@ func TestAnAddOnStartsASignInForABrowserKeyAndReadsItsResultWithTheSecret(t *tes
 	if _, err := w.org.startBrowserKeySignIn("no-such-asset", "x", aBrowserKey, w.srv.URL); !errors.As(err, &refused) || refused.Code != http.StatusNotFound {
 		t.Fatalf("an unknown asset: %v", err)
 	}
-	if _, err := w.org.startBrowserKeySignIn("the-website", "x", "bad", w.srv.URL); !errors.As(err, &refused) || refused.Code != http.StatusBadRequest {
+	if _, err := w.org.startBrowserKeySignIn(theWebsite, "x", "bad", w.srv.URL); !errors.As(err, &refused) || refused.Code != http.StatusBadRequest {
 		t.Fatalf("a malformed key: %v", err)
 	}
 }
@@ -167,15 +167,15 @@ func TestAnAddOnStartsASignInForABrowserKeyAndReadsItsResultWithTheSecret(t *tes
 // when asked again.
 func TestAPersonRemovedFromTheRosterIsNoLongerAdmitted(t *testing.T) {
 	w := anOrganisationWithAWebsite(t, asset.EnrollmentPolicy{Mode: asset.EnrollmentOpen})
-	if ok, err := w.org.assetStillAdmits("the-website", "Epat"); err != nil || !ok {
+	if ok, err := w.org.assetStillAdmits(theWebsite, "Epat"); err != nil || !ok {
 		t.Fatalf("an open asset: %v %v", ok, err)
 	}
-	a, _, _ := w.org.assetHandler.Store.GetAsset("the-website")
+	a, _, _ := w.org.assetHandler.Store.GetAsset(theWebsite)
 	a.Policy.Mode = asset.EnrollmentInvite
 	if err := w.org.assetHandler.Store.UpsertAsset(a); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := w.org.assetStillAdmits("the-website", "Epat"); err != nil || ok {
+	if ok, err := w.org.assetStillAdmits(theWebsite, "Epat"); err != nil || ok {
 		t.Fatalf("a person on no roster of a closed asset: %v %v", ok, err)
 	}
 	if ok, _ := w.org.assetStillAdmits("no-such-asset", "Epat"); ok {
@@ -219,12 +219,12 @@ func TestAnAddOnReachesTheBrowserKeySignInThroughTheHost(t *testing.T) {
 	if res.Disclosures["display_name"] == "" {
 		t.Fatalf("the disclosure the person showed was dropped: %+v", res.Disclosures)
 	}
-	if ok, err := host.AssetStillAdmits("the-website", res.Pairwise); err != nil || !ok {
+	if ok, err := host.AssetStillAdmits(theWebsite, res.Pairwise); err != nil || !ok {
 		t.Fatalf("an open asset through the host: %v %v", ok, err)
 	}
 
 	// StartBrowserKeySignIn through the host refuses as the route does.
-	in, err := host.StartBrowserKeySignIn("the-website", "https://portal.example", aBrowserKey, w.srv.URL)
+	in, err := host.StartBrowserKeySignIn(theWebsite, "https://portal.example", aBrowserKey, w.srv.URL)
 	if err != nil || in.Session == "" || in.Collector == "" {
 		t.Fatalf("start through the host: %+v %v", in, err)
 	}
@@ -238,7 +238,7 @@ func TestAnAddOnReachesTheBrowserKeySignInThroughTheHost(t *testing.T) {
 // stores is an error, not a verified sign-in that shows nothing.
 func TestAVerifiedResultWithDisclosuresOfTheWrongTypeIsAnError(t *testing.T) {
 	w := anOrganisationWithAWebsite(t, asset.EnrollmentPolicy{Mode: asset.EnrollmentOpen})
-	in, err := w.org.startBrowserKeySignIn("the-website", "https://portal.example", aBrowserKey, w.srv.URL)
+	in, err := w.org.startBrowserKeySignIn(theWebsite, "https://portal.example", aBrowserKey, w.srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +278,7 @@ func TestAVerifiedResultWithDisclosuresOfTheWrongTypeIsAnError(t *testing.T) {
 func TestAVerifiedSignInForABrowserKeyIsKeptAsWhoseTheKeyIs(t *testing.T) {
 	w := anOrganisationWithAWebsite(t, asset.EnrollmentPolicy{Mode: asset.EnrollmentOpen})
 	h := aPersonsIdentityAgent(t)
-	if _, ok := w.org.browserKeys().Whose("the-website", aBrowserKey, time.Now()); ok {
+	if _, ok := w.org.browserKeys().Whose(theWebsite, aBrowserKey, time.Now()); ok {
 		t.Fatal("a key spoke for someone before any sign-in")
 	}
 	req := aBrowserKeyChallenge(t, w, aBrowserKey)
@@ -288,13 +288,13 @@ func TestAVerifiedSignInForABrowserKeyIsKeptAsWhoseTheKeyIs(t *testing.T) {
 	w.org.challengeMu.Lock()
 	pairwise, _ := w.org.challengeStatus[req.SessionToken]["pairwise_aid"].(string)
 	w.org.challengeMu.Unlock()
-	if who, ok := w.org.browserKeys().Whose("the-website", aBrowserKey, time.Now()); !ok || who != pairwise || pairwise == "" {
+	if who, ok := w.org.browserKeys().Whose(theWebsite, aBrowserKey, time.Now()); !ok || who != pairwise || pairwise == "" {
 		t.Fatalf("the key speaks for %q (%v), the person who signed in is %q", who, ok, pairwise)
 	}
 	if _, ok := w.org.browserKeys().Whose("another-asset", aBrowserKey, time.Now()); ok {
 		t.Fatal("the key speaks at an asset the person did not sign in to")
 	}
-	if _, ok := w.org.browserKeys().Whose("the-website", aBrowserKey, time.Now().Add(asset.DefaultSignInLifetime+time.Second)); ok {
+	if _, ok := w.org.browserKeys().Whose(theWebsite, aBrowserKey, time.Now().Add(asset.DefaultSignInLifetime+time.Second)); ok {
 		t.Fatal("the key still speaks after the sign-in's time")
 	}
 }
@@ -316,7 +316,7 @@ func TestAnAddOnAsksUntilWhenABrowserKeySpeaks(t *testing.T) {
 	person, _ := w.org.challengeStatus[req.SessionToken]["pairwise_aid"].(string)
 	w.org.challengeMu.Unlock()
 
-	until, speaks, err := host.BrowserKeySpeaksUntil("the-website", person, aBrowserKey)
+	until, speaks, err := host.BrowserKeySpeaksUntil(theWebsite, person, aBrowserKey)
 	if err != nil || !speaks {
 		t.Fatalf("the key the person approved does not speak: %v %v", speaks, err)
 	}
@@ -324,25 +324,25 @@ func TestAnAddOnAsksUntilWhenABrowserKeySpeaks(t *testing.T) {
 		t.Fatalf("the key speaks until %v, not the sign-in's %v on", until, asset.DefaultSignInLifetime)
 	}
 	for name, q := range map[string][3]string{
-		"another person": {"the-website", "Esomebody-else", aBrowserKey},
-		"another key":    {"the-website", person, anotherBrowserKey},
+		"another person": {theWebsite, "Esomebody-else", aBrowserKey},
+		"another key":    {theWebsite, person, anotherBrowserKey},
 		"another asset":  {"another-asset", person, aBrowserKey},
 	} {
 		if _, speaks, err := host.BrowserKeySpeaksUntil(q[0], q[1], q[2]); err != nil || speaks {
 			t.Fatalf("%s: speaks %v (%v)", name, speaks, err)
 		}
 	}
-	if _, _, err := host.BrowserKeySpeaksUntil("the-website", person, "not-a-thumbprint"); err == nil {
+	if _, _, err := host.BrowserKeySpeaksUntil(theWebsite, person, "not-a-thumbprint"); err == nil {
 		t.Fatal("a malformed thumbprint was answered as a no")
 	}
 
 	// Lapsed: the record's time has passed, so the key speaks no more, and the
 	// answer is the one a statement it signs would get.
 	now := time.Now()
-	if err := w.org.browserKeys().Record("the-website", person, aBrowserKey, now.Add(-time.Second), now.Add(-asset.DefaultSignInLifetime), nil); err != nil {
+	if err := w.org.browserKeys().Record(theWebsite, person, aBrowserKey, now.Add(-time.Second), now.Add(-asset.DefaultSignInLifetime), nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, speaks, _ := host.BrowserKeySpeaksUntil("the-website", person, aBrowserKey); speaks {
+	if _, speaks, _ := host.BrowserKeySpeaksUntil(theWebsite, person, aBrowserKey); speaks {
 		t.Fatal("a lapsed key still speaks to the utility app's back end")
 	}
 }
@@ -366,7 +366,7 @@ func TestASignInLastsAsLongAsTheUtilityAppsOwnerSetWithinTheCeiling(t *testing.T
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := anOrganisationWithAWebsite(t, asset.EnrollmentPolicy{Mode: asset.EnrollmentOpen})
-			a, _, err := w.org.assetHandler.Store.GetAsset("the-website")
+			a, _, err := w.org.assetHandler.Store.GetAsset(theWebsite)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -381,7 +381,7 @@ func TestASignInLastsAsLongAsTheUtilityAppsOwnerSetWithinTheCeiling(t *testing.T
 				t.Fatal(err)
 			}
 			after := time.Now()
-			rec, ok := w.org.browserKeys().Get("the-website", aBrowserKey, after)
+			rec, ok := w.org.browserKeys().Get(theWebsite, aBrowserKey, after)
 			if !ok {
 				t.Fatal("the approved key does not speak")
 			}

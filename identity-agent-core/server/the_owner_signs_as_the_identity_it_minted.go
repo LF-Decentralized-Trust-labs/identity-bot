@@ -197,7 +197,7 @@ func (s *CoreServer) handleSignAsAMachineOwner(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	seed, err := s.pairwiseSigningSeed(owner.KeyIndex)
+	seed, err := s.ownerIdentitySigningSeed(owner)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError,
 			"could not derive the key for that identity", err.Error())

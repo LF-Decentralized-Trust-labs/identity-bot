@@ -27,6 +27,11 @@ type ExportRequest struct {
 	// export without ever being told the seed phrase. Any one of them opens
 	// the archive.
 	SealToPublicKeys [][]byte
+	// SealToOwnerBytes are, beside SealToPublicKeys and in its order, the bytes
+	// of the owner identity each key belongs to, written in its slot's header
+	// (KeySlot.OwnerBytesB64); nil where a key has none. Shorter than the keys,
+	// or nil, is the same as nil for those past its end.
+	SealToOwnerBytes [][]byte
 
 	// Split, when it names holders, is what makes this archive need the words
 	// PLUS shares. Leaving it empty writes an archive of the older shape,
@@ -269,6 +274,7 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 		// slot-writing below from running.
 		manifest.KeySlots = slots
 		manifest.SlotPolicy = PolicyAND
+		manifest.FormatVersion = formatVersionFor(manifest.KeySlots)
 
 		result, err := finishArchive(manifest, ciphertext, tiers, snapshotType, req, c.DataDir)
 		seed := wordsSeedOf(req)
@@ -327,17 +333,11 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 
 	// Sealed slots — one per recipient, any of which opens the archive.
 	for i, recipientPub := range req.SealToPublicKeys {
-		ephPub, wrappedS, nonceS, err := SealBEK(recipientPub, slotSecret)
+		slot, err := sealedSlotFor(i, recipientPub, req.ownerBytesOf(i), slotSecret, manifest.SlotPolicy)
 		if err != nil {
-			return nil, fmt.Errorf("seal to recipient %d: %w", i, err)
+			return nil, err
 		}
-		manifest.KeySlots = append(manifest.KeySlots, KeySlot{
-			Type:            SlotSealedX25519,
-			Policy:          manifest.SlotPolicy,
-			WrappedBEKB64:   EncodeB64(wrappedS),
-			NonceB64:        EncodeB64(nonceS),
-			EphemeralPubB64: EncodeB64(ephPub),
-		})
+		manifest.KeySlots = append(manifest.KeySlots, slot)
 	}
 
 	// The passphrase. Under OR it is another door; under AND it is the second
@@ -393,6 +393,7 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 	}
 
 	manifest.KeySlots = append(manifest.KeySlots, req.GuardianSlots...)
+	manifest.FormatVersion = formatVersionFor(manifest.KeySlots)
 
 	// Signed by the identity itself, where only its owners can open it. Last
 	// but the writer's mark, since the signature covers the rest of the header.
@@ -634,6 +635,13 @@ func OpenArchive(data []byte, req OpenRequest) (*PayloadBundle, *Manifest, error
 				"build understands %d) — update the software and try again",
 			arch.Manifest.FormatVersion, FormatVersion)
 	}
+	// A header that carries owner bytes says version 2, so a reader built
+	// before them says to update rather than missing them. One that says less
+	// was not written by this software.
+	if arch.Manifest.FormatVersion == formatVersionOne && formatVersionFor(arch.Manifest.KeySlots) != formatVersionOne {
+		return nil, &arch.Manifest, fmt.Errorf("this backup's header carries owner bytes but says format %d, "+
+			"which never carries them, so it is not opened", arch.Manifest.FormatVersion)
+	}
 
 	// An archive whose way in is split across holders. The words open the
 	// envelope; the body needs k shares, and there is no key slot holding the
@@ -699,7 +707,7 @@ func OpenArchive(data []byte, req OpenRequest) (*PayloadBundle, *Manifest, error
 
 	// A seed opens a sealed slot with its own key or, where it owns the
 	// Identity Agent that wrote the archive, with the key of the owner identity
-	// it minted for it; both are searched once, over every sealed slot.
+	// whose bytes a slot carries; both are tried once, over every sealed slot.
 	sealPriv := req.SealPrivateKey
 	sealedTried := false
 
@@ -935,19 +943,13 @@ func theFirstFactor(req ExportRequest) (secret []byte, slots []KeySlot, err erro
 		return nil, nil, err
 	}
 	for i, recipientPub := range req.SealToPublicKeys {
-		ephPub, wrapped, nonce, serr := SealBEK(recipientPub, secret)
+		// AND, because opening this slot yields the first factor and not the
+		// archive. Anybody who reaches it still needs the shares.
+		slot, serr := sealedSlotFor(i, recipientPub, req.ownerBytesOf(i), secret, PolicyAND)
 		if serr != nil {
-			return nil, nil, fmt.Errorf("seal to recipient %d: %w", i, serr)
+			return nil, nil, serr
 		}
-		slots = append(slots, KeySlot{
-			Type: SlotSealedX25519,
-			// AND, because opening this slot yields the first factor and not
-			// the archive. Anybody who reaches it still needs the shares.
-			Policy:          PolicyAND,
-			WrappedBEKB64:   EncodeB64(wrapped),
-			NonceB64:        EncodeB64(nonce),
-			EphemeralPubB64: EncodeB64(ephPub),
-		})
+		slots = append(slots, slot)
 	}
 	return secret, slots, nil
 }
@@ -1018,4 +1020,35 @@ func markWhoWroteIt(arch *ArchiveFile, req ExportRequest, dataDir string) error 
 	// say who wrote it is what writes somebody else's files into an agent, and
 	// that is refused unless a caller deliberately accepts it.
 	return nil
+}
+
+// ownerBytesOf is the owner identity's bytes for the i-th key sealed to, or nil.
+func (req ExportRequest) ownerBytesOf(i int) []byte {
+	if i < len(req.SealToOwnerBytes) {
+		return req.SealToOwnerBytes[i]
+	}
+	return nil
+}
+
+// sealedSlotFor seals secret to recipientPub, with the owner identity's bytes
+// in the slot's header where the key has them.
+func sealedSlotFor(i int, recipientPub, ownerBytes, secret []byte, policy SlotPolicy) (KeySlot, error) {
+	if ownerBytes != nil && len(ownerBytes) != OwnerBytesLen {
+		return KeySlot{}, fmt.Errorf("the owner bytes of recipient %d are %d bytes, not %d", i, len(ownerBytes), OwnerBytesLen)
+	}
+	ephPub, wrapped, nonce, err := SealBEK(recipientPub, secret)
+	if err != nil {
+		return KeySlot{}, fmt.Errorf("seal to recipient %d: %w", i, err)
+	}
+	slot := KeySlot{
+		Type:            SlotSealedX25519,
+		Policy:          policy,
+		WrappedBEKB64:   EncodeB64(wrapped),
+		NonceB64:        EncodeB64(nonce),
+		EphemeralPubB64: EncodeB64(ephPub),
+	}
+	if ownerBytes != nil {
+		slot.OwnerBytesB64 = EncodeB64(ownerBytes)
+	}
+	return slot, nil
 }

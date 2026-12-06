@@ -223,8 +223,8 @@ func (h *Handler) HandleEnrol(w http.ResponseWriter, r *http.Request) {
 		MachineIDKind:  string(machine.Kind),
 		MachineIDValue: machine.Value,
 		MachineIDWhy:   machineWhy,
-		// No SigningIndex. That field records where an asset's key sits in the
-		// owner's derivation tree, and this asset's key is not in it at all.
+		// No KeyScheme. That field says this Identity Agent makes the asset's
+		// key from the owner's root, and this asset's key is not made there.
 		CreatedAt: now,
 		UpdatedAt: now,
 	}

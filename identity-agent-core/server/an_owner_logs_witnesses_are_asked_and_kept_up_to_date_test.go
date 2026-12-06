@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +23,10 @@ import (
 	keri "github.com/grapeid/keri-go"
 
 	"identity-agent-core/drivers"
+	"identity-agent-core/iacrypto"
+	"identity-agent-core/keyderivation"
+	"identity-agent-core/login"
+	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 	"identity-agent-core/witness"
 )
@@ -54,6 +59,19 @@ func anOwnerLogWitness(t *testing.T) *ownerLogWitness {
 			}
 			http.Error(rw, "down", http.StatusServiceUnavailable)
 			return
+		}
+		// It agrees to witness an identifier the first time it is sent its
+		// founding, as a witness an owner identity names must: an owner
+		// identity is kept only once its witness has receipted the founding.
+		if req.Method == http.MethodPost && req.URL.Path == "/witness/event" {
+			body, _ := io.ReadAll(req.Body)
+			var ev struct {
+				AID string `json:"aid"`
+			}
+			if json.Unmarshal(body, &ev) == nil && ev.AID != "" && len(w.holds(t, ev.AID)) == 0 {
+				w.peer.willWitnessFor(t, ev.AID)
+			}
+			req.Body = io.NopCloser(bytes.NewReader(body))
 		}
 		r.ServeHTTP(rw, req)
 	}))
@@ -343,16 +361,13 @@ func TestAnOwnerLogWhoseWitnessHoldsAnotherEventAtAKeptPlaceIsDuplicitous(t *tes
 }
 
 // An owner identity that names no witnesses is anchored, never confirmed
-// (ADR-087 decision 4), and nothing is queued for it.
+// (ADR-087 decision 4), and nothing is queued for it. A device makes none
+// (TestAnOwnerIdentityNeedsAWitness); one is kept here by hand to hold the
+// rule.
 func TestAnOwnerLogNamingNoWitnessesIsAnchoredAndNeverConfirmed(t *testing.T) {
-	// No witness to designate, whatever a core started earlier in this
-	// process left as the bootstrap pool.
-	prior := witness.BootstrapWitnesses
-	witness.BootstrapWitnesses = nil
-	t.Cleanup(func() { witness.BootstrapWitnesses = prior })
 	s := adoptingOwner(t)
 	s.WitnessService = aWitnessServiceFor(t, s)
-	owner := mintedOwnerOf(t, s, machineKindIndividual)
+	owner := anOwnerIdentityNamingNoWitnesses(t, s)
 	if designated, _, err := s.ownerLogWitnessing(owner); err != nil || len(designated) != 0 {
 		t.Fatalf("the owner identity names %v (%v)", designated, err)
 	}
@@ -366,6 +381,42 @@ func TestAnOwnerLogNamingNoWitnessesIsAnchoredAndNeverConfirmed(t *testing.T) {
 	if hasOwnerLogJob(s) {
 		t.Fatal("a log naming no witnesses was queued for them")
 	}
+}
+
+// anOwnerIdentityNamingNoWitnesses founds an owner identity from a recorded
+// draw, as a device does, but naming no witnesses, which a device never does,
+// and keeps it.
+func anOwnerIdentityNamingNoWitnesses(t *testing.T, s *CoreServer) string {
+	t.Helper()
+	root, err := secureenclave.LoadRootSeed(s.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drawn := bytes.Repeat([]byte{0x77}, 32)
+	if err := s.DataStore.RecordDraw(int(keyderivation.MachineOwner), drawn); err != nil {
+		t.Fatal(err)
+	}
+	k0, _ := keyderivation.Ed25519Key(root, keyderivation.MachineOwner, 0, drawn, 0)
+	k1, _ := keyderivation.Ed25519Key(root, keyderivation.MachineOwner, 0, drawn, 1)
+	seed := k0.Seed()
+	pub := iacrypto.VerkeyQB64(k0.Public().(ed25519.PublicKey))
+	nextPub := iacrypto.VerkeyQB64(k1.Public().(ed25519.PublicKey))
+	icp, err := s.KeriDriver.Incept(drivers.InceptionRequest{PublicKey: pub, NextPublicKey: nextPub,
+		Name: "an-owner-naming-no-witnesses", Sign: login.FoundingSigner(seed)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := base64.StdEncoding.DecodeString(icp.RawBytesB64)
+	sig, _ := login.SignString(string(raw), seed)
+	body, _ := json.Marshal(icp.InceptionEvent)
+	if err := s.DataStore.SaveEvent(store.EventRecord{AID: icp.AID, EventType: "icp", EventJSON: string(body),
+		PublicKey: pub, RawBytesB64: icp.RawBytesB64, CesrSignature: sig}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DataStore.RememberDrawnMachineOwnerIdentity(icp.AID, drawn, machineKindIndividual); err != nil {
+		t.Fatal(err)
+	}
+	return icp.AID
 }
 
 // A pass does not end an owner log's job on a witness that holds a log of
@@ -447,6 +498,9 @@ func TestAnEventKeptAsAPassEndsTheOwnerLogJobIsStillSent(t *testing.T) {
 func TestNoDuplicityIsRecordedOnAWitnessEventThatProvesNone(t *testing.T) {
 	w := anOwnerLogWitness(t)
 	s, owner := aWitnessedOwner(t, w)
+	// Minted while its witness is up: an owner identity is kept only once a
+	// witness holds its founding.
+	other := mintedOwnerOf(t, s, machineKindIndividual)
 	backup := backupOf(t, s)
 	w.goesDown()
 	mine, err := s.anchorInOwnerLog(owner, aMachine, 0, aMachine)
@@ -462,7 +516,6 @@ func TestNoDuplicityIsRecordedOnAWitnessEventThatProvesNone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other := mintedOwnerOf(t, s, machineKindIndividual)
 	elsewhere, err := s.anchorInOwnerLog(other, aMachine, 0, aMachine)
 	if err != nil {
 		t.Fatal(err)

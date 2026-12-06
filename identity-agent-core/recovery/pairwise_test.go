@@ -2,6 +2,7 @@ package recovery
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
 	keri "github.com/grapeid/keri-go"
@@ -13,6 +14,7 @@ import (
 
 	"identity-agent-core/backup"
 	"identity-agent-core/iacrypto"
+	"identity-agent-core/keyderivation"
 	"identity-agent-core/store"
 )
 
@@ -25,9 +27,9 @@ func TestAPairwiseKeyTheSeedDoesNotMakeIsListedNotRefused(t *testing.T) {
 	}
 	contacts := []ContactPairwiseExpectation{{
 		ContactRecord: store.ContactRecord{
-			AID:               "Econtact00000000000000000000000000001",
-			RelationshipIndex: 1,
-			Status:            "accepted",
+			AID:       "Econtact00000000000000000000000000001",
+			KeyScheme: 1, KeyBytes: bytes.Repeat([]byte{1}, 32),
+			Status: "accepted",
 		},
 		PairwisePublicKey: "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=", // a real key, and not this contact's
 	}}
@@ -44,15 +46,13 @@ func TestPairwiseMatchSucceeds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub, aid, err := DerivePairwiseAtIndex(seed, 3, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	drawn := bytes.Repeat([]byte{3}, 32)
+	pub, aid := contactIdentifierOf(t, seed, drawn)
 	contacts := []ContactPairwiseExpectation{{
 		ContactRecord: store.ContactRecord{
-			AID:               "Econtact00000000000000000000000000001",
-			RelationshipIndex: 3,
-			Status:            "accepted",
+			AID:       "Econtact00000000000000000000000000001",
+			KeyScheme: 1, KeyBytes: drawn,
+			Status: "accepted",
 		},
 		PairwisePublicKey: NormalizePublicKeyB64(pub),
 	}}
@@ -81,10 +81,10 @@ func TestAContactsOwnKeyIsNotTakenForThisIdentitysPairwiseKey(t *testing.T) {
 	}
 	contacts := []ContactPairwiseExpectation{{
 		ContactRecord: store.ContactRecord{
-			AID:               "Econtact00000000000000000000000000001",
-			PublicKey:         "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
-			RelationshipIndex: 1,
-			Status:            "accepted",
+			AID:       "Econtact00000000000000000000000000001",
+			PublicKey: "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+			KeyScheme: 1, KeyBytes: bytes.Repeat([]byte{1}, 32),
+			Status: "accepted",
 		},
 	}}
 	report, err := VerifyPairwiseContacts(seed, contacts)
@@ -136,33 +136,59 @@ func TestAKeyStartingWithBComparesEqualToItself(t *testing.T) {
 	}
 }
 
-// A contact's pairwise identity is minted from the keys the root seed derives
-// at its relationship index, so the seed and the index the archive records
-// make that identifier again, and the check passes. At another index they make
-// another identifier, and the contact is listed as not reproduced.
+// contactIdentifierOf is the key and identifier of the pairwise identity the
+// root makes with a contact from drawn (purpose 1), as a contact's is minted.
+func contactIdentifierOf(t *testing.T, root, drawn []byte) (ed25519.PublicKey, string) {
+	t.Helper()
+	k0, err := keyderivation.Ed25519Key(root, keyderivation.Contact, 0, drawn, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k1, _ := keyderivation.Ed25519Key(root, keyderivation.Contact, 0, drawn, 1)
+	pq1, err := keyderivation.DerivePostQuantumKey(root, keyderivation.Contact, 0, drawn, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := k0.Public().(ed25519.PublicKey)
+	built, err := iacrypto.BuildEd25519Inception(pub, k1.Public().(ed25519.PublicKey), pq1.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pub, built.AID
+}
+
+// A contact's pairwise identity is minted from the keys the root seed and the
+// contact's 32 bytes make, so the seed and the bytes the archive records make
+// that identifier again, and the check passes. With other bytes they make
+// another identifier, and the contact is listed as not reproduced. A contact
+// whose identifier is of any other key scheme is listed too, and never
+// derived.
 func TestTheRootSeedMakesEachPairwiseIdentityAgain(t *testing.T) {
 	seed, err := backup.MnemonicToBIP39Seed(testMnemonic, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	minted, err := relationshipIdentifierAt(seed, 4)
-	if err != nil {
-		t.Fatal(err)
-	}
-	contact := func(index int) []ContactPairwiseExpectation {
+	mine := bytes.Repeat([]byte{4}, 32)
+	_, minted := contactIdentifierOf(t, seed, mine)
+	contact := func(scheme int, drawn []byte) []ContactPairwiseExpectation {
 		return []ContactPairwiseExpectation{{ContactRecord: store.ContactRecord{
-			AID: "Econtact00000000000000000000000000001", RelationshipAID: minted, RelationshipIndex: index,
+			AID: "Econtact00000000000000000000000000001", RelationshipAID: minted, KeyScheme: scheme, KeyBytes: drawn,
 		}}}
 	}
-	report, err := VerifyPairwiseContacts(seed, contact(4))
+	report, err := VerifyPairwiseContacts(seed, contact(1, mine))
 	if err != nil || len(report.Checked) != 1 || report.Checked[0].PairwiseAID != minted ||
 		len(report.NotChecked)+len(report.NotReproduced) != 0 {
 		t.Fatalf("a good contact: %+v %v", report, err)
 	}
-	report, err = VerifyPairwiseContacts(seed, contact(5))
+	report, err = VerifyPairwiseContacts(seed, contact(1, bytes.Repeat([]byte{5}, 32)))
 	if err != nil || len(report.Checked) != 0 || len(report.NotReproduced) != 1 ||
-		!strings.Contains(report.NotReproduced[0].Reason, "index 5") {
-		t.Fatalf("a contact at the wrong index was not listed: %+v %v", report, err)
+		!strings.Contains(report.NotReproduced[0].Reason, "do not belong together") {
+		t.Fatalf("a contact with other bytes was not listed: %+v %v", report, err)
+	}
+	report, err = VerifyPairwiseContacts(seed, contact(0, nil))
+	if err != nil || len(report.Checked) != 0 || len(report.NotReproduced) != 1 ||
+		!strings.Contains(report.NotReproduced[0].Reason, "key scheme 0") {
+		t.Fatalf("a contact of another key scheme was not listed: %+v %v", report, err)
 	}
 }
 

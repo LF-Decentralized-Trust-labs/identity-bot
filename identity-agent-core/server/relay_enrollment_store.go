@@ -8,6 +8,7 @@ import (
 
 	"identity-agent-core/atomicfile"
 	"identity-agent-core/relay"
+	"identity-agent-core/store"
 )
 
 // Remembering the identity this agent enrolled with a relay operator.
@@ -29,15 +30,16 @@ import (
 // itself early in startup, and it mirrors that established pattern exactly.
 //
 // The signing seed is deliberately NOT stored. It is re-derived from the root
-// seed and RelationshipIndex on demand — the same rule login follows for its
-// per-site relationship keys — so the only secret on disk stays the root seed.
+// seed on demand — from the relay's address, or, for a relay not in its one
+// form, from random bytes kept here — so the only secret on disk stays the root
+// seed. A record made at an index before this key design is not read.
 
 // Each mode has its own enrolment, and so its own record: a public address uses
 // an enrolment identifier of its own, never the one private addresses use
 // (ADR-048 §1).
 const (
-	relayEnrollmentFileName       = "relay-enrollment.json"
-	publicRelayEnrollmentFileName = "relay-public-enrollment.json"
+	relayEnrollmentFileName       = store.PrivateRelayEnrolmentFile
+	publicRelayEnrollmentFileName = store.PublicRelayEnrolmentFile
 )
 
 // storedRelayEnrollment is what has to survive a restart for a relay's public
@@ -54,13 +56,23 @@ type storedRelayEnrollment struct {
 	// reused for another — that would present one operator's AID to another.
 	BaseURL string `json:"base_url"`
 	// AID is the pairwise enrollment identity. It is a digest of an inception
-	// event, so it cannot be re-derived from the index alone and must be stored.
+	// event, so it cannot be re-derived from the key alone and must be stored.
 	AID string `json:"aid"`
-	// RelationshipIndex is the HD index the enrollment seed derives from. It is
-	// the only way back to the signing key; without it the enrollment can never
-	// sign again. The seed itself is never stored — it is re-derived from the
-	// root seed and this index on demand.
-	RelationshipIndex int `json:"relationship_index"`
+	// Scheme says how the enrolment key is made (ADR-089 Amendment 1): always
+	// 1, the key derivation contract, at Purpose: 4 (a relay enrolment, from
+	// Context and Instance, which the words alone make again) or 1 (for a
+	// relay whose address is not in its one form, such as http in
+	// development, from the 32 random bytes in KeyBytesB64). Written always,
+	// so a record of any other scheme is refused. The seed is never stored.
+	Scheme int `json:"scheme"`
+	// Purpose, Context and Instance are a scheme 1 enrolment's: the context
+	// is "private:" or "public:" and the relay's address in its one form, as
+	// the bytes the key was made from.
+	Purpose  int    `json:"purpose,omitempty"`
+	Context  string `json:"context,omitempty"`
+	Instance uint32 `json:"instance"`
+	// KeyBytesB64 is the 32 random bytes of an enrolment made at purpose 1.
+	KeyBytesB64 string `json:"key_bytes_b64,omitempty"`
 	// PublicKey is the base64url Ed25519 verification key, which is what
 	// /public/{aid}/did.json serves.
 	PublicKey string `json:"public_key"`

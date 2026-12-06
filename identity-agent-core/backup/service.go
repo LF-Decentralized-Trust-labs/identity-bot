@@ -358,7 +358,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 	// Recipients configured once, at pairing, are what let a scheduled backup
 	// run unattended: nobody is present to type a phrase at 3am, and an agent
 	// that had to store one to keep working would defeat the point.
-	sealTo, err := s.sealRecipients()
+	sealTo, sealOwnerBytes, err := s.sealRecipientsWithOwnerBytes()
 	if err != nil {
 		recordFailure(opts.Tiers, err, time.Since(start))
 		return nil, err
@@ -425,6 +425,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		ExternalPointers:     pointers,
 		DeltaStateDigestQB64: chainDigest,
 		SealToPublicKeys:     sealTo,
+		SealToOwnerBytes:     sealOwnerBytes,
 		ArchiveSigner:        s.archiveSignerFor(sealTo),
 		// Who holds a share, as this identity chose. A scheduled backup runs
 		// with nobody present, so the stored choice is the only way it reaches
@@ -546,22 +547,40 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 // produce an archive the owner believes they can open and cannot, and that is
 // only discovered on the day it matters.
 func (s *Service) sealRecipients() ([][]byte, error) {
+	keys, _, err := s.sealRecipientsWithOwnerBytes()
+	return keys, err
+}
+
+// sealRecipientsWithOwnerBytes is sealRecipients and, beside each key, its
+// owner identity's bytes (nil where it has none).
+func (s *Service) sealRecipientsWithOwnerBytes() ([][]byte, [][]byte, error) {
 	cfg, err := s.ConfigStore.LoadConfig()
 	if err != nil {
-		return nil, nil // no config yet is not an error; it just means no recipients
+		return nil, nil, nil // no config yet is not an error; it just means no recipients
 	}
 	var keys [][]byte
 	for i, encoded := range cfg.SealToPublicKeysB64 {
 		raw, err := DecodeB64(encoded)
 		if err != nil {
-			return nil, fmt.Errorf("recovery public key %d is not valid base64: %w", i, err)
+			return nil, nil, fmt.Errorf("recovery public key %d is not valid base64: %w", i, err)
 		}
 		if len(raw) != X25519KeyLen {
-			return nil, fmt.Errorf("recovery public key %d must be %d bytes, got %d", i, X25519KeyLen, len(raw))
+			return nil, nil, fmt.Errorf("recovery public key %d must be %d bytes, got %d", i, X25519KeyLen, len(raw))
 		}
 		keys = append(keys, raw)
 	}
-	return keys, nil
+	if err := CheckSealOwnerBytes(cfg.SealToPublicKeysB64, cfg.SealToOwnerBytesB64); err != nil {
+		return nil, nil, err
+	}
+	var ownerBytes [][]byte
+	for _, b64 := range cfg.SealToOwnerBytesB64 {
+		var b []byte
+		if b64 != "" {
+			b, _ = ReadOwnerBytes(b64)
+		}
+		ownerBytes = append(ownerBytes, b)
+	}
+	return keys, ownerBytes, nil
 }
 
 // pushToDestinations delivers the archive and reports where it actually landed.

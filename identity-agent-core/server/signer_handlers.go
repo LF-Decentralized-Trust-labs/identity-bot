@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"identity-agent-core/asset"
+	"identity-agent-core/backup"
 	"identity-agent-core/enrolsecret"
 	"identity-agent-core/login"
 
@@ -192,6 +193,11 @@ type signerRedeemRequest struct {
 	// organisation survives losing the machine it runs on. Asking for it
 	// later means a window where the answer is "it does not survive".
 	BackupSealPublicKeyB64 string `json:"backup_seal_public_key_b64,omitempty"`
+	// BackupSealOwnerBytesB64 are the 32 bytes of the owner identity
+	// BackupSealPublicKeyB64 belongs to, which the organisation writes in each
+	// archive's header so the owner's recovery words alone find the key.
+	// Sent whenever BackupSealPublicKeyB64 is.
+	BackupSealOwnerBytesB64 string `json:"backup_seal_owner_bytes_b64,omitempty"`
 	// MachineOwnerAID is the identity this owner will claim a rented
 	// machine with, minted while they were here rather than at the moment
 	// of claiming.
@@ -218,19 +224,20 @@ type signerRedeemRequest struct {
 // the owner signs.
 func (b signerRedeemRequest) acceptance(token string) SignerAcceptance {
 	return SignerAcceptance{
-		InviteToken:            token,
-		PairwiseAID:            b.PairwiseAID,
-		Name:                   b.Name,
-		PublicKey:              b.PublicKey,
-		OwnerKeys:              b.OwnerKeys,
-		VouchSig:               b.VouchSig,
-		VouchPayload:           b.VouchPayload,
-		BackupSealPublicKeyB64: b.BackupSealPublicKeyB64,
-		OOBI:                   b.OOBI,
-		MachineOwnerAID:        b.MachineOwnerAID,
-		OwnerKEL:               b.OwnerKEL,
-		OwnerSignature:         b.OwnerSignature,
-		OwnerKeySignature:      b.OwnerKeySignature,
+		InviteToken:             token,
+		PairwiseAID:             b.PairwiseAID,
+		Name:                    b.Name,
+		PublicKey:               b.PublicKey,
+		OwnerKeys:               b.OwnerKeys,
+		VouchSig:                b.VouchSig,
+		VouchPayload:            b.VouchPayload,
+		BackupSealPublicKeyB64:  b.BackupSealPublicKeyB64,
+		BackupSealOwnerBytesB64: b.BackupSealOwnerBytesB64,
+		OOBI:                    b.OOBI,
+		MachineOwnerAID:         b.MachineOwnerAID,
+		OwnerKEL:                b.OwnerKEL,
+		OwnerSignature:          b.OwnerSignature,
+		OwnerKeySignature:       b.OwnerKeySignature,
 	}
 }
 
@@ -322,6 +329,8 @@ func (s *CoreServer) handleRedeemSignerInvite(w http.ResponseWriter, r *http.Req
 		status := http.StatusInternalServerError
 		if errors.Is(err, ErrRedeemNotProven) {
 			status = http.StatusForbidden
+		} else if errors.Is(err, ErrRedeemMalformed) {
+			status = http.StatusBadRequest
 		}
 		http.Error(w, err.Error(), status)
 		return
@@ -358,7 +367,8 @@ type SignerAcceptance struct {
 	// derivation contract), which signs this redeem.
 	PublicKey string
 	OwnerKeys
-	BackupSealPublicKeyB64 string
+	BackupSealPublicKeyB64  string
+	BackupSealOwnerBytesB64 string
 	// OOBI is where the owner's key event log can be fetched. It is what lets
 	// the name they signed be shown beside them afterwards
 	// (recordWhatNamesAnOwner). Optional: without it the owner is listed by
@@ -441,6 +451,11 @@ func (s *CoreServer) AcceptFoundingSigner(a SignerAcceptance) (SignerAccepted, e
 // this core's own route does, rather than 500.
 var ErrRedeemNotProven = errors.New("the redeem does not prove control of the identity it names")
 
+// ErrRedeemMalformed marks a refusal because what the redeem sent cannot be
+// used as it is, such as owner bytes that do not go with the seal key, so the
+// route answers 400 before anything is recorded.
+var ErrRedeemMalformed = errors.New("the redeem sends something that cannot be used")
+
 func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance) (SignerAccepted, error) {
 	// PROVEN FIRST, before anything is recorded or sealed, on every path below:
 	// founding and an ownership ceremony alike record the key given here as the
@@ -448,6 +463,20 @@ func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance) (SignerAccepted, e
 	// together.
 	if err := s.verifyTheRedeemerHoldsTheIdentity(a); err != nil {
 		return SignerAccepted{}, fmt.Errorf("%w: %v", ErrRedeemNotProven, err)
+	}
+	// Owner bytes are checked before anything is sealed: bytes that do not go
+	// with the key would leave the organisation with no key to back up to.
+	// The organisation cannot check that they make the key (that needs the
+	// owner's root); they are covered by the owner's signature over the redeem,
+	// and a wrong value harms only that owner's own recovery, so the owner's
+	// word is enough here.
+	if a.BackupSealOwnerBytesB64 != "" && a.BackupSealPublicKeyB64 == "" {
+		return SignerAccepted{}, fmt.Errorf("%w: owner bytes were sent with no seal key for them to go with", ErrRedeemMalformed)
+	}
+	if a.BackupSealPublicKeyB64 != "" {
+		if err := backup.CheckOwnersSealKeys([]string{a.BackupSealPublicKeyB64}, []string{a.BackupSealOwnerBytesB64}); err != nil {
+			return SignerAccepted{}, fmt.Errorf("%w: %v", ErrRedeemMalformed, err)
+		}
 	}
 	// An invite that belongs to an ownership ceremony is collecting keys from
 	// several people; the founding path below is for the FIRST owner, where
@@ -546,7 +575,7 @@ func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance) (SignerAccepted, e
 	// organisation that cannot back up is a real problem — its signing seed
 	// exists in exactly one place and the founder has no copy of it.
 	if a.BackupSealPublicKeyB64 != "" {
-		if err := s.recordBackupSealKeys([]string{a.BackupSealPublicKeyB64}); err != nil {
+		if err := s.recordBackupSealKeys([]string{a.BackupSealPublicKeyB64}, []string{a.BackupSealOwnerBytesB64}); err != nil {
 			log.Printf("[signer] WARNING: the owner was sealed but their recovery key was refused (%v) — this organisation cannot write a backup anybody can open", err)
 		}
 	} else {

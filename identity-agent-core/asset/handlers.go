@@ -24,6 +24,12 @@ type Handler struct {
 	KeriDriver drivers.KeriEngine
 	dataDir    string
 
+	// DrawForAnID draws the random bytes of a new asset's id and records them
+	// in the table of draws first, so no two assets are made from one id
+	// (ADR-089 Amendment 1). Injected by the server; nil draws them unrecorded,
+	// for a handler made without a store.
+	DrawForAnID func(n int) ([]byte, error)
+
 	// RootAID returns the AID of the agent's root identity (the delegator for per-asset
 	// delegated inception), or "" if no root identity exists yet. Injected by the server so
 	// this package stays free of the identity store. Nil is treated as "".

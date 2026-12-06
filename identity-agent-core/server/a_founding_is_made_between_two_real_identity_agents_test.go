@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -164,9 +165,45 @@ func adoptingOwnerFrom(t *testing.T, phraseSeed []byte) *CoreServer {
 	s.EndpointService = endpoint.New(nil, 0)
 	if sq, ok := s.DataStore.(*store.SQLiteStore); ok {
 		s.WitnessService = witness.NewService(witness.NewSQLiteStore(sq.DB()), sq, eng, "desktop")
+		// As the core wires it: a read of a log this device keeps presents its
+		// inception, so a witness answers what it holds of an owner identity.
+		s.WitnessService.KeyLogOf = s.keyLogOf
 	}
 	acceptsThatBox(s)
+	// An owner identity is founded only with a witness that receipts it, so
+	// an owner's device has one, unless the test named its own. A pool an
+	// earlier test left behind, whose witnesses have closed, is not one.
+	if !aWitnessInThePoolAnswers() {
+		aBootstrapWitness(t)
+	}
 	return s
+}
+
+// aWitnessInThePoolAnswers is whether the bootstrap pool is one a test set up:
+// every witness it names is on this computer and answers. A pool a core started
+// earlier left behind names the operators' public witnesses, which a test must
+// never send anything to.
+func aWitnessInThePoolAnswers() bool {
+	if witness.BootstrapWitnesses == nil {
+		return false
+	}
+	pool := witness.BootstrapWitnesses()
+	if len(pool) == 0 {
+		return false
+	}
+	client := &http.Client{Timeout: time.Second}
+	for _, w := range pool {
+		u, err := url.Parse(w.URL)
+		if err != nil || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost" && u.Hostname() != "::1") {
+			return false
+		}
+		resp, err := client.Get(strings.TrimRight(w.URL, "/") + "/health")
+		if err != nil {
+			return false
+		}
+		resp.Body.Close()
+	}
+	return true
 }
 
 // adopt asks the owner's device to found the machine at url, as a person
