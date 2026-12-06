@@ -146,6 +146,46 @@ func TestAnIdentityAgentHoldingStateFromBeforeThisKeyDesignDoesNotStart(t *testi
 	}
 }
 
+// State made by this key design is not taken for earlier state: an Identity
+// Agent holding a current contact, owner identity, asset, URL relay
+// enrolments, witnessing key and log signer passes the check.
+func TestStateMadeByThisKeyDesignIsNotRefusedAtStart(t *testing.T) {
+	s := aFreshPersonsDevice(t)
+	sq, ok := s.DataStore.(*store.SQLiteStore)
+	if !ok {
+		t.Skip("the store is not the SQLite store")
+	}
+	contactBytes, ownerBytes := bytes.Repeat([]byte{3}, 32), bytes.Repeat([]byte{4}, 32)
+	for _, b := range [][]byte{contactBytes, ownerBytes} {
+		if err := sq.RecordDraw(1, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := sq.GiveContactItsKey(store.ContactRecord{AID: "EPeer", RelationshipAID: "EOurs", KeyScheme: 1, KeyBytes: contactBytes}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sq.SaveContact(store.ContactRecord{AID: "EOther", Alias: "no identifier of ours"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sq.RememberDrawnMachineOwnerIdentity("EOwner", ownerBytes, "machine"); err != nil {
+		t.Fatal(err)
+	}
+	for path, body := range map[string]string{
+		filepath.Join(s.DataDir, "assets.json"):                 `{"a1":{"id":"a1","key_scheme":1},"a2":{"id":"a2","public_key":"Dheld"}}`,
+		filepath.Join(s.DataDir, relayEnrollmentFileName):       `{"base_url":"https://relay.example","aid":"ERelay","scheme":1,"purpose":4}`,
+		filepath.Join(s.DataDir, publicRelayEnrollmentFileName): `{"base_url":"https://relay.example","aid":"EPublic","scheme":1,"purpose":4}`,
+		s.witnessKeyPath(): `{"aid":"BWitness","scheme":1,"bytes_b64":"AAAA"}`,
+		filepath.Join(s.DataDir, "invocation_signer.json"): `{"aid":"ESigner","scheme":1}`,
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.stateFromBeforeThisKeyDesign(); err != nil {
+		t.Fatalf("state made by this key design was refused: %v", err)
+	}
+}
+
 // A relay enrolment recorded at an index is not replaced by a new one, which
 // would give the Identity Agent another address at the relay without a word to
 // anybody holding the old one.

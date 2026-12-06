@@ -1874,6 +1874,8 @@ func (s *Service) restoreAContact(c store.ContactRecord) error {
 			return s.Store.GiveContactItsKey(c)
 		}
 	}
-	c.KeyScheme, c.KeyBytes = 0, nil
+	// The rest of the contact, saved around whatever identifier of ours the
+	// row already holds: a save never writes one (store.SaveContact).
+	c.RelationshipAID, c.KeyScheme, c.KeyBytes = "", 0, nil
 	return s.Store.SaveContact(c)
 }

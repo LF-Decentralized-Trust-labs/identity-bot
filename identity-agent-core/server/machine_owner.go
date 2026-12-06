@@ -157,6 +157,10 @@ func (s *CoreServer) mintAMachineOwnerIdentity(name, kind string) (aid, oobi str
 	// unable to prove itself — and the machine correctly refusing its own
 	// owner, permanently, with no way back.
 	if err := s.persistPairwiseKEL(aid); err != nil {
+		// Never handed out, so not kept either.
+		if ferr := s.DataStore.ForgetOwnerIdentityNeverHandedOut(aid); ferr != nil {
+			log.Printf("[owner] %s was never handed out, and could not be forgotten: %v", aid, ferr)
+		}
 		return "", "", fmt.Errorf("could not record this identity's key log, without which "+
 			"it could not prove itself to the machine later: %w", err)
 	}
