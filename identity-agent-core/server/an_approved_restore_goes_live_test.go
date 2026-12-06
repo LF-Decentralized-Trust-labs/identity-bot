@@ -160,7 +160,7 @@ func TestAStrangerNamingSomebodyElsesIdentityIsRefused(t *testing.T) {
 		t.Fatal(rerr)
 	}
 	x, _, _ := stranger.DataStore.MachineOwnerIdentity(xs)
-	look := &restoreLook{origin: w.freshSrv.URL, offer: *offer, manifest: *m, owner: x,
+	look := &restoreLook{url: w.freshSrv.URL, offer: *offer, manifest: *m, owner: x,
 		contentKey: make([]byte, 32), witnessed: backupPlace(m.KelSN, m.KelSAID)}
 	look.offer.nonce = nonce
 	body, err := stranger.sealAndSign(look)
@@ -179,3 +179,69 @@ func TestAStrangerNamingSomebodyElsesIdentityIsRefused(t *testing.T) {
 }
 
 func backupPlace(sn, said string) backup.KeyLogPlace { return backup.KeyLogPlace{SN: sn, SAID: said} }
+
+// A stranger who somehow holds the backup's content key is still not its
+// owner. The machine was told to expect the stranger's owner identity, the
+// stranger seals the real content key and signs, so the machine opens the
+// backup; it then reads the identity's key log, which names another owner, and
+// refuses not_owned, holding nothing (ADR-034 Amendment 3 item 2).
+func TestAStrangerHoldingTheContentKeyIsStillNotTheOwner(t *testing.T) {
+	w := aCheckOfABackup(t)
+	w.founded.srv.Close()
+	stranger, _ := ownerFromThePhrase(t)
+	stranger.localOwnerSecret = testOwnerSecret
+	acceptsThatBox(stranger)
+	stranger.MinimumTCB = w.owner.MinimumTCB
+
+	// The real owner's device opens the content key, and the exchange is
+	// cancelled before anything is approved.
+	w.told(t, store.ExchangeKindRestoreIdentity)
+	code, id := w.begun(t)
+	st, consent := w.looked(t, code)
+	if st != http.StatusOK {
+		t.Fatalf("the owner's device: %d %v", st, consent)
+	}
+	held, ok := w.owner.restoreLooks().Load(consent["look_id"].(string))
+	if !ok {
+		t.Fatal("the owner's device kept no look")
+	}
+	contentKey := append([]byte(nil), held.(*restoreLook).contentKey...)
+	callRestore(t, w.fresh.buildRouter(), httptest.NewRequest("POST", "/api/restore/cancel",
+		strings.NewReader(jsonOf(map[string]string{"claim_token": "tok-check", "exchange_id": id}))))
+	resetExpectedClaimForTest()
+
+	xs, _, err := stranger.mintAnIdentityToClaimAMachineWith(machineKindOrganisation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	callRestore(t, w.fresh.buildRouter(), httptest.NewRequest("POST", "/api/provisioning/expect",
+		strings.NewReader(jsonOf(map[string]string{"claim_token": "tok-check", "owner_aid": xs,
+			"expect": store.ExchangeKindRestoreIdentity, "identifier": w.aid, "origin": w.freshSrv.URL}))))
+	_, id = w.begun(t)
+	nonce := randomB64url()
+	offer, err := fetchRestoreOffer(w.freshSrv.URL, id, nonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _, rerr := judgeTheOffer(*offer, time.Now())
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	x, _, _ := stranger.DataStore.MachineOwnerIdentity(xs)
+	look := &restoreLook{url: w.freshSrv.URL, offer: *offer, manifest: *m, owner: x,
+		contentKey: contentKey, witnessed: backupPlace(m.KelSN, m.KelSAID)}
+	look.offer.nonce = nonce
+	body, err := stranger.sealAndSign(look)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, out := w.approve(t, body); st != http.StatusAccepted {
+		t.Fatalf("the stranger's approval was not even checked: %d %v", st, out)
+	}
+	if state, c := w.settledLive(t, id); state != restoreStateRefused || c != "not_owned" {
+		t.Fatalf("the stranger's restore ended %s (%s), want refused not_owned", state, c)
+	}
+	if id, _ := w.fresh.DataStore.GetIdentity(); id != nil {
+		t.Fatal("a stranger's approval left an identity on the machine")
+	}
+}

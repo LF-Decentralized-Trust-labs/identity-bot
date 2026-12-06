@@ -44,7 +44,7 @@ type restoreApproval struct {
 	Identifier          string `json:"identifier"`
 	KelSAID             string `json:"kel_said"`
 	KelSN               string `json:"kel_sn"`
-	MachineOrigin       string `json:"machine_origin"`
+	MachineURL          string `json:"machine_url"`
 	Measurement         string `json:"measurement"`
 	OwnerAID            string `json:"owner_aid"`
 	RestorePublicKeyB64 string `json:"restore_public_key_b64"`
@@ -101,23 +101,23 @@ func restoreStatusText(code, exchangeID, identifier, nonce, state string) ([]byt
 		"nonce": nonce, "role": restoreRoleStatus, "state": state})
 }
 
-// restoreCode is the device code a carrier shows: the machine's origin and the
+// restoreCode is the device code a carrier shows: the machine's URL and the
 // exchange, in the protocol's neutral scheme (ADR-041).
-func restoreCode(origin, exchangeID string) string {
-	return "identity-agent://restore?at=" + url.QueryEscape(origin) + "&x=" + url.QueryEscape(exchangeID)
+func restoreCode(machineURL, exchangeID string) string {
+	return "identity-agent://restore?at=" + url.QueryEscape(machineURL) + "&x=" + url.QueryEscape(exchangeID)
 }
 
 // readRestoreCode reads a device code back.
-func readRestoreCode(code string) (origin, exchangeID string, err error) {
+func readRestoreCode(code string) (machineURL, exchangeID string, err error) {
 	u, err := url.Parse(strings.TrimSpace(code))
 	if err != nil || u.Scheme != "identity-agent" || u.Host != "restore" {
 		return "", "", fmt.Errorf("this is not a restore code")
 	}
-	origin, exchangeID = u.Query().Get("at"), u.Query().Get("x")
-	if origin == "" || exchangeID == "" || !isAnOrigin(origin) {
-		return "", "", fmt.Errorf("a restore code names the machine's origin and the exchange")
+	machineURL, exchangeID = u.Query().Get("at"), u.Query().Get("x")
+	if machineURL == "" || exchangeID == "" || !isAMachineURL(machineURL) {
+		return "", "", fmt.Errorf("a restore code names the machine's URL and the exchange")
 	}
-	return origin, exchangeID, nil
+	return machineURL, exchangeID, nil
 }
 
 // isAnOrigin is scheme, host and port as RFC 6454 serialises one: no path,
@@ -126,4 +126,38 @@ func isAnOrigin(s string) bool {
 	u, err := url.Parse(s)
 	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" &&
 		u.Path == "" && u.RawQuery == "" && u.Fragment == "" && u.User == nil && !strings.HasSuffix(s, "/")
+}
+
+// isAMachinePath is the path a machine is served under, beneath an origin
+// several machines may share: one or more segments, each "/" and then
+// letters, digits, "-", "_", "." or "~", not "." or "..", with no trailing
+// slash. Empty is no path.
+func isAMachinePath(p string) bool {
+	if p == "" {
+		return true
+	}
+	if !strings.HasPrefix(p, "/") {
+		return false
+	}
+	for _, seg := range strings.Split(p[1:], "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+		for _, c := range seg {
+			if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || strings.ContainsRune("-_.~", c)) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// isAMachineURL is where a machine's restore routes are reached: an origin,
+// then the path the machine is served under, if any (ADR-034 Amendment 4).
+func isAMachineURL(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil || u.RawQuery != "" || u.Fragment != "" || u.RawPath != "" || strings.HasSuffix(s, "?") || strings.HasSuffix(s, "#") {
+		return false
+	}
+	return isAnOrigin(strings.TrimSuffix(s, u.Path)) && isAMachinePath(u.Path)
 }

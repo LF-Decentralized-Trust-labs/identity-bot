@@ -96,7 +96,7 @@ type machineValuesJSON struct {
 	Kind                string   `json:"kind"`
 	ExchangeID          string   `json:"exchange_id"`
 	ExpiresAt           string   `json:"expires_at"`
-	Origin              string   `json:"machine_origin"`
+	URL                 string   `json:"machine_url"`
 	RestorePublicKeyB64 string   `json:"restore_public_key_b64"`
 	BackupSigningKey    string   `json:"backup_signing_key"`
 	HeaderDigest        string   `json:"header_digest"`
@@ -110,7 +110,7 @@ type machineValuesJSON struct {
 }
 
 func (m machineValuesJSON) values() machineValues {
-	return machineValues{Kind: m.Kind, ExchangeID: m.ExchangeID, ExpiresAt: m.ExpiresAt, Origin: m.Origin,
+	return machineValues{Kind: m.Kind, ExchangeID: m.ExchangeID, ExpiresAt: m.ExpiresAt, URL: m.URL,
 		RestorePublicKeyB64: m.RestorePublicKeyB64, BackupSigningKey: m.BackupSigningKey, HeaderDigest: m.HeaderDigest,
 		CiphertextDigest: m.CiphertextDigest, Identifier: m.Identifier, KelSN: m.KelSN, KelSAID: m.KelSAID,
 		Measurement: m.Measurement, ExpectedOwner: m.ExpectedOwner, Nonces: m.Nonces}
@@ -143,7 +143,7 @@ func computeRecoveryExchangeVectors() (rxVectors, error) {
 	var v rxVectors
 	v.About = "The restore exchange's texts and bindings (ADR-029 Amendment 6, contracts/recovery/recovery-exchange.md). " +
 		"Texts are in the one form of contracts/founding/founding-exchange.md. restore_binding: Blake3-256 over IA-BOX-RESTORE-V1 then " +
-		"exchange_id, purpose, machine_origin, restore_public_key_b64, backup_signing_key, header_digest, expires_at, each preceded by its " +
+		"exchange_id, purpose, machine_url, restore_public_key_b64, backup_signing_key, header_digest, expires_at, each preceded by its " +
 		"length in four bytes big-endian, unpadded base64url; report data is Blake3-256 of 'IA-SNP-BIND-V1' LF binding LF nonce, then 32 zero " +
 		"bytes; the match number is the binding's first four bytes, big-endian, modulo 1000000, six digits. minimum_tcb: REPORTED_TCB as " +
 		"little-endian uint64 hex, boot loader byte 0, TEE byte 1, SNP byte 6, microcode byte 7, each at or above the minimum. hpke: RFC 9180 " +
@@ -183,11 +183,11 @@ func computeRecoveryExchangeVectors() (rxVectors, error) {
 
 	exchangeID := base64.RawURLEncoding.EncodeToString(rxSeed(0x0e))
 	nonce := base64.RawURLEncoding.EncodeToString(rxSeed(0x0f))
-	origin, expires := "https://box.example:8443", "2026-12-01T09:15:00Z"
+	machineURL, expires := "https://box.example:8443/a7Qm2xVb", "2026-12-01T09:15:00Z"
 	for _, purpose := range []string{restoreRoleCheck, restoreRoleRestore} {
-		f := map[string]string{"exchange_id": exchangeID, "purpose": purpose, "machine_origin": origin,
+		f := map[string]string{"exchange_id": exchangeID, "purpose": purpose, "machine_url": machineURL,
 			"restore_public_key_b64": restoreB64, "backup_signing_key": machineKey, "header_digest": headerDigest, "expires_at": expires}
-		b, err := iacrypto.RestoreBinding(exchangeID, purpose, origin, restoreB64, machineKey, headerDigest, expires)
+		b, err := iacrypto.RestoreBinding(exchangeID, purpose, machineURL, restoreB64, machineKey, headerDigest, expires)
 		if err != nil {
 			return v, err
 		}
@@ -247,7 +247,7 @@ func computeRecoveryExchangeVectors() (rxVectors, error) {
 	approvalFor := func(role string) restoreApproval {
 		return restoreApproval{AttestationNonce: nonce, BackupSigningKey: machineKey, CiphertextDigest: header.CiphertextDigestQB64,
 			ExchangeID: exchangeID, ExpiresAt: expires, HeaderDigest: headerDigest, Identifier: header.IdentityAID,
-			KelSAID: header.KelSAID, KelSN: header.KelSN, MachineOrigin: origin, Measurement: hex.EncodeToString(bytes.Repeat([]byte{0x11}, 48)),
+			KelSAID: header.KelSAID, KelSN: header.KelSN, MachineURL: machineURL, Measurement: hex.EncodeToString(bytes.Repeat([]byte{0x11}, 48)),
 			OwnerAID: ownerAID, RestorePublicKeyB64: restoreB64, Role: role, SealedKeyDigest: digest,
 			WitnessedSAID: header.KelSAID, WitnessedSN: header.KelSN}
 	}
@@ -283,7 +283,7 @@ func computeRecoveryExchangeVectors() (rxVectors, error) {
 			string(text), sig, machineKey})
 	}
 
-	own := machineValuesJSON{Kind: restoreRoleCheck, ExchangeID: exchangeID, ExpiresAt: expires, Origin: origin,
+	own := machineValuesJSON{Kind: restoreRoleCheck, ExchangeID: exchangeID, ExpiresAt: expires, URL: machineURL,
 		RestorePublicKeyB64: restoreB64, BackupSigningKey: machineKey, HeaderDigest: headerDigest,
 		CiphertextDigest: header.CiphertextDigestQB64, Identifier: header.IdentityAID, KelSN: header.KelSN, KelSAID: header.KelSAID,
 		Measurement: hex.EncodeToString(bytes.Repeat([]byte{0x11}, 48)), ExpectedOwner: ownerAID, Nonces: []string{nonce}}
@@ -305,7 +305,7 @@ func computeRecoveryExchangeVectors() (rxVectors, error) {
 		{"another exchange", textOf(func(a *restoreApproval) { a.ExchangeID = "another" })},
 		{"another restore key", textOf(func(a *restoreApproval) { a.RestorePublicKeyB64 = "AAAA" })},
 		{"another header", textOf(func(a *restoreApproval) { a.HeaderDigest = "Eother" })},
-		{"another origin", textOf(func(a *restoreApproval) { a.MachineOrigin = "https://other.example" })},
+		{"another machine URL", textOf(func(a *restoreApproval) { a.MachineURL = "https://box.example:8443/another" })},
 		{"another measurement", textOf(func(a *restoreApproval) { a.Measurement = "00" })},
 		{"another owner identity", textOf(func(a *restoreApproval) { a.OwnerAID = "Eanother" })},
 		{"a nonce the machine did not attest", textOf(func(a *restoreApproval) { a.AttestationNonce = "unattested" })},
@@ -320,7 +320,7 @@ func computeRecoveryExchangeVectors() (rxVectors, error) {
 
 	offerOf := func(mut func(*restoreOffer, *backup.Manifest)) restoreOfferJSON {
 		h := header
-		o := restoreOffer{ExchangeID: exchangeID, Purpose: restoreRoleCheck, ExpiresAt: expires, MachineOrigin: origin,
+		o := restoreOffer{ExchangeID: exchangeID, Purpose: restoreRoleCheck, ExpiresAt: expires, MachineURL: machineURL,
 			RestorePublicKeyB64: restoreB64, BackupSigningKey: machineKey}
 		if mut != nil {
 			mut(&o, &h)
@@ -328,7 +328,7 @@ func computeRecoveryExchangeVectors() (rxVectors, error) {
 		hb, _ := json.Marshal(h)
 		o.HeaderB64 = base64.StdEncoding.EncodeToString(hb)
 		o.HeaderDigest, _ = backup.HeaderDigest(hb)
-		o.AttestationBinding, _ = iacrypto.RestoreBinding(o.ExchangeID, o.Purpose, o.MachineOrigin, o.RestorePublicKeyB64,
+		o.AttestationBinding, _ = iacrypto.RestoreBinding(o.ExchangeID, o.Purpose, o.MachineURL, o.RestorePublicKeyB64,
 			o.BackupSigningKey, o.HeaderDigest, o.ExpiresAt)
 		return restoreOfferJSON(o)
 	}
@@ -395,7 +395,7 @@ func TestRecoveryExchangeVectorsHold(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{"an honest approval": "", "not in the one form": "text_mismatch", "another exchange": "text_mismatch",
-		"another restore key": "text_mismatch", "another header": "text_mismatch", "another origin": "text_mismatch",
+		"another restore key": "text_mismatch", "another header": "text_mismatch", "another machine URL": "text_mismatch",
 		"another measurement": "text_mismatch", "another owner identity": "not_the_expected_owner",
 		"a nonce the machine did not attest": "not_the_expected_owner", "the other role": "wrong_purpose"}
 	for _, c := range got.MachineRefuse.Cases {

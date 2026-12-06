@@ -228,7 +228,8 @@ digest. Nothing is circular.
 
 **What the hardware vouches for.** The machine's report covers the `IA-BOX-RESTORE-V1` binding: the
 exchange, its purpose, the restore key, the machine's backup signing key, the header's digest, its
-expiry, and the origin at which it is reached, together with a fresh nonce from the owner's device.
+expiry, and the URL at which it is reached (its origin, then any path it is served under, ADR-034
+Amendment 4), together with a fresh nonce from the owner's device.
 The owner's device checks the report before it asks anybody anything about M or opens any slot: the
 binding, debugging off, launch settings on the device's list (the whole launch policy, and no
 migration agent named), an accepted measurement, a firmware level at or above a minimum, and last the
@@ -241,7 +242,7 @@ cannot restore.
 
 **What the owner identity signs.** One approval, by the keys X's own log puts in force and to X's
 threshold, naming every value that decides the outcome: the purpose, the exchange, its expiry, the
-machine's origin, restore key, backup signing key and measurement, the device's attestation nonce,
+machine's URL (ADR-034 Amendment 4), restore key, backup signing key and measurement, the device's attestation nonce,
 M, the archive's header and ciphertext digests and its place in M's log, X, the tip of M's log the
 device read from M's witnesses, and the sealed key's digest. The contract says which of these the
 machine supplies itself and which it takes from the approval and then checks. Approvals travel as a
@@ -249,7 +250,7 @@ list; today the machine refuses any list that is not exactly one.
 
 **What the person is shown.** Whether this is a restore that goes live or a check that wipes; which
 identity, by the name the device holds; the archive's date and age, whether M changed after it, and
-whether the device has seen a newer archive of M; where the machine is (its origin) and that its
+whether the device has seen a newer archive of M; where the machine is (its URL) and that its
 software is accepted; and the six-digit number. The number connects two screens. It does not stop a
 machine somebody else set up, which shows a matching number of its own.
 
@@ -313,7 +314,7 @@ for M, it says it cannot check, and the person must say M is stopped; it does no
 newest address M signed (Amendment 8, limit 8).
 
 **Which machine the owner meant.** The device proves the machine is genuine, runs accepted software
-on accepted firmware, and is reached at the origin the person is shown. It cannot tell one genuine
+on accepted firmware, and is reached at the URL the person is shown. It cannot tell one genuine
 machine from another: without somebody outside the exchange vouching for which machine was set up for
 this owner, the binding is the person's own knowledge of the machine and nothing more. The device says
 so in those words before the person approves. A provider's signed statement that closes this is not
@@ -338,7 +339,7 @@ signatures, which prove the same origin. Neither says anything about the new mac
 ### Consequences
 
 The owner's phrase stays on the owner's device. The content key goes only to a machine whose hardware
-vouches for the key it is sealed to, for one archive, one exchange and one origin, and only after the
+vouches for the key it is sealed to, for one archive, one exchange and one machine URL, and only after the
 device and the machine have each proved from both key logs, read from their witnesses, that X owns M.
 
 **What this protects against, and what it does not.** It protects an Identity Agent whose machine is
@@ -501,7 +502,7 @@ Each limit says which kind it is: a known fix not built yet, accepted by design,
 11. **The new archive after a restore is made on the machine,** not sent anywhere: where the machine
     backs up to is not restored and must be given again (Amendment 4). *Accepted by design.*
 12. **An address that could not be published** leaves the identity live with its old address still
-    published until it is published again; the owner's device follows the origin it approved.
+    published until it is published again; the owner's device follows the machine URL it approved.
     *Known fix, not built:* publishing again until a witness holds it.
 13. **Witnesses that do not answer for 24 hours** end the restore refused, and what its import wrote is
     put back. *Accepted by design:* the identity's history must be read before anything is restored.

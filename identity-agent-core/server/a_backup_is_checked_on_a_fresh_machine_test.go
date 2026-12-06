@@ -171,7 +171,7 @@ func TestAnOwnersDeviceChecksABackupOnAFreshMachine(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("the device refused the check: %d %v", status, consent)
 	}
-	if consent["purpose"] != restoreRoleCheck || consent["identifier"] != w.aid || consent["machine_origin"] != w.freshSrv.URL ||
+	if consent["purpose"] != restoreRoleCheck || consent["identifier"] != w.aid || consent["machine_url"] != w.freshSrv.URL ||
 		len(consent["match_number"].(string)) != 6 {
 		t.Fatalf("the consent does not say what will happen: %v", consent)
 	}

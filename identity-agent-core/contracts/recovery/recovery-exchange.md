@@ -44,6 +44,13 @@ against.
   leading zeros, as KERI writes `s`.
 - **An origin** is scheme, host and port as RFC 6454 serialises it
   (`https://box.example:8443`, no path, no trailing slash).
+- **A machine URL** is where a machine's restore routes are reached: its
+  origin, then the path it is served under where several machines share one
+  origin, or no path (`https://box.example:8443/a7Qm2xVb`). The path is one or
+  more segments, each `/` then letters, digits, `-`, `_`, `.` or `~`, never `.`
+  or `..`, with no trailing slash, query, fragment or percent-encoding
+  (ADR-034 Amendment 4). Every route below is that URL followed by the route's
+  own path.
 
 ## Limits
 
@@ -244,19 +251,19 @@ It mints nothing: the same exchange always has the same restore key. The
 machine attests at most 16 nonces for an exchange and answers a later read 429;
 an approval naming a nonce it did not attest is `not_the_expected_owner`.
 
-**What `machine_origin` proves, and what it does not.** The device fetches the
-offer itself, from that origin, with its own nonce, so a report that covers the
+**What `machine_url` proves, and what it does not.** The device fetches the
+offer itself, from that URL, with its own nonce, so a report that covers the
 binding and the nonce proves the device reached a genuine machine running
 accepted software, attested for this exchange, at that address, and that M's
 new address will be there. It does not prove who set the machine up, or that
 it is the machine the owner intended (ADR-029 Amendment 6, gap 1). The nonce
 flow needs the device to reach the machine directly, not through the carrier: a
-device that cannot reach the machine's origin cannot restore.
+device that cannot reach the machine's URL cannot restore.
 
 | Field | Value |
 |---|---|
 | `exchange_id`, `purpose`, `expires_at` | `purpose` is `restore_identity` or `backup_check`, as the machine was told |
-| `machine_origin` | the origin whoever set the machine up told it, in the expectation (ADR-034 Amendment 3); a machine told none refuses begin |
+| `machine_url` | the origin whoever set the machine up told it, followed by the path it told, if any, in the expectation (ADR-034 Amendments 3 and 4); a machine told no origin refuses begin |
 | `header_b64`, `header_digest` | the header's bytes, and their digest |
 | `restore_public_key_b64` | the X25519 restore key, 32 bytes |
 | `backup_signing_key` | the machine's Ed25519 backup signing key, as a founding offer carries it |
@@ -266,9 +273,12 @@ device that cannot reach the machine's origin cannot restore.
 ### The restore binding (`IA-BOX-RESTORE-V1`)
 
 Blake3-256 over the ASCII label `IA-BOX-RESTORE-V1`, then `exchange_id`,
-`purpose`, `machine_origin`, `restore_public_key_b64`, `backup_signing_key`,
+`purpose`, `machine_url`, `restore_public_key_b64`, `backup_signing_key`,
 `header_digest` and `expires_at`, each as its text preceded by its length in
-bytes as four bytes big-endian; written as unpadded base64url. The report's
+bytes as four bytes big-endian; written as unpadded base64url. The label is
+unchanged since the third field was the machine's origin: a machine with no
+path gives the same string, and each field's length is bound, so the URL
+needs no new label. The report's
 64-byte report data is Blake3-256 of the ASCII `IA-SNP-BIND-V1`, a line feed,
 the binding's text, a line feed and `attestation_nonce`, followed by 32 zero
 bytes.
@@ -283,9 +293,9 @@ shows a matching number of its own.
 
 ### The code the carrier shows
 
-`identity-agent://restore?at=<machine_origin, percent-encoded>&x=<exchange_id>`
-(ADR-041). The device fetches the offer from that origin and refuses an offer
-whose `machine_origin` differs (`origin_mismatch`).
+`identity-agent://restore?at=<machine_url, percent-encoded>&x=<exchange_id>`
+(ADR-041). The device fetches the offer from that URL and refuses an offer
+whose `machine_url` differs (`origin_mismatch`).
 
 ## The content key, sealed (HPKE)
 
@@ -307,11 +317,11 @@ all-zero shared secret, is `sealed_key_mismatch`.
 
 ## The approval (role `restore_identity` or `backup_check`)
 
-`{"attestation_nonce","backup_signing_key","ciphertext_digest","exchange_id","expires_at","header_digest","identifier","kel_said","kel_sn","machine_origin","measurement","owner_aid","restore_public_key_b64","role","sealed_key_digest","witnessed_said","witnessed_sn"}`
+`{"attestation_nonce","backup_signing_key","ciphertext_digest","exchange_id","expires_at","header_digest","identifier","kel_said","kel_sn","machine_url","measurement","owner_aid","restore_public_key_b64","role","sealed_key_digest","witnessed_said","witnessed_sn"}`
 
 | Field | Machine supplies its own value, and the text must equal it | Machine takes it from the approval, then checks |
 |---|---|---|
-| `backup_signing_key`, `exchange_id`, `expires_at`, `header_digest`, `machine_origin`, `restore_public_key_b64` | its offer | |
+| `backup_signing_key`, `exchange_id`, `expires_at`, `header_digest`, `machine_url`, `restore_public_key_b64` | its offer | |
 | `ciphertext_digest`, `identifier`, `kel_said`, `kel_sn` | its header (`ciphertext_digest_qb64`, `identity_aid`) | |
 | `measurement` | lowercase hex of its own report's measurement | |
 | `role` | its `purpose` | |
@@ -374,7 +384,7 @@ It stops at the first failure and releases nothing before step 9.
 
 1. **The header:** one form, eligible, ADR-029 Amendment 5's slot bound.
 2. **The offer and the machine,** before anything about M is asked of anybody:
-   the offer's `machine_origin` is the code's; `expires_at` is ahead and at most
+   the offer's `machine_url` is the code's; `expires_at` is ahead and at most
    15 minutes; the report data is the binding's with this device's fresh nonce;
    debugging is off in a production build (`debug_allowed`), and the debug
    marker is set in a development build (`launched_as_production`); the
@@ -444,14 +454,14 @@ It stops at the first failure and releases nothing before step 9.
      `passed` for it, or the owner saved it as the owners' copy, never on an
      offer alone: a forged archive dated in the future would otherwise make
      every real archive look older;
-   - where the machine is (`machine_origin`) and that its software and firmware
+   - where the machine is (`machine_url`) and that its software and firmware
      are accepted, and, for `restore_identity`, in these words or their
      equivalent: "Only continue if you set up this machine yourself just now.
      Your phone checks that the machine is genuine; it cannot tell a machine
      you rented from one somebody else rented.";
    - the six-digit number.
 9. **It seals and signs,** and posts the approval. It keeps what it approved,
-   public values only (the exchange, M, X, the origin, the attested backup
+   public values only (the exchange, M, X, the machine URL, the attested backup
    signing key, the archive's date, the measurement and whether the report was
    a development one), on its own store, so it asks what became of the exchange
    after it restarts too. On a refusal after step 3
