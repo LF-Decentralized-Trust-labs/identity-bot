@@ -521,10 +521,13 @@ func redeemAnswerStatus(answer []byte) string {
 // foundingRedeemerBook remembers, for each founding invite, the identity this
 // device agreed to it as.
 //
-// Held in memory only. If this device restarts before the answer to a redeem
-// arrives, a new scan of the same invite mints a new identity, and the desk,
-// already holding the first, refuses it as a used invite: the desk then shows
-// a new invite. The identity left unused is kept like any other.
+// Held in memory only, one entry for each founding invite this device has
+// scanned, which is a handful in its life. If this device restarts after the
+// inviting core sealed its redeem and before the answer arrived, a new scan
+// mints a new identity, and the inviting core, which answers to the first,
+// refuses it with 409 at that invite and at any other: the organisation is set
+// up again on that computer. ADR-030 Amendment 3 states this limit, and its
+// fix: keep this book in the device's store.
 type foundingRedeemerBook struct {
 	mu sync.Mutex
 	m  map[string]foundingRedeemer

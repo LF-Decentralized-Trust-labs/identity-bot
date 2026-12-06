@@ -281,13 +281,7 @@ func (s *CoreServer) mintOwnerInvite(r *http.Request, name string) (token, url s
 	orgAID := identity.AID
 	orgOOBI := fmt.Sprintf("%s/public/oobi/%s", publicURL, orgAID)
 
-	orgName := ""
-	if prof, _ := s.DataStore.GetProfile(); prof != nil {
-		orgName = prof.OrgName
-		if orgName == "" {
-			orgName = prof.FullName
-		}
-	}
+	orgName := s.theNameThisOrganisationInvitesUnder()
 
 	inv := asset.EmployeeInvite{
 		Token: genInviteToken(), Role: "Owner", IsSigner: true,

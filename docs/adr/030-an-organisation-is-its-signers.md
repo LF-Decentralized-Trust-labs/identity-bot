@@ -290,9 +290,12 @@ to expect from it, and owner requests. None of these can be read as a key event.
 
 ### A lost answer
 
-A redeem of a spent founding invite that names the identity and the key already sealed, with a
-valid proof and vouch, is answered as the first redeem was, and records nothing. Any other
-redeem of a spent invite is refused as before.
+Once a founding owner is sealed, a founding redeem that names the identity and the key already
+sealed, with a valid proof and a vouch made at that invite, is answered as the first redeem was.
+Nothing is recorded again; the founder's roster entry is written then only if the first redeem
+could not write it. Any other founding redeem is refused with 409, because the inviting core
+answers to an owner already. A refusal for the invite itself (unknown, used, or minted before the
+organisation was founded) is 400, and a redeem that does not prove control is 403, as before.
 
 ### Who confirms the history
 
@@ -324,6 +327,12 @@ Amendment 1's concession for an identity that names none does not apply to a fou
   is not migrated. Accepted by design.
 - **A failed redeem leaves an unused identity on the person's device**, as before. Accepted by
   design: it is never handed out again.
+- **A device that restarts while its founding redeem is in flight forgets which identity it agreed
+  as.** It keeps that per invite in memory only, so if the inviting core sealed the redeem and the
+  answer never arrived, a new scan mints another identity and is refused, and the organisation is
+  set up again on that computer, as for a lost device below. Known fix, not built: the device
+  keeps the identity it agreed as for each founding invite in its own store before it sends the
+  redeem.
 - **A founder whose device is lost before the machine is claimed** means setting the organisation
   up again on that computer, because nothing removes a sealed owner. Accepted by design: sealing
   once is what keeps the public redeem route from replacing an owner.

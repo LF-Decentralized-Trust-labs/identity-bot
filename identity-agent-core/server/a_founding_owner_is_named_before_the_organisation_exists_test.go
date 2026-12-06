@@ -437,7 +437,7 @@ func TestAFoundingVouchAgreesToThisOrganisationAtThisInvite(t *testing.T) {
 
 // A founder whose answer was lost redeems again: the same redeem is answered
 // as the first was and writes nothing. The same identifier with another key,
-// and another identifier, are refused as a used invite.
+// and another identifier, are refused: the founding owner has agreed already.
 func TestAFounderWhoseAnswerWasLostIsAnsweredAgain(t *testing.T) {
 	id := aPairwiseIdentityFrom(t, 65)
 	s, r := aBareDesk(t, "")
@@ -464,14 +464,14 @@ func TestAFounderWhoseAnswerWasLostIsAnsweredAgain(t *testing.T) {
 	b.PublicKey = stranger.key
 	b.VouchSig, _ = login.SignString(b.VouchPayload, stranger.seed)
 	b = resigned(t, b, stranger)
-	if rec := redeemAt(t, r, "tok", foundingBody(b)); rec.Code != http.StatusBadRequest ||
-		!strings.Contains(rec.Body.String(), "already used") {
+	if rec := redeemAt(t, r, "tok", foundingBody(b)); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "has agreed already") {
 		t.Fatalf("the founder's identifier with another key answered %d %s", rec.Code, rec.Body.String())
 	}
 	// Another identifier altogether, proving itself.
 	c := aProvenFoundingAcceptance(t, s, "tok", stranger)
-	if rec := redeemAt(t, r, "tok", foundingBody(c)); rec.Code != http.StatusBadRequest ||
-		!strings.Contains(rec.Body.String(), "already used") {
+	if rec := redeemAt(t, r, "tok", foundingBody(c)); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "has agreed already") {
 		t.Fatalf("another identifier answered %d %s", rec.Code, rec.Body.String())
 	}
 	if sealed, _ := s.sealedOwnerAuthority(); sealed == nil || sealed.AID != id.aid || sealed.PublicKey != id.key {
@@ -697,4 +697,61 @@ func aProvenFoundingAcceptance(t *testing.T, s *CoreServer, token string, id aPa
 		t.Fatal(err)
 	}
 	return a
+}
+
+// Once a founding owner is sealed, nobody else founds the organisation at
+// another invite minted before it was founded: the stranger is refused as a
+// conflict with the owner it answers to (409), never as a fault of the desk, and the
+// founder at that other invite is answered as the founder.
+func TestOnceAFounderIsSealedNoOtherFoundingInviteSealsAnybody(t *testing.T) {
+	founder := aPairwiseIdentityFrom(t, 81)
+	stranger := aPairwiseIdentityFrom(t, 82)
+	s, r := aBareDesk(t, "")
+	holdsASignerInvite(t, s, "tok1", "")
+	holdsASignerInvite(t, s, "tok2", "")
+	if rec := redeemAt(t, r, "tok1", foundingBody(aProvenFoundingAcceptance(t, s, "tok1", founder))); rec.Code != http.StatusOK {
+		t.Fatalf("the founding redeem was refused: %d %s", rec.Code, rec.Body.String())
+	}
+	rec := redeemAt(t, r, "tok2", foundingBody(aProvenFoundingAcceptance(t, s, "tok2", stranger)))
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "has agreed already") {
+		t.Fatalf("a stranger at a second founding invite was answered %d %s", rec.Code, rec.Body.String())
+	}
+	if inv, _ := s.assetHandler.Store.GetEmployeeInvite("tok2"); inv.UseCount != 0 {
+		t.Fatalf("the stranger's refused redeem spent the invite: %d uses", inv.UseCount)
+	}
+	if rec := redeemAt(t, r, "tok2", foundingBody(aProvenFoundingAcceptance(t, s, "tok2", founder))); rec.Code != http.StatusOK {
+		t.Fatalf("the founder at the second invite was answered %d %s", rec.Code, rec.Body.String())
+	}
+	if n := len(s.assetHandler.Store.ListEmployees()); n != 1 {
+		t.Fatalf("the roster holds %d rows, not the founder's one", n)
+	}
+	if sealed, _ := s.sealedOwnerAuthority(); sealed == nil || sealed.AID != founder.aid {
+		t.Fatalf("the sealed owner changed: %+v", sealed)
+	}
+}
+
+// A founder sealed whose roster row was never written (the write failed after
+// the seal and the invite was handed back) is answered as the founder when
+// they ask again, and the row is written then.
+func TestAFounderSealedWithoutARosterRowIsWrittenWhenTheyAskAgain(t *testing.T) {
+	founder := aPairwiseIdentityFrom(t, 83)
+	s, r := aBareDesk(t, "")
+	holdsASignerInvite(t, s, "tok", "")
+	a := aProvenFoundingAcceptance(t, s, "tok", founder)
+	if _, err := s.AcceptFoundingSigner(a); err != nil {
+		t.Fatalf("the founding was refused: %v", err)
+	}
+	// What the route does when the roster cannot be written after the seal.
+	if err := s.assetHandler.Store.ReleaseEmployeeInvite("tok"); err != nil {
+		t.Fatal(err)
+	}
+	if rec := redeemAt(t, r, "tok", foundingBody(a)); rec.Code != http.StatusOK {
+		t.Fatalf("the founder asking again was answered %d %s", rec.Code, rec.Body.String())
+	}
+	if _, ok := s.assetHandler.Store.GetEmployee(founder.aid); !ok {
+		t.Fatal("the founder is still not on the roster")
+	}
+	if inv, _ := s.assetHandler.Store.GetEmployeeInvite("tok"); inv.UseCount != 1 {
+		t.Fatalf("the invite is not spent: %d uses", inv.UseCount)
+	}
 }

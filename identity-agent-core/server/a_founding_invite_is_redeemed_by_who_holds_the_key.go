@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"strings"
 
 	"identity-agent-core/enrolsecret"
 	"identity-agent-core/iacrypto"
@@ -268,30 +267,23 @@ func foundingVouchText(signerAID, inviteToken, orgName, name string) []byte {
 // signed by the key the redeem already proved the identity holds. orgName is
 // the name this organisation invites under.
 func verifyTheFoundingVouch(a SignerAcceptance, orgName string) error {
-	var v struct {
-		V         string `json:"v"`
-		Action    string `json:"action"`
-		SignerAID string `json:"signer_aid"`
-		Invite    string `json:"invite"`
-		OrgName   string `json:"org_name"`
-		Name      string `json:"name"`
-	}
-	dec := json.NewDecoder(strings.NewReader(a.VouchPayload))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&v); err != nil || dec.More() {
-		return fmt.Errorf("the agreement to found the organisation cannot be read")
-	}
-	switch {
-	case v.V != "VOUCH1" || v.Action != foundingVouchAction:
-		return fmt.Errorf("the vouch is not an agreement to found an organisation")
-	case v.SignerAID != a.PairwiseAID:
-		return fmt.Errorf("the agreement to found the organisation was made by another identity than %s", a.PairwiseAID)
-	case v.Invite != enrolsecret.Digest(a.InviteToken):
-		return fmt.Errorf("the agreement to found the organisation was made at another invite")
-	case v.OrgName != orgName:
-		return fmt.Errorf("the agreement is to found an organisation named %q, and this one is named %q", v.OrgName, orgName)
-	case v.Name != a.Name:
-		return fmt.Errorf("the agreement gives another name than the redeem does")
+	// The text is checked byte for byte against the one form a founding vouch
+	// has, so no reader can take it for anything else: another key order,
+	// another case of a key, or a key given twice is refused.
+	if a.VouchPayload != string(foundingVouchText(a.PairwiseAID, a.InviteToken, orgName, a.Name)) {
+		var v struct {
+			Action  string `json:"action"`
+			OrgName string `json:"org_name"`
+		}
+		_ = json.Unmarshal([]byte(a.VouchPayload), &v)
+		switch {
+		case v.Action != foundingVouchAction:
+			return fmt.Errorf("the vouch is not an agreement to found an organisation")
+		case v.OrgName != orgName:
+			return fmt.Errorf("the agreement is to found an organisation named %q, and this one is named %q", v.OrgName, orgName)
+		}
+		return fmt.Errorf("the agreement to found the organisation is not one made by %s, at this invite, "+
+			"in the name the redeem gives", a.PairwiseAID)
 	}
 	key, err := iacrypto.KeyFromVerkeyQB64(a.PublicKey)
 	if err != nil {

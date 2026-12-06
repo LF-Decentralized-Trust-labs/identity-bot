@@ -561,8 +561,8 @@ func TestAFoundingInviteCannotReplaceAnOwnerWhoAlreadyExists(t *testing.T) {
 		t.Fatal("a founding invite replaced an owner who already existed, so anyone " +
 			"holding an unredeemed token owns this agent")
 	}
-	if errors.Is(err, ErrRedeemNotProven) || errors.Is(err, ErrRedeemMalformed) || errors.Is(err, ErrInviteNotRedeemable) {
-		t.Fatalf("refused for the proof or the invite, so the seal was never tested: %v", err)
+	if !errors.Is(err, ErrAnOwnerIsSealed) {
+		t.Fatalf("refused for something other than the sealed owner, so the seal was never tested: %v", err)
 	}
 
 	sealed, serr := s.sealedOwnerAuthority()
@@ -894,8 +894,8 @@ func TestAFoundingInviteCannotSealSomebodyTheLogNeverNamed(t *testing.T) {
 	if _, err := s.AcceptFoundingSigner(aProvenAcceptance(t, "a-token", aPairwiseIdentityFrom(t, 190))); err == nil {
 		t.Fatal("a founding invite sealed an identity the inception never named, " +
 			"taking the slot the real founder needs")
-	} else if errors.Is(err, ErrRedeemNotProven) || errors.Is(err, ErrInviteNotRedeemable) {
-		t.Fatalf("refused for the proof or the invite, so the anchor was never tested: %v", err)
+	} else if !errors.Is(err, ErrAnOwnerIsSealed) || !strings.Contains(err.Error(), "ETHEREALOWNER") {
+		t.Fatalf("refused for something other than the owner the log names, so the anchor was never tested: %v", err)
 	}
 
 	// The slot is still free, so the owner the log names can still found.

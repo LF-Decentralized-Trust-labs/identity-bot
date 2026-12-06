@@ -327,8 +327,11 @@ func (s *CoreServer) handleRedeemSignerInvite(w http.ResponseWriter, r *http.Req
 	}
 
 	// A repeat of the redeem that founded this organisation, whose answer was
-	// lost: answered as the first was, with nothing written again.
-	if !acc.Repeat {
+	// lost: answered as the first was, with nothing written again, unless the
+	// founder's roster row is missing because the first redeem could not write
+	// it after the seal.
+	_, onTheRoster := s.assetHandler.Store.GetEmployee(emp.PairwiseAID)
+	if !acc.Repeat || !onTheRoster {
 		if err := s.assetHandler.Store.UpsertEmployee(emp); err != nil {
 			_ = s.assetHandler.Store.ReleaseEmployeeInvite(token)
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -361,6 +364,8 @@ func statusOfARefusedRedeem(err error) int {
 		return http.StatusForbidden
 	case errors.Is(err, ErrRedeemMalformed), errors.Is(err, ErrInviteNotRedeemable):
 		return http.StatusBadRequest
+	case errors.Is(err, ErrAnOwnerIsSealed):
+		return http.StatusConflict
 	}
 	return http.StatusInternalServerError
 }
@@ -432,7 +437,8 @@ type SignerAccepted struct {
 	// Repeat is a redeem of the founding invite that sealed this
 	// organisation's owner, made again by that owner with the same key and a
 	// valid proof, because the first answer was lost. Nothing was recorded:
-	// the caller answers as it did the first time and writes nothing.
+	// the caller answers as it did the first time and writes nothing it
+	// already holds.
 	Repeat bool
 }
 
@@ -458,7 +464,8 @@ type SignerAccepted struct {
 // decides what the redeem must carry, so it is decided by the invite's own
 // record and never by the request, and a caller that checked or counted the
 // invite itself could let a redeem past the rules below. A caller writes its
-// roster only after this returns without error, and not for a Repeat.
+// roster only after this returns without error, and for a Repeat only if the
+// founder has no row yet.
 func (s *CoreServer) AcceptFoundingSigner(a SignerAcceptance) (SignerAccepted, error) {
 	accepted, err := s.acceptSignerAtItsInvite(a)
 	if err == nil && !accepted.Repeat {
@@ -486,6 +493,12 @@ var ErrRedeemMalformed = errors.New("the redeem sends something that cannot be u
 // core holds no such signer invite, it is used, expired or withdrawn, or it
 // was an invitation to found an organisation that has since been founded.
 var ErrInviteNotRedeemable = errors.New("the invite cannot be redeemed")
+
+// ErrAnOwnerIsSealed marks a refusal because this Identity Agent already
+// answers to an owner, or its key log names one, and a founding invite seals
+// only the first: the route answers 409. An owner joins through an ownership
+// ceremony.
+var ErrAnOwnerIsSealed = errors.New("this Identity Agent answers to an owner already")
 
 // acceptSignerAtItsInvite reads the invite a names, decides by its record what
 // the redeem must carry, spends it, and accepts the signer, handing the invite
@@ -520,15 +533,24 @@ func (s *CoreServer) acceptSignerAtItsInvite(a SignerAcceptance) (SignerAccepted
 		if err := aFoundingRedeemGivesNoOwnerKey(a); err != nil {
 			return SignerAccepted{}, fmt.Errorf("%w: %v", ErrRedeemMalformed, err)
 		}
+		// AN OWNER IS SEALED ALREADY: only the founder asking again is
+		// answered, whether or not the invite is still marked unspent. It can
+		// be, when the roster could not be written after the seal and the
+		// invite was handed back; the seal stands, so the founder's retry is
+		// still a repeat, and the invite is spent now.
+		if sealed, serr := s.sealedOwnerAuthority(); serr == nil && sealed != nil && sealed.AID != "" {
+			if !s.theFounderAsksAgain(a) {
+				return SignerAccepted{}, fmt.Errorf("%w: this organisation's founding owner has agreed already", ErrAnOwnerIsSealed)
+			}
+			_, _ = s.assetHandler.Store.ReserveEmployeeInvite(a.InviteToken, true)
+			return SignerAccepted{Repeat: true}, nil
+		}
 	}
 	// Check and spend in one locked step; handed back below if the redeem fails.
 	_, rerr := s.assetHandler.Store.ReserveEmployeeInvite(a.InviteToken, true)
 	switch {
 	case rerr == nil:
 	case errors.Is(rerr, asset.ErrInviteExhausted):
-		if founding && s.theFounderAsksAgain(a) {
-			return SignerAccepted{Repeat: true}, nil
-		}
 		return SignerAccepted{}, fmt.Errorf("%w: signer invite already used", ErrInviteNotRedeemable)
 	case errors.Is(rerr, asset.ErrInviteNotFound), errors.Is(rerr, asset.ErrInviteExpired):
 		return SignerAccepted{}, fmt.Errorf("%w: invalid signer invite", ErrInviteNotRedeemable)
@@ -554,11 +576,12 @@ func aFoundingRedeemNamesOneIdentity(a SignerAcceptance) error {
 	return nil
 }
 
-// theFounderAsksAgain is whether a redeem of the spent founding invite is the
-// founder's own redeem again, whose answer was lost: it names the identity and
-// the key already sealed, and proves them as the first did. Such a redeem is
-// answered as the first was and records nothing. A founding invite is used
-// once and sealing is once, so the owner sealed is the one that spent it.
+// theFounderAsksAgain is whether a founding redeem made once an owner is
+// sealed is the founder's own, made again because the answer was lost: it
+// names the identity and the key already sealed, and proves them, and agrees
+// at the invite it names, as the first did. Such a redeem is answered as the
+// first was and records nothing again. Sealing is once, so the owner sealed is
+// the founder.
 func (s *CoreServer) theFounderAsksAgain(a SignerAcceptance) bool {
 	sealed, err := s.sealedOwnerAuthority()
 	if err != nil || sealed == nil || sealed.AID != a.PairwiseAID || sealed.PublicKey != a.PublicKey {
@@ -658,8 +681,8 @@ func (s *CoreServer) sealTheFirstOwner(a SignerAcceptance) (SignerAccepted, erro
 	if existing, err := s.sealedOwnerAuthority(); err == nil && existing != nil &&
 		existing.AID != "" {
 		return SignerAccepted{}, fmt.Errorf(
-			"this agent already answers to an owner, so a founding invite cannot " +
-				"seal another — an owner joins through an ownership ceremony")
+			"%w: this agent already answers to an owner, so a founding invite cannot "+
+				"seal another — an owner joins through an ownership ceremony", ErrAnOwnerIsSealed)
 	}
 
 	// AND THE PUBLISHED LOG DECIDES, not only the sealed file.
@@ -686,8 +709,8 @@ func (s *CoreServer) sealTheFirstOwner(a SignerAcceptance) (SignerAccepted, erro
 		}
 		if anchored != "" && anchored != a.PairwiseAID {
 			return SignerAccepted{}, fmt.Errorf(
-				"this identity already answers to %s, so a founding invite naming "+
-					"%s cannot seal it", anchored, a.PairwiseAID)
+				"%w: this identity already answers to %s, so a founding invite naming "+
+					"%s cannot seal it", ErrAnOwnerIsSealed, anchored, a.PairwiseAID)
 		}
 	}
 
