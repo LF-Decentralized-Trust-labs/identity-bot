@@ -46,6 +46,11 @@ type signerPayload struct {
 // organisation that does not exist yet. An Ask that names any of them is
 // verified as one that exists, and a failed verification is a refusal: it
 // never falls back to the founding path.
+// errAFoundingAskNamesNoName refuses an invitation to found an organisation
+// that gives it no name: the person would agree to own nothing they could
+// recognise, and the founding vouch names what they agreed to.
+var errAFoundingAskNamesNoName = fmt.Errorf("an invitation to found an organization gives the organization's name, and this one gives none")
+
 func (p signerPayload) namesNoOrganisation() bool {
 	return p.OrgAID == "" && p.SiteAID == "" && p.OrgOOBI == "" && p.SiteOOBI == ""
 }
@@ -54,6 +59,9 @@ func (addSignerAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, erro
 	var p signerPayload
 	if err := json.Unmarshal(ctx.AskBytes, &p); err != nil || p.InviteToken == "" {
 		return GenericPreview{}, fmt.Errorf("signer Ask missing invite_token")
+	}
+	if p.namesNoOrganisation() && strings.TrimSpace(p.OrgName) == "" {
+		return GenericPreview{}, errAFoundingAskNamesNoName
 	}
 	org := p.OrgName
 	if org == "" {
@@ -75,7 +83,7 @@ func (addSignerAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, erro
 		// against, so the person is told it is the inviter's word.
 		details = append(details, PreviewDetail{
 			Label: "This organisation",
-			Value: "Does not exist yet. It is created with you as its owner, and its name is what the inviter says it will be",
+			Value: "Does not exist yet. It is created with you as its owner, and its name and picture are what the inviter says they will be",
 		})
 	}
 	details = append(details, disclosureRows(fields, profile)...)
@@ -107,6 +115,9 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 	// An invitation to found an organisation that does not exist yet. Nothing
 	// here is made from the organisation's name or identifier: there is no
 	// identifier, and a name is only the inviter's word.
+	if p.namesNoOrganisation() && strings.TrimSpace(p.OrgName) == "" {
+		return nil, errAFoundingAskNamesNoName
+	}
 	if p.namesNoOrganisation() {
 		return s.redeemAFoundingInvite(ctx, p)
 	}
@@ -301,7 +312,7 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 	if err := s.loginHandler.Store.Put(*rel); err != nil {
 		log.Printf("[sign_org] the relationship with %s could not be marked as holding an owner key: %v", p.SiteAID, err)
 	}
-	// Remembered so the inviting app can be asked, under this same key, for
+	// Remembered so the inviting Identity Agent can be asked, under this same key, for
 	// anything it publishes for this invite -- see handleWhatTheInvitingAppPublished.
 	redeemed := redeemedInvite{
 		base: ctx.Base, siteAID: p.SiteAID, siteOOBI: p.SiteOOBI, party: party.Identifier(),

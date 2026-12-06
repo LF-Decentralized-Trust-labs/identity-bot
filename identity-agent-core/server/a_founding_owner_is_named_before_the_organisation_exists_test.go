@@ -1,6 +1,8 @@
 package server
 
 import (
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -16,7 +18,10 @@ import (
 
 	"identity-agent-core/asset"
 	"identity-agent-core/backup"
+	"identity-agent-core/drivers"
 	"identity-agent-core/endpoint"
+	"identity-agent-core/iacrypto"
+	"identity-agent-core/keriengine"
 	"identity-agent-core/login"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
@@ -325,8 +330,8 @@ func inviteIsUnspentAndNothingSealed(t *testing.T, s *CoreServer, token string) 
 // What a founding redeem must be is decided by the invite's own record, and
 // every other form is refused with nothing recorded and the invite unspent.
 func TestAFoundingRedeemIsWhatTheInvitesOwnRecordSays(t *testing.T) {
-	id := aPairwiseIdentityFrom(t, 61)
-	other := aPairwiseIdentityFrom(t, 62)
+	id := aWitnessedIdentityFrom(t, 61)
+	other := aWitnessedIdentityFrom(t, 62)
 	for _, c := range []struct {
 		name     string
 		identity string // the desk's
@@ -373,7 +378,7 @@ func TestAFoundingRedeemIsWhatTheInvitesOwnRecordSays(t *testing.T) {
 // THIS invite as THIS identity. One that names anything else is refused, and
 // a founding vouch never shows a name on an owner list.
 func TestAFoundingVouchAgreesToThisOrganisationAtThisInvite(t *testing.T) {
-	id := aPairwiseIdentityFrom(t, 63)
+	id := aWitnessedIdentityFrom(t, 63)
 	for _, c := range []struct {
 		name  string
 		vouch func(s *CoreServer) []byte
@@ -382,7 +387,7 @@ func TestAFoundingVouchAgreesToThisOrganisationAtThisInvite(t *testing.T) {
 			return foundingVouchText(id.aid, "another-token", s.theNameThisOrganisationInvitesUnder(), "Sam Founder")
 		}},
 		{"another signer", func(s *CoreServer) []byte {
-			return foundingVouchText(aPairwiseIdentityFrom(t, 64).aid, "tok", s.theNameThisOrganisationInvitesUnder(), "Sam Founder")
+			return foundingVouchText(aWitnessedIdentityFrom(t, 64).aid, "tok", s.theNameThisOrganisationInvitesUnder(), "Sam Founder")
 		}},
 		{"another organisation name", func(*CoreServer) []byte {
 			return foundingVouchText(id.aid, "tok", "Somebody Else Ltd", "Sam Founder")
@@ -439,7 +444,7 @@ func TestAFoundingVouchAgreesToThisOrganisationAtThisInvite(t *testing.T) {
 // as the first was and writes nothing. The same identifier with another key,
 // and another identifier, are refused: the founding owner has agreed already.
 func TestAFounderWhoseAnswerWasLostIsAnsweredAgain(t *testing.T) {
-	id := aPairwiseIdentityFrom(t, 65)
+	id := aWitnessedIdentityFrom(t, 65)
 	s, r := aBareDesk(t, "")
 	holdsASignerInvite(t, s, "tok", "")
 	a := aProvenFoundingAcceptance(t, s, "tok", id)
@@ -459,7 +464,7 @@ func TestAFounderWhoseAnswerWasLostIsAnsweredAgain(t *testing.T) {
 	}
 
 	// The same identifier, with a key of somebody else's.
-	stranger := aPairwiseIdentityFrom(t, 66)
+	stranger := aWitnessedIdentityFrom(t, 66)
 	b := a
 	b.PublicKey = stranger.key
 	b.VouchSig, _ = login.SignString(b.VouchPayload, stranger.seed)
@@ -586,8 +591,8 @@ func TestNothingIsSignedUnderAnEmptyName(t *testing.T) {
 // A stranger who names the founder's identifier with a key of their own is
 // refused, and a desk that calls a founding a ceremony gets no ceremony.
 func TestAStrangerNamingTheFoundersIdentifierIsRefused(t *testing.T) {
-	founder := aPairwiseIdentityFrom(t, 67)
-	stranger := aPairwiseIdentityFrom(t, 68)
+	founder := aWitnessedIdentityFrom(t, 67)
+	stranger := aWitnessedIdentityFrom(t, 68)
 	s, r := aBareDesk(t, "")
 	holdsASignerInvite(t, s, "tok", "")
 	a := aProvenFoundingAcceptance(t, s, "tok", founder)
@@ -629,7 +634,7 @@ func TestAStrangerNamingTheFoundersIdentifierIsRefused(t *testing.T) {
 // Nothing the identity the black box is issued to signs can be read as a key
 // event, so none of its signatures can be offered as one.
 func TestNothingTheIdentityTheBlackBoxIsIssuedToSignsIsAKeyEvent(t *testing.T) {
-	id := aPairwiseIdentityFrom(t, 69)
+	id := aWitnessedIdentityFrom(t, 69)
 	a := SignerAcceptance{InviteToken: "tok", PairwiseAID: id.aid, MachineOwnerAID: id.aid, PublicKey: id.key}
 	prepare, err := foundingText(map[string]string{"role": prepareFoundingRole, "claimer": id.aid})
 	if err != nil {
@@ -704,8 +709,8 @@ func aProvenFoundingAcceptance(t *testing.T, s *CoreServer, token string, id aPa
 // conflict with the owner it answers to (409), never as a fault of the desk, and the
 // founder at that other invite is answered as the founder.
 func TestOnceAFounderIsSealedNoOtherFoundingInviteSealsAnybody(t *testing.T) {
-	founder := aPairwiseIdentityFrom(t, 81)
-	stranger := aPairwiseIdentityFrom(t, 82)
+	founder := aWitnessedIdentityFrom(t, 81)
+	stranger := aWitnessedIdentityFrom(t, 82)
 	s, r := aBareDesk(t, "")
 	holdsASignerInvite(t, s, "tok1", "")
 	holdsASignerInvite(t, s, "tok2", "")
@@ -734,7 +739,7 @@ func TestOnceAFounderIsSealedNoOtherFoundingInviteSealsAnybody(t *testing.T) {
 // the seal and the invite was handed back) is answered as the founder when
 // they ask again, and the row is written then.
 func TestAFounderSealedWithoutARosterRowIsWrittenWhenTheyAskAgain(t *testing.T) {
-	founder := aPairwiseIdentityFrom(t, 83)
+	founder := aWitnessedIdentityFrom(t, 83)
 	s, r := aBareDesk(t, "")
 	holdsASignerInvite(t, s, "tok", "")
 	a := aProvenFoundingAcceptance(t, s, "tok", founder)
@@ -753,5 +758,70 @@ func TestAFounderSealedWithoutARosterRowIsWrittenWhenTheyAskAgain(t *testing.T) 
 	}
 	if inv, _ := s.assetHandler.Store.GetEmployeeInvite("tok"); inv.UseCount != 1 {
 		t.Fatalf("the invite is not spent: %d uses", inv.UseCount)
+	}
+}
+
+// aWitnessedIdentityFrom is an identity made as an honest device makes the
+// identity a founding redeem is made as: its founding names a witness. The
+// witness is not one the desk can reach, so its history is asked about and
+// not confirmed, which a redeem accepts.
+func aWitnessedIdentityFrom(t *testing.T, b byte) aPairwiseIdentity {
+	t.Helper()
+	seed, nextSeed := seedOf(b), seedOf(b+100)
+	priv := ed25519.NewKeyFromSeed(seed)
+	pub := iacrypto.VerkeyQB64(priv.Public().(ed25519.PublicKey))
+	next := iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(nextSeed).Public().(ed25519.PublicKey))
+	eng := keriengine.New()
+	eng.SetEventSignature(func(_, key string, raw []byte) (string, error) {
+		if key != pub {
+			return "", errors.New("not this identity's key")
+		}
+		return keri.MatterQB64(keri.CodeEd25519Sig, ed25519.Sign(priv, raw))
+	})
+	icp, err := eng.Incept(drivers.InceptionRequest{PublicKey: pub, NextPublicKey: next, Name: "founder",
+		Witnesses: []string{iacrypto.NonTransferableAIDQB64(aWitnessKey(7))}, Toad: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(icp.RawBytesB64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, err := keri.ParseEvent(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := login.SignString(string(raw), seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return aPairwiseIdentity{seed: seed, aid: ev.Identifier, key: pub,
+		kel: []map[string]interface{}{{"raw_bytes_b64": icp.RawBytesB64, "cesr_signature": sig}}}
+}
+
+// The identity a founding redeem is made as names witnesses. One that names
+// none, proving itself in every other way, is refused through the real route,
+// and nothing is spent or sealed.
+func TestAFoundingRedeemAsAnIdentityThatNamesNoWitnessIsRefused(t *testing.T) {
+	bare := aPairwiseIdentityFrom(t, 84)
+	s, r := aBareDesk(t, "")
+	holdsASignerInvite(t, s, "tok", "")
+	rec := redeemAt(t, r, "tok", foundingBody(aProvenFoundingAcceptance(t, s, "tok", bare)))
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "names none") {
+		t.Fatalf("a founding redeem as an identity with no witness was answered %d %s", rec.Code, rec.Body.String())
+	}
+	inviteIsUnspentAndNothingSealed(t, s, "tok")
+}
+
+// An invitation to found an organisation that gives it no name is refused
+// before the person is shown anything to agree to, and before anything is
+// minted or sent.
+func TestAnInvitationToFoundAnOrganisationWithNoNameIsRefused(t *testing.T) {
+	ctx := AskContext{AskBytes: []byte(`{"invite_token":"tok","org_name":"  "}`)}
+	if _, err := (addSignerAsk{}).Preview(nil, ctx); !errors.Is(err, errAFoundingAskNamesNoName) {
+		t.Fatalf("a nameless founding invitation was previewed: %v", err)
+	}
+	if _, err := (addSignerAsk{}).Execute(nil, ctx, ScanDecision{Approved: true}); !errors.Is(err, errAFoundingAskNamesNoName) {
+		t.Fatalf("a nameless founding invitation was agreed to: %v", err)
 	}
 }

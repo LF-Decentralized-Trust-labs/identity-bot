@@ -231,7 +231,9 @@ could become the founding owner of an organisation founded this way.
 The person's Identity Agent takes the founding path only where the invitation names no
 organisation at all: no `org_aid`, `site_aid`, `org_oobi` or `site_oobi`. An invitation that
 names any of them is verified as before, and one that cannot be verified is refused. It never
-falls back to the founding path.
+falls back to the founding path. An invitation to found that gives no organisation name is
+refused before anything is shown, and the screen says that the name and picture are the
+inviter's word.
 
 The inviting core decides by the invite's own record, never by the request. An invite it minted
 while it had no identity is an invitation to found. Once it has an identity such an invite is
@@ -248,7 +250,7 @@ whoever provides the black box the organisation will run on. So the person agree
 identity the black box is issued to: an owner identity (purpose 8 of the key derivation
 contract) that the person's Identity Agent makes for this one invite, from its own root seed,
 founded with a witness that receipts it. It is never used for another invite, and a retry of the
-same invite is made as the same identity. It is kept: whoever provides the machine knows its
+same invite, from the same device while it runs, is made as the same identity (see Limits). It is kept: whoever provides the machine knows its
 customer by it.
 
 It is sent as both `pairwise_aid` and `machine_owner_aid`, which must be equal. The redeem is
@@ -299,8 +301,12 @@ organisation was founded) is 400, and a redeem that does not prove control is 40
 
 ### Who confirms the history
 
-The identity the black box is issued to names witnesses, so the inviting core asks them, and
-Amendment 1's concession for an identity that names none does not apply to a founding.
+The identity the black box is issued to is founded with a witness that receipts it, so a
+founding redeem made as an identity that names no witness is refused with 403, and Amendment 1's
+concession for an identity that names none does not apply to a founding. The inviting core asks
+the witnesses it names. A history they contradict, or one that cannot be checked, is refused; a
+history none of them confirmed, because none answered, is accepted and logged, as Amendment 1
+says for any redeem.
 
 ### Limits
 
@@ -330,7 +336,9 @@ Amendment 1's concession for an identity that names none does not apply to a fou
 - **A device that restarts while its founding redeem is in flight forgets which identity it agreed
   as.** It keeps that per invite in memory only, so if the inviting core sealed the redeem and the
   answer never arrived, a new scan mints another identity and is refused, and the organisation is
-  set up again on that computer, as for a lost device below. Known fix, not built: the device
+  set up again on that computer, as for a lost device below. The same happens if the same invite
+  is reached again through a different address of the inviting core, because the device keeps the
+  identity by the address and the invite. Known fix, not built: the device
   keeps the identity it agreed as for each founding invite in its own store before it sends the
   redeem.
 - **A founder whose device is lost before the machine is claimed** means setting the organisation

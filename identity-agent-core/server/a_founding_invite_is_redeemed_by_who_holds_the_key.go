@@ -147,8 +147,9 @@ func (s *CoreServer) verifyTheRedeemerHoldsTheIdentity(a SignerAcceptance, found
 	// A history nobody confirmed is accepted and recorded, not refused. The
 	// identity an owner's device mints for one relationship names no witnesses,
 	// so refusing would refuse every owner. (The identity a founding redeem is
-	// made as is founded only with a witness that receipts it, so for a
-	// founding the witnesses are always asked.)
+	// made as is founded only with a witness that receipts it, so at a
+	// founding one that names none is refused below. One whose witnesses do
+	// not answer is accepted and logged, as anywhere else.)
 	//
 	// THE CONCESSION, AND HOW LONG IT LASTS. An identity that names no
 	// witnesses is accepted on its own log, and a presented log cannot show
@@ -164,6 +165,13 @@ func (s *CoreServer) verifyTheRedeemerHoldsTheIdentity(a SignerAcceptance, found
 	// TestARetiredKeyIsRefusedWhereTheIdentityNamesWitnesses, and the
 	// concession by TestARetiredKeyWithALogCutShortRedeemsWhereNoWitnessIsNamed).
 	c := s.askTheWitnesses(a.PairwiseAID, a.OwnerKEL)
+	// AT A FOUNDING THE CONCESSION DOES NOT APPLY. The identity a founding
+	// redeem is made as is founded only with a witness that receipts it, so
+	// one that names none was not made as an honest device makes it, and is
+	// refused (ADR-030 Amendment 3).
+	if founding && c.Designated == 0 {
+		return fmt.Errorf("the identity an organisation is founded with names witnesses, and %s names none", a.PairwiseAID)
+	}
 	if c.Unverified != "" {
 		return fmt.Errorf("this history cannot be corroborated: %s", c.Unverified)
 	}
