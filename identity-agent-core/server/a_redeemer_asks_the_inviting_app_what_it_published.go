@@ -91,6 +91,11 @@ type redeemedInvite struct {
 	// redeemed with is kept under (login.VerifiedParty.Identifier): the
 	// organisation's own, or its delegator's.
 	party string
+	// redeemer is the identity a founding invite was redeemed as: the
+	// identity the organisation's black box is issued to, an owner identity
+	// this device minted, which signs the poll. Empty for every other invite,
+	// which was redeemed as the relationship kept under party.
+	redeemer string
 	// ownerGeneration is the generation of the person's owner key the
 	// organisation's log showed was next at the redeem: the key a ceremony
 	// this invite brought them into reveals first.
@@ -181,13 +186,8 @@ func (s *CoreServer) handleWhatTheInvitingAppPublished(w http.ResponseWriter, r 
 		http.Error(w, "the app that issued that invite publishes nothing against it", http.StatusNotFound)
 		return
 	}
-	rel, ok := s.relationshipThisInviteWasRedeemedWith(in)
+	sign, ok := s.theKeyThisInviteWasRedeemedWith(in)
 	if !ok {
-		http.Error(w, "the key this invite was redeemed with could not be loaded", http.StatusInternalServerError)
-		return
-	}
-	seed, err := s.loginHandler.RelationshipSeed(rel)
-	if err != nil {
 		http.Error(w, "the key this invite was redeemed with could not be loaded", http.StatusInternalServerError)
 		return
 	}
@@ -197,7 +197,7 @@ func (s *CoreServer) handleWhatTheInvitingAppPublished(w http.ResponseWriter, r 
 		return
 	}
 	ts := time.Now().UTC().Format(time.RFC3339)
-	sig, err := login.SignString(InvitePollText(token, ts, nonce), seed)
+	sig, err := sign(InvitePollText(token, ts, nonce))
 	if err != nil {
 		http.Error(w, "could not sign the request", http.StatusInternalServerError)
 		return
@@ -297,9 +297,34 @@ func VerifyInvitePoll(r *http.Request, token, redeemerKey string, now time.Time)
 	return nonce, nil
 }
 
+// theKeyThisInviteWasRedeemedWith signs as the identity the invite was
+// redeemed as: for a founding invite the identity the black box is issued to,
+// and otherwise the relationship the redeem made.
+func (s *CoreServer) theKeyThisInviteWasRedeemedWith(in redeemedInvite) (func(text string) (string, error), bool) {
+	if in.redeemer != "" {
+		if _, known, err := s.DataStore.MachineOwnerIdentity(in.redeemer); err != nil || !known {
+			return nil, false
+		}
+		return func(text string) (string, error) { return s.signAsOwnerIdentity(in.redeemer, []byte(text)) }, true
+	}
+	rel, ok := s.relationshipThisInviteWasRedeemedWith(in)
+	if !ok {
+		return nil, false
+	}
+	seed, err := s.loginHandler.RelationshipSeed(rel)
+	if err != nil {
+		return nil, false
+	}
+	return func(text string) (string, error) { return login.SignString(text, seed) }, true
+}
+
 // relationshipThisInviteWasRedeemedWith is the relationship the redeem made,
 // looked up and never made here: the party was verified at the redeem, and a
 // later use relies on that row.
+//
+// An invite redeemed with no party names no relationship, and nothing is ever
+// looked up under an empty name: a relationship kept under one was made from
+// no organisation at all, and is never used again.
 func (s *CoreServer) relationshipThisInviteWasRedeemedWith(in redeemedInvite) (*login.SiteRelationship, bool) {
 	if s.loginHandler == nil {
 		return nil, false
@@ -307,6 +332,9 @@ func (s *CoreServer) relationshipThisInviteWasRedeemedWith(in redeemedInvite) (*
 	party := in.party
 	if party == "" {
 		party = in.siteAID
+	}
+	if party == "" {
+		return nil, false
 	}
 	rel, ok := s.loginHandler.Store.Get(party)
 	if !ok || rel.PairwiseAID == "" {
