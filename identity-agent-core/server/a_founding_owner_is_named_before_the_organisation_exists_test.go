@@ -842,4 +842,44 @@ func TestAFounderWhoseRetryDoesNotProveItselfIsToldWhy(t *testing.T) {
 	if rec := redeemAt(t, r, "tok", foundingBody(b)); rec.Code != http.StatusForbidden {
 		t.Fatalf("the founder's retry with a vouch that does not hold was answered %d %s", rec.Code, rec.Body.String())
 	}
+	nothingChangedButTheFounding(t, s, "tok", 1, founder)
+}
+
+// A stranger who names the founder's identifier and key at another founding
+// invite, but signs with a key of their own, cannot prove them: refused with
+// 403 through the route, that invite unspent, and nothing else changed.
+func TestAStrangerNamingTheFoundersIdentifierAndKeyAtAnotherInviteIsRefused(t *testing.T) {
+	founder := aWitnessedIdentityFrom(t, 86)
+	stranger := aWitnessedIdentityFrom(t, 87)
+	s, r := aBareDesk(t, "")
+	holdsASignerInvite(t, s, "tok", "")
+	holdsASignerInvite(t, s, "tok2", "")
+	if rec := redeemAt(t, r, "tok", foundingBody(aProvenFoundingAcceptance(t, s, "tok", founder))); rec.Code != http.StatusOK {
+		t.Fatalf("the founding redeem was refused: %d %s", rec.Code, rec.Body.String())
+	}
+	b := aProvenFoundingAcceptance(t, s, "tok2", founder)
+	b.Name = "Somebody Else"
+	b.VouchPayload = string(foundingVouchText(founder.aid, "tok2", s.theNameThisOrganisationInvitesUnder(), b.Name))
+	b.VouchSig, _ = login.SignString(b.VouchPayload, stranger.seed)
+	b = resigned(t, b, stranger)
+	if rec := redeemAt(t, r, "tok2", foundingBody(b)); rec.Code != http.StatusForbidden {
+		t.Fatalf("a stranger naming the founder's identifier and key was answered %d %s", rec.Code, rec.Body.String())
+	}
+	nothingChangedButTheFounding(t, s, "tok2", 0, founder)
+}
+
+// nothingChangedButTheFounding checks that token is used uses times, the
+// roster holds the founder's one row, and the founder is still the sealed
+// owner with their own key.
+func nothingChangedButTheFounding(t *testing.T, s *CoreServer, token string, uses int, founder aPairwiseIdentity) {
+	t.Helper()
+	if inv, _ := s.assetHandler.Store.GetEmployeeInvite(token); inv.UseCount != uses {
+		t.Fatalf("invite %s is used %d times, not %d", token, inv.UseCount, uses)
+	}
+	if n := len(s.assetHandler.Store.ListEmployees()); n != 1 {
+		t.Fatalf("the roster holds %d rows, not the founder's one", n)
+	}
+	if sealed, _ := s.sealedOwnerAuthority(); sealed == nil || sealed.AID != founder.aid || sealed.PublicKey != founder.key {
+		t.Fatalf("the sealed owner changed: %+v", sealed)
+	}
 }

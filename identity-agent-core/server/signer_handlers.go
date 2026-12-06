@@ -333,7 +333,11 @@ func (s *CoreServer) handleRedeemSignerInvite(w http.ResponseWriter, r *http.Req
 	_, onTheRoster := s.assetHandler.Store.GetEmployee(emp.PairwiseAID)
 	if !acc.Repeat || !onTheRoster {
 		if err := s.assetHandler.Store.UpsertEmployee(emp); err != nil {
-			_ = s.assetHandler.Store.ReleaseEmployeeInvite(token)
+			// A repeat hands nothing back: the seal stands and the invite
+			// stays spent, and the founder's next retry is answered again.
+			if !acc.Repeat {
+				_ = s.assetHandler.Store.ReleaseEmployeeInvite(token)
+			}
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -543,8 +547,12 @@ func (s *CoreServer) acceptSignerAtItsInvite(a SignerAcceptance) (SignerAccepted
 				return SignerAccepted{}, err
 			}
 			_, rerr := s.assetHandler.Store.ReserveEmployeeInvite(a.InviteToken, true)
-			if rerr != nil && !errors.Is(rerr, asset.ErrInviteExhausted) {
+			switch {
+			case rerr == nil, errors.Is(rerr, asset.ErrInviteExhausted):
+			case errors.Is(rerr, asset.ErrInviteNotFound), errors.Is(rerr, asset.ErrInviteExpired):
 				return SignerAccepted{}, fmt.Errorf("%w: invalid signer invite", ErrInviteNotRedeemable)
+			default:
+				return SignerAccepted{}, fmt.Errorf("the invite could not be redeemed: %w", rerr)
 			}
 			return SignerAccepted{Repeat: true}, nil
 		}

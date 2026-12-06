@@ -292,13 +292,22 @@ to expect from it, and owner requests. None of these can be read as a key event.
 
 ### A lost answer
 
-Once a founding owner is sealed, a founding redeem that names the identity and the key already
-sealed, with a valid proof and a vouch made at that invite, is answered as the first redeem was.
-Nothing is recorded again; the founder's roster entry is written then only if the first redeem
-could not write it. Any other founding redeem is refused with 409, because the inviting core
-answers to an owner already. The same 409 now answers any other redeem that would seal a second
-owner, which was a 500. A refusal for the invite itself (unknown, used, or minted before the
-organisation was founded) is 400, and a redeem that does not prove control is 403, as before.
+Once a founding owner is sealed, every founding redeem is decided by the sealed owner first,
+before the invite's own state is looked at:
+
+- one that names the identity and the key already sealed, proves them, and carries a vouch made
+  at the invite it names is answered as the first redeem was. Nothing is recorded again; the
+  founder's roster entry is written then only if the first redeem could not write it, and the
+  invite stays spent whatever happens next. At an invite that is unknown or has expired it is
+  refused with 400;
+- one that names the sealed identity and key but fails the proof or the vouch is refused with
+  403 and the reason, so a founder whose retry fails is told why;
+- any other is refused with 409, because the inviting core answers to an owner already. The same
+  409 answers any other redeem that would seal a second owner, which was a 500.
+
+Before an owner is sealed, a refusal for the invite itself (unknown, used, expired, or minted
+before the organisation was founded) is 400, and a redeem that does not prove control is 403, as
+before.
 
 ### Who confirms the history
 
