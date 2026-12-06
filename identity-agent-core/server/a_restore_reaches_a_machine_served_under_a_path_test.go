@@ -104,3 +104,43 @@ func TestAMachineURLIsAnOriginAndAPath(t *testing.T) {
 		}
 	}
 }
+
+// A restore that goes live on a machine served under a path: the device
+// approves at the machine's URL, the restored identity proves its key there
+// for the origin the machine is served at, and the device records the URL,
+// path included, as where the identity now runs.
+func TestAnOwnerRestoresOntoAMachineServedUnderAPath(t *testing.T) {
+	w := aCheckOfABackup(t)
+	w.founded.srv.Close() // the old machine is lost
+	const path = "/a7Qm2xVb"
+	shared := http.NewServeMux()
+	shared.Handle(path+"/", http.StripPrefix(path, w.fresh.buildRouter()))
+	srv := httptest.NewServer(shared)
+	t.Cleanup(srv.Close)
+
+	if code, out := callRestore(t, w.fresh.buildRouter(), httptest.NewRequest("POST", "/api/provisioning/expect",
+		strings.NewReader(jsonOf(map[string]string{"claim_token": "tok-check", "owner_aid": w.ownerAID,
+			"expect": store.ExchangeKindRestoreIdentity, "identifier": w.aid, "origin": srv.URL, "path": path})))); code != http.StatusOK ||
+		out["expect"] != store.ExchangeKindRestoreIdentity {
+		t.Fatalf("expect: %d %v", code, out)
+	}
+	shown, id := w.begun(t)
+	st, consent := w.looked(t, shown)
+	if st != http.StatusOK {
+		t.Fatalf("the device refused the restore: %d %v", st, consent)
+	}
+	if st, out := callRestore(t, w.owner.buildRouter(), local("POST", "/api/restore/device/approve",
+		jsonOf(map[string]string{"look_id": consent["look_id"].(string)}))); st != http.StatusAccepted {
+		t.Fatalf("approve: %d %v", st, out)
+	}
+	if state, c := w.settledLive(t, id); state != restoreStateLive {
+		t.Fatalf("the restore ended %s (%s)", state, c)
+	}
+	st, out := callRestore(t, w.owner.buildRouter(), local("POST", "/api/restore/device/outcome", jsonOf(map[string]string{"exchange_id": id})))
+	if st != http.StatusOK || out["state"] != restoreStateLive {
+		t.Fatalf("the device was not told the identity is live: %d %v", st, out)
+	}
+	if got := w.owner.recordedAddressOf(w.aid); got != srv.URL+path {
+		t.Fatalf("the device's record of the identity is at %q, want %q", got, srv.URL+path)
+	}
+}
