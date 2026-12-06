@@ -542,7 +542,10 @@ func (s *CoreServer) acceptSignerAtItsInvite(a SignerAcceptance) (SignerAccepted
 			if !s.theFounderAsksAgain(a) {
 				return SignerAccepted{}, fmt.Errorf("%w: this organisation's founding owner has agreed already", ErrAnOwnerIsSealed)
 			}
-			_, _ = s.assetHandler.Store.ReserveEmployeeInvite(a.InviteToken, true)
+			_, rerr := s.assetHandler.Store.ReserveEmployeeInvite(a.InviteToken, true)
+			if rerr != nil && !errors.Is(rerr, asset.ErrInviteExhausted) {
+				return SignerAccepted{}, fmt.Errorf("%w: invalid signer invite", ErrInviteNotRedeemable)
+			}
 			return SignerAccepted{Repeat: true}, nil
 		}
 	}
@@ -681,7 +684,7 @@ func (s *CoreServer) sealTheFirstOwner(a SignerAcceptance) (SignerAccepted, erro
 	if existing, err := s.sealedOwnerAuthority(); err == nil && existing != nil &&
 		existing.AID != "" {
 		return SignerAccepted{}, fmt.Errorf(
-			"%w: this agent already answers to an owner, so a founding invite cannot "+
+			"%w: this Identity Agent already answers to an owner, so a founding invite cannot "+
 				"seal another — an owner joins through an ownership ceremony", ErrAnOwnerIsSealed)
 	}
 
