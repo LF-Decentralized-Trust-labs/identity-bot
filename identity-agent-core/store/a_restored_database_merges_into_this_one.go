@@ -173,6 +173,13 @@ func (s *SQLiteStore) importSnapshot(path string, with SeedAndKind, report *Impo
 		return fmt.Errorf("prepare the restore: %w", err)
 	}
 	defer tx.Rollback()
+	// The write lock first, before the transaction reads the tables it will
+	// change: a transaction that reads first and writes later is refused at
+	// its first write, at once and without waiting, when another connection
+	// has committed in between (see takeTheWriteLock).
+	if err := takeTheWriteLock(tx, identityTable); err != nil {
+		return fmt.Errorf("prepare the restore: %w", err)
+	}
 	if everyRow {
 		// A put-back: what is here goes in the same transaction the snapshot
 		// comes in by.
