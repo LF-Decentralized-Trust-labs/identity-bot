@@ -275,7 +275,10 @@ device that cannot reach the machine's URL cannot restore.
 Blake3-256 over the ASCII label `IA-BOX-RESTORE-V1`, then `exchange_id`,
 `purpose`, `machine_url`, `restore_public_key_b64`, `backup_signing_key`,
 `header_digest` and `expires_at`, each as its text preceded by its length in
-bytes as four bytes big-endian; written as unpadded base64url. The report's
+bytes as four bytes big-endian; written as unpadded base64url. The label is
+unchanged since the third field was the machine's origin: a machine with no
+path gives the same string, and each field's length is bound, so the URL
+needs no new label. The report's
 64-byte report data is Blake3-256 of the ASCII `IA-SNP-BIND-V1`, a line feed,
 the binding's text, a line feed and `attestation_nonce`, followed by 32 zero
 bytes.

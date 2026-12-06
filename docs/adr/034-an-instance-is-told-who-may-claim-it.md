@@ -365,6 +365,13 @@ instead, because both answered the same.
    URL, and records the restored identity there. Where an origin is what is meant (the origin the
    machine is served at, which it signs key proofs for, and the address it publishes), it stays the
    origin.
+
+   **Limit.** The address a restored identity publishes is an address record, which names an origin
+   and nothing after it (ADR-062, "Not covered"). For a machine served under a path, the published
+   address is the shared origin, where this machine alone does not answer: the owner's device, which
+   recorded the machine's URL, reaches the restored identity, and a counterparty resolving its
+   address does not. *Known fix, not built:* an address record that carries a path (ADR-062). The same
+   holds for a machine founded under a path.
 3. **A restore expectation is answered with what it holds**: `expect` in the answer names the kind of
    restore now held, also when it was already held. Whoever set the machine up treats an answer
    without it as a machine that did not take the restore.
