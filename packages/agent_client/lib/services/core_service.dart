@@ -3415,7 +3415,7 @@ class AssetResponse {
   final String delegationModel; // "delegated" | "standalone"
   final String delegatorAid;
   final EnrollmentPolicy policy;
-  final int signingIndex;
+  final int keyScheme;
   final String createdAt;
   final String updatedAt;
 
@@ -3428,13 +3428,15 @@ class AssetResponse {
     required this.delegationModel,
     this.delegatorAid = '',
     required this.policy,
-    this.signingIndex = 0,
+    this.keyScheme = 0,
     this.createdAt = '',
     this.updatedAt = '',
   });
 
-  /// The asset can sign login challenges once it has a derived signing key.
-  bool get canSign => signingIndex > 0;
+  /// The asset can sign login challenges with a key its Identity Agent makes
+  /// from the asset's id (key scheme 1). An asset enrolled with a key held
+  /// elsewhere has none here.
+  bool get canSign => keyScheme == 1;
 
   factory AssetResponse.fromJson(Map<String, dynamic> json) => AssetResponse(
     id: json['id'] as String? ?? '',
@@ -3447,7 +3449,7 @@ class AssetResponse {
     policy: json['policy'] != null
         ? EnrollmentPolicy.fromJson(json['policy'] as Map<String, dynamic>)
         : const EnrollmentPolicy(),
-    signingIndex: (json['signing_index'] as num?)?.toInt() ?? 0,
+    keyScheme: (json['key_scheme'] as num?)?.toInt() ?? 0,
     createdAt: json['created_at'] as String? ?? '',
     updatedAt: json['updated_at'] as String? ?? '',
   );

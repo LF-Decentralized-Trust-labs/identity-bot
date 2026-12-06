@@ -16,6 +16,7 @@ import (
 	"identity-agent-core/keyderivation"
 	"identity-agent-core/login"
 	"identity-agent-core/secureenclave"
+	"identity-agent-core/store"
 )
 
 // The key this agent witnesses with.
@@ -61,7 +62,7 @@ type witnessKeyRecord struct {
 var witnessKeyMu sync.Mutex
 
 func (s *CoreServer) witnessKeyPath() string {
-	return filepath.Join(s.DataDir, "witness_signing.json")
+	return filepath.Join(s.DataDir, store.WitnessingKeyFile)
 }
 
 // witnessSigningKey returns the seed and identifier this agent witnesses with,

@@ -199,7 +199,7 @@ func (s *CoreServer) setAsideWhatThisMachinesSeedMade(sessionID string) error {
 	// seed too: no archive carries either, so the machine's own would
 	// otherwise survive the seed it no longer derives from.
 	for _, name := range []string{relayEnrollmentFileName, publicRelayEnrollmentFileName, pairwiseFile, pairingOfferFileName, vault.FileName,
-		"witness_signing.json", invocationSignerKeyFile} {
+		store.WitnessingKeyFile, invocationSignerKeyFile} {
 		if _, err := os.Stat(filepath.Join(s.DataDir, name)); err == nil {
 			rec.Files = append(rec.Files, name)
 		}

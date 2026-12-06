@@ -1,12 +1,9 @@
 package server
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 
-	"identity-agent-core/asset"
 	"identity-agent-core/store"
 )
 
@@ -33,21 +30,7 @@ func (s *CoreServer) stateFromBeforeThisKeyDesign() error {
 		found = append(found, rows...)
 	}
 	if s.DataDir != "" {
-		if n := asset.EarlierSchemeAssets(s.DataDir); n > 0 {
-			found = append(found, fmt.Sprintf("assets whose key was made at an index (%d)", n))
-		}
-		for _, kind := range []relayKind{privateRelay, publicRelay} {
-			if rec, ok, err := loadRelayEnrollment(s.DataDir, kind.record); err == nil && ok && rec.Scheme != 1 {
-				found = append(found, fmt.Sprintf("a %s URL relay enrolment made at an index", kind.mode))
-			}
-		}
-		var w witnessKeyRecord
-		if readRecordFile(s.witnessKeyPath(), &w) && w.AID != "" && w.Scheme != 1 {
-			found = append(found, "a witnessing key made at an index")
-		}
-		if rec, ok, err := readInvocationSignerRecord(s.DataDir); err == nil && ok && rec.Scheme != 1 {
-			found = append(found, "a log signer made at an index")
-		}
+		found = append(found, store.EarlierSchemeFiles(s.DataDir)...)
 	}
 	if len(found) == 0 {
 		return nil
@@ -59,10 +42,4 @@ func (s *CoreServer) stateFromBeforeThisKeyDesign() error {
 		"the earlier data holds (contacts' identifiers, assets, URL relay addresses, owner identities) "+
 		"is not carried over",
 		store.ErrStateFromBeforeThisKeyDesign, s.DataDir, strings.Join(found, ", "))
-}
-
-// readRecordFile reads a JSON record into v, and says whether it could.
-func readRecordFile(path string, v any) bool {
-	raw, err := os.ReadFile(path)
-	return err == nil && json.Unmarshal(raw, v) == nil
 }

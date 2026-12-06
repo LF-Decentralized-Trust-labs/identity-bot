@@ -11,6 +11,7 @@ import (
 
 	"identity-agent-core/atomicfile"
 	"identity-agent-core/enrolsecret"
+	"identity-agent-core/store"
 )
 
 type Store struct {
@@ -38,7 +39,7 @@ type Store struct {
 func NewStore(dataDir string) (*Store, error) {
 	s := &Store{
 		dataDir:        dataDir,
-		assetsPath:     filepath.Join(dataDir, "assets.json"),
+		assetsPath:     filepath.Join(dataDir, store.AssetsFile),
 		invitesPath:    filepath.Join(dataDir, "asset_invites.json"),
 		membersPath:    filepath.Join(dataDir, "asset_members.json"),
 		requestsPath:   filepath.Join(dataDir, "asset_requests.json"),

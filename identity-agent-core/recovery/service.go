@@ -1477,8 +1477,21 @@ func (s *Service) checkBeforeWriting(payload *RestoredPayload) (*checkedPayload,
 	for _, f := range left {
 		log.Printf("[recovery] not restoring %s from the archive: %s", f.Path, f.Reason)
 	}
+	// An archive whose record files were made before this key design is
+	// refused whole, here, before anything is written: restored, they would
+	// leave an Identity Agent that refuses to start (ADR-089 Amendment 1).
+	// The same check start applies to the data directory.
+	var earlier []string
 	for _, f := range files {
+		if what := store.EarlierSchemeFile(filepath.ToSlash(f.Rel), f.Raw); what != "" {
+			earlier = append(earlier, what)
+		}
 		checked.files = append(checked.files, fileSection{rel: f.Rel, raw: f.Raw})
+	}
+	if len(earlier) > 0 {
+		return nil, fmt.Errorf("%w: this backup was made before the key design this build runs "+
+			"(ADR-089 Amendment 1), and holds %s, which this build does not read",
+			store.ErrStateFromBeforeThisKeyDesign, strings.Join(earlier, ", "))
 	}
 
 	// The database, unpacked and brought to this build's schema — here, before

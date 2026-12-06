@@ -8,6 +8,7 @@ import (
 
 	"identity-agent-core/atomicfile"
 	"identity-agent-core/relay"
+	"identity-agent-core/store"
 )
 
 // Remembering the identity this agent enrolled with a relay operator.
@@ -37,8 +38,8 @@ import (
 // an enrolment identifier of its own, never the one private addresses use
 // (ADR-048 §1).
 const (
-	relayEnrollmentFileName       = "relay-enrollment.json"
-	publicRelayEnrollmentFileName = "relay-public-enrollment.json"
+	relayEnrollmentFileName       = store.PrivateRelayEnrolmentFile
+	publicRelayEnrollmentFileName = store.PublicRelayEnrolmentFile
 )
 
 // storedRelayEnrollment is what has to survive a restart for a relay's public

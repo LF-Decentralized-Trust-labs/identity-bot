@@ -18,6 +18,7 @@ import (
 	"identity-agent-core/keyderivation"
 	"identity-agent-core/login"
 	"identity-agent-core/secureenclave"
+	"identity-agent-core/store"
 )
 
 // invocationSigner signs invocation-log events (activitylog.EventSigner) with a stable
@@ -36,7 +37,7 @@ type invocationSigner struct {
 // readInvocationSignerRecord reads the signer's record; found is false when
 // there is none.
 func readInvocationSignerRecord(dataDir string) (rec coretypes.LogSignerRecord, found bool, err error) {
-	data, err := os.ReadFile(filepath.Join(dataDir, "invocation_signer.json"))
+	data, err := os.ReadFile(filepath.Join(dataDir, store.LogSignerFile))
 	if os.IsNotExist(err) {
 		return rec, false, nil
 	}
@@ -56,7 +57,7 @@ func writeInvocationSignerRecord(dataDir string, rec coretypes.LogSignerRecord) 
 	if err != nil {
 		return err
 	}
-	return atomicfile.Write(filepath.Join(dataDir, "invocation_signer.json"), data, 0600)
+	return atomicfile.Write(filepath.Join(dataDir, store.LogSignerFile), data, 0600)
 }
 
 // ChainStart implements activitylog.ChainKeeper.

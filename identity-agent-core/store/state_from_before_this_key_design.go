@@ -2,8 +2,13 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+
+	"identity-agent-core/keyderivation"
 )
 
 // State from before the key derivation contract's Amendment 1 is not
@@ -45,4 +50,83 @@ func earlierSchemeRowsIn(db *sql.DB, schema string) ([]string, error) {
 		}
 	}
 	return found, nil
+}
+
+// The record files, kept beside the database in the data directory, that
+// record how a key is made. They are named here so the check at start and the
+// check of a backup's files read the same list.
+const (
+	AssetsFile                = "assets.json"
+	PrivateRelayEnrolmentFile = "relay-enrollment.json"
+	PublicRelayEnrolmentFile  = "relay-public-enrollment.json"
+	WitnessingKeyFile         = "witness_signing.json"
+	LogSignerFile             = "invocation_signer.json"
+)
+
+// EarlierSchemeFile names what one record file holds that was made at an
+// index of the earlier tree, or "" where it holds nothing of the kind (or is
+// not one of these files, or cannot be read: whatever reads it reports that).
+// rel is the file's path in the data directory, with forward slashes. A key
+// scheme this build does not know is not taken for the earlier one: it is
+// refused where its key would be made, as a later build's.
+func EarlierSchemeFile(rel string, raw []byte) string {
+	earlier := func(scheme int) bool {
+		return errors.Is(keyderivation.CheckScheme(scheme), keyderivation.ErrEarlierScheme)
+	}
+	var rec struct {
+		AID    string `json:"aid"`
+		Scheme int    `json:"scheme"`
+	}
+	record := func(what string) string {
+		if json.Unmarshal(raw, &rec) != nil || rec.AID == "" || !earlier(rec.Scheme) {
+			return ""
+		}
+		return what
+	}
+	switch rel {
+	case AssetsFile:
+		var held map[string]struct {
+			SigningIndex int `json:"signing_index"`
+			KeyScheme    int `json:"key_scheme"`
+		}
+		if json.Unmarshal(raw, &held) != nil {
+			return ""
+		}
+		n := 0
+		for _, a := range held {
+			// An asset with no signing index and no scheme was enrolled with
+			// a key held elsewhere, which is current.
+			if a.SigningIndex != 0 && earlier(a.KeyScheme) {
+				n++
+			}
+		}
+		if n == 0 {
+			return ""
+		}
+		return fmt.Sprintf("assets whose key was made at an index (%d)", n)
+	case PrivateRelayEnrolmentFile:
+		return record("a private URL relay enrolment made at an index")
+	case PublicRelayEnrolmentFile:
+		return record("a public URL relay enrolment made at an index")
+	case WitnessingKeyFile:
+		return record("a witnessing key made at an index")
+	case LogSignerFile:
+		return record("a log signer made at an index")
+	}
+	return ""
+}
+
+// EarlierSchemeFiles is EarlierSchemeFile for each record file in dataDir.
+func EarlierSchemeFiles(dataDir string) []string {
+	var found []string
+	for _, rel := range []string{AssetsFile, PrivateRelayEnrolmentFile, PublicRelayEnrolmentFile, WitnessingKeyFile, LogSignerFile} {
+		raw, err := os.ReadFile(filepath.Join(dataDir, rel))
+		if err != nil {
+			continue
+		}
+		if what := EarlierSchemeFile(rel, raw); what != "" {
+			found = append(found, what)
+		}
+	}
+	return found
 }
