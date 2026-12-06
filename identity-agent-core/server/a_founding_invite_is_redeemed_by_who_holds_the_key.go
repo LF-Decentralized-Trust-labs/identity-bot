@@ -1,9 +1,12 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
+	"strings"
 
+	"identity-agent-core/enrolsecret"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
 )
@@ -97,7 +100,14 @@ func SignerRedeemSigningInput(a SignerAcceptance) []byte {
 
 // verifyTheRedeemerHoldsTheIdentity is the gate this file exists for. It runs
 // before anything is recorded or sealed.
-func (s *CoreServer) verifyTheRedeemerHoldsTheIdentity(a SignerAcceptance) error {
+//
+// founding says the invite is one to found an organisation that has no
+// identity yet (its own record says so, never the request). Such a redeem
+// gives no owner key, because an owner key is made from the identifier an
+// organisation's key log names its owner by, and there is none yet: it is
+// refused if it gives one. Every other redeem gives owner keys, and each is
+// shown to agree.
+func (s *CoreServer) verifyTheRedeemerHoldsTheIdentity(a SignerAcceptance, founding bool) error {
 	if a.PairwiseAID == "" {
 		return fmt.Errorf("a redeem has to say which identity is redeeming")
 	}
@@ -123,7 +133,11 @@ func (s *CoreServer) verifyTheRedeemerHoldsTheIdentity(a SignerAcceptance) error
 		a.OwnerSignature, SignerRedeemSigningInput(a)); err != nil {
 		return err
 	}
-	if err := theOwnerKeySignedTheRedeem(a); err != nil {
+	if founding {
+		if err := aFoundingRedeemGivesNoOwnerKey(a); err != nil {
+			return err
+		}
+	} else if err := theOwnerKeySignedTheRedeem(a); err != nil {
 		return err
 	}
 
@@ -133,7 +147,9 @@ func (s *CoreServer) verifyTheRedeemerHoldsTheIdentity(a SignerAcceptance) error
 	//
 	// A history nobody confirmed is accepted and recorded, not refused. The
 	// identity an owner's device mints for one relationship names no witnesses,
-	// so refusing would refuse every owner.
+	// so refusing would refuse every owner. (The identity a founding redeem is
+	// made as is founded only with a witness that receipts it, so for a
+	// founding the witnesses are always asked.)
 	//
 	// THE CONCESSION, AND HOW LONG IT LASTS. An identity that names no
 	// witnesses is accepted on its own log, and a presented log cannot show
@@ -208,6 +224,81 @@ func theOwnerKeySignedTheRedeem(a SignerAcceptance) error {
 	ok, err := login.VerifyString(string(SignerRedeemSigningInput(a)), a.OwnerKeySignature, key)
 	if err != nil || !ok {
 		return fmt.Errorf("the owner key's signature over this redeem does not verify")
+	}
+	return nil
+}
+
+// aFoundingRedeemGivesNoOwnerKey refuses a founding redeem that gives an owner
+// key or an owner key's signature. Nothing would check such a key against an
+// organisation's log, because there is none yet.
+func aFoundingRedeemGivesNoOwnerKey(a SignerAcceptance) error {
+	if a.OwnerKeys != (OwnerKeys{}) || a.OwnerKeySignature != "" {
+		return fmt.Errorf("a redeem of an invite to found an organisation gives no owner key: " +
+			"an owner key is made from the identifier the organisation's key log names its owner by, and there is none yet")
+	}
+	return nil
+}
+
+// foundingVouchAction is the action a founding vouch names. No other check
+// accepts it: an owner list shows a name only from a vouch that names the
+// organisation's identifier (signedNameOf), and a founding vouch names none.
+const foundingVouchAction = "found_org"
+
+// foundingVouchText is what a person signs to agree to found an organisation
+// that has no identity yet: that the identity signerAID agrees, at the invite
+// whose token digests to "invite", to found an organisation of the name the
+// invitation showed, and the name the person gives.
+//
+// The invite is named by its digest (enrolsecret.Digest), never by its token,
+// so the vouch can be kept and shown without the code that redeems it.
+func foundingVouchText(signerAID, inviteToken, orgName, name string) []byte {
+	b, _ := json.Marshal(map[string]string{
+		"v":          "VOUCH1",
+		"action":     foundingVouchAction,
+		"signer_aid": signerAID,
+		"invite":     enrolsecret.Digest(inviteToken),
+		"org_name":   orgName,
+		"name":       name,
+	})
+	return b
+}
+
+// verifyTheFoundingVouch checks the founding vouch a redeem carries: the
+// agreement to found THIS organisation, at THIS invite, as THIS identity,
+// signed by the key the redeem already proved the identity holds. orgName is
+// the name this organisation invites under.
+func verifyTheFoundingVouch(a SignerAcceptance, orgName string) error {
+	var v struct {
+		V         string `json:"v"`
+		Action    string `json:"action"`
+		SignerAID string `json:"signer_aid"`
+		Invite    string `json:"invite"`
+		OrgName   string `json:"org_name"`
+		Name      string `json:"name"`
+	}
+	dec := json.NewDecoder(strings.NewReader(a.VouchPayload))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&v); err != nil || dec.More() {
+		return fmt.Errorf("the agreement to found the organisation cannot be read")
+	}
+	switch {
+	case v.V != "VOUCH1" || v.Action != foundingVouchAction:
+		return fmt.Errorf("the vouch is not an agreement to found an organisation")
+	case v.SignerAID != a.PairwiseAID:
+		return fmt.Errorf("the agreement to found the organisation was made by another identity than %s", a.PairwiseAID)
+	case v.Invite != enrolsecret.Digest(a.InviteToken):
+		return fmt.Errorf("the agreement to found the organisation was made at another invite")
+	case v.OrgName != orgName:
+		return fmt.Errorf("the agreement is to found an organisation named %q, and this one is named %q", v.OrgName, orgName)
+	case v.Name != a.Name:
+		return fmt.Errorf("the agreement gives another name than the redeem does")
+	}
+	key, err := iacrypto.KeyFromVerkeyQB64(a.PublicKey)
+	if err != nil {
+		return fmt.Errorf("the key the redeem gives is not a key: %w", err)
+	}
+	if ok, err := login.VerifyString(a.VouchPayload, a.VouchSig, key); err != nil || !ok {
+		return fmt.Errorf("the agreement to found the organisation is not signed by %s", a.PairwiseAID)
 	}
 	return nil
 }

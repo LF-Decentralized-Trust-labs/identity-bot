@@ -200,7 +200,11 @@ type CoreServer struct {
 	organisationsEvents func(aid, oobi string) ([]*keri.Event, error)
 	// redeemedInvites remembers where, and as whom, this agent redeemed an invite,
 	// so it can later ask the inviting app what it published for it.
-	redeemedInvites   redeemedInviteBook
+	redeemedInvites redeemedInviteBook
+	// foundingRedeemers remembers, for each founding invite this device has
+	// agreed to, the identity it redeems as, so a retry of that invite
+	// redeems as the same identity and no other invite ever does.
+	foundingRedeemers foundingRedeemerBook
 	assetHandler      *asset.Handler
 	ownerRosterSource func() []asset.Employee // the roster in use when an overlay owns it; see SetOwnerRoster
 	assetStoreErr     error                   // why assetHandler is nil, when a store file could not be read

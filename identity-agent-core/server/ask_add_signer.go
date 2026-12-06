@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"identity-agent-core/iacrypto"
@@ -39,6 +40,16 @@ type signerPayload struct {
 	OrgLogo string `json:"org_logo,omitempty"`
 }
 
+// namesNoOrganisation is whether the Ask names no organisation at all: no
+// identifier and no address for one, for the organisation or for the site the
+// person relates to. Only such an Ask is an invitation to found an
+// organisation that does not exist yet. An Ask that names any of them is
+// verified as one that exists, and a failed verification is a refusal: it
+// never falls back to the founding path.
+func (p signerPayload) namesNoOrganisation() bool {
+	return p.OrgAID == "" && p.SiteAID == "" && p.OrgOOBI == "" && p.SiteOOBI == ""
+}
+
 func (addSignerAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, error) {
 	var p signerPayload
 	if err := json.Unmarshal(ctx.AskBytes, &p); err != nil || p.InviteToken == "" {
@@ -58,6 +69,14 @@ func (addSignerAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, erro
 		// name and logo, so repeating it here is clutter.
 		{Label: "What you become", Value: "Its owner"},
 		{Label: "Can this change later", Value: "An owner is named when it's created; you can add more owners after"},
+	}
+	if p.namesNoOrganisation() {
+		// The truth on the screen: there is nothing yet to check the name
+		// against, so the person is told it is the inviter's word.
+		details = append(details, PreviewDetail{
+			Label: "This organisation",
+			Value: "Does not exist yet. It is created with you as its owner, and its name is what the inviter says it will be",
+		})
 	}
 	details = append(details, disclosureRows(fields, profile)...)
 	return GenericPreview{
@@ -84,6 +103,12 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 	var p signerPayload
 	if err := json.Unmarshal(ctx.AskBytes, &p); err != nil || p.InviteToken == "" {
 		return nil, fmt.Errorf("signer Ask missing invite_token")
+	}
+	// An invitation to found an organisation that does not exist yet. Nothing
+	// here is made from the organisation's name or identifier: there is no
+	// identifier, and a name is only the inviter's word.
+	if p.namesNoOrganisation() {
+		return s.redeemAFoundingInvite(ctx, p)
 	}
 	if s.loginHandler == nil {
 		return nil, fmt.Errorf("signer_org requires the login engine to derive the organisation relationship")
@@ -134,15 +159,6 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 		return nil, fmt.Errorf("sign vouch: %w", sigErr)
 	}
 
-	// 4) Redeem at the org: hand over our AID, OOBI, the vouch, and exactly the
-	//    profile fields this action declares — the same ones the consent screen
-	//    listed. The org verifies + stores the vouch and makes us an active
-	//    super-admin employee.
-	fields, ferr := declaredDisclosure(4)
-	if ferr != nil {
-		return nil, ferr
-	}
-	profile, _ := s.DataStore.GetProfile()
 	// The key this person will own the organisation with, and the ones it
 	// commits to.
 	//
@@ -151,12 +167,12 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 	// check would have an owner in name only.
 	//
 	// They are owner keys (purpose 7 of the key derivation contract), made from
-	// this person's identifier with the organisation, and NOT that
-	// identifier's own key: the key in an organisation's list of keys is never
-	// the one that signs this person's sign-ins, vouch and statements. Which
-	// generation comes next is read from the organisation's own key log, never
-	// from a counter here, so an owner who has been through any number of
-	// ownership changes signs the next one with the right key.
+	// the identifier the organisation's key log names this owner by, and NOT
+	// that identifier's own key: the key in an organisation's list of keys is
+	// never the one that signs this person's sign-ins, vouch and statements.
+	// Which generation comes next is read from the organisation's own key log,
+	// never from a counter here, so an owner who has been through any number
+	// of ownership changes signs the next one with the right key.
 	root, rerr := secureenclave.LoadRootSeed(s.DataDir)
 	if rerr != nil {
 		return nil, fmt.Errorf("no root seed on this device: %w", rerr)
@@ -235,7 +251,6 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 		return nil, fmt.Errorf("this device could not derive the key %s's backups would be sealed to, "+
 			"so that organisation could write no backup anybody could restore: %v", p.OrgAID, kerr)
 	}
-	sealKey, sealOwnerBytes := keys[0], ownerBytes[0]
 
 	// PROVE THIS DEVICE HOLDS THE IDENTITY IT NAMES. The organisation refuses a
 	// redeem without it, because the invite token alone is carried in a link
@@ -257,92 +272,37 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 		},
 		VouchSig:                vouchSig,
 		VouchPayload:            string(vouchPayload),
-		BackupSealPublicKeyB64:  sealKey,
-		BackupSealOwnerBytesB64: sealOwnerBytes,
+		BackupSealPublicKeyB64:  keys[0],
+		BackupSealOwnerBytesB64: ownerBytes[0],
 		OOBI:                    rel.RelayOOBI,
 		MachineOwnerAID:         machineOwnerAID,
-	}
-	fieldsSent := disclosureBody(fields, profile, map[string]string{
-		"pairwise_aid":      acceptance.PairwiseAID,
-		"machine_owner_aid": acceptance.MachineOwnerAID,
-		"oobi":              acceptance.OOBI,
-		"vouch_sig":         acceptance.VouchSig,
-		"vouch_payload":     acceptance.VouchPayload,
-		"public_key":        acceptance.PublicKey,
-		// The owner keys, public halves and digests only: they lock nothing
-		// open, and are useless to anyone who does not hold the phrase.
-		"owner_key":                            acceptance.OwnerKey,
-		"owner_next_key":                       acceptance.OwnerNextKey,
-		"owner_next_post_quantum_digest":       acceptance.OwnerNextPostQuantumDigest,
-		"owner_after_next_key":                 acceptance.OwnerAfterNextKey,
-		"owner_after_next_post_quantum_digest": acceptance.OwnerAfterNextPostQuantumDigest,
-		"backup_seal_public_key_b64":           acceptance.BackupSealPublicKeyB64,
-		"backup_seal_owner_bytes_b64":          acceptance.BackupSealOwnerBytesB64,
-	})
-	// The name is whatever the disclosure put in the request (nothing, when
-	// the action does not declare it), so it is read back from there: what is
-	// signed has to be exactly what is sent.
-	acceptance.Name = fieldsSent["name"]
-	signed := string(SignerRedeemSigningInput(acceptance))
-	ownerSig, err := login.SignString(signed, seed)
-	if err != nil {
-		return nil, fmt.Errorf("sign the redeem: %w", err)
-	}
-	// The owner key signs the same text: "I belong with this identifier, at
-	// this invite". The identifier's signature says the owner keys are its;
-	// this says the owner key agrees. Each side is proved.
-	ownerKeySig, err := login.SignString(signed, ownerKey.Seed())
-	if err != nil {
-		return nil, fmt.Errorf("sign the redeem with the owner key: %w", err)
 	}
 	ownerKEL, err := s.relationshipKeyLogRecords(rel, seed)
 	if err != nil {
 		return nil, fmt.Errorf("the key log the organisation checks this redeem against: %w", err)
 	}
-	fieldsSent["owner_signature"] = ownerSig
-	fieldsSent["owner_key_signature"] = ownerKeySig
-	redeem := make(map[string]interface{}, len(fieldsSent)+1)
-	for k, v := range fieldsSent {
-		redeem[k] = v
-	}
-	redeem["owner_kel"] = ownerKEL
-	body, _ := json.Marshal(redeem)
-	redeemURL := strings.TrimRight(ctx.Base, "/") + "/api/signer/invites/" + p.InviteToken + "/redeem"
-	resp, err := siteClient(15*time.Second, redeemURL).Post(redeemURL, "application/json", strings.NewReader(string(body)))
+	answer, err := s.sendSignerRedeem(ctx, acceptance, ownerKEL,
+		func(text string) (string, error) { return login.SignString(text, seed) },
+		// The owner key signs the same text: "I belong with this identifier, at
+		// this invite". The identifier's signature says the owner keys are its;
+		// this says the owner key agrees. Each side is proved.
+		func(text string) (string, error) { return login.SignString(text, ownerKey.Seed()) })
 	if err != nil {
-		return nil, fmt.Errorf("redeem signer invite: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		// Carry the org's explanation through (e.g. "signer invite already
-		// used") so the person sees a real reason, not a status code.
-		reason := strings.TrimSpace(boundedread.Snippet(resp.Body))
-		if reason == "" {
-			reason = fmt.Sprintf("status %d", resp.StatusCode)
-		}
-		return nil, fmt.Errorf("the organization declined: %s", reason)
+		return nil, err
 	}
 
-	// Remembered so the inviting app can be asked, under this same key, for
-	// anything it publishes for this invite -- see handleWhatTheInvitingAppPublished.
-	answer, err := boundedread.All(resp.Body, 4<<10)
-	if err != nil {
-		return nil, fmt.Errorf("the organization's answer: %w", err)
-	}
 	// An organisation that answers "accepted" has put this owner into an
 	// ownership ceremony, which is not over until every owner's device has
 	// signed: the person is taken on to that, not to claiming a machine.
-	var said struct {
-		Status string `json:"status"`
-	}
-	_ = json.Unmarshal(answer, &said)
-	inCeremony := said.Status == "accepted"
+	inCeremony := redeemAnswerStatus(answer) == "accepted"
 	// An organisation now holds this person's owner key, made from this
 	// relationship's identifier, so the relationship is not forgotten while it does.
 	rel.Owner = true
 	if err := s.loginHandler.Store.Put(*rel); err != nil {
 		log.Printf("[sign_org] the relationship with %s could not be marked as holding an owner key: %v", p.SiteAID, err)
 	}
+	// Remembered so the inviting app can be asked, under this same key, for
+	// anything it publishes for this invite -- see handleWhatTheInvitingAppPublished.
 	redeemed := redeemedInvite{
 		base: ctx.Base, siteAID: p.SiteAID, siteOOBI: p.SiteOOBI, party: party.Identifier(),
 		publishedPath: publishedPathFrom(answer), ceremony: inCeremony, ownerGeneration: generation,
@@ -376,6 +336,220 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 		"pairwise_aid":      rel.PairwiseAID,
 		"status":            "active", // the signer is active immediately
 	}, nil
+}
+
+// redeemAFoundingInvite agrees to found an organisation that does not exist
+// yet, as the identity the black box will be issued to.
+//
+// WHY THAT IDENTITY. There is no organisation to make an identifier with: it
+// has no identifier and no key log, and its name is the inviter's word. What
+// does exist is the relationship this person is starting with whoever
+// provides the black box the organisation will run on, which is told before
+// the machine starts which identity may claim it. So the person agrees as that
+// identity: one this device mints for this invite alone, from its own root
+// seed, founded with a witness that receipts it and kept for good (it is who
+// the provider keeps as its customer for the machine). It is sent as both
+// pairwise_aid and machine_owner_aid.
+//
+// The owner identity named in the founding is a different one, minted when the
+// machine is claimed (the identity the black box is issued to signs for it,
+// and it signs back). The organisation's own log names that one, so the
+// provider cannot find its customer in the organisation's public founding
+// event.
+//
+// NO OWNER KEY IS MADE HERE. An owner key is made from the identifier an
+// organisation's key log names its owner by, and that does not exist yet.
+func (s *CoreServer) redeemAFoundingInvite(ctx AskContext, p signerPayload) (map[string]interface{}, error) {
+	// The same identity for every try at this invite, and never another
+	// invite's: remembered before anything is sent, so a redeem whose answer
+	// was lost is sent again as the identity the desk may already hold.
+	issuedTo, oobi, err := s.foundingRedeemers.recallOrMint(ctx.Base, p.InviteToken, func() (string, string, error) {
+		return s.mintAnIdentityToClaimAMachineWith(machineKindOrganisation)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("this device could not mint the identity the organization's black box would be issued to, "+
+			"so it could hand over no key to restore that organization's backups with: %w", err)
+	}
+	key, kel, err := s.ownerIdentityProof(issuedTo)
+	if err != nil {
+		return nil, fmt.Errorf("the key log the organization checks this redeem against: %w", err)
+	}
+	// What the organisation will seal its backups and its disk to: the key of
+	// the identity the black box is issued to, with its 32 bytes, so the
+	// recovery words and a backup find it again.
+	keys, ownerBytes, kerr := s.ownerBackupSealPublicKeys(issuedTo)
+	if kerr != nil || len(keys) == 0 {
+		return nil, fmt.Errorf("this device could not derive the key the organization's backups would be sealed to, "+
+			"so it could write no backup anybody could restore: %v", kerr)
+	}
+	fields, ferr := declaredDisclosure(4)
+	if ferr != nil {
+		return nil, ferr
+	}
+	profile, _ := s.DataStore.GetProfile()
+	// The person agrees to found an organisation OF THIS NAME, at THIS invite,
+	// and signs it: the desk refuses a vouch that names another invite, another
+	// signer or another name than its own.
+	vouchPayload := foundingVouchText(issuedTo, p.InviteToken, p.OrgName, disclosureBody(fields, profile, nil)[discloseName])
+	vouchSig, err := s.signAsOwnerIdentity(issuedTo, vouchPayload)
+	if err != nil {
+		return nil, fmt.Errorf("sign the agreement to found the organization: %w", err)
+	}
+	acceptance := SignerAcceptance{
+		InviteToken:             p.InviteToken,
+		PairwiseAID:             issuedTo,
+		PublicKey:               key,
+		VouchSig:                vouchSig,
+		VouchPayload:            string(vouchPayload),
+		BackupSealPublicKeyB64:  keys[0],
+		BackupSealOwnerBytesB64: ownerBytes[0],
+		OOBI:                    oobi,
+		MachineOwnerAID:         issuedTo,
+	}
+	answer, err := s.sendSignerRedeem(ctx, acceptance, kel,
+		func(text string) (string, error) { return s.signAsOwnerIdentity(issuedTo, []byte(text)) }, nil)
+	if err != nil {
+		return nil, err
+	}
+	// A founding is never an ownership ceremony: there is no earlier owner to
+	// rotate from. An answer that says otherwise is not taken up.
+	if redeemAnswerStatus(answer) == "accepted" {
+		log.Printf("[sign_org] the inviting app answered a founding redeem as an ownership ceremony; no ceremony is recorded")
+	}
+	s.redeemedInvites.remember(p.InviteToken, redeemedInvite{
+		base: ctx.Base, publishedPath: publishedPathFrom(answer), redeemer: issuedTo,
+	})
+	return map[string]interface{}{
+		"ok":                true,
+		"invite_token":      p.InviteToken,
+		"invited_by":        strings.TrimRight(ctx.Base, "/"),
+		"machine_owner_aid": issuedTo,
+		"employer":          p.OrgName,
+		"ceremony":          false,
+		"role":              "Super Admin",
+		"pairwise_aid":      issuedTo,
+		"status":            "active",
+	}, nil
+}
+
+// sendSignerRedeem signs a redeem and posts it to the inviting app, and
+// returns the app's answer. Both kinds of redeem are sent by it, so they carry
+// the same fields and the same disclosure.
+//
+// sign makes the redeeming identity's signature over the redeem text;
+// signAsOwnerKey, where an owner key is given, the owner key's own.
+func (s *CoreServer) sendSignerRedeem(ctx AskContext, a SignerAcceptance, kel []map[string]interface{},
+	sign, signAsOwnerKey func(text string) (string, error)) ([]byte, error) {
+	// Exactly the profile fields this action declares — the same ones the
+	// consent screen listed.
+	fields, ferr := declaredDisclosure(4)
+	if ferr != nil {
+		return nil, ferr
+	}
+	profile, _ := s.DataStore.GetProfile()
+	fieldsSent := disclosureBody(fields, profile, map[string]string{
+		"pairwise_aid":      a.PairwiseAID,
+		"machine_owner_aid": a.MachineOwnerAID,
+		"oobi":              a.OOBI,
+		"vouch_sig":         a.VouchSig,
+		"vouch_payload":     a.VouchPayload,
+		"public_key":        a.PublicKey,
+		// The owner keys, public halves and digests only: they lock nothing
+		// open, and are useless to anyone who does not hold the phrase.
+		"owner_key":                            a.OwnerKey,
+		"owner_next_key":                       a.OwnerNextKey,
+		"owner_next_post_quantum_digest":       a.OwnerNextPostQuantumDigest,
+		"owner_after_next_key":                 a.OwnerAfterNextKey,
+		"owner_after_next_post_quantum_digest": a.OwnerAfterNextPostQuantumDigest,
+		"backup_seal_public_key_b64":           a.BackupSealPublicKeyB64,
+		"backup_seal_owner_bytes_b64":          a.BackupSealOwnerBytesB64,
+	})
+	// The name is whatever the disclosure put in the request (nothing, when
+	// the action does not declare it), so it is read back from there: what is
+	// signed has to be exactly what is sent.
+	a.Name = fieldsSent["name"]
+	signed := string(SignerRedeemSigningInput(a))
+	ownerSig, err := sign(signed)
+	if err != nil {
+		return nil, fmt.Errorf("sign the redeem: %w", err)
+	}
+	fieldsSent["owner_signature"] = ownerSig
+	fieldsSent["owner_key_signature"] = ""
+	if signAsOwnerKey != nil {
+		if fieldsSent["owner_key_signature"], err = signAsOwnerKey(signed); err != nil {
+			return nil, fmt.Errorf("sign the redeem with the owner key: %w", err)
+		}
+	}
+	redeem := make(map[string]interface{}, len(fieldsSent)+1)
+	for k, v := range fieldsSent {
+		redeem[k] = v
+	}
+	redeem["owner_kel"] = kel
+	body, _ := json.Marshal(redeem)
+	redeemURL := strings.TrimRight(ctx.Base, "/") + "/api/signer/invites/" + a.InviteToken + "/redeem"
+	resp, err := siteClient(15*time.Second, redeemURL).Post(redeemURL, "application/json", strings.NewReader(string(body)))
+	if err != nil {
+		return nil, fmt.Errorf("redeem signer invite: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+		// Carry the org's explanation through (e.g. "signer invite already
+		// used") so the person sees a real reason, not a status code.
+		reason := strings.TrimSpace(boundedread.Snippet(resp.Body))
+		if reason == "" {
+			reason = fmt.Sprintf("status %d", resp.StatusCode)
+		}
+		return nil, fmt.Errorf("the organization declined: %s", reason)
+	}
+	answer, err := boundedread.All(resp.Body, 4<<10)
+	if err != nil {
+		return nil, fmt.Errorf("the organization's answer: %w", err)
+	}
+	return answer, nil
+}
+
+// redeemAnswerStatus is the status the inviting app gave its answer to a redeem.
+func redeemAnswerStatus(answer []byte) string {
+	var said struct {
+		Status string `json:"status"`
+	}
+	_ = json.Unmarshal(answer, &said)
+	return said.Status
+}
+
+// foundingRedeemerBook remembers, for each founding invite, the identity this
+// device agreed to it as.
+//
+// Held in memory only. If this device restarts before the answer to a redeem
+// arrives, a new scan of the same invite mints a new identity, and the desk,
+// already holding the first, refuses it as a used invite: the desk then shows
+// a new invite. The identity left unused is kept like any other.
+type foundingRedeemerBook struct {
+	mu sync.Mutex
+	m  map[string]foundingRedeemer
+}
+
+type foundingRedeemer struct{ aid, oobi string }
+
+// recallOrMint is the identity this device redeems the founding invite token,
+// served at base, as: the one it used before, or a new one from mint, which is
+// remembered before it is returned.
+func (b *foundingRedeemerBook) recallOrMint(base, token string, mint func() (string, string, error)) (string, string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	key := strings.TrimRight(base, "/") + "\n" + token
+	if r, ok := b.m[key]; ok {
+		return r.aid, r.oobi, nil
+	}
+	aid, oobi, err := mint()
+	if err != nil {
+		return "", "", err
+	}
+	if b.m == nil {
+		b.m = map[string]foundingRedeemer{}
+	}
+	b.m[key] = foundingRedeemer{aid: aid, oobi: oobi}
+	return aid, oobi, nil
 }
 
 // relationshipKeyLogRecords is a relationship identity's key log in the form a

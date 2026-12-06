@@ -68,16 +68,10 @@ func (s *CoreServer) handleCreateSignerInvite(w http.ResponseWriter, r *http.Req
 	// it is. Whoever scans it is agreeing to become the owner of an organisation
 	// about to be created, which is a clearer and stronger commitment than
 	// vouching for one that already exists without them.
-	orgAID, orgOOBI, orgName := "", "", ""
+	orgAID, orgOOBI, orgName := "", "", s.theNameThisOrganisationInvitesUnder()
 	if id, _ := s.DataStore.GetIdentity(); id != nil {
 		orgAID = id.AID
 		orgOOBI = fmt.Sprintf("%s/public/oobi/%s", publicURL, id.AID)
-	}
-	if prof, _ := s.DataStore.GetProfile(); prof != nil {
-		orgName = prof.OrgName
-		if orgName == "" {
-			orgName = prof.FullName
-		}
 	}
 
 	inv := asset.EmployeeInvite{
@@ -117,6 +111,20 @@ func (s *CoreServer) handleCreateSignerInvite(w http.ResponseWriter, r *http.Req
 		"token":  askToken,
 		"url":    fmt.Sprintf("%s/i/%s", publicURL, askToken),
 	})
+}
+
+// theNameThisOrganisationInvitesUnder is the name an invitation to own this
+// organisation shows: its organisation name, or the profile's name where it
+// has none. A founding vouch is checked against it.
+func (s *CoreServer) theNameThisOrganisationInvitesUnder() string {
+	prof, _ := s.DataStore.GetProfile()
+	if prof == nil {
+		return ""
+	}
+	if prof.OrgName != "" {
+		return prof.OrgName
+	}
+	return prof.FullName
 }
 
 // mintSignerAsk builds the signed offer a person scans, and returns the token
@@ -295,20 +303,6 @@ func (s *CoreServer) handleRedeemSignerInvite(w http.ResponseWriter, r *http.Req
 			http.StatusBadRequest)
 		return
 	}
-	// Check and spend in one locked step; handed back below if the redeem fails.
-	_, rerr := s.assetHandler.Store.ReserveEmployeeInvite(token, true)
-	switch {
-	case rerr == nil:
-	case errors.Is(rerr, asset.ErrInviteNotFound):
-		http.Error(w, "invalid signer invite", http.StatusBadRequest)
-		return
-	case errors.Is(rerr, asset.ErrInviteExhausted):
-		http.Error(w, "signer invite already used", http.StatusBadRequest)
-		return
-	default:
-		http.Error(w, "the invite could not be redeemed", http.StatusInternalServerError)
-		return
-	}
 	a := body.acceptance(token)
 	emp := asset.Employee{
 		PairwiseAID:     a.PairwiseAID,
@@ -323,23 +317,21 @@ func (s *CoreServer) handleRedeemSignerInvite(w http.ResponseWriter, r *http.Req
 		VouchPayload:    a.VouchPayload,
 	}
 
+	// Reads the invite, spends it, and hands it back if anything after fails.
 	acc, err := s.AcceptFoundingSigner(a)
 	if err != nil {
-		_ = s.assetHandler.Store.ReleaseEmployeeInvite(token)
-		status := http.StatusInternalServerError
-		if errors.Is(err, ErrRedeemNotProven) {
-			status = http.StatusForbidden
-		} else if errors.Is(err, ErrRedeemMalformed) {
-			status = http.StatusBadRequest
-		}
-		http.Error(w, err.Error(), status)
+		http.Error(w, err.Error(), statusOfARefusedRedeem(err))
 		return
 	}
 
-	if err := s.assetHandler.Store.UpsertEmployee(emp); err != nil {
-		_ = s.assetHandler.Store.ReleaseEmployeeInvite(token)
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+	// A repeat of the redeem that founded this organisation, whose answer was
+	// lost: answered as the first was, with nothing written again.
+	if !acc.Repeat {
+		if err := s.assetHandler.Store.UpsertEmployee(emp); err != nil {
+			_ = s.assetHandler.Store.ReleaseEmployeeInvite(token)
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 
 	if acc.Ceremony {
@@ -355,6 +347,20 @@ func (s *CoreServer) handleRedeemSignerInvite(w http.ResponseWriter, r *http.Req
 		"role":   "Super Admin",
 		"owner":  body.PairwiseAID,
 	})
+}
+
+// StatusOfARefusedRedeem is the HTTP status for a redeem AcceptFoundingSigner
+// refused, so a route an overlay mounts answers as this core's own does.
+func StatusOfARefusedRedeem(err error) int { return statusOfARefusedRedeem(err) }
+
+func statusOfARefusedRedeem(err error) int {
+	switch {
+	case errors.Is(err, ErrRedeemNotProven):
+		return http.StatusForbidden
+	case errors.Is(err, ErrRedeemMalformed), errors.Is(err, ErrInviteNotRedeemable):
+		return http.StatusBadRequest
+	}
+	return http.StatusInternalServerError
 }
 
 // SignerAcceptance is what somebody presented when they agreed to own an
@@ -415,6 +421,11 @@ type SignerAccepted struct {
 	Ceremony bool
 	// Who has not accepted yet, when a ceremony is still collecting.
 	Outstanding []string
+	// Repeat is a redeem of the founding invite that sealed this
+	// organisation's owner, made again by that owner with the same key and a
+	// valid proof, because the first answer was lost. Nothing was recorded:
+	// the caller answers as it did the first time and writes nothing.
+	Repeat bool
 }
 
 // AcceptFoundingSigner performs the OWNER half of a signer redemption, and
@@ -433,9 +444,16 @@ type SignerAccepted struct {
 // answering to nobody but itself. Sealing first means a failure leaves an
 // unfounded organisation that can be founded again, which is recoverable
 // rather than misleading.
+//
+// THE INVITE IS READ AND SPENT HERE TOO, by its token, from this core's own
+// store, and handed back if the redeem is refused. What kind of invite it is
+// decides what the redeem must carry, so it is decided by the invite's own
+// record and never by the request, and a caller that checked or counted the
+// invite itself could let a redeem past the rules below. A caller writes its
+// roster only after this returns without error, and not for a Repeat.
 func (s *CoreServer) AcceptFoundingSigner(a SignerAcceptance) (SignerAccepted, error) {
-	accepted, err := s.acceptFoundingSigner(a)
-	if err == nil {
+	accepted, err := s.acceptSignerAtItsInvite(a)
+	if err == nil && !accepted.Repeat {
 		// Every way of agreeing to own an organisation -- founding, joining
 		// through an invite, or an ownership ceremony -- ends here, so the
 		// record that lets the owner's name be shown is made once, here, for
@@ -456,13 +474,108 @@ var ErrRedeemNotProven = errors.New("the redeem does not prove control of the id
 // route answers 400 before anything is recorded.
 var ErrRedeemMalformed = errors.New("the redeem sends something that cannot be used")
 
-func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance) (SignerAccepted, error) {
+// ErrInviteNotRedeemable marks a refusal because of the invite itself: this
+// core holds no such signer invite, it is used, expired or withdrawn, or it
+// was an invitation to found an organisation that has since been founded.
+var ErrInviteNotRedeemable = errors.New("the invite cannot be redeemed")
+
+// acceptSignerAtItsInvite reads the invite a names, decides by its record what
+// the redeem must carry, spends it, and accepts the signer, handing the invite
+// back if the acceptance fails.
+//
+// AN INVITE MINTED WHILE THIS CORE HAD NO IDENTITY (its SiteAID is empty) is an
+// invitation to found the organisation. Its redeem is made as the identity the
+// organisation's black box will be issued to, which is also the identity
+// named to claim it (machine_owner_aid equals pairwise_aid), gives no owner
+// key, and carries a founding vouch. Once this core has an identity such an
+// invite is refused: it was an invitation to found, and that is over.
+//
+// Every other invite is redeemed exactly as before: owner keys required, each
+// shown to agree.
+func (s *CoreServer) acceptSignerAtItsInvite(a SignerAcceptance) (SignerAccepted, error) {
+	if s.assetHandler == nil {
+		return SignerAccepted{}, fmt.Errorf("%w: this Identity Agent keeps no invites", ErrInviteNotRedeemable)
+	}
+	inv, ok := s.assetHandler.Store.GetEmployeeInvite(a.InviteToken)
+	if !ok || !inv.IsSigner {
+		return SignerAccepted{}, fmt.Errorf("%w: invalid signer invite", ErrInviteNotRedeemable)
+	}
+	founding := inv.SiteAID == ""
+	if founding {
+		if s.thisIdentityAgentsIdentifier() != "" {
+			return SignerAccepted{}, fmt.Errorf("%w: this was an invitation to found an organisation, "+
+				"and the organisation has been founded since", ErrInviteNotRedeemable)
+		}
+		if err := aFoundingRedeemNamesOneIdentity(a); err != nil {
+			return SignerAccepted{}, fmt.Errorf("%w: %v", ErrRedeemMalformed, err)
+		}
+		if err := aFoundingRedeemGivesNoOwnerKey(a); err != nil {
+			return SignerAccepted{}, fmt.Errorf("%w: %v", ErrRedeemMalformed, err)
+		}
+	}
+	// Check and spend in one locked step; handed back below if the redeem fails.
+	_, rerr := s.assetHandler.Store.ReserveEmployeeInvite(a.InviteToken, true)
+	switch {
+	case rerr == nil:
+	case errors.Is(rerr, asset.ErrInviteExhausted):
+		if founding && s.theFounderAsksAgain(a) {
+			return SignerAccepted{Repeat: true}, nil
+		}
+		return SignerAccepted{}, fmt.Errorf("%w: signer invite already used", ErrInviteNotRedeemable)
+	case errors.Is(rerr, asset.ErrInviteNotFound), errors.Is(rerr, asset.ErrInviteExpired):
+		return SignerAccepted{}, fmt.Errorf("%w: invalid signer invite", ErrInviteNotRedeemable)
+	default:
+		return SignerAccepted{}, fmt.Errorf("the invite could not be redeemed: %w", rerr)
+	}
+	accepted, err := s.acceptFoundingSigner(a, founding)
+	if err != nil {
+		_ = s.assetHandler.Store.ReleaseEmployeeInvite(a.InviteToken)
+		return SignerAccepted{}, err
+	}
+	return accepted, nil
+}
+
+// aFoundingRedeemNamesOneIdentity refuses a founding redeem whose redeeming
+// identity is not also the identity named to claim the black box: at a
+// founding they are one, the identity the black box is issued to.
+func aFoundingRedeemNamesOneIdentity(a SignerAcceptance) error {
+	if a.MachineOwnerAID == "" || a.MachineOwnerAID != a.PairwiseAID {
+		return fmt.Errorf("a redeem of an invite to found an organisation is made as the identity " +
+			"its black box will be issued to, so machine_owner_aid is required and is pairwise_aid")
+	}
+	return nil
+}
+
+// theFounderAsksAgain is whether a redeem of the spent founding invite is the
+// founder's own redeem again, whose answer was lost: it names the identity and
+// the key already sealed, and proves them as the first did. Such a redeem is
+// answered as the first was and records nothing. A founding invite is used
+// once and sealing is once, so the owner sealed is the one that spent it.
+func (s *CoreServer) theFounderAsksAgain(a SignerAcceptance) bool {
+	sealed, err := s.sealedOwnerAuthority()
+	if err != nil || sealed == nil || sealed.AID != a.PairwiseAID || sealed.PublicKey != a.PublicKey {
+		return false
+	}
+	if s.verifyTheRedeemerHoldsTheIdentity(a, true) != nil {
+		return false
+	}
+	return verifyTheFoundingVouch(a, s.theNameThisOrganisationInvitesUnder()) == nil
+}
+
+func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance, founding bool) (SignerAccepted, error) {
 	// PROVEN FIRST, before anything is recorded or sealed, on every path below:
 	// founding and an ownership ceremony alike record the key given here as the
 	// key of the identity named here, so both need the two to be shown to belong
 	// together.
-	if err := s.verifyTheRedeemerHoldsTheIdentity(a); err != nil {
+	if err := s.verifyTheRedeemerHoldsTheIdentity(a, founding); err != nil {
 		return SignerAccepted{}, fmt.Errorf("%w: %v", ErrRedeemNotProven, err)
+	}
+	// And at a founding, that the person agreed to found THIS organisation at
+	// THIS invite: the vouch is checked here and never shows a name anywhere.
+	if founding {
+		if err := verifyTheFoundingVouch(a, s.theNameThisOrganisationInvitesUnder()); err != nil {
+			return SignerAccepted{}, fmt.Errorf("%w: %v", ErrRedeemNotProven, err)
+		}
 	}
 	// Owner bytes are checked before anything is sealed: bytes that do not go
 	// with the key would leave the organisation with no key to back up to.
@@ -477,6 +590,10 @@ func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance) (SignerAccepted, e
 		if err := backup.CheckOwnersSealKeys([]string{a.BackupSealPublicKeyB64}, []string{a.BackupSealOwnerBytesB64}); err != nil {
 			return SignerAccepted{}, fmt.Errorf("%w: %v", ErrRedeemMalformed, err)
 		}
+	}
+	// A founding is never a ceremony: there is no earlier owner to rotate from.
+	if founding {
+		return s.sealTheFirstOwner(a)
 	}
 	// An invite that belongs to an ownership ceremony is collecting keys from
 	// several people; the founding path below is for the FIRST owner, where
@@ -501,7 +618,12 @@ func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance) (SignerAccepted, e
 		}
 		return SignerAccepted{Ceremony: true, Outstanding: ceremony.Outstanding()}, nil
 	}
+	return s.sealTheFirstOwner(a)
+}
 
+// sealTheFirstOwner seals the owner a names as the one this Identity Agent
+// answers to, and records the key its backups are sealed to.
+func (s *CoreServer) sealTheFirstOwner(a SignerAcceptance) (SignerAccepted, error) {
 	// SEALING IS ONCE. This is the FOUNDING path — the first owner, where there
 	// is nothing yet to rotate from — and it is reached through a route declared
 	// public, from a token carried in a link or a QR. So it must not be able to

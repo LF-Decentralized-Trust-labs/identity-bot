@@ -155,8 +155,9 @@ func anOrganisationAnchoring(t *testing.T, owner string, tokens ...string) (*Cor
 	}
 	s.assetHandler = &asset.Handler{Store: st}
 	for _, tok := range tokens {
+		// Minted by an organisation that has its identity, as its record says.
 		if err := st.CreateEmployeeInvite(asset.EmployeeInvite{
-			Token: tok, Role: "Super Admin", IsSigner: true}); err != nil {
+			Token: tok, Role: "Super Admin", IsSigner: true, SiteAID: "EORG"}); err != nil {
 			t.Fatal(err)
 		}
 	}
