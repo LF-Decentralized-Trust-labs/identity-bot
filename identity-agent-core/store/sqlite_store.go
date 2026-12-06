@@ -304,6 +304,9 @@ func (s *SQLiteStore) RecordFirstIdentity(state IdentityState, proof foundingpro
 		return err
 	}
 	defer tx.Rollback()
+	if err := takeTheWriteLock(tx, "identity"); err != nil {
+		return err
+	}
 	if err := recordFirstIdentity(tx, state, proof); err != nil {
 		return err
 	}
@@ -318,6 +321,9 @@ func (s *SQLiteStore) SaveRestoredIdentity(events []EventRecord, state IdentityS
 		return err
 	}
 	defer tx.Rollback()
+	if err := takeTheWriteLock(tx, "identity"); err != nil {
+		return err
+	}
 	for _, ev := range events {
 		if err := s.saveEvent(tx, ev); err != nil {
 			return err
@@ -1334,6 +1340,9 @@ func (s *SQLiteStore) SaveContactKEL(record ContactKELRecord) error {
 		return fmt.Errorf("failed to save contact KEL: %w", err)
 	}
 	defer tx.Rollback()
+	if err := takeTheWriteLock(tx, "contact_kels"); err != nil {
+		return fmt.Errorf("failed to save contact KEL: %w", err)
+	}
 	var heldJSON string
 	var held ContactKELRecord
 	switch qerr := tx.QueryRow(`SELECT kel_json, kel_verified FROM contact_kels WHERE aid = ?`,
