@@ -35,7 +35,9 @@ keys were made, so no other implementation could check them.
    after the party's key log has been verified to derive it. The party's own log decides which
    identifier: its delegator's, where its founding is delegated. The words alone find the key
    again, given the identifier. Nothing is counted.
-5. **An owner key is a key of its own** (purpose 7, ADR-030 Amendment 2).
+5. **An owner key is a key of its own** (purpose 7, ADR-030 Amendment 2), made from the identifier
+   the organisation's key log names its owner by. Where there is no such log yet, at an invite to
+   found an organisation, no owner key is made (ADR-030 Amendment 3).
 6. **An asset's key is made from its id** (purpose 3), so two assets cannot share a key.
 7. **The algorithm is a step of the path.** One derived seed is one algorithm's key, for ever: 0 is
    Ed25519, 1 is ML-DSA-65. The post-quantum key beside the classical key of generation j is

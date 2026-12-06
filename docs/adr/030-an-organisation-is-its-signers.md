@@ -3,6 +3,8 @@
 **Status:** Superseded in part by ADR-032 (2026-07-31)
 **Date:** 2026-07-29
 **Amended:** 2026-11-29 — an invite is redeemed only by whoever proves control of the identity it names (see Amendment 1)
+**Amended:** 2026-12-03 — an owner holds a key of its own (see Amendment 2)
+**Amended:** 2026-12-06 — an invite to found an organisation that has no identity yet is redeemed as the identity its black box is issued to (see Amendment 3)
 
 > **Read ADR-032 first.** This ADR is right that an organisation must answer to
 > people, and its account of why an unowned organisation is a defect still
@@ -203,3 +205,125 @@ asks the device to sign (`POST /api/redeemed-invites/ceremony-signature`) is the
 ceremony's keys: 0 for the owner key the organisation's log showed was next at the redeem, which
 signs the first rotation, and 1 for the one it commits to, which a hand-over's second rotation
 reveals. It is not an absolute generation.
+
+## Amendment 3 (2026-12-06): a founding owner agrees before the organisation exists
+
+**Status:** Accepted. **Amends:** Amendment 1's founding path and Amendment 2's "What is sent
+and signed" for an invite to found an organisation.
+**Relates to:** ADR-036 (a computer you pair with does not publish who you are), ADR-038 (who
+claims a machine is not who owns what it founds), ADR-087 (an owner's key log anchors the
+Identity Agent it founds), ADR-089 (every key is made by the key derivation contract).
+
+### What changes
+
+An organisation founded by the exchange of ADR-087 has no identity until its machine is claimed,
+and its owner has to agree before that: the machine is told before it starts which identity may
+claim it (ADR-034). So the core that invites the owner mints the invite with no identity: the
+invitation names the organisation it will be and nothing else.
+
+The person's Identity Agent used to treat every invite as one to an organisation that exists. It
+verified the organisation's key log, made the person's identifier with the organisation from it,
+and made owner keys from that identifier. With no identity to verify, it refused, and nobody
+could become the founding owner of an organisation founded this way.
+
+### Which invite is an invitation to found
+
+The person's Identity Agent takes the founding path only where the invitation names no
+organisation at all: no `org_aid`, `site_aid`, `org_oobi` or `site_oobi`. An invitation that
+names any of them is verified as before, and one that cannot be verified is refused. It never
+falls back to the founding path.
+
+The inviting core decides by the invite's own record, never by the request. An invite it minted
+while it had no identity is an invitation to found. Once it has an identity such an invite is
+refused: it was an invitation to found, and that is over. Every other invite is redeemed exactly
+as Amendments 1 and 2 say. The invite is read, spent and handed back in the one function that
+accepts a redeem, so an implementation that mounts its own redeem route calls that function and
+writes its roster only after it returns.
+
+### Who agrees: the identity the black box is issued to
+
+There is no organisation to make an identifier with: it has no identifier and no key log, and
+its name is the inviter's word. What does exist is the relationship the person is starting with
+whoever provides the black box the organisation will run on. So the person agrees as the
+identity the black box is issued to: an owner identity (purpose 8 of the key derivation
+contract) that the person's Identity Agent makes for this one invite, from its own root seed,
+founded with a witness that receipts it. It is never used for another invite, and a retry of the
+same invite is made as the same identity. It is kept: whoever provides the machine knows its
+customer by it.
+
+It is sent as both `pairwise_aid` and `machine_owner_aid`, which must be equal. The redeem is
+the form Amendment 2 gives, with `public_key` that identity's key in force, `owner_kel` its key
+log and `owner_signature` its signature, and with the owner key fields and `owner_key_signature`
+empty. A founding redeem that gives an owner key, or names two identities, is refused with
+`400 Bad Request` before anything is spent.
+
+The owner identity named in the founding is a different identity. It is made when the machine
+is claimed, the identity the black box is issued to signs for it and it signs back (ADR-038),
+and its own key log anchors the founding (ADR-087 decision 11). There are two because there are
+two relationships: the provider of the machine must not be able to find its customer in the
+organisation's public founding event.
+
+**No owner key is made at a founding redeem.** An owner key (purpose 7) is made from the
+identifier the organisation's key log names its owner by, and that does not exist yet.
+
+### What the person signs
+
+Besides the redeem, a founding vouch, in `vouch_payload` and `vouch_sig`:
+
+```
+{"action":"found_org","invite":"…","name":"…","org_name":"…","signer_aid":"…","v":"VOUCH1"}
+```
+
+`invite` is the lower-case hex SHA-256 of the invite's token, so the vouch can be kept without
+the code that redeems it. `org_name` is the name the invitation showed, `signer_aid` the
+identity the black box is issued to, and `name` the name the redeem gives. It is signed by the
+key the redeem proves. The inviting core refuses a vouch that does not verify, or that names
+another invite, another identity, another name for the person, or a name other than the one it
+invites under. A founding vouch names no organisation identifier, so it never shows a name on an
+owner list.
+
+### What the identity the black box is issued to signs
+
+Only its own founding event, the redeem text, the founding vouch, the signed request asking the
+inviting app what it published for the invite, the claim and the cancellation a machine was told
+to expect from it, and owner requests. None of these can be read as a key event.
+
+### A lost answer
+
+A redeem of a spent founding invite that names the identity and the key already sealed, with a
+valid proof and vouch, is answered as the first redeem was, and records nothing. Any other
+redeem of a spent invite is refused as before.
+
+### Who confirms the history
+
+The identity the black box is issued to names witnesses, so the inviting core asks them, and
+Amendment 1's concession for an identity that names none does not apply to a founding.
+
+### Limits
+
+- **Whoever redeems a founding invite first is accepted** (as Amendment 1 says). Known fix, not
+  built: the founding code carries a one-time key and a secret of the inviting core's, the redeem
+  is sealed to them, nobody becomes the owner until the person confirms at the inviting computer,
+  and two phones using one code means nobody does.
+- **A founding invite does not expire.** Known fix, not built: an expiry of minutes, and one
+  founding invite live at a time.
+- **The founder's name is not shown on the owner list.** Known fix, not built: once the
+  organisation exists, the owner identity named in the founding signs an ordinary vouch that names
+  the organisation's identifier.
+- **An organisation that the inviting core founds itself, rather than by the exchange, is named
+  and not anchored**, so the owner's device signs no owner request for it. Known fix: an
+  organisation is founded only by the exchange.
+- **An invite minted after the organisation has an identity is redeemed as before**, as the
+  person's identifier with the organisation. Accepted until the fix above.
+- **The relationship with whoever provides the black box stays with the founder's identity** and
+  cannot be handed on, so if the organisation's owners change, the first founder still holds it.
+  Known fix, not built: the relationship moves to an identity that belongs to the organisation
+  and follows its owners.
+- **A device that agreed to a founding invite before this amendment holds a relationship kept
+  under an empty name.** Nothing is looked up under an empty name, so it is never used again. It
+  is not migrated. Accepted by design.
+- **A failed redeem leaves an unused identity on the person's device**, as before. Accepted by
+  design: it is never handed out again.
+- **A founder whose device is lost before the machine is claimed** means setting the organisation
+  up again on that computer, because nothing removes a sealed owner. Accepted by design: sealing
+  once is what keeps the public redeem route from replacing an owner.

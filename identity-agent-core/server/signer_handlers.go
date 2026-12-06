@@ -214,7 +214,9 @@ type signerRedeemRequest struct {
 	// has to exist before anybody asks for a machine -- and this is the
 	// only moment the owner's device is in the conversation beforehand.
 	// Optional: agreeing to own an organisation and never renting anything
-	// is ordinary.
+	// is ordinary. At an invite to found an organisation that has no
+	// identity yet it is required and is PairwiseAID: the person agrees as
+	// the identity the organisation's black box is issued to.
 	MachineOwnerAID string `json:"machine_owner_aid,omitempty"`
 	// OwnerKEL and OwnerSignature prove that whoever redeems holds the
 	// identity named in pairwise_aid: its key log, and its signature over
@@ -368,9 +370,11 @@ func statusOfARefusedRedeem(err error) int {
 type SignerAcceptance struct {
 	InviteToken string
 	PairwiseAID string
-	// PublicKey is the key in force of the identity in PairwiseAID: the
-	// person's identifier with the organisation (purpose 2 of the key
-	// derivation contract), which signs this redeem.
+	// PublicKey is the key in force of the identity in PairwiseAID, which
+	// signs this redeem: the person's identifier with the organisation
+	// (purpose 2 of the key derivation contract), or, at an invite to found
+	// an organisation that has no identity yet, the identity its black box is
+	// issued to (purpose 8).
 	PublicKey string
 	OwnerKeys
 	BackupSealPublicKeyB64  string
@@ -382,8 +386,10 @@ type SignerAcceptance struct {
 	OOBI string
 	// MachineOwnerAID is the identity this owner will claim a rented machine
 	// with, and Name, VouchSig and VouchPayload are what the roster shows for
-	// this owner. Not used here; carried so that they are covered by what the
-	// owner signs, as every field a redeem records is.
+	// this owner. Carried so that they are covered by what the owner signs, as
+	// every field a redeem records is. At an invite to found an organisation
+	// they are checked too: MachineOwnerAID is PairwiseAID, and the vouch is
+	// the founding vouch (verifyTheFoundingVouch).
 	MachineOwnerAID string
 	Name            string
 	VouchSig        string
@@ -402,8 +408,10 @@ type SignerAcceptance struct {
 }
 
 // OwnerKeys are the keys a person owns an organisation with (purpose 7 of the
-// key derivation contract), made from their identifier with it and distinct
-// from that identifier's own key. The organisation puts OwnerKey in its own
+// key derivation contract), made from the identifier the organisation's key
+// log names the owner by and distinct from that identifier's own key. None
+// are given at an invite to found an organisation, whose log does not exist
+// yet (ADR-030 Amendment 3). The organisation puts OwnerKey in its own
 // list of keys and commits to OwnerNextKey with its post-quantum partner; in
 // a hand-over, whose second rotation reveals OwnerNextKey, it commits to
 // OwnerAfterNextKey. Public halves and digests only.
