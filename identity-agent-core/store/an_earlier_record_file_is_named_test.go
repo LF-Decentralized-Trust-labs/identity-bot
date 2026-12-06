@@ -23,6 +23,7 @@ func TestARecordFileFromBeforeThisKeyDesignIsNamed(t *testing.T) {
 		{AssetsFile, `{"a1":{"signing_index":4},"a2":{"key_scheme":1},"a3":{}}`, true},
 		{AssetsFile, `{"a2":{"key_scheme":1},"a3":{"public_key":"D"}}`, false},
 		{"some_store.db", `{"aid":"E"}`, false},
+		{"Invocation_Signer.json", `{"aid":"E","index":1}`, true},
 		{LogSignerFile, `not json`, false},
 	} {
 		if got := EarlierSchemeFile(c.rel, []byte(c.body)) != ""; got != c.named {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"identity-agent-core/keyderivation"
 )
@@ -63,6 +64,20 @@ const (
 	LogSignerFile             = "invocation_signer.json"
 )
 
+// earlierSchemeRecordFiles are the files EarlierSchemeFile reads.
+var earlierSchemeRecordFiles = []string{AssetsFile, PrivateRelayEnrolmentFile, PublicRelayEnrolmentFile, WitnessingKeyFile, LogSignerFile}
+
+// earlierSchemeRecordFile is which of them rel names, or "". Compared without
+// regard to case, as a file system that ignores case would open it.
+func earlierSchemeRecordFile(rel string) string {
+	for _, f := range earlierSchemeRecordFiles {
+		if strings.EqualFold(rel, f) {
+			return f
+		}
+	}
+	return ""
+}
+
 // EarlierSchemeFile names what one record file holds that was made at an
 // index of the earlier tree, or "" where it holds nothing of the kind (or is
 // not one of these files, or cannot be read: whatever reads it reports that).
@@ -83,7 +98,7 @@ func EarlierSchemeFile(rel string, raw []byte) string {
 		}
 		return what
 	}
-	switch rel {
+	switch earlierSchemeRecordFile(rel) {
 	case AssetsFile:
 		var held map[string]struct {
 			SigningIndex int `json:"signing_index"`
@@ -119,7 +134,7 @@ func EarlierSchemeFile(rel string, raw []byte) string {
 // EarlierSchemeFiles is EarlierSchemeFile for each record file in dataDir.
 func EarlierSchemeFiles(dataDir string) []string {
 	var found []string
-	for _, rel := range []string{AssetsFile, PrivateRelayEnrolmentFile, PublicRelayEnrolmentFile, WitnessingKeyFile, LogSignerFile} {
+	for _, rel := range earlierSchemeRecordFiles {
 		raw, err := os.ReadFile(filepath.Join(dataDir, rel))
 		if err != nil {
 			continue

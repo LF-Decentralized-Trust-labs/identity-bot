@@ -10,6 +10,7 @@ import (
 
 	"identity-agent-core/activitylog"
 	"identity-agent-core/atomicfile"
+	"identity-agent-core/store"
 )
 
 // Everything on this device, rather than everything somebody remembered to list.
@@ -85,7 +86,7 @@ func skipReason(rel string) string {
 	// Amendment 1). The log signer's record, which names it and every earlier
 	// signer by public key only, is carried.
 	switch slashed {
-	case "witness_signing.json":
+	case store.WitnessingKeyFile:
 		return "not carried: a restored Identity Agent is a new witness, with a key of its own"
 	case "invocation_signer_key.json":
 		return "not carried: a restored Identity Agent signs its log with a new key"

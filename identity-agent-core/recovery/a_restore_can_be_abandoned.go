@@ -59,7 +59,7 @@ func (s *Service) keepWhatTheImportReplaces(id string, checked *checkedPayload) 
 	// are made new once a restore is live; one made under the restored root
 	// before an abandon goes with it.
 	paths := []string{"login_relationships.json", "login_forgotten_parties.json", "backup_config.json",
-		"witness_signing.json", "invocation_signer_key.json",
+		store.WitnessingKeyFile, "invocation_signer_key.json",
 		filepath.Join("secureenclave", "root_seed.key"), filepath.Join("secureenclave", "root_seed.origin")}
 	for _, f := range checked.files {
 		paths = append(paths, f.rel)
