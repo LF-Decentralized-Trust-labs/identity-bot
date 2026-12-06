@@ -285,7 +285,7 @@ owner list.
 ### What the identity the black box is issued to signs
 
 Only its own founding event, the redeem text, the founding vouch, the signed request asking the
-inviting app what it published for the invite, the claim and the cancellation a machine was told
+inviting core what it published for the invite, the claim and the cancellation a machine was told
 to expect from it, and owner requests. None of these can be read as a key event.
 
 ### A lost answer

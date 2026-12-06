@@ -653,7 +653,7 @@ func TestNothingTheIdentityTheBlackBoxIsIssuedToSignsIsAKeyEvent(t *testing.T) {
 	}
 }
 
-// Where the inviting app says it answers polls is a path under the address
+// Where the inviting Identity Agent says it answers polls is a path under the address
 // the invite was redeemed at, never another host.
 func TestAFoundingsPublishedAddressIsUnderTheDesksOwn(t *testing.T) {
 	for _, bad := range []string{"//elsewhere.example/x", "https://elsewhere.example/x", "/x?y", "/../x", `\\x`} {

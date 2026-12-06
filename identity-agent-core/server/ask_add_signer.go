@@ -414,7 +414,7 @@ func (s *CoreServer) redeemAFoundingInvite(ctx AskContext, p signerPayload) (map
 	// A founding is never an ownership ceremony: there is no earlier owner to
 	// rotate from. An answer that says otherwise is not taken up.
 	if redeemAnswerStatus(answer) == "accepted" {
-		log.Printf("[sign_org] the inviting app answered a founding redeem as an ownership ceremony; no ceremony is recorded")
+		log.Printf("[sign_org] the inviting Identity Agent answered a founding redeem as an ownership ceremony; no ceremony is recorded")
 	}
 	s.redeemedInvites.remember(p.InviteToken, redeemedInvite{
 		base: ctx.Base, publishedPath: publishedPathFrom(answer), redeemer: issuedTo,
@@ -432,8 +432,8 @@ func (s *CoreServer) redeemAFoundingInvite(ctx AskContext, p signerPayload) (map
 	}, nil
 }
 
-// sendSignerRedeem signs a redeem and posts it to the inviting app, and
-// returns the app's answer. Both kinds of redeem are sent by it, so they carry
+// sendSignerRedeem signs a redeem and posts it to the Identity Agent that
+// issued the invite, and returns its answer. Both kinds of redeem are sent by it, so they carry
 // the same fields and the same disclosure.
 //
 // sign makes the redeeming identity's signature over the redeem text;
@@ -508,7 +508,8 @@ func (s *CoreServer) sendSignerRedeem(ctx AskContext, a SignerAcceptance, kel []
 	return answer, nil
 }
 
-// redeemAnswerStatus is the status the inviting app gave its answer to a redeem.
+// redeemAnswerStatus is the status the inviting Identity Agent gave its answer
+// to a redeem.
 func redeemAnswerStatus(answer []byte) string {
 	var said struct {
 		Status string `json:"status"`
