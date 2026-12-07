@@ -280,9 +280,17 @@ func storeSeedSealedBy(dataDir string, seed []byte, w SeedWrapper, requireWrap b
 		toStore, gateName = sealed, gateScheme
 	}
 
-	// The hardware key is the profile's own where the platform can name one.
-	w, wrapKey := wrapperAndKeyFor(w, dataDir)
-
+	// The hardware key is the profile's own where the platform can name one;
+	// where that one cannot be used, the key the seed stored here is under, or
+	// the one the profile was opened under (theKeysToWriteUnder).
+	var second *string
+	if had, herr := readEnvelope(dataDir); herr == nil && had.Wrap != seedWrapNone {
+		second = &had.Key
+	} else if name, known := openedUnderOf(dataDir); known {
+		second = &name
+	}
+	keys := theKeysToWriteUnder(w, dataDir, profileOf(dataDir), second)
+	works := anyOfTheseWorksAt(keys, dataDir)
 	// Why an unwrapped envelope is being written, said in the file itself.
 	why := whyNotWrapped()
 	env := seedEnvelope{V: 1, Wrap: seedWrapNone, Blob: base64.StdEncoding.EncodeToString(toStore),
@@ -290,11 +298,10 @@ func storeSeedSealedBy(dataDir string, seed []byte, w SeedWrapper, requireWrap b
 	if gateName != "" {
 		env.V = 2
 	}
-	if requireWrap && !wrapperWorksAt(w, dataDir) {
+	if requireWrap && !works {
 		return cannotLiveHere(detectCapability(), "this machine has no working seed wrapper, "+
 			"so the seed could only be written as a plain file")
 	}
-
 	// SAY WHICH ONE HAPPENED. Storing wrapped and storing in the clear look
 	// identical from outside this function, and the second is the failure
 	// everything upstream exists to prevent — so a machine that could have
@@ -305,13 +312,13 @@ func storeSeedSealedBy(dataDir string, seed []byte, w SeedWrapper, requireWrap b
 	// whether THIS BUILD uses it to protect the seed. A machine can pass the
 	// first and fail the second, which is the case this warns about: our gap,
 	// on somebody's hardware, and silent until now.
-	if wrapperWorksAt(w, dataDir) {
-		blob, protection, why, err := wrapAndCheck(w, "root seed", toStore)
+	if works {
+		under, blob, protection, why, err := wrapUnderTheFirstThatWorks(keys, dataDir, "root seed", toStore)
 		if err != nil {
 			return err
 		}
-		env = seedEnvelope{V: 1, Wrap: w.Scheme(), Blob: base64.StdEncoding.EncodeToString(blob),
-			Protection: protection, Why: why, Holder: holder, Gate: gateName, Key: wrapKey}
+		env = seedEnvelope{V: 1, Wrap: under.w.Scheme(), Blob: base64.StdEncoding.EncodeToString(blob),
+			Protection: protection, Why: why, Holder: holder, Gate: gateName, Key: under.name}
 		if gateName != "" {
 			env.V = 2
 		}
@@ -624,19 +631,9 @@ func LoadRootSeed(dataDir string) ([]byte, error) {
 		return blob, nil
 	}
 
-	w := platformSeedWrapper()
-	if w == nil || !wrapperOpensScheme(w, env.Wrap) {
-		return nil, fmt.Errorf("root seed is wrapped with %q, which this build/platform cannot open — restore from a backup archive with the seed phrase", env.Wrap)
-	}
-	// Under the key it was written under: the profile's own, or the device-wide
-	// one an earlier envelope names by leaving it empty.
-	w, err = wrapperThatOpens(w, env.Key)
+	seed, err := theStoredSeedOutOfItsHardwareWrap(env, blob)
 	if err != nil {
 		return nil, err
-	}
-	seed, err := w.Unwrap(blob)
-	if err != nil {
-		return nil, fmt.Errorf("root seed unwrap failed (%s) — the device key may be gone; restore from a backup archive with the seed phrase: %w", env.Wrap, err)
 	}
 	if env.Gate != "" {
 		opened, oerr := sealer.Open(seed)
@@ -649,6 +646,28 @@ func LoadRootSeed(dataDir string) ([]byte, error) {
 		return nil, fmt.Errorf("invalid root seed size after unwrap")
 	}
 	return seed, nil
+}
+
+// theStoredSeedOutOfItsHardwareWrap opens the hardware wrap of a stored seed
+// whose envelope says it has one: blob is what the envelope holds, and the
+// answer is what was wrapped, which for a gated profile is still sealed under
+// its gate key. It is opened under the key it was written under: the one the
+// envelope names, or the device-wide one an earlier envelope names by leaving
+// that empty. It never makes a key.
+func theStoredSeedOutOfItsHardwareWrap(env seedEnvelope, blob []byte) ([]byte, error) {
+	w := platformSeedWrapper()
+	if w == nil || !wrapperOpensScheme(w, env.Wrap) {
+		return nil, fmt.Errorf("root seed is wrapped with %q, which this build/platform cannot open — restore from a backup archive with the seed phrase", env.Wrap)
+	}
+	w, err := wrapperThatOpens(w, env.Key)
+	if err != nil {
+		return nil, err
+	}
+	out, err := w.Unwrap(blob)
+	if err != nil {
+		return nil, fmt.Errorf("root seed unwrap failed (%s) — the device key may be gone; restore from a backup archive with the seed phrase: %w", env.Wrap, err)
+	}
+	return out, nil
 }
 
 // readEnvelope parses the stored seed envelope.

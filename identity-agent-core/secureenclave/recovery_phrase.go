@@ -169,8 +169,17 @@ func storeRecoveryPhrase(slot phraseSlot, dataDir string, phrase []byte, w SeedW
 	// a wrapper that works), not its founding rule: where an identity may be
 	// founded is a question about the identity, and a phrase that exists must be
 	// protected wherever it exists.
-	w, wrapKey := wrapperAndKeyFor(w, dataDir)
-	works := wrapperWorksAt(w, dataDir)
+	// Under the profile's own hardware key; where that one cannot be used, under
+	// the key the phrase held here is under, or the one the profile was opened
+	// under (theKeysToWriteUnder).
+	var second *string
+	if had, ok := readPhraseEnvelope(slot, dataDir); ok && had.Wrap != seedWrapNone {
+		second = &had.WrapKey
+	} else if name, known := openedUnderOf(dataDir); known {
+		second = &name
+	}
+	keys := theKeysToWriteUnder(w, dataDir, profileOf(dataDir), second)
+	works := anyOfTheseWorksAt(keys, dataDir)
 	if requireWrap && !rootSeedMayLiveHere(detectCapability(), works, false) {
 		reason := "its key protection is not proven usable"
 		if detectCapability().RootKeyPermitted() {
@@ -199,24 +208,12 @@ func storeRecoveryPhrase(slot phraseSlot, dataDir string, phrase []byte, w SeedW
 		Sealed: base64.StdEncoding.EncodeToString(sealed), Protection: ProtectionUnwrapped,
 		Why: whyNotWrappedAt(dataDir), Holder: slot.holder}
 	if works {
-		blob, werr := w.Wrap(dk)
+		under, blob, protection, _, werr := wrapUnderTheFirstThatWorks(keys, dataDir, "recovery phrase key", dk)
 		if werr != nil {
-			return fmt.Errorf("wrap recovery phrase key (%s): %w", w.Scheme(), werr)
+			return werr
 		}
-		if len(blob) == 0 || wrapLeaksTheSeed(w, blob, dk) {
-			return fmt.Errorf("the %s wrapper returned the key in the clear, "+
-				"so the recovery phrase is not recorded as wrapped", w.Scheme())
-		}
-		back, uerr := w.Unwrap(blob)
-		if uerr != nil || !bytes.Equal(back, dk) {
-			return fmt.Errorf("wrap verification failed (%s): %v", w.Scheme(), uerr)
-		}
-		protection := ProtectionHardwareWrapped
-		if _, sv := w.(sealedVolumeWrapper); sv {
-			protection = ProtectionSealedVolume
-		}
-		env.Wrap, env.Key, env.Protection, env.Why = w.Scheme(), base64.StdEncoding.EncodeToString(blob), protection, ""
-		env.WrapKey = wrapKey
+		env.Wrap, env.Key, env.Protection, env.Why = under.w.Scheme(), base64.StdEncoding.EncodeToString(blob), protection, ""
+		env.WrapKey = under.name
 	}
 	if requireWrap && env.Wrap == seedWrapNone {
 		return cannotLiveHere(detectCapability(), "the recovery phrase would have been written unwrapped")
@@ -300,6 +297,16 @@ func loadPhraseLocked(slot phraseSlot, dataDir string) ([]byte, error) {
 	return phrase, nil
 }
 
+// readPhraseEnvelope reads the envelope held in slot, without opening it. ok is
+// false when none is held or it cannot be read as one.
+func readPhraseEnvelope(slot phraseSlot, dataDir string) (env phraseEnvelope, ok bool) {
+	raw, err := os.ReadFile(slot.path(dataDir))
+	if err != nil || json.Unmarshal(raw, &env) != nil || env.V < 1 || env.Wrap == "" {
+		return phraseEnvelope{}, false
+	}
+	return env, true
+}
+
 // phraseDataKey is the key that encrypts the phrase in env, unwrapped from the
 // platform where it is wrapped.
 func phraseDataKey(env phraseEnvelope) ([]byte, error) {
@@ -314,7 +321,7 @@ func phraseDataKey(env phraseEnvelope) ([]byte, error) {
 		return key, nil
 	}
 	w := platformSeedWrapper()
-	if w == nil || w.Scheme() != env.Wrap {
+	if w == nil || !wrapperOpensScheme(w, env.Wrap) {
 		return nil, fmt.Errorf("the recovery phrase is wrapped with %q, which this build/platform cannot open", env.Wrap)
 	}
 	if w, err = wrapperThatOpens(w, env.WrapKey); err != nil {

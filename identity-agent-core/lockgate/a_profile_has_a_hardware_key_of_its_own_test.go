@@ -88,7 +88,7 @@ func TestTheGateDerivesTheTPMAuthorizationFromGKAndRefusesWhenLocked(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	hold(r.dir, r.s.P.ID(), gk)
+	hold(r.s.P, r.s.P.ID(), gk)
 	d := sealer{dataDir: r.dir}.DeriveKey
 	got, err := d("tpm-auth", 32)
 	if err != nil {

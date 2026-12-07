@@ -67,9 +67,12 @@ func gcmFor(key []byte) (cipher.AEAD, error) {
 	return cipher.NewGCM(b)
 }
 
-// Seal encrypts plain under HKDF(gk, profileID) with AES-256-GCM. The profile id
-// is also the additional data, so an envelope for profile A does not open under
-// profile B even if both profiles were somehow given the same GK.
+// Seal encrypts plain under HKDF(gk, profileID) with AES-256-GCM. profileID is
+// the name the profile's seals are made under: its id for a profile made now,
+// and for one made before it was called by its id the name recorded as its
+// label (a_profile_is_named_by_its_own_id.go). It is also the additional data,
+// so an envelope sealed under one name does not open under another even with
+// the same GK.
 func Seal(gk GK, profileID string, plain []byte) ([]byte, error) {
 	key, err := sealKey(gk, profileID)
 	if err != nil {

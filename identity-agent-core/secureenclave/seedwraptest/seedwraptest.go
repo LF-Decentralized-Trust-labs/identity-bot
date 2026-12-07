@@ -122,7 +122,9 @@ func ThisMachineHoldsAKeyPerProfile(t testing.TB) {
 	})
 	r2 := secureenclave.UseSeedWrapper(PerProfileWrapper{})
 	r3 := thisPlatformMayFound()
-	t.Cleanup(func() { r3(); r2(); r1() })
+	// Key names in tests are made from the id alone on every system.
+	r4 := secureenclave.UseKeysThatBelongToTheInstallation()
+	t.Cleanup(func() { r4(); r3(); r2(); r1() })
 }
 
 func (PerProfileWrapper) Available() bool { return true }

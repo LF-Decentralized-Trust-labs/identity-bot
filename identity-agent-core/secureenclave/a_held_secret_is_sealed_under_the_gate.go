@@ -44,7 +44,13 @@ func HoldKeyUnderTheGate(dataDir, what string, key []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("seal the %s key under the gate key: %w", what, err)
 	}
-	return KeyToHoldUnderTheWrapper(dataDir, what+keyUnderGateSuffix, sealed)
+	// Under the profile's own hardware key, as its seed is; and, where that
+	// cannot be used, under the key the profile was opened under.
+	var second *string
+	if name, known := openedUnderOf(dataDir); known {
+		second = &name
+	}
+	return KeyToHoldUnderTheProfilesKey(dataDir, profileOf(dataDir), second, what+keyUnderGateSuffix, sealed, false)
 }
 
 // OpenKeyHeldUnderTheGate reverses HoldKeyUnderTheGate. A locked, gated profile
@@ -130,7 +136,12 @@ func reSealKeyFile(path, what, dataDir string, open, seal func([]byte) ([]byte, 
 	if err != nil {
 		return err
 	}
-	out, err := KeyToHoldUnderTheWrapper(dataDir, what+keyUnderGateSuffix, sealed)
+	// Under the profile's own hardware key, or the one this file was under.
+	var second *string
+	if name, wrapped := HeldKeysWrapKey(held); wrapped {
+		second = &name
+	}
+	out, err := KeyToHoldUnderTheProfilesKey(dataDir, profileOf(dataDir), second, what+keyUnderGateSuffix, sealed, false)
 	if err != nil {
 		return err
 	}

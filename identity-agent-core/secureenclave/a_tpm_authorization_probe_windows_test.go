@@ -67,6 +67,7 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unsafe"
@@ -281,7 +282,14 @@ func probeAuthFor(name string) []byte {
 	return sum[:tpmAuthLen]
 }
 
-func theCoreProbeKeyName() string { return ProfileKeyName(machineKeyName, theCoreProbeProfile) }
+// theCoreProbeDir is the one data directory the core phase uses. A profile's key
+// is named from its id and its data directory, so a fixed directory gives the
+// key a name a sweep can find.
+func theCoreProbeDir() string { return filepath.Join(os.TempDir(), "identity-agent-tpm-probe-core") }
+
+func theCoreProbeKeyName() string {
+	return ProfileKeyName(machineKeyName, theKeyScope(theCoreProbeProfile, theCoreProbeDir()))
+}
 
 // theCoreProbeAuth is the value the core derives for the probe's profile, with the
 // test gate the probe installs.
@@ -618,9 +626,15 @@ func probeRefuse(t *testing.T, st aProbeState) {
 func probeCore(t *testing.T) {
 	t.Helper()
 	profile := theCoreProbeProfile
-	dir := t.TempDir()
+	dir := theCoreProbeDir()
+	_ = os.RemoveAll(dir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		verdict(t, "CORE", false, "NOT RUN: the core probe's directory could not be made: "+err.Error())
+		return
+	}
+	defer os.RemoveAll(dir)
 	theGateIs(t, dir, aTestGate{profile, true})
-	keyName := ProfileKeyName(machineKeyName, profile)
+	keyName := theCoreProbeKeyName()
 	// Taken away at the end whatever happened; if that fails the probe's CLEAN says so
 	// and names the key.
 	defer func() {

@@ -59,8 +59,11 @@ func init() {
 	// A TPM key made for a profile is evidence the profile was gated, even when
 	// every file that said so is gone.
 	aHardwareKeyOfThisProfileExists = func(dataDir, profileID string) bool {
-		return theProfilesTPMKeyExists(ProfileKeyName(machineKeyName, profileID))
+		return theProfilesTPMKeyExists(ProfileKeyName(machineKeyName, theKeyScope(profileID, dataDir)))
 	}
+	// Asked each time and not remembered: a record naming a key may be replaced
+	// only when that key is gone now.
+	aControllerKeyOfThisNameIsThere = theTPMKeyIsThere
 }
 
 // theProfilesTPMKeyExists opens the named key without using it. A status that
@@ -157,7 +160,11 @@ type tpmSigner struct {
 	// name, or the profile's own when it has a gate (ADR-074 section 3).
 	dataDir string
 	keyName string
-	lastErr error
+	// makeName is the name a key is made under when the one called keyName is
+	// not in the TPM: the same name, except for a profile whose recorded key
+	// was made under an earlier spelling of its name (controllerKeyNamesFor).
+	makeName string
+	lastErr  error
 }
 
 func (s *tpmSigner) whyUnavailable() error {
@@ -166,14 +173,17 @@ func (s *tpmSigner) whyUnavailable() error {
 	return s.lastErr
 }
 
-func newTPMSigner() PlatformSigner { return &tpmSigner{keyName: machineKeyName} }
+func newTPMSigner() PlatformSigner {
+	return &tpmSigner{keyName: machineKeyName, makeName: machineKeyName}
+}
 
 // forProfileAt is the controller key of the profile whose data is at dataDir:
 // a key of its own, and under the gate's authorization value when the profile
 // has a gate. NewPlatformSigner asks for it; a profile with no gate gets the
 // device-wide key, as before.
 func (s *tpmSigner) forProfileAt(dataDir string) PlatformSigner {
-	return &tpmSigner{dataDir: dataDir, keyName: controllerKeyNameFor(machineKeyName, dataDir)}
+	open, toMake := controllerKeyNamesFor(machineKeyName, "tpm2", dataDir)
+	return &tpmSigner{dataDir: dataDir, keyName: open, makeName: toMake}
 }
 
 // authorization is the TPM authorization value of this key: HKDF(GK, "tpm-auth")
@@ -260,6 +270,18 @@ func (s *tpmSigner) open() error {
 	var key windows.Handle
 	r, _, _ := procOpenKey.Call(uintptr(provider), uintptr(unsafe.Pointer(&key)),
 		uintptr(unsafe.Pointer(name)), 0, ncryptSilentFlag)
+	if meansNoKeyYet(uint32(r)) && s.makeName != "" && s.makeName != s.keyName {
+		// The key this profile recorded is gone, and it was made under an
+		// earlier spelling of the profile's name. Its replacement is opened, or
+		// made, under the name a key is made under now; the record is replaced
+		// below, which is allowed only because the recorded key is absent.
+		s.keyName = s.makeName
+		if name, err = windows.UTF16PtrFromString(s.keyName); err != nil {
+			return err
+		}
+		r, _, _ = procOpenKey.Call(uintptr(provider), uintptr(unsafe.Pointer(&key)),
+			uintptr(unsafe.Pointer(name)), 0, ncryptSilentFlag)
+	}
 	created := false
 	if meansNoKeyYet(uint32(r)) {
 		if key, err = createMachineKey(provider, name, auth); err != nil {

@@ -68,6 +68,8 @@ func (g aTestGate) DeriveKey(info string, n int) ([]byte, error) {
 
 func theGateIs(t *testing.T, dir string, g aTestGate) {
 	t.Helper()
+	// Names compared in these tests are made from the id alone on every system.
+	t.Cleanup(UseKeysThatBelongToTheInstallation())
 	r1 := UseGate(func(d string) (GateSealer, bool) {
 		if d != dir {
 			return nil, false
@@ -104,7 +106,7 @@ func TestAProfileKeyNameHasOneSpellingAndNoOddCharacters(t *testing.T) {
 	if a != ProfileKeyName("base.v1", "profile-a") {
 		t.Fatal("a key name is not stable")
 	}
-	if !regexp.MustCompile(`^base\.v1\.p-[0-9a-f]{16}$`).MatchString(a) {
+	if !regexp.MustCompile(`^base\.v1\.k-[0-9a-f]{16}$`).MatchString(a) {
 		t.Fatalf("unexpected spelling %q", a)
 	}
 	if strings.Contains(ProfileKeyName("x", "a/b cé"), "/") {
@@ -237,7 +239,7 @@ func TestAHeldKeyRecordsTheProfilesKeyAndOpensUnderIt(t *testing.T) {
 	withWrapper(t, hw)
 	dir := t.TempDir()
 	key := bytes.Repeat([]byte{3}, 32)
-	held, err := KeyToHoldUnderTheProfilesWrapper(dir, "profile-a", "gate-copy:profile-a", key)
+	held, err := KeyToHoldUnderTheProfilesKey(dir, "profile-a", nil, "gate-copy:profile-a", key, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,6 +314,7 @@ func (h *theAppsPerProfileKeystore) UnwrapKeyFor(a string, w []byte) ([]byte, er
 
 func anAppWithAKeystoreKeyPerProfile(t *testing.T, aliases ...string) (*theAppsKeystore, *theAppsPerProfileKeystore) {
 	t.Helper()
+	t.Cleanup(UseKeysThatBelongToTheInstallation()) // a phone's key names are made from the id alone
 	usablePhone(t, Capability{Status: Usable, Kind: "android_strongbox"})
 	device := theApp(t, aKeyIn(attestStrongBox), true) // pins the test root and registers the device-wide host
 	ph := &theAppsPerProfileKeystore{keys: map[string]*rsa.PrivateKey{}, chains: map[string][]byte{}}
@@ -493,12 +496,27 @@ func (o onlySeals) Open(b []byte) ([]byte, error) { return o.g.Open(b) }
 
 func TestTheControllerKeyNameIsTheProfilesOwnWhenItHasAGate(t *testing.T) {
 	dir := t.TempDir()
-	if n := controllerKeyNameFor("IdentityAgentMachineKey.v1", dir); n != "IdentityAgentMachineKey.v1" {
-		t.Fatalf("an ungated profile's key was renamed: %q", n)
+	if n, m := controllerKeyNamesFor("IdentityAgentMachineKey.v1", "tpm2", dir); n != "IdentityAgentMachineKey.v1" || m != n {
+		t.Fatalf("an ungated profile's key was renamed: %q, %q", n, m)
 	}
 	theGateIs(t, dir, aTestGate{"profile-a", true})
-	if n := controllerKeyNameFor("IdentityAgentMachineKey.v1", dir); n != ProfileKeyName("IdentityAgentMachineKey.v1", "profile-a") {
-		t.Fatalf("a gated profile's key name: %q", n)
+	want := ProfileKeyName("IdentityAgentMachineKey.v1", "profile-a")
+	if n, m := controllerKeyNamesFor("IdentityAgentMachineKey.v1", "tpm2", dir); n != want || m != want {
+		t.Fatalf("a gated profile's key name: %q, %q", n, m)
+	}
+	// Where keys outlive the installation (Windows) the name is also made from
+	// the data directory, so the same id in another directory is another key.
+	defer func(prev bool) { keysOutliveTheInstallation = prev }(keysOutliveTheInstallation)
+	keysOutliveTheInstallation = true
+	here := ProfileKeyName("IdentityAgentMachineKey.v1", theKeyScope("profile-a", dir))
+	if n, m := controllerKeyNamesFor("IdentityAgentMachineKey.v1", "tpm2", dir); n != here || m != here || here == want {
+		t.Fatalf("where keys outlive the installation: %q, %q, want %q", n, m, here)
+	}
+	other := t.TempDir()
+	theGateIs(t, other, aTestGate{"profile-a", true})
+	keysOutliveTheInstallation = true // theGateIs set it for the tests that compare names
+	if n, _ := controllerKeyNamesFor("IdentityAgentMachineKey.v1", "tpm2", other); n == here {
+		t.Fatal("one id in two directories has one key name")
 	}
 }
 

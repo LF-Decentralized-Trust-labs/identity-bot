@@ -55,11 +55,17 @@ func (p *Profile) changeLocked(old, new GK, secret *secretRecord) error {
 	if err := p.mustHaveHardwareLayer(); err != nil {
 		return err
 	}
-	wo, err := secureenclave.KeyToHoldUnderTheProfilesWrapper(p.dir, p.id, useChangeOld+":"+p.id, old)
+	label, err := p.labelToSealUnder()
 	if err != nil {
 		return err
 	}
-	wn, err := secureenclave.KeyToHoldUnderTheProfilesWrapper(p.dir, p.id, useChangeNew+":"+p.id, new)
+	// The journal is a new file: its copies go under the profile's own hardware
+	// key, or the one the profile was opened under.
+	wo, err := p.heldUnderTheProfilesKey(useChangeOld+":"+label, old, p.keyOpenedUnder())
+	if err != nil {
+		return err
+	}
+	wn, err := p.heldUnderTheProfilesKey(useChangeNew+":"+label, new, p.keyOpenedUnder())
 	if err != nil {
 		return err
 	}
@@ -74,31 +80,33 @@ func (p *Profile) changeLocked(old, new GK, secret *secretRecord) error {
 	if err := step("journalled"); err != nil {
 		return err
 	}
-	return p.completeLocked(old, new, secret)
+	return p.completeLocked(old, new, secret, label)
 }
 
-func (p *Profile) completeLocked(old, new GK, secret *secretRecord) error {
+// completeLocked does the change. label is the name the profile's seals are
+// made under, which a change of the secret never alters.
+func (p *Profile) completeLocked(old, new GK, secret *secretRecord, label string) error {
 	// The seed opens under either key, so a repeat after a crash is harmless.
 	err := secureenclave.ReSealRootSeed(p.dir,
 		func(b []byte) ([]byte, error) {
-			if plain, err := Open(old, p.id, b); err == nil {
+			if plain, err := Open(old, label, b); err == nil {
 				return plain, nil
 			}
-			return Open(new, p.id, b)
+			return Open(new, label, b)
 		},
-		func(b []byte) ([]byte, error) { return Seal(new, p.id, b) })
+		func(b []byte) ([]byte, error) { return Seal(new, label, b) })
 	if err != nil && !errors.Is(err, os.ErrNotExist) { // no seed yet: nothing is sealed under the key
 		return err
 	}
 	// The recovery phrases and the backup key are sealed under the same key.
 	if err := secureenclave.ReSealGateHeldSecrets(p.dir,
 		func(b []byte) ([]byte, error) {
-			if plain, err := Open(old, p.id, b); err == nil {
+			if plain, err := Open(old, label, b); err == nil {
 				return plain, nil
 			}
-			return Open(new, p.id, b)
+			return Open(new, label, b)
 		},
-		func(b []byte) ([]byte, error) { return Seal(new, p.id, b) }); err != nil {
+		func(b []byte) ([]byte, error) { return Seal(new, label, b) }); err != nil {
 		return err
 	}
 	if err := step("seed"); err != nil {
@@ -154,18 +162,26 @@ func (p *Profile) finishPendingChangeLocked() error {
 	if err := json.Unmarshal(b, &j); err != nil {
 		return fmt.Errorf("the journal of a secret change is unreadable: %w", err)
 	}
+	// The label is the one the journal's own copies were held under: with a
+	// record that is the record's, and with none each name the profile may have
+	// been sealed under is tried against their holders.
+	label := ""
 	open := func(use, enc string) (GK, error) {
 		raw, err := base64.StdEncoding.DecodeString(enc)
 		if err != nil {
 			return nil, err
 		}
-		k, _, err := secureenclave.OpenKeyHeldUnderTheWrapper(use+":"+p.id, raw)
+		k, heldAs, err := p.openHeldAs(use, raw)
 		if err != nil {
 			return nil, err
 		}
 		if !GK(k).Valid() {
 			return nil, errors.New("the journalled key has the wrong length")
 		}
+		if label != "" && label != heldAs {
+			return nil, errors.New("the two keys of the journal were held under different names")
+		}
+		label = heldAs
 		return k, nil
 	}
 	old, err := open(useChangeOld, j.Old)
@@ -178,5 +194,5 @@ func (p *Profile) finishPendingChangeLocked() error {
 		return fmt.Errorf("the journal of a secret change cannot be opened: %w", err)
 	}
 	defer new.Zero()
-	return p.completeLocked(old, new, j.Secret)
+	return p.completeLocked(old, new, j.Secret, label)
 }

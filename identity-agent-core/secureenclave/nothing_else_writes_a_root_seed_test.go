@@ -63,6 +63,10 @@ var whereTheSeedFileIsWritten = []string{
 	// hardware wrapper when one became usable, or sealed again when the lock
 	// of its profile changed. Neither changes the seed.
 	"func LoadRootSeed(", "func ReSealRootSeed(",
+	// The stored envelope, put back under another hardware wrap with the seed
+	// in it untouched (it may still be sealed, and is never passed to a writer
+	// that takes a seed).
+	"func theSeedsStoredWrap(",
 }
 
 // whereTheSeedFileIsNamed is each file, in this module, that names the
@@ -77,7 +81,7 @@ var whereTheSeedFileIsNamed = map[string]string{
 
 var (
 	anActCalled      = regexp.MustCompile(`secureenclave\.(` + strings.Join(theActs, "|") + `)\(`)
-	aSeedFileWriter  = regexp.MustCompile(`\b(storeSeed|storeSeedAs|storeSeedSealedBy|storeDeviceLocalSeed)\(`)
+	aSeedFileWriter  = regexp.MustCompile(`\b(storeSeed|storeSeedAs|storeSeedSealedBy|storeDeviceLocalSeed|putTheSeedsEnvelopeUnderAnotherWrap)\(`)
 	aNewSeedDrawn    = regexp.MustCompile(`\bnewSeed\(`)
 	theSeedFilesName = regexp.MustCompile(`root_seed\.key`)
 	aFuncDeclaration = regexp.MustCompile(`^func (\([^)]*\) )?\w+\(`)
