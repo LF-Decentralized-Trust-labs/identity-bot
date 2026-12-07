@@ -290,7 +290,7 @@ func (s *Store) GetInvite(token string) (AssetInvite, bool) {
 func (s *Store) ListInvites(assetID string) []AssetInvite {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	var out []AssetInvite
+	out := []AssetInvite{}
 	for _, inv := range s.invites {
 		if inv.AssetID == assetID {
 			out = append(out, inv)
@@ -376,7 +376,7 @@ func (s *Store) RevokeInvite(assetID, id string) error {
 func (s *Store) ListMembers(assetID string) []AssetMember {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	var out []AssetMember
+	out := []AssetMember{}
 	for _, m := range s.members {
 		if m.AssetID == assetID {
 			out = append(out, m)
@@ -409,7 +409,7 @@ func (s *Store) RemoveMember(assetID, pairwiseAID string) error {
 func (s *Store) ListRequests(assetID string) []AssetAccessRequest {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	var out []AssetAccessRequest
+	out := []AssetAccessRequest{}
 	for _, r := range s.requests {
 		if r.AssetID == assetID {
 			out = append(out, r)

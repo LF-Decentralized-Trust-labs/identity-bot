@@ -149,7 +149,7 @@ func (h *Handler) HandleListAssets(w http.ResponseWriter, r *http.Request) {
 		MemberCount  int   `json:"member_count"`
 		PendingCount int   `json:"pending_count"`
 	}
-	var out []item
+	out := []item{}
 	for _, a := range assets {
 		mems := h.Store.ListMembers(a.ID)
 		reqs := h.Store.ListRequests(a.ID)
