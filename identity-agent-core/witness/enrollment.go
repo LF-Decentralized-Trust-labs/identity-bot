@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"identity-agent-core/drivers"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
 	"identity-agent-core/store"
@@ -106,9 +107,9 @@ func (s *Service) currentKeyOf(aid string) string {
 			}
 			switch ev["t"] {
 			case "icp", "rot", "dip", "drt":
-				if keys, ok := ev["k"].([]interface{}); ok && len(keys) > 0 {
-					key, _ = keys[0].(string)
-				}
+				// The identity's key, as drivers.TheSigningKey names it:
+				// none when no one key signs for the identity alone.
+				key, _ = drivers.SigningKeyOfEvent(ev)
 			}
 		}
 	}

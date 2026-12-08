@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"identity-agent-core/backup"
+	"identity-agent-core/devicekind"
 	"identity-agent-core/recovery"
 	"identity-agent-core/secureenclave/seedwraptest"
 )
@@ -65,6 +66,9 @@ func anEmptyBundle() *backup.PayloadBundle {
 
 func TestAVerifyRefusalCarriesItsCode(t *testing.T) {
 	s := newAuthTestServer(t)
+	// The words are taken only on a person's device; a machine refuses them
+	// before it reads anything (TestAMachineTakesNoOwnersWordsAndKeepsNothingTheyMake).
+	s.kind = devicekind.PersonsDevice
 	ownerSeed, err := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
 	if err != nil {
 		t.Fatal(err)
@@ -268,6 +272,9 @@ func TestAVerifyRefusalCarriesItsCode(t *testing.T) {
 // change, so the mark holds and the open reaches the field.
 func TestAHeaderNonceOfTheWrongLengthIsRefusedBeforeUse(t *testing.T) {
 	s := newAuthTestServer(t)
+	// The words are taken only on a person's device; a machine refuses them
+	// before it reads anything (TestAMachineTakesNoOwnersWordsAndKeepsNothingTheyMake).
+	s.kind = devicekind.PersonsDevice
 	ownerSeed, err := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
 	if err != nil {
 		t.Fatal(err)
@@ -390,10 +397,10 @@ func TestAnActivateRefusalCarriesItsCode(t *testing.T) {
 	}
 
 	// Still inside the waiting period.
-	waitingMachine, ownerSeed := anOwnedMachine(t)
-	waitingWriter := writerOf(t, waitingMachine)
-	waitingArchive := aScheduledArchive(t, waitingMachine, ownerSeed)
-	waiting := aFreshMachine(t)
+	waitingPerson := aPersonsOwnIdentity(t)
+	waitingWriter := writerOf(t, waitingPerson)
+	waitingArchive := aPersonsArchive(t, waitingPerson)
+	waiting := aFreshPersonsDevice(t)
 	waitBody, _ := json.Marshal(map[string]any{"wait": true})
 	w := httptest.NewRecorder()
 	waiting.buildRouter().ServeHTTP(w, local("PUT", "/api/recovery/restore-wait", string(waitBody)))
@@ -409,15 +416,15 @@ func TestAnActivateRefusalCarriesItsCode(t *testing.T) {
 	aSentenceIsKept(t, body, "recovery cancel window active until")
 
 	// Held, so somebody has a chance to notice and stop it.
-	heldMachine, ownerSeed := anOwnedMachine(t)
-	if err := heldMachine.recoveryService().SaveDuressPolicy(recovery.DuressPolicy{
+	heldPerson := aPersonsOwnIdentity(t)
+	if err := heldPerson.recoveryService().SaveDuressPolicy(recovery.DuressPolicy{
 		Protection: recovery.DuressWait, WaitHours: 24,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	heldWriter := writerOf(t, heldMachine)
-	heldArchive := aScheduledArchive(t, heldMachine, ownerSeed)
-	held := aFreshMachine(t)
+	heldWriter := writerOf(t, heldPerson)
+	heldArchive := aPersonsArchive(t, heldPerson)
+	held := aFreshPersonsDevice(t)
 	sess = start(t, held, heldArchive, heldWriter)
 	held.recoveryService().CancelGate.Now = func() time.Time { return time.Now().Add(96 * time.Hour) }
 	code, body = activate(t, held, sess.ID, sealTestMnemonic, heldWriter)
@@ -427,10 +434,10 @@ func TestAnActivateRefusalCarriesItsCode(t *testing.T) {
 	aSentenceIsKept(t, body, "this identity holds a recovery for 24 hours")
 
 	// The words at the end of the wait that do not open the archive.
-	wordsMachine, ownerSeed := anOwnedMachine(t)
-	wordsWriter := writerOf(t, wordsMachine)
-	wordsArchive := aScheduledArchive(t, wordsMachine, ownerSeed)
-	restoring := aFreshMachine(t)
+	wordsPerson := aPersonsOwnIdentity(t)
+	wordsWriter := writerOf(t, wordsPerson)
+	wordsArchive := aPersonsArchive(t, wordsPerson)
+	restoring := aFreshPersonsDevice(t)
 	sess = start(t, restoring, wordsArchive, wordsWriter)
 	restoring.recoveryService().CancelGate.Now = func() time.Time { return time.Now().Add(96 * time.Hour) }
 	code, body = activate(t, restoring, sess.ID, otherWords, wordsWriter)
@@ -438,21 +445,21 @@ func TestAnActivateRefusalCarriesItsCode(t *testing.T) {
 		t.Fatalf("a wrong phrase at the end answered %d %q, want code %q", code, body,
 			recovery.CodeWordsDoNotOpen)
 	}
-	aSentenceIsKept(t, body, "those words do not open this archive")
+	aSentenceIsKept(t, body, "these words do not match this backup")
 
 	// A second activation while one is running.
-	busyMachine, ownerSeed := anOwnedMachine(t)
-	busyWriter := writerOf(t, busyMachine)
-	busyArchive := aScheduledArchive(t, busyMachine, ownerSeed)
-	busy := aFreshMachine(t)
+	busyPerson := aPersonsOwnIdentity(t)
+	busyWriter := writerOf(t, busyPerson)
+	busyArchive := aPersonsArchive(t, busyPerson)
+	busy := aFreshPersonsDevice(t)
 	sess = start(t, busy, busyArchive, busyWriter)
 	svc := busy.recoveryService()
 	inside, release, done := make(chan struct{}), make(chan struct{}), make(chan *httptest.ResponseRecorder, 1)
 	rot := svc.RotateRestored
-	svc.RotateRestored = func(aid string) (*recovery.RotationResult, error) {
+	svc.RotateRestored = func(aid string, with recovery.RotateWith) (*recovery.RotationResult, error) {
 		close(inside)
 		<-release
-		return rot(aid)
+		return rot(aid, with)
 	}
 	t.Cleanup(func() { svc.RotateRestored = rot })
 	go func() {

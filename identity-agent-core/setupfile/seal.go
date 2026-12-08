@@ -26,8 +26,9 @@ const SealForm = "set-up-seal/1"
 //
 // Only the device that holds the identity's key can make one. An Identity
 // Agent whose key is on another device exports unsealed, unless that device
-// signs. An identity whose key state holds more than one key does not seal in
-// this version.
+// signs. The key is the identity's signing key (the one key whose signature
+// alone meets its signing threshold, ADR-087); an identity whose key state
+// names no such key does not seal in this version.
 type Seal struct {
 	// By is the identifier of the Identity Agent that sealed the file.
 	By string `json:"by"`
@@ -129,8 +130,9 @@ func readSeal(raw json.RawMessage) (*Seal, error) {
 
 // KeyAt is what a sealer's key log says of one sequence number.
 type KeyAt struct {
-	// Key is the one Ed25519 key the establishment event at that sequence
-	// number put in force.
+	// Key is the Ed25519 signing key the establishment event at that sequence
+	// number put in force: the one key whose signature alone meets its signing
+	// threshold (drivers.TheSigningKey).
 	Key ed25519.PublicKey
 	// InForce is whether that event is still the log's latest establishment
 	// event, so the key is the one in force now.
@@ -140,7 +142,7 @@ type KeyAt struct {
 // Resolver finds, in a key log the caller verified itself, the key an
 // identifier's establishment event at a sequence number put in force. It
 // returns an error when there is no such event, when the log could not be
-// had or verified, and when the key state there holds more than one key,
+// had or verified, and when the key state there names no one signing key,
 // which a seal of this version cannot be checked against. A key is never
 // taken from the file, and a file carries none.
 type Resolver func(by string, kelSN uint64) (KeyAt, error)

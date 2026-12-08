@@ -38,7 +38,7 @@ func TestAnAgentsPublishedLogCarriesItsOwnSignature(t *testing.T) {
 	}
 	raw, _ := base64.StdEncoding.DecodeString(rawEvents[0])
 	got, err := drivers.ValidateKELFromBytes(drivers.ValidateKELInput{
-		AID: dip.AID, RawEvents: [][]byte{raw}, CesrSignatures: sigs,
+		AID: dip.AID, RawEvents: [][]byte{raw}, Signatures: drivers.OneSignatureEach(sigs),
 	})
 	if err != nil {
 		t.Fatal(err)

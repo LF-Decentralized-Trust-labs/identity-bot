@@ -28,19 +28,25 @@ import (
 // So every place that needs an identity's key asks one of the two functions
 // below, and both answer only from a log that validates: its events chain, its
 // inception derives the identifier, and every event is signed by the key it
-// declares.
+// declares, every signature the event holds counted against its thresholds.
 
 // KeyLog is an identity's key log as it travels: each event exactly as it was
-// serialised, and the controller's signature over those bytes.
+// serialised, and one entry per event holding the controller's signatures over
+// those bytes. An event one key signed has its signature as its entry; an event
+// several keys signed has every signature in one counted group of controller
+// indexed signatures (KERI's -A## attachment, drivers.OneEntryForAnEvent), the
+// form the list beside a served log takes. A log of one-signature entries,
+// written before groups were carried, reads as it always did.
 type KeyLog struct {
 	RawEventsB64   []string `json:"raw_events_b64"`
 	CesrSignatures []string `json:"cesr_signatures"`
 }
 
 // EncodeKeyLog packs a key log into the single string an assertion carries.
+// signatures holds one entry per event, each as KeyLog describes.
 func EncodeKeyLog(rawEvents [][]byte, signatures []string) (string, error) {
 	if len(rawEvents) == 0 || len(rawEvents) != len(signatures) {
-		return "", fmt.Errorf("a key log needs one signature per event (%d events, %d signatures)",
+		return "", fmt.Errorf("a key log needs one signature entry per event (%d events, %d entries)",
 			len(rawEvents), len(signatures))
 	}
 	kl := KeyLog{CesrSignatures: signatures}
@@ -72,8 +78,9 @@ func DecodeKeyLog(encoded string) (KeyLog, error) {
 	return kl, nil
 }
 
-// A key log carried with a sign-in, or published to a registry, is a pairwise
-// identity's: an inception, and at most a little after it. The bounds keep
+// A key log carried with a sign-in, or published to a registry, is short: a
+// pairwise identity's inception and at most a little after it, or an
+// organisation's founding and its owners' few rotations. The bounds keep
 // anybody from making this agent hold or check a long one on their behalf.
 const (
 	MaxKeyLogEvents = 8
@@ -109,9 +116,9 @@ func KeyFromKeyLog(aid, encoded string) ([]byte, error) {
 		return nil, err
 	}
 	res, err := drivers.ValidateKELFromBytes(drivers.ValidateKELInput{
-		AID:            aid,
-		RawEvents:      raws,
-		CesrSignatures: kl.CesrSignatures,
+		AID:        aid,
+		RawEvents:  raws,
+		Signatures: drivers.SignaturesOfEntries(kl.CesrSignatures),
 	})
 	if err != nil {
 		return nil, err
@@ -270,6 +277,12 @@ func currentKey(aid string, verified bool, problems []string, currentQB64 string
 			why = strings.Join(problems, "; ")
 		}
 		return nil, fmt.Errorf("the key log of %s establishes no key: %s", aid, why)
+	}
+	// A login is checked against one key, so a key log whose key state has no
+	// one key that signs for it alone (drivers.TheSigningKey) establishes none
+	// here; the validator leaves the key empty then.
+	if currentQB64 == "" {
+		return nil, fmt.Errorf("the key log of %s names no one key that signs for it alone", aid)
 	}
 	return iacrypto.KeyFromVerkeyQB64(currentQB64)
 }

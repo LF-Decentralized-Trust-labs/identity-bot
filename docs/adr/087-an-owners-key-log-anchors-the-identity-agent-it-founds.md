@@ -5,6 +5,7 @@
 **Deciders:** Rob Andersen
 **Amended:** 2026-11-30 — A prepared founding expires after 24 hours, its keys are destroyed by erasing a founding salt that every key of M is derived through, an exchange is defined and the answer about it is signed, and a break-glass new root names a fresh owner identity (see Amendment 1)
 **Amended:** 2026-11-30 — An owner identity given up while its machine could not be reached signs owner requests for that machine alone, where its device later completes the founding itself (see Amendment 2)
+**Amended:** 2026-12-07 — An organisation's owners alone change its keys and its owners; its machine signs its daily work (see Amendment 6)
 **Amends:** ADR-032 (an identity can name who owns it, from its first event): what "owned" means to a verifier; ADR-036 (a computer you pair with does not publish who you are): one sentence of "What this costs" and one of decision 4; ADR-038 (who claims a machine is not who owns what it founds): which identity anchors, and that the owner's proof is kept. Each is named in "What this amends".
 **Builds on:** ADR-031 (who witnesses what), ADR-032, ADR-034 (an instance is told who may claim it), ADR-036, ADR-038, ADR-061 (every key event is signed before it is added), ADR-062 (an address is believed only when its owner signed it), ADR-070 (witness classes and valid receipts), ADR-075 (a contact is refused on proof of duplicity)
 
@@ -378,3 +379,870 @@ its bytes, and bytes that do not go one with each key or repeat
 (`contracts/founding/founding-exchange.md`). An owner identity made at an index is not read: state
 from before this amendment is not supported, since no released adopter depends on it (ADR-089
 Amendment 1, decisions 13 and 14).
+
+
+## Amendment 6 (2026-12-07): an organisation's owners alone change its keys and its owners
+
+An organisation's Identity Agent runs on a machine, M. The machine signs the organisation's daily
+work. The organisation's owners, and they alone, change its keys and its owners. An organisation
+is restored only by its owners' approval from their own devices: a machine takes no restore by
+anybody's recovery words, so it never makes an owner's key (rule 9). The rules below
+hold for every event this core makes and every rotation an owner's device signs. They do not bind
+owners who meet the threshold and sign with their keys outside their devices: KERI accepts any
+rotation they make, and only what it accepts is enforced for them (see "Limits"). What any KERI
+verifier enforces is the thresholds: a rotation is signed by owners to the next threshold of the
+establishment event before, and by keys to its own signing threshold. Rule 6 is a check each
+owner's device makes before it signs, and rule 10 one the machine makes of itself. Each rule has
+at least one test named for it (`TestRule01…` to `TestRule13…`), listed under "The tests" after the
+rules.
+
+**Read first:** ADR-061, how a key event is prepared, signed and committed, and
+`identity-agent-core/contracts/owned/owned.md`, what an owner seal is. The format of an owners'
+rotation, with worked examples another implementation can check itself against, is
+`identity-agent-core/contracts/owned/owners-rotation.md`. Words used below:
+
+- *the engine*: this core's KERI engine (`identity-agent-core/keriengine`), which keeps and checks
+  key logs.
+- *purpose 7*: the key derivation contract's purpose for an owner's key (ADR-089).
+- *the claim code*: the code a machine waiting to be owned shows on its screen, or is issued when
+  it is set up, which proves who set it up (ADR-034).
+- *decision 1* and *decision 9*: this ADR's own decisions; *the check of the two logs* is decision 1.
+- *a pair*: the digests of an owner's next classical key and next post-quantum key.
+- *index* and *ondex*: where a signature's key is in the event's own keys, and where the digest
+  that key opens is in the next keys of the establishment event before.
+
+**What control means here.** Control is who can change the organisation's keys and owners, its
+establishment events. Everything else the organisation signs, the machine signs alone: its
+interaction events (the credentials, registries, delegation approvals and messaging keys they
+anchor), its sign-ins, its messages and its address records. The grants, credentials, delegations
+and backups an owner asks for go through the owner-only routes (ADR-050), which any one owner the
+log names may use, and the machine signs them. Those routes bind a machine that runs this core as
+built. A machine that is taken signs as the organisation without them, until the owners replace
+its key (rule 10 and "Limits"), and cannot change its keys or owners.
+
+1. **A founding lists the machine's key and the founding owner's key.** M's inception has no
+   delegator and sets no configuration trait. Its signing keys are the machine's key, then the
+   founding owner's key, and its signing threshold gives the machine `"1"` and the owner `"0"`. Its
+   next keys are the founding owner's next pair (a classical key's digest and a post-quantum key's
+   digest), with the next threshold `["1","1"]`. The machine commits to no next key of its own.
+   Thresholds are written as the engine writes them: one clause is written flat.
+2. **The owner's key is made on the owner's device, for the owner identity the founding names.** It
+   is the key derivation contract's purpose 7 key (ADR-089), made for the owner identity that the
+   founding's owner seal names, never for the identity that claimed the machine. The request to
+   prepare a founding carries that key, its next pair, and that key's own signature over the claim.
+   A machine refuses a prepare without them.
+3. **The owner's device checks the founding before it anchors it:** the second signing key is its
+   own purpose 7 key for the named owner identity; the signing threshold gives the machine `"1"`
+   and the owner `"0"`; the next keys are exactly its own pair, with `["1","1"]`; no trait is set.
+4. **Every later establishment event has the same shape.** Its signing keys are the machine's key
+   first, when the event lists one, then one key per owner in the order of its owner seals. Its
+   signing threshold gives the machine `"1"` and each owner `"0"`. An event that lists no machine
+   key (a hand-over) gives the owners the signing weights: where no owner is carried, a count of T
+   over their keys; where an owner is carried forward (below), `"1/T"` to each owner who takes part
+   (`"1"` where T is 1) and `"0"` to each owner carried. Either way any T of the owners who take
+   part meet it, however many take part (their weights may add up past 1, which keri-go and keripy
+   1.3.6 accept: `handed-over-three-of-four-weights-past-one` in
+   `identity-agent-core/server/owners-rotation-vectors.json`), and a hand-over in which
+   fewer than T take part is not made. Its next keys are each owner's pair, in seal order, and
+   nothing else. Its next
+   threshold counts owners, one group per owner, so an owner that reveals both of its keys counts
+   once. Where every owner must act (T = N) each owner is one plain clause, `[["1","1"], …]`,
+   which keripy releases before 1.3 also read. Where fewer must act (T < N) each owner is a nested
+   group weighted 1/T, `[{"1/T":["1","1"]}, …]`. Either way one clause is written flat, so a
+   founding's `[["1","1"]]` is written `["1","1"]`. Either key of an owner's pair meets its group:
+   the post-quantum key is a reserve its owner may reveal in place of the classical one (ADR-061
+   section 6, stage one). Revealing it needs a CESR code for the key that is not assigned yet, so
+   no device makes such a rotation yet (see "Limits"). Until an owner reveals a key only its
+   digest is in the log, a Blake3-256 digest (ADR-061 section 1). That keeps the key safe on the
+   assumption pre-rotation rests on: that nobody, with a quantum computer or without, finds a key
+   from its digest. An owner's revealed key carries no signing weight while a machine key is
+   listed.
+5. **A ceremony's threshold T counts owners only:** 1 ≤ T ≤ N, where N is the number of owners. The
+   machine is never a party to it.
+6. **An owner's device signs a rotation of an organisation only when** it is an establishment event
+   of the organisation that invited it, the rotation names this device's identity as an owner
+   (one the log names already, or one its person agreed to be brought in as, below), every
+   next digest is an owner's, no set of fewer than T owners meets the next threshold, and one owner
+   revealing two keys cannot count twice. Precisely: for every set of fewer than T of the owners
+   the rotation names, the next threshold, read as KERI reads it, is not met when each owner in
+   the set opens both digests of its pair (places 2j and 2j+1 of the next keys for the owner at
+   place j); and with every owner in, it is met. The device tries every such set, which bounds the
+   owners it checks (see "Limits"). It also refuses a rotation that changes the witnesses,
+   carries a field a rotation does not have, or anchors anything but the listed owners' seals in
+   order; that lists an owner who is not signing with any key or pair other than the log's; that
+   leaves out an owner its person did not agree to remove, or lists one they did; that brings in
+   an owner its person did not agree to add, or leaves out one they did; that lists an owner it
+   brings in with any key or pair other than the ones that owner's identity signed for, or with a
+   key of the machine; that reveals the key of another owner the log names with any key or pair
+   other than the ones that owner bound with the key it reveals, or with no statement from them;
+   that commits an owner who takes part to a key the rotation lists, or to a next key the event
+   before committed to, its own revealed key included; whose thresholds differ from those rule 4 gives; that commits to the machine's key; that lists a
+   key, or commits to a next digest, used by any establishment event before the newest one and not
+   carried by the newest (the digest of a key such an event listed counts as used; a key is compared as the key it is, so an Ed25519 key under either of its
+   codes is one key, and a next digest the newest does not carry must be a Blake3-256 digest, the
+   one code every commitment is made in); that names no
+   owner; that lists no machine key, a hand-over, refused on every route with `code`
+   `a_hand_over_is_not_signed_yet` until a handed-over organisation can rotate again (see "After a
+   hand-over nothing in this core signs for the organisation", under "Limits"); or that does not
+   list this device's own owner key and the pair it makes next. It signs
+   at its own place only: an owner the log names opens the digest it committed to, and an owner
+   brought in signs as a current key only. An owner who takes no part is protected by this rule,
+   on every other owner's device, and not by KERI (see "Limits").
+
+   **One rotation from each establishment event.** A device signs at most one rotation of an
+   organisation from each establishment event of its log, whichever request asks: an invitation
+   into a ceremony, a replacement, or a restore its owner approved. The establishment event is
+   the newest one in the log the rotation follows, whose next threshold it meets. A rotation
+   can follow it at two places, after the end of the log or straight after the event,
+   superseding the interactions after it, and both open the same committed owner keys, so the
+   record is kept by that event and not by the place. The device records the establishment
+   event, the rotation, its place, the key generation and the key's place in the event in its
+   store (`owner_rotation_signatures`, store migration 72), on disk, before the signature
+   exists, and keeps the record for good. A different rotation from an establishment event it
+   has signed one from is refused, at either place. The same rotation is signed again, with
+   the same key at the same place, since an answer lost on the way back is asked for again.
+   Every rotation a device signs from one establishment event lists the same key of its own and
+   commits to the same pair next, since both follow from where the log stands, so whichever of
+   them the witnesses hold, its owner can sign the next rotation from it. The record binds the
+   device of an owner brought in the same way, from the first rotation it signs, whether or not
+   that ceremony is finished.
+
+   **An unfinished rotation can be abandoned.** The organisation's machine may never add its own
+   signature to a rotation an owner's device signed, and the log then stays at that
+   establishment event. So the device signs a different rotation from the same establishment
+   event when all three hold: every rotation it signed from it was signed more than 24 hours
+   before (the time a restore by approval and a replacement wait for their signatures);
+   the witnesses the log names, read by the device and never taken on the machine's word, hold
+   no establishment event after it, by one rule on every route: of n witnesses with a threshold
+   of t, n-t+1 answer with a copy that reaches that event and lists no establishment event after
+   it (interactions after it do not count against it); and the person confirms on the device that
+   the earlier rotation is abandoned (`abandon_earlier` in `POST /api/redeemed-invites/ceremony-signature` and in
+   `POST /api/restore/device/outcome`). A refusal the person may answer this way carries
+   `Refusal-Code: another_rotation_signed_from_this_event` (in the outcome's answer,
+   `refusal_code`). The earlier rotation is then recorded as abandoned (`abandoned_at`), in the same
+   transaction as the new one, and is never signed again. Why n-t+1: a rotation the witnesses
+   hold, receipted to their threshold, is held by at least t of the n, and any n-t+1 of them
+   include one of those t, which then answers holding it. That assumes a witness answers with what
+   it holds, or not at all (it fails by stopping). A witness that answers with a copy leaving out
+   a rotation it receipted is duplicitous in KERI's sense, and a watcher that sees both copies
+   shows it (see "Limits"). Abandoning frees this device only: it
+   does not withdraw the signature already given, and a machine that held the earlier rotation
+   back can still publish it (see "Limits"). Both commit to the same next keys of this owner, so
+   the owners rotate again from whichever the witnesses hold, where the owners that rotation names
+   meet its next threshold (see "Limits"). An ordinary ceremony has no time bound of its own (a
+   replacement ends a day after it began), so its signatures can still be gathering past the 24
+   hours. Abandoning needs the person's confirmation as well, and a rotation still being gathered
+   is one its person has no reason to abandon. Where one is abandoned all the same, and is then
+   finished and published, the damage is held to which of the two stands: every rotation this
+   device signed from that event commits its owner to the same next keys, so the owners rotate
+   again from either. A log that names no witnesses has
+   nobody but its machine to say no later rotation is in force, so nothing from it is abandoned
+   (see "Limits").
+
+   **Owners brought in sign first.** An owner's device whose owner is named now signs a rotation
+   that brings owners in only once each owner brought in has signed that exact rotation: their
+   signature is served with the terms (`rotation_signature`), and the device checks that it sits
+   at the place the rotation lists the key their binding statement names and verifies over the
+   rotation's bytes. So nobody is named an owner by a change they have not signed with their own
+   key. Owners brought in sign in any order among themselves. A hand-over is held to the same.
+
+   **What an owner brought in signed for.** When a person brought in accepts, their device signs
+   a binding statement with the key their owner identity's log puts in force, apart from the
+   redeem text (ADR-030 Amendment 2), which names the invitation. The statement is one JSON
+   object in the one form every signed text takes (string values, keys sorted, no whitespace),
+   with these fields: `role` (`an_owner_taking_part_binds_their_keys`), `organisation` (the
+   organisation's identifier), `prior_said` and `prior_sn` (the organisation's newest
+   establishment event when the person accepted, the one the ceremony starts from, its sequence
+   number in lowercase hex), `owner_aid`, `owner_key` (the owner key it takes part with),
+   `owner_next_digest` and `owner_next_post_quantum_digest` (the pair beside it), `name` (the
+   name the person shows, or empty), and `ceremony` (the ceremony the invitation names: the
+   organisation signs its id into the invitation's Ask as `ceremony_id`). The organisation's
+   Identity Agent refuses an acceptance whose statement does not bind the keys given to this
+   organisation at that event in this ceremony. Each owner's device takes a statement only where
+   its `ceremony` is the one the device's own invitation named. The organisation chooses that
+   id, so it keeps an honest organisation's ceremonies apart, and on its own does not stop a
+   statement from an abandoned ceremony being served again in the next; what stops that is the
+   signature of each owner brought in on the exact rotation, which an owner named now checks
+   before it signs ("Owners brought in sign first", above). The
+   ceremony's terms serve the statement beside that owner as `binding`: the statement as signed
+   (`statement`), the signature (`signature`) and the identity's key log (`kel`). They serve the
+   event the ceremony starts from as `from`, and name no invitation code. The device is told the
+   owners its person agreed to add, each with that proof and the comparison code its person
+   confirmed (`added`, each with `compared_code`, in
+   `POST /api/redeemed-invites/ceremony-signature`). It checks each log, then the signature by the
+   key the log puts in force, then that the statement names this organisation and the newest
+   establishment event of its log as the device verified it, and only then takes the key and pair
+   the statement names as that owner's. A statement made for another organisation, or for a
+   change from another event of this one, is refused.
+
+   **What an owner named now who takes part signed for.** Such an owner reveals the key the log
+   committed to for them, and the rotation lists a new pair at their place. Knowing the key is
+   not taking part: once one rotation that reveals it exists, whoever holds that rotation knows
+   the key, and could list it beside a pair of their own. So when an owner named now accepts,
+   their device signs the same binding statement, in the same form with the same `role`, with the
+   key it reveals instead of with its identity's key: `owner_key` is that key, and
+   `owner_next_digest` and `owner_next_post_quantum_digest` its new pair. The organisation's
+   Identity Agent refuses an acceptance whose statement is not signed by the key given, or does
+   not bind the keys given to this organisation at that event in this ceremony. The terms serve it
+   beside that owner as `binding`, with no key log (`kel` is null): the key is the one the
+   organisation's log committed to, which every device has already checked. Every owner's device,
+   an incoming owner's included, is told the statement of each other owner named now who takes
+   part (`revealed`, each with `aid`, `statement` and `signature`, in
+   `POST /api/redeemed-invites/ceremony-signature`). It checks the signature by the key the
+   statement names, and that the statement names this organisation, the newest establishment event
+   of its log as the device verified it, and the ceremony its own invitation named. It refuses a
+   rotation that reveals another owner's key with a key or pair other than the ones their
+   statement names, or with no statement, with `Refusal-Code:
+   an_owner_who_reveals_a_key_did_not_bind_their_pair`. Its own place it checks against the keys
+   it makes. In a restore by approval, the restoring owner's key and pair are named in the
+   approval their identity signs, and no other owner binds anything, so an owner's device refuses
+   a recovery rotation that reveals any other owner's key (`refusal_code`
+   `an_owner_who_reveals_a_key_did_not_bind_their_pair`). A carried owner reveals nothing and
+   binds nothing. So each relationship a rotation states, this key and pair are that owner's, is
+   proved by that owner.
+
+   **The comparison code.** A statement proves only that an identity signed it, and an
+   organisation's Identity Agent could make an identity of its own and accept an invitation as
+   it. So each statement gives a comparison code: the SHA-256 digest of the statement as signed,
+   whose first 20 bytes are read as five unsigned big-endian 32-bit numbers, each taken modulo
+   10000 and written as four decimal digits, with leading zeros, the five groups separated by spaces
+   (`6926 7008 8939 6338 7290` for the text `{"role":"x"}`). The phone of the person brought in
+   shows it when they accept. Before its person agrees, an existing owner's device asks the
+   Identity Agent on the device itself, never the organisation's, what it makes of each owner
+   brought in (`POST /api/redeemed-invites/ceremony-incoming-owners`). That Identity Agent checks
+   the statement the terms serve and works the code out from it, reading no code from what the
+   organisation serves. It answers with the code and the name the statement carries once its
+   signature holds, and why where it does not. The two people compare every group of the codes
+   over a channel the organisation does not carry, a call or in person, and the person confirms
+   each that matches. The device signs a rotation that brings in an owner only where the code its
+   person confirmed is the one it works out again from the statement it checked, and records the
+   codes confirmed with what was agreed. The name shown for an owner brought in is the one their
+   checked statement carries,
+   never the label typed when the ceremony started, which the terms serve apart as `label`. The
+   code is about 66 bits: for another identity's statement to give the same code, somebody must
+   try about 2^66 statements, which no machine does in the minutes a ceremony is open.
+
+   **Who hands in a signature.** Each owner's device hands in its own signature through its own
+   invitation. The organisation's Identity Agent refuses a signature handed in through an
+   invitation at any place but that of the key the invitation was accepted with, so an owner is
+   never shown as having signed with another owner's signature.
+
+   **How the device of an owner brought in checks the same rotation.** The log does not name
+   that owner yet, so their device does not check the rotation as an owner already named: it
+   opens no digest the event before committed to. It checks it under its own agreement. Its
+   person accepted the invitation as the owner identity the device holds for this organisation,
+   and that identity is one of the owners `added` names, with its own proof, like any other
+   owner brought in. Every other check above holds for it unchanged, its own owner key and next
+   pair included. Its signature is a current key only (`current_only`), so it never counts
+   toward the next threshold of the event before. Where the rotation lists a machine key it
+   carries weight `"0"`. In a hand-over it counts toward that event's own signing threshold, as
+   the signature of any owner who takes part does; in neither does it count toward the next
+   threshold of the event before, which only the owners the log names can meet.
+7. **The owners are read one way.** They are the identities the newest establishment event names by
+   owner seals. Seal j goes with the j-th of the last N signing keys and the j-th next pair. An
+   establishment event that names none has no owners. The machine obeys those owners, any one of
+   them, and no other, and the check of the two logs (decision 1) reads the same set.
+8. **Who alone can do what.** The machine alone makes interaction events only. A rotation needs the
+   owners to the prior next threshold and the signature of every machine key it lists. The owners
+   alone can rotate to an event that lists no machine key (a hand-over), and can name a new machine
+   key only with that key's own signature. Nobody else can change anything. After a hand-over no
+   machine key is listed, and the machine holds no key of the organisation and signs nothing for
+   it. KERI takes an event the owners sign with their own keys to the signing threshold the
+   hand-over set, but no owner's device makes or signs one yet, and no ceremony, replacement or
+   recovery rotation is made from a log that lists no machine key (see "Limits").
+9. **The machine never rotates alone and never commits to its own next key.** A routine change of
+   the machine's key, a recovery rotation and the replacement of a machine each list a new machine
+   key that the owners name and that key signs. An owner's device signs a rotation that lists a
+   machine key other than the one in force only with the machine's attestation of that key (see
+   "Every new machine key comes with its attestation"), and only where the ceremony's terms show
+   that somebody with standing proposed that key: the machine key in force signed the proposal for
+   this ceremony, the approving owner's opening of a restore names it, or an owner the log names
+   signed the request for a replacement naming it. Otherwise it refuses with
+   `machine_key_not_proposed` (ADR-029 Amendment 12 decision 11). A recovery rotation is made only by a
+   restore the owners approve from their own devices, whose devices sign it: the approving owner's
+   alone where that owner meets the owners' threshold alone, and otherwise the owners' ceremony the
+   approving owner opens, in which every owner's device checks the new machine key against that
+   owner's signed opening (ADR-029 Amendment 12 decision 2). A machine refuses a
+   restore by recovery words before it opens anything: `POST /api/recovery/verify`, `start` and
+   `sessions/{id}/activate` answer 409 with `code` `the_owners_approve_this_restore`, so no owner's
+   words, and no key they make, ever reach a machine. A person's device, which is restored by its
+   person's words, refuses the same way an archive that carries a machine's own root seed or whose
+   key log names owners in any establishment event.
+10. **A machine stops signing as the organisation** when the witnessed log's newest establishment
+    event does not list a key it makes as the identity's signing key (the one key whose signature
+    alone meets the signing threshold, see "What a reader of an organisation's log sees"), and
+    signs again once such an event does. A key it makes listed at weight `"0"` signs nothing
+    alone, so it does not count. A machine restored from an archive makes its new key through a
+    salt of its own that the archive does not carry, so the machine it replaces, holding the same
+    archive's seed, makes no key the recovery rotation lists and stops once its witnesses hold
+    that rotation (ADR-029 Amendment 12 decision 10). The machine reads that key as every place reads the key an
+    identity is recorded under (`drivers.SigningKeyOfRaw`), which for a log that names owners is
+    always the identity's signing key: the stage-two reading below is never taken of one. A rotation at the place after the newest establishment event,
+    which supersedes the interactions after it, is KERI's recovery rotation and part of the
+    witnessed log, not a contradiction of it: keri-go and keripy 1.3.6 both take it in place of
+    those interactions (`organisation/replacement-supersedes-an-interaction`, judged by keripy in
+    `TestAMachineIsReplacedThroughARealWitnessAndTheOwnersPhone`). An owner's device signs a
+    rotation at that place only for a replacement or a restore, whose machine key in force is gone
+    or not trusted: where it names a new machine key that an owner's request for a replacement or
+    an approving owner's opening of a restore proposes. A rotation that keeps the machine key in
+    force, or names a new one the machine in force proposes (a routine change of its key), is
+    signed only after the end of the witnessed log, so the machine cannot set aside, through an
+    ordinary ceremony its person agreed to for another reason, an interaction it anchored, a
+    revocation say. Otherwise the device answers 409 with `Refusal-Code`
+    `interactions_set_aside_by_the_same_machine`.
+11. **An organisation is founded only by the exchange.** The core's own inception route is refused on
+    a machine that waits to be owned, and no owner is sealed onto an identity whose founding does
+    not list that owner's key.
+12. **A machine that has no backup is replaced through the owners.** A machine that waits to be owned
+    records an existing organisation only when its own seed makes the machine key that the newest
+    establishment event lists, and the owners signed that event to their threshold.
+13. **What a key log shows holds as keripy 1.3.6 judges it,** as well as the core's engine and the
+    witness service (ADR-070): whether each event is valid, whether its signatures meet its
+    thresholds, and at which index and ondex each one counts. What a log does not show (a device's
+    record of what it signed, the binding statements and comparison codes, a machine's attestation,
+    and the routes) keripy does not judge; each is held by this core's own tests, named under its
+    rule below. `identity-agent-core/interop/verify_keripy.py` is the judge; `go test` runs it
+    where the interpreter `KERIPY_PYTHON` names (else `python3`) has keri 1.3.6, skips it where none
+    has, and fails instead of skipping under `IA_REQUIRE_INDEPENDENT_CHECK=1`. Whoever runs the
+    checks sets that; nothing in this repository does, so a run without keripy skips the judge (see
+    "Limits").
+
+### The tests
+
+All in `identity-agent-core/server/`.
+
+| Rule | Tests | File |
+|---|---|---|
+| 1, 2, 3 | `TestRule01AFoundingListsTheMachinesKeyAndTheFoundingOwnersKey`, `TestRule02TheOwnersKeyIsMadeForTheOwnerIdentityTheFoundingNames`, `TestRule03TheOwnersDeviceChecksTheFoundingBeforeItAnchorsIt` | `the_rules_an_organisations_keys_obey_test.go` |
+| 4, 5 | `TestRule04EveryLaterEstablishmentEventHasTheSameShape`, `TestRule05ACeremonysThresholdCountsOwnersOnly` | `an_organisations_owners_change_its_owners_test.go` |
+| 4 | `TestACarriedOwnersKeyNeverCounts` | `the_key_state_a_ceremony_makes_test.go` |
+| 6 | `TestRule06AnOwnersDeviceSignsOnlyARotationThatKeepsTheRules`, `TestRule06NobodyButAnOwnerChangesTheirPlace` | `an_owners_device_signs_only_a_rotation_that_keeps_the_rules_test.go` |
+| 6 | `TestAnOwnerBroughtInIsListedOnlyWithTheKeysTheirIdentitySignedFor`, `TestAnOwnersDeviceBringsInOnlyTheOwnersItsPersonAgreedTo`, `TestAnOwnerNamedNowSignsOnlyAfterEachOwnerBroughtInHasSigned`, `TestAStatementFromAnAbandonedCeremonyIsRefused`, `TestTheComparisonCodeIsTheDevicesOwnNeverTheOrganisations`, `TestAStatementSignedForOneIdentityIsNoProofForAnother`, `TestEveryGroupOfTheComparisonCodeIsFourDigits`, `TestTheComparisonCodesWorkedExampleIsTheCodeWorkedOut` | `an_incoming_owners_keys_are_its_own_test.go` |
+| 6 | `TestAnOwnersDeviceSignsOneRotationAcrossInvitations`, `TestAnOwnersDeviceSignsOneRotationFromEachEstablishmentEvent`, `TestARestoresRotationIsNotSignedWhereTheDeviceSignedAnotherFromTheSameEvent`, `TestARestoresRotationIsRecordedAsTheOneSignedFromItsEstablishmentEvent` | `an_owners_device_signs_one_rotation_from_each_establishment_event_test.go` |
+| 6 | `TestAnIncomingOwnersDeviceSignsOneRotationFromEachEstablishmentEvent` | `an_incoming_owners_device_signs_one_rotation_from_each_event_test.go` |
+| 6 | `TestAnOwnerWhoRevealsAKeyIsListedOnlyWithThePairTheyBound`, `TestARestoreRevealsNoOwnerButTheOneRestoring`, `TestTheOrganisationChecksAndServesTheStatementOfAnOwnerWhoReveals` | `an_owner_who_reveals_a_key_binds_the_pair_listed_for_them_test.go` |
+| 6 | `TestAnOwnersDeviceSignsNoRotationThatUsesAKeyOrDigestAgain`, `TestANextKeyIsCommittedToInOneDigestCode`, `TestNoOwnerCommitsToAKeyTheRotationListsOrOneCommittedBefore` | `an_owners_device_signs_no_key_used_before_test.go` |
+| 6 | `TestAnOwnersDeviceAbandonsARotationItsMachineNeverFinished`, `TestAnOwnersDeviceDoesNotAbandonARotationAWitnessHoldsALaterOneTo`, `TestARestoresRotationIsSignedOnceTheEarlierOneIsAbandoned`, `TestAnEarlierRotationIsAbandonedOnlyWhereEnoughOfSeveralWitnessesHoldTheLog`, `TestTheOwnersRotateAgainFromTheAbandonedRotationWhereTheMachinePublishesIt`, `TestNothingIsAbandonedFromALogThatNamesNoWitnesses` | `an_owners_device_abandons_an_unfinished_rotation_test.go` |
+| 7, 8, 9 | `TestRule07TheOwnersAreReadOneWay`, `TestRule08WhoAloneCanDoWhat`, `TestRule08TheMachineSignsDailyWorkThroughItsOwnRoute`, `TestRule09TheMachineNeverRotatesAlone` | `the_rules_an_organisations_keys_obey_test.go` |
+| 9 | `TestAnOwnersDeviceSignsANewMachineKeyOnlyWithItsAttestation` | `an_owners_device_signs_only_a_rotation_that_keeps_the_rules_test.go` |
+| 9 | `TestAnOwnersDeviceSignsARestoresNewMachineKeyOnlyWithItsAttestation` | `an_owner_signs_the_recovery_rotation_of_a_restore_test.go` |
+| 9 | `TestATwoOfThreeOrganisationIsRestoredByTwoOwnersApprovals`, `TestARestoresCeremonyIsOpenedOnlyByTheApprovingOwner`, `TestEveryOwnersDeviceChecksTheNewMachineKeyAgainstTheOpening` | `a_restore_by_several_owners_approvals_test.go` |
+| 9 | `TestAMachineTakesNoOwnersWordsAndKeepsNothingTheyMake`, `TestARestoreIsRefusedOnAKindOfDeviceThatDoesNotTakeItsSeed` | `a_restore_by_one_owner_of_several_test.go`, `the_kind_of_device_is_declared_before_start_test.go` |
+| 6, 10 | `TestRule06AnOwnersDeviceSignsNoHandOver`, `TestRule10OnlyANewMachineKeySetsInteractionsAside`, `TestRule10TheMachinesOwnNewKeySetsNothingAside`, `TestRule10AReplacementStillSetsInteractionsAside` | `an_owners_device_signs_no_hand_over_and_sets_nothing_aside_unasked_test.go` |
+| 8 | `TestAHandOverIsRefusedWhenAskedToStart` | `a_hand_over_waits_until_a_handed_over_organisation_can_rotate_test.go` |
+| 8 | `TestAfterAHandOverTheIntroductionNamesNoOwnersKeyAsTheIdentitys` | `after_a_hand_over_no_owner_key_is_the_identitys_test.go` |
+| 10 | `TestRule10AMachineStopsSigningWhenTheLogDoesNotListItsKey`, `TestRule10AMachineReadsTheRotationThatSupersedesItsInteractions`, `TestRule10AHandOverIsNotClearedByTheWitnessedLog` | `the_rules_an_organisations_keys_obey_test.go` |
+| 11, 12, 13 | `TestRule11AnOrganisationIsFoundedOnlyByTheExchange`, `TestRule12AMachineWithNoBackupIsReplacedThroughTheOwners`, `TestRule13WhatAKeyLogShowsHoldsAsKeripyJudgesIt` | `the_rules_an_organisations_keys_obey_test.go` |
+| 12 | `TestAReplacementIsAskedOnlyByAnOwnerWithTheOrganisationsLog`, `TestAnOwnersDeviceSignsAReplacementOnlyForTheAttestedKey`, `TestARotationSupersedesOnlyTheInteractionsAfterTheNewestEstablishmentEvent` | `a_machine_with_no_backup_is_replaced_through_its_owners_test.go` |
+| 12 | `TestAMachineIsReplacedThroughARealWitnessAndTheOwnersPhone`, `TestAnOwnersDeviceAsksToReplaceOnlyAnAttestedMachineForItsOwnOrganisation` | `a_machine_is_replaced_through_real_witnesses_and_phones_test.go` |
+| 4, 13 | `TestTheOwnersRotationVectorsHold`, `TestAnIndependentImplementationAgreesWithTheOwnersRotationVectors`, `TestAKeyListedTwiceIsRefusedByKeriGoAndAcceptedByKeripy` | `the_owners_rotation_vectors_test.go` |
+
+Rule 13's cases are logs made through the real routes, each given to this core's witness service
+and to keripy 1.3.6, which agree on all of them. Accepted: a founding; a routine change of the
+machine's key; two of two owners; one of two with the other carried forward; that carried owner
+rotating later; two of three; a replacement at two of three with an owner carried; removing an
+owner; removing an earlier owner through the remaining owner's own phone, whose signature names
+index 1 (its new place) and ondex 2 (its place before); a hand-over; a restore by the founding
+owner's approval at one of two. Refused: the machine rotating alone; a
+routine change signed by the machine alone, or by the owner alone; two of two with one owner's
+signature; a replacement below the threshold; the machine's key signing an interaction after a
+hand-over; and a carried owner's own rotation after the other owners listed another pair in its
+place (see "Limits").
+
+### Decision 3, step 2, is amended
+
+Decision 3, step 2, says: *"a rotation that carries none leaves the set as it was."* That is
+replaced by rule 7: **an establishment event that names no owner leaves the identity with none.**
+An interaction event names nobody and changes nothing. So every establishment event of an
+owned identity names its owners again, in the same order, whichever route makes it, and the owned contract
+(`identity-agent-core/contracts/owned/owned.md`, "the owner set in force"), its vectors and its
+checker read the set the same way. An owner that is named again is still the same owner, and its
+anchor of the event where it entered stands (decision 9).
+
+### A ceremony is one rotation, and an owner who takes no part is carried
+
+The owners change the organisation's keys and owners in one rotation, through the ceremony of
+ADR-061 Amendment 6 and ADR-030 Amendment 5. Every owner who takes part holds an invite, the
+owners named now included. The rotation is made once every person brought in has accepted and
+the owners named now who accepted meet the next threshold of the event before. Every owner who
+accepted signs it, the people brought in before the owners named now (rule 6), and the machine
+signs last, with the key the rotation lists for it. Until
+then the machine's key, which alone carries signing weight, has not signed, so nothing is in the
+log. A hand-over lists no machine key, so it is made by the owners' signatures alone as soon as
+T of them and the prior next threshold are met. A person it brings in signs before the owners
+named now (rule 6), so nobody is named by a hand-over they did not sign. No owner's device signs
+a hand-over yet (rule 6), and a ceremony is not started for one (see "After a hand-over nothing in this core signs for the
+organisation", under "Limits").
+
+**"The machine signs last" is an order, not the protection.** What stops a change the owners
+did not make is two checks. The first is the thresholds the engine, the witness service and
+keripy 1.3.6 apply to the event: the owners' signatures must open the next keys of the event
+before to its next threshold, and the machine key the event lists must sign it, since it alone
+carries signing weight. The second is rule 6 on each owner's device, before that device signs.
+A machine that signed first, or signed a rotation of its own, would still lack the owners'
+signatures the first check asks for, and could get them only past the second. The order serves the owners only: their devices see the rotation before
+it can be in the log. A restore by an owner's approval runs the other way round. The machine
+being restored names its new key and the owner's part, signs, and holds the rotation; the
+owner's device reads it, checks it against the witnessed log and against the keys only it
+makes, and signs it (ADR-029 Amendment 12). The same two checks decide it. Where the owners must
+act together, the restore's rotation is made by the owners' ceremony, in the order above, once the
+approving owner has opened it.
+
+**Two rotations made for the same place.** An organisation's Identity Agent runs one ceremony at
+a time (`POST /api/owners/ceremony` answers 409 while one is collecting or signing), but a
+replacement runs on another machine and could be under way at the same time. Whichever
+rotation the engine, or a witness, receives first at a place stands. The other is refused there
+(keri-go's `SignedKELResult.Admit`, `FaultPlaceTaken`; keripy 1.3.6 keeps the first
+establishment event it saw at a place too; both refuse `a-second-rotation-at-a-taken-place` in
+the owners' rotation vectors), with one exception: a rotation at the place after
+the newest establishment event supersedes the interactions after it, and never an
+establishment event. Each owner's device reads the witnessed log before it signs, so once one
+rotation is witnessed it refuses the other, which no longer follows the end of the log. Before
+then, each device signs only the first of the two it is asked for (rule 6, one rotation from
+each establishment event).
+
+**An owner named now who does not take part is carried forward.** Their key in force is listed
+again at weight `"0"`, and their pair, unrevealed, is committed again unchanged. They keep
+their own key and pair, and rotate with that pair later. Three answers about this:
+
+- **A carried key never counts toward any threshold.** It is at `"0"` in every shape, the
+  hand-over included. It cannot meet the next rotation's next threshold either: that needs a
+  key whose digest the event before committed to, and the carried key is the one in force, not
+  the one its owner committed to next. Only the carried pair, which its owner alone holds, can.
+  This rests on no key being used twice: a carried key's digest is none of the next keys the
+  event before committed to, and no key or digest stands at two places of one list. keri-go refuses a key or a next digest
+  listed twice in one event, both when it builds one and when it verifies one
+  (`noRepeatedKeysOrDigests`); keripy 1.3.6 does not
+  (`TestAKeyListedTwiceIsRefusedByKeriGoAndAcceptedByKeripy`). An owner's device refuses a
+  rotation that reveals an owner's key and commits to it again, or that lists a key or next
+  digest an earlier establishment event used (rule 6), and makes each owner key afresh, one
+  generation after another. Neither keri-go nor keripy refuses a key used again across events,
+  so for somebody signing outside these devices nothing does (see "Limits").
+- **The threshold in force governs every change, as KERI's next threshold does.** Owners who meet
+  it can change the threshold and the owner set without a carried owner's signature. Requiring
+  it would make a lost owner impossible to remove. They cannot change the carried owner's key or
+  pair without every owner's device refusing (rule 6). So a carried owner's own pair is kept,
+  and what that pair is worth is not: owners who meet the threshold can raise it so the carried
+  owner counts for less, remove them, or hand the organisation over, and each of these changes
+  what the carried owner can do without their signature. An owner is removed by a rotation the
+  owners who stay sign to the threshold in force; where they cannot meet it (two of two removing
+  one), they first lower the threshold together, then remove.
+- **This is KERI's partial rotation.** keripy 1.3.6 checks the prior next threshold over only the
+  digests a signature reveals (`Kever.valSigsWigsDel` satisfies it with
+  `ntholder.satisfy(indices=self.exposeds(sigers))`, and `Kever.exposeds` counts a prior next
+  digest only where the key a signature names matches the digest at that signature's prior
+  index, its ondex, wherever the key stands in the event's own keys; `an-owner-carried-forward`
+  and `an-earlier-owner-removed` in the owners' rotation vectors, judged by keripy in
+  `TestTheOwnersRotationVectorsHold`). Digests nobody reveals are
+  never
+  required, so they may be committed again. Listing the carried owner's key in force again at
+  `"0"` is this design's layout, one key per owner seal (rule 7), not something KERI requires.
+
+### Every new machine key comes with its attestation
+
+A rotation lists a new machine key in three cases: a routine change of the machine's key, a
+replacement of a lost machine, and a restore. **An owner's device signs such a rotation only with
+the machine's attestation of that key**, and refuses without one, with one of another key, or
+with one the device cannot check (503 while it cannot yet). The attestation proves that the key
+is held in sealed hardware running code the owner's device accepts. It does not say which
+machine. That rests on the claim code, which only whoever set the machine up holds, on the
+owners agreeing to the offer, and on the new key signing the rotation at its own place.
+
+- **A routine change** is a ceremony started with `new_machine_key` (`POST /api/owners/ceremony
+  {"new_machine_key": true}`). The machine lists the key it makes at its next generation, and the
+  ceremony's terms carry `machine_offer`: the machine's attestation over that key and its backup
+  signing key, made as its offer to be founded is. Asked alone, the threshold stays the one in
+  force. The machine's own rotation routes (`POST /api/rotation`, and the rotation of a recovery
+  session) answer 409 `owners_name_the_machines_key` for such an organisation and name that
+  ceremony.
+- **A replacement**'s terms carry the waiting machine's offer as `machine_offer`, and
+  `replacement`, the organisation it replaces.
+- **A restore by an owner's approval**: the machine's signed answer to
+  `GET /api/restore/exchanges/{id}/rotation` carries `machine_offer`, an attestation of the new
+  key beside the key the restore's offer was attested with. So the hardware the owner approved is
+  the hardware that vouches for the new key (ADR-029 Amendment 12).
+- **A restore made by the owners' ceremony**: the approving owner's device checks the same
+  attestation and signs an opening naming the key and the attestation. The ceremony's terms carry
+  that attestation as `machine_offer` and the opening as `restore_opening`, and each owner's device
+  signs only where the two match and the opening is signed by an owner the log names
+  (`TestEveryOwnersDeviceChecksTheNewMachineKeyAgainstTheOpening`).
+
+A rotation that keeps the machine key in force, and a hand-over, which lists none, need no
+attestation.
+
+### A machine with no backup is replaced through its owners
+
+A machine lost or taken, with no backup, is replaced by a new machine that waits to be owned
+(rule 12). The identity, its owners and everything that names it are kept. What the old
+machine's seed made is not: its contacts, its assets' keys, its data.
+
+1. **The owner's device asks.** `POST /api/organisations/{aid}/replace-machine`
+   `{box_url, adoption_code, accepted_measurements?}` is owner-only (ADR-050 Amendment 4). The
+   device reads its own kept copy of the organisation's log (the inception it checked at founding,
+   or a verified contact log) and what the witnesses hold beyond it. It answers as the owner
+   identity that log names. It checks the waiting machine's offer and attestation before telling
+   the machine anything (409 `attestation_refused`; 503 while the attestation cannot yet be
+   checked), then sends the signed request. A device that keeps no copy of the log, or holds no
+   owner identity the log names, is refused with `not_an_owner` (409 and 403).
+2. **The waiting machine checks and starts the owners' ceremony.** `POST /api/pairing/replace` is
+   gated as a founding's prepare is: a machine that waits to be owned, not paired, with the claim
+   code, told whom to expect, and with the exchange it offered. The owner identity signs
+   `identity-agent/replace-a-machine/v2`, then the exchange identifier, the challenge, the
+   organisation, the offered key, the ceremony the request starts, the newest establishment event
+   it follows and when it expires, one to a line (ADR-038), so a signature asks nothing of another
+   machine and starts no ceremony but the one it names. It must be an owner the organisation's log
+   names (403 `not_an_owner`). The machine verifies the log it is given and reads what the
+   organisation's witnesses hold beyond it (409 `not_the_whole_log` where they contradict it; 503
+   while too few answer). It refuses a request that follows another establishment event, has
+   expired, or names a ceremony it already holds (409 `not_this_replacement`). It then holds one
+   ceremony invite per owner, at the threshold in force, and answers with them. Each owner's device
+   is shown, and its agreement records, the owner who asked.
+3. **The owners sign.** The rotation lists the offered key first. It goes at the place after the
+   newest establishment event, as KERI's recovery rotation does, so interactions the old machine
+   signed after that event are superseded and the witnesses keep them only as superseded. Each
+   owner's device signs only a rotation after the log's tip, or a rotation at the place after the
+   newest establishment event when interactions follow it, and never below an establishment
+   event. It signs one at the place after the newest establishment event only because it names a
+   new machine key that the owner's request proposes (rule 10).
+4. **The machine signs last and records the identity** through the founding check of ADR-029
+   Amendment 10, decision 3: its seed makes the key the event lists first (ADR-029 Amendment 12).
+   It records the owner who asked as the owner its sealed storage and backups open for, records
+   the backup seal keys that owner sent, and sends its log to the witnesses. That is not the
+   rotation's owner seals, which name every owner (rule 7): the machine obeys every owner the log
+   names, and only its backups and its storage's owner recovery open for the owner who asked
+   alone, as an organisation's open for its founding owner alone after a founding (see
+   "Limits").
+
+While a replacement is under way the waiting machine serves the organisation's log as it stands
+at `GET /public/oobi/{aid}`, with `type` `being_replaced`, so each owner's device reads and
+corroborates it there, and a founding is refused. A replacement ends a day after it began.
+
+### A machine the log no longer lists
+
+Each witnessing pass, at most every ten minutes, the machine reads what the organisation's
+witnesses hold beyond its newest establishment event, verified and combined to their threshold
+as a restore reads it. Where the newest establishment event there lists no key the machine's
+seed makes as the identity's signing key, the machine records that event's digest as `identity.no_longer_listed` (store
+migration 71), signs nothing as the organisation (an interaction answers 409), and
+`GET /api/identity` says `no_longer_listed`. A witnessed copy that does not verify, or that
+contradicts the log kept here, never stops a machine. Once an establishment event the witnesses
+hold lists a key the seed makes as the identity's signing key (rule 10), the machine takes the
+witnessed events into its log, sets aside (never deletes) any interaction of its own they
+supersede, moves to that key, clears the mark, and signs again. A key the seed makes listed at
+weight `"0"` signs nothing alone, so it does not count. A hand-over is a different state, which this check never clears.
+
+### What a reader of an organisation's log sees
+
+- **Every signature of an event travels with it.** A record's `cesr_signatures` lists them all.
+  Beside a log served at `/public/oobi/{aid}`, the list of signature entries keeps one entry per
+  event: an event one key signed is its signature, as before, and an event several keys signed is
+  one counted group of controller indexed signatures (KERI's `-A##` attachment). A reader takes
+  whichever of a record's list and its entry holds more signatures, and the log verifier judges
+  every one of them against the thresholds.
+- **"The identity's signing key"** is the one key whose signature alone meets the signing
+  threshold, and without which the other keys do not, both asked of keri-go's own threshold check
+  (`signingkey.TheSigningKey` in `identity-agent-core/relayproto/signingkey`, which reaches no
+  network or store; `TestTheSigningKeyIsTheOneKeyTheThresholdNeedsAndTakes` in
+  `identity-agent-core/drivers`). For an organisation it is the machine's key. Every place this
+  core stores or serves an identity's key (the identity's record, its introduction's
+  `public_key`, a restore's and a recovery's) names that key (or, at stage two, the key it is recorded under, below), and none where
+  there is none, as after a hand-over (`TestAfterAHandOverTheIntroductionNamesNoOwnersKeyAsTheIdentitys`). An
+  identity at stage two, whose classical and post-quantum keys sign together (ADR-061 section 6),
+  is recorded under its classical key (`drivers.TheRecordedKey`). That reading is never taken of
+  an establishment event that names owners: its keys are several owners' keys, and an owner at
+  stage two listing a post-quantum key in their place makes the same layout, so where no one key
+  signs for it, its record names none
+  (`TestAKeyStateThatNamesOwnersIsNeverReadAsStageTwo`). Only
+  where the machine reads its own key does it read place 0, where rule 4 puts it. A reader that checks
+  what an identity signs against one key (a sign-in, a received message, an address record)
+  takes that key, and refuses an identity with none, saying why. A log of several keys is
+  verified by its thresholds, and an unindexed signature on an event of several keys is refused.
+  A log given in parsed form, with no bytes to verify, names its key the same way, and is never
+  taken as verified.
+- **A sign-in carries every signature of an event too.** The key log a sign-in carries
+  (ADR-021) keeps one entry per event in the same form as the list beside a served log: the
+  signature where one key signed, one counted group where several did. An entry of one signature
+  reads as before. So an organisation whose owners have changed its keys signs in with its
+  machine's key, and a log whose owners' rotation lacks the owners' signatures establishes no
+  key and is refused, by the sign-in check and by `POST /public/login/key` alike.
+
+### Limits
+
+Each says which kind it is: accepted by design; not built yet, where the way to close it is known
+and said; or no way known.
+
+- **An organisation with one owner depends on that owner's words.** Lost, nothing can be rotated
+  again; known to somebody else, they can change the organisation's keys without its machine. A
+  second owner at one of two answers loss and not theft: either owner's words then act alone. Two
+  of three answers both. *Not built yet:* the ceremony that brings owners in is built; nothing yet
+  asks for a second owner before anybody relies on the organisation.
+- **Owners who meet the threshold can replace the machine without it.** Whoever holds that many
+  owners' words can. *Accepted by design:* the threshold of owners is the protection, and
+  requiring the machine would end the identity whenever a machine is lost with no backup.
+- **Every change of an organisation's keys needs its owners' devices,** so a machine cannot
+  change its own key on a schedule. *Accepted by design:* that is the rule.
+- **A routine change of the machine's key comes from the same seed.** Whoever holds the machine's
+  seed can make that key too. *Not built yet:* the machine draws a new seed of its own and
+  the owners' rotation names a key from it. Until then, replace the machine.
+- **The machine's proposal of its own next key proves only that the signer holds the key in
+  force.** Each owner's device takes a proposal signed with the key the newest establishment event
+  lists for the machine as the machine's own. Any owner who can open the machine's backup holds
+  the seed that makes that key, and so can sign such a proposal for an attested key on hardware of
+  their choosing, as can a restored machine before its recovery rotation. What still protects:
+  owners who meet the threshold must sign, the new key must be attested as held in sealed hardware
+  running software they accept, and each person compares the change before signing. *Not built
+  yet:* the proposal carries the attestation of the machine in force, made over the proposal, so
+  only sealed hardware running accepted software that holds the key in force can propose.
+- **An owner who takes no part is protected by the other owners' devices, not by KERI.** KERI
+  lets owners who meet the threshold commit any next keys, so a rotation that lists a carried
+  owner with another pair is accepted by keripy, and that owner can then never rotate. Every
+  owner's device refuses to sign such a rotation (rule 6), and likewise one that reveals an
+  owner's key beside a pair that owner did not bind with it. *Accepted by design:* owners who meet
+  the threshold can remove any owner. *Known addition, not built:* a carried owner's device tells
+  its person when a newer establishment event lists their place with a key or pair it did not
+  make.
+- **A carried owner keeps their pair, not their say.** Owners who meet the threshold can raise
+  it, remove the carried owner, or hand the organisation over, without the carried owner's
+  signature, and each changes what that owner can do. *Accepted by design:* the threshold in
+  force governs every change, as KERI's next threshold does, and requiring every owner would
+  make a lost owner impossible to remove. The alert named in the point above tells a carried
+  owner of a removal once it is built.
+- **A carried key counts for nothing only while no key is used twice.** An owner's device
+  refuses a rotation that commits an owner who takes part to a key it lists or to a next key the
+  event before committed to, so one that reveals an owner's key and commits to it again, or that
+  lists a key or next digest an earlier establishment event used (rule 6). keri-go refuses only a key or next
+  digest listed twice in one event, and keripy 1.3.6 refuses neither. So owners who meet the
+  threshold, signing outside these devices, could commit to the digest of a key already in force
+  and let that key count, or commit to a next key under another digest code, which a later
+  Blake3-256 commitment to the same key does not show as the same. *Accepted by design:* only owners who meet the threshold can make such
+  a rotation, and they can change the keys outright.
+- **A device put back from an older backup forgets what it signed since.** The record of one
+  rotation from each establishment event (rule 6) is in the device's store, so a device restored
+  from a backup made before it signed has none for that event, and could sign a different
+  rotation from it before
+  the first is witnessed. Once the first is witnessed, rule 6 refuses the other, which no longer
+  follows the end of the log. *Not built yet:* the device keeps that record where putting its
+  store back from a backup cannot wind it back, a hardware monotonic counter or the platform's
+  synced keychain, and refuses to sign from an event whose record its store has lost.
+- **An owner who does not compare the code is not protected.** An owner's device checks that each
+  owner brought in bound the keys listed for them to this change, and signs them in only where
+  its person confirmed the comparison code (rule 6). That shows the identity is the person meant
+  only if the person compares the whole code, every group, with the one the other person's phone
+  shows, over a channel the organisation does not carry: one group alone is about 13 bits. A
+  person who confirms without comparing, or compares
+  over a channel the organisation's Identity Agent carries, could sign in an identity that
+  Identity Agent made. *Accepted by design:* the comparison is the person's to make, and the
+  screens say plainly what it is for.
+- **An owner brought in is checked against the key log the ceremony's terms serve,** and the
+  witnesses that log names are not asked again by the owners' devices. Somebody holding a key
+  that identity has since retired, and a copy of its log cut short before the retiring rotation,
+  could pass the check. *Not built yet:* each owner's device asks the witnesses the log names,
+  as the organisation does when the person accepts. An identity an owner's device makes for one
+  organisation names no witnesses, so for it there is nothing more to ask.
+- **The attestation proves sealed hardware running accepted code, not which machine.** *Accepted
+  by design:* which machine rests on the claim code, the owners agreeing to the offer, and the
+  key signing the rotation.
+- **A replacement keeps the identity and loses what the old machine's seed made:** its contacts,
+  its assets' keys, its data. *Accepted by design:* only a backup carries them, and a machine with
+  a backup is restored instead.
+- **Removing an owner the remaining owners cannot outvote takes two ceremonies:** lower the
+  threshold, then remove. *Not built yet:* the owner reader accepts the removed owner's
+  revealed key in the removing rotation.
+- **An owner's device that keeps no copy of the organisation's log cannot start a replacement.**
+  A witness answers only a read that presents the inception. *Not built yet:* the device
+  takes the inception from another owner's device, then the rest from the witnesses.
+- **A replacing machine records the identity before the witnesses receipt the rotation,** as a
+  founding does, and goes live then. *Not built yet:* wait for the receipts, as a restore does
+  before it goes live.
+- **A machine the log no longer lists signs for up to ten minutes more.** It reads the witnesses
+  once per witnessing pass, at most every ten minutes, so after the owners replace or remove its
+  key it can go on signing the organisation's daily work until the next pass. The witnesses refuse
+  its interactions once they hold the rotation. *Not built yet:* the owners' devices tell the old
+  machine when they publish such a rotation, and the machine asks the witnesses before it signs
+  anything that leaves it.
+- **A machine stops only on what its witnesses show it.** Where too few of them answer, or their
+  copies contradict each other or the log kept here, it goes on signing; and a machine that is
+  taken does not keep rule 10 at all. Neither is what protects the organisation: the witnesses
+  refuse the old machine's interactions once they hold the owners' rotation, and a reader that
+  asks them refuses its signatures too (a reader that does not is the next point). *Accepted by
+  design:* a machine that stopped whenever its witnesses were out of reach would let anybody who
+  keeps them from answering halt the organisation's daily work.
+- **A reader takes an organisation's log as it is given** (ADR-021, "What a key log proves"). A
+  key log proves who signed it, never that it is the newest, so whoever holds a key the owners
+  have since retired, and a copy of the log cut short before the retiring rotation, can sign as
+  the organisation to a reader that does not ask the witnesses. *Not built yet:* a reader asks the
+  witnesses the log names for their newest event before it takes a key.
+- **A witness covers only an identifier with one key in force** (ADR-072 Amendment 5): the
+  identifier signs the declaration with that key. *Accepted by design:* a cover is asked only for a
+  utility app's relay identifier, which has one key, and an organisation is witnessed as a contact,
+  never covered. A covered identifier of several keys would sign the declaration to its signing
+  threshold.
+- **The judge of rule 13 is skipped where keripy is not installed.** Nothing in this repository
+  sets `IA_REQUIRE_INDEPENDENT_CHECK=1`. *Not built yet:* the checks a change must pass run with
+  keri 1.3.6 installed and that setting on, so a skipped judge fails them.
+- **An organisation's backups open for one owner only:** the founding owner, or the owner who
+  asked for a replacement. An owner brought in by a ceremony gives only their owner keys, so a
+  backup is not sealed to them. *Not built yet:* each owner who accepts a ceremony, or signs a
+  replacement, gives a backup seal key, and the machine seals its backups to every owner.
+- **A replacing machine is not given its owner's encryption keys and address,** which a founding
+  carries. It reaches its owner only once told them again. *Not built yet:* the request to
+  replace carries them, signed, as a prepare does.
+- **An owner's device signs no rotation of an organisation with more than 16 owners.** It tries
+  every set of fewer than T owners against the next threshold. *Not built yet:* decide
+  that from the weights without trying every set.
+- **keripy releases before 1.3 refuse nested thresholds,** so they cannot read an organisation
+  whose threshold is below its number of owners. The repository still allows keripy 1.1.17.
+  *Not built yet:* raise the oldest keripy the repository allows to 1.3.6.
+- **A sign-in's key log holds at most eight events** (`login.MaxKeyLogEvents`), so an
+  organisation whose log is longer is not checked from a key log a sign-in carries. *Accepted by
+  design:* the bound keeps anybody from making an Identity Agent check a long log on their
+  behalf, and a longer log is read from the identity's introduction (`login.KeyFromOOBI`), as a
+  site's and a signer's are.
+- **A restore by approval waits up to 24 hours for the owner's device to sign** (ADR-029
+  Amendment 12), or for the owners' ceremony where the owners must act together, with the identity
+  imported and the machine answering as nobody. *Accepted by design:* it ends refused after that
+  (`owner_did_not_sign`), abandons the ceremony it opened, and puts back what it wrote.
+- **A machine that is taken signs as the organisation until its owners replace it:** anything an
+  interaction event can anchor (credentials and their registries, delegation approvals,
+  messaging keys), and sign-ins, messages and address records, whether an owner asked for them or
+  not. The owners' rotation that replaces it supersedes the interactions after the newest
+  establishment event; what it anchored before that event stands until the owners revoke it.
+  *Accepted by design:* the machine is the organisation's signer of daily work, its key held in
+  sealed hardware, and its owners change its keys.
+- **Where T is half the owners or fewer, two sets of owners can each make a rotation.** Two sets
+  that share no owner each meet the threshold, and each owner's device signs one rotation from
+  an establishment event (rule 6), so two different rotations from one event can each be signed
+  in full. Two sets that share an owner can only where that owner's device abandoned the first
+  (rule 6), which it does only where the witnesses hold no establishment event after the one
+  both follow. KERI's
+  duplicity detection is the standard answer, and this core follows it: each witness keeps the
+  first rotation it receives from an event, a reader that asks the witnesses takes a rotation only
+  with receipts to the witness threshold (where that threshold is over half the witnesses, at
+  most one of the two can reach it), and an Identity Agent that holds the organisation as a
+  contact refuses it once a watcher shows it both (`identity-agent-core/watcher`). *Accepted by
+  design:* any T owners acting together are the organisation, which is what a threshold of T
+  means in KERI, so where T is half the owners or fewer two such sets can disagree. A threshold
+  over half the owners rules this out at the cost of more owners having to act for any change;
+  one of two, the usual case, is how an organisation survives a lost owner (the first point
+  above). Which of two rotations each signed to the threshold stands is for the owners to
+  settle: no rule of the protocol picks one.
+- **A machine that held back a rotation can publish it after its owners abandon it.** Abandoning
+  frees an owner's device, not the signature it gave (rule 6). A machine that kept a rotation
+  the owners signed, without publishing it, can publish it once they have signed another from
+  the same event, and the witnesses keep whichever they receive first, so the machine chooses
+  which stands. The two are a duplicity, visible to any watcher that sees both, and an Identity
+  Agent that holds the organisation as a contact refuses it once a watcher shows it both. Every
+  rotation an owner's device signs from one event commits it to the same next keys, so the
+  owners rotate again from whichever stands
+  (`TestTheOwnersRotateAgainFromTheAbandonedRotationWhereTheMachinePublishesIt`), as long as the
+  owners that rotation names meet its next threshold: the two may name different owners or
+  thresholds, and the next change needs whoever the one that stands names, at its threshold.
+  *Accepted by
+  design:* in KERI a signature once given cannot be withdrawn, and the witnesses keep the first
+  rotation from an event they receive, so no device can stop a rotation it signed from standing;
+  what the device can do is commit its owner to the same next keys in both, which keeps the next
+  change with the owners.
+- **An organisation whose log names no witnesses abandons nothing.** Nobody but its machine can
+  say that no later rotation is in force, so an owner's device abandons no rotation of it (rule
+  6), and a change its machine never finishes leaves each owner's device that signed it unable
+  to sign another from the same event. A machine may found an organisation that names no
+  witnesses (decision 4, "How fresh the logs must be", above); only an owner identity must be
+  witnessed (ADR-031 Amendment 1). *Not built yet:* an organisation is founded only once a
+  witness holds its founding, as an owner identity is.
+- **An owner's keys are theirs to share.** Nothing proves an owner holds their keys alone. An
+  owner brought in signs with the key in force of their own identity, but the next pair they bind
+  may be digests of keys somebody else holds, and any owner can give their keys to another
+  person. Either way that person has the owner's say. *Accepted by design:* as in KERI, whoever
+  holds a key controls what it signs; the comparison code shows which identity agreed, not who
+  holds its keys afterwards. Which reuse of a key the devices refuse is in "A carried key counts
+  for nothing only while no key is used twice", above.
+- **An owner's post-quantum reserve cannot be revealed yet.** Revealing it needs a CESR code for
+  a post-quantum key, which is not assigned (ADR-061 section 6), and the engine accepts no
+  post-quantum key in an event's keys until one is. *Not built yet:* once the code is assigned,
+  the owner lists its post-quantum key at its own place in the signing keys, in place of its
+  classical key, and signs with a signature that carries two indexes (ADR-061 section 2): the
+  index, its place in the event's keys (j+1 for owner place j where the event lists a machine
+  key, j in a hand-over), and the ondex 2j'+1, where j' is its owner place in the event before,
+  the place of the digest it opens. A classical key signs the same way at ondex 2j', which keri-go
+  and keripy 1.3.6 accept with and without a machine key listed (`an-earlier-owner-removed`,
+  index 1 and ondex 2; `handed-over-both-sign`, index 0 and ondex 0, index 1 and ondex 2). Neither
+  takes a post-quantum key in an event's keys until the code is assigned. The next keys, the thresholds and the owner seals keep the layout of rule 4, and
+  vectors for it are published with the code.
+- **After a hand-over nothing in this core signs for the organisation.** The machine holds no
+  key of it and signs no interaction, sign-in or message. KERI takes an interaction or a
+  rotation the owners sign with their own keys to the threshold the hand-over set, but no
+  owner's device makes or signs one yet, and no ceremony, replacement or recovery rotation is
+  made from a log that lists no machine key. So through these devices the organisation can no longer anchor
+  or revoke a credential, or list a machine key again. A reader that checks what the
+  organisation signs against one key finds none unless one owner's key alone meets that
+  threshold and no other owner's does ("the identity's signing key", above). So an owner's device
+  refuses to sign a rotation that lists no machine key, whatever its person agreed to and on every
+  route, a ceremony or a restore (rule 6, answered 409 with `code`
+  `a_hand_over_is_not_signed_yet`), and owners keep the machine's key and change the owners
+  instead. A ceremony asked to hand over is also refused when it is asked to start
+  (`POST /api/owners/ceremony` with `hand_over`, answered 409 with `code`
+  `a_hand_over_cannot_start_yet`), which only saves the owners a ceremony their devices would
+  refuse: the machine decides whether a ceremony starts, so the devices' refusal is what holds.
+  This core still reads and checks a handed-over log, which owners signing outside these devices
+  can make. *Not built yet:* the owners' devices make and sign, together and to the hand-over's
+  threshold, an interaction, and a rotation that lists a new machine key with that key's
+  attestation (rule 9); a device may then sign a hand-over where its person agreed to one, and a
+  ceremony may start one.
+- **An interaction recorded while a change waits for its signatures stops that change.** The
+  organisation's machine prepares a ceremony's rotation at the end of its log and holds it while
+  the owners sign. An interaction the machine records after that (a credential issued or revoked,
+  a registry, a delegation approved) takes that place in the log, and the held rotation would now
+  set it aside. For a change of the owners, or a routine change of the machine's own key, each
+  owner's device refuses the held rotation (rule 10, `interactions_set_aside_by_the_same_machine`),
+  and the machine does not prepare the rotation again at the new end of the log. The ceremony is
+  abandoned (`DELETE /api/owners/ceremony`) and begun again. An owner whose device signed the held
+  rotation before the interaction has signed one rotation from that establishment event (rule 6),
+  so their device signs the new one only once the earlier one can be abandoned (rule 6): 24 hours
+  after it was signed, where the witnesses hold no later establishment event and the person
+  confirms. Where the log names no witnesses, that is never (see "An organisation whose log names
+  no witnesses abandons nothing"). A replacement and a restore are not affected: they set
+  interactions aside by design. *Not built yet:* while no owner has signed, the machine prepares
+  the rotation again at the end of its log when that end has moved; once the first owner has
+  signed, it holds new interactions until the ceremony is finished or abandoned.
+- **What a person agrees to on their device is what its front end shows them.** The device's
+  core checks a rotation against the terms its front end records: the threshold, the owners added
+  and removed, that it lists a machine key, and that it sets interactions aside only where it
+  names a new machine key that a replacement or a restore proposes (rules 6 and 10). A front end that shows its person other terms than the
+  ones it records is not caught by the core. *Accepted by design:* the front end and the core run
+  on the same device for the same person, and the core cannot see a screen.
+
+### What this amends
+
+- **ADR-021**, "Only single-key identities are checked … every multi-key identity is refused." An
+  identity of several keys is checked against its signing key, where it has one.
+- **ADR-062**, decision 1: an address record "is judged against its first key alone", and a log
+  whose keys need several signatures "is not supported". It is judged against the identity's
+  signing key, and a log with none is refused.
+- **ADR-029 Amendment 8**: "Any single owner restores", and `more_than_one_key` for every key
+  state of several keys. See ADR-029 Amendment 12.
+- **ADR-030 Amendment 2**'s owner keys for a hand-over's second rotation and its generation
+  stages, and Amendment 3's two limits on an organisation not founded by the exchange and an
+  invite minted after the organisation exists. See ADR-030 Amendment 5.
+- **ADR-038 Amendment 2**'s prepare text. See ADR-038 Amendment 3.
+- **ADR-061** section 3's sorted owner list and section 6's two-rotation layout. See ADR-061
+  Amendment 6.
+
+### What existing deployments must do
+
+- **An organisation founded before this amendment is founded again by the exchange.** Its founding
+  event must hold its owner's key, and nothing added later proves its owners were the same before
+  that. Its credentials, grants and sign-ins are issued again from the new identifier.
+- **The owner's device runs a build with this amendment before the claim,** because it makes the
+  owner key then.
+- **A second owner is added again** by the ceremony above.
+- **A front end that signs a ceremony's rotation passes `machine_offer` on,** or the owner's device
+  refuses every rotation that names a new machine key, **and passes `added` on,** or it refuses
+  every rotation that brings an owner in.
+- **An identity founded with one key and an owner seal at its inception keeps its owners.** Every
+  rotation this Identity Agent makes of an identity whose log names owners anchors their seals
+  again, in the same order (`POST /api/rotation`, and the recovery rotation of a restore), and
+  the commit route and a recovery's signed rotation refuse a rotation of such an identity that
+  names no owner. A break-glass rotation retires the old root, and the new root it founds names
+  its owners (Amendment 1, item 6). A log already rotated without the seals before this
+  amendment reads as owned by nobody under rule 7: it is founded again by the exchange, as the
+  first point says.

@@ -4,6 +4,7 @@
 **Date:** 2026-10-26
 **Amended:** 2026-11-30 — a controller may ask for a complete backup that only an owner can open (see Amendment 1)
 **Amended:** 2026-11-30 — the owner-only list's recovery entry also covers abandoning a restore and setting whether a restore waits before it may be finished (see Amendment 2)
+**Amended:** 2026-12-07 — asking a machine to replace an organisation's lost one is on the owner-only list (see Amendment 4)
 **Amends:** ADR-044 (An authorized controller does the application's work; the owner key does the root of trust)
 **Relates to:** ADR-043 (A developer mode rooted in a separate trust anchor), ADR-045 (Every asset gets an identity and a grant from one schema template)
 
@@ -47,9 +48,9 @@ opens them to a controller. They are:
   hold, approving or giving up a share of somebody else's recovery;
 - backups: retrieving, exporting or pulling back an archive;
 - who may act: inviting and redeeming signers, asking the inviting app what it
-  published for an invite this Identity Agent redeemed, signing an ownership ceremony's
-  rotation with the key this device derived for the organisation, and adding or
-  removing a controller;
+  published for an invite this Identity Agent redeemed, checking the owners an ownership
+  ceremony brings in and signing its rotation with the key this device derived for the
+  organisation, and adding or removing a controller;
 - who the owner is: the identity record, key events, contact records and the
   routes that write them, the peer records a sealed request's sender is read
   from, the machine-owner identity, its signatures and adopting a machine, this
@@ -235,6 +236,24 @@ That entry also covers two more actions:
 
 Each decides whether and when an identity comes to exist on this machine, which is what the
 entry closes to a controller in every other case.
+
+### What stays
+
+Every other entry of the list, and the rest of this one.
+
+## Amendment 4 (2026-12-07): asking a machine to replace an organisation's lost one is the owner's
+
+**Status:** Accepted. **Amends:** the owner-only list's entry for who the owner is.
+**Relates to:** ADR-087 Amendment 6 (an organisation's owners alone change its keys and its
+owners).
+
+### What changes
+
+The entry for who the owner is ("… the machine-owner identity, its signatures and adopting a
+machine …") also covers asking a machine that waits to be owned to replace an organisation's lost
+machine, by `POST /api/organisations/{aid}/replace-machine`. The route signs as the owner identity
+the organisation's log names and starts the owners' ceremony that names the new machine's key, so it
+is the owner's, as adopting a machine is.
 
 ### What stays
 

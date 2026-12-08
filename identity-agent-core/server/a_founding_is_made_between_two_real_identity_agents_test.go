@@ -38,6 +38,7 @@ func machineRoutes(machine *CoreServer) http.Handler {
 	r.Get("/api/provisioning/pairing", machine.handleProvisioningPairing)
 	r.Post("/api/pairing/begin", machine.handlePairingBegin)
 	r.Post("/api/pairing/prepare", machine.handlePairingPrepare)
+	r.Post("/api/pairing/replace", machine.handleReplaceAMachine)
 	r.Post("/api/pairing/complete", machine.handlePairingComplete)
 	r.Get("/api/pairing/exchanges/{id}", machine.handleFoundingStatus)
 	r.Post("/api/pairing/cancel", machine.handleCancelFounding)
@@ -50,6 +51,15 @@ func machineRoutes(machine *CoreServer) http.Handler {
 // reached at an address it knows as its own.
 func aFoundingMachine(t *testing.T) *foundingMachine {
 	t.Helper()
+	return servedAsAFoundingMachine(t, agentWithNoIdentity(t))
+}
+
+// servedAsAFoundingMachine makes machine, which holds no identity, a machine
+// that waits to be owned and is founded by the exchange: started, so it holds
+// a seed (its own, unless the test gave it one), wired as a running core
+// wires it, and reached at an address it knows as its own.
+func servedAsAFoundingMachine(t *testing.T, machine *CoreServer) *foundingMachine {
+	t.Helper()
 	resetLocalPairingOfferForTest()
 	resetExpectedClaimForTest()
 	resetPairingOfferForTest()
@@ -59,8 +69,6 @@ func aFoundingMachine(t *testing.T) *foundingMachine {
 		resetPairingOfferForTest()
 	})
 	aMachineThatCanAttest(t)
-	machine := agentWithNoIdentity(t)
-	// A machine that waits to be owned, started: it has made its own seed.
 	machine.kind = devicekind.Machine
 	if err := machine.aMachineMakesItsOwnSeedAtItsFirstStart(); err != nil {
 		t.Fatal(err)

@@ -107,11 +107,20 @@ type IdentityState struct {
 
 	// HandedOver is set when an ownership change gave this identity's keys to
 	// its owners' own devices. From then on nothing here derives or signs a key
-	// of it: the PublicKey is an owner's, and DerivationIndex and KeyGeneration
+	// of it: the PublicKey is the one owner's key that signs for it alone, or
+	// empty where its threshold needs owners together, and DerivationIndex and KeyGeneration
 	// describe the key this Identity Agent held before, which is no longer in force.
 	// Nothing clears it: a flow that ever gave an identity back to this Identity
 	// Agent would have to decide that on purpose, with a rotation the owners sign.
 	HandedOver bool `json:"handed_over,omitempty"`
+
+	// NoLongerListed is the digest of the witnessed establishment event of
+	// an organisation that lists none of this machine's keys (ADR-087
+	// Amendment 6, rule 10), or empty. While it is set nothing here signs as
+	// the identity. Unlike HandedOver it is cleared, once the witnessed log
+	// lists a key of this machine's again. Only SetNoLongerListed writes it:
+	// SaveIdentity leaves it as it is.
+	NoLongerListed string `json:"no_longer_listed,omitempty"`
 
 	// FoundingSalt is the salt every key of an identity founded by an
 	// exchange is derived through (ADR-087 Amendment 1 item 4), or empty for
@@ -835,6 +844,12 @@ type Store interface {
 	BeginRestoring(id, approvalText string) error
 	KeepRestoreApproval(a RestoreApproval) error
 	RestoreApprovalOf(id string) (*RestoreApproval, error)
+	// What an owner's device signed from each establishment event of an
+	// organisation's key history: an_owner_signs_one_rotation_from_each_establishment_event.go.
+	RotationSigned(organisation, digest, owner string) (*AnOwnersRotationSignature, error)
+	AnotherRotationSignedFrom(organisation, estDigest, digest string) (bool, error)
+	KeepTheRotationSignedAt(r AnOwnersRotationSignature) (AnOwnersRotationSignature, error)
+	KeepTheRotationSignedAbandoningTheEarlier(r AnOwnersRotationSignature, signedBefore time.Time) (AnOwnersRotationSignature, error)
 	ForgetRestoreApprovals(id string, olderThan time.Time) error
 	OfferFoundingExchange(e FoundingExchange) (*FoundingExchange, bool, error)
 	PrepareFoundingExchange(e FoundingExchange) error
@@ -852,6 +867,10 @@ type Store interface {
 	// SaveIdentity updates the identity record that is there. It never
 	// creates one and refuses a change of identifier.
 	SaveIdentity(state IdentityState) error
+	// SetNoLongerListed records said, the digest of the witnessed
+	// establishment event that lists none of this machine's keys, on the
+	// identity aid; an empty said clears it.
+	SetNoLongerListed(aid, said string) error
 	// RecordFirstIdentity writes the first identity record, behind proof that
 	// this device's root seed makes the identity's key
 	// (the_first_identity_record_needs_proof.go). What the record says of the
@@ -1242,9 +1261,27 @@ func (s *FileStore) SaveIdentity(state IdentityState) error {
 	if held.AID != state.AID {
 		return fmt.Errorf("%w: it holds %s, not %s", ErrIdentifierMayNotChange, held.AID, state.AID)
 	}
+	// As the SQLite store does, a save leaves the mark SetNoLongerListed
+	// keeps as it is.
+	state.NoLongerListed = held.NoLongerListed
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.writeJSON(filepath.Join(s.dir, "identity.json"), state)
+}
+
+// SetNoLongerListed records or clears the mark on the identity held.
+func (s *FileStore) SetNoLongerListed(aid, said string) error {
+	held, err := s.GetIdentity()
+	if err != nil {
+		return err
+	}
+	if held == nil || held.AID != aid {
+		return ErrNoIdentityToUpdate
+	}
+	held.NoLongerListed = said
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.writeJSON(filepath.Join(s.dir, "identity.json"), *held)
 }
 
 // RecordFirstIdentity writes the first identity record, behind proof, as the

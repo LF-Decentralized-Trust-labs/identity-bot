@@ -672,6 +672,15 @@ func copyTable(ctx context.Context, tx *sql.Tx, conn *sql.Conn, name string, isS
 			return fmt.Errorf("restore the key_draws table: %w", err)
 		}
 		return nil
+	case "owner_rotation_signatures":
+		// A union: a rotation this device signed from an establishment event
+		// stays one it signed, whichever side recorded it, and a row already
+		// here is never replaced by the backup's.
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+			`INSERT OR IGNORE INTO main.owner_rotation_signatures (%s) SELECT %s FROM restored.owner_rotation_signatures`, cols, cols)); err != nil {
+			return fmt.Errorf("restore the owner_rotation_signatures table: %w", err)
+		}
+		return nil
 	case "relationship_counters":
 		// A counter never goes back: the higher of the two stands, so a
 		// restore in place cannot hand out an index a second time.

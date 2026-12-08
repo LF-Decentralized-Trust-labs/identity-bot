@@ -4,7 +4,6 @@ import 'package:crypto/crypto.dart';
 
 import 'ownership_changes_in_progress.dart';
 import 'the_ceremony_this_device_agreed_to.dart';
-import 'the_event_this_device_expects.dart' show CeremonyStage;
 
 /// How a person's device finds out, with the Identity Agent app closed, that a
 /// signature is owed to a change of owners it agreed to, and tells its person.
@@ -112,8 +111,9 @@ class OwedSignatures {
           if (terms == null) continue;
           final mine = terms.owners.where((o) => o.aid == c.me);
           if (mine.isEmpty) continue;
-          final rotation = terms.stage == CeremonyStage.second ? 2 : 1;
-          if (mine.first.signed) {
+          const rotation = 1;
+          // A carried owner takes no part, so nothing is owed by this phone.
+          if (mine.first.signed || mine.first.carried) {
             await tells.takeBack(c);
             continue;
           }

@@ -174,15 +174,19 @@ func TestAnOwnerThatLeftAndCameBackIsOwnedOnlyFromTheEventWhereItCameBack(t *tes
 	}
 }
 
-// A rotation that carries no owner seals leaves the set as it was, so the
-// owner named at the inception is still the owner and its anchor stands.
-func TestARotationThatNamesNoOwnersLeavesTheOwnerSetAsItWas(t *testing.T) {
+// Every establishment event names every owner (ADR-087 Amendment 6, rule 7).
+// A rotation that carries no owner seals leaves the identity with no owners, so
+// the owner named at the inception is no longer named, and its anchor proves
+// nothing; an interaction names nobody and changes nothing.
+func TestARotationThatNamesNoOwnersLeavesNoOwner(t *testing.T) {
 	p := newPair(t)
-	rotated := p.machine.Fork().Rotate().Interact("work").Rotate()
-	got := check(handed(rotated), handed(p.anchored))
+	worked := p.machine.Fork().Interact("work")
+	got := check(handed(worked), handed(p.anchored))
 	want(t, got, OwnedAnchored, NotFromWitnesses)
-	if *got.EventSN != 0 {
-		t.Fatalf("the owner entered at event %d, want the inception", *got.EventSN)
+
+	rotated := p.machine.Fork().Rotate().Interact("work").Rotate()
+	if got := check(handed(rotated), handed(p.anchored)); got.Owned() {
+		t.Fatalf("the owner a rotation no longer names is still owned: %+v", got)
 	}
 }
 
@@ -263,7 +267,7 @@ func TestADuplicitousOwnerLogOwnsNothing(t *testing.T) {
 func TestADuplicitousMachineLogIsNotOwned(t *testing.T) {
 	p := newPair(t)
 	another := signedlog.Incept(t, p.m.keys("another-owner", 2))
-	one := p.machine.Fork().Rotate()
+	one := p.machine.Fork().RotateSealing(p.m.names(p.bare))
 	two := p.machine.Fork().RotateSealing(p.m.names(p.bare), p.m.names(another))
 	want(t, check(handed(one, two), handed(p.anchored)), Refused, Duplicity)
 }

@@ -472,14 +472,16 @@ characters). `kel_sn` is the sequence number of the establishment event that set
 signed bytes, so a seal cannot be moved to another key event.
 
 **Who can make a seal.** Only the device that holds the identity's key. An Identity Agent whose key is on another
-device exports unsealed, unless that device signs. An identity whose key state holds more than one key does not seal
-in version 1, and a seal that names one is left unchecked.
+device exports unsealed, unless that device signs. The key is the identity's signing key: the one key whose signature
+alone meets its signing threshold, and without which the other keys do not (ADR-087). An organisation, whose owners'
+keys carry no weight in its signing threshold, seals with its machine's key. An identity whose key state names no such
+key does not seal in version 1, and a seal that names one is left unchecked.
 
 **How a seal is checked.** A verifier:
 
-1. finds, in a key log of `by` that it verified itself, the one key the establishment event at `kel_sn` put in force.
-   A key is never taken from the file, and a file carries none. If the log cannot be had, has no such event, or names
-   more than one key there, the seal is **unchecked**;
+1. finds, in a key log of `by` that it verified itself, the signing key the establishment event at `kel_sn` put in
+   force. A key is never taken from the file, and a file carries none. If the log cannot be had, has no such event, or
+   names no one signing key there, the seal is **unchecked**;
 2. rebuilds the signed bytes from the seal's own `by`, `contents` and `kel_sn`, and checks the signature. If it does
    not verify, the seal is **broken**. This comes before the next step on purpose: a seal anybody wrote in somebody
    else's name is broken;
@@ -674,7 +676,7 @@ declared.
 - The statement signature envelope with the signer on the asker line, and the three-line statement with the key event
   inside it.
 - The six states, the order of the check, and that only a seal over these contents names a sealer.
-- That an identity with more than one key does not seal in version 1.
+- That an identity seals with its signing key, and one whose key state names none does not seal in version 1.
 
 **A statement made unasked** ([statement-signature.md](statement-signature.md)). The two refusals it asks of whatever
 answers an Ask: a statement whose asker is the signer, and a statement under a reserved header.

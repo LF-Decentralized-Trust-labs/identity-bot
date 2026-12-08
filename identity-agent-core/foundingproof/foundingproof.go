@@ -21,9 +21,11 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -339,6 +341,22 @@ func Check(in Inputs) (Proof, error) {
 			proof.generation = g
 			return proof, nil
 		}
+		// On a machine, the seed's key listed first, beside its owners' keys,
+		// with the next keys all the owners' and none of the seed's: the
+		// shape every establishment event of an organisation has (ADR-087
+		// Amendment 6, rules 1, 4 and 9). The machine signs as the identity
+		// and its owners alone change its keys.
+		if in.Kind == devicekind.Machine && !own && newest.ev.Keys[0] == key && len(newest.ev.Keys) > 1 &&
+			signsAloneAsTheMachine(newest.raw, len(newest.ev.Keys)) {
+			committed, err := keys.anyCommittedBy(newest.ev, furthest+1)
+			if err != nil {
+				return Proof{}, refused("a key could not be derived from the stored seed: %v", err)
+			}
+			if !committed {
+				proof.generation = g
+				return proof, nil
+			}
+		}
 		break
 	}
 
@@ -624,6 +642,38 @@ func (k *seedKeys) digest(g int) (string, error) {
 		return "", err
 	}
 	return iacrypto.NextKeyDigest(key)
+}
+
+// signsAloneAsTheMachine reports whether the establishment event raw, which
+// lists n keys, gives its first key the signing weight "1" and every other
+// "0", written exactly as the engine writes it.
+func signsAloneAsTheMachine(raw []byte, n int) bool {
+	var ev struct {
+		Kt json.RawMessage `json:"kt"`
+	}
+	if json.Unmarshal(raw, &ev) != nil {
+		return false
+	}
+	return string(ev.Kt) == `["1"`+strings.Repeat(`,"0"`, n-1)+`]`
+}
+
+// anyCommittedBy reports whether ev commits to any key, classical or
+// post-quantum, the seed derives at a generation from 0 to upTo.
+func (k *seedKeys) anyCommittedBy(ev *keri.Event, upTo int) (bool, error) {
+	for g := 0; g <= upTo; g++ {
+		classical, err := k.digest(g)
+		if err != nil {
+			return false, err
+		}
+		_, pq, err := k.postQuantum(g)
+		if err != nil {
+			return false, err
+		}
+		if slices.Contains(ev.NextDigest, classical) || slices.Contains(ev.NextDigest, pq) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // postQuantum is the post-quantum key the seed derives at generation g: its

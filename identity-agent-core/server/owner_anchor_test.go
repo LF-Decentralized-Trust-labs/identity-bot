@@ -43,7 +43,7 @@ func inception(seals ...map[string]interface{}) []map[string]interface{} {
 
 // The ordinary case: an identity names its owner where anybody can read it.
 func TestTheOwnerIsReadFromTheInception(t *testing.T) {
-	owner, err := ownerFromKEL(inception(sealOf(t, "EFounder")))
+	owner, err := theOwnersRead(inception(sealOf(t, "EFounder")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestTheOwnerIsReadFromTheInception(t *testing.T) {
 // in the event, so it carries no separate owner seal. Requiring one would break
 // every individual agent.
 func TestAnIdentityWithNoOwnerSealIsNotAnError(t *testing.T) {
-	owner, err := ownerFromKEL(inception())
+	owner, err := theOwnersRead(inception())
 	if err != nil {
 		t.Fatalf("an identity with no owner seal was treated as broken: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestALaterEventCannotIntroduceAnOwner(t *testing.T) {
 		"a": []interface{}{sealOf(t, "EOpportunist")},
 	})
 
-	owner, err := ownerFromKEL(kel)
+	owner, err := theOwnersRead(kel)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestALaterEventCannotReplaceTheOwner(t *testing.T) {
 		"a": []interface{}{sealOf(t, "EUsurper")},
 	})
 
-	owner, err := ownerFromKEL(kel)
+	owner, err := theOwnersRead(kel)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestALaterEventCannotReplaceTheOwner(t *testing.T) {
 // would make a broken identity look like an unowned one, and those need
 // different answers.
 func TestAnOwnerSealNamingNobodyIsAnError(t *testing.T) {
-	_, err := ownerFromKEL(inception(map[string]interface{}{"i": "", "s": "0", "d": ""}))
+	_, err := theOwnersRead(inception(map[string]interface{}{"i": "", "s": "0", "d": ""}))
 	if err == nil {
 		t.Fatal("a malformed owner seal passed as no owner at all")
 	}
@@ -117,7 +117,7 @@ func TestAnOwnerSealNamingNobodyIsAnError(t *testing.T) {
 
 // Other seals are none of this function's business.
 func TestUnrelatedSealsAreIgnored(t *testing.T) {
-	owner, err := ownerFromKEL(inception(
+	owner, err := theOwnersRead(inception(
 		map[string]interface{}{"i": "ESomething", "r": "something-else"},
 		sealOf(t, "EFounder"),
 	))
@@ -130,7 +130,7 @@ func TestUnrelatedSealsAreIgnored(t *testing.T) {
 }
 
 func TestAnEmptyLogHasNoOwnerToRead(t *testing.T) {
-	if _, err := ownerFromKEL(nil); err == nil {
+	if _, err := theOwnersRead(nil); err == nil {
 		t.Error("an empty log answered a question it cannot answer")
 	}
 }
@@ -138,7 +138,7 @@ func TestAnEmptyLogHasNoOwnerToRead(t *testing.T) {
 // The first event has to actually be an inception, or the identity is not what
 // it claims and nothing after it can be trusted either.
 func TestALogNotStartingWithAnInceptionIsRefused(t *testing.T) {
-	_, err := ownerFromKEL([]map[string]interface{}{
+	_, err := theOwnersRead([]map[string]interface{}{
 		{"t": "ixn", "s": "0", "i": "EOrg"},
 	})
 	if err == nil {
@@ -150,7 +150,7 @@ func TestALogNotStartingWithAnInceptionIsRefused(t *testing.T) {
 // unreadable in a way no single test would catch.
 func TestTheSealShapeRoundTrips(t *testing.T) {
 	seal := sealOf(t, "EFounder")
-	owner, err := ownerFromKEL(inception(seal))
+	owner, err := theOwnersRead(inception(seal))
 	if err != nil || owner != "EFounder" {
 		t.Fatalf("the seal this code writes is not the seal it reads: %v %q", err, owner)
 	}
@@ -212,4 +212,11 @@ func TestFoundingARootIdentityWithoutAnOwnerIsRefused(t *testing.T) {
 	if w.Code == http.StatusOK {
 		t.Fatal("an identity was founded as its own root with no owner")
 	}
+}
+
+// theOwnersRead is the owners the one reading gives, joined, so each case
+// above can compare one string.
+func theOwnersRead(kel []map[string]interface{}) (string, error) {
+	owners, err := ownersFromKEL(kel)
+	return strings.Join(owners, ","), err
 }

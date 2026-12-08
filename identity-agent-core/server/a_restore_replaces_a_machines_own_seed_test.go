@@ -13,6 +13,7 @@ import (
 	"identity-agent-core/backup"
 	"identity-agent-core/devicekind"
 	"identity-agent-core/endpoint"
+	"identity-agent-core/recovery"
 	"identity-agent-core/relay/relaytest"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/vault"
@@ -135,7 +136,7 @@ func theRelaySessionIsOn(t *testing.T, s *CoreServer, want string, what string) 
 // the seed it now holds. Nothing the old seed made is left in use.
 func TestARestoreOntoAStartedMachineReplacesItsSeedAndGivesUpWhatTheOldSeedMade(t *testing.T) {
 	rl := aPhonesWorld(t)
-	source, ownerSeed := anOwnedMachine(t)
+	source, m, owner, ownerSeed := anOwnedMachineAndItsOwner(t)
 	meetsAContact(t, source)
 	// The identity being restored has minted an identifier of its own, so its
 	// archive carries a record under the same name as the one the machine's
@@ -156,9 +157,7 @@ func TestARestoreOntoAStartedMachineReplacesItsSeedAndGivesUpWhatTheOldSeedMade(
 		t.Fatal("the two machines hold one seed, so nothing is replaced")
 	}
 
-	if w := restoreThrough(t, target, archive, sealTestMnemonic, writerOf(t, source)); w.Code != http.StatusOK {
-		t.Fatalf("the restore did not complete: %d %s", w.Code, w.Body)
-	}
+	restoredByItsOwnerOnto(t, source, m, owner, ownerSeed, archive, target)
 
 	// The machine is the restored Identity Agent, on the restored seed.
 	held, err := secureenclave.LoadRootSeed(target.DataDir)
@@ -242,20 +241,16 @@ func TestARestoreOntoAStartedMachineReplacesItsSeedAndGivesUpWhatTheOldSeedMade(
 // exactly as before.
 func TestARestoreThatIsPutBackTakesUpWhatTheMachinesOwnSeedMade(t *testing.T) {
 	rl := aPhonesWorld(t)
-	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
-	bob := startPeer(t, "bob")
-	front := frontOf(t, bob)
-	source, ownerSeed := anOwnedMachineWitnessedBy(t, bob)
+	source, m, owner, ownerSeed := anOwnedMachineAndItsOwner(t)
 	archive := aScheduledArchive(t, source, ownerSeed)
 	sourceSeed, _ := secureenclave.LoadRootSeed(source.DataDir)
 
 	target, made := aMachineThatStartedAndOfferedItself(t, rl)
-	pointTheBootstrapPoolAt(t, bob.witnessKey, front.url)
-	front.closed.Store(true)
-	if w := restoreThrough(t, target, archive, sealTestMnemonic, writerOf(t, source)); w.Code != http.StatusServiceUnavailable {
-		t.Fatalf("the restore did not wait for the witnesses: %d %s", w.Code, w.Body)
-	}
-	id := theOnlySession(t, target).ID
+	// The restore by its owner's approval waits for the owner's signature on
+	// its recovery rotation, which the test never gives.
+	world := aRestoreByApproval(t, source, m, owner, ownerSeed, archive, target)
+	exchange := world.aRestoreAwaitingItsOwner(t)
+	id := recovery.SessionIDFor(exchange)
 
 	// While it waits: the restored seed is stored, what the old one made is
 	// set aside, and the machine is still reachable at its old address.
@@ -286,7 +281,7 @@ func TestARestoreThatIsPutBackTakesUpWhatTheMachinesOwnSeedMade(t *testing.T) {
 		t.Fatalf("keeping a credential while the restore waits: %v", err)
 	}
 
-	if w := abandons(t, target, id, local); w.Code != http.StatusOK {
+	if w := abandonsOnceItWaits(t, target, id); w.Code != http.StatusOK {
 		t.Fatalf("the restore was not put back: %d %s", w.Code, w.Body)
 	}
 
@@ -323,7 +318,11 @@ func TestARestoreThatIsPutBackTakesUpWhatTheMachinesOwnSeedMade(t *testing.T) {
 		!again.HasService("kept-by-the-machine") || !again.HasService("kept-after") {
 		t.Fatal("after the put-back and a restart the machine's vault does not hold what it kept")
 	}
-	// And it still answers its offer, with the offer it had made.
+	// And once the restore's exchange has ended, it still answers its offer,
+	// with the offer it had made.
+	if state, code := world.settledLive(t, exchange); state != restoreStateRefused {
+		t.Fatalf("the abandoned restore ended %s (%s)", state, code)
+	}
 	w := httptest.NewRecorder()
 	target.buildRouter().ServeHTTP(w, local("GET", "/api/provisioning/pairing", ""))
 	if w.Code != http.StatusOK {
@@ -384,10 +383,8 @@ func TestAMachineStoppedBeforeARestoreReplacedItsSeedStartsAgainAsItWas(t *testi
 	}
 	theRelaySessionIsOn(t, again, made.enrolment.AID, "started again")
 	// And it can be restored onto, as a machine that never began a restore can.
-	source, ownerSeed := anOwnedMachine(t)
-	if w := restoreThrough(t, again, aScheduledArchive(t, source, ownerSeed), sealTestMnemonic, writerOf(t, source)); w.Code != http.StatusOK {
-		t.Fatalf("a restore onto the machine after it started again: %d %s", w.Code, w.Body)
-	}
+	source, m, owner, ownerSeed := anOwnedMachineAndItsOwner(t)
+	restoredByItsOwnerOnto(t, source, m, owner, ownerSeed, aScheduledArchive(t, source, ownerSeed), again)
 }
 
 // An act that set a machine's things aside and then did not replace its seed
@@ -397,10 +394,7 @@ func TestAMachineStoppedBeforeARestoreReplacedItsSeedStartsAgainAsItWas(t *testi
 // put-back still returns the machine as it first was.
 func TestARestoreAfterOneThatSetAsideAndDidNotReplaceTheSeedStartsAfresh(t *testing.T) {
 	rl := aPhonesWorld(t)
-	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
-	bob := startPeer(t, "bob")
-	front := frontOf(t, bob)
-	source, ownerSeed := anOwnedMachineWitnessedBy(t, bob)
+	source, m, owner, ownerSeed := anOwnedMachineAndItsOwner(t)
 	archive := aScheduledArchive(t, source, ownerSeed)
 
 	target, made := aMachineThatStartedAndOfferedItself(t, rl)
@@ -412,12 +406,10 @@ func TestARestoreAfterOneThatSetAsideAndDidNotReplaceTheSeedStartsAfresh(t *test
 		t.Fatalf("setting aside again while the old seed is still stored: %v", err)
 	}
 
-	pointTheBootstrapPoolAt(t, bob.witnessKey, front.url)
-	front.closed.Store(true)
-	if w := restoreThrough(t, target, archive, sealTestMnemonic, writerOf(t, source)); w.Code != http.StatusServiceUnavailable {
-		t.Fatalf("the next restore did not begin and wait: %d %s", w.Code, w.Body)
-	}
-	if w := abandons(t, target, theOnlySession(t, target).ID, local); w.Code != http.StatusOK {
+	// The next restore begins and waits for the owner's signature on its
+	// recovery rotation, which the test never gives.
+	id := recovery.SessionIDFor(aRestoreByApproval(t, source, m, owner, ownerSeed, archive, target).aRestoreAwaitingItsOwner(t))
+	if w := abandonsOnceItWaits(t, target, id); w.Code != http.StatusOK {
 		t.Fatalf("the restore was not put back: %d %s", w.Code, w.Body)
 	}
 	if held, _ := secureenclave.LoadRootSeed(target.DataDir); !bytes.Equal(held, made.seed) {
@@ -441,16 +433,14 @@ func TestARestoreAfterOneThatSetAsideAndDidNotReplaceTheSeedStartsAfresh(t *test
 // the old seed's in use.
 func TestAMachineStoppedAsItsRestoreWentLiveGivesUpTheOldSeedsThingsAtItsNextStart(t *testing.T) {
 	rl := aPhonesWorld(t)
-	source, ownerSeed := anOwnedMachine(t)
+	source, m, owner, ownerSeed := anOwnedMachineAndItsOwner(t)
 	archive := aScheduledArchive(t, source, ownerSeed)
 	sourceSeed, _ := secureenclave.LoadRootSeed(source.DataDir)
 
 	target, made := aMachineThatStartedAndOfferedItself(t, rl)
 	// The process ends as the restore goes live: what runs then never does.
 	target.recoveryService().TheRestoreIsLive = nil
-	if w := restoreThrough(t, target, archive, sealTestMnemonic, writerOf(t, source)); w.Code != http.StatusOK {
-		t.Fatalf("the restore did not complete: %d %s", w.Code, w.Body)
-	}
+	restoredByItsOwnerOnto(t, source, m, owner, ownerSeed, archive, target)
 	if !target.aRestoreSetSomethingAside() {
 		t.Fatal("nothing is left set aside, so starting again proves nothing")
 	}

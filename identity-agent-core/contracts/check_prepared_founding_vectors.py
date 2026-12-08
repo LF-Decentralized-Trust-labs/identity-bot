@@ -26,6 +26,10 @@ owned = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(owned)
 base = owned.base
 
+# A founding's thresholds, exactly as they are written: the machine's key
+# alone meets the signing threshold, and either key of the owner's next pair
+# meets the next threshold.
+THRESHOLDS = {"kt": '["1","0"]', "nt": '["1","1"]'}
 ICP = ["v", "t", "d", "i", "s", "kt", "k", "nt", "n", "bt", "b", "c", "a"]
 VERSION_ONE = re.compile(r"^KERI10JSON([0-9a-f]{6})_$")
 MAX_PREPARED = 64 * 1024  # bytes of a message that are read at all
@@ -115,10 +119,14 @@ def check(case):
     if not isinstance(ev, dict) or len(set(names)) != len(names):
         raise Refused("not_an_event")
     fields = {key: value for _, key, value in own}
-    # A founding's thresholds are the string "1"; anything else written there
-    # is another term, whether or not it reads as a threshold.
-    for f in ("kt", "nt"):
-        if f in fields and fields[f] != '"1"':
+    # Only an inception states thresholds to compare, so anything else is
+    # answered as what it is first. A founding's thresholds are written
+    # exactly as the contract states; anything else written there is another
+    # term, whether or not it reads as a threshold.
+    if fields.get("t") not in ('"icp"', '"dip"'):
+        raise Refused("not_an_inception")
+    for f, written in THRESHOLDS.items():
+        if fields.get(f) != written:
             raise Refused("other_terms")
     if not isinstance(ev.get("t"), str) or not ev["t"]:
         raise Refused("not_an_event")
@@ -143,22 +151,19 @@ def check(case):
     if base.digest(text.encode()) != ev["d"] or ev["i"] != ev["d"]:
         raise Refused("not_its_digest")
 
-    # 6. The offered key alone.
+    # 6. The offered key, then the owner's key, and no other.
     keys = strings(fields.get("k", "null"))
     if keys is None:
         raise Refused("not_an_event")
-    if keys != [want["key"]]:
+    if keys != [want["key"], want["owner_key"]]:
         raise Refused("wrong_key")
 
-    # 7. Exactly the next-key digests offered: the classical next key's, then
-    # the post-quantum one when one was offered.
+    # 7. Exactly the owner's next pair: its classical next key's digest, then
+    # its post-quantum one.
     nexts = strings(fields.get("n", "null"))
     if nexts is None:
         raise Refused("not_an_event")
-    offered = [base.digest(want["next_key"].encode())]
-    if want.get("next_post_quantum_digest"):
-        offered.append(want["next_post_quantum_digest"])
-    if nexts != offered:
+    if nexts != [want["owner_next_digest"], want["owner_next_post_quantum_digest"]]:
         raise Refused("wrong_next_key")
 
     # 8. No configuration trait.
@@ -230,6 +235,7 @@ def main(path):
         vectors = json.load(f)
 
     made = {owned.qb64("D", owned.public_key(bytes.fromhex(seed))) for seed in vectors["seeds"].values()}
+    made_digests = {base.digest(key.encode()) for key in made}
     for name, w in vectors["witnesses"].items():
         base.same("witness %s: its identifier is its seed's key" % name,
                   owned.qb64("B", owned.public_key(bytes.fromhex(w["seed"]))), w["identifier"])
@@ -240,9 +246,11 @@ def main(path):
         if label in seen:
             base.fail("%s: the label is used twice" % label)
         seen.add(label)
-        for key in (case["expected"]["key"], case["expected"]["next_key"]):
+        for key in (case["expected"]["key"], case["expected"]["owner_key"]):
             if key not in made:
-                base.fail("%s: the offered key %s comes from no published seed" % (label, key))
+                base.fail("%s: the key %s comes from no published seed" % (label, key))
+        if case["expected"]["owner_next_digest"] not in made_digests:
+            base.fail("%s: the owner's next digest is of no key from a published seed" % label)
         try:
             got = check(case)
         except Refused as r:

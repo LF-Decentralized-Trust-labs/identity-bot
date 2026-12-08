@@ -317,7 +317,7 @@ func TestNothingElseWritesTheIdentityTable(t *testing.T) {
 		// identity is given in a test binary).
 		filepath.Join("store", "the_first_identity_record_needs_proof.go"): {"func updateIdentity(", "func recordFirstIdentity(",
 			// A made-up identity's record, in a test binary only.
-			"func (s *SQLiteStore) saveAFixtureIdentity("},
+			"func (s *SQLiteStore) saveAFixtureIdentity(", "func (s *SQLiteStore) SetNoLongerListed("},
 		// The record an abandoned restore wrote, removed when it is put back.
 		filepath.Join("store", "a_database_is_put_back_as_it_was.go"): {"func removeTheIdentityRecordOfARestorePutBack("},
 		filepath.Join("store", "migrations.go"):                       nil,

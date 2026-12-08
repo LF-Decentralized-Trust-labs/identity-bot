@@ -368,6 +368,10 @@ func (s *CoreServer) commitOwnEvent(w http.ResponseWriter, c eventCommitter, nam
 	if s.refuseAnUnheldKeySet(w, raw, keysFor) {
 		return nil, false
 	}
+	if err := s.refuseARotationThatDropsEveryOwner(raw, ev); err != nil {
+		writeError(w, http.StatusConflict, "That rotation leaves the identity owned by nobody", err.Error())
+		return nil, false
+	}
 	res, err := s.commitAndNote(c, name, raw, ev, sigs)
 	if err != nil {
 		writeEventError(w, err)
@@ -403,6 +407,67 @@ func (s *CoreServer) commitAndNote(c eventCommitter, name string, raw []byte, ev
 		s.afterCommit(ev)
 	}
 	return res, nil
+}
+
+// refuseARotationThatDropsEveryOwner refuses a rotation of an identity whose
+// log names owners when the rotation names none. An establishment event that
+// names no owner leaves the identity owned by nobody (ADR-087 Amendment 6,
+// rule 7), so every rotation of an owned identity names its owners again: the
+// owners' own ceremony names the owners it keeps, the machine's own rotation
+// names the ones in force (theOwnerSealsInForce), and a rotation a key holder
+// outside the core signs, through the commit route or a recovery, is refused
+// here without them. A break-glass rotation of a root is not judged here: it
+// retires the old root, and the new root it founds names the owners
+// (recovery.RotateRootAID). A rotation the log already holds passes.
+func (s *CoreServer) refuseARotationThatDropsEveryOwner(raw []byte, ev *keri.Event) error {
+	if ev.Ilk != "rot" && ev.Ilk != "drt" {
+		return nil
+	}
+	var fields map[string]interface{}
+	if json.Unmarshal(raw, &fields) != nil {
+		return nil
+	}
+	if named, _, err := drivers.OwnerSetFromEvent(fields); err != nil || len(named) > 0 {
+		return nil
+	}
+	inForce, err := s.theOwnersInForceOf(ev.Identifier)
+	if err != nil || len(inForce) == 0 || s.theLogAlreadyHolds(ev) {
+		return nil
+	}
+	return fmt.Errorf("%s is owned by %d owner(s), and this rotation names none: it would leave the identity owned by nobody, "+
+		"so it is not added; a rotation of an owned identity anchors its owners' seals again", ev.Identifier, len(inForce))
+}
+
+// theOwnersInForceOf is the owners the newest establishment event of aid's
+// log names (rule 7), or none where the engine holds no log of it.
+func (s *CoreServer) theOwnersInForceOf(aid string) ([]string, error) {
+	if s.KeriDriver == nil {
+		return nil, nil
+	}
+	kel, err := s.KeriDriver.GetKel(aid)
+	if err != nil || kel == nil || len(kel.KEL) == 0 {
+		return nil, nil
+	}
+	return drivers.OwnersFromKEL(kel.KEL)
+}
+
+// theOwnerSealsInForce is a seal for each owner aid's log names now, in their
+// order, for a rotation the machine makes of its own identity to anchor, so
+// the rotation keeps them (rule 7). None where the identity has no owners.
+func (s *CoreServer) theOwnerSealsInForce(aid string) ([]interface{}, error) {
+	owners, err := s.theOwnersInForceOf(aid)
+	if err != nil {
+		return nil, fmt.Errorf("the owners of %s cannot be read from its log, so it is not rotated: %w", aid, err)
+	}
+	seals := make([]interface{}, 0, len(owners))
+	for _, o := range owners {
+		seal, err := ownerAnchorSeal(o)
+		if err != nil {
+			return nil, err
+		}
+		seals = append(seals, seal)
+	}
+	return seals, nil
 }
 
 // refuseARotationThisSeedDoesNotMake refuses, on a person's device, a rotation
@@ -539,9 +604,13 @@ func (s *CoreServer) keepCommittedEvent(k drivers.KELKeep, ev *keri.Event) error
 	default:
 		if ev.Ilk == "rot" {
 			// Where this Identity Agent derives the key rotated to, its
-			// record follows the generation, as a rotation here does.
-			if _, gen, err := s.ownKeyAt(rec.PublicKey); err == nil {
-				own.KeyGeneration = gen
+			// record follows the generation, as a rotation here does. A
+			// restored machine's new key moves the record to the salt it
+			// was made through as well.
+			if !s.moveToTheRestoredSalt(own, rec.PublicKey) {
+				if _, gen, err := s.ownKeyAt(rec.PublicKey); err == nil {
+					own.KeyGeneration = gen
+				}
 			}
 			own.PublicKey, own.NextKeyDigest = rec.PublicKey, rec.NextKeyDigest
 		}
@@ -582,8 +651,9 @@ func eventRecordOf(aid string, sn int, raw []byte, sigs []string) (store.EventRe
 	if len(sigs) > 0 {
 		rec.CesrSignature = sigs[0]
 	}
-	if len(ev.Keys) > 0 {
-		rec.PublicKey = ev.Keys[0]
+	if ev.Establishment() {
+		// The key that signs for the identity, or none where no one key does.
+		rec.PublicKey = drivers.SigningKeyOfRaw(raw)
 	}
 	if len(ev.NextDigest) > 0 {
 		rec.NextKeyDigest = ev.NextDigest[0]

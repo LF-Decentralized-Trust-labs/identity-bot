@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"identity-agent-core/atomicfile"
 	"log"
@@ -150,6 +151,9 @@ func (s *CoreServer) rotateCarryingTheCommitment(name, newPublicKey, newNextPubl
 	if err := s.mayRotateHere(name); err != nil {
 		return nil, err
 	}
+	if err := s.refuseARotationTheOwnersName(name); err != nil {
+		return nil, err
+	}
 	// On a person's device the keys asked for are the ones its seed derives
 	// next, or nothing is built: asked before the engine adds anything, so a
 	// refusal leaves the engine and the store agreeing.
@@ -162,14 +166,73 @@ func (s *CoreServer) rotateCarryingTheCommitment(name, newPublicKey, newNextPubl
 	if identity, err := s.DataStore.GetIdentity(); err == nil && identity != nil {
 		generation = identity.KeyGeneration + 1
 	}
+	// AN OWNED IDENTITY KEEPS ITS OWNERS. An establishment event that names
+	// no owner leaves the identity owned by nobody (ADR-087 Amendment 6, rule
+	// 7), so a rotation of an identity whose log names owners anchors their
+	// seals again, in the same order. This is the shape an identity founded
+	// with one key and an owner seal at its inception keeps.
+	seals, err := s.theOwnerSealsInForce(name)
+	if err != nil {
+		return nil, err
+	}
 	digests, _ := s.postQuantumPreRotationAt(s.ownKeyPath(), newNextPublicKey, generation)
 	if len(digests) < 2 {
-		return s.KeriDriver.RotateAid(name, newPublicKey, newNextPublicKey)
+		if len(seals) == 0 {
+			return s.KeriDriver.RotateAid(name, newPublicKey, newNextPublicKey)
+		}
+		d, err := iacrypto.NextKeyDigest(newNextPublicKey)
+		if err != nil {
+			return nil, fmt.Errorf("the next key cannot be committed to: %w", err)
+		}
+		digests = []string{d}
 	}
 	// One key now, two commitments for next — so the signing threshold is one
 	// and the next threshold is one. Two would mean an unusable post-quantum
 	// commitment leaves the identity unable to rotate again at all.
-	return s.KeriDriver.RotateToMultisig(name, []string{newPublicKey}, digests, "1", "1", nil)
+	var anchors []interface{}
+	if len(seals) > 0 {
+		anchors = seals
+	}
+	return s.KeriDriver.RotateToMultisig(name, []string{newPublicKey}, digests, "1", "1", anchors)
+}
+
+// codeTheOwnersNameTheMachinesKey refuses a rotation the machine would make by
+// itself of an organisation whose owners name its keys (ADR-087 Amendment 6,
+// rule 9). The machine's routine change of key is a ceremony that asks for
+// one (POST /api/owners/ceremony with "new_machine_key"), which the owners
+// sign and the new key signs.
+const codeTheOwnersNameTheMachinesKey = "owners_name_the_machines_key"
+
+// errTheOwnersNameTheMachinesKey is codeTheOwnersNameTheMachinesKey's error.
+var errTheOwnersNameTheMachinesKey = errors.New("this organisation's owners name its machine's key: " +
+	"the machine never rotates by itself, so ask the owners for a new key for the machine")
+
+// refuseARotationTheOwnersName refuses the machine's own rotation of the
+// organisation name whose newest establishment event pairs every owner with
+// a key: whatever the machine committed to by itself, its signature alone
+// meets no next threshold the owners set.
+func (s *CoreServer) refuseARotationTheOwnersName(name string) error {
+	if s.KeriDriver == nil {
+		return nil
+	}
+	kel, err := s.KeriDriver.GetKel(name)
+	if err != nil || kel == nil {
+		return nil
+	}
+	if _, ok := ownersWhoNameTheMachinesKey(kel.KEL); ok {
+		return errTheOwnersNameTheMachinesKey
+	}
+	return nil
+}
+
+// writeTheOwnersNameTheMachinesKey answers a refused rotation of the machine
+// alone, naming the route that makes it.
+func writeTheOwnersNameTheMachinesKey(w http.ResponseWriter) {
+	jsonreply.Write(w, http.StatusConflict, map[string]string{
+		"error":   codeTheOwnersNameTheMachinesKey,
+		"details": errTheOwnersNameTheMachinesKey.Error(),
+		"ask":     "POST /api/owners/ceremony {\"new_machine_key\": true}",
+	})
 }
 
 // errRotationElsewhere is a rotation of this identity asked for where its key

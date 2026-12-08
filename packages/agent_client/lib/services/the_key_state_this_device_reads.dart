@@ -348,14 +348,14 @@ class TheKeyStateThisDeviceReads {
       if (raws.isEmpty || raws.length != sigs.length) return null;
       // Each event's whole list of signatures, where the record carries them
       // (an event several keys sign, as at stage two, has one from each);
-      // otherwise the one signature `cesr_signatures` holds.
+      // otherwise what the event's entry in `cesr_signatures` holds.
       final kel = j['kel'] as List? ?? const [];
       List<String> signaturesOf(int i) {
         final all = i < kel.length && kel[i] is Map
             ? (kel[i] as Map)['signatures']
             : null;
         if (all is List && all.isNotEmpty) return [for (final x in all) '$x'];
-        return ['${sigs[i]}'];
+        return signaturesOfAnEntry('${sigs[i]}');
       }
 
       final signed = [
@@ -517,4 +517,32 @@ class CombinedLog {
 
   /// [events] as signed, where a copy that reaches the tip came with them.
   final List<SignedCopy>? signed;
+}
+
+/// Every signature one entry of a served `cesr_signatures` list holds: an
+/// event several keys signed is served as one counted group of controller
+/// indexed signatures (`-A` and a two-digit count, then each signature), any
+/// other event as its one signature. An entry that starts like a group and does
+/// not read as one is returned as it is, and fails to verify.
+List<String> signaturesOfAnEntry(String entry) {
+  if (entry.isEmpty) return const [];
+  if (entry.length < 4 || !entry.startsWith('-A')) return [entry];
+  const digits =
+      'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  final hi = digits.indexOf(entry[2]), lo = digits.indexOf(entry[3]);
+  if (hi < 0 || lo < 0 || hi * 64 + lo == 0) return [entry];
+  final n = hi * 64 + lo;
+  var rest = entry.substring(4);
+  final out = <String>[];
+  for (var i = 0; i < n; i++) {
+    final w = rest.startsWith('2A') || rest.startsWith('2B')
+        ? 92
+        : rest.startsWith('A') || rest.startsWith('B')
+            ? 88
+            : 0;
+    if (w == 0 || rest.length < w) return [entry];
+    out.add(rest.substring(0, w));
+    rest = rest.substring(w);
+  }
+  return rest.isEmpty ? out : [entry];
 }

@@ -307,34 +307,41 @@ func TestTheOfferRoutesAreRefusedOnAPersonsDeviceAndAnsweredOnAMachine(t *testin
 	}
 }
 
-// A restore brings a seed by the act that fits the archive, and each kind of
-// device takes only its own: a person's archive is refused on a machine and on
-// a front end, and an archive that carries a machine's seed is refused on a
-// person's device and on a front end. Refused at the start, by its code, with
-// nothing written.
+// A restore by the words brings a seed by the act that fits the archive, and
+// only a person's device takes one: a person's archive is refused on a front
+// end as the wrong kind of device, and on a machine, which takes no restore by
+// the words at all; an archive that carries a machine's seed, whether or not
+// its log names owners, is refused on a person's device and on a front end as
+// one its owners approve the restore of (ADR-029 Amendment 12). Refused at the
+// start, by its code, with nothing written.
 func TestARestoreIsRefusedOnAKindOfDeviceThatDoesNotTakeItsSeed(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	person := aPersonsOwnIdentity(t)
 	personsArchive, _ := theCopyKeptOnTheDevice(t, person, "a-persons.iab")
 	machine, ownerSeed := anOwnedMachine(t)
 	machinesArchive := aScheduledArchive(t, machine, ownerSeed)
+	// A machine whose log names no owners still carries a seed of its own.
+	unnamed, unnamedOwnerSeed := anOwnedMachineNaming(t, 0, nil)
+	unnamedArchive := aScheduledArchive(t, unnamed, unnamedOwnerSeed)
 
 	for _, c := range []struct {
 		what    string
 		onto    func(*testing.T) *CoreServer
 		archive []byte
 		writer  []byte
+		code    string
 	}{
-		{"a person's archive onto a machine", aFreshMachine, personsArchive, nil},
-		{"a person's archive onto a front end", aFreshFrontEnd, personsArchive, nil},
-		{"a machine's archive onto a person's device", aFreshPersonsDevice, machinesArchive, writerOf(t, machine)},
-		{"a machine's archive onto a front end", aFreshFrontEnd, machinesArchive, writerOf(t, machine)},
+		{"a person's archive onto a machine", aFreshMachine, personsArchive, nil, recovery.CodeTheOwnersApproveThisRestore},
+		{"a person's archive onto a front end", aFreshFrontEnd, personsArchive, nil, recovery.CodeNotOnThisKindOfDevice},
+		{"a machine's archive onto a person's device", aFreshPersonsDevice, machinesArchive, writerOf(t, machine), recovery.CodeTheOwnersApproveThisRestore},
+		{"a machine's archive onto a front end", aFreshFrontEnd, machinesArchive, writerOf(t, machine), recovery.CodeTheOwnersApproveThisRestore},
+		{"the archive of a machine whose log names no owners onto a person's device", aFreshPersonsDevice, unnamedArchive, writerOf(t, unnamed), recovery.CodeTheOwnersApproveThisRestore},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			onto := c.onto(t)
 			before, _ := secureenclave.LoadRootSeed(onto.DataDir)
 			w := restoreThrough(t, onto, c.archive, sealTestMnemonic, c.writer)
-			if w.Code == http.StatusOK || codeOfTheAnswer(w) != recovery.CodeNotOnThisKindOfDevice {
+			if w.Code == http.StatusOK || codeOfTheAnswer(w) != c.code {
 				t.Fatalf("%s: %d %s", c.what, w.Code, w.Body)
 			}
 			if id, _ := onto.DataStore.GetIdentity(); id != nil {

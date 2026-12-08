@@ -69,7 +69,7 @@ So this record decides two things together: what the file is, and that a file ca
 
    - **A sealer is named only when its seal holds over these contents.** A genuine seal can be copied from one file onto another, so a seal made for other contents puts nobody's name on this file: its sealer may never have seen it.
    - **The signature is checked before the contents are compared**, and against the key the sealer's own key log names. So a seal anybody wrote in somebody else's name is broken.
-   - **Who can make one:** only the device that holds the identity's key. An Identity Agent whose key is on another device exports unsealed, unless that device signs. An identity with more than one key does not seal in version 1.
+   - **Who can make one:** only the device that holds the identity's key. An Identity Agent whose key is on another device exports unsealed, unless that device signs. An identity seals with its signing key, the one key whose signature alone meets its signing threshold *(amended 2026-12-07 by ADR-087 Amendment 6)*, so an organisation seals with its machine's key; an identity whose key state names no such key does not seal in version 1.
    - **A seal is a signature, and is not anchored in the exporter's key log** in this version. An anchored digest would survive the exporter's key rotations, where a signature made by a replaced key can only be reported as that. Nobody relies on a seal for authority, so the cheaper thing is enough here.
 
    **Nobody vouches for the contents of a file.** The importing owner reads the list and an approval is signed, and that is the only authority there is.

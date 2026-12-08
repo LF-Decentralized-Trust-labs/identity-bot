@@ -108,9 +108,14 @@ func TestAMachineURLIsAnOriginAndAPath(t *testing.T) {
 // A restore that goes live on a machine served under a path: the device
 // approves at the machine's URL, the restored identity proves its key there
 // for the origin the machine is served at, and the device records the URL,
-// path included, as where the identity now runs.
+// path included, as where the identity now runs. At every interval the
+// device asks the outcome at, since it signs the recovery rotation when it
+// asks (atEveryAskInterval).
 func TestAnOwnerRestoresOntoAMachineServedUnderAPath(t *testing.T) {
-	w := aCheckOfABackup(t)
+	atEveryAskInterval(t, anOwnerRestoresOntoAMachineServedUnderAPath)
+}
+
+func anOwnerRestoresOntoAMachineServedUnderAPath(t *testing.T, w *aCheckWorld) {
 	w.founded.srv.Close() // the old machine is lost
 	const path = "/a7Qm2xVb"
 	shared := http.NewServeMux()
@@ -133,7 +138,7 @@ func TestAnOwnerRestoresOntoAMachineServedUnderAPath(t *testing.T) {
 		jsonOf(map[string]string{"look_id": consent["look_id"].(string)}))); st != http.StatusAccepted {
 		t.Fatalf("approve: %d %v", st, out)
 	}
-	if state, c := w.settledLive(t, id); state != restoreStateLive {
+	if state, c := w.settledLivePromptly(t, id); state != restoreStateLive {
 		t.Fatalf("the restore ended %s (%s)", state, c)
 	}
 	st, out := callRestore(t, w.owner.buildRouter(), local("POST", "/api/restore/device/outcome", jsonOf(map[string]string{"exchange_id": id})))
@@ -142,5 +147,62 @@ func TestAnOwnerRestoresOntoAMachineServedUnderAPath(t *testing.T) {
 	}
 	if got := w.owner.recordedAddressOf(w.aid); got != srv.URL+path {
 		t.Fatalf("the device's record of the identity is at %q, want %q", got, srv.URL+path)
+	}
+}
+
+// whatLiveFound is a store that notes, at the moment a restore's exchange is
+// ended live, whether the machine already proves its keys for origin.
+type whatLiveFound struct {
+	store.Store
+	s      *CoreServer
+	origin string
+	ended  bool
+	proves bool
+}
+
+func (w *whatLiveFound) EndRestoreExchange(id string, from []string, state, refusal string) error {
+	if state == restoreStateLive {
+		w.ended, w.proves = true, w.s.isOneOfThisAgentsOrigins(w.origin)
+	}
+	return w.Store.EndRestoreExchange(id, from, state, refusal)
+}
+
+// A machine restored under a path proves its keys at the origin the restore
+// named before its exchange says live: an owner's device told live asks it
+// for that proof straight away, and a machine that kept the origin only after
+// saying live refused it in between (403, not one of its addresses).
+func TestARestoredMachineProvesItsKeysAtItsOriginBeforeItSaysLive(t *testing.T) {
+	w := aCheckOfABackup(t)
+	w.founded.srv.Close() // the old machine is lost
+	const path = "/a7Qm2xVb"
+	shared := http.NewServeMux()
+	shared.Handle(path+"/", http.StripPrefix(path, w.fresh.buildRouter()))
+	srv := httptest.NewServer(shared)
+	t.Cleanup(srv.Close)
+	watch := &whatLiveFound{Store: w.fresh.DataStore, s: w.fresh, origin: srv.URL}
+	w.fresh.DataStore = watch
+
+	if code, out := callRestore(t, w.fresh.buildRouter(), httptest.NewRequest("POST", "/api/provisioning/expect",
+		strings.NewReader(jsonOf(map[string]string{"claim_token": "tok-check", "owner_aid": w.ownerAID,
+			"expect": store.ExchangeKindRestoreIdentity, "identifier": w.aid, "origin": srv.URL, "path": path})))); code != http.StatusOK {
+		t.Fatalf("expect: %d %v", code, out)
+	}
+	shown, id := w.begun(t)
+	st, consent := w.looked(t, shown)
+	if st != http.StatusOK {
+		t.Fatalf("the device refused the restore: %d %v", st, consent)
+	}
+	if st, out := callRestore(t, w.owner.buildRouter(), local("POST", "/api/restore/device/approve",
+		jsonOf(map[string]string{"look_id": consent["look_id"].(string)}))); st != http.StatusAccepted {
+		t.Fatalf("approve: %d %v", st, out)
+	}
+	if state, c := w.settledLive(t, id); state != restoreStateLive {
+		t.Fatalf("the restore ended %s (%s)", state, c)
+	}
+	if !watch.ended {
+		t.Fatal("the exchange was never ended live")
+	}
+	if !watch.proves {
+		t.Fatalf("the exchange said live before %s was one of the machine's own origins", srv.URL)
 	}
 }

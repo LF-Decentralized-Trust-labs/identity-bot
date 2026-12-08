@@ -117,7 +117,9 @@ There is no password and no token.
    - that the time is within two minutes of its own;
    - the log, with keri-go: structure, chaining, pre-rotation and every signature
      against the key state in force;
-   - that the log establishes the named identifier with exactly one signing key;
+   - that the log names a signing key for the identifier: the one key whose signature alone meets its signing
+     threshold, and without which the other keys do not, so an organisation enrols its machine's key
+     *(amended 2026-12-07 by ADR-087 Amendment 6)*;
    - the signature, against that key.
 4. **Each part closes one way of reusing a statement.**
    - The nonce makes it useless for any other challenge.

@@ -28,6 +28,34 @@ On Windows the venv's interpreter is `kv\Scripts\python`. The judge refuses a
 file that lacks any of the shapes, and requires keripy to refuse a copy of each
 log with one signature character changed.
 
+### An organisation's logs, judged while the tests run
+
+`server/keripy_judges_a_log_test.go` hands the same judge the logs an
+organisation's machine and its owners' devices make (ADR-087 Amendment 6,
+rule 13): a founding, a routine change of the machine's key, two of two, one
+of two with an owner carried forward, two of three, a replacement of a machine
+with no backup, removing an owner, removing an earlier owner (so the remaining
+owner's index and ondex differ), a hand-over and a restore, and a
+replacement that supersedes an interaction the lost machine signed. It also
+hands it logs nobody should be able to make, marked `refused`: the machine
+rotating alone, one owner below the threshold, the machine signing after a
+hand-over, and an absent owner's rotation after a present owner altered the
+pair it was carried with. These logs carry no witness receipts, so keripy
+plays a witness the inception names (`judge_is_a_witness`): it checks every
+controller signature and both thresholds and waives only the receipt count.
+
+It also judges the published vectors of how an organisation's owners change
+its keys (`server/owners-rotation-vectors.json`, the `owners-rotation` set;
+`contracts/owned/owners-rotation.md`), which carry no witnesses.
+
+These run inside `go test` where an interpreter with keri 1.3.6 is found
+(`KERIPY_PYTHON=kv/bin/python`, else `python3`), and are skipped otherwise,
+or fail under `IA_REQUIRE_INDEPENDENT_CHECK=1`:
+
+```
+KERIPY_PYTHON=kv/bin/python go test ./server -run 'TestRule13|TestAMachineIsReplacedThroughARealWitness|TestTheOwnersRotationVectorsHold'
+```
+
 The judge is a small version of keri-go's `interop/verify_interop.py`
 (`judge_stream`). What could be shared: that judge, published by keri-go as a
 module (`python -m keri_go_interop.judge cases.json`) installed from a pinned

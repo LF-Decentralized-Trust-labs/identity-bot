@@ -345,7 +345,7 @@ func (v *verifier) checkKeyLogs() {
 				break
 			}
 			in.RawEvents = append(in.RawEvents, raw)
-			in.CesrSignatures = append(in.CesrSignatures, ev.Signature)
+			in.Signatures = append(in.Signatures, drivers.OneSignatureEach([]string{ev.Signature})[0])
 			said, _ := parsed["d"].(string)
 			// A receipt's index is its witness's place in the list in force at
 			// its event, which the events read so far define. A list that cannot
@@ -384,7 +384,15 @@ func (v *verifier) checkKeyLogs() {
 			v.fault(where, "it does not verify: %s", why)
 			continue
 		}
-		out.current = res.CurrentPublicKey
+		// What the bundle's identities signed is checked against one key each,
+		// so an identity whose key state has no one key that signs for it alone
+		// (drivers.TheSigningKey) is refused here, with the reason.
+		key, err := res.SigningKey()
+		if err != nil {
+			v.fault(where, "it names no one key that signs for it: %v", err)
+			continue
+		}
+		out.current = key
 		out.witnesses = len(res.Witnesses)
 		out.witnessed = res.Witnessed
 		v.kels[kl.AID] = out
@@ -674,28 +682,32 @@ func (v *verifier) assetNamedBy(id, holder string) (authorisation.ExpectedAsset,
 }
 
 // ownerKey sets the key an owner-signed request is checked against: the
-// owner's key as the Identity Agent holds it, for the owner the root's
-// inception names — or, where it names none, the root's own key.
+// owner's key as the Identity Agent holds it, for an owner the root's key log
+// names now — or, where it names none, the root's own key.
 func (v *verifier) ownerKey(in *authorisation.Input) string {
 	root, ok := v.kels[v.b.Root]
 	if !ok {
-		return "the root identity's key log does not verify, so the owner it names cannot be read"
+		return "the root identity's key log does not verify, so the owners it names cannot be read"
 	}
-	named, err := authorisation.OwnerFromKEL(root.events)
+	owners, err := authorisation.OwnersFromKEL(root.events)
 	if err != nil {
-		return "the owner the root identity names cannot be read: " + err.Error()
+		return "the owners the root identity names cannot be read: " + err.Error()
 	}
 	o := v.b.Owner
 	switch {
 	case o == nil:
 		return "it rests on the owner's signed request, and the bundle names no owner"
-	case named == "" && o.AID == v.b.Root:
+	case len(owners) == 0 && o.AID == v.b.Root:
 		if o.Key != root.current {
 			return "the owner's key given is not the root identity's current key"
 		}
-	case named == "" || o.AID != named:
-		return "the owner given is not the one the root identity's inception names"
+	case len(owners) == 0:
+		return "the owner given is not one the root identity's key log names"
 	default:
+		named, _ := authorisation.IsNamedOwner(root.events, o.AID)
+		if !named {
+			return "the owner given is not one the root identity's key log names"
+		}
 		v.cannotRuleOut("The owner's current key is the Identity Agent's word: the bundle does not carry the owner's own key log.")
 	}
 	in.OwnerKey = o.Key

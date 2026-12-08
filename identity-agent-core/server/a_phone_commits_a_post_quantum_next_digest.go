@@ -155,13 +155,12 @@ func aRotationCommitsTo(ev *keri.Event, want ownerCommitment) string {
 // invited owner's device sent, with the reason, or "" when it will do. An
 // owner's next key is never committed to without the post-quantum key of the
 // same generation beside it (the key derivation contract), so the digest is
-// required. It must be a digest, must not be the classical one again, and in a
-// hand-over must come with its partner for the second rotation.
+// required. It must be a digest, and must not be the classical one again.
 //
 // The device also decides for itself: when asked to sign, it derives its own
 // classical and post-quantum next digests and refuses a rotation missing either
 // (aRotationCommitsTo).
-func checkTheDigestsSent(handOver bool, nextPublicKey string, more CeremonyExtras) string {
+func checkTheDigestsSent(nextPublicKey string, more CeremonyExtras) string {
 	if more.NextPostQuantumDigest == "" {
 		return "the post-quantum commitment beside the next owner key was not sent, and an owner's next key is never committed to without it"
 	}
@@ -170,19 +169,6 @@ func checkTheDigestsSent(handOver bool, nextPublicKey string, more CeremonyExtra
 	}
 	if classical, err := keri.NextDigest(nextPublicKey); err == nil && more.NextPostQuantumDigest == classical {
 		return "the post-quantum commitment sent is the classical one again"
-	}
-	if handOver {
-		if more.AfterNextPostQuantumDigest == "" {
-			return "this ceremony hands the identity over, so the post-quantum commitment for the second rotation is needed too, and was not sent"
-		}
-	}
-	if more.AfterNextPostQuantumDigest != "" {
-		if !isABlake3Digest(more.AfterNextPostQuantumDigest) {
-			return "the post-quantum commitment for the second rotation is not a digest"
-		}
-		if more.AfterNextPostQuantumDigest == more.NextPostQuantumDigest {
-			return "the same post-quantum commitment was sent for both rotations"
-		}
 	}
 	return ""
 }

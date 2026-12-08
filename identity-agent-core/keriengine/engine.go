@@ -3,6 +3,7 @@ package keriengine
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -84,7 +85,33 @@ func (e *Engine) signed(id *identity, raw []byte) (string, error) {
 	if err := verifiedBy(id.AID, key, raw, sig); err != nil {
 		return "", err
 	}
-	return sig, nil
+	return e.indexedWhereSeveralKeysSign(id, key, raw, sig)
+}
+
+// indexedWhereSeveralKeysSign is sig, made by key, as the event raw of id
+// carries it. Where the keys raw is signed under are several (an
+// organisation's machine key beside its owners'), a signature that does not
+// say which key made it is refused, so it is attached indexed at key's place.
+func (e *Engine) indexedWhereSeveralKeysSign(id *identity, key string, raw []byte, sig string) (string, error) {
+	ev, err := keri.ParseEvent(raw)
+	if err != nil {
+		return "", err
+	}
+	e.state.mu.RLock()
+	keys, err := signingKeys(id.KEL, ev)
+	e.state.mu.RUnlock()
+	if err != nil || len(keys) < 2 {
+		return sig, nil
+	}
+	at := slices.Index(keys, key)
+	if at < 0 {
+		return "", fmt.Errorf("%s is not among the keys an event of %s is signed by, so it signs none", key, id.AID)
+	}
+	c, err := drivers.ReadControllerSignature(sig)
+	if err != nil {
+		return "", err
+	}
+	return keri.EncodeIndexedSignature(c.Raw, keri.SamePlace(at))
 }
 
 // SetHTTPClient replaces how this engine fetches introductions.
@@ -1093,7 +1120,7 @@ func (e *Engine) ReloadIdentity(req *drivers.DriverReloadIdentityRequest) (*driv
 	sn, lastSAID := req.SequenceNumber, req.LastSAID
 	var witnesses []string
 	toad := 0
-	keyInForce := ""
+	keyInForce, established := "", false
 	if last := entries[len(entries)-1]; last.Raw != nil {
 		ev, err := keri.ParseEvent(last.Raw)
 		if err != nil {
@@ -1120,11 +1147,12 @@ func (e *Engine) ReloadIdentity(req *drivers.DriverReloadIdentityRequest) (*driv
 			witnesses, _ = drivers.WitnessesAfter(witnesses, ev)
 			toad = witnessThreshold(ev)
 		}
-		// The key in force is the one the last establishment event names,
-		// whatever the caller says: every event appended from here must be
-		// signed by it.
-		if (ev.Ilk == "icp" || ev.Ilk == "dip" || ev.Ilk == "rot" || ev.Ilk == "drt") && len(ev.Keys) > 0 {
-			keyInForce = ev.Keys[0]
+		// The key in force is the one that signs for the identity by the last
+		// establishment event's keys and threshold, whatever the caller says:
+		// every event appended from here must be signed by it. An event no
+		// one key signs for alone (after a hand-over) names none.
+		if ev.Ilk == "icp" || ev.Ilk == "dip" || ev.Ilk == "rot" || ev.Ilk == "drt" {
+			keyInForce, established = drivers.SigningKeyOfRaw(e.Raw), true
 		}
 	}
 
@@ -1135,9 +1163,10 @@ func (e *Engine) ReloadIdentity(req *drivers.DriverReloadIdentityRequest) (*driv
 
 	// Taken from the log only where the whole log was checked; a log handed
 	// over without the bytes it was published as says nothing reliable about
-	// its keys, and the key the caller holds for it is used instead.
+	// its keys, and the key the caller holds for it is used instead. A whole
+	// log that names no one signing key names none here either.
 	pub := req.PublicKey
-	if complete && keyInForce != "" {
+	if complete && established {
 		pub = keyInForce
 	}
 	if pub != "" {

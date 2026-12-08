@@ -4,83 +4,43 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
 
+	"identity-agent-core/drivers"
 	"identity-agent-core/enrolsecret"
+	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/jsonreply"
 	"identity-agent-core/keriengine"
+	"identity-agent-core/secureenclave"
+	"identity-agent-core/store"
 
 	"github.com/go-chi/chi/v5"
 	keri "github.com/grapeid/keri-go"
 )
 
-// How an ownership ceremony's rotations are made (ADR-061 sections 3, 5 and 6).
+// How an ownership ceremony's rotation is made (ADR-061 sections 3, 5 and 6,
+// ADR-087 Amendment 6).
 //
-// A rotation that brings in other owners needs signatures this Identity Agent
-// cannot make: each invited owner's key is on their own device. So the
+// A rotation that changes an organisation's owners needs signatures this
+// Identity Agent cannot make: each owner's key is on their own device. So the
 // ceremony does not build and add the event in one step. It PREPARES the
-// event, signs the part this Identity Agent's own key owes if it holds that
-// key, and leaves the event held in the engine. Each owner's device then
-// fetches the exact bytes, checks them against what it agreed to, signs, and
-// returns its signature; the engine adds the event when the signatures meet
-// both thresholds, through the one append path every other event takes.
+// event and leaves it held in the engine. Each owner's device then fetches the
+// exact bytes, checks them against what it agreed to, signs, and returns its
+// signature. When every owner who accepted has signed, the machine signs last,
+// with the key the event lists first, and the engine adds the event through
+// the one append path every other event takes.
 //
-// Two shapes:
-//
-//   - Bringing owners in alongside the identity's own key: one rotation. The
-//     identity's own key (the one the last event committed to) leads, the
-//     invited owners' keys follow, and the next keys include the identity's own.
-//   - Handing the identity over: two rotations. The first still has to be
-//     signed by the key the identity committed to, so it reveals that key and
-//     adds the owners, but commits ONLY to the owners' next keys. The second
-//     reveals those and is signed by the owners alone. After it this Identity
-//     Agent holds and derives no key of the identity.
-const (
-	stageFirst  = "rot1"
-	stageSecond = "rot2"
-)
-
-// ceremonyMember is one invited owner as the ceremony's events lay them out.
-type ceremonyMember struct {
-	Invitee CeremonyInvitee
-	// Next is the digests this member commits to in the first rotation, the
-	// classical one first; After is the same for the second rotation of a
-	// hand-over.
-	Next, After []string
-}
-
-// members are the invited owners in the order every event of the ceremony
-// lists them: by identifier, ascending, so a device recomputes the layout from
-// the owners it recorded and never from this Identity Agent.
-func (c *OwnerCeremony) members() ([]ceremonyMember, error) {
-	invited := append([]CeremonyInvitee(nil), c.Invited...)
-	sort.Slice(invited, func(i, j int) bool { return invited[i].PairwiseAID < invited[j].PairwiseAID })
-	out := make([]ceremonyMember, 0, len(invited))
-	seen := map[string]bool{}
-	for _, inv := range invited {
-		if seen[inv.PairwiseAID] {
-			return nil, fmt.Errorf("%s was invited twice under one identifier", inv.PairwiseAID)
-		}
-		seen[inv.PairwiseAID] = true
-		next, err := digestsFor(inv.NextPublicKey, inv.NextPostQuantumDigest)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", inv.Name, err)
-		}
-		m := ceremonyMember{Invitee: inv, Next: next}
-		if c.HandOver {
-			m.After, err = digestsFor(inv.AfterNextPublicKey, inv.AfterNextPostQuantumDigest)
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", inv.Name, err)
-			}
-		}
-		out = append(out, m)
-	}
-	return out, nil
-}
+// The machine signs last for a reason: its signature is the one the signing
+// threshold needs, so the event is not made before every owner who agreed to
+// it has signed, a person being brought in included. A hand-over lists no
+// machine key, and the owners' signatures alone make it.
+const stageFirst = "rot1"
 
 // digestsFor is a classical next key's digest, then its post-quantum partner
 // when the owner's device made one.
@@ -147,156 +107,241 @@ func countThreshold(n int) json.RawMessage {
 	return json.RawMessage(fmt.Sprintf("%q", fmt.Sprintf("%x", n)))
 }
 
-// ceremonyRotation is the rotation a stage is: what Prepare builds it from.
-func (s *CoreServer) ceremonyRotation(c *OwnerCeremony, stage string) (keriengine.PrepareRequest, error) {
-	identity, err := s.DataStore.GetIdentity()
-	if err != nil || identity == nil {
-		return keriengine.PrepareRequest{}, fmt.Errorf("this Identity Agent has no identity to rotate")
+// errNotInTheOwnersShape refuses a ceremony on an organisation whose newest
+// establishment event does not list the machine's key and then one key per
+// owner it names: its owners hold no key it can be rotated with.
+var errNotInTheOwnersShape = errors.New("this organisation's key history does not pair each of its owners with a key, " +
+	"so its owners cannot change its keys or its owners")
+
+// theOrganisationsOwnersNow is the owners the newest establishment event of
+// aid names, each with its key and pair, and that event's fields.
+func (s *CoreServer) theOrganisationsOwnersNow(aid string) ([]drivers.NamedOwner, map[string]interface{}, error) {
+	if s.KeriDriver == nil {
+		return nil, nil, fmt.Errorf("no KERI engine to read the key history with")
 	}
-	members, err := c.members()
+	kel, err := s.KeriDriver.GetKel(aid)
+	if err != nil {
+		return nil, nil, fmt.Errorf("could not read the key history: %w", err)
+	}
+	owners, ok := ownersWhoNameTheMachinesKey(kel.KEL)
+	if !ok {
+		return nil, nil, errNotInTheOwnersShape
+	}
+	for i := len(kel.KEL) - 1; i >= 0; i-- {
+		switch kel.KEL[i]["t"] {
+		case "icp", "rot", "dip", "drt":
+			return owners, kel.KEL[i], nil
+		}
+	}
+	return nil, nil, errNotInTheOwnersShape
+}
+
+// eventStrings reads a list of strings from a decoded event field, in either
+// form the engine hands one over.
+func eventStrings(v interface{}) []string {
+	if list, ok := v.([]string); ok {
+		return append([]string(nil), list...)
+	}
+	return stringsOf(v)
+}
+
+// ceremonyRotation is the rotation the ceremony makes: what Prepare builds it
+// from.
+//
+// Read from the organisation's own log, never from what anybody sent: each
+// owner named now who accepted takes the key they revealed and their new
+// pair; each who did not is carried forward with the key and pair the log
+// lists; each person brought in is added after them, by identifier; each owner
+// removed is left out. The machine's key in force comes first, except in a
+// hand-over.
+func (s *CoreServer) ceremonyRotation(c *OwnerCeremony) (keriengine.PrepareRequest, error) {
+	var identity *store.IdentityState
+	var owners []drivers.NamedOwner
+	var newest map[string]interface{}
+	var aid string
+	var err error
+	if c.Replacement != nil {
+		// A machine that waits to be owned, replacing the organisation's: the
+		// owners and the event before are read from the log it follows.
+		aid = c.Replacement.Organisation
+		owners, newest, err = c.Replacement.theOwnersNow()
+	} else {
+		identity, err = s.DataStore.GetIdentity()
+		if err != nil || identity == nil {
+			return keriengine.PrepareRequest{}, fmt.Errorf("this Identity Agent has no identity to rotate")
+		}
+		aid = identity.AID
+		owners, newest, err = s.theOrganisationsOwnersNow(identity.AID)
+	}
 	if err != nil {
 		return keriengine.PrepareRequest{}, err
 	}
-	req := keriengine.PrepareRequest{Name: identity.AID, Ilk: "rot"}
-
-	if stage == stageSecond {
-		// The owners' own next keys, revealed, signed by them alone, committing
-		// to the keys each named for after this.
-		var after [][]string
-		for _, m := range members {
-			req.Keys = append(req.Keys, m.Invitee.NextPublicKey)
-			after = append(after, m.After)
-			req.Next = append(req.Next, m.After...)
+	if d, _ := newest["d"].(string); d == "" || d != c.From {
+		return keriengine.PrepareRequest{}, fmt.Errorf("the organisation's keys changed after this ceremony started, so it cannot be made")
+	}
+	removed := map[string]bool{}
+	for _, aid := range c.Remove {
+		removed[aid] = true
+	}
+	existing := map[string]CeremonyInvitee{}
+	var incoming []CeremonyInvitee
+	for _, inv := range c.Invited {
+		if inv.Existing {
+			existing[inv.OwnerAID] = inv
+		} else {
+			incoming = append(incoming, inv)
 		}
-		req.Kt = countThreshold(c.Threshold)
-		req.Nt = weightedNext(c.Threshold, after)
-		return req, nil
 	}
-
-	// The seals: everyone who owned it before, then everyone who is accepting.
-	existing, err := s.ownersOfOwnIdentity(identity.AID)
-	if err != nil {
-		return keriengine.PrepareRequest{}, fmt.Errorf("could not read the current owners: %w", err)
+	if len(owners) != len(existing)+len(removed) {
+		return keriengine.PrepareRequest{}, fmt.Errorf("the organisation names %d owners, and this ceremony started with %d", len(owners), len(existing)+len(removed))
 	}
-	for _, aid := range existing {
-		seal, err := ownerAnchorSeal(aid)
-		if err != nil {
-			return keriengine.PrepareRequest{}, fmt.Errorf("an existing owner cannot be anchored: %w", err)
-		}
-		req.Anchors = append(req.Anchors, seal)
-	}
-	// The identity's own key leads: it is the one the last event committed to,
-	// and no verifier accepts a rotation without it.
-	req.Keys = []string{c.OwnPublicKey}
-	var next [][]string
+	ks := theOwnersKeyState{Threshold: c.Threshold}
 	if !c.HandOver {
-		// The identity's own share commits its classical next key and its
-		// post-quantum partner at the generation this rotation goes into, as
-		// rotateCarryingTheCommitment does, so no share of the next-keys
-		// threshold is left without one. The owners' devices are told both
-		// digests in the terms (ownNextDigestsOf) and check the whole of n.
-		own, err := s.ownNextDigests(c)
-		if err != nil {
-			return keriengine.PrepareRequest{}, err
+		keys := eventStrings(newest["k"])
+		if len(keys) == 0 {
+			return keriengine.PrepareRequest{}, errNotInTheOwnersShape
 		}
-		c.OwnNextDigests = own
-		next = append(next, own)
-		req.Next = append(req.Next, own...)
-	}
-	for _, m := range members {
-		seal, err := ownerAnchorSeal(m.Invitee.PairwiseAID)
-		if err != nil {
-			return keriengine.PrepareRequest{}, fmt.Errorf("an incoming owner cannot be anchored: %w", err)
+		ks.MachineKey = keys[0]
+		if c.Replacement != nil {
+			// The key this machine offered, attested, which each owner's
+			// device checks before it signs.
+			ks.MachineKey = c.Replacement.Offer.PublicKey
+		} else if c.NewMachineKey && c.Restore != nil {
+			// A restore's ceremony: the key the restored machine named,
+			// through the salt it made, which the opening names too.
+			next, err := s.theRestoredMachinesNextKey(identity, keys[0])
+			if err != nil {
+				return keriengine.PrepareRequest{}, err
+			}
+			ks.MachineKey = next
+		} else if c.NewMachineKey {
+			next, err := s.theMachinesNextKey(identity, keys[0])
+			if err != nil {
+				return keriengine.PrepareRequest{}, err
+			}
+			ks.MachineKey = next
 		}
-		req.Anchors = append(req.Anchors, seal)
-		req.Keys = append(req.Keys, m.Invitee.PublicKey)
-		next = append(next, m.Next)
-		req.Next = append(req.Next, m.Next...)
 	}
-	// Everybody signs the first rotation: it hands real control to each of
-	// them, and one who has not seen it has not agreed to it.
-	req.Kt = countThreshold(len(req.Keys))
-	req.Nt = weightedNext(c.Threshold, next)
-	return req, nil
-}
-
-// ownNextDigests is what the identity's own share of the first rotation
-// commits to: the digest of its classical next key, then the post-quantum
-// digest derived for the generation the rotation goes into (the identity's
-// KeyGeneration + 1, which is what rotateCarryingTheCommitment uses). Where the
-// post-quantum digest cannot be derived the share commits its classical key
-// alone, as an ordinary rotation does: a ceremony that cannot be made is a
-// larger harm than the option lost.
-func (s *CoreServer) ownNextDigests(c *OwnerCeremony) ([]string, error) {
-	classical, err := digestsFor(c.OwnNextPublicKey, "")
+	for j, o := range owners {
+		if removed[o.AID] {
+			continue
+		}
+		inv, ok := existing[o.AID]
+		if !ok || inv.Place != j {
+			return keriengine.PrepareRequest{}, fmt.Errorf("the organisation names %s as an owner, and this ceremony did not start with that owner there", o.AID)
+		}
+		if !inv.Accepted() {
+			ks.Owners = append(ks.Owners, anOwnersPlace{AID: o.AID, Key: o.Key, Next: o.Next, Carried: true})
+			continue
+		}
+		next, err := digestsFor(inv.NextPublicKey, inv.NextPostQuantumDigest)
+		if err != nil {
+			return keriengine.PrepareRequest{}, fmt.Errorf("%s: %w", o.AID, err)
+		}
+		ks.Owners = append(ks.Owners, anOwnersPlace{AID: o.AID, Key: inv.PublicKey, Next: next})
+	}
+	// By identifier, so a device recomputes the layout from the owners it was
+	// shown and never from the order this Identity Agent chose.
+	sort.Slice(incoming, func(i, j int) bool { return incoming[i].OwnerAID < incoming[j].OwnerAID })
+	for _, inv := range incoming {
+		if !inv.Accepted() {
+			return keriengine.PrepareRequest{}, fmt.Errorf("%s has not accepted", inv.Name)
+		}
+		next, err := digestsFor(inv.NextPublicKey, inv.NextPostQuantumDigest)
+		if err != nil {
+			return keriengine.PrepareRequest{}, fmt.Errorf("%s: %w", inv.Name, err)
+		}
+		ks.Owners = append(ks.Owners, anOwnersPlace{AID: inv.OwnerAID, Key: inv.PublicKey, Next: next})
+	}
+	keys, kt, next, nt, anchors, err := ks.rotation()
 	if err != nil {
-		return nil, fmt.Errorf("the identity's own next key: %w", err)
+		return keriengine.PrepareRequest{}, err
 	}
-	generation := 1
-	if identity, gerr := s.DataStore.GetIdentity(); gerr == nil && identity != nil {
-		generation = identity.KeyGeneration + 1
-	}
-	if digests, _ := s.postQuantumPreRotationAt(s.ownKeyPath(), c.OwnNextPublicKey, generation); len(digests) == 2 && digests[0] == classical[0] {
-		return digests, nil
-	}
-	return classical, nil
+	return keriengine.PrepareRequest{Name: aid, Ilk: "rot", Keys: keys, Kt: kt, Next: next, Nt: nt, Anchors: anchors}, nil
 }
 
-// ownNextDigestsOf is what the terms say the identity's own share commits to:
-// what was put in the rotation waiting, and for a ceremony recorded before
-// that was kept, its classical digest.
-func ownNextDigestsOf(c *OwnerCeremony) []string {
-	if c.HandOver {
-		return []string{}
-	}
-	if len(c.OwnNextDigests) > 0 {
-		return c.OwnNextDigests
-	}
-	if d, err := keri.NextDigest(c.OwnNextPublicKey); err == nil {
-		return []string{d}
-	}
-	return []string{}
-}
-
-// prepareCeremonyStage builds the stage's rotation, adds this Identity
-// Agent's own signature if the stage owes one, and records the event the
-// owners' devices are to sign. Callers hold ceremonyMu.
-func (s *CoreServer) prepareCeremonyStage(c *OwnerCeremony, stage string) error {
-	committer, ok := s.KeriDriver.(eventCommitter)
-	if !ok {
-		return fmt.Errorf("no KERI engine here prepares events")
-	}
-	req, err := s.ceremonyRotation(c, stage)
+// prepareCeremonyRotation builds the ceremony's rotation and records the event
+// the owners' devices are to sign. Nothing signs it here yet: the machine
+// signs last (theMachineSignsLast). Callers hold ceremonyMu.
+func (s *CoreServer) prepareCeremonyRotation(c *OwnerCeremony) error {
+	req, err := s.ceremonyRotation(c)
 	if err != nil {
 		return err
 	}
-	p, err := committer.Prepare(req)
-	if err != nil {
-		return fmt.Errorf("the rotation could not be prepared: %w", err)
+	var raw []byte
+	if c.Replacement != nil {
+		if raw, err = c.Replacement.build(req); err != nil {
+			return fmt.Errorf("the rotation could not be prepared: %w", err)
+		}
+	} else {
+		committer, ok := s.KeriDriver.(eventCommitter)
+		if !ok {
+			return fmt.Errorf("no KERI engine here prepares events")
+		}
+		p, err := committer.Prepare(req)
+		if err != nil {
+			return fmt.Errorf("the rotation could not be prepared: %w", err)
+		}
+		raw = p.Raw
 	}
-	c.Stage, c.PendingRawB64, c.PendingSAID, c.Status = stage, base64.StdEncoding.EncodeToString(p.Raw), p.Hint.D, ceremonySigning
+	ev, err := keri.ParseEvent(raw)
+	if err != nil {
+		return err
+	}
+	c.Stage, c.PendingRawB64, c.PendingSAID, c.Status = stageFirst, base64.StdEncoding.EncodeToString(raw), ev.SAID, ceremonySigning
 	since := ceremonyNow().UTC()
 	c.StageSince = &since
-	if stage == stageFirst {
-		// The first rotation is signed by the identity's own key too, which is
-		// held here or the ceremony does not start (mayRotateHere).
-		seed, err := s.ownSeedForKey(c.OwnPublicKey)
-		if err != nil {
-			return fmt.Errorf("this Identity Agent cannot sign with the identity's own key: %w", err)
-		}
-		sig, err := keri.EncodeIndexedSignature(ed25519.Sign(ed25519.NewKeyFromSeed(seed), p.Raw), keri.SamePlace(0))
-		if err != nil {
-			return err
-		}
-		ev, err := keri.ParseEvent(p.Raw)
-		if err != nil {
-			return err
-		}
-		if _, err := s.commitAndNote(committer, ownAID(s), p.Raw, ev, []string{sig}); err != nil {
-			return fmt.Errorf("the identity's own signature was refused: %w", err)
-		}
-	}
 	return s.saveCeremony(c)
+}
+
+// theMachineSignsLast adds the machine's signature, with the key the event
+// lists first, once every owner who accepted has signed: held is the places
+// of the keys the engine holds a signature for. It answers nil while an owner
+// has still to sign, and in a hand-over, where no machine key is listed.
+func (s *CoreServer) theMachineSignsLast(c *OwnerCeremony, committer eventCommitter, raw []byte, ev *keri.Event, held []int) (*keriengine.CommitResult, error) {
+	if c.HandOver || len(ev.Keys) == 0 || !everyOwnerWhoAcceptedSigned(c, ev, held) {
+		return nil, nil
+	}
+	// Read by place on purpose: the machine's own key is listed first
+	// whenever the log lists it (ADR-087 Amendment 6).
+	seed, err := s.ownSeedForKey(ev.Keys[0])
+	if err != nil {
+		return nil, fmt.Errorf("this machine cannot sign with the key the rotation lists for it: %w", err)
+	}
+	defer zero(seed)
+	sig, err := keri.EncodeIndexedSignature(ed25519.Sign(ed25519.NewKeyFromSeed(seed), raw), keri.SignaturePlace{Index: 0, CurrentOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	return s.commitAndNote(committer, ownAID(s), raw, ev, []string{sig})
+}
+
+// theMachinesNextKey is the key of the machine's own path at the generation
+// after the one in force, for a rotation the owners name it in. inForce is the
+// key the newest establishment event lists for the machine: where this machine
+// does not make it, it makes no next key either.
+func (s *CoreServer) theMachinesNextKey(identity *store.IdentityState, inForce string) (string, error) {
+	root, err := storedRootSeed(s.DataDir)
+	if err != nil {
+		return "", fmt.Errorf("no key material to derive the machine's next key from: %w", err)
+	}
+	defer clear(root)
+	path := ownKeyPathOf(identity)
+	current, err := path.SigningSeed(root, identity.KeyGeneration)
+	if err != nil {
+		return "", err
+	}
+	made := iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(current).Public().(ed25519.PublicKey))
+	clear(current)
+	if made != inForce {
+		return "", fmt.Errorf("the key the organisation lists for its machine is not this machine's, so this machine names no new one")
+	}
+	next, err := path.SigningSeed(root, identity.KeyGeneration+1)
+	if err != nil {
+		return "", err
+	}
+	defer clear(next)
+	return iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(next).Public().(ed25519.PublicKey)), nil
 }
 
 // ownAID is the name of the identity kept here, for the engine's calls.
@@ -385,11 +430,6 @@ func (s *CoreServer) handleCeremonyTerms(w http.ResponseWriter, r *http.Request)
 		writeError(w, code, "Nothing to sign", err.Error())
 		return
 	}
-	members, err := c.members()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "The ceremony record is unreadable", err.Error())
-		return
-	}
 	raw, err := base64.StdEncoding.DecodeString(c.PendingRawB64)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "The ceremony record is unreadable", err.Error())
@@ -408,31 +448,126 @@ func (s *CoreServer) handleCeremonyTerms(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "The ceremony record is unreadable", err.Error())
 		return
 	}
-	type owner struct {
-		Name    string   `json:"name"`
-		AID     string   `json:"aid"`
-		Key     string   `json:"key"`
-		Next    []string `json:"next"`
-		NextKey string   `json:"next_key,omitempty"`
-		After   []string `json:"after,omitempty"`
-		Signed  bool     `json:"signed"`
+	pending, err := keri.ParseEvent(raw)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "The ceremony record is unreadable", err.Error())
+		return
 	}
-	owners := make([]owner, 0, len(members))
-	for _, m := range members {
-		owners = append(owners, owner{
-			Name: m.Invitee.Name, AID: m.Invitee.PairwiseAID, Key: m.Invitee.PublicKey,
-			Next: m.Next, NextKey: m.Invitee.NextPublicKey, After: m.After,
-			Signed: m.Invitee.SignedStage == c.Stage,
-		})
+	var fields map[string]interface{}
+	_ = json.Unmarshal(raw, &fields)
+	named, _, err := drivers.OwnerSetFromEvent(fields)
+	first := len(pending.Keys) - len(named)
+	if err != nil || first < 0 || len(pending.NextDigest) != 2*len(named) {
+		writeError(w, http.StatusInternalServerError, "The ceremony record is unreadable", "the rotation waiting does not pair each owner it names with a key")
+		return
+	}
+	// One entry per owner the rotation names, in the order it names them,
+	// read from the event itself: the key it lists for them and their pair.
+	// Existing says the owner is named now; Carried that they are named now
+	// and not taking part, so the key and pair are the ones the log lists.
+	type owner struct {
+		// Name is how an owner named now is shown. For an owner brought in it
+		// is empty: the device that checks their binding statement shows the
+		// name it carries (POST /api/redeemed-invites/ceremony-incoming-owners).
+		Name string `json:"name"`
+		// Label is, for an owner brought in, what the person who started the
+		// ceremony typed for them. Nothing vouches for it: it is never shown
+		// as the owner's name.
+		Label    string   `json:"label,omitempty"`
+		AID      string   `json:"aid"`
+		Key      string   `json:"key"`
+		Next     []string `json:"next"`
+		Existing bool     `json:"existing"`
+		Carried  bool     `json:"carried"`
+		Signed   bool     `json:"signed"`
+		// Binding is, for an owner taking part, their proof that Key and
+		// Next are theirs: an owner brought in's identity signed it, an
+		// owner named now signed it with the key they reveal. Null for a
+		// carried owner, who binds nothing.
+		Binding *anOwnersBinding `json:"binding"`
+		// RotationSignature is, for an owner brought in who has signed this
+		// rotation, their signature over it. Each owner named now signs only
+		// once every owner brought in has (theIncomingOwnersSigned).
+		RotationSignature string `json:"rotation_signature,omitempty"`
+	}
+	owners := make([]owner, 0, len(named))
+	for j, aid := range named {
+		o := owner{AID: aid, Key: pending.Keys[first+j], Next: pending.NextDigest[2*j : 2*j+2]}
+		for _, inv := range c.Invited {
+			if inv.OwnerAID == aid {
+				o.Existing = inv.Existing
+				if inv.Existing {
+					o.Name = inv.Name
+				} else {
+					o.Label = inv.Name
+				}
+				o.Carried = inv.Existing && !inv.Accepted()
+				o.Signed = inv.Accepted() && inv.SignedStage == c.Stage
+				if !o.Carried {
+					o.Binding = inv.Binding
+				}
+				if !inv.Existing {
+					if o.Signed && len(inv.RotationSigs) > 0 {
+						o.RotationSignature = inv.RotationSigs[0]
+					}
+				}
+			}
+		}
+		owners = append(owners, o)
+	}
+	machineKey := ""
+	if first == 1 {
+		machineKey = pending.Keys[0]
+	}
+	removed := c.Remove
+	if removed == nil {
+		removed = []string{}
 	}
 	jsonreply.Write(w, http.StatusOK, map[string]any{
 		"status": c.Status,
 		"stage":  c.Stage, "hand_over": c.HandOver, "threshold": c.Threshold,
 		"aid": ev.I, "sn": ev.S, "prior": ev.P, "d": c.PendingSAID,
-		"own_key": c.OwnPublicKey, "own_next_digests": ownNextDigestsOf(c),
+		// The establishment event the ceremony started from, which every
+		// binding statement of an owner brought in names.
+		"from":        c.From,
+		"machine_key": machineKey, "new_machine_key": c.NewMachineKey, "removed": removed,
 		"toad": ev.Bt, "cuts": ev.Br, "adds": ev.Ba, "anchors": ev.A,
-		"owners": owners,
+		"owners": owners, "replacement": replacementTerms(c),
+		// The approving owner's opening, where a restore opened the
+		// ceremony: every owner's device checks the new machine key
+		// against it (theMachineKeyIsTheOpenings).
+		"restore_opening": restoreOpeningTerms(c),
+		"machine_offer":   s.theNewMachineKeysOffer(c, machineKey),
+		// The machine in force's proposal of its own next key, in a
+		// routine change of it (whyTheNewMachineKeyIsNotProposed).
+		"machine_proposal": s.theMachinesProposal(c, ev.I, machineKey),
 	})
+}
+
+// theNewMachineKeysOffer is the attested offer of the new machine key a
+// ceremony's rotation names, which each owner's device checks before it signs
+// (theNewMachineKeyIsAttested), or nil where the rotation names none. In a
+// replacement it is the waiting machine's offer; in a routine change of this
+// machine's key it is this machine's hardware vouching for machineKey, its
+// key at the next generation, and its backup signing key.
+func (s *CoreServer) theNewMachineKeysOffer(c *OwnerCeremony, machineKey string) *pairingBeginResponse {
+	switch {
+	case c.Replacement != nil:
+		return &c.Replacement.Offer
+	case c.Restore != nil:
+		// The attestation the approving owner's opening names.
+		return theOpeningsOffer(c)
+	case !c.NewMachineKey || machineKey == "":
+		return nil
+	}
+	backupPub, err := secureenclave.BackupSigningPublicKey(s.DataDir)
+	if err != nil {
+		log.Printf("[ceremony] this machine cannot say what it signs its backups with, so its new key goes unattested: %v", err)
+		return &pairingBeginResponse{PublicKey: machineKey}
+	}
+	offer := &pairingBeginResponse{PublicKey: machineKey, BackupSigningKey: base64.StdEncoding.EncodeToString(backupPub)}
+	offer.Attestation = attestTheseKeys(offer.PublicKey, offer.BackupSigningKey)
+	return offer
 }
 
 // handleCeremonySignature takes an owner's signature or signatures over the
@@ -456,8 +591,8 @@ func (s *CoreServer) handleCeremonySignature(w http.ResponseWriter, r *http.Requ
 		writeError(w, code, "Nothing to sign", err.Error())
 		return
 	}
-	// Named by digest so a signature made over the first rotation cannot be
-	// taken as one over the second, or the reverse.
+	// Named by digest so a signature made over another event cannot be taken
+	// as one over this one.
 	if body.D != c.PendingSAID {
 		writeError(w, http.StatusConflict, "That is not the event waiting", "fetch the event again: it is now "+c.PendingSAID)
 		return
@@ -470,6 +605,14 @@ func (s *CoreServer) handleCeremonySignature(w http.ResponseWriter, r *http.Requ
 	ev, err := keri.ParseEvent(raw)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "The ceremony record is unreadable", err.Error())
+		return
+	}
+	if why := aSignatureNotTheirs(who, ev, body.Sigs); why != "" {
+		writeError(w, http.StatusConflict, "That signature is not this invitation's", why)
+		return
+	}
+	if c.Replacement != nil {
+		s.takeAReplacementSignature(w, c, who, raw, ev, body.Sigs)
 		return
 	}
 	committer, ok := s.KeriDriver.(eventCommitter)
@@ -486,31 +629,33 @@ func (s *CoreServer) handleCeremonySignature(w http.ResponseWriter, r *http.Requ
 	// has signed and whose has not, rather than only that it is waiting.
 	if who != nil {
 		who.SignedStage = c.Stage
+		if !who.Existing {
+			who.RotationSigs = body.Sigs
+		}
 		if err := s.saveCeremony(c); err != nil {
 			writeError(w, http.StatusInternalServerError, "Could not record the ceremony", err.Error())
 			return
 		}
 	}
 	if res.Status == "waiting_for_signatures" {
-		jsonreply.Write(w, http.StatusAccepted, map[string]any{"status": res.Status, "signed": res.Signed, "keys": res.Keys})
-		return
-	}
-	// The event is in the log. A hand-over goes on to its second rotation; the
-	// ceremony is otherwise done.
-	if c.HandOver && c.Stage == stageFirst {
-		if err := s.prepareCeremonyStage(c, stageSecond); err != nil {
-			c.Status, c.Detail, c.RotationSAID = ceremonyFailed, "the first rotation was made, and the second could not be prepared: "+err.Error(), res.SAID
+		last, err := s.theMachineSignsLast(c, committer, raw, ev, res.Signed)
+		if err != nil {
+			c.Status, c.Detail = ceremonyFailed, "every owner signed, and the machine could not add its signature: "+err.Error()
 			_ = s.saveCeremony(c)
-			writeError(w, http.StatusInternalServerError, "The hand-over stopped half way", c.Detail)
+			writeError(w, http.StatusInternalServerError, "The rotation could not be made", c.Detail)
 			return
 		}
-		jsonreply.Write(w, http.StatusCreated, map[string]any{"status": res.Status, "next_stage": stageSecond})
-		return
+		if last == nil || last.Status == "waiting_for_signatures" {
+			jsonreply.Write(w, http.StatusAccepted, map[string]any{"status": res.Status, "signed": res.Signed, "keys": res.Keys})
+			return
+		}
+		res = last
 	}
+	// The event is in the log, and the ceremony is done.
 	if c.HandOver {
-		// After the second rotation nothing here signs for this identity. The
-		// record already names an owner's key as the current one, so the key
-		// is read as elsewhere; what is left is the signer a box installed.
+		// After a hand-over nothing here signs for this identity. The record
+		// already names an owner's key as the current one, so the key is read
+		// as elsewhere; what is left is the signer a box installed.
 		// The mark is a second write after the rotation's: if it is lost, the
 		// record still names an owner's key, which already refuses every
 		// signature and rotation here; the mark is what holds if that record
@@ -529,6 +674,28 @@ func (s *CoreServer) handleCeremonySignature(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	jsonreply.Write(w, http.StatusCreated, map[string]any{"status": res.Status, "applied": true})
+}
+
+// aSignatureNotTheirs is why a signature handed in through who's invitation
+// is not at the place of the key who accepted with, or "". Each owner hands
+// in their own signature through their own invitation, so who has signed is
+// said truly: another owner's signature, handed in through this invitation,
+// is refused rather than counted as this owner's.
+func aSignatureNotTheirs(who *CeremonyInvitee, ev *keri.Event, sigs []string) string {
+	if who == nil || !who.Accepted() {
+		return "this invitation has not been accepted, so no signature is handed in through it"
+	}
+	for _, sig := range sigs {
+		at, err := keri.ParseIndexedSignature(sig)
+		if err != nil {
+			return "a signature is not an indexed signature: " + err.Error()
+		}
+		if at.At.Index < 0 || at.At.Index >= len(ev.Keys) || ev.Keys[at.At.Index] != who.PublicKey {
+			return fmt.Sprintf("the signature at place %d is not by the key this invitation's owner accepted with; "+
+				"each owner hands in their own signature through their own invitation", at.At.Index)
+		}
+	}
+	return ""
 }
 
 // markHandedOver records on the identity that its keys now belong to its

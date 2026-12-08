@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	keri "github.com/grapeid/keri-go"
 
 	"identity-agent-core/backup"
@@ -107,9 +108,11 @@ func signsThroughItsSalt(t *testing.T, s *CoreServer) {
 		t.Fatal("the key is the one the seed gives without the salt, so the test proves nothing")
 	}
 	events, _ := s.DataStore.GetEvents(id.AID)
+	// The machine commits to no next key of its own: the newest event's next
+	// keys are its owner's pair (ADR-087 Amendment 6, rule 9).
 	next, _ := iacrypto.NextKeyDigest(keyAt(salted, id.KeyGeneration+1))
-	if last := events[len(events)-1]; !slices.Contains(nextDigestsOf(t, last), next) {
-		t.Fatalf("the newest event does not commit to the next key the salt derives: %+v", last)
+	if last := events[len(events)-1]; slices.Contains(nextDigestsOf(t, last), next) || len(nextDigestsOf(t, last)) != 2 {
+		t.Fatalf("the newest event commits to a next key of the machine's, or not to one owner's pair: %+v", last)
 	}
 	seed, err := s.identitySigningSeed()
 	if err != nil {
@@ -134,13 +137,14 @@ func nextDigestsOf(t *testing.T, ev store.EventRecord) []string {
 
 // A machine founded by an exchange, so that every key it holds is derived
 // through a founding salt, is backed up, restored onto a fresh machine with
-// its owner's words through the client's calls alone, and is the same
-// Identity Agent there: the same identifier, signing with the keys its seed
+// its owner's approval through the real routes, and is the same Identity
+// Agent there: the same identifier, signing with the keys its seed
 // derives through the salt, its recovery rotation made with them and held by
 // its witness, its owner seal intact and its owner's request accepted, its
 // contact and credential back. Its next archive restores too.
 func TestAMachineFoundedByExchangeIsRestoredOnAFreshMachine(t *testing.T) {
-	m, wit, ownerSeed := aMachineFoundedByExchange(t)
+	var owner *CoreServer
+	m, wit, ownerSeed := aMachineFoundedByExchangeWithItsOwner(t, &owner)
 	machine := m.CoreServer
 	aid := machine.thisIdentityAgentsIdentifier()
 	signsThroughItsSalt(t, machine)
@@ -154,16 +158,20 @@ func TestAMachineFoundedByExchangeIsRestoredOnAFreshMachine(t *testing.T) {
 	archive := aScheduledArchive(t, machine, ownerSeed)
 
 	restored := aFreshMachineKeepingThePool(t)
-	if w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine)); w.Code != http.StatusOK {
-		t.Fatalf("the owner could not restore a machine founded by an exchange: %d %s", w.Code, w.Body)
-	}
+	aRestoreByApproval(t, machine, m, owner, ownerSeed, archive, restored).restoredByItsOwner(t)
 	if got := restored.thisIdentityAgentsIdentifier(); got != aid {
 		t.Fatalf("restored as %q, want %q", got, aid)
 	}
 	was, _ := machine.DataStore.GetIdentity()
 	now, _ := restored.DataStore.GetIdentity()
-	if !bytes.Equal(now.FoundingSalt, was.FoundingSalt) || now.DerivationIndex != was.DerivationIndex {
-		t.Fatal("the founding salt or index did not come back with the identity")
+	// The index comes back with the identity. The salt is the restored
+	// machine's own from its recovery rotation on, so the machine it
+	// replaces does not make its key.
+	if now.DerivationIndex != was.DerivationIndex {
+		t.Fatal("the index did not come back with the identity")
+	}
+	if len(now.FoundingSalt) != len(was.FoundingSalt) || bytes.Equal(now.FoundingSalt, was.FoundingSalt) {
+		t.Fatal("the restored machine's key does not come through a salt of its own")
 	}
 	rotatedOnceByTheRestore(t, machine, restored)
 	signsThroughItsSalt(t, restored)
@@ -193,9 +201,7 @@ func TestAMachineFoundedByExchangeIsRestoredOnAFreshMachine(t *testing.T) {
 	// Backed up again, and that archive restores.
 	second := aScheduledArchive(t, restored, ownerSeed)
 	again := aFreshMachineKeepingThePool(t)
-	if w := restoreThrough(t, again, second, sealTestMnemonic, writerOf(t, restored)); w.Code != http.StatusOK {
-		t.Fatalf("the restored machine's next archive did not restore: %d %s", w.Code, w.Body)
-	}
+	aRestoreByApproval(t, restored, nil, owner, ownerSeed, second, again).restoredByItsOwner(t)
 	rotatedOnceByTheRestore(t, restored, again)
 	signsThroughItsSalt(t, again)
 	if held := wit.holds(t, aid); len(held) != 3 {
@@ -208,21 +214,12 @@ func TestAMachineFoundedByExchangeIsRestoredOnAFreshMachine(t *testing.T) {
 // checks that its key is one the archive's seed derives, through the salt, and
 // makes its recovery rotation from the witnessed tip.
 func TestAMachineFoundedByExchangeThatRotatedAfterItsBackupIsRestored(t *testing.T) {
-	m, wit, ownerSeed := aMachineFoundedByExchange(t)
+	var owner *CoreServer
+	m, wit, ownerSeed := aMachineFoundedByExchangeWithItsOwner(t, &owner)
 	machine := m.CoreServer
 	aid := machine.thisIdentityAgentsIdentifier()
 	archive := aScheduledArchive(t, machine, ownerSeed)
-	keys, err := machine.ownRotationKeys()
-	if err != nil {
-		t.Fatal(err)
-	}
-	rotated, err := machine.rotateCarryingTheCommitment(aid, keys.Current, keys.Next)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := machine.recordOwnRotation(rotated); err != nil {
-		t.Fatal(err)
-	}
+	theOwnerRotatesTheMachine(t, m, owner)
 	signsThroughItsSalt(t, machine)
 	afterAPass(t, "the witness holds the rotation made after the backup", func() bool {
 		machine.witnessOwnLog()
@@ -230,12 +227,62 @@ func TestAMachineFoundedByExchangeThatRotatedAfterItsBackupIsRestored(t *testing
 	})
 
 	restored := aFreshMachineKeepingThePool(t)
-	if w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine)); w.Code != http.StatusOK {
-		t.Fatalf("a machine that rotated after its backup could not be restored: %d %s", w.Code, w.Body)
-	}
+	aRestoreByApproval(t, machine, m, owner, ownerSeed, archive, restored).restoredByItsOwner(t)
 	rotatedOnceByTheRestore(t, machine, restored)
 	signsThroughItsSalt(t, restored)
 	if held := wit.holds(t, aid); len(held) != 3 {
 		t.Fatalf("the witness holds %d events, want the inception and two rotations", len(held))
 	}
+}
+
+// theOwnerRotatesTheMachine has the founding owner, on their own device
+// owner, rotate the identity of m, founded with them, through the owners'
+// ceremony: a new machine key, signed by itself, and the owner's next pair
+// (ADR-087 Amendment 6, rule 9). The machine never rotates alone.
+func theOwnerRotatesTheMachine(t *testing.T, m *foundingMachine, owner *CoreServer) {
+	t.Helper()
+	anOrganisationOf(t, m, owner).aRoutineRotation(t, mustOwnerAID(t, m, owner))
+}
+
+// mustOwnerAID is the identifier owner is an owner of m's identity as.
+func mustOwnerAID(t *testing.T, m *foundingMachine, owner *CoreServer) string {
+	t.Helper()
+	x, err := owner.ownerIdentityOf(m.thisIdentityAgentsIdentifier())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return x.AID
+}
+
+// anOrganisationOf is m, founded with its founding owner's device owner, with
+// the routes an owner's device reaches a ceremony through. The founding
+// owner's next generation is read from the log.
+func anOrganisationOf(t *testing.T, m *foundingMachine, owner *CoreServer) *anOrganisation {
+	t.Helper()
+	if err := m.initAssetHandler(); err != nil {
+		t.Fatal(err)
+	}
+	r := chi.NewRouter()
+	r.Get("/api/signer/invites/{token}/ceremony-event", m.handleCeremonyEvent)
+	r.Post("/api/signer/invites/{token}/ceremony-signature", m.handleCeremonySignature)
+	r.Get("/api/signer/invites/{token}/ceremony-terms", m.handleCeremonyTerms)
+	aid := m.thisIdentityAgentsIdentifier()
+	ownerAID := mustOwnerAID(t, m, owner)
+	o := &anOrganisation{m: m, owner: owner, a: store.FoundingAttempt{MachineAID: aid, OwnerAID: ownerAID},
+		r: r, founderNext: 1, people: map[string][]aSigner{}, next: map[string]int{}, ids: map[string]aPairwiseIdentity{}}
+	root, err := storedRootSeed(owner.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(root)
+	events, _, _, err := theLogOf(m.kelToPresent(aid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := ownerGenerationIn(root, ownerAID, events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.founderNext = g
+	return o
 }

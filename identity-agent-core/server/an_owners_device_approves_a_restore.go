@@ -15,6 +15,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -43,7 +44,6 @@ import (
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/boundedread"
 	"identity-agent-core/keyderivation"
-	"identity-agent-core/login"
 	"identity-agent-core/ownership"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
@@ -60,6 +60,10 @@ type restoreLook struct {
 	owner      store.MachineOwnerIdentity
 	contentKey []byte
 	witnessed  backup.KeyLogPlace
+	// records is the identity's log as its witnesses hold it, verified: the
+	// approval of a restore that goes live names the owner's part of the
+	// recovery rotation from it.
+	records []map[string]interface{}
 	// measurement and development are what the machine's report said, for
 	// the record of where the identity runs once it is live.
 	measurement string
@@ -213,22 +217,22 @@ func (s *CoreServer) lookAtARestore(code string) (*restoreLook, *restoreConsent,
 		return look, nil, refusedAs("identity_signature_invalid", "%v", err)
 	}
 	kelSN, _ := strconv.ParseUint(m.KelSN, 16, 64)
-	changedAfter := false
-	for _, rec := range records {
-		ev := recordEvent(rec)
-		at, _ := strconv.ParseUint(ev.S, 16, 64)
-		if at <= kelSN {
-			continue
+	archived := len(records)
+	for i, rec := range records {
+		if at, _ := strconv.ParseUint(recordEvent(rec).S, 16, 64); at > kelSN {
+			archived = i
+			break
 		}
-		changedAfter = true
-		if e := eventOf(rec); e.establishment() && carriesAnOwnerSeal(e) {
-			return look, nil, refusedAs("ownership_changed", "an establishment event at %d names owners", at)
-		}
+	}
+	changedAfter := archived < len(records)
+	if i, ok := theOwnersChangeBeyond(records[:archived], records[archived:]); ok {
+		return look, nil, refusedAs("ownership_changed", "an establishment event at %s names other owners", recordEvent(records[archived+i]).S)
 	}
 	tip := recordEvent(records[len(records)-1])
 	look.witnessed = backup.KeyLogPlace{SN: tip.S, SAID: tip.D}
+	look.records = records
 	if offer.Purpose == restoreRoleRestore {
-		if rr := whatARestoreThatGoesLiveRefuses(records, tip.S); rr != nil {
+		if rr := whatARestoreThatGoesLiveRefuses(records, tip.S, owner.AID); rr != nil {
 			return look, nil, rr
 		}
 	}
@@ -497,6 +501,13 @@ func (s *CoreServer) handleRestoreDeviceApprove(w http.ResponseWriter, r *http.R
 		ApprovedAt: time.Now().UTC().Format(time.RFC3339)}); err != nil {
 		log.Printf("[restore] what this device approved could not be kept: %v", err)
 	}
+	if resp.StatusCode/100 == 2 && look.offer.Purpose == restoreRoleRestore {
+		// The device follows the restore by itself to the rotation it must
+		// sign as the owner, so the person approves once.
+		if approved, err := s.DataStore.RestoreApprovalOf(look.offer.ExchangeID); err == nil {
+			s.inBackground(func(ctx context.Context) { s.followTheRestoreToItsRotation(ctx, approved) })
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(answer)
@@ -534,6 +545,16 @@ func (s *CoreServer) sealAndSign(look *restoreLook) (*restoreApprovalBody, error
 		KelSAID: m.KelSAID, KelSN: m.KelSN, MachineURL: o.MachineURL, Measurement: parsed.MeasurementHex(),
 		OwnerAID: look.owner.AID, RestorePublicKeyB64: o.RestorePublicKeyB64, Role: o.Purpose, SealedKeyDigest: digest,
 		WitnessedSAID: look.witnessed.SAID, WitnessedSN: look.witnessed.SN,
+	}
+	if o.Purpose == restoreRoleRestore {
+		// Where the owners name the identity's keys, the approval names
+		// this owner's part of the recovery rotation: the machine prepares
+		// the rotation from it, and this device signs the rotation itself.
+		part, err := s.theOwnersPartOfARestore(look.records, look.owner.AID)
+		if err != nil {
+			return nil, err
+		}
+		a.OwnerKey, a.OwnerNextDigest, a.OwnerNextPostQuantumDigest = part.Key, part.NextDigest, part.NextPostQuantumDigest
 	}
 	text, err := a.text()
 	if err != nil {
@@ -638,6 +659,11 @@ func (s *CoreServer) declineTo(look *restoreLook, code string) error {
 func (s *CoreServer) handleRestoreDeviceOutcome(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ExchangeID string `json:"exchange_id"`
+		// AbandonEarlier is the person's confirmation that a different
+		// rotation this device signed from the same establishment event was
+		// never finished (signTheRestoresRotation). The answer's
+		// refusal_code says when to offer it.
+		AbandonEarlier bool `json:"abandon_earlier"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRestoreRequest)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid request", err.Error())
@@ -652,6 +678,30 @@ func (s *CoreServer) handleRestoreDeviceOutcome(w http.ResponseWriter, r *http.R
 	state, code, err := askWhatBecameOfIt(approved)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "No signed answer", err.Error())
+		return
+	}
+	if state == restoreStateAwaitingOwners {
+		// The machine holds the recovery rotation for this owner's
+		// signature: sign it, and answer that the restore carries on.
+		c, err := s.takePartInTheRestoresRotation(approved, body.AbandonEarlier)
+		if err == nil && c != nil {
+			// The owners' ceremony this owner opened makes the rotation: the
+			// restore waits for it, and each owner is handed their
+			// invitation.
+			writeJSON(w, map[string]any{"state": restoreStateAwaitingOwners, "code": "",
+				"ceremony_id": c.ID, "invitations": theInvitationsOf(c)})
+			return
+		}
+		if err != nil {
+			out := map[string]any{"state": restoreStateAwaitingOwners, "code": "", "waiting": err.Error()}
+			var another *anotherRotationSigned
+			if errors.As(err, &another) {
+				out["refusal_code"] = refusedAsAnotherRotationSigned
+			}
+			writeJSON(w, out)
+			return
+		}
+		writeJSON(w, map[string]any{"state": restoreStateRestoring, "code": ""})
 		return
 	}
 	if state == restoreStateLive {
@@ -673,32 +723,9 @@ func (s *CoreServer) handleRestoreDeviceOutcome(w http.ResponseWriter, r *http.R
 }
 
 func askWhatBecameOfIt(approved *store.RestoreApproval) (state, code string, err error) {
-	nonce := randomB64url()
-	resp, err := restoreHTTP.Get(approved.MachineURL + "/api/restore/exchanges/" + approved.ExchangeID + "?nonce=" + nonce)
+	fields, err := theMachinesSignedAnswer(approved, "", restoreRoleStatus)
 	if err != nil {
 		return "", "", err
-	}
-	defer resp.Body.Close()
-	var answer struct {
-		Answer    string `json:"answer"`
-		Signature string `json:"signature"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxRestoreRequest)).Decode(&answer); err != nil {
-		return "", "", err
-	}
-	key, err := base64.StdEncoding.DecodeString(approved.BackupSigningKey)
-	if err != nil {
-		return "", "", err
-	}
-	if ok, err := login.VerifyString(answer.Answer, answer.Signature, key); err != nil || !ok {
-		return "", "", fmt.Errorf("the answer is not signed by the machine's attested key")
-	}
-	var fields map[string]string
-	if err := json.Unmarshal([]byte(answer.Answer), &fields); err != nil {
-		return "", "", err
-	}
-	if fields["exchange_id"] != approved.ExchangeID || fields["nonce"] != nonce || fields["role"] != restoreRoleStatus {
-		return "", "", fmt.Errorf("the answer is not about this question")
 	}
 	return fields["state"], fields["code"], nil
 }
@@ -814,9 +841,12 @@ func addressProvesTheKey(address, aid string, records []map[string]interface{}) 
 			return err
 		}
 		events = append(events, ev)
-		if e := recordEvent(rec); (e.T == "icp" || e.T == "rot" || e.T == "dip" || e.T == "drt") && len(e.K) > 0 {
-			key = e.K[0]
+		if e := recordEvent(rec); e.T == "icp" || e.T == "rot" || e.T == "dip" || e.T == "drt" {
+			key = drivers.SigningKeyOfRaw(raw)
 		}
+	}
+	if key == "" {
+		return fmt.Errorf("the log of %s names no one key that signs for it, so no address can prove it holds it", aid)
 	}
 	challenge := randomB64url()
 	q := url.Values{"aid": {aid}, "origin": {origin}, "challenge": {challenge}}

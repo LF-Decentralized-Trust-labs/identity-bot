@@ -322,6 +322,7 @@ var publicRoutes = map[string]string{
 	"GET /api/pairing/this-computer":            "the screen showing that code reads back what has happened to it, before any owner exists",
 	"POST /api/pairing/begin":                   "an unpaired computer offers its own public key material so an owner can be sealed into its first event",
 	"POST /api/pairing/prepare":                 "an unpaired computer prepares its founding for a claim proved by the claim's own signatures, adding nothing to any log",
+	"POST /api/pairing/replace":                 "a computer with no owner yet starts the owners' ceremony that names its offered key in place of an organisation's lost machine, for an owner the organisation's log names who proves itself by its own signature; nothing changes until the owners sign",
 	"POST /api/pairing/complete":                "an unpaired computer commits the founding it prepared, only when the owner's own key log anchors it",
 	"GET /api/pairing/exchanges/{id}":           "anybody may ask what became of a founding; the answer is signed and tells only whether the machine is being founded and the identifier its published log carries",
 	"GET /api/pairing/owner-logs":               "the owner logs a machine founded on, served beside its own: each is the owner identity's own signed log, which anybody resolving that identity reads, and the machine's inception already names it",
@@ -330,12 +331,14 @@ var publicRoutes = map[string]string{
 	// A restore by an owner's approval (ADR-034 Amendment 3). Each runs only
 	// while the machine holds no identity and was told to expect a restore,
 	// and each is checked by what it carries.
-	"POST /api/restore/begin":               "whoever set up a machine told to expect a restore hands it the archive, proved by the claim token",
-	"GET /api/restore/exchanges/{id}/offer": "a restore's offer: the archive's clear header and the machine's own attested keys",
-	"GET /api/restore/exchanges/{id}":       "anybody may ask what became of a restore; the answer is signed by the machine's attested key",
-	"POST /api/restore/approve":             "the owner identity the machine was told to expect approves a restore by its own signatures",
-	"POST /api/restore/decline":             "the owner identity the machine was told to expect declines a restore by its own signatures",
-	"POST /api/restore/cancel":              "whoever set up the machine ends a restore not yet approved, proved by the claim token",
+	"POST /api/restore/begin":                             "whoever set up a machine told to expect a restore hands it the archive, proved by the claim token",
+	"GET /api/restore/exchanges/{id}/offer":               "a restore's offer: the archive's clear header and the machine's own attested keys",
+	"GET /api/restore/exchanges/{id}":                     "anybody may ask what became of a restore; the answer is signed by the machine's attested key",
+	"GET /api/restore/exchanges/{id}/rotation":            "the recovery rotation a restore holds for its owner's signature: public bytes, in an answer signed by the machine's attested key",
+	"POST /api/restore/exchanges/{id}/rotation-signature": "the owner's signature of the recovery rotation a restore holds; the bytes are the machine's own, and only the key the owner committed to makes a signature the engine records",
+	"POST /api/restore/approve":                           "the owner identity the machine was told to expect approves a restore by its own signatures",
+	"POST /api/restore/decline":                           "the owner identity the machine was told to expect declines a restore by its own signatures",
+	"POST /api/restore/cancel":                            "whoever set up the machine ends a restore not yet approved, proved by the claim token",
 }
 
 // scopedRoutes are reachable by a caller presenting capability scopes rather

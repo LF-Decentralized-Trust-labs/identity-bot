@@ -104,7 +104,10 @@ type redeemedInvite struct {
 	// which goes on after the acceptance: the other owners have still to accept
 	// and then every device signs, so it is remembered for longer.
 	ceremony bool
-	at       time.Time
+	// ceremonyID names the ownership ceremony the invitation named, as the
+	// organisation signed it into the Ask.
+	ceremonyID string
+	at         time.Time
 }
 
 // memory is how long this invite is remembered.

@@ -70,15 +70,16 @@ var (
 	// ErrNotItsDigest is an identifier that is not the digest of these bytes.
 	ErrNotItsDigest = &Refusal{"not_its_digest", "the prepared founding's identifier is not the digest of its bytes"}
 	// ErrOtherTerms is a term the founding does not state and a machine could
-	// vary: a version string other than exactly version 1 JSON, a
-	// signing or next-key threshold other than one, or a configuration trait.
+	// vary: a version string other than exactly version 1 JSON, thresholds
+	// other than a founding's (ADR-087 Amendment 6, rule 1), or a
+	// configuration trait.
 	ErrOtherTerms = &Refusal{"other_terms", "the prepared founding states terms a founding does not"}
-	// ErrWrongKey is a key list other than exactly the key the machine offered.
-	ErrWrongKey = &Refusal{"wrong_key", "the prepared founding is not on the key the machine offered"}
-	// ErrWrongNextKey is a next-key commitment other than exactly the digests
-	// the machine offered: its classical next key's, then its post-quantum
-	// one when it offered one.
-	ErrWrongNextKey = &Refusal{"wrong_next_key", "the prepared founding does not commit to the next key the machine offered"}
+	// ErrWrongKey is a key list other than exactly the key the machine offered,
+	// then the owner key this device sent.
+	ErrWrongKey = &Refusal{"wrong_key", "the prepared founding is not on the machine's key and this owner's key"}
+	// ErrWrongNextKey is a next-key commitment other than exactly this owner's
+	// next pair: its classical next key's digest, then its post-quantum one.
+	ErrWrongNextKey = &Refusal{"wrong_next_key", "the prepared founding does not commit to exactly this owner's next keys"}
 	// ErrOwnerNotExactly is an owner set other than exactly the owner identity
 	// the device expects: another owner, an additional one, or none.
 	ErrOwnerNotExactly = &Refusal{"owner_not_exactly", "the prepared founding does not name exactly the expected owner"}
@@ -126,18 +127,19 @@ type WitnessRule struct {
 
 // Expected is what the owner's device expects a prepared founding to be.
 type Expected struct {
-	// Key and NextKey are the key the machine offered and the next key it
-	// offered, as the device received them (and, on sealed hardware, as the
-	// attestation it checked covers them). Either CESR text or plain base64
-	// of the 32 bytes, as the engine takes either.
-	Key     string
-	NextKey string
-	// NextPostQuantumDigest is the digest of the post-quantum next key the
-	// machine offered, as offered: a Blake3-256 digest, CESR code E, 44
-	// characters. Empty when it offered none. A founding commits to the
-	// classical next key first and this second, as an identity founded on the
-	// device does (ADR-061, section 6).
-	NextPostQuantumDigest string
+	// Key is the key the machine offered, as the device received it (and, on
+	// sealed hardware, as the attestation it checked covers it). Either CESR
+	// text or plain base64 of the 32 bytes, as the engine takes either.
+	Key string
+	// OwnerKey is the owner key this device made for the founding and sent:
+	// the founding lists it after Key (ADR-087 Amendment 6, rules 1 to 3).
+	OwnerKey string
+	// OwnerNextDigest and OwnerNextPostQuantumDigest are this owner's next
+	// pair as the device sent it: Blake3-256 digests, CESR code E, 44
+	// characters. A founding commits to them, classical first, and to nothing
+	// else (ADR-061, section 6).
+	OwnerNextDigest            string
+	OwnerNextPostQuantumDigest string
 	// Owner is the owner identity the device minted for this founding.
 	Owner string
 	// Witnesses is the device's rule for the witnesses.
@@ -171,18 +173,23 @@ func CheckPreparedFounding(prepared []byte, want Expected) (*PreparedFounding, e
 	if err != nil {
 		return nil, fmt.Errorf("the offered key: %w", err)
 	}
-	// The one digest of a next key, as the engine commits to it when it founds.
-	next, err := iacrypto.NextKeyDigest(want.NextKey)
+	ownerKey, err := iacrypto.CanonicalVerkeyQB64(want.OwnerKey)
 	if err != nil {
-		return nil, fmt.Errorf("the offered next key: %w", err)
+		return nil, fmt.Errorf("the owner key: %w", err)
 	}
-	// The next-key digests the founding must commit to, in order.
-	nexts := []string{next}
-	if pq := want.NextPostQuantumDigest; pq != "" {
-		if _, err := keri.MatterRaw(keri.CodeBlake3_256, pq, 32); err != nil || len(pq) != 44 {
-			return nil, fmt.Errorf("the offered post-quantum next digest %q is not a Blake3-256 digest", pq)
+	// The next-key digests the founding must commit to, in order: this
+	// owner's pair and nothing else.
+	nexts := []string{want.OwnerNextDigest, want.OwnerNextPostQuantumDigest}
+	for _, d := range nexts {
+		if _, err := keri.MatterRaw(keri.CodeBlake3_256, d, 32); err != nil || len(d) != 44 {
+			return nil, fmt.Errorf("the owner's next digest %q is not a Blake3-256 digest", d)
 		}
-		nexts = append(nexts, pq)
+	}
+	if ownerKey == key {
+		return nil, errors.New("the owner key to expect is the machine's own key")
+	}
+	if nexts[0] == nexts[1] {
+		return nil, errors.New("the owner's two next digests to expect are one digest")
 	}
 	if want.Owner == "" {
 		return nil, errors.New("the owner identity to expect is not stated")
@@ -242,18 +249,25 @@ func CheckPreparedFounding(prepared []byte, want Expected) (*PreparedFounding, e
 	if keysWrittenTwiceOrEscaped(raw) {
 		return refuse(ErrNotAnEvent, "a field is written twice")
 	}
-	// Both thresholds of a founding are the count one. Anything else written
+	// A founding's thresholds are exactly these, as the engine writes them
+	// (ADR-087 Amendment 6, rule 1): the machine's key alone meets the signing
+	// threshold and the owner's key carries no signing weight, and either key
+	// of the owner's next pair meets the next threshold. Anything else written
 	// there, readable as a threshold or not, is a term a founding does not
 	// state; it is answered here, before the engine's threshold grammar is
-	// asked to read it. A signing threshold of zero would need no signature,
-	// and a next threshold of zero abandons the identity.
+	// asked to read it.
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &top); err != nil {
 		return refuse(ErrNotAnEvent, "%v", err)
 	}
-	for _, name := range []string{"kt", "nt"} {
-		if value, present := top[name]; present && string(value) != `"1"` {
-			return refuse(ErrOtherTerms, "its %s is %s, not \"1\"", name, value)
+	// Only an inception states thresholds to compare: anything else is
+	// answered as what it is, before its missing thresholds are.
+	if ilk := string(top["t"]); ilk != `"icp"` && ilk != `"dip"` {
+		return refuse(ErrNotAnInception, "it is a %s", ilk)
+	}
+	for name, want := range map[string]string{"kt": FoundingSigningThreshold, "nt": FoundingNextThreshold} {
+		if value := top[name]; string(value) != want {
+			return refuse(ErrOtherTerms, "its %s is %s, not %s", name, value, want)
 		}
 	}
 
@@ -288,26 +302,25 @@ func CheckPreparedFounding(prepared []byte, want Expected) (*PreparedFounding, e
 	}
 	m := ev.Identifier
 
-	// Exactly the offered key, alone. A machine founds on one key; a second
-	// key is a second party that could sign as M.
+	// Exactly the offered key, then this owner's key. Any other key is another
+	// party that could sign as M.
 	keys, ok := stringsOf(field["k"])
 	if !ok {
 		return refuse(ErrNotAnEvent, "its keys are not a list of strings")
 	}
-	if len(keys) != 1 || keys[0] != key {
-		return refuse(ErrWrongKey, "its keys are %v and the machine offered %s", keys, key)
+	if len(keys) != 2 || keys[0] != key || keys[1] != ownerKey {
+		return refuse(ErrWrongKey, "its keys are %v and the device expects %s then %s", keys, key, ownerKey)
 	}
 
-	// Exactly the commitments the machine offered, in order: the classical
-	// next key's digest, then the post-quantum one when one was offered. A
-	// commitment it did not offer is a key nobody vouched for that could take
-	// the identity over at its first rotation.
+	// Exactly this owner's next pair, in order: the classical next key's
+	// digest, then the post-quantum one. Any other commitment is a key this
+	// owner does not hold.
 	nextDigests, ok := stringsOf(field["n"])
 	if !ok {
 		return refuse(ErrNotAnEvent, "its next-key commitments are not a list of strings")
 	}
 	if !slices.Equal(nextDigests, nexts) {
-		return refuse(ErrWrongNextKey, "it commits to %v and the machine offered %v", nextDigests, nexts)
+		return refuse(ErrWrongNextKey, "it commits to %v and this owner's next keys are %v", nextDigests, nexts)
 	}
 
 	// No configuration trait. Each one changes what the identity may do later
@@ -411,8 +424,15 @@ func CheckPreparedFounding(prepared []byte, want Expected) (*PreparedFounding, e
 	return &PreparedFounding{Machine: m, Witnesses: witnesses, Threshold: int(threshold), Event: raw}, nil
 }
 
+// A founding's thresholds, exactly as the engine writes them (ADR-087
+// Amendment 6, rule 1).
+const (
+	FoundingSigningThreshold = `["1","0"]`
+	FoundingNextThreshold    = `["1","1"]`
+)
+
 // MaxPreparedFounding is the most bytes of a prepared founding that are read.
-// An honest founding is under 600 bytes; this leaves room for any number of
+// An honest founding is about 560 bytes; this leaves room for any number of
 // witnesses a device would accept, and is far below what would strain a phone.
 const MaxPreparedFounding = 64 << 10
 

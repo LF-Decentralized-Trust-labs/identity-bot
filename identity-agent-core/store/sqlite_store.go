@@ -276,9 +276,10 @@ func (s *SQLiteStore) GetIdentity() (*IdentityState, error) {
 	var state IdentityState
 	err := s.db.QueryRow(
 		`SELECT aid, public_key, next_key_digest, created, event_count,
-		        derivation_index, key_generation, handed_over, founding_salt FROM identity ORDER BY rowid LIMIT 1`,
+		        derivation_index, key_generation, handed_over, founding_salt, no_longer_listed
+		   FROM identity ORDER BY rowid LIMIT 1`,
 	).Scan(&state.AID, &state.PublicKey, &state.NextKeyDigest, &state.Created, &state.EventCount,
-		&state.DerivationIndex, &state.KeyGeneration, &state.HandedOver, &state.FoundingSalt)
+		&state.DerivationIndex, &state.KeyGeneration, &state.HandedOver, &state.FoundingSalt, &state.NoLongerListed)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}

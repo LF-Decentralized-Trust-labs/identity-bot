@@ -161,6 +161,7 @@ func (s *CoreServer) recoveryService() *recovery.Service {
 		s.RecoveryService.SetAsideWhatThisMachinesSeedMade = s.setAsideWhatThisMachinesSeedMade
 		s.RecoveryService.TheRestoreIsLive = func(string) {
 			s.giveUpWhatWasSetAside()
+			s.forgetTheRestoredMachinesSalt()
 			s.theRelayNoLongerWaits()
 		}
 		s.RecoveryService.TheRestoreWasPutBack = func(string) {
@@ -212,7 +213,7 @@ func (s *CoreServer) handleRecoveryVerify(w http.ResponseWriter, r *http.Request
 
 	result, err := s.recoveryService().Verify(req)
 	if err != nil {
-		writeRefused(w, http.StatusUnprocessableEntity, "Verify failed", err)
+		writeRefused(w, statusForAWordsRestoreRefused(err), "Verify failed", err)
 		return
 	}
 	jsonreply.Write(w, http.StatusOK, result)
@@ -237,7 +238,7 @@ func (s *CoreServer) handleRecoveryStart(w http.ResponseWriter, r *http.Request)
 
 	sess, err := s.recoveryService().Start(req)
 	if err != nil {
-		writeRefused(w, http.StatusUnprocessableEntity, "Start failed", err)
+		writeRefused(w, statusForAWordsRestoreRefused(err), "Start failed", err)
 		return
 	}
 	jsonreply.Write(w, http.StatusCreated, sess)
@@ -306,6 +307,10 @@ func (s *CoreServer) handleRecoveryRotation(w http.ResponseWriter, r *http.Reque
 		rotated, err := s.rotateCarryingTheCommitment(req.Name, req.NewPublicKey, req.NewNextPublicKey)
 		if errors.Is(err, errKeyElsewhere) {
 			writeKeyNotHeldHere(w)
+			return
+		}
+		if errors.Is(err, errTheOwnersNameTheMachinesKey) {
+			writeTheOwnersNameTheMachinesKey(w)
 			return
 		}
 		if refuseIfTheSeedDoesNotMakeTheKey(w, err) {
@@ -409,6 +414,7 @@ func (s *CoreServer) handleRecoveryActivate(w http.ResponseWriter, r *http.Reque
 		var owned *recovery.ErrOwnershipChangedSinceBackup
 		var cannot *recovery.ErrRestoreCannotFinish
 		var keysMoved *recovery.ErrKeysMovedSinceBackup
+		var theOwners *recovery.ErrTheOwnersMustSign
 		switch {
 		case errors.As(err, &owned):
 			jsonreply.Write(w, status, map[string]any{"error": "Ownership changed after this backup",
@@ -421,6 +427,10 @@ func (s *CoreServer) handleRecoveryActivate(w http.ResponseWriter, r *http.Reque
 		case errors.As(err, &cannot):
 			jsonreply.Write(w, status, map[string]any{"error": "This restore cannot finish here",
 				"details": err.Error(), "cannot_finish": cannot.WaitingForWitnesses})
+			return
+		case errors.As(err, &theOwners):
+			jsonreply.Write(w, status, map[string]any{"error": "The owners must sign this restore's rotation",
+				"code": theOwners.Code, "details": err.Error()})
 			return
 		}
 		writeRefused(w, status, title, err)
@@ -856,6 +866,17 @@ func (s *CoreServer) handleRecoveryListSessions(w http.ResponseWriter, r *http.R
 	})
 }
 
+// statusForAWordsRestoreRefused is the status a refused check or start of a
+// restore by the words answers: 409 where the words do not restore this at
+// all, because the device is a machine or the identity has owners, whose
+// restore an owner approves instead; 422 for any other refusal.
+func statusForAWordsRestoreRefused(err error) int {
+	if recovery.RefusalCode(err) == recovery.CodeTheOwnersApproveThisRestore {
+		return http.StatusConflict
+	}
+	return http.StatusUnprocessableEntity
+}
+
 // statusForActivateError says which refusal this is.
 //
 // Lifted out of the handler so it can be tested, and so the two cannot drift.
@@ -881,7 +902,7 @@ func statusForActivateError(err error) int {
 	// seed does not make its identity's key. Each has its code.
 	switch recovery.RefusalCode(err) {
 	case recovery.CodeNotOnThisKindOfDevice, recovery.CodeADifferentSeedIsHeld, recovery.CodeSeedDoesNotMakeThisKey,
-		recovery.CodeAnotherIdentityIsHeld, recovery.CodeTheWordsHeldDoNotMakeThisSeed:
+		recovery.CodeAnotherIdentityIsHeld, recovery.CodeTheWordsHeldDoNotMakeThisSeed, recovery.CodeTheOwnersApproveThisRestore:
 		return http.StatusConflict
 	}
 	switch err.(type) {
@@ -894,7 +915,7 @@ func statusForActivateError(err error) int {
 	case *recovery.ErrNotAuthenticated:
 		return http.StatusForbidden
 	case *recovery.ErrDuplicitousHistory, *recovery.ErrOwnershipChangedSinceBackup, *recovery.ErrRestoreCannotFinish,
-		*recovery.ErrKeysMovedSinceBackup:
+		*recovery.ErrKeysMovedSinceBackup, *recovery.ErrTheOwnersMustSign:
 		return http.StatusConflict
 	case *recovery.ErrWaitingForWitnesses:
 		return http.StatusServiceUnavailable
@@ -1139,7 +1160,7 @@ func (s *CoreServer) commitRecoveryRotation(w http.ResponseWriter, req recovery.
 			"d": res.SAID, "signed": res.Signed, "keys": res.Keys, "expires": res.Expires.UTC().Format(time.RFC3339)})
 		return recovery.RotationResult{}, false
 	}
-	return recovery.RotationResult{AID: own.AID, NewPublicKey: ev.Keys[0], SequenceNumber: res.SN}, true
+	return recovery.RotationResult{AID: own.AID, NewPublicKey: drivers.SigningKeyOfRaw(raw), SequenceNumber: res.SN}, true
 }
 
 // rotateTheRestoredIdentity makes the recovery rotation of the identity a
@@ -1148,13 +1169,22 @@ func (s *CoreServer) commitRecoveryRotation(w http.ResponseWriter, req recovery.
 // event committed to is derived from the restored root seed and revealed, a
 // fresh pair is committed to with the post-quantum commitment, and the
 // rotation is recorded and sent to the witnesses as every rotation this
-// Identity Agent makes of its own identity is (recordOwnRotation).
-func (s *CoreServer) rotateTheRestoredIdentity(aid string) (*recovery.RotationResult, error) {
+// Identity Agent makes of its own identity is (recordOwnRotation). An
+// organisation whose owners name its keys is rotated as they name it
+// (aRecoveryRotationTheOwnersName).
+func (s *CoreServer) rotateTheRestoredIdentity(aid string, with recovery.RotateWith) (*recovery.RotationResult, error) {
 	if s.KeriDriver == nil {
 		return nil, fmt.Errorf("this Identity Agent has no KERI engine to rotate with")
 	}
 	if err := s.reloadIdentityIntoDriver(); err != nil {
 		return nil, fmt.Errorf("the restored key log could not be handed to the engine: %w", err)
+	}
+	// An organisation whose owners name its keys is rotated by them, with
+	// the machine's new key (ADR-087 Amendment 6, rule 9).
+	if kel, err := s.KeriDriver.GetKel(aid); err == nil && kel != nil {
+		if owners, ok := ownersWhoNameTheMachinesKey(kel.KEL); ok {
+			return s.aRecoveryRotationTheOwnersName(aid, owners, with)
+		}
 	}
 	if s.keyIsElsewhere() {
 		return nil, recovery.ErrKeyHeldElsewhere
@@ -1250,7 +1280,15 @@ func (s *CoreServer) handleRecoveryAbandon(w http.ResponseWriter, r *http.Reques
 	if sess, gerr := s.recoveryService().GetSession(id); gerr == nil {
 		abandoned = sess.IdentityAID
 	}
-	err := s.recoveryService().Abandon(id)
+	// The restore and the owners' ceremony it opened are abandoned in one
+	// step, under the ceremony's lock, so no rotation completes for a restore
+	// that is then put back, and a refused abandon leaves the ceremony as it
+	// was.
+	why, err := s.abandonTheRestoreAndItsCeremony(id)
+	if why != "" {
+		writeError(w, http.StatusConflict, "Cannot abandon this restore", why)
+		return
+	}
 	var cannot *recovery.ErrCannotAbandon
 	switch {
 	case err == nil:
@@ -1259,6 +1297,8 @@ func (s *CoreServer) handleRecoveryAbandon(w http.ResponseWriter, r *http.Reques
 		if e, ok := s.KeriDriver.(interface{ Forget(aid string) }); ok && abandoned != "" {
 			e.Forget(abandoned)
 		}
+		// The salt of the key the restore named for this machine goes.
+		s.forgetTheRestoredMachinesSalt()
 		jsonreply.Write(w, http.StatusOK, map[string]any{"abandoned": true})
 	case errors.As(err, &cannot):
 		writeError(w, http.StatusConflict, "Cannot abandon this restore", err.Error())

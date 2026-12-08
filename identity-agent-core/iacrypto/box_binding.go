@@ -78,12 +78,12 @@ func BoxKeyBindingForEvent(event map[string]interface{}) (string, error) {
 	return BoxKeyBinding(x, kem)
 }
 
-// The label says V3 because the covered set changed, and a value computed one
-// way must never verify against a value computed another. V3 adds the digest
-// of the post-quantum next key the founding commits to (ADR-087 Amendment 1
-// item 5), after the next key. There is no path for an earlier label: a
-// machine and an owner's device update together, and a compatibility route
-// would keep for ever an offer whose post-quantum commitment is unvouched.
+// The label says V4 because the covered set changed, and a value computed one
+// way must never verify against a value computed another. V4 covers the key
+// the founding is signed with and the backup signing key. A founding's next
+// keys are its owner's, made on the owner's device, so the machine offers
+// none. There is no path for an earlier label: a machine and an owner's device
+// update together.
 //
 // PairingOfferBinding is what a machine's hardware vouches for while it is
 // being adopted.
@@ -95,16 +95,12 @@ func BoxKeyBindingForEvent(event map[string]interface{}) (string, error) {
 // those keys and the anchor the owner writes covers somebody else's machine,
 // permanently, in a log third parties read and find correct.
 //
-// So the report covers the key, the next key, the digest of the post-quantum
-// next key and the backup signing key, each preceded by its length in four
-// bytes, big-endian, after the label, and the owner's device recomputes this
-// from what arrived before signing anything.
-func PairingOfferBinding(publicKey, nextPublicKey, nextPostQuantumDigest, backupSigningKey string) (string, error) {
-	if publicKey == "" || nextPublicKey == "" {
-		return "", fmt.Errorf("an offer must carry both a key and its successor")
-	}
-	if nextPostQuantumDigest == "" {
-		return "", fmt.Errorf("an offer must carry the digest of its post-quantum next key")
+// So the report covers the key and the backup signing key, each preceded by
+// its length in four bytes, big-endian, after the label, and the owner's
+// device recomputes this from what arrived before signing anything.
+func PairingOfferBinding(publicKey, backupSigningKey string) (string, error) {
+	if publicKey == "" {
+		return "", fmt.Errorf("an offer must carry the key it would be founded with")
 	}
 	if backupSigningKey == "" {
 		// Not optional, and this is the reason it is not.
@@ -114,12 +110,12 @@ func PairingOfferBinding(publicKey, nextPublicKey, nextPostQuantumDigest, backup
 		// records the substitute as their machine's, and every backup the
 		// substituter forges afterwards verifies as that machine's own work —
 		// permanently, with the check saying yes. An offer that leaves it out
-		// is therefore refused rather than covered for two keys out of three.
+		// is therefore refused rather than covered for one key out of two.
 		return "", fmt.Errorf("an offer must carry the key its backups are signed with")
 	}
 	h := blake3.New()
-	_, _ = h.Write([]byte("IA-BOX-OFFER-V3"))
-	for _, k := range []string{publicKey, nextPublicKey, nextPostQuantumDigest, backupSigningKey} {
+	_, _ = h.Write([]byte("IA-BOX-OFFER-V4"))
+	for _, k := range []string{publicKey, backupSigningKey} {
 		var n [4]byte
 		n[0] = byte(len(k) >> 24)
 		n[1] = byte(len(k) >> 16)

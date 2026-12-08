@@ -14,6 +14,8 @@
 **Amended:** 2026-12-01 — Amendment 8: a restore by an owner's approval goes live: what the machine does after its checks, what it does not answer until then, what the owner's device believes, and the limits of the whole exchange, each with its kind (see "Amendment 8, 2026-12-01: a restore by approval goes live, and its limits" at the end)
 **Amended:** 2026-12-01 — Amendment 9: a device with no owner whose root seed is not the one a recovery phrase produces writes a backup only that device opens, and says so; a seed a device made for itself gives way to the phrase's while nothing depends on it (see "Amendment 9, 2026-12-01: a root device whose seed is its own" at the end)
 **Amended:** 2026-12-01 — Amendment 10: a root seed reaches a device by one of three acts and nothing else makes or replaces one; the core is told what kind of device it runs on before it starts; an identity is first recorded only where the stored seed makes its key; what a backup status may say depends on the kind of device, and a backup only its writer could open is not written. It supersedes parts of Amendment 9 (see "Amendment 10, 2026-12-01: where a root seed may come from, and where an identity may be recorded" at the end)
+**Amended:** 2026-12-05 — Amendment 11: an owner's key is found from bytes in the archive, not by a search (see "Amendment 11, 2026-12-05: an owner's key is found from bytes in the archive, not by a search" at the end)
+**Amended:** 2026-12-07 — Amendment 12: an organisation's recovery rotation is signed by its owners; a machine takes no restore by recovery words, only by its owners' approval; a restore by approval waits for the owner's device to sign; a machine is recorded where its seed makes the key an organisation's establishment event lists first; a waiting machine may take a lost machine's place; a restored machine makes its new key through a salt of its own, which the machine it replaces cannot make; an owner's device signs a new machine key only as somebody with standing proposed it (see "Amendment 12, 2026-12-07: an organisation's owners sign its restore" at the end)
 
 ## Context
 
@@ -541,7 +543,9 @@ Each limit says which kind it is: a known fix not built yet, accepted by design,
     the key engine, it is refused where the owners' commitments must also be opened, and is added,
     dropping the owners' keys from the key state, where the machine's commitment alone meets the next
     threshold. *Known fix, not built:* the recovery rotation is prepared on the machine and co-signed
-    by the owners through prepare and commit, as the ceremony that added them was.
+    by the owners through prepare and commit, as the ceremony that added them was. *Closed by
+    Amendment 12* (decisions 4 and 9): an organisation's recovery rotation is signed by its owners,
+    and `more_than_one_key` is no longer given for an organisation's shape.
 19. **A finished restore whose machine no longer holds what live announces stays `restoring`.**
     Where the machine does not hold the identity, its key, or the rotation from the approved tip once
     nothing is left to put back, it answers as nobody and is neither live nor refused, and only
@@ -668,7 +672,7 @@ elsewhere, and it cannot tell which it is.
 | Kind | Declared by | What it may do |
 |---|---|---|
 | A person's device | The phone entry point declares it itself. A desktop front end sets `IDENTITY_AGENT_DEVICE_KIND=persons-device`. | Take act 1. It never makes a seed, and makes no key before its identity is recorded other than its founding's own. Its relay starts once its identity is recorded. It refuses the two routes that offer a machine to be owned. |
-| A machine that waits to be owned | `IDENTITY_AGENT_DEVICE_KIND=machine`. | Act 2 at its first start, then act 3 if it is restored onto. It enrols at its relay and answers the offer routes before it has an identity. It refuses act 1. |
+| A machine that waits to be owned | `IDENTITY_AGENT_DEVICE_KIND=machine`. | Act 2 at its first start, then act 3 if it is restored onto. It enrols at its relay and answers the offer routes before it has an identity. With its own seed it may instead take the place of an organisation's lost machine, where the organisation's owners list the key it offered (Amendment 12). It refuses act 1. |
 | A front end only | `IDENTITY_AGENT_DEVICE_KIND=front-end`. It is also what a core is when nothing was declared and it holds nothing. | No seed, and no founding. It refuses the two offer routes too. |
 
 A core that holds a root seed or an identity and was told no kind does not serve, and says the
@@ -972,3 +976,177 @@ kept for it. An Identity Agent founded before this amendment is founded again.
 
 A restore from the words alone costs one derivation per sealed slot that carries bytes, and nothing
 is searched.
+
+## Amendment 12, 2026-12-07: an organisation's owners sign its restore
+
+### Context
+
+An organisation's owners, and they alone, change its keys (ADR-087 Amendment 6). Its machine's key
+signs daily work and commits to no next key, and every establishment event lists the machine's key
+first, then one key per owner, and commits only to the owners' next pairs. A restore ends in a
+recovery rotation, so for an organisation that rotation is the owners' to sign. What follows
+applies to an identity whose newest establishment event has that shape. Any other identity is
+restored as before.
+
+### Decision
+
+**1. The recovery rotation.** It lists the restored machine's new key first, then each owner's key,
+and names the owners again in the same order. Its next keys are the owners' pairs alone. The owner
+who restores reveals the key their pair committed to and commits a new pair. Every other owner is
+carried forward with the key and pair the log lists for them (ADR-087 Amendment 6). The machine
+signs at index 0 with its new key, and the owner at their own place.
+
+**2. An owner who meets the owners' threshold alone restores alone; otherwise several owners
+restore together.** Where the approving owner meets the threshold alone, the recovery rotation is
+made as decision 1 says. Where the threshold needs other owners as well, the approval names no owner
+key, and the restore imports the archive as any restore by approval does. At the rotation step the
+restored machine makes no rotation. It names its new key (made as decision 10 says), the
+newest establishment event, and a ceremony, and answers them to the approving owner's device with
+the key's attestation. That device checks the attestation was made beside the key the owner approved
+and that the event is the newest the witnesses hold. It then signs, as the owner identity, an
+opening that names the restore, the identifier, the event, the ceremony, the new machine key and its
+attestation, and expires with the restore's own 24-hour bound (`role` `open_restore_ceremony`, in
+the one form); past that, no machine or device relies on it. Only with that opening, signed by the
+approving owner, does the machine open the ordinary owners' ceremony under the name the opening
+gives, inviting every owner the log names (`not_the_approvers_opening` otherwise). Owners accept and
+sign through the ceremony routes, and each owner who reveals a key binds it as in any ceremony.
+Owners who take no part are carried forward. The machine signs last. The ceremony's terms carry the
+opening, and every owner's device signs the new machine key only where the opening names that key,
+that attestation, that ceremony and that organisation, and is signed by an owner the organisation's
+log names: it checks the key against the approving owner's word, never the machine's alone. One
+rotation per establishment event and abandoning an earlier one work as in every ceremony. The
+restore waits for the ceremony within its own 24-hour bound; a restore that ends without it,
+refused, expired or abandoned, abandons the ceremony
+(`TestATwoOfThreeOrganisationIsRestoredByTwoOwnersApprovals`,
+`TestARestoresCeremonyIsOpenedOnlyByTheApprovingOwner`,
+`TestEveryOwnersDeviceChecksTheNewMachineKeyAgainstTheOpening`). An approval by an identity the
+log does not name is refused `not_owned` and opens nothing
+(`TestANonOwnersApprovalOfATwoOfThreeOrganisationRestoresNothing`), and nobody the log does not
+name accepts an owner's invitation (`TestANonOwnerCannotAcceptARestoresCeremonyInvitation`).
+
+**3. An organisation is restored only by its owners' approval.** A machine takes no restore by
+anybody's recovery words: `POST /api/recovery/verify`, `POST /api/recovery/start` and
+`POST /api/recovery/sessions/{id}/activate` answer 409 with `code`
+`the_owners_approve_this_restore` on a machine, before they open anything, so no owner's words, and
+no key they make, ever reach it (`TestAMachineTakesNoOwnersWordsAndKeepsNothingTheyMake`). The
+owner approves from their own device instead (decision 4), which keeps their key there. A person's
+device, which is restored by its person's words, refuses the same way an archive that carries a
+machine's own root seed, or whose key log names owners in any establishment event
+(`TestARestoreIsRefusedOnAKindOfDeviceThatDoesNotTakeItsSeed`). Recovery words restore only their
+own person's identity.
+
+**4. A restore by an owner's approval.** The approval (Amendment 6) also names the owner's part of
+the rotation: `owner_key`, the owner key of the generation the log committed to, and
+`owner_next_digest` and `owner_next_post_quantum_digest`, the digests of the owner's next pair. All
+three or none; a check run, which makes no rotation, carries none. A restore that goes live without
+them, or whose `owner_key` does not open the digest the owner committed to, is refused
+(`owner_key_not_committed`). After its checks and the import, the machine prepares the rotation,
+signs it with its new key, holds it, and answers the state `awaiting_owners`:
+
+- `GET /api/restore/exchanges/{id}/rotation?nonce=<fresh>` answers the rotation's bytes in an
+  answer signed by the key the restore's offer was attested with, as every answer about the
+  exchange is: `{"event_b64","exchange_id","machine_offer","nonce","role"}`, role
+  `restore_rotation`. `machine_offer` is the machine's attestation of the new key beside that same
+  attested key, so the hardware the owner approved is the hardware that vouches for the new key.
+- `POST /api/restore/exchanges/{id}/rotation-signature` gives the machine the owner's signature at
+  its place. The machine records the rotation only where that signature verifies under `owner_key`
+  and opens the digest the owner committed to; otherwise it answers 422 `signature_invalid` and
+  nothing changes.
+
+The owner's device signs by itself while it follows the restore, or when next asked the outcome
+(`POST /api/restore/device/outcome`, which answers `awaiting_owners`, with `waiting` while its
+signature has not gone through). It signs only a rotation ADR-087 Amendment 6's rule 6 allows, made
+from the tip of the log it reads from the witnesses, and only with an attestation of the new key
+made beside the key the restore it approved was attested with. A rotation the owner's device has
+not signed 24 hours after it was held ends the restore (`owner_did_not_sign`), and what it wrote is
+put back. Until it is signed and receipted the machine answers as nobody, as Amendment 8 says.
+
+**5. The machine's own recovery routes** do not make an organisation's recovery rotation:
+`POST /api/recovery/sessions/{id}/rotation` answers 409 `owners_name_the_machines_key`.
+
+**6. What the witnesses hold beyond the backup.** Every establishment event of an organisation names
+its owners again (ADR-087 Amendment 6, rule 7). So Amendment 4's stop "where ownership changed after
+the backup" refuses a restore only where an establishment event after the backup names other owners
+than the backup's, or the same owners in another order (`ownership_changed`). One that lists no key
+the archive's seed makes, signed by the owners, is the owners moving the keys away from that seed: a
+change since the backup, refused as such, not duplicity.
+
+**7. Where an identity is recorded (Amendment 10, decision 3) gains a third case.** On a machine, the
+stored seed makes the key the newest establishment event lists first; that event gives that key
+`"1"` and every other key `"0"`, written as the engine writes it; and it commits to none of the
+keys the seed makes. That is an organisation's shape: the machine signs as the identity, and its
+owners alone change its keys. A machine founded by the exchange, restored, or taking the place of a
+lost machine is recorded through this case.
+
+**8. A machine that waits to be owned may take a lost machine's place.** Where an organisation's
+machine is lost with no backup, its owners' rotation names the key a waiting machine offered, and
+that machine records the identity through decision 7 with its own seed (ADR-087 Amendment 6). It
+takes no archive and keeps no data of the lost machine's.
+
+**9. Amendment 8 is amended.** "Any single owner restores" now reads: an owner who meets the owners'
+threshold alone restores (decision 2). A key state of several keys is refused
+(`more_than_one_key`) only where it is not an organisation's shape.
+
+**10. The restored machine's new key is one the machine it replaces cannot make.** The archive
+brings the restored machine the root seed and the identity's key path, which the old machine holds
+too, so a key made from them alone, at any generation, is one the old machine can also make. Then
+the old machine, if it is still running, finds its own key in the recovery rotation and never stops
+signing (ADR-087 Amendment 6, rule 10). So the restored machine makes 32 random bytes of its own,
+a salt, the first time it names its new key, and makes that key, and every own key after it,
+through that salt in place of the archive's, at the same index and the generation after the one
+in force. The salt is held sealed under the machine's
+gate until the restore is live, and is never carried in a backup; from the recovery rotation on,
+the identity's record keeps it in place of the archive's salt, and that record is the only place
+its salt and its generation change, together and by one. A restore that ends refused keeps the
+salt, so that the same restore begun again takes a recovery rotation its witnesses already hold;
+one that goes live drops the held copy. An owner may abandon a restore only before its recovery
+rotation is made, and the held copy then goes; once the rotation is made, the abandon is refused
+and the restore goes on to go live, since the witnesses may already hold a key only that salt
+makes. This holds for an owner who restores alone and for the owners' ceremony alike
+(`TestTheOldMachineStopsOnceTheOrganisationIsRestoredElsewhere`,
+`TestATwoOfThreeOrganisationIsRestoredByTwoOwnersApprovals`,
+`TestAnOwnerCannotAbandonARestoreOnceItsRotationIsPublished`).
+
+The archive's seed still makes everything else the identity holds: its data, and its
+relationships, the pairwise identifiers and the messaging keys (see Limits). The old machine
+cannot read a later archive, because an owned machine's archive is sealed to its owners alone.
+
+**11. An owner's device signs a new machine key only as somebody with standing proposed it.** A
+rotation that lists a machine key other than the one in force is signed by an owner's device only
+where the ceremony's terms show one of these (ADR-087 Amendment 6, rule 9): the machine key in
+force signed the proposal of that key for this ceremony (a routine change of the machine's key;
+that shows the signer holds the key in force, which an owner who can open the machine's backup
+also does, a limit ADR-087 Amendment 6 states); the approving owner's opening of a restore names
+it (decision 2); or an owner the log names signed the request for a replacement naming it, for
+this ceremony and while it has not expired (decision 8). Anything else is refused
+(`machine_key_not_proposed`), whatever the terms call the change, so leaving the opening out of a
+restore's terms does not make it a routine change. The opening counts only until the restore's own
+24-hour bound from when it was made (`expires_at`); past it, no machine opens a ceremony on it and
+no device signs for it (`not_the_approvers_opening`).
+
+### Limits
+
+Each says which kind it is.
+
+- **A restore by approval waits up to 24 hours for the owner's device,** with the identity imported
+  and the machine answering as nobody. *Accepted by design:* it is bounded, and ends refused and put
+  back.
+- **The new machine key is the restored machine's to name.** The owner's device cannot check that
+  the restored machine's salt makes it, only that sealed hardware running accepted code holds it
+  and that the approving owner's opening names it. *Accepted by design:* the key must sign the
+  rotation, and the attestation is made beside the key the owner approved.
+- **The old machine still makes the restored identity's relationships.** The pairwise identifiers
+  and the messaging keys come from the archive's seed (decision 10), so a machine that was replaced
+  and still runs can still make them, and can make the same rotations of them: each pairwise
+  identifier's next key comes from that seed too, so the two machines race, and whichever rotates
+  first stands while the other's rotation is duplicity. *Not built yet:* move them to keys made
+  through the restored machine's salt as well, rotating each relationship on to them as part of
+  the restore, before it is live.
+- **The restored machine's salt is kept in the identity's record, not sealed like the root seed.**
+  It is held sealed only until the restore is live. *Not built yet:* seal it in the record
+  as the root seed is sealed, so a copy of the database alone does not hold it.
+
+### Consequences
+
+An organisation's restore needs its owner, as every change of its keys does. A front end shows
+`awaiting_owners` as waiting for the owner's device to sign, not as a failure.

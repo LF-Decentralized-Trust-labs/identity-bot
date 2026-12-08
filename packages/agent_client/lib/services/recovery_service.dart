@@ -128,6 +128,141 @@ class RecoveryCannotFinish implements Exception {
   String toString() => why.reason;
 }
 
+/// A restore of an organisation whose owners name its keys, refused because
+/// the owners named cannot sign its recovery rotation as asked. The owners
+/// alone change an organisation's keys: a restore's recovery rotation is
+/// signed by the approving owner where they meet the owners' threshold
+/// alone, and otherwise made by the owners' ceremony the approving owner
+/// opens. [code] says which refusal it is:
+///  - [notAnOwner]: the request comes from an identity the organisation's
+///    log does not name as an owner;
+///  - [otherOwnersMustSign]: the approver is not an owner the organisation's
+///    log names, so it neither signs the rotation nor opens a ceremony;
+///  - [ownerKeyNotCommitted]: an owner's approval names a key, or a new pair,
+///    the organisation's log did not commit to.
+class RecoveryRefusedTheOwnersMustSign implements Exception {
+  static const notAnOwner = 'not_an_owner';
+  static const otherOwnersMustSign = 'other_owners_must_sign';
+  static const ownerKeyNotCommitted = 'owner_key_not_committed';
+  static const codes = {notAnOwner, otherOwnersMustSign, ownerKeyNotCommitted};
+
+  final String code;
+  final String reason;
+  RecoveryRefusedTheOwnersMustSign(this.code, this.reason);
+  @override
+  String toString() => reason;
+}
+
+/// A restore by a recovery phrase refused because the identity is restored
+/// only by its owners' approval: a machine answers this to verify, start and
+/// activate before it opens anything, and a person's device answers it for an
+/// archive of a machine or of an identity whose key log names owners. The
+/// restore is made from an owner's device instead.
+class RecoveryRefusedTheOwnersApproveThisRestore implements Exception {
+  static const code = 'the_owners_approve_this_restore';
+
+  final String reason;
+  RecoveryRefusedTheOwnersApproveThisRestore(this.reason);
+
+  /// Throws it where [resp] is that refusal.
+  static void throwIfRefused(http.Response resp) {
+    try {
+      final body = jsonDecode(resp.body);
+      if (body is Map && body['code'] == code) {
+        throw RecoveryRefusedTheOwnersApproveThisRestore(
+            '${body['details'] ?? body['error'] ?? code}');
+      }
+    } on FormatException {
+      return;
+    }
+  }
+
+  @override
+  String toString() => reason;
+}
+
+/// An owner of the organisation a restore's ceremony is for, with the
+/// invitation the approving owner's device hands them: each owner accepts it
+/// on their own device and signs the restore's rotation there.
+class RestoreInvitation {
+  final String ownerAid;
+  final String name;
+  final String inviteUrl;
+  const RestoreInvitation(
+      {required this.ownerAid, required this.name, required this.inviteUrl});
+
+  factory RestoreInvitation.fromJson(Map<String, dynamic> json) =>
+      RestoreInvitation(
+        ownerAid: (json['owner_aid'] ?? '').toString(),
+        name: (json['name'] ?? '').toString(),
+        inviteUrl: (json['invite_url'] ?? '').toString(),
+      );
+}
+
+/// What became of a restore this device approved, as the restored machine
+/// answered it and this device's own Identity Agent checked it.
+class RestoreOutcome {
+  /// The restore's state: awaiting_owners, restoring, passed, live, refused
+  /// or expired.
+  final String state;
+
+  /// Why it was refused or expired, else empty.
+  final String code;
+
+  /// The owners' ceremony this device opened for the restore's rotation,
+  /// where the approving owner does not meet the owners' threshold alone,
+  /// else empty; and each owner's invitation into it, to hand to them.
+  final String ceremonyId;
+  final List<RestoreInvitation> invitations;
+
+  /// What the restore still waits for, in this device's words, else empty.
+  final String waiting;
+
+  /// The kind of refusal of this device's signature, where it said:
+  /// `another_rotation_signed_from_this_event` offers its person to abandon
+  /// the earlier rotation.
+  final String refusalCode;
+
+  const RestoreOutcome({
+    required this.state,
+    this.code = '',
+    this.ceremonyId = '',
+    this.invitations = const [],
+    this.waiting = '',
+    this.refusalCode = '',
+  });
+
+  factory RestoreOutcome.fromJson(Map<String, dynamic> json) => RestoreOutcome(
+        state: (json['state'] ?? '').toString(),
+        code: (json['code'] ?? '').toString(),
+        ceremonyId: (json['ceremony_id'] ?? '').toString(),
+        invitations: [
+          for (final i in (json['invitations'] as List? ?? const []))
+            if (i is Map)
+              RestoreInvitation.fromJson(Map<String, dynamic>.from(i))
+        ],
+        waiting: (json['waiting'] ?? '').toString(),
+        refusalCode: (json['refusal_code'] ?? '').toString(),
+      );
+}
+
+/// A recovery rotation this machine made and signed, held for the
+/// organisation's owner to sign from their own device: a restore by an
+/// owner's approval of an organisation whose owners name its keys goes live
+/// only once the owner's device has checked that rotation and signed it.
+class RecoveryAwaitingOwners {
+  /// The rotation's bytes, in standard base64, and its digest.
+  final String eventB64;
+  final String digest;
+  const RecoveryAwaitingOwners({required this.eventB64, required this.digest});
+
+  factory RecoveryAwaitingOwners.fromJson(Map<String, dynamic> json) =>
+      RecoveryAwaitingOwners(
+        eventB64: (json['event_b64'] ?? '').toString(),
+        digest: (json['d'] ?? '').toString(),
+      );
+}
+
 /// A restore refused because the identity's ownership changed after the
 /// backup was made: its key log names owners again at [at]. A newer backup is
 /// what restores it.
@@ -284,6 +419,13 @@ class RecoverySession {
   /// What the witnesses held beyond the backup, once installed.
   final WitnessedBeyondBackup? witnessedBeyondBackup;
 
+  /// While the restore waits for the organisation's owner to sign its
+  /// recovery rotation from their own device, the rotation held; null
+  /// otherwise.
+  final RecoveryAwaitingOwners? awaitingOwners;
+
+  bool get isAwaitingOwners => awaitingOwners != null;
+
   RecoverySession({
     required this.id,
     required this.state,
@@ -302,6 +444,7 @@ class RecoverySession {
     this.waitingFor,
     this.duplicity,
     this.witnessedBeyondBackup,
+    this.awaitingOwners,
   });
 
   factory RecoverySession.fromJson(Map<String, dynamic> json) {
@@ -336,6 +479,10 @@ class RecoverySession {
               ? WitnessedBeyondBackup.fromJson(
                   json['witnessed_beyond_backup'] as Map<String, dynamic>)
               : null,
+      awaitingOwners: json['awaiting_owners'] is Map<String, dynamic>
+          ? RecoveryAwaitingOwners.fromJson(
+              json['awaiting_owners'] as Map<String, dynamic>)
+          : null,
     );
   }
 }
@@ -497,6 +644,7 @@ class RecoveryService {
       }),
     );
     if (resp.statusCode != 200) {
+      RecoveryRefusedTheOwnersApproveThisRestore.throwIfRefused(resp);
       throw Exception(_errorMessage(resp));
     }
     return RecoveryVerifyResult.fromJson(
@@ -526,6 +674,7 @@ class RecoveryService {
       }),
     );
     if (resp.statusCode != 201) {
+      RecoveryRefusedTheOwnersApproveThisRestore.throwIfRefused(resp);
       throw Exception(_errorMessage(resp));
     }
     return RecoverySession.fromJson(
@@ -561,7 +710,31 @@ class RecoveryService {
     // anything is written, and that answer must reach a screen as itself
     // rather than as a bare failure.
     RootSeedRefused.throwIfRefused(resp);
+    RecoveryRefusedTheOwnersApproveThisRestore.throwIfRefused(resp);
     throw _activationRefusal(resp);
+  }
+
+  /// Asks what became of the restore this device approved, [exchangeId].
+  /// Where the restore waits for the owners, this device's own Identity
+  /// Agent signs its rotation, or opens the owners' ceremony that makes it
+  /// and answers each owner's invitation ([RestoreOutcome.invitations]).
+  /// [abandonEarlier] is the person's confirmation that a different rotation
+  /// this device signed from the same event was never finished.
+  Future<RestoreOutcome> restoreOutcome(String exchangeId,
+      {bool abandonEarlier = false}) async {
+    final resp = await _client.post(
+      Uri.parse('$baseUrl/api/restore/device/outcome'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'exchange_id': exchangeId,
+        if (abandonEarlier) 'abandon_earlier': true,
+      }),
+    );
+    if (resp.statusCode != 200) {
+      throw Exception(_errorMessage(resp));
+    }
+    return RestoreOutcome.fromJson(
+        jsonDecode(resp.body) as Map<String, dynamic>);
   }
 
   /// Abandons a restore that began and cannot finish, putting back what it
@@ -592,6 +765,11 @@ class RecoveryService {
         final o = body['ownership_changed'] as Map<String, dynamic>;
         return RecoveryRefusedOwnershipChanged(
             at: o['at'] ?? 0, digest: (o['digest'] ?? '').toString());
+      }
+      final code = '${body['code'] ?? ''}';
+      if (RecoveryRefusedTheOwnersMustSign.codes.contains(code)) {
+        return RecoveryRefusedTheOwnersMustSign(
+            code, '${body['details'] ?? body['error'] ?? code}');
       }
     } catch (_) {}
     return Exception(_errorMessage(resp));

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +15,8 @@ import (
 	"identity-agent-core/internal/boundedread"
 	"identity-agent-core/login"
 	"identity-agent-core/secureenclave"
+
+	keri "github.com/grapeid/keri-go"
 )
 
 // t = 4 -> sign_org. During organisation creation, an individual's PERSONAL Identity
@@ -38,6 +41,9 @@ type signerPayload struct {
 	// real business rather than a stand-in. It rides here in the Ask body, which
 	// is fetched over the tunnel, and never in the scanned code.
 	OrgLogo string `json:"org_logo,omitempty"`
+	// CeremonyID names the ownership ceremony an invitation into one belongs
+	// to, as the organisation signed it into the Ask.
+	CeremonyID string `json:"ceremony_id,omitempty"`
 }
 
 // namesNoOrganisation is whether the Ask names no organisation at all: no
@@ -121,10 +127,6 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 	if p.namesNoOrganisation() {
 		return s.redeemAFoundingInvite(ctx, p)
 	}
-	if s.loginHandler == nil {
-		return nil, fmt.Errorf("signer_org requires the login engine to derive the organisation relationship")
-	}
-
 	// 1) Establish the org as a professional-tier contact (hardwired, no ceremony).
 	if p.OrgOOBI != "" {
 		if contact, _, cerr := s.EnsureKeriContact(p.OrgOOBI); cerr == nil && contact != nil {
@@ -135,55 +137,12 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 		}
 	}
 
-	// 2) Derive our stable pairwise AID for the org.
-	//    The organisation is verified first: its key log must derive the
-	//    identifier the key is made from (the key derivation contract, purpose 2).
+	// 2) The organisation is verified first: its key log must check out, and
+	//    the owners and owner keys below are read from it.
 	party, perr := s.theVerifiedParty(p.SiteAID, p.SiteOOBI, p.OrgOOBI)
 	if perr != nil {
-		return nil, fmt.Errorf("the organization could not be verified, so no identifier was made for it: %w", perr)
+		return nil, fmt.Errorf("the organization could not be verified, so this device did not agree to own it: %w", perr)
 	}
-	rel, rerr := s.loginHandler.GetOrCreateRelationship(party, &login.ChallengeBundle{SiteAID: p.SiteAID, SiteOOBI: p.SiteOOBI})
-	if rerr != nil || rel == nil || rel.PairwiseAID == "" {
-		return nil, fmt.Errorf("derive org relationship: %w", rerr)
-	}
-
-	// 3) Sign the vouch: our signature over {signer_aid, org_aid} with the pairwise
-	//    key — the org stores this as proof a real person signered it.
-	seed, serr := s.loginHandler.RelationshipSeed(rel)
-	if serr != nil {
-		return nil, fmt.Errorf("load relationship seed: %w", serr)
-	}
-	// The name the roster will show for this owner is signed here too, so that
-	// a name read back later is one this person put their key to rather than
-	// one typed into the redeem request by whoever sent it.
-	signedName := ""
-	if profile, perr := s.DataStore.GetProfile(); perr == nil {
-		signedName = disclosureValue(profile, discloseName)
-	}
-	vouchPayload, _ := json.Marshal(map[string]string{
-		"v": "VOUCH1", "action": "sign_org",
-		"signer_aid": rel.PairwiseAID, "org_aid": p.OrgAID,
-		"name": signedName,
-	})
-	vouchSig, sigErr := login.SignAsk(vouchPayload, seed)
-	if sigErr != nil {
-		return nil, fmt.Errorf("sign vouch: %w", sigErr)
-	}
-
-	// The key this person will own the organisation with, and the ones it
-	// commits to.
-	//
-	// WITHOUT THESE THE ORGANISATION REFUSES THE WHOLE REQUEST, and it is right
-	// to: an organisation that recorded an owner whose signature it could not
-	// check would have an owner in name only.
-	//
-	// They are owner keys (purpose 7 of the key derivation contract), made from
-	// the identifier the organisation's key log names this owner by, and NOT
-	// that identifier's own key: the key in an organisation's list of keys is
-	// never the one that signs this person's sign-ins, vouch and statements.
-	// Which generation comes next is read from the organisation's own key log,
-	// never from a counter here, so an owner who has been through any number
-	// of ownership changes signs the next one with the right key.
 	root, rerr := secureenclave.LoadRootSeed(s.DataDir)
 	if rerr != nil {
 		return nil, fmt.Errorf("no root seed on this device: %w", rerr)
@@ -193,107 +152,149 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 	if oerr != nil {
 		return nil, fmt.Errorf("which of this person's owner keys comes next is read from the organization's key log: %w", oerr)
 	}
-	generation, gerr := ownerGenerationIn(root, rel.PairwiseAID, orgEvents)
+
+	// 3) WHO AGREES: THE OWNER IDENTITY THE ORGANISATION'S LOG NAMES
+	//    (ADR-030 Amendment 5). An owner key is made only for an identifier an organisation's
+	//    key log names as an owner, never for this person's identifier with the
+	//    organisation. An owner named now agrees as the owner identity of
+	//    theirs the log names, and the organisation refuses any other for that
+	//    owner's invite. A person brought in agrees as an owner identity minted
+	//    now, which the rotation that brings them in will name: a machine is
+	//    told which identity may claim it before it starts, so it has to exist
+	//    before anybody asks for one, and its key is what the organisation's
+	//    backups are sealed to for this owner.
+	ownerAID, oobi, err := s.theOwnerIdentityToAgreeAs(orgEvents)
+	if err != nil {
+		return nil, err
+	}
+	key, ownerKEL, err := s.ownerIdentityProof(ownerAID)
+	if err != nil {
+		return nil, fmt.Errorf("the key log the organisation checks this redeem against: %w", err)
+	}
+
+	// 4) Sign the vouch: the owner identity's signature over {signer_aid,
+	//    org_aid}, which the organisation keeps as proof a real person agreed.
+	//    The name the roster will show for this owner is signed here too, so
+	//    that a name read back later is one this person put their key to rather
+	//    than one typed into the redeem request by whoever sent it.
+	signedName := ""
+	if profile, perr := s.DataStore.GetProfile(); perr == nil {
+		signedName = disclosureValue(profile, discloseName)
+	}
+	vouchPayload, _ := json.Marshal(map[string]string{
+		"v": "VOUCH1", "action": "sign_org",
+		"signer_aid": ownerAID, "org_aid": p.OrgAID,
+		"name": signedName,
+	})
+	vouchSig, sigErr := s.signAsOwnerIdentity(ownerAID, vouchPayload)
+	if sigErr != nil {
+		return nil, fmt.Errorf("sign vouch: %w", sigErr)
+	}
+
+	// The key this person will own the organisation with, and the pair it
+	// commits to.
+	//
+	// WITHOUT THESE THE ORGANISATION REFUSES THE WHOLE REQUEST, and it is right
+	// to: an organisation that recorded an owner whose signature it could not
+	// check would have an owner in name only.
+	//
+	// They are owner keys (purpose 7 of the key derivation contract), made from
+	// the owner identity the organisation's key log names, and NOT that
+	// identity's own key. Which generation comes next is read from the
+	// organisation's own key log, never from a counter here: an owner named now
+	// reveals the generation the log committed to, a person brought in their
+	// first. An ownership change is one rotation, so nothing after the next
+	// pair is asked for.
+	generation, gerr := ownerGenerationIn(root, ownerAID, orgEvents)
 	if gerr != nil {
 		return nil, gerr
 	}
-	ownerKey, okerr := ownerKeyAt(root, rel.PairwiseAID, generation)
+	ownerKey, okerr := ownerKeyAt(root, ownerAID, generation)
 	if okerr != nil {
 		return nil, okerr
 	}
 	defer zero(ownerKey)
-	ownerNext, onerr := ownerKeyAt(root, rel.PairwiseAID, generation+1)
+	ownerNext, onerr := ownerKeyAt(root, ownerAID, generation+1)
 	if onerr != nil {
 		return nil, onerr
 	}
 	defer zero(ownerNext)
-	commitNext, cerr := ownerCommitmentAt(root, rel.PairwiseAID, generation+1)
+	commitNext, cerr := ownerCommitmentAt(root, ownerAID, generation+1)
 	if cerr != nil {
 		return nil, fmt.Errorf("derive the post-quantum commitments this owner makes: %w", cerr)
 	}
-	// The key after that, which a hand-over's second rotation commits to,
-	// so that rotation is fully known before anybody signs it. Asked for only
-	// while a hand-over takes two rotations.
-	ownerAfterNext, oaerr := ownerKeyAt(root, rel.PairwiseAID, generation+2)
-	if oaerr != nil {
-		return nil, oaerr
-	}
-	defer zero(ownerAfterNext)
-	commitAfterNext, caerr := ownerCommitmentAt(root, rel.PairwiseAID, generation+2)
-	if caerr != nil {
-		return nil, caerr
-	}
-	pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
 
-	// The identity this person will claim a machine with, minted now.
-	//
-	// A machine is told which identity may claim it BEFORE it starts, so that
-	// identity has to exist before anybody asks for a machine. This is the
-	// earliest moment this device is in the conversation at all, and minting it
-	// later -- at the moment of claiming -- produced a second, different
-	// identity that the machine had never been told to expect, so it refused
-	// its own owner and nothing about the flow could recover.
-	//
-	// Required, with the recovery key derived from it below: an organisation
-	// whose owner hands it no recovery key writes backups nobody can restore,
-	// and on rented hardware has no way back into its own disk. Both come
-	// before the redeem is sent, so a failure here leaves the invite unspent
-	// and the person can try again.
-	machineOwnerAID, _, merr := s.mintAnIdentityToClaimAMachineWith(machineKindOrganisation)
-	if merr != nil {
-		return nil, fmt.Errorf("this device could not mint the identity it would own %s's machine with, "+
-			"so it could hand over no key to restore that organisation's backups with: %w", p.OrgAID, merr)
-	}
-
-	// What this organisation will seal its backups and its disk to.
-	//
-	// Derived here because this is the only moment the owner is present. An
-	// organisation holds its own signing seed and the founder never sees it —
-	// there is no phrase to write down — so an archive only the owner can open
-	// is the one way an organisation survives losing the machine it runs on.
-	// On rented hardware it is also the owner's only way back into an encrypted
-	// disk whose other key moves with the software's measurement.
-	//
-	// It is the key for the owner identity minted just above, so it opens this
+	// What this organisation will seal its backups and its disk to, for this
+	// owner: the key of the owner identity agreeing, so it opens this
 	// organisation's backups and nothing else this owner has. Public halves
 	// only: they lock things TO this owner and open nothing.
-	keys, ownerBytes, kerr := s.ownerBackupSealPublicKeys(machineOwnerAID)
+	keys, ownerBytes, kerr := s.ownerBackupSealPublicKeys(ownerAID)
 	if kerr != nil || len(keys) == 0 {
 		return nil, fmt.Errorf("this device could not derive the key %s's backups would be sealed to, "+
 			"so that organisation could write no backup anybody could restore: %v", p.OrgAID, kerr)
 	}
 
+	// BIND THE OWNER KEYS TO THIS ORGANISATION, AT THE EVENT ITS NEXT CHANGE
+	// STARTS FROM. Signed apart from the redeem, which names the invitation:
+	// the organisation serves this statement to every other owner taking
+	// part, whose devices check it before they sign. A person brought in
+	// signs it as their owner identity, and it gives the code they compare
+	// with the others (theComparisonCode). An owner named now signs it with
+	// the key they reveal, the one the organisation's log committed to for
+	// them: that is what says the new pair beside it is theirs.
+	ownerKeyQB64 := iacrypto.VerkeyQB64(ownerKey.Public().(ed25519.PublicKey))
+	ownerNextQB64 := iacrypto.VerkeyQB64(ownerNext.Public().(ed25519.PublicKey))
+	nextDigest, err := keri.NextDigest(ownerNextQB64)
+	if err != nil {
+		return nil, fmt.Errorf("the digest of the next owner key: %w", err)
+	}
+	newest := theNewestEstablishmentOf(orgEvents)
+	if newest == nil {
+		return nil, fmt.Errorf("the organization's key log holds no establishment event, so there is nothing to bind the owner keys to")
+	}
+	statement, err := anOwnersBindingStatement{Organisation: newest.Identifier, PriorSAID: newest.SAID, PriorSN: newest.SN,
+		OwnerAID: ownerAID, OwnerKey: ownerKeyQB64, OwnerNextDigest: nextDigest,
+		OwnerNextPostQuantumDigest: commitNext.PostQuantum, Name: signedName, Ceremony: p.CeremonyID}.text()
+	if err != nil {
+		return nil, fmt.Errorf("the statement binding the owner keys: %w", err)
+	}
+	var statementSig string
+	if d, derr := keri.NextDigest(ownerKeyQB64); derr == nil && slices.Contains(newest.NextDigest, d) {
+		statementSig, err = login.SignString(string(statement), ownerKey.Seed())
+	} else {
+		statementSig, err = s.signAsOwnerIdentity(ownerAID, statement)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("sign the statement binding the owner keys: %w", err)
+	}
+
 	// PROVE THIS DEVICE HOLDS THE IDENTITY IT NAMES. The organisation refuses a
 	// redeem without it, because the invite token alone is carried in a link
-	// and the identifier an organisation's inception names is public: anybody
-	// with both could otherwise redeem first under that identifier with a key
-	// of their own (a_founding_invite_is_redeemed_by_who_holds_the_key.go).
-	// Signed over every field the organisation records, by the key the
-	// relationship's own log puts in force, and presented with that log.
+	// and the identifier an organisation's log names is public: anybody with
+	// both could otherwise redeem first under that identifier with a key of
+	// their own (a_founding_invite_is_redeemed_by_who_holds_the_key.go).
+	// Signed over every field the organisation records, by the key the owner
+	// identity's own log puts in force, and presented with that log.
 	acceptance := SignerAcceptance{
 		InviteToken: p.InviteToken,
-		PairwiseAID: rel.PairwiseAID,
-		PublicKey:   iacrypto.VerkeyQB64(pub),
+		PairwiseAID: ownerAID,
+		PublicKey:   key,
 		OwnerKeys: OwnerKeys{
-			OwnerKey:                        iacrypto.VerkeyQB64(ownerKey.Public().(ed25519.PublicKey)),
-			OwnerNextKey:                    iacrypto.VerkeyQB64(ownerNext.Public().(ed25519.PublicKey)),
-			OwnerNextPostQuantumDigest:      commitNext.PostQuantum,
-			OwnerAfterNextKey:               iacrypto.VerkeyQB64(ownerAfterNext.Public().(ed25519.PublicKey)),
-			OwnerAfterNextPostQuantumDigest: commitAfterNext.PostQuantum,
+			OwnerKey:                   ownerKeyQB64,
+			OwnerNextKey:               ownerNextQB64,
+			OwnerNextPostQuantumDigest: commitNext.PostQuantum,
 		},
+		OwnerBinding:            string(statement),
+		OwnerBindingSignature:   statementSig,
 		VouchSig:                vouchSig,
 		VouchPayload:            string(vouchPayload),
 		BackupSealPublicKeyB64:  keys[0],
 		BackupSealOwnerBytesB64: ownerBytes[0],
-		OOBI:                    rel.RelayOOBI,
-		MachineOwnerAID:         machineOwnerAID,
-	}
-	ownerKEL, err := s.relationshipKeyLogRecords(rel, seed)
-	if err != nil {
-		return nil, fmt.Errorf("the key log the organisation checks this redeem against: %w", err)
+		OOBI:                    oobi,
+		MachineOwnerAID:         ownerAID,
 	}
 	answer, err := s.sendSignerRedeem(ctx, acceptance, ownerKEL,
-		func(text string) (string, error) { return login.SignString(text, seed) },
+		func(text string) (string, error) { return s.signAsOwnerIdentity(ownerAID, []byte(text)) },
 		// The owner key signs the same text: "I belong with this identifier, at
 		// this invite". The identifier's signature says the owner keys are its;
 		// this says the owner key agrees. Each side is proved.
@@ -303,27 +304,21 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 	}
 
 	// An organisation that answers "accepted" has put this owner into an
-	// ownership ceremony, which is not over until every owner's device has
+	// ownership ceremony, which is not over until the owners' devices have
 	// signed: the person is taken on to that, not to claiming a machine.
 	inCeremony := redeemAnswerStatus(answer) == "accepted"
-	// An organisation now holds this person's owner key, made from this
-	// relationship's identifier, so the relationship is not forgotten while it does.
-	rel.Owner = true
-	if err := s.loginHandler.Store.Put(*rel); err != nil {
-		log.Printf("[sign_org] the relationship with %s could not be marked as holding an owner key: %v", p.SiteAID, err)
-	}
-	// Remembered so the inviting Identity Agent can be asked, under this same key, for
-	// anything it publishes for this invite -- see handleWhatTheInvitingAppPublished.
+	// Remembered so the inviting Identity Agent can be asked, as this owner
+	// identity, for anything it publishes for this invite (see
+	// handleWhatTheInvitingAppPublished), and so the rotation is signed as it.
 	redeemed := redeemedInvite{
 		base: ctx.Base, siteAID: p.SiteAID, siteOOBI: p.SiteOOBI, party: party.Identifier(),
-		publishedPath: publishedPathFrom(answer), ceremony: inCeremony, ownerGeneration: generation,
+		publishedPath: publishedPathFrom(answer), ceremony: inCeremony, redeemer: ownerAID, ceremonyID: p.CeremonyID,
 	}
 	s.redeemedInvites.remember(p.InviteToken, redeemed)
 	if inCeremony {
-		// The change goes on for as long as people take to sign it, and the second
-		// signature of a hand-over comes after this Identity Agent may have restarted:
-		// without the invite this phone could never sign it, and the first
-		// rotation is already in the log.
+		// The change goes on for as long as people take to sign it, and the
+		// signature comes after this Identity Agent may have restarted: without
+		// the invite this phone could never sign it.
 		if err := s.keepCeremonyInvite(p.InviteToken, redeemed); err != nil {
 			log.Printf("[sign_org] could not keep the ownership change on disk, so a restart of this Identity Agent "+
 				"before it is finished would leave this phone unable to sign it: %v", err)
@@ -340,12 +335,20 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 		// The inviting app, and the identity minted for a machine at this redeem,
 		// so the caller can act on what the app later publishes.
 		"invited_by":        strings.TrimRight(ctx.Base, "/"),
-		"machine_owner_aid": machineOwnerAID,
+		"machine_owner_aid": ownerAID,
 		"employer":          org,
 		"ceremony":          inCeremony,
 		"role":              "Super Admin",
-		"pairwise_aid":      rel.PairwiseAID,
-		"status":            "active", // the signer is active immediately
+		// The owner identity this device agreed as: the one the
+		// organisation's log names, and which signs its rotations.
+		"owner_aid": ownerAID,
+		// The code this person compares with each owner already named, over
+		// a call or in person, so their devices know the identity they sign
+		// in is this person's and not one the organisation made. Shown until
+		// the change is made.
+		"comparison_code": theComparisonCode(statement),
+		"pairwise_aid":    ownerAID,
+		"status":          "active", // the signer is active immediately
 	}, nil
 }
 
@@ -443,6 +446,38 @@ func (s *CoreServer) redeemAFoundingInvite(ctx AskContext, p signerPayload) (map
 	}, nil
 }
 
+// theOwnerIdentityToAgreeAs is the owner identity this device agrees to own the
+// organisation whose verified log is events as, with its introduction: the one
+// of this device's owner identities the log names as an owner now, or, where it
+// names none of them, one minted now for a person brought in.
+func (s *CoreServer) theOwnerIdentityToAgreeAs(events []*keri.Event) (aid, oobi string, err error) {
+	kel := make([]map[string]interface{}, 0, len(events))
+	for _, ev := range events {
+		var fields map[string]interface{}
+		if err := json.Unmarshal(ev.Raw, &fields); err != nil {
+			return "", "", fmt.Errorf("the organisation's key log is unreadable: %w", err)
+		}
+		kel = append(kel, fields)
+	}
+	named, err := s.theOwnerIdentityTheLogNames(kel)
+	if err != nil {
+		return "", "", fmt.Errorf("the organisation's owners cannot be read from its key log: %w", err)
+	}
+	if named != "" {
+		oobi := ""
+		if s.EndpointService != nil {
+			oobi = s.EndpointService.CurrentURL() + "/public/oobi/" + named
+		}
+		return named, oobi, nil
+	}
+	aid, oobi, err = s.mintAnIdentityToClaimAMachineWith(machineKindOrganisation)
+	if err != nil {
+		return "", "", fmt.Errorf("this device could not mint the identity it would own the organization as, "+
+			"so it could hand over no key to restore that organization's backups with: %w", err)
+	}
+	return aid, oobi, nil
+}
+
 // sendSignerRedeem signs a redeem and posts it to the Identity Agent that
 // issued the invite, and returns its answer. Both kinds of redeem are sent by it, so they carry
 // the same fields and the same disclosure.
@@ -496,6 +531,9 @@ func (s *CoreServer) sendSignerRedeem(ctx AskContext, a SignerAcceptance, kel []
 		redeem[k] = v
 	}
 	redeem["owner_kel"] = kel
+	if a.OwnerBinding != "" {
+		redeem["owner_binding"], redeem["owner_binding_signature"] = a.OwnerBinding, a.OwnerBindingSignature
+	}
 	body, _ := json.Marshal(redeem)
 	redeemURL := strings.TrimRight(ctx.Base, "/") + "/api/signer/invites/" + a.InviteToken + "/redeem"
 	resp, err := siteClient(15*time.Second, redeemURL).Post(redeemURL, "application/json", strings.NewReader(string(body)))

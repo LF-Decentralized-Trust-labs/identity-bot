@@ -58,12 +58,13 @@ def prepare_text(req, offer, role):
         "founded_owner_aid": founder.get("aid", ""),
         "founded_owner_public_key": founder.get("public_key", ""),
         "machine_backup_signing_key": offer["backup_signing_key"],
-        "machine_next_post_quantum_digest": offer["next_post_quantum_digest"],
-        "machine_next_public_key": offer["next_public_key"],
         "machine_public_key": offer["public_key"],
         "owner_agent_endpoint": req.get("owner_agent_endpoint", ""),
         "owner_aid": req.get("owner_aid", ""),
         "owner_did": did_digest(req.get("owner_did")),
+        "owner_key": req.get("owner_key", ""),
+        "owner_next_digest": req.get("owner_next_digest", ""),
+        "owner_next_post_quantum_digest": req.get("owner_next_post_quantum_digest", ""),
         "owner_oobi": req.get("owner_oobi", ""),
         "owner_public_key": req.get("owner_public_key", ""),
         "role": role,
@@ -82,14 +83,14 @@ def public_key(seed):
 
 
 def binding(o):
-    h = blake3.blake3(b"IA-BOX-OFFER-V3")
-    for k in (o["public_key"], o["next_public_key"], o["next_post_quantum_digest"], o["backup_signing_key"]):
+    h = blake3.blake3(b"IA-BOX-OFFER-V4")
+    for k in (o["public_key"], o["backup_signing_key"]):
         v = k.encode()
         h.update(len(v).to_bytes(4, "big") + v)
     return base.b64url(h.digest())
 
 
-ROLES = {"prepare_founding", "founded_owner", "cancel_founding", "founding_status"}
+ROLES = {"prepare_founding", "founded_owner", "owner_key", "cancel_founding", "founding_status"}
 STATES = {"offered", "prepared", "committed", "expired", "unknown"}
 
 

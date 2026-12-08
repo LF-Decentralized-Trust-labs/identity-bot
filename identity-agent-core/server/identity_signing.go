@@ -42,6 +42,11 @@ func (s *CoreServer) identitySigningSeed() ([]byte, error) {
 	if identity.HandedOver {
 		return nil, errKeyElsewhere
 	}
+	// Nor one whose witnessed log no longer lists this machine's key: its
+	// owners named another machine (ADR-087 Amendment 6, rule 10).
+	if identity.NoLongerListed != "" {
+		return nil, errNoLongerListed
+	}
 	// Two different failures, told apart because they call for different
 	// things. A seed stored here that cannot be read right now (a keychain or
 	// enclave not available to this process) is a fault to report, and the
@@ -89,9 +94,23 @@ func (s *CoreServer) ownKeyAt(key string) ([]byte, int, error) {
 	if _, err := s.identitySigningSeed(); err != nil {
 		return nil, 0, err
 	}
+	return s.ownKeyOf(identity, key)
+}
+
+// ownKeyOf is ownKeyAt without asking whether this machine signs as the
+// identity now: the seed of key, where the identity's key path makes it at a
+// generation up to two past the one recorded, and its generation.
+func (s *CoreServer) ownKeyOf(identity *store.IdentityState, key string) ([]byte, int, error) {
 	rootSeed, err := storedRootSeed(s.DataDir)
 	if err != nil {
 		return nil, 0, fmt.Errorf("%w: %w", errKeyUnavailable, err)
+	}
+	defer clear(rootSeed)
+	// The restored machine's new key, before the rotation naming it is
+	// recorded, comes through the salt held for it.
+	if salt, seed, ok := s.theRestoredSaltMakes(identity, key); ok {
+		clear(salt)
+		return seed, identity.KeyGeneration + 1, nil
 	}
 	path := ownKeyPathOf(identity)
 	for gen := 0; gen <= identity.KeyGeneration+2; gen++ {

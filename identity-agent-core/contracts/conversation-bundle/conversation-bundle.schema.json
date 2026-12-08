@@ -218,7 +218,7 @@
           }
         }
       },
-      "description": "One identity's key log. It verifies when every event is signed by the key in force (an establishment event by the key it declares) and the log is that identity's. The root identity's log opens with its inception (icp); every other identity in the bundle is delegated from the root (its first event a dip naming the root, approved in the root's log, as is each drt). Only single-key identities are checked: an event declaring more than one key is refused."
+      "description": "One identity's key log. It verifies when every event is signed to the thresholds of the keys in force (an establishment event to those it declares, and a rotation also to the next threshold of the establishment event before) and the log is that identity's. The root identity's log opens with its inception (icp); every other identity in the bundle is delegated from the root (its first event a dip naming the root, approved in the root's log, as is each drt). What each identity signed in the bundle is checked against its signing key: the one key whose signature alone meets its signing threshold, and without which the other keys do not. An identity whose key state has no such key is refused."
     },
     "event": {
       "description": "One KERI key event exactly as published.",

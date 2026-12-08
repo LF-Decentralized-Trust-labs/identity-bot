@@ -54,13 +54,13 @@ func TestAControllerCannotChangeTheWaitBeforeARestoreFinishes(t *testing.T) {
 	}
 }
 
-// By default an owned machine's backup restores on a fresh machine with no
-// change to its clock: activated as soon as it is started and verified.
+// By default a person's backup restores on a fresh device with no change to
+// its clock: activated as soon as it is started and verified.
 func TestARestoreIsActivatedAsSoonAsItIsStartedByDefault(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
-	machine, ownerSeed := anOwnedMachine(t)
-	archive := aScheduledArchive(t, machine, ownerSeed)
-	restored := aFreshMachine(t)
+	person := aPersonsOwnIdentity(t)
+	archive := aPersonsArchive(t, person)
+	restored := aFreshPersonsDevice(t)
 	router := restored.buildRouter()
 	call := func(method, path string, body map[string]any) *httptest.ResponseRecorder {
 		b, _ := json.Marshal(body)
@@ -68,7 +68,7 @@ func TestARestoreIsActivatedAsSoonAsItIsStartedByDefault(t *testing.T) {
 		router.ServeHTTP(w, local(method, path, string(b)))
 		return w
 	}
-	writer := base64.StdEncoding.EncodeToString(writerOf(t, machine))
+	writer := base64.StdEncoding.EncodeToString(writerOf(t, person))
 	opening := map[string]any{"archive_b64": base64.StdEncoding.EncodeToString(archive),
 		"mnemonic": sealTestMnemonic, "expected_writer_key_b64": writer}
 	if w := call("POST", "/api/recovery/verify", opening); w.Code != http.StatusOK {

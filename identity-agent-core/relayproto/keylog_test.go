@@ -64,7 +64,7 @@ func TestCurrentKeyRefusesALogWithSeveralKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CurrentKey(parsed.Identifier, kel); err == nil || !strings.Contains(err.Error(), "exactly one") {
+	if _, err := CurrentKey(parsed.Identifier, kel); err == nil || !strings.Contains(err.Error(), "no one signing key") {
 		t.Fatalf("a two-key log was accepted as one signer: %v", err)
 	}
 }

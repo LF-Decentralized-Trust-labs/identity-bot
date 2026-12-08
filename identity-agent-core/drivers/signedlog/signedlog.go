@@ -302,7 +302,7 @@ func (l *Log) Records() []map[string]interface{} {
 func (l *Log) Verdict() *drivers.DriverValidateKELResponse {
 	l.t.Helper()
 	got, err := drivers.ValidateKELFromBytes(drivers.ValidateKELInput{
-		AID: l.AID, RawEvents: l.Raws, CesrSignatures: l.Sigs,
+		AID: l.AID, RawEvents: l.Raws, Signatures: drivers.OneSignatureEach(l.Sigs),
 	})
 	if err != nil {
 		l.t.Fatal(fmt.Errorf("validate: %w", err))

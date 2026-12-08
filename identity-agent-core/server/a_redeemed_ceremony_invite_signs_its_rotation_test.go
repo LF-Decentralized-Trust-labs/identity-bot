@@ -36,10 +36,25 @@ type aCeremonyDevice struct {
 
 func aCeremonyDeviceOf(t *testing.T) *aCeremonyDevice {
 	t.Helper()
+	var wit *peerAgent
+	d := aCeremonyDeviceFor(t, func() *rotatingController {
+		var org *rotatingController
+		wit, org = witnessedController(t)
+		pointTheBootstrapPoolAt(t, wit.witnessKey, servedThroughTheRealRouter(t, wit))
+		return org
+	})
+	d.witness = wit
+	return d
+}
+
+// aCeremonyDeviceFor is aCeremonyDeviceOf for the organisation witnessed
+// makes, once the device has accepted its invitation: witnessed sets up the
+// organisation's witnesses and puts them in the pool.
+func aCeremonyDeviceFor(t *testing.T, witnessed func() *rotatingController) *aCeremonyDevice {
+	t.Helper()
 	app := newInvitingApp(t)
 	d := &aCeremonyDevice{s: redeemedAgent(t, app)}
-	d.witness, d.org = witnessedController(t)
-	pointTheBootstrapPoolAt(t, d.witness.witnessKey, servedThroughTheRealRouter(t, d.witness))
+	d.org = witnessed()
 	d.served = presentedInception(t, d.org)
 	orgSite := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/public/oobi/"+d.org.aid {
@@ -80,9 +95,7 @@ func (d *aCeremonyDevice) pub(t *testing.T, gen int) ed25519.PublicKey {
 
 func (d *aCeremonyDevice) ask(token string, gen int, raw []byte) *httptest.ResponseRecorder {
 	b, _ := json.Marshal(map[string]any{"invite_token": token, "generation": gen, "raw_b64": base64.StdEncoding.EncodeToString(raw)})
-	w := httptest.NewRecorder()
-	d.r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/redeemed-invites/ceremony-signature", strings.NewReader(string(b))))
-	return w
+	return theDeviceAnswers(d.r, b)
 }
 
 // commits is what this device derives to commit to at [gen]: the classical
@@ -160,66 +173,76 @@ func signedBy(w *httptest.ResponseRecorder, pub ed25519.PublicKey, raw []byte) b
 }
 
 // The device that accepted an invitation into an ownership ceremony makes the
-// signature its key owes over a rotation, and nothing else: only a rotation of
-// the organisation that invited it, only one that reveals the key being used,
-// and only the key in force or the one it committed to.
-func TestADeviceSignsOnlyACeremonyRotationThatRevealsItsKey(t *testing.T) {
-	d := aCeremonyDeviceOf(t)
-	aid := d.org.aid
-
-	raw, said := d.rotation(t, aid, 1, d.org.icpSAID, d.pub(t, 0), d.pub(t, 7))
-	if w := d.ask("tok", 0, raw); !signedBy(w, d.pub(t, 0), raw) {
-		t.Fatalf("the device did not sign the rotation with its key: %d %s", w.Code, w.Body)
+// signature its owner key owes over a rotation, and nothing else: only a
+// rotation of the organisation that invited it, only for an invitation it
+// accepted into a ceremony, and only the one rotation a ceremony is.
+func TestADeviceSignsOnlyARotationOfTheOrganisationThatInvitedIt(t *testing.T) {
+	o := aFoundedOrganisation(t)
+	c := o.aProvenPerson(t, 88, 20)
+	cs := []anIncomingOwner{o.bindingOf(t, c)}
+	r := o.theFoundersDevice(t, "tok")
+	raw := o.aRotation(t, o.bringingIn(t, c))
+	someKey := ed25519.NewKeyFromSeed(seedOf(3)).Public().(ed25519.PublicKey)
+	someNext, _ := keri.NextDigest(iacrypto.VerkeyQB64(someKey))
+	other, _ := ceremonyRotationCommitting(t, "EOTHERAID", 1, "EOTHERAID", []ed25519.PublicKey{someKey}, []string{someNext})
+	ask := func(token string, gen int, raw []byte) int {
+		b, _ := json.Marshal(map[string]any{"invite_token": token, "generation": gen, "threshold": 1,
+			"raw_b64": base64.StdEncoding.EncodeToString(raw)})
+		return theDeviceAnswers(r, b).Code
 	}
-	// The key it committed to signs a rotation that reveals it, as a hand-over's
-	// second does, placed after the first one it signed.
-	raw2, _ := d.rotation(t, aid, 2, said, d.pub(t, 1))
-	if w := d.ask("tok", 1, raw2); !signedBy(w, d.pub(t, 1), raw2) {
-		t.Fatalf("the committed key did not sign the second rotation: %d %s", w.Code, w.Body)
-	}
-
-	notMine, _ := d.rotation(t, aid, 1, d.org.icpSAID, d.pub(t, 5))
-	other, _ := d.rotation(t, "EOTHERAID", 1, "EOTHERAID", d.pub(t, 0))
-	beyond, _ := d.rotation(t, aid, 3, said, d.pub(t, 2))
-	for name, c := range map[string]struct {
-		w    *httptest.ResponseRecorder
-		want int
-	}{
-		"a rotation that does not reveal the key":  {d.ask("tok", 0, notMine), http.StatusConflict},
-		"a rotation of some other identity":        {d.ask("tok", 0, other), http.StatusBadRequest},
-		"a key beyond the one committed to":        {d.ask("tok", 2, beyond), http.StatusBadRequest},
-		"an invitation this device never accepted": {d.ask("other", 0, raw), http.StatusNotFound},
-		"bytes that are not an event":              {d.ask("tok", 0, []byte("sign me")), http.StatusBadRequest},
+	for name, c := range map[string]struct{ got, want int }{
+		"a rotation of some other identity":        {ask("tok", 0, other), http.StatusBadRequest},
+		"a second stage, which no ceremony has":    {ask("tok", 1, raw), http.StatusBadRequest},
+		"an invitation this device never accepted": {ask("other", 0, raw), http.StatusNotFound},
+		"bytes that are not an event":              {ask("tok", 0, []byte("sign me")), http.StatusBadRequest},
 	} {
-		if c.w.Code != c.want {
-			t.Errorf("%s: answered %d (%s), want %d", name, c.w.Code, c.w.Body, c.want)
+		if c.got != c.want {
+			t.Errorf("%s: answered %d, want %d", name, c.got, c.want)
 		}
+	}
+	// An invitation accepted as anything but an owner identity this device
+	// holds (ADR-030 Amendment 5) is not signed for.
+	o.owner.redeemedInvites.remember("as-another", redeemedInvite{siteAID: o.a.MachineAID, ceremony: true})
+	if got := ask("as-another", 0, raw); got != http.StatusConflict {
+		t.Errorf("an invitation accepted as no owner identity was answered %d, want 409", got)
+	}
+	_, founder1, _, _ := o.theFoundersKeys(t, 1)
+	if a := askTheDeviceToAdd(t, r, "tok", raw, 1, cs); !a.signedWith(founder1, raw) {
+		t.Fatalf("the rotation the person agreed to was not signed: %d %s", a.code, a.body)
 	}
 }
 
 // Once a device has signed an event at a place in the organisation's key
-// history, it signs that event again (an answer lost on the way back) and no
-// other there: two signed events at one place are two histories.
+// history, it signs that event again (an answer lost on the way back), with
+// the same key at the same place, and no other there: two signed events at one
+// place are two histories.
 func TestADeviceSignsOneEventAtEachPlaceOfTheOrganisationsLog(t *testing.T) {
-	d := aCeremonyDeviceOf(t)
-	raw, _ := d.rotation(t, d.org.aid, 1, d.org.icpSAID, d.pub(t, 0), d.pub(t, 7))
-	if w := d.ask("tok", 0, raw); w.Code != http.StatusOK {
-		t.Fatalf("the first rotation was not signed: %d %s", w.Code, w.Body)
+	o := aFoundedOrganisation(t)
+	c := o.aProvenPerson(t, 89, 20)
+	cs := []anIncomingOwner{o.bindingOf(t, c)}
+	r := o.theFoundersDevice(t, "tok")
+	change := o.bringingIn(t, c)
+	raw := o.aRotation(t, change)
+	first := askTheDeviceToAdd(t, r, "tok", raw, 1, cs)
+	if first.code != http.StatusOK {
+		t.Fatalf("the rotation was not signed: %d %s", first.code, first.body)
 	}
-	if w := d.ask("tok", 0, raw); !signedBy(w, d.pub(t, 0), raw) {
-		t.Fatalf("the same rotation, asked again, was not signed again: %d %s", w.Code, w.Body)
+	again := askTheDeviceToAdd(t, r, "tok", raw, 1, cs)
+	if again.code != http.StatusOK || string(again.sig) != string(first.sig) || again.at != first.at {
+		t.Fatalf("the same rotation, asked again, was not signed again the same way: %d %s", again.code, again.body)
 	}
-	fork, _ := d.rotation(t, d.org.aid, 1, d.org.icpSAID, d.pub(t, 0), d.pub(t, 8))
-	if w := d.ask("tok", 0, fork); w.Code != http.StatusConflict {
-		t.Fatalf("a second, different rotation at the same place was answered %d (%s), want 409", w.Code, w.Body)
+	change.nt = `[["1","1"],["1","1"]]`
+	if a := askTheDeviceToAdd(t, r, "tok", o.aRotation(t, change), 2, cs); a.code != http.StatusConflict {
+		t.Fatalf("a second, different rotation at the same place was answered %d (%s), want 409", a.code, a.body)
 	}
 }
 
-// A first rotation goes where the organisation's key history ends, as this
-// device reads it and the history's witness holds it, not where the
-// organisation says it does.
+// A rotation goes where the organisation's key history ends, as this device
+// reads it and the history's witness holds it, not where the organisation says
+// it does.
 func TestADeviceSignsOnlyARotationThatFollowsTheOrganisationsLog(t *testing.T) {
 	d := aCeremonyDeviceOf(t)
+	in, _ := d.s.recallRedeemedInvite("tok")
 	_, elsewhere := d.rotation(t, d.org.aid, 1, d.org.icpSAID, d.pub(t, 9))
 	afterUnheld, _ := d.rotation(t, d.org.aid, 1, elsewhere, d.pub(t, 0))
 	pastTheEnd, _ := d.rotation(t, d.org.aid, 2, d.org.icpSAID, d.pub(t, 0))
@@ -227,9 +250,15 @@ func TestADeviceSignsOnlyARotationThatFollowsTheOrganisationsLog(t *testing.T) {
 		"after an event the history does not hold": afterUnheld,
 		"past the end of the history":              pastTheEnd,
 	} {
-		if w := d.ask("tok", 0, raw); w.Code != http.StatusConflict {
-			t.Errorf("%s: answered %d (%s), want 409", name, w.Code, w.Body)
+		ev, _ := keri.ParseEvent(raw)
+		if _, why, code := d.s.followsTheOrganisationsLog(in, ev); code != http.StatusConflict {
+			t.Errorf("%s: answered %d (%s), want 409", name, code, why)
 		}
+	}
+	atTheEnd, _ := d.rotation(t, d.org.aid, 1, d.org.icpSAID, d.pub(t, 0))
+	ev, _ := keri.ParseEvent(atTheEnd)
+	if records, why, _ := d.s.followsTheOrganisationsLog(in, ev); why != "" || len(records) != 1 {
+		t.Fatalf("a rotation at the end of the history was not placed: %s (%d records)", why, len(records))
 	}
 }
 
@@ -237,6 +266,7 @@ func TestADeviceSignsOnlyARotationThatFollowsTheOrganisationsLog(t *testing.T) {
 // witness holds, left out) is caught by the witness, and nothing is signed.
 func TestADeviceIsNotShownAShortenedHistory(t *testing.T) {
 	d := aCeremonyDeviceOf(t)
+	in, _ := d.s.recallRedeemedInvite("tok")
 	p1, _ := d.org.signers[1].PublicKey()
 	p2, _ := d.org.signers[2].PublicKey()
 	rot, err := d.org.eng.Rotate(drivers.RotationRequest{Name: d.org.name, NewPublicKey: p1, NewNextPublicKey: p2})
@@ -249,8 +279,9 @@ func TestADeviceIsNotShownAShortenedHistory(t *testing.T) {
 	}
 	// The organisation's address still serves only the inception.
 	raw, _ := d.rotation(t, d.org.aid, 1, d.org.icpSAID, d.pub(t, 0))
-	if w := d.ask("tok", 0, raw); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "witnesses") {
-		t.Fatalf("a rotation on a shortened history was answered %d (%s), want a 409 from the witness", w.Code, w.Body)
+	ev, _ := keri.ParseEvent(raw)
+	if _, why, code := d.s.followsTheOrganisationsLog(in, ev); code != http.StatusConflict || !strings.Contains(why, "witnesses") {
+		t.Fatalf("a rotation on a shortened history was answered %d (%s), want a 409 from the witness", code, why)
 	}
 }
 
@@ -260,8 +291,9 @@ func TestADeviceIsNotShownAShortenedHistory(t *testing.T) {
 // signed onto it.
 func TestADeviceSignsNothingOntoAHistoryThatCutItsWitnesses(t *testing.T) {
 	d := aCeremonyDeviceOf(t)
+	in, _ := d.s.recallRedeemedInvite("tok")
 	cut, sig := d.org.rotateCutting(t, d.witness.witnessKey)
-	ev, err := keri.ParseEvent(cut)
+	cutEv, err := keri.ParseEvent(cut)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,9 +301,10 @@ func TestADeviceSignsNothingOntoAHistoryThatCutItsWitnesses(t *testing.T) {
 		"raw_bytes_b64":  base64.StdEncoding.EncodeToString(cut),
 		"cesr_signature": sig,
 	})
-	raw, _ := d.rotation(t, d.org.aid, 2, ev.SAID, d.pub(t, 0))
-	if w := d.ask("tok", 0, raw); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "names no witnesses now") {
-		t.Fatalf("a rotation onto a history that cut its witnesses was answered %d (%s), want 409", w.Code, w.Body)
+	raw, _ := d.rotation(t, d.org.aid, 2, cutEv.SAID, d.pub(t, 0))
+	ev, _ := keri.ParseEvent(raw)
+	if _, why, code := d.s.followsTheOrganisationsLog(in, ev); code != http.StatusConflict || !strings.Contains(why, "names no witnesses now") {
+		t.Fatalf("a rotation onto a history that cut its witnesses was answered %d (%s), want 409", code, why)
 	}
 }
 
@@ -291,27 +324,31 @@ func TestAnInviteThatIsNotACeremonyIsNotSignedFor(t *testing.T) {
 	}
 }
 
-// A phone's Identity Agent that restarts between the two signatures of a
-// hand-over can still make the second: the invitation, and the first rotation
-// it signed, were kept on disk. Without that the first rotation would be in the
-// log and nothing could sign the next.
-func TestAnAgentThatRestartedStillSignsTheSecondRotation(t *testing.T) {
-	d := aCeremonyDeviceOf(t)
-	raw1, said := d.rotation(t, d.org.aid, 1, d.org.icpSAID, d.pub(t, 0))
-	if w := d.ask("tok", 0, raw1); w.Code != http.StatusOK {
-		t.Fatalf("the first rotation was not signed: %d %s", w.Code, w.Body)
-	}
-	raw, _ := d.rotation(t, d.org.aid, 2, said, d.pub(t, 1))
+// A phone's Identity Agent that restarts while an ownership change waits for
+// its signature can still make it: the invitation, the owner identity it was
+// accepted as, and what it signed were kept on disk. Without that the
+// organisation's owners could not finish the change.
+func TestAnAgentThatRestartedStillSignsTheRotation(t *testing.T) {
+	o := aFoundedOrganisation(t)
+	c := o.aProvenPerson(t, 90, 20)
+	cs := []anIncomingOwner{o.bindingOf(t, c)}
+	r := o.theFoundersDevice(t, "tok")
+	raw := o.aRotation(t, o.bringingIn(t, c))
+	_, founder1, _, _ := o.theFoundersKeys(t, 1)
 
-	d.s.redeemedInvites = redeemedInviteBook{} // the Identity Agent was restarted
-	if w := d.ask("tok", 1, raw); !signedBy(w, d.pub(t, 1), raw) {
-		t.Fatalf("after a restart the second rotation was not signed: %d %s", w.Code, w.Body)
+	o.owner.redeemedInvites = redeemedInviteBook{} // the Identity Agent was restarted
+	first := askTheDeviceToAdd(t, r, "tok", raw, 1, cs)
+	if !first.signedWith(founder1, raw) {
+		t.Fatalf("after a restart the rotation was not signed: %d %s", first.code, first.body)
 	}
-
+	o.owner.redeemedInvites = redeemedInviteBook{} // and again, after signing
+	if again := askTheDeviceToAdd(t, r, "tok", raw, 1, cs); !again.signedWith(founder1, raw) || again.at != first.at {
+		t.Fatalf("after a restart the signed rotation was not signed again at the same place: %d %s", again.code, again.body)
+	}
 	// An invitation that was never into a ceremony is not kept, so it is not
 	// there to be signed for after a restart either.
-	d.s.redeemedInvites = redeemedInviteBook{}
-	if w := d.ask("never", 1, raw); w.Code != http.StatusNotFound {
-		t.Fatalf("an invitation nobody redeemed was signed for: %d", w.Code)
+	o.owner.redeemedInvites = redeemedInviteBook{}
+	if a := askTheDevice(t, r, "never", raw, 1); a.code != http.StatusNotFound {
+		t.Fatalf("an invitation nobody redeemed was signed for: %d", a.code)
 	}
 }

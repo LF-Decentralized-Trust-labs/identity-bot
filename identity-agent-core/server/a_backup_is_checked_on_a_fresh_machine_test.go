@@ -18,6 +18,8 @@ import (
 	"identity-agent-core/backup"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
+
+	"github.com/go-chi/chi/v5"
 )
 
 // aCheckWorld is an Identity Agent founded by an exchange on a machine, its
@@ -37,9 +39,13 @@ type aCheckWorld struct {
 }
 
 // waitsForItsWork waits, when the test ends and before its directories go,
-// for the work a restore on s started, up to *patience.
+// for the work a restore on s started, up to *patience. It stops s's
+// background work first, as a machine stopping does: a restore still waiting
+// for its owners' signatures ends only then, and keeps its session for the
+// next start.
 func waitsForItsWork(t *testing.T, s *CoreServer, patience *time.Duration) {
 	t.Cleanup(func() {
+		s.closeBackground()
 		done := make(chan struct{})
 		go func() { s.restoreWork().Wait(); close(done) }()
 		select {
@@ -51,6 +57,14 @@ func waitsForItsWork(t *testing.T, s *CoreServer, patience *time.Duration) {
 
 func aCheckOfABackup(t *testing.T) *aCheckWorld {
 	t.Helper()
+	return aCheckOfABackupMadeAfter(t, nil)
+}
+
+// aCheckOfABackupMadeAfter is aCheckOfABackup where before runs on the
+// founded organisation, its owner's phone beside it, before the archive is
+// made: an ownership change, say.
+func aCheckOfABackupMadeAfter(t *testing.T, before func(o *anOrganisation)) *aCheckWorld {
+	t.Helper()
 	aMachineThatMayFound(t)
 	w := &aCheckWorld{}
 	m, wit, ownerSeed := aMachineFoundedByExchangeWithItsOwner(t, &w.owner)
@@ -61,9 +75,42 @@ func aCheckOfABackup(t *testing.T) *aCheckWorld {
 		t.Fatal(err)
 	}
 	w.ownerAID = x.AID
-	w.archive = aScheduledArchive(t, w.machine, ownerSeed)
+	if before != nil {
+		if err := w.machine.initAssetHandler(); err != nil {
+			t.Fatal(err)
+		}
+		r := chi.NewRouter()
+		r.Get("/api/signer/invites/{token}/ceremony-event", w.machine.handleCeremonyEvent)
+		r.Post("/api/signer/invites/{token}/ceremony-signature", w.machine.handleCeremonySignature)
+		r.Get("/api/signer/invites/{token}/ceremony-terms", w.machine.handleCeremonyTerms)
+		before(&anOrganisation{m: m, owner: w.owner, a: store.FoundingAttempt{MachineAID: w.aid, OwnerAID: w.ownerAID},
+			r: r, founderNext: 1, people: map[string][]aSigner{}, next: map[string]int{}, ids: map[string]aPairwiseIdentity{}})
+	}
+	w.archive = aScheduledArchiveAsOwner(t, w.machine, ownerSeed, w.ownerAID)
+	return w.onto(t, aFreshMachineKeepingThePool(t))
+}
 
-	w.fresh = aFreshMachineKeepingThePool(t)
+// aRestoreByApproval is the world a restore by its owner's approval of
+// archive, made by source, runs in, onto fresh: source's identity, its
+// owner's device owner, and the owner's seed, as aCheckOfABackup has them.
+// m is the machine the identity was founded on, where it is still the
+// source; nil once the identity has moved on from it.
+func aRestoreByApproval(t *testing.T, source *CoreServer, m *foundingMachine, owner *CoreServer, ownerSeed, archive []byte, fresh *CoreServer) *aCheckWorld {
+	t.Helper()
+	w := &aCheckWorld{machine: source, owner: owner, ownerSeed: ownerSeed, founded: m, archive: archive}
+	w.aid = source.thisIdentityAgentsIdentifier()
+	x, err := owner.ownerIdentityOf(w.aid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.ownerAID = x.AID
+	return w.onto(t, fresh)
+}
+
+// onto sets the world up to restore onto fresh, a machine that has started.
+func (w *aCheckWorld) onto(t *testing.T, fresh *CoreServer) *aCheckWorld {
+	t.Helper()
+	w.fresh = fresh
 	if _, err := seedwraptest.AStartedMachinesSeed(w.fresh.DataDir); err != nil {
 		t.Fatal(err)
 	}
@@ -85,6 +132,9 @@ func aCheckOfABackup(t *testing.T) *aCheckWorld {
 	prev := restoreWitnessRetry
 	restoreWitnessRetry = 50 * time.Millisecond
 	t.Cleanup(func() { restoreWitnessRetry = prev })
+	prevAsk := restoreOutcomeAsk
+	restoreOutcomeAsk = 20 * time.Millisecond
+	t.Cleanup(func() { restoreOutcomeAsk = prevAsk })
 	return w
 }
 

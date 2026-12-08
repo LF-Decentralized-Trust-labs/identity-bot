@@ -208,6 +208,15 @@ cryptography: the phrase still derives the owner seal key, and other software
 can open the slot with it. An archive that is not eligible is not refused by
 this rule.
 
+A machine takes no restore by a recovery phrase at all: `POST
+/api/recovery/verify`, `POST /api/recovery/start` and `POST
+/api/recovery/sessions/{id}/activate` answer 409 with `code`
+`the_owners_approve_this_restore` before they open anything, so an owner's
+phrase, and any key it makes, never reaches a machine. Its identity is
+restored by this exchange alone. A person's device answers the same for an
+archive that carries a machine's own root seed, or whose key log names owners
+in any establishment event: a phrase restores only its own person's identity.
+
 `header_digest` is Blake3-256 of the header's bytes exactly as in the file
 (after the four-byte length, before the ciphertext).
 
@@ -220,7 +229,8 @@ a machine holds one exchange at a time.
 |---|---|---|
 | `offered` | begun, waiting for an approval | `opening`, `expired`, `refused` (decline) |
 | `opening` | a correctly signed approval by the expected owner identity was accepted; checking and decrypting, nothing of M written | `restoring`, `passed`, `refused` |
-| `restoring` | the checks passed and the restore is under way (`restore_identity`); with a `code`, it was refused and the machine is still putting back what its import wrote | `live`, `refused` |
+| `restoring` | the checks passed and the restore is under way (`restore_identity`); with a `code`, it was refused and the machine is still putting back what its import wrote | `awaiting_owners`, `live`, `refused` |
+| `awaiting_owners` | `restoring`, and the machine holds the recovery rotation it made and signed until the owner's device signs it too (below). The exchange is kept as `restoring`; the answer says `awaiting_owners` while a rotation is held | `restoring`, `refused` |
 | `live` | restored, rotated, receipted, answering as M | — |
 | `passed` | a check run restored, checked and wiped (`backup_check`) | — |
 | `refused` | ended; `code` says why; what was opened is wiped | — |
@@ -319,6 +329,14 @@ all-zero shared secret, is `sealed_key_mismatch`.
 
 `{"attestation_nonce","backup_signing_key","ciphertext_digest","exchange_id","expires_at","header_digest","identifier","kel_said","kel_sn","machine_url","measurement","owner_aid","restore_public_key_b64","role","sealed_key_digest","witnessed_said","witnessed_sn"}`
 
+A `restore_identity` approval of an identity whose owners name its keys
+(ADR-087 Amendment 6) carries three more members, in their place in the one
+form: `owner_key`, the owner's key the recovery rotation reveals, and
+`owner_next_digest` and `owner_next_post_quantum_digest`, the digests of the
+owner's new pair. They are all present and not empty, or all absent; a text
+that carries one empty, or only some, or carries any in a `backup_check`, is
+`text_mismatch`.
+
 | Field | Machine supplies its own value, and the text must equal it | Machine takes it from the approval, then checks |
 |---|---|---|
 | `backup_signing_key`, `exchange_id`, `expires_at`, `header_digest`, `machine_url`, `restore_public_key_b64` | its offer | |
@@ -329,6 +347,7 @@ all-zero shared secret, is `sealed_key_mismatch`.
 | `attestation_nonce` | | one it attested for this exchange |
 | `witnessed_said`, `witnessed_sn` | | equal the tip of M's log it reads itself from M's witnesses (`restore_identity`); are on that log (`backup_check`) |
 | `sealed_key_digest` | | equals Blake3-256 of the sealed key received |
+| `owner_key`, `owner_next_digest`, `owner_next_post_quantum_digest` | | `restore_identity` of an identity whose owners name its keys: present, and the digest of `owner_key` is the classical next-key digest that owner committed to in M's newest establishment event; of any other identity: absent (`owner_key_not_committed`) |
 
 `POST /api/restore/approve`:
 
@@ -367,7 +386,7 @@ M for every state but `unknown`, where the machine holds no exchange with that
 exchange identifier and it is empty; `code` is empty unless `refused`, or
 `witnesses_unreachable` while `opening` or `restoring` waits for witnesses, or,
 while `restoring`, the code a restore was refused with while the machine puts
-back what its import wrote. The machine
+back what its import wrote; `awaiting_owners` carries none. The machine
 signs with the backup signing key its offer was attested with, keeping that
 key with the exchange, on its sealed volume so it survives a restart, after the
 import replaces the seed it came from; never with a key the restored seed
@@ -427,11 +446,21 @@ It stops at the first failure and releases nothing before step 9.
    one signature over the archive text is at index 0 and checks under the key at
    index 0 of the key state in force there, the machine's own; the machine
    also checks, after decrypting, that the archive's seed derives it (its
-   step 8); no establishment event after `kel_sn` names owners. Its tip becomes
+   step 8); no establishment event after `kel_sn` names other owners than the
+   log up to `kel_sn` does, in the same order (`ownership_changed`). Its tip becomes
    `witnessed_sn` and `witnessed_said`. Without enough witnesses answering it
    waits (`witnesses_unreachable`). For `restore_identity`, the key state at the
-   tip must name at least one witness (`no_witnesses`) and hold exactly one key
-   (`more_than_one_key`); the machine checks the same at its step 6.
+   tip must name at least one witness (`no_witnesses`). Where M's owners name
+   its keys (its newest establishment event lists the machine's key, then one
+   key for each owner it names, and its next keys are the owners' pairs
+   alone), X must be one of them (`other_owners_must_sign`). Where X meets the
+   owners' next threshold alone, the approval names X's part of the recovery
+   rotation:
+   `owner_key` is X's owner key of the generation M's log committed to, and
+   the two digests are those of X's next pair. Where X does not, the approval
+   names no owner key, and the owners' ceremony X opens makes the rotation
+   (below). Any other key state must hold exactly one key
+   (`more_than_one_key`). The machine checks the same at its step 6.
 5. **The writer:** where the device recorded M's backup signing key, the
    header's `writer_key_b64` equals it (`writer_key_mismatch`). Where it holds
    no record, M's signature in step 4 stands in, since both keys come from M's
@@ -495,9 +524,12 @@ a code and leaves the exchange `offered`.
    the archive's own log the starting point that names them: verifies; `kel_said` at
    `kel_sn`; M's one signature over the archive text is at index 0 and checks
    under the key at index 0 of the key state in force there; X owns M, at least
-   `owned_anchored`; no establishment event after `kel_sn` names owners; its
+   `owned_anchored`; no establishment event after `kel_sn` names other owners; its
    tip equals (`witnessed_sn`, `witnessed_said`) for `restore_identity`, or
-   holds that event for `backup_check`.
+   holds that event for `backup_check`. For `restore_identity`, where M's
+   owners name its keys and X meets the owners' next threshold alone, the
+   approval's `owner_key` opens the digest X committed to; where X does not,
+   the approval names no owner key (`owner_key_not_committed` either way).
 7. The ciphertext's digest; the writer's mark with `writer_key_b64`; the sealed
    key's digest; HPKE opens it with the machine's own `aad`; the key matches the
    commitment.
@@ -522,6 +554,78 @@ says: it holds M and M's key, M's log holds the rotation made from
 its address signed by M, answers `live`, and only then makes a new archive
 sealed to the owners, so no copy of the exchange is in it. A restore imports no
 exchange that was live where the archive was made.
+
+**Where M's owners name its keys, the owner signs the recovery rotation.**
+The owners alone change such an identity's keys (ADR-087 Amendment 6), so the
+machine's signature alone does not make M's recovery rotation. It prepares a rotation from
+`witnessed_said` that lists its own new key, then one key per owner M names,
+in the same order: X's `owner_key`, and for every other owner the key the log
+lists for it, carried forward. Its signing threshold gives the machine `"1"`
+and every owner `"0"`; its next keys are the owners' pairs in that order,
+X's being the approval's two digests and every other owner's the pair the
+log lists for it; its next threshold is the owners' threshold in force,
+written as ADR-087 Amendment 6, rule 4, writes it; and it names the same
+owners again. It signs it with its new key at index 0, holds it, and answers
+`awaiting_owners`.
+
+`GET /api/restore/exchanges/{id}/rotation?nonce=<fresh>` answers
+`{"answer": <text>, "signature": "0B…"}`, signed as the answer about an
+exchange is, the text being `{"event_b64","exchange_id","machine_offer","nonce","role"}`
+with role `restore_rotation`, `event_b64` the held rotation's bytes, and
+`machine_offer` the JSON of `{"public_key","backup_signing_key","attestation"}`:
+the machine's attestation of the rotation's first key beside the key the
+restore's offer was attested with; 404 when no rotation is held. The owner's
+device, which follows the exchange by itself after approving, reads M's log
+from M's witnesses again and signs the rotation only where: it is a rotation
+of M made from that log's tip; ADR-087 Amendment 6's rule 6 allows it, with X
+revealing the owner key of the generation the log committed to and committing
+the pair it makes next, and every other owner carried unchanged; and
+`machine_offer` names the rotation's first key, beside the backup signing key
+of the restore X approved, with an attestation the device accepts. The first
+key is the attested machine's to name.
+
+`POST /api/restore/exchanges/{id}/rotation-signature` with
+`{"signature": <indexed signature at X's place>}` gives the machine X's
+signature. The machine signs the bytes it holds again, never bytes the caller
+sends, and records the rotation with both signatures only where X's verifies
+under `owner_key` and opens the digest X committed to (422
+`signature_invalid` otherwise, and nothing changes); 404 when no rotation is
+held. Then the restore carries on to its receipts as `restoring`. A rotation
+X's device has not signed after 24 hours ends the restore
+(`owner_did_not_sign`).
+
+Where X does not meet the owners' threshold alone, M makes no rotation. Its
+signed answer to `GET .../rotation` carries, in place of `event_b64`,
+`ceremony_id`, `from` (the newest establishment event's digest),
+`machine_key` (M's new key, made through a salt of the restored machine's own,
+which the archive does not carry: ADR-029 Amendment 12 decision 10) and
+`machine_offer` (that key's attestation, made beside the key the offer was
+attested with). X's device checks the attestation and that `from` is the
+newest establishment event M's witnesses hold, then signs, as X, the opening,
+in the one form:
+
+    {"ceremony_id", "exchange_id", "expires_at", "from", "identifier",
+     "machine_key", "machine_offer", "owner_aid", "role": "open_restore_ceremony"}
+
+where `expires_at` (RFC 3339, UTC) is the restore's own 24-hour bound from
+when X's device made the opening. Past it, or where it claims a longer life
+than that bound (with five minutes for clocks), the opening counts for nothing:
+M opens no ceremony on it and no owner's device signs for it. X's device
+sends `POST .../rotation-signature` with
+`{"opening": {"text", "signatures", "owner_kel"}}`. M checks every field
+against what it holds, that `owner_aid` is X, the signature with X's key log,
+and X's witnesses (403 `not_the_approvers_opening` otherwise, and nothing
+opens). It then opens the owners' ceremony under `ceremony_id`, inviting every
+owner its log names, and answers `{"ceremony"}` with each owner's invitation;
+the same opening again answers the same ceremony. X's device answers the
+invitations to its front end as `invitations` from
+`POST /api/restore/device/outcome`, each to be handed to its owner. The
+ceremony runs as every owners' ceremony does; its terms carry the opening as
+`restore_opening`, and each owner's device signs only where the opening names
+the rotation's machine key, the terms' `machine_offer`, the ceremony and the
+organisation, and is signed by an owner M's log names. Once the ceremony's
+rotation is recorded the restore carries on as `restoring`; a restore that
+ends without it, within the same 24 hours, abandons the ceremony.
 
 Only the exchange carries the restore on. The machine's recovery routes refuse
 to finish, cancel or record a rotation for its session (409). An owner may
@@ -618,9 +722,15 @@ exchange is `check_machine_spent`.
 | `restore_by_approval_only` | machine | a recovery phrase offered for an eligible archive |
 | `abandoned` | machine | an owner abandoned the restore through the machine's recovery routes, and what it wrote was put back |
 | `machine_holds_an_identity` | machine | the machine held an identity when the restore was to begin |
+| `root_seed_refused` | machine | the machine cannot protect the archive's root seed (no key hardware it can use, or no wrapper), as its root-seed route refuses |
 | `stop_not_confirmed` | device | the device could not ask whether M still runs, and the person did not say it stopped |
 | `no_witnesses` | device, machine | `restore_identity`: M's key state at the tip names no witnesses, so nothing outside the machine would hold its recovery |
-| `more_than_one_key` | device, machine | `restore_identity`: M's key state at the tip holds more than one key, and the recovery rotation is the machine's alone |
+| `more_than_one_key` | device, machine | `restore_identity`: M's owners do not name its keys, M's key state at the tip holds more than one key, and the recovery rotation is the machine's alone |
+| `other_owners_must_sign` | device, machine | `restore_identity`: M's owners name its keys and the approver is not one of them, so it neither signs the recovery rotation nor opens a ceremony |
+| `not_the_approvers_opening` | device, machine | `restore_identity`: an opening of the owners' ceremony that is not signed by X, names anything but the restore, event, ceremony and key M holds, or is past its `expires_at`; an owner's device gives it, as its refusal to sign the ceremony's rotation, where the rotation's new machine key is not the one the opening names |
+| `machine_key_not_proposed` | device | an owner's device asked to sign a rotation naming a new machine key that nobody with standing proposed in the terms: not the machine key in force, not X's opening of a restore, and not an owner's request for a replacement |
+| `owner_key_not_committed` | machine | `restore_identity`: where X meets the owners' threshold alone, the approval names no owner key and new pair, or a key that does not open the digest X committed to; where the owners' ceremony makes the rotation, or no owners name M's keys, the approval names an owner key |
+| `owner_did_not_sign` | machine | `restore_identity`: the owner's device did not sign the recovery rotation the machine held, within 24 hours |
 
 ## Test vectors
 
@@ -653,7 +763,7 @@ checked by a script that comes with the exchange (needs `blake3` and
 | `restore_binding` | offer fields and a nonce to the binding, the report data and the six-digit number, for each purpose |
 | `minimum_tcb` | reported TCB values at, above and below a minimum in each of the four components |
 | `hpke` | a restore key pair and a fixed `ikmE` (RFC 9180 `DeriveKeyPair`) to `aad`, `enc`, the ciphertext and its digest; opening it; refusals on open with a changed `aad`, a changed `enc` and an all-zero `enc`, and to seal to an all-zero public key |
-| `approval_text` | fields to the text and X's signatures, for each role; and which fields the machine supplies. Ed25519 only, as above |
+| `approval_text` | fields to the text and X's signatures, for each role, and for a `restore_identity` that names the owner's keys; and which fields the machine supplies. Ed25519 only, as above |
 | `decline_text` | fields to the text and signatures |
 | `restore_status` | every state's text and signature under the offer's key |
 | `header_digest` | an archive's bytes to `header_digest` |

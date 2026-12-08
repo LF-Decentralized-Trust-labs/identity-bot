@@ -14,6 +14,7 @@ import (
 	"identity-agent-core/recovery"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/secureenclave/seedwraptest"
+	"identity-agent-core/store"
 )
 
 // ADR-029 Amendment 10, decision 4, by every route that reaches the identity's key log or its record:
@@ -227,15 +228,12 @@ func TestARecoveryStoresNoSeedTheHeldWordsDoNotMake(t *testing.T) {
 	}
 }
 
-// A machine that holds an identity is refused a restore when it starts,
-// whatever seed the archive carries: also where the archive is of another
-// identity made from the very seed the machine holds, which the machine's
-// seed would not have to give way for.
+// A machine that holds an identity is refused a restore by its owner's
+// approval, whatever seed the archive carries: also where the archive is of
+// another identity made from the very seed the machine holds, which the
+// machine's seed would not have to give way for.
 func TestAMachineThatHoldsAnIdentityIsRefusedARestoreOfAnotherFromTheSameSeed(t *testing.T) {
-	seedwraptest.ThisMachineCanProtectASeed(t)
-	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
-	bob := startPeer(t, "bob")
-	source, ownerSeed := anOwnedMachineWitnessedBy(t, bob)
+	source, m, owner, ownerSeed := anOwnedMachineAndItsOwner(t)
 	archive := aScheduledArchive(t, source, ownerSeed)
 	sourceSeed, _ := secureenclave.LoadRootSeed(source.DataDir)
 
@@ -243,15 +241,16 @@ func TestAMachineThatHoldsAnIdentityIsRefusedARestoreOfAnotherFromTheSameSeed(t 
 	if err := seedwraptest.ThisMachinesOwnSeedIs(target.DataDir, sourceSeed); err != nil {
 		t.Fatal(err)
 	}
-	aMachineThatMayFound(t)
 	held := foundedHere(t, target)
 	if held == source.thisIdentityAgentsIdentifier() {
 		t.Fatal("the two identities are one, so this is a restore in place")
 	}
 
-	w := restoreThrough(t, target, archive, sealTestMnemonic, writerOf(t, source))
-	if w.Code == http.StatusOK || codeOfTheAnswer(w) != recovery.CodeAnotherIdentityIsHeld {
-		t.Fatalf("a restore of another identity onto a machine that holds one: %d %s", w.Code, w.Body)
+	w := aRestoreByApproval(t, source, m, owner, ownerSeed, archive, target)
+	m.srv.Close() // the old machine is lost
+	// Whoever set the machine up cannot even tell it to expect the restore.
+	if code := w.told(t, store.ExchangeKindRestoreIdentity); code != http.StatusConflict {
+		t.Fatalf("a machine that holds an identity was told to expect a restore of another: %d", code)
 	}
 	if n := len(target.recoveryService().InProgress()); n != 0 {
 		t.Fatalf("the refused restore left %d session(s)", n)

@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/base64"
 	"encoding/json"
+	"identity-agent-core/devicekind"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,6 +22,7 @@ func TestAFoundingCarriesOnlyTheKeysItShould(t *testing.T) {
 	found := func(t *testing.T, ownKey, ownNext bool, extra map[string]any) (*CoreServer, *httptest.ResponseRecorder) {
 		t.Helper()
 		s := witnessWithSeed(t, 1)
+		s.kind = devicekind.PersonsDevice
 		s.KeriDriver = keriengine.New()
 		s.engineSigns()
 		body := ourFounding(t, s)

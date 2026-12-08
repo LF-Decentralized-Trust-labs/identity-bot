@@ -77,11 +77,12 @@ func SealedKEL(kel []map[string]interface{}, verified bool, problems []string) (
 	return rebuilt, true, problems
 }
 
-// KeyEstablishedBy is the key a key log's own events leave in force: the first
-// key of the last establishment event, read from the raw bytes alone. It checks
-// no signature (the verdict does that); it exists so a stored "current key" can
-// be derived from the events rather than believed. It errors when the events
-// cannot be read or establish no single key. When aid is not empty, every
+// KeyEstablishedBy is the key a key log's own events leave in force: the
+// signing key (TheSigningKey) of the last establishment event's keys and
+// signing threshold, read from the raw bytes alone. It checks no signature (the
+// verdict does that); it exists so a stored "current key" can be derived from
+// the events rather than believed. It errors when the events cannot be read or
+// name no one signing key. When aid is not empty, every
 // event must also belong to that identifier: a log of another identity
 // establishes nothing for this one.
 func KeyEstablishedBy(aid string, records []map[string]interface{}) (string, error) {
@@ -89,7 +90,9 @@ func KeyEstablishedBy(aid string, records []map[string]interface{}) (string, err
 	if !ok {
 		return "", errors.New("the records do not all carry readable event bytes")
 	}
-	key := ""
+	var keys []string
+	var kt json.RawMessage
+	last := -1
 	for i, raw := range in.RawEvents {
 		ev, err := keri.ParseEvent(raw)
 		if err != nil {
@@ -101,13 +104,17 @@ func KeyEstablishedBy(aid string, records []map[string]interface{}) (string, err
 		if !ev.Establishment() {
 			continue
 		}
-		if len(ev.Keys) != 1 {
-			return "", fmt.Errorf("event %d declares %d keys, not one", i, len(ev.Keys))
-		}
-		key = ev.Keys[0]
+		// An event with no threshold of its own names its key only when it
+		// has one key; TheSigningKey refuses several keys without one.
+		kt, _ = signingThresholdOf(raw)
+		keys, last = ev.Keys, i
 	}
-	if key == "" {
+	if last < 0 {
 		return "", errors.New("the events establish no key")
+	}
+	key, err := TheSigningKey(keys, kt)
+	if err != nil {
+		return "", fmt.Errorf("event %d: %w", last, err)
 	}
 	return key, nil
 }

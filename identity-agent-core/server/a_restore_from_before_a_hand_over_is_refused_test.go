@@ -2,21 +2,23 @@ package server
 
 import (
 	"bytes"
-	"encoding/json"
-	"fmt"
+	"crypto/ed25519"
 	"net/http"
 	"testing"
 
-	"identity-agent-core/backup"
+	"identity-agent-core/iacrypto"
+	"identity-agent-core/keriengine"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
+
+	keri "github.com/grapeid/keri-go"
 )
 
-// handsItsKeysToAnOwner has the machine hand its identity's keys to an
-// owner's device, as an ownership hand-over does: a rotation that reveals the
-// machine's next key beside the device's and commits to the device's next
-// alone, signed by both, then the device's rotation alone. Its witness takes
-// both. The identity's key state at its tip then holds one key, the owner's.
+// handsItsKeysToAnOwner has the owner hand the identity's keys to their own
+// device, as an ownership hand-over does: one rotation that lists no machine
+// key, reveals the owner's key and commits to the owner's next pair, signed
+// by the owner alone. Its witness takes it. The identity's key state at its
+// tip then holds one key, the owner's.
 func (w *aCheckWorld) handsItsKeysToAnOwner(t *testing.T) {
 	t.Helper()
 	s := w.machine
@@ -24,42 +26,38 @@ func (w *aCheckWorld) handsItsKeysToAnOwner(t *testing.T) {
 	if err != nil || id == nil {
 		t.Fatalf("the machine holds no identity: %v", err)
 	}
-	root, err := secureenclave.LoadRootSeed(s.DataDir)
+	root, err := storedRootSeed(w.owner.DataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := backup.OwnKeyPath{Index: id.DerivationIndex, Salt: id.FoundingSalt}.SigningSeed(root, id.KeyGeneration+1)
+	defer clear(root)
+	key, err := ownerKeyAt(root, w.ownerAID, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	machine, device := aSigner{next}, signerSeeds(3, 30)
-	events, _ := s.DataStore.GetEvents(id.AID)
-	tipOf := func(evs []store.EventRecord) map[string]string {
-		var body struct {
-			D string `json:"d"`
-		}
-		last := evs[len(evs)-1]
-		_ = json.Unmarshal([]byte(last.EventJSON), &body)
-		return map[string]string{"s": fmt.Sprintf("%x", last.SequenceNumber), "d": body.D}
+	next, err := ownerCommitmentAt(root, w.ownerAID, 2)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	raw1, code, out := prepareRaw(t, s, map[string]any{"aid": id.AID, "t": "rot",
-		"k": verkeysOf(machine, device[0]), "kt": "2", "n": digestsOfSigners(t, device[1]), "nt": "1",
-		"after": tipOf(events)})
-	if code != http.StatusOK {
-		t.Fatalf("prepare the hand-over: %d %v", code, out)
+	ks := theOwnersKeyState{Threshold: 1, Owners: []anOwnersPlace{{AID: w.ownerAID,
+		Key: iacrypto.VerkeyQB64(key.Public().(ed25519.PublicKey)), Next: []string{next.Classical, next.PostQuantum}}}}
+	keys, kt, n, nt, anchors, err := ks.rotation()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if code, res := commitWith(t, s, raw1, machine.at(t, raw1, 0, 0), device[0].at(t, raw1, 1, -1)); code != http.StatusCreated {
-		t.Fatalf("the hand-over: %d %v", code, res)
+	committer := s.KeriDriver.(eventCommitter)
+	p, err := committer.Prepare(keriengine.PrepareRequest{Name: id.AID, Ilk: "rot", Keys: keys, Kt: kt, Next: n, Nt: nt, Anchors: anchors})
+	if err != nil {
+		t.Fatalf("prepare the hand-over: %v", err)
 	}
-	events, _ = s.DataStore.GetEvents(id.AID)
-	raw2, code, out := prepareRaw(t, s, map[string]any{"aid": id.AID, "t": "rot",
-		"k": verkeysOf(device[1]), "kt": "1", "n": digestsOfSigners(t, device[2]), "nt": "1", "after": tipOf(events)})
-	if code != http.StatusOK {
-		t.Fatalf("prepare the owner's rotation: %d %v", code, out)
+	ev, _ := keri.ParseEvent(p.Raw)
+	sig, _ := keri.EncodeIndexedSignature(ed25519.Sign(key, p.Raw), keri.SamePlace(0))
+	if res, err := s.commitAndNote(committer, id.AID, p.Raw, ev, []string{sig}); err != nil || res.Status != "recorded" {
+		t.Fatalf("the hand-over: %+v %v", res, err)
 	}
-	if code, res := commitWith(t, s, raw2, device[1].at(t, raw2, 0, 0)); code != http.StatusCreated {
-		t.Fatalf("the owner's rotation: %d %v", code, res)
+	s.eventSigners.Delete(id.AID)
+	if err := s.markHandedOver(id.AID); err != nil {
+		t.Fatal(err)
 	}
 	held, _ := s.DataStore.GetEvents(id.AID)
 	afterAPass(t, "the witness holds the hand-over", func() bool {

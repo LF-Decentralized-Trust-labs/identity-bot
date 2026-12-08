@@ -76,7 +76,7 @@ func signedLog(t *testing.T) (aid string, raws [][]byte, sigs []string) {
 
 func TestARealSignedLogVerifies(t *testing.T) {
 	aid, raws, sigs := signedLog(t)
-	got, err := ValidateKELFromBytes(ValidateKELInput{AID: aid, RawEvents: raws, CesrSignatures: sigs})
+	got, err := ValidateKELFromBytes(ValidateKELInput{AID: aid, RawEvents: raws, Signatures: OneSignatureEach(sigs)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestALogThatIsNotThisIdentitysIsRefused(t *testing.T) {
 	other, _, _ := signedLog(t)
 
 	got, err := ValidateKELFromBytes(ValidateKELInput{
-		AID: other, RawEvents: raws, CesrSignatures: sigs,
+		AID: other, RawEvents: raws, Signatures: OneSignatureEach(sigs),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -121,7 +121,7 @@ func TestAnEventSignedByTheWrongKeyIsRefused(t *testing.T) {
 	_, _, otherSigs := signedLog(t)
 	sigs[1] = otherSigs[1]
 
-	got, err := ValidateKELFromBytes(ValidateKELInput{AID: aid, RawEvents: raws, CesrSignatures: sigs})
+	got, err := ValidateKELFromBytes(ValidateKELInput{AID: aid, RawEvents: raws, Signatures: OneSignatureEach(sigs)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestATamperedEventIsCaught(t *testing.T) {
 	}
 	raws[0] = tampered
 
-	got, err := ValidateKELFromBytes(ValidateKELInput{AID: aid, RawEvents: raws, CesrSignatures: sigs})
+	got, err := ValidateKELFromBytes(ValidateKELInput{AID: aid, RawEvents: raws, Signatures: OneSignatureEach(sigs)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestAnUnsignedLogIsSoundButNotVerified(t *testing.T) {
 func TestAFullySignedLogIsBothSoundAndVerified(t *testing.T) {
 	aid, raws, sigs := signedLog(t)
 	got, err := ValidateKELFromBytes(ValidateKELInput{
-		AID: aid, RawEvents: raws, CesrSignatures: sigs,
+		AID: aid, RawEvents: raws, Signatures: OneSignatureEach(sigs),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -216,7 +216,7 @@ func TestOneUnsignedEventIsEnoughToLeaveTheLogUnverified(t *testing.T) {
 	partial[len(partial)-1] = ""
 
 	got, err := ValidateKELFromBytes(ValidateKELInput{
-		AID: aid, RawEvents: raws, CesrSignatures: partial,
+		AID: aid, RawEvents: raws, Signatures: OneSignatureEach(partial),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -327,7 +327,7 @@ func TestAPartlySignedLogsSignedBeginningIsJudged(t *testing.T) {
 	partial := append([]string{}, sigs...)
 	partial[0] = otherSigs[0]
 	partial[len(partial)-1] = ""
-	got, err := ValidateKELFromBytes(ValidateKELInput{AID: aid, RawEvents: raws, CesrSignatures: partial})
+	got, err := ValidateKELFromBytes(ValidateKELInput{AID: aid, RawEvents: raws, Signatures: OneSignatureEach(partial)})
 	if err != nil {
 		t.Fatal(err)
 	}

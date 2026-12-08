@@ -99,7 +99,7 @@ func ReadWitnessedLog(rid string, answers []WitnessAnswer) (*WitnessedLog, error
 				break
 			}
 			in.RawEvents = append(in.RawEvents, raw)
-			in.CesrSignatures = append(in.CesrSignatures, e.Sig)
+			in.Signatures = append(in.Signatures, []string{e.Sig})
 		}
 		if !readable {
 			continue

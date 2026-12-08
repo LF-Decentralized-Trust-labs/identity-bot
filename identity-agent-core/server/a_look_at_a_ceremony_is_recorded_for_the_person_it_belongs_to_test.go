@@ -160,26 +160,26 @@ func TestALookAtAFinishedCeremonyIsNotRecorded(t *testing.T) {
 }
 
 // How long a change has been waiting for signatures is counted from when the
-// rotation being signed was prepared, and starts again for a hand-over's second.
+// rotation being signed was prepared.
 func TestTheOwnerIsToldWhenTheRotationBeingSignedWasPrepared(t *testing.T) {
-	first := time.Date(2026, 11, 15, 9, 0, 0, 0, time.UTC)
-	second := first.Add(5 * time.Hour)
+	prepared := time.Date(2026, 11, 15, 9, 0, 0, 0, time.UTC)
 	was := ceremonyNow
 	t.Cleanup(func() { ceremonyNow = was })
-	now := first
-	ceremonyNow = func() time.Time { return now }
+	ceremonyNow = func() time.Time { return prepared }
 
-	w := aCeremonyOfTwoDevices(t, true, false)
-	if c := w.ceremony(t); c.StageSince == nil || !c.StageSince.Equal(first) {
-		t.Fatalf("the first rotation was prepared at %v, the record says %v", first, c.StageSince)
+	o := aFoundedOrganisation(t)
+	o.aPerson(deviceC, 20)
+	_, c, body := o.start(t, `{"invite":["C"],"threshold":1}`)
+	if c == nil {
+		t.Fatal(body)
 	}
-	now = second
-	raw1, d1, _ := w.fetch(t, "tok-a")
-	w.sign(t, "tok-a", d1, w.a[0].at(t, raw1, 1, -1))
-	if code, _ := w.sign(t, "tok-c", d1, w.c[0].at(t, raw1, 2, -1)); code != http.StatusCreated {
-		t.Fatalf("the first rotation was not signed: %d", code)
+	o.founderAccepts(t, tokenOf(t, c, o.a.OwnerAID))
+	if got := o.ceremony(t); got.StageSince != nil {
+		t.Fatalf("a time is recorded before there is a rotation: %v", got.StageSince)
 	}
-	if c := w.ceremony(t); c.Stage != stageSecond || c.StageSince == nil || !c.StageSince.Equal(second) {
-		t.Fatalf("the second rotation was prepared at %v, the record says %v", second, c.StageSince)
+	o.personAccepts(t, deviceC, tokenOf(t, c, "C"))
+	o.m.completeCeremonyIfReady(o.ceremony(t))
+	if got := o.ceremony(t); got.StageSince == nil || !got.StageSince.Equal(prepared) {
+		t.Fatalf("the rotation was prepared at %v, the record says %v", prepared, got.StageSince)
 	}
 }

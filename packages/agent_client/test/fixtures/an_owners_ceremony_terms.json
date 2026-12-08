@@ -1,0 +1,75 @@
+{
+  "adds": [],
+  "aid": "ECzmsteWtrkGz5OmKcL-KP84HX_YRYtxRO29dwDwuqKy",
+  "anchors": [
+    {
+      "d": "EJTpnQiENVaq7xeRN3REsoPvjOy_BreypH4l4wx7NilX",
+      "i": "EJTpnQiENVaq7xeRN3REsoPvjOy_BreypH4l4wx7NilX",
+      "s": "0"
+    },
+    {
+      "d": "EJLbmq-gNQg_FK7db068zkhaYx4sBIiUenxCVBzxtH4r",
+      "i": "EJLbmq-gNQg_FK7db068zkhaYx4sBIiUenxCVBzxtH4r",
+      "s": "0"
+    }
+  ],
+  "cuts": [],
+  "d": "ELRohV0usdBrliJfF6fPCEigexVg5FjbFsSxHzkubDYR",
+  "from": "ECzmsteWtrkGz5OmKcL-KP84HX_YRYtxRO29dwDwuqKy",
+  "hand_over": false,
+  "machine_key": "DM3azQIY6bT_QNPrJ5XMcvS8Q--GIBPqp0cHRxD5E6xh",
+  "machine_offer": null,
+  "machine_proposal": "",
+  "new_machine_key": false,
+  "owners": [
+    {
+      "aid": "EJTpnQiENVaq7xeRN3REsoPvjOy_BreypH4l4wx7NilX",
+      "binding": {
+        "kel": null,
+        "signature": "0BC-R-Vgt6IQwtutsYu0IInH8KzVhm3VE9moyrXf2A2NyZFYXRAOfaY6PRjM1PJ9PNCx8j_tSu4dYaU3z0WPf0oP",
+        "statement": "{\"ceremony\":\"54367e3485c9c791bb3959eb9c025585\",\"name\":\"\",\"organisation\":\"ECzmsteWtrkGz5OmKcL-KP84HX_YRYtxRO29dwDwuqKy\",\"owner_aid\":\"EJTpnQiENVaq7xeRN3REsoPvjOy_BreypH4l4wx7NilX\",\"owner_key\":\"DHH0qmfz37oUNvbCCuO5G4aNonLx_zc835FL1eL9RBlr\",\"owner_next_digest\":\"ELrkr0xTXPIO9kanEiZ0XT0EkZF-HiX9KpZ8Jje5ZKQ2\",\"owner_next_post_quantum_digest\":\"EJKY9p3DWmlzo5gTVsN4jUAholjYO8_L8VBR9T63Hx27\",\"prior_said\":\"ECzmsteWtrkGz5OmKcL-KP84HX_YRYtxRO29dwDwuqKy\",\"prior_sn\":\"0\",\"role\":\"an_owner_taking_part_binds_their_keys\"}"
+      },
+      "carried": false,
+      "existing": true,
+      "key": "DHH0qmfz37oUNvbCCuO5G4aNonLx_zc835FL1eL9RBlr",
+      "name": "the owner EJTpnQiENVaq7xeRN3REsoPvjOy_BreypH4l4wx7NilX",
+      "next": [
+        "ELrkr0xTXPIO9kanEiZ0XT0EkZF-HiX9KpZ8Jje5ZKQ2",
+        "EJKY9p3DWmlzo5gTVsN4jUAholjYO8_L8VBR9T63Hx27"
+      ],
+      "signed": false
+    },
+    {
+      "aid": "EJLbmq-gNQg_FK7db068zkhaYx4sBIiUenxCVBzxtH4r",
+      "binding": {
+        "kel": [
+          {
+            "cesr_signature": "0BCr7DE1z1jHC8fpvJNabTQRuos080f_TeOHojS3aB8DCSfUJvGxHMXMbTpn8HB2JcZ0JraykG-JzUVCrVykF7kB",
+            "raw_bytes_b64": "eyJ2IjoiS0VSSTEwSlNPTjAwMDEyYl8iLCJ0IjoiaWNwIiwiZCI6IkVKTGJtcS1nTlFnX0ZLN2RiMDY4emtoYVl4NHNCSWlVZW54Q1ZCenh0SDRyIiwiaSI6IkVKTGJtcS1nTlFnX0ZLN2RiMDY4emtoYVl4NHNCSWlVZW54Q1ZCenh0SDRyIiwicyI6IjAiLCJrdCI6IjEiLCJrIjpbIkRKX1kyenppWElKc1pCNlc3NHN1VlROMVZQdFY5UUVLUS1OYWE1a1I0RzdFIl0sIm50IjoiMSIsIm4iOlsiRU55QmR0S2FIdHpvZDZFcWlrTkU5T0wwZ3A1ZmRLVHRLT3BDbmdOX1BYQmEiXSwiYnQiOiIwIiwiYiI6W10sImMiOltdLCJhIjpbXX0="
+          }
+        ],
+        "signature": "0BDqvXACQloCDmI2BqDULsRZhI-qGQrRbquCZTWhfESq8Bx2zA9b0eFaH3hTzUVPuBm-GqRQX06O0Q6lsekjoSkL",
+        "statement": "{\"ceremony\":\"54367e3485c9c791bb3959eb9c025585\",\"name\":\"Carol\",\"organisation\":\"ECzmsteWtrkGz5OmKcL-KP84HX_YRYtxRO29dwDwuqKy\",\"owner_aid\":\"EJLbmq-gNQg_FK7db068zkhaYx4sBIiUenxCVBzxtH4r\",\"owner_key\":\"DLKSQSniU9CNdhxNEzzlCkUkGQRtp_9sVOd4kqOLp9mm\",\"owner_next_digest\":\"EAshOB1I1sj0zJQjyWYOiCdNgEmBVz7e7sJ9Jll4qdMM\",\"owner_next_post_quantum_digest\":\"EJX3mZt1N31IW-qrCEXFTaGTmyVtszfgw6gquNMDZXrA\",\"prior_said\":\"ECzmsteWtrkGz5OmKcL-KP84HX_YRYtxRO29dwDwuqKy\",\"prior_sn\":\"0\",\"role\":\"an_owner_taking_part_binds_their_keys\"}"
+      },
+      "carried": false,
+      "existing": false,
+      "key": "DLKSQSniU9CNdhxNEzzlCkUkGQRtp_9sVOd4kqOLp9mm",
+      "label": "C",
+      "name": "",
+      "next": [
+        "EAshOB1I1sj0zJQjyWYOiCdNgEmBVz7e7sJ9Jll4qdMM",
+        "EJX3mZt1N31IW-qrCEXFTaGTmyVtszfgw6gquNMDZXrA"
+      ],
+      "signed": false
+    }
+  ],
+  "prior": "ECzmsteWtrkGz5OmKcL-KP84HX_YRYtxRO29dwDwuqKy",
+  "removed": [],
+  "replacement": null,
+  "restore_opening": null,
+  "sn": "1",
+  "stage": "rot1",
+  "status": "signing",
+  "threshold": 1,
+  "toad": "1"
+}

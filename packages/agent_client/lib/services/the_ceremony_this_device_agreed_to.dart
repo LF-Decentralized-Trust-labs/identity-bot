@@ -9,46 +9,129 @@ import 'key_math.dart';
 import 'signing_a_ceremony_rotation.dart';
 import 'the_event_this_device_expects.dart';
 
-/// One owner as the ownership ceremony's terms name them.
+/// One owner as the ownership ceremony's terms name them, in the order the
+/// rotation lists them.
 class CeremonyTermsOwner {
   const CeremonyTermsOwner({
     required this.name,
     required this.aid,
     required this.key,
     required this.next,
-    this.nextKey = '',
-    this.after = const [],
+    this.existing = false,
+    this.carried = false,
     this.signed = false,
+    this.binding,
+    this.label = '',
+    this.rotationSignature = '',
   });
+
+  /// How an owner named now is shown. Empty for an owner brought in: show
+  /// the name their binding statement carries, as this device's own Identity
+  /// Agent reads it once the statement's signature holds
+  /// (`CoreService.checkTheOwnersBroughtIn`), never [label].
   final String name;
+
+  /// For an owner brought in, what the person who started the ceremony typed
+  /// for them. Nothing vouches for it, so it is never shown as their name.
+  final String label;
+
+  /// The owner identity the rotation names by an owner seal.
   final String aid;
+
+  /// The key listed for this owner: the one they reveal, their key in force
+  /// where they are carried forward, or a person brought in's first.
   final String key;
+
+  /// Their pair of next-key digests, classical first.
   final List<String> next;
-  final String nextKey;
-  final List<String> after;
+
+  /// Named by the organisation's log before this rotation.
+  final bool existing;
+
+  /// Carried forward unchanged: listed exactly as the log lists them, taking
+  /// no part. Their device does not sign.
+  final bool carried;
 
   /// This owner's device has signed the rotation now waiting.
   final bool signed;
 
+  /// For an owner taking part, their proof that [key] and [next] are
+  /// theirs: the statement binding them to this organisation at the event
+  /// the change starts from, as they signed it when they accepted
+  /// (`statement`), and the signature (`signature`). An owner brought in
+  /// signs it as their identity, whose key log comes with it (`kel`); an
+  /// owner named now signs it with the key they reveal. This device's own
+  /// Identity Agent checks it before it signs; null for an owner carried
+  /// forward, who binds nothing.
+  final Map<String, dynamic>? binding;
+
+  /// For an owner brought in who has signed the rotation now waiting, their
+  /// signature over it. An owner named now signs only once every owner
+  /// brought in has; this device's own Identity Agent checks each signature
+  /// before it signs. Empty until then.
+  final String rotationSignature;
+
   factory CeremonyTermsOwner.fromJson(Map<String, dynamic> j) =>
       CeremonyTermsOwner(
         name: '${j['name'] ?? ''}',
+        label: '${j['label'] ?? ''}',
         aid: '${j['aid'] ?? ''}',
         key: '${j['key'] ?? ''}',
         next: [for (final d in (j['next'] as List? ?? const [])) '$d'],
-        nextKey: '${j['next_key'] ?? ''}',
-        after: [for (final d in (j['after'] as List? ?? const [])) '$d'],
+        existing: j['existing'] == true,
+        carried: j['carried'] == true,
         signed: j['signed'] == true,
+        binding: j['binding'] is Map
+            ? Map<String, dynamic>.from(j['binding'] as Map)
+            : null,
+        rotationSignature: '${j['rotation_signature'] ?? ''}',
       );
 
-  CeremonyOwner get asOwner =>
-      CeremonyOwner(key, next, nextKey: nextKey, after: after);
+  CeremonyOwner get asOwner => CeremonyOwner(
+      aid: aid, key: key, next: next, existing: existing, carried: carried);
+}
+
+/// A waiting machine taking the place of an organisation's machine that was
+/// lost with no backup, as the owners' ceremony on that machine names it: the
+/// organisation, and the machine's offer of its key with the attestation each
+/// owner's device checks.
+class CeremonyReplacement {
+  const CeremonyReplacement(
+      {required this.organisation,
+      required this.offer,
+      this.claimer = '',
+      this.asGiven = const {}});
+
+  /// The organisation whose machine is replaced.
+  final String organisation;
+
+  /// The owner identity that asked for the replacement, whose signed request
+  /// names the waiting machine's key. Shown to the person, and kept in what
+  /// they agree to, so every owner who signs knows whose request it is.
+  final String claimer;
+
+  /// The waiting machine's offer, as it made it.
+  final Map<String, dynamic> offer;
+
+  /// The replacement exactly as the organisation gave it, the owner's signed
+  /// request for it included. It is passed to this device's own Identity
+  /// Agent, which signs for the waiting machine's key only where an owner the
+  /// organisation's log names asked for that key.
+  final Map<String, dynamic> asGiven;
+
+  factory CeremonyReplacement.fromJson(Map<String, dynamic> j) =>
+      CeremonyReplacement(
+        organisation: '${j['organisation'] ?? ''}',
+        offer: Map<String, dynamic>.from(j['offer'] as Map? ?? const {}),
+        claimer: '${j['claimer'] ?? ''}',
+        asGiven: j,
+      );
 }
 
 /// What an ownership ceremony says it is about to do, as the organisation's
-/// Identity Agent tells an invited owner's device: who is taking part, how many must sign
-/// afterwards, whether the organisation's own key is being dropped, and the
-/// rotation waiting.
+/// Identity Agent tells an owner's device: who the owners will be, how many
+/// must act in the next rotation, whether the machine's key is being dropped
+/// (a hand-over), who is removed, and the rotation waiting.
 class CeremonyTerms {
   const CeremonyTerms({
     required this.stage,
@@ -58,8 +141,14 @@ class CeremonyTerms {
     required this.sn,
     required this.prior,
     required this.digest,
-    required this.ownKey,
-    required this.ownNextDigests,
+    this.from = '',
+    required this.machineKey,
+    this.newMachineKey = false,
+    this.machineOffer,
+    this.replacement,
+    this.restoreOpening,
+    this.machineProposal = '',
+    required this.removed,
     required this.toad,
     required this.cuts,
     required this.adds,
@@ -74,10 +163,66 @@ class CeremonyTerms {
   final int sn;
   final String prior;
   final String digest;
-  final String ownKey;
-  /// What the identity's own share commits to in a ceremony that keeps its key:
-  /// the classical next digest, then the post-quantum one. Empty in a hand-over.
-  final List<String> ownNextDigests;
+
+  /// The digest of the organisation's establishment event this change
+  /// starts from: the one every owner brought in bound their keys to.
+  final String from;
+
+  /// The machine's key, which goes on signing the organisation's daily work;
+  /// empty in a hand-over.
+  final String machineKey;
+
+  /// Whether [machineKey] is a new key for the machine, its routine change
+  /// of key, which the owners name and that key signs.
+  final bool newMachineKey;
+
+  /// The machine's attestation of [machineKey] where the rotation names a new
+  /// one: its key, its backup signing key, and sealed hardware vouching for
+  /// both. Null where the rotation keeps the machine's key. It is passed to
+  /// this device's own Identity Agent exactly as the organisation gave it,
+  /// which checks it and signs a new machine key only with it.
+  final Map<String, dynamic>? machineOffer;
+
+  /// Set where the rotation names a waiting machine's key in place of a
+  /// machine lost with no backup: the owners' ceremony runs on the waiting
+  /// machine, not on the organisation's own.
+  final CeremonyReplacement? replacement;
+
+  /// Set where a restore of the organisation opened this ceremony: the
+  /// approving owner's opening, which names the restore, the new machine key
+  /// and its attestation, signed by that owner. It is passed to this
+  /// device's own Identity Agent exactly as the organisation gave it, which
+  /// signs the rotation only where its new machine key is the one the
+  /// opening names, signed by an owner the organisation's log names.
+  final Map<String, dynamic>? restoreOpening;
+
+  /// Set in a routine change of the machine's key: the machine in force's
+  /// signed proposal of its next key, passed to this device's own Identity
+  /// Agent as given. That Identity Agent signs a new machine key only as the
+  /// machine in force, an approving owner's opening of a restore, or an
+  /// owner's request for a replacement proposed it.
+  final String machineProposal;
+
+  /// The owner who approved the restore that opened this ceremony, as the
+  /// opening names them, or '' where no restore opened it. What the person
+  /// is shown; their own Identity Agent checks the signature.
+  String get restoreApprovedBy {
+    final text = restoreOpening?['text'];
+    if (text is! String) return '';
+    try {
+      final fields = jsonDecode(text);
+      return fields is Map ? '${fields['owner_aid'] ?? ''}' : '';
+    } on FormatException {
+      return '';
+    }
+  }
+
+  /// Whether the rotation names a key for the organisation's machine other
+  /// than the one in force: its routine change of key, or a replacement.
+  bool get namesANewMachineKey => newMachineKey || replacement != null;
+
+  /// The owners named now whom this change leaves out.
+  final List<String> removed;
   final int toad;
   final List<String> cuts;
   final List<String> adds;
@@ -95,8 +240,21 @@ class CeremonyTerms {
       sn: int.parse('${j['sn']}', radix: 16),
       prior: '${j['prior']}',
       digest: '${j['d']}',
-      ownKey: '${j['own_key']}',
-      ownNextDigests: [for (final d in (j['own_next_digests'] as List? ?? const [])) '$d'],
+      from: '${j['from'] ?? ''}',
+      machineKey: '${j['machine_key'] ?? ''}',
+      newMachineKey: j['new_machine_key'] == true,
+      machineOffer: j['machine_offer'] is Map
+          ? Map<String, dynamic>.from(j['machine_offer'] as Map)
+          : null,
+      restoreOpening: j['restore_opening'] is Map
+          ? Map<String, dynamic>.from(j['restore_opening'] as Map)
+          : null,
+      machineProposal: '${j['machine_proposal'] ?? ''}',
+      replacement: j['replacement'] is Map
+          ? CeremonyReplacement.fromJson(
+              Map<String, dynamic>.from(j['replacement'] as Map))
+          : null,
+      removed: [for (final r in (j['removed'] as List? ?? const [])) '$r'],
       toad: int.tryParse('${j['toad'] ?? '0'}', radix: 16) ?? 0,
       cuts: [for (final c in (j['cuts'] as List? ?? const [])) '$c'],
       adds: [for (final c in (j['adds'] as List? ?? const [])) '$c'],
@@ -108,76 +266,45 @@ class CeremonyTerms {
     );
   }
 
-  /// Everyone, by identifier, as the rotation is to be checked against.
-  Map<String, CeremonyOwner> get ownerMap =>
-      {for (final o in owners) o.aid: o.asOwner};
+  /// The owners this change brings in, each with the proof their terms gave
+  /// and the comparison code the person confirmed for them in [confirmed]
+  /// (by owner identity), as this device's own Identity Agent is told them:
+  /// the owners the person agreed to add, and nobody else
+  /// (`CoreService.signACeremonyRotation`).
+  List<Map<String, dynamic>> added(
+          [Map<String, String> confirmed = const {}]) =>
+      [
+        for (final o in owners)
+          if (!o.existing)
+            {
+              ...?o.binding,
+              'aid': o.aid,
+              'compared_code': confirmed[o.aid] ?? '',
+              'rotation_signature': o.rotationSignature,
+            }
+      ];
 
-  /// What is wrong with the rotation's shape, in words, or null when it has
-  /// the shape an ownership change has. An ownership change never touches the
-  /// organisation's witnesses; its first rotation anchors only the seals of the
-  /// owners (every incoming owner among them) and its second anchors nothing.
-  /// The owners, keys and thresholds are held to what the person agreed to
-  /// elsewhere; this is what no agreement mentions and nobody should be
-  /// able to slip in.
-  String? get unexpectedShape {
-    if (cuts.isNotEmpty || adds.isNotEmpty) {
-      return 'it changes the organisation\u2019s witnesses';
-    }
-    if (stage == CeremonyStage.second) {
-      return anchors.isEmpty
-          ? null
-          : 'it anchors something the change should not';
-    }
-    final sealed = <String>{};
-    for (final a in anchors) {
-      if (a is! Map ||
-          a.length != 3 ||
-          a['i'] == null ||
-          a['s'] == null ||
-          a['i'] != a['d']) {
-        return 'it anchors something that is not an owner';
-      }
-      sealed.add('${a['i']}');
-    }
-    for (final o in owners) {
-      if (!sealed.contains(o.aid))
-        return 'it does not anchor ${o.name.isEmpty ? 'an owner' : o.name}';
-    }
-    return null;
-  }
-
-  /// Why this change cannot be signed by [me], in words, or null when it commits
-  /// [me] the way a phone does: a classical digest AND a post-quantum one for the
-  /// key it rotates into, and in a hand-over for the key after that too
-  /// (ADR-061 section 6). The phone's own Identity Agent checks the digests
-  /// themselves against the keys it derived; this is what is said, before it is
-  /// asked, when an organisation's change leaves the second one out. It counts
-  /// digests only; the Identity Agent's check of their values is the gate.
-  String? leavesOutThePostQuantumCommitmentOf(String me) {
-    for (final o in owners) {
-      if (o.aid != me) continue;
-      if (o.next.length < 2 || (handOver && o.after.length < 2)) {
-        return 'this change leaves out the protection against quantum '
-            'computers that this phone asked for, so it will not be signed';
-      }
-    }
-    return null;
-  }
+  /// The other owners named now who take part, each with the statement they
+  /// signed with the key they reveal, as this device's own Identity Agent is
+  /// told them: it signs no rotation that reveals an owner's key with a key
+  /// or pair their statement does not name (`CoreService.signACeremonyRotation`).
+  List<Map<String, dynamic>> revealed(String me) => [
+        for (final o in owners)
+          if (o.existing && !o.carried && o.aid != me && o.binding != null)
+            {...?o.binding, 'aid': o.aid}
+      ];
 
   /// How many owners' devices have signed the rotation waiting.
   int get signedCount => owners.where((o) => o.signed).length;
 
-  /// The rotation this device is to expect, for [me], its identifier among the
-  /// owners.
+  /// The rotation this device is to expect, for [me], its owner identity.
   ExpectedEvent expectedFor(String me) => ExpectedEvent.asAnOwnerInACeremony(
-        stage: stage,
         handOver: handOver,
         aid: aid,
         sn: sn,
         prior: prior,
-        ownKey: ownKey,
-        ownNextDigests: ownNextDigests.isEmpty ? null : ownNextDigests,
-        owners: ownerMap,
+        machineKey: machineKey,
+        owners: [for (final o in owners) o.asOwner],
         me: me,
         threshold: threshold,
         anchors: anchors,
@@ -187,30 +314,51 @@ class CeremonyTerms {
       );
 }
 
-/// What the person agreed to when they were shown the first rotation and said to
-/// sign it: the owners and their keys, the threshold, and whether this is a
-/// hand-over. The second rotation of a hand-over is signed only if it is made
-/// of exactly this, so a core cannot change who the owners are between the two.
+/// What the person agreed to when they were shown the rotation and said to
+/// sign it: the owners and their keys, the threshold, who is removed, the
+/// machine's key, and where the rotation goes. Offered again under the same
+/// invitation, the terms must be these, so an organisation cannot change who
+/// the owners are behind the person's back.
 class CeremonyAgreement {
   const CeremonyAgreement(this._j);
   final Map<String, dynamic> _j;
 
-  factory CeremonyAgreement.of(CeremonyTerms t) => CeremonyAgreement({
+  /// [confirmed] is, by owner identity, the comparison code the person
+  /// confirmed for each owner brought in.
+  factory CeremonyAgreement.of(CeremonyTerms t,
+          [Map<String, String> confirmed = const {}]) =>
+      CeremonyAgreement({
         'aid': t.aid,
         'hand_over': t.handOver,
         'threshold': t.threshold,
-        'own_key': t.ownKey,
-        // Where the first rotation sits, so the second can be held to follow it.
-        'first_d': t.digest,
-        'first_sn': t.sn,
+        'machine_key': t.machineKey,
+        'new_machine_key': t.newMachineKey,
+        // The organisation whose lost machine a waiting one replaces, or ''.
+        'replacement': t.replacement?.organisation ?? '',
+        // The owner who asked for that replacement, or ''.
+        'replacement_claimer': t.replacement?.claimer ?? '',
+        'removed': [...t.removed]..sort(),
+        // The owners the change brings in: exactly these, and nobody else.
+        'added': [
+          for (final o in t.owners)
+            if (!o.existing) o.aid
+        ]..sort(),
+        // The comparison code confirmed for each of them.
+        'confirmed': {
+          for (final o in t.owners)
+            if (!o.existing) o.aid: confirmed[o.aid] ?? ''
+        },
+        // Where the rotation sits.
+        'd': t.digest,
+        'sn': t.sn,
         'toad': t.toad,
         'owners': {
           for (final o in t.owners)
             o.aid: {
               'key': o.key,
               'next': o.next,
-              'next_key': o.nextKey,
-              'after': o.after,
+              'existing': o.existing,
+              'carried': o.carried,
             }
         },
       });
@@ -219,38 +367,35 @@ class CeremonyAgreement {
       CeremonyAgreement(Map<String, dynamic>.from(jsonDecode(s) as Map));
   String toJson() => jsonEncode(_j);
 
-  /// What is wrong with [second] as the rotation to follow the first one this
-  /// agreement was made for, in words, or null when nothing is.
-  String? whatIsWrongWithFollowingWith(CeremonyTerms second) {
-    if ('${_j['first_d']}' != second.prior) {
-      return 'it does not follow the rotation you signed';
-    }
-    if ((_j['first_sn'] as num).toInt() + 1 != second.sn) {
-      return 'it is not the next event after the rotation you signed';
-    }
-    if ('${_j['toad']}' != '${second.toad}') {
-      return 'it changes how many witnesses must agree';
-    }
-    return differenceFrom(second);
-  }
-
-  /// Why [first], offered as the first rotation again, is not the one this
-  /// device already signed, or null when it is. One first rotation is signed
-  /// for a change: another, even with the same owners, would be a second
-  /// history of the organisation at that place (its core refuses it too).
-  String? isNotTheFirstSigned(CeremonyTerms first) => '${_j['first_d']}' ==
-              first.digest &&
-          '${_j['first_sn']}' == '${first.sn}'
-      ? null
-      : 'this device already signed a different first rotation for this change';
-
   /// What differs between this and [t], in words, or null when nothing does.
-  /// Only the people, their keys and the terms: where the event sits is for
-  /// [whatIsWrongWithFollowingWith].
-  String? differenceFrom(CeremonyTerms t) {
-    final now = CeremonyAgreement.of(t)._j;
-    for (final k in ['aid', 'hand_over', 'threshold', 'own_key']) {
+  /// Only the people, their keys and the terms: whether a different rotation
+  /// may be signed at all is for this device's own Identity Agent, which signs
+  /// one rotation from each establishment event of the organisation's log.
+  String? differenceFrom(CeremonyTerms t,
+      [Map<String, String> confirmed = const {}]) {
+    final now = CeremonyAgreement.of(t, confirmed)._j;
+    for (final k in ['aid', 'hand_over', 'threshold', 'machine_key', 'toad']) {
       if ('${_j[k]}' != '${now[k]}') return 'the $k of the ceremony changed';
+    }
+    if ((_j['new_machine_key'] == true) != (now['new_machine_key'] == true)) {
+      return 'whether the machine gets a new key is not what you agreed to';
+    }
+    if ('${_j['replacement'] ?? ''}' != '${now['replacement']}') {
+      return 'whether a waiting machine replaces a lost one is not what you agreed to';
+    }
+    if ('${_j['replacement_claimer'] ?? ''}' !=
+        '${now['replacement_claimer']}') {
+      return 'the owner who asked for the replacement is not the one you agreed to';
+    }
+    if (jsonEncode(_j['removed']) != jsonEncode(now['removed'])) {
+      return 'who the change removes is not what you agreed to';
+    }
+    if (jsonEncode(_j['added']) != jsonEncode(now['added'])) {
+      return 'who the change brings in is not what you agreed to';
+    }
+    if (jsonEncode(_sorted(_j['confirmed'] ?? const {})) !=
+        jsonEncode(_sorted(now['confirmed']))) {
+      return 'the comparison codes of the owners brought in are not the ones you confirmed';
     }
     if (jsonEncode(_sorted(_j['owners'])) !=
         jsonEncode(_sorted(now['owners']))) {
@@ -266,8 +411,8 @@ class CeremonyAgreement {
           : v;
 }
 
-/// Where this device keeps what the person agreed to, between the two
-/// rotations.
+/// Where this device keeps what the person agreed to, so a rotation offered
+/// again is held to it.
 abstract class CeremonyAgreements {
   Future<CeremonyAgreement?> read(String token);
   Future<void> write(String token, CeremonyAgreement agreement);
@@ -307,10 +452,53 @@ class SecureCeremonyAgreements implements CeremonyAgreements {
       _storage.write(key: _name(token), value: agreement.toJson());
 }
 
-/// The core this device belongs to would not sign.
+/// The [CeremonyNotSigned.refusalCode] of a refusal where this device
+/// already signed a different rotation from the same establishment event of
+/// the organisation's key history. Its person may confirm that the earlier
+/// rotation was never finished and is abandoned, and ask again with
+/// `abandonEarlier`; this device's own Identity Agent decides whether that is
+/// allowed yet.
+const anotherRotationSignedFromThisEvent =
+    'another_rotation_signed_from_this_event';
+
+/// The [CeremonyNotSigned.refusalCode] of a refusal where the rotation
+/// reveals the key of another owner named now with a key or pair that owner
+/// did not bind with the key they reveal, or with no statement from them.
+const anOwnerWhoRevealsAKeyDidNotBindTheirPair =
+    'an_owner_who_reveals_a_key_did_not_bind_their_pair';
+
+/// The [CeremonyNotSigned.refusalCode] of a refusal where the rotation names
+/// a new key for the organisation's machine that the approving owner's
+/// opening of the restore does not name, or the opening is not that owner's,
+/// or has expired.
+const notTheApproversOpening = 'not_the_approvers_opening';
+
+/// The [CeremonyNotSigned.refusalCode] of a refusal where the rotation names
+/// a new key for the organisation's machine and the terms carry no proposal
+/// of it by anybody with standing: not the machine key in force, not the
+/// approving owner's opening of a restore, and not an owner's request for a
+/// replacement.
+const machineKeyNotProposed = 'machine_key_not_proposed';
+
+/// This device, or the Identity Agent it belongs to, would not sign. The
+/// reason is that Identity Agent's own words where it refused: it is the one
+/// place the rules a rotation keeps are checked, and its words are shown as
+/// they are.
 class CeremonyNotSigned implements Exception {
-  CeremonyNotSigned(this.reason);
+  CeremonyNotSigned(this.reason, {this.refusalCode = ''});
   final String reason;
+
+  /// What kind of refusal it is, where the Identity Agent said
+  /// ([anotherRotationSignedFromThisEvent],
+  /// [anOwnerWhoRevealsAKeyDidNotBindTheirPair], [notTheApproversOpening],
+  /// [machineKeyNotProposed]), else empty.
+  final String refusalCode;
+
+  /// Whether the person may be offered to abandon the rotation this device
+  /// signed earlier from the same establishment event.
+  bool get mayAbandonTheEarlier =>
+      refusalCode == anotherRotationSignedFromThisEvent;
+
   @override
   String toString() => reason;
 }
@@ -330,8 +518,8 @@ class CeremonyReading {
   final CeremonyTerms? terms;
 }
 
-/// An invited owner's side of an ownership ceremony: reading what it is to
-/// agree to, and signing the rotation only when it is exactly that.
+/// An owner's side of an ownership ceremony: reading what it is to agree to,
+/// and signing the rotation only when it is exactly that.
 ///
 /// The organisation's Identity Agent is reached at [orgUrl], the address the invitation
 /// was redeemed at; the key that signs is this device's own Identity Agent's, asked
@@ -347,10 +535,34 @@ class CeremonyDevice {
   /// Reaches the organisation's Identity Agent.
   final http.Client client;
 
-  /// Asks this device's own Identity Agent for the signature its key owes
-  /// (`CoreService.signACeremonyRotation`).
-  final Future<List<int>> Function(String token,
-      {required int generation, required List<int> raw}) signWithDeviceKey;
+  /// Asks this device's own Identity Agent for the signature its owner key
+  /// owes, with what the person agreed to: how many owners must act next, who
+  /// the change removes, who it brings in with each one's proof of their keys
+  /// and the comparison code the person confirmed ([CeremonyTerms.added]),
+  /// the statement of each other owner named now who takes part
+  /// ([CeremonyTerms.revealed]), where the rotation names a new key for the organisation's machine, the
+  /// machine's attestation of it ([CeremonyTerms.machineOffer]), where a
+  /// restore opened the ceremony, the approving owner's opening
+  /// ([CeremonyTerms.restoreOpening]), the machine in force's proposal of
+  /// its next key ([CeremonyTerms.machineProposal]), the replacement as given
+  /// ([CeremonyReplacement.asGiven]), and whether
+  /// the person confirmed that a rotation this device signed earlier from the
+  /// same establishment event is abandoned ([abandonEarlier])
+  /// (`CoreService.signACeremonyRotation`). That Identity Agent is the one
+  /// place the rules are checked: it reads the organisation's log, checks the
+  /// rotation and every proof and code against it, and says where its
+  /// signature goes, or throws [CeremonyNotSigned] with why.
+  final Future<DeviceSignature> Function(String token,
+      {required List<int> raw,
+      required int threshold,
+      required List<String> removed,
+      required List<Map<String, dynamic>> added,
+      required List<Map<String, dynamic>> revealed,
+      required Map<String, dynamic>? machineOffer,
+      required Map<String, dynamic>? restoreOpening,
+      required String machineProposal,
+      required Map<String, dynamic>? replacement,
+      required bool abandonEarlier}) signWithDeviceKey;
   final KeyMath km;
   final CeremonyAgreements agreements;
 
@@ -372,44 +584,65 @@ class CeremonyDevice {
         detail: '${j['detail'] ?? ''}');
   }
 
-  /// Signs the rotation in [terms], having the person's agreement to it.
+  /// Signs the rotation in [terms], having the person's agreement to it, as
+  /// [me], the owner identity this device accepted the invitation as.
+  /// [confirmedCodes] is, by owner identity, the comparison code the person
+  /// confirmed for each owner brought in: the code this device's own Identity
+  /// Agent worked out (`CoreService.checkTheOwnersBroughtIn`), which matched
+  /// the one that owner's own phone showed. That Identity Agent signs an
+  /// owner in only with it.
   ///
-  /// The first rotation records what the person was shown; the second must be
-  /// made of the same owners. Nothing is signed for anything else.
+  /// What the person agreed to is recorded; offered again under the same
+  /// invitation, the terms must be the same, unless [abandonEarlier]: the
+  /// person confirmed, having been told so
+  /// ([CeremonyNotSigned.mayAbandonTheEarlier]), that the rotation this
+  /// device signed earlier was never finished and is abandoned, and agreed to
+  /// these terms in its place.
   Future<CeremonySigned> sign(String orgUrl, String token, CeremonyTerms terms,
-      {required String me}) async {
-    if (terms.owners.every((o) => o.aid != me)) {
+      {required String me,
+      Map<String, String> confirmedCodes = const {},
+      bool abandonEarlier = false}) async {
+    final mine = terms.owners.where((o) => o.aid == me);
+    if (mine.isEmpty) {
       throw CeremonyNotSigned('this device is not one of the owners named');
     }
-    final shape = terms.unexpectedShape;
-    if (shape != null) throw CeremonyNotSigned(shape);
-    final bare = terms.leavesOutThePostQuantumCommitmentOf(me);
-    if (bare != null) throw CeremonyNotSigned(bare);
-    final agreed = await agreements.read(token);
-    if (terms.stage == CeremonyStage.first) {
-      // Offered again, it must be the change already agreed to: a first
-      // rotation with other owners is not a second look at the same change.
-      final why =
-          agreed?.differenceFrom(terms) ?? agreed?.isNotTheFirstSigned(terms);
-      if (why != null) throw CeremonyNotSigned(why);
-      await agreements.write(token, CeremonyAgreement.of(terms));
-    } else {
-      if (agreed == null) {
-        throw CeremonyNotSigned(
-            'this device was not shown the first rotation of this change, so it will not sign the second');
-      }
-      final why = agreed.whatIsWrongWithFollowingWith(terms);
-      if (why != null) throw CeremonyNotSigned(why);
+    if (mine.first.carried) {
+      throw CeremonyNotSigned(
+          'this change carries you forward unchanged, so this device takes no part and signs nothing');
     }
+    // Whether the rotation keeps the rules (its shape, the owners brought in
+    // and their proofs and codes, the machine's key and its attestation, the
+    // place in the organisation's log) is for this device's own Identity
+    // Agent, which refuses with why. This checks only that the rotation
+    // offered is the one these terms describe, as the person saw them.
+    final ExpectedEvent expected;
+    try {
+      expected = terms.expectedFor(me);
+    } on ArgumentError catch (e) {
+      throw CeremonyNotSigned('${e.message}');
+    }
+    final agreed = abandonEarlier ? null : await agreements.read(token);
+    final why = agreed?.differenceFrom(terms, confirmedCodes);
+    if (why != null) throw CeremonyNotSigned(why);
+    await agreements.write(token, CeremonyAgreement.of(terms, confirmedCodes));
     return signTheCeremonyRotation(
       client,
       orgUrl,
       token: token,
       stage: terms.stage,
       sign: (raw) => signWithDeviceKey(token,
-          generation: terms.stage == CeremonyStage.first ? 0 : 1, raw: raw),
+          raw: raw,
+          threshold: terms.threshold,
+          removed: terms.removed,
+          added: terms.added(confirmedCodes),
+          revealed: terms.revealed(me),
+          machineOffer: terms.machineOffer,
+          restoreOpening: terms.restoreOpening,
+          machineProposal: terms.machineProposal,
+          replacement: terms.replacement?.asGiven,
+          abandonEarlier: abandonEarlier),
       km: km,
-      expected: terms.expectedFor(me),
+      expected: expected,
     );
   }
 }

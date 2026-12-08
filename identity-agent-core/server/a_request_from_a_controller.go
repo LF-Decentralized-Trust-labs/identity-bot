@@ -688,8 +688,12 @@ func (s *CoreServer) theKeyEntitledToVouch() (string, error) {
 	// the founding-signer redeem route is public and writes that record, anyone
 	// holding an unredeemed invite could install the key that vouches for a
 	// controller's score on the agent without ever becoming the owner.
-	if owner, oerr := s.ownerFromOwnIdentity(s.thisIdentityAgentsIdentifier()); oerr == nil &&
-		owner != "" {
+	if owners, oerr := s.ownersOfOwnIdentity(s.thisIdentityAgentsIdentifier()); oerr == nil &&
+		len(owners) > 0 {
+		owner, nerr := namedOwner(owners, "")
+		if nerr != nil {
+			return "", nerr
+		}
 		// The verified log first, so a rotation is followed. Nothing rewrites
 		// the sealed record when an owner rotates, so asking it first would go
 		// on believing a key the owner has replaced.

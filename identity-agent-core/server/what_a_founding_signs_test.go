@@ -52,11 +52,9 @@ type foundingTextVector struct {
 }
 
 type offerBindingVector struct {
-	PublicKey             string `json:"public_key"`
-	NextPublicKey         string `json:"next_public_key"`
-	NextPostQuantumDigest string `json:"next_post_quantum_digest"`
-	BackupSigningKey      string `json:"backup_signing_key"`
-	Binding               string `json:"binding"`
+	PublicKey        string `json:"public_key"`
+	BackupSigningKey string `json:"backup_signing_key"`
+	Binding          string `json:"binding"`
 }
 
 func vectorSeed(label string) []byte {
@@ -72,13 +70,12 @@ func computeFoundingExchangeVectors(t *testing.T) foundingExchangeVectors {
 	t.Helper()
 	seeds := map[string][]byte{
 		"claimer": vectorSeed("c"), "founding_owner": vectorSeed("o"), "machine_backup": vectorSeed("b"),
-		"machine": vectorSeed("m"), "machine_next": vectorSeed("n"),
+		"machine": vectorSeed("m"), "owner_key": vectorSeed("k"),
 	}
 	backupKey := base64.StdEncoding.EncodeToString(ed25519.NewKeyFromSeed(seeds["machine_backup"]).Public().(ed25519.PublicKey))
 	offer := pairingBeginResponse{
 		ExchangeID: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", Challenge: "Y2hhbGxlbmdlLWZvci10aGUtdmVjdG9y",
-		PublicKey: vectorKey(seeds["machine"]), NextPublicKey: vectorKey(seeds["machine_next"]),
-		NextPostQuantumDigest: "EAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh", BackupSigningKey: backupKey,
+		PublicKey: vectorKey(seeds["machine"]), BackupSigningKey: backupKey,
 	}
 	claimer := "EClaimerIdentifierForTheFoundingExchangeVect"
 	founder := "EFoundingOwnerIdentifierForTheExchangeVecto"
@@ -90,6 +87,11 @@ func computeFoundingExchangeVectors(t *testing.T) foundingExchangeVectors {
 			base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32))},
 		OwnerDID: did, OwnerAgentEndpoint: "https://owner.example/agent?a=1&b=2",
 		OwnerOOBI: "https://owner.example/oobi/" + claimer + "?role=controller&x=1",
+		// The owner key the founding lists, and the digests of the owner's
+		// next pair: digests, never the next keys themselves.
+		OwnerKey:                   vectorKey(seeds["owner_key"]),
+		OwnerNextDigest:            "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8w",
+		OwnerNextPostQuantumDigest: "EAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh",
 	}
 	named := alone
 	named.FoundedOwner = &foundedOwner{AID: founder, PublicKey: vectorKey(seeds["founding_owner"])}
@@ -98,13 +100,14 @@ func computeFoundingExchangeVectors(t *testing.T) foundingExchangeVectors {
 	named.OwnerDID = &ownerDID
 
 	var out foundingExchangeVectors
-	out.About = "The texts a founding by an exchange signs (ADR-038 Amendment 2, ADR-087 Amendment 1): one JSON object of " +
+	out.About = "The texts a founding by an exchange signs (ADR-038 Amendment 2, ADR-087 Amendments 1 and 6): one JSON object of " +
 		"strings, keys sorted, no whitespace, '<', '>' and '&' written as themselves, U+2028 and U+2029 escaped, text " +
 		"that is not valid UTF-8 refused. Each is signed as UTF-8 by Ed25519 and the signature written in CESR (0B). " +
 		"backup_seal_public_keys_b64 joins the keys in the order sent with one comma; owner_did is the lowercase hex " +
 		"SHA-256 of the DID's signed form (IA-DIDCOMM-KEYS-V1, then each field preceded by its length in four bytes, " +
-		"big-endian). offer_binding is Blake3-256 over IA-BOX-OFFER-V3 and then the key, the next key, the post-quantum " +
-		"next digest and the backup signing key, each preceded by its length in four bytes, big-endian, as unpadded base64url."
+		"big-endian). The request to prepare is signed three ways: by the claimer, by a separately named founding owner, " +
+		"and by the owner key it carries, each text naming its role. offer_binding is Blake3-256 over IA-BOX-OFFER-V4 and " +
+		"then the key and the backup signing key, each preceded by its length in four bytes, big-endian, as unpadded base64url."
 	out.Offer = offer
 	out.Seeds = map[string]string{}
 	for k, v := range seeds {
@@ -130,6 +133,10 @@ func computeFoundingExchangeVectors(t *testing.T) foundingExchangeVectors {
 	add("prepare naming a founding owner, as the claimer signs it", "claimer", named, text)
 	text, _ = prepareFoundingText(named, offer, foundedOwnerRole)
 	add("prepare naming a founding owner, as the founding owner signs it", "founding_owner", named, text)
+	text, _ = prepareFoundingText(alone, offer, ownerKeyRole)
+	add("prepare, as the owner key signs it", "owner_key", alone, text)
+	text, _ = prepareFoundingText(named, offer, ownerKeyRole)
+	add("prepare naming a founding owner, as the owner key signs it", "owner_key", named, text)
 	text, _ = cancelFoundingText(offer.Challenge, offer.ExchangeID, claimer)
 	add("cancel a prepared founding", "claimer", nil, text)
 	// Every answer the status route gives. A cancelled exchange is answered
@@ -146,12 +153,11 @@ func computeFoundingExchangeVectors(t *testing.T) foundingExchangeVectors {
 		add(st.label, "machine_backup", nil, text)
 	}
 
-	binding, err := iacrypto.PairingOfferBinding(offer.PublicKey, offer.NextPublicKey, offer.NextPostQuantumDigest, offer.BackupSigningKey)
+	binding, err := iacrypto.PairingOfferBinding(offer.PublicKey, offer.BackupSigningKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out.Binding = offerBindingVector{PublicKey: offer.PublicKey, NextPublicKey: offer.NextPublicKey,
-		NextPostQuantumDigest: offer.NextPostQuantumDigest, BackupSigningKey: offer.BackupSigningKey, Binding: binding}
+	out.Binding = offerBindingVector{PublicKey: offer.PublicKey, BackupSigningKey: offer.BackupSigningKey, Binding: binding}
 	return out
 }
 

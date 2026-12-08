@@ -5,6 +5,7 @@
 **Amended:** 2026-11-29 — an invite is redeemed only by whoever proves control of the identity it names (see Amendment 1)
 **Amended:** 2026-12-03 — an owner holds a key of its own (see Amendment 2)
 **Amended:** 2026-12-06 — an invite to found an organisation that has no identity yet is redeemed as the identity its black box is issued to (see Amendment 3)
+**Amended:** 2026-12-07 — an owner key is made for the owner identity the organisation's log names, at the claim for a founding and at the redeem for a ceremony, and an owner agrees and signs as that owner identity (see Amendment 5)
 
 > **Read ADR-032 first.** This ADR is right that an organisation must answer to
 > people, and its account of why an unowned organisation is a defect still
@@ -331,9 +332,10 @@ says for any redeem.
   the organisation's identifier.
 - **An organisation that the inviting core founds itself, rather than by the exchange, is named
   and not anchored**, so the owner's device signs no owner request for it. Known fix: an
-  organisation is founded only by the exchange.
+  organisation is founded only by the exchange. *Closed by Amendment 5.*
 - **An invite minted after the organisation has an identity is redeemed as before**, as the
-  person's identifier with the organisation. Accepted until the fix above.
+  person's identifier with the organisation. Accepted until the limit above was closed. *Closed
+  by Amendment 5.*
 - **The relationship with whoever provides the black box stays with the founder's identity** and
   cannot be handed on, so if the organisation's owners change, the first founder still holds it.
   Known fix, not built: the relationship moves to an identity that belongs to the organisation
@@ -357,3 +359,70 @@ says for any redeem.
 - **A founder whose device is lost before the machine is claimed** means setting the organisation
   up again on that computer, because nothing removes a sealed owner. Accepted by design: sealing
   once is what keeps the public redeem route from replacing an owner.
+
+## Amendment 5 (2026-12-07): an owner agrees as the owner identity the organisation's log names
+
+**Status:** Accepted. **Amends:** Amendment 2's "What is sent and signed" and "Which owner key
+comes next", and closes two of Amendment 3's limits.
+**Relates to:** ADR-061 Amendment 6 (the ceremony is one rotation), ADR-087 Amendment 6 (an
+organisation's owners alone change its keys and its owners), ADR-089 (every key is made by the key
+derivation contract).
+
+### What changes
+
+An organisation's key log names its owners by owner identities, and lists one owner key for each
+(ADR-087 Amendment 6, rule 7). So an owner key (purpose 7 of the key derivation contract) is made
+only for an owner identity the organisation's log names, or will name, and an owner signs as that
+owner identity, never as the person's identifier with the organisation.
+
+### At a founding
+
+The owner key is made on the owner's device when the machine is claimed, for the owner identity the
+founding names: the one its owner seal names, made at the claim (ADR-038), never the identity the
+black box is issued to. The device makes that identity's owner key of generation 0 and its next
+pair, and sends them in the request to prepare (ADR-038 Amendment 3), where the founding lists the
+key beside the machine's. A founding redeem (Amendment 3) still carries no owner key.
+
+### At a ceremony invite
+
+The person's Identity Agent redeems an invite to an organisation that exists as the owner identity
+the organisation's verified log names, where it holds one, and otherwise makes a new owner identity
+(purpose 8) to be brought in. The redeem's answer gives it as `owner_aid`; `pairwise_aid` and
+`machine_owner_aid` carry the same identifier for readers written before this amendment. The device
+keeps, for the invite, who redeemed it and as which identity, and the place it signs at for each
+event.
+
+### What is sent and signed
+
+The redeem text keeps its form and its fifteen keys. An owner the log names sends as `owner_key` the
+key whose digest the log's newest establishment event committed to for it, and as `owner_next_key`
+and `owner_next_post_quantum_digest` the next generation's. A person brought in sends its first
+owner key and the next generation's. `owner_after_next_key` and
+`owner_after_next_post_quantum_digest` are sent empty: a ceremony is one rotation, so there is no
+second one to commit to. The organisation refuses an owner the log names who redeems as another
+identity, or reveals a key whose digest is not the first of the pair the log lists for it. A
+person brought in also sends, beside the redeem text and not in it, the statement binding its owner
+keys to the organisation at the event the ceremony starts from (`owner_binding`) and its owner
+identity's signature over it (`owner_binding_signature`), as ADR-087 Amendment 6, rule 6, gives
+them; the organisation refuses one that does not bind the keys sent.
+
+### Which owner key comes next
+
+As Amendment 2 says, it is read from the organisation's log. The `generation` a front end gives when
+it asks the device to sign (`POST /api/redeemed-invites/ceremony-signature`) is 0, the only stage,
+and the device refuses any other. The device answers with its signature and the place it signed at
+(index, ondex, or current-only), which the front end checks against the terms. It signs only a
+rotation ADR-087 Amendment 6's rule 6 allows, and a rotation that names a new machine key only with
+the machine's attestation of that key, which the front end passes on as `machine_offer`. The front
+end passes on as `added` the owners its person agreed to bring in, each with the binding statement
+that owner signed, the signature and that owner identity's key log, as the terms serve them
+(`binding`), and the comparison code its person confirmed (`compared_code`). The device signs a
+rotation that brings in exactly those owners, each listed with the key and pair the statement
+names (ADR-087 Amendment 6, rule 6).
+
+### Amendment 3's limits
+
+- *An organisation the inviting core founds itself is named and not anchored:* closed. An
+  organisation is founded only by the exchange (ADR-087 Amendment 6, rule 11).
+- *An invite minted after the organisation has an identity is redeemed as the person's identifier
+  with the organisation:* closed. It is redeemed as the owner identity above.

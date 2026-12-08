@@ -2,6 +2,7 @@ package server
 
 import (
 	"crypto/ed25519"
+	"identity-agent-core/devicekind"
 	"identity-agent-core/foundingproof"
 	"net/http"
 	"testing"
@@ -85,6 +86,7 @@ func TestAFoundedIdentityCommitsToTheKeysItPublishes(t *testing.T) {
 	aMachineThatMayFound(t)
 	const aid = "EFoundedHere"
 	s := witnessWithSeed(t, 1)
+	s.kind = devicekind.PersonsDevice
 	var sent map[string]interface{}
 	s.KeriDriver = fakeInceptionDriver(t, aid, &sent)
 
@@ -127,6 +129,7 @@ func TestAFoundedIdentityPassesThePeerKeyCheckAsAnchored(t *testing.T) {
 	aMachineThatMayFound(t)
 	const aid = "EFoundedHere2"
 	s := witnessWithSeed(t, 1)
+	s.kind = devicekind.PersonsDevice
 	var sent map[string]interface{}
 	s.KeriDriver = fakeInceptionDriver(t, aid, &sent)
 
@@ -159,6 +162,7 @@ func TestSubstitutedKeysAreRefusedAgainstAnAnchoredIdentity(t *testing.T) {
 	aMachineThatMayFound(t)
 	const aid = "EFoundedHere3"
 	s := witnessWithSeed(t, 1)
+	s.kind = devicekind.PersonsDevice
 	var sent map[string]interface{}
 	s.KeriDriver = fakeInceptionDriver(t, aid, &sent)
 
@@ -168,6 +172,7 @@ func TestSubstitutedKeysAreRefusedAgainstAnAnchoredIdentity(t *testing.T) {
 
 	// Somebody else's keys, offered under this identifier.
 	other := witnessWithSeed(t, 9)
+	other.kind = devicekind.PersonsDevice
 	other.KeriDriver = fakeInceptionDriver(t, "EImpostor", nil)
 	if w := inceptionRequest(t, other, ourFounding(t, other)); w.Code != http.StatusCreated {
 		t.Fatalf("second inception failed: %d %s", w.Code, w.Body.String())
@@ -196,6 +201,7 @@ func TestTheMessagingKeysSurviveTheFoundingRequest(t *testing.T) {
 	aMachineThatMayFound(t)
 	const aid = "EFoundedHere4"
 	s := witnessWithSeed(t, 1)
+	s.kind = devicekind.PersonsDevice
 	s.KeriDriver = fakeInceptionDriver(t, aid, nil)
 
 	if w := inceptionRequest(t, s, ourFounding(t, s)); w.Code != http.StatusCreated {

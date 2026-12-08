@@ -1,6 +1,7 @@
 package server
 
 import (
+	"identity-agent-core/devicekind"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -31,6 +32,7 @@ func TestAPhoneWithNoSeedWrapperIsRefusedFoundingByEveryRoute(t *testing.T) {
 	for _, d := range doors {
 		t.Run(d.what, func(t *testing.T) {
 			s := agentWithNoIdentity(t)
+			s.kind = devicekind.PersonsDevice
 			seedwraptest.ThisMachineIsAPhoneWithNoWrapper(t)
 			req := httptest.NewRequest(http.MethodPost, d.path, strings.NewReader(d.body))
 			req.RemoteAddr = "127.0.0.1:1234"
@@ -70,6 +72,7 @@ func TestAPhoneWithNoSeedWrapperIsRefusedFoundingWhileBeingPaired(t *testing.T) 
 // And a phone whose app does supply a working wrapper is not stopped here.
 func TestAPhoneWithAWorkingSeedWrapperIsNotStoppedByTheSeedCheck(t *testing.T) {
 	s := agentWithNoIdentity(t)
+	s.kind = devicekind.PersonsDevice
 	seedwraptest.ThisMachineIsAPhoneWithNoWrapper(t)
 	restore := secureenclave.UseSeedWrapper(seedwraptest.Wrapper{Works: true})
 	t.Cleanup(restore)

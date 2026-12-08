@@ -157,12 +157,65 @@ type WitnessCheck struct {
 	Seeds [][]byte
 }
 
+// RotateWith is what a recovery rotation is made with beyond the identity:
+// the session it finishes, whose owner's approval names the owner's part
+// where the identity's owners name its keys.
+type RotateWith struct {
+	SessionID string
+	// Held is what an earlier pass of this restore held for the owners, so
+	// a pass after it names the same ceremony rather than a second one.
+	Held *AwaitingOwners
+}
+
+// AwaitingOwners is a recovery rotation this machine made and signed, held
+// until the owners the identity names sign it: its bytes and digest. Where
+// the owners must act together, it is instead the owners' ceremony the
+// rotation is made by: the ceremony the approving owner opens, the
+// establishment event it follows and the machine's new key it names, before
+// any rotation is made. Public values only.
+type AwaitingOwners struct {
+	EventB64   string `json:"event_b64,omitempty"`
+	SAID       string `json:"d,omitempty"`
+	Ceremony   string `json:"ceremony,omitempty"`
+	From       string `json:"from,omitempty"`
+	MachineKey string `json:"machine_key,omitempty"`
+}
+
+// ErrTheOwnersMustSign refuses a restore whose recovery rotation the owners
+// the identity names cannot sign as approved: an approval that names no key
+// the approving owner committed to ("owner_key_not_committed"), or an
+// approver who is not an owner the identity names ("other_owners_must_sign").
+// Refused before anything is written.
+type ErrTheOwnersMustSign struct {
+	Code   string `json:"code"`
+	Reason string `json:"reason"`
+}
+
+func (e *ErrTheOwnersMustSign) Error() string {
+	return "the owners this identity names must sign its recovery rotation: " + e.Reason
+}
+
+// ErrAwaitingOwners is a recovery rotation held for the owners' signatures.
+// The restore waits; it carries on once they have signed (Resume).
+type ErrAwaitingOwners struct{ AwaitingOwners }
+
+func (e *ErrAwaitingOwners) Error() string {
+	return "the recovery rotation is made and signed by this machine, and waits for the identity's owners to sign it"
+}
+
 // recordWaiting writes why an activation waits or was refused on the session,
 // so a client reading the session is told.
 func (s *Service) recordWaiting(rec *sessionRecord, err error) {
 	var waiting *ErrWaitingForWitnesses
 	var dup *ErrDuplicitousHistory
+	var owners *ErrAwaitingOwners
 	switch {
+	case errors.As(err, &owners):
+		s.mu.Lock()
+		held := owners.AwaitingOwners
+		rec.Session.Waiting, rec.Session.WaitingFor, rec.Session.Duplicity = err.Error(), nil, nil
+		rec.Session.AwaitingOwners = &held
+		s.mu.Unlock()
 	case errors.As(err, &waiting):
 		s.mu.Lock()
 		rec.Session.Waiting, rec.Session.WaitingFor, rec.Session.Duplicity = err.Error(), &waiting.WaitingForWitnesses, nil
@@ -292,7 +345,9 @@ func isARefusal(err error) bool {
 	var cannot *ErrRestoreCannotFinish
 	var moved *ErrLogNotAsApproved
 	var keysMoved *ErrKeysMovedSinceBackup
+	var owners *ErrTheOwnersMustSign
 	return errors.As(err, &owned) || errors.As(err, &cannot) || errors.As(err, &moved) || errors.As(err, &keysMoved) ||
+		errors.As(err, &owners) ||
 		errors.Is(err, ErrKeyNotHeldHere) || errors.Is(err, ErrIdentityNotHeld)
 }
 
@@ -391,12 +446,16 @@ func (s *Service) rotateTheRestoredIdentity(sessionID string, rec *sessionRecord
 	s.mu.Lock()
 	from := rec.Session.RotateFrom
 	s.mu.Unlock()
+	// The tip is read before the log is searched for the rotation: a
+	// rotation recorded in between (an owner's signature arriving) is then
+	// found by the search, and never taken for a log that moved.
+	tipNow := s.tipOf(aid)
 	result := s.rotationMadeFrom(aid, from)
 	s.mu.Lock()
 	approved := rec.Session.ApprovedTip
 	s.mu.Unlock()
-	if result == nil && approved != "" && s.tipOf(aid) != approved {
-		return &ErrLogNotAsApproved{Approved: approved, Tip: s.tipOf(aid)}
+	if result == nil && approved != "" && tipNow != approved {
+		return &ErrLogNotAsApproved{Approved: approved, Tip: tipNow}
 	}
 	if result == nil {
 		if tip := s.tipOf(aid); tip != "" && tip != from {
@@ -409,7 +468,10 @@ func (s *Service) rotateTheRestoredIdentity(sessionID string, rec *sessionRecord
 		}
 	}
 	if result == nil {
-		made, err := s.RotateRestored(aid)
+		s.mu.Lock()
+		held := rec.Session.AwaitingOwners
+		s.mu.Unlock()
+		made, err := s.RotateRestored(aid, RotateWith{SessionID: sessionID, Held: held})
 		if errors.Is(err, ErrKeyHeldElsewhere) {
 			if approved != "" {
 				// A restore by approval rotates with the key the archive's
@@ -421,7 +483,8 @@ func (s *Service) rotateTheRestoredIdentity(sessionID string, rec *sessionRecord
 		}
 		var waiting *ErrWaitingForWitnesses
 		var dup *ErrDuplicitousHistory
-		if errors.As(err, &waiting) || errors.As(err, &dup) || isARefusal(err) {
+		var owners *ErrAwaitingOwners
+		if errors.As(err, &waiting) || errors.As(err, &dup) || errors.As(err, &owners) || isARefusal(err) {
 			s.recordWaiting(rec, err)
 			return err
 		}
@@ -437,6 +500,7 @@ func (s *Service) rotateTheRestoredIdentity(sessionID string, rec *sessionRecord
 	s.mu.Lock()
 	s.Rotation.MarkCompleted(sessionID, *result)
 	rec.Session.RotationDone = true
+	rec.Session.AwaitingOwners = nil
 	s.mu.Unlock()
 	return nil
 }

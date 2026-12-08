@@ -134,6 +134,8 @@ func (s *CoreServer) mountRestoreRoutes(r chi.Router) {
 	r.Post("/restore/begin", s.handleRestoreBegin)
 	r.Get("/restore/exchanges/{id}/offer", s.handleRestoreOffer)
 	r.Get("/restore/exchanges/{id}", s.handleRestoreStatus)
+	r.Get("/restore/exchanges/{id}/rotation", s.handleRestoreRotation)
+	r.Post("/restore/exchanges/{id}/rotation-signature", s.handleRestoreRotationSignature)
 	r.Post("/restore/approve", s.handleRestoreApprove)
 	r.Post("/restore/decline", s.handleRestoreDecline)
 	r.Post("/restore/cancel", s.handleRestoreCancel)
@@ -557,6 +559,9 @@ func judgeTheApprovalText(own machineValues, text string) (*restoreApproval, *re
 	if approval.Role != own.Kind {
 		return nil, refusedAs("wrong_purpose", "the approval is for %s, and this machine was told to expect %s", approval.Role, own.Kind)
 	}
+	if names, whole := approval.namesTheOwnersKeys(); !whole || (names && approval.Role != restoreRoleRestore) {
+		return nil, refusedAs("text_mismatch", "an owner's key is named whole, and only by a restore that goes live")
+	}
 	want := approval
 	want.BackupSigningKey, want.CiphertextDigest, want.ExchangeID = own.BackupSigningKey, own.CiphertextDigest, own.ExchangeID
 	want.ExpiresAt, want.HeaderDigest, want.Identifier = own.ExpiresAt, own.HeaderDigest, own.Identifier
@@ -640,10 +645,11 @@ type parsedRecordEvent struct {
 // for the key state at the tip of the identity's verified log, sn, before
 // anything is approved or written: an identity that names no witnesses, so
 // nothing outside the machine would hold its recovery rotation or show an
-// older archive or a second machine (no_witnesses); and an identity whose key
-// state holds more than one key, which a recovery rotation made with the
-// machine's key alone would drop or could not make (more_than_one_key).
-func whatARestoreThatGoesLiveRefuses(records []map[string]interface{}, sn string) *restoreRefusal {
+// older archive or a second machine (no_witnesses); and an identity whose
+// owners name its keys and are not the approver alone (other_owners_must_sign),
+// or whose key state otherwise holds more than one key (more_than_one_key):
+// whatTheOwnersOfARestoreRefuse. approver is the owner identity approving.
+func whatARestoreThatGoesLiveRefuses(records []map[string]interface{}, sn, approver string) *restoreRefusal {
 	want, err := strconv.ParseUint(sn, 16, 64)
 	if err != nil {
 		return refusedAs("archive_not_in_log", "no place %q in the identity's log", sn)
@@ -673,10 +679,7 @@ func whatARestoreThatGoesLiveRefuses(records []map[string]interface{}, sn string
 	if len(witnesses) == 0 {
 		return refusedAs("no_witnesses", "the identity names no witnesses, so nothing outside the machine would hold its recovery")
 	}
-	if place, ok := placeInRecords(records, sn); ok && len(place.Keys) > 1 {
-		return refusedAs("more_than_one_key", "the identity's key state holds %d keys, and a restore rotates with the machine's alone", len(place.Keys))
-	}
-	return nil
+	return whatTheOwnersOfARestoreRefuse(records, sn, approver)
 }
 
 // recordEvent reads a key event from a record: its published bytes, or, for a
@@ -746,7 +749,13 @@ func (s *CoreServer) carryOnWithTheCheck(run *restoreRun, approval *restoreAppro
 			run.mu.Lock()
 			run.code = "witnesses_unreachable"
 			run.mu.Unlock()
-			time.Sleep(restoreWitnessRetry)
+			select {
+			case <-time.After(restoreWitnessRetry):
+			case <-s.backgroundContext().Done():
+				// The server is stopping: the check wrote nothing durable,
+				// and is asked again from the start.
+				return
+			}
 			continue
 		}
 		if err == nil && run.kind == store.ExchangeKindRestoreIdentity {
@@ -837,7 +846,7 @@ func (s *CoreServer) checkWhatItRestores(run *restoreRun, approval *restoreAppro
 		return refusedAs("log_not_as_approved", "the identity's witnesses hold events beyond the approved tip")
 	}
 	if run.kind == store.ExchangeKindRestoreIdentity {
-		if rr := whatARestoreThatGoesLiveRefuses(records, approval.WitnessedSN); rr != nil {
+		if rr := whatARestoreThatGoesLiveRefuses(records, approval.WitnessedSN, approval.OwnerAID); rr != nil {
 			return rr
 		}
 	}
@@ -853,6 +862,11 @@ func (s *CoreServer) checkWhatItRestores(run *restoreRun, approval *restoreAppro
 		return refusedAs("not_owned", "%s: %s", got.Reason, got.Detail)
 	}
 	if run.kind == store.ExchangeKindRestoreIdentity {
+		// Once the approver is known to own M: the owner's part of the
+		// recovery rotation the approval names.
+		if rr := theApprovalNamesTheKeyTheOwnerCommittedTo(records, *approval); rr != nil {
+			return rr
+		}
 		h, err := s.handOverEvidence(m.IdentityAID, records, approval.OwnerAID, run.approval.Approvals[0].OwnerKEL)
 		if err != nil {
 			return refusedAs("not_this_identity", "%v", err)
@@ -1083,6 +1097,11 @@ func (s *CoreServer) handleRestoreStatus(w http.ResponseWriter, r *http.Request)
 		identifier = run.expect.Identifier
 	} else if ex, err := s.DataStore.FoundingExchange(id); err == nil && isARestoreKind(ex.Kind) {
 		state, code, identifier = ex.State, ex.Refusal, ex.MachineAID
+	}
+	// A restore whose recovery rotation waits for its owner's signature says
+	// so, read from its session, so it says the same after a restart.
+	if state == restoreStateRestoring && s.theRotationARestoreHolds(id) != nil {
+		state, code = restoreStateAwaitingOwners, ""
 	}
 	text, err := restoreStatusText(code, id, identifier, nonce, state)
 	if err != nil {

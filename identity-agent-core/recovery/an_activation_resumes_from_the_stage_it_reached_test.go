@@ -1,7 +1,6 @@
 package recovery
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -72,7 +71,7 @@ func (a *anActivation) service(t *testing.T) *Service {
 		t.Fatal(err)
 	}
 	svc.CancelGate.Now = func() time.Time { return time.Now().Add(96 * time.Hour) }
-	svc.RotateRestored = func(aid string) (*RotationResult, error) {
+	svc.RotateRestored = func(aid string, _ RotateWith) (*RotationResult, error) {
 		if a.hold != nil {
 			<-a.hold
 		}
@@ -227,12 +226,8 @@ func stoppedDuringTheImport(t *testing.T) *anActivation {
 	defer func(was time.Duration) { backup.RestoreWaitsForABusyDatabase = was }(backup.RestoreWaitsForABusyDatabase)
 	backup.RestoreWaitsForABusyDatabase = 200 * time.Millisecond
 	a := anActivationReady(t)
-	// An Identity Agent with owners, whose archive carries a machine's own
-	// seed, restored onto a machine.
-	a.onAMachine = true
-	keys, _ := json.Marshal([]string{sealKeyOf(t, testMnemonic)})
+	// A person's own identity restored onto their device by the words.
 	archive := buildTestArchiveWith(t, testMnemonic, nil, map[string][]byte{
-		"root_seed": bytes.Repeat([]byte{9}, 64), backup.SealRecipientsSection: keys,
 		backup.FileSectionPrefix + "ai-memory.db": databaseBytes(t, "from the archive"),
 	})
 	svc := a.service(t)

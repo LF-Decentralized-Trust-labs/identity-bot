@@ -339,7 +339,10 @@ def owner_sets(log):
         return [[] for _ in log.events]
     sets, current = [], first
     for ev in log.events:
-        current = owners_named(ev) or current
+        if ev["t"] in ESTABLISHMENT:
+            # Every establishment event names every owner: one that names
+            # none leaves no owners.
+            current = owners_named(ev) or []
         sets.append(current)
     return sets
 

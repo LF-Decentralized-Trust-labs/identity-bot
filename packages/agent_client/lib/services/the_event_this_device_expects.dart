@@ -208,30 +208,35 @@ class ExpectedEvent {
         layout: layout);
   }
 
-  /// A rotation of an ownership ceremony, as one of the invited owners checks
-  /// it (the core prepares it, each owner's device signs: identity-agent-core
-  /// `owner_ceremony_rotation.go`).
+  /// A rotation of an ownership ceremony, as one of its owners checks it (the
+  /// organisation's Identity Agent prepares it, each owner's device signs:
+  /// identity-agent-core `owner_ceremony_rotation.go`). One rotation makes the
+  /// whole change (ADR-087 Amendment 6).
   ///
-  /// Two shapes. [CeremonyStage.first] reveals [ownKey], the key the identity
-  /// committed to, then each owner's key by identifier; in a [handOver] it
-  /// commits only to the owners' next digests, and otherwise also to
-  /// [ownNextDigests], which lead as one owner's group. [CeremonyStage.second], only in a hand-over,
-  /// reveals each owner's next key and commits to the keys each named for after
-  /// that. [owners] is every invited owner as this device recorded the
-  /// ceremony, never as the core says; [anchors] the seals it expects.
+  /// [owners] is every owner the rotation names, in the order the terms this
+  /// device agreed to give them, never sorted here: `k` is [machineKey] (where
+  /// the machine goes on signing; empty in a hand-over) and then each owner's
+  /// key, and `n` each owner's pair, classical first. `kt` gives the machine's
+  /// key "1" and every owner's "0"; in a hand-over it is a count of
+  /// [threshold] over the owners' keys, or, where an owner is carried forward,
+  /// "1/T" for each owner taking part and "0" for each carried. `nt` is
+  /// [ceremonyNextThreshold] over the owners' pairs. [anchors] are the owner
+  /// seals this device expects.
   ///
   /// `k`, `n`, both thresholds and every other field must be exactly these:
   /// checking only this owner's places would let a core replace an owner who
-  /// is not signing.
+  /// is not signing. The place of this device's key is [me]'s in `k`; an owner
+  /// named before reveals the key it committed to there, one brought in signs
+  /// it as a key in force ([CeremonyPlace.currentOnly]). Which digest of the
+  /// event before an owner's key opens is for its own Identity Agent to say,
+  /// from the log it read and checked.
   factory ExpectedEvent.asAnOwnerInACeremony({
-    required CeremonyStage stage,
     required bool handOver,
     required String aid,
     required int sn,
     required String prior,
-    required String ownKey,
-    List<String>? ownNextDigests,
-    required Map<String, CeremonyOwner> owners,
+    required String machineKey,
+    required List<CeremonyOwner> owners,
     required String me,
     required int threshold,
     List<Object?> anchors = const [],
@@ -239,77 +244,66 @@ class ExpectedEvent {
     List<String> cuts = const [],
     List<String> adds = const [],
   }) {
-    if (stage == CeremonyStage.second && !handOver) {
-      throw ArgumentError('only a hand-over has a second rotation');
+    if (handOver != machineKey.isEmpty) {
+      throw ArgumentError(handOver
+          ? 'a hand-over lists no machine key'
+          : 'a change that keeps the machine signing lists its key');
     }
-    if (!handOver && stage == CeremonyStage.first && (ownNextDigests == null || ownNextDigests.isEmpty)) {
-      throw ArgumentError(
-          'a ceremony that keeps the identity\'s own key commits to its next key');
-    }
-    if (!handOver && stage == CeremonyStage.first && ownNextDigests!.length > 2) {
-      throw ArgumentError.value(ownNextDigests, 'ownNextDigests',
-          'the identity commits to its next classical key and, at most, one post-quantum key');
-    }
-    final layout = OwnerLayout(owners.keys.toList(), me);
-    // Where the identity keeps its own key, it is one more owner of the next keys.
-    final holders = owners.length + (handOver ? 0 : 1);
-    if (threshold < 1 || threshold > holders) {
+    if (threshold < 1 || threshold > owners.length) {
       throw ArgumentError.value(
-          threshold, 'threshold', 'not satisfiable by $holders owners');
+          threshold, 'threshold', 'not satisfiable by ${owners.length} owners');
     }
-    final ordered = [for (final o in layout.owners) owners[o]!];
-    List<List<String>> firstGroups() => [
-          if (!handOver) ownNextDigests!,
-          for (final o in ordered) o.next,
-        ];
-    final List<String> k;
-    final List<List<String>> groups;
-    final Object kt;
-    final CeremonyPlace place;
-    if (stage == CeremonyStage.first) {
-      k = [ownKey, for (final o in ordered) o.key];
-      groups = firstGroups();
-      kt = k.length.toRadixString(16);
-      // A key the last event did not commit to signs current-only, at its place.
-      place = CeremonyPlace(layout.keyIndex + 1, 0, currentOnly: true);
-    } else {
-      for (final o in ordered) {
-        if (o.nextKey.isEmpty || o.after.isEmpty) {
-          throw ArgumentError(
-              'the second rotation needs each owner\'s next key and what it commits to after');
-        }
-      }
-      k = [for (final o in ordered) o.nextKey];
-      groups = [for (final o in ordered) o.after];
-      kt = threshold.toRadixString(16);
-      // Each owner's signature opens its classical digest of the first rotation.
-      var before = 0;
-      for (final g in firstGroups()) {
-        if (identical(g, ordered[layout.keyIndex].next)) break;
-        before += g.length;
-      }
-      place = CeremonyPlace(layout.keyIndex, before);
+    final mine = owners.indexWhere((o) => o.aid == me);
+    if (mine < 0) throw ArgumentError.value(me, 'me', 'is not one of the owners');
+    if (owners[mine].carried) {
+      throw ArgumentError.value(
+          me, 'me', 'is carried forward unchanged, so takes no part and does not sign');
     }
+    final taking = owners.where((o) => !o.carried).length;
+    if (handOver && taking < threshold) {
+      throw ArgumentError.value(threshold, 'threshold',
+          'only $taking owners take part, and the identity is handed to them');
+    }
+    for (final o in owners) {
+      if (o.next.length != 2) {
+        throw ArgumentError.value(o.aid, 'owners',
+            'commits to ${o.next.length} next keys, and each owner commits to a pair');
+      }
+    }
+    final k = [if (machineKey.isNotEmpty) machineKey, for (final o in owners) o.key];
     if ({...k}.length != k.length) {
       throw ArgumentError.value(owners, 'owners', 'names one key more than once');
     }
-    // One digest names one share: a digest repeated, within the identity's group or
-    // copied from an owner's, would give somebody a share nobody agreed to.
+    if ({for (final o in owners) o.aid}.length != owners.length) {
+      throw ArgumentError.value(owners, 'owners', 'names one owner twice');
+    }
+    // One digest names one share: a digest repeated would let one owner's pair
+    // count twice, or give somebody a share nobody agreed to.
+    final groups = [for (final o in owners) o.next];
     final flatN = [for (final g in groups) ...g];
     if ({...flatN}.length != flatN.length) {
-      throw ArgumentError.value(
-          groups, 'groups', 'names one next digest more than once');
+      throw ArgumentError.value(groups, 'owners', 'names one next digest more than once');
+    }
+    final Object kt;
+    if (machineKey.isNotEmpty) {
+      kt = ['1', for (final _ in owners) '0'];
+    } else if (owners.every((o) => !o.carried)) {
+      kt = threshold.toRadixString(16);
+    } else {
+      final share = threshold <= 1 ? '1' : '1/$threshold';
+      kt = [for (final o in owners) o.carried ? '0' : share];
     }
     return ExpectedEvent._('rot', aid, sn, prior, {
       'kt': kt,
       'k': k,
       'nt': ceremonyNextThreshold(threshold, groups),
-      'n': [for (final g in groups) ...g],
+      'n': flatN,
       'bt': toad.toRadixString(16),
       'br': cuts,
       'ba': adds,
       'a': anchors,
-    }, layout: layout, place: place);
+    }, place: CeremonyPlace(mine + (machineKey.isEmpty ? 0 : 1), 0,
+        currentOnly: !owners[mine].existing));
   }
 
   final String t;
@@ -429,10 +423,10 @@ Object? _sorted(Object? v) => v is Map
         ? [for (final e in v) _sorted(e)]
         : v;
 
-/// Which rotation of an ownership ceremony.
+/// Which rotation of an ownership ceremony. A ceremony is one rotation; the
+/// name is the one the core gives it.
 enum CeremonyStage {
-  first('rot1'),
-  second('rot2');
+  first('rot1');
 
   const CeremonyStage(this.wire);
 
@@ -440,17 +434,23 @@ enum CeremonyStage {
   final String wire;
 }
 
-/// One invited owner as the ceremony recorded it on this device: the key it
-/// signs with, the digests it commits to in the first rotation (classical
-/// first, post-quantum if it made one), and, in a hand-over, the key those
-/// digests commit to and what it commits to after.
+/// One owner as the ceremony's terms name them and this device recorded them:
+/// the owner identity, the key listed for it, its pair (classical first, then
+/// post-quantum), whether the log named it before this rotation, and whether
+/// it is carried forward unchanged (listed with its key in force and its
+/// unrevealed pair, taking no part).
 class CeremonyOwner {
-  const CeremonyOwner(this.key, this.next,
-      {this.nextKey = '', this.after = const []});
+  const CeremonyOwner(
+      {required this.aid,
+      required this.key,
+      required this.next,
+      this.existing = false,
+      this.carried = false});
+  final String aid;
   final String key;
   final List<String> next;
-  final String nextKey;
-  final List<String> after;
+  final bool existing;
+  final bool carried;
 }
 
 /// Where a signature goes: the place of the key in the event's `k` and, unless
@@ -469,11 +469,13 @@ class CeremonyPlace {
 Object ceremonyNextThreshold(int threshold, List<List<String>> groups) {
   if (groups.every((g) => g.length == 1)) return threshold.toRadixString(16);
   // Every owner must act: the plain form, one clause per owner, which older
-  // KERI implementations read (ADR-061 section 6).
+  // KERI implementations read (ADR-061 section 6). One clause is written flat,
+  // as KERI serialises it.
   if (threshold >= groups.length) {
-    return [
+    final clauses = [
       for (final g in groups) [for (final _ in g) '1']
     ];
+    return clauses.length == 1 ? clauses.single : clauses;
   }
   final w = threshold <= 1 ? '1' : '1/$threshold';
   return [

@@ -14,13 +14,11 @@ import (
 func offerWithReport(t *testing.T, bindKeys bool, measurement byte) *pairingBeginResponse {
 	t.Helper()
 	offer := &pairingBeginResponse{
-		PublicKey: "DKEY-ONE", NextPublicKey: "DKEY-TWO", NextPostQuantumDigest: "EPQ-DIGEST",
-		BackupSigningKey: "DKEY-BACKUP-SIGNING",
+		PublicKey: "DKEY-ONE", BackupSigningKey: "DKEY-BACKUP-SIGNING",
 	}
 	bound := "something-else"
 	if bindKeys {
-		b, err := iacrypto.PairingOfferBinding(
-			offer.PublicKey, offer.NextPublicKey, offer.NextPostQuantumDigest, offer.BackupSigningKey)
+		b, err := iacrypto.PairingOfferBinding(offer.PublicKey, offer.BackupSigningKey)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -76,7 +74,7 @@ func TestAReportAboutSomethingElseIsRefused(t *testing.T) {
 // the two apart in order to use it honestly, which is exactly what made it a
 // way to adopt the first case by accident.
 func TestAnUnattestedBoxIsRefused(t *testing.T) {
-	bare := &pairingBeginResponse{PublicKey: "DKEY-ONE", NextPublicKey: "DKEY-TWO"}
+	bare := &pairingBeginResponse{PublicKey: "DKEY-ONE"}
 
 	err := checkOfferBeforeAnchoring(bare, acceptOnly(0x11), chainAlwaysGenuine)
 	if err == nil {

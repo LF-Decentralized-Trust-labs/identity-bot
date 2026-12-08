@@ -138,8 +138,7 @@ func beginOffer(t *testing.T, m *foundingMachine) pairingBeginResponse {
 
 func bindingOf(t *testing.T, offer pairingBeginResponse) string {
 	t.Helper()
-	bound, err := iacrypto.PairingOfferBinding(offer.PublicKey, offer.NextPublicKey,
-		offer.NextPostQuantumDigest, offer.BackupSigningKey)
+	bound, err := iacrypto.PairingOfferBinding(offer.PublicKey, offer.BackupSigningKey)
 	if err != nil {
 		t.Fatal(err)
 	}

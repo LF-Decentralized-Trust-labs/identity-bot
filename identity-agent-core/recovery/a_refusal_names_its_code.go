@@ -62,7 +62,10 @@ func RefusalCode(err error) string {
 	var kind *ErrNotOnThisKindOfDevice
 	var different *ErrADifferentSeedIsHeld
 	var another *ErrAnotherIdentityIsHeld
+	var owners *ErrTheOwnersApproveThisRestore
 	switch {
+	case errors.As(err, &owners):
+		return CodeTheOwnersApproveThisRestore
 	case errors.Is(err, backup.ErrNotARecoveryPhrase):
 		return CodeNotARecoveryPhrase
 	case errors.Is(err, foundingproof.ErrSeedDoesNotMakeThisKey):

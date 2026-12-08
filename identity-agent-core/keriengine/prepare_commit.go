@@ -514,7 +514,7 @@ func (e *Engine) commitFounding(name string, raw []byte, ev *keri.Event, sigs []
 		}
 	}
 	id := &identity{
-		Name: name, AID: ev.Identifier, PublicKey: ev.Keys[0],
+		Name: name, AID: ev.Identifier, PublicKey: drivers.SigningKeyOfRaw(raw),
 		Witnesses: ev.Witnesses, Toad: witnessThreshold(ev),
 		SN: 0, LastSAID: ev.SAID, KEL: []kelEntry{first},
 		Registries: map[string]*registry{}, HistoryVerified: true,

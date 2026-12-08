@@ -8,8 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LF-Decentralized-Trust-labs/identity-bot/identity-agent-core/relayproto"
 	keri "github.com/grapeid/keri-go"
 
+	"identity-agent-core/drivers"
 	"identity-agent-core/login"
 )
 
@@ -114,17 +116,21 @@ func (s *Service) AcceptCover(req CoverRequest) error {
 		return fmt.Errorf("not_covered: this witness does not witness for the owner")
 	}
 	// Then the proof of control. The log is the identifier's own and correctly
-	// signed, from an inception that derives it, and the key it leaves in force is
-	// one key, which signed the same statement.
+	// signed, from an inception that derives it, and its signing key
+	// (drivers.TheSigningKey) signed the same statement.
 	log, err := keri.ValidateSignedKEL(messages)
 	if err != nil {
 		return fmt.Errorf("not_covered: the key log does not verify")
 	}
-	keys := log.State().Keys()
-	if len(keys) != 1 {
-		return fmt.Errorf("not_covered: the identifier's control cannot be shown by one key")
+	kt, err := relayproto.SigningThresholdInForce(messages)
+	if err != nil {
+		return fmt.Errorf("not_covered: the key log puts no signing threshold in force")
 	}
-	if !signedByKey(keys[0], statement, req.AIDSignature) {
+	key, err := drivers.TheSigningKey(log.State().Keys(), kt)
+	if err != nil {
+		return fmt.Errorf("not_covered: the identifier's control cannot be shown by one key: %v", err)
+	}
+	if !signedByKey(key, statement, req.AIDSignature) {
 		return fmt.Errorf("not_covered: the identifier did not sign the declaration")
 	}
 	// Taken only once the declaration has proved itself, so a stranger cannot stall the

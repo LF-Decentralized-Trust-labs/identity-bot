@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -21,6 +22,7 @@ import (
 	"identity-agent-core/didcomm"
 	"identity-agent-core/drivers"
 	"identity-agent-core/endpointrecord"
+	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/boundedread"
 	"identity-agent-core/login"
 	"identity-agent-core/ownership"
@@ -584,6 +586,32 @@ func (s *CoreServer) signedPrepareRequest(a *store.FoundingAttempt, params attem
 		}
 		req.FoundedOwner = &foundedOwner{AID: a.OwnerAID, PublicKey: ownerKey, KEL: ownerKEL}
 	}
+	// The owner key the founding lists beside the machine's, made for the
+	// owner identity the founding names and never for the claimer (ADR-087
+	// Amendment 6, rule 2), with its next pair.
+	root, err := storedRootSeed(s.DataDir)
+	if err != nil {
+		return nil, fmt.Errorf("the owner key cannot be made: %w", err)
+	}
+	defer clear(root)
+	ownerKey, err := ownerKeyAt(root, a.OwnerAID, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer zero(ownerKey)
+	next, err := ownerCommitmentAt(root, a.OwnerAID, 1)
+	if err != nil {
+		return nil, err
+	}
+	req.OwnerKey = iacrypto.VerkeyQB64(ownerKey.Public().(ed25519.PublicKey))
+	req.OwnerNextDigest, req.OwnerNextPostQuantumDigest = next.Classical, next.PostQuantum
+	keyText, err := prepareFoundingText(*req, offer, ownerKeyRole)
+	if err != nil {
+		return nil, err
+	}
+	if req.OwnerKeySignature, err = login.SignString(string(keyText), ownerKey.Seed()); err != nil {
+		return nil, err
+	}
 	text, err := prepareFoundingText(*req, offer, prepareFoundingRole)
 	if err != nil {
 		return nil, err
@@ -668,9 +696,14 @@ func (s *CoreServer) sendPrepareAndCheck(a *store.FoundingAttempt, params attemp
 	if err := boundedread.Decode(resp.Body, boundedread.Document, &got); err != nil {
 		return wait(reasonWaitingForMachine, "the machine's answer could not be read: %v", err)
 	}
+	var sent prepareFoundingRequest
+	if err := json.Unmarshal(a.PrepareRequest, &sent); err != nil {
+		return refuse(reasonInternal, "the kept request to prepare cannot be read: %v", err)
+	}
 	pf, err := ownership.CheckPreparedFounding([]byte(got.Prepared), ownership.Expected{
-		Key: offer.PublicKey, NextKey: offer.NextPublicKey, NextPostQuantumDigest: offer.NextPostQuantumDigest,
-		Owner: a.OwnerAID, Witnesses: s.foundingWitnessRule(params),
+		Key: offer.PublicKey, OwnerKey: sent.OwnerKey, OwnerNextDigest: sent.OwnerNextDigest,
+		OwnerNextPostQuantumDigest: sent.OwnerNextPostQuantumDigest,
+		Owner:                      a.OwnerAID, Witnesses: s.foundingWitnessRule(params),
 	})
 	if err != nil {
 		why := reasonInternal
@@ -913,6 +946,7 @@ func (s *CoreServer) theAddressHoldsTheKey(a *store.FoundingAttempt, client *htt
 	if err != nil || len(ev.Keys) == 0 {
 		return fmt.Errorf("the checked founding cannot be read")
 	}
+	// The machine proves its own key, which a founding lists first by place.
 	return didcomm.CheckKeyProof(&proof, a.MachineAID, origin, challenge, []map[string]interface{}{event},
 		ev.Keys[0], time.Now())
 }

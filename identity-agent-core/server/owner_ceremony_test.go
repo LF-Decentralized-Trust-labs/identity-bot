@@ -9,9 +9,9 @@ import (
 //
 // The ceremony exists so that bringing others in is a separate, unhurried step
 // from founding: one party creates an identity, it works immediately, and others
-// join later. Nothing changes until everybody invited has accepted, because a
-// half-applied ownership change is worse than none — some people believing they
-// control something they do not.
+// join later. Nothing changes until everybody brought in, and enough of the
+// owners named now, have accepted, because a half-applied ownership change is
+// worse than none — some people believing they control something they do not.
 
 func ceremonyServer(t *testing.T) *CoreServer {
 	t.Helper()
@@ -21,7 +21,6 @@ func ceremonyServer(t *testing.T) *CoreServer {
 func collecting(names ...string) *OwnerCeremony {
 	c := &OwnerCeremony{
 		ID: "ceremony-1", Threshold: len(names) + 1, Status: ceremonyCollecting,
-		OwnPublicKey: "DOWN-PRE-ROTATED", OwnNextPublicKey: "DOWN-NEXT",
 	}
 	for i, n := range names {
 		c.Invited = append(c.Invited, CeremonyInvitee{
@@ -32,32 +31,24 @@ func collecting(names ...string) *OwnerCeremony {
 }
 
 func TestNothingHappensUntilEverybodyHasAccepted(t *testing.T) {
-	s := ceremonyServer(t)
-	ceremonyMu.Lock()
-	if err := s.saveCeremony(collecting("Ada", "Grace")); err != nil {
-		t.Fatal(err)
-	}
-	ceremonyMu.Unlock()
-
-	c, complete, err := s.recordAcceptance("tok-a", "EADA", "DADA", "DADA-NEXT", aPostQuantumCommitment())
-	if err != nil {
-		t.Fatal(err)
-	}
+	o := aFoundedOrganisation(t)
+	o.aPerson(deviceA, 30)
+	o.aPerson(deviceC, 20)
+	_, c, body := o.start(t, `{"invite":["Ada","Grace"]}`)
 	if c == nil {
-		t.Fatal("the acceptance was not recorded against the ceremony")
+		t.Fatal(body)
 	}
+	got, complete := o.personAccepts(t, deviceA, tokenOf(t, c, "Ada"))
 	if complete {
-		t.Fatal("the ceremony completed with one of two owners still outstanding")
+		t.Fatal("the ceremony completed with Grace and the founding owner still outstanding")
 	}
-	if got := c.Outstanding(); len(got) != 1 || got[0] != "Grace" {
-		t.Errorf("outstanding is %v — it should name who is still missing", got)
+	if waiting := got.Outstanding(); len(waiting) != 2 || waiting[1] != "Grace" {
+		t.Errorf("outstanding is %v — it should name who is still missing", waiting)
 	}
-
-	_, complete, err = s.recordAcceptance("tok-b", "EGRACE", "DGRACE", "DGRACE-NEXT", aPostQuantumCommitment())
-	if err != nil {
-		t.Fatal(err)
+	if _, complete = o.personAccepts(t, deviceC, tokenOf(t, c, "Grace")); complete {
+		t.Fatal("the ceremony completed with the founding owner, who must act, still outstanding")
 	}
-	if !complete {
+	if _, complete = o.founderAccepts(t, tokenOf(t, c, o.a.OwnerAID)); !complete {
 		t.Fatal("the last acceptance did not complete the ceremony")
 	}
 }
@@ -102,7 +93,7 @@ func TestATokenFromNoCeremonyFallsThrough(t *testing.T) {
 // commits to no successors and the identity could never change ownership again
 // — its last change made without anybody realising.
 func TestAnOwnerWhoCommitsNoSuccessorHasNotAccepted(t *testing.T) {
-	partial := CeremonyInvitee{Name: "Ada", PairwiseAID: "EADA", PublicKey: "DADA"}
+	partial := CeremonyInvitee{Name: "Ada", OwnerAID: "EADA", PublicKey: "DADA"}
 	if partial.Accepted() {
 		t.Error("an owner with no successor key counted as having accepted")
 	}

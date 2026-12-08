@@ -25,6 +25,7 @@ func TestTheFoundingRoutesAreReachedOnlyAsTheRulesSay(t *testing.T) {
 	ownersRoutes := []string{
 		"POST /api/pairing/adopt", "GET /api/pairing/attempts",
 		"POST /api/pairing/attempts/{id}/resume", "POST /api/pairing/attempts/{id}/abandon",
+		"POST /api/organisations/{aid}/replace-machine",
 	}
 	s := newAuthTestServer(t)
 	mounted := map[string]bool{}
@@ -58,6 +59,7 @@ func TestTheFoundingRoutesAreReachedOnlyAsTheRulesSay(t *testing.T) {
 	for _, c := range []struct{ method, path string }{
 		{"POST", "/api/pairing/adopt"}, {"GET", "/api/pairing/attempts"},
 		{"POST", "/api/pairing/attempts/A1/resume"}, {"POST", "/api/pairing/attempts/A1/abandon"},
+		{"POST", "/api/organisations/EOrg/replace-machine"},
 	} {
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, remote(c.method, c.path, `{}`))

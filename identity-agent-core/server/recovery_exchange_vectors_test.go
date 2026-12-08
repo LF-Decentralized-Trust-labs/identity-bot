@@ -256,6 +256,19 @@ func computeRecoveryExchangeVectors() (rxVectors, error) {
 		text, _ := a.text()
 		v.ApprovalText = append(v.ApprovalText, rxSigned{role, a.fields(), string(text), signAsOwner(text), ownerKey})
 	}
+	// A restore that goes live of an identity whose owners name its keys:
+	// the approval names the owner's part of the recovery rotation too.
+	ownersPart := func(a *restoreApproval) {
+		a.OwnerKey = iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(rxSeed(0x0e)).Public().(ed25519.PublicKey))
+		a.OwnerNextDigest, _ = iacrypto.NextKeyDigest(iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(rxSeed(0x1e)).Public().(ed25519.PublicKey)))
+		a.OwnerNextPostQuantumDigest = "EPostQuantumDigestOfTheVector00000000000000"
+	}
+	{
+		a := approvalFor(restoreRoleRestore)
+		ownersPart(&a)
+		text, _ := a.text()
+		v.ApprovalText = append(v.ApprovalText, rxSigned{"restore_identity, naming the owner's keys", a.fields(), string(text), signAsOwner(text), ownerKey})
+	}
 	dt, _ := restoreDeclineText("declined", exchangeID, ownerAID)
 	v.DeclineText = rxSigned{"declined", map[string]string{"code": "declined", "exchange_id": exchangeID, "owner_aid": ownerAID, "role": restoreRoleDecline},
 		string(dt), signAsOwner(dt), ownerKey}
@@ -271,6 +284,7 @@ func computeRecoveryExchangeVectors() (rxVectors, error) {
 		{restoreStateRefused, "keys_moved_since_this_backup", header.IdentityAID},
 		{restoreStateRefused, "cannot_open", header.IdentityAID},
 		{restoreStateRestoring, "duplicity", header.IdentityAID},
+		{restoreStateAwaitingOwners, "", header.IdentityAID},
 		{restoreStateUnknown, "", ""},
 	} {
 		text, _ := restoreStatusText(st.code, exchangeID, st.identifier, "status-nonce", st.state)
@@ -310,6 +324,8 @@ func computeRecoveryExchangeVectors() (rxVectors, error) {
 		{"another owner identity", textOf(func(a *restoreApproval) { a.OwnerAID = "Eanother" })},
 		{"a nonce the machine did not attest", textOf(func(a *restoreApproval) { a.AttestationNonce = "unattested" })},
 		{"the other role", textOf(func(a *restoreApproval) { a.Role = restoreRoleRestore })},
+		{"a check that names an owner's keys", textOf(ownersPart)},
+		{"an owner's key with no next digests", textOf(func(a *restoreApproval) { a.OwnerKey = "DOwnerKey" })},
 	} {
 		code := ""
 		if _, r := judgeTheApprovalText(own.values(), c.text); r != nil {
@@ -397,7 +413,8 @@ func TestRecoveryExchangeVectorsHold(t *testing.T) {
 	want := map[string]string{"an honest approval": "", "not in the one form": "text_mismatch", "another exchange": "text_mismatch",
 		"another restore key": "text_mismatch", "another header": "text_mismatch", "another machine URL": "text_mismatch",
 		"another measurement": "text_mismatch", "another owner identity": "not_the_expected_owner",
-		"a nonce the machine did not attest": "not_the_expected_owner", "the other role": "wrong_purpose"}
+		"a nonce the machine did not attest": "not_the_expected_owner", "the other role": "wrong_purpose",
+		"a check that names an owner's keys": "text_mismatch", "an owner's key with no next digests": "text_mismatch"}
 	for _, c := range got.MachineRefuse.Cases {
 		if c.Code != want[c.Name] {
 			t.Fatalf("%s: %q, want %q", c.Name, c.Code, want[c.Name])

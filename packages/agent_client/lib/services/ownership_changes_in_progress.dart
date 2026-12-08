@@ -34,7 +34,10 @@ class AnOwnershipChange {
   static AnOwnershipChange? from(Map<String, dynamic> agreed) {
     if (agreed['ceremony'] != true) return null;
     final token = '${agreed['invite_token'] ?? ''}';
-    final me = '${agreed['pairwise_aid'] ?? ''}';
+    // The owner identity this phone agreed as, which the organisation's log
+    // names and whose owner keys sign (ADR-030 Amendment 5). Older Identity
+    // Agents answered it as pairwise_aid only.
+    final me = '${agreed['owner_aid'] ?? agreed['pairwise_aid'] ?? ''}';
     final base = '${agreed['invited_by'] ?? ''}';
     if (token.isEmpty || me.isEmpty || base.isEmpty) return null;
     // The same reading, and the same refusals, as any address an invitation
@@ -50,10 +53,9 @@ class AnOwnershipChange {
 
 /// The ownership changes this phone has agreed to and not yet seen finished.
 ///
-/// A hand-over takes as long as people take, and asks this phone twice, with
-/// other people's signatures in between. Without this record a phone that left
-/// the screen, or was restarted, could never sign the second rotation, and the
-/// first would already be in the log. In secure storage because the code in it
+/// A change takes as long as people take to accept and sign it. Without this
+/// record a phone that left the screen, or was restarted, could never sign it,
+/// and the other owners could not finish it. In secure storage because the code in it
 /// is what lets this phone's Identity Agent sign for that one change.
 ///
 /// **Readable after the first unlock, and not before.** A background look runs

@@ -5,6 +5,11 @@ These tests run against actual running Identity Agent instances.
 They WILL reset identity state on the target instances — run against
 DEDICATED TEST INSTANCES only, never against instances holding real keys.
 
+Each instance founds its identity through /api/inception, which only a
+person's device does, so start each with
+IDENTITY_AGENT_DEVICE_KIND=persons-device. A machine is founded only by the
+exchange with its owner's device and refuses /api/inception.
+
 Configuration via environment variables:
 
   AGENT_A_URL   URL of instance A (default: http://127.0.0.1:5050)

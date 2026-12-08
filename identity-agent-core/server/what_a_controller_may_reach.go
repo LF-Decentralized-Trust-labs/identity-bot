@@ -138,10 +138,11 @@ var controllerOwnerOnly = map[string]string{
 	"POST /api/recovery/holdings/stop":    "giving up a share makes somebody else's backups unopenable by this machine",
 
 	// --- who may sign for this identity ---
-	"POST /api/signer/invites":                      "inviting a signer decides who else may sign for this identity",
-	"POST /api/signer/invites/{token}/redeem":       "redeeming a signer invitation adds somebody who may sign",
-	"POST /api/redeemed-invites/ceremony-signature": "signing an ownership ceremony's rotation with the key this device derived for the organisation is the owner's own act, from this device",
-	"POST /api/redeemed-invites/published":          "only the Identity Agent that redeemed an invite may ask the inviting app for what it published against it, signing with the key it redeemed with",
+	"POST /api/signer/invites":                            "inviting a signer decides who else may sign for this identity",
+	"POST /api/signer/invites/{token}/redeem":             "redeeming a signer invitation adds somebody who may sign",
+	"POST /api/redeemed-invites/ceremony-signature":       "signing an ownership ceremony's rotation with the key this device derived for the organisation is the owner's own act, from this device",
+	"POST /api/redeemed-invites/ceremony-incoming-owners": "what this device makes of the owners a ceremony brings in is what its owner agrees to sign on, so it is asked from this device",
+	"POST /api/redeemed-invites/published":                "only the Identity Agent that redeemed an invite may ask the inviting app for what it published against it, signing with the key it redeemed with",
 
 	// --- this machine's own enclave ---
 	//
@@ -183,6 +184,10 @@ var controllerOwnerOnly = map[string]string{
 		"a machine acting for somebody is not that person",
 	"POST /api/pairing/attempts/{id}/abandon": "adopting a machine mints the identity that owns it and signs as that owner, and " +
 		"a machine acting for somebody is not that person",
+	// Replacing an organisation's lost machine signs as the owner identity
+	// the organisation's log names: the same door.
+	"POST /api/organisations/{aid}/replace-machine": "asking a machine to replace an organisation's lost one signs as the identity " +
+		"that owns the organisation, and a machine acting for somebody is not that person",
 
 	// --- the state that decides WHO THE OWNER IS ---
 	//

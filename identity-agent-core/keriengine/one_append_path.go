@@ -355,7 +355,10 @@ func (e *Engine) place(id *identity, before []kelEntry, at int, raw []byte, ev *
 	id.LastSAID = ev.SAID
 	id.KEL = append(id.KEL, next)
 	if ev.Establishment() && len(ev.Keys) > 0 {
-		id.PublicKey = ev.Keys[0]
+		// The identity's key is the one that signs for it, read from the
+		// event's keys and threshold, or none (after a hand-over): never
+		// whichever key happens to be listed first.
+		id.PublicKey = drivers.SigningKeyOfRaw(raw)
 		if len(ev.NextDigest) > 0 {
 			id.NextKeyDigest = ev.NextDigest[0]
 		}

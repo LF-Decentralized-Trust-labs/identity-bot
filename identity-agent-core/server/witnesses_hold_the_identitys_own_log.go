@@ -442,6 +442,10 @@ func (s *CoreServer) keepWitnessing(running context.Context, stop <-chan struct{
 		s.witnessIssuersOfWaitingEvents(ctx, done)
 		s.pushRegistryEvents(ctx)
 		cancel()
+		// In the same pass: a machine whose key the witnessed log no longer
+		// lists stops signing as the organisation (ADR-087 Amendment 6,
+		// rule 10).
+		s.checkTheMachineIsListedIfDue()
 	}
 }
 

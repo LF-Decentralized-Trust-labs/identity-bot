@@ -132,6 +132,9 @@ func TestTheOwnerOnlyListIsTheOneTheADRRecords(t *testing.T) {
 		"GET /api/pairing/attempts",
 		"POST /api/pairing/attempts/{id}/resume",
 		"POST /api/pairing/attempts/{id}/abandon",
+		// Asking a machine to replace an organisation's lost one signs as
+		// the owner identity the organisation's log names.
+		"POST /api/organisations/{aid}/replace-machine",
 		"POST /api/store/event",
 		"POST /api/contacts",
 		"PUT /api/contacts/{aid}",
@@ -182,6 +185,9 @@ func TestTheOwnerOnlyListIsTheOneTheADRRecords(t *testing.T) {
 		// Signing an ownership ceremony's rotation with the key this device derived
 		// for the organisation: the owner's own act, from the device that holds it.
 		"POST /api/redeemed-invites/ceremony-signature",
+		// What this device makes of the owners a ceremony brings in, which its
+		// owner agrees to sign on: asked from this device.
+		"POST /api/redeemed-invites/ceremony-incoming-owners",
 		"POST /api/recovery/retrieve",
 		"POST /api/backup/export",
 		"POST /api/backup/pull/{destID}",

@@ -37,12 +37,14 @@ func AnOrganisationHandedOverThenChangedTwice() *Organisation {
 	a1, _ := o.AKeys.Key(1)
 	a2, _ := o.AKeys.Key(2)
 	b1, _ := o.BKeys.Key(1)
+	// Every establishment event names every owner (ADR-087 Amendment 6,
+	// rule 7).
 	l := FoundedWitnessedAndOwned(o.Machine, o.Witnesses, o.A).
 		// 1: the hand-over. The machine's next key, signed, beside A's.
-		RotateNamingOwners([]string{o.Machine.Public(1), o.AKeys.Public(0)}, []string{o.AKeys.Commitment(1)}, 2, nil,
+		RotateNamingOwners([]string{o.Machine.Public(1), o.AKeys.Public(0)}, []string{o.AKeys.Commitment(1)}, 2, []*Log{o.A},
 			Signature{Seed: m1, At: 0}, Signature{Seed: a0, At: 1, CurrentOnly: true}).
 		// 2: A's keys alone.
-		RotateNamingOwners([]string{o.AKeys.Public(1)}, []string{o.AKeys.Commitment(2)}, 1, nil,
+		RotateNamingOwners([]string{o.AKeys.Public(1)}, []string{o.AKeys.Commitment(2)}, 1, []*Log{o.A},
 			Signature{Seed: a1, At: 0})
 	o.HandedOver = l.Upto(3)
 	// 3: B joins. 4: A leaves.

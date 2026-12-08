@@ -137,7 +137,7 @@ func TestAnchoringCarriesOnAfterARestart(t *testing.T) {
 	for _, ev := range events {
 		raw, _ := base64.StdEncoding.DecodeString(ev.RawBytesB64)
 		in.RawEvents = append(in.RawEvents, raw)
-		in.CesrSignatures = append(in.CesrSignatures, ev.CesrSignature)
+		in.Signatures = append(in.Signatures, ev.ControllerSignatures())
 	}
 	if got, err := drivers.ValidateKELFromBytes(in); err != nil || !got.KelVerified || len(events) != 3 {
 		t.Fatalf("the record identity's key log after a restart: %d events, %v %v", len(events), err, got)

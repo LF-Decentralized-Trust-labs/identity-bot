@@ -56,18 +56,26 @@ func SignedMessagesFromRecords(records []map[string]interface{}) ([][]byte, erro
 }
 
 // RecordSignatures is every controller signature a record carries:
-// cesr_signatures when present (one per signing key), otherwise the single
-// cesr_signature.
+// cesr_signatures when present (one per signing key), otherwise signatures
+// (the name a stored event record carries them under, store.EventRecord),
+// otherwise the single cesr_signature. An event several keys signed is
+// verified against all of its signatures or not at all, so the list is read
+// wherever it is.
 func RecordSignatures(rec map[string]interface{}) []string {
 	var out []string
-	switch v := rec["cesr_signatures"].(type) {
-	case []string:
-		out = append(out, v...)
-	case []interface{}:
-		for _, x := range v {
-			if s, _ := x.(string); s != "" {
-				out = append(out, s)
+	for _, field := range []string{"cesr_signatures", "signatures"} {
+		switch v := rec[field].(type) {
+		case []string:
+			out = append(out, v...)
+		case []interface{}:
+			for _, x := range v {
+				if s, _ := x.(string); s != "" {
+					out = append(out, s)
+				}
 			}
+		}
+		if len(out) > 0 {
+			break
 		}
 	}
 	if len(out) == 0 {
@@ -90,34 +98,8 @@ func RecordsFromSignedMessages(messages [][]byte) ([]map[string]interface{}, boo
 		if raw == nil {
 			return nil, false
 		}
-		att := string(m[len(raw):])
-		if len(att) < 4 || att[:2] != keri.CounterControllerIdxSigs {
-			return nil, false
-		}
-		n := 0
-		for _, c := range []byte(att[2:4]) {
-			i := strings.IndexByte(b64Digits, c)
-			if i < 0 {
-				return nil, false
-			}
-			n = n*64 + i
-		}
-		att = att[4:]
-		if n == 0 {
-			return nil, false
-		}
-		// Each signature is as wide as its own code says, so a log that mixes
-		// "A" and "2A" signatures is read whole.
-		sigs := make([]string, 0, n)
-		for i := 0; i < n; i++ {
-			w := indexedSigWidth(att)
-			if w == 0 || len(att) < w {
-				return nil, false
-			}
-			sigs = append(sigs, att[:w])
-			att = att[w:]
-		}
-		if len(att) != 0 {
+		sigs, ok := ControllerSignatureGroup(string(m[len(raw):]))
+		if !ok {
 			return nil, false
 		}
 		recs = append(recs, map[string]interface{}{
@@ -127,6 +109,42 @@ func RecordsFromSignedMessages(messages [][]byte) ([]map[string]interface{}, boo
 		})
 	}
 	return RecordsFromVerifiedBytes(recs)
+}
+
+// ControllerSignatureGroup is the signatures of one counted group of
+// controller indexed signatures (the counter, then each signature), and false
+// when att is anything else or has anything after the group.
+func ControllerSignatureGroup(att string) ([]string, bool) {
+	if len(att) < 4 || att[:2] != keri.CounterControllerIdxSigs {
+		return nil, false
+	}
+	n := 0
+	for _, c := range []byte(att[2:4]) {
+		i := strings.IndexByte(b64Digits, c)
+		if i < 0 {
+			return nil, false
+		}
+		n = n*64 + i
+	}
+	att = att[4:]
+	if n == 0 {
+		return nil, false
+	}
+	// Each signature is as wide as its own code says, so a log that mixes
+	// "A" and "2A" signatures is read whole.
+	sigs := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		w := indexedSigWidth(att)
+		if w == 0 || len(att) < w {
+			return nil, false
+		}
+		sigs = append(sigs, att[:w])
+		att = att[w:]
+	}
+	if len(att) != 0 {
+		return nil, false
+	}
+	return sigs, true
 }
 
 // indexedSigWidth is the width of the Ed25519 indexed signature at the front of

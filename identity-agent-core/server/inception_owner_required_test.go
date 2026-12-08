@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"identity-agent-core/devicekind"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -34,6 +35,7 @@ func TestAnAgentThatServesSomebodyElseRefusesToFoundAnUnownedIdentity(t *testing
 	// platform check refuses, so it stands in for one that may found.
 	aMachineThatMayFound(t)
 	s := witnessWithStore(t)
+	s.kind = devicekind.PersonsDevice
 	s.requireOwnerAtInception = true
 	// Non-nil so the request reaches the owner check; never called, because the
 	// refusal happens before anything is minted.
@@ -62,6 +64,7 @@ func TestAnAgentThatServesSomebodyElseRefusesToFoundAnUnownedIdentity(t *testing
 // impossible, which is the failure mode a rule like this invites.
 func TestAPersonsOwnAgentStillFoundsAnIdentityWithNoOwner(t *testing.T) {
 	s := witnessWithStore(t)
+	s.kind = devicekind.PersonsDevice
 	if s.requireOwnerAtInception {
 		t.Fatal("the default is on; it must be off or no individual agent can found its identity")
 	}
@@ -86,6 +89,7 @@ func TestAPersonsOwnAgentStillFoundsAnIdentityWithNoOwner(t *testing.T) {
 // test above and still be broken.
 func TestNamingAnOwnerGetsPastTheCheck(t *testing.T) {
 	s := witnessWithStore(t)
+	s.kind = devicekind.PersonsDevice
 	s.requireOwnerAtInception = true
 	s.KeriDriver = nil // as above: reaching it is the proof
 

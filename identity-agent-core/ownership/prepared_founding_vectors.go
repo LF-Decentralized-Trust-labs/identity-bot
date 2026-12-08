@@ -39,13 +39,14 @@ type PreparedVectorCase struct {
 
 // PreparedVectorExpected is an Expected as the file writes it.
 type PreparedVectorExpected struct {
-	Key     string `json:"key"`
-	NextKey string `json:"next_key"`
-	// NextPostQuantumDigest is the post-quantum next digest the machine
-	// offered, when it offered one.
-	NextPostQuantumDigest string      `json:"next_post_quantum_digest,omitempty"`
-	Owner                 string      `json:"owner"`
-	Witnesses             WitnessRule `json:"witnesses"`
+	Key string `json:"key"`
+	// OwnerKey, OwnerNextDigest and OwnerNextPostQuantumDigest are the owner
+	// key and next pair the device sent (ADR-087 Amendment 6, rule 3).
+	OwnerKey                   string      `json:"owner_key"`
+	OwnerNextDigest            string      `json:"owner_next_digest"`
+	OwnerNextPostQuantumDigest string      `json:"owner_next_post_quantum_digest"`
+	Owner                      string      `json:"owner"`
+	Witnesses                  WitnessRule `json:"witnesses"`
 }
 
 // PreparedVectorResult is the outcome a case must give: the refusal's code,
@@ -60,8 +61,9 @@ type PreparedVectorResult struct {
 // Check runs the case through CheckPreparedFounding.
 func (c PreparedVectorCase) Check() PreparedVectorResult {
 	got, err := CheckPreparedFounding([]byte(c.Prepared), Expected{
-		Key: c.Expected.Key, NextKey: c.Expected.NextKey, NextPostQuantumDigest: c.Expected.NextPostQuantumDigest,
-		Owner: c.Expected.Owner, Witnesses: c.Expected.Witnesses,
+		Key: c.Expected.Key, OwnerKey: c.Expected.OwnerKey, OwnerNextDigest: c.Expected.OwnerNextDigest,
+		OwnerNextPostQuantumDigest: c.Expected.OwnerNextPostQuantumDigest,
+		Owner:                      c.Expected.Owner, Witnesses: c.Expected.Witnesses,
 	})
 	if err != nil {
 		var r *Refusal

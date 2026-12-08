@@ -107,10 +107,13 @@ func makePreparedVectors(t *testing.T) *PreparedVectorSet {
 	m := newMaker(t)
 	w1, w2, outside := m.witness("accepted-one"), m.witness("accepted-two"), m.witness("not-accepted")
 
-	offered := m.keys("founding-machine", 2) // the key the machine offered, and its next key
-	other := m.keys("another-machine", 2)
+	offered := m.keys("founding-machine", 1) // the key the machine offered
+	other := m.keys("another-machine", 1)
 	owner := signedlog.Incept(t, m.keys("founding-owner", 2))
 	another := signedlog.Incept(t, m.keys("another-owner-identity", 2))
+	// The key the owner's device made for this founding, and its next key.
+	ownerKey := m.keys("founding-owner-key", 2)
+	otherOwnerKey := m.keys("another-owner-key", 2)
 
 	digestOf := func(key string) string {
 		d, err := keri.NextDigest(key)
@@ -119,6 +122,16 @@ func makePreparedVectors(t *testing.T) *PreparedVectorSet {
 		}
 		return d
 	}
+	postQuantumOf := func(label string) string {
+		k, err := iacrypto.PostQuantumNextKeyFromSeed(seedOf(label))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k.Digest
+	}
+	// The owner's next pair: the digest of the owner's classical next key,
+	// then of its post-quantum next key.
+	classical, pq := digestOf(ownerKey.Pub(1)), postQuantumOf("founding-owner-key/post-quantum-next")
 	one, two, zero := 1, 2, 0
 	build := func(in keri.InceptionInput) []byte {
 		in.Derivation = "self-addressing"
@@ -128,12 +141,15 @@ func makePreparedVectors(t *testing.T) *PreparedVectorSet {
 		}
 		return raw
 	}
-	// The founding an honest machine prepares: its offered key, a commitment
-	// to its offered next key, one accepted witness with a threshold of one,
-	// and the owner seal naming the owner identity, alone.
+	// The founding an honest machine prepares: its offered key, then the
+	// owner's key; a signing threshold the machine's key alone meets; the
+	// owner's next pair as the only commitment, either of which meets the
+	// next threshold; one accepted witness with a threshold of one; and the
+	// owner seal naming the owner identity, alone.
 	founding := func() keri.InceptionInput {
 		return keri.InceptionInput{
-			Keys: []string{offered.Pub(0)}, NextDigests: []string{digestOf(offered.Pub(1))},
+			Keys: []string{offered.Pub(0), ownerKey.Pub(0)}, Isith: json.RawMessage(FoundingSigningThreshold),
+			NextDigests: []string{classical, pq}, Nsith: json.RawMessage(FoundingNextThreshold),
 			Witnesses: []string{w1.Identifier}, Toad: &one, Data: []json.RawMessage{m.names(owner)},
 		}
 	}
@@ -142,12 +158,13 @@ func makePreparedVectors(t *testing.T) *PreparedVectorSet {
 
 	rule := WitnessRule{Accepted: []string{w1.Identifier, w2.Identifier}}
 	expected := func(r WitnessRule) PreparedVectorExpected {
-		return PreparedVectorExpected{Key: offered.Pub(0), NextKey: offered.Pub(1), Owner: owner.AID, Witnesses: r}
+		return PreparedVectorExpected{Key: offered.Pub(0), OwnerKey: ownerKey.Pub(0), OwnerNextDigest: classical,
+			OwnerNextPostQuantumDigest: pq, Owner: owner.AID, Witnesses: r}
 	}
 	set := &PreparedVectorSet{
 		About: "Whether an owner's device may anchor the founding a machine prepared (ADR-087, decision 6, step 2). " +
 			"Each case gives the signed inception the machine returned, the keys it offered, the owner identity the device expects, " +
-			"the witnesses and threshold the device accepts, and the refusal the check must give, or what a founding that passes names. " +
+			"the owner key and next pair the device made for it, the witnesses and threshold the device accepts, and the refusal the check must give, or what a founding that passes names. " +
 			"The rules are in contracts/owned/prepared-founding.md. Every key comes from a seed published here.",
 	}
 	accept := func(label, why, prepared string, r WitnessRule, machine string, witnesses []string, threshold int) {
@@ -159,11 +176,6 @@ func makePreparedVectors(t *testing.T) *PreparedVectorSet {
 		set.Cases = append(set.Cases, PreparedVectorCase{Label: label, Why: why, Prepared: prepared, Expected: expected(r),
 			Expect: PreparedVectorResult{Refusal: refusal.Code()}})
 	}
-	// offeringPostQuantum is the last case added, with the machine having
-	// offered a post-quantum next digest as well.
-	offeringPostQuantum := func(digest string) {
-		set.Cases[len(set.Cases)-1].Expected.NextPostQuantumDigest = digest
-	}
 	byTheMachine := func(raw []byte) string { return m.signedBy("founding-machine/0", raw) }
 	// changed is the honest founding with words changed, digested and signed
 	// again by the offered key.
@@ -172,7 +184,7 @@ func makePreparedVectors(t *testing.T) *PreparedVectorSet {
 	// ── foundings the device anchors ──
 
 	accept("prepared-as-an-honest-machine-prepares-it",
-		"The offered key, a commitment to the offered next key, one accepted witness with a threshold of one, and the owner seal naming the owner identity alone, signed by the offered key.",
+		"The offered key then the owner's key, a signing threshold of [\"1\",\"0\"] so the offered key alone signs, the owner's next pair under a next threshold of [\"1\",\"1\"], one accepted witness with a threshold of one, and the owner seal naming the owner identity alone, signed by the offered key.",
 		byTheMachine(honest), rule, honestEvent.Identifier, []string{w1.Identifier}, 1)
 
 	inTwo := founding()
@@ -193,9 +205,11 @@ func makePreparedVectors(t *testing.T) *PreparedVectorSet {
 
 	// ── the one way an inception is written ──
 
+	version := string(honest[:bytes.Index(honest, []byte(`,"t":"icp",`))]) // {"v":"KERI10JSON…_"
+
 	refuse("not-beginning-with-its-version-string",
 		"The honest founding with its type written before its version string, sized, digested and signed again.",
-		changed(`{"v":"KERI10JSON0001c8_","t":"icp",`, `{"t":"icp","v":"KERI10JSON0001c8_",`), rule, ErrNotAnEvent)
+		changed(version+`,"t":"icp",`, `{"t":"icp",`+version[1:]+`,`), rule, ErrNotAnEvent)
 
 	// ── what is read at all ──
 
@@ -320,31 +334,47 @@ func makePreparedVectors(t *testing.T) *PreparedVectorSet {
 		changed(`"c":[]`, `"c":["DND"]`), rule, ErrOtherTerms)
 	refuse("a-signing-threshold-of-zero",
 		"The honest founding with a signing threshold of 0, under which no signature would be needed to act as the identity.",
-		changed(`"kt":"1"`, `"kt":"0"`), rule, ErrOtherTerms)
+		changed(`"kt":`+FoundingSigningThreshold, `"kt":"0"`), rule, ErrOtherTerms)
 	refuse("a-next-threshold-of-zero",
 		"The honest founding with a next-key threshold of 0, which abandons the identity: it could never rotate.",
-		changed(`"nt":"1"`, `"nt":"0"`), rule, ErrOtherTerms)
+		changed(`"nt":`+FoundingNextThreshold, `"nt":"0"`), rule, ErrOtherTerms)
 	inV2 := founding()
 	inV2.Version = keri.V2
 	refuse("a-version-string-with-text-after-its-size",
 		"The honest founding whose version string carries two characters after its size. A version string is exactly the protocol, its version, its kind, its size and the terminator.",
 		changed(`_","t"`, `_xx","t"`), rule, ErrOtherTerms)
-	refuse("a-weighted-signing-threshold",
-		"The honest founding with its signing threshold written as a list of weights, [\"1\"].",
-		changed(`"kt":"1"`, `"kt":["1"]`), rule, ErrOtherTerms)
-	refuse("a-weighted-next-threshold",
-		"The honest founding with its next-key threshold written as a list of weights, [\"1\"].",
-		changed(`"nt":"1"`, `"nt":["1"]`), rule, ErrOtherTerms)
+	refuse("a-signing-threshold-of-1",
+		"The honest founding with its signing threshold written \"1\", under which either key alone, the owner's included, signs as the identity.",
+		changed(`"kt":`+FoundingSigningThreshold, `"kt":"1"`), rule, ErrOtherTerms)
+	refuse("a-signing-weight-for-the-owners-key",
+		"The honest founding with its signing threshold [\"1\",\"1\"], under which the owner's key alone signs as the identity.",
+		changed(`"kt":`+FoundingSigningThreshold, `"kt":["1","1"]`), rule, ErrOtherTerms)
+	refuse("both-keys-needed-to-sign",
+		"The honest founding with its signing threshold [\"1/2\",\"1/2\"], under which the machine cannot sign without the owner's key.",
+		changed(`"kt":`+FoundingSigningThreshold, `"kt":["1/2","1/2"]`), rule, ErrOtherTerms)
+	refuse("a-next-threshold-of-1",
+		"The honest founding with its next-key threshold written \"1\". It means the same as [\"1\",\"1\"] and is written another way, and a founding's thresholds are written one way.",
+		changed(`"nt":`+FoundingNextThreshold, `"nt":"1"`), rule, ErrOtherTerms)
+	refuse("both-next-keys-needed",
+		"The honest founding with its next-key threshold [\"1/2\",\"1/2\"], under which the owner needs both next keys to change the identity's keys.",
+		changed(`"nt":`+FoundingNextThreshold, `"nt":["1/2","1/2"]`), rule, ErrOtherTerms)
+	refuse("no-weight-for-the-post-quantum-next-key",
+		"The honest founding with its next-key threshold [\"1\",\"0\"], under which the post-quantum next key alone cannot change the identity's keys.",
+		changed(`"nt":`+FoundingNextThreshold, `"nt":["1","0"]`), rule, ErrOtherTerms)
+	refuse("a-next-threshold-nested",
+		"The honest founding with its next-key threshold written as one clause inside a list, [[\"1\",\"1\"]]. The engine writes a single clause flat.",
+		changed(`"nt":`+FoundingNextThreshold, `"nt":[`+FoundingNextThreshold+`]`), rule, ErrOtherTerms)
 	for _, threshold := range []struct{ label, field, value string }{
 		{"an-empty-signing-threshold", "kt", `[]`},
 		{"an-empty-next-threshold", "nt", `[]`},
 		{"a-signing-threshold-of-a-number-and-null", "kt", `[1,null]`},
+		{"a-signing-threshold-of-numbers", "kt", `[1,0]`},
 		{"a-signing-threshold-dividing-by-zero", "kt", `["1/0"]`},
 		{"a-signing-threshold-of-a-word", "kt", `["x"]`},
 	} {
 		refuse(threshold.label,
-			"The honest founding with "+threshold.field+" written "+threshold.value+", which is not a threshold at all. A founding's thresholds are the string \"1\", and anything else written there is refused the same way.",
-			changed(`"`+threshold.field+`":"1"`, `"`+threshold.field+`":`+threshold.value), rule, ErrOtherTerms)
+			"The honest founding with "+threshold.field+" written "+threshold.value+". A founding's thresholds are written exactly as the contract states, and anything else written there is refused the same way.",
+			changed(`"`+threshold.field+`":`+map[string]string{"kt": FoundingSigningThreshold, "nt": FoundingNextThreshold}[threshold.field], `"`+threshold.field+`":`+threshold.value), rule, ErrOtherTerms)
 	}
 	refuse("configuration-traits-that-are-not-a-list",
 		"The honest founding with \"c\" a string rather than a list.",
@@ -355,77 +385,66 @@ func makePreparedVectors(t *testing.T) *PreparedVectorSet {
 
 	// ── the keys ──
 
-	inOther := founding()
-	inOther.Keys, inOther.NextDigests = []string{other.Pub(0)}, []string{digestOf(other.Pub(1))}
+	withKeys := func(keys ...string) keri.InceptionInput {
+		in := founding()
+		in.Keys = keys
+		return in
+	}
 	refuse("a-founding-for-another-offered-key",
-		"A valid founding naming the owner identity and an accepted witness, on another machine's keys and signed by them.",
-		m.signedBy("another-machine/0", build(inOther)), rule, ErrWrongKey)
-	inSecond := founding()
-	inSecond.Keys, inSecond.Isith = []string{other.Pub(0), offered.Pub(0)}, json.RawMessage(`"1"`)
-	refuse("the-offered-key-second",
-		"The offered key is in the founding, but second, after another key that alone can sign for it.",
-		m.signedBy("another-machine/0", build(inSecond)), rule, ErrWrongKey)
-	inFirst := founding()
-	inFirst.Keys, inFirst.Isith = []string{offered.Pub(0), other.Pub(0)}, json.RawMessage(`"1"`)
+		"A valid founding naming the owner identity, the owner's key and an accepted witness, on another machine's key and signed by it.",
+		m.signedBy("another-machine/0", build(withKeys(other.Pub(0), ownerKey.Pub(0)))), rule, ErrWrongKey)
+	refuse("the-owners-key-first",
+		"The offered key and the owner's key in the other order, so the owner's key would sign as the identity and the offered key would not.",
+		m.signedBy("founding-owner-key/0", build(withKeys(ownerKey.Pub(0), offered.Pub(0)))), rule, ErrWrongKey)
+	refuse("another-owners-key",
+		"The offered key, then a key other than the one the owner's device made for this founding.",
+		byTheMachine(build(withKeys(offered.Pub(0), otherOwnerKey.Pub(0)))), rule, ErrWrongKey)
 	refuse("the-offered-key-and-another",
-		"The offered key first, and another key beside it that could also sign as the identity.",
-		byTheMachine(build(inFirst)), rule, ErrWrongKey)
-	inNext := founding()
-	inNext.NextDigests = []string{digestOf(other.Pub(1))}
-	refuse("a-commitment-to-another-next-key",
-		"The offered key, committing to a next key other than the one offered.",
-		byTheMachine(build(inNext)), rule, ErrWrongNextKey)
+		"The offered key, then another machine's key where the owner's belongs.",
+		byTheMachine(build(withKeys(offered.Pub(0), other.Pub(0)))), rule, ErrWrongKey)
+	refuse("the-offered-key-twice",
+		"The offered key in both places, so the founding lists no key of the owner's.",
+		changed(`"`+ownerKey.Pub(0)+`"]`, `"`+offered.Pub(0)+`"]`), rule, ErrWrongKey)
+	inAlone := founding()
+	inAlone.Keys, inAlone.Isith = []string{offered.Pub(0)}, json.RawMessage(`["1"]`)
+	refuse("the-offered-key-alone",
+		"The offered key alone, with a signing threshold of [\"1\"]. The founding lists no key of the owner's.",
+		byTheMachine(build(inAlone)), rule, ErrOtherTerms)
 
-	// ── a post-quantum next key ──
+	// ── the owner's next pair ──
 
-	postQuantum, err := iacrypto.PostQuantumNextKeyFromSeed(seedOf("founding-machine/post-quantum-next"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pq := postQuantum.Digest
-	otherPQ, err := iacrypto.PostQuantumNextKeyFromSeed(seedOf("another-machine/post-quantum-next"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	classical := digestOf(offered.Pub(1))
 	withNexts := func(digests ...string) []byte {
 		in := founding()
-		in.NextDigests, in.Nsith = digests, json.RawMessage(`"1"`)
+		in.NextDigests = digests
 		return build(in)
 	}
-	bothRaw := withNexts(classical, pq)
-	bothEvent, _ := keri.ParseEvent(bothRaw)
-	accept("a-classical-and-a-post-quantum-next-key",
-		"The machine offered a post-quantum next digest beside its classical next key, and the founding commits to both, classical first, with a next threshold of 1, as an identity founded on the device does.",
-		byTheMachine(bothRaw), rule, bothEvent.Identifier, []string{w1.Identifier}, 1)
-	offeringPostQuantum(pq)
-	refuse("a-post-quantum-next-key-not-offered",
-		"The founding commits to a post-quantum digest the machine did not offer.",
-		byTheMachine(bothRaw), rule, ErrWrongNextKey)
-	refuse("a-post-quantum-next-key-offered-and-absent",
-		"The machine offered a post-quantum next digest, and the founding commits to the classical one alone.",
-		byTheMachine(honest), rule, ErrWrongNextKey)
-	offeringPostQuantum(pq)
-	refuse("the-next-keys-in-the-other-order",
-		"Both digests the machine offered, post-quantum first.",
-		byTheMachine(withNexts(pq, classical)), rule, ErrWrongNextKey)
-	offeringPostQuantum(pq)
-	refuse("the-classical-next-key-twice",
-		"The classical digest twice, where the machine offered a post-quantum digest as the second.",
-		byTheMachine(reworded(t, bothRaw, `"`+pq+`"]`, `"`+classical+`"]`)), rule, ErrWrongNextKey)
-	offeringPostQuantum(pq)
-	refuse("the-post-quantum-next-key-twice",
-		"Both digests the machine offered, and the post-quantum one again.",
-		byTheMachine(reworded(t, bothRaw, `"`+pq+`"]`, `"`+pq+`","`+pq+`"]`)), rule, ErrWrongNextKey)
-	offeringPostQuantum(pq)
-	refuse("a-third-next-key",
-		"Both digests the machine offered, and a third that nobody offered.",
-		byTheMachine(withNexts(classical, pq, otherPQ.Digest)), rule, ErrWrongNextKey)
-	offeringPostQuantum(pq)
+	refuse("another-owners-next-key",
+		"The owner's post-quantum digest, after the digest of a next key other than the owner's.",
+		byTheMachine(withNexts(digestOf(otherOwnerKey.Pub(1)), pq)), rule, ErrWrongNextKey)
 	refuse("another-post-quantum-next-key",
-		"The classical digest and a post-quantum digest other than the one the machine offered.",
-		byTheMachine(withNexts(classical, otherPQ.Digest)), rule, ErrWrongNextKey)
-	offeringPostQuantum(pq)
+		"The owner's classical digest, then a post-quantum digest other than the owner's.",
+		byTheMachine(withNexts(classical, postQuantumOf("another-owner-key/post-quantum-next"))), rule, ErrWrongNextKey)
+	refuse("the-next-pair-in-the-other-order",
+		"The owner's two digests, post-quantum first.",
+		byTheMachine(withNexts(pq, classical)), rule, ErrWrongNextKey)
+	refuse("the-classical-next-key-twice",
+		"The owner's classical digest in both places.",
+		changed(`"`+pq+`"]`, `"`+classical+`"]`), rule, ErrWrongNextKey)
+	refuse("the-post-quantum-next-key-twice",
+		"The owner's post-quantum digest in both places.",
+		changed(`"n":["`+classical+`"`, `"n":["`+pq+`"`), rule, ErrWrongNextKey)
+	refuse("the-owners-key-as-its-own-next-key",
+		"The digest of the owner's current key where its next key's belongs, so the key the founding lists is the one that would change it.",
+		byTheMachine(withNexts(digestOf(ownerKey.Pub(0)), pq)), rule, ErrWrongNextKey)
+	refuse("the-machines-key-as-a-next-key",
+		"The digest of the offered key where the owner's classical next key's belongs, so the machine could change the identity's keys.",
+		byTheMachine(withNexts(digestOf(offered.Pub(0)), pq)), rule, ErrWrongNextKey)
+	refuse("a-third-next-key",
+		"The owner's pair, and the digest of the offered key as a third commitment, with the next threshold unchanged.",
+		changed(`"`+pq+`"]`, `"`+pq+`","`+digestOf(offered.Pub(0))+`"]`), rule, ErrWrongNextKey)
+	refuse("the-classical-next-key-alone",
+		"The owner's classical digest alone, with the next threshold unchanged.",
+		changed(`,"`+pq+`"]`, `]`), rule, ErrWrongNextKey)
 
 	// ── the owner and the seals ──
 
@@ -515,8 +534,26 @@ func makePreparedVectors(t *testing.T) *PreparedVectorSet {
 		t.Fatal(err)
 	}
 	refuse("a-second-signature-at-place-1",
-		"The offered key's signature at place 0, and a second signature at place 1, where the event has no second key.",
+		"The offered key's signature at place 0, and another key's signature at place 1, where the owner's key is listed. A founding carries the offered key's signature alone.",
 		string(honest)+"-AAC"+group[len("-AAB"):]+atPlaceOne, rule, ErrNotSigned)
+	ownerSigner, err := keri.NewSoftwareSigner(seedOf("founding-owner-key/0"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerSig, err := ownerSigner.Sign(honest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownersAtPlaceOne, err := keri.EncodeIndexedSignature(ownerSig, keri.SamePlace(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refuse("the-owners-signature-beside-the-offered-keys",
+		"The offered key's signature at place 0, and the owner key's own signature at place 1. A founding carries the offered key's signature alone.",
+		string(honest)+"-AAC"+group[len("-AAB"):]+ownersAtPlaceOne, rule, ErrNotSigned)
+	refuse("signed-by-the-owners-key-alone",
+		"The honest founding with the owner key's signature at place 1 and nothing else. The owner's key carries no signing weight in a founding.",
+		string(honest)+"-AAB"+ownersAtPlaceOne, rule, ErrNotSigned)
 	refuse("the-signature-group-attached-twice",
 		"The offered key's signature group, attached twice.",
 		signedOnce+group, rule, ErrNotSigned)
@@ -585,8 +622,8 @@ func TestEveryRefusalIsShownByAPublishedCaseAndToldApartByErrorsIs(t *testing.T)
 	shown := map[*Refusal]bool{}
 	for _, c := range set.Cases {
 		_, err := CheckPreparedFounding([]byte(c.Prepared), Expected{
-			Key: c.Expected.Key, NextKey: c.Expected.NextKey, NextPostQuantumDigest: c.Expected.NextPostQuantumDigest,
-			Owner: c.Expected.Owner, Witnesses: c.Expected.Witnesses,
+			Key: c.Expected.Key, OwnerKey: c.Expected.OwnerKey, OwnerNextDigest: c.Expected.OwnerNextDigest,
+			OwnerNextPostQuantumDigest: c.Expected.OwnerNextPostQuantumDigest, Owner: c.Expected.Owner, Witnesses: c.Expected.Witnesses,
 		})
 		for _, r := range refusals {
 			is := errors.Is(err, r)
@@ -693,7 +730,8 @@ func TestTheBytesCheckedAreTheBytesTheAnchorNames(t *testing.T) {
 	}
 	c := set.Cases[0]
 	got, err := CheckPreparedFounding([]byte(c.Prepared), Expected{
-		Key: c.Expected.Key, NextKey: c.Expected.NextKey, Owner: c.Expected.Owner, Witnesses: c.Expected.Witnesses,
+		Key: c.Expected.Key, OwnerKey: c.Expected.OwnerKey, OwnerNextDigest: c.Expected.OwnerNextDigest,
+		OwnerNextPostQuantumDigest: c.Expected.OwnerNextPostQuantumDigest, Owner: c.Expected.Owner, Witnesses: c.Expected.Witnesses,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -717,14 +755,23 @@ func TestWhatTheCallerGetsWrongIsNotARefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := set.Cases[0]
+	whole := func(change func(*Expected)) Expected {
+		e := Expected{Key: c.Expected.Key, OwnerKey: c.Expected.OwnerKey, OwnerNextDigest: c.Expected.OwnerNextDigest,
+			OwnerNextPostQuantumDigest: c.Expected.OwnerNextPostQuantumDigest, Owner: c.Expected.Owner, Witnesses: c.Expected.Witnesses}
+		change(&e)
+		return e
+	}
 	for name, want := range map[string]Expected{
-		"no owner":          {Key: c.Expected.Key, NextKey: c.Expected.NextKey},
-		"an unreadable key": {Key: "not a key", NextKey: c.Expected.NextKey, Owner: c.Expected.Owner},
-		"no next key":       {Key: c.Expected.Key, Owner: c.Expected.Owner},
-		"a post-quantum digest that is not a digest": {Key: c.Expected.Key, NextKey: c.Expected.NextKey, Owner: c.Expected.Owner,
-			NextPostQuantumDigest: "Dnot-a-digest"},
-		"a post-quantum digest one character short": {Key: c.Expected.Key, NextKey: c.Expected.NextKey, Owner: c.Expected.Owner,
-			NextPostQuantumDigest: c.Expected.Owner[:43]},
+		"no owner":                         whole(func(e *Expected) { e.Owner = "" }),
+		"an unreadable key":                whole(func(e *Expected) { e.Key = "not a key" }),
+		"no owner key":                     whole(func(e *Expected) { e.OwnerKey = "" }),
+		"an unreadable owner key":          whole(func(e *Expected) { e.OwnerKey = "not a key" }),
+		"no owner next digest":             whole(func(e *Expected) { e.OwnerNextDigest = "" }),
+		"no post-quantum digest":           whole(func(e *Expected) { e.OwnerNextPostQuantumDigest = "" }),
+		"a digest that is not one":         whole(func(e *Expected) { e.OwnerNextPostQuantumDigest = "Dnot-a-digest" }),
+		"a digest one character short":     whole(func(e *Expected) { e.OwnerNextDigest = c.Expected.Owner[:43] }),
+		"the machine's key as the owner's": whole(func(e *Expected) { e.OwnerKey = c.Expected.Key }),
+		"one digest twice":                 whole(func(e *Expected) { e.OwnerNextPostQuantumDigest = c.Expected.OwnerNextDigest }),
 	} {
 		_, err := CheckPreparedFounding([]byte(c.Prepared), want)
 		var r *Refusal
@@ -740,38 +787,43 @@ func TestAnIndependentImplementationAgreesWithThePreparedFoundingVectors(t *test
 	contractcheck.IndependentlyWith(t, "../contracts/check_prepared_founding_vectors.py", preparedVectorsPath, "blake3")
 }
 
-// A founding the engine makes, the way a machine founds today (one key, its
-// next key, the owner seal and its witnesses), passes. The vectors are built
-// with keri-go directly; this holds the check to the engine a machine runs,
-// with the offered keys in either spelling the engine takes.
+// A founding the engine prepares, the way a machine prepares one (its offered
+// key and the owner's, the owner's next pair, the owner seal and its
+// witnesses), passes. The vectors are built with keri-go directly; this holds
+// the check to the engine a machine runs, with the keys in either spelling the
+// engine takes.
 func TestAFoundingTheEngineMakesPasses(t *testing.T) {
 	m := newMaker(t)
 	w := m.witness("accepted-one")
-	keys := m.keys("founding-machine", 2)
+	keys := m.keys("founding-machine", 1)
+	ownerKey := m.keys("founding-owner-key", 2)
 	owner := signedlog.Incept(t, m.keys("founding-owner", 2))
 	signer, err := keri.NewSoftwareSigner(seedOf("founding-machine/0"), true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	founded, err := keriengine.New().Incept(drivers.InceptionRequest{
-		PublicKey: keys.Pub(0), NextPublicKey: keys.Pub(1), OwnerAID: owner.AID,
-		Witnesses: []string{w.Identifier}, Toad: 1,
-		Sign: func(raw []byte) (string, error) {
-			sig, err := signer.Sign(raw)
-			if err != nil {
-				return "", err
-			}
-			return keri.MatterQB64(keri.CodeEd25519Sig, sig)
-		},
+	classical, err := keri.NextDigest(ownerKey.Pub(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pq, err := iacrypto.PostQuantumNextKeyFromSeed(seedOf("founding-owner-key/post-quantum-next"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seal, err := drivers.EventSeal(owner.AID, "0", owner.AID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toad := 1
+	p, err := keriengine.New().Prepare(keriengine.PrepareRequest{
+		Ilk: "icp", Keys: []string{keys.Pub(0), ownerKey.Pub(0)}, Kt: json.RawMessage(FoundingSigningThreshold),
+		Next: []string{classical, pq.Digest}, Nt: json.RawMessage(FoundingNextThreshold),
+		Anchors: []json.RawMessage{seal}, Witnesses: []string{w.Identifier}, Toad: &toad,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := base64.StdEncoding.DecodeString(founded.RawBytesB64)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sig, err := signer.Sign(raw)
+	sig, err := signer.Sign(p.Raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -779,7 +831,7 @@ func TestAFoundingTheEngineMakesPasses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prepared, err := drivers.SignedMessageAsSent(raw, []string{indexed})
+	prepared, err := drivers.SignedMessageAsSent(p.Raw, []string{indexed})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -791,18 +843,18 @@ func TestAFoundingTheEngineMakesPasses(t *testing.T) {
 		return base64.StdEncoding.EncodeToString(b)
 	}
 	for spelling, offered := range map[string][2]string{
-		"CESR text":    {keys.Pub(0), keys.Pub(1)},
-		"plain base64": {plain(keys.Pub(0)), plain(keys.Pub(1))},
+		"CESR text":    {keys.Pub(0), ownerKey.Pub(0)},
+		"plain base64": {plain(keys.Pub(0)), plain(ownerKey.Pub(0))},
 	} {
 		got, err := CheckPreparedFounding(prepared, Expected{
-			Key: offered[0], NextKey: offered[1], Owner: owner.AID,
-			Witnesses: WitnessRule{Accepted: []string{w.Identifier}},
+			Key: offered[0], OwnerKey: offered[1], OwnerNextDigest: classical, OwnerNextPostQuantumDigest: pq.Digest,
+			Owner: owner.AID, Witnesses: WitnessRule{Accepted: []string{w.Identifier}},
 		})
 		if err != nil {
 			t.Fatalf("%s: the engine's founding is refused: %v", spelling, err)
 		}
-		if got.Machine != founded.AID || len(got.Witnesses) != 1 || got.Threshold != 1 {
-			t.Fatalf("%s: got %+v, want %s with one witness and a threshold of one", spelling, got, founded.AID)
+		if got.Machine != p.Hint.I || len(got.Witnesses) != 1 || got.Threshold != 1 {
+			t.Fatalf("%s: got %+v, want %s with one witness and a threshold of one", spelling, got, p.Hint.I)
 		}
 	}
 }

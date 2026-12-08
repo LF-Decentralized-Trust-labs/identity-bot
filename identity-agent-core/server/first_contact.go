@@ -343,8 +343,12 @@ func (s *CoreServer) ownKELForIntroduction(aid string) []map[string]interface{} 
 		// The canonical bytes travel with it where they were kept, since that
 		// is what the far side checks the event's own digest against.
 		rec := map[string]interface{}{
-			"event_json":      e.EventJSON,
-			"cesr_signature":  e.CesrSignature,
+			"event_json":     e.EventJSON,
+			"cesr_signature": e.CesrSignature,
+			// Every signature, for an event several keys signed (an
+			// organisation's rotation by its owners): one alone does not meet
+			// its threshold.
+			"cesr_signatures": e.ControllerSignatures(),
 			"public_key":      e.PublicKey,
 			"event_type":      e.EventType,
 			"sequence_number": e.SequenceNumber,

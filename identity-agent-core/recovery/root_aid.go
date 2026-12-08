@@ -276,7 +276,7 @@ func (s *RootAIDRotationService) RotateRootAID(
 	if !checked.moved {
 		if err := st.SaveIdentity(store.IdentityState{
 			AID:           newRootAID,
-			PublicKey:     checked.icp.Keys[0],
+			PublicKey:     drivers.SigningKeyOfRaw(checked.icpRaw),
 			NextKeyDigest: checked.icp.NextDigest[0],
 			Created:       rotatedAt,
 			EventCount:    1,

@@ -55,7 +55,10 @@ verified.
      record carries no key and no delegation. **One key**: the key is the first of
      the log's current key set, as everywhere in this agent; a log whose current
      keys need several signatures to act is not supported, and a record is judged
-     against its first key alone.
+     against its first key alone. *Amended by ADR-087 Amendment 6:* a record is
+     judged against the identity's signing key, the one key whose signature alone
+     meets the signing threshold, and a log with no such key is refused. For an
+     organisation that is its machine's key.
 2. **The witness.** `POST /api/witness/endpoint` and
    `GET /api/witness/endpoint/{controller_aid}` are open to anybody. The route
    stores a record only for an identifier whose key log the witness holds and
