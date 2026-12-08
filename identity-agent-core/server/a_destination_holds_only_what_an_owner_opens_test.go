@@ -169,7 +169,7 @@ func TestAnIdentityAgentWithNoOwnerAndASeedOfItsOwnWritesNoBackup(t *testing.T) 
 		t.Fatalf("%d archive(s) reached the destination", len(got))
 	}
 	if kept, _ := os.ReadDir(filepath.Join(s.DataDir, "exports")); len(kept) != 0 {
-		t.Fatalf("%d archive(s) were written to the device", len(kept))
+		t.Fatalf("%d archive(s) were written to the device: %v", len(kept), kept)
 	}
 	st := backupStatusAtTheDevice(t, s)
 	if st.NotBackedUp == nil || st.NotBackedUp.Code != backup.CodeNothingElseCouldOpenIt ||

@@ -175,6 +175,18 @@ type StatusResponse struct {
 	// wrote was made, or empty when it has written none that is still there.
 	// A copy on this device, not a backup run: it went nowhere else.
 	LastCopyOnDeviceAt string `json:"last_copy_on_device_at,omitempty"`
+	// MustHold is a marker of what a copy of this Identity Agent must hold
+	// that nothing but a backup brings back: it changes whenever that does
+	// (a_copy_on_the_device_holds_what_the_device_holds.go). A digest: it is
+	// compared for equality and read no other way. Whoever keeps a copy
+	// somewhere else keeps the marker it was made under beside it, and that
+	// copy is behind once the marker here is another.
+	MustHold string `json:"must_hold,omitempty"`
+	// CopyOnDeviceIsBehind is that the copy LastCopyOnDeviceAt speaks of was
+	// made before what a copy must hold last changed. A device restored from
+	// it would lack what changed. A new copy is made without anybody asking,
+	// and this is true until it has been.
+	CopyOnDeviceIsBehind bool `json:"copy_on_device_is_behind,omitempty"`
 	// NotBackedUp is set where this Identity Agent writes no backup, because
 	// nothing but this device could open one: it has an identity, has no
 	// owner's key to seal to, and is not a person's device whose root seed

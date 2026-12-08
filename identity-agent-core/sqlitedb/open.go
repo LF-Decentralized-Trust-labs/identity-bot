@@ -13,8 +13,10 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
 )
 
 // BusyTimeoutMS is how long a connection waits for a busy database.
@@ -31,6 +33,74 @@ type Settings struct {
 func Open(path string, s Settings) (*sql.DB, error) {
 	return sql.Open("sqlite", DSN(path, s))
 }
+
+// OpenAndTellOfEachWrite is Open, and calls written each time a connection of
+// the database commits something it wrote, whichever part of the program
+// wrote it. written is called from inside the commit, so it must return at
+// once and must not use the database: it is for setting a timer.
+//
+// It is how something that depends on what the database holds hears of every
+// change without each write having to remember to say so.
+//
+// forget ends it for this opening: called when the database is closed, so
+// nothing is kept of a database no longer open. It leaves a later opening of
+// the same path as it is.
+func OpenAndTellOfEachWrite(path string, s Settings, written func()) (db *sql.DB, forget func(), err error) {
+	dsn := DSN(path, s)
+	tellsOfWrites.Do(func() {
+		sqlite.RegisterConnectionHook(func(conn sqlite.ExecQuerierContext, dsn string) error {
+			toldOfWrites.Lock()
+			told := toldOfWrites.byDSN[dsn]
+			toldOfWrites.Unlock()
+			hooks, ok := conn.(sqlite.HookRegisterer)
+			if told == nil || !ok {
+				return nil
+			}
+			hooks.RegisterCommitHook(func() int32 {
+				if written := told.written.Load(); written != nil {
+					(*written)()
+				}
+				return 0 // the commit goes on
+			})
+			return nil
+		})
+	})
+	mine := &toldOfAWrite{}
+	mine.written.Store(&written)
+	toldOfWrites.Lock()
+	if toldOfWrites.byDSN == nil {
+		toldOfWrites.byDSN = map[string]*toldOfAWrite{}
+	}
+	toldOfWrites.byDSN[dsn] = mine
+	toldOfWrites.Unlock()
+	forget = func() {
+		// A connection keeps what it was given for as long as the process
+		// runs, so what it was given lets go of what was to be told.
+		mine.written.Store(nil)
+		toldOfWrites.Lock()
+		if toldOfWrites.byDSN[dsn] == mine {
+			delete(toldOfWrites.byDSN, dsn)
+		}
+		toldOfWrites.Unlock()
+	}
+	db, err = sql.Open("sqlite", dsn)
+	if err != nil {
+		forget()
+		return nil, nil, err
+	}
+	return db, forget, nil
+}
+
+// toldOfAWrite is what one opening of a database asked to be told with.
+type toldOfAWrite struct{ written atomic.Pointer[func()] }
+
+var (
+	tellsOfWrites sync.Once
+	toldOfWrites  struct {
+		sync.Mutex
+		byDSN map[string]*toldOfAWrite
+	}
+)
 
 // DSN is the connection string Open uses.
 func DSN(path string, s Settings) string {

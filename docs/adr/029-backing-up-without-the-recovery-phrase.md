@@ -1150,3 +1150,208 @@ Each says which kind it is.
 
 An organisation's restore needs its owner, as every change of its keys does. A front end shows
 `awaiting_owners` as waiting for the owner's device to sign, not as a failure.
+
+## Amendment 13, 2026-12-08: a copy is made again when what only a backup brings back changes
+
+### Context
+
+A person's device keeps a complete copy of its identity on the device (`POST /api/backup/export`),
+and the person saves that copy to another device of theirs. A fresh device given the recovery
+words and the copy is the person again.
+
+Most of what the copy holds can be had another way. The identity's keys come from the root seed,
+which the recovery words make. Its key history comes from its witnesses, which a restore reads
+(ADR-061 section 10). Some of it comes from nowhere else. An owner identity's key is made from 32
+bytes drawn at random on the device (ADR-087 Amendment 5), and so is a contact's own identifier
+(ADR-089 Amendment 1). Which Identity Agent an owner identity anchors, and whether it was given up,
+is recorded on the device alone.
+
+So how old a copy is in hours is not what matters most. A person founds an organisation in the
+afternoon and loses their phone that evening. The copy made that morning restores their own
+identity, and a device restored from it holds no record of the owner identity: it is not the
+organisation's owner, and where the organisation has one owner, nobody is.
+
+### Decision
+
+**1. What only a backup brings back is named.** It is what was drawn at random or decided on this
+device, is written nowhere else, and cannot be given again by the recovery words, by the witnesses
+or by another party:
+
+- each owner identity this device made: the bytes its key is made from, what kind of Identity Agent
+  it was made to own, the Identity Agent it anchors, whether it was given up, whether its log is
+  known to hold two events at one place, and each place of its log this device reserved;
+- each Identity Agent this device checked is founded and anchored by one of its owner identities,
+  with its standing and the key its backups are signed with. It is the last step of a founding or a
+  claim: without it the owner identity is named and does not own;
+- the one rotation of an organisation an owner identity signed from each establishment event
+  (ADR-087). A device restored without it could sign a second;
+- each contact's own identifier with this identity, and the bytes its key is made from;
+- of the identity's own key path, what its witnessed log does not give: its index on the root seed,
+  its founding salt (ADR-087 Amendment 1), and whether its keys were handed to its owners;
+- the private key of each recovery share this Identity Agent agreed to hold for another identity;
+- the drawn bytes each asset's key is made from (ADR-045);
+- the messaging keys of its identifiers, and which sign-in relationships were forgotten;
+- who may sign in to each asset: restored from a copy made before somebody was removed, they may
+  again;
+- on an Identity Agent with owners, the owners' keys its archives are sealed to (Amendment 5). An
+  archive made before an owner was added cannot be opened by that owner.
+
+The identity's identifier, key, next key digest and generation are in the marker too. A restore
+reads them from the witnessed log, so they are not in the list. A copy is made again after a
+rotation because a copy that holds the key in force opens with less work.
+
+Whether a device holds any of it is asked apart, for a device with no copy and a copy with no marker
+(decision 4). It does when it holds an owner identity, a rotation signed as one, a contact's own
+identifier, a founding salt, a share held, an asset, or a key its archives are sealed to. Every
+founded identity has an index and messaging keys, and one that holds nothing else is the one its
+words and its witnesses restore: it is owed no copy for that alone.
+
+**2. A marker names all of it, to the device that made it and to nobody else.** The marker is an
+HMAC-SHA-256 over everything in decision 1, each value written after its length, under 32 random
+bytes the device draws for this and keeps beside its copies. It is the same for as long as none of
+it changes and another once any of it does. Software compares it for equality and reads it no other
+way.
+
+It is taken over secrets, because a change of the drawn bytes is what it has to see, so it is keyed.
+The key is in no archive and is never sent. Without the key a marker tells nothing about what it was
+taken over: no secret, not how many owner identities or contacts there are, and not whether two
+devices hold the same, since two devices that hold the same give different markers. Two markers
+from one device tell that something in decision 1 changed between them, or did not, and nothing
+else. A device that loses the key draws another: every marker it gave is then not the marker now,
+and it makes one more copy. The marker is given in status and nowhere else, to whoever may already
+read status (the owner at the device, and a controller the owner granted), and is never written to
+a log.
+
+**3. Each copy on the device is recorded with the marker it was made under.** The marker is read
+before the copy is made. A change that lands while the copy is being made then leaves a copy
+recorded as older than it is, which costs one more copy. No copy is ever recorded as newer than it
+is. The record is kept beside the copies, on the device, and is not carried in a backup.
+
+**4. The newest copy on the device is behind when its marker is not the marker now.** A copy with
+no marker recorded is behind when the device holds any of decision 1, as its last paragraph says. A
+copy is owed when the newest is behind, or when there is none and the device holds any of it.
+
+**5. The Identity Agent makes a new copy when one is owed, without being asked.** It compares:
+
+- after anything is written to its store, whichever part of it wrote: a request, a message that
+  came in, work in the background. The store tells of every write, so no write has to remember to;
+- after a request that is not a read and was not refused, for what is kept in files;
+- once when it starts;
+- and every minute while it runs.
+
+It waits two seconds with nothing further first, so the several steps of a founding lead to one
+copy, and never longer than ten seconds after the first thing that asked, whatever arrives in the
+meantime. A request that was refused asks for nothing. A request anybody may make, once served, asks
+like any other: it can cause a comparison and never a copy, and can put one off no further than the
+bound. It lists no routes and no tables that count as a change: the
+comparison is a digest read, and a list is one more thing a new one could be left out of.
+
+It writes the copy as the export route does, by the same function: complete, on the device only,
+with the newest three kept, opened the same way. An archive is written under another name and
+renamed, and put on the disk before the rename, so the file at a copy's name is whole or is not
+there; and what a name held is forgotten
+before the name is written again. It writes nothing where no backup is written at all
+(`not_backed_up`), nothing before the identity is founded, and nothing while a founding is under
+way, after which it compares again. Once the identity is locked it reads no seed and begins no
+copy; the scheduled backup holds to the same. One copy is written at a time. After one that could
+not be written, status goes on saying the copy is behind, and the next is tried ten minutes later
+without anybody asking. A comparison that could not be made is made again in thirty seconds. A
+device that stops between a change and its copy writes the copy when it next starts.
+
+**6. Status says where the copy stands.** `GET /api/backup/status` gains two fields:
+
+| Field | Meaning |
+|---|---|
+| `must_hold` | The marker now. |
+| `copy_on_device_is_behind` | True when the copy `last_copy_on_device_at` speaks of was made under another marker. Absent when it was not. |
+
+A status with no `must_hold` says nothing about any copy. A front end reads that as not known,
+never as current.
+
+**7. A front end hands over only a copy made for the handing over.** When a person saves a copy to
+another device, the front end reads `must_hold`, asks for a new copy, hands that one over, and keeps
+the marker beside its record of the saved copy. It says on screen that it is making the copy. Later
+it tells the person whether the copy they saved still holds everything: it does while the marker it
+was saved under is the marker now. A computer that carries an owner's copy for an organisation
+(ADR-050 Amendment 1) keeps the marker the same way, and brings a new copy when the marker is
+another. Nothing in this asks a person to read, type or compare anything.
+
+**8. Nobody but the device takes part.** The device copies its own records for itself. No other
+party is named, asked or relied on, so there is nothing for another party to prove. Who may ask for
+a copy, and who may open one, are as they were.
+
+The tests: `TestAPhoneLostAfterItFoundsAnOrganisationComesBackAsItsOwner` founds an organisation
+through `POST /api/pairing/adopt` with a witness, waits for the copy nobody asked for, loses the
+phone, and restores a fresh one from the newest copy and the words: the organisation's machine
+verifies its signature as the owner.
+`TestTheCopyFromBeforeAFoundingIsSaidToBeBehindAndDoesNotBringTheOwnerBack` shows what the rule
+prevents: status says the earlier copy is behind, and a phone restored from it is refused as the
+owner. `TestEachChangeOfWhatOnlyABackupBringsBackLeavesTheCopyBehind` makes one change of each kind
+in decision 1 except the messaging keys' and assets' own code paths, which it stands in for by
+writing the file; `TestACopyThatIsBehindIsWrittenAgainOnce` shows one copy is written for one
+change. `TestTheStoreTellsOfEveryWriteAndOfNoRead` and
+`TestAChangeMadeByWorkInTheBackgroundLeadsToACopy` show a change no request made leads to a copy, and
+`TestAMessageThatComesInAndChangesWhatACopyMustHoldLeadsToACopy` sends a real message to the public
+inbound route and has its handling make the change.
+`TestTheCopyIsWrittenWithinItsBoundHoweverMuchArrives` asks for the comparison five times in every
+quiet moment and still gets the copy; `TestARefusedRequestAsksForNoComparison` shows a refused
+request neither asks nor puts off. `TestAPhoneStoppedBeforeTheNewCopyWasWrittenWritesItWhenItStartsAgain`
+stops the phone between the founding and the copy.
+`TestACopyThatCouldNotBeWrittenIsSaidToBeBehindAndIsTriedAgain` makes the copy fail, reads status,
+and waits for the next try. `TestAnArchiveCutShortIsNotACopy` leaves half an archive.
+`TestNoCopyIsBegunOnceTheIdentityIsLocked` ends the work before the seed is read.
+`TestTheCopyWrittenWithoutBeingAskedIsTheCopyTheRouteWrites` compares the two copies' headers.
+`TestAMarkerTellsNothingOffTheDevice` gives two devices the same to hold and reads two markers.
+
+### Limits
+
+Each says which kind it is.
+
+- **A device left with only a copy from before it became an owner is still not the owner.** This
+  amendment keeps a person from being left with such a copy. It does not help one who already is:
+  the phone was lost before the new copy left it, or the only copy saved elsewhere is an older one.
+  *Not built yet:* the owner bytes are kept by the Identity Agent that is owned and written in the
+  clear header of its backups (Amendment 11), so a device that holds the root seed can be given
+  them, make the owner identity again, and check that the organisation's witnessed log names it.
+- **The new copy is on the device, and a lost device takes it too.** Only a copy that has left the
+  device survives its loss, and a person's device sends one nowhere unless its person saves it or
+  has set a destination. The front end says when the copy saved elsewhere is behind. *Not built
+  yet:* a destination a person's device sends to without being asked, set up when the identity is.
+- **The copy is made while the Identity Agent runs.** On a phone the Identity Agent stops when the
+  person closes it. A change made moments before is copied when it next starts.
+  *Accepted by design:* the first comparison is made at every start, and until then status says the
+  copy is behind.
+- **Everything else is as old as the newest copy.** Credentials received, messages and a contact's
+  details are not in decision 1: each can be given again by whoever gave it. A copy is still made
+  when one is a day old. *Accepted by design.*
+- **A copy saved elsewhere before its marker was kept cannot be told from one that is behind.** A
+  front end says it may not hold everything, and offers to save a new one. *Accepted by design:* it
+  errs towards one more copy.
+- **"Not behind" speaks of the marker, not of the file.** A copy is recorded with the marker it was
+  made under. Nothing reads the archive back to see that it still opens: a file damaged on the
+  device after it was written is still said to be current. *Not built yet:* the device opens its
+  newest copy's header and checks its digest when it compares.
+- **A copy made before an owner was removed can still be opened by that owner.** The device makes a
+  new copy when the owners' keys change, and cannot take back the ones already made, on the device
+  or wherever they were saved. *Accepted by design:* an archive is a file, and a file that has left
+  cannot be recalled.
+- **What an older copy brings back is what was decided when it was made.** A decision made on the
+  device after the copy is not in it, and a device restored from that copy does not know of it.
+  For what decision 1 names, the newest copy on the device is made again at once; nothing stops an
+  older copy being the one restored. *No fix is known yet* for a person who restores from an older
+  copy when a newer one exists.
+- **A decision that is not in decision 1 waits for the daily copy.** The owner's allow and deny
+  rules in the activity record, and the gate a person chose for their recovery, are decided on the
+  device and are not in the marker. A change to one alone leaves the copy on the device without it
+  until the next daily copy, and status does not say so. *Not built yet:* each is added to decision
+  1 once it is shown not to change in ordinary running.
+- **What an add-on keeps is not in the marker.** The marker is taken over what the core keeps. An
+  add-on's own files and databases are carried in every copy, and a change to them alone waits for
+  the daily copy. *Not built yet:* a way for an add-on to name what only a backup brings back of its
+  own.
+
+### Consequences
+
+A front end does not decide when a copy is needed after a change: it shows what status says. A
+person who has just become an owner sees that the copy they saved elsewhere is behind, and is
+offered one that is not.

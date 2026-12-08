@@ -1,0 +1,486 @@
+package backup
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+)
+
+// A copy kept on the device holds what the device holds.
+//
+// Some of what an Identity Agent holds comes back from nothing but a backup
+// (store/what_only_a_backup_brings_back.go): an owner identity, a contact's
+// own identifier, the identity's own key path. Some of it is kept in files of
+// the data directory and not in the store (filesOnlyABackupBringsBack). On an
+// Identity Agent with owners there is one thing more: the owners' keys its
+// archives are sealed to. An archive made before an owner was added cannot be
+// opened by that owner, and one made before an owner was removed still can be
+// by them.
+//
+// So a copy made before any of that changed is behind, however recent it is,
+// and a device restored from it is not the device that was lost. The rule:
+//
+//  1. What a copy must hold is named by a marker, a digest over all of the
+//     above. It changes exactly when any of it does.
+//  2. Each copy the export route writes on this device is recorded with the
+//     marker read just before it was made. Read before, never after: a change
+//     that lands while the copy is made then leaves a copy recorded as older
+//     than it is, which costs one more copy, and never one recorded as newer
+//     than it is.
+//  3. The newest copy on the device is behind when its marker is not the
+//     marker now. A copy with no marker recorded is behind when the device
+//     holds anything only a backup brings back.
+//  4. A copy that is behind is replaced without anybody asking: the Identity
+//     Agent writes a new one as soon as it sees the change
+//     (server/a_copy_is_made_when_what_it_must_hold_changes.go), and status
+//     says so until it has, so a front end never offers a person a copy that
+//     is behind as their backup.
+//
+// The marker says one thing, to this device alone: whether what a copy must
+// hold is what it was. It is taken over secrets (the drawn bytes of an owner
+// identity, a founding salt), because a change of those is exactly what it
+// has to see. So it is keyed (rule 5):
+//
+//  5. The marker is an HMAC under 32 random bytes this device draws for the
+//     purpose and keeps beside its copies. The key is in no archive and is
+//     never sent. Without it a marker tells nothing about what it was taken
+//     over: not a secret, not how many owner identities or contacts there
+//     are, and not whether two devices hold the same. Two markers from one
+//     device tell only that something changed between them or did not. A
+//     device that loses the key draws another, every marker it gave is then
+//     not the marker now, and it makes one more copy.
+//
+// The marker is given only where status is, to whoever may read status, and
+// is never written to a log. A front end keeps it beside a copy it put
+// somewhere else (a copy a person saved to another device, an owner's copy
+// brought to a computer), to say later whether that copy is behind too.
+
+// whatEachExportHolds lists, by archive name, the marker each archive the
+// export route wrote was made under. Beside the route's list of names, and
+// like it named with a leading dot, which no archive name may have. It is
+// about copies on this device, so it is not carried in a backup.
+const whatEachExportHolds = ".what-each-export-holds.json"
+
+// theMarkersKey holds the 32 random bytes markers are keyed with (rule 5),
+// beside the copies and, like the list above, named with a leading dot and
+// not carried in a backup.
+const theMarkersKey = ".what-a-copy-must-hold.key"
+
+var theMarkersKeyMu sync.Mutex
+
+// markersKey reads this device's key for markers from dir, drawing and
+// keeping one when there is none or the one there is not 32 bytes.
+func markersKey(dir string) ([]byte, error) {
+	theMarkersKeyMu.Lock()
+	defer theMarkersKeyMu.Unlock()
+	path := filepath.Join(dir, theMarkersKey)
+	if key, err := os.ReadFile(path); err == nil && len(key) == 32 {
+		return key, nil
+	}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	// Written whole under another name first, so a key half written is never
+	// read as the key.
+	tmp := path + ".tmp"
+	if err := writeAndSync(tmp, key); err != nil {
+		os.Remove(tmp)
+		return nil, err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return nil, err
+	}
+	return key, nil
+}
+
+// WhatACopyMustHold is the marker of what a copy of this Identity Agent must
+// hold now, and whether there is anything a marker is taken over.
+func (s *Service) WhatACopyMustHold() (marker string, anything bool, err error) {
+	if s.Store == nil {
+		return "", false, errors.New("this Identity Agent has no store to read")
+	}
+	held, anything, err := s.Store.WhatOnlyABackupBringsBack()
+	if err != nil {
+		return "", false, err
+	}
+	cfg, err := s.ConfigStore.LoadConfig()
+	if err != nil {
+		return "", false, err
+	}
+	sealedTo, err := json.Marshal([][]string{cfg.SealToPublicKeysB64, cfg.SealToOwnerBytesB64})
+	if err != nil {
+		return "", false, err
+	}
+	key, err := markersKey(filepath.Join(s.DataDir, "exports"))
+	if err != nil {
+		return "", false, err
+	}
+	files, anyFile, err := s.filesOnlyABackupBringsBack()
+	if err != nil {
+		return "", false, err
+	}
+	h := hmac.New(sha256.New, key)
+	h.Write([]byte("what a copy must hold, 1\n"))
+	h.Write(held)
+	h.Write(sealedTo)
+	h.Write(files)
+	return base64.RawURLEncoding.EncodeToString(h.Sum(nil)),
+		anything || anyFile || len(cfg.SealToPublicKeysB64) > 0, nil
+}
+
+// The files of the data directory that hold what only a backup brings back.
+// Each holds something drawn at random on this device, or decided here, that
+// is written nowhere else:
+//
+//   - shares_held: the private key of each recovery share this Identity
+//     Agent agreed to hold for another identity. Restored without one, it is
+//     no longer a holder, and the other identity's recovery has one holder
+//     fewer without anybody being told;
+//   - assets.json: the drawn bytes each asset's key is made from (an AI
+//     agent, a utility app). Restored without them, nothing can sign as an
+//     asset its identity's log already approved;
+//   - didcomm_keys.json: the messaging keys of this Identity Agent's
+//     identifiers, some drawn at random;
+//   - login_forgotten_parties.json: which sign-in relationships were
+//     forgotten, so that a party forgotten is not given the same identifier
+//     again;
+//   - asset_members.json and employees.json: who may sign in to an asset.
+//     Restored from a copy made before somebody was removed, they may again.
+//
+// A file that is absent is told apart from one that is empty.
+var filesOnlyABackupBringsBack = []string{"assets.json", "didcomm_keys.json", "login_forgotten_parties.json",
+	"asset_members.json", "employees.json"}
+
+const sharesHeldDir = "shares_held"
+
+// filesOnlyABackupBringsBack is a digest of those files, and whether this
+// Identity Agent holds a share or an asset. The messaging keys and the
+// forgotten parties are in the digest and are not counted as "any": every
+// Identity Agent has messaging keys, and one that holds nothing else is the
+// one its words restore.
+func (s *Service) filesOnlyABackupBringsBack() (digest []byte, any bool, err error) {
+	h := sha256.New()
+	field := func(v []byte) {
+		var n [8]byte
+		for i := 0; i < 8; i++ {
+			n[7-i] = byte(uint64(len(v)) >> (8 * i))
+		}
+		h.Write(n[:])
+		h.Write(v)
+	}
+	for _, name := range filesOnlyABackupBringsBack {
+		raw, err := os.ReadFile(filepath.Join(s.DataDir, name))
+		switch {
+		case err == nil:
+			h.Write([]byte{1})
+			field([]byte(name))
+			field(raw)
+			any = any || (name == "assets.json" && len(raw) > 2)
+		case os.IsNotExist(err):
+			h.Write([]byte{0})
+			field([]byte(name))
+		default:
+			return nil, false, err
+		}
+	}
+	entries, err := os.ReadDir(filepath.Join(s.DataDir, sharesHeldDir))
+	if err != nil && !os.IsNotExist(err) {
+		return nil, false, err
+	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		raw, err := os.ReadFile(filepath.Join(s.DataDir, sharesHeldDir, name))
+		if os.IsNotExist(err) {
+			continue // forgotten between the listing and the read
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		h.Write([]byte{2})
+		field([]byte(name))
+		field(raw)
+		any = true
+	}
+	return h.Sum(nil), any, nil
+}
+
+// writeAnArchiveWhole writes an archive at path so that the file there is
+// either the one that was there or the whole new one, never part of one: it
+// is written under another name and renamed. A name that ends otherwise than
+// an archive's is not read as one, and is not carried in a backup.
+func writeAnArchiveWhole(path string, archive []byte) error {
+	tmp := path + archiveBeingWritten
+	if err := writeAndSync(tmp, archive); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// writeAndSync writes a file and has the operating system put it on the
+// disk before it returns, so that a file renamed into place afterwards is
+// not one a loss of power leaves empty.
+func writeAndSync(path string, content []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(content); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// archiveBeingWritten ends the name an archive is written under until it is
+// whole.
+const archiveBeingWritten = ".being-written"
+
+// ForgetWhatAnExportHolds drops what was recorded for name in dir. Done
+// before an archive is written again under a name already used, so that a
+// write that fails leaves no record saying the file there is something it may
+// not be.
+func ForgetWhatAnExportHolds(dir, name string) {
+	exportLedgerMu.Lock()
+	defer exportLedgerMu.Unlock()
+	holds := readWhatEachExportHolds(dir)
+	if _, recorded := holds[name]; !recorded {
+		return
+	}
+	delete(holds, name)
+	if raw, err := json.Marshal(holds); err == nil {
+		if err := os.WriteFile(filepath.Join(dir, whatEachExportHolds), raw, 0o600); err != nil {
+			log.Printf("[backup] what a copy holds could not be forgotten before it is written again: %v", err)
+		}
+	}
+}
+
+// RememberWhatAnExportHolds records that the archive the export route wrote
+// as name in dir was made under marker, and forgets every archive the route
+// no longer keeps.
+func RememberWhatAnExportHolds(dir, name, marker string) error {
+	exportLedgerMu.Lock()
+	defer exportLedgerMu.Unlock()
+	holds := readWhatEachExportHolds(dir)
+	holds[name] = marker
+	for n := range holds {
+		if _, err := os.Stat(filepath.Join(dir, n)); err != nil {
+			delete(holds, n)
+		}
+	}
+	raw, err := json.Marshal(holds)
+	if err != nil {
+		return err
+	}
+	// Plain write on purpose, as the list of names is: not secret state.
+	return os.WriteFile(filepath.Join(dir, whatEachExportHolds), raw, 0o600)
+}
+
+func readWhatEachExportHolds(dir string) map[string]string {
+	holds := map[string]string{}
+	if raw, err := os.ReadFile(filepath.Join(dir, whatEachExportHolds)); err == nil {
+		// One that does not parse is started again: a copy with no marker is
+		// read as behind, which makes a copy and never withholds one.
+		if json.Unmarshal(raw, &holds) != nil || holds == nil {
+			holds = map[string]string{}
+		}
+	}
+	return holds
+}
+
+// whatTheNewestExportHolds is the marker the newest archive the export route
+// wrote in dir, and that is still there, was made under: empty when none was
+// recorded for it. found is false when there is no such archive.
+func whatTheNewestExportHolds(dir string) (marker string, found bool) {
+	name := newestExportName(dir)
+	if name == "" {
+		return "", false
+	}
+	exportLedgerMu.Lock()
+	defer exportLedgerMu.Unlock()
+	return readWhatEachExportHolds(dir)[name], true
+}
+
+// TheCopyOnThisDevice is how the newest copy on this device stands against
+// what a copy must hold now.
+type TheCopyOnThisDevice struct {
+	// MustHold is the marker now.
+	MustHold string
+	// IsBehind is that there is a copy and it was made before what a copy
+	// must hold last changed.
+	IsBehind bool
+	// IsOwed is that a copy should be made now without anybody asking: the
+	// newest is behind, or there is none and there is something only a copy
+	// brings back. Never true where this Identity Agent writes no backup.
+	IsOwed bool
+}
+
+// HowTheCopyOnThisDeviceStands compares the newest copy the export route
+// wrote on this device with what a copy must hold now.
+func (s *Service) HowTheCopyOnThisDeviceStands() (TheCopyOnThisDevice, error) {
+	// An Identity Agent that writes no backup at all has no copy to speak
+	// of: it says nothing, and draws no key for a marker nobody reads.
+	if s.writesNoBackupAtAll() {
+		return TheCopyOnThisDevice{}, nil
+	}
+	marker, anything, err := s.WhatACopyMustHold()
+	if err != nil {
+		return TheCopyOnThisDevice{}, err
+	}
+	out := TheCopyOnThisDevice{MustHold: marker}
+	made, found := whatTheNewestExportHolds(filepath.Join(s.DataDir, "exports"))
+	switch {
+	case !found:
+		out.IsOwed = anything
+	case made == "":
+		out.IsBehind = anything
+	default:
+		out.IsBehind = made != marker
+	}
+	out.IsOwed = out.IsOwed || out.IsBehind
+	if out.IsOwed && !s.writesACopyOnThisDevice() {
+		out.IsOwed = false
+	}
+	return out, nil
+}
+
+// writesNoBackupAtAll is that nothing but this device could open what it
+// wrote, so it writes none (status says not_backed_up and why).
+func (s *Service) writesNoBackupAtAll() bool {
+	if s.ownedWithNoSealKey() {
+		return true
+	}
+	cfg, err := s.ConfigStore.LoadConfig()
+	return err == nil && s.nothingElseCouldOpenWhatItWrites(cfg)
+}
+
+// writesACopyOnThisDevice is whether the export route would write a copy
+// now: the Identity Agent is founded, and something other than this device
+// could open what it wrote.
+func (s *Service) writesACopyOnThisDevice() bool {
+	if s.BeingFounded() || s.writesNoBackupAtAll() {
+		return false
+	}
+	_, err := s.ConfigStore.LoadConfig()
+	return err == nil
+}
+
+// ErrTheCopyCouldNotBeCompared is that how the copy stands could not be
+// read. No copy was tried, so none failed.
+var ErrTheCopyCouldNotBeCompared = errors.New("the copy on this device could not be compared with what a copy must hold")
+
+// copyOnThisDevice makes one copy on this device at a time, whoever asks.
+var copyOnThisDevice sync.Mutex
+
+// WriteACopyOnThisDevice writes a complete archive as name in this Identity
+// Agent's exports folder, keeps the newest ExportsKept of them, and records
+// what the new one holds. It is the one way a copy is written there: for the
+// export route, which a person or a front end asks, and for the Identity
+// Agent itself when the copy it has is behind. The archive is ExportWithSeed's.
+func (s *Service) WriteACopyOnThisDevice(mnemonic, seedB64, passphrase, name string, tiers []string) (*ExportResult, error) {
+	if err := AcceptableExportName(name); err != nil {
+		return nil, err
+	}
+	copyOnThisDevice.Lock()
+	defer copyOnThisDevice.Unlock()
+	return s.writeACopyOnThisDevice(mnemonic, seedB64, passphrase, name, tiers)
+}
+
+func (s *Service) writeACopyOnThisDevice(mnemonic, seedB64, passphrase, name string, tiers []string) (*ExportResult, error) {
+	dir := filepath.Join(s.DataDir, "exports")
+	// An archive left half written by a device that stopped is no archive.
+	if stale, err := filepath.Glob(filepath.Join(dir, "*"+archiveBeingWritten)); err == nil {
+		for _, path := range stale {
+			os.Remove(path)
+		}
+	}
+	// Before the archive is made (rule 2). An Identity Agent that writes no
+	// backup at all is refused by the export below, and draws no key first.
+	var marker string
+	var markerErr error
+	if !s.writesNoBackupAtAll() {
+		marker, _, markerErr = s.WhatACopyMustHold()
+		ForgetWhatAnExportHolds(dir, name)
+	}
+	result, err := s.ExportWithSeed(mnemonic, seedB64, passphrase, filepath.Join(dir, name), tiers)
+	if err != nil {
+		return nil, err
+	}
+	// Only the newest few are kept, or asking on every opening fills the disk.
+	if err := KeepTheNewestExports(dir, name); err != nil {
+		log.Printf("[backup] could not remove older exported archives: %v", err)
+	}
+	if markerErr != nil {
+		// The copy is kept with no marker, and so read as behind.
+		log.Printf("[backup] what the copy holds could not be read, so it is not recorded: %v", markerErr)
+		return result, nil
+	}
+	if marker == "" {
+		return result, nil
+	}
+	if err := RememberWhatAnExportHolds(dir, name, marker); err != nil {
+		log.Printf("[backup] what the copy holds could not be recorded: %v", err)
+	}
+	return result, nil
+}
+
+// WriteACopyIfTheOneHereIsBehind writes a copy on this device, as name, when
+// one is owed (TheCopyOnThisDevice.IsOwed), and says whether it wrote one.
+// seed gives the root seed's base64 where the archive is opened with it, and
+// is not called where the archive is sealed to owners. Whether one is owed is
+// asked once nothing else is writing a copy, so a copy somebody asked for in
+// the meantime is not made twice.
+func (s *Service) WriteACopyIfTheOneHereIsBehind(name string, seed func() (string, error)) (bool, error) {
+	if err := AcceptableExportName(name); err != nil {
+		return false, err
+	}
+	copyOnThisDevice.Lock()
+	defer copyOnThisDevice.Unlock()
+	stands, err := s.HowTheCopyOnThisDeviceStands()
+	if err != nil {
+		return false, fmt.Errorf("%w: %v", ErrTheCopyCouldNotBeCompared, err)
+	}
+	if !stands.IsOwed {
+		return false, nil
+	}
+	seedB64 := ""
+	if cfg, cerr := s.ConfigStore.LoadConfig(); cerr != nil {
+		return false, cerr
+	} else if !s.sealsToAnOwner(cfg) {
+		if seedB64, err = seed(); err != nil {
+			return false, err
+		}
+	}
+	if _, err := s.writeACopyOnThisDevice("", seedB64, "", name, nil); err != nil {
+		return false, err
+	}
+	return true, nil
+}

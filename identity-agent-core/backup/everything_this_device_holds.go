@@ -276,6 +276,20 @@ func skipReason(rel string) string {
 		return "SQLite transient file, meaningless without its live database"
 	}
 
+	// What each copy the export route wrote on this device holds. It names
+	// files of this device's exports folder, which a restore does not bring.
+	if base == whatEachExportHolds {
+		return "not carried: it describes the copies kept on this device"
+	}
+	// An archive still being written (writeAnArchiveWhole).
+	if strings.HasSuffix(base, archiveBeingWritten) {
+		return "not carried: an archive that was still being written"
+	}
+	// The key this device's markers are made with, and one half written.
+	if base == theMarkersKey || base == theMarkersKey+".tmp" {
+		return "not carried: this device's own key for telling whether a copy is behind"
+	}
+
 	// Archives this agent itself wrote. Without this a backup written inside
 	// the data directory ends up inside the next backup, and the archive grows
 	// without bound every run.

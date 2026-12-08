@@ -601,11 +601,25 @@ func (s *CoreServer) startWhatNeedsTheIdentity() {
 		// backup it schedules will skip. It reads the seed rather than asking
 		// for the words: an agent has the first and never has the second, and a
 		// backup that waits to be typed at is not a backup.
+		// The seed is read only while this open period lasts: a backup that
+		// comes due as the identity is locked reads none.
+		open := s.ensureSeedWork()
 		s.backupService().Scheduler.SetSeedProvider(func() ([]byte, error) {
+			if open != nil {
+				select {
+				case <-open.stop:
+					return nil, errTheIdentityWasLocked
+				default:
+				}
+			}
 			return secureenclave.LoadRootSeed(s.DataDir)
 		})
 		s.backupService().Scheduler.StartDaily()
 	}
+
+	// A copy on this device that is behind what the device now holds is made
+	// again, now and after each change.
+	s.keepTheCopyOnThisDeviceCurrent()
 
 	// Bring up the URL relay when one is configured. It is the single URL
 	// manager: a live relay allocation is a durable, provably-ours address, so

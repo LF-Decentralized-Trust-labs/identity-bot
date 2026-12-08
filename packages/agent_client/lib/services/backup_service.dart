@@ -164,6 +164,38 @@ class BackupStatus {
   /// it went nowhere else.
   final String? lastCopyOnDeviceAt;
 
+  /// A marker of what a copy of this Identity Agent must hold that nothing
+  /// but a backup brings back (an owner identity, a contact's own identifier,
+  /// the owners its archives are sealed to). It changes whenever that does.
+  /// It is compared for equality and read no other way.
+  ///
+  /// Whoever keeps a copy somewhere else reads this BEFORE asking for the
+  /// copy and keeps it beside the copy; that copy is behind once the marker
+  /// here is another. Null when the Identity Agent did not say, and then
+  /// nothing is known about any copy: see [copyOnDeviceIsKnownToBeCurrent].
+  final String? mustHold;
+
+  /// The copy [lastCopyOnDeviceAt] speaks of was made before what a copy
+  /// must hold last changed, so a device restored from it would lack what
+  /// changed. The Identity Agent makes a new copy without being asked, and
+  /// says this until it has.
+  final bool copyOnDeviceIsBehind;
+
+  /// Whether the newest copy on the device is known to hold everything a
+  /// copy must hold now. False when it is behind, and false when the
+  /// Identity Agent did not say what a copy must hold: not known is not
+  /// current.
+  bool get copyOnDeviceIsKnownToBeCurrent =>
+      (lastCopyOnDeviceAt ?? '').isNotEmpty &&
+      (mustHold ?? '').isNotEmpty &&
+      !copyOnDeviceIsBehind;
+
+  /// Whether a copy kept elsewhere, made while the marker was [madeUnder],
+  /// is known to hold everything a copy must hold now. False when either
+  /// marker is missing.
+  bool aCopyMadeUnderIsCurrent(String? madeUnder) =>
+      (mustHold ?? '').isNotEmpty && madeUnder == mustHold;
+
   /// What is missing, in the core's own plain words, or null when nothing is.
   final String? protection;
 
@@ -217,6 +249,8 @@ class BackupStatus {
     this.verifiedBy,
     this.lastOffDeviceAt,
     this.lastCopyOnDeviceAt,
+    this.mustHold,
+    this.copyOnDeviceIsBehind = false,
     this.protection,
     this.localDisaster,
     this.setAgainAfterRestore = const [],
@@ -296,6 +330,8 @@ class BackupStatus {
       verifiedBy: json['verified_by'],
       lastOffDeviceAt: json['last_off_device_at'],
       lastCopyOnDeviceAt: json['last_copy_on_device_at'],
+      mustHold: json['must_hold'],
+      copyOnDeviceIsBehind: json['copy_on_device_is_behind'] == true,
       protection: json['protection'],
       localDisaster: json['local_disaster'],
       setAgainAfterRestore:

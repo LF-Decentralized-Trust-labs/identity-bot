@@ -159,7 +159,10 @@ func (s *CoreServer) handleBackupExport(w http.ResponseWriter, r *http.Request) 
 	// Written to this device only. It goes to no destination and leaves the
 	// schedule's chain alone, so the scheduler alone decides what destinations
 	// receive, however often somebody asks.
-	result, err := s.backupService().ExportWithSeed(req.Mnemonic, seed, req.Passphrase, req.DestPath, req.Tiers)
+	//
+	// Written through the one way a copy is written on this device, which
+	// keeps the newest few and records what this one holds.
+	result, err := s.backupService().WriteACopyOnThisDevice(req.Mnemonic, seed, req.Passphrase, name, req.Tiers)
 	if errors.Is(err, backup.ErrBeingFounded) {
 		writeError(w, http.StatusConflict, "This machine is being founded", err.Error())
 		return
@@ -174,10 +177,6 @@ func (s *CoreServer) handleBackupExport(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Export failed", err.Error())
 		return
-	}
-	// Only the newest few are kept, or asking on every opening fills the disk.
-	if err := backup.KeepTheNewestExports(filepath.Dir(req.DestPath), name); err != nil {
-		log.Printf("[backup] could not remove older exported archives: %v", err)
 	}
 	reply := map[string]interface{}{
 		"success":         true,

@@ -133,6 +133,41 @@ void main() {
           reason: 'a copy on the device is not a backup run');
     });
 
+    test('is behind when the Identity Agent says so', () {
+      final s = statusOf({
+        'health': 'red',
+        'last_copy_on_device_at': '2026-11-30T12:00:00Z',
+        'must_hold': 'now',
+        'copy_on_device_is_behind': true,
+      });
+
+      expect(s.copyOnDeviceIsBehind, isTrue);
+      expect(s.copyOnDeviceIsKnownToBeCurrent, isFalse);
+      expect(s.aCopyMadeUnderIsCurrent('before'), isFalse);
+      expect(s.aCopyMadeUnderIsCurrent('now'), isTrue);
+    });
+
+    test('is current only when the Identity Agent names what it must hold',
+        () {
+      final named = statusOf({
+        'health': 'red',
+        'last_copy_on_device_at': '2026-11-30T12:00:00Z',
+        'must_hold': 'now',
+      });
+      expect(named.copyOnDeviceIsKnownToBeCurrent, isTrue);
+
+      // A core that does not say what a copy must hold says nothing about
+      // any copy: not known is not current.
+      final unnamed = statusOf({
+        'health': 'red',
+        'last_copy_on_device_at': '2026-11-30T12:00:00Z',
+      });
+      expect(unnamed.copyOnDeviceIsBehind, isFalse);
+      expect(unnamed.copyOnDeviceIsKnownToBeCurrent, isFalse);
+      expect(unnamed.aCopyMadeUnderIsCurrent(null), isFalse);
+      expect(unnamed.aCopyMadeUnderIsCurrent('now'), isFalse);
+    });
+
     test('is null when none was made', () {
       final s = statusOf({
         'enabled': false,
