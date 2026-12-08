@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -398,12 +399,21 @@ func (s *CoreServer) settleTheLock(cfg Config) {
 		return
 	}
 	lockgate.Install()
-	id := cfg.ProfileID
-	if id == "" {
-		id = filepath.Base(cfg.DataDir)
+	// Decided before anything in the data directory is read.
+	id, earlier, err := theProfileThisCoreServes(cfg)
+	if err != nil {
+		// Told one profile and standing in another's directory: this core serves
+		// neither. It is locked, cannot be unlocked, stores nothing, and writes
+		// nothing in the directory.
+		log.Printf("[identity-agent-core] this identity is NOT served: %v", err)
+		s.lock = newTheLock(lockgate.NewRefusingSession(cfg.DataDir, err))
+		s.lock.endWork = s.endSeedWork
+		s.lock.resumeWork = s.startWhatNeedsTheIdentity
+		s.lock.startedGated = true
+		return
 	}
 	mode := s.theGateModeFor(cfg)
-	p := lockgate.OpenProfile(cfg.DataDir, id)
+	p := lockgate.OpenProfileOnceCalled(cfg.DataDir, id, earlier...)
 	if mode == lockgate.ModeNone && !p.Gated() {
 		// A Linux core (the black box or a development box): not gated, and said so.
 		return
@@ -435,6 +445,48 @@ func (s *CoreServer) settleTheLock(cfg Config) {
 	s.lock.endWork = s.endSeedWork
 	s.lock.resumeWork = s.startWhatNeedsTheIdentity
 	s.lock.startedGated = sess.State() != lockgate.StateUngated
+}
+
+// theProfileThisCoreServes is the one place that says which profile a core
+// serves: its id, and the names the same profile may have been called by a core
+// before this rule.
+//
+// THE ID is Config.ProfileID when the starter gives one. Otherwise it is read
+// from where an Identity Agent app on a phone or a computer, which starts the
+// core, keeps a profile, <root>/profiles/<id>/data: the last three elements of
+// the cleaned, absolute data directory, with no link followed. Otherwise it is
+// the data directory's own name. So two profiles of one such installation get
+// two ids, and each gets a hardware key, holders and a gate record of its own.
+// A starter that knows the id should pass it; the directory is the fallback for
+// one that does not.
+//
+// If the starter gives an id and the directory is another profile's, the two
+// disagree about whose lock this is, and the core serves nothing (the error).
+//
+// THE EARLIER NAMES are what a profile's lock was called before: the given
+// ProfileID, the last element of the data directory exactly as it was given, and
+// the cleaned directory's own name. Before this rule every profile kept at
+// profiles/<id>/data was called "data", so a gate made then says "data", and it
+// is still this profile's gate (lockgate.OpenProfileOnceCalled).
+func theProfileThisCoreServes(cfg Config) (id string, earlier []string, err error) {
+	dir, aerr := filepath.Abs(cfg.DataDir)
+	if aerr != nil {
+		dir = filepath.Clean(cfg.DataDir)
+	}
+	fromTheDirectory := ""
+	if parent := filepath.Dir(dir); filepath.Base(dir) == "data" && filepath.Base(filepath.Dir(parent)) == "profiles" {
+		fromTheDirectory = filepath.Base(parent)
+	}
+	id = cfg.ProfileID
+	switch {
+	case id != "" && fromTheDirectory != "" && id != fromTheDirectory:
+		return "", nil, fmt.Errorf("the core was started for profile %q in the data directory of profile %q", id, fromTheDirectory)
+	case id == "" && fromTheDirectory != "":
+		id = fromTheDirectory
+	case id == "":
+		id = filepath.Base(dir)
+	}
+	return id, []string{cfg.ProfileID, filepath.Base(cfg.DataDir), filepath.Base(dir)}, nil
 }
 
 // thisPlatformGOOS is the platform the core decides its role by. A variable so
@@ -616,8 +668,19 @@ func (s *CoreServer) lockState() lockStateReply {
 		return lockStateReply{State: string(lockgate.StateUngated), LockClass: string(lockgate.ClassNone),
 			MinimumScore: permission.DefaultMinimumScore, Statement: lockStatement(lockgate.ClassNone, false)}
 	}
+	if why := s.lock.sess.Refused(); why != nil {
+		return lockStateReply{State: string(lockgate.StateLocked), LockClass: string(lockgate.ClassBroken),
+			MinimumScore: permission.DefaultMinimumScore,
+			Statement:    "This identity is not served here and cannot be opened: " + why.Error() + "."}
+	}
 	p := s.lock.sess.P
 	class := p.Class()
+	if s.lock.sess.State() != lockgate.StateOpen && p.TheRecordIsAnothers() {
+		// Not a lock to restore: the directory holds another profile's gate.
+		return lockStateReply{State: string(lockgate.StateLocked), LockClass: string(lockgate.ClassBroken),
+			Profile: p.ID(), MinimumScore: permission.DefaultMinimumScore,
+			Statement: "This identity is not served here and cannot be opened: the lock record in its data directory is another profile's."}
+	}
 	return lockStateReply{State: string(s.lock.sess.State()), LockClass: string(class),
 		HardwareLayer: p.HardwareHeld(), SecretSet: p.HasSecret(), Profile: p.ID(),
 		MinimumScore: permission.DefaultMinimumScore, Statement: lockStatement(class, p.HardwareHeld())}

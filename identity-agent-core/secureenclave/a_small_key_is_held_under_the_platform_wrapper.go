@@ -41,34 +41,65 @@ type heldKeyEnvelope struct {
 // it stored before this existed from a damaged one.
 var ErrNotAHeldKey = errors.New("not a held-key envelope")
 
+// ErrHeldForSomethingElse is OpenKeyHeldUnderTheWrapper's answer to an envelope
+// written for another use: the bytes are a held key, and not the one asked for.
+var ErrHeldForSomethingElse = errors.New("this key was held for something else")
+
+// ErrWouldBeHeldUnwrapped is the refusal to hold a key that must be wrapped
+// where no hardware key could wrap it. Nothing was written.
+var ErrWouldBeHeldUnwrapped = errors.New("no hardware key could wrap this key, and it is never held unwrapped")
+
 // KeyToHoldUnderTheWrapper returns the bytes to store for key. what names the
 // use and is bound into the envelope, so an envelope for one use does not open
 // as another's.
 func KeyToHoldUnderTheWrapper(dataDir, what string, key []byte) ([]byte, error) {
-	return KeyToHoldUnderTheProfilesWrapper(dataDir, "", what, key)
+	return holdAKey(dataDir, "", nil, what, key, false)
 }
 
-// KeyToHoldUnderTheProfilesWrapper is KeyToHoldUnderTheWrapper under the
-// hardware key of the named profile, where the platform holds one per profile.
-// An empty profile, or a platform with one key, is the device-wide key.
-func KeyToHoldUnderTheProfilesWrapper(dataDir, profile, what string, key []byte) ([]byte, error) {
+// KeyToHoldUnderTheProfilesKey is KeyToHoldUnderTheWrapper under the hardware
+// key of the named profile, where the platform holds one per profile. An empty
+// profile, or a platform with one key, is the device-wide key.
+//
+// second names the key to use when the profile's own cannot be (see
+// theKeysToWriteUnder), nil when there is none. With mustWrap, a key that no
+// hardware key could wrap is refused with ErrWouldBeHeldUnwrapped and nothing
+// is returned to store: the caller holds a key that opens an identity.
+func KeyToHoldUnderTheProfilesKey(dataDir, profile string, second *string, what string, key []byte, mustWrap bool) ([]byte, error) {
+	return holdAKey(dataDir, profile, second, what, key, mustWrap)
+}
+
+func holdAKey(dataDir, profile string, second *string, what string, key []byte, mustWrap bool) ([]byte, error) {
 	if len(key) == 0 {
 		return nil, fmt.Errorf("no key to hold")
 	}
-	w, wrapKey := wrapperAndKeyForProfile(platformSeedWrapper(), profile)
 	env := heldKeyEnvelope{V: 1, Wrap: seedWrapNone, Key: base64.StdEncoding.EncodeToString(key),
 		Protection: ProtectionUnwrapped, Why: whyNotWrappedAt(dataDir), Holder: holderHeldKey + ":" + what}
-	if wrapperWorksAt(w, dataDir) {
-		blob, protection, why, err := wrapAndCheck(w, what+" key", key)
-		if err != nil {
-			return nil, err
-		}
-		env.Wrap, env.Key, env.Protection, env.Why = w.Scheme(), base64.StdEncoding.EncodeToString(blob), protection, why
-		env.WrapKey = wrapKey
-	} else {
+	under, blob, protection, why, err := wrapUnderTheFirstThatWorks(
+		theKeysToWriteUnder(platformSeedWrapper(), dataDir, profile, second), dataDir, what+" key", key)
+	switch {
+	case err == nil:
+		env.Wrap, env.Key, env.Protection, env.Why = under.w.Scheme(), base64.StdEncoding.EncodeToString(blob), protection, why
+		env.WrapKey = under.name
+	case mustWrap:
+		return nil, fmt.Errorf("%w: %v", ErrWouldBeHeldUnwrapped, err)
+	case !errors.Is(err, errNoKeyWorksHere):
+		return nil, err
+	default:
 		log.Printf("[secureenclave] the %s key is held UNWRAPPED: %s", what, env.Why)
 	}
 	return json.Marshal(env)
+}
+
+// HeldKeysWrapKey reads, from a held key's envelope alone, the name of the
+// hardware key it says it is wrapped under ("" is the device-wide key). wrapped
+// is false for an envelope that is not wrapped or cannot be read. It opens
+// nothing and asks the platform nothing.
+func HeldKeysWrapKey(held []byte) (name string, wrapped bool) {
+	var env heldKeyEnvelope
+	if json.Unmarshal(held, &env) != nil || env.V < 1 || env.Wrap == "" || env.Wrap == seedWrapNone {
+		return "", false
+	}
+	return env.WrapKey, true
 }
 
 // OpenKeyHeldUnderTheWrapper returns the key KeyToHoldUnderTheWrapper made
@@ -80,7 +111,7 @@ func OpenKeyHeldUnderTheWrapper(what string, held []byte) (key []byte, wrapped b
 		return nil, false, ErrNotAHeldKey
 	}
 	if env.Holder != holderHeldKey+":"+what {
-		return nil, false, fmt.Errorf("this key was held for something else")
+		return nil, false, ErrHeldForSomethingElse
 	}
 	k, err := base64.StdEncoding.DecodeString(env.Key)
 	if err != nil {

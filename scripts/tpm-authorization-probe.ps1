@@ -25,7 +25,9 @@
 #
 # If a run leaves a key behind (a crash), run the script again: its first step removes
 # them. The probe's keys are named IdentityAgentAuthProbe.v2.*; its one core key is the
-# core's name for the profile "identity-agent-tpm-probe-core". It never deletes a key by
+# core's name for the profile "identity-agent-tpm-probe-core" in the directory
+# identity-agent-tpm-probe-core under the temporary folder, so a run as another user or
+# with another temporary folder names another key. It never deletes a key by
 # the core's name pattern, since a real profile's key has that name too. A key it cannot
 # remove is a FAIL that names it, with the command to delete it by hand:
 #     certutil -user -csp "Microsoft Platform Crypto Provider" -delkey <name>

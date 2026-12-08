@@ -26,13 +26,21 @@ const (
 	attemptsFile     = "attempts.json"
 	useGateCopy      = "gate-copy"
 	useDeviceHeld    = "device-held"
-	currentRecordVer = 1
+	currentRecordVer = 2
 )
 
 // record is gate.json: what a reader may know without any key.
+//
+// Profile is the profile's LABEL: the name its seals and the holders of its
+// gate key's copies were made under, fixed for the life of the profile. ID is
+// the profile this gate belongs to. For a profile made now the two are equal.
+// A record written before version 2 has no ID, and its Profile is the name the
+// profile was called then (see a_profile_is_named_by_its_own_id.go); it is kept
+// in Profile, where an earlier build reads it, and the ID is added.
 type record struct {
 	V       int       `json:"v"`
 	Profile string    `json:"profile"`
+	ID      string    `json:"id,omitempty"`
 	Created time.Time `json:"created"`
 	// Secret is present when the owner set the optional identity secret
 	// (ADR-074 section 4). It holds the salt and a check value, never the secret.
@@ -61,16 +69,23 @@ var attemptMu sync.Mutex
 type Profile struct {
 	dir string
 	id  string
-	mu  sync.Mutex
+	// earlier holds the names this profile may have been called before it was
+	// called by its id (a_profile_is_named_by_its_own_id.go).
+	earlier []string
+	mu      sync.Mutex
+
+	// What this run has learnt, under names: the label when no record says it,
+	// and the hardware key the copy of the gate key that opened the profile
+	// says it is under.
+	names       sync.Mutex
+	shownLabel  string
+	openedUnder *string
 }
 
 // OpenProfile names the gate of the profile whose data directory is dataDir.
 // Nothing is read or written until it is used.
 func OpenProfile(dataDir, profileID string) *Profile {
-	if profileID != "" {
-		namedProfiles.Store(dataDir, profileID)
-	}
-	return &Profile{dir: dataDir, id: profileID}
+	return OpenProfileOnceCalled(dataDir, profileID)
 }
 
 // namedProfiles remembers which profile each data directory belongs to, so the
@@ -155,9 +170,16 @@ func (p *Profile) readRecord() (*record, error) {
 	if err := json.Unmarshal(b, &r); err != nil {
 		return nil, fmt.Errorf("the gate record is unreadable: %w", err)
 	}
-	if r.Profile != p.id {
-		return nil, fmt.Errorf("the gate record is for profile %q, not %q", r.Profile, p.id)
+	if r.Profile == "" {
+		// A record that names nothing is a damaged record, not somebody else's.
+		return nil, errors.New("the gate record is unreadable: it names no profile")
 	}
+	if !p.theRecordIsThisProfiles(&r) {
+		return nil, fmt.Errorf("%w: it is for profile %q, not %q", ErrRecordIsAnothers, r.boundTo(), p.id)
+	}
+	// In memory a record is always in today's form, so whoever writes it back
+	// (a change of the identity secret) writes that.
+	r.V, r.ID = currentRecordVer, p.id
 	return &r, nil
 }
 
@@ -194,6 +216,10 @@ func (p *Profile) Create() (GK, error) {
 	if err := os.MkdirAll(filepath.Join(p.dir, gateDirName), 0o700); err != nil {
 		return nil, err
 	}
+	// A profile made now is sealed under its own id, and has no key it was
+	// opened under before.
+	p.forget()
+	p.learnLabel(p.id)
 	gk, err := NewGK()
 	if err != nil {
 		return nil, err
@@ -208,40 +234,121 @@ func (p *Profile) Create() (GK, error) {
 		gk.Zero()
 		return nil, err
 	}
-	if err := p.writeRecord(&record{V: currentRecordVer, Profile: p.id, Created: time.Now().UTC()}); err != nil {
+	if err := p.writeRecord(&record{V: currentRecordVer, Profile: p.id, ID: p.id, Created: time.Now().UTC()}); err != nil {
 		gk.Zero()
 		return nil, err
 	}
 	return gk, nil
 }
 
+// writeHeld writes a copy of the gate key, held under the profile's own hardware
+// key, or, when that key cannot be used, under the key this copy was under or
+// the profile was opened under (secondKeyFor).
+//
+// A PRODUCTION BUILD NEVER WRITES A COPY OF THE GATE KEY UNWRAPPED, and never
+// under a hardware key other than those two. The bytes about to be written are
+// read for what they say, and the write is refused if they say otherwise.
 func (p *Profile) writeHeld(file, use string, gk GK) error {
 	if err := p.mustHaveHardwareLayer(); err != nil {
 		return err
 	}
-	held, err := secureenclave.KeyToHoldUnderTheProfilesWrapper(p.dir, p.id, use+":"+p.id, gk)
+	label, err := p.labelToSealUnder()
+	if err != nil {
+		return err
+	}
+	second := p.secondKeyFor(file)
+	held, err := p.heldUnderTheProfilesKey(use+":"+label, gk, second)
 	if err != nil {
 		return err
 	}
 	return atomicfile.Write(p.path(file), held, 0o600)
 }
 
-func (p *Profile) readHeld(file, use string) (GK, error) {
-	b, err := os.ReadFile(p.path(file))
+// heldUnderTheProfilesKey is gk as it is to be stored for holder, and the check
+// writeHeld describes.
+func (p *Profile) heldUnderTheProfilesKey(holder string, gk GK, second *string) ([]byte, error) {
+	mustWrap := !buildmode.IsDev()
+	held, err := secureenclave.KeyToHoldUnderTheProfilesKey(p.dir, p.id, second, holder, gk, mustWrap)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, os.ErrNotExist
+		if errors.Is(err, secureenclave.ErrWouldBeHeldUnwrapped) {
+			return nil, fmt.Errorf("%w: %v", ErrHardwareLayerMissing, err)
 		}
 		return nil, err
 	}
-	k, _, err := secureenclave.OpenKeyHeldUnderTheWrapper(use+":"+p.id, b)
+	if !mustWrap {
+		return held, nil
+	}
+	name, wrapped := secureenclave.HeldKeysWrapKey(held)
+	if !wrapped {
+		return nil, ErrHardwareLayerMissing
+	}
+	if name != secureenclave.TheProfilesOwnKeyName(p.dir, p.id) && (second == nil || name != *second) {
+		return nil, fmt.Errorf("the gate key would be held under the hardware key %q, which is not this profile's, so it was not written", name)
+	}
+	return held, nil
+}
+
+// secondKeyFor is the hardware key a copy of the gate key goes under when the
+// profile's own cannot be used: the one the copy in file is under now, when
+// there is one there, and otherwise the one the profile was opened under in
+// this run. Nil when there is neither, as for a profile being made.
+func (p *Profile) secondKeyFor(file string) *string {
+	if file != "" {
+		if b, err := os.ReadFile(p.path(file)); err == nil {
+			if name, wrapped := secureenclave.HeldKeysWrapKey(b); wrapped {
+				return &name
+			}
+		}
+	}
+	return p.keyOpenedUnder()
+}
+
+func (p *Profile) readHeld(file, use string) (GK, error) {
+	k, _, err := p.readHeldAs(file, use)
+	return k, err
+}
+
+// readHeldAs opens a copy of the gate key and says which label its holder was
+// written under. With a record that is the record's label; with none, each name
+// the profile may have been sealed under is tried against the holder, which is a
+// plain field of the envelope, before the hardware is asked for anything.
+func (p *Profile) readHeldAs(file, use string) (GK, string, error) {
+	b, err := os.ReadFile(p.path(file))
 	if err != nil {
-		return nil, err
+		if os.IsNotExist(err) {
+			return nil, "", os.ErrNotExist
+		}
+		return nil, "", err
+	}
+	k, label, err := p.openHeldAs(use, b)
+	if err != nil {
+		return nil, "", err
 	}
 	if !GK(k).Valid() {
-		return nil, fmt.Errorf("the stored gate key is %d bytes", len(k))
+		return nil, "", fmt.Errorf("the stored gate key is %d bytes", len(k))
 	}
-	return k, nil
+	return k, label, nil
+}
+
+func (p *Profile) openHeldAs(use string, held []byte) ([]byte, string, error) {
+	var err error
+	for _, label := range p.labelsToTry() {
+		var k []byte
+		k, _, err = secureenclave.OpenKeyHeldUnderTheWrapper(use+":"+label, held)
+		if err == nil {
+			if name, wrapped := secureenclave.HeldKeysWrapKey(held); wrapped {
+				p.learnOpenedUnder(name)
+			}
+			return k, label, nil
+		}
+		if !errors.Is(err, secureenclave.ErrHeldForSomethingElse) {
+			return nil, "", err
+		}
+	}
+	if err == nil {
+		err = secureenclave.ErrHeldForSomethingElse
+	}
+	return nil, "", err
 }
 
 // ReadDeviceHeld returns the key a logged-in profile reopens with after a
@@ -250,6 +357,12 @@ func (p *Profile) ReadDeviceHeld() (GK, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.readHeld(deviceHeldFile, useDeviceHeld)
+}
+
+func (p *Profile) readDeviceHeldAs() (GK, string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.readHeldAs(deviceHeldFile, useDeviceHeld)
 }
 
 // WriteDeviceHeld makes the device-held copy: called at log-in, after the gate

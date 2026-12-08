@@ -59,6 +59,8 @@ func withWrapper(t *testing.T, w SeedWrapper) {
 	orig := platformSeedWrapper
 	platformSeedWrapper = func() SeedWrapper { return w }
 	t.Cleanup(func() { platformSeedWrapper = orig })
+	// Names compared in these tests are made from the id alone on every system.
+	t.Cleanup(UseKeysThatBelongToTheInstallation())
 }
 
 func testSeed() []byte {

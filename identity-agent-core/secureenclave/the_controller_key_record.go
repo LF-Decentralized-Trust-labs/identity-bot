@@ -64,6 +64,10 @@ var ErrControllerKeyNotOurs = errors.New("this computer holds a controller key f
 // profile's own name. A profile like that is gated whether or not gate/gate.json
 // is still there, which is what stops a deleted record from founding it again.
 //
+// The hardware is asked about the key of the profile's own name as it is spelt
+// today (ProfileKeyName). A key under a name of the earlier spelling, which the
+// profiles of one device shared, is not a sign of anybody's gate.
+//
 // profileID may be "": the key held by the hardware is then not asked about.
 func TheControllerKeyIsUnderAGate(dataDir, profileID string) bool {
 	if env, ok := readTheMachineKeyEnvelope(dataDir); ok && env.Gate != "" {
@@ -185,19 +189,28 @@ func theControllerKeyIsTheOneWeMade(dataDir, name string, pub []byte) error {
 	return nil
 }
 
+// aControllerKeyOfThisNameIsThere asks the platform's provider whether it still
+// holds a key of this name. Where the platform has no named controller key the
+// answer is yes, so that a record naming another key is never replaced there;
+// signer_windows.go sets it.
+var aControllerKeyOfThisNameIsThere = func(name string) bool { return true }
+
 // recordANewControllerKey is what a signer does with a controller key it has just
 // made, on every platform: record it, sealed under the gate key. A profile with no
 // gate has no record. A record of an earlier key under this same name means that
 // key is gone (deleted, the chip replaced, the TPM cleared): the new key replaces
 // it, with a log line, and its root device must grant it again; refusing instead
-// would leave the profile unable to sign for good. A record for a key of another
-// name is not this signer's to replace, and is a refusal.
+// would leave the profile unable to sign for good. The same holds for a record of
+// a key under another name that the hardware no longer holds: a key made now is
+// made under the name of today's spelling, which need not be the one recorded. A
+// record for a key of another name that is still there is not this signer's to
+// replace, and is a refusal.
 func recordANewControllerKey(dataDir, platform, name string, pub []byte) error {
 	if _, gated, err := theGateForThisSeed(dataDir); err != nil || !gated {
 		return err
 	}
 	if rec, err := readControllerKeyRecord(dataDir); err == nil {
-		if rec.Name != name || rec.Platform != platform {
+		if rec.Platform != platform || (rec.Name != name && aControllerKeyOfThisNameIsThere(rec.Name)) {
 			return fmt.Errorf("%w: the record is for a different key", ErrControllerKeyNotOurs)
 		}
 		log.Printf("[secureenclave] the controller key recorded for this identity is gone, and a new one was made: its public key changed, so its root device must grant it again")

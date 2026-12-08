@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"sync"
 
@@ -31,9 +32,16 @@ const (
 // and must be shown as logged in, never as locked.
 var ErrNotLoggedOut = errors.New("could not log out: the device-held key could not be deleted, so the identity is still open")
 
+// heldKey is an open profile's entry in the ring. profile is its id; label is
+// the name its seals are made under, which for a profile made before it was
+// called by its id is another name (a_profile_is_named_by_its_own_id.go).
+// openedUnder is the hardware key the copy of the gate key that opened it says
+// it is under, nil when that copy was not wrapped.
 type heldKey struct {
-	profile string
-	gk      GK
+	profile     string
+	label       string
+	gk          GK
+	openedUnder *string
 }
 
 var (
@@ -52,7 +60,7 @@ func (s sealer) key() (string, GK, error) {
 	if !ok {
 		return "", nil, secureenclave.ErrIdentityLocked
 	}
-	return h.profile, append(GK(nil), h.gk...), nil
+	return h.label, append(GK(nil), h.gk...), nil
 }
 
 func (s sealer) Seal(plain []byte) ([]byte, error) {
@@ -99,6 +107,10 @@ func (s sealer) DeriveKey(info string, n int) ([]byte, error) {
 
 // lookup is what secureenclave asks, per data directory.
 func lookup(dataDir string) (secureenclave.GateSealer, bool) {
+	if refusalOf(dataDir) != nil {
+		// A directory this core must not serve is locked, whatever is in it.
+		return nil, true
+	}
 	if !(&Profile{dir: dataDir}).Gated() {
 		return nil, false
 	}
@@ -116,13 +128,14 @@ func lookup(dataDir string) (secureenclave.GateSealer, bool) {
 func Install() (restore func()) {
 	r1 := secureenclave.UseGate(lookup)
 	r3 := secureenclave.UseProfileLookup(profileOfDataDir)
+	r5 := secureenclave.UseOpenedUnderLookup(openedUnderOfDataDir)
 	r4 := secureenclave.UseGateFounder(foundAgain)
 	r2 := secureenclave.UseGateRequirement(func(dataDir string) bool {
 		requiredMu.RLock()
 		defer requiredMu.RUnlock()
 		return required[dataDir]
 	})
-	return func() { r4(); r3(); r2(); r1() }
+	return func() { r4(); r5(); r3(); r2(); r1() }
 }
 
 // profileOfDataDir names the profile whose gate is open at dataDir, for the
@@ -140,6 +153,17 @@ func profileOfDataDir(dataDir string) string {
 		return h.profile
 	}
 	return ""
+}
+
+// openedUnderOfDataDir names the hardware key the open profile at dataDir was
+// opened under, for a write that cannot go under the profile's own.
+func openedUnderOfDataDir(dataDir string) (string, bool) {
+	ringMu.RLock()
+	defer ringMu.RUnlock()
+	if h, ok := ring[dataDir]; ok && h.openedUnder != nil {
+		return *h.openedUnder, true
+	}
+	return "", false
 }
 
 var (
@@ -188,12 +212,14 @@ func foundAgain(dataDir string) error {
 	return s.Found()
 }
 
-func hold(dataDir, profile string, gk GK) {
+// hold puts an open profile in the ring: p's id, the label its seals are made
+// under, the key, and the hardware key it was opened under.
+func hold(p *Profile, label string, gk GK) {
 	ringMu.Lock()
-	if old, ok := ring[dataDir]; ok && &old.gk[0] != &gk[0] {
+	if old, ok := ring[p.dir]; ok && &old.gk[0] != &gk[0] {
 		old.gk.Zero()
 	}
-	ring[dataDir] = heldKey{profile: profile, gk: gk}
+	ring[p.dir] = heldKey{profile: p.id, label: label, gk: gk, openedUnder: p.keyOpenedUnder()}
 	ringMu.Unlock()
 }
 
@@ -211,17 +237,24 @@ func drop(dataDir string) {
 type Session struct {
 	P *Profile
 	G *Gate
+	// refusal is set for a data directory this core must not serve
+	// (NewRefusingSession): the state is locked and every move is refused.
+	refusal error
 }
 
 // NewSession ties a profile to its gate.
 func NewSession(p *Profile, g *Gate) *Session {
 	g.Profile = p
+	serve(p.dir)
 	return &Session{P: p, G: g}
 }
 
 // State is derived from what is on disk and in memory, never from a flag that
 // could disagree with them.
 func (s *Session) State() State {
+	if s.refusal != nil {
+		return StateLocked
+	}
 	if !s.P.Gated() {
 		return StateUngated
 	}
@@ -238,15 +271,30 @@ func (s *Session) State() State {
 // present) opens by reading it, with nobody present: the phone killed by its
 // operating system. A logged-out one stays locked.
 func (s *Session) Reopen() error {
+	// A core stopped and started again in one process finds what the earlier
+	// run left in memory. None of it is trusted: the key is dropped, and the
+	// profile is opened again from what is on disk or stays locked.
+	drop(s.P.dir)
+	s.P.forget()
+	if err := s.refused(); err != nil {
+		return err
+	}
 	if !s.P.Gated() {
 		return nil
+	}
+	// A record written before the profile was called by its id gets the id.
+	if err := s.P.bindTheRecord(); err != nil {
+		log.Printf("[lockgate] the gate record could not be written with this profile's id; it is read as it is: %v", err)
 	}
 	// A secret change a crash cut short is finished before anything is read, so
 	// the device-held key and the seed agree.
 	if err := s.P.FinishPendingChange(); err != nil {
 		return fmt.Errorf("a change of the identity secret was cut short and could not be finished: %w", err)
 	}
-	gk, err := s.P.ReadDeviceHeld()
+	// What the profile holds moves under its own hardware key. It needs the
+	// hardware only, so a logged-out profile moves too, and stays locked.
+	s.P.moveToTheProfilesOwnKey()
+	gk, heldAs, err := s.P.readDeviceHeldAs()
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -255,24 +303,35 @@ func (s *Session) Reopen() error {
 		// and the person is told why; the phrase restores.
 		return fmt.Errorf("the device-held key is there and cannot be opened: %w", err)
 	}
-	hold(s.P.dir, s.P.id, gk)
+	label, err := s.P.theLabelThatOpens(gk, heldAs)
+	if err != nil {
+		gk.Zero()
+		return err
+	}
+	hold(s.P, label, gk)
 	return nil
 }
 
 // Found makes the gate for a profile being made and opens it: the new profile
 // is logged in.
 func (s *Session) Found() error {
+	if err := s.refused(); err != nil {
+		return err
+	}
 	gk, err := s.P.Create()
 	if err != nil {
 		return err
 	}
-	hold(s.P.dir, s.P.id, gk)
+	hold(s.P, s.P.id, gk)
 	return nil
 }
 
 // Unlock opens a locked profile from a log-in result. secret is the optional
 // identity secret, "" when the owner set none.
 func (s *Session) Unlock(r ProviderResult, secret string) error {
+	if err := s.refused(); err != nil {
+		return err
+	}
 	if s.State() == StateUngated {
 		return ErrNoGate
 	}
@@ -285,11 +344,17 @@ func (s *Session) Unlock(r ProviderResult, secret string) error {
 		gk.Zero()
 		return nil
 	}
+	// Release read the record, so the label is the record's.
+	label, err := s.P.labelToSealUnder()
+	if err != nil {
+		gk.Zero()
+		return err
+	}
 	if err := s.P.WriteDeviceHeld(gk); err != nil {
 		gk.Zero()
 		return fmt.Errorf("could not write the device-held key, so the identity stays locked: %w", err)
 	}
-	hold(s.P.dir, s.P.id, gk)
+	hold(s.P, label, gk)
 	return nil
 }
 
@@ -298,6 +363,16 @@ func (s *Session) Unlock(r ProviderResult, secret string) error {
 // and ErrNotLoggedOut is returned. The caller has already stopped the identity
 // answering and drained what was in progress (section 5).
 func (s *Session) Lock() error {
+	// A profile this run opened is not refused its log-out because of what its
+	// record says now: a record changed under a running core must not by itself
+	// keep the identity open. Only a directory that is not open is refused.
+	// (An unfinished change of the secret that cannot be finished with the
+	// record as it now is still stops the log-out, below.)
+	if s.State() != StateOpen {
+		if err := s.refused(); err != nil {
+			return err
+		}
+	}
 	if s.State() == StateUngated {
 		return ErrNoGate
 	}
@@ -332,6 +407,9 @@ func (s *Session) Key() (GK, error) {
 // in force, "" if none, and must be right: it is checked through the gate's own
 // counter, so this is no way round the delay.
 func (s *Session) ChangeSecret(current, secret string) error {
+	if err := s.refused(); err != nil {
+		return err
+	}
 	if s.State() != StateOpen {
 		return secureenclave.ErrIdentityLocked
 	}
@@ -360,8 +438,8 @@ func (s *Session) ChangeSecret(current, secret string) error {
 		return cerr
 	}
 	// The held key is now the new effective key.
-	if gk, err := s.P.ReadDeviceHeld(); err == nil {
-		hold(s.P.dir, s.P.id, gk)
+	if gk, heldAs, err := s.P.readDeviceHeldAs(); err == nil {
+		hold(s.P, heldAs, gk)
 	}
 	return nil
 }

@@ -129,6 +129,11 @@ func (g *Gate) Release(r ProviderResult, secret string) (GK, error) {
 			return nil, fmt.Errorf("%w: %v", ErrBadVoucher, err)
 		}
 	}
+	// A directory whose record is another profile's: nothing is written there,
+	// not even a spent nonce.
+	if _, err := g.Profile.readRecord(); errors.Is(err, ErrRecordIsAnothers) {
+		return nil, err
+	}
 	// Spend the nonce before any key is touched, so a result is good for one
 	// try even if the try fails later.
 	if !g.spend(r.Nonce) {
@@ -149,6 +154,9 @@ func (g *Gate) Release(r ProviderResult, secret string) (GK, error) {
 	if len(eff) > 0 && &eff[0] != &base[0] {
 		base.Zero()
 	}
+	// The log-in passed, so the gate copy may now be under this profile's own
+	// hardware key. A failure leaves it where it was and is not a failed log-in.
+	g.Profile.moveTheGateCopy()
 	return eff, nil
 }
 

@@ -37,14 +37,30 @@ const tpmAuthInfo = "tpm-auth"
 // 20-byte authorization, and 32 bytes of key are more than that can carry.
 const tpmAuthLen = 32
 
-// controllerKeyNameFor is the name of the controller key inside a platform that
-// names keys: the profile's own when the profile at dataDir has a gate, base
-// (the device-wide name) when it has none.
-func controllerKeyNameFor(base, dataDir string) string {
-	if id := profileOf(dataDir); id != "" {
-		return ProfileKeyName(base, id)
+// controllerKeyNamesFor is the name of the controller key inside a platform that
+// names keys, for the profile at dataDir.
+//
+// open is the name to open: the one recorded in controller_key.json when the
+// core recorded a key of this platform there, because a key is opened under the
+// name it was made under and never under one worked out again (a name's
+// spelling may change; a key in the hardware cannot be renamed). With no record
+// it is the name a key would be made under.
+//
+// toMake is the name a new key is made under: the profile's own
+// (ProfileKeyName) when the profile has a gate open, base (the device-wide
+// name) when it has none. When the recorded key is gone from the hardware, the
+// signer makes the new one under toMake and the record is replaced
+// (recordANewControllerKey).
+func controllerKeyNamesFor(base, platform, dataDir string) (open, toMake string) {
+	id := profileOf(dataDir)
+	if id == "" {
+		return base, base
 	}
-	return base
+	toMake = ProfileKeyName(base, theKeyScope(id, dataDir))
+	if rec, err := readControllerKeyRecord(dataDir); err == nil && rec.Platform == platform && rec.Name != "" {
+		return rec.Name, toMake
+	}
+	return toMake, toMake
 }
 
 // sealForTheGate is blob as it is to be written for the profile at dataDir: under
