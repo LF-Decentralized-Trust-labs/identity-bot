@@ -14,9 +14,11 @@ import 'support/kel_events.dart';
 import 'support/signing_with_seed.dart';
 import 'support/the_core.dart';
 
-// An invited owner's device signs the rotation an ownership ceremony prepared
-// only if it is exactly the one the device recorded the ceremony as, in either
-// stage, and returns its signature at the place the event gives it.
+// An owner's device signs the one rotation an ownership change prepared only
+// if it is exactly the one the device recorded the change as: the machine's
+// key, then every owner's key in the order the terms give, each owner's pair,
+// and the thresholds the rules make of them (ADR-087 Amendment 6). It returns
+// its signature at the place its own Identity Agent gives it.
 void main() {
   late KeyMath km;
   setUpAll(() async {
@@ -30,56 +32,46 @@ void main() {
 
   const aid = 'EBoxIdentity000000000000000000000000000000';
   const prior = 'EPrior00000000000000000000000000000000000';
-  final alice = id('alice'), bob = id('bob');
+  final alice = id('alice'), bob = id('bob'), carol = id('carol');
 
-  Future<Map<String, CeremonyOwner>> owners({bool pq = false}) async => {
-        alice: CeremonyOwner(keyOf('alice0'), [
-          await km.nextKeyDigest(keyOf('alice1')),
-          if (pq) id('alicepq')
-        ],
-            nextKey: keyOf('alice1'),
-            after: [await km.nextKeyDigest(keyOf('alice2'))]),
-        bob: CeremonyOwner(keyOf('bob0'), [
-          await km.nextKeyDigest(keyOf('bob1')),
-          if (pq) id('bobpq')
-        ],
-            nextKey: keyOf('bob1'),
-            after: [await km.nextKeyDigest(keyOf('bob2'))]),
-      };
+  // Alice was named before and reveals her committed key; Bob is brought in;
+  // Carol, where present, is carried forward as the log lists her.
+  List<CeremonyOwner> owners({bool withCarol = false}) => [
+        CeremonyOwner(aid: alice, key: keyOf('alice1'), next: [id('alicen'), id('alicepq')], existing: true),
+        CeremonyOwner(aid: bob, key: keyOf('bob0'), next: [id('bobn'), id('bobpq')]),
+        if (withCarol)
+          CeremonyOwner(aid: carol, key: keyOf('carol0'), next: [id('caroln'), id('carolpq')], existing: true, carried: true),
+      ];
 
-  Future<ExpectedEvent> expectedAs(String me, CeremonyStage stage,
-      {bool pq = false}) async =>
+  ExpectedEvent expectedAs(String me,
+          {bool handOver = false, int threshold = 2, bool withCarol = false}) =>
       ExpectedEvent.asAnOwnerInACeremony(
-          stage: stage,
-          handOver: true,
+          handOver: handOver,
           aid: aid,
-          sn: stage == CeremonyStage.first ? 1 : 2,
+          sn: 1,
           prior: prior,
-          ownKey: keyOf('box1'),
-          owners: await owners(pq: pq),
+          machineKey: handOver ? '' : keyOf('box1'),
+          owners: owners(withCarol: withCarol),
           me: me,
-          threshold: 2);
+          threshold: threshold);
 
   // The rotation the core prepares, built the way its code builds it.
-  Future<Map<String, Object?>> rotation(CeremonyStage stage,
-      {bool pq = false, List<String>? k}) async {
-    final o = await owners(pq: pq);
-    final first = stage == CeremonyStage.first;
-    final groups = first
-        ? [o[alice]!.next, o[bob]!.next]
-        : [o[alice]!.after, o[bob]!.after];
+  Map<String, Object?> rotation(
+      {bool handOver = false, int threshold = 2, bool withCarol = false, Object? kt, List<String>? k}) {
+    final o = owners(withCarol: withCarol);
+    final groups = [for (final x in o) x.next];
     return {
       't': 'rot',
       'd': '',
       'i': aid,
-      's': first ? '1' : '2',
+      's': '1',
       'p': prior,
-      'kt': first ? '3' : '2',
-      'k': k ??
-          (first
-              ? [keyOf('box1'), o[alice]!.key, o[bob]!.key]
-              : [o[alice]!.nextKey, o[bob]!.nextKey]),
-      'nt': ceremonyNextThreshold(2, groups),
+      'kt': kt ??
+          (handOver
+              ? (withCarol ? [for (final x in o) x.carried ? '0' : '1/$threshold'] : '$threshold')
+              : ['1', for (final _ in o) '0']),
+      'k': k ?? [if (!handOver) keyOf('box1'), for (final x in o) x.key],
+      'nt': ceremonyNextThreshold(threshold, groups),
       'n': [for (final g in groups) ...g],
       'bt': '0',
       'br': [],
@@ -88,11 +80,22 @@ void main() {
     };
   }
 
-  test('the first rotation, with and without post-quantum digests, is the one expected', () async {
-    for (final pq in [false, true]) {
-      await (await expectedAs(alice, CeremonyStage.first, pq: pq))
-          .requireIn(km, saidified(await rotation(CeremonyStage.first, pq: pq)));
+  test('the rotation is the one expected, as every owner taking part, kept or handed over', () async {
+    for (final handOver in [false, true]) {
+      for (final me in [alice, bob]) {
+        await expectedAs(me, handOver: handOver).requireIn(km, saidified(rotation(handOver: handOver)));
+      }
     }
+  });
+
+  test('a hand-over that carries an owner forward gives each owner taking part a share', () async {
+    final e = expectedAs(alice, handOver: true, withCarol: true);
+    await e.requireIn(km, saidified(rotation(handOver: true, withCarol: true)));
+    // The count form would let one owner's key reach a threshold of two
+    // alongside a carried key nobody revealed.
+    await expectLater(
+        e.requireIn(km, saidified(rotation(handOver: true, withCarol: true, kt: '2'))),
+        throwsA(isA<NotTheEventExpected>()));
   });
 
   test('a threshold that counts owners when each commits once and shares when it commits twice', () {
@@ -102,6 +105,8 @@ void main() {
       ['1', '1'],
       ['1', '1']
     ]);
+    // One owner: one clause, written flat as KERI writes it.
+    expect(ceremonyNextThreshold(1, [['a', 'p']]), ['1', '1']);
     // Any two of three: each owner a nested clause worth a half.
     expect(ceremonyNextThreshold(2, [['a', 'p'], ['b', 'q'], ['c', 'r']]), [
       {'1/2': ['1', '1']},
@@ -110,125 +115,62 @@ void main() {
     ]);
   });
 
-  test('each owner signs at the place the event gives it', () async {
-    final a1 = await expectedAs(alice, CeremonyStage.first);
-    final b1 = await expectedAs(bob, CeremonyStage.first);
-    expect([a1.place!.index, a1.place!.currentOnly], [1, true]);
-    expect([b1.place!.index, b1.place!.currentOnly], [2, true]);
-    // In the second rotation an owner opens its own digest of the first.
-    final a2 = await expectedAs(alice, CeremonyStage.second);
-    final b2 = await expectedAs(bob, CeremonyStage.second);
-    expect([a2.place!.index, a2.place!.ondex, a2.place!.currentOnly], [0, 0, false]);
-    expect([b2.place!.index, b2.place!.ondex, b2.place!.currentOnly], [1, 1, false]);
-    final pa = await expectedAs(alice, CeremonyStage.second, pq: true);
-    final pb = await expectedAs(bob, CeremonyStage.second, pq: true);
-    expect([pa.place!.ondex, pb.place!.ondex], [0, 2]);
+  test('each owner signs at its own place in k: one named before reveals, one brought in signs current-only', () {
+    final a = expectedAs(alice), b = expectedAs(bob);
+    expect([a.place!.index, a.place!.currentOnly], [1, false]);
+    expect([b.place!.index, b.place!.currentOnly], [2, true]);
+    final ha = expectedAs(alice, handOver: true);
+    expect(ha.place!.index, 0);
   });
 
-  final refused = <String, Future<Map<String, Object?>> Function()>{
-    'a key of the core\'s own in place of an owner\'s': () async =>
-        rotation(CeremonyStage.first, k: [keyOf('box1'), keyOf('mallory'), keyOf('bob0')]),
-    'the owners\' keys the wrong way round': () async =>
-        rotation(CeremonyStage.first, k: [keyOf('box1'), keyOf('bob0'), keyOf('alice0')]),
-    'the box key left in the next keys': () async => {
-          ...await rotation(CeremonyStage.first),
-          'n': [id('boxnext'), ...(await rotation(CeremonyStage.first))['n'] as List],
-        },
-    'a threshold nobody agreed': () async =>
-        {...await rotation(CeremonyStage.first), 'nt': '1'},
-    'a seal nobody agreed': () async => {
-          ...await rotation(CeremonyStage.first),
+  test('is not expected where the terms break the rules', () {
+    for (final (why, build) in <(String, ExpectedEvent Function())>[
+      ('a threshold above the owners', () => expectedAs(alice, threshold: 3)),
+      ('a threshold of none', () => expectedAs(alice, threshold: 0)),
+      ('a carried owner asked to sign', () => expectedAs(carol, withCarol: true)),
+      ('somebody the terms do not name', () => expectedAs(id('mallory'))),
+      ('a hand-over to fewer owners than its threshold',
+          () => expectedAs(alice, handOver: true, threshold: 3, withCarol: true)),
+      ('an owner with no pair', () => ExpectedEvent.asAnOwnerInACeremony(
+          handOver: false, aid: aid, sn: 1, prior: prior, machineKey: keyOf('box1'),
+          owners: [CeremonyOwner(aid: alice, key: keyOf('alice1'), next: [id('alicen')], existing: true)],
+          me: alice, threshold: 1)),
+      ('one pair counted twice', () => ExpectedEvent.asAnOwnerInACeremony(
+          handOver: false, aid: aid, sn: 1, prior: prior, machineKey: keyOf('box1'),
+          owners: [
+            CeremonyOwner(aid: alice, key: keyOf('alice1'), next: [id('alicen'), id('alicepq')], existing: true),
+            CeremonyOwner(aid: bob, key: keyOf('bob0'), next: [id('alicen'), id('bobpq')]),
+          ],
+          me: alice, threshold: 1)),
+    ]) {
+      expect(build, throwsA(isA<ArgumentError>()), reason: why);
+    }
+  });
+
+  final refused = <String, Map<String, Object?> Function()>{
+    'a key of the core\'s own in place of an owner\'s': () =>
+        rotation(k: [keyOf('box1'), keyOf('alice1'), keyOf('mallory')]),
+    'the owners\' keys the wrong way round': () =>
+        rotation(k: [keyOf('box1'), keyOf('bob0'), keyOf('alice1')]),
+    'the machine\'s key left out': () => rotation(k: [keyOf('alice1'), keyOf('bob0')]),
+    'the machine\'s key among the next keys': () =>
+        {...rotation(), 'n': [id('boxnext'), ...rotation()['n'] as List]},
+    'a threshold nobody agreed': () => {...rotation(), 'nt': '1'},
+    'the machine given no signing weight': () => {...rotation(), 'kt': ['0', '1', '0']},
+    'a seal nobody agreed': () => {
+          ...rotation(),
           'a': [{'i': id('mallory'), 's': '0', 'd': id('mallory')}]
         },
   };
   refused.forEach((why, build) {
-    test('a first rotation with $why is not signed', () async {
-      await expectLater(
-          (await expectedAs(alice, CeremonyStage.first)).requireIn(km, saidified(await build())),
+    test('a rotation with $why is not signed', () async {
+      await expectLater(expectedAs(alice).requireIn(km, saidified(build())),
           throwsA(isA<NotTheEventExpected>()));
-    });
-  });
-
-  test('the second rotation is signed alone by the owners, and a core that keeps its key in it is refused', () async {
-    final e = await expectedAs(bob, CeremonyStage.second);
-    await e.requireIn(km, saidified(await rotation(CeremonyStage.second)));
-    await expectLater(
-        e.requireIn(km, saidified(await rotation(CeremonyStage.second, k: [keyOf('box2'), keyOf('alice1'), keyOf('bob1')]))),
-        throwsA(isA<NotTheEventExpected>()));
-  });
-
-  group('a ceremony that keeps the box\'s key', () {
-    // The box's own share commits its classical digest and its post-quantum one.
-    final ownDigests = [id('boxclassic'), id('boxpq')];
-
-    Future<ExpectedEvent> keeping(List<String>? own) async =>
-        ExpectedEvent.asAnOwnerInACeremony(
-            stage: CeremonyStage.first,
-            handOver: false,
-            aid: aid,
-            sn: 1,
-            prior: prior,
-            ownKey: keyOf('box1'),
-            ownNextDigests: own,
-            owners: await owners(pq: true),
-            me: alice,
-            threshold: 3);
-
-    Future<Map<String, Object?>> kept(List<String> own) async {
-      final o = await owners(pq: true);
-      final groups = [own, o[alice]!.next, o[bob]!.next];
-      return {
-        't': 'rot', 'd': '', 'i': aid, 's': '1', 'p': prior,
-        'kt': '3',
-        'k': [keyOf('box1'), o[alice]!.key, o[bob]!.key],
-        'nt': ceremonyNextThreshold(3, groups),
-        'n': [for (final g in groups) ...g],
-        'bt': '0', 'br': [], 'ba': [], 'a': [],
-      };
-    }
-
-    test('is signed when n carries both of the box\'s digests, then the owners\'', () async {
-      await (await keeping(ownDigests)).requireIn(km, saidified(await kept(ownDigests)));
-    });
-
-    test('is not expected from badly formed own digests: three, a repeat, or one an owner already holds', () async {
-      final bobsDigest = (await owners(pq: true))[bob]!.next.first;
-      for (final bad in [
-        [id('boxclassic'), id('boxpq'), id('boxextra')],
-        [id('boxclassic'), id('boxclassic')],
-        [id('boxclassic'), bobsDigest],
-      ]) {
-        expect(() => keeping(bad), throwsA(isA<ArgumentError>()));
-      }
-    });
-
-    test('is not signed when the core drops the box\'s post-quantum digest', () async {
-      await expectLater(
-          (await keeping(ownDigests)).requireIn(km, saidified(await kept([ownDigests[0]]))),
-          throwsA(isA<NotTheEventExpected>()));
-    });
-
-    test('is not signed when the core swaps in a post-quantum digest the terms did not name', () async {
-      await expectLater(
-          (await keeping(ownDigests))
-              .requireIn(km, saidified(await kept([ownDigests[0], id('mallorypq')]))),
-          throwsA(isA<NotTheEventExpected>()));
-    });
-
-    test('cannot be expected with no digest for the box at all', () async {
-      await expectLater(keeping(null), throwsA(isA<ArgumentError>()));
-      await expectLater(keeping(const []), throwsA(isA<ArgumentError>()));
-    });
-
-    test('each owner still signs at its own place after the box\'s two digests', () async {
-      final e = await keeping(ownDigests);
-      expect([e.place!.index, e.place!.currentOnly], [1, true]);
     });
   });
 
   group('the step a device takes', () {
-    Future<(MockClient, List<http.Request>)> core(Map<String, Object?> fields,
-        {String stage = 'rot1'}) async {
+    Future<(MockClient, List<http.Request>)> core(Map<String, Object?> fields) async {
       final raw = saidified(fields);
       final said = (jsonDecode(utf8.decode(raw)) as Map)['d'];
       final seen = <http.Request>[];
@@ -237,48 +179,47 @@ void main() {
           seen.add(r);
           if (r.method == 'GET') {
             return http.Response(
-                jsonEncode({'stage': stage, 'raw_b64': base64Encode(raw), 'd': said}), 200);
+                jsonEncode({'stage': 'rot1', 'raw_b64': base64Encode(raw), 'd': said}), 200);
           }
-          return http.Response(jsonEncode({'status': 'recorded', 'next_stage': 'rot2'}), 201);
+          return http.Response(jsonEncode({'status': 'recorded', 'applied': true}), 201);
         }),
         seen
       );
     }
 
     test('signs what it agreed to and sends its signature with the event\'s digest', () async {
-      final (client, seen) = await core(await rotation(CeremonyStage.first));
+      final (client, seen) = await core(rotation());
       final out = await signTheCeremonyRotation(client, 'http://core', token: 'tok',
           stage: CeremonyStage.first,
-          sign: signingWithSeed(seedOf('alice0')),
+          sign: signingWithSeed(seedOf('alice1'), index: 1, ondex: 0),
           km: km,
-          expected: await expectedAs(alice, CeremonyStage.first));
-      expect(out.nextStage, 'rot2');
+          expected: expectedAs(alice));
+      expect(out.applied, isTrue);
       final sent = jsonDecode(seen.last.body) as Map;
       expect((sent['sigs'] as List).length, 1);
       expect(sent['d'], isNotEmpty);
     });
 
     test('signs nothing, and sends nothing, for a rotation it did not agree to', () async {
-      final (client, seen) = await core(
-          await rotation(CeremonyStage.first, k: [keyOf('box1'), keyOf('mallory'), keyOf('bob0')]));
+      final (client, seen) = await core(rotation(k: [keyOf('box1'), keyOf('mallory'), keyOf('bob0')]));
       await expectLater(
           signTheCeremonyRotation(client, 'http://core', token: 'tok',
               stage: CeremonyStage.first,
-              sign: signingWithSeed(seedOf('alice0')),
+              sign: signingWithSeed(seedOf('alice1')),
               km: km,
-              expected: await expectedAs(alice, CeremonyStage.first)),
+              expected: expectedAs(alice)),
           throwsA(isA<CeremonyEventRefused>()));
       expect(seen.where((r) => r.method == 'POST'), isEmpty);
     });
 
-    test('does not sign the second rotation when the core offers the first', () async {
-      final (client, seen) = await core(await rotation(CeremonyStage.first));
+    test('sends nothing when its own Identity Agent places its key elsewhere than the terms', () async {
+      final (client, seen) = await core(rotation());
       await expectLater(
           signTheCeremonyRotation(client, 'http://core', token: 'tok',
-              stage: CeremonyStage.second,
-              sign: signingWithSeed(seedOf('alice1')),
+              stage: CeremonyStage.first,
+              sign: signingWithSeed(seedOf('alice1'), index: 2),
               km: km,
-              expected: await expectedAs(alice, CeremonyStage.second)),
+              expected: expectedAs(alice)),
           throwsA(isA<CeremonyEventRefused>()));
       expect(seen.where((r) => r.method == 'POST'), isEmpty);
     });

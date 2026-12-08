@@ -1544,6 +1544,47 @@ CREATE TABLE IF NOT EXISTS key_draws (
     drawn_at TEXT NOT NULL
 );
 `},
+	{
+		Version:     71,
+		Description: "Mark a machine whose identity's witnessed log no longer lists its key",
+		SQL: `
+-- ADR-087 Amendment 6, rule 10. A machine whose owners named another machine
+-- key, or none, stops signing as the organisation. no_longer_listed holds the
+-- digest of the witnessed establishment event that lists none of its keys, and
+-- is emptied once the witnessed log lists one of them again.
+ALTER TABLE identity ADD COLUMN no_longer_listed TEXT NOT NULL DEFAULT '';
+`},
+	{
+		Version:     72,
+		Description: "An owner's device keeps the one rotation of an organisation it signed from each establishment event",
+		SQL: `
+-- ADR-087 Amendment 6, rule 6. One row per owner identity on this device and
+-- rotation of an organisation it signed, under the newest establishment event
+-- of the log the rotation follows (est_seq_num, est_digest): the one whose
+-- next threshold it meets. A rotation can follow that event at two places
+-- (after the end of the log, or straight after the event), so the place
+-- (seq_num, prior_digest) is kept as data. A different rotation from an
+-- establishment event with a row is never signed, whichever request asks,
+-- until the person confirms that the earlier one, past its bound and held by
+-- no witness, is abandoned: abandoned_at then records when, and that rotation
+-- is never signed again. Rows are kept for good.
+CREATE TABLE IF NOT EXISTS owner_rotation_signatures (
+    organisation_aid TEXT NOT NULL,
+    est_seq_num      INTEGER NOT NULL,
+    est_digest       TEXT NOT NULL,
+    seq_num          INTEGER NOT NULL,
+    prior_digest     TEXT NOT NULL,
+    owner_aid        TEXT NOT NULL,
+    digest           TEXT NOT NULL,
+    generation       INTEGER NOT NULL,
+    key_index        INTEGER NOT NULL,
+    ondex            INTEGER NOT NULL,
+    current_only     INTEGER NOT NULL DEFAULT 0,
+    signed_at        TEXT NOT NULL,
+    abandoned_at     TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (organisation_aid, est_digest, owner_aid, digest)
+);
+`},
 }
 
 // execMigration runs a migration's SQL. A migration that is one ALTER TABLE ... ADD

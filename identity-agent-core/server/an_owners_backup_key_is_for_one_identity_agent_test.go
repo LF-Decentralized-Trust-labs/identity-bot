@@ -32,12 +32,19 @@ func ownerFromThePhrase(t *testing.T) (*CoreServer, []byte) {
 func foundedBy(t *testing.T, owner *CoreServer) (*foundingMachine, store.FoundingAttempt) {
 	t.Helper()
 	m := aFoundingMachine(t)
+	return m, foundedFrom(t, owner, m)
+}
+
+// foundedFrom founds m from owner's device through the real routes: the one
+// way a test founds a machine (ADR-087 Amendment 6, rule 11).
+func foundedFrom(t *testing.T, owner *CoreServer, m *foundingMachine) store.FoundingAttempt {
+	t.Helper()
 	code := m.offeredFromItsScreen(t)
 	rec, a := adopt(t, owner, m.srv.URL, code, "")
 	if rec.Code != http.StatusOK || a.State != store.AttemptFounded {
 		t.Fatalf("the founding did not complete: %d %s", rec.Code, rec.Body.String())
 	}
-	return m, a
+	return a
 }
 
 // The key a machine records is the one for the owner identity its owner seal

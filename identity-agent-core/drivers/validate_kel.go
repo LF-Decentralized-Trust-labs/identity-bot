@@ -43,12 +43,14 @@ type ValidateKELInput struct {
 	AID string
 	// RawEvents are the canonical bytes of each event, in order.
 	RawEvents [][]byte
-	// CesrSignatures are the controller signatures, parallel to RawEvents.
+	// Signatures are each event's controller signatures, parallel to
+	// RawEvents: every one the event carries, since an identity with more than
+	// one key signs with as many of them as its signing threshold asks for.
 	//
 	// Optional and may be sparse: an empty entry means no signature was
 	// supplied for that event, which is reported rather than treated as a
-	// failure. A log fetched from a stranger often arrives without them.
-	CesrSignatures []string
+	// failure. A log fetched over an introduction often arrives without them.
+	Signatures [][]string
 	// Receipts are the witness receipts held for these events, keyed by the
 	// event's identifier.
 	//
@@ -130,7 +132,10 @@ func ValidateKELFromBytes(in ValidateKELInput) (*DriverValidateKELResponse, erro
 
 	var problems []string
 	unsigned := 0
-	current := ""
+	var (
+		keys      []string
+		threshold json.RawMessage
+	)
 	// Each event's signature as KERI carries it, for the log verifier below.
 	signed := make([][]byte, 0, len(in.RawEvents))
 
@@ -141,37 +146,36 @@ func ValidateKELFromBytes(in ValidateKELInput) (*DriverValidateKELResponse, erro
 			continue
 		}
 
-		// The result names one current key, and every caller verifies what
-		// the identity signs later against that one key. A multi-key
-		// identity's log can have its thresholds judged (keri-go does, below),
-		// but reporting one member's key as the identity's would let that
-		// member sign for all of them afterwards under kt "2". So a multi-key
-		// identity is refused here until the result carries the whole key set
-		// and its threshold.
-		if ev.Establishment() && len(ev.Keys) > 1 {
-			problems = append(problems, fmt.Sprintf(
-				"event %d declares %d keys; this check reports one current key, so a "+
-					"multi-key identity is not taken as verified", i, len(ev.Keys)))
-			continue
-		}
-		if ev.Establishment() && len(ev.Keys) > 0 {
-			current = ev.Keys[0]
+		// The key state in force: the keys and the signing threshold the last
+		// establishment event put there. The threshold is read from the event's
+		// own bytes, as keri-go judges it, so the report and the verdict below
+		// cannot disagree about it.
+		if ev.Establishment() {
+			kt, err := signingThresholdOf(raw)
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("event %d: %v", i, err))
+				continue
+			}
+			keys, threshold = append([]string(nil), ev.Keys...), kt
 		}
 
-		sig := ""
-		if i < len(in.CesrSignatures) {
-			sig = in.CesrSignatures[i]
+		var sigs []string
+		if i < len(in.Signatures) {
+			sigs = in.Signatures[i]
 		}
-		if sig == "" {
-			unsigned++
-			continue
-		}
-		at, err := ReadControllerSignature(sig)
+		// An unindexed signature names no key, so it is read as the first
+		// key's only where the key state has one key; with several it is
+		// refused rather than guessed at.
+		indexed, err := IndexedSignatures(sigs, max(len(keys), 1))
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("event %d: %v", i, err))
 			continue
 		}
-		m, err := SignedMessage(raw, []string{at.QB64})
+		if len(indexed) == 0 {
+			unsigned++
+			continue
+		}
+		m, err := SignedMessage(raw, indexed)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("event %d: %v", i, err))
 			continue
@@ -199,8 +203,8 @@ func ValidateKELFromBytes(in ValidateKELInput) (*DriverValidateKELResponse, erro
 		// key state to judge anything against, so nothing after it is judged;
 		// the log is reported unverified, as it is.
 		signedFirst := 0
-		for signedFirst < len(in.RawEvents) && signedFirst < len(in.CesrSignatures) &&
-			in.CesrSignatures[signedFirst] != "" {
+		for signedFirst < len(signed) && signedFirst < len(in.Signatures) &&
+			hasASignature(in.Signatures[signedFirst]) {
 			signedFirst++
 		}
 		if signedFirst > 0 {
@@ -236,7 +240,11 @@ func ValidateKELFromBytes(in ValidateKELInput) (*DriverValidateKELResponse, erro
 	}
 
 	out.EventsValidated = len(in.RawEvents)
-	out.CurrentPublicKey = current
+	out.CurrentKeys = keys
+	out.SigningThreshold = threshold
+	// The one key that speaks for the identity alone, when there is one;
+	// empty otherwise, and the caller that needs one asks SigningKey why.
+	out.CurrentPublicKey, _ = TheSigningKey(keys, threshold)
 	out.ValidationErrors = problems
 	out.EventsUnsigned = unsigned
 
@@ -400,9 +408,8 @@ func ValidateKELInputFromRecords(aid string, records []map[string]interface{}) (
 		if err != nil {
 			return ValidateKELInput{AID: aid}, false
 		}
-		sig, _ := rec["cesr_signature"].(string)
 		in.RawEvents = append(in.RawEvents, raw)
-		in.CesrSignatures = append(in.CesrSignatures, sig)
+		in.Signatures = append(in.Signatures, RecordSignatures(rec))
 	}
 	return in, true
 }

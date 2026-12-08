@@ -90,7 +90,8 @@ func ResolveOobiWith(client HTTPClient, oobiURL string) (*drivers.DriverResolveO
 		PublicKey    string                   `json:"public_key"`
 		KEL          []map[string]interface{} `json:"kel"`
 		RawEventsB64 []string                 `json:"raw_events_b64"`
-		// CesrSignatures[i] is the controller's signature over RawEventsB64[i].
+		// CesrSignatures[i] is the controller's signatures over RawEventsB64[i]:
+		// one signature, or every one as a counted group (drivers.OneEntryForAnEvent).
 		//
 		// What turns a readable log into an authenticated one. An introduction
 		// served without these describes a key state that nobody has been shown
@@ -131,8 +132,19 @@ func ResolveOobiWith(client HTTPClient, oobiURL string) (*drivers.DriverResolveO
 	// recovered, and only when there is one per event: a short list would line
 	// signatures up against the wrong events, and every one of them would fail
 	// to verify for a reason that has nothing to do with the log.
+	// An entry holds every signature of its event (one counted group where
+	// several keys signed). A record's own list is kept where it holds more.
 	if ok && len(doc.CesrSignatures) == len(in.RawEvents) {
-		in.CesrSignatures = doc.CesrSignatures
+		served := drivers.SignaturesOfEntries(doc.CesrSignatures)
+		if len(in.Signatures) != len(served) {
+			in.Signatures = served
+		} else {
+			for i := range served {
+				if len(in.Signatures[i]) < len(served[i]) {
+					in.Signatures[i] = served[i]
+				}
+			}
+		}
 	}
 	if ok && len(doc.Receipts) > 0 {
 		in.Receipts = drivers.WitnessReceiptsFromWire(doc.Receipts)

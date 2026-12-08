@@ -46,7 +46,7 @@ func TestARestoreThatGoesLiveRefusesSomeKeyStates(t *testing.T) {
 			records = append(records, recordOf(t, ev))
 		}
 		got := ""
-		if rr := whatARestoreThatGoesLiveRefuses(records, c.tip); rr != nil {
+		if rr := whatARestoreThatGoesLiveRefuses(records, c.tip, "Eapprover"); rr != nil {
 			got = rr.Code
 		}
 		if got != c.want {

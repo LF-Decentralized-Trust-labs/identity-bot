@@ -76,10 +76,8 @@ func (s *CoreServer) takeTheWitnessedLog(aid string, held []store.EventRecord, i
 	if err != nil || out.noWitnesses {
 		return out, err
 	}
-	for _, rec := range out.beyond {
-		if ev := eventOf(rec); ev.establishment() && carriesAnOwnerSeal(ev) {
-			return nil, &recovery.ErrOwnershipChangedSinceBackup{At: ev.sn(), Digest: witness.EventDigestOf(rec)}
-		}
+	if at, ok := theOwnersChangeBeyond(ownLogForVerification(held), out.beyond); ok {
+		return nil, &recovery.ErrOwnershipChangedSinceBackup{At: eventOf(out.beyond[at]).sn(), Digest: witness.EventDigestOf(out.beyond[at])}
 	}
 	if len(seeds) > 0 && identity != nil {
 		if err := s.keysAreThisSeeds(identity, out.beyond, seeds); err != nil {
@@ -301,23 +299,32 @@ func nextEstablishment(current []map[string]interface{}, copies map[string][]map
 	return at, holders, from
 }
 
-// carriesAnOwnerSeal is whether an establishment event names owners: an event
-// seal ({i, s, d}) in its anchors is read as an owner seal in an establishment
-// event of an identity (ADR-032, ADR-087 decision 1).
-func carriesAnOwnerSeal(ev keyEvent) bool {
-	for _, a := range ev.A {
-		var seal map[string]interface{}
-		if json.Unmarshal(a, &seal) != nil {
-			continue
-		}
-		_, i := seal["i"]
-		_, sn := seal["s"]
-		_, d := seal["d"]
-		if i && sn && d && len(seal) == 3 {
-			return true
+// theOwnersChangeBeyond is the place in beyond of the first establishment
+// event that names owners other than those the log before it names, in the
+// same order. Every establishment event of an organisation names its owners
+// again (ADR-087 Amendment 6, rule 7), so naming the same ones is no change.
+// A log that names no owners and an event that names some is a change too.
+func theOwnersChangeBeyond(before, beyond []map[string]interface{}) (int, bool) {
+	fieldsOf := func(rec map[string]interface{}) map[string]interface{} {
+		var fields map[string]interface{}
+		_ = json.Unmarshal([]byte(eventOf(rec).raw), &fields)
+		return fields
+	}
+	var kel []map[string]interface{}
+	for _, rec := range before {
+		kel = append(kel, fieldsOf(rec))
+	}
+	owners, err := drivers.OwnersFromKEL(kel)
+	if err != nil {
+		owners = nil
+	}
+	for i, rec := range beyond {
+		named, found, err := drivers.OwnerSetFromEvent(fieldsOf(rec))
+		if err != nil || (found && !slices.Equal(named, owners)) {
+			return i, true
 		}
 	}
-	return false
+	return 0, false
 }
 
 // witnessThresholdOfRecords is witnessThresholdOfHeld for verified records.
@@ -342,6 +349,13 @@ func witnessThresholdOfRecords(records []map[string]interface{}) int {
 // whose key none of seeds derives at its generation: the identity's next
 // generation after the one held, then the next. The derivation is the
 // signer's own (identitySigningSeedFrom).
+//
+// An organisation's owners change its keys (ADR-087 Amendment 6): a rotation
+// that names its owners may keep the machine's key in force (a ceremony), so
+// the generation held is tried before the next one, and one that lists no key
+// this seed makes was made by the owners, who moved the keys away from this
+// seed (a hand-over, or another machine named). That is keys moved, not
+// duplicity: the verified log holds it only with the owners' signatures.
 func (s *CoreServer) keysAreThisSeeds(identity *store.IdentityState, beyond []map[string]interface{}, seeds [][]byte) error {
 	gen := identity.KeyGeneration
 	// handedOverAt is the place of a rotation beyond the backup that named the
@@ -353,17 +367,39 @@ func (s *CoreServer) keysAreThisSeeds(identity *store.IdentityState, beyond []ma
 		if !ev.establishment() {
 			continue
 		}
-		gen++
+		byOwners := eventNamesOwners(ev.raw)
 		// The identity's own key path, its founding salt included: a key
 		// derived at its index without the salt is not one it holds.
-		at := store.IdentityState{DerivationIndex: identity.DerivationIndex, FoundingSalt: identity.FoundingSalt,
-			KeyGeneration: gen, PublicKey: ev.key()}
 		ours := false
-		for _, seed := range seeds {
-			if seedMakesKey(&at, seed) {
-				ours = true
+		tries := []int{gen + 1}
+		if byOwners {
+			tries = []int{gen, gen + 1}
+		}
+		for _, g := range tries {
+			at := store.IdentityState{DerivationIndex: identity.DerivationIndex, FoundingSalt: identity.FoundingSalt,
+				KeyGeneration: g, PublicKey: ev.placeZeroKey()}
+			for _, seed := range seeds {
+				if seedMakesKey(&at, seed) {
+					ours = true
+					break
+				}
+			}
+			// Or this machine's own new key, from a restore of this
+			// archive begun before: through the salt it made.
+			if !ours && g == identity.KeyGeneration+1 {
+				ours = s.theRestoredSaltMakesWith(identity, ev.placeZeroKey(), seeds)
+			}
+			if ours {
+				gen = g
 				break
 			}
+		}
+		if !ours {
+			gen++
+		}
+		if !ours && byOwners {
+			// The owners listed no key of this seed's: they moved the keys.
+			return &recovery.ErrKeysMovedSinceBackup{At: ev.sn()}
 		}
 		if ours {
 			// The post-quantum key the seed committed beside its classical
@@ -389,6 +425,17 @@ func (s *CoreServer) keysAreThisSeeds(identity *store.IdentityState, beyond []ma
 		}
 	}
 	return nil
+}
+
+// eventNamesOwners reports whether the event raw names at least one owner by
+// an owner seal: an organisation's rotation by its owners.
+func eventNamesOwners(raw string) bool {
+	var fields map[string]interface{}
+	if json.Unmarshal([]byte(raw), &fields) != nil {
+		return false
+	}
+	owners, found, err := drivers.OwnerSetFromEvent(fields)
+	return err == nil && found && len(owners) > 0
 }
 
 // checkTheWitnessedLogBeforeARestore is takeTheWitnessedLog before anything
@@ -445,8 +492,12 @@ func (s *CoreServer) adoptTheWitnessedLog(aid string) (*recovery.BeyondBackup, e
 			record.CesrSignature = sigs[0]
 		}
 		if ev.establishment() {
-			record.PublicKey, record.NextKeyDigest = ev.key(), ev.nextDigest()
-			identity.KeyGeneration++
+			record.PublicKey, record.NextKeyDigest = ev.signingKey(), ev.nextDigest()
+			// A key this machine made through its own salt moves the
+			// record to that salt as well.
+			if !s.moveToTheRestoredSalt(identity, record.PublicKey) {
+				identity.KeyGeneration++
+			}
 			identity.PublicKey, identity.NextKeyDigest = record.PublicKey, record.NextKeyDigest
 		}
 		if err := s.DataStore.SaveEvent(record); err != nil {
@@ -595,11 +646,21 @@ func (e keyEvent) establishment() bool {
 	return e.T == "icp" || e.T == "rot" || e.T == "dip" || e.T == "drt"
 }
 
-func (e keyEvent) key() string {
+// placeZeroKey is the key the event lists first. It is read by place on
+// purpose, as the place this machine's own key takes whenever an
+// organisation's log lists it (ADR-087 Amendment 6), to ask whether a seed
+// makes it. It is never stored or served as the identity's key: signingKey is.
+func (e keyEvent) placeZeroKey() string {
 	if len(e.K) == 0 {
 		return ""
 	}
 	return e.K[0]
+}
+
+// signingKey is the key that signs for the identity by this event's keys and
+// threshold, or empty where no one key does (after a hand-over).
+func (e keyEvent) signingKey() string {
+	return drivers.SigningKeyOfRaw([]byte(e.raw))
 }
 
 // nextDigest is the classical next-key commitment: n's first digest. ADR-061

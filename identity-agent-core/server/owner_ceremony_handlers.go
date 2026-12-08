@@ -7,13 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
 	"identity-agent-core/asset"
 	"identity-agent-core/iacrypto"
+	"identity-agent-core/internal/jsonreply"
 
 	"github.com/go-chi/chi/v5"
+	keri "github.com/grapeid/keri-go"
 )
 
 func (s *CoreServer) mountOwnerCeremonyRoutes(r chi.Router) {
@@ -75,31 +78,45 @@ func (s *CoreServer) handleGetCeremony(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleStartCeremony begins bringing new owners in.
+// handleStartCeremony begins a change of who owns the organisation: people
+// brought in, owners removed, the threshold changed, or the identity handed to
+// its owners.
 //
-// It mints one invite per person, each carrying the same signed offer the
-// founding-signer flow already uses — so what the agent renders is the
-// QR code that machinery already produces, and an incoming owner's agent
-// follows a path it already knows how to walk.
+// It mints one invite per owner who may take part, the owners named now
+// included, each carrying the same signed offer the founding-signer flow
+// already uses, so what the organisation's Identity Agent renders is the QR code that machinery
+// already produces, and every owner's device follows a path it already knows
+// how to walk.
+// refusedAsAHandOverCannotStartYet is the code of the answer refusing to
+// start a hand-over.
+const refusedAsAHandOverCannotStartYet = "a_hand_over_cannot_start_yet"
+
+// handOversAreBuilt is false in every build: a ceremony does not start a
+// hand-over, and an owner's device does not sign one (whatRule6RefusesOf),
+// until a handed-over organisation can rotate again through its owners'
+// devices. Only the tests of what a handed-over log does set it
+// (aHandOverMayStart).
+var handOversAreBuilt = false
+
 func (s *CoreServer) handleStartCeremony(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		// Invite names the people being brought in. Names are for the person
 		// running the ceremony to tell one QR code from another; nothing
 		// cryptographic depends on them.
 		Invite []string `json:"invite"`
-		// Threshold is how many owners must sign afterwards. Omitted means
-		// everybody, which is the safe reading of an unstated intention.
+		// Remove is owners named now that the rotation will no longer name.
+		Remove []string `json:"remove"`
+		// Threshold is how many of the resulting owners must act in the next
+		// rotation. Omitted means everybody, which is the safe reading of an
+		// unstated intention.
 		Threshold int `json:"threshold"`
-		// The identity's own rotation keys, from the device that holds its seed.
-		// Required, because a rotation must carry a key the previous event
-		// committed to — an identity cannot be rotated by anybody who cannot
-		// produce it.
-		OwnPublicKey     string `json:"own_public_key"`
-		OwnNextPublicKey string `json:"own_next_public_key"`
-		// HandOver ends the ceremony with the identity's own key out of
-		// control: see OwnerCeremony.HandOver. The threshold is then of the
-		// invited owners alone, and the identity's own next key is not used.
+		// HandOver ends the ceremony with no machine key listed: see
+		// OwnerCeremony.HandOver.
 		HandOver bool `json:"hand_over"`
+		// NewMachineKey lists the machine's key at its next generation: see
+		// OwnerCeremony.NewMachineKey. Asked alone, it changes nothing else,
+		// and the threshold stays the one in force.
+		NewMachineKey bool `json:"new_machine_key"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Bad request", err.Error())
@@ -112,9 +129,29 @@ func (s *CoreServer) handleStartCeremony(w http.ResponseWriter, r *http.Request)
 			names = append(names, strings.TrimSpace(n))
 		}
 	}
-	if len(names) == 0 {
-		writeError(w, http.StatusBadRequest, "Nobody to invite",
-			"name at least one person to bring in as an owner")
+	if len(names) == 0 && len(req.Remove) == 0 && req.Threshold == 0 && !req.HandOver && !req.NewMachineKey {
+		writeError(w, http.StatusBadRequest, "Nothing to change",
+			"name a person to bring in, an owner to remove, a threshold, a hand-over, or a new key for the machine")
+		return
+	}
+	// A HAND-OVER WAITS. After one, no device of this core makes or signs a
+	// rotation of the organisation, an interaction or a new machine key
+	// (ownersWhoNameTheMachinesKey refuses every ceremony, replacement and
+	// recovery from such a log), so the owners could change nothing more
+	// through their devices. It is refused until a handed-over organisation
+	// can rotate again through them (ADR-087 Amendment 6, "Limits"). The
+	// code that makes and reads a handed-over log stays: owners who sign
+	// outside these devices can still make one.
+	if req.HandOver && !handOversAreBuilt {
+		jsonreply.Write(w, http.StatusConflict, ErrorResponse{Error: "A hand-over cannot be started yet",
+			Details: "after a hand-over the owners' devices can neither sign for the organisation nor name a new machine key, " +
+				"so the organisation could change nothing more through them; keep the machine's key and change the owners instead",
+			Code: refusedAsAHandOverCannotStartYet})
+		return
+	}
+	if req.HandOver && req.NewMachineKey {
+		writeError(w, http.StatusBadRequest, "A hand-over lists no machine key",
+			"a hand-over names no key for the machine, so it cannot name a new one")
 		return
 	}
 
@@ -124,8 +161,8 @@ func (s *CoreServer) handleStartCeremony(w http.ResponseWriter, r *http.Request)
 			"an identity must exist before who controls it can change")
 		return
 	}
-	// Changing who owns it ends in a rotation, which is not made here where
-	// the identity's key is on another device.
+	// Changing who owns it ends in a rotation the machine signs, which is not
+	// done here where the identity's key is on another device.
 	if err := s.mayRotateHere(identity.AID); err != nil {
 		writeKeyNotHeldHere(w)
 		return
@@ -144,25 +181,71 @@ func (s *CoreServer) handleStartCeremony(w http.ResponseWriter, r *http.Request)
 			"only an identity founded with an owner can change who owns it")
 		return
 	}
-
-	// The keys the rotation puts in force (ceremonyRotation): this Identity
-	// Agent's own and each invited owner's, or the owners' alone in a
-	// hand-over. The existing owners are anchored, not given keys, so they are
-	// not counted: a threshold over them could never be met.
-	total := 1 + len(names)
-	if req.HandOver {
-		// Only the invited owners' keys control it afterwards.
-		total = len(names)
-	}
-	threshold := req.Threshold
-	if threshold <= 0 {
-		threshold = total
-	}
-	if threshold > total {
-		writeError(w, http.StatusBadRequest, "Impossible threshold",
-			fmt.Sprintf("%d signatures cannot be required of %d owners", threshold, total))
+	owners, newest, err := s.theOrganisationsOwnersNow(identity.AID)
+	if err != nil {
+		writeError(w, http.StatusConflict, "The owners cannot change this organisation", err.Error())
 		return
 	}
+
+	// Who is removed: owners named now, each once, and never all of them.
+	removed := map[string]bool{}
+	for _, aid := range req.Remove {
+		named := false
+		for _, o := range owners {
+			if o.AID == aid {
+				named = true
+			}
+		}
+		if !named || removed[aid] {
+			writeError(w, http.StatusBadRequest, "Not an owner to remove",
+				fmt.Sprintf("%s is not an owner this organisation names, or is named twice", aid))
+			return
+		}
+		removed[aid] = true
+	}
+
+	// The threshold is over the owners the rotation names: those who stay and
+	// those brought in. The machine is never a party to it.
+	total := len(owners) - len(removed) + len(names)
+	if total < 1 {
+		writeError(w, http.StatusBadRequest, "No owner would be left",
+			"an organisation is always owned: remove fewer owners, or bring somebody in")
+		return
+	}
+	threshold := req.Threshold
+	if threshold == 0 && len(names) == 0 && len(removed) == 0 {
+		// Nothing about the owners changes, so neither does how many of
+		// them must act.
+		if inForce, err := theOwnersThresholdInForce(rawJSON(newest["nt"]), len(owners)); err == nil {
+			threshold = inForce
+		}
+	}
+	if threshold == 0 {
+		threshold = total
+	}
+	if threshold < 1 || threshold > total {
+		writeError(w, http.StatusBadRequest, "Impossible threshold",
+			fmt.Sprintf("a threshold of %d cannot be met by %d owners: it is from 1 to the number of owners", threshold, total))
+		return
+	}
+
+	// The owners who stay must be able to meet the threshold the event before
+	// set: a removed owner's key is not listed, so their signature cannot
+	// count. Where they cannot, they lower the threshold together first.
+	priorNt := rawJSON(newest["nt"])
+	var staying []int
+	for j, o := range owners {
+		if !removed[o.AID] {
+			staying = append(staying, 2*j, 2*j+1)
+		}
+	}
+	if met, err := keri.SatisfiesThreshold(priorNt, staying); err != nil || !met {
+		writeError(w, http.StatusConflict, "The owners who stay cannot make this change",
+			"the owners who stay do not meet the threshold the organisation's keys now need; lower the threshold first, "+
+				"with every owner, then remove")
+		return
+	}
+	from, _ := newest["d"].(string)
 
 	ceremonyMu.Lock()
 	defer ceremonyMu.Unlock()
@@ -180,37 +263,39 @@ func (s *CoreServer) handleStartCeremony(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// The identity's own rotation keys. Supplied by the caller when the seed
-	// lives on their device; derived here when it lives on this one, which is
-	// the case for an identity running on hardware it does not own.
-	//
-	// Derived rather than remembered: only the DIGEST of the committed key is in
-	// the log, so the key itself has to be produced again from the index the
-	// identity recorded. Verified against that digest before anybody is invited,
-	// because discovering the derivation is wrong after collecting everybody's
-	// signatures would waste the one thing a ceremony spends — people's time and
-	// their willingness to do it again.
-	ownPublic, ownNext := req.OwnPublicKey, req.OwnNextPublicKey
-	if ownPublic == "" || ownNext == "" {
-		keys, kerr := s.ownRotationKeys()
-		if kerr != nil {
-			writeError(w, http.StatusConflict, "This identity cannot rotate its own key", kerr.Error())
+	c := &OwnerCeremony{
+		ID:                 genInviteToken(),
+		Threshold:          threshold,
+		HandOver:           req.HandOver,
+		NewMachineKey:      req.NewMachineKey,
+		From:               from,
+		PriorNextThreshold: priorNt,
+		Status:             ceremonyCollecting,
+		StartedAt:          time.Now().UTC(),
+	}
+	for aid := range removed {
+		c.Remove = append(c.Remove, aid)
+	}
+	sort.Strings(c.Remove)
+	ownerNames := s.verifiedOwnerNames(identity.AID, existing)
+	for j, o := range owners {
+		if removed[o.AID] {
+			continue
+		}
+		name := "the owner " + o.AID
+		if v, ok := ownerNames[o.AID]; ok && v.Name != "" {
+			name = v.Name
+		}
+		token, url, ierr := s.mintOwnerInvite(r, name, identity.AID, c.ID)
+		if ierr != nil {
+			writeError(w, http.StatusInternalServerError, "Could not mint an invite", ierr.Error())
 			return
 		}
-		ownPublic, ownNext = keys.Current, keys.Next
-	}
-
-	c := &OwnerCeremony{
-		ID:               genInviteToken(),
-		Threshold:        threshold,
-		OwnPublicKey:     ownPublic,
-		OwnNextPublicKey: ownNext,
-		HandOver:         req.HandOver,
-		Status:           ceremonyCollecting,
-		StartedAt:        time.Now().UTC(),
+		c.Invited = append(c.Invited, CeremonyInvitee{Name: name, Token: token, InviteURL: url,
+			Existing: true, OwnerAID: o.AID, Place: j, Committed: o.Next})
 	}
 	for _, name := range names {
-		token, url, ierr := s.mintOwnerInvite(r, name)
+		token, url, ierr := s.mintOwnerInvite(r, name, identity.AID, c.ID)
 		if ierr != nil {
 			writeError(w, http.StatusInternalServerError, "Could not mint an invite", ierr.Error())
 			return
@@ -224,8 +309,8 @@ func (s *CoreServer) handleStartCeremony(w http.ResponseWriter, r *http.Request)
 
 	writeJSON(w, map[string]interface{}{
 		"ceremony": c,
-		"note": "each invited owner scans their own code. Nothing changes until " +
-			"every one of them has, and no key material leaves their device.",
+		"note": "each owner scans their own code. Nothing changes until everybody brought in, and " +
+			"enough of the owners named now, have, and no key material leaves their devices.",
 	})
 }
 
@@ -247,13 +332,6 @@ func (s *CoreServer) handleAbandonCeremony(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusConflict, "Nothing to abandon", "no ceremony is under way")
 		return
 	}
-	if c.Status == ceremonySigning && c.Stage == stageSecond {
-		// The first rotation is already in the log: the owners hold control with
-		// this Identity Agent's key beside them, and what is left is for them to finish.
-		writeError(w, http.StatusConflict, "The hand-over is half way",
-			"the first rotation is already in the log, so it cannot be dropped now: the owners' devices still have to sign the second")
-		return
-	}
 	c.Status = ceremonyAbandoned
 	c.Detail = "abandoned before it completed"
 	if err := s.saveCeremony(c); err != nil {
@@ -269,16 +347,14 @@ func (s *CoreServer) handleAbandonCeremony(w http.ResponseWriter, r *http.Reques
 // invite record, the same signed offer, the same /i/{token} resolution. An
 // incoming owner's agent already knows how to walk that path, and a second
 // parallel invite format would be one more thing to keep in step.
-func (s *CoreServer) mintOwnerInvite(r *http.Request, name string) (token, url string, err error) {
+func (s *CoreServer) mintOwnerInvite(r *http.Request, name, orgAID, ceremonyID string) (token, url string, err error) {
 	publicURL := s.EndpointService.CurrentURL()
 	if publicURL == "" {
 		publicURL = s.getPublicURL(r)
 	}
-	identity, err := s.DataStore.GetIdentity()
-	if err != nil || identity == nil {
-		return "", "", fmt.Errorf("this agent has no identity")
+	if orgAID == "" {
+		return "", "", fmt.Errorf("no organisation to invite an owner of")
 	}
-	orgAID := identity.AID
 	orgOOBI := fmt.Sprintf("%s/public/oobi/%s", publicURL, orgAID)
 
 	orgName := s.theNameThisOrganisationInvitesUnder()
@@ -291,32 +367,37 @@ func (s *CoreServer) mintOwnerInvite(r *http.Request, name string) (token, url s
 		return "", "", err
 	}
 
-	askToken, err := s.mintSignerAsk(orgName, orgAID, orgOOBI, inv.Token)
+	askToken, err := s.mintSignerAsk(orgName, orgAID, orgOOBI, inv.Token, ceremonyID)
 	if err != nil {
 		return "", "", err
 	}
 	return inv.Token, fmt.Sprintf("%s/i/%s", publicURL, askToken), nil
 }
 
-// completeCeremonyIfReady rotates the identity once everybody has accepted.
+// completeCeremonyIfReady prepares the rotation once everybody brought in, and
+// enough of the owners named now, have accepted.
 //
 // Called from the redemption path, so the last person to scan their code is the
 // one whose acceptance completes it. Nobody has to remember to come back and
 // press a button, and there is no window in which every owner has agreed and
 // nothing has changed.
 func (s *CoreServer) completeCeremonyIfReady(c *OwnerCeremony) {
-	identity, err := s.DataStore.GetIdentity()
-	if err != nil || identity == nil {
-		_ = s.finishCeremony(ceremonyFailed, "this agent has no identity to rotate", "")
-		return
-	}
-	if s.KeriDriver == nil {
-		_ = s.finishCeremony(ceremonyFailed, "no KERI engine to rotate with", "")
-		return
-	}
-	if err := s.mayRotateHere(identity.AID); err != nil {
-		_ = s.finishCeremony(ceremonyFailed, err.Error(), "")
-		return
+	// A machine replacing an organisation's holds no identity yet: the
+	// rotation is built from the log the replacement follows.
+	if c.Replacement == nil {
+		identity, err := s.DataStore.GetIdentity()
+		if err != nil || identity == nil {
+			_ = s.finishCeremony(ceremonyFailed, "this Identity Agent has no identity to rotate", "")
+			return
+		}
+		if s.KeriDriver == nil {
+			_ = s.finishCeremony(ceremonyFailed, "no KERI engine to rotate with", "")
+			return
+		}
+		if err := s.mayRotateHere(identity.AID); err != nil {
+			_ = s.finishCeremony(ceremonyFailed, err.Error(), "")
+			return
+		}
 	}
 	// The rotation is prepared here and signed by each owner's device, which
 	// fetches it and answers with its signature (owner_ceremony_rotation.go).
@@ -332,8 +413,7 @@ func (s *CoreServer) completeCeremonyIfReady(c *OwnerCeremony) {
 	} else {
 		c = fresh
 	}
-	first := stageFirst
-	if err := s.prepareCeremonyStage(c, first); err != nil {
+	if err := s.prepareCeremonyRotation(c); err != nil {
 		c.Status, c.Detail = ceremonyFailed, err.Error()
 		_ = s.saveCeremony(c)
 	}

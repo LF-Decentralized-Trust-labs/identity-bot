@@ -109,7 +109,7 @@ func keyLogVerifies(t coretypes.TB, s *CoreServer) {
 	for _, ev := range events {
 		raw, _ := base64.StdEncoding.DecodeString(ev.RawBytesB64)
 		in.RawEvents = append(in.RawEvents, raw)
-		in.CesrSignatures = append(in.CesrSignatures, ev.CesrSignature)
+		in.Signatures = append(in.Signatures, ev.ControllerSignatures())
 	}
 	if res, err := drivers.ValidateKELFromBytes(in); err != nil || !res.KelVerified {
 		t.Fatalf("the key log does not verify: %v %+v", err, res)

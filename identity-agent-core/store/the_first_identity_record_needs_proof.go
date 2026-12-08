@@ -13,8 +13,10 @@ import (
 	keri "github.com/grapeid/keri-go"
 
 	"identity-agent-core/devicekind"
+	"identity-agent-core/drivers"
 	"identity-agent-core/foundingproof"
 	"identity-agent-core/iacrypto"
+	"identity-agent-core/ownkeys"
 	"identity-agent-core/sqlitedb"
 )
 
@@ -127,12 +129,24 @@ var ErrRecordDoesNotFollowItsKeyLog = errors.New("the identity record is moved o
 // So:
 //
 //   - Where the identity's keys are derived (the index and the founding
-//     salt) never changes: it was established by the proof.
+//     salt) never changes: it was established by the proof. The one
+//     exception is the salt of a machine restored by its owners' approval,
+//     which changes in the save that moves the key on by exactly one
+//     generation, to the key its recovery rotation names. That key comes
+//     through a salt the restored machine made itself, so that the machine
+//     it replaces, which holds the same root seed, cannot make it (ADR-087
+//     Amendment 6, rule 10). The new salt is a whole salt, never none. This
+//     store holds no seed and does not know a restore is under way, so it
+//     checks only the shape of that save; that the new key comes from the
+//     new salt is the caller's to prove (moveToTheRestoredSalt derives the
+//     key before it saves). A save that moves the salt in any other shape
+//     is refused.
 //   - Where no establishment event of the identity's is stored, nothing that
 //     says where its key is moves: not the key, its commitment, or its
 //     generation. There is no log to move them to.
-//   - Where the save changes the key, the newest establishment event of the
-//     stored log names the new one. Where it changes the commitment, that
+//   - Where the save changes the key, the new one is the key that signs for
+//     the identity by the newest establishment event's keys and threshold, or
+//     none where no one key does (after a hand-over). Where it changes the commitment, that
 //     event commits to the new one, and the commitment is empty only where
 //     the event commits to nothing.
 //   - The generation, which says which of the seed's keys is the one in
@@ -151,7 +165,9 @@ func theRecordFollowsItsKeyLog(ex sqlExecer, state IdentityState) error {
 		&was.FoundingSalt); err != nil {
 		return fmt.Errorf("failed to read the identity record: %w", err)
 	}
-	if state.DerivationIndex != was.DerivationIndex || !bytes.Equal(state.FoundingSalt, was.FoundingSalt) {
+	saltMoves := !bytes.Equal(state.FoundingSalt, was.FoundingSalt)
+	if state.DerivationIndex != was.DerivationIndex || saltMoves && (len(state.FoundingSalt) != ownkeys.FoundingSaltSize ||
+		state.PublicKey == was.PublicKey || state.KeyGeneration != was.KeyGeneration+1) {
 		return fmt.Errorf("%w: where the keys of %s are derived does not change", ErrRecordDoesNotFollowItsKeyLog, state.AID)
 	}
 	if was.HandedOver && !state.HandedOver {
@@ -175,8 +191,8 @@ func theRecordFollowsItsKeyLog(ex sqlExecer, state IdentityState) error {
 		return fmt.Errorf("%w: no key log of %s is stored to move its key or its generation to",
 			ErrRecordDoesNotFollowItsKeyLog, state.AID)
 	}
-	if state.PublicKey != was.PublicKey && !names(newest.Keys, state.PublicKey) {
-		return fmt.Errorf("%w: the newest establishment event of %s does not name the key given",
+	if state.PublicKey != was.PublicKey && !signsFor(newest, state.PublicKey) {
+		return fmt.Errorf("%w: the newest establishment event of %s does not name the key given as the one that signs for it",
 			ErrRecordDoesNotFollowItsKeyLog, state.AID)
 	}
 	if state.NextKeyDigest != was.NextKeyDigest {
@@ -196,13 +212,13 @@ func theRecordFollowsItsKeyLog(ex sqlExecer, state IdentityState) error {
 // theNewestEstablishmentOf is the newest establishment event of aid's stored
 // key log, read from its signed bytes, or nil where the log holds none that
 // can be read, and how many establishment events the log holds.
-func theNewestEstablishmentOf(ex sqlExecer, aid string) (*keri.Event, int, error) {
+func theNewestEstablishmentOf(ex sqlExecer, aid string) (*establishmentEvent, int, error) {
 	rows, err := ex.Query(`SELECT raw_bytes_b64, event_json FROM kel WHERE aid = ? ORDER BY seq_num DESC`, aid)
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to read the key log of %s: %w", aid, err)
 	}
 	defer rows.Close()
-	var newest *keri.Event
+	var newest *establishmentEvent
 	count := 0
 	for rows.Next() {
 		var rawB64, eventJSON string
@@ -215,12 +231,29 @@ func theNewestEstablishmentOf(ex sqlExecer, aid string) (*keri.Event, int, error
 		}
 		if ev, err := keri.ParseEvent(raw); err == nil && ev.Establishment() {
 			if newest == nil {
-				newest = ev
+				newest = &establishmentEvent{Event: ev, raw: raw}
 			}
 			count++
 		}
 	}
 	return newest, count, rows.Err()
+}
+
+// establishmentEvent is an establishment event as parsed and as signed.
+type establishmentEvent struct {
+	*keri.Event
+	raw []byte
+}
+
+// signsFor reports whether key is the key the identity's record names by ev's
+// bytes (drivers.SigningKeyOfRaw), in whichever spelling either
+// uses, or is empty where it names none.
+func signsFor(ev *establishmentEvent, key string) bool {
+	signer := drivers.SigningKeyOfRaw(ev.raw)
+	if signer == "" {
+		return key == ""
+	}
+	return key != "" && names([]string{signer}, key)
 }
 
 // names reports whether keys holds key, in whichever spelling either uses.
@@ -469,4 +502,21 @@ func (s *SQLiteStore) saveAFixtureIdentity(state IdentityState) error {
 		state.PublicKey, state.NextKeyDigest, state.Created, state.EventCount,
 		state.DerivationIndex, state.KeyGeneration, state.HandedOver, saltOrNull(state.FoundingSalt), state.AID)
 	return err
+}
+
+// SetNoLongerListed records said on the identity aid, or clears it where said
+// is empty (ADR-087 Amendment 6, rule 10). It writes that one column and
+// nothing that says where the identity's key is: the mark only stops this
+// machine signing, or lets it sign again with the key the record already
+// names, so it needs none of the proof a move of the record needs.
+func (s *SQLiteStore) SetNoLongerListed(aid, said string) error {
+	res, err := s.db.Exec(`UPDATE identity SET no_longer_listed = ?
+		WHERE rowid = (SELECT MIN(rowid) FROM identity) AND aid = ?`, said, aid)
+	if err != nil {
+		return fmt.Errorf("failed to mark whether the witnessed log lists this machine: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNoIdentityToUpdate
+	}
+	return nil
 }

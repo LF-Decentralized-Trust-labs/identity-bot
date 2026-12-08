@@ -32,18 +32,24 @@ the check only has to leave no field unread.
 - **The prepared founding**: the message the machine returned, the inception's
   exact bytes followed by its attached controller signatures, as a key log
   carries it.
-- **The offered key and the offered next key**, as the device received them
-  from the machine before it was asked to anchor (and, on sealed hardware, as
-  the attestation it checked covers them). Each is the CESR text of an Ed25519
-  key, code `D`, and is compared as text. The vectors give them in this form
-  only. An implementation may take a key from its caller in another spelling
-  (the Go reading also takes plain base64 of the 32 bytes), and puts it into
-  this one before comparing.
-- **The post-quantum next digest the machine offered**, when it offered one:
-  the Blake3-256 digest (CESR code `E`, 44 characters) of the post-quantum key
-  it will rotate to, as offered and, on sealed hardware, as attested. A caller
-  that holds a value of any other form has made a mistake, and nothing is
-  checked.
+- **The offered key**, as the device received it from the machine before it
+  was asked to anchor (and, on sealed hardware, as the attestation it checked
+  covers it). The machine offers no next key: the founding's next keys are the
+  owner's.
+- **The owner key**: the key the owner's device made for this founding and
+  sent with its request. It is listed in the founding beside the offered key
+  and carries no signing weight there; it is what lets the owner, and only the
+  owner, change the identity's keys later.
+  Each key is the CESR text of an Ed25519 key, code `D`, and is compared as
+  text. The vectors give them in this form only. An implementation may take a
+  key from its caller in another spelling (the Go reading also takes plain
+  base64 of the 32 bytes), and puts it into this one before comparing.
+- **The owner's next pair**: the Blake3-256 digest (CESR code `E`, 44
+  characters) of the owner's classical next key, then that of its post-quantum
+  next key, as the owner's device sent them. Only digests are sent, so the
+  next keys themselves stay unrevealed until they are used. A caller whose
+  owner key is the offered key, whose two digests are one digest, or that holds
+  a value of any other form has made a mistake, and nothing is checked.
 - **X.**
 - **The device's witness rule**: `accepted`, the non-transferable identifiers
   of the witnesses it accepts; `none_allowed`, whether it accepts a founding
@@ -65,7 +71,7 @@ The check fetches nothing and reads no log.
 The first that fails is the answer. Each refusal has one code.
 
 1. **It is one event, written the one way.** A message longer than 65,536
-   bytes is not read: `not_an_event`. An honest founding is about 460 bytes,
+   bytes is not read: `not_an_event`. An honest founding is about 560 bytes,
    and a few hundred more for each witness, so the bound leaves room for any
    founding a device would accept while keeping a hostile machine from making
    the owner's device, often a phone, spend its memory. The event is the
@@ -90,13 +96,18 @@ The first that fails is the answer. Each refusal has one code.
      accepted by some readers and refused by others, so its M is refused;
    - it is a JSON object whose fields are each written once, otherwise
      `not_an_event`;
-   - `kt` and `nt`, where present, are each written exactly `"1"`, otherwise
-     `other_terms`. A founding's thresholds are the count one. Anything else
-     written there, a weighted list such as `["1"]`, `"0"`, or something that
-     is no threshold at all such as `[]` or `["x"]`, is a term a founding does
-     not state, and gets the one code whether or not it reads as a threshold.
-     A signing threshold of `"0"` would need no signature, and a next
-     threshold of `"0"` abandons the identity;
+   - `t` is written `"icp"` or `"dip"`, otherwise `not_an_inception`: only
+     an inception states thresholds to compare;
+   - `kt` is written exactly `["1","0"]` and `nt` exactly `["1","1"]`,
+     otherwise `other_terms`. The offered key alone meets the signing
+     threshold and the owner key carries no signing weight; either key of the
+     owner's next pair meets the next threshold. Anything else written there,
+     whether it means something else (`"1"`, under which the owner key could
+     sign alone; `["1","1"]`; `["1/2","1/2"]`; `"0"`), means the same written
+     another way (`nt` written `"1"`, or its one clause inside a further
+     list), or is no threshold at all (`[]`, `["x"]`), is a term a founding
+     does not state, and gets the one code whether or not it reads as a
+     threshold;
    - `t` is a string, and `s` and `bt`, where present, are counts in their
      one spelling (lowercase hexadecimal, no leading zero). Otherwise
      `not_an_event`.
@@ -108,19 +119,20 @@ The first that fails is the answer. Each refusal has one code.
 5. **Its digest gives M.** The Blake3-256 digest of the event's bytes, with the
    values of `d` and `i` each replaced by 44 `#` characters, is `d`, and `i` is
    `d`. Otherwise `not_its_digest`. M is that value.
-6. **It is on the offered key alone.** `k` is a list of strings (otherwise
-   `not_an_event`) and is exactly one key, the offered key (otherwise
-   `wrong_key`). A second key would be a second party that could sign as M.
-7. **It commits to exactly the next keys offered.** `n` is a list of strings
-   (otherwise `not_an_event`). When no post-quantum next digest was offered,
-   it is exactly one digest: the Blake3-256 digest of the offered next key's
-   CESR text, written as CESR code `E`. When one was offered, it is exactly
-   two: that digest, then the offered post-quantum digest, the order in which
-   an identity founded on a device commits to them (ADR-061, section 6).
-   Anything else is `wrong_next_key`: a post-quantum digest in the event that
-   was not offered, one offered and absent, the two in the other order, either
-   repeated, or a third entry. A commitment nobody offered is a key that could
-   take the identity over at its first rotation.
+6. **It lists the offered key, then the owner key.** `k` is a list of strings
+   (otherwise `not_an_event`) and is exactly two keys: the offered key, then
+   the owner key (otherwise `wrong_key`). Any other key, or these two in the
+   other order, would be a party that could sign as M or a key the owner does
+   not hold.
+7. **It commits to exactly the owner's next pair.** `n` is a list of strings
+   (otherwise `not_an_event`) and is exactly two digests: the owner's
+   classical next digest, then its post-quantum one, the order in which an
+   identity founded on a device commits to them (ADR-061, section 6).
+   Anything else is `wrong_next_key`: another digest in either place, the two
+   in the other order, either repeated, one alone, or a third entry. Only
+   the keys these digests commit to can change M's keys, so a commitment to
+   any other key, the machine's included, would let a party other than the
+   owner change them.
 8. **It states no configuration trait**: `c` is an empty list. Otherwise
    `other_terms`. A trait (`EO`, `DND`, and the others) changes what the
    identity may do later.
@@ -169,23 +181,24 @@ Add to them; never rename one.
 | `not_an_inception` | an event of another type |
 | `not_first` | a sequence number other than 0, or a prior event named |
 | `not_its_digest` | the identifier is not the digest of these bytes |
-| `other_terms` | a version string other than exactly version 1 JSON, a threshold other than one, or a configuration trait |
-| `wrong_key` | keys other than exactly the offered key |
-| `wrong_next_key` | a commitment other than exactly to the offered next key |
+| `other_terms` | a version string other than exactly version 1 JSON, thresholds other than exactly as stated, or a configuration trait |
+| `wrong_key` | keys other than exactly the offered key, then the owner key |
+| `wrong_next_key` | commitments other than exactly the owner's next pair, in order |
 | `owner_not_exactly` | an owner set other than exactly X |
 | `another_seal` | anything in `a` besides the one owner seal |
 | `witness_not_accepted` | a witness outside the accepted set or named twice, or none where none is not allowed |
 | `threshold_not_accepted` | a witness threshold outside the device's bounds |
-| `not_signed` | anything after the event but the one signature, at place 0, by the offered key over these bytes |
+| `not_signed` | anything after the event but the one signature, at place 0, by the offered key over these bytes. The event carries the machine's signature alone: a second signature after it, the owner key's included, is refused too. The owner key signs the request to prepare, not the event |
 
 ## The vector file
 
 `seeds` are 32-byte Ed25519 seeds (RFC 8032) in lowercase hex, by a label;
-every key that is offered or signs an event comes from one. `witnesses` gives
+every key that is offered, listed or signs an event comes from one, and each
+case's `owner_next_digest` is the digest of a key from one. `witnesses` gives
 each witness's seed and the non-transferable identifier it makes. Each case has
 `prepared` (the event's JSON followed by its attached signatures, as text),
-`expected` (`key`, `next_key`, `next_post_quantum_digest` when the machine
-offered one, `owner`, and `witnesses`: `accepted`,
+`expected` (`key`, `owner_key`, `owner_next_digest`,
+`owner_next_post_quantum_digest`, `owner`, and `witnesses`: `accepted`,
 `none_allowed`, `least_threshold`) and `expect`: `refusal` for a refused
 founding, or `machine`, `witnesses` and `threshold` for one that passes. A
 refused case differs from the founding an honest machine prepares in the one

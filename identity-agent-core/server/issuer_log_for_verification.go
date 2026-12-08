@@ -52,6 +52,9 @@ func ownLogForVerification(events []store.EventRecord) []map[string]interface{} 
 			"event_json":     ev.EventJSON,
 			"raw_bytes_b64":  ev.RawBytesB64,
 			"cesr_signature": ev.CesrSignature,
+			// Every signature, where an event has more than one: a rotation
+			// the owners name is signed by the machine's key and theirs.
+			"cesr_signatures": ev.ControllerSignatures(),
 		})
 	}
 	return out

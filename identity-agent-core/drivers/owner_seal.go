@@ -90,11 +90,10 @@ func OwnerFromSeal(seal map[string]interface{}) (owner string, isOwner bool, err
 
 // OwnerSetFromEvent reads an owner anchor out of one event.
 //
-// found distinguishes "this event changed the owners" from "this event set them
-// to nobody", which are different statements and must not collapse. An identity
-// cannot rotate itself to having no owners — that would leave it answering only
-// to itself, which is the state this whole mechanism exists to make
-// unreachable.
+// found reports that the event names owners. An establishment event that
+// names none leaves the identity with no owners (OwnerSetsByEvent); an event
+// whose owner seals name nobody readable is refused as an error rather than
+// read as that.
 func OwnerSetFromEvent(event map[string]interface{}) (owners []string, found bool, err error) {
 	seals, ok := event["a"].([]interface{})
 	if !ok {
@@ -152,10 +151,11 @@ func establishmentEvent(event map[string]interface{}) bool {
 // set in force once it is applied, in the order last recorded.
 //
 // The inception decides WHETHER the identity is owned, and by whom to begin
-// with — one party or several. Subsequent owner anchors decide by whom from
-// then on: an event that carries none leaves the set as it was. An identity
-// whose inception names no owner has an empty set at every event no matter
-// what later events say.
+// with — one party or several. Every later establishment event names every
+// owner again (ADR-087 Amendment 6, rule 7): one that names none has no owners
+// from then on, and the Identity Agent obeys nobody. An interaction names
+// nobody and leaves the set as it was. An identity whose inception names no
+// owner has an empty set at every event no matter what later events say.
 func OwnerSetsByEvent(kel []map[string]interface{}) ([][]string, error) {
 	if len(kel) == 0 {
 		return nil, fmt.Errorf("no key events to read an owner from")
@@ -194,8 +194,13 @@ func OwnerSetsByEvent(kel []map[string]interface{}) ([][]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if found {
+		switch {
+		case found:
 			owners = set
+		case establishmentEvent(event):
+			// Read as carried forward, a rotation that leaves the owners out
+			// would keep them named while their keys are no longer listed.
+			owners = nil
 		}
 		sets[i+1] = owners
 	}
@@ -203,11 +208,94 @@ func OwnerSetsByEvent(kel []map[string]interface{}) ([][]string, error) {
 }
 
 // OwnersFromKEL returns the current owner set, in the order last recorded:
-// the last of OwnerSetsByEvent.
+// the last of OwnerSetsByEvent. It is the one reading of who an identity's
+// owners are: the Identity Agent obeys these and no others, and an offline
+// verifier and the two-log ownership check read the same set.
 func OwnersFromKEL(kel []map[string]interface{}) ([]string, error) {
 	sets, err := OwnerSetsByEvent(kel)
 	if err != nil {
 		return nil, err
 	}
 	return sets[len(sets)-1], nil
+}
+
+// NamedOwner is one owner of an organisation with the key the organisation's
+// own key state holds for it.
+type NamedOwner struct {
+	// AID is the identifier the owner seal names.
+	AID string
+	// Key is the owner's key in the newest establishment event's list of keys.
+	Key string
+	// Next is the owner's commitment to its next keys: the classical digest,
+	// then the post-quantum digest.
+	Next []string
+}
+
+// OwnersWithKeys pairs each current owner with its key in the organisation's
+// own key state.
+//
+// A KERI seal carries no position, so the pairing is by order. With N owner
+// seals, the j-th owner goes with the j-th of the last N keys of the newest
+// establishment event, and with the j-th pair of its next-key digests. The
+// machine's key, where one is listed, comes first and has no next-key digest:
+// the owners name the machine's next key when they rotate.
+//
+// A founding event lists the machine's key and then the owners' keys, so an
+// inception whose list of keys is not one longer than its owners is refused:
+// its owners hold no key in it. An identity that names no owner has none, and
+// the answer is empty.
+func OwnersWithKeys(kel []map[string]interface{}) ([]NamedOwner, error) {
+	owners, err := OwnersFromKEL(kel)
+	if err != nil {
+		return nil, err
+	}
+	if len(owners) == 0 {
+		return nil, nil
+	}
+	founders, _, err := OwnerSetFromEvent(kel[0])
+	if err != nil {
+		return nil, err
+	}
+	if keys := stringList(kel[0]["k"]); len(keys) != len(founders)+1 {
+		return nil, fmt.Errorf("the founding event lists %d keys for %d owners, so its owners hold no key in it",
+			len(keys), len(founders))
+	}
+	var newest map[string]interface{}
+	for i := len(kel) - 1; i >= 0; i-- {
+		if establishmentEvent(kel[i]) {
+			newest = kel[i]
+			break
+		}
+	}
+	keys := stringList(newest["k"])
+	next := stringList(newest["n"])
+	n := len(owners)
+	if len(keys) != n && len(keys) != n+1 {
+		return nil, fmt.Errorf("the newest establishment event lists %d keys for %d owners", len(keys), n)
+	}
+	if len(next) != 2*n {
+		return nil, fmt.Errorf("the newest establishment event commits to %d next keys for %d owners, "+
+			"and each owner commits to two", len(next), n)
+	}
+	first := len(keys) - n
+	named := make([]NamedOwner, n)
+	for j, aid := range owners {
+		named[j] = NamedOwner{AID: aid, Key: keys[first+j], Next: []string{next[2*j], next[2*j+1]}}
+	}
+	return named, nil
+}
+
+// stringList reads a list of strings out of a decoded event field.
+func stringList(v interface{}) []string {
+	if list, ok := v.([]string); ok {
+		return append([]string(nil), list...)
+	}
+	raw, _ := v.([]interface{})
+	out := make([]string, 0, len(raw))
+	for _, x := range raw {
+		if s, ok := x.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
 }

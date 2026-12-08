@@ -78,7 +78,7 @@ func TestARotationWhoseSignatureOpensNoCommitmentIsRefused(t *testing.T) {
 	aid, raws, sign := partialRotation(t)
 	got, err := ValidateKELFromBytes(ValidateKELInput{
 		AID: aid, RawEvents: raws,
-		CesrSignatures: []string{sign(0, keri.SamePlace(0)), sign(1, keri.SamePlace(0))},
+		Signatures: OneSignatureEach([]string{sign(0, keri.SamePlace(0)), sign(1, keri.SamePlace(0))}),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +97,7 @@ func TestARotationOpeningTheSecondCommitmentWithTwoPlacesVerifies(t *testing.T) 
 		t.Fatalf("expected a 2A signature, got %s", rotSig[:2])
 	}
 	got, err := ValidateKELFromBytes(ValidateKELInput{
-		AID: aid, RawEvents: raws, CesrSignatures: []string{sign(0, keri.SamePlace(0)), rotSig},
+		AID: aid, RawEvents: raws, Signatures: OneSignatureEach([]string{sign(0, keri.SamePlace(0)), rotSig}),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -118,7 +118,7 @@ func TestACurrentOnlySignatureCannotAuthoriseARotation(t *testing.T) {
 	b := keri.SignaturePlace{Index: 0, CurrentOnly: true}
 
 	icpOnly, err := ValidateKELFromBytes(ValidateKELInput{
-		AID: aid, RawEvents: raws[:1], CesrSignatures: []string{sign(0, b)},
+		AID: aid, RawEvents: raws[:1], Signatures: OneSignatureEach([]string{sign(0, b)}),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +129,7 @@ func TestACurrentOnlySignatureCannotAuthoriseARotation(t *testing.T) {
 	}
 
 	got, err := ValidateKELFromBytes(ValidateKELInput{
-		AID: aid, RawEvents: raws, CesrSignatures: []string{sign(0, keri.SamePlace(0)), sign(1, b)},
+		AID: aid, RawEvents: raws, Signatures: OneSignatureEach([]string{sign(0, keri.SamePlace(0)), sign(1, b)}),
 	})
 	if err != nil {
 		t.Fatal(err)

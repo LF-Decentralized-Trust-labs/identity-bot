@@ -122,6 +122,35 @@ On a machine that waits to be owned one more case is accepted: the identity's
 key log shows the seed made every key from the founding up to a rotation,
 signed by the seed's next key, that handed the keys to the owners' devices.
 
+On a machine, an organisation's shape is accepted too: the seed makes the key
+the newest establishment event lists first, that event gives it the signing
+weight `"1"` and every owner's key `"0"`, and it commits to none of the seed's
+keys, only to the owners' next pairs (ADR-029 Amendment 12, decision 7). This
+is how a machine founded by the exchange, restored, or taking a lost machine's
+place is recorded.
+
+## An organisation's keys
+
+An organisation's machine signs its daily work, and its owners, to their
+threshold, make every rotation (ADR-087 Amendment 6). Each establishment event
+lists the machine's key, then one owner key per owner (purpose 7, made on each
+owner's own device for the owner identity the log names), and commits only to
+the owners' next pairs. So:
+
+- **A routine change of the machine's key** is an owners' ceremony started with
+  `new_machine_key`. The machine lists the key it makes at its next generation
+  and signs the rotation last with it.
+- **A machine lost with no backup** is replaced through the owners: a machine
+  that waits to be owned offers its key, an owner asks it
+  (`POST /api/organisations/{aid}/replace-machine`), and the owners' rotation
+  lists that key. What the lost machine's seed made is not recovered.
+- **Every new machine key an owner's device signs comes with the machine's
+  attestation of it,** which proves sealed hardware running accepted code, not
+  which machine.
+- **A machine stops signing as the organisation** once the witnessed log's
+  newest establishment event lists no key its seed makes, and signs again once
+  one does.
+
 On a person's device every later establishment event is held to the seed
 too, by the same code: it is added to the identity's key log only if the
 stored seed derives every key it names and the key it commits to. That is
@@ -180,11 +209,19 @@ and never the words, and the hold is removed.
 - **An Identity Agent with owners, onto a machine.** The archive carries the
   machine's own seed, which takes the place of the seed the new machine made
   (act 3). It is restored only onto a machine that waits to be owned and
-  holds no identity.
+  holds no identity, and only by its owners' approval from their own devices
+  (ADR-029 Amendment 12, decision 3): a machine refuses a restore by anybody's recovery
+  words before it opens anything (409, `the_owners_approve_this_restore`), so
+  no owner's key is ever made on it. For an organisation, the recovery
+  rotation names the new machine key and is signed by the owner's device
+  after it approves the restore, by an owner who meets the owners' threshold
+  alone.
 
 A backup archive restores state (contacts, the key log, credentials,
 settings). For a person's identity the words alone are enough for the key
-material.
+material. Words restore only their own person's identity: a person's device
+refuses, with the same code, an archive that carries a machine's own seed or
+whose key log names owners.
 
 ## What a backup status may say
 

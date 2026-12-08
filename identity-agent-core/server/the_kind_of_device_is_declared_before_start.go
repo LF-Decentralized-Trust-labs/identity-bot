@@ -137,6 +137,24 @@ func (s *CoreServer) refuseUnlessThisIs(w http.ResponseWriter, kind devicekind.K
 	return true
 }
 
+// refuseAFoundingOutsideTheExchange answers 409 with the code
+// not_on_this_kind_of_device, and reports true, on a machine. A machine's
+// identity is an organisation's, and an organisation is founded only by the
+// exchange, whose founding lists its owner's key beside the machine's (ADR-087
+// Amendment 6, rule 11). The core's own inception routes found a person's
+// identity on a person's device.
+func (s *CoreServer) refuseAFoundingOutsideTheExchange(w http.ResponseWriter) bool {
+	if s.deviceKind() != devicekind.Machine {
+		return false
+	}
+	jsonreply.Write(w, http.StatusConflict, ErrorResponse{
+		Error: "Founded only by the exchange",
+		Details: "a machine's identity is founded by the exchange (begin, prepare, commit), " +
+			"so that its founding lists its owner's key; this route founds a person's identity on a person's device",
+		Code: codeNotOnThisKindOfDevice})
+	return true
+}
+
 // aMachineMakesItsOwnSeedAtItsFirstStart is the one caller of act 2
 // (secureenclave.MakeThisMachinesOwnSeed): a machine that waits to be owned,
 // holding no identity and no root seed, makes one of its own, so that it can

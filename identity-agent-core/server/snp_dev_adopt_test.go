@@ -20,15 +20,10 @@ func aDevelopmentBoxOffer(t *testing.T) *pairingBeginResponse {
 	if err != nil {
 		t.Fatal(err)
 	}
-	nextPub, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
 	publicKey := iacrypto.VerkeyQB64(pub)
-	nextPublicKey := iacrypto.VerkeyQB64(nextPub)
 	backupSigningKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
 
-	bound, err := iacrypto.PairingOfferBinding(publicKey, nextPublicKey, "EPQ-DIGEST", backupSigningKey)
+	bound, err := iacrypto.PairingOfferBinding(publicKey, backupSigningKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,11 +32,9 @@ func aDevelopmentBoxOffer(t *testing.T) *pairingBeginResponse {
 		t.Fatal(err)
 	}
 	return &pairingBeginResponse{
-		PublicKey:             publicKey,
-		NextPublicKey:         nextPublicKey,
-		NextPostQuantumDigest: "EPQ-DIGEST",
-		BackupSigningKey:      backupSigningKey,
-		Attestation:           base64.StdEncoding.EncodeToString(report),
+		PublicKey:        publicKey,
+		BackupSigningKey: backupSigningKey,
+		Attestation:      base64.StdEncoding.EncodeToString(report),
 	}
 }
 

@@ -66,7 +66,7 @@ person to sign.
 sequence number is inside the statement and is signed. A verifier takes the key the signer's key history names at
 that sequence number, which must be an establishment event, and reports whether that event is still the latest
 establishment event: a seal by a key the signer has since replaced is reported as that, and never as a seal that
-holds. A signer whose key state at that event holds more than one key is not supported by version 1 of the seal.
+holds. The key is the signer's signing key there, the one key whose signature alone meets the signing threshold (ADR-087). A signer whose key state at that event names no such key is not supported by version 1 of the seal.
 
 ## Registered display forms
 

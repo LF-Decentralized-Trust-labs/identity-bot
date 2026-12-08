@@ -78,13 +78,13 @@ func TestAnIdentityCannotRotateItselfToHavingNoOwners(t *testing.T) {
 	}
 }
 
-// Events that are not owner changes must not shadow the set. A key rotation
-// that says nothing about ownership changes nothing about ownership.
+// Events that are not owner changes must not shadow the set. An interaction
+// names nobody, whatever it anchors. (A rotation names every owner again, or
+// leaves none: TestRule07TheOwnersAreReadOneWay.)
 func TestOrdinaryEventsDoNotDisturbTheOwners(t *testing.T) {
 	owners, err := ownersFromKEL([]map[string]interface{}{
 		icpWithOwner("EFOUNDER"),
 		rotWithOwners("EFOUNDER", "ESECOND"),
-		{"t": "rot"},
 		{"t": "ixn", "a": []interface{}{map[string]interface{}{"i": "ESOMETHING", "r": "delegation"}}},
 	})
 	if err != nil {
@@ -200,6 +200,7 @@ func TestARecoveryAnchorInARotationIsNotAnOwnerChange(t *testing.T) {
 		icpWithOwner("EFOUNDER"),
 		{"t": "rot", "a": []interface{}{
 			map[string]interface{}{"d": "ENEW-ROOT-INCEPTION-SAID"},
+			map[string]interface{}{"i": "EFOUNDER", "s": "0", "d": "EFOUNDER"},
 		}},
 	})
 	if err != nil {

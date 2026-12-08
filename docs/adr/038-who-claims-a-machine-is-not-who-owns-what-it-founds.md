@@ -7,6 +7,7 @@ ADR-034 (an instance is told who may claim it, before anyone can reach it),
 ADR-036 (a computer you pair with does not publish who you are)
 **Amended:** 2026-11-19 — The owner's proof is also an anchor kept in the owner's own log, made by the identity named as owner (see ADR-087)
 **Amended:** 2026-11-30 — A request to prepare a founding is signed over every field the machine records or acts on (see Amendment 2)
+**Amended:** 2026-12-07 — The request to prepare carries the founding owner's key and next pair, signed by that key too, and the machine offers no next key; an owner signs one text to have a waiting machine replace a lost one (see Amendment 3)
 
 ## Context
 
@@ -277,3 +278,79 @@ An owner's device and a machine update together, as ADR-087 already requires. Tw
 accompany the implementation: the claimer's text and signature for a founding that names no
 separate owner, and the claimer's and the founding owner's for one that does, each with an address
 that holds `&`.
+
+## Amendment 3 (2026-12-07): the prepare carries the owner's key, and what an owner signs to replace a machine
+
+**Status:** Accepted. **Amends:** Amendment 2, "The request" and "What is signed".
+**Relates to:** ADR-087 Amendment 6 (an organisation's owners alone change its keys and its
+owners), ADR-030 Amendment 5 (the owner key is made for the owner identity the founding names).
+
+### What changes
+
+A founding lists the machine's key and the founding owner's key, and commits only to the owner's
+next pair (ADR-087 Amendment 6, rules 1 and 2). So the machine offers no next key, and the request
+to prepare carries the owner's.
+
+### The request
+
+Amendment 2's table gains four fields:
+
+| Request field | In the signed text |
+|---|---|
+| `owner_key` | `owner_key`: the founding owner's key, generation 0 of purpose 7 for the owner identity the founding names |
+| `owner_next_digest`, `owner_next_post_quantum_digest` | the same names: the digests of that owner's classical and post-quantum next keys |
+| `owner_key_signature` | not in it: `owner_key`'s own signature over the text with `role` set to `owner_key` |
+
+The text loses `machine_next_public_key` and `machine_next_post_quantum_digest`, since the offer
+has no next key. It is now:
+
+```
+{"backup_seal_public_keys_b64":"…","challenge":"…","claim_token":"…","exchange_id":"…","founded_owner_aid":"…","founded_owner_public_key":"…","machine_backup_signing_key":"…","machine_public_key":"…","owner_agent_endpoint":"…","owner_aid":"<claimer>","owner_did":"…","owner_key":"…","owner_next_digest":"…","owner_next_post_quantum_digest":"…","owner_oobi":"…","owner_public_key":"…","role":"prepare_founding"}
+```
+
+with `backup_seal_owner_bytes_b64` in it only where the request sends it, as before. Three parties
+sign this object: the claimer (`prepare_founding`), a separately named founding owner
+(`founded_owner`), and the owner key (`owner_key`), so the key the founding lists is one its holder
+agreed to have listed for this founding. The field-by-field contract and its vectors are
+`identity-agent-core/contracts/founding/founding-exchange.md`.
+
+### What the machine checks at prepare
+
+After Amendment 2's step 7, the owner key: all four fields are present; the key is an Ed25519 key
+written as the engine writes one and is not the machine's own; each next digest is a Blake3-256
+digest and the two differ; and the owner key's signature verifies over the text. A request that
+fails any of these is refused.
+
+### What an owner signs to have a waiting machine replace a lost one
+
+ADR-087 Amendment 6 lets a machine that waits to be owned take the place of an organisation's lost
+machine, through the owners. The owner who asks signs, with its owner identity's key in force, these
+eight lines joined by a line feed:
+
+```
+identity-agent/replace-a-machine/v2
+<exchange_id>
+<the offer's challenge>
+<the organisation's identifier>
+<the key the machine offered>
+<ceremony_id>
+<from>
+<expires_at>
+```
+
+So a signature made for one machine, one exchange or one organisation asks nothing of another.
+`ceremony_id` is 32 lower-case hex characters the owner's device chooses at random, and the
+ceremony the request starts takes it as its identifier. `from` is the digest of the newest
+establishment event of the organisation's log as the owner's device reads it with its witnesses.
+`expires_at` is an RFC 3339 time no more than a day ahead, the longest a replacement runs, with five
+minutes for clocks that differ. So a request starts one ceremony, from one place in the log, for a
+bounded time. The waiting machine refuses, with 409 `not_this_replacement`, a request whose `from`
+is not the newest establishment event of the log it reads, one that has expired or claims a longer
+life, and one naming the ceremony it already holds. Each owner's device checks the same text with
+the ceremony it was invited into and the event the rotation follows, and refuses an expired request.
+The request (`POST /api/pairing/replace`) carries `exchange_id`, `adoption_code`, `owner_aid`,
+`owner_public_key`, `owner_kel`, `owner_signature`, `ceremony_id`, `from`, `expires_at`,
+`organisation`, `log` (the organisation's log as the owner holds it) and the backup seal keys and
+owner bytes, and nothing else. The claim token, the
+claimer the machine was told to expect and the exchange are checked as at prepare; the claimer must
+be an owner the organisation's log names.

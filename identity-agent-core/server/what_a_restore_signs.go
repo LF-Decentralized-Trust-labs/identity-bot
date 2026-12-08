@@ -26,32 +26,43 @@ const (
 	restoreStateOffered   = "offered"
 	restoreStateOpening   = "opening"
 	restoreStateRestoring = "restoring"
-	restoreStateLive      = "live"
-	restoreStatePassed    = "passed"
-	restoreStateRefused   = "refused"
-	restoreStateExpired   = "expired"
-	restoreStateUnknown   = "unknown"
+	// restoreStateAwaitingOwners is a restore whose recovery rotation this
+	// machine made and signed, and that waits for the owner's device to sign
+	// it too.
+	restoreStateAwaitingOwners = "awaiting_owners"
+	restoreStateLive           = "live"
+	restoreStatePassed         = "passed"
+	restoreStateRefused        = "refused"
+	restoreStateExpired        = "expired"
+	restoreStateUnknown        = "unknown"
 )
 
 // restoreApproval is the approval an owner identity signs, field for field.
 type restoreApproval struct {
-	AttestationNonce    string `json:"attestation_nonce"`
-	BackupSigningKey    string `json:"backup_signing_key"`
-	CiphertextDigest    string `json:"ciphertext_digest"`
-	ExchangeID          string `json:"exchange_id"`
-	ExpiresAt           string `json:"expires_at"`
-	HeaderDigest        string `json:"header_digest"`
-	Identifier          string `json:"identifier"`
-	KelSAID             string `json:"kel_said"`
-	KelSN               string `json:"kel_sn"`
-	MachineURL          string `json:"machine_url"`
-	Measurement         string `json:"measurement"`
-	OwnerAID            string `json:"owner_aid"`
-	RestorePublicKeyB64 string `json:"restore_public_key_b64"`
-	Role                string `json:"role"`
-	SealedKeyDigest     string `json:"sealed_key_digest"`
-	WitnessedSAID       string `json:"witnessed_said"`
-	WitnessedSN         string `json:"witnessed_sn"`
+	AttestationNonce string `json:"attestation_nonce"`
+	BackupSigningKey string `json:"backup_signing_key"`
+	CiphertextDigest string `json:"ciphertext_digest"`
+	ExchangeID       string `json:"exchange_id"`
+	ExpiresAt        string `json:"expires_at"`
+	HeaderDigest     string `json:"header_digest"`
+	Identifier       string `json:"identifier"`
+	KelSAID          string `json:"kel_said"`
+	KelSN            string `json:"kel_sn"`
+	MachineURL       string `json:"machine_url"`
+	Measurement      string `json:"measurement"`
+	OwnerAID         string `json:"owner_aid"`
+	// The owner's part of the recovery rotation, in a restore that goes live
+	// of an identity whose owners name its keys (ADR-087 Amendment 6, rule
+	// 9): the key the owner reveals, and the digests of its new pair. All
+	// three or none; a check run, which makes no rotation, carries none.
+	OwnerKey                   string `json:"owner_key,omitempty"`
+	OwnerNextDigest            string `json:"owner_next_digest,omitempty"`
+	OwnerNextPostQuantumDigest string `json:"owner_next_post_quantum_digest,omitempty"`
+	RestorePublicKeyB64        string `json:"restore_public_key_b64"`
+	Role                       string `json:"role"`
+	SealedKeyDigest            string `json:"sealed_key_digest"`
+	WitnessedSAID              string `json:"witnessed_said"`
+	WitnessedSN                string `json:"witnessed_sn"`
 }
 
 func (a restoreApproval) fields() map[string]string {
@@ -63,6 +74,18 @@ func (a restoreApproval) fields() map[string]string {
 
 // text is the approval in the one form.
 func (a restoreApproval) text() ([]byte, error) { return oneform.Text(a.fields()) }
+
+// namesTheOwnersKeys is whether the approval carries the owner's part of a
+// recovery rotation, and whether it carries all of it or none.
+func (a restoreApproval) namesTheOwnersKeys() (names, whole bool) {
+	n := 0
+	for _, v := range []string{a.OwnerKey, a.OwnerNextDigest, a.OwnerNextPostQuantumDigest} {
+		if v != "" {
+			n++
+		}
+	}
+	return n > 0, n == 0 || n == 3
+}
 
 // readRestoreApproval reads an approval text, refusing one that is not in the
 // one form or carries any field but the approval's.

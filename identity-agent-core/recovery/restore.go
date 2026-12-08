@@ -84,6 +84,9 @@ type RestoredPayload struct {
 	// archive's sealed_x25519_v1 slots: whether whoever restores is one of the
 	// recipients the archive was sealed to.
 	wordsOpenASealedSlot bool
+	// openedByAnOwnersDevice is that an owner's device opened this archive
+	// with its own key and approved its restore (RestoreApproved).
+	openedByAnOwnersDevice bool
 	// wordsSealKey is the public half of the key the words gave that
 	// unwrapped a sealed slot: their own, or one of their owner identities'.
 	wordsSealKey []byte

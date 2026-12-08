@@ -171,6 +171,34 @@
       "text": "{\"attestation_nonce\":\"Dw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8\",\"backup_signing_key\":\"Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo=\",\"ciphertext_digest\":\"ECipher000000000000000000000000000000000000\",\"exchange_id\":\"Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4\",\"expires_at\":\"2026-12-01T09:15:00Z\",\"header_digest\":\"ELs4BIwZCJR_RmIviW4kN1UPejj_UFsxyF1pcngiQ4Uj\",\"identifier\":\"EIdentityOfTheVectorExchange00000000000000\",\"kel_said\":\"EKelSaid0000000000000000000000000000000000\",\"kel_sn\":\"0\",\"machine_url\":\"https://box.example:8443/a7Qm2xVb\",\"measurement\":\"111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\",\"owner_aid\":\"EOwnerIdentityOfTheVector000000000000000000\",\"restore_public_key_b64\":\"3ocZN5VHr81O+UH7dxJZwgApQ3iPS46gyz7xJ1iRh2Q=\",\"role\":\"restore_identity\",\"sealed_key_digest\":\"ELX6P2vcprvUkl73IeyzuCSvGMZIfQqJtOIgGs5DFkwq\",\"witnessed_said\":\"EKelSaid0000000000000000000000000000000000\",\"witnessed_sn\":\"0\"}",
       "signature": "AAAcfrhGmsNItKQHW9FZHZtQk8IiBaaIeGPrziGfxt6V0xR2YKP_ewhIpMfyyJZ8Z2OO-SppI0YF8YOrzKAaMeoP",
       "key": "DEOnLnFEAXYt9mtowm373yaCquyfJHTspGE-QkoPuv08"
+    },
+    {
+      "name": "restore_identity, naming the owner's keys",
+      "fields": {
+        "attestation_nonce": "Dw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8",
+        "backup_signing_key": "Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo=",
+        "ciphertext_digest": "ECipher000000000000000000000000000000000000",
+        "exchange_id": "Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4",
+        "expires_at": "2026-12-01T09:15:00Z",
+        "header_digest": "ELs4BIwZCJR_RmIviW4kN1UPejj_UFsxyF1pcngiQ4Uj",
+        "identifier": "EIdentityOfTheVectorExchange00000000000000",
+        "kel_said": "EKelSaid0000000000000000000000000000000000",
+        "kel_sn": "0",
+        "machine_url": "https://box.example:8443/a7Qm2xVb",
+        "measurement": "111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111",
+        "owner_aid": "EOwnerIdentityOfTheVector000000000000000000",
+        "owner_key": "DAvu9anmeeaj4TT-J4N7_zLHy19dROoJvLDlQrrWpMDM",
+        "owner_next_digest": "ED6pnXbqi6L1kM5KesBkp5OfHAdwymMyTrhoWT2rRxo8",
+        "owner_next_post_quantum_digest": "EPostQuantumDigestOfTheVector00000000000000",
+        "restore_public_key_b64": "3ocZN5VHr81O+UH7dxJZwgApQ3iPS46gyz7xJ1iRh2Q=",
+        "role": "restore_identity",
+        "sealed_key_digest": "ELX6P2vcprvUkl73IeyzuCSvGMZIfQqJtOIgGs5DFkwq",
+        "witnessed_said": "EKelSaid0000000000000000000000000000000000",
+        "witnessed_sn": "0"
+      },
+      "text": "{\"attestation_nonce\":\"Dw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8\",\"backup_signing_key\":\"Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo=\",\"ciphertext_digest\":\"ECipher000000000000000000000000000000000000\",\"exchange_id\":\"Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4\",\"expires_at\":\"2026-12-01T09:15:00Z\",\"header_digest\":\"ELs4BIwZCJR_RmIviW4kN1UPejj_UFsxyF1pcngiQ4Uj\",\"identifier\":\"EIdentityOfTheVectorExchange00000000000000\",\"kel_said\":\"EKelSaid0000000000000000000000000000000000\",\"kel_sn\":\"0\",\"machine_url\":\"https://box.example:8443/a7Qm2xVb\",\"measurement\":\"111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\",\"owner_aid\":\"EOwnerIdentityOfTheVector000000000000000000\",\"owner_key\":\"DAvu9anmeeaj4TT-J4N7_zLHy19dROoJvLDlQrrWpMDM\",\"owner_next_digest\":\"ED6pnXbqi6L1kM5KesBkp5OfHAdwymMyTrhoWT2rRxo8\",\"owner_next_post_quantum_digest\":\"EPostQuantumDigestOfTheVector00000000000000\",\"restore_public_key_b64\":\"3ocZN5VHr81O+UH7dxJZwgApQ3iPS46gyz7xJ1iRh2Q=\",\"role\":\"restore_identity\",\"sealed_key_digest\":\"ELX6P2vcprvUkl73IeyzuCSvGMZIfQqJtOIgGs5DFkwq\",\"witnessed_said\":\"EKelSaid0000000000000000000000000000000000\",\"witnessed_sn\":\"0\"}",
+      "signature": "AAAHKuZyH0RtWDpZkQo_E1_6XGlAynsH_g0LRiUgdQnA3w_9AvVkpQpL1pDGdXQ7fLo1hQDLBRFNQm4ebnfahbQD",
+      "key": "DEOnLnFEAXYt9mtowm373yaCquyfJHTspGE-QkoPuv08"
     }
   ],
   "decline_text": {
@@ -439,6 +467,20 @@
       "key": "Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
     },
     {
+      "name": "awaiting_owners ",
+      "fields": {
+        "code": "",
+        "exchange_id": "Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4",
+        "identifier": "EIdentityOfTheVectorExchange00000000000000",
+        "nonce": "status-nonce",
+        "role": "restore_status",
+        "state": "awaiting_owners"
+      },
+      "text": "{\"code\":\"\",\"exchange_id\":\"Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4\",\"identifier\":\"EIdentityOfTheVectorExchange00000000000000\",\"nonce\":\"status-nonce\",\"role\":\"restore_status\",\"state\":\"awaiting_owners\"}",
+      "signature": "0BA5fucxKtJ5boRSHgssfKwFUDi7L-npGC1sdZdmTz30Dwi6bEBg3l2L-dTed6ORSTPdlxBW5KG0ZTF9_vs59TwP",
+      "key": "Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
+    },
+    {
       "name": "unknown ",
       "fields": {
         "code": "",
@@ -526,6 +568,16 @@
         "name": "the other role",
         "text": "{\"attestation_nonce\":\"Dw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8\",\"backup_signing_key\":\"Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo=\",\"ciphertext_digest\":\"ECipher000000000000000000000000000000000000\",\"exchange_id\":\"Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4\",\"expires_at\":\"2026-12-01T09:15:00Z\",\"header_digest\":\"ELs4BIwZCJR_RmIviW4kN1UPejj_UFsxyF1pcngiQ4Uj\",\"identifier\":\"EIdentityOfTheVectorExchange00000000000000\",\"kel_said\":\"EKelSaid0000000000000000000000000000000000\",\"kel_sn\":\"0\",\"machine_url\":\"https://box.example:8443/a7Qm2xVb\",\"measurement\":\"111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\",\"owner_aid\":\"EOwnerIdentityOfTheVector000000000000000000\",\"restore_public_key_b64\":\"3ocZN5VHr81O+UH7dxJZwgApQ3iPS46gyz7xJ1iRh2Q=\",\"role\":\"restore_identity\",\"sealed_key_digest\":\"ELX6P2vcprvUkl73IeyzuCSvGMZIfQqJtOIgGs5DFkwq\",\"witnessed_said\":\"EKelSaid0000000000000000000000000000000000\",\"witnessed_sn\":\"0\"}",
         "code": "wrong_purpose"
+      },
+      {
+        "name": "a check that names an owner's keys",
+        "text": "{\"attestation_nonce\":\"Dw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8\",\"backup_signing_key\":\"Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo=\",\"ciphertext_digest\":\"ECipher000000000000000000000000000000000000\",\"exchange_id\":\"Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4\",\"expires_at\":\"2026-12-01T09:15:00Z\",\"header_digest\":\"ELs4BIwZCJR_RmIviW4kN1UPejj_UFsxyF1pcngiQ4Uj\",\"identifier\":\"EIdentityOfTheVectorExchange00000000000000\",\"kel_said\":\"EKelSaid0000000000000000000000000000000000\",\"kel_sn\":\"0\",\"machine_url\":\"https://box.example:8443/a7Qm2xVb\",\"measurement\":\"111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\",\"owner_aid\":\"EOwnerIdentityOfTheVector000000000000000000\",\"owner_key\":\"DAvu9anmeeaj4TT-J4N7_zLHy19dROoJvLDlQrrWpMDM\",\"owner_next_digest\":\"ED6pnXbqi6L1kM5KesBkp5OfHAdwymMyTrhoWT2rRxo8\",\"owner_next_post_quantum_digest\":\"EPostQuantumDigestOfTheVector00000000000000\",\"restore_public_key_b64\":\"3ocZN5VHr81O+UH7dxJZwgApQ3iPS46gyz7xJ1iRh2Q=\",\"role\":\"backup_check\",\"sealed_key_digest\":\"ELX6P2vcprvUkl73IeyzuCSvGMZIfQqJtOIgGs5DFkwq\",\"witnessed_said\":\"EKelSaid0000000000000000000000000000000000\",\"witnessed_sn\":\"0\"}",
+        "code": "text_mismatch"
+      },
+      {
+        "name": "an owner's key with no next digests",
+        "text": "{\"attestation_nonce\":\"Dw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8\",\"backup_signing_key\":\"Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo=\",\"ciphertext_digest\":\"ECipher000000000000000000000000000000000000\",\"exchange_id\":\"Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4\",\"expires_at\":\"2026-12-01T09:15:00Z\",\"header_digest\":\"ELs4BIwZCJR_RmIviW4kN1UPejj_UFsxyF1pcngiQ4Uj\",\"identifier\":\"EIdentityOfTheVectorExchange00000000000000\",\"kel_said\":\"EKelSaid0000000000000000000000000000000000\",\"kel_sn\":\"0\",\"machine_url\":\"https://box.example:8443/a7Qm2xVb\",\"measurement\":\"111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\",\"owner_aid\":\"EOwnerIdentityOfTheVector000000000000000000\",\"owner_key\":\"DOwnerKey\",\"restore_public_key_b64\":\"3ocZN5VHr81O+UH7dxJZwgApQ3iPS46gyz7xJ1iRh2Q=\",\"role\":\"backup_check\",\"sealed_key_digest\":\"ELX6P2vcprvUkl73IeyzuCSvGMZIfQqJtOIgGs5DFkwq\",\"witnessed_said\":\"EKelSaid0000000000000000000000000000000000\",\"witnessed_sn\":\"0\"}",
+        "code": "text_mismatch"
       }
     ]
   },

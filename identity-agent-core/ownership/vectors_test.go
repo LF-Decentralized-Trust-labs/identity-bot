@@ -321,7 +321,7 @@ func makeVectors(t *testing.T) *VectorSet {
 	another2 := machine.Fork().RotateSealing(m.names(owner), m.names(another))
 	add("duplicitous-machine-log",
 		"The verifier holds a second, validly signed rotation of the Identity Agent at the place of the first. Two establishment events at one place are duplicity, and no recovery replaces one.",
-		handed(machine.Fork().Rotate(), another2), handed(owner),
+		handed(machine.Fork().RotateSealing(m.names(owner)), another2), handed(owner),
 		at(expect(Refused, Duplicity, machine, owner), machine, 0, owner, -1))
 
 	add("receipt-by-a-key-that-is-not-the-events-witness",

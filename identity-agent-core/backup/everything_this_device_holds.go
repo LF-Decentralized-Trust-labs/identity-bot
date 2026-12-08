@@ -203,11 +203,14 @@ func skipReason(rel string) string {
 		return "not carried: which machines may act is decided now, not restored"
 	}
 	if strings.HasPrefix(slashed, "secureenclave/controller_key.json") ||
-		strings.HasPrefix(slashed, "secureenclave/software_signer.key") {
+		strings.HasPrefix(slashed, "secureenclave/software_signer.key") ||
+		strings.HasPrefix(slashed, "secureenclave/restored_key_salt") {
 		// THIS COMPUTER'S OWN KEYS, for the reason machine_key.sep below is not
 		// carried: the controller key's record names a key in this computer's
 		// own TPM or Secure Enclave, sealed under this device's gate, and the
-		// software signer is a development machine's own key. On another
+		// software signer is a development machine's own key, and the
+		// restored key salt is what a restored machine's new key is made
+		// through until its identity record keeps it. On another
 		// machine the first names a key that is not there and the second makes
 		// two machines one. Each machine makes its own.
 		return "not carried: this machine's own key, which belongs to this machine"

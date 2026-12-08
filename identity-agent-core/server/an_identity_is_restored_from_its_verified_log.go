@@ -1,6 +1,7 @@
 package server
 
 import (
+	keri "github.com/grapeid/keri-go"
 	"identity-agent-core/internal/boundedread"
 
 	"context"
@@ -97,7 +98,15 @@ func (s *CoreServer) handleRestoreIdentity(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "The identity could not be checked against this device's root seed", err.Error())
 		return
 	}
-	if err := s.DataStore.SaveRestoredIdentity(records, store.IdentityState{AID: req.AID, PublicKey: state.K[0],
+	// The key the record names is read from the newest establishment event,
+	// the one that put state's keys in force, with the owners it names.
+	recorded := ""
+	for _, raw := range raws {
+		if ev, err := keri.ParseEvent(raw); err == nil && ev.Establishment() {
+			recorded = drivers.SigningKeyOfRaw(raw)
+		}
+	}
+	if err := s.DataStore.SaveRestoredIdentity(records, store.IdentityState{AID: req.AID, PublicKey: recorded,
 		NextKeyDigest: firstOr(state.N), Created: time.Now().UTC().Format(time.RFC3339),
 		EventCount: len(records)}, proof); err != nil {
 		writeError(w, http.StatusInternalServerError, "The identity could not be stored", err.Error())

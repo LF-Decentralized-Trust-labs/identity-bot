@@ -85,8 +85,8 @@ func (c aClaim) prepare(t *testing.T, m *foundingMachine) (int, preparedFounding
 func anchorAndCommit(t *testing.T, owner *CoreServer, m *foundingMachine, c aClaim, got preparedFoundingResponse) (int, string) {
 	t.Helper()
 	pf, err := ownership.CheckPreparedFounding([]byte(got.Prepared), ownership.Expected{
-		Key: c.offer.PublicKey, NextKey: c.offer.NextPublicKey, NextPostQuantumDigest: c.offer.NextPostQuantumDigest,
-		Owner: c.attempt.OwnerAID, Witnesses: owner.foundingWitnessRule(attemptParams{adoptRequest: adoptRequest{AcceptNeverConfirmed: true}}),
+		Key: c.offer.PublicKey, OwnerKey: c.req.OwnerKey, OwnerNextDigest: c.req.OwnerNextDigest,
+		OwnerNextPostQuantumDigest: c.req.OwnerNextPostQuantumDigest, Owner: c.attempt.OwnerAID, Witnesses: owner.foundingWitnessRule(attemptParams{adoptRequest: adoptRequest{AcceptNeverConfirmed: true}}),
 	})
 	if err != nil {
 		t.Fatalf("the prepared founding does not pass the device's check: %v", err)

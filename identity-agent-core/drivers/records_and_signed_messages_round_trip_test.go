@@ -96,3 +96,22 @@ func TestSignaturesUnderThe2AAnd2BCodesAreReadByTheirOwnWidth(t *testing.T) {
 		t.Fatal("trailing characters after the signatures were accepted")
 	}
 }
+
+// A stored event record, as an Identity Agent serves its own log in "kel",
+// names every signature under "signatures". Each is read, so an event several
+// keys signed (an organisation's rotation by its owners) is checked against
+// all of them rather than refused as signed once.
+func TestEveryNameASignatureListGoesByIsRead(t *testing.T) {
+	two := []interface{}{"AAone", "ABtwo"}
+	for name, rec := range map[string]map[string]interface{}{
+		"cesr_signatures":                    {"cesr_signatures": two, "cesr_signature": "AAone"},
+		"signatures, as a stored record has": {"signatures": two, "cesr_signature": "AAone"},
+	} {
+		if got := strings.Join(RecordSignatures(rec), ","); got != "AAone,ABtwo" {
+			t.Errorf("%s: read %q, want both signatures", name, got)
+		}
+	}
+	if got := RecordSignatures(map[string]interface{}{"cesr_signature": "AAone"}); len(got) != 1 {
+		t.Errorf("a record of one signature read as %v", got)
+	}
+}

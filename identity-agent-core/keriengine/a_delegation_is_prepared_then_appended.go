@@ -118,7 +118,7 @@ func (e *Engine) appendDelegation(delegator *identity, name string, p *drivers.P
 	if !bytes.Equal(ixn, p.IxnRaw) {
 		return nil, fmt.Errorf("the prepared interaction does not approve the prepared inception")
 	}
-	pub, nextDigest, dip := dipEvent.Keys[0], dipEvent.NextDigest[0], p.DipRaw
+	pub, nextDigest, dip := drivers.SigningKeyOfRaw(p.DipRaw), dipEvent.NextDigest[0], p.DipRaw
 
 	dipBody, err := eventMap(dip)
 	if err != nil {

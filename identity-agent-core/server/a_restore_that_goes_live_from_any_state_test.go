@@ -124,9 +124,14 @@ func TestARestoreRefusedAfterItsRotationLeavesTheRotationAndIsBegunAgain(t *test
 		}
 	}
 	for name := range after {
-		if _, ok := files[name]; !ok {
+		if _, ok := files[name]; !ok && name != restoredKeySaltFile {
 			t.Errorf("the refused restore left %s", name)
 		}
+	}
+	// Except the salt of the key its rotation named for this machine, which
+	// the witness holds: the restore begun again signs with it.
+	if _, ok := after[restoredKeySaltFile]; !ok {
+		t.Error("the refused restore did not keep the salt of the key its rotation named")
 	}
 	for table, n := range rowCounts(t, w.fresh) {
 		if table == "sqlite_sequence" {

@@ -809,7 +809,7 @@ func (s *CoreServer) checkAnchors() (anchorCheck, error) {
 	for _, ev := range events {
 		raw, _ := base64.StdEncoding.DecodeString(ev.RawBytesB64)
 		in.RawEvents = append(in.RawEvents, raw)
-		in.CesrSignatures = append(in.CesrSignatures, ev.CesrSignature)
+		in.Signatures = append(in.Signatures, ev.ControllerSignatures())
 		var parsed map[string]interface{}
 		_ = json.Unmarshal(raw, &parsed)
 		kel = append(kel, parsed)

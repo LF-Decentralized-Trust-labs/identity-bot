@@ -32,9 +32,18 @@ func OpenWithContentKey(arch *backup.ArchiveFile, key []byte) (*RestoredPayload,
 func (p *RestoredPayload) RootSeed() []byte { return p.rootSeed() }
 
 // Wipe overwrites what the payload holds in memory: every section, the root
-// seed among them.
+// seed among them, and what the recovery words that opened it gave: their
+// seed, which is the owner's root where an owner's words opened it, and the
+// seal key and owner bytes it unwrapped.
 func (p *RestoredPayload) Wipe() {
-	if p == nil || p.Bundle == nil {
+	if p == nil {
+		return
+	}
+	clear(p.wordsSeed)
+	clear(p.wordsSealKey)
+	clear(p.wordsSealOwnerBytes)
+	p.wordsSeed, p.wordsSealKey, p.wordsSealOwnerBytes = nil, nil, nil
+	if p.Bundle == nil {
 		return
 	}
 	for i := range p.Bundle.Ordered {

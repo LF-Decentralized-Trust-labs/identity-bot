@@ -1,6 +1,9 @@
 package drivers
 
-import "errors"
+import (
+	"encoding/json"
+	"errors"
+)
 
 // Message types exchanged with a KERI engine.
 //
@@ -217,9 +220,15 @@ type DriverValidateKELResponse struct {
 	// specific reason KelVerified and LogSound part company.
 	EventsUnsigned int `json:"events_unsigned,omitempty"`
 
-	CurrentPublicKey string   `json:"current_public_key"`
-	EventsValidated  int      `json:"events_validated"`
-	ValidationErrors []string `json:"validation_errors,omitempty"`
+	// CurrentPublicKey is the one key that signs for the identity alone
+	// (TheSigningKey), and empty when no one key does: a key state of several
+	// keys whose threshold no single key meets, or that more than one meets.
+	// CurrentKeys and SigningThreshold are the whole key state in force.
+	CurrentPublicKey string          `json:"current_public_key"`
+	CurrentKeys      []string        `json:"current_keys,omitempty"`
+	SigningThreshold json.RawMessage `json:"signing_threshold,omitempty"`
+	EventsValidated  int             `json:"events_validated"`
+	ValidationErrors []string        `json:"validation_errors,omitempty"`
 
 	// Whether anybody stood behind this log, reported separately from whether
 	// it verifies.

@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"identity-agent-core/devicekind"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -871,8 +872,20 @@ func TestTwoRequestsRacingToSealAnOwnerCannotBothWin(t *testing.T) {
 // an agent that anchors an owner but has nothing sealed, a token-holder took the
 // slot. It granted them nothing, and it refused every later redeem including the
 // real founder's, for good.
+//
+// On a machine the refusal comes sooner: a machine that holds an identity
+// founded it by the exchange, whose commit sealed its owner, so a founding
+// invite seals nobody there (ADR-087 Amendment 6, rule 11). The anchor is
+// what decides on any other kind of device.
 func TestAFoundingInviteCannotSealSomebodyTheLogNeverNamed(t *testing.T) {
+	for _, kind := range []devicekind.Kind{devicekind.Machine, devicekind.PersonsDevice} {
+		t.Run(string(kind), func(t *testing.T) { aFoundingInviteSealsOnlyTheNamedOwnerOn(t, kind) })
+	}
+}
+
+func aFoundingInviteSealsOnlyTheNamedOwnerOn(t *testing.T, kind devicekind.Kind) {
 	s := serverWithIdentity(t, "EMACHINE")
+	s.kind = kind
 
 	s.KeriDriver = &driverfake.Engine{
 		GetKelFunc: func(string) (*drivers.DriverKelResponse, error) {
@@ -894,7 +907,9 @@ func TestAFoundingInviteCannotSealSomebodyTheLogNeverNamed(t *testing.T) {
 	if _, err := s.AcceptFoundingSigner(aProvenAcceptance(t, "a-token", aPairwiseIdentityFrom(t, 190))); err == nil {
 		t.Fatal("a founding invite sealed an identity the inception never named, " +
 			"taking the slot the real founder needs")
-	} else if !errors.Is(err, ErrAnOwnerIsSealed) || !strings.Contains(err.Error(), "ETHEREALOWNER") {
+	} else if kind == devicekind.Machine && (!errors.Is(err, ErrAnOwnerIsSealed) || !strings.Contains(err.Error(), "identity is founded")) {
+		t.Fatalf("a machine that holds an identity refused for another reason: %v", err)
+	} else if kind != devicekind.Machine && (!errors.Is(err, ErrAnOwnerIsSealed) || !strings.Contains(err.Error(), "ETHEREALOWNER")) {
 		t.Fatalf("refused for something other than the owner the log names, so the anchor was never tested: %v", err)
 	}
 

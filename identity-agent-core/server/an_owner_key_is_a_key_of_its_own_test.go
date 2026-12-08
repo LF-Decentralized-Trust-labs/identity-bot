@@ -63,7 +63,7 @@ func TestARedeemIsRefusedUnlessItsOwnerKeySignedIt(t *testing.T) {
 			t.Fatalf("%s was taken: %d %s", name, rec.Code, rec.Body)
 		}
 	}
-	// Nor the key after next, which a hand-over's second rotation commits to.
+	// Nor the key after next, a field the redeem still carries and sends empty.
 	after := redeemBody(t, "tok-a", owner, owner.seed)
 	after["owner_after_next_key"] = owner.key
 	if pq, err := iacrypto.PostQuantumNextKeyFromSeed(seedOf(205)); err == nil {
@@ -164,20 +164,24 @@ func TestTheNextOwnerKeyIsReadFromTheOrganisationsLogWithNoLimit(t *testing.T) {
 }
 
 // A phone's owner key signs a ceremony's rotation only where that rotation
-// names the phone's identifier as an owner, or follows one this device signed
-// that did.
+// names the owner identity it was made for as an owner.
 func TestAnOwnerKeySignsNoRotationThatDoesNotNameItsOwner(t *testing.T) {
-	d := aCeremonyDeviceOf(t)
-	mine := d.commits(t, 1)
-	ownerSealOf = "" // this organisation names nobody
-	raw, _ := ceremonyRotationCommitting(t, d.org.aid, 1, d.org.icpSAID, []ed25519.PublicKey{d.pub(t, 0)}, []string{mine.Classical, mine.PostQuantum})
-	if w := d.ask("tok", 0, raw); w.Code != http.StatusConflict || signedBy(w, d.pub(t, 0), raw) {
-		t.Fatalf("a rotation naming no owner was answered %d (%s)", w.Code, w.Body)
+	o := aFoundedOrganisation(t)
+	cAID := o.aProvenPerson(t, 84, 20)
+	r := o.theFoundersDevice(t, "tok")
+	c, cs := o.people[cAID], []anIncomingOwner{o.bindingOf(t, cAID)}
+	// The founding owner removed, as the person was told: a rotation naming
+	// only C, which the founding owner's key does not sign.
+	without := o.aRotation(t, aChange{keys: []string{o.theMachinesKey(t), c[0].key()}, kt: `["1","0"]`,
+		next: o.pairOf(t, cAID, 1), nt: `[["1","1"]]`, owners: []string{cAID}})
+	if a := askTheDeviceToAdd(t, r, "tok", without, 1, cs, o.a.OwnerAID); a.code != http.StatusConflict || len(a.sig) != 0 ||
+		!strings.Contains(a.body, "does not name") {
+		t.Fatalf("a rotation not naming this owner was answered %d (%s)", a.code, a.body)
 	}
-	ownerSealOf = d.owner
-	raw, _ = ceremonyRotationCommitting(t, d.org.aid, 1, d.org.icpSAID, []ed25519.PublicKey{d.pub(t, 0)}, []string{mine.Classical, mine.PostQuantum})
-	if w := d.ask("tok", 0, raw); !signedBy(w, d.pub(t, 0), raw) {
-		t.Fatalf("a rotation naming this owner was not signed: %d %s", w.Code, w.Body)
+	_, founder1, _, _ := o.theFoundersKeys(t, 1)
+	named := o.aRotation(t, o.bringingIn(t, cAID))
+	if a := askTheDeviceToAdd(t, r, "tok", named, 1, cs); !a.signedWith(founder1, named) {
+		t.Fatalf("a rotation naming this owner was not signed: %d %s", a.code, a.body)
 	}
 }
 
@@ -208,22 +212,39 @@ func TestWhatARelationshipOrOwnerKeySignsIsNeverAKeyEvent(t *testing.T) {
 	vouch, _ := json.Marshal(map[string]string{"v": "VOUCH1", "action": "sign_org", "signer_aid": "EA", "org_aid": "EB", "name": "n"})
 	redeem := SignerRedeemSigningInput(SignerAcceptance{InviteToken: "t", PairwiseAID: "EA", PublicKey: "DK", OwnerKeys: testOwnerKeys()})
 	poll := []byte(InvitePollText("tok", "2026-12-03T00:00:00Z", "nonce"))
-	for name, b := range map[string][]byte{"the vouch": vouch, "the redeem's text": redeem, "the invite poll": poll} {
+	claim, err := prepareFoundingText(prepareFoundingRequest{AdoptionCode: "t", OwnerAID: "EA", OwnerKey: "DK",
+		OwnerNextDigest: "EN", OwnerNextPostQuantumDigest: "EP"}, pairingBeginResponse{PublicKey: "DM"}, ownerKeyRole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, b := range map[string][]byte{"the vouch": vouch, "the redeem's text": redeem, "the invite poll": poll,
+		"the founding's claim": claim} {
 		if keyevent.ReadsAsOne(b) {
 			t.Errorf("%s reads as a key event", name)
 		}
 	}
 }
 
-// An owner key is made in two places only: where the person enrols as an
-// owner (its one proof) and in the ceremony signer, which signs only an
-// establishment event of the organisation that names it. A third maker of an
-// owner key would be a third thing it signs.
+// An owner key is made in five places only: where the person enrols as an
+// owner (its one proof), in the ceremony signer, which signs only an
+// establishment event of the organisation that names it and keeps the rules
+// (rule 6), where the founding
+// owner's device asks a machine to prepare a founding (its claim to be the
+// key the founding lists, ADR-087 Amendment 6, rule 2), where a restore by
+// the owner's words makes the recovery rotation, which signs only that
+// establishment event of the organisation that names it (rule 9), and where
+// the owner's device signs the recovery rotation of a restore it approved,
+// once it has checked that rotation names it and nobody else (rule 9).
+// Another maker of an owner key would be another thing it signs.
 func TestAnOwnerKeyIsMadeOnlyWhereItMaySign(t *testing.T) {
 	allowed := map[string]bool{
 		"ask_add_signer.go": true, // the enrolment proof
-		"a_redeemed_ceremony_invite_signs_its_rotation.go": true, // the ceremony signer
-		"a_phone_commits_a_post_quantum_next_digest.go":    true, // where it is defined, and digested
+		"a_redeemed_ceremony_invite_signs_its_rotation.go":               true, // the ceremony signer
+		"an_owners_device_signs_only_a_rotation_that_keeps_the_rules.go": true, // the ceremony signer's check of its own place
+		"a_phone_commits_a_post_quantum_next_digest.go":                  true, // where it is defined, and digested
+		"an_owners_device_founds_a_machine_by_anchoring_it.go":           true, // the founding's claim
+		"a_recovery_rotation_is_named_by_the_owners.go":                  true, // a restore by the owner's words
+		"an_owners_device_signs_a_restores_rotation.go":                  true, // the owner's device, signing a restore's recovery rotation
 	}
 	fset := token.NewFileSet()
 	pkgs, err := parser.ParseDir(fset, ".", func(fi fs.FileInfo) bool { return !strings.HasSuffix(fi.Name(), "_test.go") }, 0)

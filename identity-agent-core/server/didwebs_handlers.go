@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"identity-agent-core/didwebs"
+	"identity-agent-core/drivers"
 )
 
 func (s *CoreServer) mountDidWebsPublicRoutes(r chi.Router) {
@@ -161,10 +162,14 @@ func (s *CoreServer) publisherInput(r *http.Request, aid string) (didwebs.Publis
 		if err == nil {
 			kelEvents = kel.KEL
 			seq = kel.SequenceNumber
-			// Extract pubKey from first event k[0] if still empty
-			if pubKey == "" && len(kel.KEL) > 0 {
-				if keys, ok := kel.KEL[0]["k"].([]interface{}); ok && len(keys) > 0 {
-					pubKey = fmt.Sprintf("%v", keys[0])
+			// The identity's key if still empty: the signing key of its
+			// newest establishment event, as drivers.TheSigningKey names it.
+			if pubKey == "" {
+				for _, ev := range kel.KEL {
+					switch ev["t"] {
+					case "icp", "rot", "dip", "drt":
+						pubKey, _ = drivers.SigningKeyOfEvent(ev)
+					}
 				}
 			}
 		}

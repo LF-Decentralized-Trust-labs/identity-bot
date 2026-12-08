@@ -1,6 +1,7 @@
 package server
 
 import (
+	"identity-agent-core/devicekind"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -33,6 +34,7 @@ func aMachineThatMayFound(t *testing.T) {
 // questions, and only the second is what somebody relying on an identity needs.
 func TestAComputerThatCannotProveItsSoftwareMayNotFoundAnIdentity(t *testing.T) {
 	s := agentWithNoIdentity(t)
+	s.kind = devicekind.PersonsDevice
 
 	restore := secureenclave.UseFoundingVerdict(func() foundingVerdict {
 		return foundingVerdict{
@@ -67,6 +69,7 @@ func TestAComputerThatCannotProveItsSoftwareMayNotFoundAnIdentity(t *testing.T) 
 // And a machine that can prove itself is not stopped by this.
 func TestAMachineThatCanProveItselfIsNotStopped(t *testing.T) {
 	s := agentWithNoIdentity(t)
+	s.kind = devicekind.PersonsDevice
 	aMachineThatMayFound(t)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/inception",
@@ -163,6 +166,7 @@ func TestEveryWayAnIdentityCanBeginIsRefusedOnAMachineThatMayNotFound(t *testing
 	} {
 		t.Run(door.what, func(t *testing.T) {
 			s := agentWithNoIdentity(t)
+			s.kind = devicekind.PersonsDevice
 			if door.engine {
 				s.KeriDriver = keriengine.New()
 			}
@@ -232,6 +236,7 @@ func TestAnIdentityThatAlreadyExistsGoesOnWorking(t *testing.T) {
 	for _, kind := range []string{"rot", "ixn", "rct"} {
 		t.Run(kind, func(t *testing.T) {
 			s := agentWithNoIdentity(t)
+			s.kind = devicekind.PersonsDevice
 			restore := secureenclave.UseFoundingVerdict(func() foundingVerdict {
 				return foundingVerdict{
 					Permitted: false, Platform: "macos",

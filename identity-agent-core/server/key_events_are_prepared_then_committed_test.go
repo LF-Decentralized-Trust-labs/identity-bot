@@ -355,7 +355,7 @@ func TestACoreHeldRotationIsStoredSigned(t *testing.T) {
 	if err != nil {
 		t.Skipf("data store unavailable: %v", err)
 	}
-	s := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds, EventHub: NewEventHub(),
+	s := &CoreServer{kind: devicekind.PersonsDevice, localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds, EventHub: NewEventHub(),
 		KeriDriver: keriengine.New()}
 	endsItsBackgroundWork(t, s)
 	s.engineSigns()
@@ -469,7 +469,7 @@ func TestAFoundingWithAForeignNextKeyIsNotSignedHere(t *testing.T) {
 	if err != nil {
 		t.Skipf("data store unavailable: %v", err)
 	}
-	s := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds, EventHub: NewEventHub(),
+	s := &CoreServer{kind: devicekind.PersonsDevice, localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds, EventHub: NewEventHub(),
 		KeriDriver: keriengine.New()}
 	endsItsBackgroundWork(t, s)
 	s.engineSigns()

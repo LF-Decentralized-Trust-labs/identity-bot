@@ -186,7 +186,7 @@ func TestTwoAgentsWitnessForEachOther(t *testing.T) {
 
 	// Alice checks it herself, against the key her own event names.
 	res, err := drivers.ValidateKELFromBytes(drivers.ValidateKELInput{
-		AID: aliceAID, RawEvents: [][]byte{aliceRaw}, CesrSignatures: []string{aliceSig},
+		AID: aliceAID, RawEvents: [][]byte{aliceRaw}, Signatures: drivers.OneSignatureEach([]string{aliceSig}),
 		Receipts: map[string][]drivers.WitnessReceipt{
 			aliceSAID: {{WitnessAID: issuer, CesrSignature: receipt}},
 		},
@@ -211,7 +211,7 @@ func TestTwoAgentsWitnessForEachOther(t *testing.T) {
 	issuer, _ = resp["witness_aid"].(string)
 	receipt, _ = resp["cesr_signature"].(string)
 	res, err = drivers.ValidateKELFromBytes(drivers.ValidateKELInput{
-		AID: bobAID, RawEvents: [][]byte{bobRaw}, CesrSignatures: []string{bobSig},
+		AID: bobAID, RawEvents: [][]byte{bobRaw}, Signatures: drivers.OneSignatureEach([]string{bobSig}),
 		Receipts: map[string][]drivers.WitnessReceipt{
 			bobSAID: {{WitnessAID: issuer, CesrSignature: receipt}},
 		},

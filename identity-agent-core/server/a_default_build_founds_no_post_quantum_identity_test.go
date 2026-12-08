@@ -4,6 +4,7 @@ package server
 
 import (
 	"errors"
+	"identity-agent-core/devicekind"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,6 +19,7 @@ import (
 func TestADefaultBuildFoundsNoPostQuantumIdentity(t *testing.T) {
 	aMachineThatMayFound(t)
 	s := agentWithNoIdentity(t)
+	s.kind = devicekind.PersonsDevice
 	for _, body := range []string{`{"name":"real"}`, `{"synthetic":true}`} {
 		req := httptest.NewRequest(http.MethodPost, "/api/hybrid-inception", strings.NewReader(body))
 		req.RemoteAddr = "127.0.0.1:1234"

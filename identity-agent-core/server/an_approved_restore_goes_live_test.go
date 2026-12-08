@@ -16,13 +16,49 @@ func (w *aCheckWorld) settledLive(t *testing.T, id string) (string, string) {
 	t.Helper()
 	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
-		if state, code := w.status(t, id); state != restoreStateOpening && state != restoreStateRestoring {
+		if state, code := w.status(t, id); state != restoreStateOpening && state != restoreStateRestoring && state != restoreStateAwaitingOwners {
 			return state, code
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatal("the restore did not settle")
 	return "", ""
+}
+
+// atEveryAskInterval runs restore, each time in a world of its own, with the
+// owner's device asking the outcome of a restore it approved at the interval
+// the world asks at, at a second, and at the interval it asks at in use
+// (restoreOutcomeAsk), which it then signs the restore's recovery rotation at.
+func atEveryAskInterval(t *testing.T, restore func(*testing.T, *aCheckWorld)) {
+	inUse := restoreOutcomeAsk
+	for _, ask := range []time.Duration{0, time.Second, inUse} {
+		name := "as the world asks"
+		if ask != 0 {
+			name = "asked every " + ask.String()
+		}
+		t.Run(name, func(t *testing.T) {
+			w := aCheckOfABackup(t)
+			if ask != 0 {
+				restoreOutcomeAsk = ask
+			}
+			restore(t, w)
+		})
+	}
+}
+
+// settledLivePromptly is settledLive for a restore whose owner's device signs
+// its recovery rotation when it next asks the outcome: it must end within a
+// few of those asks, never after a witness's minute of refusals (the per-caller
+// limit every witness keeps), which a pass on the witnesses' retry clock while
+// the owner signs would spend.
+func (w *aCheckWorld) settledLivePromptly(t *testing.T, id string) (string, string) {
+	t.Helper()
+	began := time.Now()
+	state, code := w.settledLive(t, id)
+	if took, most := time.Since(began), 3*restoreOutcomeAsk+15*time.Second; took > most {
+		t.Fatalf("the restore took %s to end %s, more than %s", took.Round(time.Second), state, most)
+	}
+	return state, code
 }
 
 // An owner restores an Identity Agent whose machine is lost onto a fresh
@@ -32,8 +68,15 @@ func (w *aCheckWorld) settledLive(t *testing.T, id string) (string, string) {
 // owner's device finds the identity's key proved at the new address and moves
 // its record there. The identity is the same, signing with keys its restored
 // seed derives through its founding salt.
+//
+// The owner's device signs the recovery rotation when it next asks the
+// outcome, so this runs at every interval it asks at, the one it asks at in
+// use included (atEveryAskInterval).
 func TestAnOwnerRestoresAnIdentityOntoAFreshMachine(t *testing.T) {
-	w := aCheckOfABackup(t)
+	atEveryAskInterval(t, anOwnerRestoresAnIdentityOntoAFreshMachine)
+}
+
+func anOwnerRestoresAnIdentityOntoAFreshMachine(t *testing.T, w *aCheckWorld) {
 	w.founded.srv.Close() // the old machine is lost
 	if code := w.told(t, store.ExchangeKindRestoreIdentity); code != http.StatusOK {
 		t.Fatalf("expect: %d", code)
@@ -50,7 +93,7 @@ func TestAnOwnerRestoresAnIdentityOntoAFreshMachine(t *testing.T) {
 		jsonOf(map[string]string{"look_id": consent["look_id"].(string)}))); st != http.StatusAccepted {
 		t.Fatalf("approve: %d %v", st, out)
 	}
-	if state, c := w.settledLive(t, id); state != restoreStateLive {
+	if state, c := w.settledLivePromptly(t, id); state != restoreStateLive {
 		t.Fatalf("the restore ended %s (%s)", state, c)
 	}
 	if got := w.fresh.thisIdentityAgentsIdentifier(); got != w.aid {
@@ -186,7 +229,28 @@ func backupPlace(sn, said string) backup.KeyLogPlace { return backup.KeyLogPlace
 // backup; it then reads the identity's key log, which names another owner, and
 // refuses not_owned, holding nothing (ADR-034 Amendment 3 item 2).
 func TestAStrangerHoldingTheContentKeyIsStillNotTheOwner(t *testing.T) {
-	w := aCheckOfABackup(t)
+	anApprovalByANonOwnerRestoresNothing(t, aCheckOfABackup(t))
+}
+
+// An organisation whose owners must act together is no different: an
+// identity its log does not name, approving its restore, is refused
+// not_owned, and opens no ceremony.
+func TestANonOwnersApprovalOfATwoOfThreeOrganisationRestoresNothing(t *testing.T) {
+	w, _ := aTwoOfThreeBackup(t)
+	anApprovalByANonOwnerRestoresNothing(t, w)
+	ceremonyMu.Lock()
+	c, _ := w.fresh.loadCeremony()
+	ceremonyMu.Unlock()
+	if c != nil && c.Restore != nil {
+		t.Fatalf("a non-owner's approval opened a ceremony: %+v", c)
+	}
+}
+
+// anApprovalByANonOwnerRestoresNothing has an identity that is not an owner
+// of w's identity, holding the backup's content key, approve its restore,
+// and fails unless the restore ends refused not_owned with nothing held.
+func anApprovalByANonOwnerRestoresNothing(t *testing.T, w *aCheckWorld) {
+	t.Helper()
 	w.founded.srv.Close()
 	stranger, _ := ownerFromThePhrase(t)
 	stranger.localOwnerSecret = testOwnerSecret

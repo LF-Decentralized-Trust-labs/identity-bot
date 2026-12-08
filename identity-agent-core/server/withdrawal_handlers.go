@@ -128,7 +128,7 @@ func (s *CoreServer) stillDesignatedIn(controllerAID string) func(rotationRawB64
 				inLog = true
 			}
 			in.RawEvents = append(in.RawEvents, b)
-			in.CesrSignatures = append(in.CesrSignatures, e.CesrSignature)
+			in.Signatures = append(in.Signatures, e.ControllerSignatures())
 		}
 		if !inLog {
 			return true, fmt.Errorf("this rotation is not in the key log held for %s", controllerAID)

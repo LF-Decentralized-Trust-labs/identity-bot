@@ -80,13 +80,27 @@ func (s *CoreServer) goLive(run *restoreRun, approval *restoreApproval, payload 
 func (s *CoreServer) carryOnTheRestore(id string, run *restoreRun, err error) {
 	sessionID := recovery.SessionIDFor(id)
 	since := time.Now()
+	stopping := s.backgroundContext().Done()
 	for err != nil && isAWait(err) && time.Since(since) < restoreReceiptsWait {
+		// A wait for the owner's device says so by its state
+		// (awaiting_owners, theStateARestoreAnswers), not by a code.
+		code := "witnesses_unreachable"
+		if isAWaitForTheOwners(err) {
+			code = ""
+		}
 		if run != nil {
 			run.mu.Lock()
-			run.code = "witnesses_unreachable"
+			run.code = code
 			run.mu.Unlock()
 		}
-		time.Sleep(restoreWitnessRetry)
+		select {
+		case <-time.After(restoreAsksAgainIn(err, restoreReceiptsWait-time.Since(since))):
+		case <-s.theOwnersSigned():
+		case <-stopping:
+			// The server is stopping. The session is kept on disk as it
+			// stands, and the restore carries on from it at the next start.
+			return
+		}
 		_, err = s.recoveryService().Resume(sessionID)
 	}
 	if errors.Is(err, recovery.ErrNoSuchSession) {
@@ -230,6 +244,30 @@ func (s *CoreServer) goneLive(id string, run *restoreRun) {
 // once live. Nothing in use; a test keeps it.
 var aRestoredIdentityMadeItsFirstArchive = func(*backup.ExportResult) {}
 
+// restoreAsksAgainIn is how long a restore going live waits before it is
+// carried on again after err, a wait, with left of its whole wait to go.
+// Witnesses that did not answer are asked again after restoreWitnessRetry. A
+// recovery rotation held for the owner's device is carried on the moment the
+// owner's signature is recorded (theOwnersSigned), and otherwise only after
+// restoreOwnersRetry: each pass reads the identity's log from its witnesses,
+// and a witness answers one caller at most 120 times a minute, so passes on
+// the witnesses' retry clock while an owner takes their time could spend that
+// allowance and leave the witnesses refusing the signed rotation when it is
+// sent. A rotation never signed still ends refused when the whole wait ends.
+func restoreAsksAgainIn(err error, left time.Duration) time.Duration {
+	wait := restoreWitnessRetry
+	if isAWaitForTheOwners(err) {
+		wait = restoreOwnersRetry
+	}
+	return max(min(wait, left), 0)
+}
+
+// restoreOwnersRetry is how often a restore whose recovery rotation waits for
+// the owner's device reads the identity's witnessed log again, so a log that
+// moved meanwhile ends the restore without waiting for a signature the
+// owner's device would refuse. A variable so a test need not wait.
+var restoreOwnersRetry = 30 * time.Second
+
 // restoreReceiptsWait is how long a restore going live waits for its
 // identity's witnesses. A variable so a test need not wait.
 var restoreReceiptsWait = restoreCheckWitnessWait
@@ -238,12 +276,25 @@ var restoreReceiptsWait = restoreCheckWitnessWait
 // where a test asks, as a machine that stopped there would. False in use.
 var aRestoreStopsBeforeItIsMarkedLive = func() bool { return false }
 
+// aRefusedRestoreIsAboutToBePutBack is called once a refused restore has
+// abandoned the owners' ceremony it opened, before what it wrote is put
+// back; a test reads the ceremony there.
+var aRefusedRestoreIsAboutToBePutBack = func() {}
+
 // isAWait is a restore step the witnesses have not answered yet, or that can
 // be asked again.
 func isAWait(err error) bool {
 	var waiting *recovery.ErrWaitingForWitnesses
 	var again *recovery.ErrRestoreCanBeRetried
-	return errors.As(err, &waiting) || errors.As(err, &again) || errors.Is(err, recovery.ErrActivationInProgress)
+	return errors.As(err, &waiting) || errors.As(err, &again) || errors.Is(err, recovery.ErrActivationInProgress) ||
+		isAWaitForTheOwners(err)
+}
+
+// isAWaitForTheOwners is a recovery rotation this machine made and signed,
+// held until the owner's device signs it.
+func isAWaitForTheOwners(err error) bool {
+	var owners *recovery.ErrAwaitingOwners
+	return errors.As(err, &owners)
 }
 
 // restoreRefusalOf maps what the restore answered to the contract's codes.
@@ -255,9 +306,19 @@ func restoreRefusalOf(err error) *restoreRefusal {
 	var moved *recovery.ErrLogNotAsApproved
 	var puttingBack *recovery.ErrPuttingBack
 	var keysMoved *recovery.ErrKeysMovedSinceBackup
+	var owners *recovery.ErrTheOwnersMustSign
+	var awaiting *recovery.ErrAwaitingOwners
 	switch {
 	case errors.As(err, &rr):
 		return rr
+	case secureenclave.IsRootSeedRefusal(err):
+		// This machine cannot hold the archive's root seed: the same refusal,
+		// by the same code, the root-seed route answers.
+		return refusedAs(rootSeedRefusedCode, "%v", err)
+	case errors.As(err, &owners):
+		return refusedAs(owners.Code, "%v", err)
+	case errors.As(err, &awaiting):
+		return refusedAs(codeOwnerDidNotSign, "%v", err)
 	case errors.As(err, &keysMoved):
 		return refusedAs("keys_moved_since_this_backup", "%v", err)
 	case errors.As(err, &puttingBack):
@@ -294,6 +355,8 @@ func (s *CoreServer) endTheRestore(id string, run *restoreRun, refusal *restoreR
 	if refusal != nil {
 		state, code = restoreStateRefused, refusal.Code
 		log.Printf("[restore] the restore ended refused: %v", refusal)
+		s.abandonTheRestoresCeremony("the restore it was to finish ended refused (" + refusal.Code + ")")
+		aRefusedRestoreIsAboutToBePutBack()
 		sessionID := recovery.SessionIDFor(id)
 		err := s.recoveryService().EndApproved(sessionID, code)
 		// An owner's abandon putting it back at the same moment is waited
@@ -334,6 +397,15 @@ func (s *CoreServer) endTheRestore(id string, run *restoreRun, refusal *restoreR
 			kind, origin = kept.Purpose, kept.Origin
 		}
 	}
+	// The identity is back, at the origin the restore named: kept before the
+	// exchange says live, so an owner's device told it is live finds the
+	// machine proving its keys there. Kept after, the device could ask in
+	// between and be refused that origin as not this machine's (403).
+	if refusal == nil && kind == store.ExchangeKindRestoreIdentity {
+		if err := s.recordServedOrigin(origin); err != nil {
+			log.Printf("[restore] WARNING: the identity is back, and the origin it is reached at could not be kept: %v", err)
+		}
+	}
 	from := []string{restoreStateRestoring}
 	if run != nil {
 		from = []string{restoreStateOpening, restoreStateRestoring}
@@ -349,13 +421,6 @@ func (s *CoreServer) endTheRestore(id string, run *restoreRun, refusal *restoreR
 	}
 	_ = os.RemoveAll(s.restoreScratch(id))
 	if refusal == nil {
-		// The identity is back, at the origin the restore named: kept now, so
-		// the machine proves its keys there.
-		if kind == store.ExchangeKindRestoreIdentity {
-			if err := s.recordServedOrigin(origin); err != nil {
-				log.Printf("[restore] WARNING: the identity is back, and the origin it is reached at could not be kept: %v", err)
-			}
-		}
 		forgetExpectedClaim()
 	}
 }

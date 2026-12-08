@@ -128,15 +128,15 @@ func sharesThatAreNotTheHolders() map[string]string {
 	return map[string]string{"EHolder0": notAShare, "EHolder1": notAShare}
 }
 
-// aWaitingRecoveryHolding starts a recovery from an owned machine's own
+// aWaitingRecoveryHolding starts a recovery from a person's own
 // archive and then puts another archive in the waiting session, which is the
 // only way an archive the start route would refuse reaches activation.
 func aWaitingRecoveryHolding(t *testing.T, stored func(ownerPhraseSeed []byte) []byte) (restoring *CoreServer, id string, writer []byte) {
 	t.Helper()
-	machine, ownerSeed := anOwnedMachine(t)
-	original := aScheduledArchive(t, machine, ownerSeed)
-	writer = writerOf(t, machine)
-	restoring = aFreshMachine(t)
+	person := aPersonsOwnIdentity(t)
+	original := aPersonsArchive(t, person)
+	writer = writerOf(t, person)
+	restoring = aFreshPersonsDevice(t)
 	sess := startARecoveryForACodeTest(t, restoring, original, sealTestMnemonic, writer)
 	phraseSeed, err := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
 	if err != nil {
@@ -156,6 +156,29 @@ func anArchiveMadeForARefusal(t *testing.T, req backup.ExportRequest) []byte {
 		t.Fatal(err)
 	}
 	return made.Bytes
+}
+
+// aMachineSignedArchiveForTheWords is an archive signed by a machine's backup
+// key and sealed to the key the person's words (sealTestMnemonic) make, as a
+// destination able to swap archives could put in place of theirs, and that
+// machine's key.
+func aMachineSignedArchiveForTheWords(t *testing.T) ([]byte, ed25519.PublicKey) {
+	t.Helper()
+	phraseSeed, err := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealKey, err := backup.DeriveSealPublicKey(phraseSeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return anArchiveMadeForARefusal(t, backup.ExportRequest{
+		SealToPublicKeys: [][]byte{sealKey}, MachineSigningKey: key, Bundle: anEmptyBundle(),
+	}), pub
 }
 
 // An archive sealed to this person's public key and marked with other words is
@@ -179,7 +202,7 @@ func TestAnArchiveMarkedWithOtherWordsThatTheRightWordsOpenIsRefusedAsReplaced(t
 		Bundle:           anEmptyBundle(),
 	})
 
-	restoring := aFreshMachine(t)
+	restoring := aFreshPersonsDevice(t)
 	body, _ := json.Marshal(map[string]any{
 		"archive_b64": base64.StdEncoding.EncodeToString(archive),
 		"mnemonic":    sealTestMnemonic,
@@ -231,7 +254,7 @@ func TestAPersonsOwnSeedMarkedArchiveThatWasAlteredIsAnsweredAsReplaced(t *testi
 		Bundle:   anEmptyBundle(),
 	}))
 
-	fresh := aFreshMachine(t)
+	fresh := aFreshPersonsDevice(t)
 	body, _ := json.Marshal(map[string]any{
 		"archive_b64": base64.StdEncoding.EncodeToString(altered),
 		"mnemonic":    sealTestMnemonic,
@@ -264,7 +287,7 @@ func TestAPersonsOwnSeedMarkedArchiveWithOtherWordsIsAnsweredAsTheWords(t *testi
 		Bundle:   anEmptyBundle(),
 	})
 
-	fresh := aFreshMachine(t)
+	fresh := aFreshPersonsDevice(t)
 	body, _ := json.Marshal(map[string]any{
 		"archive_b64": base64.StdEncoding.EncodeToString(own),
 		"mnemonic":    otherWords,
@@ -295,11 +318,11 @@ func TestAPersonsOwnSeedMarkedArchiveWithOtherWordsIsAnsweredAsTheWords(t *testi
 // phrase apart from a phrase that is valid and is not this identity's.
 func TestAWrongLengthPhraseAtActivationSaysItIsNotAPhrase(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
-	machine, ownerSeed := anOwnedMachine(t)
-	archive := aScheduledArchive(t, machine, ownerSeed)
-	writer := writerOf(t, machine)
+	person := aPersonsOwnIdentity(t)
+	archive := aPersonsArchive(t, person)
+	writer := writerOf(t, person)
 
-	restoring := aFreshMachine(t)
+	restoring := aFreshPersonsDevice(t)
 	sess := startARecoveryForACodeTest(t, restoring, archive, sealTestMnemonic, writer)
 	restoring.recoveryService().CancelGate.Now = func() time.Time { return time.Now().Add(96 * time.Hour) }
 
@@ -393,19 +416,17 @@ func TestASplitArchiveAtActivationIsNotAnsweredAsWrongWords(t *testing.T) {
 	theWordsAreNotBlamed(t, body)
 }
 
-// A machine-signed archive finished with no writer key, on a machine that has
+// A machine-signed archive finished with no writer key, on a device that has
 // no record of the identity's machines, says that, and not that the words were
 // wrong. Nothing was changed in the session: the finishing request left out
 // what the starting one supplied.
 func TestAFinishingRequestWithNoWriterKeyIsNotAnsweredAsWrongWords(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
-	machine, ownerSeed := anOwnedMachine(t)
-	archive := aScheduledArchive(t, machine, ownerSeed)
-	writer := writerOf(t, machine)
-
-	restoring := aFreshMachine(t)
-	sess := startARecoveryForACodeTest(t, restoring, archive, sealTestMnemonic, writer)
-	restoring.recoveryService().CancelGate.Now = func() time.Time { return time.Now().Add(96 * time.Hour) }
+	person := aPersonsOwnIdentity(t)
+	restoring := aFreshPersonsDevice(t)
+	sess := startARecoveryForACodeTest(t, restoring, aPersonsArchive(t, person), sealTestMnemonic, writerOf(t, person))
+	signed, _ := aMachineSignedArchiveForTheWords(t)
+	putAnotherArchiveInTheWaitingSession(t, restoring, sess.ID, signed)
 
 	code, body := activateWith(t, restoring, sess.ID, map[string]any{"mnemonic": sealTestMnemonic})
 	if code != http.StatusBadRequest || theCodeIn(body) != backup.CodeNoRecordOfItsMachines {
@@ -420,14 +441,12 @@ func TestAFinishingRequestWithNoWriterKeyIsNotAnsweredAsWrongWords(t *testing.T)
 // is still the archive-replaced refusal because the words are not in doubt.
 func TestAMachineSignedArchiveWithAnAlteredBodyKeepsTheArchiveReplacedCode(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
-	machine, ownerSeed := anOwnedMachine(t)
-	original := aScheduledArchive(t, machine, ownerSeed)
-	writer := writerOf(t, machine)
+	person := aPersonsOwnIdentity(t)
+	restoring := aFreshPersonsDevice(t)
+	sess := startARecoveryForACodeTest(t, restoring, aPersonsArchive(t, person), sealTestMnemonic, writerOf(t, person))
 
-	restoring := aFreshMachine(t)
-	sess := startARecoveryForACodeTest(t, restoring, original, sealTestMnemonic, writer)
-
-	altered, err := backup.DecodeArchive(original)
+	signed, writer := aMachineSignedArchiveForTheWords(t)
+	altered, err := backup.DecodeArchive(signed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -454,11 +473,11 @@ func TestAMachineSignedArchiveWithAnAlteredBodyKeepsTheArchiveReplacedCode(t *te
 // recovery words were wrong.
 func TestAnArchiveWithNoWriterIsNotAnsweredAsWrongWords(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
-	machine, ownerSeed := anOwnedMachine(t)
-	original := aScheduledArchive(t, machine, ownerSeed)
-	writer := writerOf(t, machine)
+	person := aPersonsOwnIdentity(t)
+	original := aPersonsArchive(t, person)
+	writer := writerOf(t, person)
 
-	restoring := aFreshMachine(t)
+	restoring := aFreshPersonsDevice(t)
 	sess := startARecoveryForACodeTest(t, restoring, original, sealTestMnemonic, writer)
 
 	phraseSeed, err := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
@@ -486,8 +505,8 @@ func TestAnArchiveWithNoWriterIsNotAnsweredAsWrongWords(t *testing.T) {
 // the answer says what is missing.
 func TestAFinishingRequestThatLeavesOutAcceptUnattributedIsNotAnsweredAsWrongWords(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
-	machine, ownerSeed := anOwnedMachine(t)
-	marked, err := backup.DecodeArchive(aScheduledArchive(t, machine, ownerSeed))
+	person := aPersonsOwnIdentity(t)
+	marked, err := backup.DecodeArchive(aPersonsArchive(t, person))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -500,7 +519,7 @@ func TestAFinishingRequestThatLeavesOutAcceptUnattributedIsNotAnsweredAsWrongWor
 		t.Fatal(err)
 	}
 
-	restoring := aFreshMachine(t)
+	restoring := aFreshPersonsDevice(t)
 	start, _ := json.Marshal(map[string]any{
 		"archive_b64":         base64.StdEncoding.EncodeToString(older),
 		"mnemonic":            sealTestMnemonic,
@@ -531,11 +550,11 @@ func TestAFinishingRequestThatLeavesOutAcceptUnattributedIsNotAnsweredAsWrongWor
 // rather than in a mark, and are still the words refusal.
 func TestAnOlderUnattributedArchiveOpenedWithWrongWordsIsAnsweredAsTheWords(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
-	machine, ownerSeed := anOwnedMachine(t)
-	original := aScheduledArchive(t, machine, ownerSeed)
-	writer := writerOf(t, machine)
+	person := aPersonsOwnIdentity(t)
+	original := aPersonsArchive(t, person)
+	writer := writerOf(t, person)
 
-	restoring := aFreshMachine(t)
+	restoring := aFreshPersonsDevice(t)
 	sess := startARecoveryForACodeTest(t, restoring, original, sealTestMnemonic, writer)
 
 	phraseSeed, err := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
@@ -566,12 +585,11 @@ func TestAnOlderUnattributedArchiveOpenedWithWrongWordsIsAnsweredAsTheWords(t *t
 // refused as a writer-key mismatch, not as a wrong phrase.
 func TestAnArchiveFromAnotherMachineIsNotAnsweredAsWrongWords(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
-	machine, ownerSeed := anOwnedMachine(t)
-	archive := aScheduledArchive(t, machine, ownerSeed)
-	writer := writerOf(t, machine)
-
-	restoring := aFreshMachine(t)
-	sess := startARecoveryForACodeTest(t, restoring, archive, sealTestMnemonic, writer)
+	person := aPersonsOwnIdentity(t)
+	restoring := aFreshPersonsDevice(t)
+	sess := startARecoveryForACodeTest(t, restoring, aPersonsArchive(t, person), sealTestMnemonic, writerOf(t, person))
+	signed, _ := aMachineSignedArchiveForTheWords(t)
+	putAnotherArchiveInTheWaitingSession(t, restoring, sess.ID, signed)
 	restoring.recoveryService().CancelGate.Now = func() time.Time { return time.Now().Add(96 * time.Hour) }
 
 	_, anotherMachine, err := ed25519.GenerateKey(rand.Reader)
@@ -592,11 +610,11 @@ func TestAnArchiveFromAnotherMachineIsNotAnsweredAsWrongWords(t *testing.T) {
 // own. That is a refusal of the archive, not of the words.
 func TestAnIncrementalArchiveIsNotAnsweredAsWrongWords(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
-	machine, ownerSeed := anOwnedMachine(t)
-	original := aScheduledArchive(t, machine, ownerSeed)
-	writer := writerOf(t, machine)
+	person := aPersonsOwnIdentity(t)
+	original := aPersonsArchive(t, person)
+	writer := writerOf(t, person)
 
-	restoring := aFreshMachine(t)
+	restoring := aFreshPersonsDevice(t)
 	sess := startARecoveryForACodeTest(t, restoring, original, sealTestMnemonic, writer)
 
 	incremental := anArchiveMadeForARefusal(t, backup.ExportRequest{
@@ -619,11 +637,11 @@ func TestAnIncrementalArchiveIsNotAnsweredAsWrongWords(t *testing.T) {
 // the fix does not turn a retyped phrase into some other refusal.
 func TestTheWrongWordsAreStillAnsweredAsWrongWords(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
-	machine, ownerSeed := anOwnedMachine(t)
-	archive := aScheduledArchive(t, machine, ownerSeed)
-	writer := writerOf(t, machine)
+	person := aPersonsOwnIdentity(t)
+	archive := aPersonsArchive(t, person)
+	writer := writerOf(t, person)
 
-	restoring := aFreshMachine(t)
+	restoring := aFreshPersonsDevice(t)
 	sess := startARecoveryForACodeTest(t, restoring, archive, sealTestMnemonic, writer)
 	restoring.recoveryService().CancelGate.Now = func() time.Time { return time.Now().Add(96 * time.Hour) }
 
@@ -632,5 +650,5 @@ func TestTheWrongWordsAreStillAnsweredAsWrongWords(t *testing.T) {
 		t.Fatalf("wrong words answered %d %q, want code %q", code, body,
 			recovery.CodeWordsDoNotOpen)
 	}
-	aSentenceIsKept(t, body, "those words do not open this archive")
+	aSentenceIsKept(t, body, "these words do not match this backup")
 }

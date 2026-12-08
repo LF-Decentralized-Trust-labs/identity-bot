@@ -104,10 +104,15 @@ func TestSigningForAnOrganisationSendsWhatItRefusesWithout(t *testing.T) {
 		t.Error("no rotation key was sent, or the owner key did not sign, so this owner could never be replaced — which is " +
 			"the one thing founding an organisation as its own root exists to keep possible")
 	}
-	// The key after that, which a ceremony that hands an identity over commits
-	// to in its second rotation: without it such a ceremony cannot be built.
-	if body["owner_after_next_key"] == "" || body["owner_after_next_key"] == body["owner_next_key"] {
-		t.Errorf("the key after the next was %q: a hand-over ceremony cannot build its second rotation", body["owner_after_next_key"])
+	// An ownership change is one rotation, so nothing after the next pair is
+	// asked for or sent.
+	if body["owner_after_next_key"] != "" || body["owner_after_next_post_quantum_digest"] != "" {
+		t.Errorf("a key after the next was sent (%q): no ownership change uses one", body["owner_after_next_key"])
+	}
+	// It agreed as the owner identity it hands the recovery key for.
+	if body["pairwise_aid"] != body["machine_owner_aid"] {
+		t.Errorf("it agreed as %q and handed over the recovery key of %q: ADR-030 Amendment 5 has one owner identity for both",
+			body["pairwise_aid"], body["machine_owner_aid"])
 	}
 	// And the recovery key, which decides whether the organisation can ever be
 	// restored after losing the machine it runs on.
@@ -182,6 +187,32 @@ func TestSigningForAnOrganisationWithNoRecoveryKeySendsNothing(t *testing.T) {
 	if len(body) != 0 {
 		t.Fatalf("a redeem reached the organisation: %v", body)
 	}
+}
+
+// signOrgRedeemNamedFor is signOrgRedeemFor for an organisation whose log
+// names owner, an owner identity of this device, as its owner.
+func signOrgRedeemNamedFor(t *testing.T, s *CoreServer, orgURL, owner string) error {
+	t.Helper()
+	ask, _ := json.Marshal(signerPayload{OrgName: "Test Organisation", OrgAID: "EORGAID", SiteAID: "EORGAID", InviteToken: "tok"})
+	standInForTheOrganisationsLog(t, s)
+	seal, err := ownerAnchorSeal(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(seedOf(150)).Public().(ed25519.PublicKey))
+	next, _ := keri.NextDigest(iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(seedOf(151)).Public().(ed25519.PublicKey)))
+	raw, err := keri.BuildInception(keri.InceptionInput{Keys: []string{pub}, NextDigests: []string{next},
+		Isith: json.RawMessage(`"1"`), Nsith: json.RawMessage(`"1"`), Data: []json.RawMessage{seal}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, err := keri.ParseEvent(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.organisationsEvents = func(string, string) ([]*keri.Event, error) { return []*keri.Event{ev}, nil }
+	_, err = addSignerAsk{}.Execute(s, AskContext{Base: orgURL, Token: "tok", AskBytes: ask, T: 4}, ScanDecision{Approved: true})
+	return err
 }
 
 // standInForTheOrganisationsLog makes s take the organisation a test names as

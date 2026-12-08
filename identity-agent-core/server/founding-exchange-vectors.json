@@ -1,18 +1,16 @@
 {
-  "about": "The texts a founding by an exchange signs (ADR-038 Amendment 2, ADR-087 Amendment 1): one JSON object of strings, keys sorted, no whitespace, '<', '>' and '&' written as themselves, U+2028 and U+2029 escaped, text that is not valid UTF-8 refused. Each is signed as UTF-8 by Ed25519 and the signature written in CESR (0B). backup_seal_public_keys_b64 joins the keys in the order sent with one comma; owner_did is the lowercase hex SHA-256 of the DID's signed form (IA-DIDCOMM-KEYS-V1, then each field preceded by its length in four bytes, big-endian). offer_binding is Blake3-256 over IA-BOX-OFFER-V3 and then the key, the next key, the post-quantum next digest and the backup signing key, each preceded by its length in four bytes, big-endian, as unpadded base64url.",
+  "about": "The texts a founding by an exchange signs (ADR-038 Amendment 2, ADR-087 Amendments 1 and 6): one JSON object of strings, keys sorted, no whitespace, '<', '>' and '&' written as themselves, U+2028 and U+2029 escaped, text that is not valid UTF-8 refused. Each is signed as UTF-8 by Ed25519 and the signature written in CESR (0B). backup_seal_public_keys_b64 joins the keys in the order sent with one comma; owner_did is the lowercase hex SHA-256 of the DID's signed form (IA-DIDCOMM-KEYS-V1, then each field preceded by its length in four bytes, big-endian). The request to prepare is signed three ways: by the claimer, by a separately named founding owner, and by the owner key it carries, each text naming its role. offer_binding is Blake3-256 over IA-BOX-OFFER-V4 and then the key and the backup signing key, each preceded by its length in four bytes, big-endian, as unpadded base64url.",
   "seeds": {
     "claimer": "6363636363636363636363636363636363636363636363636363636363636363",
     "founding_owner": "6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f",
     "machine": "6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d",
     "machine_backup": "6262626262626262626262626262626262626262626262626262626262626262",
-    "machine_next": "6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e"
+    "owner_key": "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b"
   },
   "offer": {
     "exchange_id": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
     "pairwise_aid": "",
     "public_key": "DIsjfXiOjqrvVQxtElgj-kXx_V_CmyyIvfhxEZRx_BMS",
-    "next_public_key": "DAFOTZIsWWo4Ct_J7tci6DWCLxI2dhaT5Lq7YeGvuwTx",
-    "next_post_quantum_digest": "EAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh",
     "backup_signing_key": "LfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=",
     "challenge": "Y2hhbGxlbmdlLWZvci10aGUtdmVjdG9y"
   },
@@ -37,11 +35,15 @@
           "cipher_suite": "IA-HYBRID-1"
         },
         "owner_agent_endpoint": "https://owner.example/agent?a=1\u0026b=2",
-        "owner_oobi": "https://owner.example/oobi/EClaimerIdentifierForTheFoundingExchangeVect?role=controller\u0026x=1"
+        "owner_oobi": "https://owner.example/oobi/EClaimerIdentifierForTheFoundingExchangeVect?role=controller\u0026x=1",
+        "owner_key": "DIMgpRl32MOMqKSSfGcN9YIeRJdhlF4V6e-yahUJ0jDq",
+        "owner_next_digest": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8w",
+        "owner_next_post_quantum_digest": "EAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh",
+        "owner_key_signature": ""
       },
       "signer": "claimer",
-      "text": "{\"backup_seal_public_keys_b64\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=,AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=\",\"challenge\":\"Y2hhbGxlbmdlLWZvci10aGUtdmVjdG9y\",\"claim_token\":\"CODE-1234 <claim>\",\"exchange_id\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"founded_owner_aid\":\"\",\"founded_owner_public_key\":\"\",\"machine_backup_signing_key\":\"LfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\",\"machine_next_post_quantum_digest\":\"EAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh\",\"machine_next_public_key\":\"DAFOTZIsWWo4Ct_J7tci6DWCLxI2dhaT5Lq7YeGvuwTx\",\"machine_public_key\":\"DIsjfXiOjqrvVQxtElgj-kXx_V_CmyyIvfhxEZRx_BMS\",\"owner_agent_endpoint\":\"https://owner.example/agent?a=1&b=2\",\"owner_aid\":\"EClaimerIdentifierForTheFoundingExchangeVect\",\"owner_did\":\"5e3586085397231f237a1ac0157d7e321ee920c91204ca9edf0974d014ab1e37\",\"owner_oobi\":\"https://owner.example/oobi/EClaimerIdentifierForTheFoundingExchangeVect?role=controller&x=1\",\"owner_public_key\":\"DKf236-POLibqM5km1lPkeTQH9xX-clJPfQ7XlCpmHNn\",\"role\":\"prepare_founding\"}",
-      "signature": "0BATY9ozeP1cBGtRURrM2slh6Y-1gCf8wd5oP4gjJ7AxF6Dhd3rQbthr_xXWzwS-yOkzellDwiGNlMfgqfwLzDUO"
+      "text": "{\"backup_seal_public_keys_b64\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=,AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=\",\"challenge\":\"Y2hhbGxlbmdlLWZvci10aGUtdmVjdG9y\",\"claim_token\":\"CODE-1234 <claim>\",\"exchange_id\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"founded_owner_aid\":\"\",\"founded_owner_public_key\":\"\",\"machine_backup_signing_key\":\"LfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\",\"machine_public_key\":\"DIsjfXiOjqrvVQxtElgj-kXx_V_CmyyIvfhxEZRx_BMS\",\"owner_agent_endpoint\":\"https://owner.example/agent?a=1&b=2\",\"owner_aid\":\"EClaimerIdentifierForTheFoundingExchangeVect\",\"owner_did\":\"5e3586085397231f237a1ac0157d7e321ee920c91204ca9edf0974d014ab1e37\",\"owner_key\":\"DIMgpRl32MOMqKSSfGcN9YIeRJdhlF4V6e-yahUJ0jDq\",\"owner_next_digest\":\"EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8w\",\"owner_next_post_quantum_digest\":\"EAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh\",\"owner_oobi\":\"https://owner.example/oobi/EClaimerIdentifierForTheFoundingExchangeVect?role=controller&x=1\",\"owner_public_key\":\"DKf236-POLibqM5km1lPkeTQH9xX-clJPfQ7XlCpmHNn\",\"role\":\"prepare_founding\"}",
+      "signature": "0BA1TGfxgWrvKT0jGbH9Zz7k04U-FDt9vaTIvj1VwEp6n72fIvOpo3RsPD2JYlJNrB97kDYgbqKpGepdcPSfgu4E"
     },
     {
       "label": "prepare naming a founding owner, as the claimer signs it",
@@ -67,11 +69,15 @@
           "cipher_suite": "IA-HYBRID-1"
         },
         "owner_agent_endpoint": "https://owner.example/agent?a=1\u0026b=2",
-        "owner_oobi": "https://owner.example/oobi/EClaimerIdentifierForTheFoundingExchangeVect?role=controller\u0026x=1"
+        "owner_oobi": "https://owner.example/oobi/EClaimerIdentifierForTheFoundingExchangeVect?role=controller\u0026x=1",
+        "owner_key": "DIMgpRl32MOMqKSSfGcN9YIeRJdhlF4V6e-yahUJ0jDq",
+        "owner_next_digest": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8w",
+        "owner_next_post_quantum_digest": "EAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh",
+        "owner_key_signature": ""
       },
       "signer": "claimer",
-      "text": "{\"backup_seal_public_keys_b64\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=,AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=\",\"challenge\":\"Y2hhbGxlbmdlLWZvci10aGUtdmVjdG9y\",\"claim_token\":\"CODE-1234 <claim>\",\"exchange_id\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"founded_owner_aid\":\"EFoundingOwnerIdentifierForTheExchangeVecto\",\"founded_owner_public_key\":\"DMhtAa2LL7aUsi_2Djydnn7ZDbVgR3K3RFDUCRO5qcuv\",\"machine_backup_signing_key\":\"LfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\",\"machine_next_post_quantum_digest\":\"EAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh\",\"machine_next_public_key\":\"DAFOTZIsWWo4Ct_J7tci6DWCLxI2dhaT5Lq7YeGvuwTx\",\"machine_public_key\":\"DIsjfXiOjqrvVQxtElgj-kXx_V_CmyyIvfhxEZRx_BMS\",\"owner_agent_endpoint\":\"https://owner.example/agent?a=1&b=2\",\"owner_aid\":\"EClaimerIdentifierForTheFoundingExchangeVect\",\"owner_did\":\"119e1deb48ce68eafc7402af39dac3145741283c8f2a37e90e1017c3628fb4b7\",\"owner_oobi\":\"https://owner.example/oobi/EClaimerIdentifierForTheFoundingExchangeVect?role=controller&x=1\",\"owner_public_key\":\"DKf236-POLibqM5km1lPkeTQH9xX-clJPfQ7XlCpmHNn\",\"role\":\"prepare_founding\"}",
-      "signature": "0BAwiKB2bZRdp2KQ4EmDO3LjmCumakeP3oOSkKbO3daxRI1WLkiNve-zAe2B7yUvPu7xnAVkA3JHWVjKIiJ0xi4H"
+      "text": "{\"backup_seal_public_keys_b64\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=,AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=\",\"challenge\":\"Y2hhbGxlbmdlLWZvci10aGUtdmVjdG9y\",\"claim_token\":\"CODE-1234 <claim>\",\"exchange_id\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"founded_owner_aid\":\"EFoundingOwnerIdentifierForTheExchangeVecto\",\"founded_owner_public_key\":\"DMhtAa2LL7aUsi_2Djydnn7ZDbVgR3K3RFDUCRO5qcuv\",\"machine_backup_signing_key\":\"LfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\",\"machine_public_key\":\"DIsjfXiOjqrvVQxtElgj-kXx_V_CmyyIvfhxEZRx_BMS\",\"owner_agent_endpoint\":\"https://owner.example/agent?a=1&b=2\",\"owner_aid\":\"EClaimerIdentifierForTheFoundingExchangeVect\",\"owner_did\":\"119e1deb48ce68eafc7402af39dac3145741283c8f2a37e90e1017c3628fb4b7\",\"owner_key\":\"DIMgpRl32MOMqKSSfGcN9YIeRJdhlF4V6e-yahUJ0jDq\",\"owner_next_digest\":\"EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8w\",\"owner_next_post_quantum_digest\":\"EAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh\",\"owner_oobi\":\"https://owner.example/oobi/EClaimerIdentifierForTheFoundingExchangeVect?role=controller&x=1\",\"owner_public_key\":\"DKf236-POLibqM5km1lPkeTQH9xX-clJPfQ7XlCpmHNn\",\"role\":\"prepare_founding\"}",
+      "signature": "0BBcQyfgfPrfx5oNCNZWUFZsrUnqQwqyfjEiPG0jNOet-JJS7TYLzrKvJomCv7QN2bvLZ-0auQzGDvKPEyesmeYB"
     },
     {
       "label": "prepare naming a founding owner, as the founding owner signs it",
@@ -97,11 +103,79 @@
           "cipher_suite": "IA-HYBRID-1"
         },
         "owner_agent_endpoint": "https://owner.example/agent?a=1\u0026b=2",
-        "owner_oobi": "https://owner.example/oobi/EClaimerIdentifierForTheFoundingExchangeVect?role=controller\u0026x=1"
+        "owner_oobi": "https://owner.example/oobi/EClaimerIdentifierForTheFoundingExchangeVect?role=controller\u0026x=1",
+        "owner_key": "DIMgpRl32MOMqKSSfGcN9YIeRJdhlF4V6e-yahUJ0jDq",
+        "owner_next_digest": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8w",
+        "owner_next_post_quantum_digest": "EAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh",
+        "owner_key_signature": ""
       },
       "signer": "founding_owner",
-      "text": "{\"backup_seal_public_keys_b64\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=,AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=\",\"challenge\":\"Y2hhbGxlbmdlLWZvci10aGUtdmVjdG9y\",\"claim_token\":\"CODE-1234 <claim>\",\"exchange_id\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"founded_owner_aid\":\"EFoundingOwnerIdentifierForTheExchangeVecto\",\"founded_owner_public_key\":\"DMhtAa2LL7aUsi_2Djydnn7ZDbVgR3K3RFDUCRO5qcuv\",\"machine_backup_signing_key\":\"LfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\",\"machine_next_post_quantum_digest\":\"EAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh\",\"machine_next_public_key\":\"DAFOTZIsWWo4Ct_J7tci6DWCLxI2dhaT5Lq7YeGvuwTx\",\"machine_public_key\":\"DIsjfXiOjqrvVQxtElgj-kXx_V_CmyyIvfhxEZRx_BMS\",\"owner_agent_endpoint\":\"https://owner.example/agent?a=1&b=2\",\"owner_aid\":\"EClaimerIdentifierForTheFoundingExchangeVect\",\"owner_did\":\"119e1deb48ce68eafc7402af39dac3145741283c8f2a37e90e1017c3628fb4b7\",\"owner_oobi\":\"https://owner.example/oobi/EClaimerIdentifierForTheFoundingExchangeVect?role=controller&x=1\",\"owner_public_key\":\"DKf236-POLibqM5km1lPkeTQH9xX-clJPfQ7XlCpmHNn\",\"role\":\"founded_owner\"}",
-      "signature": "0BCTPFOYDLEhtt-INSn9_yA8d3HEg956v7UdC29Cg9gtAL_tqZDP7MZhY-nOskHuk3eyjKLyeEXVw3xcBRPfnK8D"
+      "text": "{\"backup_seal_public_keys_b64\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=,AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=\",\"challenge\":\"Y2hhbGxlbmdlLWZvci10aGUtdmVjdG9y\",\"claim_token\":\"CODE-1234 <claim>\",\"exchange_id\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"founded_owner_aid\":\"EFoundingOwnerIdentifierForTheExchangeVecto\",\"founded_owner_public_key\":\"DMhtAa2LL7aUsi_2Djydnn7ZDbVgR3K3RFDUCRO5qcuv\",\"machine_backup_signing_key\":\"LfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\",\"machine_public_key\":\"DIsjfXiOjqrvVQxtElgj-kXx_V_CmyyIvfhxEZRx_BMS\",\"owner_agent_endpoint\":\"https://owner.example/agent?a=1&b=2\",\"owner_aid\":\"EClaimerIdentifierForTheFoundingExchangeVect\",\"owner_did\":\"119e1deb48ce68eafc7402af39dac3145741283c8f2a37e90e1017c3628fb4b7\",\"owner_key\":\"DIMgpRl32MOMqKSSfGcN9YIeRJdhlF4V6e-yahUJ0jDq\",\"owner_next_digest\":\"EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8w\",\"owner_next_post_quantum_digest\":\"EAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh\",\"owner_oobi\":\"https://owner.example/oobi/EClaimerIdentifierForTheFoundingExchangeVect?role=controller&x=1\",\"owner_public_key\":\"DKf236-POLibqM5km1lPkeTQH9xX-clJPfQ7XlCpmHNn\",\"role\":\"founded_owner\"}",
+      "signature": "0BDHtd3tsffdpZreZaE99DvjAyt8SrrI5TRhiwbmmI_Qs0Bi-YKwYkcNdJemJPDeS01442W8ONIjZ5p21NbfG-ED"
+    },
+    {
+      "label": "prepare, as the owner key signs it",
+      "request": {
+        "exchange_id": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "adoption_code": "CODE-1234 \u003cclaim\u003e",
+        "owner_aid": "EClaimerIdentifierForTheFoundingExchangeVect",
+        "owner_public_key": "DKf236-POLibqM5km1lPkeTQH9xX-clJPfQ7XlCpmHNn",
+        "backup_seal_public_keys_b64": [
+          "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="
+        ],
+        "owner_did": {
+          "aid": "EClaimerIdentifierForTheFoundingExchangeVect",
+          "ed25519": "ZWQ",
+          "mldsa65": "ZHNh",
+          "x25519": "eDI1NTE5",
+          "mlkem768": "a2Vt",
+          "cipher_suite": "IA-HYBRID-1"
+        },
+        "owner_agent_endpoint": "https://owner.example/agent?a=1\u0026b=2",
+        "owner_oobi": "https://owner.example/oobi/EClaimerIdentifierForTheFoundingExchangeVect?role=controller\u0026x=1",
+        "owner_key": "DIMgpRl32MOMqKSSfGcN9YIeRJdhlF4V6e-yahUJ0jDq",
+        "owner_next_digest": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8w",
+        "owner_next_post_quantum_digest": "EAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh",
+        "owner_key_signature": ""
+      },
+      "signer": "owner_key",
+      "text": "{\"backup_seal_public_keys_b64\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=,AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=\",\"challenge\":\"Y2hhbGxlbmdlLWZvci10aGUtdmVjdG9y\",\"claim_token\":\"CODE-1234 <claim>\",\"exchange_id\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"founded_owner_aid\":\"\",\"founded_owner_public_key\":\"\",\"machine_backup_signing_key\":\"LfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\",\"machine_public_key\":\"DIsjfXiOjqrvVQxtElgj-kXx_V_CmyyIvfhxEZRx_BMS\",\"owner_agent_endpoint\":\"https://owner.example/agent?a=1&b=2\",\"owner_aid\":\"EClaimerIdentifierForTheFoundingExchangeVect\",\"owner_did\":\"5e3586085397231f237a1ac0157d7e321ee920c91204ca9edf0974d014ab1e37\",\"owner_key\":\"DIMgpRl32MOMqKSSfGcN9YIeRJdhlF4V6e-yahUJ0jDq\",\"owner_next_digest\":\"EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8w\",\"owner_next_post_quantum_digest\":\"EAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh\",\"owner_oobi\":\"https://owner.example/oobi/EClaimerIdentifierForTheFoundingExchangeVect?role=controller&x=1\",\"owner_public_key\":\"DKf236-POLibqM5km1lPkeTQH9xX-clJPfQ7XlCpmHNn\",\"role\":\"owner_key\"}",
+      "signature": "0BANIcyBvAbiBpXlNG6uBlBRLg0nbRmay8pEf0MvlNQpN1kV7zrquQXOh5Renn2GlQVG4sGuyro0SMmVhEWcP5EI"
+    },
+    {
+      "label": "prepare naming a founding owner, as the owner key signs it",
+      "request": {
+        "exchange_id": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "adoption_code": "CODE-1234 \u003cclaim\u003e",
+        "owner_aid": "EClaimerIdentifierForTheFoundingExchangeVect",
+        "owner_public_key": "DKf236-POLibqM5km1lPkeTQH9xX-clJPfQ7XlCpmHNn",
+        "founded_owner": {
+          "aid": "EFoundingOwnerIdentifierForTheExchangeVecto",
+          "public_key": "DMhtAa2LL7aUsi_2Djydnn7ZDbVgR3K3RFDUCRO5qcuv"
+        },
+        "backup_seal_public_keys_b64": [
+          "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="
+        ],
+        "owner_did": {
+          "aid": "EFoundingOwnerIdentifierForTheExchangeVecto",
+          "ed25519": "ZWQ",
+          "mldsa65": "ZHNh",
+          "x25519": "eDI1NTE5",
+          "mlkem768": "a2Vt",
+          "cipher_suite": "IA-HYBRID-1"
+        },
+        "owner_agent_endpoint": "https://owner.example/agent?a=1\u0026b=2",
+        "owner_oobi": "https://owner.example/oobi/EClaimerIdentifierForTheFoundingExchangeVect?role=controller\u0026x=1",
+        "owner_key": "DIMgpRl32MOMqKSSfGcN9YIeRJdhlF4V6e-yahUJ0jDq",
+        "owner_next_digest": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8w",
+        "owner_next_post_quantum_digest": "EAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh",
+        "owner_key_signature": ""
+      },
+      "signer": "owner_key",
+      "text": "{\"backup_seal_public_keys_b64\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=,AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=\",\"challenge\":\"Y2hhbGxlbmdlLWZvci10aGUtdmVjdG9y\",\"claim_token\":\"CODE-1234 <claim>\",\"exchange_id\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"founded_owner_aid\":\"EFoundingOwnerIdentifierForTheExchangeVecto\",\"founded_owner_public_key\":\"DMhtAa2LL7aUsi_2Djydnn7ZDbVgR3K3RFDUCRO5qcuv\",\"machine_backup_signing_key\":\"LfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\",\"machine_public_key\":\"DIsjfXiOjqrvVQxtElgj-kXx_V_CmyyIvfhxEZRx_BMS\",\"owner_agent_endpoint\":\"https://owner.example/agent?a=1&b=2\",\"owner_aid\":\"EClaimerIdentifierForTheFoundingExchangeVect\",\"owner_did\":\"119e1deb48ce68eafc7402af39dac3145741283c8f2a37e90e1017c3628fb4b7\",\"owner_key\":\"DIMgpRl32MOMqKSSfGcN9YIeRJdhlF4V6e-yahUJ0jDq\",\"owner_next_digest\":\"EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8w\",\"owner_next_post_quantum_digest\":\"EAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh\",\"owner_oobi\":\"https://owner.example/oobi/EClaimerIdentifierForTheFoundingExchangeVect?role=controller&x=1\",\"owner_public_key\":\"DKf236-POLibqM5km1lPkeTQH9xX-clJPfQ7XlCpmHNn\",\"role\":\"owner_key\"}",
+      "signature": "0BBial0z7003zzxXngxxPSpyOIFyiR3LvtTKVEIO_daO5An5VbUrGh1faoenNa5aW7pDvwwe-QJv-QKoiZvh0ncL"
     },
     {
       "label": "cancel a prepared founding",
@@ -142,9 +216,7 @@
   ],
   "offer_binding": {
     "public_key": "DIsjfXiOjqrvVQxtElgj-kXx_V_CmyyIvfhxEZRx_BMS",
-    "next_public_key": "DAFOTZIsWWo4Ct_J7tci6DWCLxI2dhaT5Lq7YeGvuwTx",
-    "next_post_quantum_digest": "EAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh",
     "backup_signing_key": "LfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=",
-    "binding": "Z7OhCiTaRW5B0Vwntr9ud1wajoLYxyZmKLvhlMUNogI"
+    "binding": "i_9wCwa5i-zgFPwH2HBh2hpSxsKstVZraUfKSvttq5g"
   }
 }

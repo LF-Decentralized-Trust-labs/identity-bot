@@ -12,6 +12,7 @@ import (
 
 	"identity-agent-core/asset"
 	"identity-agent-core/backup"
+	"identity-agent-core/devicekind"
 	"identity-agent-core/enrolsecret"
 	"identity-agent-core/login"
 
@@ -97,7 +98,7 @@ func (s *CoreServer) handleCreateSignerInvite(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	askToken, aerr := s.mintSignerAsk(orgName, orgAID, orgOOBI, inv.Token)
+	askToken, aerr := s.mintSignerAsk(orgName, orgAID, orgOOBI, inv.Token, "")
 	if aerr != nil {
 		if refuseIfRootSeedRefused(w, aerr) {
 			return
@@ -133,7 +134,11 @@ func (s *CoreServer) theNameThisOrganisationInvitesUnder() string {
 // Extracted so the founding-signer invite and the owner ceremony mint the same
 // thing. A second, parallel offer format would be one more thing to keep in
 // step, and the agent on the other side already knows how to read this one.
-func (s *CoreServer) mintSignerAsk(orgName, orgAID, orgOOBI, inviteToken string) (string, error) {
+// ceremonyID, for an invitation into an ownership ceremony, names that
+// ceremony: an owner brought in names it in the statement binding their keys,
+// and each owner's device takes part only in the ceremony its own invitation
+// named.
+func (s *CoreServer) mintSignerAsk(orgName, orgAID, orgOOBI, inviteToken, ceremonyID string) (string, error) {
 	_, pwOOBI, seed, err := s.mintPairwise("signer")
 	if err != nil {
 		return "", fmt.Errorf("mint signer: %w", err)
@@ -157,6 +162,7 @@ func (s *CoreServer) mintSignerAsk(orgName, orgAID, orgOOBI, inviteToken string)
 		"invite_token": inviteToken,
 		"signer_oobi":  pwOOBI,
 		"org_logo":     orgLogo,
+		"ceremony_id":  ceremonyID,
 	})
 	sig, serr := login.SignAsk(ask, seed)
 	if serr != nil {
@@ -227,6 +233,13 @@ type signerRedeemRequest struct {
 	OwnerSignature string                   `json:"owner_signature"`
 	// OwnerKeySignature is the owner key's own signature over the same text.
 	OwnerKeySignature string `json:"owner_key_signature"`
+	// OwnerBinding and OwnerBindingSignature are, for a person a ceremony
+	// brings in, the statement binding their owner keys to this organisation
+	// at the event the ceremony starts from, and their identity's signature
+	// over it (an_incoming_owners_keys_are_its_own.go). Not part of the
+	// redeem text: the statement is signed on its own.
+	OwnerBinding          string `json:"owner_binding,omitempty"`
+	OwnerBindingSignature string `json:"owner_binding_signature,omitempty"`
 }
 
 // acceptance is the request as the owner half of a redeem takes it. Every field
@@ -248,6 +261,8 @@ func (b signerRedeemRequest) acceptance(token string) SignerAcceptance {
 		OwnerKEL:                b.OwnerKEL,
 		OwnerSignature:          b.OwnerSignature,
 		OwnerKeySignature:       b.OwnerKeySignature,
+		OwnerBinding:            b.OwnerBinding,
+		OwnerBindingSignature:   b.OwnerBindingSignature,
 	}
 }
 
@@ -414,6 +429,13 @@ type SignerAcceptance struct {
 	// the owner key is shown to agree that it belongs with this identifier at
 	// this invite.
 	OwnerKeySignature string
+	// OwnerBinding is the binding statement of a person a ceremony brings in,
+	// and OwnerBindingSignature their identity's signature over it, by the key
+	// OwnerKEL puts in force (anOwnersBindingStatement). Signed apart from
+	// the redeem text, which names the invitation code: the statement is
+	// served to the other owners, and names none.
+	OwnerBinding          string
+	OwnerBindingSignature string
 }
 
 // OwnerKeys are the keys a person owns an organisation with (purpose 7 of the
@@ -653,9 +675,8 @@ func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance, founding bool) (Si
 	// the seal that names the owner names the identifier.
 	ceremony, complete, cerr := s.recordAcceptance(
 		a.InviteToken, a.PairwiseAID, a.OwnerKey, a.OwnerNextKey, CeremonyExtras{
-			NextPostQuantumDigest:      a.OwnerNextPostQuantumDigest,
-			AfterNextPublicKey:         a.OwnerAfterNextKey,
-			AfterNextPostQuantumDigest: a.OwnerAfterNextPostQuantumDigest,
+			NextPostQuantumDigest: a.OwnerNextPostQuantumDigest,
+			Binding:               theBindingOf(a),
 		})
 	if cerr != nil {
 		return SignerAccepted{}, fmt.Errorf("could not record your acceptance: %w", cerr)
@@ -717,8 +738,21 @@ func (s *CoreServer) sealTheFirstOwner(a SignerAcceptance) (SignerAccepted, erro
 	//
 	// So the anchored owner is asked too, and a founding invite may only seal
 	// the identity the inception already named.
-	if identity := s.thisIdentityAgentsIdentifier(); identity != "" {
-		anchored, aerr := s.ownerFromOwnIdentity(identity)
+	//
+	// On a machine, an identity is founded only by the exchange, whose founding
+	// lists the key of the owner it names and whose commit seals that owner
+	// (ADR-087 Amendment 6, rule 11). So once a machine holds an identity, a
+	// founding invite seals nobody: an owner it sealed would be one whose key
+	// the founding does not list. Before then it may, and the exchange's
+	// commit founds only for the owner it sealed.
+	identity := s.thisIdentityAgentsIdentifier()
+	if identity != "" && s.deviceKind() == devicekind.Machine {
+		return SignerAccepted{}, fmt.Errorf(
+			"%w: this machine's identity is founded, and its founding sealed the owner whose key it lists, "+
+				"so a founding invite cannot seal another", ErrAnOwnerIsSealed)
+	}
+	if identity != "" {
+		owners, aerr := s.ownersOfOwnIdentity(identity)
 		if aerr != nil {
 			// Not readable is not the same as absent, and treating it as absent
 			// is exactly how the slot gets taken. A founding redeem is not
@@ -727,10 +761,10 @@ func (s *CoreServer) sealTheFirstOwner(a SignerAcceptance) (SignerAccepted, erro
 				"this agent cannot read who its identity answers to, so it will not "+
 					"seal an owner on a guess: %w", aerr)
 		}
-		if anchored != "" && anchored != a.PairwiseAID {
+		if len(owners) > 0 && (len(owners) != 1 || owners[0] != a.PairwiseAID) {
 			return SignerAccepted{}, fmt.Errorf(
 				"%w: this identity already answers to %s, so a founding invite naming "+
-					"%s cannot seal it", ErrAnOwnerIsSealed, anchored, a.PairwiseAID)
+					"%s cannot seal it", ErrAnOwnerIsSealed, strings.Join(owners, ", "), a.PairwiseAID)
 		}
 	}
 

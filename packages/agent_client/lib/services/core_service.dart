@@ -5,6 +5,8 @@ import 'package:agent_client/services/the_key_is_not_held_by_the_core.dart';
 
 import 'key_math.dart';
 import 'owner_signing_client.dart';
+import 'signing_a_ceremony_rotation.dart' show DeviceSignature;
+import 'the_ceremony_this_device_agreed_to.dart' show CeremonyNotSigned;
 import 'signing_an_event.dart';
 import 'the_stored_event_this_phrase_would_have_made.dart';
 import 'the_witnesses_of_this_devices_events.dart' show WitnessSet;
@@ -89,6 +91,17 @@ class IdentityResponse {
   final String? created;
   final int? eventCount;
 
+  /// Where this Identity Agent is an organisation's machine: the digest of the
+  /// witnessed establishment event that lists no key of this machine, because
+  /// the organisation's owners named another machine, or none. While set, the
+  /// machine signs nothing as the organisation; it is cleared once the owners
+  /// list the machine's key again. Null otherwise.
+  final String? noLongerListed;
+
+  /// The organisation's owners have named another machine, or none, and this
+  /// one no longer signs as the organisation.
+  bool get isNoLongerListed => (noLongerListed ?? '').isNotEmpty;
+
   IdentityResponse({
     required this.initialized,
     this.aid,
@@ -96,6 +109,7 @@ class IdentityResponse {
     this.nextKeyDigest,
     this.created,
     this.eventCount,
+    this.noLongerListed,
   });
 
   factory IdentityResponse.fromJson(Map<String, dynamic> json) {
@@ -106,6 +120,7 @@ class IdentityResponse {
       nextKeyDigest: json['next_key_digest'],
       created: json['created'],
       eventCount: json['event_count'],
+      noLongerListed: json['no_longer_listed'] as String?,
     );
   }
 }
@@ -2023,11 +2038,27 @@ class CoreService {
   /// Nothing changes until every one of them has scanned. threshold omitted
   /// means all of them must sign afterwards.
   ///
-  /// [handOver] ends the ceremony with this Identity Agent's own key out of control: the
-  /// owners' devices sign two rotations, and afterwards this Identity Agent holds and
-  /// derives no key of the identity.
+  /// [handOver] asks for a ceremony that lists no machine key. It is refused
+  /// for now (409, code `a_hand_over_cannot_start_yet`): after a hand-over
+  /// the owners' devices could neither sign for the organisation nor name a
+  /// new machine key, so the organisation could change nothing more through
+  /// them.
+  ///
+  /// [remove] is owners named now whom the rotation no longer names.
+  ///
+  /// [newMachineKey] is the machine's routine change of key: the rotation
+  /// lists this machine's key at its next generation, and the owners sign it.
+  /// An organisation whose owners name its keys never rotates by the machine
+  /// alone, so this is how its machine's key changes. Asked with nothing else
+  /// (`startOwnerCeremony(const [], newMachineKey: true)`), it changes no owner
+  /// and keeps the threshold in force. Each owner's device is given the
+  /// machine's attestation of the new key with the terms, and signs only with
+  /// it.
   Future<OwnerCeremony> startOwnerCeremony(List<String> invite,
-      {int? threshold, bool handOver = false}) async {
+      {int? threshold,
+      bool handOver = false,
+      List<String> remove = const [],
+      bool newMachineKey = false}) async {
     final response = await _client.post(
       Uri.parse('$baseUrl/api/owners/ceremony'),
       headers: {'Content-Type': 'application/json'},
@@ -2035,6 +2066,8 @@ class CoreService {
         'invite': invite,
         if (threshold != null) 'threshold': threshold,
         if (handOver) 'hand_over': true,
+        if (remove.isNotEmpty) 'remove': remove,
+        if (newMachineKey) 'new_machine_key': true,
       }),
     );
     if (response.statusCode == 200 || response.statusCode == 201) {
@@ -2447,28 +2480,121 @@ class CoreService {
             : 'The inviting app could not be asked: ${response.statusCode}');
   }
 
+  /// What this device's own Identity Agent makes of each owner an ownership
+  /// ceremony brings in ([added], as `CeremonyTerms.added` gives them),
+  /// before its person agrees: the name each one's binding statement carries,
+  /// once its signature holds against their identity's key log, and the
+  /// comparison code the person compares with the code that owner's own phone
+  /// shows, over a call or in person. An owner whose statement does not hold
+  /// comes back with why ([IncomingOwnerChecked.refused]) and no name: show
+  /// the identifier, never the label typed when the ceremony started.
+  Future<List<IncomingOwnerChecked>> checkTheOwnersBroughtIn(
+      String inviteToken, List<Map<String, dynamic>> added) async {
+    final response = await _client.post(
+      Uri.parse('$baseUrl/api/redeemed-invites/ceremony-incoming-owners'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'invite_token': inviteToken, 'added': added}),
+    );
+    if (response.statusCode != 200) {
+      throw Exception(response.body.trim().isNotEmpty
+          ? response.body.trim()
+          : 'This device\u2019s Identity Agent could not check the owners brought in: ${response.statusCode}');
+    }
+    final j = jsonDecode(response.body) as Map<String, dynamic>;
+    return [
+      for (final o in (j['owners'] as List? ?? const []))
+        IncomingOwnerChecked.fromJson(Map<String, dynamic>.from(o as Map))
+    ];
+  }
+
   /// Asks this device's own Identity Agent to make the signature its key owes over a
   /// rotation of an ownership ceremony it accepted. [generation] is 0 for the
   /// first rotation and 1 for the second of a hand-over. The Identity Agent signs only a
   /// rotation of the organisation that invited it that reveals that key.
-  Future<List<int>> signACeremonyRotation(String inviteToken,
-      {required int generation, required List<int> raw}) async {
+  ///
+  /// [machineOffer] is the machine's attestation of the new machine key the
+  /// rotation names, as the ceremony's terms give it
+  /// (`CeremonyTerms.machineOffer`): required whenever the terms carry one,
+  /// because the Identity Agent signs a new machine key, routine or a
+  /// replacement, only with it.
+  ///
+  /// [restoreOpening] is the approving owner's opening where a restore
+  /// opened the ceremony (`CeremonyTerms.restoreOpening`): required whenever
+  /// the terms carry one, since the device then signs the new machine key
+  /// only as the opening names it.
+  ///
+  /// [machineProposal] is the machine in force's signed proposal of its next
+  /// key (`CeremonyTerms.machineProposal`), and [replacement] the replacement
+  /// as the terms give it, the owner's signed request included
+  /// (`CeremonyReplacement.asGiven`): each required whenever the terms carry
+  /// it. The Identity Agent signs a new machine key only where the machine in
+  /// force, an approving owner's opening, or an owner's request for a
+  /// replacement proposed it, and refuses otherwise with
+  /// `machine_key_not_proposed`.
+  ///
+  /// [added] is every owner the rotation brings in, as the person agreed to
+  /// it, each with the proof the terms gave that the keys listed for them are
+  /// their own identity's and the comparison code the person confirmed
+  /// (`CeremonyTerms.added`). The Identity Agent checks each proof and code
+  /// and signs a rotation that brings in exactly these.
+  ///
+  /// [revealed] is every other owner named now who takes part, each with the
+  /// statement the terms gave that they signed with the key they reveal
+  /// (`CeremonyTerms.revealed`). The Identity Agent signs no rotation that
+  /// reveals an owner's key with a key or pair other than the ones that
+  /// owner bound, or with no statement from them.
+  ///
+  /// [abandonEarlier] is the person's confirmation that a rotation this
+  /// device signed earlier from the same establishment event was never
+  /// finished and is abandoned. The Identity Agent honours it only once that
+  /// rotation is past its bound and the organisation's witnesses hold no
+  /// rotation after the event.
+  ///
+  /// A refusal is thrown as [CeremonyNotSigned] in the Identity Agent's own
+  /// words, with its refusal code: one the person may answer by abandoning
+  /// the earlier rotation says so ([CeremonyNotSigned.mayAbandonTheEarlier]).
+  Future<DeviceSignature> signACeremonyRotation(String inviteToken,
+      {required List<int> raw,
+      required int threshold,
+      required List<String> removed,
+      List<Map<String, dynamic>> added = const [],
+      List<Map<String, dynamic>> revealed = const [],
+      Map<String, dynamic>? machineOffer,
+      Map<String, dynamic>? restoreOpening,
+      String machineProposal = '',
+      Map<String, dynamic>? replacement,
+      bool abandonEarlier = false}) async {
     final response = await _client.post(
       Uri.parse('$baseUrl/api/redeemed-invites/ceremony-signature'),
       headers: {'Content-Type': 'application/json'},
       body: jsonEncode({
         'invite_token': inviteToken,
-        'generation': generation,
         'raw_b64': base64Encode(raw),
+        // What the person agreed to: this Identity Agent refuses a rotation
+        // whose thresholds or owners are not that (rule 6).
+        'threshold': threshold,
+        'removed': removed,
+        'added': added,
+        'revealed': revealed,
+        if (machineOffer != null) 'machine_offer': machineOffer,
+        if (restoreOpening != null) 'restore_opening': restoreOpening,
+        if (machineProposal.isNotEmpty) 'machine_proposal': machineProposal,
+        if (replacement != null) 'replacement': replacement,
+        if (abandonEarlier) 'abandon_earlier': true,
       }),
     );
     if (response.statusCode != 200) {
-      throw Exception(response.body.trim().isNotEmpty
-          ? response.body.trim()
-          : 'This device\u2019s Identity Agent would not sign: ${response.statusCode}');
+      throw CeremonyNotSigned(
+          response.body.trim().isNotEmpty
+              ? response.body.trim()
+              : 'This device\u2019s Identity Agent would not sign: ${response.statusCode}',
+          refusalCode: response.headers['refusal-code'] ?? '');
     }
-    return base64Decode(
-        (jsonDecode(response.body) as Map<String, dynamic>)['signature_b64'] as String);
+    final j = jsonDecode(response.body) as Map<String, dynamic>;
+    return DeviceSignature(base64Decode(j['signature_b64'] as String),
+        index: (j['index'] as num).toInt(),
+        ondex: (j['ondex'] as num? ?? 0).toInt(),
+        currentOnly: j['current_only'] == true);
   }
 
   Future<Map<String, dynamic>> adoptAgent({
@@ -3626,6 +3752,21 @@ class OwnerCeremony {
   /// This ceremony drops the identity's own key: see [CoreService.startOwnerCeremony].
   final bool handOver;
 
+  /// This ceremony gives the organisation's machine a new key: its routine
+  /// change of key, or a waiting machine replacing a lost one
+  /// ([replacementOf]).
+  final bool newMachineKey;
+
+  /// The owners named now whom this ceremony's rotation no longer names.
+  final List<String> remove;
+
+  /// Where this ceremony runs on a waiting machine taking the place of an
+  /// organisation's machine lost with no backup: that organisation. Empty for
+  /// a ceremony of an identity held here.
+  final String replacementOf;
+
+  bool get isAReplacement => replacementOf.isNotEmpty;
+
   /// While [isSigning], which rotation is waiting for the owners' devices: "rot1"
   /// or "rot2".
   final String stage;
@@ -3642,6 +3783,9 @@ class OwnerCeremony {
     this.detail = '',
     this.rotationSaid = '',
     this.handOver = false,
+    this.newMachineKey = false,
+    this.remove = const [],
+    this.replacementOf = '',
     this.stage = '',
     this.stageSince,
   });
@@ -3671,6 +3815,11 @@ class OwnerCeremony {
         detail: json['detail'] ?? '',
         rotationSaid: json['rotation_said'] ?? '',
         handOver: json['hand_over'] == true,
+        newMachineKey: json['new_machine_key'] == true,
+        remove: [for (final r in (json['remove'] as List? ?? const [])) '$r'],
+        replacementOf: json['replacement'] is Map
+            ? '${(json['replacement'] as Map)['organisation'] ?? ''}'
+            : '',
         stage: json['stage'] ?? '',
         stageSince: _timeOrNull(json['stage_since']),
       );
@@ -3698,6 +3847,12 @@ class CeremonyInvitee {
   /// The rotation ("rot1" or "rot2") this person's device last signed.
   final String signedStage;
 
+  /// An owner the identity's log names now, rather than a person being
+  /// brought in, and the owner identity it names ([ownerAid]; for a person
+  /// brought in, set once they accept).
+  final bool existing;
+  final String ownerAid;
+
   /// When their invite's code was last used to read the ceremony, or null if it
   /// has not been. It shows the code was used, which is not the same as the
   /// person having opened the Identity Agent app and seen anything: the routes are reached by
@@ -3712,6 +3867,8 @@ class CeremonyInvitee {
     this.publicKey = '',
     this.acceptedAt = '',
     this.signedStage = '',
+    this.existing = false,
+    this.ownerAid = '',
     this.lastSeenAt,
   });
 
@@ -3724,6 +3881,8 @@ class CeremonyInvitee {
         publicKey: json['public_key'] ?? '',
         acceptedAt: json['accepted_at'] ?? '',
         signedStage: json['signed_stage'] ?? '',
+        existing: json['existing'] == true,
+        ownerAid: json['owner_aid'] ?? '',
         lastSeenAt: _timeOrNull(json['last_seen_at']),
       );
 }
@@ -4032,5 +4191,34 @@ class FoundingAttempt {
         standing: (json['standing'] ?? '') as String,
         expiresAt: (json['expires_at'] ?? '') as String,
         uncheckedMeasurement: (json['unchecked_measurement'] ?? '') as String,
+      );
+}
+
+/// One owner an ownership ceremony brings in, as this device's own Identity
+/// Agent checked them (`CoreService.checkTheOwnersBroughtIn`).
+class IncomingOwnerChecked {
+  const IncomingOwnerChecked(
+      {required this.aid, this.name = '', this.code = '', this.refused = ''});
+
+  /// The owner identity.
+  final String aid;
+
+  /// The name their binding statement carries; empty where they gave none
+  /// or the statement does not hold.
+  final String name;
+
+  /// The comparison code of their statement, which the person compares with
+  /// the code that owner's own phone shows and confirms only if they match.
+  final String code;
+
+  /// Why their statement does not hold, or empty.
+  final String refused;
+
+  factory IncomingOwnerChecked.fromJson(Map<String, dynamic> j) =>
+      IncomingOwnerChecked(
+        aid: '${j['aid'] ?? ''}',
+        name: '${j['name'] ?? ''}',
+        code: '${j['code'] ?? ''}',
+        refused: '${j['refused'] ?? ''}',
       );
 }

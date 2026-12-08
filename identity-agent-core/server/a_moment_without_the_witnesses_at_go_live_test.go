@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -67,15 +68,28 @@ func TestAMomentWithoutTheWitnessesAtGoLiveDoesNotHoldItForGood(t *testing.T) {
 }
 
 // The owner abandons an approved restore by signature, not as a person at
-// the machine (a rented machine has none), while it waits for its receipts:
-// what it wrote is put back, and its exchange ends refused "abandoned", the
-// machine as it began.
+// the machine (a rented machine has none), while it waits for the owner's
+// signature on its recovery rotation: what it wrote is put back, and its
+// exchange ends refused "abandoned", the machine as it began. Once that
+// rotation is made, while it waits for its receipts, the same abandon is
+// refused and the restore goes on.
 func TestAnOwnerAbandonsAnApprovedRestoreBySignature(t *testing.T) {
+	waiting := aCheckOfABackup(t)
+	waiting.founded.srv.Close()
+	id, _ := waitingForReceipts(t, waiting)
+	if rec := waiting.ownerCalls(t, "POST", "/api/recovery/sessions/"+recovery.SessionIDFor(id)+"/abandon"); rec.Code != http.StatusConflict {
+		t.Fatalf("an owner-signed abandon of a restore whose rotation is made answered %d %s", rec.Code, rec.Body)
+	}
+
 	w := aCheckOfABackup(t)
-	w.founded.srv.Close()
 	seed, _ := secureenclave.LoadRootSeed(w.fresh.DataDir)
-	id, _ := waitingForReceipts(t, w)
-	if rec := w.ownerCalls(t, "POST", "/api/recovery/sessions/"+recovery.SessionIDFor(id)+"/abandon"); rec.Code != http.StatusOK {
+	id = w.aRestoreAwaitingItsOwner(t)
+	rec := w.ownerCalls(t, "POST", "/api/recovery/sessions/"+recovery.SessionIDFor(id)+"/abandon")
+	for i := 0; i < 200 && rec.Code == http.StatusConflict && strings.Contains(rec.Body.String(), "being activated"); i++ {
+		time.Sleep(50 * time.Millisecond)
+		rec = w.ownerCalls(t, "POST", "/api/recovery/sessions/"+recovery.SessionIDFor(id)+"/abandon")
+	}
+	if rec.Code != http.StatusOK {
 		t.Fatalf("an owner-signed abandon answered %d %s", rec.Code, rec.Body)
 	}
 	if state, c := w.settledLive(t, id); state != restoreStateRefused || c != recovery.AbandonedByAnOwner {

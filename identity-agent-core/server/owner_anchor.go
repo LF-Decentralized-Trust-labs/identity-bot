@@ -60,13 +60,6 @@ import (
 // ownerSealSN is the position an owner seal names: the owner's inception.
 const ownerSealSN = authorisation.OwnerSealSN
 
-// ownerFromKEL returns the owner named in an identity's inception event. The
-// reading is authorisation.OwnerFromKEL, which an offline verifier applies too,
-// so who owns an identity is read one way wherever it is read.
-func ownerFromKEL(kel []map[string]interface{}) (string, error) {
-	return authorisation.OwnerFromKEL(kel)
-}
-
 // ownerAnchorSeal builds the seal that names an owner, so the shape is written
 // in one place and read in one place.
 //
@@ -90,17 +83,29 @@ func ownerAnchorSeal(ownerAID string) (json.RawMessage, error) {
 		ownerAID, ownerSealSN, ownerAID)), nil
 }
 
-// ownerFromOwnIdentity reads the owner this agent's own identity names.
-func (s *CoreServer) ownerFromOwnIdentity(aid string) (string, error) {
-	if s.KeriDriver == nil {
-		return "", fmt.Errorf("no KERI driver to read the log with")
+// namedOwner picks, from the owners the log names, the one a request speaks
+// for: the one it claims, which must be an owner, or the only owner where it
+// claims none. With several owners and no claim nobody is picked, because a
+// request must say which owner signed it.
+func namedOwner(owners []string, claimed string) (string, error) {
+	if claimed != "" {
+		for _, o := range owners {
+			if o == claimed {
+				return o, nil
+			}
+		}
+		return "", errNotAnOwner
 	}
-	kel, err := s.KeriDriver.GetKel(aid)
-	if err != nil {
-		return "", err
+	if len(owners) == 1 {
+		return owners[0], nil
 	}
-	return ownerFromKEL(kel.KEL)
+	return "", fmt.Errorf("this identity has %d owners, so a request must say which of them signed it (%s)",
+		len(owners), headerOwnerAID)
 }
+
+// errNotAnOwner is a request that names an identity the log does not name as
+// an owner.
+var errNotAnOwner = fmt.Errorf("this Identity Agent's owners are different identities")
 
 // publicKeyOf resolves the current signing key of an identity this agent knows
 // about — the owner is a counterparty, so it is on the contact side.

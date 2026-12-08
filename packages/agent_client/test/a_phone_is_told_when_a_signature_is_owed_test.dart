@@ -31,7 +31,8 @@ class Said implements RemembersWhatWasSaid {
   Future<void> remember(String key) async => keys.add(key);
 }
 
-CeremonyTerms terms(CeremonyStage stage, {bool handOver = true, required Map<String, bool> signed}) =>
+CeremonyTerms terms(CeremonyStage stage,
+        {bool handOver = true, required Map<String, bool> signed, Set<String> carried = const {}}) =>
     CeremonyTerms(
       stage: stage,
       handOver: handOver,
@@ -40,15 +41,21 @@ CeremonyTerms terms(CeremonyStage stage, {bool handOver = true, required Map<Str
       sn: 1,
       prior: 'P',
       digest: 'D',
-      ownKey: '',
-      ownNextDigests: const [],
+      machineKey: '',
+      removed: const [],
       toad: 0,
       cuts: const [],
       adds: const [],
       anchors: const [],
       owners: [
         for (final e in signed.entries)
-          CeremonyTermsOwner(name: e.key, aid: 'A-${e.key}', key: 'k', next: const [], signed: e.value),
+          CeremonyTermsOwner(
+              name: e.key,
+              aid: 'A-${e.key}',
+              key: 'k',
+              next: const [],
+              signed: e.value,
+              carried: carried.contains(e.key)),
       ],
     );
 
@@ -90,15 +97,13 @@ void main() {
     expect(told.owed, ['Acme:1:true']);
   });
 
-  test('the second rotation of a hand-over is told again, once', () async {
+  test('an owner the change carries forward unchanged is told nothing', () async {
     final c = change('Acme');
     await store.add(c);
-    final w = look({c.token: CeremonyReading('signing', terms(CeremonyStage.first, signed: {'me': false}))});
-    await w.look();
-    final w2 = look({c.token: CeremonyReading('signing', terms(CeremonyStage.second, signed: {'me': false}))});
-    await w2.look();
-    await w2.look();
-    expect(told.owed, ['Acme:1:true', 'Acme:2:true']);
+    final w = look({c.token: CeremonyReading('signing', terms(CeremonyStage.first, signed: {'me': false, 'Bob': false}, carried: {'me'}))});
+    final out = await w.look();
+    expect(out.owed, isEmpty);
+    expect(told.owed, isEmpty);
   });
 
   test('nothing is told once this phone has signed, and a notice already shown is taken back', () async {

@@ -987,10 +987,9 @@ func nonEmpty(sigs []string) []string {
 // log with an unsigned or unreadable event names no key at all. An identity
 // this witness holds no log for has none either; it is not witnessing it.
 //
-// ONE KEY. The key is the first of the log's current key set, as everywhere
-// else in this agent (drivers.ValidateKELFromBytes): a log whose current keys
-// need several signatures to act is not supported, and a record is judged
-// against its first key alone.
+// ONE KEY. The key is the identity's signing key (drivers.TheSigningKey): the
+// one key whose signature alone meets the log's signing threshold. A log whose
+// current keys must sign together has none, and its record is refused.
 //
 // The verdict is kept per log, keyed by a digest of every event and signature
 // held, so a route open to anybody does not check the whole log again for each
@@ -1002,31 +1001,44 @@ func (s *Service) CurrentVerifiedKey(aid string) (ed25519.PublicKey, error) {
 		return nil, ErrNotWitnessing
 	}
 	raws := make([][]byte, 0, len(held))
-	sigs := make([]string, 0, len(held))
+	sigs := make([][]string, 0, len(held))
 	digest := sha256.New()
 	for _, e := range held {
 		raw, derr := base64.StdEncoding.DecodeString(e.RawBytesB64)
-		if e.RawBytesB64 == "" || derr != nil || e.CesrSignature == "" {
+		each := e.ControllerSignatures()
+		if e.RawBytesB64 == "" || derr != nil || len(each) == 0 {
 			return nil, fmt.Errorf("the key log held for %s cannot be verified", aid)
 		}
 		raws = append(raws, raw)
-		sigs = append(sigs, e.CesrSignature)
-		fmt.Fprintf(digest, "%d:%d:", len(raw), len(e.CesrSignature))
+		sigs = append(sigs, each)
+		fmt.Fprintf(digest, "%d:%d:", len(raw), len(each))
 		digest.Write(raw)
-		digest.Write([]byte(e.CesrSignature))
+		for _, sig := range each {
+			fmt.Fprintf(digest, "%d:", len(sig))
+			digest.Write([]byte(sig))
+		}
 	}
 	tip := fmt.Sprintf("%s|%x", aid, digest.Sum(nil))
 	if key, ok := s.verdicts.get(tip); ok {
 		return key, nil
 	}
-	res, err := drivers.ValidateKELFromBytes(drivers.ValidateKELInput{AID: aid, RawEvents: raws, CesrSignatures: sigs})
+	res, err := drivers.ValidateKELFromBytes(drivers.ValidateKELInput{AID: aid, RawEvents: raws, Signatures: sigs})
 	if err != nil {
 		return nil, err
 	}
-	if !res.KelVerified || res.CurrentPublicKey == "" {
+	if !res.KelVerified {
 		return nil, fmt.Errorf("the key log held for %s does not verify", aid)
 	}
-	raw, _, err := iacrypto.DecodeEd25519Key(res.CurrentPublicKey, false)
+	// A record this witness keeps is checked against one key, so the identity
+	// must have one key that signs for it alone (drivers.TheSigningKey): an
+	// organisation's machine beside an owner key of no weight does; a key
+	// state of several keys that must sign together does not, and its record
+	// is refused rather than taken from one of them.
+	signingKey, err := res.SigningKey()
+	if err != nil {
+		return nil, fmt.Errorf("the key log held for %s names no one key that signs for it: %w", aid, err)
+	}
+	raw, _, err := iacrypto.DecodeEd25519Key(signingKey, false)
 	if err != nil {
 		return nil, fmt.Errorf("the key log held for %s names no Ed25519 key: %w", aid, err)
 	}

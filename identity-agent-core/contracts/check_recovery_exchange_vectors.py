@@ -57,7 +57,8 @@ MACHINE_CODES = {
     "not_owned", "log_not_as_approved", "ciphertext_mismatch", "sealed_key_mismatch", "archive_damaged",
     "not_this_identity", "writer_key_not_derived", "seed_does_not_match_log", "duplicity", "no_room",
     "interrupted", "internal", "check_machine_spent", "restore_by_approval_only", "abandoned",
-    "machine_holds_an_identity", "no_witnesses", "more_than_one_key", "keys_moved_since_this_backup",
+    "machine_holds_an_identity", "root_seed_refused", "no_witnesses", "more_than_one_key", "keys_moved_since_this_backup",
+    "other_owners_must_sign", "owner_key_not_committed", "owner_did_not_sign", "not_the_approvers_opening",
 }
 # The codes a device refuses with, any of which a decline can carry; they
 # reach an answer about an exchange only as refused.
@@ -68,7 +69,7 @@ DEVICE_CODES = {
     "tcb_policy_missing", "not_an_owner", "owner_identity_given_up", "witnesses_unreachable",
     "archive_not_in_log", "identity_signature_invalid", "not_the_machines_key", "ownership_changed",
     "writer_key_mismatch", "still_running", "cannot_open", "content_key_mismatch", "declined", "internal",
-    "stop_not_confirmed", "no_witnesses", "more_than_one_key",
+    "stop_not_confirmed", "no_witnesses", "more_than_one_key", "other_owners_must_sign",
 }
 REFUSED_CODES = MACHINE_CODES | DEVICE_CODES
 
@@ -78,7 +79,10 @@ def status_is_one_the_contract_gives(state, code, name):
         "offered": {""}, "opening": {"", "witnesses_unreachable"},
         # restoring carries witnesses_unreachable while it waits, or the code
         # it was refused with while the machine puts back what it wrote
-        "restoring": {""} | MACHINE_CODES, "live": {""}, "passed": {""},
+        "restoring": {""} | MACHINE_CODES,
+        # the recovery rotation is made and signed by the machine, and waits
+        # for the owner's device to sign it
+        "awaiting_owners": {""}, "live": {""}, "passed": {""},
         "refused": REFUSED_CODES, "expired": {""}, "unknown": {""},
     }
     if state not in allowed:
@@ -376,10 +380,16 @@ def judge_approval(own, text):
     names = ["attestation_nonce", "backup_signing_key", "ciphertext_digest", "exchange_id", "expires_at",
              "header_digest", "identifier", "kel_said", "kel_sn", "machine_url", "measurement", "owner_aid",
              "restore_public_key_b64", "role", "sealed_key_digest", "witnessed_said", "witnessed_sn"]
-    if sorted(fields) != names or any(not isinstance(v, str) for v in fields.values()) or one_form(fields) != text.encode():
+    owner_names = ["owner_key", "owner_next_digest", "owner_next_post_quantum_digest"]
+    named = [n for n in owner_names if n in fields]
+    if named:
+        names = sorted(names + owner_names)
+    if sorted(fields) != names or any(v == "" for n, v in fields.items() if n in owner_names) or any(not isinstance(v, str) for v in fields.values()) or one_form(fields) != text.encode():
         return "text_mismatch"
     if fields["role"] != own["kind"]:
         return "wrong_purpose"
+    if named and fields["role"] != "restore_identity":
+        return "text_mismatch"
     supplied = {"backup_signing_key": "backup_signing_key", "ciphertext_digest": "ciphertext_digest",
                 "exchange_id": "exchange_id", "expires_at": "expires_at", "header_digest": "header_digest",
                 "identifier": "identifier", "kel_said": "kel_said", "kel_sn": "kel_sn",

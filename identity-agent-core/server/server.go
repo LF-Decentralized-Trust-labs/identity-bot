@@ -332,6 +332,9 @@ type CoreServer struct {
 	// seedWork is the work that needs the identity's key while it is open, and
 	// ends when it is locked (the_lock_work.go).
 	seedWork seedWorkState
+	// witnessedBeyondFor, when set, stands in for reading what the
+	// identity's witnesses hold beyond the log kept here (witnessedBeyond).
+	witnessedBeyondFor func(aid string, held []store.EventRecord) ([]map[string]interface{}, error)
 	// fetchSignedEvent, when set, stands in for asking the identity's
 	// witnesses for an event the device that holds the key signed.
 	fetchSignedEvent func(aid string, sn int) []heldEvent
@@ -1457,6 +1460,9 @@ func (s *CoreServer) buildRouterOf(addons []Addon, extras []func(chi.Router)) ch
 		// a_machine_founds_by_prepare_and_commit.go.
 		r.Post("/pairing/begin", s.handlePairingBegin)
 		r.Post("/pairing/prepare", s.handlePairingPrepare)
+		// A machine lost with no backup, replaced through its owners: see
+		// a_machine_with_no_backup_is_replaced_through_its_owners.go.
+		r.Post("/pairing/replace", s.handleReplaceAMachine)
 		r.Post("/pairing/complete", s.handlePairingComplete)
 		r.Get("/pairing/exchanges/{id}", s.handleFoundingStatus)
 		r.Get("/pairing/owner-logs", s.handleFoundingOwnerLogs)
@@ -1469,6 +1475,10 @@ func (s *CoreServer) buildRouterOf(addons []Addon, extras []func(chi.Router)) ch
 		r.Get("/pairing/attempts", s.handleListFoundingAttempts)
 		r.Post("/pairing/attempts/{id}/resume", s.handleResumeFoundingAttempt)
 		r.Post("/pairing/attempts/{id}/abandon", s.handleAbandonFoundingAttempt)
+		// The owner's side of replacing an organisation's lost machine with
+		// one waiting to be owned. Owner-only by default. See
+		// an_owners_device_asks_a_machine_to_replace_a_lost_one.go.
+		r.Post("/organisations/{aid}/replace-machine", s.handleAskToReplaceAMachine)
 		// The list of software an owner will adopt a box for: an app hands the
 		// core a candidate bundle and the core checks it with the publisher's
 		// witnesses. See measurement_list_route.go.
@@ -1733,6 +1743,11 @@ type IdentityResponse struct {
 	NextKeyDigest string `json:"next_key_digest,omitempty"`
 	Created       string `json:"created,omitempty"`
 	EventCount    int    `json:"event_count,omitempty"`
+	// NoLongerListed is the digest of the witnessed establishment event that
+	// lists no key of this machine: the organisation's owners named another
+	// machine, or none, and this one no longer signs as it (ADR-087
+	// Amendment 6, rule 10).
+	NoLongerListed string `json:"no_longer_listed,omitempty"`
 }
 
 type ErrorResponse struct {
@@ -1852,12 +1867,18 @@ func (s *CoreServer) handleIdentity(w http.ResponseWriter, r *http.Request) {
 		Created:       identity.Created,
 		EventCount:    identity.EventCount,
 	}
+	if said, ok := s.theMachineIsNoLongerListed(); ok {
+		resp.NoLongerListed = said
+	}
 
 	jsonreply.Write(w, http.StatusOK, resp)
 }
 
 func (s *CoreServer) handleInception(w http.ResponseWriter, r *http.Request) {
 	if s.refuseWhileBeingFounded(w) {
+		return
+	}
+	if s.refuseAFoundingOutsideTheExchange(w) {
 		return
 	}
 	// WHERE, BEFORE ANYTHING ELSE. Founding is the one act that cannot be
@@ -2128,6 +2149,9 @@ func (s *CoreServer) handleHybridInception(w http.ResponseWriter, r *http.Reques
 	// Real key material and a real inception event, so the same rule applies as
 	// to founding through any other door. The secrets are discarded afterwards,
 	// which makes this the weakest of the ways in and not a permitted one.
+	if s.refuseAFoundingOutsideTheExchange(w) {
+		return
+	}
 	if s.refuseIfThisComputerMayNotFound(w) {
 		return
 	}
@@ -2335,6 +2359,10 @@ func (s *CoreServer) handleRotation(w http.ResponseWriter, r *http.Request) {
 	result, err := s.rotateCarryingTheCommitment(req.Name, req.NewPublicKey, req.NewNextPublicKey)
 	if errors.Is(err, errKeyElsewhere) {
 		writeKeyNotHeldHere(w)
+		return
+	}
+	if errors.Is(err, errTheOwnersNameTheMachinesKey) {
+		writeTheOwnersNameTheMachinesKey(w)
 		return
 	}
 	if refuseIfTheSeedDoesNotMakeTheKey(w, err) {
@@ -3954,6 +3982,14 @@ func (s *CoreServer) handleOobiServe(w http.ResponseWriter, r *http.Request) {
 			jsonreply.Write(w, http.StatusOK, doc)
 			return
 		}
+		// A machine replacing an organisation's serves the log it follows,
+		// so each owner's device reads it where the organisation is served
+		// from, and checks it with the witnesses the log names.
+		if kel, ok := s.theLogBeingReplaced(requestedAID); ok {
+			jsonreply.Write(w, http.StatusOK, map[string]interface{}{"aid": requestedAID, "kel": kel,
+				"type": "being_replaced", "realm": buildmode.Mode()})
+			return
+		}
 		writeError(w, http.StatusNotFound, "AID not found", fmt.Sprintf("No identity found for AID: %s", requestedAID))
 		return
 	}
@@ -4054,7 +4090,8 @@ func (s *CoreServer) handleOobiServe(w http.ResponseWriter, r *http.Request) {
 	signatures := make([]string, len(events))
 	for i, ev := range events {
 		rawEvents[i] = ev.RawBytesB64
-		signatures[i] = ev.CesrSignature
+		// Every signature of an event several keys signed, as one entry.
+		signatures[i] = drivers.OneEntryForAnEvent(ev.ControllerSignatures())
 	}
 
 	resp := map[string]interface{}{

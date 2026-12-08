@@ -89,9 +89,10 @@ An unreadable element is never passed over where step 6 reads: it may be an
 earlier anchor.
 
 **The owner set in force** at an event of M is the set named by the latest
-establishment event, at or before it, that carries owner seals. A rotation that
-carries none leaves the set as it was. A log whose inception carries none has
-no owners at any event, whatever a later event carries.
+establishment event at or before it. Every establishment event names every
+owner: one that carries no owner seal names no owners, and the set is empty
+from that event on. An interaction names nobody. A log whose inception carries
+none has no owners at any event, whatever a later event carries.
 
 ## What the verifier is given
 

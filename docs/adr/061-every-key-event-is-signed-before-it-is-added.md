@@ -9,6 +9,7 @@
 **Amended:** 2026-11-30: where an Identity Agent itself holds the key, it carries out section 10's recovery: it takes the witnessed log as section 9 combines copies, stops on duplicity, installs that log, and makes the recovery rotation itself from its tip (see "Amendment 2" at the end)
 **Amended:** 2026-12-01: the seed the phrase produces takes the place of a seed the core made for itself before it was handed over, while nothing depends on that seed (see "Amendment 3" at the end)
 **Amended:** 2026-12-01: a core records an identity only where the root seed it holds makes that identity's key, so the phrase's seed is handed over before a founding or a recovery; a person's device refuses a rotation its seed does not derive; a recovery phrase is 24 words and nothing else, which supersedes Amendment 1's 12; the move to a new phrase is not offered (see "Amendment 4" at the end)
+**Amended:** 2026-12-07: an organisation's ceremony is one rotation; every owner who takes part holds an invite, the owners named now included; an owner who takes no part is carried forward; the machine's key leads and commits to nothing; owners keep the order the log names them in, and those brought in follow by identifier; an owner is removed by the owners who stay (see "Amendment 6" at the end)
 **Amends:** ADR-044 (the paragraphs on rotations appended unsigned and on keys held by the app, and the sentence that signing is never split into a prepare and a commit), ADR-022 (how post-quantum pre-rotation is committed and revealed)
 **Relates to:** ADR-016 (Witness protocol), ADR-029 (Backing up without the recovery phrase), ADR-031 (Who witnesses what), ADR-037 (One KERI engine on every platform), ADR-039 (A backup is of an identity), ADR-049 (One signing form), ADR-060 (One accepted string per spelling)
 
@@ -1222,3 +1223,71 @@ made by the key derivation contract (ADR-089 Amendment 1). Their ranges are kept
 in them is handed out again. A contact, URL relay enrolment, witnessing key, log signer or owner
 identity made there is not read: state from before that amendment is not supported (its decisions
 13 and 14). A device's own identity keeps the keys section 1 gives it.
+
+## Amendment 6 (2026-12-07): an organisation's owners change its keys in one rotation
+
+ADR-087 Amendment 6 states the rules an organisation's keys obey: its machine's key signs daily
+work and carries all the signing weight; its owners, to their threshold T, make every rotation;
+the machine commits to no next key. This amendment says what that changes in the ceremony, in
+section 3's check by several signers, and in section 6's layout.
+
+**One rotation.** A ceremony makes one rotation. A hand-over is that one rotation, listing no
+machine key. Section 6's second rotation, the owners' after-next keys and the identity's own share
+in `n` (`own_next_digests`) are gone: the machine has no next key, so the terms name none.
+
+**Who holds an invite.** Every owner who takes part holds one, the owners the log names included.
+An owner the log names is invited at its place among the owners, with the pair the newest
+establishment event lists for it, and accepts only as that owner identity, revealing the key whose
+digest is the first of that pair. A person brought in accepts with its first owner key. Each sends
+the digests of the next generation of its classical and post-quantum owner keys (ADR-030
+Amendment 5). The terms carry, for each person brought in, the redeem text they signed, that
+signature and their identity's key log (`binding`), so every other owner's device checks that the
+key and pair listed for them are the ones their identity signed for (ADR-087 Amendment 6, rule 6).
+
+**When the rotation is made.** Once every person brought in has accepted, and the owners named now
+who accepted meet the next threshold of the event before. Every owner who accepted signs. The
+machine signs last, with the key the rotation lists first, so nothing is in the log until every
+owner who agreed has signed. In a hand-over the owners' signatures alone make the event.
+
+**An owner who takes no part is carried forward:** its key in force is listed again at weight
+`"0"` and its pair is committed again unchanged (ADR-087 Amendment 6, "A ceremony is one
+rotation, and an owner who takes no part is carried"). It does not sign.
+
+**Removing an owner.** The ceremony is started with `remove`, the owners to leave out. The owners
+who stay must meet the threshold in force by themselves; where they cannot, the ceremony is
+refused and says to lower the threshold first. A ceremony that only removes may invite nobody.
+`threshold` is from 1 to the number of owners after the rotation, and the machine is never
+counted.
+
+**The layout, in place of section 6's for an organisation.**
+
+- `k` is the machine's key, where the rotation lists one, then one key per owner: the owners the
+  log names, in the log's order and without those removed, then those brought in, ordered by their
+  owner identity's identifier as ASCII strings, ascending. So an owner keeps its place from one
+  rotation to the next.
+- `n` is each owner's pair, classical then post-quantum, in the same order, and nothing else.
+- `kt` and `nt` are as ADR-087 Amendment 6, rule 4, gives them.
+- An owner the log names at place *j* signs at index *j* (*j* + 1 where a machine key leads), with
+  ondex 2*j*, the place of its classical digest in the event before's `n`. An owner brought in
+  signs current-only at its index. The machine signs at index 0, current-only.
+
+Section 6's thresholds table keeps its `nt` column for stage one (two owners who must both act:
+`[["1", "1"], ["1", "1"]]`; three owners, any two: `[{"1/2": ["1", "1"]}, …]`). Its `kt` column
+does not apply to an organisation: with a machine key listed, `kt` gives the machine `"1"` and each
+owner `"0"`, and in a hand-over it is the owners' as rule 4 gives it.
+
+**Section 3's check by several signers.** A signer no longer sorts the owner list. It computes the
+layout above from the organisation's verified log and the terms, and checks `k` and `n` whole by
+ADR-087 Amendment 6's rule 6. It signs a rotation at the place after the log's last event or,
+where interactions follow the newest establishment event, at the place after that event, which
+supersedes them as KERI's recovery rotation does; never below an establishment event. "A
+hand-over's second rotation is placed by the first" no longer applies.
+
+**The routine change of the machine's key, and a replacement,** are this same ceremony: started on
+the machine with `new_machine_key`, or by a waiting machine that replaces a lost one (ADR-087
+Amendment 6). The machine's own rotation routes do not rotate an organisation whose owners name its
+keys (409 `owners_name_the_machines_key`).
+
+**Section 10 and Amendment 2,** where an Identity Agent holds the key and makes the recovery
+rotation itself: for an organisation, that rotation lists the machine's new key, then each owner's
+key, and needs its owners' signatures (ADR-029 Amendment 12).

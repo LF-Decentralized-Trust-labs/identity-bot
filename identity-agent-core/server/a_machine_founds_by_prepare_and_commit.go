@@ -74,12 +74,10 @@ type pairingBeginResponse struct {
 	// PairwiseAID is the identity the machine published for discovery,
 	// echoed so a device can confirm it is founding the machine it resolved.
 	PairwiseAID string `json:"pairwise_aid"`
-	// PublicKey, NextPublicKey and NextPostQuantumDigest are what the founding
-	// will name and commit to: the founding key, the next key, and the digest
-	// of the post-quantum next key. Public halves only.
-	PublicKey             string `json:"public_key"`
-	NextPublicKey         string `json:"next_public_key"`
-	NextPostQuantumDigest string `json:"next_post_quantum_digest"`
+	// PublicKey is the key the founding names first and is signed with: the
+	// machine's own key, the public half. The machine offers no next key: a
+	// founding's next keys are its owner's (ADR-087 Amendment 6).
+	PublicKey string `json:"public_key"`
 	// Attestation is this machine's hardware vouching for the keys above and
 	// the backup signing key, bound as iacrypto.PairingOfferBinding writes
 	// them. Empty where the machine is not sealed hardware.
@@ -122,30 +120,16 @@ type expectedAtPrepare struct {
 // tests. It substitutes the source of the report, never the requirement.
 var snpReportForOffer = secureenclave.GetSNPReport
 
-// foundingKeysOf are the founding key, the next key and the post-quantum
-// next digest an exchange's path gives.
-func foundingKeysOf(root []byte, path backup.OwnKeyPath) (key, next, pqDigest string, err error) {
+// foundingKeyOf is the machine's founding key an exchange's path gives. The
+// machine makes no next key: it never commits to one of its own (ADR-087
+// Amendment 6, rule 9).
+func foundingKeyOf(root []byte, path backup.OwnKeyPath) (string, error) {
 	seed, err := path.SigningSeed(root, 0)
 	if err != nil {
-		return "", "", "", err
+		return "", err
 	}
 	defer clear(seed)
-	nextSeed, err := path.SigningSeed(root, 1)
-	if err != nil {
-		return "", "", "", err
-	}
-	defer clear(nextSeed)
-	pqSeed, err := path.PostQuantumSeed(root, 0)
-	if err != nil {
-		return "", "", "", err
-	}
-	defer clear(pqSeed)
-	pq, err := iacrypto.PostQuantumNextKeyFromSeed(pqSeed)
-	if err != nil {
-		return "", "", "", err
-	}
-	return iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)),
-		iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(nextSeed).Public().(ed25519.PublicKey)), pq.Digest, nil
+	return iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)), nil
 }
 
 // handlePairingBegin offers the keys this machine will found with, and begins
@@ -217,17 +201,15 @@ func (s *CoreServer) handlePairingBegin(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "Could not create a challenge", err.Error())
 		return
 	}
-	key, next, pqDigest, err := foundingKeysOf(rootSeed, backup.OwnKeyPath{Index: idx, Salt: salt})
+	key, err := foundingKeyOf(rootSeed, backup.OwnKeyPath{Index: idx, Salt: salt})
 	// Held only while the keys are derived; Go cannot promise no copy was
 	// made by the runtime, so this clears the one this code holds.
 	clear(rootSeed)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "Could not derive the founding keys", err.Error())
+		writeError(w, http.StatusInternalServerError, "Could not derive the founding key", err.Error())
 		return
 	}
-	offer := &pairingBeginResponse{
-		ExchangeID: id, PublicKey: key, NextPublicKey: next, NextPostQuantumDigest: pqDigest, Challenge: challenge,
-	}
+	offer := &pairingBeginResponse{ExchangeID: id, PublicKey: key, Challenge: challenge}
 	backupPub, err := secureenclave.BackupSigningPublicKey(s.DataDir)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError,
@@ -239,20 +221,7 @@ func (s *CoreServer) handlePairingBegin(w http.ResponseWriter, r *http.Request) 
 	// establish that the offer came from a sealed machine before it anchors
 	// anything over it. Silence means no such hardware, which the device
 	// judges.
-	if binding, berr := iacrypto.PairingOfferBinding(offer.PublicKey, offer.NextPublicKey,
-		offer.NextPostQuantumDigest, offer.BackupSigningKey); berr == nil {
-		if report, rerr := snpReportForOffer(binding); rerr == nil && report != nil {
-			offer.Attestation = base64.StdEncoding.EncodeToString(report.Raw)
-		} else if buildmode.IsDev() {
-			// A development build proves itself with a development
-			// attestation, which production refuses (its signature is not
-			// AMD's, and it carries the debug bit).
-			if dev, derr := secureenclave.DevAttestationReport(binding); derr == nil {
-				offer.Attestation = base64.StdEncoding.EncodeToString(dev)
-				log.Printf("[identity-agent-core] *** DEVELOPMENT BUILD *** pairing offer carries a development attestation; production refuses it")
-			}
-		}
-	}
+	offer.Attestation = attestTheseKeys(offer.PublicKey, offer.BackupSigningKey)
 	pairingOnce.Lock()
 	if pairingOnce.offer != nil {
 		offer.PairwiseAID = pairingOnce.offer.AID
@@ -298,6 +267,9 @@ func (s *CoreServer) handlePairingPrepare(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if s.refuseIfAnOwnerIsSealed(w) {
+		return
+	}
+	if s.refuseWhileReplacing(w) {
 		return
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxPrepareBody+1))
@@ -427,6 +399,12 @@ func (s *CoreServer) handlePairingPrepare(w http.ResponseWriter, r *http.Request
 		}
 		founderSig = fo.Signature
 	}
+	// 7b. The founding owner's key, which the founding lists after the
+	// machine's, signed the request itself (ADR-087 Amendment 6, rule 2).
+	if err := theFoundingOwnersKey(req, offer); err != nil {
+		writeError(w, http.StatusForbidden, "This claim does not carry its owner's key", err.Error())
+		return
+	}
 	owner, _, ownerKEL := req.ownerIdentity()
 	if err := aLogThatAnchorsNothing(ownerKEL); err != nil {
 		writeError(w, http.StatusForbidden, "This owner identity already owns something",
@@ -453,7 +431,7 @@ func (s *CoreServer) handlePairingPrepare(w http.ResponseWriter, r *http.Request
 
 	// The founding: witnesses fixed, the inception built and signed, nothing
 	// added to any log.
-	prepared, sig, machine, err := s.buildTheFounding(ex, offer, owner)
+	prepared, sig, machine, err := s.buildTheFounding(ex, offer, req, owner)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not prepare the founding", err.Error())
 		return
@@ -598,8 +576,12 @@ func aLogThatAnchorsNothing(kel []map[string]interface{}) error {
 }
 
 // buildTheFounding fixes the witnesses, builds the inception naming owner,
-// and signs it with the founding key, adding nothing to any log.
-func (s *CoreServer) buildTheFounding(ex *store.FoundingExchange, offer pairingBeginResponse, owner string) (
+// and signs it with the founding key, adding nothing to any log. Its keys are
+// the machine's, then the founding owner's; the machine's alone meets the
+// signing threshold, and the owner's next pair is the only commitment
+// (ADR-087 Amendment 6, rule 1).
+func (s *CoreServer) buildTheFounding(ex *store.FoundingExchange, offer pairingBeginResponse,
+	req prepareFoundingRequest, owner string) (
 	prepared []byte, sig, machine string, err error) {
 	c, ok := s.KeriDriver.(eventCommitter)
 	if !ok {
@@ -622,13 +604,9 @@ func (s *CoreServer) buildTheFounding(ex *store.FoundingExchange, offer pairingB
 	if err != nil {
 		return nil, "", "", err
 	}
-	nextDigest, err := iacrypto.NextKeyDigest(offer.NextPublicKey)
-	if err != nil {
-		return nil, "", "", err
-	}
 	p, err := c.Prepare(keriengine.PrepareRequest{
-		Ilk: "icp", Keys: []string{offer.PublicKey}, Kt: json.RawMessage(`"1"`),
-		Next: []string{nextDigest, offer.NextPostQuantumDigest}, Nt: json.RawMessage(`"1"`),
+		Ilk: "icp", Keys: []string{offer.PublicKey, req.OwnerKey}, Kt: json.RawMessage(ownership.FoundingSigningThreshold),
+		Next: []string{req.OwnerNextDigest, req.OwnerNextPostQuantumDigest}, Nt: json.RawMessage(ownership.FoundingNextThreshold),
 		Anchors: []json.RawMessage{seal}, Witnesses: witnesses, Toad: &toad,
 	})
 	if err != nil {
@@ -850,13 +828,13 @@ func (s *CoreServer) commitThePreparedBytes(ex *store.FoundingExchange, ownerKEL
 		nextDigest = ev.NextDigest[0]
 	}
 	identity := store.IdentityState{
-		AID: ev.Identifier, PublicKey: ev.Keys[0], NextKeyDigest: nextDigest, Created: now, EventCount: 1,
+		AID: ev.Identifier, PublicKey: drivers.SigningKeyOfRaw(ex.PreparedEvent), NextKeyDigest: nextDigest, Created: now, EventCount: 1,
 		DerivationIndex: ex.DerivationIndex, KeyGeneration: 0, FoundingSalt: ex.Salt,
 	}
 	_, err = c.Commit("", ex.PreparedEvent, []string{ex.PreparedSignature}, func(k drivers.KELKeep) error {
 		event := store.EventRecord{
 			AID: ev.Identifier, SequenceNumber: 0, EventType: "icp", EventJSON: string(ex.PreparedEvent),
-			PublicKey: ev.Keys[0], NextKeyDigest: nextDigest, Timestamp: now,
+			PublicKey: identity.PublicKey, NextKeyDigest: nextDigest, Timestamp: now,
 			RawBytesB64: base64.StdEncoding.EncodeToString(ex.PreparedEvent), CesrSignature: k.Signature,
 			Signatures: k.Signatures,
 		}
@@ -1257,13 +1235,18 @@ func (s *CoreServer) aKeptExchangeChecksOut(ex *store.FoundingExchange) error {
 	if err != nil {
 		return fmt.Errorf("%w: the root seed cannot be read: %v", errCouldNotCheck, err)
 	}
-	key, _, _, err := foundingKeysOf(root, backup.OwnKeyPath{Index: ex.DerivationIndex, Salt: ex.Salt})
+	if err := theFoundingOwnersKey(req, offer); err != nil {
+		clear(root)
+		return err
+	}
+	key, err := foundingKeyOf(root, backup.OwnKeyPath{Index: ex.DerivationIndex, Salt: ex.Salt})
 	clear(root)
 	if err != nil {
 		return err
 	}
 	ev, err := keri.ParseEvent(ex.PreparedEvent)
-	if err != nil || len(ev.Keys) != 1 || ev.Keys[0] != key || ev.Identifier != ex.MachineAID {
+	if err != nil || len(ev.Keys) != 2 || ev.Keys[0] != key || ev.Keys[1] != req.OwnerKey ||
+		ev.Identifier != ex.MachineAID {
 		return fmt.Errorf("the kept index and salt do not derive the prepared event's key")
 	}
 	c, err := drivers.ReadControllerSignature(ex.PreparedSignature)
@@ -1333,4 +1316,30 @@ func (s *CoreServer) refuseIfAlreadyPaired(w http.ResponseWriter) error {
 		return fmt.Errorf("already paired")
 	}
 	return nil
+}
+
+// attestTheseKeys is this machine's hardware vouching for publicKey and the
+// backup signing key beside it, bound as iacrypto.PairingOfferBinding writes
+// them, in standard base64: what a founding's offer carries, and what an
+// owners' rotation that names a new key for this machine carries for each
+// owner's device to check. Empty where the machine is not sealed hardware,
+// which the device judges.
+func attestTheseKeys(publicKey, backupSigningKey string) string {
+	binding, err := iacrypto.PairingOfferBinding(publicKey, backupSigningKey)
+	if err != nil {
+		return ""
+	}
+	if report, rerr := snpReportForOffer(binding); rerr == nil && report != nil {
+		return base64.StdEncoding.EncodeToString(report.Raw)
+	}
+	if buildmode.IsDev() {
+		// A development build proves itself with a development attestation,
+		// which production refuses (its signature is not AMD's, and it carries
+		// the debug bit).
+		if dev, err := secureenclave.DevAttestationReport(binding); err == nil {
+			log.Printf("[identity-agent-core] *** DEVELOPMENT BUILD *** an offer carries a development attestation; production refuses it")
+			return base64.StdEncoding.EncodeToString(dev)
+		}
+	}
+	return ""
 }

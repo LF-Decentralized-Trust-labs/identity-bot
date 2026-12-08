@@ -105,7 +105,7 @@ func TestARefusedRestoreLeavesTheMachineAsItBegan(t *testing.T) {
 			}},
 		{name: "after the import, before the rotation", code: "duplicity",
 			rig: func(t *testing.T, w *aCheckWorld, svc *recovery.Service, guarded func()) {
-				svc.RotateRestored = func(string) (*recovery.RotationResult, error) {
+				svc.RotateRestored = func(_ string, _ recovery.RotateWith) (*recovery.RotationResult, error) {
 					guarded()
 					return nil, duplicity
 				}
@@ -120,9 +120,7 @@ func TestARefusedRestoreLeavesTheMachineAsItBegan(t *testing.T) {
 				adopt := svc.AdoptWitnessedLog
 				svc.AdoptWitnessedLog = func(aid string) (*recovery.BeyondBackup, error) {
 					guarded()
-					if _, err := w.machine.rotateTheRestoredIdentity(aid); err != nil {
-						t.Errorf("the old machine could not rotate: %v", err)
-					}
+					w.theOwnerRotatesTheOldMachine(t)
 					if held, why, err := w.machine.restoredRotationIsReceipted(aid); !held {
 						t.Errorf("the old machine's rotation did not reach the witness: %s %v", why, err)
 					}
@@ -214,7 +212,7 @@ func TestARefusedRestoreThatCannotBePutBackYetStaysRestoring(t *testing.T) {
 			recovery.SessionIDFor(exchange.Load().(string))+".before", "record.json")
 	}
 	svc := w.fresh.recoveryService()
-	svc.RotateRestored = func(string) (*recovery.RotationResult, error) {
+	svc.RotateRestored = func(_ string, _ recovery.RotateWith) (*recovery.RotationResult, error) {
 		if err := os.Chmod(record(), 0); err != nil {
 			t.Errorf("could not stand in for a failing disk: %v", err)
 		}

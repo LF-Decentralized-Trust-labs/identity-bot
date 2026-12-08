@@ -139,7 +139,7 @@ func witnessedLog(t *testing.T) (in ValidateKELInput, w1, w2 string, sign1, sign
 	}
 
 	in = ValidateKELInput{
-		AID: ev.Identifier, RawEvents: [][]byte{icp}, CesrSignatures: []string{ctrlSig},
+		AID: ev.Identifier, RawEvents: [][]byte{icp}, Signatures: OneSignatureEach([]string{ctrlSig}),
 		Receipts: map[string][]WitnessReceipt{
 			ev.SAID: {
 				{WitnessAID: w1, CesrSignature: sign1(ev.SAID)},

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/ed25519"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -9,6 +10,8 @@ import (
 	keri "github.com/grapeid/keri-go"
 
 	"identity-agent-core/backup"
+	"identity-agent-core/iacrypto"
+	"identity-agent-core/login"
 	"identity-agent-core/store"
 )
 
@@ -22,6 +25,14 @@ func (c aClaim) resigned(t *testing.T, owner *CoreServer) aClaim {
 	text, err := prepareFoundingText(c.req, c.offer, prepareFoundingRole)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if root, err := storedRootSeed(owner.DataDir); err == nil {
+		if key, err := ownerKeyAt(root, c.attempt.OwnerAID, 0); err == nil &&
+			iacrypto.VerkeyQB64(key.Public().(ed25519.PublicKey)) == c.req.OwnerKey {
+			keyText, _ := prepareFoundingText(c.req, c.offer, ownerKeyRole)
+			c.req.OwnerKeySignature, _ = login.SignString(string(keyText), key.Seed())
+		}
+		clear(root)
 	}
 	c.req.OwnerSignature, _ = owner.signAsOwnerIdentity(c.attempt.ClaimerAID, text)
 	if fo := c.req.FoundedOwner; fo != nil && fo.AID == c.attempt.OwnerAID {

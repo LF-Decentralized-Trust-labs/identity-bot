@@ -66,6 +66,27 @@ type OwnerAuthority struct {
 // its owner's own machine is its own authority, so signing works there with no
 // setup.
 func (s *CoreServer) ownerAuthority() (*OwnerAuthority, error) {
+	return s.ownerAuthorityFor("")
+}
+
+// ownerAuthorityFor is the owner a request speaks for, with the key that speaks
+// for it: the owner it claims (X-IA-Owner-AID), which must be one the identity's
+// key log names now, or the only owner where it claims none. Every owner the
+// log names is obeyed, and nobody else.
+func (s *CoreServer) ownerAuthorityFor(claimed string) (*OwnerAuthority, error) {
+	oa, err := s.resolveOwnerAuthority(claimed)
+	if err != nil {
+		return nil, err
+	}
+	// Whichever way the owner was found, a request that claims somebody else is
+	// not this owner's.
+	if claimed != "" && oa != nil && oa.AID != "" && oa.AID != claimed {
+		return nil, errNotAnOwner
+	}
+	return oa, nil
+}
+
+func (s *CoreServer) resolveOwnerAuthority(claimed string) (*OwnerAuthority, error) {
 	// With no identity of its own, the sealed record is all there is — and that
 	// is precisely the state provisioning writes it in, on a box that has not
 	// been adopted yet.
@@ -90,7 +111,11 @@ func (s *CoreServer) ownerAuthority() (*OwnerAuthority, error) {
 	// question permanently — the identifier IS the digest of that event, so the
 	// answer cannot be edited, only re-founded. Nothing on disk gets to disagree
 	// with it.
-	if owner, aerr := s.ownerFromOwnIdentity(identity.AID); aerr == nil && owner != "" {
+	if owners, aerr := s.ownersOfOwnIdentity(identity.AID); aerr == nil && len(owners) > 0 {
+		owner, nerr := namedOwner(owners, claimed)
+		if nerr != nil {
+			return nil, nerr
+		}
 		// THE SEALED KEY ANSWERS BEFORE THE CONTACT RECORD, and that ordering is
 		// as load-bearing as the one above it.
 		//
@@ -392,12 +417,9 @@ func (s *CoreServer) verifyOwnerSignature(r *http.Request) error {
 		return fmt.Errorf("signed request is outside the %s window", signedRequestWindow)
 	}
 
-	authority, err := s.ownerAuthority()
+	authority, err := s.ownerAuthorityFor(strings.TrimSpace(r.Header.Get(headerOwnerAID)))
 	if err != nil {
 		return err
-	}
-	if claimed := r.Header.Get(headerOwnerAID); claimed != "" && authority.AID != "" && claimed != authority.AID {
-		return fmt.Errorf("this agent's owner is a different identity")
 	}
 	pub, err := login.DecodeVerkey(authority.PublicKey)
 	if err != nil {

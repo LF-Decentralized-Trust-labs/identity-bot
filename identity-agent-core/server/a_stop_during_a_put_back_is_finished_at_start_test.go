@@ -140,7 +140,7 @@ func TestAPutBackOfTheDatabaseThatFailsIsFinishedAtStart(t *testing.T) {
 		return filepath.Join(w.fresh.DataDir, "recovery_sessions", recovery.SessionIDFor(id)+".before", "identity.db")
 	}
 	var exchange atomic.Value
-	w.fresh.recoveryService().RotateRestored = func(string) (*recovery.RotationResult, error) {
+	w.fresh.recoveryService().RotateRestored = func(_ string, _ recovery.RotateWith) (*recovery.RotationResult, error) {
 		if err := os.Chmod(kept(exchange.Load().(string)), 0); err != nil {
 			t.Errorf("could not stand in for a failing disk: %v", err)
 		}

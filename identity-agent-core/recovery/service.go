@@ -112,6 +112,9 @@ type Session struct {
 	// tip of the identity's witnessed log the owner approved. The recovery
 	// rotation is made from that tip and no other.
 	ApprovedTip string `json:"approved_tip,omitempty"`
+	// AwaitingOwners is the recovery rotation this machine made and signed,
+	// held until the identity's owners sign it too.
+	AwaitingOwners *AwaitingOwners `json:"awaiting_owners,omitempty"`
 	// PuttingBack is, for a restore by approval being ended, the code it was
 	// refused with, written before anything is put back. A session so marked
 	// is never carried on: a restart finishes putting it back.
@@ -223,8 +226,10 @@ type Service struct {
 	// key this Identity Agent holds, signed and sent to its witnesses, and
 	// answers ErrKeyHeldElsewhere where the key is held by the app that signs
 	// for the identity. Nil leaves the rotation to be recorded before
-	// activation, through RecordRotation.
-	RotateRestored func(identityAID string) (*RotationResult, error)
+	// activation, through RecordRotation. Where the identity's owners name its
+	// keys, the rotation needs their signatures too: it is held and
+	// ErrAwaitingOwners answered until the owners' devices sign it.
+	RotateRestored func(identityAID string, with RotateWith) (*RotationResult, error)
 	// GiveTheOwnersTheVolume gives the owners whose seal keys are given a way
 	// back into this machine's encrypted volume, as adoption does, and does
 	// nothing where there is no such volume. Nil where nothing can. Beside each
@@ -330,6 +335,11 @@ func (s *Service) Verify(req VerifyRequest) (*VerifyResponse, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The words restore their own person's identity only, never onto a
+	// machine, and never an identity with owners.
+	if err := theWordsAreNotTakenOn(s.Kind); err != nil {
+		return nil, err
+	}
 	payload, err := RestoreFromArchive(raw, OpenRequest{
 		Mnemonic:           req.Mnemonic,
 		Passphrase:         req.Passphrase,
@@ -344,6 +354,9 @@ func (s *Service) Verify(req VerifyRequest) (*VerifyResponse, error) {
 
 	// A check answers what a restore here would: this device takes the
 	// archive's root seed, and that seed makes its identity's key.
+	if err := whyTheWordsDoNotRestoreThis(payload); err != nil {
+		return nil, err
+	}
 	if _, err := s.whichSeedActThisRestoreTakes(payload); err != nil {
 		return nil, err
 	}
@@ -384,6 +397,11 @@ func (s *Service) Start(req StartRequest) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The words restore their own person's identity only, never onto a
+	// machine, and never an identity with owners.
+	if err := theWordsAreNotTakenOn(s.Kind); err != nil {
+		return nil, err
+	}
 	payload, err := RestoreFromArchive(raw, OpenRequest{
 		Mnemonic:           req.Mnemonic,
 		Passphrase:         req.Passphrase,
@@ -401,6 +419,9 @@ func (s *Service) Start(req StartRequest) (*Session, error) {
 	// seed the restore does not replace, is told at the start. Asked before
 	// the identity's key log is checked against the seed, so a device of
 	// the wrong kind is told that, and not that a seed does not fit.
+	if err := whyTheWordsDoNotRestoreThis(payload); err != nil {
+		return nil, err
+	}
 	if _, err := s.whichSeedActThisRestoreTakes(payload); err != nil {
 		return nil, err
 	}
@@ -698,6 +719,11 @@ type whoWroteItFields struct {
 // sits on disk or in memory across the wait. Asking again also re-establishes
 // that the person finishing this is the one who began it, two days later.
 func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, error) {
+	// Activate finishes a restore by the words, which never runs on a
+	// machine (theWordsAreNotTakenOn).
+	if err := theWordsAreNotTakenOn(s.Kind); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	rec, ok := s.sessions[sessionID]
 	if !ok {
@@ -840,6 +866,16 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 			return nil, err
 		}
 		return nil, &ErrWordsDoNotOpen{Err: err}
+	}
+	// Opened by the words, the payload holds their seed: overwritten once
+	// this activation is done with it, whatever it answers, as everything
+	// else the archive held.
+	defer payload.Wipe()
+	// The words restore their own person's identity only: an identity with
+	// owners is restored by an owner's approval, and nothing by the words
+	// onto a machine. Refused before anything is checked or written.
+	if err := whyTheWordsDoNotRestoreThis(payload); err != nil {
+		return nil, err
 	}
 	// The phrase must produce the identity this session was started for.
 	// Without this, a DIFFERENT valid archive-and-phrase pair supplied here
@@ -1351,10 +1387,11 @@ func (s *Service) restoreWhatBackupsNeed(payload *RestoredPayload, checked *chec
 		payload.notes = append(payload.notes, "This Identity Agent already seals its backups to keys "+
 			"that differ from the ones this backup names. It keeps its own; the backup's are not restored.")
 	}
-	// An owner's own key opened this archive, on this machine: the one way a
-	// machine with owners comes to know that an owner has opened one of its
-	// backups (backup.OwnersCheck).
-	if machineSeed && payload.wordsOpenASealedSlot {
+	// An owner's own key opened this archive, on this machine or on the
+	// owner's device that approved its restore: how a machine with owners
+	// comes to know that an owner has opened one of its backups
+	// (backup.OwnersCheck).
+	if machineSeed && (payload.wordsOpenASealedSlot || payload.openedByAnOwnersDevice) {
 		cfg.OpenedByAnOwnerAt = time.Now().UTC().Format(time.RFC3339)
 	}
 	cfg.Restored = &backup.WhatARestoreLeftOut{

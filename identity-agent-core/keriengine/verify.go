@@ -120,10 +120,13 @@ func (e *Engine) ValidateKEL(aid string, events []map[string]interface{}) (*driv
 		}
 		prior, _ = ev["d"].(string)
 
-		if keys, ok := ev["k"].([]interface{}); ok && len(keys) > 0 {
-			if k, ok := keys[0].(string); ok {
-				out.CurrentPublicKey = k
-			}
+		// Which key is the identity's is decided in one place,
+		// drivers.TheSigningKey, here as for a verified log: an event of
+		// several keys none of which meets its threshold alone names none.
+		// The answer is a reading, not a verified key (KelVerified stays
+		// false below), and a caller that stores it marks it unverified.
+		if raw, ok := ev["k"].([]interface{}); ok && len(raw) > 0 {
+			out.CurrentPublicKey, _ = drivers.SigningKeyOfEvent(ev)
 		}
 	}
 

@@ -107,7 +107,7 @@ there was none, because that is precisely the silent claim of ownership the
 anchor was built to make impossible. Founded unowned means unowned forever, and
 the remedy is to found it again rather than to append a claim.
 
-Nor can an identity rotate itself to having no owners. Answering only to itself
+Nor can an identity rotate itself to having no owners. *(Amended 2026-12-07 by ADR-087 Amendment 6, rule 7: an establishment event that names no owner leaves the identity with none. This core refuses to make one for an identity whose log names owners; the log alone does not forbid it.)* Answering only to itself
 is the state this mechanism exists to make unreachable, and reaching it by
 subtraction is still reaching it.
 

@@ -5,9 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
+	keri "github.com/grapeid/keri-go"
+
 	"github.com/LF-Decentralized-Trust-labs/identity-bot/identity-agent-core/witnessproto"
+	"identity-agent-core/drivers"
 	"identity-agent-core/login"
 	"identity-agent-core/store"
 )
@@ -69,6 +73,9 @@ func (s *CoreServer) ownInteractionRecord(
 		rec.PublicKey, rec.NextKeyDigest = identity.PublicKey, identity.NextKeyDigest
 		if rec.CesrSignature == "" {
 			sig, serr := s.signOwnEventBytes(rawB64)
+			if serr == nil {
+				sig, serr = s.atItsPlaceAmongTheKeys(aid, identity.PublicKey, sig)
+			}
 			if serr != nil {
 				log.Printf("[keri] event %d of %s is stored unsigned: %v", sn, aid, serr)
 			} else {
@@ -152,4 +159,38 @@ func warnAboutUnprovableEvents(aid string, events []store.EventRecord) {
 		"Nobody else can verify this log past the first of them, so AI agent grants and credentials anchored "+
 		"after it will be refused. An identity written before its events were signed must be founded again.",
 		len(unprovable), len(events), aid, unprovable)
+}
+
+// atItsPlaceAmongTheKeys is sig, made by key, as an interaction of aid
+// carries it: indexed at key's place where the newest establishment event of
+// aid's stored log lists several keys (an organisation's machine key beside
+// its owners'), since a signature that does not say which key made it is then
+// refused; as it is otherwise.
+func (s *CoreServer) atItsPlaceAmongTheKeys(aid, key, sig string) (string, error) {
+	events, err := s.DataStore.GetEvents(aid)
+	if err != nil {
+		return "", err
+	}
+	var keys []string
+	for _, e := range events {
+		raw, err := base64.StdEncoding.DecodeString(e.RawBytesB64)
+		if err != nil {
+			continue
+		}
+		if ev, err := keri.ParseEvent(raw); err == nil && ev.Establishment() {
+			keys = ev.Keys
+		}
+	}
+	if len(keys) < 2 {
+		return sig, nil
+	}
+	at := slices.Index(keys, key)
+	if at < 0 {
+		return "", fmt.Errorf("%s is not among the keys %s's events are signed by", key, aid)
+	}
+	c, err := drivers.ReadControllerSignature(sig)
+	if err != nil {
+		return "", err
+	}
+	return keri.EncodeIndexedSignature(c.Raw, keri.SamePlace(at))
 }

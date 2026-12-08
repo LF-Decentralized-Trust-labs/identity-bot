@@ -77,6 +77,9 @@ func (s *Service) RestoreApproved(id string, payload *RestoredPayload, approvedT
 		return nil, ErrMachineHoldsAnIdentity
 	}
 	payload.handOver = handOver
+	// The owner's device opened the archive with its own key to approve this
+	// restore: the content key the approval carries is what opened it here.
+	payload.openedByAnOwnersDevice = true
 	// As a restore by the words is asked at its start: this machine takes the
 	// archive's root seed by act 3, and that seed makes its identity's key.
 	if _, err := s.whichSeedActThisRestoreTakes(payload); err != nil {
@@ -237,6 +240,17 @@ func (s *Service) EndApproved(id, code string) error {
 	if sess.ApprovedTip == "" {
 		return &ErrCannotAbandon{Why: "it is not a restore by an owner's approval"}
 	}
+	// An owner's abandon stops before the recovery rotation is published. Once
+	// it is, the witnesses hold a key only the salt of this machine's new key
+	// makes, and the archive's own seed no longer names the identity's keys: a
+	// put-back here would leave the organisation with no machine and an archive
+	// that no longer restores. The restore goes on and goes live, as the
+	// owners' ceremony's own abandon answers once its rotation is made. A
+	// restore the exchange ends, refused, still puts back, and keeps the salt.
+	if code == AbandonedByAnOwner && sess.PuttingBack == "" && s.theRecoveryRotationIsMade(sess) {
+		return &ErrCannotAbandon{Why: "the recovery rotation of this restore is already made, " +
+			"so the restore goes live and is not abandoned"}
+	}
 	if sess.PuttingBack == "" {
 		if code == "" {
 			code = "interrupted"
@@ -266,6 +280,14 @@ func (s *Service) EndApproved(id, code string) error {
 		return fmt.Errorf("whether this restore wrote anything cannot be read: %w", err)
 	}
 	return s.endSession(id)
+}
+
+// theRecoveryRotationIsMade is whether the restore sess has made its recovery
+// rotation: recorded as made, or found in the identity's key log by its prior
+// event where the activation stopped before recording it.
+func (s *Service) theRecoveryRotationIsMade(sess Session) bool {
+	return sess.Stage == StageRotated || sess.RotationDone ||
+		s.rotationMadeFrom(sess.IdentityAID, sess.RotateFrom) != nil
 }
 
 // holdsNoIdentityRecord is whether this machine's store holds no identity. A

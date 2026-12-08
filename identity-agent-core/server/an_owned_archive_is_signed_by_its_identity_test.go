@@ -51,9 +51,10 @@ func identityFieldsOf(t *testing.T, s *CoreServer, raw []byte) backup.Manifest {
 // scheduled backup sends its destination, through the real trigger route. The
 // signature still checks after the identity rotates, against the key state at
 // the place the archive names; the archive made after the rotation names the
-// new place; and the owner's phrase still restores the archive, as before.
+// new place; and the owner's approval still restores the archive.
 func TestAnOwnedMachineSignsItsArchivesAsItsIdentity(t *testing.T) {
-	m, wit, ownerSeed := aMachineFoundedByExchange(t)
+	var owner *CoreServer
+	m, wit, ownerSeed := aMachineFoundedByExchangeWithItsOwner(t, &owner)
 	machine := m.CoreServer
 	aid := machine.thisIdentityAgentsIdentifier()
 
@@ -72,17 +73,7 @@ func TestAnOwnedMachineSignsItsArchivesAsItsIdentity(t *testing.T) {
 		t.Fatalf("the first archive names %s at %s, want %s at 0", before.IdentityAID, before.KelSN, aid)
 	}
 
-	keys, err := machine.ownRotationKeys()
-	if err != nil {
-		t.Fatal(err)
-	}
-	rotated, err := machine.rotateCarryingTheCommitment(aid, keys.Current, keys.Next)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := machine.recordOwnRotation(rotated); err != nil {
-		t.Fatal(err)
-	}
+	theOwnerRotatesTheMachine(t, m, owner)
 	afterAPass(t, "the witness holds the rotation", func() bool {
 		machine.witnessOwnLog()
 		return len(wit.holds(t, aid)) == 2
@@ -102,9 +93,7 @@ func TestAnOwnedMachineSignsItsArchivesAsItsIdentity(t *testing.T) {
 	}
 
 	restored := aFreshMachineKeepingThePool(t)
-	if w := restoreThrough(t, restored, second, sealTestMnemonic, writerOf(t, machine)); w.Code != http.StatusOK {
-		t.Fatalf("the owner's phrase did not restore a signed archive: %d %s", w.Code, w.Body)
-	}
+	aRestoreByApproval(t, machine, m, owner, ownerSeed, second, restored).restoredByItsOwner(t)
 	if got := restored.thisIdentityAgentsIdentifier(); got != aid {
 		t.Fatalf("restored as %q, want %q", got, aid)
 	}
@@ -126,18 +115,15 @@ func backupStatusOf(t *testing.T, s *CoreServer, aid string, ownerSeed []byte) b
 	return st
 }
 
-// After an ownership ceremony alongside the machine, the owners' keys are in
-// the identity's key state with every key required, and the machine still
+// After an ownership ceremony that keeps the machine, the owners' keys are in
+// the identity's key state at weight 0, and the machine still
 // signs its archive with its own key alone: the archive is signed, and
 // eligible for a restore by an owner's approval.
 func TestAfterAnOwnershipCeremonyTheArchiveIsSignedByTheMachinesOwnKey(t *testing.T) {
-	w := aCeremonyOfTwoDevices(t, false, false)
-	raw, d, _ := w.fetch(t, "tok-a")
-	w.sign(t, "tok-a", d, w.a[0].at(t, raw, 1, -1))
-	if code, out := w.sign(t, "tok-c", d, w.c[0].at(t, raw, 2, -1)); code != http.StatusCreated || out["applied"] != true {
-		t.Fatalf("the ceremony was not applied: %d %v", code, out)
-	}
-	s := w.s
+	o := aFoundedOrganisation(t)
+	o.aPerson(deviceC, 20)
+	o.bringIn(t, deviceC, 1)
+	s := o.m.CoreServer
 	place, err := s.archiveSigner().Place()
 	if err != nil || len(place.Keys) != 3 {
 		t.Fatalf("after the ceremony the key state is %+v (%v), want the machine and two owners", place, err)

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"identity-agent-core/drivers"
 	"identity-agent-core/internal/boundedread"
 	"identity-agent-core/internal/jsonreply"
 	"identity-agent-core/login"
@@ -94,12 +95,8 @@ func establishmentsOf(kel []map[string]interface{}) []keyStatePlace {
 		case "icp", "rot", "dip", "drt":
 			sn, _ := ev["s"].(string)
 			d, _ := ev["d"].(string)
-			k, _ := ev["k"].([]interface{})
-			first := ""
-			if len(k) > 0 {
-				first, _ = k[0].(string)
-			}
-			out = append(out, keyStatePlace{place: sn + "." + d, key: first})
+			key, _ := drivers.SigningKeyOfEvent(ev)
+			out = append(out, keyStatePlace{place: sn + "." + d, key: key})
 		}
 	}
 	return out

@@ -12,7 +12,9 @@ import (
 	"unicode/utf8"
 
 	"identity-agent-core/didcomm"
+	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/oneform"
+	"identity-agent-core/login"
 )
 
 // What each party signs in a founding by an exchange (ADR-038 Amendment 2,
@@ -33,6 +35,10 @@ const (
 	prepareFoundingRole = "prepare_founding"
 	// foundedOwnerRole is what a separately named founding owner signs as.
 	foundedOwnerRole = "founded_owner"
+	// ownerKeyRole is what the founding owner's key signs the same text as:
+	// the key the founding lists beside the machine's, proving its holder
+	// agreed to be listed (ADR-087 Amendment 6, rule 2).
+	ownerKeyRole = "owner_key"
 	// cancelFoundingRole is what the claimer signs to end a prepared founding.
 	cancelFoundingRole = "cancel_founding"
 	// foundingStatusRole is what a machine signs its answer about an exchange
@@ -82,6 +88,17 @@ type prepareFoundingRequest struct {
 	OwnerOOBI               string                   `json:"owner_oobi,omitempty"`
 	OwnerKEL                []map[string]interface{} `json:"owner_kel,omitempty"`
 	OwnerSignature          string                   `json:"owner_signature,omitempty"`
+	// OwnerKey is the founding owner's key, which the founding lists after the
+	// machine's: purpose 7 of the key derivation contract, generation 0, made
+	// on the owner's device for the owner identity the founding names (ADR-087
+	// Amendment 6, rule 2). OwnerNextDigest and OwnerNextPostQuantumDigest are
+	// that owner's next pair, generation 1, and the founding's only next keys.
+	// OwnerKeySignature is OwnerKey's own signature over the text with role
+	// owner_key.
+	OwnerKey                   string `json:"owner_key"`
+	OwnerNextDigest            string `json:"owner_next_digest"`
+	OwnerNextPostQuantumDigest string `json:"owner_next_post_quantum_digest"`
+	OwnerKeySignature          string `json:"owner_key_signature"`
 }
 
 // foundedOwner is a separately named owner identity, with everything that
@@ -113,22 +130,23 @@ func prepareFoundingText(req prepareFoundingRequest, offer pairingBeginResponse,
 		founder, founderKey = req.FoundedOwner.AID, req.FoundedOwner.PublicKey
 	}
 	fields := map[string]string{
-		"backup_seal_public_keys_b64":      strings.Join(req.BackupSealPublicKeysB64, ","),
-		"challenge":                        offer.Challenge,
-		"claim_token":                      req.AdoptionCode,
-		"exchange_id":                      req.ExchangeID,
-		"founded_owner_aid":                founder,
-		"founded_owner_public_key":         founderKey,
-		"machine_backup_signing_key":       offer.BackupSigningKey,
-		"machine_next_post_quantum_digest": offer.NextPostQuantumDigest,
-		"machine_next_public_key":          offer.NextPublicKey,
-		"machine_public_key":               offer.PublicKey,
-		"owner_agent_endpoint":             req.OwnerAgentEndpoint,
-		"owner_aid":                        req.OwnerAID,
-		"owner_did":                        ownerDIDDigest(req.OwnerDID),
-		"owner_oobi":                       req.OwnerOOBI,
-		"owner_public_key":                 req.OwnerPublicKey,
-		"role":                             role,
+		"backup_seal_public_keys_b64":    strings.Join(req.BackupSealPublicKeysB64, ","),
+		"challenge":                      offer.Challenge,
+		"claim_token":                    req.AdoptionCode,
+		"exchange_id":                    req.ExchangeID,
+		"founded_owner_aid":              founder,
+		"founded_owner_public_key":       founderKey,
+		"machine_backup_signing_key":     offer.BackupSigningKey,
+		"machine_public_key":             offer.PublicKey,
+		"owner_agent_endpoint":           req.OwnerAgentEndpoint,
+		"owner_aid":                      req.OwnerAID,
+		"owner_did":                      ownerDIDDigest(req.OwnerDID),
+		"owner_key":                      req.OwnerKey,
+		"owner_next_digest":              req.OwnerNextDigest,
+		"owner_next_post_quantum_digest": req.OwnerNextPostQuantumDigest,
+		"owner_oobi":                     req.OwnerOOBI,
+		"owner_public_key":               req.OwnerPublicKey,
+		"role":                           role,
 	}
 	// In the text only where the request carries it, so the text of a request
 	// without it is the bytes it always was.
@@ -136,6 +154,43 @@ func prepareFoundingText(req prepareFoundingRequest, offer pairingBeginResponse,
 		fields["backup_seal_owner_bytes_b64"] = strings.Join(req.BackupSealOwnerBytesB64, ",")
 	}
 	return foundingText(fields)
+}
+
+// theFoundingOwnersKey checks the owner key a request to prepare carries
+// (ADR-087 Amendment 6, rule 2): all four fields are present, the key is an
+// Ed25519 key written the one way and is not the machine's, each next digest
+// is a Blake3-256 digest and the two differ, and the key signed the text with
+// role owner_key.
+func theFoundingOwnersKey(req prepareFoundingRequest, offer pairingBeginResponse) error {
+	if req.OwnerKey == "" || req.OwnerNextDigest == "" || req.OwnerNextPostQuantumDigest == "" ||
+		req.OwnerKeySignature == "" {
+		return errors.New("a founding lists its owner's key and commits to its owner's next keys: " +
+			"owner_key, owner_next_digest, owner_next_post_quantum_digest and owner_key_signature are required")
+	}
+	key, err := iacrypto.CanonicalVerkeyQB64(req.OwnerKey)
+	if err != nil || key != req.OwnerKey {
+		return fmt.Errorf("owner_key is not an Ed25519 key written as the engine writes one")
+	}
+	if key == offer.PublicKey {
+		return errors.New("owner_key is the machine's own key, and a founding lists an owner's key beside it")
+	}
+	if !isABlake3Digest(req.OwnerNextDigest) || !isABlake3Digest(req.OwnerNextPostQuantumDigest) ||
+		req.OwnerNextDigest == req.OwnerNextPostQuantumDigest {
+		return errors.New("owner_next_digest and owner_next_post_quantum_digest are two different Blake3-256 digests")
+	}
+	text, err := prepareFoundingText(req, offer, ownerKeyRole)
+	if err != nil {
+		return err
+	}
+	pub, err := login.DecodeVerkey(key)
+	if err != nil {
+		return fmt.Errorf("owner_key cannot be read: %w", err)
+	}
+	if ok, err := login.VerifyString(string(text), req.OwnerKeySignature, pub); err != nil || !ok {
+		return errors.New("owner_key_signature is not owner_key's signature over this request, " +
+			"so nothing shows the owner's key agreed to be listed")
+	}
+	return nil
 }
 
 // ownerDIDDigest is the lowercase hex SHA-256 of the bytes an owner's key
@@ -176,6 +231,8 @@ var (
 		"exchange_id": true, "adoption_code": true, "owner_aid": true, "owner_public_key": true,
 		"founded_owner": true, "backup_seal_public_keys_b64": true, "backup_seal_owner_bytes_b64": true, "owner_did": true,
 		"owner_agent_endpoint": true, "owner_oobi": true, "owner_kel": true, "owner_signature": true,
+		"owner_key": true, "owner_next_digest": true, "owner_next_post_quantum_digest": true,
+		"owner_key_signature": true,
 	}
 	foundedOwnerFields = map[string]bool{"aid": true, "public_key": true, "kel": true, "signature": true}
 	ownerDIDFields     = map[string]bool{

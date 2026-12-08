@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"identity-agent-core/devicekind"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -134,10 +135,14 @@ func testOwnerKeys() OwnerKeys {
 
 // anOrganisationAnchoring is an organisation whose inception names owner, with
 // nothing sealed yet, the given founding invites outstanding, and the real
-// KERI engine checking every key log presented to it.
+// KERI engine checking every key log presented to it. It is held on a
+// person's own computer, where the anchor decides who a founding invite
+// seals: a machine that holds an identity seals nobody by one (ADR-087
+// Amendment 6, rule 11, TestAFoundingInviteCannotSealSomebodyTheLogNeverNamed).
 func anOrganisationAnchoring(t *testing.T, owner string, tokens ...string) (*CoreServer, http.Handler) {
 	t.Helper()
 	s := serverWithIdentity(t, "EORG")
+	s.kind = devicekind.PersonsDevice
 	real := startedEngine(t)
 	s.KeriDriver = &driverfake.Engine{
 		GetKelFunc: func(string) (*drivers.DriverKelResponse, error) {
@@ -300,7 +305,11 @@ func TestALogThatVerifiesButWhoseKeyDidNotSignIsRefused(t *testing.T) {
 // decodes and records from, so a field added there and not passed into what is
 // signed fails here without anybody remembering to list it.
 func TestEveryFieldTheRedeemRecordsIsSigned(t *testing.T) {
-	proof := map[string]bool{"owner_kel": true, "owner_signature": true, "owner_key_signature": true}
+	// The proof, and the binding statement of a person a ceremony brings in,
+	// which is signed on its own by owner_binding_signature and checked
+	// against the keys this request gives (aBindingDoesNotHold).
+	proof := map[string]bool{"owner_kel": true, "owner_signature": true, "owner_key_signature": true,
+		"owner_binding": true, "owner_binding_signature": true}
 	var tags []string
 	var walk func(reflect.Type, []int)
 	paths := map[string][]int{}
@@ -354,28 +363,25 @@ func TestEveryFieldTheRedeemRecordsIsSigned(t *testing.T) {
 
 // What an owner's device actually sends, received by the real route. Fails if
 // the device stops sending the proof, signs other bytes than the route checks,
-// or presents a log the route cannot verify.
+// presents a log the route cannot verify, or agrees as anything but the owner
+// identity the organisation's log names (ADR-030 Amendment 5).
 func TestADevicesOwnRedeemIsAcceptedByTheRoute(t *testing.T) {
 	t.Setenv("IA_ALLOW_LOCAL_SITES", "1") // the organisation is on this machine in the test
 	device := adoptingOwner(t)            // can mint the identity it would own a machine with
-	if err := device.initLoginHandler(); err != nil {
-		t.Skipf("login engine unavailable: %v", err)
-	}
-	rel, err := device.loginHandler.GetOrCreateRelationship(login.PartyForATest("EORGAID"),
-		&login.ChallengeBundle{SiteAID: "EORGAID"})
+	owner, _, err := device.mintAnIdentityToClaimAMachineWith(machineKindOrganisation)
 	if err != nil {
 		t.Fatal(err)
 	}
-	org, r := anOrganisationAnchoring(t, rel.PairwiseAID, "tok")
+	org, r := anOrganisationAnchoring(t, owner, "tok")
 	srv := httptest.NewServer(r)
 	defer srv.Close()
 
-	if err := signOrgRedeemFor(t, device, srv.URL); err != nil {
+	if err := signOrgRedeemNamedFor(t, device, srv.URL, owner); err != nil {
 		t.Fatalf("the organisation refused the device's own redeem: %v", err)
 	}
 	oa, err := org.ownerAuthority()
-	if err != nil || oa.AID != rel.PairwiseAID {
-		t.Fatalf("the organisation does not answer to the device that redeemed: %+v (%v)", oa, err)
+	if err != nil || oa.AID != owner {
+		t.Fatalf("the organisation does not answer to the owner identity that redeemed: %+v (%v)", oa, err)
 	}
 }
 
@@ -484,7 +490,7 @@ func TestACeremonyInviteIsRedeemedOnlyOnProof(t *testing.T) {
 	// What goes in the organisation's key state is the owner key, never the
 	// identifier's own key: the two are made for different purposes.
 	owner := testOwnerKeys()
-	if got := accepted(); got.PairwiseAID != joiner.aid || got.PublicKey != owner.OwnerKey || got.NextPublicKey != owner.OwnerNextKey {
+	if got := accepted(); got.OwnerAID != joiner.aid || got.PublicKey != owner.OwnerKey || got.NextPublicKey != owner.OwnerNextKey {
 		t.Fatalf("the acceptance recorded is not the one proven: %+v", got)
 	}
 	if got := accepted(); got.PublicKey == joiner.key {

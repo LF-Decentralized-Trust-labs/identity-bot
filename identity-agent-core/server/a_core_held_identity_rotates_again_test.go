@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/ed25519"
 	"encoding/json"
+	"identity-agent-core/devicekind"
 	"identity-agent-core/secureenclave/seedwraptest"
 	"net/http"
 	"net/http/httptest"
@@ -26,7 +27,7 @@ func TestACoreHeldIdentityRotatesAgain(t *testing.T) {
 	if err != nil {
 		t.Skipf("data store unavailable: %v", err)
 	}
-	s := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds, EventHub: NewEventHub(),
+	s := &CoreServer{kind: devicekind.PersonsDevice, localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds, EventHub: NewEventHub(),
 		KeriDriver: keriengine.New()}
 	endsItsBackgroundWork(t, s)
 	s.engineSigns()

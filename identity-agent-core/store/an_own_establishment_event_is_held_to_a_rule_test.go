@@ -125,6 +125,41 @@ func TestTheIdentityRecordIsMovedOnlyToAKeyItsLogNames(t *testing.T) {
 	_ = l
 }
 
+// A restored machine's record moves to the salt its new key was made through,
+// and only in the save that moves the key on by exactly one generation: a
+// whole salt, never one with the key left where it was, a generation skipped,
+// or a salt of another size.
+func TestTheSaltMovesOnlyWithTheKeyByOneGeneration(t *testing.T) {
+	st, chain, _ := aStoreHoldingAnIdentity(t, bytes.Repeat([]byte{1}, 64))
+	held, _ := st.GetIdentity()
+	own := foundingprooftest.Founded(chain, false).RotateOwn(chain, 1)
+	if err := st.SaveEvent(theEventAt(own, 1, "rot")); err != nil {
+		t.Fatal(err)
+	}
+	salt := bytes.Repeat([]byte{9}, 32)
+	moved := *held
+	moved.PublicKey, moved.NextKeyDigest, moved.KeyGeneration, moved.EventCount = chain.Public(1), chain.Commitment(2), 1, 2
+	for what, change := range map[string]func(*IdentityState){
+		"the key left where it was": func(s *IdentityState) { s.PublicKey, s.NextKeyDigest = held.PublicKey, held.NextKeyDigest },
+		"the generation unmoved":    func(s *IdentityState) { s.KeyGeneration = 0 },
+		"a salt of another size":    func(s *IdentityState) { s.FoundingSalt = salt[:16] },
+	} {
+		with := moved
+		with.FoundingSalt = salt
+		change(&with)
+		if err := st.SaveIdentity(with); !errors.Is(err, ErrRecordDoesNotFollowItsKeyLog) {
+			t.Fatalf("a save moved the salt with %s: %v", what, err)
+		}
+	}
+	moved.FoundingSalt = salt
+	if err := st.SaveIdentity(moved); err != nil {
+		t.Fatalf("the record did not move to the new salt with its key: %v", err)
+	}
+	if now, _ := st.GetIdentity(); !bytes.Equal(now.FoundingSalt, salt) || now.KeyGeneration != 1 {
+		t.Fatalf("the record is %+v", now)
+	}
+}
+
 // The record follows its log with no exception. Where no log of the identity
 // is stored, a save moves neither its key, its commitment, where its keys are
 // derived, nor its generation. Where one is, the commitment is not emptied

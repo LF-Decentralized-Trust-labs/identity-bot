@@ -32,7 +32,7 @@ func TestOneMemberOfATwoKeyIdentityDoesNotSignForIt(t *testing.T) {
 	qb64, _ := keri.MatterQB64(keri.CodeEd25519Sig, sig)
 
 	got, err := ValidateKELFromBytes(ValidateKELInput{
-		AID: ev.Identifier, RawEvents: [][]byte{icp}, CesrSignatures: []string{qb64},
+		AID: ev.Identifier, RawEvents: [][]byte{icp}, Signatures: OneSignatureEach([]string{qb64}),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +51,7 @@ func TestASignatureIndexedToAnotherKeyIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	sigs[0] = indexed('A', 1, raw.Raw)
-	got, err := ValidateKELFromBytes(ValidateKELInput{AID: aid, RawEvents: raws, CesrSignatures: sigs})
+	got, err := ValidateKELFromBytes(ValidateKELInput{AID: aid, RawEvents: raws, Signatures: OneSignatureEach(sigs)})
 	if err != nil {
 		t.Fatal(err)
 	}
