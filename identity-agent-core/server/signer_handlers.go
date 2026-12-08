@@ -268,11 +268,12 @@ func (b signerRedeemRequest) acceptance(token string) SignerAcceptance {
 
 // maxSignerRedeemBody bounds a redeem: a key log at its largest
 // (maxKeyLogBody), and the photo the sign_org action declares it discloses
-// (maxPhotoBody), which a redeem carries although it does not record it. The
+// (maxCarriedPictureBody), which a redeem carries although it does not record
+// it. The
 // number of events in the log is bounded separately, before it is checked.
 // The body is bounded before it is decoded, and the invite token is checked
 // only after decoding, so an oversized body never reaches or spends an invite.
-const maxSignerRedeemBody = maxPhotoBody + maxKeyLogBody
+const maxSignerRedeemBody = maxCarriedPictureBody + maxKeyLogBody
 
 // handleRedeemSignerInvite is called by the signing individual's agent (t=4).
 //

@@ -1170,6 +1170,12 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 				return fmt.Errorf("save contact %s: %w", c.AID, err)
 			}
 		}
+		// A picture is kept only as a small thumbnail (package avatar), and
+		// that holds for what a backup brings back, by its database and by
+		// its contacts section alike. This runs after both have been written.
+		if err := store.KeepOnlySmallPictures(s.Store); err != nil {
+			log.Printf("[recovery] the restored pictures could not be checked: %v", err)
+		}
 	}
 
 	// Credentials, settings and pending requests.

@@ -561,10 +561,10 @@ func TestAnOversizedBodyWithABadSignatureIsNotFullyRead(t *testing.T) {
 	}
 }
 
-// A body is read up to the bound of its ROUTE. The archive routes and the photo
-// routes carry far more than the default, and a remote owner can only sign
-// them; the same size on any other route is refused, as a size and not as a
-// bad signature.
+// A body is read up to the bound of its ROUTE. The archive routes carry far
+// more than the default and the picture routes carry a picture's bound, and a
+// remote owner can only sign them; a size over a route's bound is refused, as
+// a size and not as a bad signature.
 func TestASignedBodyMayBeAsLargeAsItsRouteAllows(t *testing.T) {
 	big := func(fill string, n int) string {
 		return `{"` + fill + `":"` + strings.Repeat("A", n) + `"}`
@@ -575,9 +575,10 @@ func TestASignedBodyMayBeAsLargeAsItsRouteAllows(t *testing.T) {
 	}{
 		{"recovery start, 20 MiB archive", "POST", "/api/recovery/start", big("archive_b64", 20<<20), true},
 		{"recovery verify, 20 MiB archive", "POST", "/api/recovery/verify", big("archive_b64", 20<<20), true},
-		{"profile PUT, 15 MiB", "PUT", "/api/profile", big("photo_pad", 15<<20), true},
-		{"avatar stylize, 15 MiB", "POST", "/api/profile/avatar/stylize", big("image", 15<<20), true},
-		{"profile PUT, over the photo bound", "PUT", "/api/profile", big("photo_pad", int(maxPhotoBody)), false},
+		{"profile PUT, a picture at its largest", "PUT", "/api/profile", big("photo_pad", int(maxPhotoBody)-64<<10), true},
+		{"avatar stylize, a picture at its largest", "POST", "/api/profile/avatar/stylize", big("image", int(maxPhotoBody)-64<<10), true},
+		{"profile PUT, over the picture bound", "PUT", "/api/profile", big("photo_pad", int(maxPhotoBody)), false},
+		{"avatar stylize, over the picture bound", "POST", "/api/profile/avatar/stylize", big("image", int(maxPhotoBody)), false},
 		{"tunnel settings, 20 MiB (default bound)", "PUT", "/api/settings/tunnel", big("pad", 20<<20), false},
 		{"tunnel settings, 15 MiB (default bound)", "PUT", "/api/settings/tunnel", big("pad", 15<<20), false},
 	} {

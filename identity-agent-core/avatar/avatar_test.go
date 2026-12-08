@@ -92,7 +92,7 @@ func TestGeneratedAvatarIsSmall(t *testing.T) {
 // Whatever the user picks comes out the same shape and size as everyone
 // else's, so no screen has to cope with a surprise.
 func TestNormalizeSquaresAndScales(t *testing.T) {
-	for _, dims := range [][2]int{{800, 400}, {400, 900}, {50, 50}, {1024, 1024}} {
+	for _, dims := range [][2]int{{100, 50}, {40, 90}, {50, 50}, {100, 100}, {1, 1}} {
 		got, err := Normalize(photo(t, dims[0], dims[1]))
 		if err != nil {
 			t.Fatalf("normalize %v: %v", dims, err)
@@ -108,7 +108,7 @@ func TestNormalizeSquaresAndScales(t *testing.T) {
 // A photo at avatar size should land in single-digit kilobytes — small enough
 // that carrying it is never a consideration.
 func TestNormalizedPhotoIsSmall(t *testing.T) {
-	got, err := Normalize(photo(t, 1600, 1200))
+	got, err := Normalize(photo(t, 100, 75))
 	if err != nil {
 		t.Fatalf("normalize: %v", err)
 	}
@@ -127,7 +127,7 @@ func TestNormalizeRejectsNonImages(t *testing.T) {
 // The cartoon filter has to actually change the picture — flattening colour
 // and drawing edges — or the feature is a no-op that looks like it works.
 func TestStylizeFlattensColourAndDrawsEdges(t *testing.T) {
-	src := photo(t, 400, 400)
+	src := photo(t, 100, 100)
 
 	plain, err := Normalize(src)
 	if err != nil {

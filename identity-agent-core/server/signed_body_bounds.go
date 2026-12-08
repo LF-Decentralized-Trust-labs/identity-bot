@@ -7,14 +7,21 @@ import (
 	"identity-agent-core/avatar"
 )
 
-// maxPhotoBody bounds a request that carries a photo as base64 inside JSON:
+// maxPhotoBody bounds a request that carries a picture as base64 inside JSON:
 // avatar.MaxSourceBytes raw is 4/3 of that encoded, plus room for the JSON
-// around it. Derived from the bound the avatar decoder applies, so the two
-// move together.
-const maxPhotoBody = avatar.MaxSourceBytes*4/3 + 64<<10
+// around it. Derived from the bound package avatar applies to a picture, so
+// the two move together.
+const maxPhotoBody = (avatar.MaxSourceBytes+2)/3*4 + 64<<10
 
-// signedBodyBounds are the routes whose signed body may exceed
-// maxSignedBodyBytes, each at the bound its own handler applies -- for a request
+// maxCarriedPictureBody bounds a request in which another Identity Agent
+// carries its picture as it keeps it, which may be a picture kept from before
+// a picture was a small thumbnail: up to 12 MiB, 4/3 of that as base64, and
+// the room around it. Such a picture is carried and never opened or kept here.
+const maxCarriedPictureBody = 12<<20*4/3 + 64<<10
+
+// signedBodyBounds are the routes whose signed body has a bound of its own in
+// place of maxSignedBodyBytes, each at the bound its own handler applies: far
+// more on the archive routes, and a picture's on the two that take one -- for a request
 // that declares its digest (X-IA-Body-Digest), whose signature is therefore
 // checked before any of the body is read. A request without the header gets
 // maxSignedBodyBytes on every route. Keys are

@@ -24,44 +24,22 @@ import (
 	"image/jpeg"
 	"image/png"
 	"math"
-	"strings"
-
-	_ "image/gif" // decode support for whatever the user picks
 )
 
-// Size is the stored edge length in pixels. Small enough to sit in a profile
-// record and travel inside an introduction without thought, large enough to
-// look right on a high-density screen at the sizes we render it.
+// Size is the edge length of a picture in pixels, and the most a picture may
+// have a side (a_picture_is_a_small_thumbnail.go). Small enough to sit in a
+// profile record and travel inside an introduction without thought, large
+// enough to look right on a high-density screen at the sizes we render it.
 const Size = 100
 
 // jpegQuality is used for photographs. Generated art is flat colour and goes
 // out as PNG, which is both smaller and lossless for that content.
 const jpegQuality = 82
 
-// MaxSourceBytes caps what we will decode from a caller. A camera original is
-// well under this; anything larger is a mistake or an attack.
-const MaxSourceBytes = 12 << 20
-
 // DataURI wraps encoded image bytes for storage in the profile record, which
 // holds a string.
 func DataURI(mime string, raw []byte) string {
 	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(raw)
-}
-
-// DecodeDataURI unwraps what DataURI produced. It also accepts bare base64, so
-// a client that sends unwrapped bytes still works.
-func DecodeDataURI(s string) ([]byte, error) {
-	if i := strings.Index(s, ";base64,"); i >= 0 {
-		s = s[i+len(";base64,"):]
-	}
-	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(s))
-	if err != nil {
-		return nil, fmt.Errorf("avatar is not valid base64: %w", err)
-	}
-	if len(raw) > MaxSourceBytes {
-		return nil, fmt.Errorf("image is larger than %d bytes", MaxSourceBytes)
-	}
-	return raw, nil
 }
 
 // Generate produces a fresh avatar with no input from the user and no network.
@@ -80,19 +58,27 @@ func Generate() (string, error) {
 	return DataURI("image/png", buf.Bytes()), nil
 }
 
-// Normalize takes whatever the user chose — a photo, a drawing, a cat — and
-// returns it centre-cropped to a square and scaled to Size, so every avatar in
+// Normalize takes a picture (a_picture_is_a_small_thumbnail.go) and returns it
+// as it is stored: a square of Size pixels a side, written again from its
+// pixels in the format it came in, so only the picture's pixels are kept. One
+// that is Size a side already keeps its pixels as they are. A smaller or oblong
+// one is centre-cropped to a square and scaled to Size, so every avatar in
 // the system is the same shape and roughly the same weight.
 func Normalize(raw []byte) (string, error) {
-	src, format, err := image.Decode(bytes.NewReader(raw))
+	src, format, err := open(raw)
 	if err != nil {
-		return "", fmt.Errorf("could not read that image: %w", err)
+		return "", err
 	}
-	out := scale(cropSquare(src), Size)
-	return encode(out, format)
+	if b := src.Bounds(); b.Dx() == Size && b.Dy() == Size {
+		// Its pixels as they are, at 8 bits a channel.
+		out := image.NewNRGBA(image.Rect(0, 0, Size, Size))
+		draw.Draw(out, out.Bounds(), src, b.Min, draw.Src)
+		return encode(out, format)
+	}
+	return encode(scale(cropSquare(src), Size), format)
 }
 
-// Stylize turns a photograph into a drawing of itself, on the device, with no
+// Stylize turns a picture into a drawing of itself, on the device, with no
 // model and no network.
 //
 // It is the classic two-step: flatten the colours into bands, then lay the
@@ -100,9 +86,9 @@ func Normalize(raw []byte) (string, error) {
 // illustration at avatar size, and it means the honest version of the promise —
 // your photo never leaves your phone — costs no download and no inference.
 func Stylize(raw []byte) (string, error) {
-	src, _, err := image.Decode(bytes.NewReader(raw))
+	src, _, err := open(raw)
 	if err != nil {
-		return "", fmt.Errorf("could not read that image: %w", err)
+		return "", err
 	}
 	small := scale(cropSquare(src), Size)
 	drawn := cartoon(small)
