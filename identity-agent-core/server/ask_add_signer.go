@@ -103,7 +103,7 @@ func (addSignerAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, erro
 		// sees the real business rather than a stand-in. The logo came over the
 		// tunnel in the Ask body, not the scanned code.
 		CounterpartyName:   org,
-		CounterpartyAvatar: p.OrgLogo,
+		CounterpartyAvatar: aPictureFromAnotherParty(p.OrgLogo, p.OrgAID),
 		Details:            details,
 		Warning: "You're confirming a real person — you — owns " + org + ". " +
 			disclosureSummary(fields),

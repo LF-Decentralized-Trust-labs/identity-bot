@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"errors"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -80,26 +81,27 @@ func TestEnsureAvatarIsIdempotent(t *testing.T) {
 	}
 }
 
-// An oversized original is squared and scaled on save, so it cannot end up
-// travelling inside every introduction at full size.
-func TestSavingNormalizesWhateverWasSent(t *testing.T) {
-	big := makeWidePhoto(t)
-	profile := store.ProfileData{FullName: "Ada", Photo: avatar.DataURI("image/jpeg", big)}
-	normalizeProfileAvatar(&profile)
-
+// An oblong picture is squared and scaled to avatar.Size on save, so every
+// stored picture is the same shape.
+func TestSavingSquaresAnOblongPicture(t *testing.T) {
+	profile := store.ProfileData{FullName: "Ada", Photo: avatar.DataURI("image/jpeg", makeOblongPhoto(t))}
+	if err := normalizeProfileAvatar(&profile, ""); err != nil {
+		t.Fatalf("normalize: %v", err)
+	}
 	raw, err := avatar.DecodeDataURI(profile.Photo)
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if len(raw) >= len(big) {
-		t.Errorf("stored %d bytes for a %d byte original — it was not scaled", len(raw), len(big))
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || cfg.Width != avatar.Size || cfg.Height != avatar.Size {
+		t.Errorf("stored %d by %d (%v), want %d a side", cfg.Width, cfg.Height, err, avatar.Size)
 	}
 }
 
 // Clearing the picture is allowed; being without one is not.
 func TestClearingTheAvatarYieldsAGeneratedOne(t *testing.T) {
 	profile := store.ProfileData{FullName: "Ada", Photo: ""}
-	normalizeProfileAvatar(&profile)
+	_ = normalizeProfileAvatar(&profile, "")
 	if profile.Photo != "" {
 		t.Fatal("normalize invented an avatar — that is the save path's job, not this one")
 	}
@@ -110,22 +112,21 @@ func TestClearingTheAvatarYieldsAGeneratedOne(t *testing.T) {
 	}
 }
 
-// An unreadable value is kept as sent rather than silently dropped — losing
-// the user's picture is worse than storing something we could not resize.
-func TestUnreadableAvatarIsKeptNotDiscarded(t *testing.T) {
+// A value that is not a picture is an error, in words, and the save path
+// refuses the save: nothing that cannot be read is stored.
+func TestAnUnreadablePictureIsAnError(t *testing.T) {
 	profile := store.ProfileData{Photo: "data:image/png;base64,!!!!"}
-	normalizeProfileAvatar(&profile)
-	if profile.Photo == "" {
-		t.Error("an unreadable avatar was discarded instead of kept")
+	if err := normalizeProfileAvatar(&profile, ""); !errors.Is(err, avatar.ErrUnreadable) {
+		t.Errorf("got %v, want %v", err, avatar.ErrUnreadable)
 	}
 }
 
-func makeWidePhoto(t *testing.T) []byte {
+func makeOblongPhoto(t *testing.T) []byte {
 	t.Helper()
-	img := image.NewRGBA(image.Rect(0, 0, 1200, 600))
-	for y := 0; y < 600; y++ {
-		for x := 0; x < 1200; x++ {
-			img.SetRGBA(x, y, color.RGBA{uint8(x % 255), uint8(y % 255), 90, 255})
+	img := image.NewRGBA(image.Rect(0, 0, 100, 50))
+	for y := 0; y < 50; y++ {
+		for x := 0; x < 100; x++ {
+			img.SetRGBA(x, y, color.RGBA{uint8(x * 2), uint8(y * 5), 90, 255})
 		}
 	}
 	var buf bytes.Buffer

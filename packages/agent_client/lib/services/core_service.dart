@@ -1540,7 +1540,8 @@ class CoreService {
       body: jsonEncode({'image': imageBase64}),
     );
     if (response.statusCode != 200) {
-      throw Exception('Could not stylize that image: ${response.body}');
+      throw Exception(_refusalWords(
+          response, 'Could not draw that picture: ${response.statusCode}'));
     }
     return (jsonDecode(response.body) as Map<String, dynamic>)['avatar'] as String? ?? '';
   }
@@ -1554,9 +1555,39 @@ class CoreService {
     if (response.statusCode == 200) {
       return jsonDecode(response.body) as Map<String, dynamic>;
     } else {
-      final body = jsonDecode(response.body);
-      throw Exception(body['error'] ?? 'Failed to save profile: ${response.statusCode}');
+      throw Exception(_refusalWords(
+          response, 'Failed to save profile: ${response.statusCode}'));
     }
+  }
+
+  /// The words of a refused request that a screen may show.
+  ///
+  /// A 400 is the Identity Agent telling a person what to change, and its
+  /// reason is in the details: a picture that is too large says its size and
+  /// the size a picture may be. Both parts are handed on. Any other status
+  /// gives the title alone, because its details describe the Identity Agent's
+  /// own state and are not written for a person. An answer that is not the
+  /// expected JSON gives [otherwise].
+  static String _refusalWords(http.Response response, String otherwise) {
+    try {
+      final body = jsonDecode(response.body);
+      if (body is Map) {
+        final error = body['error'];
+        final details = body['details'];
+        if (error is String && error.isNotEmpty) {
+          return [
+            error,
+            if (response.statusCode == 400 &&
+                details is String &&
+                details.isNotEmpty)
+              details,
+          ].join(': ');
+        }
+      }
+    } on FormatException {
+      // Not JSON: nothing in it is for a person.
+    }
+    return otherwise;
   }
 
   Future<Map<String, dynamic>> getLLMSettings() async {

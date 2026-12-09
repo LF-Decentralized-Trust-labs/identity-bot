@@ -207,7 +207,7 @@ func (s *CoreServer) ensureKeriContactIs(oobiURL, expected string) (*store.Conta
 		ContactCategory: "transactional", // foundational floor tier; t-handlers may escalate
 		IsWitness:       false,
 		JCard:           jcard,
-		Photo:           oobiData.Photo,
+		Photo:           aPictureFromAnotherParty(oobiData.Photo, oobiData.AID),
 	}
 
 	// Our own identifier with this contact, made once. Two introductions of

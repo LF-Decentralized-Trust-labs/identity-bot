@@ -103,19 +103,20 @@ func TestAStaleOwnerSignatureIsSaidToBeStale(t *testing.T) {
 }
 
 // The body a stale request is read under is the bound its route states, as the
-// signature check reads it, not the one limit of an ordinary request: a profile
-// photo goes in as base64 well over boundedread.Request, and a request carrying
-// one, signed with the earlier key, is still told its key state is stale.
+// signature check reads it, not the one limit of an ordinary request: a
+// recovery archive goes in as base64 well over boundedread.Request, and a
+// request carrying one, signed with the earlier key, is still told its key
+// state is stale.
 func TestAStaleRequestIsReadUnderItsRoutesBound(t *testing.T) {
 	w0 := anOwnerWhoRotatedWorld(t)
 	r := w0.s.buildRouter()
-	photo := `{"photo":"` + strings.Repeat("A", int(boundedread.Request)+(256<<10)) + `"}`
+	archive := `{"archive_b64":"` + strings.Repeat("A", int(boundedread.Request)+(256<<10)) + `"}`
 	resetSeenSignatures(t)
-	req := signed(t, "PUT", "/api/profile", photo, w0.earlier, time.Now())
+	req := signed(t, "POST", "/api/recovery/start", archive, w0.earlier, time.Now())
 	req.Header.Set(headerOwnerKeyState, w0.earlierState)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "stale_key_state") {
-		t.Fatalf("a photo-sized request signed under the earlier key was answered %d %.200s", w.Code, w.Body.String())
+		t.Fatalf("an archive-sized request signed under the earlier key was answered %d %.200s", w.Code, w.Body.String())
 	}
 }

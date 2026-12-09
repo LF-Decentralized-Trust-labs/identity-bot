@@ -810,6 +810,12 @@ func (s *CoreServer) Start() error {
 
 	s.removeStaleTemporaries()
 
+	// A picture kept from before a picture was a small thumbnail is not kept
+	// any longer (store.KeepOnlySmallPictures).
+	if err := store.KeepOnlySmallPictures(s.DataStore); err != nil {
+		log.Printf("[identity-agent-core] the kept pictures could not be checked: %v", err)
+	}
+
 	// A root seed stored unwrapped before the hardware rule is wrapped now,
 	// while the hardware can be used. Until it is, an Android production build
 	// answers every use of it with the root-seed refusal (secureenclave.LoadRootSeed),
@@ -4471,8 +4477,8 @@ func (s *CoreServer) handleResolveOobiContact(w http.ResponseWriter, r *http.Req
 	if oobiData.JCard != nil {
 		result["jcard"] = oobiData.JCard
 	}
-	if oobiData.Photo != "" {
-		result["photo"] = oobiData.Photo
+	if photo := aPictureFromAnotherParty(oobiData.Photo, oobiData.AID); photo != "" {
+		result["photo"] = photo
 	}
 
 	jsonreply.Write(w, http.StatusOK, result)
@@ -4667,7 +4673,7 @@ func (s *CoreServer) handleAddContact(w http.ResponseWriter, r *http.Request) {
 		ContactCategory: contactCategory,
 		IsWitness:       false, // set via witness protocol (ADR-016)
 		JCard:           contactJCard,
-		Photo:           oobiData.Photo,
+		Photo:           aPictureFromAnotherParty(oobiData.Photo, oobiData.AID),
 	}
 
 	// Our own identifier with this contact, made once (keepContactWithItsIdentifier).
@@ -5301,17 +5307,27 @@ func (s *CoreServer) handleGetProfile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *CoreServer) handlePutProfile(w http.ResponseWriter, r *http.Request) {
-	// A photo travels in this body: the bound is the photo's (signedBodyBounds).
+	// A picture travels in this body: the bound is the picture's (signedBodyBounds).
 	r.Body = http.MaxBytesReader(w, r.Body, maxPhotoBody)
 	var profile store.ProfileData
 	if err := json.NewDecoder(r.Body).Decode(&profile); err != nil {
+		if refuseABodyTooLong(w, err) {
+			return
+		}
 		writeError(w, http.StatusBadRequest, "Invalid request", err.Error())
 		return
 	}
 
-	// Square and scale whatever was sent, so one oversized camera original does
-	// not end up travelling inside every introduction.
-	normalizeProfileAvatar(&profile)
+	// A picture is stored only as a small thumbnail (package avatar). One
+	// that is not is refused in words, and nothing of this save is kept.
+	stored := ""
+	if held, err := s.DataStore.GetProfile(); err == nil && held != nil {
+		stored = held.Photo
+	}
+	if err := normalizeProfileAvatar(&profile, stored); err != nil {
+		refuseAPicture(w, err)
+		return
+	}
 	if profile.Photo == "" {
 		// Clearing the picture is allowed; being without one is not. The user
 		// gets a fresh generated mark rather than an empty space.
