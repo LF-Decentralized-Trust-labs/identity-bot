@@ -84,7 +84,7 @@ func TestAPictureOfTheLargestSizeIsTakenAtEveryRoute(t *testing.T) {
 					t.Errorf("what is stored is not the picture its pixels make (%v)", err)
 				}
 			}
-			if took > 4<<20 {
+			if took > 3<<20 {
 				t.Errorf("handling the request allocated %d bytes", took)
 			}
 		})

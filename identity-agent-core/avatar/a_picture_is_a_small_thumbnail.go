@@ -58,6 +58,8 @@ import (
 //     loses a little detail each time it is written. Accepted by design: a
 //     save that sends back the stored picture leaves it as it is, so this
 //     happens once for each picture a person picks.
+//   - A picture already kept that is a picture by this rule is left as it
+//     is: it is not written again from its pixels. Accepted by design.
 //   - A picture kept from before this rule that is not a picture by it is
 //     not kept any longer: when the Identity Agent starts, the profile's is
 //     replaced by a generated one and a contact's is cleared, and the person
@@ -66,9 +68,9 @@ import (
 // MaxSourceBytes is the most bytes a picture may have.
 const MaxSourceBytes = 64 << 10
 
-// MaxPNGChunks is the most chunks a PNG picture may be made of. The decoder
-// sets aside a few kilobytes for every chunk it reads, whatever the chunk
-// holds, so their number is bounded as the pixels are. A PNG of Size by Size
+// MaxPNGChunks is the most chunks a PNG picture may be made of. What opening
+// a PNG takes is set by its pixels and by how many chunks it is made of, so
+// both are bounded. A PNG of Size by Size
 // is a header, an end, at most a dozen chunks that describe it and its pixels
 // in a few pieces; 64 leaves room for every kind of chunk the format defines
 // and for pixels written in pieces of a kilobyte.
