@@ -822,6 +822,10 @@ type Store interface {
 	// See an_owner_log_is_extended_only_at_a_reserved_place.go.
 	MachineOwnerIdentity(aid string) (MachineOwnerIdentity, bool, error)
 	MachineOwnerIdentities() ([]MachineOwnerIdentity, error)
+	// WhatOnlyABackupBringsBack is a digest of what this store holds that
+	// neither the recovery words nor the witnesses bring back, and whether
+	// there is any (what_only_a_backup_brings_back.go).
+	WhatOnlyABackupBringsBack() (digest []byte, any bool, err error)
 	// ForgetOwnerIdentityNeverHandedOut removes the record of an owner identity
 	// whose mint failed after it was kept. Its draw stays recorded.
 	ForgetOwnerIdentityNeverHandedOut(aid string) error

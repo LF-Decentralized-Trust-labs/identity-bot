@@ -481,8 +481,9 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 			recordFailure(opts.Tiers, err, time.Since(start))
 			return nil, err
 		}
-		// Plain write on purpose: this is backup output the user chose to export, not secret state the core must keep whole.
-		if err := os.WriteFile(destPath, result.Bytes, 0600); err != nil {
+		// Whole or not there: a copy cut short must never stand at the name
+		// of a copy.
+		if err := writeAnArchiveWhole(destPath, result.Bytes); err != nil {
 			recordFailure(opts.Tiers, err, time.Since(start))
 			return nil, err
 		}
@@ -878,6 +879,13 @@ func (s *Service) Status() (StatusResponse, error) {
 		status.Protection = ErrOwnerGaveNoSealKey.Error()
 	}
 	status.LastCopyOnDeviceAt = NewestExportAt(filepath.Join(s.DataDir, "exports"))
+	if stands, err := s.HowTheCopyOnThisDeviceStands(); err == nil {
+		status.MustHold, status.CopyOnDeviceIsBehind = stands.MustHold, stands.IsBehind
+	} else {
+		// Not known is not "up to date": with no marker a front end makes a
+		// new copy before it hands one over.
+		log.Printf("[backup] what a copy must hold could not be read: %v", err)
+	}
 	status.NotBackedUp = s.notBackedUp(cfg)
 	status.SetAgainAfterRestore = SetAgainAfterRestore(cfg)
 	return status, nil

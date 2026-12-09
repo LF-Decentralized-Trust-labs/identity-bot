@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -26,6 +27,29 @@ type SQLiteStore struct {
 	// ownRule is what an establishment event of the identity held must pass
 	// to be saved (an_own_establishment_event_is_held_to_a_rule.go).
 	ownRule OwnEstablishmentRule
+	// written is called after each write to the database
+	// (WhenSomethingIsWritten).
+	written atomic.Pointer[func()]
+	// forgetTheWrites ends the database telling this store of its writes.
+	forgetTheWrites func()
+}
+
+// WhenSomethingIsWritten has fn called each time anything is written to this
+// store, whichever part of the Identity Agent wrote it: a request, a message
+// that came in, work in the background. fn is called from inside the write,
+// so it must return at once and must not read or write the store.
+//
+// What depends on what the store holds, such as whether the copy on this
+// device is behind (what_only_a_backup_brings_back.go), hears of every change
+// this way, and no write has to remember to say so.
+func (s *SQLiteStore) WhenSomethingIsWritten(fn func()) {
+	s.written.Store(&fn)
+}
+
+func (s *SQLiteStore) somethingWasWritten() {
+	if fn := s.written.Load(); fn != nil && *fn != nil {
+		(*fn)()
+	}
 }
 
 // NewSQLiteStore opens (or creates) identity.db in the given data directory,
@@ -37,12 +61,12 @@ func NewSQLiteStore(dir string) (*SQLiteStore, error) {
 
 	dbPath := filepath.Join(dir, "identity.db")
 	// Every setting on every connection the pool opens (sqlitedb).
-	db, err := sqlitedb.Open(dbPath, sqlitedb.Settings{ForeignKeys: true})
+	s := &SQLiteStore{dir: dir}
+	db, forget, err := sqlitedb.OpenAndTellOfEachWrite(dbPath, sqlitedb.Settings{ForeignKeys: true}, s.somethingWasWritten)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open identity.db: %w", err)
 	}
-
-	s := &SQLiteStore{db: db, dir: dir}
+	s.db, s.forgetTheWrites = db, forget
 
 	if err := ApplyIdentityMigrations(db); err != nil {
 		db.Close()
@@ -54,6 +78,10 @@ func NewSQLiteStore(dir string) (*SQLiteStore, error) {
 }
 
 func (s *SQLiteStore) Close() error {
+	s.written.Store(nil)
+	if s.forgetTheWrites != nil {
+		s.forgetTheWrites()
+	}
 	return s.db.Close()
 }
 

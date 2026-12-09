@@ -332,6 +332,9 @@ type CoreServer struct {
 	// seedWork is the work that needs the identity's key while it is open, and
 	// ends when it is locked (the_lock_work.go).
 	seedWork seedWorkState
+	// copyKeeper writes a new copy on this device when the newest is behind
+	// what a copy must hold (a_copy_is_made_when_what_it_must_hold_changes.go).
+	copyKeeper theCopyKeeper
 	// witnessedBeyondFor, when set, stands in for reading what the
 	// identity's witnesses hold beyond the log kept here (witnessedBeyond).
 	witnessedBeyondFor func(aid string, held []store.EventRecord) ([]map[string]interface{}, error)
@@ -1302,6 +1305,9 @@ func (s *CoreServer) buildRouterOf(addons []Addon, extras []func(chi.Router)) ch
 	r.Use(s.refuseWhileRestoring)
 	r.Use(s.refuseWhatBelongsToTheAgent(r))
 	r.Use(s.authorize(r))
+	// After a request that may have changed what a copy must hold, the copy
+	// on this device is compared, and made again when it is behind.
+	r.Use(s.compareTheCopyAfterAChange)
 
 	// G-052: public endpoint for IA to fetch signed login challenge bundle (QR pointer)
 	r.Get("/i/{token}", s.handleChallengeBundleServe)

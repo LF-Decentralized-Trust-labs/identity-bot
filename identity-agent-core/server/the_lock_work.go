@@ -87,6 +87,7 @@ func (s *CoreServer) runSeedWork(fn func(ctx context.Context, stop <-chan struct
 // end, drop what it cached, and wait for it to return. Safe to call when
 // nothing runs.
 func (s *CoreServer) endSeedWork() {
+	s.stopKeepingTheCopyOnThisDevice()
 	st := &s.seedWork
 	st.mu.Lock()
 	sess := st.cur
