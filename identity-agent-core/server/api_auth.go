@@ -142,13 +142,15 @@ var publicRoutes = map[string]string{
 	// record it returns contains only what its holder already knows, and an
 	// invalid or revoked token discloses nothing. Gating them on being the owner
 	// would be a deadlock: the person joining is not the person who published.
-	"GET /api/invites/{token}":         "somebody holding an invite reads what they were invited to",
-	"POST /api/invites/{token}/redeem": "somebody holding an invite accepts it",
-	// Asking is public; granting is not. This only queues a request for the
-	// owner to approve or refuse, exactly as a contact introduction does — and
-	// like that route, it is unauthenticated write surface with no rate limit
-	// yet, so a stranger can fill an approval queue.
-	"POST /api/assets/{id}/requests": "a stranger asks the owner for access to something they published",
+	"GET /api/invites/{token}": "somebody holding an invite reads what they were invited to",
+	// These two now only answer 410 with how it is done: an invite is redeemed,
+	// and a request made, by signing in (a_sign_in_asks_to_join.go). They stay
+	// public so a page built on an earlier SDK is told that, not refused 403.
+	"POST /api/invites/{token}/redeem": "somebody holding an invite is told it is redeemed by signing in with it",
+	// A request is now made by a verified sign-in, which still lets a stranger
+	// with free identifiers fill an approval queue (a stated limit in
+	// a_sign_in_asks_to_join.go).
+	"POST /api/assets/{id}/requests": "a stranger is told they ask for access by signing in",
 
 	// The same omission a third time, and the reason to stop finding these one
 	// at a time. Mounted under "Public: the accepting employee's agent looks up

@@ -283,20 +283,47 @@ type AssetInvite struct {
 	Revoked   bool      `json:"revoked"`
 }
 
+// AssetMember is a person the asset's own member list admits. PairwiseAID is
+// the identifier they sign in to this asset with, and it is only ever written
+// from a sign-in that identifier signed: redeeming an invite during that
+// sign-in, or the owner approving the request that sign-in left.
 type AssetMember struct {
 	AssetID     string    `json:"asset_id"`
 	PairwiseAID string    `json:"pairwise_aid"`
 	JoinedAt    time.Time `json:"joined_at"`
-	InviteToken string    `json:"invite_token,omitempty"`
+	// InviteToken is the ID (the digest) of the invite redeemed to join, never
+	// the code. Empty for a member the owner approved.
+	InviteToken string `json:"invite_token,omitempty"`
+	// Name is the name the person disclosed when they signed in, when they
+	// disclosed one. It is what they said, not something checked.
+	Name string `json:"name,omitempty"`
+	// ApprovedBy is the controller that approved the request, or "" when the
+	// owner did or the member joined by invite.
+	ApprovedBy string `json:"approved_by,omitempty"`
 }
 
+// AssetAccessRequest is a sign-in the asset's member list refused, kept for
+// the owner to approve or decline. It is made only by the sign-in itself, so
+// PairwiseAID is the identifier that signed it.
 type AssetAccessRequest struct {
-	ID            string            `json:"id"`
-	AssetID       string            `json:"asset_id"`
-	RequesterInfo map[string]string `json:"requester_info"`
+	ID          string `json:"id"`
+	AssetID     string `json:"asset_id"`
+	PairwiseAID string `json:"pairwise_aid,omitempty"`
+	// Name is the name the person disclosed when they signed in, if any.
+	Name string `json:"name,omitempty"`
+	// RequesterInfo is kept so a request saved before PairwiseAID existed
+	// still reads. Such a request names nobody and cannot be approved.
+	RequesterInfo map[string]string `json:"requester_info,omitempty"`
 	Status        string            `json:"status"` // "pending"|"approved"|"denied"
 	CreatedAt     time.Time         `json:"created_at"`
-	ResolvedAt    *time.Time        `json:"resolved_at,omitempty"`
+	// AskedAgainAt is the last time the same person tried to sign in while
+	// the request waited.
+	AskedAgainAt *time.Time `json:"asked_again_at,omitempty"`
+	// Asks is how many times they have tried to sign in while it waited.
+	Asks       int        `json:"asks,omitempty"`
+	ResolvedAt *time.Time `json:"resolved_at,omitempty"`
+	// ResolvedBy is the controller that approved or declined, or "" for the owner.
+	ResolvedBy string `json:"resolved_by,omitempty"`
 }
 
 // EmployeeInvite is an org-scoped (not asset-scoped) invitation to join the org

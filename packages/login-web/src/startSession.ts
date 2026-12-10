@@ -29,6 +29,10 @@ export interface StartSessionOptions {
    *  utility app's owner can switch a kind off, and the Identity Agent refuses a
    *  sign-in for it with the reason. Leave it out for a website asset. */
   frontEnd?: "browser" | "installed_app";
+  /** The code of an invite the person was given (`getInviteTokenFromUrl`).
+   *  When the asset's own member list does not hold them, signing in with it
+   *  adds the identity that signs, and spends one use. */
+  invite?: string;
   fetchFn?: typeof fetch;
 }
 
@@ -52,6 +56,7 @@ export async function startLoginSession(opts: StartSessionOptions): Promise<Star
       requestDisclosures: opts.requestDisclosures ?? [],
       ...(opts.browserKey ? { browserKey: opts.browserKey } : {}),
       ...(opts.frontEnd ? { frontEnd: opts.frontEnd } : {}),
+      ...(opts.invite ? { invite: opts.invite } : {}),
     }),
   });
   if (!resp.ok) {

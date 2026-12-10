@@ -686,59 +686,9 @@ func (h *Handler) HandleGetInviteInfo(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, inv, http.StatusOK)
 }
 
-func (h *Handler) HandleRedeemInvite(w http.ResponseWriter, r *http.Request) {
-	token := chi.URLParam(r, "token")
-	// TODO: enforce policy.RequiredAAL >= asset.Policy.RequiredAAL before granting membership.
-	// Check and spend in one locked step.
-	switch _, err := h.Store.RedeemInvite(token); {
-	case err == nil:
-	case errors.Is(err, ErrInviteNotFound):
-		h.writeJSON(w, map[string]string{"error": "invalid"}, http.StatusBadRequest)
-		return
-	case errors.Is(err, ErrInviteExhausted):
-		h.writeJSON(w, map[string]string{"error": "exhausted"}, http.StatusBadRequest)
-		return
-	default:
-		h.writeJSON(w, map[string]string{"error": "the invite could not be redeemed"}, http.StatusInternalServerError)
-		return
-	}
-	// create member stub (pairwise from login context later)
-	h.writeJSON(w, map[string]string{"status": "redeemed"}, http.StatusOK)
-}
-
 func (h *Handler) HandleListRequests(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	h.writeJSON(w, h.Store.ListRequests(id), http.StatusOK)
-}
-
-func (h *Handler) HandleSubmitRequest(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-	var body struct {
-		RequesterInfo map[string]string `json:"requester_info"`
-	}
-	json.NewDecoder(r.Body).Decode(&body)
-	req := AssetAccessRequest{
-		ID:            genID(),
-		AssetID:       id,
-		RequesterInfo: body.RequesterInfo,
-		Status:        "pending",
-		CreatedAt:     time.Now().UTC(),
-	}
-	h.Store.CreateRequest(req)
-	h.writeJSON(w, req, http.StatusCreated)
-}
-
-func (h *Handler) HandleApproveRequest(w http.ResponseWriter, r *http.Request) {
-	reqID := chi.URLParam(r, "reqID")
-	// TODO: enforce policy.RequiredAAL
-	h.Store.UpdateRequestStatus(reqID, "approved")
-	h.writeJSON(w, map[string]string{"status": "approved"}, http.StatusOK)
-}
-
-func (h *Handler) HandleDenyRequest(w http.ResponseWriter, r *http.Request) {
-	reqID := chi.URLParam(r, "reqID")
-	h.Store.UpdateRequestStatus(reqID, "denied")
-	h.writeJSON(w, map[string]string{"status": "denied"}, http.StatusOK)
 }
 
 func (h *Handler) HandleListMembers(w http.ResponseWriter, r *http.Request) {

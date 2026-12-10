@@ -121,6 +121,15 @@ func (s *CoreServer) createSignedAssetChallengeOn(assetID, audience, askedFrom s
 	rand.Read(sessB)
 	sessionToken = hex.EncodeToString(sessB)
 
+	// An asset whose own member list decides asks for a name, so an owner
+	// letting somebody in from a request has a name to go by (it is the
+	// person's to share, and nothing checks it). Members already let in are
+	// asked too, since the asset cannot tell who is signing in until they
+	// answer; a person may decline to give it.
+	if usesOwnMemberList(*found) && !containsString(disclosures, "display_name") {
+		disclosures = append(append([]string(nil), disclosures...), "display_name")
+	}
+
 	// A credential-gated asset asks the signer to present the required ACDC.
 	var reqCreds []login.RequestedCredential
 	if found.Policy.RequiredCredSchema != "" {
@@ -254,11 +263,23 @@ func (s *CoreServer) handleCreateLoginSession(w http.ResponseWriter, r *http.Req
 		Audience           string   `json:"audience"`
 		BrowserKey         string   `json:"browserKey"`
 		FrontEnd           string   `json:"frontEnd"`
+		// Invite is the code of an invite the person was given; signing in
+		// with it adds them (a_sign_in_asks_to_join.go).
+		Invite string `json:"invite"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body) // tolerate empty body
+	inviteID, code, msg := s.inviteForNewSignIn(assetID, body.Invite)
+	if code != 0 {
+		http.Error(w, msg, code)
+		return
+	}
 	token, qrURL, code, msg := s.createSignedAssetChallenge(assetID, body.Audience, r.Header.Get("Origin"), body.RequestDisclosures, body.BrowserKey, body.FrontEnd, s.getPublicURL(r), false)
 	if code != 0 {
 		http.Error(w, msg, code)
+		return
+	}
+	if err := s.keepInviteWithSignIn(token, inviteID); err != nil {
+		http.Error(w, "could not start a login", http.StatusInternalServerError)
 		return
 	}
 	secret, serr := s.mintCollectorSecret(token)

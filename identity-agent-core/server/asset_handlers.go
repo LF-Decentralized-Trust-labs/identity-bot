@@ -125,9 +125,11 @@ func (s *CoreServer) mountAssetRoutes(r chi.Router) {
 		r.Post("/{id}/invites", s.assetHandler.HandleCreateInvite)
 		r.Delete("/{id}/invites/{invite}", s.assetHandler.HandleRevokeInvite)
 		r.Get("/{id}/requests", s.assetHandler.HandleListRequests)
-		r.Post("/{id}/requests", s.assetHandler.HandleSubmitRequest)
-		r.Post("/{id}/requests/{reqID}/approve", s.assetHandler.HandleApproveRequest)
-		r.Post("/{id}/requests/{reqID}/deny", s.assetHandler.HandleDenyRequest)
+		// A person asks by signing in (a_sign_in_asks_to_join.go); this
+		// answers the route a request used to be left on.
+		r.Post("/{id}/requests", s.handleAskBySigningIn)
+		r.Post("/{id}/requests/{reqID}/approve", s.handleApproveSignInRequest)
+		r.Post("/{id}/requests/{reqID}/deny", s.handleDeclineSignInRequest)
 		r.Get("/{id}/members", s.assetHandler.HandleListMembers)
 		r.Delete("/{id}/members/{aid}", s.assetHandler.HandleRemoveMember)
 		r.Post("/{id}/approval", s.handleAskApprovalAgain)
@@ -136,7 +138,9 @@ func (s *CoreServer) mountAssetRoutes(r chi.Router) {
 	// makes them reachable. The login SDK calls these from a relying party's
 	// browser.
 	r.Get("/invites/{token}", s.assetHandler.HandleGetInviteInfo)
-	r.Post("/invites/{token}/redeem", s.assetHandler.HandleRedeemInvite)
+	// An invite is redeemed by signing in with it; this answers the route it
+	// used to be redeemed on.
+	r.Post("/invites/{token}/redeem", s.handleRedeemBySigningIn)
 
 	// Enrolling a machine that brought its own key. Issuing a token is the
 	// owner's; spending it is the machine's, so only the last is public.

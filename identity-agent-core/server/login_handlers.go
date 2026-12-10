@@ -128,6 +128,10 @@ func (s *CoreServer) handleCreateAssetChallenge(w http.ResponseWriter, r *http.R
 		// "installed_app". A utility app refuses a kind it does not offer or
 		// its owner has switched off.
 		FrontEnd string `json:"front_end"`
+		// Invite is the code of an invite the person was given. When the asset's
+		// member list does not hold them, signing in with it adds them
+		// (a_sign_in_asks_to_join.go).
+		Invite string `json:"invite"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "bad json", http.StatusBadRequest)
@@ -137,10 +141,19 @@ func (s *CoreServer) handleCreateAssetChallenge(w http.ResponseWriter, r *http.R
 		http.Error(w, "asset_id required", http.StatusBadRequest)
 		return
 	}
+	inviteID, code, msg := s.inviteForNewSignIn(body.AssetID, body.Invite)
+	if code != 0 {
+		http.Error(w, msg, code)
+		return
+	}
 
 	token, qrURL, code, msg := s.createSignedAssetChallenge(body.AssetID, body.Audience, "", body.RequestedDisclosures, body.BrowserKey, body.FrontEnd, s.getPublicURL(r), false)
 	if code != 0 {
 		http.Error(w, msg, code)
+		return
+	}
+	if err := s.keepInviteWithSignIn(token, inviteID); err != nil {
+		http.Error(w, "could not start a login", http.StatusInternalServerError)
 		return
 	}
 	secret, serr := s.mintCollectorSecret(token)
@@ -312,7 +325,13 @@ func (s *CoreServer) handleLoginCallback(w http.ResponseWriter, r *http.Request)
 	// The reason is kept in the challenge status, which the site's own sign-in
 	// page can read; only a uniform refusal leaves here. The owner is not shown
 	// it: a gate the core cannot check is refused when the policy is saved.
-	if allowed, reason := s.authorizeAssetAccess(r.Context(), bundle.SiteAID, res.PairwiseAID, login.BoundCredentials(a.PresentedACDCs, posted)); !allowed {
+	//
+	// This is also where a person joins an asset whose own member list
+	// refuses them: by the invite this sign-in was started with, or by asking
+	// the owner (a_sign_in_asks_to_join.go). res.PairwiseAID is what they
+	// join or ask as, and it is the identifier whose key signed this answer.
+	allowed, reason, join := s.authorizeOrJoin(r.Context(), bundle.SiteAID, res.PairwiseAID, login.BoundCredentials(a.PresentedACDCs, posted), s.inviteKeptWithSignIn(token), a.Disclosures)
+	if !allowed {
 		// For the organisation, which is entitled to know.
 		//
 		// This answer was authenticated, and it still leaves the sign-in
@@ -334,6 +353,31 @@ func (s *CoreServer) handleLoginCallback(w http.ResponseWriter, r *http.Request)
 		s.recordRefusal(token, why)
 		http.Error(w, "not authorized", http.StatusForbidden)
 		return
+	}
+
+	// 4) Joining, now that nothing before it refuses: by the invite this
+	// sign-in was started with, or by being kept as a request for the owner
+	// (a_sign_in_asks_to_join.go). A member added here is taken back if the
+	// sign-in is not accepted after all.
+	accepted := false
+	if join != nil {
+		ok, why, undo := s.carryOutJoin(join, res.PairwiseAID)
+		if !ok {
+			s.recordRefusal(token, why)
+			http.Error(w, "not authorized", http.StatusForbidden)
+			return
+		}
+		defer func() {
+			if accepted {
+				return
+			}
+			// The same person's other answer to this sign-in may have been
+			// accepted instead (a retry): their membership is what it relies on.
+			if st := s.challengeStatusOf(token); st["status"] == "complete" && st["pairwise_aid"] == res.PairwiseAID {
+				return
+			}
+			undo()
+		}()
 	}
 
 	// keyGrade is how an installed app's key was established: hardware or software
@@ -462,6 +506,7 @@ func (s *CoreServer) handleLoginCallback(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "this sign-in has already been answered", http.StatusConflict)
 		return
 	}
+	accepted = true
 	jsonreply.Write(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -597,39 +642,55 @@ func (s *CoreServer) setChallengeStatusLocked(token string, st map[string]interf
 // a required credential, a matching valid ACDC must be present in the verified
 // assertion. `presented` is the assertion's presented_acdcs.
 func (s *CoreServer) authorizeAssetAccess(ctx context.Context, siteAID, pairwiseAID string, presented []interface{}) (bool, string) {
+	a, ok, reason := s.assetForSite(siteAID)
+	if !ok {
+		return false, reason
+	}
+	if ok, reason := s.admitsMember(a, pairwiseAID); !ok {
+		return false, reason
+	}
+	return s.otherGatesSatisfied(ctx, a, pairwiseAID, presented)
+}
+
+// assetForSite is the asset whose identifier a sign-in's challenge was signed
+// by. When there is none, or the store cannot be read, the reason is fixed
+// wording, safe to show the browser that started the sign-in.
+func (s *CoreServer) assetForSite(siteAID string) (asset.Asset, bool, string) {
 	if s.assetHandler == nil {
-		return false, "asset store unavailable"
+		return asset.Asset{}, false, "asset store unavailable"
 	}
 	assets, err := s.assetHandler.Store.ListAssets()
 	if err != nil {
 		// Fail closed: an asset store that cannot be read admits nobody.
 		// The reason reaches the browser that started the sign-in, so it is
 		// fixed wording: the error itself could name paths or internals.
-		return false, "the website's settings could not be read"
+		return asset.Asset{}, false, "the website's settings could not be read"
 	}
 	for _, a := range assets {
-		if a.PairwiseAID != siteAID {
-			continue
+		if a.PairwiseAID == siteAID {
+			return a, true, ""
 		}
-		if ok, reason := s.admitsMember(a, pairwiseAID); !ok {
+	}
+	return asset.Asset{}, false, "asset not found"
+}
+
+// otherGatesSatisfied is every gate of the asset's policy except membership:
+// a required credential, and the gates the core cannot check.
+func (s *CoreServer) otherGatesSatisfied(ctx context.Context, a asset.Asset, pairwiseAID string, presented []interface{}) (bool, string) {
+	// Credential gate (additive).
+	if a.Policy.RequiredCredSchema != "" {
+		if ok, reason := s.credentialGateSatisfied(ctx, presented, pairwiseAID, a.Policy.RequiredCredSchema, a.Policy.RequiredCredIssuer); !ok {
 			return false, reason
 		}
-		// Credential gate (additive).
-		if a.Policy.RequiredCredSchema != "" {
-			if ok, reason := s.credentialGateSatisfied(ctx, presented, pairwiseAID, a.Policy.RequiredCredSchema, a.Policy.RequiredCredIssuer); !ok {
-				return false, reason
-			}
-		}
-		// Score, badge and assurance-level gates. The core has no step that
-		// checks any of them, so a policy that sets one cannot be satisfied:
-		// refuse and name the gate, never pass it silently. (Saving such a
-		// policy is refused too, so this only meets one stored earlier.)
-		if g := a.Policy.UnsupportedGate(); g != "" {
-			return false, g
-		}
-		return true, ""
 	}
-	return false, "asset not found"
+	// Score, badge and assurance-level gates. The core has no step that
+	// checks any of them, so a policy that sets one cannot be satisfied:
+	// refuse and name the gate, never pass it silently. (Saving such a
+	// policy is refused too, so this only meets one stored earlier.)
+	if g := a.Policy.UnsupportedGate(); g != "" {
+		return false, g
+	}
+	return true, ""
 }
 
 // admitsMember is the enrolment-mode gate of an asset's policy: whether the
@@ -659,7 +720,7 @@ func (s *CoreServer) admitsMember(a asset.Asset, pairwiseAID string) (bool, stri
 				}
 			}
 			if !member {
-				return false, "not a member of this asset"
+				return false, refusalNotAMember
 			}
 		}
 	}
@@ -875,6 +936,7 @@ func (s *CoreServer) handleChallengeStatus(w http.ResponseWriter, r *http.Reques
 	delete(st, "nonce")
 	delete(st, "site_aid")
 	delete(st, "asked_from_page")
+	delete(st, "invite_id")
 	if !bound {
 		// A challenge created before this existed, or by a path that does not
 		// mint one. An unbound status is indistinguishable from a bound one, so
