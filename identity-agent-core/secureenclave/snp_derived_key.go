@@ -42,7 +42,7 @@ var askFirmwareForKey = askFirmwareForKeyHere
 // weakness in one would be a weakness in the other.
 func DeriveKey(purpose string) ([]byte, error) {
 	req := sealedKeyRequest()
-	rsp, err := askFirmwareForKey(&req)
+	rsp, err := askFirmwareForKey(req)
 	if err != nil {
 		return nil, err
 	}

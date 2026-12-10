@@ -7,10 +7,13 @@ import "fmt"
 // askFirmwareForKeyHere sends one MSG_KEY_REQ through the guest device and
 // returns the MSG_KEY_RSP payload the driver copied back (snp_guest_messages.go
 // for both layouts).
-func askFirmwareForKeyHere(req *snpKeyRequest) ([]byte, error) {
+//
+// It takes the request by value and sends that copy as it is: nothing here
+// reads or changes a field.
+func askFirmwareForKeyHere(req snpKeyRequest) ([]byte, error) {
 	resp := new([keyRspSize]byte)
 	defer wipe(resp[:])
-	fwErr, vmmErr, errno, err := sendGuestRequest(snpGetDerivedKeyIoctl, req, resp)
+	fwErr, vmmErr, errno, err := sendGuestRequest(snpGetDerivedKeyIoctl, &req, resp)
 	if err != nil {
 		return nil, fmt.Errorf("no SEV-SNP guest device, so no key can be derived: %w", err)
 	}

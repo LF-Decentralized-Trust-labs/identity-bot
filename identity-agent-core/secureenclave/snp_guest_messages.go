@@ -103,8 +103,8 @@ const (
 	keySelVCEK = 1 << keySelShift
 )
 
-// The bits of GUEST_FIELD_SELECT (ABI 1.54 table 18). Bits 63:6 are reserved
-// and must be zero.
+// The bits of GUEST_FIELD_SELECT (ABI 1.54 table 18) this software uses. Bits
+// above them are reserved in 1.54 and defined by later revisions; none is set.
 const (
 	fieldGuestPolicy = 1 << 0 // GUEST_POLICY: the guest policy given at launch
 	fieldImageID     = 1 << 1 // IMAGE_ID: the image ID given at launch in the ID block

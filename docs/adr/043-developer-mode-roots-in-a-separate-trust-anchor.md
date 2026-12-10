@@ -264,9 +264,27 @@ the current boot. The image activates no swap and mounts no partition its host o
 not opened while any swap area is active, so keys held in the guest's memory are not written to a disk the
 host supplies.
 
+**A development machine.** A development machine is launched with the guest policy's debug bit set, so
+its host can read and write its memory, and binding its volume to its software protects nothing on it. A
+development build therefore seals its volume with a different key: the guest policy and the TCB version
+selected, the measurement not selected, the TCB version named as 0, under its own purpose string. Every
+development image launched with the development policy on one processor derives it, at any firmware level,
+so a development machine keeps its volume, and its identity, when it is moved to a newer development image
+or its host's firmware is updated. The firmware always mixes in the field selection itself (ABI revision
+1.58, table 18), so this key differs from a production key even under the same policy; the policy, with its
+debug bit, is mixed in as well, and the purpose strings differ, so it never equals a production one. Only a development build has the
+code that asks for it, behind a build tag the release pipeline sets only for development builds, and it
+refuses unless the machine's own attestation report says its host may debug it. A development volume
+made by an earlier release is moved to this key once, at its first boot on a development build of this
+release: its volume key and its data are kept, its header is rewritten in the shape above, and its owners'
+recovery keyslot, whose secret only the owners hold, is added again by the Identity Agent when it starts, to
+the owners' keys it seals its backups to. That move is removed in the next release.
+
 **A requirement on whoever launches a sealed machine.** The host data given at launch is always mixed into
 the key (table 16). A machine must be given the same host data at every launch, or none at every launch, or
-its volume will not open. The same holds for the ID block.
+its volume will not open. The same holds for the ID block. The whole guest policy word is bound, not only its debug bit: its ABI
+version, SMT, single-socket and every other bit. A launcher that changes the policy it launches with, for
+production or for development, leaves every volume made under the old policy unopenable.
 
 **What it does not protect against.**
 

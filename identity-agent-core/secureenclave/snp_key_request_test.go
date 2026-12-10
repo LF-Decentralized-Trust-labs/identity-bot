@@ -229,8 +229,8 @@ func standInFirmware(t *testing.T, rsp []byte) *[]snpKeyRequest {
 	t.Helper()
 	var asked []snpKeyRequest
 	prev := askFirmwareForKey
-	askFirmwareForKey = func(req *snpKeyRequest) ([]byte, error) {
-		asked = append(asked, *req)
+	askFirmwareForKey = func(req snpKeyRequest) ([]byte, error) {
+		asked = append(asked, req)
 		return append([]byte(nil), rsp...), nil
 	}
 	t.Cleanup(func() { askFirmwareForKey = prev })

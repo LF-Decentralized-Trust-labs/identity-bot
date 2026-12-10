@@ -86,6 +86,10 @@ func TestThePurposeStringsHaveNotChanged(t *testing.T) {
 	// mistake this guards against.
 	for purpose, want := range map[string]string{
 		"tenant-data-volume-v2": "bb9f58fff612e6e03e1ec5be697867513fd8d083aa0ffa2e205c6a2132539dfa",
+		// The development key's purpose, and the purpose development volumes
+		// made before it were sealed under (moved once, by a development build).
+		"tenant-data-volume-dev-v1": "ef799507ab8bf64a0b2af0b1e1d7898cfd3473bf85c1e77336d12afc3b27e1f3",
+		"tenant-data-volume-v1":     "50405d287148970673a2bd43aa7ede67f258282b8a5da193f59256cb52b470e7",
 	} {
 		got := hexOf(deriveForPurpose(firmware, purpose))
 		if got != want {

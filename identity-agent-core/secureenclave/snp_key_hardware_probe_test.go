@@ -78,7 +78,7 @@ func TestFirmwareKeySelectionsOnThisProcessor(t *testing.T) {
 		{"nothing selected", selecting(0, 0)},
 	} {
 		req := c.req
-		rsp, err := askFirmwareForKeyHere(&req)
+		rsp, err := askFirmwareForKeyHere(req)
 		if err != nil {
 			t.Logf("%-58s refused: %v", c.name, err)
 			continue
