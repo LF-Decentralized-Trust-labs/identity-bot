@@ -320,8 +320,8 @@ type AssetAccessRequest struct {
 	// the request waited.
 	AskedAgainAt *time.Time `json:"asked_again_at,omitempty"`
 	// Asks is how many times they have tried to sign in while it waited.
-	Asks int `json:"asks,omitempty"`
-	ResolvedAt   *time.Time `json:"resolved_at,omitempty"`
+	Asks       int        `json:"asks,omitempty"`
+	ResolvedAt *time.Time `json:"resolved_at,omitempty"`
 	// ResolvedBy is the controller that approved or declined, or "" for the owner.
 	ResolvedBy string `json:"resolved_by,omitempty"`
 }

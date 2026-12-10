@@ -123,7 +123,9 @@ func (s *CoreServer) createSignedAssetChallengeOn(assetID, audience, askedFrom s
 
 	// An asset whose own member list decides asks for a name, so an owner
 	// letting somebody in from a request has a name to go by (it is the
-	// person's to share, and nothing checks it).
+	// person's to share, and nothing checks it). Members already let in are
+	// asked too, since the asset cannot tell who is signing in until they
+	// answer; a person may decline to give it.
 	if usesOwnMemberList(*found) && !containsString(disclosures, "display_name") {
 		disclosures = append(append([]string(nil), disclosures...), "display_name")
 	}
@@ -439,4 +441,3 @@ func signedDevicePlatform(f installedAppFact) (string, bool) {
 	}
 	return "", false
 }
-

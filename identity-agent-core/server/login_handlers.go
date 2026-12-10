@@ -368,9 +368,15 @@ func (s *CoreServer) handleLoginCallback(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		defer func() {
-			if !accepted {
-				undo()
+			if accepted {
+				return
 			}
+			// The same person's other answer to this sign-in may have been
+			// accepted instead (a retry): their membership is what it relies on.
+			if st := s.challengeStatusOf(token); st["status"] == "complete" && st["pairwise_aid"] == res.PairwiseAID {
+				return
+			}
+			undo()
 		}()
 	}
 

@@ -345,3 +345,48 @@ func TestAnInviteIsCheckedWhenTheSignInStarts(t *testing.T) {
 		t.Errorf("the status shows the invite: %s", w.Body.String())
 	}
 }
+
+// A sign-in started with an invite that a later check of the sign-in refuses
+// adds nobody and spends nothing: here an installed app's key the core never
+// proved for this sign-in, refused after the invite was redeemed.
+func TestAnInviteRedeemedForARefusedSignInIsGivenBack(t *testing.T) {
+	s := anAssetWithItsOwnList(t, asset.EnrollmentInvite)
+	if err := s.assetHandler.Store.CreateInvite(asset.AssetInvite{Token: "for-ann", AssetID: theWebsite, MaxUses: 1}); err != nil {
+		t.Fatal(err)
+	}
+	h, ann, _ := theirAgent(t, 1000711)
+	token := "s-installed"
+	bundle := login.ChallengeBundle{
+		SiteAID: "ESiteAID", Audience: "https://portal.example", Nonce: "nonce-" + token,
+		SessionToken: token, BrowserKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", FrontEnd: login.FrontEndInstalledApp,
+		Expiry: time.Now().Add(10 * time.Minute).UTC().Format(time.RFC3339),
+	}
+	s.challengeMu.Lock()
+	s.challenges[token] = bundle
+	s.challengeStatus[token] = map[string]interface{}{"status": "pending"}
+	s.challengeMu.Unlock()
+	id, code, msg := s.inviteForNewSignIn(theWebsite, "for-ann")
+	if code != 0 {
+		t.Fatalf("the invite was refused at the start: %d %s", code, msg)
+	}
+	if err := s.keepInviteWithSignIn(token, id); err != nil {
+		t.Fatal(err)
+	}
+	ann.RelayOOBI = nothingIsFetched(t).URL + "/oobi/" + ann.PairwiseAID
+	a, err := h.BuildAssertion(ann, &bundle, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := postAssertion(t, s, token, a); got == http.StatusOK {
+		t.Fatal("a sign-in with an unproved installed-app key was accepted")
+	}
+	if st := s.challengeStatusOf(token); st["reason"] != "the installed app's key was not proved for this sign-in" {
+		t.Fatalf("refused for another reason, before the invite was used: %v", st)
+	}
+	if len(membersOf(s)) != 0 {
+		t.Errorf("a refused sign-in left a member: %v", membersOf(s))
+	}
+	if inv, _ := s.assetHandler.Store.GetInvite("for-ann"); inv.UseCount != 0 {
+		t.Errorf("the invite stayed used %d times", inv.UseCount)
+	}
+}
