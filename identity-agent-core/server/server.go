@@ -841,6 +841,9 @@ func (s *CoreServer) Start() error {
 	// (the process ended) is settled before anything reads the seed or the
 	// relay enrolment.
 	s.settleWhatARestoreSetAside()
+	// A sealed machine whose volume has lost its owners' recovery slot is
+	// given it again (theOwnersKeepAWayIntoTheVolume).
+	go s.theOwnersKeepAWayIntoTheVolume()
 	// State from before this key design is not supported: an Identity Agent
 	// that holds any says so and does not start (ADR-089 Amendment 1).
 	if err := s.stateFromBeforeThisKeyDesign(); err != nil {
