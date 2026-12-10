@@ -254,11 +254,23 @@ func (s *CoreServer) handleCreateLoginSession(w http.ResponseWriter, r *http.Req
 		Audience           string   `json:"audience"`
 		BrowserKey         string   `json:"browserKey"`
 		FrontEnd           string   `json:"frontEnd"`
+		// Invite is the code of an invite the person was given; signing in
+		// with it adds them (a_sign_in_asks_to_join.go).
+		Invite string `json:"invite"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body) // tolerate empty body
+	inviteID, code, msg := s.inviteForNewSignIn(assetID, body.Invite)
+	if code != 0 {
+		http.Error(w, msg, code)
+		return
+	}
 	token, qrURL, code, msg := s.createSignedAssetChallenge(assetID, body.Audience, r.Header.Get("Origin"), body.RequestDisclosures, body.BrowserKey, body.FrontEnd, s.getPublicURL(r), false)
 	if code != 0 {
 		http.Error(w, msg, code)
+		return
+	}
+	if err := s.keepInviteWithSignIn(token, inviteID); err != nil {
+		http.Error(w, "could not start a login", http.StatusInternalServerError)
 		return
 	}
 	secret, serr := s.mintCollectorSecret(token)

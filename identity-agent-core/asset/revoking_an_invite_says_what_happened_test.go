@@ -1,6 +1,7 @@
 package asset
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -122,7 +123,7 @@ func TestRevokingAnotherAssetsInviteLeavesItLive(t *testing.T) {
 }
 
 // A code redeemed as many times as it allows is closed: the revoke route says
-// so (409), and the read and redeem routes refuse it, so the 409 is true.
+// so (409), and the read route and a second redeem refuse it, so the 409 is true.
 func TestAUsedUpInviteCannotBeRedeemed(t *testing.T) {
 	s, err := NewStore(t.TempDir())
 	if err != nil {
@@ -131,7 +132,6 @@ func TestAUsedUpInviteCannotBeRedeemed(t *testing.T) {
 	h := &Handler{Store: s}
 	r := chi.NewRouter()
 	r.Get("/invites/{token}", h.HandleGetInviteInfo)
-	r.Post("/invites/{token}/redeem", h.HandleRedeemInvite)
 	s.CreateInvite(AssetInvite{Token: "once", AssetID: "a1", MaxUses: 1})
 
 	do := func(method, path string) int {
@@ -139,11 +139,12 @@ func TestAUsedUpInviteCannotBeRedeemed(t *testing.T) {
 		r.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
 		return rec.Code
 	}
-	if got := do(http.MethodPost, "/invites/once/redeem"); got != http.StatusOK {
-		t.Fatalf("first redeem = %d, want 200", got)
+	id := enrolsecret.Digest("once")
+	if _, err := s.RedeemInviteFor(id, "a1", AssetMember{PairwiseAID: "Eann"}); err != nil {
+		t.Fatalf("first redeem: %v", err)
 	}
-	if got := do(http.MethodPost, "/invites/once/redeem"); got != http.StatusBadRequest {
-		t.Errorf("redeeming a used-up code = %d, want 400", got)
+	if _, err := s.RedeemInviteFor(id, "a1", AssetMember{PairwiseAID: "Ebob"}); !errors.Is(err, ErrInviteExhausted) {
+		t.Errorf("redeeming a used-up code for somebody else = %v, want ErrInviteExhausted", err)
 	}
 	if got := do(http.MethodGet, "/invites/once"); got != http.StatusNotFound {
 		t.Errorf("reading a used-up code = %d, want 404", got)

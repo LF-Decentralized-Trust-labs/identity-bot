@@ -36,6 +36,12 @@ export function validateInviteToken(token: string, options: any = {}) {
   return fetch(`${base}/api/invites/${encodeURIComponent(token)}`).then(r => r.json());
 }
 
+/**
+ * @deprecated A person asks for access by signing in: a sign-in the asset's own
+ * member list refuses is kept as a request for the owner to approve, naming the
+ * identity that signed it. This route now answers 410. To join with an invite,
+ * pass its code as `invite` when starting the sign-in.
+ */
 export function submitAccessRequest(assetId: string, requesterInfo: any, options: any = {}) {
   const base = options.baseUrl || 'http://127.0.0.1:5050';
   return fetch(`${base}/api/assets/${encodeURIComponent(assetId)}/requests`, {

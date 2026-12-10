@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"identity-agent-core/atomicfile"
 	"identity-agent-core/enrolsecret"
@@ -303,30 +304,6 @@ func (s *Store) ListInvites(assetID string) []AssetInvite {
 // many times as it allows.
 var ErrInviteExhausted = errors.New("invite is used up")
 
-// RedeemInvite checks an asset invite and spends one use in a single locked
-// step, so concurrent redeems cannot together exceed MaxUses. It fails, and
-// spends nothing, if the use cannot be saved.
-func (s *Store) RedeemInvite(token string) (AssetInvite, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	id, ok := s.findInviteLocked(token)
-	if !ok || s.invites[id].Revoked {
-		return AssetInvite{}, ErrInviteNotFound
-	}
-	inv := s.invites[id]
-	if inv.usedUp() {
-		return AssetInvite{}, ErrInviteExhausted
-	}
-	inv.UseCount++
-	s.invites[id] = inv
-	if err := s.saveLocked(s.invitesPath, s.invites); err != nil {
-		inv.UseCount--
-		s.invites[id] = inv
-		return AssetInvite{}, err
-	}
-	return inv, nil
-}
-
 // ErrInviteNotFound is returned when a revoke names a code the store does not hold.
 var ErrInviteNotFound = errors.New("no such invite")
 
@@ -385,17 +362,41 @@ func (s *Store) ListMembers(assetID string) []AssetMember {
 	return out
 }
 
+// memberIndexLocked is where the asset's member with the identifier is kept,
+// or -1.
+func (s *Store) memberIndexLocked(assetID, pairwiseAID string) int {
+	for i, m := range s.members {
+		if m.AssetID == assetID && m.PairwiseAID == pairwiseAID {
+			return i
+		}
+	}
+	return -1
+}
+
+// AddMember adds a member, once: adding somebody already on the list changes
+// nothing. It is for an identifier somebody proved; see RedeemInviteFor and
+// ApproveRequest, which are how a sign-in reaches it.
 func (s *Store) AddMember(m AssetMember) error {
+	if m.AssetID == "" || m.PairwiseAID == "" {
+		return errors.New("a member needs an asset and an identifier")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.memberIndexLocked(m.AssetID, m.PairwiseAID) >= 0 {
+		return nil
+	}
 	s.members = append(s.members, m)
-	return s.saveLocked(s.membersPath, s.members)
+	if err := s.saveLocked(s.membersPath, s.members); err != nil {
+		s.members = s.members[:len(s.members)-1]
+		return err
+	}
+	return nil
 }
 
 func (s *Store) RemoveMember(assetID, pairwiseAID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var kept []AssetMember
+	kept := []AssetMember{}
 	for _, m := range s.members {
 		if !(m.AssetID == assetID && m.PairwiseAID == pairwiseAID) {
 			kept = append(kept, m)
@@ -405,7 +406,96 @@ func (s *Store) RemoveMember(assetID, pairwiseAID string) error {
 	return s.saveLocked(s.membersPath, s.members)
 }
 
+// ErrInviteElsewhere is returned when an invite presented for one asset was
+// made for another. It is told apart from ErrInviteNotFound only to the caller,
+// never to whoever presented it.
+var ErrInviteElsewhere = errors.New("the invite is for something else")
+
+// RedeemInviteFor makes the person who signed a sign-in a member of the asset
+// the invite was made for, and spends one use of the invite, in one locked
+// step. The invite is named by its ID (the digest of its code), which is what
+// a sign-in started with a code keeps. Somebody already a member spends
+// nothing. Nothing is spent and nobody is added if either cannot be saved.
+func (s *Store) RedeemInviteFor(inviteID, assetID string, m AssetMember) (AssetMember, error) {
+	if assetID == "" || m.PairwiseAID == "" {
+		return AssetMember{}, errors.New("a member needs an asset and an identifier")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	inv, ok := s.invites[inviteID]
+	switch {
+	case !ok || inv.Revoked:
+		return AssetMember{}, ErrInviteNotFound
+	case inv.AssetID != assetID:
+		return AssetMember{}, ErrInviteElsewhere
+	}
+	if i := s.memberIndexLocked(assetID, m.PairwiseAID); i >= 0 {
+		return s.members[i], nil
+	}
+	if inv.usedUp() {
+		return AssetMember{}, ErrInviteExhausted
+	}
+	m.AssetID, m.InviteToken, m.ApprovedBy = assetID, inviteID, ""
+	if m.JoinedAt.IsZero() {
+		m.JoinedAt = time.Now().UTC()
+	}
+	inv.UseCount++
+	s.invites[inviteID] = inv
+	if err := s.saveLocked(s.invitesPath, s.invites); err != nil {
+		inv.UseCount--
+		s.invites[inviteID] = inv
+		return AssetMember{}, err
+	}
+	s.members = append(s.members, m)
+	if err := s.saveLocked(s.membersPath, s.members); err != nil {
+		s.members = s.members[:len(s.members)-1]
+		inv.UseCount--
+		s.invites[inviteID] = inv
+		if rerr := s.saveLocked(s.invitesPath, s.invites); rerr != nil {
+			return AssetMember{}, fmt.Errorf("%w (and the invite's use could not be given back: %v)", err, rerr)
+		}
+		return AssetMember{}, err
+	}
+	return m, nil
+}
+
+// LiveInviteFor says whether code is a live invite for the asset, and its ID.
+func (s *Store) LiveInviteFor(code, assetID string) (string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	id, ok := s.findInviteLocked(code)
+	switch {
+	case !ok || s.invites[id].Revoked:
+		return "", ErrInviteNotFound
+	case s.invites[id].AssetID != assetID:
+		return "", ErrInviteElsewhere
+	case s.invites[id].usedUp():
+		return "", ErrInviteExhausted
+	}
+	return id, nil
+}
+
 // Requests
+
+// MaxPendingRequests is how many sign-in requests one asset keeps waiting at
+// once. A request needs a signed sign-in, but an identifier costs nothing to
+// make, so without a limit a stranger could grow the file without end.
+const MaxPendingRequests = 200
+
+// ErrTooManyRequests is returned when an asset already has MaxPendingRequests
+// waiting and a new person asks.
+var ErrTooManyRequests = errors.New("too many sign-in requests are waiting")
+
+// ErrRequestNotFound is for a request id the asset does not hold.
+var ErrRequestNotFound = errors.New("no such request")
+
+// ErrRequestClosed is for a request already approved or declined.
+var ErrRequestClosed = errors.New("the request was already answered")
+
+// ErrRequestNamesNobody is for a request kept from before requests recorded
+// who asked: approving it could add nobody.
+var ErrRequestNamesNobody = errors.New("the request does not say who asked, so it cannot be approved")
+
 func (s *Store) ListRequests(assetID string) []AssetAccessRequest {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -429,23 +519,132 @@ func (s *Store) GetRequest(id string) (AssetAccessRequest, bool) {
 	return AssetAccessRequest{}, false
 }
 
-func (s *Store) CreateRequest(r AssetAccessRequest) error {
+// RecordSignInRequest keeps a refused sign-in as a request for the owner. One
+// person has at most one request waiting per asset: asking again updates when
+// they last asked, and the name if they disclosed one. A member gets none.
+// The second result is false when nothing new was made.
+func (s *Store) RecordSignInRequest(assetID, pairwiseAID, name string, now time.Time) (AssetAccessRequest, bool, error) {
+	if assetID == "" || pairwiseAID == "" {
+		return AssetAccessRequest{}, false, errors.New("a request needs an asset and an identifier")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.memberIndexLocked(assetID, pairwiseAID) >= 0 {
+		return AssetAccessRequest{}, false, nil
+	}
+	pending := 0
+	for i := range s.requests {
+		r := &s.requests[i]
+		if r.AssetID != assetID || r.Status != "pending" {
+			continue
+		}
+		if r.PairwiseAID == pairwiseAID {
+			prev := *r
+			t := now.UTC()
+			r.AskedAgainAt = &t
+			if name != "" {
+				r.Name = name
+			}
+			if err := s.saveLocked(s.requestsPath, s.requests); err != nil {
+				*r = prev
+				return AssetAccessRequest{}, false, err
+			}
+			return *r, false, nil
+		}
+		pending++
+	}
+	if pending >= MaxPendingRequests {
+		return AssetAccessRequest{}, false, ErrTooManyRequests
+	}
+	r := AssetAccessRequest{
+		ID:          genID(),
+		AssetID:     assetID,
+		PairwiseAID: pairwiseAID,
+		Name:        name,
+		Status:      "pending",
+		CreatedAt:   now.UTC(),
+	}
 	s.requests = append(s.requests, r)
-	return s.saveLocked(s.requestsPath, s.requests)
+	if err := s.saveLocked(s.requestsPath, s.requests); err != nil {
+		s.requests = s.requests[:len(s.requests)-1]
+		return AssetAccessRequest{}, false, err
+	}
+	return r, true, nil
 }
 
-func (s *Store) UpdateRequestStatus(id, status string) error {
+// requestIndexLocked is where the asset's request with the id is kept, or -1.
+// A request of another asset is not found, so one asset's route cannot answer
+// another's.
+func (s *Store) requestIndexLocked(assetID, id string) int {
+	for i, r := range s.requests {
+		if r.ID == id && r.AssetID == assetID {
+			return i
+		}
+	}
+	return -1
+}
+
+// ApproveRequest approves a waiting request and adds who asked as a member, in
+// one locked step: both are saved or neither is. by is the controller that
+// approved, "" for the owner.
+func (s *Store) ApproveRequest(assetID, id, by string, now time.Time) (AssetMember, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for i := range s.requests {
-		if s.requests[i].ID == id {
-			s.requests[i].Status = status
-			now := s.requests[i].CreatedAt // placeholder, better use time.Now but for simplicity
-			s.requests[i].ResolvedAt = &now
-			return s.saveLocked(s.requestsPath, s.requests)
+	i := s.requestIndexLocked(assetID, id)
+	if i < 0 {
+		return AssetMember{}, ErrRequestNotFound
+	}
+	r := s.requests[i]
+	switch {
+	case r.Status != "pending":
+		return AssetMember{}, ErrRequestClosed
+	case r.PairwiseAID == "":
+		return AssetMember{}, ErrRequestNamesNobody
+	}
+	t := now.UTC()
+	answered := r
+	answered.Status, answered.ResolvedAt, answered.ResolvedBy = "approved", &t, by
+	s.requests[i] = answered
+	if err := s.saveLocked(s.requestsPath, s.requests); err != nil {
+		s.requests[i] = r
+		return AssetMember{}, err
+	}
+	if j := s.memberIndexLocked(assetID, r.PairwiseAID); j >= 0 {
+		return s.members[j], nil
+	}
+	m := AssetMember{AssetID: assetID, PairwiseAID: r.PairwiseAID, JoinedAt: t, Name: r.Name, ApprovedBy: by}
+	s.members = append(s.members, m)
+	if err := s.saveLocked(s.membersPath, s.members); err != nil {
+		s.members = s.members[:len(s.members)-1]
+		s.requests[i] = r
+		if rerr := s.saveLocked(s.requestsPath, s.requests); rerr != nil {
+			return AssetMember{}, fmt.Errorf("%w (and the request could not be put back to waiting: %v)", err, rerr)
 		}
+		return AssetMember{}, err
+	}
+	return m, nil
+}
+
+// DeclineRequest declines a waiting request. Nobody is added. The person may
+// ask again by signing in again, which makes a new request.
+func (s *Store) DeclineRequest(assetID, id, by string, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := s.requestIndexLocked(assetID, id)
+	if i < 0 {
+		return ErrRequestNotFound
+	}
+	r := s.requests[i]
+	if r.Status != "pending" {
+		return ErrRequestClosed
+	}
+	t := now.UTC()
+	answered := r
+	answered.Status, answered.ResolvedAt, answered.ResolvedBy = "denied", &t, by
+	s.requests[i] = answered
+	if err := s.saveLocked(s.requestsPath, s.requests); err != nil {
+		s.requests[i] = r
+		return err
 	}
 	return nil
 }

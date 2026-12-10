@@ -15,6 +15,10 @@ export interface SignInButtonProps {
   /** The kind of front end this page is. A utility app's page passes "browser"
    *  (ADR-072); a website asset needs none. */
   frontEnd?: "browser" | "installed_app";
+  /** The code of an invite the person was given (`getInviteTokenFromUrl`).
+   *  When the asset's own member list does not hold them, signing in with it
+   *  adds the identity that signs. */
+  invite?: string;
   /** The fetch every call goes through. A utility app's page passes the one
    *  `appFetch` (`@identity-agent/login-web/app`) makes, which checks each answer
    *  is the app's and signs each request with the browser's key. */
@@ -69,6 +73,7 @@ export function SignInButton({
   requestScore,
   browserKey,
   frontEnd,
+  invite,
   fetchFn,
   theme = "auto",
   size = "medium",
@@ -109,6 +114,7 @@ export function SignInButton({
           })),
           browserKey,
           frontEnd,
+          ...(invite ? { invite } : {}),
           requestScore: requestScore
             ? {
                 min_band: requestScore.minBand,
@@ -148,7 +154,7 @@ export function SignInButton({
     } finally {
       setBusy(false);
     }
-  }, [sessionEndpoint, requestDisclosures, requestCredentials, requestScore, browserKey, frontEnd, fetchFn, qrFallback, sameDeviceProbe, onError]);
+  }, [sessionEndpoint, requestDisclosures, requestCredentials, requestScore, browserKey, frontEnd, invite, fetchFn, qrFallback, sameDeviceProbe, onError]);
 
   const isDark =
     theme === "dark" ||

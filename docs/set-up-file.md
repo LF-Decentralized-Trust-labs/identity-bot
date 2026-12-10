@@ -404,7 +404,7 @@ grant.
 |---|---|---|
 | `origin` | yes | The website's origin, in its one spelling (below). |
 | `policy` | yes | Who may sign in. An object: |
-| `policy.mode` | yes | `open`, `request` or `invite`. |
+| `policy.mode` | yes | `open`, `request` or `invite`. `open` admits anybody who signs in. With the website's own list, `invite` admits its members, and a person joins by signing in with an invite the owner made; `request` does the same, and also keeps a sign-in the list refuses as a request for the owner to approve. |
 | `policy.membership_source` | no | Whose list of members is consulted. Absent, `""` or `asset` is the website's own. Any other value is a short lower-case name (`^[a-z][a-z0-9_-]{0,63}$`) of a list the importing Identity Agent must already keep, and is flagged `needs_set_up_here`. |
 | `policy.required_cred_schema` | no | The identifier of the schema of a credential a person must present: a digest in CESR under the code `E`. |
 | `policy.required_cred_issuer` | no | Who must have issued that credential: absent for anybody, `self` for the importing organisation, or another identity's identifier. Allowed only with `required_cred_schema`. |
