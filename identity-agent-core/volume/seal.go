@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"strings"
 
-	"identity-agent-core/secureenclave"
 	"identity-agent-core/volume/luks2"
 )
 
@@ -58,6 +57,11 @@ func seal(args []string) error {
 	if _, err := os.Stat(device); err != nil {
 		return fmt.Errorf("no volume at %s to prepare: %w", device, err)
 	}
+	unlock, err := lockDevice(device)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
 	// Nothing is derived while a swap area is active.
 	if err := noSwapIsActive(); err != nil {
@@ -104,7 +108,22 @@ func seal(args []string) error {
 
 	hdr, err := readCheckedHeader(device)
 	if err != nil {
-		return err
+		// A development build moves a development volume made before this
+		// release to a header it accepts (moveEarlierVolume); any other
+		// build, and any other volume, is refused as it was.
+		moved, merr := moveEarlierVolume(device, key)
+		if merr != nil {
+			return fmt.Errorf("%w; and it could not be moved from the key it was made with: %v", err, merr)
+		}
+		if !moved {
+			return err
+		}
+		if hdr, err = readCheckedHeader(device); err != nil {
+			return err
+		}
+	}
+	if err := clearMoveLeftovers(device, hdr); err != nil {
+		return fmt.Errorf("could not clear what a moved volume's earlier header left: %w", err)
 	}
 	volumeKey, err := luks2.Unwrap(hdr, luks2.LaunchSlot, key)
 	if errors.Is(err, luks2.ErrWrongKey) {
@@ -145,10 +164,6 @@ func seal(args []string) error {
 // what the key is derived from, so it never changes in place
 // (secureenclave's TestThePurposeStringsHaveNotChanged).
 const volumeKeyPurpose = "tenant-data-volume-v2"
-
-// launchKey is the key this launch seals its data volume with. A test in this
-// package stands a different launch in its place.
-var launchKey = func() ([]byte, error) { return secureenclave.DeriveKey(volumeKeyPurpose) }
 
 // formatVolume formats a blank device with this software's parameters, the
 // launch key in the launch slot. A test in this package stands another

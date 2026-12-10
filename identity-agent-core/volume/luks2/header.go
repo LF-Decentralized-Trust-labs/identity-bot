@@ -549,3 +549,29 @@ func allZero(b []byte) bool {
 	}
 	return true
 }
+
+// UnusedKeyslotArea is the keyslot area, from the end of the secondary header
+// to the data, less every area the header's keyslots occupy, as sorted ranges.
+func (h *Header) UnusedKeyslotArea() [][2]uint64 {
+	var used [][2]uint64
+	for _, k := range h.meta.Keyslots {
+		off, err1 := uint64String(k.Area.Offset)
+		size, err2 := uint64String(k.Area.Size)
+		if err1 == nil && err2 == nil {
+			used = append(used, [2]uint64{off, off + size})
+		}
+	}
+	sort.Slice(used, func(i, j int) bool { return used[i][0] < used[j][0] })
+	var free [][2]uint64
+	at := uint64(2 * HeaderSize)
+	for _, u := range used {
+		if u[0] > at {
+			free = append(free, [2]uint64{at, u[0]})
+		}
+		at = max(at, u[1])
+	}
+	if at < DataOffset {
+		free = append(free, [2]uint64{at, DataOffset})
+	}
+	return free
+}

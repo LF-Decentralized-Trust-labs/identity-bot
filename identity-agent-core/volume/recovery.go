@@ -355,6 +355,14 @@ func addOwnerRecoveryCommand(args []string) error {
 		return err
 	}
 
+	// One change to the header at a time: the Identity Agent asks for this at
+	// adoption, at a restore and at every start.
+	unlock, err := lockDevice(device)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
 	already, err := hasOwnerRecovery(device)
 	if err != nil {
 		return err

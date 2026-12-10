@@ -43,3 +43,18 @@ func deviceSize(path string) (int64, error) {
 	defer f.Close()
 	return f.Seek(0, io.SeekEnd)
 }
+
+// lockDevice holds an exclusive lock on the data device until the returned
+// function is called, so two of this binary's commands (sealing the volume,
+// adding the owners' recovery slot) never change its header at once.
+func lockDevice(device string) (func(), error) {
+	f, err := os.Open(device)
+	if err != nil {
+		return nil, fmt.Errorf("could not open %s to lock it: %w", device, err)
+	}
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("could not lock %s: %w", device, err)
+	}
+	return func() { unix.Flock(int(f.Fd()), unix.LOCK_UN); f.Close() }, nil
+}

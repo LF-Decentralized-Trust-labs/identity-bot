@@ -33,11 +33,51 @@ func readCheckedHeader(device string) (*luks2.Header, error) {
 		return nil, fmt.Errorf("could not tell the size of %s: %w", device, err)
 	}
 	hdr, err := luks2.Read(f, size)
+	if err != nil {
+		if fixed, ferr := matchTheCopies(device); ferr != nil {
+			return nil, fmt.Errorf("%w; and its two header copies could not be made to match: %v", err, ferr)
+		} else if fixed != nil {
+			hdr, err = fixed, nil
+		}
+	}
 	if errors.Is(err, luks2.ErrNotOurs) {
 		return nil, fmt.Errorf("%s does not carry a volume this software made, so it is neither "+
 			"opened nor formatted, and its contents are left as they are: %w", device, err)
 	}
 	return hdr, err
+}
+
+// matchTheCopies settles a header whose two copies differ, or one of which is
+// torn, as cryptsetup would (luks2.MatchingCopies): where the copy it would use
+// passes the check with the other made from it, that other copy alone is
+// written, and the checked header returned. Otherwise nothing is written and
+// it returns nil. Nothing is written that the check has not accepted: the host
+// could have written the same bytes itself.
+func matchTheCopies(device string) (*luks2.Header, error) {
+	region, err := readHeaderRegion(device)
+	if err != nil {
+		return nil, nil
+	}
+	fixed, at, err := luks2.MatchingCopies(region)
+	if err != nil || at < 0 {
+		return nil, err
+	}
+	hdr, err := luks2.Check(fixed)
+	if err != nil {
+		return nil, nil
+	}
+	f, err := os.OpenFile(device, os.O_RDWR, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if _, err := f.WriteAt(fixed[at:at+luks2.HeaderSize], int64(at)); err != nil {
+		return nil, err
+	}
+	if err := f.Sync(); err != nil {
+		return nil, err
+	}
+	return hdr, nil
 }
 
 // headerCopyDir is where a checked header is written for cryptsetup to use.
