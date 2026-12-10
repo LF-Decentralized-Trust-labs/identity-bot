@@ -330,7 +330,8 @@ func (s *CoreServer) handleLoginCallback(w http.ResponseWriter, r *http.Request)
 	// refuses them: by the invite this sign-in was started with, or by asking
 	// the owner (a_sign_in_asks_to_join.go). res.PairwiseAID is what they
 	// join or ask as, and it is the identifier whose key signed this answer.
-	if allowed, reason := s.authorizeOrJoin(r.Context(), bundle.SiteAID, res.PairwiseAID, login.BoundCredentials(a.PresentedACDCs, posted), s.inviteKeptWithSignIn(token), a.Disclosures); !allowed {
+	allowed, reason, join := s.authorizeOrJoin(r.Context(), bundle.SiteAID, res.PairwiseAID, login.BoundCredentials(a.PresentedACDCs, posted), s.inviteKeptWithSignIn(token), a.Disclosures)
+	if !allowed {
 		// For the organisation, which is entitled to know.
 		//
 		// This answer was authenticated, and it still leaves the sign-in
@@ -352,6 +353,25 @@ func (s *CoreServer) handleLoginCallback(w http.ResponseWriter, r *http.Request)
 		s.recordRefusal(token, why)
 		http.Error(w, "not authorized", http.StatusForbidden)
 		return
+	}
+
+	// 4) Joining, now that nothing before it refuses: by the invite this
+	// sign-in was started with, or by being kept as a request for the owner
+	// (a_sign_in_asks_to_join.go). A member added here is taken back if the
+	// sign-in is not accepted after all.
+	accepted := false
+	if join != nil {
+		ok, why, undo := s.carryOutJoin(join, res.PairwiseAID)
+		if !ok {
+			s.recordRefusal(token, why)
+			http.Error(w, "not authorized", http.StatusForbidden)
+			return
+		}
+		defer func() {
+			if !accepted {
+				undo()
+			}
+		}()
 	}
 
 	// keyGrade is how an installed app's key was established: hardware or software
@@ -480,6 +500,7 @@ func (s *CoreServer) handleLoginCallback(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "this sign-in has already been answered", http.StatusConflict)
 		return
 	}
+	accepted = true
 	jsonreply.Write(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

@@ -147,7 +147,10 @@ var publicRoutes = map[string]string{
 	// and a request made, by signing in (a_sign_in_asks_to_join.go). They stay
 	// public so a page built on an earlier SDK is told that, not refused 403.
 	"POST /api/invites/{token}/redeem": "somebody holding an invite is told it is redeemed by signing in with it",
-	"POST /api/assets/{id}/requests":   "a stranger is told they ask for access by signing in",
+	// A request is now made by a verified sign-in, which still lets a stranger
+	// with free identifiers fill an approval queue (a stated limit in
+	// a_sign_in_asks_to_join.go).
+	"POST /api/assets/{id}/requests": "a stranger is told they ask for access by signing in",
 
 	// The same omission a third time, and the reason to stop finding these one
 	// at a time. Mounted under "Public: the accepting employee's agent looks up

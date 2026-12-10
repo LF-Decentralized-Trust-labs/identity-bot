@@ -57,14 +57,22 @@ import (
 //     first accepted answer settles it). No fix is known yet that keeps the
 //     invite a code a page passes on; the owner can see who joined by which
 //     invite (GET /api/assets/{id}/members) and remove them.
+//   - Identifiers cost nothing to make, so one stranger can fill an asset's
+//     waiting requests up to asset.MaxPendingRequests, after which a genuine
+//     person's refused sign-in is not kept as a request (they are told only
+//     that they are not a member). A known fix, not built: limit how many
+//     requests one source may leave, and let the owner decline many at once.
+//   - The owner is not told when somebody asks: the request waits until they
+//     look. An event (sign_in_request) is sent to the owner's own screens, and
+//     nothing yet turns it into a notice. A known fix, not built.
 
 // signInRequestNameLen is the longest name kept with a request, in bytes.
 const signInRequestNameLen = 80
 
 // Reasons a refused sign-in gives the page that started it.
 const (
-	refusalAskedToJoin     = "you have asked to sign in here; the owner has been asked to let you in, so try again once they have"
-	refusalInviteNotUsable = "this invite can no longer be used"
+	refusalAskedToJoin     = "You are not let in yet. Your request is waiting for the owner to let you in. Sign in again after they do."
+	refusalInviteNotUsable = "This invite can no longer be used."
 	refusalNotAMember      = "not a member of this asset"
 )
 
@@ -147,66 +155,93 @@ func (s *CoreServer) inviteKeptWithSignIn(token string) string {
 	return id
 }
 
+// joinPlan is what a sign-in the asset's own member list refused may still
+// do: join by the invite it was started with, or be kept as a request. It is
+// decided with the other gates and carried out only once every later check of
+// the sign-in has passed (carryOutJoin).
+type joinPlan struct {
+	assetID    string
+	inviteID   string // "" when the sign-in was not started with one
+	inviteOnly bool   // the asset admits nobody by request
+	name       string
+}
+
 // authorizeOrJoin is authorizeAssetAccess for the answer to a sign-in, which is
-// the one moment the person has just proved their identifier: when the asset's
-// own member list refuses them, they join by the invite the sign-in was
-// started with, or are recorded as asking to. Every other gate is checked
-// first, so nobody joins, or asks, through a sign-in that would be refused for
-// another reason.
-func (s *CoreServer) authorizeOrJoin(ctx context.Context, siteAID, pairwiseAID string, presented []interface{}, inviteID string, disclosures map[string]string) (bool, string) {
+// the one moment the person has just proved their identifier. When only the
+// asset's own member list refuses them, it does not refuse: it returns a plan
+// for them to join by the invite the sign-in was started with, or to be kept as
+// asking. Nothing is written here: the plan is carried out by carryOutJoin,
+// after every later refusal of the sign-in.
+func (s *CoreServer) authorizeOrJoin(ctx context.Context, siteAID, pairwiseAID string, presented []interface{}, inviteID string, disclosures map[string]string) (bool, string, *joinPlan) {
 	a, ok, reason := s.assetForSite(siteAID)
 	if !ok {
-		return false, reason
+		return false, reason, nil
 	}
 	admitted, why := s.admitsMember(a, pairwiseAID)
 	if admitted {
-		return s.otherGatesSatisfied(ctx, a, pairwiseAID, presented)
+		ok, why := s.otherGatesSatisfied(ctx, a, pairwiseAID, presented)
+		return ok, why, nil
 	}
 	if !usesOwnMemberList(a) {
-		return false, why
+		return false, why, nil
 	}
 	if ok, why := s.otherGatesSatisfied(ctx, a, pairwiseAID, presented); !ok {
-		return false, why
+		return false, why, nil
 	}
-	name := disclosedName(disclosures)
-	inviteRefused := false
-	if inviteID != "" {
-		// pairwiseAID signed this sign-in's challenge (step 1), and the owner
-		// made the invite, whose code started this sign-in for this asset.
-		_, err := s.assetHandler.Store.RedeemInviteFor(inviteID, a.ID, asset.AssetMember{PairwiseAID: pairwiseAID, Name: name})
+	plan := &joinPlan{assetID: a.ID, inviteID: inviteID, inviteOnly: a.Policy.Mode == asset.EnrollmentInvite, name: disclosedName(disclosures)}
+	if inviteID == "" && plan.inviteOnly {
+		return false, refusalNotAMember, nil
+	}
+	return true, "", plan
+}
+
+// carryOutJoin carries out a join plan, once every other check of the sign-in
+// has passed. It says whether the sign-in may go on, the reason when it may not,
+// and, when it added a member, how to take that back if the sign-in is not
+// accepted after all (another answer settled it first, say).
+//
+// pairwiseAID signed this sign-in's challenge (step 1 of handleLoginCallback).
+// The owner made the invite, whose code started this sign-in for this asset;
+// or the owner will approve the request this keeps, which names pairwiseAID
+// and nothing else.
+func (s *CoreServer) carryOutJoin(plan *joinPlan, pairwiseAID string) (bool, string, func()) {
+	if plan.inviteID != "" {
+		_, added, err := s.assetHandler.Store.RedeemInviteFor(plan.inviteID, plan.assetID, asset.AssetMember{PairwiseAID: pairwiseAID, Name: plan.name})
 		if err == nil {
-			return true, ""
+			undo := func() {}
+			if added {
+				undo = func() {
+					if err := s.assetHandler.Store.UndoRedeem(plan.inviteID, plan.assetID, pairwiseAID); err != nil {
+						log.Printf("[identity-agent-core] a member added for a sign-in that was then refused could not be taken back from asset %s: %v", plan.assetID, err)
+					}
+				}
+			}
+			return true, "", undo
 		}
-		log.Printf("[identity-agent-core] an invite was not redeemed at sign-in to asset %s: %v", a.ID, err)
+		log.Printf("[identity-agent-core] an invite was not redeemed at sign-in to asset %s: %v", plan.assetID, err)
 		if !errors.Is(err, asset.ErrInviteNotFound) && !errors.Is(err, asset.ErrInviteExhausted) && !errors.Is(err, asset.ErrInviteElsewhere) {
-			return false, "the invite could not be redeemed now; try again"
+			return false, "The invite could not be used just now. Try again.", nil
 		}
-		inviteRefused = true
-	}
-	if a.Policy.Mode == asset.EnrollmentInvite {
-		if inviteRefused {
-			return false, refusalInviteNotUsable
+		if plan.inviteOnly {
+			return false, refusalInviteNotUsable, nil
 		}
-		return false, refusalNotAMember
 	}
-	// pairwiseAID signed this sign-in's challenge (step 1); the request names
-	// it and nothing else, for the owner to approve or decline.
-	req, made, err := s.assetHandler.Store.RecordSignInRequest(a.ID, pairwiseAID, name, time.Now())
+	req, made, err := s.assetHandler.Store.RecordSignInRequest(plan.assetID, pairwiseAID, plan.name, time.Now())
 	if err != nil {
-		log.Printf("[identity-agent-core] a sign-in to asset %s was not kept as a request: %v", a.ID, err)
-		return false, refusalNotAMember
+		log.Printf("[identity-agent-core] a sign-in to asset %s was not kept as a request: %v", plan.assetID, err)
+		return false, refusalNotAMember, nil
 	}
 	if made && s.EventHub != nil {
 		s.EventHub.Broadcast(AgentEvent{
 			Type:      "sign_in_request",
 			Timestamp: time.Now().UTC().Format(time.RFC3339),
-			Payload:   map[string]interface{}{"asset_id": a.ID, "request_id": req.ID, "name": req.Name},
+			Payload:   map[string]interface{}{"asset_id": plan.assetID, "request_id": req.ID, "name": req.Name},
 		})
 	}
-	if inviteRefused {
-		return false, refusalInviteNotUsable + "; " + refusalAskedToJoin
+	if plan.inviteID != "" {
+		return false, refusalInviteNotUsable + " " + refusalAskedToJoin, nil
 	}
-	return false, refusalAskedToJoin
+	return false, refusalAskedToJoin, nil
 }
 
 // handleApproveSignInRequest approves a person who asked to sign in, and adds

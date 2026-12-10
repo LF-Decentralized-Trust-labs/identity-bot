@@ -92,7 +92,7 @@ func TestConcurrentRedeemsOfAOneUseInviteSucceedOnce(t *testing.T) {
 	for name, redeem := range map[string]func() error{
 		"asset": func() error {
 			// Each racer signs in as somebody different, so only the use limit stops them.
-			_, e := s.RedeemInviteFor(enrolsecret.Digest("a-code"), "a1", AssetMember{PairwiseAID: genID()})
+			_, _, e := s.RedeemInviteFor(enrolsecret.Digest("a-code"), "a1", AssetMember{PairwiseAID: genID()})
 			return e
 		},
 		"employee": func() error { _, e := s.ReserveEmployeeInvite("e-code", false); return e },
@@ -138,14 +138,14 @@ func TestARedeemFailsWhenTheUseCannotBeSaved(t *testing.T) {
 	okA, okE := s.invitesPath, s.empInvitesPath
 	s.invitesPath, s.empInvitesPath = filepath.Join(blocker, "i.json"), filepath.Join(blocker, "e.json")
 
-	if _, err := s.RedeemInviteFor(enrolsecret.Digest("a-code"), "a1", AssetMember{PairwiseAID: "Eperson"}); err == nil || errors.Is(err, ErrInviteExhausted) {
+	if _, _, err := s.RedeemInviteFor(enrolsecret.Digest("a-code"), "a1", AssetMember{PairwiseAID: "Eperson"}); err == nil || errors.Is(err, ErrInviteExhausted) {
 		t.Errorf("asset redeem with a failing save = %v; want the save error", err)
 	}
 	if _, err := s.ReserveEmployeeInvite("e-code", false); err == nil || errors.Is(err, ErrInviteExhausted) {
 		t.Errorf("employee redeem with a failing save = %v; want the save error", err)
 	}
 	s.invitesPath, s.empInvitesPath = okA, okE
-	if _, err := s.RedeemInviteFor(enrolsecret.Digest("a-code"), "a1", AssetMember{PairwiseAID: "Eperson"}); err != nil {
+	if _, _, err := s.RedeemInviteFor(enrolsecret.Digest("a-code"), "a1", AssetMember{PairwiseAID: "Eperson"}); err != nil {
 		t.Errorf("a failed save spent the asset invite: %v", err)
 	}
 	if _, err := s.ReserveEmployeeInvite("e-code", false); err != nil {

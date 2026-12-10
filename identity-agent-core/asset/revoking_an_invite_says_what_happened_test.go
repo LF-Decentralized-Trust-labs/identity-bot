@@ -140,10 +140,10 @@ func TestAUsedUpInviteCannotBeRedeemed(t *testing.T) {
 		return rec.Code
 	}
 	id := enrolsecret.Digest("once")
-	if _, err := s.RedeemInviteFor(id, "a1", AssetMember{PairwiseAID: "Eann"}); err != nil {
+	if _, _, err := s.RedeemInviteFor(id, "a1", AssetMember{PairwiseAID: "Eann"}); err != nil {
 		t.Fatalf("first redeem: %v", err)
 	}
-	if _, err := s.RedeemInviteFor(id, "a1", AssetMember{PairwiseAID: "Ebob"}); !errors.Is(err, ErrInviteExhausted) {
+	if _, _, err := s.RedeemInviteFor(id, "a1", AssetMember{PairwiseAID: "Ebob"}); !errors.Is(err, ErrInviteExhausted) {
 		t.Errorf("redeeming a used-up code for somebody else = %v, want ErrInviteExhausted", err)
 	}
 	if got := do(http.MethodGet, "/invites/once"); got != http.StatusNotFound {
@@ -151,5 +151,36 @@ func TestAUsedUpInviteCannotBeRedeemed(t *testing.T) {
 	}
 	if inv, _ := s.GetInvite("once"); inv.UseCount != 1 {
 		t.Errorf("use count = %d, want 1: a refused redeem must not count", inv.UseCount)
+	}
+}
+
+// A redeem for a sign-in that was then refused is taken back: the member it
+// added goes and the use is given back. A member who was there already stays.
+func TestARedeemForARefusedSignInIsTakenBack(t *testing.T) {
+	s, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.CreateInvite(AssetInvite{Token: "once", AssetID: "a1", MaxUses: 1})
+	id := enrolsecret.Digest("once")
+	if _, added, err := s.RedeemInviteFor(id, "a1", AssetMember{PairwiseAID: "Eann"}); err != nil || !added {
+		t.Fatalf("redeem: added=%v %v", added, err)
+	}
+	if err := s.UndoRedeem(id, "a1", "Eann"); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.ListMembers("a1")) != 0 {
+		t.Fatal("the member stayed")
+	}
+	if inv, _ := s.GetInvite("once"); inv.UseCount != 0 {
+		t.Fatalf("use count %d after the undo", inv.UseCount)
+	}
+	s.AddMember(AssetMember{AssetID: "a1", PairwiseAID: "Ebob"})
+	if _, added, _ := s.RedeemInviteFor(id, "a1", AssetMember{PairwiseAID: "Ebob"}); added {
+		t.Fatal("a member already there was added again")
+	}
+	s.UndoRedeem(id, "a1", "Ebob")
+	if len(s.ListMembers("a1")) != 1 {
+		t.Fatal("undo removed a member the invite did not add")
 	}
 }

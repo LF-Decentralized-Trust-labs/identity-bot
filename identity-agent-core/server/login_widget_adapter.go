@@ -121,6 +121,13 @@ func (s *CoreServer) createSignedAssetChallengeOn(assetID, audience, askedFrom s
 	rand.Read(sessB)
 	sessionToken = hex.EncodeToString(sessB)
 
+	// An asset whose own member list decides asks for a name, so an owner
+	// letting somebody in from a request has a name to go by (it is the
+	// person's to share, and nothing checks it).
+	if usesOwnMemberList(*found) && !containsString(disclosures, "display_name") {
+		disclosures = append(append([]string(nil), disclosures...), "display_name")
+	}
+
 	// A credential-gated asset asks the signer to present the required ACDC.
 	var reqCreds []login.RequestedCredential
 	if found.Policy.RequiredCredSchema != "" {
@@ -432,3 +439,4 @@ func signedDevicePlatform(f installedAppFact) (string, bool) {
 	}
 	return "", false
 }
+

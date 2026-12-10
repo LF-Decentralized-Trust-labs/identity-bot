@@ -416,24 +416,27 @@ var ErrInviteElsewhere = errors.New("the invite is for something else")
 // step. The invite is named by its ID (the digest of its code), which is what
 // a sign-in started with a code keeps. Somebody already a member spends
 // nothing. Nothing is spent and nobody is added if either cannot be saved.
-func (s *Store) RedeemInviteFor(inviteID, assetID string, m AssetMember) (AssetMember, error) {
+//
+// The second result is true only when this call added the member, which is
+// what UndoRedeem may then take back.
+func (s *Store) RedeemInviteFor(inviteID, assetID string, m AssetMember) (AssetMember, bool, error) {
 	if assetID == "" || m.PairwiseAID == "" {
-		return AssetMember{}, errors.New("a member needs an asset and an identifier")
+		return AssetMember{}, false, errors.New("a member needs an asset and an identifier")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	inv, ok := s.invites[inviteID]
 	switch {
 	case !ok || inv.Revoked:
-		return AssetMember{}, ErrInviteNotFound
+		return AssetMember{}, false, ErrInviteNotFound
 	case inv.AssetID != assetID:
-		return AssetMember{}, ErrInviteElsewhere
+		return AssetMember{}, false, ErrInviteElsewhere
 	}
 	if i := s.memberIndexLocked(assetID, m.PairwiseAID); i >= 0 {
-		return s.members[i], nil
+		return s.members[i], false, nil
 	}
 	if inv.usedUp() {
-		return AssetMember{}, ErrInviteExhausted
+		return AssetMember{}, false, ErrInviteExhausted
 	}
 	m.AssetID, m.InviteToken, m.ApprovedBy = assetID, inviteID, ""
 	if m.JoinedAt.IsZero() {
@@ -444,7 +447,7 @@ func (s *Store) RedeemInviteFor(inviteID, assetID string, m AssetMember) (AssetM
 	if err := s.saveLocked(s.invitesPath, s.invites); err != nil {
 		inv.UseCount--
 		s.invites[inviteID] = inv
-		return AssetMember{}, err
+		return AssetMember{}, false, err
 	}
 	s.members = append(s.members, m)
 	if err := s.saveLocked(s.membersPath, s.members); err != nil {
@@ -452,11 +455,38 @@ func (s *Store) RedeemInviteFor(inviteID, assetID string, m AssetMember) (AssetM
 		inv.UseCount--
 		s.invites[inviteID] = inv
 		if rerr := s.saveLocked(s.invitesPath, s.invites); rerr != nil {
-			return AssetMember{}, fmt.Errorf("%w (and the invite's use could not be given back: %v)", err, rerr)
+			return AssetMember{}, false, fmt.Errorf("%w (and the invite's use could not be given back: %v)", err, rerr)
 		}
-		return AssetMember{}, err
+		return AssetMember{}, false, err
 	}
-	return m, nil
+	return m, true, nil
+}
+
+// UndoRedeem takes back a redeem RedeemInviteFor made, for a sign-in that was
+// then refused: the member it added is removed and the use given back.
+func (s *Store) UndoRedeem(inviteID, assetID, pairwiseAID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := s.memberIndexLocked(assetID, pairwiseAID)
+	if i < 0 || s.members[i].InviteToken != inviteID {
+		return nil
+	}
+	prevMembers := append([]AssetMember(nil), s.members...)
+	s.members = append(s.members[:i:i], s.members[i+1:]...)
+	if err := s.saveLocked(s.membersPath, s.members); err != nil {
+		s.members = prevMembers
+		return err
+	}
+	if inv, ok := s.invites[inviteID]; ok && inv.UseCount > 0 {
+		inv.UseCount--
+		s.invites[inviteID] = inv
+		if err := s.saveLocked(s.invitesPath, s.invites); err != nil {
+			inv.UseCount++
+			s.invites[inviteID] = inv
+			return err
+		}
+	}
+	return nil
 }
 
 // LiveInviteFor says whether code is a live invite for the asset, and its ID.
@@ -542,6 +572,7 @@ func (s *Store) RecordSignInRequest(assetID, pairwiseAID, name string, now time.
 			prev := *r
 			t := now.UTC()
 			r.AskedAgainAt = &t
+			r.Asks++
 			if name != "" {
 				r.Name = name
 			}
@@ -563,6 +594,7 @@ func (s *Store) RecordSignInRequest(assetID, pairwiseAID, name string, now time.
 		Name:        name,
 		Status:      "pending",
 		CreatedAt:   now.UTC(),
+		Asks:        1,
 	}
 	s.requests = append(s.requests, r)
 	if err := s.saveLocked(s.requestsPath, s.requests); err != nil {
