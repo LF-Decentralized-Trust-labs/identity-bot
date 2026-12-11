@@ -76,24 +76,27 @@ func TestAnEmptyPurposeDoesNotCollide(t *testing.T) {
 // the wrong one.
 //
 // This test exists to fail loudly at the moment somebody changes one, rather
-// than quietly in production months later. If a purpose genuinely must change,
-// the old one has to keep working for volumes already sealed under it, which
-// means adding a new purpose rather than editing this list.
+// than quietly in production months later. A volume opens only under the
+// purpose it was sealed with, so a purpose is never edited in place: a new
+// keying gets a new purpose.
 func TestThePurposeStringsHaveNotChanged(t *testing.T) {
 	firmware := bytes.Repeat([]byte{0x5A}, DerivedKeySize)
 
 	// Recorded outputs. Regenerating these to make the test pass is the exact
 	// mistake this guards against.
 	for purpose, want := range map[string]string{
-		"tenant-data-volume-v1": "50405d287148970673a2bd43aa7ede67f258282b8a5da193f59256cb52b470e7",
+		"tenant-data-volume-v2": "bb9f58fff612e6e03e1ec5be697867513fd8d083aa0ffa2e205c6a2132539dfa",
+		// The development key's purpose, and the purpose development volumes
+		// made before it were sealed under (moved once, by a development build).
+		"tenant-data-volume-dev-v1": "ef799507ab8bf64a0b2af0b1e1d7898cfd3473bf85c1e77336d12afc3b27e1f3",
+		"tenant-data-volume-v1":     "50405d287148970673a2bd43aa7ede67f258282b8a5da193f59256cb52b470e7",
 	} {
 		got := hexOf(deriveForPurpose(firmware, purpose))
 		if got != want {
 			t.Errorf("the key derived for %q changed.\n got: %s\nwant: %s\n\n"+
 				"If this was a rename or a tidy-up, revert it: every volume sealed under "+
-				"the old purpose becomes unopenable, and the failure looks like a "+
-				"measurement mismatch rather than like this. If the change is genuinely "+
-				"needed, add a new purpose and keep this one working.", purpose, got, want)
+				"this purpose becomes unopenable, and the failure looks like a "+
+				"different launch rather than like this.", purpose, got, want)
 		}
 	}
 }

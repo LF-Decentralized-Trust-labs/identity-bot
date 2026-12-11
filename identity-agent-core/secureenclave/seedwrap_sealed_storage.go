@@ -9,13 +9,18 @@ import (
 	"strings"
 )
 
-// IS THE DATA DIRECTORY ON THE ENCRYPTED VOLUME?
+// IS THE DATA DIRECTORY ON THE ENCRYPTED VOLUME THIS BOOT OPENED?
 //
 // On the black box the data directory is a LUKS volume mounted at
 // /var/lib/identity-agent. If it is not mounted, the directory is an ordinary
 // folder on the root filesystem and everything written there is unprotected.
-// The way to tell is to find which mount the directory is on, and ask whether
-// the block device behind that mount is a dm-crypt mapping.
+//
+// Being on some dm-crypt mapping is not enough: the data device is supplied by
+// the machine's host, and the one mapping that counts is the one the volume
+// command opened this boot, from a header it checked and a key it unwrapped
+// itself. That command records the mapping's device number and device-mapper
+// UUID in memory (RecordSealedVolume); this check finds which mount the
+// directory is on and holds the device behind it to that record.
 
 // defaultSealedDataDir is where the sealed image mounts the volume.
 const defaultSealedDataDir = "/var/lib/identity-agent"
@@ -24,7 +29,34 @@ const defaultSealedDataDir = "/var/lib/identity-agent"
 var (
 	mountInfoPath = "/proc/self/mountinfo"
 	sysfsRoot     = "/sys"
+	// sealedVolumeRecordPath is the volume command's record of the mapping it
+	// opened. /run is memory inside the guest, written only by the guest.
+	sealedVolumeRecordPath = "/run/identity-agent-sealed-volume"
 )
+
+// RecordSealedVolume records the mapping the volume command opened and
+// checked this boot: its device number (major:minor) and its device-mapper
+// UUID.
+func RecordSealedVolume(mapping, dmUUID string) error {
+	if _, err := parseMajorMinor(mapping); err != nil || !strings.HasPrefix(dmUUID, "CRYPT-LUKS2-") ||
+		strings.ContainsAny(dmUUID+mapping, " \n") {
+		return fmt.Errorf("not a mapping to record: %q %q", mapping, dmUUID)
+	}
+	return os.WriteFile(sealedVolumeRecordPath, []byte(mapping+" "+dmUUID+"\n"), 0o644)
+}
+
+// sealedVolumeRecord reads RecordSealedVolume's record.
+func sealedVolumeRecord() (mapping, dmUUID string, err error) {
+	b, err := os.ReadFile(sealedVolumeRecordPath)
+	if err != nil {
+		return "", "", fmt.Errorf("no sealed volume was opened and checked this boot: %w", err)
+	}
+	f := strings.Fields(string(b))
+	if len(f) != 2 {
+		return "", "", fmt.Errorf("the record of the sealed volume opened this boot is not readable")
+	}
+	return f[0], f[1], nil
+}
 
 // agentDataDir is the directory the agent keeps its state in.
 func agentDataDir() string {
@@ -34,8 +66,9 @@ func agentDataDir() string {
 	return defaultSealedDataDir
 }
 
-// dataDirIsOnADmCryptVolume returns nil when dir sits on a dm-crypt device, and
-// otherwise says what it is on instead.
+// dataDirIsOnADmCryptVolume returns nil when dir sits on the dm-crypt mapping
+// the volume command opened and checked this boot, and otherwise says what it
+// is on instead.
 func dataDirIsOnADmCryptVolume(dir string) error {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -83,6 +116,14 @@ func dataDirIsOnADmCryptVolume(dir string) error {
 	}
 	if !strings.HasPrefix(strings.TrimSpace(string(uuid)), "CRYPT-") {
 		return fmt.Errorf("%s is on %s (device %s), which is not an encrypted volume", abs, bestMount, bestDev)
+	}
+	mapping, dmUUID, err := sealedVolumeRecord()
+	if err != nil {
+		return err
+	}
+	if bestDev != mapping || strings.TrimSpace(string(uuid)) != dmUUID {
+		return fmt.Errorf("%s is on %s (device %s), which is not the volume opened and checked this boot (device %s)",
+			abs, bestMount, bestDev, mapping)
 	}
 	return nil
 }

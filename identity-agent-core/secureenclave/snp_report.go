@@ -15,13 +15,13 @@ import (
 // network and no AMD root — the ones whose absence would otherwise let obviously
 // useless bytes travel a long way before anybody noticed.
 //
-// Field offsets below were taken from the report parser in
-// github.com/google/go-sev-guest (abi/abi.go) rather than from AMD's published
-// tables, which were not directly retrievable. A wrong offset here yields
-// plausible-looking garbage rather than an error, so they are written as
-// explicit named constants and asserted against a fixture in the tests.
+// Field offsets below are ATTESTATION_REPORT in AMD's SEV-SNP firmware ABI
+// specification (publication 56860, revision 1.54, table 21). A wrong offset
+// here yields plausible-looking garbage rather than an error, so they are
+// written as explicit named constants, pinned to the table's numbers in
+// TestTheReportOffsetsAreTable21, and asserted against a fixture.
 
-// Report field offsets, ABI 1.x.
+// Report field offsets, ABI 1.54 table 21.
 const (
 	offPolicy       = 0x08  // uint64, little-endian
 	offPlatformInfo = 0x40  // uint64
@@ -42,14 +42,15 @@ const MeasurementSize = 48
 // processor the guest is running on.
 const ChipIDSize = 64
 
-// policyDebugBit is POLICY bit 19. When set, the hypervisor may read guest
-// memory — and the guest still produces a fully valid, chain-verifiable report.
+// policyDebugBit is POLICY bit 19, DEBUG (ABI 1.54 table 8). When set, the
+// hypervisor may read guest memory — and the guest still produces a fully
+// valid, chain-verifiable report.
 // Nothing about the signature or the certificate chain catches this; only
 // looking at the bit does.
 const policyDebugBit = 1 << 19
 
-// signerNone is SIGNER_INFO.SigningKey == 7 (`NoneReportSigner`): the report is
-// not signed at all. Reachable from the host via SNP_SET_CONFIG.
+// signerNone is SIGNING_KEY == 7, None (ABI 1.54 table 21, 48h bits 4:2): the
+// report is not signed at all. Reachable from the host via SNP_SET_CONFIG.
 const signerNone = 7
 
 // ParsedReport is the fields of an attestation report that a caller acts on.

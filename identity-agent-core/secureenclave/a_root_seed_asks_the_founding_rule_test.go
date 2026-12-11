@@ -93,9 +93,24 @@ func fakeMachine(t *testing.T, mountinfo string, uuids map[string]string) {
 			t.Fatal(err)
 		}
 	}
-	pm, ps := mountInfoPath, sysfsRoot
+	pm, ps, pr := mountInfoPath, sysfsRoot, sealedVolumeRecordPath
 	mountInfoPath, sysfsRoot = mi, sys
-	t.Cleanup(func() { mountInfoPath, sysfsRoot = pm, ps })
+	// The volume command's record: the mapping at 253:0, as it was opened.
+	sealedVolumeRecordPath = filepath.Join(root, "sealed-volume")
+	if u, ok := uuids["253:0"]; ok {
+		if err := os.WriteFile(sealedVolumeRecordPath, []byte("253:0 "+u+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { mountInfoPath, sysfsRoot, sealedVolumeRecordPath = pm, ps, pr })
+}
+
+// recordMapping replaces the volume command's record.
+func recordMapping(t *testing.T, line string) {
+	t.Helper()
+	if err := os.WriteFile(sealedVolumeRecordPath, []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 const rootOnly = "20 1 254:0 / / rw,relatime shared:1 - ext4 /dev/vda1 rw\n"
@@ -107,17 +122,23 @@ func TestTheDataDirectoryMustBeOnAnEncryptedVolume(t *testing.T) {
 	cases := map[string]struct {
 		mountinfo string
 		uuids     map[string]string
+		record    string
 		wantErr   string
 	}{
-		"mounted on a dm-crypt volume":   {withVolume, map[string]string{"253:0": "CRYPT-LUKS2-abc-tenant-data"}, ""},
-		"plain dm-crypt":                 {withVolume, map[string]string{"253:0": "CRYPT-PLAIN-tenant-data"}, ""},
-		"volume missing: root fs":        {rootOnly, nil, "not a device-mapper volume"},
-		"on device-mapper but not crypt": {withVolume, map[string]string{"253:0": "LVM-xyz"}, "not an encrypted volume"},
-		"no mount table":                 {"", nil, "not on any mount"},
+		"mounted on the volume opened this boot": {withVolume, map[string]string{"253:0": "CRYPT-LUKS2-abc-tenant-data"}, "", ""},
+		"volume missing: root fs":                {rootOnly, nil, "", "not a device-mapper volume"},
+		"on device-mapper but not crypt":         {withVolume, map[string]string{"253:0": "LVM-xyz"}, "", "not an encrypted volume"},
+		"no mount table":                         {"", nil, "", "not on any mount"},
+		"no volume opened this boot":             {withVolume, map[string]string{"253:0": "CRYPT-LUKS2-abc-tenant-data"}, "\n", "not readable"},
+		"another mapping was opened":             {withVolume, map[string]string{"253:0": "CRYPT-LUKS2-abc-tenant-data"}, "253:1 CRYPT-LUKS2-abc-tenant-data\n", "not the volume opened and checked this boot"},
+		"a mapping with another UUID":            {withVolume, map[string]string{"253:0": "CRYPT-LUKS2-abc-tenant-data"}, "253:0 CRYPT-LUKS2-def-tenant-data\n", "not the volume opened and checked this boot"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			fakeMachine(t, c.mountinfo, c.uuids)
+			if c.record != "" {
+				recordMapping(t, c.record)
+			}
 			err := dataDirIsOnADmCryptVolume(dir)
 			if c.wantErr == "" && err != nil {
 				t.Fatalf("want ok, got %v", err)

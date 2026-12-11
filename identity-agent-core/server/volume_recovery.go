@@ -3,6 +3,8 @@ package server
 import (
 	"errors"
 	"fmt"
+	"log"
+
 	"identity-agent-core/childenv"
 	"identity-agent-core/volume"
 	"os"
@@ -87,4 +89,30 @@ func addVolumeRecoveryVia(device string, keysB64 []string) error {
 		return fmt.Errorf("%w (%s)", err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// theOwnersKeepAWayIntoTheVolume gives a sealed machine's volume its owners'
+// recovery slot again when it has none, from the owners' keys this machine
+// seals its backups to.
+//
+// Those keys are this machine's current backup recipients: the owners' keys
+// given at founding, or as later set by a restore or by the organisation's
+// signers, kept inside the sealed volume, so nothing the host supplies
+// chooses who can open it. The slot is
+// lost when a development volume is moved from the key it was made with: its
+// secret is held only by the owners, so it cannot be carried over. Adding it
+// is idempotent (add-owner-recovery leaves a volume that has one alone), so
+// this runs at every start of a machine with a volume and recorded keys, and
+// does nothing anywhere else.
+func (s *CoreServer) theOwnersKeepAWayIntoTheVolume() {
+	if _, err := os.Stat(tenantVolumeDevice); err != nil {
+		return
+	}
+	cfg, err := s.backupService().LoadConfig()
+	if err != nil || len(cfg.SealToPublicKeysB64) == 0 {
+		return
+	}
+	if err := s.addVolumeRecovery(cfg.SealToPublicKeysB64, cfg.SealToOwnerBytesB64); err != nil {
+		log.Printf("[identity-agent-core] the volume has no owners' recovery slot and it could not be added again: %v", err)
+	}
 }

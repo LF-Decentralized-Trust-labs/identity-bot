@@ -13,3 +13,11 @@ func snpAvailable() bool { return false }
 func getSNPReport([]byte) ([]byte, error) {
 	return nil, fmt.Errorf("SEV-SNP attestation is only available inside a Linux SNP guest")
 }
+
+// askFirmwareForKeyHere refuses rather than returning something derived in
+// software. A caller is about to encrypt storage with the key, and a key this
+// process could compute is a key the machine's operator could compute too —
+// which is the one thing the key exists to prevent.
+func askFirmwareForKeyHere(snpKeyRequest) ([]byte, error) {
+	return nil, fmt.Errorf("no SEV-SNP processor on this platform, so no key can be derived that its operator cannot also derive")
+}

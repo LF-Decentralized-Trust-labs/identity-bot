@@ -214,9 +214,10 @@ install -d -m 0700 "$WORK/root/var/lib/identity-agent"
 # keys being written to the plain root filesystem.
 # Encrypting the volume before anything mounts it.
 #
-# The key comes from the processor, derived from this software's measurement,
-# so only this software can open the volume — and the machine's operator cannot
-# ask for it at all. Nothing is stored: the key is asked for again on the next
+# The key comes from the processor, derived from this software's launch
+# measurement and launch policy on this chip's own key (ADR-043 Amendment 2),
+# so only this software, launched this way, can open the volume — and the
+# machine's operator cannot ask for it at all. Nothing is stored: the key is asked for again on the next
 # boot, so there is no wrapped blob for anyone to find or to roll back.
 #
 # What this protects is the disk, at rest and in the operator's hands. It does
@@ -252,13 +253,27 @@ Requires=seal-volume.service
 What=/dev/mapper/tenant-data
 Where=/var/lib/identity-agent
 Type=ext4
-Options=rw,noatime,nofail
+Options=rw,noatime,nodev,nosuid,nofail
 
 [Install]
 WantedBy=multi-user.target
 MOUNT
 ln -sf "/etc/systemd/system/var-lib-identity\\x2dagent.mount" \
   "$WORK/root/etc/systemd/system/multi-user.target.wants/var-lib-identity\\x2dagent.mount"
+
+# No swap, and no partition the host offers is mounted. Keys this software holds
+# live in the guest's memory, and a swap area or an auto-discovered partition is
+# a disk the host supplies, outside the verified root. So the image masks
+# swap.target, through which generated swap units are pulled in, and the generator that
+# discovers partitions by their GPT type (systemd-gpt-auto-generator, which can
+# also enable a swap partition). Both are in the image, so they are measured
+# with it and hold whatever command line a launcher passes; the command line
+# should also carry systemd.swap=0 and systemd.gpt_auto=0 (systemd 252,
+# kernel-command-line(7)). seal-volume refuses to open the data volume while
+# any swap area is active.
+mkdir -p "$WORK/root/etc/systemd/system-generators"
+ln -sf /dev/null "$WORK/root/etc/systemd/system-generators/systemd-gpt-auto-generator"
+ln -sf /dev/null "$WORK/root/etc/systemd/system/swap.target"
 
 # systemd writes in a few places whatever the agent does. On a read-only root
 # these become memory rather than disk: none of it needs to outlive the
@@ -371,8 +386,8 @@ ReadWritePaths=/var/lib/identity-agent
 # it makes fails with "Failed to acquire read lock on device".
 #
 # What that broke: adding the owner's recovery key slot at adoption. The volume
-# stayed encrypted to the launch measurement and to nothing else, so a firmware
-# update that moved the measurement would have locked the instance out of its own
+# stayed encrypted to its launch and to nothing else, so an image or firmware
+# update that changed the key would have locked the instance out of its own
 # disk for good — the exact loss the recovery slot exists to prevent. Adoption
 # still reported success, because this is not fatal to adoption.
 #
@@ -960,7 +975,7 @@ whether the instance is new or has been in use for a year.
 Reproducing that number yourself additionally requires the kernel command line
 the instance was booted with, because the measurement covers it. Publish it
 alongside the measurement; with VERITY=1 it must carry the root hash written
-beside this image.
+beside this image, and it should carry systemd.swap=0 systemd.gpt_auto=0.
 
 Pin the value as the expected measurement. From then on an instance that
 launches anything else fails the comparison, and what to do about that is a

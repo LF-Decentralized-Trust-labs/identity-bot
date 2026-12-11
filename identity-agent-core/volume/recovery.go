@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"os"
 	"os/exec"
 	"strings"
 
@@ -14,17 +15,17 @@ import (
 
 	"identity-agent-core/backup"
 	"identity-agent-core/iacrypto"
-	"identity-agent-core/secureenclave"
+	"identity-agent-core/volume/luks2"
 )
 
 // A way back in when the processor stops handing over the key.
 //
-// The volume opens with a key derived from this software's measurement, which
-// is what keeps the operator out. It is also what makes the volume fragile: the
-// measurement moves whenever the image is rebuilt, and the key the processor
-// derives moves with the firmware level — so an ordinary security patch from
-// the processor's manufacturer, applied by an operator who has done nothing
-// wrong, leaves every volume on the machine unopenable.
+// The volume opens with a key derived from this software's launch measurement
+// and launch policy, which is what keeps the operator out. It is also what
+// makes the volume fragile: the measurement moves whenever the image is
+// rebuilt, and a change to how the processor derives the key — a firmware
+// update applied by an operator who has done nothing wrong — can leave every
+// volume on the machine unopenable.
 //
 // Without a second way in, that is not an outage. It is permanent data loss on
 // a maintenance event nobody chose.
@@ -38,11 +39,12 @@ import (
 // area, because it is needed precisely when the encrypted area cannot be
 // opened. Storing it inside would be a key locked in the box it opens.
 
-// recoveryTokenType marks the header entry as ours. Every entry carries 32
-// bytes (ADR-089 Amendment 1): the owner identity's own, from which the
+// recoveryTokenType marks the header entry as ours; the header check accepts
+// this one token and no other (luks2.RecoveryTokenType). Every entry carries
+// 32 bytes (ADR-089 Amendment 1): the owner identity's own, from which the
 // owner's words make its key, or, for a key given without them and for
 // padding, random ones, so the entries stay alike.
-const recoveryTokenType = "identity-agent-owner-recovery-v2"
+const recoveryTokenType = luks2.RecoveryTokenType
 
 // OwnerArg is one owner as add-owner-recovery takes it: the seal key in
 // base64, and where its owner identity has bytes, a colon and those bytes in
@@ -148,7 +150,7 @@ func addOwnerRecovery(device string, sealPublicKeysB64 []string, currentKey []by
 
 	slot := ownerRecoverySlot{
 		Type:     recoveryTokenType,
-		Keyslots: []string{"1"},
+		Keyslots: []string{luks2.RecoverySlot},
 	}
 	for i, arg := range sealPublicKeysB64 {
 		pubB64, b, err := readOwnerArg(arg)
@@ -181,26 +183,72 @@ func addOwnerRecovery(device string, sealPublicKeysB64 []string, currentKey []by
 		return err
 	}
 
-	// The slot is added using the key that already opens the volume, which is
-	// the only key this instance has. Adding it before sealing would leave a
-	// volume with a slot nobody can reach if the sealing then failed.
-	if err := addKeySlot(device, currentKey, secret); err != nil {
-		return err
-	}
-
 	body, err := json.Marshal(slot)
 	if err != nil {
 		return fmt.Errorf("could not encode the recovery record: %w", err)
 	}
-	if err := importToken(device, body); err != nil {
-		// The slot exists and its secret is sealed, but nothing records how to
-		// find it — which is the same as having no way back in, and worse
-		// because it looks like there is one. Removed rather than left.
-		_ = removeKeySlot(device, currentKey, secret)
-		return fmt.Errorf("could not record how to use the recovery slot, so it was removed "+
-			"rather than left looking usable: %w", err)
+
+	// From a checked copy of the header, never from the device: the launch
+	// slot is unwrapped here to the volume key, the recovery slot and its
+	// record are added to that copy, the result is checked again, and only
+	// then is it written to the device. A copy that fails at any step is
+	// discarded and the device is left as it was.
+	hdr, err := readCheckedHeader(device)
+	if err != nil {
+		return err
 	}
-	return nil
+	if hdr.HasRecovery() {
+		return nil
+	}
+	volumeKey, err := luks2.Unwrap(hdr, luks2.LaunchSlot, currentKey)
+	if err != nil {
+		return fmt.Errorf("the volume's launch slot does not open with this launch's key: %w", err)
+	}
+	defer zero(volumeKey)
+
+	updated, err := addRecoveryToCopy(hdr.Region, volumeKey, secret, body)
+	if err != nil {
+		return err
+	}
+	checked, err := luks2.Check(updated)
+	if err != nil {
+		return fmt.Errorf("the header with the recovery slot did not pass the check, so it was not written: %w", err)
+	}
+	for _, s := range []struct {
+		slot string
+		key  []byte
+	}{{luks2.LaunchSlot, currentKey}, {luks2.RecoverySlot, secret}} {
+		got, err := luks2.Unwrap(checked, s.slot, s.key)
+		if err != nil || !bytes.Equal(got, volumeKey) {
+			return fmt.Errorf("keyslot %s of the header with the recovery slot does not give the volume key, so it was not written", s.slot)
+		}
+		zero(got)
+	}
+	return writeBackHeader(device, updated)
+}
+
+// addRecoveryToCopy adds the recovery slot, holding volumeKey under secret,
+// and the recovery record to a copy of the header region in memory, with
+// cryptsetup (luks2.AddKeyArgs), and returns the copy. A test in this package
+// stands another in its place.
+var addRecoveryToCopy = func(region, volumeKey, secret, record []byte) ([]byte, error) {
+	var updated []byte
+	err := withHeaderCopy(region, func(header string) error {
+		if err := runWithKeys([][]byte{volumeKey, secret}, "cryptsetup",
+			luks2.AddKeyArgs(header, "/dev/fd/3", "/dev/fd/4")...); err != nil {
+			return fmt.Errorf("could not add the recovery slot: %w", err)
+		}
+		cmd := exec.Command("cryptsetup", "token", "import", "--token-id", "0", header)
+		cmd.Stdin = bytes.NewReader(record)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("could not write the recovery record into the header: %w (%s)",
+				err, strings.TrimSpace(string(out)))
+		}
+		b, err := os.ReadFile(header)
+		updated = b
+		return err
+	})
+	return updated, err
 }
 
 // padOwners brings the entry count up to a multiple of recoveryPadTo and
@@ -271,9 +319,9 @@ func padOwners(slot *ownerRecoverySlot) error {
 
 // HasOwnerRecovery reports whether this volume carries an owner's way back in.
 //
-// Exported because the agent needs to tell its owner. A volume encrypted to a
-// launch measurement and nothing else is one firmware update from being
-// unopenable, and that is a fact its owner is entitled to see before it
+// Exported because the Identity Agent needs to tell its owner. A volume
+// encrypted to its launch and nothing else is one image or firmware update from
+// being unopenable, and that is a fact its owner is entitled to see before it
 // happens rather than after.
 func HasOwnerRecovery(device string) (bool, error) { return hasOwnerRecovery(device) }
 
@@ -282,77 +330,11 @@ func HasOwnerRecovery(device string) (bool, error) { return hasOwnerRecovery(dev
 // Checked before adding one, because adding a second would consume a key slot
 // on every adoption attempt and leave secrets nobody holds.
 func hasOwnerRecovery(device string) (bool, error) {
-	// Stderr is captured, not discarded. cryptsetup says what went wrong there
-	// and reports only a number through the exit status, so Output() — which
-	// keeps stdout and drops stderr — turns every failure here into "exit
-	// status 5" and leaves whoever reads the log with a number to search for.
-	// This is the one command in the recovery path that was written that way,
-	// and it is the one that has been failing.
-	cmd := exec.Command("cryptsetup", "luksDump", "--dump-json-metadata", device)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	hdr, err := readCheckedHeader(device)
 	if err != nil {
-		detail := strings.TrimSpace(stderr.String())
-		if detail == "" {
-			detail = "and said nothing about why"
-		}
-		return false, fmt.Errorf("could not read the volume's header at %s: %w: %s",
-			device, err, detail)
+		return false, err
 	}
-	var meta struct {
-		Tokens map[string]struct {
-			Type string `json:"type"`
-		} `json:"tokens"`
-	}
-	if err := json.Unmarshal(out, &meta); err != nil {
-		return false, fmt.Errorf("the volume's header could not be read as JSON: %w", err)
-	}
-	for _, t := range meta.Tokens {
-		if t.Type == recoveryTokenType {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-func addKeySlot(device string, existing, added []byte) error {
-	// Same pinned derivation as the format, for the same reasons — and here it
-	// is not a preference. Left to benchmark itself this is the call the
-	// out-of-memory killer stopped, which is how a volume ended up with no way
-	// back in while adoption reported success.
-	cmd := exec.Command("cryptsetup", "luksAddKey", "--batch-mode",
-		"--pbkdf", pbkdfAlgorithm, "--pbkdf-memory", pbkdfMemoryKB,
-		"--key-file", "-", "--keyfile-size", fmt.Sprint(len(existing)),
-		device, "/dev/stdin")
-	// Both keys go in on the same pipe: the one that proves we may add a slot,
-	// then the one being added. Neither is ever an argument, which every
-	// process on the machine could read.
-	cmd.Stdin = strings.NewReader(string(existing) + string(added))
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("could not add the recovery slot: %w (%s)", err, strings.TrimSpace(string(out)))
-	}
-	return nil
-}
-
-func removeKeySlot(device string, existing, remove []byte) error {
-	cmd := exec.Command("cryptsetup", "luksRemoveKey", "--batch-mode", device, "/dev/stdin")
-	cmd.Stdin = strings.NewReader(string(remove))
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("could not remove the recovery slot: %w (%s)", err, strings.TrimSpace(string(out)))
-	}
-	_ = existing
-	return nil
-}
-
-func importToken(device string, body []byte) error {
-	cmd := exec.Command("cryptsetup", "token", "import", device)
-	cmd.Stdin = strings.NewReader(string(body))
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("could not write the recovery record into the volume header: %w (%s)",
-			err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	return hdr.HasRecovery(), nil
 }
 
 // addOwnerRecoveryCommand is the operator-facing entry point.
@@ -368,6 +350,19 @@ func addOwnerRecoveryCommand(args []string) error {
 	}
 	device := args[0]
 
+	// Nothing is derived while a swap area is active.
+	if err := noSwapIsActive(); err != nil {
+		return err
+	}
+
+	// One change to the header at a time: the Identity Agent asks for this at
+	// adoption, at a restore and at every start.
+	unlock, err := lockDevice(device)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
 	already, err := hasOwnerRecovery(device)
 	if err != nil {
 		return err
@@ -378,7 +373,7 @@ func addOwnerRecoveryCommand(args []string) error {
 		return nil
 	}
 
-	key, err := secureenclave.DeriveKey("tenant-data-volume-v1")
+	key, err := launchKey()
 	if err != nil {
 		return fmt.Errorf("could not derive this volume's current key, so no recovery slot "+
 			"can be added to it: %w", err)

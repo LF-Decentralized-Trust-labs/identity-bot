@@ -89,6 +89,14 @@ data directory is on an encrypted device. **An image booted without a second
 disk comes up but does not start the agent.** This applies to the default
 (`VERITY=0`) image too, which used to boot from its own writable root.
 
+### No swap, and no other partition is mounted
+
+The image masks `swap.target` and systemd's GPT partition discovery
+(`systemd-gpt-auto-generator`), mounts the data volume `nodev,nosuid`, and
+`seal-volume` refuses to open the volume while any swap area is active. The
+command line an instance is booted with should also carry `systemd.swap=0
+systemd.gpt_auto=0`.
+
 ### The command line is part of the measurement
 
 Because the measurement covers the kernel command line, reproducing the image
@@ -97,6 +105,36 @@ instance was booted with, including the `verity.roothash=` and
 `verity.hashoffset=` values above. Whoever publishes a measurement publishes
 that command line with it. This script does not construct one — it produces the
 image and the values that go into it, and what boots them is outside it.
+
+### What the data volume's key is bound to
+
+The key that opens the second disk is asked of the processor at every boot and
+never stored. It is bound to the launch measurement and the guest policy, on
+the processor's own chip key (`identity-agent-core/secureenclave/snp_guest_messages.go`
+states each input and why, and ADR-043 Amendment 2 its limits). So the same
+image opens its volume only when it is launched the same way on the same
+processor: with the same command line, the same policy, the same host data and
+the same ID block, or none. The key can also change with the platform's firmware
+level. The data device is checked before it is used: its volume header must
+have exactly the shape this software formats, or the device is neither opened
+nor formatted. A launch whose key differs is refused at `seal-volume` with its
+data untouched; the identity on it is then reached by restoring it onto a new machine
+from its backup, and the volume also carries its owners' recovery slot where one
+was added.
+
+To see what the processor derives on a given machine, a probe is built as a
+test binary and run inside a guest. It prints digests of the keys under several
+selections and never a key:
+
+```sh
+cd identity-agent-core
+GOOS=linux GOARCH=amd64 go test -c -tags snphardware -o snp-key-probe ./secureenclave
+# copy snp-key-probe into the guest, then:
+sudo ./snp-key-probe -test.run TestFirmwareKeySelectionsOnThisProcessor -test.v
+```
+
+Its header (`secureenclave/snp_key_hardware_probe_test.go`) says which launches
+to compare. It is not part of any image this script builds.
 
 ## Getting the launch measurement itself
 
