@@ -1435,19 +1435,44 @@ Once the content key is held:
 9. the signature checks against the key state in force at that place
    (`identity_signature_invalid`, or `not_the_machines_key` for a key at another index);
 10. the secret that restores makes the key that signed (`seed_does_not_make_this_key`): the
-    recovery words' seed on a person's device, the archive's root seed on a machine.
+    recovery words' seed on a person's device, the archive's root seed on a machine. On a
+    person's device the archive must also carry its root seed, and it must be the one the words
+    make (decision 5).
 
 A restore by the recovery words makes all ten. A restore by an owner's approval makes the same
 checks with the same functions; its key log is the archive's own joined to the one the identity's
 witnesses hold, and an archive with no signature keeps the code its contract already gave it there
 (`archive_not_eligible`).
 
-**5. A key rotated away since still signed what it signed.** The signature is checked against the
-keys in force at the archive's place, never the newest. Whether an older archive may still be
-restored is the rule ADR-061 section 10 already has: every key change after it must be the seed's
-own. A person's are, and the restore says how many came after. A machine replaced by a restore got
-its key through a salt the old machine cannot make (Amendment 12), so its earlier archives are
-refused `keys_moved_since_this_backup`.
+**5. A key rotated away since still signed what it signed, and signs nothing new a restore
+takes.** The signature is checked against the keys in force at the archive's place, never the
+newest. Whether an older archive may still be restored is the rule ADR-061 section 10 already has:
+every key change after it must be the seed's own. A person's are, and the restore says how many
+came after. A machine replaced by a restore got its key through a salt the old machine cannot make
+(Amendment 12), so its earlier archives are refused `keys_moved_since_this_backup`.
+
+The signature alone does not stop a key that was rotated away from signing a new archive.
+Somebody who kept a person's generation-g private key, and not the root seed, after the person
+rotated to g+1 can write contents of their choosing, carry the key log cut off where g was in
+force, sign at its tip with g, backdate it, and seal it to the person's public sealing key. The
+words open it, the log verifies, the signature checks at its place, the words' seed makes key g,
+and the witnessed log's later rotations are the seed's own. So **on a person's device a restore
+also requires the archive to carry its root seed, and that seed to be the one the words make**,
+and refuses one that carries none with `seed_does_not_make_this_key`. Every archive a person's
+device writes already carries it: the device holds the seed whenever it holds an identity, and a
+backup that cannot read the seed is not made. The holder of a rotated-away key does not have it.
+On a machine the archive's root seed is already what must make the signing key.
+
+Two other ways were weighed.
+
+- *Require the signing key to be the key in force at the tip of the witnessed log.* It closes
+  the same hole, but it also refuses every genuine archive made before a rotation, and the
+  person cannot tell a forged one from a genuine one. Telling them to "pick an older archive
+  knowingly" is the choice the forgery relies on. A person who rotated and lost the device
+  before the next backup would have no archive that restores.
+- *Anchor each archive's digest in the key log.* That proves an archive existed while its key
+  was in force, and it is not built (see the limits). Requiring the root seed closes this hole
+  now, needs no change to the format, and keeps every genuine older archive restorable.
 
 **6. The writer's marks are removed.** Nothing writes `written_by`, `writer_key_b64` or
 `auth_tag_b64`, and nothing checks them. The mark keyed from the recovery words, the machine's

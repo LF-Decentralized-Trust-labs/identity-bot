@@ -389,6 +389,11 @@ func archiveSplitAcross(t *testing.T, dir string, st store.Store,
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The test store keeps no root seed of its own, and a person's device
+	// carries the one its words make in every archive (backup's collector).
+	seed := theTestPhraseSeed(t)
+	bundle.Sections["root_seed"] = seed
+	bundle.Ordered = append(bundle.Ordered, backup.PayloadSection{Name: "root_seed", Data: seed})
 	res, err := c.CreateArchive(opts, backup.ExportRequest{
 		Mnemonic:         testPhrase,
 		Tiers:            opts.Tiers,
@@ -698,17 +703,21 @@ func TestTheServiceSaysSharesAreNeededRatherThanFailing(t *testing.T) {
 	}
 }
 
-// An archive somebody else wrote is refused, and the machine's own is not.
+// The archive opener refuses two archives somebody else wrote that name an
+// owner's machine, and opens the machine's own, on a device with no record of
+// which machines the owner has: one nobody signed, and one signed by another
+// identity's key that names the owner's machine and carries the signer's own
+// key log. Sealing needs only a public key, so anybody can write an archive
+// addressed to an owner; what they cannot do is sign as the identity, since
+// its key log vouches for its key and the archive carries that log.
 //
-// This is the whole point of an identity signing its backups. Sealing needs
-// only a public key, so anybody can write an archive addressed to an owner,
-// and restoring it writes their files, contacts and credentials into the
-// Identity Agent. The realistic route is whoever controls a destination
-// swapping one archive for another.
-//
-// What somebody else cannot do is sign as the identity: its key log vouches
-// for its key, and the archive carries that log. So no record of which
-// machines an owner has is needed to tell the two apart.
+// This calls the library, and covers those two mismatched archives only. A
+// stranger's own archive, signed and self-consistent and sealed to somebody
+// else, opens here and is refused by the restore's own check of the seed,
+// through the route a client uses (the server's
+// TestAStrangersOwnArchiveSealedToThePersonIsRefusedAtTheStart), as is one
+// signed by a key the identity rotated away
+// (TestAnArchiveSignedByAKeyRotatedAwayIsRefusedAtTheStart).
 func TestAnArchiveFromSomebodyElsesMachineIsRefused(t *testing.T) {
 	ownerSeed, err := backup.MnemonicToBIP39Seed(testPhrase, "")
 	if err != nil {

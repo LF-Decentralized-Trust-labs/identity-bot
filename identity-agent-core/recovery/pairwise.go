@@ -184,9 +184,10 @@ func (e *ErrOwnKeyNotReproduced) Unwrap() []error {
 // events are kept without their signed bytes, is refused: none is taken for
 // "nothing to check". An identity whose keys were handed to its
 // owners is held to what its log proves of that, and is never accepted on a
-// person's device. And on a person's device the archive's root seed is the
-// one the recovery words produce: an archive that carries any other seed is
-// not a person's own identity.
+// person's device. And on a person's device the archive carries its root
+// seed and it is the one the recovery words produce: an archive that carries
+// any other seed is not a person's own identity, and one that carries none
+// was not written by the seed's holder.
 //
 // databaseHolds is the identifier of the identity record the archive's own
 // database carries, or empty. An archive that names no identity while its
@@ -208,7 +209,21 @@ func VerifyOwnKeyLog(p *RestoredPayload, kind devicekind.Kind, databaseHolds str
 	}
 	seed := p.rootSeed()
 	if kind == devicekind.PersonsDevice {
-		if seed != nil && !p.TheWordsReproduceItsRootSeed() {
+		// A person's archive carries its root seed, and it is the one the
+		// words make: a person's device holds the seed whenever it holds an
+		// identity, and its backup carries the seed or is not made. Requiring
+		// it is what makes the archive's signature mean its holder wrote it.
+		// The signature alone shows a key of the identity signed, and a key
+		// rotated away is still in the log: somebody who kept one could sign
+		// new contents at the place it was in force, carrying the log cut off
+		// there. The root seed is what they do not hold (ADR-029 Amendment
+		// 14, decision 5).
+		switch {
+		case seed == nil:
+			return &ErrOwnKeyNotReproduced{AID: aid, Why: "the archive does not carry its root seed, " +
+				"as every archive a person's device writes does, so nothing shows it was written by the " +
+				"holder of the recovery words rather than by somebody holding one of the identity's keys"}
+		case !p.TheWordsReproduceItsRootSeed():
 			return &ErrOwnKeyNotReproduced{AID: aid, Why: "the root seed the archive carries is not the one " +
 				"the recovery words produce, as a person's own identity's is"}
 		}
@@ -236,6 +251,11 @@ func VerifyOwnKeyLog(p *RestoredPayload, kind devicekind.Kind, databaseHolds str
 	}
 	// The key that signed the archive is the key the seed was just shown to
 	// make: the archive was made by whoever holds the secret it restores.
+	// backup.OpenSigned already holds the signing key to the key in force at
+	// the tip of the log the archive carries, which is the log the proof
+	// reads, so this is reached only where the two readings of that log
+	// differ; it is kept so that the claim above rests on a comparison here
+	// and not on how another package reads the log.
 	if p.signedBy != "" && p.signedBy != proof.PublicKey() {
 		return &ErrOwnKeyNotReproduced{AID: aid, Why: "the key that signed the archive is not the key its root seed makes"}
 	}

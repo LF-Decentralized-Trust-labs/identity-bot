@@ -54,7 +54,11 @@ package backup
 //
 // The key state at the archive's place is used, never the newest: a key that
 // was rotated away afterwards still signed what it signed, and history in a
-// key log does not change.
+// key log does not change. That is also why the signature alone does not stop
+// whoever kept a rotated-away key from signing new contents at the place it
+// was in force, carrying the log cut off there: on a person's device the
+// restorer's own check asks for the root seed the words make, which such a
+// holder does not have (recovery.VerifyOwnKeyLog).
 
 import (
 	"crypto/hmac"

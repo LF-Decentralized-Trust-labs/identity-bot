@@ -150,7 +150,22 @@ func buildTestArchiveWith(t *testing.T, mnemonic string,
 		bundle.Sections["kel_events"] = eventsJSON
 		bundle.Ordered = append(bundle.Ordered, backup.PayloadSection{Name: "kel_events", Data: eventsJSON})
 	}
+	// A person's device carries the root seed its words make in every
+	// archive it writes (backup's collector); a test that gives its own
+	// seed, or none, says so in extra.
+	if _, given := extra["root_seed"]; !given {
+		wordsSeed, err := backup.MnemonicToBIP39Seed(mnemonic, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		bundle.Sections["root_seed"] = wordsSeed
+		bundle.Ordered = append(bundle.Ordered, backup.PayloadSection{Name: "root_seed", Data: wordsSeed})
+	}
 	for k, v := range extra {
+		if v == nil {
+			delete(bundle.Sections, k)
+			continue
+		}
 		bundle.Sections[k] = v
 		bundle.Ordered = append(bundle.Ordered, backup.PayloadSection{Name: k, Data: v})
 	}

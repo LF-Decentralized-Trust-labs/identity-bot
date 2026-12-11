@@ -125,13 +125,20 @@ func restoredByItsOwnerOnto(t *testing.T, source *CoreServer, m *foundingMachine
 // identity founded from it.
 func aPersonsOwnIdentity(t *testing.T) *CoreServer {
 	t.Helper()
+	return aPersonsOwnIdentityFrom(t, sealTestMnemonic)
+}
+
+// aPersonsOwnIdentityFrom is aPersonsOwnIdentity for the person whose
+// recovery words are mnemonic.
+func aPersonsOwnIdentityFrom(t *testing.T, mnemonic string) *CoreServer {
+	t.Helper()
 	s := aCoreThatHoldsItsKey(t)
 	s.kind = devicekind.PersonsDevice
 	// The root-seed route asks this machine's own key protection, which a
 	// test cannot rely on: a container reports hardware it cannot use. It
 	// answers as a machine that can protect the seed.
 	keyProtectionAnswers(t, secureenclave.Capability{Status: secureenclave.Usable, Kind: secureenclave.KindTPM2})
-	phraseSeed, err := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
+	phraseSeed, err := backup.MnemonicToBIP39Seed(mnemonic, "")
 	if err != nil {
 		t.Fatal(err)
 	}
