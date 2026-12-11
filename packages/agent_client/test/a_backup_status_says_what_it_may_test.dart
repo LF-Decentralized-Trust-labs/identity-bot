@@ -41,6 +41,24 @@ void main() {
     expect(s.verifiedByAnOwner, isFalse);
   });
 
+  test(
+      'a status says when no backup is written because it could not be '
+      'signed as its identity', () {
+    final s = BackupStatus.fromJson({
+      'enabled': true,
+      'health': 'red',
+      'not_backed_up': {
+        'code': BackupImpossible.cannotSignAsTheIdentity,
+        'reason': 'this Identity Agent does not hold its identity\'s own key '
+            'in the key state in force, so it cannot sign a backup as its '
+            'identity',
+      },
+    });
+    expect(s.notBackedUp?.code, 'cannot_sign_as_the_identity');
+    expect(s.notBackedUp?.reason, contains('cannot sign a backup'));
+    expect(s.verifiedByAnOwner, isFalse);
+  });
+
   test('a status that says nothing of it means backups are written', () {
     final s = BackupStatus.fromJson({'enabled': true, 'health': 'green'});
     expect(s.notBackedUp, isNull);

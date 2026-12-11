@@ -221,7 +221,9 @@ class BackupStatus {
   /// makes its identity's key. The code is `nothing_else_could_open_it`, or
   /// `words_from_an_earlier_version` on a person's device whose seed an
   /// earlier version was handed and whose 24 words have not been held there
-  /// since; the reason is the core's own sentence. Null where it writes
+  /// since, or `cannot_sign_as_the_identity` where the Identity Agent does
+  /// not hold its identity's own key and so cannot sign a backup, which no
+  /// restore would take unsigned; the reason is the core's own sentence. Null where it writes
   /// backups. A screen shows this as "not backed up", with the reason.
   final ({String code, String reason})? notBackedUp;
 
@@ -595,11 +597,14 @@ class BackupService {
     );
     // No copy is written that nothing but the device it is on could open
     // (`nothing_else_could_open_it`): nothing was attempted, and asking again
-    // changes nothing. The person is shown the core's reason.
+    // changes nothing. The same holds for a copy the Identity Agent cannot
+    // sign as its identity (`cannot_sign_as_the_identity`): no restore takes
+    // an unsigned one. The person is shown the core's reason.
     final code = _codeOf(resp.body);
     if (resp.statusCode == 409 &&
         (code == BackupImpossible.nothingElseCouldOpenIt ||
-            code == BackupImpossible.wordsFromAnEarlierVersion)) {
+            code == BackupImpossible.wordsFromAnEarlierVersion ||
+            code == BackupImpossible.cannotSignAsTheIdentity)) {
       throw BackupImpossible(_reasonOf(resp.body), code: code);
     }
     if (resp.statusCode != 200) {
@@ -878,6 +883,12 @@ class BackupImpossible implements Exception {
   /// open nothing this version writes. Holding the 24 words that make the
   /// seed once lets it back up again.
   static const wordsFromAnEarlierVersion = 'words_from_an_earlier_version';
+
+  /// The code of a backup that is not written because this Identity Agent
+  /// does not hold its identity's own key in the key state in force, so it
+  /// cannot sign the backup as its identity, and every restore refuses a
+  /// backup that is not signed.
+  static const cannotSignAsTheIdentity = 'cannot_sign_as_the_identity';
   BackupImpossible(this.reason, {this.code});
   @override
   String toString() => reason;
