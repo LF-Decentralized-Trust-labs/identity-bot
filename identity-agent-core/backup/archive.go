@@ -56,9 +56,14 @@ type ExportResult struct {
 	SnapshotType string
 
 	// VerifiedAtCreation says the finished bytes carry their identity's
-	// signature, checked as a restore checks it, and were decrypted with the
-	// content key, before it was wiped, and held what was collected. Set only
-	// for an archive whose every slot is sealed to an owner.
+	// signature, and were decrypted with the content key, before it was
+	// wiped, and held what was collected. The signature is checked as a
+	// restore checks it (the header, the ciphertext's digest, the content
+	// key's commitment, and the signature at the header's place) against the
+	// key log this Identity Agent holds, not the one the archive carries: the
+	// check that the carried log verifies from its founding as the identity's
+	// (TheLogCarried) is made by a restore and not here. Set only for an
+	// archive whose every slot is sealed to an owner.
 	VerifiedAtCreation bool
 
 	// VerifiedBy says how VerifiedAt was earned (VerifiedByThisDeviceKey or

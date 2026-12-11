@@ -191,7 +191,9 @@ type atCreation struct {
 //   - where it was signed, its identity's signature checks the way a restore
 //     checks it (checkTheIdentitySigned): the header in its one form, the
 //     ciphertext's digest, the content key's commitment, and the signature
-//     against the key state at the header's place;
+//     against the key state at the header's place, read from the key log
+//     this Identity Agent holds. Whether the log the archive carries verifies
+//     from its founding (TheLogCarried) is a restore's check, not this one;
 //   - and, for an archive whose every slot is sealed to an owner, which
 //     nothing here can reopen: for a split archive, the envelope opens under
 //     the first factor, validates, and every subset wrap gives back the
