@@ -96,8 +96,10 @@ func ask(t *testing.T, g *guard, name string) {
 // while a public name, or a suffix the resolver never added, still counts.
 func TestAReservedNameExtendedByTheSearchDomainStaysLocal(t *testing.T) {
 	g := &guard{seen: map[string]bool{}}
+	g.learning = true
 	ask(t, g, probeName)
 	ask(t, g, probeName+".local")
+	g.learning = false
 	for _, name := range []string{"w0.test.local", "portal.example.local", "example.invalid.local", "a.localhost.local"} {
 		ask(t, g, name)
 	}
@@ -110,5 +112,16 @@ func TestAReservedNameExtendedByTheSearchDomainStaysLocal(t *testing.T) {
 		if !g.seen[want] {
 			t.Errorf("not recorded: %s (recorded %v)", want, g.seen)
 		}
+	}
+}
+
+// Only the probe at start teaches a suffix. A test that later asks the probe
+// name with a public domain added must not make that domain count as local.
+func TestTheProbeAskedLaterTeachesNothing(t *testing.T) {
+	g := &guard{seen: map[string]bool{}}
+	ask(t, g, probeName+".com")
+	ask(t, g, "x.test.com")
+	if !g.seen["a lookup of the name x.test.com"] {
+		t.Fatalf("x.test.com not recorded after a late probe of .com (recorded %v)", g.seen)
 	}
 }

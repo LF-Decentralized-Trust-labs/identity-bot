@@ -18,6 +18,9 @@
 // local or reserved name extended by one of them as the name it was. Where the
 // resolver adds no suffix (Windows, most Linux machines) it learns none.
 // Limit: a search list changed while the tests run is not learned again.
+// Limit: where the search domain is itself public, a test that asks a reserved
+// name with that domain added is not recorded; it is still answered "no such
+// name", so nothing is sent.
 package nopublicnet
 
 import (
@@ -39,6 +42,9 @@ type guard struct {
 	// suffixes are the search domains the resolver adds to a name, learned
 	// by learnSearchSuffixes.
 	suffixes map[string]bool
+	// learning is true only while learnSearchSuffixes runs, so a later lookup
+	// of the probe name cannot teach a suffix.
+	learning bool
 }
 
 // probeName is looked up once when Guard starts. It is reserved, so it is
@@ -72,6 +78,14 @@ func Guard(code func() int) int {
 // answers only from refuseLookup, so nothing leaves the machine. refuseLookup
 // records each suffix it sees added to the probe.
 func (g *guard) learnSearchSuffixes() {
+	g.mu.Lock()
+	g.learning = true
+	g.mu.Unlock()
+	defer func() {
+		g.mu.Lock()
+		g.learning = false
+		g.mu.Unlock()
+	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_, _ = net.DefaultResolver.LookupHost(ctx, probeName)
@@ -121,7 +135,10 @@ func (g *guard) refuseLookup(_ context.Context, _, _ string) (net.Conn, error) {
 				return
 			}
 			name, qlen := questionName(q)
-			if s, ok := strings.CutPrefix(name, probeName+"."); ok && s != "" {
+			g.mu.Lock()
+			learning := g.learning
+			g.mu.Unlock()
+			if s, ok := strings.CutPrefix(name, probeName+"."); ok && s != "" && learning {
 				g.mu.Lock()
 				if g.suffixes == nil {
 					g.suffixes = map[string]bool{}

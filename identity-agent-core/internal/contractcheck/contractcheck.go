@@ -235,7 +235,7 @@ func IndependentlyWith(t Tester, script, vectors string, modules ...string) {
 	// here rather than failing the script below.
 	for _, m := range modules {
 		if exec.Command(py, "-I", "-c", "import "+m).Run() != nil {
-			Unavailable(t, "the python "+m+" module is not installed (pip install "+m+")")
+			Unavailable(t, "the python "+m+" module cannot be imported by an isolated python3 (-I), which the check runs as: install it for python3 itself (pip install "+m+"), not only for one user or on PYTHONPATH")
 			return
 		}
 	}
