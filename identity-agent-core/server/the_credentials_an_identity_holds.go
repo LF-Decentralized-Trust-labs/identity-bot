@@ -24,6 +24,14 @@ func (s *CoreServer) credentialsHeldBy(holder, schema, issuer string, usableOnly
 // credentialsOfAnyHeldBy is credentialsHeldBy for a credential that has more
 // than one schema version still honoured.
 func (s *CoreServer) credentialsOfAnyHeldBy(holder string, schemaSAIDs []string, issuer string, usableOnly bool) []store.CredentialRecord {
+	out, _ := s.credentialsOfAnyHeldByOrWhyNot(holder, schemaSAIDs, issuer, usableOnly)
+	return out
+}
+
+// credentialsOfAnyHeldByOrWhyNot is credentialsOfAnyHeldBy for a caller that
+// must tell "none are held" from "the credentials could not be read", because
+// it refuses on the second.
+func (s *CoreServer) credentialsOfAnyHeldByOrWhyNot(holder string, schemaSAIDs []string, issuer string, usableOnly bool) ([]store.CredentialRecord, error) {
 	wanted := map[string]bool{}
 	for _, said := range schemaSAIDs {
 		if said != "" {
@@ -31,11 +39,11 @@ func (s *CoreServer) credentialsOfAnyHeldBy(holder string, schemaSAIDs []string,
 		}
 	}
 	if s.DataStore == nil || holder == "" || len(wanted) == 0 {
-		return nil
+		return nil, nil
 	}
 	creds, err := s.DataStore.GetCredentials()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var out []store.CredentialRecord
 	for _, c := range creds {
@@ -53,7 +61,7 @@ func (s *CoreServer) credentialsOfAnyHeldBy(holder string, schemaSAIDs []string,
 	sort.SliceStable(out, func(i, j int) bool {
 		return issuedAt(out[i]).After(issuedAt(out[j]))
 	})
-	return out
+	return out, nil
 }
 
 // grantsHeldBy is the grants this identity issued to one asset, newest first:

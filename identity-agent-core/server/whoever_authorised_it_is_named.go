@@ -57,16 +57,8 @@ func (s *CoreServer) authorityOf(r *http.Request) (coretypes.Authority, func(), 
 	if grant, ok := TheControllerThatAsked(r); ok {
 		s.grantsMu.RLock()
 		release = s.grantsMu.RUnlock
-		current, had, err := s.controllers().Get(grant.ControllerAID)
-		switch {
-		case err != nil:
-			release()
-			return coretypes.Authority{}, func() {}, err
-		case !had:
-			release()
-			return coretypes.Authority{}, func() {}, fmt.Errorf("this machine's grant has been removed")
-		}
-		if err := s.thisMachinesGrantStands(current); err != nil {
+		current, err := s.theStandingGrantOf(grant.ControllerAID, time.Now().UTC())
+		if err != nil {
 			release()
 			return coretypes.Authority{}, func() {}, err
 		}
@@ -102,7 +94,13 @@ func (s *CoreServer) authorityOf(r *http.Request) (coretypes.Authority, func(), 
 // grant: the one check authorityOf applies before a machine's request
 // authorises anything, and what the machine is told about itself
 // (handleWhoThisAgentIs), so it learns it can no longer act before it tries.
+//
+// It is the gate's check (theGrantDoesNotStand) and more: a grant that cannot
+// be shown to stand, as well as one shown not to.
 func (s *CoreServer) thisMachinesGrantStands(current ControllerGrant) error {
+	if err := s.theGrantDoesNotStand(current); err != nil {
+		return err
+	}
 	// A mark that the grant waits for another device is believed only
 	// where the key really is elsewhere.
 	if current.CredentialSAID == "" && (!current.CredentialPending || !s.keyIsElsewhere()) {
@@ -111,10 +109,45 @@ func (s *CoreServer) thisMachinesGrantStands(current ControllerGrant) error {
 	if current.CredentialSAID == "" {
 		return nil
 	}
-	if err := s.grantStillStands(current.CredentialSAID); err != nil {
-		return err
+	// The row was held to its grant by theGrantDoesNotStand.
+	return s.grantStillStands(current.CredentialSAID)
+}
+
+// theStandingGrantOf is a machine's row as it is now, where its grant stands:
+// read again rather than taken from when the request came in, and its expiry
+// checked again, since a borrowed machine's grant may have ended since. Gone,
+// unreadable, expired or not standing refuses. Callers that act on the grant
+// hold grantsMu while they do.
+func (s *CoreServer) theStandingGrantOf(aid string, now time.Time) (ControllerGrant, error) {
+	current, had, err := s.controllers().Get(aid)
+	switch {
+	case err != nil:
+		return ControllerGrant{}, fmt.Errorf("this machine's grant could not be read: %w", err)
+	case !had:
+		return ControllerGrant{}, fmt.Errorf("this machine's grant has been removed")
 	}
-	return s.rowIsItsGrant(current)
+	if live, why := current.Live(now); !live {
+		return ControllerGrant{}, errors.New(why)
+	}
+	if err := s.thisMachinesGrantStands(current); err != nil {
+		return ControllerGrant{}, err
+	}
+	return current, nil
+}
+
+// wasOnceGranted reports whether this Identity Agent ever issued a Controller
+// Grant to the machine, under any schema version still honoured and in any
+// state. A machine once granted whose row names no grant has lost it, and is
+// not taken for one paired before machines were given grants. An error means
+// the credentials could not be read, which the caller refuses on.
+func (s *CoreServer) wasOnceGranted(aid string) (bool, error) {
+	held, err := s.credentialsOfAnyHeldByOrWhyNot(aid, []string{
+		schemas.ControllerGrant.Schema.SAID, schemas.ControllerGrantV11.Schema.SAID,
+	}, "", false)
+	if err != nil {
+		return false, err
+	}
+	return len(held) > 0, nil
 }
 
 // theRequestAsSigned is the string a controller signed for r and its
@@ -963,14 +996,15 @@ func (s *CoreServer) thePersonAsking(r *http.Request) (coretypes.Signer, *corety
 	}
 	// The person is read from the machine's record only where its grant still
 	// stands, by the one check every request it signs is held to
-	// (thisMachinesGrantStands): a grant withdrawn, or a signer or an expiry
-	// written into the file, is refused, not attributed.
-	if current, had, err := s.controllers().Get(grant.ControllerAID); err == nil && had {
-		if err := s.thisMachinesGrantStands(current); err != nil {
-			return coretypes.Signer{}, nil, err
-		}
-		grant = current
+	// (theStandingGrantOf): a grant withdrawn, expired or removed, a record
+	// that cannot be read, or a signer or an expiry written into the file, is
+	// refused, not attributed. Never the grant read when the request came in,
+	// which may no longer be the machine's.
+	current, err := s.theStandingGrantOf(grant.ControllerAID, time.Now().UTC())
+	if err != nil {
+		return coretypes.Signer{}, nil, err
 	}
+	grant = current
 	person, err := s.signerOf(grant)
 	if err != nil {
 		return coretypes.Signer{}, nil, err
