@@ -281,11 +281,10 @@ func theOnlySession(t *testing.T, s *CoreServer) recovery.Session {
 }
 
 // activateAgain is the client's activate call on the session s holds.
-func activateAgain(t *testing.T, s *CoreServer, mnemonic string, writer []byte) *httptest.ResponseRecorder {
+func activateAgain(t *testing.T, s *CoreServer, mnemonic string) *httptest.ResponseRecorder {
 	t.Helper()
 	sess := theOnlySession(t, s)
-	body, _ := json.Marshal(map[string]any{"mnemonic": mnemonic,
-		"expected_writer_key_b64": base64.StdEncoding.EncodeToString(writer)})
+	body, _ := json.Marshal(map[string]any{"mnemonic": mnemonic})
 	w := httptest.NewRecorder()
 	s.buildRouter().ServeHTTP(w, local("POST", "/api/recovery/sessions/"+sess.ID+"/activate", string(body)))
 	return w
@@ -313,7 +312,6 @@ func TestARestoreRotatesOnlyFromTheWitnessedLogAndWaitsForItsReceipts(t *testing
 	front := frontOf(t, bob)
 	person := aPersonWitnessedBy(t, bob)
 	archive := aPersonsArchive(t, person)
-	writer := writerOf(t, person)
 
 	restored := aFreshPersonsDevice(t)
 	pointTheBootstrapPoolAt(t, bob.witnessKey, front.url)
@@ -334,7 +332,7 @@ func TestARestoreRotatesOnlyFromTheWitnessedLogAndWaitsForItsReceipts(t *testing
 
 	restartsItsRecoveryService(restored)
 	front.closed.Store(false)
-	if w := activateAgain(t, restored, sealTestMnemonic, writer); w.Code != http.StatusOK {
+	if w := activateAgain(t, restored, sealTestMnemonic); w.Code != http.StatusOK {
 		t.Fatalf("once the witness takes the rotation the restore does not finish: %d %s", w.Code, w.Body)
 	}
 	if again, _ := restored.DataStore.GetEvents(aid); len(again) != 2 {
@@ -536,7 +534,7 @@ func TestARestoreIsNotFooledByALaggingWitness(t *testing.T) {
 	theStoreIsEmpty(t, restored)
 
 	pointThePoolAt(t, map[*peerAgent]string{bob: frontOf(t, bob).url, carol: frontOf(t, carol).url})
-	if w := activateAgain(t, restored, sealTestMnemonic, writerOf(t, person)); w.Code != http.StatusOK {
+	if w := activateAgain(t, restored, sealTestMnemonic); w.Code != http.StatusOK {
 		t.Fatalf("with both answering the restore does not finish: %d %s", w.Code, w.Body)
 	}
 	if id, _ := restored.DataStore.GetIdentity(); id.KeyGeneration != 2 {
@@ -660,7 +658,6 @@ func TestARestoreWaitsWhileTheWitnessesCannotBeReached(t *testing.T) {
 	bob := startPeer(t, "bob")
 	person := aPersonWitnessedBy(t, bob)
 	archive := aPersonsArchive(t, person)
-	writer := writerOf(t, person)
 
 	restored := aFreshPersonsDevice(t)
 	gone := httptest.NewServer(http.NotFoundHandler())
@@ -673,7 +670,7 @@ func TestARestoreWaitsWhileTheWitnessesCannotBeReached(t *testing.T) {
 	theStoreIsEmpty(t, restored)
 
 	pointTheBootstrapPoolAt(t, bob.witnessKey, frontOf(t, bob).url)
-	if w := activateAgain(t, restored, sealTestMnemonic, writer); w.Code != http.StatusOK {
+	if w := activateAgain(t, restored, sealTestMnemonic); w.Code != http.StatusOK {
 		t.Fatalf("once the witness answers the restore does not finish: %d %s", w.Code, w.Body)
 	}
 	if _, err := secureenclave.LoadRootSeed(restored.DataDir); err != nil {

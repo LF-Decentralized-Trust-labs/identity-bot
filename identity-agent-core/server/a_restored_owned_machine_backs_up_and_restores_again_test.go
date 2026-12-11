@@ -567,7 +567,6 @@ func TestAWrongPhraseRestoresNothingOntoAFreshDevice(t *testing.T) {
 		return local("POST", "/api/backup/trigger", "")
 	}, dest)
 	archive := got[len(got)-1]
-	writer := writerOf(t, person)
 
 	atTheStart := aFreshPersonsDevice(t)
 	w := restoreThrough(t, atTheStart, archive, otherWords)
@@ -579,9 +578,8 @@ func TestAWrongPhraseRestoresNothingOntoAFreshDevice(t *testing.T) {
 	atTheEnd := aFreshPersonsDevice(t)
 	router := atTheEnd.buildRouter()
 	body, _ := json.Marshal(map[string]any{
-		"archive_b64":             base64.StdEncoding.EncodeToString(archive),
-		"mnemonic":                sealTestMnemonic,
-		"expected_writer_key_b64": base64.StdEncoding.EncodeToString(writer),
+		"archive_b64": base64.StdEncoding.EncodeToString(archive),
+		"mnemonic":    sealTestMnemonic,
 	})
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, local("POST", "/api/recovery/start", string(body)))
@@ -592,8 +590,7 @@ func TestAWrongPhraseRestoresNothingOntoAFreshDevice(t *testing.T) {
 	_ = json.Unmarshal(w.Body.Bytes(), &sess)
 	atTheEnd.recoveryService().CancelGate.Now = func() time.Time { return time.Now().Add(96 * time.Hour) }
 	body, _ = json.Marshal(map[string]any{
-		"mnemonic":                otherWords,
-		"expected_writer_key_b64": base64.StdEncoding.EncodeToString(writer),
+		"mnemonic": otherWords,
 	})
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, local("POST", "/api/recovery/sessions/"+sess.ID+"/activate", string(body)))

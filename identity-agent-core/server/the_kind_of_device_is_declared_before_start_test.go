@@ -328,14 +328,13 @@ func TestARestoreIsRefusedOnAKindOfDeviceThatDoesNotTakeItsSeed(t *testing.T) {
 		what    string
 		onto    func(*testing.T) *CoreServer
 		archive []byte
-		writer  []byte
 		code    string
 	}{
-		{"a person's archive onto a machine", aFreshMachine, personsArchive, nil, recovery.CodeTheOwnersApproveThisRestore},
-		{"a person's archive onto a front end", aFreshFrontEnd, personsArchive, nil, recovery.CodeNotOnThisKindOfDevice},
-		{"a machine's archive onto a person's device", aFreshPersonsDevice, machinesArchive, writerOf(t, machine), recovery.CodeTheOwnersApproveThisRestore},
-		{"a machine's archive onto a front end", aFreshFrontEnd, machinesArchive, writerOf(t, machine), recovery.CodeTheOwnersApproveThisRestore},
-		{"the archive of a machine whose log names no owners onto a person's device", aFreshPersonsDevice, unnamedArchive, writerOf(t, unnamed), recovery.CodeTheOwnersApproveThisRestore},
+		{"a person's archive onto a machine", aFreshMachine, personsArchive, recovery.CodeTheOwnersApproveThisRestore},
+		{"a person's archive onto a front end", aFreshFrontEnd, personsArchive, recovery.CodeNotOnThisKindOfDevice},
+		{"a machine's archive onto a person's device", aFreshPersonsDevice, machinesArchive, recovery.CodeTheOwnersApproveThisRestore},
+		{"a machine's archive onto a front end", aFreshFrontEnd, machinesArchive, recovery.CodeTheOwnersApproveThisRestore},
+		{"the archive of a machine whose log names no owners onto a person's device", aFreshPersonsDevice, unnamedArchive, recovery.CodeTheOwnersApproveThisRestore},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			onto := c.onto(t)

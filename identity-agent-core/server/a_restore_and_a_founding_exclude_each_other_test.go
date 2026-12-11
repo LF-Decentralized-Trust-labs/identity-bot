@@ -12,19 +12,19 @@ import (
 	"identity-agent-core/witness"
 )
 
-// anOwnedMachinesArchive is an archive of an owned machine and the key its
-// writer signs with, for a restore onto another machine.
-func anOwnedMachinesArchive(t *testing.T) (archive, writer []byte) {
+// anOwnedMachinesArchive is an archive of an owned machine, for a restore
+// onto another machine.
+func anOwnedMachinesArchive(t *testing.T) []byte {
 	t.Helper()
 	src, ownerSeed := anOwnedMachine(t)
-	return aScheduledArchive(t, src, ownerSeed), writerOf(t, src)
+	return aScheduledArchive(t, src, ownerSeed)
 }
 
 // refusedAndUntouched has a restore run on m and fails the test unless it was
 // refused, saying says, having written nothing: the machine's root seed is
 // still the one its founding derives from, no identity was written, and no
 // recovery session was left.
-func refusedAndUntouched(t *testing.T, m *foundingMachine, archive, writer []byte, says string) {
+func refusedAndUntouched(t *testing.T, m *foundingMachine, archive []byte, says string) {
 	t.Helper()
 	before, _ := secureenclave.LoadRootSeed(m.DataDir)
 	w := restoreThrough(t, m.CoreServer, archive, sealTestMnemonic)
@@ -49,7 +49,7 @@ func refusedAndUntouched(t *testing.T, m *foundingMachine, archive, writer []byt
 // from, so a prepared founding still commits.
 func TestARestoreIsRefusedOnAMachineBeingFounded(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
-	archive, writer := anOwnedMachinesArchive(t)
+	archive := anOwnedMachinesArchive(t)
 
 	t.Run("offered", func(t *testing.T) {
 		aMachineThatMayFound(t)
@@ -57,7 +57,7 @@ func TestARestoreIsRefusedOnAMachineBeingFounded(t *testing.T) {
 		if _, err := boxPairingBegin(m.srv.Client(), m.srv.URL); err != nil {
 			t.Fatal(err)
 		}
-		refusedAndUntouched(t, m, archive, writer, "being founded")
+		refusedAndUntouched(t, m, archive, "being founded")
 	})
 	t.Run("prepared, and it still commits", func(t *testing.T) {
 		aMachineThatMayFound(t)
@@ -69,7 +69,7 @@ func TestARestoreIsRefusedOnAMachineBeingFounded(t *testing.T) {
 		if status != http.StatusOK {
 			t.Fatalf("prepare: %d %s", status, body)
 		}
-		refusedAndUntouched(t, m, archive, writer, "being founded")
+		refusedAndUntouched(t, m, archive, "being founded")
 		if status, body := anchorAndCommit(t, owner, m, c, got); status != http.StatusOK {
 			t.Fatalf("the founding did not commit after the refused restore: %d %s", status, body)
 		}
@@ -80,7 +80,7 @@ func TestARestoreIsRefusedOnAMachineBeingFounded(t *testing.T) {
 		if status, err := boxExpectOwner(m.srv.Client(), m.srv.URL, "provisioned-token", "EACLAIMER"); err != nil {
 			t.Fatalf("expect: %d %v", status, err)
 		}
-		refusedAndUntouched(t, m, archive, writer, "only that identity may found it")
+		refusedAndUntouched(t, m, archive, "only that identity may found it")
 	})
 }
 
@@ -122,7 +122,7 @@ func TestReplacingAMachinesSeedNeverEndsAFoundingUnderWay(t *testing.T) {
 // itself that carries the exclusion across one.
 func TestARestoreIsRefusedOnARestartedMachineBeingFounded(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
-	archive, writer := anOwnedMachinesArchive(t)
+	archive := anOwnedMachinesArchive(t)
 
 	t.Run("offered", func(t *testing.T) {
 		aMachineThatMayFound(t)
@@ -131,7 +131,7 @@ func TestARestoreIsRefusedOnARestartedMachineBeingFounded(t *testing.T) {
 			t.Fatal(err)
 		}
 		m.restart(t)
-		refusedAndUntouched(t, m, archive, writer, "being founded")
+		refusedAndUntouched(t, m, archive, "being founded")
 	})
 	t.Run("prepared, and it still commits", func(t *testing.T) {
 		aMachineThatMayFound(t)
@@ -144,7 +144,7 @@ func TestARestoreIsRefusedOnARestartedMachineBeingFounded(t *testing.T) {
 			t.Fatalf("prepare: %d %s", status, body)
 		}
 		m.restart(t)
-		refusedAndUntouched(t, m, archive, writer, "being founded")
+		refusedAndUntouched(t, m, archive, "being founded")
 		if status, body := anchorAndCommit(t, owner, m, c, got); status != http.StatusOK {
 			t.Fatalf("the founding did not commit after a restart and a refused restore: %d %s", status, body)
 		}
