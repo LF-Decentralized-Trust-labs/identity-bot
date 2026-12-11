@@ -239,7 +239,12 @@ func TestARecoveryWaitingWhenItsDeviceIsUpdatedIsRefusedAtItsEndAndStopsNoStart(
 // shape the release before this one gave it: format version 1 or 2, the
 // writer's name and key in the header, the identity's signature over that
 // header, and then the writer's tag over the whole. The machine signs both
-// with the keys it holds, as it did then.
+// with the keys it holds, as it did then. It is made by this code, so it
+// shows a restore takes that shape through the real routes; that this code
+// still reads what the earlier release itself wrote is shown by the bytes
+// that release made, kept in the backup package's testdata
+// (TestAVersionOneHeaderTheEarlierReleaseWroteIsStillRead,
+// TestAWholeArchiveTheEarlierReleaseWroteIsStillOpenedAndChecked).
 func anArchiveAsTheEarlierReleaseWroteIt(t *testing.T, machine *CoreServer, archive []byte) []byte {
 	t.Helper()
 	arch, err := backup.DecodeArchive(archive)
@@ -284,9 +289,9 @@ func anArchiveAsTheEarlierReleaseWroteIt(t *testing.T, machine *CoreServer, arch
 }
 
 // A machine whose image changes is a new machine, and its identity reaches
-// it by a restore its owner approves. The archive it is restored from was
-// written by the release before this one: version 1 or 2, with a writer's
-// mark, and signed by its identity. The owner's device and the new machine
+// it by a restore its owner approves. The archive it is restored from is in
+// the shape the release before this one wrote (anArchiveAsTheEarlierReleaseWroteIt):
+// version 1 or 2, with a writer's mark, and signed by its identity. The owner's device and the new machine
 // take it by that signature, and check nothing of the mark: with the mark's
 // tag changed the answer is the same.
 func TestAMachineMovedToANewImageIsRestoredFromTheArchiveItsEarlierReleaseWrote(t *testing.T) {

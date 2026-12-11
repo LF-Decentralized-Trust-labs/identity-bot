@@ -24,6 +24,14 @@ const (
 	// realArchiveHeaderPath is the header of an archive the real writer made,
 	// signed by its identity, kept so the canonical-header vectors include one.
 	realArchiveHeaderPath = "testdata/archive-of-identity-real-header.json"
+	// versionOneHeaderPath is the header of an archive the release before
+	// version 3 wrote (version 1, with its writer's mark), signed by
+	// oneKeyLog's identity. It is fixed: nothing here writes it, so it keeps
+	// guarding the reading of an archive an earlier release made.
+	versionOneHeaderPath = "testdata/archive-of-identity-version-1-header.json"
+	// versionOneArchivePath is a whole archive that release wrote, of
+	// oneKeyLog's identity, sealed to mustOwnerPub's owner. Fixed too.
+	versionOneArchivePath = "testdata/archive-of-identity-version-1.iab"
 )
 
 // keyFrom is an Ed25519 key from a published seed: 32 copies of b.
@@ -619,17 +627,22 @@ func computeArchiveVectors() (archiveVectors, error) {
 		name string
 		m    Manifest
 	}{{"complete owners-only header", m}, {"every optional member present, as version 1 wrote them", every}, {"every escaped character", esc}, {"empty lists written []", empty}}
-	if real, err := os.ReadFile(realArchiveHeaderPath); err == nil {
+	for _, real := range []struct{ name, path string }{
+		{"a real archive's header", realArchiveHeaderPath},
+		{"a real archive's header of version 1, as the earlier release wrote it", versionOneHeaderPath},
+	} {
+		raw, err := os.ReadFile(real.path)
+		if err != nil {
+			return v, err
+		}
 		var rm Manifest
-		if err := json.Unmarshal(real, &rm); err != nil {
+		if err := json.Unmarshal(raw, &rm); err != nil {
 			return v, err
 		}
 		cases = append(cases, struct {
 			name string
 			m    Manifest
-		}{"a real archive's header", rm})
-	} else {
-		return v, err
+		}{real.name, rm})
 	}
 	for _, c := range cases {
 		raw, err := json.Marshal(c.m)
