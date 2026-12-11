@@ -10,6 +10,17 @@
 // still cannot find a public address by name. Limit: a client that dials a
 // literal public IP address with its own transport, or a raw net.Dial, is not seen. A test that needs a witness, watcher or other service
 // stands its own on a loopback address (httptest).
+//
+// The resolver may also ask a name with the machine's DNS search domain added
+// (macOS commonly appends "local", so a lookup of w0.test is also asked as
+// w0.test.local). Guard learns those suffixes from the resolver itself, by
+// looking up a reserved probe name and seeing what it is asked, and treats a
+// local or reserved name extended by one of them as the name it was. Where the
+// resolver adds no suffix (Windows, most Linux machines) it learns none.
+// Limit: a search list changed while the tests run is not learned again.
+// Limit: where the search domain is itself public, a test that asks a reserved
+// name with that domain added is not recorded; it is still answered "no such
+// name", so nothing is sent.
 package nopublicnet
 
 import (
@@ -21,13 +32,25 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 )
 
 type guard struct {
 	next http.RoundTripper
 	mu   sync.Mutex
 	seen map[string]bool
+	// suffixes are the search domains the resolver adds to a name, learned
+	// by learnSearchSuffixes.
+	suffixes map[string]bool
+	// learning is true only while learnSearchSuffixes runs, so a later lookup
+	// of the probe name cannot teach a suffix.
+	learning bool
 }
+
+// probeName is looked up once when Guard starts. It is reserved, so it is
+// never public; any longer name the resolver asks for it shows a suffix the
+// resolver adds.
+const probeName = "nopublicnet-search-probe.invalid"
 
 // Guard replaces http.DefaultTransport with one that refuses a non-local
 // destination, and makes a name lookup that needs the network fail. It runs
@@ -36,6 +59,7 @@ func Guard(code func() int) int {
 	g := &guard{next: http.DefaultTransport, seen: map[string]bool{}}
 	http.DefaultTransport = g
 	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: g.refuseLookup}
+	g.learnSearchSuffixes()
 	c := code()
 	// Neither is put back: a goroutine a test left running may still send, and
 	// that send must be refused and recorded too. The process ends after this.
@@ -48,6 +72,39 @@ func Guard(code func() int) int {
 		return 1
 	}
 	return c
+}
+
+// learnSearchSuffixes looks up probeName through the guarded resolver, which
+// answers only from refuseLookup, so nothing leaves the machine. refuseLookup
+// records each suffix it sees added to the probe.
+func (g *guard) learnSearchSuffixes() {
+	g.mu.Lock()
+	g.learning = true
+	g.mu.Unlock()
+	defer func() {
+		g.mu.Lock()
+		g.learning = false
+		g.mu.Unlock()
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _ = net.DefaultResolver.LookupHost(ctx, probeName)
+}
+
+// localOrExtended reports a name that is local or reserved as asked, or is one
+// that is local or reserved with a learned search suffix added to it.
+func (g *guard) localOrExtended(name string) bool {
+	if isLocal(name) || hasReservedLabel(name) {
+		return true
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for s := range g.suffixes {
+		if base, ok := strings.CutSuffix(name, "."+s); ok && base != "" && (isLocal(base) || hasReservedLabel(base)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (g *guard) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -78,7 +135,17 @@ func (g *guard) refuseLookup(_ context.Context, _, _ string) (net.Conn, error) {
 				return
 			}
 			name, qlen := questionName(q)
-			if name != "" && !isLocal(name) && !hasReservedLabel(name) {
+			g.mu.Lock()
+			learning := g.learning
+			g.mu.Unlock()
+			if s, ok := strings.CutPrefix(name, probeName+"."); ok && s != "" && learning {
+				g.mu.Lock()
+				if g.suffixes == nil {
+					g.suffixes = map[string]bool{}
+				}
+				g.suffixes[s] = true
+				g.mu.Unlock()
+			} else if name != "" && !g.localOrExtended(name) {
 				g.mu.Lock()
 				g.seen["a lookup of the name "+name] = true
 				g.mu.Unlock()
