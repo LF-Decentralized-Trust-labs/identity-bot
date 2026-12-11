@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 // DestinationType identifies where archives are pushed.
@@ -511,7 +512,18 @@ func (c *Config) SetSealRecipients(keys, ownerBytes []string) {
 
 // madeBeforeArchivesWereSigned reports whether an archive made at at (RFC
 // 3339) was made before this Identity Agent's archives were signed by its
-// identity, so that no restore takes it.
+// identity, so that no restore takes it. The two are compared as times, not
+// as text: a fraction of a second or an offset other than Z orders wrongly as
+// text. A time that cannot be read counts as before, which costs only a full
+// archive where a delta would have done.
 func (c Config) madeBeforeArchivesWereSigned(at string) bool {
-	return c.ArchivesSignedSince == "" || at < c.ArchivesSignedSince
+	since, err := time.Parse(time.RFC3339, c.ArchivesSignedSince)
+	if err != nil {
+		return true
+	}
+	made, err := time.Parse(time.RFC3339, at)
+	if err != nil {
+		return true
+	}
+	return made.Before(since)
 }
