@@ -258,10 +258,8 @@ func aFreshCoreOfKind(t *testing.T, kind devicekind.Kind) *CoreServer {
 // restoreThrough runs a recovery on s with exactly the calls a client makes, in
 // order: verify, start, read the session, and, once the waiting period has
 // passed on s's clock, activate. Nothing is marked by hand. It returns the
-// first answer that is not a success, or activate's. writer is the machine's
-// backup signing key, which the owner's device recorded when it paired the
-// machine; nil for an archive marked from the words.
-func restoreThrough(t *testing.T, s *CoreServer, archive []byte, mnemonic string, writer []byte) *httptest.ResponseRecorder {
+// first answer that is not a success, or activate's.
+func restoreThrough(t *testing.T, s *CoreServer, archive []byte, mnemonic string) *httptest.ResponseRecorder {
 	t.Helper()
 	router := s.buildRouter()
 	call := func(method, path string, body map[string]any) *httptest.ResponseRecorder {
@@ -276,10 +274,6 @@ func restoreThrough(t *testing.T, s *CoreServer, archive []byte, mnemonic string
 	}
 	opening := map[string]any{"archive_b64": base64.StdEncoding.EncodeToString(archive), "mnemonic": mnemonic}
 	finishing := map[string]any{"mnemonic": mnemonic}
-	if writer != nil {
-		opening["expected_writer_key_b64"] = base64.StdEncoding.EncodeToString(writer)
-		finishing["expected_writer_key_b64"] = base64.StdEncoding.EncodeToString(writer)
-	}
 	if w := call("POST", "/api/recovery/verify", opening); w.Code != http.StatusOK {
 		return w
 	}
@@ -497,9 +491,7 @@ func TestAnOwnedMachineRestoredOnAFreshStoreIsTheSameIdentityAgent(t *testing.T)
 	if _, _, err := backup.OpenArchive(next, backup.OpenRequest{BIP39Seed: machineSeed}); err == nil {
 		t.Fatal("the restored machine's own seed opens what it sent")
 	}
-	if _, err := recovery.RestoreFromArchive(next, recovery.OpenRequest{
-		Mnemonic: sealTestMnemonic, ExpectedWriterKey: writerOf(t, restored),
-	}); err != nil {
+	if _, err := recovery.RestoreFromArchive(next, recovery.OpenRequest{Mnemonic: sealTestMnemonic}); err != nil {
 		t.Fatalf("the owner's phrase does not open the next archive: %v", err)
 	}
 	st, err := restored.backupService().Status()
@@ -571,7 +563,7 @@ func TestAWrongPhraseRestoresNothingOntoAFreshDevice(t *testing.T) {
 	writer := writerOf(t, person)
 
 	atTheStart := aFreshPersonsDevice(t)
-	w := restoreThrough(t, atTheStart, archive, otherWords, writer)
+	w := restoreThrough(t, atTheStart, archive, otherWords)
 	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), `"code":"words_do_not_open"`) {
 		t.Fatalf("other words were not refused clearly at the start: %d %s", w.Code, w.Body)
 	}
@@ -606,8 +598,8 @@ func TestAWrongPhraseRestoresNothingOntoAFreshDevice(t *testing.T) {
 
 // A person's own identity, whose root seed their words produce, is restored
 // exactly as before: the seed is recorded as from the phrase, nothing is
-// recorded to seal backups to, and the next archive is marked from the words
-// and restores with them.
+// recorded to seal backups to, and the next archive is signed by the identity
+// and restores with the words.
 func TestAPersonsOwnIdentityIsRestoredFromTheirPhraseAsBefore(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	person := aPersonsOwnIdentity(t)
@@ -624,7 +616,7 @@ func TestAPersonsOwnIdentityIsRestoredFromTheirPhraseAsBefore(t *testing.T) {
 	first := archiveOf(person)
 
 	restored := aFreshPersonsDevice(t)
-	if w := restoreThrough(t, restored, first, sealTestMnemonic, writerOf(t, person)); w.Code != http.StatusOK {
+	if w := restoreThrough(t, restored, first, sealTestMnemonic); w.Code != http.StatusOK {
 		t.Fatalf("the person could not restore their identity: %d %s", w.Code, w.Body)
 	}
 	rotatedOnceByTheRestore(t, person, restored)
@@ -643,11 +635,11 @@ func TestAPersonsOwnIdentityIsRestoredFromTheirPhraseAsBefore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if arch.Manifest.WrittenBy != backup.WrittenBySeed {
-		t.Fatalf("the next archive is marked %q, not from the words", arch.Manifest.WrittenBy)
+	if _, err := backup.ReadSigned(second); err != nil || arch.Manifest.IdentityAID != restored.thisIdentityAgentsIdentifier() {
+		t.Fatalf("the next archive is not signed by the person's identity: it names %q (%v)", arch.Manifest.IdentityAID, err)
 	}
 	again := aFreshPersonsDevice(t)
-	if w := restoreThrough(t, again, second, sealTestMnemonic, nil); w.Code != http.StatusOK {
+	if w := restoreThrough(t, again, second, sealTestMnemonic); w.Code != http.StatusOK {
 		t.Fatalf("the person could not restore their next archive: %d %s", w.Code, w.Body)
 	}
 	rotatedOnceByTheRestore(t, restored, again)
@@ -683,7 +675,7 @@ func TestADeviceWhoseRecordSaysItsKeyIsHeldElsewhereWritesNoBackup(t *testing.T)
 	}
 
 	restored := aFreshPersonsDevice(t)
-	w := restoreThrough(t, restored, archives[len(archives)-1], sealTestMnemonic, nil)
+	w := restoreThrough(t, restored, archives[len(archives)-1], sealTestMnemonic)
 	if w.Code != http.StatusOK {
 		t.Fatalf("the restore did not complete: %d %s", w.Code, w.Body)
 	}
@@ -734,7 +726,7 @@ func TestEveryOwnersSealKeyComesBackWithARestore(t *testing.T) {
 	}
 	next := aScheduledArchive(t, restored, ownerSeed)
 	again := aFreshMachine(t)
-	w := restoreThrough(t, again, next, otherWords, writerOf(t, restored))
+	w := restoreThrough(t, again, next, otherWords)
 	var refused struct {
 		Code string `json:"code"`
 	}

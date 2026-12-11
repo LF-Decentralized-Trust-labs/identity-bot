@@ -513,7 +513,7 @@ func TestWhatABackupsVaultHeldIsThereAfterARestoreOntoADeviceThatHadReadItsVault
 	tablet := aStartedDevice(t, rl)
 	asksWhatAFrontEndAsksBeforeTheHandoff(t, tablet)
 	_ = tablet.Vault.ListServices() // the vault is read, as a screen that lists it would
-	if w := restoreThrough(t, tablet, first, sealTestMnemonic, nil); w.Code != http.StatusOK {
+	if w := restoreThrough(t, tablet, first, sealTestMnemonic); w.Code != http.StatusOK {
 		t.Fatalf("restore: %d %s", w.Code, w.Body)
 	}
 	if !tablet.Vault.HasService("carried") {

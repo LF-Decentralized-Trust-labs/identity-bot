@@ -27,7 +27,7 @@ func anOwnedMachinesArchive(t *testing.T) (archive, writer []byte) {
 func refusedAndUntouched(t *testing.T, m *foundingMachine, archive, writer []byte, says string) {
 	t.Helper()
 	before, _ := secureenclave.LoadRootSeed(m.DataDir)
-	w := restoreThrough(t, m.CoreServer, archive, sealTestMnemonic, writer)
+	w := restoreThrough(t, m.CoreServer, archive, sealTestMnemonic)
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), says) {
 		t.Fatalf("the restore was not refused plainly: %d %s", w.Code, w.Body)
 	}

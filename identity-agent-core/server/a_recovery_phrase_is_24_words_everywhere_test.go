@@ -139,7 +139,7 @@ func TestARecoveryFromTwelveValidWordsIsRefusedAtItsStart(t *testing.T) {
 		t.Fatal("the fresh device holds a seed")
 	}
 	// The same archive and its own twenty-four words recover it.
-	if w := restoreThrough(t, fresh, archive, sealTestMnemonic, nil); w.Code != http.StatusOK {
+	if w := restoreThrough(t, fresh, archive, sealTestMnemonic); w.Code != http.StatusOK {
 		t.Fatalf("it was not recovered from its own words: %d %s", w.Code, w.Body)
 	}
 }
@@ -162,7 +162,7 @@ func TestABackupNeverCarriesTheWordsADeviceHolds(t *testing.T) {
 	archive, _ := theCopyKeptOnTheDevice(t, phone, "kept.iab")
 
 	fresh := aStartedDevice(t, rl)
-	if w := restoreThrough(t, fresh, archive, sealTestMnemonic, nil); w.Code != http.StatusOK {
+	if w := restoreThrough(t, fresh, archive, sealTestMnemonic); w.Code != http.StatusOK {
 		t.Fatalf("it was not recovered: %d %s", w.Code, w.Body)
 	}
 	if id, _ := fresh.DataStore.GetIdentity(); id == nil || id.AID != aid {

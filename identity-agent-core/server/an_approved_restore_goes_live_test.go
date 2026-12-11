@@ -198,12 +198,13 @@ func TestAStrangerNamingSomebodyElsesIdentityIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, _, rerr := judgeTheOffer(*offer, time.Now())
+	header, _, rerr := judgeTheOffer(*offer, time.Now())
 	if rerr != nil {
 		t.Fatal(rerr)
 	}
+	m := header.Manifest()
 	x, _, _ := stranger.DataStore.MachineOwnerIdentity(xs)
-	look := &restoreLook{url: w.freshSrv.URL, offer: *offer, manifest: *m, owner: x,
+	look := &restoreLook{url: w.freshSrv.URL, offer: *offer, manifest: m, owner: x,
 		contentKey: make([]byte, 32), witnessed: backupPlace(m.KelSN, m.KelSAID)}
 	look.offer.nonce = nonce
 	body, err := stranger.sealAndSign(look)
@@ -287,12 +288,13 @@ func anApprovalByANonOwnerRestoresNothing(t *testing.T, w *aCheckWorld) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, _, rerr := judgeTheOffer(*offer, time.Now())
+	header, _, rerr := judgeTheOffer(*offer, time.Now())
 	if rerr != nil {
 		t.Fatal(rerr)
 	}
+	m := header.Manifest()
 	x, _, _ := stranger.DataStore.MachineOwnerIdentity(xs)
-	look := &restoreLook{url: w.freshSrv.URL, offer: *offer, manifest: *m, owner: x,
+	look := &restoreLook{url: w.freshSrv.URL, offer: *offer, manifest: m, owner: x,
 		contentKey: contentKey, witnessed: backupPlace(m.KelSN, m.KelSAID)}
 	look.offer.nonce = nonce
 	body, err := stranger.sealAndSign(look)

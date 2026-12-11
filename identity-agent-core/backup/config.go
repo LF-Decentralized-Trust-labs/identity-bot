@@ -107,6 +107,12 @@ type Config struct {
 	// calls "verified by an owner" (OwnersCheck). Recorded by the machine,
 	// never taken from a request.
 	OpenedByAnOwnerAt string `json:"opened_by_an_owner_at,omitempty"`
+	// ArchivesSignedSince is when this Identity Agent's archives began to be
+	// signed by its identity (an_archive_is_signed_by_its_identity.go). A
+	// destination whose last complete archive is older holds none a restore
+	// would take, and is sent a new one. Empty on an Identity Agent that has
+	// not made a signed archive for its destinations yet.
+	ArchivesSignedSince string `json:"archives_signed_since,omitempty"`
 }
 
 // HistoryEntry is one backup run.
@@ -501,4 +507,11 @@ func (c *Config) SetSealRecipients(keys, ownerBytes []string) {
 			break
 		}
 	}
+}
+
+// madeBeforeArchivesWereSigned reports whether an archive made at at (RFC
+// 3339) was made before this Identity Agent's archives were signed by its
+// identity, so that no restore takes it.
+func (c Config) madeBeforeArchivesWereSigned(at string) bool {
+	return c.ArchivesSignedSince == "" || at < c.ArchivesSignedSince
 }

@@ -56,10 +56,10 @@ func TestRestoreValidSeedPassesIntegrity(t *testing.T) {
 	}
 }
 
-// theTestIdentityOf is the identity a test archive holds: founded with the
-// keys root derives, or, where root is nil, the keys the seed mnemonic
-// produces derives, as a person's own identity is.
-func theTestIdentityOf(t testing.TB, mnemonic string, root []byte) *foundingprooftest.Log {
+// theTestChainOf is the line of keys the identity a test archive holds is
+// founded with: the keys root derives, or, where root is nil, the keys the
+// seed mnemonic produces derives, as a person's own identity is.
+func theTestChainOf(t testing.TB, mnemonic string, root []byte) foundingprooftest.Chain {
 	t.Helper()
 	if root == nil {
 		seed, err := backup.MnemonicToBIP39Seed(mnemonic, "")
@@ -68,7 +68,14 @@ func theTestIdentityOf(t testing.TB, mnemonic string, root []byte) *foundingproo
 		}
 		root = seed
 	}
-	return foundingprooftest.Founded(foundingprooftest.Of(root), false)
+	return foundingprooftest.Of(root)
+}
+
+// theTestIdentityOf is the identity a test archive holds, founded with the
+// keys of theTestChainOf.
+func theTestIdentityOf(t testing.TB, mnemonic string, root []byte) *foundingprooftest.Log {
+	t.Helper()
+	return foundingprooftest.Founded(theTestChainOf(t, mnemonic, root), false)
 }
 
 // testRecoveryAID is the identifier of the identity a test archive made with
@@ -183,16 +190,12 @@ func buildTestArchiveWith(t *testing.T, mnemonic string,
 		})
 	}
 
-	// Marked with who wrote it, the way a real archive is. Hand-built archives
-	// that skip this are exactly what a substituted one looks like, and a
-	// restore refuses them — so leaving it out would mean every test here
+	// Signed by its identity, the way a real archive is, at the last event
+	// of the key log it carries. A hand-built archive that skips this is
+	// refused by every restore, so leaving it out would mean every test here
 	// exercised a shape no real archive has.
 	arch := &backup.ArchiveFile{Manifest: manifest, Ciphertext: ct}
-	seed, err := backup.MnemonicToBIP39Seed(mnemonic, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := backup.SignWithSeed(arch, seed); err != nil {
+	if err := signHeader(arch, bek, founded, theTestChainOf(t, mnemonic, extra["root_seed"])); err != nil {
 		t.Fatal(err)
 	}
 

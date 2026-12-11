@@ -80,17 +80,14 @@ func checkTheOwnersCopy(raw []byte, signer ArchiveSigner) error {
 	if !OnlyOwnersCanOpen(arch.Manifest) {
 		return ErrOpenableWithoutTheOwner
 	}
-	return theIdentitysSignatureHolds(arch, signer)
+	return theIdentitysSignatureHolds(raw, signer)
 }
 
-// theIdentitysSignatureHolds checks, from the bytes about to leave, an
-// archive's signature by its identity where it carries one. The content key is
+// theIdentitysSignatureHolds checks, from the bytes about to leave, the
+// archive's signature by its identity, as a restore will. The content key is
 // gone by then; it was checked against the commitment at creation.
-func theIdentitysSignatureHolds(arch *ArchiveFile, signer ArchiveSigner) error {
-	if !CarriesTheIdentitysSignature(arch.Manifest) {
-		return nil
-	}
-	if err := checkTheIdentitySigned(arch, nil, signer); err != nil {
+func theIdentitysSignatureHolds(raw []byte, signer ArchiveSigner) error {
+	if _, err := checkTheIdentitySigned(raw, nil, signer); err != nil {
 		return fmt.Errorf("the archive's signature by its identity does not check, so it is not sent: %w", err)
 	}
 	return nil
@@ -108,5 +105,5 @@ func mayLeaveAnOwnedMachine(owned bool, raw []byte, signer ArchiveSigner) error 
 	if err != nil || !OnlyOwnersCanOpen(arch.Manifest) {
 		return ErrOpenableWithoutTheOwner
 	}
-	return theIdentitysSignatureHolds(arch, signer)
+	return theIdentitysSignatureHolds(raw, signer)
 }

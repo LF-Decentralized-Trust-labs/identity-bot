@@ -2,7 +2,6 @@ package server
 
 import (
 	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -19,13 +18,12 @@ import (
 )
 
 // startARecoveryForACodeTest opens a session through the route a client uses,
-// with the archive and the writer the starting request names.
-func startARecoveryForACodeTest(t *testing.T, s *CoreServer, archive []byte, mnemonic string, writer []byte) recovery.Session {
+// with the archive the starting request names.
+func startARecoveryForACodeTest(t *testing.T, s *CoreServer, archive []byte, mnemonic string) recovery.Session {
 	t.Helper()
 	body, _ := json.Marshal(map[string]any{
-		"archive_b64":             base64.StdEncoding.EncodeToString(archive),
-		"mnemonic":                mnemonic,
-		"expected_writer_key_b64": base64.StdEncoding.EncodeToString(writer),
+		"archive_b64": base64.StdEncoding.EncodeToString(archive),
+		"mnemonic":    mnemonic,
 	})
 	w := httptest.NewRecorder()
 	s.buildRouter().ServeHTTP(w, local("POST", "/api/recovery/start", string(body)))
@@ -40,19 +38,18 @@ func startARecoveryForACodeTest(t *testing.T, s *CoreServer, archive []byte, mne
 }
 
 // activateThroughTheRoute finishes a recovery through the route a client uses.
-func activateThroughTheRoute(t *testing.T, s *CoreServer, id, mnemonic string, writer []byte) (int, string) {
+func activateThroughTheRoute(t *testing.T, s *CoreServer, id, mnemonic string) (int, string) {
 	t.Helper()
-	return activateThroughTheRouteWithPassphrase(t, s, id, mnemonic, "", writer)
+	return activateThroughTheRouteWithPassphrase(t, s, id, mnemonic, "")
 }
 
 // activateThroughTheRouteWithPassphrase does the same for an archive that has
 // a second factor.
-func activateThroughTheRouteWithPassphrase(t *testing.T, s *CoreServer, id, mnemonic, passphrase string, writer []byte) (int, string) {
+func activateThroughTheRouteWithPassphrase(t *testing.T, s *CoreServer, id, mnemonic, passphrase string) (int, string) {
 	t.Helper()
 	body, _ := json.Marshal(map[string]any{
-		"mnemonic":                mnemonic,
-		"passphrase":              passphrase,
-		"expected_writer_key_b64": base64.StdEncoding.EncodeToString(writer),
+		"mnemonic":   mnemonic,
+		"passphrase": passphrase,
 	})
 	w := httptest.NewRecorder()
 	s.buildRouter().ServeHTTP(w, local("POST", "/api/recovery/sessions/"+id+"/activate", string(body)))
@@ -106,7 +103,7 @@ func theWordsAreNotBlamed(t *testing.T, body string) {
 
 // anArchiveWithItsHeaderChanged is the archive with one cleartext header field
 // edited and nothing else touched, as somebody able to write to a destination
-// could leave it. Its mark was made over the header as it was.
+// could leave it. Its identity signed the header as it was.
 func anArchiveWithItsHeaderChanged(t *testing.T, archive []byte) []byte {
 	t.Helper()
 	arch, err := backup.DecodeArchive(archive)
@@ -131,38 +128,34 @@ func sharesThatAreNotTheHolders() map[string]string {
 // aWaitingRecoveryHolding starts a recovery from a person's own
 // archive and then puts another archive in the waiting session, which is the
 // only way an archive the start route would refuse reaches activation.
-func aWaitingRecoveryHolding(t *testing.T, stored func(ownerPhraseSeed []byte) []byte) (restoring *CoreServer, id string, writer []byte) {
+func aWaitingRecoveryHolding(t *testing.T, stored func(ownerPhraseSeed []byte) []byte) (restoring *CoreServer, id string) {
 	t.Helper()
 	person := aPersonsOwnIdentity(t)
 	original := aPersonsArchive(t, person)
-	writer = writerOf(t, person)
 	restoring = aFreshPersonsDevice(t)
-	sess := startARecoveryForACodeTest(t, restoring, original, sealTestMnemonic, writer)
+	sess := startARecoveryForACodeTest(t, restoring, original, sealTestMnemonic)
 	phraseSeed, err := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	putAnotherArchiveInTheWaitingSession(t, restoring, sess.ID, stored(phraseSeed))
-	return restoring, sess.ID, writer
+	return restoring, sess.ID
 }
 
 // anArchiveMadeForARefusal is an archive assembled only to be refused at
-// activation, so it need not carry an identity.
+// activation: of a real identity, founded with the keys the person's words
+// (sealTestMnemonic) derive, and signed by it as every archive is, so the
+// refusal that answers is the one the test means.
 func anArchiveMadeForARefusal(t *testing.T, req backup.ExportRequest) []byte {
 	t.Helper()
-	made, err := (&backup.Collector{}).CreateArchive(
-		backup.CollectOptions{Tiers: []string{backup.TierCritical}}, req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return made.Bytes
+	return aSignedArchiveBuiltHere(t, req)
 }
 
-// aMachineSignedArchiveForTheWords is an archive signed by a machine's backup
-// key and sealed to the key the person's words (sealTestMnemonic) make, as a
-// destination able to swap archives could put in place of theirs, and that
-// machine's key.
-func aMachineSignedArchiveForTheWords(t *testing.T) ([]byte, ed25519.PublicKey) {
+// anArchiveNoIdentitySigned is an archive sealed to the key the person's
+// words (sealTestMnemonic) make, which those words open, and signed by no
+// identity: what anybody who knows that public key can write, and a
+// destination able to swap archives can put in place of theirs.
+func anArchiveNoIdentitySigned(t *testing.T) []byte {
 	t.Helper()
 	phraseSeed, err := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
 	if err != nil {
@@ -172,35 +165,18 @@ func aMachineSignedArchiveForTheWords(t *testing.T) ([]byte, ed25519.PublicKey) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return anArchiveMadeForARefusal(t, backup.ExportRequest{
-		SealToPublicKeys: [][]byte{sealKey}, MachineSigningKey: key, Bundle: anEmptyBundle(),
-	}), pub
+	return anArchiveBuiltHere(t, backup.ExportRequest{
+		Mnemonic: otherWords, SealToPublicKeys: [][]byte{sealKey}, Bundle: anEmptyBundle(),
+	})
 }
 
-// An archive sealed to this person's public key and marked with other words is
-// what a destination able to swap archives can make. The right words open its
-// slot, so the words are proved and it is the archive that is wrong: the check
-// and the start of a recovery both say it was replaced, and neither asks for
-// the words again.
-func TestAnArchiveMarkedWithOtherWordsThatTheRightWordsOpenIsRefusedAsReplaced(t *testing.T) {
+// An archive sealed to this person's public key by somebody else is what a
+// destination able to swap archives can make. The right words open its slot,
+// and its identity did not sign it: the check and the start of a recovery
+// both say so, and neither asks for the words again.
+func TestAnArchiveSomebodyElseSealedToThePersonsKeyIsRefusedAsNotSigned(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
-	ownerSeed, err := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ownerSealKey, err := backup.DeriveSealPublicKey(ownerSeed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	archive := anArchiveMadeForARefusal(t, backup.ExportRequest{
-		Mnemonic:         otherWords,
-		SealToPublicKeys: [][]byte{ownerSealKey},
-		Bundle:           anEmptyBundle(),
-	})
+	archive := anArchiveNoIdentitySigned(t)
 
 	restoring := aFreshPersonsDevice(t)
 	body, _ := json.Marshal(map[string]any{
@@ -210,48 +186,37 @@ func TestAnArchiveMarkedWithOtherWordsThatTheRightWordsOpenIsRefusedAsReplaced(t
 	for _, route := range []string{"/api/recovery/start", "/api/recovery/verify"} {
 		w := httptest.NewRecorder()
 		restoring.buildRouter().ServeHTTP(w, local("POST", route, string(body)))
-		if w.Code != http.StatusUnprocessableEntity || theCodeIn(w.Body.String()) != backup.CodeArchiveReplaced {
-			t.Fatalf("%s: an archive marked with other words answered %d %q, want code %q",
-				route, w.Code, w.Body.String(), backup.CodeArchiveReplaced)
+		if w.Code != http.StatusUnprocessableEntity || theCodeIn(w.Body.String()) != backup.CodeArchiveNotSigned {
+			t.Fatalf("%s: an archive its identity did not sign answered %d %q, want code %q",
+				route, w.Code, w.Body.String(), backup.CodeArchiveNotSigned)
 		}
-		aSentenceIsKept(t, w.Body.String(), "these words open this backup, but its mark of who wrote it was not made with them")
+		aSentenceIsKept(t, w.Body.String(), "this backup does not carry its identity's signature")
 		theWordsAreNotBlamed(t, w.Body.String())
 	}
 }
 
 // The same archive, put in place of the one a waiting recovery stored and
 // activated with the right phrase, is answered the same way.
-func TestAStoredArchiveSwappedForOneMarkedWithOtherWordsIsAnsweredAsReplaced(t *testing.T) {
+func TestAStoredArchiveSwappedForOneItsIdentityDidNotSignIsAnsweredAsNotSigned(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
-	restoring, id, writer := aWaitingRecoveryHolding(t, func(phraseSeed []byte) []byte {
-		ownerSealKey, err := backup.DeriveSealPublicKey(phraseSeed)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return anArchiveMadeForARefusal(t, backup.ExportRequest{
-			Mnemonic:         otherWords,
-			SealToPublicKeys: [][]byte{ownerSealKey},
-			Bundle:           anEmptyBundle(),
-		})
-	})
+	restoring, id := aWaitingRecoveryHolding(t, func([]byte) []byte { return anArchiveNoIdentitySigned(t) })
 
-	code, body := activateThroughTheRoute(t, restoring, id, sealTestMnemonic, writer)
-	if code != http.StatusBadRequest || theCodeIn(body) != backup.CodeArchiveReplaced {
-		t.Fatalf("a swapped archive marked with other words answered %d %q, want code %q",
-			code, body, backup.CodeArchiveReplaced)
+	code, body := activateThroughTheRoute(t, restoring, id, sealTestMnemonic)
+	if code != http.StatusBadRequest || theCodeIn(body) != backup.CodeArchiveNotSigned {
+		t.Fatalf("a swapped archive its identity did not sign answered %d %q, want code %q",
+			code, body, backup.CodeArchiveNotSigned)
 	}
-	aSentenceIsKept(t, body, "it may have been replaced or altered")
+	aSentenceIsKept(t, body, "this backup does not carry its identity's signature")
 	theWordsAreNotBlamed(t, body)
 }
 
-// A person's own archive, marked with their words and then altered, is opened
-// by those words through its key slot. That is an altered archive, not a
-// mistyped phrase, on all three routes.
-func TestAPersonsOwnSeedMarkedArchiveThatWasAlteredIsAnsweredAsReplaced(t *testing.T) {
+// A person's own archive, signed by their identity and then altered, is opened
+// by their words through its key slot, and the signature no longer checks.
+// That is an altered archive, not a mistyped phrase, on all three routes.
+func TestAPersonsOwnArchiveThatWasAlteredIsAnsweredAsASignatureThatDoesNotCheck(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	altered := anArchiveWithItsHeaderChanged(t, anArchiveMadeForARefusal(t, backup.ExportRequest{
 		Mnemonic: sealTestMnemonic,
-		Bundle:   anEmptyBundle(),
 	}))
 
 	fresh := aFreshPersonsDevice(t)
@@ -262,29 +227,29 @@ func TestAPersonsOwnSeedMarkedArchiveThatWasAlteredIsAnsweredAsReplaced(t *testi
 	for _, route := range []string{"/api/recovery/start", "/api/recovery/verify"} {
 		w := httptest.NewRecorder()
 		fresh.buildRouter().ServeHTTP(w, local("POST", route, string(body)))
-		if w.Code != http.StatusUnprocessableEntity || theCodeIn(w.Body.String()) != backup.CodeArchiveReplaced {
+		if w.Code != http.StatusUnprocessableEntity || theCodeIn(w.Body.String()) != backup.CodeIdentitySignatureInvalid {
 			t.Fatalf("%s: an altered archive of the person's own answered %d %q, want code %q",
-				route, w.Code, w.Body.String(), backup.CodeArchiveReplaced)
+				route, w.Code, w.Body.String(), backup.CodeIdentitySignatureInvalid)
 		}
+		theWordsAreNotBlamed(t, w.Body.String())
 	}
 
-	restoring, id, writer := aWaitingRecoveryHolding(t, func([]byte) []byte { return altered })
-	code, answer := activateThroughTheRoute(t, restoring, id, sealTestMnemonic, writer)
-	if code != http.StatusBadRequest || theCodeIn(answer) != backup.CodeArchiveReplaced {
+	restoring, id := aWaitingRecoveryHolding(t, func([]byte) []byte { return altered })
+	code, answer := activateThroughTheRoute(t, restoring, id, sealTestMnemonic)
+	if code != http.StatusBadRequest || theCodeIn(answer) != backup.CodeIdentitySignatureInvalid {
 		t.Fatalf("an altered archive of the person's own answered %d %q, want code %q",
-			code, answer, backup.CodeArchiveReplaced)
+			code, answer, backup.CodeIdentitySignatureInvalid)
 	}
 	theWordsAreNotBlamed(t, answer)
 }
 
-// The ordinary mistake: a person's own archive, marked with their words, and a
-// phrase that is valid and not theirs. Nothing those words give opens it, so
+// The ordinary mistake: a person's own archive, signed by their identity, and
+// a phrase that is valid and not theirs. Nothing those words give opens it, so
 // it is the words refusal on all three routes, said once.
-func TestAPersonsOwnSeedMarkedArchiveWithOtherWordsIsAnsweredAsTheWords(t *testing.T) {
+func TestAPersonsOwnArchiveWithOtherWordsIsAnsweredAsTheWords(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	own := anArchiveMadeForARefusal(t, backup.ExportRequest{
 		Mnemonic: sealTestMnemonic,
-		Bundle:   anEmptyBundle(),
 	})
 
 	fresh := aFreshPersonsDevice(t)
@@ -299,18 +264,16 @@ func TestAPersonsOwnSeedMarkedArchiveWithOtherWordsIsAnsweredAsTheWords(t *testi
 			t.Fatalf("%s: other words on a person's own archive answered %d %q, want code %q",
 				route, w.Code, w.Body.String(), recovery.CodeWordsDoNotOpen)
 		}
-		aSentenceIsKept(t, w.Body.String(), "either the words are wrong or the backup is not this person's")
+		aSentenceIsKept(t, w.Body.String(), "those words do not open this backup")
 	}
 
-	restoring, id, writer := aWaitingRecoveryHolding(t, func([]byte) []byte { return own })
-	code, answer := activateThroughTheRoute(t, restoring, id, otherWords, writer)
+	restoring, id := aWaitingRecoveryHolding(t, func([]byte) []byte { return own })
+	code, answer := activateThroughTheRoute(t, restoring, id, otherWords)
 	if code != http.StatusBadRequest || theCodeIn(answer) != recovery.CodeWordsDoNotOpen {
 		t.Fatalf("other words on a person's own archive answered %d %q, want code %q",
 			code, answer, recovery.CodeWordsDoNotOpen)
 	}
-	aSentenceIsKept(t, answer, "these words do not match this backup")
-	// The mark's own sentence already says it is the words.
-	theWordsAreNotBlamed(t, answer)
+	aSentenceIsKept(t, answer, "those words do not open this backup")
 }
 
 // A phrase of the wrong length is not a recovery phrase at all. It is still
@@ -320,14 +283,13 @@ func TestAWrongLengthPhraseAtActivationSaysItIsNotAPhrase(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	person := aPersonsOwnIdentity(t)
 	archive := aPersonsArchive(t, person)
-	writer := writerOf(t, person)
 
 	restoring := aFreshPersonsDevice(t)
-	sess := startARecoveryForACodeTest(t, restoring, archive, sealTestMnemonic, writer)
+	sess := startARecoveryForACodeTest(t, restoring, archive, sealTestMnemonic)
 	restoring.recoveryService().CancelGate.Now = func() time.Time { return time.Now().Add(96 * time.Hour) }
 
 	elevenWords := "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon"
-	code, body := activateThroughTheRoute(t, restoring, sess.ID, elevenWords, writer)
+	code, body := activateThroughTheRoute(t, restoring, sess.ID, elevenWords)
 	if code != http.StatusBadRequest || theCodeIn(body) != recovery.CodeNotARecoveryPhrase {
 		t.Fatalf("a phrase of the wrong length answered %d %q, want code %q", code, body,
 			recovery.CodeNotARecoveryPhrase)
@@ -343,16 +305,15 @@ func TestAWrongLengthPhraseAtActivationSaysItIsNotAPhrase(t *testing.T) {
 // code and does not ask for the words.
 func TestAWrongPassphraseOnATwoFactorArchiveIsNotAnsweredAsWrongWords(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
-	restoring, id, writer := aWaitingRecoveryHolding(t, func([]byte) []byte {
+	restoring, id := aWaitingRecoveryHolding(t, func([]byte) []byte {
 		return anArchiveMadeForARefusal(t, backup.ExportRequest{
 			Mnemonic:   sealTestMnemonic,
 			Passphrase: "the right second factor",
-			Bundle:     anEmptyBundle(),
 		})
 	})
 
 	code, body := activateThroughTheRouteWithPassphrase(t, restoring, id,
-		sealTestMnemonic, "not the second factor", writer)
+		sealTestMnemonic, "not the second factor")
 	if code != http.StatusBadRequest || theCodeIn(body) != backup.CodePassphraseDidNotOpen {
 		t.Fatalf("a wrong passphrase answered %d %q, want code %q", code, body,
 			backup.CodePassphraseDidNotOpen)
@@ -365,15 +326,14 @@ func TestAWrongPassphraseOnATwoFactorArchiveIsNotAnsweredAsWrongWords(t *testing
 // words.
 func TestATwoFactorArchiveWithNoPassphraseAtActivationIsNotAnsweredAsWrongWords(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
-	restoring, id, writer := aWaitingRecoveryHolding(t, func([]byte) []byte {
+	restoring, id := aWaitingRecoveryHolding(t, func([]byte) []byte {
 		return anArchiveMadeForARefusal(t, backup.ExportRequest{
 			Mnemonic:   sealTestMnemonic,
 			Passphrase: "the right second factor",
-			Bundle:     anEmptyBundle(),
 		})
 	})
 
-	code, body := activateThroughTheRoute(t, restoring, id, sealTestMnemonic, writer)
+	code, body := activateThroughTheRoute(t, restoring, id, sealTestMnemonic)
 	if code != http.StatusBadRequest || theCodeIn(body) != backup.CodePassphraseRequired {
 		t.Fatalf("a two-factor archive with no passphrase answered %d %q, want code %q", code, body,
 			backup.CodePassphraseRequired)
@@ -388,17 +348,14 @@ func TestATwoFactorArchiveWithNoPassphraseAtActivationIsNotAnsweredAsWrongWords(
 // which opened the envelope in both.
 func TestASplitArchiveAtActivationIsNotAnsweredAsWrongWords(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
-	restoring, id, writer := aWaitingRecoveryHolding(t, func([]byte) []byte {
+	restoring, id := aWaitingRecoveryHolding(t, func([]byte) []byte {
 		return anArchiveMadeForARefusal(t, backup.ExportRequest{
 			Mnemonic: sealTestMnemonic,
 			Split:    aSplitAcrossHolders(t),
-			Bundle:   anEmptyBundle(),
 		})
 	})
-	writerB64 := base64.StdEncoding.EncodeToString(writer)
-
 	code, body := activateWith(t, restoring, id, map[string]any{
-		"mnemonic": sealTestMnemonic, "expected_writer_key_b64": writerB64})
+		"mnemonic": sealTestMnemonic})
 	if code != http.StatusConflict || theCodeIn(body) != backup.CodeNeedsShares {
 		t.Fatalf("a split archive with no shares answered %d %q, want code %q", code, body,
 			backup.CodeNeedsShares)
@@ -406,8 +363,7 @@ func TestASplitArchiveAtActivationIsNotAnsweredAsWrongWords(t *testing.T) {
 	theWordsAreNotBlamed(t, body)
 
 	code, body = activateWith(t, restoring, id, map[string]any{
-		"mnemonic": sealTestMnemonic, "expected_writer_key_b64": writerB64,
-		"shares_b64": sharesThatAreNotTheHolders()})
+		"mnemonic": sealTestMnemonic, "shares_b64": sharesThatAreNotTheHolders()})
 	if code != http.StatusBadRequest || theCodeIn(body) != backup.CodeSharesDoNotOpen {
 		t.Fatalf("enough shares that do not open the archive answered %d %q, want code %q", code, body,
 			backup.CodeSharesDoNotOpen)
@@ -416,37 +372,17 @@ func TestASplitArchiveAtActivationIsNotAnsweredAsWrongWords(t *testing.T) {
 	theWordsAreNotBlamed(t, body)
 }
 
-// A machine-signed archive finished with no writer key, on a device that has
-// no record of the identity's machines, says that, and not that the words were
-// wrong. Nothing was changed in the session: the finishing request left out
-// what the starting one supplied.
-func TestAFinishingRequestWithNoWriterKeyIsNotAnsweredAsWrongWords(t *testing.T) {
+// An archive whose body was altered after its identity signed it is refused
+// for that, before the words are tried against it, so the words are not in
+// doubt.
+func TestAnArchiveWithAnAlteredBodyIsNotAnsweredAsWrongWords(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	person := aPersonsOwnIdentity(t)
+	original := aPersonsArchive(t, person)
 	restoring := aFreshPersonsDevice(t)
-	sess := startARecoveryForACodeTest(t, restoring, aPersonsArchive(t, person), sealTestMnemonic, writerOf(t, person))
-	signed, _ := aMachineSignedArchiveForTheWords(t)
-	putAnotherArchiveInTheWaitingSession(t, restoring, sess.ID, signed)
+	sess := startARecoveryForACodeTest(t, restoring, original, sealTestMnemonic)
 
-	code, body := activateWith(t, restoring, sess.ID, map[string]any{"mnemonic": sealTestMnemonic})
-	if code != http.StatusBadRequest || theCodeIn(body) != backup.CodeNoRecordOfItsMachines {
-		t.Fatalf("a finishing request with no writer key answered %d %q, want code %q", code, body,
-			backup.CodeNoRecordOfItsMachines)
-	}
-	aSentenceIsKept(t, body, "no record of which machines")
-	theWordsAreNotBlamed(t, body)
-}
-
-// A machine-signed archive whose body was altered fails its signature, which
-// is still the archive-replaced refusal because the words are not in doubt.
-func TestAMachineSignedArchiveWithAnAlteredBodyKeepsTheArchiveReplacedCode(t *testing.T) {
-	seedwraptest.ThisMachineCanProtectASeed(t)
-	person := aPersonsOwnIdentity(t)
-	restoring := aFreshPersonsDevice(t)
-	sess := startARecoveryForACodeTest(t, restoring, aPersonsArchive(t, person), sealTestMnemonic, writerOf(t, person))
-
-	signed, writer := aMachineSignedArchiveForTheWords(t)
-	altered, err := backup.DecodeArchive(signed)
+	altered, err := backup.DecodeArchive(original)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,150 +396,102 @@ func TestAMachineSignedArchiveWithAnAlteredBodyKeepsTheArchiveReplacedCode(t *te
 	}
 	putAnotherArchiveInTheWaitingSession(t, restoring, sess.ID, changed)
 
-	code, body := activateThroughTheRoute(t, restoring, sess.ID, sealTestMnemonic, writer)
-	if code != http.StatusBadRequest || theCodeIn(body) != backup.CodeArchiveReplaced {
-		t.Fatalf("an archive whose body was altered answered %d %q, want code %q", code, body,
-			backup.CodeArchiveReplaced)
+	for _, words := range []string{sealTestMnemonic, otherWords} {
+		code, body := activateThroughTheRoute(t, restoring, sess.ID, words)
+		if code != http.StatusBadRequest || theCodeIn(body) != backup.CodeCiphertextMismatch {
+			t.Fatalf("an archive whose body was altered answered %d %q, want code %q", code, body,
+				backup.CodeCiphertextMismatch)
+		}
+		aSentenceIsKept(t, body, "the archive's ciphertext is not the one its header names")
+		theWordsAreNotBlamed(t, body)
 	}
-	aSentenceIsKept(t, body, "signature does not match its contents")
-	theWordsAreNotBlamed(t, body)
 }
 
-// An archive that does not say who wrote it is refused for that, not as if the
+// An archive its identity did not sign is refused for that, not as if the
 // recovery words were wrong.
-func TestAnArchiveWithNoWriterIsNotAnsweredAsWrongWords(t *testing.T) {
+func TestAnArchiveItsIdentityDidNotSignIsNotAnsweredAsWrongWords(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	person := aPersonsOwnIdentity(t)
 	original := aPersonsArchive(t, person)
-	writer := writerOf(t, person)
 
 	restoring := aFreshPersonsDevice(t)
-	sess := startARecoveryForACodeTest(t, restoring, original, sealTestMnemonic, writer)
+	sess := startARecoveryForACodeTest(t, restoring, original, sealTestMnemonic)
 
 	phraseSeed, err := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	unattributed := anArchiveMadeForARefusal(t, backup.ExportRequest{
+	notSigned := anArchiveBuiltHere(t, backup.ExportRequest{
 		BIP39Seed: phraseSeed,
 		Bundle:    anEmptyBundle(),
 	})
-	putAnotherArchiveInTheWaitingSession(t, restoring, sess.ID, unattributed)
+	putAnotherArchiveInTheWaitingSession(t, restoring, sess.ID, notSigned)
 
-	code, body := activateThroughTheRoute(t, restoring, sess.ID, sealTestMnemonic, writer)
-	if code != http.StatusBadRequest || theCodeIn(body) != backup.CodeArchiveUnattributed {
-		t.Fatalf("an archive that says nothing about its writer answered %d %q, want code %q",
-			code, body, backup.CodeArchiveUnattributed)
+	code, body := activateThroughTheRoute(t, restoring, sess.ID, sealTestMnemonic)
+	if code != http.StatusBadRequest || theCodeIn(body) != backup.CodeArchiveNotSigned {
+		t.Fatalf("an archive its identity did not sign answered %d %q, want code %q",
+			code, body, backup.CodeArchiveNotSigned)
 	}
-	aSentenceIsKept(t, body, "does not say who wrote it")
+	aSentenceIsKept(t, body, "this backup does not carry its identity's signature")
 	theWordsAreNotBlamed(t, body)
 }
 
-// The ordinary way this is met, with nothing changed in storage: the request
-// that starts a recovery accepts an archive that does not say who wrote it,
-// and the request that finishes it leaves that out. The words were right, and
-// the answer says what is missing.
-func TestAFinishingRequestThatLeavesOutAcceptUnattributedIsNotAnsweredAsWrongWords(t *testing.T) {
-	seedwraptest.ThisMachineCanProtectASeed(t)
-	person := aPersonsOwnIdentity(t)
-	marked, err := backup.DecodeArchive(aPersonsArchive(t, person))
-	if err != nil {
-		t.Fatal(err)
-	}
-	// As an archive written before archives carried a mark.
-	marked.Manifest.WrittenBy = ""
-	marked.Manifest.AuthTagB64 = ""
-	marked.Manifest.WriterKeyB64 = ""
-	older, err := backup.EncodeArchive(marked)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	restoring := aFreshPersonsDevice(t)
-	start, _ := json.Marshal(map[string]any{
-		"archive_b64":         base64.StdEncoding.EncodeToString(older),
-		"mnemonic":            sealTestMnemonic,
-		"accept_unattributed": true,
-	})
-	w := httptest.NewRecorder()
-	restoring.buildRouter().ServeHTTP(w, local("POST", "/api/recovery/start", string(start)))
-	if w.Code != http.StatusCreated {
-		t.Fatalf("start answered %d: %s", w.Code, w.Body)
-	}
-	var sess recovery.Session
-	if err := json.Unmarshal(w.Body.Bytes(), &sess); err != nil {
-		t.Fatal(err)
-	}
-	restoring.recoveryService().CancelGate.Now = func() time.Time { return time.Now().Add(96 * time.Hour) }
-
-	code, body := activateWith(t, restoring, sess.ID, map[string]any{"mnemonic": sealTestMnemonic})
-	if code != http.StatusBadRequest || theCodeIn(body) != backup.CodeArchiveUnattributed {
-		t.Fatalf("a finishing request that left out accept_unattributed answered %d %q, want code %q",
-			code, body, backup.CodeArchiveUnattributed)
-	}
-	aSentenceIsKept(t, body, "does not say who wrote it")
-	theWordsAreNotBlamed(t, body)
-}
-
-// An older archive with no writer's mark, accepted as unattributed, opens
-// with the words at activation. Valid but wrong words fail inside the archive
-// rather than in a mark, and are still the words refusal.
-func TestAnOlderUnattributedArchiveOpenedWithWrongWordsIsAnsweredAsTheWords(t *testing.T) {
+// A request may still carry what a restore once took to open an archive that
+// did not say who wrote it. Nothing reads it: a person's own archive with its
+// identity's signature taken off is refused as not signed when a recovery is
+// checked, started and finished, whatever the request says and whatever
+// words come with it.
+func TestNoRequestOpensAnArchiveItsIdentityDidNotSign(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	person := aPersonsOwnIdentity(t)
 	original := aPersonsArchive(t, person)
-	writer := writerOf(t, person)
-
-	restoring := aFreshPersonsDevice(t)
-	sess := startARecoveryForACodeTest(t, restoring, original, sealTestMnemonic, writer)
-
-	phraseSeed, err := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
+	stripped, err := backup.DecodeArchive(original)
 	if err != nil {
 		t.Fatal(err)
 	}
-	older := anArchiveMadeForARefusal(t, backup.ExportRequest{
-		BIP39Seed: phraseSeed,
-		Bundle:    anEmptyBundle(),
-	})
-	putAnotherArchiveInTheWaitingSession(t, restoring, sess.ID, older)
-
-	activate, _ := json.Marshal(map[string]any{
-		"mnemonic":            otherWords,
-		"accept_unattributed": true,
-	})
-	w := httptest.NewRecorder()
-	restoring.buildRouter().ServeHTTP(w,
-		local("POST", "/api/recovery/sessions/"+sess.ID+"/activate", string(activate)))
-	if w.Code != http.StatusBadRequest || theCodeIn(w.Body.String()) != recovery.CodeWordsDoNotOpen {
-		t.Fatalf("an unattributed archive with valid wrong words answered %d %q, want code %q",
-			w.Code, w.Body.String(), recovery.CodeWordsDoNotOpen)
+	stripped.Manifest.IdentitySigs = nil
+	notSigned, err := backup.EncodeArchive(stripped)
+	if err != nil {
+		t.Fatal(err)
 	}
-	aSentenceIsKept(t, w.Body.String(), "those words do not open this archive")
-}
+	passingOver := func(mnemonic string) map[string]any {
+		return map[string]any{
+			"mnemonic":                mnemonic,
+			"accept_unattributed":     true,
+			"expected_writer_key_b64": base64.StdEncoding.EncodeToString(make([]byte, ed25519.PublicKeySize)),
+		}
+	}
 
-// An archive signed by a machine other than the one whose key is expected is
-// refused as a writer-key mismatch, not as a wrong phrase.
-func TestAnArchiveFromAnotherMachineIsNotAnsweredAsWrongWords(t *testing.T) {
-	seedwraptest.ThisMachineCanProtectASeed(t)
-	person := aPersonsOwnIdentity(t)
 	restoring := aFreshPersonsDevice(t)
-	sess := startARecoveryForACodeTest(t, restoring, aPersonsArchive(t, person), sealTestMnemonic, writerOf(t, person))
-	signed, _ := aMachineSignedArchiveForTheWords(t)
-	putAnotherArchiveInTheWaitingSession(t, restoring, sess.ID, signed)
+	for _, words := range []string{sealTestMnemonic, otherWords} {
+		for _, route := range []string{"/api/recovery/verify", "/api/recovery/start"} {
+			asked := passingOver(words)
+			asked["archive_b64"] = base64.StdEncoding.EncodeToString(notSigned)
+			raw, _ := json.Marshal(asked)
+			w := httptest.NewRecorder()
+			restoring.buildRouter().ServeHTTP(w, local("POST", route, string(raw)))
+			if w.Code != http.StatusUnprocessableEntity || theCodeIn(w.Body.String()) != backup.CodeArchiveNotSigned {
+				t.Fatalf("%s: an archive its identity did not sign answered %d %q, want code %q",
+					route, w.Code, w.Body.String(), backup.CodeArchiveNotSigned)
+			}
+			theWordsAreNotBlamed(t, w.Body.String())
+		}
+	}
+	theStoreIsEmpty(t, restoring)
+
+	sess := startARecoveryForACodeTest(t, restoring, original, sealTestMnemonic)
+	putAnotherArchiveInTheWaitingSession(t, restoring, sess.ID, notSigned)
 	restoring.recoveryService().CancelGate.Now = func() time.Time { return time.Now().Add(96 * time.Hour) }
-
-	_, anotherMachine, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
+	for _, words := range []string{sealTestMnemonic, otherWords} {
+		code, body := activateWith(t, restoring, sess.ID, passingOver(words))
+		if code != http.StatusBadRequest || theCodeIn(body) != backup.CodeArchiveNotSigned {
+			t.Fatalf("a finishing request answered %d %q for an archive its identity did not sign, want code %q",
+				code, body, backup.CodeArchiveNotSigned)
+		}
+		aSentenceIsKept(t, body, "this backup does not carry its identity's signature")
+		theWordsAreNotBlamed(t, body)
 	}
-	code, body := activateThroughTheRoute(t, restoring, sess.ID, sealTestMnemonic,
-		anotherMachine.Public().(ed25519.PublicKey))
-	if code != http.StatusBadRequest || theCodeIn(body) != backup.CodeWriterKeyMismatch {
-		t.Fatalf("an archive from another machine answered %d %q, want code %q", code, body,
-			backup.CodeWriterKeyMismatch)
-	}
-	aSentenceIsKept(t, body, "signed by a different machine")
-	theWordsAreNotBlamed(t, body)
+	theStoreIsEmpty(t, restoring)
 }
 
 // An incremental backup holds only what changed and cannot be restored on its
@@ -612,19 +500,17 @@ func TestAnIncrementalArchiveIsNotAnsweredAsWrongWords(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	person := aPersonsOwnIdentity(t)
 	original := aPersonsArchive(t, person)
-	writer := writerOf(t, person)
 
 	restoring := aFreshPersonsDevice(t)
-	sess := startARecoveryForACodeTest(t, restoring, original, sealTestMnemonic, writer)
+	sess := startARecoveryForACodeTest(t, restoring, original, sealTestMnemonic)
 
 	incremental := anArchiveMadeForARefusal(t, backup.ExportRequest{
 		Mnemonic:     sealTestMnemonic,
 		SnapshotType: backup.SnapshotDelta,
-		Bundle:       anEmptyBundle(),
 	})
 	putAnotherArchiveInTheWaitingSession(t, restoring, sess.ID, incremental)
 
-	code, body := activateThroughTheRoute(t, restoring, sess.ID, sealTestMnemonic, writer)
+	code, body := activateThroughTheRoute(t, restoring, sess.ID, sealTestMnemonic)
 	if code != http.StatusBadRequest || theCodeIn(body) != recovery.CodeIncrementalBackup {
 		t.Fatalf("an incremental archive answered %d %q, want code %q", code, body,
 			recovery.CodeIncrementalBackup)
@@ -639,16 +525,15 @@ func TestTheWrongWordsAreStillAnsweredAsWrongWords(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	person := aPersonsOwnIdentity(t)
 	archive := aPersonsArchive(t, person)
-	writer := writerOf(t, person)
 
 	restoring := aFreshPersonsDevice(t)
-	sess := startARecoveryForACodeTest(t, restoring, archive, sealTestMnemonic, writer)
+	sess := startARecoveryForACodeTest(t, restoring, archive, sealTestMnemonic)
 	restoring.recoveryService().CancelGate.Now = func() time.Time { return time.Now().Add(96 * time.Hour) }
 
-	code, body := activateThroughTheRoute(t, restoring, sess.ID, otherWords, writer)
+	code, body := activateThroughTheRoute(t, restoring, sess.ID, otherWords)
 	if code != http.StatusBadRequest || theCodeIn(body) != recovery.CodeWordsDoNotOpen {
 		t.Fatalf("wrong words answered %d %q, want code %q", code, body,
 			recovery.CodeWordsDoNotOpen)
 	}
-	aSentenceIsKept(t, body, "these words do not match this backup")
+	aSentenceIsKept(t, body, "those words do not open this backup")
 }

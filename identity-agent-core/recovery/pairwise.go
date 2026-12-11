@@ -220,8 +220,9 @@ func VerifyOwnKeyLog(p *RestoredPayload, kind devicekind.Kind, databaseHolds str
 	// A log that cannot be read as signed is given to the check as no log,
 	// and refused by it with the reason kept here.
 	log, logErr := store.SignedLogOf(p.KelEvents)
-	if _, err := foundingproof.Check(foundingproof.Inputs{Kind: kind, Seed: seed, AID: aid, Log: log,
-		Index: p.Identity.DerivationIndex, Salt: p.Identity.FoundingSalt, HandOver: p.handOver}); err != nil {
+	proof, err := foundingproof.Check(foundingproof.Inputs{Kind: kind, Seed: seed, AID: aid, Log: log,
+		Index: p.Identity.DerivationIndex, Salt: p.Identity.FoundingSalt, HandOver: p.handOver})
+	if err != nil {
 		switch {
 		case len(p.KelEvents) == 0:
 			return &ErrOwnKeyNotReproduced{AID: aid, Why: "the archive carries no key log for the identity"}
@@ -232,6 +233,11 @@ func VerifyOwnKeyLog(p *RestoredPayload, kind devicekind.Kind, databaseHolds str
 	}
 	if p.Identity.PublicKey == "" {
 		return &ErrOwnKeyNotReproduced{AID: aid, Why: "the archive does not say which key the identity is in force with"}
+	}
+	// The key that signed the archive is the key the seed was just shown to
+	// make: the archive was made by whoever holds the secret it restores.
+	if p.signedBy != "" && p.signedBy != proof.PublicKey() {
+		return &ErrOwnKeyNotReproduced{AID: aid, Why: "the key that signed the archive is not the key its root seed makes"}
 	}
 	return nil
 }

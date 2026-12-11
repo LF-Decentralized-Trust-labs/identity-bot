@@ -13,6 +13,7 @@ import (
 	"identity-agent-core/backup"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
+	"identity-agent-core/store/storetest"
 )
 
 // Backing up was proven end to end. Restoring was not.
@@ -25,23 +26,58 @@ import (
 
 const testPhrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
 
-func machineWithAnIdentity(t *testing.T, aid string) (string, *store.SQLiteStore) {
+// machineWithAnIdentity is a person's device with an identity of its own:
+// founded with the keys the test phrase's seed derives, as a person's own is,
+// and recorded with its key log. Its identifier is testRecoveryAID. An
+// identity made up with no key log could not sign its archive, and an archive
+// its identity has not signed is refused by every restore.
+func machineWithAnIdentity(t *testing.T) (string, *store.SQLiteStore) {
+	t.Helper()
+	dir, st, _ := machineWithAnIdentityFoundedFrom(t, theTestPhraseSeed(t))
+	return dir, st
+}
+
+// machineWithAnIdentityFoundedFrom is a person's device with an identity
+// founded with the keys seed derives.
+func machineWithAnIdentityFoundedFrom(t *testing.T, seed []byte) (string, *store.SQLiteStore, *storetest.Founded) {
 	t.Helper()
 	dir := t.TempDir()
 	st, err := store.NewSQLiteStore(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.RecordAFixtureIdentity(st, store.IdentityState{
-		AID: aid, PublicKey: "dGVzdA==", NextKeyDigest: "digest",
-		Created: "2026-01-01T00:00:00Z", EventCount: 1,
-	}); err != nil {
+	founded, err := storetest.Found(st, devicekind.PersonsDevice, seed)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return dir, st
+	return dir, st, founded
+}
+
+// theTestPhraseSeed is the seed the test phrase produces.
+func theTestPhraseSeed(t testing.TB) []byte {
+	t.Helper()
+	seed, err := backup.MnemonicToBIP39Seed(testPhrase, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return seed
+}
+
+// theTestPhraseSigner signs an archive as the identity machineWithAnIdentity
+// founded in st: with the first key the test phrase's seed derives, at its
+// place in the key log the store holds.
+func theTestPhraseSigner(t testing.TB, st store.Store) backup.ArchiveSigner {
+	t.Helper()
+	return signerWithTheKeysOf(st, theTestPhraseSeed(t), 0)
 }
 
 func archiveOf(t *testing.T, dir string, st store.Store) []byte {
+	t.Helper()
+	return archiveSignedBy(t, dir, st, theTestPhraseSigner(t, st))
+}
+
+// archiveSignedBy is archiveOf for an identity that signs with signer.
+func archiveSignedBy(t *testing.T, dir string, st store.Store, signer backup.ArchiveSigner) []byte {
 	t.Helper()
 	c := &backup.Collector{DataDir: dir, Store: st}
 	opts := backup.CollectOptions{Tiers: []string{backup.TierCritical, backup.TierImportant}}
@@ -52,6 +88,7 @@ func archiveOf(t *testing.T, dir string, st store.Store) []byte {
 	res, err := c.CreateArchive(opts, backup.ExportRequest{
 		Mnemonic: testPhrase, Tiers: opts.Tiers,
 		Bundle: bundle, ExternalPointers: pointers,
+		ArchiveSigner: signer,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +107,7 @@ func archiveOf(t *testing.T, dir string, st store.Store) []byte {
 // what was collected, and an empty database round-trips through encryption
 // and digesting perfectly: valid archive, honest manifest, no data.
 func TestTheArchivedDatabaseHasWhatTheAgentCommitted(t *testing.T) {
-	dir, st := machineWithAnIdentity(t, "EWrittenJustNow")
+	dir, st := machineWithAnIdentity(t)
 	defer st.Close()
 
 	c := &backup.Collector{DataDir: dir, Store: st}
@@ -99,7 +136,7 @@ func TestTheArchivedDatabaseHasWhatTheAgentCommitted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the archived database is unreadable: %v", err)
 	}
-	if got == nil || got.AID != "EWrittenJustNow" {
+	if got == nil || got.AID != testRecoveryAID {
 		t.Fatalf("the archived database is missing what the agent had committed: %+v", got)
 	}
 }
@@ -107,7 +144,7 @@ func TestTheArchivedDatabaseHasWhatTheAgentCommitted(t *testing.T) {
 // The whole way: a real identity, the real collector, and a machine that has
 // never held it.
 func TestAnIdentityThatWasBackedUpComesBack(t *testing.T) {
-	oldDir, oldStore := machineWithAnIdentity(t, "EMyRealIdentity")
+	oldDir, oldStore := machineWithAnIdentity(t)
 	if err := oldStore.SaveContact(store.ContactRecord{
 		AID: "EAlice", Alias: "Alice",
 	}); err != nil {
@@ -135,7 +172,7 @@ func TestAnIdentityThatWasBackedUpComesBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the restored database cannot be read: %v", err)
 	}
-	if got == nil || got.AID != "EMyRealIdentity" {
+	if got == nil || got.AID != testRecoveryAID {
 		t.Fatalf("the identity did not come back: %+v", got)
 	}
 	contacts, err := newStore.GetContacts()
@@ -161,7 +198,7 @@ func TestAnIdentityThatWasBackedUpComesBack(t *testing.T) {
 // ordering for the future; it is not what proved the old path wrong. The test
 // that did that is the unknown-table one below, which fails deterministically.
 func TestTheDatabaseDoesNotOverwriteWhatTheSectionsRestored(t *testing.T) {
-	oldDir, oldStore := machineWithAnIdentity(t, "EWhatTheDatabaseHolds")
+	oldDir, oldStore := machineWithAnIdentity(t)
 	archive := archiveOf(t, oldDir, oldStore)
 	oldStore.Close()
 
@@ -197,7 +234,7 @@ func TestTheDatabaseDoesNotOverwriteWhatTheSectionsRestored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got == nil || got.AID != "EWhatTheDatabaseHolds" || got.Created != "2031-12-31T00:00:00Z" {
+	if got == nil || got.AID != testRecoveryAID || got.Created != "2031-12-31T00:00:00Z" {
 		t.Fatalf("the database copy overwrote the restored sections: got %+v", got)
 	}
 }
@@ -212,7 +249,7 @@ func TestTheDatabaseDoesNotOverwriteWhatTheSectionsRestored(t *testing.T) {
 // practice the log checkpoints cleanly and the known tables survive. It is
 // here to hold the property, not because it caught anything.
 func TestTheDatabaseIsStillUsableAfterARestore(t *testing.T) {
-	oldDir, oldStore := machineWithAnIdentity(t, "EStillWorks")
+	oldDir, oldStore := machineWithAnIdentity(t)
 	archive := archiveOf(t, oldDir, oldStore)
 	oldStore.Close()
 
@@ -255,7 +292,7 @@ func TestTheDatabaseIsStillUsableAfterARestore(t *testing.T) {
 // a downstream build added. The same holds for tables: a restore that copied
 // only the tables this package can parse would lose them.
 func TestATableThisCoreDoesNotKnowAboutComesBack(t *testing.T) {
-	oldDir, oldStore := machineWithAnIdentity(t, "EWithExtras")
+	oldDir, oldStore := machineWithAnIdentity(t)
 	if _, err := oldStore.DB().Exec(
 		`CREATE TABLE downstream_notes (id TEXT PRIMARY KEY, body TEXT)`); err != nil {
 		t.Fatal(err)
@@ -309,7 +346,7 @@ func writeDB(dir string, raw []byte) error {
 // the seed has been reseated, giving a machine the archive's seed and its own
 // database. So it is opened, migrated and checked in the preflight.
 func TestAnUnusableDatabaseSectionRefusesBeforeWritingAnything(t *testing.T) {
-	oldDir, oldStore := machineWithAnIdentity(t, "ESeedFirst")
+	oldDir, oldStore := machineWithAnIdentity(t)
 	seed := make([]byte, 32)
 	for i := range seed {
 		seed[i] = byte(i + 1)
@@ -424,7 +461,7 @@ func TestAnAbandonedPlaintextCopyIsCleanedUp(t *testing.T) {
 // Every pairwise, login, asset and audit key on that machine derives from the
 // seed that was just overwritten.
 func TestAFailedRestoreLeavesAnExistingIdentityAlone(t *testing.T) {
-	oldDir, oldStore := machineWithAnIdentity(t, "EFromTheArchive")
+	oldDir, oldStore := machineWithAnIdentity(t)
 	fromArchive := make([]byte, 32)
 	for i := range fromArchive {
 		fromArchive[i] = 0xAA
@@ -436,12 +473,12 @@ func TestAFailedRestoreLeavesAnExistingIdentityAlone(t *testing.T) {
 	oldStore.Close()
 
 	// The machine being restored onto is not empty. It has its own identity.
-	newDir, newStore := machineWithAnIdentity(t, "EAlreadyHere")
-	defer newStore.Close()
 	alreadyHere := make([]byte, 32)
 	for i := range alreadyHere {
 		alreadyHere[i] = 0x55
 	}
+	newDir, newStore, identityAlreadyHere := machineWithAnIdentityFoundedFrom(t, alreadyHere)
+	defer newStore.Close()
 	if err := seedwraptest.ThisMachinesOwnSeedIs(newDir, alreadyHere); err != nil {
 		t.Fatal(err)
 	}
@@ -483,7 +520,7 @@ func TestAFailedRestoreLeavesAnExistingIdentityAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if identity == nil || identity.AID != "EAlreadyHere" {
+	if identity == nil || identity.AID != identityAlreadyHere.AID {
 		t.Fatalf("the failed restore left the archive's identity on this machine "+
 			"beside its own root seed: %+v", identity)
 	}
@@ -497,7 +534,7 @@ func TestAFailedRestoreLeavesAnExistingIdentityAlone(t *testing.T) {
 // honest manifest, and nothing inside. This is the change the collector's own
 // comment says is the point, and nothing was holding it.
 func TestABackupThatCannotReadTheDatabaseFails(t *testing.T) {
-	_, st := machineWithAnIdentity(t, "EWillNotSnapshot")
+	_, st := machineWithAnIdentity(t)
 	defer st.Close()
 
 	// The store answers normally; the snapshot is what cannot be taken. Every
@@ -528,7 +565,7 @@ func TestABackupThatCannotReadTheDatabaseFails(t *testing.T) {
 // whole ordering exists to prevent. Only disk failure was supposed to be able
 // to do that.
 func TestABackupFromANewerBuildDoesNotReseatTheSeedFirst(t *testing.T) {
-	oldDir, oldStore := machineWithAnIdentity(t, "EFromTheFuture")
+	oldDir, oldStore := machineWithAnIdentity(t)
 	fromArchive := make([]byte, 32)
 	for i := range fromArchive {
 		fromArchive[i] = 0xAA
@@ -546,12 +583,12 @@ func TestABackupFromANewerBuildDoesNotReseatTheSeedFirst(t *testing.T) {
 	archive := archiveOf(t, oldDir, oldStore)
 	oldStore.Close()
 
-	newDir, newStore := machineWithAnIdentity(t, "EAlreadyHere")
-	defer newStore.Close()
 	alreadyHere := make([]byte, 32)
 	for i := range alreadyHere {
 		alreadyHere[i] = 0x55
 	}
+	newDir, newStore, _ := machineWithAnIdentityFoundedFrom(t, alreadyHere)
+	defer newStore.Close()
 	if err := seedwraptest.ThisMachinesOwnSeedIs(newDir, alreadyHere); err != nil {
 		t.Fatal(err)
 	}

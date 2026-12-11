@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"identity-agent-core/secureenclave"
 	"io"
 	"io/fs"
 	"log"
@@ -90,9 +89,9 @@ type Service struct {
 	// an archive with 24 words alone. Nil is false.
 	TheSeedIsATwentyFourWordPhrases func() bool
 
-	// ArchiveSigner signs, as the Identity Agent's own identity, the archives
-	// only its owners can open, and finds its key state again to check them.
-	// Nil signs nothing.
+	// ArchiveSigner signs every archive as the Identity Agent's own identity,
+	// and finds its key state again to check them. With none, or where it
+	// cannot sign, no archive is written (ErrCannotSignAsTheIdentity).
 	ArchiveSigner ArchiveSigner
 
 	// Google is the app's OAuth client and where its endpoints are; nil reads
@@ -260,6 +259,16 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		return nil, ErrNothingElseCouldOpenIt
 	}
 
+	// No backup this Identity Agent cannot sign as its identity: a restore
+	// refuses one that is not signed, so none is written. Asked before
+	// anything is collected, after the refusals above, so each of those is
+	// the answer where both apply.
+	if err := s.canSignAsTheIdentity(); err != nil {
+		log.Printf("[backup] no backup is written: %v", err)
+		recordFailure(opts.Tiers, err, time.Since(start))
+		return nil, err
+	}
+
 	// A destination that has never received a FULL archive gets one.
 	//
 	// Deltas restore only on top of a full archive, so a destination holding
@@ -287,6 +296,11 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 	// on until the next compaction. So each destination gets one owner-only
 	// full archive, under the same rate limit. The older archives a
 	// destination already holds are not rewritten or deleted.
+	//
+	// And on every Identity Agent, a full archive from before its archives
+	// were signed by its identity counts as none: no restore takes it. So
+	// each destination gets one signed full archive, the same way
+	// (Config.ArchivesSignedSince).
 	if !forceFull {
 		if cfg, cerr := s.ConfigStore.LoadConfig(); cerr == nil {
 			owned := len(cfg.SealToPublicKeysB64) > 0
@@ -294,15 +308,15 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 				if !d.Enabled {
 					continue
 				}
-				if d.LastFullAt != "" &&
+				if d.LastFullAt != "" && !cfg.madeBeforeArchivesWereSigned(d.LastFullAt) &&
 					!(owned && (deltaState.OwnerOnlySince == "" || d.LastFullAt < deltaState.OwnerOnlySince)) {
 					continue
 				}
 				if d.LastError != "" && !readyToRetryFull(d) {
 					continue
 				}
-				log.Printf("[backup] destination %s holds nothing it could restore from that only "+
-					"its owners open, so this archive is full rather than a delta", d.ID)
+				log.Printf("[backup] destination %s holds no complete archive a restore would take, "+
+					"so this archive is full rather than a delta", d.ID)
 				forceFull = true
 				break
 			}
@@ -384,21 +398,6 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		mnemonic, seedB64 = "", ""
 	}
 
-	// What this machine signs its backups with, so its owner can tell one of
-	// its archives from one somebody substituted. Derived from the root seed
-	// this machine already holds, and its public half was recorded when the
-	// machine was paired.
-	//
-	// Its absence does not stop a backup: an unattributed archive is worse
-	// than an attributed one and far better than none, and the restoring side
-	// says which it got. A machine that has the recovery words does not use
-	// this at all — they are a better mark and it already holds them.
-	signingKey, skErr := secureenclave.BackupSigningKey(s.DataDir)
-	if skErr != nil {
-		log.Printf("[backup] this machine cannot sign its archives, so they will not say "+
-			"who wrote them: %v", skErr)
-	}
-
 	var seedBytes []byte
 	if seedB64 != "" {
 		if seedBytes, err = DecodeB64(seedB64); err != nil {
@@ -415,7 +414,6 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 	}
 
 	result, err := collector.CreateArchive(opts, ExportRequest{
-		MachineSigningKey:    signingKey,
 		Mnemonic:             mnemonic,
 		BIP39Seed:            seedBytes,
 		Passphrase:           passphrase,
@@ -426,7 +424,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		DeltaStateDigestQB64: chainDigest,
 		SealToPublicKeys:     sealTo,
 		SealToOwnerBytes:     sealOwnerBytes,
-		ArchiveSigner:        s.archiveSignerFor(sealTo),
+		ArchiveSigner:        s.ArchiveSigner,
 		// Who holds a share, as this identity chose. A scheduled backup runs
 		// with nobody present, so the stored choice is the only way it reaches
 		// an archive — passing it per-export would mean shares existed only
@@ -512,6 +510,13 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		log.Printf("[backup] could not check for paired machines to back up to: %v", aerr)
 	} else if n > 0 {
 		log.Printf("[backup] added %d paired machine(s) as backup destinations", n)
+	}
+
+	// From here on this Identity Agent's archives are signed by its identity,
+	// recorded before anything is sent, so a destination's complete archive
+	// is never recorded as older than the moment it is compared with.
+	if err := s.noteThatArchivesAreSigned(); err != nil {
+		log.Printf("[backup] could not record that archives are signed from now: %v", err)
 	}
 
 	cfg, _ := s.ConfigStore.LoadConfig()
@@ -1043,11 +1048,32 @@ func (s *Service) withOwnPrefix(dest Destination) Destination {
 	return dest
 }
 
-// archiveSignerFor is the signer an export uses: only on a machine with an
-// owner sealed in, whose archives are sealed to its owners.
-func (s *Service) archiveSignerFor(sealTo [][]byte) ArchiveSigner {
-	if len(sealTo) == 0 || s.HasAnOwner == nil || !s.HasAnOwner() {
-		return nil
+// noteThatArchivesAreSigned records, once, when this Identity Agent's
+// archives began to be signed by its identity.
+func (s *Service) noteThatArchivesAreSigned() error {
+	cfg, err := s.ConfigStore.LoadConfig()
+	if err != nil || cfg.ArchivesSignedSince != "" {
+		return err
 	}
-	return s.ArchiveSigner
+	cfg.ArchivesSignedSince = time.Now().UTC().Format(time.RFC3339)
+	return s.ConfigStore.SaveConfig(cfg)
+}
+
+// OwesItsDestinationsASignedArchive reports whether a destination that is
+// turned on holds no complete archive made since this Identity Agent's
+// archives were signed by its identity, so that the next run, which is made
+// complete for it, is worth asking for now and not at the next timer. It is
+// what an Identity Agent asks at its first start after the update that began
+// signing.
+func (s *Service) OwesItsDestinationsASignedArchive() bool {
+	cfg, err := s.ConfigStore.LoadConfig()
+	if err != nil || !cfg.Enabled {
+		return false
+	}
+	for _, d := range cfg.Destinations {
+		if d.Enabled && d.LastFullAt != "" && cfg.madeBeforeArchivesWereSigned(d.LastFullAt) {
+			return true
+		}
+	}
+	return false
 }

@@ -20,18 +20,19 @@ func anOwnedService(t *testing.T) (*Service, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	aFoundedIdentity(t, st)
+	anIdentityFoundedFrom(t, st, devicekind.Machine, theMachinesSeed())
 	t.Cleanup(func() { st.Close() })
 	svc := NewService(dir, st)
 	svc.Kind = devicekind.Machine
-	// The machine's own root seed, which it signs its archives with, kept the
-	// way the server's tests keep one.
+	// The machine's own root seed, which makes the key of its identity it
+	// signs its archives with, kept the way the server's tests keep one.
+	svc.ArchiveSigner = signingAs(st, theMachinesSeed())
 	restoreCap := secureenclave.UseCapabilityDetector(func() secureenclave.Capability {
 		return secureenclave.Capability{Status: secureenclave.Usable, Kind: secureenclave.KindTPM2}
 	})
 	restoreWrap := secureenclave.UseSeedWrapper(seedwraptest.Wrapper{Works: true})
 	t.Cleanup(func() { restoreWrap(); restoreCap() })
-	if err := seedwraptest.ThisMachinesOwnSeedIs(dir, bytes.Repeat([]byte{9}, 64)); err != nil {
+	if err := seedwraptest.ThisMachinesOwnSeedIs(dir, theMachinesSeed()); err != nil {
 		t.Fatal(err)
 	}
 	ownerSeed, _ := MnemonicToBIP39Seed(testMnemonic, "")
@@ -81,37 +82,47 @@ func TestAnOwnedMachineDoesNotPutItsOwnSeedInAnArchive(t *testing.T) {
 	}
 }
 
-// Nothing with another way in leaves an owned machine: the header of the
-// bytes to be sent is checked before any destination is tried.
+// Nothing with another way in leaves an owned machine, and nothing its
+// identity did not sign: the header of the bytes to be sent is checked before
+// any destination is tried.
 func TestAnOwnedMachineSendsNothingAnotherKeyOpens(t *testing.T) {
 	st, err := store.NewSQLiteStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	aFoundedIdentity(t, st)
+	anIdentityFoundedFrom(t, st, devicekind.Machine, theMachinesSeed())
+	signer := signingAs(st, theMachinesSeed())
 	defer st.Close()
 	c := &Collector{DataDir: t.TempDir(), Store: st}
 	ownerSeed, _ := MnemonicToBIP39Seed(testMnemonic, "")
 	owner, _ := DeriveSealPublicKey(ownerSeed)
 	opts := DefaultCollectOptions([]string{TierCritical})
 	withSeed, err := c.CreateArchive(opts, ExportRequest{SnapshotType: SnapshotFull,
-		BIP39Seed: bytes.Repeat([]byte{5}, 64), SealToPublicKeys: [][]byte{owner}})
+		BIP39Seed: bytes.Repeat([]byte{5}, 64), SealToPublicKeys: [][]byte{owner}, ArchiveSigner: signer})
 	if err != nil {
 		t.Fatal(err)
 	}
 	sealed, err := c.CreateArchive(opts, ExportRequest{SnapshotType: SnapshotFull,
+		SealToPublicKeys: [][]byte{owner}, ArchiveSigner: signer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	notSigned, err := c.CreateArchive(opts, ExportRequest{SnapshotType: SnapshotFull,
 		SealToPublicKeys: [][]byte{owner}})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if err := mayLeaveAnOwnedMachine(true, withSeed.Bytes, nil); !errors.Is(err, ErrOpenableWithoutTheOwner) {
+	if err := mayLeaveAnOwnedMachine(true, withSeed.Bytes, signer); !errors.Is(err, ErrOpenableWithoutTheOwner) {
 		t.Fatalf("an archive the machine's seed opens may leave an owned machine: %v", err)
 	}
-	if err := mayLeaveAnOwnedMachine(true, sealed.Bytes, nil); err != nil {
+	if err := mayLeaveAnOwnedMachine(true, sealed.Bytes, signer); err != nil {
 		t.Fatalf("an archive sealed to the owner may not leave: %v", err)
 	}
-	if err := mayLeaveAnOwnedMachine(false, withSeed.Bytes, nil); err != nil {
+	if err := mayLeaveAnOwnedMachine(true, notSigned.Bytes, signer); !errors.Is(err, ErrArchiveNotSigned) {
+		t.Fatalf("an archive its identity did not sign may leave an owned machine: %v", err)
+	}
+	if err := mayLeaveAnOwnedMachine(false, withSeed.Bytes, signer); err != nil {
 		t.Fatalf("a machine with no owners was held to them: %v", err)
 	}
 }

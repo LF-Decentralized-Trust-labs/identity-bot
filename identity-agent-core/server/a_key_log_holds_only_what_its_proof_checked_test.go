@@ -145,7 +145,7 @@ func TestRowsStoredBeforeTheIdentityIsRecordedAreNotKeptInItsLog(t *testing.T) {
 					t.Fatalf("the row could not be planted: %v", err)
 				}
 			}
-			w := restoreThrough(t, fresh, archive, sealTestMnemonic, nil)
+			w := restoreThrough(t, fresh, archive, sealTestMnemonic)
 			if w.Code != http.StatusOK {
 				t.Fatalf("the restore: %d %s", w.Code, w.Body)
 			}

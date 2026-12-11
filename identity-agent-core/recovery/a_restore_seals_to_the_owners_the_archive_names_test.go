@@ -8,9 +8,7 @@ import (
 
 	"identity-agent-core/backup"
 	"identity-agent-core/keyderivation"
-	"identity-agent-core/secureenclave"
 	"identity-agent-core/secureenclave/seedwraptest"
-	"identity-agent-core/store"
 )
 
 // aMachinesArchiveBefore is an archive an Identity Agent with owners wrote
@@ -31,31 +29,9 @@ func aMachinesArchiveBefore(t *testing.T, owners ...string) []byte {
 		}
 		pubs, ownerBytes = append(pubs, pub), append(ownerBytes, sealOwnerBytes)
 	}
-	identity, _ := json.Marshal(store.IdentityState{AID: "EAmachinewithowners", PublicKey: "DAkey"})
 	machineSeed := bytes.Repeat([]byte{9}, 64)
-	dir := t.TempDir()
-	if err := seedwraptest.ThisMachinesOwnSeedIs(dir, machineSeed); err != nil {
-		t.Fatal(err)
-	}
-	pub, err := secureenclave.BackupSigningPublicKey(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	machineSigningKeyForTest = pub
-	result, err := (&backup.Collector{DataDir: dir}).CreateArchive(
-		backup.CollectOptions{Tiers: []string{backup.TierCritical}},
-		backup.ExportRequest{
-			Bundle: &backup.PayloadBundle{Ordered: []backup.PayloadSection{
-				{Name: "identity_state", Data: identity},
-				{Name: "root_seed", Data: machineSeed},
-			}},
-			SealToPublicKeys: pubs,
-			SealToOwnerBytes: ownerBytes,
-		})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return result.Bytes
+	return aMachinesSignedArchive(t, machineSeed,
+		[]backup.PayloadSection{{Name: "root_seed", Data: machineSeed}}, pubs, ownerBytes)
 }
 
 var sealOwnerBytes = bytes.Repeat([]byte{0x5e}, backup.OwnerBytesLen)
@@ -88,7 +64,7 @@ func sealKeyOf(t *testing.T, mnemonic string) string {
 func TestAnOlderArchiveRecordsTheRestoringOwnerOnlyWhenSealedToThem(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	archive := aMachinesArchiveBefore(t, ownerMnemonic)
-	payload, err := RestoreFromArchive(archive, OpenRequest{Mnemonic: ownerMnemonic, ExpectedWriterKey: machineSigningKeyForTest})
+	payload, err := RestoreFromArchive(archive, OpenRequest{Mnemonic: ownerMnemonic})
 	if err != nil {
 		t.Fatal(err)
 	}

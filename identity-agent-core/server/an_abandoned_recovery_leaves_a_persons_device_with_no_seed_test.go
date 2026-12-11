@@ -58,7 +58,7 @@ func TestAnAbandonedRecoveryLeavesAPersonsDeviceWithNoSeed(t *testing.T) {
 	fresh := aStartedDevice(t, rl)
 	pointTheBootstrapPoolAt(t, bob.witnessKey, front.url)
 	front.closed.Store(true)
-	if w := restoreThrough(t, fresh, archive, sealTestMnemonic, nil); w.Code != http.StatusServiceUnavailable {
+	if w := restoreThrough(t, fresh, archive, sealTestMnemonic); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("the recovery did not wait for the witnesses: %d %s", w.Code, w.Body)
 	}
 	// While it waits: the words' seed is stored, and no relay session is up,
@@ -85,7 +85,7 @@ func TestAnAbandonedRecoveryLeavesAPersonsDeviceWithNoSeed(t *testing.T) {
 
 	// The same recovery again, with the witnesses reached.
 	front.closed.Store(false)
-	if w := restoreThrough(t, fresh, archive, sealTestMnemonic, nil); w.Code != http.StatusOK {
+	if w := restoreThrough(t, fresh, archive, sealTestMnemonic); w.Code != http.StatusOK {
 		t.Fatalf("the recovery after an abandoned one: %d %s", w.Code, w.Body)
 	}
 	if id, _ := fresh.DataStore.GetIdentity(); id == nil || id.AID != aid {
@@ -114,7 +114,7 @@ func TestARecoveryOntoAPersonsDeviceThatHoldsAnotherSeedIsRefusedAtTheStart(t *t
 	if _, err := secureenclave.StoreIdentityRootSeed(other.DataDir, left); err != nil {
 		t.Fatal(err)
 	}
-	w := restoreThrough(t, other, archive, sealTestMnemonic, nil)
+	w := restoreThrough(t, other, archive, sealTestMnemonic)
 	if w.Code == http.StatusOK || codeOfTheAnswer(w) != recovery.CodeADifferentSeedIsHeld {
 		t.Fatalf("a recovery onto a device that holds another seed: %d %s", w.Code, w.Body)
 	}
@@ -134,7 +134,7 @@ func TestARecoveryOntoAPersonsDeviceThatHoldsAnotherSeedIsRefusedAtTheStart(t *t
 	if w := handsOver(t, same); w.Code != http.StatusCreated {
 		t.Fatalf("handoff on the device recovered onto: %d %s", w.Code, w.Body)
 	}
-	if w := restoreThrough(t, same, archive, sealTestMnemonic, nil); w.Code != http.StatusOK {
+	if w := restoreThrough(t, same, archive, sealTestMnemonic); w.Code != http.StatusOK {
 		t.Fatalf("a recovery onto a device that already holds the words' seed: %d %s", w.Code, w.Body)
 	}
 	if id, _ := same.DataStore.GetIdentity(); id == nil || id.AID != aid {

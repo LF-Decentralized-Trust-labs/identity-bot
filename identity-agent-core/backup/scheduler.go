@@ -67,15 +67,22 @@ func (sch *Scheduler) CanRun() error {
 	if sch.svc.ownedWithNoSealKey() {
 		return ErrOwnerGaveNoSealKey
 	}
-	// An owned machine seals to its owners and needs no seed provider.
 	cfg, err := sch.svc.ConfigStore.LoadConfig()
-	if err == nil && len(cfg.SealToPublicKeysB64) > 0 {
-		return nil
-	}
+	owned := err == nil && len(cfg.SealToPublicKeysB64) > 0
 	// No backup is written that nothing but this device could open: said
 	// here, when one is asked for, and not found out when the run is skipped.
-	if err == nil && !sch.svc.BeingFounded() && sch.svc.nothingElseCouldOpenWhatItWrites(cfg) {
+	if err == nil && !owned && !sch.svc.BeingFounded() && sch.svc.nothingElseCouldOpenWhatItWrites(cfg) {
 		return ErrNothingElseCouldOpenIt
+	}
+	// Nor one that this Identity Agent cannot sign as its identity. Asked
+	// after the refusals above, as an export asks it, so each of those is
+	// the answer where both apply.
+	if !sch.svc.BeingFounded() && sch.svc.cannotSignAsTheIdentity() {
+		return sch.svc.canSignAsTheIdentity()
+	}
+	// An owned machine seals to its owners and needs no seed provider.
+	if owned {
+		return nil
 	}
 	sch.mu.Lock()
 	defer sch.mu.Unlock()
@@ -213,9 +220,7 @@ func (sch *Scheduler) runBackup(reason string) {
 	// The seed first, because an agent has one and never has the words.
 	//
 	// Not on an owned machine: what it sends to a destination is sealed to its
-	// owners only, so its seed is not handed over as a way in. The machine's
-	// backup signing key is still derived from its root seed, to sign each
-	// archive, never to open one.
+	// owners only, so its seed is not handed over as a way in.
 	var mnemonic, seedB64 string
 	switch {
 	case len(cfg.SealToPublicKeysB64) > 0:

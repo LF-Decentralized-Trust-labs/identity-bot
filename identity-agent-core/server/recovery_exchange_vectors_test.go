@@ -151,7 +151,8 @@ func computeRecoveryExchangeVectors() (rxVectors, error) {
 		"and the ephemeral key are DeriveKeyPair of their ikm; sealed is enc then ciphertext; refused cases must not open. approval_text and " +
 		"decline_text are signed by the owner key at index 0 (CESR indexed Ed25519, code A); restore_status by the machine's backup signing " +
 		"key (CESR 0B). machine_refusals: the machine's own values and approval texts, each refused with the code named (empty: accepted). " +
-		"device_refusals: offers judged at 'now' before any network step."
+		"device_refusals: offers judged at 'now' before any network step; a header of format 3 carries no writer's mark " +
+		"(written_by, writer_key_b64, auth_tag_b64), a header of an earlier format may, and a format above 3 is refused as newer than this software."
 	v.Seeds = rxSeeds{hex.EncodeToString(rxSeed(0x0a)), hex.EncodeToString(rxSeed(0x0b)), hex.EncodeToString(rxSeed(0x0c)),
 		hex.EncodeToString(rxSeed(0x0d)), hex.EncodeToString(rxSeed(0x6b))}
 	owner := ed25519.NewKeyFromSeed(rxSeed(0x0a))
@@ -169,7 +170,9 @@ func computeRecoveryExchangeVectors() (rxVectors, error) {
 	header.CreatedAt, header.SelfSufficient, header.PayloadNonceB64 = "2026-12-01T09:00:00Z", true, "bm9uY2U="
 	header.Sections = []backup.SectionMeta{{Name: "identity_state", DigestBlake3QB64: "ESection00000000000000000000000000000000000", SizePlaintext: 2}}
 	header.KeySlots = []backup.KeySlot{{Type: backup.SlotSealedX25519, Policy: backup.PolicyOR, WrappedBEKB64: "dw==", NonceB64: "bg==", EphemeralPubB64: "ZQ=="}}
-	header.WrittenBy, header.WriterKeyB64, header.AuthTagB64 = backup.WrittenByMachine, machineKey, "dGFn"
+	// Signed by its identity, in the format that says nothing more of who
+	// wrote it: no writer's mark.
+	header.FormatVersion = backup.FormatVersion
 	header.KelSN, header.KelSAID, header.CiphertextDigestQB64 = "0", "EKelSaid0000000000000000000000000000000000", "ECipher000000000000000000000000000000000000"
 	header.ContentKeyCommitmentB64 = backup.ContentKeyCommitment(rxSeed(0x6b))
 	header.IdentitySigs = []string{"AA" + string(bytes.Repeat([]byte("A"), 86))}
@@ -359,6 +362,17 @@ func computeRecoveryExchangeVectors() (rxVectors, error) {
 			h.SnapshotType, h.SelfSufficient = backup.SnapshotDelta, false
 		}), now},
 		{"no identity signature", offerOf(func(_ *restoreOffer, h *backup.Manifest) { h.IdentitySigs = nil }), now},
+		// An archive written before format 3 carries a writer's mark beside
+		// its identity's signature, and is still one the device goes on with.
+		{"an earlier format, with the writer's mark it carried", offerOf(func(_ *restoreOffer, h *backup.Manifest) {
+			h.FormatVersion, h.WrittenBy, h.WriterKeyB64, h.AuthTagB64 = 1, "machine", machineKey, "dGFn"
+		}), now},
+		{"a writer's mark in the format that carries none", offerOf(func(_ *restoreOffer, h *backup.Manifest) {
+			h.WrittenBy, h.WriterKeyB64, h.AuthTagB64 = "machine", machineKey, "dGFn"
+		}), now},
+		{"a format newer than this software reads", offerOf(func(_ *restoreOffer, h *backup.Manifest) {
+			h.FormatVersion = backup.FormatVersion + 1
+		}), now},
 		{"a seed slot", offerOf(func(_ *restoreOffer, h *backup.Manifest) {
 			h.KeySlots = append(h.KeySlots, backup.KeySlot{Type: backup.SlotSeedHD, WrappedBEKB64: "dw==", NonceB64: "bg=="})
 		}), now},
@@ -422,6 +436,9 @@ func TestRecoveryExchangeVectorsHold(t *testing.T) {
 	}
 	wantDevice := map[string]string{"an offer the device goes on with": "", "a delta": "archive_not_eligible",
 		"no identity signature": "archive_not_eligible", "a seed slot": "archive_needs_more_than_an_owner",
+		"an earlier format, with the writer's mark it carried": "",
+		"a writer's mark in the format that carries none":      "header_not_canonical",
+		"a format newer than this software reads":              backup.CodeNewerThanThisSoftware,
 		"expired": "offer_expired", "further ahead than 15 minutes": "offer_expired",
 		"a binding that is not its fields'": "attestation_binding_mismatch", "a header not its digest's": "header_not_canonical"}
 	for _, c := range got.DeviceRefuse {

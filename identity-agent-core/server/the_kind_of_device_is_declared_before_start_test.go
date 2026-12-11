@@ -340,7 +340,7 @@ func TestARestoreIsRefusedOnAKindOfDeviceThatDoesNotTakeItsSeed(t *testing.T) {
 		t.Run(c.what, func(t *testing.T) {
 			onto := c.onto(t)
 			before, _ := secureenclave.LoadRootSeed(onto.DataDir)
-			w := restoreThrough(t, onto, c.archive, sealTestMnemonic, c.writer)
+			w := restoreThrough(t, onto, c.archive, sealTestMnemonic)
 			if w.Code == http.StatusOK || codeOfTheAnswer(w) != c.code {
 				t.Fatalf("%s: %d %s", c.what, w.Code, w.Body)
 			}

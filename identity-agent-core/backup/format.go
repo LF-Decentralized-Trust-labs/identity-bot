@@ -12,11 +12,20 @@ import (
 
 const (
 	IABMagic = "IAB1"
-	// FormatVersion is the newest header this build reads. An archive is
-	// written as version 1 unless a sealed slot carries an owner identity's
-	// bytes (KeySlot.OwnerBytesB64), which is version 2: a reader of version 1
-	// would not know to open that slot from them, and says to update instead.
-	FormatVersion = 2
+	// FormatVersion is the newest header this build reads, and the version of
+	// every archive signed by its identity that this build writes: version 3
+	// carries its identity's signature and no writer's mark, so a reader built
+	// before that says to update and does not look for a mark that is not
+	// there. Version 2 was a header with a sealed slot that carries an owner
+	// identity's bytes (KeySlot.OwnerBytesB64), and version 1 every other.
+	// Both are still read where they carry their identity's signature.
+	FormatVersion = 3
+	// formatVersionSigned is the first version that carries its identity's
+	// signature and never a writer's mark.
+	formatVersionSigned = 3
+	// formatVersionOwnerBytes is the first version whose sealed slots may
+	// carry an owner identity's bytes.
+	formatVersionOwnerBytes = 2
 	// formatVersionOne is every archive with no slot that carries an owner's
 	// bytes, so a reader built before them still reads it.
 	formatVersionOne = 1
@@ -98,11 +107,12 @@ type KeySlot struct {
 	OwnerBytesB64 string `json:"owner_bytes_b64,omitempty"`
 }
 
-// formatVersionFor is the version a header with these slots is written as.
+// formatVersionFor is the version a header with these slots is written as
+// before its identity signs it, which makes it formatVersionSigned.
 func formatVersionFor(slots []KeySlot) int {
 	for _, s := range slots {
 		if s.OwnerBytesB64 != "" {
-			return FormatVersion
+			return formatVersionOwnerBytes
 		}
 	}
 	return formatVersionOne
@@ -140,6 +150,16 @@ type Manifest struct {
 	SelfSufficient   bool                  `json:"self_sufficient"`
 	ExternalPointers []ExternalDataPointer `json:"external_pointers,omitempty"`
 	PayloadNonceB64  string                `json:"payload_nonce_b64"`
+	// WrittenBy, WriterKeyB64 and AuthTagB64 are the writer's mark of format
+	// versions 1 and 2, which said who wrote an archive before every archive
+	// was signed by its identity. They are never written now and nothing
+	// checks them. They are still read, so that a header of those versions
+	// keeps its one form and the digest its identity signed; a header of
+	// version 3 that carries one is refused (manifestIsCanonical).
+	WrittenBy    string `json:"written_by,omitempty"`
+	WriterKeyB64 string `json:"writer_key_b64,omitempty"`
+	AuthTagB64   string `json:"auth_tag_b64,omitempty"`
+
 	// The envelope the recovery words open, encrypted under a key derived from
 	// them alone. Absent on an archive written before shares existed, and its
 	// absence is what says the body can still be opened from a key slot.
@@ -147,22 +167,6 @@ type Manifest struct {
 	// It rides in the manifest rather than the body because the body is what
 	// needs shares to open, and a machine has to read this before it knows who
 	// to ask for one. The manifest is cleartext; this field is not.
-	// Who wrote this archive, and the mark that proves it.
-	//
-	// Absent on every archive written before this existed, and that absence is
-	// itself the answer: unattributed, which a caller has to be able to tell
-	// from a mark that is WRONG. Sealing proves an archive was encrypted to
-	// somebody; it never proved who encrypted it, and anybody can encrypt to a
-	// public key.
-	WrittenBy string `json:"written_by,omitempty"`
-	// WriterKeyB64 is the machine signing key, when a machine wrote it. It is
-	// recorded so a reader knows what was claimed — it is not what makes the
-	// claim true, since a writer chooses the key they publish. What makes it
-	// true is comparing this against the key recorded when that machine was
-	// paired.
-	WriterKeyB64 string `json:"writer_key_b64,omitempty"`
-	AuthTagB64   string `json:"auth_tag_b64,omitempty"`
-
 	BootstrapB64      string `json:"bootstrap_b64,omitempty"`
 	BootstrapNonceB64 string `json:"bootstrap_nonce_b64,omitempty"`
 
@@ -174,13 +178,12 @@ type Manifest struct {
 	AndWrappedBEKB64 string `json:"and_wrapped_bek_b64,omitempty"`
 	AndNonceB64      string `json:"and_nonce_b64,omitempty"`
 
-	// The identity's own signature, on an archive of an Identity Agent with
-	// owners (an_archive_is_signed_by_its_identity.go). KelSN and KelSAID are
-	// where the identity's key log stood when the archive was made;
-	// CiphertextDigestQB64 is the ciphertext's Blake3 digest;
-	// ContentKeyCommitmentB64 commits to the content key; IdentitySigs are the
-	// identity's indexed signatures over the archive text. Absent on every
-	// other archive. The writer's mark covers them.
+	// The identity's own signature, which every archive carries
+	// (an_archive_is_signed_by_its_identity.go). KelSN and KelSAID are the last
+	// event of the key log the archive carries; CiphertextDigestQB64 is the
+	// ciphertext's Blake3 digest; ContentKeyCommitmentB64 commits to the
+	// content key; IdentitySigs is the identity's indexed signature over the
+	// archive text. An archive without them is refused by every restore.
 	KelSN                   string   `json:"kel_sn,omitempty"`
 	KelSAID                 string   `json:"kel_said,omitempty"`
 	CiphertextDigestQB64    string   `json:"ciphertext_digest_qb64,omitempty"`
@@ -207,13 +210,8 @@ type ArchiveFile struct {
 	// RawManifest is the manifest exactly as it appeared in the file, when
 	// this came from one.
 	//
-	// Kept because the mark covers what the manifest MEANS, and a file is
-	// bytes. Two files whose manifests decode alike but differ on disk — one
-	// carrying a field the decoder drops, one carrying a duplicate key whose
-	// first copy is a lie — both verified, so any digest, deduplication or
-	// same-archive comparison was defeated while the mark said yes. Verifying
-	// requires this to be the canonical encoding, which makes those two files
-	// into one.
+	// Kept because the identity's signature covers what the manifest MEANS,
+	// and a file is bytes (a_header_has_one_form.go).
 	RawManifest []byte
 }
 

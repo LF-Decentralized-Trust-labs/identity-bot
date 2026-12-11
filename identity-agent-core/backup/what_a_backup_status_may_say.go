@@ -64,7 +64,8 @@ const WhyWordsFromAnEarlierVersion = "this identity's root seed was given to thi
 
 // NotBackedUp is what status says where this Identity Agent writes no backup.
 type NotBackedUp struct {
-	// Code is CodeNothingElseCouldOpenIt or CodeWordsFromAnEarlierVersion.
+	// Code is CodeNothingElseCouldOpenIt, CodeWordsFromAnEarlierVersion or
+	// CodeCannotSignAsTheIdentity.
 	Code string `json:"code"`
 	// Reason is why, in a sentence.
 	Reason string `json:"reason"`
@@ -124,10 +125,18 @@ func (s *Service) nothingElseCouldOpenWhatItWrites(cfg Config) bool {
 // no backup, or nil: where it would write one, and where there is nothing to
 // say yet because no identity is founded.
 func (s *Service) notBackedUp(cfg Config) *NotBackedUp {
-	if s.BeingFounded() || !s.nothingElseCouldOpenWhatItWrites(cfg) {
+	if s.BeingFounded() {
 		return nil
 	}
-	return s.whyNothingElseCouldOpenIt()
+	if s.nothingElseCouldOpenWhatItWrites(cfg) {
+		return s.whyNothingElseCouldOpenIt()
+	}
+	// It would write one, and cannot sign it as its identity: none is
+	// written, since no restore takes an archive that is not signed.
+	if s.cannotSignAsTheIdentity() {
+		return &NotBackedUp{Code: CodeCannotSignAsTheIdentity, Reason: WhyCannotSignAsTheIdentity}
+	}
+	return nil
 }
 
 // whyNothingElseCouldOpenIt is the code and reason of ErrNothingElseCouldOpenIt
@@ -144,6 +153,12 @@ func (s *Service) whyNothingElseCouldOpenIt() *NotBackedUp {
 // WhyNoBackupIsWritten is the code and reason to answer ErrNothingElseCouldOpenIt
 // with, on this Identity Agent.
 func (s *Service) WhyNoBackupIsWritten() NotBackedUp { return *s.whyNothingElseCouldOpenIt() }
+
+// WhyItCannotSign is the code and reason to answer ErrCannotSignAsTheIdentity
+// with.
+func WhyItCannotSign() NotBackedUp {
+	return NotBackedUp{Code: CodeCannotSignAsTheIdentity, Reason: WhyCannotSignAsTheIdentity}
+}
 
 // withNoRunVerified is hist with no run shown as verified. The record on disk
 // is left as it was written.

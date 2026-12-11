@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"identity-agent-core/authprovider"
+	"identity-agent-core/backup"
 	"identity-agent-core/lockgate"
 	"identity-agent-core/permission"
 	"identity-agent-core/secureenclave"
@@ -615,6 +616,14 @@ func (s *CoreServer) startWhatNeedsTheIdentity() {
 			return secureenclave.LoadRootSeed(s.DataDir)
 		})
 		s.backupService().Scheduler.StartDaily()
+		// A destination whose complete archive was made before archives were
+		// signed by their identity holds none a restore would take. The next
+		// run is made complete for it, and is asked for now, at the first
+		// start of the software that signs, not left to the daily timer.
+		if s.backupService().OwesItsDestinationsASignedArchive() {
+			log.Printf("[backup] a destination holds no archive signed by this identity, so a complete one is made for it now")
+			s.backupService().Scheduler.TriggerEvent(backup.ReasonFirstSigned)
+		}
 	}
 
 	// A copy on this device that is behind what the device now holds is made

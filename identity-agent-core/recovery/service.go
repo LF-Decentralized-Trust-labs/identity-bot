@@ -136,7 +136,6 @@ type VerifyRequest struct {
 	// SharesB64 is what the holders returned, keyed by holder id, for an
 	// archive that needs them.
 	SharesB64 map[string]string `json:"shares_b64,omitempty"`
-	whoWroteItFields
 }
 
 // VerifyResponse is returned from the verify endpoint.
@@ -170,7 +169,6 @@ type StartRequest struct {
 	Mnemonic    string            `json:"mnemonic"`
 	Passphrase  string            `json:"passphrase,omitempty"`
 	SharesB64   map[string]string `json:"shares_b64,omitempty"`
-	whoWroteItFields
 }
 
 // RetrieveRequest fetches an opaque archive for recovery.
@@ -341,12 +339,9 @@ func (s *Service) Verify(req VerifyRequest) (*VerifyResponse, error) {
 		return nil, err
 	}
 	payload, err := RestoreFromArchive(raw, OpenRequest{
-		Mnemonic:           req.Mnemonic,
-		Passphrase:         req.Passphrase,
-		Shares:             shares,
-		KnownMachines:      s.knownMachines(),
-		AcceptUnattributed: req.AcceptUnattributed,
-		ExpectedWriterKey:  decodeWriterKey(req.ExpectedWriterKeyB64),
+		Mnemonic:   req.Mnemonic,
+		Passphrase: req.Passphrase,
+		Shares:     shares,
 	})
 	if err != nil {
 		return nil, err
@@ -403,12 +398,9 @@ func (s *Service) Start(req StartRequest) (*Session, error) {
 		return nil, err
 	}
 	payload, err := RestoreFromArchive(raw, OpenRequest{
-		Mnemonic:           req.Mnemonic,
-		Passphrase:         req.Passphrase,
-		Shares:             shares,
-		KnownMachines:      s.knownMachines(),
-		AcceptUnattributed: req.AcceptUnattributed,
-		ExpectedWriterKey:  decodeWriterKey(req.ExpectedWriterKeyB64),
+		Mnemonic:   req.Mnemonic,
+		Passphrase: req.Passphrase,
+		Shares:     shares,
 	})
 	if err != nil {
 		return nil, err
@@ -654,28 +646,22 @@ func (e *ErrWordsDoNotOpen) Unwrap() error { return e.Err }
 
 // theArchiveItselfIsWhatFailed says whether an archive refused something about
 // itself rather than the words. Those refusals keep their own sentences and
-// codes: an archive that may have been replaced or altered, one that says
-// nothing about who wrote it, one from another machine, one this Identity
-// Agent has no record of the machines of, one that needs shares, one whose
-// shares do not open it, one that needs a passphrase, one whose passphrase
-// does not open it, and one that is only part of a backup.
+// codes: a file that is not a backup, is damaged or cut short, is newer than
+// this software, is not signed by its identity or whose signature does not
+// hold (backup.IsAboutTheFile); one that needs shares, one whose shares do
+// not open it, one that needs a passphrase, one whose passphrase does not
+// open it, and one that is only part of a backup.
 //
-// Every other failure is wrapped as the words, as it was before the refusals
-// were split, so a new kind of error defaults to asking for the words again.
-// backup.RefusalCode says which refusals of an archive that leaves answered as
-// the words.
+// Every other failure is wrapped as the words, so a new kind of error
+// defaults to asking for the words again.
 func theArchiveItselfIsWhatFailed(err error) bool {
 	var needs *backup.ErrNeedsShares
 	var badShares *backup.ErrSharesDoNotOpen
 	return errors.As(err, &needs) ||
 		errors.As(err, &badShares) ||
+		backup.IsAboutTheFile(err) ||
 		errors.Is(err, backup.ErrPassphraseDidNotOpen) ||
-		errors.Is(err, backup.ErrArchiveAltered) ||
-		errors.Is(err, backup.ErrMarkNotMadeWithTheseWords) ||
-		errors.Is(err, backup.ErrArchiveUnattributed) ||
-		errors.Is(err, backup.ErrWriterKeyMismatch) ||
 		errors.Is(err, backup.ErrPassphraseRequired) ||
-		errors.Is(err, backup.ErrNoRecordOfItsMachines) ||
 		errors.Is(err, ErrIncrementalBackup)
 }
 
@@ -689,26 +675,6 @@ type ActivateRequest struct {
 	// across the wait, and gathering them at the end is what proves the
 	// holders still agree NOW rather than that they agreed days ago.
 	SharesB64 map[string]string `json:"shares_b64,omitempty"`
-	whoWroteItFields
-}
-
-// whoWroteItFields are the two answers only a person can give about where an
-// archive came from.
-//
-// Both existed in the library and neither could be reached from outside it,
-// which made them documentation rather than choices. An archive from before
-// origin was recorded was simply unrestorable, and a machine-signed archive
-// could not be restored onto a machine that had not yet learned which machines
-// this identity has — which is every fresh one.
-type whoWroteItFields struct {
-	// AcceptUnattributed opens an archive that says nothing about who wrote
-	// it. Somebody holding one made before this existed has to be able to say
-	// so, deliberately, having been told what it means.
-	AcceptUnattributed bool `json:"accept_unattributed,omitempty"`
-	// ExpectedWriterKeyB64 is the signing key of the machine that wrote this
-	// archive, when the restoring agent has no record of it yet — which is the
-	// ordinary case on a machine that has just been rebuilt.
-	ExpectedWriterKeyB64 string `json:"expected_writer_key_b64,omitempty"`
 }
 
 // Activate completes a recovery once its cancel window has elapsed.
@@ -837,12 +803,9 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 		return nil, err
 	}
 	payload, err := RestoreFromArchive(archive, OpenRequest{
-		Mnemonic:           req.Mnemonic,
-		Passphrase:         req.Passphrase,
-		Shares:             shares,
-		KnownMachines:      s.knownMachines(),
-		AcceptUnattributed: req.AcceptUnattributed,
-		ExpectedWriterKey:  decodeWriterKey(req.ExpectedWriterKeyB64),
+		Mnemonic:   req.Mnemonic,
+		Passphrase: req.Passphrase,
+		Shares:     shares,
 	})
 	if err != nil {
 		// Not marked failed. A mistyped phrase is the ordinary case at this
@@ -851,18 +814,17 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 		//
 		// Only the archive's own refusals are carried as they are. Every other
 		// failure is wrapped as the words, so a screen asks somebody to retype
-		// them; a refusal of the archive itself — one that may have been
-		// replaced or altered, one that says nothing about who wrote it, one
-		// from another machine, one that needs shares or a passphrase or whose
-		// shares or passphrase do not open it, one that is only part of a
-		// backup — keeps its own sentence and code.
+		// them; a refusal of the archive itself — a file that is damaged or
+		// not signed by its identity, one that needs shares or a passphrase or
+		// whose shares or passphrase do not open it, one that is only part of
+		// a backup — keeps its own sentence and code.
 		if theArchiveItselfIsWhatFailed(err) {
 			return nil, err
 		}
-		// Already said to be the words, by this package or by the archive's
-		// mark: saying so twice doubles the sentence.
+		// Already said to be the words by this package: saying so twice
+		// doubles the sentence.
 		var words *ErrWordsDoNotOpen
-		if errors.As(err, &words) || errors.Is(err, backup.ErrWordsDoNotMatchThisBackup) {
+		if errors.As(err, &words) {
 			return nil, err
 		}
 		return nil, &ErrWordsDoNotOpen{Err: err}
@@ -887,6 +849,12 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 	}
 	if sess.IdentityAID != "" && restoredAID != sess.IdentityAID {
 		return nil, fmt.Errorf("those words open a different identity than the one this recovery started for")
+	}
+	// The archive is opened again here, so what was checked of it at the
+	// start is checked of it again: its seed makes its identity's key, which
+	// is the key that signed it.
+	if err := s.verifyOwnKeyLog(payload); err != nil {
+		return nil, err
 	}
 	return s.activateOpened(sessionID, rec, payload, restoredAID)
 }
@@ -1847,49 +1815,6 @@ func decodeShares(in map[string]string) (map[string][]byte, error) {
 		out[id] = raw
 	}
 	return out, nil
-}
-
-// knownMachines is what this agent has paired, for deciding whether an archive
-// was written by one of them.
-//
-// A store that cannot answer gives nothing rather than an error: an archive
-// then fails to attribute and is refused, which is the safe direction. The
-// alternative — treating "I could not check" as "it is fine" — is how a check
-// becomes decoration.
-func (s *Service) knownMachines() []store.AdoptedAgent {
-	if s.Store == nil {
-		return nil
-	}
-	machines, err := s.Store.ListAdoptedAgents()
-	if err != nil {
-		return nil
-	}
-	// A machine named and not anchored is not treated as one's own (ADR-087
-	// decision 14), so no archive is attributed to it.
-	out := machines[:0]
-	for _, m := range machines {
-		if m.Standing != "" {
-			out = append(out, m)
-		}
-	}
-	return out
-}
-
-// decodeWriterKey reads a machine signing key somebody supplied.
-//
-// A key that will not decode gives nothing rather than an error, so the
-// attribution check refuses with its own message about who wrote the archive
-// instead of a base64 complaint. That is what somebody in the middle of a
-// recovery needs to read.
-func decodeWriterKey(b64 string) []byte {
-	if b64 == "" {
-		return nil
-	}
-	raw, err := backup.DecodeB64(b64)
-	if err != nil {
-		return nil
-	}
-	return raw
 }
 
 // fileSection is a file an archive carries, and where it goes.

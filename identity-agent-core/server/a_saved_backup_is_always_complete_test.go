@@ -1,7 +1,6 @@
 package server
 
 import (
-	"crypto/ed25519"
 	"encoding/json"
 	"identity-agent-core/secureenclave/seedwraptest"
 	"os"
@@ -10,7 +9,6 @@ import (
 
 	"identity-agent-core/backup"
 	"identity-agent-core/recovery"
-	"identity-agent-core/secureenclave"
 )
 
 // A person who saves "their backup" to another device must be holding a file
@@ -27,11 +25,6 @@ func TestAnExportStraightAfterAnotherIsASecondCompleteArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := exportServer(t, dir)
-	signing, err := secureenclave.BackupSigningKey(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writer := signing.Public().(ed25519.PublicKey)
 
 	for _, name := range []string{"one.iab", "two.iab"} {
 		w := exportRequest(t, s, `{"dest_path":"`+name+`"}`)
@@ -60,9 +53,7 @@ func TestAnExportStraightAfterAnotherIsASecondCompleteArchive(t *testing.T) {
 		if arch.Manifest.SnapshotType != backup.SnapshotFull || !arch.Manifest.SelfSufficient {
 			t.Fatalf("%s says %s, self-sufficient %v", name, arch.Manifest.SnapshotType, arch.Manifest.SelfSufficient)
 		}
-		if _, err := recovery.RestoreFromArchive(raw, recovery.OpenRequest{
-			Mnemonic: sealTestMnemonic, ExpectedWriterKey: writer,
-		}); err != nil {
+		if _, err := recovery.RestoreFromArchive(raw, recovery.OpenRequest{Mnemonic: sealTestMnemonic}); err != nil {
 			t.Fatalf("restore refused %s: %v", name, err)
 		}
 	}

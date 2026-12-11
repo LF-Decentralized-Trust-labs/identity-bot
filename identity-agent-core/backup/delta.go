@@ -123,6 +123,11 @@ const (
 	ReasonToCarry = "to_carry"
 )
 
+// ReasonFirstSigned is the run an Identity Agent asks for at its first start
+// after its archives began to be signed by their identity, for a destination
+// that holds none that is.
+const ReasonFirstSigned = "first_signed_archive"
+
 // DecideSnapshotType picks full vs delta based on schedule and chain health.
 func DecideSnapshotType(ds DeltaState, reason string, forceFull bool) (string, bool) {
 	if forceFull {

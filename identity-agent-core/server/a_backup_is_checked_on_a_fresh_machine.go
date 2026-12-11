@@ -18,7 +18,6 @@ package server
 // spent.
 
 import (
-	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/subtle"
@@ -278,8 +277,10 @@ func (s *CoreServer) beginRestore(expect restoreExpectation, raw []byte) (*resto
 	if err != nil {
 		return nil, refusedAs("header_not_canonical", "%v", err)
 	}
-	if err := backup.HeaderIsCanonical(arch); err != nil {
-		return nil, refusedAs("header_not_canonical", "%v", err)
+	// The header alone, as the owner's device will judge it from the offer:
+	// a version this software reads, in its one form, signed by its identity.
+	if _, err := backup.ReadSignedHeader(arch.RawManifest); err != nil {
+		return nil, archiveRefusal(err)
 	}
 	if err := backup.CheckEligible(arch.Manifest); err != nil {
 		code := "archive_needs_more_than_an_owner"
@@ -737,14 +738,14 @@ func (s *CoreServer) carryOnWithTheCheck(run *restoreRun, approval *restoreAppro
 			s.endTheCheck(run, refusedAs("internal", "the check stopped: %v", p))
 		}
 	}()
-	payload, writer, err := s.openTheArchive(run, approval, sealed)
+	payload, signed, err := s.openTheArchive(run, approval, sealed)
 	if err != nil {
 		s.endTheCheck(run, err)
 		return
 	}
 	defer payload.Wipe()
 	for {
-		err := s.checkWhatItRestores(run, approval, payload, writer)
+		err := s.checkWhatItRestores(run, approval, payload, signed)
 		if codeOf(err) == "witnesses_unreachable" && time.Since(run.waitingSince) < restoreCheckWitnessWait {
 			run.mu.Lock()
 			run.code = "witnesses_unreachable"
@@ -771,20 +772,40 @@ func (s *CoreServer) carryOnWithTheCheck(run *restoreRun, approval *restoreAppro
 // again. A variable so a test need not wait.
 var restoreWitnessRetry = 30 * time.Second
 
-// openTheArchive is step 7: it opens the content key the owner's device
-// sealed and decrypts the archive into memory, once. The caller wipes it.
-func (s *CoreServer) openTheArchive(run *restoreRun, approval *restoreApproval, sealed []byte) (*recovery.RestoredPayload, []byte, error) {
-	arch := run.arch
-	m := arch.Manifest
-	if d, _ := backup.CiphertextDigest(arch.Ciphertext); d != m.CiphertextDigestQB64 {
-		return nil, nil, refusedAs("ciphertext_mismatch", "the ciphertext is not the one the header names")
+// archiveRefusal names, in the contract's codes, what the one check of an
+// archive's signature by its identity refused it with (backup.ReadSigned,
+// CommitsTo, SignedBy).
+func archiveRefusal(err error) *restoreRefusal {
+	code := "header_not_canonical"
+	switch {
+	case errors.Is(err, backup.ErrArchiveNotSigned):
+		code = "archive_not_eligible"
+	case errors.Is(err, backup.ErrNewerThanThisSoftware):
+		code = backup.CodeNewerThanThisSoftware
+	case errors.Is(err, backup.ErrCiphertextMismatch):
+		code = "ciphertext_mismatch"
+	case errors.Is(err, backup.ErrContentKeyMismatch):
+		code = "content_key_mismatch"
+	case errors.Is(err, backup.ErrArchiveNotInLog):
+		code = "archive_not_in_log"
+	case errors.Is(err, backup.ErrNotTheMachinesKey):
+		code = "not_the_machines_key"
+	case errors.Is(err, backup.ErrIdentitySignatureInvalid):
+		code = "identity_signature_invalid"
 	}
-	writer, err := base64.StdEncoding.DecodeString(m.WriterKeyB64)
+	return refusedAs(code, "%v", err)
+}
+
+// openTheArchive is step 7: it reads the archive as a signed one, which
+// checks the ciphertext against the digest its header names, opens the
+// content key the owner's device sealed, checks it against the header's
+// commitment, and decrypts the archive into memory, once. The caller wipes
+// it, and checks the signature itself against the witnessed log
+// (checkWhatItRestores).
+func (s *CoreServer) openTheArchive(run *restoreRun, approval *restoreApproval, sealed []byte) (*recovery.RestoredPayload, *backup.SignedArchive, error) {
+	signed, err := backup.ReadSigned(run.raw)
 	if err != nil {
-		return nil, nil, refusedAs("ciphertext_mismatch", "the header's writer key is unreadable")
-	}
-	if err := backup.CheckWhoWroteIt(arch, nil, writer); err != nil {
-		return nil, nil, refusedAs("ciphertext_mismatch", "the writer's mark does not check: %v", err)
+		return nil, nil, archiveRefusal(err)
 	}
 	if d, _ := backup.SealedKeyDigest(sealed); d != approval.SealedKeyDigest {
 		return nil, nil, refusedAs("sealed_key_mismatch", "the sealed key is not the one the approval names")
@@ -798,19 +819,19 @@ func (s *CoreServer) openTheArchive(run *restoreRun, approval *restoreApproval, 
 		return nil, nil, refusedAs("sealed_key_mismatch", "%v", err)
 	}
 	defer clear(key)
-	if !backup.ContentKeyMatches(m, key) {
-		return nil, nil, refusedAs("content_key_mismatch", "the opened key does not match the archive's commitment")
+	if err := signed.CommitsTo(key); err != nil {
+		return nil, nil, archiveRefusal(err)
 	}
-	payload, err := recovery.OpenWithContentKey(arch, key)
+	payload, err := recovery.OpenWithContentKey(signed.File(), key)
 	if err != nil {
 		return nil, nil, refusedAs("archive_damaged", "%v", err)
 	}
-	return payload, writer, nil
+	return payload, signed, nil
 }
 
 // checkWhatItRestores is steps 6 and 8 on the decrypted archive, writing
 // nothing durable. It may be asked again while the witnesses do not answer.
-func (s *CoreServer) checkWhatItRestores(run *restoreRun, approval *restoreApproval, payload *recovery.RestoredPayload, writer []byte) error {
+func (s *CoreServer) checkWhatItRestores(run *restoreRun, approval *restoreApproval, payload *recovery.RestoredPayload, signed *backup.SignedArchive) error {
 	m := run.arch.Manifest
 	seed := payload.RootSeed()
 
@@ -827,17 +848,11 @@ func (s *CoreServer) checkWhatItRestores(run *restoreRun, approval *restoreAppro
 	if len(records) > maxRestoreLogEvents {
 		return refusedAs("request_too_large", "the identity's key log is over %d events", maxRestoreLogEvents)
 	}
-	place, ok := placeInRecords(records, m.KelSN)
-	if !ok || place.SAID != m.KelSAID {
-		return refusedAs("archive_not_in_log", "the identity's log does not hold %s at %s", m.KelSAID, m.KelSN)
-	}
-	text, _ := backup.ArchiveText(m)
-	signer, err := backup.VerifyIdentitySigs(text, m.IdentitySigs, place)
-	if errors.Is(err, backup.ErrNotTheMachinesKey) {
-		return refusedAs("not_the_machines_key", "%v", err)
-	}
+	// The signature, against the key state in force at the archive's place
+	// in the log the witnesses hold: the keys then, whatever they are now.
+	signer, err := signed.SignedBy(func(sn string) (backup.KeyLogPlace, bool) { return placeInRecords(records, sn) })
 	if err != nil {
-		return refusedAs("identity_signature_invalid", "%v", err)
+		return archiveRefusal(err)
 	}
 	if tip, ok := placeInRecords(records, approval.WitnessedSN); !ok || tip.SAID != approval.WitnessedSAID {
 		return refusedAs("log_not_as_approved", "the identity's witnessed log does not hold %s at %s", approval.WitnessedSAID, approval.WitnessedSN)
@@ -878,10 +893,6 @@ func (s *CoreServer) checkWhatItRestores(run *restoreRun, approval *restoreAppro
 
 	// Step 8, after decrypting: the archive is M's, made by the machine whose
 	// seed it carries.
-	derived, err := secureenclave.BackupSigningPublicKeyFromSeed(seed)
-	if err != nil || !bytes.Equal(derived, writer) {
-		return refusedAs("writer_key_not_derived", "the archive's seed does not derive its writer's key")
-	}
 	if !seedMakesKey(payload.Identity, seed) || payload.Identity.PublicKey != signer {
 		return refusedAs("identity_signature_invalid", "the archive's seed does not derive the key that signed it")
 	}

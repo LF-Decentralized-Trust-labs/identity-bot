@@ -81,9 +81,3 @@ func OwnerSlotOpenedFromItsBytes(m Manifest, root, want []byte) (secret, ownerBy
 	}
 	return secret, ownerBytes, ok
 }
-
-// HeaderIsCanonical refuses a header that is not in its one form
-// (contracts/recovery/recovery-exchange.md): a duplicate or unknown member,
-// another order or spelling, or null for an empty list where the identity's
-// fields are present.
-func HeaderIsCanonical(arch *ArchiveFile) error { return manifestIsCanonical(arch) }

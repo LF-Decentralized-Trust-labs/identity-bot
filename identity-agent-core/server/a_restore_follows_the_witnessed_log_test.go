@@ -318,7 +318,7 @@ func TestARestoreRotatesOnlyFromTheWitnessedLogAndWaitsForItsReceipts(t *testing
 	restored := aFreshPersonsDevice(t)
 	pointTheBootstrapPoolAt(t, bob.witnessKey, front.url)
 	front.closed.Store(true)
-	w := restoreThrough(t, restored, archive, sealTestMnemonic, writer)
+	w := restoreThrough(t, restored, archive, sealTestMnemonic)
 	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "witnesses") {
 		t.Fatalf("the activation did not wait for the witness's receipt: %d %s", w.Code, w.Body)
 	}
@@ -365,7 +365,7 @@ func TestARestoreAfterInteractionsTakesTheWitnessedLogAndRotatesFromItsTip(t *te
 
 	restored := aFreshPersonsDevice(t)
 	pointTheBootstrapPoolAt(t, bob.witnessKey, frontOf(t, bob).url)
-	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, person))
+	w := restoreThrough(t, restored, archive, sealTestMnemonic)
 	if w.Code != http.StatusOK {
 		t.Fatalf("a backup older than two interactions was not restored: %d %s", w.Code, w.Body)
 	}
@@ -410,7 +410,7 @@ func TestARestoreAfterARotationAdoptsItAndRotatesOn(t *testing.T) {
 
 	restored := aFreshPersonsDevice(t)
 	pointTheBootstrapPoolAt(t, bob.witnessKey, frontOf(t, bob).url)
-	if w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, person)); w.Code != http.StatusOK {
+	if w := restoreThrough(t, restored, archive, sealTestMnemonic); w.Code != http.StatusOK {
 		t.Fatalf("a backup older than a rotation was not restored: %d %s", w.Code, w.Body)
 	}
 	aid := person.thisIdentityAgentsIdentifier()
@@ -451,7 +451,7 @@ func TestARestoreRefusesAnIdentityWhoseFoundingCommitsToAKeyItsSeedDoesNotMake(t
 
 	restored := aFreshPersonsDevice(t)
 	pointTheBootstrapPoolAt(t, bob.witnessKey, frontOf(t, bob).url)
-	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, person))
+	w := restoreThrough(t, restored, archive, sealTestMnemonic)
 	if w.Code == http.StatusOK || codeOfTheAnswer(w) != recovery.CodeSeedDoesNotMakeThisKey {
 		t.Fatalf("an identity its seed did not make was not refused by its code: %d %s", w.Code, w.Body)
 	}
@@ -494,7 +494,7 @@ func TestARestoreRefusesTwoHistories(t *testing.T) {
 
 	restored := aFreshPersonsDevice(t)
 	pointThePoolAt(t, map[*peerAgent]string{bob: frontOf(t, bob).url, carol: frontOf(t, carol).url})
-	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, person))
+	w := restoreThrough(t, restored, archive, sealTestMnemonic)
 	var body struct {
 		Duplicity recovery.Duplicity `json:"duplicity"`
 	}
@@ -524,7 +524,7 @@ func TestARestoreIsNotFooledByALaggingWitness(t *testing.T) {
 	gone := httptest.NewServer(http.NotFoundHandler())
 	gone.Close()
 	pointThePoolAt(t, map[*peerAgent]string{bob: gone.URL, carol: frontOf(t, carol).url})
-	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, person))
+	w := restoreThrough(t, restored, archive, sealTestMnemonic)
 	var body struct {
 		Waiting recovery.WaitingForWitnesses `json:"waiting_for"`
 	}
@@ -556,7 +556,7 @@ func TestARestoreOfAnIdentityNoWitnessHasYetTakenGoesOn(t *testing.T) {
 
 	restored := aFreshPersonsDevice(t)
 	pointTheBootstrapPoolAt(t, bob.witnessKey, frontOf(t, bob).url)
-	if w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, person)); w.Code != http.StatusOK {
+	if w := restoreThrough(t, restored, archive, sealTestMnemonic); w.Code != http.StatusOK {
 		t.Fatalf("a first restore of an unwitnessed founding did not go on: %d %s", w.Code, w.Body)
 	}
 }
@@ -574,7 +574,7 @@ func TestARestoreWhoseWitnessesCannotBeFoundIsRefusedForGood(t *testing.T) {
 
 	restored := aFreshPersonsDevice(t)
 	pointThePoolAt(t, map[*peerAgent]string{})
-	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, person))
+	w := restoreThrough(t, restored, archive, sealTestMnemonic)
 	var body struct {
 		Cannot recovery.WaitingForWitnesses `json:"cannot_finish"`
 	}
@@ -620,7 +620,7 @@ func TestARestoreIsRefusedWhenOwnershipChangedAfterTheBackup(t *testing.T) {
 
 	restored := aFreshPersonsDevice(t)
 	pointTheBootstrapPoolAt(t, bob.witnessKey, frontOf(t, bob).url)
-	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, person))
+	w := restoreThrough(t, restored, archive, sealTestMnemonic)
 	var body struct {
 		Owned recovery.ErrOwnershipChangedSinceBackup `json:"ownership_changed"`
 	}
@@ -645,7 +645,7 @@ func TestARestoreDoesNotAdoptARotationTooFewWitnessesHold(t *testing.T) {
 
 	restored := aFreshPersonsDevice(t)
 	pointThePoolAt(t, map[*peerAgent]string{bob: frontOf(t, bob).url, carol: frontOf(t, carol).url})
-	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, person))
+	w := restoreThrough(t, restored, archive, sealTestMnemonic)
 	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "establishment event at 1") {
 		t.Fatalf("a rotation one of two witnesses holds was adopted: %d %s", w.Code, w.Body)
 	}
@@ -666,7 +666,7 @@ func TestARestoreWaitsWhileTheWitnessesCannotBeReached(t *testing.T) {
 	gone := httptest.NewServer(http.NotFoundHandler())
 	gone.Close()
 	pointTheBootstrapPoolAt(t, bob.witnessKey, gone.URL)
-	w := restoreThrough(t, restored, archive, sealTestMnemonic, writer)
+	w := restoreThrough(t, restored, archive, sealTestMnemonic)
 	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "answered holding") {
 		t.Fatalf("an unreachable witness did not make the restore wait: %d %s", w.Code, w.Body)
 	}
