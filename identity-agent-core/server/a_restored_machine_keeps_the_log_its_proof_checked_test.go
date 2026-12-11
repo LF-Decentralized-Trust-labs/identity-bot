@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"identity-agent-core/backup"
-	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 )
 
@@ -80,14 +79,10 @@ func TestARestoredMachineKeepsTheLogItsProofChecked(t *testing.T) {
 		}
 		sealTo, ownerBytes = append(sealTo, raw), append(ownerBytes, b)
 	}
-	signingKey, err := secureenclave.BackupSigningKey(machine.DataDir)
-	if err != nil {
-		t.Fatal(err)
-	}
 	made, err := (&backup.Collector{DataDir: t.TempDir(), Store: machine.DataStore}).CreateArchive(
 		backup.CollectOptions{Tiers: manifest.Tiers},
 		backup.ExportRequest{Tiers: manifest.Tiers, Bundle: bundle, SealToPublicKeys: sealTo, SealToOwnerBytes: ownerBytes,
-			MachineSigningKey: signingKey, ArchiveSigner: machine.backupService().ArchiveSigner})
+			ArchiveSigner: machine.backupService().ArchiveSigner})
 	if err != nil {
 		t.Fatal(err)
 	}

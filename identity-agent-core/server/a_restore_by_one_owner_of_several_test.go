@@ -170,7 +170,7 @@ func TestAMachineTakesNoOwnersWordsAndKeepsNothingTheyMake(t *testing.T) {
 	was, _ := machine.DataStore.GetIdentity()
 	archive := aScheduledArchive(t, machine, ownerSeed)
 	restored := aFreshMachine(t)
-	w := restoreThrough(t, restored, archive, sealTestMnemonic, writerOf(t, machine))
+	w := restoreThrough(t, restored, archive, sealTestMnemonic)
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), recovery.CodeTheOwnersApproveThisRestore) {
 		t.Fatalf("a machine took an owner's words: %d %s", w.Code, w.Body)
 	}

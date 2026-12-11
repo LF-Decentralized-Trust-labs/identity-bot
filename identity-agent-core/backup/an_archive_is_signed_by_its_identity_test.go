@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -15,6 +16,7 @@ import (
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/contractcheck"
 	"identity-agent-core/keyderivation"
+	"identity-agent-core/store"
 )
 
 const (
@@ -22,6 +24,14 @@ const (
 	// realArchiveHeaderPath is the header of an archive the real writer made,
 	// signed by its identity, kept so the canonical-header vectors include one.
 	realArchiveHeaderPath = "testdata/archive-of-identity-real-header.json"
+	// versionOneHeaderPath is the header of an archive the release before
+	// version 3 wrote (version 1, with its writer's mark), signed by
+	// oneKeyLog's identity. It is fixed: nothing here writes it, so it keeps
+	// guarding the reading of an archive an earlier release made.
+	versionOneHeaderPath = "testdata/archive-of-identity-version-1-header.json"
+	// versionOneArchivePath is a whole archive that release wrote, of
+	// oneKeyLog's identity, sealed to mustOwnerPub's owner. Fixed too.
+	versionOneArchivePath = "testdata/archive-of-identity-version-1.iab"
 )
 
 // keyFrom is an Ed25519 key from a published seed: 32 copies of b.
@@ -39,7 +49,24 @@ type aKeyLog struct {
 	held   map[string]ed25519.PrivateKey // by public key
 }
 
-func (l *aKeyLog) Place() (KeyLogPlace, error) { return l.places[l.now], nil }
+func (l *aKeyLog) CanSign() error { return nil }
+
+// bundle is what an archive of this log's identity carries at least: its
+// identity and its key log, whose last event is the place the log stands at
+// now. The events are named by their digests only, which is all a writer
+// reads of them.
+func (l *aKeyLog) bundle(more ...PayloadSection) *PayloadBundle {
+	sn, _ := strconv.ParseInt(l.now, 16, 64)
+	event, _ := json.Marshal(map[string]string{"d": l.places[l.now].SAID})
+	log, _ := json.Marshal([]store.EventRecord{{SequenceNumber: int(sn), EventJSON: string(event)}})
+	b := &PayloadBundle{Sections: map[string][]byte{}}
+	for _, sec := range append([]PayloadSection{{Name: "identity_state", Data: []byte(`{"aid":"EAid"}`)},
+		{Name: KeyLogSection, Data: log}}, more...) {
+		b.Ordered = append(b.Ordered, sec)
+		b.Sections[sec.Name] = sec.Data
+	}
+	return b
+}
 func (l *aKeyLog) KeysAt(sn string) (KeyLogPlace, error) {
 	p, ok := l.places[sn]
 	if !ok {
@@ -82,20 +109,25 @@ func oneKeyLog() *aKeyLog {
 	}
 }
 
-func ownersOnlyArchive(t *testing.T, signer ArchiveSigner, snapshot string) (*ExportResult, []byte) {
+// ownersOnlyArchive is an archive of log's identity sealed to one owner,
+// signed by signer, which is log unless a test stands another in its place.
+func ownersOnlyArchive(t *testing.T, log *aKeyLog, signer ArchiveSigner, snapshot string) *ExportResult {
 	t.Helper()
-	ownerPub := mustOwnerPub(t)
-	result, err := (&Collector{}).CreateArchive(CollectOptions{Tiers: []string{TierCritical}}, ExportRequest{
-		Bundle:            &PayloadBundle{Ordered: []PayloadSection{{Name: "identity_state", Data: []byte(`{"aid":"EAid"}`)}}, Sections: map[string][]byte{"identity_state": []byte(`{"aid":"EAid"}`)}},
-		SealToPublicKeys:  [][]byte{ownerPub},
-		MachineSigningKey: keyFrom(0x42),
-		SnapshotType:      snapshot,
-		ArchiveSigner:     signer,
-	})
+	result, err := ownersOnlyArchiveOrNot(t, log, signer, snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return result, keyFrom(0x42).Public().(ed25519.PublicKey)
+	return result
+}
+
+func ownersOnlyArchiveOrNot(t *testing.T, log *aKeyLog, signer ArchiveSigner, snapshot string) (*ExportResult, error) {
+	t.Helper()
+	return (&Collector{}).CreateArchive(CollectOptions{Tiers: []string{TierCritical}}, ExportRequest{
+		Bundle:           log.bundle(),
+		SealToPublicKeys: [][]byte{mustOwnerPub(t)},
+		SnapshotType:     snapshot,
+		ArchiveSigner:    signer,
+	})
 }
 
 func mustOwnerPub(t *testing.T) []byte {
@@ -108,20 +140,23 @@ func mustOwnerPub(t *testing.T) []byte {
 }
 
 // An archive only its owners can open is signed by its identity: the header
-// carries where the log stood, the ciphertext's digest, the commitment and the
-// signatures, which check against the key state there; the writer's mark
-// covers them; and the archive still opens with the owner's phrase-derived key
-// as before.
+// says format 3, carries the last event of the key log the archive carries,
+// the ciphertext's digest, the commitment and the signature, which checks
+// against the key state there; it carries no writer's mark; and the archive
+// still opens with the owner's phrase-derived key as before.
 func TestAnOwnersOnlyArchiveIsSignedByItsIdentity(t *testing.T) {
 	log := oneKeyLog()
-	result, writer := ownersOnlyArchive(t, log, SnapshotFull)
+	result := ownersOnlyArchive(t, log, log, SnapshotFull)
 	arch, err := DecodeArchive(result.Bytes)
 	if err != nil {
 		t.Fatal(err)
 	}
 	m := arch.Manifest
-	if m.KelSN != "0" || m.KelSAID != log.places["0"].SAID || len(m.IdentitySigs) != 1 {
+	if m.FormatVersion != 3 || m.KelSN != "0" || m.KelSAID != log.places["0"].SAID || len(m.IdentitySigs) != 1 {
 		t.Fatalf("the header does not carry the identity's fields: %+v", m)
+	}
+	if m.WrittenBy != "" || m.WriterKeyB64 != "" || m.AuthTagB64 != "" {
+		t.Fatalf("a signed archive carries a writer's mark: %+v", m)
 	}
 	if d, _ := CiphertextDigest(arch.Ciphertext); d != m.CiphertextDigestQB64 {
 		t.Fatal("the ciphertext digest is not the ciphertext's")
@@ -132,9 +167,6 @@ func TestAnOwnersOnlyArchiveIsSignedByItsIdentity(t *testing.T) {
 	}
 	if _, err := VerifyIdentitySigs(text, m.IdentitySigs, log.places["0"]); err != nil {
 		t.Fatalf("the identity's signature does not check: %v", err)
-	}
-	if err := CheckWhoWroteIt(arch, nil, writer); err != nil {
-		t.Fatalf("the writer's mark does not check: %v", err)
 	}
 	if !result.VerifiedAtCreation {
 		t.Fatal("the archive was not counted as verified at creation")
@@ -152,22 +184,77 @@ func TestAnOwnersOnlyArchiveIsSignedByItsIdentity(t *testing.T) {
 	}
 }
 
-// The writer's mark covers the identity's signatures: one changed character in
-// them and the mark no longer checks, and the signature no longer verifies.
-func TestTheMarkCoversTheIdentitysSignatures(t *testing.T) {
+// An archive the recovery words open is signed by its identity as well: a
+// person's device signs what it writes, whatever the slot.
+func TestAnArchiveTheWordsOpenIsSignedByItsIdentity(t *testing.T) {
 	log := oneKeyLog()
-	result, writer := ownersOnlyArchive(t, log, SnapshotFull)
-	arch, _ := DecodeArchive(result.Bytes)
-	sig := []byte(arch.Manifest.IdentitySigs[0])
-	sig[10] ^= 1
-	arch.Manifest.IdentitySigs[0] = string(sig)
-	raw, _ := EncodeArchive(arch)
-	changed, _ := DecodeArchive(raw)
-	if err := CheckWhoWroteIt(changed, nil, writer); err == nil {
-		t.Fatal("the writer's mark still checks with an identity signature changed")
+	result, err := (&Collector{}).CreateArchive(CollectOptions{Tiers: []string{TierCritical}}, ExportRequest{
+		Bundle: log.bundle(), BIP39Seed: bytes.Repeat([]byte{9}, 64), ArchiveSigner: log,
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := mayLeaveAnOwnedMachine(true, raw, log); !errors.Is(err, ErrIdentitySignatureInvalid) {
-		t.Fatalf("an archive with a changed identity signature may leave: %v", err)
+	signed, err := ReadSigned(result.Bytes)
+	if err != nil {
+		t.Fatalf("an archive the words open does not read as signed: %v", err)
+	}
+	m := signed.Manifest()
+	if m.FormatVersion != 3 || len(m.KeySlots) != 1 || m.KeySlots[0].Type != SlotSeedHD {
+		t.Fatalf("the archive is not a signed one with a slot the words open: %+v", m)
+	}
+	if _, err := signed.SignedBy(func(sn string) (KeyLogPlace, bool) { p, err := log.KeysAt(sn); return p, err == nil }); err != nil {
+		t.Fatalf("its identity's signature does not check: %v", err)
+	}
+	if result.RecoveryByApproval == RecoveryByApprovalEligible {
+		t.Fatal("an archive the words open is called eligible for a restore by an owner's approval")
+	}
+}
+
+// The signature covers the rest of the header and names the ciphertext: one
+// changed character in the signature, a slot or the body, and the archive is
+// refused before it leaves.
+func TestWhatIsChangedAfterSigningIsRefused(t *testing.T) {
+	log := oneKeyLog()
+	result := ownersOnlyArchive(t, log, log, SnapshotFull)
+	changed := func(change func(*ArchiveFile)) []byte {
+		arch, _ := DecodeArchive(result.Bytes)
+		arch.Ciphertext = append([]byte(nil), arch.Ciphertext...)
+		change(arch)
+		raw, _ := EncodeArchive(arch)
+		return raw
+	}
+	for name, c := range map[string]struct {
+		raw  []byte
+		want error
+	}{
+		"the signature": {changed(func(a *ArchiveFile) {
+			sig := []byte(a.Manifest.IdentitySigs[0])
+			sig[10] ^= 1
+			a.Manifest.IdentitySigs[0] = string(sig)
+		}), ErrIdentitySignatureInvalid},
+		"a slot":             {changed(func(a *ArchiveFile) { a.Manifest.KeySlots[0].NonceB64 = "b3RoZXI=" }), ErrIdentitySignatureInvalid},
+		"the body":           {changed(func(a *ArchiveFile) { a.Ciphertext[0] ^= 1 }), ErrCiphertextMismatch},
+		"the body cut short": {result.Bytes[:len(result.Bytes)-7], ErrCiphertextMismatch},
+		"the signature gone": {changed(func(a *ArchiveFile) { a.Manifest.IdentitySigs = nil }), ErrArchiveNotSigned},
+		"every field gone": {changed(func(a *ArchiveFile) {
+			m := &a.Manifest
+			m.IdentitySigs, m.KelSN, m.KelSAID, m.CiphertextDigestQB64, m.ContentKeyCommitmentB64 = nil, "", "", "", ""
+		}), ErrArchiveNotSigned},
+		"a writer's mark":      {changed(func(a *ArchiveFile) { a.Manifest.WrittenBy = "machine" }), ErrHeaderNotCanonical},
+		"said to be version 4": {changed(func(a *ArchiveFile) { a.Manifest.FormatVersion = 4 }), ErrNewerThanThisSoftware},
+	} {
+		if err := mayLeaveAnOwnedMachine(true, c.raw, log); !errors.Is(err, c.want) {
+			t.Errorf("%s changed: refused with %v, want %v", name, err, c.want)
+		}
+		if _, err := ReadSigned(c.raw); c.want != ErrIdentitySignatureInvalid && !errors.Is(err, c.want) {
+			t.Errorf("%s changed: read with %v, want %v", name, err, c.want)
+		}
+	}
+	if _, err := ReadSigned([]byte("not a backup at all")); !errors.Is(err, ErrNotAnArchive) {
+		t.Errorf("bytes that are not an archive: %v", err)
+	}
+	if _, err := ReadSigned(result.Bytes[:20]); !errors.Is(err, ErrArchiveDamaged) {
+		t.Errorf("a file that ends inside its header: %v", err)
 	}
 }
 
@@ -175,7 +262,7 @@ func TestTheMarkCoversTheIdentitysSignatures(t *testing.T) {
 // only for a complete archive.
 func TestADeltaIsSignedAndSaysItIsNotComplete(t *testing.T) {
 	log := oneKeyLog()
-	result, _ := ownersOnlyArchive(t, log, SnapshotDelta)
+	result := ownersOnlyArchive(t, log, log, SnapshotDelta)
 	arch, _ := DecodeArchive(result.Bytes)
 	text, _ := ArchiveText(arch.Manifest)
 	if !strings.Contains(string(text), `"complete":"false"`) || len(arch.Manifest.IdentitySigs) == 0 {
@@ -186,15 +273,15 @@ func TestADeltaIsSignedAndSaysItIsNotComplete(t *testing.T) {
 // After an ownership ceremony the owners' keys are in the key state with every
 // key required, and the machine still signs with its own key alone: the archive
 // is signed and eligible. Where the machine holds no key in the key state, as
-// after a hand-over, the archive is written as before and says why it is not
-// eligible; with no signer, an archive is unchanged.
-func TestTheMachineSignsWithItsOwnKeyAloneAndSaysWhenItCannot(t *testing.T) {
+// after a hand-over, it cannot sign, and no archive is written: one that is
+// not signed is refused by every restore.
+func TestTheMachineSignsWithItsOwnKeyAloneAndWritesNothingWhenItCannot(t *testing.T) {
 	own, owner1, owner2 := keyFrom(0x51), keyFrom(0x52), keyFrom(0x53)
 	ceremony := &aKeyLog{
 		places: map[string]KeyLogPlace{"3": {SN: "3", SAID: "EThird", Keys: []string{verkey(own), verkey(owner1), verkey(owner2)}, Threshold: json.RawMessage(`"3"`)}},
 		now:    "3", held: heldKeys(own),
 	}
-	result, _ := ownersOnlyArchive(t, ceremony, SnapshotFull)
+	result := ownersOnlyArchive(t, ceremony, ceremony, SnapshotFull)
 	arch, _ := DecodeArchive(result.Bytes)
 	text, _ := ArchiveText(arch.Manifest)
 	if key, err := VerifyIdentitySigs(text, arch.Manifest.IdentitySigs, ceremony.places["3"]); err != nil || key != verkey(own) {
@@ -208,23 +295,40 @@ func TestTheMachineSignsWithItsOwnKeyAloneAndSaysWhenItCannot(t *testing.T) {
 		places: map[string]KeyLogPlace{"4": {SN: "4", SAID: "EFourth", Keys: []string{verkey(owner1), verkey(owner2)}, Threshold: json.RawMessage(`"2"`)}},
 		now:    "4", held: heldKeys(own),
 	}
-	result, _ = ownersOnlyArchive(t, handedOver, SnapshotFull)
-	arch, _ = DecodeArchive(result.Bytes)
-	if CarriesTheIdentitysSignature(arch.Manifest) {
-		t.Fatal("a machine that holds no key in the key state signed its archive")
-	}
-	if !strings.HasPrefix(result.RecoveryByApproval, "not eligible for recovery by approval: ") ||
-		!strings.Contains(result.RecoveryByApproval, "holds no key") {
-		t.Fatalf("the archive does not say why it is not eligible: %q", result.RecoveryByApproval)
-	}
-	if err := mayLeaveAnOwnedMachine(true, result.Bytes, handedOver); err != nil {
-		t.Fatalf("an unsigned owners-only archive may not leave: %v", err)
+	if result, err := ownersOnlyArchiveOrNot(t, handedOver, handedOver, SnapshotFull); !errors.Is(err, ErrCannotSignAsTheIdentity) || result != nil {
+		t.Fatalf("a machine that holds no key in the key state wrote an archive: %v %v", result, err)
 	}
 
-	result, _ = ownersOnlyArchive(t, nil, SnapshotFull)
+	// With no signer at all the archive is made without the signature, which
+	// only a test of the encryption does, and nothing takes it as a backup.
+	result = ownersOnlyArchive(t, oneKeyLog(), nil, SnapshotFull)
 	arch, _ = DecodeArchive(result.Bytes)
-	if CarriesTheIdentitysSignature(arch.Manifest) || result.RecoveryByApproval != "" {
-		t.Fatalf("an archive with no signer changed: %+v %q", arch.Manifest, result.RecoveryByApproval)
+	if CarriesTheIdentitysSignature(arch.Manifest) || result.RecoveryByApproval != "" || result.VerifiedAtCreation {
+		t.Fatalf("an archive with no signer: %+v %q verified %v", arch.Manifest, result.RecoveryByApproval, result.VerifiedAtCreation)
+	}
+	if _, err := ReadSigned(result.Bytes); !errors.Is(err, ErrArchiveNotSigned) {
+		t.Fatalf("an archive made with no signer reads as signed: %v", err)
+	}
+}
+
+// The place signed is the last event of the key log the archive carries: an
+// archive with no key log is not written, and neither is one whose key log
+// ends where the identity's own log holds another event.
+func TestTheArchiveIsSignedAtTheEndOfTheKeyLogItCarries(t *testing.T) {
+	log := oneKeyLog()
+	_, err := (&Collector{}).CreateArchive(CollectOptions{Tiers: []string{TierCritical}}, ExportRequest{
+		Bundle:           &PayloadBundle{Ordered: []PayloadSection{{Name: "x", Data: []byte("y")}}, Sections: map[string][]byte{"x": []byte("y")}},
+		SealToPublicKeys: [][]byte{mustOwnerPub(t)}, ArchiveSigner: log,
+	})
+	if !errors.Is(err, ErrNoKeyLogCollected) {
+		t.Fatalf("an archive with no key log was signed: %v", err)
+	}
+	other := oneKeyLog()
+	p := other.places["0"]
+	p.SAID = "EAnotherEventAtThisPlace000000000000000000"
+	other.places["0"] = p
+	if _, err := ownersOnlyArchiveOrNot(t, log, other, SnapshotFull); err == nil || !strings.Contains(err.Error(), "holds") {
+		t.Fatalf("an archive whose key log is not the identity's was signed: %v", err)
 	}
 }
 
@@ -232,7 +336,7 @@ func TestTheMachineSignsWithItsOwnKeyAloneAndSaysWhenItCannot(t *testing.T) {
 func TestStatusSaysWhetherTheNewestArchiveIsEligible(t *testing.T) {
 	hist := []HistoryEntry{
 		{Success: true, SelfSufficient: false, RecoveryByApproval: "not eligible for recovery by approval: it is not a complete archive"},
-		{Success: true, SelfSufficient: true, RecoveryByApproval: "not eligible for recovery by approval: this Identity Agent holds no key in its identity's key state in force"},
+		{Success: true, SelfSufficient: true, RecoveryByApproval: "not eligible for recovery by approval: it has a way in other than an owner's sealed slot"},
 		{Success: true, SelfSufficient: true, RecoveryByApproval: RecoveryByApprovalEligible},
 	}
 	got := (&ConfigStore{dir: t.TempDir()}).BuildStatus(Config{}, hist, 0).RecoveryByApproval
@@ -244,14 +348,7 @@ func TestStatusSaysWhetherTheNewestArchiveIsEligible(t *testing.T) {
 // A signature that is wrong is caught at creation, and the archive is not kept.
 func TestABadIdentitySignatureIsCaughtAtCreation(t *testing.T) {
 	log := oneKeyLog()
-	wrong := &signsTheWrongText{log}
-	_, err := (&Collector{}).CreateArchive(CollectOptions{Tiers: []string{TierCritical}}, ExportRequest{
-		Bundle:            &PayloadBundle{Ordered: []PayloadSection{{Name: "x", Data: []byte("y")}}, Sections: map[string][]byte{"x": []byte("y")}},
-		SealToPublicKeys:  [][]byte{mustOwnerPub(t)},
-		MachineSigningKey: keyFrom(0x42),
-		ArchiveSigner:     wrong,
-	})
-	if !errors.Is(err, ErrIdentitySignatureInvalid) {
+	if _, err := ownersOnlyArchiveOrNot(t, log, &signsTheWrongText{log}, SnapshotFull); !errors.Is(err, ErrIdentitySignatureInvalid) {
 		t.Fatalf("a wrong signature was not caught at creation: %v", err)
 	}
 }
@@ -283,6 +380,74 @@ func TestASignedHeaderHasOneSpellingOfAnEmptyList(t *testing.T) {
 	if err := manifestIsCanonical(asNull(signed)); err == nil {
 		t.Fatal("a header with the identity's fields that writes null is accepted")
 	}
+}
+
+// An archive of format version 1 or 2 that carries its identity's signature,
+// as an Identity Agent with owners wrote them before version 3, is still
+// read: its writer's mark is bytes the header keeps and nothing checks, and
+// its identity's signature is checked as any other.
+func TestAnEarlierVersionsSignedArchiveIsStillRead(t *testing.T) {
+	log := oneKeyLog()
+	raw := anArchiveAsAnEarlierVersionSignedIt(t, log)
+	signed, err := ReadSigned(raw)
+	if err != nil {
+		t.Fatalf("a version 1 archive signed by its identity is not read: %v", err)
+	}
+	if m := signed.Manifest(); m.FormatVersion != 1 || m.WrittenBy != "machine" || m.AuthTagB64 == "" {
+		t.Fatalf("the archive is not the earlier version's shape: %+v", m)
+	}
+	if _, err := signed.SignedBy(func(sn string) (KeyLogPlace, bool) { p, err := log.KeysAt(sn); return p, err == nil }); err != nil {
+		t.Fatalf("its identity's signature does not check: %v", err)
+	}
+	// Its mark is not what makes it readable: with the mark's tag changed it
+	// reads the same, and with its identity's signature gone it is refused.
+	arch, _ := DecodeArchive(raw)
+	arch.Manifest.AuthTagB64 = "AAAA"
+	retagged, _ := EncodeArchive(arch)
+	if s2, err := ReadSigned(retagged); err != nil {
+		t.Fatalf("an earlier version's archive with another tag is not read: %v", err)
+	} else if _, err := s2.SignedBy(func(sn string) (KeyLogPlace, bool) { p, err := log.KeysAt(sn); return p, err == nil }); err != nil {
+		t.Fatalf("the tag is taken for part of what the identity signed: %v", err)
+	}
+	arch.Manifest.IdentitySigs = nil
+	unsigned, _ := EncodeArchive(arch)
+	if _, err := ReadSigned(unsigned); !errors.Is(err, ErrArchiveNotSigned) {
+		t.Fatalf("a marked archive without its identity's signature is read: %v", err)
+	}
+}
+
+// anArchiveAsAnEarlierVersionSignedIt is an owners-only archive in the shape
+// format version 1 gave one of an Identity Agent with owners: the writer's
+// name and key in the header, then the identity's signature over that header,
+// then the writer's tag over the whole.
+func anArchiveAsAnEarlierVersionSignedIt(t *testing.T, log *aKeyLog) []byte {
+	t.Helper()
+	result := ownersOnlyArchive(t, log, nil, SnapshotFull)
+	arch, err := DecodeArchive(result.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := keyFrom(0x42)
+	m := arch.Manifest
+	m.WrittenBy, m.WriterKeyB64 = "machine", EncodeB64(writer.Public().(ed25519.PublicKey))
+	place := log.places[log.now]
+	m.KelSN, m.KelSAID = place.SN, place.SAID
+	m.CiphertextDigestQB64, _ = CiphertextDigest(arch.Ciphertext)
+	m.ContentKeyCommitmentB64 = ContentKeyCommitment(bytes.Repeat([]byte{0x6b}, 32))
+	text, err := ArchiveText(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.IdentitySigs, err = log.Sign(text, place); err != nil {
+		t.Fatal(err)
+	}
+	header, _ := json.Marshal(m)
+	m.AuthTagB64 = EncodeB64(ed25519.Sign(writer, append(header, arch.Ciphertext...)))
+	raw, err := EncodeArchive(&ArchiveFile{Manifest: m, Ciphertext: arch.Ciphertext})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }
 
 // --- the committed vectors ---
@@ -363,7 +528,8 @@ var refusalNames = []struct {
 	err  error
 	name string
 }{
-	{ErrIdentityFieldsIncomplete, "archive_not_eligible"},
+	{ErrArchiveNotSigned, "archive_not_signed"},
+	{ErrHeaderNotCanonical, "header_not_canonical"},
 	{ErrCiphertextMismatch, "ciphertext_mismatch"},
 	{ErrContentKeyMismatch, "content_key_mismatch"},
 	{ErrArchiveNotInLog, "archive_not_in_log"},
@@ -384,7 +550,7 @@ func refusalOf(err error) string {
 }
 
 // aVectorHeader is a fixed, complete, owners-only header and its ciphertext,
-// signed by the one-key log at "0".
+// to be signed by the one-key log at "0".
 func aVectorHeader() (Manifest, []byte, []byte) {
 	ct := bytes.Repeat([]byte{0xc7}, 48)
 	bek := bytes.Repeat([]byte{0x6b}, 32)
@@ -394,7 +560,6 @@ func aVectorHeader() (Manifest, []byte, []byte) {
 		Sections:   []SectionMeta{{Name: "identity_state", DigestBlake3QB64: "ESectionDigest00000000000000000000000000000", SizePlaintext: 14}},
 		KeySlots:   []KeySlot{{Type: SlotSealedX25519, Policy: PolicyOR, WrappedBEKB64: "d3JhcHBlZA==", NonceB64: "bm9uY2U=", EphemeralPubB64: "ZXBo"}},
 		SlotPolicy: PolicyOR, SelfSufficient: true, PayloadNonceB64: "cGF5bG9hZA==",
-		WrittenBy: WrittenByMachine, WriterKeyB64: EncodeB64(keyFrom(0x42).Public().(ed25519.PublicKey)),
 	}
 	return m, ct, bek
 }
@@ -404,27 +569,33 @@ func signedVectorHeader(log *aKeyLog, mutate func(*Manifest)) (Manifest, []byte,
 	if mutate != nil {
 		mutate(&m)
 	}
-	err := signAsTheIdentity(&m, ct, bek, log)
+	err := signAsTheIdentity(&m, ct, bek, log, log.bundle())
 	return m, ct, bek, err
 }
 
 func computeArchiveVectors() (archiveVectors, error) {
 	var v archiveVectors
-	v.Note = "Archives of an Identity Agent with owners, signed by the identity itself (ADR-029 Amendment 6). " +
+	v.Note = "Archives signed by the identity itself (ADR-029 Amendments 6 and 14). Every archive is: format_version 3 carries " +
+		"the identity's five fields and never written_by, writer_key_b64 or auth_tag_b64; a header of version 1 or 2 that " +
+		"carries the five fields is still read, with those three members kept as bytes nothing checks. " +
 		"content_key_commitment: HMAC-SHA256 keyed by the content key over the label, standard base64. " +
 		"canonical_header: a header object to its one form (members in the contract's order, empty optional members left out, " +
 		"tiers, sections and key_slots always written and [] when empty, strings escaped as Go's encoding/json escapes them: " +
 		"\\\", \\\\, \\b, \\f, \\n, \\r, \\t, other characters below U+0020 as \\u00 and two lower-case hex digits, < > & as " +
 		"\\u003c \\u003e \\u0026, U+2028 and U+2029 as \\u2028 \\u2029, everything else itself); refused: a reader refuses those bytes. " +
-		"archive_text: the unsigned header (the header with auth_tag_b64 and identity_sigs left out) is Blake3-256 qb64; the text is " +
+		"archive_text: the unsigned header (the header with identity_sigs left out, and auth_tag_b64, which only a header of " +
+		"version 1 or 2 has) is Blake3-256 qb64; the text is " +
 		"the one form of ciphertext_digest, complete, content_key_commitment_b64, created_at, identifier, kel_said, kel_sn, role " +
 		"(archive_of_identity) and unsigned_header_digest; identity_sigs is one CESR indexed signature over it by the writing machine's own key at its index in " +
 		"place, of that key's type; the identity's whole signing threshold is not asked for. It proves the archive was made by " +
 		"the machine holding one of the identity's own keys at that point in its history, not that the owners agreed. Keys are " +
 		"Ed25519 from seeds_hex. A production build writes and accepts Ed25519 only today: the engine refuses a post-quantum key " +
-		"in an establishment event, so no key state lists one."
+		"in an establishment event, so no key state lists one. checked_when_made: what the check of a finished archive answers, " +
+		"in the order a reader makes it: the header's one form, the five fields (archive_not_signed), the ciphertext's digest, " +
+		"the content key's commitment, the place in the log, the signature; and then, for a restore by an owner's approval " +
+		"only, whether an owner's sealed slot is the one way in (archive_needs_more_than_an_owner)."
 	v.Seeds = map[string]string{"identity_key_1": hex.EncodeToString(bytes.Repeat([]byte{0x31}, 32)),
-		"identity_key_2": hex.EncodeToString(bytes.Repeat([]byte{0x32}, 32)), "machine_backup_key": hex.EncodeToString(bytes.Repeat([]byte{0x42}, 32))}
+		"identity_key_2": hex.EncodeToString(bytes.Repeat([]byte{0x32}, 32))}
 	_, _, bek := aVectorHeader()
 	v.Commitment.Label = ContentKeyCommitmentLabel
 	v.Commitment.ContentKeyHex = hex.EncodeToString(bek)
@@ -442,6 +613,7 @@ func computeArchiveVectors() (archiveVectors, error) {
 	every.Argon2Params = &Argon2Params{MemoryKiB: 65536, Iterations: 3, Parallelism: 4, SaltLen: 16}
 	every.DeltaStateDigestQB64 = "EDeltaStateDigest000000000000000000000000000"
 	every.ExternalPointers = []ExternalDataPointer{{Domain: "media", Locator: "s3://bucket/x", KeyRef: "k1", SizeBytes: 12, ArchivedAt: "2026-11-30T00:00:00Z"}, {Domain: "d", Locator: "l", KeyRef: "r"}}
+	every.WrittenBy, every.WriterKeyB64 = "machine", EncodeB64(keyFrom(0x42).Public().(ed25519.PublicKey))
 	every.AuthTagB64 = "dGFn"
 	every.BootstrapB64, every.BootstrapNonceB64 = "Ym9vdA==", "Ym4="
 	every.AndWrappedBEKB64, every.AndNonceB64 = "YW5k", "YW4="
@@ -454,18 +626,23 @@ func computeArchiveVectors() (archiveVectors, error) {
 	cases := []struct {
 		name string
 		m    Manifest
-	}{{"complete owners-only header", m}, {"every optional member present", every}, {"every escaped character", esc}, {"empty lists written []", empty}}
-	if real, err := os.ReadFile(realArchiveHeaderPath); err == nil {
+	}{{"complete owners-only header", m}, {"every optional member present, as version 1 wrote them", every}, {"every escaped character", esc}, {"empty lists written []", empty}}
+	for _, real := range []struct{ name, path string }{
+		{"a real archive's header", realArchiveHeaderPath},
+		{"a real archive's header of version 1, as the earlier release wrote it", versionOneHeaderPath},
+	} {
+		raw, err := os.ReadFile(real.path)
+		if err != nil {
+			return v, err
+		}
 		var rm Manifest
-		if err := json.Unmarshal(real, &rm); err != nil {
+		if err := json.Unmarshal(raw, &rm); err != nil {
 			return v, err
 		}
 		cases = append(cases, struct {
 			name string
 			m    Manifest
-		}{"a real archive's header", rm})
-	} else {
-		return v, err
+		}{real.name, rm})
 	}
 	for _, c := range cases {
 		raw, err := json.Marshal(c.m)
@@ -474,11 +651,15 @@ func computeArchiveVectors() (archiveVectors, error) {
 		}
 		v.CanonicalHeader = append(v.CanonicalHeader, canonicalHeaderVector{Name: c.name, Manifest: raw, Bytes: string(raw)})
 	}
+	marked := m
+	marked.FormatVersion, marked.WrittenBy = formatVersionSigned, "machine"
+	markedV3, _ := json.Marshal(marked)
 	nullSigned, _ := json.Marshal(signedEmpty)
 	nullSigned = bytes.Replace(bytes.Replace(nullSigned, []byte(`"sections":[]`), []byte(`"sections":null`), 1), []byte(`"key_slots":[]`), []byte(`"key_slots":null`), 1)
 	good, _ := json.Marshal(m)
 	for _, r := range []struct{ name, bytes string }{
 		{"an empty list written null in a header with the identity's fields", string(nullSigned)},
+		{"a writer's mark in a header of version 3", string(markedV3)},
 		{"a duplicate member", strings.Replace(string(good), `"slot_policy":"or"`, `"slot_policy":"and","slot_policy":"or"`, 1)},
 		{"an unknown member", strings.Replace(string(good), `"slot_policy":"or"`, `"slot_policy":"or","extra":"x"`, 1)},
 		{"members in another order", strings.Replace(string(good), `"format_version":1,"created_at":"2026-12-01T09:00:00Z"`, `"created_at":"2026-12-01T09:00:00Z","format_version":1`, 1)},
@@ -569,7 +750,15 @@ func computeArchiveVectors() (archiveVectors, error) {
 		}
 		header, _ := json.Marshal(sm)
 		l := &aKeyLog{places: map[string]KeyLogPlace{place.SN: place}, now: place.SN}
-		got := refusalOf(checkTheIdentitySigned(&ArchiveFile{Manifest: sm, Ciphertext: ct}, bek, l))
+		raw, err := EncodeArchive(&ArchiveFile{Manifest: sm, Ciphertext: ct})
+		if err != nil {
+			return err
+		}
+		_, cerr := checkTheIdentitySigned(raw, bek, l)
+		if cerr == nil && sm.SnapshotType == SnapshotFull && sm.SelfSufficient {
+			cerr = CheckEligible(sm)
+		}
+		got := refusalOf(cerr)
 		v.CheckedWhenMade = append(v.CheckedWhenMade, checkedVector{name, string(header), hex.EncodeToString(ct), hex.EncodeToString(bek), vectorPlace(place), got})
 		return nil
 	}
@@ -613,7 +802,7 @@ func esc2(m Manifest) []byte {
 // named, and an independent implementation written from the note agrees.
 func TestArchiveOfIdentityVectorsHold(t *testing.T) {
 	if contractcheck.Writing(t) {
-		result, _ := ownersOnlyArchive(t, oneKeyLog(), SnapshotFull)
+		result := ownersOnlyArchive(t, oneKeyLog(), oneKeyLog(), SnapshotFull)
 		arch, _ := DecodeArchive(result.Bytes)
 		if err := os.WriteFile(realArchiveHeaderPath, append(arch.RawManifest, '\n'), 0o644); err != nil {
 			t.Fatal(err)
@@ -626,7 +815,7 @@ func TestArchiveOfIdentityVectorsHold(t *testing.T) {
 	for _, c := range got.CheckedWhenMade {
 		want := map[string]string{"passes": "", "the ciphertext changed": "ciphertext_mismatch", "another content key": "content_key_mismatch",
 			"the log holds another event at kel_sn": "archive_not_in_log", "a slot changed after signing": "identity_signature_invalid",
-			"a field missing": "archive_not_eligible", "signed as a complete archive with a passphrase layer": "archive_needs_more_than_an_owner",
+			"a field missing": "archive_not_signed", "signed as a complete archive with a passphrase layer": "archive_needs_more_than_an_owner",
 			"signed as a complete archive with 64 sealed slots": "", "signed as a complete archive with 65 sealed slots": "archive_needs_more_than_an_owner"}[c.Name]
 		if c.Refusal != want {
 			t.Fatalf("%s: refused as %q, want %q", c.Name, c.Refusal, want)

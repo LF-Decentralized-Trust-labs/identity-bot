@@ -1355,3 +1355,223 @@ Each says which kind it is.
 A front end does not decide when a copy is needed after a change: it shows what status says. A
 person who has just become an owner sees that the copy they saved elsewhere is behind, and is
 offered one that is not.
+
+## Amendment 14, 2026-12-11: every archive is signed by its identity, and a restore checks nothing else about who wrote it
+
+### Context
+
+Sealing an archive to somebody proves it was encrypted to them. It says nothing of who encrypted
+it, and sealing needs only a public key. So anybody can write an archive addressed to a person or
+to an owner, and it opens. A restore then writes what the archive carries into an Identity Agent:
+its database, its files, its contacts and its credentials. An archive somebody else wrote is their
+content in somebody's Identity Agent, and the realistic route is a destination that swaps one
+archive for another.
+
+Until now an archive said who wrote it in three ways, and which one applied depended on who wrote
+it.
+
+- An archive a person's device wrote carried a mark keyed from the recovery words. Only somebody
+  who already held the words could check it.
+- An archive a machine wrote carried the machine's own signature, by a key that is in no key log.
+  It meant something only to a device that had recorded that key when the machine was paired. A
+  fresh device has no such record, so the restore took the key from the request.
+- Since Amendment 6 an archive of an Identity Agent with owners also carried the identity's own
+  signature, checked against its key log. A restore by the recovery words never read it.
+
+And a request could switch the check off: a restore by the words took `accept_unattributed`, which
+opened an archive that said nothing of who wrote it, and `expected_writer_key_b64`, which chose
+the key a machine's signature was checked against. Both came from whoever called the route.
+
+Three marks, a table of known machines and two request fields are a lot to get wrong, and the one
+mark anybody can check without a secret or a record, the identity's signature, was the one the
+commonest restore ignored.
+
+### Decision
+
+**1. Every archive carries its identity's signature.** The Identity Agent that writes an archive
+signs it with the identity's own key that it holds: the key at index 0 of the key state in force at
+the last event of the key log the archive carries. It is one indexed signature, as Amendment 6
+made it, over the same text: the identifier, the place in the key log (`kel_sn`, `kel_said`), when
+the archive was made, whether it is complete, the ciphertext's digest, a commitment to the content
+key, and the digest of the rest of the header. So it covers every slot, the policy, the sections
+and the format version. A person's device signs what it writes, whatever opens it.
+
+Why that key: it is the only key the identity's key log itself vouches for, so anybody who holds
+the log checks it, with no record of which machines an identity has and no secret. The device
+derives it from its root seed and uses it unattended. On a person's device it is the identity's
+only key. On a machine with owners it is the key an ownership ceremony puts first (ADR-087), and
+the owners' keys beside it sign nothing here: a daily backup does not wait for them, and they
+approve the restore.
+
+**2. The place signed is the last event of the key log the archive carries.** The writer reads it
+from the very sections it collected, so the header's place and the archive's own key log cannot
+differ. An archive that would carry no key log is not written.
+
+**3. An Identity Agent that cannot sign writes no archive.** Where it does not hold its identity's
+own key at index 0 of the key state in force (it has no identity, its witnessed log no longer
+lists its key, or its keys were handed to its owners), no archive is made, and status says so:
+`not_backed_up` with the code `cannot_sign_as_the_identity`. An archive without the signature is
+refused by every restore, so writing one would be a backup in name only (Amendment 10 made the
+same choice for an archive only its writer could open).
+
+**4. A restore checks the signature, by one set of functions, and nothing else about who wrote the
+archive.** In this order, and nothing of the archive but its key log is read until all of it holds:
+
+Before any key or word is tried, from the file alone:
+
+1. the framing (`not_an_archive`; `archive_damaged` where the file ends inside its header);
+2. the format version is one this software reads (`archive_newer_than_this_software`);
+3. the header is in its one form (`header_not_canonical`);
+4. the header carries all five of its identity's fields (`archive_not_signed`);
+5. the ciphertext is the one the header names (`ciphertext_mismatch`). A body cut short or changed
+   stops here.
+
+Once the content key is held:
+
+6. the content key is the one the header commits to (`content_key_mismatch`);
+7. the key log the archive carries verifies, from its founding, every event signed, as the log of
+   the identity the header names (`not_this_identity`);
+8. the header's place is in that log (`archive_not_in_log`);
+9. the signature checks against the key state in force at that place
+   (`identity_signature_invalid`, or `not_the_machines_key` for a key at another index);
+10. the secret that restores makes the key that signed (`seed_does_not_make_this_key`): the
+    recovery words' seed on a person's device, the archive's root seed on a machine. On a
+    person's device the archive must also carry its root seed, and it must be the one the words
+    make (decision 5).
+
+A restore by the recovery words makes all ten. A restore by an owner's approval makes the same
+checks with the same functions; its key log is the archive's own joined to the one the identity's
+witnesses hold, and an archive with no signature keeps the code its contract already gave it there
+(`archive_not_eligible`).
+
+**5. A key rotated away since still signed what it signed, and signs nothing new a restore
+takes.** The signature is checked against the keys in force at the archive's place, never the
+newest. Whether an older archive may still be restored is the rule ADR-061 section 10 already has:
+every key change after it must be the seed's own. A person's are, and the restore says how many
+came after. A machine replaced by a restore got its key through a salt the old machine cannot make
+(Amendment 12), so its earlier archives are refused `keys_moved_since_this_backup`.
+
+The signature alone does not stop a key that was rotated away from signing a new archive.
+Somebody who kept a person's generation-g private key, and not the root seed, after the person
+rotated to g+1 can write contents of their choosing, carry the key log cut off where g was in
+force, sign at its tip with g, backdate it, and seal it to the person's public sealing key. The
+words open it, the log verifies, the signature checks at its place, the words' seed makes key g,
+and the witnessed log's later rotations are the seed's own. So **on a person's device a restore
+also requires the archive to carry its root seed, and that seed to be the one the words make**,
+and refuses one that carries none with `seed_does_not_make_this_key`. Every archive a person's
+device writes already carries it: the device holds the seed whenever it holds an identity, and a
+backup that cannot read the seed is not made. The holder of a rotated-away key does not have it.
+On a machine the archive's root seed is already what must make the signing key.
+
+Two other ways were weighed.
+
+- *Require the signing key to be the key in force at the tip of the witnessed log.* It closes
+  the same hole, but it also refuses every genuine archive made before a rotation, and the
+  person cannot tell a forged one from a genuine one. Telling them to "pick an older archive
+  knowingly" is the choice the forgery relies on. A person who rotated and lost the device
+  before the next backup would have no archive that restores.
+- *Anchor each archive's digest in the key log.* That proves an archive existed while its key
+  was in force, and it is not built (see the limits). Requiring the root seed closes this hole
+  now, needs no change to the format, and keeps every genuine older archive restorable.
+
+**6. The writer's marks are removed.** Nothing writes `written_by`, `writer_key_b64` or
+`auth_tag_b64`, and nothing checks them. The mark keyed from the recovery words, the machine's
+signature over its archives, the lookup in the record of an owner's machines and the key recorded
+there, the request fields `accept_unattributed` and `expected_writer_key_b64`, and the refusals
+`archive_unattributed`, `writer_key_mismatch`, `no_record_of_machines`, `archive_replaced` and
+`writer_key_not_derived` are gone. A machine's backup signing key remains: it signs the answers of
+a founding and of a restore, never an archive.
+
+**7. Format version 3.** An archive signed by its identity that carries no writer's mark is
+version 3, and every archive this software writes is one. A header of version 3 that carries a
+writer's mark is refused: no writer makes one. Software from before this amendment does not
+restore a version 3 archive (see the limits).
+
+**8. Archives made before this amendment.**
+
+- A version 1 or 2 archive that carries its identity's signature, as an Identity Agent with owners
+  has written since Amendment 6, is read and checked the same way. Its writer's mark is bytes the
+  header keeps, so that the header keeps its one form and the digest its identity signed, and
+  nothing checks them.
+- **An archive without its identity's signature is refused, in every version, whatever the request
+  says.** That is every archive a person's device wrote before this amendment. Such an archive
+  needs the device that made it: updated, that device makes a signed one.
+
+**9. An update makes the signed copies without being asked, and reads no archive to do it.**
+
+- *The copy on the device.* What a copy must hold (Amendment 13) now includes that it is signed.
+  So every copy recorded before this amendment has a marker that is not the marker now, and so has
+  a copy with no marker recorded at all. The comparison made at every start finds the copy behind
+  and writes a complete signed one. No archive is opened to find that out.
+- *Each destination.* The backup configuration records when this Identity Agent's archives began
+  to be signed. A destination whose last complete archive is older holds none a restore would
+  take: the next run is made complete for it, as a machine with owners already does for archives
+  sealed to its owners alone, and the first start after the update asks for that run.
+
+### What an update does and does not read
+
+Updating the software of an installation restores nothing and reads no archive made before the
+update.
+
+- *A person's device, or a development image that keeps its volume.* Its start migrates its
+  store, starts its timers and compares the copy on the device by its marker. The only archive it
+  opens is the one it has just written, to check it.
+- *A sealed machine whose image changes.* Its volume opens only for the launch that sealed it
+  (ADR-043), so a new production image is a new machine, and the identity reaches it by a restore
+  an owner approves. That restore already refused an archive without the identity's signature
+  (Amendment 6), so this amendment refuses nothing there that was restored before it. A refused
+  restore leaves the old volume untouched, and the old image still opens it, so a machine moved
+  before it had a signed archive can be started again to make one.
+- *A recovery by the words that is waiting.* Where a person chose a wait before a restore
+  finishes, the archive is kept for the wait and opened again at its end. If the device is updated
+  to this amendment during the wait and the archive is not signed, the restore is refused at the
+  end. See the limits.
+
+### Limits
+
+Each says which kind it is.
+
+- **A lost device whose only backups were made before this amendment cannot be restored by this
+  software.** The archive is not signed, and the device that could sign a new one is gone.
+  Software from before this amendment still restores it, after which an update signs. *Accepted by
+  design:* reading such archives means keeping the mark keyed from the words, and the request
+  fields that pass it over, for good.
+- **A recovery that is waiting when its device is updated is refused at the end of the wait**,
+  where its archive is not signed. It is finished before the update, or made with the software
+  from before it. *Accepted by design*, as the limit above.
+- **Software from before this amendment cannot restore a version 3 archive, and does not say
+  "update" first.** It looks for the writer's mark before it reads the version, and finds none. By
+  the recovery words it refuses `archive_unattributed`, and says the archive was made by a newer
+  version only when told to accept an archive with no mark. In a restore an owner approves it
+  refuses `writer_key_mismatch` on an owner's device that recorded the machine's key, and
+  `ciphertext_mismatch` on a machine. So an archive made after the update is restored only by
+  devices that have updated too. *Accepted by design:* an earlier version cannot be taught a code
+  after the fact, and an archive that kept the mark to please it would keep the mark for good.
+- **An older archive that is genuine can still be the one restored.** The signature says who made
+  an archive and at which place of the key log, not that no newer one exists. A restore shows when
+  it was made and how many key changes came after. *Not built yet:* anchoring each archive's
+  digest in the key log, which this format carries without a change.
+- **Whoever holds the root seed can sign an archive.** They hold the identity's key.
+  *Accepted by design:* they are the identity.
+- **The key log and the body are decrypted before the signature is checked.** Anybody can seal to
+  a public key, so anybody's bytes reach those parsers once the words open a slot. Nothing but the
+  key log is read, and nothing is written, before the signature holds. *No fix is known yet* that
+  does not put the key log in the clear header, where every destination would read it.
+- **In an archive of version 1 or 2 the writer's tag is not covered by the identity's signature.**
+  It was made after the identity signed. Nothing reads it, so changing it changes nothing.
+  *Accepted by design.*
+- **The signature is not the identity's whole signing threshold.** Where owners' keys are in the
+  key state it is the machine's own key alone, as Amendment 6 decided. It proves which Identity
+  Agent made the archive, not that the owners agreed to the backup; they approve the restore.
+  *Accepted by design.*
+
+### Consequences
+
+A person restoring sees one of a short list of refusals that are about the file, and is not asked
+for their words again for any of them. A front end that sent `accept_unattributed` or a writer's
+key stops sending them: the routes ignore both, and neither restores an archive that is not signed.
+A front end shows `archive_not_signed` as an archive made before archives were signed, and says to
+open the Identity Agent that made it, update it, and make a new backup.
+
+The record of an owner's machines no longer holds a key archives are checked against, and a device
+that lost that record, or never had it, checks a machine's archive as well as one that kept it.

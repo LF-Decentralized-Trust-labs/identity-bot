@@ -183,7 +183,7 @@ func TestARestoreInPlaceDoesNotMoveTheRecordToAKeyTheArchiveNames(t *testing.T) 
 	}
 	forged := anArchiveBuiltHere(t, backup.ExportRequest{Mnemonic: sealTestMnemonic, Bundle: bundle})
 
-	w := restoreThrough(t, phone, forged, sealTestMnemonic, nil)
+	w := restoreThrough(t, phone, forged, sealTestMnemonic)
 	own, _ := phone.DataStore.GetIdentity()
 	if own == nil || own.AID != aid || own.PublicKey == theirs || own.HandedOver || own.KeyGeneration == 5 {
 		t.Fatalf("after the restore (%d %s) the record is %+v", w.Code, w.Body, own)
@@ -213,7 +213,7 @@ func TestARecoveryStoresNoSeedTheHeldWordsDoNotMake(t *testing.T) {
 	if w := holdsThePhrase(t, fresh, otherPhrase, false); w.Code != http.StatusCreated {
 		t.Fatalf("the other words were not held: %d %s", w.Code, w.Body)
 	}
-	w := restoreThrough(t, fresh, archive, sealTestMnemonic, nil)
+	w := restoreThrough(t, fresh, archive, sealTestMnemonic)
 	if w.Code == http.StatusOK || codeOfTheAnswer(w) != theWordsDoNotMakeTheSeedCode {
 		t.Fatalf("a recovery of a seed the held words do not make: %d %s", w.Code, w.Body)
 	}
@@ -307,7 +307,7 @@ func TestARestoreThatTakesTheWitnessedLogAddsNoRotationTheSeedDoesNotMake(t *tes
 
 	fresh := aStartedDevice(t, rl)
 	pointTheBootstrapPoolAt(t, bob.witnessKey, frontOf(t, bob).url)
-	w := restoreThrough(t, fresh, archive, sealTestMnemonic, nil)
+	w := restoreThrough(t, fresh, archive, sealTestMnemonic)
 	events, _ := fresh.DataStore.GetEvents(aid)
 	for _, ev := range events {
 		if ev.EventType == "rot" {

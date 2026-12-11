@@ -15,6 +15,7 @@ import (
 	"identity-agent-core/backup"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
+	"identity-agent-core/store/storetest"
 )
 
 func readFileForTest(path string) ([]byte, error) { return os.ReadFile(path) }
@@ -28,15 +29,16 @@ func exportServer(t *testing.T, dir string) *CoreServer {
 		t.Skipf("data store unavailable: %v", err)
 	}
 	t.Cleanup(func() { ds.Close() })
-	// A backup is of a founded Identity Agent: one with an identity of its
-	// own, here the one its stored seed derives where it holds one.
-	key := "DAnIdentityWhoseKeyIsHeldElsewhere000000000"
+	// A backup is of a founded Identity Agent. Where this one holds a seed, its
+	// identity is founded from it with a key log that verifies, so it signs
+	// its archives as that identity. Where it holds none, its identity's key
+	// is held elsewhere and it writes no archive.
 	if seed, err := secureenclave.LoadRootSeed(dir); err == nil {
-		if derived, derr := deviceFoundingPath.SigningSeed(seed, 0); derr == nil {
-			key = verkeyOf(derived)
+		if _, err := storetest.Found(ds, devicekind.PersonsDevice, seed); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if err := store.RecordAFixtureIdentity(ds, store.IdentityState{AID: "EAnIdentityThatTakesBackups0000000000000000", PublicKey: key}); err != nil {
+	} else if err := store.RecordAFixtureIdentity(ds, store.IdentityState{AID: "EAnIdentityThatTakesBackups0000000000000000",
+		PublicKey: "DAnIdentityWhoseKeyIsHeldElsewhere000000000"}); err != nil {
 		t.Fatal(err)
 	}
 	// A person's device: where it holds the seed its person's recovery words

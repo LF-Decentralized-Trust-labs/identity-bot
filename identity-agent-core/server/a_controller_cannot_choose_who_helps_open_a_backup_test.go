@@ -19,7 +19,7 @@ func TestAControllerCannotChooseWhoHelpsOpenABackup(t *testing.T) {
 		`{"id":"Eone","kind":"device","public_key_b64":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="},` +
 		`{"id":"Etwo","kind":"device","public_key_b64":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}]}}`
 	w := httptest.NewRecorder()
-	router.ServeHTTP(w, asThatMachineTo(t, rentedMachineAID, aid, "PUT", "/api/backup/config", split, seed, "", time.Time{}))
+	router.ServeHTTP(w, asThatMachineTo(t, rentedMachineAID(s), aid, "PUT", "/api/backup/config", split, seed, "", time.Time{}))
 	if w.Code != http.StatusConflict {
 		t.Fatalf("a controller set who must help open a backup: %d %s", w.Code, w.Body)
 	}
@@ -29,14 +29,14 @@ func TestAControllerCannotChooseWhoHelpsOpenABackup(t *testing.T) {
 	}
 
 	w = httptest.NewRecorder()
-	router.ServeHTTP(w, asThatMachineTo(t, rentedMachineAID, aid, "PUT", "/api/backup/config",
+	router.ServeHTTP(w, asThatMachineTo(t, rentedMachineAID(s), aid, "PUT", "/api/backup/config",
 		`{"recovery_preset":"seed_guardians_and"}`, seed, "", time.Time{}))
 	if w.Code != http.StatusConflict {
 		t.Fatalf("a controller set the recovery preset: %d %s", w.Code, w.Body)
 	}
 
 	w = httptest.NewRecorder()
-	router.ServeHTTP(w, asThatMachineTo(t, rentedMachineAID, aid, "PUT", "/api/backup/config",
+	router.ServeHTTP(w, asThatMachineTo(t, rentedMachineAID(s), aid, "PUT", "/api/backup/config",
 		`{"wifi_only_tier23":true}`, seed, "", time.Time{}))
 	if w.Code != http.StatusOK {
 		t.Fatalf("a controller was refused a setting that opens nothing: %d %s", w.Code, w.Body)

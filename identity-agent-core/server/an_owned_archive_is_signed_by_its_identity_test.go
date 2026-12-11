@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
+	"strconv"
 	"testing"
 	"time"
 
@@ -82,7 +82,7 @@ func TestAnOwnedMachineSignsItsArchivesAsItsIdentity(t *testing.T) {
 	// The archive made before the rotation still checks, against the keys in
 	// force where it says the log stood, and not against the keys now.
 	identityFieldsOf(t, machine, first)
-	now, _ := machine.archiveSigner().Place()
+	now := whereItsLogStands(t, machine)
 	text, _ := backup.ArchiveText(before)
 	if _, err := backup.VerifyIdentitySigs(text, before.IdentitySigs, now); err == nil {
 		t.Fatal("the archive's signature checks against keys that never signed it")
@@ -97,6 +97,25 @@ func TestAnOwnedMachineSignsItsArchivesAsItsIdentity(t *testing.T) {
 	if got := restored.thisIdentityAgentsIdentifier(); got != aid {
 		t.Fatalf("restored as %q, want %q", got, aid)
 	}
+}
+
+// whereItsLogStands is the key state in force at the last event of s's own
+// key log, as its archive signer reads it.
+func whereItsLogStands(t *testing.T, s *CoreServer) backup.KeyLogPlace {
+	t.Helper()
+	events, err := s.DataStore.GetEvents(s.thisIdentityAgentsIdentifier())
+	if err != nil || len(events) == 0 {
+		t.Fatalf("the Identity Agent holds no key log of its own: %v", err)
+	}
+	last := 0
+	for _, ev := range events {
+		last = max(last, ev.SequenceNumber)
+	}
+	place, err := s.archiveSigner().KeysAt(strconv.FormatInt(int64(last), 16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return place
 }
 
 // backupStatusOf is the backup status the owner reads, through the route.
@@ -124,9 +143,9 @@ func TestAfterAnOwnershipCeremonyTheArchiveIsSignedByTheMachinesOwnKey(t *testin
 	o.aPerson(deviceC, 20)
 	o.bringIn(t, deviceC, 1)
 	s := o.m.CoreServer
-	place, err := s.archiveSigner().Place()
-	if err != nil || len(place.Keys) != 3 {
-		t.Fatalf("after the ceremony the key state is %+v (%v), want the machine and two owners", place, err)
+	place := whereItsLogStands(t, s)
+	if len(place.Keys) != 3 {
+		t.Fatalf("after the ceremony the key state is %+v, want the machine and two owners", place)
 	}
 	ownerSeed, _ := backup.MnemonicToBIP39Seed(sealTestMnemonic, "")
 	pub, _ := backup.DeriveSealPublicKey(ownerSeed)
@@ -152,15 +171,16 @@ func TestAfterAnOwnershipCeremonyTheArchiveIsSignedByTheMachinesOwnKey(t *testin
 }
 
 // Where the identity's keys were handed to its owners, the machine holds no
-// key in the key state: its archive is written as before, and status says it
-// is not eligible for a restore by an owner's approval, and why.
-func TestAMachineHoldingNoKeyOfItsIdentitySaysItsArchiveIsNotEligible(t *testing.T) {
+// key in the key state: it cannot sign an archive as its identity, so it
+// writes none, and both the request for one and status say why with a code.
+func TestAMachineHoldingNoKeyOfItsIdentityWritesNoArchiveAndSaysWhy(t *testing.T) {
 	m, _, ownerSeed := aMachineFoundedByExchange(t)
 	machine := m.CoreServer
 	aid := machine.thisIdentityAgentsIdentifier()
 	aScheduledArchive(t, machine, ownerSeed)
-	if got := backupStatusOf(t, machine, aid, ownerSeed).RecoveryByApproval; got != backup.RecoveryByApprovalEligible {
-		t.Fatalf("a signed archive's status says %q", got)
+	st := backupStatusOf(t, machine, aid, ownerSeed)
+	if st.RecoveryByApproval != backup.RecoveryByApprovalEligible || st.NotBackedUp != nil {
+		t.Fatalf("a signed archive's status says %q, not backed up %+v", st.RecoveryByApproval, st.NotBackedUp)
 	}
 
 	id, _ := machine.DataStore.GetIdentity()
@@ -168,13 +188,24 @@ func TestAMachineHoldingNoKeyOfItsIdentitySaysItsArchiveIsNotEligible(t *testing
 	if err := machine.DataStore.SaveIdentity(*id); err != nil {
 		t.Fatal(err)
 	}
-	raw := aScheduledArchive(t, machine, ownerSeed)
-	arch, _ := backup.DecodeArchive(raw)
-	if backup.CarriesTheIdentitysSignature(arch.Manifest) {
-		t.Fatal("a machine holding no key of its identity signed its archive")
+	dest := sendsTo(t, machine)
+	before := len(readArchives(t, dest))
+	resetSeenSignatures(t)
+	w := httptest.NewRecorder()
+	machine.buildRouter().ServeHTTP(w, signedFor(t, aid, "POST", "/api/backup/trigger", "", ownerSeed, time.Now()))
+	var refusal ErrorResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &refusal); err != nil {
+		t.Fatal(err)
 	}
-	got := backupStatusOf(t, machine, aid, ownerSeed).RecoveryByApproval
-	if !strings.HasPrefix(got, "not eligible for recovery by approval: ") || !strings.Contains(got, "holds no key") {
-		t.Fatalf("status does not say why the archive is not eligible: %q", got)
+	if w.Code != http.StatusConflict || refusal.Code != backup.CodeCannotSignAsTheIdentity {
+		t.Fatalf("a machine holding no key of its identity was answered %d %s", w.Code, w.Body)
+	}
+	machine.backupService().Scheduler.Wait()
+	if got := len(readArchives(t, dest)); got != before {
+		t.Fatalf("a machine that cannot sign as its identity sent %d more archive(s)", got-before)
+	}
+	not := backupStatusOf(t, machine, aid, ownerSeed).NotBackedUp
+	if not == nil || not.Code != backup.CodeCannotSignAsTheIdentity {
+		t.Fatalf("status does not say why no backup is written: %+v", not)
 	}
 }

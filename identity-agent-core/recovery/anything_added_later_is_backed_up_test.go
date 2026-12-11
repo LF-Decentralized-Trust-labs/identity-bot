@@ -31,7 +31,7 @@ import (
 // back. Nobody has to update it when something new is added. That is the point
 // of it.
 func TestAnythingAddedToTheAgentLaterIsBackedUpAndComesBack(t *testing.T) {
-	oldDir, oldStore := machineWithAnIdentity(t, "EFutureProof")
+	oldDir, oldStore := machineWithAnIdentity(t)
 
 	// A file nobody named, in a directory nobody named.
 	nested := filepath.Join(oldDir, "something-built-later", "config")
@@ -129,6 +129,7 @@ func archiveWithTheDefaultTiers(t *testing.T, dir string, st store.Store) []byte
 	res, err := c.CreateArchive(opts, backup.ExportRequest{
 		Mnemonic: testPhrase, Tiers: tiers,
 		Bundle: bundle, ExternalPointers: pointers,
+		ArchiveSigner: theTestPhraseSigner(t, st),
 	})
 	if err != nil {
 		t.Fatal(err)

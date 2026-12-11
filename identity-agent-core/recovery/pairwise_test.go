@@ -237,6 +237,9 @@ func TestAnArchiveWhoseSeedDoesNotMakeItsOwnKeyIsRefused(t *testing.T) {
 	if err := VerifyOwnKeyLog(payload(nil), devicekind.PersonsDevice, l.AID); err != nil {
 		t.Fatalf("the identity's own key was refused: %v", err)
 	}
+	if err := VerifyOwnKeyLog(payload(func(p *RestoredPayload) { p.signedBy = chain.Public(0) }), devicekind.PersonsDevice, l.AID); err != nil {
+		t.Fatalf("an archive signed by the key its seed makes was refused: %v", err)
+	}
 	otherSeed := bytes.Repeat([]byte{3}, 64)
 	refusals := map[string]struct {
 		kind     devicekind.Kind
@@ -249,6 +252,15 @@ func TestAnArchiveWhoseSeedDoesNotMakeItsOwnKeyIsRefused(t *testing.T) {
 		}},
 		"on a person's device the archive's seed is not the words'": {devicekind.PersonsDevice, l.AID, func(p *RestoredPayload) {
 			p.wordsSeed = otherSeed // the archive's seed still makes the key; the words do not make that seed
+		}},
+		// What somebody holding one of the identity's keys, and not its seed,
+		// can write: the words open it, and the seed they make makes the key.
+		"on a person's device the archive carries no root seed": {devicekind.PersonsDevice, l.AID, func(p *RestoredPayload) {
+			delete(p.Bundle.Sections, "root_seed")
+		}},
+		// The archive's signature checked under a key the seed does not make.
+		"the key that signed is not the key the seed makes": {devicekind.PersonsDevice, l.AID, func(p *RestoredPayload) {
+			p.signedBy = chain.Public(1)
 		}},
 		"no published key": {devicekind.PersonsDevice, l.AID, func(p *RestoredPayload) { p.Identity.PublicKey = "" }},
 		"no key log":       {devicekind.PersonsDevice, l.AID, func(p *RestoredPayload) { p.KelEvents = nil }},

@@ -5,7 +5,10 @@ import (
 	"identity-agent-core/foundingproof"
 	"testing"
 
+	"identity-agent-core/devicekind"
+	"identity-agent-core/foundingproof/foundingprooftest"
 	"identity-agent-core/store"
+	"identity-agent-core/store/storetest"
 )
 
 // A restore that stops part-way must leave events with no identity row, never
@@ -40,13 +43,21 @@ func (r *recordingStore) RecordFirstIdentity(id store.IdentityState, proof found
 
 func aPayloadOfAnIdentityWithEvents(t *testing.T) *RestoredPayload {
 	t.Helper()
-	oldDir, oldStore := machineWithAnIdentity(t, "EMyRealIdentity")
-	for i := 0; i < 3; i++ {
-		if err := oldStore.SaveEvent(store.EventRecord{AID: "EMyRealIdentity", SequenceNumber: i, EventType: "rot", EventJSON: "{}", Timestamp: "2026-01-01T00:00:00Z"}); err != nil {
-			t.Fatal(err)
-		}
+	// An identity whose key log holds three events: founded, then rotated
+	// twice with its own next keys. Its archive is signed with the key in
+	// force at the last of them.
+	seed := theTestPhraseSeed(t)
+	chain := foundingprooftest.Of(seed)
+	oldDir := t.TempDir()
+	oldStore, err := store.NewSQLiteStore(oldDir)
+	if err != nil {
+		t.Fatal(err)
 	}
-	archive := archiveOf(t, oldDir, oldStore)
+	log := foundingprooftest.Founded(chain, false).RotateOwn(chain, 1).RotateOwn(chain, 2)
+	if _, err := storetest.Record(oldStore, devicekind.PersonsDevice, seed, chain, log); err != nil {
+		t.Fatal(err)
+	}
+	archive := archiveSignedBy(t, oldDir, oldStore, signerWithTheKeysOf(oldStore, seed, 2))
 	oldStore.Close()
 	payload, err := RestoreFromArchive(archive, OpenRequest{Mnemonic: testPhrase})
 	if err != nil {

@@ -12,36 +12,71 @@ const (
 	// the archive is protected by shares and has to be told who to ask.
 	CodeNeedsShares = "needs_shares"
 	// CodeWordsDoNotOpen is the wrong words, whether the envelope the words
-	// open or a sealed slot they must open is what refused them.
+	// open, a key slot or a sealed slot they must open is what refused them.
 	CodeWordsDoNotOpen = "words_do_not_open"
 	// CodePassphraseRequired is an archive whose two factors include a
 	// passphrase, opened with none given.
 	CodePassphraseRequired = "passphrase_required"
-	// CodeNoRecordOfItsMachines is a machine-signed archive refused because
-	// this Identity Agent has no record of which machines the identity has.
-	CodeNoRecordOfItsMachines = "no_record_of_machines"
 	// CodeNoOwnerKeyToSealTo is an owner's copy refused because this machine
 	// was never given an owner's key to seal a backup to.
 	CodeNoOwnerKeyToSealTo = "no_owner_key_to_seal_to"
-	// CodeArchiveReplaced is an archive that is not as its writer left it: a
-	// machine-signed one whose signature does not hold, or one marked from
-	// recovery words that the words given open while its mark was not made
-	// with them. A seed mark the words do not reproduce, on an archive those
-	// words open no way into, gets words_do_not_open.
-	CodeArchiveReplaced = "archive_replaced"
-	// CodeArchiveUnattributed is an archive that carries nothing saying who
-	// wrote it.
-	CodeArchiveUnattributed = "archive_unattributed"
-	// CodeWriterKeyMismatch is a machine-signed archive whose writer key is not
-	// the one the restoring Identity Agent expected.
-	CodeWriterKeyMismatch = "writer_key_mismatch"
 	// CodeSharesDoNotOpen is enough shares, at least one of which is not the
 	// share its holder was given. The words opened the envelope first.
 	CodeSharesDoNotOpen = "shares_do_not_open"
 	// CodePassphraseDidNotOpen is a wrong passphrase on an archive that needs
 	// both factors. The words opened a key slot first.
 	CodePassphraseDidNotOpen = "passphrase_did_not_open"
+
+	// What a restore refuses an archive with before it believes anything in
+	// it (an_archive_is_signed_by_its_identity.go). Each is about the file:
+	// giving the words again changes nothing. Where the recovery exchange's
+	// contract names the same refusal, the code is the contract's.
+
+	// CodeNotAnArchive is a file that is not a backup at all.
+	CodeNotAnArchive = "not_an_archive"
+	// CodeArchiveDamaged is a file that ends inside its header, or whose
+	// header cannot be read.
+	CodeArchiveDamaged = "archive_damaged"
+	// CodeNewerThanThisSoftware is an archive in a newer format.
+	CodeNewerThanThisSoftware = "archive_newer_than_this_software"
+	// CodeHeaderNotCanonical is a header that is not in its one form.
+	CodeHeaderNotCanonical = "header_not_canonical"
+	// CodeArchiveNotSigned is an archive without its identity's signature:
+	// one made before archives were signed, or one somebody else made.
+	CodeArchiveNotSigned = "archive_not_signed"
+	// CodeCiphertextMismatch is a body cut short or changed: it is not the
+	// one the header names.
+	CodeCiphertextMismatch = "ciphertext_mismatch"
+	// CodeContentKeyMismatch is a content key the header does not commit to.
+	CodeContentKeyMismatch = "content_key_mismatch"
+	// CodeNotThisIdentity is an archive whose own key log is not the log of
+	// the identity its header names.
+	CodeNotThisIdentity = "not_this_identity"
+	// CodeArchiveNotInLog is a header whose place is not in its identity's
+	// key log.
+	CodeArchiveNotInLog = "archive_not_in_log"
+	// CodeIdentitySignatureInvalid is a signature that does not check.
+	CodeIdentitySignatureInvalid = "identity_signature_invalid"
+	// CodeNotTheMachinesKey is a signature by a key of the identity other
+	// than the writing Identity Agent's own.
+	CodeNotTheMachinesKey = "not_the_machines_key"
 )
+
+// IsAboutTheFile reports whether err refuses an archive for what the file is,
+// whatever words, shares or passphrase are given with it: it is not a backup,
+// is damaged or cut short, is newer than this software, is not signed by its
+// identity, or its signature does not hold. A screen that asked for the words
+// again on one of these would have a person retype them for nothing.
+func IsAboutTheFile(err error) bool {
+	for _, about := range []error{ErrNotAnArchive, ErrArchiveDamaged, ErrNewerThanThisSoftware,
+		ErrHeaderNotCanonical, ErrArchiveNotSigned, ErrCiphertextMismatch, ErrContentKeyMismatch,
+		ErrNotThisIdentity, ErrArchiveNotInLog, ErrIdentitySignatureInvalid, ErrNotTheMachinesKey} {
+		if errors.Is(err, about) {
+			return true
+		}
+	}
+	return false
+}
 
 // RefusalCode names the refusal err is, in the words above, or is empty when
 // err is not one of this package's coded refusals.
@@ -49,36 +84,39 @@ const (
 // It reads through the wrappers a restore puts around an open failure, so a
 // code survives being carried up to the route that answers it.
 //
-// A code is a hint for a screen, not evidence. Before the words are proved,
-// which refusal comes back is chosen by the archive's own unproved header and
-// by the writer key the request supplies, so a code never shows that the words
-// were right or that the archive has the origin it claims. That is accepted by
-// design: the codes tell a screen what to say next, while the proof that
-// matters is the successful open that follows.
-//
-// Two limits, each with a known fix that is not built.
-//
-// Some refusals of an archive, met with the right words, are still answered
-// words_do_not_open when a recovery is finished: an archive in a newer format,
-// one marked in a way this build does not know, one whose header is not in
-// the form this software writes, one whose mark or signature is unreadable, a
-// file that is cut short or is not an archive, and an unmarked archive whose
-// body fails authentication. Checking an archive and starting a recovery
-// refuse each of them before a recovery can wait, so it can happen only when
-// the archive a waiting recovery stored was changed after it started. The fix
-// is a typed error and a code for each.
-//
-// Where an archive carries no mark made from recovery words and is opened
-// through a slot the words unlock, checking it or starting a recovery with
-// wrong words answers with no code, while finishing one answers
-// words_do_not_open. The fix is for a slot that does not open to be the words
-// refusal there too.
+// A code is a hint for a screen, not evidence. Which refusal comes back
+// before the signature is checked is chosen by the archive's own unproved
+// header, so a code never shows that the words were right or that the archive
+// has the origin it claims: the proof that matters is the successful open
+// that follows.
 func RefusalCode(err error) string {
 	var needs *ErrNeedsShares
 	var badShares *ErrSharesDoNotOpen
 	switch {
 	case errors.Is(err, ErrNotARecoveryPhrase):
 		return CodeNotARecoveryPhrase
+	case errors.Is(err, ErrNotAnArchive):
+		return CodeNotAnArchive
+	case errors.Is(err, ErrArchiveDamaged):
+		return CodeArchiveDamaged
+	case errors.Is(err, ErrNewerThanThisSoftware):
+		return CodeNewerThanThisSoftware
+	case errors.Is(err, ErrHeaderNotCanonical):
+		return CodeHeaderNotCanonical
+	case errors.Is(err, ErrArchiveNotSigned):
+		return CodeArchiveNotSigned
+	case errors.Is(err, ErrCiphertextMismatch):
+		return CodeCiphertextMismatch
+	case errors.Is(err, ErrContentKeyMismatch):
+		return CodeContentKeyMismatch
+	case errors.Is(err, ErrNotThisIdentity):
+		return CodeNotThisIdentity
+	case errors.Is(err, ErrArchiveNotInLog):
+		return CodeArchiveNotInLog
+	case errors.Is(err, ErrNotTheMachinesKey):
+		return CodeNotTheMachinesKey
+	case errors.Is(err, ErrIdentitySignatureInvalid):
+		return CodeIdentitySignatureInvalid
 	case errors.As(err, &badShares):
 		return CodeSharesDoNotOpen
 	case errors.Is(err, ErrPassphraseDidNotOpen):
@@ -89,16 +127,8 @@ func RefusalCode(err error) string {
 		return CodeWordsDoNotOpen
 	case errors.Is(err, ErrPassphraseRequired):
 		return CodePassphraseRequired
-	case errors.Is(err, ErrNoRecordOfItsMachines):
-		return CodeNoRecordOfItsMachines
 	case errors.Is(err, ErrNoOwnerToSealTo):
 		return CodeNoOwnerKeyToSealTo
-	case errors.Is(err, ErrArchiveAltered), errors.Is(err, ErrMarkNotMadeWithTheseWords):
-		return CodeArchiveReplaced
-	case errors.Is(err, ErrArchiveUnattributed):
-		return CodeArchiveUnattributed
-	case errors.Is(err, ErrWriterKeyMismatch):
-		return CodeWriterKeyMismatch
 	}
 	return ""
 }

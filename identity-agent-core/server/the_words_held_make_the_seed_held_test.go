@@ -141,13 +141,13 @@ func TestARecoveryStartedWithWordsThatAreNotAPhraseSaysSo(t *testing.T) {
 	archive, _ := theCopyKeptOnTheDevice(t, phone, "kept.iab")
 
 	fresh := aStartedDevice(t, rl)
-	w := restoreThrough(t, fresh, archive, strings.Replace(sealTestMnemonic, "art", "arf", 1), nil)
+	w := restoreThrough(t, fresh, archive, strings.Replace(sealTestMnemonic, "art", "arf", 1))
 	if w.Code == http.StatusOK || codeOfTheAnswer(w) != backup.CodeNotARecoveryPhrase {
 		t.Fatalf("words that are not a phrase: %d %s", w.Code, w.Body)
 	}
 	nothingWasMadeOn(t, fresh)
 	// A phrase that is one, and is not this identity's, is the other answer.
-	w = restoreThrough(t, fresh, archive, otherWords, nil)
+	w = restoreThrough(t, fresh, archive, otherWords)
 	if w.Code == http.StatusOK || codeOfTheAnswer(w) == backup.CodeNotARecoveryPhrase {
 		t.Fatalf("another person's phrase: %d %s", w.Code, w.Body)
 	}
@@ -273,7 +273,7 @@ func TestWordsSentWhileARestoreStoresItsSeedAreComparedWithIt(t *testing.T) {
 			}
 		})
 	}))
-	restored := restoreThrough(t, fresh, archive, sealTestMnemonic, nil)
+	restored := restoreThrough(t, fresh, archive, sealTestMnemonic)
 	var w *httptest.ResponseRecorder
 	select {
 	case w = <-words:

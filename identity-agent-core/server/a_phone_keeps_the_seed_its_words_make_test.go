@@ -326,8 +326,8 @@ func TestAPhoneFoundedAfterItsCoreStartedRecoversFromItsWordsAndItsBackup(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if arch.Manifest.WrittenBy != backup.WrittenBySeed {
-		t.Fatalf("the phone's copy is marked %q, not from the words", arch.Manifest.WrittenBy)
+	if _, err := backup.ReadSigned(first); err != nil || arch.Manifest.IdentityAID != aid {
+		t.Fatalf("the phone's copy is not signed by its identity %s: it names %q (%v)", aid, arch.Manifest.IdentityAID, err)
 	}
 	if st := backupStatusAtTheDevice(t, phone); st.NotBackedUp != nil || st.OwnersCheck != nil {
 		t.Fatalf("status says of the phone's backups: not backed up %+v, owners' check %+v", st.NotBackedUp, st.OwnersCheck)
@@ -343,7 +343,7 @@ func TestAPhoneFoundedAfterItsCoreStartedRecoversFromItsWordsAndItsBackup(t *tes
 		t.Helper()
 		fresh := aStartedDevice(t, rl)
 		asksWhatAFrontEndAsksBeforeTheHandoff(t, fresh)
-		if w := restoreThrough(t, fresh, archive, sealTestMnemonic, nil); w.Code != http.StatusOK {
+		if w := restoreThrough(t, fresh, archive, sealTestMnemonic); w.Code != http.StatusOK {
 			t.Fatalf("%s: the identity was not recovered: %d %s", what, w.Code, w.Body)
 		}
 		if id, _ := fresh.DataStore.GetIdentity(); id == nil || id.AID != aid {
@@ -502,11 +502,11 @@ func TestAnIdentityRestoredFromItsLogOnAStartedDeviceKeepsTheSeedItsWordsMake(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if arch.Manifest.WrittenBy != backup.WrittenBySeed {
-		t.Fatalf("the backup is marked %q, not from the words", arch.Manifest.WrittenBy)
+	if _, err := backup.ReadSigned(raw); err != nil || arch.Manifest.IdentityAID != aid {
+		t.Fatalf("the backup is not signed by its identity %s: it names %q (%v)", aid, arch.Manifest.IdentityAID, err)
 	}
 	third := aStartedDevice(t, rl)
-	if w := restoreThrough(t, third, raw, sealTestMnemonic, nil); w.Code != http.StatusOK {
+	if w := restoreThrough(t, third, raw, sealTestMnemonic); w.Code != http.StatusOK {
 		t.Fatalf("that backup was not recovered with the words: %d %s", w.Code, w.Body)
 	}
 }

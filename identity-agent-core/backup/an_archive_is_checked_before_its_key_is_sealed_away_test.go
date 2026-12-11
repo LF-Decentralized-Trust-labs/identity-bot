@@ -308,16 +308,18 @@ func TestAShareThatDoesNotReachTheKeyFailsTheCheck(t *testing.T) {
 	}
 }
 
-// An archive whose writer's mark does not check fails the run, as a restore
-// would refuse it. One with no mark is kept and not counted as verified.
-func TestTheWritersMarkIsCheckedAtCreation(t *testing.T) {
+// An archive whose signature by its identity does not check fails the run,
+// as a restore would refuse it, and nothing reaches the destination. One made
+// with no signer is kept and not counted as verified: no restore takes it.
+func TestTheIdentitysSignatureIsCheckedAtCreation(t *testing.T) {
 	svc, dest := anOwnedService(t)
 	beforeTheCheckAtCreation = func(raw []byte, _ *atCreation) {
-		i := bytes.Index(raw, []byte(`"auth_tag_b64":"`))
+		i := bytes.Index(raw, []byte(`"identity_sigs":["`))
 		if i < 0 {
-			t.Fatal("no mark to spoil")
+			t.Fatal("no signature to spoil")
 		}
-		j := i + len(`"auth_tag_b64":"`)
+		// Past the signature's code, into the signature itself.
+		j := i + len(`"identity_sigs":["`) + 10
 		if raw[j] == 'A' {
 			raw[j] = 'B'
 		} else {
@@ -325,11 +327,12 @@ func TestTheWritersMarkIsCheckedAtCreation(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { beforeTheCheckAtCreation = nil })
-	if _, err := svc.exportWithReason("", "", "", "", []string{TierCritical}, "daily_timer"); err == nil {
-		t.Fatal("an archive with a spoiled mark passed")
+	_, err := svc.exportWithReason("", "", "", "", []string{TierCritical}, "daily_timer")
+	if !errors.Is(err, ErrIdentitySignatureInvalid) {
+		t.Fatalf("an archive with a spoiled signature was answered %v", err)
 	}
 	if entries, _ := os.ReadDir(dest); len(entries) != 0 {
-		t.Fatal("an archive with a spoiled mark reached the destination")
+		t.Fatal("an archive with a spoiled signature reached the destination")
 	}
 	beforeTheCheckAtCreation = nil
 
@@ -345,66 +348,17 @@ func TestTheWritersMarkIsCheckedAtCreation(t *testing.T) {
 	r, err := c.CreateArchive(DefaultCollectOptions([]string{TierCritical}),
 		ExportRequest{SnapshotType: SnapshotFull, SealToPublicKeys: [][]byte{owner}})
 	if err != nil {
-		t.Fatalf("an unattributed archive was refused outright: %v", err)
+		t.Fatalf("an archive made with no signer was refused outright: %v", err)
 	}
 	arch, err := DecodeArchive(r.Bytes)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if arch.Manifest.WrittenBy != "" || r.VerifiedAtCreation {
-		t.Fatalf("an archive with no mark counted as verified (written by %q)", arch.Manifest.WrittenBy)
+	if CarriesTheIdentitysSignature(arch.Manifest) || r.VerifiedAtCreation {
+		t.Fatalf("an archive made with no signer counted as verified (signatures %v)", arch.Manifest.IdentitySigs)
 	}
-}
-
-// A mark made from recovery words that the words this machine holds do not
-// reproduce fails the check at creation, in the check's own words: there is
-// nobody at creation to ask for other words, so it does not say "either the
-// words are wrong". That holds whether or not the held words open the archive.
-func TestAMarkTheHeldWordsDidNotMakeFailsTheCheckAtCreation(t *testing.T) {
-	ownerSeed, _ := MnemonicToBIP39Seed(testMnemonic, "")
-	owner, err := DeriveSealPublicKey(ownerSeed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	other := bytes.Repeat([]byte{7}, 64)
-	third := bytes.Repeat([]byte{8}, 64)
-
-	made, err := (&Collector{}).CreateArchive(CollectOptions{Tiers: []string{TierCritical}},
-		ExportRequest{SealToPublicKeys: [][]byte{owner}, Bundle: &PayloadBundle{Sections: map[string][]byte{}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	arch, err := DecodeArchive(made.Bytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !OnlyOwnersCanOpen(arch.Manifest) {
-		t.Fatal("the archive has a way in other than an owner's sealed slot, so its mark is not checked at creation")
-	}
-	if err := SignWithSeed(arch, other); err != nil {
-		t.Fatal(err)
-	}
-	marked, err := EncodeArchive(arch)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	for what, held := range map[string][]byte{
-		"words that open the archive": ownerSeed,
-		"words that open nothing":     third,
-	} {
-		err := checkAtCreation(&ExportResult{Bytes: marked}, atCreation{seed: held})
-		if err == nil {
-			t.Fatalf("%s: a mark the held words did not make passed the check at creation", what)
-		}
-		if !strings.Contains(err.Error(), "does not check against the words this machine made it with") {
-			t.Fatalf("%s: the check at creation refused in other words: %v", what, err)
-		}
-		for _, notForHere := range []string{"either the words are wrong", "these words open this backup"} {
-			if strings.Contains(err.Error(), notForHere) {
-				t.Fatalf("%s: the check at creation answered as a restore would: %v", what, err)
-			}
-		}
+	if _, err := ReadSigned(r.Bytes); !errors.Is(err, ErrArchiveNotSigned) {
+		t.Fatalf("an archive made with no signer was read as a signed one: %v", err)
 	}
 }
 
@@ -460,9 +414,9 @@ func TestTheContentKeyIsInNeitherTheOwnersCopyNorAPush(t *testing.T) {
 	}
 }
 
-// An archive marked from the recovery words is checked with them, as a
+// An archive made from the recovery words is checked with them, as a
 // restore would check it. On an owned machine with shares set up, an export
-// given the phrase is owner-only and carries such a mark.
+// given the phrase is owner-only and carries its identity's signature.
 func TestAnArchiveMarkedFromTheWordsIsCheckedWithThem(t *testing.T) {
 	svc, _ := anOwnedService(t)
 	split, _ := aSplitOf(t, 3, 2)
@@ -479,8 +433,11 @@ func TestAnArchiveMarkedFromTheWordsIsCheckedWithThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if arch.Manifest.WrittenBy != WrittenBySeed || !OnlyOwnersCanOpen(arch.Manifest) {
-		t.Fatalf("not the case under test: written by %q, slots %+v", arch.Manifest.WrittenBy, arch.Manifest.KeySlots)
+	if !carriesAllOfTheIdentitysFields(arch.Manifest) || !OnlyOwnersCanOpen(arch.Manifest) {
+		t.Fatalf("not the case under test: signatures %v, slots %+v", arch.Manifest.IdentitySigs, arch.Manifest.KeySlots)
+	}
+	if _, err := checkTheIdentitySigned(r.Bytes, nil, svc.ArchiveSigner); err != nil {
+		t.Fatalf("its identity's signature does not check: %v", err)
 	}
 	// It passed the check at creation, and this machine reopened it with the
 	// words it was given. A machine with owners still does not call it

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """An independent check of archive-of-identity-vectors.json, written without Go.
 
-An archive of an Identity Agent with owners carries, in its clear header, where
-the identity's key log stood (kel_sn, kel_said), the Blake3-256 digest of its
+Every archive carries, in its clear header, the last event of the key log it
+holds (kel_sn, kel_said), the Blake3-256 digest of its
 ciphertext, an HMAC-SHA256 commitment to its content key, and the identity's own
 indexed signatures over a short text. This rebuilds, from the vectors' note and
 the contract alone:
@@ -11,9 +11,12 @@ the contract alone:
 - the header's one form: members in a fixed order, empty optional members left
   out, tiers, sections and key_slots always written and [] when empty, strings
   escaped as the note says; and that each refused header is refused (a duplicate
-  or unknown member, another order or spelling, or null for an empty list in a
-  header with the identity's fields);
-- the unsigned header (auth_tag_b64 and identity_sigs left out), its digest, and
+  or unknown member, another order or spelling, null for an empty list in a
+  header with the identity's fields, or a writer's mark (written_by,
+  writer_key_b64, auth_tag_b64) in a header of format version 3 or later, which
+  never carries one);
+- the unsigned header (identity_sigs left out, and auth_tag_b64, which only a
+  header of version 1 or 2 has), its digest, and
   the archive text in the one form (keys sorted, no whitespace, every value a
   string);
 - the one signature an archive carries: CESR indexed Ed25519 (code A, one
@@ -92,7 +95,10 @@ def verify_sig(text, sigs, place):
 
 # --- the header's one form ----------------------------------------------------
 
-def jstr(s):
+def jstr(s, html=True):
+    """A JSON string as Go's encoder writes it: U+2028 and U+2029 always
+    escaped, and <, > and & escaped where html is set, as the header's one
+    form has them and the archive text's does not."""
     out = ['"']
     for ch in s:
         o = ord(ch)
@@ -102,7 +108,7 @@ def jstr(s):
             out.append("\\\\")
         elif ch in "\b\f\n\r\t":
             out.append({"\b": "\\b", "\f": "\\f", "\n": "\\n", "\r": "\\r", "\t": "\\t"}[ch])
-        elif o < 0x20 or ch in "<>&" or o in (0x2028, 0x2029):
+        elif o < 0x20 or (html and ch in "<>&") or o in (0x2028, 0x2029):
             out.append("\\u%04x" % o)
         else:
             out.append(ch)
@@ -140,6 +146,11 @@ SLOT = [("type", True), ("policy", False), ("wrapped_bek_b64", True), ("nonce_b6
         ("argon2_salt_b64", False), ("guardian_group_aid", False), ("threshold_m", False),
         ("threshold_n", False), ("ephemeral_pub_b64", False)]
 SIGNED_FIELDS = ["kel_sn", "kel_said", "ciphertext_digest_qb64", "content_key_commitment_b64", "identity_sigs"]
+# The first format that says nothing more of who wrote an archive than its
+# identity's signature: its header never carries a writer's mark. A header of
+# an earlier format may.
+FORMAT_SIGNED = 3
+WRITERS_MARK = ["written_by", "writer_key_b64", "auth_tag_b64"]
 
 
 def empty(v):
@@ -194,13 +205,15 @@ def header_refused(raw):
     if any(not empty(h.get(f)) for f in SIGNED_FIELDS):
         if any(h.get(k) is None for k in ("tiers", "sections", "key_slots")):
             return True
+    if h.get("format_version", 0) >= FORMAT_SIGNED and any(not empty(h.get(f)) for f in WRITERS_MARK):
+        return True
     return canonical(h) != raw.encode()
 
 
 # --- the archive text -----------------------------------------------------------
 
 def one_form(fields):
-    return ("{" + ",".join(json.dumps(k, ensure_ascii=False) + ":" + json.dumps(fields[k], ensure_ascii=False)
+    return ("{" + ",".join(jstr(k, html=False) + ":" + jstr(fields[k], html=False)
                             for k in sorted(fields)) + "}").encode()
 
 
@@ -234,7 +247,7 @@ def checked(case, label):
     ct = bytes.fromhex(case["ciphertext_hex"])
     key = bytes.fromhex(case["content_key_hex"])
     if any(empty(h.get(f)) for f in SIGNED_FIELDS):
-        return "archive_not_eligible"
+        return "archive_not_signed"
     if blake3_qb64(ct) != h["ciphertext_digest_qb64"]:
         return "ciphertext_mismatch"
     if commitment(key, label) != h["content_key_commitment_b64"]:
@@ -256,6 +269,12 @@ def main():
     if len(sys.argv) != 2:
         fail("usage: check_archive_of_identity_vectors.py <vectors.json>")
     v = json.load(open(sys.argv[1], encoding="utf-8"))
+
+    # The same answer the core's one form gives (internal/oneform's
+    # TestTheOneFormEscapesAsGoDoes): U+2028 and U+2029 escaped, <, > and &
+    # not, control characters in their short form or as lower-case \u.
+    same("one form", one_form({"b": "\u2028\u2029<>&\b\x01\"\\", "a": "\u00e9"}).decode(),
+         '{"a":"\u00e9","b":"\\u2028\\u2029<>&\\b\\u0001\\"\\\\"}')
 
     c = v["content_key_commitment"]
     same("commitment", commitment(bytes.fromhex(c["content_key_hex"]), c["label"]), c["commitment_b64"])

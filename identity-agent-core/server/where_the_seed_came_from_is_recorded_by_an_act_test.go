@@ -36,9 +36,9 @@ func recordsWhereTheSeedCameFromAs(t *testing.T, s *CoreServer, origin string) {
 }
 
 // anArchiveRewrittenFrom opens archive with the test words, has edit change
-// its sections, and writes it again under the same words, as a backup this
-// version writes is marked and sealed.
-func anArchiveRewrittenFrom(t *testing.T, archive []byte, edit func(map[string][]byte)) []byte {
+// its sections, and writes it again under the same words, signed by the
+// identity of the device that made it (s) as every archive is.
+func anArchiveRewrittenFrom(t *testing.T, s *CoreServer, archive []byte, edit func(map[string][]byte)) []byte {
 	t.Helper()
 	bundle, _, err := backup.OpenArchive(archive, backup.OpenRequest{Mnemonic: sealTestMnemonic})
 	if err != nil {
@@ -55,9 +55,10 @@ func anArchiveRewrittenFrom(t *testing.T, archive []byte, edit func(map[string][
 	for _, name := range names {
 		bundle.Ordered = append(bundle.Ordered, backup.PayloadSection{Name: name, Data: bundle.Sections[name]})
 	}
-	made, err := (&backup.Collector{DataDir: t.TempDir()}).CreateArchive(
+	made, err := (&backup.Collector{DataDir: t.TempDir(), Store: s.DataStore}).CreateArchive(
 		backup.CollectOptions{Tiers: []string{backup.TierCritical}},
-		backup.ExportRequest{Mnemonic: sealTestMnemonic, Tiers: []string{backup.TierCritical}, Bundle: bundle})
+		backup.ExportRequest{Mnemonic: sealTestMnemonic, Tiers: []string{backup.TierCritical}, Bundle: bundle,
+			ArchiveSigner: s.archiveSigner()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,10 +93,10 @@ func TestARestoreNeverWritesTheRecordOfWhereTheSeedCameFrom(t *testing.T) {
 			// The archive says the seed is the device's own. The restore's own
 			// act never takes a record that says so, so if the archive's copy
 			// were written it would still be there afterwards.
-			archive := anArchiveRewrittenFrom(t, raw, func(sections map[string][]byte) {
+			archive := anArchiveRewrittenFrom(t, phone, raw, func(sections map[string][]byte) {
 				sections[name] = []byte(secureenclave.SeedIsDeviceLocal)
 			})
-			w := restoreThrough(t, phone, archive, sealTestMnemonic, nil)
+			w := restoreThrough(t, phone, archive, sealTestMnemonic)
 			if w.Code != http.StatusOK && !strings.Contains(w.Body.String(), "a restore does not write") {
 				t.Fatalf("the restore failed for another reason: %d %s", w.Code, w.Body)
 			}
@@ -122,12 +123,12 @@ func TestARestoreNeverWritesTheRecordOfWhereTheSeedCameFrom(t *testing.T) {
 func TestARestoreOpenedWithTheTwentyFourWordsRecordsTheSeedAsTheirs(t *testing.T) {
 	phone, _ := aFoundedPhone(t)
 	raw, _ := theCopyKeptOnTheDevice(t, phone, "kept.iab")
-	archive := anArchiveRewrittenFrom(t, raw, func(sections map[string][]byte) {
+	archive := anArchiveRewrittenFrom(t, phone, raw, func(sections map[string][]byte) {
 		delete(sections, theRecordsSection)
 	})
 	recordsWhereTheSeedCameFromAs(t, phone, secureenclave.SeedFromPhrase)
 	notCalledBackedUp(t, phone, "recorded as an earlier version's")
-	if w := restoreThrough(t, phone, archive, sealTestMnemonic, nil); w.Code != http.StatusOK {
+	if w := restoreThrough(t, phone, archive, sealTestMnemonic); w.Code != http.StatusOK {
 		t.Fatalf("the restore in place: %d %s", w.Code, w.Body)
 	}
 	if got := theRecordOfWhereTheSeedCameFrom(t, phone); got != secureenclave.SeedFromATwentyFourWordPhrase {

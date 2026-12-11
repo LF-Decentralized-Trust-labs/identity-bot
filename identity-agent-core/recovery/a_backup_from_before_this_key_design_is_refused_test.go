@@ -34,7 +34,8 @@ func TestABackupWhoseRecordFilesAreFromBeforeThisKeyDesignIsRefusedWhole(t *test
 			}
 			tiers := []string{backup.TierCritical, backup.TierImportant, backup.TierFull}
 			c := &backup.Collector{DataDir: oldDir, Store: oldStore}
-			archive, err := c.CreateArchive(backup.CollectOptions{Tiers: tiers}, backup.ExportRequest{BIP39Seed: seed, Tiers: tiers})
+			archive, err := c.CreateArchive(backup.CollectOptions{Tiers: tiers}, backup.ExportRequest{BIP39Seed: seed, Tiers: tiers,
+				ArchiveSigner: signerWithTheKeysOf(oldStore, seed, 0)})
 			if err != nil {
 				t.Fatal(err)
 			}

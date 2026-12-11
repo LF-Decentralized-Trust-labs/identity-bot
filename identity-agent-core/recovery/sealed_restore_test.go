@@ -2,13 +2,14 @@ package recovery
 
 import (
 	"encoding/json"
-	"identity-agent-core/secureenclave/seedwraptest"
 	"strings"
 	"testing"
 
 	"identity-agent-core/backup"
-	"identity-agent-core/secureenclave"
+	"identity-agent-core/devicekind"
+	"identity-agent-core/foundingproof/foundingprooftest"
 	"identity-agent-core/store"
+	"identity-agent-core/store/storetest"
 )
 
 const (
@@ -16,13 +17,84 @@ const (
 	strangerMnemonic = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote"
 )
 
-// sealedArchiveFor builds an archive the way an agent that has never held the
-// seed would build one: a random backup key sealed to a public key, and no
-// seed slot at all.
-// machineSigningKeyForTest is the key the machine in these tests derives, so a
-// restore can be given what an owner records when they pair one.
-var machineSigningKeyForTest []byte
+// sealedTestMachineSeed is the own root seed of the machine that writes the
+// sealed archives of these tests.
+var sealedTestMachineSeed = func() []byte {
+	seed := make([]byte, 64)
+	for i := range seed {
+		seed[i] = byte(i + 7)
+	}
+	return seed
+}()
 
+// sealedTestAID is the identifier of the identity those archives hold: the
+// one founded with the keys sealedTestMachineSeed derives.
+var sealedTestAID = foundingprooftest.Founded(foundingprooftest.Of(sealedTestMachineSeed), false).AID
+
+// aMachineOfItsOwn is a machine whose own root seed is machineSeed, with the
+// identity founded with the keys that seed derives recorded in its store,
+// and what an archive of it carries: the identity's state and key log, and
+// the extra sections given.
+func aMachineOfItsOwn(t *testing.T, machineSeed []byte, extra ...backup.PayloadSection) (*store.SQLiteStore, *storetest.Founded, *backup.PayloadBundle) {
+	t.Helper()
+	st, err := store.NewSQLiteStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	founded, err := storetest.Found(st, devicekind.Machine, machineSeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := st.GetIdentity()
+	if err != nil || state == nil {
+		t.Fatalf("the identity founded was not read back: %v", err)
+	}
+	identity, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := json.Marshal(storetest.EventsOf(founded.Log))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := &backup.PayloadBundle{Sections: map[string][]byte{}}
+	for _, sec := range append([]backup.PayloadSection{
+		{Name: "identity_state", Data: identity},
+		{Name: backup.KeyLogSection, Data: events},
+	}, extra...) {
+		bundle.Ordered = append(bundle.Ordered, sec)
+		bundle.Sections[sec.Name] = sec.Data
+	}
+	return st, founded, bundle
+}
+
+// aMachinesSignedArchive is an archive written by a machine whose own root
+// seed is machineSeed: of the identity founded with the keys that seed
+// derives, sealed to pubs, and signed by that identity as every archive is.
+// It carries the identity's state and key log, and the extra sections given.
+func aMachinesSignedArchive(t *testing.T, machineSeed []byte, extra []backup.PayloadSection, pubs, ownerBytes [][]byte) []byte {
+	t.Helper()
+	st, founded, bundle := aMachineOfItsOwn(t, machineSeed, extra...)
+	result, err := (&backup.Collector{Store: st}).CreateArchive(
+		backup.CollectOptions{Tiers: []string{backup.TierCritical}},
+		backup.ExportRequest{
+			Bundle:           bundle,
+			SealToPublicKeys: pubs,
+			SealToOwnerBytes: ownerBytes,
+			ArchiveSigner:    signerIn(st, founded, 0),
+		},
+	)
+	if err != nil {
+		t.Fatalf("sealed export: %v", err)
+	}
+	return result.Bytes
+}
+
+// sealedArchiveFor builds an archive the way an Identity Agent that has never
+// held its owner's seed would build one: a random backup key sealed to a
+// public key, and no seed slot at all. The machine signs it as its identity,
+// with the key its own root seed derives.
 func sealedArchiveFor(t *testing.T, mnemonics ...string) []byte {
 	t.Helper()
 
@@ -38,48 +110,7 @@ func sealedArchiveFor(t *testing.T, mnemonics ...string) []byte {
 		}
 		pubs = append(pubs, pub)
 	}
-
-	identity, err := json.Marshal(store.IdentityState{
-		AID:        "EAtestidentityaidforsealedrestore",
-		PublicKey:  "DAtestpublickeyforsealedrestore",
-		Created:    "2026-07-28T00:00:00Z",
-		EventCount: 1,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// A real machine has a root seed, and that is what it derives its backup
-	// signing key from — so an archive it writes says who wrote it. A test
-	// directory with no seed produces an unattributed archive, which is a
-	// shape no running machine has.
-	dir := t.TempDir()
-	machineSeed := make([]byte, 64)
-	for i := range machineSeed {
-		machineSeed[i] = byte(i + 7)
-	}
-	if err := seedwraptest.ThisMachinesOwnSeedIs(dir, machineSeed); err != nil {
-		t.Fatal(err)
-	}
-	pub, err := secureenclave.BackupSigningPublicKey(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	machineSigningKeyForTest = pub
-	collector := &backup.Collector{DataDir: dir}
-	result, err := collector.CreateArchive(
-		backup.CollectOptions{Tiers: []string{backup.TierCritical}},
-		backup.ExportRequest{
-			Bundle: &backup.PayloadBundle{
-				Ordered: []backup.PayloadSection{{Name: "identity_state", Data: identity}},
-			},
-			SealToPublicKeys: pubs,
-		},
-	)
-	if err != nil {
-		t.Fatalf("sealed export: %v", err)
-	}
-	return result.Bytes
+	return aMachinesSignedArchive(t, sealedTestMachineSeed, nil, pubs, nil)
 }
 
 // The whole round trip, end to end: an agent with no seed writes the archive,
@@ -88,19 +119,14 @@ func sealedArchiveFor(t *testing.T, mnemonics ...string) []byte {
 func TestRestoreSealedArchiveFromThePhraseAlone(t *testing.T) {
 	archive := sealedArchiveFor(t, ownerMnemonic)
 
-	payload, err := RestoreFromArchive(archive, OpenRequest{
-		Mnemonic: ownerMnemonic,
-		// What an owner records when they pair the machine. Without it, a
-		// machine-signed archive proves only that its writer can sign.
-		ExpectedWriterKey: machineSigningKeyForTest,
-	})
+	payload, err := RestoreFromArchive(archive, OpenRequest{Mnemonic: ownerMnemonic})
 	if err != nil {
 		t.Fatalf("restore from the phrase alone: %v", err)
 	}
 	if payload.Identity == nil {
 		t.Fatal("no identity came back from the archive")
 	}
-	if payload.Identity.AID != "EAtestidentityaidforsealedrestore" {
+	if payload.Identity.AID != sealedTestAID {
 		t.Fatalf("wrong identity restored: %s", payload.Identity.AID)
 	}
 }
@@ -112,15 +138,15 @@ func TestRestoreSealedArchiveRefusesAPhraseThatIsNotTwentyFourWords(t *testing.T
 	const twelve = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
 	archive := sealedArchiveFor(t, testMnemonic)
 
-	if _, err := RestoreFromArchive(archive, OpenRequest{Mnemonic: testMnemonic, ExpectedWriterKey: machineSigningKeyForTest}); err != nil {
+	if _, err := RestoreFromArchive(archive, OpenRequest{Mnemonic: testMnemonic}); err != nil {
 		t.Fatalf("restore from its own words: %v", err)
 	}
-	if _, err := RestoreFromArchive(archive, OpenRequest{Mnemonic: twelve, ExpectedWriterKey: machineSigningKeyForTest}); RefusalCode(err) != CodeNotARecoveryPhrase {
+	if _, err := RestoreFromArchive(archive, OpenRequest{Mnemonic: twelve}); RefusalCode(err) != CodeNotARecoveryPhrase {
 		t.Fatalf("twelve words with a matching checksum: %v", err)
 	}
 	for _, n := range []int{11, 12, 13, 15, 18, 21, 25} {
 		bad := strings.TrimSpace(strings.Repeat("abandon ", n))
-		if _, err := RestoreFromArchive(archive, OpenRequest{Mnemonic: bad, ExpectedWriterKey: machineSigningKeyForTest}); err == nil {
+		if _, err := RestoreFromArchive(archive, OpenRequest{Mnemonic: bad}); err == nil {
 			t.Fatalf("a %d-word phrase restored the archive", n)
 		}
 	}
@@ -146,10 +172,7 @@ func TestEitherOwnerRestoresAnOrganisationArchive(t *testing.T) {
 	archive := sealedArchiveFor(t, owners...)
 
 	for i, m := range owners {
-		payload, err := RestoreFromArchive(archive, OpenRequest{
-			Mnemonic:          m,
-			ExpectedWriterKey: machineSigningKeyForTest,
-		})
+		payload, err := RestoreFromArchive(archive, OpenRequest{Mnemonic: m})
 		if err != nil {
 			t.Fatalf("owner %d could not restore alone: %v", i, err)
 		}

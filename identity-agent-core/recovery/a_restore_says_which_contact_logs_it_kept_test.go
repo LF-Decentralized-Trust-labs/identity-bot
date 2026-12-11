@@ -20,7 +20,7 @@ func TestARestoreSaysHowManyContactLogsItKept(t *testing.T) {
 			EventsValidated: l.Len(), CurrentPublicKey: l.Key()}
 	}
 
-	oldDir, oldStore := machineWithAnIdentity(t, "EKeptLogs")
+	oldDir, oldStore := machineWithAnIdentity(t)
 	if err := oldStore.SaveContactKEL(rec(atK2)); err != nil {
 		t.Fatal(err)
 	}

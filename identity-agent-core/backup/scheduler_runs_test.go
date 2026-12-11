@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -66,9 +67,10 @@ func TestAScheduledBackupActuallyRuns(t *testing.T) {
 // The old behaviour is the reason this went unnoticed: the trigger answered
 // "scheduled" and the only evidence was a log line five minutes later.
 func TestAnAgentThatCannotReachItsSeedSaysSo(t *testing.T) {
-	svc := aServiceOnAPersonsDevice(t.TempDir(), nil)
-	if err := svc.Scheduler.CanRun(); err == nil {
-		t.Fatal("an agent with no seed provider reported that it could take a backup")
+	// With an identity it can sign as, so that what stops it is the seed.
+	svc, _ := aFoundedPersonsDevice(t, t.TempDir())
+	if err := svc.Scheduler.CanRun(); err == nil || errors.Is(err, ErrCannotSignAsTheIdentity) {
+		t.Fatalf("an agent with no seed provider answered %v", err)
 	}
 
 	svc.Scheduler.SetSeedProvider(func() ([]byte, error) { return make([]byte, 64), nil })

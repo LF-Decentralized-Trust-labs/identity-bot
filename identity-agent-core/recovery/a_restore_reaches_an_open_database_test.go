@@ -27,7 +27,7 @@ func openStore(t *testing.T, path, row string) *sql.DB {
 // can carry on; written over as a file, it kept its own rows, the archive's
 // were silently lost, and its next write went into the replaced file.
 func TestARestoreReachesADatabaseThatIsOpen(t *testing.T) {
-	oldDir, oldStore := machineWithAnIdentity(t, "EOpenDatabase")
+	oldDir, oldStore := machineWithAnIdentity(t)
 	old := openStore(t, filepath.Join(oldDir, "ai-memory.db"), "a conversation from the archive")
 	archive := archiveWithTheDefaultTiers(t, oldDir, oldStore)
 	old.Close()

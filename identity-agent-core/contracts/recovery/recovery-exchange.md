@@ -85,9 +85,9 @@ order, a member written only where the table says:
 | 11 | `self_sufficient` (boolean) | always |
 | 12 | `external_pointers` (array of `{"domain","locator","key_ref","size_bytes","archived_at"}`, the last two when not zero or empty) | when not empty |
 | 13 | `payload_nonce_b64` | always |
-| 14 | `written_by` | when not empty |
-| 15 | `writer_key_b64` | when not empty |
-| 16 | `auth_tag_b64` | when not empty |
+| 14 | `written_by` | when not empty; never in format version 3 |
+| 15 | `writer_key_b64` | when not empty; never in format version 3 |
+| 16 | `auth_tag_b64` | when not empty; never in format version 3 |
 | 17 | `bootstrap_b64`, then `bootstrap_nonce_b64` | when not empty |
 | 18 | `and_wrapped_bek_b64`, then `and_nonce_b64` | when not empty |
 | 19 | `kel_sn`, `kel_said`, `ciphertext_digest_qb64`, `content_key_commitment_b64` | when not empty |
@@ -130,13 +130,23 @@ before.
 A reader refuses a header with a duplicate member, a member this table does not
 name, or bytes other than this form gives (`header_not_canonical`).
 
+**Format versions.** Members 14 to 16 are the writer's mark of format versions
+1 and 2. Since ADR-029 Amendment 14 every archive is written as version 3,
+which says who wrote it by `identity_sigs` alone and never carries the mark: a
+version 3 header with any of the three is refused (`header_not_canonical`). A
+version 1 or 2 header that carries the added fields below is still read; its
+mark is bytes the header keeps, so that it keeps its one form and the digest
+M signed, and nothing checks them. A header of a version above 3 is refused
+`archive_newer_than_this_software`, before its form is judged.
+
 ### Fields this exchange adds
 
-All are absent from an archive written before ADR-029 Amendment 6.
+All are absent from an archive written before ADR-029 Amendment 6. Since
+Amendment 14 every archive carries them, whoever wrote it.
 
 | Field | Value |
 |---|---|
-| `kel_sn`, `kel_said` | the place and digest (`d`) of the latest event of M's key log when the archive was made |
+| `kel_sn`, `kel_said` | the place and digest (`d`) of the last event of the key log the archive itself carries |
 | `ciphertext_digest_qb64` | Blake3-256 of the ciphertext: every byte of the file after the header |
 | `content_key_commitment_b64` | HMAC-SHA256 keyed by the 32-byte content key over the ASCII bytes `identity-agent-backup-content-key-commitment-v1` |
 | `identity_sigs` | one signature over the archive text, by the writing machine's own key, which is the key at index 0 of M's key state in force at `kel_sn` |
@@ -146,9 +156,9 @@ All are absent from an archive written before ADR-029 Amendment 6.
 
 **Order of writing.** Encrypt; compute the ciphertext's digest and the
 commitment; build the unsigned header; sign the archive text as M; put the
-signature in `identity_sigs`; then make the writer's mark (`auth_tag_b64`)
-over the header and the ciphertext, as it is made today. The mark therefore
-covers `identity_sigs`.
+signature in `identity_sigs`. Nothing is added after it. (A version 1 or 2
+archive then had its writer's mark made over the header and the ciphertext,
+so its `auth_tag_b64` is the one member M's signature does not cover.)
 
 ### The archive text (role `archive_of_identity`)
 
@@ -159,7 +169,7 @@ covers `identity_sigs`.
 `identifier` is `identity_aid`; the rest are the header's fields of the same
 name and the digest above. A reader rebuilds it from the header alone, so a
 device checks M's signature without the ciphertext, and M's signature covers
-every slot, the policy and the writer's key. Signatures made by the keys in
+every slot, the policy and the format version. Signatures made by the keys in
 force at `kel_sn` still verify after M rotates: they are judged against that
 key state, read from M's log.
 
@@ -179,11 +189,12 @@ very key. It does not prove that the owners agreed to this backup. They need
 not: they approve the restore.
 
 A machine whose key is not at index 0 of M's key state in force (M's keys were
-handed to its owners, so it holds none) writes its archive without the added
-fields. Such an archive is not
-eligible, and the machine's backup status says so: `recovery_by_approval` reads
-`not eligible for recovery by approval:` and the reason. Where the archive is
-eligible it reads `eligible`.
+handed to its owners, so it holds none) writes no archive at all: one without
+M's signature is refused by every restore (ADR-029 Amendment 14). Its backup
+status says so, `not_backed_up` with the code `cannot_sign_as_the_identity`.
+Where its newest archive is complete and signed but not eligible (below),
+`recovery_by_approval` reads `not eligible for recovery by approval:` and the
+reason. Where the archive is eligible it reads `eligible`.
 
 ### Checked when made
 
@@ -461,10 +472,9 @@ It stops at the first failure and releases nothing before step 9.
    names no owner key, and the owners' ceremony X opens makes the rotation
    (below). Any other key state must hold exactly one key
    (`more_than_one_key`). The machine checks the same at its step 6.
-5. **The writer:** where the device recorded M's backup signing key, the
-   header's `writer_key_b64` equals it (`writer_key_mismatch`). Where it holds
-   no record, M's signature in step 4 stands in, since both keys come from M's
-   seed. Neither says anything about the new machine.
+5. **The writer:** nothing more. M's signature in step 4 is all that says who
+   wrote the archive (ADR-029 Amendment 14), and the device keeps no record of
+   a key to compare. It says nothing about the new machine.
 6. **M still running** (`restore_identity`): the address it holds for M proves
    M's key in force (`still_running`). With no address it says so in the consent
    answer (`running_not_checked`), and the person must say M is stopped: the
@@ -530,12 +540,12 @@ a code and leaves the exchange `offered`.
    owners name its keys and X meets the owners' next threshold alone, the
    approval's `owner_key` opens the digest X committed to; where X does not,
    the approval names no owner key (`owner_key_not_committed` either way).
-7. The ciphertext's digest; the writer's mark with `writer_key_b64`; the sealed
+7. The ciphertext's digest; the sealed
    key's digest; HPKE opens it with the machine's own `aad`; the key matches the
    commitment.
 8. After decrypting, before writing: the sections match their digests; the
    archive restores M; its key log is M's witnessed log up to `kel_sn`; its root
-   seed derives `writer_key_b64`, the key that made `identity_sigs` (at its
+   seed derives the key that made `identity_sigs` (at its
    generation at `kel_sn`), and the keys of M's witnessed tip, through M's
    founding salt; it carries `backup_seal_keys`; on a sealed volume, at least
    twice the archive's database plus 64 MiB free (`no_room`).
@@ -671,7 +681,8 @@ exchange is `check_machine_spent`.
 | `request_too_large` | machine | a body or a key log is over its limit |
 | `archive_not_eligible` | device, machine | an added field is missing, or the archive is not complete |
 | `archive_needs_more_than_an_owner` | device, machine | split, a passphrase layer, a slot not sealed to an owner, a policy other than `or`, or over 64 slots |
-| `header_not_canonical` | device, machine | the header is not in its one form, or has a duplicate or unknown member |
+| `header_not_canonical` | device, machine | the header is not in its one form, has a duplicate or unknown member, or is of format version 3 and carries a writer's mark |
+| `archive_newer_than_this_software` | device, machine | the header's `format_version` is above the newest this software reads |
 | `exchange_in_progress` | machine | begin while another exchange is held |
 | `origin_mismatch` | device | the offer's origin is not the code's |
 | `offer_expired` | device, machine | past `expires_at`, or further ahead than 15 minutes |
@@ -692,7 +703,6 @@ exchange is `check_machine_spent`.
 | `identity_signature_invalid` | device, machine | `identity_sigs` is not exactly one signature over the archive text that checks under the key at index 0 of M's key state at `kel_sn`, or, after decrypting, the archive's seed does not derive that key |
 | `not_the_machines_key` | device, machine | the one signature is at an index other than 0: by an owner's key, not the machine's |
 | `ownership_changed` | device, machine | an establishment event after `kel_sn` names owners |
-| `writer_key_mismatch` | device | the header's writer key is not the one recorded for M |
 | `still_running` | device | an address proved M's key in force |
 | `cannot_open` | device | no owner seal key of X opens a slot |
 | `content_key_mismatch` | device, machine | the opened key does not match the commitment |
@@ -707,11 +717,10 @@ exchange is `check_machine_spent`.
 | `signature_invalid` | machine | X's signatures do not meet its threshold |
 | `not_owned` | machine | the two logs do not show X owns M |
 | `log_not_as_approved` | machine | M's witnessed tip is not the approved one, or the rotation's prior event would not be `witnessed_said` |
-| `ciphertext_mismatch` | machine | the ciphertext's digest or the writer's mark does not check |
+| `ciphertext_mismatch` | machine | the ciphertext is not the one the header's digest names |
 | `sealed_key_mismatch` | machine | the sealed key's digest is not the one signed, or HPKE does not open it |
 | `archive_damaged` | machine | a section does not match its digest or cannot be read |
 | `not_this_identity` | machine | the archive restores another identity, or a key log other than M's witnessed log |
-| `writer_key_not_derived` | machine | the archive's seed does not derive `writer_key_b64` |
 | `seed_does_not_match_log` | machine | the archive's seed does not derive the keys of M's witnessed tip |
 | `keys_moved_since_this_backup` | machine | after the archive was made, M's witnessed log moves M's keys from the ones the archive's seed makes to other keys: a rotation naming the seed's next key beside keys the seed does not make, then an establishment event naming none of the seed's. This machine cannot hold them, and does not check who does |
 | `duplicity` | machine | M's witnesses hold two histories |
@@ -751,8 +760,7 @@ independently by a Python script written from its note.
 | `identity_sigs_after_rotation` | a signature by the key in force at `kel_sn` that verifies against that key state and not against the keys in force after later rotations |
 | `checked_when_made` | an archive that passes the creation check and one failing each part of it: the ciphertext, the content key, the log's event at `kel_sn`, a slot changed after signing, a field missing, a passphrase layer, and 64 and 65 sealed slots |
 
-Pinned by that pull request's tests rather than vectors: the writer's mark
-covering `identity_sigs`, and the machine's backup status.
+Pinned by tests rather than vectors: the machine's backup status.
 
 **The exchange** (the pull requests that build it): `../../server/recovery-exchange-vectors.json`,
 checked by a script that comes with the exchange (needs `blake3` and

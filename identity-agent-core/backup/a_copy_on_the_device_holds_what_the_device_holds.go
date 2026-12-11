@@ -37,8 +37,7 @@ import (
 //     than it is, which costs one more copy, and never one recorded as newer
 //     than it is.
 //  3. The newest copy on the device is behind when its marker is not the
-//     marker now. A copy with no marker recorded is behind when the device
-//     holds anything only a backup brings back.
+//     marker now. A copy with no marker recorded is behind (rule 6).
 //  4. A copy that is behind is replaced without anybody asking: the Identity
 //     Agent writes a new one as soon as it sees the change
 //     (server/a_copy_is_made_when_what_it_must_hold_changes.go), and status
@@ -58,6 +57,14 @@ import (
 //     device tell only that something changed between them or did not. A
 //     device that loses the key draws another, every marker it gave is then
 //     not the marker now, and it makes one more copy.
+//
+//  6. A copy is signed by its identity, and no restore takes one that is
+//     not (an_archive_is_signed_by_its_identity.go). The marker is taken
+//     over that fact too, so every copy recorded before copies were signed
+//     has a marker that is not the marker now, and so has a copy with no
+//     marker recorded at all. Such a copy is behind whatever the device
+//     holds, and is replaced at the first start of the software that signs,
+//     without any archive being read to find that out.
 //
 // The marker is given only where status is, to whoever may read status, and
 // is never written to a log. A front end keeps it beside a copy it put
@@ -134,7 +141,10 @@ func (s *Service) WhatACopyMustHold() (marker string, anything bool, err error) 
 		return "", false, err
 	}
 	h := hmac.New(sha256.New, key)
-	h.Write([]byte("what a copy must hold, 1\n"))
+	// The 2 is that a copy is signed by its identity: every copy recorded
+	// under 1 was made before that, is not a copy a restore takes, and so is
+	// behind (rule 6).
+	h.Write([]byte("what a copy must hold, 2\n"))
 	h.Write(held)
 	h.Write(sealedTo)
 	h.Write(files)
@@ -361,7 +371,8 @@ func (s *Service) HowTheCopyOnThisDeviceStands() (TheCopyOnThisDevice, error) {
 	case !found:
 		out.IsOwed = anything
 	case made == "":
-		out.IsBehind = anything
+		// Made before markers were recorded, so before copies were signed.
+		out.IsBehind = true
 	default:
 		out.IsBehind = made != marker
 	}
@@ -373,9 +384,13 @@ func (s *Service) HowTheCopyOnThisDeviceStands() (TheCopyOnThisDevice, error) {
 }
 
 // writesNoBackupAtAll is that nothing but this device could open what it
-// wrote, so it writes none (status says not_backed_up and why).
+// wrote, or that it cannot sign what it wrote as its identity, so it writes
+// none (status says not_backed_up and why).
 func (s *Service) writesNoBackupAtAll() bool {
 	if s.ownedWithNoSealKey() {
+		return true
+	}
+	if !s.BeingFounded() && s.cannotSignAsTheIdentity() {
 		return true
 	}
 	cfg, err := s.ConfigStore.LoadConfig()

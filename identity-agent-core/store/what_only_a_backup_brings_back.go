@@ -80,8 +80,8 @@ func (s *SQLiteStore) WhatOnlyABackupBringsBack() (digest []byte, any bool, err 
 		return nil, false, err
 	}
 	if _, err := digestRows(tx, h, "owned",
-		`SELECT aid, signs_as_aid, owner_aid, standing, COALESCE(backup_signing_key_b64, '')
-		 FROM adopted_agents ORDER BY aid`, 5); err != nil {
+		`SELECT aid, signs_as_aid, owner_aid, standing
+		 FROM adopted_agents ORDER BY aid`, 4); err != nil {
 		return nil, false, err
 	}
 	rotations, err := digestRows(tx, h, "owner rotation",

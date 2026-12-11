@@ -174,6 +174,14 @@ func (s *CoreServer) handleBackupExport(w http.ResponseWriter, r *http.Request) 
 			Details: why.Reason, Code: why.Code})
 		return
 	}
+	if errors.Is(err, backup.ErrCannotSignAsTheIdentity) {
+		// No archive is written that is not signed by its identity: no
+		// restore would take it.
+		why := backup.WhyItCannotSign()
+		jsonreply.Write(w, http.StatusConflict, ErrorResponse{Error: "No backup is written",
+			Details: why.Reason, Code: why.Code})
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Export failed", err.Error())
 		return
@@ -497,6 +505,11 @@ func (s *CoreServer) handleBackupTrigger(w http.ResponseWriter, r *http.Request)
 	if sch := s.backupService().Scheduler; sch != nil {
 		if err := sch.CanRun(); errors.Is(err, backup.ErrNothingElseCouldOpenIt) {
 			why := s.backupService().WhyNoBackupIsWritten()
+			jsonreply.Write(w, http.StatusConflict, ErrorResponse{Error: "No backup is written",
+				Details: why.Reason, Code: why.Code})
+			return
+		} else if errors.Is(err, backup.ErrCannotSignAsTheIdentity) {
+			why := backup.WhyItCannotSign()
 			jsonreply.Write(w, http.StatusConflict, ErrorResponse{Error: "No backup is written",
 				Details: why.Reason, Code: why.Code})
 			return

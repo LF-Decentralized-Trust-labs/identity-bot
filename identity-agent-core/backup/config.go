@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 // DestinationType identifies where archives are pushed.
@@ -107,6 +108,12 @@ type Config struct {
 	// calls "verified by an owner" (OwnersCheck). Recorded by the machine,
 	// never taken from a request.
 	OpenedByAnOwnerAt string `json:"opened_by_an_owner_at,omitempty"`
+	// ArchivesSignedSince is when this Identity Agent's archives began to be
+	// signed by its identity (an_archive_is_signed_by_its_identity.go). A
+	// destination whose last complete archive is older holds none a restore
+	// would take, and is sent a new one. Empty on an Identity Agent that has
+	// not made a signed archive for its destinations yet.
+	ArchivesSignedSince string `json:"archives_signed_since,omitempty"`
 }
 
 // HistoryEntry is one backup run.
@@ -501,4 +508,22 @@ func (c *Config) SetSealRecipients(keys, ownerBytes []string) {
 			break
 		}
 	}
+}
+
+// madeBeforeArchivesWereSigned reports whether an archive made at at (RFC
+// 3339) was made before this Identity Agent's archives were signed by its
+// identity, so that no restore takes it. The two are compared as times, not
+// as text: a fraction of a second or an offset other than Z orders wrongly as
+// text. A time that cannot be read counts as before, which costs only a full
+// archive where a delta would have done.
+func (c Config) madeBeforeArchivesWereSigned(at string) bool {
+	since, err := time.Parse(time.RFC3339, c.ArchivesSignedSince)
+	if err != nil {
+		return true
+	}
+	made, err := time.Parse(time.RFC3339, at)
+	if err != nil {
+		return true
+	}
+	return made.Before(since)
 }

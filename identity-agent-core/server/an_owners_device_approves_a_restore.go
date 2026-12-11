@@ -169,11 +169,11 @@ func (s *CoreServer) lookAtARestore(code string) (*restoreLook, *restoreConsent,
 	look := &restoreLook{ID: randomB64url(), url: machineURL, offer: *offer, created: time.Now()}
 
 	// Steps 1 and the start of 2: the header, the offer's life and its binding.
-	mp, binding, rerr := judgeTheOffer(*offer, time.Now())
+	header, binding, rerr := judgeTheOffer(*offer, time.Now())
 	if rerr != nil {
 		return nil, nil, rerr
 	}
-	m := *mp
+	m := header.Manifest()
 	look.manifest = m
 
 	// The rest of step 2: the machine, before anything about the identity is
@@ -206,15 +206,8 @@ func (s *CoreServer) lookAtARestore(code string) (*restoreLook, *restoreConsent,
 		return look, nil, witnessedLogRefusal(err)
 	}
 	records := append(start, witnessed.beyond...)
-	place, ok := placeInRecords(records, m.KelSN)
-	if !ok || place.SAID != m.KelSAID {
-		return look, nil, refusedAs("archive_not_in_log", "the identity's log does not hold %s at %s", m.KelSAID, m.KelSN)
-	}
-	text, _ := backup.ArchiveText(m)
-	if _, err := backup.VerifyIdentitySigs(text, m.IdentitySigs, place); errors.Is(err, backup.ErrNotTheMachinesKey) {
-		return look, nil, refusedAs("not_the_machines_key", "%v", err)
-	} else if err != nil {
-		return look, nil, refusedAs("identity_signature_invalid", "%v", err)
+	if _, err := header.SignedBy(func(sn string) (backup.KeyLogPlace, bool) { return placeInRecords(records, sn) }); err != nil {
+		return look, nil, archiveRefusal(err)
 	}
 	kelSN, _ := strconv.ParseUint(m.KelSN, 16, 64)
 	archived := len(records)
@@ -241,11 +234,6 @@ func (s *CoreServer) lookAtARestore(code string) (*restoreLook, *restoreConsent,
 	_ = json.Unmarshal(ownerLog, &ownerRecords)
 	if err := ownedFromBothLogs(records, ownerRecords, owner.AID); err != nil {
 		return look, nil, err
-	}
-
-	// Step 5: the writer, where the device recorded it.
-	if recorded := s.recordedWriterOf(m.IdentityAID); recorded != "" && recorded != m.WriterKeyB64 {
-		return look, nil, refusedAs("writer_key_mismatch", "the archive's writer key is not the one recorded for this identity")
 	}
 
 	// Step 6, for a restore that goes live: the identity must not answer at
@@ -375,21 +363,6 @@ func ownedFromBothLogs(machine, owner []map[string]interface{}, ownerAID string)
 		return refusedAs("not_owned", "%s: %s", got.Reason, got.Detail)
 	}
 	return nil
-}
-
-// recordedWriterOf is the backup signing key this device recorded for an
-// Identity Agent, or empty.
-func (s *CoreServer) recordedWriterOf(m string) string {
-	agents, err := s.DataStore.ListAdoptedAgents()
-	if err != nil {
-		return ""
-	}
-	for _, a := range agents {
-		if a.AID == m {
-			return a.BackupSigningKeyB64
-		}
-	}
-	return ""
 }
 
 func fetchRestoreOffer(machineURL, exchangeID, nonce string) (*restoreOffer, error) {
@@ -775,7 +748,7 @@ func (s *CoreServer) minimumTCB(measurement []byte) (secureenclave.ReportedTCB, 
 // header is the one its digest names, in its one form and eligible; the offer
 // is still alive and expires no more than 15 minutes ahead; and its binding is
 // the one its fields give.
-func judgeTheOffer(offer restoreOffer, now time.Time) (*backup.Manifest, string, *restoreRefusal) {
+func judgeTheOffer(offer restoreOffer, now time.Time) (*backup.SignedHeader, string, *restoreRefusal) {
 	header, err := base64.StdEncoding.DecodeString(offer.HeaderB64)
 	if err != nil {
 		return nil, "", refusedAs("header_not_canonical", "the header is unreadable")
@@ -783,14 +756,11 @@ func judgeTheOffer(offer restoreOffer, now time.Time) (*backup.Manifest, string,
 	if d, _ := backup.HeaderDigest(header); d != offer.HeaderDigest {
 		return nil, "", refusedAs("header_not_canonical", "the header is not the one its digest names")
 	}
-	arch := &backup.ArchiveFile{RawManifest: header}
-	if err := json.Unmarshal(header, &arch.Manifest); err != nil {
-		return nil, "", refusedAs("header_not_canonical", "%v", err)
+	signedHeader, err := backup.ReadSignedHeader(header)
+	if err != nil {
+		return nil, "", archiveRefusal(err)
 	}
-	if err := backup.HeaderIsCanonical(arch); err != nil {
-		return nil, "", refusedAs("header_not_canonical", "%v", err)
-	}
-	if err := backup.CheckEligible(arch.Manifest); err != nil {
+	if err := backup.CheckEligible(signedHeader.Manifest()); err != nil {
 		if errors.Is(err, backup.ErrNotEligibleForApproval) {
 			return nil, "", refusedAs("archive_not_eligible", "%v", err)
 		}
@@ -805,7 +775,7 @@ func judgeTheOffer(offer restoreOffer, now time.Time) (*backup.Manifest, string,
 	if err != nil || binding != offer.AttestationBinding {
 		return nil, "", refusedAs("attestation_binding_mismatch", "the offer's binding is not the one its fields give")
 	}
-	return &arch.Manifest, binding, nil
+	return signedHeader, binding, nil
 }
 
 // recordedAddressOf is where this device last knew an Identity Agent to run.

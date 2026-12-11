@@ -99,8 +99,7 @@ func TestEachMachineAPersonOwnsSealsToAKeyOfItsOwn(t *testing.T) {
 
 	// Opened from the phrase's seed alone, as on a new device with nothing
 	// else: no record of the owner identity, no store.
-	got, err := recovery.RestoreFromArchive(res.Bytes, recovery.OpenRequest{
-		BIP39Seed: seed, ExpectedWriterKey: writerOfMachine(t, mA)})
+	got, err := recovery.RestoreFromArchive(res.Bytes, recovery.OpenRequest{BIP39Seed: seed})
 	if err != nil {
 		t.Fatalf("the owner's phrase alone does not restore machine A's archive: %v", err)
 	}
@@ -122,11 +121,6 @@ func ownerKeyOf(t *testing.T, owner *CoreServer, seed []byte, aid string) (priv,
 		t.Fatal(err)
 	}
 	return priv, pub, id.KeyBytes
-}
-
-func writerOfMachine(t *testing.T, m *foundingMachine) []byte {
-	t.Helper()
-	return writerOf(t, m.CoreServer)
 }
 
 // Agreeing to own an organisation hands it the key of the owner identity

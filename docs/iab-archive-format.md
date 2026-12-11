@@ -29,8 +29,8 @@ An archive is one flat byte sequence. There is no container, no compression and 
 Written by `EncodeArchive` and read by `DecodeArchive` in `backup/format.go`.
 
 The magic string is a constant (`IABMagic = "IAB1"`) and is not parsed for a version — the
-version lives in the manifest, in `format_version`, whose current value is `1`
-(`FormatVersion` in `backup/format.go`).
+version lives in the manifest, in `format_version`, whose current value is `3`
+(`FormatVersion` in `backup/format.go`; section 8).
 
 `DecodeArchive` rejects a file shorter than 8 bytes, a file whose first four bytes are not
 `IAB1`, and a file whose declared manifest length runs past the end of the file. Everything
@@ -65,7 +65,7 @@ The manifest is cleartext JSON. It is the `Manifest` struct in `backup/format.go
 
 | Field | Type | Meaning and use |
 |---|---|---|
-| `format_version` | integer | Format version of this file. Always written as `1`. A reader refuses anything greater than the version it knows. |
+| `format_version` | integer | Format version of this file. Always written as `3` (section 8). A reader refuses anything greater than the version it knows. |
 | `created_at` | string | RFC 3339 UTC timestamp of archive creation. Informational; nothing reads it back. |
 | `identity_aid` | string, optional | The AID of the identity this archive belongs to. A label only — omitted when the store has no identity. Recovery uses it to report which identity an archive claims to be, and prefers the AID inside the decrypted `identity_state` when both are present (`recovery/service.go`). |
 | `tiers` | array of string | Which tiers were requested: `tier1`, `tier2`, `tier3`. Defaults to `["tier1"]`. Informational on read; nothing validates it against the sections actually present. |
@@ -79,6 +79,11 @@ The manifest is cleartext JSON. It is the `Manifest` struct in `backup/format.go
 | `payload_nonce_b64` | string | The 12-byte AES-GCM nonce for the payload, standard base64. |
 | `and_wrapped_bek_b64` | string, optional | Second-layer wrapped content key. Present only under `and`. |
 | `and_nonce_b64` | string, optional | Nonce for the second layer. Present only under `and`. |
+| `kel_sn`, `kel_said` | string | The sequence number (lowercase hex) and digest of the last event of the key log the archive carries in `kel_events`: the place its identity signed it at. |
+| `ciphertext_digest_qb64` | string | Blake3-256 of the ciphertext, qb64. Checked before any key is tried. |
+| `content_key_commitment_b64` | string | HMAC-SHA256 keyed by the content key over a fixed label. Checked as soon as the content key is held. |
+| `identity_sigs` | array of string | One CESR indexed signature, by the identity's own key the writing Identity Agent holds, over the archive text. See section 7a. |
+| `written_by`, `writer_key_b64`, `auth_tag_b64` | string, optional | The writer's mark of versions 1 and 2. Never written now and never checked; refused in a version 3 header. |
 
 Section entries:
 
@@ -275,18 +280,42 @@ hardware key where available) and `identity.db`.
 
 **What is and is not tamper-evident.** The payload's GCM tag covers the payload only. Section
 content cannot be altered without failing decryption, and sections cannot be added, removed
-or reordered without failing `ValidateSections`. But no tag covers the manifest, so
-`created_at`, `identity_aid`, `tiers`, `snapshot_type`, `delta_state_digest_blake3_qb64` and
-`external_pointers` can be altered by anyone holding the file, and nothing detects it.
-`size_plaintext` is likewise never verified.
+or reordered without failing `ValidateSections`. The manifest is covered by the identity's
+signature (section 7a), which a restore checks; `OpenArchive` alone does not.
+`size_plaintext` is never compared with the section it describes.
 
 **Delta archives are not reassembled.** `OpenArchive` does not know or care that
 `snapshot_type` is `delta`. Opening a delta archive yields exactly the sections it contains.
 Nothing in the codebase merges a delta onto a preceding full archive.
 
+## 7a. Every archive is signed by its identity
+
+Decided in ADR-029 Amendment 14, which is where the reasons and the limits are; the exact
+bytes are in `identity-agent-core/contracts/recovery/recovery-exchange.md` ("The archive
+header") and the vectors in `backup/testdata/archive-of-identity-vectors.json`.
+
+- The writer signs every archive with the identity's own key it holds, at the last event of
+  the key log the archive carries (`signAsTheIdentity` in
+  `backup/an_archive_is_signed_by_its_identity.go`). An Identity Agent that cannot sign
+  writes no archive.
+- The header has one form (`backup/a_header_has_one_form.go`), and the signed text holds the
+  digest of that header with `identity_sigs` left out, the ciphertext's digest and the
+  content key's commitment. So the whole manifest is covered: every field section 3 lists,
+  every slot and the policy.
+- Every restore reads an archive through `ReadSigned`, then `OpenSigned` (the recovery
+  words) or `CommitsTo` and `SignedBy` (an owner's approval). An archive that does not carry
+  all five fields is refused, in every version, whatever the request says
+  (`archive_not_signed`). A body cut short or altered is refused before any key is tried
+  (`ciphertext_mismatch`).
+- The signature is checked against the key state in force at `kel_sn`, so a key rotated
+  away since still signed what it signed.
+
 ## 8. Version and compatibility
 
-- The writer always writes `format_version: 1`.
+- The writer always writes `format_version: 3`: an archive signed by its identity that
+  carries no writer's mark. Version 1 was every archive before that, and version 2 one with
+  a sealed slot that carries an owner identity's bytes (`owner_bytes_b64`). A version 1 or 2
+  archive is read only where it carries its identity's signature.
 - A reader **must refuse** an archive whose `format_version` is greater than the version it
   implements. The current reader returns `unsupported format_version <n>`.
 - There is no lower bound. A missing or zero `format_version` is accepted, because the field

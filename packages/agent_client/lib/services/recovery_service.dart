@@ -181,6 +181,75 @@ class RecoveryRefusedTheOwnersApproveThisRestore implements Exception {
   String toString() => reason;
 }
 
+/// A restore refused for what the archive is, whatever words, shares or
+/// passphrase are given with it: verify, start and activate each answer it.
+/// Every archive is signed by its identity, and a restore takes no archive
+/// without that signature. [code] is the core's own code for the refusal, so
+/// a screen keys on it and does not ask for the words again:
+///  - [notAnArchive]: the file is not a backup at all;
+///  - [archiveDamaged]: the file ends inside its header, or its header
+///    cannot be read;
+///  - [newerThanThisSoftware]: the archive is in a newer format;
+///  - [headerNotCanonical]: the header is not in its one form;
+///  - [archiveNotSigned]: the archive is without its identity's signature,
+///    because it was made before archives were signed or somebody else made
+///    it;
+///  - [ciphertextMismatch]: the body was cut short or changed;
+///  - [contentKeyMismatch]: the header does not commit to the content key;
+///  - [notThisIdentity]: the archive's own key log is not the log of the
+///    identity its header names;
+///  - [archiveNotInLog]: the header's place is not in its identity's key log;
+///  - [identitySignatureInvalid]: the signature does not check;
+///  - [notTheMachinesKey]: the signature is by a key of the identity other
+///    than the writing Identity Agent's own.
+class RecoveryRefusedTheArchive implements Exception {
+  static const notAnArchive = 'not_an_archive';
+  static const archiveDamaged = 'archive_damaged';
+  static const newerThanThisSoftware = 'archive_newer_than_this_software';
+  static const headerNotCanonical = 'header_not_canonical';
+  static const archiveNotSigned = 'archive_not_signed';
+  static const ciphertextMismatch = 'ciphertext_mismatch';
+  static const contentKeyMismatch = 'content_key_mismatch';
+  static const notThisIdentity = 'not_this_identity';
+  static const archiveNotInLog = 'archive_not_in_log';
+  static const identitySignatureInvalid = 'identity_signature_invalid';
+  static const notTheMachinesKey = 'not_the_machines_key';
+  static const codes = {
+    notAnArchive,
+    archiveDamaged,
+    newerThanThisSoftware,
+    headerNotCanonical,
+    archiveNotSigned,
+    ciphertextMismatch,
+    contentKeyMismatch,
+    notThisIdentity,
+    archiveNotInLog,
+    identitySignatureInvalid,
+    notTheMachinesKey,
+  };
+
+  final String code;
+  final String reason;
+  RecoveryRefusedTheArchive(this.code, this.reason);
+
+  /// Throws it where [resp] is one of these refusals.
+  static void throwIfRefused(http.Response resp) {
+    try {
+      final body = jsonDecode(resp.body);
+      if (body is Map && codes.contains(body['code'])) {
+        final code = body['code'] as String;
+        throw RecoveryRefusedTheArchive(
+            code, '${body['details'] ?? body['error'] ?? code}');
+      }
+    } on FormatException {
+      return;
+    }
+  }
+
+  @override
+  String toString() => reason;
+}
+
 /// An owner of the organisation a restore's ceremony is for, with the
 /// invitation the approving owner's device hands them: each owner accepts it
 /// on their own device and signs the restore's rotation there.
@@ -621,13 +690,15 @@ class RecoveryService {
     }
   }
 
+  /// Checks the words against an archive without restoring anything. An
+  /// archive refused for what it is, such as one without its identity's
+  /// signature, throws [RecoveryRefusedTheArchive]; [start] does the same.
   Future<RecoveryVerifyResult> verify({
     required String mnemonic,
     String? archiveB64,
     String? archiveRef,
     String? passphrase,
     String? archiveName,
-    String? expectedWriterKeyB64,
   }) async {
     _exactlyOneArchive(archiveB64, archiveRef);
     final resp = await _client.post(
@@ -639,12 +710,11 @@ class RecoveryService {
         if (archiveB64 != null) 'archive_b64': archiveB64,
         if (archiveRef != null) 'archive_ref': archiveRef,
         if (archiveName != null) 'archive_name': archiveName,
-        if (expectedWriterKeyB64 != null)
-          'expected_writer_key_b64': expectedWriterKeyB64,
       }),
     );
     if (resp.statusCode != 200) {
       RecoveryRefusedTheOwnersApproveThisRestore.throwIfRefused(resp);
+      RecoveryRefusedTheArchive.throwIfRefused(resp);
       throw Exception(_errorMessage(resp));
     }
     return RecoveryVerifyResult.fromJson(
@@ -657,7 +727,6 @@ class RecoveryService {
     String? archiveRef,
     String? passphrase,
     String? archiveName,
-    String? expectedWriterKeyB64,
   }) async {
     _exactlyOneArchive(archiveB64, archiveRef);
     final resp = await _client.post(
@@ -669,12 +738,11 @@ class RecoveryService {
         if (archiveB64 != null) 'archive_b64': archiveB64,
         if (archiveRef != null) 'archive_ref': archiveRef,
         if (archiveName != null) 'archive_name': archiveName,
-        if (expectedWriterKeyB64 != null)
-          'expected_writer_key_b64': expectedWriterKeyB64,
       }),
     );
     if (resp.statusCode != 201) {
       RecoveryRefusedTheOwnersApproveThisRestore.throwIfRefused(resp);
+      RecoveryRefusedTheArchive.throwIfRefused(resp);
       throw Exception(_errorMessage(resp));
     }
     return RecoverySession.fromJson(
@@ -684,13 +752,14 @@ class RecoveryService {
   /// Finishes a recovery once its waiting period has passed, with the phrase
   /// again. A restore that waits for the identity's witnesses throws
   /// [RecoveryWaitingForWitnesses] (ask again later: it resumes where it
-  /// stopped), and one refused because the key log is duplicitous throws
-  /// [RecoveryRefusedForDuplicity].
+  /// stopped), one refused because the key log is duplicitous throws
+  /// [RecoveryRefusedForDuplicity], and one refused for what the archive is
+  /// (it is not signed by its identity, say) throws
+  /// [RecoveryRefusedTheArchive].
   Future<RecoverySession> activate(
     String id, {
     required String mnemonic,
     String? passphrase,
-    String? expectedWriterKeyB64,
   }) async {
     final resp = await _client.post(
       Uri.parse('$_base/sessions/$id/activate'),
@@ -698,8 +767,6 @@ class RecoveryService {
       body: jsonEncode({
         'mnemonic': mnemonic,
         if (passphrase != null) 'passphrase': passphrase,
-        if (expectedWriterKeyB64 != null)
-          'expected_writer_key_b64': expectedWriterKeyB64,
       }),
     );
     if (resp.statusCode == 200) {
@@ -711,6 +778,7 @@ class RecoveryService {
     // rather than as a bare failure.
     RootSeedRefused.throwIfRefused(resp);
     RecoveryRefusedTheOwnersApproveThisRestore.throwIfRefused(resp);
+    RecoveryRefusedTheArchive.throwIfRefused(resp);
     throw _activationRefusal(resp);
   }
 

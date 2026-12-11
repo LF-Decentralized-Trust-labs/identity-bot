@@ -138,7 +138,7 @@ func TestAPhoneLostAfterItFoundsAnOrganisationComesBackAsItsOwner(t *testing.T) 
 
 	fresh := aStartedDevice(t, rl)
 	asksWhatAFrontEndAsksBeforeTheHandoff(t, fresh)
-	if w := restoreThrough(t, fresh, newest, sealTestMnemonic, nil); w.Code != http.StatusOK {
+	if w := restoreThrough(t, fresh, newest, sealTestMnemonic); w.Code != http.StatusOK {
 		t.Fatalf("the person's identity was not recovered: %d %s", w.Code, w.Body)
 	}
 	if id, _ := fresh.DataStore.GetIdentity(); id == nil || id.AID != person {
@@ -175,7 +175,7 @@ func TestTheCopyFromBeforeAFoundingIsSaidToBeBehindAndDoesNotBringTheOwnerBack(t
 	phone.Stop()
 	fresh := aStartedDevice(t, rl)
 	asksWhatAFrontEndAsksBeforeTheHandoff(t, fresh)
-	if w := restoreThrough(t, fresh, before, sealTestMnemonic, nil); w.Code != http.StatusOK {
+	if w := restoreThrough(t, fresh, before, sealTestMnemonic); w.Code != http.StatusOK {
 		t.Fatalf("the person's identity was not recovered: %d %s", w.Code, w.Body)
 	}
 	if id, _ := fresh.DataStore.GetIdentity(); id == nil || id.AID != person {
@@ -233,7 +233,7 @@ func TestAPhoneStoppedBeforeTheNewCopyWasWrittenWritesItWhenItStartsAgain(t *tes
 
 	fresh := aStartedDevice(t, rl)
 	asksWhatAFrontEndAsksBeforeTheHandoff(t, fresh)
-	if w := restoreThrough(t, fresh, newest, sealTestMnemonic, nil); w.Code != http.StatusOK {
+	if w := restoreThrough(t, fresh, newest, sealTestMnemonic); w.Code != http.StatusOK {
 		t.Fatalf("the person's identity was not recovered: %d %s", w.Code, w.Body)
 	}
 	acceptsThatBox(fresh)

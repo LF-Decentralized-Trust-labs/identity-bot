@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"identity-agent-core/devicekind"
 	"identity-agent-core/store"
 )
 
@@ -41,13 +42,15 @@ func TestAMachineWithNoOwnersKeyMakesNoOwnersCopy(t *testing.T) {
 }
 
 // The bytes about to be handed over are what is checked: they must be a
-// complete archive, and one only an owner opens.
+// complete archive, one only an owner opens, and one its identity signed.
 func TestTheOwnersCopyIsCheckedFromTheBytesSent(t *testing.T) {
 	st, err := store.NewSQLiteStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
+	anIdentityFoundedFrom(t, st, devicekind.Machine, theMachinesSeed())
+	signer := signingAs(st, theMachinesSeed())
 	c := (&Collector{DataDir: t.TempDir(), Store: st})
 	seed, err := MnemonicToBIP39Seed(testMnemonic, "")
 	if err != nil {
@@ -66,23 +69,27 @@ func TestTheOwnersCopyIsCheckedFromTheBytesSent(t *testing.T) {
 		}
 		return r.Bytes
 	}
-	sealedFull := archive(ExportRequest{SnapshotType: SnapshotFull, SealToPublicKeys: [][]byte{owner}})
-	sealedDelta := archive(ExportRequest{SnapshotType: SnapshotDelta, SealToPublicKeys: [][]byte{owner}})
-	withSeed := archive(ExportRequest{SnapshotType: SnapshotFull, BIP39Seed: seed, SealToPublicKeys: [][]byte{owner}})
+	sealedFull := archive(ExportRequest{SnapshotType: SnapshotFull, SealToPublicKeys: [][]byte{owner}, ArchiveSigner: signer})
+	sealedDelta := archive(ExportRequest{SnapshotType: SnapshotDelta, SealToPublicKeys: [][]byte{owner}, ArchiveSigner: signer})
+	withSeed := archive(ExportRequest{SnapshotType: SnapshotFull, BIP39Seed: seed, SealToPublicKeys: [][]byte{owner}, ArchiveSigner: signer})
+	notSigned := archive(ExportRequest{SnapshotType: SnapshotFull, SealToPublicKeys: [][]byte{owner}})
 
-	if err := checkTheOwnersCopy(sealedFull, nil); err != nil {
+	if err := checkTheOwnersCopy(sealedFull, signer); err != nil {
 		t.Fatalf("a complete archive sealed to the owner was refused: %v", err)
 	}
-	if err := checkTheOwnersCopy(nil, nil); !errors.Is(err, ErrNotComplete) {
+	if err := checkTheOwnersCopy(nil, signer); !errors.Is(err, ErrNotComplete) {
 		t.Fatalf("nothing at all was accepted: %v", err)
 	}
-	if err := checkTheOwnersCopy(sealedDelta, nil); !errors.Is(err, ErrNotComplete) {
+	if err := checkTheOwnersCopy(sealedDelta, signer); !errors.Is(err, ErrNotComplete) {
 		t.Fatalf("a delta was accepted: %v", err)
 	}
-	if err := checkTheOwnersCopy(withSeed, nil); !errors.Is(err, ErrOpenableWithoutTheOwner) {
+	if err := checkTheOwnersCopy(withSeed, signer); !errors.Is(err, ErrOpenableWithoutTheOwner) {
 		t.Fatalf("an archive a seed opens was accepted: %v", err)
 	}
-	if err := checkTheOwnersCopy(sealedFull[:6], nil); !errors.Is(err, ErrNotComplete) {
+	if err := checkTheOwnersCopy(notSigned, signer); !errors.Is(err, ErrArchiveNotSigned) {
+		t.Fatalf("a complete archive its identity did not sign was accepted: %v", err)
+	}
+	if err := checkTheOwnersCopy(sealedFull[:6], signer); !errors.Is(err, ErrNotComplete) {
 		t.Fatalf("a cut-off archive was accepted: %v", err)
 	}
 }

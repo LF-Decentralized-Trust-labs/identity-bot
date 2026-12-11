@@ -68,9 +68,8 @@ func TestARestoreIsActivatedAsSoonAsItIsStartedByDefault(t *testing.T) {
 		router.ServeHTTP(w, local(method, path, string(b)))
 		return w
 	}
-	writer := base64.StdEncoding.EncodeToString(writerOf(t, person))
 	opening := map[string]any{"archive_b64": base64.StdEncoding.EncodeToString(archive),
-		"mnemonic": sealTestMnemonic, "expected_writer_key_b64": writer}
+		"mnemonic": sealTestMnemonic}
 	if w := call("POST", "/api/recovery/verify", opening); w.Code != http.StatusOK {
 		t.Fatalf("verify: %d %s", w.Code, w.Body)
 	}
@@ -81,7 +80,7 @@ func TestARestoreIsActivatedAsSoonAsItIsStartedByDefault(t *testing.T) {
 		t.Fatalf("the started restore does not say it can finish now: %d %s", w.Code, w.Body)
 	}
 	w = call("POST", "/api/recovery/sessions/"+sess.ID+"/activate",
-		map[string]any{"mnemonic": sealTestMnemonic, "expected_writer_key_b64": writer})
+		map[string]any{"mnemonic": sealTestMnemonic})
 	if w.Code != http.StatusOK {
 		t.Fatalf("a restore with no wait was not activated at once: %d %s", w.Code, w.Body)
 	}

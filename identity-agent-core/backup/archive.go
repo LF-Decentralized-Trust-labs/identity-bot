@@ -1,14 +1,10 @@
 package backup
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
-
-	"identity-agent-core/secureenclave"
 )
 
 // ExportRequest parameters for creating an archive.
@@ -37,18 +33,17 @@ type ExportRequest struct {
 	// PLUS shares. Leaving it empty writes an archive of the older shape,
 	// openable from a key slot, which is what every existing archive is.
 	Split HowTheWayInIsSplit
-	// MachineSigningKey signs an archive written by a machine that was never
-	// told the recovery words. The public half is what the owner recorded when
-	// they paired it.
-	MachineSigningKey ed25519.PrivateKey
 	// DuressPolicy and AuthenticatorPublicKeys ride in the bootstrap envelope,
 	// where a machine with nothing of its own can read them before deciding
 	// whether to ask for shares.
 	DuressPolicy            []byte
 	AuthenticatorPublicKeys []string
 
-	// ArchiveSigner signs an archive whose only ways in are its owners'
-	// sealed slots as the Identity Agent's own identity. Nil signs nothing.
+	// ArchiveSigner signs the archive as the Identity Agent's own identity
+	// (an_archive_is_signed_by_its_identity.go). Where it cannot sign, no
+	// archive is made. With none the archive is made without its identity's
+	// signature, which no restore takes: Service, the one writer outside this
+	// package's tests, always gives one.
 	ArchiveSigner ArchiveSigner
 }
 
@@ -60,9 +55,15 @@ type ExportResult struct {
 	Tiers        []string
 	SnapshotType string
 
-	// VerifiedAtCreation says the finished bytes were decrypted with the
-	// content key, before it was wiped, and held what was collected. Set only
-	// for an archive whose every slot is sealed to an owner.
+	// VerifiedAtCreation says the finished bytes carry their identity's
+	// signature, and were decrypted with the content key, before it was
+	// wiped, and held what was collected. The signature is checked as a
+	// restore checks it (the header, the ciphertext's digest, the content
+	// key's commitment, and the signature at the header's place) against the
+	// key log this Identity Agent holds, not the one the archive carries: the
+	// check that the carried log verifies from its founding as the identity's
+	// (TheLogCarried) is made by a restore and not here. Set only for an
+	// archive whose every slot is sealed to an owner.
 	VerifiedAtCreation bool
 
 	// VerifiedBy says how VerifiedAt was earned (VerifiedByThisDeviceKey or
@@ -275,13 +276,13 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 		manifest.KeySlots = slots
 		manifest.SlotPolicy = PolicyAND
 		manifest.FormatVersion = formatVersionFor(manifest.KeySlots)
+		if err := signedWhereThereIsASigner(&manifest, ciphertext, bek, req.ArchiveSigner, bundle); err != nil {
+			return nil, err
+		}
 
-		result, err := finishArchive(manifest, ciphertext, tiers, snapshotType, req, c.DataDir)
-		seed := wordsSeedOf(req)
-		defer wipe(seed)
+		result, err := finishArchive(manifest, ciphertext, tiers, snapshotType)
 		return checkedAtCreation(result, err, atCreation{
-			bek: bek, collected: bundle, firstFactor: firstFactor, shares: secrets,
-			writer: writerKeyOf(req, c.DataDir), seed: seed})
+			bek: bek, collected: bundle, firstFactor: firstFactor, shares: secrets, signer: req.ArchiveSigner})
 	}
 
 	// Under AND, the slots stop holding the payload key and hold this instead.
@@ -395,38 +396,30 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 	manifest.KeySlots = append(manifest.KeySlots, req.GuardianSlots...)
 	manifest.FormatVersion = formatVersionFor(manifest.KeySlots)
 
-	// Signed by the identity itself, where only its owners can open it. Last
-	// but the writer's mark, since the signature covers the rest of the header.
-	notSigned := ""
-	if req.ArchiveSigner != nil && !OnlyOwnersCanOpen(manifest) {
-		notSigned = "it has a way in other than an owner's sealed slot"
-	}
-	if req.ArchiveSigner != nil && OnlyOwnersCanOpen(manifest) {
-		// The writer's name and key first, as the mark will set them, since
-		// the identity's signature covers them; finishArchive marks it again
-		// over the signed header.
-		probe := &ArchiveFile{Manifest: manifest, Ciphertext: ciphertext}
-		if err := markWhoWroteIt(probe, req, c.DataDir); err != nil {
-			return nil, err
-		}
-		manifest = probe.Manifest
-		if err := signAsTheIdentity(&manifest, ciphertext, bek, req.ArchiveSigner); errors.Is(err, ErrCannotSignAsTheIdentity) {
-			log.Printf("[backup] archive written without its identity's signature: %v", err)
-			notSigned = err.Error()
-		} else if err != nil {
-			return nil, fmt.Errorf("the archive could not be signed by its identity: %w", err)
-		}
+	if err := signedWhereThereIsASigner(&manifest, ciphertext, bek, req.ArchiveSigner, bundle); err != nil {
+		return nil, err
 	}
 
-	result, err := finishArchive(manifest, ciphertext, tiers, snapshotType, req, c.DataDir)
-	seed := wordsSeedOf(req)
-	defer wipe(seed)
-	result, err = checkedAtCreation(result, err, atCreation{
-		bek: bek, collected: bundle, writer: writerKeyOf(req, c.DataDir), seed: seed, signer: req.ArchiveSigner})
+	result, err := finishArchive(manifest, ciphertext, tiers, snapshotType)
+	result, err = checkedAtCreation(result, err, atCreation{bek: bek, collected: bundle, signer: req.ArchiveSigner})
 	if result != nil && req.ArchiveSigner != nil {
-		result.RecoveryByApproval = recoveryByApproval(result.Manifest, notSigned)
+		result.RecoveryByApproval = recoveryByApproval(result.Manifest)
 	}
 	return result, err
+}
+
+// signedWhereThereIsASigner signs the finished header as the identity, last,
+// since the signature covers the rest of it. A signer that cannot sign fails
+// the archive: one written without its identity's signature is refused by
+// every restore, so none is written.
+func signedWhereThereIsASigner(m *Manifest, ciphertext, bek []byte, signer ArchiveSigner, collected *PayloadBundle) error {
+	if signer == nil {
+		return nil
+	}
+	if err := signAsTheIdentity(m, ciphertext, bek, signer, collected); err != nil {
+		return fmt.Errorf("the archive could not be signed by its identity, so it is not written: %w", err)
+	}
+	return nil
 }
 
 // checkedAtCreation runs checkAtCreation on what finishArchive produced: the
@@ -441,17 +434,8 @@ func checkedAtCreation(result *ExportResult, err error, held atCreation) (*Expor
 	return result, nil
 }
 
-func finishArchive(manifest Manifest, ciphertext []byte, tiers []string,
-	snapshotType string, req ExportRequest, dataDir string) (*ExportResult, error) {
-
+func finishArchive(manifest Manifest, ciphertext []byte, tiers []string, snapshotType string) (*ExportResult, error) {
 	arch := &ArchiveFile{Manifest: manifest, Ciphertext: ciphertext}
-
-	// Marked with who wrote it, before it is encoded, because the mark covers
-	// the manifest as well as the body.
-	if err := markWhoWroteIt(arch, req, dataDir); err != nil {
-		return nil, err
-	}
-
 	raw, err := EncodeArchive(arch)
 	if err != nil {
 		return nil, err
@@ -619,18 +603,31 @@ func openBootstrapWithFactor(firstFactor []byte, manifest *Manifest) (*WhatTheWo
 	return &env, nil
 }
 
+// OpenArchive decrypts an archive and checks its sections against its header.
+// It is the lock and nothing more: it says nothing of who made the archive,
+// and a restore never calls it. A restore opens an archive with OpenSigned,
+// which checks its identity's signature.
 func OpenArchive(data []byte, req OpenRequest) (*PayloadBundle, *Manifest, error) {
 	arch, err := DecodeArchive(data)
 	if err != nil {
 		return nil, nil, err
 	}
+	bundle, bek, manifest, err := openArchiveFile(arch, req)
+	wipe(bek)
+	return bundle, manifest, err
+}
+
+// openArchiveFile is OpenArchive on a decoded archive, and answers the
+// content key it opened it with for the caller to check against the header's
+// commitment, and to wipe.
+func openArchiveFile(arch *ArchiveFile, req OpenRequest) (*PayloadBundle, []byte, *Manifest, error) {
 
 	// Before anything else, including the split path below. This used to sit
 	// after it, so an archive from a future version reported "you need more
 	// shares" rather than "this build cannot read this", and somebody would
 	// have gone looking for holders instead of an update.
 	if arch.Manifest.FormatVersion > FormatVersion {
-		return nil, &arch.Manifest, fmt.Errorf(
+		return nil, nil, &arch.Manifest, fmt.Errorf(
 			"this backup was made by a newer version of the software (format %d, this "+
 				"build understands %d) — update the software and try again",
 			arch.Manifest.FormatVersion, FormatVersion)
@@ -639,7 +636,7 @@ func OpenArchive(data []byte, req OpenRequest) (*PayloadBundle, *Manifest, error
 	// before them says to update rather than missing them. One that says less
 	// was not written by this software.
 	if arch.Manifest.FormatVersion == formatVersionOne && formatVersionFor(arch.Manifest.KeySlots) != formatVersionOne {
-		return nil, &arch.Manifest, fmt.Errorf("this backup's header carries owner bytes but says format %d, "+
+		return nil, nil, &arch.Manifest, fmt.Errorf("this backup's header carries owner bytes but says format %d, "+
 			"which never carries them, so it is not opened", arch.Manifest.FormatVersion)
 	}
 
@@ -650,15 +647,15 @@ func OpenArchive(data []byte, req OpenRequest) (*PayloadBundle, *Manifest, error
 	if arch.Manifest.BootstrapB64 != "" {
 		seed, err := seedFrom(req)
 		if err != nil {
-			return nil, &arch.Manifest, err
+			return nil, nil, &arch.Manifest, err
 		}
 		env, err := openBootstrapWith(seed, &arch.Manifest)
 		if err != nil {
-			return nil, &arch.Manifest, err
+			return nil, nil, &arch.Manifest, err
 		}
 		firstFactor, err := firstFactorFrom(seed, &arch.Manifest)
 		if err != nil {
-			return nil, &arch.Manifest, err
+			return nil, nil, &arch.Manifest, err
 		}
 		bek, err := ReassembleTheWayIn(firstFactor, req.Shares, env.SubsetWraps)
 		if err != nil {
@@ -667,22 +664,23 @@ func OpenArchive(data []byte, req OpenRequest) (*PayloadBundle, *Manifest, error
 			// hides the one condition the owner most needs told — that a
 			// holder handed back something wrong.
 			if len(req.Shares) >= env.Split.Needed {
-				return nil, &arch.Manifest, &ErrSharesDoNotOpen{Gathered: len(req.Shares)}
+				return nil, nil, &arch.Manifest, &ErrSharesDoNotOpen{Gathered: len(req.Shares)}
 			}
-			return nil, &arch.Manifest, &ErrNeedsShares{
+			return nil, nil, &arch.Manifest, &ErrNeedsShares{
 				Bootstrap: env, Gathered: len(req.Shares),
 			}
 		}
 		bundle, err := decryptBody(bek, arch)
 		if err != nil {
-			return nil, &arch.Manifest, err
+			wipe(bek)
+			return nil, nil, &arch.Manifest, err
 		}
-		return bundle, &arch.Manifest, nil
+		return bundle, bek, &arch.Manifest, nil
 	}
 
 	nonce, err := DecodeB64(arch.Manifest.PayloadNonceB64)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	var bip39Seed []byte
@@ -691,7 +689,7 @@ func OpenArchive(data []byte, req OpenRequest) (*PayloadBundle, *Manifest, error
 	} else if req.Mnemonic != "" {
 		bip39Seed, err = MnemonicToBIP39Seed(req.Mnemonic, "")
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
 
@@ -702,7 +700,7 @@ func OpenArchive(data []byte, req OpenRequest) (*PayloadBundle, *Manifest, error
 	// yielding a secret actually means.
 	requireAll := arch.Manifest.SlotPolicy == PolicyAND
 	if requireAll && req.Passphrase == "" {
-		return nil, nil, ErrPassphraseRequired
+		return nil, nil, nil, ErrPassphraseRequired
 	}
 
 	// A seed opens a sealed slot with its own key or, where it owns the
@@ -778,10 +776,19 @@ func OpenArchive(data []byte, req OpenRequest) (*PayloadBundle, *Manifest, error
 		}
 	}
 	if bek == nil {
-		if unwrapErr != nil {
-			return nil, nil, fmt.Errorf("no key slot unlocked: %w", unwrapErr)
+		// Words that open no slot are the words refusal, whichever slot it
+		// was: a mistyped phrase is the ordinary case, and a screen asks for
+		// the words again on this and on nothing else.
+		if len(bip39Seed) > 0 && unwrapErr != nil {
+			return nil, nil, nil, fmt.Errorf("%w: no key slot unlocked: %w", ErrWordsDoNotOpen, unwrapErr)
 		}
-		return nil, nil, fmt.Errorf("no key slot unlocked")
+		if len(bip39Seed) > 0 {
+			return nil, nil, nil, fmt.Errorf("%w: no key slot unlocked", ErrWordsDoNotOpen)
+		}
+		if unwrapErr != nil {
+			return nil, nil, nil, fmt.Errorf("no key slot unlocked: %w", unwrapErr)
+		}
+		return nil, nil, nil, fmt.Errorf("no key slot unlocked")
 	}
 
 	// Under AND, what came out of the slot is not the payload key — it is one
@@ -790,37 +797,37 @@ func OpenArchive(data []byte, req OpenRequest) (*PayloadBundle, *Manifest, error
 	if requireAll {
 		combined, err := combineWithPassphrase(bek, req.Passphrase, &arch.Manifest)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		wrapped, err := DecodeB64(arch.Manifest.AndWrappedBEKB64)
 		if err != nil {
-			return nil, nil, fmt.Errorf("this archive requires two factors but its second layer is unreadable: %w", err)
+			return nil, nil, nil, fmt.Errorf("this archive requires two factors but its second layer is unreadable: %w", err)
 		}
 		andNonce, err := DecodeB64(arch.Manifest.AndNonceB64)
 		if err != nil {
-			return nil, nil, fmt.Errorf("this archive requires two factors but its second layer is unreadable: %w", err)
+			return nil, nil, nil, fmt.Errorf("this archive requires two factors but its second layer is unreadable: %w", err)
 		}
 		if len(andNonce) != GCMNonceLen {
-			return nil, nil, fmt.Errorf("this archive requires two factors but its second layer is unreadable: "+
+			return nil, nil, nil, fmt.Errorf("this archive requires two factors but its second layer is unreadable: "+
 				"its nonce is %d bytes, not %d", len(andNonce), GCMNonceLen)
 		}
 		if bek, err = UnwrapBEK(combined, wrapped, andNonce); err != nil {
-			return nil, nil, fmt.Errorf("%w: %w", ErrPassphraseDidNotOpen, err)
+			return nil, nil, nil, fmt.Errorf("%w: %w", ErrPassphraseDidNotOpen, err)
 		}
 	}
 
 	plain, err := DecryptPayload(bek, arch.Ciphertext, nonce)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	bundle, err := DeserializePayloadBundle(plain)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if err := arch.Manifest.ValidateSections(bundle); err != nil {
-		return nil, nil, fmt.Errorf("integrity check failed: %w", err)
+		return nil, nil, nil, fmt.Errorf("integrity check failed: %w", err)
 	}
-	return bundle, &arch.Manifest, nil
+	return bundle, bek, &arch.Manifest, nil
 }
 
 func tryUnwrapSlot(kek []byte, slot KeySlot) ([]byte, error) {
@@ -952,74 +959,6 @@ func theFirstFactor(req ExportRequest) (secret []byte, slots []KeySlot, err erro
 		slots = append(slots, slot)
 	}
 	return secret, slots, nil
-}
-
-// markWhoWroteIt puts the writer's mark on an archive.
-//
-// Which mark depends on what the writing machine holds, and neither is a
-// choice a caller makes: an agent with the recovery words uses them, because
-// they are a secret nobody else has; a machine that only has a signing key of
-// its own uses that. A machine with neither cannot say who it is, and an
-// archive nobody can attribute is refused rather than written, because it is
-// indistinguishable from one somebody substituted.
-func markWhoWroteIt(arch *ArchiveFile, req ExportRequest, dataDir string) error {
-	// A MACHINE mark unless a person actually typed their recovery phrase.
-	//
-	// Deciding this from BIP39Seed was wrong, and wrong in the worst way: on a
-	// root device that field holds the seed the owner's words derive, and on a
-	// PAIRED machine it holds a device-local random seed with no phrase behind
-	// it at all — the machine made it at its first start, and said so. Both arrive here as
-	// bytes, indistinguishable.
-	//
-	// So every scheduled backup a paired machine took was marked as though the
-	// owner's words had written it, using a key the owner does not have. It
-	// verified on the way out, went to every destination, and the owner could
-	// never restore it — because a wrong mark is refused and there is no
-	// escape from a wrong mark. The first anybody would learn of it is the day
-	// they needed it.
-	//
-	// A mnemonic is the one unambiguous signal: somebody typed their phrase.
-	// Anything else is a machine acting on its own, and a machine has a key of
-	// its own to say so with.
-	if req.Mnemonic != "" {
-		seed, err := MnemonicToBIP39Seed(req.Mnemonic, "")
-		if err != nil {
-			return err
-		}
-		return SignWithSeed(arch, seed)
-	}
-	// A seed with no phrase typed alongside it is only the owner's if this
-	// machine's root seed came from one. On a paired machine it did not, and
-	// nothing about the bytes says so — which is exactly how this went wrong.
-	if len(req.BIP39Seed) >= 32 && dataDir != "" &&
-		secureenclave.SeedCameFromAPhrase(dataDir) {
-		return SignWithSeed(arch, req.BIP39Seed)
-	}
-	if len(req.MachineSigningKey) > 0 {
-		return SignWithMachineKey(arch, req.MachineSigningKey)
-	}
-	// Failing that, the key this machine derives from the root seed it already
-	// holds. Found here rather than required from every caller: an archive that
-	// cannot say who wrote it is what a substituted one looks like, and that
-	// should not depend on somebody remembering to pass a parameter.
-	if dataDir != "" {
-		if key, kerr := secureenclave.BackupSigningKey(dataDir); kerr == nil {
-			return SignWithMachineKey(arch, key)
-		}
-	}
-	// Left unattributed rather than refused.
-	//
-	// Every machine that can write a backup can now say who it is — a device
-	// its owner carries has the words, and a paired machine derives a signing
-	// key from its own root seed. So this is reached only by something with
-	// neither, which is a caller assembling an archive by hand.
-	//
-	// Refusing would still be the worse answer: no backup is strictly worse
-	// than one whose origin cannot be checked. The strictness belongs at the
-	// other end, where the damage happens — restoring an archive that cannot
-	// say who wrote it is what writes somebody else's files into an agent, and
-	// that is refused unless a caller deliberately accepts it.
-	return nil
 }
 
 // ownerBytesOf is the owner identity's bytes for the i-th key sealed to, or nil.

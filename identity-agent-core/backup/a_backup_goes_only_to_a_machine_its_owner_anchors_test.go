@@ -4,7 +4,9 @@ import (
 	"errors"
 	"testing"
 
+	"identity-agent-core/devicekind"
 	"identity-agent-core/store"
+	"identity-agent-core/store/storetest"
 )
 
 // A backup is never sent to a machine its owner's device recorded and never
@@ -39,13 +41,13 @@ func TestABackupGoesOnlyToAMachineItsOwnerAnchors(t *testing.T) {
 	}
 }
 
-// aFoundedIdentity gives st an identity of its own: a backup is of a founded
-// Identity Agent, and one with none takes no backup.
-func aFoundedIdentity(t *testing.T, st *store.SQLiteStore) {
+// aFoundedIdentity gives st an identity of its own, as a person's device
+// founds one from its root seed, with a key log that verifies: a backup is of
+// a founded Identity Agent, and one with none takes no backup. An archive is
+// signed at the end of that key log.
+func aFoundedIdentity(t *testing.T, st *store.SQLiteStore) *storetest.Founded {
 	t.Helper()
-	if err := store.RecordAFixtureIdentity(st, store.IdentityState{AID: "EAFoundedIdentityForTheBackupTests0000000000", PublicKey: "DKey"}); err != nil {
-		t.Fatal(err)
-	}
+	return anIdentityFoundedFrom(t, st, devicekind.PersonsDevice, thePersonsSeed())
 }
 
 // An Identity Agent with no identity of its own, or one being founded, takes

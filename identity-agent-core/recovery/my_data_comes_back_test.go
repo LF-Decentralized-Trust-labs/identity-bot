@@ -14,6 +14,7 @@ import (
 	"identity-agent-core/backup"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
+	"identity-agent-core/store/storetest"
 )
 
 // Does my data come back?
@@ -42,8 +43,7 @@ func anAgentWithRealDataInIt(t *testing.T) (dir string, st *store.SQLiteStore, s
 		t.Fatalf("seed the device: %v", err)
 	}
 	// A device its owner carries derives its root seed from the recovery
-	// words, and says so — which is what lets its archives be marked with
-	// those words rather than with a key of the machine's own.
+	// words, and says so.
 	if err := secureenclave.RecordSeedOrigin(dir, secureenclave.SeedFromPhrase); err != nil {
 		t.Fatal(err)
 	}
@@ -55,12 +55,10 @@ func anAgentWithRealDataInIt(t *testing.T) (dir string, st *store.SQLiteStore, s
 	}
 	t.Cleanup(func() { st.Close() })
 
-	if err := store.RecordAFixtureIdentity(st, store.IdentityState{
-		AID:             "EMyIdentityThatMustSurvive",
-		PublicKey:       "DMyKey",
-		DerivationIndex: 0,
-		KeyGeneration:   0,
-	}); err != nil {
+	// The identity that must survive: founded with the keys the device's
+	// seed derives, with its key log, as a person's own is. Its archive is
+	// signed with that key, and a restore takes no archive that is not.
+	if _, err := storetest.Found(st, devicekind.PersonsDevice, seed); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []store.ContactRecord{
@@ -98,7 +96,7 @@ func restoreOntoAnotherDevice(t *testing.T, oldDir string, oldStore *store.SQLit
 	c := &backup.Collector{DataDir: oldDir, Store: oldStore}
 	archive, err := c.CreateArchive(
 		backup.CollectOptions{Tiers: tiers},
-		backup.ExportRequest{BIP39Seed: seed, Tiers: tiers},
+		backup.ExportRequest{BIP39Seed: seed, Tiers: tiers, ArchiveSigner: signerWithTheKeysOf(oldStore, seed, 0)},
 	)
 	if err != nil {
 		t.Fatalf("create the archive: %v", err)
@@ -146,7 +144,7 @@ func TestMyDataComesBack(t *testing.T) {
 	c := &backup.Collector{DataDir: oldDir, Store: oldStore}
 	archive, err := c.CreateArchive(
 		backup.CollectOptions{Tiers: tiers},
-		backup.ExportRequest{BIP39Seed: seed, Tiers: tiers},
+		backup.ExportRequest{BIP39Seed: seed, Tiers: tiers, ArchiveSigner: signerWithTheKeysOf(oldStore, seed, 0)},
 	)
 	if err != nil {
 		t.Fatalf("create the archive: %v", err)
@@ -443,7 +441,8 @@ func TestAnIncrementalArchiveWillNotRestoreOnItsOwn(t *testing.T) {
 	tiers := []string{backup.TierCritical, backup.TierImportant, backup.TierFull}
 	archive, err := c.CreateArchive(
 		backup.CollectOptions{Tiers: tiers},
-		backup.ExportRequest{BIP39Seed: seed, Tiers: tiers, SnapshotType: backup.SnapshotDelta},
+		backup.ExportRequest{BIP39Seed: seed, Tiers: tiers, SnapshotType: backup.SnapshotDelta,
+			ArchiveSigner: signerWithTheKeysOf(st, seed, 0)},
 	)
 	if err != nil {
 		t.Fatalf("create the archive: %v", err)

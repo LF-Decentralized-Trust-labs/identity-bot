@@ -15,9 +15,8 @@ func TestWhetherARestoreWaitsStaysWithTheMachineItIsSetOn(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	machine, restored := w.machine, w.fresh
-	opened, err := recovery.RestoreFromArchive(w.archive, recovery.OpenRequest{
-		Mnemonic: sealTestMnemonic, ExpectedWriterKey: writerOf(t, machine)})
+	restored := w.fresh
+	opened, err := recovery.RestoreFromArchive(w.archive, recovery.OpenRequest{Mnemonic: sealTestMnemonic})
 	if err != nil {
 		t.Fatal(err)
 	}

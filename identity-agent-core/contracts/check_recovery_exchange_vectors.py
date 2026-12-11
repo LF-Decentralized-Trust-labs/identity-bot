@@ -55,10 +55,11 @@ MACHINE_CODES = {
     "content_key_mismatch", "exchange_unknown", "already_approved_or_ended", "approvals_count",
     "wrong_purpose", "text_mismatch", "not_the_expected_owner", "owner_log_invalid", "signature_invalid",
     "not_owned", "log_not_as_approved", "ciphertext_mismatch", "sealed_key_mismatch", "archive_damaged",
-    "not_this_identity", "writer_key_not_derived", "seed_does_not_match_log", "duplicity", "no_room",
+    "not_this_identity", "seed_does_not_match_log", "duplicity", "no_room",
     "interrupted", "internal", "check_machine_spent", "restore_by_approval_only", "abandoned",
     "machine_holds_an_identity", "root_seed_refused", "no_witnesses", "more_than_one_key", "keys_moved_since_this_backup",
     "other_owners_must_sign", "owner_key_not_committed", "owner_did_not_sign", "not_the_approvers_opening",
+    "archive_newer_than_this_software",
 }
 # The codes a device refuses with, any of which a decline can carry; they
 # reach an answer about an exchange only as refused.
@@ -68,8 +69,9 @@ DEVICE_CODES = {
     "attestation_binding_mismatch", "debug_allowed", "measurement_not_accepted", "tcb_below_minimum",
     "tcb_policy_missing", "not_an_owner", "owner_identity_given_up", "witnesses_unreachable",
     "archive_not_in_log", "identity_signature_invalid", "not_the_machines_key", "ownership_changed",
-    "writer_key_mismatch", "still_running", "cannot_open", "content_key_mismatch", "declined", "internal",
+    "still_running", "cannot_open", "content_key_mismatch", "declined", "internal",
     "stop_not_confirmed", "no_witnesses", "more_than_one_key", "other_owners_must_sign",
+    "archive_newer_than_this_software",
 }
 REFUSED_CODES = MACHINE_CODES | DEVICE_CODES
 
@@ -181,6 +183,11 @@ SLOT = [("type", True), ("policy", False), ("wrapped_bek_b64", True), ("nonce_b6
         ("argon2_salt_b64", False), ("guardian_group_aid", False), ("threshold_m", False),
         ("threshold_n", False), ("ephemeral_pub_b64", False)]
 SIGNED_FIELDS = ["kel_sn", "kel_said", "ciphertext_digest_qb64", "content_key_commitment_b64", "identity_sigs"]
+# The newest format, and the first that says nothing more of who wrote an
+# archive than its identity's signature: its header never carries a writer's
+# mark. A header of an earlier format may.
+FORMAT_VERSION = 3
+WRITERS_MARK = ["written_by", "writer_key_b64", "auth_tag_b64"]
 
 
 def empty(v):
@@ -235,6 +242,8 @@ def header_refused(raw):
     if any(not empty(h.get(f)) for f in SIGNED_FIELDS):
         if any(h.get(k) is None for k in ("tiers", "sections", "key_slots")):
             return True
+    if h.get("format_version", 0) >= FORMAT_VERSION and any(not empty(h.get(f)) for f in WRITERS_MARK):
+        return True
     return canonical(h) != raw.encode()
 
 
@@ -422,6 +431,12 @@ def judge_offer(o, now):
     header = base64.b64decode(o["header_b64"])
     if blake3_qb64(header) != o["header_digest"]:
         return "header_not_canonical"
+    try:
+        newer = json.loads(header).get("format_version", 0) > FORMAT_VERSION
+    except (ValueError, AttributeError, TypeError):
+        newer = False
+    if newer:
+        return "archive_newer_than_this_software"
     if header_refused(header.decode()):
         return "header_not_canonical"
     why = eligible(json.loads(header))

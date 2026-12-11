@@ -238,9 +238,11 @@ func TestWhatACopyMustHoldIsNamedTheSameUntilItChanges(t *testing.T) {
 	}
 }
 
-// A copy written before copies were recorded with what they hold is behind
-// once the device holds anything only a backup brings back, and not before.
-func TestACopyWithNothingRecordedIsBehindOnceThereIsSomethingToHold(t *testing.T) {
+// A copy written before copies were recorded with what they hold was written
+// before copies were signed by their identity, so no restore takes it: it is
+// behind whatever the device holds (rule 6), and stays so when the device
+// comes to hold something only a backup brings back.
+func TestACopyWithNothingRecordedIsBehind(t *testing.T) {
 	svc, st := aPersonsDeviceWithAnIdentity(t)
 	dir := filepath.Join(svc.DataDir, "exports")
 	if _, err := svc.ExportWithSeed(testMnemonic, "", "", filepath.Join(dir, "kept-1.iab"), nil); err != nil {
@@ -249,8 +251,11 @@ func TestACopyWithNothingRecordedIsBehindOnceThereIsSomethingToHold(t *testing.T
 	if err := KeepTheNewestExports(dir, "kept-1.iab"); err != nil {
 		t.Fatal(err)
 	}
-	if s := theCopyStands(t, svc); s.IsBehind || s.IsOwed {
-		t.Fatalf("a copy of a device that holds nothing only a backup brings back is read as behind: %+v", s)
+	if _, anything, err := svc.WhatACopyMustHold(); err != nil || anything {
+		t.Fatalf("not the case under test: the device holds something only a backup brings back (%v)", err)
+	}
+	if s := theCopyStands(t, svc); !s.IsBehind || !s.IsOwed {
+		t.Fatalf("a copy with nothing recorded is not read as behind on a device that holds nothing only a backup brings back: %+v", s)
 	}
 	anOwnerIdentityIsMinted(t, st, "EOwnerIdentityMintedAfterTheCopy000000000000")
 	if s := theCopyStands(t, svc); !s.IsBehind || !s.IsOwed {

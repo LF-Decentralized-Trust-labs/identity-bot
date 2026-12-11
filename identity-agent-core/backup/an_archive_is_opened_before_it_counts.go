@@ -2,13 +2,10 @@ package backup
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/hmac"
 	"errors"
 	"fmt"
 	"log"
-
-	"identity-agent-core/secureenclave"
 )
 
 // ErrNoKeyToVerifyWith means this device holds nothing that opens the archive
@@ -178,58 +175,33 @@ const (
 var beforeTheCheckAtCreation func(raw []byte, held *atCreation)
 
 // atCreation is what the maker of an archive still holds when it checks it:
-// the content key, what it collected, the key its mark should be under, and,
-// for an archive split across holders, the first factor and each share.
+// the content key, what it collected, its signer, and, for an archive split
+// across holders, the first factor and each share.
 type atCreation struct {
 	bek         []byte
 	collected   *PayloadBundle
-	writer      ed25519.PublicKey
-	seed        []byte // from the recovery words, when the mark was made with them
 	firstFactor []byte
 	shares      map[string][]byte
 	signer      ArchiveSigner
 }
 
-// wordsSeedOf is the seed a restore would check a mark made from the recovery
-// words with, as markWhoWroteIt chooses it, in a copy the caller wipes.
-func wordsSeedOf(req ExportRequest) []byte {
-	if req.Mnemonic != "" {
-		if seed, err := MnemonicToBIP39Seed(req.Mnemonic, ""); err == nil {
-			return seed
-		}
-		return nil
-	}
-	return append([]byte(nil), req.BIP39Seed...)
-}
-
-// writerKeyOf is the key an archive's machine mark is made with, as
-// markWhoWroteIt chooses it, or nil when there is none.
-func writerKeyOf(req ExportRequest, dataDir string) ed25519.PublicKey {
-	if len(req.MachineSigningKey) == ed25519.PrivateKeySize {
-		return req.MachineSigningKey.Public().(ed25519.PublicKey)
-	}
-	if dataDir != "" {
-		if key, err := secureenclave.BackupSigningKey(dataDir); err == nil {
-			return key.Public().(ed25519.PublicKey)
-		}
-	}
-	return nil
-}
-
 // checkAtCreation checks the finished archive with what its maker still
-// holds, for an archive whose every slot is sealed to an owner. It counts as
-// verified only when all of these hold, on the bytes that will be sent:
+// holds, on the bytes that will be kept or sent:
 //
-//   - the writer's mark checks the way a restore checks it (CheckWhoWroteIt),
-//     which also requires the header to be canonical, since the mark is all
-//     that authenticates the header;
-//   - for a split archive, the envelope opens under the first factor,
-//     validates, and every subset wrap gives back the content key;
-//   - the body decrypts with the content key and holds what was collected.
+//   - where it was signed, its identity's signature checks the way a restore
+//     checks it (checkTheIdentitySigned): the header in its one form, the
+//     ciphertext's digest, the content key's commitment, and the signature
+//     against the key state at the header's place, read from the key log
+//     this Identity Agent holds. Whether the log the archive carries verifies
+//     from its founding (TheLogCarried) is a restore's check, not this one;
+//   - and, for an archive whose every slot is sealed to an owner, which
+//     nothing here can reopen: for a split archive, the envelope opens under
+//     the first factor, validates, and every subset wrap gives back the
+//     content key; and the body decrypts with the content key and holds what
+//     was collected.
 //
-// A wrong mark, or any failure after it, fails the run. An archive with no
-// mark is kept but not counted as verified: a restore refuses it unless told
-// to accept one nobody can attribute.
+// Any failure fails the run. An archive made with no signer is kept but not
+// counted as verified: no restore takes it.
 func checkAtCreation(result *ExportResult, held atCreation) error {
 	if beforeTheCheckAtCreation != nil {
 		beforeTheCheckAtCreation(result.Bytes, &held)
@@ -238,26 +210,18 @@ func checkAtCreation(result *ExportResult, held atCreation) error {
 	if err != nil {
 		return fmt.Errorf("the archive could not be read back: %w", err)
 	}
-	if CarriesTheIdentitysSignature(arch.Manifest) {
-		if err := checkTheIdentitySigned(arch, held.bek, held.signer); err != nil {
+	signed := held.signer != nil || CarriesTheIdentitysSignature(arch.Manifest)
+	if signed {
+		if _, err := checkTheIdentitySigned(result.Bytes, held.bek, held.signer); err != nil {
 			return fmt.Errorf("the archive's signature by its identity does not check: %w", err)
 		}
 	}
 	if !OnlyOwnersCanOpen(arch.Manifest) {
 		return nil
 	}
-	attributed := true
-	if err := CheckWhoWroteIt(arch, held.seed, held.writer); errors.Is(err, ErrArchiveUnattributed) {
-		attributed = false
-		log.Printf("[backup] archive not counted as verified: it carries no writer's mark, " +
-			"so a restore would refuse it unless told to accept one nobody can attribute")
-	} else if errors.Is(err, ErrWordsDoNotMatchThisBackup) || errors.Is(err, ErrMarkNotMadeWithTheseWords) {
-		// Either way the mark is not the one the words this machine holds
-		// make, and at creation there is nobody to ask for other words.
-		return fmt.Errorf("the archive's mark of who wrote it does not check against the words " +
-			"this machine made it with")
-	} else if err != nil {
-		return fmt.Errorf("the archive's mark of who wrote it does not check: %w", err)
+	if !signed {
+		log.Printf("[backup] archive not counted as verified: it does not carry its identity's signature, " +
+			"so no restore would take it")
 	}
 	if arch.Manifest.BootstrapB64 != "" {
 		if err := theSharesGiveBackTheKey(arch, held); err != nil {
@@ -271,7 +235,7 @@ func checkAtCreation(result *ExportResult, held atCreation) error {
 	if err := whatCameBackIsWhatWasCollected(opened, &arch.Manifest, held.collected); err != nil {
 		return err
 	}
-	result.VerifiedAtCreation = attributed
+	result.VerifiedAtCreation = signed
 	return nil
 }
 

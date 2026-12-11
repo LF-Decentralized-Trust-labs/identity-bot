@@ -901,7 +901,7 @@ func (s *CoreServer) proveAndRecord(a *store.FoundingAttempt, params attemptPara
 	// identifier the machine published for discovery is never checked, and a
 	// machine founded again may keep it.
 	agent := store.AdoptedAgent{
-		AID: a.MachineAID, SignsAsAID: a.MachineAID, BackupSigningKeyB64: offer.BackupSigningKey,
+		AID: a.MachineAID, SignsAsAID: a.MachineAID,
 		URL: a.MachineURL, Kind: a.Kind, Sealed: offer.Attestation != "", Measurement: measurementOf(offer.Attestation),
 		OwnerAID: a.OwnerAID, Standing: string(standing),
 	}

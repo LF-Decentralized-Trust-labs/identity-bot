@@ -1,8 +1,6 @@
 package backup
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"testing"
@@ -77,24 +75,6 @@ func TestEachRefusalNamesItsCode(t *testing.T) {
 	}
 	if got := RefusalCode(err); got != CodePassphraseRequired {
 		t.Fatalf("a missing passphrase was named %q, want %q (%v)", got, CodePassphraseRequired, err)
-	}
-
-	// A machine-signed archive with nothing to check the signature against.
-	_, machinePriv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	arch := anArchive(t)
-	if err := SignWithMachineKey(arch, machinePriv); err != nil {
-		t.Fatal(err)
-	}
-	err = CheckWhoWroteIt(arch, nil, nil)
-	if err == nil {
-		t.Fatal("a machine-signed archive passed with nothing to check it against")
-	}
-	if got := RefusalCode(err); got != CodeNoRecordOfItsMachines {
-		t.Fatalf("no record of the machines was named %q, want %q (%v)",
-			got, CodeNoRecordOfItsMachines, err)
 	}
 
 	// And an owner's copy from a machine given no owner's key to seal to.
