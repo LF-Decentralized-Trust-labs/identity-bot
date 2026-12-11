@@ -75,6 +75,20 @@
         }
       }
     },
-    "payload_nonce_b64": { "type": "string" }
+    "payload_nonce_b64": { "type": "string" },
+    "kel_sn": { "type": "string", "pattern": "^(0|[1-9a-f][0-9a-f]*)$", "description": "The sequence number, in lowercase hex, of the last event of the key log the archive carries: the place its identity signed it at." },
+    "kel_said": { "type": "string", "description": "The digest of that event." },
+    "ciphertext_digest_qb64": { "type": "string", "pattern": "^E[A-Za-z0-9_-]{43}$", "description": "Blake3-256 of every byte after the header." },
+    "content_key_commitment_b64": { "type": "string", "description": "HMAC-SHA256 keyed by the content key over the ASCII bytes identity-agent-backup-content-key-commitment-v1, standard base64." },
+    "identity_sigs": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1,
+      "items": { "type": "string" },
+      "description": "One CESR indexed signature over the archive text, by the identity's own key that the writing Identity Agent holds, at index 0 of the key state in force at kel_sn. Every archive carries it with the four fields above (ADR-029 Amendment 14); one without them is refused by every restore."
+    },
+    "written_by": { "type": "string", "description": "The writer's mark of format versions 1 and 2, with writer_key_b64 and auth_tag_b64. Never written in version 3, where a header carrying any of the three is refused, and checked by nothing." },
+    "writer_key_b64": { "type": "string" },
+    "auth_tag_b64": { "type": "string" }
   }
 }
