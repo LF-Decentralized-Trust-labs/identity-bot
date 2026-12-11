@@ -230,8 +230,11 @@ func IndependentlyWith(t Tester, script, vectors string, modules ...string) {
 		Unavailable(t, "python3 is not installed")
 		return
 	}
+	// The probe runs isolated (-I) as the script does, so a module that only
+	// the user's own site folder or PYTHONPATH provides is reported missing
+	// here rather than failing the script below.
 	for _, m := range modules {
-		if exec.Command(py, "-c", "import "+m).Run() != nil {
+		if exec.Command(py, "-I", "-c", "import "+m).Run() != nil {
 			Unavailable(t, "the python "+m+" module is not installed (pip install "+m+")")
 			return
 		}
