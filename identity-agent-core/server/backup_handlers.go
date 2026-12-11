@@ -242,7 +242,8 @@ func (s *CoreServer) handleBackupPutConfig(w http.ResponseWriter, r *http.Reques
 	before := slices.Clone(cfg.SealToPublicKeysB64)
 	// The owner bytes beside each key go with it: they are written into every
 	// archive header and into the sealed volume's recovery token, and are set
-	// with the keys when a machine is paired.
+	// with the keys when a machine is paired, or from a checked archive on
+	// restore.
 	ownerBytesBefore := slices.Clone(cfg.SealToOwnerBytesB64)
 	// Encoded, not kept, for the same reason: decoding writes into the slices
 	// the stored value already has.
