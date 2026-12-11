@@ -189,6 +189,9 @@ type Host interface {
 	BrowserKeySignInResult(siteAID, session, collector string) (server.BrowserKeySignInResult, error)
 	GrantController(g server.ControllerGrant, now time.Time, by Authority) (server.ControllerGrant, error)
 	GrantsHeldBy(agentAID string, usableOnly bool) []store.CredentialRecord
+	// GrantsHeldByEach is GrantsHeldBy for many identifiers from one read of
+	// the credential store, by identifier; one that holds none is absent.
+	GrantsHeldByEach(agentAIDs []string, usableOnly bool) map[string][]store.CredentialRecord
 	HoldTheRecord() (string, bool, bool, func(), error)
 	InBackground(fn func(ctx context.Context))
 	InitAssetHandler() error
