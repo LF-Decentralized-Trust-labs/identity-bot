@@ -95,7 +95,10 @@ def verify_sig(text, sigs, place):
 
 # --- the header's one form ----------------------------------------------------
 
-def jstr(s):
+def jstr(s, html=True):
+    """A JSON string as Go's encoder writes it: U+2028 and U+2029 always
+    escaped, and <, > and & escaped where html is set, as the header's one
+    form has them and the archive text's does not."""
     out = ['"']
     for ch in s:
         o = ord(ch)
@@ -105,7 +108,7 @@ def jstr(s):
             out.append("\\\\")
         elif ch in "\b\f\n\r\t":
             out.append({"\b": "\\b", "\f": "\\f", "\n": "\\n", "\r": "\\r", "\t": "\\t"}[ch])
-        elif o < 0x20 or ch in "<>&" or o in (0x2028, 0x2029):
+        elif o < 0x20 or (html and ch in "<>&") or o in (0x2028, 0x2029):
             out.append("\\u%04x" % o)
         else:
             out.append(ch)
@@ -210,7 +213,7 @@ def header_refused(raw):
 # --- the archive text -----------------------------------------------------------
 
 def one_form(fields):
-    return ("{" + ",".join(json.dumps(k, ensure_ascii=False) + ":" + json.dumps(fields[k], ensure_ascii=False)
+    return ("{" + ",".join(jstr(k, html=False) + ":" + jstr(fields[k], html=False)
                             for k in sorted(fields)) + "}").encode()
 
 
@@ -266,6 +269,12 @@ def main():
     if len(sys.argv) != 2:
         fail("usage: check_archive_of_identity_vectors.py <vectors.json>")
     v = json.load(open(sys.argv[1], encoding="utf-8"))
+
+    # The same answer the core's one form gives (internal/oneform's
+    # TestTheOneFormEscapesAsGoDoes): U+2028 and U+2029 escaped, <, > and &
+    # not, control characters in their short form or as lower-case \u.
+    same("one form", one_form({"b": "\u2028\u2029<>&\b\x01\"\\", "a": "\u00e9"}).decode(),
+         '{"a":"\u00e9","b":"\\u2028\\u2029<>&\\b\\u0001\\"\\\\"}')
 
     c = v["content_key_commitment"]
     same("commitment", commitment(bytes.fromhex(c["content_key_hex"]), c["label"]), c["commitment_b64"])
