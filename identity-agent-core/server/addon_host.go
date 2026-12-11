@@ -115,6 +115,9 @@ func (h hostWrapper) GrantController(g ControllerGrant, now time.Time, by corety
 func (h hostWrapper) GrantsHeldBy(agentAID string, usableOnly bool) []store.CredentialRecord {
 	return h.s.grantsHeldBy(agentAID, usableOnly)
 }
+func (h hostWrapper) GrantsHeldByEach(agentAIDs []string, usableOnly bool) map[string][]store.CredentialRecord {
+	return h.s.grantsHeldByEach(agentAIDs, usableOnly)
+}
 func (h hostWrapper) HoldTheRecord() (string, bool, bool, func(), error) {
 	return h.s.holdTheRecord()
 }
