@@ -32,7 +32,7 @@ func aMachineSealingToItsOwner(t *testing.T) (*CoreServer, http.Handler, func(bo
 		t.Fatal(err)
 	}
 	put := func(body string) *http.Request {
-		return asThatMachineTo(t, rentedMachineAID, aid, "PUT", "/api/backup/config", body, seed, "", time.Time{})
+		return asThatMachineTo(t, s.thisIdentityAgentsIdentifier(), aid, "PUT", "/api/backup/config", body, seed, "", time.Time{})
 	}
 	return s, s.buildRouter(), put
 }
