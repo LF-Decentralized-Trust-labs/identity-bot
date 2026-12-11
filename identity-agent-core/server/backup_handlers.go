@@ -240,6 +240,11 @@ func (s *CoreServer) handleBackupPutConfig(w http.ResponseWriter, r *http.Reques
 	// the comparison below was a slice against itself. The guard passed for
 	// every agent that already had a recipient, which is every paired agent.
 	before := slices.Clone(cfg.SealToPublicKeysB64)
+	// The owner bytes beside each key go with it: they are written into every
+	// archive header and into the sealed volume's recovery token, and are set
+	// with the keys when a machine is paired, or from a checked archive on
+	// restore.
+	ownerBytesBefore := slices.Clone(cfg.SealToOwnerBytesB64)
 	// Encoded, not kept, for the same reason: decoding writes into the slices
 	// the stored value already has.
 	wayInBefore, _ := json.Marshal(theWayIn(cfg))
@@ -310,7 +315,8 @@ func (s *CoreServer) handleBackupPutConfig(w http.ResponseWriter, r *http.Reques
 	// planted slot looks exactly like a legitimate one. There is already a path
 	// that does this properly — it validates each key and runs only after the
 	// claimant has proved control of the identity.
-	if !slices.Equal(cfg.SealToPublicKeysB64, before) {
+	if !slices.Equal(cfg.SealToPublicKeysB64, before) ||
+		!slices.Equal(cfg.SealToOwnerBytesB64, ownerBytesBefore) {
 		writeError(w, http.StatusConflict, "Recipients are not set here",
 			"who can open this identity's archives is decided when a machine is paired, "+
 				"not by writing configuration")
