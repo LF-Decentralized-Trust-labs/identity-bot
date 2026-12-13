@@ -876,20 +876,11 @@ func (h *selfOwnedHolder) KeySpeaksFor(person, signer, verkey string) bool {
 // is for a request signed as the owner.
 type namedOwnerRoster struct{ s *CoreServer }
 
-// KeySpeaksFor: the person is an owner, the key is that owner's key in force,
-// and the signer is that key's non-transferable identifier.
+// KeySpeaksFor: the person is the named owner, the key is that owner's key in
+// force, and the signer is that key's non-transferable identifier.
 func (r namedOwnerRoster) KeySpeaksFor(person, signer, verkey string) bool {
-	oa, err := r.s.ownerAuthorityFor(person)
-	if err != nil || oa == nil || oa.AID != person || oa.PublicKey == "" {
-		return false
-	}
-	// Never the Identity Agent itself: that is the self-owned holder's case,
-	// which answers to its own roster.
-	if id, _ := r.s.DataStore.GetIdentity(); id == nil || id.AID == person {
-		return false
-	}
-	want, err := login.DecodeVerkey(oa.PublicKey)
-	if err != nil {
+	want, ok := r.s.namedOwnersKey(person)
+	if !ok {
 		return false
 	}
 	got, err := iacrypto.KeyFromVerkeyQB64(verkey)
@@ -897,6 +888,48 @@ func (r namedOwnerRoster) KeySpeaksFor(person, signer, verkey string) bool {
 		return false
 	}
 	return signer == iacrypto.NonTransferableAIDQB64(got)
+}
+
+// namedOwnersKey is the key of the owner this identity's key log names, from a
+// verified key log of that owner's or the key sealed for them, or, where the
+// log names nobody, of the owner sealed at provisioning. Never an unverified
+// contact row, which the owner's request signatures fall back to, and never
+// this Identity Agent itself (decision 1).
+func (s *CoreServer) namedOwnersKey(owner string) ([]byte, bool) {
+	if owner == "" || s.DataStore == nil {
+		return nil, false
+	}
+	id, _ := s.DataStore.GetIdentity()
+	if id == nil || id.AID == "" || id.AID == owner {
+		return nil, false
+	}
+	sealed, serr := s.sealedOwnerAuthority()
+	if theSealCannotBeRead(serr) {
+		return nil, false
+	}
+	haveSealed := serr == nil && sealed != nil && sealed.AID == owner && sealed.PublicKey != ""
+	var key string
+	if owners, err := s.ownersOfOwnIdentity(id.AID); err == nil && len(owners) > 0 {
+		named, nerr := namedOwner(owners, owner)
+		if nerr != nil || named != owner {
+			return nil, false
+		}
+		if k, ok := s.ownerKeyThatMovesForward(owner); ok {
+			key = k
+		} else if haveSealed {
+			key = sealed.PublicKey
+		}
+	} else if haveSealed {
+		key = sealed.PublicKey
+	}
+	if key == "" {
+		return nil, false
+	}
+	raw, err := login.DecodeVerkey(key)
+	if err != nil {
+		return nil, false
+	}
+	return raw, true
 }
 
 // errNoProvablePerson is a request that does not come from a person the

@@ -75,6 +75,11 @@ func (s *CoreServer) readConversationControl(ctx AskContext) (conversationContro
 	if !sameOOBIHost(ctx.Base, p.AgentOOBI) || !strings.HasSuffix(strings.TrimRight(p.AgentOOBI, "/"), "/"+p.Agent) {
 		return conversationControlChecked{}, errors.New("this request was not served from the Identity Agent it names")
 	}
+	// Signed by that Identity Agent's own key: the scan layer checked the Ask's
+	// signature against the key signer_oobi's log gives, so it must be agent's.
+	if strings.TrimRight(p.SignerOOBI, "/") != strings.TrimRight(p.AgentOOBI, "/") {
+		return conversationControlChecked{}, errors.New("this request is not signed by the Identity Agent it names")
+	}
 	if err := login.CheckExpiry(p.Expiry, time.Now()); err != nil {
 		return conversationControlChecked{}, err
 	}

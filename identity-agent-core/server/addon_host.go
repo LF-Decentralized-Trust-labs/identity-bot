@@ -197,6 +197,12 @@ func (h hostWrapper) StoredKelForVerifying(aid string) ([]map[string]interface{}
 	return h.s.storedKelForVerifying(aid)
 }
 func (h hostWrapper) TheOwner() (string, bool) { return h.s.theOwner() }
+func (h hostWrapper) StartOwnerControlAsk(r *http.Request, conversation, kind, words, parties string) (OwnerControlAsk, error) {
+	return h.s.startOwnerControlAskFor(r, conversation, kind, words, parties)
+}
+func (h hostWrapper) OwnerControlAskResultFor(session, collector string) (OwnerControlAskResult, error) {
+	return h.s.OwnerControlAskResultFor(session, collector)
+}
 func (h hostWrapper) ThePersonAsking(r *http.Request) (coretypes.Signer, *coretypes.ControllerProof, error) {
 	return h.s.thePersonAsking(r)
 }

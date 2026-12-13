@@ -404,13 +404,15 @@ private-use range or inside an implementation.
 - **Summary:** an Identity Agent asks the owner its key log names (or the owner sealed at
   provisioning) to close, reopen or limit a conversation between its AI agents, signed on
   the owner's own device (ADR-077, amendment of 2026-12-13).
-- **Who mints:** the Identity Agent itself, signed by a key minted for the purpose, never
-  its root key. Only the owner, or a front end the owner authorised, can have one made.
+- **Who mints:** the Identity Agent itself, signed by its own identity key in force
+  (`signer_oobi` is `agent_oobi`). Only the owner, or a front end the owner authorised,
+  can have one made.
 - **Request schema:** `agent`, `agent_oobi`, `statement` (a person's statement complete
   but for `time`), `salt`, `words?` (a `limit` only), `parties?`, `nonce`, `dt`, `expiry`
   (at most ten minutes after `dt`), `session_token`, `sig`, `signer_oobi`.
 - **Authentication:** the device answers only an Ask served from the host of
-  `agent_oobi`, which ends in `agent`. `statement.agent` is `agent` and
+  `agent_oobi`, which ends in `agent`, and signed by the key `agent`'s verified log puts
+  in force (`signer_oobi` is `agent_oobi`). `statement.agent` is `agent` and
   `statement.nonce` is `nonce`. `statement.from` is an owner identity this device minted
   that anchors `agent`, is not given up and has no duplicity known, and
   `statement.signer` is that identity's key. The kind is `close`, `reopen` or `limit`;

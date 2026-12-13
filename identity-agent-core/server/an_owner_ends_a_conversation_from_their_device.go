@@ -142,13 +142,9 @@ func (s *CoreServer) StartOwnerControlAsk(owner, conversation, kind, words, part
 	if agent == "" {
 		return OwnerControlAsk{}, errors.New("this Identity Agent has no identity yet")
 	}
-	oa, err := s.ownerAuthorityFor(owner)
-	if err != nil || oa == nil || oa.AID != owner || owner == agent {
-		return OwnerControlAsk{}, errors.New("that is not an owner this Identity Agent's key log names")
-	}
-	raw, err := login.DecodeVerkey(oa.PublicKey)
-	if err != nil {
-		return OwnerControlAsk{}, errors.New("the owner's key cannot be read")
+	raw, ok := s.namedOwnersKey(owner)
+	if !ok {
+		return OwnerControlAsk{}, errors.New("that is not an owner this Identity Agent's key log names, with a key it can check")
 	}
 	salt, err := agentmessage.NewSalt()
 	if err != nil {
@@ -170,19 +166,21 @@ func (s *CoreServer) StartOwnerControlAsk(owner, conversation, kind, words, part
 		Kind: kind, From: owner, Signer: iacrypto.NonTransferableAIDQB64(raw), Nonce: nonce,
 		FingerprintVersion: agentmessage.FingerprintV1, Fingerprint: fp,
 	}
-	// Signed with a key minted for the purpose, never the root key: an Ask is
-	// signed as any Ask this Identity Agent makes is.
-	pwAID, _, seed, err := s.mintPairwise("conversation-control")
+	// Signed with this Identity Agent's own key in force, the key its log at
+	// agent_oobi names, so the owner's device knows the Ask is that Identity
+	// Agent's and not a copy re-signed by whoever served it.
+	seed, err := s.identitySigningSeed()
 	if err != nil {
-		return OwnerControlAsk{}, err
+		return OwnerControlAsk{}, fmt.Errorf("this Identity Agent cannot sign the request: %w", err)
 	}
 	defer clear(seed)
+	agentOOBI := fmt.Sprintf("%s/public/oobi/%s", publicURL, agent)
 	now := time.Now().UTC()
 	token := hex.EncodeToString(sessB)
 	ask := map[string]interface{}{
 		"v": "ASK1", "t": ActionSignConversationControl,
-		"agent": agent, "agent_oobi": fmt.Sprintf("%s/public/oobi/%s", publicURL, agent),
-		"statement": asked, "parties": parties, "signer_oobi": fmt.Sprintf("%s/public/oobi/%s", publicURL, pwAID),
+		"agent": agent, "agent_oobi": agentOOBI,
+		"statement": asked, "parties": parties, "signer_oobi": agentOOBI,
 		"nonce": nonce, "dt": now.Format(time.RFC3339), "expiry": now.Add(ownerControlAskWindow).Format(time.RFC3339),
 		"session_token": token,
 	}
@@ -213,8 +211,11 @@ func (s *CoreServer) StartOwnerControlAsk(owner, conversation, kind, words, part
 	if s.ownerControlAsks == nil {
 		s.ownerControlAsks = map[string]*ownerControlAsk{}
 	}
+	// An Ask is forgotten a window after it expired, answered or not: an
+	// answer nobody collected by then is not waited for (and its statement,
+	// already spent, is not handed over).
 	for k, a := range s.ownerControlAsks {
-		if now.After(a.expires.Add(time.Minute)) && (!a.done || a.released) {
+		if now.After(a.expires.Add(ownerControlAskWindow)) {
 			delete(s.ownerControlAsks, k)
 		}
 	}
@@ -223,6 +224,29 @@ func (s *CoreServer) StartOwnerControlAsk(owner, conversation, kind, words, part
 	}
 	s.ownerControlAsks[token] = rec
 	return OwnerControlAsk{Pointer: fmt.Sprintf("%s/i/%s", publicURL, token), Session: token, Collector: secret, Expires: rec.expires}, nil
+}
+
+// startOwnerControlAskFor is StartOwnerControlAsk for a request (decision 7):
+// only the owner, or a controller the owner granted, may have the owner asked,
+// and the owner asked is always the one this Identity Agent answers to.
+func (s *CoreServer) startOwnerControlAskFor(r *http.Request, conversation, kind, words, parties string) (OwnerControlAsk, error) {
+	if !s.theOwnerAsks(r) {
+		if _, ok := TheControllerThatAsked(r); !ok {
+			return OwnerControlAsk{}, errors.New("only the owner, or a front end the owner authorised, may ask the owner to sign this")
+		}
+	}
+	owner, ok := s.theOwner()
+	if !ok {
+		return OwnerControlAsk{}, errors.New("this Identity Agent names no owner apart from itself")
+	}
+	publicURL := ""
+	if s.EndpointService != nil {
+		publicURL = s.EndpointService.CurrentURL()
+	}
+	if publicURL == "" {
+		publicURL = s.getPublicURL(r)
+	}
+	return s.StartOwnerControlAsk(owner, conversation, kind, words, parties, strings.TrimRight(publicURL, "/"))
 }
 
 // orNone is what shownAudience is given for an empty description, which is

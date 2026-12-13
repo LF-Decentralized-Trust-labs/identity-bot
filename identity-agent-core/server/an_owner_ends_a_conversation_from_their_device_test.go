@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"identity-agent-core/agentmessage"
+	"identity-agent-core/iacrypto"
 	"identity-agent-core/store"
 	"identity-agent-core/trail"
 )
@@ -279,5 +281,122 @@ func TestTheOwnerRaisesALimitAndTheStatementIsForThoseWords(t *testing.T) {
 		agentmessage.CheckFingerprint(got.Control.Proof.Statement.FingerprintVersion, got.Control.Salt, []byte("60"),
 			got.Control.Proof.Statement.Fingerprint, false) != nil {
 		t.Fatalf("the statement is not for the limit shown: %+v", got)
+	}
+}
+
+// Only the owner, or a front end the owner authorised, has the owner asked;
+// and the owner asked is always the one the key log names (decision 7).
+func TestOnlyTheOwnerOrTheirFrontEndHasTheOwnerAsked(t *testing.T) {
+	w := anOwnerControlWorldFor(t)
+	stranger := httptest.NewRequest(http.MethodPost, "/api/anything", nil)
+	stranger.RemoteAddr = "203.0.113.9:4444"
+	if _, err := w.org.startOwnerControlAskFor(stranger, "c_stale", agentmessage.PersonKindClose, "", ""); err == nil {
+		t.Fatal("somebody who is neither the owner nor a front end the owner authorised had the owner asked")
+	}
+	front := withController(httptest.NewRequest(http.MethodPost, "/api/anything", nil), ControllerGrant{ControllerAID: "EFrontEnd"})
+	w.org.EndpointService.SetOverrideURL(w.orgAt)
+	ask, err := w.org.startOwnerControlAskFor(front, "c_stale", agentmessage.PersonKindClose, "", "")
+	if err != nil {
+		t.Fatalf("a front end the owner authorised could not have the owner asked: %v", err)
+	}
+	w.org.ownerControlMu.Lock()
+	from := w.org.ownerControlAsks[ask.Session].asked.From
+	w.org.ownerControlMu.Unlock()
+	if from != w.owner {
+		t.Fatalf("the owner asked is %s, not the owner the key log names %s", from, w.owner)
+	}
+}
+
+// postAnswer posts an answer to the Identity Agent's callback, as a device or
+// anybody else who saw the code would.
+func (w *anOwnerControlWorld) postAnswer(t *testing.T, session string, answer map[string]any) int {
+	t.Helper()
+	js, _ := json.Marshal(answer)
+	rec := httptest.NewRecorder()
+	r := chi.NewRouter()
+	w.org.mountOwnerControlRoutes(r)
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/conversation-control/callback?session="+session, bytes.NewReader(js)))
+	return rec.Code
+}
+
+// A statement signed by any key but the owner's is refused, and a genuine one
+// is taken once: the same signature offered to a second request for the same
+// conversation is refused as used.
+func TestAWrongKeyIsRefusedAndAStatementIsUsedOnce(t *testing.T) {
+	w := anOwnerControlWorldFor(t)
+	ask, err := w.org.StartOwnerControlAsk(w.owner, "c_stale", agentmessage.PersonKindClose, "", "", w.orgAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.org.ownerControlMu.Lock()
+	first := w.org.ownerControlAsks[ask.Session]
+	asked, nonce, salt := first.asked, first.nonce, first.salt
+	w.org.ownerControlMu.Unlock()
+
+	// Another key, naming itself as the signer: a well-formed statement that is
+	// not the one asked, because the signer differs.
+	_, otherPriv, _ := ed25519.GenerateKey(nil)
+	forged := asked
+	forged.Signer = iacrypto.NonTransferableAIDQB64(otherPriv.Public().(ed25519.PublicKey))
+	forged.Time = time.Now().UTC().Format(time.RFC3339)
+	vk, _ := iacrypto.MachineVerkeyForKey(otherPriv.Public().(ed25519.PublicKey))
+	sig, _ := iacrypto.MachineSignatureQB64(otherPriv.Public().(ed25519.PublicKey), ed25519.Sign(otherPriv, forged.Bytes()))
+	if code := w.postAnswer(t, ask.Session, map[string]any{"nonce": nonce, "statement": forged, "verkey": vk, "signature": sig}); code == http.StatusOK {
+		t.Fatal("a statement signed by another key was taken")
+	}
+	// The same, claiming the owner's signer: the signature does not hold.
+	claimed := asked
+	claimed.Time = forged.Time
+	sig2, _ := iacrypto.MachineSignatureQB64(otherPriv.Public().(ed25519.PublicKey), ed25519.Sign(otherPriv, claimed.Bytes()))
+	if code := w.postAnswer(t, ask.Session, map[string]any{"nonce": nonce, "statement": claimed, "verkey": vk, "signature": sig2}); code == http.StatusOK {
+		t.Fatal("a statement naming the owner's key, signed by another, was taken")
+	}
+
+	// The owner signs on their phone; then the same signed statement is
+	// offered to a second request. It is refused: it was used.
+	_, pv, _ := w.decode(t, ask.Pointer)
+	if code, body := w.execute(t, ask.Pointer, pv.AskDigest, true); code != http.StatusOK {
+		t.Fatalf("approved, and not signed: %d %s", code, body)
+	}
+	got, _ := w.org.OwnerControlAskResultFor(ask.Session, ask.Collector)
+	if got.Control == nil {
+		t.Fatalf("the owner's statement was not handed over: %+v", got)
+	}
+	second, err := w.org.StartOwnerControlAsk(w.owner, "c_stale", agentmessage.PersonKindClose, "", "", w.orgAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.org.ownerControlMu.Lock()
+	w.org.ownerControlAsks[second.Session].asked = asked
+	w.org.ownerControlAsks[second.Session].nonce = nonce
+	w.org.ownerControlAsks[second.Session].salt = salt
+	w.org.ownerControlMu.Unlock()
+	p := got.Control.Proof
+	if code := w.postAnswer(t, second.Session, map[string]any{"nonce": nonce, "statement": p.Statement, "verkey": p.Verkey, "signature": p.Signature}); code == http.StatusOK {
+		t.Fatal("a statement already used was taken again")
+	}
+	if r, _ := w.org.OwnerControlAskResultFor(second.Session, second.Collector); !strings.Contains(r.LastRefusal, "already used") {
+		t.Fatalf("the refusal does not say the statement was used: %+v", r)
+	}
+}
+
+// An Ask the Identity Agent made, re-signed by whoever serves it from the same
+// address with a key of its own, is refused before any screen: the device asks
+// for the Identity Agent's own signature.
+func TestAnAskNotSignedByTheIdentityAgentItNamesIsRefused(t *testing.T) {
+	w := anOwnerControlWorldFor(t)
+	ask, err := w.org.StartOwnerControlAsk(w.owner, "c_stale", agentmessage.PersonKindClose, "", "", w.orgAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := w.org.ownerControlAskBytes(ask.Session)
+	var m map[string]any
+	_ = json.Unmarshal(raw, &m)
+	m["signer_oobi"] = w.orgAt + "/public/oobi/ESomebodyElsesKey0000000000000000000000000000"
+	m["parties"] = "Words the Identity Agent did not write"
+	edited, _ := json.Marshal(m)
+	if _, err := w.phone.readConversationControl(AskContext{Base: w.orgAt, Token: ask.Session,
+		AskBytes: edited, T: ActionSignConversationControl}); err == nil || !strings.Contains(err.Error(), "not signed by the Identity Agent") {
+		t.Fatalf("an Ask signed by another key was taken: %v", err)
 	}
 }

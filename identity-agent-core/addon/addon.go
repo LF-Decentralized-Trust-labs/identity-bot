@@ -251,6 +251,10 @@ type Host interface {
 	NoteRecorded()
 	OwnAgentAtArrival(aid string, did *didcomm.DID) (string, error)
 	OwnerAuthority() (*server.OwnerAuthority, error)
+	// OwnerControlAskResultFor says how an Ask StartOwnerControlAsk made
+	// stands, and hands the owner's checked statement over once, to the holder
+	// of the collector secret (ADR-077, amendment of 2026-12-13).
+	OwnerControlAskResultFor(session, collector string) (server.OwnerControlAskResult, error)
 	PartyConversation(convID string, party string) string
 	PersonStillStands(p Signer) bool
 	ProvedSender(n store.Notification) (*didcomm.JWM, string, error)
@@ -261,6 +265,11 @@ type Host interface {
 	// SignerForAsset signs as the asset held here whose identifier is aid,
 	// such as an AI agent. The key stays in the core.
 	SignerForAsset(aid string) (KeySigner, error)
+	// StartOwnerControlAsk asks the owner this Identity Agent's key log names
+	// to close, reopen or limit a conversation on their own device (Ask action
+	// 9). r must be the owner's request or a controller's: no one else may
+	// have the owner asked.
+	StartOwnerControlAsk(r *http.Request, conversation, kind, words, parties string) (server.OwnerControlAsk, error)
 	// LogSigner signs as the identity that signs the governance log, and
 	// gives the public half of its next key and its record. The key stays
 	// in the core.
