@@ -1,0 +1,393 @@
+package server
+
+// The Identity Agent's half of "an owner the key log names closes, reopens or
+// limits a conversation from their own device" (ADR-077, amendment of
+// 2026-12-13): it makes Ask action 9, takes the owner's signed statement at its
+// callback, checks it as it checks any person's statement of that kind, and
+// gives it, once, to whoever started the Ask and holds its collector secret.
+// ask_sign_conversation_control.go is the owner's device's half.
+//
+// The statement is the authority. What is checked here is that it is the one
+// asked, field for field but its time, signed within the clock skew by the key
+// this Identity Agent obeys for that owner, for these words, and never used
+// before. The entry it becomes is made by whoever keeps the conversation, from
+// the statement handed back, exactly as for one carried on the close, reopen or
+// limit route.
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"identity-agent-core/agentmessage"
+	"identity-agent-core/iacrypto"
+	"identity-agent-core/internal/boundedread"
+	"identity-agent-core/internal/coretypes"
+	"identity-agent-core/internal/jsonreply"
+	"identity-agent-core/login"
+	"identity-agent-core/trail"
+)
+
+// ActionSignConversationControl is Ask action 9, sign_conversation_control.
+const ActionSignConversationControl = 9
+
+// ownerControlAskWindow is how long an Ask of action 9 stays open: at most the
+// 10 minutes the amendment allows.
+const ownerControlAskWindow = 10 * time.Minute
+
+// maxOwnerControlAsks bounds how many wait at once.
+const maxOwnerControlAsks = 32
+
+// maxPartiesLine is the most the asker's one-line description may hold.
+const maxPartiesLine = 300
+
+// ownerControlAsk is one Ask of action 9, kept in memory only: an Identity
+// Agent that restarts forgets it, and the owner is asked again.
+type ownerControlAsk struct {
+	askBytes  []byte
+	nonce     string
+	asked     agentmessage.PersonStatement // every field but Time
+	words     []byte
+	salt      []byte
+	expires   time.Time
+	collector [32]byte
+
+	fetched, declined, done, released bool
+	lastRefusal                       string
+	result                            OwnerControl
+}
+
+// OwnerControl is the owner's signed statement, checked: what the keeper of
+// the conversation makes its entry from.
+type OwnerControl struct {
+	// Proof is the statement as signed, with its key and signature.
+	Proof agentmessage.PersonProof
+	// Statement is Proof as the JSON a person's statement travels in, and Salt
+	// and Words what its fingerprint is of.
+	Statement []byte
+	Salt      []byte
+	Words     []byte
+	// Person is the owner, of standing owner.
+	Person coretypes.Signer
+}
+
+// AsProof is the proof the entry keeps, in the shape a person's statement is
+// kept in on the route (thePersonAsking): the statement and its salt, by the
+// key that signed it. The words are not in it, as they are not there.
+func (c OwnerControl) AsProof() *coretypes.ControllerProof {
+	return &coretypes.ControllerProof{Controller: c.Proof.Statement.Signer, PublicKey: c.Proof.Verkey,
+		PersonStatement: c.Statement, PersonSalt: c.Salt}
+}
+
+// OwnerControlAsk is what starting one gives: the pointer the owner opens
+// (shown as a code to scan, or a link), the session that names it, and the
+// secret that alone collects the answer.
+type OwnerControlAsk struct {
+	Pointer, Session, Collector string
+	Expires                     time.Time
+}
+
+// OwnerControlAskResult is how one stands. State is pending, scanned,
+// declined, expired or verified. Control is given once, with verified, to the
+// holder of the collector secret.
+type OwnerControlAskResult struct {
+	State       string
+	Control     *OwnerControl
+	Withheld    bool
+	LastRefusal string
+}
+
+// StartOwnerControlAsk makes an Ask of action 9: the owner named by owner is
+// asked to sign a person's statement of kind (close, reopen or limit) over
+// conversation, with words (empty but for a limit, where they are the new
+// limit). parties is the asker's own one-line description, shown as its word.
+//
+// The caller has checked that whoever asked for this is the owner or a front
+// end the owner authorised (decision 7): this function is reached only from
+// code in this process.
+func (s *CoreServer) StartOwnerControlAsk(owner, conversation, kind, words, parties, publicURL string) (OwnerControlAsk, error) {
+	switch kind {
+	case agentmessage.PersonKindClose, agentmessage.PersonKindReopen:
+		if words != "" {
+			return OwnerControlAsk{}, fmt.Errorf("a %s carries no words", kind)
+		}
+	case agentmessage.PersonKindLimit:
+		if _, err := agentmessage.ParseTurnLimit([]byte(words)); err != nil {
+			return OwnerControlAsk{}, err
+		}
+	default:
+		return OwnerControlAsk{}, errors.New("an owner signs a close, a reopen or a limit of a conversation")
+	}
+	if conversation == "" || strings.ContainsAny(conversation, "\r\n") {
+		return OwnerControlAsk{}, errors.New("name the conversation")
+	}
+	if len(parties) > maxPartiesLine || strings.ContainsAny(parties, "\r\n") || shownAudience(orNone(parties)) != nil {
+		return OwnerControlAsk{}, errors.New("the description of the conversation cannot be shown as it is")
+	}
+	if publicURL == "" {
+		return OwnerControlAsk{}, errors.New("this Identity Agent has no public address for the owner's device to answer at")
+	}
+	agent := s.thisIdentityAgentsIdentifier()
+	if agent == "" {
+		return OwnerControlAsk{}, errors.New("this Identity Agent has no identity yet")
+	}
+	oa, err := s.ownerAuthorityFor(owner)
+	if err != nil || oa == nil || oa.AID != owner || owner == agent {
+		return OwnerControlAsk{}, errors.New("that is not an owner this Identity Agent's key log names")
+	}
+	raw, err := login.DecodeVerkey(oa.PublicKey)
+	if err != nil {
+		return OwnerControlAsk{}, errors.New("the owner's key cannot be read")
+	}
+	salt, err := agentmessage.NewSalt()
+	if err != nil {
+		return OwnerControlAsk{}, err
+	}
+	fp, err := agentmessage.Fingerprint(salt, []byte(words))
+	if err != nil {
+		return OwnerControlAsk{}, err
+	}
+	nonceB, sessB, secB, idB := make([]byte, 32), make([]byte, 16), make([]byte, 32), make([]byte, 12)
+	for _, b := range [][]byte{nonceB, sessB, secB, idB} {
+		if _, err := rand.Read(b); err != nil {
+			return OwnerControlAsk{}, err
+		}
+	}
+	nonce := base64.RawURLEncoding.EncodeToString(nonceB)
+	asked := agentmessage.PersonStatement{
+		Agent: agent, Conversation: conversation, MessageID: "m_" + base64.RawURLEncoding.EncodeToString(idB),
+		Kind: kind, From: owner, Signer: iacrypto.NonTransferableAIDQB64(raw), Nonce: nonce,
+		FingerprintVersion: agentmessage.FingerprintV1, Fingerprint: fp,
+	}
+	// Signed with a key minted for the purpose, never the root key: an Ask is
+	// signed as any Ask this Identity Agent makes is.
+	pwAID, _, seed, err := s.mintPairwise("conversation-control")
+	if err != nil {
+		return OwnerControlAsk{}, err
+	}
+	defer clear(seed)
+	now := time.Now().UTC()
+	token := hex.EncodeToString(sessB)
+	ask := map[string]interface{}{
+		"v": "ASK1", "t": ActionSignConversationControl,
+		"agent": agent, "agent_oobi": fmt.Sprintf("%s/public/oobi/%s", publicURL, agent),
+		"statement": asked, "parties": parties, "signer_oobi": fmt.Sprintf("%s/public/oobi/%s", publicURL, pwAID),
+		"nonce": nonce, "dt": now.Format(time.RFC3339), "expiry": now.Add(ownerControlAskWindow).Format(time.RFC3339),
+		"session_token": token,
+	}
+	// The salt goes with every kind, so the owner's device checks the
+	// fingerprint itself: of no words for a close or a reopen, of the new limit
+	// for a limit.
+	ask["salt"] = base64.RawURLEncoding.EncodeToString(salt)
+	if kind == agentmessage.PersonKindLimit {
+		ask["words"] = words
+	}
+	unsigned, err := json.Marshal(ask)
+	if err != nil {
+		return OwnerControlAsk{}, err
+	}
+	sig, err := login.SignAsk(unsigned, seed)
+	if err != nil {
+		return OwnerControlAsk{}, err
+	}
+	signed, err := injectSig(unsigned, sig)
+	if err != nil {
+		return OwnerControlAsk{}, err
+	}
+	secret := base64.RawURLEncoding.EncodeToString(secB)
+	rec := &ownerControlAsk{askBytes: signed, nonce: nonce, asked: asked, words: []byte(words), salt: salt,
+		expires: now.Add(ownerControlAskWindow), collector: sha256.Sum256([]byte(secret))}
+	s.ownerControlMu.Lock()
+	defer s.ownerControlMu.Unlock()
+	if s.ownerControlAsks == nil {
+		s.ownerControlAsks = map[string]*ownerControlAsk{}
+	}
+	for k, a := range s.ownerControlAsks {
+		if now.After(a.expires.Add(time.Minute)) && (!a.done || a.released) {
+			delete(s.ownerControlAsks, k)
+		}
+	}
+	if len(s.ownerControlAsks) >= maxOwnerControlAsks {
+		return OwnerControlAsk{}, errors.New("too many requests are waiting for the owner")
+	}
+	s.ownerControlAsks[token] = rec
+	return OwnerControlAsk{Pointer: fmt.Sprintf("%s/i/%s", publicURL, token), Session: token, Collector: secret, Expires: rec.expires}, nil
+}
+
+// orNone is what shownAudience is given for an empty description, which is
+// allowed: nothing is shown.
+func orNone(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+// ownerControlAskBytes is the Ask served at /i/{token}, and notes that a device
+// has fetched it.
+func (s *CoreServer) ownerControlAskBytes(token string) ([]byte, bool) {
+	s.ownerControlMu.Lock()
+	defer s.ownerControlMu.Unlock()
+	a, ok := s.ownerControlAsks[token]
+	if !ok {
+		return nil, false
+	}
+	a.fetched = true
+	return a.askBytes, true
+}
+
+// OwnerControlAskResultFor says how an Ask of action 9 stands. A wrong or
+// missing secret reads as no such Ask, so a guess learns nothing; the checked
+// statement is released once, to the holder of the secret.
+func (s *CoreServer) OwnerControlAskResultFor(session, collector string) (OwnerControlAskResult, error) {
+	s.ownerControlMu.Lock()
+	defer s.ownerControlMu.Unlock()
+	a, ok := s.ownerControlAsks[session]
+	sum := sha256.Sum256([]byte(collector))
+	if !ok || collector == "" || subtle.ConstantTimeCompare(sum[:], a.collector[:]) != 1 {
+		return OwnerControlAskResult{}, errors.New("no such request")
+	}
+	out := OwnerControlAskResult{State: "pending", LastRefusal: a.lastRefusal}
+	switch {
+	case a.done && a.released:
+		out.State, out.Withheld = "verified", true
+	case a.done:
+		a.released = true
+		c := a.result
+		out.State, out.Control = "verified", &c
+	case time.Now().After(a.expires):
+		out.State = "expired"
+	case a.declined:
+		out.State = "declined"
+	case a.fetched:
+		out.State = "scanned"
+	}
+	return out, nil
+}
+
+// ownerControlAnswer is what the owner's device posts: the statement as it
+// signed it, the key and the signature; or a decline.
+type ownerControlAnswer struct {
+	Nonce     string                        `json:"nonce"`
+	Declined  bool                          `json:"declined"`
+	Statement *agentmessage.PersonStatement `json:"statement"`
+	Verkey    string                        `json:"verkey"`
+	Signature string                        `json:"signature"`
+}
+
+// handleOwnerControlCallback takes the owner's device's answer. One that does
+// not hold leaves the Ask open, as a refused sign-in does: anyone who saw the
+// code can post here, and must not end the owner's wait by doing so.
+func (s *CoreServer) handleOwnerControlCallback(w http.ResponseWriter, r *http.Request) {
+	body, err := boundedread.All(r.Body, boundedread.Document)
+	if err != nil {
+		http.Error(w, "bad json", boundedread.Status(err))
+		return
+	}
+	var in ownerControlAnswer
+	if err := json.Unmarshal(body, &in); err != nil {
+		http.Error(w, "bad json", http.StatusBadRequest)
+		return
+	}
+	token := r.URL.Query().Get("session")
+	s.ownerControlMu.Lock()
+	a, ok := s.ownerControlAsks[token]
+	switch {
+	case !ok:
+		s.ownerControlMu.Unlock()
+		http.Error(w, "session not found", http.StatusNotFound)
+		return
+	case a.done:
+		s.ownerControlMu.Unlock()
+		http.Error(w, "this request has already been answered", http.StatusConflict)
+		return
+	case time.Now().After(a.expires):
+		s.ownerControlMu.Unlock()
+		http.Error(w, "this request is no longer open", http.StatusGone)
+		return
+	}
+	nonce, asked, words, salt := a.nonce, a.asked, a.words, a.salt
+	s.ownerControlMu.Unlock()
+
+	if subtle.ConstantTimeCompare([]byte(in.Nonce), []byte(nonce)) != 1 {
+		http.Error(w, "this answer is not to this request", http.StatusUnauthorized)
+		return
+	}
+	if in.Declined {
+		s.ownerControlMu.Lock()
+		a.declined = true
+		s.ownerControlMu.Unlock()
+		jsonreply.Write(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+	proof, err := s.checkOwnerControlAnswer(asked, words, salt, in)
+	if err != nil {
+		s.ownerControlMu.Lock()
+		a.lastRefusal = err.Error()
+		s.ownerControlMu.Unlock()
+		log.Printf("[owner-control] an answer was not accepted: %v", err)
+		http.Error(w, "not accepted", http.StatusUnauthorized)
+		return
+	}
+	js, err := json.Marshal(proof)
+	if err != nil {
+		http.Error(w, "not accepted", http.StatusInternalServerError)
+		return
+	}
+	s.ownerControlMu.Lock()
+	defer s.ownerControlMu.Unlock()
+	if a.done {
+		http.Error(w, "this request has already been answered", http.StatusConflict)
+		return
+	}
+	a.done, a.declined = true, false
+	a.result = OwnerControl{Proof: proof, Statement: js, Salt: salt, Words: words,
+		Person: coretypes.Signer{AID: asked.From, Standing: "owner", Name: "The owner"}}
+	jsonreply.Write(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// checkOwnerControlAnswer says why an answer is not the owner's statement of
+// what was asked (decision 6), and spends the statement when it is.
+func (s *CoreServer) checkOwnerControlAnswer(asked agentmessage.PersonStatement, words, salt []byte, in ownerControlAnswer) (agentmessage.PersonProof, error) {
+	if in.Statement == nil || in.Verkey == "" || in.Signature == "" {
+		return agentmessage.PersonProof{}, errors.New("the answer carries no signed statement")
+	}
+	st := *in.Statement
+	signedAt := st.Time
+	st.Time = ""
+	if st != asked {
+		return agentmessage.PersonProof{}, errors.New("the statement is not the one asked")
+	}
+	st.Time = signedAt
+	if err := trail.CheckAuthor(trail.Write{Statement: st, Verkey: in.Verkey, Signature: in.Signature},
+		s.thisIdentityAgentsIdentifier(), namedOwnerRoster{s: s}); err != nil {
+		return agentmessage.PersonProof{}, fmt.Errorf("the statement does not hold: %w", err)
+	}
+	if err := trail.CheckFresh(st, time.Now()); err != nil {
+		return agentmessage.PersonProof{}, fmt.Errorf("the statement does not hold: %w", err)
+	}
+	if err := agentmessage.CheckFingerprint(st.FingerprintVersion, salt, words, st.Fingerprint, false); err != nil {
+		return agentmessage.PersonProof{}, fmt.Errorf("the statement is for other words: %w", err)
+	}
+	if used, err := s.rememberPersonStatement(in.Signature, time.Now().UTC()); err != nil {
+		return agentmessage.PersonProof{}, err
+	} else if used {
+		return agentmessage.PersonProof{}, errors.New("this statement was already used")
+	}
+	return agentmessage.PersonProof{Statement: st, Verkey: in.Verkey, Signature: in.Signature}, nil
+}
+
+func (s *CoreServer) mountOwnerControlRoutes(r chi.Router) {
+	r.Post("/api/conversation-control/callback", s.handleOwnerControlCallback)
+}

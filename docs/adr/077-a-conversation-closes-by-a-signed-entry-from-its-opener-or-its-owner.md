@@ -63,7 +63,7 @@ This matters most when the opener cannot close. An AI agent's ask can stay unans
 3. **How the statement reaches the owner's device: Ask action 9, `sign_conversation_control`.** The Identity Agent that holds the conversation makes the Ask itself. It is the only asker of this action, because it is the only party that accepts the signature. The Ask is signed like any Ask that Identity Agent makes, by a key it mints for the purpose, never its own root key. The Ask carries:
    - `agent` and `agent_oobi`: the Identity Agent's identifier, and where its key log is served;
    - `statement`: the person's statement to sign, complete except for `time`;
-   - `words` and `salt`, only for a `limit`: the new limit and the salt of its fingerprint, so the device can check the fingerprint itself;
+   - `salt`: the salt of the statement's fingerprint, and `words`, only for a `limit`: the new limit. With them the device checks the fingerprint itself: of no words for a `close` or a `reopen`, and of the new limit for a `limit`;
    - `parties`: a one-line description of the conversation, for example who opened it and who owes an answer. It is the asker's own word and is not signed;
    - `nonce`, `dt` and `expiry`, as other Asks have them. The expiry is at most 10 minutes after `dt`.
 
@@ -77,7 +77,7 @@ This matters most when the opener cannot close. An AI agent's ask can stay unans
    - `statement.signer` is the non-transferable identifier of that owner identity's key in force;
    - `statement.kind` is `close`, `reopen` or `limit`;
    - `to`, `in_reply_to`, `range_first`, `range_last` and `audience` are empty;
-   - a `close` and a `reopen` carry no words. A `limit` carries words that parse as decision 1's limit and that match `statement.fingerprint` under the salt given;
+   - `statement.fingerprint` is the fingerprint, under the salt given, of no words for a `close` or a `reopen`, and of `words` for a `limit`, which parse as the limit that decision 1 allows;
    - the statement is well formed by `signed-fingerprint.md` once `time` is filled in.
 
    A device that holds no such owner identity offers nothing to sign, and says so in plain words. One that holds it but cannot use its key now (locked, or the key is elsewhere) says that instead.

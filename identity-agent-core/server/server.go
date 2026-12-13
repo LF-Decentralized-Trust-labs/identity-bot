@@ -70,6 +70,10 @@ type CoreServer struct {
 	// asker, until they are answered or expire (a_person_signs_a_statement_for_an_app.go).
 	statementMu   sync.Mutex
 	statementAsks map[string]*statementAsk
+	// ownerControlAsks are the Asks of action 9 waiting for an owner to sign a
+	// close, reopen or limit on their own device (an_owner_ends_a_conversation_from_their_device.go).
+	ownerControlMu   sync.Mutex
+	ownerControlAsks map[string]*ownerControlAsk
 	// controllerRequests are the computers that have left a signed offer here
 	// to act for this identity, served as an Ask until the offer expires or the
 	// owner grants the machine (a_computer_asks_to_act_for_an_identity.go).

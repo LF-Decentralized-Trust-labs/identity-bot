@@ -400,6 +400,32 @@ private-use range or inside an implementation.
   `POST /api/controllers` to `agent_origin`; the grant retires the code. Declining does
   nothing.
 
+### `t = 9` · `sign_conversation_control`
+- **Summary:** an Identity Agent asks the owner its key log names (or the owner sealed at
+  provisioning) to close, reopen or limit a conversation between its AI agents, signed on
+  the owner's own device (ADR-077, amendment of 2026-12-13).
+- **Who mints:** the Identity Agent itself, signed by a key minted for the purpose, never
+  its root key. Only the owner, or a front end the owner authorised, can have one made.
+- **Request schema:** `agent`, `agent_oobi`, `statement` (a person's statement complete
+  but for `time`), `salt`, `words?` (a `limit` only), `parties?`, `nonce`, `dt`, `expiry`
+  (at most ten minutes after `dt`), `session_token`, `sig`, `signer_oobi`.
+- **Authentication:** the device answers only an Ask served from the host of
+  `agent_oobi`, which ends in `agent`. `statement.agent` is `agent` and
+  `statement.nonce` is `nonce`. `statement.from` is an owner identity this device minted
+  that anchors `agent`, is not given up and has no duplicity known, and
+  `statement.signer` is that identity's key. The kind is `close`, `reopen` or `limit`;
+  `to`, `in_reply_to`, the range and `audience` are empty; the fingerprint is of no
+  words (`close`, `reopen`) or of `words` (`limit`) under `salt`. `parties` is the
+  asker's own word and is shown as such.
+- **Preview:** "End or change a conversation as its owner", with the Identity Agent, the
+  conversation, what it does and who is in it as the Identity Agent says.
+- **Outcome:** on approval the device fills in `time`, signs the statement with the owner
+  identity's key and posts the statement, `verkey` and `signature` to
+  `/api/conversation-control/callback`. The Identity Agent takes it once, before
+  `expiry`, if it is the statement asked field for field but its time, within the
+  clock skew, by the key it obeys for that owner, and never used before. Declining
+  signs nothing and is posted as advice.
+
 ---
 
 ## 11. What is open vs. proprietary (for implementers)

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"identity-agent-core/authorisation"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/coretypes"
+	"identity-agent-core/login"
 	"identity-agent-core/schemas"
 	"identity-agent-core/store"
 
@@ -864,6 +866,37 @@ func (h *selfOwnedHolder) KeySpeaksFor(person, signer, verkey string) bool {
 		return false
 	}
 	return signer == iacrypto.NonTransferableAIDQB64(raw)
+}
+
+// namedOwnerRoster admits, for a person's close, reopen or limit, an owner the
+// identity's key log names (or the owner sealed at provisioning where it names
+// none), by the key this Identity Agent obeys for that owner's signatures and
+// no other (ADR-077, amendment of 2026-12-13, decision 1). The key is read
+// afresh for each check, so a rotation the owner's log shows is followed, as it
+// is for a request signed as the owner.
+type namedOwnerRoster struct{ s *CoreServer }
+
+// KeySpeaksFor: the person is an owner, the key is that owner's key in force,
+// and the signer is that key's non-transferable identifier.
+func (r namedOwnerRoster) KeySpeaksFor(person, signer, verkey string) bool {
+	oa, err := r.s.ownerAuthorityFor(person)
+	if err != nil || oa == nil || oa.AID != person || oa.PublicKey == "" {
+		return false
+	}
+	// Never the Identity Agent itself: that is the self-owned holder's case,
+	// which answers to its own roster.
+	if id, _ := r.s.DataStore.GetIdentity(); id == nil || id.AID == person {
+		return false
+	}
+	want, err := login.DecodeVerkey(oa.PublicKey)
+	if err != nil {
+		return false
+	}
+	got, err := iacrypto.KeyFromVerkeyQB64(verkey)
+	if err != nil || !bytes.Equal(want, got) {
+		return false
+	}
+	return signer == iacrypto.NonTransferableAIDQB64(got)
 }
 
 // errNoProvablePerson is a request that does not come from a person the
