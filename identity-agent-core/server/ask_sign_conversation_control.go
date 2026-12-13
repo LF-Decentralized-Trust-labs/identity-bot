@@ -155,7 +155,7 @@ func whatItDoes(kind, words string) string {
 	case agentmessage.PersonKindClose:
 		return "Close this conversation. Every ask still unanswered in it ends."
 	}
-	return "Raise this conversation's turn limit to " + words + "."
+	return "Set this conversation's turn limit to " + words + "."
 }
 
 func (conversationControlAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, error) {

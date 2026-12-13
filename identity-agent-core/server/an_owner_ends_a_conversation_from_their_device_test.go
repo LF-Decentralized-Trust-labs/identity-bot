@@ -272,7 +272,7 @@ func TestTheOwnerRaisesALimitAndTheStatementIsForThoseWords(t *testing.T) {
 			said = d.Value
 		}
 	}
-	if !strings.Contains(said, "60") {
+	if said != "Set this conversation's turn limit to 60." {
 		t.Fatalf("the screen does not show the new limit: %+v", pv.Details)
 	}
 	if code, body := w.execute(t, ask.Pointer, pv.AskDigest, true); code != http.StatusOK {
