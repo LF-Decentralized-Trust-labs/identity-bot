@@ -235,11 +235,13 @@ before a machine's request is admitted:
   signed.
 - Taking up an interaction without what it anchors, here or from the device that holds the
   key, records every credential on record that it anchors a later event of than its
-  issuance as revoked, and removes from the file a machine whose grant that was. That
+  issuance as revoked, and removes from the file a machine whose grant that was, and the
+  machine a revoked Controller Grant names where its row still waits for a grant. That
   includes a machine granted again since (which revokes its earlier grant): it acts again
   once the owner grants it.
 - No machine is admitted where the witnesses cannot be read or too few answer, where what
-  they hold conflicts with the log kept here, or where they hold an establishment event
+  they hold conflicts with the log kept here, where an event signed on the device that
+  holds the key cannot be taken up, or where the witnesses hold an establishment event
   the log kept here does not. The machine is told which, and the witnesses are asked again
   after 30 seconds. A log behind a rotation is put right by a restore; a machine its
   owners have replaced stays so.
@@ -261,7 +263,11 @@ event from the witnesses, which hold it). An identity that names no witnesses ha
 record of its key log outside its own machine, so nothing here applies to it (accepted by
 design: witnesses are what give a key log a second holder). An Identity Agent that starts
 where it cannot reach its witnesses admits no machine until it can (accepted by design:
-the other answer is to admit on a log that may be out of date). Only the admission of a
+the other answer is to admit on a log that may be out of date). An interaction is taken
+up with one signature, that of the key this Identity Agent's record names for the
+identity: one published with more is kept with that one, and one whose first signature is
+another key's is not taken up, so no machine is admitted (a known fix, not built: take up
+every published signature). Only the admission of a
 machine is held to this check (a known fix, not built: hold every record that decides
 access to the witnessed log the same way).
 

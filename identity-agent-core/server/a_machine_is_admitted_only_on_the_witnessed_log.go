@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"identity-agent-core/drivers"
+	"identity-agent-core/schemas"
 	"identity-agent-core/store"
 )
 
@@ -164,9 +165,14 @@ func (s *CoreServer) takeInWhatTheWitnessesHoldBeyond() error {
 // log holds its issuance at 0 and nothing after it but its revocation, so a
 // seal naming the credential at any later place anchors that it was revoked,
 // whether or not the revocation itself is kept here. A machine whose grant
-// the credential is, is removed from the file of machines: its grant is
-// revoked, whether because the machine was removed or because it was granted
-// again since, and it acts again only once the owner grants it.
+// the credential is, is removed from the file of machines, and so is the
+// machine the credential names where its row still waits for a grant: its
+// grant is revoked, whether because the machine was removed or because it
+// was granted again since, and it acts again only once the owner grants it.
+//
+// It is called only for an interaction the identity's key is known to have
+// signed (adoptBare's keep, which the engine calls once it has verified the
+// signature).
 func (s *CoreServer) recordWhatTheSealsRevoke(anchors []json.RawMessage) error {
 	for _, a := range anchors {
 		var seal struct {
@@ -190,7 +196,13 @@ func (s *CoreServer) recordWhatTheSealsRevoke(anchors []json.RawMessage) error {
 			}
 			log.Printf("[grants] credential %s is revoked in the key log, and is now recorded as revoked here", seal.I)
 		}
-		if err := s.controllers().RevokeGrantedBy(seal.I); err != nil {
+		// A machine still waiting for a grant is removed with it only where
+		// the credential is a machine's grant and names that machine.
+		waiting := ""
+		if schemas.IsControllerGrantSchema(cred.SchemaSAID) {
+			waiting = cred.HolderAID
+		}
+		if err := s.controllers().RevokeGrantedBy(seal.I, waiting); err != nil {
 			return err
 		}
 	}

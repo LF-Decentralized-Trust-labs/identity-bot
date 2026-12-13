@@ -508,14 +508,15 @@ func (s *CoreServer) adoptBare(aid string, raw []byte, signature string) error {
 		if err != nil {
 			return err
 		}
+		// What it anchors is not held, but a revocation it anchors of a
+		// credential on record is known from the seal alone. Recorded here,
+		// once the engine has verified the signature, and before the event is
+		// kept: stopped between the two, the event is still to take up and
+		// this is done again.
+		if err := s.recordWhatTheSealsRevoke(body.A); err != nil {
+			return err
+		}
 		return s.DataStore.SaveEvent(rec)
-	}
-	// What it anchors is not held, but a revocation it anchors of a credential
-	// on record is known from the seal alone, and is recorded before the
-	// event is kept: stopped between the two, the event is still to take up
-	// and this is done again.
-	if err := s.recordWhatTheSealsRevoke(body.A); err != nil {
-		return err
 	}
 	if err := s.withSignature(raw, signature, func() error {
 		_, err := keeper.InteractKept(aid, data, keep)

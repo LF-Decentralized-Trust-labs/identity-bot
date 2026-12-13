@@ -183,3 +183,62 @@ func TestAnUnprovenRequestLearnsNothingOfTheWitnessedLog(t *testing.T) {
 		t.Fatalf("the machine itself was answered %d %s, with the witnesses asked %d time(s)", rec.Code, rec.Body.String(), asked)
 	}
 }
+
+// Where the identity's key is on another device: a machine that waited for
+// its grant when the copy was made, was granted on the device since and then
+// removed, is removed here once what the device signed is taken up, whether
+// the request that waited here for the grant is still open or has expired.
+func TestAMachineGrantedAndRemovedSinceTheCopyIsRemovedWhereTheKeyIsElsewhere(t *testing.T) {
+	for name, expired := range map[string]bool{"the request still open": false, "the request expired": true} {
+		t.Run(name, func(t *testing.T) {
+			c := newTwoCores(t)
+			a := grantFor(5, GradeEnrolled)
+			if rec := c.requester.pairMachine(t, a); rec.Code != http.StatusOK {
+				t.Fatalf("pairing: %d %s", rec.Code, rec.Body.String())
+			}
+			earlier := t.TempDir()
+			if err := os.CopyFS(earlier, os.DirFS(c.dir)); err != nil {
+				t.Fatal(err)
+			}
+			c.signAll(t)
+			if !c.machineGranted(t, a) {
+				t.Fatal("the machine was not granted")
+			}
+			if err := c.requester.s.revokeController(a.ControllerAID); err != nil {
+				t.Fatal(err)
+			}
+			c.signAll(t)
+			c.signedAndWithdrawn(t, a.ControllerAID)
+
+			c.dir = earlier
+			old := c.openRequester(t)
+			t.Cleanup(func() { old.DataStore.Close() })
+			if g, had, _ := old.controllers().Get(a.ControllerAID); !had || g.CredentialSAID != "" {
+				t.Fatalf("the earlier copy does not hold the machine waiting for its grant, so this proves nothing: %+v", g)
+			}
+			if expired {
+				if _, err := recordDB(t, old).Exec(`UPDATE signing_requests SET expires_at = ?`,
+					time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			old.tick()
+			if g, had, _ := old.controllers().Get(a.ControllerAID); had {
+				t.Fatalf("a machine granted and removed since the copy is still listed: %+v", g)
+			}
+			creds, _ := old.DataStore.GetCredentials()
+			found := false
+			for _, cr := range creds {
+				if cr.HolderAID == a.ControllerAID {
+					found = true
+					if cr.Status != "revoked" {
+						t.Fatalf("the machine's grant is %q, not revoked", cr.Status)
+					}
+				}
+			}
+			if !found {
+				t.Fatal("the grant the device signed was not taken up")
+			}
+		})
+	}
+}

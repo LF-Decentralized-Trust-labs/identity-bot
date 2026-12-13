@@ -422,9 +422,11 @@ func (c *controllerGrants) Revoke(aid string) error {
 	return c.save(all)
 }
 
-// RevokeGrantedBy removes every machine whose grant is the credential said.
-// None is not an error, and the file is left as it is.
-func (c *controllerGrants) RevokeGrantedBy(said string) error {
+// RevokeGrantedBy removes every machine whose grant is the credential said,
+// and the machine holder where its grant still waits for a credential: said
+// was that machine's, and is revoked, so nothing it waits for stands. None is
+// not an error, and the file is left as it is.
+func (c *controllerGrants) RevokeGrantedBy(said, holder string) error {
 	if said == "" {
 		return nil
 	}
@@ -436,7 +438,7 @@ func (c *controllerGrants) RevokeGrantedBy(said string) error {
 	}
 	removed := false
 	for aid, g := range all {
-		if g.CredentialSAID == said {
+		if g.CredentialSAID == said || (g.CredentialSAID == "" && holder != "" && aid == holder) {
 			delete(all, aid)
 			removed = true
 		}
