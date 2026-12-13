@@ -1,6 +1,8 @@
 package server
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -8,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"identity-agent-core/agentmessage"
 	"identity-agent-core/atomicfile"
 	"identity-agent-core/authorisation"
 )
@@ -29,10 +32,25 @@ func (s *CoreServer) statementsUsedPath() string {
 	return filepath.Join(s.DataDir, "person_statements_used.json")
 }
 
-// rememberPersonStatement records the statement with this signature as used and
-// reports whether it already was. An error means it could not be kept, which is
-// not an answer: the statement is then refused rather than risked.
-func (s *CoreServer) rememberPersonStatement(signature string, now time.Time) (alreadyUsed bool, err error) {
+// statementUse names a statement in the record of used ones: the SHA-256 of
+// the bytes the person signed. A statement is known by what was signed and
+// never by its signature, so it is one statement however its signature is
+// written.
+func statementUse(st agentmessage.PersonStatement) string {
+	h := sha256.Sum256(st.Bytes())
+	return hex.EncodeToString(h[:])
+}
+
+// rememberPersonStatement records the statement as used and reports whether it
+// already was. An error means it could not be kept, which is not an answer:
+// the statement is then refused rather than risked.
+//
+// signature is the text the statement came with. A record written before
+// statements were known by what was signed names one by that text, so a
+// statement found under it is used too; nothing is written under it, and such
+// a record is gone once the statements in it can no longer be fresh.
+func (s *CoreServer) rememberPersonStatement(st agentmessage.PersonStatement, signature string, now time.Time) (alreadyUsed bool, err error) {
+	use := statementUse(st)
 	statementsUsedLock.Lock()
 	defer statementsUsedLock.Unlock()
 	used := map[string]time.Time{}
@@ -51,10 +69,13 @@ func (s *CoreServer) rememberPersonStatement(signature string, now time.Time) (a
 			delete(used, sig)
 		}
 	}
-	if _, seen := used[signature]; seen {
+	if _, seen := used[use]; seen {
 		return true, nil
 	}
-	used[signature] = now
+	if _, seen := used[signature]; seen && signature != "" {
+		return true, nil
+	}
+	used[use] = now
 	out, err := json.Marshal(used)
 	if err != nil {
 		return false, err

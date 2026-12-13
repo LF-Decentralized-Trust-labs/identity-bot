@@ -357,7 +357,13 @@ func (k keysSpeakingAt) VerifyAssertion(person, signer, verkey string, clientDat
 	if err != nil {
 		return true, err
 	}
-	if _, err := verifyAppleInstalledAssertion(raw, clientDataHash[:], pub, a.InstalledApp.AppleAppID); err != nil {
+	counter, err := verifyAppleInstalledAssertion(raw, clientDataHash[:], pub, a.InstalledApp.AppleAppID)
+	if err != nil {
+		return true, err
+	}
+	// The key's own counter must have risen since the last assertion accepted
+	// from it (an_apple_keys_counter_only_rises.go).
+	if err := k.s.anAppleKeysCounterRises(tp, counter); err != nil {
 		return true, err
 	}
 	return true, nil
