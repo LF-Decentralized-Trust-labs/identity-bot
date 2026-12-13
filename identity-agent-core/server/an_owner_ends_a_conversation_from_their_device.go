@@ -230,10 +230,8 @@ func (s *CoreServer) StartOwnerControlAsk(owner, conversation, kind, words, part
 // only the owner, or a controller the owner granted, may have the owner asked,
 // and the owner asked is always the one this Identity Agent answers to.
 func (s *CoreServer) startOwnerControlAskFor(r *http.Request, conversation, kind, words, parties string) (OwnerControlAsk, error) {
-	if !s.theOwnerAsks(r) {
-		if _, ok := TheControllerThatAsked(r); !ok {
-			return OwnerControlAsk{}, errors.New("only the owner, or a front end the owner authorised, may ask the owner to sign this")
-		}
+	if !s.isOwnerOrItsController(r) {
+		return OwnerControlAsk{}, errors.New("only the owner, or a front end the owner authorised, may ask the owner to sign this")
 	}
 	owner, ok := s.theOwner()
 	if !ok {
