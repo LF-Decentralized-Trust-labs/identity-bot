@@ -71,7 +71,7 @@ type CoreServer struct {
 	statementMu   sync.Mutex
 	statementAsks map[string]*statementAsk
 	// ownerControlAsks are the Asks of action 9 waiting for an owner to sign a
-	// close, reopen or limit on their own device (an_owner_ends_a_conversation_from_their_device.go).
+	// close or limit on their own device (an_owner_ends_a_conversation_from_their_device.go).
 	ownerControlMu   sync.Mutex
 	ownerControlAsks map[string]*ownerControlAsk
 	// controllerRequests are the computers that have left a signed offer here

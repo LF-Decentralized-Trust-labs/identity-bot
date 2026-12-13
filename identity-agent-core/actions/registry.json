@@ -192,8 +192,8 @@
     {
       "code": 9,
       "key": "sign_conversation_control",
-      "name": "Close, reopen or limit a conversation as its owner",
-      "summary": "An Identity Agent asks the owner its key log names to sign, on the owner's own device, a person's statement that closes, reopens or limits a conversation between AI agents (ADR-077, amendment of 2026-12-13).",
+      "name": "Close or limit a conversation as its owner",
+      "summary": "An Identity Agent asks the owner its key log names to sign, on the owner's own device, a person's statement that closes or limits a conversation between AI agents (ADR-077, amendment of 2026-12-13).",
       "who_mints": "identity_agent",
       "status": "active",
       "version": "1.0",
@@ -201,7 +201,6 @@
         "agent": { "type": "string", "required": true, "kind": "open" },
         "agent_oobi": { "type": "string", "required": true, "kind": "open" },
         "statement": { "type": "object", "required": true, "kind": "open" },
-        "salt": { "type": "string", "required": true, "kind": "open" },
         "words": { "type": "string", "required": false, "kind": "open" },
         "parties": { "type": "string", "required": false, "kind": "open" },
         "nonce": { "type": "string", "required": true, "kind": "open" },
@@ -213,7 +212,7 @@
       },
       "preview_contract": { "title": "End or change a conversation as its owner", "conveys": ["the Identity Agent", "the conversation", "what it does", "who is in it, as the Identity Agent says"] },
       "discloses": [],
-      "outcome": "The owner's device checks that the Ask was served where the Identity Agent's key log is, and that the statement is for that Identity Agent, from an owner identity this device minted for it and still signs as, by that identity's key, of kind close, reopen or limit, to nobody, and for the words shown. On approval it fills in the time, signs with that key and posts the statement, the key and the signature to the callback; the Identity Agent checks it as a person's statement of that kind and makes the entry. Declining signs nothing.",
+      "outcome": "The owner's device checks that the Ask was served where the Identity Agent's key log is, and that the statement is for that Identity Agent, from an owner identity this device minted for it and still signs as, by that identity's key, of kind close or limit, to nobody, and for the words shown. On approval it makes the salt, fills in the fingerprint and the time, signs with that key and posts the statement, the salt, the key and the signature to the callback; the Identity Agent checks it as a person's statement of that kind and makes the entry. Declining signs nothing.",
       "tiers": null,
       "ui": { "share_menu": false, "icon": "", "enabled": true, "sort_order": 0, "subtitle": "" }
     }

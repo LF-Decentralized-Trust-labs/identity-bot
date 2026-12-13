@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -91,7 +92,7 @@ func TestTheOwnerTheKeyLogNamesClosesAConversationFromTheirPhone(t *testing.T) {
 	for _, d := range pv.Details {
 		shown[d.Label] = d.Value
 	}
-	if shown["Identity Agent"] != "Riverside Bakery" || shown["Conversation"] != "c_stale" || !strings.Contains(shown["What it does"], "Close") ||
+	if shown["Identity Agent"] != "Riverside Bakery" || shown["Conversation (a reference, nothing to check)"] != "c_stale" || !strings.Contains(shown["What it does"], "Close") ||
 		shown["Who is in it, as the Identity Agent says"] != "Orchestrator and Researcher" {
 		t.Fatalf("the screen does not say what is asked: %+v", pv)
 	}
@@ -239,7 +240,8 @@ func TestAnAnswerForAnotherConversationIsRefusedAndTheRequestStaysOpen(t *testin
 	w.org.ownerControlMu.Unlock()
 	other.Conversation = "c_another"
 	other.Time = time.Now().UTC().Format(time.RFC3339)
-	js, _ := json.Marshal(map[string]any{"nonce": nonce, "statement": other, "verkey": "D-not-checked", "signature": "0Bnot"})
+	js, _ := json.Marshal(map[string]any{"nonce": nonce, "statement": other, "verkey": "D-not-checked", "signature": "0Bnot",
+		"salt": base64.RawURLEncoding.EncodeToString([]byte("sixteen-byte-salt"))})
 	rec := httptest.NewRecorder()
 	r := chi.NewRouter()
 	w.org.mountOwnerControlRoutes(r)
@@ -290,12 +292,12 @@ func TestOnlyTheOwnerOrTheirFrontEndHasTheOwnerAsked(t *testing.T) {
 	w := anOwnerControlWorldFor(t)
 	stranger := httptest.NewRequest(http.MethodPost, "/api/anything", nil)
 	stranger.RemoteAddr = "203.0.113.9:4444"
-	if _, err := w.org.startOwnerControlAskFor(stranger, "c_stale", agentmessage.PersonKindClose, "", ""); err == nil {
+	if _, err := w.org.startOwnerControlAskFor(stranger, "", "c_stale", agentmessage.PersonKindClose, "", ""); err == nil {
 		t.Fatal("somebody who is neither the owner nor a front end the owner authorised had the owner asked")
 	}
 	front := withController(httptest.NewRequest(http.MethodPost, "/api/anything", nil), ControllerGrant{ControllerAID: "EFrontEnd"})
 	w.org.EndpointService.SetOverrideURL(w.orgAt)
-	ask, err := w.org.startOwnerControlAskFor(front, "c_stale", agentmessage.PersonKindClose, "", "")
+	ask, err := w.org.startOwnerControlAskFor(front, "", "c_stale", agentmessage.PersonKindClose, "", "")
 	if err != nil {
 		t.Fatalf("a front end the owner authorised could not have the owner asked: %v", err)
 	}
@@ -330,7 +332,7 @@ func TestAWrongKeyIsRefusedAndAStatementIsUsedOnce(t *testing.T) {
 	}
 	w.org.ownerControlMu.Lock()
 	first := w.org.ownerControlAsks[ask.Session]
-	asked, nonce, salt := first.asked, first.nonce, first.salt
+	asked, nonce := first.asked, first.nonce
 	w.org.ownerControlMu.Unlock()
 
 	// Another key, naming itself as the signer: a well-formed statement that is
@@ -339,16 +341,19 @@ func TestAWrongKeyIsRefusedAndAStatementIsUsedOnce(t *testing.T) {
 	forged := asked
 	forged.Signer = iacrypto.NonTransferableAIDQB64(otherPriv.Public().(ed25519.PublicKey))
 	forged.Time = time.Now().UTC().Format(time.RFC3339)
+	salt, _ := agentmessage.NewSalt()
+	forged.Fingerprint, _ = agentmessage.Fingerprint(salt, nil)
+	salt64 := base64.RawURLEncoding.EncodeToString(salt)
 	vk, _ := iacrypto.MachineVerkeyForKey(otherPriv.Public().(ed25519.PublicKey))
 	sig, _ := iacrypto.MachineSignatureQB64(otherPriv.Public().(ed25519.PublicKey), ed25519.Sign(otherPriv, forged.Bytes()))
-	if code := w.postAnswer(t, ask.Session, map[string]any{"nonce": nonce, "statement": forged, "verkey": vk, "signature": sig}); code == http.StatusOK {
+	if code := w.postAnswer(t, ask.Session, map[string]any{"nonce": nonce, "statement": forged, "verkey": vk, "signature": sig, "salt": salt64}); code == http.StatusOK {
 		t.Fatal("a statement signed by another key was taken")
 	}
 	// The same, claiming the owner's signer: the signature does not hold.
 	claimed := asked
-	claimed.Time = forged.Time
+	claimed.Time, claimed.Fingerprint = forged.Time, forged.Fingerprint
 	sig2, _ := iacrypto.MachineSignatureQB64(otherPriv.Public().(ed25519.PublicKey), ed25519.Sign(otherPriv, claimed.Bytes()))
-	if code := w.postAnswer(t, ask.Session, map[string]any{"nonce": nonce, "statement": claimed, "verkey": vk, "signature": sig2}); code == http.StatusOK {
+	if code := w.postAnswer(t, ask.Session, map[string]any{"nonce": nonce, "statement": claimed, "verkey": vk, "signature": sig2, "salt": salt64}); code == http.StatusOK {
 		t.Fatal("a statement naming the owner's key, signed by another, was taken")
 	}
 
@@ -369,10 +374,10 @@ func TestAWrongKeyIsRefusedAndAStatementIsUsedOnce(t *testing.T) {
 	w.org.ownerControlMu.Lock()
 	w.org.ownerControlAsks[second.Session].asked = asked
 	w.org.ownerControlAsks[second.Session].nonce = nonce
-	w.org.ownerControlAsks[second.Session].salt = salt
 	w.org.ownerControlMu.Unlock()
 	p := got.Control.Proof
-	if code := w.postAnswer(t, second.Session, map[string]any{"nonce": nonce, "statement": p.Statement, "verkey": p.Verkey, "signature": p.Signature}); code == http.StatusOK {
+	if code := w.postAnswer(t, second.Session, map[string]any{"nonce": nonce, "statement": p.Statement, "verkey": p.Verkey, "signature": p.Signature,
+		"salt": base64.RawURLEncoding.EncodeToString(got.Control.Salt)}); code == http.StatusOK {
 		t.Fatal("a statement already used was taken again")
 	}
 	if r, _ := w.org.OwnerControlAskResultFor(second.Session, second.Collector); !strings.Contains(r.LastRefusal, "already used") {
@@ -398,5 +403,27 @@ func TestAnAskNotSignedByTheIdentityAgentItNamesIsRefused(t *testing.T) {
 	if _, err := w.phone.readConversationControl(AskContext{Base: w.orgAt, Token: ask.Session,
 		AskBytes: edited, T: ActionSignConversationControl}); err == nil || !strings.Contains(err.Error(), "not signed by the Identity Agent") {
 		t.Fatalf("an Ask signed by another key was taken: %v", err)
+	}
+}
+
+// A close is not taken back by the owner here: reopen is not an owner's to
+// sign by this Ask, on either side.
+func TestReopenIsNotAskedOfTheOwner(t *testing.T) {
+	w := anOwnerControlWorldFor(t)
+	if _, err := w.org.StartOwnerControlAsk(w.owner, "c_stale", agentmessage.PersonKindReopen, "", "", w.orgAt); err == nil {
+		t.Fatal("the owner was asked to reopen a conversation")
+	}
+	ask, err := w.org.StartOwnerControlAsk(w.owner, "c_stale", agentmessage.PersonKindClose, "", "", w.orgAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := w.org.ownerControlAskBytes(ask.Session)
+	var m map[string]any
+	_ = json.Unmarshal(raw, &m)
+	m["statement"].(map[string]any)["kind"] = agentmessage.PersonKindReopen
+	edited, _ := json.Marshal(m)
+	if _, err := w.phone.readConversationControl(AskContext{Base: w.orgAt, Token: ask.Session,
+		AskBytes: edited, T: ActionSignConversationControl}); err == nil {
+		t.Fatal("the phone offered to sign a reopen")
 	}
 }

@@ -1,7 +1,7 @@
 package server
 
 // t = 9 -> sign_conversation_control. The OWNER's half of "an owner the key
-// log names closes, reopens or limits a conversation from their own device"
+// log names closes or limits a conversation from their own device"
 // (ADR-077, amendment of 2026-12-13, decisions 4 and 5);
 // an_owner_ends_a_conversation_from_their_device.go is the Identity Agent's.
 //
@@ -90,9 +90,9 @@ func (s *CoreServer) readConversationControl(ctx AskContext) (conversationContro
 		return conversationControlChecked{}, errors.New("the statement is for another request than this one")
 	}
 	switch st.Kind {
-	case agentmessage.PersonKindClose, agentmessage.PersonKindReopen, agentmessage.PersonKindLimit:
+	case agentmessage.PersonKindClose, agentmessage.PersonKindLimit:
 	default:
-		return conversationControlChecked{}, errors.New("an owner is asked here only to close, reopen or limit a conversation")
+		return conversationControlChecked{}, errors.New("an owner is asked here only to close a conversation or limit it")
 	}
 	if st.To != "" || st.InReplyTo != "" || st.RangeFirst != "" || st.RangeLast != "" || st.Audience != "" {
 		return conversationControlChecked{}, fmt.Errorf("a %s is to nobody and answers nothing", st.Kind)
@@ -106,9 +106,10 @@ func (s *CoreServer) readConversationControl(ctx AskContext) (conversationContro
 	} else if p.Words != "" {
 		return conversationControlChecked{}, fmt.Errorf("a %s carries no words", st.Kind)
 	}
-	salt, err := base64.RawURLEncoding.Strict().DecodeString(p.Salt)
-	if err != nil {
-		return conversationControlChecked{}, errors.New("the salt of the statement's fingerprint cannot be read")
+	// The device makes the salt (Execute), so the Ask carries none and the
+	// statement asked has no fingerprint yet.
+	if p.Salt != "" || st.Fingerprint != "" {
+		return conversationControlChecked{}, errors.New("the salt of a person's statement is made by the person's own device")
 	}
 	if len(p.Parties) > maxPartiesLine || strings.ContainsAny(p.Parties, "\r\n") || shownAudience(orNone(p.Parties)) != nil {
 		return conversationControlChecked{}, errors.New("what the request says of the conversation cannot be shown as it is")
@@ -130,14 +131,16 @@ func (s *CoreServer) readConversationControl(ctx AskContext) (conversationContro
 	if err != nil || st.Signer != iacrypto.NonTransferableAIDQB64(raw) {
 		return conversationControlChecked{}, errors.New("the statement names another key than the owner identity's")
 	}
-	// The fingerprint is of exactly the words shown: none for a close or a
-	// reopen, the new limit for a limit.
-	if err := agentmessage.CheckFingerprint(st.FingerprintVersion, salt, words, st.Fingerprint, false); err != nil {
-		return conversationControlChecked{}, errors.New("the statement is for other words than the ones shown")
-	}
 	// Well formed once its time is filled in.
 	probe := st
 	probe.Time = time.Now().UTC().Format(time.RFC3339)
+	probeSalt, err := agentmessage.NewSalt()
+	if err != nil {
+		return conversationControlChecked{}, err
+	}
+	if probe.Fingerprint, err = agentmessage.Fingerprint(probeSalt, words); err != nil {
+		return conversationControlChecked{}, err
+	}
 	if err := probe.Check(); err != nil {
 		return conversationControlChecked{}, err
 	}
@@ -149,8 +152,6 @@ func whatItDoes(kind, words string) string {
 	switch kind {
 	case agentmessage.PersonKindClose:
 		return "Close this conversation. Every ask still unanswered in it ends."
-	case agentmessage.PersonKindReopen:
-		return "Take back the close of this conversation."
 	}
 	return "Raise this conversation's turn limit to " + words + "."
 }
@@ -169,7 +170,7 @@ func (conversationControlAsk) Preview(s *CoreServer, ctx AskContext) (GenericPre
 	}
 	details := []PreviewDetail{
 		{Label: "Identity Agent", Value: name},
-		{Label: "Conversation", Value: st.Conversation},
+		{Label: "Conversation (a reference, nothing to check)", Value: st.Conversation},
 		{Label: "What it does", Value: whatItDoes(st.Kind, string(c.words))},
 	}
 	if c.p.Parties != "" {
@@ -209,6 +210,13 @@ func (conversationControlAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecis
 	pub := priv.Public().(ed25519.PublicKey)
 	st := c.p.Statement
 	st.Time = time.Now().UTC().Format(time.RFC3339)
+	salt, err := agentmessage.NewSalt()
+	if err != nil {
+		return nil, err
+	}
+	if st.Fingerprint, err = agentmessage.Fingerprint(salt, c.words); err != nil {
+		return nil, err
+	}
 	if err := st.Check(); err != nil {
 		return nil, err
 	}
@@ -228,7 +236,8 @@ func (conversationControlAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecis
 	if !bytes.Equal(pub, mustKey(verkey)) {
 		return nil, errors.New("the key changed while signing")
 	}
-	answer := map[string]interface{}{"nonce": c.p.Nonce, "statement": st, "verkey": verkey, "signature": sig}
+	answer := map[string]interface{}{"nonce": c.p.Nonce, "statement": st, "verkey": verkey, "signature": sig,
+		"salt": base64.RawURLEncoding.EncodeToString(salt)}
 	if err := s.postStatementAnswer(callback, answer); err != nil {
 		return nil, err
 	}

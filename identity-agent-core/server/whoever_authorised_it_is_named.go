@@ -868,8 +868,9 @@ func (h *selfOwnedHolder) KeySpeaksFor(person, signer, verkey string) bool {
 	return signer == iacrypto.NonTransferableAIDQB64(raw)
 }
 
-// namedOwnerRoster admits, for a person's close, reopen or limit, an owner the
-// identity's key log names (or the owner sealed at provisioning where it names
+// namedOwnerRoster admits, for a person's close or limit given only as the
+// answer to Ask action 9 and never on a route, an owner the identity's key log
+// names (or the owner sealed at provisioning where it names
 // none), by the key this Identity Agent obeys for that owner's signatures and
 // no other (ADR-077, amendment of 2026-12-13, decision 1). The key is read
 // afresh for each check, so a rotation the owner's log shows is followed, as it

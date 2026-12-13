@@ -266,10 +266,11 @@ type Host interface {
 	// such as an AI agent. The key stays in the core.
 	SignerForAsset(aid string) (KeySigner, error)
 	// StartOwnerControlAsk asks the owner this Identity Agent's key log names
-	// to close, reopen or limit a conversation on their own device (Ask action
-	// 9). r must be the owner's request or a controller's: no one else may
-	// have the owner asked.
-	StartOwnerControlAsk(r *http.Request, conversation, kind, words, parties string) (server.OwnerControlAsk, error)
+	// to close or limit a conversation on their own device (Ask action 9).
+	// owner names which owner where the log names more than one, and may be
+	// empty where it names one. r must be the owner's request or a
+	// controller's: no one else may have the owner asked.
+	StartOwnerControlAsk(r *http.Request, owner, conversation, kind, words, parties string) (server.OwnerControlAsk, error)
 	// LogSigner signs as the identity that signs the governance log, and
 	// gives the public half of its next key and its record. The key stays
 	// in the core.

@@ -1,6 +1,6 @@
 package server
 
-// The Identity Agent's half of "an owner the key log names closes, reopens or
+// The Identity Agent's half of "an owner the key log names closes or
 // limits a conversation from their own device" (ADR-077, amendment of
 // 2026-12-13): it makes Ask action 9, takes the owner's signed statement at its
 // callback, checks it as it checks any person's statement of that kind, and
@@ -11,7 +11,7 @@ package server
 // asked, field for field but its time, signed within the clock skew by the key
 // this Identity Agent obeys for that owner, for these words, and never used
 // before. The entry it becomes is made by whoever keeps the conversation, from
-// the statement handed back, exactly as for one carried on the close, reopen or
+// the statement handed back, exactly as for one carried on the close or
 // limit route.
 
 import (
@@ -59,7 +59,6 @@ type ownerControlAsk struct {
 	nonce     string
 	asked     agentmessage.PersonStatement // every field but Time
 	words     []byte
-	salt      []byte
 	expires   time.Time
 	collector [32]byte
 
@@ -109,7 +108,7 @@ type OwnerControlAskResult struct {
 }
 
 // StartOwnerControlAsk makes an Ask of action 9: the owner named by owner is
-// asked to sign a person's statement of kind (close, reopen or limit) over
+// asked to sign a person's statement of kind (close or limit) over
 // conversation, with words (empty but for a limit, where they are the new
 // limit). parties is the asker's own one-line description, shown as its word.
 //
@@ -118,7 +117,7 @@ type OwnerControlAskResult struct {
 // code in this process.
 func (s *CoreServer) StartOwnerControlAsk(owner, conversation, kind, words, parties, publicURL string) (OwnerControlAsk, error) {
 	switch kind {
-	case agentmessage.PersonKindClose, agentmessage.PersonKindReopen:
+	case agentmessage.PersonKindClose:
 		if words != "" {
 			return OwnerControlAsk{}, fmt.Errorf("a %s carries no words", kind)
 		}
@@ -127,7 +126,7 @@ func (s *CoreServer) StartOwnerControlAsk(owner, conversation, kind, words, part
 			return OwnerControlAsk{}, err
 		}
 	default:
-		return OwnerControlAsk{}, errors.New("an owner signs a close, a reopen or a limit of a conversation")
+		return OwnerControlAsk{}, errors.New("an owner is asked here to close a conversation or limit it; a close is not taken back")
 	}
 	if conversation == "" || strings.ContainsAny(conversation, "\r\n") {
 		return OwnerControlAsk{}, errors.New("name the conversation")
@@ -146,14 +145,6 @@ func (s *CoreServer) StartOwnerControlAsk(owner, conversation, kind, words, part
 	if !ok {
 		return OwnerControlAsk{}, errors.New("that is not an owner this Identity Agent's key log names, with a key it can check")
 	}
-	salt, err := agentmessage.NewSalt()
-	if err != nil {
-		return OwnerControlAsk{}, err
-	}
-	fp, err := agentmessage.Fingerprint(salt, []byte(words))
-	if err != nil {
-		return OwnerControlAsk{}, err
-	}
 	nonceB, sessB, secB, idB := make([]byte, 32), make([]byte, 16), make([]byte, 32), make([]byte, 12)
 	for _, b := range [][]byte{nonceB, sessB, secB, idB} {
 		if _, err := rand.Read(b); err != nil {
@@ -164,7 +155,7 @@ func (s *CoreServer) StartOwnerControlAsk(owner, conversation, kind, words, part
 	asked := agentmessage.PersonStatement{
 		Agent: agent, Conversation: conversation, MessageID: "m_" + base64.RawURLEncoding.EncodeToString(idB),
 		Kind: kind, From: owner, Signer: iacrypto.NonTransferableAIDQB64(raw), Nonce: nonce,
-		FingerprintVersion: agentmessage.FingerprintV1, Fingerprint: fp,
+		FingerprintVersion: agentmessage.FingerprintV1,
 	}
 	// Signed with this Identity Agent's own key in force, the key its log at
 	// agent_oobi names, so the owner's device knows the Ask is that Identity
@@ -184,10 +175,8 @@ func (s *CoreServer) StartOwnerControlAsk(owner, conversation, kind, words, part
 		"nonce": nonce, "dt": now.Format(time.RFC3339), "expiry": now.Add(ownerControlAskWindow).Format(time.RFC3339),
 		"session_token": token,
 	}
-	// The salt goes with every kind, so the owner's device checks the
-	// fingerprint itself: of no words for a close or a reopen, of the new limit
-	// for a limit.
-	ask["salt"] = base64.RawURLEncoding.EncodeToString(salt)
+	// No salt: the owner's device makes it fresh, as the signer of a person's
+	// statement does, and returns it with the signature.
 	if kind == agentmessage.PersonKindLimit {
 		ask["words"] = words
 	}
@@ -204,7 +193,7 @@ func (s *CoreServer) StartOwnerControlAsk(owner, conversation, kind, words, part
 		return OwnerControlAsk{}, err
 	}
 	secret := base64.RawURLEncoding.EncodeToString(secB)
-	rec := &ownerControlAsk{askBytes: signed, nonce: nonce, asked: asked, words: []byte(words), salt: salt,
+	rec := &ownerControlAsk{askBytes: signed, nonce: nonce, asked: asked, words: []byte(words),
 		expires: now.Add(ownerControlAskWindow), collector: sha256.Sum256([]byte(secret))}
 	s.ownerControlMu.Lock()
 	defer s.ownerControlMu.Unlock()
@@ -229,13 +218,18 @@ func (s *CoreServer) StartOwnerControlAsk(owner, conversation, kind, words, part
 // startOwnerControlAskFor is StartOwnerControlAsk for a request (decision 7):
 // only the owner, or a controller the owner granted, may have the owner asked,
 // and the owner asked is always the one this Identity Agent answers to.
-func (s *CoreServer) startOwnerControlAskFor(r *http.Request, conversation, kind, words, parties string) (OwnerControlAsk, error) {
+func (s *CoreServer) startOwnerControlAskFor(r *http.Request, owner, conversation, kind, words, parties string) (OwnerControlAsk, error) {
 	if !s.isOwnerOrItsController(r) {
 		return OwnerControlAsk{}, errors.New("only the owner, or a front end the owner authorised, may ask the owner to sign this")
 	}
-	owner, ok := s.theOwner()
-	if !ok {
-		return OwnerControlAsk{}, errors.New("this Identity Agent names no owner apart from itself")
+	// Which owner, where the log names more than one; the one owner otherwise.
+	// namedOwnersKey refuses anybody the log does not name.
+	if owner == "" {
+		named, ok := s.theOwner()
+		if !ok {
+			return OwnerControlAsk{}, errors.New("name the owner to ask: this Identity Agent names more than one, or none apart from itself")
+		}
+		owner = named
 	}
 	publicURL := ""
 	if s.EndpointService != nil {
@@ -306,6 +300,7 @@ type ownerControlAnswer struct {
 	Statement *agentmessage.PersonStatement `json:"statement"`
 	Verkey    string                        `json:"verkey"`
 	Signature string                        `json:"signature"`
+	Salt      string                        `json:"salt"`
 }
 
 // handleOwnerControlCallback takes the owner's device's answer. One that does
@@ -339,7 +334,7 @@ func (s *CoreServer) handleOwnerControlCallback(w http.ResponseWriter, r *http.R
 		http.Error(w, "this request is no longer open", http.StatusGone)
 		return
 	}
-	nonce, asked, words, salt := a.nonce, a.asked, a.words, a.salt
+	nonce, asked, words := a.nonce, a.asked, a.words
 	s.ownerControlMu.Unlock()
 
 	if subtle.ConstantTimeCompare([]byte(in.Nonce), []byte(nonce)) != 1 {
@@ -353,7 +348,7 @@ func (s *CoreServer) handleOwnerControlCallback(w http.ResponseWriter, r *http.R
 		jsonreply.Write(w, http.StatusOK, map[string]bool{"ok": true})
 		return
 	}
-	proof, err := s.checkOwnerControlAnswer(asked, words, salt, in)
+	proof, salt, err := s.checkOwnerControlAnswer(asked, words, in)
 	if err != nil {
 		s.ownerControlMu.Lock()
 		a.lastRefusal = err.Error()
@@ -380,34 +375,40 @@ func (s *CoreServer) handleOwnerControlCallback(w http.ResponseWriter, r *http.R
 }
 
 // checkOwnerControlAnswer says why an answer is not the owner's statement of
-// what was asked (decision 6), and spends the statement when it is.
-func (s *CoreServer) checkOwnerControlAnswer(asked agentmessage.PersonStatement, words, salt []byte, in ownerControlAnswer) (agentmessage.PersonProof, error) {
+// what was asked (decision 6), and spends the statement when it is. It gives
+// back the salt the owner's device made.
+func (s *CoreServer) checkOwnerControlAnswer(asked agentmessage.PersonStatement, words []byte, in ownerControlAnswer) (agentmessage.PersonProof, []byte, error) {
+	no := func(err error) (agentmessage.PersonProof, []byte, error) { return agentmessage.PersonProof{}, nil, err }
 	if in.Statement == nil || in.Verkey == "" || in.Signature == "" {
-		return agentmessage.PersonProof{}, errors.New("the answer carries no signed statement")
+		return no(errors.New("the answer carries no signed statement"))
+	}
+	salt, err := base64.RawURLEncoding.Strict().DecodeString(in.Salt)
+	if err != nil || len(salt) == 0 {
+		return no(errors.New("the answer carries no salt for its fingerprint"))
 	}
 	st := *in.Statement
-	signedAt := st.Time
-	st.Time = ""
+	signedAt, fp := st.Time, st.Fingerprint
+	st.Time, st.Fingerprint = "", ""
 	if st != asked {
-		return agentmessage.PersonProof{}, errors.New("the statement is not the one asked")
+		return no(errors.New("the statement is not the one asked"))
 	}
-	st.Time = signedAt
+	st.Time, st.Fingerprint = signedAt, fp
 	if err := trail.CheckAuthor(trail.Write{Statement: st, Verkey: in.Verkey, Signature: in.Signature},
 		s.thisIdentityAgentsIdentifier(), namedOwnerRoster{s: s}); err != nil {
-		return agentmessage.PersonProof{}, fmt.Errorf("the statement does not hold: %w", err)
+		return no(fmt.Errorf("the statement does not hold: %w", err))
 	}
 	if err := trail.CheckFresh(st, time.Now()); err != nil {
-		return agentmessage.PersonProof{}, fmt.Errorf("the statement does not hold: %w", err)
+		return no(fmt.Errorf("the statement does not hold: %w", err))
 	}
 	if err := agentmessage.CheckFingerprint(st.FingerprintVersion, salt, words, st.Fingerprint, false); err != nil {
-		return agentmessage.PersonProof{}, fmt.Errorf("the statement is for other words: %w", err)
+		return no(fmt.Errorf("the statement is for other words: %w", err))
 	}
 	if used, err := s.rememberPersonStatement(in.Signature, time.Now().UTC()); err != nil {
-		return agentmessage.PersonProof{}, err
+		return no(err)
 	} else if used {
-		return agentmessage.PersonProof{}, errors.New("this statement was already used")
+		return no(errors.New("this statement was already used"))
 	}
-	return agentmessage.PersonProof{Statement: st, Verkey: in.Verkey, Signature: in.Signature}, nil
+	return agentmessage.PersonProof{Statement: st, Verkey: in.Verkey, Signature: in.Signature}, salt, nil
 }
 
 func (s *CoreServer) mountOwnerControlRoutes(r chi.Router) {
