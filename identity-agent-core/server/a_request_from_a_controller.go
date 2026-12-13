@@ -270,6 +270,23 @@ func (s *CoreServer) theControllerBehindIf(
 			"this request was not signed by the machine it claims to be from")
 	}
 
+	// Proved to be this machine, so now held to the key log as the identity's
+	// witnesses hold it. After the signature so that only the machine itself
+	// learns why, and so nobody unproven makes this Identity Agent ask its
+	// witnesses anything. Bringing the log level can remove this very machine,
+	// so its grant is read again and is the one carried forward.
+	if err := s.theLogKeptHereIsLevel(); err != nil {
+		return none, unmeasured, err
+	}
+	grant, live, err = s.controllers().Live(aid, now)
+	if err != nil {
+		return none, unmeasured, fmt.Errorf(
+			"which machines may act for this identity could not be read, so none were admitted: %w", err)
+	}
+	if !live {
+		return none, unmeasured, s.whyThisMachineWasNotAdmitted(r, aid, sig, stamp, now)
+	}
+
 	// Verified, so spent NOW -- before any of the body is read, for the reasons
 	// given where the owner path does the same: a mismatched body burns the
 	// signature, so a captured request cannot be resent to make the agent read

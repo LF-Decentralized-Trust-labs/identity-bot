@@ -3,6 +3,7 @@
 **Status:** Accepted, amended by ADR-050 and ADR-061
 **Date:** 2026-10-18
 **Amended by:** ADR-050 (One check for a controller's actions and an AI agent's capability calls, 2026-10-26), ADR-061 (Every key event is signed before it is added, 2026-10-31)
+**Amended:** 2026-12-13 — A machine is admitted only once the key log kept here holds what the identity's witnesses hold (see the paragraph before "Consequences")
 **Amended:** 2026-11-08 — A delegated identity is approved by the device that holds the key, and events written without it after the upgrade may be discarded where no witness can have seen them; an event marked unsigned at the upgrade is never discarded, only signed in place (see the two paragraphs before "What a Controller Grant shows")
 **Relates to:** ADR-042 (How an agent is reached, and who may manage it), ADR-038 (Who claims a machine is not who owns what it founds), ADR-027 (Hardware-gated signing-key custody)
 
@@ -217,6 +218,58 @@ as authorised and as whom, in a log anybody can check. It is issued on the word 
 device that paired the machine, so an Identity Agent whose operator controls it could issue
 one to a key of its own. What cannot be made up afterwards is the machine's own signature
 over each request, which every credential issued on it carries (ADR-045).
+
+*Amended 2026-12-13.* **A machine is admitted only on the key log the identity's witnesses
+hold.** The revocation of a machine's Controller Grant is an event in the identity's
+registry, anchored by an interaction in its key log, which its witnesses receipt. That is
+the record that the machine was removed. The file of machines and this Identity Agent's own
+record of the credential are copies of that answer on its disk, and a disk can hold an
+earlier state than the key log has reached, as when a snapshot of it is put back. So,
+before a machine's request is admitted:
+
+- The key log kept here must hold everything the identity's witnesses hold of it. Once
+  after each start, on the first request a machine proves it signed, the Identity Agent
+  reads what its witnesses hold beyond its own log, as a restore reads it (ADR-061 sections
+  9 and 10). Interactions beyond are verified after the log kept here and taken up as an
+  interaction signed on another device is: appended at the next place, as published and
+  signed.
+- Taking up an interaction without what it anchors, here or from the device that holds the
+  key, records every credential on record that it anchors a later event of than its
+  issuance as revoked, and removes from the file a machine whose grant that was, and the
+  machine a revoked Controller Grant names where its row still waits for a grant. That
+  includes a machine granted again since (which revokes its earlier grant): it acts again
+  once the owner grants it.
+- No machine is admitted where the witnesses cannot be read or too few answer, where what
+  they hold conflicts with the log kept here, where an event signed on the device that
+  holds the key cannot be taken up, or where the witnesses hold an establishment event
+  the log kept here does not. The machine is told which, and the witnesses are asked again
+  after 30 seconds. A log behind a rotation is put right by a restore; a machine its
+  owners have replaced stays so.
+- What an admitted machine's request may authorise is the check already made of every
+  request (ADR-050): its Controller Grant must be in force in the registry kept here,
+  which the steps above have brought up to date. A row put back in the file after its
+  grant was revoked authorises nothing.
+
+A request nobody has proved they signed does not cause the witnesses to be asked and is
+told nothing of the result.
+
+Limits. This holds for what the key log anchors and the witnesses hold. A revocation they
+have not yet receipted is not known to an earlier copy of the disk (a known fix, not
+built: tell the owner when the removal has been receipted, and until then that it has
+not). The revocation event itself is not fetched with the interaction that anchors it, so
+the credential is recorded as revoked here but its transaction log here stops at its
+issuance, and it is listed among the anchors not held (a known fix, not built: read the
+event from the witnesses, which hold it). An identity that names no witnesses has no
+record of its key log outside its own machine, so nothing here applies to it (accepted by
+design: witnesses are what give a key log a second holder). An Identity Agent that starts
+where it cannot reach its witnesses admits no machine until it can (accepted by design:
+the other answer is to admit on a log that may be out of date). An interaction is taken
+up with one signature, that of the key this Identity Agent's record names for the
+identity: one published with more is kept with that one, and one whose first signature is
+another key's is not taken up, so no machine is admitted (a known fix, not built: take up
+every published signature). Only the admission of a
+machine is held to this check (a known fix, not built: hold every record that decides
+access to the witnessed log the same way).
 
 ## Consequences
 
