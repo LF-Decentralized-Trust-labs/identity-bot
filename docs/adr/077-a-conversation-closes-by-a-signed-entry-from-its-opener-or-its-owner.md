@@ -74,7 +74,7 @@ This matters most when the opener cannot close. An AI agent's ask can stay unans
    The Ask is served at a pointer the owner opens by scanning a code or following a link, on the device that holds the owner identity. A computer that shows the code is not that device, and the owner scans it with their phone. Nobody reads out, types or compares a code, number or key to complete it. The person only decides, as with every Ask.
 
 5. **What the owner's device checks before it shows anything.** It refuses the Ask unless every one of these holds:
-   - the Ask was served from the host that serves `agent_oobi`, and `agent_oobi` ends in `agent`;
+   - `agent_oobi` is the address the Ask was served under, path included, followed by `/public/oobi/` and `agent`;
    - `signer_oobi` is `agent_oobi`, and the Ask's signature checks against the key that `agent`'s verified key log puts in force;
    - the Ask has not expired;
    - `statement.agent` is `agent`, and `statement.nonce` is `nonce`;
@@ -101,7 +101,7 @@ This matters most when the opener cannot close. An AI agent's ask can stay unans
 - An owner whose device is lost cannot sign. Recovering that owner's identity is the way back, and until then the conversation stays open.
 - An owner the log names but whose identity this device did not mint for the Identity Agent, such as a person's own identity named directly, cannot answer this Ask. Only an owner identity the device minted and anchored is offered.
 - An owner sealed at provisioning, for an Identity Agent whose log names no owner, is accepted by the Identity Agent. But the device signs only with an owner identity whose record says it anchors that Identity Agent. A device that keeps no such record for a sealed owner cannot answer yet.
-- An owner whose identity rotated after the Identity Agent last verified their log is refused, until the Identity Agent holds the newer log. The answer does not carry the owner's log.
+- The Identity Agent checks the owner's key against the owner's log as it last verified it. The answer does not carry the owner's log. So after a rotation it has not yet seen, the owner's new key is refused and the retired key is still accepted, until it holds the newer log.
 - An owner whose signing threshold needs more than one key is not supported.
 - Making the Ask needs the Identity Agent's own identity key on the machine it runs on. An Identity Agent that cannot sign as its identity there cannot ask its owner this way.
 - Pause and resume, and the forms ADR-086 gives a close and a limit, wait for ADR-086 and a new version of this action.
