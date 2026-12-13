@@ -335,6 +335,9 @@ type CoreServer struct {
 	// copyKeeper writes a new copy on this device when the newest is behind
 	// what a copy must hold (a_copy_is_made_when_what_it_must_hold_changes.go).
 	copyKeeper theCopyKeeper
+	// level is whether the key log kept here holds what its witnesses hold
+	// (a_machine_is_admitted_only_on_the_witnessed_log.go).
+	level levelWithWitnesses
 	// witnessedBeyondFor, when set, stands in for reading what the
 	// identity's witnesses hold beyond the log kept here (witnessedBeyond).
 	witnessedBeyondFor func(aid string, held []store.EventRecord) ([]map[string]interface{}, error)

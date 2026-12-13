@@ -129,32 +129,12 @@ func (s *CoreServer) stopSigningWhereTheLogDoesNotListThisMachine() (bool, error
 		return false, nil
 	}
 
-	in := drivers.ValidateKELInput{AID: identity.AID}
-	for _, ev := range held {
-		raw, err := base64.StdEncoding.DecodeString(ev.RawBytesB64)
-		if err != nil {
-			return false, fmt.Errorf("the key log kept here holds an unreadable event at %d", ev.SequenceNumber)
-		}
-		in.RawEvents = append(in.RawEvents, raw)
-		in.Signatures = append(in.Signatures, ev.ControllerSignatures())
-	}
-	for _, rec := range beyond {
-		raw, err := base64.StdEncoding.DecodeString(fmt.Sprint(rec["raw_bytes_b64"]))
-		if err != nil {
-			return false, fmt.Errorf("the witnessed log holds an unreadable event")
-		}
-		in.RawEvents = append(in.RawEvents, raw)
-		in.Signatures = append(in.Signatures, drivers.RecordSignatures(rec))
-	}
-	res, err := drivers.ValidateKELFromBytes(in)
+	raws, err := verifiedAfter(identity.AID, held, beyond)
 	if err != nil {
 		return false, err
 	}
-	if !res.KelVerified {
-		return false, fmt.Errorf("the witnessed log beyond the one kept here does not verify: %v", res.ValidationErrors)
-	}
 
-	raw := in.RawEvents[len(held)+newest]
+	raw := raws[len(held)+newest]
 	var ev struct {
 		S string   `json:"s"`
 		D string   `json:"d"`

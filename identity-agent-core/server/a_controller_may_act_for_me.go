@@ -422,6 +422,31 @@ func (c *controllerGrants) Revoke(aid string) error {
 	return c.save(all)
 }
 
+// RevokeGrantedBy removes every machine whose grant is the credential said.
+// None is not an error, and the file is left as it is.
+func (c *controllerGrants) RevokeGrantedBy(said string) error {
+	if said == "" {
+		return nil
+	}
+	grantsLock.Lock()
+	defer grantsLock.Unlock()
+	all, err := c.load()
+	if err != nil {
+		return err
+	}
+	removed := false
+	for aid, g := range all {
+		if g.CredentialSAID == said {
+			delete(all, aid)
+			removed = true
+		}
+	}
+	if !removed {
+		return nil
+	}
+	return c.save(all)
+}
+
 // SetCredential records the credential issued for a machine's grant.
 func (c *controllerGrants) SetCredential(aid, said string) error {
 	grantsLock.Lock()
