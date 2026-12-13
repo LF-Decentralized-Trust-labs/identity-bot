@@ -375,6 +375,43 @@ func TestAnInviteTheOrganisationDidNotSignIsAnsweredOnlyByAnOwnerItsLogNames(t *
 	}
 }
 
+// The log an owner is named in is the log acted on: where the organisation's
+// log names this device's owner identity when the invite is checked and no
+// longer when it is used, nothing is agreed to, made or sent.
+func TestAnOwnerIsNamedInTheVeryLogThatIsActedOn(t *testing.T) {
+	body := map[string]string{}
+	inviter := captureRedeem(t, &body)
+	defer inviter.Close()
+	device := adoptingOwner(t)
+	if err := device.initLoginHandler(); err != nil {
+		t.Skipf("login engine unavailable: %v", err)
+	}
+	standInForTheOrganisationsLog(t, device)
+	namesNobody := device.organisationsEvents
+	owner, _, err := device.mintAnIdentityToClaimAMachineWith(machineKindOrganisation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads := 0
+	device.organisationsEvents = func(aid, oobi string) ([]*keri.Event, error) {
+		if reads++; reads == 1 {
+			return []*keri.Event{aFoundingNaming(t, owner)}, nil
+		}
+		return namesNobody(aid, oobi)
+	}
+	p := signerPayload{OrgName: "Test Organisation", OrgAID: "EORG", SiteAID: "EORG", InviteToken: "tok"}.asItsOrganisationSignsAt(inviter.URL)
+	p.SignerOOBI = inviter.URL + "/public/oobi/ESOMEBODYELSE"
+	ask, _ := json.Marshal(p)
+	before := ownerIdentitiesOn(t, device)
+	if _, err := (addSignerAsk{}).Execute(device, AskContext{Base: inviter.URL, Token: "tok", AskBytes: ask, T: 4},
+		ScanDecision{Approved: true}); err == nil {
+		t.Fatal("an invite was answered from a log that no longer names this device's owner identity")
+	}
+	if reads < 2 || len(body) != 0 || ownerIdentitiesOn(t, device) != before {
+		t.Fatalf("after %d reads of the log, a redeem was sent or an identity made: %v", reads, body)
+	}
+}
+
 // aFoundingNaming is an organisation's founding event that names owner as its
 // owner.
 func aFoundingNaming(t *testing.T, owner string) *keri.Event {

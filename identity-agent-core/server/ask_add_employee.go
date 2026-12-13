@@ -31,7 +31,6 @@ type addEmployeePayload struct {
 	SiteOOBI    string `json:"site_oobi"`
 	Role        string `json:"role"`
 	InviteToken string `json:"invite_token"`
-	SignerOOBI  string `json:"signer_oobi"`
 }
 
 func (addEmployeeAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, error) {
@@ -40,7 +39,7 @@ func (addEmployeeAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, er
 		return GenericPreview{}, fmt.Errorf("add-employee Ask missing invite_token")
 	}
 	// Nothing is shown in an organisation's name that its own key did not ask.
-	if err := anEmploymentInviteIsTheOrganisations(p, ctx.Base); err != nil {
+	if err := anEmploymentInviteIsTheOrganisations(p, ctx.AskBytes, ctx.Base); err != nil {
 		return GenericPreview{}, err
 	}
 	org := p.OrgName
@@ -81,7 +80,7 @@ func (addEmployeeAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (ma
 	}
 	// Checked again here, before an identifier is made for the organisation
 	// or anything about the person is sent.
-	if err := anEmploymentInviteIsTheOrganisations(p, ctx.Base); err != nil {
+	if err := anEmploymentInviteIsTheOrganisations(p, ctx.AskBytes, ctx.Base); err != nil {
 		return nil, err
 	}
 	if s.loginHandler == nil {
@@ -164,8 +163,8 @@ func (addEmployeeAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (ma
 // the organisation it names did not sign, or that was served from another
 // place than that organisation's address
 // (an_invite_is_signed_by_the_organisation_it_names.go).
-func anEmploymentInviteIsTheOrganisations(p addEmployeePayload, base string) error {
-	if err := theOrganisationSignedIt(p.OrgAID, p.OrgOOBI, p.SignerOOBI); err != nil {
+func anEmploymentInviteIsTheOrganisations(p addEmployeePayload, askBytes []byte, base string) error {
+	if err := theOrganisationSignedIt(p.OrgAID, p.OrgOOBI, theSignerAddressVerified(askBytes)); err != nil {
 		return err
 	}
 	return theRedeemGoesWhereTheOrganisationIs(base, p.OrgOOBI)

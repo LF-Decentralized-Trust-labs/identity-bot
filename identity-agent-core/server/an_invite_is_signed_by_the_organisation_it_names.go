@@ -54,6 +54,13 @@ func theOrganisationSignedIt(orgAID, orgOOBI, signerOOBI string) error {
 	return nil
 }
 
+// theSignerAddressVerified is the signer's address as the base layer read it
+// when it checked the signature (verifyAskSignature): the signer is read
+// once, from what was verified, and never from a second decoding of the Ask.
+func theSignerAddressVerified(askBytes []byte) string {
+	return jsonStringField(askBytes, "signer_oobi")
+}
+
 // namesOneOrganisation refuses an invite to own that names one organisation
 // to agree to and another whose key log is read: the person would agree to
 // own one while their keys were bound to the other.
@@ -88,14 +95,14 @@ var errOnlyAnOwnerAnswersThis = fmt.Errorf("this invite is not signed by the org
 //     organisation and nobody new is introduced to whoever asks, and an
 //     owner's device signs a rotation that names a new machine key only where
 //     somebody with standing proposed that key (ADR-087 Amendment 6).
-func (s *CoreServer) theInviteToOwnIsTheOrganisations(p signerPayload, base string) (signed bool, err error) {
+func (s *CoreServer) theInviteToOwnIsTheOrganisations(p signerPayload, signerOOBI, base string) (signed bool, err error) {
 	if err := p.namesOneOrganisation(); err != nil {
 		return false, err
 	}
 	if err := theRedeemGoesWhereTheOrganisationIs(base, p.OrgOOBI); err != nil {
 		return false, err
 	}
-	if theOrganisationSignedIt(p.OrgAID, p.OrgOOBI, p.SignerOOBI) == nil {
+	if theOrganisationSignedIt(p.OrgAID, p.OrgOOBI, signerOOBI) == nil {
 		return true, nil
 	}
 	if _, err := s.theVerifiedParty(p.SiteAID, p.SiteOOBI, p.OrgOOBI); err != nil {

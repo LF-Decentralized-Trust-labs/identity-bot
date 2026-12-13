@@ -75,7 +75,7 @@ func (addSignerAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, erro
 	signedByTheOrganisation := false
 	if !p.namesNoOrganisation() {
 		var err error
-		if signedByTheOrganisation, err = s.theInviteToOwnIsTheOrganisations(p, ctx.Base); err != nil {
+		if signedByTheOrganisation, err = s.theInviteToOwnIsTheOrganisations(p, theSignerAddressVerified(ctx.AskBytes), ctx.Base); err != nil {
 			return GenericPreview{}, err
 		}
 	}
@@ -146,7 +146,7 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 		return s.redeemAFoundingInvite(ctx, p)
 	}
 	// Checked again here, before this device agrees to anything.
-	signedByTheOrganisation, err := s.theInviteToOwnIsTheOrganisations(p, ctx.Base)
+	signedByTheOrganisation, err := s.theInviteToOwnIsTheOrganisations(p, theSignerAddressVerified(ctx.AskBytes), ctx.Base)
 	if err != nil {
 		return nil, err
 	}
