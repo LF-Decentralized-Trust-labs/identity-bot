@@ -268,7 +268,7 @@ func (s *CoreServer) thePersonSpeaksFor(r *http.Request, app AppCaller, holder *
 	if cerr := agentmessage.CheckFingerprint(st.FingerprintVersion, salt, words, st.Fingerprint, false); cerr != nil {
 		return refuse(fmt.Errorf("the statement is for other words than the request's: %w", cerr))
 	}
-	if used, uerr := s.rememberPersonStatement(proof.Signature, time.Now().UTC()); uerr != nil {
+	if used, uerr := s.rememberPersonStatement(st, proof.Signature, time.Now().UTC()); uerr != nil {
 		return refuse(uerr)
 	} else if used {
 		return refuse(errors.New("this statement was already used"))

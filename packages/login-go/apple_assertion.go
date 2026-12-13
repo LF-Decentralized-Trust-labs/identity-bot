@@ -38,8 +38,8 @@ func VerifyAppleAssertion(assertion, clientDataHash []byte, pub *ecdsa.PublicKey
 	if err != nil {
 		return 0, err
 	}
-	if len(authData) < 37 {
-		return 0, errors.New("login: the assertion's authenticator data is too short")
+	if len(authData) != 37 {
+		return 0, errors.New("login: the assertion's authenticator data is not 37 bytes")
 	}
 	rp := sha256.Sum256([]byte(appID))
 	if !bytes.Equal(authData[:32], rp[:]) {
