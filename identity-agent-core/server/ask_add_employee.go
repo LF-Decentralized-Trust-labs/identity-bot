@@ -31,12 +31,17 @@ type addEmployeePayload struct {
 	SiteOOBI    string `json:"site_oobi"`
 	Role        string `json:"role"`
 	InviteToken string `json:"invite_token"`
+	SignerOOBI  string `json:"signer_oobi"`
 }
 
 func (addEmployeeAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, error) {
 	var p addEmployeePayload
 	if err := json.Unmarshal(ctx.AskBytes, &p); err != nil || p.InviteToken == "" {
 		return GenericPreview{}, fmt.Errorf("add-employee Ask missing invite_token")
+	}
+	// Nothing is shown in an organisation's name that its own key did not ask.
+	if err := anEmploymentInviteIsTheOrganisations(p, ctx.Base); err != nil {
+		return GenericPreview{}, err
 	}
 	org := p.OrgName
 	if org == "" {
@@ -74,6 +79,11 @@ func (addEmployeeAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (ma
 	if err := json.Unmarshal(ctx.AskBytes, &p); err != nil || p.InviteToken == "" {
 		return nil, fmt.Errorf("add-employee Ask missing invite_token")
 	}
+	// Checked again here, before an identifier is made for the organisation
+	// or anything about the person is sent.
+	if err := anEmploymentInviteIsTheOrganisations(p, ctx.Base); err != nil {
+		return nil, err
+	}
 	if s.loginHandler == nil {
 		return nil, fmt.Errorf("add_employee requires the login engine (desktop) to derive the portal relationship")
 	}
@@ -94,12 +104,9 @@ func (addEmployeeAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (ma
 	//    on every asset the org delegates, now or later, with zero re-enrollment;
 	//    login reuses it via the challenge's relationship anchor (also the org).
 	//    This is the same anchor the signer flow uses, so signer + employee
-	//    rows in the org roster are one consistent identifier space. Falls back
-	//    to the site AID only for legacy invites that carry no org identity.
+	//    rows in the org roster are one consistent identifier space. It is
+	//    the organisation that signed the invite, never the site it names.
 	anchorAID, anchorOOBI := p.OrgAID, p.OrgOOBI
-	if anchorAID == "" {
-		anchorAID, anchorOOBI = p.SiteAID, p.SiteOOBI
-	}
 	// The organisation is verified first: its key log must derive the
 	// identifier the key is made from (the key derivation contract, purpose 2).
 	party, perr := s.theVerifiedParty(anchorAID, anchorOOBI, p.OrgOOBI)
@@ -151,4 +158,15 @@ func (addEmployeeAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (ma
 		"pairwise_aid": rel.PairwiseAID,
 		"status":       "pending", // the org must approve before access is granted
 	}, nil
+}
+
+// anEmploymentInviteIsTheOrganisations refuses an invite to be employed that
+// the organisation it names did not sign, or that was served from another
+// place than that organisation's address
+// (an_invite_is_signed_by_the_organisation_it_names.go).
+func anEmploymentInviteIsTheOrganisations(p addEmployeePayload, base string) error {
+	if err := theOrganisationSignedIt(p.OrgAID, p.OrgOOBI, p.SignerOOBI); err != nil {
+		return err
+	}
+	return theRedeemGoesWhereTheOrganisationIs(base, p.OrgOOBI)
 }

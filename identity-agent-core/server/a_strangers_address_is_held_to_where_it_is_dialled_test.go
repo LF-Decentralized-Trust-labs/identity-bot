@@ -48,8 +48,9 @@ func TestAnAddressAStrangerChoosesNeverReachesAnInternalService(t *testing.T) {
 		t.Skipf("login engine unavailable: %v", err)
 	}
 	h := s.loginHandler
-	ask, _ := json.Marshal(signerPayload{OrgName: "O", OrgAID: "EORGAID", SiteAID: "EORGAID", InviteToken: "tok"})
-	emp, _ := json.Marshal(map[string]string{"invite_token": "tok", "org_aid": "EORGAID", "site_aid": "EORGAID"})
+	ask, _ := json.Marshal(signerPayload{OrgName: "O", OrgAID: "EORGAID", SiteAID: "EORGAID", InviteToken: "tok"}.asItsOrganisationSignsAt(name))
+	emp, _ := json.Marshal(map[string]string{"invite_token": "tok", "org_aid": "EORGAID", "site_aid": "EORGAID",
+		"org_oobi": name + "/public/oobi/EORGAID", "signer_oobi": name + "/public/oobi/EORGAID"})
 
 	calls := map[string]func(){
 		"the Ask fetch": func() { _, _ = s.buildAskContext(name + "/i/tok") },

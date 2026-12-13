@@ -532,7 +532,7 @@ func aPhoneRedeems(t *testing.T, phone *CoreServer, base, aid, token string) map
 	ceremony, _ := ceremonyOfAToken.Load(token)
 	id, _ := ceremony.(string)
 	ask, _ := json.Marshal(signerPayload{OrgName: "Test Organisation", OrgAID: aid, SiteAID: aid,
-		SiteOOBI: base + "/public/oobi/" + aid, InviteToken: token, CeremonyID: id})
+		SiteOOBI: base + "/public/oobi/" + aid, InviteToken: token, CeremonyID: id}.asItsOrganisationSignsAt(base))
 	out, err := addSignerAsk{}.Execute(phone, AskContext{Base: base, Token: token, AskBytes: ask, T: 4}, ScanDecision{Approved: true})
 	if err != nil {
 		t.Fatalf("the phone could not accept %s: %v", token, err)

@@ -44,6 +44,8 @@ type signerPayload struct {
 	// CeremonyID names the ownership ceremony an invitation into one belongs
 	// to, as the organisation signed it into the Ask.
 	CeremonyID string `json:"ceremony_id,omitempty"`
+	// SignerOOBI is the address the invite's signature was checked against.
+	SignerOOBI string `json:"signer_oobi"`
 }
 
 // namesNoOrganisation is whether the Ask names no organisation at all: no
@@ -69,6 +71,14 @@ func (addSignerAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, erro
 	if p.namesNoOrganisation() && strings.TrimSpace(p.OrgName) == "" {
 		return GenericPreview{}, errAFoundingAskNamesNoName
 	}
+	// An invite that names an organisation is that organisation's own asking.
+	signedByTheOrganisation := false
+	if !p.namesNoOrganisation() {
+		var err error
+		if signedByTheOrganisation, err = s.theInviteToOwnIsTheOrganisations(p, ctx.Base); err != nil {
+			return GenericPreview{}, err
+		}
+	}
 	org := p.OrgName
 	if org == "" {
 		org = p.OrgAID
@@ -90,6 +100,14 @@ func (addSignerAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, erro
 		details = append(details, PreviewDetail{
 			Label: "This organisation",
 			Value: "Does not exist yet. It is created with you as its owner, and its name and picture are what the inviter says they will be",
+		})
+	}
+	if !p.namesNoOrganisation() && !signedByTheOrganisation {
+		// The truth on the screen: the organisation's own key did not ask.
+		details = append(details, PreviewDetail{
+			Label: "Who is asking",
+			Value: "Not the organisation itself: a machine that would take the place of its own. " +
+				"You are asked because you are already one of its owners",
 		})
 	}
 	details = append(details, disclosureRows(fields, profile)...)
@@ -127,6 +145,11 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 	if p.namesNoOrganisation() {
 		return s.redeemAFoundingInvite(ctx, p)
 	}
+	// Checked again here, before this device agrees to anything.
+	signedByTheOrganisation, err := s.theInviteToOwnIsTheOrganisations(p, ctx.Base)
+	if err != nil {
+		return nil, err
+	}
 	// 1) Establish the org as a professional-tier contact (hardwired, no ceremony).
 	if p.OrgOOBI != "" {
 		if contact, _, cerr := s.EnsureKeriContact(p.OrgOOBI); cerr == nil && contact != nil {
@@ -163,6 +186,13 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 	//    told which identity may claim it before it starts, so it has to exist
 	//    before anybody asks for one, and its key is what the organisation's
 	//    backups are sealed to for this owner.
+	//    An invite the organisation did not sign is answered only as an owner
+	//    this very reading of its log names: none is made for it.
+	if !signedByTheOrganisation {
+		if err := s.anOwnerIsNamedIn(orgEvents); err != nil {
+			return nil, err
+		}
+	}
 	ownerAID, oobi, err := s.theOwnerIdentityToAgreeAs(orgEvents)
 	if err != nil {
 		return nil, err
@@ -172,20 +202,21 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 		return nil, fmt.Errorf("the key log the organisation checks this redeem against: %w", err)
 	}
 
-	// 4) Sign the vouch: the owner identity's signature over {signer_aid,
-	//    org_aid}, which the organisation keeps as proof a real person agreed.
-	//    The name the roster will show for this owner is signed here too, so
-	//    that a name read back later is one this person put their key to rather
-	//    than one typed into the redeem request by whoever sent it.
+	// 4) Sign the vouch: the owner identity's signature over the agreement to
+	//    own this organisation at this invite (ownershipVouchText), which the
+	//    organisation checks and keeps as proof a real person agreed. The name
+	//    the roster will show for this owner is signed here too, so that a
+	//    name read back later is one this person put their key to rather than
+	//    one typed into the redeem request by whoever sent it.
+	//    It is the name the redeem will give (sendSignerRedeem), which the
+	//    organisation checks the vouch against.
 	signedName := ""
-	if profile, perr := s.DataStore.GetProfile(); perr == nil {
-		signedName = disclosureValue(profile, discloseName)
+	if fields, ferr := declaredDisclosure(4); ferr != nil {
+		return nil, ferr
+	} else if profile, perr := s.DataStore.GetProfile(); perr == nil {
+		signedName = disclosureBody(fields, profile, nil)[discloseName]
 	}
-	vouchPayload, _ := json.Marshal(map[string]string{
-		"v": "VOUCH1", "action": "sign_org",
-		"signer_aid": ownerAID, "org_aid": p.OrgAID,
-		"name": signedName,
-	})
+	vouchPayload := ownershipVouchText(ownerAID, p.OrgAID, p.InviteToken, signedName)
 	vouchSig, sigErr := s.signAsOwnerIdentity(ownerAID, vouchPayload)
 	if sigErr != nil {
 		return nil, fmt.Errorf("sign vouch: %w", sigErr)
@@ -451,15 +482,7 @@ func (s *CoreServer) redeemAFoundingInvite(ctx AskContext, p signerPayload) (map
 // of this device's owner identities the log names as an owner now, or, where it
 // names none of them, one minted now for a person brought in.
 func (s *CoreServer) theOwnerIdentityToAgreeAs(events []*keri.Event) (aid, oobi string, err error) {
-	kel := make([]map[string]interface{}, 0, len(events))
-	for _, ev := range events {
-		var fields map[string]interface{}
-		if err := json.Unmarshal(ev.Raw, &fields); err != nil {
-			return "", "", fmt.Errorf("the organisation's key log is unreadable: %w", err)
-		}
-		kel = append(kel, fields)
-	}
-	named, err := s.theOwnerIdentityTheLogNames(kel)
+	named, err := s.theOwnerIdentityNamedIn(events)
 	if err != nil {
 		return "", "", fmt.Errorf("the organisation's owners cannot be read from its key log: %w", err)
 	}

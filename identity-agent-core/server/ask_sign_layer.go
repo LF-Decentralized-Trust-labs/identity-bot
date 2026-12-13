@@ -12,9 +12,11 @@ import (
 	"identity-agent-core/drivers"
 	"identity-agent-core/store"
 	"identity-agent-core/witness"
+	"io"
 	"log"
 	"strings"
 	"time"
+	"unicode"
 
 	"identity-agent-core/keyderivation"
 	"identity-agent-core/login"
@@ -340,6 +342,10 @@ type AskAuthenticator interface{ AskAuth() askAuth }
 // verify is refused. Adding a new action therefore means signing it, or saying
 // in code why it does not need to be — never leaving it out.
 func (s *CoreServer) verifyAskSignature(askBytes []byte) error {
+	// One reading of the Ask, for every reader of it (anAskReadsOneWay).
+	if err := anAskReadsOneWay(askBytes); err != nil {
+		return err
+	}
 	t, terr := askActionType(askBytes)
 	if terr != nil {
 		return fmt.Errorf("this request does not say what it is asking for")
@@ -379,4 +385,82 @@ func (s *CoreServer) resolveSignerKey(signerOOBI string) ([]byte, error) {
 		aid = aid[i+1:]
 	}
 	return login.KeyFromOOBI(s.peerClient(15*time.Second, signerOOBI), signerOOBI, aid)
+}
+
+// anAskReadsOneWay refuses an Ask that two readers could read differently: an
+// object that gives a key twice, or two keys that differ only in case.
+//
+// An Ask is read more than once: this layer reads signer_oobi and what was
+// signed as a map, which keeps keys exactly, and each action reads its fields
+// into a struct, which matches a key whatever its case and keeps the last. An
+// Ask with one spelling of each key reads the same to both, so what an action
+// acts on is what the signature was checked over. Every object in the Ask is
+// held to it.
+func anAskReadsOneWay(askBytes []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(askBytes))
+	if err := eachObjectNamesAKeyOnce(dec); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return fmt.Errorf("this request is more than one document, so it is refused")
+	}
+	return nil
+}
+
+// eachObjectNamesAKeyOnce reads one JSON value from dec and refuses an object,
+// at any depth, that names a key twice or in two cases.
+func eachObjectNamesAKeyOnce(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return fmt.Errorf("this request is not readable")
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		seen := map[string]bool{}
+		for dec.More() {
+			keyTok, err := dec.Token()
+			if err != nil {
+				return fmt.Errorf("this request is not readable")
+			}
+			key, _ := keyTok.(string)
+			folded := strings.Map(smallestOfItsCase, key)
+			if seen[folded] {
+				return fmt.Errorf("this request gives %q more than once, so it is refused", folded)
+			}
+			seen[folded] = true
+			if err := eachObjectNamesAKeyOnce(dec); err != nil {
+				return err
+			}
+		}
+	case '[':
+		for dec.More() {
+			if err := eachObjectNamesAKeyOnce(dec); err != nil {
+				return err
+			}
+		}
+	default:
+		return fmt.Errorf("this request is not readable")
+	}
+	if _, err := dec.Token(); err != nil { // the closing bracket
+		return fmt.Errorf("this request is not readable")
+	}
+	return nil
+}
+
+// smallestOfItsCase is the least of the letters that differ from r only in
+// case, by Unicode's simple folding: the folding a struct's field is matched
+// to a key by, so two keys a struct would take for one are one here too (the
+// long s and the Kelvin sign with s and k, as well as capitals).
+func smallestOfItsCase(r rune) rune {
+	for {
+		next := unicode.SimpleFold(r)
+		if next <= r {
+			return next
+		}
+		r = next
+	}
 }

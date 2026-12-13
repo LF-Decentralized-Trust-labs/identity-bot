@@ -904,7 +904,7 @@ func aFoundingInviteSealsOnlyTheNamedOwnerOn(t *testing.T, kind devicekind.Kind)
 	// refuses them is the anchor and not the proof.
 	s.KeriDriver.(*driverfake.Engine).ValidateKELFunc = startedEngine(t).ValidateKEL
 	holdsASignerInvite(t, s, "a-token", "EMACHINE")
-	if _, err := s.AcceptFoundingSigner(aProvenAcceptance(t, "a-token", aPairwiseIdentityFrom(t, 190))); err == nil {
+	if _, err := s.AcceptFoundingSigner(aProvenAcceptance(t, "a-token", "EMACHINE", aPairwiseIdentityFrom(t, 190))); err == nil {
 		t.Fatal("a founding invite sealed an identity the inception never named, " +
 			"taking the slot the real founder needs")
 	} else if kind == devicekind.Machine && (!errors.Is(err, ErrAnOwnerIsSealed) || !strings.Contains(err.Error(), "identity is founded")) {
