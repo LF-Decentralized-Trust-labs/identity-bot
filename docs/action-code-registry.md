@@ -400,6 +400,37 @@ private-use range or inside an implementation.
   `POST /api/controllers` to `agent_origin`; the grant retires the code. Declining does
   nothing.
 
+### `t = 9` · `sign_conversation_control`
+- **Summary:** an Identity Agent asks the owner its key log names (or the owner sealed at
+  provisioning) to close or limit a conversation between its AI agents, signed on the
+  owner's own device (ADR-077, amendment of 2026-12-13).
+- **Who mints:** the Identity Agent itself, signed by its own identity key in force
+  (`signer_oobi` is `agent_oobi`). Only the owner, or a controller the owner granted,
+  can have one made.
+- **Request schema:** `agent`, `agent_oobi`, `statement` (a person's statement complete
+  but for `time` and `fingerprint`), `words?` (a `limit` only), `parties?`, `nonce`,
+  `dt`, `expiry` (at most ten minutes after `dt`), `session_token`, `sig`,
+  `signer_oobi`.
+- **Authentication:** the device answers only an Ask served from the host of
+  `agent_oobi`, which ends in `agent`, and signed by the key `agent`'s verified log puts
+  in force (`signer_oobi` is `agent_oobi`). `statement.agent` is `agent` and
+  `statement.nonce` is `nonce`. `statement.from` is an owner identity this device minted
+  that anchors `agent`, is not given up and has no duplicity known, and
+  `statement.signer` is that identity's key. The kind is `close` or `limit`; `to`,
+  `in_reply_to`, the range and `audience` are empty; `fingerprint` is empty, because the
+  device makes the salt. `parties` is the Identity Agent's own description and is shown
+  as such.
+- **Preview:** "End or change a conversation as its owner", with the Identity Agent, the
+  conversation, what it does and who is in it as the Identity Agent says.
+- **Outcome:** on approval the device makes a fresh salt, sets `fingerprint` (of no words
+  for a `close`, of `words` for a `limit`) and `time`, signs the statement with the
+  owner identity's key, and posts the statement, `salt`, `verkey` and `signature` to
+  `/api/conversation-control/callback`. The Identity Agent takes it once, before
+  `expiry`, if it is the statement asked field for field but its time and fingerprint,
+  the fingerprint is of the words asked under that salt, it was signed within the clock
+  skew by the key it obeys for that owner, and it was never used before. Declining signs
+  nothing and is posted as advice.
+
 ---
 
 ## 11. What is open vs. proprietary (for implementers)
