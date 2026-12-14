@@ -14,6 +14,8 @@ import (
 	"identity-agent-core/endpointrecord"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
+
+	keri "github.com/grapeid/keri-go"
 )
 
 // Recognising a request from a machine this identity authorised.
@@ -278,6 +280,18 @@ func (s *CoreServer) theControllerBehindIf(
 	// one by presenting it first.
 	if rememberSignature(sig, now) {
 		return none, unmeasured, fmt.Errorf("this signed request has already been used")
+	}
+
+	// A row in the file is not enough on its own: what the identity signed
+	// for this machine has to stand too. Refused here, before any route runs,
+	// so that no route has to remember to ask, and only after the signature
+	// verifies, so that nobody but the machine can make this Identity Agent
+	// read its credentials, and the reason is told only to the machine. Only
+	// what positively shows the grant no longer stands refuses; see
+	// theGrantDoesNotStand.
+	if why := s.theGrantDoesNotStand(grant); why != nil {
+		return none, unmeasured, fmt.Errorf("this machine is no longer authorised to act for this identity: %s. "+
+			"Ask the owner to authorise it again from the machine holding the identity", why)
 	}
 
 	// Signed by the machine, so a declared body is read now and must be the one
@@ -767,4 +781,80 @@ func madeByController(r *http.Request) string {
 		return g.ControllerAID
 	}
 	return ""
+}
+
+// theGrantDoesNotStand says why a machine's grant no longer stands, or nil when
+// nothing shows that it does not. It is what the gate holds every request a
+// machine signs to, on every route.
+//
+// Only positive evidence refuses: the credential gone from the record, marked
+// withdrawn, or ending revoked in the transaction log kept for it; a row that
+// no longer says what its credential grants; a grant that waited for the
+// device holding the key and was refused there or expired; a machine once
+// granted whose row no longer names its credential. Each of those is a fact
+// read from this Identity Agent's own store.
+//
+// What it does not do is the full check that a grant can be shown to stand
+// (grantStillStands), which also validates the issuer's key log, because that
+// is too costly for every request. A grant issued before transaction logs were
+// kept cannot be shown to stand and is not refused for it here: the machine
+// may still use the routes that issue nothing, and is told so
+// (your_grant_stands). Everything that authorises or speaks for somebody is
+// held to the full check (theStandingGrantOf).
+func (s *CoreServer) theGrantDoesNotStand(g ControllerGrant) error {
+	if g.CredentialSAID != "" {
+		if err := s.grantIsNotWithdrawn(g.CredentialSAID); err != nil {
+			return err
+		}
+		return s.rowIsItsGrant(g)
+	}
+	if g.CredentialPending {
+		switch s.waitingStateOf(g.ControllerAID) {
+		case SigningStatusRefused:
+			return fmt.Errorf("this machine's grant was refused on the device that holds the identity's key")
+		case SigningStatusExpired:
+			return fmt.Errorf("this machine's grant was not signed in time on the device that holds the identity's key, and expired")
+		case SigningStatusPending:
+			return nil
+		}
+	}
+	once, err := s.wasOnceGranted(g.ControllerAID)
+	if err != nil {
+		return fmt.Errorf("whether this machine was ever granted could not be read, so it was not admitted: %w", err)
+	}
+	if once {
+		return fmt.Errorf("this machine was granted before, and its record no longer names its grant")
+	}
+	return nil
+}
+
+// grantIsNotWithdrawn refuses a Controller Grant credential this Identity Agent
+// holds evidence against: not on record, not in force by its record, or ending
+// revoked in the transaction log kept for it. A log that is not kept, or does
+// not read, is no evidence either way here (theGrantDoesNotStand).
+func (s *CoreServer) grantIsNotWithdrawn(said string) error {
+	if s.DataStore == nil {
+		return fmt.Errorf("this machine's grant is not on record")
+	}
+	rec, err := s.DataStore.GetCredential(said)
+	if err != nil {
+		return fmt.Errorf("this machine's grant could not be read, so it was not admitted: %w", err)
+	}
+	if rec == nil {
+		return fmt.Errorf("this machine's grant is not on record")
+	}
+	if rec.Status == credentialStatusDiscarded {
+		return fmt.Errorf("this machine's grant was set aside with key log events that were never signed")
+	}
+	if rec.Status != "issued" {
+		return fmt.Errorf("this machine's grant has been withdrawn")
+	}
+	events, err := s.DataStore.GetCredentialTEL(rec.RegistrySAID, said)
+	if err != nil || len(events) == 0 {
+		return nil
+	}
+	if status, err := statusOfTheKeptLog(said, events); err == nil && status == keri.StatusRevoked {
+		return fmt.Errorf("this machine's grant has been withdrawn in the registry")
+	}
+	return nil
 }

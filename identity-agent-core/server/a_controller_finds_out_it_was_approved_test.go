@@ -116,12 +116,18 @@ func TestAMachineIsToldWhenItsGrantNoLongerStands(t *testing.T) {
 		t.Fatal(err)
 	}
 	asked := 0
-	ask := func() whoThisAgentIs {
+	askedAs := func() *httptest.ResponseRecorder {
 		t.Helper()
 		asked++ // each request is signed at its own moment, as a machine's are
+		resetSeenSignatures(t)
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, asThatMachineAt(t, me.ControllerAID, "GET", "/api/controller/agent",
 			"", seedForGrant(44), time.Now().Add(-time.Duration(asked)*time.Second)))
+		return w
+	}
+	ask := func() whoThisAgentIs {
+		t.Helper()
+		w := askedAs()
 		if w.Code != http.StatusOK {
 			t.Fatalf("the machine could not ask: %d %s", w.Code, w.Body.String())
 		}
@@ -135,19 +141,33 @@ func TestAMachineIsToldWhenItsGrantNoLongerStands(t *testing.T) {
 		t.Fatalf("a machine just granted was told its grant does not stand: %+v", got)
 	}
 
-	// Its record is changed without its grant: lengthened, as a hand repair
-	// of an expired borrowed machine would.
+	// Its grant cannot be shown to stand, though nothing shows it does not:
+	// issued before its transaction log was kept. It may still read, and is
+	// told.
 	kept, _, _ := s.controllers().Get(me.ControllerAID)
+	if _, err := recordDB(t, s).Exec(`DELETE FROM credential_tel_events WHERE acdc_said = ?`, kept.CredentialSAID); err != nil {
+		t.Fatal(err)
+	}
+	got := ask()
+	if got.YourGrantStands || got.WhyYourGrantDoesNotStand == "" {
+		t.Fatalf("a machine whose grant cannot be shown to stand was not told: %+v", got)
+	}
+	if err := s.aMachinesGrantStands(me.ControllerAID); err == nil {
+		t.Fatal("the check its requests are held to admits what it was told does not stand")
+	}
+
+	// Its record is changed without its grant: lengthened, as a hand repair
+	// of an expired borrowed machine would. That shows its grant does not
+	// stand, and it is refused at the gate, saying why.
 	kept.ExpiresAt = kept.ExpiresAt.Add(24 * time.Hour)
 	if err := s.controllers().Put(kept); err != nil {
 		t.Fatal(err)
 	}
-	got := ask()
-	if got.YourGrantStands || !strings.Contains(got.WhyYourGrantDoesNotStand, "when its grant ends") {
-		t.Fatalf("a machine whose record no longer matches its grant was not told: %+v", got)
+	if w := askedAs(); w.Code == http.StatusOK || !strings.Contains(w.Body.String(), "when its grant ends") {
+		t.Fatalf("a machine whose record no longer matches its grant was not refused so: %d %s", w.Code, w.Body.String())
 	}
 	if err := s.aMachinesGrantStands(me.ControllerAID); err == nil {
-		t.Fatal("the check its requests are held to admits what it was told does not stand")
+		t.Fatal("the check its requests are held to admits a record that is not its grant")
 	}
 }
 
@@ -169,19 +189,24 @@ func TestWhatAMachineIsToldIsWhatItsRequestsAreHeldTo(t *testing.T) {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, asThatMachineAt(t, me.ControllerAID, "GET", "/api/controller/agent",
 			"", seedForGrant(44), time.Now().Add(-time.Duration(asked)*time.Second)))
-		if w.Code != http.StatusOK {
-			t.Fatalf("%s: the machine could not ask: %d %s", state, w.Code, w.Body.String())
-		}
-		var told whoThisAgentIs
-		if err := json.Unmarshal(w.Body.Bytes(), &told); err != nil {
-			t.Fatal(err)
-		}
 		current, _, _ := s.controllers().Get(me.ControllerAID)
 		req := withController(asThatMachineAt(t, me.ControllerAID, "POST", "/api/controllers", "{}",
 			seedForGrant(44), time.Now().Add(-time.Duration(asked+1)*time.Second)), current)
 		req.Header.Set(headerControllerFor, s.thisIdentityAgentsIdentifier())
 		_, release, held := s.authorityOf(req)
 		release()
+		// Refused at the gate is told nothing more, and must be refused
+		// wherever it would act too.
+		if w.Code != http.StatusOK {
+			if held == nil {
+				t.Fatalf("%s: refused at the gate (%d %s), but its request is held to nothing", state, w.Code, w.Body.String())
+			}
+			return
+		}
+		var told whoThisAgentIs
+		if err := json.Unmarshal(w.Body.Bytes(), &told); err != nil {
+			t.Fatal(err)
+		}
 		if told.YourGrantStands != (held == nil) {
 			t.Fatalf("%s: told its grant stands=%v, but its request is held to %v", state, told.YourGrantStands, held)
 		}

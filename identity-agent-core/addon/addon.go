@@ -105,6 +105,11 @@ type Host interface {
 
 	AnchorRecord() (bool, error)
 	AssetHandler() *asset.Handler
+	// AuthorityOf is who authorised r. For a machine's request it holds the
+	// machine's grant against being withdrawn or replaced until the returned
+	// func is called, so call it as soon as what rests on the grant is done,
+	// and do not ask the host to grant, withdraw or bind a machine (BindSigner)
+	// before it is called: those wait for the hold, and would wait forever.
 	AuthorityOf(r *http.Request) (Authority, func(), error)
 	AwaitingFor(holder string, pending bool) string
 	BindSigner(aid string, signer string) (server.ControllerGrant, error)
