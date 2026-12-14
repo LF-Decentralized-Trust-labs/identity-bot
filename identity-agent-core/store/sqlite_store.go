@@ -2133,6 +2133,23 @@ FROM signing_requests WHERE status = 'pending' ORDER BY created_at ASC`)
 	return out, rows.Err()
 }
 
+// poolBases is where each pairwise pool's indices start, read only through
+// PoolBase. A test walks it to check that no two pools share a range.
+var poolBases = map[string]int{
+	"contacts":                 1,
+	"login":                    1000001,
+	"machines":                 2000001,
+	"delegated-identity":       3000001,
+	"invocation-log":           4000001,
+	"messaging-keys":           5000001,
+	"witnessing":               6000001,
+	"post-quantum-prerotation": 7000001,
+	"relay-enrollment":         8000001,
+	"relay-public-enrollment":  9000001,
+	// The identity that anchors the record, delegated from this one.
+	"record": 10000001,
+}
+
 // PoolBase is where a pairwise pool's indices start.
 //
 // One definition, because a second would drift and the failure is silent: a
@@ -2146,33 +2163,11 @@ FROM signing_requests WHERE status = 'pending' ORDER BY created_at ASC`)
 // one already in use. A new pool is a deliberate decision about a range, and it
 // is made here.
 func PoolBase(namespace string) (int, error) {
-	switch namespace {
-	case "contacts":
-		return 1, nil
-	case "login":
-		return 1000001, nil
-	case "machines":
-		return 2000001, nil
-	case "delegated-identity":
-		return 3000001, nil
-	case "invocation-log":
-		return 4000001, nil
-	case "messaging-keys":
-		return 5000001, nil
-	case "witnessing":
-		return 6000001, nil
-	case "post-quantum-prerotation":
-		return 7000001, nil
-	case "relay-enrollment":
-		return 8000001, nil
-	case "relay-public-enrollment":
-		return 9000001, nil
-	case "record":
-		// The identity that anchors the record, delegated from this one.
-		return 10000001, nil
+	if base, ok := poolBases[namespace]; ok {
+		return base, nil
 	}
 	return 0, fmt.Errorf("pairwise pool %q has no range of its own — give it one in "+
-		"PoolBase, because a pool without one shares keys with another", namespace)
+		"poolBases, because a pool without one shares keys with another", namespace)
 }
 
 // earlierPools are the pools of the earlier tree that nothing allocates from

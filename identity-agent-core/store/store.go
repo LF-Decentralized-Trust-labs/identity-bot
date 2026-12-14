@@ -903,7 +903,7 @@ type Store interface {
 	SetNotificationStatus(id, status string) error
 	GetEndpointRecords(cid string) ([]EndpointRecord, error)
 	// AllocateNextRelationshipIndex returns a strictly increasing, never-reused index
-	// for the given namespace ("contacts" or "login"). It is a persisted high-water mark
+	// for the given pool, starting at the pool's own base (PoolBase). It is a persisted high-water mark
 	// that survives row deletions (unlike MAX over live rows).
 	AllocateNextRelationshipIndex(namespace string) (int, error)
 	GetContactKEL(aid string) (*ContactKELRecord, error)
@@ -1045,15 +1045,13 @@ func NewFileStore(dir string) (*FileStore, error) {
 }
 
 func (s *FileStore) loadCounters() error {
+	// Only what was stored is loaded. A pool's first index comes from PoolBase
+	// when it is allocated, so this store and the SQLite one start each pool
+	// in the same place from one definition.
 	path := filepath.Join(s.dir, "counters.json")
 	b, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		// Same ranges as the SQLite store, and for the same reason: pools that
-		// share a range hand out the same derived key to unrelated
-		// relationships. See AllocateNextRelationshipIndex there.
-		s.counters = map[string]int{"contacts": 1, "login": 1000001, "machines": 2000001,
-			"delegated-identity": 3000001, "invocation-log": 4000001,
-			"messaging-keys": 5000001, "witnessing": 6000001}
+		s.counters = map[string]int{}
 		return nil
 	}
 	if err != nil {
@@ -1064,15 +1062,6 @@ func (s *FileStore) loadCounters() error {
 	}
 	if s.counters == nil {
 		s.counters = map[string]int{}
-	}
-	if _, ok := s.counters["contacts"]; !ok {
-		s.counters["contacts"] = 1
-	}
-	if _, ok := s.counters["login"]; !ok {
-		s.counters["login"] = 1000001
-	}
-	if _, ok := s.counters["machines"]; !ok {
-		s.counters["machines"] = 2000001
 	}
 	return nil
 }
@@ -1482,8 +1471,15 @@ func (s *FileStore) AllocateNextRelationshipIndex(namespace string) (int, error)
 	if s.counters == nil {
 		s.counters = map[string]int{}
 	}
+	// Each pool starts at its own base (PoolBase), as in the SQLite store,
+	// because every pairwise key is derived from one root seed and an index:
+	// two pools allocating from the same range hand out the same key for
+	// unrelated purposes. A counter stored below its base, written when this
+	// store started pools at 1, moves up to the base rather than carrying on
+	// in another pool's range. An index this pool already handed out is never
+	// handed out again: the counter only ever rises.
 	idx := s.counters[namespace]
-	if idx == 0 {
+	if idx < base {
 		idx = base
 	}
 	s.counters[namespace] = idx + 1
