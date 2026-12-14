@@ -27,7 +27,12 @@ func TestAPairwiseLogIsReadWithItsInceptionAloneAndTheOwnLogIsSigned(t *testing.
 		seen = r.Header.Clone()
 		mu.Unlock()
 		aid := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/witness/kel/"), "/tip")
-		tip, err := d.w.KelTip(aid, r.URL.Query().Get("nonce"), d.w.MayRead(aid, r))
+		mayRead, err := d.w.MayRead(aid, r)
+		if err != nil {
+			http.Error(rw, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		tip, err := d.w.KelTip(aid, r.URL.Query().Get("nonce"), mayRead)
 		if err != nil {
 			http.Error(rw, err.Error(), http.StatusInternalServerError)
 			return

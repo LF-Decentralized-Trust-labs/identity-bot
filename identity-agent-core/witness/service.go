@@ -283,7 +283,7 @@ func (s *Service) EventAt(aid string, sn int) (SignedEvent, error) {
 			return SignedEvent{RawBytesB64: e.RawBytesB64, CesrSignature: sigs[0], Signatures: sigs}, nil
 		}
 	}
-	return SignedEvent{}, fmt.Errorf("not_found")
+	return SignedEvent{}, ErrNotHeld
 }
 
 // EventsHeldAt asks each designated witness for the event at sn of an
@@ -362,17 +362,24 @@ func TipStatement(aid, nonce string, sn int, said string) string {
 
 // KelTip is this witness's signed answer for how far it holds aid's key log.
 // When the asker may not read it (see MayRead) the answer is the one for a log
-// that is not held, signed all the same, so the two cannot be told apart.
+// that is not held, signed all the same, so the two cannot be told apart. A log
+// that cannot be read is an error, and nothing is signed.
 func (s *Service) KelTip(aid, nonce string, mayRead bool) (TipAnswer, error) {
 	if s.SignReceipt == nil {
 		return TipAnswer{}, fmt.Errorf("this agent has no witnessing key")
 	}
 	out := TipAnswer{AID: aid, Nonce: nonce, SN: -1}
-	if !mayRead {
-		// answered as if nothing were held
-	} else if kel, err := s.Store.GetKelEvents(aid); err == nil && len(kel) > 0 {
-		last := kel[len(kel)-1]
-		out.SN, out.SAID = last.SequenceNum, last.EventSAID
+	if mayRead {
+		// A log that cannot be read is not answered at all: signing a tip of
+		// -1 for it would say nothing is held.
+		kel, err := s.Store.GetKelEvents(aid)
+		if err != nil {
+			return TipAnswer{}, fmt.Errorf("%w: %v", ErrStoreUnreadable, err)
+		}
+		if len(kel) > 0 {
+			last := kel[len(kel)-1]
+			out.SN, out.SAID = last.SequenceNum, last.EventSAID
+		}
 	}
 	wit, sig, err := s.SignReceipt(TipStatement(aid, nonce, out.SN, out.SAID))
 	if err != nil {
@@ -1078,6 +1085,15 @@ func (v *verifiedLogs) put(tip string, key ed25519.PublicKey) {
 // list does not include this witness.
 var ErrNotDesignated = errors.New("this witness is not in the witness list of the event, so it cannot receipt it")
 
+// ErrNotHeld is the answer of GetKelReplica and EventAt for what this witness
+// holds nothing of. Any other error is a store that could not be read.
+var ErrNotHeld = errors.New("not_found")
+
+// ErrStoreUnreadable is a read that could not be answered because this
+// witness's store could not be read. What is held is then unknown, and nothing
+// is signed about it.
+var ErrStoreUnreadable = errors.New("the witness store could not be read")
+
 // GetKelReplica implements C4.
 //
 // Each event is answered as held: its fields, the exact bytes the controller
@@ -1092,7 +1108,7 @@ func (s *Service) GetKelReplica(signerAID string) ([]map[string]interface{}, err
 		return nil, err
 	}
 	if len(kel) == 0 {
-		return nil, fmt.Errorf("not_found")
+		return nil, ErrNotHeld
 	}
 	out := make([]map[string]interface{}, 0, len(kel))
 	for _, e := range kel {
@@ -2577,11 +2593,21 @@ const (
 )
 
 func (s *Service) delegateMap() map[string]string {
+	out, _ := s.delegateMapRead()
+	return out
+}
+
+// delegateMapRead is delegateMap, with err set when the store cannot be read.
+func (s *Service) delegateMapRead() (map[string]string, error) {
 	out := map[string]string{}
-	if raw, err := s.Store.GetConfig(configDelegateOf); err == nil && raw != "" {
+	raw, err := s.Store.GetConfig(configDelegateOf)
+	if err != nil {
+		return out, fmt.Errorf("%w: %v", ErrStoreUnreadable, err)
+	}
+	if raw != "" {
 		_ = json.Unmarshal([]byte(raw), &out)
 	}
-	return out
+	return out, nil
 }
 
 func (s *Service) saveDelegateMap(m map[string]string) {
@@ -2592,6 +2618,15 @@ func (s *Service) saveDelegateMap(m map[string]string) {
 // delegateOf is the delegator a delegate is witnessed under, or "".
 func (s *Service) delegateOf(aid string) string {
 	return s.delegateMap()[aid]
+}
+
+// delegateOfRead is delegateOf, with err set when the store cannot be read.
+func (s *Service) delegateOfRead(aid string) (string, error) {
+	m, err := s.delegateMapRead()
+	if err != nil {
+		return "", err
+	}
+	return m[aid], nil
 }
 
 func (s *Service) recordDelegate(aid, delegator string) {
