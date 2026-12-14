@@ -161,7 +161,7 @@ func TestAnEventClaimedByTwoLogsIsNotMet(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		w.s.DataStore.SaveWitnessReceipt(store.WitnessReceiptRecord{EventSAID: w.said, WitnessAID: w.witnesses[i], CesrSignature: w.sign(i)})
 	}
-	raw := `{"t":"icp","d":"` + w.said + `","i":"EOther"}`
+	raw := `{"v":"KERI10JSON000000_","t":"icp","d":"` + w.said + `","i":"EOther"}`
 	if err := w.s.DataStore.SaveEvent(store.EventRecord{
 		AID: "EOther", EventType: "icp", EventJSON: raw, RawBytesB64: base64.StdEncoding.EncodeToString([]byte(raw)),
 	}); err != nil {

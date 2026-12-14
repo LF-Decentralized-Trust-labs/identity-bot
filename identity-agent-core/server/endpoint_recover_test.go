@@ -31,7 +31,7 @@ func TestWitnessesAreOnlyReadFromAVerifiedLog(t *testing.T) {
 // storedEvent is an event as a resolved contact's log keeps it: the bytes it
 // was published as, base64, and nothing the sender wrote beside them.
 func storedEvent(ev map[string]interface{}) map[string]interface{} {
-	raw, _ := json.Marshal(ev)
+	raw, _ := keyEventBytes(ev)
 	return map[string]interface{}{"raw_bytes_b64": base64.StdEncoding.EncodeToString(raw), "cesr_signature": "x"}
 }
 

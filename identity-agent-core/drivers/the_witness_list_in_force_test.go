@@ -8,11 +8,11 @@ import (
 )
 
 func icpNaming(aid string, toad string, witnesses ...string) []byte {
-	return []byte(fmt.Sprintf(`{"t":"icp","d":"E0","i":%q,"s":"0","b":%s,"bt":%q}`, aid, quoted(witnesses), toad))
+	return []byte(fmt.Sprintf(`{"v":"KERI10JSON000000_","t":"icp","d":"E0","i":%q,"s":"0","b":%s,"bt":%q}`, aid, quoted(witnesses), toad))
 }
 
 func rotAt(aid string, sn int, prior, said string, cut, add []string, toad string) []byte {
-	return []byte(fmt.Sprintf(`{"t":"rot","d":%q,"i":%q,"s":"%x","p":%q,"br":%s,"ba":%s,"bt":%q}`,
+	return []byte(fmt.Sprintf(`{"v":"KERI10JSON000000_","t":"rot","d":%q,"i":%q,"s":"%x","p":%q,"br":%s,"ba":%s,"bt":%q}`,
 		said, aid, sn, prior, quoted(cut), quoted(add), toad))
 }
 
@@ -58,7 +58,7 @@ func TestARotationThatReAddsAWitnessLeavesItOnceAtItsOldPlace(t *testing.T) {
 	if list, _ = WitnessesAfter(list, cutAll); list == nil || len(list) != 0 {
 		t.Fatalf("a cut-all rotation left %#v", list)
 	}
-	ixn := parsed(t, []byte(`{"t":"ixn","d":"E4","i":"EA","s":"4","p":"E3"}`))
+	ixn := parsed(t, []byte(`{"v":"KERI10JSON000000_","t":"ixn","d":"E4","i":"EA","s":"4","p":"E3"}`))
 	if list, touched = WitnessesAfter([]string{"BW9"}, ixn); touched || len(list) != 1 {
 		t.Fatalf("an interaction changed the list: %v, %v", list, touched)
 	}
@@ -90,7 +90,7 @@ func TestAfterADamagedEventTheListIsNotKnown(t *testing.T) {
 		t.Fatalf("an event after a damaged one read as known: %+v, %v", row, ok)
 	}
 	// And an establishment event with no usable threshold.
-	noThreshold := []byte(`{"t":"rot","d":"E1","i":"EA","s":"1","p":"E0","br":[],"ba":[]}`)
+	noThreshold := []byte(`{"v":"KERI10JSON000000_","t":"rot","d":"E1","i":"EA","s":"1","p":"E0","br":[],"ba":[]}`)
 	row, _ = WitnessingOf(ValidateKELInput{AID: "EA", RawEvents: [][]byte{icp, noThreshold}}, "E1")
 	if row.Known {
 		t.Fatalf("an event whose threshold is missing read as known: %+v", row)
@@ -113,7 +113,7 @@ func TestALogIsExtendedOnlyByAnEventThatCouldBeNext(t *testing.T) {
 		"a gap in the sequence":               {[][]byte{icp}, rotAt("EA", 7, "E0", "E7", nil, nil, "1"), false},
 		"another prior":                       {[][]byte{icp}, rotAt("EA", 1, "EOther", "E1x", nil, nil, "1"), false},
 		"another identifier":                  {[][]byte{icp}, rotAt("EB", 1, "E0", "E1y", nil, nil, "1"), false},
-		"a second inception":                  {[][]byte{icp}, []byte(`{"t":"icp","d":"Esecond","i":"EA","s":"0","b":[],"bt":"0"}`), false},
+		"a second inception":                  {[][]byte{icp}, []byte(`{"v":"KERI10JSON000000_","t":"icp","d":"Esecond","i":"EA","s":"0","b":[],"bt":"0"}`), false},
 		"a log with an event that is damaged": {[][]byte{[]byte("{")}, next, false},
 	} {
 		got, err := AppendEvent(c.log, c.next)
