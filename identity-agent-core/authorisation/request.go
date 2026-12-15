@@ -158,8 +158,8 @@ var ErrNoRequest = errors.New("the credential carries no authorising request")
 
 // ErrNotAsked marks a credential refused because what it gives is not what
 // its request asked for, or more than whoever asked could give: the request
-// was read, was signed, its signer's credentials stood, and the body given is
-// the one signed, and the credential does not match it. A grant being issued
+// was read, was signed, its signer's credentials stood, and the body, where it
+// was given, is the one signed, and the credential does not match it. A grant being issued
 // that cannot itself be read is a fault of its issuer and is not marked. errors.Is
 // tells this from a credential or request that could not be read or verified,
 // so a caller issuing on a request can answer that the request cannot be
@@ -321,6 +321,12 @@ func Check(in Input) error {
 		}
 	}
 	if !in.HaveBody {
+		// Without the body nothing further can be checked, and a credential
+		// already refused is refused: ErrBodyWithheld says everything that
+		// could be checked held.
+		if refused != nil {
+			return refused
+		}
 		return ErrBodyWithheld
 	}
 	if iacrypto.Blake3QB64Must([]byte(in.Body)) != digest {

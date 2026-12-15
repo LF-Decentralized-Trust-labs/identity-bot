@@ -624,3 +624,27 @@ func TestTheCreatorsLimitsAreComparedOnlyForTheCreatorsOwnRequest(t *testing.T) 
 		t.Errorf("the creator's own request for a wider AI agent was refused as %v, not as ErrNotAsked", err)
 	}
 }
+
+// A credential refused for what it gives stays refused when the request's body
+// is withheld: ErrBodyWithheld says everything that could be checked held, and
+// a verifier reads it as such.
+func TestARefusalStandsWhenTheBodyIsWithheld(t *testing.T) {
+	for name, change := range map[string]func(*creation){
+		"a capability its creator lacks": func(c *creation) { c.createdCaps = []string{"agent.message.send", "secret.read"} },
+		"a creator that cannot create":   func(c *creation) { c.capabilities = []string{"agent.message.send"} },
+	} {
+		c := aCreation(t, name, change)
+		var glog, blog [][]byte
+		for _, e := range c.CreatorGrantLog {
+			glog = append(glog, []byte(e))
+		}
+		for _, e := range c.CreatorBodyLog {
+			blog = append(blog, []byte(e))
+		}
+		err := Check(Input{Credential: []byte(c.Credential), Grant: []byte(c.CreatorGrant), GrantLog: glog,
+			CreatorBody: []byte(c.CreatorBody), CreatorBodyLog: blog})
+		if errors.Is(err, ErrBodyWithheld) || !errors.Is(err, ErrNotAsked) {
+			t.Errorf("%s, body withheld: refused as %v", name, err)
+		}
+	}
+}

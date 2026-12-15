@@ -162,3 +162,14 @@ func TestErrNotAskedIsOnlyForTheBodySigned(t *testing.T) {
 		t.Errorf("checked against another body, the grant was refused as %v", err)
 	}
 }
+
+// A repository grant that gives one not asked for stays refused when the body
+// is withheld.
+func TestARepositoryRefusalStandsWhenTheBodyIsWithheld(t *testing.T) {
+	w := newWorld(t)
+	cred := w.repoGrant(w.signs("PUT", "/api/mcp/agents/agent-1/github", reposBody, ago(time.Minute)), "agent-1",
+		[]string{"code.repository.read"}, map[string]interface{}{"code.repository.read": repoLimit("acme/secret", "104")})
+	if err := Check(Input{Credential: cred, Grant: w.grant, GrantLog: w.log}); errors.Is(err, ErrBodyWithheld) || !errors.Is(err, ErrNotAsked) {
+		t.Errorf("a grant giving a repository not asked for, body withheld, was refused as %v", err)
+	}
+}
