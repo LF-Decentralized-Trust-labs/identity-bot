@@ -129,8 +129,8 @@ func (s *CoreServer) controllerActsForTheOwner(
 		if ok, why := mayThisControllerDoThis(
 			r.Method, pattern, grant.ControllerAID, authenticated); !ok {
 			return aControllerRefusedHere{
-				code:    whyAControllerWasRefused(r.Method, pattern, authenticated),
-				message: "this machine may act for you, but " + why,
+				code: whyAControllerWasRefused(r.Method, pattern, authenticated),
+				why:  why,
 			}
 		}
 		return nil
@@ -138,7 +138,7 @@ func (s *CoreServer) controllerActsForTheOwner(
 	if err != nil {
 		var refused aControllerRefusedHere
 		if errors.As(err, &refused) {
-			denyAuthorizationBecause(w, refused.code, refused.message)
+			denyAuthorizationBecause(w, refused.code, refused.Error())
 			return true
 		}
 		// A body is not a signature: say so, as the owner path does.
@@ -168,11 +168,25 @@ func (s *CoreServer) controllerActsForTheOwner(
 	return true
 }
 
-// aControllerRefusedHere is the refusal for a machine whose grant stands but
-// which may not do this action, raised before the body is read.
-type aControllerRefusedHere struct{ code, message string }
+// aControllerRefusedHere is the refusal for a machine that may not do this
+// action, raised before the body is read.
+//
+// It says the machine may act for the owner only once that has been shown:
+// the signature verified and the grant stands (grantStands). Until then it
+// says only that this machine may not do this, which is true whatever the
+// grant's state, so a machine whose grant was withdrawn is never told it may
+// act for anybody.
+type aControllerRefusedHere struct {
+	code, why   string
+	grantStands bool
+}
 
-func (e aControllerRefusedHere) Error() string { return e.message }
+func (e aControllerRefusedHere) Error() string {
+	if e.grantStands {
+		return "this machine may act for you, but " + e.why
+	}
+	return "this machine may not do this: " + e.why
+}
 
 // errNotFromAController means no machine claimed this request, which is the
 // ordinary case for every other caller and not a fault.
@@ -192,10 +206,13 @@ func (s *CoreServer) theControllerBehind(r *http.Request) (ControllerGrant, auth
 	return s.theControllerBehindIf(r, nil)
 }
 
-// theControllerBehindIf is theControllerBehind with a check run once the grant
-// is known to stand and before the body is read. An error from it refuses the
-// request as it stands, so a request that is refused for what it asks for is
-// never made to cost a read of what it carries. Nil checks nothing.
+// theControllerBehindIf is theControllerBehind with a check run once the
+// machine is found among those granted and before the body is read. An error
+// from it refuses the request, so a request that is refused for what it asks
+// for is never made to cost a read of what it carries. Where the request
+// declared its body's digest, that refusal waits until the signature has
+// verified and the grant is shown to stand, so a machine whose grant no longer
+// stands is told that instead. Nil checks nothing.
 func (s *CoreServer) theControllerBehindIf(
 	r *http.Request, beforeTheBody func(ControllerGrant, authprovider.Result) error,
 ) (ControllerGrant, authprovider.Result, error) {
@@ -251,9 +268,19 @@ func (s *CoreServer) theControllerBehindIf(
 		return none, unmeasured, fmt.Errorf("no key is recorded for this machine")
 	}
 
+	// A request refused here for what it asks is still asked who sent it and
+	// whether its grant stands, where that needs none of the body: a machine
+	// whose grant was withdrawn is told that, the reason it can act on, rather
+	// than that it may not use this route. Where the signature covers a body
+	// that has not been digested for it (no X-IA-Body-Digest), it is refused
+	// at once instead, so a route it may not use still costs no read.
+	var refusedHere error
 	if beforeTheBody != nil {
 		if err := beforeTheBody(grant, s.theAuthenticationSomebodyVouchedFor(r, aid, now)); err != nil {
-			return none, unmeasured, err
+			if _, declared, derr := theDigestTheRequestDeclares(r); derr != nil || !declared {
+				return none, unmeasured, err
+			}
+			refusedHere = err
 		}
 	}
 
@@ -292,6 +319,17 @@ func (s *CoreServer) theControllerBehindIf(
 	if why := s.theGrantDoesNotStand(grant); why != nil {
 		return none, unmeasured, fmt.Errorf("this machine is no longer authorised to act for this identity: %s. "+
 			"Ask the owner to authorise it again from the machine holding the identity", why)
+	}
+
+	// Signed by the machine, and its grant stands: refused now for what it
+	// asked, and told it may act for the owner, which is so.
+	if refusedHere != nil {
+		var here aControllerRefusedHere
+		if errors.As(refusedHere, &here) {
+			here.grantStands = true
+			return none, unmeasured, here
+		}
+		return none, unmeasured, refusedHere
 	}
 
 	// Signed by the machine, so a declared body is read now and must be the one

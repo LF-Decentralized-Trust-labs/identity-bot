@@ -325,3 +325,66 @@ func TestARegrantWaitsBehindItsWithdrawal(t *testing.T) {
 		t.Fatalf("a machine granted again while the key is elsewhere is refused: %s", body)
 	}
 }
+
+// onAnOwnerOnlyRoute is a POST to an owner-only route that the machine signs,
+// declaring its body's digest unless told not to, served by the whole router.
+// It reports what was answered and how much of the body was read.
+func onAnOwnerOnlyRoute(t *testing.T, s *CoreServer, aid string, seed []byte, declared bool) (*httptest.ResponseRecorder, int64) {
+	t.Helper()
+	const route, body = "/api/lock/unlock", `{"secret":"x"}`
+	if _, ownerOnly := isOwnerOnly("POST", route); !ownerOnly {
+		t.Fatalf("POST %s is no longer owner-only; pick another owner-only route", route)
+	}
+	resetSeenSignatures(t)
+	req := asThatMachineTo(t, s.thisIdentityAgentsIdentifier(), aid, "POST", route, body, seed, "", time.Time{})
+	counted := &countingBody{total: int64(len(body))}
+	req.Body = counted
+	if declared {
+		req.Header.Set(headerBodyDigest, digestOf(body))
+	}
+	rec := httptest.NewRecorder()
+	s.router.ServeHTTP(rec, req)
+	return rec, counted.served
+}
+
+// A machine whose grant was withdrawn is told so on an owner-only route, as
+// on every other, and never that it may act for the owner. A machine whose
+// grant stands is told the route is the owner's alone.
+func TestAMachineWhoseGrantIsWithdrawnIsNotToldItMayActOnAnOwnerOnlyRoute(t *testing.T) {
+	w := newControllerWorld(t)
+	s := w.s
+
+	rec, read := onAnOwnerOnlyRoute(t, s, w.ctlAID, w.ctlSeed, true)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), reasonOwnerOnly) ||
+		!strings.Contains(rec.Body.String(), "may act for you, but") || read != 0 {
+		t.Fatalf("a machine whose grant stands, on an owner-only route: %d %s, %d bytes read", rec.Code, rec.Body.String(), read)
+	}
+
+	g, _, _ := s.controllers().Get(w.ctlAID)
+	if err := s.withdrawControllerGrant(g.CredentialSAID); err != nil {
+		t.Fatal(err)
+	}
+	rec, read = onAnOwnerOnlyRoute(t, s, w.ctlAID, w.ctlSeed, true)
+	if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "may act for you") ||
+		!strings.Contains(rec.Body.String(), "no longer authorised") || !strings.Contains(rec.Body.String(), "withdrawn") {
+		t.Fatalf("a machine whose grant was withdrawn, on an owner-only route, was told: %d %s", rec.Code, rec.Body.String())
+	}
+	if read != 0 {
+		t.Fatalf("%d bytes of a refused request were read", read)
+	}
+
+	// Without the declared digest the signature cannot be checked unread, so
+	// it is refused for the route at once, and still not told it may act.
+	rec, read = onAnOwnerOnlyRoute(t, s, w.ctlAID, w.ctlSeed, false)
+	if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "may act for you") ||
+		!strings.Contains(rec.Body.String(), reasonOwnerOnly) || read != 0 {
+		t.Fatalf("a withdrawn machine with no declared digest: %d %s, %d bytes read", rec.Code, rec.Body.String(), read)
+	}
+
+	// Somebody who cannot sign as the machine learns neither.
+	rec, _ = onAnOwnerOnlyRoute(t, s, w.ctlAID, theSeedOfGrantFor(42), true)
+	if body := rec.Body.String(); rec.Code != http.StatusForbidden || strings.Contains(body, "may act for you") ||
+		strings.Contains(body, "withdrawn") || !strings.Contains(body, "not signed by the machine") {
+		t.Fatalf("an unproven caller on an owner-only route was told: %d %s", rec.Code, body)
+	}
+}
