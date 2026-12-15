@@ -253,7 +253,8 @@ func TestAnAIAgentCannotHaveTheOwnerAsked(t *testing.T) {
 // R4: only a route an act is registered for is asked for.
 func TestOnlyARegisteredRouteIsAskedFor(t *testing.T) {
 	cw := aConsentWorld(t)
-	for _, path := range []string{"/api/test-consent/not-offered", "/api/controllers", "/api/no-such-route", "/api/test-consent/things/a/b"} {
+	for _, path := range []string{"/api/test-consent/not-offered", "/api/controllers", "/api/no-such-route", "/api/test-consent/things/a/b",
+		"/api/test-consent/things/a%2Fb", "/api/test-consent/things/../../controllers", "/api/test-consent//things/x"} {
 		if code, _, raw := cw.controllerAsks(t, "POST", path, nil); code != http.StatusBadRequest {
 			t.Fatalf("%s was asked for: %d %s", path, code, raw)
 		}

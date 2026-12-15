@@ -413,8 +413,12 @@ func (s *CoreServer) handleAskTheOwner(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	method := strings.ToUpper(in.Method)
-	if !isConsentableMethod(method) || !strings.HasPrefix(in.Path, "/api/") || strings.ContainsAny(in.Path, "?#") {
-		jsonError(w, "send the method and the path of a request under /api/, with no query", http.StatusBadRequest)
+	// The path exactly as it is routed: nothing escaped, nothing that a
+	// later reading could take for another path than the one matched here.
+	if !isConsentableMethod(method) || !strings.HasPrefix(in.Path, "/api/") || strings.ContainsAny(in.Path, "?#% \\") ||
+		strings.Contains(in.Path, "//") || strings.Contains(in.Path, "/../") || strings.HasSuffix(in.Path, "/..") ||
+		strings.Contains(in.Path, "/./") || strings.IndexFunc(in.Path, movesOrHidesText) >= 0 {
+		jsonError(w, "send the method and the path of a request under /api/, unescaped, with no query", http.StatusBadRequest)
 		return
 	}
 	if s.router == nil {
