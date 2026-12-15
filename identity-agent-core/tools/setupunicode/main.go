@@ -4,8 +4,10 @@
 //
 //	UnicodeData.txt  CaseFolding.txt  CompositionExclusions.txt
 //	extracted/DerivedJoiningType.txt  emoji/emoji-data.txt
+//	emoji/emoji-zwj-sequences.txt
 //
-// from https://www.unicode.org/Public/<version>/ucd/ (the last two may sit
+// from https://www.unicode.org/Public/<version>/ucd/, but the last from
+// https://www.unicode.org/Public/emoji/<major.minor>/ (the last three may sit
 // beside the others, without their folders).
 //
 //	go run ./tools/setupunicode -in <dir> -out setupfile -version 15.0.0
@@ -43,7 +45,19 @@ var licence string
 const base = "https://www.unicode.org/Public/%s/ucd/"
 
 // files are the data files read, by their path under the version's ucd folder.
-var files = []string{"UnicodeData.txt", "CaseFolding.txt", "CompositionExclusions.txt", "extracted/DerivedJoiningType.txt", "emoji/emoji-data.txt"}
+var files = []string{"UnicodeData.txt", "CaseFolding.txt", "CompositionExclusions.txt", "extracted/DerivedJoiningType.txt", "emoji/emoji-data.txt", zwjSequences}
+
+// zwjSequences is the emoji ZWJ sequences of UTS #51, which Unicode publishes
+// beside its emoji data rather than in the character database.
+const zwjSequences = "emoji/emoji-zwj-sequences.txt"
+
+// whereFrom is where the data file name of a version is published.
+func whereFrom(version, name string) string {
+	if name == zwjSequences {
+		return "https://www.unicode.org/Public/emoji/" + strings.Join(strings.Split(version, ".")[:2], ".") + "/emoji-zwj-sequences.txt"
+	}
+	return fmt.Sprintf(base, version) + name
+}
 
 type character struct {
 	category string
@@ -196,7 +210,7 @@ func make15(inDir, outDir, unicodeVersion string) string {
 		return out
 	}
 
-	var seen, letters, marks, emoji [][]int
+	var seen, letters, marks, spaces, emoji [][]int
 	var ccc, nfd, nfkd, compose, fold [][]int
 	type named struct {
 		first, last int
@@ -227,6 +241,9 @@ func make15(inDir, outDir, unicodeVersion string) string {
 		}
 		if major == "L" {
 			grow(&letters, cp)
+		}
+		if c.category == "Zs" || c.category == "Zl" || c.category == "Zp" || cp >= 0x09 && cp <= 0x0D || cp == 0x85 {
+			grow(&spaces, cp)
 		}
 		if major == "M" {
 			grow(&marks, cp)
@@ -292,6 +309,32 @@ func make15(inDir, outDir, unicodeVersion string) string {
 		grow(&emoji, cp)
 	}
 
+	// Each emoji ZWJ sequence by the emoji it joins: variation selectors,
+	// skin tones and tags, which change only how one of them is drawn, left
+	// out.
+	var zwj [][]int
+	inZWJ := map[string]bool{}
+	for _, f := range lines(*in, zwjSequences, sums) {
+		var seq []int
+		first := true
+		for _, cp := range hexes(f[0]) {
+			switch {
+			case cp == 0x200D:
+				first = true
+			case cp == 0xFE0F || cp >= 0x1F3FB && cp <= 0x1F3FF || cp >= 0xE0020 && cp <= 0xE007F:
+			case first:
+				seq, first = append(seq, cp), false
+			default:
+				fail("an emoji ZWJ sequence holds two emoji between joiners:", f[0])
+			}
+		}
+		if key := fmt.Sprint(seq); !inZWJ[key] {
+			inZWJ[key] = true
+			zwj = append(zwj, seq)
+		}
+	}
+	sort.Slice(zwj, func(i, j int) bool { return fmt.Sprint(zwj[i]) < fmt.Sprint(zwj[j]) })
+
 	short := strings.Join(strings.Split(*version, ".")[:2], ".")
 	var b strings.Builder
 	list := func(name string, n int, line func(i int) string, last bool) {
@@ -330,6 +373,7 @@ func make15(inDir, outDir, unicodeVersion string) string {
 	fmt.Fprintf(&b, " \"members\": %q,\n", "seen: the characters seen as themselves. letters, marks: General_Category L and M. script: [first, last, word], the first word of the name of each letter and mark. "+
 		"ccc: [first, last, class], Canonical_Combining_Class where it is not 0. nfd: [character, then its full canonical decomposition]. nfkd: [character, then its full compatibility decomposition], where that is not its canonical one. "+
 		"compose: [first, second, composite], the primary composites. fold: [character, what it folds to], simple case folding (statuses C and S). joining: [first, last, Joining_Type], for D, L, R and T. emoji: the Emoji property. "+
+		"spaces: the characters drawn as a space or a break (General_Category Zs, Zl and Zp, and U+0009 to U+000D and U+0085). emoji_zwj: each emoji ZWJ sequence, by the emoji it joins, without variation selectors, skin tones and tags. "+
 		"Hangul syllables are decomposed and composed by arithmetic and are not listed.")
 	list("seen", len(seen), ints2(seen), false)
 	list("letters", len(letters), ints2(letters), false)
@@ -348,16 +392,19 @@ func make15(inDir, outDir, unicodeVersion string) string {
 	list("fold", n, f, false)
 	n, f = words(joining)
 	list("joining", n, f, false)
-	list("emoji", len(emoji), ints2(emoji), true)
+	list("emoji", len(emoji), ints2(emoji), false)
+	list("spaces", len(spaces), ints2(spaces), false)
+	n, f = ints(zwj)
+	list("emoji_zwj", n, f, true)
 	b.WriteString("}\n")
 	if err := os.WriteFile(filepath.Join(*out, "unicode-"+short+".json"), []byte(b.String()), 0o644); err != nil {
 		fail(err)
 	}
 
 	var note strings.Builder
-	fmt.Fprintf(&note, "unicode-%s.json was made by tools/setupunicode from these files of the\nUnicode Character Database, version %s:\n\n", short, *version)
+	fmt.Fprintf(&note, "unicode-%s.json was made by tools/setupunicode from these files of the\nUnicode Character Database, version %s, and its emoji data:\n\n", short, *version)
 	for _, name := range files {
-		fmt.Fprintf(&note, "  %s\n    %s%s\n    SHA-256 %s\n", name, fmt.Sprintf(base, *version), name, sums[name])
+		fmt.Fprintf(&note, "  %s\n    %s\n    SHA-256 %s\n", name, whereFrom(*version, name), sums[name])
 	}
 	note.WriteString(`
 The data files are used under the Unicode licence, whose copyright and
@@ -377,6 +424,10 @@ What was taken:
   fold      CaseFolding.txt, statuses C and S
   joining   extracted/DerivedJoiningType.txt, values D, L, R and T
   emoji     emoji/emoji-data.txt, property Emoji
+  spaces    UnicodeData.txt, General_Category Zs, Zl and Zp, and U+0009 to
+            U+000D and U+0085
+  emoji_zwj emoji/emoji-zwj-sequences.txt, each sequence by the emoji it
+            joins, without variation selectors, skin tones and tags
 
 To move to a later version: fetch that version's files, run the tool with its
 -version, and read the diff. A character that becomes seen, a decomposition
