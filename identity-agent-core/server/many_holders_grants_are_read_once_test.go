@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"testing"
@@ -61,7 +62,10 @@ func TestManyHoldersGrantsAreReadOnceAndMatchOneAtATime(t *testing.T) {
 	for _, usableOnly := range []bool{false, true} {
 		counted := &countingCredentials{Store: s.DataStore}
 		s.DataStore = counted
-		each := h.GrantsHeldByEach(holders, usableOnly)
+		each, err := h.GrantsHeldByEach(holders, usableOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if counted.reads != 1 {
 			t.Fatalf("usableOnly=%v: the credential store was read %d times for %d holders, want once", usableOnly, counted.reads, len(holders))
 		}
@@ -78,5 +82,31 @@ func TestManyHoldersGrantsAreReadOnceAndMatchOneAtATime(t *testing.T) {
 		if _, ok := each["Eholds-nothing"]; ok {
 			t.Fatal("a holder with no grants is listed")
 		}
+	}
+}
+
+// unreadableCredentials is a credential store that cannot be read.
+type unreadableCredentials struct{ store.Store }
+
+func (unreadableCredentials) GetCredentials() ([]store.CredentialRecord, error) {
+	return nil, errors.New("the credential store could not be read")
+}
+
+// When the credential store cannot be read, the grants of many assets are
+// unknown, and the answer says so: an empty answer would read as each holding
+// none, and a list of AI agents would show every one as in good standing.
+func TestManyHoldersGrantsSayWhenTheStoreCannotBeRead(t *testing.T) {
+	s, appAID, _ := provisionedApp(t)
+	h := hostWrapper{s: s}
+	if held, err := h.GrantsHeldByEach([]string{appAID}, false); err != nil || len(held[appAID]) == 0 {
+		t.Fatalf("readable store: held %+v, err %v; want the app's grant and no error", held, err)
+	}
+	s.DataStore = unreadableCredentials{Store: s.DataStore}
+	held, err := h.GrantsHeldByEach([]string{appAID, "Eanother"}, false)
+	if err == nil {
+		t.Fatalf("an unreadable credential store answered %+v with no error", held)
+	}
+	if len(held) != 0 {
+		t.Fatalf("an unreadable credential store still named grants: %+v", held)
 	}
 }
