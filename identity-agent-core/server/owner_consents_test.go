@@ -484,14 +484,15 @@ func TestAPathWithACharacterThatIsNotShownAsItselfIsNotAskedFor(t *testing.T) {
 func TestAJoinerIsKeptOnlyWhereItChangesHowTheWordIsDrawn(t *testing.T) {
 	cw := aConsentWorld(t)
 	for _, name := range []string{
-		"می\u200cخواهم",   // Persian, ZWNJ between joining letters
-		"ශ්\u200dරී",      // Sinhala "Sri", ZWJ after the virama
-		"क्\u200cष",       // Devanagari, ZWNJ after the virama
-		"র\u200d্যাব",     // Bengali ra with ya-phala and no reph
-		"👩\u200d💻",        // woman technologist
-		"👨\u200d👩\u200d👧", // a family
-		"🏳\ufe0f\u200d🌈",  // a rainbow flag, through the variation selector
-		"👩🏽\u200d💻",       // with a skin tone
+		"می\u200cخواهم",                                       // Persian, ZWNJ between joining letters
+		"ශ්\u200dරී",                                          // Sinhala "Sri", ZWJ after the virama
+		"क्\u200cष",                                           // Devanagari, ZWNJ after the virama
+		"র\u200d্যাব",                                         // Bengali ra with ya-phala and no reph
+		"👩\u200d💻",                                            // woman technologist
+		"👨\u200d👩\u200d👧",                                     // a family
+		"🏳\ufe0f\u200d🌈",                                      // a rainbow flag, through the variation selector
+		"👩🏽\u200d💻",                                           // with a skin tone
+		"🧑\u200d🤝\u200d🧑", "❤\ufe0f\u200d🔥", "🏴\u200d☠\ufe0f", // whole listed sequences
 	} {
 		line := "Give " + QuotedLabel(name) + " the capability read."
 		if !strings.Contains(QuotedLabel(name), name) {
@@ -518,13 +519,16 @@ func TestAJoinerIsKeptOnlyWhereItChangesHowTheWordIsDrawn(t *testing.T) {
 		"😀\u200d😀",             // two emoji no listed sequence joins
 		"ا\u200cب",             // after alef again, before a letter that joins
 		"ক\u200dখ", "র\u200dক", // a joiner elsewhere in Bengali
+		"👨\u200d👩", "❤\ufe0f\u200d💋", "🧑\u200d🤝", // only part of a listed sequence
 		"د\u200cر", // between two letters that join only on their right
 	} {
 		line := "Give “" + name + "” the capability read."
 		if checkShown([]string{line}) == nil || readableAsItIs(line) {
 			t.Errorf("a line holding a joiner that draws as nothing is shown: %q", name)
 		}
-		if strings.ContainsAny(oneLineOf(name), "\u200c\u200d") {
+		// What is quoted holds only joiners that shape the word: of two after
+		// a virama, the first is kept and the second dropped.
+		if hidesOrMovesText(oneLineOf(name)) {
 			t.Errorf("a joiner that draws as nothing is kept in %q", oneLineOf(name))
 		}
 		if pathMatchesPattern("/api/test-consent/things/"+name, "/api/test-consent/things/{name}") {

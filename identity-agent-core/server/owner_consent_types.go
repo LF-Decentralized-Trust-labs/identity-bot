@@ -27,7 +27,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
-	"unicode"
+
+	"identity-agent-core/setupfile"
 )
 
 // ActionOwnerConsent is Ask action 10, owner_consent.
@@ -297,7 +298,7 @@ func oneLineOf(name string) string {
 	kept := make([]rune, 0, len(rs))
 	for i, c := range rs {
 		switch {
-		case unicode.IsSpace(c):
+		case setupfile.IsSpace(c):
 			kept = append(kept, ' ')
 		case notShownAsItself(rs, i):
 		default:
@@ -311,7 +312,7 @@ func oneLineOf(name string) string {
 // the cut took the character it joined.
 func cutBefore(r []rune, n int) string {
 	cut := r[:n]
-	for len(cut) > 0 && (cut[len(cut)-1] == zeroWidthJoiner || cut[len(cut)-1] == zeroWidthNonJoiner) {
+	for len(cut) > 0 && (cut[len(cut)-1] == '\u200d' || cut[len(cut)-1] == '\u200c') {
 		cut = cut[:len(cut)-1]
 	}
 	return string(cut)

@@ -51,6 +51,8 @@ type unicodeData struct {
 	Fold    [][2]rune `json:"fold"`
 	Joining []span    `json:"joining"`
 	Emoji   [][2]rune `json:"emoji"`
+	Spaces  [][2]rune `json:"spaces"`
+	ZWJ     [][]rune  `json:"emoji_zwj"`
 }
 
 // pinnedData is the facts, read for look-up.
@@ -59,6 +61,7 @@ type pinnedData struct {
 	nfd, nfkd map[rune][]rune
 	compose   map[[2]rune]rune
 	fold      map[rune]rune
+	zwj       map[string]bool // emoji_zwj, by the string of its emoji
 }
 
 // pinned reads the facts the first time anything asks for them, once, so a
@@ -79,6 +82,10 @@ var pinned = sync.OnceValue(func() *pinnedData {
 	d.compose = make(map[[2]rune]rune, len(d.Compose))
 	for _, p := range d.Compose {
 		d.compose[[2]rune{p[0], p[1]}] = p[2]
+	}
+	d.zwj = make(map[string]bool, len(d.ZWJ))
+	for _, seq := range d.ZWJ {
+		d.zwj[string(seq)] = true
 	}
 	d.fold = make(map[rune]rune, len(d.Fold))
 	for _, p := range d.Fold {
@@ -202,6 +209,81 @@ func joinerInText(text []rune, i int) bool {
 	emoji := func(r rune) bool { return r >= utf8.RuneSelf && inRanges(pinned().Emoji, r) }
 	return emoji(before) && emoji(after) ||
 		isLetter(before) && virama(after) || virama(before) && isLetter(after)
+}
+
+// ShownAsItselfAt is whether text[i] reads as itself in a line a person
+// approves outside a set-up file (an owner's consent to a request, ADR-094),
+// judged by these pinned facts and never by a toolchain's own tables: a
+// character seen as itself (seen), or one of the few that are not and that
+// writing needs where it stands:
+//
+//   - a joiner or non-joiner where joinerAllowed says (UAX #31);
+//   - a joiner between the Bengali ra and a virama, ra with ya-phala and no
+//     reph, as the Unicode Standard's Bengali section spells it;
+//   - a joiner inside a listed emoji ZWJ sequence (inAnEmojiSequence);
+//   - a variation selector 15 or 16 directly after an emoji.
+//
+// A space other than U+0020 is not seen; whoever puts text on one line turns
+// it into U+0020 first (IsSpace).
+func ShownAsItselfAt(text []rune, i int) bool {
+	r := text[i]
+	switch {
+	case seen(r):
+		return true
+	case r == zwj || r == zwnj:
+		return joinerAllowed(text, i) ||
+			r == zwj && i > 0 && i+1 < len(text) && text[i-1] == bengaliRa && text[i+1] == bengaliVirama ||
+			r == zwj && inAnEmojiSequence(text, i)
+	case r == textSelector || r == emojiSelector:
+		return i > 0 && inRanges(pinned().Emoji, text[i-1])
+	}
+	return false
+}
+
+// IsSpace is whether a character is drawn as a space or a break (spaces):
+// General_Category Zs, Zl and Zp, and U+0009 to U+000D and U+0085.
+func IsSpace(r rune) bool { return inRanges(pinned().Spaces, r) }
+
+const (
+	bengaliRa     = 0x09B0
+	bengaliVirama = 0x09CD
+)
+
+// inAnEmojiSequence is whether the joiner at text[i] is inside one whole
+// emoji ZWJ sequence Unicode lists (emoji_zwj): the emoji joined to each
+// other by it and the joiners next to it, each with what changes only how it
+// is drawn (a variation selector, a skin tone, a tag) left out, are one
+// sequence. A pair of emoji that is only part of a sequence is not one, so
+// it is drawn as two pictures and the joiner between them as nothing.
+func inAnEmojiSequence(text []rune, i int) bool {
+	drawnOn := func(r rune) bool {
+		return r == textSelector || r == emojiSelector || r >= 0x1F3FB && r <= 0x1F3FF || r >= 0xE0020 && r <= 0xE007F
+	}
+	var seq []rune
+	for j := i - 1; ; j -= 2 {
+		for j >= 0 && drawnOn(text[j]) {
+			j--
+		}
+		if j < 0 || text[j] == zwj {
+			return false
+		}
+		seq = append([]rune{text[j]}, seq...)
+		if j == 0 || text[j-1] != zwj {
+			break
+		}
+	}
+	for k := i + 1; ; k++ {
+		if k >= len(text) || text[k] == zwj || drawnOn(text[k]) {
+			return false
+		}
+		seq = append(seq, text[k])
+		for k++; k < len(text) && drawnOn(text[k]); k++ {
+		}
+		if k >= len(text) || text[k] != zwj {
+			break
+		}
+	}
+	return pinned().zwj[string(seq)]
 }
 
 // drawnOnly is whether a character changes at most how the characters beside

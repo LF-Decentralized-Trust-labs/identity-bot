@@ -30,7 +30,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/go-chi/chi/v5"
 
@@ -38,6 +37,7 @@ import (
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/boundedread"
 	"identity-agent-core/internal/jsonreply"
+	"identity-agent-core/setupfile"
 )
 
 // The bounds on what an act may show the owner: what one screen holds, and
@@ -457,91 +457,20 @@ func hidesOrMovesText(s string) bool {
 }
 
 // notShownAsItself is whether rs[i] is a character that is not shown as
-// itself and can change what the words around it seem to say: a control
-// character (Cc); a format character (Cf), which is drawn as nothing or
-// reorders the text around it (the zero-width characters, the byte order
-// mark, the bidirectional marks and overrides); or a line or paragraph
-// separator (Zl, Zp), drawn as a line break.
+// itself and can change what the words around it seem to say: a control or
+// format character (the zero-width characters, the byte order mark, the
+// bidirectional marks and overrides), a line or paragraph separator, a space
+// other than U+0020, a filler, or one not yet assigned. A joiner where it
+// shapes the word it is in (a Persian word, a Sinhala or Bengali conjunct,
+// a listed emoji sequence) and a variation selector after an emoji are
+// writing, and shown.
 //
-// The one exception is a joiner where it changes how a word is drawn, which
-// is ordinary writing in several living scripts (joinerShapesTheWord). Its
-// neighbours decide that, so this reads rs[i] in its place in rs.
+// Judged by the Unicode facts pinned in setupfile (unicode-15.0.json,
+// setupfile.ShownAsItselfAt), never by this toolchain's own tables, so this
+// organisation and an owner's device built with another Go release judge
+// the same text the same way.
 func notShownAsItself(rs []rune, i int) bool {
-	c := rs[i]
-	if c == zeroWidthNonJoiner || c == zeroWidthJoiner {
-		return !joinerShapesTheWord(rs, i)
-	}
-	return unicode.IsControl(c) || unicode.In(c, unicode.Cf, unicode.Zl, unicode.Zp)
-}
-
-const (
-	zeroWidthNonJoiner = '\u200c'
-	zeroWidthJoiner    = '\u200d'
-)
-
-// joinerShapesTheWord is whether the joiner at rs[i] changes how the word it
-// sits in is drawn, in the contexts RFC 5892 (Appendix A.1, A.2) allows one
-// in, and the emoji sequences Unicode defines (UTS #51). The tables are in
-// the_joiner_tables.go, generated from the Unicode data files it names.
-//   - Either joiner straight after a virama and before a letter: it chooses
-//     the form of a conjunct, as in the Sinhala "Sri" (ශ්‍රී). And a joiner
-//     between the Bengali ra and a virama, the spelling of ra with ya-phala
-//     and no reph.
-//   - A non-joiner after a letter that joins on its left (Joining_Type L or
-//     D) and before one that joins on its right (R or D), marks that are
-//     transparent to joining (T) between them aside: it keeps two letters
-//     apart that would join, as in Persian (می‌خواهم). After a letter that
-//     never joins on its left (alef, in "دا‌ود") it changes nothing.
-//   - A joiner between two emoji that a listed emoji sequence joins, a
-//     variation selector or skin tone after the first aside: it makes one
-//     picture of them (👩‍💻). Between two that no sequence joins ("😀‍😀")
-//     it changes nothing.
-//
-// Anywhere else it draws as nothing, so "ket‍tle" is not shown as "kettle".
-func joinerShapesTheWord(rs []rune, i int) bool {
-	if i == 0 || i == len(rs)-1 {
-		return false
-	}
-	if unicode.Is(viramas, rs[i-1]) && unicode.IsLetter(rs[i+1]) {
-		return true
-	}
-	// Bengali ra, joiner, virama: ra with ya-phala and no reph, as the
-	// Unicode Standard's Bengali section spells it (র‍্যাব).
-	if rs[i] == zeroWidthJoiner && rs[i-1] == bengaliRa && rs[i+1] == bengaliVirama {
-		return true
-	}
-	switch rs[i] {
-	case zeroWidthNonJoiner:
-		b := i - 1
-		for b > 0 && unicode.Is(transparentToJoining, rs[b]) {
-			b--
-		}
-		a := i + 1
-		for a < len(rs)-1 && unicode.Is(transparentToJoining, rs[a]) {
-			a++
-		}
-		return unicode.Is(joinsOnTheLeft, rs[b]) && unicode.Is(joinsOnTheRight, rs[a])
-	default:
-		b := i - 1
-		for b > 0 && (rs[b] == variationSelectorEmoji || isEmojiModifier(rs[b])) {
-			b--
-		}
-		return emojiJoinedPairs[[2]rune{rs[b], rs[i+1]}]
-	}
-}
-
-const (
-	bengaliRa     = '\u09b0'
-	bengaliVirama = '\u09cd'
-)
-
-// variationSelectorEmoji asks for the character before it to be drawn as an
-// emoji (VS16).
-const variationSelectorEmoji = '\ufe0f'
-
-// isEmojiModifier is one of the five skin tones (U+1F3FB to U+1F3FF).
-func isEmojiModifier(c rune) bool {
-	return c >= 0x1F3FB && c <= 0x1F3FF
+	return !setupfile.ShownAsItselfAt(rs, i)
 }
 
 // labelForTheOwner is a controller's label as the owner gave it, on one line,
