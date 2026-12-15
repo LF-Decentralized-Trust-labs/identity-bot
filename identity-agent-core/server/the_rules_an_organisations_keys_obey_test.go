@@ -489,37 +489,12 @@ func TestRule10AMachineStopsSigningWhenTheLogDoesNotListItsKey(t *testing.T) {
 	id, _ := o.m.DataStore.GetIdentity()
 	stored, _ := o.m.DataStore.GetEvents(id.AID)
 	tip := stored[len(stored)-1]
-	committer := o.m.KeriDriver.(eventCommitter)
-	founderNext, founderKey, _, _ := o.theFoundersKeys(t, 1)
 
 	// An owners' rotation that names machineKey, signed by each key in by
 	// and the owner, as the witnesses would hold it.
 	rotationNaming := func(machineKey string, by ed25519.PrivateKey, ownerSigns bool) map[string]interface{} {
 		t.Helper()
-		ks := theOwnersKeyState{MachineKey: machineKey, Threshold: 1,
-			Owners: []anOwnersPlace{{AID: o.a.OwnerAID, Key: founderKey, Next: o.founderPair(t, 2)}}}
-		keys, kt, next, nt, anchors, err := ks.rotation()
-		if err != nil {
-			t.Fatal(err)
-		}
-		p, err := committer.Prepare(keriengine.PrepareRequest{Name: id.AID, Ilk: "rot", Keys: keys, Kt: kt,
-			Next: next, Nt: nt, Anchors: anchors,
-			After: &keriengine.Place{SN: tip.SequenceNumber, SAID: eventSAID(t, tip.EventJSON)}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		sig := func(k ed25519.PrivateKey, at keri.SignaturePlace) string {
-			s, err := keri.EncodeIndexedSignature(ed25519.Sign(k, p.Raw), at)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return s
-		}
-		sigs := []string{sig(by, keri.SignaturePlace{Index: 0, CurrentOnly: true})}
-		if ownerSigns {
-			sigs = append(sigs, sig(founderNext, keri.SignaturePlace{Index: 1, Ondex: 0}))
-		}
-		return map[string]interface{}{"raw_bytes_b64": base64.StdEncoding.EncodeToString(p.Raw), "cesr_signatures": sigs}
+		return o.theOwnersRotationNaming(t, machineKey, by, ownerSigns)
 	}
 	witnessesHold := func(beyond ...map[string]interface{}) {
 		o.m.witnessedBeyondFor = func(string, []store.EventRecord) ([]map[string]interface{}, error) { return beyond, nil }
