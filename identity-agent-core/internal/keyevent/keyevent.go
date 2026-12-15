@@ -19,6 +19,13 @@ const sniffWindow = 12
 // or CESR, beginning within the first sniffWindow bytes. It errs towards
 // yes. A key whose purpose is not to sign key events must never sign bytes for
 // which this is true, beyond the one founding event it is made for.
+//
+// It is not keri-go's ParseEvent, and must not be replaced by it. ParseEvent
+// reads strictly, as this core needs to read what it is sent: only the JSON
+// serialisation, the version string at its fixed offset, a known message type.
+// This answers the opposite question, whether any KERI parser that sniffs, in
+// any serialisation, might take the bytes for a message, so it errs towards yes
+// where ParseEvent errs towards no.
 func ReadsAsOne(raw []byte) bool {
 	// The longest version string, keripy 2.0's, is 19 characters.
 	end := sniffWindow + 19
