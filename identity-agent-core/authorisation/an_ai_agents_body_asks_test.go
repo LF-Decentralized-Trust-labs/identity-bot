@@ -38,6 +38,9 @@ type creation struct {
 	// creator's grant and the new one, when set.
 	createdCaps                  []string
 	creatorLimits, createdLimits map[string]map[string][]string
+	// creatorOpens and createdOpens are how many conversations each grant lets
+	// its AI agent open in an hour, stated beside its other limits when set.
+	creatorOpens, createdOpens interface{}
 	// creatorUntil and createdUntil are the valid_until of the creator's grant
 	// and the new one, when set. about is the AI agent a request to change an
 	// existing one's grant is about.
@@ -101,6 +104,22 @@ type CreationVectors struct {
 
 const creationVectorFile = "ai-agent-body-request-vectors.json"
 
+// limitsOf is a grant's resource_constraints: its lists, and its count of
+// openings per hour when there is one; nil when there are neither.
+func limitsOf(lists map[string]map[string][]string, opens interface{}) map[string]interface{} {
+	if lists == nil && opens == nil {
+		return nil
+	}
+	out := map[string]interface{}{}
+	for c, args := range lists {
+		out[c] = args
+	}
+	if opens != nil {
+		out["agent.message.open"] = map[string]interface{}{"per_hour": opens}
+	}
+	return out
+}
+
 // aCreation builds the good creation, then lets change spoil it.
 func aCreation(t *testing.T, name string, change func(*creation)) CreationCase {
 	t.Helper()
@@ -114,10 +133,10 @@ func aCreation(t *testing.T, name string, change func(*creation)) CreationCase {
 	}
 	if c.signedBody == "" {
 		ask := struct {
-			Name         string                         `json:"name"`
-			Capabilities []string                       `json:"capabilities"`
-			Limits       map[string]map[string][]string `json:"resource_constraints,omitempty"`
-		}{"Worker", c.createdCaps, c.createdLimits}
+			Name         string                 `json:"name"`
+			Capabilities []string               `json:"capabilities"`
+			Limits       map[string]interface{} `json:"resource_constraints,omitempty"`
+		}{"Worker", c.createdCaps, limitsOf(c.createdLimits, c.createdOpens)}
 		raw, _ := json.Marshal(ask)
 		c.signedBody = string(raw)
 	}
@@ -138,8 +157,8 @@ func aCreation(t *testing.T, name string, change func(*creation)) CreationCase {
 
 	grantAt, bodyAt := base.Add(-24*time.Hour), base.Add(-24*time.Hour+5*time.Minute)
 	creatorAttrs := map[string]interface{}{"asset_type": "ai_agent", "name": "Orchestrator", "capabilities": c.capabilities}
-	if c.creatorLimits != nil {
-		creatorAttrs["resource_constraints"] = c.creatorLimits
+	if l := limitsOf(c.creatorLimits, c.creatorOpens); l != nil {
+		creatorAttrs["resource_constraints"] = l
 	}
 	if c.creatorUntil != "" {
 		creatorAttrs["valid_until"] = c.creatorUntil
@@ -184,8 +203,8 @@ func aCreation(t *testing.T, name string, change func(*creation)) CreationCase {
 	request := map[string]interface{}{"kind": c.signedKind, "signer": host, "signed": signed, "signature": sig, "asked": asked}
 	createdAttrs := map[string]interface{}{
 		"asset_type": "ai_agent", "name": "Worker", "capabilities": c.createdCaps, "request": request}
-	if c.createdLimits != nil {
-		createdAttrs["resource_constraints"] = c.createdLimits
+	if l := limitsOf(c.createdLimits, c.createdOpens); l != nil {
+		createdAttrs["resource_constraints"] = l
 	}
 	if c.createdUntil != "" {
 		createdAttrs["valid_until"] = c.createdUntil
@@ -261,6 +280,26 @@ func creationCases(t *testing.T) []CreationCase {
 		}),
 		accept("the new AI agent's grant lapses before its creator's", func(c *creation) {
 			c.creatorUntil, c.createdUntil = "2026-11-09T12:00:00Z", "2026-11-08T12:00:00Z"
+		}),
+		accept("the new AI agent may open conversations no more often than its creator", func(c *creation) {
+			c.creatorOpens, c.createdOpens = 6, 2
+		}),
+		accept("the new AI agent states no count of openings where its creator does, so it opens none", func(c *creation) {
+			c.creatorOpens = 6
+		}),
+		refuse("the new AI agent may open conversations more often than its creator", "above its creator's", func(c *creation) {
+			c.creatorOpens, c.createdOpens = 6, 7
+		}),
+		refuse("the new AI agent states a count of openings its creator's grant does not", "which its creator's grant does not", func(c *creation) {
+			c.createdOpens = 6
+		}),
+		accept("an AI agent whose grant holds agent.create and a count of openings sets the repositories of another", func(c *creation) {
+			c.method, c.target, c.about = "PUT", "/api/agent-host/agents/agent-1/github", "agent-1"
+			c.capabilities = []string{"agent.create", "code.repository.read"}
+			c.creatorOpens, c.createdOpens = 6, 6
+			c.createdCaps = []string{"code.repository.read"}
+			c.createdLimits = map[string]map[string][]string{"code.repository.read": {"repository": {"acme/docs"}, "repository_id": {"101"}}}
+			c.signedBody = `{"repositories":[{"repository":"acme/docs","access":"read"}]}`
 		}),
 		accept("an AI agent whose grant holds agent.create sets the repositories of another", func(c *creation) {
 			c.method, c.target, c.about = "PUT", "/api/agent-host/agents/agent-1/github", "agent-1"
@@ -465,5 +504,44 @@ func TestAnEmptyListOfValuesIsRefused(t *testing.T) {
 	}
 	if err := withinCreator(grantAttrs(t, caps, limit(toOnlyA)), grantAttrs(t, []string{"agent.message.send"}, limit(toOnlyA))); err != nil {
 		t.Errorf("a limit that names a value was refused: %v", err)
+	}
+}
+
+// A number in a grant's limits is a ceiling, such as how many conversations an
+// AI agent may open in an hour. A creator whose grant carries one can still
+// create an AI agent, and the AI agent created may leave it off or state one no
+// higher, never higher, never one its creator's grant does not state, and never
+// a list where its creator's grant states a number.
+func TestANumericLimitIsACeilingForTheAIAgentCreated(t *testing.T) {
+	caps := []string{"agent.create", "agent.message.send"}
+	limits := func(open interface{}) map[string]interface{} {
+		rc := map[string]interface{}{"agent.message.send": map[string]interface{}{"to": []string{toOnlyA}}}
+		if open != nil {
+			rc["agent.message.open"] = map[string]interface{}{"per_hour": open}
+		}
+		return map[string]interface{}{"resource_constraints": rc}
+	}
+	for _, c := range []struct {
+		name             string
+		creator, created interface{}
+		because          string // empty: accepted
+	}{
+		{"the same count", 6, 6, ""},
+		{"a lower count", 6, 2, ""},
+		{"no count, so no openings", 6, nil, ""},
+		{"neither states one", nil, nil, ""},
+		{"a higher count", 6, 7, "above its creator's"},
+		{"a count the creator has none of", nil, 6, "does not"},
+		{"a list where the creator states a number", 6, []string{"60"}, "by a number"},
+		{"a count that is text", 6, "6", "neither"},
+		{"a count that is null", 6, json.RawMessage("null"), "at least one"},
+	} {
+		err := withinCreator(grantAttrs(t, caps, limits(c.creator)), grantAttrs(t, []string{"agent.message.send"}, limits(c.created)))
+		switch {
+		case c.because == "" && err != nil:
+			t.Errorf("%s: refused: %v", c.name, err)
+		case c.because != "" && (err == nil || !strings.Contains(err.Error(), c.because)):
+			t.Errorf("%s: want a refusal for %q, got %v", c.name, c.because, err)
+		}
 	}
 }

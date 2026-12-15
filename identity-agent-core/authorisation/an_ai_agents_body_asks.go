@@ -33,8 +33,10 @@ import (
 // this AI agent, by that name, with those capabilities and limits. It also
 // vouches that the AI agent created is no more powerful than its creator: it
 // holds only capabilities the creator's grant holds, and where the creator's
-// grant limits the values of an argument, its own limit is within that, and
-// where the creator's grant lapses, its own lapses no later. What it
+// grant limits the values of an argument, its own limit is within that, where
+// the creator's grant states a number such as a count per hour, its own states
+// none or one no higher, and where the creator's grant lapses, its own lapses
+// no later. What it
 // does not vouch for is any count or resource limit on how many AI agents the
 // creator may create, or how much they may use: the core does not enforce
 // those, and the party that issues the creator's grant does (ADR-045,
@@ -121,7 +123,7 @@ func checkCreator(in Input, cred acdc, rests RestsOn, req request, br BodyReques
 	}
 
 	if err := withinCreator(grant.A, cred.A); err != nil {
-		return err
+		return notAsked{err}
 	}
 
 	b, err := keri.VerifyCredential(in.CreatorBody)
@@ -157,10 +159,12 @@ func checkCreator(in Input, cred acdc, rests RestsOn, req request, br BodyReques
 // withinCreator checks that what a created AI agent's grant gives is within
 // what its creator's grant gives: every capability is one the creator holds,
 // and for every argument the creator's grant limits to some values, the created
-// grant limits it to some of those. A limit the creator has and the created
-// grant leaves off is wider, and refused. So is a grant that lasts longer: where
-// the creator's grant lapses, the created grant must lapse too, no later, or the
-// AI agent would outlive its creator. A list of values that is empty is refused
+// grant limits it to some of those. A list the creator has and the created
+// grant leaves off is wider, and refused. A number is a ceiling instead: where
+// the creator's grant states one, the created grant states none or one no
+// higher. A grant that lasts longer is refused too: where the creator's grant
+// lapses, the created grant must lapse too, no later, or the AI agent would
+// outlive its creator. A list of values that is empty is refused
 // in either grant, as the schema refuses it.
 func withinCreator(creator, created map[string]json.RawMessage) error {
 	var held, given []string
@@ -195,30 +199,17 @@ func withinCreator(creator, created map[string]json.RawMessage) error {
 			return fmt.Errorf("the AI agent created lapses at %s, after its creator's grant lapses at %s", own.Format(time.RFC3339), ends.Format(time.RFC3339))
 		}
 	}
-	type limits map[string]map[string][]string
-	var creatorLimits, createdLimits limits
-	if raw := creator["resource_constraints"]; len(raw) > 0 {
-		if err := json.Unmarshal(raw, &creatorLimits); err != nil {
-			return fmt.Errorf("the creator's limits are unreadable")
-		}
+	creatorLimits, err := readLimits(creator["resource_constraints"])
+	if err != nil {
+		return fmt.Errorf("the creator's limits are unreadable: %w", err)
 	}
-	if raw := created["resource_constraints"]; len(raw) > 0 {
-		if err := json.Unmarshal(raw, &createdLimits); err != nil {
-			return fmt.Errorf("the limits of the AI agent created are unreadable")
-		}
-	}
-	for who, all := range map[string]limits{"creator's grant": creatorLimits, "AI agent created": createdLimits} {
-		for c, args := range all {
-			for arg, values := range args {
-				if len(values) == 0 {
-					return fmt.Errorf("the %s lists no values for %s of %s: a limit names at least one", who, arg, c)
-				}
-			}
-		}
+	createdLimits, err := readLimits(created["resource_constraints"])
+	if err != nil {
+		return fmt.Errorf("the limits of the AI agent created are unreadable: %w", err)
 	}
 	for _, c := range given {
-		for arg, allowed := range creatorLimits[c] {
-			own, ok := createdLimits[c][arg]
+		for arg, allowed := range creatorLimits.lists[c] {
+			own, ok := createdLimits.lists[c][arg]
 			if !ok {
 				return fmt.Errorf("the AI agent created has no limit on %s of %s, which its creator's grant limits", arg, c)
 			}
@@ -233,5 +224,75 @@ func withinCreator(creator, created map[string]json.RawMessage) error {
 			}
 		}
 	}
+	// A number is a ceiling, such as how many conversations an AI agent may open
+	// in an hour, which is no openings at all where the grant states none. So the
+	// AI agent created may leave one off, or state one no higher than its
+	// creator's; it may not state one where its creator's grant states none, nor
+	// put a list where its creator's grant puts a number.
+	for c, args := range creatorLimits.numbers {
+		for arg := range args {
+			if _, ok := createdLimits.lists[c][arg]; ok {
+				return fmt.Errorf("the AI agent created lists values for %s of %s, which its creator's grant limits by a number", arg, c)
+			}
+		}
+	}
+	for c, args := range createdLimits.numbers {
+		for arg, own := range args {
+			ceiling, ok := creatorLimits.numbers[c][arg]
+			if !ok {
+				return fmt.Errorf("the AI agent created states %s of %s, which its creator's grant does not", arg, c)
+			}
+			if own > ceiling {
+				return fmt.Errorf("the AI agent created may have %s of %s up to %v, above its creator's %v", arg, c, own, ceiling)
+			}
+		}
+	}
 	return nil
+}
+
+// grantLimits is a grant's limits read: per entry, per argument, either a list
+// of the values it may use or a number it may not exceed.
+type grantLimits struct {
+	lists   map[string]map[string][]string
+	numbers map[string]map[string]float64
+}
+
+// readLimits reads a grant's limits, which hold per entry, per argument, a
+// non-empty list of text or a number: {"code.repository.read": {"repository":
+// ["acme/docs"]}, "agent.message.open": {"per_hour": 6}}. A list that is empty
+// or null, or anything else, is refused, as the schema refuses it.
+func readLimits(raw json.RawMessage) (grantLimits, error) {
+	out := grantLimits{lists: map[string]map[string][]string{}, numbers: map[string]map[string]float64{}}
+	if len(raw) == 0 {
+		return out, nil
+	}
+	var all map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &all); err != nil {
+		return out, fmt.Errorf("each limit is per argument")
+	}
+	for c, args := range all {
+		for arg, v := range args {
+			var values []string
+			if err := json.Unmarshal(v, &values); err == nil {
+				if len(values) == 0 { // an empty list, or null
+					return out, fmt.Errorf("%s of %s lists no values: a limit names at least one", arg, c)
+				}
+				if out.lists[c] == nil {
+					out.lists[c] = map[string][]string{}
+				}
+				out.lists[c][arg] = values
+				continue
+			}
+			var n float64
+			if err := json.Unmarshal(v, &n); err == nil {
+				if out.numbers[c] == nil {
+					out.numbers[c] = map[string]float64{}
+				}
+				out.numbers[c][arg] = n
+				continue
+			}
+			return out, fmt.Errorf("%s of %s is neither a list of values nor a number", arg, c)
+		}
+	}
+	return out, nil
 }

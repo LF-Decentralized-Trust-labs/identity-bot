@@ -35,6 +35,10 @@ for some other reason. The rules, as the ADR states them:
      creator's grant limits to some values, its own limit is some of those; and
      where the creator's grant has a valid_until, its own exists and is no
      later, so it does not outlive its creator. A limit is never an empty list.
+     A limit that is a number, such as how many conversations an AI agent may
+     open in an hour, is a ceiling: its own may leave it off or state one no
+     higher, never one the creator's grant does not state, and never a list
+     where the creator's grant states a number.
 
 What it does not check, as the ADR says: any count or resource limit on how
 many AI agents a creator may create, which the party that issues the creator's
@@ -271,8 +275,12 @@ def judge(v, case, ids):
     own = attrs.get("resource_constraints", {})
     for lim in (limits, own):
         for args in lim.values():
-            if any(len(values) == 0 for values in args.values()):
-                rules.add("empty-limit")
+            for values in args.values():
+                if isinstance(values, list):
+                    if len(values) == 0:
+                        rules.add("empty-limit")
+                elif not is_number(values):
+                    rules.add("unreadable-limit")
     ends = grant["a"].get("valid_until")
     if ends is not None:
         mine = attrs.get("valid_until")
@@ -282,12 +290,29 @@ def judge(v, case, ids):
         if cap not in held:
             rules.add("wider-capability")
         for arg, allowed in limits.get(cap, {}).items():
+            if not isinstance(allowed, list):
+                continue
             mine = own.get(cap, {}).get(arg)
-            if mine is None:
+            if not isinstance(mine, list):
                 rules.add("unlimited")
             elif not set(mine) <= set(allowed):
                 rules.add("wider-limit")
+    # A number is a ceiling.
+    for cap, args in own.items():
+        for arg, mine in args.items():
+            if is_number(mine):
+                ceiling = limits.get(cap, {}).get(arg)
+                if not is_number(ceiling) or mine > ceiling:
+                    rules.add("wider-number")
+    for cap, args in limits.items():
+        for arg, ceiling in args.items():
+            if is_number(ceiling) and isinstance(own.get(cap, {}).get(arg), list):
+                rules.add("wider-number")
     return rules
+
+
+def is_number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
 # The one rule each refusing case is about, by its name in the file. A case
@@ -312,6 +337,8 @@ REFUSED_FOR = {
     "the new AI agent's grant lapses after its creator's": "outlives-creator",
     "the creator limits an argument that the new AI agent's grant leaves unlimited": "unlimited",
     "the new AI agent may use a value its creator's limit does not allow": "wider-limit",
+    "the new AI agent may open conversations more often than its creator": "wider-number",
+    "the new AI agent states a count of openings its creator's grant does not": "wider-number",
 }
 
 

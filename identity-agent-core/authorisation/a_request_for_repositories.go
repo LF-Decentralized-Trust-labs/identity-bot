@@ -62,11 +62,9 @@ func checkRepositoriesAsked(cred acdc, raw json.RawMessage) error {
 	if err := json.Unmarshal(cred.A["capabilities"], &caps); err != nil {
 		return fmt.Errorf("the grant's capabilities are unreadable")
 	}
-	limits := map[string]map[string][]string{}
-	if rc, ok := cred.A["resource_constraints"]; ok {
-		if err := json.Unmarshal(rc, &limits); err != nil {
-			return fmt.Errorf("the grant's limits are unreadable")
-		}
+	limits, err := repositoryLimits(cred.A["resource_constraints"])
+	if err != nil {
+		return err
 	}
 	for _, access := range []githubrepo.Access{githubrepo.Read, githubrepo.Write} {
 		capID := access.Capability()
@@ -120,4 +118,47 @@ func checkRepositoriesAsked(cred acdc, raw json.RawMessage) error {
 		}
 	}
 	return nil
+}
+
+// repositoryLimits reads, from a grant's limits, only the entries for the
+// GitHub capabilities, each as per argument a list of values. A grant's limits
+// carry other entries too, some of them not lists: the count of conversations
+// an AI agent may open in an hour is {"agent.message.open": {"per_hour": 6}}.
+// Those are not this check's to read, so their shape does not fail it; only a
+// GitHub entry that is not per argument a list of text is refused, as is limits
+// that are not an object at all.
+func repositoryLimits(rc json.RawMessage) (map[string]map[string][]string, error) {
+	limits := map[string]map[string][]string{}
+	if len(rc) == 0 {
+		return limits, nil
+	}
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(rc, &all); err != nil {
+		return nil, fmt.Errorf("the grant's limits are unreadable")
+	}
+	for _, access := range []githubrepo.Access{githubrepo.Read, githubrepo.Write} {
+		capID := access.Capability()
+		raw, ok := all[capID]
+		if !ok {
+			continue
+		}
+		var args map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &args); err != nil || args == nil {
+			return nil, fmt.Errorf("the grant's limits on %s are unreadable", capID)
+		}
+		limit := map[string][]string{}
+		for _, arg := range []string{githubrepo.RepositoryArgument, githubrepo.RepositoryIDArgument} {
+			v, ok := args[arg]
+			if !ok {
+				continue
+			}
+			var values []string
+			if err := json.Unmarshal(v, &values); err != nil {
+				return nil, fmt.Errorf("the grant's limit on %s of %s is unreadable", arg, capID)
+			}
+			limit[arg] = values
+		}
+		limits[capID] = limit
+	}
+	return limits, nil
 }

@@ -156,6 +156,21 @@ func RequestDigest(credential []byte) (string, error) {
 // reporting it checked.
 var ErrNoRequest = errors.New("the credential carries no authorising request")
 
+// ErrNotAsked marks a credential refused because what it gives is not what
+// its request asked for, or more than whoever asked could give: the request
+// was read and was signed, and the credential does not match it. errors.Is
+// tells this from a credential or request that could not be read or verified,
+// so a caller issuing on a request can answer that the request cannot be
+// granted as made, with the reason, rather than that something failed.
+var ErrNotAsked = errors.New("the credential gives other than its request asked")
+
+// notAsked is a refusal of what a credential gives, which reads as its reason
+// and is also ErrNotAsked.
+type notAsked struct{ err error }
+
+func (e notAsked) Error() string   { return e.err.Error() }
+func (e notAsked) Unwrap() []error { return []error{e.err, ErrNotAsked} }
+
 type request struct {
 	Kind      string                     `json:"kind"`
 	Signer    string                     `json:"signer"`
@@ -289,7 +304,7 @@ func Check(in Input) error {
 		return fmt.Errorf("the request was made long before the credential was issued")
 	}
 	if err := checkAskedFor(cred, req.Kind, method, path, req.Asked, in.Asset); err != nil {
-		return err
+		return notAsked{err}
 	}
 	if !in.HaveBody {
 		return ErrBodyWithheld
