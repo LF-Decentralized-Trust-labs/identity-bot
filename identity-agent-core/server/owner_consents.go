@@ -313,7 +313,7 @@ func checkShown(lines []string) error {
 			return fmt.Errorf("an act's line is empty or longer than %d characters", maxOwnerConsentLineLen)
 		}
 		for _, c := range l {
-			if unicode.IsControl(c) {
+			if movesOrHidesText(c) {
 				return errors.New("an act's line holds a control character")
 			}
 		}
@@ -321,10 +321,24 @@ func checkShown(lines []string) error {
 	return nil
 }
 
+// movesOrHidesText is a character that is not shown as itself and can
+// change what the words around it seem to say: a control character, or one
+// that reorders text (the bidirectional marks and overrides).
+func movesOrHidesText(c rune) bool {
+	if unicode.IsControl(c) {
+		return true
+	}
+	switch {
+	case c == 0x061C, c == 0x200E, c == 0x200F, c >= 0x202A && c <= 0x202E, c >= 0x2066 && c <= 0x2069:
+		return true
+	}
+	return false
+}
+
 // labelForTheOwner is a controller's label as the owner gave it, on one line,
 // at most maxOwnerConsentLabelLen characters.
 func labelForTheOwner(label string) string {
-	label = strings.Join(strings.FieldsFunc(label, func(c rune) bool { return unicode.IsSpace(c) || unicode.IsControl(c) }), " ")
+	label = strings.Join(strings.FieldsFunc(label, func(c rune) bool { return unicode.IsSpace(c) || movesOrHidesText(c) }), " ")
 	if r := []rune(label); len(r) > maxOwnerConsentLabelLen {
 		label = string(r[:maxOwnerConsentLabelLen-1]) + "…"
 	}

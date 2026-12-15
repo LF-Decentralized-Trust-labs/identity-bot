@@ -1,0 +1,359 @@
+package server
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"identity-agent-core/login"
+	"identity-agent-core/permission"
+)
+
+// An organisation with an owner and a controller the owner authorised, as
+// newControllerWorld makes it, serving a test route an act is registered for.
+// What runs on a consent is recorded, not run through the gate: the gate's
+// replay is owner_consent_replay.go's, and tested there.
+type consentWorld struct {
+	*controllerWorld
+	ownerSeed []byte
+	owner     string
+
+	mu    sync.Mutex
+	state string        // what the act's StateOf says now
+	ran   []FrozenRunOf // every request run on a consent
+	// slow holds a run open, so two answers can race.
+	slow time.Duration
+}
+
+// FrozenRunOf is one request run on a consent, as the test saw it.
+type FrozenRunOf struct {
+	Path  string
+	Proof ownerConsentProof
+}
+
+const (
+	thingsAct     = "POST /api/test-consent/things/{name}"
+	refusingAct   = "POST /api/test-consent/refuses"
+	notOfferedAct = "POST /api/test-consent/not-offered"
+)
+
+func aConsentWorld(t *testing.T) *consentWorld {
+	t.Helper()
+	cw := &consentWorld{controllerWorld: newControllerWorld(t), ownerSeed: testOwnerSeed(), owner: talkSigner, state: "state-1"}
+	s := cw.s
+	s.MountExtraRoutes(func(r chi.Router) {
+		r.Post("/test-consent/things/{name}", func(w http.ResponseWriter, r *http.Request) {
+			jsonResponse(w, map[string]string{"made": chi.URLParam(r, "name")})
+		})
+		r.Post("/test-consent/refuses", func(w http.ResponseWriter, r *http.Request) {
+			jsonError(w, "there is no such thing", http.StatusUnprocessableEntity)
+		})
+		r.Post("/test-consent/not-offered", func(w http.ResponseWriter, r *http.Request) {})
+	})
+	rebuildRouter(s)
+	if err := s.RegisterOwnerConsentAct(thingsAct, OwnerConsentAct{
+		Wording: func(f FrozenRequest) ([]string, error) {
+			return []string{"Make the thing " + QuotedLabel(f.Params["name"]) + "."}, nil
+		},
+		StateOf: func(FrozenRequest) (string, string, error) {
+			cw.mu.Lock()
+			defer cw.mu.Unlock()
+			return cw.state, "", nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RegisterOwnerConsentAct(refusingAct, OwnerConsentAct{
+		Wording: func(FrozenRequest) ([]string, error) { return []string{"Do what will be refused."}, nil },
+		StateOf: func(FrozenRequest) (string, string, error) { return "", "nothing it changes can have moved", nil },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := runConsented
+	runConsented = func(s *CoreServer, rec *ownerConsentRecord, proof ownerConsentProof) (int, []byte, error) {
+		cw.mu.Lock()
+		slow := cw.slow
+		cw.ran = append(cw.ran, FrozenRunOf{Path: rec.Path, Proof: proof})
+		cw.mu.Unlock()
+		time.Sleep(slow)
+		rr := httptest.NewRecorder()
+		req := httptest.NewRequest(rec.Method, rec.Path, bytes.NewReader(rec.Body))
+		req.RemoteAddr = "127.0.0.1:1"
+		req.Header.Set(LocalOwnerSecretHeader, testOwnerSecret)
+		s.router.ServeHTTP(rr, req)
+		return rr.Code, rr.Body.Bytes(), nil
+	}
+	t.Cleanup(func() { runConsented = before })
+	return cw
+}
+
+func (cw *consentWorld) runs() []FrozenRunOf {
+	cw.mu.Lock()
+	defer cw.mu.Unlock()
+	return append([]FrozenRunOf(nil), cw.ran...)
+}
+
+func (cw *consentWorld) serve(r *http.Request) (int, map[string]any, string) {
+	rec := httptest.NewRecorder()
+	cw.s.router.ServeHTTP(rec, r)
+	var out map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec.Code, out, rec.Body.String()
+}
+
+func askBody(method, path string, body []byte) string {
+	js, _ := json.Marshal(map[string]string{"method": method, "path": path, "body_b64": base64.StdEncoding.EncodeToString(body)})
+	return string(js)
+}
+
+// controllerAsks has the controller ask the owner for a request, through the
+// gate, as the controller signs it.
+func (cw *consentWorld) controllerAsks(t *testing.T, method, path string, body []byte) (int, map[string]any, string) {
+	t.Helper()
+	return cw.serve(asThatMachineTo(t, cw.s.thisIdentityAgentsIdentifier(), cw.ctlAID, "POST", "/api/owner-consents",
+		askBody(method, path, body), cw.ctlSeed, "", time.Time{}))
+}
+
+// controllerSends is any other request from the controller, through the gate.
+func (cw *consentWorld) controllerSends(t *testing.T, method, path string) (int, map[string]any, string) {
+	t.Helper()
+	return cw.serve(asThatMachineTo(t, cw.s.thisIdentityAgentsIdentifier(), cw.ctlAID, method, path, "", cw.ctlSeed, "", time.Time{}))
+}
+
+// ownerSends is a request the owner signs (IA-REQ-V2), through the gate.
+func (cw *consentWorld) ownerSends(t *testing.T, method, path, body string) (int, map[string]any, string) {
+	t.Helper()
+	return cw.serve(signedFor(t, cw.s.thisIdentityAgentsIdentifier(), method, path, body, cw.ownerSeed, time.Now()))
+}
+
+func (cw *consentWorld) askForAThing(t *testing.T, name string) map[string]any {
+	t.Helper()
+	code, out, raw := cw.controllerAsks(t, "POST", "/api/test-consent/things/"+name, []byte(`{"colour":"green"}`))
+	if code != http.StatusCreated {
+		t.Fatalf("the controller could not have the owner asked: %d %s", code, raw)
+	}
+	return out
+}
+
+func (cw *consentWorld) record(t *testing.T, id string) ownerConsentRecord {
+	t.Helper()
+	var out ownerConsentRecord
+	if err := cw.s.withOwnerConsents(func(q *ownerConsentQueue) error {
+		rec, ok := q.records[id]
+		if !ok {
+			return errors.New("no such record")
+		}
+		out = *rec
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func (cw *consentWorld) status(t *testing.T, id string) map[string]any {
+	t.Helper()
+	code, out, raw := cw.controllerSends(t, "GET", "/api/owner-consents/"+id)
+	if code != http.StatusOK {
+		t.Fatalf("how the request stands could not be read: %d %s", code, raw)
+	}
+	return out
+}
+
+func TestTheControllerHasTheOwnerAskedAndTheAskIsTheIdentityAgentsOwn(t *testing.T) {
+	cw := aConsentWorld(t)
+	out := cw.askForAThing(t, "kettle")
+	id, _ := out["id"].(string)
+	pointer, _ := out["pointer"].(string)
+	if id == "" || out["state"] != ownerConsentPending || !strings.Contains(pointer, "/i/") {
+		t.Fatalf("the answer does not say what was made: %v", out)
+	}
+	if shown, _ := out["shown"].([]any); len(shown) != 1 || shown[0] != "Make the thing “kettle”." {
+		t.Fatalf("the lines shown are not the act's: %v", out["shown"])
+	}
+	rec := cw.record(t, id)
+
+	// The bytes served at /i/{token} are exactly the ones kept, and they are
+	// what the identifier is the digest of.
+	code, _, served := cw.serve(httptest.NewRequest("GET", "/i/"+rec.Token, nil))
+	if code != http.StatusOK || served != string(rec.Ask) || askDigest([]byte(served)) != id {
+		t.Fatalf("the Ask served is not the one kept: %d %s", code, served)
+	}
+	// Signed by this Identity Agent's own key.
+	var ask ownerConsentAsk
+	if err := json.Unmarshal([]byte(served), &ask); err != nil {
+		t.Fatal(err)
+	}
+	identity, _ := cw.s.DataStore.GetIdentity()
+	pub, err := login.DecodeVerkey(identity.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := login.VerifyAsk([]byte(served), ask.Sig, pub); err != nil || !ok {
+		t.Fatalf("the Ask is not signed by the Identity Agent's own key: %v", err)
+	}
+	agent := cw.s.thisIdentityAgentsIdentifier()
+	if ask.V != "ASK1" || ask.T != ActionOwnerConsent || ask.Agent != agent || ask.SignerOOBI != ask.AgentOOBI ||
+		!strings.HasSuffix(ask.AgentOOBI, "/public/oobi/"+agent) || len(ask.To) != 1 || ask.To[0] != cw.owner {
+		t.Fatalf("the Ask does not name this Identity Agent and its owner: %+v", ask)
+	}
+	p := ask.Params
+	if p.Act != thingsAct || p.Request.Path != "/api/test-consent/things/kettle" || p.Precondition.State != "state-1" ||
+		p.AskedBy.Kind != "controller" || p.AskedBy.AID != cw.ctlAID || p.AskedBy.Label != "the laptop in the study" {
+		t.Fatalf("the Ask does not carry the request, its state and who asked: %+v", p)
+	}
+	if ks, _ := cw.s.ownKeyState(); ks == "" || p.KeyState != ks {
+		t.Fatalf("the Ask is not made under this Identity Agent's key state: %q", p.KeyState)
+	}
+
+	// The same request again, while the first waits, is refused. (Signed
+	// again in the same second, it is the same signature: forgotten here.)
+	resetSeenSignatures(t)
+	if code, _, raw := cw.controllerAsks(t, "POST", "/api/test-consent/things/kettle", []byte(`{"colour":"green"}`)); code != http.StatusConflict {
+		t.Fatalf("an identical request was asked twice: %d %s", code, raw)
+	}
+	if st := cw.status(t, id); st["state"] != ownerConsentPending || st["pointer"] != pointer {
+		t.Fatalf("how it stands is not said: %v", st)
+	}
+}
+
+// R2: an AI agent's token never has the owner asked, nor does a stranger.
+func TestAnAIAgentCannotHaveTheOwnerAsked(t *testing.T) {
+	cw := aConsentWorld(t)
+	body := askBody("POST", "/api/test-consent/things/kettle", nil)
+	scoped := withResolvedCaller(remote("POST", "/api/owner-consents", body),
+		permission.CallerContext{CallerAID: "an-ai-agent", Scopes: []string{"vault.read"}, Remote: true})
+	rec := httptest.NewRecorder()
+	cw.s.handleAskTheOwner(rec, scoped)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("a caller holding a scoped token had the owner asked: %d %s", rec.Code, rec.Body)
+	}
+	bearer := remote("POST", "/api/owner-consents", body)
+	bearer.Header.Set("Authorization", "Bearer an-ai-agents-token")
+	if code, _, raw := cw.serve(bearer); code != http.StatusForbidden {
+		t.Fatalf("a bearer token had the owner asked: %d %s", code, raw)
+	}
+	if code, _, raw := cw.serve(remote("POST", "/api/owner-consents", body)); code != http.StatusForbidden {
+		t.Fatalf("a stranger had the owner asked: %d %s", code, raw)
+	}
+	if code, _, raw := cw.serve(local("POST", "/api/owner-consents", body)); code != http.StatusCreated {
+		t.Fatalf("the owner could not have themselves asked: %d %s", code, raw)
+	}
+}
+
+// R4: only a route an act is registered for is asked for.
+func TestOnlyARegisteredRouteIsAskedFor(t *testing.T) {
+	cw := aConsentWorld(t)
+	for _, path := range []string{"/api/test-consent/not-offered", "/api/controllers", "/api/no-such-route", "/api/test-consent/things/a/b"} {
+		if code, _, raw := cw.controllerAsks(t, "POST", path, nil); code != http.StatusBadRequest {
+			t.Fatalf("%s was asked for: %d %s", path, code, raw)
+		}
+	}
+	if code, _, raw := cw.controllerAsks(t, "GET", "/api/test-consent/things/kettle", nil); code != http.StatusBadRequest {
+		t.Fatalf("another method on a registered path was asked for: %d %s", code, raw)
+	}
+}
+
+// R5: no route closed to a controller at any score can be registered, nor an
+// act with no wording or state, nor one twice, nor one for a route not served.
+func TestNoOwnerOnlyRouteCanBeRegistered(t *testing.T) {
+	cw := aConsentWorld(t)
+	act := OwnerConsentAct{
+		Wording: func(FrozenRequest) ([]string, error) { return []string{"x"}, nil },
+		StateOf: func(FrozenRequest) (string, string, error) { return "s", "", nil },
+	}
+	closed := everyControllerOwnerOnly()
+	if len(closed) == 0 {
+		t.Fatal("no owner-only routes to try")
+	}
+	for pattern := range closed {
+		if err := cw.s.RegisterOwnerConsentAct(pattern, act); err == nil {
+			t.Fatalf("%s, closed to a controller, was registered", pattern)
+		}
+	}
+	if err := cw.s.RegisterOwnerConsentAct(notOfferedAct, OwnerConsentAct{Wording: act.Wording}); err == nil {
+		t.Fatal("an act with no state was registered")
+	}
+	if err := cw.s.RegisterOwnerConsentAct(thingsAct, act); err == nil {
+		t.Fatal("an act was registered twice")
+	}
+	if err := cw.s.RegisterOwnerConsentAct("POST /api/test-consent/nowhere", act); err == nil {
+		t.Fatal("an act for a route nobody serves was registered")
+	}
+	if err := cw.s.RegisterOwnerConsentAct("/api/test-consent/not-offered", act); err == nil {
+		t.Fatal("a pattern with no method was registered")
+	}
+	if err := cw.s.RegisterOwnerConsentAct(notOfferedAct, act); err != nil {
+		t.Fatalf("an act for a route served and open to a controller was refused: %v", err)
+	}
+}
+
+// R16: a sixth Ask waiting from one controller is refused.
+func TestTheSixthWaitingAskFromOneControllerIsRefused(t *testing.T) {
+	cw := aConsentWorld(t)
+	for i, name := range []string{"one", "two", "three", "four", "five"} {
+		if code, _, raw := cw.controllerAsks(t, "POST", "/api/test-consent/things/"+name, nil); code != http.StatusCreated {
+			t.Fatalf("ask %d was refused: %d %s", i+1, code, raw)
+		}
+	}
+	code, _, raw := cw.controllerAsks(t, "POST", "/api/test-consent/things/six", nil)
+	if code != http.StatusTooManyRequests || !strings.Contains(raw, "already waiting") {
+		t.Fatalf("a sixth waiting ask was taken: %d %s", code, raw)
+	}
+	// The owner's own are counted apart.
+	if code, _, raw := cw.serve(local("POST", "/api/owner-consents", askBody("POST", "/api/test-consent/things/six", nil))); code != http.StatusCreated {
+		t.Fatalf("the owner was refused for the controller's count: %d %s", code, raw)
+	}
+}
+
+// R21: an organisation with two owners is not asked for, and is told why.
+func TestAnOrganisationWithTwoOwnersIsNotAskedFor(t *testing.T) {
+	s := serverWithTwoOwners(t)
+	r := chi.NewRouter()
+	r.Post("/api/test-consent/things/{name}", func(http.ResponseWriter, *http.Request) {})
+	setRouter(s, r)
+	if err := s.RegisterOwnerConsentAct(thingsAct, OwnerConsentAct{
+		Wording: func(FrozenRequest) ([]string, error) { return []string{"Make a thing."}, nil },
+		StateOf: func(FrozenRequest) (string, string, error) { return "s", "", nil },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	s.handleAskTheOwner(rec, local("POST", "/api/owner-consents", askBody("POST", "/api/test-consent/things/kettle", nil)))
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), manyOwnersRefusal) {
+		t.Fatalf("an organisation with two owners was asked for, or not told why: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// What an act shows the owner is held to one screen of plain lines.
+func TestAnActsWordsAreHeldToWhatTheOwnerCanRead(t *testing.T) {
+	long := strings.Repeat("x", maxOwnerConsentLineLen+1)
+	for name, lines := range map[string][]string{
+		"none": nil, "nine": make([]string, 9), "an empty line": {" "}, "a long line": {long},
+		"a control character": {"Make‮the thing"}, "a newline": {"one\ntwo"},
+	} {
+		if name == "nine" {
+			for i := range lines {
+				lines[i] = "a line"
+			}
+		}
+		if err := checkShown(lines); err == nil {
+			t.Fatalf("%s was taken", name)
+		}
+	}
+	if err := checkShown([]string{"Make the thing “kettle”."}); err != nil {
+		t.Fatal(err)
+	}
+	if got := labelForTheOwner("a\nlabel   " + strings.Repeat("y", 60)); strings.ContainsAny(got, "\n") || len([]rune(got)) != maxOwnerConsentLabelLen {
+		t.Fatalf("a label was not put on one line and cut: %q", got)
+	}
+}
