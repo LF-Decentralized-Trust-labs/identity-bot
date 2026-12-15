@@ -673,8 +673,11 @@ func TestAMismatchedOwnerClaimIsNotAnSizeError(t *testing.T) {
 	}
 }
 
-// A machine asking for a route it may not use is refused before any of its body
-// is read; the same machine on a route it may use still reaches the size bound.
+// A machine asking for a route it may not use, having declared its body's
+// digest, is refused once its signature verifies and before any of its body is
+// read. Without the digest the signature covers the body, so the body is read
+// (to the bound) before anything about the route is said, exactly as for a
+// route it may use.
 func TestAControllerIsCheckedAgainstTheRouteBeforeItsBodyIsRead(t *testing.T) {
 	s := newAuthTestServer(t)
 	aid, seed := anAuthorisedMachine(t, s, GradeEnrolled)
@@ -682,8 +685,12 @@ func TestAControllerIsCheckedAgainstTheRouteBeforeItsBodyIsRead(t *testing.T) {
 		t.Fatal("POST /api/rotation is no longer owner-only, so this proves nothing")
 	}
 
-	serve := func(method, path string) (int, *countingBody) {
+	serve := func(method, path string, declared bool) (int, *countingBody) {
+		resetSeenSignatures(t)
 		req := asThatMachine(t, aid, method, path, "", seed, "", time.Time{})
+		if declared {
+			req.Header.Set(headerBodyDigest, digestOf(""))
+		}
 		body := &countingBody{total: 4 * maxSignedBodyBytes}
 		req.Body = body
 		w := httptest.NewRecorder()
@@ -691,10 +698,17 @@ func TestAControllerIsCheckedAgainstTheRouteBeforeItsBodyIsRead(t *testing.T) {
 		return w.Code, body
 	}
 
-	if code, body := serve("POST", "/api/rotation"); code != http.StatusForbidden || body.served != 0 {
-		t.Fatalf("an owner-only route: got %d after reading %d bytes, want 403 and none read", code, body.served)
+	if code, body := serve("POST", "/api/rotation", true); code != http.StatusForbidden || body.served != 0 {
+		t.Fatalf("an owner-only route, digest declared: got %d after reading %d bytes, want 403 and none read", code, body.served)
 	}
-	if code, body := serve("GET", "/api/profile"); code != http.StatusRequestEntityTooLarge || body.served == 0 {
-		t.Fatalf("a permitted route: got %d after reading %d bytes, want the size refusal", code, body.served)
+	for _, path := range []string{"/api/rotation", "/api/profile"} {
+		method := "POST"
+		if path == "/api/profile" {
+			method = "GET"
+		}
+		code, body := serve(method, path, false)
+		if code != http.StatusRequestEntityTooLarge || body.served == 0 || body.served > maxSignedBodyBytes+1 {
+			t.Fatalf("%s %s, digest not declared: got %d after reading %d bytes, want the size refusal at the bound", method, path, code, body.served)
+		}
 	}
 }
