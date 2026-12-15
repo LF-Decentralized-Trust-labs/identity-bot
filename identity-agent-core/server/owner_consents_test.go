@@ -822,3 +822,32 @@ func TestACharacterNewerThanThePinnedUnicodeIsShownAsUnknown(t *testing.T) {
 		t.Fatal("the owner's device matched a path holding a character it cannot judge")
 	}
 }
+
+// An act whose words for one request hold a character the owner cannot be
+// shown as it is (a no-break space from a name it did not quote) is refused
+// for that request as 400, and nothing is asked: not a fault of this
+// Identity Agent.
+func TestAnActsWordsTheOwnerCannotBeShownRefuseTheRequest(t *testing.T) {
+	cw := aConsentWorld(t)
+	const act = "POST /api/test-consent/spaced/{name}"
+	cw.s.MountExtraRoutes(func(r chi.Router) {
+		r.Post("/test-consent/spaced/{name}", func(w http.ResponseWriter, r *http.Request) {})
+	})
+	rebuildRouter(cw.s)
+	if err := cw.s.RegisterOwnerConsentAct(act, OwnerConsentAct{
+		Wording: func(f FrozenRequest) ([]string, error) { return []string{"Make the thing " + f.Params["name"] + "."}, nil },
+		StateOf: func(FrozenRequest) (string, string, error) { return "", "nothing it changes can move", nil },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, _, raw := cw.controllerAsks(t, "POST", "/api/test-consent/spaced/kettle", nil)
+	if code != http.StatusBadRequest || !strings.Contains(raw, "wording") {
+		t.Fatalf("an act's words holding a no-break space: %d %s", code, raw)
+	}
+	_ = cw.s.withOwnerConsents(func(q *ownerConsentQueue) error {
+		if len(q.records) != 0 {
+			t.Errorf("%d Asks were kept for a request that was refused", len(q.records))
+		}
+		return nil
+	})
+}

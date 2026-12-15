@@ -611,8 +611,12 @@ func (s *CoreServer) handleAskTheOwner(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "the owner cannot be asked for this: "+err.Error(), http.StatusBadRequest)
 		return
 	}
+	// Refused as this request's: the act's words for it hold what the owner
+	// cannot be shown as it is (a no-break space or a hidden character from a
+	// name the act did not quote, say). Nothing is asked, and nothing failed
+	// in this Identity Agent.
 	if err := checkShown(shown); err != nil {
-		jsonError(w, "the owner cannot be shown this request: "+err.Error(), http.StatusInternalServerError)
+		jsonError(w, "the owner cannot be shown this request: the act's wording for it cannot be shown as it is ("+err.Error()+")", http.StatusBadRequest)
 		return
 	}
 	state, noneBecause, err := act.StateOf(frozen)
