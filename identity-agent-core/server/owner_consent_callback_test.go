@@ -493,3 +493,32 @@ func TestANameARouterReadsRawIsTheSameNameToTheActAndToTheHandler(t *testing.T) 
 		})
 	}
 }
+
+// An interaction event in the organisation's key log between asking and
+// approving (a credential issued, say) changes no key and no owner: the Ask
+// is not void, and the approval runs, once.
+func TestAnInteractionEventAfterTheAskDoesNotVoidIt(t *testing.T) {
+	resetSeenSignatures(t)
+	cw := aConsentWorld(t)
+	rec := cw.askedForAThing(t, "kettle")
+	agent := cw.s.thisIdentityAgentsIdentifier()
+	held, err := cw.s.DataStore.GetEvents(agent)
+	if err != nil || len(held) == 0 {
+		t.Fatalf("no key log held: %v", err)
+	}
+	next := held[len(held)-1].SequenceNumber + 1
+	if err := cw.s.DataStore.SaveEvent(store.EventRecord{AID: agent, SequenceNumber: next, EventType: "ixn",
+		EventJSON: fmt.Sprintf(`{"t":"ixn","d":"EANINTERACTIONEVENT0000000000000000000000000","i":%q,"s":"%x","a":[{"i":"ECREDENTIAL","s":"0","d":"ECREDENTIAL"}]}`, agent, next)}); err != nil {
+		t.Fatal(err)
+	}
+	if ks, _ := cw.s.ownKeyState(); ks != rec.KeyState {
+		t.Fatalf("an interaction event moved the key state from %q to %q", rec.KeyState, ks)
+	}
+	code, _, raw := cw.answers(t, rec.Token, cw.signedAnswer(t, rec, cw.owner, cw.ownerSeed, time.Now()))
+	if code != http.StatusOK || !strings.Contains(raw, `"outcome":"done"`) {
+		t.Fatalf("an approval after an interaction event was not carried out: %d %s", code, raw)
+	}
+	if n := len(cw.runs()); n != 1 {
+		t.Fatalf("%d requests ran, not the one approved", n)
+	}
+}
