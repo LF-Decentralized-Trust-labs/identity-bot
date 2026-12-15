@@ -292,7 +292,10 @@ const singleQuoteLike = "\u0027\u0060\u00b4\u02b9\u02bb\u02bc\u02bd\u02be\u02c8\
 // other character that is not shown as itself (notShownAsItself) dropped, so
 // "kettle" with a zero-width space in it is "kettle". A joiner that shapes the
 // word it is in (a Persian word, a Sinhala conjunct, an emoji sequence) is
-// kept: it is how the name is written.
+// kept: it is how the name is written. A character newer than the pinned
+// Unicode facts (a recent emoji, say) cannot be judged, and is not dropped
+// either, which would make "Ada🫩" read as "Ada": it is shown as the
+// replacement mark �, so the owner sees that something is there.
 func oneLineOf(name string) string {
 	rs := []rune(name)
 	kept := make([]rune, 0, len(rs))
@@ -300,6 +303,8 @@ func oneLineOf(name string) string {
 		switch {
 		case setupfile.IsSpace(c):
 			kept = append(kept, ' ')
+		case !setupfile.Assigned(c):
+			kept = append(kept, unknownCharacter)
 		case notShownAsItself(rs, i):
 		default:
 			kept = append(kept, c)
@@ -307,6 +312,10 @@ func oneLineOf(name string) string {
 	}
 	return strings.Join(strings.Fields(string(kept)), " ")
 }
+
+// unknownCharacter is shown for a character the pinned Unicode facts do not
+// know: U+FFFD, the replacement character.
+const unknownCharacter = '\ufffd'
 
 // cutBefore is the first n runes of r, without a joiner left at the end where
 // the cut took the character it joined.

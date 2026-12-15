@@ -77,6 +77,7 @@ func TestTheFactsAreWhatTheDataFilesSay(t *testing.T) {
 		"emoji":   "[[65,65]]",
 		// A space other than U+0020 is a space, though not seen.
 		"spaces":    "[[32,32],[160,160]]",
+		"assigned":  "[[32,32],[65,65],[97,97],[160,160],[197,197],[769,769],[778,778],[836,836],[8205,8205],[8491,8491],[13312,13314],[64257,64257],[65039,65039]]",
 		"emoji_zwj": "[[127987,127752],[128105,128187]]",
 	} {
 		var got any

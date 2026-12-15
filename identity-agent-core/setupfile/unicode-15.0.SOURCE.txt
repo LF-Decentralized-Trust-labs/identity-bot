@@ -74,6 +74,7 @@ What was taken:
   fold      CaseFolding.txt, statuses C and S
   joining   extracted/DerivedJoiningType.txt, values D, L, R and T
   emoji     emoji/emoji-data.txt, property Emoji
+  assigned  UnicodeData.txt, every character it lists
   spaces    UnicodeData.txt, General_Category Zs, Zl and Zp, and U+0009 to
             U+000D and U+0085
   emoji_zwj emoji/emoji-zwj-sequences.txt, each sequence by the emoji it

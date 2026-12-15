@@ -210,7 +210,7 @@ func make15(inDir, outDir, unicodeVersion string) string {
 		return out
 	}
 
-	var seen, letters, marks, spaces, emoji [][]int
+	var assigned, seen, letters, marks, spaces, emoji [][]int
 	var ccc, nfd, nfkd, compose, fold [][]int
 	type named struct {
 		first, last int
@@ -231,6 +231,7 @@ func make15(inDir, outDir, unicodeVersion string) string {
 	sort.Ints(all)
 	for _, cp := range all {
 		c := chars[cp]
+		grow(&assigned, cp)
 		major := c.category[:1]
 		hidden := false
 		for _, r := range notSeen {
@@ -373,7 +374,7 @@ func make15(inDir, outDir, unicodeVersion string) string {
 	fmt.Fprintf(&b, " \"members\": %q,\n", "seen: the characters seen as themselves. letters, marks: General_Category L and M. script: [first, last, word], the first word of the name of each letter and mark. "+
 		"ccc: [first, last, class], Canonical_Combining_Class where it is not 0. nfd: [character, then its full canonical decomposition]. nfkd: [character, then its full compatibility decomposition], where that is not its canonical one. "+
 		"compose: [first, second, composite], the primary composites. fold: [character, what it folds to], simple case folding (statuses C and S). joining: [first, last, Joining_Type], for D, L, R and T. emoji: the Emoji property. "+
-		"spaces: the characters drawn as a space or a break (General_Category Zs, Zl and Zp, and U+0009 to U+000D and U+0085). emoji_zwj: each emoji ZWJ sequence, by the emoji it joins, without variation selectors, skin tones and tags. "+
+		"assigned: every character this version assigns (General_Category other than Cn). spaces: the characters drawn as a space or a break (General_Category Zs, Zl and Zp, and U+0009 to U+000D and U+0085). emoji_zwj: each emoji ZWJ sequence, by the emoji it joins, without variation selectors, skin tones and tags. "+
 		"Hangul syllables are decomposed and composed by arithmetic and are not listed.")
 	list("seen", len(seen), ints2(seen), false)
 	list("letters", len(letters), ints2(letters), false)
@@ -393,6 +394,7 @@ func make15(inDir, outDir, unicodeVersion string) string {
 	n, f = words(joining)
 	list("joining", n, f, false)
 	list("emoji", len(emoji), ints2(emoji), false)
+	list("assigned", len(assigned), ints2(assigned), false)
 	list("spaces", len(spaces), ints2(spaces), false)
 	n, f = ints(zwj)
 	list("emoji_zwj", n, f, true)
@@ -424,6 +426,7 @@ What was taken:
   fold      CaseFolding.txt, statuses C and S
   joining   extracted/DerivedJoiningType.txt, values D, L, R and T
   emoji     emoji/emoji-data.txt, property Emoji
+  assigned  UnicodeData.txt, every character it lists
   spaces    UnicodeData.txt, General_Category Zs, Zl and Zp, and U+0009 to
             U+000D and U+0085
   emoji_zwj emoji/emoji-zwj-sequences.txt, each sequence by the emoji it

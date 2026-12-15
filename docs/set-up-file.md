@@ -108,8 +108,9 @@ Its members (code points in decimal; a range is `[first, last]`, both included):
 | `fold` | `[character, what it folds to]`: simple case folding (statuses C and S). |
 | `joining` | `[first, last, type]`: Joining_Type, for D, L, R and T. |
 | `emoji` | The Emoji property. |
+| `assigned` | Every character Unicode 15.0.0 assigns. |
 | `spaces` | The characters drawn as a space or a break: General_Category Zs, Zl and Zp, and U+0009 to U+000D and U+0085. |
-| `emoji_zwj` | `[emoji, …]`: each emoji ZWJ sequence, by the emoji it joins, without variation selectors, skin tones and tags. A set-up file does not use these two; text an owner approves elsewhere is judged by them (ADR-094). |
+| `emoji_zwj` | `[emoji, …]`: each emoji ZWJ sequence, by the emoji it joins, without variation selectors, skin tones and tags. A set-up file does not use these three (`assigned`, `spaces`, `emoji_zwj`); text an owner approves elsewhere is judged by them (ADR-094). |
 
 Hangul syllables are decomposed and composed by arithmetic, as the Unicode Standard gives it, and are not listed.
 

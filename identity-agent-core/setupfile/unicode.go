@@ -51,7 +51,8 @@ type unicodeData struct {
 	Fold    [][2]rune `json:"fold"`
 	Joining []span    `json:"joining"`
 	Emoji   [][2]rune `json:"emoji"`
-	Spaces  [][2]rune `json:"spaces"`
+	Spaces   [][2]rune `json:"spaces"`
+	Assigned [][2]rune `json:"assigned"`
 	ZWJ     [][]rune  `json:"emoji_zwj"`
 }
 
@@ -239,6 +240,11 @@ func ShownAsItselfAt(text []rune, i int) bool {
 	}
 	return false
 }
+
+// Assigned is whether the pinned Unicode version assigns a character at all
+// (assigned). One it does not is newer than these facts, and nothing here can
+// say how it is drawn.
+func Assigned(r rune) bool { return inRanges(pinned().Assigned, r) }
 
 // IsSpace is whether a character is drawn as a space or a break (spaces):
 // General_Category Zs, Zl and Zp, and U+0009 to U+000D and U+0085.

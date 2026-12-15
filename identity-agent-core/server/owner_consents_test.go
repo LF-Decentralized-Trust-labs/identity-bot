@@ -803,3 +803,22 @@ func TestAskingAgainAfterTheStateMovedReplacesTheStaleAsk(t *testing.T) {
 		t.Fatalf("the new Ask was made against %q", fresh.Precondition.State)
 	}
 }
+
+// A character newer than the Unicode version text is judged by (an emoji
+// added since, say) is shown as the replacement mark, never dropped: a name
+// holding one is not quoted as the name without it. In a path it is refused.
+func TestACharacterNewerThanThePinnedUnicodeIsShownAsUnknown(t *testing.T) {
+	const newer = "\U0001FAE9" // face with bags under the eyes, Unicode 16.0
+	if QuotedLabel("Ada"+newer) == QuotedLabel("Ada") {
+		t.Fatalf("a name holding a newer character is quoted as the name without it: %s", QuotedLabel("Ada"+newer))
+	}
+	if got := QuotedLabel(newer); got != "“�”" {
+		t.Fatalf("a newer character is quoted as %s", got)
+	}
+	if line := "Give " + QuotedLabel("Ada"+newer) + " the capability read."; checkShown([]string{line}) != nil || !readableAsItIs(line) {
+		t.Fatalf("a line naming it with the replacement mark is refused: %q", line)
+	}
+	if pathMatchesPattern("/api/test-consent/things/Ada"+newer, "/api/test-consent/things/{name}") {
+		t.Fatal("the owner's device matched a path holding a character it cannot judge")
+	}
+}
