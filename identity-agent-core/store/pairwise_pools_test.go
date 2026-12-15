@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"sort"
 	"testing"
 )
 
@@ -143,5 +144,127 @@ func TestNoPoolOfTheEarlierTreeHandsOutAnIndex(t *testing.T) {
 	// The contacts counter exists in every store (migration 18 seeds it).
 	if _, err := s.AllocateNextRelationshipIndex("contacts"); err == nil {
 		t.Error("the contacts pool, which has a counter, still handed out an index")
+	}
+}
+
+// everyPoolWithARange is every pool PoolBase knows, read from its table so
+// that a pool added there is tested here too.
+func everyPoolWithARange() []string {
+	out := make([]string, 0, len(poolBases))
+	for pool := range poolBases {
+		out = append(out, pool)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// allocator is what both stores have in common for this test.
+type allocator interface {
+	AllocateNextRelationshipIndex(namespace string) (int, error)
+}
+
+// No two pools in either store hand out the same index, and each pool's
+// indices stay in its own range, including a file store opened on counters
+// written when that store started every pool but one at 1.
+func TestNoTwoPoolsInEitherStoreHandOutTheSameIndex(t *testing.T) {
+	// The ranges themselves are apart: every base is different, so a pool's
+	// first index is never another pool's.
+	bases := map[int]string{}
+	for _, pool := range everyPoolWithARange() {
+		base, err := PoolBase(pool)
+		if err != nil {
+			t.Fatalf("%s has no base: %v", pool, err)
+		}
+		if other, clash := bases[base]; clash {
+			t.Fatalf("pools %q and %q both start at %d", pool, other, base)
+		}
+		bases[base] = pool
+	}
+
+	sqlite, err := NewSQLiteStore(t.TempDir())
+	if err != nil {
+		t.Skipf("store unavailable: %v", err)
+	}
+	defer sqlite.Close()
+
+	fresh, err := NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Counters as the file store wrote them before every pool had its own
+	// range: the pools without a hard-coded start began at 1.
+	beforeDir := t.TempDir()
+	before := `{"contacts": 4, "login": 1000003, "machines": 2000001,
+		"delegated-identity": 3, "post-quantum-prerotation": 2, "record": 2}`
+	if err := os.WriteFile(beforeDir+"/counters.json", []byte(before), 0600); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := NewFileStore(beforeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		store allocator
+	}{{"sqlite store", sqlite}, {"new file store", fresh}, {"file store from before", opened}} {
+		seen := map[int]string{}
+		for _, pool := range everyPoolWithARange() {
+			if allocatable(pool) != nil {
+				continue
+			}
+			base, _ := PoolBase(pool)
+			for i := 0; i < 3; i++ {
+				idx, err := tc.store.AllocateNextRelationshipIndex(pool)
+				if err != nil {
+					t.Fatalf("%s: allocating in %s: %v", tc.name, pool, err)
+				}
+				if other, clash := seen[idx]; clash {
+					t.Fatalf("%s: pools %q and %q both allocated index %d, so both "+
+						"derive the same key for unrelated purposes", tc.name, pool, other, idx)
+				}
+				seen[idx] = pool
+				for otherBase, otherPool := range bases {
+					if otherBase > base && idx >= otherBase {
+						t.Fatalf("%s: %s allocated %d, inside %s's range from %d",
+							tc.name, pool, idx, otherPool, otherBase)
+					}
+				}
+				if idx < base {
+					t.Fatalf("%s: %s allocated %d, below its base %d", tc.name, pool, idx, base)
+				}
+			}
+		}
+	}
+}
+
+// A file store opened on a counter already past its base carries on from it:
+// an index the pool handed out is never handed out again.
+func TestAFileStoreNeverReissuesAStoredIndex(t *testing.T) {
+	dir := t.TempDir()
+	base, _ := PoolBase("delegated-identity")
+	counters, _ := json.Marshal(map[string]int{"delegated-identity": base + 7})
+	if err := os.WriteFile(dir+"/counters.json", counters, 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.AllocateNextRelationshipIndex("delegated-identity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != base+7 {
+		t.Fatalf("allocated %d, want %d: the stored counter was not carried on from", got, base+7)
+	}
+	// And the counter survives a reopen.
+	again, err := NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next, _ := again.AllocateNextRelationshipIndex("delegated-identity"); next != base+8 {
+		t.Fatalf("after reopening, allocated %d, want %d", next, base+8)
 	}
 }
