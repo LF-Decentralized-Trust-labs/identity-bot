@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 import '../crypto/constant_time.dart';
+import 'a_loopback_address.dart';
 
 /// Renting an agent, from the app's side.
 ///
@@ -94,10 +95,7 @@ class BlackBoxAdoption {
     // an agent on the same machine. Anything else on the network must be TLS:
     // an adoption carries a one-time code, and sending it in the clear would
     // hand it to whoever is listening.
-    final isLoopback = parsed.host == 'localhost' ||
-        parsed.host == '127.0.0.1' ||
-        parsed.host == '::1';
-    if (parsed.scheme != 'https' && !isLoopback) {
+    if (parsed.scheme != 'https' && !isALoopbackAddress(boxUrl)) {
       throw const AdoptionRefused(
         'That agent would be contacted over an unencrypted connection.',
       );
