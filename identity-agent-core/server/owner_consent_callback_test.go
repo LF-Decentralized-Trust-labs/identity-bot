@@ -427,3 +427,69 @@ func TestAFrozenPathThatNowRoutesToAnotherHandlerRunsNothing(t *testing.T) {
 	}
 	cw.stillWaits(t, rec.ID)
 }
+
+// A name outside plain ASCII, or with a character a URL escapes ("café",
+// "a|b"), is the same name to the act's wording and state as to the handler
+// that runs it, through the gate's own replay: the owner reads the name as it
+// is, and a change to that thing after the Ask stops the approval.
+func TestANameARouterReadsRawIsTheSameNameToTheActAndToTheHandler(t *testing.T) {
+	for _, name := range []string{"café", "a|b", "{x}^`<y>"} {
+		t.Run(name, func(t *testing.T) {
+			resetSeenSignatures(t)
+			cw := aConsentWorld(t)
+			runConsented = (*CoreServer).runConsentedRequest
+			const act = "POST /api/test-consent/named/{name}"
+			var mu sync.Mutex
+			things := map[string]string{name: "as it was"}
+			var wordingSaw, stateSaw, handlerSaw []string
+			cw.s.MountExtraRoutes(func(r chi.Router) {
+				r.Post("/test-consent/named/{name}", func(w http.ResponseWriter, r *http.Request) {
+					mu.Lock()
+					defer mu.Unlock()
+					handlerSaw = append(handlerSaw, chi.URLParam(r, "name"))
+					things[chi.URLParam(r, "name")] = "changed by the consent"
+					jsonResponse(w, map[string]string{"changed": chi.URLParam(r, "name")})
+				})
+			})
+			rebuildRouter(cw.s)
+			if err := cw.s.RegisterOwnerConsentAct(act, OwnerConsentAct{
+				Wording: func(f FrozenRequest) ([]string, error) {
+					wordingSaw = append(wordingSaw, f.Params["name"])
+					return []string{"Change " + QuotedLabel(f.Params["name"]) + "."}, nil
+				},
+				StateOf: func(f FrozenRequest) (string, string, error) {
+					mu.Lock()
+					defer mu.Unlock()
+					stateSaw = append(stateSaw, f.Params["name"])
+					return "state:" + things[f.Params["name"]], "", nil
+				},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			code, out, raw := cw.controllerAsks(t, "POST", "/api/test-consent/named/"+name, []byte(`{}`))
+			if code != http.StatusCreated {
+				t.Fatalf("a thing named %q could not be asked for: %d %s", name, code, raw)
+			}
+			if want := "Change " + QuotedLabel(name) + "."; fmt.Sprint(out["shown"]) != "["+want+"]" {
+				t.Fatalf("the owner would read %v, not %q", out["shown"], want)
+			}
+			rec := cw.record(t, out["id"].(string))
+			mu.Lock()
+			things[name] = "changed after the owner was asked"
+			mu.Unlock()
+			code, _, raw = cw.answers(t, rec.Token, cw.signedAnswer(t, rec, cw.owner, cw.ownerSeed, time.Now()))
+			if code != http.StatusConflict || !strings.Contains(raw, "changed since you were asked") {
+				t.Fatalf("an approval of %q ran though it changed after the owner was asked: %d %s (state read %q)", name, code, raw, stateSaw)
+			}
+			if len(handlerSaw) != 0 {
+				t.Fatalf("the handler ran on a stale approval, for %q", handlerSaw)
+			}
+			for _, saw := range append(wordingSaw, stateSaw...) {
+				if saw != name {
+					t.Fatalf("the act read the name as %q, the router gives %q", saw, name)
+				}
+			}
+			cw.stillWaits(t, rec.ID)
+		})
+	}
+}

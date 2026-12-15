@@ -520,7 +520,11 @@ func matchedRoute(routes chi.Routes, r *http.Request) (string, map[string]string
 	// went on to serve a handler. See the caller for why that was an
 	// unauthenticated way in.
 	//
-	// Raw first, because that is what chi prefers when it is set.
+	// First exactly the string chi routes on (RawPath when it is set, Path
+	// otherwise), so the params read here are the ones the handler is given:
+	// for a raw "café", EscapedPath is "caf%C3%A9" while chi routes on, and
+	// the handler reads, "café". Then the escaped form and Path, so a request
+	// chi could serve some other way is still matched and checked.
 	try := func(path string) (string, map[string]string, bool) {
 		rctx := chi.NewRouteContext()
 		if !routes.Match(rctx, r.Method, path) {
@@ -534,6 +538,9 @@ func matchedRoute(routes chi.Routes, r *http.Request) (string, map[string]string
 		}
 		return rctx.RoutePattern(), params, true
 	}
+	if p, params, ok := try(chiRoutesOn(r)); ok {
+		return p, params
+	}
 	if raw := r.URL.EscapedPath(); raw != "" && raw != r.URL.Path {
 		if p, params, ok := try(raw); ok {
 			return p, params
@@ -543,6 +550,15 @@ func matchedRoute(routes chi.Routes, r *http.Request) (string, map[string]string
 		return p, params
 	}
 	return "", nil
+}
+
+// chiRoutesOn is the path chi dispatches r on: RawPath when it is set, Path
+// otherwise (chi's Mux.routeHTTP).
+func chiRoutesOn(r *http.Request) string {
+	if r.URL.RawPath != "" {
+		return r.URL.RawPath
+	}
+	return r.URL.Path
 }
 
 func denyAuthorization(w http.ResponseWriter, detail string) {

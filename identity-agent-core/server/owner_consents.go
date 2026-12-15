@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sort"
@@ -465,9 +464,13 @@ func (s *CoreServer) handleAskTheOwner(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "this Identity Agent is not serving requests yet", http.StatusServiceUnavailable)
 		return
 	}
-	probe := httptest.NewRequest(method, "/", nil)
-	probe.URL.Path, probe.URL.RawPath = in.Path, ""
-	pattern, params := matchedRoute(s.router, probe)
+	// Matched as it will be run, so the act's wording and state read the
+	// {params} the handler will be given.
+	probe, probeErr := consentRequestAsRun(method, in.Path, nil)
+	pattern, params := "", map[string]string(nil)
+	if probeErr == nil {
+		pattern, params = matchedRoute(s.router, probe)
+	}
 	act, ok := s.actFor(method + " " + pattern)
 	if pattern == "" || !ok {
 		jsonError(w, "the owner cannot be asked to approve this request: it is not one this Identity Agent offers for the owner's approval", http.StatusBadRequest)

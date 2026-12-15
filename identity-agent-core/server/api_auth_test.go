@@ -698,3 +698,24 @@ func TestAControllerIsCheckedAgainstTheRouteBeforeItsBodyIsRead(t *testing.T) {
 		t.Fatalf("a permitted route: got %d after reading %d bytes, want the size refusal", code, body.served)
 	}
 }
+
+// The gate reads a route's {params} as the handler is given them, from the
+// string chi routes on: a raw "café" is "café" to both, not "caf%C3%A9" to
+// the gate; "a%20b" is "a b" to both.
+func TestTheGateReadsAParameterAsTheHandlerIsGivenIt(t *testing.T) {
+	router := chi.NewRouter()
+	var handlerSaw string
+	router.Get("/api/things/{name}", func(w http.ResponseWriter, r *http.Request) { handlerSaw = chi.URLParam(r, "name") })
+	for _, target := range []string{"/api/things/café", "/api/things/a|b", "/api/things/a%20b", "/api/things/a%2Fb"} {
+		req, err := http.NewRequest(http.MethodGet, target, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, params := matchedRoute(router, req)
+		handlerSaw = ""
+		router.ServeHTTP(httptest.NewRecorder(), req)
+		if params["name"] != handlerSaw {
+			t.Errorf("%s: the gate read the name as %q and the handler was given %q", target, params["name"], handlerSaw)
+		}
+	}
+}

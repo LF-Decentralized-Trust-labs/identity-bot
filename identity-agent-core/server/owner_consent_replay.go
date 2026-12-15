@@ -49,14 +49,10 @@ func (s *CoreServer) runConsentedRequest(rec *ownerConsentRecord, proof ownerCon
 		return 0, nil, fmt.Errorf("the request carries no digest of its body")
 	}
 
-	// http.NewRequest rather than httptest.NewRequest, which panics on a
-	// target it cannot parse: a frozen path is checked when it is frozen, and
-	// one that still does not parse here is refused, not a crash.
-	req, err := http.NewRequestWithContext(context.Background(), method, rec.Path, bytes.NewReader(rec.Body))
+	req, err := consentRequestAsRun(method, rec.Path, rec.Body)
 	if err != nil {
-		return 0, nil, fmt.Errorf("the frozen request cannot be built: %w", err)
+		return 0, nil, err
 	}
-	req.RequestURI = rec.Path
 	if len(rec.Body) > 0 {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -66,4 +62,26 @@ func (s *CoreServer) runConsentedRequest(rec *ownerConsentRecord, proof ownerCon
 	out := httptest.NewRecorder()
 	s.router.ServeHTTP(out, req)
 	return out.Code, out.Body.Bytes(), nil
+}
+
+// consentRequestAsRun is the request a frozen method and path are run as,
+// built one way wherever the request is matched to its act: when the owner is
+// asked (the act's wording and state), when an answer is checked, and when it
+// runs. It is refused unless chi routes it on exactly the frozen path, so the
+// route and the {params} an act reads from it are the ones the handler is
+// given: a raw "café" is routed, and read, as "café" everywhere.
+//
+// http.NewRequest rather than httptest.NewRequest, which panics on a target
+// it cannot parse: a frozen path is checked when it is frozen, and one that
+// still does not parse here is refused, not a crash.
+func consentRequestAsRun(method, path string, body []byte) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(context.Background(), method, path, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("the frozen request cannot be built: %w", err)
+	}
+	if chiRoutesOn(req) != path {
+		return nil, fmt.Errorf("the frozen path is not the path the request would be routed on")
+	}
+	req.RequestURI = path
+	return req, nil
 }

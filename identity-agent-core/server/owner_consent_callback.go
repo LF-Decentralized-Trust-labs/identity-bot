@@ -280,11 +280,10 @@ func (s *CoreServer) routeOf(rec *ownerConsentRecord) (string, map[string]string
 	if s.router == nil {
 		return "", nil
 	}
-	probe, err := http.NewRequest(rec.Method, "/", nil)
+	probe, err := consentRequestAsRun(rec.Method, rec.Path, nil)
 	if err != nil {
 		return "", nil
 	}
-	probe.URL.Path = rec.Path
 	pattern, params := matchedRoute(s.router, probe)
 	if pattern == "" {
 		return "", nil
