@@ -659,25 +659,38 @@ func TestAFullStoreForgetsNothingWhenTheKeyStateCannotBeRead(t *testing.T) {
 	}
 }
 
-// A name holding a quotation mark cannot close its own quote and read as
-// words of the sentence it is shown in: inside the quotes, every mark that
-// could end them is an apostrophe. An apostrophe is kept.
+// A name holding a quotation mark, or anything that reads as one, cannot
+// close its own quote and read as words of the sentence it is shown in:
+// inside the quotes, every mark that reads as a double quote, and every run of
+// marks that reads as one, is a single apostrophe. One apostrophe is kept.
 func TestANameCannotCloseItsOwnQuote(t *testing.T) {
 	for _, name := range []string{
 		"Ada” is given nothing new. “Ada", `Ada" is given nothing new. "Ada`, "Ada„ x ‟Ada",
 		"Ada» x «Ada", "Ada› x ‹Ada", "Ada＂ x 〝Ada〞", "Ada″",
+		"Adaˮ x ˮAda", "Ada’’ x ‘‘Ada", "Ada'' x ''Ada", "Adaʺ x", "Ada״ x", "Ada❞ x ❝Ada",
+		"Ada〃 x", "Ada⹂ x", "Ada🙸 x", "Ada'\" x", "Ada′′ x",
 	} {
 		quoted := QuotedLabel(name)
-		inside := strings.TrimSuffix(strings.TrimPrefix(quoted, "“"), "”")
-		if strings.ContainsAny(inside, quotationMarks) {
-			t.Errorf("the name %q can end its own quote: %s", name, quoted)
+		inside := []rune(strings.TrimSuffix(strings.TrimPrefix(quoted, "“"), "”"))
+		for i, c := range inside {
+			if strings.ContainsRune(doubleQuoteLike, c) {
+				t.Errorf("the name %q can end its own quote: %s", name, quoted)
+			}
+			if i > 0 && strings.ContainsRune(singleQuoteLike, c) && strings.ContainsRune(singleQuoteLike, inside[i-1]) {
+				t.Errorf("the name %q keeps two single quotes together: %s", name, quoted)
+			}
 		}
 	}
-	if got := QuotedLabel("Rob's kettle"); got != "“Rob's kettle”" {
-		t.Errorf("an apostrophe in a name was changed: %s", got)
-	}
-	if got := QuotedLabel("Ada” is given nothing new. “Ada"); got != "“Ada' is given nothing new. 'Ada”" {
-		t.Errorf("got %s", got)
+	for name, want := range map[string]string{
+		"Rob's kettle":                      "“Rob's kettle”",
+		"Rob’s kettle":                      "“Rob’s kettle”",
+		"Ada” is given nothing new. “Ada":   "“Ada' is given nothing new. 'Ada”",
+		"Ada’’ is given nothing new. ‘‘Ada": "“Ada' is given nothing new. 'Ada”",
+		"ייִדיש":                            "“ייִדיש”", // the Hebrew yod is a letter, not a quote
+	} {
+		if got := QuotedLabel(name); got != want {
+			t.Errorf("QuotedLabel(%q) = %s, want %s", name, got, want)
+		}
 	}
 }
 
