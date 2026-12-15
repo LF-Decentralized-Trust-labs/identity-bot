@@ -75,10 +75,11 @@ func TestAMachineWhoseGrantIsWithdrawnIsRefusedAtTheGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	refusedSaying(t, s, w.ctlAID, w.ctlSeed, "withdrawn")
-	// Somebody who cannot sign as the machine is refused for that, before
-	// the grant is looked at, and learns nothing of why the grant fails.
+	// Somebody who cannot sign as the machine is refused as any unproven
+	// caller is, before the grant is looked at, and learns nothing of why the
+	// grant fails.
 	if in, _, body := admitted(t, s, w.ctlAID, theSeedOfGrantFor(42)); in ||
-		strings.Contains(body, "withdrawn") || !strings.Contains(body, "not signed by the machine") {
+		strings.Contains(body, "withdrawn") || !strings.Contains(body, theVagueRefusal) {
 		t.Fatalf("an unproven caller was told: %s", body)
 	}
 	// Its record put back to issued: the kept log still ends revoked.

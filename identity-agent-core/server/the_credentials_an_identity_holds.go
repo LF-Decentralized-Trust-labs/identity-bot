@@ -39,17 +39,12 @@ func (s *CoreServer) credentialsOfAnyHeldByOrWhyNot(holder string, schemaSAIDs [
 	return each[holder], err
 }
 
-// credentialsOfAnyHeldByEach is credentialsOfAnyHeldBy for many holders from
-// one read of the credential store, by holder. A holder with none is absent.
-// What lists many assets asks this, so the store is read once, not once each:
-// grants are issued again at each change, so that store only grows.
-func (s *CoreServer) credentialsOfAnyHeldByEach(holders []string, schemaSAIDs []string, issuer string, usableOnly bool) map[string][]store.CredentialRecord {
-	out, _ := s.credentialsOfAnyHeldByEachOrWhyNot(holders, schemaSAIDs, issuer, usableOnly)
-	return out
-}
-
-// credentialsOfAnyHeldByEachOrWhyNot is credentialsOfAnyHeldByEach that also
-// says when the credentials could not be read, which none being held is not.
+// credentialsOfAnyHeldByEachOrWhyNot is credentialsOfAnyHeldByOrWhyNot for
+// many holders from one read of the credential store, by holder. A holder with
+// none is absent. What lists many assets asks this, so the store is read once,
+// not once each: grants are issued again at each change, so that store only
+// grows. An error says the credentials could not be read, which none being
+// held is not.
 func (s *CoreServer) credentialsOfAnyHeldByEachOrWhyNot(holders []string, schemaSAIDs []string, issuer string, usableOnly bool) (map[string][]store.CredentialRecord, error) {
 	wanted := map[string]bool{}
 	for _, said := range schemaSAIDs {
@@ -101,9 +96,11 @@ func (s *CoreServer) grantsHeldBy(agentAID string, usableOnly bool) []store.Cred
 }
 
 // grantsHeldByEach is grantsHeldBy for many assets from one read of the
-// credential store, by holder identifier.
-func (s *CoreServer) grantsHeldByEach(agentAIDs []string, usableOnly bool) map[string][]store.CredentialRecord {
-	return s.credentialsOfAnyHeldByEach(agentAIDs, grantSchemaSAIDsHeld, s.OwnerRootAID(), usableOnly)
+// credential store, by holder identifier. Unlike grantsHeldBy it returns the
+// error when the store cannot be read, so a list of many assets can say it
+// does not know rather than show each as holding nothing.
+func (s *CoreServer) grantsHeldByEach(agentAIDs []string, usableOnly bool) (map[string][]store.CredentialRecord, error) {
+	return s.credentialsOfAnyHeldByEachOrWhyNot(agentAIDs, grantSchemaSAIDsHeld, s.OwnerRootAID(), usableOnly)
 }
 
 // issuedAt reads a credential's issue time in either format it has been

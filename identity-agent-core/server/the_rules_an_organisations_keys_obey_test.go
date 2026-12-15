@@ -489,40 +489,15 @@ func TestRule10AMachineStopsSigningWhenTheLogDoesNotListItsKey(t *testing.T) {
 	id, _ := o.m.DataStore.GetIdentity()
 	stored, _ := o.m.DataStore.GetEvents(id.AID)
 	tip := stored[len(stored)-1]
-	committer := o.m.KeriDriver.(eventCommitter)
-	founderNext, founderKey, _, _ := o.theFoundersKeys(t, 1)
 
 	// An owners' rotation that names machineKey, signed by each key in by
 	// and the owner, as the witnesses would hold it.
 	rotationNaming := func(machineKey string, by ed25519.PrivateKey, ownerSigns bool) map[string]interface{} {
 		t.Helper()
-		ks := theOwnersKeyState{MachineKey: machineKey, Threshold: 1,
-			Owners: []anOwnersPlace{{AID: o.a.OwnerAID, Key: founderKey, Next: o.founderPair(t, 2)}}}
-		keys, kt, next, nt, anchors, err := ks.rotation()
-		if err != nil {
-			t.Fatal(err)
-		}
-		p, err := committer.Prepare(keriengine.PrepareRequest{Name: id.AID, Ilk: "rot", Keys: keys, Kt: kt,
-			Next: next, Nt: nt, Anchors: anchors,
-			After: &keriengine.Place{SN: tip.SequenceNumber, SAID: eventSAID(t, tip.EventJSON)}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		sig := func(k ed25519.PrivateKey, at keri.SignaturePlace) string {
-			s, err := keri.EncodeIndexedSignature(ed25519.Sign(k, p.Raw), at)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return s
-		}
-		sigs := []string{sig(by, keri.SignaturePlace{Index: 0, CurrentOnly: true})}
-		if ownerSigns {
-			sigs = append(sigs, sig(founderNext, keri.SignaturePlace{Index: 1, Ondex: 0}))
-		}
-		return map[string]interface{}{"raw_bytes_b64": base64.StdEncoding.EncodeToString(p.Raw), "cesr_signatures": sigs}
+		return o.theOwnersRotationNaming(t, machineKey, by, ownerSigns)
 	}
 	witnessesHold := func(beyond ...map[string]interface{}) {
-		o.m.witnessedBeyondFor = func(string, []store.EventRecord) ([]map[string]interface{}, error) { return beyond, nil }
+		theWitnessesAreAsked(t, o.m.CoreServer, func(string, []store.EventRecord) ([]map[string]interface{}, error) { return beyond, nil })
 	}
 	stillSigns := func(what string, refused bool) {
 		t.Helper()
@@ -739,10 +714,10 @@ func TestRule10AMachineReadsTheRotationThatSupersedesItsInteractions(t *testing.
 	}
 	var asked []store.EventRecord
 	witnessesHold := func(beyond ...map[string]interface{}) {
-		o.m.witnessedBeyondFor = func(_ string, held []store.EventRecord) ([]map[string]interface{}, error) {
+		theWitnessesAreAsked(t, o.m.CoreServer, func(_ string, held []store.EventRecord) ([]map[string]interface{}, error) {
 			asked = held
 			return beyond, nil
-		}
+		})
 	}
 
 	// The owners' rotation names another machine at place 1, in the
@@ -790,10 +765,10 @@ func TestRule10AHandOverIsNotClearedByTheWitnessedLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	asked := false
-	o.m.witnessedBeyondFor = func(string, []store.EventRecord) ([]map[string]interface{}, error) {
+	theWitnessesAreAsked(t, o.m.CoreServer, func(string, []store.EventRecord) ([]map[string]interface{}, error) {
 		asked = true
 		return nil, nil
-	}
+	})
 	if stopped, err := o.m.stopSigningWhereTheLogDoesNotListThisMachine(); stopped || err != nil || asked {
 		t.Fatalf("a handed-over identity was checked: %v %v asked %v", stopped, err, asked)
 	}
@@ -887,9 +862,9 @@ func TestRule12AMachineWithNoBackupIsReplacedThroughTheOwners(t *testing.T) {
 	// And the old one, once it reads the owners' rotation, stops.
 	events, _ := w.m.DataStore.GetEvents(id.AID)
 	theRotation := w.m.kelToPresent(id.AID)[len(events)-2]
-	o.m.witnessedBeyondFor = func(string, []store.EventRecord) ([]map[string]interface{}, error) {
+	theWitnessesAreAsked(t, o.m.CoreServer, func(string, []store.EventRecord) ([]map[string]interface{}, error) {
 		return []map[string]interface{}{theRotation}, nil
-	}
+	})
 	if stopped, err := o.m.stopSigningWhereTheLogDoesNotListThisMachine(); !stopped || err != nil {
 		t.Fatalf("the old machine did not stop once its owners named another: %v", err)
 	}
@@ -1121,10 +1096,10 @@ func TestRule13WhatAKeyLogShowsHoldsAsKeripyJudgesIt(t *testing.T) {
 func TestTheWitnessingPassAsksWhetherTheMachineIsListedAtMostSoOften(t *testing.T) {
 	o := aFoundedOrganisation(t)
 	reads := 0
-	o.m.witnessedBeyondFor = func(string, []store.EventRecord) ([]map[string]interface{}, error) {
+	theWitnessesAreAsked(t, o.m.CoreServer, func(string, []store.EventRecord) ([]map[string]interface{}, error) {
 		reads++
 		return nil, nil
-	}
+	})
 	now := time.Now().Add(time.Hour) // after any pass the server ran itself
 	was := witnessClock
 	witnessClock = func() time.Time { return now }
@@ -1139,6 +1114,21 @@ func TestTheWitnessingPassAsksWhetherTheMachineIsListedAtMostSoOften(t *testing.
 	if reads != 2 {
 		t.Fatalf("read %d times after the wait, want twice", reads)
 	}
+}
+
+// theWitnessesAreAsked has s read what its witnesses hold beyond its own log
+// through beyond, once s's background work has ended. The founding starts the
+// machine's own witnessing pass, which ends by asking the witnesses whether
+// the machine is still listed, and hands its log to its witnesses in the
+// background, which can start a pass again. Left running, a pass asks through
+// beyond while the test does, and what the test counts or answers is no
+// longer only its own. The background work is refused from here on.
+func theWitnessesAreAsked(t *testing.T, s *CoreServer, beyond func(string, []store.EventRecord) ([]map[string]interface{}, error)) {
+	t.Helper()
+	if !s.endBackground(backgroundStopWait) {
+		t.Fatal("the machine's background work did not end")
+	}
+	s.witnessedBeyondFor = beyond
 }
 
 // theMachinesSigningKey is the key the machine signs as the organisation with.

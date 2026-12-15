@@ -54,6 +54,18 @@ func (s *CoreServer) authorityOf(r *http.Request) (coretypes.Authority, func(), 
 	if err != nil {
 		return coretypes.Authority{}, release, err
 	}
+	// Run on the owner's consent from their own device (ADR-094): the owner
+	// authorised it, and what is kept is what they signed, the IA-CONSENT-V1
+	// string, which names the Ask they were shown as well as the request.
+	// Asked first: such a request carries no controller and no owner header,
+	// and must never be named as anybody else's.
+	if s.theGateRanThisOnTheOwnersConsent(r) {
+		proof, _ := ownerConsentProofOf(r)
+		return coretypes.Authority{Request: &coretypes.SignedRequest{
+			Kind: "owner", Signer: proof.Owner, Signed: proof.Signed, Signature: proof.Signature,
+			SignaturePostQuantum: proof.SignaturePQ, Body: string(body),
+		}}, release, nil
+	}
 	if grant, ok := TheControllerThatAsked(r); ok {
 		s.grantsMu.RLock()
 		release = s.grantsMu.RUnlock
@@ -135,19 +147,15 @@ func (s *CoreServer) theStandingGrantOf(aid string, now time.Time) (ControllerGr
 	return current, nil
 }
 
-// wasOnceGranted reports whether this Identity Agent ever issued a Controller
-// Grant to the machine, under any schema version still honoured and in any
-// state. A machine once granted whose row names no grant has lost it, and is
-// not taken for one paired before machines were given grants. An error means
-// the credentials could not be read, which the caller refuses on.
-func (s *CoreServer) wasOnceGranted(aid string) (bool, error) {
-	held, err := s.credentialsOfAnyHeldByOrWhyNot(aid, []string{
+// grantsOnceIssuedTo are the Controller Grants this Identity Agent ever issued
+// to the machine, under any schema version still honoured and in any state,
+// newest first. A machine once granted whose row names no grant has lost it,
+// and is not taken for one paired before machines were given grants. An error
+// means the credentials could not be read, which the caller refuses on.
+func (s *CoreServer) grantsOnceIssuedTo(aid string) ([]store.CredentialRecord, error) {
+	return s.credentialsOfAnyHeldByOrWhyNot(aid, []string{
 		schemas.ControllerGrant.Schema.SAID, schemas.ControllerGrantV11.Schema.SAID,
 	}, "", false)
-	if err != nil {
-		return false, err
-	}
-	return len(held) > 0, nil
 }
 
 // theRequestAsSigned is the string a controller signed for r and its
@@ -307,9 +315,21 @@ func (s *CoreServer) checkAuthorisationOf(acdc []byte, issuer, registry, said st
 			return err
 		}
 	case "owner":
-		oa, err := s.ownerAuthority()
+		// An owner's request names no owner and is the only owner's; a consent
+		// (ADR-094) names the owner who signed it, whose key is the one that
+		// must have signed, however many owners the log names.
+		claimed := ""
+		if strings.HasPrefix(by.Request.Signed, ownerConsentForm+"\n") {
+			if claimed = by.Request.Signer; claimed == "" {
+				return fmt.Errorf("the kept consent names no owner")
+			}
+		}
+		oa, err := s.ownerAuthorityFor(claimed)
 		if err != nil || oa == nil {
 			return fmt.Errorf("the identity's owner is not known")
+		}
+		if claimed != "" && oa.AID != claimed {
+			return fmt.Errorf("the kept consent is signed by somebody who is not this Identity Agent's owner")
 		}
 		in.OwnerKey = oa.PublicKey
 		// An owner at stage two signed with both keys, and the record holds both.

@@ -81,7 +81,7 @@ func withTheBytesItWasVerifiedBy(t *testing.T, events ...map[string]interface{})
 				ev = keyed
 			}
 		}
-		raw, err := json.Marshal(ev)
+		raw, err := keyEventBytes(ev)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -90,6 +90,31 @@ func withTheBytesItWasVerifiedBy(t *testing.T, events ...map[string]interface{})
 		})
 	}
 	return out
+}
+
+// keyEventBytes serialises a fixture event as a KERI parser reads one: a KERI
+// version string as the first field, then the rest. A Go map marshals its keys
+// in alphabetical order, which would put "a" or "d" ahead of "v", and bytes
+// whose first field is not a version string are not a key event. The size the
+// version string declares is not checked by anything these fixtures reach.
+func keyEventBytes(ev map[string]interface{}) ([]byte, error) {
+	body := make(map[string]interface{}, len(ev))
+	for k, v := range ev {
+		if k != "v" {
+			body[k] = v
+		}
+	}
+	rest, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	raw := []byte(`{"v":"KERI10JSON000000_"`)
+	if len(rest) > 2 {
+		raw = append(append(raw, ','), rest[1:]...)
+	} else {
+		raw = append(raw, '}')
+	}
+	return raw, nil
 }
 
 // The whole point, end to end through the public endpoint: two agents that have

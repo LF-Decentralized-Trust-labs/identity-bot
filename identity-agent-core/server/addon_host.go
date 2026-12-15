@@ -115,7 +115,7 @@ func (h hostWrapper) GrantController(g ControllerGrant, now time.Time, by corety
 func (h hostWrapper) GrantsHeldBy(agentAID string, usableOnly bool) []store.CredentialRecord {
 	return h.s.grantsHeldBy(agentAID, usableOnly)
 }
-func (h hostWrapper) GrantsHeldByEach(agentAIDs []string, usableOnly bool) map[string][]store.CredentialRecord {
+func (h hostWrapper) GrantsHeldByEach(agentAIDs []string, usableOnly bool) (map[string][]store.CredentialRecord, error) {
 	return h.s.grantsHeldByEach(agentAIDs, usableOnly)
 }
 func (h hostWrapper) HoldTheRecord() (string, bool, bool, func(), error) {
@@ -203,6 +203,10 @@ func (h hostWrapper) TheOwner() (string, bool) { return h.s.theOwner() }
 func (h hostWrapper) StartOwnerControlAsk(r *http.Request, owner, conversation, kind, words, parties string) (OwnerControlAsk, error) {
 	return h.s.startOwnerControlAskFor(r, owner, conversation, kind, words, parties)
 }
+func (h hostWrapper) RegisterOwnerConsentAct(pattern string, act OwnerConsentAct) error {
+	return h.s.RegisterOwnerConsentAct(pattern, act)
+}
+func (hostWrapper) TheOwnerConsentedTo(r *http.Request) (string, bool) { return TheOwnerConsentedTo(r) }
 func (h hostWrapper) OwnerControlAskResultFor(session, collector string) (OwnerControlAskResult, error) {
 	return h.s.OwnerControlAskResultFor(session, collector)
 }

@@ -27,11 +27,16 @@ func (unreadableStore) GetKelEvents(string) ([]witness.KelEvent, error) {
 
 func (unreadableStore) GetConfig(string) (string, error) { return "", errStoreUnreadable }
 
-// A witness that cannot read its store cannot say what it holds. Every read of
-// a key log, by a reader who would be answered from what is held, is refused
-// with 503, and nothing signed is handed out: no tip, no key state notice, no
-// log. A signed "nothing held" for a log the witness holds would be a false
-// statement under its key.
+// A witness that cannot read its store cannot say what it holds. A read of a
+// key log that presents the log's inception, the identity's own signed read
+// among them (SignRead presents it), is refused with 503, and nothing signed
+// is handed out: no tip, no key state notice, no log. A signed "nothing held"
+// to the identity itself, for a log the witness holds, would be a false
+// statement under its key. A read with no proof that could be right is
+// answered as a stranger's (witness.MayRead), unless, as here, the setting of
+// which identities are witnessed as whose delegates cannot be read either:
+// then a signed read from another party is refused with 503 too, for every
+// log alike.
 func TestAWitnessThatCannotReadItsStoreSignsNothing(t *testing.T) {
 	svc, key, srv, peer := aRoutedWitness(t)
 	aid, _, raw, sig, by := signedInceptionBy(t, key)
@@ -60,6 +65,10 @@ func TestAWitnessThatCannotReadItsStoreSignsNothing(t *testing.T) {
 		req.Header.Set(witness.HeaderReadStamp, stamp)
 		req.Header.Set(witness.HeaderReadSignature,
 			sign(t, by, []byte(witness.ReadStatement(aid, req.URL.Host, witness.ReadTarget(req.URL.RequestURI()), stamp))))
+		// The log's inception, as SignRead presents it with a read of the
+		// reader's own log: a signature alone, whose reader's key cannot be
+		// read, is answered as a stranger's.
+		req.Header.Set(witness.HeaderInception, base64.RawURLEncoding.EncodeToString(raw))
 	}
 	signedByAnother := func(req *http.Request) {
 		// Not the identity: whether it is the identity's delegator is read

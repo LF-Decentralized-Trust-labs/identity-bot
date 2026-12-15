@@ -101,14 +101,17 @@ func updateIdentity(ex sqlExecer, state IdentityState) error {
 	if err := theRecordFollowsItsKeyLog(ex, state); err != nil {
 		return err
 	}
+	// The mark SetNoLongerListed keeps is left as it is, except on a record
+	// handed over, which carries none.
 	if _, err := ex.Exec(`
 		UPDATE identity SET
 			public_key = ?, next_key_digest = ?, created = ?, event_count = ?,
-			derivation_index = ?, key_generation = ?, handed_over = ?, founding_salt = ?
+			derivation_index = ?, key_generation = ?, handed_over = ?, founding_salt = ?,
+			no_longer_listed = CASE WHEN ? THEN '' ELSE no_longer_listed END
 		WHERE rowid = (SELECT MIN(rowid) FROM identity) AND aid = ?`,
 		state.PublicKey, state.NextKeyDigest, state.Created, state.EventCount,
 		state.DerivationIndex, state.KeyGeneration, state.HandedOver, saltOrNull(state.FoundingSalt),
-		state.AID,
+		state.HandedOver, state.AID,
 	); err != nil {
 		return fmt.Errorf("failed to save identity: %w", err)
 	}
@@ -509,14 +512,21 @@ func (s *SQLiteStore) saveAFixtureIdentity(state IdentityState) error {
 // nothing that says where the identity's key is: the mark only stops this
 // machine signing, or lets it sign again with the key the record already
 // names, so it needs none of the proof a move of the record needs.
+//
+// A record handed over is not marked (ErrHandedOverIsNotMarked), in the same
+// statement that writes the mark, so a check that read the record before
+// the hand-over cannot mark it after.
 func (s *SQLiteStore) SetNoLongerListed(aid, said string) error {
 	res, err := s.db.Exec(`UPDATE identity SET no_longer_listed = ?
-		WHERE rowid = (SELECT MIN(rowid) FROM identity) AND aid = ?`, said, aid)
+		WHERE rowid = (SELECT MIN(rowid) FROM identity) AND aid = ? AND (? = '' OR handed_over = 0)`, said, aid, said)
 	if err != nil {
 		return fmt.Errorf("failed to mark whether the witnessed log lists this machine: %w", err)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNoIdentityToUpdate
+	if n, _ := res.RowsAffected(); n > 0 {
+		return nil
 	}
-	return nil
+	if held, err := s.GetIdentity(); err == nil && held != nil && held.AID == aid && held.HandedOver {
+		return ErrHandedOverIsNotMarked
+	}
+	return ErrNoIdentityToUpdate
 }

@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../config/agent_config.dart';
 import '../crypto/bip39.dart';
+import 'a_loopback_address.dart';
 import 'the_owner_at_this_computer.dart';
 
 /// The core refused to hold this person's root seed on this device (HTTP 412,
@@ -102,15 +103,7 @@ class RootSeedHandoff {
   /// treated as remote. Being wrong in that direction costs a refused handoff
   /// and a log line; being wrong the other way puts the user's root key on
   /// somebody else's machine.
-  static bool isLocalCore(String url) {
-    final uri = Uri.tryParse(url);
-    if (uri == null) return false;
-    final host = uri.host.toLowerCase();
-    return host == 'localhost' ||
-        host == '127.0.0.1' ||
-        host == '::1' ||
-        host == '[::1]';
-  }
+  static bool isLocalCore(String url) => isALoopbackAddress(url);
 
   /// Posts the mnemonic-derived seed to the local core. Returns true when the
   /// seed is established (stored now or already identical).

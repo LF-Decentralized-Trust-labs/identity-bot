@@ -125,6 +125,15 @@ func (w *pushWorld) bobServes() (int, int) {
 // fail the issuance, the events wait, and a later pass delivers them.
 func TestAnIssuanceIsSentToTheIdentitysWitnessesAndNeverFailedByThem(t *testing.T) {
 	w := newPushWorld(t)
+	// Only this test delivers anything to bob. The witnessing worker, which an
+	// issuance kicks, would bring bob the key-log event that seals the
+	// registry's events as soon as bob is reachable, and then push them
+	// itself, so bob could hold them before the step below that shows a
+	// witness without the seal refuses them. The background work is ended,
+	// and refused from here on.
+	if !w.s.endBackground(backgroundStopWait) {
+		t.Fatal("the issuer's background work did not end")
+	}
 
 	// The witness is not reachable: the issuance goes through and its events wait.
 	dead := httptest.NewServer(http.NotFoundHandler())
@@ -137,7 +146,6 @@ func TestAnIssuanceIsSentToTheIdentitysWitnessesAndNeverFailedByThem(t *testing.
 	}
 	w.s.pushRegistryEvents(context.Background())
 	p := w.pending()
-	// (The witnessing worker, kicked by the issuance, may have tried too.)
 	if len(p) != 2 || p[0].Attempts < 1 || p[0].LastError == "" {
 		t.Fatalf("a failed attempt is not recorded: %+v", p)
 	}

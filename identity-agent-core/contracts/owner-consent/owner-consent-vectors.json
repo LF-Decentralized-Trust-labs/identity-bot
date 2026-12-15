@@ -1,0 +1,80 @@
+{
+  "about": "The string an owner signs, on their own device, to consent to one request their Identity Agent was asked for (IA-CONSENT-V1, owner-consent.md), with its Ed25519 signature by the key from seed_hex. A vector is accepted, or refused with the first reason a verifier gives.",
+  "seed_hex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+  "verkey": "DCVDuS_xCVURR2rcg2nbbdyTNmWhGXjdoUBO4QZsqVWd",
+  "identity_agent": "EKx3bOrganisationIdentityAgent0123456789abcd",
+  "vectors": [
+    {
+      "name": "a consent to change what an AI agent may do",
+      "for": "EKx3bOrganisationIdentityAgent0123456789abcd",
+      "method": "PUT",
+      "path": "/api/mcp/agents/agent-1/capabilities",
+      "timestamp": "2026-12-14T09:30:00Z",
+      "body_hex": "7b226361706162696c6974696573223a5b22636c61696d225d7d",
+      "body_digest": "EHu7L3tXspTgjsDSmSnJN19vHIy-qd_dUYw_8HdgqS_D",
+      "ask_hex": "7b2276223a2241534b31222c2274223a31302c226167656e74223a22454b7833624f7267616e69736174696f6e4964656e746974794167656e743031323334353637383961626364222c226e6f6e6365223a22612d7075626c69736865642d6578616d706c65227d",
+      "ask_digest": "EBYDgLpKBzfUaqR-448n1ePM87JNoJbuQdTGORqAcy7l",
+      "signed": "IA-CONSENT-V1\nEKx3bOrganisationIdentityAgent0123456789abcd\nPUT\n/api/mcp/agents/agent-1/capabilities\n2026-12-14T09:30:00Z\nEHu7L3tXspTgjsDSmSnJN19vHIy-qd_dUYw_8HdgqS_D\nEBYDgLpKBzfUaqR-448n1ePM87JNoJbuQdTGORqAcy7l",
+      "signature": "0BA01dIAixC5ixk7V6j1exHZetZQclCwq1CUFUgWQZ9RSpnjho-GczbO15CAb1_bhW_DY6jHy-vvbjw_CfLicXsE",
+      "accepted": true
+    },
+    {
+      "name": "a consent to a request with no body",
+      "for": "EKx3bOrganisationIdentityAgent0123456789abcd",
+      "method": "POST",
+      "path": "/api/mcp/agents/agent-1/bodies/body-1/confirm",
+      "timestamp": "2026-12-14T09:30:00Z",
+      "body_hex": "",
+      "body_digest": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+      "ask_hex": "7b2276223a2241534b31222c2274223a31302c226167656e74223a22454b7833624f7267616e69736174696f6e4964656e746974794167656e743031323334353637383961626364222c226e6f6e6365223a22612d7075626c69736865642d6578616d706c65227d",
+      "ask_digest": "EBYDgLpKBzfUaqR-448n1ePM87JNoJbuQdTGORqAcy7l",
+      "signed": "IA-CONSENT-V1\nEKx3bOrganisationIdentityAgent0123456789abcd\nPOST\n/api/mcp/agents/agent-1/bodies/body-1/confirm\n2026-12-14T09:30:00Z\nEK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi\nEBYDgLpKBzfUaqR-448n1ePM87JNoJbuQdTGORqAcy7l",
+      "signature": "0BBgEWNADllqsNwsCuggC8T8pql_bGdhZwwIODrpOBY-PZXiad-YZ94FAwS_AGAlGdW0oZHU9EmHJbhbqDTecO0L",
+      "accepted": true
+    },
+    {
+      "name": "the method is signed upper-cased",
+      "for": "EKx3bOrganisationIdentityAgent0123456789abcd",
+      "method": "post",
+      "path": "/api/mcp/agents/agent-1/bodies/body-1/confirm",
+      "timestamp": "2026-12-14T09:30:00Z",
+      "body_hex": "",
+      "body_digest": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+      "ask_hex": "7b2276223a2241534b31222c2274223a31302c226167656e74223a22454b7833624f7267616e69736174696f6e4964656e746974794167656e743031323334353637383961626364222c226e6f6e6365223a22612d7075626c69736865642d6578616d706c65227d",
+      "ask_digest": "EBYDgLpKBzfUaqR-448n1ePM87JNoJbuQdTGORqAcy7l",
+      "signed": "IA-CONSENT-V1\nEKx3bOrganisationIdentityAgent0123456789abcd\nPOST\n/api/mcp/agents/agent-1/bodies/body-1/confirm\n2026-12-14T09:30:00Z\nEK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi\nEBYDgLpKBzfUaqR-448n1ePM87JNoJbuQdTGORqAcy7l",
+      "signature": "0BBgEWNADllqsNwsCuggC8T8pql_bGdhZwwIODrpOBY-PZXiad-YZ94FAwS_AGAlGdW0oZHU9EmHJbhbqDTecO0L",
+      "accepted": true
+    },
+    {
+      "name": "signed for another Identity Agent",
+      "for": "EAnotherIdentityAgent0123456789ABCDEFGHIJKLM",
+      "method": "PUT",
+      "path": "/api/mcp/agents/agent-1/capabilities",
+      "timestamp": "2026-12-14T09:30:00Z",
+      "body_hex": "7b226361706162696c6974696573223a5b22636c61696d225d7d",
+      "body_digest": "EHu7L3tXspTgjsDSmSnJN19vHIy-qd_dUYw_8HdgqS_D",
+      "ask_hex": "7b2276223a2241534b31222c2274223a31302c226167656e74223a22454b7833624f7267616e69736174696f6e4964656e746974794167656e743031323334353637383961626364222c226e6f6e6365223a22612d7075626c69736865642d6578616d706c65227d",
+      "ask_digest": "EBYDgLpKBzfUaqR-448n1ePM87JNoJbuQdTGORqAcy7l",
+      "signed": "IA-CONSENT-V1\nEAnotherIdentityAgent0123456789ABCDEFGHIJKLM\nPUT\n/api/mcp/agents/agent-1/capabilities\n2026-12-14T09:30:00Z\nEHu7L3tXspTgjsDSmSnJN19vHIy-qd_dUYw_8HdgqS_D\nEBYDgLpKBzfUaqR-448n1ePM87JNoJbuQdTGORqAcy7l",
+      "signature": "0BChGWLwK2IS6LLnSnCx0yyg8oJj_1dgP0pfr54jBPTlt3G_PME3zqSaKb2o7uv5iqvQcyepbi8wkDJF9MKmkMUC",
+      "accepted": false,
+      "refused": "other_identity_agent"
+    },
+    {
+      "name": "signed by another key",
+      "for": "EKx3bOrganisationIdentityAgent0123456789abcd",
+      "method": "PUT",
+      "path": "/api/mcp/agents/agent-1/capabilities",
+      "timestamp": "2026-12-14T09:30:00Z",
+      "body_hex": "7b226361706162696c6974696573223a5b22636c61696d225d7d",
+      "body_digest": "EHu7L3tXspTgjsDSmSnJN19vHIy-qd_dUYw_8HdgqS_D",
+      "ask_hex": "7b2276223a2241534b31222c2274223a31302c226167656e74223a22454b7833624f7267616e69736174696f6e4964656e746974794167656e743031323334353637383961626364222c226e6f6e6365223a22612d7075626c69736865642d6578616d706c65227d",
+      "ask_digest": "EBYDgLpKBzfUaqR-448n1ePM87JNoJbuQdTGORqAcy7l",
+      "signed": "IA-CONSENT-V1\nEKx3bOrganisationIdentityAgent0123456789abcd\nPUT\n/api/mcp/agents/agent-1/capabilities\n2026-12-14T09:30:00Z\nEHu7L3tXspTgjsDSmSnJN19vHIy-qd_dUYw_8HdgqS_D\nEBYDgLpKBzfUaqR-448n1ePM87JNoJbuQdTGORqAcy7l",
+      "signature": "0BBk571_VIMiM5nnex6w_ZqsFO6ePbuzn3XMfTfv7I1Sl8BI2mAx6QFFzvKJu6-pOrm4pEy8BVmczAyI7iyzmWgD",
+      "accepted": false,
+      "refused": "bad_signature"
+    }
+  ]
+}

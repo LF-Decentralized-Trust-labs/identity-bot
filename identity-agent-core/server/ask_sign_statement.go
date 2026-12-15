@@ -216,18 +216,48 @@ func latestEstablishmentSN(events []store.EventRecord) (int, error) {
 }
 
 func (s *CoreServer) postStatementAnswer(callback string, answer map[string]interface{}) error {
-	b, _ := json.Marshal(answer)
-	resp, err := siteClient(15*time.Second, callback).Post(callback, "application/json", bytes.NewReader(b))
-	if err != nil {
+	_, err := postAnswerToTheAsker(callback, answer, 15*time.Second, false)
+	var refused *answerRefused
+	switch {
+	case errors.As(err, &refused):
+		why := refused.why
+		if why == "" {
+			why = fmt.Sprintf("status %d", refused.status)
+		}
+		return fmt.Errorf("the asker did not accept the signature: %s", why)
+	case err != nil:
 		return fmt.Errorf("could not reach the asker: %w", err)
+	}
+	return nil
+}
+
+// answerRefused is an asker's answer other than 200 to an answer posted to
+// its callback: the status, and the start of what it said.
+type answerRefused struct {
+	status int
+	why    string
+}
+
+func (e *answerRefused) Error() string {
+	return fmt.Sprintf("the asker answered %d: %s", e.status, e.why)
+}
+
+// postAnswerToTheAsker posts answer, as JSON, to an Ask's callback, waiting at most
+// within, and gives back what the asker answered when readReply is set. An
+// answer other than 200 is an *answerRefused; any other error is that the
+// answer did not reach the asker, or that the reply did not come back whole.
+func postAnswerToTheAsker(callback string, answer any, within time.Duration, readReply bool) ([]byte, error) {
+	b, _ := json.Marshal(answer)
+	resp, err := siteClient(within, callback).Post(callback, "application/json", bytes.NewReader(b))
+	if err != nil {
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		why := strings.TrimSpace(boundedread.Snippet(resp.Body))
-		if why == "" {
-			why = fmt.Sprintf("status %d", resp.StatusCode)
-		}
-		return fmt.Errorf("the asker did not accept the signature: %s", why)
+		return nil, &answerRefused{status: resp.StatusCode, why: strings.TrimSpace(boundedread.Snippet(resp.Body))}
 	}
-	return nil
+	if !readReply {
+		return nil, nil
+	}
+	return boundedread.All(resp.Body, boundedread.Document)
 }
