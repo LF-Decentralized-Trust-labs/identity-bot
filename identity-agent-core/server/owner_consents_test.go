@@ -653,3 +653,25 @@ func TestAFullStoreForgetsNothingWhenTheKeyStateCannotBeRead(t *testing.T) {
 		}
 	}
 }
+
+// A name holding a quotation mark cannot close its own quote and read as
+// words of the sentence it is shown in: inside the quotes, every mark that
+// could end them is an apostrophe. An apostrophe is kept.
+func TestANameCannotCloseItsOwnQuote(t *testing.T) {
+	for _, name := range []string{
+		"Ada” is given nothing new. “Ada", `Ada" is given nothing new. "Ada`, "Ada„ x ‟Ada",
+		"Ada» x «Ada", "Ada› x ‹Ada", "Ada＂ x 〝Ada〞", "Ada″",
+	} {
+		quoted := QuotedLabel(name)
+		inside := strings.TrimSuffix(strings.TrimPrefix(quoted, "“"), "”")
+		if strings.ContainsAny(inside, quotationMarks) {
+			t.Errorf("the name %q can end its own quote: %s", name, quoted)
+		}
+	}
+	if got := QuotedLabel("Rob's kettle"); got != "“Rob's kettle”" {
+		t.Errorf("an apostrophe in a name was changed: %s", got)
+	}
+	if got := QuotedLabel("Ada” is given nothing new. “Ada"); got != "“Ada' is given nothing new. 'Ada”" {
+		t.Errorf("got %s", got)
+	}
+}

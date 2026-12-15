@@ -234,14 +234,27 @@ func ownerConsentProofOf(r *http.Request) (*ownerConsentProof, bool) {
 // QuotedLabel is a name somebody chose, as an owner is shown it: in quotes,
 // on one line, without the characters that are not shown as themselves
 // (notShownAsItself), so two names that read the same are the same, cut to 40
-// characters.
+// characters. A quotation mark inside the name is shown as an apostrophe, so
+// the name cannot close its own quote and go on as words of the sentence: an
+// AI agent named `Ada” is given nothing new. “Ada` is shown as one name.
 func QuotedLabel(name string) string {
-	name = oneLineOf(name)
+	name = strings.Map(func(c rune) rune {
+		if strings.ContainsRune(quotationMarks, c) {
+			return '\''
+		}
+		return c
+	}, oneLineOf(name))
 	if r := []rune(name); len(r) > 40 {
 		name = cutBefore(r, 39) + "…"
 	}
 	return "“" + name + "”"
 }
+
+// quotationMarks are the marks that open or close a quotation and could be
+// read as ending the quote QuotedLabel puts a name in: the double ones in all
+// their forms, and the angle quotes. A single quote (an apostrophe) cannot
+// end a double quote and is kept, as in "Rob's".
+const quotationMarks = "\"“”„‟«»‹›〝〞〟＂″‶"
 
 // oneLineOf is name on one line, its runs of space one space, with every
 // other character that is not shown as itself (notShownAsItself) dropped, so
