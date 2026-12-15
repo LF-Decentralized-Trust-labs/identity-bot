@@ -3,7 +3,7 @@
 **Status:** Accepted (2026-12-14)
 **Date:** 2026-12-14
 **Deciders:** Rob Andersen
-**Amends:** ADR-050 (its list of actions closed to a controller gains `POST /api/owner-consents/{id}/decline`, decision 3)
+**Amends:** ADR-050, by its Amendment 5 (its list of actions closed to a controller gains `POST /api/owner-consents/{id}/decline`, decision 3)
 **Builds on:** ADR-045 (every asset gets an identity and a grant), ADR-050 (one check for controller actions, and the actions closed to a controller), ADR-077 Amendment of 2026-12-13 (an owner the key log names signs on their own device, through Ask action 9), ADR-087 (an owner's key log anchors the Identity Agent it founds)
 
 ---
@@ -40,7 +40,7 @@ What is needed is a way for the owner to say yes, on their own device, to exactl
    - `shown` and `asked_by` are within the bounds of decision 1, with no control characters;
    - the Ask was served from the host its `agent_oobi` names, so a copy served elsewhere collects nothing.
 
-   The device then shows who asks, the exact lines, when the Ask ends, and Approve and Decline, on its existing consent screen. The organisation is named by this device's own name for it. On Approve, the device signs `IA-CONSENT-V1` with the owner identity's key, inside its core; the key never leaves the core. It posts `{nonce, owner_aid, timestamp, signature[, signature_pq]}` to the callback at the host the Ask was served from, as the answer to action 9 is posted. A Decline is the owner's ordinary signed request to decline the Ask, `POST /api/owner-consents/{id}/decline`. That route is added to ADR-050's list of actions closed to a controller at any score: only the owner declines, and the gate refuses anybody else before the handler runs.
+   The device then shows who asks, the exact lines, when the Ask ends, and Approve and Decline, on its existing consent screen. The organisation is named by this device's own name for it. On Approve, the device signs `IA-CONSENT-V1` with the owner identity's key, inside its core; the key never leaves the core. It posts `{nonce, owner_aid, timestamp, signature[, signature_pq]}` to the callback at the host the Ask was served from, as the answer to action 9 is posted. A Decline is the owner's ordinary signed request to decline the Ask, `POST /api/owner-consents/{id}/decline`. That route is added to ADR-050's list of actions closed to a controller at any score (ADR-050 Amendment 5): only the owner declines, and the gate refuses anybody else before the handler runs.
 
 4. **What the organisation's Identity Agent checks when the answer comes, before anything runs.** All of these must hold, or nothing runs and the Ask stays open, so a bad answer from anybody who saw the code ends nothing:
    - the session names an open, unexpired Ask, and the nonce is that Ask's;
