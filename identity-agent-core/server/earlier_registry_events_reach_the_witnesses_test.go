@@ -128,8 +128,15 @@ func TestAPairwiseIssuersEventsReachItsWitnessesWithItsKeyLog(t *testing.T) {
 		_ = w.s.DataStore.FinishTELPushes(p.IssuerAID, []string{p.SAID})
 	}
 	w.s.backfillRegistryEvents()
+	// The witnessing pass runs in the background all along and may have
+	// brought bob the key log, and the events after it, already. Whatever it
+	// has done, bob serves none of the events without the key log that seals
+	// them: a witness takes nothing it cannot see sealed.
 	if n, _ := w.bobServesFor(pw); n != 0 {
-		t.Fatalf("bob cannot hold events before its key log; it serves %d", n)
+		if held, _ := w.bob.svc.GetKelReplica(pw); len(held) < len(w.s.signedEventsOf(pw)) {
+			t.Fatalf("bob serves %d events of the pairwise identity while holding %d of its %d key-log events",
+				n, len(held), len(w.s.signedEventsOf(pw)))
+		}
 	}
 	// Bob has been given no key log of the pairwise identity: the pass must.
 	w.eventually(func() bool {
