@@ -348,6 +348,11 @@ type CoreServer struct {
 	// grantsMu holds machines' grants still while a credential is issued on
 	// one: revoking, re-issuing or replacing a grant takes it exclusively.
 	grantsMu sync.RWMutex
+	// builtAgain counts, by holder, grants being built again for the device
+	// that holds the key, between ending the stale one and asking for the
+	// new one, so the holder reads as waiting throughout (waitingStateOf).
+	builtAgainMu sync.Mutex
+	builtAgain   map[string]int
 	// record is the state of the record's anchoring.
 	record recordState
 	// witnessing is the worker that keeps the witnesses up to date.
