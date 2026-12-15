@@ -2,11 +2,14 @@ package authorisation
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"identity-agent-core/agentbody"
+	"identity-agent-core/agentmessage"
+	"identity-agent-core/agentpeer"
 	"identity-agent-core/schemas"
 
 	keri "github.com/grapeid/keri-go"
@@ -33,10 +36,9 @@ import (
 // this AI agent, by that name, with those capabilities and limits. It also
 // vouches that the AI agent created is no more powerful than its creator: it
 // holds only capabilities the creator's grant holds, and where the creator's
-// grant limits the values of an argument, its own limit is within that, where
-// the creator's grant states a number such as a count per hour, its own states
-// none or one no higher, and where the creator's grant lapses, its own lapses
-// no later. What it
+// grant limits the values of an argument, its own limit is within that, it may
+// open conversations only where and as often as its creator may, and where the
+// creator's grant lapses, its own lapses no later. What it
 // does not vouch for is any count or resource limit on how many AI agents the
 // creator may create, or how much they may use: the core does not enforce
 // those, and the party that issues the creator's grant does (ADR-045,
@@ -53,6 +55,21 @@ const (
 
 // capabilityCreate is the capability that lets an AI agent create AI agents.
 const capabilityCreate = "agent.create"
+
+// The limits on messaging that fail closed, which withinCreator reads as such.
+const (
+	capabilityMessageSend = agentmessage.CapabilityMessageAgent
+	capabilityMessageOpen = agentmessage.CapabilityMessageOpen
+	capabilityMessagePeer = agentpeer.CapabilityMessagePeer
+	argPerHour            = "per_hour"
+	argContact            = agentpeer.ConstraintContact
+)
+
+// opensAtAll says whether a count of openings per hour lets any conversation
+// open, as agentmessage reads it: a whole number from 1 to the most allowed.
+func opensAtAll(n float64) bool {
+	return n >= 1 && n <= agentmessage.MaxOpeningsPerHour && n == float64(int64(n))
+}
 
 // BodyRequest is what a body's signed request string says.
 type BodyRequest struct {
@@ -122,10 +139,6 @@ func checkCreator(in Input, cred acdc, rests RestsOn, req request, br BodyReques
 		return fmt.Errorf("the creator's grant does not hold %s", capabilityCreate)
 	}
 
-	if err := withinCreator(grant.A, cred.A); err != nil {
-		return notAsked{err}
-	}
-
 	b, err := keri.VerifyCredential(in.CreatorBody)
 	if err != nil {
 		return fmt.Errorf("the creator's body credential does not verify: %w", err)
@@ -153,23 +166,43 @@ func checkCreator(in Input, cred acdc, rests RestsOn, req request, br BodyReques
 	if err := checkStanding(in, cred, standing{what: "the creator's grant", said: g.SAID, attrs: grant.A, log: in.GrantLog}, br.Stamp, issuedAt); err != nil {
 		return err
 	}
-	return checkStanding(in, cred, standing{what: "the creator's body credential", said: b.SAID, attrs: body.A, log: in.CreatorBodyLog}, br.Stamp, issuedAt)
+	if err := checkStanding(in, cred, standing{what: "the creator's body credential", said: b.SAID, attrs: body.A, log: in.CreatorBodyLog}, br.Stamp, issuedAt); err != nil {
+		return err
+	}
+	// Compared last, once the request is known to be the creator's and the
+	// creator's credentials stood, so a refusal that tells what the creator's
+	// grant allows is given only to the creator's own request.
+	if err := withinCreator(grant.A, cred.A); err != nil {
+		var bad creatorUnreadable
+		if errors.As(err, &bad) {
+			return err
+		}
+		return notAsked{err}
+	}
+	return nil
 }
+
+// creatorUnreadable is a creator's grant this Identity Agent issued that cannot
+// be read: a fault in what it holds, not in what was asked.
+type creatorUnreadable struct{ error }
+
+func (e creatorUnreadable) Unwrap() error { return e.error }
 
 // withinCreator checks that what a created AI agent's grant gives is within
 // what its creator's grant gives: every capability is one the creator holds,
 // and for every argument the creator's grant limits to some values, the created
 // grant limits it to some of those. A list the creator has and the created
-// grant leaves off is wider, and refused. A number is a ceiling instead: where
-// the creator's grant states one, the created grant states none or one no
-// higher. A grant that lasts longer is refused too: where the creator's grant
+// grant leaves off is wider, and refused. Where leaving a limit off means none
+// rather than any, as for opening conversations and for messaging another
+// Identity Agent's AI agents, the created grant may not state what its
+// creator's leaves off (see below). A grant that lasts longer is refused too: where the creator's grant
 // lapses, the created grant must lapse too, no later, or the AI agent would
 // outlive its creator. A list of values that is empty is refused
 // in either grant, as the schema refuses it.
 func withinCreator(creator, created map[string]json.RawMessage) error {
 	var held, given []string
 	if err := json.Unmarshal(creator["capabilities"], &held); err != nil {
-		return fmt.Errorf("the creator's capabilities are unreadable")
+		return creatorUnreadable{fmt.Errorf("the creator's capabilities are unreadable")}
 	}
 	if err := json.Unmarshal(created["capabilities"], &given); err != nil {
 		return fmt.Errorf("the capabilities of the AI agent created are unreadable")
@@ -186,7 +219,7 @@ func withinCreator(creator, created map[string]json.RawMessage) error {
 	if _, ok := creator["valid_until"]; ok {
 		ends, err := timeAttr(creator, "valid_until")
 		if err != nil {
-			return fmt.Errorf("the creator's grant says when it lapses unreadably")
+			return creatorUnreadable{fmt.Errorf("the creator's grant says when it lapses unreadably")}
 		}
 		if _, ok := created["valid_until"]; !ok {
 			return fmt.Errorf("the AI agent created has no end, but its creator's grant lapses at %s", ends.Format(time.RFC3339))
@@ -201,7 +234,7 @@ func withinCreator(creator, created map[string]json.RawMessage) error {
 	}
 	creatorLimits, err := readLimits(creator["resource_constraints"])
 	if err != nil {
-		return fmt.Errorf("the creator's limits are unreadable: %w", err)
+		return creatorUnreadable{fmt.Errorf("the creator's limits are unreadable: %w", err)}
 	}
 	createdLimits, err := readLimits(created["resource_constraints"])
 	if err != nil {
@@ -224,41 +257,57 @@ func withinCreator(creator, created map[string]json.RawMessage) error {
 			}
 		}
 	}
-	// A number is a ceiling, such as how many conversations an AI agent may open
-	// in an hour, which is no openings at all where the grant states none. So the
-	// AI agent created may leave one off, or state one no higher than its
-	// creator's; it may not state one where its creator's grant states none, nor
-	// put a list where its creator's grant puts a number.
-	for c, args := range creatorLimits.numbers {
-		for arg := range args {
-			if _, ok := createdLimits.lists[c][arg]; ok {
-				return fmt.Errorf("the AI agent created lists values for %s of %s, which its creator's grant limits by a number", arg, c)
+	// The one number a grant carries is how many conversations its AI agent
+	// may open in an hour. Opening fails closed (agentmessage.CheckOpeningGrant):
+	// with no count, or one that is not a whole number from 1 to the most
+	// allowed, nothing opens, and an opening toward an AI agent this Identity
+	// Agent holds needs agent.message.send's "to" named outright. So the AI agent
+	// created may state a count only where its creator's grant states one that
+	// opens and its own is no higher; it may not put a list where its creator's
+	// grant puts that number; and with a count, it may not name whom it opens
+	// toward where its creator's grant names nobody, which for its creator
+	// means toward nobody.
+	if _, ok := createdLimits.lists[capabilityMessageOpen][argPerHour]; ok {
+		if _, number := creatorLimits.numbers[capabilityMessageOpen][argPerHour]; number {
+			return fmt.Errorf("the AI agent created lists values for %s of %s, which its creator's grant limits by a number", argPerHour, capabilityMessageOpen)
+		}
+	}
+	if own, ok := createdLimits.numbers[capabilityMessageOpen][argPerHour]; ok {
+		ceiling, stated := creatorLimits.numbers[capabilityMessageOpen][argPerHour]
+		if !stated || !opensAtAll(ceiling) {
+			return fmt.Errorf("the AI agent created may open conversations, which its creator's grant does not let its creator do")
+		}
+		if own > ceiling {
+			return fmt.Errorf("the AI agent created may open %v conversations an hour, above its creator's %v", own, ceiling)
+		}
+		if _, named := createdLimits.lists[capabilityMessageSend]["to"]; named {
+			if _, creatorNamed := creatorLimits.lists[capabilityMessageSend]["to"]; !creatorNamed {
+				return fmt.Errorf("the AI agent created may open conversations toward the AI agents it names, and its creator's grant names none it may open toward")
 			}
 		}
 	}
-	for c, args := range createdLimits.numbers {
-		for arg, own := range args {
-			ceiling, ok := creatorLimits.numbers[c][arg]
-			if !ok {
-				return fmt.Errorf("the AI agent created states %s of %s, which its creator's grant does not", arg, c)
-			}
-			if own > ceiling {
-				return fmt.Errorf("the AI agent created may have %s of %s up to %v, above its creator's %v", arg, c, own, ceiling)
-			}
+	// Messaging another Identity Agent's AI agents fails closed too
+	// (agentpeer.CheckPeerGrant): a grant that names no contact reaches none. So
+	// the AI agent created may not name contacts where its creator's grant
+	// names none.
+	if _, named := createdLimits.lists[capabilityMessagePeer][argContact]; named {
+		if _, creatorNamed := creatorLimits.lists[capabilityMessagePeer][argContact]; !creatorNamed {
+			return fmt.Errorf("the AI agent created may message contacts at another Identity Agent, and its creator's grant names none it may")
 		}
 	}
 	return nil
 }
 
 // grantLimits is a grant's limits read: per entry, per argument, either a list
-// of the values it may use or a number it may not exceed.
+// of the values it may use or, for the count of openings, a number.
 type grantLimits struct {
 	lists   map[string]map[string][]string
 	numbers map[string]map[string]float64
 }
 
 // readLimits reads a grant's limits, which hold per entry, per argument, a
-// non-empty list of text or a number: {"code.repository.read": {"repository":
+// non-empty list of text, or, for per_hour of agent.message.open alone, a
+// number: {"code.repository.read": {"repository":
 // ["acme/docs"]}, "agent.message.open": {"per_hour": 6}}. A list that is empty
 // or null, or anything else, is refused, as the schema refuses it.
 func readLimits(raw json.RawMessage) (grantLimits, error) {
@@ -284,14 +333,14 @@ func readLimits(raw json.RawMessage) (grantLimits, error) {
 				continue
 			}
 			var n float64
-			if err := json.Unmarshal(v, &n); err == nil {
+			if err := json.Unmarshal(v, &n); err == nil && c == capabilityMessageOpen && arg == argPerHour {
 				if out.numbers[c] == nil {
 					out.numbers[c] = map[string]float64{}
 				}
 				out.numbers[c][arg] = n
 				continue
 			}
-			return out, fmt.Errorf("%s of %s is neither a list of values nor a number", arg, c)
+			return out, fmt.Errorf("%s of %s is not a list of values, nor the count of conversations %s of %s", arg, c, argPerHour, capabilityMessageOpen)
 		}
 	}
 	return out, nil

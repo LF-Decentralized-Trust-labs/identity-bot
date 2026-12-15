@@ -35,10 +35,12 @@ for some other reason. The rules, as the ADR states them:
      creator's grant limits to some values, its own limit is some of those; and
      where the creator's grant has a valid_until, its own exists and is no
      later, so it does not outlive its creator. A limit is never an empty list.
-     A limit that is a number, such as how many conversations an AI agent may
-     open in an hour, is a ceiling: its own may leave it off or state one no
-     higher, never one the creator's grant does not state, and never a list
-     where the creator's grant states a number.
+     The one limit that is a number is per_hour of agent.message.open, how
+     many conversations an AI agent may open in an hour; opening fails closed.
+     Its own may leave it off, or state one no higher than the creator's where
+     the creator's is a whole number from 1 to 60; with one, it may not name a
+     "to" on agent.message.send where the creator's grant names none. Nor may
+     it name a "contact" on agent.message.peer where the creator's names none.
 
 What it does not check, as the ADR says: any count or resource limit on how
 many AI agents a creator may create, which the party that issues the creator's
@@ -274,12 +276,14 @@ def judge(v, case, ids):
     limits = grant["a"].get("resource_constraints", {})
     own = attrs.get("resource_constraints", {})
     for lim in (limits, own):
-        for args in lim.values():
-            for values in args.values():
+        for cap, args in lim.items():
+            for arg, values in args.items():
                 if isinstance(values, list):
                     if len(values) == 0:
                         rules.add("empty-limit")
-                elif not is_number(values):
+                    elif not all(isinstance(v, str) for v in values):
+                        rules.add("unreadable-limit")
+                elif not (is_number(values) and (cap, arg) == ("agent.message.open", "per_hour")):
                     rules.add("unreadable-limit")
     ends = grant["a"].get("valid_until")
     if ends is not None:
@@ -297,22 +301,27 @@ def judge(v, case, ids):
                 rules.add("unlimited")
             elif not set(mine) <= set(allowed):
                 rules.add("wider-limit")
-    # A number is a ceiling.
-    for cap, args in own.items():
-        for arg, mine in args.items():
-            if is_number(mine):
-                ceiling = limits.get(cap, {}).get(arg)
-                if not is_number(ceiling) or mine > ceiling:
-                    rules.add("wider-number")
-    for cap, args in limits.items():
-        for arg, ceiling in args.items():
-            if is_number(ceiling) and isinstance(own.get(cap, {}).get(arg), list):
-                rules.add("wider-number")
+    # The count of openings is a ceiling, and opening fails closed.
+    ceiling = limits.get("agent.message.open", {}).get("per_hour")
+    count = own.get("agent.message.open", {}).get("per_hour")
+    if isinstance(count, list) and is_number(ceiling):
+        rules.add("wider-number")
+    if is_number(count):
+        if not opens_at_all(ceiling) or count > ceiling:
+            rules.add("wider-number")
+        if "to" in own.get("agent.message.send", {}) and "to" not in limits.get("agent.message.send", {}):
+            rules.add("wider-number")
+    if "contact" in own.get("agent.message.peer", {}) and "contact" not in limits.get("agent.message.peer", {}):
+        rules.add("wider-limit")
     return rules
 
 
 def is_number(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def opens_at_all(n):
+    return is_number(n) and 1 <= n <= 60 and n == int(n)
 
 
 # The one rule each refusing case is about, by its name in the file. A case
@@ -339,6 +348,8 @@ REFUSED_FOR = {
     "the new AI agent may use a value its creator's limit does not allow": "wider-limit",
     "the new AI agent may open conversations more often than its creator": "wider-number",
     "the new AI agent states a count of openings its creator's grant does not": "wider-number",
+    "the new AI agent may open conversations toward AI agents its creator's grant names none to open toward": "wider-number",
+    "the new AI agent may open conversations where its creator's count opens none": "wider-number",
 }
 
 

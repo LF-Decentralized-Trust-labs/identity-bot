@@ -3,6 +3,7 @@ package authorisation
 import (
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"os"
 	"reflect"
 	"strings"
@@ -290,8 +291,18 @@ func creationCases(t *testing.T) []CreationCase {
 		refuse("the new AI agent may open conversations more often than its creator", "above its creator's", func(c *creation) {
 			c.creatorOpens, c.createdOpens = 6, 7
 		}),
-		refuse("the new AI agent states a count of openings its creator's grant does not", "which its creator's grant does not", func(c *creation) {
+		refuse("the new AI agent states a count of openings its creator's grant does not", "does not let its creator", func(c *creation) {
 			c.createdOpens = 6
+		}),
+		refuse("the new AI agent may open conversations toward AI agents its creator's grant names none to open toward", "names none it may open toward", func(c *creation) {
+			c.creatorOpens = 6
+			c.createdLimits = map[string]map[string][]string{"agent.message.send": {"to": {toOnlyA}}}
+			c.createdOpens = 6
+		}),
+		refuse("the new AI agent may open conversations where its creator's count opens none", "does not let its creator", func(c *creation) {
+			c.creatorLimits = map[string]map[string][]string{"agent.message.send": {"to": {toOnlyA}}}
+			c.createdLimits = c.creatorLimits
+			c.creatorOpens, c.createdOpens = 100, 60
 		}),
 		accept("an AI agent whose grant holds agent.create and a count of openings sets the repositories of another", func(c *creation) {
 			c.method, c.target, c.about = "PUT", "/api/agent-host/agents/agent-1/github", "agent-1"
@@ -507,41 +518,98 @@ func TestAnEmptyListOfValuesIsRefused(t *testing.T) {
 	}
 }
 
-// A number in a grant's limits is a ceiling, such as how many conversations an
-// AI agent may open in an hour. A creator whose grant carries one can still
-// create an AI agent, and the AI agent created may leave it off or state one no
-// higher, never higher, never one its creator's grant does not state, and never
-// a list where its creator's grant states a number.
-func TestANumericLimitIsACeilingForTheAIAgentCreated(t *testing.T) {
+// The one number a grant carries is how many conversations its AI agent may
+// open in an hour, and opening fails closed. A creator whose grant carries a
+// count can still create an AI agent, which may leave the count off or state
+// one no higher. It may not open where its creator cannot: no count, or one
+// that opens nothing, in the creator's grant, or a "to" named where the
+// creator's grant names none.
+func TestTheCountOfOpeningsIsACeilingForTheAIAgentCreated(t *testing.T) {
 	caps := []string{"agent.create", "agent.message.send"}
-	limits := func(open interface{}) map[string]interface{} {
-		rc := map[string]interface{}{"agent.message.send": map[string]interface{}{"to": []string{toOnlyA}}}
+	to := map[string]interface{}{"to": []string{toOnlyA}}
+	limits := func(send interface{}, open interface{}) map[string]interface{} {
+		rc := map[string]interface{}{}
+		if send != nil {
+			rc["agent.message.send"] = send
+		}
 		if open != nil {
 			rc["agent.message.open"] = map[string]interface{}{"per_hour": open}
 		}
 		return map[string]interface{}{"resource_constraints": rc}
 	}
 	for _, c := range []struct {
-		name             string
-		creator, created interface{}
-		because          string // empty: accepted
+		name                     string
+		creatorSend, creatorOpen interface{}
+		createdSend, createdOpen interface{}
+		because                  string // empty: accepted
 	}{
-		{"the same count", 6, 6, ""},
-		{"a lower count", 6, 2, ""},
-		{"no count, so no openings", 6, nil, ""},
-		{"neither states one", nil, nil, ""},
-		{"a higher count", 6, 7, "above its creator's"},
-		{"a count the creator has none of", nil, 6, "does not"},
-		{"a list where the creator states a number", 6, []string{"60"}, "by a number"},
-		{"a count that is text", 6, "6", "neither"},
-		{"a count that is null", 6, json.RawMessage("null"), "at least one"},
+		{"the same count", to, 6, to, 6, ""},
+		{"a lower count", to, 6, to, 2, ""},
+		{"no count, so no openings", to, 6, to, nil, ""},
+		{"neither states one", to, nil, to, nil, ""},
+		{"a higher count", to, 6, to, 7, "above its creator's"},
+		{"a count the creator has none of", to, nil, to, 6, "does not let its creator"},
+		{"a creator whose count is above the most allowed", to, 100, to, 60, "does not let its creator"},
+		{"a creator whose count is not whole", to, 6.5, to, 6, "does not let its creator"},
+		{"a creator whose count is zero", to, 0, to, 0, "does not let its creator"},
+		{"a creator that names nobody to open toward", nil, 6, to, 6, "names none it may open toward"},
+		{"a list where the creator states a number", to, 6, to, []string{"60"}, "by a number"},
+		{"a count that is text", to, 6, to, "6", "not a list of values"},
+		{"a count that is null", to, 6, to, json.RawMessage("null"), "at least one"},
 	} {
-		err := withinCreator(grantAttrs(t, caps, limits(c.creator)), grantAttrs(t, []string{"agent.message.send"}, limits(c.created)))
+		err := withinCreator(grantAttrs(t, caps, limits(c.creatorSend, c.creatorOpen)), grantAttrs(t, []string{"agent.message.send"}, limits(c.createdSend, c.createdOpen)))
 		switch {
 		case c.because == "" && err != nil:
 			t.Errorf("%s: refused: %v", c.name, err)
 		case c.because != "" && (err == nil || !strings.Contains(err.Error(), c.because)):
 			t.Errorf("%s: want a refusal for %q, got %v", c.name, c.because, err)
 		}
+	}
+	// Any other number is not a limit the core reads, and is refused as on
+	// every grant before numbers were read.
+	other := map[string]interface{}{"resource_constraints": map[string]interface{}{"agent.message.send": map[string]interface{}{"to": 5}}}
+	if err := withinCreator(grantAttrs(t, caps, nil), grantAttrs(t, []string{"agent.message.send"}, other)); err == nil || !strings.Contains(err.Error(), "not a list of values") {
+		t.Errorf("a number in place of a list was read: %v", err)
+	}
+}
+
+// Messaging another Identity Agent's AI agents fails closed: a grant naming no
+// contact reaches none. So an AI agent created may not name contacts its
+// creator's grant could not reach.
+func TestACreatedAIAgentReachesNoContactItsCreatorCannot(t *testing.T) {
+	caps := []string{"agent.create", "agent.message.peer"}
+	peer := func(contacts ...string) map[string]interface{} {
+		if contacts == nil {
+			return nil
+		}
+		return map[string]interface{}{"resource_constraints": map[string]interface{}{"agent.message.peer": map[string]interface{}{"contact": contacts}}}
+	}
+	if err := withinCreator(grantAttrs(t, caps, peer()), grantAttrs(t, []string{"agent.message.peer"}, peer("EContact"))); err == nil || !strings.Contains(err.Error(), "names none it may") {
+		t.Errorf("an AI agent created reaches a contact its creator cannot: %v", err)
+	}
+	if err := withinCreator(grantAttrs(t, caps, peer("EContact", "EOther")), grantAttrs(t, []string{"agent.message.peer"}, peer("EContact"))); err != nil {
+		t.Errorf("an AI agent created within its creator's contacts was refused: %v", err)
+	}
+}
+
+// A refusal that tells what a creator's grant allows is given only once the
+// request is known to be signed by the creator's body: a request signed by
+// another key is refused for that, and not as ErrNotAsked.
+func TestTheCreatorsLimitsAreComparedOnlyForTheCreatorsOwnRequest(t *testing.T) {
+	c := aCreation(t, "forged", func(c *creation) {
+		c.otherKey = true
+		c.creatorLimits = map[string]map[string][]string{"agent.message.send": {"to": {toOnlyA}}}
+		c.createdLimits = map[string]map[string][]string{"agent.message.send": {"to": {toOnlyA, "agent-b"}}}
+	})
+	err := checkCreation(c)
+	if err == nil || errors.Is(err, ErrNotAsked) || !strings.Contains(err.Error(), "not signed by the creator's body") {
+		t.Errorf("a request signed by another key was refused as %v", err)
+	}
+	ok := aCreation(t, "wider", func(c *creation) {
+		c.creatorLimits = map[string]map[string][]string{"agent.message.send": {"to": {toOnlyA}}}
+		c.createdLimits = map[string]map[string][]string{"agent.message.send": {"to": {toOnlyA, "agent-b"}}}
+	})
+	if err := checkCreation(ok); !errors.Is(err, ErrNotAsked) {
+		t.Errorf("the creator's own request for a wider AI agent was refused as %v, not as ErrNotAsked", err)
 	}
 }
