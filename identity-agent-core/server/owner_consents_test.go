@@ -526,3 +526,128 @@ func TestAJoinerIsKeptOnlyWhereItChangesHowTheWordIsDrawn(t *testing.T) {
 		t.Error("a name that reads as “kettle” is quoted apart from it")
 	}
 }
+
+// keepEnded puts an Ask in the store that ended at closed, asked by asker.
+func (cw *consentWorld) keepEnded(t *testing.T, id string, asker ownerConsentAskedBy, outcome string, closed time.Time) {
+	t.Helper()
+	if err := cw.s.withOwnerConsents(func(q *ownerConsentQueue) error {
+		q.records[id] = &ownerConsentRecord{
+			ID: id, Act: thingsAct, Method: "POST", Path: "/api/test-consent/things/" + id, AskedBy: asker,
+			State: ownerConsentClosed, Outcome: outcome, Created: closed.Add(-time.Minute), Closed: closed,
+			Expires: closed.Add(time.Hour),
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (cw *consentWorld) storeIsFull(t *testing.T) bool {
+	t.Helper()
+	full := false
+	_ = cw.s.withOwnerConsents(func(q *ownerConsentQueue) error {
+		full = len(q.records) >= maxOwnerConsentsKept
+		return nil
+	})
+	return full
+}
+
+func (cw *consentWorld) kept(t *testing.T, id string) bool {
+	t.Helper()
+	held := false
+	_ = cw.s.withOwnerConsents(func(q *ownerConsentQueue) error {
+		_, held = q.records[id]
+		return nil
+	})
+	return held
+}
+
+// A controller that asks and withdraws again and again, into a full store,
+// pushes out its own history and never another controller's outcome that
+// ended within the day: that controller can still read how its Ask ended.
+// When nothing but others' fresh outcomes is left, the controller is refused
+// and the owner still asks.
+func TestAControllerAskingAgainAndAgainCannotEraseAnotherControllersFreshOutcome(t *testing.T) {
+	cw := aConsentWorld(t)
+	now := time.Now().UTC()
+	other := func(i int) ownerConsentAskedBy {
+		return ownerConsentAskedBy{Kind: "controller", AID: fmt.Sprintf("EOTHER%04d", i), Label: "another"}
+	}
+	ours := ownerConsentAskedBy{Kind: "controller", AID: cw.ctlAID, Label: "Orders"}
+	// The other controller's approved Ask ended five hours ago, before any
+	// other kept Ask: the oldest there is.
+	cw.keepEnded(t, "EOTHERSDONE", other(0), outcomeDone, now.Add(-5*time.Hour))
+	const ownHistory = 3
+	for i := 0; i < maxOwnerConsentsKept-1; i++ {
+		asker := other(i + 1)
+		if i < ownHistory {
+			asker = ours
+		}
+		cw.keepEnded(t, fmt.Sprintf("EKEPT%05d", i), asker, outcomeWithdrawn, now.Add(-time.Duration(maxOwnerConsentsKept-i)*time.Minute))
+	}
+	for i := 0; i < 2*ownHistory; i++ {
+		code, out, raw := cw.controllerAsks(t, "POST", fmt.Sprintf("/api/test-consent/things/again%d", i), nil)
+		if code != http.StatusCreated {
+			t.Fatalf("ask %d: a controller with its own history to push out was refused: %d %s", i, code, raw)
+		}
+		if code, _, raw := cw.controllerSends(t, "POST", "/api/owner-consents/"+out["id"].(string)+"/withdraw"); code != http.StatusOK {
+			t.Fatalf("withdraw %d: %d %s", i, code, raw)
+		}
+	}
+	if !cw.kept(t, "EOTHERSDONE") {
+		t.Fatal("another controller's approved Ask, ended within the day, was forgotten to make room for this controller")
+	}
+	for i := ownHistory; i < maxOwnerConsentsKept-1; i++ {
+		if !cw.kept(t, fmt.Sprintf("EKEPT%05d", i)) {
+			t.Fatalf("another controller's Ask EKEPT%05d was forgotten", i)
+		}
+	}
+
+	// Now the store holds only others' outcomes from within the day: the
+	// controller's own history is gone, and there is nothing it may push out.
+	_ = cw.s.withOwnerConsents(func(q *ownerConsentQueue) error {
+		for id, rec := range q.records {
+			if rec.AskedBy.AID == ours.AID {
+				delete(q.records, id)
+			}
+		}
+		return nil
+	})
+	for i := 0; !cw.storeIsFull(t); i++ {
+		cw.keepEnded(t, fmt.Sprintf("EOTHERLATE%03d", i), other(1000+i), outcomeWithdrawn, now)
+	}
+	code, _, raw := cw.controllerAsks(t, "POST", "/api/test-consent/things/and-again", nil)
+	if code != http.StatusServiceUnavailable {
+		t.Fatalf("a controller pushed out what is not its own: %d %s", code, raw)
+	}
+	if !cw.kept(t, "EOTHERSDONE") {
+		t.Fatal("another controller's approved Ask was forgotten")
+	}
+	if code, _, raw := cw.serve(local("POST", "/api/owner-consents", askBody("POST", "/api/test-consent/things/teapot", nil))); code != http.StatusCreated {
+		t.Fatalf("the owner could not ask: %d %s", code, raw)
+	}
+}
+
+// When this Identity Agent's key state cannot be read, a full store forgets
+// nothing: an Ask still open must not read as void, and be forgotten, because
+// of one failed read. The new Ask is refused, the owner's too.
+func TestAFullStoreForgetsNothingWhenTheKeyStateCannotBeRead(t *testing.T) {
+	cw := aConsentWorld(t)
+	cw.keepAsks(t, maxOwnerConsentsKept, func(i int) ownerConsentAskedBy {
+		return ownerConsentAskedBy{Kind: "controller", AID: fmt.Sprintf("ECONTROLLER%04d", i/maxPendingOwnerConsentsPerAsker), Label: "a controller"}
+	}, true)
+	before := readOwnKeyState
+	readOwnKeyState = func(*CoreServer) (string, error) { return "", errors.New("the key log cannot be read") }
+	t.Cleanup(func() { readOwnKeyState = before })
+	if code, _, raw := cw.controllerAsks(t, "POST", "/api/test-consent/things/kettle", nil); code != http.StatusServiceUnavailable {
+		t.Fatalf("a controller's Ask was taken with the key state unread: %d %s", code, raw)
+	}
+	if code, _, raw := cw.serve(local("POST", "/api/owner-consents", askBody("POST", "/api/test-consent/things/teapot", nil))); code != http.StatusServiceUnavailable {
+		t.Fatalf("the owner's Ask was taken with the key state unread: %d %s", code, raw)
+	}
+	for i := 0; i < maxOwnerConsentsKept; i++ {
+		if !cw.kept(t, fmt.Sprintf("EOPEN%05d", i)) {
+			t.Fatalf("an open Ask was forgotten because the key state could not be read")
+		}
+	}
+}

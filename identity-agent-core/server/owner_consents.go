@@ -53,10 +53,16 @@ const (
 const maxPendingOwnerConsentsPerAsker = 5
 
 // maxOwnerConsentsKept bounds the records kept, closed ones included. When
-// it is reached, the Asks that ended longest ago are forgotten first, so
-// closed Asks never stop a new one; only Asks still open count against it,
-// and the owner's own asking is never refused for it (makeRoomLocked).
+// it is reached, Asks that ended are forgotten to make room: the asker's own
+// first, then others' that ended more than ownerConsentKeptAtLeast ago. Only
+// Asks still open, and others' outcomes still fresh, can leave none, and the
+// owner's own asking is never refused for it (makeRoomLocked).
 const maxOwnerConsentsKept = 256
+
+// ownerConsentKeptAtLeast is how long another asker's Ask is kept after it
+// ended before it may be forgotten to make room, so the asker can read how it
+// ended (makeRoomLocked).
+const ownerConsentKeptAtLeast = 24 * time.Hour
 
 // ownerConsentKeptFor is how long a closed or expired Ask is kept after it
 // ended, so whoever asked can still read how it ended, and then forgotten.
@@ -220,24 +226,36 @@ func (s *CoreServer) pruneOwnerConsentsLocked(q *ownerConsentQueue, now time.Tim
 	return pruned
 }
 
-// makeRoomLocked forgets the Asks that ended longest ago (closed, expired or
-// void, never one running) until fewer than maxOwnerConsentsKept are kept,
-// and says whether there is room. Only Asks still open can leave none, and
-// each asker has at most maxPendingOwnerConsentsPerAsker of those, so one
-// controller asking and withdrawing cannot fill the store. Whoever asked for
-// a forgotten Ask can no longer read how it ended.
-func (s *CoreServer) makeRoomLocked(q *ownerConsentQueue, now time.Time) bool {
+// makeRoomLocked forgets Asks that ended (closed, expired or void, never one
+// open or running) until fewer than maxOwnerConsentsKept are kept, and says
+// whether there is room. Whoever asked for a forgotten Ask can no longer read
+// how it ended, so what it forgets is chosen so one asker cannot erase
+// another's outcomes: the new Ask's asker's own ended Asks go first, oldest
+// first; then other askers' Asks that ended more than ownerConsentKeptAtLeast
+// ago, oldest first. Only Asks still open, and others' outcomes still fresh,
+// can leave no room; each asker has at most maxPendingOwnerConsentsPerAsker
+// open, so one controller asking and withdrawing pushes out only its own
+// history.
+//
+// What has ended is read under one key state, read once. If it cannot be
+// read, nothing is forgotten and the error is returned: an Ask still open
+// must never read as void, and be forgotten, because of a failed read.
+func (s *CoreServer) makeRoomLocked(q *ownerConsentQueue, now time.Time, asker ownerConsentAskedBy) (bool, error) {
 	if len(q.records) < maxOwnerConsentsKept {
-		return true
+		return true, nil
+	}
+	keyState, err := readOwnKeyState(s)
+	if err != nil {
+		return false, err
 	}
 	type ended struct {
-		id string
-		at time.Time
+		id   string
+		at   time.Time
+		ours bool
 	}
 	var gone []ended
 	for id, rec := range q.records {
-		st, _ := s.effectiveOutcome(rec, now)
-		if st != ownerConsentClosed {
+		if st, _ := outcomeUnder(rec, now, keyState); st != ownerConsentClosed {
 			continue
 		}
 		at := rec.Closed
@@ -247,17 +265,29 @@ func (s *CoreServer) makeRoomLocked(q *ownerConsentQueue, now time.Time) bool {
 				at = rec.Created // void: it ended when the keys moved, some time after it was made
 			}
 		}
-		gone = append(gone, ended{id, at})
+		ours := rec.AskedBy.Kind == asker.Kind && rec.AskedBy.AID == asker.AID
+		if ours || now.Sub(at) >= ownerConsentKeptAtLeast {
+			gone = append(gone, ended{id, at, ours})
+		}
 	}
-	sort.Slice(gone, func(i, j int) bool { return gone[i].at.Before(gone[j].at) })
+	sort.Slice(gone, func(i, j int) bool {
+		if gone[i].ours != gone[j].ours {
+			return gone[i].ours
+		}
+		return gone[i].at.Before(gone[j].at)
+	})
 	for _, e := range gone {
 		if len(q.records) < maxOwnerConsentsKept {
 			break
 		}
 		delete(q.records, e.id)
 	}
-	return len(q.records) < maxOwnerConsentsKept
+	return len(q.records) < maxOwnerConsentsKept, nil
 }
+
+// readOwnKeyState is ownKeyState, read where Asks are forgotten. A variable so
+// a test can make the read fail.
+var readOwnKeyState = (*CoreServer).ownKeyState
 
 // saveOwnerConsentsLocked writes every Ask, whole, in place of the file.
 func (s *CoreServer) saveOwnerConsentsLocked(q *ownerConsentQueue) error {
@@ -320,13 +350,26 @@ func (s *CoreServer) ownKeyState() (string, error) {
 // is expired, and one made under a key state that is no longer this Identity
 // Agent's newest is void. Neither is stored: each is a fact read at the time.
 func (s *CoreServer) effectiveOutcome(rec *ownerConsentRecord, now time.Time) (state, outcome string) {
+	if rec.State != ownerConsentPending || now.After(rec.Expires) {
+		return outcomeUnder(rec, now, "")
+	}
+	ks, err := s.ownKeyState()
+	if err != nil {
+		return ownerConsentClosed, outcomeVoid
+	}
+	return outcomeUnder(rec, now, ks)
+}
+
+// outcomeUnder is effectiveOutcome with this Identity Agent's key state
+// already read, for a pass over many Asks.
+func outcomeUnder(rec *ownerConsentRecord, now time.Time, keyState string) (state, outcome string) {
 	if rec.State != ownerConsentPending {
 		return rec.State, rec.Outcome
 	}
 	if now.After(rec.Expires) {
 		return ownerConsentClosed, outcomeExpired
 	}
-	if ks, err := s.ownKeyState(); err != nil || ks != rec.KeyState {
+	if keyState != rec.KeyState {
 		return ownerConsentClosed, outcomeVoid
 	}
 	return ownerConsentPending, ""
@@ -694,7 +737,7 @@ func (s *CoreServer) handleAskTheOwner(w http.ResponseWriter, r *http.Request) {
 		s.pruneOwnerConsentsLocked(q, now)
 		waiting := 0
 		for _, other := range q.records {
-			if st, _ := s.effectiveOutcome(other, now); st != ownerConsentPending && st != ownerConsentExecuting {
+			if st, _ := outcomeUnder(other, now, keyState); st != ownerConsentPending && st != ownerConsentExecuting {
 				continue
 			}
 			if other.Method == method && other.Path == in.Path && other.BodyDigest == bodyDigest {
@@ -710,7 +753,12 @@ func (s *CoreServer) handleAskTheOwner(w http.ResponseWriter, r *http.Request) {
 				fmt.Sprintf("%d requests from here are already waiting for the owner; wait for one to be answered or withdraw one", waiting)
 			return nil
 		}
-		if !s.makeRoomLocked(q, now) && askedBy.Kind != "owner" {
+		room, err := s.makeRoomLocked(q, now, askedBy)
+		if err != nil {
+			status, refusal = http.StatusServiceUnavailable, "this Identity Agent's key state cannot be read, so nothing kept is forgotten to make room; try again"
+			return nil
+		}
+		if !room && askedBy.Kind != "owner" {
 			status, refusal = http.StatusServiceUnavailable, "too many requests are waiting for the owner"
 			return nil
 		}
