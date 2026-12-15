@@ -60,11 +60,11 @@ func checkRepositoriesAsked(cred acdc, raw json.RawMessage) error {
 	}
 	var caps []string
 	if err := json.Unmarshal(cred.A["capabilities"], &caps); err != nil {
-		return fmt.Errorf("the grant's capabilities are unreadable")
+		return grantUnreadable{fmt.Errorf("the grant's capabilities are unreadable")}
 	}
 	limits, err := repositoryLimits(cred.A["resource_constraints"])
 	if err != nil {
-		return err
+		return grantUnreadable{err}
 	}
 	for _, access := range []githubrepo.Access{githubrepo.Read, githubrepo.Write} {
 		capID := access.Capability()
@@ -124,9 +124,10 @@ func checkRepositoriesAsked(cred acdc, raw json.RawMessage) error {
 // GitHub capabilities, each as per argument a list of values. A grant's limits
 // carry other entries too, some of them not lists: the count of conversations
 // an AI agent may open in an hour is {"agent.message.open": {"per_hour": 6}}.
-// Those are not this check's to read, so their shape does not fail it; only a
-// GitHub entry that is not per argument a list of text is refused, as is limits
-// that are not an object at all.
+// Those are not this check's to read, so their shape does not fail it: the
+// request vouches for the repositories alone, and the rest of the grant rests
+// on whatever request issued it. Only a GitHub entry that is not per argument
+// a list of text is refused, as is limits that are not an object at all.
 func repositoryLimits(rc json.RawMessage) (map[string]map[string][]string, error) {
 	limits := map[string]map[string][]string{}
 	if len(rc) == 0 {

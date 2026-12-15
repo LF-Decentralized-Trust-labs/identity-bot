@@ -135,8 +135,11 @@ func checkCreator(in Input, cred acdc, rests RestsOn, req request, br BodyReques
 	for _, c := range caps {
 		holds = holds || c == capabilityCreate
 	}
+	// A creator that cannot create is refused as not asked for, once the
+	// request is known to be its own (below).
+	var cannotCreate error
 	if !holds {
-		return fmt.Errorf("the creator's grant does not hold %s", capabilityCreate)
+		cannotCreate = fmt.Errorf("the creator's grant does not hold %s", capabilityCreate)
 	}
 
 	b, err := keri.VerifyCredential(in.CreatorBody)
@@ -172,6 +175,9 @@ func checkCreator(in Input, cred acdc, rests RestsOn, req request, br BodyReques
 	// Compared last, once the request is known to be the creator's and the
 	// creator's credentials stood, so a refusal that tells what the creator's
 	// grant allows is given only to the creator's own request.
+	if cannotCreate != nil {
+		return notAsked{cannotCreate}
+	}
 	if err := withinCreator(grant.A, cred.A); err != nil {
 		var bad creatorUnreadable
 		if errors.As(err, &bad) {
@@ -187,6 +193,12 @@ func checkCreator(in Input, cred acdc, rests RestsOn, req request, br BodyReques
 type creatorUnreadable struct{ error }
 
 func (e creatorUnreadable) Unwrap() error { return e.error }
+
+// grantUnreadable is a grant being issued that cannot be read: a fault in what
+// the issuer built, not in what was asked, so it is never ErrNotAsked.
+type grantUnreadable struct{ error }
+
+func (e grantUnreadable) Unwrap() error { return e.error }
 
 // withinCreator checks that what a created AI agent's grant gives is within
 // what its creator's grant gives: every capability is one the creator holds,
@@ -307,9 +319,11 @@ type grantLimits struct {
 
 // readLimits reads a grant's limits, which hold per entry, per argument, a
 // non-empty list of text, or, for per_hour of agent.message.open alone, a
-// number: {"code.repository.read": {"repository":
+// number (ADR-047; the grant schema does not yet describe that number): {"code.repository.read": {"repository":
 // ["acme/docs"]}, "agent.message.open": {"per_hour": 6}}. A list that is empty
-// or null, or anything else, is refused, as the schema refuses it.
+// or null, or anything else, is refused. It reads every entry, because the
+// created grant must be within its creator's in every one; a request for
+// repositories reads only the GitHub entries (repositoryLimits).
 func readLimits(raw json.RawMessage) (grantLimits, error) {
 	out := grantLimits{lists: map[string]map[string][]string{}, numbers: map[string]map[string]float64{}}
 	if len(raw) == 0 {

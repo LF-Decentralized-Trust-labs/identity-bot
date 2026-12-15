@@ -278,8 +278,8 @@ def judge(v, case, ids):
     for lim in (limits, own):
         for cap, args in lim.items():
             for arg, values in args.items():
-                if isinstance(values, list):
-                    if len(values) == 0:
+                if values is None or isinstance(values, list):
+                    if not values:
                         rules.add("empty-limit")
                     elif not all(isinstance(v, str) for v in values):
                         rules.add("unreadable-limit")

@@ -121,8 +121,10 @@ func TestARepositoryGrantMayCarryANumericLimit(t *testing.T) {
 			t.Errorf("a grant giving %s beside a count of openings was accepted", name)
 			continue
 		}
-		if !errors.Is(err, ErrNotAsked) {
-			t.Errorf("a grant giving %s was refused, but not as other than was asked: %v", name, err)
+		// Only a grant that reads, and gives other than was asked, is
+		// ErrNotAsked; one the issuer built unreadably is its own fault.
+		if want := name == "a repository not asked for"; errors.Is(err, ErrNotAsked) != want {
+			t.Errorf("a grant giving %s was refused as %v; ErrNotAsked should be %v", name, err, want)
 		}
 	}
 }
@@ -141,5 +143,22 @@ func TestRepositoryLimitsReadOnlyTheRepositoryEntries(t *testing.T) {
 		if _, err := repositoryLimits([]byte(bad)); err == nil {
 			t.Errorf("limits %s were read", bad)
 		}
+	}
+}
+
+// ErrNotAsked is said only of a request whose body is the one signed: a grant
+// that gives other than was asked, checked against another body, is refused
+// for the body.
+func TestErrNotAskedIsOnlyForTheBodySigned(t *testing.T) {
+	w := newWorld(t)
+	cred := w.repoGrant(w.signs("PUT", "/api/mcp/agents/agent-1/github", reposBody, ago(time.Minute)), "agent-1",
+		[]string{"code.repository.read"}, map[string]interface{}{"code.repository.read": repoLimit("acme/secret", "104")})
+	w.body = reposBody
+	if err := w.check(cred); !errors.Is(err, ErrNotAsked) {
+		t.Fatalf("a grant giving a repository not asked for was refused as %v, not ErrNotAsked", err)
+	}
+	w.body = `{"repositories":[{"repository":"acme/secret","access":"read"}]}`
+	if err := w.check(cred); err == nil || errors.Is(err, ErrNotAsked) {
+		t.Errorf("checked against another body, the grant was refused as %v", err)
 	}
 }

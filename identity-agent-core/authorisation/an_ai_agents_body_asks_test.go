@@ -605,6 +605,17 @@ func TestTheCreatorsLimitsAreComparedOnlyForTheCreatorsOwnRequest(t *testing.T) 
 	if err == nil || errors.Is(err, ErrNotAsked) || !strings.Contains(err.Error(), "not signed by the creator's body") {
 		t.Errorf("a request signed by another key was refused as %v", err)
 	}
+	more := aCreation(t, "forged and more", func(c *creation) {
+		c.otherKey = true
+		c.createdCaps = []string{"agent.message.send", "system.info.read"}
+	})
+	if err := checkCreation(more); err == nil || errors.Is(err, ErrNotAsked) {
+		t.Errorf("a request signed by another key, asking for a capability its creator lacks, was refused as %v", err)
+	}
+	noCreate := aCreation(t, "cannot create", func(c *creation) { c.capabilities = []string{"agent.message.send"} })
+	if err := checkCreation(noCreate); !errors.Is(err, ErrNotAsked) {
+		t.Errorf("a creator's own request, whose grant cannot create, was refused as %v, not ErrNotAsked", err)
+	}
 	ok := aCreation(t, "wider", func(c *creation) {
 		c.creatorLimits = map[string]map[string][]string{"agent.message.send": {"to": {toOnlyA}}}
 		c.createdLimits = map[string]map[string][]string{"agent.message.send": {"to": {toOnlyA, "agent-b"}}}
