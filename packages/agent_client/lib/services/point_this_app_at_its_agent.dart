@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import '../config/agent_config.dart';
 import 'which_half_this_app_is_running.dart';
 import 'the_owner_at_this_computer.dart';
+import 'the_core_renews_its_attestation_on_resume.dart';
 
 /// Deciding, once, which half of the application this installation is running.
 ///
@@ -26,6 +27,7 @@ import 'the_owner_at_this_computer.dart';
 /// while another is local — so the answer is a property of the open profile,
 /// never of the installation.
 Future<void> pointThisAppAtItsAgent({http.Client? using}) async {
+  TheCoreRenewsItsAttestationOnResume.install();
   final half = await WhichHalfThisAppIsRunning.now();
   if (half.couldNotTell) {
     // Nothing is changed on a non-answer. Clearing the origin would point a

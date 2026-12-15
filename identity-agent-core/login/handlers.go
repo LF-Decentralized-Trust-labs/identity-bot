@@ -2,6 +2,7 @@ package login
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
@@ -968,11 +969,17 @@ func trimSlash(s string) string {
 	return s
 }
 
+// checkTrustGate refuses a sign-in this Identity Agent may not vouch for. A
+// self-attestation that has merely aged past its cadence is renewed first
+// (TrustGate.BlockedReasonNow), so only a real problem refuses.
 func (h *Handler) checkTrustGate() error {
-	if h.TrustGate == nil || h.TrustGate.AllowsTrustOperations() {
+	if h.TrustGate == nil {
 		return nil
 	}
-	return fmt.Errorf("trust gate blocked: %s", h.TrustGate.TrustBlockedReason())
+	if reason := h.TrustGate.BlockedReasonNow(context.Background()); reason != "" {
+		return fmt.Errorf("trust gate blocked: %s", reason)
+	}
+	return nil
 }
 
 // anchorShown is the delegator a sign-in's identifier is made with, or "" when

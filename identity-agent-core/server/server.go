@@ -767,9 +767,7 @@ func New(cfg Config) (*CoreServer, error) {
 		s.UpdateService = updSvc
 	}
 
-	s.AttestationRunner = secureenclave.NewRunner(secureenclave.RunnerConfig{
-		DataDir: cfg.DataDir,
-	})
+	s.AttestationRunner = s.newAttestationRunner(cfg.DataDir, nil)
 	if s.UpdateService != nil {
 		s.TrustGate = secureenclave.NewTrustGate(s.AttestationRunner, s.UpdateService.Attestation())
 	} else {
@@ -1348,6 +1346,10 @@ func (s *CoreServer) buildRouterOf(addons []Addon, extras []func(chi.Router)) ch
 		s.mountWatcherOwnerRoutes(r)
 		r.Get("/identity", s.handleIdentity)
 		r.Get("/security/enclave", s.handleSecurityEnclave)
+		// A shell calls this when its app returns to the foreground, so a
+		// device that slept renews its self-attestation at once
+		// (self_attestation_stays_fresh.go).
+		r.Post("/security/attestation/refresh", s.handleRefreshSelfAttestation)
 		// Everything this agent's trust rests on, assembled into one answer for
 		// the screen that shows it. Owner-only: it carries what the owner knows
 		// and a stranger should not.
