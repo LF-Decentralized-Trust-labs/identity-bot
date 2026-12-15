@@ -547,10 +547,19 @@ func (s *CoreServer) grantArrived(kind *schemas.AssetGrant, spec grantSpec, said
 
 // waitingStateOf says what has become of what waits for holder on the device
 // that holds the key: waiting, refused or expired; "" when nothing does.
+//
+// A grant kept behind another interaction has no request of its own yet, and
+// is waiting all the same: it is asked for as soon as what is ahead of it
+// lands. That is where every grant made again while the key is elsewhere sits,
+// behind the withdrawal of the grant it replaces, and where a second machine
+// paired meanwhile sits too.
 func (s *CoreServer) waitingStateOf(holder string) string {
 	for _, row := range s.waitingRows() {
 		if row.Pending.Spec.Holder != holder || row.Pending.Closed != "" {
 			continue
+		}
+		if row.Pending.Kind == waitingBehind {
+			return SigningStatusPending
 		}
 		req, err := s.DataStore.GetSigningRequest(row.ID)
 		if err != nil || req == nil {

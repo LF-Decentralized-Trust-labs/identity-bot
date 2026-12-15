@@ -24,10 +24,19 @@ func (s *CoreServer) credentialsHeldBy(holder, schema, issuer string, usableOnly
 // credentialsOfAnyHeldBy is credentialsHeldBy for a credential that has more
 // than one schema version still honoured.
 func (s *CoreServer) credentialsOfAnyHeldBy(holder string, schemaSAIDs []string, issuer string, usableOnly bool) []store.CredentialRecord {
+	out, _ := s.credentialsOfAnyHeldByOrWhyNot(holder, schemaSAIDs, issuer, usableOnly)
+	return out
+}
+
+// credentialsOfAnyHeldByOrWhyNot is credentialsOfAnyHeldBy for a caller that
+// must tell "none are held" from "the credentials could not be read", because
+// it refuses on the second.
+func (s *CoreServer) credentialsOfAnyHeldByOrWhyNot(holder string, schemaSAIDs []string, issuer string, usableOnly bool) ([]store.CredentialRecord, error) {
 	if holder == "" {
-		return nil
+		return nil, nil
 	}
-	return s.credentialsOfAnyHeldByEach([]string{holder}, schemaSAIDs, issuer, usableOnly)[holder]
+	each, err := s.credentialsOfAnyHeldByEachOrWhyNot([]string{holder}, schemaSAIDs, issuer, usableOnly)
+	return each[holder], err
 }
 
 // credentialsOfAnyHeldByEach is credentialsOfAnyHeldBy for many holders from
@@ -35,6 +44,13 @@ func (s *CoreServer) credentialsOfAnyHeldBy(holder string, schemaSAIDs []string,
 // What lists many assets asks this, so the store is read once, not once each:
 // grants are issued again at each change, so that store only grows.
 func (s *CoreServer) credentialsOfAnyHeldByEach(holders []string, schemaSAIDs []string, issuer string, usableOnly bool) map[string][]store.CredentialRecord {
+	out, _ := s.credentialsOfAnyHeldByEachOrWhyNot(holders, schemaSAIDs, issuer, usableOnly)
+	return out
+}
+
+// credentialsOfAnyHeldByEachOrWhyNot is credentialsOfAnyHeldByEach that also
+// says when the credentials could not be read, which none being held is not.
+func (s *CoreServer) credentialsOfAnyHeldByEachOrWhyNot(holders []string, schemaSAIDs []string, issuer string, usableOnly bool) (map[string][]store.CredentialRecord, error) {
 	wanted := map[string]bool{}
 	for _, said := range schemaSAIDs {
 		if said != "" {
@@ -48,11 +64,11 @@ func (s *CoreServer) credentialsOfAnyHeldByEach(holders []string, schemaSAIDs []
 		}
 	}
 	if s.DataStore == nil || len(asked) == 0 || len(wanted) == 0 {
-		return nil
+		return nil, nil
 	}
 	creds, err := s.DataStore.GetCredentials()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	out := map[string][]store.CredentialRecord{}
 	for _, c := range creds {
@@ -72,7 +88,7 @@ func (s *CoreServer) credentialsOfAnyHeldByEach(holders []string, schemaSAIDs []
 			return issuedAt(held[i]).After(issuedAt(held[j]))
 		})
 	}
-	return out
+	return out, nil
 }
 
 // grantsHeldBy is the grants this identity issued to one asset, newest first:
