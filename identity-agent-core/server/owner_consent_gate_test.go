@@ -79,6 +79,7 @@ func aWorldThatRunsConsents(t *testing.T) (*CoreServer, *whatTheHandlerSaw, []by
 			r.Post("/consent-probe", look)
 			r.Post("/consent-probe-scoped", look)
 			r.Post("/consent-probe-owner-only", look)
+			r.Post("/consent-probe-not-an-act", look)
 			r.Put("/hosted-apps/{id}/capabilities", changeAnAppsGrant)
 		},
 		ScopedRoutes:        map[string]string{"POST /api/consent-probe-scoped": "a test route open to scoped callers"},
@@ -89,6 +90,14 @@ func aWorldThatRunsConsents(t *testing.T) (*CoreServer, *whatTheHandlerSaw, []by
 	})
 	s = appWorld(t)
 	s.router = s.buildRouter()
+	for _, act := range []string{"POST /api/consent-probe", "POST /api/consent-probe-scoped", "PUT /api/hosted-apps/{id}/capabilities"} {
+		if err := s.RegisterOwnerConsentAct(act, OwnerConsentAct{
+			Wording: func(FrozenRequest) ([]string, error) { return []string{"Do the test act."}, nil },
+			StateOf: func(FrozenRequest) (string, string, error) { return "", "a test act", nil },
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	resetSeenSignatures(t)
 	seed, err := s.identitySigningSeed()
 	if err != nil {
@@ -165,6 +174,20 @@ func TestAnActOnlyTheOwnersOwnKeysMayDoIsNeverRunOnAConsent(t *testing.T) {
 	}
 	if saw.ran {
 		t.Fatal("the handler of an owner-only act ran on a consent")
+	}
+}
+
+// Only a registered act runs on a consent: a route the owner could never have
+// been asked for is refused by the gate itself, whatever the consent names.
+func TestOnlyARegisteredActIsEverRunOnAConsent(t *testing.T) {
+	s, saw, seed, owner := aWorldThatRunsConsents(t)
+	rec, proof := aConsent(t, s, seed, owner, "POST", "/api/consent-probe-not-an-act", []byte(`{}`))
+	status, out, err := s.runConsentedRequest(rec, proof)
+	if err != nil || status != http.StatusForbidden || !strings.Contains(string(out), "only a request registered for the owner's approval") {
+		t.Fatalf("a route no act is registered for, run on a consent, was answered %d %s %v", status, out, err)
+	}
+	if saw.ran {
+		t.Fatal("the handler of a route no act is registered for ran on a consent")
 	}
 }
 

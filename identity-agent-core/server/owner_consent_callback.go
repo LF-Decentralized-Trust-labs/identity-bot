@@ -21,7 +21,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"identity-agent-core/internal/boundedread"
@@ -70,13 +69,20 @@ func (s *CoreServer) handleOwnerConsentCallback(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	// Under the Ask's own lock, for the whole of running it: checked again
-	// that it still waits, written as executing with the consent before
-	// anything runs, so a restart part-way through closes it as unknown and
-	// never runs it again.
-	lock := s.ownerConsentRunLock(rec.ID)
-	lock.Lock()
-	defer lock.Unlock()
+	// Under the one lock every consented request runs under, for the whole
+	// of running it: what the request changes checked again, so an Ask over
+	// a state another consent has just changed runs nothing; then checked
+	// again that it still waits under the key state it was made under, and
+	// written as executing with the consent before anything runs, so a
+	// restart part-way through closes it as unknown and never runs it again.
+	running := &s.ownerConsents().running
+	running.Lock()
+	defer running.Unlock()
+	if refusal := s.theRequestIsAsAsked(rec); refusal != nil {
+		s.noteConsentRefusal(rec.ID, refusal.reason)
+		http.Error(w, refusal.reason, refusal.status)
+		return
+	}
 	var frozen ownerConsentRecord
 	refusal = nil
 	err = s.withOwnerConsents(func(q *ownerConsentQueue) error {
@@ -229,17 +235,11 @@ func (s *CoreServer) checkOwnerConsentAnswer(token string, in ownerConsentAnswer
 		return no(consentRefused(http.StatusGone, "this organisation's keys or owners changed after the owner was asked, so this approval cannot be used; ask again"))
 	}
 
-	// 6. What the request changes is as it was when the owner was asked.
-	act, ok := s.actFor(rec.Act)
-	if !ok {
-		return no(consentRefused(http.StatusConflict, "this Identity Agent no longer offers this request for the owner's approval"))
-	}
-	if rec.Precondition.State != "" {
-		frozen := FrozenRequest{Method: rec.Method, Path: rec.Path, Body: slices.Clone(rec.Body), Params: s.paramsOf(rec)}
-		state, _, err := act.StateOf(frozen)
-		if err != nil || state != rec.Precondition.State {
-			return no(consentRefused(http.StatusConflict, "this changed since you were asked"))
-		}
+	// 6. The request is still the act the owner was shown, and what it
+	// changes is as it was when they were asked. Checked here so a stale
+	// answer spends nothing, and again under the run lock.
+	if refusal := s.theRequestIsAsAsked(rec); refusal != nil {
+		return no(refusal)
 	}
 
 	// 7. Never used before.
@@ -250,32 +250,46 @@ func (s *CoreServer) checkOwnerConsentAnswer(token string, in ownerConsentAnswer
 		SignaturePQ: in.SignaturePQ, AskDigest: rec.ID}, nil
 }
 
-// paramsOf is the route's parameters of rec's request, read again from the
-// router as they were when it was frozen.
-func (s *CoreServer) paramsOf(rec *ownerConsentRecord) map[string]string {
+// theRequestIsAsAsked says why rec's frozen request is no longer what the
+// owner was asked to approve: its act is no longer offered; its path now
+// routes to another handler than the act's (the router changed while the Ask
+// waited, say an add-on was updated); or what it changes has moved.
+func (s *CoreServer) theRequestIsAsAsked(rec *ownerConsentRecord) *consentRefusal {
+	act, ok := s.actFor(rec.Act)
+	if !ok {
+		return consentRefused(http.StatusConflict, "this Identity Agent no longer offers this request for the owner's approval")
+	}
+	routedTo, params := s.routeOf(rec)
+	if routedTo != rec.Act {
+		return consentRefused(http.StatusConflict, "this request is no longer handled as it was when the owner was asked; ask again")
+	}
+	if rec.Precondition.State != "" {
+		frozen := FrozenRequest{Method: rec.Method, Path: rec.Path, Body: slices.Clone(rec.Body), Params: params}
+		state, _, err := act.StateOf(frozen)
+		if err != nil || state != rec.Precondition.State {
+			return consentRefused(http.StatusConflict, "this changed since you were asked")
+		}
+	}
+	return nil
+}
+
+// routeOf is the act rec's request routes to now, "METHOD pattern" as acts
+// are registered, and the route's parameters of it, read again from the
+// router as the request will be run.
+func (s *CoreServer) routeOf(rec *ownerConsentRecord) (string, map[string]string) {
 	if s.router == nil {
-		return nil
+		return "", nil
 	}
 	probe, err := http.NewRequest(rec.Method, "/", nil)
 	if err != nil {
-		return nil
+		return "", nil
 	}
 	probe.URL.Path = rec.Path
-	_, params := matchedRoute(s.router, probe)
-	return params
-}
-
-// ownerConsentRunLock is the lock one Ask's request runs under.
-func (s *CoreServer) ownerConsentRunLock(id string) *sync.Mutex {
-	q := s.ownerConsents()
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	l, ok := q.running[id]
-	if !ok {
-		l = &sync.Mutex{}
-		q.running[id] = l
+	pattern, params := matchedRoute(s.router, probe)
+	if pattern == "" {
+		return "", nil
 	}
-	return l
+	return probe.Method + " " + pattern, params
 }
 
 // noteConsentRefusal keeps why the latest answer to an Ask was refused, for

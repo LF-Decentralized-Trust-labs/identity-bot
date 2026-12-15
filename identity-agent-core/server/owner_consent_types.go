@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // ActionOwnerConsent is Ask action 10, owner_consent.
@@ -231,11 +232,28 @@ func ownerConsentProofOf(r *http.Request) (*ownerConsentProof, bool) {
 }
 
 // QuotedLabel is a name somebody chose, as an owner is shown it: in quotes,
-// on one line, cut to 40 characters.
+// on one line, without the characters that are not shown as themselves
+// (movesOrHidesText), so two names that read the same are the same, cut to 40
+// characters.
 func QuotedLabel(name string) string {
-	name = strings.Join(strings.Fields(name), " ")
+	name = oneLineOf(name)
 	if r := []rune(name); len(r) > 40 {
 		name = string(r[:39]) + "…"
 	}
 	return "“" + name + "”"
+}
+
+// oneLineOf is name on one line, its runs of space one space, with every
+// other character that is not shown as itself (movesOrHidesText) dropped, so
+// "kettle" with a zero-width space in it is "kettle".
+func oneLineOf(name string) string {
+	return strings.Join(strings.Fields(strings.Map(func(c rune) rune {
+		switch {
+		case unicode.IsSpace(c):
+			return ' '
+		case movesOrHidesText(c):
+			return -1
+		}
+		return c
+	}, name)), " ")
 }

@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/go-chi/chi/v5"
 
 	"identity-agent-core/login"
 	"identity-agent-core/store"
@@ -353,4 +356,74 @@ func TestOnlyTheOwnerOrTheControllerThatAskedWithdraws(t *testing.T) {
 	if code, _, raw := cw.ownerSends(t, "POST", "/api/owner-consents/"+theirs.ID+"/withdraw", ""); code != http.StatusOK {
 		t.Fatalf("the owner could not withdraw: %d %s", code, raw)
 	}
+}
+
+// Two Asks over the same state, both approved, answered at once: one runs,
+// and the other, checked again under the lock every consent runs under, finds
+// the state its owner approved against has moved and runs nothing.
+func TestTwoAsksOverOneStateAnsweredAtOnceRunOnlyOne(t *testing.T) {
+	cw := aConsentWorld(t)
+	inner := runConsented
+	runConsented = func(s *CoreServer, rec *ownerConsentRecord, proof ownerConsentProof) (int, []byte, error) {
+		code, body, err := inner(s, rec, proof)
+		// What the act guards is changed by what ran.
+		cw.mu.Lock()
+		cw.state = "after " + rec.Path
+		cw.mu.Unlock()
+		return code, body, err
+	}
+	cw.slow = 300 * time.Millisecond
+	a, b := cw.askedForAThing(t, "kettle"), cw.askedForAThing(t, "teapot")
+	answers := []struct {
+		token  string
+		answer map[string]any
+	}{
+		{a.Token, cw.signedAnswer(t, a, cw.owner, cw.ownerSeed, time.Now())},
+		{b.Token, cw.signedAnswer(t, b, cw.owner, cw.ownerSeed, time.Now())},
+	}
+	codes := make([]int, 2)
+	var wg sync.WaitGroup
+	for i, ans := range answers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			js, _ := json.Marshal(ans.answer)
+			rr := httptest.NewRecorder()
+			cw.s.router.ServeHTTP(rr, remote("POST", "/api/owner-consents/callback?session="+ans.token, string(js)))
+			codes[i] = rr.Code
+		}()
+		time.Sleep(50 * time.Millisecond) // the first is running when the second is checked
+	}
+	wg.Wait()
+	if len(cw.runs()) != 1 {
+		t.Fatalf("two approvals given against one state both ran (%d runs, answers %v)", len(cw.runs()), codes)
+	}
+	if !slices.Contains(codes, http.StatusConflict) {
+		t.Fatalf("the approval given against a state that moved was not refused as stale: %v", codes)
+	}
+}
+
+// The router changed while the Ask waited (an add-on was updated, say) and
+// the frozen path now routes to another handler than the act the owner was
+// shown: nothing runs, through the gate's own replay.
+func TestAFrozenPathThatNowRoutesToAnotherHandlerRunsNothing(t *testing.T) {
+	cw := aConsentWorld(t)
+	runConsented = (*CoreServer).runConsentedRequest
+	rec := cw.askedForAThing(t, "kettle")
+	ran := false
+	cw.s.MountExtraRoutes(func(r chi.Router) {
+		r.Post("/test-consent/things/kettle", func(w http.ResponseWriter, r *http.Request) {
+			ran = true
+			jsonResponse(w, map[string]string{"handler": "another"})
+		})
+	})
+	rebuildRouter(cw.s)
+	code, _, raw := cw.answers(t, rec.Token, cw.signedAnswer(t, rec, cw.owner, cw.ownerSeed, time.Now()))
+	if code != http.StatusConflict || !strings.Contains(raw, "no longer handled as it was") {
+		t.Fatalf("an approval of %s was taken for another handler: %d %s", rec.Act, code, raw)
+	}
+	if ran {
+		t.Fatal("a handler the owner was never shown ran on their consent")
+	}
+	cw.stillWaits(t, rec.ID)
 }

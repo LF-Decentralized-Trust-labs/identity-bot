@@ -797,6 +797,8 @@ func bearerToken(r *http.Request) string {
 // (the acts only the owner's own keys may do: the root of trust, rotation,
 // recovery): registering an act refuses those, and the gate refuses them here
 // too with the reason, so a registration that went wrong still runs nothing.
+// And never a route no act is registered for: only a registered act runs on a
+// consent, whatever path the request names.
 //
 // The mark is not taken on its word. The consent must name this request: this
 // Identity Agent, its method and path, and the Ask it answered; it must be the
@@ -814,6 +816,10 @@ func (s *CoreServer) serveOnTheOwnersConsent(
 	}
 	if class == accessPublic {
 		denyAuthorization(w, "a route open to anybody is never run on an owner's consent")
+		return
+	}
+	if _, ok := s.actFor(r.Method + " " + pattern); !ok {
+		denyAuthorization(w, "only a request registered for the owner's approval is ever run on an owner's consent, and this route is not one")
 		return
 	}
 	digest, err := s.theConsentNamesThisRequest(r, proof)

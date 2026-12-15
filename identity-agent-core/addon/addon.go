@@ -83,7 +83,9 @@ type (
 )
 
 // QuotedLabel is a name somebody chose as an owner is shown it in an act's
-// wording: in quotes, on one line, cut to 40 characters.
+// wording: in quotes, on one line, without the characters that are not shown
+// as themselves (zero-width and other format characters), cut to 40
+// characters.
 func QuotedLabel(name string) string { return server.QuotedLabel(name) }
 
 // ErrKeysUnavailable is a key the core holds and cannot read right now: the

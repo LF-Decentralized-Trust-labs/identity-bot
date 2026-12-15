@@ -457,7 +457,8 @@ private-use range or inside an implementation.
   `identity-agent-core/contracts/owner-consent/`) with the owner identity's key and posts
   `nonce`, `owner_aid`, `timestamp` and `signature` to `/api/owner-consents/callback`.
   The Identity Agent checks it against the key its log names for that owner, the request
-  it kept, its newest key state and the act's precondition, then runs the request it
+  it kept (which must still route to the act), its newest key state and the act's
+  precondition, then runs the request it
   froze once through its own gate, as the owner's, and answers with the handler's
   result. Declining is the owner's own signed request to
   `POST /api/owner-consents/{id}/decline`.

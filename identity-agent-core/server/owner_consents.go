@@ -53,7 +53,10 @@ const (
 // owner) may have waiting at once, so nobody can bury the owner in them.
 const maxPendingOwnerConsentsPerAsker = 5
 
-// maxOwnerConsentsKept bounds the records kept, closed ones included.
+// maxOwnerConsentsKept bounds the records kept, closed ones included. When
+// it is reached, the Asks that ended longest ago are forgotten first, so
+// closed Asks never stop a new one; only Asks still open count against it,
+// and the owner's own asking is never refused for it (makeRoomLocked).
 const maxOwnerConsentsKept = 256
 
 // ownerConsentKeptFor is how long a closed or expired Ask is kept after it
@@ -79,9 +82,11 @@ type ownerConsentQueue struct {
 	acts    map[string]OwnerConsentAct
 	loaded  bool
 	records map[string]*ownerConsentRecord // by ID
-	// running holds one lock per Ask, taken by the callback for the whole
-	// of running it, so one Ask's request cannot be run twice at once.
-	running map[string]*sync.Mutex
+	// running is taken by the callback for the whole of checking an Ask
+	// again and running it: one consented request runs at a time, so two
+	// Asks over the same state cannot both pass the check of that state
+	// before either has changed it. Consents are rare; the wait is short.
+	running sync.Mutex
 }
 
 // ownerConsentQueueKey is the queue's key among what the server keeps for
@@ -93,7 +98,7 @@ func (s *CoreServer) ownerConsents() *ownerConsentQueue {
 		return v.(*ownerConsentQueue)
 	}
 	v, _ := s.addonStates.m.LoadOrStore(ownerConsentQueueKey{}, &ownerConsentQueue{
-		acts: map[string]OwnerConsentAct{}, records: map[string]*ownerConsentRecord{}, running: map[string]*sync.Mutex{},
+		acts: map[string]OwnerConsentAct{}, records: map[string]*ownerConsentRecord{},
 	})
 	return v.(*ownerConsentQueue)
 }
@@ -210,11 +215,49 @@ func (s *CoreServer) pruneOwnerConsentsLocked(q *ownerConsentQueue, now time.Tim
 		}
 		if rec.State != ownerConsentExecuting && !ended.IsZero() && now.Sub(ended) > ownerConsentKeptFor {
 			delete(q.records, id)
-			delete(q.running, id)
 			pruned = true
 		}
 	}
 	return pruned
+}
+
+// makeRoomLocked forgets the Asks that ended longest ago (closed, expired or
+// void, never one running) until fewer than maxOwnerConsentsKept are kept,
+// and says whether there is room. Only Asks still open can leave none, and
+// each asker has at most maxPendingOwnerConsentsPerAsker of those, so one
+// controller asking and withdrawing cannot fill the store. Whoever asked for
+// a forgotten Ask can no longer read how it ended.
+func (s *CoreServer) makeRoomLocked(q *ownerConsentQueue, now time.Time) bool {
+	if len(q.records) < maxOwnerConsentsKept {
+		return true
+	}
+	type ended struct {
+		id string
+		at time.Time
+	}
+	var gone []ended
+	for id, rec := range q.records {
+		st, _ := s.effectiveOutcome(rec, now)
+		if st != ownerConsentClosed {
+			continue
+		}
+		at := rec.Closed
+		if at.IsZero() {
+			at = rec.Expires
+			if !now.After(at) {
+				at = rec.Created // void: it ended when the keys moved, some time after it was made
+			}
+		}
+		gone = append(gone, ended{id, at})
+	}
+	sort.Slice(gone, func(i, j int) bool { return gone[i].at.Before(gone[j].at) })
+	for _, e := range gone {
+		if len(q.records) < maxOwnerConsentsKept {
+			break
+		}
+		delete(q.records, e.id)
+	}
+	return len(q.records) < maxOwnerConsentsKept
 }
 
 // saveOwnerConsentsLocked writes every Ask, whole, in place of the file.
@@ -314,7 +357,7 @@ func checkShown(lines []string) error {
 		}
 		for _, c := range l {
 			if movesOrHidesText(c) {
-				return errors.New("an act's line holds a control character")
+				return errors.New("an act's line holds a character that is not shown as itself (a control, format or line-breaking character)")
 			}
 		}
 	}
@@ -322,23 +365,20 @@ func checkShown(lines []string) error {
 }
 
 // movesOrHidesText is a character that is not shown as itself and can
-// change what the words around it seem to say: a control character, or one
-// that reorders text (the bidirectional marks and overrides).
+// change what the words around it seem to say: a control character (Cc); a
+// format character (Cf), which is drawn as nothing or reorders the text
+// around it (the zero-width characters, the byte order mark, the
+// bidirectional marks and overrides); or a line or paragraph separator (Zl,
+// Zp), drawn as a line break. Both sides refuse the same set: this
+// organisation before it asks, and the owner's device before it shows.
 func movesOrHidesText(c rune) bool {
-	if unicode.IsControl(c) {
-		return true
-	}
-	switch {
-	case c == 0x061C, c == 0x200E, c == 0x200F, c >= 0x202A && c <= 0x202E, c >= 0x2066 && c <= 0x2069:
-		return true
-	}
-	return false
+	return unicode.IsControl(c) || unicode.In(c, unicode.Cf, unicode.Zl, unicode.Zp)
 }
 
 // labelForTheOwner is a controller's label as the owner gave it, on one line,
 // at most maxOwnerConsentLabelLen characters.
 func labelForTheOwner(label string) string {
-	label = strings.Join(strings.FieldsFunc(label, func(c rune) bool { return unicode.IsSpace(c) || movesOrHidesText(c) }), " ")
+	label = oneLineOf(label)
 	if r := []rune(label); len(r) > maxOwnerConsentLabelLen {
 		label = string(r[:maxOwnerConsentLabelLen-1]) + "…"
 	}
@@ -555,8 +595,8 @@ func (s *CoreServer) handleAskTheOwner(w http.ResponseWriter, r *http.Request) {
 				fmt.Sprintf("%d requests from here are already waiting for the owner; wait for one to be answered or withdraw one", waiting)
 			return nil
 		}
-		if len(q.records) >= maxOwnerConsentsKept {
-			status, refusal = http.StatusServiceUnavailable, "too many requests are kept for the owner"
+		if !s.makeRoomLocked(q, now) && askedBy.Kind != "owner" {
+			status, refusal = http.StatusServiceUnavailable, "too many requests are waiting for the owner"
 			return nil
 		}
 		q.records[rec.ID] = rec

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -340,7 +341,7 @@ func TestAnActsWordsAreHeldToWhatTheOwnerCanRead(t *testing.T) {
 	long := strings.Repeat("x", maxOwnerConsentLineLen+1)
 	for name, lines := range map[string][]string{
 		"none": nil, "nine": make([]string, 9), "an empty line": {" "}, "a long line": {long},
-		"a control character": {"Make‮the thing"}, "a newline": {"one\ntwo"},
+		"a control character": {"Make\u202ethe thing"}, "a newline": {"one\ntwo"},
 	} {
 		if name == "nine" {
 			for i := range lines {
@@ -356,5 +357,119 @@ func TestAnActsWordsAreHeldToWhatTheOwnerCanRead(t *testing.T) {
 	}
 	if got := labelForTheOwner("a\nlabel   " + strings.Repeat("y", 60)); strings.ContainsAny(got, "\n") || len([]rune(got)) != maxOwnerConsentLabelLen {
 		t.Fatalf("a label was not put on one line and cut: %q", got)
+	}
+}
+
+// keepAsks puts n Asks in the store as made by asker, open or ended.
+func (cw *consentWorld) keepAsks(t *testing.T, n int, asker func(i int) ownerConsentAskedBy, open bool) {
+	t.Helper()
+	keyState, err := cw.s.ownKeyState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := cw.s.withOwnerConsents(func(q *ownerConsentQueue) error {
+		for i := 0; i < n; i++ {
+			rec := &ownerConsentRecord{
+				ID: fmt.Sprintf("E%s%05d", map[bool]string{true: "OPEN", false: "DONE"}[open], i), Act: thingsAct, Method: "POST",
+				Path: fmt.Sprintf("/api/test-consent/things/kept%d", i), KeyState: keyState, AskedBy: asker(i),
+				State: ownerConsentPending, Created: now.Add(time.Duration(i-n) * time.Minute), Expires: now.Add(time.Hour),
+			}
+			if !open {
+				rec.State, rec.Outcome, rec.Closed = ownerConsentClosed, outcomeWithdrawn, rec.Created.Add(time.Second)
+			}
+			q.records[rec.ID] = rec
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// One controller asking and withdrawing again and again cannot fill what is
+// kept: Asks that ended make room for new ones, the oldest first.
+func TestAsksThatEndedNeverStopANewOne(t *testing.T) {
+	cw := aConsentWorld(t)
+	byTheController := func(int) ownerConsentAskedBy {
+		return ownerConsentAskedBy{Kind: "controller", AID: cw.ctlAID, Label: "Orders"}
+	}
+	cw.keepAsks(t, maxOwnerConsentsKept, byTheController, false)
+	if code, _, raw := cw.controllerAsks(t, "POST", "/api/test-consent/things/kettle", nil); code != http.StatusCreated {
+		t.Fatalf("a full store of ended Asks stopped a controller asking: %d %s", code, raw)
+	}
+	if code, _, raw := cw.serve(local("POST", "/api/owner-consents", askBody("POST", "/api/test-consent/things/teapot", nil))); code != http.StatusCreated {
+		t.Fatalf("a full store of ended Asks stopped the owner asking: %d %s", code, raw)
+	}
+	_ = cw.s.withOwnerConsents(func(q *ownerConsentQueue) error {
+		if _, kept := q.records["EDONE00000"]; kept {
+			t.Error("the Ask that ended longest ago was kept while a newer one was forgotten")
+		}
+		if _, kept := q.records[fmt.Sprintf("EDONE%05d", maxOwnerConsentsKept-1)]; !kept {
+			t.Error("the Ask that ended last was forgotten first")
+		}
+		return nil
+	})
+}
+
+// When the store is full of Asks still open (each asker has at most a few),
+// a controller is refused, and the owner still asks.
+func TestTheOwnerAsksWhenEveryKeptAskIsStillOpen(t *testing.T) {
+	cw := aConsentWorld(t)
+	cw.keepAsks(t, maxOwnerConsentsKept, func(i int) ownerConsentAskedBy {
+		return ownerConsentAskedBy{Kind: "controller", AID: fmt.Sprintf("ECONTROLLER%04d", i/maxPendingOwnerConsentsPerAsker), Label: "a controller"}
+	}, true)
+	code, _, raw := cw.controllerAsks(t, "POST", "/api/test-consent/things/kettle", nil)
+	if code != http.StatusServiceUnavailable || !strings.Contains(raw, "too many requests are waiting") {
+		t.Fatalf("a controller was let past a store full of open Asks: %d %s", code, raw)
+	}
+	if code, _, raw := cw.serve(local("POST", "/api/owner-consents", askBody("POST", "/api/test-consent/things/teapot", nil))); code != http.StatusCreated {
+		t.Fatalf("controllers' open Asks stopped the owner asking: %d %s", code, raw)
+	}
+}
+
+// What the owner reads holds no character that is not shown as itself: no
+// line or paragraph separator (drawn as a line break), no zero-width or other
+// format character, on this organisation's side and on the owner's device.
+func TestACharacterThatIsNotShownAsItselfIsNeverShown(t *testing.T) {
+	for _, line := range []string{
+		"Give “Orders” the capability read.\u2028Remove nothing.",
+		"Give “Orders” the capability read.\u2029",
+		"Give “Ord\u200bers” the capability read.",
+		"Give “Orders\ufeff” the capability read.",
+		"Give “Orders\u00ad” the capability read.",
+		"Give “Orders\u202e” the capability read.",
+		"Give “Orders\x07” the capability read.",
+	} {
+		if checkShown([]string{line}) == nil {
+			t.Errorf("this organisation would show %q", line)
+		}
+		if readableAsItIs(line) {
+			t.Errorf("the owner's device would show %q", line)
+		}
+	}
+	if !readableAsItIs("Give “Orders” the capability read.") || checkShown([]string{"Give “Orders” the capability read."}) != nil {
+		t.Fatal("a plain line is refused")
+	}
+	for _, name := range []string{"kettle\u200b", "ket\u200btle", "\ufeffkettle", "kettle\u2028", "kettle\u2060"} {
+		if QuotedLabel(name) != QuotedLabel("kettle") {
+			t.Errorf("a name that reads as “kettle” is quoted apart from it: %q", QuotedLabel(name))
+		}
+		if labelForTheOwner(name) != "kettle" {
+			t.Errorf("a controller's label that reads as kettle is kept as %q", labelForTheOwner(name))
+		}
+	}
+}
+
+// A path carrying a line separator or a zero-width character is never
+// frozen, nor matched to an act on the owner's device.
+func TestAPathWithACharacterThatIsNotShownAsItselfIsNotAskedFor(t *testing.T) {
+	cw := aConsentWorld(t)
+	for _, path := range []string{"/api/test-consent/things/kettle\u2028Delete-everything", "/api/test-consent/things/ket\u200btle"} {
+		if code, _, raw := cw.controllerAsks(t, "POST", path, nil); code != http.StatusBadRequest {
+			t.Errorf("a path %q was frozen and asked for: %d %s", path, code, raw)
+		}
+		if pathMatchesPattern(path, "/api/test-consent/things/{name}") {
+			t.Errorf("the owner's device matched %q to an act", path)
+		}
 	}
 }

@@ -25,7 +25,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/boundedread"
@@ -202,7 +201,7 @@ func ownerConsentRequestIsTheAct(p ownerConsentParams) error {
 // fragment, an empty segment or a dot segment matches nothing: it could be
 // resolved to another route than the one its segments spell.
 func pathMatchesPattern(path, pattern string) bool {
-	if strings.ContainsAny(path, "?#%\\") || strings.ContainsFunc(path, unicode.IsControl) {
+	if strings.ContainsAny(path, "?#%\\") || strings.ContainsFunc(path, movesOrHidesText) {
 		return false
 	}
 	got := strings.Split(path, "/")
@@ -250,15 +249,13 @@ func ownerConsentShownCanBeRead(p ownerConsentParams) error {
 	return nil
 }
 
-// readableAsItIs is whether s has no control characters and none of the
-// characters that reverse or isolate the direction of text, which make a line
-// read differently from what it says.
+// readableAsItIs is whether s has none of the characters that are not shown
+// as themselves (movesOrHidesText): control characters, format characters
+// such as zero-width ones and those that reverse or isolate the direction of
+// text, and line or paragraph separators, which make a line read differently
+// from what it says.
 func readableAsItIs(s string) bool {
-	return !strings.ContainsFunc(s, func(r rune) bool {
-		return unicode.IsControl(r) ||
-			(r >= '‪' && r <= '‮') || (r >= '⁦' && r <= '⁩') ||
-			r == '‎' || r == '‏' || r == '؜'
-	})
+	return !strings.ContainsFunc(s, movesOrHidesText)
 }
 
 // lastPathSegment is the last segment of a URL's path.
@@ -276,7 +273,7 @@ func ownerConsentNames(label string) (inSentence, plain string) {
 	if strings.TrimSpace(label) == "" {
 		return "your organisation", "Your organisation"
 	}
-	return QuotedLabel(label), strings.Join(strings.Fields(label), " ")
+	return QuotedLabel(label), oneLineOf(label)
 }
 
 // whoAsked is the "Asked by" row: the controller by the label the owner gave
