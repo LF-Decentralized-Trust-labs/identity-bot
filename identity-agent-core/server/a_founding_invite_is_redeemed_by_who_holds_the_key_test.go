@@ -301,7 +301,7 @@ func TestALogThatVerifiesButWhoseKeyDidNotSignIsRefused(t *testing.T) {
 // What the owner signs covers every field the redeem receives, so none of them
 // can be changed on the way while the signature still verifies.
 //
-// The fields are read from signerRedeemRequest itself, the type the route
+// The fields are read from SignerRedeemRequest itself, the type the route
 // decodes and records from, so a field added there and not passed into what is
 // signed fails here without anybody remembering to list it.
 func TestEveryFieldTheRedeemRecordsIsSigned(t *testing.T) {
@@ -332,24 +332,24 @@ func TestEveryFieldTheRedeemRecordsIsSigned(t *testing.T) {
 			paths[tag] = idx
 		}
 	}
-	walk(reflect.TypeOf(signerRedeemRequest{}), nil)
+	walk(reflect.TypeOf(SignerRedeemRequest{}), nil)
 	if len(tags) < 11 {
 		t.Fatalf("found only %d fields in the request: %v", len(tags), tags)
 	}
 
-	var base signerRedeemRequest
+	var base SignerRedeemRequest
 	bv := reflect.ValueOf(&base).Elem()
 	for _, tag := range tags {
 		bv.FieldByIndex(paths[tag]).SetString("value of " + tag)
 	}
-	want := string(SignerRedeemSigningInput(base.acceptance("t")))
-	if string(SignerRedeemSigningInput(base.acceptance("u"))) == want {
+	want := string(SignerRedeemSigningInput(base.Acceptance("t")))
+	if string(SignerRedeemSigningInput(base.Acceptance("u"))) == want {
 		t.Error("the invite token is not in what the owner signs")
 	}
 	for _, tag := range tags {
 		changed := base
 		reflect.ValueOf(&changed).Elem().FieldByIndex(paths[tag]).SetString("changed")
-		if string(SignerRedeemSigningInput(changed.acceptance("t"))) == want {
+		if string(SignerRedeemSigningInput(changed.Acceptance("t"))) == want {
 			t.Errorf("%s is received and recorded but not in what the owner signs", tag)
 		}
 	}
