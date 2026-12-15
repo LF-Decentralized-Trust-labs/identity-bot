@@ -39,21 +39,23 @@ func (s *span) UnmarshalJSON(raw []byte) error {
 
 // unicodeData is unicode-15.0.json, whose "members" says what each list is.
 type unicodeData struct {
-	Unicode string    `json:"unicode"`
-	Seen    [][2]rune `json:"seen"`
-	Letters [][2]rune `json:"letters"`
-	Marks   [][2]rune `json:"marks"`
-	Script  []span    `json:"script"`
-	CCC     [][3]rune `json:"ccc"`
-	NFD     [][]rune  `json:"nfd"`
-	NFKD    [][]rune  `json:"nfkd"`
-	Compose [][3]rune `json:"compose"`
-	Fold    [][2]rune `json:"fold"`
-	Joining []span    `json:"joining"`
-	Emoji   [][2]rune `json:"emoji"`
-	Spaces   [][2]rune `json:"spaces"`
-	Assigned [][2]rune `json:"assigned"`
-	ZWJ     [][]rune  `json:"emoji_zwj"`
+	Unicode     string    `json:"unicode"`
+	Seen        [][2]rune `json:"seen"`
+	Letters     [][2]rune `json:"letters"`
+	Marks       [][2]rune `json:"marks"`
+	Script      []span    `json:"script"`
+	CCC         [][3]rune `json:"ccc"`
+	NFD         [][]rune  `json:"nfd"`
+	NFKD        [][]rune  `json:"nfkd"`
+	Compose     [][3]rune `json:"compose"`
+	Fold        [][2]rune `json:"fold"`
+	Joining     []span    `json:"joining"`
+	Emoji       [][2]rune `json:"emoji"`
+	Spaces      [][2]rune `json:"spaces"`
+	Assigned    [][2]rune `json:"assigned"`
+	QuoteDouble [][2]rune `json:"quote_double"`
+	QuoteSingle [][2]rune `json:"quote_single"`
+	ZWJ         [][]rune  `json:"emoji_zwj"`
 }
 
 // pinnedData is the facts, read for look-up.
@@ -245,6 +247,15 @@ func ShownAsItselfAt(text []rune, i int) bool {
 // (assigned). One it does not is newer than these facts, and nothing here can
 // say how it is drawn.
 func Assigned(r rune) bool { return inRanges(pinned().Assigned, r) }
+
+// ReadsAsDoubleQuote is whether a character reads as a double quotation mark
+// (quote_double: what Unicode's confusables data maps to two apostrophes, as
+// it maps " “ ” themselves, and the other double and angle quotation marks).
+func ReadsAsDoubleQuote(r rune) bool { return inRanges(pinned().QuoteDouble, r) }
+
+// ReadsAsSingleQuote is whether a character reads as an apostrophe or a
+// single quotation mark (quote_single); two together read as a double one.
+func ReadsAsSingleQuote(r rune) bool { return inRanges(pinned().QuoteSingle, r) }
 
 // IsSpace is whether a character is drawn as a space or a break (spaces):
 // General_Category Zs, Zl and Zp, and U+0009 to U+000D and U+0085.

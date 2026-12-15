@@ -20,6 +20,7 @@ import (
 	"identity-agent-core/internal/coretypes"
 	"identity-agent-core/login"
 	"identity-agent-core/permission"
+	"identity-agent-core/setupfile"
 )
 
 // An organisation with an owner and a controller the owner authorised, as
@@ -679,10 +680,10 @@ func TestANameCannotCloseItsOwnQuote(t *testing.T) {
 		quoted := QuotedLabel(name)
 		inside := []rune(strings.TrimSuffix(strings.TrimPrefix(quoted, "“"), "”"))
 		for i, c := range inside {
-			if strings.ContainsRune(doubleQuoteLike, c) {
+			if setupfile.ReadsAsDoubleQuote(c) {
 				t.Errorf("the name %q can end its own quote: %s", name, quoted)
 			}
-			if i > 0 && strings.ContainsRune(singleQuoteLike, c) && strings.ContainsRune(singleQuoteLike, inside[i-1]) {
+			if i > 0 && setupfile.ReadsAsSingleQuote(c) && setupfile.ReadsAsSingleQuote(inside[i-1]) {
 				t.Errorf("the name %q keeps two single quotes together: %s", name, quoted)
 			}
 		}
@@ -835,7 +836,9 @@ func TestAnActsWordsTheOwnerCannotBeShownRefuseTheRequest(t *testing.T) {
 	})
 	rebuildRouter(cw.s)
 	if err := cw.s.RegisterOwnerConsentAct(act, OwnerConsentAct{
-		Wording: func(f FrozenRequest) ([]string, error) { return []string{"Make the thing " + f.Params["name"] + "."}, nil },
+		Wording: func(f FrozenRequest) ([]string, error) {
+			return []string{"Make the thing " + f.Params["name"] + "."}, nil
+		},
 		StateOf: func(FrozenRequest) (string, string, error) { return "", "nothing it changes can move", nil },
 	}); err != nil {
 		t.Fatal(err)

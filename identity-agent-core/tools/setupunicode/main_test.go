@@ -37,6 +37,10 @@ var someFiles = map[string]string{
 	"emoji/emoji-zwj-sequences.txt": "1F469 200D 1F4BB ; RGI_Emoji_ZWJ_Sequence ; woman technologist\n" +
 		"1F469 1F3FB 200D 1F4BB ; RGI_Emoji_ZWJ_Sequence ; woman technologist: light skin tone\n" +
 		"1F3F3 FE0F 200D 1F308 ; RGI_Emoji_ZWJ_Sequence ; rainbow flag\n",
+	// Begins with a byte order mark, as Unicode publishes it. A letter that
+	// looks like an apostrophe is writing, and left out.
+	"security/confusables.txt": "\ufeff# confusables\n201D ;\t0027 0027 ;\tMA\t# right double quotation mark\n" +
+		"2019 ;\t0027 ;\tMA\t# right single quotation mark\n0061 ;\t0027 ;\tMA\t# made up for the test\n",
 }
 
 func TestTheFactsAreWhatTheDataFilesSay(t *testing.T) {
@@ -76,9 +80,11 @@ func TestTheFactsAreWhatTheDataFilesSay(t *testing.T) {
 		"joining": `[[65,97,"D"],[769,769,"T"]]`,
 		"emoji":   "[[65,65]]",
 		// A space other than U+0020 is a space, though not seen.
-		"spaces":    "[[32,32],[160,160]]",
-		"assigned":  "[[32,32],[65,65],[97,97],[160,160],[197,197],[769,769],[778,778],[836,836],[8205,8205],[8491,8491],[13312,13314],[64257,64257],[65039,65039]]",
-		"emoji_zwj": "[[127987,127752],[128105,128187]]",
+		"spaces":       "[[32,32],[160,160]]",
+		"assigned":     "[[32,32],[65,65],[97,97],[160,160],[197,197],[769,769],[778,778],[836,836],[8205,8205],[8491,8491],[13312,13314],[64257,64257],[65039,65039]]",
+		"emoji_zwj":    "[[127987,127752],[128105,128187]]",
+		"quote_double": "[[8221,8221]]",
+		"quote_single": "[[39,39],[8217,8217]]",
 	} {
 		var got any
 		_ = json.Unmarshal(d[member], &got)
@@ -106,7 +112,8 @@ func TestTheFactsAreWhatTheDataFilesSay(t *testing.T) {
 	note, _ := os.ReadFile(filepath.Join(out, "unicode-15.0.SOURCE.txt"))
 	if !strings.Contains(string(note), licence) || !strings.Contains(licence, "this copyright and permission notice appear") ||
 		!strings.Contains(string(note), "https://www.unicode.org/Public/15.0.0/ucd/emoji/emoji-data.txt") ||
-		!strings.Contains(string(note), "https://www.unicode.org/Public/emoji/15.0/emoji-zwj-sequences.txt") || strings.Count(string(note), "SHA-256 ") != len(someFiles) {
+		!strings.Contains(string(note), "https://www.unicode.org/Public/emoji/15.0/emoji-zwj-sequences.txt") ||
+		!strings.Contains(string(note), "https://www.unicode.org/Public/security/15.0.0/confusables.txt") || strings.Count(string(note), "SHA-256 ") != len(someFiles) {
 		t.Errorf("the source note does not name its files and carry the licence:\n%s", note)
 	}
 }

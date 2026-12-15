@@ -1,5 +1,5 @@
 unicode-15.0.json was made by tools/setupunicode from these files of the
-Unicode Character Database, version 15.0.0, and its emoji data:
+Unicode Character Database, version 15.0.0, its emoji data and its confusables:
 
   UnicodeData.txt
     https://www.unicode.org/Public/15.0.0/ucd/UnicodeData.txt
@@ -19,6 +19,9 @@ Unicode Character Database, version 15.0.0, and its emoji data:
   emoji/emoji-zwj-sequences.txt
     https://www.unicode.org/Public/emoji/15.0/emoji-zwj-sequences.txt
     SHA-256 fe357f9117b7746676063765d587137edf9b25903a792bd54935bf0856791182
+  security/confusables.txt
+    https://www.unicode.org/Public/security/15.0.0/confusables.txt
+    SHA-256 2b10130885c3370b101c52d7baedc452ab7f0e257b86c1e52ee657ecfc29ce64
 
 The data files are used under the Unicode licence, whose copyright and
 permission notice follows word for word, as https://www.unicode.org/license.txt
@@ -79,6 +82,11 @@ What was taken:
             U+000D and U+0085
   emoji_zwj emoji/emoji-zwj-sequences.txt, each sequence by the emoji it
             joins, without variation selectors, skin tones and tags
+  quote_double, quote_single
+            security/confusables.txt, what maps to two apostrophes and to
+            one (and U+0027), and UnicodeData.txt, the characters named a
+            quotation mark (single by the word SINGLE in the name); letters
+            other than modifier letters, and marks, left out
 
 To move to a later version: fetch that version's files, run the tool with its
 -version, and read the diff. A character that becomes seen, a decomposition

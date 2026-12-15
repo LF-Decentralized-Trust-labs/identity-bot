@@ -240,6 +240,8 @@ func ownerConsentProofOf(r *http.Request) (*ownerConsentProof, bool) {
 // nothing new. “Ada` is shown as one name): every mark that reads as a double
 // quotation mark is shown as an apostrophe, and so is a run of two or more
 // marks that read as single ones. One apostrophe is kept, as in "Rob's".
+// Which marks read so is pinned with the other Unicode facts
+// (setupfile.ReadsAsDoubleQuote, setupfile.ReadsAsSingleQuote).
 func QuotedLabel(name string) string {
 	var b strings.Builder
 	// run is the quote marks met since the last other character, and n how
@@ -256,9 +258,9 @@ func QuotedLabel(name string) string {
 	}
 	for _, c := range oneLineOf(name) {
 		switch {
-		case strings.ContainsRune(doubleQuoteLike, c):
+		case setupfile.ReadsAsDoubleQuote(c):
 			run, n = append(run, c), n+2
-		case strings.ContainsRune(singleQuoteLike, c):
+		case setupfile.ReadsAsSingleQuote(c):
 			run, n = append(run, c), n+1
 		default:
 			flush()
@@ -272,21 +274,6 @@ func QuotedLabel(name string) string {
 	}
 	return "“" + name + "”"
 }
-
-// doubleQuoteLike are the marks that read as a double quotation mark: those
-// Unicode's confusables data (UTS #39, confusables.txt, 15.0.0) maps to two
-// apostrophes, as it maps " “ ” themselves, letters other than modifier
-// letters left out (the Yiddish double yod is a letter); and the other double
-// and angle quotation marks (« » ‹ › „ 〝 〞 〟 ❝ ❞ ❠ ⹂ and the ornament
-// quotes).
-const doubleQuoteLike = "\u0022\u00ab\u00bb\u02ba\u02dd\u02ee\u02f6\u05f4\u1cd3\u201c\u201d\u201e\u201f\u2033\u2036\u2039\u203a\u275d\u275e\u2760\u2e42\u3003\u301d\u301e\u301f\uff02\U0001f676\U0001f677\U0001f678"
-
-// singleQuoteLike are the marks that read as an apostrophe or single quote:
-// those confusables.txt maps to one apostrophe, letters other than modifier
-// letters left out (the Hebrew yod is a letter), and the single low and
-// ornament quotes. One is kept as it is; two or more together read as a
-// double quotation mark.
-const singleQuoteLike = "\u0027\u0060\u00b4\u02b9\u02bb\u02bc\u02bd\u02be\u02c8\u02ca\u02cb\u02f4\u0374\u0384\u055a\u055d\u05f3\u07f4\u07f5\u1fbd\u1fbf\u1fef\u1ffd\u1ffe\u2018\u2019\u201a\u201b\u2032\u2035\u275b\u275c\uff07\uff40"
 
 // oneLineOf is name on one line, its runs of space one space, with every
 // other character that is not shown as itself (notShownAsItself) dropped, so

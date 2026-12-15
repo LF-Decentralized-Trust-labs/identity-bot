@@ -88,7 +88,8 @@ not for case. A character assigned after Unicode 15.0.0 is not in it, whatever a
 The file is made by `identity-agent-core/tools/setupunicode` from five data files of the Unicode Character Database
 (`UnicodeData.txt`, `CaseFolding.txt`, `CompositionExclusions.txt`, `extracted/DerivedJoiningType.txt` and
 `emoji/emoji-data.txt`, under `https://www.unicode.org/Public/15.0.0/ucd/`) and Unicode's list of emoji ZWJ sequences
-(`https://www.unicode.org/Public/emoji/15.0/emoji-zwj-sequences.txt`).
+(`https://www.unicode.org/Public/emoji/15.0/emoji-zwj-sequences.txt`) and confusables
+(`https://www.unicode.org/Public/security/15.0.0/confusables.txt`).
 [`unicode-15.0.SOURCE.txt`](../identity-agent-core/setupfile/unicode-15.0.SOURCE.txt) gives each file's SHA-256 as
 read. The data files are Copyright © Unicode, Inc. and are used under the
 [Unicode License v3](https://www.unicode.org/license.txt). The file is written one range or one character to a line,
@@ -109,8 +110,9 @@ Its members (code points in decimal; a range is `[first, last]`, both included):
 | `joining` | `[first, last, type]`: Joining_Type, for D, L, R and T. |
 | `emoji` | The Emoji property. |
 | `assigned` | Every character Unicode 15.0.0 assigns. |
+| `quote_double`, `quote_single` | The marks that read as a double quotation mark, and as a single one: what UTS #39's `confusables.txt` maps to two apostrophes and to one (and U+0027), and the characters named a quotation mark; letters other than modifier letters, and marks, left out. |
 | `spaces` | The characters drawn as a space or a break: General_Category Zs, Zl and Zp, and U+0009 to U+000D and U+0085. |
-| `emoji_zwj` | `[emoji, …]`: each emoji ZWJ sequence, by the emoji it joins, without variation selectors, skin tones and tags. A set-up file does not use these three (`assigned`, `spaces`, `emoji_zwj`); text an owner approves elsewhere is judged by them (ADR-094). |
+| `emoji_zwj` | `[emoji, …]`: each emoji ZWJ sequence, by the emoji it joins, without variation selectors, skin tones and tags. A set-up file does not use these five (`assigned`, `spaces`, `emoji_zwj`, `quote_double`, `quote_single`); text an owner approves elsewhere is judged by them (ADR-094). |
 
 Hangul syllables are decomposed and composed by arithmetic, as the Unicode Standard gives it, and are not listed.
 
