@@ -119,7 +119,8 @@ type IdentityState struct {
 	// Amendment 6, rule 10), or empty. While it is set nothing here signs as
 	// the identity. Unlike HandedOver it is cleared, once the witnessed log
 	// lists a key of this machine's again. Only SetNoLongerListed writes it:
-	// SaveIdentity leaves it as it is.
+	// SaveIdentity leaves it as it is, except that a record handed over
+	// carries none, and SetNoLongerListed does not mark one.
 	NoLongerListed string `json:"no_longer_listed,omitempty"`
 
 	// FoundingSalt is the salt every key of an identity founded by an
@@ -544,6 +545,11 @@ type ContactKELRecord struct {
 	Witnessed bool `json:"witnessed"`
 }
 
+// ErrHandedOverIsNotMarked refuses to mark an identity handed to its owners
+// as no longer listing this machine's key: the hand-over is for good, and
+// says more than the mark.
+var ErrHandedOverIsNotMarked = errors.New("the identity's keys were handed to its owners, so it is not marked as no longer listing this machine")
+
 // ErrLogDoesNotExtend is returned by SaveContactKEL when the record offered would
 // replace a verified log with something that is not that log carried further.
 var ErrLogDoesNotExtend = errors.New("the log offered does not carry on from the verified log already held for this identifier")
@@ -873,7 +879,8 @@ type Store interface {
 	SaveIdentity(state IdentityState) error
 	// SetNoLongerListed records said, the digest of the witnessed
 	// establishment event that lists none of this machine's keys, on the
-	// identity aid; an empty said clears it.
+	// identity aid; an empty said clears it. An identity handed over is not
+	// marked: ErrHandedOverIsNotMarked.
 	SetNoLongerListed(aid, said string) error
 	// RecordFirstIdentity writes the first identity record, behind proof that
 	// this device's root seed makes the identity's key
@@ -1255,8 +1262,11 @@ func (s *FileStore) SaveIdentity(state IdentityState) error {
 		return fmt.Errorf("%w: it holds %s, not %s", ErrIdentifierMayNotChange, held.AID, state.AID)
 	}
 	// As the SQLite store does, a save leaves the mark SetNoLongerListed
-	// keeps as it is.
+	// keeps as it is, except on a record handed over, which carries none.
 	state.NoLongerListed = held.NoLongerListed
+	if state.HandedOver {
+		state.NoLongerListed = ""
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.writeJSON(filepath.Join(s.dir, "identity.json"), state)
@@ -1270,6 +1280,9 @@ func (s *FileStore) SetNoLongerListed(aid, said string) error {
 	}
 	if held == nil || held.AID != aid {
 		return ErrNoIdentityToUpdate
+	}
+	if said != "" && held.HandedOver {
+		return ErrHandedOverIsNotMarked
 	}
 	held.NoLongerListed = said
 	s.mu.Lock()
