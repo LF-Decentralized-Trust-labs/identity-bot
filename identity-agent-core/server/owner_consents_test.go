@@ -515,6 +515,8 @@ func TestAJoinerIsKeptOnlyWhereItChangesHowTheWordIsDrawn(t *testing.T) {
 		"ශ්\u200d\u200dරී", "👩\u200d\u200d💻", "👩\u200d", "\u200d💻", "می\u200c\u200cخواهم", "ab\u200cc",
 		"دا\u200cود", // after alef, which never joins on its left
 		"😀\u200d😀",   // two emoji no listed sequence joins
+		"ا\u200cب",   // after alef again, before a letter that joins
+		"د\u200cر",   // between two letters that join only on their right
 	} {
 		line := "Give “" + name + "” the capability read."
 		if checkShown([]string{line}) == nil || readableAsItIs(line) {
@@ -730,5 +732,26 @@ func TestAskingAgainForTheSameRequestGivesBackYourOwnAskOnly(t *testing.T) {
 	code, _, raw = cw.serve(local("POST", "/api/owner-consents", askBody("POST", "/api/test-consent/things/kettle", []byte(`{"colour":"green"}`))))
 	if code != http.StatusConflict || strings.Contains(raw, `"pointer"`) {
 		t.Fatalf("the owner's identical ask: %d %s", code, raw)
+	}
+}
+
+// One controller that fills the store with its own fresh ended Asks (asking
+// and withdrawing again and again) does not keep another controller from
+// asking: past its share, its own history is forgotten first, however fresh.
+// Another controller's fresh outcome, within its share, is still kept.
+func TestOneControllersHistoryDoesNotKeepAnotherFromAsking(t *testing.T) {
+	cw := aConsentWorld(t)
+	noisy := ownerConsentAskedBy{Kind: "controller", AID: "ENOISYCONTROLLER", Label: "noisy"}
+	cw.keepAsks(t, maxOwnerConsentsKept-1, func(int) ownerConsentAskedBy { return noisy }, false)
+	cw.keepEnded(t, "EQUIETDONE", ownerConsentAskedBy{Kind: "controller", AID: "EQUIETCONTROLLER", Label: "quiet"},
+		outcomeDone, time.Now().UTC().Add(-time.Hour))
+	if code, _, raw := cw.controllerAsks(t, "POST", "/api/test-consent/things/kettle", nil); code != http.StatusCreated {
+		t.Fatalf("one controller's history kept another from asking: %d %s", code, raw)
+	}
+	if !cw.kept(t, "EQUIETDONE") {
+		t.Fatal("a quiet controller's fresh outcome was forgotten for a noisy one's")
+	}
+	if cw.kept(t, "EDONE00000") {
+		t.Fatal("the noisy controller's oldest ended Ask was kept while it held more than its share")
 	}
 }

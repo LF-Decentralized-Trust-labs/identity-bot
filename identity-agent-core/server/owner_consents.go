@@ -53,10 +53,16 @@ const maxPendingOwnerConsentsPerAsker = 5
 
 // maxOwnerConsentsKept bounds the records kept, closed ones included. When
 // it is reached, Asks that ended are forgotten to make room: the asker's own
-// first, then others' that ended more than ownerConsentKeptAtLeast ago. Only
-// Asks still open, and others' outcomes still fresh, can leave none, and the
+// first, then those of an asker keeping more than its share, then others'
+// that ended more than ownerConsentKeptAtLeast ago. Only Asks still open, and
+// fresh outcomes of askers within their share, can leave none, and the
 // owner's own asking is never refused for it (makeRoomLocked).
 const maxOwnerConsentsKept = 256
+
+// maxOwnerConsentsKeptPerAsker is the share of the kept Asks one asker may
+// hold before its own ended Asks, however fresh, are forgotten to make room
+// for another asker's (makeRoomLocked).
+const maxOwnerConsentsKeptPerAsker = maxOwnerConsentsKept / 4
 
 // ownerConsentKeptAtLeast is how long another asker's Ask is kept after it
 // ended before it may be forgotten to make room, so the asker can read how it
@@ -236,13 +242,17 @@ func (s *CoreServer) pruneOwnerConsentsLocked(q *ownerConsentQueue, now time.Tim
 // makeRoomLocked forgets Asks that ended (closed, expired or void, never one
 // open or running) until fewer than maxOwnerConsentsKept are kept, and says
 // whether there is room. Whoever asked for a forgotten Ask can no longer read
-// how it ended, so what it forgets is chosen so one asker cannot erase
-// another's outcomes: the new Ask's asker's own ended Asks go first, oldest
-// first; then other askers' Asks that ended more than ownerConsentKeptAtLeast
-// ago, oldest first. Only Asks still open, and others' outcomes still fresh,
-// can leave no room; each asker has at most maxPendingOwnerConsentsPerAsker
-// open, so one controller asking and withdrawing pushes out only its own
-// history.
+// how it ended, so what it forgets is chosen so no asker can erase another's
+// outcomes, or hold the whole store:
+//  1. the new Ask's asker's own ended Asks, oldest first;
+//  2. then the oldest ended Ask of whichever asker keeps more than
+//     maxOwnerConsentsKeptPerAsker, the asker keeping the most first, so one
+//     controller's history cannot keep every other controller from asking;
+//  3. then other askers' Asks that ended more than ownerConsentKeptAtLeast
+//     ago, oldest first.
+//
+// Only Asks still open, and outcomes of askers within their share still
+// fresh, can leave no room.
 //
 // What has ended is read under one key state, read once. If it cannot be
 // read, nothing is forgotten and the error is returned: an Ask still open
@@ -256,12 +266,16 @@ func (s *CoreServer) makeRoomLocked(q *ownerConsentQueue, now time.Time, asker o
 		return false, err
 	}
 	type ended struct {
-		id   string
-		at   time.Time
-		ours bool
+		id string
+		at time.Time
 	}
-	var gone []ended
+	kept := map[ownerConsentAskedBy]int{}
+	endedBy := map[ownerConsentAskedBy][]ended{}
+	whose := func(rec *ownerConsentRecord) ownerConsentAskedBy {
+		return ownerConsentAskedBy{Kind: rec.AskedBy.Kind, AID: rec.AskedBy.AID}
+	}
 	for id, rec := range q.records {
+		kept[whose(rec)]++
 		if st, _ := outcomeUnder(rec, now, keyState); st != ownerConsentClosed {
 			continue
 		}
@@ -272,24 +286,54 @@ func (s *CoreServer) makeRoomLocked(q *ownerConsentQueue, now time.Time, asker o
 				at = rec.Created // void: it ended when the keys moved, some time after it was made
 			}
 		}
-		ours := rec.AskedBy.Kind == asker.Kind && rec.AskedBy.AID == asker.AID
-		if ours || now.Sub(at) >= ownerConsentKeptAtLeast {
-			gone = append(gone, ended{id, at, ours})
+		endedBy[whose(rec)] = append(endedBy[whose(rec)], ended{id, at})
+	}
+	for k := range endedBy {
+		sort.Slice(endedBy[k], func(i, j int) bool { return endedBy[k][i].at.Before(endedBy[k][j].at) })
+	}
+	full := func() bool { return len(q.records) >= maxOwnerConsentsKept }
+	forgetOldest := func(of ownerConsentAskedBy) {
+		e := endedBy[of][0]
+		endedBy[of] = endedBy[of][1:]
+		delete(q.records, e.id)
+		kept[of]--
+	}
+
+	// 1. The asker's own.
+	ours := ownerConsentAskedBy{Kind: asker.Kind, AID: asker.AID}
+	for full() && len(endedBy[ours]) > 0 {
+		forgetOldest(ours)
+	}
+	// 2. Whoever keeps more than its share, the most first.
+	for full() {
+		most, mostKept := ownerConsentAskedBy{}, maxOwnerConsentsKeptPerAsker
+		for k, n := range kept {
+			if n > mostKept && len(endedBy[k]) > 0 {
+				most, mostKept = k, n
+			}
+		}
+		if mostKept == maxOwnerConsentsKeptPerAsker {
+			break
+		}
+		forgetOldest(most)
+	}
+	// 3. Others' that ended more than a day ago.
+	var aged []ended
+	for _, es := range endedBy {
+		for _, e := range es {
+			if now.Sub(e.at) >= ownerConsentKeptAtLeast {
+				aged = append(aged, e)
+			}
 		}
 	}
-	sort.Slice(gone, func(i, j int) bool {
-		if gone[i].ours != gone[j].ours {
-			return gone[i].ours
-		}
-		return gone[i].at.Before(gone[j].at)
-	})
-	for _, e := range gone {
-		if len(q.records) < maxOwnerConsentsKept {
+	sort.Slice(aged, func(i, j int) bool { return aged[i].at.Before(aged[j].at) })
+	for _, e := range aged {
+		if !full() {
 			break
 		}
 		delete(q.records, e.id)
 	}
-	return len(q.records) < maxOwnerConsentsKept, nil
+	return !full(), nil
 }
 
 // readOwnKeyState is ownKeyState, read where Asks are forgotten. A variable so
