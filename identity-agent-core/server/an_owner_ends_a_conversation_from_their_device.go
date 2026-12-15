@@ -35,7 +35,6 @@ import (
 	"identity-agent-core/internal/boundedread"
 	"identity-agent-core/internal/coretypes"
 	"identity-agent-core/internal/jsonreply"
-	"identity-agent-core/login"
 	"identity-agent-core/trail"
 )
 
@@ -184,11 +183,7 @@ func (s *CoreServer) StartOwnerControlAsk(owner, conversation, kind, words, part
 	if err != nil {
 		return OwnerControlAsk{}, err
 	}
-	sig, err := login.SignAsk(unsigned, seed)
-	if err != nil {
-		return OwnerControlAsk{}, err
-	}
-	signed, err := injectSig(unsigned, sig)
+	signed, err := signAsk(unsigned, seed)
 	if err != nil {
 		return OwnerControlAsk{}, err
 	}
@@ -231,14 +226,7 @@ func (s *CoreServer) startOwnerControlAskFor(r *http.Request, owner, conversatio
 		}
 		owner = named
 	}
-	publicURL := ""
-	if s.EndpointService != nil {
-		publicURL = s.EndpointService.CurrentURL()
-	}
-	if publicURL == "" {
-		publicURL = s.getPublicURL(r)
-	}
-	return s.StartOwnerControlAsk(owner, conversation, kind, words, parties, strings.TrimRight(publicURL, "/"))
+	return s.StartOwnerControlAsk(owner, conversation, kind, words, parties, s.whereAnOwnersDeviceAnswers(r))
 }
 
 // orNone is what shownAudience is given for an empty description, which is

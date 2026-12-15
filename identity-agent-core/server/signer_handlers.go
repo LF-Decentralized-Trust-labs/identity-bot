@@ -14,7 +14,6 @@ import (
 	"identity-agent-core/backup"
 	"identity-agent-core/devicekind"
 	"identity-agent-core/enrolsecret"
-	"identity-agent-core/login"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -53,10 +52,7 @@ func (s *CoreServer) HandleCreateSignerInvite(w http.ResponseWriter, r *http.Req
 }
 
 func (s *CoreServer) handleCreateSignerInvite(w http.ResponseWriter, r *http.Request) {
-	publicURL := s.EndpointService.CurrentURL()
-	if publicURL == "" {
-		publicURL = s.getPublicURL(r)
-	}
+	publicURL := s.whereAnOwnersDeviceAnswers(r)
 	// Mintable BEFORE the identity exists, which is the point.
 	//
 	// This used to refuse until the identity had been created, so the founding
@@ -164,13 +160,11 @@ func (s *CoreServer) mintSignerAsk(orgName, orgAID, orgOOBI, inviteToken, ceremo
 		"org_logo":     orgLogo,
 		"ceremony_id":  ceremonyID,
 	})
-	sig, serr := login.SignAsk(ask, seed)
+	signed, serr := signAsk(ask, seed)
 	if serr != nil {
 		return "", fmt.Errorf("sign ask: %w", serr)
 	}
-	if signed, ierr := injectSig(ask, sig); ierr == nil {
-		ask = signed
-	}
+	ask = signed
 
 	tb := make([]byte, 16)
 	if _, rerr := rand.Read(tb); rerr != nil {
