@@ -1,0 +1,328 @@
+package server
+
+// Owner consent, the answering half: the owner's device posts its signature
+// over an Ask of action 10, and this Identity Agent checks it is the owner's
+// key over this Ask, then runs the frozen request once.
+//
+// The callback is open, as action 9's is: anybody who saw the code can post
+// here. So an answer that does not hold changes nothing: the Ask stays
+// waiting, the refusal is kept for whoever reads how it stands, and nothing
+// runs. The string the signature is checked over is built here, from this
+// Identity Agent's own identifier and the request it stored; of the answer,
+// only the timestamp goes into it.
+
+import (
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"identity-agent-core/internal/boundedread"
+	"identity-agent-core/internal/jsonreply"
+	"identity-agent-core/login"
+)
+
+// maxConsentReason bounds the handler's reason kept with an Ask that was not
+// carried out.
+const maxConsentReason = 300
+
+// consentRefusal is an answer that does not hold: the status and the plain
+// reason, kept on the Ask for the status read.
+type consentRefusal struct {
+	status int
+	reason string
+}
+
+func (e *consentRefusal) Error() string { return e.reason }
+
+func consentRefused(status int, format string, a ...any) *consentRefusal {
+	return &consentRefusal{status: status, reason: fmt.Sprintf(format, a...)}
+}
+
+// handleOwnerConsentCallback is POST /api/owner-consents/callback?session=.
+func (s *CoreServer) handleOwnerConsentCallback(w http.ResponseWriter, r *http.Request) {
+	body, err := boundedread.All(r.Body, boundedread.Document)
+	if err != nil {
+		http.Error(w, "bad json", boundedread.Status(err))
+		return
+	}
+	var in ownerConsentAnswer
+	if err := json.Unmarshal(body, &in); err != nil {
+		http.Error(w, "bad json", http.StatusBadRequest)
+		return
+	}
+	token := r.URL.Query().Get("session")
+
+	rec, proof, refusal := s.checkOwnerConsentAnswer(token, in)
+	if refusal != nil {
+		if rec != nil && refusal.status != http.StatusNotFound {
+			s.noteConsentRefusal(rec.ID, refusal.reason)
+		}
+		log.Printf("[owner-consent] an answer was not accepted: %s", refusal.reason)
+		http.Error(w, refusal.reason, refusal.status)
+		return
+	}
+
+	// Under the Ask's own lock, for the whole of running it: checked again
+	// that it still waits, written as executing with the consent before
+	// anything runs, so a restart part-way through closes it as unknown and
+	// never runs it again.
+	lock := s.ownerConsentRunLock(rec.ID)
+	lock.Lock()
+	defer lock.Unlock()
+	var frozen ownerConsentRecord
+	refusal = nil
+	err = s.withOwnerConsents(func(q *ownerConsentQueue) error {
+		held, ok := q.records[rec.ID]
+		if !ok {
+			refusal = consentRefused(http.StatusNotFound, "this request is no longer kept")
+			return nil
+		}
+		if st, outcome := s.effectiveOutcome(held, time.Now().UTC()); st != ownerConsentPending {
+			refusal = consentRefused(http.StatusConflict, "this request has already been answered or has ended (%s)", orState(outcome, st))
+			return nil
+		}
+		held.State, held.Consent = ownerConsentExecuting, &proof
+		if err := s.saveOwnerConsentsLocked(q); err != nil {
+			held.State, held.Consent = ownerConsentPending, nil
+			return err
+		}
+		frozen = *held
+		frozen.Body = slices.Clone(held.Body)
+		return nil
+	})
+	if err != nil {
+		log.Printf("[owner-consent] could not record that a request is running, so it was not run: %v", err)
+		http.Error(w, "this Identity Agent could not record the approval, so nothing was done", http.StatusServiceUnavailable)
+		return
+	}
+	if refusal != nil {
+		http.Error(w, refusal.reason, refusal.status)
+		return
+	}
+
+	status, out, runErr := runConsented(s, &frozen, proof)
+	outcome, reason := outcomeDone, ""
+	switch {
+	case runErr != nil:
+		outcome, reason = outcomeNotCarriedOut, clipReason(runErr.Error())
+	case status < 200 || status > 299:
+		outcome, reason = outcomeNotCarriedOut, handlersReason(status, out)
+	}
+	if err := s.withOwnerConsents(func(q *ownerConsentQueue) error {
+		held, ok := q.records[rec.ID]
+		if !ok {
+			return errors.New("the request is no longer kept")
+		}
+		held.State, held.Outcome, held.Reason, held.ResultStatus, held.Closed =
+			ownerConsentClosed, outcome, reason, status, time.Now().UTC()
+		return s.saveOwnerConsentsLocked(q)
+	}); err != nil {
+		// What ran, ran. The record stays executing on disk and is closed as
+		// unknown at the next start: it is never run again.
+		log.Printf("[owner-consent] the outcome of a request the owner approved could not be recorded: %v", err)
+	}
+	reply := map[string]interface{}{"outcome": outcome, "status": status}
+	if json.Valid(out) {
+		reply["body"] = json.RawMessage(out)
+	} else if len(out) > 0 {
+		reply["body"] = string(out)
+	}
+	if reason != "" {
+		reply["reason"] = reason
+	}
+	jsonreply.Write(w, http.StatusOK, reply)
+}
+
+// checkOwnerConsentAnswer says why in is not the named owner's consent to the
+// Ask the session names, in the order the checks must be made; and, when it
+// is, gives the Ask and the consent as it will be kept. A refusal
+// changes nothing but the refusal noted.
+func (s *CoreServer) checkOwnerConsentAnswer(token string, in ownerConsentAnswer) (*ownerConsentRecord, ownerConsentProof, *consentRefusal) {
+	var rec *ownerConsentRecord
+	no := func(f *consentRefusal) (*ownerConsentRecord, ownerConsentProof, *consentRefusal) {
+		return rec, ownerConsentProof{}, f
+	}
+	now := time.Now().UTC()
+
+	// 1. A waiting, unexpired Ask, and this Ask's nonce.
+	var state, outcome string
+	if err := s.withOwnerConsents(func(q *ownerConsentQueue) error {
+		for _, held := range q.records {
+			if token != "" && held.Token == token {
+				c := *held
+				rec = &c
+				state, outcome = s.effectiveOutcome(held, now)
+			}
+		}
+		return nil
+	}); err != nil {
+		return no(consentRefused(http.StatusServiceUnavailable, "the requests to the owner cannot be read"))
+	}
+	if rec == nil {
+		return no(consentRefused(http.StatusNotFound, "session not found"))
+	}
+	switch {
+	case outcome == outcomeExpired:
+		return no(consentRefused(http.StatusGone, "this request is no longer open"))
+	case outcome == outcomeVoid:
+		return no(consentRefused(http.StatusGone, "this organisation's keys or owners changed after the owner was asked, so this approval cannot be used; ask again"))
+	case state != ownerConsentPending:
+		return no(consentRefused(http.StatusConflict, "this request has already been answered or has ended (%s)", orState(outcome, state)))
+	}
+	if subtle.ConstantTimeCompare([]byte(in.Nonce), []byte(rec.Nonce)) != 1 {
+		return no(consentRefused(http.StatusUnauthorized, "this answer is not to this request"))
+	}
+
+	// 2. The owner the Ask names, whom the key log names as an owner now, by
+	// a key this Identity Agent can check; and one owner only.
+	if in.Owner == "" || in.Owner != rec.Owner {
+		return no(consentRefused(http.StatusUnauthorized, "this answer is not from the owner this request was for"))
+	}
+	agent := s.thisIdentityAgentsIdentifier()
+	if owners, err := s.ownersOfOwnIdentity(agent); err == nil && len(owners) > 1 {
+		return no(consentRefused(http.StatusConflict, "%s", manyOwnersRefusal))
+	}
+	pub, ok := s.namedOwnersKey(in.Owner)
+	if !ok {
+		return no(consentRefused(http.StatusUnauthorized, "that is not an owner this Identity Agent's key log names, with a key it can check"))
+	}
+
+	// 3. Signed now.
+	signedAt, err := time.Parse(time.RFC3339, in.Timestamp)
+	if err != nil {
+		return no(consentRefused(http.StatusUnauthorized, "the answer's timestamp is not RFC3339"))
+	}
+	if d := now.Sub(signedAt); d > signedRequestWindow || d < -signedRequestWindow {
+		return no(consentRefused(http.StatusUnauthorized, "the answer was not signed within the %s window", signedRequestWindow))
+	}
+
+	// 4. By that key, over this Identity Agent, this request and this Ask.
+	message := canonicalOwnerConsentOver(agent, rec.Method, rec.Path, in.Timestamp, rec.BodyDigest, rec.ID)
+	if in.Signature == "" {
+		return no(consentRefused(http.StatusUnauthorized, "the answer carries no signature"))
+	}
+	if good, err := login.VerifyString(message, in.Signature, pub); err != nil || !good {
+		return no(consentRefused(http.StatusUnauthorized, "the signature is not the owner's over this request"))
+	}
+	pqKey, pqAt, err := s.ownerPostQuantumKey(&OwnerAuthority{AID: in.Owner, PublicKey: base64.RawURLEncoding.EncodeToString(pub)})
+	if err != nil {
+		return no(consentRefused(http.StatusUnauthorized, "whether the owner signs with a second key cannot be told: %v", err))
+	}
+	if pqKey != "" {
+		if err := thePostQuantumSignatureOver(in.SignaturePQ, pqKey, pqAt, message); err != nil {
+			return no(consentRefused(http.StatusUnauthorized, "%v", err))
+		}
+	}
+
+	// 5. The key state the Ask was made under is still this Identity
+	// Agent's newest. Read again here, after the signature: a later one
+	// voids the Ask (a status read says so from now on).
+	if ks, err := s.ownKeyState(); err != nil || ks != rec.KeyState {
+		return no(consentRefused(http.StatusGone, "this organisation's keys or owners changed after the owner was asked, so this approval cannot be used; ask again"))
+	}
+
+	// 6. What the request changes is as it was when the owner was asked.
+	act, ok := s.actFor(rec.Act)
+	if !ok {
+		return no(consentRefused(http.StatusConflict, "this Identity Agent no longer offers this request for the owner's approval"))
+	}
+	if rec.Precondition.State != "" {
+		frozen := FrozenRequest{Method: rec.Method, Path: rec.Path, Body: slices.Clone(rec.Body), Params: s.paramsOf(rec)}
+		state, _, err := act.StateOf(frozen)
+		if err != nil || state != rec.Precondition.State {
+			return no(consentRefused(http.StatusConflict, "this changed since you were asked"))
+		}
+	}
+
+	// 7. Never used before.
+	if rememberSignature(in.Signature, now) {
+		return no(consentRefused(http.StatusConflict, "this approval was already used"))
+	}
+	return rec, ownerConsentProof{Owner: in.Owner, Signed: message, Signature: in.Signature,
+		SignaturePQ: in.SignaturePQ, AskDigest: rec.ID}, nil
+}
+
+// paramsOf is the route's parameters of rec's request, read again from the
+// router as they were when it was frozen.
+func (s *CoreServer) paramsOf(rec *ownerConsentRecord) map[string]string {
+	if s.router == nil {
+		return nil
+	}
+	probe, err := http.NewRequest(rec.Method, "/", nil)
+	if err != nil {
+		return nil
+	}
+	probe.URL.Path = rec.Path
+	_, params := matchedRoute(s.router, probe)
+	return params
+}
+
+// ownerConsentRunLock is the lock one Ask's request runs under.
+func (s *CoreServer) ownerConsentRunLock(id string) *sync.Mutex {
+	q := s.ownerConsents()
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	l, ok := q.running[id]
+	if !ok {
+		l = &sync.Mutex{}
+		q.running[id] = l
+	}
+	return l
+}
+
+// noteConsentRefusal keeps why the latest answer to an Ask was refused, for
+// the status read, without changing how it stands.
+func (s *CoreServer) noteConsentRefusal(id, reason string) {
+	_ = s.withOwnerConsents(func(q *ownerConsentQueue) error {
+		if held, ok := q.records[id]; ok && held.State == ownerConsentPending {
+			held.Reason = "an answer was refused: " + clipReason(reason)
+		}
+		return nil
+	})
+}
+
+// handlersReason is the reason a handler gave for not doing what was asked:
+// its JSON error (and detail), or its text, short.
+func handlersReason(status int, body []byte) string {
+	var said struct {
+		Error   string `json:"error"`
+		Detail  string `json:"detail"`
+		Details string `json:"details"`
+	}
+	why := ""
+	if json.Unmarshal(body, &said) == nil && said.Error != "" {
+		why = said.Error
+		if d := said.Detail + said.Details; d != "" {
+			why += ": " + d
+		}
+	} else {
+		why = strings.TrimSpace(string(body))
+	}
+	if why == "" {
+		why = http.StatusText(status)
+	}
+	return clipReason(fmt.Sprintf("%d %s", status, why))
+}
+
+func clipReason(why string) string {
+	why = strings.Join(strings.Fields(why), " ")
+	if r := []rune(why); len(r) > maxConsentReason {
+		why = string(r[:maxConsentReason-1]) + "…"
+	}
+	return why
+}
+
+func orState(outcome, state string) string {
+	if outcome != "" {
+		return outcome
+	}
+	return state
+}
