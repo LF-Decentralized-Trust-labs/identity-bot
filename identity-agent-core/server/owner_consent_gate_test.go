@@ -199,7 +199,9 @@ func TestAConsentThatDoesNotNameThisRequestRunsNothing(t *testing.T) {
 			other[0] = 7
 			p.Signature, _ = login.SignString(p.Signed, other)
 		},
-		"another owner": func(_ *ownerConsentRecord, p *ownerConsentProof) { p.Owner = "EAnotherOwner0123456789ABCDEFGHIJKLMNOPQRSTU" },
+		"another owner": func(_ *ownerConsentRecord, p *ownerConsentProof) {
+			p.Owner = "EAnotherOwner0123456789ABCDEFGHIJKLMNOPQRSTU"
+		},
 		"an owner's request, not a consent": func(r *ownerConsentRecord, p *ownerConsentProof) {
 			me, _ := s.whoThisIdentityAgentIs()
 			p.Signed = canonicalOwnerRequestOver(me, r.Method, r.Path, time.Now().UTC().Format(time.RFC3339), r.BodyDigest)
