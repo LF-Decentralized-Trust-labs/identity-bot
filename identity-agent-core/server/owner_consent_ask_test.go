@@ -558,6 +558,7 @@ func TestOnlyTheOwnersDeviceExecuteSignsAConsent(t *testing.T) {
 		"owner_consent_ask.go":      true, // the owner's device signs it
 		"owner_consent_callback.go": true, // the organisation checks it
 		"owner_consent_replay.go":   true, // and carries it on the request it runs
+		"api_auth.go":               true, // the gate checks it again on the request it admits
 	}
 	fset := token.NewFileSet()
 	pkgs, err := parser.ParseDir(fset, ".", nil, 0)
