@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"slices"
 	"strings"
@@ -337,10 +338,15 @@ func (ownerConsentAskHandler) Execute(s *CoreServer, ctx AskContext, d ScanDecis
 
 	if !d.Approved {
 		// Told to the organisation as the owner's own request, so it can close
-		// the Ask and say so to whoever asked; best effort, and nothing is
-		// consented to.
-		_ = s.declineOwnerConsent(base, id, c, seed)
-		return map[string]interface{}{"ok": true, "declined": true}, nil
+		// the Ask and say so to whoever asked. Nothing is consented to either
+		// way, so a decline the organisation did not take is still a decline
+		// here; but the person is told it was not passed on, never that it was.
+		if err := s.declineOwnerConsent(base, id, c, seed); err != nil {
+			log.Printf("[owner-consent] a decline was not taken by the organisation: %v", err)
+			return map[string]interface{}{"ok": true, "declined": true, "declined_recorded": false,
+				"reason": ownerConsentDeclineNotTold}, nil
+		}
+		return map[string]interface{}{"ok": true, "declined": true, "declined_recorded": true}, nil
 	}
 
 	// This device's machine-owner identities hold one Ed25519 key in force and
@@ -387,6 +393,11 @@ func (ownerConsentAskHandler) Execute(s *CoreServer, ctx AskContext, d ScanDecis
 	}
 	return map[string]interface{}{"ok": true, "outcome": outcome.Outcome, "status": outcome.Status, "body": body}, nil
 }
+
+// ownerConsentDeclineNotTold is said when the owner declined and the
+// organisation did not take the decline: nothing was approved, and the Ask
+// there waits until it ends.
+const ownerConsentDeclineNotTold = "Declined here. Your organisation has not been told yet, so it still shows the request as waiting until it ends."
 
 // ownerConsentAnswerLost is said when the approval was sent and what the
 // organisation made of it did not come back.

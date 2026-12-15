@@ -49,6 +49,10 @@ type anOwnerConsentWorld struct {
 	// unset.
 	answerStatus int
 	answerBody   string
+	// declineStatus is what the decline route answers, 200 when unset;
+	// declineDropped drops the connection instead of answering.
+	declineStatus  int
+	declineDropped bool
 }
 
 func anOwnerConsentWorldFor(t *testing.T) *anOwnerConsentWorld {
@@ -83,8 +87,18 @@ func anOwnerConsentWorldFor(t *testing.T) *anOwnerConsentWorld {
 	r.Post("/api/owner-consents/{id}/decline", func(rw http.ResponseWriter, req *http.Request) {
 		w.mu.Lock()
 		w.declines = append(w.declines, req)
+		status, dropped := w.declineStatus, w.declineDropped
 		w.mu.Unlock()
-		rw.WriteHeader(http.StatusOK)
+		if dropped {
+			if conn, _, err := rw.(http.Hijacker).Hijack(); err == nil {
+				_ = conn.Close()
+			}
+			return
+		}
+		if status == 0 {
+			status = http.StatusOK
+		}
+		rw.WriteHeader(status)
 	})
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
@@ -335,7 +349,7 @@ func TestADeclineIsTheOwnersOwnSignedRequestAndConsentsToNothing(t *testing.T) {
 	pointer, served := w.serve(t, w.anAsk(t))
 	_, pv, _ := w.decode(t, pointer)
 	code, body := w.execute(t, pointer, pv.AskDigest, false)
-	if code != http.StatusOK || !strings.Contains(body, `"declined":true`) {
+	if code != http.StatusOK || !strings.Contains(body, `"declined":true`) || !strings.Contains(body, `"declined_recorded":true`) {
 		t.Fatalf("the decline was not taken: %d %s", code, body)
 	}
 	if len(w.answers) != 0 {
@@ -608,5 +622,32 @@ func TestOnlyTheOwnersDeviceExecuteSignsAConsent(t *testing.T) {
 	}
 	if signers != 1 {
 		t.Fatalf("expected exactly one place that signs an owner's consent, found %d", signers)
+	}
+}
+
+// A decline the organisation did not take (it answered with an error, or the
+// connection was lost) is still a decline on the device, and the person is
+// told the organisation has not been told, never that it has.
+func TestADeclineTheOrganisationDidNotTakeIsNotSaidToHaveReachedIt(t *testing.T) {
+	for name, fail := range map[string]func(w *anOwnerConsentWorld){
+		"refused":         func(w *anOwnerConsentWorld) { w.declineStatus = http.StatusServiceUnavailable },
+		"connection lost": func(w *anOwnerConsentWorld) { w.declineDropped = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := anOwnerConsentWorldFor(t)
+			fail(w)
+			pointer, _ := w.serve(t, w.anAsk(t))
+			_, pv, _ := w.decode(t, pointer)
+			code, body := w.execute(t, pointer, pv.AskDigest, false)
+			if code != http.StatusOK || !strings.Contains(body, `"declined":true`) {
+				t.Fatalf("the decline was not kept on the device: %d %s", code, body)
+			}
+			if !strings.Contains(body, `"declined_recorded":false`) || !strings.Contains(body, "has not been told") {
+				t.Fatalf("the device says the organisation was told of a decline it did not take: %s", body)
+			}
+			if len(w.answers) != 0 {
+				t.Fatal("a decline sent a consent")
+			}
+		})
 	}
 }
