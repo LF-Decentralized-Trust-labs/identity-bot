@@ -2185,14 +2185,43 @@ var earlierPools = map[string]bool{
 	"relay-public-enrollment": true,
 }
 
-// allocatable refuses a pool of the earlier tree and a pool with no range.
+// onePlacePools are the pools that hold one key at one fixed place, their
+// base, found again by deriving the key there rather than by a counter. The
+// record identity is one: an Identity Agent has one, and it is recognised in
+// the identity's key log by the key at that place after its record is lost.
+// Nothing allocates from such a pool, since the first index allocated would
+// be that place and derive the same key a second time; its key is reached
+// only through ThePlaceOf.
+var onePlacePools = map[string]bool{
+	"record": true,
+}
+
+// ThePlaceOf is the one place in a pool that holds one key (onePlacePools).
+// A pool that allocates is refused, so a caller cannot take a fixed place in
+// a range a counter hands out.
+func ThePlaceOf(namespace string) (int, error) {
+	if !onePlacePools[namespace] {
+		return 0, fmt.Errorf("pairwise pool %q allocates its indexes; it has no one place", namespace)
+	}
+	return PoolBase(namespace)
+}
+
+// allocatable refuses a pool of the earlier tree, a pool that holds one key
+// at a fixed place, and a pool with no range.
 func allocatable(namespace string) error {
 	if earlierPools[namespace] {
 		return fmt.Errorf("%w: %q", ErrPoolOfTheEarlierTree, namespace)
 	}
+	if onePlacePools[namespace] {
+		return fmt.Errorf("%w: %q", ErrOnePlacePool, namespace)
+	}
 	_, err := PoolBase(namespace)
 	return err
 }
+
+// ErrOnePlacePool is that a pool holding one key at a fixed place was asked
+// for an index: any index it handed out would derive a key already in use.
+var ErrOnePlacePool = errors.New("this pool holds one key at a fixed place and hands out no index")
 
 // ErrPoolOfTheEarlierTree is that a pool of the earlier tree was asked for an
 // index. Nothing new is made there.
