@@ -1,0 +1,505 @@
+package server
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+
+	"identity-agent-core/asset"
+	"identity-agent-core/endpoint"
+	"identity-agent-core/iacrypto"
+	"identity-agent-core/login"
+	"identity-agent-core/store"
+
+	"github.com/go-chi/chi/v5"
+	keri "github.com/grapeid/keri-go"
+)
+
+// anInvitingPlace is the one address an inviting Identity Agent is reached
+// at in these tests: it serves the invites kept in asks, key logs, and
+// counts the redeems that reach it.
+type anInvitingPlace struct {
+	*httptest.Server
+	asks    map[string][]byte
+	redeems int
+}
+
+func anInvitingPlaceServing(t *testing.T, logs ...*CoreServer) *anInvitingPlace {
+	t.Helper()
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	place := &anInvitingPlace{asks: map[string][]byte{}}
+	r := chi.NewRouter()
+	r.Get("/public/oobi/{aid}", func(w http.ResponseWriter, req *http.Request) {
+		for _, s := range logs {
+			if id, _ := s.DataStore.GetIdentity(); id != nil && chi.URLParam(req, "aid") == id.AID {
+				s.handleOobiServe(w, req)
+				return
+			}
+		}
+		http.NotFound(w, req)
+	})
+	r.Get("/i/{token}", func(w http.ResponseWriter, req *http.Request) {
+		if ask, ok := place.asks[chi.URLParam(req, "token")]; ok {
+			_, _ = w.Write(ask)
+			return
+		}
+		http.NotFound(w, req)
+	})
+	redeem := func(w http.ResponseWriter, _ *http.Request) { place.redeems++ }
+	r.Post("/api/employees/invites/{token}/redeem", redeem)
+	r.Post("/api/signer/invites/{token}/redeem", redeem)
+	place.Server = httptest.NewServer(r)
+	t.Cleanup(place.Close)
+	return place
+}
+
+// serves keeps ask at the place and answers the link a person scans for it.
+func (p *anInvitingPlace) serves(token string, ask []byte) string {
+	p.asks[token] = ask
+	return p.URL + "/i/" + token
+}
+
+// aPersonsDeviceThatReads is a person's Identity Agent that reads key logs at
+// place, as one whose owner has recorded somebody there does.
+func aPersonsDeviceThatReads(t *testing.T, place *anInvitingPlace) *CoreServer {
+	t.Helper()
+	scanner := adoptingOwnerFrom(t, bytes.Repeat([]byte{0x44}, 64))
+	if err := scanner.initLoginHandler(); err != nil {
+		t.Skipf("login engine unavailable: %v", err)
+	}
+	if err := scanner.DataStore.SaveContact(store.ContactRecord{AID: "EAnotherPersonAtThatHost",
+		OobiURL: place.URL + "/public/oobi/EAnotherPersonAtThatHost", Status: "accepted",
+		ContactSource: "owner_added", ContactCategory: "general"}); err != nil {
+		t.Fatal(err)
+	}
+	return scanner
+}
+
+func scanAt(path string, body map[string]any, h http.HandlerFunc) *httptest.ResponseRecorder {
+	raw, _ := json.Marshal(body)
+	rec := httptest.NewRecorder()
+	h(rec, httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw)))
+	return rec
+}
+
+// Through the scan routes: an invite to be employed by, or to own, an
+// organisation is shown and acted on only where the organisation it names
+// signed it. One signed by another identifier's key, however validly, is
+// refused before the person sees it, and approving it sends nothing and keeps
+// nothing; so is one that gives the signer's address twice, once for each
+// reader.
+func TestAnInviteIsShownOnlyWhereTheOrganisationItNamesSignedIt(t *testing.T) {
+	org, _ := foundedWith(t, agentWithDerivedIdentity(t), nil, 0)
+	another, _ := foundedWith(t, agentWithIdentityDerivedFrom(t, bytes.Repeat([]byte{0x51}, 64)), nil, 0)
+	place := anInvitingPlaceServing(t, org, another)
+	orgID, _ := org.DataStore.GetIdentity()
+	anotherID, _ := another.DataStore.GetIdentity()
+	orgOOBI := place.URL + "/public/oobi/" + orgID.AID
+	anotherOOBI := place.URL + "/public/oobi/" + anotherID.AID
+	anotherSeed, err := another.identitySigningSeed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	invite := func(action int) map[string]interface{} {
+		return map[string]interface{}{"v": "ASK1", "t": action, "org_name": "The Organisation",
+			"org_aid": orgID.AID, "org_oobi": orgOOBI, "site_aid": orgID.AID, "site_oobi": orgOOBI,
+			"role": "Engineer", "invite_token": "tok"}
+	}
+	signedByAnother := func(fields map[string]interface{}) []byte {
+		unsigned, _ := json.Marshal(fields)
+		sig, err := login.SignAsk(unsigned, anotherSeed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := injectSig(unsigned, sig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	scanner := aPersonsDeviceThatReads(t, place)
+	identitiesBefore := ownerIdentitiesOn(t, scanner)
+
+	for name, action := range map[string]int{"an invite to be employed": 3, "an invite to own": 4} {
+		// Signed, validly, by an identifier that is not the organisation named.
+		fields := invite(action)
+		fields["signer_oobi"] = anotherOOBI
+		refused := map[string][]byte{"signed by another identifier": signedByAnother(fields)}
+
+		// The same, giving the signer's address a second time in capitals, as
+		// the organisation's, after the first: signed over both.
+		fields["SIGNER_OOBI"] = orgOOBI
+		both := signedByAnother(fields)
+		var kept map[string]json.RawMessage
+		_ = json.Unmarshal(both, &kept)
+		second := kept["SIGNER_OOBI"]
+		delete(kept, "SIGNER_OOBI")
+		first, _ := json.Marshal(kept)
+		refused["giving the signer's address twice"] = append(append(first[:len(first)-1], `,"SIGNER_OOBI":`...), append(second, '}')...)
+
+		for how, ask := range refused {
+			link := place.serves("refused", ask)
+			if rec := scanAt("/api/scan/decode", map[string]any{"url": link}, scanner.handleScanDecode); rec.Code == http.StatusOK {
+				t.Errorf("%s, %s, was shown: %s", name, how, rec.Body.String())
+			}
+			if rec := scanAt("/api/scan/execute", map[string]any{"url": link, "approved": true,
+				"ask_digest": askDigest(ask)}, scanner.handleScanExecute); rec.Code == http.StatusOK {
+				t.Errorf("%s, %s, was acted on: %s", name, how, rec.Body.String())
+			}
+		}
+
+		// Signed by the organisation named, with the key in force in its log,
+		// and served where the organisation is.
+		own, err := org.signAnInviteAsThisOrganisation(invite(action), orgOOBI)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := scanAt("/api/scan/decode", map[string]any{"url": place.serves("own", own)}, scanner.handleScanDecode)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), orgID.AID) {
+			t.Errorf("%s signed by the organisation it names was not shown: %d %s", name, rec.Code, rec.Body.String())
+		}
+		// The organisation's own invite, copied to another place, is refused:
+		// what the person agrees to send would go there.
+		if rec := scanAt("/api/scan/decode", map[string]any{"url": serveAsk(t, own)}, scanner.handleScanDecode); rec.Code == http.StatusOK {
+			t.Errorf("%s served from another place than its organisation's was shown: %s", name, rec.Body.String())
+		}
+	}
+	if place.redeems != 0 {
+		t.Errorf("%d redeems were sent for invites the organisation never signed", place.redeems)
+	}
+	if c, _ := scanner.DataStore.GetContact(orgID.AID); c != nil {
+		t.Errorf("a refused invite kept the organisation as a contact: %+v", c)
+	}
+	if ownerIdentitiesOn(t, scanner) != identitiesBefore {
+		t.Error("a refused invite made an identity")
+	}
+
+	// The employment invite the organisation signed is acted on: the redeem
+	// reaches the place the organisation is.
+	own, err := org.signAnInviteAsThisOrganisation(invite(3), orgOOBI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := scanAt("/api/scan/execute", map[string]any{"url": place.serves("own", own), "approved": true,
+		"ask_digest": askDigest(own)}, scanner.handleScanExecute)
+	if rec.Code != http.StatusOK || place.redeems != 1 {
+		t.Fatalf("the organisation's own invite was not acted on: %d %s (%d redeems)", rec.Code, rec.Body.String(), place.redeems)
+	}
+}
+
+// What an organisation mints is what a person's device shows: an invite made
+// by the route that invites an employee, and one made for an owner, is signed
+// as the organisation and read by the scan route. An organisation with no
+// identity invites no employee, and keeps no invite for the try.
+func TestAnOrganisationMintsInvitesAPersonsDeviceShows(t *testing.T) {
+	org, portal := foundedWith(t, agentWithDerivedIdentity(t), nil, 0)
+	place := anInvitingPlaceServing(t, org)
+	u, _ := url.Parse(place.URL)
+	port, _ := strconv.Atoi(u.Port())
+	org.EndpointService = endpoint.New(nil, port)
+	org.EndpointService.SetOverrideURL(place.URL)
+	ah, err := asset.NewHandler(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ah.Store.UpsertAsset(*portal); err != nil {
+		t.Fatal(err)
+	}
+	org.assetHandler = ah
+	orgID, _ := org.DataStore.GetIdentity()
+	orgOOBI := place.URL + "/public/oobi/" + orgID.AID
+	scanner := aPersonsDeviceThatReads(t, place)
+
+	rec := httptest.NewRecorder()
+	org.handleCreateEmployeeInvite(rec, httptest.NewRequest(http.MethodPost, "/api/employees/invites",
+		strings.NewReader(`{"role":"Engineer","label":"x","max_uses":1,"asset_id":"`+portal.ID+`"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("the organisation could not invite an employee: %d %s", rec.Code, rec.Body.String())
+	}
+	var minted struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &minted)
+	ownerToken, err := org.mintSignerAsk("The Organisation", orgID.AID, orgOOBI, "tok", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, token := range map[string]string{"an employee": minted.Token, "an owner": ownerToken} {
+		mintedAsks.Lock()
+		ask := mintedAsks.m[token]
+		mintedAsks.Unlock()
+		if got := jsonStringField(ask, "signer_oobi"); got != orgOOBI {
+			t.Errorf("the invite for %s names %q as its signer, not the organisation's own address", name, got)
+		}
+		shown := scanAt("/api/scan/decode", map[string]any{"url": place.serves(token, ask)}, scanner.handleScanDecode)
+		if shown.Code != http.StatusOK || !strings.Contains(shown.Body.String(), orgID.AID) {
+			t.Errorf("the invite the organisation minted for %s was not shown: %d %s", name, shown.Code, shown.Body.String())
+		}
+	}
+
+	// With no identity there is nothing to sign as.
+	none := aDeskWithNoIdentity(t)
+	nah := none.assetHandler
+	if err := nah.Store.UpsertAsset(*portal); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	none.handleCreateEmployeeInvite(rec, httptest.NewRequest(http.MethodPost, "/api/employees/invites",
+		strings.NewReader(`{"role":"Engineer","label":"x","max_uses":1,"asset_id":"`+portal.ID+`"}`)))
+	if rec.Code != http.StatusConflict || len(nah.Store.ListEmployeeInvites()) != 0 {
+		t.Fatalf("an organisation with no identity answered %d and kept %d invites: %s",
+			rec.Code, len(nah.Store.ListEmployeeInvites()), rec.Body.String())
+	}
+}
+
+// An Ask reads one way: one that gives a key twice, or in two cases, at any
+// depth, is refused before anything reads it, and an ordinary one is not.
+func TestAnAskThatGivesAKeyTwiceIsRefused(t *testing.T) {
+	for name, ask := range map[string]string{
+		"the same key twice":        `{"v":"ASK1","t":2,"signer_oobi":"a","signer_oobi":"b"}`,
+		"a key in two cases":        `{"v":"ASK1","t":2,"signer_oobi":"a","Signer_OOBI":"b"}`,
+		"a key with a long s":       "{\"v\":\"ASK1\",\"t\":2,\"signer_oobi\":\"a\",\"\u017figner_oobi\":\"b\"}",
+		"a key with a Kelvin sign":  "{\"v\":\"ASK1\",\"t\":2,\"invite_token\":\"a\",\"invite_to\u212aen\":\"b\"}",
+		"inside an object":          `{"v":"ASK1","t":2,"x":{"k":1,"K":2}}`,
+		"inside a list":             `{"v":"ASK1","t":2,"x":[{"k":1,"k":2}]}`,
+		"a second document after":   `{"v":"ASK1","t":2}{"t":3}`,
+		"something that is not one": `{"v":"ASK1","t":2`,
+	} {
+		if err := anAskReadsOneWay([]byte(ask)); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+	if err := anAskReadsOneWay([]byte(`{"v":"ASK1","t":2,"x":[{"k":1},{"k":2}],"y":{"k":1}}`)); err != nil {
+		t.Errorf("an Ask that gives each key once was refused: %v", err)
+	}
+	s := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: t.TempDir()}
+	err := s.verifyAskSignature([]byte(`{"v":"ASK1","t":1,"T":3}`))
+	if err == nil {
+		t.Error("the base layer took an Ask that names its action twice")
+	}
+}
+
+// An invite that names one organisation to agree to and another whose key log
+// is read is refused, whoever signed it; and the same identifier at another
+// address is another signer.
+func TestAnInviteNamesOneOrganisationAtOneAddress(t *testing.T) {
+	p := signerPayload{OrgAID: "EORG", SiteAID: "EORG", InviteToken: "tok"}.asItsOrganisationSignsAt("https://org.example")
+	if err := p.namesOneOrganisation(); err != nil {
+		t.Fatalf("an invite naming one organisation was refused: %v", err)
+	}
+	if err := theOrganisationSignedIt(p.OrgAID, p.OrgOOBI, p.SignerOOBI); err != nil {
+		t.Fatalf("an invite the organisation signed was refused: %v", err)
+	}
+	two := p
+	two.SiteAID, two.SiteOOBI = "EOTHER", "https://org.example/public/oobi/EOTHER"
+	if err := two.namesOneOrganisation(); err == nil {
+		t.Fatal("an invite naming two organisations was taken")
+	}
+	if err := theOrganisationSignedIt(p.OrgAID, p.OrgOOBI, "https://elsewhere.example/public/oobi/EORG"); err == nil {
+		t.Fatal("an invite signed at another address was taken")
+	}
+	if err := theOrganisationSignedIt("", "", ""); err == nil {
+		t.Fatal("an invite to be employed that names no organisation was taken")
+	}
+	// Under the very address it was served at, path included.
+	for base, taken := range map[string]bool{
+		"https://org.example":         true,
+		"https://org.example/":        true,
+		"https://org.example/a":       false,
+		"https://org.example.evil":    false,
+		"https://elsewhere.example":   false,
+		"http://org.example":          false,
+		"":                            false,
+		"https://org.example/public/": true,
+	} {
+		if err := theRedeemGoesWhereTheOrganisationIs(base, p.OrgOOBI); (err == nil) != taken {
+			t.Errorf("an invite served at %q for an organisation at %s: taken %v, want %v", base, p.OrgOOBI, err == nil, taken)
+		}
+	}
+}
+
+// An invite to own that the organisation it names did not sign is answered
+// only by a device holding an owner identity that organisation's key log
+// names: a person it would bring in is refused, and nothing is sent or made.
+func TestAnInviteTheOrganisationDidNotSignIsAnsweredOnlyByAnOwnerItsLogNames(t *testing.T) {
+	body := map[string]string{}
+	inviter := captureRedeem(t, &body)
+	defer inviter.Close()
+	device := adoptingOwner(t)
+	if err := device.initLoginHandler(); err != nil {
+		t.Skipf("login engine unavailable: %v", err)
+	}
+	// The organisation's log, verified, names no owner identity of this device.
+	standInForTheOrganisationsLog(t, device)
+	p := signerPayload{OrgName: "Test Organisation", OrgAID: "EORG", SiteAID: "EORG", InviteToken: "tok"}.asItsOrganisationSignsAt(inviter.URL)
+	p.SignerOOBI = inviter.URL + "/public/oobi/ESOMEBODYELSE"
+	ask, _ := json.Marshal(p)
+	before := ownerIdentitiesOn(t, device)
+	if _, err := (addSignerAsk{}).Preview(device, AskContext{Base: inviter.URL, Token: "tok", AskBytes: ask, T: 4}); err == nil {
+		t.Fatal("an invite the organisation did not sign was shown to a person its log does not name")
+	}
+	if _, err := (addSignerAsk{}).Execute(device, AskContext{Base: inviter.URL, Token: "tok", AskBytes: ask, T: 4},
+		ScanDecision{Approved: true}); err == nil {
+		t.Fatal("an invite the organisation did not sign was answered by a person its log does not name")
+	}
+	if len(body) != 0 || ownerIdentitiesOn(t, device) != before {
+		t.Fatalf("a refused invite sent a redeem or made an identity: %v", body)
+	}
+
+	// The same invite, where the organisation's log names an owner identity
+	// this device holds, is shown.
+	owner, _, err := device.mintAnIdentityToClaimAMachineWith(machineKindOrganisation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	device.organisationsEvents = func(string, string) ([]*keri.Event, error) {
+		return []*keri.Event{aFoundingNaming(t, owner)}, nil
+	}
+	shown, err := (addSignerAsk{}).Preview(device, AskContext{Base: inviter.URL, Token: "tok", AskBytes: ask, T: 4})
+	if err != nil {
+		t.Fatalf("an owner the organisation's log names was not shown its invite: %v", err)
+	}
+	// And is told the organisation's own key did not ask.
+	told := false
+	for _, d := range shown.Details {
+		told = told || d.Label == "Who is asking"
+	}
+	if !told {
+		t.Error("the owner was not told that the organisation itself did not ask")
+	}
+}
+
+// The log an owner is named in is the log acted on: where the organisation's
+// log names this device's owner identity when the invite is checked and no
+// longer when it is used, nothing is agreed to, made or sent.
+func TestAnOwnerIsNamedInTheVeryLogThatIsActedOn(t *testing.T) {
+	body := map[string]string{}
+	inviter := captureRedeem(t, &body)
+	defer inviter.Close()
+	device := adoptingOwner(t)
+	if err := device.initLoginHandler(); err != nil {
+		t.Skipf("login engine unavailable: %v", err)
+	}
+	standInForTheOrganisationsLog(t, device)
+	namesNobody := device.organisationsEvents
+	owner, _, err := device.mintAnIdentityToClaimAMachineWith(machineKindOrganisation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads := 0
+	device.organisationsEvents = func(aid, oobi string) ([]*keri.Event, error) {
+		if reads++; reads == 1 {
+			return []*keri.Event{aFoundingNaming(t, owner)}, nil
+		}
+		return namesNobody(aid, oobi)
+	}
+	p := signerPayload{OrgName: "Test Organisation", OrgAID: "EORG", SiteAID: "EORG", InviteToken: "tok"}.asItsOrganisationSignsAt(inviter.URL)
+	p.SignerOOBI = inviter.URL + "/public/oobi/ESOMEBODYELSE"
+	ask, _ := json.Marshal(p)
+	before := ownerIdentitiesOn(t, device)
+	if _, err := (addSignerAsk{}).Execute(device, AskContext{Base: inviter.URL, Token: "tok", AskBytes: ask, T: 4},
+		ScanDecision{Approved: true}); err == nil {
+		t.Fatal("an invite was answered from a log that no longer names this device's owner identity")
+	}
+	if reads < 2 || len(body) != 0 || ownerIdentitiesOn(t, device) != before {
+		t.Fatalf("after %d reads of the log, a redeem was sent or an identity made: %v", reads, body)
+	}
+}
+
+// aFoundingNaming is an organisation's founding event that names owner as its
+// owner.
+func aFoundingNaming(t *testing.T, owner string) *keri.Event {
+	t.Helper()
+	seal, err := ownerAnchorSeal(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(seedOf(150)).Public().(ed25519.PublicKey))
+	next, _ := keri.NextDigest(iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(seedOf(151)).Public().(ed25519.PublicKey)))
+	raw, err := keri.BuildInception(keri.InceptionInput{Keys: []string{pub}, NextDigests: []string{next},
+		Isith: json.RawMessage(`"1"`), Nsith: json.RawMessage(`"1"`), Data: []json.RawMessage{seal}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, err := keri.ParseEvent(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ev
+}
+
+// theAddressNothingAnswersAt is where a test's invite is served and its
+// organisation is, for a test that reads the organisation's log from a
+// stand-in; anOrganisationsAddressForATest is aid's key log there.
+const theAddressNothingAnswersAt = "http://127.0.0.1:1"
+
+func anOrganisationsAddressForATest(aid string) string {
+	return theAddressNothingAnswersAt + "/public/oobi/" + aid
+}
+
+// asItsOrganisationSignsAt is the invite as its organisation, reached at
+// base, mints it: naming one organisation at one address under base, which is
+// the signer's.
+func (p signerPayload) asItsOrganisationSignsAt(base string) signerPayload {
+	if p.OrgAID == "" {
+		p.OrgAID = p.SiteAID
+	}
+	if p.OrgOOBI == "" {
+		p.OrgOOBI = p.SiteOOBI
+	}
+	if p.OrgOOBI == "" {
+		p.OrgOOBI = base + "/public/oobi/" + p.OrgAID
+	}
+	p.SiteAID, p.SiteOOBI, p.SignerOOBI = p.OrgAID, p.OrgOOBI, p.OrgOOBI
+	return p
+}
+
+// Through the redeem route: an agreement to own an organisation is taken only
+// at the invite it names. The agreement a person signed at one invite, sent
+// with a redeem of another that is itself correctly signed, is refused and
+// nothing is sealed; so is one that names another organisation.
+func TestAnAgreementToOwnIsTakenOnlyAtTheInviteItNames(t *testing.T) {
+	owner := aPairwiseIdentityFrom(t, 61)
+	s, r := anOrganisationAnchoring(t, owner.aid, "tok-a", "tok-b")
+	sign := func(text []byte) string {
+		sig, err := login.SignString(string(text), owner.seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sig
+	}
+	redeemSigned := func(token string, vouch []byte, vouchSig string) map[string]interface{} {
+		return signedRedeem(t, SignerAcceptance{
+			InviteToken: token, PairwiseAID: owner.aid, PublicKey: owner.key, OwnerKeys: testOwnerKeys(),
+			Name: "Sam Founder", VouchSig: vouchSig, VouchPayload: string(vouch), OwnerKEL: owner.kel,
+		}, sign)
+	}
+	redeemWith := func(token string, vouch []byte) map[string]interface{} {
+		return redeemSigned(token, vouch, sign(vouch))
+	}
+	atA := ownershipVouchText(owner.aid, "EORG", "tok-a", "Sam Founder")
+	if rec := redeemAt(t, r, "tok-b", redeemWith("tok-b", atA)); rec.Code != http.StatusForbidden {
+		t.Fatalf("an agreement made at one invite was taken at another: %d %s", rec.Code, rec.Body)
+	}
+	elsewhere := ownershipVouchText(owner.aid, "EANOTHERORG", "tok-b", "Sam Founder")
+	if rec := redeemAt(t, r, "tok-b", redeemWith("tok-b", elsewhere)); rec.Code != http.StatusForbidden {
+		t.Fatalf("an agreement to own another organisation was taken: %d %s", rec.Code, rec.Body)
+	}
+	unsigned := redeemSigned("tok-b", ownershipVouchText(owner.aid, "EORG", "tok-b", "Sam Founder"), sign([]byte("something else")))
+	if rec := redeemAt(t, r, "tok-b", unsigned); rec.Code != http.StatusForbidden {
+		t.Fatalf("an agreement its identity did not sign was taken: %d %s", rec.Code, rec.Body)
+	}
+	nothingWasSealed(t, s)
+	// The refused redeems spent nothing: the invite is still redeemable by
+	// the agreement that names it.
+	atB := ownershipVouchText(owner.aid, "EORG", "tok-b", "Sam Founder")
+	if rec := redeemAt(t, r, "tok-b", redeemWith("tok-b", atB)); rec.Code != http.StatusOK {
+		t.Fatalf("the agreement that names this invite was refused: %d %s", rec.Code, rec.Body)
+	}
+}

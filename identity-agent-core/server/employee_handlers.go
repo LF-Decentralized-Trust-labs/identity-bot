@@ -10,7 +10,6 @@ import (
 
 	"identity-agent-core/asset"
 	"identity-agent-core/enrolsecret"
-	"identity-agent-core/login"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -72,6 +71,40 @@ func (s *CoreServer) handleCreateEmployeeInvite(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	// Org identity for the Ask payload (a known public entity — no unlinkability need).
+	orgAID, orgOOBI, orgName := "", "", ""
+	if id, _ := s.DataStore.GetIdentity(); id != nil {
+		orgAID = id.AID
+		orgOOBI = fmt.Sprintf("%s/public/oobi/%s", publicURL, id.AID)
+	}
+	if prof, _ := s.DataStore.GetProfile(); prof != nil {
+		orgName = prof.FullName
+	}
+
+	// A machine with no root seed answers that first, as every route that
+	// needs the seed does.
+	held, serr := storedRootSeed(s.DataDir)
+	zero(held)
+	if refuseIfRootSeedRefused(w, serr) {
+		return
+	}
+	// One with no identity yet has nothing to sign an invite as, and employs
+	// nobody: refused before an invite is kept.
+	if orgAID == "" {
+		http.Error(w, "this organization has no identity yet, so it cannot sign an invite", http.StatusConflict)
+		return
+	}
+	// Nor does one whose Identity Agent cannot sign with its key in force.
+	if seed, kerr := s.identitySigningSeed(); kerr != nil {
+		if refuseIfRootSeedRefused(w, kerr) {
+			return
+		}
+		http.Error(w, fmt.Errorf("%w: %w", errThisOrganisationSignsNoInvite, kerr).Error(), http.StatusConflict)
+		return
+	} else {
+		zero(seed)
+	}
+
 	inv := asset.EmployeeInvite{
 		Token:    genInviteToken(),
 		Role:     body.Role,
@@ -86,27 +119,9 @@ func (s *CoreServer) handleCreateEmployeeInvite(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	// Org identity for the Ask payload (a known public entity — no unlinkability need).
-	orgAID, orgOOBI, orgName := "", "", ""
-	if id, _ := s.DataStore.GetIdentity(); id != nil {
-		orgAID = id.AID
-		orgOOBI = fmt.Sprintf("%s/public/oobi/%s", publicURL, id.AID)
-	}
-	if prof, _ := s.DataStore.GetProfile(); prof != nil {
-		orgName = prof.FullName
-	}
-
-	// Sign the Ask with a minted pairwise (base-layer signature the accepter verifies).
-	pwAID, pwOOBI, seed, err := s.mintPairwise("addemployee")
-	if err != nil {
-		if refuseIfRootSeedRefused(w, err) {
-			return
-		}
-		http.Error(w, "mint signer: "+err.Error(), http.StatusInternalServerError)
-		return
-	}
-	_ = pwAID
-	ask, _ := json.Marshal(map[string]interface{}{
+	// The organisation signs its own invite, with the key in force in its key
+	// log (an_invite_is_signed_by_the_organisation_it_names.go).
+	ask, serr := s.signAnInviteAsThisOrganisation(map[string]interface{}{
 		"v":            "ASK1",
 		"t":            3,
 		"org_name":     orgName,
@@ -116,15 +131,13 @@ func (s *CoreServer) handleCreateEmployeeInvite(w http.ResponseWriter, r *http.R
 		"site_oobi":    siteOOBI,
 		"role":         body.Role,
 		"invite_token": inv.Token,
-		"signer_oobi":  pwOOBI,
-	})
-	sig, serr := login.SignAsk(ask, seed)
+	}, orgOOBI)
 	if serr != nil {
-		http.Error(w, "sign ask: "+serr.Error(), http.StatusInternalServerError)
+		if refuseIfRootSeedRefused(w, serr) {
+			return
+		}
+		http.Error(w, serr.Error(), http.StatusInternalServerError)
 		return
-	}
-	if signed, ierr := injectSig(ask, sig); ierr == nil {
-		ask = signed
 	}
 	tb := make([]byte, 16)
 	_, _ = rand.Read(tb)

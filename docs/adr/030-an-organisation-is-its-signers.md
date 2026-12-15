@@ -6,6 +6,7 @@
 **Amended:** 2026-12-03 — an owner holds a key of its own (see Amendment 2)
 **Amended:** 2026-12-06 — an invite to found an organisation that has no identity yet is redeemed as the identity its black box is issued to (see Amendment 3)
 **Amended:** 2026-12-07 — an owner key is made for the owner identity the organisation's log names, at the claim for a founding and at the redeem for a ceremony, and an owner agrees and signs as that owner identity (see Amendment 5)
+**Amended:** 2026-12-13 — an invite is signed by the organisation it names, and an agreement to own names its invite (see Amendment 6)
 
 > **Read ADR-032 first.** This ADR is right that an organisation must answer to
 > people, and its account of why an unowned organisation is a defect still
@@ -426,3 +427,95 @@ names (ADR-087 Amendment 6, rule 6).
   organisation is founded only by the exchange (ADR-087 Amendment 6, rule 11).
 - *An invite minted after the organisation has an identity is redeemed as the person's identifier
   with the organisation:* closed. It is redeemed as the owner identity above.
+
+## Amendment 6 (2026-12-13): an invite is signed by the organisation it names
+
+**Status:** Accepted. **Amends:** the `sign_org` vouch of the Decision and of Amendment 5, and how
+an invite to be employed (`add_employee`) or to own (`sign_org`) is authenticated.
+**Relates to:** ADR-087 Amendment 6 (an organisation's key log lists its machine's key).
+
+### What changes
+
+Two parties meet at an invite to an organisation that exists: the organisation asking and the
+person answering. Amendments 1, 2 and 5 have the person prove their half. This amendment has the
+organisation prove its own, and has the person's agreement name the invite it answers.
+
+### The organisation signs its own invite
+
+An invite that names an organisation is signed by that organisation, with the key in force in its
+own key log that its Identity Agent holds (ADR-087 Amendment 6). `signer_oobi` is the
+organisation's own address, equal to `org_oobi` byte for byte, and the identifier it names is
+`org_aid`. The base layer checks `sig` against the key the log served at `signer_oobi` establishes,
+as for any Ask.
+
+The person's Identity Agent refuses, before anything is shown and again before it acts:
+
+- an `add_employee` invite that names no organisation, or whose `signer_oobi` is not its
+  `org_oobi`, or whose signer is not its `org_aid`;
+- a `sign_org` invite that names an organisation and gives no `org_aid` or `org_oobi`, or whose
+  `site_aid` and `site_oobi` are not its `org_aid` and `org_oobi`;
+- a `sign_org` invite the organisation it names did not sign, unless the next section allows it;
+- either invite, served from anywhere but under the address it gives as `org_oobi`. The redeem is
+  sent to where the invite was served, and an inviting core serves its invites and its key log
+  from the one address it is reached at, so an invite copied to another place takes nothing there.
+
+An Ask reads one way. The base layer refuses, for every action, an Ask in which an object gives a
+key twice or gives two keys that differ only in case: its readers would otherwise not agree on
+which was meant, and what an action acts on is what the signature was checked over.
+
+The person's identifier for an employer is made for the organisation that signed, never for the
+site the invite names. An organisation with no identity mints no `add_employee` invite.
+
+An invitation to found (Amendment 3) names no organisation and has none to sign it. It is signed,
+as before, by an identifier made for that one use, and stays the inviter's word, which the person
+is told.
+
+### An invite to an owner the organisation's log already names
+
+An organisation whose machine is lost, or is being restored, has no key to sign an invite with:
+its owners are asked by the machine that would replace it, which holds none of the organisation's
+keys (ADR-087 Amendment 6). Such an invite is signed by an identifier made for that one use, and
+the relationship is proved from the other side: the person's Identity Agent verifies the named
+organisation's key log and answers only where that log names, as an owner, an owner identity the
+device holds. It makes no identity for the organisation and brings nobody in on such an invite,
+and the consent screen says the organisation itself did not ask. The owner's device then signs a
+rotation that names a new machine key only where somebody with standing proposed that key
+(ADR-087 Amendment 6, refused otherwise as `machine_key_not_proposed`). A person the log does not
+name is refused, so a person is brought in only by an invite the organisation signed.
+
+The inviting core signs as the organisation whenever it is that organisation and holds the key in
+force, and otherwise as above.
+
+### The agreement to own names its invite
+
+The vouch a person signs at an invite to own an organisation that exists is the exact bytes of
+this JSON object, with keys in this order and no spaces:
+
+```
+{"action":"sign_org","invite":"…","name":"…","org_aid":"…","signer_aid":"…","v":"VOUCH1"}
+```
+
+`invite` is the lower-case hex SHA-256 of the invite's token, as in a founding vouch. The
+inviting core checks the vouch at the redeem, before anything is recorded: it refuses one that is
+not this text for the organisation the invite's own record names, the invite redeemed, the identity
+redeeming and the name the redeem gives, or that the key the redeem proves did not sign. A refusal is `403 Forbidden` and the
+invite is handed back. Before this amendment the vouch was only required to be present.
+
+A name is shown on an owner list as before, from a vouch whose signature, `signer_aid` and
+`org_aid` check out; `invite` is not read there.
+
+### Limits
+
+- **An organisation whose key log lists no machine key, or whose Identity Agent does not hold the
+  key in force, signs no invite**, so it employs nobody and brings no owner in until its owners
+  have named a machine (ADR-087 Amendment 6). By design: nothing held there can say an invite is
+  the organisation's.
+- **The machine that asks an owner to replace or restore does not prove itself in the invite.**
+  It is held to the ceremony's own checks, which come after the owner's redeem. Known fix, not
+  built: the invite carries the request an owner already signed for that machine.
+- **The organisation's key in force is read from the log its address serves.** Asking its
+  witnesses for a newer event is not yet done here, as ADR-087 states for an owner identity's log.
+  Known fix, not built: the same one.
+- **An Identity Agent written before this amendment** refuses the new redeem check when it
+  answers an invite to own (its vouch names no invite), and mints invites a current one refuses.
+  Accepted: both ends are updated together.

@@ -1,0 +1,228 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"identity-agent-core/enrolsecret"
+	"identity-agent-core/iacrypto"
+	"identity-agent-core/login"
+
+	keri "github.com/grapeid/keri-go"
+)
+
+// AN INVITE IS SIGNED BY THE ORGANISATION IT NAMES, AND AN AGREEMENT TO OWN
+// NAMES ITS INVITE.
+//
+// Two parties meet at an invite to be employed by, or to own, an organisation
+// that exists: the organisation asking and the person answering. Each proves
+// its half (ADR-030 Amendment 6).
+//
+// THE ORGANISATION. The invite is signed by the key in force in the key log of
+// the organisation it names, and signer_oobi is that organisation's own
+// address. The base layer checks the signature against the key the log at
+// signer_oobi establishes (verifyAskSignature), and theOrganisationSignedIt
+// checks that the identifier and the address signed for are the very ones the
+// invite names. A key of the inviter's own choosing therefore signs no invite
+// in an organisation's name: the person is shown, and an identifier is made
+// for, only an organisation whose own key asked. The one invite it need not
+// sign is to a person its key log already names as an owner
+// (theInviteToOwnIsTheOrganisations).
+//
+// THE PERSON. Their agreement to own (the vouch) names the invite it answers
+// by the digest of its token, so one made at one invite is refused at another
+// (verifyTheOwnershipVouch).
+//
+// An invite to found an organisation that has no identity yet names none, and
+// has no organisation to sign it: it stays the inviter's word, the person is
+// told so, and its vouch already names its invite (foundingVouchText).
+
+// theOrganisationSignedIt refuses an invite whose signature is not the named
+// organisation's: orgAID and orgOOBI are the organisation the invite names,
+// signerOOBI the address its signature was checked against.
+func theOrganisationSignedIt(orgAID, orgOOBI, signerOOBI string) error {
+	if orgAID == "" || orgOOBI == "" {
+		return fmt.Errorf("this invite does not name the organization it is from, so it is refused")
+	}
+	// The address itself, not one that ends the same way: a different address
+	// could serve somebody else's log under that name (namesItsSigner).
+	if signerOOBI != orgOOBI || identifierOfOOBI(signerOOBI) != orgAID {
+		return fmt.Errorf("this invite is not signed by the organization it names, so it is refused")
+	}
+	return nil
+}
+
+// theSignerAddressVerified is the signer's address as the base layer read it
+// when it checked the signature (verifyAskSignature): the signer is read
+// once, from what was verified, and never from a second decoding of the Ask.
+func theSignerAddressVerified(askBytes []byte) string {
+	return jsonStringField(askBytes, "signer_oobi")
+}
+
+// namesOneOrganisation refuses an invite to own that names one organisation
+// to agree to and another whose key log is read: the person would agree to
+// own one while their keys were bound to the other.
+func (p signerPayload) namesOneOrganisation() error {
+	if p.OrgAID == "" || p.OrgOOBI == "" {
+		return fmt.Errorf("this invite does not name the organization it is from, so it is refused")
+	}
+	if p.SiteAID != p.OrgAID || p.SiteOOBI != p.OrgOOBI {
+		return fmt.Errorf("this invite names two organizations, so it is refused")
+	}
+	return nil
+}
+
+// errOnlyAnOwnerAnswersThis refuses an invite to own that the organisation it
+// names did not sign, on a device that is not one of that organisation's
+// owners.
+var errOnlyAnOwnerAnswersThis = fmt.Errorf("this invite is not signed by the organization it names, and this device " +
+	"holds no identity that organization's key log names as an owner, so it is refused")
+
+// theInviteToOwnIsTheOrganisations says whether an invite to own an
+// organisation that exists may be shown and answered, and whether the
+// organisation signed it. Each side of the relationship is proved by one of
+// two things, both read from the named organisation's own key log:
+//
+//   - the organisation signed the invite, with the key in force in that log
+//     (theOrganisationSignedIt). Anybody may then be asked, a person it is
+//     bringing in included;
+//   - or that log already names, as an owner, an owner identity this device
+//     holds. An organisation whose machine is lost, or is being restored, has
+//     no key to sign an invite with, and its owners are asked by the machine
+//     that would replace it. Only they are: nothing is made for the
+//     organisation and nobody new is introduced to whoever asks, and an
+//     owner's device signs a rotation that names a new machine key only where
+//     somebody with standing proposed that key (ADR-087 Amendment 6).
+func (s *CoreServer) theInviteToOwnIsTheOrganisations(p signerPayload, signerOOBI, base string) (signed bool, err error) {
+	if err := p.namesOneOrganisation(); err != nil {
+		return false, err
+	}
+	if err := theRedeemGoesWhereTheOrganisationIs(base, p.OrgOOBI); err != nil {
+		return false, err
+	}
+	if theOrganisationSignedIt(p.OrgAID, p.OrgOOBI, signerOOBI) == nil {
+		return true, nil
+	}
+	if _, err := s.theVerifiedParty(p.SiteAID, p.SiteOOBI, p.OrgOOBI); err != nil {
+		return false, fmt.Errorf("%w (its key log could not be verified: %v)", errOnlyAnOwnerAnswersThis, err)
+	}
+	events, err := s.theOrganisationsEvents(p.SiteAID, p.SiteOOBI)
+	if err != nil {
+		return false, fmt.Errorf("%w (its key log could not be read: %v)", errOnlyAnOwnerAnswersThis, err)
+	}
+	return false, s.anOwnerIsNamedIn(events)
+}
+
+// anOwnerIsNamedIn refuses where the organisation's log, as events, names no
+// owner identity this device holds.
+func (s *CoreServer) anOwnerIsNamedIn(events []*keri.Event) error {
+	if named, err := s.theOwnerIdentityNamedIn(events); err != nil || named == "" {
+		return errOnlyAnOwnerAnswersThis
+	}
+	return nil
+}
+
+// theRedeemGoesWhereTheOrganisationIs refuses an invite served from another
+// place than the address it gives for its organisation's key log. What the
+// person agrees to send is sent to where the invite was served (its redeem),
+// and an inviting core serves both from the one address it is reached at: so
+// an invite copied to another place takes nothing there.
+func theRedeemGoesWhereTheOrganisationIs(base, orgOOBI string) error {
+	// Under the very address, path included: a URL relay serves many
+	// Identity Agents from one host, each under a path of its own.
+	at := strings.TrimRight(base, "/") + "/"
+	if base == "" || !strings.HasPrefix(orgOOBI, at) {
+		return fmt.Errorf("this invite was not served from the address it gives for its organization, so it is refused")
+	}
+	return nil
+}
+
+// theOwnerIdentityNamedIn is theOwnerIdentityTheLogNames for a log held as
+// parsed events.
+func (s *CoreServer) theOwnerIdentityNamedIn(events []*keri.Event) (string, error) {
+	kel := make([]map[string]interface{}, 0, len(events))
+	for _, ev := range events {
+		var fields map[string]interface{}
+		if err := json.Unmarshal(ev.Raw, &fields); err != nil {
+			return "", fmt.Errorf("the organisation's key log is unreadable: %w", err)
+		}
+		kel = append(kel, fields)
+	}
+	return s.theOwnerIdentityTheLogNames(kel)
+}
+
+// signAnInviteAsThisOrganisation signs the invite fields as the organisation
+// this Identity Agent is, with the key in force in its own key log, and names
+// its own address as the signer's. It refuses where this Identity Agent holds
+// no such key: nothing else can say an invite is this organisation's.
+func (s *CoreServer) signAnInviteAsThisOrganisation(fields map[string]interface{}, orgOOBI string) ([]byte, error) {
+	seed, err := s.identitySigningSeed()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errThisOrganisationSignsNoInvite, err)
+	}
+	defer zero(seed)
+	fields["signer_oobi"] = orgOOBI
+	ask, err := json.Marshal(fields)
+	if err != nil {
+		return nil, err
+	}
+	sig, err := login.SignAsk(ask, seed)
+	if err != nil {
+		return nil, fmt.Errorf("sign the invite: %w", err)
+	}
+	return injectSig(ask, sig)
+}
+
+// errThisOrganisationSignsNoInvite is that this Identity Agent cannot sign
+// with the key in force in its organisation's key log, so it mints no invite
+// only that organisation can sign.
+var errThisOrganisationSignsNoInvite = errors.New("an invite is signed with this organization's own key, " +
+	"which this Identity Agent cannot sign with")
+
+// ownershipVouchAction is the action an agreement to own an existing
+// organisation names.
+const ownershipVouchAction = "sign_org"
+
+// ownershipVouchText is what a person signs to agree to own an organisation
+// that exists: that the identity signerAID agrees to own orgAID, at the invite
+// whose token digests to "invite", under the name the person gives.
+//
+// The invite is named by its digest, never by its token, so the vouch can be
+// kept and shown without the code that redeems it (foundingVouchText).
+func ownershipVouchText(signerAID, orgAID, inviteToken, name string) []byte {
+	b, _ := json.Marshal(map[string]string{
+		"v":          "VOUCH1",
+		"action":     ownershipVouchAction,
+		"signer_aid": signerAID,
+		"org_aid":    orgAID,
+		"invite":     enrolsecret.Digest(inviteToken),
+		"name":       name,
+	})
+	return b
+}
+
+// verifyTheOwnershipVouch checks the vouch a redeem carries at an invite to
+// own an organisation that exists: the agreement to own THIS organisation, at
+// THIS invite, as THIS identity, signed by the key the redeem already proved
+// the identity holds.
+func verifyTheOwnershipVouch(a SignerAcceptance, orgAID string) error {
+	if strings.TrimSpace(orgAID) == "" {
+		return fmt.Errorf("this organisation has no identifier for an agreement to own it to name")
+	}
+	// Byte for byte against the one form such a vouch has
+	// (verifyTheFoundingVouch).
+	if a.VouchPayload != string(ownershipVouchText(a.PairwiseAID, orgAID, a.InviteToken, a.Name)) {
+		return fmt.Errorf("the agreement to own the organisation is not one made by %s, for this organisation, "+
+			"at this invite, in the name the redeem gives", a.PairwiseAID)
+	}
+	key, err := iacrypto.KeyFromVerkeyQB64(a.PublicKey)
+	if err != nil {
+		return fmt.Errorf("the key the redeem gives is not a key: %w", err)
+	}
+	if ok, err := login.VerifyString(a.VouchPayload, a.VouchSig, key); err != nil || !ok {
+		return fmt.Errorf("the agreement to own the organisation is not signed by %s", a.PairwiseAID)
+	}
+	return nil
+}
