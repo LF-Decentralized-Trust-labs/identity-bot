@@ -354,24 +354,136 @@ func checkShown(lines []string) error {
 		if strings.TrimSpace(l) == "" || len([]rune(l)) > maxOwnerConsentLineLen {
 			return fmt.Errorf("an act's line is empty or longer than %d characters", maxOwnerConsentLineLen)
 		}
-		for _, c := range l {
-			if movesOrHidesText(c) {
-				return errors.New("an act's line holds a character that is not shown as itself (a control, format or line-breaking character)")
-			}
+		if hidesOrMovesText(l) {
+			return errors.New("an act's line holds a character that is not shown as itself (a control, format or line-breaking character)")
 		}
 	}
 	return nil
 }
 
-// movesOrHidesText is a character that is not shown as itself and can
-// change what the words around it seem to say: a control character (Cc); a
-// format character (Cf), which is drawn as nothing or reorders the text
-// around it (the zero-width characters, the byte order mark, the
-// bidirectional marks and overrides); or a line or paragraph separator (Zl,
-// Zp), drawn as a line break. Both sides refuse the same set: this
+// hidesOrMovesText is whether s holds a character that is not shown as
+// itself (notShownAsItself). Both sides hold text to this one rule: this
 // organisation before it asks, and the owner's device before it shows.
-func movesOrHidesText(c rune) bool {
+func hidesOrMovesText(s string) bool {
+	rs := []rune(s)
+	for i := range rs {
+		if notShownAsItself(rs, i) {
+			return true
+		}
+	}
+	return false
+}
+
+// notShownAsItself is whether rs[i] is a character that is not shown as
+// itself and can change what the words around it seem to say: a control
+// character (Cc); a format character (Cf), which is drawn as nothing or
+// reorders the text around it (the zero-width characters, the byte order
+// mark, the bidirectional marks and overrides); or a line or paragraph
+// separator (Zl, Zp), drawn as a line break.
+//
+// The one exception is a joiner where it changes how a word is drawn, which
+// is ordinary writing in several living scripts (joinerShapesTheWord). Its
+// neighbours decide that, so this reads rs[i] in its place in rs.
+func notShownAsItself(rs []rune, i int) bool {
+	c := rs[i]
+	if c == zeroWidthNonJoiner || c == zeroWidthJoiner {
+		return !joinerShapesTheWord(rs, i)
+	}
 	return unicode.IsControl(c) || unicode.In(c, unicode.Cf, unicode.Zl, unicode.Zp)
+}
+
+const (
+	zeroWidthNonJoiner = '\u200c'
+	zeroWidthJoiner    = '\u200d'
+)
+
+// joinerShapesTheWord is whether the joiner at rs[i] changes how the word it
+// sits in is drawn, after the contexts RFC 5892 (Appendix A.1, A.2) allows
+// one in, and the emoji sequences Unicode defines (UTS #51):
+//   - either joiner straight after a virama and before a letter: it chooses
+//     the form of a conjunct, as in the Sinhala "Sri" (ශ්‍රී);
+//   - a non-joiner between two letters of a script whose letters join (Arabic,
+//     Syriac, N'Ko, Mongolian and the like), marks between them aside: it
+//     keeps them apart, as in Persian (می‌خواهم);
+//   - a joiner between two emoji, a variation selector or skin tone after
+//     the first aside: it makes one picture of them (👩‍💻).
+//
+// Anywhere else it draws as nothing, so "ket‍tle" is not shown as "kettle".
+func joinerShapesTheWord(rs []rune, i int) bool {
+	if i == 0 || i == len(rs)-1 {
+		return false
+	}
+	before, after := rs[i-1], rs[i+1]
+	if unicode.Is(viramas, before) && unicode.IsLetter(after) {
+		return true
+	}
+	// The letters either side, past any marks (vowel signs, a variation
+	// selector) between them and the joiner.
+	b := i - 1
+	for b > 0 && unicode.Is(unicode.Mn, rs[b]) {
+		b--
+	}
+	a := i + 1
+	for a < len(rs)-1 && unicode.Is(unicode.Mn, rs[a]) {
+		a++
+	}
+	switch rs[i] {
+	case zeroWidthNonJoiner:
+		return unicode.IsLetter(rs[b]) && unicode.IsLetter(rs[a]) &&
+			unicode.In(rs[b], joiningScripts...) && unicode.In(rs[a], joiningScripts...)
+	default:
+		if isEmojiModifier(rs[b]) && b > 0 {
+			b--
+		}
+		return isEmoji(rs[b]) && isEmoji(after)
+	}
+}
+
+// joiningScripts are the scripts whose letters join their neighbours, where a
+// non-joiner between two letters keeps them apart.
+var joiningScripts = []*unicode.RangeTable{
+	unicode.Arabic, unicode.Syriac, unicode.Nko, unicode.Mongolian, unicode.Mandaic, unicode.Manichaean,
+	unicode.Psalter_Pahlavi, unicode.Sogdian, unicode.Old_Uyghur, unicode.Adlam, unicode.Hanifi_Rohingya,
+}
+
+// isEmoji is a picture an emoji sequence is made of: a symbol (So) in the
+// blocks every emoji a joiner joins comes from (the arrows to the
+// miscellaneous symbols, U+2190 to U+2BFF, and the pictographs from U+1F000),
+// or a skin tone.
+func isEmoji(c rune) bool {
+	return (unicode.Is(unicode.So, c) && (c >= 0x1F000 || c >= 0x2190 && c <= 0x2BFF)) || isEmojiModifier(c)
+}
+
+// isEmojiModifier is one of the five skin tones (U+1F3FB to U+1F3FF).
+func isEmojiModifier(c rune) bool {
+	return c >= 0x1F3FB && c <= 0x1F3FF
+}
+
+// viramas are the characters of canonical combining class 9 (Virama), as
+// Unicode 16 lists them: a joiner straight after one shapes a conjunct.
+var viramas = &unicode.RangeTable{
+	R16: []unicode.Range16{
+		{0x094D, 0x094D, 1}, {0x09CD, 0x09CD, 1}, {0x0A4D, 0x0A4D, 1}, {0x0ACD, 0x0ACD, 1},
+		{0x0B4D, 0x0B4D, 1}, {0x0BCD, 0x0BCD, 1}, {0x0C4D, 0x0C4D, 1}, {0x0CCD, 0x0CCD, 1},
+		{0x0D3B, 0x0D3B, 1}, {0x0D3C, 0x0D3C, 1}, {0x0D4D, 0x0D4D, 1}, {0x0DCA, 0x0DCA, 1},
+		{0x0E3A, 0x0E3A, 1}, {0x0EBA, 0x0EBA, 1}, {0x0F84, 0x0F84, 1}, {0x1039, 0x1039, 1},
+		{0x103A, 0x103A, 1}, {0x1714, 0x1714, 1}, {0x1715, 0x1715, 1}, {0x1734, 0x1734, 1},
+		{0x17D2, 0x17D2, 1}, {0x1A60, 0x1A60, 1}, {0x1B44, 0x1B44, 1}, {0x1BAA, 0x1BAA, 1},
+		{0x1BAB, 0x1BAB, 1}, {0x1BF2, 0x1BF2, 1}, {0x1BF3, 0x1BF3, 1}, {0x2D7F, 0x2D7F, 1},
+		{0xA806, 0xA806, 1}, {0xA82C, 0xA82C, 1}, {0xA8C4, 0xA8C4, 1}, {0xA953, 0xA953, 1},
+		{0xA9C0, 0xA9C0, 1}, {0xAAF6, 0xAAF6, 1}, {0xABED, 0xABED, 1},
+	},
+	R32: []unicode.Range32{
+		{0x10A3F, 0x10A3F, 1}, {0x11046, 0x11046, 1}, {0x11070, 0x11070, 1}, {0x1107F, 0x1107F, 1},
+		{0x110B9, 0x110B9, 1}, {0x11133, 0x11133, 1}, {0x11134, 0x11134, 1}, {0x111C0, 0x111C0, 1},
+		{0x11235, 0x11235, 1}, {0x112EA, 0x112EA, 1}, {0x1134D, 0x1134D, 1}, {0x113CE, 0x113CE, 1},
+		{0x113CF, 0x113CF, 1}, {0x113D0, 0x113D0, 1}, {0x11442, 0x11442, 1}, {0x114C2, 0x114C2, 1},
+		{0x115BF, 0x115BF, 1}, {0x1163F, 0x1163F, 1}, {0x116B6, 0x116B6, 1}, {0x1172B, 0x1172B, 1},
+		{0x11839, 0x11839, 1}, {0x1193D, 0x1193D, 1}, {0x1193E, 0x1193E, 1}, {0x119E0, 0x119E0, 1},
+		{0x11A34, 0x11A34, 1}, {0x11A47, 0x11A47, 1}, {0x11A99, 0x11A99, 1}, {0x11C3F, 0x11C3F, 1},
+		{0x11D44, 0x11D44, 1}, {0x11D45, 0x11D45, 1}, {0x11D97, 0x11D97, 1}, {0x11F41, 0x11F41, 1},
+		{0x11F42, 0x11F42, 1}, {0x1612F, 0x1612F, 1},
+	},
 }
 
 // labelForTheOwner is a controller's label as the owner gave it, on one line,
@@ -379,7 +491,7 @@ func movesOrHidesText(c rune) bool {
 func labelForTheOwner(label string) string {
 	label = oneLineOf(label)
 	if r := []rune(label); len(r) > maxOwnerConsentLabelLen {
-		label = string(r[:maxOwnerConsentLabelLen-1]) + "…"
+		label = cutBefore(r, maxOwnerConsentLabelLen-1) + "…"
 	}
 	return label
 }
@@ -456,7 +568,7 @@ func (s *CoreServer) handleAskTheOwner(w http.ResponseWriter, r *http.Request) {
 	// later reading could take for another path than the one matched here.
 	if !isConsentableMethod(method) || !strings.HasPrefix(in.Path, "/api/") || strings.ContainsAny(in.Path, "?#% \\") ||
 		strings.Contains(in.Path, "//") || strings.Contains(in.Path, "/../") || strings.HasSuffix(in.Path, "/..") ||
-		strings.Contains(in.Path, "/./") || strings.IndexFunc(in.Path, movesOrHidesText) >= 0 {
+		strings.Contains(in.Path, "/./") || hidesOrMovesText(in.Path) {
 		jsonError(w, "send the method and the path of a request under /api/, unescaped, with no query", http.StatusBadRequest)
 		return
 	}

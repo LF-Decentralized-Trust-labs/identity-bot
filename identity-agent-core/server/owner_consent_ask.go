@@ -201,7 +201,7 @@ func ownerConsentRequestIsTheAct(p ownerConsentParams) error {
 // fragment, an empty segment or a dot segment matches nothing: it could be
 // resolved to another route than the one its segments spell.
 func pathMatchesPattern(path, pattern string) bool {
-	if strings.ContainsAny(path, "?#%\\") || strings.ContainsFunc(path, movesOrHidesText) {
+	if strings.ContainsAny(path, "?#%\\") || hidesOrMovesText(path) {
 		return false
 	}
 	got := strings.Split(path, "/")
@@ -250,12 +250,12 @@ func ownerConsentShownCanBeRead(p ownerConsentParams) error {
 }
 
 // readableAsItIs is whether s has none of the characters that are not shown
-// as themselves (movesOrHidesText): control characters, format characters
+// as themselves (notShownAsItself): control characters, format characters
 // such as zero-width ones and those that reverse or isolate the direction of
 // text, and line or paragraph separators, which make a line read differently
-// from what it says.
+// from what it says. A joiner that shapes the word it is in is writing.
 func readableAsItIs(s string) bool {
-	return !strings.ContainsFunc(s, movesOrHidesText)
+	return !hidesOrMovesText(s)
 }
 
 // lastPathSegment is the last segment of a URL's path.

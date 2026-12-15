@@ -233,27 +233,42 @@ func ownerConsentProofOf(r *http.Request) (*ownerConsentProof, bool) {
 
 // QuotedLabel is a name somebody chose, as an owner is shown it: in quotes,
 // on one line, without the characters that are not shown as themselves
-// (movesOrHidesText), so two names that read the same are the same, cut to 40
+// (notShownAsItself), so two names that read the same are the same, cut to 40
 // characters.
 func QuotedLabel(name string) string {
 	name = oneLineOf(name)
 	if r := []rune(name); len(r) > 40 {
-		name = string(r[:39]) + "…"
+		name = cutBefore(r, 39) + "…"
 	}
 	return "“" + name + "”"
 }
 
 // oneLineOf is name on one line, its runs of space one space, with every
-// other character that is not shown as itself (movesOrHidesText) dropped, so
-// "kettle" with a zero-width space in it is "kettle".
+// other character that is not shown as itself (notShownAsItself) dropped, so
+// "kettle" with a zero-width space in it is "kettle". A joiner that shapes the
+// word it is in (a Persian word, a Sinhala conjunct, an emoji sequence) is
+// kept: it is how the name is written.
 func oneLineOf(name string) string {
-	return strings.Join(strings.Fields(strings.Map(func(c rune) rune {
+	rs := []rune(name)
+	kept := make([]rune, 0, len(rs))
+	for i, c := range rs {
 		switch {
 		case unicode.IsSpace(c):
-			return ' '
-		case movesOrHidesText(c):
-			return -1
+			kept = append(kept, ' ')
+		case notShownAsItself(rs, i):
+		default:
+			kept = append(kept, c)
 		}
-		return c
-	}, name)), " ")
+	}
+	return strings.Join(strings.Fields(string(kept)), " ")
+}
+
+// cutBefore is the first n runes of r, without a joiner left at the end where
+// the cut took the character it joined.
+func cutBefore(r []rune, n int) string {
+	cut := r[:n]
+	for len(cut) > 0 && (cut[len(cut)-1] == zeroWidthJoiner || cut[len(cut)-1] == zeroWidthNonJoiner) {
+		cut = cut[:len(cut)-1]
+	}
+	return string(cut)
 }

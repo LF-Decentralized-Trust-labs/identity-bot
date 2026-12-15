@@ -473,3 +473,56 @@ func TestAPathWithACharacterThatIsNotShownAsItselfIsNotAskedFor(t *testing.T) {
 		}
 	}
 }
+
+// A joiner that changes how a living script is drawn is ordinary writing and
+// is kept: ZWNJ in a Persian word, ZWJ after a virama in a Sinhala conjunct,
+// ZWJ inside an emoji sequence. Anywhere else a joiner draws as nothing, and
+// is refused as any other hidden character is, on both sides.
+func TestAJoinerIsKeptOnlyWhereItChangesHowTheWordIsDrawn(t *testing.T) {
+	cw := aConsentWorld(t)
+	for _, name := range []string{
+		"می\u200cخواهم",   // Persian, ZWNJ between joining letters
+		"ශ්\u200dරී",      // Sinhala "Sri", ZWJ after the virama
+		"क्\u200cष",       // Devanagari, ZWNJ after the virama
+		"👩\u200d💻",        // woman technologist
+		"👨\u200d👩\u200d👧", // a family
+		"🏳\ufe0f\u200d🌈",  // a rainbow flag, through the variation selector
+		"👩🏽\u200d💻",       // with a skin tone
+	} {
+		line := "Give " + QuotedLabel(name) + " the capability read."
+		if !strings.Contains(QuotedLabel(name), name) {
+			t.Errorf("the name %q is quoted as %q, drawn differently from how it was named", name, QuotedLabel(name))
+		}
+		if checkShown([]string{line}) != nil || !readableAsItIs(line) {
+			t.Errorf("a line naming %q is refused", name)
+		}
+		if labelForTheOwner(name) != name {
+			t.Errorf("a controller's label %q is kept as %q", name, labelForTheOwner(name))
+		}
+		code, out, raw := cw.controllerAsks(t, "POST", "/api/test-consent/things/"+name, nil)
+		if code != http.StatusCreated {
+			t.Errorf("a thing named %q cannot be asked for: %d %s", name, code, raw)
+			continue
+		}
+		// Withdrawn, so the next name is not one more waiting from this controller.
+		cw.controllerSends(t, "POST", "/api/owner-consents/"+out["id"].(string)+"/withdraw")
+	}
+	for _, name := range []string{
+		"kettle\u200d", "ket\u200dtle", "\u200dkettle", "\u200ckettle", "kettle\u200c",
+		"ශ්\u200d\u200dරී", "👩\u200d\u200d💻", "👩\u200d", "\u200d💻", "می\u200c\u200cخواهم", "ab\u200cc",
+	} {
+		line := "Give “" + name + "” the capability read."
+		if checkShown([]string{line}) == nil || readableAsItIs(line) {
+			t.Errorf("a line holding a joiner that draws as nothing is shown: %q", name)
+		}
+		if strings.ContainsAny(oneLineOf(name), "\u200c\u200d") {
+			t.Errorf("a joiner that draws as nothing is kept in %q", oneLineOf(name))
+		}
+		if pathMatchesPattern("/api/test-consent/things/"+name, "/api/test-consent/things/{name}") {
+			t.Errorf("the owner's device matched a path holding %q to an act", name)
+		}
+	}
+	if QuotedLabel("ket\u200dtle") != QuotedLabel("kettle") || QuotedLabel("kettle\u200c") != QuotedLabel("kettle") {
+		t.Error("a name that reads as “kettle” is quoted apart from it")
+	}
+}
