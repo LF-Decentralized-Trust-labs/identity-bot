@@ -275,11 +275,7 @@ func TestAContactRequestIsKeptOnlyAsTheIdentifierThatSignedIt(t *testing.T) {
 	signed := func(askerOOBI string) []byte {
 		ask, _ := json.Marshal(map[string]any{"v": "ASK1", "t": 2, "asker_oobi": askerOOBI,
 			"signer_oobi": signerOOBI, "asker_alias": "Asker"})
-		sig, err := login.SignAsk(ask, seed)
-		if err != nil {
-			t.Fatal(err)
-		}
-		out, err := injectSig(ask, sig)
+		out, err := signAsk(ask, seed)
 		if err != nil {
 			t.Fatal(err)
 		}

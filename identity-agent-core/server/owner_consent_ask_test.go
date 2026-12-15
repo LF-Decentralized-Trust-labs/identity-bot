@@ -172,11 +172,7 @@ func consentAskSignedBy(t *testing.T, ask map[string]any, seed []byte) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sig, err := login.SignAsk(unsigned, seed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signed, err := injectSig(unsigned, sig)
+	signed, err := signAsk(unsigned, seed)
 	if err != nil {
 		t.Fatal(err)
 	}

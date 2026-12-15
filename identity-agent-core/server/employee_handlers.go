@@ -10,7 +10,6 @@ import (
 
 	"identity-agent-core/asset"
 	"identity-agent-core/enrolsecret"
-	"identity-agent-core/login"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -49,10 +48,7 @@ func (s *CoreServer) handleCreateEmployeeInvite(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	publicURL := s.EndpointService.CurrentURL()
-	if publicURL == "" {
-		publicURL = s.getPublicURL(r)
-	}
+	publicURL := s.whereAnOwnersDeviceAnswers(r)
 
 	// Resolve the target portal (asset) → its SiteAID + OOBI.
 	siteAID, siteOOBI := "", ""
@@ -118,14 +114,12 @@ func (s *CoreServer) handleCreateEmployeeInvite(w http.ResponseWriter, r *http.R
 		"invite_token": inv.Token,
 		"signer_oobi":  pwOOBI,
 	})
-	sig, serr := login.SignAsk(ask, seed)
+	signed, serr := signAsk(ask, seed)
 	if serr != nil {
 		http.Error(w, "sign ask: "+serr.Error(), http.StatusInternalServerError)
 		return
 	}
-	if signed, ierr := injectSig(ask, sig); ierr == nil {
-		ask = signed
-	}
+	ask = signed
 	tb := make([]byte, 16)
 	_, _ = rand.Read(tb)
 	askToken := hex.EncodeToString(tb)
