@@ -37,7 +37,6 @@ import (
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/boundedread"
 	"identity-agent-core/internal/jsonreply"
-	"identity-agent-core/login"
 )
 
 // The bounds on what an act may show the owner: what one screen holds, and
@@ -383,19 +382,6 @@ func outcomeUnder(rec *ownerConsentRecord, now time.Time, keyState string) (stat
 	return ownerConsentPending, ""
 }
 
-// ownerConsentPublicURL is where the owner's device reaches this Identity
-// Agent, found as action 9 finds it.
-func (s *CoreServer) ownerConsentPublicURL(r *http.Request) string {
-	publicURL := ""
-	if s.EndpointService != nil {
-		publicURL = s.EndpointService.CurrentURL()
-	}
-	if publicURL == "" {
-		publicURL = s.getPublicURL(r)
-	}
-	return strings.TrimRight(publicURL, "/")
-}
-
 // checkShown says why lines cannot be shown to the owner as they are.
 func checkShown(lines []string) error {
 	if len(lines) == 0 || len(lines) > maxOwnerConsentLines {
@@ -699,7 +685,7 @@ func (s *CoreServer) handleAskTheOwner(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "this Identity Agent's key state cannot be read: "+err.Error(), http.StatusServiceUnavailable)
 		return
 	}
-	publicURL := s.ownerConsentPublicURL(r)
+	publicURL := s.whereAnOwnersDeviceAnswers(r)
 	if publicURL == "" {
 		jsonError(w, "this Identity Agent has no public address for the owner's device to answer at", http.StatusConflict)
 		return
@@ -794,7 +780,8 @@ func (s *CoreServer) handleAskTheOwner(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// signOwnerConsentAsk is ask's exact bytes, signed as action 9's are.
+// signOwnerConsentAsk is ask's exact bytes, signed with this Identity
+// Agent's own key in force (signAsk).
 func (s *CoreServer) signOwnerConsentAsk(ask ownerConsentAsk) ([]byte, error) {
 	seed, err := s.identitySigningSeed()
 	if err != nil {
@@ -805,11 +792,7 @@ func (s *CoreServer) signOwnerConsentAsk(ask ownerConsentAsk) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	sig, err := login.SignAsk(unsigned, seed)
-	if err != nil {
-		return nil, err
-	}
-	return injectSig(unsigned, sig)
+	return signAsk(unsigned, seed)
 }
 
 // ownerConsentAskBytes is the Ask of action 10 served at /i/{token}, exactly
