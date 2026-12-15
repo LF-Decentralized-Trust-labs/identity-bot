@@ -90,7 +90,15 @@ type ownerConsentQueue struct {
 	// running is taken by the callback for the whole of checking an Ask
 	// again and running it: one consented request runs at a time, so two
 	// Asks over the same state cannot both pass the check of that state
-	// before either has changed it. Consents are rare; the wait is short.
+	// before either has changed it.
+	//
+	// THE LIMIT (ADR-094, Limits): a handler that is slow, or hangs, holds
+	// every other approval until it returns. There is no time limit on
+	// purpose: the handler runs in this process, so a limit could end the
+	// wait but not the handler, which would then finish after its Ask was
+	// closed and change what was recorded as not carried out. Only an answer
+	// the owner signed reaches this lock, and consents are rare; a handler an
+	// act is registered for must return promptly.
 	running sync.Mutex
 }
 
