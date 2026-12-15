@@ -98,47 +98,73 @@ func (s *Service) signedByRequester(req WitnessRequest) bool {
 // currentKeyOf is the key aid signs with now: the newest establishment event
 // this Identity Agent holds for it, or else the key its contact record resolved.
 func (s *Service) currentKeyOf(aid string) string {
-	key := ""
-	if held, err := s.Store.GetKelEvents(aid); err == nil {
-		for _, e := range held {
-			var ev map[string]interface{}
-			if json.Unmarshal([]byte(e.EventJSON), &ev) != nil {
-				continue
-			}
-			switch ev["t"] {
-			case "icp", "rot", "dip", "drt":
-				// The identity's key, as drivers.TheSigningKey names it:
-				// none when no one key signs for the identity alone.
-				key, _ = drivers.SigningKeyOfEvent(ev)
-			}
-		}
-	}
-	if key == "" {
-		if c, _ := s.Contacts.GetContact(aid); c != nil {
-			key = c.PublicKey
-		}
-	}
+	key, _ := s.keyNow(aid)
 	return key
+}
+
+// keyNow is currentKeyOf, with err set when a key log that is held cannot be
+// read, so the key it holds is unknown. key is what currentKeyOf would answer.
+//
+// The contact record names the key only when the key log names none, but it is
+// read every time, and a failure to read it is always an error: answering
+// differently for a held log would tell a stranger which logs are held.
+func (s *Service) keyNow(aid string) (key string, err error) {
+	held, kelErr := s.Store.GetKelEvents(aid)
+	if kelErr != nil {
+		err = fmt.Errorf("%w: %v", ErrStoreUnreadable, kelErr)
+		held = nil
+	}
+	for _, e := range held {
+		var ev map[string]interface{}
+		if json.Unmarshal([]byte(e.EventJSON), &ev) != nil {
+			continue
+		}
+		switch ev["t"] {
+		case "icp", "rot", "dip", "drt":
+			// The identity's key, as drivers.TheSigningKey names it:
+			// none when no one key signs for the identity alone.
+			key, _ = drivers.SigningKeyOfEvent(ev)
+		}
+	}
+	// Read whether or not the log named a key, so that whether a log is held
+	// changes neither the answer to a failing read nor how long it takes.
+	c, contactErr := s.Contacts.GetContact(aid)
+	if key == "" && c != nil {
+		key = c.PublicKey
+	}
+	if contactErr != nil && err == nil {
+		err = fmt.Errorf("%w: %v", ErrStoreUnreadable, contactErr)
+	}
+	return key, err
 }
 
 // signedBy reports whether signature is aid's, by its current key, over
 // statement.
 func (s *Service) signedBy(aid, statement, signature string) bool {
+	ok, _ := s.signedByNow(aid, statement, signature)
+	return ok
+}
+
+// signedByNow is signedBy, with err set when aid's current key could not be
+// read: whether the signature is aid's is then unknown, not "no". ok is what
+// signedBy answers either way.
+func (s *Service) signedByNow(aid, statement, signature string) (bool, error) {
 	if signature == "" {
-		return false
+		return false, nil
 	}
 	// A verification is always done, against a stand-in key when aid has none we
 	// can use, so that an identity this agent holds a log for costs a caller the
 	// same as one it does not: otherwise the time taken tells a stranger who is
 	// witnessed.
 	pub, real := noKeyAtAll, false
-	if key := s.currentKeyOf(aid); key != "" {
+	key, keyErr := s.keyNow(aid)
+	if key != "" {
 		if raw, err := login.DecodeVerkey(key); err == nil {
 			pub, real = raw, true
 		}
 	}
 	ok, err := login.VerifyString(statement, signature, pub)
-	return real && err == nil && ok
+	return real && err == nil && ok, keyErr
 }
 
 // noKeyAtAll is a well-formed public key nobody holds the private half of.

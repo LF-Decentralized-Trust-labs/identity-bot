@@ -161,6 +161,14 @@ func notHeld(w http.ResponseWriter) {
 	writeError(w, http.StatusNotFound, "kel not found", "not_found")
 }
 
+// cannotReadHeld is the answer when this witness cannot read its own store to
+// decide a read. It says nothing about what is held, and nothing is signed: a
+// witness that answered "not held" here would be stating something it does
+// not know.
+func cannotReadHeld(w http.ResponseWriter) {
+	writeError(w, http.StatusServiceUnavailable, "the witness cannot read what it holds just now", "")
+}
+
 // handleWitnessKelPreflight answers a browser's question whether a page may
 // send X-Inception-Event to this route. It is the same for every identifier,
 // held or not, so it tells nobody who this agent witnesses; the proof is judged
@@ -179,7 +187,7 @@ func handleWitnessKelPreflight(w http.ResponseWriter, r *http.Request) {
 // carries none, so a page cannot tell a log this agent does not hold from one
 // it will not show: it is the answer it always was.
 func (s *CoreServer) letAPageRead(w http.ResponseWriter, r *http.Request, aid string) {
-	if s.WitnessService.MayReadFromAPage(aid, r) {
+	if ok, err := s.WitnessService.MayReadFromAPage(aid, r); err == nil && ok {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 	}
 }
@@ -191,8 +199,12 @@ func (s *CoreServer) handleWitnessKel(w http.ResponseWriter, r *http.Request) {
 	}
 	s.letAPageRead(w, r, signerAID)
 	kel, err := s.WitnessService.GetKelReplica(signerAID)
-	if err != nil {
+	if errors.Is(err, witness.ErrNotHeld) {
 		notHeld(w)
+		return
+	}
+	if err != nil {
+		cannotReadHeld(w)
 		return
 	}
 	jsonreply.Write(w, http.StatusOK, map[string]interface{}{
@@ -215,8 +227,17 @@ func (s *CoreServer) handleWitnessKelTip(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	aid := chi.URLParam(r, "signer_aid")
+	mayRead, err := s.WitnessService.MayRead(aid, r)
+	if err != nil {
+		cannotReadHeld(w)
+		return
+	}
 	s.letAPageRead(w, r, aid)
-	tip, err := s.WitnessService.KelTip(aid, nonce, s.WitnessService.MayRead(aid, r))
+	tip, err := s.WitnessService.KelTip(aid, nonce, mayRead)
+	if errors.Is(err, witness.ErrStoreUnreadable) {
+		cannotReadHeld(w)
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "the tip could not be signed", err.Error())
 		return
@@ -236,8 +257,17 @@ func (s *CoreServer) handleWitnessKeyState(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	aid := chi.URLParam(r, "signer_aid")
+	mayRead, err := s.WitnessService.MayRead(aid, r)
+	if err != nil {
+		cannotReadHeld(w)
+		return
+	}
 	s.letAPageRead(w, r, aid)
-	ans, err := s.WitnessService.KeyStateNotice(aid, s.WitnessService.MayRead(aid, r))
+	ans, err := s.WitnessService.KeyStateNotice(aid, mayRead)
+	if errors.Is(err, witness.ErrStoreUnreadable) {
+		cannotReadHeld(w)
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "the key state notice could not be signed", err.Error())
 		return
@@ -676,8 +706,12 @@ func (s *CoreServer) handleWitnessKelEvent(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	ev, err := s.WitnessService.EventAt(aid, sn)
-	if err != nil {
+	if errors.Is(err, witness.ErrNotHeld) {
 		notHeld(w)
+		return
+	}
+	if err != nil {
+		cannotReadHeld(w)
 		return
 	}
 	jsonreply.Write(w, http.StatusOK, ev)
@@ -696,7 +730,12 @@ func (s *CoreServer) witnessReadAllowed(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusTooManyRequests, "Rate limited", "")
 		return false
 	}
-	if !s.WitnessService.MayRead(aid, r) {
+	mayRead, err := s.WitnessService.MayRead(aid, r)
+	if err != nil {
+		cannotReadHeld(w)
+		return false
+	}
+	if !mayRead {
 		notHeld(w)
 		return false
 	}
