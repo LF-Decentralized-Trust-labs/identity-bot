@@ -487,6 +487,7 @@ func TestAJoinerIsKeptOnlyWhereItChangesHowTheWordIsDrawn(t *testing.T) {
 		"می\u200cخواهم",   // Persian, ZWNJ between joining letters
 		"ශ්\u200dරී",      // Sinhala "Sri", ZWJ after the virama
 		"क्\u200cष",       // Devanagari, ZWNJ after the virama
+		"র\u200d্যাব",     // Bengali ra with ya-phala and no reph
 		"👩\u200d💻",        // woman technologist
 		"👨\u200d👩\u200d👧", // a family
 		"🏳\ufe0f\u200d🌈",  // a rainbow flag, through the variation selector
@@ -513,10 +514,11 @@ func TestAJoinerIsKeptOnlyWhereItChangesHowTheWordIsDrawn(t *testing.T) {
 	for _, name := range []string{
 		"kettle\u200d", "ket\u200dtle", "\u200dkettle", "\u200ckettle", "kettle\u200c",
 		"ශ්\u200d\u200dරී", "👩\u200d\u200d💻", "👩\u200d", "\u200d💻", "می\u200c\u200cخواهم", "ab\u200cc",
-		"دا\u200cود", // after alef, which never joins on its left
-		"😀\u200d😀",   // two emoji no listed sequence joins
-		"ا\u200cب",   // after alef again, before a letter that joins
-		"د\u200cر",   // between two letters that join only on their right
+		"دا\u200cود",           // after alef, which never joins on its left
+		"😀\u200d😀",             // two emoji no listed sequence joins
+		"ا\u200cب",             // after alef again, before a letter that joins
+		"ক\u200dখ", "র\u200dক", // a joiner elsewhere in Bengali
+		"د\u200cر", // between two letters that join only on their right
 	} {
 		line := "Give “" + name + "” the capability read."
 		if checkShown([]string{line}) == nil || readableAsItIs(line) {

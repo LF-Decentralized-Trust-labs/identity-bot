@@ -483,7 +483,9 @@ const (
 // in, and the emoji sequences Unicode defines (UTS #51). The tables are in
 // the_joiner_tables.go, generated from the Unicode data files it names.
 //   - Either joiner straight after a virama and before a letter: it chooses
-//     the form of a conjunct, as in the Sinhala "Sri" (ශ්‍රී).
+//     the form of a conjunct, as in the Sinhala "Sri" (ශ්‍රී). And a joiner
+//     between the Bengali ra and a virama, the spelling of ra with ya-phala
+//     and no reph.
 //   - A non-joiner after a letter that joins on its left (Joining_Type L or
 //     D) and before one that joins on its right (R or D), marks that are
 //     transparent to joining (T) between them aside: it keeps two letters
@@ -500,6 +502,11 @@ func joinerShapesTheWord(rs []rune, i int) bool {
 		return false
 	}
 	if unicode.Is(viramas, rs[i-1]) && unicode.IsLetter(rs[i+1]) {
+		return true
+	}
+	// Bengali ra, joiner, virama: ra with ya-phala and no reph, as the
+	// Unicode Standard's Bengali section spells it (র‍্যাব).
+	if rs[i] == zeroWidthJoiner && rs[i-1] == bengaliRa && rs[i+1] == bengaliVirama {
 		return true
 	}
 	switch rs[i] {
@@ -521,6 +528,11 @@ func joinerShapesTheWord(rs []rune, i int) bool {
 		return emojiJoinedPairs[[2]rune{rs[b], rs[i+1]}]
 	}
 }
+
+const (
+	bengaliRa     = '\u09b0'
+	bengaliVirama = '\u09cd'
+)
 
 // variationSelectorEmoji asks for the character before it to be drawn as an
 // emoji (VS16).
