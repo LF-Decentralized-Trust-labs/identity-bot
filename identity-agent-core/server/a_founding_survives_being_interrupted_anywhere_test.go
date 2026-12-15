@@ -579,6 +579,18 @@ func aBootstrapWitness(t *testing.T) *ownerLogWitness {
 	w := &ownerLogWitness{peer: startPeer(t, "witness")}
 	// It keeps the address records it is sent, as a witness does.
 	w.peer.core.DataStore = w.peer.store
+	// It answers anybody without a limit. Its limit, on reads and on the
+	// events, covers and address records sent to it, is per caller, and in a
+	// test every party (each owner's device, each organisation's machine)
+	// asks it from this computer's one address, so the limit would be one
+	// budget the whole test shares, which no real caller has. A test that
+	// founds several organisations comes within a few requests of it, and on
+	// a slow computer, where an owner's device asks again while the witness
+	// catches up, runs past it and is refused as if the witness could not be
+	// asked. The limit itself is proved by its own tests. A witness whose
+	// limiter is never made has none (ipRateLimiter.allow); the Once makes
+	// nothing else (witnessReadLimiter).
+	w.peer.core.witnessLimiterOnce.Do(func() {})
 	r := chi.NewRouter()
 	w.peer.core.mountWitnessRoutes(r)
 	r.Get("/health", func(rw http.ResponseWriter, _ *http.Request) {
@@ -608,6 +620,24 @@ func aBootstrapWitness(t *testing.T) *ownerLogWitness {
 	witness.BootstrapWitnesses = func() []witness.BootstrapWitness { return pool }
 	t.Cleanup(func() { witness.BootstrapWitnesses = prior })
 	return w
+}
+
+// The tests' bootstrap witness answers every read a test makes of it, however
+// many, so a test that founds several organisations and asks their owners'
+// devices to sign is never refused by a limit that stands for no real caller.
+func TestTheTestsBootstrapWitnessAnswersEveryReadOfOneTest(t *testing.T) {
+	aBootstrapWitness(t)
+	base := strings.TrimRight(witness.BootstrapPool()[0].URL, "/")
+	for i := 0; i < 300; i++ {
+		resp, err := http.Get(base + "/witness/ksn/EAnIdentityNobodyHolds")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusTooManyRequests {
+			t.Fatalf("read %d of one test was refused by the witness's rate limit", i+1)
+		}
+	}
 }
 
 // A machine that commits its founding while its witness cannot be reached
