@@ -306,6 +306,23 @@ func signAsk(unsigned, seed []byte) ([]byte, error) {
 	return injectSig(unsigned, sig)
 }
 
+// whereAnAskIsFrom says of an Ask that names the Identity Agent agent, with
+// its key log at agentOOBI, signed by the key signerOOBI's log puts in force
+// and served from base:
+//   - served: whether it was served from where that key log is, at the very
+//     address the Ask was served under, path and all, so a genuine Ask served
+//     again from somewhere else (another tenant of a shared relay host, say)
+//     collects nothing;
+//   - signed: whether it is signed by that Identity Agent's own key. The scan
+//     layer checked the Ask's signature against the key signerOOBI's log puts
+//     in force, so signerOOBI must be agentOOBI.
+func whereAnAskIsFrom(base, agent, agentOOBI, signerOOBI string) (served, signed bool) {
+	served = sameOOBIHost(base, agentOOBI) &&
+		strings.TrimRight(agentOOBI, "/") == strings.TrimRight(base, "/")+"/public/oobi/"+agent
+	signed = strings.TrimRight(signerOOBI, "/") == strings.TrimRight(agentOOBI, "/")
+	return served, signed
+}
+
 // whereAnOwnersDeviceAnswers is the public address an Ask from this Identity
 // Agent names for the owner's device to fetch it from and answer at: the
 // endpoint it has been given, or else the address the request asking for the

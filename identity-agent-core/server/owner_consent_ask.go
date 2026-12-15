@@ -27,7 +27,6 @@ import (
 	"time"
 
 	"identity-agent-core/iacrypto"
-	"identity-agent-core/internal/boundedread"
 	"identity-agent-core/login"
 	"identity-agent-core/store"
 )
@@ -78,11 +77,10 @@ func (s *CoreServer) readOwnerConsent(ctx AskContext) (ownerConsentChecked, erro
 	if err := ownerConsentAskIsWhole(a, ctx.Token); err != nil {
 		return ownerConsentChecked{}, err
 	}
-	// The base layer checked the signature against the key signer_oobi's log
-	// puts in force, so the signer must be the organisation itself, at the very
-	// address its key log is given at.
-	if strings.TrimRight(a.SignerOOBI, "/") != strings.TrimRight(a.AgentOOBI, "/") ||
-		lastPathSegment(a.AgentOOBI) != a.Agent {
+	// The signer must be the organisation itself, at the very address its key
+	// log is given at (whereAnAskIsFrom).
+	served, signed := whereAnAskIsFrom(ctx.Base, a.Agent, a.AgentOOBI, a.SignerOOBI)
+	if !signed || lastPathSegment(a.AgentOOBI) != a.Agent {
 		return ownerConsentChecked{}, errors.New("This request is not signed by the organisation it names, so nothing is shown.")
 	}
 	if err := login.CheckExpiry(a.Expiry, time.Now()); err != nil {
@@ -106,12 +104,9 @@ func (s *CoreServer) readOwnerConsent(ctx AskContext) (ownerConsentChecked, erro
 		return ownerConsentChecked{}, err
 	}
 
-	// 5. Answered only where the organisation's key log is served: a genuine
-	// Ask served again from somewhere else collects nothing. The key log is at
-	// the very address the Ask was served under, path and all, so another
-	// tenant of a shared relay host cannot serve a copy.
-	if !sameOOBIHost(ctx.Base, a.AgentOOBI) ||
-		strings.TrimRight(a.AgentOOBI, "/") != strings.TrimRight(ctx.Base, "/")+"/public/oobi/"+a.Agent {
+	// 5. Answered only where the organisation's key log is served
+	// (whereAnAskIsFrom).
+	if !served {
 		return ownerConsentChecked{}, errors.New("This request was not served by the organisation it names, so nothing is shown. Scan the code the organisation shows.")
 	}
 	return ownerConsentChecked{ask: a, owner: owner, label: label}, nil
@@ -364,21 +359,17 @@ func (ownerConsentAskHandler) Execute(s *CoreServer, ctx AskContext, d ScanDecis
 	if ok, verr := login.VerifyString(signed, sig, pub); verr != nil || !ok {
 		return nil, errors.New("The signature made on this device does not check, so nothing was sent.")
 	}
-	answer, _ := json.Marshal(ownerConsentAnswer{Nonce: c.ask.Nonce, Owner: c.owner.AID, Timestamp: stamp, Signature: sig})
+	answer := ownerConsentAnswer{Nonce: c.ask.Nonce, Owner: c.owner.AID, Timestamp: stamp, Signature: sig}
 	callback := base + "/api/owner-consents/callback?session=" + ctx.Token
-	resp, err := siteClient(30*time.Second, callback).Post(callback, "application/json", bytes.NewReader(answer))
-	if err != nil {
-		return nil, errors.New(ownerConsentAnswerLost)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		why := strings.TrimSpace(boundedread.Snippet(resp.Body))
+	raw, err := postAnswerToTheAsker(callback, answer, 30*time.Second, true)
+	var refused *answerRefused
+	if errors.As(err, &refused) {
+		why := refused.why
 		if why == "" {
-			why = http.StatusText(resp.StatusCode)
+			why = http.StatusText(refused.status)
 		}
 		return nil, fmt.Errorf("Your organisation did not carry this out: %s", why)
 	}
-	raw, err := boundedread.All(resp.Body, boundedread.Document)
 	if err != nil {
 		return nil, errors.New(ownerConsentAnswerLost)
 	}

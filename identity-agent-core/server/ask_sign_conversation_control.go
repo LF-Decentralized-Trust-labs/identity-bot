@@ -70,16 +70,13 @@ func (s *CoreServer) readConversationControl(ctx AskContext) (conversationContro
 	if p.Agent == "" || p.Nonce == "" {
 		return conversationControlChecked{}, errors.New("this request does not say who is asking")
 	}
-	// Answered only where the Identity Agent's key log is served: a genuine Ask
-	// served again from somewhere else collects nothing.
-	// The key log is at the very address the Ask was served under, path and
-	// all, so another tenant of a shared URL relay host cannot serve a copy.
-	if !sameOOBIHost(ctx.Base, p.AgentOOBI) || strings.TrimRight(p.AgentOOBI, "/") != strings.TrimRight(ctx.Base, "/")+"/public/oobi/"+p.Agent {
+	// Answered only where the Identity Agent's key log is served, and signed
+	// by that Identity Agent's own key (whereAnAskIsFrom).
+	served, signed := whereAnAskIsFrom(ctx.Base, p.Agent, p.AgentOOBI, p.SignerOOBI)
+	if !served {
 		return conversationControlChecked{}, errors.New("this request was not served from the Identity Agent it names")
 	}
-	// Signed by that Identity Agent's own key: the scan layer checked the Ask's
-	// signature against the key signer_oobi's log gives, so it must be agent's.
-	if strings.TrimRight(p.SignerOOBI, "/") != strings.TrimRight(p.AgentOOBI, "/") {
+	if !signed {
 		return conversationControlChecked{}, errors.New("this request is not signed by the Identity Agent it names")
 	}
 	if err := login.CheckExpiry(p.Expiry, time.Now()); err != nil {
