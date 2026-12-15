@@ -63,9 +63,11 @@ func TestAnUnknownPoolDoesNotSilentlyShareTheContactsRange(t *testing.T) {
 // Two copies of these numbers would drift, and the failure is silent: a pool
 // allocated from one base and read from another finds nothing, and reports an
 // identity as belonging to somebody else rather than as missing. So there is
-// one definition, and this checks that allocation actually uses it.
+// one definition, and this checks that allocation actually uses it. A pool
+// that holds one key at a fixed place allocates nothing, and its place is
+// checked against its base by TestAOnePlacePoolHandsOutNoIndex.
 func TestAPoolIsAllocatedFromTheBaseItIsReadFrom(t *testing.T) {
-	for _, pool := range []string{"delegated-identity", "post-quantum-prerotation", "record"} {
+	for _, pool := range []string{"delegated-identity", "post-quantum-prerotation"} {
 		base, err := PoolBase(pool)
 		if err != nil {
 			t.Fatalf("%s has no base: %v", pool, err)
@@ -266,5 +268,44 @@ func TestAFileStoreNeverReissuesAStoredIndex(t *testing.T) {
 	}
 	if next, _ := again.AllocateNextRelationshipIndex("delegated-identity"); next != base+8 {
 		t.Fatalf("after reopening, allocated %d, want %d", next, base+8)
+	}
+}
+
+// A pool that holds one key at a fixed place hands out no index in either
+// store: the first index it handed out would be that place, and derive the
+// key already held there a second time. Its place is its base, and only such
+// a pool has one.
+func TestAOnePlacePoolHandsOutNoIndex(t *testing.T) {
+	sqlite, err := NewSQLiteStore(t.TempDir())
+	if err != nil {
+		t.Skipf("store unavailable: %v", err)
+	}
+	defer sqlite.Close()
+	file, err := NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for pool := range onePlacePools {
+		place, err := ThePlaceOf(pool)
+		if err != nil {
+			t.Fatalf("%s has no one place: %v", pool, err)
+		}
+		if base, _ := PoolBase(pool); place != base {
+			t.Fatalf("%s's place is %d, want its base %d", pool, place, base)
+		}
+		for name, s := range map[string]allocator{"sqlite store": sqlite, "file store": file} {
+			idx, err := s.AllocateNextRelationshipIndex(pool)
+			if !errors.Is(err, ErrOnePlacePool) {
+				t.Errorf("%s: %s handed out %d (%v), and %d is the place its one key is derived at",
+					name, pool, idx, err, place)
+			}
+		}
+	}
+	for _, pool := range everyPoolWithARange() {
+		if allocatable(pool) == nil {
+			if _, err := ThePlaceOf(pool); err == nil {
+				t.Errorf("%s allocates its indexes, yet a fixed place in it was given out", pool)
+			}
+		}
 	}
 }
