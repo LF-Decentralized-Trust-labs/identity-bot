@@ -818,14 +818,22 @@ func (s *CoreServer) theGrantDoesNotStand(g ControllerGrant) error {
 			return nil
 		}
 	}
-	once, err := s.wasOnceGranted(g.ControllerAID)
+	once, err := s.grantsOnceIssuedTo(g.ControllerAID)
 	if err != nil {
 		return fmt.Errorf("whether this machine was ever granted could not be read, so it was not admitted: %w", err)
 	}
-	if once {
-		return fmt.Errorf("this machine was granted before, and its record no longer names its grant")
+	if len(once) == 0 {
+		return nil
 	}
-	return nil
+	// A machine whose grant waited, where nothing waits any more and the
+	// newest grant it was issued is not in force: what the device signed was
+	// taken up here not in force (the machine was changed meanwhile, say),
+	// and is withdrawn. It is told that, which is what happened, and not that
+	// its record lost its grant.
+	if g.CredentialPending && once[0].Status != "issued" {
+		return fmt.Errorf("the grant this machine was last issued is not in force here, and is withdrawn")
+	}
+	return fmt.Errorf("this machine was granted before, and its record no longer names its grant")
 }
 
 // grantIsNotWithdrawn refuses a Controller Grant credential this Identity Agent

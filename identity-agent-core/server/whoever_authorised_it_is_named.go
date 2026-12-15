@@ -135,19 +135,15 @@ func (s *CoreServer) theStandingGrantOf(aid string, now time.Time) (ControllerGr
 	return current, nil
 }
 
-// wasOnceGranted reports whether this Identity Agent ever issued a Controller
-// Grant to the machine, under any schema version still honoured and in any
-// state. A machine once granted whose row names no grant has lost it, and is
-// not taken for one paired before machines were given grants. An error means
-// the credentials could not be read, which the caller refuses on.
-func (s *CoreServer) wasOnceGranted(aid string) (bool, error) {
-	held, err := s.credentialsOfAnyHeldByOrWhyNot(aid, []string{
+// grantsOnceIssuedTo are the Controller Grants this Identity Agent ever issued
+// to the machine, under any schema version still honoured and in any state,
+// newest first. A machine once granted whose row names no grant has lost it,
+// and is not taken for one paired before machines were given grants. An error
+// means the credentials could not be read, which the caller refuses on.
+func (s *CoreServer) grantsOnceIssuedTo(aid string) ([]store.CredentialRecord, error) {
+	return s.credentialsOfAnyHeldByOrWhyNot(aid, []string{
 		schemas.ControllerGrant.Schema.SAID, schemas.ControllerGrantV11.Schema.SAID,
 	}, "", false)
-	if err != nil {
-		return false, err
-	}
-	return len(held) > 0, nil
 }
 
 // theRequestAsSigned is the string a controller signed for r and its
