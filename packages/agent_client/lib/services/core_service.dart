@@ -1618,6 +1618,16 @@ class CoreService {
     }
   }
 
+  /// Asks the core to renew its self-attestation if it is due (half its
+  /// cadence old). Called when the app returns to the foreground.
+  Future<void> renewSelfAttestationIfDue() async {
+    final response = await _client
+        .post(Uri.parse('$baseUrl/api/security/attestation/refresh'));
+    if (response.statusCode != 200) {
+      throw Exception('Failed to renew self-attestation: ${response.statusCode}');
+    }
+  }
+
   Future<EnclaveStatusResponse> getEnclaveStatus() async {
     final response = await _client.get(Uri.parse('$baseUrl/api/security/enclave'));
     if (response.statusCode != 200) {

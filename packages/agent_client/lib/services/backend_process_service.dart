@@ -4,6 +4,7 @@ import 'dart:ui' show AppExitResponse;
 import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:agent_client/config/agent_config.dart';
 import 'the_owner_at_this_computer.dart';
+import 'the_core_renews_its_attestation_on_resume.dart';
 
 class PortConflictInfo {
   final String pid;
@@ -302,6 +303,7 @@ class BackendProcessService {
       debugPrint('[BackendProcess] Not a desktop platform, skipping');
       return false;
     }
+    TheCoreRenewsItsAttestationOnResume.install();
 
     if (_isRunning && _backendProcess != null) {
       debugPrint('[BackendProcess] Already running (PID: ${_backendProcess!.pid})');

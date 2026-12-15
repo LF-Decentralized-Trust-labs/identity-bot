@@ -1,7 +1,10 @@
 package secureenclave
 
 import (
+	"context"
 	"fmt"
+	"sync"
+	"time"
 
 	"identity-agent-core/update"
 )
@@ -11,6 +14,12 @@ import (
 type TrustGate struct {
 	runner      *Runner
 	attestation *update.Attestation
+	// renewing is closed when the renewal BlockedReasonNow started finishes.
+	// Requests that arrive meanwhile wait on it rather than each starting
+	// their own, so hardware that never answers holds one goroutine, not one
+	// per request.
+	renewMu  sync.Mutex
+	renewing chan struct{}
 }
 
 func NewTrustGate(runner *Runner, attestation *update.Attestation) *TrustGate {
@@ -24,39 +33,101 @@ func (tg *TrustGate) AllowsTrustOperations() bool {
 
 // TrustBlockedReason returns a non-empty reason when trust operations must be blocked.
 func (tg *TrustGate) TrustBlockedReason() string {
+	reason, _ := tg.blockedReason()
+	return reason
+}
+
+// BlockedReasonNow is the check made at the moment of a trust operation, such
+// as approving a sign-in. When the only thing wrong is a record past its
+// cadence, it attests once more and checks again, so a device that has not had
+// the chance to (one that slept, or an app that was suspended) is not refused
+// for it. Anything else that blocks trust is returned as it stands: a fresh
+// attestation cannot cure a mismatched component, and is not asked to.
+//
+// A refresh that fails is not retried for a minute, so a caller that keeps
+// asking does not make the hardware sign each time. Why it failed is the
+// owner's to read (FreshnessAxis.LastFailure, and their notification), not
+// part of the refusal.
+//
+// It waits at most gateWaitsForAttestation for the hardware. A signer that
+// takes longer is left to finish (the next request finds the record renewed),
+// and this request is refused as stale rather than held open.
+func (tg *TrustGate) BlockedReasonNow(ctx context.Context) string {
+	reason, staleOnly := tg.blockedReason()
+	if !staleOnly {
+		return reason
+	}
+	done := tg.renewal(context.WithoutCancel(ctx))
+	select {
+	case <-done:
+	case <-time.After(gateWaitsForAttestation):
+	case <-ctx.Done():
+	}
+	reason, _ = tg.blockedReason()
+	return reason
+}
+
+// renewal starts a renewal, or returns the one already under way.
+func (tg *TrustGate) renewal(ctx context.Context) <-chan struct{} {
+	tg.renewMu.Lock()
+	defer tg.renewMu.Unlock()
+	if tg.renewing != nil {
+		return tg.renewing
+	}
+	done := make(chan struct{})
+	tg.renewing = done
+	go func() {
+		_ = tg.runner.RenewIfStale(ctx)
+		tg.renewMu.Lock()
+		tg.renewing = nil
+		tg.renewMu.Unlock()
+		close(done)
+	}()
+	return done
+}
+
+// gateWaitsForAttestation bounds how long a sign-in waits for the hardware to
+// renew a stale record. Signing takes well under a second when the hardware
+// answers at all.
+var gateWaitsForAttestation = 10 * time.Second
+
+// blockedReason is TrustBlockedReason, and whether the record being past its
+// cadence is the only reason.
+func (tg *TrustGate) blockedReason() (reason string, staleOnly bool) {
 	if tg.attestation != nil {
 		g := tg.attestation.Genuineness()
 		if g.Status == "mismatch" {
 			if g.Message != "" {
-				return fmt.Sprintf("code-plane genuineness mismatch: %s", g.Message)
+				return fmt.Sprintf("code-plane genuineness mismatch: %s", g.Message), false
 			}
-			return "code-plane genuineness mismatch"
+			return "code-plane genuineness mismatch", false
 		}
 		// Hard-gate only when a signed manifest publishes an expected blake3_256.
 		if g.ExpectedBlake3_256 != "" && g.Status != "verified" {
 			if g.Message != "" {
-				return fmt.Sprintf("code-plane genuineness %s: %s", g.Status, g.Message)
+				return fmt.Sprintf("code-plane genuineness %s: %s", g.Status, g.Message), false
 			}
-			return fmt.Sprintf("code-plane genuineness %s", g.Status)
+			return fmt.Sprintf("code-plane genuineness %s", g.Status), false
 		}
 	}
 	if tg.runner != nil {
 		enc := tg.runner.Genuineness()
 		if enc.Status == "mismatch" || enc.Status == "failed" {
 			if enc.Message != "" {
-				return fmt.Sprintf("enclave genuineness %s: %s", enc.Status, enc.Message)
+				return fmt.Sprintf("enclave genuineness %s: %s", enc.Status, enc.Message), false
 			}
-			return fmt.Sprintf("enclave genuineness %s", enc.Status)
+			return fmt.Sprintf("enclave genuineness %s", enc.Status), false
 		}
 		f := tg.runner.Freshness()
 		if f.Status == "stale" || f.Status == "failed" {
+			stale := f.Status == "stale"
 			if f.Message != "" {
-				return fmt.Sprintf("attestation freshness %s: %s", f.Status, f.Message)
+				return fmt.Sprintf("attestation freshness %s: %s", f.Status, f.Message), stale
 			}
-			return fmt.Sprintf("attestation freshness %s", f.Status)
+			return fmt.Sprintf("attestation freshness %s", f.Status), stale
 		}
 	}
-	return ""
+	return "", false
 }
 
 // CurrencyWarning returns a non-empty warning when versions are behind manifest.
