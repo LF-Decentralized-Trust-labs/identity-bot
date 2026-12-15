@@ -1120,6 +1120,14 @@ func TestRule13WhatAKeyLogShowsHoldsAsKeripyJudgesIt(t *testing.T) {
 // theMachineIsListedEvery, since each read asks every witness.
 func TestTheWitnessingPassAsksWhetherTheMachineIsListedAtMostSoOften(t *testing.T) {
 	o := aFoundedOrganisation(t)
+	// The founding started the machine's own witnessing pass, which ends with
+	// this check, and handed its log to its witnesses in the background, which
+	// can start a pass again. Left running, a pass that judged the check due by
+	// the real clock reads through the counter below while the test runs, so
+	// all background work is ended, and refused from here on, before counting.
+	if !o.m.endBackground(backgroundStopWait) {
+		t.Fatal("the machine's background work did not end")
+	}
 	reads := 0
 	o.m.witnessedBeyondFor = func(string, []store.EventRecord) ([]map[string]interface{}, error) {
 		reads++
