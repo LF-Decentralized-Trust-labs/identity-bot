@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -752,16 +753,28 @@ func (s *CoreServer) handleAskTheOwner(w http.ResponseWriter, r *http.Request) {
 	// again or withdraw it. Never another asker's: it would learn of an Ask
 	// that is not its own.
 	var theirsAlready *ownerConsentView
+	// stale is this asker's own open Ask for exactly this request, whose lines
+	// or the state it was asked against are no longer what asking now gives:
+	// it could never be approved, and would show the owner what is no longer
+	// true. It is closed as withdrawn, replaced by the new Ask.
+	var stale *ownerConsentRecord
 	err = s.withOwnerConsents(func(q *ownerConsentQueue) error {
 		s.pruneOwnerConsentsLocked(q, now)
 		waiting := 0
 		for _, other := range q.records {
-			if st, _ := outcomeUnder(other, now, keyState); st != ownerConsentPending && st != ownerConsentExecuting {
+			st, _ := outcomeUnder(other, now, keyState)
+			if st != ownerConsentPending && st != ownerConsentExecuting {
 				continue
 			}
 			if other.Method == method && other.Path == in.Path && other.BodyDigest == bodyDigest {
+				theirs := other.AskedBy.Kind == askedBy.Kind && other.AskedBy.AID == askedBy.AID
+				if theirs && st == ownerConsentPending &&
+					(other.Precondition != pre || !slices.Equal(s.viewOf(other, now).Shown, shown)) {
+					stale = other
+					continue
+				}
 				status, refusal = http.StatusConflict, "the owner is already being asked for exactly this request"
-				if other.AskedBy.Kind == askedBy.Kind && other.AskedBy.AID == askedBy.AID {
+				if theirs {
 					v := s.viewOf(other, now)
 					theirsAlready = &v
 				}
@@ -785,11 +798,20 @@ func (s *CoreServer) handleAskTheOwner(w http.ResponseWriter, r *http.Request) {
 			status, refusal = http.StatusServiceUnavailable, "too many requests are waiting for the owner"
 			return nil
 		}
+		var staleBefore ownerConsentRecord
+		if stale != nil {
+			staleBefore = *stale
+			stale.State, stale.Outcome, stale.Closed = ownerConsentClosed, outcomeWithdrawn, now
+			stale.Reason = "replaced by a new request: what it changes, or what the owner is shown, moved since it was asked"
+		}
 		q.records[rec.ID] = rec
 		if err := s.saveOwnerConsentsLocked(q); err != nil {
 			// Fail closed: an Ask the agent cannot keep is one a restart
 			// forgets, with whatever became of it.
 			delete(q.records, rec.ID)
+			if stale != nil {
+				*stale = staleBefore
+			}
 			return err
 		}
 		return nil

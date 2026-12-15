@@ -770,3 +770,32 @@ func TestOneControllersHistoryDoesNotKeepAnotherFromAsking(t *testing.T) {
 		t.Fatal("the noisy controller's oldest ended Ask was kept while it held more than its share")
 	}
 }
+
+// An asker that asks again for exactly its waiting request after what the
+// request changes has moved (a grant widened since, say) gets a new Ask, made
+// against the state as it is now, and the old one, which could never be
+// approved and would show the owner what is no longer true, is closed as
+// withdrawn.
+func TestAskingAgainAfterTheStateMovedReplacesTheStaleAsk(t *testing.T) {
+	resetSeenSignatures(t)
+	cw := aConsentWorld(t)
+	first := cw.askForAThing(t, "kettle")
+	cw.mu.Lock()
+	cw.state = "state-2"
+	cw.mu.Unlock()
+	resetSeenSignatures(t)
+	code, again, raw := cw.controllerAsks(t, "POST", "/api/test-consent/things/kettle", []byte(`{"colour":"green"}`))
+	if code != http.StatusCreated {
+		t.Fatalf("asking again after the state moved did not make a new Ask: %d %s", code, raw)
+	}
+	if again["id"] == first["id"] {
+		t.Fatal("the stale Ask was handed back")
+	}
+	old := cw.record(t, first["id"].(string))
+	if old.State != ownerConsentClosed || old.Outcome != outcomeWithdrawn || !strings.Contains(old.Reason, "replaced") {
+		t.Fatalf("the stale Ask was not closed as replaced: %s %s %q", old.State, old.Outcome, old.Reason)
+	}
+	if fresh := cw.record(t, again["id"].(string)); fresh.Precondition.State != "state-2" {
+		t.Fatalf("the new Ask was made against %q", fresh.Precondition.State)
+	}
+}
