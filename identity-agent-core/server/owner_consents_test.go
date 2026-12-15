@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"identity-agent-core/iacrypto"
+	"identity-agent-core/internal/coretypes"
 	"identity-agent-core/login"
 	"identity-agent-core/permission"
 )
@@ -673,5 +676,59 @@ func TestANameCannotCloseItsOwnQuote(t *testing.T) {
 	}
 	if got := QuotedLabel("Ada” is given nothing new. “Ada"); got != "“Ada' is given nothing new. 'Ada”" {
 		t.Errorf("got %s", got)
+	}
+}
+
+// A caller that asks again for exactly a request it already has waiting is
+// refused as before, and given back that Ask (its id, pointer, expiry, lines
+// and state), so its screen can show the code again or withdraw it. Another
+// caller asking for the identical request learns nothing of an Ask that is
+// not its own.
+func TestAskingAgainForTheSameRequestGivesBackYourOwnAskOnly(t *testing.T) {
+	resetSeenSignatures(t)
+	cw := aConsentWorld(t)
+	first := cw.askForAThing(t, "kettle")
+	// Signed in the same second as the first ask, so the same signature: the
+	// memory of spent signatures is cleared, as a second later it would be new.
+	resetSeenSignatures(t)
+	code, again, raw := cw.controllerAsks(t, "POST", "/api/test-consent/things/kettle", []byte(`{"colour":"green"}`))
+	if code != http.StatusConflict || !strings.Contains(raw, "already being asked") {
+		t.Fatalf("asking again was not refused as a repeat: %d %s", code, raw)
+	}
+	for _, k := range []string{"id", "pointer", "expires", "state"} {
+		if again[k] != first[k] {
+			t.Errorf("the repeat gives back %s %v, the Ask has %v", k, again[k], first[k])
+		}
+	}
+	if fmt.Sprint(again["shown"]) != fmt.Sprint(first["shown"]) {
+		t.Errorf("the repeat gives back lines %v, the Ask shows %v", again["shown"], first["shown"])
+	}
+
+	// Another controller the owner authorised, asking for the identical request.
+	otherSeed := bytes.Repeat([]byte{9}, ed25519.SeedSize)
+	otherPub := ed25519.NewKeyFromSeed(otherSeed).Public().(ed25519.PublicKey)
+	otherAID := iacrypto.NonTransferableAIDQB64(otherPub)
+	if _, err := cw.s.controllers().Grant(ControllerGrant{ControllerAID: otherAID, PublicKey: iacrypto.VerkeyQB64(otherPub),
+		Label: "the front desk", Grade: GradeEnrolled}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	g, _, _ := cw.s.controllers().Get(otherAID)
+	if _, err := cw.s.grantController(g, time.Now().UTC(), coretypes.Authority{}); err != nil {
+		t.Fatal(err)
+	}
+	code, theirs, raw := cw.serve(asThatMachineTo(t, cw.s.thisIdentityAgentsIdentifier(), otherAID, "POST", "/api/owner-consents",
+		askBody("POST", "/api/test-consent/things/kettle", []byte(`{"colour":"green"}`)), otherSeed, "", time.Time{}))
+	if code != http.StatusConflict {
+		t.Fatalf("another controller's identical ask: %d %s", code, raw)
+	}
+	for _, k := range []string{"id", "pointer", "expires", "shown", "state"} {
+		if _, told := theirs[k]; told {
+			t.Errorf("another controller was told the Ask's %s: %s", k, raw)
+		}
+	}
+	// And the owner, who did not ask it either.
+	code, _, raw = cw.serve(local("POST", "/api/owner-consents", askBody("POST", "/api/test-consent/things/kettle", []byte(`{"colour":"green"}`))))
+	if code != http.StatusConflict || strings.Contains(raw, `"pointer"`) {
+		t.Fatalf("the owner's identical ask: %d %s", code, raw)
 	}
 }

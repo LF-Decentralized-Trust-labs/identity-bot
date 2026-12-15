@@ -691,6 +691,11 @@ func (s *CoreServer) handleAskTheOwner(w http.ResponseWriter, r *http.Request) {
 		State: ownerConsentPending, Created: now, Expires: expires,
 	}
 	status, refusal := http.StatusCreated, ""
+	// theirsAlready is the Ask this asker already has open for exactly this
+	// request, given back with the refusal so its screen can show the code
+	// again or withdraw it. Never another asker's: it would learn of an Ask
+	// that is not its own.
+	var theirsAlready *ownerConsentView
 	err = s.withOwnerConsents(func(q *ownerConsentQueue) error {
 		s.pruneOwnerConsentsLocked(q, now)
 		waiting := 0
@@ -700,6 +705,10 @@ func (s *CoreServer) handleAskTheOwner(w http.ResponseWriter, r *http.Request) {
 			}
 			if other.Method == method && other.Path == in.Path && other.BodyDigest == bodyDigest {
 				status, refusal = http.StatusConflict, "the owner is already being asked for exactly this request"
+				if other.AskedBy.Kind == askedBy.Kind && other.AskedBy.AID == askedBy.AID {
+					v := s.viewOf(other, now)
+					theirsAlready = &v
+				}
 				return nil
 			}
 			if other.AskedBy.AID == askedBy.AID && other.AskedBy.Kind == askedBy.Kind {
@@ -732,6 +741,13 @@ func (s *CoreServer) handleAskTheOwner(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("[owner-consent] could not keep a request for the owner: %v", err)
 		jsonError(w, "the request for the owner could not be kept", statusForUnreadable(err, http.StatusInternalServerError))
+		return
+	}
+	if theirsAlready != nil {
+		jsonreply.Write(w, status, map[string]interface{}{
+			"error": refusal, "id": theirsAlready.ID, "pointer": theirsAlready.Pointer, "expires": theirsAlready.Expires,
+			"shown": theirsAlready.Shown, "state": theirsAlready.State,
+		})
 		return
 	}
 	if refusal != "" {
