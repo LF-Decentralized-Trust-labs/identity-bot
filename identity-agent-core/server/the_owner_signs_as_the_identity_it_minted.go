@@ -115,10 +115,12 @@ type ownerSigningRefusal struct {
 
 // anOwnerIdentityThatSigns is the owner identity ownerAID, where this device
 // minted it and it may still sign a request for the Identity Agent forTarget
-// names (nil: the request has not named one yet), or why not. The one place
-// these refusals are made: the sign route and the owner's device's approval of
-// an owner consent both ask here, so neither signs as an identity the other
-// would refuse. Whether the identity anchors the target is whyNotAnchored.
+// names (nil: the request has not named one yet), or why not. The sign route
+// and the owner's device's approval of an owner consent both ask here, so
+// neither signs as an identity the other would refuse. The owner's control of
+// a conversation (readConversationControl) still makes its own, stricter
+// check: it refuses an identity given up for any target. Whether the identity
+// anchors the target is whyNotAnchored.
 func (s *CoreServer) anOwnerIdentityThatSigns(ownerAID string, forTarget *string) (store.MachineOwnerIdentity, *ownerSigningRefusal) {
 	// Where this identity's key came from. Unknown means this device did not
 	// mint it, and the refusal is the point: a pairwise AID is not a secret, so
