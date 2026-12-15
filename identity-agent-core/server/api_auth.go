@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"identity-agent-core/internal/jsonreply"
+	"identity-agent-core/login"
 	"identity-agent-core/permission"
 )
 
@@ -422,6 +423,13 @@ func (s *CoreServer) authorize(routes chi.Routes) func(http.Handler) http.Handle
 			if _, ok := s.extraOpen[r.Method+" "+pattern]; ok && class == accessOwner {
 				class = accessPublic
 			}
+			// A request this Identity Agent runs itself on its owner's consent
+			// (owner_consent_replay.go) is the owner's, and only that: no other
+			// proof is looked for on it, and none could be on it.
+			if proof, ok := ownerConsentProofOf(r); ok {
+				s.serveOnTheOwnersConsent(w, r, pattern, class, proof, next)
+				return
+			}
 			switch class {
 			case accessPublic:
 				next.ServeHTTP(w, r)
@@ -622,6 +630,9 @@ func (s *CoreServer) howThisIsTheOwner(r *http.Request) string {
 // only ever a requestTooLarge or a bodyDoesNotMatchItsDigest, and only with
 // how == "".
 func (s *CoreServer) theProofOfTheOwner(r *http.Request) (string, error) {
+	if s.theGateRanThisOnTheOwnersConsent(r) {
+		return ownerConsented, nil
+	}
 	if s.isLocalOwnerRequest(r) {
 		return ownerAtThisComputer, nil
 	}
@@ -774,4 +785,116 @@ func bearerToken(r *http.Request) string {
 		return strings.TrimSpace(h[7:])
 	}
 	return ""
+}
+
+// --- a request run on the owner's consent ---
+
+// serveOnTheOwnersConsent serves a request this Identity Agent built and runs
+// itself on its owner's consent from their own device (ADR-094), as the
+// owner's: on the owner's routes and on the scoped routes, as the gate serves a
+// request the owner signed. Never a route closed to a controller at any score
+// (the acts only the owner's own keys may do: the root of trust, rotation,
+// recovery): registering an act refuses those, and the gate refuses them here
+// too with the reason, so a registration that went wrong still runs nothing.
+//
+// The mark is not taken on its word. The consent must name this request: this
+// Identity Agent, its method and path, and the Ask it answered; it must be the
+// owner's signature over exactly that; and the body is read against the digest
+// the owner signed. The callback checked all of this, and more, before it ran
+// the request; the gate checks what it can see again, so the two never
+// disagree about what was run.
+func (s *CoreServer) serveOnTheOwnersConsent(
+	w http.ResponseWriter, r *http.Request, pattern string, class accessClass, proof *ownerConsentProof, next http.Handler,
+) {
+	if why, ownerOnly := isOwnerOnly(r.Method, pattern); ownerOnly {
+		denyAuthorizationBecause(w, reasonOwnerOnly,
+			"this is done only by the owner's own keys, never on a consent given for somebody else's request: "+why)
+		return
+	}
+	if class == accessPublic {
+		denyAuthorization(w, "a route open to anybody is never run on an owner's consent")
+		return
+	}
+	digest, err := s.theConsentNamesThisRequest(r, proof)
+	if err != nil {
+		denyAuthorization(w, "the owner's consent does not hold for this request: "+err.Error())
+		return
+	}
+	if err := readTheBodyAgainst(r, digest); err != nil {
+		if refuseTheBody(w, err) {
+			return
+		}
+		denyAuthorization(w, "the body the owner consented to could not be read: "+err.Error())
+		return
+	}
+	r = r.WithContext(context.WithValue(r.Context(), theGateAdmittedTheOwnerKey{}, ownerConsented))
+	if class == accessScoped {
+		r = withResolvedCaller(r, s.theOwnerAsACaller(r, ownerConsented))
+	}
+	next.ServeHTTP(w, r)
+}
+
+// theConsentNamesThisRequest checks that proof is the owner's signature over
+// the IA-CONSENT-V1 string for exactly r -- this Identity Agent, r's method and
+// path, and the Ask proof answers -- and gives the body digest it signed, which
+// r's body must then match.
+func (s *CoreServer) theConsentNamesThisRequest(r *http.Request, proof *ownerConsentProof) (string, error) {
+	lines := strings.Split(proof.Signed, "\n")
+	if len(lines) != 7 || lines[0] != ownerConsentForm {
+		return "", errors.New("what was signed is not an owner's consent")
+	}
+	me, err := s.whoThisIdentityAgentIs()
+	if err != nil {
+		return "", err
+	}
+	if me == "" {
+		return "", errors.New("this Identity Agent has no identifier for a consent to name")
+	}
+	stamp, digest := lines[4], lines[5]
+	if !looksLikeABlake3Digest(digest) {
+		return "", errors.New("the consent's body digest is not a Blake3 digest")
+	}
+	if proof.AskDigest == "" || canonicalOwnerConsentOver(me, r.Method, r.URL.Path, stamp, digest, proof.AskDigest) != proof.Signed {
+		return "", errors.New("it was given for another Identity Agent, another request or another Ask")
+	}
+	if proof.Owner == "" || proof.Signature == "" {
+		return "", errors.New("it names no owner or carries no signature")
+	}
+	authority, err := s.ownerAuthorityFor(proof.Owner)
+	if err != nil {
+		return "", err
+	}
+	if authority == nil || authority.AID != proof.Owner {
+		return "", errors.New("it is signed by somebody who is not this Identity Agent's owner")
+	}
+	pub, err := login.DecodeVerkey(authority.PublicKey)
+	if err != nil {
+		return "", err
+	}
+	if ok, err := login.VerifyString(proof.Signed, proof.Signature, pub); err != nil || !ok {
+		return "", errors.New("the signature is not the owner's key's")
+	}
+	pqKey, pqAt, err := s.ownerPostQuantumKey(authority)
+	if err != nil {
+		return "", err
+	}
+	if pqKey != "" {
+		if err := thePostQuantumSignatureOver(proof.SignaturePQ, pqKey, pqAt, proof.Signed); err != nil {
+			return "", err
+		}
+	}
+	return digest, nil
+}
+
+// theGateRanThisOnTheOwnersConsent is whether r is a request this Identity
+// Agent ran on its owner's consent and the gate admitted as such: the mark,
+// the in-process address, and the gate's own word, all three. A handler that
+// asks whether its caller is the owner (isOwner) is answered yes for it, as
+// for the owner's signed request the gate admitted.
+func (s *CoreServer) theGateRanThisOnTheOwnersConsent(r *http.Request) bool {
+	if how, _ := r.Context().Value(theGateAdmittedTheOwnerKey{}).(string); how != ownerConsented {
+		return false
+	}
+	_, ok := ownerConsentProofOf(r)
+	return ok
 }
