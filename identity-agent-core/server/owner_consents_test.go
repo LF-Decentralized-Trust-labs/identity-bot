@@ -510,6 +510,8 @@ func TestAJoinerIsKeptOnlyWhereItChangesHowTheWordIsDrawn(t *testing.T) {
 	for _, name := range []string{
 		"kettle\u200d", "ket\u200dtle", "\u200dkettle", "\u200ckettle", "kettle\u200c",
 		"ශ්\u200d\u200dරී", "👩\u200d\u200d💻", "👩\u200d", "\u200d💻", "می\u200c\u200cخواهم", "ab\u200cc",
+		"دا\u200cود", // after alef, which never joins on its left
+		"😀\u200d😀",   // two emoji no listed sequence joins
 	} {
 		line := "Give “" + name + "” the capability read."
 		if checkShown([]string{line}) == nil || readableAsItIs(line) {
