@@ -195,8 +195,10 @@ type Host interface {
 	GrantController(g server.ControllerGrant, now time.Time, by Authority) (server.ControllerGrant, error)
 	GrantsHeldBy(agentAID string, usableOnly bool) []store.CredentialRecord
 	// GrantsHeldByEach is GrantsHeldBy for many identifiers from one read of
-	// the credential store, by identifier; one that holds none is absent.
-	GrantsHeldByEach(agentAIDs []string, usableOnly bool) map[string][]store.CredentialRecord
+	// the credential store, by identifier; one that holds none is absent. An
+	// error says the credential store could not be read: then nothing is known
+	// about any of them, which is not the same as each holding none.
+	GrantsHeldByEach(agentAIDs []string, usableOnly bool) (map[string][]store.CredentialRecord, error)
 	HoldTheRecord() (string, bool, bool, func(), error)
 	InBackground(fn func(ctx context.Context))
 	InitAssetHandler() error
