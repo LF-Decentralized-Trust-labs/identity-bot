@@ -203,6 +203,10 @@ func (h hostWrapper) TheOwner() (string, bool) { return h.s.theOwner() }
 func (h hostWrapper) StartOwnerControlAsk(r *http.Request, owner, conversation, kind, words, parties string) (OwnerControlAsk, error) {
 	return h.s.startOwnerControlAskFor(r, owner, conversation, kind, words, parties)
 }
+func (h hostWrapper) RegisterOwnerConsentAct(pattern string, act OwnerConsentAct) error {
+	return h.s.RegisterOwnerConsentAct(pattern, act)
+}
+func (hostWrapper) TheOwnerConsentedTo(r *http.Request) (string, bool) { return TheOwnerConsentedTo(r) }
 func (h hostWrapper) OwnerControlAskResultFor(session, collector string) (OwnerControlAskResult, error) {
 	return h.s.OwnerControlAskResultFor(session, collector)
 }

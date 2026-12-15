@@ -195,7 +195,8 @@ type acdc struct {
 //     that string carries the digest of the body kept;
 //   - a machine's request is signed by the key its Controller Grant names, the
 //     grant is the one the credential's edge names, and its holder is the
-//     signer; an owner-signed request is signed by the identity's own key;
+//     signer; an owner-signed request, or an owner's consent to one, is
+//     signed by the identity's own key;
 //   - what was asked for is what was issued: the same capabilities and
 //     limits, the same AI agent or the same waiting machine;
 //   - the request was made while the grant was in force, before the
@@ -287,6 +288,22 @@ func Check(in Input) error {
 		case len(lines) == 5 && lines[0] == "IA-REQ-V1":
 			// The first form, kept so a credential issued before owner
 			// requests named their Identity Agent still checks.
+		case len(lines) == 7 && lines[0] == "IA-CONSENT-V1":
+			// The owner's consent, given on their own device, to a request
+			// somebody acting for them asked for and the issuer then ran
+			// (ADR-094). It names the Identity Agent it was for, which must
+			// be the issuer, then the request's lines as the second form has
+			// them. The seventh line is the digest of the Ask the owner was
+			// shown: it is recorded, not checked here, because the Ask is not
+			// part of the credential and cannot be rebuilt from it. That the
+			// owner saw that Ask is the issuer's record, not this check's.
+			if lines[1] != cred.Issuer {
+				return fmt.Errorf("the consent was signed for %s, not for the issuer %s", lines[1], cred.Issuer)
+			}
+			if lines[6] == "" {
+				return fmt.Errorf("the consent names no Ask")
+			}
+			lines = append(lines[:1], lines[2:6]...)
 		default:
 			return fmt.Errorf("the signed string is not an owner's request")
 		}

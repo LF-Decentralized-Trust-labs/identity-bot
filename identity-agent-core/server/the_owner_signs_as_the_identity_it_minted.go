@@ -105,6 +105,65 @@ func (s *CoreServer) whyNotAnchored(owner store.MachineOwnerIdentity, target str
 		"finish or resume its founding"
 }
 
+// ownerSigningRefusal is why an owner identity signs nothing: the status and
+// words the sign route answers with, which the owner's device also says when it
+// is asked to approve something as that identity (owner_consent_ask.go).
+type ownerSigningRefusal struct {
+	status          int
+	message, detail string
+}
+
+// anOwnerIdentityThatSigns is the owner identity ownerAID, where this device
+// minted it and it may still sign a request for the Identity Agent forTarget
+// names (nil: the request has not named one yet), or why not. The sign route
+// and the owner's device's approval of an owner consent both ask here, so
+// neither signs as an identity the other would refuse. The owner's control of
+// a conversation (readConversationControl) still makes its own, stricter
+// check: it refuses an identity given up for any target. Whether the identity
+// anchors the target is whyNotAnchored.
+func (s *CoreServer) anOwnerIdentityThatSigns(ownerAID string, forTarget *string) (store.MachineOwnerIdentity, *ownerSigningRefusal) {
+	// Where this identity's key came from. Unknown means this device did not
+	// mint it, and the refusal is the point: a pairwise AID is not a secret, so
+	// naming one must not be enough to be signed for.
+	owner, known, err := s.DataStore.MachineOwnerIdentity(ownerAID)
+	if err != nil {
+		return store.MachineOwnerIdentity{}, &ownerSigningRefusal{http.StatusInternalServerError,
+			"could not look up where that identity's key came from", err.Error()}
+	}
+	if !known {
+		return store.MachineOwnerIdentity{}, &ownerSigningRefusal{http.StatusForbidden,
+			"this device did not mint that identity, so it holds no key for it",
+			"only an identity minted here to own a machine can be signed as"}
+	}
+	// An owner identity that was given up signs no owner request again
+	// (ADR-087 decision 7). Whatever it anchored may one day be founded by a
+	// machine this device never finished founding, and that machine must gain
+	// an owner that signs nothing.
+	// It may still sign for the Identity Agent it was given up for, where
+	// this device later completed that founding itself (ADR-087 Amendment 2):
+	// whyNotAnchored requires the anchor and this device's record of
+	// the machine, which is written only after the commit answer names the M
+	// it checked and the address proved it holds M's key. For every other
+	// Identity Agent it signs nothing.
+	if owner.GivenUpFor != "" && (forTarget == nil || strings.TrimSpace(*forTarget) != owner.GivenUpFor) {
+		return store.MachineOwnerIdentity{}, &ownerSigningRefusal{http.StatusForbidden,
+			"that identity was given up, so it signs no request to a machine again",
+			"a machine founded since is owned by the identity minted in its place"}
+	}
+	// An owner identity whose key log holds two events at one place signs
+	// nothing more (ADR-087 decision 10). The one request it will sign is the
+	// rotation of the machine that puts a fresh owner identity in its place
+	// and leaves this one out. No route makes that request yet; when one
+	// does, it is let through here and nothing else is.
+	if owner.DuplicitousAt != nil {
+		return store.MachineOwnerIdentity{}, &ownerSigningRefusal{http.StatusConflict,
+			"that identity's key log holds two events at one place, so it signs no request to a machine",
+			fmt.Sprintf("two events are known at sequence number %d of its log; the machine is moved to a "+
+				"fresh owner identity, which nothing here does yet", *owner.DuplicitousAt)}
+	}
+	return owner, nil
+}
+
 func (s *CoreServer) handleSignAsAMachineOwner(w http.ResponseWriter, r *http.Request) {
 	var req signAsMachineOwnerRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSignedBodyBytes+1024)).Decode(&req); err != nil {
@@ -153,47 +212,9 @@ func (s *CoreServer) handleSignAsAMachineOwner(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	// Where this identity's key came from. Unknown means this device did not
-	// mint it, and the refusal is the point: a pairwise AID is not a secret, so
-	// naming one must not be enough to be signed for.
-	owner, known, err := s.DataStore.MachineOwnerIdentity(ownerAID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError,
-			"could not look up where that identity's key came from", err.Error())
-		return
-	}
-	if !known {
-		writeError(w, http.StatusForbidden,
-			"this device did not mint that identity, so it holds no key for it",
-			"only an identity minted here to own a machine can be signed as")
-		return
-	}
-	// An owner identity that was given up signs no owner request again
-	// (ADR-087 decision 7). Whatever it anchored may one day be founded by a
-	// machine this device never finished founding, and that machine must gain
-	// an owner that signs nothing.
-	// It may still sign for the Identity Agent it was given up for, where
-	// this device later completed that founding itself (ADR-087 Amendment 2):
-	// whyNotAnchored below requires the anchor and this device's record of
-	// the machine, which is written only after the commit answer names the M
-	// it checked and the address proved it holds M's key. For every other
-	// Identity Agent it signs nothing.
-	if owner.GivenUpFor != "" && (req.For == nil || strings.TrimSpace(*req.For) != owner.GivenUpFor) {
-		writeError(w, http.StatusForbidden,
-			"that identity was given up, so it signs no request to a machine again",
-			"a machine founded since is owned by the identity minted in its place")
-		return
-	}
-	// An owner identity whose key log holds two events at one place signs
-	// nothing more (ADR-087 decision 10). The one request it will sign is the
-	// rotation of the machine that puts a fresh owner identity in its place
-	// and leaves this one out. No route makes that request yet; when one
-	// does, it is let through here and nothing else is.
-	if owner.DuplicitousAt != nil {
-		writeError(w, http.StatusConflict,
-			"that identity's key log holds two events at one place, so it signs no request to a machine",
-			fmt.Sprintf("two events are known at sequence number %d of its log; the machine is moved to a "+
-				"fresh owner identity, which nothing here does yet", *owner.DuplicitousAt))
+	owner, refused := s.anOwnerIdentityThatSigns(ownerAID, req.For)
+	if refused != nil {
+		writeError(w, refused.status, refused.message, refused.detail)
 		return
 	}
 

@@ -73,7 +73,20 @@ type (
 	LogSignerRecord = coretypes.LogSignerRecord
 	// KeySigner signs with one key the core holds, which stays in the core.
 	KeySigner = coretypes.KeySigner
+	// OwnerConsentAct is what an add-on registers for a route it mounted so
+	// the owner can be asked to approve a request to it on their own device
+	// (Host.RegisterOwnerConsentAct).
+	OwnerConsentAct = server.OwnerConsentAct
+	// FrozenRequest is the request the owner is asked to approve, exactly as
+	// it will run.
+	FrozenRequest = server.FrozenRequest
 )
+
+// QuotedLabel is a name somebody chose as an owner is shown it in an act's
+// wording: in quotes, on one line, without the characters that are not shown
+// as themselves (zero-width and other format characters), cut to 40
+// characters.
+func QuotedLabel(name string) string { return server.QuotedLabel(name) }
 
 // ErrKeysUnavailable is a key the core holds and cannot read right now: the
 // Identity Agent's fault, not the caller's. MessagingKeysOf, PackSignedAs and
@@ -267,6 +280,17 @@ type Host interface {
 	OwnerControlAskResultFor(session, collector string) (server.OwnerControlAskResult, error)
 	PartyConversation(convID string, party string) string
 	PersonStillStands(p Signer) bool
+	// RegisterOwnerConsentAct lets the owner be asked, on the device that
+	// holds their key, to approve a request to the route pattern names
+	// ("METHOD /api/full/{pattern}", as the gate keys routes) that a
+	// controller may not make itself. Call it once, from Prepare. Refused for
+	// a route closed to a controller at any score, an act with no wording or
+	// no state, and a pattern registered twice.
+	RegisterOwnerConsentAct(pattern string, act OwnerConsentAct) error
+	// TheOwnerConsentedTo says whether r runs on the owner's approval given
+	// that way, and gives the approved Ask's identifier to record with what
+	// the handler does.
+	TheOwnerConsentedTo(r *http.Request) (askDigest string, ok bool)
 	ProvedSender(n store.Notification) (*didcomm.JWM, string, error)
 	RecordDeliveryOnce(cc permission.CallerContext, messageID string, host string)
 	RequireOwner(w http.ResponseWriter, r *http.Request) bool

@@ -73,7 +73,10 @@ var controllerOwnerOnly = map[string]string{
 	"POST /api/hybrid-inception":                        "this creates the identity itself",
 	"POST /api/messaging-keys/prepare":                  "this derives the keys an identity commits to from the root seed, before it is founded",
 	"POST /api/owners/ceremony":                         "bringing new owners in decides who the owner is",
-	"DELETE /api/owners/ceremony":                       "abandoning a ceremony decides who the owner is",
+	// A controller asks the owner for what it may not do itself; the answer,
+	// yes or no, is the owner's alone.
+	"POST /api/owner-consents/{id}/decline": "declining what the owner was asked is the owner's answer",
+	"DELETE /api/owners/ceremony":           "abandoning a ceremony decides who the owner is",
 
 	// Who would witness a founding: the founding names them for good, and the
 	// owner's device confirms each before it does.
