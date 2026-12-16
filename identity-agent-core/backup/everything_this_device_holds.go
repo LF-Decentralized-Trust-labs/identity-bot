@@ -2,6 +2,7 @@ package backup
 
 import (
 	"fmt"
+	"identity-agent-core/storage"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -85,6 +86,15 @@ func skipReason(rel string) string {
 	// a restored Identity Agent makes both again, from new bytes (ADR-089
 	// Amendment 1). The log signer's record, which names it and every earlier
 	// signer by public key only, is carried.
+	// The storage reserve: room held back on a black box's data volume, not
+	// data. Carried, it would make every backup larger by the reserve's
+	// size for nothing, and a restore would put back a file sized for
+	// another volume. The restored Identity Agent makes its own at its next
+	// start.
+	if slashed == storage.ReserveFile {
+		return "not carried: room held back on this machine's volume, made again where it is restored"
+	}
+
 	switch slashed {
 	case store.WitnessingKeyFile:
 		return "not carried: a restored Identity Agent is a new witness, with a key of its own"

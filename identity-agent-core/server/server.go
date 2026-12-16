@@ -43,6 +43,7 @@ import (
 	"identity-agent-core/relay"
 	"identity-agent-core/schemas"
 	"identity-agent-core/secureenclave"
+	"identity-agent-core/storage"
 	"identity-agent-core/store"
 	"identity-agent-core/tunnel"
 	"identity-agent-core/update"
@@ -478,6 +479,15 @@ func New(cfg Config) (*CoreServer, error) {
 	// The add-ons included are settled now: none joins once a server exists.
 	sealAddons()
 	ctx, cancel := context.WithCancel(context.Background())
+
+	// On a black box the data directory is a volume of its own, and a full
+	// one stops every write, key events included. The storage reserve holds
+	// room back there, sized to the volume at each start (so it follows a
+	// grow) and given back when the volume is full. Elsewhere the data
+	// directory shares the device's disk and no room is held.
+	if secureenclave.DataDirIsOnTheSealedVolume(cfg.DataDir) {
+		storage.Keep(ctx, cfg.DataDir, log.Printf)
+	}
 
 	dataStore, err := store.NewSQLiteStore(cfg.DataDir)
 	if err != nil {
