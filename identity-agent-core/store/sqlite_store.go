@@ -32,6 +32,8 @@ type SQLiteStore struct {
 	written atomic.Pointer[func()]
 	// forgetTheWrites ends the database telling this store of its writes.
 	forgetTheWrites func()
+	// stopKeepingSmall stops giving the database's free space back.
+	stopKeepingSmall func()
 }
 
 // WhenSomethingIsWritten has fn called each time anything is written to this
@@ -72,12 +74,21 @@ func NewSQLiteStore(dir string) (*SQLiteStore, error) {
 		db.Close()
 		return nil, fmt.Errorf("failed to apply identity migrations: %w", err)
 	}
+	// Notifications and other rows are deleted from here, and every write
+	// leaves its write-ahead log behind until a checkpoint.
+	if _, err := sqlitedb.FreeInStepsWhenThereIsRoom(db, dbPath); err != nil {
+		log.Printf("[store] identity.db does not yet free space in steps: %v", err)
+	}
+	s.stopKeepingSmall = sqlitedb.KeepSmall(db, "identity.db", sqlitedb.KeepSmallEvery)
 
 	log.Printf("[store] Initialized SQLite identity store at: %s", dbPath)
 	return s, nil
 }
 
 func (s *SQLiteStore) Close() error {
+	if s.stopKeepingSmall != nil {
+		s.stopKeepingSmall()
+	}
 	s.written.Store(nil)
 	if s.forgetTheWrites != nil {
 		s.forgetTheWrites()

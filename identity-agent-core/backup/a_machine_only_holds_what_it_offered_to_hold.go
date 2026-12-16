@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"identity-agent-core/diskspace"
 )
 
 // Holding somebody else's archive is something a machine OFFERS, not something
@@ -171,7 +173,7 @@ func (o Offer) MayAccept(aid string, alreadyHeld bool) error {
 // option is accepting it, failing partway, and leaving a destination that
 // reports success and holds a truncated file.
 func (o Offer) RoomFor(dir string, size int64) error {
-	free, err := freeBytes(dir)
+	free, err := diskspace.FreeBytes(dir)
 	if err != nil {
 		// Could not ask the filesystem. Accepting is the safer direction here:
 		// refusing every archive because a stat failed would turn an unreadable
