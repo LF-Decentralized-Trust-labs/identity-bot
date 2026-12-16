@@ -15,8 +15,9 @@ var Every = 2 * time.Second
 // a file holding room would only take it from everything else, and Keep is
 // not called there.
 //
-// A reserve the filesystem cannot hold (no fallocate) is not kept, and Keep
-// says why and returns.
+// A look that fails is said and tried again at the next one, the first look
+// too: a reserve left from the last boot must still be given back when the
+// volume fills.
 func Keep(ctx context.Context, dataDir string, logf func(string, ...interface{})) {
 	s, err := LoadSettings(dataDir)
 	if err != nil {
@@ -24,8 +25,7 @@ func Keep(ctx context.Context, dataDir string, logf func(string, ...interface{})
 	}
 	k := &keeper{path: filepath.Join(dataDir, ReserveFile), dir: dataDir, s: s, logf: logf}
 	if err := k.once(); err != nil {
-		logf("[storage] the reserve is not kept: %v", err)
-		return
+		logf("[storage] %v", err)
 	}
 	go func() {
 		t := time.NewTicker(Every)

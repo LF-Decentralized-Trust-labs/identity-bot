@@ -22,8 +22,11 @@ func space(dir string) (Space, error) {
 	return Space{Total: int64(st.Blocks) * bs, Free: int64(st.Bfree) * bs}, nil
 }
 
-// allocated is how much of the volume the reserve holds: its blocks, not its
-// length.
+// allocated is how much of the volume the reserve holds: its blocks within its
+// length. Its blocks alone would count the filesystem's own bookkeeping for a
+// file in many pieces, so a reserve at its target would seem a little over it
+// and be cut back to the same length every time it is looked at; its length
+// alone would count a hole a failed fallocate left.
 func allocated(path string) (int64, error) {
 	var st unix.Stat_t
 	err := unix.Stat(path, &st)
@@ -33,7 +36,10 @@ func allocated(path string) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("could not read the reserve: %w", err)
 	}
-	return st.Blocks * 512, nil
+	if held := st.Blocks * 512; held < st.Size {
+		return held, nil
+	}
+	return st.Size, nil
 }
 
 // resizeReserve makes the reserve hold want bytes: fallocate to grow it, so
