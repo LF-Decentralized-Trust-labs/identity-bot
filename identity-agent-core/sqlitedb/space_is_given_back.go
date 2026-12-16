@@ -7,7 +7,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -103,18 +102,10 @@ func checkpoint(db *sql.DB) error {
 	}
 	// The connection goes back to the pool with the timeout every other has.
 	defer conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", BusyTimeoutMS))
+	// A checkpoint that cannot finish says so in its first column, not as an
+	// error.
 	var busy, logged, moved int
-	err = conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logged, &moved)
-	if err != nil && isBusy(err) {
-		return nil // another writer holds the database; the next try
-	}
-	return err
-}
-
-// isBusy says whether err is another connection holding the database.
-func isBusy(err error) bool {
-	msg := err.Error()
-	return strings.Contains(msg, "database is locked") || strings.Contains(msg, "SQLITE_BUSY")
+	return conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logged, &moved)
 }
 
 // incrementalVacuum frees every free page. The pragma frees one page each
