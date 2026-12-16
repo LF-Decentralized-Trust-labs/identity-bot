@@ -19,9 +19,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 
+	"identity-agent-core/atomicfile"
 	"identity-agent-core/sqlitedb"
 
 	_ "modernc.org/sqlite"
@@ -130,7 +130,7 @@ func AdoptTheLegacyName(dataDir string) error {
 	if err := os.Rename(old, now); err != nil {
 		return fmt.Errorf("renaming %s to %s: %w", LegacyFileName, FileName, err)
 	}
-	if err := syncDir(dataDir); err != nil {
+	if err := atomicfile.SyncDir(dataDir); err != nil {
 		return fmt.Errorf("flushing the rename of %s to %s: %w", LegacyFileName, FileName, err)
 	}
 	return nil
@@ -171,19 +171,4 @@ func foldInTheLog(path string) error {
 		}
 	}
 	return nil
-}
-
-// syncDir flushes a directory, so a rename in it survives a crash. Not on
-// Windows, where a directory cannot be opened to flush and NTFS journals the
-// change itself.
-func syncDir(dir string) error {
-	if runtime.GOOS == "windows" {
-		return nil
-	}
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
 }
