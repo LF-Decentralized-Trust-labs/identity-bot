@@ -1,10 +1,13 @@
 package sqlitedb
 
 import (
+	"context"
 	"database/sql"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,15 +19,24 @@ const KeepSmallEvery = 5 * time.Minute
 
 // spaceToSpare is what must still be free on the disk after a database is
 // made to give space back in steps: VACUUM writes a whole new copy of the
-// database beside it, through its write-ahead log, before the old one goes.
+// database, first in the temporary directory and then through its
+// write-ahead log, before the old one goes.
 const spaceToSpare = 64 << 20
+
+// ConvertAtMostBytes is the largest database FreeInStepsWhenThereIsRoom
+// converts. VACUUM holds the whole database while it runs and runs as a store
+// opens, so a larger one would hold up the start (and, on a phone, the
+// operating system's patience with it).
+const ConvertAtMostBytes = 128 << 20
 
 // freeBytes reads the room on the disk holding a directory; tests stand in for
 // a full one.
 var freeBytes = diskspace.FreeBytes
 
-// KeepSmall gives the space a database no longer uses back to the disk now
-// and then every interval, until stop is called. Every store that keeps a
+// KeepSmall gives the space a database no longer uses back to the disk every
+// interval, from one interval after it is called, until stop is called. It
+// writes nothing as the store opens, so a store that is opened and only read
+// leaves its files as they were. Every store that keeps a
 // database open for as long as the Identity Agent runs calls it once, after
 // FreeInStepsWhenThereIsRoom, and calls stop before it closes the database.
 func KeepSmall(db *sql.DB, name string, every time.Duration) (stop func()) {
@@ -36,13 +48,13 @@ func KeepSmall(db *sql.DB, name string, every time.Duration) (stop func()) {
 		t := time.NewTicker(every)
 		defer t.Stop()
 		for {
-			if err := GiveSpaceBack(db); err != nil {
-				log.Printf("[sqlitedb] %s: giving space back: %v", name, err)
-			}
 			select {
 			case <-t.C:
 			case <-done:
 				return
+			}
+			if err := GiveSpaceBack(db); err != nil {
+				log.Printf("[sqlitedb] %s: giving space back: %v", name, err)
 			}
 		}
 	}()
@@ -74,11 +86,35 @@ func GiveSpaceBack(db *sql.DB) error {
 }
 
 // checkpoint moves the write-ahead log into the database and empties it on
-// disk. A reader still holding an old snapshot makes it stop short; that is
-// not an error, and the next try finishes it.
+// disk. It runs on a connection of its own that does not wait: a TRUNCATE
+// checkpoint holds the writer's lock while it waits for readers, so with the
+// usual busy timeout every write would stall behind a long read (a backup's
+// snapshot). A reader still holding an old snapshot makes it stop short; that
+// is not an error, and the next try finishes it.
 func checkpoint(db *sql.DB) error {
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout = 0"); err != nil {
+		return err
+	}
+	// The connection goes back to the pool with the timeout every other has.
+	defer conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", BusyTimeoutMS))
 	var busy, logged, moved int
-	return db.QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logged, &moved)
+	err = conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logged, &moved)
+	if err != nil && isBusy(err) {
+		return nil // another writer holds the database; the next try
+	}
+	return err
+}
+
+// isBusy says whether err is another connection holding the database.
+func isBusy(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "database is locked") || strings.Contains(msg, "SQLITE_BUSY")
 }
 
 // incrementalVacuum frees every free page. The pragma frees one page each
@@ -101,10 +137,12 @@ func incrementalVacuum(db *sql.DB) error {
 // free the pages of deleted rows in steps. That takes one VACUUM, which writes
 // a whole new copy of the database before the old one goes, so it runs only
 // when the disk holding path has room for two copies and spaceToSpare more:
-// it is never run to make room. VACUUM holds the whole database while it runs,
-// so a store calls this as it opens, before anything else uses the database;
-// a database it cannot convert now is tried again at the next start. It
-// reports whether the database now frees pages in steps.
+// it is never run to make room, and the temporary directory has room for one
+// copy. VACUUM holds the whole database while it runs, so a store calls this
+// as it opens, before anything else uses the database, and a database larger
+// than ConvertAtMostBytes is left as it is. A database it cannot convert now is
+// tried again at the next start. It reports whether the database now frees
+// pages in steps.
 func FreeInStepsWhenThereIsRoom(db *sql.DB, path string) (bool, error) {
 	var mode int
 	if err := db.QueryRow("PRAGMA auto_vacuum").Scan(&mode); err != nil {
@@ -114,13 +152,30 @@ func FreeInStepsWhenThereIsRoom(db *sql.DB, path string) (bool, error) {
 		return true, nil
 	}
 	size := fileSize(path) + fileSize(path+"-wal")
+	if size > ConvertAtMostBytes {
+		return false, nil
+	}
 	free, err := freeBytes(filepath.Dir(path))
 	if err != nil || free < 2*size+spaceToSpare {
-		return false, nil // not now; the next try reads the disk again
+		return false, nil // not now; the next start reads the disk again
 	}
-	// Every connection asked for INCREMENTAL when it opened (DSN); VACUUM is
-	// what makes an existing database take it.
-	if _, err := db.Exec("VACUUM"); err != nil {
+	// The copy is first written to the temporary directory, which may be
+	// another, smaller disk (or memory).
+	if tmp, err := freeBytes(os.TempDir()); err != nil || tmp < size+spaceToSpare {
+		return false, nil
+	}
+	// The setting and the VACUUM that makes an existing database take it run
+	// on one connection.
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "PRAGMA auto_vacuum = INCREMENTAL"); err != nil {
+		return false, err
+	}
+	if _, err := conn.ExecContext(ctx, "VACUUM"); err != nil {
 		return false, err
 	}
 	if err := checkpoint(db); err != nil {

@@ -1,6 +1,7 @@
 package sqlitedb
 
 import (
+	"context"
 	"database/sql"
 	"os"
 	"path/filepath"
@@ -44,18 +45,98 @@ func TestEveryConnectionLimitsItsLogAndFreesInSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	db.SetMaxOpenConns(3)
-	for i := 0; i < 3; i++ {
-		var limit, mode int64
-		if err := db.QueryRow("PRAGMA journal_size_limit").Scan(&limit); err != nil {
+	ctx := context.Background()
+	for i := 0; i < 3; i++ { // three connections open at once, so none is reused
+		c, err := db.Conn(ctx)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err := db.QueryRow("PRAGMA auto_vacuum").Scan(&mode); err != nil {
+		defer c.Close()
+		var limit, mode int64
+		if err := c.QueryRowContext(ctx, "PRAGMA journal_size_limit").Scan(&limit); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.QueryRowContext(ctx, "PRAGMA auto_vacuum").Scan(&mode); err != nil {
 			t.Fatal(err)
 		}
 		if limit != WALLimitBytes || mode != 2 {
-			t.Fatalf("a connection has journal_size_limit %d and auto_vacuum %d, want %d and 2", limit, mode, WALLimitBytes)
+			t.Fatalf("connection %d has journal_size_limit %d and auto_vacuum %d, want %d and 2", i, limit, mode, WALLimitBytes)
 		}
+	}
+}
+
+// Without any timed step, a write-ahead log a large transaction grew is cut
+// back to the limit the next time it starts over.
+func TestALargeTransactionsLogIsCutBackToTheLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.db")
+	db, err := Open(path, Settings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	fill(t, db, 0)
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(strings.Repeat("y", 100<<10))
+	for i := 0; i < 200; i++ { // about 20 MB in one transaction
+		if _, err := tx.Exec(`INSERT INTO rows (body) VALUES (?)`, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if wal := sizeOf(t, path+"-wal"); wal < 10<<20 {
+		t.Fatalf("the transaction left only %d bytes of log; the test needs a large one", wal)
+	}
+	if _, err := db.Exec("PRAGMA wal_checkpoint(PASSIVE)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO rows (body) VALUES ('small')`); err != nil { // the log starts over
+		t.Fatal(err)
+	}
+	if wal := sizeOf(t, path+"-wal"); wal > WALLimitBytes {
+		t.Fatalf("after starting over the log holds %d bytes, past %d", wal, WALLimitBytes)
+	}
+}
+
+// A checkpoint does not hold writers up while a long read runs: it stops
+// short and lets them in.
+func TestACheckpointDoesNotHoldUpWriters(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.db")
+	db, err := Open(path, Settings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	fill(t, db, 5)
+	ctx := context.Background()
+	reader, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Rollback()
+	var n int
+	if err := reader.QueryRow(`SELECT COUNT(*) FROM rows`).Scan(&n); err != nil { // holds a snapshot
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO rows (body) VALUES ('after the snapshot')`); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- GiveSpaceBack(db) }()
+	time.Sleep(100 * time.Millisecond)
+	start := time.Now()
+	if _, err := db.Exec(`INSERT INTO rows (body) VALUES ('during the checkpoint')`); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("a write waited %v behind the checkpoint", took)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
 
