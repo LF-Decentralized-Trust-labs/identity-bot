@@ -35,6 +35,29 @@ func deviceNumber(path string) (string, error) {
 	return fmt.Sprintf("%d:%d", unix.Major(uint64(st.Rdev)), unix.Minor(uint64(st.Rdev))), nil
 }
 
+// mountedFrom refuses unless mountPoint is the root of a filesystem mounted
+// from the block device at device.
+func mountedFrom(mountPoint, device string) error {
+	want, err := deviceNumber(device)
+	if err != nil {
+		return err
+	}
+	var st, parent unix.Stat_t
+	if err := unix.Stat(mountPoint, &st); err != nil {
+		return fmt.Errorf("could not read %s: %w", mountPoint, err)
+	}
+	if got := fmt.Sprintf("%d:%d", unix.Major(uint64(st.Dev)), unix.Minor(uint64(st.Dev))); got != want {
+		return fmt.Errorf("%s is not on %s (it is on device %s, not %s)", mountPoint, device, got, want)
+	}
+	if err := unix.Stat(mountPoint+"/..", &parent); err != nil {
+		return fmt.Errorf("could not read the parent of %s: %w", mountPoint, err)
+	}
+	if parent.Dev == st.Dev {
+		return fmt.Errorf("%s is on %s but is not where it is mounted", mountPoint, device)
+	}
+	return nil
+}
+
 func deviceSize(path string) (int64, error) {
 	f, err := os.Open(path)
 	if err != nil {

@@ -36,6 +36,7 @@ package volume
 var commands = map[string]func([]string) error{
 	"seal-volume":        seal,
 	"add-owner-recovery": addOwnerRecoveryCommand,
+	"grow-volume":        grow,
 }
 
 // Command returns the volume subcommand args names, or nil.
