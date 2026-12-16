@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -31,6 +32,8 @@ import (
 type Log struct {
 	db     *sql.DB
 	dbPath string
+	// stopKeepingSmall stops giving the database's free space back.
+	stopKeepingSmall func()
 	// writeMu serialises writes. The log is a hash chain, so two concurrent
 	// writers reading the same predecessor would fork it silently.
 	writeMu sync.Mutex
@@ -64,7 +67,13 @@ func Open(dataDir string) (*Log, error) {
 		db.Close()
 		return nil, fmt.Errorf("failed to apply migrations: %w", err)
 	}
-	return &Log{db: db, dbPath: dbPath}, nil
+	// The log grows by design and is never deleted from here, but the tables
+	// kept beside it are (the sandboxed apps' logs), and every write leaves
+	// its write-ahead log behind until a checkpoint.
+	if _, err := sqlitedb.FreeInStepsWhenThereIsRoom(db, dbPath); err != nil {
+		log.Printf("[activity] %s does not yet free space in steps: %v", FileName, err)
+	}
+	return &Log{db: db, dbPath: dbPath, stopKeepingSmall: sqlitedb.KeepSmall(db, FileName, sqlitedb.KeepSmallEvery)}, nil
 }
 
 // DB is the database the log is kept in, which the sandboxed-app add-on keeps
@@ -72,7 +81,12 @@ func Open(dataDir string) (*Log, error) {
 func (l *Log) DB() *sql.DB { return l.db }
 
 // Close closes the database.
-func (l *Log) Close() error { return l.db.Close() }
+func (l *Log) Close() error {
+	if l.stopKeepingSmall != nil {
+		l.stopKeepingSmall()
+	}
+	return l.db.Close()
+}
 
 // Path is where the database is.
 func (l *Log) Path() string { return l.dbPath }

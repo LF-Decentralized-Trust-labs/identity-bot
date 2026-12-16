@@ -102,9 +102,18 @@ var (
 	}
 )
 
-// DSN is the connection string Open uses.
+// WALLimitBytes is the most a database's write-ahead log is left holding on
+// disk once it has been checkpointed: a burst of writes grows the log, and
+// without a limit the file stays at its largest for as long as the database
+// is open, on a disk the Identity Agent's other stores share.
+const WALLimitBytes = 4 << 20
+
+// DSN is the connection string Open uses. A database made through it frees
+// the pages of deleted rows in steps (auto_vacuum INCREMENTAL, which takes
+// effect only before the first table is made); KeepSmall takes the steps.
 func DSN(path string, s Settings) string {
-	pragmas := []string{"busy_timeout(5000)", "journal_mode(WAL)", "synchronous(NORMAL)"}
+	pragmas := []string{"auto_vacuum(INCREMENTAL)", "busy_timeout(5000)", "journal_mode(WAL)", "synchronous(NORMAL)",
+		fmt.Sprintf("journal_size_limit(%d)", WALLimitBytes)}
 	if s.ForeignKeys {
 		pragmas = append(pragmas, "foreign_keys(1)")
 	}
