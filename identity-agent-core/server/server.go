@@ -829,6 +829,13 @@ func (s *CoreServer) Start() error {
 	}
 
 	s.removeStaleTemporaries()
+	// What a copy or a restore was working on when the process stopped part
+	// way: unencrypted copies of its databases. Nothing of this start has
+	// begun a copy or a restore yet, so every one there is abandoned, however
+	// recent (backup.SweepUpEveryAbandoned).
+	if s.DataDir != "" {
+		backup.SweepUpEveryAbandoned(s.DataDir)
+	}
 
 	// A picture kept from before a picture was a small thumbnail is not kept
 	// any longer (store.KeepOnlySmallPictures).

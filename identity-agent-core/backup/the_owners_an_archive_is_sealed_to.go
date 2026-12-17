@@ -18,7 +18,7 @@ const SealRecipientsSection = "backup_seal_keys"
 
 // collectSealRecipients adds the keys this Identity Agent seals its backups to,
 // where it has any.
-func (c *Collector) collectSealRecipients(bundle *PayloadBundle) error {
+func (c *Collector) collectSealRecipients(sink sectionSink) error {
 	if c.DataDir == "" {
 		return nil
 	}
@@ -29,13 +29,13 @@ func (c *Collector) collectSealRecipients(bundle *PayloadBundle) error {
 	if len(cfg.SealToPublicKeysB64) == 0 {
 		return nil
 	}
-	if err := c.addJSONSection(bundle, SealRecipientsSection, cfg.SealToPublicKeysB64); err != nil {
+	if err := c.addJSONSection(sink, SealRecipientsSection, cfg.SealToPublicKeysB64); err != nil {
 		return err
 	}
 	if !cfg.SealsWithOwnerBytes() {
 		return nil
 	}
-	return c.addJSONSection(bundle, SealOwnerBytesSection, cfg.SealToOwnerBytesB64)
+	return c.addJSONSection(sink, SealOwnerBytesSection, cfg.SealToOwnerBytesB64)
 }
 
 // SealRecipientsIn reads the keys an archive's payload says its Identity Agent
