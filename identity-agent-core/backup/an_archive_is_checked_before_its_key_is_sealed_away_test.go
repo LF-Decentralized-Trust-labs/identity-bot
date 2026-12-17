@@ -425,18 +425,25 @@ func TestAnArchiveMarkedFromTheWordsIsCheckedWithThem(t *testing.T) {
 	if err := svc.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
-	r, err := svc.ExportWithSeed(testMnemonic, "", "", filepath.Join(svc.DataDir, "exports", "x.iab"), []string{TierCritical})
+	path := filepath.Join(svc.DataDir, "exports", "x.iab")
+	r, err := svc.ExportWithSeed(testMnemonic, "", "", path, []string{TierCritical})
 	if err != nil {
 		t.Fatalf("an export given the phrase failed: %v", err)
 	}
-	arch, err := DecodeArchive(r.Bytes)
+	// Written to this device a section at a time, so read from where it was
+	// written.
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arch, err := DecodeArchive(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !carriesAllOfTheIdentitysFields(arch.Manifest) || !OnlyOwnersCanOpen(arch.Manifest) {
 		t.Fatalf("not the case under test: signatures %v, slots %+v", arch.Manifest.IdentitySigs, arch.Manifest.KeySlots)
 	}
-	if _, err := checkTheIdentitySigned(r.Bytes, nil, svc.ArchiveSigner); err != nil {
+	if _, err := checkTheIdentitySigned(raw, nil, svc.ArchiveSigner); err != nil {
 		t.Fatalf("its identity's signature does not check: %v", err)
 	}
 	// It passed the check at creation, and this machine reopened it with the

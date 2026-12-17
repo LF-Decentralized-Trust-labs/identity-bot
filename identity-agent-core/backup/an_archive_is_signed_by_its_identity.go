@@ -233,6 +233,16 @@ func VerifyIdentitySigs(text []byte, sigs []string, place KeyLogPlace) (string, 
 // carries, read from the very bytes collected for it, so the two cannot
 // differ: a key log that moves on while a backup is made is in the next one.
 func signAsTheIdentity(m *Manifest, ciphertext, bek []byte, signer ArchiveSigner, collected *PayloadBundle) error {
+	digest, err := CiphertextDigest(ciphertext)
+	if err != nil {
+		return err
+	}
+	return signAsTheIdentityOver(m, digest, bek, signer, collected)
+}
+
+// signAsTheIdentityOver is signAsTheIdentity given the ciphertext's digest,
+// for a body that is never held whole.
+func signAsTheIdentityOver(m *Manifest, digest string, bek []byte, signer ArchiveSigner, collected *PayloadBundle) error {
 	sn, said, err := theTipOfTheLogCollected(collected)
 	if err != nil {
 		return err
@@ -244,10 +254,6 @@ func signAsTheIdentity(m *Manifest, ciphertext, bek []byte, signer ArchiveSigner
 	if place.SAID != said {
 		return fmt.Errorf("the key log collected for this archive ends with %s at %s, and the identity's key log holds %s there",
 			said, sn, place.SAID)
-	}
-	digest, err := CiphertextDigest(ciphertext)
-	if err != nil {
-		return err
 	}
 	signed := *m
 	signed.FormatVersion = formatVersionSigned
@@ -587,10 +593,32 @@ func OpenSigned(data []byte, req OpenRequest) (*Opened, error) {
 // held (bek), and the identity's signature checks against the key state at
 // the header's place, in the identity's own key log.
 func checkTheIdentitySigned(raw, bek []byte, signer ArchiveSigner) (*SignedArchive, error) {
-	signed, err := ReadSigned(raw)
+	if len(raw) < 4 || string(raw[:4]) != IABMagic {
+		return nil, ErrNotAnArchive
+	}
+	return checkTheIdentitySignedIn(&archiveInMemory{raw: raw}, bek, signer)
+}
+
+// checkTheIdentitySignedIn is checkTheIdentitySigned on a finished archive
+// held in memory or in a file (aFinishedArchive). Where it is in a file, the
+// SignedArchive answered holds its header and not its body.
+func checkTheIdentitySignedIn(finished aFinishedArchive, bek []byte, signer ArchiveSigner) (*SignedArchive, error) {
+	arch, err := finished.header()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrArchiveDamaged, err)
+	}
+	header, err := readSignedHeader(arch)
 	if err != nil {
 		return nil, err
 	}
+	digest, err := finished.ciphertextDigest()
+	if err != nil {
+		return nil, err
+	}
+	if digest != arch.Manifest.CiphertextDigestQB64 {
+		return nil, ErrCiphertextMismatch
+	}
+	signed := &SignedArchive{SignedHeader: *header, arch: arch}
 	if len(bek) > 0 {
 		if err := signed.CommitsTo(bek); err != nil {
 			return nil, err

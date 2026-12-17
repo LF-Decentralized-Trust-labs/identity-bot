@@ -53,9 +53,25 @@ func LooksLikeADatabase(path string) bool {
 // Opened read-only. This is somebody else's database and a backup must not be
 // able to change it.
 func snapshotAnotherDatabase(path, workDir string) ([]byte, error) {
+	out, done, err := snapshotAnotherDatabaseToAFile(path, workDir)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	data, err := os.ReadFile(out)
+	if err != nil {
+		return nil, fmt.Errorf("read the copy of %s back: %w", filepath.Base(path), err)
+	}
+	return data, nil
+}
+
+// snapshotAnotherDatabaseToAFile is snapshotAnotherDatabase leaving the copy
+// in a file, at out, for a caller that reads it a piece at a time. done
+// removes it.
+func snapshotAnotherDatabaseToAFile(path, workDir string) (out string, done func(), err error) {
 	db, err := sql.Open("sqlite", path+"?mode=ro")
 	if err != nil {
-		return nil, fmt.Errorf("open %s to copy it: %w", filepath.Base(path), err)
+		return "", nil, fmt.Errorf("open %s to copy it: %w", filepath.Base(path), err)
 	}
 	defer db.Close()
 
@@ -63,24 +79,22 @@ func snapshotAnotherDatabase(path, workDir string) ([]byte, error) {
 	// exist yet.
 	tmp, err := os.MkdirTemp(workDir, snapshotPrefix)
 	if err != nil {
-		return nil, fmt.Errorf("make room to copy %s: %w", filepath.Base(path), err)
+		return "", nil, fmt.Errorf("make room to copy %s: %w", filepath.Base(path), err)
 	}
 	inUse(tmp)
-	defer func() {
+	done = func() {
 		noLongerInUse(tmp)
 		os.RemoveAll(tmp)
-	}()
+	}
 
-	out := filepath.Join(tmp, "copy.db")
+	out = filepath.Join(tmp, "copy.db")
 	if _, err := db.Exec("VACUUM INTO ?", out); err != nil {
-		return nil, fmt.Errorf("copy %s: %w", filepath.Base(path), err)
+		done()
+		return "", nil, fmt.Errorf("copy %s: %w", filepath.Base(path), err)
 	}
-	data, err := os.ReadFile(out)
-	if err != nil {
-		return nil, fmt.Errorf("read the copy of %s back: %w", filepath.Base(path), err)
+	if info, err := os.Stat(out); err != nil || info.Size() == 0 {
+		done()
+		return "", nil, fmt.Errorf("the copy of %s came out empty", filepath.Base(path))
 	}
-	if len(data) == 0 {
-		return nil, fmt.Errorf("the copy of %s came out empty", filepath.Base(path))
-	}
-	return data, nil
+	return out, done, nil
 }

@@ -358,7 +358,7 @@ type SkippedFile struct {
 // A file that cannot be read fails the backup. Skipping it would produce an
 // archive that is short by exactly the thing that was already in trouble, and
 // report success.
-func (c *Collector) collectEveryOtherFile(bundle *PayloadBundle) ([]SkippedFile, error) {
+func (c *Collector) collectEveryOtherFile(sink sectionSink) ([]SkippedFile, error) {
 	if c.DataDir == "" {
 		return nil, nil
 	}
@@ -453,16 +453,22 @@ func (c *Collector) collectEveryOtherFile(bundle *PayloadBundle) ([]SkippedFile,
 		// every backup succeeds, and the gap surfaces on the day of the
 		// restore.
 		if LooksLikeADatabase(path) {
-			data, derr := snapshotAnotherDatabase(path, c.DataDir)
+			copied, done, derr := snapshotAnotherDatabaseToAFile(path, c.DataDir)
 			if derr != nil {
 				return derr
 			}
-			c.addRawSection(bundle, FileSectionPrefix+filepath.ToSlash(rel), data)
+			derr = sink.addSectionFrom(FileSectionPrefix+filepath.ToSlash(rel), copied)
+			done()
+			if derr != nil {
+				return fmt.Errorf("read the copy of %s: %w", rel, derr)
+			}
 			return nil
 		}
 
-		data, rerr := os.ReadFile(path)
-		if rerr != nil {
+		// Read as it is taken, never whole: a file is as large as whatever
+		// keeps it lets it grow, and a copy of the device must not need the
+		// device's data in memory at once.
+		if rerr := sink.addSectionFrom(FileSectionPrefix+filepath.ToSlash(rel), path); rerr != nil {
 			if os.IsNotExist(rerr) {
 				skipped = append(skipped, SkippedFile{Path: filepath.ToSlash(rel),
 					Reason: "removed while the backup was running"})
@@ -470,7 +476,6 @@ func (c *Collector) collectEveryOtherFile(bundle *PayloadBundle) ([]SkippedFile,
 			}
 			return fmt.Errorf("read %s: %w", rel, rerr)
 		}
-		c.addRawSection(bundle, FileSectionPrefix+filepath.ToSlash(rel), data)
 		return nil
 	})
 	if err != nil {
