@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func aSignedInstalledAppChallenge(t *testing.T, platform, name string) (ChallengeBundle, ed25519.PublicKey) {
@@ -109,6 +110,9 @@ func TestCleanDeviceName(t *testing.T) {
 // A sign-in waiting in the person's list names its device, as the preview does.
 func TestAWaitingSignInNamesItsDevice(t *testing.T) {
 	h := &Handler{Pending: NewPendingStore()}
+	// The list holds a sign-in until its challenge expires: read it while the
+	// challenge is live.
+	h.Pending.now = func() time.Time { return time.Date(2026, 11, 15, 0, 5, 0, 0, time.UTC) }
 	b, _ := aSignedInstalledAppChallenge(t, DeviceApple, "Ann's iPhone")
 	h.Pending.Put("k", &pendingLogin{SessionToken: "s", Bundle: &b, Relationship: &SiteRelationship{}})
 	w := httptest.NewRecorder()

@@ -203,7 +203,9 @@ func (loginAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[stri
 	// recorded after the person is answered: the sign-in is already complete, and the
 	// fetch of the site's key log it takes should not hold up the screen that says so.
 	if siteOOBI := jsonStringField(ctx.AskBytes, "site_oobi"); siteOOBI != "" {
-		s.inBackground(func(context.Context) { s.recordSiteAsContact(siteOOBI) })
+		if !s.inBackground(func(context.Context) { s.recordSiteAsContact(siteOOBI) }) {
+			log.Printf("[identity-agent-core] login: the site was not recorded as a contact: the Identity Agent is stopping")
+		}
 	}
 	return res, nil
 }

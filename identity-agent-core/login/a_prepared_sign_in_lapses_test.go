@@ -48,4 +48,34 @@ func TestAPreparedSignInLapsesAndTheStoreIsCapped(t *testing.T) {
 	if _, ok := s.Get("shown"); !ok {
 		t.Fatal("an unlisted sign-in could not be approved")
 	}
+
+	// A challenge that says how long it lasts is kept that long, longer or
+	// shorter than the ten minutes kept for one that does not.
+	s = NewPendingStore()
+	s.now = func() time.Time { return now }
+	long := &ChallengeBundle{Expiry: now.Add(time.Hour).UTC().Format(time.RFC3339)}
+	s.Put("long", &pendingLogin{CreatedAt: now, Bundle: long})
+	short := &ChallengeBundle{Expiry: now.Add(time.Minute).UTC().Format(time.RFC3339)}
+	s.Put("short", &pendingLogin{CreatedAt: now, Bundle: short})
+	now = now.Add(pendingLifetime + time.Second)
+	if _, ok := s.Get("long"); !ok {
+		t.Fatal("a sign-in whose challenge lasts an hour lapsed after ten minutes")
+	}
+	if _, ok := s.Get("short"); ok {
+		t.Fatal("a sign-in was kept past its challenge's own expiry")
+	}
+
+	// A sign-in on the pending list stays listed when the same code is then
+	// scanned and prepared for its own screen.
+	s.Put("both", &pendingLogin{CreatedAt: now})
+	s.Put("both", &pendingLogin{CreatedAt: now, Unlisted: true})
+	listed := false
+	for _, p := range s.List() {
+		if p == s.pending["both"] {
+			listed = true
+		}
+	}
+	if !listed {
+		t.Fatal("scanning a code took its sign-in off the pending list")
+	}
 }

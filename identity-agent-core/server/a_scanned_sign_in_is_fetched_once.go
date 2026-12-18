@@ -16,9 +16,9 @@ import (
 // approved. Every check execute makes on a fetched Ask (expiry, signature,
 // consent binding) is made on a kept one too.
 
-// keptAskLifetime is how long a sign-in Ask is kept for its answer: the
-// lifetime of the challenge it carries. Its own expiry is checked again when
-// it is used.
+// keptAskLifetime is how long a sign-in Ask is kept for its answer: ten
+// minutes, the lifetime a sign-in challenge is issued with by convention.
+// Past it the Ask is fetched again; its own expiry is checked either way.
 const keptAskLifetime = 10 * time.Minute
 
 // keptAskMax is the most sign-in Asks kept at once; the oldest goes first.
@@ -60,6 +60,7 @@ func (s *CoreServer) keepAsk(ctx AskContext, now time.Time) {
 
 // takeKeptAsk returns the Ask kept for rawURL when it is still within its
 // lifetime and its digest is digest, and forgets it: it answers one execute.
+// An execute with another digest leaves it for the one that approved it.
 // ok is false otherwise, and the caller fetches the Ask as before.
 func (s *CoreServer) takeKeptAsk(rawURL, digest string, now time.Time) (AskContext, bool) {
 	if digest == "" {
@@ -67,11 +68,12 @@ func (s *CoreServer) takeKeptAsk(rawURL, digest string, now time.Time) (AskConte
 	}
 	s.keptAsksMu.Lock()
 	k, held := s.keptAsks[rawURL]
-	if held {
+	match := held && askDigest(k.bytes) == digest
+	if match {
 		delete(s.keptAsks, rawURL)
 	}
 	s.keptAsksMu.Unlock()
-	if !held || now.Sub(k.at) > keptAskLifetime || askDigest(k.bytes) != digest {
+	if !match || now.Sub(k.at) > keptAskLifetime {
 		return AskContext{}, false
 	}
 	ctx, err := parseAskPointer(rawURL)

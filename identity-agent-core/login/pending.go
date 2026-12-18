@@ -17,9 +17,11 @@ type pendingLogin struct {
 	Unlisted bool
 }
 
-// pendingLifetime is how long a prepared sign-in is kept for its approval: the
-// lifetime of the challenge it was prepared from. Approving after that would
-// be refused on the challenge's own expiry anyway.
+// A prepared sign-in is kept until its challenge expires: approving after
+// that is refused on the challenge's own expiry anyway. pendingLifetime is how
+// long one is kept when its challenge's expiry cannot be read: ten minutes,
+// the lifetime a sign-in challenge is issued with by convention (nothing
+// enforces it).
 const pendingLifetime = 10 * time.Minute
 
 // pendingMax is the most prepared sign-ins kept at once. A code scanned and
@@ -45,13 +47,33 @@ func (s *PendingStore) clock() time.Time {
 }
 
 func (s *PendingStore) lapsed(p *pendingLogin, now time.Time) bool {
+	if p.Bundle != nil {
+		if at, err := parseRFC3339(p.Bundle.Expiry); err == nil {
+			return now.After(at.Add(ExpirySkew))
+		}
+	}
 	return now.Sub(p.CreatedAt) > pendingLifetime
 }
 
+// A Handler made without a store (NewHandler always makes one) keeps nothing:
+// every method below is safe on a nil store, and a sign-in is then prepared
+// again when it is approved.
+
 func (s *PendingStore) Put(key string, p *pendingLogin) {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.clock()
+	if p.CreatedAt.IsZero() {
+		p.CreatedAt = now
+	}
+	// A sign-in already on the pending list stays there when the same code
+	// is then scanned: the scan's screen and the list may both answer it.
+	if old, ok := s.pending[key]; ok && !old.Unlisted && !s.lapsed(old, now) {
+		p.Unlisted = false
+	}
 	for k, old := range s.pending {
 		if s.lapsed(old, now) {
 			delete(s.pending, k)
@@ -71,6 +93,9 @@ func (s *PendingStore) Put(key string, p *pendingLogin) {
 }
 
 func (s *PendingStore) Get(key string) (*pendingLogin, bool) {
+	if s == nil {
+		return nil, false
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	p, ok := s.pending[key]
@@ -81,6 +106,9 @@ func (s *PendingStore) Get(key string) (*pendingLogin, bool) {
 }
 
 func (s *PendingStore) Delete(key string) {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.pending, key)
@@ -89,6 +117,9 @@ func (s *PendingStore) Delete(key string) {
 // List is the sign-ins waiting for the person's consent on the pending list:
 // not lapsed, and not already on a consent screen of their own.
 func (s *PendingStore) List() []*pendingLogin {
+	if s == nil {
+		return nil
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	now := s.clock()

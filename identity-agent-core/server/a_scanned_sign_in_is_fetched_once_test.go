@@ -144,6 +144,9 @@ func TestAKeptSignInAskAnswersOnlyItsOwnDigestOnce(t *testing.T) {
 	if _, ok := s.takeKeptAsk(url, askDigest([]byte(`{"v":"ASK1","t":1}`)), now); ok {
 		t.Fatal("a kept Ask answered an execute that approved a different document")
 	}
+	if _, ok := s.takeKeptAsk(url, askDigest(ask), now); !ok {
+		t.Fatal("an execute with another digest used up the Ask kept for the one approved")
+	}
 	s.keepAsk(AskContext{URL: url, AskBytes: ask, T: 1}, now)
 	if _, ok := s.takeKeptAsk(url, askDigest(ask), now.Add(keptAskLifetime+time.Second)); ok {
 		t.Fatal("a kept Ask answered after its lifetime")
