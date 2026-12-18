@@ -6,10 +6,17 @@ package login
 // to a ResponseWriter.
 
 // Preview resolves a login Ask (fetch bundle, verify site, mint pairwise) and returns the
-// consent preview — the disclosures the site is requesting.
+// consent preview — the disclosures the site is requesting. The verified challenge and
+// relationship are kept, as HandleStart keeps them, so Approve signs what the person was
+// shown without fetching and checking it all again. They are kept off the pending list:
+// the consent screen that asked for this preview is already showing it.
 func (h *Handler) Preview(req StartLoginRequest) (*LoginPreviewResponse, error) {
-	_, _, preview, err := h.prepareLogin(req)
-	return preview, err
+	bundle, rel, preview, err := h.prepareLogin(req)
+	if err != nil {
+		return nil, err
+	}
+	h.storePendingUnlisted(req, bundle, rel)
+	return preview, nil
 }
 
 // Approve completes a login: prepare if not already pending, then sign the assertion and post

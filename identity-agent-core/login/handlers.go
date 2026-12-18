@@ -708,6 +708,16 @@ func (h *Handler) previewDisclosures(rel *SiteRelationship, bundle *ChallengeBun
 }
 
 func (h *Handler) storePending(req StartLoginRequest, bundle *ChallengeBundle, rel *SiteRelationship) {
+	h.keepPending(req, bundle, rel, false)
+}
+
+// storePendingUnlisted keeps a sign-in prepared for a consent screen that is
+// already showing it, so the pending list does not offer it again.
+func (h *Handler) storePendingUnlisted(req StartLoginRequest, bundle *ChallengeBundle, rel *SiteRelationship) {
+	h.keepPending(req, bundle, rel, true)
+}
+
+func (h *Handler) keepPending(req StartLoginRequest, bundle *ChallengeBundle, rel *SiteRelationship, unlisted bool) {
 	key := req.SessionToken + "|" + req.RPSessionURL
 	h.Pending.Put(key, &pendingLogin{
 		SessionToken: req.SessionToken,
@@ -715,6 +725,7 @@ func (h *Handler) storePending(req StartLoginRequest, bundle *ChallengeBundle, r
 		Bundle:       bundle,
 		Relationship: rel,
 		CreatedAt:    time.Now(),
+		Unlisted:     unlisted,
 	})
 }
 

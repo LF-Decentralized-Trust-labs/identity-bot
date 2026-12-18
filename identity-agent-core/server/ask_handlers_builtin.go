@@ -189,13 +189,27 @@ func (loginAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[stri
 		return nil, err
 	}
 	// Foundational layer: logging in is a KERI interaction, so the site becomes (at least) a
-	// transactional contact. Best-effort — never fail a successful login over this.
+	// transactional contact. Best-effort — never fail a successful login over this. It is
+	// recorded after the person is answered: the sign-in is already complete, and the
+	// fetch of the site's key log it takes should not hold up the screen that says so.
 	if siteOOBI := jsonStringField(ctx.AskBytes, "site_oobi"); siteOOBI != "" {
-		if _, _, cerr := s.EnsureKeriContact(siteOOBI); cerr != nil {
-			log.Printf("[identity-agent-core] login: could not record site as transactional contact: %v", cerr)
-		}
+		s.inBackground(func(context.Context) { s.recordSiteAsContact(siteOOBI) })
 	}
 	return res, nil
+}
+
+// recordSiteAsContact records a site the person has just signed in to as a
+// transactional contact. It runs on its own after the answer, so a failure is
+// logged, and a panic is caught rather than ending the Identity Agent.
+func (s *CoreServer) recordSiteAsContact(siteOOBI string) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			log.Printf("[identity-agent-core] login: recording the site as a contact failed: %v", rec)
+		}
+	}()
+	if _, _, cerr := s.EnsureKeriContact(siteOOBI); cerr != nil {
+		log.Printf("[identity-agent-core] login: could not record site as transactional contact: %v", cerr)
+	}
 }
 
 // ---- t=2: add-contact (a peer asks to become your contact) ----
