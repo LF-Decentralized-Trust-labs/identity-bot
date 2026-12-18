@@ -36,19 +36,9 @@ func (s *CoreServer) mountScanRoutes(r chi.Router) {
 const maxAskBytes = boundedread.Document
 
 func (s *CoreServer) buildAskContext(rawURL string) (AskContext, error) {
-	u, err := url.Parse(rawURL)
+	ctx, err := parseAskPointer(rawURL)
 	if err != nil {
-		return AskContext{}, fmt.Errorf("bad url: %w", err)
-	}
-	segs := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(segs) < 2 || segs[len(segs)-2] != "i" {
-		return AskContext{}, fmt.Errorf("not an Ask pointer (expected .../i/{token})")
-	}
-	token := segs[len(segs)-1]
-	basePath := strings.Join(segs[:len(segs)-2], "/")
-	base := u.Scheme + "://" + u.Host
-	if basePath != "" {
-		base += "/" + basePath
+		return AskContext{}, err
 	}
 
 	resp, err := siteClient(15*time.Second, rawURL).Get(rawURL)
@@ -69,7 +59,28 @@ func (s *CoreServer) buildAskContext(rawURL string) (AskContext, error) {
 	if err != nil {
 		return AskContext{}, fmt.Errorf("read action t: %w", err)
 	}
-	return AskContext{URL: rawURL, Base: base, Token: token, AskBytes: askBytes, T: t}, nil
+	ctx.AskBytes, ctx.T = askBytes, t
+	return ctx, nil
+}
+
+// parseAskPointer reads the asker's base and the token from a scanned Ask
+// pointer (.../i/{token}), without fetching anything.
+func parseAskPointer(rawURL string) (AskContext, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return AskContext{}, fmt.Errorf("bad url: %w", err)
+	}
+	segs := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(segs) < 2 || segs[len(segs)-2] != "i" {
+		return AskContext{}, fmt.Errorf("not an Ask pointer (expected .../i/{token})")
+	}
+	token := segs[len(segs)-1]
+	basePath := strings.Join(segs[:len(segs)-2], "/")
+	base := u.Scheme + "://" + u.Host
+	if basePath != "" {
+		base += "/" + basePath
+	}
+	return AskContext{URL: rawURL, Base: base, Token: token}, nil
 }
 
 func (s *CoreServer) handleScanDecode(w http.ResponseWriter, r *http.Request) {
@@ -119,6 +130,9 @@ func (s *CoreServer) handleScanDecode(w http.ResponseWriter, r *http.Request) {
 	// Bind this preview to the exact bytes it describes. The client echoes this
 	// back on execute so we can prove we are acting on the approved document.
 	preview.AskDigest = askDigest(ctx.AskBytes)
+	// A sign-in's answer uses this same Ask rather than fetching it again
+	// (a_scanned_sign_in_is_fetched_once.go).
+	s.keepAsk(ctx, time.Now())
 	writeJSON(w, preview)
 }
 
@@ -147,10 +161,17 @@ func (s *CoreServer) handleScanExecute(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "url required", http.StatusBadRequest)
 		return
 	}
-	ctx, err := s.buildAskContext(body.URL)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
+	// A sign-in whose consent screen this Identity Agent built answers with
+	// the Ask it fetched then, if it is the one approved; anything else is
+	// fetched now. Either way every check below runs on it.
+	ctx, kept := s.takeKeptAsk(body.URL, body.AskDigest, time.Now())
+	if !kept {
+		var err error
+		ctx, err = s.buildAskContext(body.URL)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
 	}
 	// Freshness: a relayed code must not stay valid forever, so an expired Ask
 	// is refused before anything is signed or disclosed.

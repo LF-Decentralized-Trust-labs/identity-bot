@@ -75,6 +75,10 @@ type CoreServer struct {
 	// close or limit on their own device (an_owner_ends_a_conversation_from_their_device.go).
 	ownerControlMu   sync.Mutex
 	ownerControlAsks map[string]*ownerControlAsk
+	// keptAsks are the sign-in Asks fetched for a consent screen, kept for the
+	// execute that answers it (a_scanned_sign_in_is_fetched_once.go).
+	keptAsksMu sync.Mutex
+	keptAsks   map[string]keptAsk
 	// controllerRequests are the computers that have left a signed offer here
 	// to act for this identity, served as an Ask until the offer expires or the
 	// owner grants the machine (a_computer_asks_to_act_for_an_identity.go).
