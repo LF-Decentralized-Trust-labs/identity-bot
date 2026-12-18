@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { readPageSession, type PageSessionRead } from "./pageSession.js";
 
 export type PollState =
@@ -33,46 +33,52 @@ export function useSessionPoll(
   const [lastRefusal, setLastRefusal] = useState<string | undefined>();
   const [reason, setReason] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
-  const timer = useRef<ReturnType<typeof setInterval>>();
-
-  const poll = useCallback(async () => {
-    if (!sessionToken) return;
-    try {
-      const data = await readPageSession({ sessionEndpoint, sessionToken, collectorSecret, fetchFn });
-      const s = data.state;
-      setLastRefusal(data.lastRefusal);
-      setReason(data.reason);
-      if (s === "verified") {
-        setState("verified");
-        setResult(data);
-        if (data.appSessionToken) setAppSessionToken(data.appSessionToken);
-        if (timer.current) clearInterval(timer.current);
-      } else if (s === "declined") {
-        setState("declined");
-        if (timer.current) clearInterval(timer.current);
-      } else if (s === "expired") {
-        setState("expired");
-        if (timer.current) clearInterval(timer.current);
-      } else if (s === "connected" || s === "scanned") {
-        setState("awaiting_approval");
-      } else {
-        setState("connecting");
-      }
-    } catch (e) {
-      setState("error");
-      setError((e as Error).message);
-    }
-  }, [sessionEndpoint, sessionToken, collectorSecret, fetchFn]);
-
   useEffect(() => {
     if (!sessionToken) return;
+    // One read at a time: the next starts only after the last has answered, an
+    // interval after the last one started (at once if it took longer), so a slow
+    // read never has another started beside it and a quick network keeps its pace.
+    // Nothing is read or set once the sign-in has settled or the page has moved on.
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      const started = Date.now();
+      try {
+        const data = await readPageSession({ sessionEndpoint, sessionToken, collectorSecret, fetchFn });
+        if (stopped) return;
+        const s = data.state;
+        setLastRefusal(data.lastRefusal);
+        setReason(data.reason);
+        if (s === "verified") {
+          setState("verified");
+          setResult(data);
+          if (data.appSessionToken) setAppSessionToken(data.appSessionToken);
+          return;
+        } else if (s === "declined") {
+          setState("declined");
+          return;
+        } else if (s === "expired") {
+          setState("expired");
+          return;
+        } else if (s === "connected" || s === "scanned") {
+          setState("awaiting_approval");
+        } else {
+          setState("connecting");
+        }
+      } catch (e) {
+        if (stopped) return;
+        setState("error");
+        setError((e as Error).message);
+      }
+      if (!stopped) timer = setTimeout(poll, Math.max(0, intervalMs - (Date.now() - started)));
+    };
     setState("connecting");
     poll();
-    timer.current = setInterval(poll, intervalMs);
     return () => {
-      if (timer.current) clearInterval(timer.current);
+      stopped = true;
+      if (timer) clearTimeout(timer);
     };
-  }, [sessionToken, poll, intervalMs]);
+  }, [sessionEndpoint, sessionToken, collectorSecret, fetchFn, intervalMs]);
 
   return { state, appSessionToken, result, error, lastRefusal, reason };
 }
