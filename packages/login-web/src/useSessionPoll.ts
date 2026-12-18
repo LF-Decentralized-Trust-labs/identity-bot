@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { readPageSession, type PageSessionRead } from "./pageSession.js";
 
 export type PollState =
@@ -33,8 +33,15 @@ export function useSessionPoll(
   const [lastRefusal, setLastRefusal] = useState<string | undefined>();
   const [reason, setReason] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
+  // Read at each poll rather than restarting it: a page that passes a new fetch on
+  // every render must not start the sign-in's reads over.
+  const latest = useRef({ collectorSecret, fetchFn });
+  latest.current = { collectorSecret, fetchFn };
+  // The sign-in that has settled. It is not read again, so a read the Identity
+  // Agent no longer answers cannot turn its outcome into an error.
+  const settled = useRef<string | null>(null);
   useEffect(() => {
-    if (!sessionToken) return;
+    if (!sessionToken || settled.current === sessionToken) return;
     // One read at a time: the next starts only after the last has answered, an
     // interval after the last one started (at once if it took longer), so a slow
     // read never has another started beside it and a quick network keeps its pace.
@@ -44,9 +51,13 @@ export function useSessionPoll(
     const poll = async () => {
       const started = Date.now();
       try {
+        const { collectorSecret, fetchFn } = latest.current;
         const data = await readPageSession({ sessionEndpoint, sessionToken, collectorSecret, fetchFn });
-        if (stopped) return;
         const s = data.state;
+        // Recorded even when these reads were stopped, so reads started in their
+        // place do not ask after a sign-in that has already settled.
+        if (s === "verified" || s === "declined" || s === "expired") settled.current = sessionToken;
+        if (stopped) return;
         setLastRefusal(data.lastRefusal);
         setReason(data.reason);
         if (s === "verified") {
@@ -78,7 +89,7 @@ export function useSessionPoll(
       stopped = true;
       if (timer) clearTimeout(timer);
     };
-  }, [sessionEndpoint, sessionToken, collectorSecret, fetchFn, intervalMs]);
+  }, [sessionEndpoint, sessionToken, intervalMs]);
 
   return { state, appSessionToken, result, error, lastRefusal, reason };
 }

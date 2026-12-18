@@ -23,10 +23,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const answer = (status, body) => ({ ok: status === 200, status, json: async () => body });
 
 // Mounts a component that only polls, for `ms`, and gives back every state it rendered.
-async function run(fetchFn, ms, intervalMs) {
+// With `fresh`, the component hands the hook a new fetch on every render, as a page
+// that writes its fetch inline does.
+async function run(fetchFn, ms, intervalMs, fresh = false) {
   const states = [];
   function Poller() {
-    const p = useSessionPoll("https://ia.example/api/login/session/the-site", "tok", { intervalMs, fetchFn });
+    const p = useSessionPoll("https://ia.example/api/login/session/the-site", "tok", { intervalMs, fetchFn: fresh ? (...a) => fetchFn(...a) : fetchFn });
     states.push(p.state);
     return null;
   }
@@ -80,6 +82,22 @@ async function run(fetchFn, ms, intervalMs) {
   await sleep(400);
   assert.equal(states.length, after, "the hook rendered after it was gone");
   assert.equal(calls, 1);
+}
+
+// 4. A page that hands over a new fetch on every render: the reads go on as one
+//    chain, and once verified the sign-in is not read again and stays verified.
+{
+  let calls = 0;
+  const states = await run(async () => {
+    const n = ++calls;
+    await sleep(20);
+    if (n === 1) return answer(200, { state: "scanned" });
+    if (n === 2) return answer(200, { state: "verified" });
+    return answer(404, { error: "this sign-in is not waiting" });
+  }, 600, 100, true);
+  assert.equal(states.at(-1), "verified", "a settled sign-in changed: " + states.join(","));
+  assert.ok(!states.includes("error"), "an error was shown: " + states.join(","));
+  assert.equal(calls, 2, `read ${calls} times; nothing should be read once verified`);
 }
 
 console.log("a slow read never overlaps, and a settled sign-in stays settled: ok");
