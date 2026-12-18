@@ -576,7 +576,15 @@ func (h *Handler) prepareLogin(req StartLoginRequest) (*ChallengeBundle, *SiteRe
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	return h.prepareLoginFrom(req, bundle)
+}
 
+// prepareLoginFrom is prepareLogin for a challenge already fetched from
+// {rp_session_url}/i/{session_token}: every check on it is the same.
+func (h *Handler) prepareLoginFrom(req StartLoginRequest, bundle *ChallengeBundle) (*ChallengeBundle, *SiteRelationship, *LoginPreviewResponse, error) {
+	if req.SessionToken == "" || req.RPSessionURL == "" {
+		return nil, nil, nil, fmt.Errorf("session_token and rp_session_url required")
+	}
 	ok, site, err := h.verifyChallengeSig(bundle)
 	if err != nil || !ok {
 		return nil, nil, nil, fmt.Errorf("challenge verification failed")

@@ -19,6 +19,24 @@ func (h *Handler) Preview(req StartLoginRequest) (*LoginPreviewResponse, error) 
 	return preview, nil
 }
 
+// PreviewFetched is Preview for a challenge the caller has already fetched from
+// {rp_session_url}/i/{session_token} (a scanned code's Ask is that challenge),
+// so it is not fetched a second time. It is read as strictly and checked
+// exactly as a fetched one is, and the challenge verified is then the very
+// document the person is asked to approve.
+func (h *Handler) PreviewFetched(req StartLoginRequest, challenge []byte) (*LoginPreviewResponse, error) {
+	read, err := ReadChallengeBundle(challenge)
+	if err != nil {
+		return nil, err
+	}
+	bundle, rel, preview, err := h.prepareLoginFrom(req, &read)
+	if err != nil {
+		return nil, err
+	}
+	h.storePendingUnlisted(req, bundle, rel)
+	return preview, nil
+}
+
 // Approve completes a login: prepare if not already pending, then sign the assertion and post
 // it to the RP callback. Returns the RP's completion result.
 func (h *Handler) Approve(req StartLoginRequest) (map[string]interface{}, error) {

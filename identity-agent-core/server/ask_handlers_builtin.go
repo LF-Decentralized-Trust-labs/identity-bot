@@ -50,7 +50,17 @@ func (loginAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, error) {
 	if s.loginHandler == nil {
 		return GenericPreview{}, fmt.Errorf("login handler unavailable")
 	}
-	pv, err := s.loginHandler.Preview(login.StartLoginRequest{SessionToken: ctx.Token, RPSessionURL: ctx.Base})
+	req := login.StartLoginRequest{SessionToken: ctx.Token, RPSessionURL: ctx.Base}
+	var pv *login.LoginPreviewResponse
+	var err error
+	// The scanned Ask is the challenge when it was fetched from the very
+	// address the challenge is read from, so it is checked without a second
+	// fetch; any other spelling of the address is fetched as before.
+	if len(ctx.AskBytes) > 0 && ctx.URL == strings.TrimRight(ctx.Base, "/")+"/i/"+ctx.Token {
+		pv, err = s.loginHandler.PreviewFetched(req, ctx.AskBytes)
+	} else {
+		pv, err = s.loginHandler.Preview(req)
+	}
 	if err != nil {
 		return GenericPreview{}, err
 	}

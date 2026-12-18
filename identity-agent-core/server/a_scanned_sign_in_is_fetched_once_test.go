@@ -13,13 +13,14 @@ import (
 	"identity-agent-core/asset"
 )
 
-// aCountedSite counts what the site serves once the person has seen the
-// consent screen, and can hold its key log back, so a test can tell what the
-// person's tap waits for.
+// aCountedSite counts what the site serves, and can hold its key log back, so
+// a test can tell what the consent screen fetches and what the person's tap
+// waits for.
 type aCountedSite struct {
 	askGets  atomic.Int32 // GETs of the Ask (/i/{token})
 	logGets  atomic.Int32 // GETs of an introduction (/public/oobi/...)
 	counting atomic.Bool
+	holding  atomic.Bool
 	hold     chan struct{}
 	holdOnce sync.Once
 }
@@ -38,7 +39,9 @@ func countTheSite(t *testing.T, w *aWebsiteWorld) *aCountedSite {
 				c.askGets.Add(1)
 			case strings.HasPrefix(r.URL.Path, "/public/oobi/"):
 				c.logGets.Add(1)
-				<-c.hold
+				if c.holding.Load() {
+					<-c.hold
+				}
 			}
 		}
 		inner.ServeHTTP(rw, r)
@@ -53,16 +56,17 @@ func postScan(s *CoreServer, route string, handle func(http.ResponseWriter, *htt
 	return rec
 }
 
-// A person scans a sign-in code and taps Approve. The consent screen was built
-// from the Ask, the challenge and the site's key log, fetched and checked
-// once. The tap signs what the person was shown: it fetches none of them
-// again, and it does not wait for the site's key log to record the site as a
-// contact, which happens after the answer.
+// A person scans a sign-in code and taps Approve. The consent screen is built
+// from the Ask, which is the challenge, fetched once, and the site's key log.
+// The tap signs what the person was shown: it fetches none of them again, and
+// it does not wait for the site's key log to record the site as a contact,
+// which happens after the answer.
 //
-// Fails before the fix: execute fetched the Ask, then the challenge again
-// (prepareLogin, since decode kept nothing), and fetched the site's key log
-// twice (to verify the challenge, then to record the contact) before
-// answering, so here it waits on the held key log.
+// Fails before the fix: decode fetched the Ask and then the same challenge
+// again; execute fetched the Ask, then the challenge again (prepareLogin,
+// since decode kept nothing), and fetched the site's key log twice (to verify
+// the challenge, then to record the contact) before answering, so here it
+// waits on the held key log.
 func TestAScannedSignInIsFetchedOnceAndAnsweredWithoutWaitingForTheContact(t *testing.T) {
 	t.Setenv("IA_ALLOW_LOCAL_SITES", "1") // the site is a local test server
 	w := anOrganisationWithAWebsite(t, asset.EnrollmentPolicy{Mode: asset.EnrollmentOpen})
@@ -73,6 +77,7 @@ func TestAScannedSignInIsFetchedOnceAndAnsweredWithoutWaitingForTheContact(t *te
 	person := agentWithDerivedIdentity(t)
 	person.loginHandler = aPersonsIdentityAgent(t)
 
+	site.counting.Store(true)
 	dec := postScan(person, "/api/scan/decode", person.handleScanDecode, map[string]interface{}{"url": scanned})
 	if dec.Code != http.StatusOK {
 		t.Fatalf("the consent screen was not built: %d %s", dec.Code, dec.Body.String())
@@ -85,7 +90,12 @@ func TestAScannedSignInIsFetchedOnceAndAnsweredWithoutWaitingForTheContact(t *te
 		t.Fatalf("a scanned sign-in, already on its own consent screen, was offered on the pending list too (%d)", n)
 	}
 
-	site.counting.Store(true)
+	if n := site.askGets.Load(); n != 1 {
+		t.Fatalf("the consent screen fetched the Ask and challenge %d times, want once", n)
+	}
+	site.askGets.Store(0)
+	site.logGets.Store(0)
+	site.holding.Store(true)
 	answered := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
 		answered <- postScan(person, "/api/scan/execute", person.handleScanExecute, map[string]interface{}{
