@@ -65,6 +65,14 @@ func TestAPreparedSignInLapsesAndTheStoreIsCapped(t *testing.T) {
 		t.Fatal("a sign-in was kept past its challenge's own expiry")
 	}
 
+	// A scanned sign-in is checked again after ten minutes, however long its
+	// challenge lasts.
+	s.Put("scanned", &pendingLogin{CreatedAt: now, Bundle: long, Unlisted: true})
+	now = now.Add(pendingLifetime + time.Second)
+	if _, ok := s.Get("scanned"); ok {
+		t.Fatal("a scanned sign-in was kept past ten minutes, so its site would not be checked again")
+	}
+
 	// A sign-in on the pending list stays listed when the same code is then
 	// scanned and prepared for its own screen.
 	s.Put("both", &pendingLogin{CreatedAt: now})

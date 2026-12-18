@@ -47,6 +47,12 @@ func (s *PendingStore) clock() time.Time {
 }
 
 func (s *PendingStore) lapsed(p *pendingLogin, now time.Time) bool {
+	// A scanned sign-in is kept for the tap that answers its screen, never
+	// longer than ten minutes: past that it is fetched and checked again, so
+	// the site's key log it is signed against is never older than that.
+	if p.Unlisted && now.Sub(p.CreatedAt) > pendingLifetime {
+		return true
+	}
 	if p.Bundle != nil {
 		if at, err := parseRFC3339(p.Bundle.Expiry); err == nil {
 			return now.After(at.Add(ExpirySkew))
