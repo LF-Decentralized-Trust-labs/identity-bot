@@ -2,12 +2,9 @@ package server
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"sort"
-
-	keri "github.com/grapeid/keri-go"
 
 	"identity-agent-core/drivers"
 	"identity-agent-core/store"
@@ -171,63 +168,21 @@ func placeHeldOtherwise(kept []string, held map[string]witness.HeldTip) (at int,
 
 // ownerLogHeldOtherwise is the refusal for witnesses that hold owner's log
 // otherwise than it is kept, from place at down. Where a witness hands over a
-// validly signed event at a place the kept log holds another, and the one
-// rule for two events at one place (drivers.JudgeAtTakenPlace) finds them a
-// fork, the owner identity is recorded as duplicitous at that place. A witness
-// event that does not follow the kept log at its place left it earlier, so the
-// place before is asked about too, down to the first event after the founding.
-// Each witness is asked for each place with a time of its own, not what is
-// left of the time the tips were asked in.
+// validly signed event that is a fork of the kept log (forkHeldByWitnesses),
+// the owner identity is recorded as duplicitous at that place.
 func (s *CoreServer) ownerLogHeldOtherwise(owner string, designated []string, at int, why string) error {
 	refused := fmt.Errorf("%w: %s, so this device does not extend this owner identity's log again, "+
 		"and a fresh owner identity takes its place (ADR-087 decision 10)", errOwnerLogHeldOtherwise, why)
-	events, err := s.DataStore.GetEvents(owner)
-	if err != nil {
+	fork, _ := s.forkHeldByWitnesses(owner, designated, at)
+	if fork == nil {
 		return refused
 	}
-	signed, err := store.SignedLogOf(events)
-	if err != nil {
-		return refused
+	s.ownerLogHook(func(h *ownerLogHooks) func(string) { return h.beforeMark })(owner)
+	if err := s.DataStore.MarkMachineOwnerIdentityDuplicitous(owner, fork.place); err != nil {
+		return err
 	}
-	messages, err := drivers.StoredLogMessages(signed)
-	if err != nil {
-		return refused
-	}
-	verified, err := drivers.VerifiedLogOf(owner, messages)
-	if err != nil {
-		return refused
-	}
-	for place := min(at, len(messages)-1); place >= 1; place-- {
-		ours := verified.StateAt(uint64(place))
-		differs := false
-		for _, held := range s.WitnessService.EventsHeldAt(context.Background(), owner, place, designated) {
-			raw, err := base64.StdEncoding.DecodeString(held.RawBytesB64)
-			if err != nil {
-				continue
-			}
-			message, err := drivers.SignedMessageAsSent(raw, store.ControllerSignaturesOf(held.Signatures, held.CesrSignature))
-			if err != nil {
-				continue
-			}
-			ev, err := keri.ParseEvent(message)
-			if err != nil || ev.Identifier != owner || ev.SN != uint64(place) || (ours != nil && ours.Digest() == ev.SAID) {
-				continue
-			}
-			differs = true
-			if found, _ := drivers.JudgeAtTakenPlace(verified, messages, ev, message); found == drivers.TakenFork {
-				s.ownerLogHook(func(h *ownerLogHooks) func(string) { return h.beforeMark })(owner)
-				if err := s.DataStore.MarkMachineOwnerIdentityDuplicitous(owner, place); err != nil {
-					return err
-				}
-				return fmt.Errorf("%w: a witness holds a second validly signed event at sequence number %d of %s",
-					store.ErrOwnerIdentityDuplicitous, place, owner)
-			}
-		}
-		if !differs {
-			break
-		}
-	}
-	return refused
+	return fmt.Errorf("%w: a witness holds a second validly signed event at sequence number %d of %s",
+		store.ErrOwnerIdentityDuplicitous, fork.place, owner)
 }
 
 // ownerLogStanding is what an owner identity's witnesses make of its kept

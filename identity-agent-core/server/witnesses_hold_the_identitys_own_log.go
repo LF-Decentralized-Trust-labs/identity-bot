@@ -57,6 +57,9 @@ type witnessState struct {
 	// log's pass. Held atomically, since a test sets them while the worker
 	// may be reading them.
 	ownerLogHooks atomic.Pointer[ownerLogHooks]
+	// judgedOtherwise is, by key log and witness, the finding of a witness
+	// holding another event last judged (judgeWhatWitnessesHoldOtherwise).
+	judgedOtherwise map[string]judgedOtherwise
 }
 
 // ownerLogHooks are points of an owner log's pass a test is called at. Each
@@ -417,9 +420,14 @@ func (s *CoreServer) keepWitnessing(running context.Context, stop <-chan struct{
 			}
 			events, held := s.sendLogToWitnesses(ctx, job.owner, job.witnesses, job.toad)
 			done[job.owner] = true
+			// A witness that refused an event of the log as a place taken
+			// holds another there: what it holds is judged, and a proven
+			// fork recorded, not left as a log still to send.
+			s.judgeWhatWitnessesHoldOtherwise(job.owner)
 			if job.record != "" {
 				s.sendLogToWitnesses(ctx, job.record, job.witnesses, job.toad)
 				done[job.record] = true
+				s.judgeWhatWitnessesHoldOtherwise(job.record)
 			}
 			if entry, ok := movedOn[job.owner]; ok {
 				// An old root's rotation is held once the witnesses its

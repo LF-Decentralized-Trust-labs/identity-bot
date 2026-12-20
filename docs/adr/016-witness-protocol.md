@@ -213,6 +213,31 @@ taken place, because whether it may replace what is held turns on the delegator'
 delegated identity recovered that way is reported the same way by a witness that held the
 interactions replaced.
 
+What such a witness holds is then judged by whoever keeps the log, for every key log an
+Identity Agent sends to witnesses: its own identity's, its record identity's, a root it moved
+on from, an identity that issues, and an owner identity's (ADR-087). The witness's refusal,
+and the digest in its tip, are its word and prove nothing about the identity. So the witness
+is asked for the event it holds at that place (`GET /witness/kel/{aid}/event/{sn}`), and at
+the places below while what it holds differs, and each is judged against the kept log by the
+one rule for two events at one place (ADR-075, `drivers.JudgeAtTakenPlace`): an event that
+does not verify under the key state before its place is evidence of nothing, an event the
+kept log's own recovery rotation replaces is one history and its repair, and an event validly
+signed under that key state that is neither is a second event at the place, which is
+duplicity. A proven fork of a log that is not an owner identity's is kept as an open duplicity
+alert holding both signed events and the log below them (`watcher.Service.RecordProvenFork`),
+re-verified from those bytes before it is stored, reported once (`kel_duplicity_detected`),
+and read where every duplicity alert is read. An owner identity's is recorded as ADR-087
+decision 10 says. Each side proves its own part: the witness only that it holds an event, the
+identity by its own signature on it, which a witness cannot make. A witness that hands over
+nothing, or nothing validly signed, causes no record about the identity; it is only left out
+of the witnesses counted as holding the log, and asked again from time to time.
+
+| Limit | Kind | Does it stop this doing its job? | Fix | Task |
+|---|---|---|---|---|
+| A fork proven of the Identity Agent's own identity, its record identity or an identity that issues is recorded and reported, and the Identity Agent goes on signing as that identity. Only an owner identity stops being extended. | Not built yet | No: the fork is judged, kept and shown. | Decide what a person does once their own identity is forked (recover, or found anew), and hold signing until then. | tracked |
+| A witness that holds a recovery rotation replacing an event kept here (the log was rotated by another copy of its keys) is not a fork, so no alert is kept; it is written to the log only. | Not built yet | No: it is not duplicity. | Record it as a finding of its own, and take up the witnessed log or stop, as the identity's kind requires. | tracked |
+| A delegated rotation a witness holds at a taken place is not judged: whether it may replace the kept event turns on the delegator's log. | Not built yet | No | Judge it with the delegator's log. | tracked |
+
 **Which freshness answer is used where.** There are two, and each is used for what it is good for.
 - *The key state notice* is what `witness.Corroborate` asks, because a claim is checked by
   whoever receives it, including a verifier outside this project, and the notice is what a
