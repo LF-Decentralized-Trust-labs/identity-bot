@@ -1,6 +1,7 @@
 package watcher
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -63,15 +64,12 @@ func (s *Service) RecordProvenFork(aid string, prior [][]byte, held, rival []byt
 	if err != nil {
 		return false, err
 	}
-	// One caller at a time looks for the open alert, keeps one and reports
-	// it, so two callers shown the same fork at once keep one alert and
-	// report it once.
-	s.provenForks.Lock()
-	defer s.provenForks.Unlock()
-	if s.openAlertForFork(aid, seq, ours, theirs) != nil {
-		return false, nil
-	}
-	if _, _, err := s.recordDuplicity(aid, seq, ours, "", nil, &DigestResponse{Digest: &theirs}, evidence.json()); err != nil {
+	// Kept the one way every alert on two events is (keepAlertOnTwoEvents), so
+	// callers shown the same fork at once, and a check of a presented log
+	// that proves it at the same moment, keep one alert, and it is reported
+	// from here only by the caller that wrote it.
+	_, fresh, err := s.keepAlertOnTwoEvents(context.Background(), AlertKindDuplicity, aid, seq, ours, theirs, "", evidence.json())
+	if err != nil || !fresh {
 		return false, err
 	}
 	s.emit("kel_duplicity_detected", map[string]interface{}{
