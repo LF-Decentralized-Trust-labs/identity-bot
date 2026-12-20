@@ -25,6 +25,9 @@ type Service struct {
 	// contact, so two checks of rival logs cannot each judge against the same
 	// kept log and leave whichever finished last as the record.
 	l1 sync.Mutex
+	// provenForks is held while a fork a witness showed is looked for among
+	// the open alerts, kept and reported (RecordProvenFork).
+	provenForks sync.Mutex
 	// PeerAllowed gates which peers this agent will cross-check with. See
 	// peer_boundary.go.
 	PeerAllowed PeerAllowed

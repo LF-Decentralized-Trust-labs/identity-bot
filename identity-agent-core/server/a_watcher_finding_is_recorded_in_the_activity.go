@@ -19,7 +19,7 @@ import (
 //
 // The row's capability id is "watcher." plus the event's name.
 var watcherFindingsKept = map[string]string{
-	"kel_duplicity_detected": "error",     // a fork was proven and the contact was refused
+	"kel_duplicity_detected": "error",     // a fork was proven: a contact's, which was refused, or one a witness holds of a log kept here
 	"kel_watcher_flagged":    "denied",    // a watcher's answer did not hold up and was set aside
 	"kel_l3_escalation":      "escalated", // a watcher the person trusts disagrees; nothing is proved, nothing refused
 }

@@ -102,6 +102,9 @@ type Evidence struct {
 	Events []EventDetail `json:"events,omitempty"`
 	// Watcher is the standing watcher the rival event came from, or the one flagged.
 	Watcher string `json:"watcher,omitempty"`
+	// Witness is the witness the rival event came from, where a witness of
+	// the identity handed it over (RecordProvenFork).
+	Witness string `json:"witness,omitempty"`
 	// Why says, for a watcher alert, how its answer did not hold up.
 	Why string `json:"why,omitempty"`
 	// WrongIdentity is true when the watcher answered about a different
