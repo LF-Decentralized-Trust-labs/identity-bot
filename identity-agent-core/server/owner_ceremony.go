@@ -387,6 +387,13 @@ func (s *CoreServer) recordAcceptance(token, ownerAID, publicKey, nextPublicKey 
 		if why := c.mayAcceptAs(*inv, ownerAID, publicKey); why != "" {
 			return nil, false, fmt.Errorf("%s", why)
 		}
+		// The next key is committed to when the rotation is made, long after
+		// this. One that cannot be committed to (a non-transferable key, a
+		// post-quantum key in the classical place, or no key at all) is
+		// refused now, while the person accepting is still there to be told.
+		if _, err := iacrypto.NextKeyDigest(nextPublicKey); err != nil {
+			return nil, false, fmt.Errorf("the next key sent cannot be committed to: %w", err)
+		}
 		if why := checkTheDigestsSent(nextPublicKey, more); why != "" {
 			return nil, false, fmt.Errorf("%s", why)
 		}

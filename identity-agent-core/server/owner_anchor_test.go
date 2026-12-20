@@ -13,9 +13,9 @@ import (
 // Owners are self-addressing identifiers of the length this core makes, as
 // an owner seal requires.
 var (
-	founder     = "E" + strings.Repeat("F", 43)
-	opportunist = "E" + strings.Repeat("O", 43)
-	usurper     = "E" + strings.Repeat("U", 43)
+	founder     = "EA" + strings.Repeat("F", 42)
+	opportunist = "EA" + strings.Repeat("O", 42)
+	usurper     = "EA" + strings.Repeat("U", 42)
 )
 
 // sealOf builds an owner seal and returns it the way a reader actually sees
