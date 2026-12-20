@@ -259,6 +259,8 @@ func aFreshCoreOfKind(t *testing.T, kind devicekind.Kind) *CoreServer {
 	// before its directory is removed. A test that holds a restore part-way
 	// on purpose leaves work that never ends, so this waits without failing.
 	t.Cleanup(func() { s.endBackground(backgroundStopWait) })
+	// A test that swaps what that work reads ends it first, then puts it back.
+	serversOfTests.add(t, s)
 	return s
 }
 

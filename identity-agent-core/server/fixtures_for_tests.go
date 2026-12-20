@@ -616,8 +616,8 @@ func endsItsBackgroundWork(t coretypes.TB, s *CoreServer) {
 	})
 }
 
-// serversOfTests is every server a test handed to endsItsBackgroundWork, by
-// test, so that a test can end their background work before its own cleanup
+// serversOfTests is every server a test handed to endsItsBackgroundWork (or
+// otherwise ends the background work of), by test, so that a test can end their background work before its own cleanup
 // puts back something that work reads.
 var serversOfTests testServers
 
@@ -643,19 +643,18 @@ func (ts *testServers) add(t coretypes.TB, s *CoreServer) {
 }
 
 // endTheBackgroundWorkOfItsServers ends, and waits for, the background work of
-// every server t handed to endsItsBackgroundWork. Cleanups run last-registered
-// first, so a server made before a test swapped a package variable would still
-// be working when the swap is undone; a cleanup that undoes one calls this
-// first. Ending it again when the server's own cleanup runs does nothing more.
+// every server recorded for t. Cleanups run last-registered first, so a server
+// made before a test swapped a package variable would still be working when
+// the swap is undone; a cleanup that undoes one calls this first. It does not
+// fail the test for work that outlasts the wait: some tests hold work part-way
+// on purpose, and each server's own cleanup says whether its work must end.
 func endTheBackgroundWorkOfItsServers(t coretypes.TB) {
 	t.Helper()
 	serversOfTests.mu.Lock()
 	servers := append([]*CoreServer(nil), serversOfTests.run[t]...)
 	serversOfTests.mu.Unlock()
 	for _, s := range servers {
-		if !s.endBackground(backgroundStopWait) {
-			t.Error("background work was still running when the test ended")
-		}
+		s.endBackground(backgroundStopWait)
 	}
 }
 
