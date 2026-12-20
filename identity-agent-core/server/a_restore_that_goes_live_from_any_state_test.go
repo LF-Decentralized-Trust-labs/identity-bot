@@ -102,8 +102,8 @@ func rowCounts(t *testing.T, s *CoreServer) map[string]int {
 func TestARestoreRefusedAfterItsRotationLeavesTheRotationAndIsBegunAgain(t *testing.T) {
 	w := aCheckOfABackup(t)
 	w.founded.srv.Close()
-	prev := restoreReceiptsWait
-	restoreReceiptsWait = 300 * time.Millisecond
+	prev := restoreReceiptsWait.get()
+	setFor(t, restoreReceiptsWait, 300*time.Millisecond)
 	svc := w.fresh.recoveryService()
 	real := svc.RotationReceipted
 	svc.RotationReceipted = func(aid string) (bool, string, error) {
@@ -149,7 +149,7 @@ func TestARestoreRefusedAfterItsRotationLeavesTheRotationAndIsBegunAgain(t *test
 		t.Fatalf("the witness holds %d events, want the inception and the refused restore's rotation", len(held))
 	}
 
-	restoreReceiptsWait = prev
+	restoreReceiptsWait.set(prev)
 	svc.RotationReceipted = real
 	code, id = w.begun(t)
 	w.approveRestore(t, code, false)
