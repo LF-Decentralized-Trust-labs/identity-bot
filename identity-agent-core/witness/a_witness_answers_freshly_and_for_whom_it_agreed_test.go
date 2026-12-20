@@ -441,7 +441,8 @@ func TestAWitnessUpToDateIsNotAskedAgain(t *testing.T) {
 	// older copy): on the next recheck it is filled again.
 	d.w.Store.(*SQLiteStore).db.Exec(`DELETE FROM witness_kel_events WHERE signer_aid = ? AND sequence_num >= 1`, d.org)
 	RecheckWitnessesEvery = time.Hour
-	sender.heldNow(d.org, d.wkey, 2) // what it was last shown to hold, an hour ago
+	kept, _ := keptPlaces(log)
+	sender.heldNow(d.org, d.wkey, 2, kept[2]) // what it was last shown to hold, an hour ago
 	RecheckWitnessesEvery = 0
 	// Found behind, and this time not reachable to send to: believed as it
 	// stands, so the next pass, within the hour, tries again.
@@ -569,13 +570,14 @@ func TestAPassLooksOnlyAtWhatIsNotConfirmed(t *testing.T) {
 // lowers what is known.
 func TestAWitnessThatFellBehindIsBelieved(t *testing.T) {
 	s, _ := testService(t)
-	s.confirm("EAid", "BKey", 5)
-	s.confirm("EAid", "BKey", 3)
-	if got := s.confirmedTip("EAid", "BKey"); got != 5 {
+	kept := map[int]string{1: "E1", 3: "E3", 5: "E5"}
+	s.confirm("EAid", "BKey", 5, "E5")
+	s.confirm("EAid", "BKey", 3, "E3")
+	if got := s.heldTo("EAid", "BKey", kept); got != 5 {
 		t.Fatalf("a receipt lowered what is known to %d", got)
 	}
-	s.heldNow("EAid", "BKey", 1)
-	if got := s.confirmedTip("EAid", "BKey"); got != 1 {
+	s.heldNow("EAid", "BKey", 1, "E1")
+	if got := s.heldTo("EAid", "BKey", kept); got != 1 {
 		t.Fatalf("a witness saying it holds less is taken to hold %d", got)
 	}
 }

@@ -3,8 +3,10 @@ package witness
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	keri "github.com/grapeid/keri-go"
@@ -23,6 +25,10 @@ var ErrNotWitnessing = errors.New("not_witnessing")
 // place than the list in force gives it.
 var ErrNoReceipt = errors.New("the witness gave no receipt that verifies")
 
+// ErrPlaceTaken is a witness's answer that it holds another event at the
+// event's place in the log, which the event may not replace.
+var ErrPlaceTaken = errPlaceTaken
+
 // witnessRefusal is a witness's refusal of a POST, with what it said.
 type witnessRefusal struct {
 	status int
@@ -32,9 +38,20 @@ type witnessRefusal struct {
 func (e *witnessRefusal) Error() string { return fmt.Sprintf("witness POST %d: %s", e.status, e.body) }
 
 // Is says a refusal is ErrNotWitnessing when the witness said it was not
-// witnessing, so a caller asks errors.Is and never reads the text.
+// witnessing, and ErrPlaceTaken when it said the event's place is taken, so a
+// caller asks errors.Is and never reads the text.
 func (e *witnessRefusal) Is(target error) bool {
-	return target == ErrNotWitnessing && strings.Contains(e.body, "not_witnessing")
+	switch target {
+	case ErrNotWitnessing:
+		return strings.Contains(e.body, "not_witnessing")
+	case ErrPlaceTaken:
+		var said struct {
+			Error string `json:"error"`
+		}
+		return e.status == http.StatusConflict && json.Unmarshal([]byte(e.body), &said) == nil &&
+			said.Error == errPlaceTaken.Error()
+	}
+	return false
 }
 
 // EventDelivery is what a witness answered to one event of a log.
@@ -53,7 +70,7 @@ type EventDelivery struct {
 // they resolve against, ending in a slash: ProposedWitness.Address), and reads
 // what it answers: a receipt that verifies at its place in designated (the
 // witnesses in force at the event; nil when the list is not known, and then no
-// place is checked), or Held, or an error: ErrNotWitnessing, ErrNoReceipt, or
+// place is checked), or Held, or an error: ErrNotWitnessing, ErrPlaceTaken, ErrNoReceipt, or
 // whatever stopped the post. It is the one place an event is sent to a witness
 // and its answer read, for BringUpToDate and for a caller that sends a log to the
 // witnesses of an identifier this agent does not itself own.

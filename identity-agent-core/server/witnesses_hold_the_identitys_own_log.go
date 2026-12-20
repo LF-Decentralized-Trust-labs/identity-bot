@@ -201,7 +201,9 @@ func (s *CoreServer) passOwnerLog(ctx context.Context, job witnessJob) {
 	s.ownerLogHook(func(h *ownerLogHooks) func(string) { return h.sending })(job.owner)
 	events, held := s.sendLogToWitnesses(ctx, job.owner, job.witnesses, job.toad)
 	reason := "not every witness it names has taken it"
-	if held {
+	// A witness that refused the log's event as a place taken holds the log
+	// otherwise: that is judged here too, not left as a log still to send.
+	if held || len(s.WitnessService.HeldOtherwiseBy(job.owner)) > 0 {
 		reason = s.ownerLogHeldWhole(ctx, job.owner, job.witnesses, events)
 	}
 	if reason == "" {
