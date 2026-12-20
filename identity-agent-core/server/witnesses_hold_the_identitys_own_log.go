@@ -57,6 +57,9 @@ type witnessState struct {
 	// log's pass. Held atomically, since a test sets them while the worker
 	// may be reading them.
 	ownerLogHooks atomic.Pointer[ownerLogHooks]
+	// judgedOtherwise is, by key log and witness, the finding of a witness
+	// holding another event last judged (judgeWhatWitnessesHoldOtherwise).
+	judgedOtherwise map[string]judgedOtherwise
 }
 
 // ownerLogHooks are points of an owner log's pass a test is called at. Each
@@ -448,6 +451,12 @@ func (s *CoreServer) keepWitnessing(running context.Context, stop <-chan struct{
 		// lists stops signing as the organisation (ADR-087 Amendment 6,
 		// rule 10).
 		s.checkTheMachineIsListedIfDue()
+		// A witness that refused an event of a log sent in this pass as a
+		// place taken holds another there: what it holds is judged, and a
+		// proven fork recorded, not left as a log still to send. It comes
+		// last, after everything the pass sends and after the check above,
+		// with a time of its own, so a slow witness delays none of them.
+		s.judgeLogsSent(running, done)
 	}
 }
 
