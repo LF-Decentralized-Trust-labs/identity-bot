@@ -257,8 +257,8 @@ func computeOwnersRotationVectors(t *testing.T) ownersRotationVectors {
 		About: "How an organisation's owners change its keys (contracts/owned/owners-rotation.md). Each case is a whole " +
 			"signed log; refused cases must not be accepted at their last event.",
 		Seeds: map[string]string{},
-		Owners: map[string]string{"F": deviceA, "C": deviceC, "D": "EDeviceDPairwiseAID000000000000000000000000",
-			"E": "EDeviceEPairwiseAID000000000000000000000000"},
+		Owners: map[string]string{"F": deviceA, "C": deviceC, "D": "EDeviceDPairwiseAID0000000000000000000000000",
+			"E": "EDeviceEPairwiseAID0000000000000000000000000"},
 		PostQuantum: map[string]string{},
 	}
 	_, machine := v.key("machine")

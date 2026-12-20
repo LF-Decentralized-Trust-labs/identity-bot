@@ -10,6 +10,14 @@ import (
 	"testing"
 )
 
+// Owners are self-addressing identifiers of the length this core makes, as
+// an owner seal requires.
+var (
+	founder     = "E" + strings.Repeat("F", 43)
+	opportunist = "E" + strings.Repeat("O", 43)
+	usurper     = "E" + strings.Repeat("U", 43)
+)
+
 // sealOf builds an owner seal and returns it the way a reader actually sees
 // one: parsed out of an event, rather than as the writer's raw JSON.
 //
@@ -44,12 +52,12 @@ func inception(seals ...map[string]interface{}) []map[string]interface{} {
 
 // The ordinary case: an identity names its owner where anybody can read it.
 func TestTheOwnerIsReadFromTheInception(t *testing.T) {
-	owner, err := theOwnersRead(inception(sealOf(t, "EFounder")))
+	owner, err := theOwnersRead(inception(sealOf(t, founder)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if owner != "EFounder" {
-		t.Errorf("owner read as %q, want EFounder", owner)
+	if owner != founder {
+		t.Errorf("owner read as %q, want %q", owner, founder)
 	}
 }
 
@@ -73,7 +81,7 @@ func TestALaterEventCannotIntroduceAnOwner(t *testing.T) {
 	kel := inception()
 	kel = append(kel, map[string]interface{}{
 		"t": "ixn", "s": "1", "i": "EOrg",
-		"a": []interface{}{sealOf(t, "EOpportunist")},
+		"a": []interface{}{sealOf(t, opportunist)},
 	})
 
 	owner, err := theOwnersRead(kel)
@@ -88,17 +96,17 @@ func TestALaterEventCannotIntroduceAnOwner(t *testing.T) {
 // Nor may a later event replace one. Changing owners is a rotation ceremony
 // with its own rules, not a seal somebody appends.
 func TestALaterEventCannotReplaceTheOwner(t *testing.T) {
-	kel := inception(sealOf(t, "EFounder"))
+	kel := inception(sealOf(t, founder))
 	kel = append(kel, map[string]interface{}{
 		"t": "ixn", "s": "1", "i": "EOrg",
-		"a": []interface{}{sealOf(t, "EUsurper")},
+		"a": []interface{}{sealOf(t, usurper)},
 	})
 
 	owner, err := theOwnersRead(kel)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if owner != "EFounder" {
+	if owner != founder {
 		t.Errorf("the founder was displaced by a later event: %q", owner)
 	}
 }
@@ -120,12 +128,12 @@ func TestAnOwnerSealNamingNobodyIsAnError(t *testing.T) {
 func TestUnrelatedSealsAreIgnored(t *testing.T) {
 	owner, err := theOwnersRead(inception(
 		map[string]interface{}{"i": "ESomething", "r": "something-else"},
-		sealOf(t, "EFounder"),
+		sealOf(t, founder),
 	))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if owner != "EFounder" {
+	if owner != founder {
 		t.Errorf("owner read as %q among unrelated seals", owner)
 	}
 }
@@ -150,9 +158,9 @@ func TestALogNotStartingWithAnInceptionIsRefused(t *testing.T) {
 // Written in one place, read in one place. If these disagree, ownership becomes
 // unreadable in a way no single test would catch.
 func TestTheSealShapeRoundTrips(t *testing.T) {
-	seal := sealOf(t, "EFounder")
+	seal := sealOf(t, founder)
 	owner, err := theOwnersRead(inception(seal))
-	if err != nil || owner != "EFounder" {
+	if err != nil || owner != founder {
 		t.Fatalf("the seal this code writes is not the seal it reads: %v %q", err, owner)
 	}
 
@@ -164,17 +172,17 @@ func TestTheSealShapeRoundTrips(t *testing.T) {
 		t.Fatalf("an owner seal has %d fields; a KERI event seal has exactly 3: %v",
 			len(seal), seal)
 	}
-	if seal["i"] != "EFounder" || seal["s"] != "0" || seal["d"] != "EFounder" {
+	if seal["i"] != founder || seal["s"] != "0" || seal["d"] != founder {
 		t.Errorf("the seal does not name the owner's inception: %v", seal)
 	}
 
 	// The written form must be in the specified field order, which a Go map
 	// cannot express. Sorted order is refused by other implementations.
-	raw, err := drivers.OwnerSeal("EFounder")
+	raw, err := drivers.OwnerSeal(founder)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := string(raw); got != `{"i":"EFounder","s":"0","d":"EFounder"}` {
+	if got := string(raw); got != `{"i":"`+founder+`","s":"0","d":"`+founder+`"}` {
 		t.Errorf("the seal is written as %s, which is not the specified field order", got)
 	}
 }

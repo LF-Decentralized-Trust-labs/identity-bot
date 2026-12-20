@@ -140,7 +140,7 @@ func handOverBox(t *testing.T, commitBoxNext bool) *aHandedOverIdentity {
 		next, nt = digestsOfSigners(t, box[2], a[1], c[1]), "3"
 	}
 	seals := []any{}
-	for _, owner := range []string{"EDeviceAPairwiseAID000000000000000000000000", "EDeviceCPairwiseAID000000000000000000000000"} {
+	for _, owner := range []string{"EDeviceAPairwiseAID0000000000000000000000000", "EDeviceCPairwiseAID0000000000000000000000000"} {
 		seal, err := drivers.OwnerSeal(owner)
 		if err != nil {
 			t.Fatal(err)
