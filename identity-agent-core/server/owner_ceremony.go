@@ -10,6 +10,7 @@ import (
 
 	"identity-agent-core/atomicfile"
 	"identity-agent-core/enrolsecret"
+	"identity-agent-core/iacrypto"
 
 	keri "github.com/grapeid/keri-go"
 )
@@ -439,7 +440,7 @@ func (s *CoreServer) aBindingDoesNotHold(c *OwnerCeremony, inv CeremonyInvitee, 
 	if c.Replacement != nil {
 		organisation = c.Replacement.Organisation
 	}
-	next, err := keri.NextDigest(nextPublicKey)
+	next, err := iacrypto.NextKeyDigest(nextPublicKey)
 	switch {
 	case st.Organisation != organisation:
 		return "the statement binds the owner keys to another organisation"
@@ -463,7 +464,7 @@ func (c *OwnerCeremony) mayAcceptAs(inv CeremonyInvitee, ownerAID, publicKey str
 		if ownerAID != inv.OwnerAID {
 			return fmt.Sprintf("this invitation is for the owner %s, and only that owner identity accepts it", inv.OwnerAID)
 		}
-		if d, err := keri.NextDigest(publicKey); err != nil || len(inv.Committed) == 0 || d != inv.Committed[0] {
+		if d, err := iacrypto.NextKeyDigest(publicKey); err != nil || len(inv.Committed) == 0 || d != inv.Committed[0] {
 			return "the key sent is not the one this owner committed to in the organisation's key history"
 		}
 		return ""

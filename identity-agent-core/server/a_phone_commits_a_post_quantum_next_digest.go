@@ -167,7 +167,7 @@ func checkTheDigestsSent(nextPublicKey string, more CeremonyExtras) string {
 	if !isABlake3Digest(more.NextPostQuantumDigest) {
 		return "the post-quantum commitment sent is not a digest"
 	}
-	if classical, err := keri.NextDigest(nextPublicKey); err == nil && more.NextPostQuantumDigest == classical {
+	if classical, err := iacrypto.NextKeyDigest(nextPublicKey); err == nil && more.NextPostQuantumDigest == classical {
 		return "the post-quantum commitment sent is the classical one again"
 	}
 	return ""
