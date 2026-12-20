@@ -233,7 +233,9 @@ nothing, or nothing validly signed, causes no record about the identity; it is o
 of the witnesses counted as holding the log, and asked again from time to time. What it can
 cost is bounded: a finding judged to its end is not asked about again, one that could not be
 settled is asked about again only after a wait, and one judgement asks about a fixed number of
-places and goes on from there the next time.
+places and goes on from there the next time. The judging comes after a pass has sent its key
+logs and its registry events, in a time of its own, so a witness that is slow to answer delays
+nothing a pass sends.
 
 | Limit | Kind | Does it stop this doing its job? | Fix | Task |
 |---|---|---|---|---|

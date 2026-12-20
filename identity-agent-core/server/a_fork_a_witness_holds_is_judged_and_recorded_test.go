@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	keri "github.com/grapeid/keri-go"
 
@@ -528,5 +529,78 @@ func TestAWitnessIsAskedAboutAFewPlacesAtATime(t *testing.T) {
 	places = nil
 	if _, next, _ := w.s.forkHeldByWitnesses(forkWalk{ctx: done, most: 2}, w.aid, []string{peer.witnessKey}, 5); len(places) != 0 || next != 5 {
 		t.Fatalf("a search whose context was done asked about %v and goes on from %d", places, next)
+	}
+}
+
+// A witness that does not answer when asked for the event it holds takes
+// nothing from what a pass sends. The judging comes after the pass has sent
+// its logs and its registry events, in a time of its own: it ends when that
+// time is up, and the place it was asking about is asked about again later.
+func TestAWitnessThatStallsWhenAskedTakesNoTimeFromWhatAPassSends(t *testing.T) {
+	prior := judgingTime
+	judgingTime = 300 * time.Millisecond
+	t.Cleanup(func() { judgingTime = prior })
+	peer := startPeer(t, "witness")
+	liar := aWitnessLyingAboutPlace(t, peer, 1)
+	w := aWitnessedOwnLogReaching(t, peer, liar.url)
+	w.s.witnessOwnLog()
+	afterAPass(t, "the witness holds the inception", func() bool { return len(w.witnessHolds()) == 1 })
+
+	type read struct {
+		refusedBefore int
+		aliveAtStart  bool
+		took          time.Duration
+	}
+	reads := make(chan read, 8)
+	w.s.WitnessService.FetchEvent = func(ctx context.Context, _ string) (witness.SignedEvent, error) {
+		liar.mu.Lock()
+		r := read{refusedBefore: liar.refused, aliveAtStart: ctx.Err() == nil}
+		liar.mu.Unlock()
+		began := time.Now()
+		<-ctx.Done() // never answers
+		r.took = time.Since(began)
+		reads <- r
+		return witness.SignedEvent{}, ctx.Err()
+	}
+	w.signs(t, w.s, "EAnchoredByTheIdentity")
+	w.s.witnessOwnLog()
+	var got read
+	select {
+	case got = <-reads:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the witness was not asked for the event it holds")
+	}
+	if got.refusedBefore == 0 {
+		t.Fatal("the witness was asked what it holds before the pass had sent the log")
+	}
+	if !got.aliveAtStart {
+		t.Fatal("the judging ran in a time that had already ended")
+	}
+	// Each read has two seconds of its own; the judging's time ends it sooner.
+	if got.took > 1500*time.Millisecond {
+		t.Fatalf("the read went on for %v, past the judging's own time", got.took)
+	}
+	afterAPass(t, "the judgement cut short is remembered", func() bool {
+		w.s.witnessing.witnessMu.Lock()
+		defer w.s.witnessing.witnessMu.Unlock()
+		was, ok := w.s.witnessing.judgedOtherwise[w.aid+"|"+peer.witnessKey]
+		return ok && !was.settled && was.next == 1
+	})
+	if got := w.alerts(t, w.s); len(got) != 0 {
+		t.Fatalf("%d alerts were kept on a witness that did not answer", len(got))
+	}
+}
+
+// What is remembered of a witness goes when the witness is no longer found
+// holding the log otherwise.
+func TestAJudgementIsForgottenWithItsFinding(t *testing.T) {
+	w := aWitnessedOwnLog(t)
+	w.s.judged(otherwiseFinding{aid: w.aid, witness: "BGone", sn: 1, kept: "EKept"}, true, 0)
+	w.s.judged(otherwiseFinding{aid: "EAnotherLog", witness: "BGone", sn: 1, kept: "EKept"}, true, 0)
+	w.s.judgeWhatWitnessesHoldOtherwise(context.Background(), w.aid)
+	w.s.witnessing.witnessMu.Lock()
+	defer w.s.witnessing.witnessMu.Unlock()
+	if _, kept := w.s.witnessing.judgedOtherwise[w.aid+"|BGone"]; kept || len(w.s.witnessing.judgedOtherwise) != 1 {
+		t.Fatalf("what is remembered is %v", w.s.witnessing.judgedOtherwise)
 	}
 }

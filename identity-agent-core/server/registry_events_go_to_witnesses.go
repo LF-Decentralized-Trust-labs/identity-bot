@@ -191,7 +191,6 @@ func (s *CoreServer) witnessIssuersOfWaitingEvents(ctx context.Context, already 
 			continue
 		}
 		s.sendLogToWitnesses(ctx, p.IssuerAID, witnesses, toad)
-		s.judgeWhatWitnessesHoldOtherwise(ctx, p.IssuerAID)
 	}
 }
 

@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"log"
+	"sort"
+	"strings"
 	"time"
 
 	keri "github.com/grapeid/keri-go"
@@ -106,7 +108,11 @@ func (s *CoreServer) forkHeldByWitnesses(walk forkWalk, aid string, designated [
 		ours := verified.StateAt(uint64(place))
 		below := verified.StateAt(uint64(place - 1))
 		differs, partsHere := false, false
-		for _, held := range s.WitnessService.EventsHeldAt(walk.ctx, aid, place, designated) {
+		handed := s.WitnessService.EventsHeldAt(walk.ctx, aid, place, designated)
+		if walk.most > 0 && walk.ctx.Err() != nil {
+			return nil, place, nil // cut short while asking: this place is asked about again
+		}
+		for _, held := range handed {
 			raw, err := base64.StdEncoding.DecodeString(held.RawBytesB64)
 			if err != nil {
 				continue
@@ -147,7 +153,8 @@ func (s *CoreServer) forkHeldByWitnesses(walk forkWalk, aid string, designated [
 // settled of it. A witness that could not be asked, or handed over nothing
 // that proves a fork, is asked again, and not before judgeAgainAfter. One
 // judgement asks about at most judgePlacesAtOnce places and goes on from
-// there the next time, and it ends with the pass it runs in (ctx).
+// there the next time, and the judging after a pass has a time of its own
+// (judgeLogsSent), so it takes none from what the pass sends.
 //
 // A fork whose kept event is a delegated rotation is not recorded: whether a
 // delegated rotation replaces what a witness holds turns on the delegator's
@@ -159,7 +166,9 @@ func (s *CoreServer) judgeWhatWitnessesHoldOtherwise(ctx context.Context, aid st
 	if _, minted, err := s.DataStore.MachineOwnerIdentity(aid); err != nil || minted {
 		return // an owner identity's log is judged by its own pass, under its writer's lock
 	}
-	for _, held := range s.WitnessService.HeldOtherwiseBy(aid) {
+	findings := s.WitnessService.HeldOtherwiseBy(aid)
+	s.forgetJudgementsExcept(aid, findings)
+	for _, held := range findings {
 		found := findingOf(held)
 		from, due := s.dueForJudging(found, held.SN)
 		if !due {
@@ -199,6 +208,43 @@ func (s *CoreServer) judgeWhatWitnessesHoldOtherwise(ctx context.Context, aid st
 				held.Witness, fork.place, aid)
 		}
 		s.judged(found, true, 0)
+	}
+}
+
+// judgeLogsSent judges what witnesses hold otherwise of each key log a pass
+// sent, in a time of its own for them all.
+func (s *CoreServer) judgeLogsSent(running context.Context, sent map[string]bool) {
+	if len(sent) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(running, judgingTime)
+	defer cancel()
+	aids := make([]string, 0, len(sent))
+	for aid := range sent {
+		aids = append(aids, aid)
+	}
+	sort.Strings(aids)
+	for _, aid := range aids {
+		s.judgeWhatWitnessesHoldOtherwise(ctx, aid)
+	}
+}
+
+// judgingTime is how long the judging after one pass may take.
+var judgingTime = time.Minute
+
+// forgetJudgementsExcept drops what was remembered of aid's witnesses that
+// are no longer found holding its log otherwise.
+func (s *CoreServer) forgetJudgementsExcept(aid string, findings []witness.HeldOtherwise) {
+	still := map[string]bool{}
+	for _, f := range findings {
+		still[f.AID+"|"+f.Witness] = true
+	}
+	s.witnessing.witnessMu.Lock()
+	defer s.witnessing.witnessMu.Unlock()
+	for key := range s.witnessing.judgedOtherwise {
+		if strings.HasPrefix(key, aid+"|") && !still[key] {
+			delete(s.witnessing.judgedOtherwise, key)
+		}
 	}
 }
 
