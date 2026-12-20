@@ -533,9 +533,10 @@ func TestAWitnessIsAskedAboutAFewPlacesAtATime(t *testing.T) {
 }
 
 // A witness that does not answer when asked for the event it holds takes
-// nothing from what a pass sends. The judging comes after the pass has sent
-// its logs and its registry events, in a time of its own: it ends when that
-// time is up, and the place it was asking about is asked about again later.
+// nothing from what a pass sends, and does not hold up the check that this
+// machine's key is still listed. The judging comes last in a pass, in a time
+// of its own: it ends when that time is up, and the place it was asking
+// about is asked about again later.
 func TestAWitnessThatStallsWhenAskedTakesNoTimeFromWhatAPassSends(t *testing.T) {
 	prior := judgingTime
 	judgingTime = 300 * time.Millisecond
@@ -546,8 +547,21 @@ func TestAWitnessThatStallsWhenAskedTakesNoTimeFromWhatAPassSends(t *testing.T) 
 	w.s.witnessOwnLog()
 	afterAPass(t, "the witness holds the inception", func() bool { return len(w.witnessHolds()) == 1 })
 
+	// The first pass's check that the machine is listed has run; the next
+	// pass's is made due again, so it can be seen to come before the judging.
+	listed := func() bool {
+		listedCheck.Lock()
+		defer listedCheck.Unlock()
+		return !listedCheck.at[w.s].IsZero()
+	}
+	afterAPass(t, "the first pass checks the machine is listed", listed)
+	listedCheck.Lock()
+	delete(listedCheck.at, w.s)
+	listedCheck.Unlock()
+
 	type read struct {
 		refusedBefore int
+		listedChecked bool
 		aliveAtStart  bool
 		took          time.Duration
 	}
@@ -556,6 +570,7 @@ func TestAWitnessThatStallsWhenAskedTakesNoTimeFromWhatAPassSends(t *testing.T) 
 		liar.mu.Lock()
 		r := read{refusedBefore: liar.refused, aliveAtStart: ctx.Err() == nil}
 		liar.mu.Unlock()
+		r.listedChecked = listed()
 		began := time.Now()
 		<-ctx.Done() // never answers
 		r.took = time.Since(began)
@@ -572,6 +587,9 @@ func TestAWitnessThatStallsWhenAskedTakesNoTimeFromWhatAPassSends(t *testing.T) 
 	}
 	if got.refusedBefore == 0 {
 		t.Fatal("the witness was asked what it holds before the pass had sent the log")
+	}
+	if !got.listedChecked {
+		t.Fatal("the witness was asked what it holds before the pass had checked this machine's key is still listed")
 	}
 	if !got.aliveAtStart {
 		t.Fatal("the judging ran in a time that had already ended")

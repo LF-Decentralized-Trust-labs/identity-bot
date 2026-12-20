@@ -447,16 +447,16 @@ func (s *CoreServer) keepWitnessing(running context.Context, stop <-chan struct{
 		s.witnessIssuersOfWaitingEvents(ctx, done)
 		s.pushRegistryEvents(ctx)
 		cancel()
-		// A witness that refused an event of a log sent in this pass as a
-		// place taken holds another there: what it holds is judged, and a
-		// proven fork recorded, not left as a log still to send. It comes
-		// after everything the pass sends, with a time of its own, so a slow
-		// witness takes nothing from the sending.
-		s.judgeLogsSent(running, done)
 		// In the same pass: a machine whose key the witnessed log no longer
 		// lists stops signing as the organisation (ADR-087 Amendment 6,
 		// rule 10).
 		s.checkTheMachineIsListedIfDue()
+		// A witness that refused an event of a log sent in this pass as a
+		// place taken holds another there: what it holds is judged, and a
+		// proven fork recorded, not left as a log still to send. It comes
+		// last, after everything the pass sends and after the check above,
+		// with a time of its own, so a slow witness delays none of them.
+		s.judgeLogsSent(running, done)
 	}
 }
 
