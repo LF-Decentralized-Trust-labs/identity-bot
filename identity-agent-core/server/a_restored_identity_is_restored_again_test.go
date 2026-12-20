@@ -66,7 +66,7 @@ func TestARestoredIdentityIsRestoredAgainFromItsFirstArchive(t *testing.T) {
 	// The second machine is lost; a third is set up.
 	w.freshSrv.Close()
 	resetExpectedClaimForTest()
-	third := aFreshMachineKeepingThePool(t)
+	third := aFreshMachine(t)
 	if _, err := secureenclave.MakeThisMachinesOwnSeed(third.DataDir); err != nil {
 		t.Fatal(err)
 	}

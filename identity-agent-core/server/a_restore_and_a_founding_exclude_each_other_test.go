@@ -9,7 +9,6 @@ import (
 
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/secureenclave/seedwraptest"
-	"identity-agent-core/witness"
 )
 
 // anOwnedMachinesArchive is an archive of an owned machine, for a restore
@@ -199,9 +198,7 @@ func noFoundingIsBegunOn(t *testing.T, m *foundingMachine, code, why string) {
 // Amendment 3.)
 func TestAFoundingIsRefusedWhileARestoreIsUnderWay(t *testing.T) {
 	aMachineThatMayFound(t)
-	pool := witness.BootstrapPool()
 	m := aFoundingMachine(t)
-	usesTheBootstrapPool(t, func() []witness.BootstrapWitness { return pool })
 	aRestoreUnderWayOn(t, m)
 
 	noFoundingIsBegunOn(t, m, "a-code", "This machine is waiting for a restore")
@@ -214,9 +211,7 @@ func TestAFoundingIsRefusedWhileARestoreIsUnderWay(t *testing.T) {
 // restart as well.
 func TestAFoundingIsRefusedOnARestartedMachineBeingRestored(t *testing.T) {
 	aMachineThatMayFound(t)
-	pool := witness.BootstrapPool()
 	m := aFoundingMachine(t)
-	usesTheBootstrapPool(t, func() []witness.BootstrapWitness { return pool })
 	aRestoreUnderWayOn(t, m)
 
 	m.restart(t)

@@ -88,7 +88,7 @@ func TestARestoredMachineKeepsTheLogItsProofChecked(t *testing.T) {
 	}
 
 	// The owner approves the restore of that archive, and it goes live.
-	w := aRestoreByApproval(t, machine, m, owner, ownerSeed, made.Bytes, aFreshMachineKeepingThePool(t))
+	w := aRestoreByApproval(t, machine, m, owner, ownerSeed, made.Bytes, aFreshMachine(t))
 	restored := w.fresh
 	w.restoredByItsOwner(t)
 	stored, err := restored.DataStore.GetEvents(aid)

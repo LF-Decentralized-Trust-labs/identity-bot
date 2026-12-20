@@ -18,7 +18,6 @@ import (
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/secureenclave/seedwraptest"
 	"identity-agent-core/store"
-	"identity-agent-core/witness"
 )
 
 // aMachineFoundedByExchange is a machine founded through the real routes, by
@@ -65,16 +64,6 @@ func aMachineFoundedByExchangeWithItsOwner(t *testing.T, ownerOut **CoreServer) 
 		t.Fatal(err)
 	}
 	return m, wit, ownerSeed
-}
-
-// aFreshMachineKeepingThePool is aFreshMachine that finds witnesses in the
-// list this test gave, kept for it whatever starting the core does.
-func aFreshMachineKeepingThePool(t *testing.T) *CoreServer {
-	t.Helper()
-	pool := witness.BootstrapPool()
-	s := aFreshMachine(t)
-	usesTheBootstrapPool(t, func() []witness.BootstrapWitness { return pool })
-	return s
 }
 
 // signsThroughItsSalt fails unless s's identity keeps a founding salt and the
@@ -157,7 +146,7 @@ func TestAMachineFoundedByExchangeIsRestoredOnAFreshMachine(t *testing.T) {
 	}
 	archive := aScheduledArchive(t, machine, ownerSeed)
 
-	restored := aFreshMachineKeepingThePool(t)
+	restored := aFreshMachine(t)
 	aRestoreByApproval(t, machine, m, owner, ownerSeed, archive, restored).restoredByItsOwner(t)
 	if got := restored.thisIdentityAgentsIdentifier(); got != aid {
 		t.Fatalf("restored as %q, want %q", got, aid)
@@ -200,7 +189,7 @@ func TestAMachineFoundedByExchangeIsRestoredOnAFreshMachine(t *testing.T) {
 
 	// Backed up again, and that archive restores.
 	second := aScheduledArchive(t, restored, ownerSeed)
-	again := aFreshMachineKeepingThePool(t)
+	again := aFreshMachine(t)
 	aRestoreByApproval(t, restored, nil, owner, ownerSeed, second, again).restoredByItsOwner(t)
 	rotatedOnceByTheRestore(t, restored, again)
 	signsThroughItsSalt(t, again)
@@ -226,7 +215,7 @@ func TestAMachineFoundedByExchangeThatRotatedAfterItsBackupIsRestored(t *testing
 		return len(wit.holds(t, aid)) == 2
 	})
 
-	restored := aFreshMachineKeepingThePool(t)
+	restored := aFreshMachine(t)
 	aRestoreByApproval(t, machine, m, owner, ownerSeed, archive, restored).restoredByItsOwner(t)
 	rotatedOnceByTheRestore(t, machine, restored)
 	signsThroughItsSalt(t, restored)
