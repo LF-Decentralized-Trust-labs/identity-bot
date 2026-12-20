@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -70,10 +71,13 @@ func TestTheBootstrapPoolChangesSafelyWhileItIsRead(t *testing.T) {
 	before := theTestsPool.Load()
 	t.Run("changed while read", func(t *testing.T) {
 		stop := make(chan struct{})
+		reading := make(chan struct{})
 		done := make(chan struct{})
 		// As a server's background work does: it reads the pool, over and over.
 		go func() {
 			defer close(done)
+			_ = witness.BootstrapPool()
+			close(reading)
 			for {
 				select {
 				case <-stop:
@@ -84,11 +88,16 @@ func TestTheBootstrapPoolChangesSafelyWhileItIsRead(t *testing.T) {
 			}
 		}()
 		defer func() { close(stop); <-done }()
-		first := []witness.BootstrapWitness{{URL: "http://127.0.0.1:1", Operator: "first"}}
-		second := []witness.BootstrapWitness{{URL: "http://127.0.0.1:2", Operator: "second"}}
-		usesTheBootstrapPool(t, func() []witness.BootstrapWitness { return first })
-		usesTheBootstrapPool(t, func() []witness.BootstrapWitness { return second })
-		if got := witness.BootstrapPool(); len(got) != 1 || got[0].Operator != "second" {
+		// The pool changes only once the reader is reading, and many times, so
+		// a change that is not safe meets a read.
+		<-reading
+		var last string
+		for i := 0; i < 200; i++ {
+			given := []witness.BootstrapWitness{{URL: "http://127.0.0.1:1", Operator: fmt.Sprint("pool ", i)}}
+			usesTheBootstrapPool(t, func() []witness.BootstrapWitness { return given })
+			last = given[0].Operator
+		}
+		if got := witness.BootstrapPool(); len(got) != 1 || got[0].Operator != last {
 			t.Fatalf("the pool is %+v, not the one given last", got)
 		}
 	})
