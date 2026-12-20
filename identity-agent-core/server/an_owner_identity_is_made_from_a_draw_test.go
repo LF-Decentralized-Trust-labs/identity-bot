@@ -69,9 +69,7 @@ func TestAClaimWhoseOwnerBytesDoNotGoWithItsKeysIsRefused(t *testing.T) {
 // with nobody to notice.
 func TestAnOwnerIdentityNeedsAWitness(t *testing.T) {
 	s := adoptingOwner(t)
-	prior := witness.BootstrapWitnesses
-	witness.BootstrapWitnesses = nil
-	t.Cleanup(func() { witness.BootstrapWitnesses = prior })
+	usesTheBootstrapPool(t, nil)
 	rec := httptest.NewRecorder()
 	s.handleMintMachineOwner(rec, httptest.NewRequest(http.MethodPost, "/api/machines/owner-identity", nil))
 	var refused ErrorResponse

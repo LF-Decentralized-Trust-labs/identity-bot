@@ -59,11 +59,9 @@ func (w *pushWorld) pairwiseIssuer() string {
 	// A pairwise identity takes commercial witnesses only (witness/eligibility.go),
 	// so bob is a service witness for it, asked at the root, where his routes
 	// are under /api.
-	was := witness.BootstrapWitnesses
-	witness.BootstrapWitnesses = func() []witness.BootstrapWitness {
+	usesTheBootstrapPool(w.t, func() []witness.BootstrapWitness {
 		return []witness.BootstrapWitness{{AID: "EBOBSERVICE", WitnessKey: w.bob.witnessKey, URL: w.bob.base + "/api", Operator: "test"}}
-	}
-	w.t.Cleanup(func() { witness.BootstrapWitnesses = was })
+	})
 	w.bob.willWitnessFor(w.t, icp.AID)
 	return icp.AID
 }

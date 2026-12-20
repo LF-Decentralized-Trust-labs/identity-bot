@@ -215,13 +215,11 @@ func interacts(t *testing.T, s *CoreServer, data string) ([]byte, string) {
 // operators lists them.
 func pointThePoolAt(t *testing.T, at map[*peerAgent]string) {
 	t.Helper()
-	prior := witness.BootstrapWitnesses
 	var pool []witness.BootstrapWitness
 	for w, url := range at {
 		pool = append(pool, witness.BootstrapWitness{AID: "E" + w.witnessKey, WitnessKey: w.witnessKey, URL: url, Operator: "tests"})
 	}
-	witness.BootstrapWitnesses = func() []witness.BootstrapWitness { return pool }
-	t.Cleanup(func() { witness.BootstrapWitnesses = prior })
+	usesTheBootstrapPool(t, func() []witness.BootstrapWitness { return pool })
 }
 
 // withAKeyTheSeedDoesNotMake is the machine's identity rotated to a key it
