@@ -190,6 +190,29 @@ more to send, or until an hour has passed, so a witness that has fallen behind i
 and filled again; a witness's signed tip is believed as it stands, lower than before too. 
 `GET /witness/ksn/{aid}` answers the same question as KERI asks it: a key state notice, in the form fixed under "The key state notice and a witness's location" below, naming the witness that signs it (not the identifier asked about). For a log that is not held, or that the asker may not read, the record names only the identifier, so the two cannot be told apart. `GET /witness/loc/{witness_aid}` is the witness's own signed statement of where it is reached.
 
+A witness holds an event by its digest, never by its sequence number alone: two validly
+signed events can stand at one place (duplicity), and a witness keeps the one it saw first.
+So a controller counts a witness as holding its log through an event only on the witness's
+signed tip naming that event's place and digest, or on the witness's receipt for that event.
+A witness whose tip names another digest at a place of the log is sent the log's own event
+at that place, and a witness whose tip is past the log's last event is sent that last event.
+The witness judges what it is sent as it judges any event: a repeat is answered with the
+receipt it gave, a recovery rotation replaces the interactions held from that place, and
+anything else is refused as `duplicate_sequence`, with a validly signed one kept as
+evidence. Where the witness refuses, the log may have been recovered by a rotation below
+that place which the witness has not seen, and every event after such a rotation is refused
+until the rotation is taken: so the log's rotations below that place are sent, the nearest
+first, until the witness's fresh tip is one of them, and the events after it follow. The
+rotations are sent again on a later pass only while that search could not be finished (a
+send failed, or the witness gave no tip), not once it ended with the witness refusing. A
+witness that still refuses is not counted as holding the log, is sent nothing after that
+place, and is reported as holding another event there (`witness_holds_another_event`,
+`witness.Service.HeldOtherwiseBy`), until it is shown to hold the log's own event. This
+holds for an identity that is not delegated. A witness refuses a delegated rotation at a
+taken place, because whether it may replace what is held turns on the delegator's log, so a
+delegated identity recovered that way is reported the same way by a witness that held the
+interactions replaced.
+
 **Which freshness answer is used where.** There are two, and each is used for what it is good for.
 - *The key state notice* is what `witness.Corroborate` asks, because a claim is checked by
   whoever receives it, including a verifier outside this project, and the notice is what a
