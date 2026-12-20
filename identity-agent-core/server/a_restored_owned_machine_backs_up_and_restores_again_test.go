@@ -364,13 +364,13 @@ func TestARestoredOwnedMachineCanBeBackedUpAndRestoredAgain(t *testing.T) {
 	machine, m, owner, ownerSeed := anOwnedMachineAndItsOwner(t)
 	first := aScheduledArchive(t, machine, ownerSeed)
 
-	restored := restoredByItsOwnerOnto(t, machine, m, owner, ownerSeed, first, aFreshMachineKeepingThePool(t))
+	restored := restoredByItsOwnerOnto(t, machine, m, owner, ownerSeed, first, aFreshMachine(t))
 	if secureenclave.SeedCameFromAPhrase(restored.DataDir) {
 		t.Fatal("the machine's own seed is recorded as one the owner's words reproduce")
 	}
 
 	second := aScheduledArchive(t, restored, ownerSeed)
-	again := restoredByItsOwnerOnto(t, restored, nil, owner, ownerSeed, second, aFreshMachineKeepingThePool(t))
+	again := restoredByItsOwnerOnto(t, restored, nil, owner, ownerSeed, second, aFreshMachine(t))
 	// The next archive carries the rotated keys: restoring it reveals the
 	// key the first restore's rotation committed to.
 	rotatedOnceByTheRestore(t, restored, again)
@@ -387,7 +387,7 @@ func TestAnOwnedMachineThatHasMetAContactIsRestoredByItsOwner(t *testing.T) {
 	c := meetsAContact(t, machine)
 	archive := aScheduledArchive(t, machine, ownerSeed)
 
-	restored := aFreshMachineKeepingThePool(t)
+	restored := aFreshMachine(t)
 	w := aRestoreByApproval(t, machine, m, owner, ownerSeed, archive, restored)
 	id := w.aRestoreAwaitingItsOwner(t)
 	sess, err := restored.recoveryService().GetSession(recovery.SessionIDFor(id))
@@ -417,7 +417,7 @@ func TestAnOwnedMachineRestoredOnAFreshStoreIsTheSameIdentityAgent(t *testing.T)
 	c := meetsAContact(t, machine)
 	archive := aScheduledArchive(t, machine, ownerSeed)
 
-	restored := aFreshMachineKeepingThePool(t)
+	restored := aFreshMachine(t)
 	var volumeGivenTo []string
 	restored.volumeRecovery = func(keys []string) error { volumeGivenTo = keys; return nil }
 	restoredByItsOwnerOnto(t, machine, m, owner, ownerSeed, archive, restored)
@@ -723,7 +723,7 @@ func TestEveryOwnersSealKeyComesBackWithARestore(t *testing.T) {
 	}
 	archive := aScheduledArchive(t, machine, ownerSeed)
 
-	restored := restoredByItsOwnerOnto(t, machine, m, owner, ownerSeed, archive, aFreshMachineKeepingThePool(t))
+	restored := restoredByItsOwnerOnto(t, machine, m, owner, ownerSeed, archive, aFreshMachine(t))
 	cfg, _ := restored.backupService().LoadConfig()
 	if strings.Join(cfg.SealToPublicKeysB64, ",") != strings.Join(both, ",") {
 		t.Fatalf("restored seal keys %v, want %v", cfg.SealToPublicKeysB64, both)
@@ -751,7 +751,7 @@ func TestARestoreOntoAMachineThatCannotHoldASeedIsRefusedAndWritesNothing(t *tes
 	machine, m, owner, ownerSeed := anOwnedMachineAndItsOwner(t)
 	archive := aScheduledArchive(t, machine, ownerSeed)
 
-	w := aRestoreByApproval(t, machine, m, owner, ownerSeed, archive, aFreshMachineKeepingThePool(t))
+	w := aRestoreByApproval(t, machine, m, owner, ownerSeed, archive, aFreshMachine(t))
 	seedwraptest.ThisMachineCannot(t, secureenclave.Capability{Status: secureenclave.Present,
 		Kind: secureenclave.KindTPM2, Reason: "device_node_missing"}, false)
 	m.srv.Close() // the old machine is lost

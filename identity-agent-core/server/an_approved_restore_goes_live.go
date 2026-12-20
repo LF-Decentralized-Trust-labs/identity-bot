@@ -81,7 +81,7 @@ func (s *CoreServer) carryOnTheRestore(id string, run *restoreRun, err error) {
 	sessionID := recovery.SessionIDFor(id)
 	since := time.Now()
 	stopping := s.backgroundContext().Done()
-	for err != nil && isAWait(err) && time.Since(since) < restoreReceiptsWait {
+	for err != nil && isAWait(err) && time.Since(since) < restoreReceiptsWait.get() {
 		// A wait for the owner's device says so by its state
 		// (awaiting_owners, theStateARestoreAnswers), not by a code.
 		code := "witnesses_unreachable"
@@ -94,7 +94,7 @@ func (s *CoreServer) carryOnTheRestore(id string, run *restoreRun, err error) {
 			run.mu.Unlock()
 		}
 		select {
-		case <-time.After(restoreAsksAgainIn(err, restoreReceiptsWait-time.Since(since))):
+		case <-time.After(restoreAsksAgainIn(err, restoreReceiptsWait.get()-time.Since(since))):
 		case <-s.theOwnersSigned():
 		case <-stopping:
 			// The server is stopping. The session is kept on disk as it
@@ -213,7 +213,7 @@ func (s *CoreServer) goneLive(id string, run *restoreRun) {
 		select {
 		case <-done:
 			return // a restart carries it on
-		case <-time.After(restoreWitnessRetry):
+		case <-time.After(restoreWitnessRetry.get()):
 		}
 		err = s.whatLiveWouldAnnounce(id)
 	}
@@ -255,9 +255,9 @@ var aRestoredIdentityMadeItsFirstArchive = hookOf(func(*backup.ExportResult) {})
 // allowance and leave the witnesses refusing the signed rotation when it is
 // sent. A rotation never signed still ends refused when the whole wait ends.
 func restoreAsksAgainIn(err error, left time.Duration) time.Duration {
-	wait := restoreWitnessRetry
+	wait := restoreWitnessRetry.get()
 	if isAWaitForTheOwners(err) {
-		wait = restoreOwnersRetry
+		wait = restoreOwnersRetry.get()
 	}
 	return max(min(wait, left), 0)
 }
@@ -265,12 +265,12 @@ func restoreAsksAgainIn(err error, left time.Duration) time.Duration {
 // restoreOwnersRetry is how often a restore whose recovery rotation waits for
 // the owner's device reads the identity's witnessed log again, so a log that
 // moved meanwhile ends the restore without waiting for a signature the
-// owner's device would refuse. A variable so a test need not wait.
-var restoreOwnersRetry = 30 * time.Second
+// owner's device would refuse. A test shortens it (setFor) so it need not wait.
+var restoreOwnersRetry = waitOf(30 * time.Second)
 
 // restoreReceiptsWait is how long a restore going live waits for its
-// identity's witnesses. A variable so a test need not wait.
-var restoreReceiptsWait = restoreCheckWitnessWait
+// identity's witnesses. A test shortens it (setFor) so it need not wait.
+var restoreReceiptsWait = waitOf(restoreCheckWitnessWait)
 
 // aRestoreStopsBeforeItIsMarkedLive stops a finished restore's goroutine
 // where a test asks, as a machine that stopped there would. False in use.

@@ -30,7 +30,7 @@ func (w *aCheckWorld) settledLive(t *testing.T, id string) (string, string) {
 // the world asks at, at a second, and at the interval it asks at in use
 // (restoreOutcomeAsk), which it then signs the restore's recovery rotation at.
 func atEveryAskInterval(t *testing.T, restore func(*testing.T, *aCheckWorld)) {
-	inUse := restoreOutcomeAsk
+	inUse := restoreOutcomeAsk.get()
 	for _, ask := range []time.Duration{0, time.Second, inUse} {
 		name := "as the world asks"
 		if ask != 0 {
@@ -39,7 +39,7 @@ func atEveryAskInterval(t *testing.T, restore func(*testing.T, *aCheckWorld)) {
 		t.Run(name, func(t *testing.T) {
 			w := aCheckOfABackup(t)
 			if ask != 0 {
-				restoreOutcomeAsk = ask
+				setFor(t, restoreOutcomeAsk, ask)
 			}
 			restore(t, w)
 		})
@@ -55,7 +55,7 @@ func (w *aCheckWorld) settledLivePromptly(t *testing.T, id string) (string, stri
 	t.Helper()
 	began := time.Now()
 	state, code := w.settledLive(t, id)
-	if took, most := time.Since(began), 3*restoreOutcomeAsk+15*time.Second; took > most {
+	if took, most := time.Since(began), 3*restoreOutcomeAsk.get()+15*time.Second; took > most {
 		t.Fatalf("the restore took %s to end %s, more than %s", took.Round(time.Second), state, most)
 	}
 	return state, code

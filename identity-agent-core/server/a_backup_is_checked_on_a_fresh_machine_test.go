@@ -87,7 +87,7 @@ func aCheckOfABackupMadeAfter(t *testing.T, before func(o *anOrganisation)) *aCh
 			r: r, founderNext: 1, people: map[string][]aSigner{}, next: map[string]int{}, ids: map[string]aPairwiseIdentity{}})
 	}
 	w.archive = aScheduledArchiveAsOwner(t, w.machine, ownerSeed, w.ownerAID)
-	return w.onto(t, aFreshMachineKeepingThePool(t))
+	return w.onto(t, aFreshMachine(t))
 }
 
 // aRestoreByApproval is the world a restore by its owner's approval of
@@ -129,12 +129,8 @@ func (w *aCheckWorld) onto(t *testing.T, fresh *CoreServer) *aCheckWorld {
 		stub[i] = stubBoxMeasurement
 	}
 	w.owner.MinimumTCB = map[string]secureenclave.ReportedTCB{hex.EncodeToString(stub): {}}
-	prev := restoreWitnessRetry
-	restoreWitnessRetry = 50 * time.Millisecond
-	t.Cleanup(func() { restoreWitnessRetry = prev })
-	prevAsk := restoreOutcomeAsk
-	restoreOutcomeAsk = 20 * time.Millisecond
-	t.Cleanup(func() { restoreOutcomeAsk = prevAsk })
+	setFor(t, restoreWitnessRetry, 50*time.Millisecond)
+	setFor(t, restoreOutcomeAsk, 20*time.Millisecond)
 	return w
 }
 
