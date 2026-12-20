@@ -60,7 +60,8 @@ func TestTheDevicesNextKeyDigestIsTheEngines(t *testing.T) {
 // key in plain base64.
 //
 // This reads every source file of the module and fails on any reference to
-// keri-go's NextDigest outside the functions below, each of which digests a
+// keri-go's NextDigest outside the functions below (a method as
+// Receiver.Name), each of which digests a
 // key it has already put into its one written form, or a post-quantum key that
 // iacrypto.NextKeyDigest does not take. A new reference has to be added here
 // with its reason, or go through iacrypto.NextKeyDigest. An entry that no
@@ -71,11 +72,11 @@ var digestsKeriGoDirectly = map[string]string{
 	"iacrypto/pq_prerotation.go:PostQuantumNextKeyFromSeed": "a post-quantum key, which NextKeyDigest does not take",
 	"iacrypto/hybrid_inception.go:materialToCESR":           "an Ed25519 key it has just written as qb64, and a post-quantum key",
 	"iacrypto/ed25519_inception.go:buildEd25519Inception":   "an Ed25519 key it has just written as qb64",
-	"keriengine/engine.go:Rotate":                           "the revealed key, after normaliseKey",
-	"keriengine/engine.go:RotateToMultisig":                 "the first key, after normaliseKey",
-	"keriengine/verify.go:GenerateMultisigEvent":            "each next key, after normaliseKey",
+	"keriengine/engine.go:Engine.Rotate":                    "the revealed key, after normaliseKey",
+	"keriengine/engine.go:Engine.RotateToMultisig":          "the first key, after normaliseKey",
+	"keriengine/verify.go:Engine.GenerateMultisigEvent":     "each next key, after normaliseKey",
 	"keriengine/one_append_path.go:opensPriorNext":          "a key as an event lists it, classical or post-quantum",
-	"drivers/signedlog/signedlog.go:digest":                 "a test log's own keys, which it wrote as qb64",
+	"drivers/signedlog/signedlog.go:Keys.digest":            "a test log's own keys, which it wrote as qb64",
 }
 
 func TestThereIsOneNextKeyDigest(t *testing.T) {
@@ -109,7 +110,7 @@ func TestThereIsOneNextKeyDigest(t *testing.T) {
 			for _, decl := range f.Decls {
 				where := ""
 				if fn, ok := decl.(*ast.FuncDecl); ok {
-					where = fn.Name.Name
+					where = funcName(fn)
 				}
 				ast.Inspect(decl, func(n ast.Node) bool {
 					sel, ok := n.(*ast.SelectorExpr)
@@ -150,6 +151,25 @@ func TestThereIsOneNextKeyDigest(t *testing.T) {
 			t.Errorf("%s is listed as digesting with keri-go directly and no longer does: remove it", key)
 		}
 	}
+}
+
+// funcName is a function's name, or a method's as Receiver.Name, so two
+// methods of one name in a file are told apart.
+func funcName(fn *ast.FuncDecl) string {
+	if fn.Recv == nil || len(fn.Recv.List) == 0 {
+		return fn.Name.Name
+	}
+	t := fn.Recv.List[0].Type
+	if star, ok := t.(*ast.StarExpr); ok {
+		t = star.X
+	}
+	if idx, ok := t.(*ast.IndexExpr); ok {
+		t = idx.X
+	}
+	if id, ok := t.(*ast.Ident); ok {
+		return id.Name + "." + fn.Name.Name
+	}
+	return fn.Name.Name
 }
 
 // importName is the name a file refers to an imported package by, or "".

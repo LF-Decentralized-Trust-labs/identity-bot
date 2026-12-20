@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -67,11 +68,16 @@ func TestAnOwnerSealIsAnEventSealOfTheOwnersInception(t *testing.T) {
 // owner-seal writers refused an identifier of the wrong length and two did
 // not, and a credential's seal was built from a map, which writes its fields
 // in sorted order. This reads every source file of the module and fails on any
-// string that starts writing an event seal, {"i":, and on any map literal with
+// string that writes an event seal (one starting {"i":, or an object of the
+// fields i, s and d in any order), and on any map literal with
 // an event seal's fields i, s and d, outside EventSeal and the places below.
 var buildsASealFromAMap = map[string]string{
 	"keriengine/interop/main.go:main": "hands the engine a map on purpose, to show the engine writes the seal in order",
 }
+
+// sealObject is a JSON object, or a format string for one, of exactly three
+// fields drawn from i, s and d.
+var sealObject = regexp.MustCompile(`\{\s*"[isd]"\s*:[^,{}]*,\s*"[isd]"\s*:[^,{}]*,\s*"[isd]"\s*:[^,{}]*\}`)
 
 func TestNoSealIsWrittenByHand(t *testing.T) {
 	const root = ".."
@@ -104,12 +110,21 @@ func TestNoSealIsWrittenByHand(t *testing.T) {
 			where := ""
 			if fn, ok := decl.(*ast.FuncDecl); ok {
 				where = fn.Name.Name
+				if fn.Recv != nil && len(fn.Recv.List) > 0 {
+					t := fn.Recv.List[0].Type
+					if star, ok := t.(*ast.StarExpr); ok {
+						t = star.X
+					}
+					if id, ok := t.(*ast.Ident); ok {
+						where = id.Name + "." + where
+					}
+				}
 			}
 			ast.Inspect(decl, func(n ast.Node) bool {
 				switch n := n.(type) {
 				case *ast.BasicLit:
 					if s, err := strconv.Unquote(n.Value); n.Kind == token.STRING && err == nil &&
-						strings.HasPrefix(strings.TrimSpace(s), `{"i":`) {
+						(strings.HasPrefix(strings.TrimSpace(s), `{"i":`) || sealObject.MatchString(s)) {
 						t.Errorf("%s writes a seal by hand; call drivers.EventSeal or drivers.OwnerSeal",
 							fset.Position(n.Pos()))
 					}
