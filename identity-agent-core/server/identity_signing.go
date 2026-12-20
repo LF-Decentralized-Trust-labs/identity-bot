@@ -47,9 +47,9 @@ func (s *CoreServer) identitySigningSeed() ([]byte, error) {
 	if identity.NoLongerListed != "" {
 		return nil, errNoLongerListed
 	}
-	// Nor one that somebody else rotated, while the log kept here does not
-	// hold that rotation: the key this device would sign with is retired.
-	if _, stands := s.rotatedElsewhere(identity); stands {
+	// Nor one that somebody else rotated, until it is recovered on this
+	// device: the rotation retired the keys this copy holds.
+	if s.signsNothingAfterARotationElsewhere(identity) {
 		return nil, errRotatedElsewhere
 	}
 	// Two different failures, told apart because they call for different

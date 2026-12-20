@@ -56,9 +56,10 @@ import (
 //     the keys another copy holds, and this device is that other copy: that
 //     its seed makes the new key too is exactly the case of a copy left
 //     behind, or taken. It stays stopped, and goes on following the
-//     witnessed log, until the identity is recovered on this device, which
-//     makes an establishment event of its own (the mark
-//     store.IdentityState.RotatedElsewhere, and theMarkStillHolds).
+//     witnessed log, until the identity is recovered on this device: the
+//     recovery rotation a restore makes there is an establishment event of
+//     its own (the mark store.IdentityState.RotatedElsewhere,
+//     theMarkStillHolds, recoversTheIdentityHere).
 //   - On a person's device a rotation the stored seed does not make is not
 //     taken up at all, as on the commit route.
 //   - An organisation whose owners name its machine's key is stopped the
@@ -156,6 +157,37 @@ func (s *CoreServer) rotatedElsewhere(identity *store.IdentityState) (string, bo
 		return rotation, true
 	}
 	return s.theMarkStillHolds(identity)
+}
+
+// signsNothingAfterARotationElsewhere is rotatedElsewhere as the signer asks
+// it. A recovery rotation the kept log does not hold stops every signature.
+// The mark stops every signature but those of a recovery of the identity
+// under way on this device (recoversTheIdentityHere), which is what ends it.
+func (s *CoreServer) signsNothingAfterARotationElsewhere(identity *store.IdentityState) bool {
+	if _, stands := s.aRecoveryStandsOver(identity.AID); stands {
+		return true
+	}
+	_, marked := s.theMarkStillHolds(identity)
+	return marked && s.witnessing.recoveringHere.Load() == 0
+}
+
+// recoversTheIdentityHere opens the way a device stopped for a rotation made
+// elsewhere signs as the identity again: the recovery rotation a restore
+// makes on it, with the person's recovery words or its owners' approval
+// (rotateTheRestoredIdentity). While that rotation is being made the mark
+// does not stop the signature over it; once it is kept, the kept log's newest
+// establishment event is this device's own and the mark holds no longer
+// (theMarkStillHolds). A rotation that fails leaves the device stopped. It
+// returns what ends the allowance, and refuses where a recovery rotation
+// still stands over a log that does not hold it: rotating that log here
+// would sign a second event at a place the other rotation took.
+func (s *CoreServer) recoversTheIdentityHere(aid string) (func(), error) {
+	if rotation, stands := s.aRecoveryStandsOver(aid); stands {
+		return nil, fmt.Errorf("a witness holds a rotation of this identity (%s) that the key log kept here does not hold yet, "+
+			"so it is not rotated here until that log is taken up from its witnesses", rotation)
+	}
+	s.witnessing.recoveringHere.Add(1)
+	return func() { s.witnessing.recoveringHere.Add(-1) }, nil
 }
 
 // theMarkStillHolds says whether the identity is still marked as rotated

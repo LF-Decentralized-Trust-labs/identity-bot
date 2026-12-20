@@ -67,6 +67,9 @@ type witnessState struct {
 	recoveryNotFollowed string
 	// takingUp makes taking up a recovered log one pass at a time.
 	takingUp sync.Mutex
+	// recoveringHere counts the recoveries of the identity under way on this
+	// device (recoversTheIdentityHere).
+	recoveringHere atomic.Int32
 }
 
 // ownerLogHooks are points of an owner log's pass a test is called at. Each

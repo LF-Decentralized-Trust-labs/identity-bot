@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,7 +19,9 @@ import (
 	"identity-agent-core/devicekind"
 	"identity-agent-core/drivers"
 	"identity-agent-core/drivers/signedlog"
+	"identity-agent-core/keriengine"
 	"identity-agent-core/keyderivation"
+	"identity-agent-core/recovery"
 	"identity-agent-core/store"
 	"identity-agent-core/watcher"
 	"identity-agent-core/witness"
@@ -297,6 +300,35 @@ func TestARotationARestoredCopyMadeIsRecordedAsARecoveryReportedOnceAndItsLogTak
 		if _, got := again.theMarkStillHolds(&at); got != holds {
 			t.Fatalf("marked with %q, the stop holds: %v, want %v", marked, got, holds)
 		}
+	}
+
+	// The person recovers the identity on this device: the recovery rotation
+	// a restore makes there. It is signed though the device is stopped, and
+	// from it on this copy signs as the identity, sends its log, and is no
+	// longer said to be rotated elsewhere.
+	recovered, err := again.rotateTheRestoredIdentity(w.aid, recovery.RotateWith{})
+	if err != nil {
+		t.Fatalf("the identity could not be recovered on the stopped device: %v", err)
+	}
+	if recovered.SequenceNumber != 3 {
+		t.Fatalf("the recovery rotation is at %d", recovered.SequenceNumber)
+	}
+	if _, err := again.identitySigningSeed(); err != nil {
+		t.Fatalf("the device recovered on does not sign as the identity: %v", err)
+	}
+	if said := saidOfItsIdentity(t, again); said["rotated_elsewhere"] != nil {
+		t.Fatalf("the identity is still said to be rotated elsewhere: %v", said["rotated_elsewhere"])
+	}
+	mineNow, _ := again.DataStore.GetEvents(w.aid)
+	w.witnessTakes(t, again, mineNow[3])
+
+	// By KERI that retires the other copy in turn. The next event it signs
+	// is refused, and it finds the rotation, records it, and stops.
+	w.signs(t, second, "EAnchoredByTheCopyNowRetired")
+	second.witnessOwnLog()
+	afterAPass(t, "the copy that rotated first records the recovery made here", func() bool { return len(w.recoveries(t, second)) == 1 })
+	if _, err := second.identitySigningSeed(); !errors.Is(err, errRotatedElsewhere) {
+		t.Fatalf("the copy the recovery retired still signs: %v", err)
 	}
 }
 
@@ -721,6 +753,11 @@ func TestAnOrganisationsMachineFollowsItsOwnersRotationThatReplacesWhatItSigned(
 		t.Run(c.name, func(t *testing.T) {
 			o := aFoundedOrganisation(t)
 			m := o.m.CoreServer
+			// The machine's own background work ends first: what follows
+			// drives each step by hand.
+			if !m.endBackground(backgroundStopWait) {
+				t.Fatal("the machine's background work did not end")
+			}
 			id, _ := m.DataStore.GetIdentity()
 			ws := watcher.NewService(watcher.NewSQLiteStore(m.DataStore.(*store.SQLiteStore).DB()))
 			var reported []string
@@ -803,5 +840,86 @@ func TestAnOrganisationsMachineFollowsItsOwnersRotationThatReplacesWhatItSigned(
 				t.Fatalf("a machine its owners replaced took their log up: %d events", len(log))
 			}
 		})
+	}
+}
+
+// anEngineThatFailsACommit is the KERI engine of a core, failing the commit a
+// test names: the store too busy, or the process ending, between two events
+// of a log being taken up.
+type anEngineThatFailsACommit struct {
+	*keriengine.Engine
+	commits atomic.Int32
+	failAt  int32
+	failed  atomic.Int32
+}
+
+func (e *anEngineThatFailsACommit) Commit(name string, raw []byte, sigs []string, keep func(drivers.KELKeep) error) (*keriengine.CommitResult, error) {
+	if e.commits.Add(1) == e.failAt {
+		e.failed.Add(1)
+		return nil, errors.New("the store is busy")
+	}
+	return e.Engine.Commit(name, raw, sigs, keep)
+}
+
+// A take-up that stops partway leaves the device stopped. The witnesses hold
+// the other copy's rotation and an interaction it signed after it. The
+// rotation is added here, and the next event fails. The kept log then holds
+// the rotation, so no recovery stands over it any more, and what keeps the
+// device from signing an event of its own at the place of the other copy's
+// interaction is the mark, written before the first event was added. It holds
+// after a restart too, and a later pass finishes the take-up.
+func TestATakeUpThatStopsPartwayLeavesTheDeviceStopped(t *testing.T) {
+	w := aWitnessedOwnLog(t)
+	w.witnessIsListed(t)
+	engine := &anEngineThatFailsACommit{Engine: w.s.KeriDriver.(*keriengine.Engine), failAt: 2}
+	w.s.KeriDriver = engine
+	w.witnessHoldsTheInception(t)
+	second := w.aSecondCopy(t)
+
+	theirs := w.rotates(t, second, "")
+	w.witnessTakes(t, second, theirs)
+	after := w.signs(t, second, "EAnchoredAfterTheRotation")
+	w.witnessTakes(t, second, after)
+
+	w.signs(t, w.s, "EAnchoredByTheFirstCopy")
+	w.s.witnessOwnLog()
+	afterAPass(t, "the take-up fails at its second event", func() bool { return engine.failed.Load() == 1 })
+	afterAPass(t, "the pass that failed has said why", func() bool {
+		w.s.witnessing.witnessMu.Lock()
+		defer w.s.witnessing.witnessMu.Unlock()
+		return w.s.witnessing.recoveryNotFollowed != ""
+	})
+
+	partway := func(s *CoreServer) {
+		t.Helper()
+		kept := w.keptDigests(t, s)
+		if len(kept) != 2 || kept[1] != digestOfKept(t, theirs.RawBytesB64) {
+			t.Fatalf("the kept log is %v, not the rotation alone", kept)
+		}
+		if _, stands := s.aRecoveryStandsOver(w.aid); stands {
+			t.Fatal("the recovery still stands over a log that holds its rotation")
+		}
+		if id, _ := s.DataStore.GetIdentity(); id.RotatedElsewhere != digestOfKept(t, theirs.RawBytesB64) {
+			t.Fatalf("the identity is marked with %q, not the rotation", id.RotatedElsewhere)
+		}
+		if _, err := s.identitySigningSeed(); !errors.Is(err, errRotatedElsewhere) {
+			t.Fatalf("a device whose take-up stopped partway signs as the identity: %v", err)
+		}
+	}
+	partway(w.s)
+
+	again := restartedOver(t, w.s)
+	again.engineSigns()
+	w.wired(t, again)
+	partway(again)
+
+	// The next pass goes on with it.
+	again.witnessOwnLog()
+	afterAPass(t, "a later pass finishes the take-up", func() bool {
+		kept := w.keptDigests(t, again)
+		return len(kept) == 3 && kept[2] == digestOfKept(t, after.RawBytesB64)
+	})
+	if _, err := again.identitySigningSeed(); !errors.Is(err, errRotatedElsewhere) {
+		t.Fatalf("the device signs as the identity once the take-up is finished: %v", err)
 	}
 }

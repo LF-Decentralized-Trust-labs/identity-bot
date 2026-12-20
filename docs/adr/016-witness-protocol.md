@@ -280,8 +280,11 @@ identity's log, and whatever this device signed from that place on is part of no
   before the first event is added, so a take-up that stops partway leaves the device stopped
   and is finished by a later pass). While that event is the kept log's newest, the device
   signs nothing as the identity, and goes on following the log its witnesses hold. What ends
-  the stop is the person recovering the identity on this device, which makes an establishment
-  event of its own after the one marked, and by KERI retires the other copy in turn. Each side
+  the stop is the person recovering the identity on this device: the recovery rotation a
+  restore makes there, with their recovery words or its owners' approval, is the one thing the
+  mark does not stop. It is an establishment event of this device's own after the one marked,
+  and by KERI retires the other copy in turn. It is refused while a rotation a witness showed
+  is still not in the kept log, since it would then be a second event at a place taken. Each side
   has then proved its part: the other copy by the rotation it signed, this one by the
   recovery its person makes.
 - *A person's device does not follow a rotation its seed does not make.* There the stored seed
@@ -316,7 +319,7 @@ only the one whose evidence was kept reports it.
 | The witnessed log is read from witnesses found in the registry of witness operators, as a restore finds them. Where too few of an identity's witnesses are found there, the log is not taken up, and the device stays stopped and reads again. | By design, with a gap | No: it stops, which is the safe half. | Find a designated witness by the address the identity itself published. | tracked |
 | An identity that issues, the record identity, or a root moved on from, whose log was rotated elsewhere is recorded, reported and not sent again; its log is not taken up, and signing as it is not held. | Not built yet | No: those logs are not rotated by anything today. | Take up, or stop, per kind, when such a log can be rotated. | tracked |
 | A recovery rotation that also replaces every witness is held only by the new witnesses. The device asks the witnesses its kept log names, so it is not shown that rotation. One that replaces some of them stops the device, which may then never read the log to the threshold it needs. | By design, with a gap | No: the case this change handles is a rotation the kept log's witnesses hold. | Ask the witnesses a rotation names once any witness shows it, and look for a newer log of the identity where it publishes one. | tracked |
-| The only way a stopped device signs as the identity again is a recovery of the identity on it. Nothing lighter says "this is the copy to keep". | By design | No | Decided with what a person does about a fork. | tracked |
+| The only way a stopped device signs as the identity again is a restore of the identity on it, which makes its recovery rotation. Nothing lighter says "this is the copy to keep". A backup of a stopped device restored on another device is not stopped there: that restore is the same exit. | By design | No | Decided with what a person does about a fork. | tracked |
 | The warning is an event, an Activity entry, an alert and a field of the identity's own answer (`rotated_elsewhere`). No screen yet says, in a person's words, that their identity was rotated elsewhere and what to do. | Not built yet | Partly: the person is told where findings are listed, and not yet led through what to do. | The screens of each front end that shows an identity. | tracked; lands with the first front end that moves to this change |
 | A pair in which either event is a delegated rotation is not judged, whichever side holds it: whether a delegated rotation may replace the other event turns on the delegator's log. Nothing is recorded for it. | Not built yet | No | Judge it with the delegator's log. | tracked |
 
