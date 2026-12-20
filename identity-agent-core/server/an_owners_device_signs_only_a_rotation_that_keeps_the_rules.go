@@ -9,6 +9,7 @@ import (
 
 	keri "github.com/grapeid/keri-go"
 
+	"identity-agent-core/authorisation"
 	"identity-agent-core/drivers"
 	"identity-agent-core/iacrypto"
 )
@@ -148,7 +149,7 @@ func whatRule6RefusesOf(root []byte, me string, events []*keri.Event, kel []map[
 	for _, a := range anchors {
 		seal, _ := a.(map[string]interface{})
 		i, _ := seal["i"].(string)
-		if len(seal) != 3 || i == "" || seal["d"] != i || seal["s"] != ownerSealSN {
+		if len(seal) != 3 || i == "" || seal["d"] != i || seal["s"] != authorisation.OwnerSealSN {
 			return none, "that rotation anchors something that is not an owner"
 		}
 	}

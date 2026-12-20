@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"identity-agent-core/devicekind"
+	"identity-agent-core/drivers"
 	"net/http"
 	"os"
 	"testing"
@@ -140,7 +141,7 @@ func handOverBox(t *testing.T, commitBoxNext bool) *aHandedOverIdentity {
 	}
 	seals := []any{}
 	for _, owner := range []string{"EDeviceAPairwiseAID000000000000000000000000", "EDeviceCPairwiseAID000000000000000000000000"} {
-		seal, err := ownerAnchorSeal(owner)
+		seal, err := drivers.OwnerSeal(owner)
 		if err != nil {
 			t.Fatal(err)
 		}

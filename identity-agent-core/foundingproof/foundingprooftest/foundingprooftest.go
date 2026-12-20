@@ -209,9 +209,14 @@ func aidsOf(ws []Witness) []string {
 }
 
 // OwnerSeal is the seal by which an identity's log names owner, whose log is
-// l: an event seal of the owner's inception.
+// l: the core's own owner seal (drivers.OwnerSeal), naming the owner's
+// inception.
 func OwnerSeal(l *Log) json.RawMessage {
-	return json.RawMessage(fmt.Sprintf(`{"i":%q,"s":"0","d":%q}`, l.AID, l.saids[0]))
+	seal, err := drivers.OwnerSeal(l.AID)
+	if err != nil {
+		panic(err)
+	}
+	return seal
 }
 
 // FoundedWitnessedAndOwned is the log of an identity founded with generation
@@ -266,7 +271,10 @@ func (l *Log) RotateNamingOwners(keys, next []string, signersNeeded int, owners 
 // identity whose log is of, signed with generation g of c, the owner's own
 // key in force.
 func (l *Log) Anchor(of *Log, sn int, c Chain, g int) *Log {
-	seal := json.RawMessage(fmt.Sprintf(`{"i":%q,"s":"%x","d":%q}`, of.AID, sn, of.saids[sn]))
+	seal, err := drivers.EventSeal(of.AID, fmt.Sprintf("%x", sn), of.saids[sn])
+	if err != nil {
+		panic(err)
+	}
 	raw, err := keri.BuildInteraction(keri.InteractionInput{Prefix: l.AID, PriorSAID: l.saids[len(l.saids)-1],
 		SN: len(l.Events), Data: []json.RawMessage{seal}})
 	if err != nil {

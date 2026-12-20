@@ -599,7 +599,7 @@ func TestARestoreIsRefusedWhenOwnershipChangedAfterTheBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	next, _ := iacrypto.NextKeyDigest(keys.Next)
-	newOwner, _ := keriengine.OwnerSeal("E" + strings.Repeat("N", 43))
+	newOwner, _ := drivers.OwnerSeal("E" + strings.Repeat("N", 43))
 	var seal map[string]interface{}
 	_ = json.Unmarshal(newOwner, &seal)
 	aid := person.thisIdentityAgentsIdentifier()

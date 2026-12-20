@@ -143,10 +143,10 @@ func ceremonyRotationCommitting(t *testing.T, prefix string, sn uint64, prior st
 	for _, k := range keys {
 		ks = append(ks, iacrypto.VerkeyQB64(k))
 	}
-	// A ceremony's rotation names its owners by a seal (ownerAnchorSeal).
+	// A ceremony's rotation names its owners by a seal (drivers.OwnerSeal).
 	var data []json.RawMessage
 	if ownerSealOf != "" {
-		seal, err := ownerAnchorSeal(ownerSealOf)
+		seal, err := drivers.OwnerSeal(ownerSealOf)
 		if err != nil {
 			t.Fatal(err)
 		}

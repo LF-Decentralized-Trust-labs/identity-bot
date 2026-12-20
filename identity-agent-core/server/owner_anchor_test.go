@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"identity-agent-core/drivers"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,7 +19,7 @@ import (
 // catch.
 func sealOf(t *testing.T, ownerAID string) map[string]interface{} {
 	t.Helper()
-	raw, err := ownerAnchorSeal(ownerAID)
+	raw, err := drivers.OwnerSeal(ownerAID)
 	if err != nil {
 		t.Fatalf("building an owner seal for %s: %v", ownerAID, err)
 	}
@@ -169,7 +170,7 @@ func TestTheSealShapeRoundTrips(t *testing.T) {
 
 	// The written form must be in the specified field order, which a Go map
 	// cannot express. Sorted order is refused by other implementations.
-	raw, err := ownerAnchorSeal("EFounder")
+	raw, err := drivers.OwnerSeal("EFounder")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,10 +182,10 @@ func TestTheSealShapeRoundTrips(t *testing.T) {
 // An owner has to be an identity whose inception digest IS its identifier, or
 // the seal names an event that does not exist.
 func TestAnOwnerThatCannotBeSealedIsRefused(t *testing.T) {
-	if _, err := ownerAnchorSeal("DBasicPrefixNotSelfAddressing"); err == nil {
+	if _, err := drivers.OwnerSeal("DBasicPrefixNotSelfAddressing"); err == nil {
 		t.Error("an owner seal was built pointing at no event")
 	}
-	if _, err := ownerAnchorSeal(""); err == nil {
+	if _, err := drivers.OwnerSeal(""); err == nil {
 		t.Error("an owner seal was built naming nobody")
 	}
 }

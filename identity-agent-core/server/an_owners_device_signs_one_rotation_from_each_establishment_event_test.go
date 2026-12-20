@@ -10,6 +10,7 @@ import (
 
 	keri "github.com/grapeid/keri-go"
 
+	"identity-agent-core/drivers"
 	"identity-agent-core/store"
 )
 
@@ -200,7 +201,7 @@ func theSameChangeStraightAfterTheEstablishmentEvent(t *testing.T, o *anOrganisa
 	}
 	var seals []json.RawMessage
 	for _, owner := range change.owners {
-		seal, err := ownerAnchorSeal(owner)
+		seal, err := drivers.OwnerSeal(owner)
 		if err != nil {
 			t.Fatal(err)
 		}
