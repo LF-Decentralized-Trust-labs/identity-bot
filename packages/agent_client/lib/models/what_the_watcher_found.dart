@@ -40,6 +40,15 @@ String forkedHistoryWords(String name) =>
     'event. Either they did this, or someone else has their keys. Do not trust '
     'this identity. Tell them by another way you trust.';
 
+/// What a recovery rotation made elsewhere means, said once so every screen
+/// words it the same. It claims no more than the proof: a rotation signed by
+/// the keys [name]'s key history committed to replaced events this device
+/// holds, and this device did not sign it.
+String rotatedElsewhereWords(String name) =>
+    '$name\u2019s keys were changed from somewhere else, by someone who holds '
+    'the next keys. If this was not you, on another copy of this device, '
+    'someone else has those keys.';
+
 /// The agent has no watcher running. Said apart from "nothing found", so a
 /// screen never reads off as all clear.
 class WatcherNotRunning implements Exception {
@@ -165,7 +174,7 @@ class DuplicityEvidence {
       ].join('\n');
 
   static DuplicityEvidence? fromJson(Object? j) {
-    if (j is! Map<String, dynamic> || j['kind'] != 'duplicity') return null;
+    if (j is! Map<String, dynamic> || (j['kind'] != 'duplicity' && j['kind'] != 'recovery')) return null;
     return DuplicityEvidence(
       sequenceNumber: (j['sequence_number'] ?? 0) as int,
       heldMessageB64: (j['held_message_b64'] ?? '').toString(),
@@ -188,8 +197,11 @@ class DuplicityEvidence {
 ///
 /// [kind] is what the alert is about: "duplicity" (a proven fork: blocks the
 /// contact until resolved), "escalation" (the standing watcher disagreed: shown,
-/// blocks nothing) or "watcher" (a watcher's answer did not hold up: about the
-/// watcher, never about the contact, and blocks nothing). An alert with no kind
+/// blocks nothing), "watcher" (a watcher's answer did not hold up: about the
+/// watcher, never about the contact, and blocks nothing) or "recovery" (a
+/// witness holds a rotation, signed by the keys the key history committed to,
+/// that replaces events this device holds: no fork, and it blocks nothing, but
+/// somebody else holds the identity's next keys). An alert with no kind
 /// is a duplicity alert.
 class WatcherAlert {
   final int id;
@@ -204,7 +216,8 @@ class WatcherAlert {
   /// The watcher an alert concerns (for "duplicity" and "watcher"), else the source.
   final String sourceUrl;
 
-  /// For a "duplicity" alert: the two signed events. Null on an older alert.
+  /// For a "duplicity" alert: the two signed events. For a "recovery" alert:
+  /// the event held here and the rotation that replaces it. Null on an older alert.
   final DuplicityEvidence? evidence;
 
   /// For a "watcher" alert: the sentence saying how its answer did not hold up.
@@ -248,6 +261,10 @@ class WatcherAlert {
   String get watcherFlagWords => wrongIdentity
       ? 'This watcher answered with the key history of a different identity than the one asked about.'
       : why;
+
+  /// Whether this alert says the identity was rotated by somebody else: no
+  /// fork, and worded apart from one ([rotatedElsewhereWords]).
+  bool get isRotatedElsewhere => kind == 'recovery';
 
   /// Whether this alert blocks its contact until resolved: a proven fork only.
   bool get blocksContact => kind == 'duplicity';
@@ -340,6 +357,9 @@ class WatcherStatus {
   /// Watchers flagged because their answer did not hold up, still open.
   final int openWatcherFlags;
 
+  /// Identities found rotated by somebody else, whose alert is still open.
+  final int openRecoveries;
+
   const WatcherStatus({
     required this.running,
     required this.state,
@@ -349,6 +369,7 @@ class WatcherStatus {
     this.hints = const [],
     this.openAlerts = 0,
     this.openWatcherFlags = 0,
+    this.openRecoveries = 0,
   });
 
   factory WatcherStatus.fromJson(Map<String, dynamic> j) {
@@ -362,6 +383,7 @@ class WatcherStatus {
       hints: strings(j['hints']),
       openAlerts: (j['open_alerts'] ?? 0) as int,
       openWatcherFlags: (j['open_watcher_flags'] ?? 0) as int,
+      openRecoveries: (j['open_recoveries'] ?? 0) as int,
     );
   }
 }

@@ -1,0 +1,592 @@
+package server
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	keri "github.com/grapeid/keri-go"
+
+	"identity-agent-core/devicekind"
+	"identity-agent-core/drivers/signedlog"
+	"identity-agent-core/keyderivation"
+	"identity-agent-core/store"
+	"identity-agent-core/watcher"
+	"identity-agent-core/witness"
+)
+
+// recoveries is the alerts a copy keeps that say the identity's log was
+// rotated by somebody else, closed or not.
+func (w *witnessedOwnLog) recoveries(t *testing.T, s *CoreServer) []watcher.DuplicityAlert {
+	t.Helper()
+	all, err := s.WatcherService.DisclosableAlerts(w.aid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []watcher.DuplicityAlert
+	for _, a := range all {
+		if a.Kind == "recovery" {
+			found = append(found, a)
+		}
+	}
+	return found
+}
+
+// reportedAs is how often a copy reported a finding of one type.
+func (w *witnessedOwnLog) reportedAs(s *CoreServer, eventType string) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n := 0
+	for _, kind := range w.reported[s] {
+		if kind == eventType {
+			n++
+		}
+	}
+	return n
+}
+
+// rotates has a copy rotate the identity to the key its log committed to,
+// committing to next, keeps the rotation as the core keeps its own, and
+// returns it as kept. Where next is "" the copy commits to the next key its
+// own seed makes.
+func (w *witnessedOwnLog) rotates(t *testing.T, s *CoreServer, next string) store.EventRecord {
+	t.Helper()
+	keys, err := s.ownRotationKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next == "" {
+		next = keys.Next
+	}
+	rotated, err := s.KeriDriver.RotateAid(w.aid, keys.Current, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.recordOwnRotation(rotated); err != nil {
+		t.Fatal(err)
+	}
+	events, _ := s.DataStore.GetEvents(w.aid)
+	last := events[len(events)-1]
+	if last.SequenceNumber != rotated.SequenceNumber || len(last.ControllerSignatures()) == 0 {
+		t.Fatalf("the rotation was kept as %+v", last)
+	}
+	return last
+}
+
+// witnessTakes has the copy that signed an event send its log, and waits
+// until the witness holds that event.
+func (w *witnessedOwnLog) witnessTakes(t *testing.T, from *CoreServer, ev store.EventRecord) {
+	t.Helper()
+	from.witnessOwnLog()
+	afterAPass(t, "the witness holds the event the copy sent", func() bool {
+		held := w.witnessHolds()
+		return len(held) == ev.SequenceNumber+1 && held[ev.SequenceNumber] == digestOfKept(t, ev.RawBytesB64)
+	})
+}
+
+// witnessHoldsTheInception has the first copy send its log, the inception
+// alone, and waits until the witness holds it.
+func (w *witnessedOwnLog) witnessHoldsTheInception(t *testing.T) {
+	t.Helper()
+	w.s.witnessOwnLog()
+	afterAPass(t, "the witness holds the inception", func() bool { return len(w.witnessHolds()) == 1 })
+}
+
+// witnessIsListed lists the witness at its address where a core looks a
+// witness up to read the log it holds, as the registry of witness operators
+// lists one.
+func (w *witnessedOwnLog) witnessIsListed(t *testing.T) {
+	t.Helper()
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	pointTheBootstrapPoolAt(t, w.peer.witnessKey, frontOf(t, w.peer).url)
+}
+
+// keptDigests is the digests of the identity's log as a copy keeps it.
+func (w *witnessedOwnLog) keptDigests(t *testing.T, s *CoreServer) []string {
+	t.Helper()
+	events, err := s.DataStore.GetEvents(w.aid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([]string, 0, len(events))
+	for _, ev := range events {
+		out = append(out, digestOfKept(t, ev.RawBytesB64))
+	}
+	return out
+}
+
+// saidOfItsIdentity is what a copy answers when asked for its identity.
+func saidOfItsIdentity(t *testing.T, s *CoreServer) map[string]interface{} {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	s.handleIdentity(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	var said map[string]interface{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &said); err != nil {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	return said
+}
+
+// aKeyNobodyHereHolds is a key no seed on any copy in a test makes.
+func aKeyNobodyHereHolds(t *testing.T) ([]byte, string) {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = pub
+	return priv.Seed(), verkeyOf(priv.Seed())
+}
+
+// A copy of a device restored from a backup rotates the identity while the
+// first copy goes on and signs an interaction at the same place. The rotation
+// is signed by the key the log committed to, so by KERI it stands and the
+// interaction does not: no duplicity. The first copy, refused by the witness,
+// asks what it holds, keeps the finding as an alert of its own kind with both
+// events, reports it once, takes up the log its witnesses hold, with its own
+// interaction set aside and not deleted, and signs on from there with the key
+// now in force, which its seed makes too.
+func TestARotationARestoredCopyMadeIsRecordedAsARecoveryReportedOnceAndItsLogTakenUp(t *testing.T) {
+	w := aWitnessedOwnLog(t)
+	w.witnessIsListed(t)
+	second := w.aSecondCopy(t)
+
+	theirs := w.rotates(t, second, "")
+	w.witnessTakes(t, second, theirs)
+
+	mine := w.signs(t, w.s, "EAnchoredByTheFirstCopy")
+	if mine.SequenceNumber != theirs.SequenceNumber {
+		t.Fatalf("the two copies signed at %d and %d, not at one place", mine.SequenceNumber, theirs.SequenceNumber)
+	}
+	w.s.witnessOwnLog()
+	afterAPass(t, "the recovery is recorded", func() bool { return len(w.recoveries(t, w.s)) == 1 })
+
+	alert := w.recoveries(t, w.s)[0]
+	if alert.AID != w.aid || alert.SequenceNum != 1 {
+		t.Fatalf("the alert is %+v", alert)
+	}
+	var evidence watcher.Evidence
+	var names struct {
+		Witness string `json:"witness"`
+	}
+	if err := json.Unmarshal([]byte(alert.Evidence), &evidence); err != nil {
+		t.Fatal(err)
+	}
+	if json.Unmarshal([]byte(alert.Evidence), &names); names.Witness != w.peer.witnessKey {
+		t.Fatalf("the evidence names %q as the witness, not %s", names.Witness, w.peer.witnessKey)
+	}
+	if err := evidence.Reverify(); err != nil {
+		t.Fatalf("the evidence kept does not prove the recovery by itself: %v", err)
+	}
+	held, _ := base64.StdEncoding.DecodeString(evidence.HeldMessage)
+	rival, _ := base64.StdEncoding.DecodeString(evidence.RivalMessage)
+	heldEv, err1 := keri.ParseEvent(held)
+	rivalEv, err2 := keri.ParseEvent(rival)
+	if err1 != nil || err2 != nil || heldEv.SAID != digestOfKept(t, mine.RawBytesB64) || rivalEv.SAID != digestOfKept(t, theirs.RawBytesB64) {
+		t.Fatalf("the evidence holds %v and %v, not the interaction and the rotation", heldEv, rivalEv)
+	}
+	// A recovery is no duplicity: the identity is not marked as forked.
+	if got := w.alerts(t, w.s); len(got) != 0 {
+		t.Fatalf("a recovery rotation was recorded as duplicity: %+v", got)
+	}
+
+	// The log the witness holds is taken up, and the interaction it replaced
+	// is set aside, not deleted.
+	afterAPass(t, "the rotated log is taken up", func() bool {
+		kept := w.keptDigests(t, w.s)
+		return len(kept) == 2 && kept[1] == digestOfKept(t, theirs.RawBytesB64)
+	})
+	aside, err := w.s.DataStore.SupersededEvents(w.aid)
+	if err != nil || len(aside) != 1 || digestOfKept(t, aside[0].RawBytesB64) != digestOfKept(t, mine.RawBytesB64) {
+		t.Fatalf("the interaction the rotation replaced is set aside as %+v (%v)", aside, err)
+	}
+	id, _ := w.s.DataStore.GetIdentity()
+	theirID, _ := second.DataStore.GetIdentity()
+	if id.PublicKey != theirID.PublicKey || id.KeyGeneration != 1 || id.NextKeyDigest != theirID.NextKeyDigest {
+		t.Fatalf("the identity's record is at key %s, generation %d, and the copy that rotated at %s, generation %d",
+			id.PublicKey, id.KeyGeneration, theirID.PublicKey, theirID.KeyGeneration)
+	}
+
+	// It is reported once, however many passes follow, and the copy that
+	// rotated records and reports nothing.
+	for i := 0; i < 3; i++ {
+		w.s.witnessOwnLog()
+	}
+	next := w.signs(t, w.s, "EAnchoredAfterTheRotation")
+	if next.SequenceNumber != 2 {
+		t.Fatalf("the first copy signed on at %d", next.SequenceNumber)
+	}
+	w.s.witnessOwnLog()
+	afterAPass(t, "the witness takes what the first copy signs after the rotation", func() bool {
+		got := w.witnessHolds()
+		return len(got) == 3 && got[2] == digestOfKept(t, next.RawBytesB64)
+	})
+	if n, took := w.reportedAs(w.s, "kel_recovery_rotation_found"), w.reportedAs(w.s, "kel_recovered_log_taken_up"); n != 1 || took != 1 {
+		t.Fatalf("the recovery was reported %d times and its taking up %d times", n, took)
+	}
+	if got := w.recoveries(t, w.s); len(got) != 1 {
+		t.Fatalf("one recovery is kept as %d alerts", len(got))
+	}
+	if got, n := w.recoveries(t, second), w.reportedAs(second, "kel_recovery_rotation_found"); len(got) != 0 || n != 0 {
+		t.Fatalf("the copy that rotated recorded %d alerts and reported %d", len(got), n)
+	}
+	if said := saidOfItsIdentity(t, w.s); said["rotated_elsewhere"] != nil {
+		t.Fatalf("the identity is still said to be rotated elsewhere: %v", said["rotated_elsewhere"])
+	}
+}
+
+// On a person's device the stored seed is the person's, and a rotation that
+// commits to a key that seed does not make is one this device does not
+// follow: somebody else holds what comes next. The recovery is recorded and
+// reported, the log is not taken up, and the device signs nothing as the
+// identity. Closing the alert, or starting again, does not lift the stop.
+func TestOnAPersonsDeviceARotationItsSeedDoesNotMakeIsRecordedNotTakenUpAndNothingIsSigned(t *testing.T) {
+	w := aWitnessedOwnLog(t)
+	w.witnessIsListed(t)
+	w.s.kind = devicekind.PersonsDevice
+	w.witnessHoldsTheInception(t)
+	second := w.aSecondCopy(t)
+
+	_, elsewhere := aKeyNobodyHereHolds(t)
+	theirs := w.rotates(t, second, elsewhere)
+	w.witnessTakes(t, second, theirs)
+
+	mine := w.signs(t, w.s, "EAnchoredByTheFirstCopy")
+	w.s.witnessOwnLog()
+	afterAPass(t, "the recovery is recorded", func() bool { return len(w.recoveries(t, w.s)) == 1 })
+	afterAPass(t, "the pass that found it has tried to follow it", func() bool {
+		w.s.witnessing.witnessMu.Lock()
+		defer w.s.witnessing.witnessMu.Unlock()
+		return w.s.witnessing.recoveryNotFollowed != ""
+	})
+
+	stopped := func(s *CoreServer) {
+		t.Helper()
+		if _, err := s.identitySigningSeed(); !errors.Is(err, errRotatedElsewhere) || !errors.Is(err, errKeyElsewhere) {
+			t.Fatalf("the device would still sign as the identity: %v", err)
+		}
+		if _, err := s.KeriDriver.Interact(w.aid, []interface{}{map[string]interface{}{"d": "ESignedAfterTheStop"}}); err == nil {
+			t.Fatal("the device signed an event of the log after the stop")
+		}
+		if kept := w.keptDigests(t, s); len(kept) != 2 || kept[1] != digestOfKept(t, mine.RawBytesB64) {
+			t.Fatalf("the log kept was changed to %v", kept)
+		}
+		if said := saidOfItsIdentity(t, s); said["rotated_elsewhere"] != digestOfKept(t, theirs.RawBytesB64) {
+			t.Fatalf("the identity is said to be rotated elsewhere by %v, not by the rotation", said["rotated_elsewhere"])
+		}
+	}
+	stopped(w.s)
+	if n, took := w.reportedAs(w.s, "kel_recovery_rotation_found"), w.reportedAs(w.s, "kel_recovered_log_taken_up"); n != 1 || took != 0 {
+		t.Fatalf("the recovery was reported %d times and a taking up %d times", n, took)
+	}
+	// The witness kept the rotation and took nothing of this device's.
+	if got := w.witnessHolds(); len(got) != 2 || got[1] != digestOfKept(t, theirs.RawBytesB64) {
+		t.Fatalf("the witness holds %v", got)
+	}
+
+	// Reading the alert and closing it does not make the device sign again.
+	if err := w.s.WatcherService.ResolveAlert(w.recoveries(t, w.s)[0].ID, "read"); err != nil {
+		t.Fatal(err)
+	}
+	stopped(w.s)
+	w.s.witnessOwnLog()
+	stopped(w.s)
+	if n := w.reportedAs(w.s, "kel_recovery_rotation_found"); n != 1 {
+		t.Fatalf("a recovery whose alert was closed was reported again: %d times", n)
+	}
+
+	// Nor does starting again.
+	again := restartedOver(t, w.s)
+	again.kind = devicekind.PersonsDevice
+	again.engineSigns()
+	w.wired(t, again)
+	stopped(again)
+}
+
+// A device that is not a person's takes up whatever log its identity's keys
+// signed. Where that log has gone on to a key this device's seed does not
+// make, the log is taken up whole and the device signs nothing as the
+// identity: its key is on another device now.
+func TestALogRotatedOnToAKeyThisDeviceDoesNotHoldIsTakenUpAndNothingIsSigned(t *testing.T) {
+	w := aWitnessedOwnLog(t)
+	w.witnessIsListed(t)
+	w.witnessHoldsTheInception(t)
+	second := w.aSecondCopy(t)
+
+	theirSeed, elsewhere := aKeyNobodyHereHolds(t)
+	first := w.rotates(t, second, elsewhere)
+	w.witnessTakes(t, second, first)
+	// Whoever holds that key rotates once more, to it.
+	second.eventSigners.Store(w.aid, theirSeed)
+	_, after := aKeyNobodyHereHolds(t)
+	again, err := second.KeriDriver.RotateAid(w.aid, elsewhere, after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := second.recordOwnRotation(again); err != nil {
+		t.Fatal(err)
+	}
+	theirLog, _ := second.DataStore.GetEvents(w.aid)
+	rotated := theirLog[2]
+	w.witnessTakes(t, second, rotated)
+
+	mine := w.signs(t, w.s, "EAnchoredByTheFirstCopy")
+	w.s.witnessOwnLog()
+	afterAPass(t, "the rotated log is taken up whole", func() bool {
+		kept := w.keptDigests(t, w.s)
+		return len(kept) == 3 && kept[1] == digestOfKept(t, first.RawBytesB64) && kept[2] == digestOfKept(t, rotated.RawBytesB64)
+	})
+	afterAPass(t, "the taking up is reported", func() bool { return w.reportedAs(w.s, "kel_recovered_log_taken_up") == 1 })
+	if got := w.recoveries(t, w.s); len(got) != 1 || got[0].SequenceNum != 1 {
+		t.Fatalf("the recovery is kept as %+v", got)
+	}
+	aside, _ := w.s.DataStore.SupersededEvents(w.aid)
+	if len(aside) != 1 || digestOfKept(t, aside[0].RawBytesB64) != digestOfKept(t, mine.RawBytesB64) {
+		t.Fatalf("the interaction the rotation replaced is set aside as %+v", aside)
+	}
+	if id, _ := w.s.DataStore.GetIdentity(); id.PublicKey != rotated.PublicKey {
+		t.Fatalf("the identity's record is at key %s, not the key the log puts in force", id.PublicKey)
+	}
+	if err := w.s.keyCanSign(); !errors.Is(err, errKeyElsewhere) {
+		t.Fatalf("the device would sign as an identity whose key it does not hold: %v", err)
+	}
+	if _, err := w.s.KeriDriver.Interact(w.aid, []interface{}{map[string]interface{}{"d": "ESignedAfterTheStop"}}); err == nil {
+		t.Fatal("the device signed an event of the log with a key it does not hold")
+	}
+}
+
+// A witness's word records no recovery, and stops nothing. A witness that
+// holds only the inception refuses the identity's next event as a place
+// taken, and hands over as what it holds there a rotation the key the log
+// committed to never signed, one with no signature, one whose signature is
+// damaged, a rotation to a key the log did not commit to, or another
+// identity's rotation. Nothing is recorded or reported, and the device goes
+// on signing. The same rotation signed by the committed key is a recovery:
+// recorded once, and the device stops, though this witness alone does not
+// make the log it describes the one taken up.
+func TestARotationAWitnessHandsOverThatTheCommittedKeyDidNotSignRecordsNothingAndStopsNothing(t *testing.T) {
+	notCommitted, notCommittedKey := aKeyNobodyHereHolds(t)
+	type had struct {
+		theirs    store.EventRecord // the rotation a second copy signed and never sent
+		inception store.EventRecord
+		aid       string
+		witness   string
+	}
+	for _, c := range []struct {
+		name  string
+		hands func(t *testing.T, h had) *witness.SignedEvent
+	}{
+		{"a rotation signed by a key the log never committed to", func(t *testing.T, h had) *witness.SignedEvent {
+			raw, _ := base64.StdEncoding.DecodeString(h.theirs.RawBytesB64)
+			sig, err := signEventBytes(raw, notCommitted)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return &witness.SignedEvent{RawBytesB64: h.theirs.RawBytesB64, CesrSignature: sig, Signatures: []string{sig}}
+		}},
+		{"a rotation with a well-formed signature that is not the key's", func(t *testing.T, h had) *witness.SignedEvent {
+			was := h.theirs.ControllerSignatures()[0]
+			code := was[:2]
+			sig, err := keri.MatterRaw(code, was, ed25519.SignatureSize)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sig[10] ^= 0xff
+			wrong, err := keri.MatterQB64(code, sig)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return &witness.SignedEvent{RawBytesB64: h.theirs.RawBytesB64, CesrSignature: wrong, Signatures: []string{wrong}}
+		}},
+		{"a rotation with no signature", func(_ *testing.T, h had) *witness.SignedEvent {
+			return &witness.SignedEvent{RawBytesB64: h.theirs.RawBytesB64}
+		}},
+		{"a rotation to a key the log did not commit to, signed by that key", func(t *testing.T, h had) *witness.SignedEvent {
+			after, err := keri.NextDigest(notCommittedKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := keri.BuildRotation(keri.RotationInput{
+				Prefix: h.aid, Keys: []string{notCommittedKey}, PriorSAID: digestOfKept(t, h.inception.RawBytesB64),
+				SN: 1, NextDigests: []string{after}, PriorWitnesses: []string{h.witness},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sig, err := signEventBytes(raw, notCommitted)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return &witness.SignedEvent{RawBytesB64: base64.StdEncoding.EncodeToString(raw), CesrSignature: sig, Signatures: []string{sig}}
+		}},
+		{"another identity's validly signed rotation at that place", func(t *testing.T, _ had) *witness.SignedEvent {
+			other := signedlog.Incept(t, signedlog.NewKeys(t, 3)).Rotate()
+			return &witness.SignedEvent{RawBytesB64: base64.StdEncoding.EncodeToString(other.Raws[1]),
+				CesrSignature: other.Sigs[1], Signatures: []string{other.Sigs[1]}}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			peer := startPeer(t, "witness")
+			liar := aWitnessLyingAboutPlace(t, peer, 1)
+			w := aWitnessedOwnLogReaching(t, peer, liar.url)
+			w.s.witnessOwnLog()
+			afterAPass(t, "the witness holds the inception", func() bool { return len(w.witnessHolds()) == 1 })
+
+			second := w.aSecondCopy(t)
+			theirs := w.rotates(t, second, "")
+			mine := w.signs(t, w.s, "EAnchoredByTheIdentity")
+			kept, _ := w.s.DataStore.GetEvents(w.aid)
+			liar.handsOver(c.hands(t, had{theirs: theirs, inception: kept[0], aid: w.aid, witness: peer.witnessKey}))
+
+			w.s.witnessOwnLog()
+			afterAPass(t, "the witness is found holding another event, and is asked for it", func() bool {
+				w.s.witnessing.witnessMu.Lock()
+				defer w.s.witnessing.witnessMu.Unlock()
+				return len(w.s.witnessing.judgedOtherwise) == 1 && liar.wasAsked() > 0
+			})
+			nothingCameOfIt := func(when string) {
+				t.Helper()
+				all, err := w.s.WatcherService.DisclosableAlerts(w.aid)
+				if err != nil || len(all) != 0 {
+					t.Fatalf("%s, alerts were recorded on a witness's word: %+v (%v)", when, all, err)
+				}
+				w.mu.Lock()
+				reported := append([]string(nil), w.reported[w.s]...)
+				w.mu.Unlock()
+				if len(reported) != 0 {
+					t.Fatalf("%s, findings were reported on a witness's word: %v", when, reported)
+				}
+				if _, err := w.s.identitySigningSeed(); err != nil {
+					t.Fatalf("%s, the device no longer signs as the identity: %v", when, err)
+				}
+				if kept := w.keptDigests(t, w.s); len(kept) != 2 || kept[1] != digestOfKept(t, mine.RawBytesB64) {
+					t.Fatalf("%s, the log kept was changed to %v", when, kept)
+				}
+				if said := saidOfItsIdentity(t, w.s); said["rotated_elsewhere"] != nil {
+					t.Fatalf("%s, the identity is said to be rotated elsewhere: %v", when, said["rotated_elsewhere"])
+				}
+			}
+			nothingCameOfIt("asked once")
+			w.judgedAfresh(t, liar)
+			nothingCameOfIt("asked again")
+
+			// The same rotation with the committed key's signature is a
+			// recovery. This witness shows it, so the device stops; the log is
+			// not taken up, because the witnesses, read as a restore reads
+			// them, do not hold it.
+			liar.handsOver(&witness.SignedEvent{RawBytesB64: theirs.RawBytesB64, CesrSignature: theirs.ControllerSignatures()[0],
+				Signatures: theirs.ControllerSignatures()})
+			w.judgedAfresh(t, liar)
+			afterAPass(t, "the recovery is recorded", func() bool { return len(w.recoveries(t, w.s)) == 1 })
+			if _, err := w.s.identitySigningSeed(); !errors.Is(err, errRotatedElsewhere) {
+				t.Fatalf("the device still signs as an identity a witness showed rotated: %v", err)
+			}
+			if kept := w.keptDigests(t, w.s); len(kept) != 2 || kept[1] != digestOfKept(t, mine.RawBytesB64) {
+				t.Fatalf("a log one witness described was taken up: %v", kept)
+			}
+			w.judgedAfresh(t, liar)
+			if got, n := w.recoveries(t, w.s), w.reportedAs(w.s, "kel_recovery_rotation_found"); len(got) != 1 || n != 1 {
+				t.Fatalf("one recovery is kept as %d alerts and was reported %d times", len(got), n)
+			}
+			if got := w.alerts(t, w.s); len(got) != 0 {
+				t.Fatalf("duplicity was recorded beside the recovery: %+v", got)
+			}
+		})
+	}
+}
+
+// An owner identity's log that a witness holds a recovery rotation of, where
+// this device keeps an anchor it signed, was rotated by somebody who holds
+// the owner identity's next key. That is no duplicity, so the owner identity
+// is not marked as forked. It is recorded as a recovery, and this device does
+// not extend that log again, also while its witness cannot be asked.
+func TestAnOwnerLogAWitnessHoldsARecoveryRotationOfIsRecordedSoAndNotExtended(t *testing.T) {
+	w := anOwnerLogWitness(t)
+	s, owner := aWitnessedOwner(t, w)
+	ws := watcher.NewService(watcher.NewSQLiteStore(s.DataStore.(*store.SQLiteStore).DB()))
+	reported := 0
+	ws.OnEvent = func(eventType string, _ map[string]interface{}) {
+		if eventType == "kel_recovery_rotation_found" {
+			reported++
+		}
+	}
+	s.WatcherService = ws
+	w.holdsTheFounding(t, s, owner)
+	w.goesDown()
+	mine, err := s.anchorInOwnerLog(owner, aMachine, 0, aMachine)
+	if err != nil || mine.SN != 1 {
+		t.Fatalf("the anchor: %+v, %v", mine, err)
+	}
+
+	// The rotation, as whoever holds the owner identity's next key signs it.
+	id, _, err := s.DataStore.MachineOwnerIdentity(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := storedRootSeed(s.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := keyderivation.Ed25519Key(root, keyderivation.MachineOwner, 0, id.KeyBytes, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, _ := s.DataStore.GetEvents(owner)
+	after, _ := keri.NextDigest(verkeyOf(make([]byte, 32)))
+	raw, err := keri.BuildRotation(keri.RotationInput{
+		Prefix: owner, Keys: []string{verkeyOf(next.Seed())}, PriorSAID: digestOfKept(t, kept[0].RawBytesB64),
+		SN: 1, NextDigests: []string{after}, PriorWitnesses: []string{w.peer.witnessKey},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := signEventBytes(raw, next.Seed())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotation, err := keri.ParseEvent(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.WitnessService.FetchEvent = func(context.Context, string) (witness.SignedEvent, error) {
+		return witness.SignedEvent{RawBytesB64: base64.StdEncoding.EncodeToString(raw), CesrSignature: sig, Signatures: []string{sig}}, nil
+	}
+	designated, _, err := s.ownerLogWitnessing(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for i := 0; i < 2; i++ {
+		err = s.ownerLogHeldOtherwise(owner, designated, 1, "a witness holds it otherwise")
+		if !errors.Is(err, errOwnerLogHeldOtherwise) || errors.Is(err, store.ErrOwnerIdentityDuplicitous) || !strings.Contains(err.Error(), rotation.SAID) {
+			t.Fatalf("refused with %v", err)
+		}
+	}
+	if got, _, _ := s.DataStore.MachineOwnerIdentity(owner); got.DuplicitousAt != nil {
+		t.Fatalf("a recovery rotation marked the owner identity duplicitous at %d", *got.DuplicitousAt)
+	}
+	all, err := ws.DisclosableAlerts(owner)
+	if err != nil || len(all) != 1 || all[0].Kind != "recovery" || all[0].SequenceNum != 1 || reported != 1 {
+		t.Fatalf("the recovery is kept as %+v (%v), reported %d times", all, err, reported)
+	}
+
+	// The witness is still down, so nothing can be asked: the log is not
+	// extended all the same, and nothing more is reserved.
+	reservedBefore, _ := s.DataStore.OwnerLogReservations(owner)
+	if _, err := s.anchorInOwnerLog(owner, aMachine, 1, aMachinesRotation); !errors.Is(err, errOwnerLogHeldOtherwise) {
+		t.Fatalf("the device extended an owner identity's log that somebody else rotated: %v", err)
+	}
+	if res, _ := s.DataStore.OwnerLogReservations(owner); len(res) != len(reservedBefore) {
+		t.Fatalf("%d places are reserved, and %d were", len(res), len(reservedBefore))
+	}
+	if log := keptOwnerLog(t, s, owner); len(log) != 2 {
+		t.Fatalf("the kept log has %d events", len(log))
+	}
+}

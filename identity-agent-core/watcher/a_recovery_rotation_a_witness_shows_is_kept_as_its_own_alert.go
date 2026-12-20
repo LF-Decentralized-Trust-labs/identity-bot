@@ -3,8 +3,11 @@ package watcher
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+
+	keri "github.com/grapeid/keri-go"
 )
 
 // A recovery rotation a witness holds, which replaces events of a key log
@@ -72,4 +75,46 @@ func (s *Service) RecordProvenRecovery(aid string, prior [][]byte, held, rotatio
 			"that place: somebody who holds this identity's next keys rotated it, and it was not this device", seq),
 	})
 	return true, nil
+}
+
+// ProvenRecovery is a recovery rotation proven of a key log kept here: the
+// place it stands at, and its digest.
+type ProvenRecovery struct {
+	Place    int
+	Rotation string
+}
+
+// RecoveriesProvenOf is every recovery rotation RecordProvenRecovery kept for
+// aid, whether or not the person has closed its alert: closing an alert says
+// they have read it, not that the rotation is undone. Whoever keeps the log
+// reads it to know that a rotation it has not taken up stands over the log.
+//
+// It is this Identity Agent's own finding about a key log it keeps, proven by
+// signed events, and never what a watcher saw of a contact, so it is not
+// subject to the opt-out the Disclosable reads apply.
+func (s *Service) RecoveriesProvenOf(aid string) ([]ProvenRecovery, error) {
+	alerts, err := s.Store.listDuplicityAlerts(aid)
+	if err != nil {
+		return nil, err
+	}
+	var out []ProvenRecovery
+	for _, a := range alerts {
+		if a.Kind != AlertKindRecovery {
+			continue
+		}
+		var ev Evidence
+		if err := json.Unmarshal([]byte(a.Evidence), &ev); err != nil {
+			return nil, fmt.Errorf("the evidence of a recovery kept for %s cannot be read: %w", aid, err)
+		}
+		rotation, err := base64.StdEncoding.DecodeString(ev.RivalMessage)
+		if err != nil {
+			return nil, fmt.Errorf("the rotation of a recovery kept for %s cannot be read: %w", aid, err)
+		}
+		parsed, err := keri.ParseEvent(rotation)
+		if err != nil {
+			return nil, fmt.Errorf("the rotation of a recovery kept for %s cannot be read: %w", aid, err)
+		}
+		out = append(out, ProvenRecovery{Place: a.SequenceNum, Rotation: parsed.SAID})
+	}
+	return out, nil
 }

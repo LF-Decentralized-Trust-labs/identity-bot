@@ -22,6 +22,10 @@ var watcherFindingsKept = map[string]string{
 	"kel_duplicity_detected": "error",     // a fork was proven: a contact's, which was refused, or one a witness holds of a log kept here
 	"kel_watcher_flagged":    "denied",    // a watcher's answer did not hold up and was set aside
 	"kel_l3_escalation":      "escalated", // a watcher the person trusts disagrees; nothing is proved, nothing refused
+	// a witness holds a rotation of a log kept here that this device did not
+	// make: somebody else holds the identity's next keys
+	"kel_recovery_rotation_found": "error",
+	"kel_recovered_log_taken_up":  "ok", // that rotated log was taken up here
 }
 
 // recordWatcherFinding writes one Activity row for a watcher finding. The

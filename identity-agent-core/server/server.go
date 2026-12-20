@@ -1795,6 +1795,12 @@ type IdentityResponse struct {
 	// machine, or none, and this one no longer signs as it (ADR-087
 	// Amendment 6, rule 10).
 	NoLongerListed string `json:"no_longer_listed,omitempty"`
+	// RotatedElsewhere is the digest of a rotation of this identity that a
+	// witness holds and this device did not make, where the log kept here
+	// does not hold it: somebody else holds the identity's next keys, and
+	// this device signs nothing as it
+	// (a_recovery_rotation_a_witness_holds_is_recorded_and_followed.go).
+	RotatedElsewhere string `json:"rotated_elsewhere,omitempty"`
 }
 
 type ErrorResponse struct {
@@ -1916,6 +1922,9 @@ func (s *CoreServer) handleIdentity(w http.ResponseWriter, r *http.Request) {
 	}
 	if said, ok := s.theMachineIsNoLongerListed(); ok {
 		resp.NoLongerListed = said
+	}
+	if said, ok := s.rotatedElsewhere(identity); ok && !identity.HandedOver {
+		resp.RotatedElsewhere = said
 	}
 
 	jsonreply.Write(w, http.StatusOK, resp)

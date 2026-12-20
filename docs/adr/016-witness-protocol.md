@@ -221,9 +221,12 @@ is asked for the event it holds at that place (`GET /witness/kel/{aid}/event/{sn
 the places below while what it holds differs, and each is judged against the kept log by the
 one rule for two events at one place (ADR-075, `drivers.JudgeAtTakenPlace`): an event that
 does not verify under the key state before its place is evidence of nothing, an event the
-kept log's own recovery rotation replaces is one history and its repair, and an event validly
-signed under that key state that is neither is a second event at the place, which is
-duplicity. A proven fork of a log that is not an owner identity's is kept as an open duplicity
+kept log's own recovery rotation replaces is one history and its repair, a rotation the
+witness holds that replaces events kept here is a recovery somebody else made (below), and an
+event validly signed under that key state that is none of these is a second event at the
+place, which is duplicity. The rule is asked both ways round in one place
+(`drivers.JudgeHeldAtTakenPlace`), for the witnessing worker and for an owner identity's log
+alike. A proven fork of a log that is not an owner identity's is kept as an open duplicity
 alert holding both signed events and the log below them (`watcher.Service.RecordProvenFork`),
 re-verified from those bytes before it is stored, reported once (`kel_duplicity_detected`),
 and read where every duplicity alert is read. An owner identity's is recorded as ADR-087
@@ -237,10 +240,70 @@ places and goes on from there the next time. The judging comes after a pass has 
 logs and its registry events and has checked that this machine's key is still listed, in a
 time of its own, so a witness that is slow to answer delays none of them.
 
+**A recovery rotation a witness holds.** A witness can hold a rotation at a place where the
+log kept here holds an interaction, signed by the keys the log committed to at its last
+establishment event. KERI gives those keys authority over the keys in force: such a rotation
+may stand at the place after the last establishment event and supersedes the interactions
+signed since (the KERI specification's superseding recovery rule, which is also how a witness
+takes one, decision above and ADR-075). So it is no duplicity, and nobody may be told the
+identity is forked. It means something else, and something a person must know: the identity
+was rotated by somebody who holds its next keys, and this device did not do it. Every verifier
+that follows KERI takes the rotation and drops the interactions, so the rotated log is the
+identity's log, and whatever this device signed from that place on is part of nothing.
+
+- *It is a finding of its own.* It is kept as an alert of kind `recovery`, holding the kept
+  event, the rotation and the log below them (`watcher.Service.RecordProvenRecovery`),
+  re-verified from those bytes before it is stored, so anybody can check it again. It is
+  reported once (`kel_recovery_rotation_found`, and the Activity list) as a warning that
+  somebody else holds the identity's next keys, and never again for the same rotation, also
+  after it is closed. It does not block a contact as a duplicity alert does. Each side proves
+  its own part, as for a fork: the witness only that it holds the rotation, the identity by the
+  signature of a key its log committed to, which a witness cannot make. A rotation that is
+  unsigned, signed by another key, damaged, or another identity's records nothing and stops
+  nothing.
+- *The device stops signing with the retired key at once.* While a proven recovery rotation is
+  not in the log kept here, the device signs nothing as that identity, and its log is not sent
+  to witnesses again. One witness showing the rotation is enough for this, because the proof
+  is the rotation's own signature and not the witness's word. Closing the alert does not lift
+  it: only the kept log holding the rotation does.
+- *The identity kept here takes up the witnessed log.* This is the recommendation KERI's rule
+  leads to: the recovered state is the true one, so the device follows it and does not argue
+  with it. The log is read from the witnesses the way a restore reads it, each copy verified
+  and combined to the witness threshold, so one witness can stop the device but cannot choose
+  the log it installs. Each event is added the one way an event signed outside this core is
+  added; the interactions a rotation supersedes are set aside and never deleted. The device
+  then signs again only where the key the log puts in force is one its own seed makes, which
+  is the case of a restored copy of the same device. Where it is not, the log is still taken
+  up, and the device signs nothing: the key is on another device now.
+- *A person's device does not follow a rotation its seed does not make.* There the stored seed
+  is the person's own, and a rotation that reveals or commits to a key that seed does not
+  derive is refused as it is on the route that commits a rotation. The log is not taken up,
+  and the device stays stopped until the person recovers the identity with their recovery
+  words. Taking it up would tie the device's record to keys the person does not hold.
+- *An organisation whose owners name its machine's key* already has its rule for a witnessed
+  log that goes on without it (ADR-087 Amendment 6, rule 10). The recovery is recorded and
+  reported, and that rule is run at once.
+- *An owner identity's log* is not marked duplicitous for it. The recovery is recorded and
+  reported, and the device does not extend that log again (ADR-087 decision 10), also while
+  its witnesses cannot be asked.
+- *Any other log kept here* (an identity that issues, a root moved on from) is recorded and
+  reported, and not sent again.
+
+One path writes every alert that rests on two signed events, a fork or a recovery, whichever
+check found it (`watcher.Service.keepAlertOnTwoEvents`): the look for an alert already kept and
+the write are one step, so two checks that prove the same thing at once keep one alert, and
+only the one whose evidence was kept reports it.
+
 | Limit | Kind | Does it stop this doing its job? | Fix | Task |
 |---|---|---|---|---|
 | A fork proven of the Identity Agent's own identity, its record identity or an identity that issues is recorded and reported, and the Identity Agent goes on signing as that identity. Only an owner identity stops being extended. | Not built yet | No: the fork is judged, kept and shown. | Decide what a person does once their own identity is forked (recover, or found anew), and hold signing until then. | tracked |
-| A witness that holds a recovery rotation replacing an event kept here (another copy of the keys rotated the log) is not a fork, so no alert is kept; it is written to the log only, and the person is not told. | Not built yet | Partly: a second copy that rotates, where this one only interacted, is found and not reported. | Record it as a finding of its own and report it, and take up the witnessed log or stop, as the identity's kind requires. | tracked; lands straight after this |
+| A rotation elsewhere is found when this device next adds an event to its log and a witness refuses it. Between the rotation and then, the device still signs with the retired key whatever is not an event of its log. | Not built yet | No: the first event it signs afterwards finds it. | Compare the witnesses' tips with the kept log on every pass, and judge a witness that is ahead with a rotation. | tracked |
+| A witness that holds a rotation at a place below an establishment event the kept log itself went on to is a fork, but the two events alone do not prove it (the proof needs the later event too), so it is written to the log only. | Not built yet | No | Keep the kept log's later establishment event in the evidence, and record the fork. | tracked |
+| What the superseded interactions anchored (a credential registry event, a record anchor) was dropped by every verifier when the rotation was made. Taking up the log sets those interactions aside and does not anchor their seals again. | Not built yet | No: the log taken up is the true one, and the events set aside are kept. | Anchor again, in the log taken up, what the events set aside anchored and still stands. | tracked |
+| The witnessed log is read from witnesses found in the registry of witness operators, as a restore finds them. Where too few of an identity's witnesses are found there, the log is not taken up, and the device stays stopped and reads again. | By design, with a gap | No: it stops, which is the safe half. | Find a designated witness by the address the identity itself published. | tracked |
+| An identity that issues, or a root moved on from, whose log was rotated elsewhere is recorded, reported and not sent again; its log is not taken up, and signing as it is not held. | Not built yet | No: those logs are not rotated by anything today. | Take up, or stop, per kind, when such a log can be rotated. | tracked |
+| The warning is an event, an Activity entry and a field of the identity's own answer (`rotated_elsewhere`). No screen yet says, in a person's words, that their identity was rotated elsewhere and what to do. | Not built yet | Partly: the person is told where findings are listed, and not yet led through what to do. | The screens of each front end that shows an identity. | tracked |
+| After a restored copy's log is taken up, two copies hold the same keys and both sign: the next event each signs can fork (the row above on a fork). | By design, with a gap | No | One copy must stop: decided with what a person does about a fork. | tracked |
 | A pair in which either event is a delegated rotation is not judged, whichever side holds it: whether a delegated rotation may replace the other event turns on the delegator's log. Nothing is recorded for it. | Not built yet | No | Judge it with the delegator's log. | tracked |
 
 **Which freshness answer is used where.** There are two, and each is used for what it is good for.
