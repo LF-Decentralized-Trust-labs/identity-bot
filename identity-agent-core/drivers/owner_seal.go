@@ -3,7 +3,7 @@ package drivers
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
+	"identity-agent-core/iacrypto"
 )
 
 // OwnerSeal is the seal an establishment event carries to name an owner: an
@@ -19,25 +19,25 @@ import (
 // Every identity here is self-addressing, so the identifier IS the digest of
 // its inception event, which is what lets the seal name that event using only
 // the identifier, and what makes it resolvable by anyone holding the owner's
-// log. So the owner must be a self-addressing identifier of the length this
-// core makes (code E, a 32-byte digest, 44 characters): an identifier of
-// another kind or length would produce a seal pointing at nothing.
+// log. So the owner must be a self-addressing identifier as this core makes
+// one (code E and a 32-byte digest, in canonical qb64): an identifier of
+// another kind, length or spelling would produce a seal pointing at nothing.
 //
 // The bytes are EventSeal's, in the field order the specification lists.
 func OwnerSeal(ownerAID string) (json.RawMessage, error) {
 	if ownerAID == "" {
 		return nil, fmt.Errorf("an owner seal must name an owner")
 	}
-	if !strings.HasPrefix(ownerAID, "E") || len(ownerAID) != ownerAIDLength {
+	if _, err := iacrypto.DecodeQB64("E", ownerAID, ownerAIDDigestBytes); err != nil {
 		return nil, fmt.Errorf("%q is not a self-addressing identifier, so an owner seal "+
-			"naming it would point at no event", ownerAID)
+			"naming it would point at no event: %w", ownerAID, err)
 	}
 	return EventSeal(ownerAID, OwnerSealSN, ownerAID)
 }
 
-// ownerAIDLength is the length of a self-addressing identifier: code E and a
-// 32-byte digest, in qb64.
-const ownerAIDLength = 44
+// ownerAIDDigestBytes is the size of the digest a self-addressing identifier
+// is: code E, a 32-byte Blake3 digest, 44 characters of qb64.
+const ownerAIDDigestBytes = 32
 
 // Reading who an identity names as its owners, out of its own events.
 //

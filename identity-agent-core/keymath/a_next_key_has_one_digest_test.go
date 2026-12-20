@@ -53,15 +53,34 @@ func TestTheDevicesNextKeyDigestIsTheEngines(t *testing.T) {
 	}
 }
 
-// There is one next-key digest, iacrypto.NextKeyDigest. A second function that
-// hands back keri-go's NextDigest of its argument is a second definition of a
-// commitment, which is how keymath came to digest a plain base64 key as text
-// while the engine digested its canonical form. This reads every source file
-// of the module and fails on any function, other than iacrypto.NextKeyDigest,
-// that returns keri-go's NextDigest directly, and on any function named
-// NextKeyDigest outside iacrypto that does not call iacrypto.NextKeyDigest.
+// There is one next-key digest, iacrypto.NextKeyDigest, and it is the one
+// place a classical key in whatever spelling it arrived in is put into the
+// form the engine commits to. keymath once called keri-go's NextDigest on the
+// key as given, and so committed to a different digest from the engine's for a
+// key in plain base64.
+//
+// This reads every source file of the module and fails on any reference to
+// keri-go's NextDigest outside the functions below, each of which digests a
+// key it has already put into its one written form, or a post-quantum key that
+// iacrypto.NextKeyDigest does not take. A new reference has to be added here
+// with its reason, or go through iacrypto.NextKeyDigest. An entry that no
+// longer matches anything fails too, so the list stays true. A function named
+// NextKeyDigest outside iacrypto must call iacrypto.NextKeyDigest.
+var digestsKeriGoDirectly = map[string]string{
+	"iacrypto/pq_prerotation.go:NextKeyDigest":              "the one next-key digest",
+	"iacrypto/pq_prerotation.go:PostQuantumNextKeyFromSeed": "a post-quantum key, which NextKeyDigest does not take",
+	"iacrypto/hybrid_inception.go:materialToCESR":           "an Ed25519 key it has just written as qb64, and a post-quantum key",
+	"iacrypto/ed25519_inception.go:buildEd25519Inception":   "an Ed25519 key it has just written as qb64",
+	"keriengine/engine.go:Rotate":                           "the revealed key, after normaliseKey",
+	"keriengine/engine.go:RotateToMultisig":                 "the first key, after normaliseKey",
+	"keriengine/verify.go:GenerateMultisigEvent":            "each next key, after normaliseKey",
+	"keriengine/one_append_path.go:opensPriorNext":          "a key as an event lists it, classical or post-quantum",
+	"drivers/signedlog/signedlog.go:digest":                 "a test log's own keys, which it wrote as qb64",
+}
+
 func TestThereIsOneNextKeyDigest(t *testing.T) {
 	const root = ".."
+	used := map[string]bool{}
 	fset := token.NewFileSet()
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -81,22 +100,42 @@ func TestThereIsOneNextKeyDigest(t *testing.T) {
 			return err
 		}
 		rel, _ := filepath.Rel(root, path)
-		inIacrypto := filepath.Dir(rel) == "iacrypto"
+		rel = filepath.ToSlash(rel)
+		inIacrypto := strings.HasPrefix(rel, "iacrypto/") && !strings.Contains(strings.TrimPrefix(rel, "iacrypto/"), "/")
 		keriName, iacryptoName := importName(f, "github.com/grapeid/keri-go"), importName(f, "identity-agent-core/iacrypto")
+		if keriName != "" {
+			// Every reference, called or passed as a value, with the function
+			// it sits in ("" at package level).
+			for _, decl := range f.Decls {
+				where := ""
+				if fn, ok := decl.(*ast.FuncDecl); ok {
+					where = fn.Name.Name
+				}
+				ast.Inspect(decl, func(n ast.Node) bool {
+					sel, ok := n.(*ast.SelectorExpr)
+					if !ok || sel.Sel.Name != "NextDigest" {
+						return true
+					}
+					if id, ok := sel.X.(*ast.Ident); !ok || id.Name != keriName {
+						return true
+					}
+					key := rel + ":" + where
+					if _, ok := digestsKeriGoDirectly[key]; ok {
+						used[key] = true
+						return true
+					}
+					t.Errorf("%s digests a key with keri-go's NextDigest directly, a second next-key digest; "+
+						"call iacrypto.NextKeyDigest, or add %q with its reason", fset.Position(sel.Pos()), key)
+					return true
+				})
+			}
+		}
 		for _, decl := range f.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
+			if !ok || fn.Body == nil || inIacrypto || fn.Recv != nil || fn.Name.Name != "NextKeyDigest" {
 				continue
 			}
-			if inIacrypto && fn.Recv == nil && fn.Name.Name == "NextKeyDigest" {
-				continue // the one
-			}
-			if keriName != "" && returnsCallOf(fn.Body, keriName, "NextDigest") {
-				t.Errorf("%s: %s returns keri-go's NextDigest itself, a second next-key digest; "+
-					"call iacrypto.NextKeyDigest", rel, fn.Name.Name)
-			}
-			if !inIacrypto && fn.Recv == nil && fn.Name.Name == "NextKeyDigest" &&
-				(iacryptoName == "" || !callsFunc(fn.Body, iacryptoName, "NextKeyDigest")) {
+			if iacryptoName == "" || !callsFunc(fn.Body, iacryptoName, "NextKeyDigest") {
 				t.Errorf("%s: NextKeyDigest does not call iacrypto.NextKeyDigest, so it is a "+
 					"second next-key digest", rel)
 			}
@@ -105,6 +144,11 @@ func TestThereIsOneNextKeyDigest(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	for key := range digestsKeriGoDirectly {
+		if !used[key] {
+			t.Errorf("%s is listed as digesting with keri-go directly and no longer does: remove it", key)
+		}
 	}
 }
 
@@ -132,21 +176,6 @@ func isCallOf(e ast.Expr, pkg, name string) bool {
 	}
 	id, ok := sel.X.(*ast.Ident)
 	return ok && id.Name == pkg
-}
-
-func returnsCallOf(body *ast.BlockStmt, pkg, name string) bool {
-	found := false
-	ast.Inspect(body, func(n ast.Node) bool {
-		if r, ok := n.(*ast.ReturnStmt); ok {
-			for _, e := range r.Results {
-				if isCallOf(e, pkg, name) {
-					found = true
-				}
-			}
-		}
-		return !found
-	})
-	return found
 }
 
 func callsFunc(body *ast.BlockStmt, pkg, name string) bool {
