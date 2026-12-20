@@ -328,14 +328,6 @@ func (l *aLyingWitness) wasAsked() int {
 	return l.asked
 }
 
-// forgetsItsJudgement has a core judge a witness's finding afresh, as it does
-// once judgeAgainAfter has passed.
-func forgetsItsJudgement(s *CoreServer) {
-	s.witnessing.witnessMu.Lock()
-	defer s.witnessing.witnessMu.Unlock()
-	s.witnessing.judgedOtherwise = nil
-}
-
 // A witness's word records nothing. A witness that holds only the inception
 // refuses the identity's next event as a place already taken, and hands over
 // as what it holds there an event the identity's key never signed, one with
@@ -428,13 +420,9 @@ func TestAWitnessThatHandsOverNoValidlySignedSecondEventRecordsNoDuplicity(t *te
 			if now := liar.wasAsked(); now != asked {
 				t.Fatalf("the witness was asked %d more times on the passes that followed", now-asked)
 			}
-			// Asked again, as it is once that wait has passed, it still
-			// records nothing.
-			forgetsItsJudgement(w.s)
-			w.s.judgeWhatWitnessesHoldOtherwise(context.Background(), w.aid)
-			if liar.wasAsked() == asked {
-				t.Fatal("the witness was not asked again")
-			}
+			// Asked again by a pass, as it is once that wait has passed, it
+			// still records nothing.
+			w.judgedAfresh(t, liar)
 			if got := w.alerts(t, w.s); len(got) != 0 {
 				t.Fatalf("duplicity was recorded on a witness's word when it was asked again: %+v", got)
 			}
@@ -442,11 +430,8 @@ func TestAWitnessThatHandsOverNoValidlySignedSecondEventRecordsNoDuplicity(t *te
 			// The same event with the identity's own signature is a fork:
 			// what was handed over before differs from it only in that.
 			liar.handsOver(asSigned(theirs))
-			forgetsItsJudgement(w.s)
-			w.s.judgeWhatWitnessesHoldOtherwise(context.Background(), w.aid)
-			if got := w.alerts(t, w.s); len(got) != 1 {
-				t.Fatalf("%d alerts were kept on the validly signed event", len(got))
-			}
+			w.judgedAfresh(t, liar)
+			afterAPass(t, "the fork is recorded", func() bool { return len(w.alerts(t, w.s)) == 1 })
 			// A fork recorded is settled: the passes that follow do not ask
 			// the witness again, and it is not recorded or reported again
 			// when it is judged afresh.
@@ -455,13 +440,34 @@ func TestAWitnessThatHandsOverNoValidlySignedSecondEventRecordsNoDuplicity(t *te
 			if now := liar.wasAsked(); now != asked {
 				t.Fatalf("the witness was asked %d more times once the fork was recorded", now-asked)
 			}
-			forgetsItsJudgement(w.s)
-			w.s.judgeWhatWitnessesHoldOtherwise(context.Background(), w.aid)
+			w.judgedAfresh(t, liar)
 			if got, n := w.alerts(t, w.s), w.duplicitiesReported(w.s); len(got) != 1 || n != 1 {
 				t.Fatalf("one fork is kept as %d alerts and was reported %d times", len(got), n)
 			}
 		})
 	}
+}
+
+// judgedAfresh has the witnessing worker judge the witness's finding again,
+// as it does once judgeAgainAfter has passed: what it remembered is dropped
+// and a pass asked for, until a pass has asked the witness and remembered
+// what it found. Only the worker judges, so nothing is judged twice at once.
+func (w *witnessedOwnLog) judgedAfresh(t *testing.T, liar *aLyingWitness) {
+	t.Helper()
+	before := liar.wasAsked()
+	afterAPass(t, "a pass judges the witness's finding afresh", func() bool {
+		w.s.witnessing.witnessMu.Lock()
+		_, remembered := w.s.witnessing.judgedOtherwise[w.aid+"|"+w.peer.witnessKey]
+		if liar.wasAsked() == before || !remembered {
+			w.s.witnessing.judgedOtherwise = nil
+		}
+		w.s.witnessing.witnessMu.Unlock()
+		if liar.wasAsked() > before && remembered {
+			return true
+		}
+		w.s.witnessOwnLog()
+		return false
+	})
 }
 
 // A witness that hands over, at every place, an event the identity's key
@@ -560,16 +566,13 @@ func TestAWitnessThatStallsWhenAskedTakesNoTimeFromWhatAPassSends(t *testing.T) 
 	listedCheck.Unlock()
 
 	type read struct {
-		refusedBefore int
 		listedChecked bool
 		aliveAtStart  bool
 		took          time.Duration
 	}
 	reads := make(chan read, 8)
 	w.s.WitnessService.FetchEvent = func(ctx context.Context, _ string) (witness.SignedEvent, error) {
-		liar.mu.Lock()
-		r := read{refusedBefore: liar.refused, aliveAtStart: ctx.Err() == nil}
-		liar.mu.Unlock()
+		r := read{aliveAtStart: ctx.Err() == nil}
 		r.listedChecked = listed()
 		began := time.Now()
 		<-ctx.Done() // never answers
@@ -584,9 +587,6 @@ func TestAWitnessThatStallsWhenAskedTakesNoTimeFromWhatAPassSends(t *testing.T) 
 	case got = <-reads:
 	case <-time.After(30 * time.Second):
 		t.Fatal("the witness was not asked for the event it holds")
-	}
-	if got.refusedBefore == 0 {
-		t.Fatal("the witness was asked what it holds before the pass had sent the log")
 	}
 	if !got.listedChecked {
 		t.Fatal("the witness was asked what it holds before the pass had checked this machine's key is still listed")

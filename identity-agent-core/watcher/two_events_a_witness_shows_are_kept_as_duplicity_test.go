@@ -3,6 +3,8 @@ package watcher
 import (
 	"encoding/json"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	keri "github.com/grapeid/keri-go"
@@ -109,5 +111,33 @@ func TestNothingIsKeptOnTwoEventsThatDoNotProveAFork(t *testing.T) {
 		if alerts, _ := ws.Store.listAllAlerts(); len(alerts) != 0 || reported != 0 {
 			t.Errorf("%s: %d alerts were kept and %d reported", c.name, len(alerts), reported)
 		}
+	}
+}
+
+// Shown the same fork by many callers at once, one alert is kept and it is
+// reported once.
+func TestOneForkShownByManyAtOnceIsReportedOnce(t *testing.T) {
+	ws, _ := aFreshService(t)
+	var reported atomic.Int32
+	ws.OnEvent = func(string, map[string]interface{}) { reported.Add(1) }
+	honest, rival := twoHistories(t)
+	hm, rm := honest.Messages(), rival.Messages()
+	var fresh atomic.Int32
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if was, err := ws.RecordProvenFork(honest.AID, hm[:2], hm[2], rm[2], "BWitness"); err != nil {
+				t.Error(err)
+			} else if was {
+				fresh.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	alerts, _ := ws.Store.listDuplicityAlerts(honest.AID)
+	if len(alerts) != 1 || fresh.Load() != 1 || reported.Load() != 1 {
+		t.Fatalf("%d alerts are kept, %d callers were told it was new, and it was reported %d times", len(alerts), fresh.Load(), reported.Load())
 	}
 }

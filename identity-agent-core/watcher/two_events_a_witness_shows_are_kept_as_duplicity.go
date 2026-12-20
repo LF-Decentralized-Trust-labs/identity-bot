@@ -63,6 +63,11 @@ func (s *Service) RecordProvenFork(aid string, prior [][]byte, held, rival []byt
 	if err != nil {
 		return false, err
 	}
+	// One caller at a time looks for the open alert, keeps one and reports
+	// it, so two callers shown the same fork at once keep one alert and
+	// report it once.
+	s.provenForks.Lock()
+	defer s.provenForks.Unlock()
 	if s.openAlertForFork(aid, seq, ours, theirs) != nil {
 		return false, nil
 	}
