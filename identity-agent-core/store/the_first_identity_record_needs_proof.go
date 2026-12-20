@@ -530,3 +530,20 @@ func (s *SQLiteStore) SetNoLongerListed(aid, said string) error {
 	}
 	return ErrNoIdentityToUpdate
 }
+
+// SetRotatedElsewhere records said on the identity aid: the digest of the
+// newest establishment event taken up from the identity's witnesses after
+// somebody else rotated its key log (ADR-016). Like SetNoLongerListed it
+// writes that one column and nothing that says where the identity's key is:
+// the mark only stops this device signing.
+func (s *SQLiteStore) SetRotatedElsewhere(aid, said string) error {
+	res, err := s.db.Exec(`UPDATE identity SET rotated_elsewhere = ?
+		WHERE rowid = (SELECT MIN(rowid) FROM identity) AND aid = ?`, said, aid)
+	if err != nil {
+		return fmt.Errorf("failed to mark that the identity was rotated elsewhere: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNoIdentityToUpdate
+	}
+	return nil
+}

@@ -102,10 +102,11 @@ class IdentityResponse {
   /// one no longer signs as the organisation.
   bool get isNoLongerListed => (noLongerListed ?? '').isNotEmpty;
 
-  /// The digest of a rotation of this identity that a witness holds and this
-  /// device did not make: somebody else holds its next keys. While set, this
-  /// device signs nothing as the identity; it is cleared once the device's own
-  /// key history holds that rotation. Null otherwise.
+  /// The digest of a rotation of this identity that this device did not make:
+  /// somebody else holds its next keys. While set, this device signs nothing
+  /// as the identity, also after it has taken that rotation into its own key
+  /// history; it is cleared once the identity is recovered on this device.
+  /// Null otherwise.
   final String? rotatedElsewhere;
 
   /// This identity was rotated from somewhere else, and this device signs

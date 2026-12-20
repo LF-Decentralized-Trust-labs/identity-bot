@@ -1795,10 +1795,11 @@ type IdentityResponse struct {
 	// machine, or none, and this one no longer signs as it (ADR-087
 	// Amendment 6, rule 10).
 	NoLongerListed string `json:"no_longer_listed,omitempty"`
-	// RotatedElsewhere is the digest of a rotation of this identity that a
-	// witness holds and this device did not make, where the log kept here
-	// does not hold it: somebody else holds the identity's next keys, and
-	// this device signs nothing as it
+	// RotatedElsewhere is the digest of an establishment event of this
+	// identity that this device did not make and that stops it signing as
+	// the identity: a recovery rotation a witness showed, or the newest
+	// event taken up from the witnesses since. Somebody else holds the
+	// identity's next keys
 	// (a_recovery_rotation_a_witness_holds_is_recorded_and_followed.go).
 	RotatedElsewhere string `json:"rotated_elsewhere,omitempty"`
 }

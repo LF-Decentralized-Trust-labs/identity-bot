@@ -261,33 +261,46 @@ identity's log, and whatever this device signed from that place on is part of no
   signature of a key its log committed to, which a witness cannot make. A rotation that is
   unsigned, signed by another key, damaged, or another identity's records nothing and stops
   nothing.
-- *The device stops signing with the retired key at once.* While a proven recovery rotation is
+- *The device stops signing as that identity at once.* While a proven recovery rotation is
   not in the log kept here, the device signs nothing as that identity, and its log is not sent
   to witnesses again. One witness showing the rotation is enough for this, because the proof
   is the rotation's own signature and not the witness's word. Closing the alert does not lift
-  it: only the kept log holding the rotation does.
-- *The identity kept here takes up the witnessed log.* This is the recommendation KERI's rule
-  leads to: the recovered state is the true one, so the device follows it and does not argue
-  with it. The log is read from the witnesses the way a restore reads it, each copy verified
-  and combined to the witness threshold, so one witness can stop the device but cannot choose
-  the log it installs. Each event is added the one way an event signed outside this core is
-  added; the interactions a rotation supersedes are set aside and never deleted. The device
-  then signs again only where the key the log puts in force is one its own seed makes, which
-  is the case of a restored copy of the same device. Where it is not, the log is still taken
-  up, and the device signs nothing: the key is on another device now.
+  it.
+- *The identity kept here takes up the witnessed log, and stays stopped.* This is the
+  recommendation KERI's rule leads to. The recovered state is the true one, so the device
+  follows it and does not argue with it: the log is read from the witnesses the way a restore
+  reads it, each copy verified and combined to the witness threshold, so one witness can stop
+  the device but cannot choose the log it installs. Everything that can refuse an event is
+  asked of them all first, and then each is added the one way an event signed outside this
+  core is added; the interactions a rotation supersedes are set aside and never deleted. But
+  a recovery rotation exists to retire the keys another copy holds, and this device is that
+  other copy. That its own seed makes the new key too is exactly what a copy left behind, or
+  taken, looks like, so taking the log up does not start it signing again. The identity's
+  record is marked with the newest establishment event taken up (`rotated_elsewhere`, set
+  before the first event is added, so a take-up that stops partway leaves the device stopped
+  and is finished by a later pass). While that event is the kept log's newest, the device
+  signs nothing as the identity, and goes on following the log its witnesses hold. What ends
+  the stop is the person recovering the identity on this device, which makes an establishment
+  event of its own after the one marked, and by KERI retires the other copy in turn. Each side
+  has then proved its part: the other copy by the rotation it signed, this one by the
+  recovery its person makes.
 - *A person's device does not follow a rotation its seed does not make.* There the stored seed
   is the person's own, and a rotation that reveals or commits to a key that seed does not
   derive is refused as it is on the route that commits a rotation. The log is not taken up,
   and the device stays stopped until the person recovers the identity with their recovery
   words. Taking it up would tie the device's record to keys the person does not hold.
-- *An organisation whose owners name its machine's key* already has its rule for a witnessed
-  log that goes on without it (ADR-087 Amendment 6, rule 10). The recovery is recorded and
-  reported, and that rule is run at once.
+- *An organisation whose owners name its machine's key* is stopped the same while the rotation
+  is not in its kept log. There the rotation is its owners' own act, and they say by it
+  whether the machine signs. The rule for a witnessed log that no longer names the machine is
+  run first (ADR-087 Amendment 6, rule 10), and stops the machine where it applies. Where the
+  rotated log still names a key the machine makes, the log is taken up and the machine signs
+  on with that key, unmarked: the owners proved their part by signing the rotation, and named
+  the machine in it.
 - *An owner identity's log* is not marked duplicitous for it. The recovery is recorded and
   reported, and the device does not extend that log again (ADR-087 decision 10), also while
-  its witnesses cannot be asked.
-- *Any other log kept here* (an identity that issues, a root moved on from) is recorded and
-  reported, and not sent again.
+  its witnesses cannot be asked, and what it kept from that place on is not sent.
+- *Any other log kept here* (an identity that issues, the record identity, a root moved on
+  from) is recorded and reported, and not sent again.
 
 One path writes every alert that rests on two signed events, a fork or a recovery, whichever
 check found it (`watcher.Service.keepAlertOnTwoEvents`): the look for an alert already kept and
@@ -301,9 +314,10 @@ only the one whose evidence was kept reports it.
 | A witness that holds a rotation at a place below an establishment event the kept log itself went on to is a fork, but the two events alone do not prove it (the proof needs the later event too), so it is written to the log only. | Not built yet | No | Keep the kept log's later establishment event in the evidence, and record the fork. | tracked |
 | What the superseded interactions anchored (a credential registry event, a record anchor) was dropped by every verifier when the rotation was made. Taking up the log sets those interactions aside and does not anchor their seals again. | Not built yet | No: the log taken up is the true one, and the events set aside are kept. | Anchor again, in the log taken up, what the events set aside anchored and still stands. | tracked |
 | The witnessed log is read from witnesses found in the registry of witness operators, as a restore finds them. Where too few of an identity's witnesses are found there, the log is not taken up, and the device stays stopped and reads again. | By design, with a gap | No: it stops, which is the safe half. | Find a designated witness by the address the identity itself published. | tracked |
-| An identity that issues, or a root moved on from, whose log was rotated elsewhere is recorded, reported and not sent again; its log is not taken up, and signing as it is not held. | Not built yet | No: those logs are not rotated by anything today. | Take up, or stop, per kind, when such a log can be rotated. | tracked |
-| The warning is an event, an Activity entry and a field of the identity's own answer (`rotated_elsewhere`). No screen yet says, in a person's words, that their identity was rotated elsewhere and what to do. | Not built yet | Partly: the person is told where findings are listed, and not yet led through what to do. | The screens of each front end that shows an identity. | tracked |
-| After a restored copy's log is taken up, two copies hold the same keys and both sign: the next event each signs can fork (the row above on a fork). | By design, with a gap | No | One copy must stop: decided with what a person does about a fork. | tracked |
+| An identity that issues, the record identity, or a root moved on from, whose log was rotated elsewhere is recorded, reported and not sent again; its log is not taken up, and signing as it is not held. | Not built yet | No: those logs are not rotated by anything today. | Take up, or stop, per kind, when such a log can be rotated. | tracked |
+| A recovery rotation that also replaces every witness is held only by the new witnesses. The device asks the witnesses its kept log names, so it is not shown that rotation. One that replaces some of them stops the device, which may then never read the log to the threshold it needs. | By design, with a gap | No: the case this change handles is a rotation the kept log's witnesses hold. | Ask the witnesses a rotation names once any witness shows it, and look for a newer log of the identity where it publishes one. | tracked |
+| The only way a stopped device signs as the identity again is a recovery of the identity on it. Nothing lighter says "this is the copy to keep". | By design | No | Decided with what a person does about a fork. | tracked |
+| The warning is an event, an Activity entry, an alert and a field of the identity's own answer (`rotated_elsewhere`). No screen yet says, in a person's words, that their identity was rotated elsewhere and what to do. | Not built yet | Partly: the person is told where findings are listed, and not yet led through what to do. | The screens of each front end that shows an identity. | tracked; lands with the first front end that moves to this change |
 | A pair in which either event is a delegated rotation is not judged, whichever side holds it: whether a delegated rotation may replace the other event turns on the delegator's log. Nothing is recorded for it. | Not built yet | No | Judge it with the delegator's log. | tracked |
 
 **Which freshness answer is used where.** There are two, and each is used for what it is good for.

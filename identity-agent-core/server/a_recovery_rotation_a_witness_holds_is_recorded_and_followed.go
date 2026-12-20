@@ -43,32 +43,40 @@ import (
 //     by a key the kept log committed to, is the identity's part, and a
 //     witness cannot make it. A rotation that does not verify records
 //     nothing.
-//   - From then on this device signs nothing as that identity with the key
-//     the rotation retired (aRecoveryStandsOver): it would be signing a
-//     branch no verifier holds. That is so for the identity kept here, and
-//     for an owner identity, whose log is not extended.
+//   - From then on this device signs nothing as that identity
+//     (rotatedElsewhere): it would be signing a branch no verifier holds.
+//     That is so for the identity kept here, and for an owner identity, whose
+//     log is not extended.
 //   - For the identity kept here the witnessed log is taken up once its
 //     witnesses hold it to their threshold, read and combined as a restore
 //     reads it, and each event is added the one way an event signed outside
 //     this core is added (commitAndNote), which sets the interactions it
-//     supersedes aside and never deletes them. The device signs again only
-//     where the key the log now puts in force is one its own seed makes. On
-//     a person's device a rotation the seed does not make is not taken up at
-//     all, as on the commit route, so the device stays stopped until it is
-//     recovered.
-//   - An organisation whose owners name its machine's key is left to the
-//     rule it already has for exactly this (ADR-087 Amendment 6, rule 10),
-//     run at once.
+//     supersedes aside and never deletes them. Taking the log up does not
+//     start the device signing again. A recovery rotation exists to retire
+//     the keys another copy holds, and this device is that other copy: that
+//     its seed makes the new key too is exactly the case of a copy left
+//     behind, or taken. It stays stopped, and goes on following the
+//     witnessed log, until the identity is recovered on this device, which
+//     makes an establishment event of its own (the mark
+//     store.IdentityState.RotatedElsewhere, and theMarkStillHolds).
+//   - On a person's device a rotation the stored seed does not make is not
+//     taken up at all, as on the commit route.
+//   - An organisation whose owners name its machine's key is stopped the
+//     same while the rotation is not in its kept log. Its owners made that
+//     rotation, and they decide by it whether the machine signs: the rule it
+//     has for that is run first (ADR-087 Amendment 6, rule 10), and where
+//     the rotated log still names the machine's key the log is taken up and
+//     the machine signs on, with no mark.
 //
 // Closing the alert does not undo any of this: it says the person has read
-// it. Only the kept log holding the rotation ends the stop.
+// it.
 
 // errRotatedElsewhere is a request to sign as an identity whose log somebody
-// else rotated, where the rotation is not yet in the log kept here. It is
+// else rotated (rotatedElsewhere). It is
 // errKeyElsewhere, so every route answers it as it answers a key held on
 // another device, which is what it has become.
 var errRotatedElsewhere = fmt.Errorf("%w: a witness holds a rotation of this identity that this device did not make, "+
-	"so somebody else holds its next keys, and this device signs nothing as it until its log holds that rotation", errKeyElsewhere)
+	"so somebody else holds its next keys, and this device signs nothing as it until the identity is recovered here", errKeyElsewhere)
 
 // aWitnessHoldsARecovery records a recovery rotation a witness holds of aid's
 // log, and has the pass that found it follow it at once
@@ -102,7 +110,7 @@ func (s *CoreServer) recordARecovery(aid string, found *witnessedFork) bool {
 		return false
 	case fresh:
 		log.Printf("[witness] %s holds a recovery rotation at sequence number %d of %s that replaces what is kept here: "+
-			"another copy of its keys rotated it. Recorded, and nothing is signed as it here until its log holds that rotation",
+			"another copy of its keys rotated it. Recorded, and nothing is signed as it here",
 			found.witness, found.place, aid)
 	}
 	return true
@@ -138,16 +146,49 @@ func (s *CoreServer) aRecoveryStandsOver(aid string) (string, bool) {
 	return "", false
 }
 
-// rotatedElsewhere is aRecoveryStandsOver for the identity kept here, as the
-// signer asks it: the rotation that stops this device signing as identity. An
-// organisation whose owners name its machine's key is not stopped by it: its
-// own rule decides (rule 10), by the mark that rule keeps.
+// rotatedElsewhere says whether this device signs nothing as the identity
+// kept here because somebody else rotated its key log, and names the
+// establishment event that stops it: a recovery rotation proven of the log
+// that the kept log does not hold yet (aRecoveryStandsOver), or the newest
+// event taken up from the witnesses since (theMarkStillHolds).
 func (s *CoreServer) rotatedElsewhere(identity *store.IdentityState) (string, bool) {
-	rotation, stands := s.aRecoveryStandsOver(identity.AID)
-	if !stands || s.theOwnersNameThisMachinesKey(identity.AID) {
+	if rotation, stands := s.aRecoveryStandsOver(identity.AID); stands {
+		return rotation, true
+	}
+	return s.theMarkStillHolds(identity)
+}
+
+// theMarkStillHolds says whether the identity is still marked as rotated
+// elsewhere (store.IdentityState.RotatedElsewhere), and names the event
+// marked. The mark holds while the kept log's newest establishment event is
+// the one marked, and while the kept log does not hold that event at all,
+// which is a take-up that stopped partway. An establishment event after it
+// was made on this device, by a recovery of the identity here, since every
+// event taken up from the witnesses moves the mark first; that ends the
+// stop. A log that cannot be read is answered as marked.
+func (s *CoreServer) theMarkStillHolds(identity *store.IdentityState) (string, bool) {
+	marked := identity.RotatedElsewhere
+	if marked == "" || s.DataStore == nil {
 		return "", false
 	}
-	return rotation, true
+	events, err := s.DataStore.GetEvents(identity.AID)
+	if err != nil {
+		return marked, true
+	}
+	held, _ := throughNewestEstablishment(events)
+	if len(held) == 0 {
+		return marked, true
+	}
+	newest, _ := drivers.EventIDOfRawB64(held[len(held)-1].RawBytesB64)
+	if newest == marked {
+		return marked, true
+	}
+	for _, ev := range held {
+		if said, _ := drivers.EventIDOfRawB64(ev.RawBytesB64); said == marked {
+			return "", false // an establishment event made here follows it
+		}
+	}
+	return marked, true
 }
 
 // theOwnersNameThisMachinesKey says whether aid is an organisation whose
@@ -164,35 +205,41 @@ func (s *CoreServer) theOwnersNameThisMachinesKey(aid string) bool {
 	return named
 }
 
-// followARecovery acts on a recovery proven of the log of the identity kept
-// here, and says what came of it, "" where its log now holds the rotation.
-// Its witnessed log is taken up (takeUpTheRecoveredLog), or, for an
-// organisation whose owners name its machine's key, its own rule is run now.
+// followARecovery brings the log of the identity kept here up to what its
+// witnesses hold, where somebody else rotated it, and says what came of it,
+// "" where the kept log holds all the witnesses were read to hold.
 //
-// Any other log kept here (an owner identity's, an identity that issues, a
-// root moved on from) is not followed: the recovery is recorded and reported,
-// its log is not sent again, and an owner identity is not extended
-// (aRecoveryStandsOver).
+// An organisation whose owners name its machine's key runs its own rule
+// first, which stops the machine where the rotated log no longer names its
+// key. Where the machine is not stopped by it, the log is taken up with no
+// mark: the owners' rotation names the machine's key, so the machine signs on.
+//
+// Any other log kept here (an owner identity's, an identity that issues, the
+// record identity's, a root moved on from) is not followed: the recovery is
+// recorded and reported, its log is not sent again, and an owner identity is
+// not extended (aRecoveryStandsOver).
 func (s *CoreServer) followARecovery(identity *store.IdentityState) string {
 	aid := identity.AID
 	if identity.HandedOver {
 		return ""
 	}
+	mark := true
 	if s.theOwnersNameThisMachinesKey(aid) {
 		if _, err := s.stopSigningWhereTheLogDoesNotListThisMachine(); err != nil {
 			return fmt.Sprintf("whether the witnessed log of %s still lists this machine's key could not be read: %v", aid, err)
 		}
-		return ""
+		if _, stopped := s.theMachineIsNoLongerListed(); stopped {
+			return ""
+		}
+		mark = false
 	}
-	took, err := s.takeUpTheRecoveredLog(identity)
+	err := s.takeUpTheRecoveredLog(identity, mark)
 	var refused *errRecoveredLogNotTakenUp
 	switch {
 	case errors.As(err, &refused):
 		return fmt.Sprintf("the rotated log of %s is not taken up on this device, which signs nothing as it: %v", aid, err)
 	case err != nil:
 		return fmt.Sprintf("the rotated log of %s could not be taken up yet, and is tried again: %v", aid, err)
-	case !took:
-		return fmt.Sprintf("the log taken up for %s does not hold every rotation shown of it yet, and is read again", aid)
 	}
 	return ""
 }
@@ -206,9 +253,8 @@ func (e *errRecoveredLogNotTakenUp) Error() string { return e.why.Error() }
 func (e *errRecoveredLogNotTakenUp) Unwrap() error { return e.why }
 
 // takeUpTheRecoveredLog installs what the identity's witnesses hold beyond
-// the newest establishment event kept here, where a recovery rotation stands
-// over the log kept. It reports whether the log kept now holds every recovery
-// proven of it.
+// the newest establishment event kept here, where somebody else rotated the
+// log. It returns nil once the kept log holds all of it.
 //
 // What the witnesses hold is read as a restore reads it (readTheWitnessedLog):
 // each copy verified, combined to the witness threshold, and a rival event at
@@ -217,31 +263,35 @@ func (e *errRecoveredLogNotTakenUp) Unwrap() error { return e.why }
 // stops this device signing, but only what the threshold holds is installed.
 // The events beyond are verified once more after the log kept here.
 //
-// Each is then added by commitAndNote, the one way an event signed outside
-// this core is added: the engine checks its signatures against the keys the
-// log committed to, the interactions a rotation supersedes are set aside and
-// never deleted, and the identity's record follows the key in force and, where
-// this device's seed makes that key, its generation. A rotation that would
-// leave an owned identity with no owner is refused as on the commit route. On
-// a person's device every rotation among them must be one the stored seed
-// makes, the key it reveals and the key it commits to, checked for them all
-// before any is added, so a log is never taken up part of the way to a key
-// that a later rotation of it already retired.
-func (s *CoreServer) takeUpTheRecoveredLog(identity *store.IdentityState) (bool, error) {
+// Everything that can refuse an event is asked of them all before any is
+// added: on a person's device every rotation among them must be one the
+// stored seed makes, the key it reveals and the key it commits to
+// (thisDeviceMayHold), and none may leave an owned identity with no owner.
+// Then, where mark is set, the identity is marked with the newest
+// establishment event among them (store.IdentityState.RotatedElsewhere)
+// before the first is added. So a take-up that stops partway, for a store
+// that is busy or a process that ends, leaves the device stopped
+// (theMarkStillHolds) and is gone on with by the next pass, and a take-up
+// that finishes leaves it stopped too.
+//
+// Each event is then added by commitAndNote, the one way an event signed
+// outside this core is added: the engine checks its signatures against the
+// keys the log committed to, the interactions a rotation supersedes are set
+// aside and never deleted, and the identity's record follows the key in
+// force.
+func (s *CoreServer) takeUpTheRecoveredLog(identity *store.IdentityState, mark bool) error {
 	s.witnessing.takingUp.Lock()
 	defer s.witnessing.takingUp.Unlock()
 	aid := identity.AID
-	if _, stands := s.aRecoveryStandsOver(aid); !stands {
-		return true, nil
-	}
 	c, ok := s.KeriDriver.(eventCommitter)
 	if !ok {
-		return false, fmt.Errorf("no KERI engine here adds a signed event")
+		return fmt.Errorf("no KERI engine here adds a signed event")
 	}
 	events, err := s.DataStore.GetEvents(aid)
 	if err != nil || len(events) == 0 {
-		return false, fmt.Errorf("the key log kept here cannot be read: %v", err)
+		return fmt.Errorf("the key log kept here cannot be read: %v", err)
 	}
+	_, stands := s.aRecoveryStandsOver(aid)
 	held, _ := throughNewestEstablishment(events)
 	read := s.witnessedBeyondFor
 	if read == nil {
@@ -249,74 +299,84 @@ func (s *CoreServer) takeUpTheRecoveredLog(identity *store.IdentityState) (bool,
 	}
 	beyond, err := read(aid, held)
 	if err != nil {
-		return false, tooFewWitnessesToTakeUpFrom(err)
+		return tooFewWitnessesToTakeUpFrom(err)
 	}
 	in := drivers.ValidateKELInput{AID: aid}
 	for _, ev := range held {
 		raw, err := base64.StdEncoding.DecodeString(ev.RawBytesB64)
 		if err != nil {
-			return false, fmt.Errorf("the key log kept here holds an unreadable event at %d", ev.SequenceNumber)
+			return fmt.Errorf("the key log kept here holds an unreadable event at %d", ev.SequenceNumber)
 		}
 		in.RawEvents = append(in.RawEvents, raw)
 		in.Signatures = append(in.Signatures, ev.ControllerSignatures())
 	}
-	rotations := 0
+	newest := ""
 	for _, rec := range beyond {
 		raw, err := base64.StdEncoding.DecodeString(fmt.Sprint(rec["raw_bytes_b64"]))
 		if err != nil {
-			return false, fmt.Errorf("the witnessed log holds an unreadable event")
+			return fmt.Errorf("the witnessed log holds an unreadable event")
 		}
 		in.RawEvents = append(in.RawEvents, raw)
 		in.Signatures = append(in.Signatures, drivers.RecordSignatures(rec))
 		if eventOf(rec).establishment() {
-			rotations++
+			newest, _ = drivers.EventIDOfRawB64(fmt.Sprint(rec["raw_bytes_b64"]))
 		}
 	}
-	if rotations == 0 {
-		return false, fmt.Errorf("the witnesses of %s do not yet hold, to their threshold, the rotation one of them showed", aid)
+	if newest == "" && stands {
+		return fmt.Errorf("the witnesses of %s do not yet hold, to their threshold, the rotation one of them showed", aid)
+	}
+	if len(beyond) == 0 {
+		return nil
 	}
 	res, err := drivers.ValidateKELFromBytes(in)
 	if err != nil {
-		return false, err
+		return err
 	}
 	if !res.KelVerified {
-		return false, fmt.Errorf("the witnessed log beyond the one kept here does not verify: %v", res.ValidationErrors)
+		return fmt.Errorf("the witnessed log beyond the one kept here does not verify: %v", res.ValidationErrors)
 	}
 	witnessed := in.RawEvents[len(held):]
+	parsed := make([]*keri.Event, len(witnessed))
+	added := 0
+	for i, raw := range witnessed {
+		if parsed[i], err = keri.ParseEvent(raw); err != nil {
+			return err
+		}
+		if err := s.refuseARotationThatDropsEveryOwner(raw, parsed[i]); err != nil {
+			return &errRecoveredLogNotTakenUp{why: err}
+		}
+		if !s.theLogAlreadyHolds(parsed[i]) {
+			added++
+		}
+	}
+	if added == 0 {
+		return nil
+	}
 	if err := s.thisDeviceMayHold(identity, witnessed); err != nil {
-		return false, &errRecoveredLogNotTakenUp{why: err}
+		return &errRecoveredLogNotTakenUp{why: err}
+	}
+	if mark && newest != "" {
+		if err := s.DataStore.SetRotatedElsewhere(aid, newest); err != nil {
+			return fmt.Errorf("the identity could not be marked as rotated elsewhere, so nothing was taken up: %w", err)
+		}
 	}
 	for i, raw := range witnessed {
-		ev, err := keri.ParseEvent(raw)
-		if err != nil {
-			return false, err
-		}
-		if err := s.refuseARotationThatDropsEveryOwner(raw, ev); err != nil {
-			return false, &errRecoveredLogNotTakenUp{why: err}
-		}
-		res, err := s.commitAndNote(c, aid, raw, ev, in.Signatures[len(held)+i])
+		res, err := s.commitAndNote(c, aid, raw, parsed[i], in.Signatures[len(held)+i])
 		if errors.Is(err, foundingproof.ErrSeedDoesNotMakeThisKey) {
-			return false, &errRecoveredLogNotTakenUp{why: err}
+			return &errRecoveredLogNotTakenUp{why: err}
 		}
 		if err != nil {
-			return false, fmt.Errorf("the witnessed event at %d could not be added: %w", ev.SN, err)
+			return fmt.Errorf("the witnessed event at %d could not be added: %w", parsed[i].SN, err)
 		}
 		if res.Status != "recorded" && res.Status != "already_recorded" {
-			return false, fmt.Errorf("the witnessed event at %d was not added: %s", ev.SN, res.Status)
+			return fmt.Errorf("the witnessed event at %d was not added: %s", parsed[i].SN, res.Status)
 		}
 	}
 	s.eventSigners.Delete(aid)
-	_, stands := s.aRecoveryStandsOver(aid)
-	if !stands {
-		signs := "and this device signs as it with the key the log now puts in force"
-		if err := s.keyCanSign(); err != nil {
-			signs = "and this device signs nothing as it: " + err.Error()
-		}
-		log.Printf("[witness] the log the witnesses of %s hold was taken up to sequence number %d, %s",
-			aid, len(held)+len(witnessed)-1, signs)
-		s.reportTheRecoveredLogTakenUp(aid, len(held)+len(witnessed)-1, s.keyCanSign() == nil)
-	}
-	return !stands, nil
+	through := len(held) + len(witnessed) - 1
+	log.Printf("[witness] the log the witnesses of %s hold was taken up to sequence number %d", aid, through)
+	s.reportTheRecoveredLogTakenUp(aid, through, !mark)
+	return nil
 }
 
 // tooFewWitnessesToTakeUpFrom words a read of the witnessed log that found
@@ -391,11 +451,12 @@ func (s *CoreServer) thisDeviceMayHold(identity *store.IdentityState, witnessed 
 
 // reportTheRecoveredLogTakenUp tells whoever is connected, and the Activity
 // list, that the log was taken up, and whether this device signs as the
-// identity again.
+// identity: only an organisation's machine that its owners' rotation names
+// does.
 func (s *CoreServer) reportTheRecoveredLogTakenUp(aid string, through int, signs bool) {
-	reason := fmt.Sprintf("the rotated key log its witnesses hold was taken up here to event %d, and this device signs with the key now in force", through)
-	if !signs {
-		reason = fmt.Sprintf("the rotated key log its witnesses hold was taken up here to event %d; the key now in force is not this device's, so it signs nothing as this identity", through)
+	reason := fmt.Sprintf("the rotated key log its witnesses hold was taken up here to event %d; this device signs nothing as this identity until the identity is recovered on it", through)
+	if signs {
+		reason = fmt.Sprintf("the key log its owners rotated was taken up here to event %d, and names this machine's key, so it signs on", through)
 	}
 	payload := map[string]interface{}{"aid": aid, "reason": reason, "signs": signs}
 	// Told the one way a finding about a key log is told: by the watcher
@@ -409,14 +470,16 @@ func (s *CoreServer) reportTheRecoveredLogTakenUp(aid string, through int, signs
 // waits before its witnesses are read again.
 var followAgainAfter = 10 * time.Minute
 
-// followARecoveryThatStands takes up, from the witnessing pass, the witnessed
-// log of the identity kept here while a recovery stands over it: at once
-// after a pass recorded one, and otherwise at most every followAgainAfter.
-// The finding that started it lives only as long as the run, and the log is
-// not sent while the recovery stands (sendLogToWitnesses), so this is also
-// what brings a stopped device's log up to date after a restart, and once
-// enough witnesses hold the rotation. What came of it is logged when it
-// changes.
+// followARecoveryThatStands brings the log of the identity kept here up to
+// what its witnesses hold, from the witnessing pass, while this device is
+// stopped for a rotation made elsewhere: at once after a pass recorded one,
+// and otherwise at most every followAgainAfter. The finding that started it
+// lives only as long as the run, and the log is not sent while the device is
+// stopped (sendLogToWitnesses), so this is also what finishes a take-up that
+// stopped partway, after a restart too, what takes the log up once enough
+// witnesses hold the rotation, and what keeps a stopped device's copy of the
+// log true as whoever holds the keys goes on. What came of it is logged when
+// it changes.
 func (s *CoreServer) followARecoveryThatStands() {
 	if s.DataStore == nil || s.WatcherService == nil {
 		return
@@ -425,7 +488,7 @@ func (s *CoreServer) followARecoveryThatStands() {
 	if err != nil || identity == nil {
 		return
 	}
-	if _, stands := s.aRecoveryStandsOver(identity.AID); !stands {
+	if _, stopped := s.rotatedElsewhere(identity); !stopped {
 		return
 	}
 	s.witnessing.witnessMu.Lock()
@@ -449,10 +512,17 @@ func (s *CoreServer) followARecoveryThatStands() {
 // notSentWhileRotatedElsewhere says whether aid's log is not to be sent to its
 // witnesses: a recovery rotation stands over it, so what is kept here from
 // that place on is a branch the rotation replaced, and sending it would only
-// put that branch before witnesses that have not seen the rotation yet. An
-// organisation whose owners name its machine's key goes on as its own rule
-// says.
+// put that branch before witnesses that have not seen the rotation yet; or it
+// is the identity kept here, taken up from its witnesses and still stopped,
+// which has nothing of its own to send.
 func (s *CoreServer) notSentWhileRotatedElsewhere(aid string) bool {
-	_, stands := s.aRecoveryStandsOver(aid)
-	return stands && !s.theOwnersNameThisMachinesKey(aid)
+	if _, stands := s.aRecoveryStandsOver(aid); stands {
+		return true
+	}
+	identity, err := s.DataStore.GetIdentity()
+	if err != nil || identity == nil || identity.AID != aid {
+		return false
+	}
+	_, marked := s.theMarkStillHolds(identity)
+	return marked
 }

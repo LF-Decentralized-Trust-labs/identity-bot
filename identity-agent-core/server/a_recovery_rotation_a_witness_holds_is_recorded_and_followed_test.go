@@ -11,10 +11,12 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	keri "github.com/grapeid/keri-go"
 
 	"identity-agent-core/devicekind"
+	"identity-agent-core/drivers"
 	"identity-agent-core/drivers/signedlog"
 	"identity-agent-core/keyderivation"
 	"identity-agent-core/store"
@@ -108,6 +110,14 @@ func (w *witnessedOwnLog) witnessIsListed(t *testing.T) {
 	pointTheBootstrapPoolAt(t, w.peer.witnessKey, frontOf(t, w.peer).url)
 }
 
+// followsAgainNow makes the first copy's next pass read its witnesses for a
+// rotated log at once, as the wait between two reads passing would.
+func (w *witnessedOwnLog) followsAgainNow() {
+	w.s.witnessing.witnessMu.Lock()
+	w.s.witnessing.recoveryFollowedAt = time.Time{}
+	w.s.witnessing.witnessMu.Unlock()
+}
+
 // keptDigests is the digests of the identity's log as a copy keeps it.
 func (w *witnessedOwnLog) keptDigests(t *testing.T, s *CoreServer) []string {
 	t.Helper()
@@ -150,9 +160,10 @@ func aKeyNobodyHereHolds(t *testing.T) ([]byte, string) {
 // is signed by the key the log committed to, so by KERI it stands and the
 // interaction does not: no duplicity. The first copy, refused by the witness,
 // asks what it holds, keeps the finding as an alert of its own kind with both
-// events, reports it once, takes up the log its witnesses hold, with its own
-// interaction set aside and not deleted, and signs on from there with the key
-// now in force, which its seed makes too.
+// events, reports it once, and takes up the log its witnesses hold, with its
+// own interaction set aside and not deleted. It signs nothing as the identity
+// from then on, though its seed makes the new key too, and goes on following
+// the log as the copy that rotated extends it.
 func TestARotationARestoredCopyMadeIsRecordedAsARecoveryReportedOnceAndItsLogTakenUp(t *testing.T) {
 	w := aWitnessedOwnLog(t)
 	w.witnessIsListed(t)
@@ -214,22 +225,42 @@ func TestARotationARestoredCopyMadeIsRecordedAsARecoveryReportedOnceAndItsLogTak
 			id.PublicKey, id.KeyGeneration, theirID.PublicKey, theirID.KeyGeneration)
 	}
 
-	// It is reported once, however many passes follow, and the copy that
-	// rotated records and reports nothing.
-	for i := 0; i < 3; i++ {
-		w.s.witnessOwnLog()
+	// Taking the log up does not start this copy signing again: the rotation
+	// retired the keys it holds, and that its seed makes the new key too is
+	// what a copy left behind looks like. It says so, and stays so.
+	stopped := func(s *CoreServer) {
+		t.Helper()
+		if _, err := s.identitySigningSeed(); !errors.Is(err, errRotatedElsewhere) {
+			t.Fatalf("the copy signs as the identity after taking up a log somebody else rotated: %v", err)
+		}
+		if _, err := s.KeriDriver.Interact(w.aid, []interface{}{map[string]interface{}{"d": "ESignedAfterTheStop"}}); err == nil {
+			t.Fatal("the copy signed an event of the log after the stop")
+		}
+		if said := saidOfItsIdentity(t, s); said["rotated_elsewhere"] != digestOfKept(t, theirs.RawBytesB64) {
+			t.Fatalf("the identity is said to be rotated elsewhere by %v, not by the rotation", said["rotated_elsewhere"])
+		}
 	}
-	next := w.signs(t, w.s, "EAnchoredAfterTheRotation")
-	if next.SequenceNumber != 2 {
-		t.Fatalf("the first copy signed on at %d", next.SequenceNumber)
-	}
+	afterAPass(t, "the taking up is reported", func() bool { return w.reportedAs(w.s, "kel_recovered_log_taken_up") == 1 })
+	stopped(w.s)
+
+	// Whoever holds the keys goes on, and this copy follows their log.
+	next := w.signs(t, second, "EAnchoredAfterTheRotation")
+	w.witnessTakes(t, second, next)
+	w.followsAgainNow()
 	w.s.witnessOwnLog()
-	afterAPass(t, "the witness takes what the first copy signs after the rotation", func() bool {
-		got := w.witnessHolds()
-		return len(got) == 3 && got[2] == digestOfKept(t, next.RawBytesB64)
+	afterAPass(t, "the first copy follows the log on", func() bool {
+		kept := w.keptDigests(t, w.s)
+		return len(kept) == 3 && kept[2] == digestOfKept(t, next.RawBytesB64)
 	})
-	if n, took := w.reportedAs(w.s, "kel_recovery_rotation_found"), w.reportedAs(w.s, "kel_recovered_log_taken_up"); n != 1 || took != 1 {
-		t.Fatalf("the recovery was reported %d times and its taking up %d times", n, took)
+	stopped(w.s)
+
+	// It is reported once, the witness was sent nothing of this copy's, and
+	// the copy that rotated records and reports nothing.
+	if got := w.witnessHolds(); len(got) != 3 {
+		t.Fatalf("the witness holds %v", got)
+	}
+	if n := w.reportedAs(w.s, "kel_recovery_rotation_found"); n != 1 {
+		t.Fatalf("the recovery was reported %d times", n)
 	}
 	if got := w.recoveries(t, w.s); len(got) != 1 {
 		t.Fatalf("one recovery is kept as %d alerts", len(got))
@@ -237,8 +268,35 @@ func TestARotationARestoredCopyMadeIsRecordedAsARecoveryReportedOnceAndItsLogTak
 	if got, n := w.recoveries(t, second), w.reportedAs(second, "kel_recovery_rotation_found"); len(got) != 0 || n != 0 {
 		t.Fatalf("the copy that rotated recorded %d alerts and reported %d", len(got), n)
 	}
-	if said := saidOfItsIdentity(t, w.s); said["rotated_elsewhere"] != nil {
-		t.Fatalf("the identity is still said to be rotated elsewhere: %v", said["rotated_elsewhere"])
+	if _, err := second.identitySigningSeed(); err != nil {
+		t.Fatalf("the copy that rotated no longer signs: %v", err)
+	}
+
+	// Closing the alert, or starting again, does not start it signing.
+	if err := w.s.WatcherService.ResolveAlert(w.recoveries(t, w.s)[0].ID, "read"); err != nil {
+		t.Fatal(err)
+	}
+	stopped(w.s)
+	again := restartedOver(t, w.s)
+	again.engineSigns()
+	w.wired(t, again)
+	stopped(again)
+
+	// What ends the stop is an establishment event made on this device after
+	// the one taken up, which a recovery of the identity here makes: the mark
+	// names the newest one taken up from the witnesses, and holds while that
+	// is the log's newest, or is not in the log at all.
+	id, _ = again.DataStore.GetIdentity()
+	if id.RotatedElsewhere != digestOfKept(t, theirs.RawBytesB64) {
+		t.Fatalf("the identity is marked with %q, not the rotation taken up", id.RotatedElsewhere)
+	}
+	kept := w.keptDigests(t, again)
+	for marked, holds := range map[string]bool{kept[1]: true, "ENotInTheLogKeptHere": true, kept[0]: false, "": false} {
+		at := *id
+		at.RotatedElsewhere = marked
+		if _, got := again.theMarkStillHolds(&at); got != holds {
+			t.Fatalf("marked with %q, the stop holds: %v, want %v", marked, got, holds)
+		}
 	}
 }
 
@@ -291,9 +349,29 @@ func TestOnAPersonsDeviceARotationItsSeedDoesNotMakeIsRecordedNotTakenUpAndNothi
 		t.Fatalf("the witness holds %v", got)
 	}
 
+	// It is counted apart from the alerts that block a contact.
+	counted := func() (float64, float64) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		w.s.handleWatcherStatus(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		var status map[string]interface{}
+		if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		recoveries, _ := status["open_recoveries"].(float64)
+		alerts, _ := status["open_alerts"].(float64)
+		return recoveries, alerts
+	}
+	if recoveries, alerts := counted(); recoveries != 1 || alerts != 0 {
+		t.Fatalf("the status counts %v open recoveries and %v open alerts, want 1 and 0", recoveries, alerts)
+	}
+
 	// Reading the alert and closing it does not make the device sign again.
 	if err := w.s.WatcherService.ResolveAlert(w.recoveries(t, w.s)[0].ID, "read"); err != nil {
 		t.Fatal(err)
+	}
+	if recoveries, alerts := counted(); recoveries != 0 || alerts != 0 {
+		t.Fatalf("with the alert closed the status counts %v open recoveries and %v open alerts", recoveries, alerts)
 	}
 	stopped(w.s)
 	w.s.witnessOwnLog()
@@ -308,6 +386,15 @@ func TestOnAPersonsDeviceARotationItsSeedDoesNotMakeIsRecordedNotTakenUpAndNothi
 	again.engineSigns()
 	w.wired(t, again)
 	stopped(again)
+
+	// Nor does a record of the finding that can no longer be read: the stop
+	// does not depend on a read that fails.
+	if _, err := again.DataStore.(*store.SQLiteStore).DB().Exec(`UPDATE duplicity_alerts SET evidence_json = '{' WHERE aid = ?`, w.aid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := again.identitySigningSeed(); !errors.Is(err, errRotatedElsewhere) {
+		t.Fatalf("with the finding unreadable the device signs as the identity: %v", err)
+	}
 }
 
 // A device that is not a person's takes up whatever log its identity's keys
@@ -491,7 +578,20 @@ func TestARotationAWitnessHandsOverThatTheCommittedKeyDidNotSignRecordsNothingAn
 			if kept := w.keptDigests(t, w.s); len(kept) != 2 || kept[1] != digestOfKept(t, mine.RawBytesB64) {
 				t.Fatalf("a log one witness described was taken up: %v", kept)
 			}
+			// Nor is the log sent again while the device is stopped: the
+			// passes that follow, one of which asks the witness afresh after
+			// it would have sent, send the witness nothing for that place.
+			liar.mu.Lock()
+			sent := liar.refused
+			liar.mu.Unlock()
 			w.judgedAfresh(t, liar)
+			w.judgedAfresh(t, liar)
+			liar.mu.Lock()
+			sentNow := liar.refused
+			liar.mu.Unlock()
+			if sentNow != sent {
+				t.Fatalf("the stopped device sent its log %d more times", sentNow-sent)
+			}
 			if got, n := w.recoveries(t, w.s), w.reportedAs(w.s, "kel_recovery_rotation_found"); len(got) != 1 || n != 1 {
 				t.Fatalf("one recovery is kept as %d alerts and was reported %d times", len(got), n)
 			}
@@ -588,5 +688,120 @@ func TestAnOwnerLogAWitnessHoldsARecoveryRotationOfIsRecordedSoAndNotExtended(t 
 	}
 	if log := keptOwnerLog(t, s, owner); len(log) != 2 {
 		t.Fatalf("the kept log has %d events", len(log))
+	}
+
+	// The anchor this device signed is still waiting to be sent. With the
+	// witness up again, the next pass ends that job and sends nothing: the
+	// witness is not shown the event the rotation replaced.
+	w.askedWhileDown(t, 2)
+	w.down.Store(false)
+	dueNow(t, s, owner)
+	s.witnessOwnLog()
+	afterAPass(t, "the job of the log rotated elsewhere ends", func() bool { return !hasOwnerLogJob(s) })
+	if held := w.holds(t, owner); len(held) != 1 {
+		t.Fatalf("the witness was sent %d events of a log somebody else rotated", len(held)-1)
+	}
+}
+
+// An organisation's machine signs with a key its owners name, and its owners
+// rotate the organisation's log. A rotation of theirs that replaces an
+// interaction the machine signed stops the machine like any other while its
+// kept log does not hold it. What comes next is the owners' to say, by that
+// rotation: where it names a key this machine makes, the machine takes the
+// log up and signs on, unmarked; where it names another machine, this one
+// stops as its own rule says and takes nothing up.
+func TestAnOrganisationsMachineFollowsItsOwnersRotationThatReplacesWhatItSigned(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		namesItKey bool
+	}{
+		{"a rotation that names this machine's next key", true},
+		{"a rotation that names another machine", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			o := aFoundedOrganisation(t)
+			m := o.m.CoreServer
+			id, _ := m.DataStore.GetIdentity()
+			ws := watcher.NewService(watcher.NewSQLiteStore(m.DataStore.(*store.SQLiteStore).DB()))
+			var reported []string
+			ws.OnEvent = func(eventType string, _ map[string]interface{}) { reported = append(reported, eventType) }
+			m.WatcherService = ws
+
+			// The owners' rotation, after the newest event of the log.
+			root, _ := storedRootSeed(m.DataDir)
+			next, _ := ownKeyPathOf(id).SigningSeed(root, 1)
+			clear(root)
+			named := ed25519.NewKeyFromSeed(next)
+			if !c.namesItKey {
+				named = ed25519.NewKeyFromSeed([]byte("another machine's seed, 32 bytes"))
+			}
+			rotation := o.theOwnersRotationNaming(t, verkeyOf(named.Seed()), named, true)
+			theWitnessesAreAsked(t, m, func(string, []store.EventRecord) ([]map[string]interface{}, error) {
+				return []map[string]interface{}{rotation}, nil
+			})
+			rotationRaw, _ := base64.StdEncoding.DecodeString(rotation["raw_bytes_b64"].(string))
+			rotationSAID := digestOfKept(t, rotation["raw_bytes_b64"].(string))
+
+			// The machine signs an interaction at the place the rotation takes.
+			before, _ := m.DataStore.GetEvents(id.AID)
+			mineRaw, mineSig := interacts(t, m, "EAnchoredByTheMachine")
+			var prior [][]byte
+			for _, ev := range before {
+				raw, _ := base64.StdEncoding.DecodeString(ev.RawBytesB64)
+				message, err := drivers.SignedMessageAsSent(raw, ev.ControllerSignatures())
+				if err != nil {
+					t.Fatal(err)
+				}
+				prior = append(prior, message)
+			}
+			kept, err1 := drivers.SignedMessageAsSent(mineRaw, []string{mineSig})
+			rival, err2 := drivers.SignedMessageAsSent(rotationRaw, rotation["cesr_signatures"].([]string))
+			if err1 != nil || err2 != nil {
+				t.Fatal(err1, err2)
+			}
+
+			// A witness shows the rotation: it is a recovery, and the machine
+			// stops until its log holds it.
+			if !m.aWitnessHoldsARecovery(id.AID, &witnessedFork{place: len(before), prior: prior, kept: kept, rival: rival,
+				witness: "BAWitnessOfTheOrganisation", replaces: true}) {
+				t.Fatal("the owners' rotation was not recorded as a recovery")
+			}
+			if _, err := m.identitySigningSeed(); !errors.Is(err, errRotatedElsewhere) {
+				t.Fatalf("the machine signs on a branch its owners' rotation replaced: %v", err)
+			}
+
+			m.followARecoveryThatStands()
+			now, _ := m.DataStore.GetIdentity()
+			log, _ := m.DataStore.GetEvents(id.AID)
+			if now.RotatedElsewhere != "" {
+				t.Fatalf("an organisation's machine was marked as rotated elsewhere: %q", now.RotatedElsewhere)
+			}
+			if c.namesItKey {
+				if len(log) != len(before)+1 || digestOfKept(t, log[len(before)].RawBytesB64) != rotationSAID {
+					t.Fatalf("the owners' rotation was not taken up: %d events", len(log))
+				}
+				aside, _ := m.DataStore.SupersededEvents(id.AID)
+				if len(aside) != 1 {
+					t.Fatalf("%d events were set aside, want the machine's interaction", len(aside))
+				}
+				seed, err := m.identitySigningSeed()
+				if err != nil || verkeyOf(seed) != verkeyOf(named.Seed()) {
+					t.Fatalf("the machine does not sign on with the key its owners named: %v", err)
+				}
+				if now.NoLongerListed != "" {
+					t.Fatalf("the machine was marked as no longer listed: %q", now.NoLongerListed)
+				}
+				return
+			}
+			if now.NoLongerListed != rotationSAID {
+				t.Fatalf("the machine is marked no longer listed by %q, not by the owners' rotation", now.NoLongerListed)
+			}
+			if _, err := m.identitySigningSeed(); !errors.Is(err, errKeyElsewhere) {
+				t.Fatalf("the machine its owners replaced still signs: %v", err)
+			}
+			if len(log) != len(before)+1 || digestOfKept(t, log[len(before)].RawBytesB64) == rotationSAID {
+				t.Fatalf("a machine its owners replaced took their log up: %d events", len(log))
+			}
+		})
 	}
 }

@@ -64,11 +64,15 @@ func TestARecoveryRotationAnotherHoldsReplacesTheKeptInteractions(t *testing.T) 
 	if found := heldAt(t, recovered, base.Fork().Interact("one"), 1); found != drivers.TakenRetired {
 		t.Errorf("an interaction the kept log's recovery replaces: %v, want retired", found)
 	}
-	// A rotation the identity's next key did not sign replaces nothing.
-	stranger := signedlog.Incept(t, signedlog.NewKeys(t, 4)).Rotate()
+	// A rotation of this identity that its next key did not sign, but a key
+	// the log never committed to, replaces nothing.
+	forged := base.Fork().RotateTo(signedlog.NewKeys(t, 2))
 	log, _ := keri.ValidateSignedKEL(base.Fork().Interact("one").Messages())
-	ev, _ := keri.ParseEvent(stranger.Raws[1])
-	if found, err := drivers.JudgeHeldAtTakenPlace(log, base.Fork().Interact("one").Messages(), ev, stranger.Messages()[1]); found != drivers.TakenUnverified || err == nil {
-		t.Errorf("a rotation the identity's key did not sign: %v %v, want unverified", found, err)
+	ev, _ := keri.ParseEvent(forged.Raws[1])
+	if ev.Identifier != base.AID {
+		t.Fatalf("the forged rotation is %s's, not the identity's", ev.Identifier)
+	}
+	if found, err := drivers.JudgeHeldAtTakenPlace(log, base.Fork().Interact("one").Messages(), ev, forged.Messages()[1]); found != drivers.TakenUnverified || err == nil {
+		t.Errorf("a rotation the identity's next key did not sign: %v %v, want unverified", found, err)
 	}
 }
