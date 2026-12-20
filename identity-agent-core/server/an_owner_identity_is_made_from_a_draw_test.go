@@ -132,7 +132,7 @@ func TestAnOwnerIdentityNoWitnessHoldsIsNotKept(t *testing.T) {
 	t.Cleanup(refusing.Close)
 	pool := []witness.BootstrapWitness{real[0]}
 	pool[0].URL = refusing.URL
-	witness.BootstrapWitnesses = func() []witness.BootstrapWitness { return pool }
+	usesTheBootstrapPool(t, func() []witness.BootstrapWitness { return pool })
 	priorWait := ownerIdentityReceiptWait
 	ownerIdentityReceiptWait = 2 * time.Second
 	t.Cleanup(func() { ownerIdentityReceiptWait = priorWait })

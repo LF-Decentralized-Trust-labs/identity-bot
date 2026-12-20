@@ -201,7 +201,7 @@ func TestAFoundingIsRefusedWhileARestoreIsUnderWay(t *testing.T) {
 	aMachineThatMayFound(t)
 	pool := witness.BootstrapPool()
 	m := aFoundingMachine(t)
-	witness.BootstrapWitnesses = func() []witness.BootstrapWitness { return pool }
+	usesTheBootstrapPool(t, func() []witness.BootstrapWitness { return pool })
 	aRestoreUnderWayOn(t, m)
 
 	noFoundingIsBegunOn(t, m, "a-code", "This machine is waiting for a restore")
@@ -216,7 +216,7 @@ func TestAFoundingIsRefusedOnARestartedMachineBeingRestored(t *testing.T) {
 	aMachineThatMayFound(t)
 	pool := witness.BootstrapPool()
 	m := aFoundingMachine(t)
-	witness.BootstrapWitnesses = func() []witness.BootstrapWitness { return pool }
+	usesTheBootstrapPool(t, func() []witness.BootstrapWitness { return pool })
 	aRestoreUnderWayOn(t, m)
 
 	m.restart(t)
