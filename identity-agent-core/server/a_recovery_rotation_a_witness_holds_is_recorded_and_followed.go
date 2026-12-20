@@ -524,7 +524,7 @@ func (s *CoreServer) followARecoveryThatStands() {
 		return
 	}
 	s.witnessing.witnessMu.Lock()
-	last, now := s.witnessing.recoveryFollowedAt, witnessClock()
+	last, now := s.witnessing.recoveryFollowedAt, witnessNow()
 	if !last.IsZero() && now.Sub(last) < followAgainAfter {
 		s.witnessing.witnessMu.Unlock()
 		return
