@@ -45,7 +45,7 @@ const stageFirst = "rot1"
 // digestsFor is a classical next key's digest, then its post-quantum partner
 // when the owner's device made one.
 func digestsFor(nextKey, postQuantumDigest string) ([]string, error) {
-	d, err := keri.NextDigest(nextKey)
+	d, err := iacrypto.NextKeyDigest(nextKey)
 	if err != nil {
 		return nil, fmt.Errorf("a next key to commit to: %w", err)
 	}

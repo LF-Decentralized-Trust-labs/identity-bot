@@ -1216,7 +1216,7 @@ func aRotationAfter(t *testing.T, o *anOrganisation, prior anEvent, keys []strin
 	ev := parsedEvent(t, prior.RawB64)
 	var seals []json.RawMessage
 	for _, owner := range []string{o.a.OwnerAID, deviceC} {
-		seal, err := ownerAnchorSeal(owner)
+		seal, err := drivers.OwnerSeal(owner)
 		if err != nil {
 			t.Fatal(err)
 		}

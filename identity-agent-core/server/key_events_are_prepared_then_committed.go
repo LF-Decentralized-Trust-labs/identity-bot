@@ -252,7 +252,7 @@ func (s *CoreServer) foundingRequest(w http.ResponseWriter, req prepareEventRequ
 		return pr, false
 	}
 	if req.OwnerAID != "" {
-		seal, err := keriengine.OwnerSeal(req.OwnerAID)
+		seal, err := drivers.OwnerSeal(req.OwnerAID)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "Invalid owner", err.Error())
 			return pr, false
@@ -461,7 +461,7 @@ func (s *CoreServer) theOwnerSealsInForce(aid string) ([]interface{}, error) {
 	}
 	seals := make([]interface{}, 0, len(owners))
 	for _, o := range owners {
-		seal, err := ownerAnchorSeal(o)
+		seal, err := drivers.OwnerSeal(o)
 		if err != nil {
 			return nil, err
 		}

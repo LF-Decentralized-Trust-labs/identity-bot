@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:ed25519_edwards/ed25519_edwards.dart' as ed;
 import 'package:http/http.dart' as http;
 import '../crypto/bip39.dart';
+import '../crypto/event_seal.dart';
 import '../crypto/keys.dart';
 import 'key_math.dart';
 import 'keri_service.dart';
@@ -794,9 +795,7 @@ class LocalCoreKeriService extends KeriService {
           generation: state.generation,
           afterSn: state.tip.sn,
           afterDigest: state.tip.digest,
-          anchors: [
-            {'i': credential.said, 's': '0', 'd': credential.said}
-          ],
+          anchors: [eventSeal(credential.said, '0', credential.said)],
           witnessedBy: state.witnesses);
 
       final recorded = await _client.post(
