@@ -822,7 +822,7 @@ func TestTheScreenReleasesAScannerWithNoFoundingUnderWay(t *testing.T) {
 	cancelHere := func(m *foundingMachine, local bool) int {
 		req := httptest.NewRequest(http.MethodPost, "/api/pairing/cancel-on-this-computer", nil)
 		if local {
-			req.RemoteAddr = "127.0.0.1:5050"
+			req.RemoteAddr = "127.0.0.1:54321"
 			req.Header.Set(LocalOwnerSecretHeader, testOwnerSecret)
 		} else {
 			req.RemoteAddr = "203.0.113.9:4444"

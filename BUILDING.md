@@ -121,7 +121,7 @@ the listed checksum itself.
 ```bash
 cd identity-agent-core
 go run .                 # or run a binary built above
-curl http://127.0.0.1:5050/api/health
+curl http://127.0.0.1:$(cat data/.port)/api/health   # the port it took (5050 if that was free)
 ```
 
 The core reads its configuration from the environment:
@@ -224,9 +224,10 @@ dependencies:
 
 The places to start:
 
-- `config/agent_config.dart` — where the core is. On desktop it is
-  `http://127.0.0.1:5050`; build with `--dart-define=CORE_URL=...` to point
-  elsewhere.
+- `config/agent_config.dart` — where the core is. On desktop it is on
+  `127.0.0.1` at the port the core wrote to the `.port` file in its data
+  directory (5050 until that file appears); build with
+  `--dart-define=CORE_URL=...` to point elsewhere.
 - `services/core_service.dart` — `CoreService`, the client for the core's API.
 - `services/backend_process_service.dart` — starts and watches the core on a
   desktop. It looks for the binary in `backend/` beside the app's executable, or
