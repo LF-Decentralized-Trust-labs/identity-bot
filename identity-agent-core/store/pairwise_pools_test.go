@@ -67,7 +67,7 @@ func TestAnUnknownPoolDoesNotSilentlyShareTheContactsRange(t *testing.T) {
 // that holds one key at a fixed place allocates nothing, and its place is
 // checked against its base by TestAOnePlacePoolHandsOutNoIndex.
 func TestAPoolIsAllocatedFromTheBaseItIsReadFrom(t *testing.T) {
-	for _, pool := range []string{"delegated-identity", "post-quantum-prerotation"} {
+	for _, pool := range []string{"delegated-identity"} {
 		base, err := PoolBase(pool)
 		if err != nil {
 			t.Fatalf("%s has no base: %v", pool, err)

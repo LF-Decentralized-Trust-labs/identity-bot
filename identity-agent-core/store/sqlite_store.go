@@ -1946,6 +1946,9 @@ func (s *SQLiteStore) AllocateNextRelationshipIndex(namespace string) (int, erro
 		return 0, err
 	}
 
+	if err := withinItsRange(namespace, nextIdx); err != nil {
+		return 0, err
+	}
 	// allocate current, bump
 	_, err = tx.Exec(`UPDATE relationship_counters SET next_index = next_index + 1 WHERE namespace = ?`, namespace)
 	if err != nil {
@@ -2203,8 +2206,14 @@ var earlierPools = map[string]bool{
 // Nothing allocates from such a pool, since the first index allocated would
 // be that place and derive the same key a second time; its key is reached
 // only through ThePlaceOf.
+//
+// The post-quantum pool is one too: its base is the fixed branch an
+// identity's own post-quantum next keys are made at (ownkeys.PostQuantumBranch),
+// and the branch after it holds the messaging keys, so an index handed out
+// from it would derive a key already in use.
 var onePlacePools = map[string]bool{
-	"record": true,
+	"record":                   true,
+	"post-quantum-prerotation": true,
 }
 
 // ThePlaceOf is the one place in a pool that holds one key (onePlacePools).
@@ -2229,6 +2238,47 @@ func allocatable(namespace string) error {
 	_, err := PoolBase(namespace)
 	return err
 }
+
+// theEndOf is the first index past a pool's range: the base of the pool
+// above it, or, for the highest pool, its base plus the width every other
+// pool has.
+func theEndOf(namespace string) (int, error) {
+	base, err := PoolBase(namespace)
+	if err != nil {
+		return 0, err
+	}
+	end := 0
+	for _, other := range poolBases {
+		if other > base && (end == 0 || other < end) {
+			end = other
+		}
+	}
+	if end == 0 {
+		end = base + poolWidth
+	}
+	return end, nil
+}
+
+// poolWidth is how many indexes a pool has, the distance between two bases
+// next to each other in poolBases.
+const poolWidth = 1000000
+
+// withinItsRange refuses an index a pool would hand out past its range, where
+// it would be the first index of the pool above it and derive that pool's key.
+func withinItsRange(namespace string, idx int) error {
+	end, err := theEndOf(namespace)
+	if err != nil {
+		return err
+	}
+	if idx >= end {
+		return fmt.Errorf("%w: %q has handed out every index below %d", ErrPoolIsFull, namespace, end)
+	}
+	return nil
+}
+
+// ErrPoolIsFull is that a pool has handed out every index in its range. It
+// hands out no more, rather than one in the range of the pool above it.
+var ErrPoolIsFull = errors.New("this pool has handed out every index in its range")
 
 // ErrOnePlacePool is that a pool holding one key at a fixed place was asked
 // for an index: any index it handed out would derive a key already in use.
