@@ -373,8 +373,9 @@ func theOwnersKeyForTheRotation(raw, root []byte, identity, owner string, events
 }
 
 // restoreOutcomeAsk is how often a device that approved a restore asks what
-// became of it, while it follows the restore by itself.
-var restoreOutcomeAsk = 2 * time.Second
+// became of it, while it follows the restore by itself. A test shortens it
+// (setFor) so it need not wait.
+var restoreOutcomeAsk = waitOf(2 * time.Second)
 
 // followTheRestoreToItsRotation asks what became of a restore this device
 // approved until the machine holds its recovery rotation for the owner's
@@ -387,7 +388,7 @@ func (s *CoreServer) followTheRestoreToItsRotation(ctx context.Context, approved
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(restoreOutcomeAsk):
+		case <-time.After(restoreOutcomeAsk.get()):
 		}
 		state, _, err := askWhatBecameOfIt(approved)
 		if err != nil {

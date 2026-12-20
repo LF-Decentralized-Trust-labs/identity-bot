@@ -751,7 +751,7 @@ func (s *CoreServer) carryOnWithTheCheck(run *restoreRun, approval *restoreAppro
 			run.code = "witnesses_unreachable"
 			run.mu.Unlock()
 			select {
-			case <-time.After(restoreWitnessRetry):
+			case <-time.After(restoreWitnessRetry.get()):
 			case <-s.backgroundContext().Done():
 				// The server is stopping: the check wrote nothing durable,
 				// and is asked again from the start.
@@ -769,8 +769,8 @@ func (s *CoreServer) carryOnWithTheCheck(run *restoreRun, approval *restoreAppro
 }
 
 // restoreWitnessRetry is how long a check waits before asking the witnesses
-// again. A variable so a test need not wait.
-var restoreWitnessRetry = 30 * time.Second
+// again. A test shortens it (setFor) so it need not wait.
+var restoreWitnessRetry = waitOf(30 * time.Second)
 
 // archiveRefusal names, in the contract's codes, what the one check of an
 // archive's signature by its identity refused it with (backup.ReadSigned,

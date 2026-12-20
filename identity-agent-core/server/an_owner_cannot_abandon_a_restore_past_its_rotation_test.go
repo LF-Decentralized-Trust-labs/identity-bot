@@ -20,9 +20,7 @@ import (
 func TestAnOwnerCannotAbandonARestoreOnceItsRotationIsPublished(t *testing.T) {
 	w := aCheckOfABackup(t)
 	w.founded.srv.Close()
-	prev := restoreReceiptsWait
-	restoreReceiptsWait = 20 * time.Second
-	t.Cleanup(func() { restoreReceiptsWait = prev })
+	setFor(t, restoreReceiptsWait, 20*time.Second)
 	svc := w.fresh.recoveryService()
 	real := svc.RotationReceipted
 	var receipted atomic.Bool

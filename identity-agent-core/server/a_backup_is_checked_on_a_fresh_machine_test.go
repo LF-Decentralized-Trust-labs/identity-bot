@@ -129,12 +129,8 @@ func (w *aCheckWorld) onto(t *testing.T, fresh *CoreServer) *aCheckWorld {
 		stub[i] = stubBoxMeasurement
 	}
 	w.owner.MinimumTCB = map[string]secureenclave.ReportedTCB{hex.EncodeToString(stub): {}}
-	prev := restoreWitnessRetry
-	restoreWitnessRetry = 50 * time.Millisecond
-	t.Cleanup(func() { restoreWitnessRetry = prev })
-	prevAsk := restoreOutcomeAsk
-	restoreOutcomeAsk = 20 * time.Millisecond
-	t.Cleanup(func() { restoreOutcomeAsk = prevAsk })
+	setFor(t, restoreWitnessRetry, 50*time.Millisecond)
+	setFor(t, restoreOutcomeAsk, 20*time.Millisecond)
 	return w
 }
 

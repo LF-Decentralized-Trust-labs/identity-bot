@@ -134,7 +134,7 @@ func TestARestoresCeremonyIsNotOpenedOnAnOpeningOutsideItsBound(t *testing.T) {
 	}
 	for name, o := range map[string]*aRestoreOpening{
 		"an opening that has expired":         expiringAt(time.Now().Add(-time.Minute)),
-		"an opening that counts for two days": expiringAt(time.Now().Add(2 * restoreReceiptsWait)),
+		"an opening that counts for two days": expiringAt(time.Now().Add(2 * restoreReceiptsWait.get())),
 	} {
 		st, out := callRestore(t, w.fresh.buildRouter(), httptest.NewRequest("POST", "/api/restore/exchanges/"+id+"/rotation-signature",
 			strings.NewReader(jsonOf(map[string]any{"opening": o}))))
@@ -144,7 +144,7 @@ func TestARestoresCeremonyIsNotOpenedOnAnOpeningOutsideItsBound(t *testing.T) {
 	}
 	// Within its bound, the same owner's opening opens the ceremony.
 	st, out := callRestore(t, w.fresh.buildRouter(), httptest.NewRequest("POST", "/api/restore/exchanges/"+id+"/rotation-signature",
-		strings.NewReader(jsonOf(map[string]any{"opening": expiringAt(time.Now().Add(restoreReceiptsWait))}))))
+		strings.NewReader(jsonOf(map[string]any{"opening": expiringAt(time.Now().Add(restoreReceiptsWait.get()))}))))
 	if st != http.StatusOK {
 		t.Fatalf("the approving owner's opening within its bound did not open the ceremony: %d %v", st, out)
 	}

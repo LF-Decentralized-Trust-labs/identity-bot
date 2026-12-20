@@ -129,9 +129,7 @@ func TestARefusedRestoreLeavesTheMachineAsItBegan(t *testing.T) {
 			}},
 		{name: "the receipts never come", code: "witnesses_unreachable",
 			rig: func(t *testing.T, w *aCheckWorld, svc *recovery.Service, guarded func()) {
-				prev := restoreReceiptsWait
-				restoreReceiptsWait = 300 * time.Millisecond
-				t.Cleanup(func() { restoreReceiptsWait = prev })
+				setFor(t, restoreReceiptsWait, 300*time.Millisecond)
 				svc.RotationReceipted = func(string) (bool, string, error) {
 					guarded()
 					return false, "the witness has not receipted the rotation", nil

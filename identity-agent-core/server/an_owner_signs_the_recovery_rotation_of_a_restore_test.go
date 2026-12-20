@@ -127,7 +127,7 @@ func TestARestoreWaitsForItsOwnerAndGoesLiveOnceTheOwnerSigns(t *testing.T) {
 		t.Fatalf("the held event is not the recovery rotation: %+v %v", ev, err)
 	}
 	// It stays held, however long the witnesses are asked.
-	time.Sleep(4 * restoreWitnessRetry)
+	time.Sleep(4 * restoreWitnessRetry.get())
 	if state, code := w.status(t, id); state != restoreStateAwaitingOwners || code != "" {
 		t.Fatalf("the restore is %s (%s) with no owner signature", state, code)
 	}
@@ -336,9 +336,7 @@ func TestAnApprovalNamingAKeyTheOwnerDidNotCommitToRestoresNothing(t *testing.T)
 // refused, and the machine is left as it began.
 func TestARestoreItsOwnerNeverSignsEndsRefused(t *testing.T) {
 	w := aCheckOfABackup(t)
-	prev := restoreReceiptsWait
-	restoreReceiptsWait = 500 * time.Millisecond
-	t.Cleanup(func() { restoreReceiptsWait = prev })
+	setFor(t, restoreReceiptsWait, 500*time.Millisecond)
 	id := w.aRestoreAwaitingItsOwner(t)
 	eventually(t, "the restore ends", func() bool {
 		state, _ := w.status(t, id)
