@@ -60,6 +60,16 @@ type witnessState struct {
 	// judgedOtherwise is, by key log and witness, the finding of a witness
 	// holding another event last judged (judgeWhatWitnessesHoldOtherwise).
 	judgedOtherwise map[string]judgedOtherwise
+	// recoveryFollowedAt is when a pass last tried to take up the witnessed
+	// log of an identity rotated elsewhere, and recoveryNotFollowed what
+	// came of it, "" where it was taken up (followARecoveryThatStands).
+	recoveryFollowedAt  time.Time
+	recoveryNotFollowed string
+	// takingUp makes taking up a recovered log one pass at a time.
+	takingUp sync.Mutex
+	// recoveringHere counts the recoveries of the identity under way on this
+	// device (recoversTheIdentityHere).
+	recoveringHere atomic.Int32
 }
 
 // ownerLogHooks are points of an owner log's pass a test is called at. Each
@@ -195,6 +205,12 @@ func (s *CoreServer) witnessOwnerLog(owner string, witnesses []string, toad int)
 // event where this device's would go.
 func (s *CoreServer) passOwnerLog(ctx context.Context, job witnessJob) {
 	if s.ownerLogIsDuplicitous(job.owner) {
+		s.dropOwnerLogJob(job.owner)
+		return
+	}
+	// So does the job of a log a recovery rotation stands over: this device
+	// does not extend it, and what it kept from that place on is not sent.
+	if _, stands := s.aRecoveryStandsOver(job.owner); stands {
 		s.dropOwnerLogJob(job.owner)
 		return
 	}
@@ -457,17 +473,28 @@ func (s *CoreServer) keepWitnessing(running context.Context, stop <-chan struct{
 		// last, after everything the pass sends and after the check above,
 		// with a time of its own, so a slow witness delays none of them.
 		s.judgeLogsSent(running, done)
+		// A recovery rotation a witness showed of the identity kept here
+		// (found just now, or in an earlier run) is followed: its witnessed
+		// log is taken up once the witnesses hold it to their threshold.
+		s.followARecoveryThatStands()
 	}
 }
 
 // sendLogToWitnesses reads an identity's key log and brings its witnesses up to
 // date with it, as one step under sendMu: what was read is what is sent, and
 // nothing that must know no send is in flight can overlap it. It returns the
-// log it sent and whether the witnesses hold it.
+// log it sent and whether the witnesses hold it. A log a recovery rotation
+// stands over is read and not sent (notSentWhileRotatedElsewhere).
 func (s *CoreServer) sendLogToWitnesses(ctx context.Context, aid string, witnesses []string, toad int) ([]witness.SignedEvent, bool) {
 	s.witnessing.sendMu.Lock()
 	defer s.witnessing.sendMu.Unlock()
 	events := s.signedEventsOf(aid)
+	if s.notSentWhileRotatedElsewhere(aid) {
+		// Somebody who holds the identity's next keys rotated it, and the
+		// log kept here does not hold that rotation: what is kept from that
+		// place on is not sent to anybody.
+		return events, false
+	}
 	return events, s.WitnessService.BringUpToDate(ctx, aid, events, witnesses, toad)
 }
 

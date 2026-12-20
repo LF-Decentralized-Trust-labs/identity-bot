@@ -26,14 +26,19 @@ import (
 // It may also hold nothing of the kind. So nothing is concluded from the
 // refusal, or from the digest in the witness's tip. The witness is asked for
 // the event it holds at that place, and the one rule for two events at one
-// place (drivers.JudgeAtTakenPlace) judges it against the kept log:
+// place, asked both ways (drivers.JudgeHeldAtTakenPlace), judges it against
+// the kept log:
 //
 //   - an event that does not verify against the key state before its place
 //     is evidence of nothing about the identity: anybody can write bytes;
 //   - an event the kept log's own recovery rotation replaces is one history
 //     and its repair;
-//   - an event validly signed under that key state, which is neither, is a
-//     second event at the place: a fork, proven by the two events.
+//   - a recovery rotation that replaces what the kept log holds from that
+//     place on is the same the other way round: no duplicity, and the sign
+//     that whoever holds the identity's next keys rotated the log
+//     (a_recovery_rotation_a_witness_holds_is_recorded_and_followed.go);
+//   - an event validly signed under that key state, which is none of these,
+//     is a second event at the place: a fork, proven by the two events.
 //
 // This is the judgement of an owner identity's log (ownerLogHeldOtherwise)
 // and of every other key log the witnessing worker sends
@@ -55,6 +60,11 @@ type witnessedFork struct {
 	// message at the place, and rival is the witness's.
 	prior       [][]byte
 	kept, rival []byte
+	// witness is the key of the witness that handed the rival over.
+	witness string
+	// replaces says the rival is a recovery rotation that replaces what the
+	// kept log holds from the place on (drivers.TakenReplaces): not a fork.
+	replaces bool
 }
 
 // forkWalk bounds a search for a fork (forkHeldByWitnesses).
@@ -69,13 +79,17 @@ type forkWalk struct {
 
 // forkHeldByWitnesses asks the designated witnesses for the event each holds
 // at place at of aid's kept log, and at the places below it while what they
-// hold there differs from the kept log, and returns the first fork found:
-// a witness's event at a place the kept log holds another, validly signed
-// under the key state before it and not replaced by the kept log's own
-// recovery rotation. A witness event that does not follow the kept log at
-// its place left it earlier, so the place before is asked about too, down to
-// the first event after the inception. Each witness is asked for each place
-// with a time of its own. It returns nil where no fork is proven.
+// hold there differs from the kept log, and returns the first found of: a
+// fork, a witness's event at a place the kept log holds another, validly
+// signed under the key state before it and not replaced by the kept log's own
+// recovery rotation; or a recovery rotation a witness holds that replaces
+// what the kept log holds from that place on (replaces is set). At one place
+// a fork is returned before a recovery, whichever witness holds which. A
+// witness event that does not follow the kept log at its place left it
+// earlier, so the place before is asked about too, down to the first event
+// after the inception. Each witness is asked by itself, for each place with
+// a time of its own, so what is found names the witness that handed it over.
+// It returns nil where neither is proven.
 //
 // A bounded search (walk.most above 0) also ends at a place where what a
 // witness holds names the kept log's event below it as the one it follows
@@ -108,30 +122,42 @@ func (s *CoreServer) forkHeldByWitnesses(walk forkWalk, aid string, designated [
 		ours := verified.StateAt(uint64(place))
 		below := verified.StateAt(uint64(place - 1))
 		differs, partsHere := false, false
-		handed := s.WitnessService.EventsHeldAt(walk.ctx, aid, place, designated)
-		if walk.most > 0 && walk.ctx.Err() != nil {
-			return nil, place, nil // cut short while asking: this place is asked about again
+		var recovery *witnessedFork
+		for _, witnessKey := range designated {
+			handed := s.WitnessService.EventsHeldAt(walk.ctx, aid, place, []string{witnessKey})
+			if walk.most > 0 && walk.ctx.Err() != nil {
+				return nil, place, nil // cut short while asking: this place is asked about again
+			}
+			for _, held := range handed {
+				raw, err := base64.StdEncoding.DecodeString(held.RawBytesB64)
+				if err != nil {
+					continue
+				}
+				message, err := drivers.SignedMessageAsSent(raw, store.ControllerSignaturesOf(held.Signatures, held.CesrSignature))
+				if err != nil {
+					continue
+				}
+				ev, err := keri.ParseEvent(message)
+				if err != nil || ev.Identifier != aid || ev.SN != uint64(place) || (ours != nil && ours.Digest() == ev.SAID) {
+					continue
+				}
+				differs = true
+				switch found, _ := drivers.JudgeHeldAtTakenPlace(verified, messages, ev, message); found {
+				case drivers.TakenFork:
+					return &witnessedFork{place: place, prior: messages[:place], kept: messages[place], rival: message, witness: witnessKey}, 0, nil
+				case drivers.TakenReplaces:
+					if recovery == nil {
+						recovery = &witnessedFork{place: place, prior: messages[:place], kept: messages[place], rival: message,
+							witness: witnessKey, replaces: true}
+					}
+				}
+				if below != nil && ev.PriorSAID == below.Digest() {
+					partsHere = true
+				}
+			}
 		}
-		for _, held := range handed {
-			raw, err := base64.StdEncoding.DecodeString(held.RawBytesB64)
-			if err != nil {
-				continue
-			}
-			message, err := drivers.SignedMessageAsSent(raw, store.ControllerSignaturesOf(held.Signatures, held.CesrSignature))
-			if err != nil {
-				continue
-			}
-			ev, err := keri.ParseEvent(message)
-			if err != nil || ev.Identifier != aid || ev.SN != uint64(place) || (ours != nil && ours.Digest() == ev.SAID) {
-				continue
-			}
-			differs = true
-			if found, _ := drivers.JudgeAtTakenPlace(verified, messages, ev, message); found == drivers.TakenFork {
-				return &witnessedFork{place: place, prior: messages[:place], kept: messages[place], rival: message}, 0, nil
-			}
-			if below != nil && ev.PriorSAID == below.Digest() {
-				partsHere = true
-			}
+		if recovery != nil {
+			return recovery, 0, nil
 		}
 		if !differs || (walk.most > 0 && partsHere) {
 			break
@@ -145,7 +171,9 @@ func (s *CoreServer) forkHeldByWitnesses(walk forkWalk, aid string, designated [
 // its places (witness.Service.HeldOtherwiseBy), and has a proven fork kept as
 // an open duplicity alert with the two signed events
 // (watcher.Service.RecordProvenFork), where it is stored, shown and can be
-// verified again by anyone. Each witness is asked by itself, so what one
+// verified again by anyone. A recovery rotation the witness holds that
+// replaces events kept here is kept as an alert of its own kind and acted on
+// (aWitnessHoldsARecovery). Each witness is asked by itself, so what one
 // hands over is never taken for another's.
 //
 // What a witness can cost is bounded. A finding judged to its end is not
@@ -185,6 +213,10 @@ func (s *CoreServer) judgeWhatWitnessesHoldOtherwise(ctx context.Context, aid st
 			s.judged(found, false, next)
 			continue
 		}
+		if fork.replaces {
+			s.judged(found, s.aWitnessHoldsARecovery(aid, fork), 0)
+			continue
+		}
 		if ev, err := keri.ParseEvent(fork.kept); err != nil || ev.Ilk == "drt" {
 			log.Printf("[witness] %s holds another validly signed event at sequence number %d of %s, where a delegated rotation is kept: not judged without the delegator's log",
 				held.Witness, fork.place, aid)
@@ -194,9 +226,10 @@ func (s *CoreServer) judgeWhatWitnessesHoldOtherwise(ctx context.Context, aid st
 		fresh, err := s.WatcherService.RecordProvenFork(aid, fork.prior, fork.kept, fork.rival, held.Witness)
 		switch {
 		case errors.Is(err, watcher.ErrNotProvenFork):
-			// Validly signed, and not a fork by the whole rule: a recovery
-			// rotation the witness holds replaces the event kept here.
-			log.Printf("[witness] %s holds a validly signed event at sequence number %d of %s that is not a fork of the log kept here: %v",
+			// Validly signed, and not a fork the two events prove by
+			// themselves: a rotation the witness holds where the log kept
+			// here goes on to an establishment event of its own.
+			log.Printf("[witness] %s holds a validly signed event at sequence number %d of %s that the two events alone do not prove a fork of the log kept here: %v",
 				held.Witness, fork.place, aid, err)
 		case err != nil:
 			log.Printf("[witness] the fork %s holds at sequence number %d of %s could not be recorded, and is judged again: %v",

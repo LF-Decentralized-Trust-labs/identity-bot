@@ -102,6 +102,17 @@ class IdentityResponse {
   /// one no longer signs as the organisation.
   bool get isNoLongerListed => (noLongerListed ?? '').isNotEmpty;
 
+  /// The digest of a rotation of this identity that this device did not make:
+  /// somebody else holds its next keys. While set, this device signs nothing
+  /// as the identity, also after it has taken that rotation into its own key
+  /// history; it is cleared once the identity is recovered on this device.
+  /// Null otherwise.
+  final String? rotatedElsewhere;
+
+  /// This identity was rotated from somewhere else, and this device signs
+  /// nothing as it for now.
+  bool get isRotatedElsewhere => (rotatedElsewhere ?? '').isNotEmpty;
+
   IdentityResponse({
     required this.initialized,
     this.aid,
@@ -110,6 +121,7 @@ class IdentityResponse {
     this.created,
     this.eventCount,
     this.noLongerListed,
+    this.rotatedElsewhere,
   });
 
   factory IdentityResponse.fromJson(Map<String, dynamic> json) {
@@ -121,6 +133,7 @@ class IdentityResponse {
       created: json['created'],
       eventCount: json['event_count'],
       noLongerListed: json['no_longer_listed'] as String?,
+      rotatedElsewhere: json['rotated_elsewhere'] as String?,
     );
   }
 }

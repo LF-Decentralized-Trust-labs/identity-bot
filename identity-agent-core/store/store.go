@@ -122,6 +122,13 @@ type IdentityState struct {
 	// SaveIdentity leaves it as it is, except that a record handed over
 	// carries none, and SetNoLongerListed does not mark one.
 	NoLongerListed string `json:"no_longer_listed,omitempty"`
+	// RotatedElsewhere is the digest of the newest establishment event this
+	// device took up from the identity's witnesses after somebody else
+	// rotated its key log (ADR-016). While the kept log's newest establishment
+	// event is that one, or the kept log does not hold it yet, the device
+	// signs nothing as the identity. Only SetRotatedElsewhere writes it; a
+	// save of the record leaves it as it is.
+	RotatedElsewhere string `json:"rotated_elsewhere,omitempty"`
 
 	// FoundingSalt is the salt every key of an identity founded by an
 	// exchange is derived through (ADR-087 Amendment 1 item 4), or empty for
@@ -882,6 +889,10 @@ type Store interface {
 	// identity aid; an empty said clears it. An identity handed over is not
 	// marked: ErrHandedOverIsNotMarked.
 	SetNoLongerListed(aid, said string) error
+	// SetRotatedElsewhere records said, the digest of the newest
+	// establishment event taken up from the identity's witnesses after
+	// somebody else rotated its key log, on the identity aid.
+	SetRotatedElsewhere(aid, said string) error
 	// RecordFirstIdentity writes the first identity record, behind proof that
 	// this device's root seed makes the identity's key
 	// (the_first_identity_record_needs_proof.go). What the record says of the
@@ -1264,6 +1275,7 @@ func (s *FileStore) SaveIdentity(state IdentityState) error {
 	// As the SQLite store does, a save leaves the mark SetNoLongerListed
 	// keeps as it is, except on a record handed over, which carries none.
 	state.NoLongerListed = held.NoLongerListed
+	state.RotatedElsewhere = held.RotatedElsewhere
 	if state.HandedOver {
 		state.NoLongerListed = ""
 	}
@@ -1285,6 +1297,21 @@ func (s *FileStore) SetNoLongerListed(aid, said string) error {
 		return ErrHandedOverIsNotMarked
 	}
 	held.NoLongerListed = said
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.writeJSON(filepath.Join(s.dir, "identity.json"), *held)
+}
+
+// SetRotatedElsewhere records the mark on the identity held.
+func (s *FileStore) SetRotatedElsewhere(aid, said string) error {
+	held, err := s.GetIdentity()
+	if err != nil {
+		return err
+	}
+	if held == nil || held.AID != aid {
+		return ErrNoIdentityToUpdate
+	}
+	held.RotatedElsewhere = said
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.writeJSON(filepath.Join(s.dir, "identity.json"), *held)

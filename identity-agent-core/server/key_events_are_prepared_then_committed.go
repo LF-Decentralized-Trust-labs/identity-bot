@@ -607,8 +607,12 @@ func (s *CoreServer) keepCommittedEvent(k drivers.KELKeep, ev *keri.Event) error
 			// record follows the generation, as a rotation here does. A
 			// restored machine's new key moves the record to the salt it
 			// was made through as well.
+			// The generation is where the seed makes the key, whether or
+			// not this device signs as the identity now: a device stopped
+			// for a rotation made elsewhere still records it truly.
 			if !s.moveToTheRestoredSalt(own, rec.PublicKey) {
-				if _, gen, err := s.ownKeyAt(rec.PublicKey); err == nil {
+				if seed, gen, err := s.ownKeyOf(own, rec.PublicKey); err == nil {
+					clear(seed)
 					own.KeyGeneration = gen
 				}
 			}

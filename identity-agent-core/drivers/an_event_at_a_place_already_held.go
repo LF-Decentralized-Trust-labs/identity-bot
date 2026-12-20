@@ -23,6 +23,10 @@ import (
 //     only if the copy it retires would itself admit it. A branch that goes on
 //     to an establishment event cannot be retired, so that pair is a fork.
 //     The two-log ownership check uses it.
+//   - JudgeHeldAtTakenPlace judges an event somebody else holds at a place of
+//     a log kept here, and so asks the question the other way round as well:
+//     the event may be a recovery rotation that replaces what the log holds.
+//     Whoever keeps a log and is shown what a witness holds of it uses it.
 //   - The watcher does not make that second check. Shown [icp, rot] against a
 //     watcher holding [icp, ixn, rot], it calls the watcher behind; shown the
 //     two the other way round, it finds the fork. Bringing the watcher to
@@ -50,6 +54,13 @@ const (
 	// TakenUnsettled is a pair JudgeCopiesAtTakenPlace could call neither a
 	// repair nor a fork. JudgeAtTakenPlace never returns it.
 	TakenUnsettled
+	// TakenReplaces is a recovery rotation that replaces the log's own events
+	// from its place on: the log holds only interactions from there, and KERI
+	// lets a rotation signed by the keys the log committed to supersede them.
+	// It is not duplicity. It means whoever holds those next keys rotated the
+	// log, and the events it replaces are no longer part of it. Only
+	// JudgeHeldAtTakenPlace returns it.
+	TakenReplaces
 )
 
 // JudgeAtTakenPlace judges message, an event of the identity whose verified log
@@ -74,6 +85,26 @@ func JudgeAtTakenPlace(log *keri.SignedKELResult, messages [][]byte, ev *keri.Ev
 	// not a second history (keripy does not call it duplicity either).
 	if ev.SN < uint64(len(messages)) && RecoveryRetires(messages[:ev.SN], message, messages[ev.SN]) {
 		return TakenRetired, nil
+	}
+	return TakenFork, nil
+}
+
+// JudgeHeldAtTakenPlace is JudgeAtTakenPlace for whoever keeps log and is shown
+// an event another party holds at one of its places. It differs in one case.
+// Where the event is a rotation the log itself admits in place of what it
+// holds from that place on (keri-go's Admit, which applies KERI's rule that a
+// recovery rotation supersedes the interactions after the last establishment
+// event, and nothing else), the event is TakenReplaces and not TakenFork. A
+// rotation the log refuses, because the log went on to an establishment event
+// of its own at or after that place, stays TakenFork: the controller signed
+// two establishment branches.
+func JudgeHeldAtTakenPlace(log *keri.SignedKELResult, messages [][]byte, ev *keri.Event, message []byte) (TakenPlace, error) {
+	found, err := JudgeAtTakenPlace(log, messages, ev, message)
+	if found != TakenFork || ev.Ilk != "rot" {
+		return found, err
+	}
+	if adm, aerr := log.Admit(message); aerr == nil && adm.Supersedes > 0 {
+		return TakenReplaces, nil
 	}
 	return TakenFork, nil
 }

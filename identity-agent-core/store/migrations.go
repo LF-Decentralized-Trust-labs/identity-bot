@@ -1585,6 +1585,18 @@ CREATE TABLE IF NOT EXISTS owner_rotation_signatures (
     PRIMARY KEY (organisation_aid, est_digest, owner_aid, digest)
 );
 `},
+	{
+		Version:     73,
+		Description: "Mark an identity whose key log was rotated by somebody else and taken up here",
+		SQL: `
+-- ADR-016, "A recovery rotation a witness holds". rotated_elsewhere holds the
+-- digest of the newest establishment event this device took up from the
+-- identity's witnesses after somebody else rotated its key log. While the
+-- kept log's newest establishment event is that one, or the kept log does not
+-- hold it yet, the device signs nothing as the identity. It is never emptied:
+-- an establishment event made on this device after it ends the stop.
+ALTER TABLE identity ADD COLUMN rotated_elsewhere TEXT NOT NULL DEFAULT '';
+`},
 }
 
 // execMigration runs a migration's SQL. A migration that is one ALTER TABLE ... ADD
