@@ -309,9 +309,7 @@ func TestTheWitnessesForAFoundingAreProposedToTheOwnerAlone(t *testing.T) {
 	// The second answers as another witness: left out, not named.
 	pool[1].WitnessKey = iacrypto.NonTransferableAIDQB64(aWitnessKey(9))
 	pool[0].Default = true
-	prior := witness.BootstrapWitnesses
-	witness.BootstrapWitnesses = func() []witness.BootstrapWitness { return pool }
-	t.Cleanup(func() { witness.BootstrapWitnesses = prior })
+	usesTheBootstrapPool(t, func() []witness.BootstrapWitness { return pool })
 
 	s := adoptingOwner(t)
 	rec := httptest.NewRecorder()
@@ -590,11 +588,9 @@ func TestAFoundingSaysWhenItsWitnessWasNotDesignated(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	prior := witness.BootstrapWitnesses
-	witness.BootstrapWitnesses = func() []witness.BootstrapWitness {
+	usesTheBootstrapPool(t, func() []witness.BootstrapWitness {
 		return []witness.BootstrapWitness{{AID: key, WitnessKey: key, URL: srv.URL, Operator: "tests", Default: true}}
-	}
-	t.Cleanup(func() { witness.BootstrapWitnesses = prior })
+	})
 
 	s := adoptingOwner(t)
 	rec := httptest.NewRecorder()

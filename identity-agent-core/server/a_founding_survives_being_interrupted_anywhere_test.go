@@ -616,9 +616,7 @@ func aBootstrapWitness(t *testing.T) *ownerLogWitness {
 	t.Cleanup(srv.Close)
 	pool := []witness.BootstrapWitness{{AID: w.peer.witnessKey, WitnessKey: w.peer.witnessKey, URL: srv.URL,
 		Operator: "tests", Default: true}}
-	prior := witness.BootstrapWitnesses
-	witness.BootstrapWitnesses = func() []witness.BootstrapWitness { return pool }
-	t.Cleanup(func() { witness.BootstrapWitnesses = prior })
+	usesTheBootstrapPool(t, func() []witness.BootstrapWitness { return pool })
 	return w
 }
 
