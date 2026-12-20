@@ -720,7 +720,7 @@ func TestAStuckRestoreIsAbandonedAndTheMachineIsAsItWas(t *testing.T) {
 	machine, m, owner, ownerSeed := anOwnedMachineAndItsOwner(t)
 	archive := aScheduledArchive(t, machine, ownerSeed)
 
-	restored := aFreshMachineKeepingThePool(t)
+	restored := aFreshMachine(t)
 	configBefore, _ := restored.backupService().LoadConfig()
 	id := recovery.SessionIDFor(aRestoreByApproval(t, machine, m, owner, ownerSeed, archive, restored).aRestoreAwaitingItsOwner(t))
 	if _, err := secureenclave.LoadRootSeed(restored.DataDir); err != nil {
@@ -788,7 +788,7 @@ func TestARestoreOntoAMachineThatHoldsAnIdentityIsRefusedAtTheStart(t *testing.T
 	machine, m, owner, ownerSeed := anOwnedMachineAndItsOwner(t)
 	archive := aScheduledArchive(t, machine, ownerSeed)
 
-	restored := aFreshMachineKeepingThePool(t)
+	restored := aFreshMachine(t)
 	held := foundedHere(t, restored)
 	own, _ := secureenclave.LoadRootSeed(restored.DataDir)
 
@@ -814,7 +814,7 @@ func TestARestoreOntoAMachineThatHoldsAnIdentityIsRefusedAtTheStart(t *testing.T
 func TestAFinishedRestoreCannotBeAbandoned(t *testing.T) {
 	machine, m, owner, ownerSeed := anOwnedMachineAndItsOwner(t)
 	archive := aScheduledArchive(t, machine, ownerSeed)
-	restored := aFreshMachineKeepingThePool(t)
+	restored := aFreshMachine(t)
 	id := recovery.SessionIDFor(aRestoreByApproval(t, machine, m, owner, ownerSeed, archive, restored).restoredByItsOwner(t))
 	if w := abandons(t, restored, id, local); w.Code != http.StatusNotFound {
 		t.Fatalf("a finished restore was abandoned: %d %s", w.Code, w.Body)
