@@ -173,7 +173,7 @@ func placeHeldOtherwise(kept []string, held map[string]witness.HeldTip) (at int,
 func (s *CoreServer) ownerLogHeldOtherwise(owner string, designated []string, at int, why string) error {
 	refused := fmt.Errorf("%w: %s, so this device does not extend this owner identity's log again, "+
 		"and a fresh owner identity takes its place (ADR-087 decision 10)", errOwnerLogHeldOtherwise, why)
-	fork, _ := s.forkHeldByWitnesses(owner, designated, at)
+	fork, _, _ := s.forkHeldByWitnesses(forkWalk{ctx: context.Background()}, owner, designated, at)
 	if fork == nil {
 		return refused
 	}

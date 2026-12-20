@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -18,6 +19,7 @@ import (
 
 	keri "github.com/grapeid/keri-go"
 
+	"identity-agent-core/drivers/signedlog"
 	"identity-agent-core/login"
 	"identity-agent-core/store"
 	"identity-agent-core/watcher"
@@ -244,6 +246,9 @@ type aLyingWitness struct {
 	// hands is what it answers a read of the place with; nil is "not held".
 	hands *witness.SignedEvent
 	asked int // reads of the place answered
+	// refused is the events for the place it refused: one each pass of the
+	// witnessing worker that sends the log.
+	refused int
 }
 
 func aWitnessLyingAboutPlace(t *testing.T, peer *peerAgent, place int) *aLyingWitness {
@@ -276,6 +281,9 @@ func aWitnessLyingAboutPlace(t *testing.T, peer *peerAgent, place int) *aLyingWi
 			json.Unmarshal(body, &sent)
 			raw, _ := base64.StdEncoding.DecodeString(sent.EventB64)
 			if ev, err := keri.ParseEvent(raw); err == nil && ev.SN == uint64(place) {
+				liar.mu.Lock()
+				liar.refused++
+				liar.mu.Unlock()
 				rw.Header().Set("Content-Type", "application/json")
 				rw.WriteHeader(http.StatusConflict)
 				rw.Write([]byte(`{"error":"duplicate_sequence"}`))
@@ -296,38 +304,70 @@ func (l *aLyingWitness) handsOver(ev *witness.SignedEvent) {
 	l.hands = ev
 }
 
+// afterPasses has the witnessing worker make n more whole passes: each sends
+// the log, is refused the place, and judges what was found before the next.
+func (l *aLyingWitness) afterPasses(t *testing.T, s *CoreServer, n int) {
+	t.Helper()
+	for i := 0; i <= n; i++ {
+		l.mu.Lock()
+		was := l.refused
+		l.mu.Unlock()
+		s.witnessOwnLog()
+		afterAPass(t, "the worker sends the log again", func() bool {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			return l.refused > was
+		})
+	}
+}
+
 func (l *aLyingWitness) wasAsked() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.asked
 }
 
+// forgetsItsJudgement has a core judge a witness's finding afresh, as it does
+// once judgeAgainAfter has passed.
+func forgetsItsJudgement(s *CoreServer) {
+	s.witnessing.witnessMu.Lock()
+	defer s.witnessing.witnessMu.Unlock()
+	s.witnessing.judgedOtherwise = nil
+}
+
 // A witness's word records nothing. A witness that holds only the inception
 // refuses the identity's next event as a place already taken, and hands over
-// as what it holds there an event the identity's key never signed, or one
-// with no signature, or nothing. It has shown nothing about the identity, so
-// no duplicity is recorded on it: all it does is leave itself out of the
-// witnesses counted as holding the log. The same event with the identity's
-// own signature is a fork, and is recorded.
+// as what it holds there an event the identity's key never signed, one with
+// no signature, another identity's event, the identity's event of another
+// place, the kept event itself, or nothing. It has shown nothing about the
+// identity, so no duplicity is recorded on it: all it does is leave itself
+// out of the witnesses counted as holding the log. It is asked once, and not
+// again on every pass. The same event with the identity's own signature is a
+// fork, and is recorded once.
 func TestAWitnessThatHandsOverNoValidlySignedSecondEventRecordsNoDuplicity(t *testing.T) {
 	_, notInForce, _ := ed25519.GenerateKey(rand.Reader)
+	asSigned := func(ev store.EventRecord) *witness.SignedEvent {
+		return &witness.SignedEvent{RawBytesB64: ev.RawBytesB64, CesrSignature: ev.CesrSignature, Signatures: ev.ControllerSignatures()}
+	}
+	// had is what a case makes its answer from: the event a second copy
+	// signed at the place and never sent, the event kept at the place, and
+	// the identity's inception.
+	type had struct{ theirs, mine, inception store.EventRecord }
 	for _, c := range []struct {
-		name string
-		// hands is what the witness hands over as the event it holds, made
-		// from the bytes and the signature of an event a second copy signed.
-		hands func(t *testing.T, signed witness.SignedEvent) *witness.SignedEvent
+		name  string
+		hands func(t *testing.T, h had) *witness.SignedEvent
 	}{
-		{"an event signed by a key that was never the identity's", func(t *testing.T, signed witness.SignedEvent) *witness.SignedEvent {
-			raw, _ := base64.StdEncoding.DecodeString(signed.RawBytesB64)
+		{"an event signed by a key that was never the identity's", func(t *testing.T, h had) *witness.SignedEvent {
+			raw, _ := base64.StdEncoding.DecodeString(h.theirs.RawBytesB64)
 			sig, err := signEventBytes(raw, notInForce.Seed())
 			if err != nil {
 				t.Fatal(err)
 			}
-			return &witness.SignedEvent{RawBytesB64: signed.RawBytesB64, CesrSignature: sig, Signatures: []string{sig}}
+			return &witness.SignedEvent{RawBytesB64: h.theirs.RawBytesB64, CesrSignature: sig, Signatures: []string{sig}}
 		}},
-		{"an event with a well-formed signature that is not the key's", func(t *testing.T, signed witness.SignedEvent) *witness.SignedEvent {
-			code := signed.CesrSignature[:2]
-			sig, err := keri.MatterRaw(code, signed.CesrSignature, ed25519.SignatureSize)
+		{"an event with a well-formed signature that is not the key's", func(t *testing.T, h had) *witness.SignedEvent {
+			code := h.theirs.CesrSignature[:2]
+			sig, err := keri.MatterRaw(code, h.theirs.CesrSignature, ed25519.SignatureSize)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -336,17 +376,21 @@ func TestAWitnessThatHandsOverNoValidlySignedSecondEventRecordsNoDuplicity(t *te
 			if err != nil {
 				t.Fatal(err)
 			}
-			return &witness.SignedEvent{RawBytesB64: signed.RawBytesB64, CesrSignature: wrong, Signatures: []string{wrong}}
+			return &witness.SignedEvent{RawBytesB64: h.theirs.RawBytesB64, CesrSignature: wrong, Signatures: []string{wrong}}
 		}},
-		{"an event with no signature", func(_ *testing.T, signed witness.SignedEvent) *witness.SignedEvent {
-			return &witness.SignedEvent{RawBytesB64: signed.RawBytesB64}
+		{"an event with no signature", func(_ *testing.T, h had) *witness.SignedEvent {
+			return &witness.SignedEvent{RawBytesB64: h.theirs.RawBytesB64}
 		}},
-		{"nothing", func(*testing.T, witness.SignedEvent) *witness.SignedEvent { return nil }},
+		{"another identity's validly signed event at that place", func(t *testing.T, _ had) *witness.SignedEvent {
+			other := signedlog.Incept(t, signedlog.NewKeys(t, 2)).Interact("another identity's")
+			return &witness.SignedEvent{RawBytesB64: base64.StdEncoding.EncodeToString(other.Raws[1]),
+				CesrSignature: other.Sigs[1], Signatures: []string{other.Sigs[1]}}
+		}},
+		{"the identity's own event of another place", func(_ *testing.T, h had) *witness.SignedEvent { return asSigned(h.inception) }},
+		{"the kept event itself", func(_ *testing.T, h had) *witness.SignedEvent { return asSigned(h.mine) }},
+		{"nothing", func(*testing.T, had) *witness.SignedEvent { return nil }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			prior := judgeAgainAfter
-			judgeAgainAfter = 0
-			t.Cleanup(func() { judgeAgainAfter = prior })
 			peer := startPeer(t, "witness")
 			liar := aWitnessLyingAboutPlace(t, peer, 1)
 			w := aWitnessedOwnLogReaching(t, peer, liar.url)
@@ -356,11 +400,10 @@ func TestAWitnessThatHandsOverNoValidlySignedSecondEventRecordsNoDuplicity(t *te
 			// The bytes of another event at place 1, as a second copy would
 			// sign them. The witness never held it.
 			theirs := w.signs(t, w.aSecondCopy(t), "ENeverSentToTheWitness")
-			signed := witness.SignedEvent{RawBytesB64: theirs.RawBytesB64, CesrSignature: theirs.CesrSignature,
-				Signatures: theirs.ControllerSignatures()}
-			liar.handsOver(c.hands(t, signed))
-
 			mine := w.signs(t, w.s, "EAnchoredByTheIdentity")
+			kept, _ := w.s.DataStore.GetEvents(w.aid)
+			liar.handsOver(c.hands(t, had{theirs: theirs, mine: mine, inception: kept[0]}))
+
 			w.s.witnessOwnLog()
 			afterAPass(t, "the witness is found holding another event, and is asked for it", func() bool {
 				w.s.witnessing.witnessMu.Lock()
@@ -377,9 +420,17 @@ func TestAWitnessThatHandsOverNoValidlySignedSecondEventRecordsNoDuplicity(t *te
 			if got := w.witnessHolds(); len(got) != 1 {
 				t.Fatalf("the witness holds %v", got)
 			}
-			// Asked again, as a later pass asks, it still records nothing.
+			// Later passes, with the wait before a witness is asked again as
+			// a running core has it, send the log and do not ask again.
 			asked := liar.wasAsked()
-			w.s.judgeWhatWitnessesHoldOtherwise(w.aid)
+			liar.afterPasses(t, w.s, 2)
+			if now := liar.wasAsked(); now != asked {
+				t.Fatalf("the witness was asked %d more times on the passes that followed", now-asked)
+			}
+			// Asked again, as it is once that wait has passed, it still
+			// records nothing.
+			forgetsItsJudgement(w.s)
+			w.s.judgeWhatWitnessesHoldOtherwise(context.Background(), w.aid)
 			if liar.wasAsked() == asked {
 				t.Fatal("the witness was not asked again")
 			}
@@ -389,19 +440,93 @@ func TestAWitnessThatHandsOverNoValidlySignedSecondEventRecordsNoDuplicity(t *te
 
 			// The same event with the identity's own signature is a fork:
 			// what was handed over before differs from it only in that.
-			liar.handsOver(&signed)
-			w.s.judgeWhatWitnessesHoldOtherwise(w.aid)
+			liar.handsOver(asSigned(theirs))
+			forgetsItsJudgement(w.s)
+			w.s.judgeWhatWitnessesHoldOtherwise(context.Background(), w.aid)
 			if got := w.alerts(t, w.s); len(got) != 1 {
 				t.Fatalf("%d alerts were kept on the validly signed event", len(got))
 			}
-			// A fork already recorded is not recorded or reported again.
-			w.s.witnessing.witnessMu.Lock()
-			delete(w.s.witnessing.judgedOtherwise, w.aid+"|"+w.peer.witnessKey)
-			w.s.witnessing.witnessMu.Unlock()
-			w.s.judgeWhatWitnessesHoldOtherwise(w.aid)
+			// A fork recorded is settled: the passes that follow do not ask
+			// the witness again, and it is not recorded or reported again
+			// when it is judged afresh.
+			asked = liar.wasAsked()
+			liar.afterPasses(t, w.s, 2)
+			if now := liar.wasAsked(); now != asked {
+				t.Fatalf("the witness was asked %d more times once the fork was recorded", now-asked)
+			}
+			forgetsItsJudgement(w.s)
+			w.s.judgeWhatWitnessesHoldOtherwise(context.Background(), w.aid)
 			if got, n := w.alerts(t, w.s), w.duplicitiesReported(w.s); len(got) != 1 || n != 1 {
 				t.Fatalf("one fork is kept as %d alerts and was reported %d times", len(got), n)
 			}
 		})
+	}
+}
+
+// A witness that hands over, at every place, an event the identity's key
+// did not sign is asked about a few places at a time, and the next judgement
+// goes on from where the last one stopped. A judgement stops by itself at
+// the place where what the witness holds names the kept log's event below
+// it: the two part there, and nothing below can differ.
+func TestAWitnessIsAskedAboutAFewPlacesAtATime(t *testing.T) {
+	priorMost := judgePlacesAtOnce
+	judgePlacesAtOnce = 2
+	t.Cleanup(func() { judgePlacesAtOnce = priorMost })
+	peer := startPeer(t, "witness")
+	w := aWitnessedOwnLogReaching(t, peer, peer.base)
+	second := w.aSecondCopy(t)
+	_, notInForce, _ := ed25519.GenerateKey(rand.Reader)
+	// The events of another history from place 1 on, each signed by a key
+	// that was never the identity's.
+	other := map[int]witness.SignedEvent{}
+	for _, seal := range []string{"EOne", "ETwo", "EThree", "EFour", "EFive"} {
+		w.signs(t, w.s, seal)
+		theirs := w.signs(t, second, seal+"Otherwise")
+		raw, _ := base64.StdEncoding.DecodeString(theirs.RawBytesB64)
+		sig, err := signEventBytes(raw, notInForce.Seed())
+		if err != nil {
+			t.Fatal(err)
+		}
+		other[theirs.SequenceNumber] = witness.SignedEvent{RawBytesB64: theirs.RawBytesB64, CesrSignature: sig, Signatures: []string{sig}}
+	}
+	var places []int
+	w.s.WitnessService.FetchEvent = func(_ context.Context, url string) (witness.SignedEvent, error) {
+		sn, _ := strconv.Atoi(url[strings.LastIndex(url, "/")+1:])
+		places = append(places, sn)
+		return other[sn], nil
+	}
+	found := otherwiseFinding{aid: w.aid, witness: peer.witnessKey, sn: 5, kept: "EKept"}
+	fork, next, err := w.s.forkHeldByWitnesses(forkWalk{ctx: context.Background(), most: judgePlacesAtOnce}, w.aid, []string{peer.witnessKey}, 5)
+	if fork != nil || err != nil {
+		t.Fatalf("a fork was found on unsigned events: %+v %v", fork, err)
+	}
+	if len(places) != 2 || places[0] != 5 || places[1] != 4 || next != 3 {
+		t.Fatalf("the witness was asked about places %v, and the next judgement goes on from %d", places, next)
+	}
+	// Remembered, the next judgement goes on from there once it is due, and
+	// not before.
+	w.s.judged(found, false, next)
+	if _, due := w.s.dueForJudging(found, 5); due {
+		t.Fatal("a judgement cut short is due again at once")
+	}
+	prior := judgeAgainAfter
+	judgeAgainAfter = 0
+	t.Cleanup(func() { judgeAgainAfter = prior })
+	w.s.judged(found, false, next)
+	if from, due := w.s.dueForJudging(found, 5); !due || from != 3 {
+		t.Fatalf("the next judgement is due %v from place %d", due, from)
+	}
+	// With room to, a judgement goes down to the place the two logs part at,
+	// and ends there with nothing more to go on from.
+	places = nil
+	if fork, next, _ := w.s.forkHeldByWitnesses(forkWalk{ctx: context.Background(), most: 16}, w.aid, []string{peer.witnessKey}, 5); fork != nil || next != 0 || len(places) != 5 || places[4] != 1 {
+		t.Fatalf("the judgement asked about %v, found %+v and goes on from %d", places, fork, next)
+	}
+	// A search whose context is done asks nothing.
+	done, cancel := context.WithCancel(context.Background())
+	cancel()
+	places = nil
+	if _, next, _ := w.s.forkHeldByWitnesses(forkWalk{ctx: done, most: 2}, w.aid, []string{peer.witnessKey}, 5); len(places) != 0 || next != 5 {
+		t.Fatalf("a search whose context was done asked about %v and goes on from %d", places, next)
 	}
 }

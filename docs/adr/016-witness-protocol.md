@@ -230,13 +230,16 @@ and read where every duplicity alert is read. An owner identity's is recorded as
 decision 10 says. Each side proves its own part: the witness only that it holds an event, the
 identity by its own signature on it, which a witness cannot make. A witness that hands over
 nothing, or nothing validly signed, causes no record about the identity; it is only left out
-of the witnesses counted as holding the log, and asked again from time to time.
+of the witnesses counted as holding the log, and asked again from time to time. What it can
+cost is bounded: a finding judged to its end is not asked about again, one that could not be
+settled is asked about again only after a wait, and one judgement asks about a fixed number of
+places and goes on from there the next time.
 
 | Limit | Kind | Does it stop this doing its job? | Fix | Task |
 |---|---|---|---|---|
 | A fork proven of the Identity Agent's own identity, its record identity or an identity that issues is recorded and reported, and the Identity Agent goes on signing as that identity. Only an owner identity stops being extended. | Not built yet | No: the fork is judged, kept and shown. | Decide what a person does once their own identity is forked (recover, or found anew), and hold signing until then. | tracked |
-| A witness that holds a recovery rotation replacing an event kept here (the log was rotated by another copy of its keys) is not a fork, so no alert is kept; it is written to the log only. | Not built yet | No: it is not duplicity. | Record it as a finding of its own, and take up the witnessed log or stop, as the identity's kind requires. | tracked |
-| A delegated rotation a witness holds at a taken place is not judged: whether it may replace the kept event turns on the delegator's log. | Not built yet | No | Judge it with the delegator's log. | tracked |
+| A witness that holds a recovery rotation replacing an event kept here (another copy of the keys rotated the log) is not a fork, so no alert is kept; it is written to the log only, and the person is not told. | Not built yet | Partly: a second copy that rotates, where this one only interacted, is found and not reported. | Record it as a finding of its own and report it, and take up the witnessed log or stop, as the identity's kind requires. | tracked; lands straight after this |
+| A pair in which either event is a delegated rotation is not judged, whichever side holds it: whether a delegated rotation may replace the other event turns on the delegator's log. Nothing is recorded for it. | Not built yet | No | Judge it with the delegator's log. | tracked |
 
 **Which freshness answer is used where.** There are two, and each is used for what it is good for.
 - *The key state notice* is what `witness.Corroborate` asks, because a claim is checked by

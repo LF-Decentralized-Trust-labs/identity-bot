@@ -423,11 +423,11 @@ func (s *CoreServer) keepWitnessing(running context.Context, stop <-chan struct{
 			// A witness that refused an event of the log as a place taken
 			// holds another there: what it holds is judged, and a proven
 			// fork recorded, not left as a log still to send.
-			s.judgeWhatWitnessesHoldOtherwise(job.owner)
+			s.judgeWhatWitnessesHoldOtherwise(ctx, job.owner)
 			if job.record != "" {
 				s.sendLogToWitnesses(ctx, job.record, job.witnesses, job.toad)
 				done[job.record] = true
-				s.judgeWhatWitnessesHoldOtherwise(job.record)
+				s.judgeWhatWitnessesHoldOtherwise(ctx, job.record)
 			}
 			if entry, ok := movedOn[job.owner]; ok {
 				// An old root's rotation is held once the witnesses its

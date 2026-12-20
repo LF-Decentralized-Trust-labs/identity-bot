@@ -55,6 +55,16 @@ type witnessedFork struct {
 	kept, rival []byte
 }
 
+// forkWalk bounds a search for a fork (forkHeldByWitnesses).
+type forkWalk struct {
+	// ctx ends the search when it is done; each question still has a time of
+	// its own within it.
+	ctx context.Context
+	// most is the most places asked about in one search, and 0 is no limit.
+	// A search that stops at it says where the next one goes on from.
+	most int
+}
+
 // forkHeldByWitnesses asks the designated witnesses for the event each holds
 // at place at of aid's kept log, and at the places below it while what they
 // hold there differs from the kept log, and returns the first fork found:
@@ -64,27 +74,39 @@ type witnessedFork struct {
 // its place left it earlier, so the place before is asked about too, down to
 // the first event after the inception. Each witness is asked for each place
 // with a time of its own. It returns nil where no fork is proven.
-func (s *CoreServer) forkHeldByWitnesses(aid string, designated []string, at int) (*witnessedFork, error) {
+//
+// A bounded search (walk.most above 0) also ends at a place where what a
+// witness holds names the kept log's event below it as the one it follows
+// and is still no fork: the two part there, so nothing below can differ. A
+// search cut short, by its limit or its context, returns in next the place
+// the next search goes on from, and otherwise 0.
+func (s *CoreServer) forkHeldByWitnesses(walk forkWalk, aid string, designated []string, at int) (fork *witnessedFork, next int, err error) {
 	events, err := s.DataStore.GetEvents(aid)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	signed, err := store.SignedLogOf(events)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	messages, err := drivers.StoredLogMessages(signed)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	verified, err := drivers.VerifiedLogOf(aid, messages)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
+	asked := 0
 	for place := min(at, len(messages)-1); place >= 1; place-- {
+		if walk.ctx.Err() != nil || (walk.most > 0 && asked >= walk.most) {
+			return nil, place, nil
+		}
+		asked++
 		ours := verified.StateAt(uint64(place))
-		differs := false
-		for _, held := range s.WitnessService.EventsHeldAt(context.Background(), aid, place, designated) {
+		below := verified.StateAt(uint64(place - 1))
+		differs, partsHere := false, false
+		for _, held := range s.WitnessService.EventsHeldAt(walk.ctx, aid, place, designated) {
 			raw, err := base64.StdEncoding.DecodeString(held.RawBytesB64)
 			if err != nil {
 				continue
@@ -99,14 +121,17 @@ func (s *CoreServer) forkHeldByWitnesses(aid string, designated []string, at int
 			}
 			differs = true
 			if found, _ := drivers.JudgeAtTakenPlace(verified, messages, ev, message); found == drivers.TakenFork {
-				return &witnessedFork{place: place, prior: messages[:place], kept: messages[place], rival: message}, nil
+				return &witnessedFork{place: place, prior: messages[:place], kept: messages[place], rival: message}, 0, nil
+			}
+			if below != nil && ev.PriorSAID == below.Digest() {
+				partsHere = true
 			}
 		}
-		if !differs {
+		if !differs || (walk.most > 0 && partsHere) {
 			break
 		}
 	}
-	return nil, nil
+	return nil, 0, nil
 }
 
 // judgeWhatWitnessesHoldOtherwise judges, for a key log kept here that is not
@@ -117,80 +142,122 @@ func (s *CoreServer) forkHeldByWitnesses(aid string, designated []string, at int
 // verified again by anyone. Each witness is asked by itself, so what one
 // hands over is never taken for another's.
 //
-// A finding judged to its end is not judged again: a pass does not ask a
-// witness again for what was already settled of it. A witness that could not
-// be asked, or handed over nothing that proves a fork, is asked again, and
-// not before judgeAgainAfter, so a witness that answers with bytes that prove
-// nothing costs one question now and then, and not one on every pass.
-func (s *CoreServer) judgeWhatWitnessesHoldOtherwise(aid string) {
+// What a witness can cost is bounded. A finding judged to its end is not
+// judged again: a pass does not ask a witness again for what was already
+// settled of it. A witness that could not be asked, or handed over nothing
+// that proves a fork, is asked again, and not before judgeAgainAfter. One
+// judgement asks about at most judgePlacesAtOnce places and goes on from
+// there the next time, and it ends with the pass it runs in (ctx).
+//
+// A fork whose kept event is a delegated rotation is not recorded: whether a
+// delegated rotation replaces what a witness holds turns on the delegator's
+// log, which this judgement does not read.
+func (s *CoreServer) judgeWhatWitnessesHoldOtherwise(ctx context.Context, aid string) {
 	if s.WitnessService == nil || s.WatcherService == nil || s.DataStore == nil {
 		return
 	}
 	if _, minted, err := s.DataStore.MachineOwnerIdentity(aid); err != nil || minted {
 		return // an owner identity's log is judged by its own pass, under its writer's lock
 	}
-	for _, found := range s.WitnessService.HeldOtherwiseBy(aid) {
-		if s.judgedAlready(found) {
+	for _, held := range s.WitnessService.HeldOtherwiseBy(aid) {
+		found := findingOf(held)
+		from, due := s.dueForJudging(found, held.SN)
+		if !due {
 			continue
 		}
-		fork, err := s.forkHeldByWitnesses(aid, []string{found.Witness}, found.SN)
+		fork, next, err := s.forkHeldByWitnesses(forkWalk{ctx: ctx, most: judgePlacesAtOnce}, aid, []string{held.Witness}, from)
 		if err != nil {
 			log.Printf("[witness] what %s holds at sequence number %d of %s cannot be judged against the log kept here: %v",
-				found.Witness, found.SN, aid, err)
+				held.Witness, held.SN, aid, err)
 		}
 		if fork == nil {
 			// Nothing it handed over is a second validly signed event, so
 			// nothing is recorded about the identity. It stays uncounted.
-			s.judged(found, false)
+			s.judged(found, false, next)
 			continue
 		}
-		fresh, err := s.WatcherService.RecordProvenFork(aid, fork.prior, fork.kept, fork.rival, found.Witness)
+		if ev, err := keri.ParseEvent(fork.kept); err != nil || ev.Ilk == "drt" {
+			log.Printf("[witness] %s holds another validly signed event at sequence number %d of %s, where a delegated rotation is kept: not judged without the delegator's log",
+				held.Witness, fork.place, aid)
+			s.judged(found, true, 0)
+			continue
+		}
+		fresh, err := s.WatcherService.RecordProvenFork(aid, fork.prior, fork.kept, fork.rival, held.Witness)
 		switch {
 		case errors.Is(err, watcher.ErrNotProvenFork):
 			// Validly signed, and not a fork by the whole rule: a recovery
 			// rotation the witness holds replaces the event kept here.
 			log.Printf("[witness] %s holds a validly signed event at sequence number %d of %s that is not a fork of the log kept here: %v",
-				found.Witness, fork.place, aid, err)
+				held.Witness, fork.place, aid, err)
 		case err != nil:
 			log.Printf("[witness] the fork %s holds at sequence number %d of %s could not be recorded, and is judged again: %v",
-				found.Witness, fork.place, aid, err)
-			s.judged(found, false)
+				held.Witness, fork.place, aid, err)
+			s.judged(found, false, 0)
 			continue
 		case fresh:
 			log.Printf("[witness] %s holds a second validly signed event at sequence number %d of %s: duplicity, recorded with both events",
-				found.Witness, fork.place, aid)
+				held.Witness, fork.place, aid)
 		}
-		s.judged(found, true)
+		s.judged(found, true, 0)
 	}
 }
 
 // judgeAgainAfter is how long a finding that could not be settled waits
-// before its witness is asked again.
-var judgeAgainAfter = 10 * time.Minute
+// before its witness is asked again, and judgePlacesAtOnce the most places
+// of a log one judgement asks a witness about.
+var (
+	judgeAgainAfter   = 10 * time.Minute
+	judgePlacesAtOnce = 16
+)
 
-// judgedOtherwise is one finding of a witness as it was last judged: settled
-// for good, or to be judged again once again has passed.
-type judgedOtherwise struct {
-	found   witness.HeldOtherwise
-	settled bool
-	again   time.Time
+// otherwiseFinding is what was found of a witness, as a judgement is
+// remembered by: the log, the witness, the place, and the two digests. When
+// it was last seen is no part of it, since that moves on every pass.
+type otherwiseFinding struct {
+	aid, witness string
+	sn           int
+	kept, held   string
 }
 
-// judgedAlready says whether this finding of a witness needs no judging now.
-func (s *CoreServer) judgedAlready(found witness.HeldOtherwise) bool {
+func findingOf(h witness.HeldOtherwise) otherwiseFinding {
+	return otherwiseFinding{aid: h.AID, witness: h.Witness, sn: h.SN, kept: h.Kept, held: h.Held}
+}
+
+// judgedOtherwise is how a finding was last judged: settled for good, or to
+// be judged again once again has passed, from place next where the last
+// judgement was cut short (0: from the finding's own place).
+type judgedOtherwise struct {
+	found   otherwiseFinding
+	settled bool
+	again   time.Time
+	next    int
+}
+
+// dueForJudging says whether a finding is to be judged now, and from which
+// place: at, or where a judgement cut short left off.
+func (s *CoreServer) dueForJudging(found otherwiseFinding, at int) (from int, due bool) {
 	s.witnessing.witnessMu.Lock()
 	defer s.witnessing.witnessMu.Unlock()
-	was, ok := s.witnessing.judgedOtherwise[found.AID+"|"+found.Witness]
-	return ok && was.found == found && (was.settled || witnessClock().Before(was.again))
+	was, ok := s.witnessing.judgedOtherwise[found.aid+"|"+found.witness]
+	if !ok || was.found != found {
+		return at, true
+	}
+	if was.settled || witnessClock().Before(was.again) {
+		return 0, false
+	}
+	if was.next > 0 && was.next < at {
+		return was.next, true
+	}
+	return at, true
 }
 
 // judged remembers how a finding was judged.
-func (s *CoreServer) judged(found witness.HeldOtherwise, settled bool) {
+func (s *CoreServer) judged(found otherwiseFinding, settled bool, next int) {
 	s.witnessing.witnessMu.Lock()
 	defer s.witnessing.witnessMu.Unlock()
 	if s.witnessing.judgedOtherwise == nil {
 		s.witnessing.judgedOtherwise = map[string]judgedOtherwise{}
 	}
-	s.witnessing.judgedOtherwise[found.AID+"|"+found.Witness] = judgedOtherwise{
-		found: found, settled: settled, again: witnessClock().Add(judgeAgainAfter)}
+	s.witnessing.judgedOtherwise[found.aid+"|"+found.witness] = judgedOtherwise{
+		found: found, settled: settled, again: witnessClock().Add(judgeAgainAfter), next: next}
 }
