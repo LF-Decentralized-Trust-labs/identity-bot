@@ -111,7 +111,7 @@ func (s *CoreServer) carryOnTheRestore(id string, run *restoreRun, err error) {
 		s.endTheRestore(id, run, restoreRefusalOf(err))
 		return
 	}
-	if aRestoreStopsBeforeItIsMarkedLive() {
+	if aRestoreStopsBeforeItIsMarkedLive.get()() {
 		return
 	}
 	s.goneLive(id, run)
@@ -237,12 +237,12 @@ func (s *CoreServer) goneLive(id string, run *restoreRun) {
 		log.Printf("[restore] the restored identity's first archive was not made: %v", err)
 		return
 	}
-	aRestoredIdentityMadeItsFirstArchive(result)
+	aRestoredIdentityMadeItsFirstArchive.get()(result)
 }
 
 // aRestoredIdentityMadeItsFirstArchive is told of the archive a restore makes
 // once live. Nothing in use; a test keeps it.
-var aRestoredIdentityMadeItsFirstArchive = func(*backup.ExportResult) {}
+var aRestoredIdentityMadeItsFirstArchive = hookOf(func(*backup.ExportResult) {})
 
 // restoreAsksAgainIn is how long a restore going live waits before it is
 // carried on again after err, a wait, with left of its whole wait to go.
@@ -274,12 +274,12 @@ var restoreReceiptsWait = restoreCheckWitnessWait
 
 // aRestoreStopsBeforeItIsMarkedLive stops a finished restore's goroutine
 // where a test asks, as a machine that stopped there would. False in use.
-var aRestoreStopsBeforeItIsMarkedLive = func() bool { return false }
+var aRestoreStopsBeforeItIsMarkedLive = hookOf(func() bool { return false })
 
 // aRefusedRestoreIsAboutToBePutBack is called once a refused restore has
 // abandoned the owners' ceremony it opened, before what it wrote is put
 // back; a test reads the ceremony there.
-var aRefusedRestoreIsAboutToBePutBack = func() {}
+var aRefusedRestoreIsAboutToBePutBack = hookOf(func() {})
 
 // isAWait is a restore step the witnesses have not answered yet, or that can
 // be asked again.
@@ -356,7 +356,7 @@ func (s *CoreServer) endTheRestore(id string, run *restoreRun, refusal *restoreR
 		state, code = restoreStateRefused, refusal.Code
 		log.Printf("[restore] the restore ended refused: %v", refusal)
 		s.abandonTheRestoresCeremony("the restore it was to finish ended refused (" + refusal.Code + ")")
-		aRefusedRestoreIsAboutToBePutBack()
+		aRefusedRestoreIsAboutToBePutBack.get()()
 		sessionID := recovery.SessionIDFor(id)
 		err := s.recoveryService().EndApproved(sessionID, code)
 		// An owner's abandon putting it back at the same moment is waited

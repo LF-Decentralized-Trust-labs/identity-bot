@@ -23,23 +23,19 @@ func TestARestoredIdentityIsRestoredAgainFromItsFirstArchive(t *testing.T) {
 	w.founded.srv.Close()
 	var mu sync.Mutex
 	var first []byte
-	prevArchive := aRestoredIdentityMadeItsFirstArchive
-	aRestoredIdentityMadeItsFirstArchive = func(r *backup.ExportResult) {
+	hookFor(t, aRestoredIdentityMadeItsFirstArchive, func(r *backup.ExportResult) {
 		mu.Lock()
 		first = append([]byte(nil), r.Bytes...)
 		mu.Unlock()
-	}
-	t.Cleanup(func() { aRestoredIdentityMadeItsFirstArchive = prevArchive })
+	})
 	var backupWhileRestoring error
-	prevStop := aRestoreStopsBeforeItIsMarkedLive
-	aRestoreStopsBeforeItIsMarkedLive = func() bool {
+	hookFor(t, aRestoreStopsBeforeItIsMarkedLive, func() bool {
 		_, err := w.fresh.backupService().ExportWithReason("", "", "", nil, backup.ReasonAskedFor)
 		mu.Lock()
 		backupWhileRestoring = err
 		mu.Unlock()
 		return false
-	}
-	t.Cleanup(func() { aRestoreStopsBeforeItIsMarkedLive = prevStop })
+	})
 
 	w.told(t, store.ExchangeKindRestoreIdentity)
 	code, id := w.begun(t)
