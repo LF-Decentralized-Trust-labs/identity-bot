@@ -93,7 +93,7 @@ func TestALocalPeerIsReachedOnlyWhereTheOwnerRecordedIt(t *testing.T) {
 func ownerRecordsContactAt(t *testing.T, s *CoreServer, aid, base string) {
 	t.Helper()
 	if s.DataStore == nil {
-		s.DataStore = testDataStore(t, t.TempDir())
+		replaceStore(t, s, testDataStore(t, t.TempDir()))
 	}
 	if err := s.DataStore.SaveContact(store.ContactRecord{AID: aid, OobiURL: base + "/public/oobi/" + aid, ContactSource: "keri"}); err != nil {
 		t.Fatal(err)

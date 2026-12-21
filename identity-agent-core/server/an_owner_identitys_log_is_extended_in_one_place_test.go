@@ -1026,7 +1026,7 @@ func TestASignerThatPanicsLeavesNoPermitBehind(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s.DataStore = aStoreThatPanicsWhenAskedForTheIdentity{s.DataStore}
+	replaceStore(t, s, aStoreThatPanicsWhenAskedForTheIdentity{s.DataStore})
 	func() {
 		defer func() {
 			if recover() == nil {

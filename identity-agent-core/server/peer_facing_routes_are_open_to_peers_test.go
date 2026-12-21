@@ -62,7 +62,7 @@ func watcherAgent(t *testing.T, aid string, seq int, digest string) *CoreServer 
 	s := newAuthTestServer(t)
 	s.WatcherService = ws
 	s.WitnessService = witness.NewService(witness.NewSQLiteStore(db), ds, nil, witness.BackendDesktop)
-	s.DataStore = ds
+	replaceStore(t, s, ds)
 	return s
 }
 
