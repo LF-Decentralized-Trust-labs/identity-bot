@@ -112,7 +112,8 @@ The first that fails is the answer. Each refusal has one code.
      one spelling (lowercase hexadecimal, no leading zero). Otherwise
      `not_an_event`.
 2. **It names no delegator**: `t` is not `dip` or `drt` and there is no `di`
-   field. Otherwise `delegated`. A delegated identity is never owned.
+   field. Otherwise `delegated`. An owned machine founds its own
+   identity; it never takes one delegated from its owner.
 3. **It is an inception**: `t` is `icp`. Otherwise `not_an_inception`.
 4. **It is the first event of its log**: `s` is `"0"` and there is no `p`
    field. Otherwise `not_first`.

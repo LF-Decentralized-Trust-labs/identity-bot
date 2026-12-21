@@ -182,7 +182,7 @@ func noFoundingIsBegunOn(t *testing.T, m *foundingMachine, code, why string) {
 	refusedAs("a prepare", why, status, out)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/pairing/offer-this-computer", nil)
-	req.RemoteAddr = "127.0.0.1:5050"
+	req.RemoteAddr = "127.0.0.1:54321"
 	req.Header.Set(LocalOwnerSecretHeader, testOwnerSecret)
 	m.handleOfferThisComputer(rec, req)
 	refusedAs("a code on its own screen", "Already set up", rec.Code, rec.Body.Bytes())
