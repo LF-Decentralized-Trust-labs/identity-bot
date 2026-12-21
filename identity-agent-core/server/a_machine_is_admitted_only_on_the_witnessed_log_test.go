@@ -607,6 +607,11 @@ func TestAContactClaimingTheWitnessesKeyDoesNotKeepItFromBeingRead(t *testing.T)
 			w.witnessTakes(t, w.s, w.signs(t, w.s, "EAnchored"))
 			second := w.aSecondCopy(t)
 			claimsTheWitnessesKey(t, w, answers(t, w))
+			// Both go as far, so only what verifies tells them apart.
+			events, _ := w.s.DataStore.GetEvents(w.aid)
+			if _, err := w.s.witnessedBeyond(w.aid, events); err != nil {
+				t.Fatalf("the witness was not read where both go as far: %v", err)
+			}
 			later := w.signs(t, second, "EAnchoredLater")
 			w.witnessTakes(t, second, later)
 			if err := w.s.theLogKeptHereIsLevel(); err != nil {

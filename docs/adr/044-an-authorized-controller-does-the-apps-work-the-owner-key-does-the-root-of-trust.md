@@ -285,7 +285,8 @@ before a machine's request is admitted:
   registry of witness operators gives, or, for a contact the owner vouches for that is a
   witness, at the contact's. Where two contacts name one witness key both are asked,
   and the answer taken is the one whose log verifies, is the log the notice signed by
-  that key states, and goes furthest.
+  that key states, and goes furthest. Every one of them is waited for, so an address that does
+  not answer can hold the reading to its deadline, 20 seconds.
 - No machine is admitted where the witnesses cannot be read or too few answer, where what
   they hold conflicts with the log kept here, where an event signed on the device that
   holds the key cannot be taken up, or where the witnesses hold an establishment event
