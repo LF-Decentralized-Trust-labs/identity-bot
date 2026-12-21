@@ -101,7 +101,7 @@ func theOpeningIsInItsBound(expiresAt string) string {
 	if !now.Before(at) {
 		return "the opening expired at " + expiresAt + ", with the restore it opened"
 	}
-	if at.After(now.Add(restoreReceiptsWait + restoreOpeningClockSkew)) {
+	if at.After(now.Add(restoreReceiptsWait.get() + restoreOpeningClockSkew)) {
 		return "the opening claims to count for longer than the restore it opens may wait"
 	}
 	return ""
@@ -366,7 +366,7 @@ func (s *CoreServer) openTheRestoresCeremonyAsTheApprover(approved *store.Restor
 	text, err := restoreOpeningText(whatARestoreOpens{ExchangeID: approved.ExchangeID, Identifier: approved.IdentityAID,
 		From: newest.SAID, Ceremony: fields["ceremony_id"], MachineKey: fields["machine_key"],
 		MachineOffer: fields["machine_offer"], OwnerAID: owner.AID,
-		ExpiresAt: ceremonyNow().Add(restoreReceiptsWait).UTC().Format(time.RFC3339)})
+		ExpiresAt: ceremonyNow().Add(restoreReceiptsWait.get()).UTC().Format(time.RFC3339)})
 	if err != nil {
 		return nil, err
 	}

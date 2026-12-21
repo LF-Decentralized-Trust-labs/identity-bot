@@ -33,9 +33,7 @@ func TestARestartPastTheImportCarriesOnToLive(t *testing.T) {
 			}
 			// The test waits for the restart's own work, not the stopped one.
 			var made atomic.Bool
-			prev := aRestoredIdentityMadeItsFirstArchive
-			aRestoredIdentityMadeItsFirstArchive = func(*backup.ExportResult) { made.Store(true) }
-			t.Cleanup(func() { aRestoredIdentityMadeItsFirstArchive = prev })
+			hookFor(t, aRestoredIdentityMadeItsFirstArchive, func(*backup.ExportResult) { made.Store(true) })
 			w.restartedFresh(t)
 			if st := w.proofAnswers(t); st != http.StatusServiceUnavailable && st != http.StatusOK {
 				t.Fatalf("a proof right after the restart answered %d", st)
@@ -102,8 +100,8 @@ func rowCounts(t *testing.T, s *CoreServer) map[string]int {
 func TestARestoreRefusedAfterItsRotationLeavesTheRotationAndIsBegunAgain(t *testing.T) {
 	w := aCheckOfABackup(t)
 	w.founded.srv.Close()
-	prev := restoreReceiptsWait
-	restoreReceiptsWait = 300 * time.Millisecond
+	prev := restoreReceiptsWait.get()
+	setFor(t, restoreReceiptsWait, 300*time.Millisecond)
 	svc := w.fresh.recoveryService()
 	real := svc.RotationReceipted
 	svc.RotationReceipted = func(aid string) (bool, string, error) {
@@ -149,7 +147,7 @@ func TestARestoreRefusedAfterItsRotationLeavesTheRotationAndIsBegunAgain(t *test
 		t.Fatalf("the witness holds %d events, want the inception and the refused restore's rotation", len(held))
 	}
 
-	restoreReceiptsWait = prev
+	restoreReceiptsWait.set(prev)
 	svc.RotationReceipted = real
 	code, id = w.begun(t)
 	w.approveRestore(t, code, false)

@@ -3,6 +3,7 @@ package server
 import (
 	"sync"
 	"testing"
+	"time"
 )
 
 // hookFor makes h f for the rest of t, puts back what it was when t ends, and
@@ -43,5 +44,17 @@ func TestAHookChangesSafelyWhileItIsCalled(t *testing.T) {
 	wg.Wait()
 	if h.get()() {
 		t.Fatal("the hook was not put back when the test that changed it ended")
+	}
+
+	// ceremonyNow reads the hook a test moves the clock by.
+	at := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
+	t.Run("a moved clock", func(t *testing.T) {
+		hookFor(t, ceremonyClock, func() time.Time { return at })
+		if got := ceremonyNow(); !got.Equal(at) {
+			t.Fatalf("ceremonyNow is %v, want the test's %v", got, at)
+		}
+	})
+	if ceremonyNow().Equal(at) {
+		t.Fatal("ceremonyNow kept the test's clock after the test ended")
 	}
 }
