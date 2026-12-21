@@ -180,7 +180,8 @@ func TestARestoredMachineProvesItsKeysAtItsOriginBeforeItSaysLive(t *testing.T) 
 	srv := httptest.NewServer(shared)
 	t.Cleanup(srv.Close)
 	watch := &whatLiveFound{Store: w.fresh.DataStore, s: w.fresh, origin: srv.URL}
-	w.fresh.DataStore = watch
+	endWhatNewStarted(t, w.fresh)
+	replaceStore(t, w.fresh, watch)
 
 	if code, out := callRestore(t, w.fresh.buildRouter(), httptest.NewRequest("POST", "/api/provisioning/expect",
 		strings.NewReader(jsonOf(map[string]string{"claim_token": "tok-check", "owner_aid": w.ownerAID,

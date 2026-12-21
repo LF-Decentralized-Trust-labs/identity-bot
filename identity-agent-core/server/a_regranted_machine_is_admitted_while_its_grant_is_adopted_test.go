@@ -82,11 +82,11 @@ func aRegrantWaitingForTheDevice(t *testing.T) (*controllerWorld, *elsewhere, st
 func TestARegrantedMachineIsAdmittedWhileItsGrantIsAdopted(t *testing.T) {
 	w, e, req := aRegrantWaitingForTheDevice(t)
 	var refused []string
-	e.s.DataStore = &atEveryCredentialWrite{Store: e.s.DataStore, holder: w.ctlAID, check: func(when string) {
+	replaceStore(t, e.s, &atEveryCredentialWrite{Store: e.s.DataStore, holder: w.ctlAID, check: func(when string) {
 		if in, _, body := admitted(t, e.s, w.ctlAID, w.ctlSeed); !in {
 			refused = append(refused, when+": "+body)
 		}
-	}}
+	}})
 	if rec := fulfil(t, e.s, req, e.seed); rec.Code != http.StatusOK {
 		t.Fatalf("the device's signature: %d %s", rec.Code, rec.Body.String())
 	}
@@ -112,11 +112,11 @@ func TestARegrantNotInForceRefusesTheMachineForWhatHappened(t *testing.T) {
 		t.Fatal(err)
 	}
 	var wrong []string
-	e.s.DataStore = &atEveryCredentialWrite{Store: e.s.DataStore, holder: w.ctlAID, check: func(when string) {
+	replaceStore(t, e.s, &atEveryCredentialWrite{Store: e.s.DataStore, holder: w.ctlAID, check: func(when string) {
 		if in, _, body := admitted(t, e.s, w.ctlAID, w.ctlSeed); !in && strings.Contains(body, "no longer names its grant") {
 			wrong = append(wrong, when+": "+body)
 		}
-	}}
+	}})
 	if rec := fulfil(t, e.s, req, e.seed); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "is not in force here") {
 		t.Fatalf("signing the grant of a machine changed underneath was answered %d %s", rec.Code, rec.Body.String())
 	}
@@ -140,11 +140,11 @@ func TestARegrantedMachineWaitsWhileItsStaleGrantIsBuiltAgain(t *testing.T) {
 	nb, _ := json.Marshal(p)
 	recordDB(t, e.s).Exec(`UPDATE pending_issuances SET body=? WHERE signing_request_id=?`, string(nb), stale.ID)
 	var refused []string
-	e.s.DataStore = &atEveryCredentialWrite{Store: e.s.DataStore, holder: w.ctlAID, check: func(when string) {
+	replaceStore(t, e.s, &atEveryCredentialWrite{Store: e.s.DataStore, holder: w.ctlAID, check: func(when string) {
 		if in, _, body := admitted(t, e.s, w.ctlAID, w.ctlSeed); !in {
 			refused = append(refused, when+": "+body)
 		}
-	}}
+	}})
 	if rec := fulfil(t, e.s, stale, e.seed); rec.Code != http.StatusConflict {
 		t.Fatalf("a stale grant was answered %d %s", rec.Code, rec.Body.String())
 	}
@@ -172,11 +172,11 @@ func TestARegrantedMachineWaitsWhileItsStaleGrantIsBuiltAgain(t *testing.T) {
 func TestARegrantedMachineIsAdmittedWhileAnAdoptionPassTakesUpItsGrant(t *testing.T) {
 	w, e, req := aRegrantWaitingForTheDevice(t)
 	var refused []string
-	e.s.DataStore = &atEveryCredentialWrite{Store: e.s.DataStore, holder: w.ctlAID, check: func(when string) {
+	replaceStore(t, e.s, &atEveryCredentialWrite{Store: e.s.DataStore, holder: w.ctlAID, check: func(when string) {
 		if in, _, body := admitted(t, e.s, w.ctlAID, w.ctlSeed); !in {
 			refused = append(refused, when+": "+body)
 		}
-	}}
+	}})
 	n, err := e.s.adoptWhatTheDeviceSigned(&heldEvent{RawB64: req.PayloadB64, Signature: signWith(req, e.seed)})
 	if err != nil || n != 1 {
 		t.Fatalf("the adoption pass took up %d: %v", n, err)
@@ -196,11 +196,11 @@ func TestALateSignatureRefusesTheMachineForWhatHappened(t *testing.T) {
 	w, e, req := aRegrantWaitingForTheDevice(t)
 	expireTheRequest(t, e, req.ID)
 	var wrong []string
-	e.s.DataStore = &atEveryCredentialWrite{Store: e.s.DataStore, holder: w.ctlAID, check: func(when string) {
+	replaceStore(t, e.s, &atEveryCredentialWrite{Store: e.s.DataStore, holder: w.ctlAID, check: func(when string) {
 		if in, _, body := admitted(t, e.s, w.ctlAID, w.ctlSeed); !in && strings.Contains(body, "no longer names its grant") {
 			wrong = append(wrong, when+": "+body)
 		}
-	}}
+	}})
 	if rec := fulfil(t, e.s, req, e.seed); !strings.Contains(rec.Body.String(), `"in_force":false`) {
 		t.Fatalf("the late signature was answered %d %s", rec.Code, rec.Body.String())
 	}
@@ -238,7 +238,7 @@ func TestALateSignatureThatCannotBeKeptDoesNotStopAdoption(t *testing.T) {
 	if err := e.s.DataStore.SavePendingIssuance(waitingBehind+"-00000000000000000001", string(behind)); err != nil {
 		t.Fatal(err)
 	}
-	e.s.DataStore = &failsToKeepAWithdrawnGrant{Store: e.s.DataStore, holder: w.ctlAID}
+	replaceStore(t, e.s, &failsToKeepAWithdrawnGrant{Store: e.s.DataStore, holder: w.ctlAID})
 	answered := make(chan int, 1)
 	go func() { answered <- fulfil(t, e.s, req, e.seed).Code }()
 	select {

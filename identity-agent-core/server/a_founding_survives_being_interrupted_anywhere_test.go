@@ -578,7 +578,7 @@ func aBootstrapWitness(t *testing.T) *ownerLogWitness {
 	t.Helper()
 	w := &ownerLogWitness{peer: startPeer(t, "witness")}
 	// It keeps the address records it is sent, as a witness does.
-	w.peer.core.DataStore = w.peer.store
+	replaceStore(t, w.peer.core, w.peer.store)
 	// It answers anybody without a limit. Its limit, on reads and on the
 	// events, covers and address records sent to it, is per caller, and in a
 	// test every party (each owner's device, each organisation's machine)

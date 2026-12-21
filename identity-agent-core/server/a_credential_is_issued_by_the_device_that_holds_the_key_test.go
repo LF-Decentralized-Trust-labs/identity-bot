@@ -208,10 +208,7 @@ func (d slowToLookUpCredentials) GetCredential(said string) (*store.CredentialRe
 func TestTwoRecordsOfOneCredentialKeepItOnce(t *testing.T) {
 	s, aid, k := foundedAppHeld(t)
 	body := anchoredCredential(t, s, aid, k)
-	// What the anchoring started in the background has finished with the store
-	// before it is swapped.
-	s.background.wg.Wait()
-	s.DataStore = slowToLookUpCredentials{s.DataStore}
+	replaceStore(t, s, slowToLookUpCredentials{s.DataStore})
 	const records = 6
 	codes := make(chan int, records)
 	for i := 0; i < records; i++ {

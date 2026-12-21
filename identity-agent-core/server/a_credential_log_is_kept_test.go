@@ -48,7 +48,7 @@ func TestARevocationCanStillBeProvedAfterARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.DataStore = reopened
+	replaceStore(t, s, reopened)
 
 	events, status, err := s.credentialLog(rec.RegistrySAID, grantSAID)
 	if err != nil {
@@ -144,7 +144,7 @@ func TestARevocationThatCannotBeKeptIsNotMade(t *testing.T) {
 	}
 	rec, _ := s.DataStore.GetCredential(grantSAID)
 	before, _ := s.DataStore.GetEvents(rec.IssuerAID)
-	s.DataStore = refusingStore{Store: s.DataStore, kind: "rev"}
+	replaceStore(t, s, refusingStore{Store: s.DataStore, kind: "rev"})
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("POST", "/api/credentials/"+grantSAID+"/revoke", nil)
@@ -299,7 +299,7 @@ func TestARegistryWithoutAKeptInceptionIsNotTrusted(t *testing.T) {
 	if rec.RegistrySAID == old.RegistrySAID {
 		t.Fatal("a credential was issued into a registry whose inception cannot be proved")
 	}
-	s.DataStore = blankInceptionStore{s.DataStore}
+	replaceStore(t, s, blankInceptionStore{s.DataStore})
 	if _, status, err := s.credentialLog(rec.RegistrySAID, grantSAID); err == nil {
 		t.Fatalf("a credential in a registry with no kept inception was reported as %q", status)
 	}
@@ -384,20 +384,20 @@ func TestAFailedKeepLeavesNoGapInTheKeyLog(t *testing.T) {
 	rec, _ := s.DataStore.GetCredential(grantSAID)
 	real := s.DataStore
 
-	s.DataStore = refusingStore{Store: real, kind: "rev"}
+	replaceStore(t, s, refusingStore{Store: real, kind: "rev"})
 	if _, err := s.revokeIssuedCredential(rec); err == nil {
 		t.Fatal("a revocation the store refused was reported made")
 	}
-	s.DataStore = real
+	replaceStore(t, s, real)
 	if _, err := s.revokeIssuedCredential(rec); err != nil {
 		t.Fatalf("the revocation could not be retried: %v", err)
 	}
 
-	s.DataStore = refusingStore{Store: real, kind: "iss"}
+	replaceStore(t, s, refusingStore{Store: real, kind: "iss"})
 	if _, err := s.issueCapabilityGrant(agent, coretypes.Authority{}); err == nil {
 		t.Fatal("an issuance the store refused was reported made")
 	}
-	s.DataStore = real
+	replaceStore(t, s, real)
 	if _, err := s.issueCapabilityGrant(agent, coretypes.Authority{}); err != nil {
 		t.Fatalf("the issuance could not be retried: %v", err)
 	}

@@ -61,7 +61,7 @@ func TestManyHoldersGrantsAreReadOnceAndMatchOneAtATime(t *testing.T) {
 
 	for _, usableOnly := range []bool{false, true} {
 		counted := &countingCredentials{Store: s.DataStore}
-		s.DataStore = counted
+		replaceStore(t, s, counted)
 		each, err := h.GrantsHeldByEach(holders, usableOnly)
 		if err != nil {
 			t.Fatal(err)
@@ -69,7 +69,7 @@ func TestManyHoldersGrantsAreReadOnceAndMatchOneAtATime(t *testing.T) {
 		if counted.reads != 1 {
 			t.Fatalf("usableOnly=%v: the credential store was read %d times for %d holders, want once", usableOnly, counted.reads, len(holders))
 		}
-		s.DataStore = counted.Store
+		replaceStore(t, s, counted.Store)
 		for _, holder := range holders {
 			one := h.GrantsHeldBy(holder, usableOnly)
 			if !reflect.DeepEqual(each[holder], one) {
@@ -101,7 +101,7 @@ func TestManyHoldersGrantsSayWhenTheStoreCannotBeRead(t *testing.T) {
 	if held, err := h.GrantsHeldByEach([]string{appAID}, false); err != nil || len(held[appAID]) == 0 {
 		t.Fatalf("readable store: held %+v, err %v; want the app's grant and no error", held, err)
 	}
-	s.DataStore = unreadableCredentials{Store: s.DataStore}
+	replaceStore(t, s, unreadableCredentials{Store: s.DataStore})
 	held, err := h.GrantsHeldByEach([]string{appAID, "Eanother"}, false)
 	if err == nil {
 		t.Fatalf("an unreadable credential store answered %+v with no error", held)

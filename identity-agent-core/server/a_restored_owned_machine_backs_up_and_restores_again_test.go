@@ -75,7 +75,7 @@ func aCoreThatHoldsItsKey(t *testing.T) *CoreServer {
 		t.Skipf("data store unavailable: %v", err)
 	}
 	t.Cleanup(func() { ds.Close() })
-	s.DataStore = ds
+	replaceStore(t, s, ds)
 	s.EventHub = NewEventHub()
 	s.KeriDriver = keriengine.New()
 	s.engineSigns()
