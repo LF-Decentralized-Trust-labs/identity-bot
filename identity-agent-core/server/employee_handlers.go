@@ -1,8 +1,6 @@
 package server
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,38 +66,9 @@ func (s *CoreServer) handleCreateEmployeeInvite(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	// Org identity for the Ask payload (a known public entity — no unlinkability need).
-	orgAID, orgOOBI, orgName := "", "", ""
-	if id, _ := s.DataStore.GetIdentity(); id != nil {
-		orgAID = id.AID
-		orgOOBI = fmt.Sprintf("%s/public/oobi/%s", publicURL, id.AID)
-	}
+	orgName := ""
 	if prof, _ := s.DataStore.GetProfile(); prof != nil {
 		orgName = prof.FullName
-	}
-
-	// A machine with no root seed answers that first, as every route that
-	// needs the seed does.
-	held, serr := storedRootSeed(s.DataDir)
-	zero(held)
-	if refuseIfRootSeedRefused(w, serr) {
-		return
-	}
-	// One with no identity yet has nothing to sign an invite as, and employs
-	// nobody: refused before an invite is kept.
-	if orgAID == "" {
-		http.Error(w, "this organization has no identity yet, so it cannot sign an invite", http.StatusConflict)
-		return
-	}
-	// Nor does one whose Identity Agent cannot sign with its key in force.
-	if seed, kerr := s.identitySigningSeed(); kerr != nil {
-		if refuseIfRootSeedRefused(w, kerr) {
-			return
-		}
-		http.Error(w, fmt.Errorf("%w: %w", errThisOrganisationSignsNoInvite, kerr).Error(), http.StatusConflict)
-		return
-	} else {
-		zero(seed)
 	}
 
 	inv := asset.EmployeeInvite{
@@ -111,37 +80,31 @@ func (s *CoreServer) handleCreateEmployeeInvite(w http.ResponseWriter, r *http.R
 		SiteAID:  siteAID,
 		SiteOOBI: siteOOBI,
 	}
+	// The organisation signs its own invite, with the key in force in its key
+	// log (an_invite_is_signed_by_the_organisation_it_names.go), before the
+	// invite is kept: one that cannot be signed is not made.
+	ask, err := s.SignEmploymentInvite(publicURL, EmploymentInvite{OrgName: orgName,
+		SiteAID: siteAID, SiteOOBI: siteOOBI, Role: body.Role, InviteToken: inv.Token})
+	if err != nil {
+		if refuseIfRootSeedRefused(w, err) {
+			return
+		}
+		status := http.StatusInternalServerError
+		if errors.Is(err, ErrThisOrganisationSignsNoInvite) {
+			status = http.StatusConflict
+		}
+		http.Error(w, err.Error(), status)
+		return
+	}
 	if err := s.assetHandler.Store.CreateEmployeeInvite(inv); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-
-	// The organisation signs its own invite, with the key in force in its key
-	// log (an_invite_is_signed_by_the_organisation_it_names.go).
-	ask, serr := s.signAnInviteAsThisOrganisation(map[string]interface{}{
-		"v":            "ASK1",
-		"t":            3,
-		"org_name":     orgName,
-		"org_aid":      orgAID,
-		"org_oobi":     orgOOBI,
-		"site_aid":     siteAID,
-		"site_oobi":    siteOOBI,
-		"role":         body.Role,
-		"invite_token": inv.Token,
-	}, orgOOBI)
-	if serr != nil {
-		if refuseIfRootSeedRefused(w, serr) {
-			return
-		}
-		http.Error(w, serr.Error(), http.StatusInternalServerError)
+	askToken, err := keepAMintedAsk(ask)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	tb := make([]byte, 16)
-	_, _ = rand.Read(tb)
-	askToken := hex.EncodeToString(tb)
-	mintedAsks.Lock()
-	mintedAsks.m[askToken] = ask
-	mintedAsks.Unlock()
 
 	writeJSON(w, map[string]interface{}{
 		"invite": inv,

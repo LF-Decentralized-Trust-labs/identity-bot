@@ -102,6 +102,11 @@ func (addSignerAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, erro
 			Value: "Does not exist yet. It is created with you as its owner, and its name and picture are what the inviter says they will be",
 		})
 	}
+	if !p.namesNoOrganisation() {
+		if row, unproved := s.theNameIsItsOwnWord(p.OrgAID, p.OrgName); unproved {
+			details = append(details, row)
+		}
+	}
 	if !p.namesNoOrganisation() && !signedByTheOrganisation {
 		// The truth on the screen: the organisation's own key did not ask.
 		details = append(details, PreviewDetail{

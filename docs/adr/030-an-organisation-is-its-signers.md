@@ -492,9 +492,8 @@ organisation prove its own, and has the person's agreement name the invite it an
 
 An invite that names an organisation is signed by that organisation, with the key in force in its
 own key log that its Identity Agent holds (ADR-087 Amendment 6). `signer_oobi` is the
-organisation's own address, equal to `org_oobi` byte for byte, and the identifier it names is
-`org_aid`. The base layer checks `sig` against the key the log served at `signer_oobi` establishes,
-as for any Ask.
+organisation's own address, the same as `org_oobi`, and the identifier it names is `org_aid`. The
+base layer checks `sig` against the key the log served at `signer_oobi` establishes, as for any Ask.
 
 The person's Identity Agent refuses, before anything is shown and again before it acts:
 
@@ -503,16 +502,28 @@ The person's Identity Agent refuses, before anything is shown and again before i
 - a `sign_org` invite that names an organisation and gives no `org_aid` or `org_oobi`, or whose
   `site_aid` and `site_oobi` are not its `org_aid` and `org_oobi`;
 - a `sign_org` invite the organisation it names did not sign, unless the next section allows it;
-- either invite, served from anywhere but under the address it gives as `org_oobi`. The redeem is
-  sent to where the invite was served, and an inviting core serves its invites and its key log
-  from the one address it is reached at, so an invite copied to another place takes nothing there.
+- either invite, served from anywhere but the address its `org_oobi` is under: an invite at
+  `{base}/i/{token}` gives `{base}/public/oobi/{org_aid}`, path included. The redeem is sent to
+  where the invite was served, and an inviting core serves its invites and its key log from the
+  one address it is reached at, so an invite copied to another place takes nothing there.
+
+This is proved the way every identifier here is: by the key its key log puts in force. An invite is
+one act of the organisation and lends nobody authority, so it carries no credential, and the
+organisation's next rotation retires the key that signed it.
+
+**The signature proves the organisation's identifier, not its name.** `org_name` and `org_logo` are
+the organisation's own word: anybody can make an organisation and give it any name. The consent
+screen says so, unless the person's own contacts hold that identifier under that very name.
 
 An Ask reads one way. The base layer refuses, for every action, an Ask in which an object gives a
 key twice or gives two keys that differ only in case: its readers would otherwise not agree on
 which was meant, and what an action acts on is what the signature was checked over.
 
 The person's identifier for an employer is made for the organisation that signed, never for the
-site the invite names. An organisation with no identity mints no `add_employee` invite.
+site the invite names. An organisation with no identity mints no `add_employee` invite, and one
+that cannot sign keeps none: `POST /api/employees/invites` answers `409 Conflict`. A project that
+keeps a roster of its own has the core sign its employment invites (`SignEmploymentInvite`), because
+only the core holds the organisation's key.
 
 An invitation to found (Amendment 3) names no organisation and has none to sign it. It is signed,
 as before, by an identifier made for that one use, and stays the inviter's word, which the person
@@ -546,24 +557,38 @@ this JSON object, with keys in this order and no spaces:
 `invite` is the lower-case hex SHA-256 of the invite's token, as in a founding vouch. The
 inviting core checks the vouch at the redeem, before anything is recorded: it refuses one that is
 not this text for the organisation the invite's own record names, the invite redeemed, the identity
-redeeming and the name the redeem gives, or that the key the redeem proves did not sign. A refusal is `403 Forbidden` and the
-invite is handed back. Before this amendment the vouch was only required to be present.
+redeeming and the name the redeem gives, or that the key the redeem proves did not sign. A refusal
+is `403 Forbidden` and the invite is handed back. Before this amendment the vouch was only required
+to be present.
 
 A name is shown on an owner list as before, from a vouch whose signature, `signer_aid` and
 `org_aid` check out; `invite` is not read there.
 
+### Who proves what
+
+| Relationship | The organisation's proof | The person's proof |
+|---|---|---|
+| Employment | Its signature on the invite | The redeem gives their identifier for this organisation, and the organisation approves each employee before they are admitted |
+| Ownership of an organisation that exists | Its signature on the invite | The signed redeem (Amendments 1, 2 and 5) and a vouch naming the invite |
+| Ownership, asked by a replacement machine | Its verified key log already names this owner | The same |
+| Founding | None can exist yet, and the person is told so | The signed redeem and the founding vouch (Amendment 3) |
+
+### Versions before and after this amendment
+
+| The organisation's Identity Agent | The person's | What happens |
+|---|---|---|
+| Before | After | An employment invite is refused before it is shown, and so is an ownership invite, unless the organisation's key log already names the person as an owner. The person is told to ask for a new invite once the organisation's Identity Agent is updated. |
+| After | Before | An employment invite works: the earlier version checks the signature as it always did. An agreement to own is refused at the redeem with `403`, saying that the device that scanned it is to be updated, and the invite can be used again. |
+
+Nothing is accepted in the earlier form: an invite an earlier version signed cannot be told from one
+somebody else signed.
+
 ### Limits
 
-- **An organisation whose key log lists no machine key, or whose Identity Agent does not hold the
-  key in force, signs no invite**, so it employs nobody and brings no owner in until its owners
-  have named a machine (ADR-087 Amendment 6). By design: nothing held there can say an invite is
-  the organisation's.
-- **The machine that asks an owner to replace or restore does not prove itself in the invite.**
-  It is held to the ceremony's own checks, which come after the owner's redeem. Known fix, not
-  built: the invite carries the request an owner already signed for that machine.
-- **The organisation's key in force is read from the log its address serves.** Asking its
-  witnesses for a newer event is not yet done here, as ADR-087 states for an owner identity's log.
-  Known fix, not built: the same one.
-- **An Identity Agent written before this amendment** refuses the new redeem check when it
-  answers an invite to own (its vouch names no invite), and mints invites a current one refuses.
-  Accepted: both ends are updated together.
+| Limit | Kind | Does it stop this change doing its job? | Fix | Task |
+|---|---|---|---|---|
+| The signature proves the organisation's identifier and not its name or picture. | Needs research | Partly: the invite cannot give another organisation's identifier, and the name beside it is the inviter's word. The screen says so with this amendment. | What proves a name: a credential from an issuer the person accepts, or a proved web domain. | tracked |
+| The machine that asks an owner to replace or restore does not prove itself in the invite. | Not built yet | No: it is held to the ceremony's own checks, which come after the owner's redeem. | The invite carries the request an owner already signed for that machine. | tracked |
+| The organisation's key in force is read from the log its address serves, without asking its witnesses for a newer event, as ADR-087 states for an owner identity's log. | Not built yet | Partly: the signature is by a key that log puts in force. | Ask the witnesses, as ADR-087 says. | tracked |
+| An organisation whose key log lists no machine key, or whose Identity Agent does not hold the key in force, employs nobody and brings no owner in until its owners have named a machine (ADR-087 Amendment 6). | Accepted by design | No: nothing held there can say an invite is the organisation's. | none, because that is the point | none needed |
+| Versions from before and after this amendment refuse each other's invites or agreements, as the table above says. | Goes away on upgrade | No, once both ends are updated. | Update both ends. | none needed |

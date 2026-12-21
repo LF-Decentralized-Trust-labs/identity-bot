@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
 	"identity-agent-core/store"
+	"identity-agent-core/witness"
 
 	"github.com/go-chi/chi/v5"
 	keri "github.com/grapeid/keri-go"
@@ -294,34 +296,166 @@ func TestAnInviteNamesOneOrganisationAtOneAddress(t *testing.T) {
 	if err := p.namesOneOrganisation(); err != nil {
 		t.Fatalf("an invite naming one organisation was refused: %v", err)
 	}
-	if err := theOrganisationSignedIt(p.OrgAID, p.OrgOOBI, p.SignerOOBI); err != nil {
-		t.Fatalf("an invite the organisation signed was refused: %v", err)
-	}
 	two := p
 	two.SiteAID, two.SiteOOBI = "EOTHER", "https://org.example/public/oobi/EOTHER"
 	if err := two.namesOneOrganisation(); err == nil {
 		t.Fatal("an invite naming two organisations was taken")
 	}
-	if err := theOrganisationSignedIt(p.OrgAID, p.OrgOOBI, "https://elsewhere.example/public/oobi/EORG"); err == nil {
-		t.Fatal("an invite signed at another address was taken")
+	const base = "https://org.example"
+	if signed, err := theOrganisationAsks(p.OrgAID, p.OrgOOBI, p.SignerOOBI, base); err != nil || !signed {
+		t.Fatalf("an invite the organisation signed: signed %v, %v", signed, err)
 	}
-	if err := theOrganisationSignedIt("", "", ""); err == nil {
-		t.Fatal("an invite to be employed that names no organisation was taken")
+	if signed, _ := theOrganisationAsks(p.OrgAID, p.OrgOOBI, "https://elsewhere.example/public/oobi/EORG", base); signed {
+		t.Fatal("an invite signed at another address passed as the organisation's")
+	}
+	if _, err := theOrganisationAsks("", "", "", base); err == nil {
+		t.Fatal("an invite that names no organisation was taken")
+	}
+	if _, err := theOrganisationAsks("EANOTHER", p.OrgOOBI, p.OrgOOBI, base); err == nil {
+		t.Fatal("an invite naming one identifier, with the address of another, was taken")
 	}
 	// Under the very address it was served at, path included.
 	for base, taken := range map[string]bool{
 		"https://org.example":         true,
 		"https://org.example/":        true,
 		"https://org.example/a":       false,
+		"https://org.example/public/": false,
 		"https://org.example.evil":    false,
 		"https://elsewhere.example":   false,
 		"http://org.example":          false,
 		"":                            false,
-		"https://org.example/public/": true,
 	} {
-		if err := theRedeemGoesWhereTheOrganisationIs(base, p.OrgOOBI); (err == nil) != taken {
+		if _, err := theOrganisationAsks(p.OrgAID, p.OrgOOBI, p.OrgOOBI, base); (err == nil) != taken {
 			t.Errorf("an invite served at %q for an organisation at %s: taken %v, want %v", base, p.OrgOOBI, err == nil, taken)
 		}
+	}
+}
+
+// A signature proves which identifier asks and not what it is called: the
+// consent screen says a name is the organisation's own word unless the
+// person's own contacts hold that identifier under that very name.
+func TestANameNothingBacksIsShownAsTheOrganisationsOwnWord(t *testing.T) {
+	org, _ := foundedWith(t, agentWithDerivedIdentity(t), nil, 0)
+	place := anInvitingPlaceServing(t, org)
+	scanner := aPersonsDeviceThatReads(t, place)
+	orgAID := org.thisIdentityAgentsIdentifier()
+	orgOOBI := place.URL + "/public/oobi/" + orgAID
+	marked := func(action int, name string) bool {
+		t.Helper()
+		ask, err := org.signAnInviteAsThisOrganisation(map[string]interface{}{"v": "ASK1", "t": action,
+			"org_name": name, "org_aid": orgAID, "org_oobi": orgOOBI, "site_aid": orgAID, "site_oobi": orgOOBI,
+			"role": "Engineer", "invite_token": "tok"}, orgOOBI)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := scanAt("/api/scan/decode", map[string]any{"url": place.serves("name", ask)}, scanner.handleScanDecode)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("the organisation's own invite was not shown: %d %s", rec.Code, rec.Body)
+		}
+		return strings.Contains(rec.Body.String(), "Its own word")
+	}
+	for _, action := range []int{3, 4} {
+		if !marked(action, "A Known Company") {
+			t.Errorf("action %d: a name from an organisation the person does not know was shown as fact", action)
+		}
+	}
+	keep := func(source, status string) {
+		t.Helper()
+		if err := scanner.DataStore.SaveContact(store.ContactRecord{AID: orgAID, Alias: "A Known Company", OobiURL: orgOOBI,
+			Status: status, ContactSource: source, ContactCategory: "professional"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keep(witness.ContactSourceInbound, "pending_inbound")
+	if !marked(3, "A Known Company") {
+		t.Error("a contact request nobody accepted made a name known")
+	}
+	keep("owner_added", "accepted")
+	for _, action := range []int{3, 4} {
+		if marked(action, "A Known Company") {
+			t.Errorf("action %d: a name the person's own contacts hold was marked as unproved", action)
+		}
+		if !marked(action, "Another Known Company") {
+			t.Errorf("action %d: a known organisation's new name was shown as fact", action)
+		}
+	}
+}
+
+// An invite and an agreement made by an earlier version are refused in words
+// that say what to do: the organisation's Identity Agent is to be updated
+// where it made the invite, the person's device where it made the agreement.
+func TestAnEarlierVersionsInviteAndAgreementAreRefusedWithWhatToDo(t *testing.T) {
+	org, _ := foundedWith(t, agentWithDerivedIdentity(t), nil, 0)
+	another, _ := foundedWith(t, agentWithIdentityDerivedFrom(t, bytes.Repeat([]byte{0x51}, 64)), nil, 0)
+	place := anInvitingPlaceServing(t, org, another)
+	scanner := aPersonsDeviceThatReads(t, place)
+	orgOOBI := place.URL + "/public/oobi/" + org.thisIdentityAgentsIdentifier()
+	oneUse := place.URL + "/public/oobi/" + another.thisIdentityAgentsIdentifier()
+	seed, err := another.identitySigningSeed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []int{3, 4} {
+		// As an earlier version mints it: true in every field, and signed by
+		// an identifier that is not the organisation's.
+		unsigned, _ := json.Marshal(map[string]interface{}{"v": "ASK1", "t": action, "org_name": "The Organisation",
+			"org_aid": org.thisIdentityAgentsIdentifier(), "org_oobi": orgOOBI,
+			"site_aid": org.thisIdentityAgentsIdentifier(), "site_oobi": orgOOBI,
+			"role": "Engineer", "invite_token": "tok", "signer_oobi": oneUse})
+		ask, err := signAsk(unsigned, seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := scanAt("/api/scan/decode", map[string]any{"url": place.serves("earlier", ask)}, scanner.handleScanDecode)
+		if rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), "ask for a new invite once it is updated") {
+			t.Errorf("action %d: %d %s", action, rec.Code, rec.Body)
+		}
+	}
+
+	owner := aPairwiseIdentityFrom(t, 61)
+	s, r := anOrganisationAnchoring(t, owner.aid, "tok-a")
+	sign := func(text []byte) string {
+		sig, err := login.SignString(string(text), owner.seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sig
+	}
+	vouch, _ := json.Marshal(map[string]string{"v": "VOUCH1", "action": "sign_org",
+		"signer_aid": owner.aid, "org_aid": "EORG", "name": "Sam Founder"})
+	rec := redeemAt(t, r, "tok-a", signedRedeem(t, SignerAcceptance{
+		InviteToken: "tok-a", PairwiseAID: owner.aid, PublicKey: owner.key, OwnerKeys: testOwnerKeys(),
+		Name: "Sam Founder", VouchSig: sign(vouch), VouchPayload: string(vouch), OwnerKEL: owner.kel,
+	}, sign))
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "update that device and scan the invite again") {
+		t.Fatalf("an earlier version's agreement: %d %s", rec.Code, rec.Body)
+	}
+	nothingWasSealed(t, s)
+}
+
+// A project that keeps its own roster has the core sign its invites: what it
+// is given is what a person's device shows, and where the organisation's key
+// is not held here it is given nothing.
+func TestAnotherRosterGetsItsInvitesSignedByTheOrganisation(t *testing.T) {
+	org, _ := foundedWith(t, agentWithDerivedIdentity(t), nil, 0)
+	place := anInvitingPlaceServing(t, org)
+	scanner := aPersonsDeviceThatReads(t, place)
+	invite := EmploymentInvite{OrgName: "The Organisation", Role: "Engineer", InviteToken: "tok"}
+	ask, err := org.SignEmploymentInvite(place.URL+"/", invite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := scanAt("/api/scan/decode", map[string]any{"url": place.serves("own", ask)}, scanner.handleScanDecode)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), org.thisIdentityAgentsIdentifier()) {
+		t.Fatalf("the invite was not shown: %d %s", rec.Code, rec.Body)
+	}
+	id, _ := org.DataStore.GetIdentity()
+	id.HandedOver = true
+	if err := org.DataStore.SaveIdentity(*id); err != nil {
+		t.Fatal(err)
+	}
+	if ask, err := org.SignEmploymentInvite(place.URL, invite); !errors.Is(err, ErrThisOrganisationSignsNoInvite) || ask != nil {
+		t.Fatalf("an Identity Agent that does not hold the organisation's key signed its invite: %s, %v", ask, err)
 	}
 }
 

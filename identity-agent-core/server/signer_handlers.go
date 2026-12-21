@@ -163,9 +163,10 @@ func (s *CoreServer) mintSignerAsk(orgName, orgAID, orgOOBI, inviteToken, ceremo
 		switch {
 		case err == nil:
 			return keepAMintedAsk(ask)
-		case errors.Is(err, errKeyElsewhere), errors.Is(err, errNoLongerListed):
-			// Its owners hold its keys, or have named another machine: this
-			// one invites them as a machine that holds none, below.
+		case errors.Is(err, errKeyElsewhere):
+			// Its owners hold its keys, or have named another machine, or
+			// somebody else rotated it: this one invites its owners as a
+			// machine that holds none, below.
 		default:
 			// A key held here that cannot be read right now is a fault to
 			// report, not an invite nobody new could answer.

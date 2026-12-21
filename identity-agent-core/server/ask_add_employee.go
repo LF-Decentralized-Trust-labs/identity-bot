@@ -61,6 +61,9 @@ func (addEmployeeAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, er
 		{Label: "Organization", Value: org},
 		{Label: "Role", Value: p.Role},
 	}
+	if row, unproved := s.theNameIsItsOwnWord(p.OrgAID, p.OrgName); unproved {
+		details = append(details, row)
+	}
 	details = append(details, disclosureRows(fields, profile)...)
 	return GenericPreview{
 		T: 3, Action: "add_employee", Title: "Employment invitation",
@@ -164,8 +167,9 @@ func (addEmployeeAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (ma
 // place than that organisation's address
 // (an_invite_is_signed_by_the_organisation_it_names.go).
 func anEmploymentInviteIsTheOrganisations(p addEmployeePayload, askBytes []byte, base string) error {
-	if err := theOrganisationSignedIt(p.OrgAID, p.OrgOOBI, theSignerAddressVerified(askBytes)); err != nil {
-		return err
+	signed, err := theOrganisationAsks(p.OrgAID, p.OrgOOBI, theSignerAddressVerified(askBytes), base)
+	if err == nil && !signed {
+		err = errNotSignedByItsOrganisation
 	}
-	return theRedeemGoesWhereTheOrganisationIs(base, p.OrgOOBI)
+	return err
 }
