@@ -507,6 +507,8 @@ func TestAnotherRosterGetsItsInvitesSignedByTheOrganisation(t *testing.T) {
 	}
 	// It still invites the organisation's owners, not signed as the organisation.
 	aid := org.thisIdentityAgentsIdentifier()
+	org.EndpointService = endpoint.New(nil, 0)
+	org.EndpointService.SetOverrideURL(place.URL)
 	const code = "asked-with-no-key-held"
 	if _, err := org.mintSignerAsk("The Organisation", aid, place.URL+"/public/oobi/"+aid, code, ""); err != nil {
 		t.Fatalf("an Identity Agent that does not hold the organisation's key could not ask its owners: %v", err)
