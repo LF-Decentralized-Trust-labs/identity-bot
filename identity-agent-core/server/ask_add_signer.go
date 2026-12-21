@@ -106,11 +106,12 @@ func (addSignerAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, erro
 	}
 	if !p.namesNoOrganisation() && !signedByTheOrganisation {
 		// The truth on the screen: the organisation's own key did not ask, and
-		// which of the two reasons it is cannot be told from the invite.
+		// who did cannot be told from the invite.
 		details = append(details, PreviewDetail{
 			Label: "Who is asking",
-			Value: "Not the organisation's own key. It may be a machine that would take the place of its own, " +
-				"or an earlier version of its Identity Agent. You are asked because you are already one of its owners",
+			Value: "This is not signed with the organisation's own key, so it does not prove who is asking. It may be " +
+				"a machine that would take the place of its own, or an earlier version of its Identity Agent. " +
+				"Continue only if you or another owner started this. You are asked because you are already one of its owners",
 		})
 	}
 	details = append(details, disclosureRows(fields, profile)...)

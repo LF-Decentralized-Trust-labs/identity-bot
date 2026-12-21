@@ -505,6 +505,15 @@ func TestAnotherRosterGetsItsInvitesSignedByTheOrganisation(t *testing.T) {
 	if ask, err := org.SignEmploymentInvite(place.URL, invite); !errors.Is(err, ErrThisOrganisationSignsNoInvite) || ask != nil {
 		t.Fatalf("an Identity Agent that does not hold the organisation's key signed its invite: %s, %v", ask, err)
 	}
+	// It still invites the organisation's owners, not signed as the organisation.
+	aid := org.thisIdentityAgentsIdentifier()
+	const code = "asked-with-no-key-held"
+	if _, err := org.mintSignerAsk("The Organisation", aid, place.URL+"/public/oobi/"+aid, code, ""); err != nil {
+		t.Fatalf("an Identity Agent that does not hold the organisation's key could not ask its owners: %v", err)
+	}
+	if whoSignedTheInvite(t, code) == aid {
+		t.Fatal("an invite was signed as an organisation whose key is not held here")
+	}
 }
 
 // Through the scan route: org_aid is the very identifier that signed, and an
