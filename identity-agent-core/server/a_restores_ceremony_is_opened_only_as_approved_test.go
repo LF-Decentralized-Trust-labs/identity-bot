@@ -91,14 +91,12 @@ func TestARefusedRestoreAbandonsItsCeremonyBeforeItIsPutBack(t *testing.T) {
 	if c.Status != ceremonyCollecting && c.Status != ceremonySigning {
 		t.Fatalf("the restore's ceremony is %s", c.Status)
 	}
-	was := aRefusedRestoreIsAboutToBePutBack
-	t.Cleanup(func() { aRefusedRestoreIsAboutToBePutBack = was })
 	var seen *OwnerCeremony
-	aRefusedRestoreIsAboutToBePutBack = func() {
+	hookFor(t, aRefusedRestoreIsAboutToBePutBack, func() {
 		ceremonyMu.Lock()
 		seen, _ = w.fresh.loadCeremony()
 		ceremonyMu.Unlock()
-	}
+	})
 	w.fresh.endTheRestore(id, nil, refusedAs("internal", "refused for the test"))
 	if seen == nil || seen.ID != c.ID || seen.Status != ceremonyAbandoned {
 		t.Fatalf("the refused restore's ceremony, before it was put back, is %+v, not abandoned", seen)

@@ -23,18 +23,16 @@ func TestAMomentWithoutTheWitnessesAtGoLiveDoesNotHoldItForGood(t *testing.T) {
 			w := aCheckOfABackup(t)
 			w.founded.srv.Close()
 			var reached atomic.Bool
-			prev := aRestoreStopsBeforeItIsMarkedLive
-			aRestoreStopsBeforeItIsMarkedLive = func() bool {
+			prev := hookFor(t, aRestoreStopsBeforeItIsMarkedLive, func() bool {
 				w.wit.goesDown()
 				reached.Store(true)
 				return mode != "in process"
-			}
-			t.Cleanup(func() { aRestoreStopsBeforeItIsMarkedLive = prev })
+			})
 			w.told(t, store.ExchangeKindRestoreIdentity)
 			code, id := w.begun(t)
 			w.approveRestore(t, code, false)
 			afterAPass(t, "the restore finished", reached.Load)
-			aRestoreStopsBeforeItIsMarkedLive = prev
+			aRestoreStopsBeforeItIsMarkedLive.set(prev)
 			switch mode {
 			case "in process":
 				afterAPass(t, "the restore waits for its witnesses", func() bool {

@@ -205,9 +205,7 @@ func TestAReplacementIsAskedOnlyByAnOwnerWithTheOrganisationsLog(t *testing.T) {
 	}
 	// A waiting machine has no owner to abandon a replacement: a day after it
 	// began it is over, and no longer stops a founding.
-	was := ceremonyNow
-	t.Cleanup(func() { ceremonyNow = was })
-	ceremonyNow = func() time.Time { return time.Now().Add(foundingLifetime + time.Minute) }
+	hookFor(t, ceremonyClock, func() time.Time { return time.Now().Add(foundingLifetime + time.Minute) })
 	rec = httptest.NewRecorder()
 	if w.m.refuseWhileReplacing(rec) {
 		t.Errorf("a replacement a day old still stops a founding: %s", rec.Body)

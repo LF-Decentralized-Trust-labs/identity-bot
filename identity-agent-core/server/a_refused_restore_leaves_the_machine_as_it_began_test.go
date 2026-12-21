@@ -260,9 +260,7 @@ func TestARestartAfterARestoreFinishedGoesLive(t *testing.T) {
 	w := aCheckOfABackup(t)
 	w.founded.srv.Close()
 	var stopped atomic.Bool
-	prev := aRestoreStopsBeforeItIsMarkedLive
-	aRestoreStopsBeforeItIsMarkedLive = func() bool { stopped.Store(true); return true }
-	t.Cleanup(func() { aRestoreStopsBeforeItIsMarkedLive = prev })
+	prev := hookFor(t, aRestoreStopsBeforeItIsMarkedLive, func() bool { stopped.Store(true); return true })
 	w.told(t, store.ExchangeKindRestoreIdentity)
 	code, id := w.begun(t)
 	w.approveRestore(t, code, false)
@@ -273,7 +271,7 @@ func TestARestartAfterARestoreFinishedGoesLive(t *testing.T) {
 	if !stopped.Load() {
 		t.Fatal("the restore did not finish")
 	}
-	aRestoreStopsBeforeItIsMarkedLive = prev
+	aRestoreStopsBeforeItIsMarkedLive.set(prev)
 	w.restartedFresh(t)
 	if state, c := w.settledLive(t, id); state != restoreStateLive {
 		t.Fatalf("after a restart the finished restore ended %s (%s)", state, c)
