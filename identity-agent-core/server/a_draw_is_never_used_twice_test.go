@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"go/parser"
+	"go/token"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -172,11 +174,13 @@ func TestNoContactAnswerCarriesItsKeyBytes(t *testing.T) {
 	}
 }
 
-// Nothing outside a test chooses where draws come from.
+// Nothing outside a test chooses where draws come from: they come from
+// crypto/rand, never from another package called rand.
 func TestOnlyATestReplacesTheSourceOfDraws(t *testing.T) {
 	const made = "var keyDrawSource = settingOf[io.Reader](rand.Reader)"
 	named := regexp.MustCompile(`\bkeyDrawSource\b`)
 	read := regexp.MustCompile(`\bkeyDrawSource\.get\(\)`)
+	declared := false
 	files, _ := filepath.Glob("*.go")
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
@@ -188,11 +192,36 @@ func TestOnlyATestReplacesTheSourceOfDraws(t *testing.T) {
 		}
 		for _, line := range strings.Split(string(src), "\n") {
 			code, _, _ := strings.Cut(line, "//")
-			if named.MatchString(read.ReplaceAllString(code, "")) && strings.TrimSpace(code) != made {
+			if strings.TrimSpace(code) == made {
+				declared = true
+				if !randIsCryptoRand(t, f) {
+					t.Fatalf("%s makes the source of draws from a rand that is not crypto/rand", f)
+				}
+			} else if named.MatchString(read.ReplaceAllString(code, "")) {
 				t.Fatalf("%s does more with the source of draws than read it: %s", f, strings.TrimSpace(line))
 			}
 		}
 	}
+	if !declared {
+		t.Fatalf("no file declares the source of draws as %s", made)
+	}
+}
+
+// randIsCryptoRand is whether the name rand in file is the package
+// crypto/rand. No two packages can have one name in a file, so finding it
+// imported by that name is enough.
+func randIsCryptoRand(t *testing.T, file string) bool {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.ImportsOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range f.Imports {
+		if i.Path.Value == `"crypto/rand"` && (i.Name == nil || i.Name.Name == "rand") {
+			return true
+		}
+	}
+	return false
 }
 
 // An add-contact request that asks for an identifier other than the one that
