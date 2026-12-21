@@ -144,6 +144,13 @@ func TestRedeemingACeremonyInviteThroughTheRouteNamesTheOwner(t *testing.T) {
 	id := aPairwiseIdentityFrom(t, 7)
 	owner, seed, key := id.aid, id.seed, id.key
 	row := vouchRow(t, seed, owner, org, "Sam Route", "Sam Route")
+	// The agreement names the invite it is made at, as a redeem's does.
+	row.VouchPayload = string(ownershipVouchText(owner, org, "tok-a", "Sam Route"))
+	if sig, err := login.SignString(row.VouchPayload, seed); err != nil {
+		t.Fatal(err)
+	} else {
+		row.VouchSig = sig
+	}
 	s := anOrgWithOwners(t, []string{owner})
 	theEngineVerifies(s, owner, key)
 

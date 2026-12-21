@@ -44,8 +44,8 @@ func (s *CoreServer) mountSignerRoutes(r chi.Router) {
 // extension that owns the roster can mount this route without rebuilding it.
 //
 // Only the REDEEM half differs for such an extension, because only that half
-// writes a roster. Minting the invite derives a pairwise key and signs an Ask
-// with it, and a second implementation of that is how a ceremony ends up
+// writes a roster. Minting the invite signs an Ask, as the organisation or, at
+// a founding, with a key made for it (mintSignerAsk), and a second implementation of that is how a ceremony ends up
 // recording a signature with no cryptographic force behind it.
 func (s *CoreServer) HandleCreateSignerInvite(w http.ResponseWriter, r *http.Request) {
 	s.handleCreateSignerInvite(w, r)
@@ -135,10 +135,6 @@ func (s *CoreServer) theNameThisOrganisationInvitesUnder() string {
 // and each owner's device takes part only in the ceremony its own invitation
 // named.
 func (s *CoreServer) mintSignerAsk(orgName, orgAID, orgOOBI, inviteToken, ceremonyID string) (string, error) {
-	_, pwOOBI, seed, err := s.mintPairwise("signer")
-	if err != nil {
-		return "", fmt.Errorf("mint signer: %w", err)
-	}
 	// The organisation's own logo, carried in the Ask body so the signer sees the
 	// real business. It travels over the tunnel with the rest of the Ask, never
 	// in the scanned code, which stays a bare pointer. Absent is fine — the
@@ -147,7 +143,7 @@ func (s *CoreServer) mintSignerAsk(orgName, orgAID, orgOOBI, inviteToken, ceremo
 	if profile, perr := s.DataStore.GetProfile(); perr == nil && profile != nil {
 		orgLogo = profile.Photo
 	}
-	ask, _ := json.Marshal(map[string]interface{}{
+	fields := map[string]interface{}{
 		"v":            "ASK1",
 		"t":            4,
 		"org_name":     orgName,
@@ -156,16 +152,52 @@ func (s *CoreServer) mintSignerAsk(orgName, orgAID, orgOOBI, inviteToken, ceremo
 		"site_aid":     orgAID,
 		"site_oobi":    orgOOBI,
 		"invite_token": inviteToken,
-		"signer_oobi":  pwOOBI,
 		"org_logo":     orgLogo,
 		"ceremony_id":  ceremonyID,
-	})
-	signed, serr := signAsk(ask, seed)
-	if serr != nil {
-		return "", fmt.Errorf("sign ask: %w", serr)
 	}
-	ask = signed
+	// An organisation signs its own invite, where this Identity Agent is that
+	// organisation and holds the key in force in its key log
+	// (an_invite_is_signed_by_the_organisation_it_names.go).
+	if id, _ := s.DataStore.GetIdentity(); id != nil && orgAID != "" && id.AID == orgAID {
+		ask, err := s.signAnInviteAsThisOrganisation(fields, orgOOBI)
+		switch {
+		case err == nil:
+			return keepAMintedAsk(ask)
+		case errors.Is(err, errKeyElsewhere):
+			// Its owners hold its keys, or have named another machine, or
+			// somebody else rotated it: this one invites its owners as a
+			// machine that holds none, below.
+		default:
+			// A key held here that cannot be read right now is a fault to
+			// report, not an invite nobody new could answer.
+			return "", err
+		}
+	}
+	// Otherwise it is signed by an identifier made for this one use: an
+	// invitation to found names no organisation, and a machine that would
+	// replace or restore an organisation's own holds none of its keys. A
+	// person's Identity Agent answers the first as the inviter's word, and
+	// the second only as an owner the organisation's key log already names.
+	_, pwOOBI, seed, err := s.mintPairwise("signer")
+	if err != nil {
+		return "", fmt.Errorf("mint signer: %w", err)
+	}
+	defer zero(seed)
+	fields["signer_oobi"] = pwOOBI
+	unsigned, err := json.Marshal(fields)
+	if err != nil {
+		return "", err
+	}
+	ask, err := signAsk(unsigned, seed)
+	if err != nil {
+		return "", fmt.Errorf("sign ask: %w", err)
+	}
+	return keepAMintedAsk(ask)
+}
 
+// keepAMintedAsk keeps a signed Ask under a new token, and returns the token
+// that resolves to it.
+func keepAMintedAsk(ask []byte) (string, error) {
 	tb := make([]byte, 16)
 	if _, rerr := rand.Read(tb); rerr != nil {
 		return "", rerr
@@ -598,7 +630,7 @@ func (s *CoreServer) acceptSignerAtItsInvite(a SignerAcceptance) (SignerAccepted
 	default:
 		return SignerAccepted{}, fmt.Errorf("the invite could not be redeemed: %w", rerr)
 	}
-	accepted, err := s.acceptFoundingSigner(a, founding)
+	accepted, err := s.acceptFoundingSigner(a, founding, inv.SiteAID)
 	if err != nil {
 		_ = s.assetHandler.Store.ReleaseEmployeeInvite(a.InviteToken)
 		return SignerAccepted{}, err
@@ -643,7 +675,7 @@ func (s *CoreServer) theFounderAsksAgain(a SignerAcceptance) error {
 	return nil
 }
 
-func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance, founding bool) (SignerAccepted, error) {
+func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance, founding bool, orgAID string) (SignerAccepted, error) {
 	// PROVEN FIRST, before anything is recorded or sealed, on every path below:
 	// founding and an ownership ceremony alike record the key given here as the
 	// key of the identity named here, so both need the two to be shown to belong
@@ -656,6 +688,15 @@ func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance, founding bool) (Si
 	if founding {
 		if err := verifyTheFoundingVouch(a, s.theNameThisOrganisationInvitesUnder()); err != nil {
 			return SignerAccepted{}, fmt.Errorf("%w: %v", ErrRedeemNotProven, err)
+		}
+	} else {
+		// And at an organisation that exists, that the person agreed to own
+		// THIS organisation at THIS invite. The organisation is the one the
+		// invite's own record names, never one the request does: a machine
+		// that would replace an organisation's own invites its owners, and
+		// is not that organisation.
+		if err := verifyTheOwnershipVouch(a, orgAID); err != nil {
+			return SignerAccepted{}, anAgreementRefused{err}
 		}
 	}
 	// Owner bytes are checked before anything is sealed: bytes that do not go

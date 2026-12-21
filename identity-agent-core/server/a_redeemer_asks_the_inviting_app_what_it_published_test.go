@@ -192,7 +192,7 @@ func TestTheRedeemNamesTheInviteAndTheIdentityMintedForAMachine(t *testing.T) {
 		t.Skipf("login engine unavailable: %v", err)
 	}
 	standInForTheOrganisationsLog(t, s)
-	ask, _ := json.Marshal(signerPayload{OrgName: "X", OrgAID: "EORGAID", SiteAID: "EORGAID", InviteToken: "tok"})
+	ask, _ := json.Marshal(signerPayload{OrgName: "X", OrgAID: "EORGAID", SiteAID: "EORGAID", InviteToken: "tok"}.asItsOrganisationSignsAt(app.URL))
 	res, err := addSignerAsk{}.Execute(s, AskContext{Base: app.URL, Token: "tok", AskBytes: ask, T: 4}, ScanDecision{Approved: true})
 	if err != nil {
 		t.Fatal(err)

@@ -35,13 +35,14 @@ type addEmployeePayload struct {
 
 func (addEmployeeAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, error) {
 	var p addEmployeePayload
-	if err := json.Unmarshal(ctx.AskBytes, &p); err != nil || p.InviteToken == "" {
-		return GenericPreview{}, fmt.Errorf("add-employee Ask missing invite_token")
+	if err := json.Unmarshal(ctx.AskBytes, &p); err != nil || checkInviteToken(p.InviteToken) != nil {
+		return GenericPreview{}, fmt.Errorf("add-employee Ask missing a readable invite_token")
 	}
-	org := p.OrgName
-	if org == "" {
-		org = p.OrgAID
+	// Nothing is shown in an organisation's name that its own key did not ask.
+	if err := anEmploymentInviteIsTheOrganisations(p, ctx.AskBytes, ctx.Base); err != nil {
+		return GenericPreview{}, err
 	}
+	org := theNameShown(p.OrgName, p.OrgAID)
 	sub := "Join " + org + " as an employee"
 	if p.Role != "" {
 		sub = "Join " + org + " as " + p.Role
@@ -57,6 +58,9 @@ func (addEmployeeAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, er
 		{Label: "Organization", Value: org},
 		{Label: "Role", Value: p.Role},
 	}
+	if row, unproved := s.whatNobodyChecked(p.OrgAID, p.OrgName); unproved {
+		details = append(details, row)
+	}
 	details = append(details, disclosureRows(fields, profile)...)
 	return GenericPreview{
 		T: 3, Action: "add_employee", Title: "Employment invitation",
@@ -71,41 +75,36 @@ func (addEmployeeAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (ma
 		return map[string]interface{}{"ok": true, "declined": true}, nil
 	}
 	var p addEmployeePayload
-	if err := json.Unmarshal(ctx.AskBytes, &p); err != nil || p.InviteToken == "" {
-		return nil, fmt.Errorf("add-employee Ask missing invite_token")
+	if err := json.Unmarshal(ctx.AskBytes, &p); err != nil || checkInviteToken(p.InviteToken) != nil {
+		return nil, fmt.Errorf("add-employee Ask missing a readable invite_token")
+	}
+	// Checked again here, before an identifier is made for the organisation
+	// or anything about the person is sent.
+	if err := anEmploymentInviteIsTheOrganisations(p, ctx.AskBytes, ctx.Base); err != nil {
+		return nil, err
 	}
 	if s.loginHandler == nil {
 		return nil, fmt.Errorf("add_employee requires the login engine (desktop) to derive the portal relationship")
 	}
 
-	// 1) Hardwire the org as a contact (professional tier) WITHOUT the add_contact
-	//    ceremony — accepting an employment invite is itself the explicit, mutual act.
-	if p.OrgOOBI != "" {
-		if contact, _, cerr := s.EnsureKeriContact(p.OrgOOBI); cerr == nil && contact != nil {
-			if tierRank("professional") > tierRank(contact.ContactCategory) {
-				contact.ContactCategory = "professional"
-				_ = s.DataStore.SaveContact(*contact)
-			}
-		}
-	}
-
-	// 2) Derive our STABLE pairwise AID for the ORG — your "employee number".
+	// 1) Derive our STABLE pairwise AID for the ORG — your "employee number".
 	//    Anchoring on the org (not any one portal asset) means the same AID works
 	//    on every asset the org delegates, now or later, with zero re-enrollment;
 	//    login reuses it via the challenge's relationship anchor (also the org).
 	//    This is the same anchor the signer flow uses, so signer + employee
-	//    rows in the org roster are one consistent identifier space. Falls back
-	//    to the site AID only for legacy invites that carry no org identity.
+	//    rows in the org roster are one consistent identifier space. It is
+	//    the organisation that signed the invite, never the site it names.
 	anchorAID, anchorOOBI := p.OrgAID, p.OrgOOBI
-	if anchorAID == "" {
-		anchorAID, anchorOOBI = p.SiteAID, p.SiteOOBI
-	}
 	// The organisation is verified first: its key log must derive the
 	// identifier the key is made from (the key derivation contract, purpose 2).
 	party, perr := s.theVerifiedParty(anchorAID, anchorOOBI, p.OrgOOBI)
 	if perr != nil {
 		return nil, fmt.Errorf("the organization could not be verified, so no identifier was made for it: %w", perr)
 	}
+	// 2) Keep the organisation as a contact (professional tier) without the
+	//    add_contact ceremony: accepting an employment invite is itself the
+	//    explicit, mutual act. Only once it is verified, and as itself.
+	s.keepTheOrganisationAsAContact(p.OrgAID, p.OrgOOBI)
 	rel, rerr := s.loginHandler.GetOrCreateRelationship(party, &login.ChallengeBundle{SiteAID: anchorAID, SiteOOBI: anchorOOBI})
 	if rerr != nil || rel == nil || rel.PairwiseAID == "" {
 		return nil, fmt.Errorf("derive org relationship: %w", rerr)
@@ -140,10 +139,7 @@ func (addEmployeeAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (ma
 		return nil, fmt.Errorf("the organization declined: %s", reason)
 	}
 
-	org := p.OrgName
-	if org == "" {
-		org = p.OrgAID
-	}
+	org := theNameShown(p.OrgName, p.OrgAID)
 	return map[string]interface{}{
 		"ok":           true,
 		"employer":     org,
@@ -151,4 +147,16 @@ func (addEmployeeAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (ma
 		"pairwise_aid": rel.PairwiseAID,
 		"status":       "pending", // the org must approve before access is granted
 	}, nil
+}
+
+// anEmploymentInviteIsTheOrganisations refuses an invite to be employed that
+// the organisation it names did not sign, or that was served from another
+// place than that organisation's address
+// (an_invite_is_signed_by_the_organisation_it_names.go).
+func anEmploymentInviteIsTheOrganisations(p addEmployeePayload, askBytes []byte, base string) error {
+	signed, err := theOrganisationAsks(p.OrgAID, p.OrgOOBI, theSignerAddressVerified(askBytes), base)
+	if err == nil && !signed {
+		err = errNotSignedByItsOrganisation
+	}
+	return err
 }

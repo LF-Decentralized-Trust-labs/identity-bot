@@ -70,7 +70,9 @@ func parseAskPointer(rawURL string) (AskContext, error) {
 	if err != nil {
 		return AskContext{}, fmt.Errorf("bad url: %w", err)
 	}
-	segs := strings.Split(strings.Trim(u.Path, "/"), "/")
+	// The path as written, never decoded: the Ask is fetched from, and the
+	// answer sent to, the address as written, so the base is that one too.
+	segs := strings.Split(strings.Trim(u.EscapedPath(), "/"), "/")
 	if len(segs) < 2 || segs[len(segs)-2] != "i" {
 		return AskContext{}, fmt.Errorf("not an Ask pointer (expected .../i/{token})")
 	}

@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"identity-agent-core/backup"
-	"identity-agent-core/drivers"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/keyderivation"
 	"identity-agent-core/login"
@@ -158,7 +157,7 @@ func signOrgRedeemFor(t *testing.T, s *CoreServer, orgURL string) error {
 		OrgAID:      "EORGAID",
 		SiteAID:     "EORGAID",
 		InviteToken: "tok",
-	})
+	}.asItsOrganisationSignsAt(orgURL))
 	_, err := addSignerAsk{}.Execute(s, AskContext{
 		Base:     orgURL,
 		Token:    "tok",
@@ -194,25 +193,11 @@ func TestSigningForAnOrganisationWithNoRecoveryKeySendsNothing(t *testing.T) {
 // names owner, an owner identity of this device, as its owner.
 func signOrgRedeemNamedFor(t *testing.T, s *CoreServer, orgURL, owner string) error {
 	t.Helper()
-	ask, _ := json.Marshal(signerPayload{OrgName: "Test Organisation", OrgAID: "EORGAID", SiteAID: "EORGAID", InviteToken: "tok"})
+	ask, _ := json.Marshal(signerPayload{OrgName: "Test Organisation", OrgAID: "EORG", SiteAID: "EORG", InviteToken: "tok"}.asItsOrganisationSignsAt(orgURL))
 	standInForTheOrganisationsLog(t, s)
-	seal, err := drivers.OwnerSeal(owner)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pub := iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(seedOf(150)).Public().(ed25519.PublicKey))
-	next, _ := keri.NextDigest(iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(seedOf(151)).Public().(ed25519.PublicKey)))
-	raw, err := keri.BuildInception(keri.InceptionInput{Keys: []string{pub}, NextDigests: []string{next},
-		Isith: json.RawMessage(`"1"`), Nsith: json.RawMessage(`"1"`), Data: []json.RawMessage{seal}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ev, err := keri.ParseEvent(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	ev := aFoundingNaming(t, owner)
 	s.organisationsEvents = func(string, string) ([]*keri.Event, error) { return []*keri.Event{ev}, nil }
-	_, err = addSignerAsk{}.Execute(s, AskContext{Base: orgURL, Token: "tok", AskBytes: ask, T: 4}, ScanDecision{Approved: true})
+	_, err := addSignerAsk{}.Execute(s, AskContext{Base: orgURL, Token: "tok", AskBytes: ask, T: 4}, ScanDecision{Approved: true})
 	return err
 }
 

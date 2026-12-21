@@ -85,6 +85,9 @@ up in the registry, and dispatches:
 }
 ```
 
+An object in an Ask gives each key once: an Ask that gives a key twice, or two keys that
+differ only in case, is refused before anything reads it.
+
 The scan pipeline (open, in the framework) is two calls:
 
 1. **decode** — fetch the Ask, verify `sig` against the signer's KEL, read `t`,
@@ -295,7 +298,12 @@ private-use range or inside an implementation.
 - **Who mints:** an organization.
 - **Request schema:** `org_name`, `org_aid`, `org_oobi`, `site_aid`, `site_oobi`,
   `role`, `invite_token`.
-- **Preview:** "Join {org} as {role}."
+- **Authentication:** the organization signs the Ask itself: `signer_oobi` is `org_oobi`
+  and names `org_aid`, and `sig` is by the key in force in that key log. An Ask that names
+  no organization, one another identifier signed, or one served from anywhere but the
+  address `org_oobi` is under, is refused (ADR-030, Amendment 7).
+- **Preview:** "Join {org} as {role}." The name is the organization's own word, and the
+  screen says so unless the person added or accepted `org_aid` as a contact under that name.
 - **Outcome:** the individual derives/reuses a stable pairwise AID for the org and
   is added to the org's roster (pending → active on approval). The *code + schema
   are universal*; the roster/approval mechanics are an implementation concern.
@@ -308,13 +316,20 @@ private-use range or inside an implementation.
 - **Who mints:** an organization (during creation).
 - **Request schema:** `org_name`, `org_aid`, `org_oobi`, `site_aid`, `site_oobi`,
   `invite_token`.
-- **Preview:** "Declare you're the owner of {org}."
+- **Authentication:** an Ask that names an organization is signed by it, as for
+  `add_employee`, and `site_aid` and `site_oobi` equal `org_aid` and `org_oobi`. One it
+  did not sign is answered only by an owner its verified key log already names. An
+  invitation to found names no organization and is signed by an identifier made for that
+  one use (ADR-030, Amendments 3 and 7).
+- **Preview:** "Declare you're the owner of {org}." The name is treated as for `add_employee`.
 - **Outcome:** the individual signs a vouch over the org's AID (stored by the org
   as proof) and is enrolled as the active owner (the super-admin role). No
   delegated inception — the org controls its own keys; the signer only attests.
-- **Vouch:** a JSON payload `{"v":"VOUCH1","action":"sign_org","signer_aid",
-  "org_aid","name"}` and the signer's Ed25519 signature over its exact bytes
-  (CESR qb64). `name` is the name the signer discloses for themselves.
+- **Vouch:** a JSON payload `{"action":"sign_org","invite","name","org_aid",
+  "signer_aid","v":"VOUCH1"}` and the signer's Ed25519 signature over its exact bytes
+  (CESR qb64). `name` is the name the signer discloses for themselves, and `invite` the
+  SHA-256 of the invite's token in lower-case hex: the organization refuses a vouch that
+  names another invite, organization, identity or name (ADR-030, Amendment 7).
 - **Redeem:** `POST /api/signer/invites/{invite_token}/redeem` on the organisation
   carries, besides the keys and the vouch, `owner_kel` (the signer's key log) and
   `owner_signature` (by the key that log puts in force, over the redeem's
