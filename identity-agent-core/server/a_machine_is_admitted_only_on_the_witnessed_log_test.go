@@ -138,7 +138,7 @@ func TestNoMachineIsAdmittedUntilTheWitnessedLogIsRead(t *testing.T) {
 		return w.s.DataStore.GetEvents(aid)
 	})
 	now := time.Now()
-	hookFor(t, witnessClock, func() time.Time { return now })
+	setFor(t, witnessClock, func() time.Time { return now })
 
 	if err := w.askedOf(t, s); !errors.Is(err, unreachable) {
 		t.Fatalf("a machine was admitted, or refused for another reason, while the witnesses could not be read: %v", err)
@@ -448,7 +448,7 @@ func TestARequestRefusedForTheWitnessesIsNotAdmittedWhenSentAgain(t *testing.T) 
 		return w.s.DataStore.GetEvents(id)
 	})
 	now := time.Now()
-	hookFor(t, witnessClock, func() time.Time { return now })
+	setFor(t, witnessClock, func() time.Time { return now })
 	resetSeenSignatures(t)
 	r := asThatMachineTo(t, id, w.ctlAID, "GET", "/api/people/me/conversations", "", w.ctlSeed, "", time.Time{})
 	if _, _, err := s.theControllerBehind(r.Clone(r.Context())); err == nil {
