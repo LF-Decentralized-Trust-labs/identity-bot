@@ -90,10 +90,11 @@ func ask(t *testing.T, g *guard, name string) {
 	}
 }
 
-// A machine whose DNS search domain is "local" (common on macOS) makes the
-// resolver ask w0.test as w0.test.local too. The guard learns that suffix from
-// its probe lookup and does not count the extended reserved name as public,
-// while a public name, or a suffix the resolver never added, still counts.
+// A machine named something.local (common on macOS), or whose DNS search domain
+// is "local", makes the resolver ask w0.test as w0.test.local too. The guard
+// learns that suffix from its probe lookup and does not count the extended
+// reserved name as public, while a public name, or a suffix the resolver never
+// added, still counts.
 func TestAReservedNameExtendedByTheSearchDomainStaysLocal(t *testing.T) {
 	g := &guard{seen: map[string]bool{}}
 	g.learning = true
@@ -111,6 +112,35 @@ func TestAReservedNameExtendedByTheSearchDomainStaysLocal(t *testing.T) {
 	for _, want := range []string{"a lookup of the name witness.example.org.local", "a lookup of the name w0.test.corp"} {
 		if !g.seen[want] {
 			t.Errorf("not recorded: %s (recorded %v)", want, g.seen)
+		}
+	}
+}
+
+// Guard itself must learn the suffixes before the tests run. A name ending in a
+// dot is asked exactly as written, so this test gives the resolver the search
+// domain "corp" on any machine. The run stays green for reserved names with corp
+// added, and still fails for a public name, with or without it.
+func TestGuardLearnsTheSearchDomainBeforeTheTestsRun(t *testing.T) {
+	was, wasResolver, wasProbe := http.DefaultTransport, net.DefaultResolver, probeLookup
+	defer func() { http.DefaultTransport, net.DefaultResolver, probeLookup = was, wasResolver, wasProbe }()
+	probeLookup = probeName + ".corp."
+	for name, want := range map[string]int{
+		"w0.test.corp.":              0,
+		"portal.example.corp.":       0,
+		"witness2.grapeid.org.corp.": 1,
+		"witness2.grapeid.org.":      1,
+		"example.com.":               1,
+		"foo.test.com.":              1,
+		"printer.local.":             1,
+	} {
+		code := Guard(func() int {
+			if addrs, err := net.DefaultResolver.LookupHost(context.Background(), name); err == nil {
+				t.Errorf("%s resolved to %v", name, addrs)
+			}
+			return 0
+		})
+		if code != want {
+			t.Errorf("run that looked up %s: exit code = %d, want %d", name, code, want)
 		}
 	}
 }

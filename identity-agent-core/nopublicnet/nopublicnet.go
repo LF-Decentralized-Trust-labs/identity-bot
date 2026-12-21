@@ -11,8 +11,9 @@
 // literal public IP address with its own transport, or a raw net.Dial, is not seen. A test that needs a witness, watcher or other service
 // stands its own on a loopback address (httptest).
 //
-// The resolver may also ask a name with the machine's DNS search domain added
-// (macOS commonly appends "local", so a lookup of w0.test is also asked as
+// The resolver may also ask a name with the machine's DNS search domain added.
+// Where resolv.conf sets none, Go takes the domain of the machine's host name (a
+// Mac is commonly named something.local, so a lookup of w0.test is also asked as
 // w0.test.local). Guard learns those suffixes from the resolver itself, by
 // looking up a reserved probe name and seeing what it is asked, and treats a
 // local or reserved name extended by one of them as the name it was. Where the
@@ -52,6 +53,11 @@ type guard struct {
 // resolver adds.
 const probeName = "nopublicnet-search-probe.invalid"
 
+// probeLookup is the name Guard's start-up probe looks up. Only a test sets it,
+// to probeName with a suffix added, which is what the resolver asks on a machine
+// with that search domain.
+var probeLookup = probeName
+
 // Guard replaces http.DefaultTransport with one that refuses a non-local
 // destination, and makes a name lookup that needs the network fail. It runs
 // code (the tests) and returns its exit code, or 1 if anything was refused.
@@ -74,7 +80,7 @@ func Guard(code func() int) int {
 	return c
 }
 
-// learnSearchSuffixes looks up probeName through the guarded resolver, which
+// learnSearchSuffixes looks up probeLookup through the guarded resolver, which
 // answers only from refuseLookup, so nothing leaves the machine. refuseLookup
 // records each suffix it sees added to the probe.
 func (g *guard) learnSearchSuffixes() {
@@ -88,7 +94,7 @@ func (g *guard) learnSearchSuffixes() {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, _ = net.DefaultResolver.LookupHost(ctx, probeName)
+	_, _ = net.DefaultResolver.LookupHost(ctx, probeLookup)
 }
 
 // localOrExtended reports a name that is local or reserved as asked, or is one
