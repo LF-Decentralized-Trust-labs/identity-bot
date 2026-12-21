@@ -10,18 +10,18 @@ import 'package:test/test.dart';
 // including the ones the adoption link once spelled out for itself.
 
 const loopback = [
-  'http://localhost:5050',
-  'http://LOCALHOST:5050',
-  'http://127.0.0.1:5050',
-  'http://[::1]:5050',
+  'http://localhost:8080',
+  'http://LOCALHOST:8080',
+  'http://127.0.0.1:8080',
+  'http://[::1]:8080',
 ];
 
 const notLoopback = [
-  'http://agent.example:5050',
-  'http://localhost.example:5050',
-  'http://127.0.0.2:5050',
-  'http://10.0.0.1:5050',
-  'http://[::2]:5050',
+  'http://agent.example:8080',
+  'http://localhost.example:8080',
+  'http://127.0.0.2:8080',
+  'http://10.0.0.1:8080',
+  'http://[::2]:8080',
   'not a url',
   '',
 ];

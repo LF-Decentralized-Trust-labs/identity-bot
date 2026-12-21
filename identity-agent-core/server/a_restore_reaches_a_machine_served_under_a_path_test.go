@@ -87,7 +87,7 @@ func TestAMachineURLIsAnOriginAndAPath(t *testing.T) {
 	for s, want := range map[string]bool{
 		"https://box.example":                true,
 		"https://box.example:8443/a7Qm2xVb":  true,
-		"http://127.0.0.1:5050/a/b-c_d.e~f":  true,
+		"http://127.0.0.1:8080/a/b-c_d.e~f":  true,
 		"https://box.example/":               false,
 		"https://box.example/a/":             false,
 		"https://box.example/a?x=1":          false,

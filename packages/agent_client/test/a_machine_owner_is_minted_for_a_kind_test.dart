@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:agent_client/config/agent_config.dart';
 import 'package:agent_client/services/core_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -10,7 +11,7 @@ import 'package:test/test.dart';
 /// Agent, and the core keeps that kind from the moment it is minted, because
 /// no key log carries it.
 void main() {
-  const origin = 'http://127.0.0.1:5050';
+  final origin = 'http://127.0.0.1:${AgentConfig.desktopPort}';
 
   (CoreService, List<http.Request>) coreRecording() {
     final asked = <http.Request>[];
