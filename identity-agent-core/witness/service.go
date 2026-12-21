@@ -13,6 +13,7 @@ import (
 	"hash/fnv"
 	"log"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -614,6 +615,21 @@ func (s *Service) designatedTargets(designated []string) map[string]witnessTarge
 		}
 	}
 	return known
+}
+
+// KnownAddresses is where designatedTargets finds each witness, for a read
+// that looks a witness up by its key (ReadWitnessCopies): the bootstrap pool,
+// whose addresses are pinned, and the contacts the owner vouches for that are
+// witnesses. An address proves nothing: what answers there is believed only
+// where the witness's own key signed it.
+func (s *Service) KnownAddresses() []BootstrapWitness {
+	pool := slices.Clone(BootstrapPool())
+	for key, t := range s.designatedTargets(nil) {
+		if !t.Commercial {
+			pool = append(pool, BootstrapWitness{AID: t.AID, WitnessKey: key, URL: witnessBase(t.URL)})
+		}
+	}
+	return pool
 }
 
 func (s *Service) defaultPostEvent(ctx context.Context, witnessURL string, body []byte) (map[string]interface{}, error) {

@@ -284,6 +284,16 @@ func (s *CoreServer) theControllerBehindIf(
 		return none, unmeasured, elsewhere
 	}
 
+	// Verified, so spent NOW -- before any of the body is read, for the reasons
+	// given where the owner path does the same: a mismatched body burns the
+	// signature, so a captured request cannot be resent to make the agent read
+	// again, and parallel resends cannot all be read before the first spends it.
+	// Checked after the signature verifies so a bad signature cannot burn a good
+	// one by presenting it first.
+	if rememberSignature(sig, now) {
+		return none, unmeasured, fmt.Errorf("this signed request has already been used")
+	}
+
 	// Proved to be this machine, so now held to the key log as the identity's
 	// witnesses hold it. After the signature so that only the machine itself
 	// learns why, and so nobody unproven makes this Identity Agent ask its
@@ -299,16 +309,6 @@ func (s *CoreServer) theControllerBehindIf(
 	}
 	if !live {
 		return none, unmeasured, s.whyThisMachineWasNotAdmitted(r, aid, sig, stamp, now)
-	}
-
-	// Verified, so spent NOW -- before any of the body is read, for the reasons
-	// given where the owner path does the same: a mismatched body burns the
-	// signature, so a captured request cannot be resent to make the agent read
-	// again, and parallel resends cannot all be read before the first spends it.
-	// Checked after the signature verifies so a bad signature cannot burn a good
-	// one by presenting it first.
-	if rememberSignature(sig, now) {
-		return none, unmeasured, fmt.Errorf("this signed request has already been used")
 	}
 
 	// A row in the file is not enough on its own: what the identity signed

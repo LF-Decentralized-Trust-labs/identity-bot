@@ -191,17 +191,24 @@ func (s *CoreServer) stopSigningWhereTheLogDoesNotListThisMachine() (bool, error
 // supersede are set aside first, never deleted (store.SetAsideEventsFrom).
 func (s *CoreServer) signAgainAt(identity *store.IdentityState, after []store.EventRecord, beyond []map[string]interface{}, key string, gen int) error {
 	held := 0 // how many of beyond the log kept here already holds
-	for i, kept := range after {
-		if i < len(beyond) && witness.EventDigestOf(beyond[i]) == witness.EventDigestOf(ownLogForVerification([]store.EventRecord{kept})[0]) {
-			held++
-			continue
-		}
-		if err := s.DataStore.SetAsideEventsFrom(identity.AID, kept.SequenceNumber); err != nil {
-			return fmt.Errorf("set aside the interactions the witnessed log supersedes from %d: %w", kept.SequenceNumber, err)
-		}
-		break
+	for held < len(after) && held < len(beyond) &&
+		witness.EventDigestOf(beyond[held]) == witness.EventDigestOf(ownLogForVerification(after[held : held+1])[0]) {
+		held++
 	}
-	for i, rec := range beyond {
+	// Before anything is changed: a record that cannot be written leaves the
+	// machine stopped with its log as it was, to be done again.
+	for _, rec := range beyond[held:] {
+		if err := s.recordWhatAnEventRevokes(identity.AID, []byte(eventOf(rec).raw)); err != nil {
+			return err
+		}
+	}
+	if held < len(after) {
+		from := after[held].SequenceNumber
+		if err := s.DataStore.SetAsideEventsFrom(identity.AID, from); err != nil {
+			return fmt.Errorf("set aside the interactions the witnessed log supersedes from %d: %w", from, err)
+		}
+	}
+	for _, rec := range beyond {
 		ev := eventOf(rec)
 		sigs := drivers.RecordSignatures(rec)
 		record := store.EventRecord{AID: identity.AID, SequenceNumber: ev.sn(), EventType: ev.T, EventJSON: ev.raw,
@@ -212,11 +219,6 @@ func (s *CoreServer) signAgainAt(identity *store.IdentityState, after []store.Ev
 		if ev.establishment() {
 			record.PublicKey, record.NextKeyDigest = ev.signingKey(), ev.nextDigest()
 			identity.PublicKey, identity.NextKeyDigest = record.PublicKey, record.NextKeyDigest
-		}
-		if i >= held {
-			if err := s.recordWhatAWitnessedEventRevokes([]byte(ev.raw)); err != nil {
-				return err
-			}
 		}
 		if err := s.DataStore.SaveEvent(record); err != nil {
 			return fmt.Errorf("take in the witnessed event %d: %w", ev.sn(), err)

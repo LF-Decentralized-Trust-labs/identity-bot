@@ -583,8 +583,14 @@ func (s *CoreServer) keepCommittedEvent(k drivers.KELKeep, ev *keri.Event) error
 				NextKeyDigest: rec.NextKeyDigest, Created: rec.Timestamp, EventCount: 1}, deviceFoundingPath)
 		}
 	}
+	kept := s.alreadyKept(rec)
+	if !kept {
+		if err := s.recordWhatAnEventRevokes(k.AID, k.Raw); err != nil {
+			return err
+		}
+	}
 	save := s.DataStore.SaveEvent
-	if k.Supersedes > 0 && !s.alreadyKept(rec) {
+	if k.Supersedes > 0 && !kept {
 		save = s.DataStore.SaveSupersedingEvent
 	}
 	if err := save(rec); err != nil {

@@ -108,7 +108,7 @@ func (s *CoreServer) readTheWitnessedLog(aid string, presented []map[string]inte
 				fresh = append(fresh, k)
 			}
 		}
-		for _, c := range witness.ReadWitnessCopies(nil, witness.BootstrapPool(), aid, current, fresh) {
+		for _, c := range witness.ReadWitnessCopies(nil, s.witnessesWithKnownAddresses(), aid, current, fresh) {
 			switch {
 			case c.Unlocated:
 				wait.Unlocated = append(wait.Unlocated, c.Key)
@@ -127,6 +127,13 @@ func (s *CoreServer) readTheWitnessedLog(aid string, presented []map[string]inte
 			copied, why := verifiedCopy(aid, c.Log)
 			if copied == nil {
 				wait.Unreached = append(wait.Unreached, c.Key+" ("+why+")")
+				continue
+			}
+			// The witness signed what its newest event is, and serves its log
+			// unsigned: a log that stops short of that event, or holds
+			// another there, is not the one it stated.
+			if c.State.SN >= len(copied) || witness.EventDigestOf(copied[c.State.SN]) != c.State.SAID {
+				wait.Unreached = append(wait.Unreached, c.Key+" (its copy is not the log its signed notice states)")
 				continue
 			}
 			copies[c.Key] = copied
@@ -196,6 +203,16 @@ func (s *CoreServer) readTheWitnessedLog(aid string, presented []map[string]inte
 		out.beyond = current[len(presented):]
 	}
 	return out, nil
+}
+
+// witnessesWithKnownAddresses is where a witness is looked for by its key: the
+// same places this Identity Agent sends its key events to, so that a contact
+// that witnesses the identity is read as it is written to.
+func (s *CoreServer) witnessesWithKnownAddresses() []witness.BootstrapWitness {
+	if s.WitnessService == nil {
+		return witness.BootstrapPool()
+	}
+	return s.WitnessService.KnownAddresses()
 }
 
 // tooFewAnswered is the wait for witnesses to answer, or, where the witnesses
@@ -484,6 +501,11 @@ func (s *CoreServer) adoptTheWitnessedLog(aid string) (*recovery.BeyondBackup, e
 		return nil, err
 	}
 	for _, rec := range got.beyond {
+		if err := s.recordWhatAnEventRevokes(aid, []byte(eventOf(rec).raw)); err != nil {
+			return nil, err
+		}
+	}
+	for _, rec := range got.beyond {
 		ev := eventOf(rec)
 		sigs := drivers.RecordSignatures(rec)
 		record := store.EventRecord{AID: aid, SequenceNumber: ev.sn(), EventType: ev.T, EventJSON: ev.raw,
@@ -499,9 +521,6 @@ func (s *CoreServer) adoptTheWitnessedLog(aid string) (*recovery.BeyondBackup, e
 				identity.KeyGeneration++
 			}
 			identity.PublicKey, identity.NextKeyDigest = record.PublicKey, record.NextKeyDigest
-		}
-		if err := s.recordWhatAWitnessedEventRevokes([]byte(ev.raw)); err != nil {
-			return nil, err
 		}
 		if err := s.DataStore.SaveEvent(record); err != nil {
 			return nil, fmt.Errorf("install the witnessed event %d: %w", ev.sn(), err)

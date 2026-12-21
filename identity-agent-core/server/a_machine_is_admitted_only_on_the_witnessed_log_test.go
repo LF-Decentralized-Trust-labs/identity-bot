@@ -1,16 +1,21 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"identity-agent-core/internal/coretypes"
 	"identity-agent-core/keriengine"
 	"identity-agent-core/store"
+	"identity-agent-core/witness"
 )
 
 // anEarlierCopy is the data w's Identity Agent holds now, copied to a
@@ -238,5 +243,264 @@ func TestAMachineGrantedAndRemovedSinceTheCopyIsRemovedWhereTheKeyIsElsewhere(t 
 				t.Fatal("the grant the device signed was not taken up")
 			}
 		})
+	}
+}
+
+// The witnessed removal may reach an earlier copy before any machine asks, by
+// the routes the owner adds a key event through. The log is then level, so the
+// removal is recorded as the event is added.
+func TestAMachineRemovedStaysRemovedWhereTheOwnerAddsTheRemovalToAnEarlierCopy(t *testing.T) {
+	for path, body := range map[string]func(store.EventRecord) any{
+		"/api/events/commit": func(ev store.EventRecord) any {
+			return map[string]any{"raw_b64": ev.RawBytesB64, "sigs": ev.ControllerSignatures()}
+		},
+		"/api/store/event": func(ev store.EventRecord) any { return ev },
+	} {
+		t.Run(path, func(t *testing.T) {
+			w := newControllerWorld(t)
+			earlier := anEarlierCopy(t, w)
+			if err := w.s.revokeController(w.ctlAID); err != nil {
+				t.Fatal(err)
+			}
+			aid := w.s.thisIdentityAgentsIdentifier()
+			all, _ := w.s.DataStore.GetEvents(aid)
+			old := startedOn(t, w, earlier, func() ([]store.EventRecord, error) { return all, nil })
+			before, _ := old.DataStore.GetEvents(aid)
+			if len(before) >= len(all) {
+				t.Fatal("the earlier copy lacks nothing, so this proves nothing")
+			}
+			for _, ev := range all[len(before):] {
+				b, _ := json.Marshal(body(ev))
+				rec := httptest.NewRecorder()
+				old.buildRouter().ServeHTTP(rec, local("POST", path, string(b)))
+				if rec.Code != http.StatusCreated {
+					t.Fatalf("the owner's event was answered %d %s", rec.Code, rec.Body)
+				}
+			}
+			if err := w.askedOf(t, old); err == nil {
+				t.Fatal("a removed machine is admitted once the owner added its removal")
+			}
+			if _, had, _ := old.controllers().Get(w.ctlAID); had {
+				t.Fatal("the removed machine is still listed")
+			}
+		})
+	}
+}
+
+// A witness that is a contact, and is listed in no registry, is asked where
+// this Identity Agent sends it key events.
+func TestAContactThatWitnessesTheIdentityIsAskedForItsLog(t *testing.T) {
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	usesTheBootstrapPool(t, func() []witness.BootstrapWitness { return nil })
+	w := aWitnessedOwnLog(t)
+	w.witnessTakes(t, w.s, w.signs(t, w.s, "EAnchored"))
+	if err := w.s.theLogKeptHereIsLevel(); err != nil {
+		t.Fatalf("the contact that witnesses the identity holds its log and was not read: %v", err)
+	}
+}
+
+// An event signed here while the witnesses are read, which they hold by then,
+// is passed over and refuses no machine.
+func TestAnEventSignedWhileTheWitnessesAreReadRefusesNoMachine(t *testing.T) {
+	w := newControllerWorld(t)
+	aid := w.s.thisIdentityAgentsIdentifier()
+	s := startedOn(t, w, anEarlierCopy(t, w), nil)
+	s.witnessedBeyondFor = func(_ string, held []store.EventRecord) ([]map[string]interface{}, error) {
+		interacts(t, s, "EMeanwhile")
+		events, err := s.DataStore.GetEvents(aid)
+		return ownLogForVerification(events[len(held):]), err
+	}
+	if err := w.askedOf(t, s); err != nil {
+		t.Fatalf("a machine whose grant stands is refused: %v", err)
+	}
+}
+
+// An identity handed over to several owners has no one key in force, so no
+// single device signs for it. That refuses no machine by itself.
+func TestAHandedOverIdentityLevelWithItsWitnessesIsLevel(t *testing.T) {
+	h := handOverBox(t, false)
+	if h.rot2Code != http.StatusCreated {
+		t.Fatal(h.rot2Out)
+	}
+	if err := h.s.markHandedOver(h.aid); err != nil {
+		t.Fatal(err)
+	}
+	h.s.witnessedBeyondFor = func(string, []store.EventRecord) ([]map[string]interface{}, error) { return nil, nil }
+	if err := h.s.theLogKeptHereIsLevel(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A machine listed with no grant when the copy was made, granted since and
+// then removed: the log taken up revokes a grant the copy has no record of, so
+// every machine whose row names no grant is removed, and one that names its
+// own stays.
+func TestAMachineGrantedOnlySinceTheCopyAndRemovedIsRemoved(t *testing.T) {
+	w := newControllerWorld(t)
+	other := w.ctlAID
+	m := grantFor(9, GradeEnrolled)
+	if _, err := w.s.controllers().Grant(m, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	earlier := anEarlierCopy(t, w)
+	if g, err := w.s.grantController(m, time.Now().UTC(), coretypes.Authority{}); err != nil || g.CredentialSAID == "" {
+		t.Fatalf("the machine was not granted: %+v %v", g, err)
+	}
+	if err := w.s.revokeController(m.ControllerAID); err != nil {
+		t.Fatal(err)
+	}
+	id := w.s.thisIdentityAgentsIdentifier()
+	old := startedOn(t, w, earlier, func() ([]store.EventRecord, error) { return w.s.DataStore.GetEvents(id) })
+	if _, had, _ := old.controllers().Get(m.ControllerAID); !had {
+		t.Fatal("the earlier copy does not list the machine, so this proves nothing")
+	}
+	if err := old.theLogKeptHereIsLevel(); err != nil {
+		t.Fatal(err)
+	}
+	if _, had, _ := old.controllers().Get(m.ControllerAID); had {
+		t.Fatal("the removed machine is still listed")
+	}
+	if _, had, _ := old.controllers().Get(other); !had {
+		t.Fatal("a machine whose own grant stands was removed with it")
+	}
+}
+
+// The same where the key is on another device and the machine's grant waited
+// behind another machine's when the copy was made.
+func TestAMachineWhoseGrantWaitedBehindAnotherAndWasRemovedIsRemoved(t *testing.T) {
+	c := newTwoCores(t)
+	a, b := grantFor(5, GradeEnrolled), grantFor(6, GradeEnrolled)
+	c.requester.pairMachine(t, a)
+	c.requester.pairMachine(t, b)
+	earlier := t.TempDir()
+	if err := os.CopyFS(earlier, os.DirFS(c.dir)); err != nil {
+		t.Fatal(err)
+	}
+	c.signAll(t)
+	if !c.machineGranted(t, a) || !c.machineGranted(t, b) {
+		t.Fatal("the machines were not granted")
+	}
+	if err := c.requester.s.revokeController(b.ControllerAID); err != nil {
+		t.Fatal(err)
+	}
+	c.signAll(t)
+	c.signedAndWithdrawn(t, b.ControllerAID)
+	id := c.requester.s.thisIdentityAgentsIdentifier()
+	c.dir = earlier
+	old := c.openRequester(t)
+	t.Cleanup(func() { old.DataStore.Close() })
+	old.witnessedBeyondFor = func(_ string, held []store.EventRecord) ([]map[string]interface{}, error) {
+		all, err := c.device.DataStore.GetEvents(id)
+		if len(all) <= len(held) {
+			return nil, err
+		}
+		return ownLogForVerification(all[len(held):]), err
+	}
+	if err := old.theLogKeptHereIsLevel(); err != nil {
+		t.Fatal(err)
+	}
+	if _, had, _ := old.controllers().Get(b.ControllerAID); had {
+		t.Fatal("the removed machine is still listed")
+	}
+	if _, had, _ := old.controllers().Get(a.ControllerAID); !had {
+		t.Fatal("the machine whose grant stands was removed with it")
+	}
+}
+
+// A log that holds the removal already, kept by a version that recorded
+// nothing of it, removes the machine the next time the log is found level.
+func TestARemovalKeptWithoutBeingRecordedIsRecordedAtTheNextStart(t *testing.T) {
+	w := newControllerWorld(t)
+	earlier := anEarlierCopy(t, w)
+	if err := w.s.revokeController(w.ctlAID); err != nil {
+		t.Fatal(err)
+	}
+	id := w.s.thisIdentityAgentsIdentifier()
+	all, _ := w.s.DataStore.GetEvents(id)
+	ds, err := store.NewSQLiteStore(earlier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, _ := ds.GetEvents(id)
+	for _, ev := range all[len(held):] {
+		if err := ds.SaveEvent(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ds.Close()
+	old := startedOn(t, w, earlier, func() ([]store.EventRecord, error) { return all, nil })
+	if err := w.askedOf(t, old); err == nil {
+		t.Fatal("a machine whose removal the log holds is admitted")
+	}
+}
+
+// A request refused while the witnesses cannot be read is spent all the same:
+// sent again by whoever captured it, it is refused once they can be.
+func TestARequestRefusedForTheWitnessesIsNotAdmittedWhenSentAgain(t *testing.T) {
+	w := newControllerWorld(t)
+	id := w.s.thisIdentityAgentsIdentifier()
+	fail := true
+	s := startedOn(t, w, anEarlierCopy(t, w), func() ([]store.EventRecord, error) {
+		if fail {
+			return nil, errors.New("too few witnesses answered")
+		}
+		return w.s.DataStore.GetEvents(id)
+	})
+	now := time.Now()
+	hookFor(t, witnessClock, func() time.Time { return now })
+	resetSeenSignatures(t)
+	r := asThatMachineTo(t, id, w.ctlAID, "GET", "/api/people/me/conversations", "", w.ctlSeed, "", time.Time{})
+	if _, _, err := s.theControllerBehind(r.Clone(r.Context())); err == nil {
+		t.Fatal("a machine was admitted while the witnesses could not be read")
+	}
+	fail = false
+	now = now.Add(levelRetryEvery)
+	if _, _, err := s.theControllerBehind(r.Clone(r.Context())); err == nil || !strings.Contains(err.Error(), "already been used") {
+		t.Fatalf("the refused request, sent again: %v", err)
+	}
+}
+
+// A witness signs which event is its newest and serves its log unsigned. A
+// log that stops short of that event is not counted as the witness's answer.
+func TestAWitnessedLogShorterThanItsSignedNoticeIsNotAnAnswer(t *testing.T) {
+	w := aWitnessedOwnLog(t)
+	w.witnessHoldsTheInception(t)
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	real, cut := frontOf(t, w.peer).url, atomic.Int32{}
+	front := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/witness/loc/") || strings.Contains(r.URL.Path, "/event/") {
+			rw.WriteHeader(http.StatusNotFound)
+			return
+		}
+		req, _ := http.NewRequest(r.Method, real+r.URL.Path, nil)
+		req.Header = r.Header.Clone()
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			rw.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		var served map[string]interface{}
+		if strings.Contains(r.URL.Path, "/witness/kel/") && json.Unmarshal(b, &served) == nil {
+			if kel, _ := served["kel"].([]interface{}); len(kel) > 1 {
+				served["kel"] = kel[:1]
+				b, _ = json.Marshal(served)
+				cut.Add(1)
+			}
+		}
+		rw.WriteHeader(resp.StatusCode)
+		_, _ = rw.Write(b)
+	}))
+	t.Cleanup(front.Close)
+	second := w.aSecondCopy(t)
+	w.witnessTakes(t, second, w.signs(t, second, "EAnchored"))
+	pointTheBootstrapPoolAt(t, w.peer.witnessKey, front.URL)
+	err := w.s.theLogKeptHereIsLevel()
+	if cut.Load() == 0 {
+		t.Fatal("no log was cut, so this proves nothing")
+	}
+	if err == nil {
+		t.Fatal("the log kept here was judged level by a copy shorter than the witness's own signed notice")
 	}
 }

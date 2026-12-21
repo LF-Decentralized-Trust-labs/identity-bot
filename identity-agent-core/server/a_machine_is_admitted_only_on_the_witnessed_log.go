@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"identity-agent-core/drivers"
@@ -66,6 +67,8 @@ type levelWithWitnesses struct {
 	done  bool
 	tried time.Time
 	err   error
+	// found is done, for a reader that does not hold the lock.
+	found atomic.Bool
 }
 
 // errBehindAnEstablishmentEvent is a key log kept here that ends before an
@@ -92,6 +95,7 @@ func (s *CoreServer) theLogKeptHereIsLevel() error {
 		log.Printf("[witness] the key log kept here is not known to hold what its witnesses hold, so no machine is admitted: %v", err)
 	}
 	s.level.tried, s.level.err, s.level.done = now, err, err == nil
+	s.level.found.Store(err == nil)
 	return err
 }
 
@@ -102,14 +106,6 @@ func (s *CoreServer) takeInWhatTheWitnessesHoldBeyond() error {
 	if s.DataStore == nil {
 		return nil
 	}
-	// Where the identity's key is on another device, what that device signed
-	// is taken up first the way it always is, so a request that waited here
-	// for one of those events is settled by it.
-	if _, err := s.adoptWhatTheDeviceSigned(nil); err != nil {
-		return err
-	}
-	adoptMu.Lock()
-	defer adoptMu.Unlock()
 	identity, err := s.DataStore.GetIdentity()
 	if err != nil {
 		return fmt.Errorf("this identity's record could not be read: %w", err)
@@ -131,10 +127,10 @@ func (s *CoreServer) takeInWhatTheWitnessesHoldBeyond() error {
 	beyond, err := read(identity.AID, held)
 	if err != nil {
 		return fmt.Errorf("what this identity's witnesses hold of its key log could not be read, or does not "+
-			"agree with the key log kept here, so no machine is admitted until it does: %w", err)
+			"agree with the key log kept here, so no machine is admitted until it does: %w", tooFewWitnessesToTakeUpFrom(err))
 	}
 	if len(beyond) == 0 {
-		return nil
+		return s.recordWhatTheKeptLogRevokes(identity.AID)
 	}
 	raws, err := verifiedAfter(identity.AID, held, beyond)
 	if err != nil {
@@ -145,23 +141,113 @@ func (s *CoreServer) takeInWhatTheWitnessesHoldBeyond() error {
 			return errBehindAnEstablishmentEvent
 		}
 	}
-	for i, rec := range beyond {
-		sigs := drivers.RecordSignatures(rec)
-		if len(sigs) == 0 {
-			return fmt.Errorf("the witnessed event %d carries no signature", eventOf(rec).sn())
-		}
-		if err := s.adoptBare(identity.AID, raws[len(held)+i], sigs[0]); err != nil {
-			return fmt.Errorf("take up the witnessed event %d: %w", eventOf(rec).sn(), err)
-		}
+	// Where the identity's key is on another device, what that device signed
+	// is taken up first the way it always is, so a request that waited here
+	// for one of those events is settled by it. Only now, and not where the
+	// witnesses hold nothing more: a pass may be taking up what the device
+	// signed already, and a machine must not wait for it without need.
+	if _, err := s.adoptWhatTheDeviceSigned(nil); err != nil {
+		return err
+	}
+	if err := s.takeUpTheInteractions(identity.AID, beyond, raws[len(held):]); err != nil {
+		return err
 	}
 	log.Printf("[witness] %s's witnesses held %d interaction(s) beyond the key log kept here; they were taken up, "+
 		"and what they revoke is revoked here", identity.AID, len(beyond))
+	return s.recordWhatTheKeptLogRevokes(identity.AID)
+}
+
+// takeUpTheInteractions takes up beyond, verified interactions whose published
+// bytes are raws, passing over any the log kept here holds by now.
+func (s *CoreServer) takeUpTheInteractions(aid string, beyond []map[string]interface{}, raws [][]byte) error {
+	// Held only now, so that nothing waits for it while the witnesses are read.
+	// What was added to the log here meanwhile is passed over below.
+	adoptMu.Lock()
+	defer adoptMu.Unlock()
+	for i, rec := range beyond {
+		ev := eventOf(rec)
+		if s.alreadyKept(store.EventRecord{AID: aid, SequenceNumber: ev.sn(), EventJSON: ev.raw}) {
+			continue
+		}
+		sigs := drivers.RecordSignatures(rec)
+		if len(sigs) == 0 {
+			return fmt.Errorf("the witnessed event %d carries no signature", ev.sn())
+		}
+		if err := s.adoptBare(aid, raws[i], sigs[0]); err != nil {
+			return fmt.Errorf("take up the witnessed event %d: %w", ev.sn(), err)
+		}
+	}
 	return nil
 }
 
+// recordWhatTheKeptLogRevokes goes over the log kept here once it is level,
+// and records as revoked every credential aid issued that it anchors a later
+// event of, removing a machine whose grant that is. An event may have been
+// kept without that being recorded, by a version that did not record it. Only
+// the machine whose row names the credential is removed: one that waits for a
+// grant now may have been asked for since.
+func (s *CoreServer) recordWhatTheKeptLogRevokes(aid string) error {
+	events, err := s.DataStore.GetEvents(aid)
+	if err != nil {
+		return fmt.Errorf("the key log kept here could not be read: %w", err)
+	}
+	for _, ev := range events {
+		for _, seal := range laterEventsAnchored(eventOf(map[string]interface{}{"raw_bytes_b64": ev.RawBytesB64}).A) {
+			cred, err := s.recordRevoked(aid, seal)
+			if err != nil {
+				return err
+			}
+			if cred != nil {
+				if err := s.controllers().RevokeGrantedBy(seal, ""); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// laterEventsAnchored is what each of anchors names a later event of than its
+// first: a credential, by a seal that anchors its revocation, or a delegate,
+// by one that approves its rotation.
+func laterEventsAnchored(anchors []json.RawMessage) []string {
+	var out []string
+	for _, a := range anchors {
+		var seal struct {
+			I string `json:"i"`
+			S string `json:"s"`
+			D string `json:"d"`
+		}
+		if json.Unmarshal(a, &seal) == nil && seal.I != "" && seal.D != "" && seal.S != "" && seal.S != "0" {
+			out = append(out, seal.I)
+		}
+	}
+	return out
+}
+
+// recordRevoked records the credential said as revoked and returns it, or nil
+// where it is not one aid issued that is on record: a seal in aid's log that
+// names somebody else's says nothing about it.
+func (s *CoreServer) recordRevoked(aid, said string) (*store.CredentialRecord, error) {
+	cred, err := s.DataStore.GetCredential(said)
+	if err != nil {
+		return nil, fmt.Errorf("the record of %s, which the key log anchors a later event of, could not be read: %w", said, err)
+	}
+	if cred == nil || cred.IssuerAID != aid {
+		return nil, nil
+	}
+	if cred.Status != "revoked" {
+		if err := s.DataStore.UpdateCredentialStatus(said, "revoked"); err != nil {
+			return nil, fmt.Errorf("%s, which the key log anchors the revocation of, could not be recorded as revoked: %w", said, err)
+		}
+		log.Printf("[grants] credential %s is revoked in the key log, and is now recorded as revoked here", said)
+	}
+	return cred, nil
+}
+
 // recordWhatTheSealsRevoke records as revoked every credential on record
-// that one of anchors, the seals of an interaction signed by the identity's
-// key, anchors a later event of than its issuance. A credential's transaction
+// aid issued that one of anchors, the seals of an event of aid's key log,
+// anchors a later event of than its issuance. A credential's transaction
 // log holds its issuance at 0 and nothing after it but its revocation, so a
 // seal naming the credential at any later place anchors that it was revoked,
 // whether or not the revocation itself is kept here. A machine whose grant
@@ -170,32 +256,20 @@ func (s *CoreServer) takeInWhatTheWitnessesHoldBeyond() error {
 // grant is revoked, whether because the machine was removed or because it
 // was granted again since, and it acts again only once the owner grants it.
 //
-// It is called only for an event the identity's keys are known to have signed:
-// by adoptBare's keep, which the engine calls once it has verified the
-// signature, and by recordWhatAWitnessedEventRevokes, whose callers have
-// verified the witnessed log.
-func (s *CoreServer) recordWhatTheSealsRevoke(anchors []json.RawMessage) error {
-	for _, a := range anchors {
-		var seal struct {
-			I string `json:"i"`
-			S string `json:"s"`
-			D string `json:"d"`
-		}
-		if json.Unmarshal(a, &seal) != nil || seal.I == "" || seal.D == "" || seal.S == "" || seal.S == "0" {
-			continue
-		}
-		cred, err := s.DataStore.GetCredential(seal.I)
+// It is called only for an event aid's keys are known to have signed: by
+// adoptBare's keep, which the engine calls once it has verified the signature,
+// and through recordWhatAnEventRevokes, which says who verified it.
+func (s *CoreServer) recordWhatTheSealsRevoke(aid string, anchors []json.RawMessage) error {
+	for _, said := range laterEventsAnchored(anchors) {
+		cred, err := s.recordRevoked(aid, said)
 		if err != nil {
-			return fmt.Errorf("the record of %s, which the key log anchors a later event of, could not be read: %w", seal.I, err)
+			return err
 		}
 		if cred == nil {
-			continue
-		}
-		if cred.Status != "revoked" {
-			if err := s.DataStore.UpdateCredentialStatus(seal.I, "revoked"); err != nil {
-				return fmt.Errorf("%s, which the key log anchors the revocation of, could not be recorded as revoked: %w", seal.I, err)
+			if err := s.removeWhereTheRevokedGrantIsNotKnown(said); err != nil {
+				return err
 			}
-			log.Printf("[grants] credential %s is revoked in the key log, and is now recorded as revoked here", seal.I)
+			continue
 		}
 		// A machine still waiting for a grant is removed with it only where
 		// the credential is a machine's grant and names that machine.
@@ -203,31 +277,59 @@ func (s *CoreServer) recordWhatTheSealsRevoke(anchors []json.RawMessage) error {
 		if schemas.IsControllerGrantSchema(cred.SchemaSAID) {
 			waiting = cred.HolderAID
 		}
-		if err := s.controllers().RevokeGrantedBy(seal.I, waiting); err != nil {
+		if err := s.controllers().RevokeGrantedBy(said, waiting); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// recordWhatAWitnessedEventRevokes is recordWhatTheSealsRevoke for one event of
-// the witnessed log, raw as published, that is about to be added to the log
-// kept here without what it anchors. Every way a witnessed event is added runs
-// it first, because once the event is kept the log is level and nothing reads
-// its seals again: a restore (adoptTheWitnessedLog), a log somebody else
-// rotated (takeUpTheRecoveredLog), and a machine its owners list again
-// (signAgainAt). Before the event is kept, so that stopping between the two
-// leaves it still to add, and this is done again. It is not for an event the
-// log already holds: what that one revoked was recorded when it was kept, and
-// a machine it names may wait for a new grant since.
-func (s *CoreServer) recordWhatAWitnessedEventRevokes(raw []byte) error {
+// removeWhereTheRevokedGrantIsNotKnown removes every machine whose row names
+// no grant, where the log being added revokes said and there is no record of
+// it: said may be the grant of any of them, given and taken away since the
+// data here was kept, and nothing here says which. Their owner grants the
+// others again. Only until the log kept here has been found level since this
+// Identity Agent started: after that, what is revoked was issued with a record
+// here. A contact said names is a delegate, not a credential.
+func (s *CoreServer) removeWhereTheRevokedGrantIsNotKnown(said string) error {
+	if s.level.found.Load() {
+		return nil
+	}
+	if cred, err := s.DataStore.GetCredential(said); err != nil || cred != nil {
+		return err
+	}
+	if contact, err := s.DataStore.GetContact(said); err != nil || contact != nil {
+		return err
+	}
+	return s.controllers().RevokeUngranted()
+}
+
+// recordWhatAnEventRevokes is recordWhatTheSealsRevoke for one event of aid's
+// log, raw as published, signed outside this core and about to be added to the
+// log kept here without what it anchors. It runs before the event is kept,
+// because once it is kept the log is level and nothing reads its seals again;
+// stopping between the two leaves the event still to add, and this is done
+// again. It is not for an event the log already holds: what that one revoked
+// was recorded when it was kept, and a machine it names may wait for a new
+// grant since.
+//
+// Who calls it, and what verified the event first:
+//
+//   - keepCommittedEvent, for every event committed (the commit route, an
+//     owners' rotation, a log somebody else rotated): the engine;
+//   - a restore (adoptTheWitnessedLog) and a machine its owners list again
+//     (signAgainAt): the reading of the witnessed log, for all the events
+//     before the first is kept;
+//   - handleStoreEvent, which keeps what the owner hands it as it is: nothing
+//     but that the owner asks.
+func (s *CoreServer) recordWhatAnEventRevokes(aid string, raw []byte) error {
 	var ev struct {
 		A []json.RawMessage `json:"a"`
 	}
 	if err := json.Unmarshal(raw, &ev); err != nil {
-		return fmt.Errorf("the seals of a witnessed event could not be read: %w", err)
+		return fmt.Errorf("the seals of an event of %s could not be read: %w", aid, err)
 	}
-	return s.recordWhatTheSealsRevoke(ev.A)
+	return s.recordWhatTheSealsRevoke(aid, ev.A)
 }
 
 // verifiedAfter verifies beyond as the continuation of held, one key log of

@@ -268,10 +268,21 @@ before a machine's request is admitted:
   machine a revoked Controller Grant names where its row still waits for a grant. That
   includes a machine granted again since (which revokes its earlier grant): it acts again
   once the owner grants it.
-- The same is recorded wherever else a witnessed event is added to the log kept here
-  without what it anchors: by a restore, by taking up a log rotated elsewhere (ADR-016),
-  and by a machine its owners list again (ADR-087). Each leaves the log level with the
-  witnesses, so nothing would read those seals again.
+- Until the log kept here has been found level after a start, a revocation taken up of a
+  credential there is no record of removes every machine whose row names no grant: it may
+  be the grant of any of them, given and taken away since, and nothing here says which.
+  The owner grants the others again.
+- Once the log is level its seals are gone over, so a revocation that was kept without
+  being recorded is recorded too, and the machine whose row names it is removed.
+- The same is recorded wherever else an event signed outside this Identity Agent is added
+  to the log kept here without what it anchors, before it is added: by the owner's commit
+  of an event, by a restore, by taking up a log rotated elsewhere (ADR-016), and by a
+  machine its owners list again (ADR-087). Each leaves the log level with the witnesses,
+  so nothing would read those seals again. Only a credential the identity itself issued is
+  revoked by its log.
+- A witness is asked where this Identity Agent sends it key events: at the address the
+  registry of witness operators gives, or, for a contact the owner vouches for that is a
+  witness, at the contact's.
 - No machine is admitted where the witnesses cannot be read or too few answer, where what
   they hold conflicts with the log kept here, where an event signed on the device that
   holds the key cannot be taken up, or where the witnesses hold an establishment event
@@ -282,6 +293,10 @@ before a machine's request is admitted:
   request (ADR-050): its Controller Grant must be in force in the registry kept here,
   which the steps above have brought up to date. A row put back in the file after its
   grant was revoked authorises nothing.
+
+A request refused for any of this is spent, and is not admitted when it is sent again. A
+witness whose served log stops short of the newest event it signed that it holds is counted
+as not having answered.
 
 A request nobody has proved they signed does not cause the witnesses to be asked and is
 told nothing of the result.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"log"
 	"identity-agent-core/atomicfile"
 	"identity-agent-core/iacrypto"
 	"os"
@@ -441,6 +442,28 @@ func (c *controllerGrants) RevokeGrantedBy(said, holder string) error {
 		if g.CredentialSAID == said || (g.CredentialSAID == "" && holder != "" && aid == holder) {
 			delete(all, aid)
 			removed = true
+		}
+	}
+	if !removed {
+		return nil
+	}
+	return c.save(all)
+}
+
+// RevokeUngranted removes every machine whose row names no grant.
+func (c *controllerGrants) RevokeUngranted() error {
+	grantsLock.Lock()
+	defer grantsLock.Unlock()
+	all, err := c.load()
+	if err != nil {
+		return err
+	}
+	removed := false
+	for aid, g := range all {
+		if g.CredentialSAID == "" {
+			delete(all, aid)
+			removed = true
+			log.Printf("[controller] %s names no grant, and the key log revokes one there is no record of here: it is removed until its owner grants it again", aid)
 		}
 	}
 	if !removed {

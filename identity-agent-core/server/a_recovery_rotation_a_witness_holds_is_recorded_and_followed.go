@@ -393,11 +393,6 @@ func (s *CoreServer) takeUpTheRecoveredLog(identity *store.IdentityState, mark b
 		}
 	}
 	for i, raw := range witnessed {
-		if !s.theLogAlreadyHolds(parsed[i]) {
-			if err := s.recordWhatAWitnessedEventRevokes(raw); err != nil {
-				return err
-			}
-		}
 		res, err := s.commitAndNote(c, aid, raw, parsed[i], in.Signatures[len(held)+i])
 		if errors.Is(err, foundingproof.ErrSeedDoesNotMakeThisKey) {
 			return &errRecoveredLogNotTakenUp{why: err}

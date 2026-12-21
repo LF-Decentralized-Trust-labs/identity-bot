@@ -2324,6 +2324,24 @@ func (s *CoreServer) handleStoreEvent(w http.ResponseWriter, r *http.Request) {
 		req.Timestamp = time.Now().UTC().Format(time.RFC3339)
 	}
 
+	// An event of the identity kept here may anchor that a machine's grant is
+	// revoked, and is not looked at again once it is kept.
+	if own, err := s.DataStore.GetIdentity(); err != nil {
+		writeError(w, http.StatusInternalServerError, "Could not read the identity", err.Error())
+		return
+	} else if own != nil && own.AID == req.AID && !s.alreadyKept(req) {
+		raw := []byte(req.EventJSON)
+		if b, err := base64.StdEncoding.DecodeString(req.RawBytesB64); err == nil && len(b) > 0 {
+			raw = b
+		}
+		if json.Valid(raw) {
+			if err := s.recordWhatAnEventRevokes(own.AID, raw); err != nil {
+				writeError(w, http.StatusInternalServerError, "Failed to record what the event revokes", err.Error())
+				return
+			}
+		}
+	}
+
 	if err := s.DataStore.SaveEvent(req); err != nil {
 		if refuseIfTheSeedDoesNotMakeTheKey(w, err) {
 			return

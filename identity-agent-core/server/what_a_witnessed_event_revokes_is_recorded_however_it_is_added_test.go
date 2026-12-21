@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 
 	keri "github.com/grapeid/keri-go"
@@ -116,41 +118,114 @@ func TestAGrantIsRevokedWhereItsRevocationIsInTheLogARestoreInstalls(t *testing.
 	}
 }
 
-func TestAMachineIsRemovedWhereItsRemovalIsInTheLogThatListsThisMachineAgain(t *testing.T) {
+// listedAgain is an organisation's machine whose owners list its next key
+// again, and what its witnesses hold beyond before, the log kept here: the
+// owners' rotation and the interaction after it, signed by that key, which
+// anchors the laptop's removal.
+func listedAgain(t *testing.T) (m *CoreServer, id *store.IdentityState, before []store.EventRecord, beyond []map[string]interface{}, key string) {
+	t.Helper()
 	o := aFoundedOrganisation(t)
-	m := o.m.CoreServer
+	m = o.m.CoreServer
 	theWitnessesAreAsked(t, m, nil)
 	listsTheLaptop(t, m)
-	id, _ := m.DataStore.GetIdentity()
-	before, _ := m.DataStore.GetEvents(id.AID)
-
-	// The owners' rotation names this machine's next key, and that key signs
-	// the interaction after it, which anchors the laptop's removal.
+	id, _ = m.DataStore.GetIdentity()
+	before, _ = m.DataStore.GetEvents(id.AID)
 	root, _ := storedRootSeed(m.DataDir)
 	next, _ := ownKeyPathOf(id).SigningSeed(root, 1)
 	clear(root)
-	key := ed25519.NewKeyFromSeed(next)
-	rotation := o.theOwnersRotationNaming(t, verkeyOf(next), key, true)
+	signer := ed25519.NewKeyFromSeed(next)
+	rotation := o.theOwnersRotationNaming(t, verkeyOf(next), signer, true)
 	seal, _ := json.Marshal(theRemoval())
 	raw, err := keri.BuildInteraction(keri.InteractionInput{Prefix: id.AID,
 		PriorSAID: digestOfKept(t, rotation["raw_bytes_b64"].(string)), SN: len(before) + 1, Data: []json.RawMessage{seal}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sig, err := keri.EncodeIndexedSignature(ed25519.Sign(key, raw), keri.SignaturePlace{Index: 0})
+	sig, err := keri.EncodeIndexedSignature(ed25519.Sign(signer, raw), keri.SignaturePlace{Index: 0})
 	if err != nil {
 		t.Fatal(err)
 	}
-	beyond := []map[string]interface{}{rotation,
+	beyond = []map[string]interface{}{rotation,
 		{"raw_bytes_b64": base64.StdEncoding.EncodeToString(raw), "cesr_signatures": []string{sig}}}
 	if _, err := verifiedAfter(id.AID, before, beyond); err != nil {
 		t.Fatalf("the log this test makes does not verify: %v", err)
 	}
+	return m, id, before, beyond, verkeyOf(next)
+}
 
-	if err := m.signAgainAt(id, nil, beyond, verkeyOf(next), 1); err != nil {
+func TestAMachineIsRemovedWhereItsRemovalIsInTheLogThatListsThisMachineAgain(t *testing.T) {
+	m, id, _, beyond, key := listedAgain(t)
+	if err := m.signAgainAt(id, nil, beyond, key, 1); err != nil {
 		t.Fatal(err)
 	}
 	theLaptopIsRemoved(t, m)
+}
+
+// Where the removal cannot be recorded nothing of the log is taken in, so the
+// next pass does all of it.
+func TestAMachineListedAgainTakesInNothingWhereARemovalCannotBeRecorded(t *testing.T) {
+	m, id, before, beyond, key := listedAgain(t)
+	file := filepath.Join(m.DataDir, "controller_grants.json")
+	good, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.signAgainAt(id, nil, beyond, key, 1); err == nil {
+		t.Fatal("the log was taken in though the removal could not be recorded")
+	}
+	if kept, _ := m.DataStore.GetEvents(id.AID); len(kept) != len(before) {
+		t.Fatalf("%d events are kept, want the %d there were", len(kept), len(before))
+	}
+	if err := os.WriteFile(file, good, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.signAgainAt(id, nil, beyond, key, 1); err != nil {
+		t.Fatal(err)
+	}
+	theLaptopIsRemoved(t, m)
+}
+
+// What the log kept here holds already is not recorded again when this machine
+// is listed again (see the take-up below).
+func TestAMachineListedAgainLeavesAMachineWaitingForANewGrant(t *testing.T) {
+	m, id, before, beyond, key := listedAgain(t)
+	if err := m.signAgainAt(id, nil, beyond, key, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.controllers().Put(ControllerGrant{ControllerAID: aLaptop, CredentialPending: true}); err != nil {
+		t.Fatal(err)
+	}
+	kept, _ := m.DataStore.GetEvents(id.AID)
+	if err := m.signAgainAt(id, kept[len(before):], beyond, key, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, had, _ := m.controllers().Get(aLaptop); !had {
+		t.Fatal("a machine waiting for a new grant was taken away by the removal of its earlier one")
+	}
+}
+
+// A seal in this identity's log that names a credential somebody else issued
+// revokes nothing: only its issuer's log does.
+func TestASealThatNamesSomebodyElsesCredentialRevokesNothing(t *testing.T) {
+	m, id, _, beyond, key := listedAgain(t)
+	rec, _ := m.DataStore.GetCredential(theLaptopsGrant)
+	rec.IssuerAID = "ESomebodyElse"
+	// Saving one again does not change who issued it.
+	if err := m.DataStore.DeleteCredential(theLaptopsGrant); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DataStore.SaveCredential(*rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.signAgainAt(id, nil, beyond, key, 1); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _ := m.DataStore.GetCredential(theLaptopsGrant); rec.Status != "issued" {
+		t.Fatalf("a credential somebody else issued is recorded as %q", rec.Status)
+	}
 }
 
 // An event the log already holds removes nothing again: a machine removed and

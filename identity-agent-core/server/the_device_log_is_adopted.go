@@ -71,6 +71,11 @@ func (s *CoreServer) adoptInOrder(offered *heldEvent) (int, error) {
 	if err != nil || identity == nil {
 		return 0, fmt.Errorf("no identity")
 	}
+	if identity.HandedOver && identity.PublicKey == "" {
+		// No one key signs for an identity handed over to several owners, so
+		// no single device signs its events for this Identity Agent to take up.
+		return 0, nil
+	}
 	pub, err := login.DecodeVerkey(identity.PublicKey)
 	if err != nil {
 		return 0, err
@@ -538,7 +543,7 @@ func (s *CoreServer) adoptBare(aid string, raw []byte, signature string) error {
 		// once the engine has verified the signature, and before the event is
 		// kept: stopped between the two, the event is still to take up and
 		// this is done again.
-		if err := s.recordWhatTheSealsRevoke(body.A); err != nil {
+		if err := s.recordWhatTheSealsRevoke(aid, body.A); err != nil {
 			return err
 		}
 		return s.DataStore.SaveEvent(rec)
