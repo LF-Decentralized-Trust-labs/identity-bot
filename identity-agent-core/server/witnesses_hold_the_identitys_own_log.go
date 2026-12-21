@@ -489,6 +489,11 @@ func (s *CoreServer) keepWitnessing(running context.Context, stop <-chan struct{
 // nothing that must know no send is in flight can overlap it. It returns the
 // log it sent and whether the witnesses hold it. A log a recovery rotation
 // stands over is read and not sent (notSentWhileRotatedElsewhere).
+//
+// Then a witness a rotation of the log cut is sent the log through that
+// rotation (witness.TellWitnessesCut), with the time left, so it does not go
+// on serving the log as it stood before; whether it holds it does not count
+// towards the answer.
 func (s *CoreServer) sendLogToWitnesses(ctx context.Context, aid string, witnesses []string, toad int) ([]witness.SignedEvent, bool) {
 	s.witnessing.sendMu.Lock()
 	defer s.witnessing.sendMu.Unlock()
@@ -499,7 +504,9 @@ func (s *CoreServer) sendLogToWitnesses(ctx context.Context, aid string, witness
 		// place on is not sent to anybody.
 		return events, false
 	}
-	return events, s.WitnessService.BringUpToDate(ctx, aid, events, witnesses, toad)
+	held := s.WitnessService.BringUpToDate(ctx, aid, events, witnesses, toad)
+	s.WitnessService.TellWitnessesCut(ctx, aid, events, witnesses, toad)
+	return events, held
 }
 
 // signedEventsOf is an identity's key log as published and signed.

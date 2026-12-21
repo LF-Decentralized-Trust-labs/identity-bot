@@ -152,6 +152,11 @@ type Service struct {
 	// rearmed holds the events given another wait this run (see rearm).
 	rearmed sync.Map
 
+	// cut is, by identity and witness, what this run knows of telling a
+	// witness of the rotation that cut it (TellWitnessesCut).
+	cutMu sync.Mutex
+	cut   map[string]cutWitness
+
 	// bg tracks the work this service starts on its own, which writes to the
 	// store after the call that started it has returned. See background.
 	bgMu      sync.Mutex
@@ -1252,9 +1257,15 @@ func (s *Service) BringUpToDate(ctx context.Context, signerAID string, events []
 	if len(events) == 0 {
 		return false
 	}
+	s.forgetOtherwiseExcept(signerAID, designated)
+	return s.bringUpToDate(ctx, signerAID, events, designated, threshold)
+}
+
+// bringUpToDate is BringUpToDate without forgetting what witnesses outside
+// designated were found holding otherwise.
+func (s *Service) bringUpToDate(ctx context.Context, signerAID string, events []SignedEvent, designated []string, threshold int) bool {
 	kept, localTip := keptPlaces(events)
 	known := s.designatedTargets(designated)
-	s.forgetOtherwiseExcept(signerAID, designated)
 	// Only events past what every witness has confirmed can still be sent, so
 	// only those are looked at here.
 	lowest := localTip
