@@ -116,11 +116,7 @@ func TestAnInviteIsShownOnlyWhereTheOrganisationItNamesSignedIt(t *testing.T) {
 	}
 	signedByAnother := func(fields map[string]interface{}) []byte {
 		unsigned, _ := json.Marshal(fields)
-		sig, err := login.SignAsk(unsigned, anotherSeed)
-		if err != nil {
-			t.Fatal(err)
-		}
-		out, err := injectSig(unsigned, sig)
+		out, err := signAsk(unsigned, anotherSeed)
 		if err != nil {
 			t.Fatal(err)
 		}
