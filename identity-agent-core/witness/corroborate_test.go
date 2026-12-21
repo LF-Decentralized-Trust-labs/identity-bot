@@ -303,6 +303,29 @@ func TestALogReceiptedToItsThresholdAndHeldByItsWitnessesCorroborates(t *testing
 	}
 }
 
+// A second address claimed for a witness's key can pass on what that witness
+// served before it kept a conflicting event. Whichever address is listed first,
+// the event the witness kept still refuses the log.
+func TestAnotherAddressForAWitnessDoesNotHideTheConflictingEventItKept(t *testing.T) {
+	for _, first := range []string{"the witness", "the other address"} {
+		t.Run(first+" first", func(t *testing.T) {
+			l := buildWitnessedLog(t, witnessesOf(1), 1, []int{0})
+			kept, earlier := l.witnessesHolding(t)[0], l.witnessesHolding(t)[0]
+			pool := registry([]*aWitness{kept, earlier})
+			if first == "the other address" {
+				pool = registry([]*aWitness{earlier, kept})
+			}
+			if got := Corroborate(nil, pool, l.prefix, l.records); !got.Corroborated() {
+				t.Fatalf("the log did not corroborate before there was a conflicting event: %+v", got)
+			}
+			kept.conflicting = []map[string]interface{}{l.ixn(t, l.saids[1], l.key1, "rival")}
+			if got := Corroborate(nil, pool, l.prefix, l.records); !got.Contradicted {
+				t.Fatalf("the conflicting event the witness kept was hidden: %+v", got)
+			}
+		})
+	}
+}
+
 // A presented log with receipts from fewer than bt of the witnesses in force is
 // refused, however many witnesses say they hold it.
 func TestALogReceiptedByFewerThanItsThresholdIsRefused(t *testing.T) {

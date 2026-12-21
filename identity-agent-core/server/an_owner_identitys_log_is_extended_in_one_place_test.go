@@ -250,7 +250,7 @@ func TestAnOwnerIdentitysLogIsExtendedAfterTheCoreRestarts(t *testing.T) {
 func TestAnOwnerLogTheWriterExtendedPassesTheOwnershipCheck(t *testing.T) {
 	s := withWitnessesStandingIn(adoptingOwner(t))
 	owner := mintedOwnerOf(t, s, machineKindIndividual)
-	names, err := keriengine.OwnerSeal(owner)
+	names, err := drivers.OwnerSeal(owner)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1026,7 +1026,7 @@ func TestASignerThatPanicsLeavesNoPermitBehind(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s.DataStore = aStoreThatPanicsWhenAskedForTheIdentity{s.DataStore}
+	replaceStore(t, s, aStoreThatPanicsWhenAskedForTheIdentity{s.DataStore})
 	func() {
 		defer func() {
 			if recover() == nil {

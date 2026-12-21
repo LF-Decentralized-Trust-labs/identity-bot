@@ -422,7 +422,14 @@ verifies:
    creator's grant holds, and for every argument the creator's grant limits to some values,
    the new grant limits it to some of those; a limit the creator has and the new grant leaves
    off is wider, and refused. A list of values that is empty is refused in either grant, as
-   the schema refuses it. Where the creator's grant has a `valid_until`, the new grant has one
+   the schema refuses it. The one limit that is a number is how many conversations an AI agent
+   may open in an hour (`{"agent.message.open": {"per_hour": 6}}`, ADR-047), and opening fails
+   closed. So the new grant may leave the count off, which means no openings, or state one no
+   higher than the creator's, and only where the creator's is a whole number from 1 to the most
+   allowed; with a count, it may not name a `to` on `agent.message.send` where the creator's
+   grant names none. For the same reason it may not name a `contact` on `agent.message.peer`
+   where the creator's grant names none (ADR-085). Any other number is refused. Where the
+   creator's grant has a `valid_until`, the new grant has one
    too, and it is no later: an AI agent cannot outlive its creator. An AI agent cannot create
    a more powerful one.
 

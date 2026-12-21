@@ -4,9 +4,12 @@
 //
 //	UnicodeData.txt  CaseFolding.txt  CompositionExclusions.txt
 //	extracted/DerivedJoiningType.txt  emoji/emoji-data.txt
+//	emoji/emoji-zwj-sequences.txt  security/confusables.txt
 //
-// from https://www.unicode.org/Public/<version>/ucd/ (the last two may sit
-// beside the others, without their folders).
+// from https://www.unicode.org/Public/<version>/ucd/, but the emoji ZWJ
+// sequences from https://www.unicode.org/Public/emoji/<major.minor>/ and the
+// confusables (UTS #39) from https://www.unicode.org/Public/security/<version>/
+// (the last four may sit beside the others, without their folders).
 //
 //	go run ./tools/setupunicode -in <dir> -out setupfile -version 15.0.0
 //
@@ -43,10 +46,29 @@ var licence string
 const base = "https://www.unicode.org/Public/%s/ucd/"
 
 // files are the data files read, by their path under the version's ucd folder.
-var files = []string{"UnicodeData.txt", "CaseFolding.txt", "CompositionExclusions.txt", "extracted/DerivedJoiningType.txt", "emoji/emoji-data.txt"}
+var files = []string{"UnicodeData.txt", "CaseFolding.txt", "CompositionExclusions.txt", "extracted/DerivedJoiningType.txt", "emoji/emoji-data.txt", zwjSequences, confusables}
+
+// confusables is UTS #39's list of characters that look like others.
+const confusables = "security/confusables.txt"
+
+// zwjSequences is the emoji ZWJ sequences of UTS #51, which Unicode publishes
+// beside its emoji data rather than in the character database.
+const zwjSequences = "emoji/emoji-zwj-sequences.txt"
+
+// whereFrom is where the data file name of a version is published.
+func whereFrom(version, name string) string {
+	if name == confusables {
+		return "https://www.unicode.org/Public/security/" + version + "/confusables.txt"
+	}
+	if name == zwjSequences {
+		return "https://www.unicode.org/Public/emoji/" + strings.Join(strings.Split(version, ".")[:2], ".") + "/emoji-zwj-sequences.txt"
+	}
+	return fmt.Sprintf(base, version) + name
+}
 
 type character struct {
 	category string
+	name     string
 	script   string // the first word of the character's name
 	ccc      int
 	canon    []int // its canonical decomposition, one step
@@ -80,6 +102,7 @@ func lines(dir, name string, sums map[string]string) [][]string {
 	}
 	sum := sha256.Sum256(raw)
 	sums[name] = hex.EncodeToString(sum[:])
+	raw = []byte(strings.TrimPrefix(string(raw), "\ufeff"))
 	var out [][]string
 	sc := bufio.NewScanner(strings.NewReader(string(raw)))
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
@@ -150,7 +173,7 @@ func make15(inDir, outDir, unicodeVersion string) string {
 			name = strings.TrimSuffix(strings.TrimPrefix(name, "<"), ", First>")
 		}
 		ccc, _ := strconv.Atoi(f[3])
-		c := character{category: f[2], script: strings.ToUpper(strings.Fields(name + " ?")[0]), ccc: ccc}
+		c := character{category: f[2], name: name, script: strings.ToUpper(strings.Fields(name + " ?")[0]), ccc: ccc}
 		if d := f[5]; strings.HasPrefix(d, "<") {
 			_, rest, _ := strings.Cut(d, ">")
 			c.compat = hexes(rest)
@@ -196,7 +219,7 @@ func make15(inDir, outDir, unicodeVersion string) string {
 		return out
 	}
 
-	var seen, letters, marks, emoji [][]int
+	var assigned, seen, letters, marks, spaces, emoji [][]int
 	var ccc, nfd, nfkd, compose, fold [][]int
 	type named struct {
 		first, last int
@@ -217,6 +240,7 @@ func make15(inDir, outDir, unicodeVersion string) string {
 	sort.Ints(all)
 	for _, cp := range all {
 		c := chars[cp]
+		grow(&assigned, cp)
 		major := c.category[:1]
 		hidden := false
 		for _, r := range notSeen {
@@ -227,6 +251,9 @@ func make15(inDir, outDir, unicodeVersion string) string {
 		}
 		if major == "L" {
 			grow(&letters, cp)
+		}
+		if c.category == "Zs" || c.category == "Zl" || c.category == "Zp" || cp >= 0x09 && cp <= 0x0D || cp == 0x85 {
+			grow(&spaces, cp)
 		}
 		if major == "M" {
 			grow(&marks, cp)
@@ -292,6 +319,80 @@ func make15(inDir, outDir, unicodeVersion string) string {
 		grow(&emoji, cp)
 	}
 
+	// Each emoji ZWJ sequence by the emoji it joins: variation selectors,
+	// skin tones and tags, which change only how one of them is drawn, left
+	// out.
+	var zwj [][]int
+	inZWJ := map[string]bool{}
+	for _, f := range lines(*in, zwjSequences, sums) {
+		var seq []int
+		first := true
+		for _, cp := range hexes(f[0]) {
+			switch {
+			case cp == 0x200D:
+				first = true
+			case cp == 0xFE0F || cp >= 0x1F3FB && cp <= 0x1F3FF || cp >= 0xE0020 && cp <= 0xE007F:
+			case first:
+				seq, first = append(seq, cp), false
+			default:
+				fail("an emoji ZWJ sequence holds two emoji between joiners:", f[0])
+			}
+		}
+		if key := fmt.Sprint(seq); !inZWJ[key] {
+			inZWJ[key] = true
+			zwj = append(zwj, seq)
+		}
+	}
+	sort.Slice(zwj, func(i, j int) bool { return fmt.Sprint(zwj[i]) < fmt.Sprint(zwj[j]) })
+
+	// The marks that read as a double quotation mark, and those that read as
+	// a single one: what the confusables map to two apostrophes or to one
+	// (and the apostrophe itself), and every character named a quotation
+	// mark, single or double by its name. Letters other than modifier
+	// letters, and marks, are left out: they are writing (the Hebrew yod).
+	var quoteDouble, quoteSingle [][]int
+	{
+		double, single := map[int]bool{}, map[int]bool{0x27: true}
+		writing := func(cp int) bool {
+			c := chars[cp]
+			return c != nil && (c.category[:1] == "L" && c.category != "Lm" || c.category[:1] == "M")
+		}
+		for _, f := range lines(*in, confusables, sums) {
+			cp := hexes(f[0])[0]
+			if writing(cp) {
+				continue
+			}
+			switch f[1] {
+			case "0027 0027":
+				double[cp] = true
+			case "0027":
+				single[cp] = true
+			}
+		}
+		for _, cp := range all {
+			if c := chars[cp]; strings.Contains(c.name, "QUOTATION MARK") && !writing(cp) {
+				if strings.Contains(c.name, "SINGLE") {
+					single[cp] = true
+				} else {
+					double[cp] = true
+				}
+			}
+		}
+		for _, set := range []struct {
+			of   map[int]bool
+			into *[][]int
+		}{{double, &quoteDouble}, {single, &quoteSingle}} {
+			var cps []int
+			for cp := range set.of {
+				cps = append(cps, cp)
+			}
+			sort.Ints(cps)
+			for _, cp := range cps {
+				grow(set.into, cp)
+			}
+		}
+	}
+
 	short := strings.Join(strings.Split(*version, ".")[:2], ".")
 	var b strings.Builder
 	list := func(name string, n int, line func(i int) string, last bool) {
@@ -330,6 +431,8 @@ func make15(inDir, outDir, unicodeVersion string) string {
 	fmt.Fprintf(&b, " \"members\": %q,\n", "seen: the characters seen as themselves. letters, marks: General_Category L and M. script: [first, last, word], the first word of the name of each letter and mark. "+
 		"ccc: [first, last, class], Canonical_Combining_Class where it is not 0. nfd: [character, then its full canonical decomposition]. nfkd: [character, then its full compatibility decomposition], where that is not its canonical one. "+
 		"compose: [first, second, composite], the primary composites. fold: [character, what it folds to], simple case folding (statuses C and S). joining: [first, last, Joining_Type], for D, L, R and T. emoji: the Emoji property. "+
+		"assigned: every character this version assigns (General_Category other than Cn). spaces: the characters drawn as a space or a break (General_Category Zs, Zl and Zp, and U+0009 to U+000D and U+0085). emoji_zwj: each emoji ZWJ sequence, by the emoji it joins, without variation selectors, skin tones and tags. "+
+		"quote_double, quote_single: the marks that read as a double quotation mark, and as a single one (confusables of two apostrophes and of one, and the characters named quotation marks), letters other than modifier letters, and marks, left out. "+
 		"Hangul syllables are decomposed and composed by arithmetic and are not listed.")
 	list("seen", len(seen), ints2(seen), false)
 	list("letters", len(letters), ints2(letters), false)
@@ -348,16 +451,22 @@ func make15(inDir, outDir, unicodeVersion string) string {
 	list("fold", n, f, false)
 	n, f = words(joining)
 	list("joining", n, f, false)
-	list("emoji", len(emoji), ints2(emoji), true)
+	list("emoji", len(emoji), ints2(emoji), false)
+	list("assigned", len(assigned), ints2(assigned), false)
+	list("spaces", len(spaces), ints2(spaces), false)
+	n, f = ints(zwj)
+	list("emoji_zwj", n, f, false)
+	list("quote_double", len(quoteDouble), ints2(quoteDouble), false)
+	list("quote_single", len(quoteSingle), ints2(quoteSingle), true)
 	b.WriteString("}\n")
 	if err := os.WriteFile(filepath.Join(*out, "unicode-"+short+".json"), []byte(b.String()), 0o644); err != nil {
 		fail(err)
 	}
 
 	var note strings.Builder
-	fmt.Fprintf(&note, "unicode-%s.json was made by tools/setupunicode from these files of the\nUnicode Character Database, version %s:\n\n", short, *version)
+	fmt.Fprintf(&note, "unicode-%s.json was made by tools/setupunicode from these files of the\nUnicode Character Database, version %s, its emoji data and its confusables:\n\n", short, *version)
 	for _, name := range files {
-		fmt.Fprintf(&note, "  %s\n    %s%s\n    SHA-256 %s\n", name, fmt.Sprintf(base, *version), name, sums[name])
+		fmt.Fprintf(&note, "  %s\n    %s\n    SHA-256 %s\n", name, whereFrom(*version, name), sums[name])
 	}
 	note.WriteString(`
 The data files are used under the Unicode licence, whose copyright and
@@ -377,6 +486,16 @@ What was taken:
   fold      CaseFolding.txt, statuses C and S
   joining   extracted/DerivedJoiningType.txt, values D, L, R and T
   emoji     emoji/emoji-data.txt, property Emoji
+  assigned  UnicodeData.txt, every character it lists
+  spaces    UnicodeData.txt, General_Category Zs, Zl and Zp, and U+0009 to
+            U+000D and U+0085
+  emoji_zwj emoji/emoji-zwj-sequences.txt, each sequence by the emoji it
+            joins, without variation selectors, skin tones and tags
+  quote_double, quote_single
+            security/confusables.txt, what maps to two apostrophes and to
+            one (and U+0027), and UnicodeData.txt, the characters named a
+            quotation mark (single by the word SINGLE in the name); letters
+            other than modifier letters, and marks, left out
 
 To move to a later version: fetch that version's files, run the tool with its
 -version, and read the diff. A character that becomes seen, a decomposition

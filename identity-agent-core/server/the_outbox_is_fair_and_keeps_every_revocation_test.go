@@ -51,24 +51,20 @@ func TestOneStuckIssuerDoesNotCrowdOutTheOthersInTheOutbox(t *testing.T) {
 
 func TestAFailedIssuerIsTriedAgainOnlyAfterAGap(t *testing.T) {
 	w := newPushWorld(t)
+	// Only this test pushes: the witnessing worker, which an issuance kicks,
+	// would make attempts of its own while the test counts them. The
+	// background work is ended, and refused from here on.
+	if !w.s.endBackground(backgroundStopWait) {
+		t.Fatal("the issuer's background work did not end")
+	}
 	w.s.telPushRetryGap = nil // the real gaps
 	w.contactAt("http://127.0.0.1:1")
 	w.issue()
-	// (The witnessing worker, kicked by the issuance, makes the first attempt or
-	// this does; whichever it is, the other finds the issuer not yet due.)
-	var first []store.TELPush
-	for i := 0; i < 100; i++ {
-		w.s.pushRegistryEvents(context.Background())
-		if first = w.pending(); len(first) > 0 && first[0].Attempts >= 1 {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if len(first) == 0 || first[0].Attempts < 1 || first[0].NextAttemptAt == "" {
+	w.s.pushRegistryEvents(context.Background())
+	first := w.pending()
+	if len(first) == 0 || first[0].Attempts != 1 || first[0].NextAttemptAt == "" {
 		t.Fatalf("a failed attempt did not set when to try again: %+v", first)
 	}
-	time.Sleep(200 * time.Millisecond) // let a pass in flight finish
-	first = w.pending()
 	w.s.pushRegistryEvents(context.Background())
 	again := w.pending()
 	if again[0].Attempts != first[0].Attempts {

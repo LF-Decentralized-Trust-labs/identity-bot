@@ -108,7 +108,7 @@ func (s *CoreServer) readTheWitnessedLog(aid string, presented []map[string]inte
 				fresh = append(fresh, k)
 			}
 		}
-		for _, c := range witness.ReadWitnessCopies(nil, witness.BootstrapPool(), aid, current, fresh) {
+		for _, c := range witness.ReadWitnessCopies(nil, s.witnessesWithKnownAddresses(), aid, current, fresh) {
 			switch {
 			case c.Unlocated:
 				wait.Unlocated = append(wait.Unlocated, c.Key)
@@ -127,6 +127,10 @@ func (s *CoreServer) readTheWitnessedLog(aid string, presented []map[string]inte
 			copied, why := verifiedCopy(aid, c.Log)
 			if copied == nil {
 				wait.Unreached = append(wait.Unreached, c.Key+" ("+why+")")
+				continue
+			}
+			if !witness.ServesWhatItStates(c.State, copied) {
+				wait.Unreached = append(wait.Unreached, c.Key+" (its copy is not the log its signed notice states)")
 				continue
 			}
 			copies[c.Key] = copied
@@ -196,6 +200,16 @@ func (s *CoreServer) readTheWitnessedLog(aid string, presented []map[string]inte
 		out.beyond = current[len(presented):]
 	}
 	return out, nil
+}
+
+// witnessesWithKnownAddresses is where a witness is looked for by its key: the
+// same places this Identity Agent sends its key events to, so that a contact
+// that witnesses the identity is read as it is written to.
+func (s *CoreServer) witnessesWithKnownAddresses() []witness.BootstrapWitness {
+	if s.WitnessService == nil {
+		return witness.BootstrapPool()
+	}
+	return s.WitnessService.KnownAddresses()
 }
 
 // tooFewAnswered is the wait for witnesses to answer, or, where the witnesses
@@ -482,6 +496,11 @@ func (s *CoreServer) adoptTheWitnessedLog(aid string) (*recovery.BeyondBackup, e
 	got, err := s.takeTheWitnessedLog(aid, held, identity, seeds)
 	if err != nil || len(got.beyond) == 0 {
 		return nil, err
+	}
+	for _, rec := range got.beyond {
+		if err := s.recordWhatAnEventRevokes(aid, []byte(eventOf(rec).raw)); err != nil {
+			return nil, err
+		}
 	}
 	for _, rec := range got.beyond {
 		ev := eventOf(rec)

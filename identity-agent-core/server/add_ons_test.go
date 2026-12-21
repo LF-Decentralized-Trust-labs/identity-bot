@@ -92,12 +92,12 @@ func TestWithdrawingACredentialTellsEveryAddOn(t *testing.T) {
 // and no more often than the interval where none needs it sooner.
 func TestTheLoopTicksAsOftenAsAnAddOnNeeds(t *testing.T) {
 	onlyAddons(t)
-	if got := anchorTick(); got != anchorInterval {
-		t.Fatalf("with no add-on the loop ticks every %s, not every %s", got, anchorInterval)
+	if got := anchorTick(); got != anchorInterval.get() {
+		t.Fatalf("with no add-on the loop ticks every %s, not every %s", got, anchorInterval.get())
 	}
-	onlyAddons(t, Addon{TickAtMost: time.Hour + anchorInterval}, Addon{TickAtMost: anchorInterval / 2}, Addon{})
-	if got := anchorTick(); got != anchorInterval/2 {
-		t.Fatalf("an add-on needing a tick every %s got one every %s", anchorInterval/2, got)
+	onlyAddons(t, Addon{TickAtMost: time.Hour + anchorInterval.get()}, Addon{TickAtMost: anchorInterval.get() / 2}, Addon{})
+	if got := anchorTick(); got != anchorInterval.get()/2 {
+		t.Fatalf("an add-on needing a tick every %s got one every %s", anchorInterval.get()/2, got)
 	}
 }
 

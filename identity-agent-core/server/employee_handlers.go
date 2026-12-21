@@ -48,10 +48,7 @@ func (s *CoreServer) handleCreateEmployeeInvite(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	publicURL := s.EndpointService.CurrentURL()
-	if publicURL == "" {
-		publicURL = s.getPublicURL(r)
-	}
+	publicURL := s.whereAnOwnersDeviceAnswers(r)
 
 	// Resolve the target portal (asset) → its SiteAID + OOBI.
 	siteAID, siteOOBI := "", ""

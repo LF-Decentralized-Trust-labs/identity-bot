@@ -188,6 +188,59 @@
       "outcome": "The owner's Identity Agent checks the computer's signature over the offer (identity-agent-controller-offer-v1: key, Identity Agent origin, timestamp), that it is fresh, and that it was served by the Identity Agent it names, and shows it. Approving, with the grade chosen (scoped, using it for now, the default; or enrolled, keeping it), does not grant: the owner's device then grants with its own signed request to that Identity Agent (POST /api/controllers), which retires the code. Declining does nothing and the code expires with the offer.",
       "tiers": ["scoped", "enrolled"],
       "ui": { "share_menu": false, "icon": "", "enabled": true, "sort_order": 0, "subtitle": "" }
+    },
+    {
+      "code": 9,
+      "key": "sign_conversation_control",
+      "name": "Close or limit a conversation as its owner",
+      "summary": "An Identity Agent asks the owner its key log names to sign, on the owner's own device, a person's statement that closes or limits a conversation between AI agents (ADR-077, amendment of 2026-12-13).",
+      "who_mints": "identity_agent",
+      "status": "active",
+      "version": "1.0",
+      "request_schema": {
+        "agent": { "type": "string", "required": true, "kind": "open" },
+        "agent_oobi": { "type": "string", "required": true, "kind": "open" },
+        "statement": { "type": "object", "required": true, "kind": "open" },
+        "words": { "type": "string", "required": false, "kind": "open" },
+        "parties": { "type": "string", "required": false, "kind": "open" },
+        "nonce": { "type": "string", "required": true, "kind": "open" },
+        "dt": { "type": "string", "required": true, "kind": "open" },
+        "expiry": { "type": "string", "required": true, "kind": "open" },
+        "session_token": { "type": "string", "required": true, "kind": "open" },
+        "sig": { "type": "string", "required": true, "kind": "open" },
+        "signer_oobi": { "type": "string", "required": true, "kind": "open" }
+      },
+      "preview_contract": { "title": "End or change a conversation as its owner", "conveys": ["the Identity Agent", "the conversation", "what it does", "who is in it, as the Identity Agent says"] },
+      "discloses": [],
+      "outcome": "The owner's device checks that the Ask was served where the Identity Agent's key log is, and that the statement is for that Identity Agent, from an owner identity this device minted for it and still signs as, by that identity's key, of kind close or limit, to nobody, and for the words shown. On approval it makes the salt, fills in the fingerprint and the time, signs with that key and posts the statement, the salt, the key and the signature to the callback; the Identity Agent checks it as a person's statement of that kind and makes the entry. Declining signs nothing.",
+      "tiers": null,
+      "ui": { "share_menu": false, "icon": "", "enabled": true, "sort_order": 0, "subtitle": "" }
+    },
+    {
+      "code": 10,
+      "key": "owner_consent",
+      "name": "Approve an owner-only request for an organisation you own",
+      "summary": "An organisation's Identity Agent asks its owner to approve, on the owner's own device, one owner-only request that somebody acting for them (a controller) was refused; the request is frozen and carried in the Ask (ADR-094).",
+      "who_mints": "identity_agent",
+      "status": "active",
+      "version": "1.0",
+      "request_schema": {
+        "agent": { "type": "string", "required": true, "kind": "open" },
+        "agent_oobi": { "type": "string", "required": true, "kind": "open" },
+        "signer_oobi": { "type": "string", "required": true, "kind": "open" },
+        "nonce": { "type": "string", "required": true, "kind": "open" },
+        "dt": { "type": "string", "required": true, "kind": "open" },
+        "expiry": { "type": "string", "required": true, "kind": "open" },
+        "session_token": { "type": "string", "required": true, "kind": "open" },
+        "to": { "type": "array", "required": true, "kind": "open" },
+        "params": { "type": "object", "required": true, "kind": "open" },
+        "sig": { "type": "string", "required": true, "kind": "open" }
+      },
+      "preview_contract": { "title": "Approve for {organisation}", "conveys": ["the organisation, by the owner's own name for it", "each line of what the request does", "who asked", "when the request ends"] },
+      "discloses": [],
+      "outcome": "The owner's device checks that the Ask is signed by the organisation it names and served where its key log is, that the organisation is one this device founded and owns through the owner identity it minted for it (not given up, no duplicity known, anchoring the organisation) and which the Ask is addressed to, that the request is the registered act it names with the body it digests, and that what is shown is at most 8 readable lines. On approval it signs IA-CONSENT-V1 (the organisation, method, path, time, body digest and the digest of the exact Ask bytes) with that owner identity's key and posts it to /api/owner-consents/callback; the organisation checks it against its own key log and runs the request it froze, once. Declining sends an owner-signed request to /api/owner-consents/{id}/decline and signs no consent.",
+      "tiers": null,
+      "ui": { "share_menu": false, "icon": "", "enabled": true, "sort_order": 0, "subtitle": "" }
     }
   ]
 }

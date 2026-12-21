@@ -215,6 +215,16 @@ func (s *CoreServer) handleChallengeBundleServe(w http.ResponseWriter, r *http.R
 			_, _ = w.Write(raw)
 			return
 		}
+		if raw, ok := s.ownerControlAskBytes(token); ok {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(raw)
+			return
+		}
+		if raw, ok := s.ownerConsentAskBytes(token); ok {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(raw)
+			return
+		}
 		// Fall back to an IA-minted Ask (e.g. an add-contact "add me" QR).
 		if raw, mok := getMintedAsk(token); mok {
 			w.Header().Set("Content-Type", "application/json")

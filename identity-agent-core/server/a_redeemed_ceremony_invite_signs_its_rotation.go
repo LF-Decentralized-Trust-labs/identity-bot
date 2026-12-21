@@ -405,14 +405,14 @@ func refuseAsAnotherRotationSigned(w http.ResponseWriter, ev *keri.Event, from a
 func anEarlierRotationMayBeAbandoned() string {
 	return fmt.Sprintf("If that rotation was never finished, its person may confirm on this device that it is abandoned once %s "+
 		"have passed since this device signed it, and while the organisation's witnesses hold no rotation after that event",
-		anEarlierRotationIsAbandonedAfter)
+		anEarlierRotationIsAbandonedAfter.get())
 }
 
 // theEarlierRotationIsTooRecent is the refusal to abandon a rotation still
 // within its bound.
 func theEarlierRotationIsTooRecent() string {
 	return fmt.Sprintf("the rotation this device signed earlier from the same establishment event was signed less than %s ago, "+
-		"so it may still be finished and is not abandoned yet", anEarlierRotationIsAbandonedAfter)
+		"so it may still be finished and is not abandoned yet", anEarlierRotationIsAbandonedAfter.get())
 }
 
 // theRotationWasAbandoned is the refusal of a rotation this device recorded

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"fmt"
 	"net/http"
 	"time"
 )
@@ -103,12 +102,6 @@ func (s *CoreServer) handleWhoThisAgentIs(w http.ResponseWriter, r *http.Request
 func (s *CoreServer) aMachinesGrantStands(aid string) error {
 	s.grantsMu.RLock()
 	defer s.grantsMu.RUnlock()
-	current, had, err := s.controllers().Get(aid)
-	switch {
-	case err != nil:
-		return err
-	case !had:
-		return fmt.Errorf("this machine's grant has been removed")
-	}
-	return s.thisMachinesGrantStands(current)
+	_, err := s.theStandingGrantOf(aid, time.Now().UTC())
+	return err
 }

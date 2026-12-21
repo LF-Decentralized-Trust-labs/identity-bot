@@ -414,6 +414,69 @@ private-use range or inside an implementation.
   `POST /api/controllers` to `agent_origin`; the grant retires the code. Declining does
   nothing.
 
+### `t = 9` · `sign_conversation_control`
+- **Summary:** an Identity Agent asks the owner its key log names (or the owner sealed at
+  provisioning) to close or limit a conversation between its AI agents, signed on the
+  owner's own device (ADR-077, amendment of 2026-12-13).
+- **Who mints:** the Identity Agent itself, signed by its own identity key in force
+  (`signer_oobi` is `agent_oobi`). Only the owner, or a controller the owner granted,
+  can have one made.
+- **Request schema:** `agent`, `agent_oobi`, `statement` (a person's statement complete
+  but for `time` and `fingerprint`), `words?` (a `limit` only), `parties?`, `nonce`,
+  `dt`, `expiry` (at most ten minutes after `dt`), `session_token`, `sig`,
+  `signer_oobi`.
+- **Authentication:** the device answers only an Ask served from the host of
+  `agent_oobi`, which ends in `agent`, and signed by the key `agent`'s verified log puts
+  in force (`signer_oobi` is `agent_oobi`). `statement.agent` is `agent` and
+  `statement.nonce` is `nonce`. `statement.from` is an owner identity this device minted
+  that anchors `agent`, is not given up and has no duplicity known, and
+  `statement.signer` is that identity's key. The kind is `close` or `limit`; `to`,
+  `in_reply_to`, the range and `audience` are empty; `fingerprint` is empty, because the
+  device makes the salt. `parties` is the Identity Agent's own description and is shown
+  as such.
+- **Preview:** "End or change a conversation as its owner", with the Identity Agent, the
+  conversation, what it does and who is in it as the Identity Agent says.
+- **Outcome:** on approval the device makes a fresh salt, sets `fingerprint` (of no words
+  for a `close`, of `words` for a `limit`) and `time`, signs the statement with the
+  owner identity's key, and posts the statement, `salt`, `verkey` and `signature` to
+  `/api/conversation-control/callback`. The Identity Agent takes it once, before
+  `expiry`, if it is the statement asked field for field but its time and fingerprint,
+  the fingerprint is of the words asked under that salt, it was signed within the clock
+  skew by the key it obeys for that owner, and it was never used before. Declining signs
+  nothing and is posted as advice.
+
+### `t = 10` · `owner_consent`
+- **Summary:** an Identity Agent asks the owner its key log names to approve, on the
+  device that holds the owner's key, one owner-only request that somebody acting for the
+  owner (a controller) asked for and may not make itself (ADR-094).
+- **Who mints:** the Identity Agent itself, signed by its own identity key in force
+  (`signer_oobi` is `agent_oobi`). Only the owner, or a controller the owner authorised,
+  can have one made, and only for a route an add-on registered as an act; no route
+  closed to a controller at any score (ADR-050) can be registered.
+- **Request schema:** `agent`, `agent_oobi`, `signer_oobi`, `nonce`, `dt`, `expiry`
+  (seven days after `dt`), `session_token`, `to` (the one owner asked), `params`
+  (`act`, `request` {`method`, `path`, `body_b64`, `body_digest`}, `precondition`
+  {`state` or `none`}, `shown` (1 to 8 lines), `asked_by` {`kind`, `label?`, `aid?`},
+  `key_state`), `sig`.
+- **Authentication:** the device answers only an Ask served from the host of
+  `agent_oobi`, which is `<base>/public/oobi/<agent>`, and signed by the key `agent`'s
+  verified log puts in force. `agent` is an Identity Agent this device founded and
+  recorded with a standing; the owner identity recorded for it is one this device
+  minted, is not given up, has no duplicity known, anchors `agent`, and is in `to`. The
+  path matches `act` segment by segment and the body is the one digested.
+- **Preview:** "Approve for “{the device's own name for the organisation}”", the `shown`
+  lines word for word, who asked, and when the request ends.
+- **Outcome:** on approval the device signs the `IA-CONSENT-V1` string (target, method,
+  path, timestamp, body digest, and the digest of the exact Ask bytes;
+  `identity-agent-core/contracts/owner-consent/`) with the owner identity's key and posts
+  `nonce`, `owner_aid`, `timestamp` and `signature` to `/api/owner-consents/callback`.
+  The Identity Agent checks it against the key its log names for that owner, the request
+  it kept (which must still route to the act), its newest key state and the act's
+  precondition, then runs the request it
+  froze once through its own gate, as the owner's, and answers with the handler's
+  result. Declining is the owner's own signed request to
+  `POST /api/owner-consents/{id}/decline`.
+
 ---
 
 ## 11. What is open vs. proprietary (for implementers)

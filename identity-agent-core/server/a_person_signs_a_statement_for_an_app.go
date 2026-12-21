@@ -36,7 +36,6 @@ import (
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/boundedread"
 	"identity-agent-core/internal/jsonreply"
-	"identity-agent-core/login"
 	"identity-agent-core/statements"
 )
 
@@ -139,11 +138,7 @@ func (s *CoreServer) mintStatementAsk(found *asset.Asset, audience, statement, t
 		ask["title"] = title
 	}
 	unsigned, _ := json.Marshal(ask)
-	sig, err := login.SignAsk(unsigned, seed)
-	if err != nil {
-		return StatementAsk{}, fmt.Errorf("sign failed: %w", err)
-	}
-	signed, err := injectSig(unsigned, sig)
+	signed, err := signAsk(unsigned, seed)
 	if err != nil {
 		return StatementAsk{}, fmt.Errorf("sign failed: %w", err)
 	}

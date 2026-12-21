@@ -186,6 +186,7 @@ type FreshnessInfo struct {
 	NextDueAt      string `json:"next_due_at,omitempty"`
 	CadenceHours   int    `json:"cadence_hours,omitempty"`
 	Message        string `json:"message,omitempty"`
+	LastFailure    string `json:"last_failure,omitempty"`
 }
 
 // CurrencyInfo reports version currency (warn-only).
@@ -479,6 +480,7 @@ func freshnessFromState(f secureenclave.FreshnessAxis) *FreshnessInfo {
 		NextDueAt:      f.NextDueAt,
 		CadenceHours:   f.CadenceHours,
 		Message:        f.Message,
+		LastFailure:    f.LastFailure,
 	}
 }
 

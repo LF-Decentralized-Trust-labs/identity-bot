@@ -10,6 +10,7 @@ import (
 
 	keri "github.com/grapeid/keri-go"
 
+	"identity-agent-core/drivers"
 	"identity-agent-core/store"
 )
 
@@ -59,9 +60,7 @@ func TestAnOwnersDeviceSignsOneRotationAcrossInvitations(t *testing.T) {
 // place from the same establishment event does not stop the restore's.
 func TestARestoresRotationIsNotSignedWhereTheDeviceSignedAnotherFromTheSameEvent(t *testing.T) {
 	w := aCheckOfABackup(t)
-	prev := restoreReceiptsWait
-	restoreReceiptsWait = 500 * time.Millisecond
-	t.Cleanup(func() { restoreReceiptsWait = prev })
+	setFor(t, restoreReceiptsWait, 500*time.Millisecond)
 	id := w.aRestoreAwaitingItsOwner(t)
 	held, err := keri.ParseEvent(w.heldRotation(t, id))
 	if err != nil {
@@ -200,7 +199,7 @@ func theSameChangeStraightAfterTheEstablishmentEvent(t *testing.T, o *anOrganisa
 	}
 	var seals []json.RawMessage
 	for _, owner := range change.owners {
-		seal, err := ownerAnchorSeal(owner)
+		seal, err := drivers.OwnerSeal(owner)
 		if err != nil {
 			t.Fatal(err)
 		}

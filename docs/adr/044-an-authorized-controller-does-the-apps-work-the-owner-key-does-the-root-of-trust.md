@@ -4,6 +4,8 @@
 **Date:** 2026-10-18
 **Amended by:** ADR-050 (One check for a controller's actions and an AI agent's capability calls, 2026-10-26), ADR-061 (Every key event is signed before it is added, 2026-10-31)
 **Amended:** 2026-11-08 — A delegated identity is approved by the device that holds the key, and events written without it after the upgrade may be discarded where no witness can have seen them; an event marked unsigned at the upgrade is never discarded, only signed in place (see the two paragraphs before "What a Controller Grant shows")
+**Amended:** 2026-12-11 — A machine whose Controller Grant no longer stands is refused at the gate on every route, not only where a credential is issued, and the limits of that check are stated (see "A grant that no longer stands is refused at the gate")
+**Amended:** 2026-12-13 — A machine is admitted only once the key log kept here holds what the identity's witnesses hold (see the paragraph before "Consequences")
 **Relates to:** ADR-042 (How an agent is reached, and who may manage it), ADR-038 (Who claims a machine is not who owns what it founds), ADR-027 (Hardware-gated signing-key custody)
 
 ## Context
@@ -95,7 +97,9 @@ written into the key log here. Re-granting a machine, or settling which signer i
 as, issues a new credential and withdraws the old one first; if the old one cannot be
 withdrawn nothing changes, so a machine never has two grants in force. Removing the
 machine revokes its credential; the machine stops at once even when that revocation cannot
-be written. **Upgrading.** Machines paired, and AI agents provisioned, before machines and AI agents
+be written.
+
+**Upgrading.** Machines paired, and AI agents provisioned, before machines and AI agents
 were given grants have none, and are never given one from what is on disk: not at start,
 not on a timer, not by asking. Every attempt to do that automatically turned a write to a
 file into a grant the identity signed. Each waits for the owner's approval, given the
@@ -217,6 +221,101 @@ as authorised and as whom, in a log anybody can check. It is issued on the word 
 device that paired the machine, so an Identity Agent whose operator controls it could issue
 one to a key of its own. What cannot be made up afterwards is the machine's own signature
 over each request, which every credential issued on it carries (ADR-045).
+
+*Amended 2026-12-11.* **A grant that no longer stands is refused at the gate.** The row
+for a machine is a file; its Controller Grant is what the identity signed. So the gate
+holds every request a machine signs, on every route, to its grant as well as its row, and
+refuses the machine where this Identity Agent's own store shows the grant no longer
+stands: the credential is not on record, is marked withdrawn, or its kept transaction log
+ends in a revocation; the row no longer says what the credential grants (machine, key,
+label, grade, signer, expiry); a grant that waited for the device holding the key was
+refused there or expired; or the machine was granted before and its row no longer names
+a grant. A grant waiting for that device, including one kept behind another interaction
+(every re-grant while the key is elsewhere waits behind the withdrawal of the grant it
+replaces), is still waiting, and is not refused. Where the credentials cannot be read the
+machine is refused. Whatever issues a credential or speaks for a person reads the
+machine's row again, checks its expiry again, and holds it to the full check: that the
+grant can be shown to stand, its kept log validated against the issuer's key log.
+
+The gate does not run that full check on every request, because validating the issuer's
+key log is too costly to do for each one. That leaves a stated limit. Two kinds of machine
+are admitted by the gate without a grant that can be shown to stand: those paired before
+machines were given grants, and those whose grant was issued before transaction logs were
+kept, so its log cannot be shown. Both may use the routes that issue nothing, are refused
+wherever a credential is issued or a person is spoken for, and are told
+`your_grant_stands: false` with the reason. The fix is to list both among the grants
+awaiting the owner's approval, with that reason, so the owner grants them again the
+ordinary way, and then, after a cut-over owners are told about, to refuse both at the
+gate until they are granted again.
+
+*Amended 2026-12-13.* **A machine is admitted only on the key log the identity's witnesses
+hold.** The revocation of a machine's Controller Grant is an event in the identity's
+registry, anchored by an interaction in its key log, which its witnesses receipt. That is
+the record that the machine was removed. The file of machines and this Identity Agent's own
+record of the credential are copies of that answer on its disk, and a disk can hold an
+earlier state than the key log has reached, as when a snapshot of it is put back. So,
+before a machine's request is admitted:
+
+- The key log kept here must hold everything the identity's witnesses hold of it. Once
+  after each start, on the first request a machine proves it signed, the Identity Agent
+  reads what its witnesses hold beyond its own log, as a restore reads it (ADR-061 sections
+  9 and 10). Interactions beyond are verified after the log kept here and taken up as an
+  interaction signed on another device is: appended at the next place, as published and
+  signed.
+- Taking up an interaction without what it anchors, here or from the device that holds the
+  key, records every credential on record that it anchors a later event of than its
+  issuance as revoked, and removes from the file a machine whose grant that was, and the
+  machine a revoked Controller Grant names where its row still waits for a grant. That
+  includes a machine granted again since (which revokes its earlier grant): it acts again
+  once the owner grants it.
+- Until the log kept here has been found level after a start, a revocation taken up of a
+  credential there is no record of removes every machine whose row names no grant: it may
+  be the grant of any of them, given and taken away since, and nothing here says which.
+  The owner grants the others again.
+- Once the log is level its seals are gone over, so a revocation of a credential on record
+  that was kept without being recorded is recorded too, and the machine whose row names it
+  is refused.
+- The same is recorded wherever else an event signed outside this Identity Agent is added
+  to the log kept here without what it anchors, before it is added: by the owner's commit
+  of an event, by a restore, by taking up a log rotated elsewhere (ADR-016), and by a
+  machine its owners list again (ADR-087). What goes over the log later only marks
+  credentials it has a record of. Only a credential the identity itself issued is
+  revoked by its log.
+- A witness is asked where this Identity Agent sends it key events: at the address the
+  registry of witness operators gives, or, for a contact the owner vouches for that is a
+  witness, at the contact's. Where two contacts name one witness key both are asked,
+  and the answer taken is the one whose log verifies, is the log the notice signed by
+  that key states, and goes furthest. Every one of them is waited for, so an address that does
+  not answer can hold the reading to its deadline, 20 seconds.
+- No machine is admitted where the witnesses cannot be read or too few answer, where what
+  they hold conflicts with the log kept here, where an event signed on the device that
+  holds the key cannot be taken up, or where the witnesses hold an establishment event
+  the log kept here does not. The machine is told which, and the witnesses are asked again
+  after 30 seconds. A log behind a rotation is put right by a restore; a machine its
+  owners have replaced stays so.
+- What an admitted machine's request may authorise is the check already made of every
+  request (ADR-050): its Controller Grant must be in force in the registry kept here,
+  which the steps above have brought up to date. A row put back in the file after its
+  grant was revoked authorises nothing.
+
+A request refused for any of this is spent, and is not admitted when it is sent again. A
+witness whose served log stops short of the newest event it signed that it holds is counted
+as not having answered.
+
+A request nobody has proved they signed does not cause the witnesses to be asked and is
+told nothing of the result.
+
+Limits. This rule is about admitting machines, and holds for what the key log anchors and
+the witnesses hold.
+
+| Limit | Kind | Does it stop this change doing its job? | Fix | Task |
+|---|---|---|---|---|
+| A revocation the witnesses have not yet receipted is not known to an earlier copy of the disk. | Not built yet | Partly: only until the witnesses hold it. | Tell the owner when the removal has been receipted, and until then that it has not. | tracked |
+| The revocation event is not fetched with the interaction that anchors it, so the credential is recorded as revoked here but its transaction log here stops at its issuance, and it is listed among the anchors not held. | Not built yet | No: the machine is refused on the record. | Read the event from the witnesses, which hold it. | tracked |
+| An interaction is taken up with one signature, that of the key this Identity Agent's record names: one published with more is kept with that one, and one whose first signature is another key's is not taken up. | Not built yet | No: where it is not taken up, no machine is admitted. | Take up every published signature. | tracked |
+| A machine that waits for its grant, or was listed before machines were given grants, can be removed though its owner did not remove it, where the witnesses hold a revocation of a grant there is no record of here. | Accepted by design | No: it only takes access away, and the owner grants it again. | none, because nothing here says whose grant it was | none needed |
+| An identity that names no witnesses has no record of its key log outside its own machine, so nothing here applies to it. | Accepted by design | No: witnesses are what give a key log a second holder. | none, because there is nothing to compare with | none needed |
+| An Identity Agent that starts where it cannot reach its witnesses admits no machine until it can. | Accepted by design | No: the other answer is to admit on a log that may be out of date. | none, because waiting is the safe answer | none needed |
 
 ## Consequences
 

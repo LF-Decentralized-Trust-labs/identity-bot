@@ -73,7 +73,20 @@ type (
 	LogSignerRecord = coretypes.LogSignerRecord
 	// KeySigner signs with one key the core holds, which stays in the core.
 	KeySigner = coretypes.KeySigner
+	// OwnerConsentAct is what an add-on registers for a route it mounted so
+	// the owner can be asked to approve a request to it on their own device
+	// (Host.RegisterOwnerConsentAct).
+	OwnerConsentAct = server.OwnerConsentAct
+	// FrozenRequest is the request the owner is asked to approve, exactly as
+	// it will run.
+	FrozenRequest = server.FrozenRequest
 )
+
+// QuotedLabel is a name somebody chose as an owner is shown it in an act's
+// wording: in quotes, on one line, without the characters that are not shown
+// as themselves (zero-width and other format characters), cut to 40
+// characters.
+func QuotedLabel(name string) string { return server.QuotedLabel(name) }
 
 // ErrKeysUnavailable is a key the core holds and cannot read right now: the
 // Identity Agent's fault, not the caller's. MessagingKeysOf, PackSignedAs and
@@ -105,6 +118,11 @@ type Host interface {
 
 	AnchorRecord() (bool, error)
 	AssetHandler() *asset.Handler
+	// AuthorityOf is who authorised r. For a machine's request it holds the
+	// machine's grant against being withdrawn or replaced until the returned
+	// func is called, so call it as soon as what rests on the grant is done,
+	// and do not ask the host to grant, withdraw or bind a machine (BindSigner)
+	// before it is called: those wait for the hold, and would wait forever.
 	AuthorityOf(r *http.Request) (Authority, func(), error)
 	AwaitingFor(holder string, pending bool) string
 	BindSigner(aid string, signer string) (server.ControllerGrant, error)
@@ -189,6 +207,11 @@ type Host interface {
 	BrowserKeySignInResult(siteAID, session, collector string) (server.BrowserKeySignInResult, error)
 	GrantController(g server.ControllerGrant, now time.Time, by Authority) (server.ControllerGrant, error)
 	GrantsHeldBy(agentAID string, usableOnly bool) []store.CredentialRecord
+	// GrantsHeldByEach is GrantsHeldBy for many identifiers from one read of
+	// the credential store, by identifier; one that holds none is absent. An
+	// error says the credential store could not be read: then nothing is known
+	// about any of them, which is not the same as each holding none.
+	GrantsHeldByEach(agentAIDs []string, usableOnly bool) (map[string][]store.CredentialRecord, error)
 	HoldTheRecord() (string, bool, bool, func(), error)
 	InBackground(fn func(ctx context.Context))
 	InitAssetHandler() error
@@ -251,8 +274,23 @@ type Host interface {
 	NoteRecorded()
 	OwnAgentAtArrival(aid string, did *didcomm.DID) (string, error)
 	OwnerAuthority() (*server.OwnerAuthority, error)
+	// OwnerControlAskResultFor says how an Ask StartOwnerControlAsk made
+	// stands, and hands the owner's checked statement over once, to the holder
+	// of the collector secret (ADR-077, amendment of 2026-12-13).
+	OwnerControlAskResultFor(session, collector string) (server.OwnerControlAskResult, error)
 	PartyConversation(convID string, party string) string
 	PersonStillStands(p Signer) bool
+	// RegisterOwnerConsentAct lets the owner be asked, on the device that
+	// holds their key, to approve a request to the route pattern names
+	// ("METHOD /api/full/{pattern}", as the gate keys routes) that a
+	// controller may not make itself. Call it once, from Prepare. Refused for
+	// a route closed to a controller at any score, an act with no wording or
+	// no state, and a pattern registered twice.
+	RegisterOwnerConsentAct(pattern string, act OwnerConsentAct) error
+	// TheOwnerConsentedTo says whether r runs on the owner's approval given
+	// that way, and gives the approved Ask's identifier to record with what
+	// the handler does.
+	TheOwnerConsentedTo(r *http.Request) (askDigest string, ok bool)
 	ProvedSender(n store.Notification) (*didcomm.JWM, string, error)
 	RecordDeliveryOnce(cc permission.CallerContext, messageID string, host string)
 	RequireOwner(w http.ResponseWriter, r *http.Request) bool
@@ -261,6 +299,12 @@ type Host interface {
 	// SignerForAsset signs as the asset held here whose identifier is aid,
 	// such as an AI agent. The key stays in the core.
 	SignerForAsset(aid string) (KeySigner, error)
+	// StartOwnerControlAsk asks the owner this Identity Agent's key log names
+	// to close or limit a conversation on their own device (Ask action 9).
+	// owner names which owner where the log names more than one, and may be
+	// empty where it names one. r must be the owner's request or a
+	// controller's: no one else may have the owner asked.
+	StartOwnerControlAsk(r *http.Request, owner, conversation, kind, words, parties string) (server.OwnerControlAsk, error)
 	// LogSigner signs as the identity that signs the governance log, and
 	// gives the public half of its next key and its record. The key stays
 	// in the core.

@@ -8,7 +8,7 @@ Amendment 6, gives the rules and why; this page is the format, so another
 implementation can build these events and check them.
 
 Worked examples: `../../server/owners-rotation-vectors.json`, rebuilt byte for
-byte from published seeds by `go test ./server`
+byte from published seeds by `go test -timeout 20m ./server`
 (`TestTheOwnersRotationVectorsHold`, which also has keripy 1.3.6 judge every
 case where it is installed), and checked independently by
 `../check_owners_rotation_vectors.py`, which needs the `blake3` module.

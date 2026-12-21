@@ -28,7 +28,7 @@ func withLog(t *testing.T, s *CoreServer) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.DataStore = ds
+	replaceStore(t, s, ds)
 	s.logForTest(t, s.DataDir)
 	s.vaultForTest(s.DataDir)
 }
@@ -373,7 +373,7 @@ func TestARotationNeitherBreaksAnOldMessageNorLetsTheRetiredKeyVouch(t *testing.
 	if err := store.RecordAFixtureIdentity(rebuilt, store.IdentityState{AID: m.receiver.thisIdentityAgentsIdentifier(), PublicKey: "DPUB"}); err != nil {
 		t.Fatal(err)
 	}
-	m.receiver.DataStore = rebuilt
+	replaceStore(t, m.receiver, rebuilt)
 	if held, _ := rebuilt.GetContactKEL(m.senderAID); held != nil {
 		t.Fatalf("the rebuilt store should hold no log for the sender: %+v", held)
 	}

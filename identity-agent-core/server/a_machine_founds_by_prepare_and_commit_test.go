@@ -726,7 +726,11 @@ func TestAKeptFoundingThatCouldNotBeCheckedIsKeptAndCheckedAgain(t *testing.T) {
 	owner := adoptingOwner(t)
 	c := claimFor(t, owner, m, code, false)
 	_, got, _ := c.prepare(t, m)
-	t.Cleanup(func() { foundingUnchecked = "" })
+	t.Cleanup(func() {
+		foundingMu.Lock()
+		foundingUnchecked = ""
+		foundingMu.Unlock()
+	})
 
 	m.restart(t)
 	engine := m.KeriDriver
@@ -744,8 +748,9 @@ func TestAKeptFoundingThatCouldNotBeCheckedIsKeptAndCheckedAgain(t *testing.T) {
 	}
 	foundingMu.Lock()
 	m.takeUpTheKeptExchange()
+	unchecked := foundingUnchecked
 	foundingMu.Unlock()
-	if foundingUnchecked != "" {
+	if unchecked != "" {
 		t.Fatal("the founding was not checked again once it could be")
 	}
 	if status, body := post(t, m, "/api/pairing/complete", mustJSON(t, commitFoundingRequest{
@@ -822,7 +827,7 @@ func TestTheScreenReleasesAScannerWithNoFoundingUnderWay(t *testing.T) {
 	cancelHere := func(m *foundingMachine, local bool) int {
 		req := httptest.NewRequest(http.MethodPost, "/api/pairing/cancel-on-this-computer", nil)
 		if local {
-			req.RemoteAddr = "127.0.0.1:5050"
+			req.RemoteAddr = "127.0.0.1:54321"
 			req.Header.Set(LocalOwnerSecretHeader, testOwnerSecret)
 		} else {
 			req.RemoteAddr = "203.0.113.9:4444"

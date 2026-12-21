@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"identity-agent-core/asset"
+	"identity-agent-core/drivers"
 	"identity-agent-core/endpoint"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
@@ -416,7 +417,7 @@ func TestAnOwnerIsNamedInTheVeryLogThatIsActedOn(t *testing.T) {
 // owner.
 func aFoundingNaming(t *testing.T, owner string) *keri.Event {
 	t.Helper()
-	seal, err := ownerAnchorSeal(owner)
+	seal, err := drivers.OwnerSeal(owner)
 	if err != nil {
 		t.Fatal(err)
 	}

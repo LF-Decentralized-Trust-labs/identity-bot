@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:agent_client/config/agent_config.dart';
 import 'package:agent_client/crypto/bip39.dart';
 import 'package:agent_client/services/key_math.dart';
 import 'package:agent_client/services/root_seed_handoff.dart';
@@ -47,7 +48,7 @@ void main() {
       });
       final km = _NoKeyMath();
       final makes =
-          TheKeyEventsThisDeviceMakes(client, 'http://127.0.0.1:5050', km);
+          TheKeyEventsThisDeviceMakes(client, 'http://127.0.0.1:${AgentConfig.desktopPort}', km);
       await expectLater(makes.found(Uint8List.fromList(seed)),
           throwsA(isA<RootSeedNotEstablished>()));
       expect(asked, ['/api/keystore/root-seed'],

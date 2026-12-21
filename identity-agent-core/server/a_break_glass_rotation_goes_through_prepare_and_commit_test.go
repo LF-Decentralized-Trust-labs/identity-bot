@@ -113,7 +113,7 @@ func aRootToBreakGlassWith(t *testing.T, opt breakGlassSetup) *brokenGlass {
 	t.Helper()
 	breakGlassOn(t)
 	s := appHeldCore(t)
-	s.DataStore = movesTheIdentityRecordAsOnlyATestDoes{s.DataStore}
+	replaceStore(t, s, movesTheIdentityRecordAsOnlyATestDoes{s.DataStore})
 	if opt.core != nil {
 		opt.core(s)
 	}
@@ -173,7 +173,7 @@ func (b *brokenGlass) rotate(t *testing.T) (int, map[string]any) {
 // identity this Identity Agent holds stays the old root.
 func TestTheNewRootBesideAnOldOneCannotTakeTheIdentityRecord(t *testing.T) {
 	b := aRootToBreakGlassOn(t)
-	b.s.DataStore = b.s.DataStore.(movesTheIdentityRecordAsOnlyATestDoes).Store
+	replaceStore(t, b.s, b.s.DataStore.(movesTheIdentityRecordAsOnlyATestDoes).Store)
 	code, out := b.rotate(t)
 	if code == http.StatusOK {
 		t.Fatalf("the new root took the identity record: %v", out)

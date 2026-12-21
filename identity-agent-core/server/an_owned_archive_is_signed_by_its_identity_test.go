@@ -92,7 +92,7 @@ func TestAnOwnedMachineSignsItsArchivesAsItsIdentity(t *testing.T) {
 		t.Fatalf("the archive made after the rotation names place %s, want 1", after.KelSN)
 	}
 
-	restored := aFreshMachineKeepingThePool(t)
+	restored := aFreshMachine(t)
 	aRestoreByApproval(t, machine, m, owner, ownerSeed, second, restored).restoredByItsOwner(t)
 	if got := restored.thisIdentityAgentsIdentifier(); got != aid {
 		t.Fatalf("restored as %q, want %q", got, aid)

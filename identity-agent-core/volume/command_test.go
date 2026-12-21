@@ -19,7 +19,7 @@ import "testing"
 // without also answering "and what does that command do".
 
 func TestTheVolumeCommandsAreRecognised(t *testing.T) {
-	for _, name := range []string{"seal-volume", "add-owner-recovery"} {
+	for _, name := range []string{"seal-volume", "add-owner-recovery", "grow-volume"} {
 		if Command([]string{name}) == nil {
 			t.Errorf("%q does not route, so a binary embedding this core would start a "+
 				"server where a volume command was intended", name)

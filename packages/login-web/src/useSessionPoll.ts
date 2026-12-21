@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { readPageSession, type PageSessionRead } from "./pageSession.js";
 
 export type PollState =
@@ -33,46 +33,63 @@ export function useSessionPoll(
   const [lastRefusal, setLastRefusal] = useState<string | undefined>();
   const [reason, setReason] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
-  const timer = useRef<ReturnType<typeof setInterval>>();
-
-  const poll = useCallback(async () => {
-    if (!sessionToken) return;
-    try {
-      const data = await readPageSession({ sessionEndpoint, sessionToken, collectorSecret, fetchFn });
-      const s = data.state;
-      setLastRefusal(data.lastRefusal);
-      setReason(data.reason);
-      if (s === "verified") {
-        setState("verified");
-        setResult(data);
-        if (data.appSessionToken) setAppSessionToken(data.appSessionToken);
-        if (timer.current) clearInterval(timer.current);
-      } else if (s === "declined") {
-        setState("declined");
-        if (timer.current) clearInterval(timer.current);
-      } else if (s === "expired") {
-        setState("expired");
-        if (timer.current) clearInterval(timer.current);
-      } else if (s === "connected" || s === "scanned") {
-        setState("awaiting_approval");
-      } else {
-        setState("connecting");
-      }
-    } catch (e) {
-      setState("error");
-      setError((e as Error).message);
-    }
-  }, [sessionEndpoint, sessionToken, collectorSecret, fetchFn]);
-
+  // Read at each poll rather than restarting it: a page that passes a new fetch on
+  // every render must not start the sign-in's reads over.
+  const latest = useRef({ collectorSecret, fetchFn });
+  latest.current = { collectorSecret, fetchFn };
+  // The sign-in that has settled. It is not read again, so a read the Identity
+  // Agent no longer answers cannot turn its outcome into an error.
+  const settled = useRef<string | null>(null);
   useEffect(() => {
-    if (!sessionToken) return;
+    if (!sessionToken || settled.current === sessionToken) return;
+    // One read at a time: the next starts only after the last has answered, an
+    // interval after the last one started (at once if it took longer), so a slow
+    // read never has another started beside it and a quick network keeps its pace.
+    // Nothing is read or set once the sign-in has settled or the page has moved on.
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      const started = Date.now();
+      try {
+        const { collectorSecret, fetchFn } = latest.current;
+        const data = await readPageSession({ sessionEndpoint, sessionToken, collectorSecret, fetchFn });
+        const s = data.state;
+        // Recorded even when these reads were stopped, so reads started in their
+        // place do not ask after a sign-in that has already settled.
+        if (s === "verified" || s === "declined" || s === "expired") settled.current = sessionToken;
+        if (stopped) return;
+        setLastRefusal(data.lastRefusal);
+        setReason(data.reason);
+        if (s === "verified") {
+          setState("verified");
+          setResult(data);
+          if (data.appSessionToken) setAppSessionToken(data.appSessionToken);
+          return;
+        } else if (s === "declined") {
+          setState("declined");
+          return;
+        } else if (s === "expired") {
+          setState("expired");
+          return;
+        } else if (s === "connected" || s === "scanned") {
+          setState("awaiting_approval");
+        } else {
+          setState("connecting");
+        }
+      } catch (e) {
+        if (stopped) return;
+        setState("error");
+        setError((e as Error).message);
+      }
+      if (!stopped) timer = setTimeout(poll, Math.max(0, intervalMs - (Date.now() - started)));
+    };
     setState("connecting");
     poll();
-    timer.current = setInterval(poll, intervalMs);
     return () => {
-      if (timer.current) clearInterval(timer.current);
+      stopped = true;
+      if (timer) clearTimeout(timer);
     };
-  }, [sessionToken, poll, intervalMs]);
+  }, [sessionEndpoint, sessionToken, intervalMs]);
 
   return { state, appSessionToken, result, error, lastRefusal, reason };
 }

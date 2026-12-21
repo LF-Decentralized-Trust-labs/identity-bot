@@ -200,7 +200,7 @@ func TestAPairedComputerRefusesARootSeed(t *testing.T) {
 
 	body := []byte(`{"seed_b64":"` + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{3}, 64)) + `"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/keystore/root-seed", bytes.NewReader(body))
-	req.RemoteAddr = "127.0.0.1:5050"
+	req.RemoteAddr = "127.0.0.1:54321"
 	req.Header.Set(LocalOwnerSecretHeader, testOwnerSecret)
 	rec := httptest.NewRecorder()
 	s.handleSetRootSeed(rec, req)
@@ -227,7 +227,7 @@ func TestAComputerThatIsTheIdentityStillTakesItsOwnSeed(t *testing.T) {
 
 	body := []byte(`{"seed_b64":"` + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{4}, 64)) + `"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/keystore/root-seed", bytes.NewReader(body))
-	req.RemoteAddr = "127.0.0.1:5050"
+	req.RemoteAddr = "127.0.0.1:54321"
 	req.Header.Set(LocalOwnerSecretHeader, testOwnerSecret)
 	rec := httptest.NewRecorder()
 	s.handleSetRootSeed(rec, req)

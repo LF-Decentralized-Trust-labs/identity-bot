@@ -6,7 +6,8 @@
 **Amended:** 2026-12-03 — an owner holds a key of its own (see Amendment 2)
 **Amended:** 2026-12-06 — an invite to found an organisation that has no identity yet is redeemed as the identity its black box is issued to (see Amendment 3)
 **Amended:** 2026-12-07 — an owner key is made for the owner identity the organisation's log names, at the claim for a founding and at the redeem for a ceremony, and an owner agrees and signs as that owner identity (see Amendment 5)
-**Amended:** 2026-12-13 — an invite is signed by the organisation it names, and an agreement to own names its invite (see Amendment 6)
+**Amended:** 2026-12-15 — ownership and employment are separate: an owner change issues and revokes no employee credential (see Amendment 6)
+**Amended:** 2026-12-21 — an invite is signed by the organisation it names, and an agreement to own names its invite (see Amendment 7)
 
 > **Read ADR-032 first.** This ADR is right that an organisation must answer to
 > people, and its account of why an unowned organisation is a defect still
@@ -428,7 +429,54 @@ names (ADR-087 Amendment 6, rule 6).
 - *An invite minted after the organisation has an identity is redeemed as the person's identifier
   with the organisation:* closed. It is redeemed as the owner identity above.
 
-## Amendment 6 (2026-12-13): an invite is signed by the organisation it names
+## Amendment 6 (2026-12-15): ownership and employment are separate
+
+**Status:** Accepted. **Amends:** the Decision's consequence "Employees are credentials, not
+delegations".
+**Relates to:** ADR-032 (an identity can name who owns it, and what the owners must sign),
+ADR-045 Amendment 4 (the Employee Authorization schema), ADR-050 (a controller approves an
+employee).
+
+### What changes
+
+The Decision says employees are credentials the operating identity issues, and that owners are
+needed only for what changes the organisation itself. It did not say how the two relate. This
+amendment does:
+
+- **Being an owner of an organisation does not make a person its employee, and being its
+  employee does not make them an owner.** One person may be either, both or neither. An owner is
+  named in the organisation's key log (ADR-032); an employee holds an Employee Authorization the
+  organisation issued. Neither is evidence of the other.
+- **An owner change issues no Employee Authorization and revokes none.** Adding, removing or
+  rotating owners is an owner action (ADR-032, "What the owners must sign"); issuing and revoking
+  an employee's credential is not. A person brought in as an owner who is also to be an employee
+  is made one by the ordinary path, and an owner who is removed keeps any Employee Authorization
+  they hold until it is revoked on its own.
+- **An appointment of an employee signed by an owner is checked against the key that owner had
+  in force when it was signed, and stays valid after that owner is removed.** Removing an owner
+  ends what they may sign from then on; it does not undo what they signed while they were one.
+  A verifier reading an appointment later checks that its signer was an owner, and the key it
+  used was that owner's key in force, at the time of signing, never against the current owner
+  list.
+
+Which people an organisation makes employees, and whether its owners are among them, is the
+organisation's choice. The protocol sets no rule about it, and no verifier relies on one.
+
+### Limits
+
+- **Owners and employees are kept on one roster.** The redeem of an owner's invite, at a founding
+  or a ceremony, writes the person onto the organisation's employee roster as an active entry
+  marked as a signer. So a membership source that admits active roster entries admits an owner
+  as it would an employee, and an owner removed by a ceremony stays an active entry. No Employee
+  Authorization is issued for them. Known fix, not built: owners are kept apart from the employee roster, and a
+  membership source that admits employees reads only employees.
+- **No appointment is signed by an owner yet.** An employee is approved by a controller of the
+  organisation's Identity Agent (ADR-050), and the Employee Authorization names no appointment
+  and no owner. So a verifier cannot tell which owner, if any, appointed an employee, and the
+  rule above has nothing to check until owners sign appointments. Known fix, not built: an
+  appointment an owner signs, given with or named by the credential it authorises.
+
+## Amendment 7 (2026-12-21): an invite is signed by the organisation it names
 
 **Status:** Accepted. **Amends:** the `sign_org` vouch of the Decision and of Amendment 5, and how
 an invite to be employed (`add_employee`) or to own (`sign_org`) is authenticated.

@@ -87,7 +87,7 @@ func TestAMachineURLIsAnOriginAndAPath(t *testing.T) {
 	for s, want := range map[string]bool{
 		"https://box.example":                true,
 		"https://box.example:8443/a7Qm2xVb":  true,
-		"http://127.0.0.1:5050/a/b-c_d.e~f":  true,
+		"http://127.0.0.1:8080/a/b-c_d.e~f":  true,
 		"https://box.example/":               false,
 		"https://box.example/a/":             false,
 		"https://box.example/a?x=1":          false,
@@ -180,7 +180,8 @@ func TestARestoredMachineProvesItsKeysAtItsOriginBeforeItSaysLive(t *testing.T) 
 	srv := httptest.NewServer(shared)
 	t.Cleanup(srv.Close)
 	watch := &whatLiveFound{Store: w.fresh.DataStore, s: w.fresh, origin: srv.URL}
-	w.fresh.DataStore = watch
+	endWhatNewStarted(t, w.fresh)
+	replaceStore(t, w.fresh, watch)
 
 	if code, out := callRestore(t, w.fresh.buildRouter(), httptest.NewRequest("POST", "/api/provisioning/expect",
 		strings.NewReader(jsonOf(map[string]string{"claim_token": "tok-check", "owner_aid": w.ownerAID,

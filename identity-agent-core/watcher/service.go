@@ -25,6 +25,12 @@ type Service struct {
 	// contact, so two checks of rival logs cannot each judge against the same
 	// kept log and leave whichever finished last as the record.
 	l1 sync.Mutex
+	// keeping is held while an alert on two events at one place is looked
+	// for among the alerts kept and, where there is none, written
+	// (keepAlertOnTwoEvents): by a check of a presented log (VerifyKel) and by
+	// whoever was shown the two events by a witness (RecordProvenFork,
+	// RecordProvenRecovery) alike.
+	keeping sync.Mutex
 	// PeerAllowed gates which peers this agent will cross-check with. See
 	// peer_boundary.go.
 	PeerAllowed PeerAllowed
@@ -612,12 +618,39 @@ func (s *Service) recordDuplicityContext(ctx context.Context, aid string, seq in
 	if l2 != nil && l2.Digest != nil && *l2.Digest != ourDigest {
 		their = *l2.Digest
 	}
-	// The write can lose to another writer of this one store, such as the
-	// check of the other rival log. This check is refused either way, but the
-	// open alert is what holds the identifier at its next check, so the alert
-	// must not be lost with the write. Every attempt first reads whether an
-	// alert about this fork is already open; a write that loses the race is
-	// found by the next attempt's read.
+	alert, _, err := s.keepAlertOnTwoEvents(ctx, AlertKindDuplicity, aid, seq, ourDigest, their, sourceURL, evidence)
+	if err != nil {
+		return 0, nil, err
+	}
+	return alert.ID, alert, nil
+}
+
+// keepAlertOnTwoEvents is the one way an alert on two events at one place of
+// a key log is kept: a duplicity, whoever proved it (a check of a presented
+// log, or a witness that handed over the second event), and a recovery
+// rotation a witness holds. One caller at a time looks for the alert already
+// kept and writes one where there is none, so however many are shown the same
+// pair at once, by whichever route, one alert is kept, and exactly one of them
+// is told it is new. It returns the alert that stands for the pair, as stored,
+// and whether this call wrote it.
+//
+// An open duplicity alert stands for its fork until it is resolved
+// (openAlertForFork). A recovery alert stands for its rotation for good,
+// resolved or not: the person was told once, and is not told again.
+func (s *Service) keepAlertOnTwoEvents(ctx context.Context, kind, aid string, seq int, ourDigest, their, sourceURL, evidence string) (*DuplicityAlert, bool, error) {
+	s.keeping.Lock()
+	defer s.keeping.Unlock()
+	kept := func() *DuplicityAlert {
+		if kind == AlertKindRecovery {
+			return s.recoveryAlert(aid, seq, ourDigest, their)
+		}
+		return s.openAlertForFork(aid, seq, ourDigest, their)
+	}
+	// The write can lose to another writer of this one store. This check is
+	// refused either way, but the open alert is what holds the identifier at
+	// its next check, so the alert must not be lost with the write. Every
+	// attempt first reads whether an alert about this pair is already kept; a
+	// write that loses the race is found by the next attempt's read.
 	//
 	// The write is detached from the caller's request: a caller who gives up,
 	// or a client timeout, must not drop the alert. No deadline is put on an
@@ -629,27 +662,28 @@ func (s *Service) recordDuplicityContext(ctx context.Context, aid string, seq in
 	writeCtx := context.WithoutCancel(ctx)
 	var deadline time.Time
 	for attempt := 0; ; attempt++ {
-		if open := s.openAlertForFork(aid, seq, ourDigest, their); open != nil {
-			return open.ID, open, nil
+		if found := kept(); found != nil {
+			return found, false, nil
 		}
 		alert := DuplicityAlert{
-			AID: aid, SequenceNum: seq,
+			AID: aid, SequenceNum: seq, Kind: kind,
 			OurDigest: ourDigest, TheirDigest: their,
 			SourceURL: sourceURL, DetectedAt: s.now().UTC(), Evidence: evidence,
 		}
 		id, err := s.insertDuplicityAlert(writeCtx, alert)
 		if err == nil {
-			// The store may have answered with an alert another writer kept
-			// for this fork a moment ago. What is handed back is the row as
-			// stored, not what this caller tried to write.
+			// The store may have answered with an alert another writer of
+			// the store kept for this pair a moment ago. What is handed back
+			// is the row as stored, not what this caller tried to write, and
+			// it is new only where it is this caller's.
 			if stored, readErr := s.Store.getAlert(id); readErr == nil && stored != nil {
-				return id, stored, nil
+				return stored, stored.Evidence == evidence, nil
 			}
 			alert.ID = id
-			return id, &alert, nil
+			return &alert, true, nil
 		}
 		if !isBusyOrLocked(err) {
-			return 0, nil, err
+			return nil, false, err
 		}
 		if deadline.IsZero() {
 			deadline = time.Now().Add(alertWriteBudget)
@@ -662,10 +696,26 @@ func (s *Service) recordDuplicityContext(ctx context.Context, aid string, seq in
 			wait = remaining
 		}
 		if wait <= 0 {
-			return 0, nil, err
+			return nil, false, err
 		}
 		time.Sleep(wait)
 	}
+}
+
+// recoveryAlert is the alert kept for a recovery rotation at seq of aid's log,
+// named by the two digests, resolved or not.
+func (s *Service) recoveryAlert(aid string, seq int, ourDigest, theirDigest string) *DuplicityAlert {
+	alerts, err := s.Store.listDuplicityAlerts(aid)
+	if err != nil {
+		return nil
+	}
+	for _, a := range alerts {
+		if a.Kind == AlertKindRecovery && a.SequenceNum == seq && a.OurDigest == ourDigest && a.TheirDigest == theirDigest {
+			a := a
+			return &a
+		}
+	}
+	return nil
 }
 
 // Disclosable returns this watcher's first-seen record for aid at seq, or nil

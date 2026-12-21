@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../crypto/event_seal.dart';
 import '../crypto/keys.dart';
 import 'the_key_events_this_device_makes.dart' show KeyPaths;
 import 'key_math.dart';
@@ -128,9 +129,7 @@ const legacyMessagingBranches = [5000001];
 Future<ExpectedEvent> theStoredFoundingThisPhraseWouldHaveMade(
     KeyMath km, Uint8List seed, ParsedEvent stored,
     {String? ownerAid, WitnessSet? witnesses}) async {
-  final owner = [
-    if ((ownerAid ?? '').isNotEmpty) {'i': ownerAid, 's': '0', 'd': ownerAid}
-  ];
+  final owner = [if ((ownerAid ?? '').isNotEmpty) ownerSeal(ownerAid!)];
   final a = stored['a'];
   final n = stored['n'];
   final key = KeyManager.publicKeyAt(seed, 0);

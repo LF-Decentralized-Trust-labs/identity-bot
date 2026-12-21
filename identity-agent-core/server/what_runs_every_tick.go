@@ -51,7 +51,7 @@ func (s *CoreServer) tick() {
 var (
 	// anchorInterval is how far apart two ticks are, unless an add-on needs
 	// them closer.
-	anchorInterval = durationFromEnv("RECORD_ANCHOR_INTERVAL", 5*time.Minute)
+	anchorInterval = settingOf(durationFromEnv("RECORD_ANCHOR_INTERVAL", 5*time.Minute))
 )
 
 func durationFromEnv(name string, def time.Duration) time.Duration {
@@ -66,8 +66,8 @@ func durationFromEnv(name string, def time.Duration) time.Duration {
 // conversation takes to close, so a conversation's last entry is anchored
 // before it closes).
 func anchorTick() time.Duration {
-	if at := addonsTickAtMost(); at > 0 && at < anchorInterval {
+	if at := addonsTickAtMost(); at > 0 && at < anchorInterval.get() {
 		return at
 	}
-	return anchorInterval
+	return anchorInterval.get()
 }

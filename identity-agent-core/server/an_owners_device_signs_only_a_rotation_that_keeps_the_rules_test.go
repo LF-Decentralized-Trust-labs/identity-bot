@@ -160,7 +160,7 @@ func (o *anOrganisation) aRotation(t *testing.T, c aChange) []byte {
 	first, _ := keri.ParseEvent(firstRaw)
 	var seals []json.RawMessage
 	for _, owner := range c.owners {
-		seal, err := ownerAnchorSeal(owner)
+		seal, err := drivers.OwnerSeal(owner)
 		if err != nil {
 			t.Fatal(err)
 		}

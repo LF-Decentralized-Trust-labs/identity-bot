@@ -451,6 +451,11 @@ func (s *CoreServer) completeGrant(requestID string, pending pendingIssuance, si
 	err := s.adoptGrant(waitingRow{ID: requestID, Pending: pending}, signature)
 	if errors.Is(err, drivers.ErrStalePreparation) {
 		// Built on a key log that has moved on: built again and asked afresh.
+		// The holder is waiting all the while, for the grant built again,
+		// and reads so even between the stale one ending and the new one
+		// being kept, where nothing waits in the store.
+		s.buildingAgain(pending.Spec.Holder, +1)
+		defer s.buildingAgain(pending.Spec.Holder, -1)
 		preparer, _ := s.KeriDriver.(drivers.PreparedIssuer)
 		_ = s.DataStore.DeletePendingIssuance(requestID)
 		fresh, perr := preparer.PrepareCredentialInRegistry(pending.Spec.Issuer, pending.Spec.Claims, pending.Spec.Schema,
@@ -466,6 +471,11 @@ func (s *CoreServer) completeGrant(requestID string, pending pendingIssuance, si
 		if errors.Is(err, errSignedNotWanted) {
 			s.witnessOwnLog()
 		}
+		// What was kept behind the grant (a withdrawal asked for while it
+		// was still open) is built now that it is closed. Here, and not in
+		// adoptGrant, which also runs inside an adoption pass: building can
+		// issue, issuing adopts, and the pass's lock is not taken twice.
+		s.buildNextBehind()
 		return fmt.Errorf("the grant was not issued: %w", err)
 	}
 	s.witnessOwnLog()
@@ -545,12 +555,42 @@ func (s *CoreServer) grantArrived(kind *schemas.AssetGrant, spec grantSpec, said
 	}
 }
 
+// buildingAgain counts, by holder, the grants being built again for the
+// device that holds the key (completeGrant), so that two overlapping for one
+// holder do not end each other's mark.
+func (s *CoreServer) buildingAgain(holder string, by int) {
+	s.builtAgainMu.Lock()
+	defer s.builtAgainMu.Unlock()
+	if s.builtAgain == nil {
+		s.builtAgain = map[string]int{}
+	}
+	s.builtAgain[holder] += by
+	if s.builtAgain[holder] <= 0 {
+		delete(s.builtAgain, holder)
+	}
+}
+
 // waitingStateOf says what has become of what waits for holder on the device
 // that holds the key: waiting, refused or expired; "" when nothing does.
+//
+// A grant kept behind another interaction has no request of its own yet, and
+// is waiting all the same: it is asked for as soon as what is ahead of it
+// lands. That is where every grant made again while the key is elsewhere sits,
+// behind the withdrawal of the grant it replaces, and where a second machine
+// paired meanwhile sits too.
 func (s *CoreServer) waitingStateOf(holder string) string {
+	s.builtAgainMu.Lock()
+	rebuilding := s.builtAgain[holder] > 0
+	s.builtAgainMu.Unlock()
+	if rebuilding {
+		return SigningStatusPending
+	}
 	for _, row := range s.waitingRows() {
 		if row.Pending.Spec.Holder != holder || row.Pending.Closed != "" {
 			continue
+		}
+		if row.Pending.Kind == waitingBehind {
+			return SigningStatusPending
 		}
 		req, err := s.DataStore.GetSigningRequest(row.ID)
 		if err != nil || req == nil {

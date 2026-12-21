@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"os"
 	"testing"
 
@@ -26,9 +27,15 @@ func TestMain(m *testing.M) {
 	// test may reach an address that is not on this machine: a test that needs a
 	// witness stands its own on a loopback address. See nopublicnet.
 	installRegistryWitnesses = false
-	witness.BootstrapWitnesses = nil
+	// The pool starts empty. Every test changes it only through
+	// usesTheBootstrapPool, which swaps what this one function returns.
+	witness.BootstrapWitnesses = theTestsBootstrapPool
 	watcher.DefaultL2DigestURL = "http://127.0.0.1:1/public/kel-digest"
 	code := nopublicnet.Guard(m.Run)
+	if code == 0 && (!theTestsPoolIsInPlace() || theTestsPool.get() != nil) {
+		fmt.Fprintln(os.Stderr, "a test left the bootstrap witness pool changed when the run ended")
+		code = 1
+	}
 	restoreFounding()
 	restoreWrap()
 	restoreCap()

@@ -36,7 +36,7 @@ func aRentedMachine(t *testing.T, owned bool, own byte) *CoreServer {
 		t.Skipf("data store unavailable: %v", err)
 	}
 	t.Cleanup(func() { ds.Close() })
-	s.DataStore = ds
+	replaceStore(t, s, ds)
 	machineSeed := bytes.Repeat([]byte{own}, 64)
 	if err := seedwraptest.ThisMachinesOwnSeedIs(s.DataDir, machineSeed); err != nil {
 		t.Fatal(err)

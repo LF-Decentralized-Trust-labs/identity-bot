@@ -34,7 +34,7 @@ func Write(path string, data []byte, perm fs.FileMode) error {
 		os.Remove(tmp)
 		return err
 	}
-	return syncDir(filepath.Dir(path))
+	return SyncDir(filepath.Dir(path))
 }
 
 // beforePlacing runs after the new contents are written and flushed and
@@ -75,7 +75,7 @@ func Create(path string, data []byte, perm fs.FileMode) error {
 		// the file another way that still never shows a partial file.
 		return createWithoutLink(tmp, path)
 	}
-	return syncDir(filepath.Dir(path))
+	return SyncDir(filepath.Dir(path))
 }
 
 // link is os.Link; tests replace it to stand in for a filesystem without
@@ -174,7 +174,7 @@ func createWithoutLink(tmp, path string) error {
 	if err := os.Rename(tmp, path); err != nil {
 		return err
 	}
-	return syncDir(filepath.Dir(path))
+	return SyncDir(filepath.Dir(path))
 }
 
 // writeTemp writes data to a new file beside path, under a name nobody else
@@ -210,11 +210,13 @@ func writeTemp(path string, data []byte, perm fs.FileMode) (string, error) {
 	return name, nil
 }
 
-// syncDir flushes a directory, so a rename or link in it survives a crash.
+// SyncDir flushes a directory, so a rename, link or removal in it survives a
+// crash. A store that renames or removes its own files calls it after, rather
+// than keeping a copy of it.
 //
 // Not on Windows, where a directory cannot be opened to flush and NTFS
 // journals the change itself.
-func syncDir(dir string) error {
+func SyncDir(dir string) error {
 	if runtime.GOOS == "windows" {
 		return nil
 	}

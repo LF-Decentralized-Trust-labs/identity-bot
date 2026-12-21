@@ -260,5 +260,5 @@ func signedAt0(t *testing.T, seed, text []byte) string {
 // anOpeningsBound is when an opening made now expires: the restore's own
 // bound from now, as the approving owner's device writes it.
 func anOpeningsBound() string {
-	return ceremonyNow().Add(restoreReceiptsWait).UTC().Format(time.RFC3339)
+	return ceremonyNow().Add(restoreReceiptsWait.get()).UTC().Format(time.RFC3339)
 }
