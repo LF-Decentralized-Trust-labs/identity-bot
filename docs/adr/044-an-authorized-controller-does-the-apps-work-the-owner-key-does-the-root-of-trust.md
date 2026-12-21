@@ -305,14 +305,14 @@ as not having answered.
 A request nobody has proved they signed does not cause the witnesses to be asked and is
 told nothing of the result.
 
-Limits. This holds for what the key log anchors and the witnesses hold.
+Limits. This rule is about admitting machines, and holds for what the key log anchors and
+the witnesses hold.
 
 | Limit | Kind | Does it stop this change doing its job? | Fix | Task |
 |---|---|---|---|---|
 | A revocation the witnesses have not yet receipted is not known to an earlier copy of the disk. | Not built yet | Partly: only until the witnesses hold it. | Tell the owner when the removal has been receipted, and until then that it has not. | tracked |
 | The revocation event is not fetched with the interaction that anchors it, so the credential is recorded as revoked here but its transaction log here stops at its issuance, and it is listed among the anchors not held. | Not built yet | No: the machine is refused on the record. | Read the event from the witnesses, which hold it. | tracked |
 | An interaction is taken up with one signature, that of the key this Identity Agent's record names: one published with more is kept with that one, and one whose first signature is another key's is not taken up. | Not built yet | No: where it is not taken up, no machine is admitted. | Take up every published signature. | tracked |
-| Only the admission of a machine waits for this check. | Not built yet | No: this change is about machines. | Hold every record that decides access to the witnessed log the same way. | tracked |
 | A machine that waits for its grant, or was listed before machines were given grants, can be removed though its owner did not remove it, where the witnesses hold a revocation of a grant there is no record of here. | Accepted by design | No: it only takes access away, and the owner grants it again. | none, because nothing here says whose grant it was | none needed |
 | An identity that names no witnesses has no record of its key log outside its own machine, so nothing here applies to it. | Accepted by design | No: witnesses are what give a key log a second holder. | none, because there is nothing to compare with | none needed |
 | An Identity Agent that starts where it cannot reach its witnesses admits no machine until it can. | Accepted by design | No: the other answer is to admit on a log that may be out of date. | none, because waiting is the safe answer | none needed |
