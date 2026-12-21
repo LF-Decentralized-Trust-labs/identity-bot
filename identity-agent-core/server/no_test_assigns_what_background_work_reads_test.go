@@ -40,8 +40,26 @@ func TestNoTestAssignsWhatBackgroundWorkReads(t *testing.T) {
 				src.fset.Position(id.Pos()), id.Name)
 		}
 	}
+}
+
+// Nothing in this package changes a setting outside a test, whichever system
+// or build tag its file is for: a running core keeps the value each is
+// declared with. The fixtures other packages' tests share (sharedFixtures) may
+// change one for the test they are given. What another package does with those
+// is not looked at here; addontest.New, which hands them out, refuses a program
+// that is not a test.
+func TestOnlyATestChangesASetting(t *testing.T) {
+	src := thisPackagesSource(t)
+	// If these were not seen to be settings, the check below would pass and
+	// prove nothing.
+	for _, name := range []string{"handOversAreBuilt", "keyDrawSource", "ceremonyClock", "anchorEvery"} {
+		if !src.isASetting(src.pkg.Scope().Lookup(name)) {
+			t.Errorf("%s is not found to be a setting", name)
+		}
+	}
 	for _, id := range src.settingsChangedOutsideTests() {
-		t.Errorf("%s changes a setting outside a test", src.fset.Position(id.Pos()))
+		t.Errorf("%s uses %s in a way that could change a setting; outside a test a setting is only read, with get()",
+			src.fset.Position(id.Pos()), id.Name)
 	}
 }
 
@@ -50,9 +68,13 @@ func TestNoTestAssignsWhatBackgroundWorkReads(t *testing.T) {
 type packageSource struct {
 	fset        *token.FileSet
 	core, tests []*ast.File
-	pkg         *types.Package
-	info        *types.Info
-	holds       map[types.Object]ast.Node // a function's body, or a package variable's first value
+	// shipped is every file that is not a _test.go file: the core, the
+	// fixtures shared with other packages, and the files for another system or
+	// a build tag, whose names are not resolved.
+	shipped []*ast.File
+	pkg     *types.Package
+	info    *types.Info
+	holds   map[types.Object]ast.Node // a function's body, or a package variable's first value
 }
 
 // noOtherPackage stands in for every package this one imports: only this
@@ -84,6 +106,19 @@ func thisPackagesSource(t *testing.T) *packageSource {
 		} else {
 			p.core = append(p.core, f)
 		}
+		if !strings.HasSuffix(name, "_test.go") {
+			p.shipped = append(p.shipped, f)
+		}
+	}
+	for _, name := range dir.IgnoredGoFiles {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(p.fset, name, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.shipped = append(p.shipped, f)
 	}
 	// What other packages declare is unknown, so errors are expected; the
 	// names of this one are resolved all the same.
@@ -262,19 +297,117 @@ func (p *packageSource) isASetting(o types.Object) bool {
 	return ok && p.info.Uses[id] == p.pkg.Scope().Lookup("settingOf")
 }
 
-// settingsChangedOutsideTests is where the core itself changes a setting,
-// which only a test may.
+// sharedFixtures are the files of fixtures other packages' tests use too, so
+// not _test.go files. An add-on reaches them through addontest.New only, which
+// refuses a program that is not a test.
+var sharedFixtures = map[string]bool{"fixtures_for_tests.go": true, "addon_fixtures.go": true}
+
+// settingsChangedOutsideTests is where code outside a test does anything with
+// a setting but declare it and read it (get): sets it, puts another in its
+// place, or hands it on under another name.
+//
+// Only a shared fixture may change one, through setFor or another such
+// fixture, and only for the test it was itself given (testGivenTo). Nothing
+// else outside a test may name setFor or a fixture that changes a setting, not
+// even as an interface's method.
 func (p *packageSource) settingsChangedOutsideTests() []*ast.Ident {
-	var changed []*ast.Ident
-	for _, f := range p.core {
-		ast.Inspect(f, func(n ast.Node) bool {
-			if s, ok := n.(*ast.SelectorExpr); ok && s.Sel.Name == "set" {
-				if id, ok := ast.Unparen(s.X).(*ast.Ident); ok && p.isASetting(p.info.Uses[id]) {
-					changed = append(changed, id)
+	changers := map[string]bool{"setFor": true}
+	for {
+		var changed []*ast.Ident
+		before := len(changers)
+		for _, f := range p.shipped {
+			shared := sharedFixtures[p.fset.File(f.Pos()).Name()]
+			for _, d := range f.Decls {
+				var given types.Object
+				fn, _ := d.(*ast.FuncDecl)
+				if fn != nil && shared {
+					given = p.testGivenTo(fn)
 				}
+				allowed := map[ast.Expr]bool{}
+				if fn != nil && shared {
+					allowed[fn.Name] = true
+				}
+				ast.Inspect(d, func(n ast.Node) bool {
+					switch n := n.(type) {
+					case *ast.CallExpr:
+						by := ast.Unparen(n.Fun)
+						sel, _ := by.(*ast.SelectorExpr)
+						if sel != nil && sel.Sel.Name == "get" {
+							allowed[ast.Unparen(sel.X)] = true
+						}
+						if given == nil || !changers[calledBy(n)] || len(n.Args) == 0 {
+							break
+						}
+						if t, ok := ast.Unparen(n.Args[0]).(*ast.Ident); ok && p.info.Uses[t] == given {
+							changers[fn.Name.Name] = true
+							if sel != nil {
+								by = sel.Sel
+							}
+							allowed[by] = true
+							if calledBy(n) == "setFor" && len(n.Args) > 1 {
+								allowed[ast.Unparen(n.Args[1])] = true
+							}
+						}
+					case *ast.Ident:
+						if (changers[n.Name] || p.isASetting(p.usedAs(n))) && !allowed[n] {
+							changed = append(changed, n)
+						}
+					}
+					return true
+				})
 			}
-			return true
-		})
+		}
+		if len(changers) == before {
+			return changed
+		}
 	}
-	return changed
+}
+
+// testGivenTo is the test fn is given, its first parameter, a coretypes.TB; or
+// nil if it has none there, or puts another in its place.
+func (p *packageSource) testGivenTo(fn *ast.FuncDecl) types.Object {
+	params := fn.Type.Params.List
+	if fn.Body == nil || len(params) == 0 || len(params[0].Names) == 0 {
+		return nil
+	}
+	if of, ok := params[0].Type.(*ast.SelectorExpr); !ok || of.Sel.Name != "TB" {
+		return nil
+	}
+	given := p.info.Defs[params[0].Names[0]]
+	is := func(e ast.Expr) bool {
+		id, ok := ast.Unparen(e).(*ast.Ident)
+		return ok && (p.info.Uses[id] == given || p.info.Uses[id] == nil && id.Name == given.Name())
+	}
+	replaced := false
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			for _, to := range n.Lhs {
+				replaced = replaced || is(to)
+			}
+		case *ast.RangeStmt:
+			replaced = replaced || is(n.Key) || is(n.Value)
+		case *ast.UnaryExpr:
+			replaced = replaced || n.Op == token.AND && is(n.X)
+		}
+		return true
+	})
+	if replaced {
+		return nil
+	}
+	return given
+}
+
+// usedAs is what id, where it is used, stands for. Where that is not resolved
+// (in a file for another system or a build tag, or where a loop assigns it
+// from what another package gives) it is whatever this package declares by
+// that name.
+func (p *packageSource) usedAs(id *ast.Ident) types.Object {
+	if o := p.info.Uses[id]; o != nil {
+		return o
+	}
+	if _, declared := p.info.Defs[id]; declared {
+		return nil
+	}
+	return p.pkg.Scope().Lookup(id.Name)
 }
