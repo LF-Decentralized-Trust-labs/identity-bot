@@ -133,9 +133,7 @@ func TestAnOwnerIdentityNoWitnessHoldsIsNotKept(t *testing.T) {
 	pool := []witness.BootstrapWitness{real[0]}
 	pool[0].URL = refusing.URL
 	usesTheBootstrapPool(t, func() []witness.BootstrapWitness { return pool })
-	priorWait := ownerIdentityReceiptWait
-	ownerIdentityReceiptWait = 2 * time.Second
-	t.Cleanup(func() { ownerIdentityReceiptWait = priorWait })
+	setFor(t, ownerIdentityReceiptWait, 2*time.Second)
 
 	s := adoptingOwner(t)
 	if _, _, err := s.mintAMachineOwnerIdentity("machine-owner", ""); !errors.Is(err, errNoWitnessForThisIdentifier) {

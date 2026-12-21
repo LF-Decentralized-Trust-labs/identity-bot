@@ -260,7 +260,7 @@ func TestARestartAfterARestoreFinishedGoesLive(t *testing.T) {
 	w := aCheckOfABackup(t)
 	w.founded.srv.Close()
 	var stopped atomic.Bool
-	prev := hookFor(t, aRestoreStopsBeforeItIsMarkedLive, func() bool { stopped.Store(true); return true })
+	prev := setFor(t, aRestoreStopsBeforeItIsMarkedLive, func() bool { stopped.Store(true); return true })
 	w.told(t, store.ExchangeKindRestoreIdentity)
 	code, id := w.begun(t)
 	w.approveRestore(t, code, false)

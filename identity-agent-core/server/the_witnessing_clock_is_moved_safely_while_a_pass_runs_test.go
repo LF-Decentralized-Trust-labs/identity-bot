@@ -34,7 +34,7 @@ func TestTheWitnessingClockIsMovedSafelyWhileAPassReadsIt(t *testing.T) {
 
 	at := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
 	t.Run("a moved clock", func(t *testing.T) {
-		hookFor(t, witnessClock, func() time.Time { return at })
+		setFor(t, witnessClock, func() time.Time { return at })
 		if got := witnessNow(); !got.Equal(at) {
 			t.Fatalf("witnessNow is %v, want the test's %v", got, at)
 		}

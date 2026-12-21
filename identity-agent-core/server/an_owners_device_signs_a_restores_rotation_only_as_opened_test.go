@@ -110,7 +110,7 @@ func TestAnOwnersDeviceSignsARestoresRotationOnlyAsTheOpeningNamesIt(t *testing.
 	// The opening the terms gave, once the restore's bound has passed: it
 	// counts no longer.
 	was := ceremonyClock.get()
-	hookFor(t, ceremonyClock, func() time.Time { return was().Add(restoreReceiptsWait.get() + time.Minute) })
+	setFor(t, ceremonyClock, func() time.Time { return was().Add(restoreReceiptsWait.get() + time.Minute) })
 	refusedAs("the approving owner's opening, expired", opening, codeNotTheApproversOpening)
 	ceremonyClock.set(was)
 

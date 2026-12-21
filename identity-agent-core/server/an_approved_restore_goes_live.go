@@ -242,7 +242,7 @@ func (s *CoreServer) goneLive(id string, run *restoreRun) {
 
 // aRestoredIdentityMadeItsFirstArchive is told of the archive a restore makes
 // once live. Nothing in use; a test keeps it.
-var aRestoredIdentityMadeItsFirstArchive = hookOf(func(*backup.ExportResult) {})
+var aRestoredIdentityMadeItsFirstArchive = settingOf(func(*backup.ExportResult) {})
 
 // restoreAsksAgainIn is how long a restore going live waits before it is
 // carried on again after err, a wait, with left of its whole wait to go.
@@ -266,20 +266,20 @@ func restoreAsksAgainIn(err error, left time.Duration) time.Duration {
 // the owner's device reads the identity's witnessed log again, so a log that
 // moved meanwhile ends the restore without waiting for a signature the
 // owner's device would refuse. A test shortens it (setFor) so it need not wait.
-var restoreOwnersRetry = waitOf(30 * time.Second)
+var restoreOwnersRetry = settingOf(30 * time.Second)
 
 // restoreReceiptsWait is how long a restore going live waits for its
 // identity's witnesses. A test shortens it (setFor) so it need not wait.
-var restoreReceiptsWait = waitOf(restoreCheckWitnessWait)
+var restoreReceiptsWait = settingOf(restoreCheckWitnessWait)
 
 // aRestoreStopsBeforeItIsMarkedLive stops a finished restore's goroutine
 // where a test asks, as a machine that stopped there would. False in use.
-var aRestoreStopsBeforeItIsMarkedLive = hookOf(func() bool { return false })
+var aRestoreStopsBeforeItIsMarkedLive = settingOf(func() bool { return false })
 
 // aRefusedRestoreIsAboutToBePutBack is called once a refused restore has
 // abandoned the owners' ceremony it opened, before what it wrote is put
 // back; a test reads the ceremony there.
-var aRefusedRestoreIsAboutToBePutBack = hookOf(func() {})
+var aRefusedRestoreIsAboutToBePutBack = settingOf(func() {})
 
 // isAWait is a restore step the witnesses have not answered yet, or that can
 // be asked again.

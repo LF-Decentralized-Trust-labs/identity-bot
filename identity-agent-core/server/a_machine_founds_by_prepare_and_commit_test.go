@@ -726,7 +726,11 @@ func TestAKeptFoundingThatCouldNotBeCheckedIsKeptAndCheckedAgain(t *testing.T) {
 	owner := adoptingOwner(t)
 	c := claimFor(t, owner, m, code, false)
 	_, got, _ := c.prepare(t, m)
-	t.Cleanup(func() { foundingUnchecked = "" })
+	t.Cleanup(func() {
+		foundingMu.Lock()
+		foundingUnchecked = ""
+		foundingMu.Unlock()
+	})
 
 	m.restart(t)
 	engine := m.KeriDriver
@@ -744,8 +748,9 @@ func TestAKeptFoundingThatCouldNotBeCheckedIsKeptAndCheckedAgain(t *testing.T) {
 	}
 	foundingMu.Lock()
 	m.takeUpTheKeptExchange()
+	unchecked := foundingUnchecked
 	foundingMu.Unlock()
-	if foundingUnchecked != "" {
+	if unchecked != "" {
 		t.Fatal("the founding was not checked again once it could be")
 	}
 	if status, body := post(t, m, "/api/pairing/complete", mustJSON(t, commitFoundingRequest{

@@ -1123,9 +1123,7 @@ func TestEveryIdentityAgentKeepsItsWitnessesUpToDate(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				was := anchorInterval
-				anchorInterval = 20 * time.Millisecond
-				t.Cleanup(func() { anchorInterval = was })
+				setFor(t, anchorInterval, 20*time.Millisecond)
 				stop, done := make(chan struct{}), make(chan struct{})
 				go func() { defer close(done); s.keepAnchoring(stop) }()
 				defer func() { close(stop); <-done }()

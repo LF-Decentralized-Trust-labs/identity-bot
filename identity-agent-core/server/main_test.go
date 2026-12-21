@@ -32,7 +32,7 @@ func TestMain(m *testing.M) {
 	witness.BootstrapWitnesses = theTestsBootstrapPool
 	watcher.DefaultL2DigestURL = "http://127.0.0.1:1/public/kel-digest"
 	code := nopublicnet.Guard(m.Run)
-	if code == 0 && (!theTestsPoolIsInPlace() || theTestsPool.Load() != nil) {
+	if code == 0 && (!theTestsPoolIsInPlace() || theTestsPool.get() != nil) {
 		fmt.Fprintln(os.Stderr, "a test left the bootstrap witness pool changed when the run ended")
 		code = 1
 	}

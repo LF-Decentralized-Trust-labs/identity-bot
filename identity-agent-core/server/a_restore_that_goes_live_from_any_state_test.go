@@ -33,7 +33,7 @@ func TestARestartPastTheImportCarriesOnToLive(t *testing.T) {
 			}
 			// The test waits for the restart's own work, not the stopped one.
 			var made atomic.Bool
-			hookFor(t, aRestoredIdentityMadeItsFirstArchive, func(*backup.ExportResult) { made.Store(true) })
+			setFor(t, aRestoredIdentityMadeItsFirstArchive, func(*backup.ExportResult) { made.Store(true) })
 			w.restartedFresh(t)
 			if st := w.proofAnswers(t); st != http.StatusServiceUnavailable && st != http.StatusOK {
 				t.Fatalf("a proof right after the restart answered %d", st)

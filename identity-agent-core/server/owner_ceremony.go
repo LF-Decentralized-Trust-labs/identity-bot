@@ -510,9 +510,9 @@ func (s *CoreServer) finishCeremony(status, detail, rotationSAID string) error {
 // ceremonyNow is the time the ceremony reads.
 func ceremonyNow() time.Time { return ceremonyClock.get()() }
 
-// ceremonyClock is the clock ceremonyNow reads: a hook, so a test can move it
+// ceremonyClock is the clock ceremonyNow reads: a setting, so a test can move it
 // while a restore it began still reads it.
-var ceremonyClock = hookOf(time.Now)
+var ceremonyClock = settingOf(time.Now)
 
 // aLookIsRecordedAfter is how long a recorded look stands before the next is
 // written, so a phone that asks every few seconds does not rewrite the record

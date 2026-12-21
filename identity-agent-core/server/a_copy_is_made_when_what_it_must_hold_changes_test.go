@@ -251,9 +251,7 @@ func TestACopyThatCouldNotBeWrittenIsSaidToBeBehindAndIsTriedAgain(t *testing.T)
 		t.Skip("root writes to a folder whatever its mode")
 	}
 	theCopyIsComparedAfter(t, time.Hour)
-	wasAgain := copyIsTriedAgainAfter
-	copyIsTriedAgainAfter = 200 * time.Millisecond
-	t.Cleanup(func() { copyIsTriedAgainAfter = wasAgain })
+	setFor(t, copyIsTriedAgainAfter, 200*time.Millisecond)
 
 	phone, _, _, _, _, _ := aPhoneThatFoundsAnOrganisation(t)
 	exports := filepath.Join(phone.DataDir, "exports")
@@ -337,14 +335,11 @@ func headerOfAnArchive(raw []byte) (string, error) {
 // the steady comparison are put as far off.
 func theCopyIsComparedAfter(t *testing.T, quiet time.Duration) {
 	t.Helper()
-	wasAfter, wasBound, wasEvery := copyIsCheckedAfter, copyIsCheckedNoLaterThan, copyIsCheckedEvery
-	copyIsCheckedAfter = quiet
+	setFor(t, copyIsCheckedAfter, quiet)
 	if quiet >= time.Hour {
-		copyIsCheckedNoLaterThan, copyIsCheckedEvery = quiet, quiet
+		setFor(t, copyIsCheckedNoLaterThan, quiet)
+		setFor(t, copyIsCheckedEvery, quiet)
 	}
-	t.Cleanup(func() {
-		copyIsCheckedAfter, copyIsCheckedNoLaterThan, copyIsCheckedEvery = wasAfter, wasBound, wasEvery
-	})
 }
 
 // However much arrives, the comparison is made within its bound: something
@@ -356,9 +351,8 @@ func TestTheCopyIsWrittenWithinItsBoundHoweverMuchArrives(t *testing.T) {
 	if !backupStatusAtTheDevice(t, phone).CopyOnDeviceIsBehind {
 		t.Fatal("the copy from before the founding is not said to be behind")
 	}
-	wasAfter, wasBound := copyIsCheckedAfter, copyIsCheckedNoLaterThan
-	copyIsCheckedAfter, copyIsCheckedNoLaterThan = 500*time.Millisecond, 1500*time.Millisecond
-	t.Cleanup(func() { copyIsCheckedAfter, copyIsCheckedNoLaterThan = wasAfter, wasBound })
+	setFor(t, copyIsCheckedAfter, 500*time.Millisecond)
+	setFor(t, copyIsCheckedNoLaterThan, 1500*time.Millisecond)
 
 	// Something arrives five times in every quiet moment, without end.
 	done, ended := make(chan struct{}), make(chan struct{})
@@ -382,7 +376,7 @@ func TestTheCopyIsWrittenWithinItsBoundHoweverMuchArrives(t *testing.T) {
 		return name != "kept-before-the-founding.iab"
 	})
 	if took := time.Since(began); took > 6*time.Second {
-		t.Fatalf("the copy waited %s with a bound of %s", took, copyIsCheckedNoLaterThan)
+		t.Fatalf("the copy waited %s with a bound of %s", took, copyIsCheckedNoLaterThan.get())
 	}
 }
 

@@ -899,20 +899,28 @@ func withdrawWith(t coretypes.TB, s *CoreServer, seed []byte) {
 	withdrawIt(t, &elsewhere{s: s, seed: seed})
 }
 
+// setFor makes the setting s v for the rest of t, puts back what it was when
+// t ends, and answers what it was, for a test that puts it back sooner
+// (s.set) or wraps it.
+func setFor[T any](t coretypes.TB, s *aSetting[T], v T) T {
+	t.Helper()
+	was := s.set(v)
+	t.Cleanup(func() { s.set(was) })
+	return was
+}
+
 // anchorAfter makes the record anchored after every n messages for the rest
 // of t.
 func anchorAfter(t coretypes.TB, n int) {
-	was := anchorEvery
-	anchorEvery = n
-	t.Cleanup(func() { anchorEvery = was })
+	t.Helper()
+	setFor(t, anchorEvery, n)
 }
 
 // anchorAtLeastEvery makes the record anchored at least every d for the rest
 // of t.
 func anchorAtLeastEvery(t coretypes.TB, d time.Duration) {
-	was := anchorInterval
-	anchorInterval = d
-	t.Cleanup(func() { anchorInterval = was })
+	t.Helper()
+	setFor(t, anchorInterval, d)
 }
 
 // useAssetHandler gives s the asset handler ah.

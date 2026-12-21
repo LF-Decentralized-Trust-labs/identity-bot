@@ -54,20 +54,20 @@ import (
 
 // copyIsCheckedAfter is how long after the last thing that may have changed
 // something the copy on this device is compared.
-var copyIsCheckedAfter = 2 * time.Second
+var copyIsCheckedAfter = settingOf(2 * time.Second)
 
 // copyIsCheckedNoLaterThan is the longest the comparison waits after the
 // first thing that asked for it, whatever arrives in the meantime.
-var copyIsCheckedNoLaterThan = 10 * time.Second
+var copyIsCheckedNoLaterThan = settingOf(10 * time.Second)
 
 // copyIsCheckedEvery is how often the copy is compared while the Identity
 // Agent runs, with nothing asking.
-var copyIsCheckedEvery = time.Minute
+var copyIsCheckedEvery = settingOf(time.Minute)
 
 // copyIsTriedAgainAfter is how long after a copy that could not be written
 // the next is tried, so a device that cannot write one does not try at every
 // request.
-var copyIsTriedAgainAfter = 10 * time.Minute
+var copyIsTriedAgainAfter = settingOf(10 * time.Minute)
 
 // copyIsComparedAgainAfter is how long after a comparison that could not be
 // made, or was made while a founding was under way, the next is made.
@@ -110,7 +110,7 @@ func (s *CoreServer) keepTheCopyOnThisDeviceCurrent() {
 		told.WhenSomethingIsWritten(s.compareTheCopyOnThisDeviceSoon)
 	}
 	s.inBackground(func(ctx context.Context) {
-		every := time.NewTicker(copyIsCheckedEvery)
+		every := time.NewTicker(copyIsCheckedEvery.get())
 		defer every.Stop()
 		for {
 			select {
@@ -150,7 +150,7 @@ func (s *CoreServer) stopKeepingTheCopyOnThisDevice() {
 // the first that asked. It only sets a timer, so it may be called from
 // inside a write to the store.
 func (s *CoreServer) compareTheCopyOnThisDeviceSoon() {
-	s.compareTheCopyOnThisDeviceAfter(copyIsCheckedAfter, true)
+	s.compareTheCopyOnThisDeviceAfter(copyIsCheckedAfter.get(), true)
 }
 
 // compareTheCopyOnThisDeviceAfter sets the comparison for wait from now.
@@ -170,7 +170,7 @@ func (s *CoreServer) compareTheCopyOnThisDeviceAfter(wait time.Duration, somethi
 	if k.soon != nil {
 		if somethingHappened {
 			// Put off, and no further than the bound from the first asking.
-			if latest := k.firstAsked.Add(copyIsCheckedNoLaterThan); at.After(latest) {
+			if latest := k.firstAsked.Add(copyIsCheckedNoLaterThan.get()); at.After(latest) {
 				at = latest
 			}
 		} else if !at.Before(k.due) {
@@ -257,12 +257,12 @@ func (s *CoreServer) writeACopyIfTheOneHereIsBehind(stop <-chan struct{}) {
 	default:
 		k := &s.copyKeeper
 		k.mu.Lock()
-		k.notBefore = time.Now().Add(copyIsTriedAgainAfter)
+		k.notBefore = time.Now().Add(copyIsTriedAgainAfter.get())
 		k.mu.Unlock()
 		// Status goes on saying the copy is behind, which is what a front end
 		// shows; the reason is here. It is tried again without anybody asking.
 		log.Printf("[backup] the copy on this device is behind and a new one could not be written: %v", err)
-		s.compareTheCopyOnThisDeviceAfter(copyIsTriedAgainAfter, false)
+		s.compareTheCopyOnThisDeviceAfter(copyIsTriedAgainAfter.get(), false)
 	}
 }
 

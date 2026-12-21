@@ -239,7 +239,7 @@ func (s *CoreServer) foundPairwise(m pairwiseMint) (aid, oobi string, key ed2551
 			// An identifier that must be witnessed is handed out only once a
 			// witness holds its founding: naming a witness that never saw it
 			// would pass the rule with no witness at all.
-			ctx, cancel := context.WithTimeout(context.Background(), ownerIdentityReceiptWait)
+			ctx, cancel := context.WithTimeout(context.Background(), ownerIdentityReceiptWait.get())
 			defer cancel()
 			if berr := s.WitnessService.BroadcastToDesignated(ctx, aid, raw, []string{sig}, named, toad); berr != nil {
 				return "", "", nil, fmt.Errorf("%w (%v)", errNoWitnessForThisIdentifier, berr)
@@ -275,7 +275,7 @@ func (s *CoreServer) foundPairwise(m pairwiseMint) (aid, oobi string, key ed2551
 
 // ownerIdentityReceiptWait is how long a mint that needs a witness waits for
 // one to hold its founding.
-var ownerIdentityReceiptWait = 20 * time.Second
+var ownerIdentityReceiptWait = settingOf(20 * time.Second)
 
 // storedRootSeed reads this device's root seed. It never makes one.
 //
