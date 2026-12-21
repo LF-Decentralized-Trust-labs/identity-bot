@@ -9,9 +9,9 @@ import "sync/atomic"
 //
 // A test changes it, and puts it back when it ends, while work it began may
 // still be running and reading it: so it is read and set atomically, never as
-// a plain variable. A test changes one only through setFor, and
-// TestNoTestAssignsWhatBackgroundWorkReads fails on a plain variable of the
-// kind that a test assigns.
+// a plain variable. A test changes one through setFor, which puts it back.
+// TestNoTestAssignsWhatBackgroundWorkReads looks for plain variables that
+// should be settings.
 type aSetting[T any] struct{ v atomic.Pointer[T] }
 
 // settingOf is a setting that is v until a test changes it.

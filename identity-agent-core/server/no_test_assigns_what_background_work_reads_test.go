@@ -18,11 +18,12 @@ import (
 //
 // What background work reads is found in the source, not listed: whatever a
 // `go` statement reaches, through the functions of this package and through
-// any function that hands on what it is given (inBackground does). It does not
-// follow a call through another package or through a field that holds a
-// function, so it can miss a read made that way. An assignment is left alone
-// where it cannot race: in init or TestMain, before any work runs, or after a
-// Lock in the same function.
+// any function that hands on what it is given (inBackground does). It follows
+// direct calls only, so it can miss a read made through another package, an
+// interface, or a variable or field that holds a function, or made only by a
+// request's handler. It checks the files built here without extra build tags.
+// An assignment is left alone where it cannot race: in init or TestMain,
+// before any work runs, or after a Lock in the same function.
 func TestNoTestAssignsWhatBackgroundWorkReads(t *testing.T) {
 	src := thisPackagesSource(t)
 	read := src.readInTheBackground()
@@ -132,8 +133,8 @@ func calledBy(c *ast.CallExpr) string {
 }
 
 // startedInTheBackground is everything the core hands to a goroutine: the
-// call of each go statement, what is given to time.AfterFunc, and what is
-// given to a function of the core that itself hands on one of its parameters.
+// call of each go statement, what is given to time.AfterFunc or a WaitGroup's
+// Go, and what is given to a function of the core that itself hands on one of its parameters.
 func (p *packageSource) startedInTheBackground() []ast.Node {
 	handsOn := map[types.Object]bool{}
 	for {
@@ -167,7 +168,7 @@ func (p *packageSource) startedInTheBackground() []ast.Node {
 					case *ast.GoStmt:
 						start(n.Call)
 					case *ast.CallExpr:
-						if to := p.calls(n); (to != nil && handsOn[to]) || calledBy(n) == "AfterFunc" {
+						if by := calledBy(n); handsOn[p.calls(n)] || by == "AfterFunc" || by == "Go" {
 							for _, a := range n.Args {
 								start(a)
 							}
