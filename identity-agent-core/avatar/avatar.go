@@ -166,7 +166,7 @@ func fromHSL(h, s, l float64) color.RGBA {
 
 // cropSquare takes the largest centred square, so a portrait keeps the face
 // rather than the ceiling.
-func cropSquare(src image.Image) image.Image {
+func cropSquare(src image.Image) *image.RGBA {
 	b := src.Bounds()
 	side := b.Dx()
 	if b.Dy() < side {
@@ -181,7 +181,7 @@ func cropSquare(src image.Image) image.Image {
 
 // scale resamples to size x size with bilinear interpolation — enough for a
 // downscale to 100 pixels, and it keeps the package dependency-free.
-func scale(src image.Image, size int) *image.RGBA {
+func scale(src *image.RGBA, size int) *image.RGBA {
 	b := src.Bounds()
 	out := image.NewRGBA(image.Rect(0, 0, size, size))
 	if b.Dx() == 0 || b.Dy() == 0 {
@@ -193,13 +193,13 @@ func scale(src image.Image, size int) *image.RGBA {
 		for x := 0; x < size; x++ {
 			sx := float64(x)*xRatio + float64(b.Min.X)
 			sy := float64(y)*yRatio + float64(b.Min.Y)
-			out.Set(x, y, bilinear(src, sx, sy))
+			out.SetRGBA(x, y, bilinear(src, sx, sy))
 		}
 	}
 	return out
 }
 
-func bilinear(src image.Image, x, y float64) color.RGBA {
+func bilinear(src *image.RGBA, x, y float64) color.RGBA {
 	b := src.Bounds()
 	x0, y0 := int(x), int(y)
 	x1, y1 := min(x0+1, b.Max.X-1), min(y0+1, b.Max.Y-1)
@@ -224,9 +224,12 @@ func bilinear(src image.Image, x, y float64) color.RGBA {
 	}
 }
 
-func at(src image.Image, x, y int) color.RGBA {
-	r, g, b, _ := src.At(x, y).RGBA()
-	return color.RGBA{uint8(r >> 8), uint8(g >> 8), uint8(b >> 8), 255}
+// at is one pixel, made opaque. It reads with RGBAAt because At returns its
+// colour behind an interface, which allocates once for every pixel read.
+func at(src *image.RGBA, x, y int) color.RGBA {
+	c := src.RGBAAt(x, y)
+	c.A = 255
+	return c
 }
 
 // encode writes a photograph as JPEG and anything else as PNG. Flat art keeps
