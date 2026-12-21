@@ -65,8 +65,8 @@ func (p signerPayload) namesNoOrganisation() bool {
 
 func (addSignerAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, error) {
 	var p signerPayload
-	if err := json.Unmarshal(ctx.AskBytes, &p); err != nil || p.InviteToken == "" {
-		return GenericPreview{}, fmt.Errorf("signer Ask missing invite_token")
+	if err := json.Unmarshal(ctx.AskBytes, &p); err != nil || checkInviteToken(p.InviteToken) != nil {
+		return GenericPreview{}, fmt.Errorf("signer Ask missing a readable invite_token")
 	}
 	if p.namesNoOrganisation() && strings.TrimSpace(p.OrgName) == "" {
 		return GenericPreview{}, errAFoundingAskNamesNoName
@@ -79,10 +79,7 @@ func (addSignerAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, erro
 			return GenericPreview{}, err
 		}
 	}
-	org := p.OrgName
-	if org == "" {
-		org = p.OrgAID
-	}
+	org := theNameShown(p.OrgName, p.OrgAID)
 	fields, ferr := declaredDisclosure(4)
 	if ferr != nil {
 		return GenericPreview{}, ferr
@@ -103,7 +100,7 @@ func (addSignerAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, erro
 		})
 	}
 	if !p.namesNoOrganisation() {
-		if row, unproved := s.theNameIsItsOwnWord(p.OrgAID, p.OrgName); unproved {
+		if row, unproved := s.whatNobodyChecked(p.OrgAID, p.OrgName); unproved {
 			details = append(details, row)
 		}
 	}
@@ -138,8 +135,8 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 		return map[string]interface{}{"ok": true, "declined": true}, nil
 	}
 	var p signerPayload
-	if err := json.Unmarshal(ctx.AskBytes, &p); err != nil || p.InviteToken == "" {
-		return nil, fmt.Errorf("signer Ask missing invite_token")
+	if err := json.Unmarshal(ctx.AskBytes, &p); err != nil || checkInviteToken(p.InviteToken) != nil {
+		return nil, fmt.Errorf("signer Ask missing a readable invite_token")
 	}
 	// An invitation to found an organisation that does not exist yet. Nothing
 	// here is made from the organisation's name or identifier: there is no
@@ -155,17 +152,7 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 	if err != nil {
 		return nil, err
 	}
-	// 1) Establish the org as a professional-tier contact (hardwired, no ceremony).
-	if p.OrgOOBI != "" {
-		if contact, _, cerr := s.EnsureKeriContact(p.OrgOOBI); cerr == nil && contact != nil {
-			if tierRank("professional") > tierRank(contact.ContactCategory) {
-				contact.ContactCategory = "professional"
-				_ = s.DataStore.SaveContact(*contact)
-			}
-		}
-	}
-
-	// 2) The organisation is verified first: its key log must check out, and
+	// 1) The organisation is verified first: its key log must check out, and
 	//    the owners and owner keys below are read from it.
 	party, perr := s.theVerifiedParty(p.SiteAID, p.SiteOOBI, p.OrgOOBI)
 	if perr != nil {
@@ -181,7 +168,7 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 		return nil, fmt.Errorf("which of this person's owner keys comes next is read from the organization's key log: %w", oerr)
 	}
 
-	// 3) WHO AGREES: THE OWNER IDENTITY THE ORGANISATION'S LOG NAMES
+	// 2) WHO AGREES: THE OWNER IDENTITY THE ORGANISATION'S LOG NAMES
 	//    (ADR-030 Amendment 5). An owner key is made only for an identifier an organisation's
 	//    key log names as an owner, never for this person's identifier with the
 	//    organisation. An owner named now agrees as the owner identity of
@@ -197,6 +184,11 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 		if err := s.anOwnerIsNamedIn(orgEvents); err != nil {
 			return nil, err
 		}
+	} else {
+		// 3) Keep the organisation as a professional-tier contact, now that it
+		//    is verified, at the address it signed for itself. One another
+		//    machine invited for is not recorded at that machine's address.
+		s.keepTheOrganisationAsAContact(p.OrgAID, p.OrgOOBI)
 	}
 	ownerAID, oobi, err := s.theOwnerIdentityToAgreeAs(orgEvents)
 	if err != nil {
@@ -361,10 +353,7 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 		}
 	}
 
-	org := p.OrgName
-	if org == "" {
-		org = p.OrgAID
-	}
+	org := theNameShown(p.OrgName, p.OrgAID)
 	return map[string]interface{}{
 		"ok":           true,
 		"invite_token": p.InviteToken,

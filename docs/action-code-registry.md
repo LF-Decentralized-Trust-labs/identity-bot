@@ -303,7 +303,7 @@ private-use range or inside an implementation.
   no organization, one another identifier signed, or one served from anywhere but the
   address `org_oobi` is under, is refused (ADR-030, Amendment 7).
 - **Preview:** "Join {org} as {role}." The name is the organization's own word, and the
-  screen says so unless the person's contacts hold `org_aid` under that name.
+  screen says so unless the person added or accepted `org_aid` as a contact under that name.
 - **Outcome:** the individual derives/reuses a stable pairwise AID for the org and
   is added to the org's roster (pending → active on approval). The *code + schema
   are universal*; the roster/approval mechanics are an implementation concern.

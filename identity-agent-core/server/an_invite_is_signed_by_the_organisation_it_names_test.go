@@ -352,7 +352,7 @@ func TestANameNothingBacksIsShownAsTheOrganisationsOwnWord(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("the organisation's own invite was not shown: %d %s", rec.Code, rec.Body)
 		}
-		return strings.Contains(rec.Body.String(), "Its own word")
+		return strings.Contains(rec.Body.String(), "are its own word")
 	}
 	for _, action := range []int{3, 4} {
 		if !marked(action, "A Known Company") {
@@ -369,6 +369,19 @@ func TestANameNothingBacksIsShownAsTheOrganisationsOwnWord(t *testing.T) {
 	keep(witness.ContactSourceInbound, "pending_inbound")
 	if !marked(3, "A Known Company") {
 		t.Error("a contact request nobody accepted made a name known")
+	}
+	// Made by signing in there, or by an earlier invite: the name is the one
+	// the organisation gave.
+	keep("keri", "verified")
+	if !marked(3, "A Known Company") {
+		t.Error("a contact the person never agreed to made a name known")
+	}
+	// A name that would show as nothing is not shown, and what the invite
+	// says is still marked.
+	for _, name := range []string{"", "   ", "\u200b", "\u3164"} {
+		if !marked(4, name) || theNameShown(name, orgAID) != orgAID {
+			t.Errorf("the name %q was shown, or the invite unmarked", name)
+		}
 	}
 	keep("owner_added", "accepted")
 	for _, action := range []int{3, 4} {
@@ -396,8 +409,7 @@ func TestAnEarlierVersionsInviteAndAgreementAreRefusedWithWhatToDo(t *testing.T)
 		t.Fatal(err)
 	}
 	for _, action := range []int{3, 4} {
-		// As an earlier version mints it: true in every field, and signed by
-		// an identifier that is not the organisation's.
+		// In the form from before ADR-030 Amendment 7.
 		unsigned, _ := json.Marshal(map[string]interface{}{"v": "ASK1", "t": action, "org_name": "The Organisation",
 			"org_aid": org.thisIdentityAgentsIdentifier(), "org_oobi": orgOOBI,
 			"site_aid": org.thisIdentityAgentsIdentifier(), "site_oobi": orgOOBI,
@@ -456,6 +468,55 @@ func TestAnotherRosterGetsItsInvitesSignedByTheOrganisation(t *testing.T) {
 	}
 	if ask, err := org.SignEmploymentInvite(place.URL, invite); !errors.Is(err, ErrThisOrganisationSignsNoInvite) || ask != nil {
 		t.Fatalf("an Identity Agent that does not hold the organisation's key signed its invite: %s, %v", ask, err)
+	}
+}
+
+// Through the scan route: org_aid is the very identifier that signed, and an
+// invite's code is one plain word. Anything more in either is refused before
+// it is shown, and approving it keeps no contact and sends nothing.
+func TestAnInviteGivesOneIdentifierAndOnePlainCode(t *testing.T) {
+	org, _ := foundedWith(t, agentWithDerivedIdentity(t), nil, 0)
+	place := anInvitingPlaceServing(t, org)
+	scanner := aPersonsDeviceThatReads(t, place)
+	orgAID := org.thisIdentityAgentsIdentifier()
+	// The organisation's log, served at any address that ends in its identifier.
+	served := place.Config.Handler
+	place.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/public/oobi/") {
+			r.URL.Path, r.URL.RawPath = "/public/oobi/"+orgAID, ""
+		}
+		served.ServeHTTP(w, r)
+	})
+	before, _ := scanner.DataStore.GetContacts()
+	refused := func(what string, action int, aid, code string) {
+		t.Helper()
+		oobi := place.URL + "/public/oobi/" + aid
+		ask, err := org.signAnInviteAsThisOrganisation(map[string]interface{}{"v": "ASK1", "t": action,
+			"org_name": "", "org_aid": aid, "org_oobi": oobi, "site_aid": aid, "site_oobi": oobi,
+			"invite_token": code}, oobi)
+		if err != nil {
+			t.Fatal(err)
+		}
+		link := place.serves("refused", ask)
+		if rec := scanAt("/api/scan/decode", map[string]any{"url": link}, scanner.handleScanDecode); rec.Code == http.StatusOK {
+			t.Errorf("action %d, %s %q: shown: %s", action, what, aid+" "+code, rec.Body)
+		}
+		if rec := scanAt("/api/scan/execute", map[string]any{"url": link, "approved": true,
+			"ask_digest": askDigest(ask)}, scanner.handleScanExecute); rec.Code == http.StatusOK {
+			t.Errorf("action %d, %s %q: acted on: %s", action, what, aid+" "+code, rec.Body)
+		}
+	}
+	for _, action := range []int{3, 4} {
+		for _, prefix := range []string{"EANOTHER/", "EANOTHER?/", "EANOTHER#/", "EANOTHER%2f", "Another Organisation/", "../"} {
+			refused("an identifier", action, prefix+orgAID, "tok")
+		}
+		for _, code := range []string{"../x", "a/b", "a?b", "a#b", "a%2fb", "a b", ""} {
+			refused("a code", action, orgAID, code)
+		}
+	}
+	after, _ := scanner.DataStore.GetContacts()
+	if place.redeems != 0 || len(after) != len(before) {
+		t.Errorf("refused invites sent %d redeems and made %d contacts", place.redeems, len(after)-len(before))
 	}
 }
 

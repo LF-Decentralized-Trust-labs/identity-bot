@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
+	"unicode"
 
 	"identity-agent-core/enrolsecret"
 	"identity-agent-core/iacrypto"
@@ -40,30 +42,49 @@ import (
 // has no organisation to sign it: it stays the inviter's word, the person is
 // told so, and its vouch already names its invite (foundingVouchText).
 
+// aPlainWord is the form an identifier and an invite's code have: letters,
+// digits, "-" and "_". Both are put into addresses and compared as text, so
+// neither may hold what an address reads as something else.
+var aPlainWord = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+// checkInviteToken refuses an invite whose code is absent, or is not one plain
+// word: it becomes one part of the address the redeem is sent to.
+func checkInviteToken(token string) error {
+	if !aPlainWord.MatchString(token) {
+		return fmt.Errorf("this invite carries no code to answer it with, or one that is not readable, so it is refused")
+	}
+	return nil
+}
+
 // theOrganisationAsks says whether the organisation an invite names signed it:
 // orgAID and orgOOBI are the organisation the invite names, signerOOBI the
 // address its signature was checked against, base where it was served.
 //
-// It refuses an invite that names no organisation, and one served from another
-// place than the address it gives for its organisation's key log. What the
-// person agrees to send is sent to where the invite was served (its redeem),
-// and an inviting core serves both from the one address it is reached at: so
-// an invite copied to another place takes nothing there.
+// The signature was checked against the log of the identifier signerOOBI ends
+// in (resolveSignerKey), so signed is that identifier being orgAID itself, at
+// the organisation's own address.
+//
+// It refuses an invite that names no organisation, one whose org_aid is not an
+// identifier, and one served from another place than the address it gives for
+// its organisation's key log. What the person agrees to send is sent to where
+// the invite was served (its redeem), and an inviting core serves both from
+// the one address it is reached at.
 func theOrganisationAsks(orgAID, orgOOBI, signerOOBI, base string) (signed bool, err error) {
 	if orgAID == "" || orgOOBI == "" {
 		return false, fmt.Errorf("this invite does not name the organization it is from, so it is refused")
+	}
+	if !aPlainWord.MatchString(orgAID) {
+		return false, fmt.Errorf("this invite does not name its organization by an identifier, so it is refused")
 	}
 	served, signed := whereAnAskIsFrom(base, orgAID, orgOOBI, signerOOBI)
 	if !served {
 		return false, fmt.Errorf("this invite was not served from the address it gives for its organization, so it is refused")
 	}
-	return signed, nil
+	return signed && identifierOfOOBI(signerOOBI) == orgAID, nil
 }
 
 // anEarlierVersionMadeIt is what a person can do where the organisation did
-// send the invite they are refused: an Identity Agent from before ADR-030
-// Amendment 7 signs its invites with a key made for one use, which is not
-// told apart from a stranger's.
+// send the invite they are refused.
 const anEarlierVersionMadeIt = "If the organization did send it, its Identity Agent is an earlier version: " +
 	"ask for a new invite once it is updated"
 
@@ -139,25 +160,51 @@ func (s *CoreServer) anOwnerIsNamedIn(events []*keri.Event) error {
 	return nil
 }
 
-// theNameIsItsOwnWord is the row a consent screen shows where nothing backs the
-// name an invite gives its organisation: a signature proves which identifier
-// asks, never what it is called, so anybody can make an organisation and give
-// it any name. ok is false where the person's own contacts already hold that
-// identifier under that very name, and where the invite gives no name (the
-// identifier is shown instead).
-func (s *CoreServer) theNameIsItsOwnWord(orgAID, orgName string) (row PreviewDetail, ok bool) {
-	if strings.TrimSpace(orgName) == "" {
-		return PreviewDetail{}, false
+// theNameShown is the name an invite gives its organisation, or the
+// organisation's identifier where that name would show as nothing.
+func theNameShown(orgName, orgAID string) string {
+	for _, r := range orgName {
+		// Letters that are drawn as blank, besides the spaces and the
+		// characters that are not drawn at all.
+		if unicode.IsGraphic(r) && !unicode.IsSpace(r) && !unicode.Is(unicode.M, r) &&
+			!strings.ContainsRune("\u115f\u1160\u3164\uffa0\u2800", r) {
+			return orgName
+		}
 	}
-	if c, err := s.DataStore.GetContact(orgAID); err == nil && c != nil && c.Alias == orgName &&
-		c.ContactSource != witness.ContactSourceInbound && c.Status != "pending_inbound" {
+	return orgAID
+}
+
+// whatNobodyChecked is the row a consent screen shows where nothing backs what
+// an invite says of its organisation: a signature proves which identifier
+// asks, never what it is called, so anybody can make an organisation and
+// describe it as they like. ok is false only where the person themselves added
+// or accepted that identifier as a contact, under that very name. A contact
+// made by signing in there, or by an earlier invite, carries a name the
+// organisation gave and the person never agreed to, and does not count.
+func (s *CoreServer) whatNobodyChecked(orgAID, orgName string) (row PreviewDetail, ok bool) {
+	if c, err := s.DataStore.GetContact(orgAID); err == nil && c != nil &&
+		orgName != "" && c.Alias == orgName && witness.OwnerVouchesFor(*c) {
 		return PreviewDetail{}, false
 	}
 	return PreviewDetail{
-		Label: "Its name and picture",
-		Value: "Its own word: nothing has checked them, and it is not in your contacts under this name. " +
-			"Continue only if you were expecting this invite",
+		Label: "What it says of itself",
+		Value: "Its name, its picture and any role are its own word: nothing has checked them, " +
+			"and you have not added it to your contacts under this name. Continue only if you were expecting this invite",
 	}, true
+}
+
+// keepTheOrganisationAsAContact records the organisation, once verified, as a
+// professional contact at the address its invite was served from. The one
+// expected there is named, so nobody else is recorded in its place.
+func (s *CoreServer) keepTheOrganisationAsAContact(orgAID, orgOOBI string) {
+	contact, _, err := s.ensureKeriContactIs(orgOOBI, orgAID)
+	if err != nil || contact == nil || contact.AID != orgAID {
+		return
+	}
+	if tierRank("professional") > tierRank(contact.ContactCategory) {
+		contact.ContactCategory = "professional"
+		_ = s.DataStore.SaveContact(*contact)
+	}
 }
 
 // theOwnerIdentityNamedIn is theOwnerIdentityTheLogNames for a log held as
