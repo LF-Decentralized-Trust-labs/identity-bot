@@ -472,6 +472,29 @@ func (c *controllerGrants) RevokeUngranted() error {
 	return c.save(all)
 }
 
+// RevokePairedBeforeGrants removes every machine whose row names no grant and
+// does not wait for one: a machine paired before machines were given grants.
+func (c *controllerGrants) RevokePairedBeforeGrants() error {
+	grantsLock.Lock()
+	defer grantsLock.Unlock()
+	all, err := c.load()
+	if err != nil {
+		return err
+	}
+	removed := false
+	for aid, g := range all {
+		if g.CredentialSAID == "" && !g.CredentialPending {
+			delete(all, aid)
+			removed = true
+			log.Printf("[controller] %s was paired before machines were given grants, and the key log revokes a grant there is no record of here: it is removed until its owner grants it", aid)
+		}
+	}
+	if !removed {
+		return nil
+	}
+	return c.save(all)
+}
+
 // SetCredential records the credential issued for a machine's grant.
 func (c *controllerGrants) SetCredential(aid, said string) error {
 	grantsLock.Lock()
