@@ -13,6 +13,7 @@ import (
 	"hash/fnv"
 	"log"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -614,6 +615,33 @@ func (s *Service) designatedTargets(designated []string) map[string]witnessTarge
 		}
 	}
 	return known
+}
+
+// KnownAddresses is where each witness may be reached, for a read that looks a
+// witness up by its key (ReadWitnessCopies): the bootstrap pool, whose
+// addresses are pinned, and every contact the owner vouches for that says it
+// is a witness. A contact's word for its key is not checked when it is kept,
+// and a witness's key is public, so two contacts may name one key: both
+// addresses are given, and the read believes only what that key signed.
+func (s *Service) KnownAddresses() []BootstrapWitness {
+	pool := slices.Clone(BootstrapPool())
+	pinned := map[string]bool{}
+	for _, b := range pool {
+		pinned[b.WitnessKey] = true
+	}
+	contacts, err := s.Contacts.GetContacts()
+	if err != nil {
+		return pool
+	}
+	for _, c := range contacts {
+		if !ownerVouchesFor(c) {
+			continue
+		}
+		if meta, _ := s.Store.GetContactMeta(c.AID); meta != nil && meta.WitnessKey != "" && !pinned[meta.WitnessKey] {
+			pool = append(pool, BootstrapWitness{AID: c.AID, WitnessKey: meta.WitnessKey, URL: witnessBase(c.OobiURL)})
+		}
+	}
+	return pool
 }
 
 func (s *Service) defaultPostEvent(ctx context.Context, witnessURL string, body []byte) (map[string]interface{}, error) {

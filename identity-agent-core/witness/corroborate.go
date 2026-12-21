@@ -8,6 +8,7 @@ import (
 	"github.com/LF-Decentralized-Trust-labs/identity-bot/identity-agent-core/witnessproto"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -445,16 +446,79 @@ func corroborateThrough(client *http.Client, pool []BootstrapWitness, ownerAID s
 // itself), and, when its notice departs from the presented log, the event it
 // states.
 func askWitness(ctx context.Context, client *http.Client, pool []BootstrapWitness, key, ownerAID string, presented []map[string]interface{}, now time.Time) oneWitnessAnswer {
-	hint := ""
+	var hints []string
 	for _, b := range pool {
-		if b.WitnessKey == key && b.URL != "" {
-			hint = strings.TrimRight(b.URL, "/")
-			break
+		if hint := strings.TrimRight(b.URL, "/"); b.WitnessKey == key && hint != "" && !slices.Contains(hints, hint) {
+			hints = append(hints, hint)
 		}
 	}
-	if hint == "" {
+	switch len(hints) {
+	case 0:
 		return oneWitnessAnswer{err: fmt.Errorf("%w for %s", errNoAddressKnown, key)}
+	case 1:
+		return askWitnessAt(ctx, client, hints[0], key, ownerAID, presented, now)
 	}
+	// More than one address is claimed for the key, and any of them may be
+	// somebody else's, which can pass on the witness's own signed notice: an
+	// old one, or beside a log it changed. So all are asked at once, every
+	// answer is waited for within the deadline, and of those whose log
+	// verifies and is the one the notice states, the one that goes furthest is
+	// taken. What any of them kept as a conflicting event is kept, because the
+	// identity's own signature proves it.
+	answers := make([]oneWitnessAnswer, len(hints))
+	var wg sync.WaitGroup
+	for i, hint := range hints {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			answers[i] = askWitnessAt(ctx, client, hint, key, ownerAID, presented, now)
+		}()
+	}
+	wg.Wait()
+	best := -1
+	var conflicting []map[string]interface{}
+	for i, a := range answers {
+		conflicting = append(conflicting, a.conflicting...)
+		if a.servesItsLog(ownerAID) && (best < 0 || a.state.SN > answers[best].state.SN) {
+			best = i
+		}
+	}
+	if best < 0 {
+		// None can be used. One that gave the signed notice says most.
+		best = max(0, slices.IndexFunc(answers, func(a oneWitnessAnswer) bool { return a.err == nil }))
+	}
+	out := answers[best]
+	out.conflicting = conflicting
+	return out
+}
+
+// servesItsLog reports whether the answer carries the log its signed notice
+// states, verified as ownerAID's signed key log from its published bytes.
+func (a oneWitnessAnswer) servesItsLog(ownerAID string) bool {
+	if a.err != nil {
+		return false
+	}
+	if a.state.SN < 0 {
+		return true
+	}
+	rebuilt, ok := drivers.RecordsFromVerifiedBytes(a.replica)
+	if !ok || !ServesWhatItStates(a.state, rebuilt) {
+		return false
+	}
+	_, why := signedKeyLog(ownerAID, rebuilt)
+	return why == ""
+}
+
+// ServesWhatItStates reports whether log holds the event a witness's signed
+// notice says is its newest, at its place. A witness signs the notice and
+// serves the log unsigned, so a log that stops short of that event, or holds
+// another there, is not the one it stated.
+func ServesWhatItStates(state witnessproto.KeyState, log []map[string]interface{}) bool {
+	return state.SN < 0 || (state.SN < len(log) && eventDigestOf(log[state.SN]) == state.SAID)
+}
+
+// askWitnessAt is askWitness at one address.
+func askWitnessAt(ctx context.Context, client *http.Client, hint, key, ownerAID string, presented []map[string]interface{}, now time.Time) oneWitnessAnswer {
 	c, ours := witnessClient(client, hint)
 	if ours {
 		// A client made for this one question is not kept: its idle connections

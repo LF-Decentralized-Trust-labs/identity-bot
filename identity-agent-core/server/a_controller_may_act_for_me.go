@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"identity-agent-core/atomicfile"
 	"identity-agent-core/iacrypto"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -419,6 +420,55 @@ func (c *controllerGrants) Revoke(aid string) error {
 		return err
 	}
 	delete(all, strings.TrimSpace(aid))
+	return c.save(all)
+}
+
+// RevokeGrantedBy removes every machine whose grant is the credential said,
+// and the machine holder where its grant still waits for a credential: said
+// was that machine's, and is revoked, so nothing it waits for stands. None is
+// not an error, and the file is left as it is.
+func (c *controllerGrants) RevokeGrantedBy(said, holder string) error {
+	if said == "" {
+		return nil
+	}
+	grantsLock.Lock()
+	defer grantsLock.Unlock()
+	all, err := c.load()
+	if err != nil {
+		return err
+	}
+	removed := false
+	for aid, g := range all {
+		if g.CredentialSAID == said || (g.CredentialSAID == "" && holder != "" && aid == holder) {
+			delete(all, aid)
+			removed = true
+		}
+	}
+	if !removed {
+		return nil
+	}
+	return c.save(all)
+}
+
+// RevokeUngranted removes every machine whose row names no grant.
+func (c *controllerGrants) RevokeUngranted() error {
+	grantsLock.Lock()
+	defer grantsLock.Unlock()
+	all, err := c.load()
+	if err != nil {
+		return err
+	}
+	removed := false
+	for aid, g := range all {
+		if g.CredentialSAID == "" {
+			delete(all, aid)
+			removed = true
+			log.Printf("[controller] %s names no grant, and the key log revokes one there is no record of here: it is removed until its owner grants it again", aid)
+		}
+	}
+	if !removed {
+		return nil
+	}
 	return c.save(all)
 }
 

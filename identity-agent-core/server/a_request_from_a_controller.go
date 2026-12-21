@@ -294,6 +294,23 @@ func (s *CoreServer) theControllerBehindIf(
 		return none, unmeasured, fmt.Errorf("this signed request has already been used")
 	}
 
+	// Proved to be this machine, so now held to the key log as the identity's
+	// witnesses hold it. After the signature so that only the machine itself
+	// learns why, and so nobody unproven makes this Identity Agent ask its
+	// witnesses anything. Bringing the log level can remove this very machine,
+	// so its grant is read again and is the one carried forward.
+	if err := s.theLogKeptHereIsLevel(); err != nil {
+		return none, unmeasured, err
+	}
+	grant, live, err = s.controllers().Live(aid, now)
+	if err != nil {
+		return none, unmeasured, fmt.Errorf(
+			"which machines may act for this identity could not be read, so none were admitted: %w", err)
+	}
+	if !live {
+		return none, unmeasured, s.whyThisMachineWasNotAdmitted(r, aid, sig, stamp, now)
+	}
+
 	// A row in the file is not enough on its own: what the identity signed
 	// for this machine has to stand too. Refused here, before any route runs,
 	// so that no route has to remember to ask, and only after the signature

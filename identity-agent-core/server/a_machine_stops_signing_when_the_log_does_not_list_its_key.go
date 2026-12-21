@@ -130,32 +130,12 @@ func (s *CoreServer) stopSigningWhereTheLogDoesNotListThisMachine() (bool, error
 		return false, nil
 	}
 
-	in := drivers.ValidateKELInput{AID: identity.AID}
-	for _, ev := range held {
-		raw, err := base64.StdEncoding.DecodeString(ev.RawBytesB64)
-		if err != nil {
-			return false, fmt.Errorf("the key log kept here holds an unreadable event at %d", ev.SequenceNumber)
-		}
-		in.RawEvents = append(in.RawEvents, raw)
-		in.Signatures = append(in.Signatures, ev.ControllerSignatures())
-	}
-	for _, rec := range beyond {
-		raw, err := base64.StdEncoding.DecodeString(fmt.Sprint(rec["raw_bytes_b64"]))
-		if err != nil {
-			return false, fmt.Errorf("the witnessed log holds an unreadable event")
-		}
-		in.RawEvents = append(in.RawEvents, raw)
-		in.Signatures = append(in.Signatures, drivers.RecordSignatures(rec))
-	}
-	res, err := drivers.ValidateKELFromBytes(in)
+	raws, err := verifiedAfter(identity.AID, held, beyond)
 	if err != nil {
 		return false, err
 	}
-	if !res.KelVerified {
-		return false, fmt.Errorf("the witnessed log beyond the one kept here does not verify: %v", res.ValidationErrors)
-	}
 
-	raw := in.RawEvents[len(held)+newest]
+	raw := raws[len(held)+newest]
 	var ev struct {
 		S string   `json:"s"`
 		D string   `json:"d"`
@@ -210,14 +190,23 @@ func (s *CoreServer) stopSigningWhereTheLogDoesNotListThisMachine() (bool, error
 // kept here after that establishment event (after) that the witnessed events
 // supersede are set aside first, never deleted (store.SetAsideEventsFrom).
 func (s *CoreServer) signAgainAt(identity *store.IdentityState, after []store.EventRecord, beyond []map[string]interface{}, key string, gen int) error {
-	for i, kept := range after {
-		if i < len(beyond) && witness.EventDigestOf(beyond[i]) == witness.EventDigestOf(ownLogForVerification([]store.EventRecord{kept})[0]) {
-			continue
+	held := 0 // how many of beyond the log kept here already holds
+	for held < len(after) && held < len(beyond) &&
+		witness.EventDigestOf(beyond[held]) == witness.EventDigestOf(ownLogForVerification(after[held : held+1])[0]) {
+		held++
+	}
+	// Before anything is changed: a record that cannot be written leaves the
+	// machine stopped with its log as it was, to be done again.
+	for _, rec := range beyond[held:] {
+		if err := s.recordWhatAnEventRevokes(identity.AID, []byte(eventOf(rec).raw)); err != nil {
+			return err
 		}
-		if err := s.DataStore.SetAsideEventsFrom(identity.AID, kept.SequenceNumber); err != nil {
-			return fmt.Errorf("set aside the interactions the witnessed log supersedes from %d: %w", kept.SequenceNumber, err)
+	}
+	if held < len(after) {
+		from := after[held].SequenceNumber
+		if err := s.DataStore.SetAsideEventsFrom(identity.AID, from); err != nil {
+			return fmt.Errorf("set aside the interactions the witnessed log supersedes from %d: %w", from, err)
 		}
-		break
 	}
 	for _, rec := range beyond {
 		ev := eventOf(rec)

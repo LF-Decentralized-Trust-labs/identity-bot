@@ -583,8 +583,14 @@ func (s *CoreServer) keepCommittedEvent(k drivers.KELKeep, ev *keri.Event) error
 				NextKeyDigest: rec.NextKeyDigest, Created: rec.Timestamp, EventCount: 1}, deviceFoundingPath)
 		}
 	}
+	kept := s.alreadyKept(rec)
+	if !kept {
+		if err := s.recordWhatAnEventRevokes(k.AID, k.Raw); err != nil {
+			return err
+		}
+	}
 	save := s.DataStore.SaveEvent
-	if k.Supersedes > 0 && !s.alreadyKept(rec) {
+	if k.Supersedes > 0 && !kept {
 		save = s.DataStore.SaveSupersedingEvent
 	}
 	if err := save(rec); err != nil {
@@ -628,7 +634,7 @@ func (s *CoreServer) keepCommittedEvent(k drivers.KELKeep, ev *keri.Event) error
 // follows it failed. Superseding again would move the rotation itself aside.
 func (s *CoreServer) alreadyKept(rec store.EventRecord) bool {
 	events, err := s.DataStore.GetEvents(rec.AID)
-	if err != nil || rec.SequenceNumber >= len(events) {
+	if err != nil || rec.SequenceNumber < 0 || rec.SequenceNumber >= len(events) {
 		return false
 	}
 	var held, got struct {
