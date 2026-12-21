@@ -477,7 +477,7 @@ func (w *aCheckWorld) approveAndSettle(t *testing.T) (string, string) {
 // the scratch place would be, so any attempt to make it would fail).
 func TestACheckOffASealedVolumeStaysInMemory(t *testing.T) {
 	w := aCheckOfABackup(t)
-	hookFor(t, dataDirIsOnTheSealedVolume, func(string) bool { return false })
+	setFor(t, dataDirIsOnTheSealedVolume, func(string) bool { return false })
 	if err := os.WriteFile(filepath.Join(w.fresh.DataDir, "restore-scratch"), []byte("not a directory"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -490,7 +490,7 @@ func TestACheckOffASealedVolumeStaysInMemory(t *testing.T) {
 // On a sealed volume the check unpacks and migrates the database in a scratch
 // place there, removed afterwards; with too little room it is refused no_room.
 func TestACheckOnASealedVolumeUsesItAndNeedsRoom(t *testing.T) {
-	hookFor(t, dataDirIsOnTheSealedVolume, func(string) bool { return true })
+	setFor(t, dataDirIsOnTheSealedVolume, func(string) bool { return true })
 
 	w := aCheckOfABackup(t)
 	w.told(t, store.ExchangeKindBackupCheck)
@@ -502,7 +502,7 @@ func TestACheckOnASealedVolumeUsesItAndNeedsRoom(t *testing.T) {
 	}
 
 	w2 := aCheckOfABackup(t)
-	hookFor(t, restoreFreeBytes, func(string) (int64, error) { return 1024, nil })
+	setFor(t, restoreFreeBytes, func(string) (int64, error) { return 1024, nil })
 	w2.told(t, store.ExchangeKindBackupCheck)
 	if state, code := w2.approveAndSettle(t); state != restoreStateRefused || code != "no_room" {
 		t.Fatalf("a full sealed volume ended %s (%s)", state, code)

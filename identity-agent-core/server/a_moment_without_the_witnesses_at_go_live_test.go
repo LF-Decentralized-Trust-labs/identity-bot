@@ -23,7 +23,7 @@ func TestAMomentWithoutTheWitnessesAtGoLiveDoesNotHoldItForGood(t *testing.T) {
 			w := aCheckOfABackup(t)
 			w.founded.srv.Close()
 			var reached atomic.Bool
-			prev := hookFor(t, aRestoreStopsBeforeItIsMarkedLive, func() bool {
+			prev := setFor(t, aRestoreStopsBeforeItIsMarkedLive, func() bool {
 				w.wit.goesDown()
 				reached.Store(true)
 				return mode != "in process"

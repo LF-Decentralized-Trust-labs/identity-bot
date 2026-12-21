@@ -92,7 +92,7 @@ func TestARefusedRestoreAbandonsItsCeremonyBeforeItIsPutBack(t *testing.T) {
 		t.Fatalf("the restore's ceremony is %s", c.Status)
 	}
 	var seen *OwnerCeremony
-	hookFor(t, aRefusedRestoreIsAboutToBePutBack, func() {
+	setFor(t, aRefusedRestoreIsAboutToBePutBack, func() {
 		ceremonyMu.Lock()
 		seen, _ = w.fresh.loadCeremony()
 		ceremonyMu.Unlock()

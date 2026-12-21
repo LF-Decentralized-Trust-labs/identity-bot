@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"identity-agent-core/witness"
@@ -22,16 +21,21 @@ import (
 // background work reads (a witnessing pass, the witness service's own loops).
 // A test may therefore change the pool part-way through, with its servers
 // running, without a data race.
-var theTestsPool atomic.Pointer[func() []witness.BootstrapWitness]
+//
+// It is a setting like any other, but it is changed through
+// usesTheBootstrapPool, never setFor: the variable the core reads belongs to
+// another package, which a running core also sets, and the pool is put back
+// only once the test's servers have stopped.
+var theTestsPool = settingOf[func() []witness.BootstrapWitness](nil)
 
 // theTestsBootstrapPool is the only value witness.BootstrapWitnesses holds
 // while the tests run.
 func theTestsBootstrapPool() []witness.BootstrapWitness {
-	pool := theTestsPool.Load()
-	if pool == nil || *pool == nil {
+	pool := theTestsPool.get()
+	if pool == nil {
 		return nil
 	}
-	return (*pool)()
+	return pool()
 }
 
 // theTestsPoolIsInPlace is whether witness.BootstrapWitnesses is still the
@@ -54,21 +58,23 @@ func usesTheBootstrapPool(t testing.TB, pool func() []witness.BootstrapWitness) 
 	if !theTestsPoolIsInPlace() {
 		t.Fatal("witness.BootstrapWitnesses was written directly; a test changes the bootstrap pool only through usesTheBootstrapPool")
 	}
-	prior := theTestsPool.Swap(&pool)
+	prior := theTestsPool.set(pool)
 	t.Cleanup(func() {
 		endTheBackgroundWorkOfItsServers(t)
 		if !theTestsPoolIsInPlace() {
 			t.Error("witness.BootstrapWitnesses was written directly during the test; a test changes the bootstrap pool only through usesTheBootstrapPool")
 			witness.BootstrapWitnesses = theTestsBootstrapPool
 		}
-		theTestsPool.Store(prior)
+		theTestsPool.set(prior)
 	})
 }
 
 // A test may change the bootstrap pool while a server's background work is
 // reading it, and puts back what it found when it ends.
 func TestTheBootstrapPoolChangesSafelyWhileItIsRead(t *testing.T) {
-	before := theTestsPool.Load()
+	if theTestsPool.get() != nil {
+		t.Fatal("a test before this one left its pool behind")
+	}
 	t.Run("changed while read", func(t *testing.T) {
 		stop := make(chan struct{})
 		reading := make(chan struct{})
@@ -101,7 +107,7 @@ func TestTheBootstrapPoolChangesSafelyWhileItIsRead(t *testing.T) {
 			t.Fatalf("the pool is %+v, not the one given last", got)
 		}
 	})
-	if theTestsPool.Load() != before {
+	if theTestsPool.get() != nil {
 		t.Fatal("the pool a test gave was not put back when it ended")
 	}
 }

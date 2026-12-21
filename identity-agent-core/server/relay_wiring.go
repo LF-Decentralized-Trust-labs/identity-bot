@@ -401,7 +401,7 @@ func (s *CoreServer) startRelayUnder(parent context.Context) {
 
 // relayRetryWait is the first wait before trying an unreachable relay again;
 // it doubles up to five minutes.
-var relayRetryWait = 5 * time.Second
+var relayRetryWait = settingOf(5 * time.Second)
 
 // relayRetryLongest is the longest wait between tries.
 const relayRetryLongest = 5 * time.Minute
@@ -409,7 +409,7 @@ const relayRetryLongest = 5 * time.Minute
 // relayStartWait is the wait after attempt failed tries to start the relay
 // manager (0 first): relayRetryWait, doubling to relayRetryLongest.
 func relayStartWait(attempt int) time.Duration {
-	return backoff.Wait(relayRetryWait, relayRetryLongest, attempt)
+	return backoff.Wait(relayRetryWait.get(), relayRetryLongest, attempt)
 }
 
 // relayFailure is why a relay generation has no relay: what a screen shows

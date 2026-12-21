@@ -202,7 +202,7 @@ func (s *CoreServer) judgeWhatWitnessesHoldOtherwise(ctx context.Context, aid st
 		if !due {
 			continue
 		}
-		fork, next, err := s.forkHeldByWitnesses(forkWalk{ctx: ctx, most: judgePlacesAtOnce}, aid, []string{held.Witness}, from)
+		fork, next, err := s.forkHeldByWitnesses(forkWalk{ctx: ctx, most: judgePlacesAtOnce.get()}, aid, []string{held.Witness}, from)
 		if err != nil {
 			log.Printf("[witness] what %s holds at sequence number %d of %s cannot be judged against the log kept here: %v",
 				held.Witness, held.SN, aid, err)
@@ -250,7 +250,7 @@ func (s *CoreServer) judgeLogsSent(running context.Context, sent map[string]bool
 	if len(sent) == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(running, judgingTime)
+	ctx, cancel := context.WithTimeout(running, judgingTime.get())
 	defer cancel()
 	aids := make([]string, 0, len(sent))
 	for aid := range sent {
@@ -263,7 +263,7 @@ func (s *CoreServer) judgeLogsSent(running context.Context, sent map[string]bool
 }
 
 // judgingTime is how long the judging after one pass may take.
-var judgingTime = time.Minute
+var judgingTime = settingOf(time.Minute)
 
 // forgetJudgementsExcept drops what was remembered of aid's witnesses that
 // are no longer found holding its log otherwise.
@@ -285,8 +285,8 @@ func (s *CoreServer) forgetJudgementsExcept(aid string, findings []witness.HeldO
 // before its witness is asked again, and judgePlacesAtOnce the most places
 // of a log one judgement asks a witness about.
 var (
-	judgeAgainAfter   = 10 * time.Minute
-	judgePlacesAtOnce = 16
+	judgeAgainAfter   = settingOf(10 * time.Minute)
+	judgePlacesAtOnce = settingOf(16)
 )
 
 // otherwiseFinding is what was found of a witness, as a judgement is
@@ -338,5 +338,5 @@ func (s *CoreServer) judged(found otherwiseFinding, settled bool, next int) {
 		s.witnessing.judgedOtherwise = map[string]judgedOtherwise{}
 	}
 	s.witnessing.judgedOtherwise[found.aid+"|"+found.witness] = judgedOtherwise{
-		found: found, settled: settled, again: witnessNow().Add(judgeAgainAfter), next: next}
+		found: found, settled: settled, again: witnessNow().Add(judgeAgainAfter.get()), next: next}
 }

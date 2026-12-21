@@ -132,7 +132,7 @@ func whatRule6RefusesOf(root []byte, me string, events []*keri.Event, kel []map[
 	// rotation of it. Whatever the organisation's machine let start, this
 	// device does not sign one until a handed-over organisation can rotate
 	// again through its owners' devices (ADR-087 Amendment 6, "Limits").
-	if len(ev.Keys) == n && !handOversAreBuilt {
+	if len(ev.Keys) == n && !handOversAreBuilt.get() {
 		return none, aHandOverIsNotSignedYet
 	}
 

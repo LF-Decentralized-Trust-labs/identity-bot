@@ -118,17 +118,17 @@ type movedOnTry struct {
 // than the one before, up to movedOnLongestBackoff, and after
 // movedOnGiveUpAfter such passes this core stops and records that it did.
 var (
-	movedOnBackoff        = 30 * time.Second
-	movedOnLongestBackoff = time.Hour
-	movedOnGiveUpAfter    = 12
+	movedOnBackoff        = settingOf(30 * time.Second)
+	movedOnLongestBackoff = settingOf(time.Hour)
+	movedOnGiveUpAfter    = settingOf(12)
 )
 
 // witnessNow is the time the backoff is judged by.
 func witnessNow() time.Time { return witnessClock.get()() }
 
-// witnessClock is the clock witnessNow reads: a hook, so a test can move it
+// witnessClock is the clock witnessNow reads: a setting, so a test can move it
 // while a witnessing pass a server runs in the background still reads it.
-var witnessClock = hookOf(time.Now)
+var witnessClock = settingOf(time.Now)
 
 type witnessJob struct {
 	owner, record string
@@ -705,7 +705,7 @@ func (s *CoreServer) witnessRootsMovedOn(keeper drivers.KELKeeper) {
 // movedOnWait is how long to wait after the given number of tries (1 first):
 // movedOnBackoff, doubling to movedOnLongestBackoff.
 func movedOnWait(attempts int) time.Duration {
-	return backoff.Wait(movedOnBackoff, movedOnLongestBackoff, max(0, attempts-1))
+	return backoff.Wait(movedOnBackoff.get(), movedOnLongestBackoff.get(), max(0, attempts-1))
 }
 
 // endOrDelayMovedOn is what a pass that tried a moved-on root's witnesses
@@ -722,7 +722,7 @@ func (s *CoreServer) endOrDelayMovedOn(entry recovery.RootAIDMapEntry, held bool
 	}
 	try := s.witnessing.movedOnTries[entry.OldRootAID]
 	try.attempts++
-	gaveUp := try.attempts >= movedOnGiveUpAfter
+	gaveUp := try.attempts >= movedOnGiveUpAfter.get()
 	wait := movedOnWait(try.attempts)
 	try.notBefore = witnessNow().Add(wait)
 	// The job leaves the list now and is added again only after notBefore, so

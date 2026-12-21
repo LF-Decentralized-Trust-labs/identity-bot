@@ -39,7 +39,5 @@ func TestAHandOverIsRefusedWhenAskedToStart(t *testing.T) {
 // reads, since owners signing outside these devices can make one.
 func aHandOverMayStart(t *testing.T) {
 	t.Helper()
-	was := handOversAreBuilt
-	handOversAreBuilt = true
-	t.Cleanup(func() { handOversAreBuilt = was })
+	setFor(t, handOversAreBuilt, true)
 }

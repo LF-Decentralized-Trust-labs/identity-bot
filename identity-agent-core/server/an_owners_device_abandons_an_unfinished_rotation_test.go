@@ -50,9 +50,7 @@ func askTheDeviceToAbandonAsTheTermsSay(t *testing.T, r http.Handler, token stri
 // abandoned, for the rest of the test.
 func theBoundIs(t *testing.T, d time.Duration) {
 	t.Helper()
-	prev := anEarlierRotationIsAbandonedAfter
-	anEarlierRotationIsAbandonedAfter = d
-	t.Cleanup(func() { anEarlierRotationIsAbandonedAfter = prev })
+	setFor(t, anEarlierRotationIsAbandonedAfter, d)
 }
 
 // An organisation's machine that keeps back its own signature from a

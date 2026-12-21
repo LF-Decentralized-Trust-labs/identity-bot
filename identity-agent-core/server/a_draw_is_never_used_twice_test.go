@@ -46,9 +46,7 @@ func (s *aSourceThatGives) Read(p []byte) (int, error) {
 // the test.
 func drawingFrom(t *testing.T, src io.Reader) {
 	t.Helper()
-	prior := keyDrawSource
-	keyDrawSource = src
-	t.Cleanup(func() { keyDrawSource = prior })
+	setFor(t, keyDrawSource, src)
 }
 
 func drawOf(b byte) []byte { return bytes.Repeat([]byte{b}, store.DrawnSize) }
@@ -176,7 +174,9 @@ func TestNoContactAnswerCarriesItsKeyBytes(t *testing.T) {
 
 // Nothing outside a test chooses where draws come from.
 func TestOnlyATestReplacesTheSourceOfDraws(t *testing.T) {
-	assigns := regexp.MustCompile(`\bkeyDrawSource\s*=`)
+	const made = "var keyDrawSource = settingOf[io.Reader](rand.Reader)"
+	named := regexp.MustCompile(`\bkeyDrawSource\b`)
+	read := regexp.MustCompile(`\bkeyDrawSource\.get\(\)`)
 	files, _ := filepath.Glob("*.go")
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
@@ -187,8 +187,9 @@ func TestOnlyATestReplacesTheSourceOfDraws(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, line := range strings.Split(string(src), "\n") {
-			if assigns.MatchString(line) && !strings.Contains(line, "var keyDrawSource io.Reader = rand.Reader") {
-				t.Fatalf("%s assigns the source of draws: %s", f, strings.TrimSpace(line))
+			code, _, _ := strings.Cut(line, "//")
+			if named.MatchString(read.ReplaceAllString(code, "")) && strings.TrimSpace(code) != made {
+				t.Fatalf("%s does more with the source of draws than read it: %s", f, strings.TrimSpace(line))
 			}
 		}
 	}

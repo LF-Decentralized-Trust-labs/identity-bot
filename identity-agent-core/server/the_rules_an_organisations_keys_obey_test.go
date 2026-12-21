@@ -1101,7 +1101,7 @@ func TestTheWitnessingPassAsksWhetherTheMachineIsListedAtMostSoOften(t *testing.
 		return nil, nil
 	})
 	now := time.Now().Add(time.Hour) // after any pass the server ran itself
-	hookFor(t, witnessClock, func() time.Time { return now })
+	setFor(t, witnessClock, func() time.Time { return now })
 	o.m.checkTheMachineIsListedIfDue()
 	o.m.checkTheMachineIsListedIfDue()
 	if reads != 1 {

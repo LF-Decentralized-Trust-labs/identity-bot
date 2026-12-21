@@ -375,7 +375,7 @@ func theOwnersKeyForTheRotation(raw, root []byte, identity, owner string, events
 // restoreOutcomeAsk is how often a device that approved a restore asks what
 // became of it, while it follows the restore by itself. A test shortens it
 // (setFor) so it need not wait.
-var restoreOutcomeAsk = waitOf(2 * time.Second)
+var restoreOutcomeAsk = settingOf(2 * time.Second)
 
 // followTheRestoreToItsRotation asks what became of a restore this device
 // approved until the machine holds its recovery rotation for the owner's

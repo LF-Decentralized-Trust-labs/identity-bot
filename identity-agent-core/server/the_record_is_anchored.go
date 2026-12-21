@@ -73,7 +73,7 @@ const recordIdentityFile = "record_identity.json"
 const capabilityRecordAnchoring = activitylog.CapabilityRecordAnchoring
 
 var (
-	anchorEvery = intFromEnv("RECORD_ANCHOR_EVERY", 20)
+	anchorEvery = settingOf(intFromEnv("RECORD_ANCHOR_EVERY", 20))
 )
 
 func intFromEnv(name string, def int) int {
@@ -644,7 +644,7 @@ func sortConversations(cs []anchoredConversation) {
 
 // noteRecorded counts one recorded message, anchoring once enough have been.
 func (s *CoreServer) noteRecorded() {
-	if s.record.recorded.Add(1) >= int64(anchorEvery) {
+	if s.record.recorded.Add(1) >= int64(anchorEvery.get()) {
 		s.record.recorded.Store(0)
 		s.inBackground(func(context.Context) {
 			if _, err := s.anchorRecord(); err != nil {

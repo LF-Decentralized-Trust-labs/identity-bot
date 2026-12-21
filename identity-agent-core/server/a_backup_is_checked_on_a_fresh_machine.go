@@ -770,7 +770,7 @@ func (s *CoreServer) carryOnWithTheCheck(run *restoreRun, approval *restoreAppro
 
 // restoreWitnessRetry is how long a check waits before asking the witnesses
 // again. A test shortens it (setFor) so it need not wait.
-var restoreWitnessRetry = waitOf(30 * time.Second)
+var restoreWitnessRetry = settingOf(30 * time.Second)
 
 // archiveRefusal names, in the contract's codes, what the one check of an
 // archive's signature by its identity refused it with (backup.ReadSigned,
@@ -922,12 +922,12 @@ func (s *CoreServer) checkWhatItRestores(run *restoreRun, approval *restoreAppro
 // restoreScratchMargin is room kept free beside a check's scratch copy.
 const restoreScratchMargin = 64 << 20
 
-// dataDirIsOnTheSealedVolume is the sealed volume's own question: a hook so a
+// dataDirIsOnTheSealedVolume is the sealed volume's own question: a setting, so a
 // test can stand either kind of machine.
-var dataDirIsOnTheSealedVolume = hookOf(secureenclave.DataDirIsOnTheSealedVolume)
+var dataDirIsOnTheSealedVolume = settingOf(secureenclave.DataDirIsOnTheSealedVolume)
 
 // restoreFreeBytes is the free space on the volume a check would unpack on.
-var restoreFreeBytes = hookOf(backup.FreeBytes)
+var restoreFreeBytes = settingOf(backup.FreeBytes)
 
 // witnessedLogRefusal maps what the witnessed log refused to the contract's codes.
 func witnessedLogRefusal(err error) error {

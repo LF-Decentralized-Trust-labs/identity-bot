@@ -476,9 +476,7 @@ func (w *witnessedOwnLog) judgedAfresh(t *testing.T, liar *aLyingWitness) {
 // the place where what the witness holds names the kept log's event below
 // it: the two part there, and nothing below can differ.
 func TestAWitnessIsAskedAboutAFewPlacesAtATime(t *testing.T) {
-	priorMost := judgePlacesAtOnce
-	judgePlacesAtOnce = 2
-	t.Cleanup(func() { judgePlacesAtOnce = priorMost })
+	setFor(t, judgePlacesAtOnce, 2)
 	peer := startPeer(t, "witness")
 	w := aWitnessedOwnLogReaching(t, peer, peer.base)
 	second := w.aSecondCopy(t)
@@ -503,7 +501,7 @@ func TestAWitnessIsAskedAboutAFewPlacesAtATime(t *testing.T) {
 		return other[sn], nil
 	}
 	found := otherwiseFinding{aid: w.aid, witness: peer.witnessKey, sn: 5, kept: "EKept"}
-	fork, next, err := w.s.forkHeldByWitnesses(forkWalk{ctx: context.Background(), most: judgePlacesAtOnce}, w.aid, []string{peer.witnessKey}, 5)
+	fork, next, err := w.s.forkHeldByWitnesses(forkWalk{ctx: context.Background(), most: judgePlacesAtOnce.get()}, w.aid, []string{peer.witnessKey}, 5)
 	if fork != nil || err != nil {
 		t.Fatalf("a fork was found on unsigned events: %+v %v", fork, err)
 	}
@@ -516,9 +514,7 @@ func TestAWitnessIsAskedAboutAFewPlacesAtATime(t *testing.T) {
 	if _, due := w.s.dueForJudging(found, 5); due {
 		t.Fatal("a judgement cut short is due again at once")
 	}
-	prior := judgeAgainAfter
-	judgeAgainAfter = 0
-	t.Cleanup(func() { judgeAgainAfter = prior })
+	setFor(t, judgeAgainAfter, 0)
 	w.s.judged(found, false, next)
 	if from, due := w.s.dueForJudging(found, 5); !due || from != 3 {
 		t.Fatalf("the next judgement is due %v from place %d", due, from)
@@ -544,9 +540,7 @@ func TestAWitnessIsAskedAboutAFewPlacesAtATime(t *testing.T) {
 // of its own: it ends when that time is up, and the place it was asking
 // about is asked about again later.
 func TestAWitnessThatStallsWhenAskedTakesNoTimeFromWhatAPassSends(t *testing.T) {
-	prior := judgingTime
-	judgingTime = 300 * time.Millisecond
-	t.Cleanup(func() { judgingTime = prior })
+	setFor(t, judgingTime, 300*time.Millisecond)
 	peer := startPeer(t, "witness")
 	liar := aWitnessLyingAboutPlace(t, peer, 1)
 	w := aWitnessedOwnLogReaching(t, peer, liar.url)
