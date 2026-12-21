@@ -409,7 +409,7 @@ func TestAMachineWhoseGrantWaitedBehindAnotherAndWasRemovedIsRemoved(t *testing.
 }
 
 // A log that holds the removal already, kept by a version that recorded
-// nothing of it, removes the machine the next time the log is found level.
+// nothing of it, has the machine refused the next time the log is found level.
 func TestARemovalKeptWithoutBeingRecordedIsRecordedAtTheNextStart(t *testing.T) {
 	w := newControllerWorld(t)
 	earlier := anEarlierCopy(t, w)
@@ -506,33 +506,116 @@ func TestAWitnessedLogShorterThanItsSignedNoticeIsNotAnAnswer(t *testing.T) {
 	}
 }
 
-// A contact's word for its witness key is unchecked, and the key is public. One
-// that claims the key of the contact that is the witness, and is listed first,
-// does not keep the witness from being asked.
-func TestAContactClaimingTheWitnessesKeyDoesNotKeepItFromBeingAsked(t *testing.T) {
-	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
-	usesTheBootstrapPool(t, func() []witness.BootstrapWitness { return nil })
-	w := aWitnessedOwnLog(t)
-	w.witnessTakes(t, w.s, w.signs(t, w.s, "EAnchored"))
-	claims := httptest.NewServer(http.NotFoundHandler())
+// claimsTheWitnessesKey makes a contact that is listed before the witness's say
+// the witness's key is its own, and answer at its address with what answers.
+func claimsTheWitnessesKey(t *testing.T, w *witnessedOwnLog, answers http.Handler) {
+	t.Helper()
+	claims := httptest.NewServer(answers)
 	t.Cleanup(claims.Close)
+	contacts, err := w.s.DataStore.GetContacts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range contacts {
+		c.Alias = "zz " + c.AID
+		if err := w.s.DataStore.SaveContact(c); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := w.s.DataStore.SaveContact(store.ContactRecord{AID: "EClaimsTheKey", Alias: "!first", OobiURL: claims.URL, Status: "accepted"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.s.WitnessService.Store.SaveContactMeta(witness.ContactMeta{ContactAID: "EClaimsTheKey", WitnessKey: w.peer.witnessKey}); err != nil {
 		t.Fatal(err)
 	}
-	named := 0
+	var at []string
 	for _, k := range w.s.WitnessService.KnownAddresses() {
 		if k.WitnessKey == w.peer.witnessKey {
-			named++
+			at = append(at, k.URL)
 		}
 	}
-	if named != 2 {
-		t.Fatalf("%d addresses are known for the key, want both", named)
+	if len(at) != 2 || at[0] != claims.URL {
+		t.Fatalf("the key is claimed at %v, want the contact's address first and the witness's after it", at)
 	}
-	if err := w.s.theLogKeptHereIsLevel(); err != nil {
-		t.Fatalf("a contact that claims the witness's key kept the witness from being read: %v", err)
+}
+
+// relayedFrom is what the witness answers now, its notice signed by its own
+// key, to be given again later as somebody else's answer.
+func relayedFrom(t *testing.T, w *witnessedOwnLog, change func(kel []interface{})) http.Handler {
+	t.Helper()
+	events, _ := w.s.DataStore.GetEvents(w.aid)
+	proof, ok := witness.InceptionProof(ownLogForVerification(events))
+	if !ok {
+		t.Fatal("no inception to ask with")
+	}
+	get := func(route string) []byte {
+		req, _ := http.NewRequest(http.MethodGet, w.peer.base+"/api"+route+w.aid, nil)
+		req.Header.Set(witness.HeaderInception, proof)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("the witness answered %s with %d %s", route, resp.StatusCode, b)
+		}
+		return b
+	}
+	notice, log := get("/witness/ksn/"), get("/witness/kel/")
+	if change != nil {
+		var served map[string]interface{}
+		if err := json.Unmarshal(log, &served); err != nil {
+			t.Fatal(err)
+		}
+		change(served["kel"].([]interface{}))
+		log, _ = json.Marshal(served)
+	}
+	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/witness/ksn/"+w.aid):
+			_, _ = rw.Write(notice)
+		case strings.HasSuffix(r.URL.Path, "/witness/kel/"+w.aid):
+			_, _ = rw.Write(log)
+		default:
+			rw.WriteHeader(http.StatusNotFound)
+		}
+	})
+}
+
+// A contact's word for its witness key is unchecked, and the key is public. One
+// that claims the key of the contact that is the witness, and is listed first,
+// neither keeps the witness from being read nor hides what it holds: not by
+// answering nothing, nor by passing on the witness's own signed notice with a
+// log it changed, or with the log as it stood before.
+func TestAContactClaimingTheWitnessesKeyDoesNotKeepItFromBeingRead(t *testing.T) {
+	for name, answers := range map[string]func(*testing.T, *witnessedOwnLog) http.Handler{
+		"answering nothing": func(*testing.T, *witnessedOwnLog) http.Handler { return http.NotFoundHandler() },
+		"passing on a changed log": func(t *testing.T, w *witnessedOwnLog) http.Handler {
+			return relayedFrom(t, w, func(kel []interface{}) {
+				for _, ev := range kel {
+					delete(ev.(map[string]interface{}), "cesr_signature")
+				}
+			})
+		},
+		"passing on an earlier answer": func(t *testing.T, w *witnessedOwnLog) http.Handler { return relayedFrom(t, w, nil) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+			usesTheBootstrapPool(t, func() []witness.BootstrapWitness { return nil })
+			w := aWitnessedOwnLog(t)
+			w.witnessTakes(t, w.s, w.signs(t, w.s, "EAnchored"))
+			second := w.aSecondCopy(t)
+			claimsTheWitnessesKey(t, w, answers(t, w))
+			later := w.signs(t, second, "EAnchoredLater")
+			w.witnessTakes(t, second, later)
+			if err := w.s.theLogKeptHereIsLevel(); err != nil {
+				t.Fatalf("the witness was not read: %v", err)
+			}
+			if kept := w.keptDigests(t, w.s); kept[len(kept)-1] != digestOfKept(t, later.RawBytesB64) {
+				t.Fatal("what the witness holds beyond the log kept here was hidden")
+			}
+		})
 	}
 }
 

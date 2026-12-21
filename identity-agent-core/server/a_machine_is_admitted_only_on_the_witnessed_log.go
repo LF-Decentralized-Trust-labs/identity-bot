@@ -281,10 +281,13 @@ func (s *CoreServer) recordWhatTheSealsRevoke(aid string, anchors []json.RawMess
 
 // removeWhereTheRevokedGrantIsNotKnown removes every machine whose row names
 // no grant, where the log being added revokes said and there is no record of
-// it (one listed since the start too: only the clock would tell it from an
-// earlier copy's, and whoever holds the disk may hold the clock): said may be the grant of any of them, given and taken away since the
+// it. said may be the grant of any of them, given and taken away since the
 // data here was kept, and nothing here says which. Their owner grants the
-// others again. Only until the log kept here has been found level since this
+// others again. A machine listed since the start is not spared: only the clock
+// would tell it from an earlier copy's, and whoever holds the disk may hold
+// the clock.
+//
+// It applies only until the log kept here has been found level since this
 // Identity Agent started: after that, what is revoked was issued with a record
 // here. A verified contact said names is a delegate, not a credential.
 func (s *CoreServer) removeWhereTheRevokedGrantIsNotKnown(said string) error {
@@ -302,12 +305,12 @@ func (s *CoreServer) removeWhereTheRevokedGrantIsNotKnown(said string) error {
 
 // recordWhatAnEventRevokes is recordWhatTheSealsRevoke for one event of aid's
 // log, raw as published, signed outside this core and about to be added to the
-// log kept here without what it anchors. It runs before the event is kept:
-// what goes over the log afterwards (recordWhatTheKeptLogRevokes) removes no
-// machine and passes over a credential it has no record of. Stopping between
-// the two leaves the event still to add, and this is done again. It is not for an event the log already holds: what that one revoked
-// was recorded when it was kept, and a machine it names may wait for a new
-// grant since.
+// log kept here without what it anchors. It runs before the event is kept: what
+// goes over the log afterwards (recordWhatTheKeptLogRevokes) removes no machine
+// and passes over a credential it has no record of. Stopping between the two
+// leaves the event still to add, and this is done again. It is not for an event
+// the log already holds: what that one revoked was recorded when it was kept,
+// and a machine it names may wait for a new grant since.
 //
 // Who calls it, and what verified the event first:
 //

@@ -458,27 +458,55 @@ func askWitness(ctx context.Context, client *http.Client, pool []BootstrapWitnes
 	case 1:
 		return askWitnessAt(ctx, client, hints[0], key, ownerAID, presented, now)
 	}
-	// More than one address is claimed for the key, and all are asked at once,
-	// so that one that does not answer holds nothing up. Any of them may be
-	// somebody else's. The first to serve the log the key's signed notice
-	// states is taken, else one that at least gave the signed notice.
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	answers := make(chan oneWitnessAnswer, len(hints))
-	for _, hint := range hints {
-		go func() { answers <- askWitnessAt(ctx, client, hint, key, ownerAID, presented, now) }()
+	// More than one address is claimed for the key, and any of them may be
+	// somebody else's, which can pass on the witness's own signed notice: an
+	// old one, or beside a log it changed. So all are asked at once, every
+	// answer is waited for within the deadline, and of those whose log
+	// verifies and is the one the notice states, the one that goes furthest is
+	// taken. What any of them kept as a conflicting event is kept, because the
+	// identity's own signature proves it.
+	answers := make([]oneWitnessAnswer, len(hints))
+	var wg sync.WaitGroup
+	for i, hint := range hints {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			answers[i] = askWitnessAt(ctx, client, hint, key, ownerAID, presented, now)
+		}()
 	}
-	var best oneWitnessAnswer
-	for i := range hints {
-		a := <-answers
-		if a.err == nil && ServesWhatItStates(a.state, a.replica) {
-			return a
-		}
-		if i == 0 || (best.err != nil && a.err == nil) {
-			best = a
+	wg.Wait()
+	best := -1
+	var conflicting []map[string]interface{}
+	for i, a := range answers {
+		conflicting = append(conflicting, a.conflicting...)
+		if a.servesItsLog(ownerAID) && (best < 0 || a.state.SN > answers[best].state.SN) {
+			best = i
 		}
 	}
-	return best
+	if best < 0 {
+		// None can be used. One that gave the signed notice says most.
+		best = max(0, slices.IndexFunc(answers, func(a oneWitnessAnswer) bool { return a.err == nil }))
+	}
+	out := answers[best]
+	out.conflicting = conflicting
+	return out
+}
+
+// servesItsLog reports whether the answer carries the log its signed notice
+// states, verified as ownerAID's signed key log from its published bytes.
+func (a oneWitnessAnswer) servesItsLog(ownerAID string) bool {
+	if a.err != nil {
+		return false
+	}
+	if a.state.SN < 0 {
+		return true
+	}
+	rebuilt, ok := drivers.RecordsFromVerifiedBytes(a.replica)
+	if !ok || !ServesWhatItStates(a.state, rebuilt) {
+		return false
+	}
+	_, why := signedKeyLog(ownerAID, rebuilt)
+	return why == ""
 }
 
 // ServesWhatItStates reports whether log holds the event a witness's signed

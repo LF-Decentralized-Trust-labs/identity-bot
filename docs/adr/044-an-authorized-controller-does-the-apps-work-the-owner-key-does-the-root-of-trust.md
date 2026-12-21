@@ -283,8 +283,9 @@ before a machine's request is admitted:
   revoked by its log.
 - A witness is asked where this Identity Agent sends it key events: at the address the
   registry of witness operators gives, or, for a contact the owner vouches for that is a
-  witness, at the contact's. Where two contacts name one witness key both are asked, and
-  only what that key signed is believed.
+  witness, at the contact's. Where two contacts name one witness key both are asked,
+  and the answer taken is the one whose log verifies, is the log the notice signed by
+  that key states, and goes furthest.
 - No machine is admitted where the witnesses cannot be read or too few answer, where what
   they hold conflicts with the log kept here, where an event signed on the device that
   holds the key cannot be taken up, or where the witnesses hold an establishment event
