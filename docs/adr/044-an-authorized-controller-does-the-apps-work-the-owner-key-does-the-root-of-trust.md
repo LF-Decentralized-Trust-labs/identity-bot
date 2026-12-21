@@ -272,17 +272,19 @@ before a machine's request is admitted:
   credential there is no record of removes every machine whose row names no grant: it may
   be the grant of any of them, given and taken away since, and nothing here says which.
   The owner grants the others again.
-- Once the log is level its seals are gone over, so a revocation that was kept without
-  being recorded is recorded too, and the machine whose row names it is removed.
+- Once the log is level its seals are gone over, so a revocation of a credential on record
+  that was kept without being recorded is recorded too, and the machine whose row names it
+  is refused.
 - The same is recorded wherever else an event signed outside this Identity Agent is added
   to the log kept here without what it anchors, before it is added: by the owner's commit
   of an event, by a restore, by taking up a log rotated elsewhere (ADR-016), and by a
-  machine its owners list again (ADR-087). Each leaves the log level with the witnesses,
-  so nothing would read those seals again. Only a credential the identity itself issued is
+  machine its owners list again (ADR-087). What goes over the log later only marks
+  credentials it has a record of. Only a credential the identity itself issued is
   revoked by its log.
 - A witness is asked where this Identity Agent sends it key events: at the address the
   registry of witness operators gives, or, for a contact the owner vouches for that is a
-  witness, at the contact's.
+  witness, at the contact's. Where two contacts name one witness key both are asked, and
+  only what that key signed is believed.
 - No machine is admitted where the witnesses cannot be read or too few answer, where what
   they hold conflicts with the log kept here, where an event signed on the device that
   holds the key cannot be taken up, or where the witnesses hold an establishment event
@@ -309,6 +311,7 @@ Limits. This holds for what the key log anchors and the witnesses hold.
 | The revocation event is not fetched with the interaction that anchors it, so the credential is recorded as revoked here but its transaction log here stops at its issuance, and it is listed among the anchors not held. | Not built yet | No: the machine is refused on the record. | Read the event from the witnesses, which hold it. | tracked |
 | An interaction is taken up with one signature, that of the key this Identity Agent's record names: one published with more is kept with that one, and one whose first signature is another key's is not taken up. | Not built yet | No: where it is not taken up, no machine is admitted. | Take up every published signature. | tracked |
 | Only the admission of a machine waits for this check. | Not built yet | No: this change is about machines. | Hold every record that decides access to the witnessed log the same way. | tracked |
+| A machine that waits for its grant, or was listed before machines were given grants, can be removed though its owner did not remove it, where the witnesses hold a revocation of a grant there is no record of here. | Accepted by design | No: it only takes access away, and the owner grants it again. | none, because nothing here says whose grant it was | none needed |
 | An identity that names no witnesses has no record of its key log outside its own machine, so nothing here applies to it. | Accepted by design | No: witnesses are what give a key log a second holder. | none, because there is nothing to compare with | none needed |
 | An Identity Agent that starts where it cannot reach its witnesses admits no machine until it can. | Accepted by design | No: the other answer is to admit on a log that may be out of date. | none, because waiting is the safe answer | none needed |
 

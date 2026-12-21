@@ -8,6 +8,7 @@ import (
 	"github.com/LF-Decentralized-Trust-labs/identity-bot/identity-agent-core/witnessproto"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -445,16 +446,51 @@ func corroborateThrough(client *http.Client, pool []BootstrapWitness, ownerAID s
 // itself), and, when its notice departs from the presented log, the event it
 // states.
 func askWitness(ctx context.Context, client *http.Client, pool []BootstrapWitness, key, ownerAID string, presented []map[string]interface{}, now time.Time) oneWitnessAnswer {
-	hint := ""
+	var hints []string
 	for _, b := range pool {
-		if b.WitnessKey == key && b.URL != "" {
-			hint = strings.TrimRight(b.URL, "/")
-			break
+		if hint := strings.TrimRight(b.URL, "/"); b.WitnessKey == key && hint != "" && !slices.Contains(hints, hint) {
+			hints = append(hints, hint)
 		}
 	}
-	if hint == "" {
+	switch len(hints) {
+	case 0:
 		return oneWitnessAnswer{err: fmt.Errorf("%w for %s", errNoAddressKnown, key)}
+	case 1:
+		return askWitnessAt(ctx, client, hints[0], key, ownerAID, presented, now)
 	}
+	// More than one address is claimed for the key, and all are asked at once,
+	// so that one that does not answer holds nothing up. Any of them may be
+	// somebody else's. The first to serve the log the key's signed notice
+	// states is taken, else one that at least gave the signed notice.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	answers := make(chan oneWitnessAnswer, len(hints))
+	for _, hint := range hints {
+		go func() { answers <- askWitnessAt(ctx, client, hint, key, ownerAID, presented, now) }()
+	}
+	var best oneWitnessAnswer
+	for i := range hints {
+		a := <-answers
+		if a.err == nil && ServesWhatItStates(a.state, a.replica) {
+			return a
+		}
+		if i == 0 || (best.err != nil && a.err == nil) {
+			best = a
+		}
+	}
+	return best
+}
+
+// ServesWhatItStates reports whether log holds the event a witness's signed
+// notice says is its newest, at its place. A witness signs the notice and
+// serves the log unsigned, so a log that stops short of that event, or holds
+// another there, is not the one it stated.
+func ServesWhatItStates(state witnessproto.KeyState, log []map[string]interface{}) bool {
+	return state.SN < 0 || (state.SN < len(log) && eventDigestOf(log[state.SN]) == state.SAID)
+}
+
+// askWitnessAt is askWitness at one address.
+func askWitnessAt(ctx context.Context, client *http.Client, hint, key, ownerAID string, presented []map[string]interface{}, now time.Time) oneWitnessAnswer {
 	c, ours := witnessClient(client, hint)
 	if ours {
 		// A client made for this one question is not kept: its idle connections

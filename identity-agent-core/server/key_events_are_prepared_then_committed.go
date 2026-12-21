@@ -634,7 +634,7 @@ func (s *CoreServer) keepCommittedEvent(k drivers.KELKeep, ev *keri.Event) error
 // follows it failed. Superseding again would move the rotation itself aside.
 func (s *CoreServer) alreadyKept(rec store.EventRecord) bool {
 	events, err := s.DataStore.GetEvents(rec.AID)
-	if err != nil || rec.SequenceNumber >= len(events) {
+	if err != nil || rec.SequenceNumber < 0 || rec.SequenceNumber >= len(events) {
 		return false
 	}
 	var held, got struct {

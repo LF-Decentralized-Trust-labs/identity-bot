@@ -277,11 +277,12 @@ func TestAMachineRemovedStaysRemovedWhereTheOwnerAddsTheRemovalToAnEarlierCopy(t
 					t.Fatalf("the owner's event was answered %d %s", rec.Code, rec.Body)
 				}
 			}
-			if err := w.askedOf(t, old); err == nil {
-				t.Fatal("a removed machine is admitted once the owner added its removal")
-			}
+			// Before any machine asks: it is the adding that removes it.
 			if _, had, _ := old.controllers().Get(w.ctlAID); had {
 				t.Fatal("the removed machine is still listed")
+			}
+			if err := w.askedOf(t, old); err == nil {
+				t.Fatal("a removed machine is admitted once the owner added its removal")
 			}
 		})
 	}
@@ -502,5 +503,54 @@ func TestAWitnessedLogShorterThanItsSignedNoticeIsNotAnAnswer(t *testing.T) {
 	}
 	if err == nil {
 		t.Fatal("the log kept here was judged level by a copy shorter than the witness's own signed notice")
+	}
+}
+
+// A contact's word for its witness key is unchecked, and the key is public. One
+// that claims the key of the contact that is the witness, and is listed first,
+// does not keep the witness from being asked.
+func TestAContactClaimingTheWitnessesKeyDoesNotKeepItFromBeingAsked(t *testing.T) {
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	usesTheBootstrapPool(t, func() []witness.BootstrapWitness { return nil })
+	w := aWitnessedOwnLog(t)
+	w.witnessTakes(t, w.s, w.signs(t, w.s, "EAnchored"))
+	claims := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(claims.Close)
+	if err := w.s.DataStore.SaveContact(store.ContactRecord{AID: "EClaimsTheKey", Alias: "!first", OobiURL: claims.URL, Status: "accepted"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.s.WitnessService.Store.SaveContactMeta(witness.ContactMeta{ContactAID: "EClaimsTheKey", WitnessKey: w.peer.witnessKey}); err != nil {
+		t.Fatal(err)
+	}
+	named := 0
+	for _, k := range w.s.WitnessService.KnownAddresses() {
+		if k.WitnessKey == w.peer.witnessKey {
+			named++
+		}
+	}
+	if named != 2 {
+		t.Fatalf("%d addresses are known for the key, want both", named)
+	}
+	if err := w.s.theLogKeptHereIsLevel(); err != nil {
+		t.Fatalf("a contact that claims the witness's key kept the witness from being read: %v", err)
+	}
+}
+
+// A revocation of a grant there is no record of removes a machine that names
+// no grant only until the log kept here has been found level.
+func TestAnUnknownRevocationSparesAWaitingMachineOnceTheLogIsLevel(t *testing.T) {
+	for _, level := range []bool{false, true} {
+		w := newControllerWorld(t)
+		w.s.level.found.Store(level)
+		if err := w.s.controllers().Put(ControllerGrant{ControllerAID: aLaptop, CredentialPending: true}); err != nil {
+			t.Fatal(err)
+		}
+		seal, _ := json.Marshal(map[string]string{"i": "EAGrantNotOnRecord", "s": "1", "d": "EItsRevocation"})
+		if err := w.s.recordWhatTheSealsRevoke(w.s.thisIdentityAgentsIdentifier(), []json.RawMessage{seal}); err != nil {
+			t.Fatal(err)
+		}
+		if _, had, _ := w.s.controllers().Get(aLaptop); had != level {
+			t.Fatalf("with the log found level %v, the waiting machine is listed: %v", level, had)
+		}
 	}
 }

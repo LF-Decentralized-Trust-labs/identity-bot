@@ -617,16 +617,28 @@ func (s *Service) designatedTargets(designated []string) map[string]witnessTarge
 	return known
 }
 
-// KnownAddresses is where designatedTargets finds each witness, for a read
-// that looks a witness up by its key (ReadWitnessCopies): the bootstrap pool,
-// whose addresses are pinned, and the contacts the owner vouches for that are
-// witnesses. An address proves nothing: what answers there is believed only
-// where the witness's own key signed it.
+// KnownAddresses is where each witness may be reached, for a read that looks a
+// witness up by its key (ReadWitnessCopies): the bootstrap pool, whose
+// addresses are pinned, and every contact the owner vouches for that says it
+// is a witness. A contact's word for its key is not checked when it is kept,
+// and a witness's key is public, so two contacts may name one key: both
+// addresses are given, and the read believes only what that key signed.
 func (s *Service) KnownAddresses() []BootstrapWitness {
 	pool := slices.Clone(BootstrapPool())
-	for key, t := range s.designatedTargets(nil) {
-		if !t.Commercial {
-			pool = append(pool, BootstrapWitness{AID: t.AID, WitnessKey: key, URL: witnessBase(t.URL)})
+	pinned := map[string]bool{}
+	for _, b := range pool {
+		pinned[b.WitnessKey] = true
+	}
+	contacts, err := s.Contacts.GetContacts()
+	if err != nil {
+		return pool
+	}
+	for _, c := range contacts {
+		if !ownerVouchesFor(c) {
+			continue
+		}
+		if meta, _ := s.Store.GetContactMeta(c.AID); meta != nil && meta.WitnessKey != "" && !pinned[meta.WitnessKey] {
+			pool = append(pool, BootstrapWitness{AID: c.AID, WitnessKey: meta.WitnessKey, URL: witnessBase(c.OobiURL)})
 		}
 	}
 	return pool

@@ -129,10 +129,7 @@ func (s *CoreServer) readTheWitnessedLog(aid string, presented []map[string]inte
 				wait.Unreached = append(wait.Unreached, c.Key+" ("+why+")")
 				continue
 			}
-			// The witness signed what its newest event is, and serves its log
-			// unsigned: a log that stops short of that event, or holds
-			// another there, is not the one it stated.
-			if c.State.SN >= len(copied) || witness.EventDigestOf(copied[c.State.SN]) != c.State.SAID {
+			if !witness.ServesWhatItStates(c.State, copied) {
 				wait.Unreached = append(wait.Unreached, c.Key+" (its copy is not the log its signed notice states)")
 				continue
 			}

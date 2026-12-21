@@ -182,10 +182,11 @@ func (s *CoreServer) takeUpTheInteractions(aid string, beyond []map[string]inter
 
 // recordWhatTheKeptLogRevokes goes over the log kept here once it is level,
 // and records as revoked every credential aid issued that it anchors a later
-// event of, removing a machine whose grant that is. An event may have been
-// kept without that being recorded, by a version that did not record it. Only
-// the machine whose row names the credential is removed: one that waits for a
-// grant now may have been asked for since.
+// event of: an event may have been kept without that being recorded, by a
+// version that did not record it. A credential there is no record of here is
+// passed over. A machine whose row names a credential so recorded is refused
+// from then on, and told that it was withdrawn (theGrantDoesNotStand), so its
+// row is left as it is.
 func (s *CoreServer) recordWhatTheKeptLogRevokes(aid string) error {
 	events, err := s.DataStore.GetEvents(aid)
 	if err != nil {
@@ -193,14 +194,8 @@ func (s *CoreServer) recordWhatTheKeptLogRevokes(aid string) error {
 	}
 	for _, ev := range events {
 		for _, seal := range laterEventsAnchored(eventOf(map[string]interface{}{"raw_bytes_b64": ev.RawBytesB64}).A) {
-			cred, err := s.recordRevoked(aid, seal)
-			if err != nil {
+			if _, err := s.recordRevoked(aid, seal); err != nil {
 				return err
-			}
-			if cred != nil {
-				if err := s.controllers().RevokeGrantedBy(seal, ""); err != nil {
-					return err
-				}
 			}
 		}
 	}
@@ -286,11 +281,12 @@ func (s *CoreServer) recordWhatTheSealsRevoke(aid string, anchors []json.RawMess
 
 // removeWhereTheRevokedGrantIsNotKnown removes every machine whose row names
 // no grant, where the log being added revokes said and there is no record of
-// it: said may be the grant of any of them, given and taken away since the
+// it (one listed since the start too: only the clock would tell it from an
+// earlier copy's, and whoever holds the disk may hold the clock): said may be the grant of any of them, given and taken away since the
 // data here was kept, and nothing here says which. Their owner grants the
 // others again. Only until the log kept here has been found level since this
 // Identity Agent started: after that, what is revoked was issued with a record
-// here. A contact said names is a delegate, not a credential.
+// here. A verified contact said names is a delegate, not a credential.
 func (s *CoreServer) removeWhereTheRevokedGrantIsNotKnown(said string) error {
 	if s.level.found.Load() {
 		return nil
@@ -298,7 +294,7 @@ func (s *CoreServer) removeWhereTheRevokedGrantIsNotKnown(said string) error {
 	if cred, err := s.DataStore.GetCredential(said); err != nil || cred != nil {
 		return err
 	}
-	if contact, err := s.DataStore.GetContact(said); err != nil || contact != nil {
+	if contact, err := s.DataStore.GetContact(said); err != nil || (contact != nil && contact.Verified) {
 		return err
 	}
 	return s.controllers().RevokeUngranted()
@@ -306,10 +302,10 @@ func (s *CoreServer) removeWhereTheRevokedGrantIsNotKnown(said string) error {
 
 // recordWhatAnEventRevokes is recordWhatTheSealsRevoke for one event of aid's
 // log, raw as published, signed outside this core and about to be added to the
-// log kept here without what it anchors. It runs before the event is kept,
-// because once it is kept the log is level and nothing reads its seals again;
-// stopping between the two leaves the event still to add, and this is done
-// again. It is not for an event the log already holds: what that one revoked
+// log kept here without what it anchors. It runs before the event is kept:
+// what goes over the log afterwards (recordWhatTheKeptLogRevokes) removes no
+// machine and passes over a credential it has no record of. Stopping between
+// the two leaves the event still to add, and this is done again. It is not for an event the log already holds: what that one revoked
 // was recorded when it was kept, and a machine it names may wait for a new
 // grant since.
 //
