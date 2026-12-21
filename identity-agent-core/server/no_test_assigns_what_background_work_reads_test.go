@@ -247,15 +247,28 @@ func (p *packageSource) assignedInTests() []*ast.Ident {
 	return assigned
 }
 
+// isASetting is whether o is a package variable made by settingOf.
+func (p *packageSource) isASetting(o types.Object) bool {
+	made, ok := p.holds[o].(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	by := ast.Unparen(made.Fun)
+	if of, ok := by.(*ast.IndexExpr); ok { // settingOf[T](v)
+		by = of.X
+	}
+	id, ok := by.(*ast.Ident)
+	return ok && p.info.Uses[id] == p.pkg.Scope().Lookup("settingOf")
+}
+
 // settingsChangedOutsideTests is where the core itself changes a setting,
 // which only a test may.
 func (p *packageSource) settingsChangedOutsideTests() []*ast.Ident {
-	set, _, _ := types.LookupFieldOrMethod(types.NewPointer(p.pkg.Scope().Lookup("aSetting").Type()), true, p.pkg, "set")
 	var changed []*ast.Ident
 	for _, f := range p.core {
 		ast.Inspect(f, func(n ast.Node) bool {
-			if id, ok := n.(*ast.Ident); ok {
-				if fn, ok := p.info.Uses[id].(*types.Func); ok && set != nil && fn.Origin() == set {
+			if s, ok := n.(*ast.SelectorExpr); ok && s.Sel.Name == "set" {
+				if id, ok := ast.Unparen(s.X).(*ast.Ident); ok && p.isASetting(p.info.Uses[id]) {
 					changed = append(changed, id)
 				}
 			}
