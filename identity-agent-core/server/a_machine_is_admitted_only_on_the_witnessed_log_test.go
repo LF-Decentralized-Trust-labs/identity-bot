@@ -802,6 +802,7 @@ func TestAWitnessCountsForAdmissionOnlyWhereItAnswersNow(t *testing.T) {
 			})
 		},
 	} {
+		live := name == "what it answers now"
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
 			usesTheBootstrapPool(t, func() []witness.BootstrapWitness { return nil })
@@ -822,6 +823,41 @@ func TestAWitnessCountsForAdmissionOnlyWhereItAnswersNow(t *testing.T) {
 			if err == nil && listed {
 				t.Fatal("the log kept here is judged level on an answer the witness did not give now")
 			}
+			if live && (err != nil || listed) {
+				t.Fatalf("the witness's own answers, passed on as they are, were not taken: err=%v, the removed machine listed: %v", err, listed)
+			}
 		})
 	}
+}
+
+// A machine is admitted on a check that still stands while a tick makes the
+// next one: only a request that needs a new check waits for the witnesses.
+func TestAMachineIsNotHeldWhileATickChecksAgain(t *testing.T) {
+	w := newControllerWorld(t)
+	aid := w.s.thisIdentityAgentsIdentifier()
+	var slow atomic.Bool
+	reading := make(chan struct{}, 1)
+	old := startedOn(t, w, anEarlierCopy(t, w), func() ([]store.EventRecord, error) {
+		if slow.Load() {
+			reading <- struct{}{}
+			time.Sleep(2 * time.Second)
+		}
+		return w.s.DataStore.GetEvents(aid)
+	})
+	if err := w.askedOf(t, old); err != nil {
+		t.Fatal(err)
+	}
+	slow.Store(true)
+	at(t, levelRecheckAfter.get()+time.Second)
+	done := make(chan struct{})
+	go func() { defer close(done); old.tick() }()
+	<-reading
+	start := time.Now()
+	if err := w.askedOf(t, old); err != nil {
+		t.Fatalf("a machine is refused while a check that stands is made again: %v", err)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("a machine waited %v for a tick's check, though the last one still stands", took)
+	}
+	<-done
 }

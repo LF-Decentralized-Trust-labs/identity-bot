@@ -282,8 +282,10 @@ before a machine's request is admitted:
   the key, since that device revokes credentials of its own that have no record here.
 - Once the log is level its seals are gone over, so a revocation of a credential on record
   that was kept without being recorded is recorded too, and the machine whose row names it
-  is refused. A revocation found there of a credential there is no record of removes every
-  machine listed before machines were given grants.
+  is refused. A seal found there that names a later event of an identifier there is no
+  record of (neither a credential on record nor a verified contact) removes every machine
+  listed before machines were given grants, as a revocation taken up does. This pass is
+  made at every check.
 - The same is recorded wherever else an event signed outside this Identity Agent is added
   to the log kept here without what it anchors, before it is added: by the owner's commit
   of an event, by a restore, by taking up a log rotated elsewhere (ADR-016), and by a

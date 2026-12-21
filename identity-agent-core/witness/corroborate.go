@@ -545,6 +545,14 @@ func askWitnessAt(ctx context.Context, client *http.Client, hint, key, ownerAID 
 	out := oneWitnessAnswer{base: base, state: state}
 	if fresh {
 		out.fresh = freshTipAgrees(ctx, c, base, key, ownerAID, presented, state)
+		if !out.fresh {
+			// The witness may have taken an event between its notice and its
+			// tip: its notice is asked once more, and the copy with it.
+			if again, err := FetchKeyState(ctx, c, base, key, ownerAID, presented, now); err == nil && (again.SN != state.SN || again.SAID != state.SAID) {
+				out.state = again
+				out.fresh = freshTipAgrees(ctx, c, base, key, ownerAID, presented, again)
+			}
+		}
 	}
 	// What the witness serves as its copy is not believed, but a receipt proves
 	// itself and a signed rival proves itself.

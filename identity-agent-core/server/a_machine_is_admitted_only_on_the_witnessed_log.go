@@ -79,7 +79,12 @@ var (
 // levelWithWitnesses is whether the key log kept here has been brought level
 // with what its witnesses hold, and when it last was.
 type levelWithWitnesses struct {
+	// Mutex guards the fields below, and is never held while the witnesses
+	// are read, so a machine is admitted on a check that stands while
+	// another is made.
 	sync.Mutex
+	// checking is held while a check is made, so that one is made at a time.
+	checking sync.Mutex
 	// at is when the key log kept here was last found level, by the
 	// monotonic clock where there is one; zero where the last check failed or
 	// none has been made since this Identity Agent started.
@@ -112,37 +117,59 @@ var errBehindAnEstablishmentEvent = fmt.Errorf("this identity's witnesses hold a
 // levelStandsFor found it level. Where none did, it brings it level now. A
 // failure is tried again after levelRetryEvery.
 func (s *CoreServer) theLogKeptHereIsLevel() error {
+	if ok, err := s.aCheckStands(); ok {
+		return err
+	}
+	s.level.checking.Lock()
+	defer s.level.checking.Unlock()
+	// A check made while this waited answers for it.
+	if ok, err := s.aCheckStands(); ok {
+		return err
+	}
+	return s.checkTheLogIsLevel()
+}
+
+// aCheckStands is whether a check already answers a machine's request now:
+// one that found the log level within levelStandsFor (nil), or one that failed
+// within levelRetryEvery (its error).
+func (s *CoreServer) aCheckStands() (bool, error) {
 	s.level.Lock()
 	defer s.level.Unlock()
 	now := witnessNow()
 	if stands(s.level.at, now, levelStandsFor.get()) {
-		return nil
+		return true, nil
 	}
 	if stands(s.level.tried, now, levelRetryEvery) && s.level.err != nil {
-		return s.level.err
+		return true, s.level.err
 	}
-	return s.checkTheLogIsLevel(now)
+	return false, nil
 }
 
 // keepTheLogLevel is the tick's check: where the key log kept here was found
 // level, it is checked again once that is levelRecheckAfter old, so that what
-// the witnesses hold beyond it is taken up while machines go on being admitted.
+// the witnesses hold beyond it is taken up while machines go on being admitted
+// on the check that still stands.
 // Where it has not been found level, or the last check failed, the next
 // machine's request checks it.
 func (s *CoreServer) keepTheLogLevel() {
+	s.level.checking.Lock()
+	defer s.level.checking.Unlock()
 	s.level.Lock()
-	defer s.level.Unlock()
-	now := witnessNow()
-	if s.level.at.IsZero() || stands(s.level.at, now, levelRecheckAfter.get()) {
-		return
+	due := !s.level.at.IsZero() && !stands(s.level.at, witnessNow(), levelRecheckAfter.get())
+	s.level.Unlock()
+	if due {
+		_ = s.checkTheLogIsLevel()
 	}
-	_ = s.checkTheLogIsLevel(now)
 }
 
 // checkTheLogIsLevel brings the key log kept here level with what its
-// witnesses hold and records the answer. The caller holds s.level.
-func (s *CoreServer) checkTheLogIsLevel(now time.Time) error {
+// witnesses hold and records the answer. The caller holds s.level.checking,
+// and not s.level, which is taken only to record the answer.
+func (s *CoreServer) checkTheLogIsLevel() error {
+	now := witnessNow()
 	err := s.takeInWhatTheWitnessesHoldBeyond()
+	s.level.Lock()
+	defer s.level.Unlock()
 	if err != nil {
 		log.Printf("[witness] the key log kept here is not known to hold what its witnesses hold, so no machine is admitted: %v", err)
 		s.level.at = time.Time{}
