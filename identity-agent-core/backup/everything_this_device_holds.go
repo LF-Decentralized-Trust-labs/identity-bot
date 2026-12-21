@@ -2,6 +2,7 @@ package backup
 
 import (
 	"fmt"
+	"identity-agent-core/storage"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -85,6 +86,15 @@ func skipReason(rel string) string {
 	// a restored Identity Agent makes both again, from new bytes (ADR-089
 	// Amendment 1). The log signer's record, which names it and every earlier
 	// signer by public key only, is carried.
+	// The storage reserve: room held back on a black box's data volume, not
+	// data. Carried, it would make every backup larger by the reserve's
+	// size for nothing, and a restore would put back a file sized for
+	// another volume. The restored Identity Agent makes its own at its next
+	// start.
+	if slashed == storage.ReserveFile {
+		return "not carried: room held back on this machine's volume, made again where it is restored"
+	}
+
 	switch slashed {
 	case store.WitnessingKeyFile:
 		return "not carried: a restored Identity Agent is a new witness, with a key of its own"
@@ -348,7 +358,7 @@ type SkippedFile struct {
 // A file that cannot be read fails the backup. Skipping it would produce an
 // archive that is short by exactly the thing that was already in trouble, and
 // report success.
-func (c *Collector) collectEveryOtherFile(bundle *PayloadBundle) ([]SkippedFile, error) {
+func (c *Collector) collectEveryOtherFile(sink sectionSink) ([]SkippedFile, error) {
 	if c.DataDir == "" {
 		return nil, nil
 	}
@@ -443,16 +453,22 @@ func (c *Collector) collectEveryOtherFile(bundle *PayloadBundle) ([]SkippedFile,
 		// every backup succeeds, and the gap surfaces on the day of the
 		// restore.
 		if LooksLikeADatabase(path) {
-			data, derr := snapshotAnotherDatabase(path, c.DataDir)
+			copied, done, derr := snapshotAnotherDatabaseToAFile(path, c.DataDir)
 			if derr != nil {
 				return derr
 			}
-			c.addRawSection(bundle, FileSectionPrefix+filepath.ToSlash(rel), data)
+			derr = sink.addSectionFrom(FileSectionPrefix+filepath.ToSlash(rel), copied)
+			done()
+			if derr != nil {
+				return fmt.Errorf("read the copy of %s: %w", rel, derr)
+			}
 			return nil
 		}
 
-		data, rerr := os.ReadFile(path)
-		if rerr != nil {
+		// Read as it is taken, never whole: a file is as large as whatever
+		// keeps it lets it grow, and a copy of the device must not need the
+		// device's data in memory at once.
+		if rerr := sink.addSectionFrom(FileSectionPrefix+filepath.ToSlash(rel), path); rerr != nil {
 			if os.IsNotExist(rerr) {
 				skipped = append(skipped, SkippedFile{Path: filepath.ToSlash(rel),
 					Reason: "removed while the backup was running"})
@@ -460,7 +476,6 @@ func (c *Collector) collectEveryOtherFile(bundle *PayloadBundle) ([]SkippedFile,
 			}
 			return fmt.Errorf("read %s: %w", rel, rerr)
 		}
-		c.addRawSection(bundle, FileSectionPrefix+filepath.ToSlash(rel), data)
 		return nil
 	})
 	if err != nil {

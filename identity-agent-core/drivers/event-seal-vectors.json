@@ -1,0 +1,16 @@
+{
+  "about": "The bytes of an event seal and of an owner seal, written by drivers.EventSeal and drivers.OwnerSeal in Go and by event_seal.dart in packages/agent_client. Both tests check these, so the two writers cannot drift. A refused owner is one an owner seal must not name.",
+  "event_seals": [
+    {"i": "EBBk8VyRwJ1sVgHnUhJUjMEiKyEx3xYCxbOmmjb7ICuh", "s": "0", "d": "EBBk8VyRwJ1sVgHnUhJUjMEiKyEx3xYCxbOmmjb7ICuh",
+     "seal": "{\"i\":\"EBBk8VyRwJ1sVgHnUhJUjMEiKyEx3xYCxbOmmjb7ICuh\",\"s\":\"0\",\"d\":\"EBBk8VyRwJ1sVgHnUhJUjMEiKyEx3xYCxbOmmjb7ICuh\"}"},
+    {"i": "EBBk8VyRwJ1sVgHnUhJUjMEiKyEx3xYCxbOmmjb7ICuh", "s": "1a", "d": "EDy-wrGGEa_nJc4LVwAGq-HTejzbKqoS2PszcDEPMS-h",
+     "seal": "{\"i\":\"EBBk8VyRwJ1sVgHnUhJUjMEiKyEx3xYCxbOmmjb7ICuh\",\"s\":\"1a\",\"d\":\"EDy-wrGGEa_nJc4LVwAGq-HTejzbKqoS2PszcDEPMS-h\"}"}
+  ],
+  "owner_seals": [
+    {"owner": "EBBk8VyRwJ1sVgHnUhJUjMEiKyEx3xYCxbOmmjb7ICuh",
+     "seal": "{\"i\":\"EBBk8VyRwJ1sVgHnUhJUjMEiKyEx3xYCxbOmmjb7ICuh\",\"s\":\"0\",\"d\":\"EBBk8VyRwJ1sVgHnUhJUjMEiKyEx3xYCxbOmmjb7ICuh\"}"},
+    {"owner": "EAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+     "seal": "{\"i\":\"EAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"s\":\"0\",\"d\":\"EAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}"}
+  ],
+  "refused_owners": ["", "EFounder", "DBBk8VyRwJ1sVgHnUhJUjMEiKyEx3xYCxbOmmjb7ICuh", "EBBk8VyRwJ1sVgHnUhJUjMEiKyEx3xYCxbOmmjb7ICu", "EBBk8VyRwJ1sVgHnUhJUjMEiKyEx3xYCxbOmmjb7ICuh0", "EBBk8VyRwJ1sVgHnUhJUjMEiKyEx3xYCxbOmmjb7ICu!", "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]
+}

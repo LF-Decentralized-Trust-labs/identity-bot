@@ -78,9 +78,7 @@ func anOwnerLogWitness(t *testing.T) *ownerLogWitness {
 	t.Cleanup(srv.Close)
 	pool := []witness.BootstrapWitness{{AID: w.peer.witnessKey, WitnessKey: w.peer.witnessKey, URL: srv.URL,
 		Operator: "tests", Default: true}}
-	prior := witness.BootstrapWitnesses
-	witness.BootstrapWitnesses = func() []witness.BootstrapWitness { return pool }
-	t.Cleanup(func() { witness.BootstrapWitnesses = prior })
+	usesTheBootstrapPool(t, func() []witness.BootstrapWitness { return pool })
 	return w
 }
 
@@ -655,7 +653,7 @@ func TestAnOwnerLogNotYetHeldIsTriedWithAGrowingGapAndLoggedOnce(t *testing.T) {
 	if w.tipsAskedWhileDown.Load() == asked || try().attempts != 2 {
 		t.Fatal("a pass after the gap did not try again")
 	}
-	if gap := try().notBefore.Sub(witnessClock()); gap <= ownerLogWait(1) {
+	if gap := try().notBefore.Sub(witnessNow()); gap <= ownerLogWait(1) {
 		t.Fatalf("the gap after two tries is %s, no longer than after one", gap)
 	}
 	if n := logged.count("do not yet hold its key log whole"); n != 1 {

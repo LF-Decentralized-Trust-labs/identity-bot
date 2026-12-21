@@ -140,13 +140,11 @@ func newStandInWitness(t *testing.T) *standInWitness {
 	w.Server = httptest.NewServer(mux)
 	t.Cleanup(w.Close)
 
-	prior := witness.BootstrapWitnesses
-	witness.BootstrapWitnesses = func() []witness.BootstrapWitness {
+	usesTheBootstrapPool(t, func() []witness.BootstrapWitness {
 		return []witness.BootstrapWitness{{
 			AID: "EStandInWitness", WitnessKey: w.key, URL: w.URL, Operator: "tests",
 		}}
-	}
-	t.Cleanup(func() { witness.BootstrapWitnesses = prior })
+	})
 	return w
 }
 

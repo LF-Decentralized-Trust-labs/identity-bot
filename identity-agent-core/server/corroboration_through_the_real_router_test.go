@@ -18,11 +18,9 @@ import (
 
 func pointTheBootstrapPoolAt(t *testing.T, key, url string) {
 	t.Helper()
-	prior := witness.BootstrapWitnesses
-	witness.BootstrapWitnesses = func() []witness.BootstrapWitness {
+	usesTheBootstrapPool(t, func() []witness.BootstrapWitness {
 		return []witness.BootstrapWitness{{AID: "EWitness", WitnessKey: key, URL: url, Operator: "tests"}}
-	}
-	t.Cleanup(func() { witness.BootstrapWitnesses = prior })
+	})
 }
 
 // presentedInception is the claim as a verifier receives it: a record carrying

@@ -244,7 +244,7 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 	// them: that is what says the new pair beside it is theirs.
 	ownerKeyQB64 := iacrypto.VerkeyQB64(ownerKey.Public().(ed25519.PublicKey))
 	ownerNextQB64 := iacrypto.VerkeyQB64(ownerNext.Public().(ed25519.PublicKey))
-	nextDigest, err := keri.NextDigest(ownerNextQB64)
+	nextDigest, err := iacrypto.NextKeyDigest(ownerNextQB64)
 	if err != nil {
 		return nil, fmt.Errorf("the digest of the next owner key: %w", err)
 	}
@@ -259,7 +259,7 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 		return nil, fmt.Errorf("the statement binding the owner keys: %w", err)
 	}
 	var statementSig string
-	if d, derr := keri.NextDigest(ownerKeyQB64); derr == nil && slices.Contains(newest.NextDigest, d) {
+	if d, derr := iacrypto.NextKeyDigest(ownerKeyQB64); derr == nil && slices.Contains(newest.NextDigest, d) {
 		statementSig, err = login.SignString(string(statement), ownerKey.Seed())
 	} else {
 		statementSig, err = s.signAsOwnerIdentity(ownerAID, statement)

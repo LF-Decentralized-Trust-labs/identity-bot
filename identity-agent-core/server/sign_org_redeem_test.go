@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"identity-agent-core/backup"
+	"identity-agent-core/drivers"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/keyderivation"
 	"identity-agent-core/login"
@@ -195,7 +196,7 @@ func signOrgRedeemNamedFor(t *testing.T, s *CoreServer, orgURL, owner string) er
 	t.Helper()
 	ask, _ := json.Marshal(signerPayload{OrgName: "Test Organisation", OrgAID: "EORGAID", SiteAID: "EORGAID", InviteToken: "tok"})
 	standInForTheOrganisationsLog(t, s)
-	seal, err := ownerAnchorSeal(owner)
+	seal, err := drivers.OwnerSeal(owner)
 	if err != nil {
 		t.Fatal(err)
 	}

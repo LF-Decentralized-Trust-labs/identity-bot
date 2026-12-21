@@ -212,19 +212,13 @@ func (s *CoreServer) credentialLog(registrySAID, acdcSAID string) ([]string, str
 		return nil, "", fmt.Errorf("no transaction log is kept for %s in %s, so whether it is "+
 			"still in force cannot be shown", acdcSAID, registrySAID)
 	}
-	raws := make([][]byte, 0, len(events))
+	status, err := statusOfTheKeptLog(acdcSAID, events)
+	if err != nil {
+		return nil, "", err
+	}
 	out := make([]string, 0, len(events))
 	for _, ev := range events {
-		raw, err := base64.StdEncoding.DecodeString(ev.RawB64)
-		if err != nil {
-			return nil, "", fmt.Errorf("the kept event %s is not readable: %w", ev.SAID, err)
-		}
-		raws = append(raws, raw)
 		out = append(out, ev.RawB64)
-	}
-	status, err := keri.CredentialStatus(acdcSAID, raws)
-	if err != nil {
-		return nil, "", fmt.Errorf("the kept transaction log for %s does not hold together: %w", acdcSAID, err)
 	}
 	if err := s.everyAnchorIsKept(reg.IssuerAID, acdcSAID, events); err != nil {
 		return nil, "", err
@@ -411,4 +405,22 @@ func (s *CoreServer) signEventFor(aid, key string, raw []byte) (string, error) {
 		return signEventBytes(raw, seed)
 	}
 	return "", fmt.Errorf("this Identity Agent holds no key for %s", aid)
+}
+
+// statusOfTheKeptLog is where the transaction log kept for a credential ends
+// (issued or revoked), read with keri-go from the events as they were kept.
+func statusOfTheKeptLog(acdcSAID string, events []store.CredentialTELEvent) (string, error) {
+	raws := make([][]byte, 0, len(events))
+	for _, ev := range events {
+		raw, err := base64.StdEncoding.DecodeString(ev.RawB64)
+		if err != nil {
+			return "", fmt.Errorf("the kept event %s is not readable: %w", ev.SAID, err)
+		}
+		raws = append(raws, raw)
+	}
+	status, err := keri.CredentialStatus(acdcSAID, raws)
+	if err != nil {
+		return "", fmt.Errorf("the kept transaction log for %s does not hold together: %w", acdcSAID, err)
+	}
+	return status, nil
 }

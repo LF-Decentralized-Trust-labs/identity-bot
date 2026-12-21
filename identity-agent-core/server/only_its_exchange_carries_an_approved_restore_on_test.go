@@ -15,9 +15,7 @@ import (
 // receipts, which arrive once arrived is set.
 func waitingForReceipts(t *testing.T, w *aCheckWorld) (id string, arrived *atomic.Bool) {
 	t.Helper()
-	prev := restoreWitnessRetry
-	restoreWitnessRetry = 300 * time.Millisecond
-	t.Cleanup(func() { restoreWitnessRetry = prev })
+	setFor(t, restoreWitnessRetry, 300*time.Millisecond)
 	svc := w.fresh.recoveryService()
 	real := svc.RotationReceipted
 	arrived = &atomic.Bool{}

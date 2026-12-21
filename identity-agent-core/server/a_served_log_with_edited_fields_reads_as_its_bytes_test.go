@@ -2,7 +2,6 @@ package server
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"testing"
 
 	"identity-agent-core/store"
@@ -16,7 +15,7 @@ func TestAServedLogWithEditedFieldsIsReadAsItsBytesSay(t *testing.T) {
 		"v": "KERI10JSON", "t": "icp", "s": "0", "i": "EServed", "d": "EServed",
 		"k": []interface{}{"DGenuineKey"}, "b": []interface{}{"BGenuineWitness"},
 	}
-	raw, _ := json.Marshal(icp)
+	raw, _ := keyEventBytes(icp)
 	served := []map[string]interface{}{{
 		"raw_bytes_b64": base64.StdEncoding.EncodeToString(raw), "cesr_signature": "x",
 		"t": "ixn", "k": []interface{}{"DEdited"}, "b": []interface{}{},

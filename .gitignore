@@ -91,3 +91,6 @@ packages/*/bundle/
 
 # Dart tooling output
 .dart_tool/
+
+# The Unicode facts generator, built in place by go build
+identity-agent-core/tools/setupunicode/setupunicode

@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -59,7 +60,7 @@ func (s *CoreServer) checkTheMachineIsListedIfDue() {
 	if listedCheck.at == nil {
 		listedCheck.at = map[*CoreServer]time.Time{}
 	}
-	last, now := listedCheck.at[s], witnessClock()
+	last, now := listedCheck.at[s], witnessNow()
 	if !last.IsZero() && now.Sub(last) < theMachineIsListedEvery {
 		listedCheck.Unlock()
 		return
@@ -185,8 +186,15 @@ func (s *CoreServer) stopSigningWhereTheLogDoesNotListThisMachine() (bool, error
 		return false, nil
 	}
 
+	// The record was read before the witnesses were asked, and the owners
+	// may have handed the keys over meanwhile: their hand-over rotation lists
+	// none of this machine's keys either. The store refuses the mark on a
+	// record handed over, in the write itself, so the hand-over stays the one
+	// thing the record says.
 	sn := eventOf(beyond[newest]).sn()
-	if err := s.DataStore.SetNoLongerListed(identity.AID, ev.D); err != nil {
+	if err := s.DataStore.SetNoLongerListed(identity.AID, ev.D); errors.Is(err, store.ErrHandedOverIsNotMarked) {
+		return false, nil
+	} else if err != nil {
 		return false, fmt.Errorf("this machine could not stop signing as %s: %w", identity.AID, err)
 	}
 	s.eventSigners.Delete(identity.AID)
@@ -255,10 +263,12 @@ func (s *CoreServer) witnessedBeyond(aid string, held []store.EventRecord) ([]ma
 }
 
 // theMachineIsNoLongerListed is the digest of the witnessed event that no
-// longer lists this machine's key, where the machine stopped for one.
+// longer lists this machine's key, where the machine stopped for one. An
+// identity handed over is not one: a record an earlier version marked
+// during its hand-over still says only that it was handed over.
 func (s *CoreServer) theMachineIsNoLongerListed() (string, bool) {
 	identity, err := s.DataStore.GetIdentity()
-	if err != nil || identity == nil || identity.NoLongerListed == "" {
+	if err != nil || identity == nil || identity.NoLongerListed == "" || identity.HandedOver {
 		return "", false
 	}
 	return identity.NoLongerListed, true

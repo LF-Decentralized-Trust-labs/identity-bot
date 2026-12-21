@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"strings"
@@ -163,6 +164,42 @@ func TestTheOrganisationRefusesAPostQuantumDigestThatIsNotOne(t *testing.T) {
 	}
 	if o.ceremony(t).Invited[1].Accepted() {
 		t.Fatal("the refused acceptance was recorded anyway")
+	}
+}
+
+// A next key that cannot be committed to is refused when the owner accepts,
+// while they are there to be told, not when the rotation is made later: a
+// non-transferable key, a post-quantum key in the classical key's place, and
+// text that is no key. Nothing is recorded, so they can accept again.
+func TestANextKeyThatCannotBeCommittedToIsRefusedAtAcceptance(t *testing.T) {
+	good := aRealPhoneAccepting(t).body
+	raw, err := base64.RawURLEncoding.DecodeString(good["owner_next_key"][1:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonTransferable := "B" + base64.RawURLEncoding.EncodeToString(raw)
+	pq, err := iacrypto.PostQuantumNextKeyFromSeed(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := aFoundedOrganisation(t)
+	_, c, body := o.start(t, `{"invite":["A"],"threshold":1}`)
+	if c == nil {
+		t.Fatal(body)
+	}
+	more := CeremonyExtras{NextPostQuantumDigest: good["owner_next_post_quantum_digest"]}
+	for name, next := range map[string]string{
+		"a non-transferable key": nonTransferable,
+		"a post-quantum key":     pq.Verkey,
+		"text that is no key":    "DADA-NEXT",
+		"no key":                 "",
+	} {
+		if _, _, err := o.m.recordAcceptance(tokenOf(t, c, "A"), deviceA, good["owner_key"], next, more); err == nil {
+			t.Errorf("%s was accepted as a next key", name)
+		}
+	}
+	if o.ceremony(t).Invited[1].Accepted() {
+		t.Fatal("a refused acceptance was recorded")
 	}
 }
 

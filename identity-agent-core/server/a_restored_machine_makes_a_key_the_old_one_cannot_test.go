@@ -39,9 +39,9 @@ func TestTheOldMachineStopsOnceTheOrganisationIsRestoredElsewhere(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	old.witnessedBeyondFor = func(_ string, held []store.EventRecord) ([]map[string]interface{}, error) {
+	theWitnessesAreAsked(t, old, func(_ string, held []store.EventRecord) ([]map[string]interface{}, error) {
 		return ownLogForVerification(all[len(held):]), nil
-	}
+	})
 	if stopped, err := old.stopSigningWhereTheLogDoesNotListThisMachine(); !stopped || err != nil {
 		t.Fatalf("the old machine did not stop: stopped %v (%v)", stopped, err)
 	}

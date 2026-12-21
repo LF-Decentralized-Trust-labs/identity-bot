@@ -2,6 +2,7 @@ package login
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
@@ -575,7 +576,15 @@ func (h *Handler) prepareLogin(req StartLoginRequest) (*ChallengeBundle, *SiteRe
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	return h.prepareLoginFrom(req, bundle)
+}
 
+// prepareLoginFrom is prepareLogin for a challenge already fetched from
+// {rp_session_url}/i/{session_token}: every check on it is the same.
+func (h *Handler) prepareLoginFrom(req StartLoginRequest, bundle *ChallengeBundle) (*ChallengeBundle, *SiteRelationship, *LoginPreviewResponse, error) {
+	if req.SessionToken == "" || req.RPSessionURL == "" {
+		return nil, nil, nil, fmt.Errorf("session_token and rp_session_url required")
+	}
 	ok, site, err := h.verifyChallengeSig(bundle)
 	if err != nil || !ok {
 		return nil, nil, nil, fmt.Errorf("challenge verification failed")
@@ -707,6 +716,16 @@ func (h *Handler) previewDisclosures(rel *SiteRelationship, bundle *ChallengeBun
 }
 
 func (h *Handler) storePending(req StartLoginRequest, bundle *ChallengeBundle, rel *SiteRelationship) {
+	h.keepPending(req, bundle, rel, false)
+}
+
+// storePendingUnlisted keeps a sign-in prepared for a consent screen that is
+// already showing it, so the pending list does not offer it again.
+func (h *Handler) storePendingUnlisted(req StartLoginRequest, bundle *ChallengeBundle, rel *SiteRelationship) {
+	h.keepPending(req, bundle, rel, true)
+}
+
+func (h *Handler) keepPending(req StartLoginRequest, bundle *ChallengeBundle, rel *SiteRelationship, unlisted bool) {
 	key := req.SessionToken + "|" + req.RPSessionURL
 	h.Pending.Put(key, &pendingLogin{
 		SessionToken: req.SessionToken,
@@ -714,6 +733,7 @@ func (h *Handler) storePending(req StartLoginRequest, bundle *ChallengeBundle, r
 		Bundle:       bundle,
 		Relationship: rel,
 		CreatedAt:    time.Now(),
+		Unlisted:     unlisted,
 	})
 }
 
@@ -968,11 +988,17 @@ func trimSlash(s string) string {
 	return s
 }
 
+// checkTrustGate refuses a sign-in this Identity Agent may not vouch for. A
+// self-attestation that has merely aged past its cadence is renewed first
+// (TrustGate.BlockedReasonNow), so only a real problem refuses.
 func (h *Handler) checkTrustGate() error {
-	if h.TrustGate == nil || h.TrustGate.AllowsTrustOperations() {
+	if h.TrustGate == nil {
 		return nil
 	}
-	return fmt.Errorf("trust gate blocked: %s", h.TrustGate.TrustBlockedReason())
+	if reason := h.TrustGate.BlockedReasonNow(context.Background()); reason != "" {
+		return fmt.Errorf("trust gate blocked: %s", reason)
+	}
+	return nil
 }
 
 // anchorShown is the delegator a sign-in's identifier is made with, or "" when

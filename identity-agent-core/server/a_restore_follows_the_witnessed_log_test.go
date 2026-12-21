@@ -215,13 +215,11 @@ func interacts(t *testing.T, s *CoreServer, data string) ([]byte, string) {
 // operators lists them.
 func pointThePoolAt(t *testing.T, at map[*peerAgent]string) {
 	t.Helper()
-	prior := witness.BootstrapWitnesses
 	var pool []witness.BootstrapWitness
 	for w, url := range at {
 		pool = append(pool, witness.BootstrapWitness{AID: "E" + w.witnessKey, WitnessKey: w.witnessKey, URL: url, Operator: "tests"})
 	}
-	witness.BootstrapWitnesses = func() []witness.BootstrapWitness { return pool }
-	t.Cleanup(func() { witness.BootstrapWitnesses = prior })
+	usesTheBootstrapPool(t, func() []witness.BootstrapWitness { return pool })
 }
 
 // withAKeyTheSeedDoesNotMake is the machine's identity rotated to a key it
@@ -599,7 +597,7 @@ func TestARestoreIsRefusedWhenOwnershipChangedAfterTheBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	next, _ := iacrypto.NextKeyDigest(keys.Next)
-	newOwner, _ := keriengine.OwnerSeal("E" + strings.Repeat("N", 43))
+	newOwner, _ := drivers.OwnerSeal("E" + strings.Repeat("N", 43))
 	var seal map[string]interface{}
 	_ = json.Unmarshal(newOwner, &seal)
 	aid := person.thisIdentityAgentsIdentifier()
@@ -722,7 +720,7 @@ func TestAStuckRestoreIsAbandonedAndTheMachineIsAsItWas(t *testing.T) {
 	machine, m, owner, ownerSeed := anOwnedMachineAndItsOwner(t)
 	archive := aScheduledArchive(t, machine, ownerSeed)
 
-	restored := aFreshMachineKeepingThePool(t)
+	restored := aFreshMachine(t)
 	configBefore, _ := restored.backupService().LoadConfig()
 	id := recovery.SessionIDFor(aRestoreByApproval(t, machine, m, owner, ownerSeed, archive, restored).aRestoreAwaitingItsOwner(t))
 	if _, err := secureenclave.LoadRootSeed(restored.DataDir); err != nil {
@@ -790,7 +788,7 @@ func TestARestoreOntoAMachineThatHoldsAnIdentityIsRefusedAtTheStart(t *testing.T
 	machine, m, owner, ownerSeed := anOwnedMachineAndItsOwner(t)
 	archive := aScheduledArchive(t, machine, ownerSeed)
 
-	restored := aFreshMachineKeepingThePool(t)
+	restored := aFreshMachine(t)
 	held := foundedHere(t, restored)
 	own, _ := secureenclave.LoadRootSeed(restored.DataDir)
 
@@ -816,7 +814,7 @@ func TestARestoreOntoAMachineThatHoldsAnIdentityIsRefusedAtTheStart(t *testing.T
 func TestAFinishedRestoreCannotBeAbandoned(t *testing.T) {
 	machine, m, owner, ownerSeed := anOwnedMachineAndItsOwner(t)
 	archive := aScheduledArchive(t, machine, ownerSeed)
-	restored := aFreshMachineKeepingThePool(t)
+	restored := aFreshMachine(t)
 	id := recovery.SessionIDFor(aRestoreByApproval(t, machine, m, owner, ownerSeed, archive, restored).restoredByItsOwner(t))
 	if w := abandons(t, restored, id, local); w.Code != http.StatusNotFound {
 		t.Fatalf("a finished restore was abandoned: %d %s", w.Code, w.Body)

@@ -1186,6 +1186,13 @@ func (s *CoreServer) rotateTheRestoredIdentity(aid string, with recovery.RotateW
 			return s.aRecoveryRotationTheOwnersName(aid, owners, with)
 		}
 	}
+	// This rotation is what recovers, on this device, an identity somebody
+	// else rotated: the mark that stops the device does not stop it.
+	done, err := s.recoversTheIdentityHere(aid)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	if s.keyIsElsewhere() {
 		return nil, recovery.ErrKeyHeldElsewhere
 	}

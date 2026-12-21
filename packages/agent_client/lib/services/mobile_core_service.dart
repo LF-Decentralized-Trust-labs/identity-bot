@@ -5,6 +5,7 @@ import 'core_service.dart';
 import 'key_math.dart';
 import '../config/agent_config.dart';
 import 'the_owner_at_this_computer.dart';
+import 'the_core_renews_its_attestation_on_resume.dart';
 
 class MobileCoreService {
   static const _channel = MethodChannel('com.identityagent/mobilecore');
@@ -108,6 +109,7 @@ class MobileCoreService {
             'the one this app started.');
       }
       _coreClient = CoreService(baseUrl: baseUrl);
+      TheCoreRenewsItsAttestationOnResume.install();
     } on PlatformException catch (e) {
       throw Exception('Failed to start Go Core: ${e.message}');
     }

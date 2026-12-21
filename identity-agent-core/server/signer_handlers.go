@@ -14,7 +14,6 @@ import (
 	"identity-agent-core/backup"
 	"identity-agent-core/devicekind"
 	"identity-agent-core/enrolsecret"
-	"identity-agent-core/login"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -53,10 +52,7 @@ func (s *CoreServer) HandleCreateSignerInvite(w http.ResponseWriter, r *http.Req
 }
 
 func (s *CoreServer) handleCreateSignerInvite(w http.ResponseWriter, r *http.Request) {
-	publicURL := s.EndpointService.CurrentURL()
-	if publicURL == "" {
-		publicURL = s.getPublicURL(r)
-	}
+	publicURL := s.whereAnOwnersDeviceAnswers(r)
 	// Mintable BEFORE the identity exists, which is the point.
 	//
 	// This used to refuse until the identity had been created, so the founding
@@ -164,13 +160,11 @@ func (s *CoreServer) mintSignerAsk(orgName, orgAID, orgOOBI, inviteToken, ceremo
 		"org_logo":     orgLogo,
 		"ceremony_id":  ceremonyID,
 	})
-	sig, serr := login.SignAsk(ask, seed)
+	signed, serr := signAsk(ask, seed)
 	if serr != nil {
 		return "", fmt.Errorf("sign ask: %w", serr)
 	}
-	if signed, ierr := injectSig(ask, sig); ierr == nil {
-		ask = signed
-	}
+	ask = signed
 
 	tb := make([]byte, 16)
 	if _, rerr := rand.Read(tb); rerr != nil {
@@ -183,12 +177,21 @@ func (s *CoreServer) mintSignerAsk(orgName, orgAID, orgOOBI, inviteToken, ceremo
 	return askToken, nil
 }
 
-// signerRedeemRequest is the body of a signer invite's redeem.
+// SignerRedeemRequest is the body of a signer invite's redeem, as the
+// redeemer's device sends it.
 //
-// Every field the redeem records comes from here, and acceptance passes each one
+// Every field the redeem records comes from here, and Acceptance passes each one
 // to SignerRedeemSigningInput: a field added here and recorded without being
 // signed fails TestEveryFieldTheRedeemRecordsIsSigned, which reads this type.
-type signerRedeemRequest struct {
+//
+// Exported for a project that mounts a redeem route of its own, because it
+// keeps a roster of its own: it decodes this type, embedded in its own if it
+// reads more (a photo, say), checks it with Missing and hands Acceptance to
+// AcceptFoundingSigner. A field added here then reaches that route with no
+// change there; a list of the fields kept beside this one would drop it, and
+// the redeem would be refused, because every field is in what the redeemer
+// signs.
+type SignerRedeemRequest struct {
 	PairwiseAID string `json:"pairwise_aid"`
 	Name        string `json:"name"`
 	OOBI        string `json:"oobi"`
@@ -242,10 +245,10 @@ type signerRedeemRequest struct {
 	OwnerBindingSignature string `json:"owner_binding_signature,omitempty"`
 }
 
-// acceptance is the request as the owner half of a redeem takes it. Every field
+// Acceptance is the request as the owner half of a redeem takes it. Every field
 // of the request but the proof itself is passed on, and is therefore in what
 // the owner signs.
-func (b signerRedeemRequest) acceptance(token string) SignerAcceptance {
+func (b SignerRedeemRequest) Acceptance(token string) SignerAcceptance {
 	return SignerAcceptance{
 		InviteToken:             token,
 		PairwiseAID:             b.PairwiseAID,
@@ -264,6 +267,22 @@ func (b signerRedeemRequest) acceptance(token string) SignerAcceptance {
 		OwnerBinding:            b.OwnerBinding,
 		OwnerBindingSignature:   b.OwnerBindingSignature,
 	}
+}
+
+// Missing refuses a redeem without the fields every redeem needs, before
+// anything reaches into the roster: a request that cannot succeed should not
+// touch anything on its way to being refused. A route answers it as a 400.
+func (b SignerRedeemRequest) Missing() error {
+	if b.PairwiseAID == "" || b.VouchSig == "" {
+		return errors.New("pairwise_aid and vouch_sig required")
+	}
+	// A signer without a public key cannot be sealed, and an organisation whose
+	// owner cannot be verified is the condition this ceremony exists to prevent.
+	if b.PublicKey == "" {
+		return errors.New("public_key is required: without it this organisation could not verify its own owner, " +
+			"which is the condition this ceremony exists to prevent")
+	}
+	return nil
 }
 
 // maxSignerRedeemBody bounds a redeem: a key log at its largest
@@ -292,7 +311,7 @@ const maxSignerRedeemBody = maxCarriedPictureBody + maxKeyLogBody
 // answers to, which is what most operations already check.
 func (s *CoreServer) handleRedeemSignerInvite(w http.ResponseWriter, r *http.Request) {
 	token := chi.URLParam(r, "token")
-	var body signerRedeemRequest
+	var body SignerRedeemRequest
 	// Bounded before it is read. The body carries a key log, checked for
 	// anybody who asks, and the photo the owner agreed to share.
 	r.Body = http.MaxBytesReader(w, r.Body, maxSignerRedeemBody)
@@ -305,23 +324,11 @@ func (s *CoreServer) handleRedeemSignerInvite(w http.ResponseWriter, r *http.Req
 		http.Error(w, "the redeem is not readable", http.StatusBadRequest)
 		return
 	}
-	if body.PairwiseAID == "" || body.VouchSig == "" {
-		http.Error(w, "pairwise_aid and vouch_sig required", http.StatusBadRequest)
+	if err := body.Missing(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	// A signer without a public key cannot be sealed, and an organisation whose
-	// owner cannot be verified is the condition this ceremony exists to prevent.
-	// Checked here with the other required fields, before anything reaches into
-	// the roster — a request that cannot succeed should not touch subsystems on
-	// its way to being refused.
-	if body.PublicKey == "" {
-		http.Error(w,
-			"public_key is required: without it this organisation could not verify its own owner, "+
-				"which is the condition this ceremony exists to prevent",
-			http.StatusBadRequest)
-		return
-	}
-	a := body.acceptance(token)
+	a := body.Acceptance(token)
 	emp := asset.Employee{
 		PairwiseAID:     a.PairwiseAID,
 		MachineOwnerAID: a.MachineOwnerAID,

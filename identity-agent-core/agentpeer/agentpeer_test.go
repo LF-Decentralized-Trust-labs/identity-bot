@@ -222,7 +222,7 @@ func TestEachRuleRefusesItsOwnMessage(t *testing.T) {
 			pt.data = strings.Replace(string(a), `"fingerprint_version":1`, `"fingerprint_version":0`, 1)
 		}), p.alphaDID, "EALPHA", "EBETA", now, ErrFingerprintVer},
 		{"a fingerprint that is not a digest", sealed(func(pt *parts) { pt.st.Fingerprint = "not-a-digest" }), p.alphaDID, "EALPHA", "EBETA", now, ErrFingerprint},
-		{"a date in another spelling", sealed(func(pt *parts) { pt.st.SentAt = "2026-11-14T12:00:00Z" }), p.alphaDID, "EALPHA", "EBETA", now, ErrTime},
+		{"a date in another spelling", sealed(func(pt *parts) { pt.st.SentAt = "2026-11-14T13:00:00.000000+01:00" }), p.alphaDID, "EALPHA", "EBETA", now, ErrTime},
 	}
 	for _, c := range cases {
 		_, err := Verify(c.msg, c.signer, c.by, c.self, c.at)

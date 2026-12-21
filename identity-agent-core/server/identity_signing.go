@@ -47,6 +47,11 @@ func (s *CoreServer) identitySigningSeed() ([]byte, error) {
 	if identity.NoLongerListed != "" {
 		return nil, errNoLongerListed
 	}
+	// Nor one that somebody else rotated, until it is recovered on this
+	// device: the rotation retired the keys this copy holds.
+	if s.signsNothingAfterARotationElsewhere(identity) {
+		return nil, errRotatedElsewhere
+	}
 	// Two different failures, told apart because they call for different
 	// things. A seed stored here that cannot be read right now (a keychain or
 	// enclave not available to this process) is a fault to report, and the

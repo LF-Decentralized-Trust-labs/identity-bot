@@ -87,7 +87,7 @@ func aCheckOfABackupMadeAfter(t *testing.T, before func(o *anOrganisation)) *aCh
 			r: r, founderNext: 1, people: map[string][]aSigner{}, next: map[string]int{}, ids: map[string]aPairwiseIdentity{}})
 	}
 	w.archive = aScheduledArchiveAsOwner(t, w.machine, ownerSeed, w.ownerAID)
-	return w.onto(t, aFreshMachineKeepingThePool(t))
+	return w.onto(t, aFreshMachine(t))
 }
 
 // aRestoreByApproval is the world a restore by its owner's approval of
@@ -129,12 +129,8 @@ func (w *aCheckWorld) onto(t *testing.T, fresh *CoreServer) *aCheckWorld {
 		stub[i] = stubBoxMeasurement
 	}
 	w.owner.MinimumTCB = map[string]secureenclave.ReportedTCB{hex.EncodeToString(stub): {}}
-	prev := restoreWitnessRetry
-	restoreWitnessRetry = 50 * time.Millisecond
-	t.Cleanup(func() { restoreWitnessRetry = prev })
-	prevAsk := restoreOutcomeAsk
-	restoreOutcomeAsk = 20 * time.Millisecond
-	t.Cleanup(func() { restoreOutcomeAsk = prevAsk })
+	setFor(t, restoreWitnessRetry, 50*time.Millisecond)
+	setFor(t, restoreOutcomeAsk, 20*time.Millisecond)
 	return w
 }
 
@@ -481,9 +477,7 @@ func (w *aCheckWorld) approveAndSettle(t *testing.T) (string, string) {
 // the scratch place would be, so any attempt to make it would fail).
 func TestACheckOffASealedVolumeStaysInMemory(t *testing.T) {
 	w := aCheckOfABackup(t)
-	prev := dataDirIsOnTheSealedVolume
-	dataDirIsOnTheSealedVolume = func(string) bool { return false }
-	t.Cleanup(func() { dataDirIsOnTheSealedVolume = prev })
+	hookFor(t, dataDirIsOnTheSealedVolume, func(string) bool { return false })
 	if err := os.WriteFile(filepath.Join(w.fresh.DataDir, "restore-scratch"), []byte("not a directory"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -496,9 +490,7 @@ func TestACheckOffASealedVolumeStaysInMemory(t *testing.T) {
 // On a sealed volume the check unpacks and migrates the database in a scratch
 // place there, removed afterwards; with too little room it is refused no_room.
 func TestACheckOnASealedVolumeUsesItAndNeedsRoom(t *testing.T) {
-	prevSealed, prevFree := dataDirIsOnTheSealedVolume, restoreFreeBytes
-	t.Cleanup(func() { dataDirIsOnTheSealedVolume, restoreFreeBytes = prevSealed, prevFree })
-	dataDirIsOnTheSealedVolume = func(string) bool { return true }
+	hookFor(t, dataDirIsOnTheSealedVolume, func(string) bool { return true })
 
 	w := aCheckOfABackup(t)
 	w.told(t, store.ExchangeKindBackupCheck)
@@ -510,7 +502,7 @@ func TestACheckOnASealedVolumeUsesItAndNeedsRoom(t *testing.T) {
 	}
 
 	w2 := aCheckOfABackup(t)
-	restoreFreeBytes = func(string) (int64, error) { return 1024, nil }
+	hookFor(t, restoreFreeBytes, func(string) (int64, error) { return 1024, nil })
 	w2.told(t, store.ExchangeKindBackupCheck)
 	if state, code := w2.approveAndSettle(t); state != restoreStateRefused || code != "no_room" {
 		t.Fatalf("a full sealed volume ended %s (%s)", state, code)

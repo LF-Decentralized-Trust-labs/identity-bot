@@ -4,6 +4,7 @@
 **Date:** 2026-10-18
 **Amended by:** ADR-050 (One check for a controller's actions and an AI agent's capability calls, 2026-10-26), ADR-061 (Every key event is signed before it is added, 2026-10-31)
 **Amended:** 2026-11-08 — A delegated identity is approved by the device that holds the key, and events written without it after the upgrade may be discarded where no witness can have seen them; an event marked unsigned at the upgrade is never discarded, only signed in place (see the two paragraphs before "What a Controller Grant shows")
+**Amended:** 2026-12-11 — A machine whose Controller Grant no longer stands is refused at the gate on every route, not only where a credential is issued, and the limits of that check are stated (see "A grant that no longer stands is refused at the gate")
 **Relates to:** ADR-042 (How an agent is reached, and who may manage it), ADR-038 (Who claims a machine is not who owns what it founds), ADR-027 (Hardware-gated signing-key custody)
 
 ## Context
@@ -95,7 +96,9 @@ written into the key log here. Re-granting a machine, or settling which signer i
 as, issues a new credential and withdraws the old one first; if the old one cannot be
 withdrawn nothing changes, so a machine never has two grants in force. Removing the
 machine revokes its credential; the machine stops at once even when that revocation cannot
-be written. **Upgrading.** Machines paired, and AI agents provisioned, before machines and AI agents
+be written.
+
+**Upgrading.** Machines paired, and AI agents provisioned, before machines and AI agents
 were given grants have none, and are never given one from what is on disk: not at start,
 not on a timer, not by asking. Every attempt to do that automatically turned a write to a
 file into a grant the identity signed. Each waits for the owner's approval, given the
@@ -217,6 +220,32 @@ as authorised and as whom, in a log anybody can check. It is issued on the word 
 device that paired the machine, so an Identity Agent whose operator controls it could issue
 one to a key of its own. What cannot be made up afterwards is the machine's own signature
 over each request, which every credential issued on it carries (ADR-045).
+
+*Amended 2026-12-11.* **A grant that no longer stands is refused at the gate.** The row
+for a machine is a file; its Controller Grant is what the identity signed. So the gate
+holds every request a machine signs, on every route, to its grant as well as its row, and
+refuses the machine where this Identity Agent's own store shows the grant no longer
+stands: the credential is not on record, is marked withdrawn, or its kept transaction log
+ends in a revocation; the row no longer says what the credential grants (machine, key,
+label, grade, signer, expiry); a grant that waited for the device holding the key was
+refused there or expired; or the machine was granted before and its row no longer names
+a grant. A grant waiting for that device, including one kept behind another interaction
+(every re-grant while the key is elsewhere waits behind the withdrawal of the grant it
+replaces), is still waiting, and is not refused. Where the credentials cannot be read the
+machine is refused. Whatever issues a credential or speaks for a person reads the
+machine's row again, checks its expiry again, and holds it to the full check: that the
+grant can be shown to stand, its kept log validated against the issuer's key log.
+
+The gate does not run that full check on every request, because validating the issuer's
+key log is too costly to do for each one. That leaves a stated limit. Two kinds of machine
+are admitted by the gate without a grant that can be shown to stand: those paired before
+machines were given grants, and those whose grant was issued before transaction logs were
+kept, so its log cannot be shown. Both may use the routes that issue nothing, are refused
+wherever a credential is issued or a person is spoken for, and are told
+`your_grant_stands: false` with the reason. The fix is to list both among the grants
+awaiting the owner's approval, with that reason, so the owner grants them again the
+ordinary way, and then, after a cut-over owners are told about, to refuse both at the
+gate until they are granted again.
 
 ## Consequences
 

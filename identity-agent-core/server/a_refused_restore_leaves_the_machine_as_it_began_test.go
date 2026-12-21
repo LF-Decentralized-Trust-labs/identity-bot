@@ -129,9 +129,7 @@ func TestARefusedRestoreLeavesTheMachineAsItBegan(t *testing.T) {
 			}},
 		{name: "the receipts never come", code: "witnesses_unreachable",
 			rig: func(t *testing.T, w *aCheckWorld, svc *recovery.Service, guarded func()) {
-				prev := restoreReceiptsWait
-				restoreReceiptsWait = 300 * time.Millisecond
-				t.Cleanup(func() { restoreReceiptsWait = prev })
+				setFor(t, restoreReceiptsWait, 300*time.Millisecond)
 				svc.RotationReceipted = func(string) (bool, string, error) {
 					guarded()
 					return false, "the witness has not receipted the rotation", nil
@@ -262,9 +260,7 @@ func TestARestartAfterARestoreFinishedGoesLive(t *testing.T) {
 	w := aCheckOfABackup(t)
 	w.founded.srv.Close()
 	var stopped atomic.Bool
-	prev := aRestoreStopsBeforeItIsMarkedLive
-	aRestoreStopsBeforeItIsMarkedLive = func() bool { stopped.Store(true); return true }
-	t.Cleanup(func() { aRestoreStopsBeforeItIsMarkedLive = prev })
+	prev := hookFor(t, aRestoreStopsBeforeItIsMarkedLive, func() bool { stopped.Store(true); return true })
 	w.told(t, store.ExchangeKindRestoreIdentity)
 	code, id := w.begun(t)
 	w.approveRestore(t, code, false)
@@ -275,7 +271,7 @@ func TestARestartAfterARestoreFinishedGoesLive(t *testing.T) {
 	if !stopped.Load() {
 		t.Fatal("the restore did not finish")
 	}
-	aRestoreStopsBeforeItIsMarkedLive = prev
+	aRestoreStopsBeforeItIsMarkedLive.set(prev)
 	w.restartedFresh(t)
 	if state, c := w.settledLive(t, id); state != restoreStateLive {
 		t.Fatalf("after a restart the finished restore ended %s (%s)", state, c)

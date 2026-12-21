@@ -34,7 +34,7 @@ var ErrNoKeyToVerifyWith = errors.New("this device holds no key that opens the a
 // what the manifest promised — which is the part that fails when a backup is
 // going to fail.
 func verifyArchiveOpens(result *ExportResult, req ExportRequest, collected *PayloadBundle) error {
-	if result == nil || len(result.Bytes) == 0 {
+	if result == nil || (len(result.Bytes) == 0 && result.onDisk == "") {
 		return fmt.Errorf("the archive is empty")
 	}
 
@@ -62,11 +62,31 @@ func verifyArchiveOpens(result *ExportResult, req ExportRequest, collected *Payl
 	// Opened the way a person in trouble would open it — from the key material
 	// alone. Verifying with anything the maker happens to be holding would
 	// prove the archive opens for somebody who does not need it to.
-	opened, manifest, err := OpenArchive(result.Bytes, OpenRequest{
+	open := OpenRequest{
 		Mnemonic:   req.Mnemonic,
 		BIP39Seed:  req.BIP39Seed,
 		Passphrase: req.Passphrase,
-	})
+	}
+	if result.onDisk != "" {
+		// Written a section at a time, so opened a piece at a time: the key
+		// from the header as a restore reaches it, and the body opened under
+		// it to the payload that was written.
+		finished := theFinishedArchive(result)
+		arch, err := finished.header()
+		if err != nil {
+			return fmt.Errorf("the archive could not be reopened: %w", err)
+		}
+		bek, _, err := theContentKey(arch, open)
+		if err != nil {
+			return fmt.Errorf("the archive could not be reopened: %w", err)
+		}
+		defer wipe(bek)
+		if err := finished.opensTo(bek, atCreation{plain: result.plain}); err != nil {
+			return fmt.Errorf("the archive could not be reopened: %w", err)
+		}
+		return nil
+	}
+	opened, manifest, err := OpenArchive(result.Bytes, open)
 	if err != nil {
 		return fmt.Errorf("the archive could not be reopened: %w", err)
 	}
@@ -124,7 +144,18 @@ func verifySplitArchiveOpens(result *ExportResult, req ExportRequest) error {
 		return errNotASplitArchive
 	}
 
-	env, _, err := OpenBootstrap(result.Bytes, OpenRequest{
+	raw := result.Bytes
+	if result.onDisk != "" {
+		// The envelope is in the header; the body is not read.
+		arch, err := theFinishedArchive(result).header()
+		if err != nil {
+			return fmt.Errorf("the archive could not be reopened: %w", err)
+		}
+		if raw, err = encodeArchiveHead(arch.Manifest); err != nil {
+			return err
+		}
+	}
+	env, _, err := OpenBootstrap(raw, OpenRequest{
 		Mnemonic:  req.Mnemonic,
 		BIP39Seed: req.BIP39Seed,
 	})
@@ -178,8 +209,11 @@ var beforeTheCheckAtCreation func(raw []byte, held *atCreation)
 // the content key, what it collected, its signer, and, for an archive split
 // across holders, the first factor and each share.
 type atCreation struct {
-	bek         []byte
-	collected   *PayloadBundle
+	bek       []byte
+	collected *PayloadBundle
+	// plain is the digest of the payload that was sealed, for an archive
+	// whose sections were never held whole.
+	plain       string
 	firstFactor []byte
 	shares      map[string][]byte
 	signer      ArchiveSigner
@@ -203,16 +237,17 @@ type atCreation struct {
 // Any failure fails the run. An archive made with no signer is kept but not
 // counted as verified: no restore takes it.
 func checkAtCreation(result *ExportResult, held atCreation) error {
-	if beforeTheCheckAtCreation != nil {
+	if beforeTheCheckAtCreation != nil && result.onDisk == "" {
 		beforeTheCheckAtCreation(result.Bytes, &held)
 	}
-	arch, err := DecodeArchive(result.Bytes)
+	finished := theFinishedArchive(result)
+	arch, err := finished.header()
 	if err != nil {
 		return fmt.Errorf("the archive could not be read back: %w", err)
 	}
 	signed := held.signer != nil || CarriesTheIdentitysSignature(arch.Manifest)
 	if signed {
-		if _, err := checkTheIdentitySigned(result.Bytes, held.bek, held.signer); err != nil {
+		if _, err := checkTheIdentitySignedIn(finished, held.bek, held.signer); err != nil {
 			return fmt.Errorf("the archive's signature by its identity does not check: %w", err)
 		}
 	}
@@ -228,11 +263,7 @@ func checkAtCreation(result *ExportResult, held atCreation) error {
 			return err
 		}
 	}
-	opened, err := decryptBody(held.bek, arch)
-	if err != nil {
-		return fmt.Errorf("the archive could not be decrypted with its own content key: %w", err)
-	}
-	if err := whatCameBackIsWhatWasCollected(opened, &arch.Manifest, held.collected); err != nil {
+	if err := finished.opensTo(held.bek, held); err != nil {
 		return err
 	}
 	result.VerifiedAtCreation = signed
