@@ -207,8 +207,13 @@ func (s *CoreServer) handleWitnessKel(w http.ResponseWriter, r *http.Request) {
 		cannotReadHeld(w)
 		return
 	}
+	conflicting, err := s.WitnessService.ConflictsServedWith(signerAID, kel)
+	if err != nil {
+		cannotReadHeld(w)
+		return
+	}
 	jsonreply.Write(w, http.StatusOK, map[string]interface{}{
-		"aid": signerAID, "kel": kel, "count": len(kel),
+		"aid": signerAID, "kel": kel, "conflicting": conflicting, "count": len(kel),
 	})
 }
 

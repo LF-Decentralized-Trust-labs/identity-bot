@@ -34,6 +34,11 @@ type Store interface {
 	// SaveKelConflict keeps a conflicting event, once.
 	SaveKelConflict(c KelConflict) error
 	GetKelConflicts(signerAID string) ([]KelConflict, error)
+	// StandingKelConflicts is at most limit of the conflicting events kept
+	// whose held event is still in the log: not those a recovery rotation has
+	// settled by replacing the event held at their place. The lowest place
+	// comes first, and the smallest event at a place.
+	StandingKelConflicts(signerAID string, limit int) ([]KelConflict, error)
 
 	SaveIssuedReceipt(r IssuedReceipt) error
 	// GetIssuedReceipt is the receipt this agent issued for an event, or nil.

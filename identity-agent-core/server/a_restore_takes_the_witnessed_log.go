@@ -97,6 +97,7 @@ func (s *CoreServer) readTheWitnessedLog(aid string, presented []map[string]inte
 		return &witnessedLog{noWitnesses: true}, nil
 	}
 	copies := map[string][]map[string]interface{}{}
+	var kept []map[string]interface{}
 	asked := map[string]bool{}
 	wait := recovery.WaitingForWitnesses{For: "history", Named: len(keys)}
 	empty := 0
@@ -117,9 +118,10 @@ func (s *CoreServer) readTheWitnessedLog(aid string, presented []map[string]inte
 				wait.Unreached = append(wait.Unreached, c.Key)
 				continue
 			}
-			if rival := witness.SignedRival(current, c.Conflicting); rival != nil {
-				return duplicityAt(current, rival, "a witness holds a validly signed second event at a place of this identity's log")
+			if err := noKeptRival(current, c.Conflicting); err != nil {
+				return err
 			}
+			kept = append(kept, c.Conflicting...)
 			if c.State.SN < 0 || len(c.Log) == 0 {
 				empty++
 				continue
@@ -190,12 +192,27 @@ func (s *CoreServer) readTheWitnessedLog(aid string, presented []map[string]inte
 			}
 		}
 	}
+	// Judged again against the whole log taken: a witness was asked before the
+	// events beyond the presented log were known, so what it kept at a place of
+	// theirs could not be judged then.
+	if err := noKeptRival(current, kept); err != nil {
+		return nil, err
+	}
 
 	out := &witnessedLog{}
 	if len(current) > len(presented) {
 		out.beyond = current[len(presented):]
 	}
 	return out, nil
+}
+
+// noKeptRival refuses log when kept, what witnesses kept as evidence, holds a
+// validly signed second event at a place of it.
+func noKeptRival(log, kept []map[string]interface{}) error {
+	if rival := witness.SignedRival(log, kept); rival != nil {
+		return duplicityAt(log, rival, "a witness holds a validly signed second event at a place of this identity's log")
+	}
+	return nil
 }
 
 // tooFewAnswered is the wait for witnesses to answer, or, where the witnesses

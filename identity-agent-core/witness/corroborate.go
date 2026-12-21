@@ -635,12 +635,16 @@ func eventDigestOf(rec map[string]interface{}) string {
 // read carries the inception event of the log being checked, which the claimant
 // had to present and which this witness can compare with its own. That is the
 // sanctioned path for a verifier that is neither the identity nor its delegator.
+//
+// It is read under the limit every key log is read under (boundedread.OOBI): a
+// witness's copy carries each event's fields beside its bytes, so it is larger
+// than the same log presented in a claim.
 func FetchReplica(ctx context.Context, client *http.Client, base, aid string, presented []map[string]interface{}) (kel, conflicting []map[string]interface{}, err error) {
 	var out struct {
 		KEL         []map[string]interface{} `json:"kel"`
 		Conflicting []map[string]interface{} `json:"conflicting"`
 	}
-	if err := getWitness(ctx, client, base, "/witness/kel/"+aid, presented, &out); err != nil {
+	if err := getWitness(ctx, client, base, "/witness/kel/"+aid, presented, &out, boundedread.OOBI); err != nil {
 		return nil, nil, err
 	}
 	return out.KEL, out.Conflicting, nil
@@ -651,7 +655,7 @@ func FetchReplica(ctx context.Context, client *http.Client, base, aid string, pr
 // checked against the log it should extend.
 func FetchEvent(ctx context.Context, client *http.Client, base, aid string, sn int, presented []map[string]interface{}) (map[string]interface{}, error) {
 	var out map[string]interface{}
-	if err := getWitness(ctx, client, base, "/witness/kel/"+aid+"/event/"+strconv.Itoa(sn), presented, &out); err != nil {
+	if err := getWitness(ctx, client, base, "/witness/kel/"+aid+"/event/"+strconv.Itoa(sn), presented, &out, boundedread.Document); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -666,7 +670,7 @@ var witnessPrefixes = []string{"", "/api"}
 // getWitness is the one GET to a witness: each prefix in turn, bounded, status
 // 200, decoded into out. presented, when it has an inception, is sent as the
 // proof that lets a verifier who is neither the identity nor its delegator read.
-func getWitness(ctx context.Context, client *http.Client, base, route string, presented []map[string]interface{}, out interface{}) error {
+func getWitness(ctx context.Context, client *http.Client, base, route string, presented []map[string]interface{}, out interface{}, limit int64) error {
 	var lastErr error
 	for _, prefix := range witnessPrefixes {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+prefix+route, nil)
@@ -682,7 +686,7 @@ func getWitness(ctx context.Context, client *http.Client, base, route string, pr
 			lastErr = err
 			continue
 		}
-		body, rerr := boundedread.All(resp.Body, boundedread.Document)
+		body, rerr := boundedread.All(resp.Body, limit)
 		resp.Body.Close()
 		if rerr != nil {
 			lastErr = rerr
@@ -719,7 +723,7 @@ func getWitness(ctx context.Context, client *http.Client, base, route string, pr
 // the operator's own choice, and its signed location may be local too.
 func LocateWitness(ctx context.Context, client *http.Client, hint, key string) string {
 	var ans witnessproto.SignedReply
-	if err := getWitness(ctx, client, hint, "/witness/loc/"+key, nil, &ans); err != nil {
+	if err := getWitness(ctx, client, hint, "/witness/loc/"+key, nil, &ans, boundedread.Document); err != nil {
 		return hint
 	}
 	loc, err := witnessproto.VerifyWitnessLocation(ans, key)
@@ -756,7 +760,7 @@ func resolvesInternalBy(ctx context.Context, host string) bool {
 // log it does not hold can recognise a verifier presenting the log.
 func FetchKeyState(ctx context.Context, client *http.Client, base, key, aid string, presented []map[string]interface{}, now time.Time) (witnessproto.KeyState, error) {
 	var ans witnessproto.SignedReply
-	if err := getWitness(ctx, client, base, "/witness/ksn/"+aid, presented, &ans); err != nil {
+	if err := getWitness(ctx, client, base, "/witness/ksn/"+aid, presented, &ans, boundedread.Document); err != nil {
 		return witnessproto.KeyState{}, err
 	}
 	return witnessproto.VerifyKeyStateNotice(ans, key, aid, now)

@@ -192,6 +192,12 @@ and filled again; a witness's signed tip is believed as it stands, lower than be
 
 A witness holds an event by its digest, never by its sequence number alone: two validly
 signed events can stand at one place (duplicity), and a witness keeps the one it saw first.
+It keeps a validly signed second one beside it, and serves it with the log as `conflicting`
+on `GET /witness/kel/{aid}`, to whoever may read the log, in the shape
+`witnessproto.KelLogContractFixture` fixes for a watcher too. It serves at most eight, the
+lowest places first, and none that a recovery rotation has settled by replacing the event
+held at that place. A reader believes none of it on the witness's word: each is judged by its
+own signatures against the log being read.
 So a controller counts a witness as holding its log through an event only on the witness's
 signed tip naming that event's place and digest, or on the witness's receipt for that event.
 A witness whose tip names another digest at a place of the log is sent the log's own event

@@ -262,8 +262,22 @@ func (s *SQLiteStore) SaveKelConflict(c KelConflict) error {
 }
 
 func (s *SQLiteStore) GetKelConflicts(signerAID string) ([]KelConflict, error) {
+	return s.kelConflicts(`WHERE signer_aid = ? ORDER BY sequence_num, seen_at`, signerAID)
+}
+
+func (s *SQLiteStore) StandingKelConflicts(signerAID string, limit int) ([]KelConflict, error) {
+	return s.kelConflicts(`AS c WHERE signer_aid = ? AND NOT EXISTS (
+			SELECT 1 FROM witness_kel_superseded AS gone
+			WHERE gone.signer_aid = c.signer_aid AND gone.event_said = c.held_said)
+		ORDER BY sequence_num, length(raw_bytes_b64) + length(signatures), seen_at, event_said
+		LIMIT ?`, signerAID, limit)
+}
+
+// kelConflicts is the conflicting events that where, the rest of the query
+// after the table's name, picks.
+func (s *SQLiteStore) kelConflicts(where string, args ...interface{}) ([]KelConflict, error) {
 	rows, err := s.db.Query(`SELECT signer_aid, sequence_num, event_said, raw_bytes_b64, signatures, held_said, seen_at
-		FROM witness_kel_conflicts WHERE signer_aid = ? ORDER BY sequence_num, seen_at`, signerAID)
+		FROM witness_kel_conflicts `+where, args...)
 	if err != nil {
 		return nil, err
 	}
