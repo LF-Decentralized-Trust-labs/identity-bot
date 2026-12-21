@@ -83,7 +83,7 @@ func (s *CoreServer) theLogKeptHereIsLevel() error {
 	if s.level.done {
 		return nil
 	}
-	now := witnessClock()
+	now := witnessNow()
 	if !s.level.tried.IsZero() && now.Sub(s.level.tried) < levelRetryEvery {
 		return s.level.err
 	}

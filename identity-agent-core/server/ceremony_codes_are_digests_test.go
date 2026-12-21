@@ -1,6 +1,8 @@
 package server
 
 import (
+	"crypto/ed25519"
+	"identity-agent-core/iacrypto"
 	"os"
 	"strings"
 	"testing"
@@ -24,11 +26,11 @@ func TestACeremonyOnDiskHoldsNoInviteCode(t *testing.T) {
 	if strings.Contains(string(raw), "tok-a") {
 		t.Errorf("the ceremony file holds an invite code in the clear:\n%s", raw)
 	}
-	got, complete, err := s.recordAcceptance("tok-a", "EAda", "key", "next", aPostQuantumCommitment())
+	got, complete, err := s.recordAcceptance("tok-a", "EAda", "key", aNextKey(), aPostQuantumCommitment())
 	if err != nil || got == nil || !complete {
 		t.Fatalf("the code did not still redeem its invite: %v %v %v", got, complete, err)
 	}
-	if got, _, _ := s.recordAcceptance("tok-b", "EX", "k", "n", aPostQuantumCommitment()); got != nil {
+	if got, _, _ := s.recordAcceptance("tok-b", "EX", "k", aNextKey(), aPostQuantumCommitment()); got != nil {
 		t.Error("a wrong code redeemed an invite")
 	}
 }
@@ -48,7 +50,7 @@ func TestACeremonyWithClearCodesIsMigrated(t *testing.T) {
 	if strings.Contains(string(raw), "clear-code") {
 		t.Errorf("the clear code is still on disk:\n%s", raw)
 	}
-	if got, _, err := s.recordAcceptance("clear-code", "EAda", "k", "n", aPostQuantumCommitment()); err != nil || got == nil {
+	if got, _, err := s.recordAcceptance("clear-code", "EAda", "k", aNextKey(), aPostQuantumCommitment()); err != nil || got == nil {
 		t.Fatalf("a migrated code no longer redeems: %v %v", got, err)
 	}
 }
@@ -66,4 +68,9 @@ func TestACeremonyThatCannotBeMigratedStopsTheStart(t *testing.T) {
 	if err := s.migrateCeremony(); err == nil {
 		t.Fatal("a ceremony holding clear codes was left as it was")
 	}
+}
+
+// aNextKey is a next key an acceptance can commit to: an Ed25519 key in qb64.
+func aNextKey() string {
+	return iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)).Public().(ed25519.PublicKey))
 }

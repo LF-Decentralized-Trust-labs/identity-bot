@@ -223,11 +223,6 @@ func tierSetIncludes23(tiers []string) bool {
 	return false
 }
 
-func (b *PayloadBundle) addSection(name string, data []byte) {
-	b.Sections[name] = data
-	b.Ordered = append(b.Ordered, PayloadSection{Name: name, Data: data})
-}
-
 // UpdateDeltaStateAfterBackup advances chain digests from the full collected bundle.
 func UpdateDeltaStateAfterBackup(ds *DeltaState, full *PayloadBundle, snapshotType string, compaction bool) error {
 	if ds == nil {

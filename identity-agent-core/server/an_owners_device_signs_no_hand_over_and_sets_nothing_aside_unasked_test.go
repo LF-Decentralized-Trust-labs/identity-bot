@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"identity-agent-core/drivers"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -106,7 +107,7 @@ func TestRule10OnlyANewMachineKeySetsInteractionsAside(t *testing.T) {
 	firstRaw, _ := base64.StdEncoding.DecodeString(events[0].RawBytesB64)
 	first, _ := keri.ParseEvent(firstRaw)
 	_, founder1, _, _ := o.theFoundersKeys(t, 1)
-	seal, _ := ownerAnchorSeal(o.a.OwnerAID)
+	seal, _ := drivers.OwnerSeal(o.a.OwnerAID)
 	toad := 1
 	raw, err := keri.BuildRotation(keri.RotationInput{Prefix: aid, Keys: []string{o.theMachinesKey(t), founder1},
 		PriorSAID: first.SAID, SN: 1, NextDigests: o.founderPair(t, 2), Isith: json.RawMessage(`["1","0"]`),
@@ -174,7 +175,7 @@ func TestRule10TheMachinesOwnNewKeySetsNothingAside(t *testing.T) {
 	}
 	first := parsed[0]
 	_, founder1, _, _ := o.theFoundersKeys(t, 1)
-	seal, _ := ownerAnchorSeal(o.a.OwnerAID)
+	seal, _ := drivers.OwnerSeal(o.a.OwnerAID)
 	toad := 1
 	rotationAfter := func(prior *keri.Event) []byte {
 		t.Helper()

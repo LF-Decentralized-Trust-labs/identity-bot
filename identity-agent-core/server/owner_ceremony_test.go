@@ -63,8 +63,10 @@ func TestScanningTwiceDoesNotReplaceTheKeyAlreadyGiven(t *testing.T) {
 	s.saveCeremony(collecting("Ada"))
 	ceremonyMu.Unlock()
 
-	s.recordAcceptance("tok-a", "EADA", "DADA", "DADA-NEXT", aPostQuantumCommitment())
-	s.recordAcceptance("tok-a", "EIMPOSTER", "DIMPOSTER", "DIMPOSTER-NEXT", aPostQuantumCommitment())
+	if _, _, err := s.recordAcceptance("tok-a", "EADA", "DADA", aNextKey(), aPostQuantumCommitment()); err != nil {
+		t.Fatal(err)
+	}
+	s.recordAcceptance("tok-a", "EIMPOSTER", "DIMPOSTER", aNextKey(), aPostQuantumCommitment())
 
 	ceremonyMu.Lock()
 	c, _ := s.loadCeremony()

@@ -32,6 +32,8 @@ type SQLiteStore struct {
 	written atomic.Pointer[func()]
 	// forgetTheWrites ends the database telling this store of its writes.
 	forgetTheWrites func()
+	// stopKeepingSmall stops giving the database's free space back.
+	stopKeepingSmall func()
 }
 
 // WhenSomethingIsWritten has fn called each time anything is written to this
@@ -72,12 +74,21 @@ func NewSQLiteStore(dir string) (*SQLiteStore, error) {
 		db.Close()
 		return nil, fmt.Errorf("failed to apply identity migrations: %w", err)
 	}
+	// Notifications and other rows are deleted from here, and every write
+	// leaves its write-ahead log behind until a checkpoint.
+	if _, err := sqlitedb.FreeInStepsWhenThereIsRoom(db, dbPath); err != nil {
+		log.Printf("[store] identity.db does not yet free space in steps: %v", err)
+	}
+	s.stopKeepingSmall = sqlitedb.KeepSmall(db, "identity.db", sqlitedb.KeepSmallEvery)
 
 	log.Printf("[store] Initialized SQLite identity store at: %s", dbPath)
 	return s, nil
 }
 
 func (s *SQLiteStore) Close() error {
+	if s.stopKeepingSmall != nil {
+		s.stopKeepingSmall()
+	}
 	s.written.Store(nil)
 	if s.forgetTheWrites != nil {
 		s.forgetTheWrites()
@@ -304,10 +315,11 @@ func (s *SQLiteStore) GetIdentity() (*IdentityState, error) {
 	var state IdentityState
 	err := s.db.QueryRow(
 		`SELECT aid, public_key, next_key_digest, created, event_count,
-		        derivation_index, key_generation, handed_over, founding_salt, no_longer_listed
+		        derivation_index, key_generation, handed_over, founding_salt, no_longer_listed, rotated_elsewhere
 		   FROM identity ORDER BY rowid LIMIT 1`,
 	).Scan(&state.AID, &state.PublicKey, &state.NextKeyDigest, &state.Created, &state.EventCount,
-		&state.DerivationIndex, &state.KeyGeneration, &state.HandedOver, &state.FoundingSalt, &state.NoLongerListed)
+		&state.DerivationIndex, &state.KeyGeneration, &state.HandedOver, &state.FoundingSalt, &state.NoLongerListed,
+		&state.RotatedElsewhere)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -1935,6 +1947,9 @@ func (s *SQLiteStore) AllocateNextRelationshipIndex(namespace string) (int, erro
 		return 0, err
 	}
 
+	if err := withinItsRange(namespace, nextIdx); err != nil {
+		return 0, err
+	}
 	// allocate current, bump
 	_, err = tx.Exec(`UPDATE relationship_counters SET next_index = next_index + 1 WHERE namespace = ?`, namespace)
 	if err != nil {
@@ -2133,6 +2148,23 @@ FROM signing_requests WHERE status = 'pending' ORDER BY created_at ASC`)
 	return out, rows.Err()
 }
 
+// poolBases is where each pairwise pool's indices start, read only through
+// PoolBase. A test walks it to check that no two pools share a range.
+var poolBases = map[string]int{
+	"contacts":                 1,
+	"login":                    1000001,
+	"machines":                 2000001,
+	"delegated-identity":       3000001,
+	"invocation-log":           4000001,
+	"messaging-keys":           5000001,
+	"witnessing":               6000001,
+	"post-quantum-prerotation": 7000001,
+	"relay-enrollment":         8000001,
+	"relay-public-enrollment":  9000001,
+	// The identity that anchors the record, delegated from this one.
+	"record": 10000001,
+}
+
 // PoolBase is where a pairwise pool's indices start.
 //
 // One definition, because a second would drift and the failure is silent: a
@@ -2146,33 +2178,11 @@ FROM signing_requests WHERE status = 'pending' ORDER BY created_at ASC`)
 // one already in use. A new pool is a deliberate decision about a range, and it
 // is made here.
 func PoolBase(namespace string) (int, error) {
-	switch namespace {
-	case "contacts":
-		return 1, nil
-	case "login":
-		return 1000001, nil
-	case "machines":
-		return 2000001, nil
-	case "delegated-identity":
-		return 3000001, nil
-	case "invocation-log":
-		return 4000001, nil
-	case "messaging-keys":
-		return 5000001, nil
-	case "witnessing":
-		return 6000001, nil
-	case "post-quantum-prerotation":
-		return 7000001, nil
-	case "relay-enrollment":
-		return 8000001, nil
-	case "relay-public-enrollment":
-		return 9000001, nil
-	case "record":
-		// The identity that anchors the record, delegated from this one.
-		return 10000001, nil
+	if base, ok := poolBases[namespace]; ok {
+		return base, nil
 	}
 	return 0, fmt.Errorf("pairwise pool %q has no range of its own — give it one in "+
-		"PoolBase, because a pool without one shares keys with another", namespace)
+		"poolBases, because a pool without one shares keys with another", namespace)
 }
 
 // earlierPools are the pools of the earlier tree that nothing allocates from
@@ -2190,14 +2200,90 @@ var earlierPools = map[string]bool{
 	"relay-public-enrollment": true,
 }
 
-// allocatable refuses a pool of the earlier tree and a pool with no range.
+// onePlacePools are the pools that hold one key at one fixed place, their
+// base, found again by deriving the key there rather than by a counter. The
+// record identity is one: an Identity Agent has one, and it is recognised in
+// the identity's key log by the key at that place after its record is lost.
+// Nothing allocates from such a pool, since the first index allocated would
+// be that place and derive the same key a second time; its key is reached
+// only through ThePlaceOf.
+//
+// The post-quantum pool is one too: its base is the fixed branch an
+// identity's own post-quantum next keys are made at (ownkeys.PostQuantumBranch),
+// and the branch after it holds the messaging keys, so an index handed out
+// from it would derive a key already in use.
+var onePlacePools = map[string]bool{
+	"record":                   true,
+	"post-quantum-prerotation": true,
+}
+
+// ThePlaceOf is the one place in a pool that holds one key (onePlacePools).
+// A pool that allocates is refused, so a caller cannot take a fixed place in
+// a range a counter hands out.
+func ThePlaceOf(namespace string) (int, error) {
+	if !onePlacePools[namespace] {
+		return 0, fmt.Errorf("pairwise pool %q allocates its indexes; it has no one place", namespace)
+	}
+	return PoolBase(namespace)
+}
+
+// allocatable refuses a pool of the earlier tree, a pool that holds one key
+// at a fixed place, and a pool with no range.
 func allocatable(namespace string) error {
 	if earlierPools[namespace] {
 		return fmt.Errorf("%w: %q", ErrPoolOfTheEarlierTree, namespace)
 	}
+	if onePlacePools[namespace] {
+		return fmt.Errorf("%w: %q", ErrOnePlacePool, namespace)
+	}
 	_, err := PoolBase(namespace)
 	return err
 }
+
+// theEndOf is the first index past a pool's range: the base of the pool
+// above it, or, for the highest pool, its base plus the width every other
+// pool has.
+func theEndOf(namespace string) (int, error) {
+	base, err := PoolBase(namespace)
+	if err != nil {
+		return 0, err
+	}
+	end := 0
+	for _, other := range poolBases {
+		if other > base && (end == 0 || other < end) {
+			end = other
+		}
+	}
+	if end == 0 {
+		end = base + poolWidth
+	}
+	return end, nil
+}
+
+// poolWidth is how many indexes a pool has, the distance between two bases
+// next to each other in poolBases.
+const poolWidth = 1000000
+
+// withinItsRange refuses an index a pool would hand out past its range, where
+// it would be the first index of the pool above it and derive that pool's key.
+func withinItsRange(namespace string, idx int) error {
+	end, err := theEndOf(namespace)
+	if err != nil {
+		return err
+	}
+	if idx >= end {
+		return fmt.Errorf("%w: %q has handed out every index below %d", ErrPoolIsFull, namespace, end)
+	}
+	return nil
+}
+
+// ErrPoolIsFull is that a pool has handed out every index in its range. It
+// hands out no more, rather than one in the range of the pool above it.
+var ErrPoolIsFull = errors.New("this pool has handed out every index in its range")
+
+// ErrOnePlacePool is that a pool holding one key at a fixed place was asked
+// for an index: any index it handed out would derive a key already in use.
+var ErrOnePlacePool = errors.New("this pool holds one key at a fixed place and hands out no index")
 
 // ErrPoolOfTheEarlierTree is that a pool of the earlier tree was asked for an
 // index. Nothing new is made there.

@@ -132,9 +132,13 @@ func (s *CoreServer) handlePrepareCredential(w http.ResponseWriter, r *http.Requ
 }
 
 // credentialSeal is the seal that anchors a credential issued outside a
-// registry: its identifier, at sequence 0, with its own digest.
+// registry: its identifier, at sequence 0, with its own digest. It is written
+// by drivers.EventSeal in the specified field order; marshalling a map would
+// sort the fields. An interaction already anchoring the sorted form is still
+// read as anchoring the credential, because the seal is checked by its fields
+// (anchorsExactSealOf), not its bytes.
 func credentialSeal(said string) (json.RawMessage, error) {
-	return json.Marshal(map[string]string{"i": said, "s": "0", "d": said})
+	return drivers.EventSeal(said, "0", said)
 }
 
 func (s *CoreServer) handleRecordCredential(w http.ResponseWriter, r *http.Request) {

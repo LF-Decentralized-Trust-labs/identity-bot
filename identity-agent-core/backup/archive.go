@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 )
 
 // ExportRequest parameters for creating an archive.
@@ -79,6 +81,20 @@ type ExportResult struct {
 	// an owner, RecoveryByApprovalEligible or why the archive is not eligible
 	// for a restore by an owner's approval. Empty otherwise.
 	RecoveryByApproval string
+
+	// onDisk is, for an archive written to a file and not put in place yet,
+	// the file it was written to (placeTheArchive). Bytes is then empty.
+	onDisk string
+	// plain is the digest of the payload sealed in it, which it must open to.
+	plain string
+}
+
+// hasAWayIn refuses a request for an archive nobody could open.
+func (req ExportRequest) hasAWayIn() error {
+	if req.Mnemonic == "" && len(req.BIP39Seed) == 0 && len(req.SealToPublicKeys) == 0 {
+		return fmt.Errorf("no way to unlock this archive: provide a mnemonic, a bip39 seed, or at least one public key to seal to")
+	}
+	return nil
 }
 
 // CreateArchive builds an encrypted .iab from collected data.
@@ -86,8 +102,8 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 	// An archive nobody can open is worse than no archive, so there must be at
 	// least one way in. Sealing counts: it needs no secret here, which is the
 	// whole point of it.
-	if req.Mnemonic == "" && len(req.BIP39Seed) == 0 && len(req.SealToPublicKeys) == 0 {
-		return nil, fmt.Errorf("no way to unlock this archive: provide a mnemonic, a bip39 seed, or at least one public key to seal to")
+	if err := req.hasAWayIn(); err != nil {
+		return nil, err
 	}
 
 	var bundle *PayloadBundle
@@ -102,6 +118,52 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 			return nil, err
 		}
 	}
+	return c.createArchive(opts, req, &bodyInMemory{}, func(sink sectionSink) ([]ExternalDataPointer, error) {
+		for _, sec := range bundle.Ordered {
+			if err := sink.addSection(sec.Name, sec.Data); err != nil {
+				return nil, err
+			}
+		}
+		return pointers, nil
+	}, bundle)
+}
+
+// createArchiveOnDisk makes an archive the way CreateArchive does, written
+// to a file as its sections are collected and never held whole
+// (a_copy_is_written_a_section_at_a_time.go). The archive is checked, and
+// left beside dest under a name no archive has: the caller puts it in place
+// (placeTheArchive) or removes it, once it has made its own checks.
+func (c *Collector) createArchiveOnDisk(dest string, opts CollectOptions, req ExportRequest) (*ExportResult, error) {
+	if err := req.hasAWayIn(); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return nil, err
+	}
+	body, err := newBodyOnDisk(dest)
+	if err != nil {
+		return nil, err
+	}
+	result, err := c.createArchive(opts, req, body, func(sink sectionSink) ([]ExternalDataPointer, error) {
+		return c.collectInto(opts, sink)
+	}, nil)
+	if err != nil {
+		body.discard()
+		return nil, err
+	}
+	return result, nil
+}
+
+// createArchive makes an archive whose payload is the sections fill gives,
+// sealed into body as each comes. collected is what was collected, where it
+// is held in memory, for the check at creation to compare with; nil where it
+// was never held whole (a_copy_is_written_a_section_at_a_time.go).
+func (c *Collector) createArchive(opts CollectOptions, req ExportRequest,
+	body archiveBody, fill func(sectionSink) ([]ExternalDataPointer, error), collected *PayloadBundle) (*ExportResult, error) {
+	if err := req.hasAWayIn(); err != nil {
+		return nil, err
+	}
+	var err error
 
 	// The AID is a label on the manifest, not something the archive depends on,
 	// so its absence must not stop a backup. Reaching through a nil store to
@@ -124,7 +186,6 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 	}
 
 	manifest := NewManifest(aid, tiers, snapshotType)
-	manifest.ExternalPointers = pointers
 	manifest.DeltaStateDigestQB64 = req.DeltaStateDigestQB64
 	// Only a full snapshot holds everything. See Manifest.SelfSufficient.
 	manifest.SelfSufficient = snapshotType == SnapshotFull
@@ -147,20 +208,6 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 		manifest.SlotPolicy = PolicyAND
 	}
 
-	for _, sec := range bundle.Ordered {
-		dig := DigestSectionMust(sec.Data)
-		manifest.Sections = append(manifest.Sections, SectionMeta{
-			Name:             sec.Name,
-			DigestBlake3QB64: dig,
-			SizePlaintext:    len(sec.Data),
-		})
-	}
-
-	plainPayload, err := SerializePayloadBundle(bundle)
-	if err != nil {
-		return nil, err
-	}
-
 	bek, err := NewBEK()
 	if err != nil {
 		return nil, err
@@ -169,11 +216,21 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 	// check at creation, and wiped on every way out.
 	defer wipe(bek)
 
-	ciphertext, payloadNonce, err := EncryptPayload(bek, plainPayload)
+	payloadNonce, err := randomBytes(GCMNonceLen)
 	if err != nil {
 		return nil, err
 	}
+	sealed, err := sealThePayload(bek, payloadNonce, body, fill)
+	if err != nil {
+		return nil, err
+	}
+	manifest.ExternalPointers = sealed.pointers
+	manifest.Sections = sealed.sections
 	manifest.PayloadNonceB64 = EncodeB64(payloadNonce)
+	// Where the archive is signed is read from the key log collected for it.
+	if collected == nil {
+		collected = sealed.keyLog
+	}
 
 	// An archive whose way in is split across holders.
 	//
@@ -276,13 +333,16 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 		manifest.KeySlots = slots
 		manifest.SlotPolicy = PolicyAND
 		manifest.FormatVersion = formatVersionFor(manifest.KeySlots)
-		if err := signedWhereThereIsASigner(&manifest, ciphertext, bek, req.ArchiveSigner, bundle); err != nil {
+		if err := signedWhereThereIsASigner(&manifest, sealed.ciphertextDigest, bek, req.ArchiveSigner, collected); err != nil {
 			return nil, err
 		}
 
-		result, err := finishArchive(manifest, ciphertext, tiers, snapshotType)
+		result, err := body.finish(manifest, tiers, snapshotType)
+		if result != nil {
+			result.plain = sealed.plain
+		}
 		return checkedAtCreation(result, err, atCreation{
-			bek: bek, collected: bundle, firstFactor: firstFactor, shares: secrets, signer: req.ArchiveSigner})
+			bek: bek, collected: collected, plain: sealed.plain, firstFactor: firstFactor, shares: secrets, signer: req.ArchiveSigner})
 	}
 
 	// Under AND, the slots stop holding the payload key and hold this instead.
@@ -396,12 +456,15 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 	manifest.KeySlots = append(manifest.KeySlots, req.GuardianSlots...)
 	manifest.FormatVersion = formatVersionFor(manifest.KeySlots)
 
-	if err := signedWhereThereIsASigner(&manifest, ciphertext, bek, req.ArchiveSigner, bundle); err != nil {
+	if err := signedWhereThereIsASigner(&manifest, sealed.ciphertextDigest, bek, req.ArchiveSigner, collected); err != nil {
 		return nil, err
 	}
 
-	result, err := finishArchive(manifest, ciphertext, tiers, snapshotType)
-	result, err = checkedAtCreation(result, err, atCreation{bek: bek, collected: bundle, signer: req.ArchiveSigner})
+	result, err := body.finish(manifest, tiers, snapshotType)
+	if result != nil {
+		result.plain = sealed.plain
+	}
+	result, err = checkedAtCreation(result, err, atCreation{bek: bek, collected: collected, plain: sealed.plain, signer: req.ArchiveSigner})
 	if result != nil && req.ArchiveSigner != nil {
 		result.RecoveryByApproval = recoveryByApproval(result.Manifest)
 	}
@@ -412,11 +475,11 @@ func (c *Collector) CreateArchive(opts CollectOptions, req ExportRequest) (*Expo
 // since the signature covers the rest of it. A signer that cannot sign fails
 // the archive: one written without its identity's signature is refused by
 // every restore, so none is written.
-func signedWhereThereIsASigner(m *Manifest, ciphertext, bek []byte, signer ArchiveSigner, collected *PayloadBundle) error {
+func signedWhereThereIsASigner(m *Manifest, ciphertextDigest string, bek []byte, signer ArchiveSigner, collected *PayloadBundle) error {
 	if signer == nil {
 		return nil
 	}
-	if err := signAsTheIdentity(m, ciphertext, bek, signer, collected); err != nil {
+	if err := signAsTheIdentityOver(m, ciphertextDigest, bek, signer, collected); err != nil {
 		return fmt.Errorf("the archive could not be signed by its identity, so it is not written: %w", err)
 	}
 	return nil
@@ -621,13 +684,31 @@ func OpenArchive(data []byte, req OpenRequest) (*PayloadBundle, *Manifest, error
 // content key it opened it with for the caller to check against the header's
 // commitment, and to wipe.
 func openArchiveFile(arch *ArchiveFile, req OpenRequest) (*PayloadBundle, []byte, *Manifest, error) {
+	bek, failed, err := theContentKey(arch, req)
+	if err != nil {
+		return nil, nil, failed, err
+	}
+	bundle, err := decryptBody(bek, arch)
+	if err != nil {
+		wipe(bek)
+		if arch.Manifest.BootstrapB64 != "" {
+			return nil, nil, &arch.Manifest, err
+		}
+		return nil, nil, nil, err
+	}
+	return bundle, bek, &arch.Manifest, nil
+}
 
+// theContentKey is the content key the request opens the archive's header
+// to, before anything of its body is read; with the header where the refusal
+// is about it, as openArchiveFile answers it.
+func theContentKey(arch *ArchiveFile, req OpenRequest) ([]byte, *Manifest, error) {
 	// Before anything else, including the split path below. This used to sit
 	// after it, so an archive from a future version reported "you need more
 	// shares" rather than "this build cannot read this", and somebody would
 	// have gone looking for holders instead of an update.
 	if arch.Manifest.FormatVersion > FormatVersion {
-		return nil, nil, &arch.Manifest, fmt.Errorf(
+		return nil, &arch.Manifest, fmt.Errorf(
 			"this backup was made by a newer version of the software (format %d, this "+
 				"build understands %d) — update the software and try again",
 			arch.Manifest.FormatVersion, FormatVersion)
@@ -636,7 +717,7 @@ func openArchiveFile(arch *ArchiveFile, req OpenRequest) (*PayloadBundle, []byte
 	// before them says to update rather than missing them. One that says less
 	// was not written by this software.
 	if arch.Manifest.FormatVersion == formatVersionOne && formatVersionFor(arch.Manifest.KeySlots) != formatVersionOne {
-		return nil, nil, &arch.Manifest, fmt.Errorf("this backup's header carries owner bytes but says format %d, "+
+		return nil, &arch.Manifest, fmt.Errorf("this backup's header carries owner bytes but says format %d, "+
 			"which never carries them, so it is not opened", arch.Manifest.FormatVersion)
 	}
 
@@ -647,15 +728,15 @@ func openArchiveFile(arch *ArchiveFile, req OpenRequest) (*PayloadBundle, []byte
 	if arch.Manifest.BootstrapB64 != "" {
 		seed, err := seedFrom(req)
 		if err != nil {
-			return nil, nil, &arch.Manifest, err
+			return nil, &arch.Manifest, err
 		}
 		env, err := openBootstrapWith(seed, &arch.Manifest)
 		if err != nil {
-			return nil, nil, &arch.Manifest, err
+			return nil, &arch.Manifest, err
 		}
 		firstFactor, err := firstFactorFrom(seed, &arch.Manifest)
 		if err != nil {
-			return nil, nil, &arch.Manifest, err
+			return nil, &arch.Manifest, err
 		}
 		bek, err := ReassembleTheWayIn(firstFactor, req.Shares, env.SubsetWraps)
 		if err != nil {
@@ -664,23 +745,18 @@ func openArchiveFile(arch *ArchiveFile, req OpenRequest) (*PayloadBundle, []byte
 			// hides the one condition the owner most needs told — that a
 			// holder handed back something wrong.
 			if len(req.Shares) >= env.Split.Needed {
-				return nil, nil, &arch.Manifest, &ErrSharesDoNotOpen{Gathered: len(req.Shares)}
+				return nil, &arch.Manifest, &ErrSharesDoNotOpen{Gathered: len(req.Shares)}
 			}
-			return nil, nil, &arch.Manifest, &ErrNeedsShares{
+			return nil, &arch.Manifest, &ErrNeedsShares{
 				Bootstrap: env, Gathered: len(req.Shares),
 			}
 		}
-		bundle, err := decryptBody(bek, arch)
-		if err != nil {
-			wipe(bek)
-			return nil, nil, &arch.Manifest, err
-		}
-		return bundle, bek, &arch.Manifest, nil
+		return bek, &arch.Manifest, nil
 	}
 
-	nonce, err := DecodeB64(arch.Manifest.PayloadNonceB64)
+	_, err := DecodeB64(arch.Manifest.PayloadNonceB64)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 
 	var bip39Seed []byte
@@ -689,7 +765,7 @@ func openArchiveFile(arch *ArchiveFile, req OpenRequest) (*PayloadBundle, []byte
 	} else if req.Mnemonic != "" {
 		bip39Seed, err = MnemonicToBIP39Seed(req.Mnemonic, "")
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
 	}
 
@@ -700,7 +776,7 @@ func openArchiveFile(arch *ArchiveFile, req OpenRequest) (*PayloadBundle, []byte
 	// yielding a secret actually means.
 	requireAll := arch.Manifest.SlotPolicy == PolicyAND
 	if requireAll && req.Passphrase == "" {
-		return nil, nil, nil, ErrPassphraseRequired
+		return nil, nil, ErrPassphraseRequired
 	}
 
 	// A seed opens a sealed slot with its own key or, where it owns the
@@ -780,15 +856,15 @@ func openArchiveFile(arch *ArchiveFile, req OpenRequest) (*PayloadBundle, []byte
 		// was: a mistyped phrase is the ordinary case, and a screen asks for
 		// the words again on this and on nothing else.
 		if len(bip39Seed) > 0 && unwrapErr != nil {
-			return nil, nil, nil, fmt.Errorf("%w: no key slot unlocked: %w", ErrWordsDoNotOpen, unwrapErr)
+			return nil, nil, fmt.Errorf("%w: no key slot unlocked: %w", ErrWordsDoNotOpen, unwrapErr)
 		}
 		if len(bip39Seed) > 0 {
-			return nil, nil, nil, fmt.Errorf("%w: no key slot unlocked", ErrWordsDoNotOpen)
+			return nil, nil, fmt.Errorf("%w: no key slot unlocked", ErrWordsDoNotOpen)
 		}
 		if unwrapErr != nil {
-			return nil, nil, nil, fmt.Errorf("no key slot unlocked: %w", unwrapErr)
+			return nil, nil, fmt.Errorf("no key slot unlocked: %w", unwrapErr)
 		}
-		return nil, nil, nil, fmt.Errorf("no key slot unlocked")
+		return nil, nil, fmt.Errorf("no key slot unlocked")
 	}
 
 	// Under AND, what came out of the slot is not the payload key — it is one
@@ -797,37 +873,26 @@ func openArchiveFile(arch *ArchiveFile, req OpenRequest) (*PayloadBundle, []byte
 	if requireAll {
 		combined, err := combineWithPassphrase(bek, req.Passphrase, &arch.Manifest)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
 		wrapped, err := DecodeB64(arch.Manifest.AndWrappedBEKB64)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("this archive requires two factors but its second layer is unreadable: %w", err)
+			return nil, nil, fmt.Errorf("this archive requires two factors but its second layer is unreadable: %w", err)
 		}
 		andNonce, err := DecodeB64(arch.Manifest.AndNonceB64)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("this archive requires two factors but its second layer is unreadable: %w", err)
+			return nil, nil, fmt.Errorf("this archive requires two factors but its second layer is unreadable: %w", err)
 		}
 		if len(andNonce) != GCMNonceLen {
-			return nil, nil, nil, fmt.Errorf("this archive requires two factors but its second layer is unreadable: "+
+			return nil, nil, fmt.Errorf("this archive requires two factors but its second layer is unreadable: "+
 				"its nonce is %d bytes, not %d", len(andNonce), GCMNonceLen)
 		}
 		if bek, err = UnwrapBEK(combined, wrapped, andNonce); err != nil {
-			return nil, nil, nil, fmt.Errorf("%w: %w", ErrPassphraseDidNotOpen, err)
+			return nil, nil, fmt.Errorf("%w: %w", ErrPassphraseDidNotOpen, err)
 		}
 	}
 
-	plain, err := DecryptPayload(bek, arch.Ciphertext, nonce)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	bundle, err := DeserializePayloadBundle(plain)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	if err := arch.Manifest.ValidateSections(bundle); err != nil {
-		return nil, nil, nil, fmt.Errorf("integrity check failed: %w", err)
-	}
-	return bundle, bek, &arch.Manifest, nil
+	return bek, &arch.Manifest, nil
 }
 
 func tryUnwrapSlot(kek []byte, slot KeySlot) ([]byte, error) {

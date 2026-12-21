@@ -293,9 +293,11 @@ founding lasts, and how a machine destroys keys it derives from its root seed.
    - At commit the salt is kept with M's identity state, which the machine's backup carries from
      then on, so a restore brings M's keys back.
    - The index is allocated once, from the `delegated-identity` pool of the store's relationship
-     index counter, and never again. In the SQLite store that pool starts at 3000001, apart from
-     every other pool's start. The file store starts it at 1, as it does every pool but one, so
-     there it is not kept apart. Private keys are held in memory only while they are used.
+     index counter, and never again. That pool starts at 3000001, apart from every other pool's
+     start, in both the SQLite store and the file store, which take each pool's start from one
+     definition (`PoolBase`). A file store counter written when that store started pools at 1 is
+     raised to its pool's start when next used, so it never runs on in another pool's range.
+     Private keys are held in memory only while they are used.
 
 5. **The offer carries the post-quantum next-key digest** (a requirement on the implementation, not
    yet true of the code). A machine's offer carries the digest of its post-quantum next key beside

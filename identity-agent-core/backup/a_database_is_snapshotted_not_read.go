@@ -32,8 +32,24 @@ import (
 // is a single self-contained file with no sidecars — which is exactly what a
 // restore needs, since it has nowhere to put a -wal anyway.
 func SnapshotSQLite(db *sql.DB, dir string) ([]byte, error) {
+	path, done, err := snapshotSQLiteToAFile(db, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read the snapshot back: %w", err)
+	}
+	return data, nil
+}
+
+// snapshotSQLiteToAFile is SnapshotSQLite leaving the snapshot in a file, at
+// path, for a caller that reads it a piece at a time. done removes it, and is
+// called once the caller has read it.
+func snapshotSQLiteToAFile(db *sql.DB, dir string) (path string, done func(), err error) {
 	if db == nil {
-		return nil, fmt.Errorf("no database to snapshot")
+		return "", nil, fmt.Errorf("no database to snapshot")
 	}
 
 	// Anything left behind by a run that died before its cleanup.
@@ -48,27 +64,24 @@ func SnapshotSQLite(db *sql.DB, dir string) ([]byte, error) {
 	// exist yet rather than a created temp file.
 	tmp, err := os.MkdirTemp(dir, snapshotPrefix)
 	if err != nil {
-		return nil, fmt.Errorf("make room for the snapshot: %w", err)
+		return "", nil, fmt.Errorf("make room for the snapshot: %w", err)
 	}
 	inUse(tmp)
-	defer func() {
+	done = func() {
 		noLongerInUse(tmp)
 		os.RemoveAll(tmp)
-	}()
-	path := filepath.Join(tmp, "identity.db")
+	}
+	path = filepath.Join(tmp, "identity.db")
 
 	if _, err := db.Exec("VACUUM INTO ?", path); err != nil {
-		return nil, fmt.Errorf("snapshot the database: %w", err)
+		done()
+		return "", nil, fmt.Errorf("snapshot the database: %w", err)
 	}
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read the snapshot back: %w", err)
+	if info, err := os.Stat(path); err != nil || info.Size() == 0 {
+		done()
+		return "", nil, fmt.Errorf("the snapshot came out empty")
 	}
-	if len(data) == 0 {
-		return nil, fmt.Errorf("the snapshot came out empty")
-	}
-	return data, nil
+	return path, done, nil
 }
 
 // The working directories both sides of a backup unpack into. Each sweeps
@@ -134,7 +147,17 @@ func isInUse(dir string) bool {
 // it, however long the vacuum then runs. Ageing alone would delete the working
 // directory of a live backup of a large database, which is the failure this
 // used to have.
-func SweepUpAbandoned(dir string) {
+func SweepUpAbandoned(dir string) { sweepUpAbandoned(dir, abandonedAfter) }
+
+// SweepUpEveryAbandoned is SweepUpAbandoned at a start, before anything of
+// this process has begun a backup or a restore: every working directory there
+// is then one a run that did not finish left, whatever its age, and is
+// removed. A device that was killed while it wrote a copy left an unencrypted
+// copy of a database, and its next run may be the one that fills the disk.
+// A directory this process has begun since is still never taken.
+func SweepUpEveryAbandoned(dir string) { sweepUpAbandoned(dir, 0) }
+
+func sweepUpAbandoned(dir string, olderThan time.Duration) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
@@ -150,7 +173,7 @@ func SweepUpAbandoned(dir string) {
 			continue
 		}
 		info, err := e.Info()
-		if err != nil || time.Since(info.ModTime()) < abandonedAfter {
+		if err != nil || time.Since(info.ModTime()) < olderThan {
 			continue
 		}
 		os.RemoveAll(full)

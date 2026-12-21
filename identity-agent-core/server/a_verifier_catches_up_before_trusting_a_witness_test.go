@@ -160,9 +160,7 @@ func aStaleAndACurrentWitness(t *testing.T) (*registryWorld, *drivers.DriverIssu
 
 func TestAStaleWitnessAskedFirstDoesNotHideARevocationAnotherWitnessHolds(t *testing.T) {
 	w, iss, pool := aStaleAndACurrentWitness(t)
-	prior := witness.BootstrapWitnesses
-	witness.BootstrapWitnesses = func() []witness.BootstrapWitness { return pool }
-	t.Cleanup(func() { witness.BootstrapWitnesses = prior })
+	usesTheBootstrapPool(t, func() []witness.BootstrapWitness { return pool })
 	res := w.verifyWithThePool(iss)
 	if res.Verified || res.Checks["not_revoked"] != false {
 		t.Fatalf("a stale witness hid the revocation a current one holds: verified=%v checks=%+v errors=%v", res.Verified, res.Checks, res.Errors)

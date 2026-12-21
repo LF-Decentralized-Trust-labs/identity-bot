@@ -133,9 +133,7 @@ func TestNoMachineIsAdmittedUntilTheWitnessedLogIsRead(t *testing.T) {
 		return w.s.DataStore.GetEvents(aid)
 	})
 	now := time.Now()
-	was := witnessClock
-	witnessClock = func() time.Time { return now }
-	t.Cleanup(func() { witnessClock = was })
+	hookFor(t, witnessClock, func() time.Time { return now })
 
 	if err := w.askedOf(t, s); !errors.Is(err, unreachable) {
 		t.Fatalf("a machine was admitted, or refused for another reason, while the witnesses could not be read: %v", err)

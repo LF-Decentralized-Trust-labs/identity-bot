@@ -25,6 +25,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -607,11 +608,55 @@ func withController(r *http.Request, g ControllerGrant) *http.Request {
 // directory fail at random.
 func endsItsBackgroundWork(t coretypes.TB, s *CoreServer) {
 	t.Helper()
+	serversOfTests.add(t, s)
 	t.Cleanup(func() {
 		if !s.endBackground(backgroundStopWait) {
 			t.Error("background work was still running when the test ended")
 		}
 	})
+}
+
+// serversOfTests is every server a test handed to endsItsBackgroundWork, by
+// test, so that a test can end their background work before its own cleanup
+// puts back something that work reads.
+var serversOfTests testServers
+
+type testServers struct {
+	mu  sync.Mutex
+	run map[coretypes.TB][]*CoreServer
+}
+
+func (ts *testServers) add(t coretypes.TB, s *CoreServer) {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	if ts.run == nil {
+		ts.run = map[coretypes.TB][]*CoreServer{}
+	}
+	if ts.run[t] == nil {
+		t.Cleanup(func() {
+			ts.mu.Lock()
+			defer ts.mu.Unlock()
+			delete(ts.run, t)
+		})
+	}
+	ts.run[t] = append(ts.run[t], s)
+}
+
+// endTheBackgroundWorkOfItsServers ends, and waits for, the background work of
+// every server t handed to endsItsBackgroundWork. Cleanups run last-registered
+// first, so a server made before a test swapped a package variable would still
+// be working when the swap is undone; a cleanup that undoes one calls this
+// first. Ending it again when the server's own cleanup runs does nothing more.
+func endTheBackgroundWorkOfItsServers(t coretypes.TB) {
+	t.Helper()
+	serversOfTests.mu.Lock()
+	servers := append([]*CoreServer(nil), serversOfTests.run[t]...)
+	serversOfTests.mu.Unlock()
+	for _, s := range servers {
+		if !s.endBackground(backgroundStopWait) {
+			t.Error("background work was still running when the test ended")
+		}
+	}
 }
 
 // everyEntry is a route table as the gate reads it: the core's own entries

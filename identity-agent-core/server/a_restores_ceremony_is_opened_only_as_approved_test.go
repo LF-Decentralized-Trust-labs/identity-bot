@@ -91,14 +91,12 @@ func TestARefusedRestoreAbandonsItsCeremonyBeforeItIsPutBack(t *testing.T) {
 	if c.Status != ceremonyCollecting && c.Status != ceremonySigning {
 		t.Fatalf("the restore's ceremony is %s", c.Status)
 	}
-	was := aRefusedRestoreIsAboutToBePutBack
-	t.Cleanup(func() { aRefusedRestoreIsAboutToBePutBack = was })
 	var seen *OwnerCeremony
-	aRefusedRestoreIsAboutToBePutBack = func() {
+	hookFor(t, aRefusedRestoreIsAboutToBePutBack, func() {
 		ceremonyMu.Lock()
 		seen, _ = w.fresh.loadCeremony()
 		ceremonyMu.Unlock()
-	}
+	})
 	w.fresh.endTheRestore(id, nil, refusedAs("internal", "refused for the test"))
 	if seen == nil || seen.ID != c.ID || seen.Status != ceremonyAbandoned {
 		t.Fatalf("the refused restore's ceremony, before it was put back, is %+v, not abandoned", seen)
@@ -134,7 +132,7 @@ func TestARestoresCeremonyIsNotOpenedOnAnOpeningOutsideItsBound(t *testing.T) {
 	}
 	for name, o := range map[string]*aRestoreOpening{
 		"an opening that has expired":         expiringAt(time.Now().Add(-time.Minute)),
-		"an opening that counts for two days": expiringAt(time.Now().Add(2 * restoreReceiptsWait)),
+		"an opening that counts for two days": expiringAt(time.Now().Add(2 * restoreReceiptsWait.get())),
 	} {
 		st, out := callRestore(t, w.fresh.buildRouter(), httptest.NewRequest("POST", "/api/restore/exchanges/"+id+"/rotation-signature",
 			strings.NewReader(jsonOf(map[string]any{"opening": o}))))
@@ -144,7 +142,7 @@ func TestARestoresCeremonyIsNotOpenedOnAnOpeningOutsideItsBound(t *testing.T) {
 	}
 	// Within its bound, the same owner's opening opens the ceremony.
 	st, out := callRestore(t, w.fresh.buildRouter(), httptest.NewRequest("POST", "/api/restore/exchanges/"+id+"/rotation-signature",
-		strings.NewReader(jsonOf(map[string]any{"opening": expiringAt(time.Now().Add(restoreReceiptsWait))}))))
+		strings.NewReader(jsonOf(map[string]any{"opening": expiringAt(time.Now().Add(restoreReceiptsWait.get()))}))))
 	if st != http.StatusOK {
 		t.Fatalf("the approving owner's opening within its bound did not open the ceremony: %d %v", st, out)
 	}

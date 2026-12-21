@@ -50,7 +50,17 @@ func (loginAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, error) {
 	if s.loginHandler == nil {
 		return GenericPreview{}, fmt.Errorf("login handler unavailable")
 	}
-	pv, err := s.loginHandler.Preview(login.StartLoginRequest{SessionToken: ctx.Token, RPSessionURL: ctx.Base})
+	req := login.StartLoginRequest{SessionToken: ctx.Token, RPSessionURL: ctx.Base}
+	var pv *login.LoginPreviewResponse
+	var err error
+	// The scanned Ask is the challenge when it was fetched from the very
+	// address the challenge is read from, so it is checked without a second
+	// fetch; any other spelling of the address is fetched as before.
+	if len(ctx.AskBytes) > 0 && ctx.URL == strings.TrimRight(ctx.Base, "/")+"/i/"+ctx.Token {
+		pv, err = s.loginHandler.PreviewFetched(req, ctx.AskBytes)
+	} else {
+		pv, err = s.loginHandler.Preview(req)
+	}
 	if err != nil {
 		return GenericPreview{}, err
 	}
@@ -189,13 +199,29 @@ func (loginAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[stri
 		return nil, err
 	}
 	// Foundational layer: logging in is a KERI interaction, so the site becomes (at least) a
-	// transactional contact. Best-effort — never fail a successful login over this.
+	// transactional contact. Best-effort — never fail a successful login over this. It is
+	// recorded after the person is answered: the sign-in is already complete, and the
+	// fetch of the site's key log it takes should not hold up the screen that says so.
 	if siteOOBI := jsonStringField(ctx.AskBytes, "site_oobi"); siteOOBI != "" {
-		if _, _, cerr := s.EnsureKeriContact(siteOOBI); cerr != nil {
-			log.Printf("[identity-agent-core] login: could not record site as transactional contact: %v", cerr)
+		if !s.inBackground(func(context.Context) { s.recordSiteAsContact(siteOOBI) }) {
+			log.Printf("[identity-agent-core] login: the site was not recorded as a contact: the Identity Agent is stopping")
 		}
 	}
 	return res, nil
+}
+
+// recordSiteAsContact records a site the person has just signed in to as a
+// transactional contact. It runs on its own after the answer, so a failure is
+// logged, and a panic is caught rather than ending the Identity Agent.
+func (s *CoreServer) recordSiteAsContact(siteOOBI string) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			log.Printf("[identity-agent-core] login: recording the site as a contact failed: %v", rec)
+		}
+	}()
+	if _, _, cerr := s.EnsureKeriContact(siteOOBI); cerr != nil {
+		log.Printf("[identity-agent-core] login: could not record site as transactional contact: %v", cerr)
+	}
 }
 
 // ---- t=2: add-contact (a peer asks to become your contact) ----

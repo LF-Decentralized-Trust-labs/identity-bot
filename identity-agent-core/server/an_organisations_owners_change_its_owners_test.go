@@ -31,8 +31,8 @@ import (
 
 // Two owner identifiers for people brought in: test doubles, never derived.
 const (
-	deviceA = "EDeviceAPairwiseAID000000000000000000000000"
-	deviceC = "EDeviceCPairwiseAID000000000000000000000000"
+	deviceA = "EDeviceAPairwiseAID0000000000000000000000000"
+	deviceC = "EDeviceCPairwiseAID0000000000000000000000000"
 )
 
 // anOrganisation is a founded machine, its founding owner's phone, and the
