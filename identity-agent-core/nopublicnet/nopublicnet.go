@@ -20,8 +20,9 @@
 // resolver adds no suffix (Windows, most Linux machines) it learns none.
 // Limit: a search list changed while the tests run is not learned again.
 // Limit: where the search domain is itself public, a test that asks a reserved
-// name with that domain added is not recorded; it is still answered "no such
-// name", so nothing is sent.
+// name with that domain added and a trailing dot is not recorded; it is still
+// answered "no such name", so nothing is sent. Without the dot the resolver adds
+// the domain a second time, and that name is recorded.
 package nopublicnet
 
 import (
