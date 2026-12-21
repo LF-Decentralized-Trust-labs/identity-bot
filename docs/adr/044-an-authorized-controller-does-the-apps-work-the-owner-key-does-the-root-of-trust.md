@@ -268,6 +268,10 @@ before a machine's request is admitted:
   machine a revoked Controller Grant names where its row still waits for a grant. That
   includes a machine granted again since (which revokes its earlier grant): it acts again
   once the owner grants it.
+- The same is recorded wherever else a witnessed event is added to the log kept here
+  without what it anchors: by a restore, by taking up a log rotated elsewhere (ADR-016),
+  and by a machine its owners list again (ADR-087). Each leaves the log level with the
+  witnesses, so nothing would read those seals again.
 - No machine is admitted where the witnesses cannot be read or too few answer, where what
   they hold conflicts with the log kept here, where an event signed on the device that
   holds the key cannot be taken up, or where the witnesses hold an establishment event
@@ -282,23 +286,16 @@ before a machine's request is admitted:
 A request nobody has proved they signed does not cause the witnesses to be asked and is
 told nothing of the result.
 
-Limits. This holds for what the key log anchors and the witnesses hold. A revocation they
-have not yet receipted is not known to an earlier copy of the disk (a known fix, not
-built: tell the owner when the removal has been receipted, and until then that it has
-not). The revocation event itself is not fetched with the interaction that anchors it, so
-the credential is recorded as revoked here but its transaction log here stops at its
-issuance, and it is listed among the anchors not held (a known fix, not built: read the
-event from the witnesses, which hold it). An identity that names no witnesses has no
-record of its key log outside its own machine, so nothing here applies to it (accepted by
-design: witnesses are what give a key log a second holder). An Identity Agent that starts
-where it cannot reach its witnesses admits no machine until it can (accepted by design:
-the other answer is to admit on a log that may be out of date). An interaction is taken
-up with one signature, that of the key this Identity Agent's record names for the
-identity: one published with more is kept with that one, and one whose first signature is
-another key's is not taken up, so no machine is admitted (a known fix, not built: take up
-every published signature). Only the admission of a
-machine is held to this check (a known fix, not built: hold every record that decides
-access to the witnessed log the same way).
+Limits. This holds for what the key log anchors and the witnesses hold.
+
+| Limit | Kind | Does it stop this change doing its job? | Fix | Task |
+|---|---|---|---|---|
+| A revocation the witnesses have not yet receipted is not known to an earlier copy of the disk. | Not built yet | Partly: only until the witnesses hold it. | Tell the owner when the removal has been receipted, and until then that it has not. | tracked |
+| The revocation event is not fetched with the interaction that anchors it, so the credential is recorded as revoked here but its transaction log here stops at its issuance, and it is listed among the anchors not held. | Not built yet | No: the machine is refused on the record. | Read the event from the witnesses, which hold it. | tracked |
+| An interaction is taken up with one signature, that of the key this Identity Agent's record names: one published with more is kept with that one, and one whose first signature is another key's is not taken up. | Not built yet | No: where it is not taken up, no machine is admitted. | Take up every published signature. | tracked |
+| Only the admission of a machine waits for this check. | Not built yet | No: this change is about machines. | Hold every record that decides access to the witnessed log the same way. | tracked |
+| An identity that names no witnesses has no record of its key log outside its own machine, so nothing here applies to it. | Accepted by design | No: witnesses are what give a key log a second holder. | none, because there is nothing to compare with | none needed |
+| An Identity Agent that starts where it cannot reach its witnesses admits no machine until it can. | Accepted by design | No: the other answer is to admit on a log that may be out of date. | none, because waiting is the safe answer | none needed |
 
 ## Consequences
 

@@ -190,8 +190,10 @@ func (s *CoreServer) stopSigningWhereTheLogDoesNotListThisMachine() (bool, error
 // kept here after that establishment event (after) that the witnessed events
 // supersede are set aside first, never deleted (store.SetAsideEventsFrom).
 func (s *CoreServer) signAgainAt(identity *store.IdentityState, after []store.EventRecord, beyond []map[string]interface{}, key string, gen int) error {
+	held := 0 // how many of beyond the log kept here already holds
 	for i, kept := range after {
 		if i < len(beyond) && witness.EventDigestOf(beyond[i]) == witness.EventDigestOf(ownLogForVerification([]store.EventRecord{kept})[0]) {
+			held++
 			continue
 		}
 		if err := s.DataStore.SetAsideEventsFrom(identity.AID, kept.SequenceNumber); err != nil {
@@ -199,7 +201,7 @@ func (s *CoreServer) signAgainAt(identity *store.IdentityState, after []store.Ev
 		}
 		break
 	}
-	for _, rec := range beyond {
+	for i, rec := range beyond {
 		ev := eventOf(rec)
 		sigs := drivers.RecordSignatures(rec)
 		record := store.EventRecord{AID: identity.AID, SequenceNumber: ev.sn(), EventType: ev.T, EventJSON: ev.raw,
@@ -210,6 +212,11 @@ func (s *CoreServer) signAgainAt(identity *store.IdentityState, after []store.Ev
 		if ev.establishment() {
 			record.PublicKey, record.NextKeyDigest = ev.signingKey(), ev.nextDigest()
 			identity.PublicKey, identity.NextKeyDigest = record.PublicKey, record.NextKeyDigest
+		}
+		if i >= held {
+			if err := s.recordWhatAWitnessedEventRevokes([]byte(ev.raw)); err != nil {
+				return err
+			}
 		}
 		if err := s.DataStore.SaveEvent(record); err != nil {
 			return fmt.Errorf("take in the witnessed event %d: %w", ev.sn(), err)

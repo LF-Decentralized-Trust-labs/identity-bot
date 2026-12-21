@@ -500,6 +500,9 @@ func (s *CoreServer) adoptTheWitnessedLog(aid string) (*recovery.BeyondBackup, e
 			}
 			identity.PublicKey, identity.NextKeyDigest = record.PublicKey, record.NextKeyDigest
 		}
+		if err := s.recordWhatAWitnessedEventRevokes([]byte(ev.raw)); err != nil {
+			return nil, err
+		}
 		if err := s.DataStore.SaveEvent(record); err != nil {
 			return nil, fmt.Errorf("install the witnessed event %d: %w", ev.sn(), err)
 		}

@@ -170,9 +170,10 @@ func (s *CoreServer) takeInWhatTheWitnessesHoldBeyond() error {
 // grant is revoked, whether because the machine was removed or because it
 // was granted again since, and it acts again only once the owner grants it.
 //
-// It is called only for an interaction the identity's key is known to have
-// signed (adoptBare's keep, which the engine calls once it has verified the
-// signature).
+// It is called only for an event the identity's keys are known to have signed:
+// by adoptBare's keep, which the engine calls once it has verified the
+// signature, and by recordWhatAWitnessedEventRevokes, whose callers have
+// verified the witnessed log.
 func (s *CoreServer) recordWhatTheSealsRevoke(anchors []json.RawMessage) error {
 	for _, a := range anchors {
 		var seal struct {
@@ -207,6 +208,26 @@ func (s *CoreServer) recordWhatTheSealsRevoke(anchors []json.RawMessage) error {
 		}
 	}
 	return nil
+}
+
+// recordWhatAWitnessedEventRevokes is recordWhatTheSealsRevoke for one event of
+// the witnessed log, raw as published, that is about to be added to the log
+// kept here without what it anchors. Every way a witnessed event is added runs
+// it first, because once the event is kept the log is level and nothing reads
+// its seals again: a restore (adoptTheWitnessedLog), a log somebody else
+// rotated (takeUpTheRecoveredLog), and a machine its owners list again
+// (signAgainAt). Before the event is kept, so that stopping between the two
+// leaves it still to add, and this is done again. It is not for an event the
+// log already holds: what that one revoked was recorded when it was kept, and
+// a machine it names may wait for a new grant since.
+func (s *CoreServer) recordWhatAWitnessedEventRevokes(raw []byte) error {
+	var ev struct {
+		A []json.RawMessage `json:"a"`
+	}
+	if err := json.Unmarshal(raw, &ev); err != nil {
+		return fmt.Errorf("the seals of a witnessed event could not be read: %w", err)
+	}
+	return s.recordWhatTheSealsRevoke(ev.A)
 }
 
 // verifiedAfter verifies beyond as the continuation of held, one key log of
