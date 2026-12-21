@@ -511,7 +511,8 @@ The person's Identity Agent refuses, before anything is shown and again before i
 
 This is proved the way every identifier here is: by the key its key log puts in force. An invite is
 one act of the organisation and lends nobody authority, so it carries no credential, and the
-organisation's next rotation retires the key that signed it.
+organisation's next rotation retires the key that signed it: an invite still open then is refused, and
+a new one is made.
 
 **The signature proves the organisation's identifier, not its name.** `org_name` and `org_logo` are
 the organisation's own word: anybody can make an organisation and give it any name. The consent
@@ -543,7 +544,7 @@ keys (ADR-087 Amendment 6). Such an invite is signed by an identifier made for t
 the relationship is proved from the other side: the person's Identity Agent verifies the named
 organisation's key log and answers only where that log names, as an owner, an owner identity the
 device holds. It makes no identity for the organisation and brings nobody in on such an invite,
-and the consent screen says the organisation itself did not ask. The owner's device then signs a
+and the consent screen says the organisation's own key did not ask. The owner's device then signs a
 rotation that names a new machine key only where somebody with standing proposed that key
 (ADR-087 Amendment 6, refused otherwise as `machine_key_not_proposed`). A person the log does not
 name is refused, so a person is brought in only by an invite the organisation signed.
@@ -582,7 +583,7 @@ A name is shown on an owner list as before, from a vouch whose signature, `signe
 
 | The organisation's Identity Agent | The person's | What happens |
 |---|---|---|
-| Before | After | An employment invite is refused before it is shown, and so is an ownership invite, unless the organisation's key log already names the person as an owner. The person is told to ask for a new invite once the organisation's Identity Agent is updated. |
+| Before | After | An employment invite is refused before it is shown, and so is an ownership invite, unless the organisation's key log already names the person as an owner. The person is told to ask for a new invite once the organisation's Identity Agent is updated. An owner the log names is shown it, and told that the organisation's own key did not ask and that an earlier version may be why. |
 | After | Before | An employment invite works: the earlier version checks the signature as it always did. An agreement to own is refused at the redeem with `403`, saying that the device that scanned it is to be updated, and the invite can be used again. |
 
 Nothing is accepted in the earlier form.

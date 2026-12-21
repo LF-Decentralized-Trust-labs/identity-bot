@@ -44,8 +44,8 @@ func (s *CoreServer) mountSignerRoutes(r chi.Router) {
 // extension that owns the roster can mount this route without rebuilding it.
 //
 // Only the REDEEM half differs for such an extension, because only that half
-// writes a roster. Minting the invite derives a pairwise key and signs an Ask
-// with it, and a second implementation of that is how a ceremony ends up
+// writes a roster. Minting the invite signs an Ask, as the organisation or, at
+// a founding, with a key made for it (mintSignerAsk), and a second implementation of that is how a ceremony ends up
 // recording a signature with no cryptographic force behind it.
 func (s *CoreServer) HandleCreateSignerInvite(w http.ResponseWriter, r *http.Request) {
 	s.handleCreateSignerInvite(w, r)
@@ -696,7 +696,7 @@ func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance, founding bool, org
 		// that would replace an organisation's own invites its owners, and
 		// is not that organisation.
 		if err := verifyTheOwnershipVouch(a, orgAID); err != nil {
-			return SignerAccepted{}, fmt.Errorf("%w: %v", ErrRedeemNotProven, err)
+			return SignerAccepted{}, anAgreementRefused{err}
 		}
 	}
 	// Owner bytes are checked before anything is sealed: bytes that do not go

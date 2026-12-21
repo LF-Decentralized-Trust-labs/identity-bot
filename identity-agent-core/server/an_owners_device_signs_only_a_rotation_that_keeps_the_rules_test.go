@@ -531,8 +531,11 @@ func aPhoneRedeems(t *testing.T, phone *CoreServer, base, aid, token string) map
 	phone.verifyParty = func(aid, _, _ string) (login.VerifiedParty, error) { return login.PartyForATest(aid), nil }
 	ceremony, _ := ceremonyOfAToken.Load(token)
 	id, _ := ceremony.(string)
-	ask, _ := json.Marshal(signerPayload{OrgName: "Test Organisation", OrgAID: aid, SiteAID: aid,
-		SiteOOBI: base + "/public/oobi/" + aid, InviteToken: token, CeremonyID: id}.asItsOrganisationSignsAt(base))
+	p := signerPayload{OrgName: "Test Organisation", OrgAID: aid, SiteAID: aid,
+		SiteOOBI: base + "/public/oobi/" + aid, InviteToken: token, CeremonyID: id}.asItsOrganisationSignsAt(base)
+	// Signed by whoever signed the invite the machine really minted.
+	p.SignerOOBI = base + "/public/oobi/" + whoSignedTheInvite(t, token)
+	ask, _ := json.Marshal(p)
 	out, err := addSignerAsk{}.Execute(phone, AskContext{Base: base, Token: token, AskBytes: ask, T: 4}, ScanDecision{Approved: true})
 	if err != nil {
 		t.Fatalf("the phone could not accept %s: %v", token, err)
@@ -542,6 +545,21 @@ func aPhoneRedeems(t *testing.T, phone *CoreServer, base, aid, token string) map
 		codesThePhonesShowed.Store(aid, out["comparison_code"])
 	}
 	return out
+}
+
+// whoSignedTheInvite is the identifier that signed the minted Ask whose invite
+// code is token.
+func whoSignedTheInvite(t *testing.T, token string) string {
+	t.Helper()
+	mintedAsks.Lock()
+	defer mintedAsks.Unlock()
+	for _, ask := range mintedAsks.m {
+		if jsonStringField(ask, "invite_token") == token {
+			return identifierOfOOBI(jsonStringField(ask, "signer_oobi"))
+		}
+	}
+	t.Fatalf("no invite was minted with the code %s", token)
+	return ""
 }
 
 // codesThePhonesShowed is, by owner identity, the comparison code each

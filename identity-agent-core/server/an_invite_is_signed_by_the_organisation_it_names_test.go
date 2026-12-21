@@ -190,6 +190,25 @@ func TestAnInviteIsShownOnlyWhereTheOrganisationItNamesSignedIt(t *testing.T) {
 	if rec.Code != http.StatusOK || place.redeems != 1 {
 		t.Fatalf("the organisation's own invite was not acted on: %d %s (%d redeems)", rec.Code, rec.Body.String(), place.redeems)
 	}
+	if c, _ := scanner.DataStore.GetContact(orgID.AID); c == nil || c.ContactCategory != "professional" || c.OobiURL != orgOOBI {
+		t.Errorf("the organisation whose invite was accepted is not kept as a contact: %+v", c)
+	}
+	// Somebody else found at the address is not recorded in its place.
+	scanner.keepTheOrganisationAsAContact(orgID.AID, anotherOOBI)
+	if c, _ := scanner.DataStore.GetContact(anotherID.AID); c != nil {
+		t.Errorf("another identifier was recorded in the organisation's place: %+v", c)
+	}
+
+	// One the organisation signed that names a second organisation to relate to.
+	two := invite(4)
+	two["site_aid"], two["site_oobi"] = anotherID.AID, anotherOOBI
+	ask, err := org.signAnInviteAsThisOrganisation(two, orgOOBI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := scanAt("/api/scan/decode", map[string]any{"url": place.serves("two", ask)}, scanner.handleScanDecode); rec.Code == http.StatusOK {
+		t.Errorf("an invite naming two organisations was shown: %s", rec.Body)
+	}
 }
 
 // What an organisation mints is what a person's device shows: an invite made
@@ -278,9 +297,21 @@ func TestAnAskThatGivesAKeyTwiceIsRefused(t *testing.T) {
 		t.Errorf("an Ask that gives each key once was refused: %v", err)
 	}
 	s := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: t.TempDir()}
-	err := s.verifyAskSignature([]byte(`{"v":"ASK1","t":1,"T":3}`))
-	if err == nil {
-		t.Error("the base layer took an Ask that names its action twice")
+	// Action 1 is verified by its own handler, so the base layer takes it as
+	// it is; and gives nothing twice to that handler.
+	if err := s.verifyAskSignature([]byte(`{"v":"ASK1","t":1,"x":1}`)); err != nil {
+		t.Fatalf("an Ask that gives each key once: %v", err)
+	}
+	if err := s.verifyAskSignature([]byte(`{"v":"ASK1","t":1,"x":1,"X":2}`)); err == nil {
+		t.Error("the base layer took an Ask that gives a key twice")
+	}
+}
+
+// The base an answer is sent to is the address as it was written.
+func TestAnAskPointersBaseIsTheAddressAsWritten(t *testing.T) {
+	ctx, err := parseAskPointer("https://relay.example/a%2Fb/i/tok")
+	if err != nil || ctx.Base != "https://relay.example/a%2Fb" || ctx.Token != "tok" {
+		t.Fatalf("%+v, %v", ctx, err)
 	}
 }
 
@@ -415,7 +446,7 @@ func TestAnEarlierVersionsInviteAndAgreementAreRefusedWithWhatToDo(t *testing.T)
 			t.Fatal(err)
 		}
 		rec := scanAt("/api/scan/decode", map[string]any{"url": place.serves("earlier", ask)}, scanner.handleScanDecode)
-		if rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), "ask for a new invite once it is updated") {
+		if rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), "ask for a new invite once that is put right") {
 			t.Errorf("action %d: %d %s", action, rec.Code, rec.Body)
 		}
 	}
@@ -435,7 +466,8 @@ func TestAnEarlierVersionsInviteAndAgreementAreRefusedWithWhatToDo(t *testing.T)
 		InviteToken: "tok-a", PairwiseAID: owner.aid, PublicKey: owner.key, OwnerKeys: testOwnerKeys(),
 		Name: "Sam Founder", VouchSig: sign(vouch), VouchPayload: string(vouch), OwnerKEL: owner.kel,
 	}, sign))
-	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "update that device and scan the invite again") {
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "update that device and scan the invite again") ||
+		strings.Contains(rec.Body.String(), ErrRedeemNotProven.Error()) {
 		t.Fatalf("an earlier version's agreement: %d %s", rec.Code, rec.Body)
 	}
 	nothingWasSealed(t, s)
@@ -572,6 +604,21 @@ func TestAnInviteTheOrganisationDidNotSignIsAnsweredOnlyByAnOwnerItsLogNames(t *
 	}
 	if !told {
 		t.Error("the owner was not told that the organisation itself did not ask")
+	}
+	// Even that owner answers it only where the organisation's address is, and
+	// only from a log that verifies.
+	if _, err := (addSignerAsk{}).Execute(device, AskContext{Base: "https://elsewhere.example", Token: "tok", AskBytes: ask, T: 4},
+		ScanDecision{Approved: true}); err == nil || !strings.Contains(err.Error(), "not served from the address") {
+		t.Errorf("an owner's device answered an invite served elsewhere: %v", err)
+	}
+	device.verifyParty = func(string, string, string) (login.VerifiedParty, error) {
+		return login.VerifiedParty{}, errors.New("the log does not verify")
+	}
+	if _, err := (addSignerAsk{}).Preview(device, AskContext{Base: inviter.URL, Token: "tok", AskBytes: ask, T: 4}); !errors.Is(err, errOnlyAnOwnerAnswersThis) {
+		t.Errorf("an owner was matched against a log that does not verify: %v", err)
+	}
+	if len(body) != 0 {
+		t.Errorf("a refused invite sent a redeem: %v", body)
 	}
 }
 

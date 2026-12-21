@@ -85,8 +85,8 @@ func theOrganisationAsks(orgAID, orgOOBI, signerOOBI, base string) (signed bool,
 
 // anEarlierVersionMadeIt is what a person can do where the organisation did
 // send the invite they are refused.
-const anEarlierVersionMadeIt = "If the organization did send it, its Identity Agent is an earlier version: " +
-	"ask for a new invite once it is updated"
+const anEarlierVersionMadeIt = "If the organization did send it, its Identity Agent is an earlier version " +
+	"or does not hold its key: ask for a new invite once that is put right"
 
 // errNotSignedByItsOrganisation refuses an invite to be employed that another
 // identifier signed.
@@ -263,7 +263,8 @@ type EmploymentInvite struct {
 // invites: only this core holds the organisation's key. It signs an invite to
 // be employed by this very organisation and nothing else. It answers
 // ErrThisOrganisationSignsNoInvite where there is no identity to sign as, or
-// its key in force is not held here; sign before keeping the invite, so a
+// its key in force is not held here, and the refusal of the root seed itself
+// (secureenclave.ErrNoRootSeed) on a machine that has neither; sign before keeping the invite, so a
 // refusal keeps none.
 func (s *CoreServer) SignEmploymentInvite(publicURL string, inv EmploymentInvite) ([]byte, error) {
 	orgAID := s.thisIdentityAgentsIdentifier()
@@ -362,3 +363,11 @@ func namesNoInvite(vouch string) bool {
 	_, names := said["invite"]
 	return !names && jsonStringField([]byte(vouch), "action") == ownershipVouchAction
 }
+
+// anAgreementRefused is why an agreement to own was not taken. It is answered
+// as a redeem that proves nothing is (ErrRedeemNotProven, 403), in its own
+// words: the redeemer may well have proved who they are.
+type anAgreementRefused struct{ why error }
+
+func (e anAgreementRefused) Error() string        { return e.why.Error() }
+func (e anAgreementRefused) Is(target error) bool { return target == ErrRedeemNotProven }
