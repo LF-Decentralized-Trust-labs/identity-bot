@@ -457,6 +457,14 @@ func TestAnotherRosterGetsItsInvitesSignedByTheOrganisation(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), org.thisIdentityAgentsIdentifier()) {
 		t.Fatalf("the invite was not shown: %d %s", rec.Code, rec.Body)
 	}
+	if ask, err := org.SignEmploymentInvite(place.URL, EmploymentInvite{InviteToken: "a/b"}); err == nil {
+		t.Fatalf("an invite no person's device would answer was signed: %s", ask)
+	}
+	// Nor is a founding invite shown whose name would show as nothing.
+	founding, _ := json.Marshal(signerPayload{OrgName: "\u200b", InviteToken: "tok"})
+	if _, err := (addSignerAsk{}).Preview(scanner, AskContext{Base: place.URL, Token: "tok", AskBytes: founding, T: 4}); !errors.Is(err, errAFoundingAskNamesNoName) {
+		t.Fatalf("a founding invite with nothing to read as a name: %v", err)
+	}
 	id, _ := org.DataStore.GetIdentity()
 	id.HandedOver = true
 	if err := org.DataStore.SaveIdentity(*id); err != nil {

@@ -277,6 +277,10 @@ func (s *CoreServer) SignEmploymentInvite(publicURL string, inv EmploymentInvite
 		}
 		return nil, fmt.Errorf("%w: it has no identity yet", ErrThisOrganisationSignsNoInvite)
 	}
+	// Refused here and not first on the device of whoever scans it.
+	if err := checkInviteToken(inv.InviteToken); err != nil {
+		return nil, err
+	}
 	orgOOBI := strings.TrimRight(publicURL, "/") + "/public/oobi/" + orgAID
 	return s.signAnInviteAsThisOrganisation(map[string]interface{}{
 		"v":            "ASK1",

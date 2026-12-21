@@ -68,7 +68,7 @@ func (addSignerAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, erro
 	if err := json.Unmarshal(ctx.AskBytes, &p); err != nil || checkInviteToken(p.InviteToken) != nil {
 		return GenericPreview{}, fmt.Errorf("signer Ask missing a readable invite_token")
 	}
-	if p.namesNoOrganisation() && strings.TrimSpace(p.OrgName) == "" {
+	if p.namesNoOrganisation() && theNameShown(p.OrgName, "") == "" {
 		return GenericPreview{}, errAFoundingAskNamesNoName
 	}
 	// An invite that names an organisation is that organisation's own asking.
@@ -141,7 +141,7 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 	// An invitation to found an organisation that does not exist yet. Nothing
 	// here is made from the organisation's name or identifier: there is no
 	// identifier, and a name is only the inviter's word.
-	if p.namesNoOrganisation() && strings.TrimSpace(p.OrgName) == "" {
+	if p.namesNoOrganisation() && theNameShown(p.OrgName, "") == "" {
 		return nil, errAFoundingAskNamesNoName
 	}
 	if p.namesNoOrganisation() {
