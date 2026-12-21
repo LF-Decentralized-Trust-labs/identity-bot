@@ -123,8 +123,12 @@ var (
 	movedOnGiveUpAfter    = 12
 )
 
-// witnessClock is the time the backoff is judged by; a test replaces it.
-var witnessClock = time.Now
+// witnessNow is the time the backoff is judged by.
+func witnessNow() time.Time { return witnessClock.get()() }
+
+// witnessClock is the clock witnessNow reads: a hook, so a test can move it
+// while a witnessing pass a server runs in the background still reads it.
+var witnessClock = hookOf(time.Now)
 
 type witnessJob struct {
 	owner, record string
@@ -299,7 +303,7 @@ func (s *CoreServer) ownerLogWaits(owner string) bool {
 	s.witnessing.witnessMu.Lock()
 	defer s.witnessing.witnessMu.Unlock()
 	try, ok := s.witnessing.ownerLogTries[owner]
-	return ok && try.sent == len(events) && witnessClock().Before(try.notBefore)
+	return ok && try.sent == len(events) && witnessNow().Before(try.notBefore)
 }
 
 // ownerLogNotYet records a pass that found owner's log, sent long, not held
@@ -315,7 +319,7 @@ func (s *CoreServer) ownerLogNotYet(owner string, sent int, reason string) {
 	}
 	try.attempts++
 	try.sent = sent
-	try.notBefore = witnessClock().Add(ownerLogWait(try.attempts))
+	try.notBefore = witnessNow().Add(ownerLogWait(try.attempts))
 	changed := try.reason != reason
 	try.reason = reason
 	s.witnessing.ownerLogTries[owner] = try
@@ -681,7 +685,7 @@ func (s *CoreServer) witnessRootsMovedOn(keeper drivers.KELKeeper) {
 	}
 	for aid, entry := range open {
 		s.witnessing.witnessMu.Lock()
-		waiting := witnessClock().Before(s.witnessing.movedOnTries[aid].notBefore)
+		waiting := witnessNow().Before(s.witnessing.movedOnTries[aid].notBefore)
 		s.witnessing.witnessMu.Unlock()
 		if waiting {
 			continue
@@ -720,7 +724,7 @@ func (s *CoreServer) endOrDelayMovedOn(entry recovery.RootAIDMapEntry, held bool
 	try.attempts++
 	gaveUp := try.attempts >= movedOnGiveUpAfter
 	wait := movedOnWait(try.attempts)
-	try.notBefore = witnessClock().Add(wait)
+	try.notBefore = witnessNow().Add(wait)
 	// The job leaves the list now and is added again only after notBefore, so
 	// passes that other work asks for do not count as tries.
 	delete(s.witnessing.witnessJobs, entry.OldRootAID)

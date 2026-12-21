@@ -653,7 +653,7 @@ func TestAnOwnerLogNotYetHeldIsTriedWithAGrowingGapAndLoggedOnce(t *testing.T) {
 	if w.tipsAskedWhileDown.Load() == asked || try().attempts != 2 {
 		t.Fatal("a pass after the gap did not try again")
 	}
-	if gap := try().notBefore.Sub(witnessClock()); gap <= ownerLogWait(1) {
+	if gap := try().notBefore.Sub(witnessNow()); gap <= ownerLogWait(1) {
 		t.Fatalf("the gap after two tries is %s, no longer than after one", gap)
 	}
 	if n := logged.count("do not yet hold its key log whole"); n != 1 {

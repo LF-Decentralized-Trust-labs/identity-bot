@@ -321,7 +321,7 @@ func (s *CoreServer) dueForJudging(found otherwiseFinding, at int) (from int, du
 	if !ok || was.found != found {
 		return at, true
 	}
-	if was.settled || witnessClock().Before(was.again) {
+	if was.settled || witnessNow().Before(was.again) {
 		return 0, false
 	}
 	if was.next > 0 && was.next < at {
@@ -338,5 +338,5 @@ func (s *CoreServer) judged(found otherwiseFinding, settled bool, next int) {
 		s.witnessing.judgedOtherwise = map[string]judgedOtherwise{}
 	}
 	s.witnessing.judgedOtherwise[found.aid+"|"+found.witness] = judgedOtherwise{
-		found: found, settled: settled, again: witnessClock().Add(judgeAgainAfter), next: next}
+		found: found, settled: settled, again: witnessNow().Add(judgeAgainAfter), next: next}
 }

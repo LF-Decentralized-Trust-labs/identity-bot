@@ -60,7 +60,7 @@ func (s *CoreServer) checkTheMachineIsListedIfDue() {
 	if listedCheck.at == nil {
 		listedCheck.at = map[*CoreServer]time.Time{}
 	}
-	last, now := listedCheck.at[s], witnessClock()
+	last, now := listedCheck.at[s], witnessNow()
 	if !last.IsZero() && now.Sub(last) < theMachineIsListedEvery {
 		listedCheck.Unlock()
 		return
