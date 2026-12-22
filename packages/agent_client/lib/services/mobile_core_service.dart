@@ -11,9 +11,9 @@ class MobileCoreService {
   static const _channel = MethodChannel('com.identityagent/mobilecore');
   static const int defaultPort = 8642;
 
-  /// Every request to the core goes through the one transport, which carries
-  /// the secret this app started the core with.
-  static final http.Client _http = ProvingThisComputer();
+  /// For asking whether the core is up, which is all this class asks it. It
+  /// carries the secret this app started the core with.
+  static final http.Client _http = ProvingThisComputer.toSeeIfItAnswers();
 
   /// One keymath operation through the core linked into this app
   /// (`mobilecore.KeyMath`): [request] is the operation's JSON, and the answer

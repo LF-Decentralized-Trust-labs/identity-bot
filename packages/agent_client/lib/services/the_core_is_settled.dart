@@ -8,7 +8,8 @@ import 'dart:async';
 /// whatever holds the default port, or for the previous profile's agent, or not
 /// at all. So an app closes this around starting a core or switching profile,
 /// and [ControllerSigningClient] holds every request to the agent until it
-/// opens again.
+/// opens again. On a phone, where the core runs inside the app, every request to
+/// that core is held too ([TheCoreInThisApp]).
 ///
 /// Open by default. An app that never closes it, and every test that does not,
 /// sees no difference.
@@ -27,15 +28,35 @@ class TheCoreIsSettled {
   /// a request waiting for ever.
   static Future<T> during<T>(Future<T> Function() startingOrSwitching) async {
     _begin();
+    final piece = _Piece(_current);
     var worked = false;
     try {
-      final result = await startingOrSwitching();
+      final result =
+          await runZoned(startingOrSwitching, zoneValues: {_piece: piece});
       worked = true;
       return result;
     } finally {
+      piece.ended = true;
       _end(worked: worked);
     }
   }
+
+  /// The key the work under [during] is known by.
+  static final Object _piece = Object();
+  static _Piece? get _current => Zone.current[_piece] as _Piece?;
+
+  /// Whether the code asking is itself part of a start or switch that has not
+  /// ended. Such code must not wait for the gate: it would wait for itself.
+  /// Something it leaves running afterwards is no longer part of it.
+  static bool get isRunningThis {
+    for (var p = _current; p != null; p = p.within) {
+      if (!p.ended) return true;
+    }
+    return false;
+  }
+
+  /// Whether nothing is starting or switching at this moment.
+  static bool get isSettled => _open == 0;
 
   static void _begin() {
     if (_open == 0) {
@@ -73,4 +94,11 @@ class TheCoreIsSettled {
     if (!_settled.isCompleted) _settled.complete();
     _settled = Completer<void>()..complete();
   }
+}
+
+/// One call of [TheCoreIsSettled.during], and the one it was made within.
+class _Piece {
+  _Piece(this.within);
+  final _Piece? within;
+  bool ended = false;
 }
