@@ -92,7 +92,11 @@ void main() {
     final founding =
         (phrase['signature_forms'] as Map)['founding_raw'] as String;
     expect((await km.parseEvent(utf8.encode(founding))).t, 'icp');
-    await copy.writeAsBytes([0], mode: FileMode.append);
+    // Another file put in its place, not a write into it: Linux can still hold
+    // a program that has just exited as busy.
+    final other = await File(core).copy('${File(core).parent.path}/other');
+    await other.writeAsBytes([0], mode: FileMode.append);
+    await other.rename(copy.path);
     await expectLater(km.parseEvent(utf8.encode(founding)),
         throwsA(isA<KeyMathBinaryRefused>()));
   });
