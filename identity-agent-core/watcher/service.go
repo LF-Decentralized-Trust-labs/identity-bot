@@ -547,8 +547,10 @@ func isDuplicity(a DuplicityAlert) bool { return a.Kind == "" || a.Kind == Alert
 //
 // While any duplicity alert is open for the identity, every presented log is
 // blocked unless the standing watcher answers match at the log's tip, and also,
-// for each open alert, at that alert's own sequence number when the log reaches
-// that far. Nothing is inferred from the log alone: a fork that split before the
+// for each open alert, at the place its two events stand at and at that alert's
+// own sequence number, when the log reaches that far. The place of the fork is
+// where any watcher that holds the other branch disagrees, however short its
+// copy, and one alert stands for the fork whatever tip it was raised at. Nothing is inferred from the log alone: a fork that split before the
 // tip it was first blocked at, or is cut shorter than it, has no first sighting
 // and may not be able to compute the alerted digest, so only a positive answer
 // from the standing watcher lets it through. An unreachable watcher cannot be
@@ -583,28 +585,47 @@ func (s *Service) forkedByOpenAlert(ctx context.Context, in VerifyKelInput, answ
 			return &open[0], nil
 		}
 	}
-	for _, a := range open {
-		if a.SequenceNum == seq {
-			continue // the tip, already confirmed above
+	asked := map[int]bool{seq: true} // the tip, already confirmed above
+	for _, p := range placesOf(open) {
+		if asked[p.seq] {
+			continue
 		}
-		d, err := witnessproto.KelDigestAtSeq(digestBasis(in), a.SequenceNum)
+		asked[p.seq] = true
+		d, err := witnessproto.KelDigestAtSeq(digestBasis(in), p.seq)
 		if err != nil {
 			continue // the log does not reach that far
 		}
 		for i, an := range answers {
-			resp, _, err := s.L2.QueryDigest(ctx, an.w.URL, in.AID, a.SequenceNum)
+			resp, _, err := s.L2.QueryDigest(ctx, an.w.URL, in.AID, p.seq)
 			if errors.Is(err, errTrustUnread) {
 				return nil, err
 			}
 			agrees := err == nil && resp != nil && resp.Digest != nil && *resp.Digest == d
 			disagrees := err == nil && resp != nil && resp.Digest != nil && *resp.Digest != d
 			if (i == 0 && !agrees) || (i > 0 && disagrees) {
-				a := a
-				return &a, nil
+				return p.alert, nil
 			}
 		}
 	}
 	return nil, nil
+}
+
+// alertPlace is a place of a key log an open alert is asked about at.
+type alertPlace struct {
+	alert *DuplicityAlert
+	seq   int
+}
+
+func placesOf(open []DuplicityAlert) []alertPlace {
+	var out []alertPlace
+	for i := range open {
+		a := &open[i]
+		if place, one, _ := forkedEvents(*a); one != "" {
+			out = append(out, alertPlace{a, place})
+		}
+		out = append(out, alertPlace{a, a.SequenceNum})
+	}
+	return out
 }
 
 func (s *Service) recordDuplicity(aid string, seq int, ourDigest, sourceURL string, existing *FirstSeenRecord, l2 *DigestResponse, evidence string) (int64, *DuplicityAlert, error) {
@@ -619,14 +640,14 @@ func (s *Service) recordDuplicityContext(ctx context.Context, aid string, seq in
 	if l2 != nil && l2.Digest != nil && *l2.Digest != ourDigest {
 		their = *l2.Digest
 	}
-	alert, _, err := s.keepAlert(ctx, DuplicityAlert{
+	kept, err := s.keepAlert(ctx, DuplicityAlert{
 		AID: aid, SequenceNum: seq, Kind: AlertKindDuplicity, OurDigest: ourDigest, TheirDigest: their,
 		SourceURL: sourceURL, DetectedAt: s.now().UTC(), Evidence: evidence,
 	}, alertWriteBudget, nil)
 	if err != nil {
 		return 0, nil, err
 	}
-	return alert.ID, alert, nil
+	return kept.stored.ID, kept.stored, nil
 }
 
 // Disclosable returns this watcher's first-seen record for aid at seq, or nil
@@ -954,7 +975,7 @@ func (s *Service) flagWatcher(ctx context.Context, aid string, seq int, digest s
 	if an.resp != nil && an.resp.Digest != nil {
 		their = *an.resp.Digest
 	}
-	_, _, err := s.keepAlert(ctx, DuplicityAlert{
+	_, err := s.keepAlert(ctx, DuplicityAlert{
 		AID: aid, SequenceNum: seq, OurDigest: digest, TheirDigest: their,
 		SourceURL: an.w.URL, DetectedAt: s.now().UTC(), Kind: AlertKindWatcher,
 		Evidence: Evidence{Kind: "watcher", SequenceNum: seq, Watcher: an.w.URL, Why: why, WhyCode: code, WrongIdentity: wrongIdentity}.json(),

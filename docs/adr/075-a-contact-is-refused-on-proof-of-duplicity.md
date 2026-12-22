@@ -254,7 +254,13 @@ two digests it was raised on, in one order. Open alerts already stored about one
 fork are collapsed when the store is upgraded: the oldest with proof stays,
 unchanged, with the earliest time the owner acknowledged any of them. An open
 alert beside a resolved one about the same fork stays open, because nothing
-stored says whether the fork was met again after it was resolved.
+stored says whether the fork was met again after it was resolved. An open alert
+without proof is given the first proof found of its fork.
+
+Since one alert stands for a fork met at any tip, the standing watchers are
+asked about it at the place its two events stand at, besides the tip it was
+raised at. A watcher that holds the other branch disagrees there however short
+its copy is.
 
 **A restore goes by the fork too.** What the owner had seen of an open alert in
 the backup is carried to the open alert about that fork here, whenever each was
@@ -266,7 +272,8 @@ with proof are kept about one identity's forks, and at most eight about one
 watcher's answers on it. One open alert holds an identifier, and whoever can
 sign one second event can sign any number, so further ones add nothing. The
 first proofs are the ones kept. A fork past the bound is refused like any other,
-and is kept if it is met again once an alert has been resolved.
+and is kept if it is met again once an alert has been resolved. One a
+witness holds is judged again until then.
 
 **An alert the store does not take is held until it does.** It is kept in memory
 from before its write until it is stored. While a proven fork's alert is held,

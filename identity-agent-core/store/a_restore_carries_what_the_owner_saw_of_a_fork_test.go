@@ -40,6 +40,12 @@ func TestARestoreMergesTheAlertsAboutOneFork(t *testing.T) {
 			[]storedAlert{with(here, 0, "2026-01-12T00:00:00Z")},
 			[]storedAlert{with(here, 1, "2026-01-11T00:00:00Z"), theirs},
 			"1 proof=true resolved=1 2026-01-12T00:00:00Z\n3 proof=true resolved=0"},
+		{"with proof only in the backup: that one, with what was seen here",
+			[]storedAlert{{id: 1, aid: "EFork", seq: 2, our: "b", their: "a", at: "2026-01-01T00:00:00Z", acknowledged: "2026-01-02T00:00:00Z"}}, []storedAlert{here},
+			"2 proof=true resolved=0 2026-01-02T00:00:00Z"},
+		{"with proof only here: this one, with what was seen in the backup",
+			[]storedAlert{here}, []storedAlert{{id: 9, aid: "EFork", seq: 2, our: "b", their: "a", at: "2026-01-01T00:00:00Z", acknowledged: "2026-01-02T00:00:00Z"}},
+			"1 proof=true resolved=0 2026-01-02T00:00:00Z"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, from := openStore(t)

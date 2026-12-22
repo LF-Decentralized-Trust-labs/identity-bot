@@ -65,7 +65,7 @@ func (s *Service) RecordProvenRecovery(aid string, prior [][]byte, held, rotatio
 	if err != nil {
 		return false, err
 	}
-	_, fresh, err := s.keepAlert(context.Background(), DuplicityAlert{
+	kept, err := s.keepAlert(context.Background(), DuplicityAlert{
 		AID: aid, SequenceNum: seq, Kind: AlertKindRecovery, OurDigest: ours, TheirDigest: theirs,
 		DetectedAt: s.now().UTC(), Evidence: evidence.json(),
 	}, alertWriteBudget, func() {
@@ -75,7 +75,10 @@ func (s *Service) RecordProvenRecovery(aid string, prior [][]byte, held, rotatio
 				"that place: somebody who holds this identity's next keys rotated it, and it was not this device", seq),
 		})
 	})
-	return fresh, err
+	if err != nil {
+		return false, err
+	}
+	return kept.wrote, nil
 }
 
 // ProvenRecovery is a recovery rotation proven of a key log kept here: the

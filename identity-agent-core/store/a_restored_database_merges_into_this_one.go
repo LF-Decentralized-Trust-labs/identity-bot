@@ -1042,7 +1042,39 @@ func mergeDuplicityAlerts(ctx context.Context, tx *sql.Tx, shared []string) erro
 		cols, cols)); err != nil {
 		return fmt.Errorf("restore the duplicity_alerts table: %w", err)
 	}
-	return carryAlertAcknowledgements(ctx, tx, matchKind)
+	if err := carryAlertAcknowledgements(ctx, tx, matchKind); err != nil {
+		return err
+	}
+	return dropUnprovenBesideProven(ctx, tx)
+}
+
+// dropUnprovenBesideProven leaves one open alert where one side of a restore
+// held a fork with proof and the other without, both raised on the same two
+// digests at the same place: the one with proof, with the earlier time the
+// owner acknowledged either. ForkKeySQL cannot match the two, since only one
+// names its events. Migration 74 does the same for a store that is upgraded.
+func dropUnprovenBesideProven(ctx context.Context, tx *sql.Tx) error {
+	const pairs = `
+		FROM main.duplicity_alerts bare JOIN main.duplicity_alerts proven
+		  ON proven.aid = bare.aid AND proven.sequence_num = bare.sequence_num
+		 AND MIN(proven.our_digest, proven.their_digest) = MIN(bare.our_digest, bare.their_digest)
+		 AND MAX(proven.our_digest, proven.their_digest) = MAX(bare.our_digest, bare.their_digest)
+		WHERE bare.kind = 'duplicity' AND COALESCE(bare.resolved, 0) = 0 AND bare.evidence_json = ''
+		  AND bare.their_digest <> ''
+		  AND proven.kind = 'duplicity' AND COALESCE(proven.resolved, 0) = 0 AND proven.evidence_json <> ''`
+	for _, stmt := range []string{
+		`INSERT INTO main.watcher_alert_ack (alert_id, acknowledged_at)
+		 SELECT proven.id, MIN(k.acknowledged_at)` + strings.Replace(pairs, "WHERE", "JOIN main.watcher_alert_ack k ON k.alert_id = bare.id WHERE", 1) + `
+		 GROUP BY proven.id
+		 ON CONFLICT(alert_id) DO UPDATE SET acknowledged_at = MIN(acknowledged_at, excluded.acknowledged_at)`,
+		`DELETE FROM main.duplicity_alerts WHERE id IN (SELECT bare.id` + pairs + `)`,
+		`DELETE FROM main.watcher_alert_ack WHERE alert_id NOT IN (SELECT id FROM main.duplicity_alerts)`,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("restore the duplicity_alerts table: %w", err)
+		}
+	}
+	return nil
 }
 
 // sharedColumns lists the quoted columns present in both.

@@ -169,6 +169,18 @@ func (s *SQLiteStore) InsertDuplicityAlertContext(ctx context.Context, alert Dup
 		alert.Kind, alert.AID, alert.SequenceNum, alertSecondsMoved+1, alert.DetectedAt.UTC().Format(time.RFC3339))
 }
 
+func (s *SQLiteStore) giveAlertProof(id int64, evidence string) error {
+	res, err := s.db.Exec(`UPDATE duplicity_alerts SET evidence_json = ?
+		 WHERE id = ? AND evidence_json = '' AND COALESCE(resolved, 0) = 0`, evidence, id)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return errors.Join(errAlertChanged, err)
+	}
+	return nil
+}
+
 func (s *SQLiteStore) listDuplicityAlerts(aid string) ([]DuplicityAlert, error) {
 	rows, err := s.db.Query(`
 		`+alertColumns+`

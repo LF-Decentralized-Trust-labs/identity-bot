@@ -3,6 +3,7 @@ package watcher
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"time"
 
@@ -35,12 +36,21 @@ const (
 // sign any number, so more of them say nothing more and would only fill the
 // store. The first ones are the ones kept. What is past the bound is refused
 // like any other fork, and is kept if it is met again once the owner has
-// resolved one.
+// resolved one. A witness's finding is met again by itself: RecordProvenFork
+// says that it was not kept (ErrForkNotKept), and its caller judges it again.
 //
 // An alert raised without proof (before alerts held any) does not count, so it
 // cannot take the place of a proof. Recovery alerts are not bounded: each names
 // a rotation that a key log kept here has to take up, and none may be missed.
 const maxOpenAlerts = 8
+
+// ErrForkNotKept is a proven fork about which no alert was kept, because as many
+// as are kept about its identity are open. They hold the identity.
+var ErrForkNotKept = errors.New("as many alerts as are kept about this identity are open already")
+
+// errAlertChanged is an alert that was resolved, or given a proof, between
+// being read and being given one. It is looked for again.
+var errAlertChanged = errors.New("the alert changed while a proof was added to it")
 
 // heldAlert is an alert not known to be stored yet.
 type heldAlert struct {
@@ -50,6 +60,9 @@ type heldAlert struct {
 	// Service.keeping.
 	stored *DuplicityAlert
 	wrote  bool
+	// pastBound is set where stored is only the first of as many as are kept,
+	// and nothing stored is about this alert's own fork.
+	pastBound bool
 	// kept, when set, reports the alert, once, when it is stored as a new one.
 	kept func()
 }
@@ -60,11 +73,12 @@ type heldAlert struct {
 // up. One caller at a time looks for the alert that already stands for it and
 // writes one where there is none, so however many find the same thing at once,
 // by whichever route, one alert is kept, and exactly one of them is told it is
-// new. It returns the alert that stands, as stored, and whether it is this one.
+// new. It returns what became of the alert: the one that stands, as stored,
+// whether it is this one, and whether it only stands because the bound is full.
 //
 // On an error nothing was stored, and the alert is held until it is. retry is
 // how long a busy store is tried again before that.
-func (s *Service) keepAlert(ctx context.Context, alert DuplicityAlert, retry time.Duration, kept func()) (*DuplicityAlert, bool, error) {
+func (s *Service) keepAlert(ctx context.Context, alert DuplicityAlert, retry time.Duration, kept func()) (*heldAlert, error) {
 	h := &heldAlert{alert: alert, kept: kept}
 	s.hold(h)
 	s.keeping.Lock()
@@ -72,10 +86,10 @@ func (s *Service) keepAlert(ctx context.Context, alert DuplicityAlert, retry tim
 	s.keeping.Unlock()
 	if err != nil {
 		s.dropIfHeldTwice(h)
-		return nil, false, err
+		return nil, err
 	}
 	s.report(h)
-	return h.stored, h.wrote, nil
+	return h, nil
 }
 
 // write stores h, or finds the alert that already stands for it, and lets go
@@ -96,11 +110,13 @@ func (s *Service) write(ctx context.Context, h *heldAlert, retry time.Duration) 
 	ctx = context.WithoutCancel(ctx)
 	var deadline time.Time
 	for attempt := 1; ; attempt++ {
-		stored, wrote, err := s.storeAlert(ctx, h.alert)
+		err := s.storeAlert(ctx, h)
 		if err == nil {
-			h.stored, h.wrote = stored, wrote
 			s.letGo(h)
 			return nil
+		}
+		if errors.Is(err, errAlertChanged) && attempt < 3 {
+			continue
 		}
 		if retry <= 0 || !sqlitedb.IsBusy(err) {
 			return err
@@ -116,29 +132,40 @@ func (s *Service) write(ctx context.Context, h *heldAlert, retry time.Duration) 
 	}
 }
 
-// storeAlert is one attempt: the alert that already stands for this one, or
-// this one written.
-func (s *Service) storeAlert(ctx context.Context, alert DuplicityAlert) (*DuplicityAlert, bool, error) {
+// storeAlert is one attempt: it fills in the alert that already stands for h's,
+// or h's own, written. An alert from before alerts held proof is given this
+// one's, so the first proof there is of its fork is kept with it.
+func (s *Service) storeAlert(ctx context.Context, h *heldAlert) error {
+	alert := h.alert
 	stored, err := s.Store.listDuplicityAlerts(alert.AID)
 	if err != nil {
-		return nil, false, err
+		return err
 	}
-	if found := standsFor(alert, stored); found != nil {
-		return found, false, nil
+	if found, pastBound := standsFor(alert, stored); found != nil {
+		if isDuplicity(alert) && found.Evidence == "" && alert.Evidence != "" {
+			if err := s.Store.giveAlertProof(found.ID, alert.Evidence); err != nil {
+				return err
+			}
+			found.Evidence = alert.Evidence
+		}
+		h.stored, h.pastBound = found, pastBound
+		return nil
 	}
 	id, err := s.insertDuplicityAlert(ctx, alert)
 	if err != nil {
-		return nil, false, err
+		return err
 	}
 	// The store may have answered with an alert another writer of the store
 	// kept for this a moment ago. What is handed back is the row as stored, not
 	// what this caller tried to write, and it is new only where it is this
 	// caller's.
 	if row, err := s.Store.getAlert(id); err == nil && row != nil {
-		return row, row.Evidence == alert.Evidence, nil
+		h.stored, h.wrote = row, row.Evidence == alert.Evidence
+		return nil
 	}
 	alert.ID = id
-	return &alert, true, nil
+	h.stored, h.wrote = &alert, true
+	return nil
 }
 
 type duplicityAlertContextInserter interface {
@@ -156,13 +183,14 @@ func (s *Service) insertDuplicityAlert(ctx context.Context, alert DuplicityAlert
 // alert, or nil where alert has to be written.
 //
 // An open duplicity alert stands for its fork, whichever of its logs is
-// presented, until it is resolved; one about the same presented log against
-// another rival stands for it too, so a retry that cannot name the rival again
-// adds none. Where the identity has as many as are kept, the first stands for
-// every further one. A recovery alert stands for its rotation for good,
+// presented, until it is resolved, one with proof before one without. One about
+// the same presented log against another rival stands for it too, so a retry
+// that cannot name the rival again adds none, unless it has no proof and this
+// one does. Where the identity has as many as are kept, the first stands for
+// every further one, and pastBound says that is why. A recovery alert stands for its rotation for good,
 // resolved or not: the person was told once, and is not told again.
-func standsFor(alert DuplicityAlert, stored []DuplicityAlert) *DuplicityAlert {
-	var sameLog, first *DuplicityAlert
+func standsFor(alert DuplicityAlert, stored []DuplicityAlert) (found *DuplicityAlert, pastBound bool) {
+	var bare, sameLog, first *DuplicityAlert
 	open := 0
 	for i := range stored {
 		a := &stored[i]
@@ -170,7 +198,7 @@ func standsFor(alert DuplicityAlert, stored []DuplicityAlert) *DuplicityAlert {
 		case alert.Kind == AlertKindRecovery:
 			if a.Kind == AlertKindRecovery && a.SequenceNum == alert.SequenceNum &&
 				a.OurDigest == alert.OurDigest && a.TheirDigest == alert.TheirDigest {
-				return a
+				return a, false
 			}
 		case a.Resolved:
 		case alert.Kind == AlertKindWatcher:
@@ -178,15 +206,18 @@ func standsFor(alert DuplicityAlert, stored []DuplicityAlert) *DuplicityAlert {
 				continue
 			}
 			if a.SequenceNum == alert.SequenceNum && a.TheirDigest == alert.TheirDigest {
-				return a
+				return a, false
 			}
 			first = a
 			open++
 		case isDuplicity(*a):
 			if sameFork(alert, *a) {
-				return a
+				if a.Evidence != "" {
+					return a, false
+				}
+				bare = a
 			}
-			if sameLog == nil && a.SequenceNum == alert.SequenceNum && a.OurDigest == alert.OurDigest {
+			if sameLog == nil && (a.Evidence != "" || alert.Evidence == "") && a.SequenceNum == alert.SequenceNum && a.OurDigest == alert.OurDigest {
 				sameLog = a
 			}
 			if a.Evidence != "" {
@@ -195,13 +226,15 @@ func standsFor(alert DuplicityAlert, stored []DuplicityAlert) *DuplicityAlert {
 			}
 		}
 	}
-	if sameLog != nil {
-		return sameLog
+	switch {
+	case bare != nil:
+		return bare, false
+	case sameLog != nil:
+		return sameLog, false
+	case open >= maxOpenAlerts:
+		return first, true
 	}
-	if open >= maxOpenAlerts {
-		return first
-	}
-	return nil
+	return nil, false
 }
 
 // sameFork is whether two duplicity alerts are about one fork: the same two
@@ -260,7 +293,7 @@ func (s *Service) dropIfHeldTwice(h *heldAlert) {
 		}
 		before = append([]DuplicityAlert{o.alert}, before...)
 	}
-	if standsFor(h.alert, before) != nil {
+	if found, _ := standsFor(h.alert, before); found != nil {
 		s.remove(h)
 	}
 }
@@ -318,34 +351,44 @@ func (s *Service) report(h *heldAlert) {
 }
 
 // writeHeldAlerts offers the store every alert held about aid, one attempt
-// each and none after the first that is refused, and returns a duplicity alert
-// that is still not stored, or nil when none is.
+// each, and returns a duplicity alert that is still not stored, or nil when
+// none is.
 func (s *Service) writeHeldAlerts(ctx context.Context, aid string) *DuplicityAlert {
-	if len(s.heldFor(aid)) == 0 {
-		return nil
-	}
-	s.keeping.Lock()
-	var written []*heldAlert
-	refused := false
-	for _, h := range s.heldFor(aid) {
-		if err := s.write(ctx, h, 0); err != nil {
-			refused = true
-			log.Printf("[watcher] an alert about %s still cannot be stored, and is held: %v", aid, err)
-			break
-		}
-		written = append(written, h)
-	}
-	s.keeping.Unlock()
-	for _, h := range written {
-		s.report(h)
-	}
+	refused, _ := s.offerHeldAlerts(ctx, aid)
 	if left := s.heldDuplicity(aid); refused && len(left) > 0 {
 		return &left[0]
 	}
 	return nil
 }
 
-// writeEveryHeldAlert is writeHeldAlerts for every identity.
+// offerHeldAlerts is one attempt for each alert held about aid. It stops at a
+// store that is busy, which would keep each of the rest waiting as long.
+func (s *Service) offerHeldAlerts(ctx context.Context, aid string) (refused, busy bool) {
+	if len(s.heldFor(aid)) == 0 {
+		return false, false
+	}
+	var written []*heldAlert
+	s.keeping.Lock()
+	for _, h := range s.heldFor(aid) {
+		err := s.write(ctx, h, 0)
+		if err == nil {
+			written = append(written, h)
+			continue
+		}
+		log.Printf("[watcher] an alert about %s still cannot be stored, and is held: %v", aid, err)
+		refused = true
+		if busy = sqlitedb.IsBusy(err); busy {
+			break
+		}
+	}
+	s.keeping.Unlock()
+	for _, h := range written {
+		s.report(h)
+	}
+	return refused, busy
+}
+
+// writeEveryHeldAlert offers the store the alerts held about every identity.
 func (s *Service) writeEveryHeldAlert() {
 	s.unwrittenMu.Lock()
 	var aids []string
@@ -354,9 +397,8 @@ func (s *Service) writeEveryHeldAlert() {
 	}
 	s.unwrittenMu.Unlock()
 	for _, aid := range aids {
-		s.writeHeldAlerts(context.Background(), aid)
-		if len(s.heldFor(aid)) > 0 {
-			return // the store takes nothing now; the rest wait with this one
+		if _, busy := s.offerHeldAlerts(context.Background(), aid); busy {
+			return
 		}
 	}
 }
