@@ -265,6 +265,10 @@ type CoreServer struct {
 
 	// volumeRecovery is injected by tests. Nil means the real one.
 	volumeRecovery volumeRecoveryRunner
+	// volumeRecoveryAgain is the same for the slot made again when the owners
+	// change, and volumeRecoveryMu lets one change of it run at a time.
+	volumeRecoveryAgain volumeRecoveryRunner
+	volumeRecoveryMu    sync.Mutex
 
 	// transportIdentity is the key this agent is reached over, where it holds
 	// one itself rather than being fronted by something that terminates for it.
@@ -872,8 +876,12 @@ func (s *CoreServer) Start() error {
 	// (the process ended) is settled before anything reads the seed or the
 	// relay enrolment.
 	s.settleWhatARestoreSetAside()
-	// A sealed machine whose volume has lost its owners' recovery slot is
-	// given it again (theOwnersKeepAWayIntoTheVolume).
+	// An ownership change made just before this machine stopped has the keys
+	// its backups are sealed to follow it now.
+	s.finishGivingTheBackupsToTheOwners()
+	// A sealed machine whose volume has lost its owners' recovery slot, or
+	// whose slot is for other owners than it has now, is given it again
+	// (theOwnersKeepAWayIntoTheVolume).
 	go s.theOwnersKeepAWayIntoTheVolume()
 	// State from before this key design is not supported: an Identity Agent
 	// that holds any says so and does not start (ADR-089 Amendment 1).

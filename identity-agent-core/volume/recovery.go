@@ -136,6 +136,16 @@ func ownerSealKey(pubB64 string) ([]byte, error) {
 // the two is the one time a volume exists with no way back in, and it is short
 // by construction because an instance is adopted before it is used.
 func addOwnerRecovery(device string, sealPublicKeysB64 []string, currentKey []byte) error {
+	return makeOwnerRecovery(device, sealPublicKeysB64, currentKey, false)
+}
+
+// makeOwnerRecovery writes the owners' recovery slot and its record. Where the
+// volume has one already it is left alone, or with again set, taken out and
+// made anew for the owners given: a fresh secret, so nothing that opened the
+// slot before opens it now. Both changes are made to one checked copy, and the
+// device goes from the one header to the other: it is never written without
+// a recovery slot in between.
+func makeOwnerRecovery(device string, sealPublicKeysB64 []string, currentKey []byte, again bool) error {
 	if len(sealPublicKeysB64) == 0 {
 		return fmt.Errorf("no owner keys supplied, so there is nobody to give a way back in to")
 	}
@@ -197,7 +207,7 @@ func addOwnerRecovery(device string, sealPublicKeysB64 []string, currentKey []by
 	if err != nil {
 		return err
 	}
-	if hdr.HasRecovery() {
+	if hdr.HasRecovery() && !again {
 		return nil
 	}
 	volumeKey, err := luks2.Unwrap(hdr, luks2.LaunchSlot, currentKey)
@@ -206,7 +216,20 @@ func addOwnerRecovery(device string, sealPublicKeysB64 []string, currentKey []by
 	}
 	defer zero(volumeKey)
 
-	updated, err := addRecoveryToCopy(hdr.Region, volumeKey, secret, body)
+	region := hdr.Region
+	if hdr.HasRecovery() {
+		if region, err = dropRecoveryFromCopy(region); err != nil {
+			return err
+		}
+		without, err := luks2.Check(region)
+		if err != nil {
+			return fmt.Errorf("the header without the earlier recovery slot did not pass the check, so nothing was written: %w", err)
+		}
+		if without.HasRecovery() {
+			return fmt.Errorf("the earlier recovery slot is still in the header, so nothing was written")
+		}
+	}
+	updated, err := addRecoveryToCopy(region, volumeKey, secret, body)
 	if err != nil {
 		return err
 	}
@@ -225,6 +248,29 @@ func addOwnerRecovery(device string, sealPublicKeysB64 []string, currentKey []by
 		zero(got)
 	}
 	return writeBackHeader(device, updated)
+}
+
+// dropRecoveryFromCopy takes the recovery record and the recovery slot out of
+// a copy of the header region in memory, with cryptsetup, which overwrites the
+// slot's key material, and returns the copy. A test in this package stands
+// another in its place.
+var dropRecoveryFromCopy = func(region []byte) ([]byte, error) {
+	var updated []byte
+	err := withHeaderCopy(region, func(header string) error {
+		for _, args := range [][]string{
+			{"token", "remove", "--token-id", "0", header},
+			{"luksKillSlot", "--batch-mode", header, luks2.RecoverySlot},
+		} {
+			if out, err := exec.Command("cryptsetup", args...).CombinedOutput(); err != nil {
+				return fmt.Errorf("could not take the earlier recovery slot out of the header (%s): %w (%s)",
+					args[0], err, strings.TrimSpace(string(out)))
+			}
+		}
+		b, err := os.ReadFile(header)
+		updated = b
+		return err
+	})
+	return updated, err
 }
 
 // addRecoveryToCopy adds the recovery slot, holding volumeKey under secret,
@@ -345,8 +391,23 @@ func hasOwnerRecovery(device string) (bool, error) {
 // given a second one, because each attempt would consume a key slot and leave a
 // secret nobody holds.
 func addOwnerRecoveryCommand(args []string) error {
+	return ownerRecoveryCommand("add-owner-recovery", args, false)
+}
+
+// replaceOwnerRecoveryCommand makes the recovery slot again, for the owners
+// given and no others, whether or not the volume has one: the owners changed.
+//
+//	identity-agent-core replace-owner-recovery /dev/vdb <owner-seal-key-b64>[:<owner-bytes-b64>]...
+//
+// The volume key does not change. Whoever holds the disk as it was before and
+// was an owner then can still open that earlier copy.
+func replaceOwnerRecoveryCommand(args []string) error {
+	return ownerRecoveryCommand("replace-owner-recovery", args, true)
+}
+
+func ownerRecoveryCommand(name string, args []string, again bool) error {
 	if len(args) < 2 {
-		return fmt.Errorf("usage: identity-agent-core add-owner-recovery <device> <owner-seal-key-b64>...")
+		return fmt.Errorf("usage: identity-agent-core %s <device> <owner-seal-key-b64>...", name)
 	}
 	device := args[0]
 
@@ -367,7 +428,7 @@ func addOwnerRecoveryCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	if already {
+	if already && !again {
 		// Not an error. Adoption can be retried, and a retry must not keep
 		// adding slots.
 		return nil
@@ -380,7 +441,7 @@ func addOwnerRecoveryCommand(args []string) error {
 	}
 	defer zero(key)
 
-	return addOwnerRecovery(device, args[1:], key)
+	return makeOwnerRecovery(device, args[1:], key, again)
 }
 
 // addOwnerRecoveryFor is addOwnerRecoveryCommand with the volume key

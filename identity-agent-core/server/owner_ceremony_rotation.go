@@ -673,6 +673,7 @@ func (s *CoreServer) handleCeremonySignature(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusInternalServerError, "Could not record the ceremony", err.Error())
 		return
 	}
+	s.theBackupsFollowTheOwners(c)
 	jsonreply.Write(w, http.StatusCreated, map[string]any{"status": res.Status, "applied": true})
 }
 

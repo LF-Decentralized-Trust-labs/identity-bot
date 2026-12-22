@@ -250,6 +250,11 @@ func (s *CoreServer) handleStartCeremony(w http.ResponseWriter, r *http.Request)
 	ceremonyMu.Lock()
 	defer ceremonyMu.Unlock()
 
+	// The ceremony before this one is written over below, so what it had still
+	// to record is recorded first.
+	if last, lerr := s.loadCeremony(); lerr == nil && last != nil {
+		s.theBackupsFollowTheOwners(last)
+	}
 	if current, lerr := s.loadCeremony(); lerr == nil && current != nil && (current.Status == ceremonyCollecting || current.Status == ceremonySigning) {
 		// One at a time. Two overlapping ceremonies would each rotate from a key
 		// set the other had already replaced, and the second would fail at the

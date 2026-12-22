@@ -908,12 +908,11 @@ machine's seed made is not: its contacts, its assets' keys, its data.
    new machine key that the owner's request proposes (rule 10).
 4. **The machine signs last and records the identity** through the founding check of ADR-029
    Amendment 10, decision 3: its seed makes the key the event lists first (ADR-029 Amendment 12).
-   It records the owner who asked as the owner its sealed storage and backups open for, records
-   the backup seal keys that owner sent, and sends its log to the witnesses. That is not the
-   rotation's owner seals, which name every owner (rule 7): the machine obeys every owner the log
-   names, and only its backups and its storage's owner recovery open for the owner who asked
-   alone, as an organisation's open for its founding owner alone after a founding (see
-   "Limits").
+   It records the owner who asked as the owner its sealed storage opens for, and sends its log to
+   the witnesses. It seals its backups, and its volume's owner recovery, to the backup key that owner
+   sent and to the one each other owner gave when they accepted (ADR-029 Amendment 15). That is not
+   the rotation's owner seals, which name every owner (rule 7): the machine obeys every owner the log
+   names, whether or not they gave a key.
 
 While a replacement is under way the waiting machine serves the organisation's log as it stands
 at `GET /public/oobi/{aid}`, with `type` `being_replaced`, so each owner's device reads and
@@ -1082,10 +1081,9 @@ and said; or no way known.
 - **The judge of rule 13 is skipped where keripy is not installed.** Nothing in this repository
   sets `IA_REQUIRE_INDEPENDENT_CHECK=1`. *Not built yet:* the checks a change must pass run with
   keri 1.3.6 installed and that setting on, so a skipped judge fails them.
-- **An organisation's backups open for one owner only:** the founding owner, or the owner who
-  asked for a replacement. An owner brought in by a ceremony gives only their owner keys, so a
-  backup is not sealed to them. *Not built yet:* each owner who accepts a ceremony, or signs a
-  replacement, gives a backup seal key, and the machine seals its backups to every owner.
+- **An owner who gave the machine no backup key cannot open its backups:** one brought in before
+  ADR-029 Amendment 15, or one carried forward in a replacement. *Not built yet:* their device
+  gives the key, signed as that owner, with no ceremony.
 - **A replacing machine is not given its owner's encryption keys and address,** which a founding
   carries. It reaches its owner only once told them again. *Not built yet:* the request to
   replace carries them, signed, as a prepare does.

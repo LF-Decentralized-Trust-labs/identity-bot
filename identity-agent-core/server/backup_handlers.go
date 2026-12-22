@@ -278,6 +278,8 @@ func (s *CoreServer) handleBackupPutConfig(w http.ResponseWriter, r *http.Reques
 	// one of its backups. It is what status calls "verified by an owner", so
 	// it is never taken from a request.
 	openedByAnOwnerWas := cfg.OpenedByAnOwnerAt
+	// And which owners its encrypted volume's recovery slot was made for.
+	volumeSealedToWas := cfg.VolumeSealedTo
 
 	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid config", err.Error())
@@ -314,6 +316,7 @@ func (s *CoreServer) handleBackupPutConfig(w http.ResponseWriter, r *http.Reques
 	}
 
 	cfg.OpenedByAnOwnerAt = openedByAnOwnerWas
+	cfg.VolumeSealedTo = volumeSealedToWas
 
 	// Recipients are not settable here.
 	//

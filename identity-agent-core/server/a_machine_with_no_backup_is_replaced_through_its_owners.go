@@ -542,6 +542,7 @@ func (s *CoreServer) takeAReplacementSignature(w http.ResponseWriter, c *OwnerCe
 		writeError(w, http.StatusInternalServerError, "Could not record the ceremony", err.Error())
 		return
 	}
+	s.theBackupsFollowTheOwners(c)
 	jsonreply.Write(w, http.StatusCreated, map[string]any{"status": "recorded", "applied": true})
 }
 
@@ -646,20 +647,20 @@ func (s *CoreServer) theReplacingMachineSignsAndRecords(c *OwnerCeremony, raw []
 	// The owner who asked is the one this machine answers to, as the
 	// founding owner is at a founding.
 	//
-	// ONLY THE CLAIMER IS SEALED, AND ONLY THE CLAIMER'S BACKUP SEAL KEYS ARE
-	// RECORDED. The other owners signed the rotation, and the log names each
-	// of them, so this machine obeys every one of them as it reads them from
-	// the log (rule 7). What they do not get here is a sealed record of their
-	// own or a backup seal of their own: the machine's backups, and the owner
-	// recovery of its encrypted volume, open for the claimer alone, as an
-	// organisation's open for its founding owner alone after a founding. The
-	// other owners' backup seal keys are not collected by the ceremony, which
-	// takes only their owner keys (recordAcceptance).
+	// ONLY THE CLAIMER IS SEALED. The other owners signed the rotation, and
+	// the log names each of them, so this machine obeys every one of them as
+	// it reads them from the log (rule 7); what they do not get here is a
+	// sealed record of their own.
+	//
+	// The claimer's backup keys, which came with their signed request, are
+	// recorded here with the identity. The keys the other owners gave when
+	// they accepted join them as soon as the ceremony is recorded as made
+	// (theBackupsFollowTheOwners, in takeAReplacementSignature).
 	if err := s.SealOwnerAuthority(OwnerAuthority{AID: rp.Claimer, PublicKey: rp.ClaimerKey}); err != nil {
 		log.Printf("[replace] WARNING: %s recorded, and the owner could not be sealed: %v", rp.Organisation, err)
 	}
 	if len(rp.BackupSealPublicKeysB64) > 0 {
-		if err := s.recordBackupSealKeys(rp.BackupSealPublicKeysB64, rp.BackupSealOwnerBytesB64); err != nil {
+		if err := s.recordAnOwnersBackupKeys(rp.Claimer, rp.BackupSealPublicKeysB64, rp.BackupSealOwnerBytesB64); err != nil {
 			log.Printf("[replace] WARNING: the recovery keys were refused (%v): this machine cannot back up until they are set", err)
 		}
 		if err := s.addVolumeRecovery(rp.BackupSealPublicKeysB64, rp.BackupSealOwnerBytesB64); err != nil {

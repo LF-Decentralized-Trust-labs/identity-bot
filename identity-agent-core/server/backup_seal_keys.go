@@ -49,9 +49,10 @@ func ownerSealKeyOf(root []byte, id store.MachineOwnerIdentity) (private, public
 // bytes in each archive's header, so the recovery phrase alone finds the key
 // again.
 //
-// It returns a list because an organisation has one owner per signer, and any
-// of them must be able to restore the company's data alone. Today that list
-// has one entry; the shape is here so adding signers does not change the wire.
+// It returns lists because the founding request carries lists. This device
+// gives the one key of its one owner identity there; every other owner gives
+// theirs at the ownership ceremony that brings them in
+// (every_owners_key_opens_the_backups.go).
 func (s *CoreServer) ownerBackupSealPublicKeys(ownerAID string) (keys, ownerBytes []string, err error) {
 	if s.DataStore == nil {
 		return nil, nil, fmt.Errorf("this device keeps no record of the owner identities it minted")

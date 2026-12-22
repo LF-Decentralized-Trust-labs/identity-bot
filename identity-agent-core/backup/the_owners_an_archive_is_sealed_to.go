@@ -115,10 +115,30 @@ func CheckSealOwnerBytes(keys, ownerBytes []string) error {
 	return nil
 }
 
-// CheckOwnersSealKeys refuses owners' seal keys that do not each come with the
-// bytes of the owner identity they belong to, as an owner hands them to a
-// machine it founds or joins: without the bytes in each archive's header, the
-// owner's words alone could not open the machine's backups.
+// CanBeSealedTo refuses a key nothing can be sealed to: one that is not 32
+// bytes, or one of the few X25519 values that give no secret with any key.
+// Every archive is sealed to every owner, so one such key among them would
+// leave the Identity Agent writing no backup for any of them. Found out by
+// sealing to it.
+func CanBeSealedTo(keyB64 string) error {
+	pub, err := DecodeB64(keyB64)
+	if err != nil {
+		return fmt.Errorf("the key is not valid base64: %w", err)
+	}
+	if len(pub) != X25519KeyLen {
+		return fmt.Errorf("the key must be %d bytes, got %d", X25519KeyLen, len(pub))
+	}
+	if _, _, _, err := SealBEK(pub, make([]byte, BEKLen)); err != nil {
+		return fmt.Errorf("nothing can be sealed to the key: %w", err)
+	}
+	return nil
+}
+
+// CheckOwnersSealKeys refuses owners' seal keys nothing can be sealed to
+// (CanBeSealedTo), or that do not each come with the bytes of the owner
+// identity they belong to, as an owner hands them to a machine it founds,
+// joins or replaces: without the bytes in each archive's header, the owner's
+// words alone could not open the machine's backups.
 func CheckOwnersSealKeys(keys, ownerBytes []string) error {
 	if len(ownerBytes) != len(keys) {
 		return fmt.Errorf("%d owner bytes given for %d keys; each owner's key comes with the bytes of its owner identity",
@@ -127,6 +147,9 @@ func CheckOwnersSealKeys(keys, ownerBytes []string) error {
 	for i, b := range ownerBytes {
 		if b == "" {
 			return fmt.Errorf("key %d comes with no owner bytes; each owner's key comes with the bytes of its owner identity", i)
+		}
+		if err := CanBeSealedTo(keys[i]); err != nil {
+			return fmt.Errorf("key %d: %w", i, err)
 		}
 	}
 	return CheckSealOwnerBytes(keys, ownerBytes)

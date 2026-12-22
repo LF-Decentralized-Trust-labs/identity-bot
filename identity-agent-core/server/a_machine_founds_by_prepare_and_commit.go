@@ -886,7 +886,7 @@ func (s *CoreServer) finishTheCommit(ex *store.FoundingExchange) error {
 	// Who this machine seals its backups and its volume's way back in to. A
 	// failure is loud and does not undo a founding that stands.
 	if len(req.BackupSealPublicKeysB64) > 0 {
-		if err := s.recordBackupSealKeys(req.BackupSealPublicKeysB64, req.BackupSealOwnerBytesB64); err != nil {
+		if err := s.recordAnOwnersBackupKeys(owner, req.BackupSealPublicKeysB64, req.BackupSealOwnerBytesB64); err != nil {
 			log.Printf("[pairing] WARNING: founded, but the recovery keys were refused (%v): this machine cannot back up until they are set", err)
 		}
 		if err := s.addVolumeRecovery(req.BackupSealPublicKeysB64, req.BackupSealOwnerBytesB64); err != nil {

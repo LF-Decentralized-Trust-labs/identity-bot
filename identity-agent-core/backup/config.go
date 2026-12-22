@@ -1,11 +1,15 @@
 package backup
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"identity-agent-core/atomicfile"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -79,6 +83,11 @@ type Config struct {
 	// slot so the owner's words alone find the key (KeySlot.OwnerBytesB64); ""
 	// for a key that is not an owner identity's. Empty where no key has bytes.
 	SealToOwnerBytesB64 []string `json:"seal_to_owner_bytes_b64,omitempty"`
+	// VolumeSealedTo names the set of owners' keys (WhoItSealsTo) this
+	// machine's encrypted volume last had its owners' recovery slot made for.
+	// Where it is not the set above, the slot is made again. Recorded by the
+	// machine, never taken from a request.
+	VolumeSealedTo string `json:"volume_sealed_to,omitempty"`
 
 	// Split is who holds a share of this identity's recovery, and how many of
 	// them are needed.
@@ -508,6 +517,27 @@ func (c *Config) SetSealRecipients(keys, ownerBytes []string) {
 			break
 		}
 	}
+}
+
+// WhoItSealsTo names the set of keys this Identity Agent seals its backups
+// to, with the owner bytes beside each: a digest, the same for the same set in
+// any order, and empty where there are none. It is compared for equality, to
+// tell an archive or a volume made for this set from one made for another.
+func (c Config) WhoItSealsTo() string {
+	if len(c.SealToPublicKeysB64) == 0 {
+		return ""
+	}
+	entries := make([]string, len(c.SealToPublicKeysB64))
+	for i, k := range c.SealToPublicKeysB64 {
+		b := ""
+		if i < len(c.SealToOwnerBytesB64) {
+			b = c.SealToOwnerBytesB64[i]
+		}
+		entries[i] = k + ":" + b
+	}
+	sort.Strings(entries)
+	sum := sha256.Sum256([]byte(strings.Join(entries, "\n")))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
 // madeBeforeArchivesWereSigned reports whether an archive made at at (RFC

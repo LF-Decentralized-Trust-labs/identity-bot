@@ -24,6 +24,10 @@ type DeltaState struct {
 	// first sealed to them alone. A destination whose last full archive is
 	// older is sent a new one.
 	OwnerOnlySince string `json:"owner_only_since,omitempty"`
+	// SealedTo names the owners' keys the full archive at OwnerOnlySince was
+	// sealed to (Config.WhoItSealsTo). Once the owners are others, that
+	// archive is one a new owner cannot open, so it counts as none.
+	SealedTo string `json:"sealed_to,omitempty"`
 }
 
 // Sections every archive carries, whether or not they changed.
@@ -73,6 +77,7 @@ func deltaStateCanonicalJSON(ds DeltaState) ([]byte, error) {
 		DeltaChainLen    int               `json:"delta_chain_len"`
 		LastCompactionAt string            `json:"last_compaction_at,omitempty"`
 		OwnerOnlySince   string            `json:"owner_only_since,omitempty"`
+		SealedTo         string            `json:"sealed_to,omitempty"`
 	}
 	keys := make([]string, 0, len(ds.SectionDigests))
 	for k := range ds.SectionDigests {
@@ -89,6 +94,7 @@ func deltaStateCanonicalJSON(ds DeltaState) ([]byte, error) {
 		DeltaChainLen:    ds.DeltaChainLen,
 		LastCompactionAt: ds.LastCompactionAt,
 		OwnerOnlySince:   ds.OwnerOnlySince,
+		SealedTo:         ds.SealedTo,
 	})
 }
 
