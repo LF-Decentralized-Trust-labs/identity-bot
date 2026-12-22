@@ -170,6 +170,14 @@ Each limit says what kind it is.
   in a backup, and the words alone cannot make them. Adding the contact again gives a new identifier,
   and the other side sees a new relationship. *Accepted by design*: the bytes exist to make keys the
   words cannot.
+- **A contact's own identifier can be restored behind what the contact has seen.** Its key log is in
+  every backup, and a new event in it asks for a new one, but no witness holds it. After a restore
+  from a backup older than the last event, or where the last event is lost from this device's
+  database, the next event takes the place of one the contact may have been shown. *Known fix, not built*: that identifier names a witness, as an owner identity does.
+- **A contact cannot check a credential issued to it under its own identifier for us.** The key log
+  that proves the issuer is kept and is given to nobody, the contact included. *Known fix, not
+  built*: the signed log, and proof that the identifier is ours, go to that contact with the
+  credential, and to nobody else.
 - **A restored Identity Agent is a new witness.** Identities it witnessed before the restore no
   longer get receipts from the key they named until they rotate to its new one. *Accepted by
   design*: a witness restored from a backup has forgotten what it saw since, and with its old key

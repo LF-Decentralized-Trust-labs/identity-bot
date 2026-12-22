@@ -26,12 +26,14 @@ const (
 // the bytes and signatures it was verified by (unwrapped to parsed fields, the
 // engine can check the chain but no signature, and never reports the log as
 // verified), else this agent's own log in the same form. Nil when neither is
-// held.
+// held, and for our own identifier with a contact, which is looked up nowhere
+// (isOursWithAContact): checking a credential asks the watchers about its
+// issuer.
 func (s *CoreServer) issuerLogForVerification(issuerAid string) []map[string]interface{} {
 	if kelRecord, err := s.DataStore.GetContactKEL(issuerAid); err == nil && kelRecord != nil && kelRecord.KelVerified && kelRecord.KEL != nil {
 		return kelRecord.KEL
 	}
-	if ownEvents, err := s.DataStore.GetEvents(issuerAid); err == nil && len(ownEvents) > 0 {
+	if ownEvents, err := s.DataStore.GetEvents(issuerAid); err == nil && len(ownEvents) > 0 && !s.isOursWithAContact(issuerAid) {
 		return ownLogForVerification(ownEvents)
 	}
 	return nil

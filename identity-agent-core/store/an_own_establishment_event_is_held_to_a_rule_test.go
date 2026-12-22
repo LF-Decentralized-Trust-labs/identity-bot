@@ -312,7 +312,8 @@ func TestABackupNamingTheIdentityHeldAsAnOwnerIdentityDoesNotExtendItsKeyLog(t *
 var keyLogTableWrite = regexp.MustCompile("(?is)\\b(insert\\s+(or\\s+\\w+\\s+)?into|replace\\s+into|update|delete\\s+from)\\s+(main\\.)?[\"`\\[]?kel[\"`\\]]?(\\s|\\(|$|;)")
 
 // Nothing writes the key log table but the store's one insert, the two
-// functions that move superseded events out of it, the merge of an owner
+// functions that move superseded events out of it, the deletion of a contact
+// with our own identifier's log for it, the merge of an owner
 // identity's log, the first identity record's making its stored log the log
 // its proof checked, and the migrations. And nothing calls that insert but
 // saveEvent, which holds an event of the identity held to the device's rule,
@@ -322,7 +323,7 @@ var keyLogTableWrite = regexp.MustCompile("(?is)\\b(insert\\s+(or\\s+\\w+\\s+)?i
 func TestNothingElseWritesTheKeyLogTable(t *testing.T) {
 	writers := map[string][]string{
 		filepath.Join("store", "sqlite_store.go"): {"func insertEvent(", "func (s *SQLiteStore) SaveSupersedingEvent(",
-			"func (s *SQLiteStore) SetAsideEventsFrom("},
+			"func (s *SQLiteStore) SetAsideEventsFrom(", "func (s *SQLiteStore) DeleteContact("},
 		filepath.Join("store", "a_restored_database_merges_into_this_one.go"): {"func mergeOwnerIdentity("},
 		filepath.Join("store", "the_first_identity_record_needs_proof.go"):    {"func theStoredLogIsTheProvedLog("},
 		filepath.Join("store", "migrations.go"):                               nil,

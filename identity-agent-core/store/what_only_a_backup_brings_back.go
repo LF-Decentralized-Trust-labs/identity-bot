@@ -30,7 +30,8 @@ import (
 //     establishment event (an_owner_signs_one_rotation_from_each_establishment_event.go):
 //     a device restored without it could sign another from the same event;
 //   - a contact's own identifier with this identity, and the 32 drawn bytes
-//     its key is made from (ADR-089 Amendment 1);
+//     its key is made from (ADR-089 Amendment 1), and the events after the
+//     founding in that identifier's key log, which no witness holds;
 //   - of this identity's own key path, what its witnessed log does not give:
 //     its index on the root seed, the founding salt of an identity founded by
 //     an exchange or restored by its owners' approval, and whether its keys
@@ -95,6 +96,13 @@ func (s *SQLiteStore) WhatOnlyABackupBringsBack() (digest []byte, any bool, err 
 		`SELECT aid, relationship_aid, key_scheme, key_bytes
 		 FROM contacts WHERE key_bytes IS NOT NULL ORDER BY aid`, 4)
 	if err != nil {
+		return nil, false, err
+	}
+	// The founding is left out: it is made again from the row above.
+	if _, err := digestRows(tx, h, "contact log",
+		`SELECT aid, seq_num, raw_bytes_b64 FROM kel
+		 WHERE seq_num > 0 AND aid IN (SELECT relationship_aid FROM contacts WHERE key_bytes IS NOT NULL)
+		 ORDER BY aid, seq_num`, 3); err != nil {
 		return nil, false, err
 	}
 	if err := tx.Commit(); err != nil {

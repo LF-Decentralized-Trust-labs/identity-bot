@@ -786,6 +786,9 @@ type ServiceProviderRecord struct {
 
 type Store interface {
 	SaveEvent(record EventRecord) error
+	// SaveNewEvent saves record only where its place in the log is empty, and
+	// is ErrPlaceTaken where another event is there.
+	SaveNewEvent(record EventRecord) error
 	GetEvents(aid string) ([]EventRecord, error)
 	// SaveSupersedingEvent saves record, a recovery rotation, at its sequence
 	// number, and in the same write moves the events of its identity from that
@@ -1105,6 +1108,21 @@ func (s *FileStore) SaveEvent(record EventRecord) error {
 	events = append(events, record)
 
 	return s.writeJSON(filepath.Join(s.dir, "kel.json"), events)
+}
+
+func (s *FileStore) SaveNewEvent(record EventRecord) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	events, err := s.loadEvents()
+	if err != nil {
+		return err
+	}
+	for _, ev := range events {
+		if ev.AID == record.AID && ev.SequenceNumber == record.SequenceNumber {
+			return ErrPlaceTaken
+		}
+	}
+	return s.writeJSON(filepath.Join(s.dir, "kel.json"), append(events, record))
 }
 
 // SaveSupersedingEvent writes the record of what was superseded first and the

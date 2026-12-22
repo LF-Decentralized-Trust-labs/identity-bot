@@ -107,6 +107,33 @@ func (s *SQLiteStore) SaveEvent(record EventRecord) error {
 	return s.saveEvent(s.db, record)
 }
 
+// ErrPlaceTaken is that a key log already has an event at the place a new one
+// was to go.
+var ErrPlaceTaken = errors.New("the key log already has an event at that place")
+
+func (s *SQLiteStore) SaveNewEvent(record EventRecord) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := takeTheWriteLock(tx, "kel"); err != nil {
+		return err
+	}
+	var n int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM kel WHERE aid = ? AND seq_num = ?`,
+		record.AID, record.SequenceNumber).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return ErrPlaceTaken
+	}
+	if err := s.saveEvent(tx, record); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // sqlExecer is what a write needs, so the same statement runs alone or inside a
 // transaction with others it must land with.
 type sqlExecer interface {
@@ -494,12 +521,24 @@ func (s *SQLiteStore) GetContact(aid string) (*ContactRecord, error) {
 	return &contacts[0], nil
 }
 
+// DeleteContact deletes a contact and the key log of our own identifier with
+// it, whose key goes with the contact's row. The log of the identity itself or
+// of an owner identity is never deleted here, whatever the row names.
 func (s *SQLiteStore) DeleteContact(aid string) error {
-	_, err := s.db.Exec(`DELETE FROM contacts WHERE aid = ?`, aid)
+	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("failed to delete contact: %w", err)
 	}
-	return nil
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM kel WHERE aid IN
+			(SELECT relationship_aid FROM contacts WHERE aid = ? AND key_bytes IS NOT NULL)
+		AND aid NOT IN (SELECT aid FROM identity UNION SELECT aid FROM machine_owner_identities)`, aid); err != nil {
+		return fmt.Errorf("failed to delete our key log with the contact: %w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM contacts WHERE aid = ?`, aid); err != nil {
+		return fmt.Errorf("failed to delete contact: %w", err)
+	}
+	return tx.Commit()
 }
 
 func (s *SQLiteStore) GetContactsByStatus(status string) ([]ContactRecord, error) {

@@ -346,7 +346,7 @@ func (s *CoreServer) keepContactWithItsIdentifier(contact store.ContactRecord) (
 		NextPublicKey:  keys.NextPublicKey,
 		NextKeyDigests: keys.NextDigests,
 		NextThreshold:  "1",
-		Name:           "rel-" + contact.AID,
+		Name:           contactLogName(contact.AID),
 		Sign:           login.FoundingSigner(keys.Key.Seed()),
 	})
 	if ierr != nil || icp.AID == "" {
