@@ -606,7 +606,7 @@ func (s *Service) forkedByOpenAlert(ctx context.Context, in VerifyKelInput, answ
 			}
 			agrees := err == nil && resp != nil && resp.Digest != nil && *resp.Digest == d
 			disagrees := err == nil && resp != nil && resp.Digest != nil && *resp.Digest != d
-			if (i == 0 && !agrees) || (i > 0 && disagrees) {
+			if disagrees || i == 0 && !agrees && !p.below {
 				return p.alert, nil
 			}
 		}
@@ -618,18 +618,24 @@ func (s *Service) forkedByOpenAlert(ctx context.Context, in VerifyKelInput, answ
 type alertPlace struct {
 	alert *DuplicityAlert
 	seq   int
+	// below is the place of the fork itself, below the tip the alert was raised
+	// at. The default watcher need not answer there: one that keeps only the
+	// tips it met has no answer, and what it matched covers the log below it.
+	below bool
 }
 
+// placesOf is the tips the open alerts were raised at, then the places of
+// their forks.
 func placesOf(open []DuplicityAlert) []alertPlace {
-	var out []alertPlace
+	var out, forks []alertPlace
 	for i := range open {
 		a := &open[i]
+		out = append(out, alertPlace{alert: a, seq: a.SequenceNum})
 		if place, one, _ := forkedEvents(*a); one != "" {
-			out = append(out, alertPlace{a, place})
+			forks = append(forks, alertPlace{alert: a, seq: place, below: true})
 		}
-		out = append(out, alertPlace{a, a.SequenceNum})
 	}
-	return out
+	return append(out, forks...)
 }
 
 func (s *Service) recordDuplicity(aid string, seq int, ourDigest, sourceURL string, existing *FirstSeenRecord, l2 *DigestResponse, evidence string) (int64, *DuplicityAlert, error) {

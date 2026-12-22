@@ -259,15 +259,18 @@ without proof is given the first proof found of its fork.
 
 Since one alert stands for a fork met at any tip, the standing watchers are
 asked about it at the place its two events stand at, besides the tip it was
-raised at. A watcher that holds the other branch disagrees there however short
-its copy is.
+raised at. One that disagrees there keeps the identifier refused. The default
+watcher need not answer there, since what it matched at the tip covers the log
+below it.
 
 **A restore goes by the fork too.** What the owner had seen of an open alert in
 the backup is carried to the open alert about that fork here, whenever each was
 raised, unless an alert about that fork is resolved: then the open one may be
 about the fork met again, which the owner may not have seen. A backup's open
 alert is not added where the owner had seen, and has resolved, the alert about
-that fork here since the backup's was raised.
+that fork here since the backup's was raised. What was resolved without proof
+neither closes an alert that has proof nor keeps one out, and an alert held on
+both sides with proof on one keeps the proof.
 
 **The alerts kept about one identity are bounded.** At most eight open alerts
 with proof are kept about one identity's forks, and at most eight about one
@@ -300,4 +303,5 @@ cannot be read whether its alert is still open.
 | While an alert is held it is not in the owner's list of alerts, so the owner sees the refusal and its reason, and nothing to resolve yet. | Accepted by design | No: the identifier is refused, and the alert is listed as soon as it is stored. | None: an alert is resolved in the store, which is what is refusing. | none needed |
 | A kept key log whose row in the store cannot be read back refuses every check of that identity until a backup is restored over it. | Accepted by design | No: passing the log would be passing what cannot be compared. | None: the row may be the one that shows a fork. | none needed |
 | Alerts already stored past the bound stay when a store is upgraded, and a restore can bring back a backup's beside the ones here. | Accepted by design | No: no new ones are added, and no proof is deleted. | None: the owner resolves them. | none needed |
+| A standing watcher that keeps only the tips it met has no answer at the place of a fork, so a second watcher that met the other branch only at another tip does not keep the identifier refused once the default watcher agrees with the log. | Accepted by design | No: the alert stays open, and the default watcher has to match the log at the tip and where the alert was raised. | None: a watcher can be asked only about what it kept. | none needed |
 | Recovery alerts are not bounded. | Accepted by design | No: each is a rotation signed with the identity's next keys, handed over by one of its witnesses. | None: each names a rotation that has to be taken up, and none may be missed. | none needed |

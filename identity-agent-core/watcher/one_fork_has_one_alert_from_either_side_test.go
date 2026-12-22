@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LF-Decentralized-Trust-labs/identity-bot/identity-agent-core/witnessproto"
 	"identity-agent-core/drivers/signedlog"
 	"identity-agent-core/store"
 )
@@ -97,6 +98,37 @@ func TestTheWatchersAreAskedAtThePlaceOfTheFork(t *testing.T) {
 				t.Fatalf("resolving the alert left the identifier held: %+v", res)
 			}
 		})
+	}
+}
+
+// The default watcher keeps a digest only at the tip it met. It has no answer at
+// the place of the fork, and none is needed: what it matched covers the log
+// below that tip.
+func TestADefaultWatcherThatKeepsOnlyTheTipFreesTheLogItMatches(t *testing.T) {
+	base := signedlog.Incept(t, signedlog.NewKeys(t, 3)).Interact("first")
+	honest := base.Fork().Interact("h2").Interact("h3").Interact("h4")
+	rival := base.Fork().Interact("r2").Interact("r3").Interact("r4")
+	ws, _ := migratedWatcher(t)
+	verifying(t, ws, honest)
+	if res := verifying(t, ws, rival); !res.Duplicity() {
+		t.Fatalf("the rival was not refused: %+v", res)
+	}
+	if res := verifying(t, ws, honest); res.OK {
+		t.Fatalf("control: nothing holds the identifier: %+v", res)
+	}
+	trusted := newTestWatcherKey(1)
+	url, serving := servedBy(t, &trusted, nil)
+	d, err := witnessproto.KelDigestAtSeq(digestBasis(presenting(t, honest, SourceOOBI)), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen(t, serving, honest.AID, 4, d)
+	ws.L2 = clientTrusting(trusted)
+	if err := setStanding(ws, url); err != nil {
+		t.Fatal(err)
+	}
+	if res := verifying(t, ws, honest); !res.OK {
+		t.Fatalf("the log the default watcher matched is still refused: %+v", res)
 	}
 }
 

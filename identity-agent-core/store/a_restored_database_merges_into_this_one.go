@@ -994,6 +994,9 @@ func hasNaturalIdentity(ctx context.Context, conn *sql.Conn, table string) bool 
 // raised: before one fork had one alert, the backup could hold a second one
 // from the fork's other side. Where the backup itself holds the alert resolved
 // here as resolved, its open one was raised beside or after that, and is added.
+//
+// An alert held on both sides, with proof only in the backup, is given it. What
+// the owner resolved without proof neither closes nor keeps out one with proof.
 func mergeDuplicityAlerts(ctx context.Context, tx *sql.Tx, shared []string) error {
 	same := `m.aid = r.aid AND m.sequence_num = r.sequence_num
 	          AND m.our_digest = r.our_digest AND m.their_digest = r.their_digest
@@ -1002,17 +1005,20 @@ func mergeDuplicityAlerts(ctx context.Context, tx *sql.Tx, shared []string) erro
 	// tables have the column, a watcher alert and a duplicity alert that share
 	// the other five values are not the same alert, and neither are the alerts
 	// about two watchers.
-	matchKind := false
+	matchKind, hasProof := false, false
 	for _, c := range shared {
-		if c == `"kind"` {
-			matchKind = true
-			break
-		}
+		matchKind = matchKind || c == `"kind"`
+		hasProof = hasProof || c == `"evidence_json"`
 	}
 	if matchKind {
 		same += `
 	          AND COALESCE(m.kind, 'duplicity') = COALESCE(r.kind, 'duplicity')
 	          AND (COALESCE(m.kind, 'duplicity') <> 'watcher' OR COALESCE(m.source_url, '') = COALESCE(r.source_url, ''))`
+	}
+	closes := `COALESCE(r.resolved, 0) <> 0`
+	if hasProof {
+		closes += ` AND NOT (COALESCE(m.kind, 'duplicity') = 'duplicity'
+		                AND COALESCE(m.evidence_json, '') <> '' AND COALESCE(r.evidence_json, '') = '')`
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE main.duplicity_alerts AS m
@@ -1020,8 +1026,20 @@ func mergeDuplicityAlerts(ctx context.Context, tx *sql.Tx, shared []string) erro
 		       resolution_note = (SELECT r.resolution_note FROM restored.duplicity_alerts r WHERE `+same+`)
 		 WHERE COALESCE(m.resolved, 0) = 0
 		   AND EXISTS (SELECT 1 FROM restored.duplicity_alerts r
-		                WHERE `+same+` AND COALESCE(r.resolved, 0) <> 0)`); err != nil {
+		                WHERE `+same+` AND `+closes+`)`); err != nil {
 		return fmt.Errorf("restore the duplicity_alerts table: %w", err)
+	}
+	if hasProof {
+		// Ignored where another open alert here already has proof of that fork.
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE OR IGNORE main.duplicity_alerts AS m
+			   SET evidence_json = (SELECT r.evidence_json FROM restored.duplicity_alerts r WHERE `+same+`)
+			 WHERE COALESCE(m.kind, 'duplicity') = 'duplicity' AND COALESCE(m.resolved, 0) = 0
+			   AND COALESCE(m.evidence_json, '') = ''
+			   AND EXISTS (SELECT 1 FROM restored.duplicity_alerts r
+			                WHERE `+same+` AND COALESCE(r.evidence_json, '') <> '')`); err != nil {
+			return fmt.Errorf("restore the duplicity_alerts table: %w", err)
+		}
 	}
 	var kept []string
 	for _, c := range shared {
@@ -1065,11 +1083,7 @@ func dropUnprovenBesideProven(ctx context.Context, tx *sql.Tx) error {
 	for _, stmt := range []string{
 		`INSERT INTO main.watcher_alert_ack (alert_id, acknowledged_at)
 		 SELECT proven.id, MIN(k.acknowledged_at)` + strings.Replace(pairs, "WHERE", "JOIN main.watcher_alert_ack k ON k.alert_id = bare.id WHERE", 1) + `
-		   AND NOT EXISTS (SELECT 1 FROM main.duplicity_alerts d
-		                    WHERE d.aid = bare.aid AND d.kind = 'duplicity' AND COALESCE(d.resolved, 0) <> 0
-		                      AND d.sequence_num = bare.sequence_num
-		                      AND MIN(d.our_digest, d.their_digest) = MIN(bare.our_digest, bare.their_digest)
-		                      AND MAX(d.our_digest, d.their_digest) = MAX(bare.our_digest, bare.their_digest))
+		   AND NOT ` + forkResolvedHere("bare.", "proven.") + `
 		 GROUP BY proven.id
 		 ON CONFLICT(alert_id) DO UPDATE SET acknowledged_at = MIN(acknowledged_at, excluded.acknowledged_at)`,
 		`DELETE FROM main.duplicity_alerts WHERE id IN (SELECT bare.id` + pairs + `)`,
@@ -1080,6 +1094,20 @@ func dropUnprovenBesideProven(ctx context.Context, tx *sql.Tx) error {
 		}
 	}
 	return nil
+}
+
+// forkResolvedHere is whether an alert here about the fork that alerts a and b
+// are both about is resolved. It is found by the key of either, or by the
+// digests either was raised on, since one without proof names no events.
+func forkResolvedHere(a, b string) string {
+	about := func(p string) string {
+		return ForkKeySQL("d.") + ` = ` + ForkKeySQL(p) + ` OR (d.sequence_num = ` + p + `sequence_num
+		      AND MIN(d.our_digest, d.their_digest) = MIN(` + p + `our_digest, ` + p + `their_digest)
+		      AND MAX(d.our_digest, d.their_digest) = MAX(` + p + `our_digest, ` + p + `their_digest))`
+	}
+	return `EXISTS (SELECT 1 FROM main.duplicity_alerts d
+		WHERE d.aid = ` + a + `aid AND COALESCE(d.kind, 'duplicity') = 'duplicity' AND COALESCE(d.resolved, 0) <> 0
+		  AND (` + about(a) + ` OR ` + about(b) + `))`
 }
 
 // sharedColumns lists the quoted columns present in both.
@@ -1132,9 +1160,7 @@ func carryAlertAcknowledgements(ctx context.Context, tx *sql.Tx, matchKind bool)
 		    OR (COALESCE(m.kind, 'duplicity') = 'duplicity' AND COALESCE(r.kind, 'duplicity') = 'duplicity'
 		        AND COALESCE(m.resolved, 0) = 0 AND COALESCE(r.resolved, 0) = 0
 		        AND `+ForkKeySQL("m.")+` = `+ForkKeySQL("r.")+`
-		        AND NOT EXISTS (SELECT 1 FROM main.duplicity_alerts d
-		                         WHERE d.aid = m.aid AND COALESCE(d.kind, 'duplicity') = 'duplicity' AND COALESCE(d.resolved, 0) <> 0
-		                           AND `+ForkKeySQL("d.")+` = `+ForkKeySQL("m.")+`))
+		        AND NOT `+forkResolvedHere("m.", "r.")+`)
 		 ORDER BY k.acknowledged_at`); err != nil {
 		return fmt.Errorf("restore alert acknowledgements: %w", err)
 	}

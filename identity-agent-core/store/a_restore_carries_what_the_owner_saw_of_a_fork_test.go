@@ -10,6 +10,9 @@ func TestARestoreMergesTheAlertsAboutOneFork(t *testing.T) {
 	theirs := storedAlert{id: 40, aid: "EFork", seq: 4, our: "longer", their: "", at: "2026-01-02T00:00:00Z", evidence: ba}
 	bare := storedAlert{id: 9, aid: "EFork", seq: 2, our: "b", their: "a", at: "2026-01-01T00:00:00Z"}
 	bareOther := storedAlert{id: 9, aid: "EFork", seq: 2, our: "a", their: "b", at: "2026-01-01T00:00:00Z"}
+	proven := bare
+	proven.evidence = ab
+	at2 := func(a storedAlert) storedAlert { a.at = "2026-01-02T00:00:00Z"; return a }
 	with := func(a storedAlert, resolved int, acknowledged string) storedAlert {
 		a.resolved, a.acknowledged = resolved, acknowledged
 		return a
@@ -33,6 +36,21 @@ func TestARestoreMergesTheAlertsAboutOneFork(t *testing.T) {
 			"1 proof=true resolved=0\n40 proof=true resolved=1 2026-01-03T00:00:00Z"},
 		{"without proof in the backup and seen, then resolved and met again here with proof: not seen",
 			[]storedAlert{with(bare, 1, ""), here}, []storedAlert{with(bareOther, 0, "2026-01-02T00:00:00Z")},
+			"1 proof=true resolved=0\n9 proof=false resolved=1"},
+		{"one alert, with proof only in the backup: given it",
+			[]storedAlert{bare}, []storedAlert{with(proven, 0, "")},
+			"9 proof=true resolved=0"},
+		{"one alert, given proof here, and resolved without it in the backup: open",
+			[]storedAlert{with(proven, 0, "")}, []storedAlert{with(bare, 1, "")},
+			"9 proof=true resolved=0"},
+		{"resolved here without proof, and open with proof in the backup: open",
+			[]storedAlert{with(bare, 1, "2026-01-10T00:00:00Z")}, []storedAlert{at2(here)},
+			"9 proof=false resolved=1 2026-01-10T00:00:00Z\n10 proof=true resolved=0"},
+		{"seen here without proof, resolved at another tip in the backup and met again: not seen",
+			[]storedAlert{with(bare, 0, "2026-01-02T00:00:00Z")}, []storedAlert{with(theirs, 1, ""), here},
+			"10 proof=true resolved=0\n11 proof=true resolved=1"},
+		{"resolved here without proof and met again, and seen in the backup: not seen",
+			[]storedAlert{with(bare, 1, ""), here}, []storedAlert{with(theirs, 0, "2026-01-04T00:00:00Z")},
 			"1 proof=true resolved=0\n9 proof=false resolved=1"},
 		{"resolved here after the backup: not opened again from its other side",
 			[]storedAlert{with(here, 1, "2026-01-12T00:00:00Z")}, []storedAlert{theirs},
