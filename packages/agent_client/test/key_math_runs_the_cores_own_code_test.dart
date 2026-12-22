@@ -29,10 +29,12 @@ Uint8List _hexBytes(String h) => Uint8List.fromList([
 void main() {
   late String core;
   late String coreHash;
+  late KeyMath checkedOnce;
 
   setUpAll(() async {
     core = await buildTheCore('keymath-core');
     coreHash = await sha256Of(core);
+    checkedOnce = await keyMathOf(core);
   });
 
   final vectors = jsonDecode(
@@ -41,10 +43,8 @@ void main() {
   final phrase = (vectors['phrases'] as List).first as Map;
 
   test('the shared key vectors come out of the core through KeyMath', () async {
-    final km = CommandKeyMath(
-        binaryPath: core, expectedSha256: coreHash, signature: SignedByUs());
     for (final pq in phrase['post_quantum'] as List) {
-      final got = await km.postQuantumNext(_hexBytes(pq['seed_hex'] as String));
+      final got = await checkedOnce.postQuantumNext(_hexBytes(pq['seed_hex'] as String));
       expect(got.verkey, pq['verkey_qb64']);
       if (pq['digest'] != null) expect(got.digest, pq['digest']);
     }
@@ -52,12 +52,12 @@ void main() {
     for (final m in phrase['messaging'] as List) {
       final seed =
           KeyManager.slip10Ed25519(bip39, _hardened(m['path'] as String));
-      final got = await km.messagingKeySet(seed);
+      final got = await checkedOnce.messagingKeySet(seed);
       expect(jsonEncode(got), jsonEncode(m['anchor']));
     }
     final founding =
         (phrase['signature_forms'] as Map)['founding_raw'] as String;
-    final parsed = await km.parseEvent(utf8.encode(founding));
+    final parsed = await checkedOnce.parseEvent(utf8.encode(founding));
     expect(parsed.t, 'icp');
     expect(parsed.s, 0);
     expect(parsed.names.take(4), ['v', 't', 'd', 'i']);
@@ -66,8 +66,9 @@ void main() {
 
   test('a core binary that is not the one built with the app is never run',
       () async {
-    final tampered = File('${File(core).parent.path}/tampered');
-    await tampered.writeAsBytes([...await File(core).readAsBytes(), 0]);
+    final tampered =
+        await File(core).copy('${File(core).parent.path}/tampered');
+    await tampered.writeAsBytes([0], mode: FileMode.append);
     if (!Platform.isWindows) await Process.run('chmod', ['+x', tampered.path]);
     final km = CommandKeyMath(
         binaryPath: tampered.path,
@@ -91,9 +92,7 @@ void main() {
     final founding =
         (phrase['signature_forms'] as Map)['founding_raw'] as String;
     expect((await km.parseEvent(utf8.encode(founding))).t, 'icp');
-    final bytes = await copy.readAsBytes();
-    await copy.delete();
-    await copy.writeAsBytes([...bytes, 0]);
+    await copy.writeAsBytes([0], mode: FileMode.append);
     await expectLater(km.parseEvent(utf8.encode(founding)),
         throwsA(isA<KeyMathBinaryRefused>()));
   });

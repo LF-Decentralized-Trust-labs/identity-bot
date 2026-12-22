@@ -1,19 +1,24 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:agent_client/services/key_math.dart';
 import 'package:agent_client/services/the_ceremony_this_device_agreed_to.dart';
 import 'package:test/test.dart';
 
 import 'support/the_core.dart';
 
 void main() {
+  late KeyMath km;
+  setUpAll(() async {
+    km = await keyMathOf(await buildTheCore('zz-core'));
+  });
+
   // The fixtures are what the organisation's Identity Agent really answered for
   // a change that brings an owner in beside the founding one
   // (identity-agent-core/server, TestTheTermsHaveTheFieldsThePhoneReads keeps
   // their fields matching and writes them): the terms, and the one rotation
   // they describe.
   test('the core\'s real terms and rotation are what the phone expects, as each owner', () async {
-    final km = await keyMathOf(await buildTheCore('zz-core'));
     final j = jsonDecode(File('test/fixtures/an_owners_ceremony_terms.json').readAsStringSync())
         as Map<String, dynamic>;
     final e = jsonDecode(File('test/fixtures/an_owners_ceremony_event.json').readAsStringSync())

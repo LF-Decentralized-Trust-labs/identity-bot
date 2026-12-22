@@ -50,14 +50,20 @@ Future<String> sha256Of(String bin) async =>
     crypto.sha256.convert(await File(bin).readAsBytes()).toString();
 
 /// The core's key arithmetic run from the binary at [bin], which passes the
-/// hash check and stands in for the platform's signature check. The hash is
-/// checked before the first call only ([_CheckedOnce]).
-Future<KeyMath> keyMathOf(String bin) async => _CheckedOnce(
-    binaryPath: bin,
-    expectedSha256: await sha256Of(bin),
-    signature: SignedByUs());
+/// hash check and stands in for the platform's signature check. The check is
+/// made here, once ([_CheckedOnce]). Call this, and [buildTheCore], in
+/// `setUpAll`: each takes many seconds on a busy machine, which a test's own
+/// 30 s limit has no room for.
+Future<KeyMath> keyMathOf(String bin) async {
+  final km = _CheckedOnce(
+      binaryPath: bin,
+      expectedSha256: await sha256Of(bin),
+      signature: SignedByUs());
+  await km.requireTheBinaryIsOurs();
+  return km;
+}
 
-/// [CommandKeyMath], checking its binary before its first call and not again.
+/// [CommandKeyMath], checking its binary once and not before each call.
 /// An app checks before every call, because the file could be replaced between
 /// two of them. A test built this binary itself, in a directory of its own,
 /// and hashing it takes about twenty times as long as the call: a test that
