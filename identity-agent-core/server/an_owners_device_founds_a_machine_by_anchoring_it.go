@@ -19,9 +19,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	keri "github.com/grapeid/keri-go"
 
-	"identity-agent-core/didcomm"
 	"identity-agent-core/drivers"
-	"identity-agent-core/endpointrecord"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/boundedread"
 	"identity-agent-core/login"
@@ -919,23 +917,8 @@ func (s *CoreServer) proveAndRecord(a *store.FoundingAttempt, params attemptPara
 // keys in force (ADR-062, decision 5): two valid logs can be served by
 // anybody, so the party answering there signs a challenge this device chose.
 func (s *CoreServer) theAddressHoldsTheKey(a *store.FoundingAttempt, client *http.Client) error {
-	origin, err := endpointrecord.OriginOf(a.MachineURL)
+	p, err := askForAKeyProof(client, a.MachineURL, a.MachineAID)
 	if err != nil {
-		return err
-	}
-	challenge := newAttemptID()
-	q := url.Values{"aid": {a.MachineAID}, "origin": {origin}, "challenge": {challenge}}
-	resp, err := client.Get(a.MachineURL + "/api/identity/proof?" + q.Encode())
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
-		return fmt.Errorf("status %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
-	}
-	var proof didcomm.KeyProof
-	if err := boundedread.Decode(resp.Body, boundedread.Document, &proof); err != nil {
 		return err
 	}
 	var event map[string]interface{}
@@ -947,6 +930,5 @@ func (s *CoreServer) theAddressHoldsTheKey(a *store.FoundingAttempt, client *htt
 		return fmt.Errorf("the checked founding cannot be read")
 	}
 	// The machine proves its own key, which a founding lists first by place.
-	return didcomm.CheckKeyProof(&proof, a.MachineAID, origin, challenge, []map[string]interface{}{event},
-		ev.Keys[0], time.Now())
+	return p.check([]map[string]interface{}{event}, ev.Keys[0], time.Now())
 }

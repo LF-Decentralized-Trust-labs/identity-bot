@@ -251,6 +251,10 @@ func TestTheOwnerOnlyListIsTheOneTheADRRecords(t *testing.T) {
 		// Declining what the owner was asked to approve on their own device
 		// is the owner's answer (ADR-094).
 		"POST /api/owner-consents/{id}/decline",
+		// What waits for the owner, and what waits for the person at this
+		// device, is theirs to read (ADR-094 Amendment 2).
+		"GET /api/owner-consents",
+		"GET /api/waiting-requests",
 		// ADR-050 also records POST /api/sandbox/podman/setup. It is the
 		// sandboxed-apps add-on's route, so that add-on closes it with its
 		// own rule (Addon.ControllerOwnerOnly), tested with the add-on.

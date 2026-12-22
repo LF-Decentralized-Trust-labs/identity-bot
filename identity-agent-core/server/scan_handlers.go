@@ -23,9 +23,11 @@ import (
 //
 //	POST /api/scan/decode  {url}                  -> GenericPreview (what is being asked)
 //	POST /api/scan/execute {url, approved, tier}  -> result
+//	GET  /api/waiting-requests                    -> what waits for this person, each opened by the two above
 func (s *CoreServer) mountScanRoutes(r chi.Router) {
 	r.Post("/api/scan/decode", s.handleScanDecode)
 	r.Post("/api/scan/execute", s.handleScanExecute)
+	r.Get("/api/waiting-requests", s.handleWaitingRequests)
 }
 
 // buildAskContext parses a scanned Ask pointer (.../i/{token}), fetches the signed Ask, and

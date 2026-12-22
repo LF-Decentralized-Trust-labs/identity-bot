@@ -72,6 +72,12 @@ type FrozenRequest struct {
 // OwnerConsentAct is what an add-on registers for a route it mounted, so the
 // owner can be asked for it.
 type OwnerConsentAct struct {
+	// Name is what the act does in a few plain words, "Create AI agent": the
+	// first thing the owner reads, and all a list of waiting requests shows of
+	// it. The same for every request, so it holds nothing anybody else chose.
+	// At most 40 characters. Empty, the owner's device says only that an
+	// approval is asked for.
+	Name string
 	// Wording turns the frozen request into the plain lines the owner reads.
 	// It reads only the request and this Identity Agent's own records. A name
 	// somebody chose (an AI agent's, a machine's) is a quoted label of at most
@@ -105,7 +111,9 @@ type ownerConsentAsk struct {
 
 type ownerConsentParams struct {
 	// Act is the registered route pattern, "METHOD /pattern".
-	Act          string                   `json:"act"`
+	Act string `json:"act"`
+	// Name is the act's short name, or empty (OwnerConsentAct.Name).
+	Name         string                   `json:"name,omitempty"`
 	Request      ownerConsentRequest      `json:"request"`
 	Precondition ownerConsentPrecondition `json:"precondition"`
 	Shown        []string                 `json:"shown"`

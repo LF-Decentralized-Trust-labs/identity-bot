@@ -14,6 +14,7 @@ import 'root_seed_handoff.dart';
 import '../crypto/keys.dart';
 import '../models/person_not_authenticated.dart';
 import '../models/public_name_rule.dart';
+import '../models/waiting_requests.dart';
 import '../models/what_the_watcher_found.dart';
 import 'the_agent_this_app_talks_to.dart';
 import '../config/agent_config.dart';
@@ -630,6 +631,9 @@ class ScanDecodeResult {
   final String action; // "login" | "add_contact" | …
   final String title; // "Sign-in request", "Contact request"
   final String subtitle; // audience / who is asking
+
+  /// What is asked in a few words, "Create AI agent", where the asker gave it.
+  final String requestName;
   final String counterparty; // AID or display name of the asker
   final String counterpartyName; // clean display name of the asker, when known
   final String counterpartyAvatar; // asker's picture as a data URL, when known
@@ -654,6 +658,7 @@ class ScanDecodeResult {
     required this.action,
     this.title = '',
     this.subtitle = '',
+    this.requestName = '',
     this.counterparty = '',
     this.counterpartyName = '',
     this.counterpartyAvatar = '',
@@ -671,6 +676,7 @@ class ScanDecodeResult {
       action: json['action']?.toString() ?? '',
       title: json['title']?.toString() ?? '',
       subtitle: json['subtitle']?.toString() ?? '',
+      requestName: json['request_name']?.toString() ?? '',
       counterparty: json['counterparty']?.toString() ?? '',
       counterpartyName: json['counterparty_name']?.toString() ?? '',
       counterpartyAvatar: json['counterparty_avatar']?.toString() ?? '',
@@ -2304,6 +2310,19 @@ class CoreService {
   // preview; `execute` completes (or declines) the transaction. This covers ANY
   // Ask action — login, add-contact, present/receive-credential, … — through the
   // same two calls; no per-type client logic.
+
+  /// What waits for this person's answer, from every organisation they own.
+  /// Each request opens through [scanDecode] with its address.
+  Future<WaitingRequests> waitingRequests() async {
+    final response =
+        await _client.get(Uri.parse('$baseUrl/api/waiting-requests'));
+    if (response.statusCode != 200) {
+      throw Exception('What waits for you could not be read: '
+          '${response.statusCode}');
+    }
+    return WaitingRequests.fromJson(
+        jsonDecode(response.body) as Map<String, dynamic>);
+  }
 
   /// Decodes a scanned/pasted Ask pointer into a generic consent preview.
   /// The backend resolves the action type from the fetched Ask.
