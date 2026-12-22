@@ -55,8 +55,9 @@ const PlaceholderScore = 80
 //
 // The same in every build. A development build and a production build
 // authorise identically; what differs between them is attestation and nothing
-// else. Replacing this with real human authentication changes this one
-// function and nothing that calls it.
+// else. Real human authentication is a Provider: where one is supplied it is
+// asked instead of this (the approval an owner's device signs), and until then
+// this one function is the score of everybody nobody measured.
 func UntilHumanAuthenticationIsBuilt(now time.Time) Result {
 	return Result{
 		Level:    LevelForScore(PlaceholderScore),

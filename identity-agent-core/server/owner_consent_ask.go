@@ -29,6 +29,7 @@ import (
 
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
+	"identity-agent-core/permission"
 	"identity-agent-core/store"
 )
 
@@ -326,6 +327,12 @@ func (ownerConsentAskHandler) Execute(s *CoreServer, ctx AskContext, d ScanDecis
 	c, err := s.readOwnerConsent(ctx)
 	if err != nil {
 		return nil, err
+	}
+	// Before the key is read. A decline consents to nothing, so it needs none.
+	if d.Approved {
+		if err := s.thePersonMayApprove(permission.Action{Name: c.ask.Params.Act}, c.owner.AID); err != nil {
+			return nil, err
+		}
 	}
 	seed, err := s.ownerIdentitySigningSeed(c.owner)
 	if err != nil {
