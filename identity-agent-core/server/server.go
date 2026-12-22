@@ -1927,8 +1927,15 @@ func (s *CoreServer) handleIdentity(w http.ResponseWriter, r *http.Request) {
 	if said, ok := s.theMachineIsNoLongerListed(); ok {
 		resp.NoLongerListed = said
 	}
-	if said, ok := s.rotatedElsewhere(identity); ok && !identity.HandedOver {
-		resp.RotatedElsewhere = said
+	here, err := s.theIdentityAsItStands()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to read identity", err.Error())
+		return
+	}
+	if here.identity != nil && !here.identity.HandedOver {
+		if said, stopped := here.rotatedElsewhere(); stopped {
+			resp.RotatedElsewhere = said
+		}
 	}
 
 	jsonreply.Write(w, http.StatusOK, resp)
