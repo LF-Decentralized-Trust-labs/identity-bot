@@ -476,16 +476,12 @@ func (s *CoreServer) reloadRecordIdentity() {
 		log.Printf("[record] the record identity %s has no stored key log to reload: %v", rec.AID, err)
 		return
 	}
-	kel, raws, lastSAID, lastSN := kelFromEvents(events)
 	_, pub, _, err := s.recordKeys(rec.Index)
 	if err != nil {
 		log.Printf("[record] the record identity's keys: %v", err)
 		return
 	}
-	if _, err := s.KeriDriver.ReloadIdentity(&drivers.DriverReloadIdentityRequest{
-		AID: rec.AID, PublicKey: pub, SequenceNumber: lastSN, LastSAID: lastSAID, KEL: kel, RawEventsB64: raws,
-		Signatures: signaturesOf(events), UnsignedAtUpgrade: markedUnsignedOf(events),
-	}); err != nil {
+	if _, err := s.reloadStoredLog(rec.AID, events, pub, ""); err != nil {
 		log.Printf("[record] the record identity %s could not be reloaded: %v", rec.AID, err)
 	}
 }
