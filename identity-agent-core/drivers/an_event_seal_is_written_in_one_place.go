@@ -30,6 +30,18 @@ func EventSeal(identifier, sn, digest string) (json.RawMessage, error) {
 		quoteJSON(identifier), quoteJSON(sn), quoteJSON(digest))), nil
 }
 
+// SealsDigest reports whether one of the seals of ev, an interaction as
+// parsed, carries digest.
+func SealsDigest(ev map[string]interface{}, digest string) bool {
+	seals, _ := ev["a"].([]interface{})
+	for _, raw := range seals {
+		if seal, ok := raw.(map[string]interface{}); ok && seal["d"] == digest {
+			return true
+		}
+	}
+	return false
+}
+
 // quoteJSON renders a string as a JSON string, so a value containing a quote
 // or a backslash cannot break out of the seal being assembled.
 func quoteJSON(s string) string {

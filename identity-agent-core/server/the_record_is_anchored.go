@@ -902,7 +902,7 @@ func (s *CoreServer) checkAnchors() (anchorCheck, error) {
 			return broken(sn, "the record identity's key log holds something other than anchors")
 		case !ok:
 			return broken(sn, "the record identity's key log seals an anchoring whose statement is gone")
-		case a.SAID != said || !sealsDigest(ev, a.Digest):
+		case a.SAID != said || !drivers.SealsDigest(ev, a.Digest):
 			return broken(sn, "the anchoring's statement is not the one its key log seals")
 		}
 		delete(bySeq, sn)
@@ -977,17 +977,6 @@ func approves(ds store.Store, delegator, aid, dipSAID string) bool {
 			if seal["i"] == aid && seal["s"] == "0" && seal["d"] == dipSAID {
 				return true
 			}
-		}
-	}
-	return false
-}
-
-// sealsDigest reports whether an interaction's seals include digest.
-func sealsDigest(ev map[string]interface{}, digest string) bool {
-	seals, _ := ev["a"].([]interface{})
-	for _, raw := range seals {
-		if seal, ok := raw.(map[string]interface{}); ok && seal["d"] == digest {
-			return true
 		}
 	}
 	return false

@@ -327,9 +327,9 @@ def check_directory(d):
         n = name.strip()
         if not plain(aid):
             return ERR_FIELD_TEXT
-        if n == "" or n != name or len(n) > MAX_NAME or "@" in n or not shown(n):
+        if n == "" or n != name or len(n.encode()) > MAX_NAME or "@" in n or not shown(n):
             return DIR_NAME
-        if len(role) > 200 or not shown(role):
+        if len(role.encode()) > 200 or not shown(role):
             return DIR_ROLE
         if name.lower() in names or aid in aids:
             return DIR_ONCE

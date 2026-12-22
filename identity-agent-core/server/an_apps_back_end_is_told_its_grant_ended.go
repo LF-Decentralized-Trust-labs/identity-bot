@@ -85,7 +85,9 @@ func signGrantEnded(seed []byte, assetAID, key, person string, at time.Time) gra
 
 // pushOrigin is the address a notice goes to, or why not: an https origin and
 // nothing more (no user, path, query or fragment), because the address came from
-// the app and the core is the one that will call it.
+// the app and the core is the one that will call it. An app may leave the port
+// out, which the signed spelling of an origin (endpointrecord.CheckOrigin) never
+// does.
 func pushOrigin(origin string) (string, error) {
 	u, err := url.Parse(origin)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil ||
