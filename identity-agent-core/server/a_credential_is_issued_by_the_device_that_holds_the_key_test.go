@@ -208,10 +208,7 @@ func (d slowToLookUpCredentials) GetCredential(said string) (*store.CredentialRe
 func TestTwoRecordsOfOneCredentialKeepItOnce(t *testing.T) {
 	s, aid, k := foundedAppHeld(t)
 	body := anchoredCredential(t, s, aid, k)
-	// What the anchoring started in the background has finished with the store
-	// before it is swapped.
-	s.background.wg.Wait()
-	s.DataStore = slowToLookUpCredentials{s.DataStore}
+	replaceStore(t, s, slowToLookUpCredentials{s.DataStore})
 	const records = 6
 	codes := make(chan int, records)
 	for i := 0; i < records; i++ {
@@ -406,5 +403,29 @@ func TestARecordOfAKeptCredentialDoesNotJudgeTheLogAgain(t *testing.T) {
 	}
 	if code, out := call(t, s, s.handleRecordCredential, "/api/credential/record", body); code != http.StatusOK || out["status"] != "issued" {
 		t.Fatalf("a kept credential was judged again: %d %v", code, out)
+	}
+}
+
+// The seal a credential is anchored by is written in the specified field
+// order, and an interaction that anchored it in sorted order, as this core once
+// suggested, is still read as anchoring the credential.
+func TestACredentialSealIsWrittenInTheSpecifiedOrder(t *testing.T) {
+	said := "E" + strings.Repeat("C", 43)
+	seal, err := credentialSeal(said)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"i":"` + said + `","s":"0","d":"` + said + `"}`; string(seal) != want {
+		t.Fatalf("the credential seal is written as %s, want %s", seal, want)
+	}
+	for _, anchored := range []string{string(seal), `{"d":"` + said + `","i":"` + said + `","s":"0"}`} {
+		raw, err := keri.BuildInteraction(keri.InteractionInput{Prefix: said, PriorSAID: said, SN: 1,
+			Data: []json.RawMessage{json.RawMessage(anchored)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !anchorsExactSealOf([]store.EventRecord{{EventJSON: string(raw)}}, said, "0", said) {
+			t.Errorf("an interaction anchoring %s is not read as anchoring the credential", anchored)
+		}
 	}
 }

@@ -187,7 +187,7 @@ func stoppedPartWay(t *testing.T, thief bool) {
 		t.Run(c.name, func(t *testing.T) {
 			b := aRootToBreakGlassWith(t, setup)
 			st := &stopsAtStore{Store: b.s.DataStore}
-			b.s.DataStore = st
+			replaceStore(t, b.s, st)
 			c.stop(b, st)
 			code, out := b.rotate(t)
 			if code != http.StatusUnprocessableEntity {

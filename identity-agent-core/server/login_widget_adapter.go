@@ -252,6 +252,8 @@ func (s *CoreServer) mountLoginWidgetRoutes(r chi.Router) {
 	r.Post("/api/login/session/{asset_id}", s.handleCreateLoginSession)
 	r.Get("/api/login/session/{asset_id}/{token}", s.handleLoginSessionStatus)
 	s.mountStatementRoutes(r)
+	s.mountOwnerControlRoutes(r)
+	s.mountOwnerConsentRoutes(r)
 }
 
 // POST /api/login/session/{asset_id} — create a login session (SignInButton-compatible).

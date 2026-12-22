@@ -12,6 +12,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,7 +32,40 @@ type Settings struct {
 // Open opens the SQLite database at path with every setting applied to every
 // connection.
 func Open(path string, s Settings) (*sql.DB, error) {
-	return sql.Open("sqlite", DSN(path, s))
+	db, err := sql.Open("sqlite", DSN(path, s))
+	if err != nil {
+		return nil, err
+	}
+	if err := freeInStepsIfNew(db, path); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+// freeInStepsIfNew makes a database that does not exist yet free the pages of
+// deleted rows in steps (auto_vacuum INCREMENTAL). The setting takes effect
+// only before the first table is made, and asking for it on every connection
+// would write the file's header each time one opens, even to read, so it is
+// set once, here, on an empty database. One made before is converted by
+// FreeInStepsWhenThereIsRoom.
+func freeInStepsIfNew(db *sql.DB, path string) error {
+	if fi, err := os.Stat(path); err == nil && fi.Size() > 0 {
+		return nil
+	}
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "PRAGMA auto_vacuum = INCREMENTAL"); err != nil {
+		return err
+	}
+	// VACUUM writes the setting into the empty database's header, so it holds
+	// whichever connection makes the first table.
+	_, err = conn.ExecContext(ctx, "VACUUM")
+	return err
 }
 
 // OpenAndTellOfEachWrite is Open, and calls written each time a connection of
@@ -88,6 +122,11 @@ func OpenAndTellOfEachWrite(path string, s Settings, written func()) (db *sql.DB
 		forget()
 		return nil, nil, err
 	}
+	if err := freeInStepsIfNew(db, path); err != nil {
+		db.Close()
+		forget()
+		return nil, nil, err
+	}
 	return db, forget, nil
 }
 
@@ -102,9 +141,17 @@ var (
 	}
 )
 
-// DSN is the connection string Open uses.
+// WALLimitBytes is the most a database's write-ahead log is left holding on
+// disk once it has been checkpointed: a burst of writes grows the log, and
+// without a limit the file stays at its largest for as long as the database
+// is open, on a disk the Identity Agent's other stores share.
+const WALLimitBytes = 4 << 20
+
+// DSN is the connection string Open uses. A database Open makes frees the
+// pages of deleted rows in steps (freeInStepsIfNew); KeepSmall takes the steps.
 func DSN(path string, s Settings) string {
-	pragmas := []string{"busy_timeout(5000)", "journal_mode(WAL)", "synchronous(NORMAL)"}
+	pragmas := []string{"busy_timeout(5000)", "journal_mode(WAL)", "synchronous(NORMAL)",
+		fmt.Sprintf("journal_size_limit(%d)", WALLimitBytes)}
 	if s.ForeignKeys {
 		pragmas = append(pragmas, "foreign_keys(1)")
 	}

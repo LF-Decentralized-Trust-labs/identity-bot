@@ -328,10 +328,20 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		compaction = true
 	}
 
-	fullBundle, pointers, err := collector.Collect(opts)
-	if err != nil {
-		recordFailure(opts.Tiers, err, time.Since(start))
-		return nil, err
+	// An archive written to this device and going nowhere else is written a
+	// section at a time, and never held whole in memory
+	// (a_copy_is_written_a_section_at_a_time.go). One for a destination is
+	// still collected whole: a delta keeps only what changed, which is known
+	// only once everything has been read.
+	onDisk := standalone && destPath != ""
+	var fullBundle *PayloadBundle
+	var pointers []ExternalDataPointer
+	if !onDisk {
+		fullBundle, pointers, err = collector.Collect(opts)
+		if err != nil {
+			recordFailure(opts.Tiers, err, time.Since(start))
+			return nil, err
+		}
 	}
 
 	archiveBundle := fullBundle
@@ -413,7 +423,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		chainDigest = ""
 	}
 
-	result, err := collector.CreateArchive(opts, ExportRequest{
+	req := ExportRequest{
 		Mnemonic:             mnemonic,
 		BIP39Seed:            seedBytes,
 		Passphrase:           passphrase,
@@ -430,11 +440,24 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		// an archive — passing it per-export would mean shares existed only
 		// when somebody was watching.
 		Split: storedCfg.Split,
-	})
+	}
+	var result *ExportResult
+	if onDisk {
+		result, err = collector.createArchiveOnDisk(destPath, opts, req)
+	} else {
+		result, err = collector.CreateArchive(opts, req)
+	}
 	if err != nil {
 		recordFailure(opts.Tiers, err, time.Since(start))
 		return nil, err
 	}
+	// An archive written to a file and not put in place by the end of this
+	// run is removed, whatever ended it.
+	defer func() {
+		if result.onDisk != "" {
+			os.Remove(result.onDisk)
+		}
+	}()
 
 	// Opened before it counts. This runs BEFORE the archive is written or
 	// pushed anywhere, so a bad archive is never delivered to a destination
@@ -481,7 +504,11 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		}
 		// Whole or not there: a copy cut short must never stand at the name
 		// of a copy.
-		if err := writeAnArchiveWhole(destPath, result.Bytes); err != nil {
+		place := func() error { return writeAnArchiveWhole(destPath, result.Bytes) }
+		if onDisk {
+			place = func() error { return placeTheArchive(result, destPath) }
+		}
+		if err := place(); err != nil {
 			recordFailure(opts.Tiers, err, time.Since(start))
 			return nil, err
 		}

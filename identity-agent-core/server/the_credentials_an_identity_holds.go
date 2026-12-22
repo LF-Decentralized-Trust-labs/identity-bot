@@ -24,22 +24,50 @@ func (s *CoreServer) credentialsHeldBy(holder, schema, issuer string, usableOnly
 // credentialsOfAnyHeldBy is credentialsHeldBy for a credential that has more
 // than one schema version still honoured.
 func (s *CoreServer) credentialsOfAnyHeldBy(holder string, schemaSAIDs []string, issuer string, usableOnly bool) []store.CredentialRecord {
+	out, _ := s.credentialsOfAnyHeldByOrWhyNot(holder, schemaSAIDs, issuer, usableOnly)
+	return out
+}
+
+// credentialsOfAnyHeldByOrWhyNot is credentialsOfAnyHeldBy for a caller that
+// must tell "none are held" from "the credentials could not be read", because
+// it refuses on the second.
+func (s *CoreServer) credentialsOfAnyHeldByOrWhyNot(holder string, schemaSAIDs []string, issuer string, usableOnly bool) ([]store.CredentialRecord, error) {
+	if holder == "" {
+		return nil, nil
+	}
+	each, err := s.credentialsOfAnyHeldByEachOrWhyNot([]string{holder}, schemaSAIDs, issuer, usableOnly)
+	return each[holder], err
+}
+
+// credentialsOfAnyHeldByEachOrWhyNot is credentialsOfAnyHeldByOrWhyNot for
+// many holders from one read of the credential store, by holder. A holder with
+// none is absent. What lists many assets asks this, so the store is read once,
+// not once each: grants are issued again at each change, so that store only
+// grows. An error says the credentials could not be read, which none being
+// held is not.
+func (s *CoreServer) credentialsOfAnyHeldByEachOrWhyNot(holders []string, schemaSAIDs []string, issuer string, usableOnly bool) (map[string][]store.CredentialRecord, error) {
 	wanted := map[string]bool{}
 	for _, said := range schemaSAIDs {
 		if said != "" {
 			wanted[said] = true
 		}
 	}
-	if s.DataStore == nil || holder == "" || len(wanted) == 0 {
-		return nil
+	asked := map[string]bool{}
+	for _, h := range holders {
+		if h != "" {
+			asked[h] = true
+		}
+	}
+	if s.DataStore == nil || len(asked) == 0 || len(wanted) == 0 {
+		return nil, nil
 	}
 	creds, err := s.DataStore.GetCredentials()
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	var out []store.CredentialRecord
+	out := map[string][]store.CredentialRecord{}
 	for _, c := range creds {
-		if c.HolderAID != holder || !wanted[c.SchemaSAID] {
+		if !asked[c.HolderAID] || !wanted[c.SchemaSAID] {
 			continue
 		}
 		if issuer != "" && c.IssuerAID != issuer {
@@ -48,12 +76,14 @@ func (s *CoreServer) credentialsOfAnyHeldBy(holder string, schemaSAIDs []string,
 		if usableOnly && !isUsableStatus(c.Status) {
 			continue
 		}
-		out = append(out, c)
+		out[c.HolderAID] = append(out[c.HolderAID], c)
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		return issuedAt(out[i]).After(issuedAt(out[j]))
-	})
-	return out
+	for _, held := range out {
+		sort.SliceStable(held, func(i, j int) bool {
+			return issuedAt(held[i]).After(issuedAt(held[j]))
+		})
+	}
+	return out, nil
 }
 
 // grantsHeldBy is the grants this identity issued to one asset, newest first:
@@ -63,6 +93,14 @@ func (s *CoreServer) credentialsOfAnyHeldBy(holder string, schemaSAIDs []string,
 // capabilityGrantSchemaSAIDs, kept apart on purpose.
 func (s *CoreServer) grantsHeldBy(agentAID string, usableOnly bool) []store.CredentialRecord {
 	return s.credentialsOfAnyHeldBy(agentAID, grantSchemaSAIDsHeld, s.OwnerRootAID(), usableOnly)
+}
+
+// grantsHeldByEach is grantsHeldBy for many assets from one read of the
+// credential store, by holder identifier. Unlike grantsHeldBy it returns the
+// error when the store cannot be read, so a list of many assets can say it
+// does not know rather than show each as holding nothing.
+func (s *CoreServer) grantsHeldByEach(agentAIDs []string, usableOnly bool) (map[string][]store.CredentialRecord, error) {
+	return s.credentialsOfAnyHeldByEachOrWhyNot(agentAIDs, grantSchemaSAIDsHeld, s.OwnerRootAID(), usableOnly)
 }
 
 // issuedAt reads a credential's issue time in either format it has been

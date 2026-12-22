@@ -73,7 +73,7 @@ const recordIdentityFile = "record_identity.json"
 const capabilityRecordAnchoring = activitylog.CapabilityRecordAnchoring
 
 var (
-	anchorEvery = intFromEnv("RECORD_ANCHOR_EVERY", 20)
+	anchorEvery = settingOf(intFromEnv("RECORD_ANCHOR_EVERY", 20))
 )
 
 func intFromEnv(name string, def int) int {
@@ -245,10 +245,11 @@ func (s *CoreServer) approvedRecordIdentities(owner string) ([]string, error) {
 	return found, nil
 }
 
-// recordIndex is the record identity's place in the record pool: the first,
-// and the only one used.
+// recordIndex is the record identity's place: the one place of the record
+// pool, which the store never allocates from, so no other key is derived
+// there (store.ThePlaceOf).
 func recordIndex() (int, error) {
-	return store.PoolBase("record")
+	return store.ThePlaceOf("record")
 }
 
 // anchorStatement is what one anchoring fixes. Its digest is the seal. The
@@ -643,7 +644,7 @@ func sortConversations(cs []anchoredConversation) {
 
 // noteRecorded counts one recorded message, anchoring once enough have been.
 func (s *CoreServer) noteRecorded() {
-	if s.record.recorded.Add(1) >= int64(anchorEvery) {
+	if s.record.recorded.Add(1) >= int64(anchorEvery.get()) {
 		s.record.recorded.Store(0)
 		s.inBackground(func(context.Context) {
 			if _, err := s.anchorRecord(); err != nil {

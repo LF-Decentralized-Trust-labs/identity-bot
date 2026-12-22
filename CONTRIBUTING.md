@@ -55,8 +55,9 @@ for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows
 done
 CGO_ENABLED=0 GOOS=android GOARCH=arm64 go vet ./...
 
-# The tests, and the wire-protocol modules nested inside the core
-go test ./...
+# The tests, and the wire-protocol modules nested inside the core. The server
+# package can take longer than Go's default limit of 10 minutes
+go test -timeout 20m ./...
 for m in relayproto witnessproto; do (cd "$m" && go vet ./... && go test ./...); done
 
 # On a Mac only: the Secure Enclave code (cgo) and iOS against the iPhone SDK

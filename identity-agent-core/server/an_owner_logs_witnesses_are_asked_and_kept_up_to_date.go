@@ -2,12 +2,9 @@ package server
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"sort"
-
-	keri "github.com/grapeid/keri-go"
 
 	"identity-agent-core/drivers"
 	"identity-agent-core/store"
@@ -33,7 +30,13 @@ import (
 //     validly signed event at a place the kept log holds a different one, two
 //     events at one place are proven (ADR-075), and the owner identity is
 //     recorded as duplicitous there. A witness that is merely ahead proves no
-//     second event, so nothing is recorded.
+//     second event, so nothing is recorded. Where what the witnesses hand
+//     over is a recovery rotation that replaces events kept here, it is no
+//     duplicity (KERI lets the keys a log committed to supersede the
+//     interactions after its last establishment event): the owner identity
+//     is not marked duplicitous, the rotation is recorded and reported as
+//     every other key log's is, and this device does not extend the log
+//     again, whether or not its witnesses answer (aRecoveryStandsOver).
 //   - A witness that does not answer says nothing. The device's own kept copy
 //     is enough to anchor on, and the anchor is confirmed when the queue
 //     drains (decision 12, and "Witnesses cannot be reached" in its way out).
@@ -65,6 +68,11 @@ var errOwnerLogHeldOtherwise = errors.New("the owner identity's witnesses hold i
 // Silence is not a refusal, because the kept log is this device's own copy.
 func (w ownerLogWitnessesOf) continuesFromWhatTheyHold(owner string, kept *drivers.DriverKelResponse) error {
 	s := w.s
+	// A rotation of this owner identity that somebody else made, proven by
+	// a witness that holds it, stands whether or not a witness answers now.
+	if rotation, stands := s.aRecoveryStandsOver(owner); stands {
+		return errOwnerLogRotatedElsewhere(rotation)
+	}
 	designated, _, err := s.ownerLogWitnessing(owner)
 	if err != nil {
 		return fmt.Errorf("%w: %v", errOwnerLogCannotBeExtended, err)
@@ -169,65 +177,42 @@ func placeHeldOtherwise(kept []string, held map[string]witness.HeldTip) (at int,
 	return at, why
 }
 
+// errOwnerLogRotatedElsewhere is the refusal to extend an owner identity's log
+// that somebody else rotated: it is errOwnerLogHeldOtherwise, and names the
+// rotation.
+func errOwnerLogRotatedElsewhere(rotation string) error {
+	return fmt.Errorf("%w: a witness holds a rotation of it (%s) that this device did not make and that replaces events "+
+		"kept here, so somebody else holds its next keys, and this device does not extend its log",
+		errOwnerLogHeldOtherwise, rotation)
+}
+
 // ownerLogHeldOtherwise is the refusal for witnesses that hold owner's log
 // otherwise than it is kept, from place at down. Where a witness hands over a
-// validly signed event at a place the kept log holds another, and the one
-// rule for two events at one place (drivers.JudgeAtTakenPlace) finds them a
-// fork, the owner identity is recorded as duplicitous at that place. A witness
-// event that does not follow the kept log at its place left it earlier, so the
-// place before is asked about too, down to the first event after the founding.
-// Each witness is asked for each place with a time of its own, not what is
-// left of the time the tips were asked in.
+// validly signed event that is a fork of the kept log (forkHeldByWitnesses),
+// the owner identity is recorded as duplicitous at that place. Where it hands
+// over a recovery rotation that replaces events kept here, that is recorded
+// as a recovery (recordARecovery) and never as duplicity, and the log is not
+// extended while it stands.
 func (s *CoreServer) ownerLogHeldOtherwise(owner string, designated []string, at int, why string) error {
 	refused := fmt.Errorf("%w: %s, so this device does not extend this owner identity's log again, "+
 		"and a fresh owner identity takes its place (ADR-087 decision 10)", errOwnerLogHeldOtherwise, why)
-	events, err := s.DataStore.GetEvents(owner)
-	if err != nil {
+	fork, _, _ := s.forkHeldByWitnesses(forkWalk{ctx: context.Background()}, owner, designated, at)
+	if fork == nil {
 		return refused
 	}
-	signed, err := store.SignedLogOf(events)
-	if err != nil {
-		return refused
-	}
-	messages, err := drivers.StoredLogMessages(signed)
-	if err != nil {
-		return refused
-	}
-	verified, err := drivers.VerifiedLogOf(owner, messages)
-	if err != nil {
-		return refused
-	}
-	for place := min(at, len(messages)-1); place >= 1; place-- {
-		ours := verified.StateAt(uint64(place))
-		differs := false
-		for _, held := range s.WitnessService.EventsHeldAt(context.Background(), owner, place, designated) {
-			raw, err := base64.StdEncoding.DecodeString(held.RawBytesB64)
-			if err != nil {
-				continue
-			}
-			message, err := drivers.SignedMessageAsSent(raw, store.ControllerSignaturesOf(held.Signatures, held.CesrSignature))
-			if err != nil {
-				continue
-			}
-			ev, err := keri.ParseEvent(message)
-			if err != nil || ev.Identifier != owner || ev.SN != uint64(place) || (ours != nil && ours.Digest() == ev.SAID) {
-				continue
-			}
-			differs = true
-			if found, _ := drivers.JudgeAtTakenPlace(verified, messages, ev, message); found == drivers.TakenFork {
-				s.ownerLogHook(func(h *ownerLogHooks) func(string) { return h.beforeMark })(owner)
-				if err := s.DataStore.MarkMachineOwnerIdentityDuplicitous(owner, place); err != nil {
-					return err
-				}
-				return fmt.Errorf("%w: a witness holds a second validly signed event at sequence number %d of %s",
-					store.ErrOwnerIdentityDuplicitous, place, owner)
-			}
+	if fork.replaces {
+		if !s.recordARecovery(owner, fork) {
+			return refused
 		}
-		if !differs {
-			break
-		}
+		rotation, _ := s.aRecoveryStandsOver(owner)
+		return errOwnerLogRotatedElsewhere(rotation)
 	}
-	return refused
+	s.ownerLogHook(func(h *ownerLogHooks) func(string) { return h.beforeMark })(owner)
+	if err := s.DataStore.MarkMachineOwnerIdentityDuplicitous(owner, fork.place); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: a witness holds a second validly signed event at sequence number %d of %s",
+		store.ErrOwnerIdentityDuplicitous, fork.place, owner)
 }
 
 // ownerLogStanding is what an owner identity's witnesses make of its kept

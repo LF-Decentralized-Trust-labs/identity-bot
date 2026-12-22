@@ -37,6 +37,14 @@ import (
 func (s *CoreServer) handleGrantController(w http.ResponseWriter, r *http.Request) {
 	// Who asked, read before the body is: the owner's signed request, kept as
 	// it was signed, is the authority the grant names.
+	//
+	// A machine never reaches this handler: the gate refuses it here as
+	// owner-only (controllerOwnerOnly). That matters for more than who may
+	// grant. For a machine's request authorityOf holds grantsMu for reading
+	// until release, and grantController takes it for writing, which on the
+	// same goroutine would wait forever and stall every machine behind it.
+	// Anything that ever lets a machine's request reach here must release the
+	// hold first and have grantController check the grant again.
 	by, release, err := s.authorityOf(r)
 	if err != nil {
 		writeError(w, http.StatusForbidden, "who asked for this grant: "+err.Error(), "")

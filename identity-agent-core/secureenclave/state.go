@@ -29,6 +29,10 @@ type FreshnessAxis struct {
 	NextDueAt      string `json:"next_due_at,omitempty"`
 	CadenceHours   int    `json:"cadence_hours,omitempty"`
 	Message        string `json:"message,omitempty"`
+	// LastFailure is why the last attempt to attest failed, while no attempt
+	// has succeeded since. For the owner: it is kept out of Message, which a
+	// refusal carries to whoever asked for the sign-in.
+	LastFailure string `json:"last_failure,omitempty"`
 }
 
 // EnclaveGenuinenessAxis reports hardware-backed chain attestation.

@@ -9,7 +9,8 @@ import (
 
 // What the Identity Agent does on every tick, until it stops: anchor its record
 // where it anchors one, adopt what the device that holds the key has signed,
-// ask again for withdrawals still waiting, keep its witnesses up to date.
+// ask again for withdrawals still waiting, check again that the key log kept
+// here is level with its witnesses, keep its witnesses up to date.
 // Every Identity Agent runs this loop, whatever add-ons it includes.
 
 // keepAnchoring runs a tick every anchorTick until stop closes.
@@ -42,6 +43,9 @@ func (s *CoreServer) tick() {
 		log.Printf("[grants] %v", err)
 	}
 	s.askAgainForWithdrawals()
+	// After what the device signed, so that a removal it signed is taken up
+	// the ordinary way first.
+	s.keepTheLogLevel()
 	s.witnessOwnLog()
 	if _, err := s.forgetUncollectedResults(time.Now()); err != nil {
 		log.Printf("[login] forgetting uncollected sign-in results: %v", err)
@@ -51,7 +55,7 @@ func (s *CoreServer) tick() {
 var (
 	// anchorInterval is how far apart two ticks are, unless an add-on needs
 	// them closer.
-	anchorInterval = durationFromEnv("RECORD_ANCHOR_INTERVAL", 5*time.Minute)
+	anchorInterval = settingOf(durationFromEnv("RECORD_ANCHOR_INTERVAL", 5*time.Minute))
 )
 
 func durationFromEnv(name string, def time.Duration) time.Duration {
@@ -66,8 +70,8 @@ func durationFromEnv(name string, def time.Duration) time.Duration {
 // conversation takes to close, so a conversation's last entry is anchored
 // before it closes).
 func anchorTick() time.Duration {
-	if at := addonsTickAtMost(); at > 0 && at < anchorInterval {
+	if at := addonsTickAtMost(); at > 0 && at < anchorInterval.get() {
 		return at
 	}
-	return anchorInterval
+	return anchorInterval.get()
 }

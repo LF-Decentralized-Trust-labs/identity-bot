@@ -96,7 +96,7 @@ const refusedAsAHandOverCannotStartYet = "a_hand_over_cannot_start_yet"
 // until a handed-over organisation can rotate again through its owners'
 // devices. Only the tests of what a handed-over log does set it
 // (aHandOverMayStart).
-var handOversAreBuilt = false
+var handOversAreBuilt = settingOf(false)
 
 func (s *CoreServer) handleStartCeremony(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -142,7 +142,7 @@ func (s *CoreServer) handleStartCeremony(w http.ResponseWriter, r *http.Request)
 	// can rotate again through them (ADR-087 Amendment 6, "Limits"). The
 	// code that makes and reads a handed-over log stays: owners who sign
 	// outside these devices can still make one.
-	if req.HandOver && !handOversAreBuilt {
+	if req.HandOver && !handOversAreBuilt.get() {
 		jsonreply.Write(w, http.StatusConflict, ErrorResponse{Error: "A hand-over cannot be started yet",
 			Details: "after a hand-over the owners' devices can neither sign for the organisation nor name a new machine key, " +
 				"so the organisation could change nothing more through them; keep the machine's key and change the owners instead",
@@ -348,10 +348,7 @@ func (s *CoreServer) handleAbandonCeremony(w http.ResponseWriter, r *http.Reques
 // incoming owner's agent already knows how to walk that path, and a second
 // parallel invite format would be one more thing to keep in step.
 func (s *CoreServer) mintOwnerInvite(r *http.Request, name, orgAID, ceremonyID string) (token, url string, err error) {
-	publicURL := s.EndpointService.CurrentURL()
-	if publicURL == "" {
-		publicURL = s.getPublicURL(r)
-	}
+	publicURL := s.whereAnOwnersDeviceAnswers(r)
 	if orgAID == "" {
 		return "", "", fmt.Errorf("no organisation to invite an owner of")
 	}

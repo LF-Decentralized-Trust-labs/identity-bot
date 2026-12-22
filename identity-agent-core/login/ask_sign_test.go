@@ -39,3 +39,27 @@ func TestAskSignRoundTrip(t *testing.T) {
 		t.Fatal("tampered Ask verified — must fail")
 	}
 }
+
+// TestAnAskThatIsNotAnObjectIsNeitherSignedNorVerified: JSON null reads into a
+// map with no error, as no map at all. An Ask is an object, so null is refused
+// both ways, rather than signed as the body "null" that no Ask can carry a
+// signature in.
+func TestAnAskThatIsNotAnObjectIsNeitherSignedNorVerified(t *testing.T) {
+	seed := make([]byte, ed25519.SeedSize)
+	if _, err := rand.Read(seed); err != nil {
+		t.Fatal(err)
+	}
+	pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
+	for _, notAnObject := range []string{`null`, ` null `, `[]`, `"ask"`, `2`} {
+		if sig, err := SignAsk([]byte(notAnObject), seed); err == nil {
+			t.Errorf("SignAsk(%s) signed it (%s); it is not an Ask and must be refused", notAnObject, sig)
+		}
+		sig, _, err := signUTF8(notAnObject, seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, _ := VerifyAsk([]byte(notAnObject), sig, pub); ok {
+			t.Errorf("VerifyAsk(%s) accepted a signature over it; it is not an Ask", notAnObject)
+		}
+	}
+}

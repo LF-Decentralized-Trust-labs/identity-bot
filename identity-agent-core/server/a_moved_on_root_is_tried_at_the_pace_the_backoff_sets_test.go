@@ -24,9 +24,7 @@ func (c *aClock) add(d time.Duration) {
 
 func useClock(t *testing.T) *aClock {
 	c := &aClock{t: time.Now()}
-	old := witnessClock
-	witnessClock = c.now
-	t.Cleanup(func() { witnessClock = old })
+	setFor(t, witnessClock, c.now)
 	return c
 }
 

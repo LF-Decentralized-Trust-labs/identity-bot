@@ -1,8 +1,6 @@
 package server
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,7 +8,6 @@ import (
 
 	"identity-agent-core/asset"
 	"identity-agent-core/enrolsecret"
-	"identity-agent-core/login"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -49,10 +46,7 @@ func (s *CoreServer) handleCreateEmployeeInvite(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	publicURL := s.EndpointService.CurrentURL()
-	if publicURL == "" {
-		publicURL = s.getPublicURL(r)
-	}
+	publicURL := s.whereAnOwnersDeviceAnswers(r)
 
 	// Resolve the target portal (asset) → its SiteAID + OOBI.
 	siteAID, siteOOBI := "", ""
@@ -72,6 +66,11 @@ func (s *CoreServer) handleCreateEmployeeInvite(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	orgName := ""
+	if prof, _ := s.DataStore.GetProfile(); prof != nil {
+		orgName = prof.FullName
+	}
+
 	inv := asset.EmployeeInvite{
 		Token:    genInviteToken(),
 		Role:     body.Role,
@@ -81,57 +80,31 @@ func (s *CoreServer) handleCreateEmployeeInvite(w http.ResponseWriter, r *http.R
 		SiteAID:  siteAID,
 		SiteOOBI: siteOOBI,
 	}
-	if err := s.assetHandler.Store.CreateEmployeeInvite(inv); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	// Org identity for the Ask payload (a known public entity — no unlinkability need).
-	orgAID, orgOOBI, orgName := "", "", ""
-	if id, _ := s.DataStore.GetIdentity(); id != nil {
-		orgAID = id.AID
-		orgOOBI = fmt.Sprintf("%s/public/oobi/%s", publicURL, id.AID)
-	}
-	if prof, _ := s.DataStore.GetProfile(); prof != nil {
-		orgName = prof.FullName
-	}
-
-	// Sign the Ask with a minted pairwise (base-layer signature the accepter verifies).
-	pwAID, pwOOBI, seed, err := s.mintPairwise("addemployee")
+	// The organisation signs its own invite, with the key in force in its key
+	// log (an_invite_is_signed_by_the_organisation_it_names.go), before the
+	// invite is kept: one that cannot be signed is not made.
+	ask, err := s.SignEmploymentInvite(publicURL, EmploymentInvite{OrgName: orgName,
+		SiteAID: siteAID, SiteOOBI: siteOOBI, Role: body.Role, InviteToken: inv.Token})
 	if err != nil {
 		if refuseIfRootSeedRefused(w, err) {
 			return
 		}
-		http.Error(w, "mint signer: "+err.Error(), http.StatusInternalServerError)
+		status := http.StatusInternalServerError
+		if errors.Is(err, ErrThisOrganisationSignsNoInvite) {
+			status = http.StatusConflict
+		}
+		http.Error(w, err.Error(), status)
 		return
 	}
-	_ = pwAID
-	ask, _ := json.Marshal(map[string]interface{}{
-		"v":            "ASK1",
-		"t":            3,
-		"org_name":     orgName,
-		"org_aid":      orgAID,
-		"org_oobi":     orgOOBI,
-		"site_aid":     siteAID,
-		"site_oobi":    siteOOBI,
-		"role":         body.Role,
-		"invite_token": inv.Token,
-		"signer_oobi":  pwOOBI,
-	})
-	sig, serr := login.SignAsk(ask, seed)
-	if serr != nil {
-		http.Error(w, "sign ask: "+serr.Error(), http.StatusInternalServerError)
+	if err := s.assetHandler.Store.CreateEmployeeInvite(inv); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if signed, ierr := injectSig(ask, sig); ierr == nil {
-		ask = signed
+	askToken, err := keepAMintedAsk(ask)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
-	tb := make([]byte, 16)
-	_, _ = rand.Read(tb)
-	askToken := hex.EncodeToString(tb)
-	mintedAsks.Lock()
-	mintedAsks.m[askToken] = ask
-	mintedAsks.Unlock()
 
 	writeJSON(w, map[string]interface{}{
 		"invite": inv,

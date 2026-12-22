@@ -119,8 +119,16 @@ type IdentityState struct {
 	// Amendment 6, rule 10), or empty. While it is set nothing here signs as
 	// the identity. Unlike HandedOver it is cleared, once the witnessed log
 	// lists a key of this machine's again. Only SetNoLongerListed writes it:
-	// SaveIdentity leaves it as it is.
+	// SaveIdentity leaves it as it is, except that a record handed over
+	// carries none, and SetNoLongerListed does not mark one.
 	NoLongerListed string `json:"no_longer_listed,omitempty"`
+	// RotatedElsewhere is the digest of the newest establishment event this
+	// device took up from the identity's witnesses after somebody else
+	// rotated its key log (ADR-016). While the kept log's newest establishment
+	// event is that one, or the kept log does not hold it yet, the device
+	// signs nothing as the identity. Only SetRotatedElsewhere writes it; a
+	// save of the record leaves it as it is.
+	RotatedElsewhere string `json:"rotated_elsewhere,omitempty"`
 
 	// FoundingSalt is the salt every key of an identity founded by an
 	// exchange is derived through (ADR-087 Amendment 1 item 4), or empty for
@@ -544,6 +552,11 @@ type ContactKELRecord struct {
 	Witnessed bool `json:"witnessed"`
 }
 
+// ErrHandedOverIsNotMarked refuses to mark an identity handed to its owners
+// as no longer listing this machine's key: the hand-over is for good, and
+// says more than the mark.
+var ErrHandedOverIsNotMarked = errors.New("the identity's keys were handed to its owners, so it is not marked as no longer listing this machine")
+
 // ErrLogDoesNotExtend is returned by SaveContactKEL when the record offered would
 // replace a verified log with something that is not that log carried further.
 var ErrLogDoesNotExtend = errors.New("the log offered does not carry on from the verified log already held for this identifier")
@@ -873,8 +886,13 @@ type Store interface {
 	SaveIdentity(state IdentityState) error
 	// SetNoLongerListed records said, the digest of the witnessed
 	// establishment event that lists none of this machine's keys, on the
-	// identity aid; an empty said clears it.
+	// identity aid; an empty said clears it. An identity handed over is not
+	// marked: ErrHandedOverIsNotMarked.
 	SetNoLongerListed(aid, said string) error
+	// SetRotatedElsewhere records said, the digest of the newest
+	// establishment event taken up from the identity's witnesses after
+	// somebody else rotated its key log, on the identity aid.
+	SetRotatedElsewhere(aid, said string) error
 	// RecordFirstIdentity writes the first identity record, behind proof that
 	// this device's root seed makes the identity's key
 	// (the_first_identity_record_needs_proof.go). What the record says of the
@@ -903,7 +921,7 @@ type Store interface {
 	SetNotificationStatus(id, status string) error
 	GetEndpointRecords(cid string) ([]EndpointRecord, error)
 	// AllocateNextRelationshipIndex returns a strictly increasing, never-reused index
-	// for the given namespace ("contacts" or "login"). It is a persisted high-water mark
+	// for the given pool, starting at the pool's own base (PoolBase). It is a persisted high-water mark
 	// that survives row deletions (unlike MAX over live rows).
 	AllocateNextRelationshipIndex(namespace string) (int, error)
 	GetContactKEL(aid string) (*ContactKELRecord, error)
@@ -1045,15 +1063,13 @@ func NewFileStore(dir string) (*FileStore, error) {
 }
 
 func (s *FileStore) loadCounters() error {
+	// Only what was stored is loaded. A pool's first index comes from PoolBase
+	// when it is allocated, so this store and the SQLite one start each pool
+	// in the same place from one definition.
 	path := filepath.Join(s.dir, "counters.json")
 	b, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		// Same ranges as the SQLite store, and for the same reason: pools that
-		// share a range hand out the same derived key to unrelated
-		// relationships. See AllocateNextRelationshipIndex there.
-		s.counters = map[string]int{"contacts": 1, "login": 1000001, "machines": 2000001,
-			"delegated-identity": 3000001, "invocation-log": 4000001,
-			"messaging-keys": 5000001, "witnessing": 6000001}
+		s.counters = map[string]int{}
 		return nil
 	}
 	if err != nil {
@@ -1064,15 +1080,6 @@ func (s *FileStore) loadCounters() error {
 	}
 	if s.counters == nil {
 		s.counters = map[string]int{}
-	}
-	if _, ok := s.counters["contacts"]; !ok {
-		s.counters["contacts"] = 1
-	}
-	if _, ok := s.counters["login"]; !ok {
-		s.counters["login"] = 1000001
-	}
-	if _, ok := s.counters["machines"]; !ok {
-		s.counters["machines"] = 2000001
 	}
 	return nil
 }
@@ -1266,8 +1273,12 @@ func (s *FileStore) SaveIdentity(state IdentityState) error {
 		return fmt.Errorf("%w: it holds %s, not %s", ErrIdentifierMayNotChange, held.AID, state.AID)
 	}
 	// As the SQLite store does, a save leaves the mark SetNoLongerListed
-	// keeps as it is.
+	// keeps as it is, except on a record handed over, which carries none.
 	state.NoLongerListed = held.NoLongerListed
+	state.RotatedElsewhere = held.RotatedElsewhere
+	if state.HandedOver {
+		state.NoLongerListed = ""
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.writeJSON(filepath.Join(s.dir, "identity.json"), state)
@@ -1282,7 +1293,25 @@ func (s *FileStore) SetNoLongerListed(aid, said string) error {
 	if held == nil || held.AID != aid {
 		return ErrNoIdentityToUpdate
 	}
+	if said != "" && held.HandedOver {
+		return ErrHandedOverIsNotMarked
+	}
 	held.NoLongerListed = said
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.writeJSON(filepath.Join(s.dir, "identity.json"), *held)
+}
+
+// SetRotatedElsewhere records the mark on the identity held.
+func (s *FileStore) SetRotatedElsewhere(aid, said string) error {
+	held, err := s.GetIdentity()
+	if err != nil {
+		return err
+	}
+	if held == nil || held.AID != aid {
+		return ErrNoIdentityToUpdate
+	}
+	held.RotatedElsewhere = said
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.writeJSON(filepath.Join(s.dir, "identity.json"), *held)
@@ -1482,9 +1511,19 @@ func (s *FileStore) AllocateNextRelationshipIndex(namespace string) (int, error)
 	if s.counters == nil {
 		s.counters = map[string]int{}
 	}
+	// Each pool starts at its own base (PoolBase), as in the SQLite store,
+	// because every pairwise key is derived from one root seed and an index:
+	// two pools allocating from the same range hand out the same key for
+	// unrelated purposes. A counter stored below its base, written when this
+	// store started pools at 1, moves up to the base rather than carrying on
+	// in another pool's range. An index this pool already handed out is never
+	// handed out again: the counter only ever rises.
 	idx := s.counters[namespace]
-	if idx == 0 {
+	if idx < base {
 		idx = base
+	}
+	if err := withinItsRange(namespace, idx); err != nil {
+		return 0, err
 	}
 	s.counters[namespace] = idx + 1
 	if err := s.saveCountersLocked(); err != nil {

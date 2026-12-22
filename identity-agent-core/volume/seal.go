@@ -152,7 +152,10 @@ func seal(args []string) error {
 	if fresh {
 		// The filesystem is made on the mapping this boot opened, from the
 		// header this boot formatted and then checked.
-		if out, err := exec.Command("mkfs.ext4", "-q", "/dev/mapper/"+name).CombinedOutput(); err != nil {
+		// 4 KiB blocks, never left to mke2fs's size classes: below 512 MiB
+		// it picks 1 KiB blocks, and a filesystem with 1 KiB blocks grows
+		// online only to about 32 GiB (grow.go, onlineLimitBlocks).
+		if out, err := exec.Command("mkfs.ext4", "-q", "-b", "4096", "/dev/mapper/"+name).CombinedOutput(); err != nil {
 			return fmt.Errorf("could not put a filesystem on the encrypted volume: %w (%s)",
 				err, strings.TrimSpace(string(out)))
 		}

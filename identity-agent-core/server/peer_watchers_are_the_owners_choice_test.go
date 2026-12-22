@@ -22,7 +22,7 @@ func TestOnlyContactsTheOwnerChoseAreAskedAboutAnIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ds.Close() })
-	s.DataStore = ds
+	replaceStore(t, s, ds)
 	s.WitnessService = witness.NewService(witness.NewSQLiteStore(ds.DB()), ds, nil, witness.BackendDesktop)
 	for _, aid := range []string{"EOne", "ETwo", "EThree"} {
 		if err := s.DataStore.SaveContact(store.ContactRecord{

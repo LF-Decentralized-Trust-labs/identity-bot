@@ -14,6 +14,8 @@ import (
 	"identity-agent-core/endpointrecord"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
+
+	keri "github.com/grapeid/keri-go"
 )
 
 // Recognising a request from a machine this identity authorised.
@@ -120,9 +122,10 @@ func (s *CoreServer) controllerActsForTheOwner(
 	w http.ResponseWriter, r *http.Request, pattern string, next http.Handler,
 ) bool {
 	grant, _, err := s.theControllerBehindIf(r, func(grant ControllerGrant, vouched authprovider.Result) error {
-		// Before the body is read: whether this machine may use this route at
-		// all depends on the route and the headers, never on the body, so a
-		// route it may not use costs the agent no read.
+		// Asked once the signature has verified and the grant is shown to
+		// stand, and before a declared body is read: whether this machine may
+		// use this route depends on the route and the headers, never on the
+		// body, so a route it may not use costs no read of a body it declared.
 		authenticated := howSureWeAreItIsThem(vouched, time.Now().UTC())
 		if ok, why := mayThisControllerDoThis(
 			r.Method, pattern, grant.ControllerAID, authenticated); !ok {
@@ -166,8 +169,10 @@ func (s *CoreServer) controllerActsForTheOwner(
 	return true
 }
 
-// aControllerRefusedHere is the refusal for a machine whose grant stands but
-// which may not do this action, raised before the body is read.
+// aControllerRefusedHere is the refusal for a machine that proved it is that
+// machine and whose grant stands, but which may not do this action. It is
+// raised only after the signature verified, so saying the machine may act for
+// the owner is always true here.
 type aControllerRefusedHere struct{ code, message string }
 
 func (e aControllerRefusedHere) Error() string { return e.message }
@@ -190,10 +195,18 @@ func (s *CoreServer) theControllerBehind(r *http.Request) (ControllerGrant, auth
 	return s.theControllerBehindIf(r, nil)
 }
 
-// theControllerBehindIf is theControllerBehind with a check run once the grant
-// is known to stand and before the body is read. An error from it refuses the
-// request as it stands, so a request that is refused for what it asks for is
-// never made to cost a read of what it carries. Nil checks nothing.
+// theControllerBehindIf is theControllerBehind with a check run once the
+// signature has verified and the grant is shown to stand, and before a body
+// the request declared (X-IA-Body-Digest) is read. An error from it refuses the
+// request as it stands. Nil checks nothing.
+//
+// UNTIL THE SIGNATURE VERIFIES, A MACHINE ON THE LIST IS ANSWERED EXACTLY AS
+// ONE THAT IS NOT. Every refusal before that point is either one that depends
+// only on the request itself (its headers, the size of its body), given the
+// same way whoever it names, or the one refusal an unproven caller always gets
+// (theRefusalForAnUnprovenMachine). Nothing that depends on the grant, on the
+// route the machine may use, or on where the request was signed for is said
+// until the caller has shown it holds the machine's key.
 func (s *CoreServer) theControllerBehindIf(
 	r *http.Request, beforeTheBody func(ControllerGrant, authprovider.Result) error,
 ) (ControllerGrant, authprovider.Result, error) {
@@ -220,15 +233,15 @@ func (s *CoreServer) theControllerBehindIf(
 			"this request was signed outside the %s window", signedRequestWindow)
 	}
 
-	// The grant decides whether this machine is anybody, and is checked before
-	// the signature only to fail fast.
+	// The grant decides whether this machine is anybody, and is looked up
+	// first only because its key is what the signature is checked against.
 	//
 	// Admitting still requires the signature to verify against the key the GRANT
 	// records, below — reaching this point proves nothing. What the refusal is
-	// allowed to SAY, though, does depend on proof, and that is settled
-	// separately: an unproven caller gets the same sentence it always got, and
-	// only a caller that demonstrates it holds this machine's key learns which
-	// of the reasons applies.
+	// allowed to SAY depends on proof too: an unproven caller gets the same
+	// answer whether or not the machine it names is on the list, and only a
+	// caller that demonstrates it holds this machine's key learns which of the
+	// reasons applies.
 	grant, live, err := s.controllers().Live(aid, now)
 	if err != nil {
 		return none, unmeasured, fmt.Errorf(
@@ -241,33 +254,34 @@ func (s *CoreServer) theControllerBehindIf(
 		return none, unmeasured, s.whyThisMachineWasNotAdmitted(r, aid, sig, stamp, now)
 	}
 
+	// Built the same way, and refused for the same reasons, as for a machine
+	// not on the list (thisRequestWasSignedBy). A request signed for another
+	// Identity Agent or address still yields the string it signed, and is told
+	// so only once that signature verifies, below.
+	signed, asserted, err := s.theStringThisMachineSigned(r, aid, stamp, now)
+	var elsewhere signedForSomewhereElse
+	if err != nil && !errors.As(err, &elsewhere) {
+		return none, unmeasured, err
+	}
+
 	// The key is NOT decoded here any more. A machine's key is P-256 where an
 	// identity's is Ed25519, and the published form says which -- so the form is
 	// carried to the verifier, which asks once, rather than being flattened to
 	// raw bytes that no longer say what they are.
+	//
+	// A signature that does not verify, or cannot be checked, gets the refusal
+	// a machine that is not on the list gets. That is also what a tampered
+	// authentication level lands on, since the level is inside the signed
+	// string.
 	if grant.PublicKey == "" {
-		return none, unmeasured, fmt.Errorf("no key is recorded for this machine")
+		return none, unmeasured, theRefusalForAnUnprovenMachine()
 	}
-
-	if beforeTheBody != nil {
-		if err := beforeTheBody(grant, s.theAuthenticationSomebodyVouchedFor(r, aid, now)); err != nil {
-			return none, unmeasured, err
-		}
+	ok, verr := iacrypto.VerifyMachineSignature(grant.PublicKey, sig, []byte(signed))
+	if verr != nil || !ok {
+		return none, unmeasured, theRefusalForAnUnprovenMachine()
 	}
-
-	signed, asserted, err := s.theStringThisMachineSigned(r, aid, stamp, now)
-	if err != nil {
-		return none, unmeasured, err
-	}
-	ok, err := iacrypto.VerifyMachineSignature(grant.PublicKey, sig, []byte(signed))
-	if err != nil {
-		return none, unmeasured, fmt.Errorf("signature: %w", err)
-	}
-	if !ok {
-		// Also what a tampered authentication level lands on, since the level is
-		// inside the signed string.
-		return none, unmeasured, fmt.Errorf(
-			"this request was not signed by the machine it claims to be from")
+	if elsewhere.err != nil {
+		return none, unmeasured, elsewhere
 	}
 
 	// Verified, so spent NOW -- before any of the body is read, for the reasons
@@ -278,6 +292,44 @@ func (s *CoreServer) theControllerBehindIf(
 	// one by presenting it first.
 	if rememberSignature(sig, now) {
 		return none, unmeasured, fmt.Errorf("this signed request has already been used")
+	}
+
+	// Proved to be this machine, so now held to the key log as the identity's
+	// witnesses hold it. After the signature so that only the machine itself
+	// learns why, and so nobody unproven makes this Identity Agent ask its
+	// witnesses anything. Bringing the log level can remove this very machine,
+	// so its grant is read again and is the one carried forward.
+	if err := s.theLogKeptHereIsLevel(); err != nil {
+		return none, unmeasured, err
+	}
+	grant, live, err = s.controllers().Live(aid, now)
+	if err != nil {
+		return none, unmeasured, fmt.Errorf(
+			"which machines may act for this identity could not be read, so none were admitted: %w", err)
+	}
+	if !live {
+		return none, unmeasured, s.whyThisMachineWasNotAdmitted(r, aid, sig, stamp, now)
+	}
+
+	// A row in the file is not enough on its own: what the identity signed
+	// for this machine has to stand too. Refused here, before any route runs,
+	// so that no route has to remember to ask, and only after the signature
+	// verifies, so that nobody but the machine can make this Identity Agent
+	// read its credentials, and the reason is told only to the machine. Only
+	// what positively shows the grant no longer stands refuses; see
+	// theGrantDoesNotStand.
+	if why := s.theGrantDoesNotStand(grant); why != nil {
+		return none, unmeasured, fmt.Errorf("this machine is no longer authorised to act for this identity: %s. "+
+			"Ask the owner to authorise it again from the machine holding the identity", why)
+	}
+
+	// Signed by the machine, and its grant stands: only now is it told whether
+	// it may use this route, and that refusal still comes before a declared
+	// body is read.
+	if beforeTheBody != nil {
+		if err := beforeTheBody(grant, asserted); err != nil {
+			return none, unmeasured, err
+		}
 	}
 
 	// Signed by the machine, so a declared body is read now and must be the one
@@ -332,13 +384,25 @@ func (s *CoreServer) theStringThisMachineSigned(
 		}
 		digest = iacrypto.Blake3QB64Must(body)
 	}
+	// Named elsewhere is not a reason to stop building: the string is built
+	// from what the request names, so the caller can check the signature over
+	// it before saying where it was signed for.
+	var elsewhere error
 	target, err := s.theIdentityAgentItNames(r)
 	if err != nil {
-		return "", authprovider.Result{}, err
+		if !errors.As(err, new(signedForSomewhereElse)) {
+			return "", authprovider.Result{}, err
+		}
+		elsewhere = err
 	}
 	origin, err := s.theOriginItNames(r)
 	if err != nil {
-		return "", authprovider.Result{}, err
+		if !errors.As(err, new(signedForSomewhereElse)) {
+			return "", authprovider.Result{}, err
+		}
+		if elsewhere == nil {
+			elsewhere = err
+		}
 	}
 
 	asserted := s.theAuthenticationSomebodyVouchedFor(r, aid, now)
@@ -349,8 +413,23 @@ func (s *CoreServer) theStringThisMachineSigned(
 		signedAs.Level = authprovider.Level(strings.TrimSpace(r.Header.Get(headerControllerAuthLevel)))
 	}
 	return canonicalControllerRequestOver(
-		aid, target, origin, r.Method, r.URL.Path, stamp, signedAs, digest), asserted, nil
+		aid, target, origin, r.Method, r.URL.Path, stamp, signedAs, digest), asserted, elsewhere
 }
+
+// signedForSomewhereElse is a request signed for another Identity Agent, or for
+// an address that is not one of this Identity Agent's own.
+//
+// Its own type because it is the one refusal in building the signed string that
+// says something about this Identity Agent (its identifier, its addresses,
+// whether it insists on an origin) rather than about the request: it is told
+// only to a machine on the list whose signature over the string it named
+// verifies against the key its grant records, and every other caller gets the
+// refusal for an unproven machine. A machine not on the list is never told,
+// because anybody can mint an identifier and sign for it.
+type signedForSomewhereElse struct{ err error }
+
+func (e signedForSomewhereElse) Error() string { return e.err.Error() }
+func (e signedForSomewhereElse) Unwrap() error { return e.err }
 
 // theBodyAMachineSigned reads the body of a request whose signature has
 // verified and which declared its digest (X-IA-Body-Digest), bounded by the
@@ -395,10 +474,10 @@ func (s *CoreServer) theIdentityAgentItNames(r *http.Request) (string, error) {
 	case named == "" && r.Method == http.MethodGet && r.URL.Path == controllerLearnsWhoItActsFor:
 		return "", nil
 	case named == "":
-		return "", fmt.Errorf(
-			"a signed request must name the Identity Agent it is for in %s", headerControllerFor)
+		return "", signedForSomewhereElse{fmt.Errorf(
+			"a signed request must name the Identity Agent it is for in %s", headerControllerFor)}
 	default:
-		return "", fmt.Errorf("this request was signed for a different Identity Agent")
+		return named, signedForSomewhereElse{fmt.Errorf("this request was signed for a different Identity Agent")}
 	}
 }
 
@@ -441,7 +520,8 @@ func (s *CoreServer) theOriginItNames(r *http.Request) (string, error) {
 	values := r.Header.Values(headerControllerOrigin)
 	if len(values) == 0 {
 		if requireControllerOrigin() {
-			return "", fmt.Errorf("a signed request must name the origin it is for in %s", headerControllerOrigin)
+			return "", signedForSomewhereElse{fmt.Errorf(
+				"a signed request must name the origin it is for in %s", headerControllerOrigin)}
 		}
 		return "", nil
 	}
@@ -456,7 +536,8 @@ func (s *CoreServer) theOriginItNames(r *http.Request) (string, error) {
 		return "", fmt.Errorf("%s: %w", headerControllerOrigin, err)
 	}
 	if !s.isOneOfThisAgentsOrigins(origin) {
-		return "", fmt.Errorf("this request was signed for %s, which is not an address of this Identity Agent", origin)
+		return origin, signedForSomewhereElse{fmt.Errorf(
+			"this request was signed for %s, which is not an address of this Identity Agent", origin)}
 	}
 	return origin, nil
 }
@@ -767,4 +848,88 @@ func madeByController(r *http.Request) string {
 		return g.ControllerAID
 	}
 	return ""
+}
+
+// theGrantDoesNotStand says why a machine's grant no longer stands, or nil when
+// nothing shows that it does not. It is what the gate holds every request a
+// machine signs to, on every route.
+//
+// Only positive evidence refuses: the credential gone from the record, marked
+// withdrawn, or ending revoked in the transaction log kept for it; a row that
+// no longer says what its credential grants; a grant that waited for the
+// device holding the key and was refused there or expired; a machine once
+// granted whose row no longer names its credential. Each of those is a fact
+// read from this Identity Agent's own store.
+//
+// What it does not do is the full check that a grant can be shown to stand
+// (grantStillStands), which also validates the issuer's key log, because that
+// is too costly for every request. A grant issued before transaction logs were
+// kept cannot be shown to stand and is not refused for it here: the machine
+// may still use the routes that issue nothing, and is told so
+// (your_grant_stands). Everything that authorises or speaks for somebody is
+// held to the full check (theStandingGrantOf).
+func (s *CoreServer) theGrantDoesNotStand(g ControllerGrant) error {
+	if g.CredentialSAID != "" {
+		if err := s.grantIsNotWithdrawn(g.CredentialSAID); err != nil {
+			return err
+		}
+		return s.rowIsItsGrant(g)
+	}
+	if g.CredentialPending {
+		switch s.waitingStateOf(g.ControllerAID) {
+		case SigningStatusRefused:
+			return fmt.Errorf("this machine's grant was refused on the device that holds the identity's key")
+		case SigningStatusExpired:
+			return fmt.Errorf("this machine's grant was not signed in time on the device that holds the identity's key, and expired")
+		case SigningStatusPending:
+			return nil
+		}
+	}
+	once, err := s.grantsOnceIssuedTo(g.ControllerAID)
+	if err != nil {
+		return fmt.Errorf("whether this machine was ever granted could not be read, so it was not admitted: %w", err)
+	}
+	if len(once) == 0 {
+		return nil
+	}
+	// A machine whose grant waited, where nothing waits any more and the
+	// newest grant it was issued is not in force: what the device signed was
+	// taken up here not in force (the machine was changed meanwhile, say),
+	// and is withdrawn. It is told that, which is what happened, and not that
+	// its record lost its grant.
+	if g.CredentialPending && once[0].Status != "issued" {
+		return fmt.Errorf("the grant this machine was last issued is not in force here, and is withdrawn")
+	}
+	return fmt.Errorf("this machine was granted before, and its record no longer names its grant")
+}
+
+// grantIsNotWithdrawn refuses a Controller Grant credential this Identity Agent
+// holds evidence against: not on record, not in force by its record, or ending
+// revoked in the transaction log kept for it. A log that is not kept, or does
+// not read, is no evidence either way here (theGrantDoesNotStand).
+func (s *CoreServer) grantIsNotWithdrawn(said string) error {
+	if s.DataStore == nil {
+		return fmt.Errorf("this machine's grant is not on record")
+	}
+	rec, err := s.DataStore.GetCredential(said)
+	if err != nil {
+		return fmt.Errorf("this machine's grant could not be read, so it was not admitted: %w", err)
+	}
+	if rec == nil {
+		return fmt.Errorf("this machine's grant is not on record")
+	}
+	if rec.Status == credentialStatusDiscarded {
+		return fmt.Errorf("this machine's grant was set aside with key log events that were never signed")
+	}
+	if rec.Status != "issued" {
+		return fmt.Errorf("this machine's grant has been withdrawn")
+	}
+	events, err := s.DataStore.GetCredentialTEL(rec.RegistrySAID, said)
+	if err != nil || len(events) == 0 {
+		return nil
+	}
+	if status, err := statusOfTheKeptLog(said, events); err == nil && status == keri.StatusRevoked {
+		return fmt.Errorf("this machine's grant has been withdrawn in the registry")
+	}
+	return nil
 }

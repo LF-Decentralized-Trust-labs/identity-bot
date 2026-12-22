@@ -26,6 +26,10 @@ func ownerVouchesFor(c store.ContactRecord) bool {
 	return true
 }
 
+// OwnerVouchesFor is whether the owner added this contact or accepted it: only
+// then does its name say anything the owner has seen and agreed to.
+func OwnerVouchesFor(c store.ContactRecord) bool { return ownerVouchesFor(c) }
+
 // ownerRecorded is whether this contact was not created by an inbound stranger:
 // it is false for a contact that arrived as a contact request and for one still
 // pending_inbound, and true for every other contact, including one created by an

@@ -156,6 +156,23 @@ func RequestDigest(credential []byte) (string, error) {
 // reporting it checked.
 var ErrNoRequest = errors.New("the credential carries no authorising request")
 
+// ErrNotAsked marks a credential refused because what it gives is not what
+// its request asked for, or more than whoever asked could give: the request
+// was read, was signed, its signer's credentials stood, and the body, where it
+// was given, is the one signed, and the credential does not match it. A grant being issued
+// that cannot itself be read is a fault of its issuer and is not marked. errors.Is
+// tells this from a credential or request that could not be read or verified,
+// so a caller issuing on a request can answer that the request cannot be
+// granted as made, with the reason, rather than that something failed.
+var ErrNotAsked = errors.New("the credential gives other than its request asked")
+
+// notAsked is a refusal of what a credential gives, which reads as its reason
+// and is also ErrNotAsked.
+type notAsked struct{ err error }
+
+func (e notAsked) Error() string   { return e.err.Error() }
+func (e notAsked) Unwrap() []error { return []error{e.err, ErrNotAsked} }
+
 type request struct {
 	Kind      string                     `json:"kind"`
 	Signer    string                     `json:"signer"`
@@ -178,12 +195,16 @@ type acdc struct {
 //     that string carries the digest of the body kept;
 //   - a machine's request is signed by the key its Controller Grant names, the
 //     grant is the one the credential's edge names, and its holder is the
-//     signer; an owner-signed request is signed by the identity's own key;
+//     signer; an owner-signed request, or an owner's consent to one, is
+//     signed by the identity's own key;
 //   - what was asked for is what was issued: the same capabilities and
 //     limits, the same AI agent or the same waiting machine;
 //   - the request was made while the grant was in force, before the
 //     credential was issued, and the grant had not been revoked by then.
 func Check(in Input) error {
+	// refused is a refusal of what the credential gives (ErrNotAsked), held
+	// until every other check has passed.
+	var refused error
 	// The credential is the one issued: its identifier is the digest of what
 	// it says, so nothing in it, the request included, was changed since.
 	verified, err := keri.VerifyCredential(in.Credential)
@@ -250,7 +271,10 @@ func Check(in Input) error {
 			return err
 		}
 		if err := checkCreator(in, cred, rests, req, br, issuedAt); err != nil {
-			return err
+			if !errors.Is(err, ErrNotAsked) {
+				return err
+			}
+			refused = err
 		}
 	case "owner":
 		lines := strings.Split(req.Signed, "\n")
@@ -264,6 +288,22 @@ func Check(in Input) error {
 		case len(lines) == 5 && lines[0] == "IA-REQ-V1":
 			// The first form, kept so a credential issued before owner
 			// requests named their Identity Agent still checks.
+		case len(lines) == 7 && lines[0] == "IA-CONSENT-V1":
+			// The owner's consent, given on their own device, to a request
+			// somebody acting for them asked for and the issuer then ran
+			// (ADR-094). It names the Identity Agent it was for, which must
+			// be the issuer, then the request's lines as the second form has
+			// them. The seventh line is the digest of the Ask the owner was
+			// shown: it is recorded, not checked here, because the Ask is not
+			// part of the credential and cannot be rebuilt from it. That the
+			// owner saw that Ask is the issuer's record, not this check's.
+			if lines[1] != cred.Issuer {
+				return fmt.Errorf("the consent was signed for %s, not for the issuer %s", lines[1], cred.Issuer)
+			}
+			if lines[6] == "" {
+				return fmt.Errorf("the consent names no Ask")
+			}
+			lines = append(lines[:1], lines[2:6]...)
 		default:
 			return fmt.Errorf("the signed string is not an owner's request")
 		}
@@ -289,9 +329,21 @@ func Check(in Input) error {
 		return fmt.Errorf("the request was made long before the credential was issued")
 	}
 	if err := checkAskedFor(cred, req.Kind, method, path, req.Asked, in.Asset); err != nil {
-		return err
+		var bad grantUnreadable
+		if errors.As(err, &bad) {
+			return err
+		}
+		if refused == nil {
+			refused = notAsked{err}
+		}
 	}
 	if !in.HaveBody {
+		// Without the body nothing further can be checked, and a credential
+		// already refused is refused: ErrBodyWithheld says everything that
+		// could be checked held.
+		if refused != nil {
+			return refused
+		}
 		return ErrBodyWithheld
 	}
 	if iacrypto.Blake3QB64Must([]byte(in.Body)) != digest {
@@ -309,7 +361,10 @@ func Check(in Input) error {
 			return fmt.Errorf("what the credential says was asked for is not what the signed body asked for")
 		}
 	}
-	return nil
+	// A refusal of what the credential gives is returned last, once everything
+	// else about the request has held, so ErrNotAsked is only ever said of a
+	// request that was signed, stood, and is the body given.
+	return refused
 }
 
 // checkGrant checks a machine's request against its Controller Grant.

@@ -43,6 +43,7 @@ import (
 	"identity-agent-core/relay"
 	"identity-agent-core/schemas"
 	"identity-agent-core/secureenclave"
+	"identity-agent-core/storage"
 	"identity-agent-core/store"
 	"identity-agent-core/tunnel"
 	"identity-agent-core/update"
@@ -70,6 +71,14 @@ type CoreServer struct {
 	// asker, until they are answered or expire (a_person_signs_a_statement_for_an_app.go).
 	statementMu   sync.Mutex
 	statementAsks map[string]*statementAsk
+	// ownerControlAsks are the Asks of action 9 waiting for an owner to sign a
+	// close or limit on their own device (an_owner_ends_a_conversation_from_their_device.go).
+	ownerControlMu   sync.Mutex
+	ownerControlAsks map[string]*ownerControlAsk
+	// keptAsks are the sign-in Asks fetched for a consent screen, kept for the
+	// execute that answers it (a_scanned_sign_in_is_fetched_once.go).
+	keptAsksMu sync.Mutex
+	keptAsks   map[string]keptAsk
 	// controllerRequests are the computers that have left a signed offer here
 	// to act for this identity, served as an Ask until the offer expires or the
 	// owner grants the machine (a_computer_asks_to_act_for_an_identity.go).
@@ -335,6 +344,9 @@ type CoreServer struct {
 	// copyKeeper writes a new copy on this device when the newest is behind
 	// what a copy must hold (a_copy_is_made_when_what_it_must_hold_changes.go).
 	copyKeeper theCopyKeeper
+	// level is whether the key log kept here holds what its witnesses hold
+	// (a_machine_is_admitted_only_on_the_witnessed_log.go).
+	level levelWithWitnesses
 	// witnessedBeyondFor, when set, stands in for reading what the
 	// identity's witnesses hold beyond the log kept here (witnessedBeyond).
 	witnessedBeyondFor func(aid string, held []store.EventRecord) ([]map[string]interface{}, error)
@@ -344,6 +356,11 @@ type CoreServer struct {
 	// grantsMu holds machines' grants still while a credential is issued on
 	// one: revoking, re-issuing or replacing a grant takes it exclusively.
 	grantsMu sync.RWMutex
+	// builtAgain counts, by holder, grants being built again for the device
+	// that holds the key, between ending the stale one and asking for the
+	// new one, so the holder reads as waiting throughout (waitingStateOf).
+	builtAgainMu sync.Mutex
+	builtAgain   map[string]int
 	// record is the state of the record's anchoring.
 	record recordState
 	// witnessing is the worker that keeps the witnesses up to date.
@@ -469,6 +486,15 @@ func New(cfg Config) (*CoreServer, error) {
 	// The add-ons included are settled now: none joins once a server exists.
 	sealAddons()
 	ctx, cancel := context.WithCancel(context.Background())
+
+	// On a black box the data directory is a volume of its own, and a full
+	// one stops every write, key events included. The storage reserve holds
+	// room back there, sized to the volume at each start (so it follows a
+	// grow) and given back when the volume is full. Elsewhere the data
+	// directory shares the device's disk and no room is held.
+	if secureenclave.DataDirIsOnTheSealedVolume(cfg.DataDir) {
+		storage.Keep(ctx, cfg.DataDir, log.Printf)
+	}
 
 	dataStore, err := store.NewSQLiteStore(cfg.DataDir)
 	if err != nil {
@@ -763,9 +789,7 @@ func New(cfg Config) (*CoreServer, error) {
 		s.UpdateService = updSvc
 	}
 
-	s.AttestationRunner = secureenclave.NewRunner(secureenclave.RunnerConfig{
-		DataDir: cfg.DataDir,
-	})
+	s.AttestationRunner = s.newAttestationRunner(cfg.DataDir, nil)
 	if s.UpdateService != nil {
 		s.TrustGate = secureenclave.NewTrustGate(s.AttestationRunner, s.UpdateService.Attestation())
 	} else {
@@ -812,6 +836,13 @@ func (s *CoreServer) Start() error {
 	}
 
 	s.removeStaleTemporaries()
+	// What a copy or a restore was working on when the process stopped part
+	// way: unencrypted copies of its databases. Nothing of this start has
+	// begun a copy or a restore yet, so every one there is abandoned, however
+	// recent (backup.SweepUpEveryAbandoned).
+	if s.DataDir != "" {
+		backup.SweepUpEveryAbandoned(s.DataDir)
+	}
 
 	// A picture kept from before a picture was a small thumbnail is not kept
 	// any longer (store.KeepOnlySmallPictures).
@@ -1344,6 +1375,10 @@ func (s *CoreServer) buildRouterOf(addons []Addon, extras []func(chi.Router)) ch
 		s.mountWatcherOwnerRoutes(r)
 		r.Get("/identity", s.handleIdentity)
 		r.Get("/security/enclave", s.handleSecurityEnclave)
+		// A shell calls this when its app returns to the foreground, so a
+		// device that slept renews its self-attestation at once
+		// (self_attestation_stays_fresh.go).
+		r.Post("/security/attestation/refresh", s.handleRefreshSelfAttestation)
 		// Everything this agent's trust rests on, assembled into one answer for
 		// the screen that shows it. Owner-only: it carries what the owner knows
 		// and a stranger should not.
@@ -1763,6 +1798,13 @@ type IdentityResponse struct {
 	// machine, or none, and this one no longer signs as it (ADR-087
 	// Amendment 6, rule 10).
 	NoLongerListed string `json:"no_longer_listed,omitempty"`
+	// RotatedElsewhere is the digest of an establishment event of this
+	// identity that this device did not make and that stops it signing as
+	// the identity: a recovery rotation a witness showed, or the newest
+	// event taken up from the witnesses since. Somebody else holds the
+	// identity's next keys
+	// (a_recovery_rotation_a_witness_holds_is_recorded_and_followed.go).
+	RotatedElsewhere string `json:"rotated_elsewhere,omitempty"`
 }
 
 type ErrorResponse struct {
@@ -1884,6 +1926,9 @@ func (s *CoreServer) handleIdentity(w http.ResponseWriter, r *http.Request) {
 	}
 	if said, ok := s.theMachineIsNoLongerListed(); ok {
 		resp.NoLongerListed = said
+	}
+	if said, ok := s.rotatedElsewhere(identity); ok && !identity.HandedOver {
+		resp.RotatedElsewhere = said
 	}
 
 	jsonreply.Write(w, http.StatusOK, resp)
@@ -2277,6 +2322,24 @@ func (s *CoreServer) handleStoreEvent(w http.ResponseWriter, r *http.Request) {
 
 	if req.Timestamp == "" {
 		req.Timestamp = time.Now().UTC().Format(time.RFC3339)
+	}
+
+	// An event of the identity kept here may anchor that a machine's grant is
+	// revoked, and is not looked at again once it is kept.
+	if own, err := s.DataStore.GetIdentity(); err != nil {
+		writeError(w, http.StatusInternalServerError, "Could not read the identity", err.Error())
+		return
+	} else if own != nil && own.AID == req.AID && !s.alreadyKept(req) {
+		raw := []byte(req.EventJSON)
+		if b, err := base64.StdEncoding.DecodeString(req.RawBytesB64); err == nil && len(b) > 0 {
+			raw = b
+		}
+		if json.Valid(raw) {
+			if err := s.recordWhatAnEventRevokes(own.AID, raw); err != nil {
+				writeError(w, http.StatusInternalServerError, "Failed to record what the event revokes", err.Error())
+				return
+			}
+		}
 	}
 
 	if err := s.DataStore.SaveEvent(req); err != nil {

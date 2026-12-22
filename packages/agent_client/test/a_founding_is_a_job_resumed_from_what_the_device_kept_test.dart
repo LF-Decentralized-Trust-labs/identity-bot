@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:agent_client/config/agent_config.dart';
 import 'package:agent_client/services/core_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -12,7 +13,7 @@ import 'package:test/test.dart';
 /// wrong route, or when a refusal loses its reason.
 void main() {
   CoreService core(http.Response Function(http.Request r) answer, List<String> seen) => CoreService(
-        baseUrl: 'http://127.0.0.1:5050',
+        baseUrl: 'http://127.0.0.1:${AgentConfig.desktopPort}',
         inner: MockClient((r) async {
           seen.add('${r.method} ${r.url.path}');
           return answer(r);
@@ -113,7 +114,7 @@ void main() {
   test('a machine that can never be confirmed is founded only by the person\'s explicit choice', () async {
     final bodies = <Map<String, dynamic>>[];
     CoreService c() => CoreService(
-          baseUrl: 'http://127.0.0.1:5050',
+          baseUrl: 'http://127.0.0.1:${AgentConfig.desktopPort}',
           inner: MockClient((r) async {
             if (r.url.path == '/api/pairing/adopt') bodies.add(jsonDecode(r.body) as Map<String, dynamic>);
             return http.Response(jsonEncode({'attempt_id': 'A', 'state': 'founded'}), 200);

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:test/test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:agent_client/config/agent_config.dart';
 import 'package:agent_client/services/root_seed_handoff.dart';
 
 /// BIP39's published twenty-four words for all zeros: a handover derives the seed
@@ -22,7 +23,7 @@ void main() {
     final ok = await RootSeedHandoff.register(
       'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art'
           .split(' '),
-      baseUrl: 'http://127.0.0.1:5050',
+      baseUrl: 'http://127.0.0.1:${AgentConfig.desktopPort}',
       client: client,
     );
 
@@ -47,7 +48,7 @@ void main() {
     await expectLater(
       RootSeedHandoff.register(
         aPhrase,
-        baseUrl: 'http://127.0.0.1:5050',
+        baseUrl: 'http://127.0.0.1:${AgentConfig.desktopPort}',
         client: client,
       ),
       throwsA(isA<RootSeedNotEstablished>()
@@ -64,7 +65,7 @@ void main() {
     await expectLater(
       RootSeedHandoff.register(
         aPhrase,
-        baseUrl: 'http://127.0.0.1:5050',
+        baseUrl: 'http://127.0.0.1:${AgentConfig.desktopPort}',
         client: client,
       ),
       throwsA(isA<RootSeedNotEstablished>()
@@ -92,7 +93,7 @@ void main() {
     await expectLater(
       RootSeedHandoff.register(
         aPhrase,
-        baseUrl: 'http://127.0.0.1:5050',
+        baseUrl: 'http://127.0.0.1:${AgentConfig.desktopPort}',
         client: client,
       ),
       throwsA(isA<RootSeedRefused>().having((e) => e.message, 'message',
@@ -107,7 +108,7 @@ void main() {
       final client = MockClient((req) async => http.Response(body, 412));
       await expectLater(
         RootSeedHandoff.register(aPhrase,
-            baseUrl: 'http://127.0.0.1:5050', client: client),
+            baseUrl: 'http://127.0.0.1:${AgentConfig.desktopPort}', client: client),
         throwsA(isA<RootSeedNotEstablished>()
             .having((e) => e.statusCode, 'statusCode', 412)),
         reason: body,
@@ -120,7 +121,7 @@ void main() {
         '{"error":"refused","code":"root_seed_refused"}', 400));
     await expectLater(
       RootSeedHandoff.register(aPhrase,
-          baseUrl: 'http://127.0.0.1:5050', client: client),
+          baseUrl: 'http://127.0.0.1:${AgentConfig.desktopPort}', client: client),
       throwsA(isA<RootSeedRefused>()),
     );
   });

@@ -30,7 +30,7 @@ func TestAStoreThatCannotSayWhetherARestoreIsGoingLiveRefuses(t *testing.T) {
 		t.Fatalf("the identity was not served while the store answered: %d", rec.Code)
 	}
 
-	s.DataStore = exchangesUnreadable{s.DataStore}
+	replaceStore(t, s, exchangesUnreadable{s.DataStore})
 	if !s.aRestoreIsGoingLive() {
 		t.Fatal("a store that cannot be read was taken to say no restore is going live")
 	}

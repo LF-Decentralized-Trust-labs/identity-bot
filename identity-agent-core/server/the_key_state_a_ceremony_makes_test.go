@@ -309,7 +309,7 @@ func TestACarriedOwnersKeyNeverCounts(t *testing.T) {
 
 	// A hand-over at two of three with C carried: C's key is "0", and C with
 	// one owner who takes part does not meet the signing threshold.
-	c := ownerKeysOverTime(t, "ECccccccccccccccccccccccccccccccccccccccccccc")
+	c := ownerKeysOverTime(t, "ECcccccccccccccccccccccccccccccccccccccccccc")
 	log3 := aLogFoundedWith(t, m, theOwnersKeyState{MachineKey: m.pub, Threshold: 2, Owners: []anOwnersPlace{a.place(0, 1), b.place(0, 1), c.place(0, 1)}})
 	carryC := anOwnersPlace{AID: c.aid, Key: c.key[0].pub, Next: []string{c.key[1].dig, c.pq[1].dig}, Carried: true}
 	handOver := theOwnersKeyState{Threshold: 2, Owners: []anOwnersPlace{a.place(1, 2), b.place(1, 2), carryC}}

@@ -808,13 +808,19 @@ func TestCheckingWhileAnchoringRaisesNoFalseAlarm(t *testing.T) {
 	}
 }
 
-// Places taken in the record pool by attempts that failed do not move the
-// record identity: it is found, and the record checks, however many there were.
-func TestFailedAttemptsDoNotMoveTheRecordIdentity(t *testing.T) {
+// The record identity is at the one place of the record pool, which the
+// store hands out to nothing else: an allocation from the pool is refused, so
+// no other key is ever derived where the record identity's is, and the record
+// identity is found and the record checks after any such attempt.
+func TestNothingElseTakesTheRecordIdentitysPlace(t *testing.T) {
 	s := recordWorld(t)
-	for i := 0; i < 40; i++ {
-		if _, err := s.DataStore.AllocateNextRelationshipIndex("record"); err != nil {
-			t.Fatal(err)
+	place, err := recordIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if idx, err := s.DataStore.AllocateNextRelationshipIndex("record"); !errors.Is(err, store.ErrOnePlacePool) {
+			t.Fatalf("the record pool handed out %d (%v); the record identity's key is derived at %d", idx, err, place)
 		}
 	}
 	writeRows(t, s, 2)
@@ -822,7 +828,7 @@ func TestFailedAttemptsDoNotMoveTheRecordIdentity(t *testing.T) {
 		t.Fatalf("anchoring: %v %v", ok, err)
 	}
 	if got := chainSays(t, s); got["anchor_broken_at"] != nil {
-		t.Fatalf("the record identity was not found after failed attempts: %v", got)
+		t.Fatalf("the record identity was not found once allocation from its pool was refused: %v", got)
 	}
 }
 
@@ -1117,9 +1123,7 @@ func TestEveryIdentityAgentKeepsItsWitnessesUpToDate(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				was := anchorInterval
-				anchorInterval = 20 * time.Millisecond
-				t.Cleanup(func() { anchorInterval = was })
+				setFor(t, anchorInterval, 20*time.Millisecond)
 				stop, done := make(chan struct{}), make(chan struct{})
 				go func() { defer close(done); s.keepAnchoring(stop) }()
 				defer func() { close(stop); <-done }()

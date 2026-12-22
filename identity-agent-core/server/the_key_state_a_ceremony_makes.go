@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"identity-agent-core/drivers"
 	"strings"
 )
 
@@ -91,7 +92,7 @@ func (ks theOwnersKeyState) rotation() (keys []string, kt json.RawMessage, next 
 		if o.Key == ks.MachineKey {
 			return nil, nil, nil, nil, nil, fmt.Errorf("%s is listed with the machine's key", o.AID)
 		}
-		seal, serr := ownerAnchorSeal(o.AID)
+		seal, serr := drivers.OwnerSeal(o.AID)
 		if serr != nil {
 			return nil, nil, nil, nil, nil, serr
 		}

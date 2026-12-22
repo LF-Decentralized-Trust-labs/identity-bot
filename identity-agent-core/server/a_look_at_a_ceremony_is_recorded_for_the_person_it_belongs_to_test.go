@@ -24,9 +24,7 @@ func aLookWorld(t *testing.T) (*CoreServer, chi.Router, func(time.Time)) {
 	r.Get("/api/signer/invites/{token}/ceremony-terms", s.handleCeremonyTerms)
 	r.Get("/api/signer/invites/{token}/ceremony-event", s.handleCeremonyEvent)
 	now := time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)
-	was := ceremonyNow
-	t.Cleanup(func() { ceremonyNow = was })
-	ceremonyNow = func() time.Time { return now }
+	setFor(t, ceremonyClock, func() time.Time { return now })
 	ceremonyMu.Lock()
 	if err := s.saveCeremony(collecting("Ada", "Grace")); err != nil {
 		t.Fatal(err)
@@ -163,9 +161,7 @@ func TestALookAtAFinishedCeremonyIsNotRecorded(t *testing.T) {
 // rotation being signed was prepared.
 func TestTheOwnerIsToldWhenTheRotationBeingSignedWasPrepared(t *testing.T) {
 	prepared := time.Date(2026, 11, 15, 9, 0, 0, 0, time.UTC)
-	was := ceremonyNow
-	t.Cleanup(func() { ceremonyNow = was })
-	ceremonyNow = func() time.Time { return prepared }
+	setFor(t, ceremonyClock, func() time.Time { return prepared })
 
 	o := aFoundedOrganisation(t)
 	o.aPerson(deviceC, 20)

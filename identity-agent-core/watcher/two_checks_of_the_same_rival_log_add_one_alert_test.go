@@ -41,6 +41,11 @@ func (s *secondInsertAfterFirst) InsertDuplicityAlert(alert DuplicityAlert) (int
 // Two checks of the same rival log can both pass the pre-insert read and then
 // write in different seconds. One open alert is enough, and resolving that one
 // must free the log.
+//
+// One service keeps an alert one caller at a time (keepAlertOnTwoEvents), so
+// the two checks here are made by two services over one store, as two
+// processes over one database are: there only the store's index for one open
+// alert stops the second write.
 func TestTwoChecksOfTheSameRivalLogAddOneAlertAndOneResolveFreesTheLog(t *testing.T) {
 	ws, _ := migratedWatcher(t)
 	honest, rival := twoHistories(t)
@@ -52,6 +57,8 @@ func TestTwoChecksOfTheSameRivalLogAddOneAlertAndOneResolveFreesTheLog(t *testin
 	base := time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)
 	ws.Now = func() time.Time { return base.Add(time.Duration(ticks.Add(1)) * time.Second) }
 	ws.Store = &secondInsertAfterFirst{Store: ws.Store, both: make(chan struct{}), firstDone: make(chan struct{})}
+	other := NewService(ws.Store)
+	other.Now = ws.Now
 
 	in := presenting(t, rival, SourceOOBI)
 	type outcome struct {
@@ -59,9 +66,9 @@ func TestTwoChecksOfTheSameRivalLogAddOneAlertAndOneResolveFreesTheLog(t *testin
 		err error
 	}
 	done := make(chan outcome, 2)
-	for range 2 {
+	for _, svc := range []*Service{ws, other} {
 		go func() {
-			res, err := ws.VerifyKel(context.Background(), in)
+			res, err := svc.VerifyKel(context.Background(), in)
 			done <- outcome{res: res, err: err}
 		}()
 	}

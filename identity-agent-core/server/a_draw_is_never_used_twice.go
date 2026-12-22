@@ -35,7 +35,7 @@ import (
 // keyDrawSource is where every draw a key is made from comes from. A test
 // replaces it with a source that repeats, through the real routes; nothing
 // outside a test assigns it (TestOnlyATestReplacesTheSourceOfDraws).
-var keyDrawSource io.Reader = rand.Reader
+var keyDrawSource = settingOf[io.Reader](rand.Reader)
 
 // The refusal codes of a draw.
 const (
@@ -87,7 +87,7 @@ func (s *CoreServer) drawBytes(purpose, n int, redraw bool) ([]byte, error) {
 	}
 	for i := 0; i < tries; i++ {
 		b := make([]byte, n)
-		if _, err := io.ReadFull(keyDrawSource, b); err != nil {
+		if _, err := io.ReadFull(keyDrawSource.get(), b); err != nil {
 			return nil, &errDraw{Code: codeNoRandomBytes, Detail: "the operating system gave no random bytes, " +
 				"so no key was made: " + err.Error()}
 		}

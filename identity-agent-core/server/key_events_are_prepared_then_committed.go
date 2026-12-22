@@ -252,7 +252,7 @@ func (s *CoreServer) foundingRequest(w http.ResponseWriter, req prepareEventRequ
 		return pr, false
 	}
 	if req.OwnerAID != "" {
-		seal, err := keriengine.OwnerSeal(req.OwnerAID)
+		seal, err := drivers.OwnerSeal(req.OwnerAID)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "Invalid owner", err.Error())
 			return pr, false
@@ -461,7 +461,7 @@ func (s *CoreServer) theOwnerSealsInForce(aid string) ([]interface{}, error) {
 	}
 	seals := make([]interface{}, 0, len(owners))
 	for _, o := range owners {
-		seal, err := ownerAnchorSeal(o)
+		seal, err := drivers.OwnerSeal(o)
 		if err != nil {
 			return nil, err
 		}
@@ -583,8 +583,14 @@ func (s *CoreServer) keepCommittedEvent(k drivers.KELKeep, ev *keri.Event) error
 				NextKeyDigest: rec.NextKeyDigest, Created: rec.Timestamp, EventCount: 1}, deviceFoundingPath)
 		}
 	}
+	kept := s.alreadyKept(rec)
+	if !kept {
+		if err := s.recordWhatAnEventRevokes(k.AID, k.Raw); err != nil {
+			return err
+		}
+	}
 	save := s.DataStore.SaveEvent
-	if k.Supersedes > 0 && !s.alreadyKept(rec) {
+	if k.Supersedes > 0 && !kept {
 		save = s.DataStore.SaveSupersedingEvent
 	}
 	if err := save(rec); err != nil {
@@ -607,8 +613,12 @@ func (s *CoreServer) keepCommittedEvent(k drivers.KELKeep, ev *keri.Event) error
 			// record follows the generation, as a rotation here does. A
 			// restored machine's new key moves the record to the salt it
 			// was made through as well.
+			// The generation is where the seed makes the key, whether or
+			// not this device signs as the identity now: a device stopped
+			// for a rotation made elsewhere still records it truly.
 			if !s.moveToTheRestoredSalt(own, rec.PublicKey) {
-				if _, gen, err := s.ownKeyAt(rec.PublicKey); err == nil {
+				if seed, gen, err := s.ownKeyOf(own, rec.PublicKey); err == nil {
+					clear(seed)
 					own.KeyGeneration = gen
 				}
 			}
@@ -624,7 +634,7 @@ func (s *CoreServer) keepCommittedEvent(k drivers.KELKeep, ev *keri.Event) error
 // follows it failed. Superseding again would move the rotation itself aside.
 func (s *CoreServer) alreadyKept(rec store.EventRecord) bool {
 	events, err := s.DataStore.GetEvents(rec.AID)
-	if err != nil || rec.SequenceNumber >= len(events) {
+	if err != nil || rec.SequenceNumber < 0 || rec.SequenceNumber >= len(events) {
 		return false
 	}
 	var held, got struct {

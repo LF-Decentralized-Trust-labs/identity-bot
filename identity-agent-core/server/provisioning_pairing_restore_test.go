@@ -114,7 +114,7 @@ func TestAClaimedAgentRestoresNothing(t *testing.T) {
 	resetPairingOfferForTest()
 
 	s := offerServer(t, dir)
-	s.DataStore = ds
+	replaceStore(t, s, ds)
 	s.restorePairingOffer()
 
 	pairingOnce.Lock()

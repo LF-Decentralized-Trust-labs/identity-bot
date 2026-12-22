@@ -141,6 +141,34 @@ func (s *CoreServer) MountExtraRoutes(fn func(chi.Router)) {
 	s.extraRoutes = append(s.extraRoutes, fn)
 }
 
+// SignAsk signs an Ask an overlay mints, with seed, exactly as the core signs
+// its own (signAsk): the Ask's bytes with "sig" added, or an error and no Ask.
+// An overlay never adds the signature itself, so none can serve an Ask unsigned
+// because adding it failed.
+func SignAsk(unsigned, seed []byte) ([]byte, error) { return signAsk(unsigned, seed) }
+
+// SignAskWith signs an Ask with a key the caller does not hold as bytes: sign
+// is given the Ask's canonical body (login.CanonicalAskBody) and returns the
+// qb64 signature over it. The Ask comes back signed, or not at all.
+func SignAskWith(unsigned []byte, sign func(canonical string) (string, error)) ([]byte, error) {
+	canonical, err := login.CanonicalAskBody(unsigned)
+	if err != nil {
+		return nil, err
+	}
+	sig, err := sign(string(canonical))
+	if err != nil {
+		return nil, err
+	}
+	return injectSig(unsigned, sig)
+}
+
+// WhereAnOwnersDeviceAnswers is the address an Ask an overlay mints names for
+// the device that scans it, found as the core finds it for its own Asks
+// (whereAnOwnersDeviceAnswers).
+func (s *CoreServer) WhereAnOwnersDeviceAnswers(r *http.Request) string {
+	return s.whereAnOwnersDeviceAnswers(r)
+}
+
 // StoreAsk registers a pre-built, signed Ask under token so the core serves it at
 // the canonical /i/{token} URL — the same fetch path every scanner already uses
 // for core-minted Asks. An overlay that originates its own Asks (e.g. a QR a

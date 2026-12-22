@@ -12,9 +12,12 @@ import (
 	"identity-agent-core/drivers"
 	"identity-agent-core/store"
 	"identity-agent-core/witness"
+	"io"
 	"log"
+	"net/http"
 	"strings"
 	"time"
+	"unicode"
 
 	"identity-agent-core/keyderivation"
 	"identity-agent-core/login"
@@ -238,7 +241,7 @@ func (s *CoreServer) foundPairwise(m pairwiseMint) (aid, oobi string, key ed2551
 			// An identifier that must be witnessed is handed out only once a
 			// witness holds its founding: naming a witness that never saw it
 			// would pass the rule with no witness at all.
-			ctx, cancel := context.WithTimeout(context.Background(), ownerIdentityReceiptWait)
+			ctx, cancel := context.WithTimeout(context.Background(), ownerIdentityReceiptWait.get())
 			defer cancel()
 			if berr := s.WitnessService.BroadcastToDesignated(ctx, aid, raw, []string{sig}, named, toad); berr != nil {
 				return "", "", nil, fmt.Errorf("%w (%v)", errNoWitnessForThisIdentifier, berr)
@@ -274,7 +277,7 @@ func (s *CoreServer) foundPairwise(m pairwiseMint) (aid, oobi string, key ed2551
 
 // ownerIdentityReceiptWait is how long a mint that needs a witness waits for
 // one to hold its founding.
-var ownerIdentityReceiptWait = 20 * time.Second
+var ownerIdentityReceiptWait = settingOf(20 * time.Second)
 
 // storedRootSeed reads this device's root seed. It never makes one.
 //
@@ -293,6 +296,49 @@ func storedRootSeed(dataDir string) ([]byte, error) {
 // person's device that holds no identity yet.
 var errNoIdentityYetOnAPersonsDevice = errors.New("this device holds no identity yet, and makes no " +
 	"identifier of its own before it does")
+
+// signAsk is unsigned, an Ask's JSON, signed with seed: its exact bytes with
+// the "sig" field added. Every Ask this core makes and answers for is signed
+// this way, by the key the Ask's signer_oobi names.
+func signAsk(unsigned, seed []byte) ([]byte, error) {
+	sig, err := login.SignAsk(unsigned, seed)
+	if err != nil {
+		return nil, err
+	}
+	return injectSig(unsigned, sig)
+}
+
+// whereAnAskIsFrom says of an Ask that names the Identity Agent agent, with
+// its key log at agentOOBI, signed by the key signerOOBI's log puts in force
+// and served from base:
+//   - served: whether it was served from where that key log is, at the very
+//     address the Ask was served under, path and all, so a genuine Ask served
+//     again from somewhere else (another tenant of a shared relay host, say)
+//     collects nothing;
+//   - signed: whether it is signed by that Identity Agent's own key. The scan
+//     layer checked the Ask's signature against the key signerOOBI's log puts
+//     in force, so signerOOBI must be agentOOBI.
+func whereAnAskIsFrom(base, agent, agentOOBI, signerOOBI string) (served, signed bool) {
+	served = sameOOBIHost(base, agentOOBI) &&
+		strings.TrimRight(agentOOBI, "/") == strings.TrimRight(base, "/")+"/public/oobi/"+agent
+	signed = strings.TrimRight(signerOOBI, "/") == strings.TrimRight(agentOOBI, "/")
+	return served, signed
+}
+
+// whereAnOwnersDeviceAnswers is the public address an Ask from this Identity
+// Agent names for the owner's device to fetch it from and answer at: the
+// endpoint it has been given, or else the address the request asking for the
+// Ask came by; "" when it has neither.
+func (s *CoreServer) whereAnOwnersDeviceAnswers(r *http.Request) string {
+	publicURL := ""
+	if s.EndpointService != nil {
+		publicURL = s.EndpointService.CurrentURL()
+	}
+	if publicURL == "" {
+		publicURL = s.getPublicURL(r)
+	}
+	return strings.TrimRight(publicURL, "/")
+}
 
 // injectSig adds a "sig" field to an Ask JSON object.
 func injectSig(askBytes []byte, sig string) ([]byte, error) {
@@ -340,6 +386,10 @@ type AskAuthenticator interface{ AskAuth() askAuth }
 // verify is refused. Adding a new action therefore means signing it, or saying
 // in code why it does not need to be — never leaving it out.
 func (s *CoreServer) verifyAskSignature(askBytes []byte) error {
+	// One reading of the Ask, for every reader of it (anAskReadsOneWay).
+	if err := anAskReadsOneWay(askBytes); err != nil {
+		return err
+	}
 	t, terr := askActionType(askBytes)
 	if terr != nil {
 		return fmt.Errorf("this request does not say what it is asking for")
@@ -379,4 +429,82 @@ func (s *CoreServer) resolveSignerKey(signerOOBI string) ([]byte, error) {
 		aid = aid[i+1:]
 	}
 	return login.KeyFromOOBI(s.peerClient(15*time.Second, signerOOBI), signerOOBI, aid)
+}
+
+// anAskReadsOneWay refuses an Ask that two readers could read differently: an
+// object that gives a key twice, or two keys that differ only in case.
+//
+// An Ask is read more than once: this layer reads signer_oobi and what was
+// signed as a map, which keeps keys exactly, and each action reads its fields
+// into a struct, which matches a key whatever its case and keeps the last. An
+// Ask with one spelling of each key reads the same to both, so what an action
+// acts on is what the signature was checked over. Every object in the Ask is
+// held to it.
+func anAskReadsOneWay(askBytes []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(askBytes))
+	if err := eachObjectNamesAKeyOnce(dec); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return fmt.Errorf("this request is more than one document, so it is refused")
+	}
+	return nil
+}
+
+// eachObjectNamesAKeyOnce reads one JSON value from dec and refuses an object,
+// at any depth, that names a key twice or in two cases.
+func eachObjectNamesAKeyOnce(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return fmt.Errorf("this request is not readable")
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		seen := map[string]bool{}
+		for dec.More() {
+			keyTok, err := dec.Token()
+			if err != nil {
+				return fmt.Errorf("this request is not readable")
+			}
+			key, _ := keyTok.(string)
+			folded := strings.Map(smallestOfItsCase, key)
+			if seen[folded] {
+				return fmt.Errorf("this request gives %q more than once, so it is refused", folded)
+			}
+			seen[folded] = true
+			if err := eachObjectNamesAKeyOnce(dec); err != nil {
+				return err
+			}
+		}
+	case '[':
+		for dec.More() {
+			if err := eachObjectNamesAKeyOnce(dec); err != nil {
+				return err
+			}
+		}
+	default:
+		return fmt.Errorf("this request is not readable")
+	}
+	if _, err := dec.Token(); err != nil { // the closing bracket
+		return fmt.Errorf("this request is not readable")
+	}
+	return nil
+}
+
+// smallestOfItsCase is the least of the letters that differ from r only in
+// case, by Unicode's simple folding: the folding a struct's field is matched
+// to a key by, so two keys a struct would take for one are one here too (the
+// long s and the Kelvin sign with s and k, as well as capitals).
+func smallestOfItsCase(r rune) rune {
+	for {
+		next := unicode.SimpleFold(r)
+		if next <= r {
+			return next
+		}
+		r = next
+	}
 }

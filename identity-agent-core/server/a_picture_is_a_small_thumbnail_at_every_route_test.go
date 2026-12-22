@@ -244,8 +244,9 @@ func TestOnlyThePixelsOfAPictureAreKeptWhereverOneIsTaken(t *testing.T) {
 		if got := aPictureFromAnotherParty(sent, "EOtherParty"); got != want || holds(got) {
 			t.Errorf("%d wide: a contact's picture is not the one its pixels make", side)
 		}
-		raw, _ := json.Marshal(map[string]any{"v": "ASK1", "t": 4, "org_name": "Acme", "org_aid": "EOrg", "invite_token": "tok", "org_logo": sent})
-		preview, err := addSignerAsk{}.Preview(s, AskContext{AskBytes: raw})
+		raw, _ := json.Marshal(map[string]any{"v": "ASK1", "t": 4, "org_name": "Acme", "org_aid": "EOrg", "site_aid": "EOrg", "org_oobi": anOrganisationsAddressForATest("EOrg"),
+			"site_oobi": anOrganisationsAddressForATest("EOrg"), "signer_oobi": anOrganisationsAddressForATest("EOrg"), "invite_token": "tok", "org_logo": sent})
+		preview, err := addSignerAsk{}.Preview(s, AskContext{Base: theAddressNothingAnswersAt, AskBytes: raw})
 		if err != nil || preview.CounterpartyAvatar != want {
 			t.Errorf("%d wide: the picture an ask shows is not the one its pixels make (%v)", side, err)
 		}
@@ -287,8 +288,9 @@ func TestAnAskToSignShowsOnlyASmallPicture(t *testing.T) {
 		"a small picture":   {aPictureOf(t, 80, 80), taken(t, aPictureOf(t, 80, 80))},
 		"512 pixels a side": {flatPicture(t, 512), ""},
 	} {
-		raw, _ := json.Marshal(map[string]any{"v": "ASK1", "t": 4, "org_name": "Acme", "org_aid": "EOrg", "invite_token": "tok", "org_logo": c.logo})
-		preview, err := addSignerAsk{}.Preview(avatarTestServer(t), AskContext{AskBytes: raw})
+		raw, _ := json.Marshal(map[string]any{"v": "ASK1", "t": 4, "org_name": "Acme", "org_aid": "EOrg", "site_aid": "EOrg", "org_oobi": anOrganisationsAddressForATest("EOrg"),
+			"site_oobi": anOrganisationsAddressForATest("EOrg"), "signer_oobi": anOrganisationsAddressForATest("EOrg"), "invite_token": "tok", "org_logo": c.logo})
+		preview, err := addSignerAsk{}.Preview(avatarTestServer(t), AskContext{Base: theAddressNothingAnswersAt, AskBytes: raw})
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

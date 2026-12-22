@@ -17,7 +17,9 @@ core serves it. `GET /api/info` lists the add-ons an Identity Agent includes,
 under `add_ons`; `ai_agents` is this one.
 
 In an app that includes it, the endpoint is reached locally at
-`http://127.0.0.1:5050/api/mcp` on desktop. When the agent has an active
+`http://127.0.0.1:<port>/api/mcp` on desktop, where `<port>` is the one the
+core took (it tries 5050 first and writes the port it got to the `.port`
+file in its data directory). When the agent has an active
 tunnel, the same endpoint is reachable at `https://<your-tunnel-host>/api/mcp`
 — the public URL is shown by `GET /api/endpoint`.
 

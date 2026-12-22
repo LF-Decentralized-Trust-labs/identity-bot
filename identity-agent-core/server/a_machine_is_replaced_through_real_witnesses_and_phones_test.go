@@ -88,8 +88,14 @@ func TestAMachineIsReplacedThroughARealWitnessAndTheOwnersPhone(t *testing.T) {
 		t.Fatalf("the ceremony does not name the waiting machine's offer and the owner identity the log names: %+v", c.Replacement)
 	}
 	token := tokenOf(t, c, a.OwnerAID)
+	if signer := whoSignedTheInvite(t, token); signer == aid {
+		t.Fatal("a machine that holds none of the organisation's keys signed its invite as the organisation")
+	}
 	if got := aPhoneRedeems(t, phone, site.URL, aid, token); got["owner_aid"] != a.OwnerAID {
 		t.Fatalf("the phone agreed as %v, not the owner identity the log names", got["owner_aid"])
+	}
+	if c, _ := phone.DataStore.GetContact(aid); c != nil && strings.HasPrefix(c.OobiURL, site.URL) {
+		t.Fatalf("the organisation was recorded at the address of the machine that asked for it: %+v", c)
 	}
 	if code, out := aPhoneSignsAReplacement(t, phone, site.URL, token); code != http.StatusCreated {
 		t.Fatalf("the phone's signature did not replace the machine: %d %s", code, out)

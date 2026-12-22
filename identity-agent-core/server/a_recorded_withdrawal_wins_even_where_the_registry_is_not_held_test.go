@@ -50,7 +50,7 @@ func TestARecordedWithdrawalWinsWhereThisAgentHoldsNoRegistry(t *testing.T) {
 				t.Fatal(err)
 			}
 			held.Store = s.DataStore
-			s.DataStore = held
+			replaceStore(t, s, held)
 			cred, err := readCredentialHere(acdc)
 			if err != nil {
 				t.Fatal(err)
@@ -68,7 +68,7 @@ func TestARecordedWithdrawalWinsWhereThisAgentHoldsNoRegistry(t *testing.T) {
 
 func TestARecordThatCannotBeReadLetsNoLogDecide(t *testing.T) {
 	s, _, acdc, _ := issuedThenRevoked(t)
-	s.DataStore = storeWith{Store: s.DataStore, credentialErr: errors.New("database is locked")}
+	replaceStore(t, s, storeWith{Store: s.DataStore, credentialErr: errors.New("database is locked")})
 	cred, err := readCredentialHere(acdc)
 	if err != nil {
 		t.Fatal(err)

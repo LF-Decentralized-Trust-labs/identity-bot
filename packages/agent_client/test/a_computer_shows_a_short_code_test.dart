@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:agent_client/config/agent_config.dart';
 import 'package:agent_client/services/approving_a_machine_to_act_for_you.dart';
 import 'package:agent_client/services/asking_to_act_for_an_identity.dart';
 import 'package:http/http.dart' as http;
@@ -10,7 +11,7 @@ import 'package:test/test.dart';
 /// offer, left at the Identity Agent it asks (ADR-041 Amendment 1), and the
 /// owner's approval of the scan is never itself the grant.
 void main() {
-  const localCore = 'http://127.0.0.1:5050';
+  final localCore = 'http://127.0.0.1:${AgentConfig.desktopPort}';
   const agent = 'https://box.example.test';
   const token = 'AAAAAAAAAAAAAAAAAAAAAA';
 

@@ -37,9 +37,7 @@ func threeWitnesses(t *testing.T) (*registryWorld, *drivers.DriverIssueCredentia
 
 func withThePool(t *testing.T, pool ...witness.BootstrapWitness) {
 	t.Helper()
-	prior := witness.BootstrapWitnesses
-	witness.BootstrapWitnesses = func() []witness.BootstrapWitness { return pool }
-	t.Cleanup(func() { witness.BootstrapWitnesses = prior })
+	usesTheBootstrapPool(t, func() []witness.BootstrapWitness { return pool })
 }
 
 // anotherWayTo is a second address that serves exactly what the witness at base does.
