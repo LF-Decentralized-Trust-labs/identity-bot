@@ -94,3 +94,6 @@ packages/*/bundle/
 
 # The Unicode facts generator, built in place by go build
 identity-agent-core/tools/setupunicode/setupunicode
+
+# The identity levels provider, built in place by go build
+authproviders/identity-levels/identity-levels

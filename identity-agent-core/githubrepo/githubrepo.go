@@ -40,16 +40,6 @@ func (a Access) Capability() string {
 	return CapabilityRead
 }
 
-// Permissions are what a token for an access asks GitHub for. A GitHub App
-// must have been given at least these when it was made, or GitHub refuses the
-// token.
-func (a Access) Permissions() map[string]string {
-	if a == Write {
-		return map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
-	}
-	return map[string]string{"contents": "read", "metadata": "read"}
-}
-
 // ParseAccess is an access as a person or a screen named it.
 func ParseAccess(s string) (Access, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
