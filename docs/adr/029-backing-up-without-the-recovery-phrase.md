@@ -1606,9 +1606,10 @@ ceremony's rotation is made it records them:
 A ceremony that ends without its rotation changes nothing, and the keys given for it are dropped.
 Whether the rotation was made is read from the key log: a machine that stops once it is there, and
 before anything else is recorded, finishes at its next start, or before the next ceremony begins,
-and that ceremony cannot be abandoned. A ceremony that would leave more than 40 owners is refused.
-A replacement of a machine does the same for each owner who takes part; a restore does not, since
-the archive carries the keys. No answer the machine gives about a ceremony carries them.
+and that ceremony cannot be abandoned. A ceremony that brings somebody in and would leave more than
+40 owners is refused. A replacement of a machine does the same for each owner who takes part; a
+restore does not, since the archive carries the keys. No answer the machine gives about a ceremony
+carries them.
 
 The keys are changed in the backup configuration under one lock with every other change to it, so
 a setting written at the same moment does not put back the owners before.
@@ -1661,7 +1662,7 @@ copy turns a day old.
 | Limit | Kind | Does it stop this change doing its job? | Fix | Task |
 |---|---|---|---|---|
 | Archives and copies made before an owner was removed still open for them, and so does one that was already being made. | Accepted by design | No: everything made after is sealed to the owners there are. | None: a file that has left cannot be recalled. | none needed |
-| Replacing the volume's recovery slot does not change the volume key, so an earlier copy of the disk is not made unreadable for an owner since removed. | Not built yet | Partly, where a removed owner can reach the disk. | Encrypt the volume again under a new key when an owner is removed. | tracked |
+| Replacing the volume's recovery slot does not change the volume key, so an owner since removed is certain to be shut out of the disk only once the volume is encrypted again. | Not built yet | Partly, where a removed owner can reach the disk. | Encrypt the volume again under a new key when an owner is removed. | tracked |
 | An owner whose key the machine was never given cannot open its backups until they take part in an ownership ceremony other than a restore's. | Not built yet | Partly, for owners brought in before this change or carried forward in a replacement. | Their device gives the key, signed as that owner, with no ceremony. | tracked |
 | Where no owner who stays has a key on the machine, it goes on sealing to the keys it has, a removed owner's among them. | Not built yet | Partly, in that case. | As the limit above. | tracked |
 | A recovery slot that could not be replaced is tried again only at the next start. | Not built yet | No: it is replaced then. | Try again at an interval, and say so in status. | tracked |
