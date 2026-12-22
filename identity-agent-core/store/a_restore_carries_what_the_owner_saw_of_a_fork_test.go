@@ -1,6 +1,10 @@
 package store
 
-import "testing"
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
 
 // A restore puts a backup's alerts beside the ones here. One fork has one open
 // alert, so what is carried is by the fork, not by when each side found it.
@@ -41,8 +45,17 @@ func TestARestoreMergesTheAlertsAboutOneFork(t *testing.T) {
 			[]storedAlert{bare}, []storedAlert{with(proven, 0, "")},
 			"9 proof=true resolved=0"},
 		{"one alert, given proof here, and resolved without it in the backup: open",
-			[]storedAlert{with(proven, 0, "")}, []storedAlert{with(bare, 1, "")},
+			[]storedAlert{with(proven, 0, "")}, []storedAlert{with(bare, 1, "2026-01-10T00:00:00Z")},
 			"9 proof=true resolved=0"},
+		{"one alert, resolved here without proof, and open with it in the backup: open, not seen",
+			[]storedAlert{with(bare, 1, "2026-01-10T00:00:00Z")}, []storedAlert{with(proven, 0, "")},
+			"9 proof=true resolved=0"},
+		{"the same, and the fork is open here with proof already: that one stands",
+			[]storedAlert{with(bare, 1, "2026-01-10T00:00:00Z"), here}, []storedAlert{with(proven, 0, "")},
+			"1 proof=true resolved=0\n9 proof=true resolved=1 2026-01-10T00:00:00Z"},
+		{"one alert, open here without proof, and resolved with it in the backup: resolved, with proof",
+			[]storedAlert{bare}, []storedAlert{with(proven, 1, "")},
+			"9 proof=true resolved=1"},
 		{"resolved here without proof, and open with proof in the backup: open",
 			[]storedAlert{with(bare, 1, "2026-01-10T00:00:00Z")}, []storedAlert{at2(here)},
 			"9 proof=false resolved=1 2026-01-10T00:00:00Z\n10 proof=true resolved=0"},
@@ -86,5 +99,52 @@ func TestARestoreMergesTheAlertsAboutOneFork(t *testing.T) {
 				t.Fatalf("after the restore:\n%s\nwant:\n%s", got, tc.want)
 			}
 		})
+	}
+}
+
+// Every way the two sides of a restore can hold one alert, or two about one
+// fork: no proof is lost, and the fork stays open unless it was resolved by
+// somebody who had as much proof as the side that holds it open.
+func TestARestoreLosesNoProofAndClosesNothingOnLess(t *testing.T) {
+	type side struct{ proven, resolved bool }
+	proof := evidenceNaming(2, "A2", "B2", "")
+	sides := []side{{false, false}, {false, true}, {true, false}, {true, true}}
+	for _, at := range []string{"2026-01-01T00:00:00Z", "2026-01-03T00:00:00Z"} {
+		for _, here := range sides {
+			for _, backup := range sides {
+				alert := func(s side, at string) storedAlert {
+					a := storedAlert{id: 1, aid: "EFork", seq: 2, our: "a", their: "b", at: at}
+					if s.proven {
+						a.evidence = proof
+					}
+					if s.resolved {
+						a.resolved = 1
+					}
+					return a
+				}
+				_, from := openStore(t)
+				insertAlerts(t, from.db, []storedAlert{alert(backup, at)})
+				snap := snapshotOf(t, from)
+				_, into := openStore(t)
+				insertAlerts(t, into.db, []storedAlert{alert(here, "2026-01-01T00:00:00Z")})
+				if err := into.ImportSnapshot(snap); err != nil {
+					t.Fatal(err)
+				}
+				got := alertsIn(t, into.db)
+				name := fmt.Sprintf("here %+v, in the backup %+v raised %s: %q", here, backup, at, got)
+				if (here.proven || backup.proven) && !strings.Contains(got, "proof=true") {
+					t.Errorf("the proof is lost: %s", name)
+				}
+				heldOn := func(open, other side) bool {
+					return open.proven && !open.resolved && !(other.proven && other.resolved)
+				}
+				if (heldOn(here, backup) || heldOn(backup, here)) && !strings.Contains(got, "proof=true resolved=0") {
+					t.Errorf("no alert with proof is open: %s", name)
+				}
+				if !here.resolved && !backup.resolved && strings.Count(got, "resolved=0") != 1 {
+					t.Errorf("one fork has not one open alert: %s", name)
+				}
+			}
+		}
 	}
 }
