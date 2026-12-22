@@ -273,6 +273,27 @@ func TestAContactDeletedMeanwhileLeavesNoLog(t *testing.T) {
 	}
 }
 
+// Where the root seed cannot be read, a contact with a log is not deleted: the
+// log could not be told from another, and would be left without its contact.
+func TestAContactIsNotDeletedWhereItsLogCannotBeProved(t *testing.T) {
+	s := adoptingOwner(t)
+	with, without := meetsAContact(t, s), meetsAContact(t, s)
+	if code, _ := issuedTo(t, s, with.AID); code != http.StatusCreated {
+		t.Fatalf("issuing to a contact answered %d", code)
+	}
+	s.DataDir = t.TempDir()
+	if code := deletedOverTheRoute(s, with.AID); code != http.StatusInternalServerError {
+		t.Fatalf("deleting a contact with a log answered %d", code)
+	}
+	if held, err := s.DataStore.GetContact(with.AID); err != nil || held == nil {
+		t.Fatalf("the contact is gone (%v)", err)
+	}
+	theContactLogIs(t, s, with, 2)
+	if code := deletedOverTheRoute(s, without.AID); code != http.StatusNoContent {
+		t.Fatalf("deleting a contact with no log answered %d", code)
+	}
+}
+
 // Deleting a contact deletes the log of our identifier with it, and no log
 // that is not a contact's.
 func TestDeletingAContactDeletesOurLogWithIt(t *testing.T) {
@@ -293,6 +314,9 @@ func TestDeletingAContactDeletesOurLogWithIt(t *testing.T) {
 	if _, err := st.DB().Exec(`INSERT INTO contacts (aid, alias, public_key, oobi_url, verified, discovered_at, status, relationship_aid, key_scheme, key_bytes)
 		VALUES (?, '', '', '', 0, '', '', ?, 1, x'00')`, misled, own.AID); err != nil {
 		t.Fatal(err)
+	}
+	if s.isOursWithAContact(own.AID) {
+		t.Fatal("a contact's row hides this identity's own log")
 	}
 	for _, aid := range []string{c.AID, misled} {
 		if code := deletedOverTheRoute(s, aid); code != http.StatusNoContent {

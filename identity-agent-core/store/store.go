@@ -1116,30 +1116,6 @@ func (s *FileStore) SaveEvent(record EventRecord) error {
 	return s.writeJSON(filepath.Join(s.dir, "kel.json"), events)
 }
 
-func (s *FileStore) SaveContactEvent(contactAID string, record EventRecord) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	contacts, err := s.loadContacts()
-	if err != nil {
-		return err
-	}
-	if !slices.ContainsFunc(contacts, func(c ContactRecord) bool {
-		return c.AID == contactAID && c.RelationshipAID == record.AID
-	}) {
-		return ErrNoSuchContact
-	}
-	events, err := s.loadEvents()
-	if err != nil {
-		return err
-	}
-	for _, ev := range events {
-		if ev.AID == record.AID && ev.SequenceNumber == record.SequenceNumber {
-			return ErrPlaceTaken
-		}
-	}
-	return s.writeJSON(filepath.Join(s.dir, "kel.json"), append(events, record))
-}
-
 // SaveSupersedingEvent writes the record of what was superseded first and the
 // log, with the rotation in place of what it superseded, second, so a crash
 // between the two leaves the events in both places rather than in neither.
@@ -1463,24 +1439,6 @@ func (s *FileStore) GetContact(aid string) (*ContactRecord, error) {
 		}
 	}
 	return nil, nil
-}
-
-func (s *FileStore) DeleteContactAndOurLog(aid, ours string) error {
-	c, err := s.GetContact(aid)
-	if err != nil {
-		return err
-	}
-	if err := s.DeleteContact(aid); err != nil || c == nil || c.RelationshipAID != ours {
-		return err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	events, err := s.loadEvents()
-	if err != nil {
-		return err
-	}
-	return s.writeJSON(filepath.Join(s.dir, "kel.json"),
-		slices.DeleteFunc(events, func(ev EventRecord) bool { return ev.AID == ours }))
 }
 
 func (s *FileStore) DeleteContact(aid string) error {

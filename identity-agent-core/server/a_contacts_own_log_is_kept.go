@@ -33,8 +33,9 @@ func contactLogName(contactAID string) string { return "rel-" + contactAID }
 // lookup that takes an identifier or an event from outside answers for one as
 // it does for an identifier it has never heard of: only the contact is to know
 // it is ours. Where the contacts cannot be read, the answer is that it is,
-// except for this identity's own, which is published. A log of one is never
-// kept without its contact (SaveContactEvent, forgetContact).
+// except for this identity's own, which is published. A log of one is not kept
+// without its contact (SaveContactEvent), except where the bytes in the
+// contact's row do not make the identifier (forgetContact).
 func (s *CoreServer) isOursWithAContact(aid string) bool {
 	if id, err := s.DataStore.GetIdentity(); err == nil && id != nil && id.AID == aid {
 		return false
