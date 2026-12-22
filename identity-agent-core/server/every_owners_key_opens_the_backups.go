@@ -13,6 +13,7 @@ import (
 
 	"identity-agent-core/atomicfile"
 	"identity-agent-core/backup"
+	"identity-agent-core/volume"
 )
 
 // EVERY OWNER'S KEY OPENS THE BACKUPS.
@@ -149,25 +150,32 @@ func (s *CoreServer) aBackupKeyIsAnothers(c *OwnerCeremony, given *anOwnersBacku
 	if err != nil {
 		return "", err
 	}
-	if rp := c.Replacement; rp != nil {
-		// The owner who asked for the replacement gave theirs with the
-		// request, and it is recorded only once the rotation is made.
-		for i, k := range rp.BackupSealPublicKeysB64 {
-			recorded = append(recorded, anOwnersBackupKey{OwnerAID: rp.Claimer, PublicKeyB64: k,
-				OwnerBytesB64: rp.BackupSealOwnerBytesB64[i]})
-		}
-	}
-	for _, k := range slices.Concat(recorded, c.backupKeys) {
+	for _, k := range slices.Concat(recorded, theClaimersBackupKeys(c), c.backupKeys) {
 		sameKey := k.PublicKeyB64 == given.PublicKeyB64
 		sameBytes := given.OwnerBytesB64 != "" && k.OwnerBytesB64 == given.OwnerBytesB64
 		// Where whose it is is not known, the same key with the same bytes is
 		// taken as this owner giving theirs again.
 		theirs := k.OwnerAID == given.OwnerAID || (k.OwnerAID == "" && sameKey && sameBytes)
 		if !theirs && (sameKey || sameBytes) {
-			return "the backup key or the owner bytes given are another owner's: each owner gives a key of their own", nil
+			return "the backup key or the owner bytes given are the ones the owner " + k.OwnerAID +
+				" gave: each owner gives a key of their own", nil
 		}
 	}
 	return "", nil
+}
+
+// theClaimersBackupKeys are the keys the owner who asked for a replacement gave
+// with the request, recorded only once the rotation is made; none where c
+// replaces no machine.
+func theClaimersBackupKeys(c *OwnerCeremony) (keys []anOwnersBackupKey) {
+	rp := c.Replacement
+	if rp == nil {
+		return nil
+	}
+	for i, k := range rp.BackupSealPublicKeysB64 {
+		keys = append(keys, anOwnersBackupKey{OwnerAID: rp.Claimer, PublicKeyB64: k, OwnerBytesB64: rp.BackupSealOwnerBytesB64[i]})
+	}
+	return keys
 }
 
 // theBackupKeysAfter is the set of keys to seal to once c's rotation is made,
@@ -208,6 +216,16 @@ func theBackupKeysAfter(c *OwnerCeremony, recorded []anOwnersBackupKey) (keys []
 			keys = append(keys, k)
 		}
 	}
+	// The founding owner, and the owner who asked for a replacement, send a
+	// list. However many are on it, there is room for every owner.
+	if len(keys) > volume.MostOwnerKeys {
+		seen := map[string]bool{}
+		keys = slices.DeleteFunc(keys, func(k anOwnersBackupKey) bool {
+			again := seen[k.OwnerAID]
+			seen[k.OwnerAID] = true
+			return again
+		})
+	}
 	return keys, without
 }
 
@@ -239,6 +257,10 @@ func (s *CoreServer) recordTheBackupKeysAfter(c *OwnerCeremony) error {
 	recorded, err := s.theOwnersBackupKeys()
 	if err != nil {
 		return err
+	}
+	if len(recorded) == 0 {
+		// A replacing machine that stopped as it recorded the identity.
+		recorded = theClaimersBackupKeys(c)
 	}
 	keys, without := theBackupKeysAfter(c, recorded)
 	if len(without) > 0 {
@@ -288,6 +310,6 @@ func (s *CoreServer) finishGivingTheBackupsToTheOwners() {
 	ceremonyMu.Lock()
 	defer ceremonyMu.Unlock()
 	if c, err := s.loadCeremony(); err == nil && c != nil {
-		s.theBackupsFollowTheOwners(c)
+		s.finishWhatACeremonyLeft(c)
 	}
 }

@@ -3,6 +3,7 @@ package backup
 import (
 	"bytes"
 	"encoding/base64"
+	"strings"
 	"testing"
 )
 
@@ -111,6 +112,10 @@ func TestAKeyNothingCanBeSealedToIsRefused(t *testing.T) {
 		"short":      EncodeB64(make([]byte, 31)),
 		"not base64": "***",
 		"empty":      "",
+		// The same key in another spelling, which the volume's slot does not
+		// read and which would pass for another owner's key.
+		"a line break after": good + "\n",
+		"no padding":         strings.TrimRight(good, "="),
 	} {
 		if CanBeSealedTo(key) == nil {
 			t.Errorf("%s was taken as a key to seal to", name)

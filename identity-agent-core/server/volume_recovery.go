@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 
+	"identity-agent-core/backup"
 	"identity-agent-core/childenv"
 	"identity-agent-core/volume"
 	"os"
@@ -154,13 +155,10 @@ func (s *CoreServer) theOwnersKeepAWayIntoTheVolume() {
 			"and is tried again when this Identity Agent next starts: %v", err)
 		return
 	}
-	// Read again: making the slot takes a moment, and the configuration may
-	// have been written since.
-	if cfg, err = s.backupService().LoadConfig(); err == nil {
+	if err := s.backupService().ChangeConfig(func(cfg *backup.Config) error {
 		cfg.VolumeSealedTo = sealsTo
-		err = s.backupService().SaveConfig(cfg)
-	}
-	if err != nil {
+		return nil
+	}); err != nil {
 		log.Printf("[identity-agent-core] whom the volume's recovery slot is for could not be recorded, "+
 			"so it is made again at the next start: %v", err)
 	}

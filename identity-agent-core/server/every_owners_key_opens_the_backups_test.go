@@ -234,10 +234,62 @@ func TestAnOwnerWhoGivesAnotherBackupKeyHasTheLaterOne(t *testing.T) {
 	sealsTo(t, o.m.CoreServer, founders, later)
 }
 
-// A machine that stops after the owners' rotation is recorded, and before the
-// keys are, records them when it next starts, or before the next ceremony's
-// record takes the place of this one's.
-func TestAMachineStoppedBeforeItRecordedTheBackupKeysRecordsThemLater(t *testing.T) {
+// theMachineStoppedWhileCBecameAnOwner brings C in, and puts what the machine
+// keeps in files back to when the rotation had just entered its key log: the
+// ceremony still waiting for signatures, and the keys of the owners before.
+func theMachineStoppedWhileCBecameAnOwner(t *testing.T, o *anOrganisation) (founders, theirs *anOwnersBackupKey) {
+	t.Helper()
+	aVolumeIsRemade(o.m.CoreServer)
+	founders, _ = o.theFoundersBackupKey(t)
+	o.aPerson(deviceC, 20)
+	theirs, _ = aBackupKeyFrom(t, deviceC, 32)
+	o.gives = map[string]*anOwnersBackupKey{deviceC: theirs}
+	_, c, body := o.start(t, `{"invite":["C"],"threshold":1}`)
+	if c == nil {
+		t.Fatal(body)
+	}
+	founder, them := tokenOf(t, c, o.a.OwnerAID), tokenOf(t, c, "C")
+	o.founderAccepts(t, founder)
+	o.personAccepts(t, deviceC, them)
+	o.m.completeCeremonyIfReady(o.ceremony(t))
+	if code, out := o.personSigns(t, deviceC, them, -1); code != http.StatusAccepted {
+		t.Fatalf("%d %v", code, out)
+	}
+	files := []string{o.m.ceremonyPath(), filepath.Join(o.m.DataDir, ownersBackupKeysFile)}
+	var were [][]byte
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		were = append(were, raw)
+	}
+	if code, out := o.founderSigns(t, founder, 0); code != http.StatusCreated {
+		t.Fatalf("%d %v", code, out)
+	}
+	o.founderNext++
+	o.next[deviceC]++
+	sealsTo(t, o.m.CoreServer, founders, theirs)
+	for i, f := range files {
+		if err := os.WriteFile(f, were[i], 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := o.m.recordBackupSealKeys([]string{founders.PublicKeyB64}, []string{founders.OwnerBytesB64}); err != nil {
+		t.Fatal(err)
+	}
+	if got := o.ceremony(t); got.Status != ceremonySigning {
+		t.Fatalf("the ceremony is %s", got.Status)
+	}
+	sealsTo(t, o.m.CoreServer, founders)
+	return founders, theirs
+}
+
+// A machine that stops once the owners' rotation is in its key log, before it
+// recorded anything of it, records it when it next starts, before the next
+// ceremony's record takes the place of this one's, and where somebody would
+// abandon the ceremony: it is made, and cannot be.
+func TestAMachineStoppedOnceItsOwnersChangedFollowsThemLater(t *testing.T) {
 	for name, comesBack := range map[string]func(t *testing.T, o *anOrganisation){
 		"at the next start": func(_ *testing.T, o *anOrganisation) { o.m.finishGivingTheBackupsToTheOwners() },
 		"at the next ceremony": func(t *testing.T, o *anOrganisation) {
@@ -245,53 +297,119 @@ func TestAMachineStoppedBeforeItRecordedTheBackupKeysRecordsThemLater(t *testing
 				t.Fatalf("start: %d %s", code, body)
 			}
 		},
+		"where it would be abandoned": func(t *testing.T, o *anOrganisation) {
+			w := httptest.NewRecorder()
+			o.m.handleAbandonCeremony(w, httptest.NewRequest(http.MethodDelete, "/owners/ceremony", nil))
+			if w.Code != http.StatusConflict {
+				t.Fatalf("a ceremony whose rotation is made was abandoned: %d %s", w.Code, w.Body)
+			}
+			if c := o.ceremony(t); c.Status != ceremonyApplied || c.RotationSAID == "" {
+				t.Fatalf("the ceremony is %s", c.Status)
+			}
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := aFoundedOrganisation(t)
-			aVolumeIsRemade(o.m.CoreServer)
-			founders, _ := o.theFoundersBackupKey(t)
-			o.aPerson(deviceC, 20)
-			theirs, _ := aBackupKeyFrom(t, deviceC, 32)
-			o.gives = map[string]*anOwnersBackupKey{deviceC: theirs}
-
-			// The keys cannot be recorded: whose they are is a folder.
-			whose := filepath.Join(o.m.DataDir, ownersBackupKeysFile)
-			before, err := os.ReadFile(whose)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Remove(whose); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Mkdir(whose, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			// An acceptance reads the file too, so the key is put with the
-			// ceremony as it is once accepted.
-			delete(o.gives, deviceC)
-			o.bringIn(t, deviceC, 1)
-			ceremonyMu.Lock()
-			c, err := o.m.loadCeremony()
-			if err != nil || c.Status != ceremonyApplied || c.backupsFollowed {
-				t.Fatalf("the ceremony whose keys could not be recorded: %+v %v", c, err)
-			}
-			c.backupKeys = []anOwnersBackupKey{*theirs}
-			err = o.m.saveCeremony(c)
-			ceremonyMu.Unlock()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Remove(whose); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(whose, before, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			sealsTo(t, o.m.CoreServer, founders)
-
+			founders, theirs := theMachineStoppedWhileCBecameAnOwner(t, o)
 			comesBack(t, o)
 			sealsTo(t, o.m.CoreServer, founders, theirs)
 		})
+	}
+}
+
+// Where the keys cannot be recorded, they stay with the made ceremony and are
+// recorded at the next start.
+func TestBackupKeysThatCannotBeRecordedAreRecordedLater(t *testing.T) {
+	o := aFoundedOrganisation(t)
+	founders, theirs := theMachineStoppedWhileCBecameAnOwner(t, o)
+	whose := filepath.Join(o.m.DataDir, ownersBackupKeysFile)
+	before, err := os.ReadFile(whose)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(whose, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	o.m.finishGivingTheBackupsToTheOwners()
+	if c := o.ceremony(t); c.Status != ceremonyApplied || c.backupsFollowed || len(c.backupKeys) != 1 {
+		t.Fatalf("the ceremony is %s, followed=%v, with %d keys", c.Status, c.backupsFollowed, len(c.backupKeys))
+	}
+	if err := os.WriteFile(whose, before, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	o.m.finishGivingTheBackupsToTheOwners()
+	sealsTo(t, o.m.CoreServer, founders, theirs)
+}
+
+// A core that starts finishes what the ceremony before left.
+func TestAStartFinishesWhatACeremonyLeft(t *testing.T) {
+	rl := aPhonesWorld(t)
+	s := aStartedDevice(t, rl)
+	if w := handsOver(t, s); w.Code != http.StatusCreated {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	foundsWithTheWordsKey(t, s)
+	theirs, _ := aBackupKeyFrom(t, deviceC, 32)
+	ceremonyMu.Lock()
+	err := s.saveCeremony(&OwnerCeremony{ID: "made", Status: ceremonyApplied, backupKeys: []anOwnersBackupKey{*theirs},
+		Invited: []CeremonyInvitee{{OwnerAID: deviceC}}})
+	ceremonyMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealsTo(t, theSameDeviceStartedAgain(t, rl, s), theirs)
+}
+
+// Nothing written to the configuration while the owners change puts back the
+// keys of the owners before.
+func TestASettingWrittenWhileTheOwnersChangeKeepsTheNewKeys(t *testing.T) {
+	o := aFoundedOrganisation(t)
+	s := o.m.CoreServer
+	a, _ := aBackupKeyFrom(t, deviceA, 31)
+	c, _ := aBackupKeyFrom(t, deviceC, 32)
+	stop, ended := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(ended)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			s.handleBackupPutConfig(httptest.NewRecorder(), ownerRequest(http.MethodPut, "/api/backup/config", strings.NewReader(`{"enabled":true}`), s))
+			_ = s.backupService().RecordOpenedByAnOwner(time.Now())
+		}
+	}()
+	for i := range 100 {
+		k := []*anOwnersBackupKey{a, c}[i%2]
+		if err := s.recordAnOwnersBackupKeys(k.OwnerAID, []string{k.PublicKeyB64}, []string{k.OwnerBytesB64}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Millisecond)
+		cfg, err := s.backupService().LoadConfig()
+		if err != nil || !slices.Equal(cfg.SealToPublicKeysB64, []string{k.PublicKeyB64}) {
+			t.Errorf("change %d was undone (%v)", i, err)
+			break
+		}
+	}
+	close(stop)
+	<-ended
+}
+
+// However many keys the founding owner gave, there is room for every owner.
+func TestOneOwnersManyKeysLeaveRoomForEveryOwner(t *testing.T) {
+	var many []anOwnersBackupKey
+	for i := range backup.MaxSealedSlots {
+		k, _ := aBackupKeyFrom(t, "founder", byte(100+i))
+		many = append(many, *k)
+	}
+	theirs, _ := aBackupKeyFrom(t, deviceC, 32)
+	c := &OwnerCeremony{Invited: []CeremonyInvitee{{OwnerAID: "founder"}, {OwnerAID: deviceC}}, backupKeys: []anOwnersBackupKey{*theirs}}
+	if got, _ := theBackupKeysAfter(c, many); len(got) != 2 || got[0] != many[0] || got[1] != *theirs {
+		t.Fatalf("%d keys, want the founding owner's first and the other owner's", len(got))
+	}
+	if got, _ := theBackupKeysAfter(c, many[:3]); len(got) != 4 {
+		t.Fatalf("%d keys, want all four where there is room", len(got))
 	}
 }
 

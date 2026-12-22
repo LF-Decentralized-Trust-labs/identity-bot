@@ -103,6 +103,10 @@ type ownerRecoverySlot struct {
 // person who could recover the volume cannot.
 const recoveryPadTo = 8
 
+// MostOwnerKeys is the most owners' keys the recovery record has room for in
+// the header's metadata area: a slot for more is refused before it is written.
+const MostOwnerKeys = 40
+
 type sealedForOwner struct {
 	// No owner is named. An organisation's list of owners is not something to
 	// publish on every copy of its volume, and trying a handful of slots costs
@@ -142,9 +146,10 @@ func addOwnerRecovery(device string, sealPublicKeysB64 []string, currentKey []by
 // makeOwnerRecovery writes the owners' recovery slot and its record. Where the
 // volume has one already it is left alone, or with again set, taken out and
 // made anew for the owners given: a fresh secret, so nothing that opened the
-// slot before opens it now. Both changes are made to one checked copy, and the
-// device goes from the one header to the other: it is never written without
-// a recovery slot in between.
+// slot before opens it now. Both changes are made to one checked copy, so a
+// step that fails leaves the device as it was. A stop while the header is
+// written back can leave a recovery slot that opens for nobody until it is
+// made again; the launch slot is never changed.
 func makeOwnerRecovery(device string, sealPublicKeysB64 []string, currentKey []byte, again bool) error {
 	if len(sealPublicKeysB64) == 0 {
 		return fmt.Errorf("no owner keys supplied, so there is nobody to give a way back in to")

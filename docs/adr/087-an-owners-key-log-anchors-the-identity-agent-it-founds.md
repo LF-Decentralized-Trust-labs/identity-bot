@@ -908,8 +908,8 @@ machine's seed made is not: its contacts, its assets' keys, its data.
    new machine key that the owner's request proposes (rule 10).
 4. **The machine signs last and records the identity** through the founding check of ADR-029
    Amendment 10, decision 3: its seed makes the key the event lists first (ADR-029 Amendment 12).
-   It records the owner who asked as the owner its sealed storage opens for, and sends its log to
-   the witnesses. It seals its backups, and its volume's owner recovery, to the backup key that owner
+   It keeps the owner who asked as the owner in its sealed owner record, and sends its log to the
+   witnesses. It seals its backups, and its volume's owner recovery, to the backup key that owner
    sent and to the one each other owner gave when they accepted (ADR-029 Amendment 15). That is not
    the rotation's owner seals, which name every owner (rule 7): the machine obeys every owner the log
    names, whether or not they gave a key.

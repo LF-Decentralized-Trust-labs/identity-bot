@@ -253,7 +253,7 @@ func (s *CoreServer) handleStartCeremony(w http.ResponseWriter, r *http.Request)
 	// The ceremony before this one is written over below, so what it had still
 	// to record is recorded first.
 	if last, lerr := s.loadCeremony(); lerr == nil && last != nil {
-		s.theBackupsFollowTheOwners(last)
+		s.finishWhatACeremonyLeft(last)
 	}
 	if current, lerr := s.loadCeremony(); lerr == nil && current != nil && (current.Status == ceremonyCollecting || current.Status == ceremonySigning) {
 		// One at a time. Two overlapping ceremonies would each rotate from a key
@@ -332,6 +332,10 @@ func (s *CoreServer) handleAbandonCeremony(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not read the ceremony", err.Error())
 		return
+	}
+	if c != nil {
+		// One whose rotation is in the key log is made, not abandoned.
+		s.finishWhatACeremonyLeft(c)
 	}
 	if c == nil || (c.Status != ceremonyCollecting && c.Status != ceremonySigning) {
 		writeError(w, http.StatusConflict, "Nothing to abandon", "no ceremony is under way")

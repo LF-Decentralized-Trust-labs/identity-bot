@@ -158,6 +158,31 @@ func TestARecoverySlotThatCannotBeMadeAgainLeavesTheOneThereIs(t *testing.T) {
 	}
 }
 
+// theMostOwners is as many owners' keys as a slot has room for.
+func theMostOwners(t *testing.T) (first, last []byte, pubs []string) {
+	t.Helper()
+	for i := range MostOwnerKeys {
+		priv, pub := anOwner(t, byte(10+i))
+		if first == nil {
+			first = priv
+		}
+		last, pubs = priv, append(pubs, pub)
+	}
+	return first, last, pubs
+}
+
+// The record has room for MostOwnerKeys owners, whose bytes are given too.
+func TestARecoverySlotHasRoomForTheMostOwners(t *testing.T) {
+	h, key := adoptedHost(t, asCryptsetupWould(t))
+	first, last, pubs := theMostOwners(t)
+	if err := makeOwnerRecovery(h.device, pubs, key, true); err != nil {
+		t.Fatal(err)
+	}
+	if !opensFor(t, h.device, first, h.formatted.VolumeKey) || !opensFor(t, h.device, last, h.formatted.VolumeKey) {
+		t.Fatal("an owner among the most there is room for cannot open the slot")
+	}
+}
+
 // The same with the real cryptsetup.
 func TestTheRecoverySlotIsMadeAgainOnARealVolume(t *testing.T) {
 	realCryptsetup(t)
@@ -203,6 +228,12 @@ func TestTheRecoverySlotIsMadeAgainOnARealVolume(t *testing.T) {
 	if hdr, err = readCheckedHeader(device); err != nil {
 		t.Fatal(err)
 	}
+	_, _, most := theMostOwners(t)
+	defer func() {
+		if err := makeOwnerRecovery(device, most, key, true); err != nil {
+			t.Errorf("cryptsetup has no room for %d owners: %v", len(most), err)
+		}
+	}()
 	// cryptsetup agrees, in any slot.
 	for _, c := range []struct {
 		name   string

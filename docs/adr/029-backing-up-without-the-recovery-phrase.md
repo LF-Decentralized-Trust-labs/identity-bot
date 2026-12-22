@@ -16,6 +16,9 @@
 **Amended:** 2026-12-01 — Amendment 10: a root seed reaches a device by one of three acts and nothing else makes or replaces one; the core is told what kind of device it runs on before it starts; an identity is first recorded only where the stored seed makes its key; what a backup status may say depends on the kind of device, and a backup only its writer could open is not written. It supersedes parts of Amendment 9 (see "Amendment 10, 2026-12-01: where a root seed may come from, and where an identity may be recorded" at the end)
 **Amended:** 2026-12-05 — Amendment 11: an owner's key is found from bytes in the archive, not by a search (see "Amendment 11, 2026-12-05: an owner's key is found from bytes in the archive, not by a search" at the end)
 **Amended:** 2026-12-07 — Amendment 12: an organisation's recovery rotation is signed by its owners; a machine takes no restore by recovery words, only by its owners' approval; a restore by approval waits for the owner's device to sign; a machine is recorded where its seed makes the key an organisation's establishment event lists first; a waiting machine may take a lost machine's place; a restored machine makes its new key through a salt of its own, which the machine it replaces cannot make; an owner's device signs a new machine key only as somebody with standing proposed it (see "Amendment 12, 2026-12-07: an organisation's owners sign its restore" at the end)
+**Amended:** 2026-12-08 — Amendment 13: a copy is made again when what only a backup brings back changes (at the end)
+**Amended:** 2026-12-11 — Amendment 14: every archive is signed by its identity, and a restore checks nothing else about who wrote it (at the end)
+**Amended:** 2026-12-22 — Amendment 15: every owner's key opens an owned Identity Agent's backups, and a copy a day old is made again (at the end)
 
 ## Context
 
@@ -1600,20 +1603,27 @@ ceremony's rotation is made it records them:
 - an owner carried forward without taking part keeps the one recorded for them;
 - an owner the rotation no longer names has none.
 
-A ceremony that ends without its rotation changes nothing, and the keys given for it are dropped. A
-machine that stops between the rotation and the record finishes at its next start, or before the
-next ceremony begins. A replacement of a machine does the same for each owner who takes part; a
-restore does not, since the archive carries the keys. No answer the machine gives about a ceremony
-carries them.
+A ceremony that ends without its rotation changes nothing, and the keys given for it are dropped.
+Whether the rotation was made is read from the key log: a machine that stops once it is there, and
+before anything else is recorded, finishes at its next start, or before the next ceremony begins,
+and that ceremony cannot be abandoned. A replacement of a machine does the same for each owner who
+takes part; a restore does not, since the archive carries the keys. No answer the machine gives
+about a ceremony carries them.
+
+The keys are changed in the backup configuration under one lock with every other change to it, so
+a setting written at the same moment does not put back the owners before.
 
 **2. Which owner gave each key is recorded** in `owners_backup_keys.json`, in the data directory,
 so every archive carries it. A machine from before this amendment holds one key and no such record:
 that key is the owner's it was sealed to in the same act.
 
 **3. A key that would harm the other owners is refused when it is given:** one nothing can be
-sealed to, since every archive is sealed to every owner, and a key or owner bytes that another owner
-gave. Whether a key comes from the owner's own recovery words cannot be checked by the machine; a
-wrong one leaves out only the owner who gave it.
+sealed to, since every archive is sealed to every owner; one not written the one way standard
+base64 writes it; and a key or owner bytes that another owner gave. A founding and a replacement
+take a list of keys from one owner. Where all the owners' keys together are more than 40, the most
+the volume's recovery record has room for, each owner keeps the first they gave. Whether a key
+comes from the owner's own recovery words cannot be checked by the machine; a wrong one leaves out
+only the owner who gave it.
 
 **4. When the owners change, everything sealed to them is made again.**
 
@@ -1640,27 +1650,22 @@ through two real Identity Agents and opens the copy and the archive with what ea
 make, before, while and after they are an owner.
 `TestAChangeOfOwnersSendsACompleteArchiveTheOwnersNowOpen` reads the kind of each archive sent.
 `TestTheRecoverySlotIsMadeAgainOnARealVolume` replaces the slot with cryptsetup and asks cryptsetup
-which secrets open it. `TestAMachineStoppedBeforeItRecordedTheBackupKeysRecordsThemLater` stops the
-machine in between. `TestAnOwnedMachineKeepsACopyOnItselfAndMakesItAgainEveryDay` runs an
-organisation's machine whose copy turns a day old.
+which secrets open it. `TestAMachineStoppedOnceItsOwnersChangedFollowsThemLater` stops the machine
+once the rotation is in its key log. `TestASettingWrittenWhileTheOwnersChangeKeepsTheNewKeys`
+writes settings while the owners change.
+`TestAnOwnedMachineKeepsACopyOnItselfAndMakesItAgainEveryDay` runs an organisation's machine whose
+copy turns a day old.
 
 ### Limits
 
-Each says which kind it is.
-
-- **What was made before an owner was removed still opens for them:** archives, copies, and any
-  earlier copy of the machine's disk. *Accepted by design* for archives, as Amendment 13 says. For
-  the disk, *not built yet:* the volume is encrypted again under a new volume key when an owner is
-  removed, so an earlier header opens nothing written since.
-- **An owner whose key the machine was never given cannot open its backups until they take part in
-  a ceremony.** That is an owner brought in before this amendment, or one carried forward when a
-  machine is replaced with no backup. *Not built yet:* an owner's device gives its key to a machine
-  that has none for it, signed as that owner, with no ceremony.
-- **Where no owner who stays has a key on the machine, it goes on sealing to the ones it has,** a
-  removed owner's among them, and logs it. *Not built yet:* as the limit above.
-- **A slot that could not be replaced is tried again only at the next start.** Until then a
-  removed owner who has the disk still opens it. *Not built yet:* it is tried again at an interval,
-  and status says it is owed.
+| Limit | Kind | Does it stop this change doing its job? | Fix |
+|---|---|---|---|
+| Archives and copies made before an owner was removed still open for them, and so does one that was already being made. | Accepted by design. | No: everything made after is sealed to the owners there are. | None: a file that has left cannot be recalled (Amendment 13). |
+| A removed owner who holds an earlier copy of the machine's disk can open that copy, and with its volume key the disk as it is now. | Not built yet. | Partly, for a volume whose disk a removed owner can reach. | Encrypt the volume again under a new volume key when an owner is removed. |
+| An owner whose key the machine was never given cannot open its backups until they take part in an ownership ceremony other than a restore's: one brought in before this amendment, or carried forward in a replacement. | Not built yet. | Partly, for those owners, until that ceremony. | Their device gives the key, signed as that owner, with no ceremony. |
+| Where no owner who stays has a key on the machine, it goes on sealing to the keys it has, a removed owner's among them, and logs it. | Not built yet. | Partly, in that case. | As the limit above. |
+| A recovery slot that could not be replaced is tried again only at the next start, and only the log says so. | Not built yet. | No: the slot is replaced at the next start. | Try again at an interval, and say in status that it is owed. |
+| An owner can give the owner bytes of another who has not given theirs yet, and that other is then refused in this ceremony. The refusal names who gave them. | Accepted by design. | No: the ceremony is abandoned and begun again without that owner's acceptance first. | None: only an owner's own device can tell whose bytes they are. |
 
 ### Consequences
 

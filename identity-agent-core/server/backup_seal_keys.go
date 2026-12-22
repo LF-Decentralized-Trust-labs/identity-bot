@@ -103,10 +103,8 @@ func (s *CoreServer) recordBackupSealKeys(keysB64, ownerBytesB64 []string) error
 		return err
 	}
 
-	cfg, err := s.backupService().LoadConfig()
-	if err != nil {
-		return fmt.Errorf("load backup config: %w", err)
-	}
-	cfg.SetSealRecipients(keysB64, ownerBytesB64)
-	return s.backupService().SaveConfig(cfg)
+	return s.backupService().ChangeConfig(func(cfg *backup.Config) error {
+		cfg.SetSealRecipients(keysB64, ownerBytesB64)
+		return nil
+	})
 }

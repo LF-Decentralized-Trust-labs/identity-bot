@@ -274,12 +274,6 @@ func (s *CoreServer) handleBackupPutConfig(w http.ResponseWriter, r *http.Reques
 	for _, d := range cfg.Destinations {
 		elsewhereWas[d.ID] = d.Elsewhere
 	}
-	// What only the machine records of itself: when an owner's device opened
-	// one of its backups. It is what status calls "verified by an owner", so
-	// it is never taken from a request.
-	openedByAnOwnerWas := cfg.OpenedByAnOwnerAt
-	// And which owners its encrypted volume's recovery slot was made for.
-	volumeSealedToWas := cfg.VolumeSealedTo
 
 	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid config", err.Error())
@@ -314,9 +308,6 @@ func (s *CoreServer) handleBackupPutConfig(w http.ResponseWriter, r *http.Reques
 		}
 		cfg.Destinations[i].Elsewhere = elsewhereWas[id]
 	}
-
-	cfg.OpenedByAnOwnerAt = openedByAnOwnerWas
-	cfg.VolumeSealedTo = volumeSealedToWas
 
 	// Recipients are not settable here.
 	//
@@ -356,7 +347,18 @@ func (s *CoreServer) handleBackupPutConfig(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	if err := s.backupService().SaveConfig(cfg); err != nil {
+	if err := s.backupService().ChangeConfig(func(now *backup.Config) error {
+		// What only the machine records is never taken from a request, and is
+		// kept as it is at this moment: the owners may have changed since the
+		// configuration was read above. It is who the backups are sealed to;
+		// which owners the encrypted volume's recovery slot was made for; and
+		// when an owner's device opened a backup, which status calls "verified
+		// by an owner".
+		cfg.SealToPublicKeysB64, cfg.SealToOwnerBytesB64 = now.SealToPublicKeysB64, now.SealToOwnerBytesB64
+		cfg.VolumeSealedTo, cfg.OpenedByAnOwnerAt = now.VolumeSealedTo, now.OpenedByAnOwnerAt
+		*now = cfg
+		return nil
+	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "Save config failed", err.Error())
 		return
 	}
@@ -392,13 +394,10 @@ func (s *CoreServer) handleBackupUpsertDestination(w http.ResponseWriter, r *htt
 		writeError(w, http.StatusBadRequest, "Invalid destination", err.Error())
 		return
 	}
-	cfg, err := s.backupService().LoadConfig()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "Load config failed", err.Error())
-		return
-	}
-	backup.UpsertDestination(&cfg, req.Destination)
-	if err := s.backupService().SaveConfig(cfg); err != nil {
+	if err := s.backupService().ChangeConfig(func(cfg *backup.Config) error {
+		backup.UpsertDestination(cfg, req.Destination)
+		return nil
+	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "Save failed", err.Error())
 		return
 	}
@@ -696,13 +695,10 @@ func (s *CoreServer) handleBackupPutOffer(w http.ResponseWriter, r *http.Request
 	if offer.ReserveBytes <= 0 {
 		offer.ReserveBytes = backup.DefaultOffer().ReserveBytes
 	}
-	cfg, err := s.backupService().LoadConfig()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "Load config failed", err.Error())
-		return
-	}
-	cfg.Offer = offer
-	if err := s.backupService().SaveConfig(cfg); err != nil {
+	if err := s.backupService().ChangeConfig(func(cfg *backup.Config) error {
+		cfg.Offer = offer
+		return nil
+	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "Save config failed", err.Error())
 		return
 	}

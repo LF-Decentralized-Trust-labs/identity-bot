@@ -324,6 +324,10 @@ func DefaultConfig() Config {
 func (s *ConfigStore) LoadConfig() (Config, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	return s.loadConfigLocked()
+}
+
+func (s *ConfigStore) loadConfigLocked() (Config, error) {
 	data, err := os.ReadFile(s.configPath())
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -338,9 +342,33 @@ func (s *ConfigStore) LoadConfig() (Config, error) {
 	return cfg, nil
 }
 
+// SaveConfig writes cfg whole. What changes part of a configuration that is
+// in use goes through ChangeConfig.
 func (s *ConfigStore) SaveConfig(cfg Config) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.saveConfigLocked(cfg)
+}
+
+// ChangeConfig reads the configuration, has change change it, and writes it,
+// with no other writer in between. Loaded and saved apart, a change made in
+// between is undone: a destination's result noted while the owners change
+// would put back the keys of the owners before. change is short and calls
+// nothing of the store; where it answers an error nothing is written.
+func (s *ConfigStore) ChangeConfig(change func(*Config) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, err := s.loadConfigLocked()
+	if err != nil {
+		return err
+	}
+	if err := change(&cfg); err != nil {
+		return err
+	}
+	return s.saveConfigLocked(cfg)
+}
+
+func (s *ConfigStore) saveConfigLocked(cfg Config) error {
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err

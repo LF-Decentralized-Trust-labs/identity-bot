@@ -942,6 +942,11 @@ func (s *Service) SaveConfig(cfg Config) error {
 	return s.ConfigStore.SaveConfig(cfg)
 }
 
+// ChangeConfig changes part of the configuration (ConfigStore.ChangeConfig).
+func (s *Service) ChangeConfig(change func(*Config) error) error {
+	return s.ConfigStore.ChangeConfig(change)
+}
+
 // LoadConfig returns current configuration.
 func (s *Service) LoadConfig() (Config, error) {
 	return s.ConfigStore.LoadConfig()
@@ -1096,8 +1101,10 @@ func (s *Service) noteThatArchivesAreSigned() error {
 	if err != nil || cfg.ArchivesSignedSince != "" {
 		return err
 	}
-	cfg.ArchivesSignedSince = time.Now().UTC().Format(time.RFC3339)
-	return s.ConfigStore.SaveConfig(cfg)
+	return s.ConfigStore.ChangeConfig(func(cfg *Config) error {
+		cfg.ArchivesSignedSince = time.Now().UTC().Format(time.RFC3339)
+		return nil
+	})
 }
 
 // OwesItsDestinationsASignedArchive reports whether a destination that is

@@ -704,7 +704,8 @@ func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance, founding bool, org
 	// The organisation cannot check that they make the key (that needs the
 	// owner's root); they are covered by the owner's signature over the redeem,
 	// and a wrong value harms only that owner's own recovery, so the owner's
-	// word is enough here.
+	// word is enough here. Another owner's bytes are refused when a ceremony's
+	// acceptance is recorded (aBackupKeyIsAnothers).
 	if a.BackupSealOwnerBytesB64 != "" && a.BackupSealPublicKeyB64 == "" {
 		return SignerAccepted{}, fmt.Errorf("%w: owner bytes were sent with no seal key for them to go with", ErrRedeemMalformed)
 	}

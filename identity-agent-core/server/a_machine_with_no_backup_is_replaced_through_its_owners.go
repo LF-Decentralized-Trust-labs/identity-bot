@@ -532,17 +532,10 @@ func (s *CoreServer) takeAReplacementSignature(w http.ResponseWriter, c *OwnerCe
 		writeError(w, http.StatusConflict, "The machine could not be replaced", c.Detail)
 		return
 	}
-	c.Status, c.Detail, c.RotationSAID = ceremonyApplied, "", ev.SAID
-	c.AppliedAt = time.Now().UTC()
-	c.Stage, c.PendingRawB64, c.PendingSAID = "", "", ""
-	// The log and the signatures are the identity's now; the ceremony keeps
-	// no second copy of them.
-	c.Replacement.Base, c.Replacement.Sigs = nil, nil
-	if err := s.saveCeremony(c); err != nil {
-		writeError(w, http.StatusInternalServerError, "Could not record the ceremony", err.Error())
+	if err := s.theCeremonyIsMade(c, ev.SAID); err != nil {
+		writeError(w, http.StatusInternalServerError, "The machine was replaced, and the record of it could not be kept", err.Error())
 		return
 	}
-	s.theBackupsFollowTheOwners(c)
 	jsonreply.Write(w, http.StatusCreated, map[string]any{"status": "recorded", "applied": true})
 }
 
