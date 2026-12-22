@@ -1,0 +1,57 @@
+Filesystem volume name:   <none>
+Last mounted on:          <not available>
+Filesystem UUID:          5c2f95fc-a72b-471b-9e7c-599ff3b2f9ea
+Filesystem magic number:  0xEF53
+Filesystem revision #:    1 (dynamic)
+Filesystem features:      has_journal ext_attr resize_inode dir_index orphan_file filetype extent 64bit flex_bg metadata_csum_seed sparse_super large_file huge_file dir_nlink extra_isize metadata_csum
+Filesystem flags:         signed_directory_hash 
+Default mount options:    user_xattr acl
+Filesystem state:         clean
+Errors behavior:          Continue
+Filesystem OS type:       Linux
+Inode count:              65536
+Block count:              65536
+Reserved block count:     3276
+Overhead clusters:        8262
+Free blocks:              57236
+Free inodes:              65524
+First block:              0
+Block size:               4096
+Fragment size:            4096
+Group descriptor size:    64
+Reserved GDT blocks:      31
+Blocks per group:         32768
+Fragments per group:      32768
+Inodes per group:         32768
+Inode blocks per group:   2048
+Flex block group size:    16
+Filesystem created:       Wed Dec 16 06:55:13 2026
+Last mount time:          n/a
+Last write time:          Wed Dec 16 06:55:13 2026
+Mount count:              0
+Maximum mount count:      -1
+Last checked:             Wed Dec 16 06:55:13 2026
+Check interval:           0 (<none>)
+Lifetime writes:          273 kB
+Reserved blocks uid:      0 (user root)
+Reserved blocks gid:      0 (group root)
+First inode:              11
+Inode size:               256
+Required extra isize:     32
+Desired extra isize:      32
+Journal inode:            8
+Default directory hash:   half_md4
+Directory Hash Seed:      67840961-8639-45e0-9b55-542873a8f4a7
+Journal backup:           inode blocks
+Checksum type:            crc32c
+Checksum:                 0xfa821133
+Checksum seed:            0xb6308888
+Orphan file inode:        12
+Journal features:         (none)
+Total journal size:       16M
+Total journal blocks:     4096
+Max transaction length:   4096
+Fast commit length:       0
+Journal sequence:         0x00000001
+Journal start:            0
+

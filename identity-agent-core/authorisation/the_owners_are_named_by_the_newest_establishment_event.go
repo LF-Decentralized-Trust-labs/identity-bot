@@ -12,8 +12,7 @@ import (
 // request was signed by an owner the organisation names. The reading is
 // drivers.OwnersFromKEL, which the two-log ownership check applies too, so the
 // Identity Agent obeys exactly the owners every verifier sees. Why the seal has
-// this shape is set out where the seal is written (ownerAnchorSeal, in the
-// server).
+// this shape is set out where the seal is written (drivers.OwnerSeal).
 
 // OwnerSealSN is the position an owner seal names: the owner's inception.
 const OwnerSealSN = drivers.OwnerSealSN

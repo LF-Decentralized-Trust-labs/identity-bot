@@ -270,8 +270,7 @@ func TestThePersonsAgentRefusesABadStatementBeforeAnyScreen(t *testing.T) {
 	delete(ask, "sig")
 	seed, _ := asset.AssetSigningSeed(w.asker.org.DataDir, asset.Asset{ID: theWebsite, KeyScheme: asset.KeySchemeOfTheContract})
 	unsigned, _ := json.Marshal(ask)
-	sig, _ := login.SignAsk(unsigned, seed)
-	signed, _ := injectSig(unsigned, sig)
+	signed, _ := signAsk(unsigned, seed)
 	w.asker.org.statementMu.Lock()
 	rec.askBytes = signed
 	w.asker.org.statementMu.Unlock()
@@ -283,8 +282,7 @@ func TestThePersonsAgentRefusesABadStatementBeforeAnyScreen(t *testing.T) {
 	ask["site_aid"] = "EsomeoneElsesIdentifier"
 	delete(ask, "sig")
 	unsigned, _ = json.Marshal(ask)
-	sig, _ = login.SignAsk(unsigned, seed)
-	signed, _ = injectSig(unsigned, sig)
+	signed, _ = signAsk(unsigned, seed)
 	w.asker.org.statementMu.Lock()
 	rec.askBytes = signed
 	w.asker.org.statementMu.Unlock()
@@ -382,8 +380,7 @@ func TestAnExpiredStatementIsNotShown(t *testing.T) {
 	delete(ask, "sig")
 	seed, _ := asset.AssetSigningSeed(w.asker.org.DataDir, asset.Asset{ID: theWebsite, KeyScheme: asset.KeySchemeOfTheContract})
 	unsigned, _ := json.Marshal(ask)
-	sig, _ := login.SignAsk(unsigned, seed)
-	rec.askBytes, _ = injectSig(unsigned, sig)
+	rec.askBytes, _ = signAsk(unsigned, seed)
 	w.asker.org.statementMu.Unlock()
 	if code, _, _ := w.decode(t, s.Pointer); code == http.StatusOK {
 		t.Fatal("an expired statement was shown")

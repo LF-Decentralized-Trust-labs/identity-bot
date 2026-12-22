@@ -81,7 +81,7 @@ type WatcherLog struct {
 
 // Evidence is what an alert rests on.
 type Evidence struct {
-	Kind string `json:"kind"` // "duplicity" or "watcher"
+	Kind string `json:"kind"` // "duplicity", "recovery" or "watcher"
 	// Identifier is the identity the two events belong to; Reverify refuses
 	// events of any other.
 	Identifier  string `json:"identifier,omitempty"`
@@ -102,6 +102,9 @@ type Evidence struct {
 	Events []EventDetail `json:"events,omitempty"`
 	// Watcher is the standing watcher the rival event came from, or the one flagged.
 	Watcher string `json:"watcher,omitempty"`
+	// Witness is the witness the rival event came from, where a witness of
+	// the identity handed it over (RecordProvenFork).
+	Witness string `json:"witness,omitempty"`
 	// Why says, for a watcher alert, how its answer did not hold up.
 	Why string `json:"why,omitempty"`
 	// WrongIdentity is true when the watcher answered about a different
@@ -122,12 +125,15 @@ const (
 	FaultEventRefused       = "event_refused"         // an event of its log breaks the presented log's own rules
 )
 
-// Reverify checks a duplicity alert's evidence from what it stores and nothing
-// else: the prior log verifies, and both events at the contested place verify
-// against the state it leaves, and are two different events. Anyone can run it.
+// Reverify checks the evidence of a duplicity alert, or of a recovery alert,
+// from what it stores and nothing else: the prior log verifies, and both
+// events at the contested place are the identity's own, verify against the
+// state it leaves, and are two different events. For a duplicity neither is a
+// recovery rotation replacing the other. For a recovery the rival is exactly
+// that: a rotation KERI lets replace the held event. Anyone can run it.
 func (e Evidence) Reverify() error {
-	if e.Kind != "duplicity" {
-		return errors.New("only duplicity evidence holds two signed events")
+	if e.Kind != "duplicity" && e.Kind != "recovery" {
+		return errors.New("only duplicity and recovery evidence holds two signed events")
 	}
 	if e.HeldMessage == "" || e.RivalMessage == "" {
 		return errors.New("the evidence does not hold both events")
@@ -159,15 +165,13 @@ func (e Evidence) Reverify() error {
 			return fmt.Errorf("an event does not decode: %w", err)
 		}
 		msgs[i] = m
-		v, err := keri.VerifyEvent(before, m)
-		if err != nil {
+		if _, err := keri.VerifyEvent(before, m); err != nil {
 			return fmt.Errorf("an event at place %d does not verify: %w", e.SequenceNum, err)
 		}
 		ev, err := keri.ParseEvent(m)
 		if err != nil || int(ev.SN) != e.SequenceNum {
 			return errors.New("an event is not at the contested place")
 		}
-		_ = v
 		if e.Identifier == "" || ev.Identifier != e.Identifier {
 			return errors.New("an event is not of the identity the evidence is about")
 		}
@@ -176,12 +180,19 @@ func (e Evidence) Reverify() error {
 	if said[0] == said[1] {
 		return errors.New("the two events are the same event")
 	}
-	// A recovery rotation replaces an interaction at its place, in either
-	// direction: the pair is then one history and its repair, not a fork.
-	if e.SequenceNum > 0 {
-		if recoveryRetires(prior, msgs[0], msgs[1]) || recoveryRetires(prior, msgs[1], msgs[0]) {
-			return errors.New("one event is a recovery rotation replacing the other, which is not duplicity")
+	// A recovery rotation replaces an interaction at its place: the pair is
+	// then one history and its repair, not a fork, whichever of the two the
+	// rotation is.
+	replaces := e.SequenceNum > 0 && recoveryRetires(prior, msgs[0], msgs[1])
+	replaced := e.SequenceNum > 0 && recoveryRetires(prior, msgs[1], msgs[0])
+	if e.Kind == "recovery" {
+		if !replaces {
+			return errors.New("the second event is not a recovery rotation that replaces the first")
 		}
+		return nil
+	}
+	if replaces || replaced {
+		return errors.New("one event is a recovery rotation replacing the other, which is not duplicity")
 	}
 	return nil
 }
@@ -221,7 +232,7 @@ func eventDetails(before *keri.KeyState, held, rival []byte) []EventDetail {
 // withEvents fills Events from the stored messages, so an alert stored before
 // the field existed carries it when it is read.
 func (e Evidence) withEvents() Evidence {
-	if e.Kind != "duplicity" || len(e.Events) > 0 || e.HeldMessage == "" || e.RivalMessage == "" {
+	if (e.Kind != "duplicity" && e.Kind != "recovery") || len(e.Events) > 0 || e.HeldMessage == "" || e.RivalMessage == "" {
 		return e
 	}
 	held, err1 := base64.StdEncoding.DecodeString(e.HeldMessage)

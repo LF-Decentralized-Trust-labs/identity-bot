@@ -227,9 +227,7 @@ func TestACustomDomainIsProvedByDNS(t *testing.T) {
 // one: it never comes up later, serving the old mode's address after the
 // owner moved away from it.
 func TestSwitchingModeEndsTheOldRelayStillStarting(t *testing.T) {
-	old := relayRetryWait
-	relayRetryWait = 100 * time.Millisecond
-	defer func() { relayRetryWait = old }()
+	setFor(t, relayRetryWait, 100*time.Millisecond)
 
 	s, priv, _, cancel := relayWorld(t, relayproto.ModePrivate)
 	defer cancel()

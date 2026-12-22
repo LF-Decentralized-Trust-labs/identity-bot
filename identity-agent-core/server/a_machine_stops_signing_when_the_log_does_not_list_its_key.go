@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -59,7 +60,7 @@ func (s *CoreServer) checkTheMachineIsListedIfDue() {
 	if listedCheck.at == nil {
 		listedCheck.at = map[*CoreServer]time.Time{}
 	}
-	last, now := listedCheck.at[s], witnessClock()
+	last, now := listedCheck.at[s], witnessNow()
 	if !last.IsZero() && now.Sub(last) < theMachineIsListedEvery {
 		listedCheck.Unlock()
 		return
@@ -129,32 +130,12 @@ func (s *CoreServer) stopSigningWhereTheLogDoesNotListThisMachine() (bool, error
 		return false, nil
 	}
 
-	in := drivers.ValidateKELInput{AID: identity.AID}
-	for _, ev := range held {
-		raw, err := base64.StdEncoding.DecodeString(ev.RawBytesB64)
-		if err != nil {
-			return false, fmt.Errorf("the key log kept here holds an unreadable event at %d", ev.SequenceNumber)
-		}
-		in.RawEvents = append(in.RawEvents, raw)
-		in.Signatures = append(in.Signatures, ev.ControllerSignatures())
-	}
-	for _, rec := range beyond {
-		raw, err := base64.StdEncoding.DecodeString(fmt.Sprint(rec["raw_bytes_b64"]))
-		if err != nil {
-			return false, fmt.Errorf("the witnessed log holds an unreadable event")
-		}
-		in.RawEvents = append(in.RawEvents, raw)
-		in.Signatures = append(in.Signatures, drivers.RecordSignatures(rec))
-	}
-	res, err := drivers.ValidateKELFromBytes(in)
+	raws, err := verifiedAfter(identity.AID, held, beyond)
 	if err != nil {
 		return false, err
 	}
-	if !res.KelVerified {
-		return false, fmt.Errorf("the witnessed log beyond the one kept here does not verify: %v", res.ValidationErrors)
-	}
 
-	raw := in.RawEvents[len(held)+newest]
+	raw := raws[len(held)+newest]
 	var ev struct {
 		S string   `json:"s"`
 		D string   `json:"d"`
@@ -185,8 +166,15 @@ func (s *CoreServer) stopSigningWhereTheLogDoesNotListThisMachine() (bool, error
 		return false, nil
 	}
 
+	// The record was read before the witnesses were asked, and the owners
+	// may have handed the keys over meanwhile: their hand-over rotation lists
+	// none of this machine's keys either. The store refuses the mark on a
+	// record handed over, in the write itself, so the hand-over stays the one
+	// thing the record says.
 	sn := eventOf(beyond[newest]).sn()
-	if err := s.DataStore.SetNoLongerListed(identity.AID, ev.D); err != nil {
+	if err := s.DataStore.SetNoLongerListed(identity.AID, ev.D); errors.Is(err, store.ErrHandedOverIsNotMarked) {
+		return false, nil
+	} else if err != nil {
 		return false, fmt.Errorf("this machine could not stop signing as %s: %w", identity.AID, err)
 	}
 	s.eventSigners.Delete(identity.AID)
@@ -202,14 +190,23 @@ func (s *CoreServer) stopSigningWhereTheLogDoesNotListThisMachine() (bool, error
 // kept here after that establishment event (after) that the witnessed events
 // supersede are set aside first, never deleted (store.SetAsideEventsFrom).
 func (s *CoreServer) signAgainAt(identity *store.IdentityState, after []store.EventRecord, beyond []map[string]interface{}, key string, gen int) error {
-	for i, kept := range after {
-		if i < len(beyond) && witness.EventDigestOf(beyond[i]) == witness.EventDigestOf(ownLogForVerification([]store.EventRecord{kept})[0]) {
-			continue
+	held := 0 // how many of beyond the log kept here already holds
+	for held < len(after) && held < len(beyond) &&
+		witness.EventDigestOf(beyond[held]) == witness.EventDigestOf(ownLogForVerification(after[held : held+1])[0]) {
+		held++
+	}
+	// Before anything is changed: a record that cannot be written leaves the
+	// machine stopped with its log as it was, to be done again.
+	for _, rec := range beyond[held:] {
+		if err := s.recordWhatAnEventRevokes(identity.AID, []byte(eventOf(rec).raw)); err != nil {
+			return err
 		}
-		if err := s.DataStore.SetAsideEventsFrom(identity.AID, kept.SequenceNumber); err != nil {
-			return fmt.Errorf("set aside the interactions the witnessed log supersedes from %d: %w", kept.SequenceNumber, err)
+	}
+	if held < len(after) {
+		from := after[held].SequenceNumber
+		if err := s.DataStore.SetAsideEventsFrom(identity.AID, from); err != nil {
+			return fmt.Errorf("set aside the interactions the witnessed log supersedes from %d: %w", from, err)
 		}
-		break
 	}
 	for _, rec := range beyond {
 		ev := eventOf(rec)
@@ -254,11 +251,24 @@ func (s *CoreServer) witnessedBeyond(aid string, held []store.EventRecord) ([]ma
 	return got.beyond, nil
 }
 
+// witnessedBeyondAfresh is witnessedBeyond where each witness counted has
+// confirmed what it states with a tip signed over a fresh nonce
+// (readTheWitnessedLogAfresh): what a machine is admitted on.
+func (s *CoreServer) witnessedBeyondAfresh(aid string, held []store.EventRecord) ([]map[string]interface{}, error) {
+	got, err := s.readTheWitnessedLogAfresh(aid, ownLogForVerification(held), witnessThresholdOfHeld(held), len(held))
+	if err != nil || got == nil || got.noWitnesses {
+		return nil, err
+	}
+	return got.beyond, nil
+}
+
 // theMachineIsNoLongerListed is the digest of the witnessed event that no
-// longer lists this machine's key, where the machine stopped for one.
+// longer lists this machine's key, where the machine stopped for one. An
+// identity handed over is not one: a record an earlier version marked
+// during its hand-over still says only that it was handed over.
 func (s *CoreServer) theMachineIsNoLongerListed() (string, bool) {
 	identity, err := s.DataStore.GetIdentity()
-	if err != nil || identity == nil || identity.NoLongerListed == "" {
+	if err != nil || identity == nil || identity.NoLongerListed == "" || identity.HandedOver {
 		return "", false
 	}
 	return identity.NoLongerListed, true

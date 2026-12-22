@@ -91,9 +91,12 @@ func MessagingKeySet(seed []byte) (map[string]interface{}, error) {
 	return k.Anchor()
 }
 
-// NextKeyDigest is the commitment to a next key, as written in k.
-func NextKeyDigest(keyQB64 string) (string, error) {
-	return keri.NextDigest(keyQB64)
+// NextKeyDigest is the commitment to a classical next key: the core's one
+// next-key digest, iacrypto.NextKeyDigest, which puts the key into the form the
+// engine commits to before digesting it. A key given as plain base64 therefore
+// gets the same commitment here as on the engine's own founding.
+func NextKeyDigest(key string) (string, error) {
+	return iacrypto.NextKeyDigest(key)
 }
 
 // Field is one top-level field of an event, in the order the event carries it.

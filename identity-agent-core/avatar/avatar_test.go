@@ -156,6 +156,23 @@ func TestStylizeFlattensColourAndDrawsEdges(t *testing.T) {
 	}
 }
 
+// Drawing or scaling a picture allocates its buffers and not something for
+// every pixel it reads, so what a picture costs does not grow with the number
+// of reads, in an ordinary build or under the race detector.
+func TestNothingIsAllocatedForEachPixelRead(t *testing.T) {
+	raw := noise(t, Size-1, Size, "png", 0)
+	for name, draw := range map[string]func([]byte) (string, error){"Stylize": Stylize, "Normalize": Normalize} {
+		allocations := testing.AllocsPerRun(5, func() {
+			if _, err := draw(raw); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if allocations >= Size*Size {
+			t.Errorf("%s made %.0f allocations for a picture of %d pixels", name, allocations, Size*Size)
+		}
+	}
+}
+
 func TestStylizeRejectsNonImages(t *testing.T) {
 	if _, err := Stylize([]byte("still not an image")); err == nil {
 		t.Error("garbage was accepted for stylizing")

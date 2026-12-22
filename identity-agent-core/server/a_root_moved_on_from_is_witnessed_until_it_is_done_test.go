@@ -143,11 +143,9 @@ func TestAPassThatReadTheRootBeforeItEndedDoesNotAddItsJob(t *testing.T) {
 // A witness that never answers is not contacted for ever: tries get further
 // apart, and after a bound the core gives up and writes that down.
 func TestAWitnessThatNeverHoldsTheRotationIsGivenUpOn(t *testing.T) {
-	old := [3]any{movedOnBackoff, movedOnLongestBackoff, movedOnGiveUpAfter}
-	movedOnBackoff, movedOnLongestBackoff, movedOnGiveUpAfter = 0, 0, 3
-	defer func() {
-		movedOnBackoff, movedOnLongestBackoff, movedOnGiveUpAfter = old[0].(time.Duration), old[1].(time.Duration), old[2].(int)
-	}()
+	setFor(t, movedOnBackoff, 0)
+	setFor(t, movedOnLongestBackoff, 0)
+	setFor(t, movedOnGiveUpAfter, 3)
 
 	w := newWitness()
 	b, _ := foundedWitnessed(t, w, map[string]any{"owner_aid": anOwner})

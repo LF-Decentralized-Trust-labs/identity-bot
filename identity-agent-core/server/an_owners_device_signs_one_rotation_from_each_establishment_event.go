@@ -61,7 +61,7 @@ import (
 // person's confirmation is asked as well. The bound is the device's own: a
 // machine that kept the rotation back is not held to it, and can still
 // publish it later.
-var anEarlierRotationIsAbandonedAfter = 24 * time.Hour
+var anEarlierRotationIsAbandonedAfter = settingOf(24 * time.Hour)
 
 // anEstablishmentEvent names the newest establishment event of the log a
 // rotation follows.
@@ -131,7 +131,7 @@ func (s *CoreServer) keepTheRotationSigned(owner string, ev *keri.Event, est anE
 	var kept store.AnOwnersRotationSignature
 	var err error
 	if abandonEarlier {
-		kept, err = s.DataStore.KeepTheRotationSignedAbandoningTheEarlier(r, time.Now().Add(-anEarlierRotationIsAbandonedAfter))
+		kept, err = s.DataStore.KeepTheRotationSignedAbandoningTheEarlier(r, time.Now().Add(-anEarlierRotationIsAbandonedAfter.get()))
 	} else {
 		kept, err = s.DataStore.KeepTheRotationSignedAt(r)
 	}

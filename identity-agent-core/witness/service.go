@@ -13,6 +13,7 @@ import (
 	"hash/fnv"
 	"log"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,9 +59,12 @@ type Service struct {
 	// on a history that no longer exists. Fixed, so identifiers anybody can
 	// send cannot grow it; two identities sharing a lock only wait in turn.
 	receiving [receivingLocks]sync.Mutex
-	// confirmed is, by identity and witness, the furthest place a witness
-	// has confirmed holding: by its signed tip, or its receipt.
+	// confirmed is, by identity and witness, the newest event a witness was
+	// shown to hold, by its signed tip or its receipt: its place and digest.
 	confirmed sync.Map
+	// otherwise is, by identity and witness, a witness found holding another
+	// event than the kept log's at one of its places (HeldOtherwise).
+	otherwise sync.Map
 	// AskToCoverDelegates says whether this agent's witness requests ask for
 	// the identities it delegates to be witnessed too.
 	AskToCoverDelegates func() bool
@@ -147,6 +151,11 @@ type Service struct {
 
 	// rearmed holds the events given another wait this run (see rearm).
 	rearmed sync.Map
+
+	// cut is, by identity and witness, what this run knows of telling a
+	// witness of the rotation that cut it (TellWitnessesCut).
+	cutMu sync.Mutex
+	cut   map[string]cutWitness
 
 	// bg tracks the work this service starts on its own, which writes to the
 	// store after the call that started it has returned. See background.
@@ -283,7 +292,7 @@ func (s *Service) EventAt(aid string, sn int) (SignedEvent, error) {
 			return SignedEvent{RawBytesB64: e.RawBytesB64, CesrSignature: sigs[0], Signatures: sigs}, nil
 		}
 	}
-	return SignedEvent{}, fmt.Errorf("not_found")
+	return SignedEvent{}, ErrNotHeld
 }
 
 // EventsHeldAt asks each designated witness for the event at sn of an
@@ -362,17 +371,24 @@ func TipStatement(aid, nonce string, sn int, said string) string {
 
 // KelTip is this witness's signed answer for how far it holds aid's key log.
 // When the asker may not read it (see MayRead) the answer is the one for a log
-// that is not held, signed all the same, so the two cannot be told apart.
+// that is not held, signed all the same, so the two cannot be told apart. A log
+// that cannot be read is an error, and nothing is signed.
 func (s *Service) KelTip(aid, nonce string, mayRead bool) (TipAnswer, error) {
 	if s.SignReceipt == nil {
 		return TipAnswer{}, fmt.Errorf("this agent has no witnessing key")
 	}
 	out := TipAnswer{AID: aid, Nonce: nonce, SN: -1}
-	if !mayRead {
-		// answered as if nothing were held
-	} else if kel, err := s.Store.GetKelEvents(aid); err == nil && len(kel) > 0 {
-		last := kel[len(kel)-1]
-		out.SN, out.SAID = last.SequenceNum, last.EventSAID
+	if mayRead {
+		// A log that cannot be read is not answered at all: signing a tip of
+		// -1 for it would say nothing is held.
+		kel, err := s.Store.GetKelEvents(aid)
+		if err != nil {
+			return TipAnswer{}, fmt.Errorf("%w: %v", ErrStoreUnreadable, err)
+		}
+		if len(kel) > 0 {
+			last := kel[len(kel)-1]
+			out.SN, out.SAID = last.SequenceNum, last.EventSAID
+		}
 	}
 	wit, sig, err := s.SignReceipt(TipStatement(aid, nonce, out.SN, out.SAID))
 	if err != nil {
@@ -386,17 +402,25 @@ func (s *Service) KelTip(aid, nonce string, mayRead bool) (TipAnswer, error) {
 // answer only when it carries that nonce and is signed by that witness's key.
 func (s *Service) askTip(ctx context.Context, w witnessTarget, key, aid string) (HeldTip, bool) {
 	ctx = s.presentingInception(ctx, aid)
-	nonceBytes := make([]byte, 16)
-	if _, err := rand.Read(nonceBytes); err != nil {
+	nonce, err := aFreshNonce()
+	if err != nil {
 		return HeldTip{}, false
 	}
-	nonce := base64.RawURLEncoding.EncodeToString(nonceBytes)
 	url := witnessBase(w.URL) + witnessPathPrefix(w.Commercial) + "/witness/kel/" + aid + "/tip?nonce=" + nonce
 	answer, err := s.FetchTip(ctx, url)
 	if err != nil {
 		return HeldTip{}, false
 	}
 	return heldTipOf(aid, key, nonce, answer)
+}
+
+// aFreshNonce is a nonce made for one question to a witness.
+func aFreshNonce() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
 // presentedInception is the context key under which a read of a key log
@@ -604,6 +628,33 @@ func (s *Service) designatedTargets(designated []string) map[string]witnessTarge
 		}
 	}
 	return known
+}
+
+// KnownAddresses is where each witness may be reached, for a read that looks a
+// witness up by its key (ReadWitnessCopies): the bootstrap pool, whose
+// addresses are pinned, and every contact the owner vouches for that says it
+// is a witness. A contact's word for its key is not checked when it is kept,
+// and a witness's key is public, so two contacts may name one key: both
+// addresses are given, and the read believes only what that key signed.
+func (s *Service) KnownAddresses() []BootstrapWitness {
+	pool := slices.Clone(BootstrapPool())
+	pinned := map[string]bool{}
+	for _, b := range pool {
+		pinned[b.WitnessKey] = true
+	}
+	contacts, err := s.Contacts.GetContacts()
+	if err != nil {
+		return pool
+	}
+	for _, c := range contacts {
+		if !ownerVouchesFor(c) {
+			continue
+		}
+		if meta, _ := s.Store.GetContactMeta(c.AID); meta != nil && meta.WitnessKey != "" && !pinned[meta.WitnessKey] {
+			pool = append(pool, BootstrapWitness{AID: c.AID, WitnessKey: meta.WitnessKey, URL: witnessBase(c.OobiURL)})
+		}
+	}
+	return pool
 }
 
 func (s *Service) defaultPostEvent(ctx context.Context, witnessURL string, body []byte) (map[string]interface{}, error) {
@@ -1078,6 +1129,15 @@ func (v *verifiedLogs) put(tip string, key ed25519.PublicKey) {
 // list does not include this witness.
 var ErrNotDesignated = errors.New("this witness is not in the witness list of the event, so it cannot receipt it")
 
+// ErrNotHeld is the answer of GetKelReplica and EventAt for what this witness
+// holds nothing of. Any other error is a store that could not be read.
+var ErrNotHeld = errors.New("not_found")
+
+// ErrStoreUnreadable is a read that could not be answered because this
+// witness's store could not be read. What is held is then unknown, and nothing
+// is signed about it.
+var ErrStoreUnreadable = errors.New("the witness store could not be read")
+
 // GetKelReplica implements C4.
 //
 // Each event is answered as held: its fields, the exact bytes the controller
@@ -1092,7 +1152,7 @@ func (s *Service) GetKelReplica(signerAID string) ([]map[string]interface{}, err
 		return nil, err
 	}
 	if len(kel) == 0 {
-		return nil, fmt.Errorf("not_found")
+		return nil, ErrNotHeld
 	}
 	out := make([]map[string]interface{}, 0, len(kel))
 	for _, e := range kel {
@@ -1191,25 +1251,34 @@ func (s *Service) BroadcastEvent(ctx context.Context, signerAID string, rawEvent
 // witness is asked only for its tip, and one whose tip is not known is sent
 // nothing this time.
 //
+// What a witness holds is judged by digest, never by sequence number alone
+// (see heldTo). A witness whose tip names another event at a place of the log
+// is sent the log's event at that place, and one whose tip is past the log's
+// last event is sent that last event, which says nothing new to a witness
+// that holds it and is answered with the receipt it gave. A witness that
+// refuses either as a place already taken holds another event there: it is
+// recorded (HeldOtherwiseBy), reported, sent nothing more, and not counted.
+//
 // It reports whether every designated witness is now known to hold the log
 // through its last event, so a caller with nothing more to send can stop.
 func (s *Service) BringUpToDate(ctx context.Context, signerAID string, events []SignedEvent, designated []string, threshold int) bool {
 	if len(events) == 0 {
 		return false
 	}
-	localTip := -1
-	if raw, err := base64.StdEncoding.DecodeString(events[len(events)-1].RawBytesB64); err == nil {
-		var ev map[string]interface{}
-		if json.Unmarshal(raw, &ev) == nil {
-			localTip, _ = eventSeq(ev)
-		}
-	}
+	s.forgetOtherwiseExcept(signerAID, designated)
+	return s.bringUpToDate(ctx, signerAID, events, designated, threshold)
+}
+
+// bringUpToDate is BringUpToDate without forgetting what witnesses outside
+// designated were found holding otherwise.
+func (s *Service) bringUpToDate(ctx context.Context, signerAID string, events []SignedEvent, designated []string, threshold int) bool {
+	kept, localTip := keptPlaces(events)
 	known := s.designatedTargets(designated)
 	// Only events past what every witness has confirmed can still be sent, so
 	// only those are looked at here.
 	lowest := localTip
 	for _, key := range designated {
-		if c := s.confirmedTip(signerAID, key); c < lowest {
+		if c := s.heldTo(signerAID, key, kept); c < lowest {
 			lowest = c
 		}
 	}
@@ -1282,7 +1351,7 @@ func (s *Service) BringUpToDate(ctx context.Context, signerAID string, events []
 		}
 		// A witness that has already confirmed holding the log as far as it
 		// goes here is not asked again until there is more to send.
-		if localTip >= 0 && s.confirmedTip(signerAID, key) >= localTip {
+		if localTip >= 0 && s.heldTo(signerAID, key, kept) >= localTip {
 			continue
 		}
 		wg.Add(1)
@@ -1300,8 +1369,39 @@ func (s *Service) BringUpToDate(ctx context.Context, signerAID string, events []
 			if !ok {
 				return
 			}
-			s.heldNow(signerAID, key, tip.SN)
 			from := tip.SN + 1
+			switch {
+			case tip.SN < 0:
+				s.heldNow(signerAID, key, -1, "")
+			case localTip >= 0 && tip.SN > localTip:
+				// The tip is of an event this log does not have, and says
+				// nothing of the one at the log's last place. That one is sent
+				// again: a witness that holds it answers with its receipt for
+				// it, and one that holds another there refuses it.
+				s.heldNow(signerAID, key, -1, "")
+				from = localTip
+			case kept[tip.SN] != tip.SAID:
+				// Another event at a place of this log. The log's own event
+				// there is sent, and the witness judges it.
+				s.heldNow(signerAID, key, tip.SN, tip.SAID)
+				from = tip.SN
+			default:
+				s.heldNow(signerAID, key, tip.SN, tip.SAID)
+				s.otherwise.Delete(signerAID + "|" + key)
+			}
+			designatedAt := func(said string) []string {
+				// A witness that took an event the log gives no list for (it
+				// designates nobody, so this one is a bootstrap witness, or the
+				// log cannot be read) still holds it, so its tip is confirmed
+				// whatever place its receipt carries. Whether the receipt is kept
+				// and counted is receive's rule, which holds it to the list.
+				if at := designatedIn(atPlace[said]); len(at) > 0 {
+					return at
+				}
+				return nil
+			}
+			recoveryTried := false
+		sending:
 			for _, e := range events {
 				raw, err := base64.StdEncoding.DecodeString(e.RawBytesB64)
 				if err != nil {
@@ -1325,18 +1425,37 @@ func (s *Service) BringUpToDate(ctx context.Context, signerAID string, events []
 				if said == "" {
 					return
 				}
-				// A witness that took an event the log gives no list for (it
-				// designates nobody, so this one is a bootstrap witness, or the
-				// log cannot be read) still holds it, so its tip is confirmed
-				// whatever place its receipt carries. Whether the receipt is kept
-				// and counted is receive's rule, which holds it to the list.
-				at := designatedIn(atPlace[said])
-				if len(at) == 0 {
-					at = nil
-				}
-				got, err := s.SendEventToWitness(ctx, witnessRoot(w), key, signerAID, e, at)
+				got, err := s.SendEventToWitness(ctx, witnessRoot(w), key, signerAID, e, designatedAt(said))
 				if errors.Is(err, ErrNoReceipt) {
 					continue // taken, and not a receipt to keep: the next event is still sent, as it always was
+				}
+				if errors.Is(err, ErrPlaceTaken) {
+					sn, serr := eventSeq(ev)
+					if serr != nil {
+						return
+					}
+					// The kept log may have left the witness's below this place,
+					// at a recovery rotation the witness has not seen: an event
+					// after one is refused until the rotation itself is taken.
+					// Looked for once a pass, and not again once the search was
+					// finished and the finding made.
+					if !recoveryTried && !s.foundOtherwise(signerAID, key, sn, said) {
+						recoveryTried = true
+						at, ok, judged := s.sendRecovery(ctx, w, key, signerAID, events, sn, designatedAt)
+						if ok {
+							from, tip = at+1, HeldTip{SN: at, SAID: kept[at]}
+							goto sending
+						}
+						if !judged {
+							return // nothing concluded: the next pass looks again
+						}
+					}
+					held := ""
+					if tip.SN == sn {
+						held = tip.SAID
+					}
+					s.holdsAnother(signerAID, key, sn, said, held)
+					return
 				}
 				if err != nil {
 					log.Printf("[witness] %s did not take event %s of %s: %v", key, said, signerAID, err)
@@ -1345,7 +1464,7 @@ func (s *Service) BringUpToDate(ctx context.Context, signerAID string, events []
 				if !got.Held {
 					_ = s.receive(said, key, got.Receipt, raw)
 					if sn, err := eventSeq(ev); err == nil {
-						s.confirm(signerAID, key, sn)
+						s.confirm(signerAID, key, sn, said)
 					}
 				}
 			}
@@ -1356,7 +1475,7 @@ func (s *Service) BringUpToDate(ctx context.Context, signerAID string, events []
 		return false
 	}
 	for _, key := range designated {
-		if s.confirmedTip(signerAID, key) < localTip {
+		if s.heldTo(signerAID, key, kept) < localTip {
 			return false
 		}
 	}
@@ -1472,21 +1591,15 @@ func (s *Service) finalizeBatch(signerAID string, saids []string) {
 
 // HoldsThreshold reports whether at least threshold of the designated witnesses
 // are known to hold the log through its last event, so one of three gone for
-// good does not keep a caller trying. A threshold of 0 asks for one.
+// good does not keep a caller trying. A threshold of 0 asks for one. A witness
+// holds that event when it was shown to hold the event with its digest
+// (heldTo): one that holds another event at the same place is not counted.
 func (s *Service) HoldsThreshold(signerAID string, events []SignedEvent, designated []string, threshold int) bool {
 	if len(events) == 0 {
 		return false
 	}
-	raw, err := base64.StdEncoding.DecodeString(events[len(events)-1].RawBytesB64)
-	if err != nil {
-		return false
-	}
-	var ev map[string]interface{}
-	if json.Unmarshal(raw, &ev) != nil {
-		return false
-	}
-	tip, err := eventSeq(ev)
-	if err != nil {
+	kept, tip := keptPlaces(events)
+	if tip < 0 || kept[tip] == "" {
 		return false
 	}
 	if threshold < 1 {
@@ -1494,7 +1607,7 @@ func (s *Service) HoldsThreshold(signerAID string, events []SignedEvent, designa
 	}
 	n := 0
 	for _, key := range designated {
-		if s.confirmedTip(signerAID, key) >= tip {
+		if s.heldTo(signerAID, key, kept) >= tip {
 			n++
 		}
 	}
@@ -1509,6 +1622,12 @@ func (s *Service) HoldsThreshold(signerAID string, events []SignedEvent, designa
 // not holding it. It reports settled false, and holds nothing, when sends were
 // still in flight when ctx ended: nothing is known then, and no try is to be
 // counted.
+//
+// A tip counts only when it names the log's last event itself, place and
+// digest. A tip naming another digest there is a witness that holds another
+// event, and a tip past that place says nothing of the event at it: neither
+// is counted here, and BringUpToDate settles both with the witness by sending
+// it the event.
 func (s *Service) HeldThrough(ctx context.Context, signerAID string, events []SignedEvent, designated []string, threshold int) (held, settled bool) {
 	for s.sendsInFlight(signerAID) {
 		select {
@@ -1523,21 +1642,13 @@ func (s *Service) HeldThrough(ctx context.Context, signerAID string, events []Si
 	if s.HoldsThreshold(signerAID, events, designated, threshold) {
 		return true, true
 	}
-	raw, err := base64.StdEncoding.DecodeString(events[len(events)-1].RawBytesB64)
-	if err != nil {
-		return false, true
-	}
-	var ev map[string]interface{}
-	if json.Unmarshal(raw, &ev) != nil {
-		return false, true
-	}
-	last, err := eventSeq(ev)
-	if err != nil {
+	kept, last := keptPlaces(events)
+	if last < 0 || kept[last] == "" {
 		return false, true
 	}
 	for key, tip := range s.KelHeldBy(ctx, signerAID, designated) {
-		if tip.SN >= last {
-			s.confirm(signerAID, key, last)
+		if tip.SN == last && tip.SAID == kept[last] {
+			s.confirm(signerAID, key, last, kept[last])
 		}
 	}
 	// A send that began while the tips were asked is not settled either.
@@ -2544,7 +2655,7 @@ func (s *Service) alreadyHeld(signerAID string, seq int, said string) (map[strin
 			continue
 		}
 		if e.EventSAID != said {
-			return nil, fmt.Errorf("duplicate_sequence")
+			return nil, errPlaceTaken
 		}
 		rct, _ := s.Store.GetIssuedReceipt(signerAID, said)
 		if rct == nil {
@@ -2577,11 +2688,21 @@ const (
 )
 
 func (s *Service) delegateMap() map[string]string {
+	out, _ := s.delegateMapRead()
+	return out
+}
+
+// delegateMapRead is delegateMap, with err set when the store cannot be read.
+func (s *Service) delegateMapRead() (map[string]string, error) {
 	out := map[string]string{}
-	if raw, err := s.Store.GetConfig(configDelegateOf); err == nil && raw != "" {
+	raw, err := s.Store.GetConfig(configDelegateOf)
+	if err != nil {
+		return out, fmt.Errorf("%w: %v", ErrStoreUnreadable, err)
+	}
+	if raw != "" {
 		_ = json.Unmarshal([]byte(raw), &out)
 	}
-	return out
+	return out, nil
 }
 
 func (s *Service) saveDelegateMap(m map[string]string) {
@@ -2592,6 +2713,15 @@ func (s *Service) saveDelegateMap(m map[string]string) {
 // delegateOf is the delegator a delegate is witnessed under, or "".
 func (s *Service) delegateOf(aid string) string {
 	return s.delegateMap()[aid]
+}
+
+// delegateOfRead is delegateOf, with err set when the store cannot be read.
+func (s *Service) delegateOfRead(aid string) (string, error) {
+	m, err := s.delegateMapRead()
+	if err != nil {
+		return "", err
+	}
+	return m[aid], nil
 }
 
 func (s *Service) recordDelegate(aid, delegator string) {
@@ -2686,58 +2816,6 @@ func (s *Service) dropDelegatesOf(delegator string) {
 		log.Printf("[witness] stopped witnessing %s, delegated by %s, which this agent no longer witnesses", aid, delegator)
 	}
 	s.saveDelegateMap(m)
-}
-
-func (s *Service) confirmedTip(aid, witnessKey string) int {
-	v, ok := s.confirmed.Load(aid + "|" + witnessKey)
-	if !ok {
-		return -1
-	}
-	c := v.(confirmation)
-	// Asked again now and then even when nothing has changed here, so a
-	// witness that has fallen behind (restored from an older copy, say) is
-	// noticed and filled again.
-	if time.Since(c.at) > RecheckWitnessesEvery {
-		return -1
-	}
-	return c.sn
-}
-
-// RecheckWitnessesEvery is how long a witness's confirmed tip is trusted
-// before the witness is asked again.
-var RecheckWitnessesEvery = time.Hour
-
-// confirmation is how far a witness was last shown to hold a key log, and
-// when.
-type confirmation struct {
-	sn int
-	at time.Time
-}
-
-// confirm records a receipt showing a witness holds a key log to sn: never
-// lowered by one, and the time it was last shown kept.
-func (s *Service) confirm(aid, witnessKey string, sn int) {
-	key := aid + "|" + witnessKey
-	for {
-		now := confirmation{sn: sn, at: time.Now()}
-		v, loaded := s.confirmed.LoadOrStore(key, now)
-		if !loaded {
-			return
-		}
-		old := v.(confirmation)
-		if old.sn > sn {
-			now.sn = old.sn
-		}
-		if s.confirmed.CompareAndSwap(key, v, now) {
-			return
-		}
-	}
-}
-
-// heldNow records how far a witness says, in a signed tip, it holds a key
-// log now: what it says, higher or lower than before.
-func (s *Service) heldNow(aid, witnessKey string, sn int) {
-	s.confirmed.Store(aid+"|"+witnessKey, confirmation{sn: sn, at: time.Now()})
 }
 
 // ownersLocalAllowed marks a POST as allowed to reach a local address when the

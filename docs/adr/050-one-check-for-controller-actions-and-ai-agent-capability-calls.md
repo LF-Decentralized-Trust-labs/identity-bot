@@ -258,3 +258,20 @@ is the owner's, as adopting a machine is.
 ### What stays
 
 Every other entry of the list, and the rest of this one.
+
+## Amendment 5 (2026-12-14): declining what the owner was asked is the owner's
+
+**Status:** Accepted. **Amends:** the owner-only list, which gains one entry.
+**Relates to:** ADR-094 (an owner consents from the device that holds the key).
+
+### What changes
+
+The list gains `POST /api/owner-consents/{id}/decline`, "declining what the owner was asked is the
+owner's answer". A controller may ask the owner for an owner-only request (ADR-094) and may
+withdraw what it asked, but declining is the owner's answer to it, so the gate refuses it to a
+controller at any score, before the handler runs.
+
+### What stays
+
+Every other entry of the list. Asking (`POST /api/owner-consents`), reading how a request stands and
+withdrawing it stay open to a controller, as ADR-094 says.

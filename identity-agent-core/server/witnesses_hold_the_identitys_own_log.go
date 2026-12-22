@@ -57,6 +57,19 @@ type witnessState struct {
 	// log's pass. Held atomically, since a test sets them while the worker
 	// may be reading them.
 	ownerLogHooks atomic.Pointer[ownerLogHooks]
+	// judgedOtherwise is, by key log and witness, the finding of a witness
+	// holding another event last judged (judgeWhatWitnessesHoldOtherwise).
+	judgedOtherwise map[string]judgedOtherwise
+	// recoveryFollowedAt is when a pass last tried to take up the witnessed
+	// log of an identity rotated elsewhere, and recoveryNotFollowed what
+	// came of it, "" where it was taken up (followARecoveryThatStands).
+	recoveryFollowedAt  time.Time
+	recoveryNotFollowed string
+	// takingUp makes taking up a recovered log one pass at a time.
+	takingUp sync.Mutex
+	// recoveringHere counts the recoveries of the identity under way on this
+	// device (recoversTheIdentityHere).
+	recoveringHere atomic.Int32
 }
 
 // ownerLogHooks are points of an owner log's pass a test is called at. Each
@@ -105,13 +118,17 @@ type movedOnTry struct {
 // than the one before, up to movedOnLongestBackoff, and after
 // movedOnGiveUpAfter such passes this core stops and records that it did.
 var (
-	movedOnBackoff        = 30 * time.Second
-	movedOnLongestBackoff = time.Hour
-	movedOnGiveUpAfter    = 12
+	movedOnBackoff        = settingOf(30 * time.Second)
+	movedOnLongestBackoff = settingOf(time.Hour)
+	movedOnGiveUpAfter    = settingOf(12)
 )
 
-// witnessClock is the time the backoff is judged by; a test replaces it.
-var witnessClock = time.Now
+// witnessNow is the time the backoff is judged by.
+func witnessNow() time.Time { return witnessClock.get()() }
+
+// witnessClock is the clock witnessNow reads: a setting, so a test can move it
+// while a witnessing pass a server runs in the background still reads it.
+var witnessClock = settingOf(time.Now)
 
 type witnessJob struct {
 	owner, record string
@@ -195,13 +212,21 @@ func (s *CoreServer) passOwnerLog(ctx context.Context, job witnessJob) {
 		s.dropOwnerLogJob(job.owner)
 		return
 	}
+	// So does the job of a log a recovery rotation stands over: this device
+	// does not extend it, and what it kept from that place on is not sent.
+	if _, stands := s.aRecoveryStandsOver(job.owner); stands {
+		s.dropOwnerLogJob(job.owner)
+		return
+	}
 	if s.ownerLogWaits(job.owner) {
 		return
 	}
 	s.ownerLogHook(func(h *ownerLogHooks) func(string) { return h.sending })(job.owner)
 	events, held := s.sendLogToWitnesses(ctx, job.owner, job.witnesses, job.toad)
 	reason := "not every witness it names has taken it"
-	if held {
+	// A witness that refused the log's event as a place taken holds the log
+	// otherwise: that is judged here too, not left as a log still to send.
+	if held || len(s.WitnessService.HeldOtherwiseBy(job.owner)) > 0 {
 		reason = s.ownerLogHeldWhole(ctx, job.owner, job.witnesses, events)
 	}
 	if reason == "" {
@@ -278,7 +303,7 @@ func (s *CoreServer) ownerLogWaits(owner string) bool {
 	s.witnessing.witnessMu.Lock()
 	defer s.witnessing.witnessMu.Unlock()
 	try, ok := s.witnessing.ownerLogTries[owner]
-	return ok && try.sent == len(events) && witnessClock().Before(try.notBefore)
+	return ok && try.sent == len(events) && witnessNow().Before(try.notBefore)
 }
 
 // ownerLogNotYet records a pass that found owner's log, sent long, not held
@@ -294,7 +319,7 @@ func (s *CoreServer) ownerLogNotYet(owner string, sent int, reason string) {
 	}
 	try.attempts++
 	try.sent = sent
-	try.notBefore = witnessClock().Add(ownerLogWait(try.attempts))
+	try.notBefore = witnessNow().Add(ownerLogWait(try.attempts))
 	changed := try.reason != reason
 	try.reason = reason
 	s.witnessing.ownerLogTries[owner] = try
@@ -446,18 +471,42 @@ func (s *CoreServer) keepWitnessing(running context.Context, stop <-chan struct{
 		// lists stops signing as the organisation (ADR-087 Amendment 6,
 		// rule 10).
 		s.checkTheMachineIsListedIfDue()
+		// A witness that refused an event of a log sent in this pass as a
+		// place taken holds another there: what it holds is judged, and a
+		// proven fork recorded, not left as a log still to send. It comes
+		// last, after everything the pass sends and after the check above,
+		// with a time of its own, so a slow witness delays none of them.
+		s.judgeLogsSent(running, done)
+		// A recovery rotation a witness showed of the identity kept here
+		// (found just now, or in an earlier run) is followed: its witnessed
+		// log is taken up once the witnesses hold it to their threshold.
+		s.followARecoveryThatStands()
 	}
 }
 
 // sendLogToWitnesses reads an identity's key log and brings its witnesses up to
 // date with it, as one step under sendMu: what was read is what is sent, and
 // nothing that must know no send is in flight can overlap it. It returns the
-// log it sent and whether the witnesses hold it.
+// log it sent and whether the witnesses hold it. A log a recovery rotation
+// stands over is read and not sent (notSentWhileRotatedElsewhere).
+//
+// Then a witness a rotation of the log cut is sent the log through that
+// rotation (witness.TellWitnessesCut), with the time left, so it does not go
+// on serving the log as it stood before; whether it holds it does not count
+// towards the answer.
 func (s *CoreServer) sendLogToWitnesses(ctx context.Context, aid string, witnesses []string, toad int) ([]witness.SignedEvent, bool) {
 	s.witnessing.sendMu.Lock()
 	defer s.witnessing.sendMu.Unlock()
 	events := s.signedEventsOf(aid)
-	return events, s.WitnessService.BringUpToDate(ctx, aid, events, witnesses, toad)
+	if s.notSentWhileRotatedElsewhere(aid) {
+		// Somebody who holds the identity's next keys rotated it, and the
+		// log kept here does not hold that rotation: what is kept from that
+		// place on is not sent to anybody.
+		return events, false
+	}
+	held := s.WitnessService.BringUpToDate(ctx, aid, events, witnesses, toad)
+	s.WitnessService.TellWitnessesCut(ctx, aid, events, witnesses, toad)
+	return events, held
 }
 
 // signedEventsOf is an identity's key log as published and signed.
@@ -643,7 +692,7 @@ func (s *CoreServer) witnessRootsMovedOn(keeper drivers.KELKeeper) {
 	}
 	for aid, entry := range open {
 		s.witnessing.witnessMu.Lock()
-		waiting := witnessClock().Before(s.witnessing.movedOnTries[aid].notBefore)
+		waiting := witnessNow().Before(s.witnessing.movedOnTries[aid].notBefore)
 		s.witnessing.witnessMu.Unlock()
 		if waiting {
 			continue
@@ -663,7 +712,7 @@ func (s *CoreServer) witnessRootsMovedOn(keeper drivers.KELKeeper) {
 // movedOnWait is how long to wait after the given number of tries (1 first):
 // movedOnBackoff, doubling to movedOnLongestBackoff.
 func movedOnWait(attempts int) time.Duration {
-	return backoff.Wait(movedOnBackoff, movedOnLongestBackoff, max(0, attempts-1))
+	return backoff.Wait(movedOnBackoff.get(), movedOnLongestBackoff.get(), max(0, attempts-1))
 }
 
 // endOrDelayMovedOn is what a pass that tried a moved-on root's witnesses
@@ -680,9 +729,9 @@ func (s *CoreServer) endOrDelayMovedOn(entry recovery.RootAIDMapEntry, held bool
 	}
 	try := s.witnessing.movedOnTries[entry.OldRootAID]
 	try.attempts++
-	gaveUp := try.attempts >= movedOnGiveUpAfter
+	gaveUp := try.attempts >= movedOnGiveUpAfter.get()
 	wait := movedOnWait(try.attempts)
-	try.notBefore = witnessClock().Add(wait)
+	try.notBefore = witnessNow().Add(wait)
 	// The job leaves the list now and is added again only after notBefore, so
 	// passes that other work asks for do not count as tries.
 	delete(s.witnessing.witnessJobs, entry.OldRootAID)

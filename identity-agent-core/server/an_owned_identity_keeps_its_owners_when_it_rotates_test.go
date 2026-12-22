@@ -99,7 +99,7 @@ func TestAnOwnedIdentityWithOneKeyKeepsItsOwnerWhenItRotates(t *testing.T) {
 	if err := s.refuseARotationThatDropsEveryOwner(raw, ev); err == nil || !strings.Contains(err.Error(), "owned by nobody") {
 		t.Fatalf("a rotation naming no owner of an owned identity was not refused: %v", err)
 	}
-	seal, _ := ownerAnchorSeal(owner)
+	seal, _ := drivers.OwnerSeal(owner)
 	raw, err = keri.BuildRotation(keri.RotationInput{Prefix: aid, Keys: []string{key(3)}, PriorSAID: tip.SAID,
 		SN: int(tip.SN) + 1, NextDigests: []string{d}, Isith: json.RawMessage(`"1"`), Nsith: json.RawMessage(`"1"`),
 		Data: []json.RawMessage{seal}})

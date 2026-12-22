@@ -42,7 +42,7 @@ func (b *brokenGlass) prepareAnotherAfter(t *testing.T, after map[string]any) (i
 func TestAStoppedBreakGlassIsFinishedByTheRequestTheCoreKept(t *testing.T) {
 	b := aRootToBreakGlassWith(t, breakGlassSetup{})
 	st := &stopsAtStore{Store: b.s.DataStore}
-	b.s.DataStore = st
+	replaceStore(t, b.s, st)
 	newAID := newRootOf(b)
 	st.identity = func(id store.IdentityState) bool { return id.AID == newAID && id.EventCount == 1 }
 	if code, out := b.rotate(t); code != http.StatusUnprocessableEntity {
@@ -89,7 +89,7 @@ func TestAStoppedBreakGlassIsFinishedByTheRequestTheCoreKept(t *testing.T) {
 func TestABreakGlassWhoseRotationNeverLandedDoesNotBlockAnother(t *testing.T) {
 	b := aRootToBreakGlassWith(t, breakGlassSetup{})
 	st := &stopsAtStore{Store: b.s.DataStore}
-	b.s.DataStore = st
+	replaceStore(t, b.s, st)
 	st.event = func(rec store.EventRecord) bool { return rec.AID == b.oldAID && rec.EventType == "rot" }
 	if code, out := b.rotate(t); code == http.StatusOK {
 		t.Fatalf("the stop was not reported: %d %v", code, out)
@@ -127,7 +127,7 @@ func TestALandedBreakGlassIsRecognisedWhateverItsBase64Spelling(t *testing.T) {
 	r := rot["raw_b64"].(string)
 	rot["raw_b64"] = r[:76] + "\n" + r[76:]
 	st := &stopsAtStore{Store: b.s.DataStore}
-	b.s.DataStore = st
+	replaceStore(t, b.s, st)
 	newAID := newRootOf(b)
 	st.identity = func(id store.IdentityState) bool { return id.AID == newAID && id.EventCount == 1 }
 	if code, out := b.rotate(t); code == http.StatusOK {

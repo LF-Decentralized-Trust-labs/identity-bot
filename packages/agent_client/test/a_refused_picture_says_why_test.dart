@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:agent_client/config/agent_config.dart';
 import 'package:agent_client/services/core_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -11,7 +12,7 @@ import 'package:test/test.dart';
 // show them if the client hands them on. Both calls that send a picture do,
 // and neither hands on text that was not written for a person.
 CoreService answering(String body, int status) => CoreService(
-      baseUrl: 'http://127.0.0.1:5050',
+      baseUrl: 'http://127.0.0.1:${AgentConfig.desktopPort}',
       ownerSeed: () async => Uint8List.fromList(List.filled(32, 7)),
       ownerAid: 'EOwner',
       inner: MockClient((_) async => http.Response(body, status)),

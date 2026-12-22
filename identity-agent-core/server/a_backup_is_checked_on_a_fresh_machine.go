@@ -751,7 +751,7 @@ func (s *CoreServer) carryOnWithTheCheck(run *restoreRun, approval *restoreAppro
 			run.code = "witnesses_unreachable"
 			run.mu.Unlock()
 			select {
-			case <-time.After(restoreWitnessRetry):
+			case <-time.After(restoreWitnessRetry.get()):
 			case <-s.backgroundContext().Done():
 				// The server is stopping: the check wrote nothing durable,
 				// and is asked again from the start.
@@ -769,8 +769,8 @@ func (s *CoreServer) carryOnWithTheCheck(run *restoreRun, approval *restoreAppro
 }
 
 // restoreWitnessRetry is how long a check waits before asking the witnesses
-// again. A variable so a test need not wait.
-var restoreWitnessRetry = 30 * time.Second
+// again. A test shortens it (setFor) so it need not wait.
+var restoreWitnessRetry = settingOf(30 * time.Second)
 
 // archiveRefusal names, in the contract's codes, what the one check of an
 // archive's signature by its identity refused it with (backup.ReadSigned,
@@ -904,10 +904,10 @@ func (s *CoreServer) checkWhatItRestores(run *restoreRun, approval *restoreAppro
 	// volume, if there is room; anywhere else nothing of the plaintext touches
 	// a disk, and the check stays in memory.
 	scratch := ""
-	if dataDirIsOnTheSealedVolume(s.DataDir) {
+	if dataDirIsOnTheSealedVolume.get()(s.DataDir) {
 		scratch = s.restoreScratch(run.id)
 		need := int64(2*len(payload.Bundle.Sections["sqlite_identity_db"])) + restoreScratchMargin
-		if free, err := restoreFreeBytes(s.DataDir); err != nil || free < need {
+		if free, err := restoreFreeBytes.get()(s.DataDir); err != nil || free < need {
 			return refusedAs("no_room", "the sealed volume has %d bytes free, and checking this archive needs %d", free, need)
 		}
 	} else {
@@ -922,12 +922,12 @@ func (s *CoreServer) checkWhatItRestores(run *restoreRun, approval *restoreAppro
 // restoreScratchMargin is room kept free beside a check's scratch copy.
 const restoreScratchMargin = 64 << 20
 
-// dataDirIsOnTheSealedVolume is the sealed volume's own question: a variable
-// so a test can stand either kind of machine.
-var dataDirIsOnTheSealedVolume = secureenclave.DataDirIsOnTheSealedVolume
+// dataDirIsOnTheSealedVolume is the sealed volume's own question: a setting, so a
+// test can stand either kind of machine.
+var dataDirIsOnTheSealedVolume = settingOf(secureenclave.DataDirIsOnTheSealedVolume)
 
 // restoreFreeBytes is the free space on the volume a check would unpack on.
-var restoreFreeBytes = backup.FreeBytes
+var restoreFreeBytes = settingOf(backup.FreeBytes)
 
 // witnessedLogRefusal maps what the witnessed log refused to the contract's codes.
 func witnessedLogRefusal(err error) error {

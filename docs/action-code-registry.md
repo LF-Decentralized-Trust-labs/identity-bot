@@ -85,6 +85,9 @@ up in the registry, and dispatches:
 }
 ```
 
+An object in an Ask gives each key once: an Ask that gives a key twice, or two keys that
+differ only in case, is refused before anything reads it.
+
 The scan pipeline (open, in the framework) is two calls:
 
 1. **decode** — fetch the Ask, verify `sig` against the signer's KEL, read `t`,
@@ -295,7 +298,12 @@ private-use range or inside an implementation.
 - **Who mints:** an organization.
 - **Request schema:** `org_name`, `org_aid`, `org_oobi`, `site_aid`, `site_oobi`,
   `role`, `invite_token`.
-- **Preview:** "Join {org} as {role}."
+- **Authentication:** the organization signs the Ask itself: `signer_oobi` is `org_oobi`
+  and names `org_aid`, and `sig` is by the key in force in that key log. An Ask that names
+  no organization, one another identifier signed, or one served from anywhere but the
+  address `org_oobi` is under, is refused (ADR-030, Amendment 7).
+- **Preview:** "Join {org} as {role}." The name is the organization's own word, and the
+  screen says so unless the person added or accepted `org_aid` as a contact under that name.
 - **Outcome:** the individual derives/reuses a stable pairwise AID for the org and
   is added to the org's roster (pending → active on approval). The *code + schema
   are universal*; the roster/approval mechanics are an implementation concern.
@@ -308,13 +316,20 @@ private-use range or inside an implementation.
 - **Who mints:** an organization (during creation).
 - **Request schema:** `org_name`, `org_aid`, `org_oobi`, `site_aid`, `site_oobi`,
   `invite_token`.
-- **Preview:** "Declare you're the owner of {org}."
+- **Authentication:** an Ask that names an organization is signed by it, as for
+  `add_employee`, and `site_aid` and `site_oobi` equal `org_aid` and `org_oobi`. One it
+  did not sign is answered only by an owner its verified key log already names. An
+  invitation to found names no organization and is signed by an identifier made for that
+  one use (ADR-030, Amendments 3 and 7).
+- **Preview:** "Declare you're the owner of {org}." The name is treated as for `add_employee`.
 - **Outcome:** the individual signs a vouch over the org's AID (stored by the org
   as proof) and is enrolled as the active owner (the super-admin role). No
   delegated inception — the org controls its own keys; the signer only attests.
-- **Vouch:** a JSON payload `{"v":"VOUCH1","action":"sign_org","signer_aid",
-  "org_aid","name"}` and the signer's Ed25519 signature over its exact bytes
-  (CESR qb64). `name` is the name the signer discloses for themselves.
+- **Vouch:** a JSON payload `{"action":"sign_org","invite","name","org_aid",
+  "signer_aid","v":"VOUCH1"}` and the signer's Ed25519 signature over its exact bytes
+  (CESR qb64). `name` is the name the signer discloses for themselves, and `invite` the
+  SHA-256 of the invite's token in lower-case hex: the organization refuses a vouch that
+  names another invite, organization, identity or name (ADR-030, Amendment 7).
 - **Redeem:** `POST /api/signer/invites/{invite_token}/redeem` on the organisation
   carries, besides the keys and the vouch, `owner_kel` (the signer's key log) and
   `owner_signature` (by the key that log puts in force, over the redeem's
@@ -399,6 +414,69 @@ private-use range or inside an implementation.
   the chosen grade, for the owner's device to grant with its own signed
   `POST /api/controllers` to `agent_origin`; the grant retires the code. Declining does
   nothing.
+
+### `t = 9` · `sign_conversation_control`
+- **Summary:** an Identity Agent asks the owner its key log names (or the owner sealed at
+  provisioning) to close or limit a conversation between its AI agents, signed on the
+  owner's own device (ADR-077, amendment of 2026-12-13).
+- **Who mints:** the Identity Agent itself, signed by its own identity key in force
+  (`signer_oobi` is `agent_oobi`). Only the owner, or a controller the owner granted,
+  can have one made.
+- **Request schema:** `agent`, `agent_oobi`, `statement` (a person's statement complete
+  but for `time` and `fingerprint`), `words?` (a `limit` only), `parties?`, `nonce`,
+  `dt`, `expiry` (at most ten minutes after `dt`), `session_token`, `sig`,
+  `signer_oobi`.
+- **Authentication:** the device answers only an Ask served from the host of
+  `agent_oobi`, which ends in `agent`, and signed by the key `agent`'s verified log puts
+  in force (`signer_oobi` is `agent_oobi`). `statement.agent` is `agent` and
+  `statement.nonce` is `nonce`. `statement.from` is an owner identity this device minted
+  that anchors `agent`, is not given up and has no duplicity known, and
+  `statement.signer` is that identity's key. The kind is `close` or `limit`; `to`,
+  `in_reply_to`, the range and `audience` are empty; `fingerprint` is empty, because the
+  device makes the salt. `parties` is the Identity Agent's own description and is shown
+  as such.
+- **Preview:** "End or change a conversation as its owner", with the Identity Agent, the
+  conversation, what it does and who is in it as the Identity Agent says.
+- **Outcome:** on approval the device makes a fresh salt, sets `fingerprint` (of no words
+  for a `close`, of `words` for a `limit`) and `time`, signs the statement with the
+  owner identity's key, and posts the statement, `salt`, `verkey` and `signature` to
+  `/api/conversation-control/callback`. The Identity Agent takes it once, before
+  `expiry`, if it is the statement asked field for field but its time and fingerprint,
+  the fingerprint is of the words asked under that salt, it was signed within the clock
+  skew by the key it obeys for that owner, and it was never used before. Declining signs
+  nothing and is posted as advice.
+
+### `t = 10` · `owner_consent`
+- **Summary:** an Identity Agent asks the owner its key log names to approve, on the
+  device that holds the owner's key, one owner-only request that somebody acting for the
+  owner (a controller) asked for and may not make itself (ADR-094).
+- **Who mints:** the Identity Agent itself, signed by its own identity key in force
+  (`signer_oobi` is `agent_oobi`). Only the owner, or a controller the owner authorised,
+  can have one made, and only for a route an add-on registered as an act; no route
+  closed to a controller at any score (ADR-050) can be registered.
+- **Request schema:** `agent`, `agent_oobi`, `signer_oobi`, `nonce`, `dt`, `expiry`
+  (seven days after `dt`), `session_token`, `to` (the one owner asked), `params`
+  (`act`, `request` {`method`, `path`, `body_b64`, `body_digest`}, `precondition`
+  {`state` or `none`}, `shown` (1 to 8 lines), `asked_by` {`kind`, `label?`, `aid?`},
+  `key_state`), `sig`.
+- **Authentication:** the device answers only an Ask served from the host of
+  `agent_oobi`, which is `<base>/public/oobi/<agent>`, and signed by the key `agent`'s
+  verified log puts in force. `agent` is an Identity Agent this device founded and
+  recorded with a standing; the owner identity recorded for it is one this device
+  minted, is not given up, has no duplicity known, anchors `agent`, and is in `to`. The
+  path matches `act` segment by segment and the body is the one digested.
+- **Preview:** "Approve for “{the device's own name for the organisation}”", the `shown`
+  lines word for word, who asked, and when the request ends.
+- **Outcome:** on approval the device signs the `IA-CONSENT-V1` string (target, method,
+  path, timestamp, body digest, and the digest of the exact Ask bytes;
+  `identity-agent-core/contracts/owner-consent/`) with the owner identity's key and posts
+  `nonce`, `owner_aid`, `timestamp` and `signature` to `/api/owner-consents/callback`.
+  The Identity Agent checks it against the key its log names for that owner, the request
+  it kept (which must still route to the act), its newest key state and the act's
+  precondition, then runs the request it
+  froze once through its own gate, as the owner's, and answers with the handler's
+  result. Declining is the owner's own signed request to
+  `POST /api/owner-consents/{id}/decline`.
 
 ---
 

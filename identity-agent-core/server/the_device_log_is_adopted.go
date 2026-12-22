@@ -71,6 +71,11 @@ func (s *CoreServer) adoptInOrder(offered *heldEvent) (int, error) {
 	if err != nil || identity == nil {
 		return 0, fmt.Errorf("no identity")
 	}
+	if identity.HandedOver && identity.PublicKey == "" {
+		// No one key signs for an identity handed over to several owners, so
+		// no single device signs its events for this Identity Agent to take up.
+		return 0, nil
+	}
 	pub, err := login.DecodeVerkey(identity.PublicKey)
 	if err != nil {
 		return 0, err
@@ -267,12 +272,24 @@ func (s *CoreServer) adoptGrant(row waitingRow, signature string) error {
 		return err
 	}
 	asked := s.stillAsked(row)
-	_ = s.DataStore.DeletePendingIssuance(row.ID)
-	if asked {
-		// Answered: signed, whether or not it is in force here.
-		s.markSigned(row.ID)
-	} else {
-		s.closeExpired(row.ID)
+	// What waited, and the request it answers, are closed only once what the
+	// signature does here is recorded for the holder. Until then a machine
+	// whose grant this is reads as waiting, which is what it is; closed first,
+	// a machine granted before would read for a moment as one whose record
+	// lost its grant, and be refused for that (theGrantDoesNotStand).
+	settled := false
+	settle := func() {
+		if settled {
+			return
+		}
+		settled = true
+		_ = s.DataStore.DeletePendingIssuance(row.ID)
+		if asked {
+			// Answered: signed, whether or not it is in force here.
+			s.markSigned(row.ID)
+		} else {
+			s.closeExpired(row.ID)
+		}
 	}
 	kind := grantKindNamed(p.Spec.Schema)
 	why := fmt.Errorf("it was no longer asked for here")
@@ -292,6 +309,7 @@ func (s *CoreServer) adoptGrant(row waitingRow, signature string) error {
 				p.Prepared.Registry, p.Spec.RequestDigest, p.Spec.by())
 			if ferr == nil {
 				s.grantArrived(kind, p.Spec, said)
+				settle()
 				// Withdrawn only now that the new one stands, never before.
 				s.withdrawSuperseded(superseded, said)
 				return nil
@@ -301,7 +319,15 @@ func (s *CoreServer) adoptGrant(row waitingRow, signature string) error {
 		why = err
 		log.Printf("[grants] the grant the device signed for %s is not in force here, and is withdrawn: %v", p.Spec.Holder, err)
 	}
-	if err := s.keepAndWithdraw(p.Spec.Schema, p.Spec.Holder, p.Spec.Issuer, p.Prepared.Registry, result); err != nil {
+	// Closed once the grant is kept not in force, and before its withdrawal is
+	// asked for, which would otherwise wait behind what is being closed.
+	err := s.keepAndWithdraw(p.Spec.Schema, p.Spec.Holder, p.Spec.Issuer, p.Prepared.Registry, result, settle)
+	settle()
+	// What was kept behind it meanwhile (a withdrawal asked for while it was
+	// still open, say) is built by the caller, once it holds no lock that
+	// building can need: adoptWhatTheDeviceSigned after its pass, and
+	// completeGrant on its way out.
+	if err != nil {
 		return err
 	}
 	return fmt.Errorf("%w: %v", errSignedNotWanted, why)
@@ -312,8 +338,9 @@ func (s *CoreServer) adoptGrant(row waitingRow, signature string) error {
 var errSignedNotWanted = errors.New("the grant was signed, is not in force here, and its withdrawal has been asked for")
 
 // keepAndWithdraw keeps a grant the device signed that is not wanted here,
-// marked so it is never in force, and asks the device to withdraw it.
-func (s *CoreServer) keepAndWithdraw(schema, holder, issuer, registry string, result *drivers.DriverIssueCredentialResponse) error {
+// marked so it is never in force, and asks the device to withdraw it. kept,
+// if given, runs once the grant is kept and before its withdrawal is asked.
+func (s *CoreServer) keepAndWithdraw(schema, holder, issuer, registry string, result *drivers.DriverIssueCredentialResponse, kept func()) error {
 	name := schema
 	if kind := grantKindNamed(schema); kind != nil {
 		name = kind.Schema.Name
@@ -333,6 +360,9 @@ func (s *CoreServer) keepAndWithdraw(schema, holder, issuer, registry string, re
 		IssSAID:        result.IssSaid,
 	}); err != nil {
 		return err
+	}
+	if kept != nil {
+		kept()
 	}
 	return s.queueRevocation(result.AcdcSaid)
 }
@@ -458,7 +488,7 @@ func (s *CoreServer) adoptFromParts(aid string, raw []byte, held heldEvent) erro
 		}); err != nil {
 			return err
 		}
-		return s.keepAndWithdraw(schemaSigned(shown), shown.Holder, aid, shown.Registry, result)
+		return s.keepAndWithdraw(schemaSigned(shown), shown.Holder, aid, shown.Registry, result, nil)
 	}
 	return s.adoptBare(aid, raw, held.Signature)
 }
@@ -506,6 +536,14 @@ func (s *CoreServer) adoptBare(aid string, raw []byte, signature string) error {
 		}
 		rec, err := s.ownInteractionRecord(aid, parsed, base64.StdEncoding.EncodeToString(k.Raw), k.SN, k.Signature)
 		if err != nil {
+			return err
+		}
+		// What it anchors is not held, but a revocation it anchors of a
+		// credential on record is known from the seal alone. Recorded here,
+		// once the engine has verified the signature, and before the event is
+		// kept: stopped between the two, the event is still to take up and
+		// this is done again.
+		if err := s.recordWhatTheSealsRevoke(aid, body.A); err != nil {
 			return err
 		}
 		return s.DataStore.SaveEvent(rec)

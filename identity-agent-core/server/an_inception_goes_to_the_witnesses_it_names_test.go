@@ -41,9 +41,7 @@ func TestAPairwiseInceptionGoesToTheWitnessesItNames(t *testing.T) {
 		t.Cleanup(srv.Close)
 		pool = append(pool, witness.BootstrapWitness{AID: key, WitnessKey: key, URL: srv.URL, Operator: "tests"})
 	}
-	prior := witness.BootstrapWitnesses
-	witness.BootstrapWitnesses = func() []witness.BootstrapWitness { return pool }
-	t.Cleanup(func() { witness.BootstrapWitnesses = prior })
+	usesTheBootstrapPool(t, func() []witness.BootstrapWitness { return pool })
 
 	s := adoptingOwner(t)
 	for n := 0; n < 6; n++ {

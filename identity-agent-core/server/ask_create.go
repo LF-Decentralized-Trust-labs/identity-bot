@@ -8,8 +8,6 @@ import (
 	"net/http"
 	"sync"
 
-	"identity-agent-core/login"
-
 	"github.com/go-chi/chi/v5"
 )
 
@@ -99,13 +97,10 @@ func (s *CoreServer) handleAskCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Base-layer signing: sign the canonical Ask with the pairwise key and attach the sig.
-	sig, serr := login.SignAsk(ask, seed)
-	if serr != nil {
-		http.Error(w, "sign ask: "+serr.Error(), http.StatusInternalServerError)
+	ask, err = signAsk(ask, seed)
+	if err != nil {
+		http.Error(w, "sign ask: "+err.Error(), http.StatusInternalServerError)
 		return
-	}
-	if signed, ierr := injectSig(ask, sig); ierr == nil {
-		ask = signed
 	}
 	tb := make([]byte, 16)
 	_, _ = rand.Read(tb)
@@ -114,9 +109,6 @@ func (s *CoreServer) handleAskCreate(w http.ResponseWriter, r *http.Request) {
 	mintedAsks.m[token] = ask
 	mintedAsks.Unlock()
 
-	publicURL := s.EndpointService.CurrentURL()
-	if publicURL == "" {
-		publicURL = s.getPublicURL(r)
-	}
+	publicURL := s.whereAnOwnersDeviceAnswers(r)
 	writeJSON(w, map[string]string{"token": token, "url": fmt.Sprintf("%s/i/%s", publicURL, token)})
 }

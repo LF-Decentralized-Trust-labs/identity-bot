@@ -44,6 +44,12 @@ const (
 	// answer did not hold up when checked (its log does not verify, or does not
 	// match its own digest). The contact is not held for it.
 	AlertKindWatcher = "watcher"
+	// AlertKindRecovery is a recovery rotation somebody else holds of a key
+	// log kept here, which replaces events of the kept log: whoever holds the
+	// identity's next keys rotated it (RecordProvenRecovery). By KERI that is
+	// the log's own authority at work, not duplicity, so it blocks nothing;
+	// it is kept because the person has to be told.
+	AlertKindRecovery = "recovery"
 )
 
 type DuplicityAlert struct {

@@ -1,11 +1,7 @@
 package server
 
 import (
-	"encoding/json"
 	"fmt"
-	"strings"
-
-	"identity-agent-core/authorisation"
 )
 
 // Reading who owns an organisation out of its own key event log.
@@ -56,32 +52,6 @@ import (
 // Anything that later anchors an event seal in an establishment event for some
 // other purpose breaks this, and must be given a shape that cannot be mistaken
 // for an owner — or this scheme has to change.
-
-// ownerSealSN is the position an owner seal names: the owner's inception.
-const ownerSealSN = authorisation.OwnerSealSN
-
-// ownerAnchorSeal builds the seal that names an owner, so the shape is written
-// in one place and read in one place.
-//
-// Returned as raw JSON rather than a map, because a seal's field order is part
-// of it and marshalling a Go map sorts the keys. The same seal is accepted in
-// the specified order and refused in sorted order — measured, not assumed.
-func ownerAnchorSeal(ownerAID string) (json.RawMessage, error) {
-	if ownerAID == "" {
-		return nil, fmt.Errorf("an owner seal must name an owner")
-	}
-	// Every identity this agent creates is self-addressing, so the identifier is
-	// the digest of the inception event and the seal below resolves to a real
-	// event. An identifier of another kind would produce a seal whose digest
-	// refers to nothing, which reads as valid and cannot be resolved by anyone.
-	if !strings.HasPrefix(ownerAID, "E") {
-		return nil, fmt.Errorf("%q is not a self-addressing identifier, so its inception "+
-			"digest is not its identifier and an owner seal naming it would point at no "+
-			"event", ownerAID)
-	}
-	return json.RawMessage(fmt.Sprintf(`{"i":%q,"s":%q,"d":%q}`,
-		ownerAID, ownerSealSN, ownerAID)), nil
-}
 
 // namedOwner picks, from the owners the log names, the one a request speaks
 // for: the one it claims, which must be an owner, or the only owner where it

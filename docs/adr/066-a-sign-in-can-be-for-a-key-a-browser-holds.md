@@ -268,8 +268,8 @@ checked when the key is used, not only when the person signed in.
   revoked stops speaking on the next use, not at the end of the sign-in's lifetime.
   The employee list is not the asset's answer and is not consulted.
 - **A statement works once, across a restart.** What has been used is kept in
-  `person_statements_used.json` in the data directory for as long as a statement
-  could still be fresh, so restarting the core does not make a used statement
+  `person_statements_used.json` in the data directory, by the SHA-256 of the
+  bytes the person signed, for as long as a statement could still be fresh, so restarting the core does not make a used statement
   usable again. A statement that cannot be marked used is refused.
 
 A statement names the conversation it is for, and the request names the same

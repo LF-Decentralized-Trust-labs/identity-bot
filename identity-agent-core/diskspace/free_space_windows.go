@@ -1,17 +1,17 @@
 //go:build windows
 
-package backup
+package diskspace
 
 import (
 	"golang.org/x/sys/windows"
 )
 
-// freeBytes is how much room is left where archives are kept.
+// FreeBytes is the space free to this process on the file system holding dir.
 //
 // GetDiskFreeSpaceExW reports the free space available to the calling user,
 // which is the number that matters: a quota can leave a volume with room on it
 // and none for us.
-func freeBytes(dir string) (int64, error) {
+func FreeBytes(dir string) (int64, error) {
 	p, err := windows.UTF16PtrFromString(dir)
 	if err != nil {
 		return 0, err

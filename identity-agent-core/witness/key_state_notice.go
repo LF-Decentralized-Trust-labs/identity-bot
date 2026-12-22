@@ -21,7 +21,13 @@ func (s *Service) KeyStateNotice(aid string, mayRead bool) (witnessproto.SignedR
 	}
 	rec := witnessproto.NoKeyState(aid)
 	if mayRead {
-		if kel, err := s.Store.GetKelEvents(aid); err == nil && len(kel) > 0 {
+		// A log that cannot be read is not answered at all: signing the notice
+		// for no key state would say nothing is held.
+		kel, err := s.Store.GetKelEvents(aid)
+		if err != nil {
+			return witnessproto.SignedReply{}, fmt.Errorf("%w: %v", ErrStoreUnreadable, err)
+		}
+		if len(kel) > 0 {
 			logged := make([]witnessproto.LoggedEvent, len(kel))
 			for i, e := range kel {
 				logged[i] = witnessproto.LoggedEvent{SequenceNum: e.SequenceNum, RawBytesB64: e.RawBytesB64, StoredAt: e.StoredAt}

@@ -256,7 +256,7 @@ One code goes with every result. Add to them; never rename one.
 | (empty) | `owned_confirmed` | nothing to say |
 | `not_from_witnesses` | `owned_anchored` | a copy of either log came from the checked party, which can hide a later event |
 | `receipts_short` | `owned_anchored` | both copies came from their witnesses, and E or the anchoring event is not receipted to its log's threshold |
-| `delegated` | `named_not_owned` or `refused` | M's log is a delegated identity's |
+| `delegated` | `named_not_owned` or `refused` | M's log holds a delegation event (`dip` or `drt`) or names a delegator |
 | `named_not_anchored` | `named_not_owned` | no interaction event of X seals E |
 | `anchor_removed` | `named_not_owned` | a recovery rotation of X replaced the anchoring interaction, and nothing has anchored E since |
 | `second_machine` | `named_not_owned` | X's log anchored a different Identity Agent first |

@@ -89,6 +89,12 @@ func redeemBody(t *testing.T, token string, id aPairwiseIdentity, signer []byte)
 // signedRedeem is the request body for a, with its signed text signed by sign.
 func signedRedeem(t *testing.T, a SignerAcceptance, sign func([]byte) string) map[string]interface{} {
 	t.Helper()
+	// "{}" stands for the agreement an honest device makes: to own the
+	// organisation these tests use, at this invite, signed as the redeem is.
+	if a.VouchPayload == "{}" {
+		a.VouchPayload = string(ownershipVouchText(a.PairwiseAID, "EORG", a.InviteToken, a.Name))
+		a.VouchSig = sign([]byte(a.VouchPayload))
+	}
 	ownerSig, err := login.SignString(string(SignerRedeemSigningInput(a)), redeemOwnerKeySeed())
 	if err != nil {
 		t.Fatal(err)
@@ -301,7 +307,7 @@ func TestALogThatVerifiesButWhoseKeyDidNotSignIsRefused(t *testing.T) {
 // What the owner signs covers every field the redeem receives, so none of them
 // can be changed on the way while the signature still verifies.
 //
-// The fields are read from signerRedeemRequest itself, the type the route
+// The fields are read from SignerRedeemRequest itself, the type the route
 // decodes and records from, so a field added there and not passed into what is
 // signed fails here without anybody remembering to list it.
 func TestEveryFieldTheRedeemRecordsIsSigned(t *testing.T) {
@@ -332,24 +338,24 @@ func TestEveryFieldTheRedeemRecordsIsSigned(t *testing.T) {
 			paths[tag] = idx
 		}
 	}
-	walk(reflect.TypeOf(signerRedeemRequest{}), nil)
+	walk(reflect.TypeOf(SignerRedeemRequest{}), nil)
 	if len(tags) < 11 {
 		t.Fatalf("found only %d fields in the request: %v", len(tags), tags)
 	}
 
-	var base signerRedeemRequest
+	var base SignerRedeemRequest
 	bv := reflect.ValueOf(&base).Elem()
 	for _, tag := range tags {
 		bv.FieldByIndex(paths[tag]).SetString("value of " + tag)
 	}
-	want := string(SignerRedeemSigningInput(base.acceptance("t")))
-	if string(SignerRedeemSigningInput(base.acceptance("u"))) == want {
+	want := string(SignerRedeemSigningInput(base.Acceptance("t")))
+	if string(SignerRedeemSigningInput(base.Acceptance("u"))) == want {
 		t.Error("the invite token is not in what the owner signs")
 	}
 	for _, tag := range tags {
 		changed := base
 		reflect.ValueOf(&changed).Elem().FieldByIndex(paths[tag]).SetString("changed")
-		if string(SignerRedeemSigningInput(changed.acceptance("t"))) == want {
+		if string(SignerRedeemSigningInput(changed.Acceptance("t"))) == want {
 			t.Errorf("%s is received and recorded but not in what the owner signs", tag)
 		}
 	}
@@ -388,9 +394,16 @@ func TestADevicesOwnRedeemIsAcceptedByTheRoute(t *testing.T) {
 // aProvenAcceptance is an acceptance of token by id that proves control of it,
 // for a test about a guard that runs after the proof: without one it would be
 // refused before reaching the guard, and pass while testing nothing.
-func aProvenAcceptance(t *testing.T, token string, id aPairwiseIdentity) SignerAcceptance {
+func aProvenAcceptance(t *testing.T, token, org string, id aPairwiseIdentity) SignerAcceptance {
 	t.Helper()
 	a := SignerAcceptance{InviteToken: token, PairwiseAID: id.aid, PublicKey: id.key, OwnerKEL: id.kel, OwnerKeys: testOwnerKeys()}
+	// The agreement to own org at this invite, as an honest device signs it.
+	a.VouchPayload = string(ownershipVouchText(id.aid, org, token, ""))
+	vouchSig, err := login.SignString(a.VouchPayload, id.seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.VouchSig = vouchSig
 	sig, err := login.SignString(string(SignerRedeemSigningInput(a)), id.seed)
 	if err != nil {
 		t.Fatal(err)
@@ -509,7 +522,7 @@ func redeemAsController(t *testing.T, c *rotatingController, kel []map[string]in
 	}
 	return signedRedeem(t, SignerAcceptance{
 		InviteToken: "tok-a", PairwiseAID: c.aid, PublicKey: key, OwnerKeys: testOwnerKeys(),
-		VouchSig: "v", OwnerKEL: kel,
+		VouchSig: "v", VouchPayload: "{}", OwnerKEL: kel,
 	}, func(text []byte) string { return sign(t, signer, text) })
 }
 
