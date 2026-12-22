@@ -175,11 +175,36 @@ class IdentityProfiles {
   /// that question wrongly. On desktop it stays null and is never consulted.
   static MobileCoreService? mobileCore;
 
+  /// How this app points itself at the open profile's Identity Agent, each time
+  /// [startTheActiveOne] has started a core: at start-up, on a switch, when a
+  /// profile is begun, and on resume when the core had to be started again. A
+  /// locked profile is not started, so nothing is asked for it.
+  ///
+  /// [pointThisAppAtItsAgent] unless the app sets its own. An app that checks
+  /// the recorded Identity Agent before using it (for example, that a
+  /// development build is not made the front end for a production Identity
+  /// Agent) sets that check here, once, at start-up, so a switch between
+  /// profiles goes through the same check as the app's own launch. A check
+  /// that accepts the record ends by calling [pointThisAppAtItsAgent]. One that
+  /// refuses it does not call that, and returns or throws: a throw reaches
+  /// whoever asked for the switch, and a return does not tell them. After a
+  /// switch this app then talks to no other Identity Agent, because [switchTo]
+  /// has already let go of the previous profile's. A start that is not a switch
+  /// (a resume) lets go of nothing, so a check that refuses there calls
+  /// [stopPointingThisProcessAnywhere] itself.
+  static Future<void> Function() pointThisAppAtTheOpenProfilesAgent =
+      pointThisAppAtItsAgent;
+
   /// Replace starting and stopping the core, for tests, which cannot run one.
   @visibleForTesting
   static Future<void> Function(String dataDir)? coreStarter;
   @visibleForTesting
   static Future<void> Function()? coreStopper;
+
+  /// Take the mobile path in [startTheActiveOne] on a desktop test host, so a
+  /// test can start a fake embedded core. Null: decided by the platform.
+  @visibleForTesting
+  static bool? onDesktopForTest;
 
   /// Replace where this installation keeps everything, for tests.
   @visibleForTesting
@@ -252,7 +277,7 @@ class IdentityProfiles {
     final starter = coreStarter;
     if (starter != null) return starter(dir);
 
-    if (BackendProcessService.isDesktopPlatform) {
+    if (onDesktopForTest ?? BackendProcessService.isDesktopPlatform) {
       BackendProcessService.dataDirOverride = dir;
       if (!await BackendProcessService.instance.start()) {
         throw Exception(BackendProcessService.instance.startupError ??
@@ -269,7 +294,7 @@ class IdentityProfiles {
       // requests to the PREVIOUS profile's agent, signed as this machine, and
       // getting entirely plausible answers about the wrong identity — until the
       // app was restarted.
-      await pointThisAppAtItsAgent();
+      await pointThisAppAtTheOpenProfilesAgent();
       // Not awaited, as below; adoption hands the list over again.
       unawaited(handTheCoreTheMeasurementList(CoreService(baseUrl: AgentConfig.agentBaseUrl)));
       return;
@@ -290,7 +315,7 @@ class IdentityProfiles {
       throw StateError('the Identity Agent core did not become ready, so this '
           'app could not tell it which half it is running');
     }
-    await pointThisAppAtItsAgent();
+    await pointThisAppAtTheOpenProfilesAgent();
     // Not awaited: a slow fetch (up to 10 s per source) must not delay start.
     // Adoption hands the list over again and does wait (CoreService.adoptAgent).
     unawaited(handTheCoreTheMeasurementList(core.coreClient));
@@ -352,6 +377,11 @@ class IdentityProfiles {
   /// identity being left is exactly where it was, and can be returned to.
   static Future<void> switchTo(String profileId) async {
     await ProfileScope.setActive(profileId);
+    // The Identity Agent this app talks to belongs to the profile being left.
+    // Let go of it here and not when the next one is known: a start that fails,
+    // or a check that refuses, would otherwise leave the new profile's requests
+    // going to the previous profile's Identity Agent.
+    stopPointingThisProcessAnywhere();
     await _stopAndVerify();
     await startTheActiveOne();
     debugPrint('[profiles] now on $profileId');
