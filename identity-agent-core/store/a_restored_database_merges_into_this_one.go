@@ -1015,11 +1015,6 @@ func mergeDuplicityAlerts(ctx context.Context, tx *sql.Tx, shared []string) erro
 	          AND COALESCE(m.kind, 'duplicity') = COALESCE(r.kind, 'duplicity')
 	          AND (COALESCE(m.kind, 'duplicity') <> 'watcher' OR COALESCE(m.source_url, '') = COALESCE(r.source_url, ''))`
 	}
-	if hasProof {
-		if err := takeTheBackupsProof(ctx, tx, same); err != nil {
-			return fmt.Errorf("restore the duplicity_alerts table: %w", err)
-		}
-	}
 	closes := `COALESCE(r.resolved, 0) <> 0`
 	if hasProof {
 		closes += ` AND NOT (COALESCE(m.kind, 'duplicity') = 'duplicity'
@@ -1033,6 +1028,13 @@ func mergeDuplicityAlerts(ctx context.Context, tx *sql.Tx, shared []string) erro
 		   AND EXISTS (SELECT 1 FROM restored.duplicity_alerts r
 		                WHERE `+same+` AND `+closes+`)`); err != nil {
 		return fmt.Errorf("restore the duplicity_alerts table: %w", err)
+	}
+	// After the resolutions, so that an alert the backup closes does not stand in
+	// for the one it holds open.
+	if hasProof {
+		if err := takeTheBackupsProof(ctx, tx, same); err != nil {
+			return fmt.Errorf("restore the duplicity_alerts table: %w", err)
+		}
 	}
 	var kept []string
 	for _, c := range shared {
