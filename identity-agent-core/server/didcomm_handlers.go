@@ -305,11 +305,12 @@ func (s *CoreServer) hasKeySet(aid string) (bool, error) {
 	return names[aid], nil
 }
 
-// readPeers reads the peers this Identity Agent has exchanged keys with. A
+// loadPeers reads the peers this Identity Agent has exchanged keys with. A
 // missing file is no peers; a file that is there and cannot be read is an
-// error, and nothing may be saved over it (readKeptRecord). Callers ask
-// peersNow or loadPeers, which read only a file that has changed.
-func (s *CoreServer) readPeers() (map[string]peerRecord, error) {
+// error, and nothing may be saved over it (readKeptRecord). Callers hold
+// didcommMu. A caller that changes the list and saves it reads it here; one that
+// only looks asks peersNow.
+func (s *CoreServer) loadPeers() (map[string]peerRecord, error) {
 	var m map[string]peerRecord
 	found, err := readKeptRecord(s.didcommPeersPath(), "the DIDComm peers file",
 		"this Identity Agent cannot reach or hear from the peers it holds keys for", errRecordUnreadable, &m)

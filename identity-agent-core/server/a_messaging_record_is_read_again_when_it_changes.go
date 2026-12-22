@@ -3,7 +3,6 @@ package server
 import (
 	"errors"
 	"io/fs"
-	"maps"
 	"os"
 	"time"
 )
@@ -95,21 +94,10 @@ func (s *CoreServer) mayRemember() bool {
 	return s.openToDoWork() && !s.backgroundEnded()
 }
 
-// peersNow is the peers list as the file has it. The map may be the remembered
-// one: callers read it and never change it (loadPeers returns one to change).
-// Callers hold didcommMu.
+// peersNow is the peers list as the file has it, remembered or read. Callers
+// hold didcommMu, and never change the map (loadPeers gives one to change).
 func (s *CoreServer) peersNow() (map[string]peerRecord, error) {
-	return s.messaging.peers.get(s.didcommPeersPath(), s.mayRemember(), s.readPeers)
-}
-
-// loadPeers is the peers list, for a caller that changes it and saves it.
-// Callers hold didcommMu.
-func (s *CoreServer) loadPeers() (map[string]peerRecord, error) {
-	m, err := s.peersNow()
-	if err != nil {
-		return nil, err
-	}
-	return maps.Clone(m), nil
+	return s.messaging.peers.get(s.didcommPeersPath(), s.mayRemember(), s.loadPeers)
 }
 
 // keySetNames is every name the messaging key file files a keyset under.

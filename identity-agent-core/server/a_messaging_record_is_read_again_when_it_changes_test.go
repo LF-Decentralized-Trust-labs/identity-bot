@@ -406,3 +406,18 @@ func TestARestoredMessagingRecordIsSeen(t *testing.T) {
 		t.Errorf("left behind: %v", left)
 	}
 }
+
+// A caller that changes the peers list starts from the file, not from memory.
+func TestAPeersListIsChangedFromTheMessagingRecordItself(t *testing.T) {
+	s, _ := aCoreThatRemembersBothRecords(t)
+	didcommMu.Lock()
+	defer didcommMu.Unlock()
+	s.messaging.peers.held = map[string]peerRecord{"EStale": {AID: "EStale"}}
+	peers, err := s.loadPeers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := peers["EAnn"]; !ok || len(peers) != 1 {
+		t.Fatalf("the list to change came from memory: %v", peers)
+	}
+}
