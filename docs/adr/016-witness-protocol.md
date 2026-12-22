@@ -278,7 +278,9 @@ identity's log, and whatever this device signed from that place on is part of no
   taken, looks like, so taking the log up does not start it signing again. The identity's
   record is marked with the newest establishment event taken up (`rotated_elsewhere`, set
   before the first event is added, so a take-up that stops partway leaves the device stopped
-  and is finished by a later pass). While that event is the kept log's newest, the device
+  and is finished by a later pass). Whether the device signs is judged on the kept log read
+  first and the record read after it, so a record judged beside a log that holds a rotation
+  taken up with a mark carries that mark. While that event is the kept log's newest, the device
   signs nothing as the identity, and goes on following the log its witnesses hold. What ends
   the stop is the person recovering the identity on this device: the recovery rotation a
   restore makes there, with their recovery words or its owners' approval, is the one thing the

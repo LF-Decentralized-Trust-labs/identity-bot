@@ -33,24 +33,34 @@ import (
 // checked against the public key the identity actually published, so a wrong
 // index fails here rather than producing signatures nobody can verify.
 func (s *CoreServer) identitySigningSeed() ([]byte, error) {
-	identity, err := s.DataStore.GetIdentity()
-	if err != nil || identity == nil {
-		return nil, fmt.Errorf("this agent has no identity to sign as")
+	_, seed, err := s.theIdentitySignedAs()
+	return seed, err
+}
+
+// theIdentitySignedAs is identitySigningSeed with the record it was judged
+// and derived on. What this machine signs with the identity's key in force
+// asks here, at the moment it signs, and takes no record it read earlier for
+// the answer.
+func (s *CoreServer) theIdentitySignedAs() (*store.IdentityState, []byte, error) {
+	here, err := s.theIdentityAsItStands()
+	if err != nil || here.identity == nil {
+		return nil, nil, fmt.Errorf("this agent has no identity to sign as")
 	}
+	identity := here.identity
 	// An identity handed to its owners' devices is not signed for here, whatever
 	// its record still says of the key this Identity Agent once held.
 	if identity.HandedOver {
-		return nil, errKeyElsewhere
+		return nil, nil, errKeyElsewhere
 	}
 	// Nor one whose witnessed log no longer lists this machine's key: its
 	// owners named another machine (ADR-087 Amendment 6, rule 10).
 	if identity.NoLongerListed != "" {
-		return nil, errNoLongerListed
+		return nil, nil, errNoLongerListed
 	}
 	// Nor one that somebody else rotated, until it is recovered on this
 	// device: the rotation retired the keys this copy holds.
-	if s.signsNothingAfterARotationElsewhere(identity) {
-		return nil, errRotatedElsewhere
+	if s.signsNothingAfterARotationElsewhere(here) {
+		return nil, nil, errRotatedElsewhere
 	}
 	// Two different failures, told apart because they call for different
 	// things. A seed stored here that cannot be read right now (a keychain or
@@ -60,9 +70,20 @@ func (s *CoreServer) identitySigningSeed() ([]byte, error) {
 	// means the key is held on another device.
 	rootSeed, err := storedRootSeed(s.DataDir)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errKeyUnavailable, err)
+		return nil, nil, fmt.Errorf("%w: %w", errKeyUnavailable, err)
 	}
-	return identitySigningSeedFrom(identity, rootSeed)
+	// Where the log already names a later key than the record does, the log
+	// is what everybody verifies by.
+	key, err := here.theKeyTheLogNames()
+	if err != nil {
+		return nil, nil, err
+	}
+	if key != "" {
+		seed, _, err := s.ownKeyOf(identity, key)
+		return identity, seed, err
+	}
+	seed, err := identitySigningSeedFrom(identity, rootSeed)
+	return identity, seed, err
 }
 
 // identitySigningSeedFrom is the one derivation of the identity's current signing key from a root seed, checked
@@ -92,13 +113,11 @@ func (s *CoreServer) ownSeedForKey(key string) ([]byte, error) {
 
 // ownKeyAt is ownSeedForKey with the generation the key is at.
 func (s *CoreServer) ownKeyAt(key string) ([]byte, int, error) {
-	identity, err := s.DataStore.GetIdentity()
-	if err != nil || identity == nil {
-		return nil, 0, fmt.Errorf("this agent has no identity to sign as")
-	}
-	if _, err := s.identitySigningSeed(); err != nil {
+	identity, current, err := s.theIdentitySignedAs()
+	if err != nil {
 		return nil, 0, err
 	}
+	clear(current)
 	return s.ownKeyOf(identity, key)
 }
 

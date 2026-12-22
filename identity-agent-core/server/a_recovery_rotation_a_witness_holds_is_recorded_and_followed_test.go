@@ -221,8 +221,13 @@ func TestARotationARestoredCopyMadeIsRecordedAsARecoveryReportedOnceAndItsLogTak
 	if err != nil || len(aside) != 1 || digestOfKept(t, aside[0].RawBytesB64) != digestOfKept(t, mine.RawBytesB64) {
 		t.Fatalf("the interaction the rotation replaced is set aside as %+v (%v)", aside, err)
 	}
-	id, _ := w.s.DataStore.GetIdentity()
+	// The identity's record follows the events, written after them.
 	theirID, _ := second.DataStore.GetIdentity()
+	afterAPass(t, "the identity's record follows the log taken up", func() bool {
+		id, err := w.s.DataStore.GetIdentity()
+		return err == nil && id != nil && id.EventCount == theirID.EventCount && id.PublicKey == theirID.PublicKey
+	})
+	id, _ := w.s.DataStore.GetIdentity()
 	if id.PublicKey != theirID.PublicKey || id.KeyGeneration != 1 || id.NextKeyDigest != theirID.NextKeyDigest {
 		t.Fatalf("the identity's record is at key %s, generation %d, and the copy that rotated at %s, generation %d",
 			id.PublicKey, id.KeyGeneration, theirID.PublicKey, theirID.KeyGeneration)
@@ -294,10 +299,12 @@ func TestARotationARestoredCopyMadeIsRecordedAsARecoveryReportedOnceAndItsLogTak
 		t.Fatalf("the identity is marked with %q, not the rotation taken up", id.RotatedElsewhere)
 	}
 	kept := w.keptDigests(t, again)
+	log, err := again.DataStore.GetEvents(w.aid)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for marked, holds := range map[string]bool{kept[1]: true, "ENotInTheLogKeptHere": true, kept[0]: false, "": false} {
-		at := *id
-		at.RotatedElsewhere = marked
-		if _, got := again.theMarkStillHolds(&at); got != holds {
+		if got := theMarkStillHolds(marked, log); got != holds {
 			t.Fatalf("marked with %q, the stop holds: %v, want %v", marked, got, holds)
 		}
 	}
@@ -782,27 +789,10 @@ func TestAnOrganisationsMachineFollowsItsOwnersRotationThatReplacesWhatItSigned(
 			// The machine signs an interaction at the place the rotation takes.
 			before, _ := m.DataStore.GetEvents(id.AID)
 			mineRaw, mineSig := interacts(t, m, "EAnchoredByTheMachine")
-			var prior [][]byte
-			for _, ev := range before {
-				raw, _ := base64.StdEncoding.DecodeString(ev.RawBytesB64)
-				message, err := drivers.SignedMessageAsSent(raw, ev.ControllerSignatures())
-				if err != nil {
-					t.Fatal(err)
-				}
-				prior = append(prior, message)
-			}
-			kept, err1 := drivers.SignedMessageAsSent(mineRaw, []string{mineSig})
-			rival, err2 := drivers.SignedMessageAsSent(rotationRaw, rotation["cesr_signatures"].([]string))
-			if err1 != nil || err2 != nil {
-				t.Fatal(err1, err2)
-			}
 
 			// A witness shows the rotation: it is a recovery, and the machine
 			// stops until its log holds it.
-			if !m.aWitnessHoldsARecovery(id.AID, &witnessedFork{place: len(before), prior: prior, kept: kept, rival: rival,
-				witness: "BAWitnessOfTheOrganisation", replaces: true}) {
-				t.Fatal("the owners' rotation was not recorded as a recovery")
-			}
+			isShownARecovery(t, m, id.AID, before, mineRaw, mineSig, rotationRaw, rotation["cesr_signatures"].([]string))
 			if _, err := m.identitySigningSeed(); !errors.Is(err, errRotatedElsewhere) {
 				t.Fatalf("the machine signs on a branch its owners' rotation replaced: %v", err)
 			}
