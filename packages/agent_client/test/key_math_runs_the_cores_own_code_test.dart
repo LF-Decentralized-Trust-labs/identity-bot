@@ -81,6 +81,23 @@ void main() {
         throwsA(isA<KeyMathBinaryRefused>()));
   });
 
+  test('a core binary replaced after a call is refused at the next one',
+      () async {
+    final copy = await File(core).copy('${File(core).parent.path}/replaced');
+    final km = CommandKeyMath(
+        binaryPath: copy.path,
+        expectedSha256: coreHash,
+        signature: SignedByUs());
+    final founding =
+        (phrase['signature_forms'] as Map)['founding_raw'] as String;
+    expect((await km.parseEvent(utf8.encode(founding))).t, 'icp');
+    final bytes = await copy.readAsBytes();
+    await copy.delete();
+    await copy.writeAsBytes([...bytes, 0]);
+    await expectLater(km.parseEvent(utf8.encode(founding)),
+        throwsA(isA<KeyMathBinaryRefused>()));
+  });
+
   test('a core binary signed by somebody else is never run', () async {
     final km = CommandKeyMath(
         binaryPath: core,

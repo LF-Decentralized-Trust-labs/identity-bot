@@ -50,11 +50,31 @@ Future<String> sha256Of(String bin) async =>
     crypto.sha256.convert(await File(bin).readAsBytes()).toString();
 
 /// The core's key arithmetic run from the binary at [bin], which passes the
-/// hash check and stands in for the platform's signature check.
-Future<KeyMath> keyMathOf(String bin) async => CommandKeyMath(
+/// hash check and stands in for the platform's signature check. The hash is
+/// checked before the first call only ([_CheckedOnce]).
+Future<KeyMath> keyMathOf(String bin) async => _CheckedOnce(
     binaryPath: bin,
     expectedSha256: await sha256Of(bin),
     signature: SignedByUs());
+
+/// [CommandKeyMath], checking its binary before its first call and not again.
+/// An app checks before every call, because the file could be replaced between
+/// two of them. A test built this binary itself, in a directory of its own,
+/// and hashing it takes about twenty times as long as the call: a test that
+/// makes dozens of calls, its witnesses' included, then runs past its time
+/// limit on a busy machine. That every call checks is tested on
+/// [CommandKeyMath] itself, in key_math_runs_the_cores_own_code_test.dart.
+class _CheckedOnce extends CommandKeyMath {
+  _CheckedOnce(
+      {required super.binaryPath,
+      required super.expectedSha256,
+      super.signature});
+
+  late final Future<void> _checked = super.requireTheBinaryIsOurs();
+
+  @override
+  Future<void> requireTheBinaryIsOurs() => _checked;
+}
 
 /// A core a test started, reached at [base].
 class TheCoreRunning {
