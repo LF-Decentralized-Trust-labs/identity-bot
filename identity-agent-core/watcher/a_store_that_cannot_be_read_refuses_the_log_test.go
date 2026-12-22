@@ -183,6 +183,34 @@ func TestASightingWithoutAnAddressIsRead(t *testing.T) {
 	}
 }
 
+// takesNoSighting is a store that reads and takes no sighting.
+type takesNoSighting struct{ Store }
+
+func (s *takesNoSighting) RecordFirstSeen(FirstSeenRecord) error { return errUnreadable }
+
+// A log whose sighting cannot be kept is not passed either, proven or not.
+func TestACheckWhoseSightingCannotBeKeptIsNotCompleted(t *testing.T) {
+	honest, _ := twoHistories(t)
+	for _, signed := range []bool{true, false} {
+		for _, met := range []bool{true, false} {
+			in := presenting(t, honest, SourceOOBI)
+			if !signed {
+				in.Signed, in.NotSigned = nil, "shown without its signatures"
+			}
+			ws, _ := migratedWatcher(t)
+			if met {
+				if _, err := ws.VerifyKel(context.Background(), in); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ws.Store = &takesNoSighting{Store: ws.Store}
+			if res, err := ws.VerifyKel(context.Background(), in); !errors.Is(err, errUnreadable) {
+				t.Errorf("signed %v, met before %v: the check was completed as %+v, %v", signed, met, res, err)
+			}
+		}
+	}
+}
+
 // The database itself closed, and nothing imitated.
 func TestARivalIsNotPassedWithTheDatabaseClosed(t *testing.T) {
 	ws, db := migratedWatcher(t)

@@ -205,6 +205,39 @@ func TestAnAlertAboutAWatcherThatCannotBeStoredHoldsNothingUp(t *testing.T) {
 	}
 }
 
+// refusesOneKind is a store that takes no alert of one kind.
+type refusesOneKind struct {
+	Store
+	kind string
+}
+
+func (s *refusesOneKind) InsertDuplicityAlert(alert DuplicityAlert) (int64, error) {
+	if alert.Kind == s.kind {
+		return 0, errors.New("this row is refused")
+	}
+	return s.Store.InsertDuplicityAlert(alert)
+}
+
+// One alert the store goes on refusing does not keep the ones after it waiting.
+func TestAnAlertThatIsRefusedDoesNotKeepTheNextOneWaiting(t *testing.T) {
+	ws, store := watcherRefusingAlerts(t)
+	honest, rival := twoHistories(t)
+	verifying(t, ws, honest)
+	ws.flagWatcher(context.Background(), honest.AID, 2, "ours", standingAnswer{w: StandingWatcher{URL: "https://w.example"}}, "why", FaultLogDoesNotVerify, false)
+	verifying(t, ws, rival)
+	if n := len(ws.heldFor(honest.AID)); n != 2 {
+		t.Fatalf("control: %d alerts are held", n)
+	}
+	ws.Store = &refusesOneKind{Store: store.Store, kind: AlertKindWatcher}
+	ws.writeEveryHeldAlert()
+	if n := len(openDuplicityAlerts(t, ws, honest.AID)); n != 1 {
+		t.Fatalf("%d duplicity alerts are stored, want the one behind the refused one", n)
+	}
+	if n := len(ws.heldFor(honest.AID)); n != 1 {
+		t.Fatalf("%d alerts are still held, want the refused one", n)
+	}
+}
+
 // Stopping the pruning writes what is still held, so an orderly stop loses none.
 func TestStoppingThePruneLoopWritesTheAlertsStillHeld(t *testing.T) {
 	ws, store := watcherRefusingAlerts(t)

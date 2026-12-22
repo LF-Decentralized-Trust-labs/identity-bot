@@ -42,7 +42,7 @@ func (s *secondInsertAfterFirst) InsertDuplicityAlert(alert DuplicityAlert) (int
 // write in different seconds. One open alert is enough, and resolving that one
 // must free the log.
 //
-// One service keeps an alert one caller at a time (keepAlertOnTwoEvents), so
+// One service keeps an alert one caller at a time (keepAlert), so
 // the two checks here are made by two services over one store, as two
 // processes over one database are: there only the store's index for one open
 // alert stops the second write.
