@@ -158,7 +158,8 @@ func TestThePhraseMovedToIsHeldWrappedBesideThePhraseInForce(t *testing.T) {
 		t.Fatalf("hold: %d %s", w.Code, w.Body)
 	}
 	raw, _ := os.ReadFile(filepath.Join(s.DataDir, "secureenclave", "recovery_phrase_moving_to.key"))
-	if strings.Contains(string(raw), "zoo") || !bytes.Contains(raw, []byte(`"wrap":"test-wrap"`)) {
+	// Two words and the space between: random base64 can spell one word.
+	if strings.Contains(string(raw), "zoo zoo") || !bytes.Contains(raw, []byte(`"wrap":"test-wrap"`)) {
 		t.Fatalf("not wrapped: %s", raw)
 	}
 	o := movingToCall(s, http.MethodPost, nil, true)

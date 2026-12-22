@@ -40,6 +40,47 @@ func aPhoneCoreAt(t *testing.T, dataDir, profileID string) (*CoreServer, http.Ha
 	return s, s.buildRouter()
 }
 
+// whatIsKeptIn is every file under a directory and its bytes, but for two that
+// SQLite makes whenever a database is opened, even to read it: the shared
+// memory file, an index that holds no data, and a write-ahead log nothing has
+// been written to. A write to the database is in the log or in the database.
+func whatIsKeptIn(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	if err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() || strings.HasSuffix(path, "-shm") {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err != nil || len(b) == 0 && strings.HasSuffix(path, "-wal") {
+			return err
+		}
+		out[path] = string(b)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// nothingWasWrittenIn fails if what a directory keeps is not what it kept
+// before. Any other core on the directory is stopped before the first look, so
+// that what is found was done by the core under test.
+func nothingWasWrittenIn(t *testing.T, dir string, before map[string]string) {
+	t.Helper()
+	after := whatIsKeptIn(t, dir)
+	for path, is := range after {
+		if was, there := before[path]; !there || was != is {
+			t.Errorf("%s was written", path)
+		}
+	}
+	for path := range before {
+		if _, there := after[path]; !there {
+			t.Errorf("%s was removed", path)
+		}
+	}
+}
+
 func theKeyAHeldCopyNames(t *testing.T, dataDir, file string) string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(dataDir, "gate", file))
@@ -159,29 +200,19 @@ func TestWhichProfileACoreServes(t *testing.T) {
 	}
 }
 
-// A core told one profile in another's directory serves nothing, opens
-// nothing, founds nothing, and leaves the directory as it found it; started
+// A core told one profile in another's directory serves nothing, unlocks
+// nothing, founds nothing, and changes nothing the directory keeps; started
 // again with names that agree, the profile opens.
 func TestACoreToldOneProfileInAnothersDirectoryServesNothing(t *testing.T) {
 	seedwraptest.ThisMachineHoldsAKeyPerProfile(t)
 	root := t.TempDir()
 	dir := filepath.Join(root, "profiles", "ann", "data")
-	_, h := aPhoneCoreAt(t, dir, "")
+	first, h := aPhoneCoreAt(t, dir, "")
 	if st := stateOf(t, h); st.State != "open" {
 		t.Fatalf("%+v", st)
 	}
-	snapshot := func(d string) map[string]string {
-		out := map[string]string{}
-		_ = filepath.Walk(d, func(path string, info os.FileInfo, err error) error {
-			if err == nil && !info.IsDir() {
-				b, _ := os.ReadFile(path)
-				out[path] = string(b)
-			}
-			return nil
-		})
-		return out
-	}
-	before := snapshot(dir)
+	first.Stop()
+	before := whatIsKeptIn(t, dir)
 
 	_, wrong := aPhoneCoreAt(t, dir, "ben")
 	st := stateOf(t, wrong)
@@ -204,15 +235,7 @@ func TestACoreToldOneProfileInAnothersDirectoryServesNothing(t *testing.T) {
 	if w := askTheLock(t, wrong, http.MethodPut, "/api/lock/secret", `{"new":"x"}`, true); w.Code == 200 {
 		t.Fatal("a secret was set")
 	}
-	after := snapshot(dir)
-	if len(after) != len(before) {
-		t.Fatalf("the directory's files went from %d to %d", len(before), len(after))
-	}
-	for path, was := range before {
-		if after[path] != was {
-			t.Fatalf("%s was written", path)
-		}
-	}
+	nothingWasWrittenIn(t, dir, before)
 
 	// The same for a directory nothing was ever made in: nothing is founded.
 	empty := filepath.Join(root, "profiles", "cat", "data")
@@ -241,7 +264,7 @@ func TestACoreToldOneProfileInAnothersDirectoryServesNothing(t *testing.T) {
 func TestARecordWithNoIDLogsInAndOneNamingAnotherProfileIsRefused(t *testing.T) {
 	seedwraptest.ThisMachineHoldsAKeyPerProfile(t)
 	dir := filepath.Join(t.TempDir(), "profiles", "ann", "data")
-	_, h := aPhoneCoreAt(t, dir, "")
+	first, h := aPhoneCoreAt(t, dir, "")
 	if st := stateOf(t, h); st.State != "open" {
 		t.Fatalf("%+v", st)
 	}
@@ -273,7 +296,7 @@ func TestARecordWithNoIDLogsInAndOneNamingAnotherProfileIsRefused(t *testing.T) 
 
 	// The record as it was written before: no id, version 1.
 	rewrite(func(rec map[string]any) { delete(rec, "id"); rec["v"] = 1 })
-	_, h = aPhoneCoreAt(t, dir, "")
+	second, h := aPhoneCoreAt(t, dir, "")
 	if st := stateOf(t, h); st.State != "open" || st.Profile != "ann" {
 		t.Fatalf("a record with no id: %+v", st)
 	}
@@ -289,18 +312,9 @@ func TestARecordWithNoIDLogsInAndOneNamingAnotherProfileIsRefused(t *testing.T) 
 
 	// The record names another profile.
 	rewrite(func(rec map[string]any) { rec["id"] = "ben" })
-	snapshot := func() map[string]string {
-		out := map[string]string{}
-		_ = filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
-			if err == nil && !info.IsDir() {
-				b, _ := os.ReadFile(path)
-				out[path] = string(b)
-			}
-			return nil
-		})
-		return out
-	}
-	before := snapshot()
+	first.Stop()
+	second.Stop()
+	before := whatIsKeptIn(t, dir)
 	_, h = aPhoneCoreAt(t, dir, "")
 	if st := stateOf(t, h); st.State != "locked" {
 		t.Fatalf("a record that names another profile: %+v", st)
@@ -317,13 +331,5 @@ func TestARecordWithNoIDLogsInAndOneNamingAnotherProfileIsRefused(t *testing.T) 
 		t.Fatal("a secret was set")
 	}
 	_ = askTheLock(t, h, http.MethodPost, "/api/lock/lock", "", true)
-	after := snapshot()
-	if len(after) != len(before) {
-		t.Fatalf("the directory's files went from %d to %d", len(before), len(after))
-	}
-	for path, was := range before {
-		if after[path] != was {
-			t.Fatalf("%s was written", path)
-		}
-	}
+	nothingWasWrittenIn(t, dir, before)
 }

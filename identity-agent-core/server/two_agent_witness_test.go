@@ -47,6 +47,9 @@ func startPeer(t *testing.T, name string) *peerAgent {
 	t.Cleanup(func() { dataStore.Close() })
 
 	svc := witness.NewService(witness.NewSQLiteStore(dataStore.DB()), dataStore, nil, witness.BackendDesktop)
+	// What it answers and sends in the background is waited for before the
+	// store closes and its directory is removed.
+	t.Cleanup(func() { svc.Stop(); svc.Wait() })
 	svc.OurEntityType = func() witness.EntityType { return witness.EntityIndividual }
 	// The key log the witnesses in force are read from is the one the core
 	// keeps, as the core wires it; the events this agent sends are kept in it
