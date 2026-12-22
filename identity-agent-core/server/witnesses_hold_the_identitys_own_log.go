@@ -764,7 +764,39 @@ func (s *CoreServer) endMovedOn(entry recovery.RootAIDMapEntry, gaveUp bool) {
 // identity kept here, or, with movedOn, a root it was just moved on from, whose
 // job is not added once its witnessing has ended.
 func (s *CoreServer) witnessLogOf(keeper drivers.KELKeeper, aid string, movedOn bool) {
-	if witnesses, toad, err := keeper.WitnessConfig(aid); err == nil && len(witnesses) > 0 {
+	witnesses, toad, err := keeper.WitnessConfig(aid)
+	switch {
+	case err != nil:
+	case len(witnesses) > 0:
 		s.addWitnessJob(aid, "", witnesses, toad, movedOn)
+	case !movedOn:
+		s.tellTheLastWitnessesCut(aid)
+	}
+}
+
+// tellTheLastWitnessesCut has a pass tell the witnesses of a log that names none
+// any more of the rotation that cut them. The job names no witness, and one that
+// still names those is dropped whether or not they were told: it would send them
+// what comes after the rotation. A job due to send a record identity is left as
+// it is: that identity's witnesses are its own, and the pass that sends it tells
+// the witnesses cut as well.
+func (s *CoreServer) tellTheLastWitnessesCut(aid string) {
+	if s.WitnessService == nil {
+		return
+	}
+	tell := s.WitnessService.CutWitnessesToTell(aid, s.signedEventsOf(aid))
+	s.witnessing.witnessMu.Lock()
+	if s.witnessing.witnessJobs[aid].record == "" {
+		delete(s.witnessing.witnessJobs, aid)
+		if tell {
+			if s.witnessing.witnessJobs == nil {
+				s.witnessing.witnessJobs = map[string]witnessJob{}
+			}
+			s.witnessing.witnessJobs[aid] = witnessJob{owner: aid}
+		}
+	}
+	s.witnessing.witnessMu.Unlock()
+	if tell {
+		s.kickWitnessing()
 	}
 }

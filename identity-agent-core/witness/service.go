@@ -1266,14 +1266,16 @@ func (s *Service) BringUpToDate(ctx context.Context, signerAID string, events []
 		return false
 	}
 	s.forgetOtherwiseExcept(signerAID, designated)
-	return s.bringUpToDate(ctx, signerAID, events, designated, threshold)
+	known := s.designatedTargets(designated)
+	s.keepAddressesOf(signerAID, events, designated, known)
+	return s.bringUpToDate(ctx, signerAID, events, designated, known, threshold)
 }
 
-// bringUpToDate is BringUpToDate without forgetting what witnesses outside
-// designated were found holding otherwise.
-func (s *Service) bringUpToDate(ctx context.Context, signerAID string, events []SignedEvent, designated []string, threshold int) bool {
+// bringUpToDate is BringUpToDate, with where each witness is reached given,
+// and without forgetting what witnesses outside designated were found holding
+// otherwise.
+func (s *Service) bringUpToDate(ctx context.Context, signerAID string, events []SignedEvent, designated []string, known map[string]witnessTarget, threshold int) bool {
 	kept, localTip := keptPlaces(events)
-	known := s.designatedTargets(designated)
 	// Only events past what every witness has confirmed can still be sent, so
 	// only those are looked at here.
 	lowest := localTip
@@ -1369,6 +1371,7 @@ func (s *Service) bringUpToDate(ctx context.Context, signerAID string, events []
 			if !ok {
 				return
 			}
+			s.answeredFrom(signerAID, key, w)
 			from := tip.SN + 1
 			switch {
 			case tip.SN < 0:
