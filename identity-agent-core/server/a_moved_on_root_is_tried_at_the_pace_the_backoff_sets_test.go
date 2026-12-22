@@ -106,6 +106,25 @@ func TestTriesAreSpacedByTheBackoffAndTheTwelfthGivesUp(t *testing.T) {
 	eventually(t, "the give-up after twelve tries", func() bool { return gaveUp(b) })
 }
 
+// Whoever asks for a try after a pass has counted one starts no other before the
+// wait is over: a caller that knows the root was moved on from, or one that read
+// it as the identity kept here just before the move.
+func TestATryAskedForAsAnotherIsCountedWaitsLikeAnyOther(t *testing.T) {
+	clock := useClock(t)
+	b, w := downAfterRotation(t)
+	eventually(t, "the first try is counted", func() bool { b.s.witnessOwnLog(); return triesOf(b) >= 1 })
+	for _, movedOn := range []bool{true, false} {
+		b.s.addWitnessJob(b.oldAID, "", []string{w.name}, 1, movedOn)
+		settle(b)
+		if got := triesOf(b); got != 1 {
+			t.Fatalf("asked for with movedOn %v, tries before the wait was over: %d", movedOn, got)
+		}
+	}
+	clock.add(31 * time.Second)
+	b.s.addWitnessJob(b.oldAID, "", []string{w.name}, 1, true)
+	eventually(t, "the second try, once it is due", func() bool { return triesOf(b) == 2 })
+}
+
 // A restart tries a root it gave up on again.
 func TestARestartTriesARootItGaveUpOnAgain(t *testing.T) {
 	clock := useClock(t)
