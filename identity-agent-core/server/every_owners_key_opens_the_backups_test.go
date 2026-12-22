@@ -336,9 +336,10 @@ func TestACeremonyIsNotAbandonedWhileWhetherItIsMadeCannotBeTold(t *testing.T) {
 		return w.Code
 	}
 	works := o.m.DataStore
-	o.m.DataStore = aStoreThatCannotReadEvents{works}
+	endWhatNewStarted(t, o.m.CoreServer)
+	replaceStore(t, o.m.CoreServer, aStoreThatCannotReadEvents{works})
 	code := abandon()
-	o.m.DataStore = works
+	replaceStore(t, o.m.CoreServer, works)
 	if c := o.ceremony(t); code != http.StatusServiceUnavailable || c.Status != ceremonySigning || len(c.backupKeys) != 1 {
 		t.Fatalf("answered %d, and the ceremony is %s with %d keys", code, c.Status, len(c.backupKeys))
 	}
