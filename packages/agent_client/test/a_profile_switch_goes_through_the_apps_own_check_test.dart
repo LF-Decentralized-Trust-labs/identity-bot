@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:agent_client/config/agent_config.dart';
 import 'package:agent_client/services/core_service.dart';
 import 'package:agent_client/services/identity_profiles.dart';
 import 'package:agent_client/services/mobile_core_service.dart';
@@ -42,6 +43,7 @@ void main() {
     IdentityProfiles.mobileCore = null;
     IdentityProfiles.coreStopper = null;
     IdentityProfiles.rootOverride = null;
+    stopPointingThisProcessAnywhere();
     HttpOverrides.global = null;
     root.deleteSync(recursive: true);
   });
@@ -75,10 +77,44 @@ void main() {
     await IdentityProfiles.startTheActiveOne();
     expect(order, ['started', 'ready', 'checked']);
   });
+
+  group('after a switch that is refused, the previous Identity Agent is let go',
+      () {
+    setUp(() async {
+      await IdentityProfiles.startTheActiveOne();
+      AgentConfig.agentOrigin = 'https://previous.example';
+      AgentConfig.agentAid = 'Eprevious';
+    });
+
+    void expectNobodyElsesAgent() {
+      expect(AgentConfig.agentOrigin, isEmpty);
+      expect(AgentConfig.agentAid, isEmpty);
+    }
+
+    test('when the check throws', () async {
+      IdentityProfiles.pointThisAppAtTheOpenProfilesAgent =
+          () async => throw StateError('refused');
+      await expectLater(IdentityProfiles.beginANewOne(), throwsStateError);
+      expectNobodyElsesAgent();
+    });
+
+    test('when the check only returns', () async {
+      IdentityProfiles.pointThisAppAtTheOpenProfilesAgent = () async {};
+      await IdentityProfiles.beginANewOne();
+      expectNobodyElsesAgent();
+    });
+
+    test('when the new core does not become ready', () async {
+      IdentityProfiles.mobileCore = _FakeCore(started, ready: false);
+      await expectLater(IdentityProfiles.beginANewOne(), throwsStateError);
+      expectNobodyElsesAgent();
+    });
+  });
 }
 
 class _FakeCore implements MobileCoreService {
-  _FakeCore(this.started, {this.order});
+  _FakeCore(this.started, {this.order, this.ready = true});
+  final bool ready;
   final List<String> started;
   final List<String>? order;
 
@@ -91,7 +127,7 @@ class _FakeCore implements MobileCoreService {
   @override
   Future<bool> waitForReady({Duration timeout = const Duration(seconds: 10)}) async {
     order?.add('ready');
-    return true;
+    return ready;
   }
 
   @override

@@ -176,18 +176,22 @@ class IdentityProfiles {
   static MobileCoreService? mobileCore;
 
   /// How this app points itself at the open profile's Identity Agent, each time
-  /// [startTheActiveOne] has started a core: at start-up, on a switch, and when
-  /// a profile is begun.
+  /// [startTheActiveOne] has started a core: at start-up, on a switch, when a
+  /// profile is begun, and on resume when the core had to be started again. A
+  /// locked profile is not started, so nothing is asked for it.
   ///
   /// [pointThisAppAtItsAgent] unless the app sets its own. An app that checks
   /// the recorded Identity Agent before using it (for example, that a
   /// development build is not made the front end for a production Identity
   /// Agent) sets that check here, once, at start-up, so a switch between
   /// profiles goes through the same check as the app's own launch. A check
-  /// that accepts the record should end by calling [pointThisAppAtItsAgent];
-  /// one that refuses it must call [stopPointingThisProcessAnywhere], or the
-  /// previous profile's Identity Agent stays the one this app talks to after a
-  /// switch.
+  /// that accepts the record ends by calling [pointThisAppAtItsAgent]. One that
+  /// refuses it does not call that, and returns or throws: a throw reaches
+  /// whoever asked for the switch, and a return does not tell them. After a
+  /// switch this app then talks to no other Identity Agent, because [switchTo]
+  /// has already let go of the previous profile's. A start that is not a switch
+  /// (a resume) lets go of nothing, so a check that refuses there calls
+  /// [stopPointingThisProcessAnywhere] itself.
   static Future<void> Function() pointThisAppAtTheOpenProfilesAgent =
       pointThisAppAtItsAgent;
 
@@ -373,6 +377,11 @@ class IdentityProfiles {
   /// identity being left is exactly where it was, and can be returned to.
   static Future<void> switchTo(String profileId) async {
     await ProfileScope.setActive(profileId);
+    // The Identity Agent this app talks to belongs to the profile being left.
+    // Let go of it here and not when the next one is known: a start that fails,
+    // or a check that refuses, would otherwise leave the new profile's requests
+    // going to the previous profile's Identity Agent.
+    stopPointingThisProcessAnywhere();
     await _stopAndVerify();
     await startTheActiveOne();
     debugPrint('[profiles] now on $profileId');
