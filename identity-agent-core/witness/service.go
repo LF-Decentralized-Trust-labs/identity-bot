@@ -152,6 +152,11 @@ type Service struct {
 	// rearmed holds the events given another wait this run (see rearm).
 	rearmed sync.Map
 
+	// cut is, by identity and witness, what this run knows of telling a
+	// witness of the rotation that cut it (TellWitnessesCut).
+	cutMu sync.Mutex
+	cut   map[string]cutWitness
+
 	// bg tracks the work this service starts on its own, which writes to the
 	// store after the call that started it has returned. See background.
 	bgMu      sync.Mutex
@@ -397,17 +402,25 @@ func (s *Service) KelTip(aid, nonce string, mayRead bool) (TipAnswer, error) {
 // answer only when it carries that nonce and is signed by that witness's key.
 func (s *Service) askTip(ctx context.Context, w witnessTarget, key, aid string) (HeldTip, bool) {
 	ctx = s.presentingInception(ctx, aid)
-	nonceBytes := make([]byte, 16)
-	if _, err := rand.Read(nonceBytes); err != nil {
+	nonce, err := aFreshNonce()
+	if err != nil {
 		return HeldTip{}, false
 	}
-	nonce := base64.RawURLEncoding.EncodeToString(nonceBytes)
 	url := witnessBase(w.URL) + witnessPathPrefix(w.Commercial) + "/witness/kel/" + aid + "/tip?nonce=" + nonce
 	answer, err := s.FetchTip(ctx, url)
 	if err != nil {
 		return HeldTip{}, false
 	}
 	return heldTipOf(aid, key, nonce, answer)
+}
+
+// aFreshNonce is a nonce made for one question to a witness.
+func aFreshNonce() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
 // presentedInception is the context key under which a read of a key log
@@ -1252,9 +1265,15 @@ func (s *Service) BringUpToDate(ctx context.Context, signerAID string, events []
 	if len(events) == 0 {
 		return false
 	}
+	s.forgetOtherwiseExcept(signerAID, designated)
+	return s.bringUpToDate(ctx, signerAID, events, designated, threshold)
+}
+
+// bringUpToDate is BringUpToDate without forgetting what witnesses outside
+// designated were found holding otherwise.
+func (s *Service) bringUpToDate(ctx context.Context, signerAID string, events []SignedEvent, designated []string, threshold int) bool {
 	kept, localTip := keptPlaces(events)
 	known := s.designatedTargets(designated)
-	s.forgetOtherwiseExcept(signerAID, designated)
 	// Only events past what every witness has confirmed can still be sent, so
 	// only those are looked at here.
 	lowest := localTip

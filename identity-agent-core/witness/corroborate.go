@@ -250,7 +250,18 @@ type oneWitnessAnswer struct {
 	replica     []map[string]interface{}
 	conflicting []map[string]interface{}
 	err         error
+	// fresh is that the witness, asked at base with a nonce made for the
+	// question, signed that its newest event is the one its notice states.
+	// Asked for only where the caller needs it (askedFresh).
+	fresh bool
 }
+
+// askedFresh is whether a read asks every witness to confirm its notice with
+// a tip signed over a nonce made for the question (freshTipAgrees). A notice is
+// signed and dated, so anybody who once had one can pass it on for as long as
+// it is dated recently enough (KeyStateFreshness) to whoever reads through
+// them; a tip over a new nonce can only come from the witness itself, now.
+type askedFresh bool
 
 // A notice that states a longer history than was presented, or another event at a
 // place of it, is a claim and no more: any witness can type one. It becomes a
@@ -355,7 +366,7 @@ func corroborateThrough(client *http.Client, pool []BootstrapWitness, ownerAID s
 		wg.Add(1)
 		go func(i int, key string) {
 			defer wg.Done()
-			answers[i] = askWitness(ctx, client, pool, key, ownerAID, presented, now)
+			answers[i] = askWitness(ctx, client, pool, key, ownerAID, presented, now, false)
 		}(i, key)
 	}
 	wg.Wait()
@@ -445,7 +456,7 @@ func corroborateThrough(client *http.Client, pool []BootstrapWitness, ownerAID s
 // key state notice, the copy of the log it serves (read only for what proves
 // itself), and, when its notice departs from the presented log, the event it
 // states.
-func askWitness(ctx context.Context, client *http.Client, pool []BootstrapWitness, key, ownerAID string, presented []map[string]interface{}, now time.Time) oneWitnessAnswer {
+func askWitness(ctx context.Context, client *http.Client, pool []BootstrapWitness, key, ownerAID string, presented []map[string]interface{}, now time.Time, fresh askedFresh) oneWitnessAnswer {
 	var hints []string
 	for _, b := range pool {
 		if hint := strings.TrimRight(b.URL, "/"); b.WitnessKey == key && hint != "" && !slices.Contains(hints, hint) {
@@ -456,22 +467,23 @@ func askWitness(ctx context.Context, client *http.Client, pool []BootstrapWitnes
 	case 0:
 		return oneWitnessAnswer{err: fmt.Errorf("%w for %s", errNoAddressKnown, key)}
 	case 1:
-		return askWitnessAt(ctx, client, hints[0], key, ownerAID, presented, now)
+		return askWitnessAt(ctx, client, hints[0], key, ownerAID, presented, now, fresh)
 	}
 	// More than one address is claimed for the key, and any of them may be
 	// somebody else's, which can pass on the witness's own signed notice: an
 	// old one, or beside a log it changed. So all are asked at once, every
 	// answer is waited for within the deadline, and of those whose log
 	// verifies and is the one the notice states, the one that goes furthest is
-	// taken. What any of them kept as a conflicting event is kept, because the
-	// identity's own signature proves it.
+	// taken. Where the read is asked fresh, only an answer the witness
+	// confirmed with a fresh tip is taken. What any of them kept as a
+	// conflicting event is kept, because the identity's own signature proves it.
 	answers := make([]oneWitnessAnswer, len(hints))
 	var wg sync.WaitGroup
 	for i, hint := range hints {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			answers[i] = askWitnessAt(ctx, client, hint, key, ownerAID, presented, now)
+			answers[i] = askWitnessAt(ctx, client, hint, key, ownerAID, presented, now, fresh)
 		}()
 	}
 	wg.Wait()
@@ -479,7 +491,7 @@ func askWitness(ctx context.Context, client *http.Client, pool []BootstrapWitnes
 	var conflicting []map[string]interface{}
 	for i, a := range answers {
 		conflicting = append(conflicting, a.conflicting...)
-		if a.servesItsLog(ownerAID) && (best < 0 || a.state.SN > answers[best].state.SN) {
+		if a.servesItsLog(ownerAID) && (!bool(fresh) || a.fresh) && (best < 0 || a.state.SN > answers[best].state.SN) {
 			best = i
 		}
 	}
@@ -518,7 +530,7 @@ func ServesWhatItStates(state witnessproto.KeyState, log []map[string]interface{
 }
 
 // askWitnessAt is askWitness at one address.
-func askWitnessAt(ctx context.Context, client *http.Client, hint, key, ownerAID string, presented []map[string]interface{}, now time.Time) oneWitnessAnswer {
+func askWitnessAt(ctx context.Context, client *http.Client, hint, key, ownerAID string, presented []map[string]interface{}, now time.Time, fresh askedFresh) oneWitnessAnswer {
 	c, ours := witnessClient(client, hint)
 	if ours {
 		// A client made for this one question is not kept: its idle connections
@@ -531,6 +543,17 @@ func askWitnessAt(ctx context.Context, client *http.Client, hint, key, ownerAID 
 		return oneWitnessAnswer{err: err}
 	}
 	out := oneWitnessAnswer{base: base, state: state}
+	if fresh {
+		out.fresh = freshTipAgrees(ctx, c, base, key, ownerAID, presented, state)
+		if !out.fresh {
+			// The witness may have taken an event between its notice and its
+			// tip: its notice is asked once more, and the copy with it.
+			if again, err := FetchKeyState(ctx, c, base, key, ownerAID, presented, now); err == nil && (again.SN != state.SN || again.SAID != state.SAID) {
+				out.state = again
+				out.fresh = freshTipAgrees(ctx, c, base, key, ownerAID, presented, again)
+			}
+		}
+	}
 	// What the witness serves as its copy is not believed, but a receipt proves
 	// itself and a signed rival proves itself.
 	out.replica, out.conflicting, _ = FetchReplica(ctx, c, base, ownerAID, presented)
@@ -543,6 +566,23 @@ func askWitnessAt(ctx context.Context, client *http.Client, hint, key, ownerAID 
 		}
 	}
 	return out
+}
+
+// freshTipAgrees asks the witness at base for its tip of aid's log over a
+// nonce made for this question, and reports whether it signed, with key, that
+// its newest event is the one state names. It is asked at the address that
+// gave the notice, so that the two answers are from the same place.
+func freshTipAgrees(ctx context.Context, c *http.Client, base, key, aid string, presented []map[string]interface{}, state witnessproto.KeyState) bool {
+	nonce, err := aFreshNonce()
+	if err != nil {
+		return false
+	}
+	var ans TipAnswer
+	if err := getWitness(ctx, c, base, "/witness/kel/"+aid+"/tip?nonce="+nonce, presented, &ans); err != nil {
+		return false
+	}
+	tip, ok := heldTipOf(aid, key, nonce, ans)
+	return ok && tip.SN == state.SN && tip.SAID == state.SAID
 }
 
 // witnessClient is the client to ask the witness registered at hint with. One the

@@ -251,6 +251,17 @@ func (s *CoreServer) witnessedBeyond(aid string, held []store.EventRecord) ([]ma
 	return got.beyond, nil
 }
 
+// witnessedBeyondAfresh is witnessedBeyond where each witness counted has
+// confirmed what it states with a tip signed over a fresh nonce
+// (readTheWitnessedLogAfresh): what a machine is admitted on.
+func (s *CoreServer) witnessedBeyondAfresh(aid string, held []store.EventRecord) ([]map[string]interface{}, error) {
+	got, err := s.readTheWitnessedLogAfresh(aid, ownLogForVerification(held), witnessThresholdOfHeld(held), len(held))
+	if err != nil || got == nil || got.noWitnesses {
+		return nil, err
+	}
+	return got.beyond, nil
+}
+
 // theMachineIsNoLongerListed is the digest of the witnessed event that no
 // longer lists this machine's key, where the machine stopped for one. An
 // identity handed over is not one: a record an earlier version marked

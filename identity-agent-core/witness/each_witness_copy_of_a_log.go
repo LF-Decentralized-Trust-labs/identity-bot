@@ -31,12 +31,30 @@ type WitnessCopy struct {
 	Log []map[string]interface{}
 	// Conflicting is what the witness kept as evidence of duplicity, as served.
 	Conflicting []map[string]interface{}
+	// Fresh is that the witness, asked at URL with a nonce made for the
+	// question, signed that its newest event is the one State names. Only
+	// ReadFreshWitnessCopies asks.
+	Fresh bool
 }
 
 // ReadWitnessCopies asks each of keys, at once and under one deadline, for its
 // copy of ownerAID's log, presenting the log the caller holds so the read is
 // answered (FetchReplica). A copy is returned for every key, in order.
 func ReadWitnessCopies(client *http.Client, pool []BootstrapWitness, ownerAID string, presented []map[string]interface{}, keys []string) []WitnessCopy {
+	return readWitnessCopies(client, pool, ownerAID, presented, keys, false)
+}
+
+// ReadFreshWitnessCopies is ReadWitnessCopies that also asks each witness, at
+// the address that answered, for its tip over a nonce made for the question,
+// and marks the copy Fresh where the witness signed that its newest event is
+// the one its notice states. Where more than one address is claimed for a
+// witness, only an answer so confirmed is taken. A notice passed on by
+// somebody else, from a time the witness held less, is not confirmed.
+func ReadFreshWitnessCopies(client *http.Client, pool []BootstrapWitness, ownerAID string, presented []map[string]interface{}, keys []string) []WitnessCopy {
+	return readWitnessCopies(client, pool, ownerAID, presented, keys, true)
+}
+
+func readWitnessCopies(client *http.Client, pool []BootstrapWitness, ownerAID string, presented []map[string]interface{}, keys []string, fresh askedFresh) []WitnessCopy {
 	out := make([]WitnessCopy, len(keys))
 	ctx, cancel := context.WithTimeout(context.Background(), corroborationDeadline)
 	defer cancel()
@@ -50,13 +68,13 @@ func ReadWitnessCopies(client *http.Client, pool []BootstrapWitness, ownerAID st
 		wg.Add(1)
 		go func(i int, key string) {
 			defer wg.Done()
-			a := askWitness(ctx, client, pool, key, ownerAID, presented, time.Now())
+			a := askWitness(ctx, client, pool, key, ownerAID, presented, time.Now(), fresh)
 			if a.err != nil {
 				out[i].Err = a.err.Error()
 				out[i].Unlocated = errors.Is(a.err, errNoAddressKnown)
 				return
 			}
-			out[i].URL, out[i].State, out[i].Log, out[i].Conflicting = a.base, a.state, a.replica, a.conflicting
+			out[i].URL, out[i].State, out[i].Log, out[i].Conflicting, out[i].Fresh = a.base, a.state, a.replica, a.conflicting, a.fresh
 		}(i, key)
 	}
 	wg.Wait()

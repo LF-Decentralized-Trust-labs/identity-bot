@@ -92,6 +92,25 @@ func (s *CoreServer) takeTheWitnessedLog(aid string, held []store.EventRecord, i
 // whose witness threshold is heldThreshold), with none of its judgements about
 // what the events beyond say.
 func (s *CoreServer) readTheWitnessedLog(aid string, presented []map[string]interface{}, heldThreshold, held int) (*witnessedLog, error) {
+	return s.readTheWitnessedLogAs(aid, presented, heldThreshold, held, false)
+}
+
+// readTheWitnessedLogAfresh is readTheWitnessedLog where a witness counts only
+// if it confirms its signed notice with a tip it signs over a nonce made for
+// the question (witness.ReadFreshWitnessCopies), and a witness holding nothing
+// never counts, not even for a log that is only its inception. It is for
+// judging whether the log kept here is level with the witnesses while this
+// Identity Agent runs on it: whoever holds the machine's network can block a
+// witness, and a notice that witness signed earlier is no answer from it now.
+func (s *CoreServer) readTheWitnessedLogAfresh(aid string, presented []map[string]interface{}, heldThreshold, held int) (*witnessedLog, error) {
+	return s.readTheWitnessedLogAs(aid, presented, heldThreshold, held, true)
+}
+
+func (s *CoreServer) readTheWitnessedLogAs(aid string, presented []map[string]interface{}, heldThreshold, held int, fresh bool) (*witnessedLog, error) {
+	read := witness.ReadWitnessCopies
+	if fresh {
+		read = witness.ReadFreshWitnessCopies
+	}
 	keys := witness.WitnessKeysInForce(presented)
 	if len(keys) == 0 {
 		return &witnessedLog{noWitnesses: true}, nil
@@ -101,14 +120,14 @@ func (s *CoreServer) readTheWitnessedLog(aid string, presented []map[string]inte
 	wait := recovery.WaitingForWitnesses{For: "history", Named: len(keys)}
 	empty := 0
 	ask := func(keys []string, current []map[string]interface{}) error {
-		var fresh []string
+		var unasked []string
 		for _, k := range keys {
 			if !asked[k] {
 				asked[k] = true
-				fresh = append(fresh, k)
+				unasked = append(unasked, k)
 			}
 		}
-		for _, c := range witness.ReadWitnessCopies(nil, s.witnessesWithKnownAddresses(), aid, current, fresh) {
+		for _, c := range read(nil, s.witnessesWithKnownAddresses(), aid, current, unasked) {
 			switch {
 			case c.Unlocated:
 				wait.Unlocated = append(wait.Unlocated, c.Key)
@@ -119,6 +138,10 @@ func (s *CoreServer) readTheWitnessedLog(aid string, presented []map[string]inte
 			}
 			if rival := witness.SignedRival(current, c.Conflicting); rival != nil {
 				return duplicityAt(current, rival, "a witness holds a validly signed second event at a place of this identity's log")
+			}
+			if fresh && !c.Fresh {
+				wait.Unreached = append(wait.Unreached, c.Key+" (it did not confirm its signed notice with a tip signed over a fresh nonce)")
+				continue
 			}
 			if c.State.SN < 0 || len(c.Log) == 0 {
 				empty++
@@ -149,7 +172,7 @@ func (s *CoreServer) readTheWitnessedLog(aid string, presented []map[string]inte
 		wait.Needed = len(keys)
 	}
 	wait.Answered = len(copies)
-	firstRestore := held == 1 && wait.Answered == 0 && empty >= wait.Needed
+	firstRestore := !fresh && held == 1 && wait.Answered == 0 && empty >= wait.Needed
 	if wait.Answered < wait.Needed && !firstRestore {
 		return nil, tooFewAnswered(wait)
 	}

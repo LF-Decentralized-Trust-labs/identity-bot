@@ -26,12 +26,13 @@ import (
 // witnesses hold the log as far as it has gone, whatever this disk holds.
 //
 // So a machine's request is admitted only once the key log kept here holds
-// everything the identity's witnesses hold of it. Once after it starts, this
-// Identity Agent reads what they hold beyond its own log, as a restore reads
-// it (readTheWitnessedLog). Interactions beyond are verified after the log
-// kept here and taken up the way an interaction signed on another device is
-// (adoptBare): appended by the engine at the next place, as published and
-// signed. Taking one up records every credential on record it anchors the
+// everything the identity's witnesses hold of it. This Identity Agent reads
+// what they hold beyond its own log, as a restore reads it, except that each
+// witness counted must confirm what it states with a tip it signs over a nonce
+// made for the question (readTheWitnessedLogAfresh). Interactions beyond are
+// verified after the log kept here and taken up the way an interaction signed
+// on another device is (adoptBare): appended by the engine at the next place,
+// as published and signed. Taking one up records every credential on record it anchors the
 // revocation of as revoked here, and removes a machine whose grant that was
 // (recordWhatTheSealsRevoke).
 //
@@ -51,24 +52,58 @@ import (
 // An identity that names no witnesses has no record of its key log outside
 // this machine, so there is nothing to compare with.
 //
-// The check is made once per start because a disk only goes back while this
-// Identity Agent is not running on it. It is asked for by a request a machine
-// has already proved it signed, never by a request nobody has proved. Every
-// machine's request waits while the witnesses are read.
+// The check is made at the first such request after a start, and again on
+// every tick once the last check is levelRecheckAfter old: a disk only goes
+// back while this Identity Agent is not running on it, but a second copy of
+// it, started before a removal and left running, never starts again, and
+// neither does a machine put back with its memory. A check that fails stops
+// admission until one succeeds, and a check older than levelStandsFor is made
+// again before a machine is admitted, so a removal the witnesses hold reaches
+// a copy left running within that time, however its ticks are held up. The
+// first check is asked for by a request a machine has already proved it
+// signed, never by a request nobody has proved. Every machine's request waits
+// while the witnesses are read.
 
 // levelRetryEvery is how long a failed read of the witnessed log stands before
 // the witnesses are asked again.
 const levelRetryEvery = 30 * time.Second
 
+// levelStandsFor is how long a check that found the log kept here level stands
+// before a machine is admitted only once it has been made again, and
+// levelRecheckAfter how old it is when a tick makes it again.
+var (
+	levelStandsFor    = settingOf(10 * time.Minute)
+	levelRecheckAfter = settingOf(5 * time.Minute)
+)
+
 // levelWithWitnesses is whether the key log kept here has been brought level
-// with what its witnesses hold since this Identity Agent started.
+// with what its witnesses hold, and when it last was.
 type levelWithWitnesses struct {
+	// Mutex guards the fields below, and is never held while the witnesses
+	// are read, so a machine is admitted on a check that stands while
+	// another is made.
 	sync.Mutex
-	done  bool
+	// checking is held while a check is made, so that one is made at a time.
+	checking sync.Mutex
+	// at is when the key log kept here was last found level, by the
+	// monotonic clock where there is one; zero where the last check failed or
+	// none has been made since this Identity Agent started.
+	at    time.Time
 	tried time.Time
 	err   error
-	// found is done, for a reader that does not hold the lock.
+	// found is whether it has been found level since this Identity Agent
+	// started, for a reader that does not hold the lock.
 	found atomic.Bool
+}
+
+// stands reports whether a check made at was made within d of now. A clock
+// that reads earlier than the check is not believed.
+func stands(at, now time.Time, d time.Duration) bool {
+	if at.IsZero() {
+		return false
+	}
+	age := now.Sub(at)
+	return age >= 0 && age < d
 }
 
 // errBehindAnEstablishmentEvent is a key log kept here that ends before an
@@ -77,25 +112,72 @@ var errBehindAnEstablishmentEvent = fmt.Errorf("this identity's witnesses hold a
 	"kept here does not, so no machine is admitted here until this Identity Agent holds it. " +
 	"If this machine still runs the identity, restore it from a backup")
 
-// theLogKeptHereIsLevel brings the key log kept here level with what its
-// witnesses hold, once since this Identity Agent started, and answers why it
-// is not level where it is not. A failure is tried again after levelRetryEvery.
+// theLogKeptHereIsLevel answers why the key log kept here is not known to be
+// level with what its witnesses hold, or nil where a check within
+// levelStandsFor found it level. Where none did, it brings it level now. A
+// failure is tried again after levelRetryEvery.
 func (s *CoreServer) theLogKeptHereIsLevel() error {
+	if ok, err := s.aCheckStands(); ok {
+		return err
+	}
+	s.level.checking.Lock()
+	defer s.level.checking.Unlock()
+	// A check made while this waited answers for it.
+	if ok, err := s.aCheckStands(); ok {
+		return err
+	}
+	return s.checkTheLogIsLevel()
+}
+
+// aCheckStands is whether a check already answers a machine's request now:
+// one that found the log level within levelStandsFor (nil), or one that failed
+// within levelRetryEvery (its error).
+func (s *CoreServer) aCheckStands() (bool, error) {
 	s.level.Lock()
 	defer s.level.Unlock()
-	if s.level.done {
-		return nil
-	}
 	now := witnessNow()
-	if !s.level.tried.IsZero() && now.Sub(s.level.tried) < levelRetryEvery {
-		return s.level.err
+	if stands(s.level.at, now, levelStandsFor.get()) {
+		return true, nil
 	}
+	if stands(s.level.tried, now, levelRetryEvery) && s.level.err != nil {
+		return true, s.level.err
+	}
+	return false, nil
+}
+
+// keepTheLogLevel is the tick's check: where the key log kept here was found
+// level, it is checked again once that is levelRecheckAfter old, so that what
+// the witnesses hold beyond it is taken up while machines go on being admitted
+// on the check that still stands.
+// Where it has not been found level, or the last check failed, the next
+// machine's request checks it.
+func (s *CoreServer) keepTheLogLevel() {
+	s.level.checking.Lock()
+	defer s.level.checking.Unlock()
+	s.level.Lock()
+	due := !s.level.at.IsZero() && !stands(s.level.at, witnessNow(), levelRecheckAfter.get())
+	s.level.Unlock()
+	if due {
+		_ = s.checkTheLogIsLevel()
+	}
+}
+
+// checkTheLogIsLevel brings the key log kept here level with what its
+// witnesses hold and records the answer. The caller holds s.level.checking,
+// and not s.level, which is taken only to record the answer.
+func (s *CoreServer) checkTheLogIsLevel() error {
+	now := witnessNow()
 	err := s.takeInWhatTheWitnessesHoldBeyond()
+	s.level.Lock()
+	defer s.level.Unlock()
 	if err != nil {
 		log.Printf("[witness] the key log kept here is not known to hold what its witnesses hold, so no machine is admitted: %v", err)
+		s.level.at = time.Time{}
+	} else {
+		s.level.at = now
+		s.level.found.Store(true)
 	}
-	s.level.tried, s.level.err, s.level.done = now, err, err == nil
-	s.level.found.Store(err == nil)
+	s.level.tried, s.level.err = now, err
 	return err
 }
 
@@ -122,7 +204,7 @@ func (s *CoreServer) takeInWhatTheWitnessesHoldBeyond() error {
 	}
 	read := s.witnessedBeyondFor
 	if read == nil {
-		read = s.witnessedBeyond
+		read = s.witnessedBeyondAfresh
 	}
 	beyond, err := read(identity.AID, held)
 	if err != nil {
@@ -183,10 +265,14 @@ func (s *CoreServer) takeUpTheInteractions(aid string, beyond []map[string]inter
 // recordWhatTheKeptLogRevokes goes over the log kept here once it is level,
 // and records as revoked every credential aid issued that it anchors a later
 // event of: an event may have been kept without that being recorded, by a
-// version that did not record it. A credential there is no record of here is
-// passed over. A machine whose row names a credential so recorded is refused
-// from then on, and told that it was withdrawn (theGrantDoesNotStand), so its
-// row is left as it is.
+// version that did not record it. A machine whose row names a credential so
+// recorded is refused from then on, and told that it was withdrawn
+// (theGrantDoesNotStand), so its row is left as it is. Where it anchors a later
+// event of a credential there is no record of, every machine paired before
+// machines were given grants is removed (removePairedBeforeGrantsWhereNotKnown),
+// since that credential may be the grant of any of them, given and taken away
+// by a copy of this data running elsewhere or before this version. A machine
+// whose grant waits for the device that holds the key is not.
 func (s *CoreServer) recordWhatTheKeptLogRevokes(aid string) error {
 	events, err := s.DataStore.GetEvents(aid)
 	if err != nil {
@@ -194,8 +280,14 @@ func (s *CoreServer) recordWhatTheKeptLogRevokes(aid string) error {
 	}
 	for _, ev := range events {
 		for _, seal := range laterEventsAnchored(eventOf(map[string]interface{}{"raw_bytes_b64": ev.RawBytesB64}).A) {
-			if _, err := s.recordRevoked(aid, seal); err != nil {
+			cred, err := s.recordRevoked(aid, seal)
+			if err != nil {
 				return err
+			}
+			if cred == nil {
+				if err := s.removePairedBeforeGrantsWhereNotKnown(seal); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -287,20 +379,46 @@ func (s *CoreServer) recordWhatTheSealsRevoke(aid string, anchors []json.RawMess
 // would tell it from an earlier copy's, and whoever holds the disk may hold
 // the clock.
 //
-// It applies only until the log kept here has been found level since this
-// Identity Agent started: after that, what is revoked was issued with a record
-// here. A verified contact said names is a delegate, not a credential.
+// Once the log kept here has been found level since this Identity Agent
+// started, a machine whose grant waits for the device that holds the key is
+// spared: the owner's device revokes credentials of its own, which have no
+// record here, and a machine waiting for its grant must not be removed by
+// each of them. A machine paired before machines were given grants is not
+// spared then either: a copy of this data running elsewhere may have granted
+// it and removed it, and it is removed once and granted again by its owner.
 func (s *CoreServer) removeWhereTheRevokedGrantIsNotKnown(said string) error {
 	if s.level.found.Load() {
-		return nil
+		return s.removePairedBeforeGrantsWhereNotKnown(said)
 	}
-	if cred, err := s.DataStore.GetCredential(said); err != nil || cred != nil {
-		return err
-	}
-	if contact, err := s.DataStore.GetContact(said); err != nil || (contact != nil && contact.Verified) {
+	unknown, err := s.noRecordOf(said)
+	if err != nil || !unknown {
 		return err
 	}
 	return s.controllers().RevokeUngranted()
+}
+
+// removePairedBeforeGrantsWhereNotKnown removes every machine paired before
+// machines were given grants, where aid's log revokes said and there is no
+// record of it (removeWhereTheRevokedGrantIsNotKnown).
+func (s *CoreServer) removePairedBeforeGrantsWhereNotKnown(said string) error {
+	unknown, err := s.noRecordOf(said)
+	if err != nil || !unknown {
+		return err
+	}
+	return s.controllers().RevokePairedBeforeGrants()
+}
+
+// noRecordOf is whether said, which aid's log anchors a later event of, is
+// neither a credential on record here nor a verified contact: a verified
+// contact it names is a delegate, not a credential.
+func (s *CoreServer) noRecordOf(said string) (bool, error) {
+	if cred, err := s.DataStore.GetCredential(said); err != nil || cred != nil {
+		return false, err
+	}
+	if contact, err := s.DataStore.GetContact(said); err != nil || (contact != nil && contact.Verified) {
+		return false, err
+	}
+	return true, nil
 }
 
 // recordWhatAnEventRevokes is recordWhatTheSealsRevoke for one event of aid's

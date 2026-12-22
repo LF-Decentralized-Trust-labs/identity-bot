@@ -624,13 +624,18 @@ func TestAContactClaimingTheWitnessesKeyDoesNotKeepItFromBeingRead(t *testing.T)
 	}
 }
 
-// A revocation of a grant there is no record of removes a machine that names
-// no grant only until the log kept here has been found level.
+// A revocation of a grant there is no record of removes a machine waiting for
+// its grant only until the log kept here has been found level, and a machine
+// paired before machines were given grants whether or not it has.
 func TestAnUnknownRevocationSparesAWaitingMachineOnceTheLogIsLevel(t *testing.T) {
+	const pairedBefore = "EPairedBeforeGrants000000000000000000000000"
 	for _, level := range []bool{false, true} {
 		w := newControllerWorld(t)
 		w.s.level.found.Store(level)
 		if err := w.s.controllers().Put(ControllerGrant{ControllerAID: aLaptop, CredentialPending: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.s.controllers().Put(ControllerGrant{ControllerAID: pairedBefore}); err != nil {
 			t.Fatal(err)
 		}
 		seal, _ := json.Marshal(map[string]string{"i": "EAGrantNotOnRecord", "s": "1", "d": "EItsRevocation"})
@@ -640,5 +645,219 @@ func TestAnUnknownRevocationSparesAWaitingMachineOnceTheLogIsLevel(t *testing.T)
 		if _, had, _ := w.s.controllers().Get(aLaptop); had != level {
 			t.Fatalf("with the log found level %v, the waiting machine is listed: %v", level, had)
 		}
+		if _, had, _ := w.s.controllers().Get(pairedBefore); had {
+			t.Fatalf("with the log found level %v, the machine paired before grants is still listed", level)
+		}
 	}
+}
+
+// at is the witnessing clock read as d from now, for the rest of t.
+func at(t *testing.T, d time.Duration) {
+	t.Helper()
+	then := time.Now().Add(d)
+	setFor(t, witnessClock, func() time.Time { return then })
+}
+
+// A copy of the data started before a machine was removed, and left running,
+// takes up the removal its witnesses hold at a tick once its last check is
+// levelRecheckAfter old, and, where its ticks are held up, before it admits a
+// machine once that check is levelStandsFor old.
+func TestACopyLeftRunningTakesUpARemovalTheWitnessesHold(t *testing.T) {
+	for name, then := range map[string]func(t *testing.T, old *CoreServer){
+		"at a tick": func(t *testing.T, old *CoreServer) {
+			at(t, levelRecheckAfter.get()+time.Second)
+			old.tick()
+			if _, had, _ := old.controllers().Get(aLaptop); had {
+				t.Fatal("the tick did not take up the removal")
+			}
+		},
+		"with no tick": func(t *testing.T, old *CoreServer) {
+			at(t, levelStandsFor.get()+time.Second)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newControllerWorld(t)
+			aid := w.s.thisIdentityAgentsIdentifier()
+			old := startedOn(t, w, anEarlierCopy(t, w), func() ([]store.EventRecord, error) { return w.s.DataStore.GetEvents(aid) })
+			if err := w.askedOf(t, old); err != nil {
+				t.Fatalf("the machine is not admitted before it is removed: %v", err)
+			}
+			if err := w.s.revokeController(w.ctlAID); err != nil {
+				t.Fatal(err)
+			}
+			// Within the time a check stands, a tick asks nothing.
+			old.tick()
+			if err := w.askedOf(t, old); err != nil {
+				t.Fatalf("a check that still stands was made again: %v", err)
+			}
+			then(t, old)
+			if err := w.askedOf(t, old); err == nil {
+				t.Fatal("a copy left running goes on admitting a machine removed since it started")
+			}
+		})
+	}
+}
+
+// A check that fails once the log was found level stops every machine being
+// admitted until one succeeds.
+func TestAFailedCheckStopsAdmissionUntilOneSucceeds(t *testing.T) {
+	w := newControllerWorld(t)
+	aid := w.s.thisIdentityAgentsIdentifier()
+	var blocked atomic.Bool
+	old := startedOn(t, w, anEarlierCopy(t, w), func() ([]store.EventRecord, error) {
+		if blocked.Load() {
+			return nil, errors.New("no witness answered")
+		}
+		return w.s.DataStore.GetEvents(aid)
+	})
+	if err := w.askedOf(t, old); err != nil {
+		t.Fatal(err)
+	}
+	blocked.Store(true)
+	at(t, levelRecheckAfter.get()+time.Second)
+	old.tick()
+	if err := w.askedOf(t, old); err == nil {
+		t.Fatal("a machine is admitted after a check that failed")
+	}
+	blocked.Store(false)
+	at(t, levelRecheckAfter.get()+levelRetryEvery+2*time.Second)
+	if err := w.askedOf(t, old); err != nil {
+		t.Fatalf("the machine is not admitted once the witnesses answer again: %v", err)
+	}
+}
+
+// A copy of the data whose key log already holds a revocation of a grant there
+// is no record of here, kept by a version that recorded nothing of it, does not
+// admit a machine paired before machines were given grants: the grant may have
+// been that machine's.
+func TestAMachinePairedBeforeGrantsIsRemovedWhereTheKeptLogRevokesAGrantNotOnRecord(t *testing.T) {
+	w := newControllerWorld(t)
+	m := grantFor(9, GradeEnrolled)
+	if _, err := w.s.controllers().Grant(m, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	earlier := anEarlierCopy(t, w)
+	if _, err := w.s.grantController(m, time.Now().UTC(), coretypes.Authority{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.s.revokeController(m.ControllerAID); err != nil {
+		t.Fatal(err)
+	}
+	aid := w.s.thisIdentityAgentsIdentifier()
+	all, _ := w.s.DataStore.GetEvents(aid)
+	// What an earlier version kept: the events, and nothing of what they revoke.
+	ds, err := store.NewSQLiteStore(earlier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, _ := ds.GetEvents(aid)
+	for _, ev := range all[len(held):] {
+		if err := ds.SaveEvent(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ds.Close()
+	old := startedOn(t, w, earlier, func() ([]store.EventRecord, error) { return all, nil })
+	if _, had, _ := old.controllers().Get(m.ControllerAID); !had {
+		t.Fatal("the earlier copy does not list the machine, so this proves nothing")
+	}
+	w.ctlAID = m.ControllerAID
+	w.ctlSeed = make([]byte, 32)
+	for i := range w.ctlSeed {
+		w.ctlSeed[i] = 9 + byte(i)
+	}
+	if err := w.askedOf(t, old); err == nil {
+		t.Fatal("a machine paired before grants is admitted where the kept log revokes a grant not on record")
+	}
+	if _, had, _ := old.controllers().Get(m.ControllerAID); had {
+		t.Fatal("the machine paired before grants is still listed")
+	}
+}
+
+// A witness counts towards a machine's admission only where it answers now: a
+// signed notice of an earlier time passed on by somebody else, where the
+// witness itself cannot be reached, is not its answer, and no machine is
+// admitted on it.
+func TestAWitnessCountsForAdmissionOnlyWhereItAnswersNow(t *testing.T) {
+	for name, passedOn := range map[string]func(*testing.T, *witnessedOwnLog) http.Handler{
+		"its notice and log as they stood": func(t *testing.T, w *witnessedOwnLog) http.Handler { return relayedFrom(t, w, nil) },
+		"what it answers now": func(t *testing.T, w *witnessedOwnLog) http.Handler {
+			front := frontOf(t, w.peer).url
+			return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+				if strings.Contains(r.URL.Path, "/loc/") {
+					rw.WriteHeader(http.StatusNotFound)
+					return
+				}
+				req, _ := http.NewRequest(r.Method, front+r.URL.RequestURI(), nil)
+				req.Header = r.Header.Clone()
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					rw.WriteHeader(http.StatusBadGateway)
+					return
+				}
+				defer resp.Body.Close()
+				b, _ := io.ReadAll(resp.Body)
+				rw.WriteHeader(resp.StatusCode)
+				_, _ = rw.Write(b)
+			})
+		},
+	} {
+		live := name == "what it answers now"
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+			usesTheBootstrapPool(t, func() []witness.BootstrapWitness { return nil })
+			w := aWitnessedOwnLog(t)
+			w.witnessHoldsTheInception(t)
+			second := w.aSecondCopy(t)
+			listsTheLaptop(t, w.s)
+			handler := passedOn(t, w)
+			w.witnessTakes(t, second, anchorsTheRemoval(t, second))
+			claimsTheWitnessesKey(t, w, handler)
+			real, _ := w.s.DataStore.GetContact("EWitnessPeer")
+			real.OobiURL = "http://127.0.0.1:1"
+			if err := w.s.DataStore.SaveContact(*real); err != nil {
+				t.Fatal(err)
+			}
+			err := w.s.theLogKeptHereIsLevel()
+			_, listed, _ := w.s.controllers().Get(aLaptop)
+			if err == nil && listed {
+				t.Fatal("the log kept here is judged level on an answer the witness did not give now")
+			}
+			if live && (err != nil || listed) {
+				t.Fatalf("the witness's own answers, passed on as they are, were not taken: err=%v, the removed machine listed: %v", err, listed)
+			}
+		})
+	}
+}
+
+// A machine is admitted on a check that still stands while a tick makes the
+// next one: only a request that needs a new check waits for the witnesses.
+func TestAMachineIsNotHeldWhileATickChecksAgain(t *testing.T) {
+	w := newControllerWorld(t)
+	aid := w.s.thisIdentityAgentsIdentifier()
+	var slow atomic.Bool
+	reading := make(chan struct{}, 1)
+	old := startedOn(t, w, anEarlierCopy(t, w), func() ([]store.EventRecord, error) {
+		if slow.Load() {
+			reading <- struct{}{}
+			time.Sleep(2 * time.Second)
+		}
+		return w.s.DataStore.GetEvents(aid)
+	})
+	if err := w.askedOf(t, old); err != nil {
+		t.Fatal(err)
+	}
+	slow.Store(true)
+	at(t, levelRecheckAfter.get()+time.Second)
+	done := make(chan struct{})
+	go func() { defer close(done); old.tick() }()
+	<-reading
+	start := time.Now()
+	if err := w.askedOf(t, old); err != nil {
+		t.Fatalf("a machine is refused while a check that stands is made again: %v", err)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("a machine waited %v for a tick's check, though the last one still stands", took)
+	}
+	<-done
 }
