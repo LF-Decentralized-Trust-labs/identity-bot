@@ -786,9 +786,11 @@ type ServiceProviderRecord struct {
 
 type Store interface {
 	SaveEvent(record EventRecord) error
-	// SaveNewEvent saves record only where its place in the log is empty, and
-	// is ErrPlaceTaken where another event is there.
-	SaveNewEvent(record EventRecord) error
+	// SaveContactEvent saves an event of our own identifier with a contact. It
+	// is ErrPlaceTaken where the log has an event at that place, and
+	// ErrNoSuchContact where no row of contactAID names the identifier, so no
+	// such log is kept without the contact it is for.
+	SaveContactEvent(contactAID string, record EventRecord) error
 	GetEvents(aid string) ([]EventRecord, error)
 	// SaveSupersedingEvent saves record, a recovery rotation, at its sequence
 	// number, and in the same write moves the events of its identity from that
@@ -905,6 +907,10 @@ type Store interface {
 	GetContacts() ([]ContactRecord, error)
 	GetContact(aid string) (*ContactRecord, error)
 	DeleteContact(aid string) error
+	// DeleteContactAndOurLog deletes a contact and, where its row names ours as
+	// our own identifier with it, the key log of ours. The caller has proved
+	// that the row's bytes make ours: a row alone could name any log.
+	DeleteContactAndOurLog(aid, ours string) error
 	GetContactsByStatus(status string) ([]ContactRecord, error)
 	SaveContactKEL(record ContactKELRecord) error
 	SaveEndpointRecord(record EndpointRecord) error
@@ -1110,9 +1116,18 @@ func (s *FileStore) SaveEvent(record EventRecord) error {
 	return s.writeJSON(filepath.Join(s.dir, "kel.json"), events)
 }
 
-func (s *FileStore) SaveNewEvent(record EventRecord) error {
+func (s *FileStore) SaveContactEvent(contactAID string, record EventRecord) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	contacts, err := s.loadContacts()
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(contacts, func(c ContactRecord) bool {
+		return c.AID == contactAID && c.RelationshipAID == record.AID
+	}) {
+		return ErrNoSuchContact
+	}
 	events, err := s.loadEvents()
 	if err != nil {
 		return err
@@ -1448,6 +1463,24 @@ func (s *FileStore) GetContact(aid string) (*ContactRecord, error) {
 		}
 	}
 	return nil, nil
+}
+
+func (s *FileStore) DeleteContactAndOurLog(aid, ours string) error {
+	c, err := s.GetContact(aid)
+	if err != nil {
+		return err
+	}
+	if err := s.DeleteContact(aid); err != nil || c == nil || c.RelationshipAID != ours {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	events, err := s.loadEvents()
+	if err != nil {
+		return err
+	}
+	return s.writeJSON(filepath.Join(s.dir, "kel.json"),
+		slices.DeleteFunc(events, func(ev EventRecord) bool { return ev.AID == ours }))
 }
 
 func (s *FileStore) DeleteContact(aid string) error {

@@ -4851,7 +4851,7 @@ func (s *CoreServer) handleDeleteContact(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if err := s.DataStore.DeleteContact(aid); err != nil {
+	if err := s.forgetContact(*contact); err != nil {
 		writeError(w, http.StatusInternalServerError, "Failed to delete contact", err.Error())
 		return
 	}

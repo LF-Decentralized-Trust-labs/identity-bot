@@ -111,7 +111,10 @@ func (s *SQLiteStore) SaveEvent(record EventRecord) error {
 // was to go.
 var ErrPlaceTaken = errors.New("the key log already has an event at that place")
 
-func (s *SQLiteStore) SaveNewEvent(record EventRecord) error {
+// ErrNoSuchContact is that no contact is kept with that identifier of ours.
+var ErrNoSuchContact = errors.New("no contact is kept with this identifier of ours")
+
+func (s *SQLiteStore) SaveContactEvent(contactAID string, record EventRecord) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -120,12 +123,16 @@ func (s *SQLiteStore) SaveNewEvent(record EventRecord) error {
 	if err := takeTheWriteLock(tx, "kel"); err != nil {
 		return err
 	}
-	var n int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM kel WHERE aid = ? AND seq_num = ?`,
-		record.AID, record.SequenceNumber).Scan(&n); err != nil {
+	var ours, taken int
+	if err := tx.QueryRow(`SELECT (SELECT COUNT(*) FROM contacts WHERE aid = ? AND relationship_aid = ?),
+		(SELECT COUNT(*) FROM kel WHERE aid = ? AND seq_num = ?)`,
+		contactAID, record.AID, record.AID, record.SequenceNumber).Scan(&ours, &taken); err != nil {
 		return err
 	}
-	if n > 0 {
+	if ours == 0 {
+		return ErrNoSuchContact
+	}
+	if taken > 0 {
 		return ErrPlaceTaken
 	}
 	if err := s.saveEvent(tx, record); err != nil {
@@ -521,18 +528,22 @@ func (s *SQLiteStore) GetContact(aid string) (*ContactRecord, error) {
 	return &contacts[0], nil
 }
 
-// DeleteContact deletes a contact and the key log of our own identifier with
-// it, whose key goes with the contact's row. The log of the identity itself or
-// of an owner identity is never deleted here, whatever the row names.
 func (s *SQLiteStore) DeleteContact(aid string) error {
+	_, err := s.db.Exec(`DELETE FROM contacts WHERE aid = ?`, aid)
+	if err != nil {
+		return fmt.Errorf("failed to delete contact: %w", err)
+	}
+	return nil
+}
+
+func (s *SQLiteStore) DeleteContactAndOurLog(aid, ours string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("failed to delete contact: %w", err)
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM kel WHERE aid IN
-			(SELECT relationship_aid FROM contacts WHERE aid = ? AND key_bytes IS NOT NULL)
-		AND aid NOT IN (SELECT aid FROM identity UNION SELECT aid FROM machine_owner_identities)`, aid); err != nil {
+	if _, err := tx.Exec(`DELETE FROM kel WHERE aid = ?
+		AND EXISTS (SELECT 1 FROM contacts WHERE aid = ? AND relationship_aid = ?)`, ours, aid, ours); err != nil {
 		return fmt.Errorf("failed to delete our key log with the contact: %w", err)
 	}
 	if _, err := tx.Exec(`DELETE FROM contacts WHERE aid = ?`, aid); err != nil {

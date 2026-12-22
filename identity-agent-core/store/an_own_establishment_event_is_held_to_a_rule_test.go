@@ -323,7 +323,7 @@ var keyLogTableWrite = regexp.MustCompile("(?is)\\b(insert\\s+(or\\s+\\w+\\s+)?i
 func TestNothingElseWritesTheKeyLogTable(t *testing.T) {
 	writers := map[string][]string{
 		filepath.Join("store", "sqlite_store.go"): {"func insertEvent(", "func (s *SQLiteStore) SaveSupersedingEvent(",
-			"func (s *SQLiteStore) SetAsideEventsFrom(", "func (s *SQLiteStore) DeleteContact("},
+			"func (s *SQLiteStore) SetAsideEventsFrom(", "func (s *SQLiteStore) DeleteContactAndOurLog("},
 		filepath.Join("store", "a_restored_database_merges_into_this_one.go"): {"func mergeOwnerIdentity("},
 		filepath.Join("store", "the_first_identity_record_needs_proof.go"):    {"func theStoredLogIsTheProvedLog("},
 		filepath.Join("store", "migrations.go"):                               nil,

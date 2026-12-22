@@ -114,11 +114,11 @@ func TestAContactsOwnLogIsInABackup(t *testing.T) {
 // keepsNoInteraction is a store that cannot save an interaction.
 type keepsNoInteraction struct{ store.Store }
 
-func (k keepsNoInteraction) SaveNewEvent(ev store.EventRecord) error {
+func (k keepsNoInteraction) SaveContactEvent(contact string, ev store.EventRecord) error {
 	if ev.EventType == "ixn" {
 		return errors.New("the disk is full")
 	}
-	return k.Store.SaveNewEvent(ev)
+	return k.Store.SaveContactEvent(contact, ev)
 }
 
 // A credential whose anchoring event cannot be kept is not issued, and the
@@ -148,13 +148,13 @@ type overtaken struct {
 	first store.EventRecord
 }
 
-func (o overtaken) SaveNewEvent(ev store.EventRecord) error {
+func (o overtaken) SaveContactEvent(contact string, ev store.EventRecord) error {
 	if ev.EventType == "ixn" {
 		if err := o.Store.SaveEvent(o.first); err != nil {
 			return err
 		}
 	}
-	return o.Store.SaveNewEvent(ev)
+	return o.Store.SaveContactEvent(contact, ev)
 }
 
 // An event already kept is never replaced by another at its place.
@@ -192,6 +192,9 @@ func TestAContactLogWithAnUnreadableEventIsNotExtended(t *testing.T) {
 	if code, _ := issuedTo(t, s, c.AID); code != http.StatusInternalServerError {
 		t.Fatalf("answered %d, want the log refused", code)
 	}
+	if err := s.loadContactLog(*c); err == nil {
+		t.Fatal("the log was loaded without its last event")
+	}
 }
 
 // Credentials issued to one contact at once each get a place of their own.
@@ -227,6 +230,49 @@ func TestAContactRowThatMakesAnotherIdentifierIsRefused(t *testing.T) {
 	}
 }
 
+func deletedOverTheRoute(s *CoreServer, contact string) int {
+	w := httptest.NewRecorder()
+	s.buildRouter().ServeHTTP(w, local(http.MethodDelete, "/api/contacts/"+contact, ""))
+	return w.Code
+}
+
+// goneMeanwhile is a store in which the contact is deleted just before an
+// event of the given type is saved.
+type goneMeanwhile struct {
+	store.Store
+	core *CoreServer
+	at   string
+}
+
+func (g goneMeanwhile) SaveContactEvent(contact string, ev store.EventRecord) error {
+	if ev.EventType == g.at {
+		if code := deletedOverTheRoute(g.core, contact); code != http.StatusNoContent {
+			return errors.New("the contact could not be deleted")
+		}
+	}
+	return g.Store.SaveContactEvent(contact, ev)
+}
+
+// A contact deleted while a credential is issued to it leaves no log behind,
+// and the credential is not issued.
+func TestAContactDeletedMeanwhileLeavesNoLog(t *testing.T) {
+	for _, at := range []string{"icp", "ixn"} {
+		s := adoptingOwner(t)
+		c := meetsAContact(t, s)
+		whole := s.DataStore
+		replaceStore(t, s, goneMeanwhile{whole, s, at})
+		if code, said := issuedTo(t, s, c.AID); code != http.StatusInternalServerError || said != "" {
+			t.Fatalf("%s: answered %d with credential %q", at, code, said)
+		}
+		if held, err := whole.GetContact(c.AID); err != nil || held != nil {
+			t.Fatalf("%s: the contact was not deleted (%v)", at, err)
+		}
+		if left, err := whole.GetEvents(c.RelationshipAID); err != nil || len(left) != 0 {
+			t.Fatalf("%s: %d events are left (%v)", at, len(left), err)
+		}
+	}
+}
+
 // Deleting a contact deletes the log of our identifier with it, and no log
 // that is not a contact's.
 func TestDeletingAContactDeletesOurLogWithIt(t *testing.T) {
@@ -249,8 +295,11 @@ func TestDeletingAContactDeletesOurLogWithIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, aid := range []string{c.AID, misled} {
-		if err := s.DataStore.DeleteContact(aid); err != nil {
-			t.Fatal(err)
+		if code := deletedOverTheRoute(s, aid); code != http.StatusNoContent {
+			t.Fatalf("deleting a contact answered %d", code)
+		}
+		if held, err := s.DataStore.GetContact(aid); err != nil || held != nil {
+			t.Fatalf("the contact is still kept (%v)", err)
 		}
 	}
 	if left, _ := s.DataStore.GetEvents(c.RelationshipAID); len(left) != 0 {
@@ -298,7 +347,20 @@ func TestOurIdentifierWithAContactIsNotServedToAnybody(t *testing.T) {
 	if code, _ := issuedTo(t, started, c.AID); code != http.StatusCreated {
 		t.Fatalf("issuing to a contact after a restart answered %d", code)
 	}
-	for _, core := range []*CoreServer{s, started} {
+	events, _ := started.DataStore.GetEvents(c.RelationshipAID)
+	var last struct {
+		SAID string `json:"d"`
+	}
+	if err := json.Unmarshal([]byte(events[len(events)-1].EventJSON), &last); err != nil {
+		t.Fatal(err)
+	}
+	// The third is the second once the contact is deleted there.
+	for i, core := range []*CoreServer{s, started, started} {
+		if i == 2 {
+			if code := deletedOverTheRoute(core, c.AID); code != http.StatusNoContent {
+				t.Fatalf("deleting the contact answered %d", code)
+			}
+		}
 		router := core.buildRouter()
 		for _, path := range []string{"/public/oobi/%", "/%/did.json", "/%/kel", "/public/%/did.json"} {
 			ask := func(aid string) int {
@@ -315,13 +377,6 @@ func TestOurIdentifierWithAContactIsNotServedToAnybody(t *testing.T) {
 			w := httptest.NewRecorder()
 			router.ServeHTTP(w, remote(http.MethodGet, path, ""))
 			return w.Body.String()
-		}
-		events, _ := core.DataStore.GetEvents(c.RelationshipAID)
-		var last struct {
-			SAID string `json:"d"`
-		}
-		if err := json.Unmarshal([]byte(events[len(events)-1].EventJSON), &last); err != nil {
-			t.Fatal(err)
 		}
 		for _, event := range []string{c.RelationshipAID, last.SAID} {
 			ours, unknown := said("/api/kerl?event_said="+event), said("/api/kerl?event_said="+nobody)

@@ -32,8 +32,13 @@ func contactLogName(contactAID string) string { return "rel-" + contactAID }
 // isOursWithAContact is whether aid is our own identifier with a contact. A
 // lookup that takes an identifier or an event from outside answers for one as
 // it does for an identifier it has never heard of: only the contact is to know
-// it is ours. Where the contacts cannot be read, the answer is that it is.
+// it is ours. Where the contacts cannot be read, the answer is that it is,
+// except for this identity's own, which is published. A log of one is never
+// kept without its contact (SaveContactEvent, forgetContact).
 func (s *CoreServer) isOursWithAContact(aid string) bool {
+	if id, err := s.DataStore.GetIdentity(); err == nil && id != nil && id.AID == aid {
+		return false
+	}
 	contacts, err := s.DataStore.GetContacts()
 	return err != nil || slices.ContainsFunc(contacts, func(c store.ContactRecord) bool {
 		return c.RelationshipAID != "" && c.RelationshipAID == aid
@@ -74,7 +79,7 @@ func (s *CoreServer) issueAsWeAreKnownTo(c store.ContactRecord, claims map[strin
 	if err != nil {
 		return nil, "", err
 	}
-	if err := s.DataStore.SaveNewEvent(anchor); err != nil {
+	if err := s.DataStore.SaveContactEvent(c.AID, anchor); err != nil {
 		return nil, "", fmt.Errorf("the anchoring event could not be kept, so nothing was issued: %w", err)
 	}
 	return res, sig, nil
@@ -90,11 +95,15 @@ func (s *CoreServer) loadContactLog(c store.ContactRecord) error {
 		return err
 	}
 	if len(events) == 0 || events[0].SequenceNumber != 0 {
-		founding, err := s.contactFounding(c)
+		root, err := storedRootSeed(s.DataDir)
 		if err != nil {
 			return err
 		}
-		if err := s.DataStore.SaveNewEvent(founding); err != nil {
+		founding, err := contactFounding(root, c)
+		if err != nil {
+			return err
+		}
+		if err := s.DataStore.SaveContactEvent(c.AID, founding); err != nil {
 			return err
 		}
 		events = append([]store.EventRecord{founding}, events...)
@@ -110,15 +119,33 @@ func (s *CoreServer) loadContactLog(c store.ContactRecord) error {
 	return err
 }
 
-// contactFounding is the first event of our identifier with a contact, made
-// again from the root seed and the bytes in the contact's row, and signed. It
-// is refused unless it founds the identifier the contact knows.
-func (s *CoreServer) contactFounding(c store.ContactRecord) (store.EventRecord, error) {
-	if err := keyderivation.CheckScheme(c.KeyScheme); err != nil {
-		return store.EventRecord{}, err
+// forgetContact deletes a contact and, with it, the key log of our own
+// identifier with it, whose key goes with the contact's row. The log is
+// deleted only where the row's bytes make that identifier: a row that names
+// another log takes nothing with it but itself. Where a log is kept and the
+// root seed cannot be read to tell, nothing is deleted.
+func (s *CoreServer) forgetContact(c store.ContactRecord) error {
+	if c.RelationshipAID == "" || len(c.KeyBytes) == 0 {
+		return s.DataStore.DeleteContact(c.AID)
 	}
 	root, err := storedRootSeed(s.DataDir)
 	if err != nil {
+		if events, readErr := s.DataStore.GetEvents(c.RelationshipAID); readErr == nil && len(events) == 0 {
+			return s.DataStore.DeleteContact(c.AID)
+		}
+		return fmt.Errorf("the key log kept for this contact could not be told from another: %w", err)
+	}
+	if _, err := contactFounding(root, c); err != nil {
+		return s.DataStore.DeleteContact(c.AID)
+	}
+	return s.DataStore.DeleteContactAndOurLog(c.AID, c.RelationshipAID)
+}
+
+// contactFounding is the first event of our identifier with a contact, made
+// again from the root seed and the bytes in the contact's row, and signed. It
+// is refused unless it founds the identifier the contact knows.
+func contactFounding(root []byte, c store.ContactRecord) (store.EventRecord, error) {
+	if err := keyderivation.CheckScheme(c.KeyScheme); err != nil {
 		return store.EventRecord{}, err
 	}
 	keys, err := contractKeysOf(root, keyderivation.Contact, 0, c.KeyBytes)
