@@ -256,12 +256,18 @@ record of the credential are copies of that answer on its disk, and a disk can h
 earlier state than the key log has reached, as when a snapshot of it is put back. So,
 before a machine's request is admitted:
 
-- The key log kept here must hold everything the identity's witnesses hold of it. Once
-  after each start, on the first request a machine proves it signed, the Identity Agent
-  reads what its witnesses hold beyond its own log, as a restore reads it (ADR-061 sections
-  9 and 10). Interactions beyond are verified after the log kept here and taken up as an
-  interaction signed on another device is: appended at the next place, as published and
-  signed.
+- The key log kept here must hold everything the identity's witnesses hold of it. On the
+  first request a machine proves it signed after each start, the Identity Agent reads what
+  its witnesses hold beyond its own log, as a restore reads it (ADR-061 sections 9 and 10),
+  and it reads it again on each tick once the last check is five minutes old. A check
+  stands for ten minutes: after that a machine is admitted only once it has been made
+  again, and a check that fails admits no machine until one succeeds. Interactions beyond
+  are verified after the log kept here and taken up as an interaction signed on another
+  device is: appended at the next place, as published and signed.
+- A witness counts here only where it also signs, over a nonce made for the question, that
+  the newest event it holds is the one its signed notice states
+  (`GET /witness/kel/{aid}/tip`), asked at the address that gave the notice. A witness
+  that holds nothing does not count here, even for a log that is its inception alone.
 - Taking up an interaction without what it anchors, here or from the device that holds the
   key, records every credential on record that it anchors a later event of than its
   issuance as revoked, and removes from the file a machine whose grant that was, and the
@@ -271,10 +277,15 @@ before a machine's request is admitted:
 - Until the log kept here has been found level after a start, a revocation taken up of a
   credential there is no record of removes every machine whose row names no grant: it may
   be the grant of any of them, given and taken away since, and nothing here says which.
-  The owner grants the others again.
+  The owner grants the others again. After that it removes every machine listed before
+  machines were given grants, and spares one whose grant waits for the device that holds
+  the key, since that device revokes credentials of its own that have no record here.
 - Once the log is level its seals are gone over, so a revocation of a credential on record
   that was kept without being recorded is recorded too, and the machine whose row names it
-  is refused.
+  is refused. A seal found there that names a later event of an identifier there is no
+  record of (neither a credential on record nor a verified contact) removes every machine
+  listed before machines were given grants, as a revocation taken up does. This pass is
+  made at every check.
 - The same is recorded wherever else an event signed outside this Identity Agent is added
   to the log kept here without what it anchors, before it is added: by the owner's commit
   of an event, by a restore, by taking up a log rotated elsewhere (ADR-016), and by a
@@ -313,7 +324,9 @@ the witnesses hold.
 | A revocation the witnesses have not yet receipted is not known to an earlier copy of the disk. | Not built yet | Partly: only until the witnesses hold it. | Tell the owner when the removal has been receipted, and until then that it has not. | tracked |
 | The revocation event is not fetched with the interaction that anchors it, so the credential is recorded as revoked here but its transaction log here stops at its issuance, and it is listed among the anchors not held. | Not built yet | No: the machine is refused on the record. | Read the event from the witnesses, which hold it. | tracked |
 | An interaction is taken up with one signature, that of the key this Identity Agent's record names: one published with more is kept with that one, and one whose first signature is another key's is not taken up. | Not built yet | No: where it is not taken up, no machine is admitted. | Take up every published signature. | tracked |
-| A machine that waits for its grant, or was listed before machines were given grants, can be removed though its owner did not remove it, where the witnesses hold a revocation of a grant there is no record of here. | Accepted by design | No: it only takes access away, and the owner grants it again. | none, because nothing here says whose grant it was | none needed |
+| A machine that waits for its grant, or was listed before machines were given grants, can be removed though its owner did not remove it, where the witnesses hold a revocation of a grant there is no record of here; one listed before grants also where the log kept here holds one. | Accepted by design | No: it only takes access away, and the owner grants it again. | none, because nothing here says whose grant it was | none needed |
+| A removal the witnesses hold reaches a copy of the disk that is already running within the ten minutes a check stands, not at once. | Accepted by design | No: it bounds how long, which is what the check is for. | none, because a read of the witnesses for every request would make every request wait for them | none needed |
+| Every check asks each witness for its tip as well as its notice and its log, and holds every machine's request while it runs. | Accepted by design | No: it is the cost of a fresh answer. | none, because a notice alone can be an earlier one | none needed |
 | An identity that names no witnesses has no record of its key log outside its own machine, so nothing here applies to it. | Accepted by design | No: witnesses are what give a key log a second holder. | none, because there is nothing to compare with | none needed |
 | An Identity Agent that starts where it cannot reach its witnesses admits no machine until it can. | Accepted by design | No: the other answer is to admit on a log that may be out of date. | none, because waiting is the safe answer | none needed |
 

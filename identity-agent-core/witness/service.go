@@ -397,17 +397,25 @@ func (s *Service) KelTip(aid, nonce string, mayRead bool) (TipAnswer, error) {
 // answer only when it carries that nonce and is signed by that witness's key.
 func (s *Service) askTip(ctx context.Context, w witnessTarget, key, aid string) (HeldTip, bool) {
 	ctx = s.presentingInception(ctx, aid)
-	nonceBytes := make([]byte, 16)
-	if _, err := rand.Read(nonceBytes); err != nil {
+	nonce, err := aFreshNonce()
+	if err != nil {
 		return HeldTip{}, false
 	}
-	nonce := base64.RawURLEncoding.EncodeToString(nonceBytes)
 	url := witnessBase(w.URL) + witnessPathPrefix(w.Commercial) + "/witness/kel/" + aid + "/tip?nonce=" + nonce
 	answer, err := s.FetchTip(ctx, url)
 	if err != nil {
 		return HeldTip{}, false
 	}
 	return heldTipOf(aid, key, nonce, answer)
+}
+
+// aFreshNonce is a nonce made for one question to a witness.
+func aFreshNonce() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
 // presentedInception is the context key under which a read of a key log
