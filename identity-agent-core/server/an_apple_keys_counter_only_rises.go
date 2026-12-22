@@ -22,11 +22,13 @@ import (
 // the other records, so a restart does not lower it. It is kept after the
 // key's sign-in ends: the key and its count outlive a sign-in.
 //
-// Limits, which are Apple's rule and accepted: two statements a device signs
-// close together must arrive in the order it signed them, and the later one
-// arriving first leaves the earlier one refused; and a statement refused for
-// another reason after its assertion was checked has still used its counter.
-// In both cases the device signs again.
+// Limits, both accepted; in each the device signs again. Statements must arrive
+// in the order the key signed them, which is Apple's rule: a later one arriving
+// first leaves the earlier one refused, so a front end waits for the answer to
+// one before it sends the next. And a statement refused for another reason
+// after its assertion was checked has still used its counter: the counter is
+// kept in the one place every statement's assertion is checked, so no caller
+// can leave it out.
 //
 // The sign-in itself (verifyKeyPossession) is not held to the counter: its
 // assertion is over the core's own challenge, which is spent before anything
@@ -57,6 +59,9 @@ func (s *CoreServer) anAppleKeysCounterRises(thumbprint string, counter uint32) 
 	default:
 		if err := json.Unmarshal(raw, &last); err != nil {
 			return fmt.Errorf("the counters already accepted are not readable: %w", err)
+		}
+		if last == nil {
+			return errors.New("the counters already accepted are not readable: the file holds none")
 		}
 	}
 	// A key with no counter kept has the zero its attestation carried.

@@ -28,9 +28,9 @@ import (
 // authenticator data is exactly 37 bytes, and the signature is DER. Anything
 // else is refused.
 //
-// The signature's s value is not held to one form. A Secure
-// Enclave is not known to keep s in the low half of the range, so refusing the
-// high half could refuse a real device's assertion. A signature and its twin
+// The signature's s value is not held to one form. A Secure Enclave emits s in
+// either half of the range (measured: iacrypto/a_machine_signs.go), so refusing
+// the high half would refuse a real device's assertion. A signature and its twin
 // with the other s are therefore both the key's. That is safe only because
 // nothing that decides whether an assertion was seen before goes by the
 // signature: it goes by the counter and by what was signed.

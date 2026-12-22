@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -167,6 +168,33 @@ func TestAnAppleAssertionIsCheckedAsTheIdentityAgentChecksIt(t *testing.T) {
 	for _, bad := range [][]byte{nil, {0xa1}, as[:len(as)-1], append(append([]byte{}, as...), 0)} {
 		if _, err := VerifyAppleAssertion(bad, h[:], pub, a.AppID); err == nil {
 			t.Fatalf("a malformed assertion was taken: %x", bad)
+		}
+	}
+
+	// Authenticator data is exactly 37 bytes: a byte more is refused though the
+	// key signed it.
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rp := sha256.Sum256([]byte(a.AppID))
+	authData := append(append([]byte{}, rp[:]...), 0, 0, 0, 0, 1)
+	for _, c := range []struct {
+		authData []byte
+		ok       bool
+	}{{authData, true}, {append(append([]byte{}, authData...), 0), false}} {
+		nonce := sha256.Sum256(append(append([]byte{}, c.authData...), h[:]...))
+		digest := sha256.Sum256(nonce[:])
+		sig, err := ecdsa.SignASN1(rand.Reader, k, digest[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		made := append([]byte{0xa2, 0x69}, "signature"...)
+		made = append(append(made, 0x58, byte(len(sig))), sig...)
+		made = append(append(made, 0x71), "authenticatorData"...)
+		made = append(append(made, 0x58, byte(len(c.authData))), c.authData...)
+		if _, err := VerifyAppleAssertion(made, h[:], &k.PublicKey, a.AppID); (err == nil) != c.ok {
+			t.Fatalf("authenticator data of %d bytes: %v", len(c.authData), err)
 		}
 	}
 }

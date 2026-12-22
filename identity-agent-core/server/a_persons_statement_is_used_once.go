@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -47,8 +48,9 @@ func statementUse(st agentmessage.PersonStatement) string {
 //
 // signature is the text the statement came with. A record written before
 // statements were known by what was signed names one by that text, so a
-// statement found under it is used too; nothing is written under it, and such
-// a record is gone once the statements in it can no longer be fresh.
+// statement found under it is used too. That holds for the same text only: such
+// a record cannot know the statement under another. Nothing is written under
+// it, and it is gone once the statements in it can no longer be fresh.
 func (s *CoreServer) rememberPersonStatement(st agentmessage.PersonStatement, signature string, now time.Time) (alreadyUsed bool, err error) {
 	use := statementUse(st)
 	statementsUsedLock.Lock()
@@ -62,6 +64,9 @@ func (s *CoreServer) rememberPersonStatement(st agentmessage.PersonStatement, si
 	default:
 		if err := json.Unmarshal(raw, &used); err != nil {
 			return false, fmt.Errorf("the statements already used are not readable: %w", err)
+		}
+		if used == nil {
+			return false, errors.New("the statements already used are not readable: the file holds none")
 		}
 	}
 	for sig, at := range used {

@@ -136,6 +136,30 @@ func TestAnAppleKeysAssertionIsAcceptedOnlyWhileItsCounterRises(t *testing.T) {
 	}
 }
 
+// A record that cannot be read is no answer: the statement is refused, and the
+// record is left as it is.
+func TestADamagedRecordRefusesTheStatement(t *testing.T) {
+	for _, damaged := range []string{"null", "", `{"a-key":`} {
+		s := &CoreServer{DataDir: t.TempDir()}
+		for _, p := range []string{s.appleCountersPath(), s.statementsUsedPath()} {
+			if err := os.WriteFile(p, []byte(damaged), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.anAppleKeysCounterRises("a-key", 1); err == nil {
+			t.Fatalf("counters reading %q accepted a counter", damaged)
+		}
+		if _, err := s.rememberPersonStatement(agentmessage.PersonStatement{Nonce: "n1"}, "a-signature", time.Now()); err == nil {
+			t.Fatalf("used statements reading %q accepted a statement", damaged)
+		}
+		for _, p := range []string{s.appleCountersPath(), s.statementsUsedPath()} {
+			if got, err := os.ReadFile(p); err != nil || string(got) != damaged {
+				t.Fatalf("a damaged record was written over: %q %v", got, err)
+			}
+		}
+	}
+}
+
 // A statement is remembered as used by what the person signed, so the same
 // statement under another signature text is the statement already used.
 func TestAUsedStatementIsKnownByWhatWasSignedNotByItsSignature(t *testing.T) {
