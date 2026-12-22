@@ -992,8 +992,9 @@ func hasNaturalIdentity(ctx context.Context, conn *sql.Conn, table string) bool 
 // fork that is open here too is not added. Nor is one about a fork the owner
 // has since resolved here, where they had seen the alert after the backup's was
 // raised: before one fork had one alert, the backup could hold a second one
-// from the fork's other side. Where the backup itself holds the alert resolved
-// here as resolved, its open one was raised beside or after that, and is added.
+// from the fork's other side, or one from before alerts held proof
+// (resolvedAlertCovers). Where the backup itself holds the alert resolved here
+// as resolved, its open one was raised beside or after that, and is added.
 //
 // An alert held on both sides, with proof only in the backup, is given it. What
 // the owner resolved without proof neither closes nor keeps out one with proof.
@@ -1048,7 +1049,7 @@ func mergeDuplicityAlerts(ctx context.Context, tx *sql.Tx, shared []string) erro
 		  WHERE NOT (COALESCE(o.kind, 'duplicity') = 'duplicity' AND COALESCE(o.resolved, 0) = 0
 		    AND EXISTS (SELECT 1 FROM main.duplicity_alerts m JOIN main.watcher_alert_ack k ON k.alert_id = m.id
 		                 WHERE m.aid = o.aid AND COALESCE(m.kind, 'duplicity') = 'duplicity' AND COALESCE(m.resolved, 0) <> 0
-		                   AND `+ForkKeySQL("m.")+` = `+ForkKeySQL("o.")+`
+		                   AND `+resolvedAlertCovers("m.", "o.")+`
 		                   AND k.acknowledged_at >= o.detected_at
 		                   AND NOT EXISTS (SELECT 1 FROM restored.duplicity_alerts r
 		                                    WHERE `+same+` AND COALESCE(r.resolved, 0) <> 0)))`,
@@ -1059,6 +1060,27 @@ func mergeDuplicityAlerts(ctx context.Context, tx *sql.Tx, shared []string) erro
 		return err
 	}
 	return dropUnprovenBesideProven(ctx, tx)
+}
+
+// resolvedAlertCovers is whether the resolved alert m is about the fork the open
+// alert o is about, and was resolved on as much proof as o has. An o without
+// proof names no events, so it is also matched to an m that does, by the two
+// digests both were raised on at one place, which is taken to be one fork as the
+// rest of the restore takes it. An o raised on a single digest is not: it does
+// not say what the other log was.
+func resolvedAlertCovers(m, o string) string {
+	return `(` + ForkKeySQL(m) + ` = ` + ForkKeySQL(o) + `
+		      AND (COALESCE(` + m + `evidence_json, '') <> '' OR COALESCE(` + o + `evidence_json, '') = '')
+		   OR COALESCE(` + o + `evidence_json, '') = '' AND ` + o + `our_digest <> '' AND ` + o + `their_digest <> ''
+		      AND ` + sameDigestsSQL(m, o) + `)`
+}
+
+// sameDigestsSQL is whether two alerts were raised at one place on the same two
+// digests, whichever of them each calls its own.
+func sameDigestsSQL(a, b string) string {
+	return strings.NewReplacer("@a.", a, "@b.", b).Replace(`(@a.sequence_num = @b.sequence_num
+		      AND MIN(@a.our_digest, @a.their_digest) = MIN(@b.our_digest, @b.their_digest)
+		      AND MAX(@a.our_digest, @a.their_digest) = MAX(@b.our_digest, @b.their_digest))`)
 }
 
 // takeTheBackupsProof gives an alert held on both sides, with proof only in the
@@ -1106,14 +1128,13 @@ func takeTheBackupsProof(ctx context.Context, tx *sql.Tx, same string) error {
 // dropUnprovenBesideProven leaves one open alert where one side of a restore
 // held a fork with proof and the other without, both raised on the same two
 // digests at the same place: the one with proof, with the earlier time the
-// owner acknowledged either, by the rule of carryAlertAcknowledgements. ForkKeySQL cannot match the two, since only one
-// names its events. Migration 74 does the same for a store that is upgraded.
+// owner acknowledged either, by the rule of carryAlertAcknowledgements.
+// ForkKeySQL cannot match the two, since only one names its events. Migration 74
+// does the same for a store that is upgraded.
 func dropUnprovenBesideProven(ctx context.Context, tx *sql.Tx) error {
-	const pairs = `
+	pairs := `
 		FROM main.duplicity_alerts bare JOIN main.duplicity_alerts proven
-		  ON proven.aid = bare.aid AND proven.sequence_num = bare.sequence_num
-		 AND MIN(proven.our_digest, proven.their_digest) = MIN(bare.our_digest, bare.their_digest)
-		 AND MAX(proven.our_digest, proven.their_digest) = MAX(bare.our_digest, bare.their_digest)
+		  ON proven.aid = bare.aid AND ` + sameDigestsSQL("proven.", "bare.") + `
 		WHERE bare.kind = 'duplicity' AND COALESCE(bare.resolved, 0) = 0 AND bare.evidence_json = ''
 		  AND bare.their_digest <> ''
 		  AND proven.kind = 'duplicity' AND COALESCE(proven.resolved, 0) = 0 AND proven.evidence_json <> ''`
@@ -1138,9 +1159,7 @@ func dropUnprovenBesideProven(ctx context.Context, tx *sql.Tx) error {
 // digests either was raised on, since one without proof names no events.
 func forkResolvedHere(a, b string) string {
 	about := func(p string) string {
-		return ForkKeySQL("d.") + ` = ` + ForkKeySQL(p) + ` OR (d.sequence_num = ` + p + `sequence_num
-		      AND MIN(d.our_digest, d.their_digest) = MIN(` + p + `our_digest, ` + p + `their_digest)
-		      AND MAX(d.our_digest, d.their_digest) = MAX(` + p + `our_digest, ` + p + `their_digest))`
+		return ForkKeySQL("d.") + ` = ` + ForkKeySQL(p) + ` OR ` + sameDigestsSQL("d.", p)
 	}
 	return `EXISTS (SELECT 1 FROM main.duplicity_alerts d
 		WHERE d.aid = ` + a + `aid AND COALESCE(d.kind, 'duplicity') = 'duplicity' AND COALESCE(d.resolved, 0) <> 0

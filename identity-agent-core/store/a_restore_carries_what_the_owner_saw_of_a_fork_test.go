@@ -17,6 +17,11 @@ func TestARestoreMergesTheAlertsAboutOneFork(t *testing.T) {
 	proven := bare
 	proven.evidence = ab
 	at2 := func(a storedAlert) storedAlert { a.at = "2026-01-02T00:00:00Z"; return a }
+	later := func(a storedAlert) storedAlert { a.at = "2026-01-13T00:00:00Z"; return a }
+	at3 := func(a storedAlert) storedAlert { a.seq = 3; return a }
+	against := func(a storedAlert, their string) storedAlert { a.their = their; return a }
+	unnamed := at2(bareOther)
+	unnamed.evidence = `{"kind":"duplicity","sequence_number":2}`
 	with := func(a storedAlert, resolved int, acknowledged string) storedAlert {
 		a.resolved, a.acknowledged = resolved, acknowledged
 		return a
@@ -71,6 +76,35 @@ func TestARestoreMergesTheAlertsAboutOneFork(t *testing.T) {
 		{"resolved here after the backup: not opened again from its other side",
 			[]storedAlert{with(here, 1, "2026-01-12T00:00:00Z")}, []storedAlert{theirs},
 			"1 proof=true resolved=1 2026-01-12T00:00:00Z"},
+		{"resolved here with proof after the backup, which holds it without: not opened again",
+			[]storedAlert{with(here, 1, "2026-01-12T00:00:00Z")}, []storedAlert{bare},
+			"1 proof=true resolved=1 2026-01-12T00:00:00Z"},
+		{"the same, and the backup's was raised after that: open",
+			[]storedAlert{with(here, 1, "2026-01-12T00:00:00Z")}, []storedAlert{later(bare)},
+			"1 proof=true resolved=1 2026-01-12T00:00:00Z\n2 proof=false resolved=0"},
+		{"the same, and the owner had not seen the one resolved here: open",
+			[]storedAlert{with(here, 1, "")}, []storedAlert{bare},
+			"1 proof=true resolved=1\n2 proof=false resolved=0"},
+		{"the same, and the backup holds it resolved as well: open",
+			[]storedAlert{with(here, 1, "2026-01-12T00:00:00Z")},
+			[]storedAlert{with(here, 1, "2026-01-11T00:00:00Z"), bare},
+			"1 proof=true resolved=1 2026-01-12T00:00:00Z\n3 proof=false resolved=0"},
+		{"resolved here with proof, and the backup's is about another log: open",
+			[]storedAlert{with(here, 1, "2026-01-12T00:00:00Z")}, []storedAlert{against(bareOther, "c")},
+			"1 proof=true resolved=1 2026-01-12T00:00:00Z\n2 proof=false resolved=0"},
+		{"resolved here with proof, and the backup's is at another place: open",
+			[]storedAlert{with(here, 1, "2026-01-12T00:00:00Z")}, []storedAlert{at3(bareOther)},
+			"1 proof=true resolved=1 2026-01-12T00:00:00Z\n2 proof=false resolved=0"},
+		{"resolved here with proof, and neither names the other log: open",
+			[]storedAlert{with(against(here, ""), 1, "2026-01-12T00:00:00Z")}, []storedAlert{against(bareOther, "")},
+			"1 proof=true resolved=1 2026-01-12T00:00:00Z\n2 proof=false resolved=0"},
+		{"resolved here without proof, and the backup's proof names no events: open",
+			[]storedAlert{with(bare, 1, "2026-01-12T00:00:00Z")}, []storedAlert{unnamed},
+			"9 proof=false resolved=1 2026-01-12T00:00:00Z\n10 proof=true resolved=0"},
+		// A limit ADR-075 states: nothing stored joins the two.
+		{"without proof here, and with proof from another tip in the backup: both open",
+			[]storedAlert{bare}, []storedAlert{theirs},
+			"9 proof=false resolved=0\n10 proof=true resolved=0"},
 		{"resolved here, and the backup's was raised after that: open",
 			[]storedAlert{with(here, 1, "2026-01-01T00:00:00Z")}, []storedAlert{theirs},
 			"1 proof=true resolved=1 2026-01-01T00:00:00Z\n2 proof=true resolved=0"},
