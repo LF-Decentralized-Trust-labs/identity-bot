@@ -23,6 +23,9 @@ class TheCoreIsSettled {
   static Completer<void> _settled = Completer<void>()..complete();
   static bool _worked = true;
 
+  /// Whether anything in what is running now has failed.
+  static bool _failed = false;
+
   /// Runs [startingOrSwitching] with the gate closed, and opens it afterwards
   /// whether or not it worked — a failed start is a refusal with a reason, not
   /// a request waiting for ever.
@@ -58,14 +61,16 @@ class TheCoreIsSettled {
   static void _begin() {
     if (_open == 0) {
       _settled = Completer<void>();
-      _worked = true;
+      _failed = false;
     }
     _open++;
   }
 
   static void _end({required bool worked}) {
-    if (!worked) _worked = false;
-    if (--_open == 0) _settled.complete();
+    if (!worked) _failed = true;
+    if (--_open > 0) return;
+    _worked = !_failed;
+    _settled.complete();
   }
 
   /// Completes when nothing is starting or switching.
@@ -81,12 +86,14 @@ class TheCoreIsSettled {
   }
 
   /// False when the start or switch that just finished did not work, in which
-  /// case requests to the agent are refused rather than sent.
+  /// case requests to the agent are refused rather than sent. While one is
+  /// running it still says how the one before went.
   static bool get worked => _worked;
 
   /// For tests: back to open and working.
   static void reset() {
     _open = 0;
+    _failed = false;
     _worked = true;
     if (!_settled.isCompleted) _settled.complete();
     _settled = Completer<void>()..complete();

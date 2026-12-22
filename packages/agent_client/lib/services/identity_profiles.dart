@@ -388,7 +388,10 @@ class IdentityProfiles {
   static Future<void> _ensureActiveOneRunning() async {
     final core = mobileCore;
     if (core == null) return;
-    if (await core.isHealthy()) return;
+    // A core that answers after a start that failed part way (told nothing of
+    // which half this app is, say) is not one that is running as it should:
+    // the whole start is done again.
+    if (TheCoreIsSettled.worked && await core.isHealthy()) return;
     await core.forceStopped();
     await startTheActiveOne();
   }

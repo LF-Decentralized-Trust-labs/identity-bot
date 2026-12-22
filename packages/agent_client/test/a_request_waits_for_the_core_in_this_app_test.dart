@@ -239,6 +239,27 @@ void main() {
     client.close();
   });
 
+  test('a core that answers after a start that failed part way is started '
+      'again whole before anything is signed', () async {
+    await core.suspend();
+    IdentityProfiles.pointThisAppAtTheOpenProfilesAgent =
+        () async => throw StateError('which half is not recorded');
+    await expectLater(
+        IdentityProfiles.ensureActiveOneRunning(), throwsStateError);
+    expect(await core.isHealthy(), isTrue);
+    final client = _Signs('http://localhost:1');
+    await expectLater(client.get(Uri.parse('http://localhost:1/x')),
+        throwsA(isA<ThisMachineCouldNotSign>()),
+        reason: 'it still fails, so nothing may be signed');
+
+    var pointed = 0;
+    IdentityProfiles.pointThisAppAtTheOpenProfilesAgent = () async => pointed++;
+    await expectLater(client.get(Uri.parse('http://localhost:1/x')),
+        throwsA(predicate((e) => '$e'.contains('asked to sign'))));
+    expect(pointed, 1);
+    client.close();
+  });
+
   test('a locked identity is not started by a request', () async {
     await core.suspend();
     await File('${await IdentityProfiles.directoryFor(profile)}'
