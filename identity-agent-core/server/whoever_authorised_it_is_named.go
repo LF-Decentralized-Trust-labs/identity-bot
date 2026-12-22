@@ -576,6 +576,7 @@ func (s *CoreServer) revokeController(aid string) error {
 	}
 	if had && g.CredentialSAID != "" {
 		s.withdrawOrSay(g.CredentialSAID)
+		s.forgetTheRemovalOnceMarked(g.CredentialSAID)
 	}
 	return nil
 }

@@ -88,6 +88,13 @@ func newLateSignedWorld(t *testing.T) *lateSignedWorld {
 // be built and signed here: key 0 founds it, key 1 is what it commits to.
 func foundOnDerivedKeys(t *testing.T, witnesses []string) *CoreServer {
 	t.Helper()
+	return foundOnDerivedKeysAsking(t, witnesses, 1)
+}
+
+// foundOnDerivedKeysAsking is foundOnDerivedKeys whose identity asks for toad
+// of its witnesses.
+func foundOnDerivedKeysAsking(t *testing.T, witnesses []string, toad int) *CoreServer {
+	t.Helper()
 	s := agentWithDerivedIdentity(t)
 	e := keriengine.New()
 	s.KeriDriver = e
@@ -103,7 +110,7 @@ func foundOnDerivedKeys(t *testing.T, witnesses []string) *CoreServer {
 	seed0, pub0 := key(0)
 	_, pub1 := key(1)
 	founding := keriengine.New()
-	icp, err := founding.Incept(drivers.InceptionRequest{PublicKey: pub0, NextPublicKey: pub1, Name: "owner", Witnesses: witnesses, Toad: 1,
+	icp, err := founding.Incept(drivers.InceptionRequest{PublicKey: pub0, NextPublicKey: pub1, Name: "owner", Witnesses: witnesses, Toad: toad,
 		Sign: login.FoundingSigner(seed0)})
 	if err != nil {
 		t.Fatal(err)

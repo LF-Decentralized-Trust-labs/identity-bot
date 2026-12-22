@@ -166,15 +166,28 @@ func (s *CoreServer) handleListControllers(w http.ResponseWriter, r *http.Reques
 	for _, g := range all {
 		out = append(out, onTheWire(g, now))
 	}
-	writeJSON(w, map[string]any{"controllers": out})
+	answer := map[string]any{"controllers": out}
+	// Each removed machine, with how many of the identity's witnesses hold its
+	// removal. Where that cannot be read it is said, never left as none.
+	if removed, err := s.removals(); err != nil {
+		answer["removals_error"] = err.Error()
+	} else {
+		answer["removals"] = append([]machineRemoval{}, removed...)
+	}
+	writeJSON(w, answer)
 }
 
 // handleRevokeController takes a machine's authorisation away.
 //
 // The controller's key never left that machine and this agent could not have
-// signed as it anyway; what it had was this record, so removing it is the whole
-// revocation. Nothing needs to be reached, which is why this works for a laptop
-// somebody no longer has.
+// signed as it anyway; what it had was this record, so removing it stops the
+// machine here at once. Nothing needs to be reached, which is why this works
+// for a laptop somebody no longer has.
+//
+// The answer says where the removal stands with the identity's witnesses, from
+// which another copy of this data learns of it. It does not wait for them: they
+// are sent it in the background until every one holds it, and
+// GET /api/controllers says how many do.
 func (s *CoreServer) handleRevokeController(w http.ResponseWriter, r *http.Request) {
 	aid := strings.TrimSpace(chi.URLParam(r, "aid"))
 	if aid == "" {
@@ -186,5 +199,11 @@ func (s *CoreServer) handleRevokeController(w http.ResponseWriter, r *http.Reque
 			fmt.Sprintf("could not revoke %s", aid), err.Error())
 		return
 	}
-	writeJSON(w, map[string]any{"ok": true, "revoked": aid})
+	answer := map[string]any{"ok": true, "revoked": aid}
+	if removal, err := s.removalOf(aid); err != nil {
+		answer["removal_error"] = err.Error()
+	} else {
+		answer["removal"] = removal
+	}
+	writeJSON(w, answer)
 }

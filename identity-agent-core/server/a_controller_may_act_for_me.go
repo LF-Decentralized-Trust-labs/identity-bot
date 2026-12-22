@@ -146,6 +146,11 @@ type ControllerGrant struct {
 	// Zero means "until the owner says otherwise", never "forever unchecked" —
 	// the owner can remove it, which is the only permanence a grant has.
 	ExpiresAt time.Time `json:"expires_at,omitempty"`
+
+	// RemovedAt is set on a machine that was removed and whose grant is not
+	// yet marked withdrawn. It is no longer a machine that may act, and no
+	// reader of this file is given it as one (load).
+	RemovedAt *time.Time `json:"removed_at,omitempty"`
 }
 
 // Live reports whether this grant still stands, and says why when it does not.
@@ -167,7 +172,14 @@ func (g ControllerGrant) Live(now time.Time) (bool, string) {
 // adding it changed no existing load path.
 type controllerGrants struct {
 	dataDir string
+	// removed is the removals the file read last holds, by the grant each
+	// takes away (removedKey), so that save writes them back.
+	removed map[string]ControllerGrant
 }
+
+// removedKey is where the removal of the machine granted the credential said
+// is kept in the file, apart from every machine's own identifier.
+func removedKey(said string) string { return "removed:" + said }
 
 // grantsLock serialises the read-modify-write of the grants file.
 //
@@ -224,15 +236,35 @@ func (c *controllerGrants) load() (map[string]ControllerGrant, error) {
 	// ending on the second its Controller Grant states (Check). This only
 	// ever shortens it, and a record that disagrees with its grant by more
 	// than that still disagrees.
+	c.removed = map[string]ControllerGrant{}
 	for aid, g := range out {
+		if g.RemovedAt != nil || strings.HasPrefix(aid, removedKey("")) {
+			// Known by its key as well: an earlier version that wrote the
+			// file since kept the entry without the time.
+			if g.RemovedAt == nil {
+				g.RemovedAt = &time.Time{}
+			}
+			c.removed[aid] = g
+			delete(out, aid)
+			continue
+		}
 		g.ExpiresAt = g.ExpiresAt.Truncate(time.Second)
 		out[aid] = g
 	}
 	return out, nil
 }
 
+// save writes the machines that may act, and beside them the removals load
+// found. Callers hold the lock, and have called load.
 func (c *controllerGrants) save(all map[string]ControllerGrant) error {
-	b, err := json.MarshalIndent(all, "", "  ")
+	file := make(map[string]ControllerGrant, len(all)+len(c.removed))
+	for key, g := range c.removed {
+		file[key] = g
+	}
+	for aid, g := range all {
+		file[aid] = g
+	}
+	b, err := json.MarshalIndent(file, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -412,6 +444,11 @@ func (c *controllerGrants) All() ([]ControllerGrant, error) {
 // looks like over-caution on a route whose job is removal — but writing `{}`
 // here would revoke every OTHER machine too, silently, while reporting that the
 // one named was removed.
+//
+// Where the machine held a grant, the same write records that the grant is to
+// be withdrawn, and it stays recorded until the grant is marked so
+// (ForgetRemoval). So a removal is never known only to the write that follows
+// this one, which can fail or never be reached.
 func (c *controllerGrants) Revoke(aid string) error {
 	grantsLock.Lock()
 	defer grantsLock.Unlock()
@@ -419,7 +456,45 @@ func (c *controllerGrants) Revoke(aid string) error {
 	if err != nil {
 		return err
 	}
-	delete(all, strings.TrimSpace(aid))
+	aid = strings.TrimSpace(aid)
+	if g, ok := all[aid]; ok && g.CredentialSAID != "" {
+		now := time.Now().UTC()
+		// No key: an earlier version, which knows nothing of removals, reads
+		// this as a machine that cannot act (Live).
+		c.removed[removedKey(g.CredentialSAID)] = ControllerGrant{ControllerAID: g.ControllerAID,
+			Label: g.Label, CredentialSAID: g.CredentialSAID, RemovedAt: &now}
+	}
+	delete(all, aid)
+	return c.save(all)
+}
+
+// Removed is the removals whose grants are not yet marked withdrawn.
+func (c *controllerGrants) Removed() ([]ControllerGrant, error) {
+	grantsLock.Lock()
+	defer grantsLock.Unlock()
+	if _, err := c.load(); err != nil {
+		return nil, err
+	}
+	out := make([]ControllerGrant, 0, len(c.removed))
+	for _, g := range c.removed {
+		out = append(out, g)
+	}
+	return out, nil
+}
+
+// ForgetRemoval drops the removal of the machine granted said, once that grant
+// is marked withdrawn.
+func (c *controllerGrants) ForgetRemoval(said string) error {
+	grantsLock.Lock()
+	defer grantsLock.Unlock()
+	all, err := c.load()
+	if err != nil {
+		return err
+	}
+	if _, ok := c.removed[removedKey(said)]; !ok {
+		return nil
+	}
+	delete(c.removed, removedKey(said))
 	return c.save(all)
 }
 

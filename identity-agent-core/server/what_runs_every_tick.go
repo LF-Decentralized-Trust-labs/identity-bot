@@ -10,7 +10,8 @@ import (
 // What the Identity Agent does on every tick, until it stops: anchor its record
 // where it anchors one, adopt what the device that holds the key has signed,
 // ask again for withdrawals still waiting, check again that the key log kept
-// here is level with its witnesses, keep its witnesses up to date.
+// here is level with its witnesses, write into it any machine's removal that
+// could not be written when it was made, keep its witnesses up to date.
 // Every Identity Agent runs this loop, whatever add-ons it includes.
 
 // keepAnchoring runs a tick every anchorTick until stop closes.
@@ -46,6 +47,7 @@ func (s *CoreServer) tick() {
 	// After what the device signed, so that a removal it signed is taken up
 	// the ordinary way first.
 	s.keepTheLogLevel()
+	s.recordRemovalsNotInTheLog()
 	s.witnessOwnLog()
 	if _, err := s.forgetUncollectedResults(time.Now()); err != nil {
 		log.Printf("[login] forgetting uncollected sign-in results: %v", err)

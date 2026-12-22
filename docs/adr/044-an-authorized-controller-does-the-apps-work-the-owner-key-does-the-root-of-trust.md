@@ -6,6 +6,7 @@
 **Amended:** 2026-11-08 — A delegated identity is approved by the device that holds the key, and events written without it after the upgrade may be discarded where no witness can have seen them; an event marked unsigned at the upgrade is never discarded, only signed in place (see the two paragraphs before "What a Controller Grant shows")
 **Amended:** 2026-12-11 — A machine whose Controller Grant no longer stands is refused at the gate on every route, not only where a credential is issued, and the limits of that check are stated (see "A grant that no longer stands is refused at the gate")
 **Amended:** 2026-12-13 — A machine is admitted only once the key log kept here holds what the identity's witnesses hold (see the paragraph before "Consequences")
+**Amended:** 2026-12-22 — A machine's removal is sent until every witness holds it, and the owner is told how many do (the last paragraph before "Limits")
 **Relates to:** ADR-042 (How an agent is reached, and who may manage it), ADR-038 (Who claims a machine is not who owns what it founds), ADR-027 (Hardware-gated signing-key custody)
 
 ## Context
@@ -316,12 +317,44 @@ as not having answered.
 A request nobody has proved they signed does not cause the witnesses to be asked and is
 told nothing of the result.
 
+*Amended 2026-12-22.* **A machine's removal is sent until every witness holds it, and the
+owner is told how many do.** A removed machine stops here at once. Another copy of the data
+learns of the removal from the witnesses, so the removal is finished once all of them hold
+the event that anchors it, not once the threshold does:
+
+- The identity's key log is sent, on every tick, to each witness it names now until that one
+  holds the log's last event, however many already do.
+- Taking the machine off the list and recording that its grant is to be withdrawn are one
+  write, so a removal is not lost where what follows it fails or is never reached.
+- A removal that is not in the key log, because it could not be written when the machine was
+  removed or because a rotation has superseded its event, is written into it on a later tick,
+  once the witnesses, asked then, hold nothing the log kept here does not. Where the
+  identity's key is on another device, that device is asked instead.
+- `DELETE /api/controllers/{aid}` answers with `removal`, and `GET /api/controllers` lists
+  `removals`, one for each machine whose grant was withdrawn and that has not been granted
+  again. Its `state` is `recorded` (in the key log), `not_recorded` (still to be written),
+  `waiting_for_device` (to be signed where the key is, with `withdrawal` saying where the
+  asking stands), or `no_grant` (the machine held no grant in the key log, so there is
+  nothing for a witness to hold). A recorded one carries `held`: `by` how many witnesses,
+  `of` how many, the `threshold`, whether that is all of them (`by_all`), the keys it is
+  `waiting_for`, and which of those a rotation has `replaced` since.
+  Removing never waits for the witnesses, so the answer to the removal itself usually says
+  that few or none hold it yet.
+- The witnesses counted are those the log names at the removal's own place in it, which are
+  the ones a copy of the log from then asks. A witness counts by what it last showed: its
+  signed tip or its receipt for a later event, and, where it has shown nothing since this
+  Identity Agent started, its receipt for the removal.
+
 Limits. This rule is about admitting machines, and holds for what the key log anchors and
 the witnesses hold.
 
 | Limit | Kind | Does it stop this change doing its job? | Fix | Task |
 |---|---|---|---|---|
-| A revocation the witnesses have not yet receipted is not known to an earlier copy of the disk. | Not built yet | Partly: only until the witnesses hold it. | Tell the owner when the removal has been receipted, and until then that it has not. | tracked |
+| A removal no witness holds yet is not known to an earlier copy of the disk. | Outside our control | No: it is sent until every witness holds it, and the owner can see how many do. | none, because a removal has to reach a witness before a witness can show it | none needed |
+| A witness that a rotation took out before it held a removal may never hold it, so that removal is never held by all. | Outside our control | No: the witnesses named now are sent it, and the one taken out is listed as `replaced`. | none, because a witness that is gone cannot be made to answer | none needed |
+| A removal whose event was superseded, where the identity's key has since moved to another device, is not asked of that device. | Not built yet | Partly: that one stays `not_recorded`; every other removal is asked of the device. | Ask the device to anchor a revocation that is already made. | tracked |
+| An application has to show the owner how many witnesses hold a removal; the Identity Agent only answers it. | Not built yet | Partly: an owner whose application does not show it is not told. | Show it wherever a machine is removed or listed. | tracked |
+| A witness is counted by what it last showed, and is asked again only once an hour or when there is more to send. | Accepted by design | No: a witness that has lost part of the log is asked, found short and sent it again within that time. | none, because asking every witness on every listing would load them for an answer that seldom changes | none needed |
 | The revocation event is not fetched with the interaction that anchors it, so the credential is recorded as revoked here but its transaction log here stops at its issuance, and it is listed among the anchors not held. | Not built yet | No: the machine is refused on the record. | Read the event from the witnesses, which hold it. | tracked |
 | An interaction is taken up with one signature, that of the key this Identity Agent's record names: one published with more is kept with that one, and one whose first signature is another key's is not taken up. | Not built yet | No: where it is not taken up, no machine is admitted. | Take up every published signature. | tracked |
 | A machine that waits for its grant, or was listed before machines were given grants, can be removed though its owner did not remove it, where the witnesses hold a revocation of a grant there is no record of here; one listed before grants also where the log kept here holds one. | Accepted by design | No: it only takes access away, and the owner grants it again. | none, because nothing here says whose grant it was | none needed |
