@@ -65,16 +65,17 @@ func (s *Service) RecordProvenRecovery(aid string, prior [][]byte, held, rotatio
 	if err != nil {
 		return false, err
 	}
-	_, fresh, err := s.keepAlertOnTwoEvents(context.Background(), AlertKindRecovery, aid, seq, ours, theirs, "", evidence.json())
-	if err != nil || !fresh {
-		return false, err
-	}
-	s.emit("kel_recovery_rotation_found", map[string]interface{}{
-		"aid": aid, "seq": seq,
-		"reason": fmt.Sprintf("a witness holds a rotation at place %d of this key log that replaces what is kept here from "+
-			"that place: somebody who holds this identity's next keys rotated it, and it was not this device", seq),
+	_, fresh, err := s.keepAlert(context.Background(), DuplicityAlert{
+		AID: aid, SequenceNum: seq, Kind: AlertKindRecovery, OurDigest: ours, TheirDigest: theirs,
+		DetectedAt: s.now().UTC(), Evidence: evidence.json(),
+	}, alertWriteBudget, func() {
+		s.emit("kel_recovery_rotation_found", map[string]interface{}{
+			"aid": aid, "seq": seq,
+			"reason": fmt.Sprintf("a witness holds a rotation at place %d of this key log that replaces what is kept here from "+
+				"that place: somebody who holds this identity's next keys rotated it, and it was not this device", seq),
+		})
 	})
-	return true, nil
+	return fresh, err
 }
 
 // ProvenRecovery is a recovery rotation proven of a key log kept here: the
@@ -87,18 +88,20 @@ type ProvenRecovery struct {
 // RecoveriesProvenOf is every recovery rotation RecordProvenRecovery kept for
 // aid, whether or not the person has closed its alert: closing an alert says
 // they have read it, not that the rotation is undone. Whoever keeps the log
-// reads it to know that a rotation it has not taken up stands over the log.
+// reads it to know that a rotation it has not taken up stands over the log. One
+// whose alert the store has not taken yet is among them.
 //
 // It is this Identity Agent's own finding about a key log it keeps, proven by
 // signed events, and never what a watcher saw of a contact, so it is not
 // subject to the opt-out the Disclosable reads apply.
 func (s *Service) RecoveriesProvenOf(aid string) ([]ProvenRecovery, error) {
-	alerts, err := s.Store.listDuplicityAlerts(aid)
+	alerts := s.heldAlerts(aid)
+	stored, err := s.Store.listDuplicityAlerts(aid)
 	if err != nil {
 		return nil, err
 	}
 	var out []ProvenRecovery
-	for _, a := range alerts {
+	for _, a := range append(alerts, stored...) {
 		if a.Kind != AlertKindRecovery {
 			continue
 		}

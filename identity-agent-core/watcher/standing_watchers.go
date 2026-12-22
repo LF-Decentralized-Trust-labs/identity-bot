@@ -3,6 +3,8 @@ package watcher
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log"
 	"sync"
 
@@ -31,9 +33,25 @@ type StandingWatcher struct {
 
 // StandingWatchers is the default watcher followed by the extra ones, each URL once.
 func (s *Service) StandingWatchers() []StandingWatcher {
-	out := []StandingWatcher{{URL: s.DefaultL2URL()}}
+	out, _ := s.standingWatchers()
+	return out
+}
+
+// standingWatchers is StandingWatchers for a check: a list that cannot be read
+// is an error, never a shorter list, since the watcher left out may be the one
+// that would have shown a fork.
+func (s *Service) standingWatchers() ([]StandingWatcher, error) {
+	def, err := s.defaultL2URL()
+	out := []StandingWatcher{{URL: def}}
+	if err != nil {
+		return out, err
+	}
 	if s.Store != nil {
-		if raw, _ := s.Store.GetConfig(configStandingWatchers); raw != "" {
+		raw, err := s.Store.GetConfig(configStandingWatchers)
+		if err != nil {
+			return out, fmt.Errorf("the standing watchers could not be read: %w", err)
+		}
+		if raw != "" {
 			var extra []StandingWatcher
 			if json.Unmarshal([]byte(raw), &extra) == nil {
 				for _, w := range extra {
@@ -48,7 +66,7 @@ func (s *Service) StandingWatchers() []StandingWatcher {
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 // SetStandingWatchers keeps the extra standing watchers (the default is not listed here).
@@ -71,13 +89,23 @@ type standingAnswer struct {
 	// rival is a watcher that agrees at the presented tip yet says, in its signed
 	// answer, that it holds a rival branch at or below it.
 	rival bool
+	// unread is set when the watchers this agent trusts could not be read, so
+	// the answer could not be judged.
+	unread error
 }
 
 // askStanding asks every standing watcher for its digest at seq, all at once,
 // so a slow watcher costs its own time and not the sum of the others'. The
 // answers are in the order the watchers are listed.
-func (s *Service) askStanding(ctx context.Context, aid string, seq int, digest string) []standingAnswer {
-	ws := s.StandingWatchers()
+//
+// An error is a list of watchers, or of whom this agent trusts, that could not
+// be read: then an answer could be missing or set aside for no fault of the
+// watcher's.
+func (s *Service) askStanding(ctx context.Context, aid string, seq int, digest string) ([]standingAnswer, error) {
+	ws, err := s.standingWatchers()
+	if err != nil {
+		return nil, err
+	}
 	out := make([]standingAnswer, len(ws))
 	var wg sync.WaitGroup
 	for i, w := range ws {
@@ -88,7 +116,12 @@ func (s *Service) askStanding(ctx context.Context, aid string, seq int, digest s
 		}(i, w)
 	}
 	wg.Wait()
-	return out
+	for _, a := range out {
+		if a.unread != nil {
+			return nil, a.unread
+		}
+	}
+	return out, nil
 }
 
 func (s *Service) askOneStanding(ctx context.Context, w StandingWatcher, aid string, seq int, digest string) standingAnswer {
@@ -97,6 +130,9 @@ func (s *Service) askOneStanding(ctx context.Context, w StandingWatcher, aid str
 	if err != nil {
 		a.outcome = "unavailable"
 		a.resp = nil
+		if errors.Is(err, errTrustUnread) {
+			a.unread = err
+		}
 		s.emit("kel_l2_query_latency", map[string]interface{}{
 			"url": w.URL, "error": err.Error(), "latency_ms": latency.Milliseconds(),
 		})
@@ -110,7 +146,11 @@ func (s *Service) askOneStanding(ctx context.Context, w StandingWatcher, aid str
 		// A watcher that agrees at the tip may hold events after it. The
 		// digest at the next place says so, and the log it then shows
 		// either carries a later key state or is judged like any other.
-		if next, _, err := s.L2.QueryDigest(ctx, w.URL, aid, seq+1); err == nil && next.Digest != nil {
+		next, _, err := s.L2.QueryDigest(ctx, w.URL, aid, seq+1)
+		if errors.Is(err, errTrustUnread) {
+			a.unread = err
+		}
+		if err == nil && next.Digest != nil {
 			a.later = true
 		}
 	default:

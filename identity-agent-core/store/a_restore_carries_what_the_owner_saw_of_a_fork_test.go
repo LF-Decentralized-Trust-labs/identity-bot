@@ -1,0 +1,58 @@
+package store
+
+import "testing"
+
+// A restore puts a backup's alerts beside the ones here. One fork has one open
+// alert, so what is carried is by the fork, not by when each side found it.
+func TestARestoreMergesTheAlertsAboutOneFork(t *testing.T) {
+	ab, ba := evidenceNaming(2, "A2", "B2", ""), evidenceNaming(2, "B2", "A2", "the backup's")
+	here := storedAlert{id: 1, aid: "EFork", seq: 2, our: "a", their: "b", at: "2026-01-10T00:00:00Z", evidence: ab}
+	theirs := storedAlert{id: 40, aid: "EFork", seq: 4, our: "longer", their: "", at: "2026-01-02T00:00:00Z", evidence: ba}
+	with := func(a storedAlert, resolved int, acknowledged string) storedAlert {
+		a.resolved, a.acknowledged = resolved, acknowledged
+		return a
+	}
+	for _, tc := range []struct {
+		name         string
+		here, backup []storedAlert
+		want         string
+	}{
+		{"open on both sides, seen before the backup",
+			[]storedAlert{here}, []storedAlert{with(theirs, 0, "2026-01-03T00:00:00Z")},
+			"1 proof=true resolved=0 2026-01-03T00:00:00Z"},
+		{"open on both sides, seen on both: the time here stands",
+			[]storedAlert{with(here, 0, "2026-01-11T00:00:00Z")}, []storedAlert{with(theirs, 0, "2026-01-03T00:00:00Z")},
+			"1 proof=true resolved=0 2026-01-11T00:00:00Z"},
+		{"resolved in the backup and met again here: not seen, still open",
+			[]storedAlert{here}, []storedAlert{with(theirs, 1, "2026-01-03T00:00:00Z")},
+			"1 proof=true resolved=0\n2 proof=true resolved=1 2026-01-03T00:00:00Z"},
+		{"resolved here after the backup: not opened again from its other side",
+			[]storedAlert{with(here, 1, "2026-01-12T00:00:00Z")}, []storedAlert{theirs},
+			"1 proof=true resolved=1 2026-01-12T00:00:00Z"},
+		{"resolved here, and the backup's was raised after that: open",
+			[]storedAlert{with(here, 1, "2026-01-01T00:00:00Z")}, []storedAlert{theirs},
+			"1 proof=true resolved=1 2026-01-01T00:00:00Z\n2 proof=true resolved=0"},
+		{"resolved on both sides, and open again in the backup: open",
+			[]storedAlert{with(here, 1, "2026-01-12T00:00:00Z")},
+			[]storedAlert{with(here, 1, "2026-01-11T00:00:00Z"), theirs},
+			"1 proof=true resolved=1 2026-01-12T00:00:00Z\n3 proof=true resolved=0"},
+		{"resolved only in the backup, and open again in it: open",
+			[]storedAlert{with(here, 0, "2026-01-12T00:00:00Z")},
+			[]storedAlert{with(here, 1, "2026-01-11T00:00:00Z"), theirs},
+			"1 proof=true resolved=1 2026-01-12T00:00:00Z\n3 proof=true resolved=0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, from := openStore(t)
+			insertAlerts(t, from.db, tc.backup)
+			snap := snapshotOf(t, from)
+			_, into := openStore(t)
+			insertAlerts(t, into.db, tc.here)
+			if err := into.ImportSnapshot(snap); err != nil {
+				t.Fatal(err)
+			}
+			if got := alertsIn(t, into.db); got != tc.want {
+				t.Fatalf("after the restore:\n%s\nwant:\n%s", got, tc.want)
+			}
+		})
+	}
+}

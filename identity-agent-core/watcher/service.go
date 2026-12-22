@@ -25,12 +25,16 @@ type Service struct {
 	// contact, so two checks of rival logs cannot each judge against the same
 	// kept log and leave whichever finished last as the record.
 	l1 sync.Mutex
-	// keeping is held while an alert on two events at one place is looked
-	// for among the alerts kept and, where there is none, written
-	// (keepAlertOnTwoEvents): by a check of a presented log (VerifyKel) and by
-	// whoever was shown the two events by a witness (RecordProvenFork,
-	// RecordProvenRecovery) alike.
+	// keeping is held while an alert is looked for among the alerts kept and,
+	// where there is none, written (keepAlert): by a check of a presented log
+	// (VerifyKel) and by whoever was shown two events by a witness
+	// (RecordProvenFork, RecordProvenRecovery) alike.
 	keeping sync.Mutex
+	// unwritten holds, by identifier, every alert from before its write until
+	// it is stored, so an alert the store refuses is not lost with the write
+	// (an_alert_is_held_until_it_is_written.go). unwrittenMu guards it.
+	unwrittenMu sync.Mutex
+	unwritten   map[string][]*heldAlert
 	// PeerAllowed gates which peers this agent will cross-check with. See
 	// peer_boundary.go.
 	PeerAllowed PeerAllowed
@@ -67,7 +71,7 @@ func NewService(store Store) *Service {
 		L2:    NewL2Client(),
 		L3:    NewL3Client(),
 	}
-	s.L2.TrustedSigners = s.TrustedL2Signers
+	s.L2.TrustedSigners = s.trustedL2Signers
 	return s
 }
 
@@ -80,26 +84,47 @@ var DefaultL2SignerAIDs = []string{}
 // accepted: the shipped ones plus any the owner added, as a JSON list in
 // watcher_config "l2_signer_aids". A stored row never replaces the shipped list.
 func (s *Service) TrustedL2Signers() []string {
-	out := append([]string{}, DefaultL2SignerAIDs...)
-	if s.Store != nil {
-		if raw, _ := s.Store.GetConfig("l2_signer_aids"); raw != "" {
-			var extra []string
-			if json.Unmarshal([]byte(raw), &extra) == nil {
-				out = append(out, extra...)
-			}
-		}
-	}
+	out, _ := s.trustedL2Signers()
 	return out
 }
 
-func (s *Service) DefaultL2URL() string {
+// trustedL2Signers is TrustedL2Signers for a check, which must not go on as if
+// the owner had added nobody when the list could not be read.
+func (s *Service) trustedL2Signers() ([]string, error) {
+	out := append([]string{}, DefaultL2SignerAIDs...)
 	if s.Store == nil {
-		return DefaultL2DigestURL
+		return out, nil
 	}
-	if v, _ := s.Store.GetConfig("default_l2_url"); v != "" {
-		return v
+	raw, err := s.Store.GetConfig("l2_signer_aids")
+	if err != nil {
+		return out, err
 	}
-	return DefaultL2DigestURL
+	var extra []string
+	if raw != "" && json.Unmarshal([]byte(raw), &extra) == nil {
+		out = append(out, extra...)
+	}
+	return out, nil
+}
+
+func (s *Service) DefaultL2URL() string {
+	u, _ := s.defaultL2URL()
+	return u
+}
+
+// defaultL2URL is DefaultL2URL for a check, which must not ask another watcher
+// than the one the owner set when the setting could not be read.
+func (s *Service) defaultL2URL() (string, error) {
+	if s.Store == nil {
+		return DefaultL2DigestURL, nil
+	}
+	v, err := s.Store.GetConfig("default_l2_url")
+	if err != nil {
+		return DefaultL2DigestURL, fmt.Errorf("the default standing watcher could not be read: %w", err)
+	}
+	if v == "" {
+		v = DefaultL2DigestURL
+	}
+	return v, nil
 }
 
 func (s *Service) WatcherHints() []string {
@@ -154,23 +179,11 @@ func firstSeenTime(existing *FirstSeenRecord, now time.Time) time.Time {
 	return now
 }
 
-// detectDuplicity compares digest against stored first-seen at same seq.
-func (s *Service) detectDuplicity(aid string, seq int, digest string) (bool, *FirstSeenRecord, error) {
-	existing, err := s.Store.getFirstSeen(aid, seq)
-	if err != nil {
-		return false, nil, err
-	}
-	if existing == nil {
-		return false, nil, nil
-	}
-	if existing.KelDigest == digest {
-		_ = s.RecordFirstSeen(aid, seq, digest, existing.SourceType, existing.SourceURL)
-		return false, existing, nil
-	}
-	return true, existing, nil
-}
-
 // VerifyKel runs the L1 + L2-standing verification pipeline for a KEL encounter.
+//
+// An error is a check that could not be completed. A store that cannot be read
+// is always one: what it holds may be the very thing that refuses this log, so
+// it is never taken for a store that holds nothing. The caller refuses the log.
 func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelResult, error) {
 	// A log that verifies is placed and digested from the events its signed bytes
 	// are, and from nothing served beside them: fields a signature does not cover
@@ -205,6 +218,18 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 		sourcesQueried: []SourceOutcome{},
 	}
 
+	// A fork proven earlier whose alert the store would not take holds the
+	// identifier from here until it is written, and is written first.
+	if held := s.writeHeldAlerts(ctx, in.AID); held != nil {
+		result.Blocked = true
+		result.Reason = "proof of duplicity was found earlier, and the alert about it could not be stored yet"
+		result.OverallOutcome = "duplicity"
+		s.emit("kel_duplicity_detected", map[string]interface{}{
+			"aid": in.AID, "seq": seq, "reason": result.Reason,
+		})
+		return result, nil
+	}
+
 	var (
 		existing     *FirstSeenRecord
 		firstContact bool
@@ -217,7 +242,10 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 	if err := func() error {
 		s.l1.Lock()
 		defer s.l1.Unlock()
-		existing, _ = s.Store.getFirstSeen(in.AID, seq)
+		var err error
+		if existing, err = s.Store.getFirstSeen(in.AID, seq); err != nil {
+			return fmt.Errorf("what was first seen of this identity could not be read: %w", err)
+		}
 		firstContact = existing == nil
 
 		// A digest is remembered from any log, but only a log that verifies (signed
@@ -232,13 +260,12 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 		case proven:
 			seen, err := s.Store.getSeenLog(in.AID)
 			if err != nil {
-				log.Printf("[watcher] the kept log of %s could not be read: %v", in.AID, err)
+				return fmt.Errorf("the key log kept of this identity could not be read: %w", err)
 			}
 			switch {
-			case err != nil || (seen == nil && existing != nil && existing.Proven && existing.KelDigest != digest):
-				// A sighting from a proven log whose events are not kept (or cannot
-				// be read): a difference cannot be shown, so it is shown, not
-				// refused on.
+			case seen == nil && existing != nil && existing.Proven && existing.KelDigest != digest:
+				// A sighting from a proven log whose events are not kept: a
+				// difference cannot be proven, so it is shown, not refused on.
 				l1Outcome = "unproven_mismatch"
 			case seen == nil:
 				l1Outcome, keep = "first_seen", in.Signed
@@ -280,7 +307,9 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 			}
 		case existing.KelDigest == digest:
 			l1Outcome = "match"
-			_ = s.recordFirstSeen(in.AID, seq, digest, in.SourceType, in.SourceURL, false)
+			if err := s.recordFirstSeen(in.AID, seq, digest, in.SourceType, in.SourceURL, false); err != nil {
+				return err
+			}
 		default:
 			// Shown, never refused on: this log proves nothing.
 			l1Outcome = "unproven_mismatch"
@@ -296,7 +325,16 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 	// answer the rest of this pipeline (open alerts, escalation) is built on.
 	// A watcher whose digest differs is then asked for its log and judged on
 	// it: what it can prove is acted on, what it cannot is shown.
-	answers := s.askStanding(ctx, in.AID, seq, digest)
+	answers, err := s.askStanding(ctx, in.AID, seq, digest)
+	if err != nil && l1Fork == nil {
+		return nil, err
+	}
+	if err != nil {
+		// The kept log has proven a fork already, which no watcher can take
+		// back: the check goes on to keep that proof, and refuses on it.
+		log.Printf("[watcher] no standing watcher was asked about %s: %v", in.AID, err)
+		answers = []standingAnswer{{w: StandingWatcher{URL: s.DefaultL2URL()}, outcome: "unavailable"}}
+	}
 	for i := range answers {
 		s.judge(ctx, in, &answers[i])
 		result.sourcesQueried = append(result.sourcesQueried, SourceOutcome{
@@ -374,7 +412,9 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 		blockReason = "proof of duplicity: " + fork.proof.Reason
 		l2URL, l2Resp = fork.w.URL, fork.resp
 		evidence = fork.proof.Evidence.json()
-	} else if held := s.forkedByOpenAlert(ctx, in, answers, seq); held != nil {
+	} else if held, err := s.forkedByOpenAlert(ctx, in, answers, seq); err != nil {
+		return nil, err
+	} else if held != nil {
 		// Not only the first time: the first sighting is recorded before this
 		// verdict, so a second try finds this agent's own record agreeing and
 		// would pass a log the standing watcher disagrees with. And not only the
@@ -420,17 +460,16 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 		for _, an := range answers {
 			switch {
 			case an.outcome == "faulty":
-				s.flagWatcher(in.AID, seq, digest, an, an.proof.Reason, an.proof.Code, an.proof.WrongIdentity)
+				s.flagWatcher(ctx, in.AID, seq, digest, an, an.proof.Reason, an.proof.Code, an.proof.WrongIdentity)
 				result.FlaggedWatchers = append(result.FlaggedWatchers, an.w.URL)
 			case an.proof != nil && an.proof.AlsoFaulty != "":
-				s.flagWatcher(in.AID, seq, digest, an, an.proof.AlsoFaulty, an.proof.AlsoCode, an.proof.AlsoWrongIdentity)
+				s.flagWatcher(ctx, in.AID, seq, digest, an, an.proof.AlsoFaulty, an.proof.AlsoCode, an.proof.AlsoWrongIdentity)
 				result.FlaggedWatchers = append(result.FlaggedWatchers, an.w.URL)
 			}
 		}
 	}
 
 	if shouldBlock {
-		flagFaulty()
 		// Blocked by an alert that is already open: that alert is the record,
 		// and no second one is added for the same history.
 		alert := heldAlert
@@ -438,13 +477,14 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 			var err error
 			if _, alert, err = s.recordDuplicityContext(ctx, in.AID, seq, digest, l2URL, existing, l2Resp, evidence); err != nil {
 				// This check is refused all the same: a store fault must not
-				// let a proven fork through. With no alert kept, nothing holds
-				// the identifier at its next check (ADR-075 Amendment 1,
-				// limit a), and that is said.
-				log.Printf("[watcher] could not keep the duplicity alert for %s at %d: %v", in.AID, seq, err)
+				// let a proven fork through. The alert is held until it can be
+				// written, and holds the identifier meanwhile.
+				log.Printf("[watcher] the duplicity alert for %s at %d could not be stored yet, and is held until it is: %v", in.AID, seq, err)
 				alert = nil
 			}
 		}
+		// After the alert that holds the identifier, which must not wait for these.
+		flagFaulty()
 		result.Blocked = true
 		result.OK = false
 		result.Reason = blockReason
@@ -494,55 +534,10 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 		"aid": in.AID, "sequence_num": seq, "sources": result.sourcesQueried,
 		"overall_outcome": result.OverallOutcome,
 	})
-	s.pruneAID(in.AID, seq)
+	if err := s.pruneAID(in.AID, seq); err != nil {
+		log.Printf("[watcher] what was first seen of %s could not be trimmed: %v", in.AID, err)
+	}
 	return result, nil
-}
-
-// openAlertFor says whether an alert about this exact log (aid, seq, digest)
-// is still open.
-// Only duplicity alerts count: an escalation never blocks.
-func (s *Service) openAlertFor(aid string, seq int, digest string) bool {
-	return s.openAlert(aid, seq, digest) != nil
-}
-
-func (s *Service) openAlert(aid string, seq int, digest string) *DuplicityAlert {
-	alerts, err := s.Store.listDuplicityAlerts(aid)
-	if err != nil {
-		return nil
-	}
-	for _, a := range alerts {
-		if a.SequenceNum == seq && a.OurDigest == digest && !a.Resolved && isDuplicity(a) {
-			a := a
-			return &a
-		}
-	}
-	return nil
-}
-
-// openAlertForFork returns the open alert for this presented log. When more
-// than one is open, the one whose rival digest matches is preferred, so a
-// read-back returns the alert holding this fork's evidence. An alert with
-// another rival digest is still the same presented log, so it keeps a retry
-// from adding a second one when the rival cannot be named again.
-func (s *Service) openAlertForFork(aid string, seq int, ourDigest, theirDigest string) *DuplicityAlert {
-	alerts, err := s.Store.listDuplicityAlerts(aid)
-	if err != nil {
-		return nil
-	}
-	var fallback *DuplicityAlert
-	for _, a := range alerts {
-		if a.SequenceNum != seq || a.OurDigest != ourDigest || a.Resolved || !isDuplicity(a) {
-			continue
-		}
-		a := a
-		if a.TheirDigest == theirDigest {
-			return &a
-		}
-		if fallback == nil {
-			fallback = &a
-		}
-	}
-	return fallback
 }
 
 func isDuplicity(a DuplicityAlert) bool { return a.Kind == "" || a.Kind == AlertKindDuplicity }
@@ -558,31 +553,34 @@ func isDuplicity(a DuplicityAlert) bool { return a.Kind == "" || a.Kind == Alert
 // and may not be able to compute the alerted digest, so only a positive answer
 // from the standing watcher lets it through. An unreachable watcher cannot be
 // used to wait the block out.
-func (s *Service) forkedByOpenAlert(ctx context.Context, in VerifyKelInput, answers []standingAnswer, seq int) *DuplicityAlert {
+//
+// An alert still waiting to be written counts as open: another check may have
+// proven the fork while this one was under way.
+func (s *Service) forkedByOpenAlert(ctx context.Context, in VerifyKelInput, answers []standingAnswer, seq int) (*DuplicityAlert, error) {
+	// The ones waiting are read first: an alert leaves them only once it is
+	// stored, so read in this order none is missed between the two.
+	open := s.heldDuplicity(in.AID)
 	alerts, err := s.Store.listDuplicityAlerts(in.AID)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("the alerts about this identity could not be read: %w", err)
 	}
-	var open []DuplicityAlert
 	for _, a := range alerts {
 		if !a.Resolved && isDuplicity(a) {
 			open = append(open, a)
 		}
 	}
 	if len(open) == 0 {
-		return nil
+		return nil, nil
 	}
 	// The default watcher must positively match. Any other standing watcher
 	// that disagrees also keeps the log blocked, but one that is silent or
 	// unreachable does not: it was never required to answer.
 	if answers[0].outcome != "match" {
-		a := open[0]
-		return &a
+		return &open[0], nil
 	}
 	for _, an := range answers[1:] {
 		if an.outcome == "mismatch" || an.outcome == "fork" {
-			a := open[0]
-			return &a
+			return &open[0], nil
 		}
 	}
 	for _, a := range open {
@@ -595,15 +593,18 @@ func (s *Service) forkedByOpenAlert(ctx context.Context, in VerifyKelInput, answ
 		}
 		for i, an := range answers {
 			resp, _, err := s.L2.QueryDigest(ctx, an.w.URL, in.AID, a.SequenceNum)
+			if errors.Is(err, errTrustUnread) {
+				return nil, err
+			}
 			agrees := err == nil && resp != nil && resp.Digest != nil && *resp.Digest == d
 			disagrees := err == nil && resp != nil && resp.Digest != nil && *resp.Digest != d
 			if (i == 0 && !agrees) || (i > 0 && disagrees) {
 				a := a
-				return &a
+				return &a, nil
 			}
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 func (s *Service) recordDuplicity(aid string, seq int, ourDigest, sourceURL string, existing *FirstSeenRecord, l2 *DigestResponse, evidence string) (int64, *DuplicityAlert, error) {
@@ -618,104 +619,14 @@ func (s *Service) recordDuplicityContext(ctx context.Context, aid string, seq in
 	if l2 != nil && l2.Digest != nil && *l2.Digest != ourDigest {
 		their = *l2.Digest
 	}
-	alert, _, err := s.keepAlertOnTwoEvents(ctx, AlertKindDuplicity, aid, seq, ourDigest, their, sourceURL, evidence)
+	alert, _, err := s.keepAlert(ctx, DuplicityAlert{
+		AID: aid, SequenceNum: seq, Kind: AlertKindDuplicity, OurDigest: ourDigest, TheirDigest: their,
+		SourceURL: sourceURL, DetectedAt: s.now().UTC(), Evidence: evidence,
+	}, alertWriteBudget, nil)
 	if err != nil {
 		return 0, nil, err
 	}
 	return alert.ID, alert, nil
-}
-
-// keepAlertOnTwoEvents is the one way an alert on two events at one place of
-// a key log is kept: a duplicity, whoever proved it (a check of a presented
-// log, or a witness that handed over the second event), and a recovery
-// rotation a witness holds. One caller at a time looks for the alert already
-// kept and writes one where there is none, so however many are shown the same
-// pair at once, by whichever route, one alert is kept, and exactly one of them
-// is told it is new. It returns the alert that stands for the pair, as stored,
-// and whether this call wrote it.
-//
-// An open duplicity alert stands for its fork until it is resolved
-// (openAlertForFork). A recovery alert stands for its rotation for good,
-// resolved or not: the person was told once, and is not told again.
-func (s *Service) keepAlertOnTwoEvents(ctx context.Context, kind, aid string, seq int, ourDigest, their, sourceURL, evidence string) (*DuplicityAlert, bool, error) {
-	s.keeping.Lock()
-	defer s.keeping.Unlock()
-	kept := func() *DuplicityAlert {
-		if kind == AlertKindRecovery {
-			return s.recoveryAlert(aid, seq, ourDigest, their)
-		}
-		return s.openAlertForFork(aid, seq, ourDigest, their)
-	}
-	// The write can lose to another writer of this one store. This check is
-	// refused either way, but the open alert is what holds the identifier at
-	// its next check, so the alert must not be lost with the write. Every
-	// attempt first reads whether an alert about this pair is already kept; a
-	// write that loses the race is found by the next attempt's read.
-	//
-	// The write is detached from the caller's request: a caller who gives up,
-	// or a client timeout, must not drop the alert. No deadline is put on an
-	// attempt either: the store's own busy timeout bounds it, and a shorter one
-	// here would abandon a write the store was about to take. A refused write
-	// is tried again for alertWriteBudget, counted from the first refusal, so a
-	// store that waits out its busy timeout before refusing still gets a
-	// second attempt.
-	writeCtx := context.WithoutCancel(ctx)
-	var deadline time.Time
-	for attempt := 0; ; attempt++ {
-		if found := kept(); found != nil {
-			return found, false, nil
-		}
-		alert := DuplicityAlert{
-			AID: aid, SequenceNum: seq, Kind: kind,
-			OurDigest: ourDigest, TheirDigest: their,
-			SourceURL: sourceURL, DetectedAt: s.now().UTC(), Evidence: evidence,
-		}
-		id, err := s.insertDuplicityAlert(writeCtx, alert)
-		if err == nil {
-			// The store may have answered with an alert another writer of
-			// the store kept for this pair a moment ago. What is handed back
-			// is the row as stored, not what this caller tried to write, and
-			// it is new only where it is this caller's.
-			if stored, readErr := s.Store.getAlert(id); readErr == nil && stored != nil {
-				return stored, stored.Evidence == evidence, nil
-			}
-			alert.ID = id
-			return &alert, true, nil
-		}
-		if !isBusyOrLocked(err) {
-			return nil, false, err
-		}
-		if deadline.IsZero() {
-			deadline = time.Now().Add(alertWriteBudget)
-		}
-		wait := time.Duration(attempt+1) * alertWriteRetry
-		if wait > alertWriteMaxRetry {
-			wait = alertWriteMaxRetry
-		}
-		if remaining := time.Until(deadline); wait > remaining {
-			wait = remaining
-		}
-		if wait <= 0 {
-			return nil, false, err
-		}
-		time.Sleep(wait)
-	}
-}
-
-// recoveryAlert is the alert kept for a recovery rotation at seq of aid's log,
-// named by the two digests, resolved or not.
-func (s *Service) recoveryAlert(aid string, seq int, ourDigest, theirDigest string) *DuplicityAlert {
-	alerts, err := s.Store.listDuplicityAlerts(aid)
-	if err != nil {
-		return nil
-	}
-	for _, a := range alerts {
-		if a.Kind == AlertKindRecovery && a.SequenceNum == seq && a.OurDigest == ourDigest && a.TheirDigest == theirDigest {
-			a := a
-			return &a
-		}
-	}
-	return nil
 }
 
 // Disclosable returns this watcher's first-seen record for aid at seq, or nil
@@ -877,12 +788,19 @@ func (s *Service) RecordCheck(res *VerifyKelResult) error {
 	// A duplicity verdict stands while its alert is open: a later check that
 	// found nothing new must not show "confirmed" beside an alert nobody closed.
 	if c.Verdict != VerdictDuplicity {
-		if prev, err := s.Store.getContactCheck(res.AID); err == nil && prev != nil && prev.Verdict == VerdictDuplicity {
-			if alerts, err := s.Store.listDuplicityAlerts(res.AID); err == nil {
-				for _, a := range alerts {
-					if !a.Resolved && isDuplicity(a) {
-						return nil
-					}
+		// Where that cannot be read, the check kept before stays.
+		prev, err := s.Store.getContactCheck(res.AID)
+		if err != nil {
+			return err
+		}
+		if prev != nil && prev.Verdict == VerdictDuplicity {
+			alerts, err := s.Store.listDuplicityAlerts(res.AID)
+			if err != nil {
+				return err
+			}
+			for _, a := range alerts {
+				if !a.Resolved && isDuplicity(a) {
+					return nil
 				}
 			}
 		}
@@ -1027,24 +945,25 @@ func (s *Service) escalate(aid string, seq int) {
 // flagWatcher raises an alert about a standing watcher whose answer did not hold
 // up: the alert is about the watcher (its URL), not the contact, and holds
 // nothing up. One alert is kept per watcher and sequence number however often
-// the same answer is met.
-func (s *Service) flagWatcher(aid string, seq int, digest string, an standingAnswer, why, code string, wrongIdentity bool) {
+// the same answer is met, and at most maxOpenAlerts per watcher and identity.
+//
+// Its write is tried once and not again while the check waits, because nothing
+// depends on it: one the store refuses is held and written later.
+func (s *Service) flagWatcher(ctx context.Context, aid string, seq int, digest string, an standingAnswer, why, code string, wrongIdentity bool) {
 	their := ""
 	if an.resp != nil && an.resp.Digest != nil {
 		their = *an.resp.Digest
 	}
-	alerts, _ := s.Store.listDuplicityAlerts(aid)
-	for _, a := range alerts {
-		if a.Kind == AlertKindWatcher && !a.Resolved && a.SourceURL == an.w.URL && a.SequenceNum == seq && a.TheirDigest == their {
-			return
-		}
-	}
-	_, _ = s.Store.InsertDuplicityAlert(DuplicityAlert{
+	_, _, err := s.keepAlert(ctx, DuplicityAlert{
 		AID: aid, SequenceNum: seq, OurDigest: digest, TheirDigest: their,
 		SourceURL: an.w.URL, DetectedAt: s.now().UTC(), Kind: AlertKindWatcher,
 		Evidence: Evidence{Kind: "watcher", SequenceNum: seq, Watcher: an.w.URL, Why: why, WhyCode: code, WrongIdentity: wrongIdentity}.json(),
+	}, 0, func() {
+		s.emit("kel_watcher_flagged", map[string]interface{}{"aid": aid, "seq": seq, "watcher": an.w.URL, "why": why, "why_code": code})
 	})
-	s.emit("kel_watcher_flagged", map[string]interface{}{"aid": aid, "seq": seq, "watcher": an.w.URL, "why": why, "why_code": code})
+	if err != nil {
+		log.Printf("[watcher] the alert about the watcher %s could not be stored yet, and is held until it is: %v", an.w.URL, err)
+	}
 }
 
 // AnchorAlertToKEL anchors a duplicity alert SAID to the verifier KEL (D12 default-on).

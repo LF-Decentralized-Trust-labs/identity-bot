@@ -3,6 +3,7 @@ package watcher
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/LF-Decentralized-Trust-labs/identity-bot/identity-agent-core/witnessproto"
 	"identity-agent-core/drivers"
@@ -39,9 +40,14 @@ var DefaultL2DigestURL = "https://watcher1.grapeid.org/public/kel-digest"
 type L2Client struct {
 	HTTPClient *http.Client
 	// TrustedSigners returns the non-transferable identifiers whose signature
-	// on a digest answer is accepted.
-	TrustedSigners func() []string
+	// on a digest answer is accepted, or why they could not be read.
+	TrustedSigners func() ([]string, error)
 }
+
+// errTrustUnread is an answer that could not be judged because the watchers
+// this agent trusts could not be read. That is a fault here, not an answer
+// nobody trusted signed, and a check that meets it is not completed.
+var errTrustUnread = errors.New("the watchers this agent trusts could not be read")
 
 func NewL2Client() *L2Client {
 	return &L2Client{HTTPClient: witness.GuardedClient(5*time.Second, false)}
@@ -103,7 +109,11 @@ func (c *L2Client) verifyAnswer(r *DigestResponse, aid string, seq int) error {
 	if c.TrustedSigners != nil {
 		// Compared by key, so one watcher is one watcher however it is spelt.
 		want, ok := drivers.WitnessKey(r.SignedBy)
-		for _, t := range c.TrustedSigners() {
+		signers, err := c.TrustedSigners()
+		if err != nil {
+			return fmt.Errorf("%w: %w", errTrustUnread, err)
+		}
+		for _, t := range signers {
 			if k, kok := drivers.WitnessKey(t); ok && kok && k == want {
 				trusted = true
 			}

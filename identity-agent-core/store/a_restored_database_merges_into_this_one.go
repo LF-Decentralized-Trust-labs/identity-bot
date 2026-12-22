@@ -987,6 +987,13 @@ func hasNaturalIdentity(ctx context.Context, conn *sql.Conn, table string) bool 
 // source would turn it into several rows that are resolved separately and
 // reopened independently. An alert about a watcher is about that watcher, so
 // there the address is what tells two of them apart.
+//
+// One fork has one open alert (ForkKeySQL), so a backup's open alert about a
+// fork that is open here too is not added. Nor is one about a fork the owner
+// has since resolved here, where they had seen the alert after the backup's was
+// raised: before one fork had one alert, the backup could hold a second one
+// from the fork's other side. Where the backup itself holds the alert resolved
+// here as resolved, its open one was raised beside or after that, and is added.
 func mergeDuplicityAlerts(ctx context.Context, tx *sql.Tx, shared []string) error {
 	same := `m.aid = r.aid AND m.sequence_num = r.sequence_num
 	          AND m.our_digest = r.our_digest AND m.their_digest = r.their_digest
@@ -1024,7 +1031,14 @@ func mergeDuplicityAlerts(ctx context.Context, tx *sql.Tx, shared []string) erro
 	}
 	cols := strings.Join(kept, ", ")
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
-		`INSERT OR IGNORE INTO main.duplicity_alerts (%s) SELECT %s FROM restored.duplicity_alerts`,
+		`INSERT OR IGNORE INTO main.duplicity_alerts (%s) SELECT %s FROM restored.duplicity_alerts AS o
+		  WHERE NOT (COALESCE(o.kind, 'duplicity') = 'duplicity' AND COALESCE(o.resolved, 0) = 0
+		    AND EXISTS (SELECT 1 FROM main.duplicity_alerts m JOIN main.watcher_alert_ack k ON k.alert_id = m.id
+		                 WHERE m.aid = o.aid AND COALESCE(m.kind, 'duplicity') = 'duplicity' AND COALESCE(m.resolved, 0) <> 0
+		                   AND `+ForkKeySQL("m.")+` = `+ForkKeySQL("o.")+`
+		                   AND k.acknowledged_at >= o.detected_at
+		                   AND NOT EXISTS (SELECT 1 FROM restored.duplicity_alerts r
+		                                    WHERE `+same+` AND COALESCE(r.resolved, 0) <> 0)))`,
 		cols, cols)); err != nil {
 		return fmt.Errorf("restore the duplicity_alerts table: %w", err)
 	}
@@ -1048,6 +1062,11 @@ func sharedColumns(backed, live []string) []string {
 // carryAlertAcknowledgements copies the backup's "owner has seen this" onto the
 // matching alert here, matched on the alert's identity, never on its row number.
 // An alert already acknowledged here keeps its own time.
+//
+// Where a fork is open on both sides, the backup's alert was not added beside
+// the one here, whenever each was raised, so what the owner had seen of it is
+// carried to the one that stands. A resolved alert's is not: the open one is
+// about the fork met again, which the owner may not have seen.
 func carryAlertAcknowledgements(ctx context.Context, tx *sql.Tx, matchKind bool) error {
 	var n int
 	if err := tx.QueryRowContext(ctx,
@@ -1068,10 +1087,14 @@ func carryAlertAcknowledgements(ctx context.Context, tx *sql.Tx, matchKind bool)
 		SELECT m.id, k.acknowledged_at
 		  FROM restored.watcher_alert_ack k
 		  JOIN restored.duplicity_alerts r ON r.id = k.alert_id
-		  JOIN main.duplicity_alerts m
-		    ON m.aid = r.aid AND m.sequence_num = r.sequence_num
-		   AND m.our_digest = r.our_digest AND m.their_digest = r.their_digest
-		   AND m.detected_at = r.detected_at`+sameKind); err != nil {
+		  JOIN main.duplicity_alerts m ON m.aid = r.aid
+		 WHERE (m.sequence_num = r.sequence_num
+		        AND m.our_digest = r.our_digest AND m.their_digest = r.their_digest
+		        AND m.detected_at = r.detected_at`+sameKind+`)
+		    OR (COALESCE(m.kind, 'duplicity') = 'duplicity' AND COALESCE(r.kind, 'duplicity') = 'duplicity'
+		        AND COALESCE(m.resolved, 0) = 0 AND COALESCE(r.resolved, 0) = 0
+		        AND `+ForkKeySQL("m.")+` = `+ForkKeySQL("r.")+`)
+		 ORDER BY k.acknowledged_at`); err != nil {
 		return fmt.Errorf("restore alert acknowledgements: %w", err)
 	}
 	return nil
