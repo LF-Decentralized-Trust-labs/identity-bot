@@ -391,7 +391,7 @@ func (s *CoreServer) checkOwnerControlAnswer(asked agentmessage.PersonStatement,
 	if err := agentmessage.CheckFingerprint(st.FingerprintVersion, salt, words, st.Fingerprint, false); err != nil {
 		return no(fmt.Errorf("the statement is for other words: %w", err))
 	}
-	if used, err := s.rememberPersonStatement(in.Signature, time.Now().UTC()); err != nil {
+	if used, err := s.rememberPersonStatement(st, in.Signature, time.Now().UTC()); err != nil {
 		return no(err)
 	} else if used {
 		return no(errors.New("this statement was already used"))

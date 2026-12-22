@@ -23,16 +23,31 @@ import (
 //  3. authenticatorData[0:32] = SHA-256(appID), so it is the owner's app
 //  4. authenticatorData[33:37] is the key's signature counter, big-endian
 //
-// The counter is returned and not judged here: the caller decides what a
-// repeat means. The core's statements are one-use and expire in minutes, which
-// is what stops a replayed assertion today. A caller whose proof has no nonce
-// or single-use ask of its own must persist the last counter per key and refuse
-// one that does not rise; server's
-// TestEveryPlaceAnAppleAssertionIsCheckedIsOneThatIsFreshOnItsOwn fails when
-// such a caller appears.
+// An assertion is read strictly. It is a map of exactly those two entries, in
+// either order, in the shortest CBOR encoding with nothing after it, the
+// authenticator data is exactly 37 bytes, and the signature is DER. Anything
+// else is refused.
+//
+// The signature's s value is not held to one form. A Secure Enclave emits s in
+// either half of the range (measured: iacrypto/a_machine_signs.go), so refusing
+// the high half would refuse a real device's assertion. A signature and its twin
+// with the other s are therefore both the key's. That is safe only because
+// nothing that decides whether an assertion was seen before goes by the
+// signature: it goes by the counter and by what was signed.
+//
+// The counter is returned and not judged here, because judging it needs the
+// last counter kept for the key. Apple's rule is that each assertion's counter
+// is greater than the last one accepted for that key, and the caller holds it
+// to that unless its proof is over a challenge of its own that it spends once.
+// server's TestEveryPlaceAnAppleAssertionIsCheckedIsOneThatIsFreshOnItsOwn
+// fails when a caller appears that has decided neither.
 //
 // NOT PROVEN AGAINST A REAL DEVICE. The vector in apple_app_assertion_test.go
 // is made by the same steps with a software key; no iPhone produced it.
+
+// appleAssertionAuthDataLen is all an assertion's authenticator data holds: the
+// SHA-256 of the program's identifier, one byte of flags and the four-byte counter.
+const appleAssertionAuthDataLen = 32 + 1 + 4
 
 // VerifyAppleAssertion checks that assertion is an App Attest assertion, by the
 // key pub, for the app appID, over clientDataHash. It returns the counter.
@@ -45,16 +60,16 @@ func VerifyAppleAssertion(assertion, clientDataHash []byte, pub *ecdsa.PublicKey
 		return 0, notAttested("the assertion is not valid CBOR: %v", err)
 	}
 	m, ok := top.(cborMap)
-	if !ok {
-		return 0, notAttested("the assertion is not a map")
+	if !ok || len(m) != 2 {
+		return 0, notAttested("the assertion is not a map of a signature and authenticator data alone")
 	}
 	sig, ok := m.text("signature").([]byte)
 	if !ok || len(sig) == 0 {
 		return 0, notAttested("the assertion has no signature")
 	}
 	authData, ok := m.text("authenticatorData").([]byte)
-	if !ok || len(authData) < 37 {
-		return 0, notAttested("the assertion's authenticator data is missing or too short")
+	if !ok || len(authData) != appleAssertionAuthDataLen {
+		return 0, notAttested("the assertion's authenticator data is missing or is not 37 bytes")
 	}
 	rp := sha256.Sum256([]byte(appID))
 	if !bytes.Equal(authData[:32], rp[:]) {

@@ -83,8 +83,8 @@ export const personVerkey = (jwk: { x: string; y: string }): string => matterFix
 
 const N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
 
-/** A signature in the form the core accepts for a P-256 key: the low-s form (WebCrypto gives either, and a request is
- *  remembered by its signature, so the core takes one), as a CESR `0I` signature. `raw` is r then s, 32 bytes each. */
+/** A signature in the form the core accepts for a P-256 key: the low-s form (WebCrypto gives either, and the core
+ *  takes one), as a CESR `0I` signature. `raw` is r then s, 32 bytes each. */
 export function lowSSignature(raw: Uint8Array): string {
   if (raw.length !== 64) throw new Error("a P-256 signature is 64 bytes");
   let s = 0n;

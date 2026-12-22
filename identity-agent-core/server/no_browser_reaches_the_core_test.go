@@ -795,15 +795,16 @@ func TestAKeyStopsSpeakingWhenTheAssetNoLongerStandsBehindThePerson(t *testing.T
 func TestAUsedStatementStaysUsedAcrossARestart(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Now().UTC()
+	st := agentmessage.PersonStatement{Agent: "Eagent", Conversation: "c1", MessageID: "m1", Nonce: "n1", Time: now.Format(time.RFC3339)}
 	first := &CoreServer{DataDir: dir}
-	if used, err := first.rememberPersonStatement("sig-1", now); used || err != nil {
+	if used, err := first.rememberPersonStatement(st, "sig-1", now); used || err != nil {
 		t.Fatalf("first use: %v %v", used, err)
 	}
 	restarted := &CoreServer{DataDir: dir}
-	if used, err := restarted.rememberPersonStatement("sig-1", now.Add(time.Minute)); !used || err != nil {
+	if used, err := restarted.rememberPersonStatement(st, "sig-1", now.Add(time.Minute)); !used || err != nil {
 		t.Fatalf("a used statement was usable again after a restart: %v %v", used, err)
 	}
-	if used, _ := restarted.rememberPersonStatement("sig-1", now.Add(statementsUsedFor+time.Second)); used {
+	if used, _ := restarted.rememberPersonStatement(st, "sig-1", now.Add(statementsUsedFor+time.Second)); used {
 		t.Fatal("a statement was remembered after it could no longer be fresh")
 	}
 }

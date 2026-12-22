@@ -383,6 +383,10 @@ func TestAWrongKeyIsRefusedAndAStatementIsUsedOnce(t *testing.T) {
 	if r, _ := w.org.OwnerControlAskResultFor(second.Session, second.Collector); !strings.Contains(r.LastRefusal, "already used") {
 		t.Fatalf("the refusal does not say the statement was used: %+v", r)
 	}
+	// It was recorded by what the owner signed, not by the signature's text.
+	if used, err := w.org.rememberPersonStatement(p.Statement, "another-signature", time.Now().UTC()); !used || err != nil {
+		t.Fatalf("the statement is not known by what was signed: %v %v", used, err)
+	}
 }
 
 // An Ask the Identity Agent made, re-signed by whoever serves it from the same

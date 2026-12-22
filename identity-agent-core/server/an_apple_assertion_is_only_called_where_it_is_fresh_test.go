@@ -18,20 +18,22 @@ import (
 //     assertion is over a statement carrying the core's own challenge, and the
 //     ask that issued it is spent, single use, before anything is checked.
 //   - keysSpeakingAt.VerifyAssertion (a_browsers_key_speaks_for_the_person_who_signed_in.go):
-//     the assertion is over a person's statement that is held to a 5 minute
-//     window (trail.CheckFresh) and remembered as used (rememberPersonStatement).
+//     the key's counter must rise with each assertion accepted
+//     (anAppleKeysCounterRises), and the statement is held to a 5 minute
+//     window (trail.CheckFresh) and remembered as used by what was signed
+//     (rememberPersonStatement).
 //
 // A NEW place that checks an assertion with no nonce or single-use ask of its
-// own must also persist the last counter per key and refuse one that does not
-// rise. This test fails when such a place appears, so that decision is made on
-// purpose and not by omission.
+// own must also hold the key's counter to the last one kept and refuse one
+// that does not rise. This test fails when such a place appears, so that
+// decision is made on purpose and not by omission.
 func TestEveryPlaceAnAppleAssertionIsCheckedIsOneThatIsFreshOnItsOwn(t *testing.T) {
 	// file, from identity-agent-core -> why a call there needs no counter.
 	// Adding to this list is the review: say what makes the proof fresh, or add
 	// the counter check instead.
 	fresh := map[string]string{
 		"server/an_installed_apps_attestation_is_fresh.go":             "the proof is over the core's own challenge and the ask is spent first",
-		"server/a_browsers_key_speaks_for_the_person_who_signed_in.go": "the statement is held to the skew and is used once",
+		"server/a_browsers_key_speaks_for_the_person_who_signed_in.go": "the key's counter must rise, and the statement is held to the skew and is used once",
 		"server/an_installed_apps_key_is_proved_in_hardware.go":        "binds the verifier variable only; the calls are listed above",
 	}
 	// The walk covers identity-agent-core and the modules nested in it. A module
