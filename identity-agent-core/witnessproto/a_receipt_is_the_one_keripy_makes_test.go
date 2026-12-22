@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -152,12 +154,21 @@ func TestTheEarlierReceiptFormIsStillRead(t *testing.T) {
 	}
 }
 
-// Writes our receipts of keripy's own inception, for interop/verify_witness_receipts_with_keripy.py
-// to give to keripy. Skipped unless OUR_RECEIPTS_OUT names the file.
-func TestWriteOurReceiptsForKeripyToJudge(t *testing.T) {
-	out := os.Getenv("OUR_RECEIPTS_OUT")
-	if out == "" {
-		t.Skip("set OUR_RECEIPTS_OUT to write the cases keripy judges")
+// keripy itself stores our receipts of its own inception, and refuses each with
+// one character changed (interop/verify_witness_receipts_with_keripy.py). The
+// interpreter is KERIPY_PYTHON where it is set, else python3. Skipped where it
+// has no keri 1.3.6, unless IA_REQUIRE_INDEPENDENT_CHECK=1.
+func TestKeripyAcceptsOurReceipts(t *testing.T) {
+	py := os.Getenv("KERIPY_PYTHON")
+	if py == "" {
+		py = "python3"
+	}
+	version, err := exec.Command(py, "-I", "-c", "import importlib.metadata as m, keri.core.eventing; print(m.version('keri'))").Output()
+	if err != nil || strings.TrimSpace(string(version)) != "1.3.6" {
+		if os.Getenv("IA_REQUIRE_INDEPENDENT_CHECK") == "1" {
+			t.Fatal(py + " has no keri 1.3.6, and IA_REQUIRE_INDEPENDENT_CHECK=1 requires the independent check to run")
+		}
+		t.Skip(py + " has no keri 1.3.6")
 	}
 	v, raw := loadVector(t)
 	var raw0 struct {
@@ -182,8 +193,12 @@ func TestWriteOurReceiptsForKeripyToJudge(t *testing.T) {
 		"event_message_b64": raw0.EventMessageB64, "controller": v.Controller,
 		"event_said": v.EventSAID, "receipts": msgs,
 	})
-	if err := os.WriteFile(out, cases, 0o600); err != nil {
+	path := filepath.Join(t.TempDir(), "receipts.json")
+	if err := os.WriteFile(path, cases, 0o600); err != nil {
 		t.Fatal(err)
+	}
+	if out, err := exec.Command(py, "-I", "../interop/verify_witness_receipts_with_keripy.py", path).CombinedOutput(); err != nil {
+		t.Fatalf("keripy judges our receipts otherwise:\n%s", out)
 	}
 }
 

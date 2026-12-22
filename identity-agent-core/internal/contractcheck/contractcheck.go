@@ -244,3 +244,43 @@ func IndependentlyWith(t Tester, script, vectors string, modules ...string) {
 		t.Fatalf("the independent check disagrees:\n%s", out)
 	}
 }
+
+// keripyVersion is the keri release the checks against keripy are written for.
+const keripyVersion = "1.3.6"
+
+// KeripyPython is an interpreter that imports keri 1.3.6, or "" and why not:
+// KERIPY_PYTHON where it is set (a virtual environment, interop/README.md), else python3.
+func KeripyPython() (string, string) {
+	py := os.Getenv("KERIPY_PYTHON")
+	if py == "" {
+		var err error
+		if py, err = exec.LookPath("python3"); err != nil {
+			return "", "python3 is not installed"
+		}
+	}
+	out, err := exec.Command(py, "-I", "-c", "import importlib.metadata as m, keri.core.eventing; print(m.version('keri'))").Output()
+	if err != nil {
+		return "", py + " cannot import keri: make a virtual environment with keri " + keripyVersion +
+			" (interop/README.md) and set KERIPY_PYTHON to its python"
+	}
+	if got := strings.TrimSpace(string(out)); got != keripyVersion {
+		return "", py + " has keri " + got + ", and the judge is written against keri " + keripyVersion +
+			": set KERIPY_PYTHON to an interpreter that has it"
+	}
+	return py, ""
+}
+
+// KeripyAgrees runs an independent check that needs keripy, the Python script
+// at script, over a vector file; see Unavailable for where keripy is not
+// installed.
+func KeripyAgrees(t Tester, script, vectors string) {
+	t.Helper()
+	py, why := KeripyPython()
+	if py == "" {
+		Unavailable(t, why)
+		return
+	}
+	if out, err := exec.Command(py, "-I", script, vectors).CombinedOutput(); err != nil {
+		t.Fatalf("keripy disagrees:\n%s", out)
+	}
+}
