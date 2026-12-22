@@ -1606,9 +1606,9 @@ ceremony's rotation is made it records them:
 A ceremony that ends without its rotation changes nothing, and the keys given for it are dropped.
 Whether the rotation was made is read from the key log: a machine that stops once it is there, and
 before anything else is recorded, finishes at its next start, or before the next ceremony begins,
-and that ceremony cannot be abandoned. A replacement of a machine does the same for each owner who
-takes part; a restore does not, since the archive carries the keys. No answer the machine gives
-about a ceremony carries them.
+and that ceremony cannot be abandoned. A ceremony that would leave more than 40 owners is refused.
+A replacement of a machine does the same for each owner who takes part; a restore does not, since
+the archive carries the keys. No answer the machine gives about a ceremony carries them.
 
 The keys are changed in the backup configuration under one lock with every other change to it, so
 a setting written at the same moment does not put back the owners before.
@@ -1658,14 +1658,14 @@ copy turns a day old.
 
 ### Limits
 
-| Limit | Kind | Does it stop this change doing its job? | Fix |
-|---|---|---|---|
-| Archives and copies made before an owner was removed still open for them, and so does one that was already being made. | Accepted by design. | No: everything made after is sealed to the owners there are. | None: a file that has left cannot be recalled (Amendment 13). |
-| A removed owner who holds an earlier copy of the machine's disk can open that copy, and with its volume key the disk as it is now. | Not built yet. | Partly, for a volume whose disk a removed owner can reach. | Encrypt the volume again under a new volume key when an owner is removed. |
-| An owner whose key the machine was never given cannot open its backups until they take part in an ownership ceremony other than a restore's: one brought in before this amendment, or carried forward in a replacement. | Not built yet. | Partly, for those owners, until that ceremony. | Their device gives the key, signed as that owner, with no ceremony. |
-| Where no owner who stays has a key on the machine, it goes on sealing to the keys it has, a removed owner's among them, and logs it. | Not built yet. | Partly, in that case. | As the limit above. |
-| A recovery slot that could not be replaced is tried again only at the next start, and only the log says so. | Not built yet. | No: the slot is replaced at the next start. | Try again at an interval, and say in status that it is owed. |
-| An owner can give the owner bytes of another who has not given theirs yet, and that other is then refused in this ceremony. The refusal names who gave them. | Accepted by design. | No: the ceremony is abandoned and begun again without that owner's acceptance first. | None: only an owner's own device can tell whose bytes they are. |
+| Limit | Kind | Does it stop this change doing its job? | Fix | Task |
+|---|---|---|---|---|
+| Archives and copies made before an owner was removed still open for them, and so does one that was already being made. | Accepted by design | No: everything made after is sealed to the owners there are. | None: a file that has left cannot be recalled. | none needed |
+| Replacing the volume's recovery slot does not change the volume key, so an earlier copy of the disk is not made unreadable for an owner since removed. | Not built yet | Partly, where a removed owner can reach the disk. | Encrypt the volume again under a new key when an owner is removed. | tracked |
+| An owner whose key the machine was never given cannot open its backups until they take part in an ownership ceremony other than a restore's. | Not built yet | Partly, for owners brought in before this change or carried forward in a replacement. | Their device gives the key, signed as that owner, with no ceremony. | tracked |
+| Where no owner who stays has a key on the machine, it goes on sealing to the keys it has, a removed owner's among them. | Not built yet | Partly, in that case. | As the limit above. | tracked |
+| A recovery slot that could not be replaced is tried again only at the next start. | Not built yet | No: it is replaced then. | Try again at an interval, and say so in status. | tracked |
+| Where two owners give the same owner bytes in one ceremony, the second is refused, whoever they belong to. | Accepted by design | No: the refusal names who gave them, and the ceremony is begun again. | None: only an owner's own device can tell whose they are. | none needed |
 
 ### Consequences
 

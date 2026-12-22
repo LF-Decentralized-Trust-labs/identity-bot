@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"identity-agent-core/backup"
+	"identity-agent-core/store"
 	"identity-agent-core/volume"
 )
 
@@ -314,6 +315,81 @@ func TestAMachineStoppedOnceItsOwnersChangedFollowsThemLater(t *testing.T) {
 			comesBack(t, o)
 			sealsTo(t, o.m.CoreServer, founders, theirs)
 		})
+	}
+}
+
+// aStoreThatCannotReadEvents is a store whose key events cannot be read.
+type aStoreThatCannotReadEvents struct{ store.Store }
+
+func (aStoreThatCannotReadEvents) GetEvents(string) ([]store.EventRecord, error) {
+	return nil, errors.New("the disk does not answer")
+}
+
+// While whether the owners changed cannot be told, the ceremony is not
+// abandoned, which would drop the keys given for it.
+func TestACeremonyIsNotAbandonedWhileWhetherItIsMadeCannotBeTold(t *testing.T) {
+	o := aFoundedOrganisation(t)
+	founders, theirs := theMachineStoppedWhileCBecameAnOwner(t, o)
+	abandon := func() int {
+		w := httptest.NewRecorder()
+		o.m.handleAbandonCeremony(w, httptest.NewRequest(http.MethodDelete, "/owners/ceremony", nil))
+		return w.Code
+	}
+	works := o.m.DataStore
+	o.m.DataStore = aStoreThatCannotReadEvents{works}
+	code := abandon()
+	o.m.DataStore = works
+	if c := o.ceremony(t); code != http.StatusServiceUnavailable || c.Status != ceremonySigning || len(c.backupKeys) != 1 {
+		t.Fatalf("answered %d, and the ceremony is %s with %d keys", code, c.Status, len(c.backupKeys))
+	}
+	if code := abandon(); code != http.StatusConflict {
+		t.Fatalf("a made ceremony was abandoned: %d", code)
+	}
+	sealsTo(t, o.m.CoreServer, founders, theirs)
+}
+
+// A replacing machine that stopped once the identity was recorded seals the
+// owner who asked when it finishes.
+func TestAReplacingMachineThatStoppedSealsTheOwnerWhoAsked(t *testing.T) {
+	o := aTwoOfThreeOrganisation(t)
+	w, _ := o.replacedByTwoOfThree(t)
+	sealed, err := w.m.sealedOwnerAuthority()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(w.m.DataDir, ownerAuthorityFile)); err != nil {
+		t.Fatal(err)
+	}
+	c := w.ceremony(t)
+	c.Status, c.PendingSAID, c.backupsFollowed = ceremonySigning, c.RotationSAID, false
+	if err := w.m.saveCeremony(c); err != nil {
+		t.Fatal(err)
+	}
+	w.m.finishGivingTheBackupsToTheOwners()
+	again, err := w.m.sealedOwnerAuthority()
+	if err != nil || again.AID != sealed.AID || again.PublicKey != sealed.PublicKey || w.ceremony(t).Status != ceremonyApplied {
+		t.Fatalf("sealed %+v (%v), want %+v", again, err, sealed)
+	}
+}
+
+// An ownership change that would leave more owners than can open the volume is
+// not begun.
+func TestMoreOwnersThanCanOpenTheVolumeAreNotBroughtIn(t *testing.T) {
+	o := aFoundedOrganisation(t)
+	names := make([]string, volume.MostOwnerKeys)
+	for i := range names {
+		names[i] = "Owner " + string(rune('A'+i))
+	}
+	ask := func(names []string) int {
+		b, _ := json.Marshal(map[string]any{"invite": names, "threshold": 1})
+		code, _, _ := o.start(t, string(b))
+		return code
+	}
+	if code := ask(names); code != http.StatusConflict {
+		t.Fatalf("%d owners were invited beside one: %d", len(names), code)
+	}
+	if code := ask(names[1:]); code != http.StatusOK {
+		t.Fatalf("%d owners were refused beside one: %d", len(names)-1, code)
 	}
 }
 

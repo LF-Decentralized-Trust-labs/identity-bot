@@ -216,6 +216,10 @@ func (s *CoreServer) handleBackupGetConfig(w http.ResponseWriter, r *http.Reques
 	jsonreply.Write(w, http.StatusOK, cfg)
 }
 
+// errThePutIsAnswered is that a configuration sent was refused and the refusal
+// written, so nothing is changed.
+var errThePutIsAnswered = errors.New("the configuration sent was refused")
+
 func (s *CoreServer) handleBackupPutConfig(w http.ResponseWriter, r *http.Request) {
 	// Decoded ONTO what is stored, not into a blank config.
 	//
@@ -235,134 +239,133 @@ func (s *CoreServer) handleBackupPutConfig(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "Invalid config", rerr.Error())
 		return
 	}
-	r.Body = io.NopCloser(bytes.NewReader(body))
+	enabled := false
+	// Read, checked and written with no other writer in between, so nothing
+	// written meanwhile is undone: the owners' keys, who must help open a
+	// backup, a destination's result.
+	err := s.backupService().ChangeConfig(func(cfg *backup.Config) error {
+		// What only the machine records of itself is never taken from a
+		// request: when an owner's device opened one of its backups, which
+		// status calls "verified by an owner", and which owners its encrypted
+		// volume's recovery slot was made for.
+		openedByAnOwnerWas, volumeSealedToWas := cfg.OpenedByAnOwnerAt, cfg.VolumeSealedTo
+		// CLONED, not aliased. A slice header copy shares its backing array, and
+		// json.Unmarshal decodes into that same array whenever the incoming list
+		// fits the existing capacity — so "before" became the new value too, and
+		// the comparison below was a slice against itself. The guard passed for
+		// every agent that already had a recipient, which is every paired agent.
+		before := slices.Clone(cfg.SealToPublicKeysB64)
+		// The owner bytes beside each key go with it: they are written into every
+		// archive header and into the sealed volume's recovery token, and are set
+		// with the keys when a machine is paired, or from a checked archive on
+		// restore.
+		ownerBytesBefore := slices.Clone(cfg.SealToOwnerBytesB64)
+		// Encoded, not kept, for the same reason: decoding writes into the slices
+		// the stored value already has.
+		wayInBefore, _ := json.Marshal(theWayIn(*cfg))
 
-	cfg, lerr := s.backupService().LoadConfig()
-	if lerr != nil {
-		writeError(w, http.StatusInternalServerError, "Load config failed", lerr.Error())
-		return
-	}
-	// CLONED, not aliased. A slice header copy shares its backing array, and
-	// json.Unmarshal decodes into that same array whenever the incoming list
-	// fits the existing capacity — so "before" became the new value too, and
-	// the comparison below was a slice against itself. The guard passed for
-	// every agent that already had a recipient, which is every paired agent.
-	before := slices.Clone(cfg.SealToPublicKeysB64)
-	// The owner bytes beside each key go with it: they are written into every
-	// archive header and into the sealed volume's recovery token, and are set
-	// with the keys when a machine is paired, or from a checked archive on
-	// restore.
-	ownerBytesBefore := slices.Clone(cfg.SealToOwnerBytesB64)
-	// Encoded, not kept, for the same reason: decoding writes into the slices
-	// the stored value already has.
-	wayInBefore, _ := json.Marshal(theWayIn(cfg))
+		// The same aliasing problem, one field deeper.
+		//
+		// Go decodes a JSON array onto an existing slice POSITIONALLY, reusing
+		// each element in place, so a field the client omits keeps whatever the
+		// destination at that INDEX had. Send a shorter or reordered list — which
+		// is what removing a destination does — and the answer belonging to one
+		// destination silently attaches to another.
+		//
+		// That is tolerable for a label. It is not tolerable for Elsewhere, which
+		// is the owner's own statement that a destination is not in the same
+		// building, and which decides whether the agent says a fire would take
+		// everything. So the answers are taken from what was stored, by ID, after
+		// the decode.
+		elsewhereWas := map[string]bool{}
+		for _, d := range cfg.Destinations {
+			elsewhereWas[d.ID] = d.Elsewhere
+		}
 
-	// The same aliasing problem, one field deeper.
-	//
-	// Go decodes a JSON array onto an existing slice POSITIONALLY, reusing
-	// each element in place, so a field the client omits keeps whatever the
-	// destination at that INDEX had. Send a shorter or reordered list — which
-	// is what removing a destination does — and the answer belonging to one
-	// destination silently attaches to another.
-	//
-	// That is tolerable for a label. It is not tolerable for Elsewhere, which
-	// is the owner's own statement that a destination is not in the same
-	// building, and which decides whether the agent says a fire would take
-	// everything. So the answers are taken from what was stored, by ID, after
-	// the decode.
-	elsewhereWas := map[string]bool{}
-	for _, d := range cfg.Destinations {
-		elsewhereWas[d.ID] = d.Elsewhere
-	}
+		if err := json.NewDecoder(bytes.NewReader(body)).Decode(cfg); err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid config", err.Error())
+			return errThePutIsAnswered
+		}
 
-	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid config", err.Error())
-		return
-	}
-
-	// Put each destination's own answer back, by identity rather than by
-	// position. A client that genuinely means to change one sends it, and this
-	// keeps the sent value; a client that omits it keeps what that destination
-	// had rather than inheriting a neighbour's.
-	var sent struct {
-		Destinations []struct {
-			ID        string `json:"id"`
-			Elsewhere *bool  `json:"elsewhere"`
-		} `json:"destinations"`
-	}
-	saidElsewhere := map[string]bool{}
-	if len(body) > 0 {
-		if err := json.Unmarshal(body, &sent); err == nil {
-			for _, d := range sent.Destinations {
-				if d.Elsewhere != nil {
-					saidElsewhere[d.ID] = *d.Elsewhere
+		// Put each destination's own answer back, by identity rather than by
+		// position. A client that genuinely means to change one sends it, and this
+		// keeps the sent value; a client that omits it keeps what that destination
+		// had rather than inheriting a neighbour's.
+		var sent struct {
+			Destinations []struct {
+				ID        string `json:"id"`
+				Elsewhere *bool  `json:"elsewhere"`
+			} `json:"destinations"`
+		}
+		saidElsewhere := map[string]bool{}
+		if len(body) > 0 {
+			if err := json.Unmarshal(body, &sent); err == nil {
+				for _, d := range sent.Destinations {
+					if d.Elsewhere != nil {
+						saidElsewhere[d.ID] = *d.Elsewhere
+					}
 				}
 			}
 		}
-	}
-	for i := range cfg.Destinations {
-		id := cfg.Destinations[i].ID
-		if answer, ok := saidElsewhere[id]; ok {
-			cfg.Destinations[i].Elsewhere = answer
-			continue
+		for i := range cfg.Destinations {
+			id := cfg.Destinations[i].ID
+			if answer, ok := saidElsewhere[id]; ok {
+				cfg.Destinations[i].Elsewhere = answer
+				continue
+			}
+			cfg.Destinations[i].Elsewhere = elsewhereWas[id]
 		}
-		cfg.Destinations[i].Elsewhere = elsewhereWas[id]
-	}
 
-	// Recipients are not settable here.
-	//
-	// A seal recipient is a standing key to every archive this agent writes
-	// from now on, openable by that recipient alone and by nobody else's
-	// inspection: the archive deliberately carries no recipient names, so a
-	// planted slot looks exactly like a legitimate one. There is already a path
-	// that does this properly — it validates each key and runs only after the
-	// claimant has proved control of the identity.
-	if !slices.Equal(cfg.SealToPublicKeysB64, before) ||
-		!slices.Equal(cfg.SealToOwnerBytesB64, ownerBytesBefore) {
-		writeError(w, http.StatusConflict, "Recipients are not set here",
-			"who can open this identity's archives is decided when a machine is paired, "+
-				"not by writing configuration")
+		// Recipients are not settable here.
+		//
+		// A seal recipient is a standing key to every archive this agent writes
+		// from now on, openable by that recipient alone and by nobody else's
+		// inspection: the archive deliberately carries no recipient names, so a
+		// planted slot looks exactly like a legitimate one. There is already a path
+		// that does this properly — it validates each key and runs only after the
+		// claimant has proved control of the identity.
+		if !slices.Equal(cfg.SealToPublicKeysB64, before) ||
+			!slices.Equal(cfg.SealToOwnerBytesB64, ownerBytesBefore) {
+			writeError(w, http.StatusConflict, "Recipients are not set here",
+				"who can open this identity's archives is decided when a machine is paired, "+
+					"not by writing configuration")
+			return errThePutIsAnswered
+		}
+
+		// Who must help open a backup is the owner's to decide, as it is on
+		// PUT /api/recovery/who-holds-this, which is closed to a controller. A
+		// controller that could write it here would go around that: it could make
+		// every archive, the owner's copy included, need shares from holders it
+		// chose.
+		//
+		// What a controller may still change here cannot open anything or decide
+		// who can: whether and when backups run, which tiers they carry, where
+		// they go (ADR-050 has a controller manage destinations; on a machine with
+		// owners, what reaches a destination is sealed to the owners alone), the
+		// redundancy warning it has read, and what this machine offers to hold
+		// for others, which PUT /api/backup/offer already opens to it. Switching
+		// enabled off stops scheduled backups; status shows it.
+		if _, isController := TheControllerThatAsked(r); isController {
+			if wayInAfter, _ := json.Marshal(theWayIn(*cfg)); !bytes.Equal(wayInAfter, wayInBefore) {
+				writeError(w, http.StatusConflict, "Who must help open a backup is not set here",
+					"who holds a share of this identity's recovery is the owner's decision, made "+
+						"from the device holding the key")
+				return errThePutIsAnswered
+			}
+		}
+
+		cfg.OpenedByAnOwnerAt, cfg.VolumeSealedTo = openedByAnOwnerWas, volumeSealedToWas
+		enabled = cfg.Enabled
+		return nil
+	})
+	if errors.Is(err, errThePutIsAnswered) {
 		return
 	}
-
-	// Who must help open a backup is the owner's to decide, as it is on
-	// PUT /api/recovery/who-holds-this, which is closed to a controller. A
-	// controller that could write it here would go around that: it could make
-	// every archive, the owner's copy included, need shares from holders it
-	// chose.
-	//
-	// What a controller may still change here cannot open anything or decide
-	// who can: whether and when backups run, which tiers they carry, where
-	// they go (ADR-050 has a controller manage destinations; on a machine with
-	// owners, what reaches a destination is sealed to the owners alone), the
-	// redundancy warning it has read, and what this machine offers to hold
-	// for others, which PUT /api/backup/offer already opens to it. Switching
-	// enabled off stops scheduled backups; status shows it.
-	if _, isController := TheControllerThatAsked(r); isController {
-		if wayInAfter, _ := json.Marshal(theWayIn(cfg)); !bytes.Equal(wayInAfter, wayInBefore) {
-			writeError(w, http.StatusConflict, "Who must help open a backup is not set here",
-				"who holds a share of this identity's recovery is the owner's decision, made "+
-					"from the device holding the key")
-			return
-		}
-	}
-
-	if err := s.backupService().ChangeConfig(func(now *backup.Config) error {
-		// What only the machine records is never taken from a request, and is
-		// kept as it is at this moment: the owners may have changed since the
-		// configuration was read above. It is who the backups are sealed to;
-		// which owners the encrypted volume's recovery slot was made for; and
-		// when an owner's device opened a backup, which status calls "verified
-		// by an owner".
-		cfg.SealToPublicKeysB64, cfg.SealToOwnerBytesB64 = now.SealToPublicKeysB64, now.SealToOwnerBytesB64
-		cfg.VolumeSealedTo, cfg.OpenedByAnOwnerAt = now.VolumeSealedTo, now.OpenedByAnOwnerAt
-		*now = cfg
-		return nil
-	}); err != nil {
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Save config failed", err.Error())
 		return
 	}
-	if cfg.Enabled {
+	if enabled {
 		s.backupService().Scheduler.StartDaily()
 	}
 	jsonreply.Write(w, http.StatusOK, map[string]bool{"success": true})

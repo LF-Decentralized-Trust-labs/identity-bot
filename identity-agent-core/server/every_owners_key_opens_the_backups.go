@@ -310,6 +310,8 @@ func (s *CoreServer) finishGivingTheBackupsToTheOwners() {
 	ceremonyMu.Lock()
 	defer ceremonyMu.Unlock()
 	if c, err := s.loadCeremony(); err == nil && c != nil {
-		s.finishWhatACeremonyLeft(c)
+		if err := s.finishWhatACeremonyLeft(c); err != nil {
+			log.Printf("[ceremony] WARNING: what the last ownership ceremony left is not finished: %v", err)
+		}
 	}
 }

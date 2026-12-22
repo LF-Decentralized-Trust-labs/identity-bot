@@ -694,25 +694,41 @@ func (s *CoreServer) theCeremonyIsMade(c *OwnerCeremony, said string) error {
 
 // finishWhatACeremonyLeft records what c's rotation changed where the machine
 // stopped, or could not write, after the rotation was in its key log. Callers
-// hold ceremonyMu. A restore's ceremony is the restore's to finish.
-func (s *CoreServer) finishWhatACeremonyLeft(c *OwnerCeremony) {
+// hold ceremonyMu. A restore's ceremony is the restore's to finish. An error
+// is that whether c is made could not be told, or its being made not recorded.
+func (s *CoreServer) finishWhatACeremonyLeft(c *OwnerCeremony) error {
 	if c.Restore != nil {
-		return
+		return nil
 	}
 	if c.Status == ceremonySigning && c.PendingSAID != "" {
 		made, err := s.theLogHolds(c.PendingSAID)
 		if err != nil {
-			log.Printf("[ceremony] whether the rotation waiting is already made could not be read: %v", err)
-			return
+			return fmt.Errorf("whether the owners' rotation is already made could not be read: %w", err)
 		}
 		if made {
-			if err := s.theCeremonyIsMade(c, c.PendingSAID); err != nil {
-				log.Printf("[ceremony] the owners' rotation is made, and the record of it could not be kept: %v", err)
+			if err := s.theClaimerIsSealed(c); err != nil {
+				return err
 			}
-			return
+			if err := s.theCeremonyIsMade(c, c.PendingSAID); err != nil {
+				return fmt.Errorf("the owners' rotation is made, and the record of it could not be kept: %w", err)
+			}
+			return nil
 		}
 	}
 	s.theBackupsFollowTheOwners(c)
+	return nil
+}
+
+// theClaimerIsSealed seals the owner who asked for a replacement as the one
+// this machine answers to, where it stopped before it had.
+func (s *CoreServer) theClaimerIsSealed(c *OwnerCeremony) error {
+	if c.Replacement == nil {
+		return nil
+	}
+	if _, err := s.sealedOwnerAuthority(); !errors.Is(err, errNoOwnerSealed) {
+		return err
+	}
+	return s.SealOwnerAuthority(OwnerAuthority{AID: c.Replacement.Claimer, PublicKey: c.Replacement.ClaimerKey})
 }
 
 // theLogHolds is whether this identity's key log holds the event said.
