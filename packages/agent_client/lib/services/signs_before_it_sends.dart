@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import 'a_whole_request.dart';
+import 'the_core_in_this_app.dart';
 import 'the_core_is_settled.dart';
 import 'the_owner_at_this_computer.dart';
 
@@ -71,6 +72,10 @@ abstract class SignsBeforeItSends extends http.BaseClient {
     } on TimeoutException {
       throw ThisMachineCouldNotSign(
           'this app is still starting up, try again in a moment', url);
+    }
+    // A core inside this app that could not be brought back once may be now.
+    if (!TheCoreIsSettled.worked && !TheCoreIsSettled.isRunningThis) {
+      await TheCoreInThisApp.bringItBackIfAway();
     }
     if (!TheCoreIsSettled.worked) {
       throw ThisMachineCouldNotSign(

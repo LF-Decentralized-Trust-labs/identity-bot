@@ -41,7 +41,8 @@ class TheCoreInThisApp {
 
   /// Records that the core in this app was started on [dataDirectory] and is
   /// at [AgentConfig.coreBaseUrl]. [bringBack] starts it again if it has
-  /// stopped answering, and does nothing if it answers.
+  /// stopped answering, holding [TheCoreIsSettled] while it does, and does
+  /// nothing if it answers.
   static void startedOn(String dataDirectory,
       {required Future<void> Function() bringBack}) {
     _holding = dataDirectory;
@@ -71,10 +72,9 @@ class TheCoreInThisApp {
     // own end.
     if (TheCoreIsSettled.isRunningThis) return send(request);
 
-    // The identity this was asked of. While a switch is under way there is no
-    // telling, and the request is for whichever one is open afterwards, as it
-    // is for a request to an agent elsewhere.
-    final askedOf = TheCoreIsSettled.isSettled ? _holding : null;
+    // The identity this was asked of: the last one whose core was started,
+    // also while that core is being brought back or another is being opened.
+    final askedOf = _holding;
 
     await _untilSettled(request.url);
     _refuseIfMoved(askedOf, request.url);
@@ -89,11 +89,7 @@ class TheCoreInThisApp {
     // Somebody else may be bringing it back already, or switching.
     await _untilSettled(request.url);
     _refuseIfMoved(askedOf, request.url);
-    try {
-      await TheCoreIsSettled.during(_bringBack!);
-    } catch (e) {
-      debugPrint('[core] the core in this app was not brought back: $e');
-    }
+    await bringItBackIfAway();
     await _untilSettled(request.url);
     _refuseIfMoved(askedOf, request.url);
     try {
@@ -101,6 +97,17 @@ class TheCoreInThisApp {
     } catch (e) {
       if (!nobodyWasListening(e)) rethrow;
       throw TheCoreInThisAppDidNotAnswer(request.url);
+    }
+  }
+
+  /// Starts the core in this app again if it has stopped answering. Does
+  /// nothing where no core runs inside the app, and never throws: a request
+  /// that follows finds out for itself.
+  static Future<void> bringItBackIfAway() async {
+    try {
+      await _bringBack?.call().timeout(waitAtMost);
+    } catch (e) {
+      debugPrint('[core] the core in this app was not brought back: $e');
     }
   }
 

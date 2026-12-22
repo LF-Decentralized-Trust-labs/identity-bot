@@ -361,8 +361,28 @@ class IdentityProfiles {
   static Future<void>? _ensuring;
 
   static Future<void> ensureActiveOneRunning() {
-    return _ensuring ??=
-        _ensureActiveOneRunning().whenComplete(() => _ensuring = null);
+    // Requests are held while it runs: one sent meanwhile would be refused,
+    // and would then wait for this same future.
+    return _ensuring ??= TheCoreIsSettled.during(_ensureActiveOneRunning)
+        .whenComplete(() => _ensuring = null);
+  }
+
+  /// Waits for a core that is being brought back. Stopping one in the middle
+  /// of its start stops nothing, and leaves it answering afterwards: for an
+  /// identity just logged out, or in the place of the one being opened.
+  ///
+  /// Whoever calls this has already marked the profile locked or made another
+  /// one active, so one begun later does not start the core being left.
+  static Future<void> _untilNoneIsBeingBroughtBack() async {
+    for (var running = _ensuring; running != null; running = _ensuring) {
+      try {
+        await running.timeout(const Duration(seconds: 60));
+      } on TimeoutException {
+        throw const TheCoreDidNotStop();
+      } catch (_) {
+        // Whoever asked for it hears why. It is over, which is what matters.
+      }
+    }
   }
 
   static Future<void> _ensureActiveOneRunning() async {
@@ -646,6 +666,7 @@ class IdentityProfiles {
   /// [TheCoreDidNotStop] when a stop throws or a core still answers.
   static Future<void> _stopAndVerify() async {
     try {
+      await _untilNoneIsBeingBroughtBack();
       if (!await _stopWhateverIsRunning()) throw const TheCoreDidNotStop();
     } on TheCoreDidNotStop {
       rethrow;

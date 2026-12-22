@@ -55,9 +55,6 @@ class TheCoreIsSettled {
     return false;
   }
 
-  /// Whether nothing is starting or switching at this moment.
-  static bool get isSettled => _open == 0;
-
   static void _begin() {
     if (_open == 0) {
       _settled = Completer<void>();

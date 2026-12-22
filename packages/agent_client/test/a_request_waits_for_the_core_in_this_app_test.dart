@@ -7,6 +7,7 @@ import 'package:agent_client/services/core_service.dart';
 import 'package:agent_client/services/identity_profiles.dart';
 import 'package:agent_client/services/mobile_core_service.dart';
 import 'package:agent_client/services/profile_scope.dart';
+import 'package:agent_client/services/signs_before_it_sends.dart';
 import 'package:agent_client/services/the_core_in_this_app.dart';
 import 'package:agent_client/services/the_core_is_settled.dart';
 import 'package:agent_client/services/the_owner_at_this_computer.dart';
@@ -35,6 +36,7 @@ void main() {
     IdentityProfiles.pointThisAppAtTheOpenProfilesAgent = () async {};
     core = _Core();
     IdentityProfiles.mobileCore = core;
+    IdentityProfiles.coreStopper = core.stopCore;
     await TheCoreIsSettled.during(IdentityProfiles.startTheActiveOne);
     profile = await ProfileScope.activeId();
     core.asked.clear();
@@ -43,6 +45,7 @@ void main() {
   tearDown(() async {
     await core.suspend();
     IdentityProfiles.mobileCore = null;
+    IdentityProfiles.coreStopper = null;
     IdentityProfiles.rootOverride = null;
     IdentityProfiles.onDesktopForTest = null;
     AgentConfig.desktopPort = AgentConfig.defaultDesktopPort;
@@ -167,6 +170,75 @@ void main() {
     expect(await ProfileScope.activeId(), isNot(profile));
   });
 
+  test('nor is one made while its own core was already being brought back',
+      () async {
+    await core.suspend();
+    final mayStart = Completer<void>();
+    core.beforeStart = () {
+      core.beforeStart = null;
+      return mayStart.future;
+    };
+    final back = IdentityProfiles.ensureActiveOneRunning();
+    final refused = expectLater(
+        ProvingThisComputer.shared.post(at('/api/backup/export')),
+        throwsA(isA<TheCoreInThisAppDidNotAnswer>()));
+    final opened = TheCoreIsSettled.during(IdentityProfiles.beginANewOne);
+    mayStart.complete();
+    await back;
+    await opened;
+    await refused;
+    expect(core.asked, isEmpty);
+  });
+
+  test('a core being brought back when its identity is logged out does not '
+      'answer afterwards', () async {
+    await core.suspend();
+    final starting = Completer<void>();
+    final mayStart = Completer<void>();
+    core.beforeStart = () {
+      core.beforeStart = null;
+      starting.complete();
+      return mayStart.future;
+    };
+    final refused = expectLater(
+        ProvingThisComputer.shared.get(at('/api/profile')),
+        throwsA(isA<TheCoreInThisAppDidNotAnswer>()));
+    await starting.future;
+    final out = IdentityProfiles.lockTheOpenOne();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    mayStart.complete();
+    await out;
+    expect(await core.isHealthy(), isFalse);
+    await refused;
+    expect(await core.isHealthy(), isFalse);
+    expect(core.asked, isEmpty);
+  });
+
+  test('asked to run it with nothing holding the requests, it does not wait '
+      'for itself', () async {
+    IdentityProfiles.pointThisAppAtTheOpenProfilesAgent = () async {
+      await ProvingThisComputer.shared.get(at('/api/controller/front-end-for'));
+    };
+    await core.suspend();
+    await IdentityProfiles.ensureActiveOneRunning()
+        .timeout(const Duration(seconds: 10));
+  });
+
+  test('a front end that could not bring its core back tries again before it '
+      'refuses to sign', () async {
+    await core.suspend();
+    core.cannotStart = true;
+    await expectLater(
+        IdentityProfiles.ensureActiveOneRunning(), throwsException);
+    expect(TheCoreIsSettled.worked, isFalse);
+    core.cannotStart = false;
+    final client = _Signs(at('/').origin.replaceFirst('127.0.0.1', 'localhost'));
+    await expectLater(client.get(Uri.parse('${client.signedOrigin}/x')),
+        throwsA(predicate((e) => '$e'.contains('asked to sign'))));
+    expect(core.starts, 2);
+    client.close();
+  });
+
   test('a locked identity is not started by a request', () async {
     await core.suspend();
     await File('${await IdentityProfiles.directoryFor(profile)}'
@@ -224,6 +296,15 @@ void main() {
     expect(await inside, isTrue);
     expect(await after, isFalse);
   });
+}
+
+/// Says that it was asked to sign, and sends nothing.
+class _Signs extends SignsBeforeItSends {
+  _Signs(String origin)
+      : super(signedOrigin: origin, waitAtMost: const Duration(seconds: 5));
+  @override
+  Future<Map<String, String>> headersFor(http.Request request) async =>
+      throw StateError('asked to sign');
 }
 
 /// Stands in for the core linked into a phone app: a real server on a real
