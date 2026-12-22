@@ -27,9 +27,10 @@ import (
 //
 // So a machine's request is admitted only once the key log kept here holds
 // everything the identity's witnesses hold of it. This Identity Agent reads
-// what they hold beyond its own log, as a restore reads it, except that each
-// witness counted must confirm what it states with a tip it signs over a nonce
-// made for the question (readTheWitnessedLogAfresh). Interactions beyond are
+// what they hold beyond its own log, as a restore reads it, except that a
+// witness holding nothing never counts (readTheWitnessedLogForAdmission): each
+// one counted confirms what it states with a tip it signs over a nonce made for
+// the question. Interactions beyond are
 // verified after the log kept here and taken up the way an interaction signed
 // on another device is (adoptBare): appended by the engine at the next place,
 // as published and signed. Taking one up records every credential on record it anchors the
@@ -204,7 +205,7 @@ func (s *CoreServer) takeInWhatTheWitnessesHoldBeyond() error {
 	}
 	read := s.witnessedBeyondFor
 	if read == nil {
-		read = s.witnessedBeyondAfresh
+		read = s.witnessedBeyondForAdmission
 	}
 	beyond, err := read(identity.AID, held)
 	if err != nil {

@@ -251,11 +251,11 @@ func (s *CoreServer) witnessedBeyond(aid string, held []store.EventRecord) ([]ma
 	return got.beyond, nil
 }
 
-// witnessedBeyondAfresh is witnessedBeyond where each witness counted has
-// confirmed what it states with a tip signed over a fresh nonce
-// (readTheWitnessedLogAfresh): what a machine is admitted on.
-func (s *CoreServer) witnessedBeyondAfresh(aid string, held []store.EventRecord) ([]map[string]interface{}, error) {
-	got, err := s.readTheWitnessedLogAfresh(aid, ownLogForVerification(held), witnessThresholdOfHeld(held), len(held))
+// witnessedBeyondForAdmission is witnessedBeyond where a witness holding
+// nothing never counts (readTheWitnessedLogForAdmission): what a machine is
+// admitted on.
+func (s *CoreServer) witnessedBeyondForAdmission(aid string, held []store.EventRecord) ([]map[string]interface{}, error) {
+	got, err := s.readTheWitnessedLogForAdmission(aid, ownLogForVerification(held), witnessThresholdOfHeld(held), len(held))
 	if err != nil || got == nil || got.noWitnesses {
 		return nil, err
 	}
