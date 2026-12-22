@@ -87,7 +87,7 @@ func TestAskerAndAnswererAgreeOnTheAddressEndToEnd(t *testing.T) {
 	}
 	t.Cleanup(func() { ds.Close() })
 	alice := watcher.NewService(watcher.NewSQLiteStore(ds.DB()))
-	alice.L2 = &watcher.L2Client{HTTPClient: http.DefaultClient, TrustedSigners: func() []string { return []string{hostedAID} }}
+	alice.L2 = &watcher.L2Client{HTTPClient: http.DefaultClient, TrustedSigners: func() ([]string, error) { return []string{hostedAID}, nil }}
 	if err := alice.Store.SetConfig("default_l2_url", hostedSrv.URL); err != nil {
 		t.Fatal(err)
 	}

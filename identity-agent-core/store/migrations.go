@@ -1597,6 +1597,75 @@ CREATE TABLE IF NOT EXISTS owner_rotation_signatures (
 -- an establishment event made on this device after it ends the stop.
 ALTER TABLE identity ADD COLUMN rotated_elsewhere TEXT NOT NULL DEFAULT '';
 `},
+	{
+		Version:     74,
+		Description: "One fork has one open alert, whichever of its two logs it was seen from",
+		SQL: `
+-- ADR-075 Amendment 2. An open duplicity alert was kept once per presented log
+-- and rival digest, so a fork met from both of its logs, or from a log one
+-- event longer, had several, and resolving one left the identifier held by the
+-- others. The key is now the fork itself: the place and the two signed events
+-- the evidence names, in one order; or, for an alert whose evidence names no
+-- events, the place and the two digests, in one order.
+--
+-- Open alerts about one fork are collapsed first. The oldest with proof is
+-- kept as it is, or the oldest where none has proof, with the earliest time
+-- the owner acknowledged any of them. An alert that names no events is taken
+-- for the fork of one that does where both were raised on the same two digests
+-- at the same place. A resolved alert is left alone, and so is an open one
+-- beside it: the fork may have been met again after the owner resolved it, and
+-- nothing stored tells the two apart. Alerts about watchers and recovery
+-- alerts are not touched.
+DROP INDEX IF EXISTS idx_duplicity_alerts_open_fork;
+DROP TABLE IF EXISTS temp.open_forks;
+DROP TABLE IF EXISTS temp.kept_forks;
+CREATE TEMP TABLE open_forks AS
+SELECT id, aid, sequence_num, detected_at, evidence_json <> '' AS proven,
+       MIN(our_digest, their_digest) AS one_digest, MAX(our_digest, their_digest) AS other_digest,
+       CASE WHEN CASE WHEN json_valid(evidence_json)
+          THEN COALESCE(json_extract(evidence_json, '$.events[0].said'), '') <> ''
+           AND COALESCE(json_extract(evidence_json, '$.events[1].said'), '') <> ''
+          ELSE 0 END
+     THEN 'events ' || COALESCE(json_extract(evidence_json, '$.sequence_number'), sequence_num) || ' ' ||
+          MIN(json_extract(evidence_json, '$.events[0].said'), json_extract(evidence_json, '$.events[1].said')) || ' ' ||
+          MAX(json_extract(evidence_json, '$.events[0].said'), json_extract(evidence_json, '$.events[1].said'))
+     ELSE 'digests ' || sequence_num || ' ' || MIN(our_digest, their_digest) || ' ' || MAX(our_digest, their_digest)
+     END AS own_key,
+       NULL AS fork_key
+  FROM duplicity_alerts
+ WHERE kind = 'duplicity' AND COALESCE(resolved, 0) = 0;
+UPDATE open_forks SET fork_key = own_key WHERE own_key LIKE 'events %';
+UPDATE open_forks AS bare
+   SET fork_key = COALESCE((SELECT e.own_key FROM open_forks e
+                             WHERE e.own_key LIKE 'events %' AND bare.one_digest <> ''
+                               AND e.aid = bare.aid AND e.sequence_num = bare.sequence_num
+                               AND e.one_digest = bare.one_digest AND e.other_digest = bare.other_digest
+                             ORDER BY e.detected_at, e.id LIMIT 1), own_key)
+ WHERE fork_key IS NULL;
+CREATE TEMP TABLE kept_forks AS
+SELECT id, FIRST_VALUE(id) OVER (PARTITION BY aid, fork_key
+                                 ORDER BY own_key = fork_key DESC, proven DESC, detected_at, id) AS keep
+  FROM open_forks;
+INSERT OR REPLACE INTO watcher_alert_ack (alert_id, acknowledged_at)
+SELECT k.keep, MIN(a.acknowledged_at)
+  FROM watcher_alert_ack a JOIN kept_forks k ON k.id = a.alert_id
+ GROUP BY k.keep;
+DELETE FROM duplicity_alerts WHERE id IN (SELECT id FROM kept_forks WHERE id <> keep);
+DELETE FROM watcher_alert_ack WHERE alert_id IN (SELECT id FROM kept_forks WHERE id <> keep);
+DROP TABLE temp.kept_forks;
+DROP TABLE temp.open_forks;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_duplicity_alerts_open_fork
+    ON duplicity_alerts(aid, (CASE WHEN CASE WHEN json_valid(evidence_json)
+          THEN COALESCE(json_extract(evidence_json, '$.events[0].said'), '') <> ''
+           AND COALESCE(json_extract(evidence_json, '$.events[1].said'), '') <> ''
+          ELSE 0 END
+     THEN 'events ' || COALESCE(json_extract(evidence_json, '$.sequence_number'), sequence_num) || ' ' ||
+          MIN(json_extract(evidence_json, '$.events[0].said'), json_extract(evidence_json, '$.events[1].said')) || ' ' ||
+          MAX(json_extract(evidence_json, '$.events[0].said'), json_extract(evidence_json, '$.events[1].said'))
+     ELSE 'digests ' || sequence_num || ' ' || MIN(our_digest, their_digest) || ' ' || MAX(our_digest, their_digest)
+     END))
+    WHERE kind = 'duplicity' AND COALESCE(resolved, 0) = 0;
+`},
 }
 
 // execMigration runs a migration's SQL. A migration that is one ALTER TABLE ... ADD

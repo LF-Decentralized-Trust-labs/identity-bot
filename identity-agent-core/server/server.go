@@ -4203,7 +4203,8 @@ func (s *CoreServer) handleOobiServe(w http.ResponseWriter, r *http.Request) {
 	// A counterparty receives personal data through a consented exchange
 	// (an introduction the user approved), never by fetching a public OOBI.
 	if s.WatcherService != nil {
-		resp["watchers"] = s.WatcherService.WatcherHints()
+		// Empty where they cannot be read: the rest of the answer still holds.
+		resp["watchers"], _ = s.WatcherService.WatcherHints()
 	} else {
 		resp["watchers"] = []string{}
 	}

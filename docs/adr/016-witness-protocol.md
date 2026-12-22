@@ -308,7 +308,7 @@ identity's log, and whatever this device signed from that place on is part of no
   from) is recorded and reported, and not sent again.
 
 One path writes every alert that rests on two signed events, a fork or a recovery, whichever
-check found it (`watcher.Service.keepAlertOnTwoEvents`): the look for an alert already kept and
+check found it (`watcher.Service.keepAlert`): the look for an alert already kept and
 the write are one step, so two checks that prove the same thing at once keep one alert, and
 only the one whose evidence was kept reports it.
 
