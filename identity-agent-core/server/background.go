@@ -90,6 +90,14 @@ func (s *CoreServer) closeBackground() {
 	b.mu.Unlock()
 }
 
+// backgroundEnded reports whether closeBackground has run: the server is
+// stopping or has stopped.
+func (s *CoreServer) backgroundEnded() bool {
+	s.background.mu.Lock()
+	defer s.background.mu.Unlock()
+	return s.background.ended
+}
+
 // waitForBackground waits up to within for the background work to finish,
 // once closeBackground has refused any more. It reports whether it did.
 func (s *CoreServer) waitForBackground(within time.Duration) bool {

@@ -9,17 +9,19 @@ import (
 )
 
 // The two messaging records, the peers list and the messaging key file, are
-// asked about several times for every private message, some of them before
-// anything about the sender is proven. Both grow with the number of contacts,
-// and decoding one takes most of the time those questions cost. So what they
-// say is remembered until the file changes.
+// asked about several times for every private message, before anything about
+// the sender is proven. One grows with the parties this Identity Agent knows,
+// the other with the identities and AI agents it holds keys for, and decoding
+// one takes most of the time those questions cost. So what they say is
+// remembered until the file changes.
 //
 // Only what is no secret is remembered: the peers list, which holds the other
 // parties' public keys and addresses, and the names the messaging key file
 // files its keys under. The private keys are never kept: whatever needs one
 // reads the file, uses it and lets it go. The peers list still says who this
 // Identity Agent talks to, so it is forgotten when the identity is locked and
-// when the server stops (dropWhatTheWorkCached), and not kept while locked.
+// when the server stops (dropWhatTheWorkCached), and a locked or stopping
+// server keeps nothing (mayRemember).
 
 // messagingRecords is what one server remembers of its messaging records. The
 // zero value is ready to use. Its fields are read and set under didcommMu; the
@@ -85,11 +87,19 @@ func sameRecord(a, b fs.FileInfo) bool {
 	return os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime()) && a.Mode() == b.Mode()
 }
 
+// mayRemember reports whether what a messaging record says may be kept: not by
+// a locked identity, and not by a server that is stopping, whose last requests
+// are still answered after it has forgotten. Callers hold didcommMu, which the
+// forgetting takes too, so nothing kept before the change outlives it.
+func (s *CoreServer) mayRemember() bool {
+	return s.openToDoWork() && !s.backgroundEnded()
+}
+
 // peersNow is the peers list as the file has it. The map may be the remembered
 // one: callers read it and never change it (loadPeers returns one to change).
 // Callers hold didcommMu.
 func (s *CoreServer) peersNow() (map[string]peerRecord, error) {
-	return s.messaging.peers.get(s.didcommPeersPath(), s.openToDoWork(), s.readPeers)
+	return s.messaging.peers.get(s.didcommPeersPath(), s.mayRemember(), s.readPeers)
 }
 
 // loadPeers is the peers list, for a caller that changes it and saves it.
@@ -105,7 +115,7 @@ func (s *CoreServer) loadPeers() (map[string]peerRecord, error) {
 // keySetNames is every name the messaging key file files a keyset under.
 // Callers hold didcommMu, and never change the map.
 func (s *CoreServer) keySetNames() (map[string]bool, error) {
-	return s.messaging.keyNames.get(s.didcommKeysPath(), s.openToDoWork(), func() (map[string]bool, error) {
+	return s.messaging.keyNames.get(s.didcommKeysPath(), s.mayRemember(), func() (map[string]bool, error) {
 		keys, err := s.loadDIDCommKeys()
 		if err != nil {
 			return nil, err

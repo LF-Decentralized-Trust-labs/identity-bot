@@ -202,6 +202,49 @@ func TestAMessagingRecordChangedInAnyOtherWayIsSeen(t *testing.T) {
 	})
 }
 
+// The size counts on its own, and so does who may read the file.
+func TestAMessagingRecordOfAnotherSizeOrModeIsReadAgain(t *testing.T) {
+	s, written := aCoreThatRemembersBothRecords(t)
+	if err := os.Chmod(s.didcommPeersPath(), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	knows(t, s, "EAnn")
+	if now, _ := os.Stat(s.didcommPeersPath()); s.messaging.peers.from.Mode() != now.Mode() {
+		t.Error("a peers list whose permissions changed was not read again")
+	}
+	if err := os.WriteFile(s.didcommKeysPath(), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lastWrittenAt(t, s.didcommKeysPath(), written)
+	if holdsKeysFor(t, s, "EOwn") {
+		t.Error("a key file of another size was not read again")
+	}
+}
+
+// A file replaced while it is being read is not remembered as the new one.
+func TestAMessagingRecordReplacedWhileItIsReadIsNotRemembered(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "record")
+	write := func(what string) {
+		t.Helper()
+		if err := atomicfile.Write(path, []byte(what), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		lastWrittenAt(t, path, anHourAgo())
+	}
+	write("old")
+	var k keptUntilChanged[string]
+	if _, err := k.get(path, true, func() (string, error) {
+		b, err := os.ReadFile(path)
+		write("new")
+		return string(b), err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if k.from != nil {
+		t.Fatal("a copy of a file that changed during the reading is remembered")
+	}
+}
+
 // A file written a moment ago is not remembered: it could be written again
 // within the same tick of the filesystem's clock, and look the same.
 func TestAMessagingRecordWrittenAMomentAgoIsNotRemembered(t *testing.T) {
@@ -328,6 +371,10 @@ func TestALockForgetsTheMessagingRecords(t *testing.T) {
 	remembersBothRecords(t, s, anHourAgo())
 	s.Stop()
 	nothing("after a stop")
+	// A request still being answered while the server stops asks after that.
+	knows(t, s, "EAnn")
+	holdsKeysFor(t, s, "EOwn")
+	nothing("by a stopping server that was asked")
 }
 
 // A restore into a running core replaces both files, and the core answers from
