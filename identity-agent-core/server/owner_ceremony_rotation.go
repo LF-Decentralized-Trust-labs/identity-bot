@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -652,6 +653,16 @@ func (s *CoreServer) handleCeremonySignature(w http.ResponseWriter, r *http.Requ
 		res = last
 	}
 	// The event is in the log, and the ceremony is done.
+	if err := s.theCeremonyIsMade(c, res.SAID); err != nil {
+		writeError(w, http.StatusInternalServerError, "The rotation was made, and the record of it could not be kept", err.Error())
+		return
+	}
+	jsonreply.Write(w, http.StatusCreated, map[string]any{"status": res.Status, "applied": true})
+}
+
+// theCeremonyIsMade records that c's rotation, said, is in the key log, and
+// does what follows from it. Callers hold ceremonyMu.
+func (s *CoreServer) theCeremonyIsMade(c *OwnerCeremony, said string) error {
 	if c.HandOver {
 		// After a hand-over nothing here signs for this identity. The record
 		// already names an owner's key as the current one, so the key is read
@@ -660,20 +671,79 @@ func (s *CoreServer) handleCeremonySignature(w http.ResponseWriter, r *http.Requ
 		// record still names an owner's key, which already refuses every
 		// signature and rotation here; the mark is what holds if that record
 		// is ever put back.
-		s.eventSigners.Delete(ev.Identifier)
-		if err := s.markHandedOver(ev.Identifier); err != nil {
-			writeError(w, http.StatusInternalServerError, "The hand-over was made, and the record of it could not be kept", err.Error())
-			return
+		aid := ownAID(s)
+		s.eventSigners.Delete(aid)
+		if err := s.markHandedOver(aid); err != nil {
+			return err
 		}
 	}
-	c.Status, c.Detail, c.RotationSAID = ceremonyApplied, "", res.SAID
+	c.Status, c.Detail, c.RotationSAID = ceremonyApplied, "", said
 	c.AppliedAt = time.Now().UTC()
 	c.Stage, c.PendingRawB64, c.PendingSAID = "", "", ""
-	if err := s.saveCeremony(c); err != nil {
-		writeError(w, http.StatusInternalServerError, "Could not record the ceremony", err.Error())
-		return
+	if c.Replacement != nil {
+		// The log and the signatures are the identity's now; the ceremony
+		// keeps no second copy of them.
+		c.Replacement.Base, c.Replacement.Sigs = nil, nil
 	}
-	jsonreply.Write(w, http.StatusCreated, map[string]any{"status": res.Status, "applied": true})
+	if err := s.saveCeremony(c); err != nil {
+		return err
+	}
+	s.theBackupsFollowTheOwners(c)
+	return nil
+}
+
+// finishWhatACeremonyLeft records what c's rotation changed where the machine
+// stopped, or could not write, after the rotation was in its key log. Callers
+// hold ceremonyMu. A restore's ceremony is the restore's to finish. An error
+// is that whether c is made could not be told, or its being made not recorded.
+func (s *CoreServer) finishWhatACeremonyLeft(c *OwnerCeremony) error {
+	if c.Restore != nil {
+		return nil
+	}
+	if c.Status == ceremonySigning && c.PendingSAID != "" {
+		made, err := s.theLogHolds(c.PendingSAID)
+		if err != nil {
+			return fmt.Errorf("whether the owners' rotation is already made could not be read: %w", err)
+		}
+		if made {
+			if err := s.theClaimerIsSealed(c); err != nil {
+				return err
+			}
+			if err := s.theCeremonyIsMade(c, c.PendingSAID); err != nil {
+				return fmt.Errorf("the owners' rotation is made, and the record of it could not be kept: %w", err)
+			}
+			return nil
+		}
+	}
+	s.theBackupsFollowTheOwners(c)
+	return nil
+}
+
+// theClaimerIsSealed seals the owner who asked for a replacement as the one
+// this machine answers to, where it stopped before it had.
+func (s *CoreServer) theClaimerIsSealed(c *OwnerCeremony) error {
+	if c.Replacement == nil {
+		return nil
+	}
+	if _, err := s.sealedOwnerAuthority(); !errors.Is(err, errNoOwnerSealed) {
+		return err
+	}
+	return s.SealOwnerAuthority(OwnerAuthority{AID: c.Replacement.Claimer, PublicKey: c.Replacement.ClaimerKey})
+}
+
+// theLogHolds is whether this identity's key log holds the event said.
+func (s *CoreServer) theLogHolds(said string) (bool, error) {
+	aid := ownAID(s)
+	if aid == "" {
+		return false, nil
+	}
+	events, err := s.DataStore.GetEvents(aid)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(events, func(e store.EventRecord) bool {
+		return jsonStringField([]byte(e.EventJSON), "d") == said
+	}), nil
 }
 
 // aSignatureNotTheirs is why a signature handed in through who's invitation

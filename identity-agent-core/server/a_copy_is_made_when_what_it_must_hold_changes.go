@@ -37,6 +37,12 @@ import (
 //     and its copy writes the copy when it starts again;
 //   - and at a slow, steady interval while it runs, which catches what none
 //     of the above did.
+//
+// A copy a day old is written again at the same comparison, though nothing in
+// the marker changed: nobody sits at an organisation's machine to ask for one,
+// and what the marker does not see would otherwise be as old as its last
+// change.
+//
 // It is the Identity Agent that does this,
 // and not each front end at each of its screens, because the change is made
 // here and a front end that forgot one would leave a copy that looks current.
@@ -220,8 +226,8 @@ func (s *CoreServer) compareTheCopyOnThisDeviceAfter(wait time.Duration, somethi
 var errTheIdentityWasLocked = errors.New("the identity was locked before the copy was begun")
 
 // writeACopyIfTheOneHereIsBehind writes a copy on this device when the
-// newest is behind what a copy must hold, or there is none and there is
-// something only a copy brings back. stop is the seed work's: once it closes
+// newest is behind what a copy must hold or a day old, or there is none and
+// there is something only a copy brings back. stop is the seed work's: once it closes
 // no seed is read and no copy is begun. A copy already being written when it
 // closes is finished, as a scheduled backup already running is.
 func (s *CoreServer) writeACopyIfTheOneHereIsBehind(stop <-chan struct{}) {
@@ -243,7 +249,7 @@ func (s *CoreServer) writeACopyIfTheOneHereIsBehind(stop <-chan struct{}) {
 	switch {
 	case err == nil:
 		if wrote {
-			log.Printf("[backup] what a copy must hold changed, so a new copy was written on this device")
+			log.Printf("[backup] the copy on this device was behind or a day old, so a new one was written")
 		}
 	case errors.Is(err, errTheIdentityWasLocked):
 		// The next start compares again.
@@ -261,7 +267,7 @@ func (s *CoreServer) writeACopyIfTheOneHereIsBehind(stop <-chan struct{}) {
 		k.mu.Unlock()
 		// Status goes on saying the copy is behind, which is what a front end
 		// shows; the reason is here. It is tried again without anybody asking.
-		log.Printf("[backup] the copy on this device is behind and a new one could not be written: %v", err)
+		log.Printf("[backup] a new copy is owed on this device and could not be written: %v", err)
 		s.compareTheCopyOnThisDeviceAfter(copyIsTriedAgainAfter.get(), false)
 	}
 }

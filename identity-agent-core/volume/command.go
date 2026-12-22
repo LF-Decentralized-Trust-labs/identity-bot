@@ -34,9 +34,10 @@ package volume
 // would erase a tenant's data volume on exactly the machines this code exists
 // for — a sealed host, as root, with an unformatted volume present.
 var commands = map[string]func([]string) error{
-	"seal-volume":        seal,
-	"add-owner-recovery": addOwnerRecoveryCommand,
-	"grow-volume":        grow,
+	"seal-volume":            seal,
+	"add-owner-recovery":     addOwnerRecoveryCommand,
+	"replace-owner-recovery": replaceOwnerRecoveryCommand,
+	"grow-volume":            grow,
 }
 
 // Command returns the volume subcommand args names, or nil.

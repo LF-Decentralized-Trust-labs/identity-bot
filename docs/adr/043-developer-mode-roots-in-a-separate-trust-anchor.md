@@ -256,8 +256,8 @@ requirements, no flags and no other token or object. Anything else is refused, a
 opened nor formatted. It then unwraps its own keyslot
 from that checked copy, checks the result against the digest, and opens the volume with the resulting
 volume key and the checked copy of the header, so what was checked is what is used. A change to the header,
-such as adding the owners' recovery keyslot, is made to a checked copy in memory, checked again, and only
-then written back to the device. A blank device, one whose whole header region is zero, is formatted with
+such as adding the owners' recovery keyslot, or replacing it when the owners change (ADR-029 Amendment 15),
+is made to a checked copy in memory, checked again, and only then written back to the device. A blank device, one whose whole header region is zero, is formatted with
 this software's parameters and then checked in the same way; a device that is neither blank nor carries a
 header is left as it is. The data directory is accepted only on the mapping the machine opened this way in
 the current boot. The image activates no swap and mounts no partition its host offers, and the volume is

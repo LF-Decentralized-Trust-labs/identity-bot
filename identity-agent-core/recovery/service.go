@@ -1347,35 +1347,35 @@ func (s *Service) restoreWhatBackupsNeed(payload *RestoredPayload, checked *chec
 	if s.BackupService != nil && s.BackupService.ConfigStore != nil {
 		configs = s.BackupService.ConfigStore
 	}
-	cfg, err := configs.LoadConfig()
-	if err != nil {
-		return fmt.Errorf("read who this machine seals its backups to: %w", err)
-	}
-	switch {
-	case keys == nil:
-	case len(cfg.SealToPublicKeysB64) == 0:
-		cfg.SetSealRecipients(keys, ownerBytes)
-	case strings.Join(cfg.SealToPublicKeysB64, ",") != strings.Join(keys, ","):
-		// A restore in place: the keys this machine holds now are newer than
-		// the archive's, which may name an owner since removed. Kept, and said.
-		payload.notes = append(payload.notes, "This Identity Agent already seals its backups to keys "+
-			"that differ from the ones this backup names. It keeps its own; the backup's are not restored.")
-	}
-	// An owner's own key opened this archive, on this machine or on the
-	// owner's device that approved its restore: how a machine with owners
-	// comes to know that an owner has opened one of its backups
-	// (backup.OwnersCheck).
-	if machineSeed && (payload.wordsOpenASealedSlot || payload.openedByAnOwnersDevice) {
-		cfg.OpenedByAnOwnerAt = time.Now().UTC().Format(time.RFC3339)
-	}
-	cfg.Restored = &backup.WhatARestoreLeftOut{
-		At:       time.Now().UTC().Format(time.RFC3339),
-		WasSplit: payload.wasSplit,
-	}
-	if err := configs.SaveConfig(cfg); err != nil {
+	var missing []string
+	if err := configs.ChangeConfig(func(cfg *backup.Config) error {
+		switch {
+		case keys == nil:
+		case len(cfg.SealToPublicKeysB64) == 0:
+			cfg.SetSealRecipients(keys, ownerBytes)
+		case strings.Join(cfg.SealToPublicKeysB64, ",") != strings.Join(keys, ","):
+			// A restore in place: the keys this machine holds now are newer than
+			// the archive's, which may name an owner since removed. Kept, and said.
+			payload.notes = append(payload.notes, "This Identity Agent already seals its backups to keys "+
+				"that differ from the ones this backup names. It keeps its own; the backup's are not restored.")
+		}
+		// An owner's own key opened this archive, on this machine or on the
+		// owner's device that approved its restore: how a machine with owners
+		// comes to know that an owner has opened one of its backups
+		// (backup.OwnersCheck).
+		if machineSeed && (payload.wordsOpenASealedSlot || payload.openedByAnOwnersDevice) {
+			cfg.OpenedByAnOwnerAt = time.Now().UTC().Format(time.RFC3339)
+		}
+		cfg.Restored = &backup.WhatARestoreLeftOut{
+			At:       time.Now().UTC().Format(time.RFC3339),
+			WasSplit: payload.wasSplit,
+		}
+		missing = backup.SetAgainAfterRestore(*cfg)
+		return nil
+	}); err != nil {
 		return fmt.Errorf("record who this machine seals its backups to: %w", err)
 	}
-	if missing := backup.SetAgainAfterRestore(cfg); len(missing) > 0 {
+	if len(missing) > 0 {
 		payload.notes = append(payload.notes, "These belong to the machine the backup was made on and "+
 			"were not restored, so this Identity Agent needs them again: "+strings.Join(missing, "; ")+".")
 	}
