@@ -227,7 +227,7 @@ func TestAStrangerStillCannotMakeUsGenerateKeysForAnythingElse(t *testing.T) {
 }
 
 // serverWithIdentity is an agent that knows who it is, which newAuthTestServer
-// does not build — it exists to test the authorisation gate and needs no store.
+// does not build: it exists to test the authorisation gate.
 func serverWithIdentity(t *testing.T, aid string) *CoreServer {
 	t.Helper()
 	dir := t.TempDir()

@@ -30,7 +30,7 @@ import (
 //
 // So this walks the real router and sends every owner-class route a request
 // signed by an authorised controller at the default score. The bodies are
-// empty and the services absent, so most handlers stop at their first
+// empty, so most handlers stop at their first
 // validation step — which is after an ownership check, so a handler that still
 // has one is caught.
 //
@@ -59,7 +59,7 @@ func TestHandlersDoNotRecloseWhatTheGateOpenedToAController(t *testing.T) {
 		defer cancel()
 		req := asThatMachine(t, aid, method, path, "", seed, "", time.Time{}).WithContext(ctx)
 		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
+		noPanicIn(t, router).ServeHTTP(w, req)
 
 		var body struct {
 			Error  string `json:"error"`

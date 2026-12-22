@@ -12,13 +12,16 @@ import (
 	"identity-agent-core/authprovider"
 	"identity-agent-core/devicekind"
 	"identity-agent-core/drivers"
+	"identity-agent-core/endpoint"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/coretypes"
 	"identity-agent-core/keriengine"
 	"identity-agent-core/login"
 	"identity-agent-core/permission"
+	"identity-agent-core/provider"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
+	"identity-agent-core/tunnel"
 	"identity-agent-core/vault"
 	"io"
 	"net/http"
@@ -306,9 +309,23 @@ func grantWorld(t coretypes.TB) (*CoreServer, *asset.Asset) {
 	return foundedWith(t, s, nil, 0)
 }
 
+// newAuthTestServer is a core with no identity, and with the store, engine,
+// endpoint service and tunnel manager that New and Start always set up before
+// a request can arrive, so a handler a test reaches does not find one missing.
 func newAuthTestServer(t coretypes.TB) *CoreServer {
 	t.Helper()
-	return &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: t.TempDir()}
+	dir := t.TempDir()
+	ds, err := store.NewSQLiteStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	s := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds, EventHub: NewEventHub(),
+		EndpointService: endpoint.New(ds, 0), TunnelManager: tunnel.NewManager(tunnel.Config{}, 0),
+		Providers: provider.Load(dir), AppCtx: ctx, cancel: cancel, KeriDriver: keriengine.New()}
+	endsItsBackgroundWork(t, s)
+	return s
 }
 
 // remote builds a request that did not originate on this machine — the shape a
