@@ -183,15 +183,17 @@ func (s *Service) insertDuplicityAlert(ctx context.Context, alert DuplicityAlert
 // alert, or nil where alert has to be written.
 //
 // An open duplicity alert stands for its fork, whichever of its logs is
-// presented, until it is resolved, one with proof before one without. One about
-// the same presented log against another rival stands for it too, so a retry
-// that cannot name the rival again adds none, unless it has no proof and this
-// one does. Where the identity has as many as are kept, the first stands for
-// every further one, and pastBound says that is why. A recovery alert stands for its rotation for good,
-// resolved or not: the person was told once, and is not told again.
+// presented, until it is resolved, one with proof before one without. Where
+// alert names no rival, any one about the same presented log stands for it, so
+// a retry that cannot name the rival again adds none. Where the identity has as
+// many as are kept, the first stands for every further one, and pastBound says
+// that is why. A recovery alert stands for its rotation for good, resolved or
+// not: the person was told once, and is not told again.
 func standsFor(alert DuplicityAlert, stored []DuplicityAlert) (found *DuplicityAlert, pastBound bool) {
 	var bare, sameLog, first *DuplicityAlert
 	open := 0
+	_, rival, _ := forkedEvents(alert)
+	namesNoRival := rival == "" && alert.TheirDigest == ""
 	for i := range stored {
 		a := &stored[i]
 		switch {
@@ -217,7 +219,7 @@ func standsFor(alert DuplicityAlert, stored []DuplicityAlert) (found *DuplicityA
 				}
 				bare = a
 			}
-			if sameLog == nil && (a.Evidence != "" || alert.Evidence == "") && a.SequenceNum == alert.SequenceNum && a.OurDigest == alert.OurDigest {
+			if namesNoRival && sameLog == nil && a.SequenceNum == alert.SequenceNum && a.OurDigest == alert.OurDigest {
 				sameLog = a
 			}
 			if a.Evidence != "" {

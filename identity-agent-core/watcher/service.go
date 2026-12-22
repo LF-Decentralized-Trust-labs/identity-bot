@@ -95,15 +95,19 @@ func (s *Service) trustedL2Signers() ([]string, error) {
 	if s.Store == nil {
 		return out, nil
 	}
-	raw, err := s.Store.GetConfig("l2_signer_aids")
-	if err != nil {
-		return out, err
+	extra, err := s.OwnerTrustedL2Signers()
+	return append(out, extra...), err
+}
+
+// readList reads a list kept in the settings into out, which is left alone
+// where none is kept. One that does not parse is an error, like one that cannot
+// be read: what it says is not known.
+func (s *Service) readList(key string, out any) error {
+	raw, err := s.Store.GetConfig(key)
+	if err != nil || raw == "" {
+		return err
 	}
-	var extra []string
-	if raw != "" && json.Unmarshal([]byte(raw), &extra) == nil {
-		out = append(out, extra...)
-	}
-	return out, nil
+	return json.Unmarshal([]byte(raw), out)
 }
 
 func (s *Service) DefaultL2URL() string {
@@ -127,17 +131,17 @@ func (s *Service) defaultL2URL() (string, error) {
 	return v, nil
 }
 
-func (s *Service) WatcherHints() []string {
+// WatcherHints is the watchers the owner names to others, never nil. On an
+// error it is empty, and that is not what the owner set.
+func (s *Service) WatcherHints() ([]string, error) {
 	if s.Store == nil {
-		return nil
-	}
-	raw, _ := s.Store.GetConfig("watcher_hints")
-	if raw == "" {
-		return []string{}
+		return []string{}, nil
 	}
 	var hints []string
-	_ = json.Unmarshal([]byte(raw), &hints)
-	return hints
+	if err := s.readList("watcher_hints", &hints); err != nil || hints == nil {
+		return []string{}, err
+	}
+	return hints, nil
 }
 
 func (s *Service) SetWatcherHints(urls []string) error {
@@ -791,13 +795,14 @@ func (s *Service) SetTrustedL2Signers(aids []string) error {
 	return s.Store.SetConfig("l2_signer_aids", string(b))
 }
 
-// OwnerTrustedL2Signers is only the watchers the owner added.
-func (s *Service) OwnerTrustedL2Signers() []string {
-	out := []string{}
-	if raw, _ := s.Store.GetConfig("l2_signer_aids"); raw != "" {
-		_ = json.Unmarshal([]byte(raw), &out)
+// OwnerTrustedL2Signers is only the watchers the owner added, never nil. On an
+// error it is empty, and that is not what the owner set.
+func (s *Service) OwnerTrustedL2Signers() ([]string, error) {
+	var added []string
+	if err := s.readList("l2_signer_aids", &added); err != nil || added == nil {
+		return []string{}, err
 	}
-	return out
+	return added, nil
 }
 
 // RecordCheck keeps the newest check of the identity a result is about.
@@ -815,6 +820,9 @@ func (s *Service) RecordCheck(res *VerifyKelResult) error {
 			return err
 		}
 		if prev != nil && prev.Verdict == VerdictDuplicity {
+			if len(s.heldDuplicity(res.AID)) > 0 {
+				return nil
+			}
 			alerts, err := s.Store.listDuplicityAlerts(res.AID)
 			if err != nil {
 				return err

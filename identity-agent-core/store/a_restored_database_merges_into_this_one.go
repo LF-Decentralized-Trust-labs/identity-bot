@@ -1051,7 +1051,7 @@ func mergeDuplicityAlerts(ctx context.Context, tx *sql.Tx, shared []string) erro
 // dropUnprovenBesideProven leaves one open alert where one side of a restore
 // held a fork with proof and the other without, both raised on the same two
 // digests at the same place: the one with proof, with the earlier time the
-// owner acknowledged either. ForkKeySQL cannot match the two, since only one
+// owner acknowledged either, by the rule of carryAlertAcknowledgements. ForkKeySQL cannot match the two, since only one
 // names its events. Migration 74 does the same for a store that is upgraded.
 func dropUnprovenBesideProven(ctx context.Context, tx *sql.Tx) error {
 	const pairs = `
@@ -1065,6 +1065,11 @@ func dropUnprovenBesideProven(ctx context.Context, tx *sql.Tx) error {
 	for _, stmt := range []string{
 		`INSERT INTO main.watcher_alert_ack (alert_id, acknowledged_at)
 		 SELECT proven.id, MIN(k.acknowledged_at)` + strings.Replace(pairs, "WHERE", "JOIN main.watcher_alert_ack k ON k.alert_id = bare.id WHERE", 1) + `
+		   AND NOT EXISTS (SELECT 1 FROM main.duplicity_alerts d
+		                    WHERE d.aid = bare.aid AND d.kind = 'duplicity' AND COALESCE(d.resolved, 0) <> 0
+		                      AND d.sequence_num = bare.sequence_num
+		                      AND MIN(d.our_digest, d.their_digest) = MIN(bare.our_digest, bare.their_digest)
+		                      AND MAX(d.our_digest, d.their_digest) = MAX(bare.our_digest, bare.their_digest))
 		 GROUP BY proven.id
 		 ON CONFLICT(alert_id) DO UPDATE SET acknowledged_at = MIN(acknowledged_at, excluded.acknowledged_at)`,
 		`DELETE FROM main.duplicity_alerts WHERE id IN (SELECT bare.id` + pairs + `)`,
@@ -1097,8 +1102,9 @@ func sharedColumns(backed, live []string) []string {
 //
 // Where a fork is open on both sides, the backup's alert was not added beside
 // the one here, whenever each was raised, so what the owner had seen of it is
-// carried to the one that stands. A resolved alert's is not: the open one is
-// about the fork met again, which the owner may not have seen.
+// carried to the one that stands. Not where an alert about that fork is
+// resolved, in the backup or here: then the open one may be about the fork met
+// again, which the owner may not have seen.
 func carryAlertAcknowledgements(ctx context.Context, tx *sql.Tx, matchKind bool) error {
 	var n int
 	if err := tx.QueryRowContext(ctx,
@@ -1125,7 +1131,10 @@ func carryAlertAcknowledgements(ctx context.Context, tx *sql.Tx, matchKind bool)
 		        AND m.detected_at = r.detected_at`+sameKind+`)
 		    OR (COALESCE(m.kind, 'duplicity') = 'duplicity' AND COALESCE(r.kind, 'duplicity') = 'duplicity'
 		        AND COALESCE(m.resolved, 0) = 0 AND COALESCE(r.resolved, 0) = 0
-		        AND `+ForkKeySQL("m.")+` = `+ForkKeySQL("r.")+`)
+		        AND `+ForkKeySQL("m.")+` = `+ForkKeySQL("r.")+`
+		        AND NOT EXISTS (SELECT 1 FROM main.duplicity_alerts d
+		                         WHERE d.aid = m.aid AND COALESCE(d.kind, 'duplicity') = 'duplicity' AND COALESCE(d.resolved, 0) <> 0
+		                           AND `+ForkKeySQL("d.")+` = `+ForkKeySQL("m.")+`))
 		 ORDER BY k.acknowledged_at`); err != nil {
 		return fmt.Errorf("restore alert acknowledgements: %w", err)
 	}

@@ -112,6 +112,77 @@ func TestAProvenForkIsKeptWhenTheWatchersCannotBeRead(t *testing.T) {
 	}
 }
 
+// A list that does not parse is not a shorter list.
+func TestACheckWhoseWatcherListsDoNotParseIsNotCompleted(t *testing.T) {
+	for _, key := range []string{configStandingWatchers, "l2_signer_aids"} {
+		honest, _ := twoHistories(t)
+		trusted := newTestWatcherKey(1)
+		ws, _ := migratedWatcher(t)
+		if err := setStanding(ws, aWatcherHolding(t, &trusted, honest).URL); err != nil {
+			t.Fatal(err)
+		}
+		client := clientTrusting(trusted)
+		client.TrustedSigners = ws.trustedL2Signers
+		ws.L2 = client
+		if err := ws.Store.SetConfig(key, `["cut sho`); err != nil {
+			t.Fatal(err)
+		}
+		if res, err := ws.VerifyKel(context.Background(), presenting(t, honest, SourceOOBI)); err == nil {
+			t.Errorf("%s: the check was completed as %+v", key, res)
+		}
+	}
+}
+
+// Whom this agent trusts is read again for each answer. A fault at any of those
+// reads leaves the check not completed, whichever answer it struck.
+func TestACheckIsNotCompletedWhicheverReadOfTheTrustedWatchersFails(t *testing.T) {
+	ws, _ := migratedWatcher(t)
+	honest, _ := twoHistories(t)
+	trusted := newTestWatcherKey(1)
+	if err := setStanding(ws, aWatcherHolding(t, &trusted, honest).URL); err != nil {
+		t.Fatal(err)
+	}
+	// An open alert at an earlier place, which the watcher is asked about too.
+	if _, err := ws.Store.InsertDuplicityAlert(DuplicityAlert{AID: honest.AID, SequenceNum: 1, OurDigest: "ours", TheirDigest: "theirs"}); err != nil {
+		t.Fatal(err)
+	}
+	reads, failAt := 0, 0
+	client := clientTrusting(trusted)
+	client.TrustedSigners = func() ([]string, error) {
+		if reads++; reads == failAt {
+			return nil, errUnreadable
+		}
+		return []string{trusted.aid}, nil
+	}
+	ws.L2 = client
+	if res := verifying(t, ws, honest); !res.OK || reads < 3 {
+		t.Fatalf("control: the log did not pass with every answer trusted, in %d reads: %+v", reads, res)
+	}
+	all := reads
+	for failAt = 1; failAt <= all; failAt++ {
+		reads = 0
+		if res, err := ws.VerifyKel(context.Background(), presenting(t, honest, SourceOOBI)); !errors.Is(err, errUnreadable) {
+			t.Errorf("read %d of %d: the check was completed as %+v, with error %v", failAt, all, res, err)
+		}
+	}
+}
+
+// A sighting stored without an address is one that reads, not a fault.
+func TestASightingWithoutAnAddressIsRead(t *testing.T) {
+	ws, db := migratedWatcher(t)
+	honest, _ := twoHistories(t)
+	verifying(t, ws, honest)
+	if _, err := db.Exec(`UPDATE kel_first_seen SET source_url = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if res := verifying(t, ws, honest); !res.OK {
+		t.Fatalf("the log was refused: %+v", res)
+	}
+	if seen, err := ws.Store.listFirstSeen(honest.AID); err != nil || len(seen) == 0 {
+		t.Fatalf("the sightings do not read: %v, %v", seen, err)
+	}
+}
+
 // The database itself closed, and nothing imitated.
 func TestARivalIsNotPassedWithTheDatabaseClosed(t *testing.T) {
 	ws, db := migratedWatcher(t)

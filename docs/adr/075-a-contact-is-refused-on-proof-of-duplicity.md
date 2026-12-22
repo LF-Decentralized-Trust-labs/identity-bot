@@ -228,16 +228,16 @@ timeouts and the two seconds.
 
 ### Limits
 
-Amendment 2 builds both fixes.
+Both are as they stood before Amendment 2, which builds the two fixes.
 
-(a) **Known fix, not built.** When the alert cannot be written (the store stays
+(a) **Fixed by Amendment 2.** When the alert cannot be written (the store stays
 locked past its busy timeout and the retry, or the write fails for another
 reason), that check is refused but nothing holds the identifier afterwards, so
 the log kept first comes back confirmed at its next check. The fix is to keep
 the pending alert in memory and write it before answering the next check about
 that identifier.
 
-(b) **Known fix, not built.** The two logs of one fork can each be refused on
+(b) **Fixed by Amendment 2.** The two logs of one fork can each be refused on
 their own proof and each record an alert, so resolving one leaves the other
 open. The fix is one alert per pair of rival digests, whichever of the two logs
 was presented.
@@ -264,8 +264,10 @@ its copy is.
 
 **A restore goes by the fork too.** What the owner had seen of an open alert in
 the backup is carried to the open alert about that fork here, whenever each was
-raised. A backup's open alert is not added where the owner had seen, and has
-resolved, the alert about that fork here since the backup's was raised.
+raised, unless an alert about that fork is resolved: then the open one may be
+about the fork met again, which the owner may not have seen. A backup's open
+alert is not added where the owner had seen, and has resolved, the alert about
+that fork here since the backup's was raised.
 
 **The alerts kept about one identity are bounded.** At most eight open alerts
 with proof are kept about one identity's forks, and at most eight about one
@@ -285,15 +287,17 @@ alert; only a duplicity alert holds the identifier.
 **A store that cannot be read refuses.** Item 7 already says that a check which
 cannot be completed refuses the log. Every read a check rests on now ends it
 that way when it fails: what was first seen, the kept log, the open alerts, and
-which watchers are asked and trusted. None is taken for a store that holds
-nothing. A verdict of duplicity shown to the owner is not replaced by a later
-one while it cannot be read whether its alert is still open.
+which watchers are asked and trusted. A list of watchers that does not parse is
+one that cannot be read. None is taken for a store that holds nothing. A
+verdict of duplicity shown to the owner is not replaced by a later one while it
+cannot be read whether its alert is still open.
 
 ### Limits
 
 | Limit | Kind | Does it stop this change doing its job? | Fix | Task |
 |---|---|---|---|---|
 | An alert that is held is lost if the program ends before the store takes it: a crash, or a stop while the store still refuses. A fork is then refused again only when it is shown again. | Outside our control | No: the hold outlasts the failed write, which is what this is for. | None: nothing can be kept where nothing can be written. | none needed |
+| While an alert is held it is not in the owner's list of alerts, so the owner sees the refusal and its reason, and nothing to resolve yet. | Accepted by design | No: the identifier is refused, and the alert is listed as soon as it is stored. | None: an alert is resolved in the store, which is what is refusing. | none needed |
 | A kept key log whose row in the store cannot be read back refuses every check of that identity until a backup is restored over it. | Accepted by design | No: passing the log would be passing what cannot be compared. | None: the row may be the one that shows a fork. | none needed |
 | Alerts already stored past the bound stay when a store is upgraded, and a restore can bring back a backup's beside the ones here. | Accepted by design | No: no new ones are added, and no proof is deleted. | None: the owner resolves them. | none needed |
 | Recovery alerts are not bounded. | Accepted by design | No: each is a rotation signed with the identity's next keys, handed over by one of its witnesses. | None: each names a rotation that has to be taken up, and none may be missed. | none needed |

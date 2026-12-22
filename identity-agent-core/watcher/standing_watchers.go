@@ -47,22 +47,17 @@ func (s *Service) standingWatchers() ([]StandingWatcher, error) {
 		return out, err
 	}
 	if s.Store != nil {
-		raw, err := s.Store.GetConfig(configStandingWatchers)
-		if err != nil {
+		var extra []StandingWatcher
+		if err := s.readList(configStandingWatchers, &extra); err != nil {
 			return out, fmt.Errorf("the standing watchers could not be read: %w", err)
 		}
-		if raw != "" {
-			var extra []StandingWatcher
-			if json.Unmarshal([]byte(raw), &extra) == nil {
-				for _, w := range extra {
-					dup := false
-					for _, o := range out {
-						dup = dup || o.URL == w.URL
-					}
-					if w.URL != "" && !dup {
-						out = append(out, StandingWatcher{URL: w.URL})
-					}
-				}
+		for _, w := range extra {
+			dup := false
+			for _, o := range out {
+				dup = dup || o.URL == w.URL
+			}
+			if w.URL != "" && !dup {
+				out = append(out, StandingWatcher{URL: w.URL})
 			}
 		}
 	}

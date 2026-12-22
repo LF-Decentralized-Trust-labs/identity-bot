@@ -205,6 +205,23 @@ func TestTheServiceAndTheStoreAgreeOnWhatOneForkIs(t *testing.T) {
 	}
 }
 
+// Another rival of the same log is another fork, with its own proof kept.
+func TestAnotherRivalOfTheSameLogIsAnotherAlert(t *testing.T) {
+	ws, _ := migratedWatcher(t)
+	f := &aForker{base: signedlog.Incept(t, signedlog.NewKeys(t, 3)).Interact("first")}
+	held, b, c := f.another(), f.another(), f.another()
+	hm := held.Messages()
+	for i, rival := range []*signedlog.Log{b, c, b, c} {
+		fresh, err := ws.RecordProvenFork(held.AID, hm[:2], hm[2], rival.Messages()[2], "BWitness")
+		if err != nil || fresh != (i < 2) {
+			t.Fatalf("fork %d was said to be new: %v, %v", i, fresh, err)
+		}
+	}
+	if n := len(openDuplicityAlerts(t, ws, held.AID)); n != 2 {
+		t.Fatalf("%d open alerts about two forks", n)
+	}
+}
+
 // aForker is one identity whose holder signs one second event after another.
 type aForker struct {
 	base *signedlog.Log

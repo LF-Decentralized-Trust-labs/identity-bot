@@ -68,6 +68,65 @@ func TestAForkWhoseAlertCannotBeStoredStillHoldsTheIdentifier(t *testing.T) {
 	}
 }
 
+// A standing watcher that agrees with a log frees it from an open alert, but not
+// from one that is not stored yet: the owner has not been able to see it.
+func TestAWatcherThatAgreesDoesNotFreeAnIdentifierWhoseAlertIsNotStored(t *testing.T) {
+	ws, store := watcherRefusingAlerts(t)
+	honest, rival := twoHistories(t)
+	trusted := newTestWatcherKey(1)
+	verifying(t, ws, honest)
+	verifying(t, ws, rival)
+	ws.L2 = clientTrusting(trusted)
+	if err := setStanding(ws, aWatcherHolding(t, &trusted, honest).URL); err != nil {
+		t.Fatal(err)
+	}
+	if res := verifying(t, ws, honest); !res.Duplicity() || res.OK {
+		t.Fatalf("the log came back %q with the alert not stored", res.OverallOutcome)
+	}
+	store.refusing.Store(false)
+	if res := verifying(t, ws, honest); !res.OK {
+		t.Fatalf("control: the watcher does not free the log from the stored alert: %+v", res)
+	}
+}
+
+// An alert that comes to be held while a check is under way counts as open in
+// that check, and its verdict is not replaced by the check's own.
+func TestAnAlertHeldWhileACheckIsUnderWayCountsAsOpen(t *testing.T) {
+	ws, _ := watcherRefusingAlerts(t)
+	honest, rival := twoHistories(t)
+	verifying(t, ws, honest)
+	if err := ws.RecordCheck(verifying(t, ws, rival)); err != nil {
+		t.Fatal(err)
+	}
+	silent := []standingAnswer{{outcome: "unavailable"}}
+	if a, err := ws.forkedByOpenAlert(context.Background(), presenting(t, honest, SourceOOBI), silent, 2); err != nil || a == nil {
+		t.Fatalf("the alert held was not counted: %v, %v", a, err)
+	}
+	if err := ws.RecordCheck(&VerifyKelResult{AID: honest.AID, OverallOutcome: "unreadable"}); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := ws.Store.getContactCheck(honest.AID); err != nil || c == nil || c.Verdict != VerdictDuplicity {
+		t.Fatalf("the check kept is now %+v, %v", c, err)
+	}
+}
+
+// An alert nobody's check writes is written by the loop.
+func TestTheLoopWritesTheAlertsHeld(t *testing.T) {
+	ws, store := watcherRefusingAlerts(t)
+	honest, rival := twoHistories(t)
+	verifying(t, ws, honest)
+	verifying(t, ws, rival)
+	stop := startPruneLoop(ws, time.Hour, time.Millisecond)
+	defer stop()
+	store.refusing.Store(false)
+	for end := time.Now().Add(30 * time.Second); len(openDuplicityAlerts(t, ws, honest.AID)) == 0; {
+		if time.Now().After(end) {
+			t.Fatal("the alert was not written")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // A fork a witness showed is reported once, when its alert is stored, whoever
 // stores it, and holds the identifier before that.
 func TestAWitnessedForkWhoseAlertCannotBeStoredIsReportedOnceItIs(t *testing.T) {

@@ -19,6 +19,10 @@ const heldAlertsEvery = time.Minute
 // It returns what ends the loop and waits for a prune under way to finish, so a
 // store is not closed beneath one.
 func StartPruneLoop(svc *Service, interval time.Duration) (stop func()) {
+	return startPruneLoop(svc, interval, heldAlertsEvery)
+}
+
+func startPruneLoop(svc *Service, interval, heldEvery time.Duration) (stop func()) {
 	if interval <= 0 {
 		interval = 24 * time.Hour
 	}
@@ -28,7 +32,7 @@ func StartPruneLoop(svc *Service, interval time.Duration) (stop func()) {
 		defer close(done)
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
-		held := time.NewTicker(heldAlertsEvery)
+		held := time.NewTicker(heldEvery)
 		defer held.Stop()
 		for {
 			select {
