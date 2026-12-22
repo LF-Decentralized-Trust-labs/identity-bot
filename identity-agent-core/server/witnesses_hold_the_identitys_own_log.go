@@ -148,14 +148,18 @@ func (s *CoreServer) witnessRecord(ownerAID, recordAID string, witnesses []strin
 	s.addWitnessJob(ownerAID, recordAID, witnesses, toad, false)
 }
 
-// addWitnessJob is witnessRecord; with movedOn it adds nothing for a root whose
-// witnessing has ended, judged under the lock the job is added under.
+// addWitnessJob is witnessRecord; it adds nothing for a root moved on from whose
+// next try is not due yet, nor, with movedOn, for one whose witnessing has ended.
+// Both are judged under the lock the job is added under and a try is counted
+// under. The wait is judged whether or not the caller says movedOn: one that
+// read the identity just before the move asks for the old root as the identity
+// kept here. Only a root moved on from has tries.
 func (s *CoreServer) addWitnessJob(ownerAID, recordAID string, witnesses []string, toad int, movedOn bool) {
 	if len(witnesses) == 0 || s.WitnessService == nil {
 		return
 	}
 	s.witnessing.witnessMu.Lock()
-	if movedOn && s.witnessing.movedOnEnded[ownerAID] {
+	if (movedOn && s.witnessing.movedOnEnded[ownerAID]) || witnessNow().Before(s.witnessing.movedOnTries[ownerAID].notBefore) {
 		s.witnessing.witnessMu.Unlock()
 		return
 	}
@@ -691,12 +695,6 @@ func (s *CoreServer) witnessRootsMovedOn(keeper drivers.KELKeeper) {
 		hook()
 	}
 	for aid, entry := range open {
-		s.witnessing.witnessMu.Lock()
-		waiting := witnessNow().Before(s.witnessing.movedOnTries[aid].notBefore)
-		s.witnessing.witnessMu.Unlock()
-		if waiting {
-			continue
-		}
 		witnesses, toad, err := keeper.WitnessConfig(aid)
 		if err != nil {
 			continue
@@ -762,7 +760,7 @@ func (s *CoreServer) endMovedOn(entry recovery.RootAIDMapEntry, gaveUp bool) {
 
 // witnessLogOf brings the witnesses of aid up to date with its log: the
 // identity kept here, or, with movedOn, a root it was just moved on from, whose
-// job is not added once its witnessing has ended.
+// job is not added before its next try is due, or once its witnessing has ended.
 func (s *CoreServer) witnessLogOf(keeper drivers.KELKeeper, aid string, movedOn bool) {
 	witnesses, toad, err := keeper.WitnessConfig(aid)
 	switch {
