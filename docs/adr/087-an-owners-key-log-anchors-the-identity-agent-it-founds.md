@@ -517,7 +517,8 @@ its key (rule 10 and "Limits"), and cannot change its keys or owners.
    the witnesses the log names, read by the device and never taken on the machine's word, hold
    no establishment event after it, by one rule on every route: of n witnesses with a threshold
    of t, n-t+1 answer with a copy that reaches that event and lists no establishment event after
-   it (interactions after it do not count against it); and the person confirms on the device that
+   it (interactions after it do not count against it), each confirming over a fresh nonce that
+   its newest event is one that copy holds, that event or a later one; and the person confirms on the device that
    the earlier rotation is abandoned (`abandon_earlier` in `POST /api/redeemed-invites/ceremony-signature` and in
    `POST /api/restore/device/outcome`). A refusal the person may answer this way carries
    `Refusal-Code: another_rotation_signed_from_this_event` (in the outcome's answer,
