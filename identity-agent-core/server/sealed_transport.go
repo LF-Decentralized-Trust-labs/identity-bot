@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -206,6 +207,9 @@ func (s *CoreServer) replaySealed(outer *http.Request, inner sealedRequest, send
 		target += "?" + inner.Query
 	}
 	req := httptest.NewRequest(inner.Method, target, bytes.NewReader(raw))
+	ctx, end := endsWith(outer.Context())
+	defer end()
+	req = req.WithContext(ctx)
 	for k, v := range inner.Header {
 		// Hop-by-hop and identity-bearing headers are dropped rather than
 		// forwarded: the envelope already established who the caller is, and
@@ -242,6 +246,21 @@ func (s *CoreServer) replaySealed(outer *http.Request, inner sealedRequest, send
 	rec := httptest.NewRecorder()
 	s.router.ServeHTTP(rec, req)
 	return rec, nil
+}
+
+// endsWith returns a context that ends when outer does, or when end is called,
+// and carries none of outer's values.
+//
+// It has to end, so that a sealed request is held no longer than the same
+// request made directly: a handler waiting for something to happen stops when
+// its sender hangs up. It must not carry the values. They say how the outer
+// request was routed, which the router would take for the inner one's route,
+// and what was decided about the outer request's caller, which is not who sent
+// the inner one.
+func endsWith(outer context.Context) (ctx context.Context, end func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	stop := context.AfterFunc(outer, cancel)
+	return ctx, func() { stop(); cancel() }
 }
 
 // sealedParties resolves who an envelope is from and which of this agent's
