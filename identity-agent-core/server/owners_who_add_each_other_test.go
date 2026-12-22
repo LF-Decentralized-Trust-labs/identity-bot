@@ -56,6 +56,9 @@ func startOwnerPeerServing(t *testing.T, aid string, serveKeyHistory bool) *owne
 	}
 	t.Cleanup(func() { ds.Close() })
 	svc := witness.NewService(witness.NewSQLiteStore(ds.DB()), ds, nil, witness.BackendDesktop)
+	// What it answers and sends in the background is waited for before the
+	// store closes and its directory is removed.
+	t.Cleanup(func() { svc.Stop(); svc.Wait() })
 	svc.OurEntityType = func() witness.EntityType { return witness.EntityIndividual }
 
 	signer, err := keri.GenerateSigner(false)

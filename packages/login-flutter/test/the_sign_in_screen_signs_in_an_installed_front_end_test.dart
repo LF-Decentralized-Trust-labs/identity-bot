@@ -54,6 +54,10 @@ String linkOf(FakeApp app) {
   return 'https://tasks.example/#${Uri(queryParameters: p).query}';
 }
 
+// What the screen says went wrong. Read on its own, because the link field
+// beside it holds random characters, which can spell anything.
+String refusal(WidgetTester t) => t.widget<Text>(find.byKey(const Key('sign-in-error'))).data!;
+
 void main() {
   testWidgets(
       'says which device it is and what to check on the phone, then waits, then hands over the session',
@@ -206,16 +210,15 @@ void main() {
     await t.enterText(find.byKey(const Key('field-link')), linkOf(app));
     await t.tap(find.byKey(const Key('sign-in')));
     await t.pumpAndSettle(const Duration(milliseconds: 20));
-    expect(find.text(sentence), findsOneWidget);
-    expect(find.textContaining('HTTP'), findsNothing);
+    expect(refusal(t), sentence);
 
     final bare = FakeApp(clock: DateTime.now().toUtc())..startStatus = 500;
     await open(t, bare, FakeHardware());
     await t.enterText(find.byKey(const Key('field-link')), linkOf(bare));
     await t.tap(find.byKey(const Key('sign-in')));
     await t.pumpAndSettle(const Duration(milliseconds: 20));
-    expect(find.textContaining('The app had a problem signing you in'), findsOneWidget);
-    expect(find.textContaining('500'), findsNothing);
+    expect(refusal(t), contains('The app had a problem signing you in'));
+    expect(refusal(t), isNot(contains('500')));
   });
 
   testWidgets('a device with no secure hardware is told so, not that the app could not be reached',

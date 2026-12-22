@@ -23,7 +23,8 @@ func TestThePhraseMovedToIsWrappedBesideThePhraseInForce(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(phraseMovingToPath(dir))
-	if bytes.Contains(raw, []byte("zoo")) {
+	// Two words and the space between: random base64 can spell one word.
+	if bytes.Contains(raw, []byte("zoo zoo")) {
 		t.Fatalf("the words are in the file: %s", raw)
 	}
 	if p, _, ok := PhraseMovingToProtection(dir); !ok || p != ProtectionHardwareWrapped {
