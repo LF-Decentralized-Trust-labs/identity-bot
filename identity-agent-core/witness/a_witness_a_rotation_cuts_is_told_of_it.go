@@ -20,8 +20,8 @@ import (
 // It comes after the witnesses the log designates have been sent what they
 // need, and takes at most cutTellTime of what is left, so a witness that is
 // gone holds none of them up. A witness that cannot be reached is tried again
-// with a growing gap, up to cutLongestWait, for as long as this runs; a start
-// tries it again. The first try after a send is not counted: a witness answers
+// with a growing gap, up to cutLongestWait, on the passes that send the log,
+// which for the identity kept here is every tick; a start tries it again. The first try after a send is not counted: a witness answers
 // an event it holds without receipting it with no receipt to confirm it by,
 // so whether it holds the rotation is read from its tip on the next pass.
 
