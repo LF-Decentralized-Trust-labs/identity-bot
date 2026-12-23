@@ -52,6 +52,7 @@ stops describing the code fails a test. Where they are not installed the check
 is skipped, unless `IA_REQUIRE_INDEPENDENT_CHECK=1` is set: then a check that
 cannot run fails. The relay protocol's Python check and
 `check_model_call_vectors.py`, `check_app_manifest_vectors.py`, `check_credential_schema_vectors.py`, `check_ai_agent_body_request_vectors.py`, `check_app_request_vectors.py`, `check_peer_vectors.py`, `check_owned_vectors.py`, `check_prepared_founding_vectors.py`, `check_owners_rotation_vectors.py`, `check_founding_exchange_vectors.py`, `check_founding_salt_key_vectors.py`, `check_key_derivation_vectors.py` and `check_endpoint_record_vectors.py` (which needs the `cryptography` module) follow the same rule.
+A test fails when a `check_*.py` or `verify_*.py` under `identity-agent-core` is run by no Go test.
 
 When a format changes on purpose, regenerate the files with
 `IA_WRITE_CONTRACTS=1 go test -timeout 20m ./schemas ./agentbody ./agentmessage ./modelcall ./login ./backup ./authorisation ./endpointrecord ./apprequest ./agentpeer ./ownership ./server` (refused

@@ -13,6 +13,7 @@ import 'the_stored_event_this_phrase_would_have_made.dart';
 import 'the_witnesses_of_this_devices_events.dart' show WitnessSet;
 import 'root_seed_handoff.dart';
 import '../crypto/keys.dart';
+import '../models/person_not_authenticated.dart';
 import '../models/public_name_rule.dart';
 import '../models/what_the_watcher_found.dart';
 import 'the_agent_this_app_talks_to.dart';
@@ -2354,6 +2355,9 @@ class CoreService {
     if (response.statusCode == 200) {
       return jsonDecode(response.body) as Map<String, dynamic>;
     }
+    final notAuthenticated =
+        PersonNotAuthenticated.of(response.statusCode, response.body);
+    if (notAuthenticated != null) throw notAuthenticated;
     final detail = response.body.trim();
     throw Exception(detail.isNotEmpty
         ? detail

@@ -201,6 +201,9 @@ func (s *CoreServer) handleScanExecute(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := h.Execute(s, ctx, ScanDecision{Approved: body.Approved, Tier: body.Tier})
 	if err != nil {
+		if writePersonNotAuthenticated(w, err) {
+			return
+		}
 		if status, ok := statusForAskExpiry(err); ok {
 			http.Error(w, err.Error(), status)
 			return

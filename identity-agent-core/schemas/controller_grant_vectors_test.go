@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"identity-agent-core/internal/contractcheck"
 )
 
 // The Controller Grant vectors (controller-grant-vectors.json) say which
@@ -58,4 +60,9 @@ func TestTheControllerGrantVectorsHold(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An implementation written from the schema files alone agrees with the vectors.
+func TestAnIndependentImplementationAgreesWithTheControllerGrantVectors(t *testing.T) {
+	contractcheck.IndependentlyWith(t, "../contracts/check_controller_grant_vectors.py", "controller-grant-vectors.json", "blake3")
 }

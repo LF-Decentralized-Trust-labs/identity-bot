@@ -1,6 +1,10 @@
 package witness
 
-import "testing"
+import (
+	"testing"
+
+	"identity-agent-core/internal/contractcheck"
+)
 
 // The published vectors say which answers have the shape, and the Go checker
 // agrees with every one of them, so an answer is held to the same shape the
@@ -28,4 +32,9 @@ func TestTheRegistryLogVectorsHold(t *testing.T) {
 	if v.NoTEL.Status != 404 || v.NoTEL.Body["error"] != "no_tel" {
 		t.Errorf("the no_tel answer is %+v", v.NoTEL)
 	}
+}
+
+// An implementation written from the vectors' own statement of the shape agrees with them.
+func TestAnIndependentImplementationAgreesWithTheRegistryLogVectors(t *testing.T) {
+	contractcheck.IndependentlyWith(t, "check_registry_log_vectors.py", "registry-log-vectors.json")
 }
