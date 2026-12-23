@@ -38,8 +38,8 @@ func Write(path string, data []byte, perm fs.FileMode) error {
 }
 
 // replaceWait is how long a write waits for another program, or another part of
-// this one, to let go of the file it replaces.
-const replaceWait = 2 * time.Second
+// this one, to let go of the file it replaces; tests shorten it.
+var replaceWait = 2 * time.Second
 
 // rename is os.Rename, and heldOpen says whether its error means that somebody
 // has one of the two files open; tests replace them to stand in for Windows.
@@ -51,7 +51,8 @@ var (
 // replace gives tmp the name path. Windows refuses to rename over a file that
 // anybody has open, a reader included, where macOS and Linux do it: there the
 // rename is tried again until the file is let go, for replaceWait at most.
-// Readers here hold a file only while they read it.
+// Readers here hold a file only while they read it. A file that may never be
+// replaced costs the caller that wait before it hears so.
 func replace(tmp, path string) error {
 	deadline := time.Now().Add(replaceWait)
 	for pause := time.Millisecond; ; pause = min(2*pause, 50*time.Millisecond) {

@@ -357,6 +357,24 @@ func TestAFileHeldOpenIsReplacedOnceItIsLetGo(t *testing.T) {
 	if err := Write(path, []byte("newer"), 0o600); !errors.Is(err, other) || tries != 1 {
 		t.Fatalf("%v after %d tries, want the failure at once", err, tries)
 	}
+
+	wait := replaceWait
+	replaceWait = 20 * time.Millisecond
+	defer func() { replaceWait = wait }()
+	rename = func(string, string) error { return held }
+	done := make(chan error, 1)
+	go func() { done <- Write(path, []byte("newest"), 0o600) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, held) {
+			t.Fatalf("a file never let go: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a file never let go is waited for without end")
+	}
+	if b, _ := os.ReadFile(path); string(b) != "new" {
+		t.Fatalf("read back %q", b)
+	}
 	if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 1 {
 		t.Fatalf("left beside it: %v", entries)
 	}
