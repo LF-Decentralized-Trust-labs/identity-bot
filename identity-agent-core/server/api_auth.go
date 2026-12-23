@@ -128,6 +128,7 @@ var publicRoutes = map[string]string{
 	"POST /api/statement/callback":                  "the person's Identity Agent posts its signature of a statement asked of them (checked here against their key log)",
 	"POST /api/conversation-control/callback":       "an owner's device posts its signed close or limit of a conversation (checked here against the owner's key, spent once)",
 	"POST /api/owner-consents/callback":             "an owner's device posts its signed approval of a request it was asked for (checked here against the owner's key over the request kept here, spent once)",
+	"POST /api/owner-backup-keys":                   "an owner's device gives the public key this Identity Agent seals its backups to for that owner (checked here against the owner's key in this Identity Agent's own key log, one for each code shown)",
 	"OPTIONS /api/login/session/{asset_id}":         "CORS preflight for the sign-in widget",
 	"OPTIONS /api/login/session/{asset_id}/{token}": "CORS preflight for the sign-in widget",
 

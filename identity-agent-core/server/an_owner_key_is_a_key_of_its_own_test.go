@@ -217,7 +217,12 @@ func TestWhatARelationshipOrOwnerKeySignsIsNeverAKeyEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, b := range map[string][]byte{"the vouch": vouch, "the redeem's text": redeem, "the invite poll": poll,
+	digest := digestOfSeed(t, make([]byte, 32))
+	given, err := aBackupKeyStatement{Organisation: digest, PriorSAID: digest, OwnerAID: digest, PublicKeyB64: "k", OwnerBytesB64: "b", Ask: digest}.text()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, b := range map[string][]byte{"the statement giving a backup key": given, "the vouch": vouch, "the redeem's text": redeem, "the invite poll": poll,
 		"the founding's claim": claim} {
 		if keyevent.ReadsAsOne(b) {
 			t.Errorf("%s reads as a key event", name)
@@ -225,16 +230,18 @@ func TestWhatARelationshipOrOwnerKeySignsIsNeverAKeyEvent(t *testing.T) {
 	}
 }
 
-// An owner key is made in five places only: where the person enrols as an
+// An owner key is made in six places only: where the person enrols as an
 // owner (its one proof), in the ceremony signer, which signs only an
 // establishment event of the organisation that names it and keeps the rules
 // (rule 6), where the founding
 // owner's device asks a machine to prepare a founding (its claim to be the
 // key the founding lists, ADR-087 Amendment 6, rule 2), where a restore by
 // the owner's words makes the recovery rotation, which signs only that
-// establishment event of the organisation that names it (rule 9), and where
+// establishment event of the organisation that names it (rule 9), where
 // the owner's device signs the recovery rotation of a restore it approved,
-// once it has checked that rotation names it and nobody else (rule 9).
+// once it has checked that rotation names it and nobody else (rule 9), and
+// where the owner's device gives the organisation the public key its backups
+// are sealed to, in a statement with a role of its own (ADR-029 Amendment 17).
 // Another maker of an owner key would be another thing it signs.
 func TestAnOwnerKeyIsMadeOnlyWhereItMaySign(t *testing.T) {
 	allowed := map[string]bool{
@@ -245,6 +252,7 @@ func TestAnOwnerKeyIsMadeOnlyWhereItMaySign(t *testing.T) {
 		"an_owners_device_founds_a_machine_by_anchoring_it.go":           true, // the founding's claim
 		"a_recovery_rotation_is_named_by_the_owners.go":                  true, // a restore by the owner's words
 		"an_owners_device_signs_a_restores_rotation.go":                  true, // the owner's device, signing a restore's recovery rotation
+		"ask_give_backup_key.go":                                         true, // the statement giving a backup key
 		"the_owner_identity_that_agreed_to_own.go":                       true, // compared with the keys a log lists: signs nothing
 	}
 	fset := token.NewFileSet()

@@ -1074,6 +1074,9 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 	// what the archive holds, and writing them again is the same write, so
 	// the session stays open for another attempt (ErrRestoreCanBeRetried).
 	for _, f := range checked.files {
+		if f.rel == backup.OwnersKeysFile && s.keepsWhoseKeysTheseAre() {
+			continue
+		}
 		if err := backup.RestoreFile(s.DataDir, f.rel, f.raw); err != nil {
 			return &ErrRestoreCanBeRetried{Err: err}
 		}
@@ -1316,6 +1319,22 @@ func (s *Service) restoreTheKeyMaterial(payload *RestoredPayload, act seedAct) e
 		}
 	}
 	return nil
+}
+
+// keepsWhoseKeysTheseAre is whether this machine keeps its own seal keys, as on
+// a restore in place (restoreWhatBackupsNeed), and its own record of which
+// owner gave each. The archive's record says nothing of a key given since.
+func (s *Service) keepsWhoseKeysTheseAre() bool {
+	configs := backup.NewConfigStore(s.DataDir)
+	if s.BackupService != nil && s.BackupService.ConfigStore != nil {
+		configs = s.BackupService.ConfigStore
+	}
+	cfg, err := configs.LoadConfig()
+	if err != nil || len(cfg.SealToPublicKeysB64) == 0 {
+		return false
+	}
+	_, err = os.Stat(filepath.Join(s.DataDir, backup.OwnersKeysFile))
+	return err == nil
 }
 
 // restoreWhatBackupsNeed gives a restored Identity Agent what its backups

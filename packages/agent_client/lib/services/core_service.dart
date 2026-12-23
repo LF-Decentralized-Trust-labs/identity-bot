@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:agent_client/services/the_key_is_not_held_by_the_core.dart';
 
+import 'an_owner_gives_their_backup_key.dart';
 import 'key_math.dart';
 import 'owner_signing_client.dart';
 import 'signing_a_ceremony_rotation.dart' show DeviceSignature;
@@ -642,6 +643,10 @@ class ScanDecodeResult {
   final String defaultTier;
   final String warning; // amber caution line, if any
 
+  /// Nothing here is for the person to decide: go straight on to
+  /// [CoreService.scanExecute] and show the outcome.
+  final bool noApproval;
+
   /// What the person is asked to sign, for an Ask that asks for a signature
   /// (action 6, ADR-080); null for every other. It is shown as what they are
   /// signing and never filed among [details], the data they share: approving it
@@ -666,6 +671,7 @@ class ScanDecodeResult {
     this.tierOptions = const [],
     this.defaultTier = '',
     this.warning = '',
+    this.noApproval = false,
     this.statement,
     this.askDigest = '',
   });
@@ -690,6 +696,7 @@ class ScanDecodeResult {
           const [],
       defaultTier: json['default_tier']?.toString() ?? '',
       warning: json['warning']?.toString() ?? '',
+      noApproval: json['no_approval'] == true,
       statement: json['statement'] is Map<String, dynamic>
           ? ScanPreviewStatement.fromJson(json['statement'] as Map<String, dynamic>)
           : null,
@@ -3795,13 +3802,20 @@ class IdentityOwners {
   final String aid;
   final List<String> owners;
 
-  const IdentityOwners({required this.aid, this.owners = const []});
+  /// Whom the backups are sealed to. Null where the Identity Agent does not
+  /// say: it is older, or could not read it.
+  final OwnersBackupKeys? backupKeys;
+
+  const IdentityOwners({required this.aid, this.owners = const [], this.backupKeys});
 
   factory IdentityOwners.fromJson(Map<String, dynamic> json) => IdentityOwners(
         aid: json['aid'] ?? '',
         owners: ((json['owners'] as List<dynamic>?) ?? const [])
             .map((o) => o.toString())
             .toList(),
+        backupKeys: json['backup_keys'] is Map<String, dynamic>
+            ? OwnersBackupKeys.fromJson(json['backup_keys'] as Map<String, dynamic>)
+            : null,
       );
 }
 

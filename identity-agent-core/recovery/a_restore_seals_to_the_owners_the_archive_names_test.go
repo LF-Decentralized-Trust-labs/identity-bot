@@ -3,6 +3,8 @@ package recovery
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -131,7 +133,8 @@ func TestAnArchiveBringsBackEveryOwnersSealKey(t *testing.T) {
 
 // Restored in place, onto a machine that already seals to keys of its own: it
 // keeps them, since the archive's are older and may name an owner removed
-// since, and the restore says the two differ.
+// since, and the restore says the two differ. Its record of which owner gave
+// each stays with them.
 func TestARestoreInPlaceKeepsTheMachinesOwnSealKeys(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	archiveKeys := []string{sealKeyOf(t, ownerMnemonic), sealKeyOf(t, strangerMnemonic)}
@@ -139,8 +142,12 @@ func TestARestoreInPlaceKeepsTheMachinesOwnSealKeys(t *testing.T) {
 	archive := buildTestArchiveWith(t, ownerMnemonic, nil, map[string][]byte{
 		"root_seed":                  bytes.Repeat([]byte{9}, 64),
 		backup.SealRecipientsSection: carried,
+		backup.FileSectionPrefix + backup.OwnersKeysFile: []byte("the archive's"),
 	})
 	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, backup.OwnersKeysFile), []byte("the machine's"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	own := []string{sealKeyOf(t, ownerMnemonic)}
 	if err := backup.NewConfigStore(dir).SaveConfig(backup.Config{SealToPublicKeysB64: own}); err != nil {
 		t.Fatal(err)
@@ -154,6 +161,9 @@ func TestARestoreInPlaceKeepsTheMachinesOwnSealKeys(t *testing.T) {
 	}
 	if got := sealKeysOn(t, dir); strings.Join(got, ",") != strings.Join(own, ",") {
 		t.Fatalf("the machine's own keys were replaced by the archive's: %v", got)
+	}
+	if whose, _ := os.ReadFile(filepath.Join(dir, backup.OwnersKeysFile)); string(whose) != "the machine's" {
+		t.Fatalf("whose its own keys are was replaced by %q", whose)
 	}
 	if !strings.Contains(strings.Join(payload.notes, " "), "keeps its own") {
 		t.Fatalf("the restore did not say the keys differ: %v", payload.notes)

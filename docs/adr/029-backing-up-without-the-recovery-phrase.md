@@ -19,6 +19,7 @@
 **Amended:** 2026-12-08 — Amendment 13: a copy is made again when what only a backup brings back changes (at the end)
 **Amended:** 2026-12-11 — Amendment 14: every archive is signed by its identity, and a restore checks nothing else about who wrote it (at the end)
 **Amended:** 2026-12-22 — Amendment 15: every owner's key opens an owned Identity Agent's backups, and a copy a day old is made again (at the end)
+**Amended:** 2026-12-22 — Amendment 17: an owner gives the key that opens an owned Identity Agent's backups with no ceremony, and a former owner's key goes (at the end)
 
 ## Context
 
@@ -1608,7 +1609,7 @@ Whether the rotation was made is read from the key log: a machine that stops onc
 before anything else is recorded, finishes at its next start, or before the next ceremony begins,
 and that ceremony cannot be abandoned. A ceremony that brings somebody in and would leave more than
 40 owners is refused. A replacement of a machine does the same for each owner who takes part; a
-restore does not, since the archive carries the keys. No answer the machine gives about a ceremony
+restore does not, since the archive carries the keys (a former owner's goes: Amendment 17, decision 7). No answer the machine gives about a ceremony
 carries them.
 
 The keys are changed in the backup configuration under one lock with every other change to it, so
@@ -1663,8 +1664,8 @@ copy turns a day old.
 |---|---|---|---|---|
 | Archives and copies made before an owner was removed still open for them, and so does one that was already being made. | Accepted by design | No: everything made after is sealed to the owners there are. | None: a file that has left cannot be recalled. | none needed |
 | Replacing the volume's recovery slot does not change the volume key, so an owner since removed is certain to be shut out of the disk only once the volume is encrypted again. | Not built yet | Partly, where a removed owner can reach the disk. | Encrypt the volume again under a new key when an owner is removed. | tracked |
-| An owner whose key the machine was never given cannot open its backups until they take part in an ownership ceremony other than a restore's. | Not built yet | Partly, for owners brought in before this change or carried forward in a replacement. | Their device gives the key, signed as that owner, with no ceremony. | tracked |
-| Where no owner who stays has a key on the machine, it goes on sealing to the keys it has, a removed owner's among them. | Not built yet | Partly, in that case. | As the limit above. | tracked |
+| An owner whose key the machine was never given cannot open its backups until they give one. | Fixed in the core by Amendment 17 | No: their device gives it with no ceremony. | Amendment 17. | tracked |
+| Where no owner who stays has a key on the machine, it goes on sealing to the keys it has, a removed owner's among them. | Accepted by design (Amendment 17) | No: the owners are told, and it ends once one of them gives a key. | None: it would otherwise write no backup. | none needed |
 | A recovery slot that could not be replaced is tried again only at the next start. | Not built yet | No: it is replaced then. | Try again at an interval, and say so in status. | tracked |
 | Where two owners give the same owner bytes in one ceremony, the second is refused, whoever they belong to. | Accepted by design | No: the refusal names who gave them, and the ceremony is begun again. | None: only an owner's own device can tell whose they are. | none needed |
 
@@ -1673,3 +1674,128 @@ copy turns a day old.
 An organisation is restored by any owner who has the archive and their words, with the approvals
 its threshold asks for (Amendment 12). Bringing an owner in, or removing one, costs one complete
 archive to each destination, and so does the update to this amendment.
+
+## Amendment 17, 2026-12-22: an owner gives the key that opens the backups with no ceremony, and a former owner's key goes
+
+### Context
+
+Amendment 15 has every owner give their backup key when they accept an ownership ceremony. An owner
+brought in before it, or carried forward in a replacement, gave none, and could not open the
+organisation's backups until the next ceremony. And where no owner who stayed had a key on the
+machine, it went on sealing to a removed owner's.
+
+A request signed as the owner identity (ADR-087) does not serve. An owner's device signs one only for
+a machine its owner identity anchored, which only a founding does, so the device of an owner brought
+in by a ceremony refuses. Those are the owners without a key.
+
+### Decision
+
+**1. The owner's device scans a code and sends the key.** The Identity Agent shows an Ask of a new
+action, 11 (`give_backup_key`). The device checks it, makes the key pair it would have made at a
+ceremony (Amendment 11), and posts the public half in a signed statement. What opens the backups
+never leaves the device, and nobody types anything. The texts, the checks and their refusal codes are
+in `identity-agent-core/contracts/owner-backup-key/owner-backup-key.md`.
+
+**2. The statement is signed with the owner's key the organisation's own log lists for them.** It
+names the organisation, its newest establishment event, the owner identity, the key and its owner
+bytes, and the digest of the Ask. The machine finds the owner's key by their place in the event, so
+no owner speaks for another, and only the signer's own entry changes. The authority is the key log's
+current key, not a credential: the machine needs nothing but its own log, and an owner removed by a
+rotation can give nothing after it. Rejected: the owner identity's own key, for which the machine
+would need that identity's newest log.
+This is one more thing an owner key signs, beside an owner's enrolment and the organisation's
+establishment events. Its role string keeps it apart from every other text, and it never reads as a
+key event.
+
+**3. Before it signs, the device reads the organisation's log from its witnesses.** It starts from the
+inception, which the identifier is the digest of, and signs only where that log names an owner
+identity it minted, the Ask is signed with the key that log puts in force, and the organisation
+serves a log that ends at the same establishment event. Where the two differ it says to try again.
+
+It also needs proof that this owner agreed to own that organisation, by the rule an ownership invite
+follows (`theOwnerIdentityThatAgreed`, ADR-030 Amendment 5). A founding owner's own log anchors the
+organisation. Anybody brought in, and any owner who took part in a later change, signed a rotation
+that names them, with the owner key it lists, and the organisation's log carries that signature; it
+counts only by a key the device makes itself for that owner identity. With neither, or where the owner identity's own log is duplicitous or it was
+given up, nothing is sent. So each side has proved it: the owner to the organisation by the key its log
+lists, and the organisation to the owner by the owner's own earlier signature.
+
+**4. The device says the key is recorded only on a receipt** over the digest of the statement it just
+sent, signed with the machine's key in force. The Ask in the statement carries a nonce that is new
+each time and is kept in memory only, for ten minutes, so no receipt from before a restart or a
+restore is one for the statement just sent. A machine too old to have the route is said to be so.
+
+**5. One Ask takes one statement. The same statement sent again gets the same receipt,** while the key
+in it is still the one recorded for that owner. The reason: the machine records first and answers
+after, so an answer can be lost on the way, and an owner whose key is recorded must not be told that
+the code was used by somebody else. Answering again gives nothing away and records nothing: the
+statement is the one already taken, byte for byte, and a receipt that would no longer be true is
+never given. Any other statement for a used Ask is refused.
+
+**6. Nobody at the organisation's screen approves it.** Whoever shows a code normally sees and approves
+the party that answers it before anything is done. This is the exception, by default, and the reason
+is that such a step would stop no risk. There is nothing for that person to judge: the key log alone
+says whether the signer is an owner. The key is public, gives the signer no power over the machine
+and nobody else anything, and opens only what an owner may already open. The owner's device asks for no
+approval either (`no_approval` in the preview): scanning is how it learns the address.
+
+**7. A key of somebody the log no longer names goes** (`theKeysOfOwnersNow`):
+
+- while no owner named now has a key, every key stays, because with none the machine would write no
+  backup;
+- once one has, a former owner's key goes;
+- a key whose owner is not known stays until every owner named now has one, since it could be theirs.
+
+This runs when a key is given, in the same write; at every start; and before a restore goes live, made
+by a ceremony or by one owner alone, once the machine holds the witnessed log and before the owners are
+given a way into its volume. So a removed owner's key that an older archive brings back goes with
+nobody scanning. A restore in place keeps the machine's own keys (Amendment 4), and now its own record
+of which owner gave each.
+
+A key whose owner is not known is taken as an owner's when they give that same key, unless another is
+recorded for them already: one device makes one key for one owner identity. A single key with no
+owner written down is taken to be the owner's the machine was sealed to (Amendment 15). Where that
+owner gives another, it was not theirs, so it stays in use as one whose owner is not known.
+
+**8. Whose each key is, is written before the keys are,** beside those in use until then. An entry whose
+key is not in use counts for nothing, so a machine that stops between the two writes seals as before
+and says the owner has given none. The receipt is signed before either. A ceremony under way that
+holds an earlier key of the same owner is given this one, so its rotation does not put the earlier
+one back. Then everything sealed to the owners is made again, as Amendment 15, decision 4 says.
+
+**9. The owners are told.** `GET /api/owners/` lists, in `backup_keys`, the owners who have given no key,
+and says while the backups are still sealed to one known to be a former owner's.
+
+The tests: `TestAnOwnerWithNoKeyScansACodeAndOpensTheBackups` brings a person in through two real
+Identity Agents on a machine that records no key from them, has their device scan the code, and opens a
+backup with what is on it, before and after. `TestAStatementThatDoesNotHoldChangesNothing` sends each
+wrong statement to the real route, one owner naming another among them.
+`TestThePhoneBelievesOnlyTheReceiptForItsStatement` answers the device with receipts that are not
+its. `TestThePhoneGivesAKeyOnlyWhereItsOwnerAgreed` has the device asked by an organisation its owner did
+not agree to own. `TestARestoreFromAnOlderArchiveDropsAFormerOwnersKey` makes a real
+restore, and `TestAFormerOwnersKeyGoesAtTheNextStart` and `TestAFormerOwnersKeyGoesOnceAnOwnerGivesTheirs`
+are the rule of decision 7. The vectors are checked by a program written without the code.
+
+### Limits
+
+| Limit | Kind | Does it stop this change doing its job? | Fix | Task |
+|---|---|---|---|---|
+| Nobody at the organisation's screen approves the key (decision 6). | Accepted by design | No: the key log decides who is an owner, and the key gives nobody else anything. | None. | none needed |
+| One signature gives a key, where a ceremony takes two and a rotation. Whoever holds an owner's key in force can replace that owner's backup key, and read what is sealed after. | Accepted by design | No: they could already sign that owner's part of a rotation, and only that owner's entry changes. | None. | none needed |
+| The machine cannot tell whether an owner can open what is sealed to the key they gave, and nobody is told where a key that replaced theirs is not one their device makes. That owner then cannot open what is sealed after, and nobody can where theirs was the only owner's key in use. | Not built yet | Partly: giving a key again puts it right, once somebody knows it has to be done. | `GET /api/owners/` gives the public key recorded for each owner, and the owner's device compares it with the one it makes and says to scan a code again where they differ. It is the next change after this one. | tracked |
+| The receipt is worth what the secrecy of the machine's key is. Whoever can make that key, a former owner who can open an older archive among them (ADR-087 Amendment 6, "Limits"), can answer a code of their own with a receipt, and the organisation's machine records nothing. | Not built yet | Partly: they gain no key and no access, but the owner believes they can open the backups and cannot. | A new seed for the machine, whose key the owners' rotation names. The comparison above shows it too. | tracked |
+| An owner whose device was restored from a copy made before their founding was finished is refused while the witnesses of their own key log cannot be read, and for good where that log names none. | Accepted by design | No: a device makes a new copy once the founding is finished, and one restored from any copy made since is not affected. | None: with no witness, nothing the device can read shows that they agreed. | none needed |
+| Where a single key with no owner written down is not the owner's the machine was sealed to, the owner whose key it is is refused until another owner has given theirs. | Accepted by design | No: it stays in use meanwhile, and they scan a code again after. | None: a public key does not say whose it is. | none needed |
+| A former owner's key stays in use until one owner who stays has given theirs. | Accepted by design | No: the owners are told. | None: the machine would otherwise write no backup. | none needed |
+| A key whose owner is not known may be a former owner's, and nobody is told so. | Accepted by design | No: it goes once every owner has given a key, and those who have not are listed. | None: the machine cannot tell whose it is, so it cannot say. | none needed |
+| Archives and copies made before a former owner's key went still open for them. | Accepted by design | No: everything made after does not. | None: a file that has left cannot be recalled. | none needed |
+| A key given after an archive was made is not in it, so after a restore from that archive its owner is listed as having none. | Accepted by design | No: they scan a code again. | None: the archive is older than the key. | none needed |
+| Where the organisation names no witness, the device has only the log the organisation serves. | Accepted by design | No: the log starts from the inception its identifier is made from, and holds a signature only this owner's device can make, or is the one their owner identity anchors. | None in this change: an organisation names witnesses when it is founded. | none needed |
+| Where a key's owner is not known, a dishonest owner who has none recorded can give it as theirs, and then drop it by giving another. | Accepted by design | No: the owner who loses it is listed as having no key and gives it again, and a machine that records every key as this one does has no such key. | None: a public key does not say whose it is. | none needed |
+| The code can be shown, and the owners without a key listed, only by a front end that has those screens. | Not built yet | Partly: until then the routes are there and nobody is shown a code. | The screens, in each front end. | tracked |
+
+### Consequences
+
+Every owner can open the organisation's backups without the others being brought together. The action
+registry gains code 11. A front end that scans goes straight on where the preview says `no_approval`; one
+that does not know the field asks for an approval nobody needs, and the key is given all the same.

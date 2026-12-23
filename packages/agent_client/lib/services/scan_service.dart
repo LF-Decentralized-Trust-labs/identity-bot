@@ -16,6 +16,10 @@ class ScanPreview {
   final String defaultTier;
   final String warning;
 
+  /// Nothing here is for the person to decide: go straight on to
+  /// [ScanService.execute] and show the outcome.
+  final bool noApproval;
+
   /// Digest of the exact Ask bytes this preview describes. Echoed back on
   /// execute so the agent can prove it is acting on the request the user
   /// approved — see bindConsent in the core.
@@ -31,6 +35,7 @@ class ScanPreview {
     required this.tierOptions,
     required this.defaultTier,
     required this.warning,
+    this.noApproval = false,
     this.askDigest = '',
   });
 
@@ -52,6 +57,7 @@ class ScanPreview {
           .toList(),
       defaultTier: json['default_tier'] ?? '',
       warning: json['warning'] ?? '',
+      noApproval: json['no_approval'] == true,
       askDigest: (json['ask_digest'] ?? '') as String,
     );
   }

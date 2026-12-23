@@ -115,6 +115,10 @@ func CheckSealOwnerBytes(keys, ownerBytes []string) error {
 	return nil
 }
 
+// OwnersKeysFile, in the data directory, says which owner gave each key the
+// backups are sealed to. Every archive carries it.
+const OwnersKeysFile = "owners_backup_keys.json"
+
 // CanBeSealedTo refuses a key nothing can be sealed to: one that is not 32
 // bytes in standard base64, or one of the few X25519 values that give no secret with any key.
 // Every archive is sealed to every owner, so one such key among them would

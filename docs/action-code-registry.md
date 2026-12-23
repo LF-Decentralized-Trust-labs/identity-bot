@@ -92,7 +92,8 @@ The scan pipeline (open, in the framework) is two calls:
 
 1. **decode** — fetch the Ask, verify `sig` against the signer's KEL, read `t`,
    and return a **Preview** (a human-facing "here's what's being asked").
-2. **execute** — after the user approves, run the action.
+2. **execute** — after the user approves, or at once where the Preview says
+   `no_approval`, run the action.
 
 A conforming Identity Agent implements a small handler per code:
 
@@ -113,7 +114,8 @@ Execute(ctx, decision) -> result      // what happens on approval
   "details": [ { "label": "Website", "value": "acme.com" } ],
   "warning": "optional caution string",
   "tier_options": ["general","trusted","professional"],  // optional escalation
-  "default_tier": "general"
+  "default_tier": "general",
+  "no_approval": true                  // optional: nothing for the person to decide; execute at once
 }
 ```
 
@@ -479,6 +481,28 @@ private-use range or inside an implementation.
   froze once through its own gate, as the owner's, and answers with the handler's
   result. Declining is the owner's own signed request to
   `POST /api/owner-consents/{id}/decline`.
+
+### `t = 11` · `give_backup_key`
+- **Summary:** an organisation's Identity Agent asks an owner's device for the public key
+  it seals its backups to for that owner, so that owner can open them too
+  (ADR-029 Amendment 17).
+- **Who mints:** the Identity Agent itself, signed by its own identity key in force
+  (`signer_oobi` is `agent_oobi`). Only the owner, or a controller the owner authorised,
+  can have one made. Any owner may answer it.
+- **Request schema:** `agent`, `agent_oobi`, `signer_oobi`, `nonce`, `dt`, `expiry` (ten
+  minutes after `dt`), `session_token`, `sig`.
+- **Authentication:** the device answers only an Ask served from the host of
+  `agent_oobi`, and signed by the key that `agent`'s log, as its witnesses hold it, puts
+  in force. That log has to name, as an owner, an owner identity this device minted, and
+  that owner has to have agreed to own it: the owner identity's own log anchors `agent`,
+  or a rotation in `agent`'s log that names the owner carries a signature by a key the device made for that owner.
+- **Preview:** "Open this organisation's backups", with `no_approval`: nobody is asked to
+  approve, and the front end goes on to execute.
+- **Outcome:** the device signs a statement giving its public backup key with the owner
+  key the log lists for it and posts it to `/api/owner-backup-keys`
+  (`identity-agent-core/contracts/owner-backup-key/`). The Identity Agent checks it
+  against its own key log, records the key as that owner's, and answers a signed receipt.
+  Only a receipt for that very statement lets the device say the key is recorded.
 
 ---
 
