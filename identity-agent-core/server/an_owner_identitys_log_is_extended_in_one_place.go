@@ -382,7 +382,6 @@ func (s *CoreServer) signAndKeepReserved(eng ownerLogEngine, name string, r stor
 	if res.Status == "waiting_for_signatures" {
 		return nil, fmt.Errorf("%w: its key state needs more than this device's signature", errOwnerLogCannotBeExtended)
 	}
-	s.servedOwnerLogFollowsTheKeptOne(r.OwnerAID)
 	if err := s.ownerLogWitnesses().await(r.OwnerAID, res.SN); err != nil {
 		return nil, fmt.Errorf("the event at sequence number %d of %s is kept and was not queued for its witnesses, "+
 			"and is queued again when the core starts or the same anchor is asked for: %w", res.SN, r.OwnerAID, err)
@@ -580,11 +579,7 @@ func (s *CoreServer) heldOwnerLog(owner string) (ownerLogEngine, string, error) 
 		return nil, "", err
 	}
 	if !held {
-		kel, raws, lastSAID, lastSN := kelFromEvents(events)
-		res, err := s.KeriDriver.ReloadIdentity(&drivers.DriverReloadIdentityRequest{
-			AID: owner, SequenceNumber: lastSN, LastSAID: lastSAID, KEL: kel, RawEventsB64: raws,
-			Signatures: signaturesOf(events), UnsignedAtUpgrade: markedUnsignedOf(events),
-		})
+		res, err := s.reloadStoredLog(owner, events, "", "")
 		if err != nil {
 			return nil, "", fmt.Errorf("%w: %v", errOwnerLogCannotBeExtended, err)
 		}
@@ -620,10 +615,8 @@ func (s *CoreServer) heldOwnerLog(owner string) (ownerLogEngine, string, error) 
 
 // reloadOwnerLogs hands the engine the key log of every owner identity this
 // device minted, at start, so each can be extended and its key found,
-// finishes whatever was reserved and not kept when the core last stopped,
-// brings the copy of each log that is served up to the kept one, which a
-// restore can have replaced (servedOwnerLogFollowsTheKeptOne), and queues
-// again for the witnesses every event kept after a founding
+// finishes whatever was reserved and not kept when the core last stopped, and
+// queues again for the witnesses every event kept after a founding
 // (queueKeptOwnerLogEvents). What it cannot do it logs, and the core starts.
 func (s *CoreServer) reloadOwnerLogs() {
 	if s.KeriDriver == nil || s.DataStore == nil {
@@ -650,7 +643,6 @@ func (s *CoreServer) reloadOwnerLogs() {
 			}
 		}
 		if err == nil {
-			s.servedOwnerLogFollowsTheKeptOne(id.AID)
 			// A duplicitous owner identity's log is not queued: nothing more
 			// is sent as it, and it is not used again (ADR-087 decision 10).
 			// A given-up one is: a machine may still publish the event it
@@ -708,60 +700,23 @@ func anchorsIn(kel *drivers.DriverKelResponse, m string, seal json.RawMessage) (
 	return already, ""
 }
 
-// servedOwnerLogFollowsTheKeptOne brings the copy of an owner identity's log
-// that is served to whoever resolves it up to the kept log.
-//
-// That copy was taken once, when the identity was minted (rememberMinted-
-// Pairwise), and kept in a file beside the database. The kept log has grown
-// since, or been replaced by a restore. The kept log is the one this device
-// extends and proves itself with. The served copy is a second one, and is
-// refreshed here, after an event is kept and when the core starts, so the two
-// never say different things. A copy that already holds the kept events is
-// left as it is.
-//
-// At start the file has not yet been read into memory (restoreMintedPairwise
-// runs after the key logs are loaded), so the key is looked for there too,
-// and the file is written: what is read from it later is then the kept log.
-func (s *CoreServer) servedOwnerLogFollowsTheKeptOne(owner string) {
-	events, err := s.DataStore.GetEvents(owner)
-	if err != nil || len(events) == 0 {
-		return
+// keptOwnerIdentityLog is the key log the store keeps for aid, where aid is an
+// owner identity this device minted, and whether it is one. It is what is
+// served to whoever resolves the identity: the same log this device extends
+// and proves itself with, so the two cannot say different things. An error is
+// that the store could not be read, which says nothing about aid.
+func (s *CoreServer) keptOwnerIdentityLog(aid string) (kel []map[string]interface{}, minted bool, err error) {
+	if s.DataStore == nil {
+		return nil, false, nil
 	}
-	kel, _, _, _ := kelFromEvents(events)
-	key, known := s.getPairwiseKey(owner)
-	served, _ := s.getPairwiseKEL(owner)
-	if !known && s.DataDir != "" {
-		s.pairwiseFileMu.Lock()
-		all, _ := s.readMintedPairwise()
-		s.pairwiseFileMu.Unlock()
-		if m, ok := all[owner]; ok {
-			key, known, served = m.PublicKey, true, m.KEL
-		}
+	if _, minted, err = s.DataStore.MachineOwnerIdentity(aid); err != nil || !minted {
+		return nil, false, err
 	}
-	if sameEvents(served, kel) {
-		return
+	events, err := s.DataStore.GetEvents(aid)
+	if err != nil {
+		return nil, true, err
 	}
-	if known {
-		s.rememberMintedPairwise(owner, key, kel)
-		return
-	}
-	s.registerPairwiseKEL(owner, kel)
-}
-
-// sameEvents says whether two copies of a key log hold the same events, by
-// their digests.
-func sameEvents(a, b []map[string]interface{}) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		da, _ := a[i]["d"].(string)
-		db, _ := b[i]["d"].(string)
-		if da == "" || da != db {
-			return false
-		}
-	}
-	return true
+	return eventRecordsToKEDs(events), true, nil
 }
 
 // isASelfAddressingIdentifier says whether v has the shape of a digest KERI

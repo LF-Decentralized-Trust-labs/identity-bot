@@ -45,8 +45,8 @@ func newPairingChallenge() (string, error) {
 func (s *CoreServer) kelToPresent(aid string) []map[string]interface{} {
 	// The stored form first: it carries the canonical bytes each event was
 	// signed over and the signature itself, which is what proves authorship.
-	// The in-memory registry holds the parsed events only — readable, and
-	// unverifiable, so it is the fallback rather than the answer.
+	// What is published for a pairwise identifier is the parsed events only —
+	// readable, and unverifiable, so it is the fallback rather than the answer.
 	if kel := s.ownKELForIntroduction(aid); len(kel) > 0 {
 		return kel
 	}

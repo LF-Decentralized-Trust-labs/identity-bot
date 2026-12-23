@@ -72,12 +72,27 @@ func (s *CoreServer) registerPairwiseKEL(aid string, kel []map[string]interface{
 	r.Unlock()
 }
 
+// getPairwiseKEL is the key log published here for aid, for a caller to whom a
+// store that cannot be read and no log are the same answer.
 func (s *CoreServer) getPairwiseKEL(aid string) ([]map[string]interface{}, bool) {
+	kel, ok, err := s.publishedPairwiseKEL(aid)
+	if err != nil {
+		log.Printf("[pairwise] the key log of %s could not be read: %v", aid, err)
+	}
+	return kel, ok
+}
+
+// publishedPairwiseKEL is the key log published here for aid. An owner
+// identity's is read from the store, which is the only place it is kept.
+func (s *CoreServer) publishedPairwiseKEL(aid string) ([]map[string]interface{}, bool, error) {
+	if kel, minted, err := s.keptOwnerIdentityLog(aid); minted || err != nil {
+		return kel, len(kel) > 0, err
+	}
 	r := s.pairwise()
 	r.Lock()
 	defer r.Unlock()
 	k, ok := r.kels[aid]
-	return k, ok
+	return k, ok, nil
 }
 
 func (s *CoreServer) cachedKelCheck(aid string) (kelCheckResult, bool) {
@@ -95,7 +110,8 @@ func (s *CoreServer) cacheKelCheck(aid string, res kelCheckResult) {
 	r.Unlock()
 }
 
-// forgetPublishedPairwise empties what this core published. The file beside
+// forgetPublishedPairwise empties what this core published from memory. An
+// owner identity's key log stays served, from the store. The file beside
 // the profile is left: it is what the next Start of this same profile reads.
 func (s *CoreServer) forgetPublishedPairwise() {
 	s.pairwiseMu.Lock()
@@ -104,7 +120,8 @@ func (s *CoreServer) forgetPublishedPairwise() {
 }
 
 // rememberMintedPairwise publishes a pairwise identifier this core has just
-// minted and writes it down with the profile's data.
+// minted and writes it down with the profile's data. kel is empty for an owner
+// identity, whose log the store keeps and serves (keptOwnerIdentityLog).
 func (s *CoreServer) rememberMintedPairwise(aid, publicKeyB64 string, kel []map[string]interface{}) {
 	s.registerPairwiseKey(aid, publicKeyB64)
 	if len(kel) > 0 {

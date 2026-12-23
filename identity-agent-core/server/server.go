@@ -4053,7 +4053,12 @@ func (s *CoreServer) handleOobiServe(w http.ResponseWriter, r *http.Request) {
 		}
 		// Minted pairwise AID (e.g. an add-contact Ask signer): serve its OOBI from the
 		// registered KEL so a peer can resolve + add it.
-		if kel, ok := s.getPairwiseKEL(requestedAID); ok {
+		kel, ok, err := s.publishedPairwiseKEL(requestedAID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "Failed to read KEL", err.Error())
+			return
+		}
+		if ok {
 			publicURL := s.getPublicURL(r)
 			doc := map[string]interface{}{
 				"aid":  requestedAID,
@@ -5494,21 +5499,7 @@ func (s *CoreServer) reloadIdentityIntoDriver() error {
 
 	warnAboutUnprovableEvents(identity.AID, events)
 
-	kel, rawEvents, lastSAID, lastSN := kelFromEvents(events)
-
-	req := &drivers.DriverReloadIdentityRequest{
-		AID:               identity.AID,
-		PublicKey:         identity.PublicKey,
-		NextKeyDigest:     identity.NextKeyDigest,
-		SequenceNumber:    lastSN,
-		LastSAID:          lastSAID,
-		KEL:               kel,
-		RawEventsB64:      rawEvents,
-		Signatures:        signaturesOf(events),
-		UnsignedAtUpgrade: markedUnsignedOf(events),
-	}
-
-	result, err := s.KeriDriver.ReloadIdentity(req)
+	result, err := s.reloadStoredLog(identity.AID, events, identity.PublicKey, identity.NextKeyDigest)
 	if err != nil {
 		log.Printf("[identity-agent-core] KERI driver reload failed (non-fatal — issuing will require fresh inception): %v", err)
 		return fmt.Errorf("the engine could not reload the key log: %w", err)
@@ -5518,58 +5509,47 @@ func (s *CoreServer) reloadIdentityIntoDriver() error {
 	return nil
 }
 
-// kelFromEvents is a stored key log in the form an engine reloads: each event
-// parsed, the bytes it was published as beside it, and the tip. Bytes are
-// carried so an engine can verify the history rather than only continue it;
-// they are empty for events stored before the canonical bytes were kept.
-// markedUnsignedOf is which events were marked unsigned at upgrade, parallel to
-// the events kelFromEvents reads.
-func markedUnsignedOf(events []store.EventRecord) []bool {
-	out := make([]bool, 0, len(events))
-	for _, ev := range events {
-		var ked map[string]interface{}
-		if json.Unmarshal([]byte(ev.EventJSON), &ked) != nil {
-			continue
-		}
-		out = append(out, ev.UnsignedAtUpgrade)
-	}
-	return out
+// reloadStoredLog hands the engine the key log the store keeps for aid. It is
+// the one place that request is built, for the identity's own log, the record
+// identity's and an owner identity's alike. publicKey and nextKeyDigest are
+// what is kept beside the log, empty where nothing is: the engine then takes
+// them from the log.
+func (s *CoreServer) reloadStoredLog(aid string, events []store.EventRecord, publicKey, nextKeyDigest string) (*drivers.DriverReloadIdentityResponse, error) {
+	req := reloadRequestOf(events)
+	req.AID, req.PublicKey, req.NextKeyDigest = aid, publicKey, nextKeyDigest
+	return s.KeriDriver.ReloadIdentity(req)
 }
 
-// signaturesOf are the signatures stored with each event, parallel to the
-// events kelFromEvents reads.
-func signaturesOf(events []store.EventRecord) [][]string {
-	out := make([][]string, 0, len(events))
-	for _, ev := range events {
-		var ked map[string]interface{}
-		if json.Unmarshal([]byte(ev.EventJSON), &ked) != nil {
-			continue
-		}
-		out = append(out, ev.ControllerSignatures())
+// reloadRequestOf is a stored key log in the form an engine reloads: each event
+// parsed, with the bytes it was published as, its signatures and whether it
+// was marked unsigned at upgrade beside it, and the tip. Bytes are carried so
+// an engine can verify the history rather than only continue it; they are
+// empty for events stored before the canonical bytes were kept.
+func reloadRequestOf(events []store.EventRecord) *drivers.DriverReloadIdentityRequest {
+	req := &drivers.DriverReloadIdentityRequest{
+		KEL:               make([]map[string]interface{}, 0, len(events)),
+		RawEventsB64:      make([]string, 0, len(events)),
+		Signatures:        make([][]string, 0, len(events)),
+		UnsignedAtUpgrade: make([]bool, 0, len(events)),
 	}
-	return out
-}
-
-func kelFromEvents(events []store.EventRecord) ([]map[string]interface{}, []string, string, int) {
-	kel := make([]map[string]interface{}, 0, len(events))
-	raws := make([]string, 0, len(events))
-	lastSAID, lastSN := "", 0
 	for _, ev := range events {
 		var ked map[string]interface{}
 		if err := json.Unmarshal([]byte(ev.EventJSON), &ked); err != nil {
 			log.Printf("[identity-agent-core] KERI driver reload: failed to parse event %d of %s: %v", ev.SequenceNumber, ev.AID, err)
 			continue
 		}
-		kel = append(kel, ked)
-		raws = append(raws, ev.RawBytesB64)
+		req.KEL = append(req.KEL, ked)
+		req.RawEventsB64 = append(req.RawEventsB64, ev.RawBytesB64)
+		req.Signatures = append(req.Signatures, ev.ControllerSignatures())
+		req.UnsignedAtUpgrade = append(req.UnsignedAtUpgrade, ev.UnsignedAtUpgrade)
 		if d, ok := ked["d"].(string); ok && d != "" {
-			lastSAID = d
+			req.LastSAID = d
 		}
-		if ev.SequenceNumber > lastSN {
-			lastSN = ev.SequenceNumber
+		if ev.SequenceNumber > req.SequenceNumber {
+			req.SequenceNumber = ev.SequenceNumber
 		}
 	}
-	return kel, raws, lastSAID, lastSN
+	return req
 }
 
 // reviveAssetIdentity re-creates an asset's identity in the KERI driver after a
