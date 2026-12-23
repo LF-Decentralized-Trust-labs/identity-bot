@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import '../models/person_not_authenticated.dart';
 import 'the_agent_this_app_talks_to.dart';
 
 /// Type-agnostic preview returned by the scan gate (`/api/scan/decode`). The scanner renders
@@ -107,6 +108,8 @@ class ScanService {
         if (tier != null && tier.isNotEmpty) 'tier': tier,
       }),
     );
+    final refused = PersonNotAuthenticated.of(resp.statusCode, resp.body);
+    if (refused != null) throw refused;
     if (resp.statusCode != 200) {
       throw Exception('scan execute failed: ${resp.statusCode} ${resp.body}');
     }
