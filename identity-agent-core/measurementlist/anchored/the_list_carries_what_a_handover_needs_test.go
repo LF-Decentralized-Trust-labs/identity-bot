@@ -64,8 +64,9 @@ func TestAnAnchoredListsHandoverFieldsAreReadStrictly(t *testing.T) {
 
 // The whole check, as a core runs it: a genuine, witnessed list of the pinned
 // publisher that names a development image is refused by a production build, and
-// a refused list raises no floor, so the corrected one is not "a different list
-// at the same sequence". A development build takes it. The mode is the one this
+// a refused list raises no floor, so on this core the corrected one is not "a
+// different list at the same sequence" (a core that took the first one needs the
+// next sequence). A development build takes it. The mode is the one this
 // was compiled with, so each half runs in its own build.
 func TestAProductionCoreRefusesAPublishersListOfADevelopmentImage(t *testing.T) {
 	p := onekey(t)

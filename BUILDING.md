@@ -90,8 +90,9 @@ go build -ldflags "-X identity-agent-core/buildmode.rawMode=dev" ...
 ```
 
 A development build trusts the development keys, reports itself as one on
-`/api/health`, and relaxes the gates that refuse a machine that cannot attest. It
-must never be given to a user. See
+`/api/health`, relaxes the gates that refuse a machine that cannot attest, and
+accepts a measurement list that names development images, which a production build
+refuses. It must never be given to a user. See
 [ADR-043](docs/adr/043-developer-mode-roots-in-a-separate-trust-anchor.md).
 
 Never link a program with `-X testing.testBinary=1`. That is how `go test`

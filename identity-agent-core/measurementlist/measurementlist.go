@@ -179,9 +179,11 @@ func (e Entry) ValidAt(t time.Time) bool {
 	return !t.Before(e.ValidFrom) && (e.ValidUntil.IsZero() || t.Before(e.ValidUntil))
 }
 
-// AcceptedAt reports whether the entry's image may be taken as a new machine at
-// t: it is in its window and not retired, for whichever reason. An unreadable
-// retirement has no time of its own (ParseRetirement), so it holds at every t.
+// AcceptedAt reports whether the entry's image is accepted at t: it is in its
+// window and not retired, for whichever reason. An unreadable retirement has no
+// time of its own (ParseRetirement), so it holds at every t. A machine that asks
+// about the image it runs itself is answered by the same rule, as it is when the
+// entry's window has closed.
 func (e Entry) AcceptedAt(t time.Time) bool {
 	return e.ValidAt(t) && (e.Retired == nil || t.Before(e.Retired.At))
 }
@@ -202,8 +204,8 @@ type List struct {
 
 // Measurements returns the measurements accepted for one image kind at the
 // time the list was verified. A kind the list does not name, or whose entries
-// are all outside their window or retired, has none, which a caller must treat as "accept
-// nothing", never as "no restriction".
+// are all outside their window or retired, has none, which a caller must treat
+// as "accept nothing", never as "no restriction".
 func (l *List) Measurements(kind string) [][]byte {
 	if l == nil {
 		return nil

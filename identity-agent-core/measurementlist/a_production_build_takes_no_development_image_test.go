@@ -85,6 +85,15 @@ func TestARetiredImageIsNotAccepted(t *testing.T) {
 		if got := len(l.MeasurementsAt("individual", before)); got != c.before {
 			t.Errorf("%s: %d accepted before the date, want %d", name, got, c.before)
 		}
+		if c.now < c.before { // retired from that very instant, and not a second sooner
+			on, _ := time.Parse(time.RFC3339, at)
+			if got := len(l.MeasurementsAt("individual", on.Add(-time.Second))); got != c.before {
+				t.Errorf("%s: %d accepted a second before the date, want %d", name, got, c.before)
+			}
+			if got := len(l.MeasurementsAt("individual", on)); got != c.now {
+				t.Errorf("%s: %d accepted at the date, want %d", name, got, c.now)
+			}
+		}
 		if got := len(l.Measurements("individual")); got != c.now {
 			t.Errorf("%s: %d accepted now, want %d", name, got, c.now)
 		}

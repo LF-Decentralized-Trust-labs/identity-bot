@@ -62,8 +62,11 @@
 //  6. It is the newest list sealed and not withdrawn.
 //  7. Every rule of a signed list holds (measurementlist.FromContent): the
 //     sequence floor, the same sequence with other content, expiry, entry
-//     windows and shape.
+//     windows and shape, and, in a production build, no entry for a development
+//     image. A list that passes may still name retired images; they are not
+//     among its accepted measurements.
 //
 // The check is pure: it reads nothing and calls nothing. The time and the
-// witnesses' answers are inputs. A Resolver (resolver.go) is the network half.
+// witnesses' answers are inputs, and so is the build's own mode (buildmode),
+// which is compiled in. A Resolver (resolver.go) is the network half.
 package anchored

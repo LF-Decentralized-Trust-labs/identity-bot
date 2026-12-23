@@ -705,7 +705,7 @@
    },
    "expect": "refuse",
    "name": "a development image, read by a production build",
-   "why": ""
+   "why": "a rule of the content, not of the shape; a development build accepts it"
   },
   {
    "attributes": {
