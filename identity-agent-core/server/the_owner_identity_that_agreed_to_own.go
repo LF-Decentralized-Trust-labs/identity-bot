@@ -9,8 +9,11 @@ import (
 	"identity-agent-core/drivers"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
+	"identity-agent-core/ownership"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
+
+	keri "github.com/grapeid/keri-go"
 )
 
 // THE OWNER IDENTITY A DEVICE ANSWERS AN ORGANISATION AS.
@@ -19,9 +22,12 @@ import (
 // half of the relationship. The owner's half is that they agreed, and a device
 // reads it from what only the owner could have made:
 //
-//   - a founding owner's own key log anchors the organisation;
-//   - an owner brought in signed, with their owner key, the rotation that
-//     names them, and the organisation's log carries that signature.
+//   - their own key log anchors the organisation, as a founding owner's does;
+//   - they signed, with their owner key, a rotation that names them, as every
+//     owner brought in does, and the organisation's log carries that signature.
+//
+// A device restored from a copy made before the anchor has no record of it, and
+// reads it from the witnesses of the owner's own key log.
 //
 // A device answers as an owner identity of its own only where both halves are
 // there (ADR-030 Amendment 5, ADR-087).
@@ -51,12 +57,30 @@ func (s *CoreServer) theOwnerIdentityThatAgreed(aid string, records, kel []map[s
 	if len(named) == 0 {
 		return "", nil
 	}
+	return s.whichAgreed(named, aid, records, kel)
+}
+
+// whichAgreed is the first of named that agreed to own the organisation aid,
+// or errNeverAgreedToOwn. What this device holds is read for all of them
+// before any witness is asked.
+func (s *CoreServer) whichAgreed(named []store.MachineOwnerIdentity, aid string, records, kel []map[string]interface{}) (string, error) {
 	for _, id := range named {
 		if agreed, err := s.thisOwnerAgreed(id, aid, records, kel); err != nil {
 			return "", err
 		} else if agreed {
 			return id.AID, nil
 		}
+	}
+	var unread error
+	for _, id := range named {
+		if anchored, err := s.itsWitnessedLogAnchors(id, aid); err != nil {
+			unread = err
+		} else if anchored {
+			return id.AID, nil
+		}
+	}
+	if unread != nil {
+		return "", unread
 	}
 	return "", errNeverAgreedToOwn
 }
@@ -77,14 +101,46 @@ func (s *CoreServer) aNamedOwnerAgreed(owner, aid string, records, kel []map[str
 	if !known {
 		return errNeverAgreedToOwn
 	}
-	if agreed, err := s.thisOwnerAgreed(id, aid, records, kel); err != nil || agreed {
-		return err
-	}
-	return errNeverAgreedToOwn
+	_, err = s.whichAgreed([]store.MachineOwnerIdentity{id}, aid, records, kel)
+	return err
 }
 
-// thisOwnerAgreed is whether id, an owner identity of this device, agreed to
-// own the organisation aid, whose verified log is records, with fields kel.
+// itsWitnessedLogAnchors is whether id's own key log, as the store keeps it and
+// its witnesses hold it, anchors the organisation aid, where this device has no
+// record of what it anchors. An owner identity anchors one Identity Agent, so
+// the first anchor decides.
+func (s *CoreServer) itsWitnessedLogAnchors(id store.MachineOwnerIdentity, aid string) (bool, error) {
+	if id.AnchoredM != "" || id.DuplicitousAt != nil {
+		return false, nil
+	}
+	events, err := s.DataStore.GetEvents(id.AID)
+	if err != nil || len(events) == 0 {
+		return false, err
+	}
+	kept := ownLogForVerification(events)
+	held, err := s.readTheWitnessedLog(id.AID, kept, witnessThresholdOfHeld(events), len(events))
+	if err != nil {
+		return false, fmt.Errorf("whether you agreed to own this organisation could not be read from the witnesses of your own key log, so nothing was sent; try again later: %w", err)
+	}
+	for _, rec := range slices.Concat(kept, held.beyond) {
+		b64, _ := rec["raw_bytes_b64"].(string)
+		raw, err := drivers.DecodeRawBytes(b64)
+		if err != nil {
+			continue
+		}
+		if ev, err := keri.ParseEvent(raw); err != nil || ev.Ilk != "ixn" {
+			continue
+		}
+		if anchor, err := ownership.TheAnchorIn(raw); err == nil {
+			return anchor.Identifier == aid, nil
+		}
+	}
+	return false, nil
+}
+
+// thisOwnerAgreed is whether what this device holds shows that id, an owner
+// identity of its own, agreed to own the organisation aid, whose verified log
+// is records, with fields kel.
 //
 // A signature counts only by a key this device makes for id, and only over a
 // rotation that lists that key as id's.

@@ -395,13 +395,22 @@ keeps, for the invite, who redeemed it and as which identity, and the place it s
 event.
 
 Added 2026-12-22: the owner identity it answers as is one that agreed to own that organisation
-(`theOwnerIdentityThatAgreed`): the owner identity's own key log anchors the organisation, as at a
-founding, or the organisation's log carries, on a rotation that names the owner identity, a signature
-by the owner key it lists for it, and that key is one the device makes for that owner identity, as
-for an owner brought in. Where the log names an owner identity of the device and none of them agreed,
-the device refuses the invite, and makes and sends nothing. The same rule holds where the owner asks
-a waiting machine to take the place of the organisation's (ADR-087 Amendment 6, rule 12), and where
-the device signs a rotation under an invite it accepted, if the log names that owner identity now.
+(`theOwnerIdentityThatAgreed`). Either is enough:
+
+- the owner identity's own key log anchors the organisation, as it does from a founding. A device
+  restored from a copy made before the anchor reads it from that log's witnesses;
+- the organisation's log carries, on a rotation that names the owner identity, a signature by the
+  owner key it lists for it, and that key is one the device makes for that owner identity, as it
+  does once an owner has been brought in or has signed any later change.
+
+Where the log names an owner identity of the device and none of them agreed, the device refuses the
+invite, and makes and sends nothing. The same rule holds where the owner asks a waiting machine to
+take the place of the organisation's (ADR-087 Amendment 6, rule 12), and where the device signs a
+rotation under an invite it accepted, if the log names that owner identity now.
+
+| Limit | Kind | Does it stop this change doing its job? | Fix | Task |
+|---|---|---|---|---|
+| An owner whose device was restored from a copy made before their founding was finished is refused while the witnesses of their own key log cannot be read, and for good where that log names none. | Accepted by design | No: a device makes a new copy once the founding is finished, and one restored from any copy made since is not affected. | None: with no witness, nothing the device can read shows that they agreed. | none needed |
 
 ### What is sent and signed
 
