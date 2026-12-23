@@ -107,6 +107,34 @@ func (s *SQLiteStore) SaveEvent(record EventRecord) error {
 	return s.saveEvent(s.db, record)
 }
 
+// ErrPlaceTaken is that a key log already has an event at the place a new one
+// was to go.
+var ErrPlaceTaken = errors.New("the key log already has an event at that place")
+
+// ErrNoSuchContact is that no contact is kept with that identifier of ours.
+var ErrNoSuchContact = errors.New("no contact is kept with this identifier of ours")
+
+// SaveContactEvent writes the event to disk before it returns: what the event
+// anchors is handed out after, and an event lost with the power would have its
+// place signed again.
+func (s *SQLiteStore) SaveContactEvent(contactAID string, record EventRecord) error {
+	return s.durablyLocking("kel", false, func(tx *sql.Tx) error {
+		var ours, taken int
+		if err := tx.QueryRow(`SELECT (SELECT COUNT(*) FROM contacts WHERE aid = ? AND relationship_aid = ?),
+			(SELECT COUNT(*) FROM kel WHERE aid = ? AND seq_num = ?)`,
+			contactAID, record.AID, record.AID, record.SequenceNumber).Scan(&ours, &taken); err != nil {
+			return err
+		}
+		if ours == 0 {
+			return ErrNoSuchContact
+		}
+		if taken > 0 {
+			return ErrPlaceTaken
+		}
+		return s.saveEvent(tx, record)
+	})
+}
+
 // sqlExecer is what a write needs, so the same statement runs alone or inside a
 // transaction with others it must land with.
 type sqlExecer interface {
@@ -117,8 +145,8 @@ type sqlExecer interface {
 
 // insertEvent writes one event into the key log table. It is the one
 // statement that does, and only saveEvent (which holds an event of the
-// identity held to the rule a device of its kind sets) and the merge of an
-// owner identity's log call it. A test fails the build if anything else
+// identity held to the rule a device of its kind sets) and takeLogFrom (which
+// merges a backup's log whole) call it. A test fails the build if anything else
 // writes that table.
 func insertEvent(ex sqlExecer, record EventRecord) error {
 	// The signature and the canonical bytes are written, and were not.
@@ -500,6 +528,22 @@ func (s *SQLiteStore) DeleteContact(aid string) error {
 		return fmt.Errorf("failed to delete contact: %w", err)
 	}
 	return nil
+}
+
+func (s *SQLiteStore) DeleteContactAndOurLog(aid, ours string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("failed to delete contact: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM kel WHERE aid = ?
+		AND EXISTS (SELECT 1 FROM contacts WHERE aid = ? AND relationship_aid = ?)`, ours, aid, ours); err != nil {
+		return fmt.Errorf("failed to delete our key log with the contact: %w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM contacts WHERE aid = ?`, aid); err != nil {
+		return fmt.Errorf("failed to delete contact: %w", err)
+	}
+	return tx.Commit()
 }
 
 func (s *SQLiteStore) GetContactsByStatus(status string) ([]ContactRecord, error) {

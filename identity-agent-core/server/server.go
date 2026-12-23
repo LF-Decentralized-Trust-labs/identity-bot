@@ -342,6 +342,9 @@ type CoreServer struct {
 	// this one whose key log this Identity Agent writes (its record
 	// identity's); see signEventFor.
 	eventSigners sync.Map
+	// contactLogs holds one lock to each of our identifiers with a contact:
+	// one writer extends its key log at a time (issueAsWeAreKnownTo).
+	contactLogs sync.Map
 	// seedWork is the work that needs the identity's key while it is open, and
 	// ends when it is locked (the_lock_work.go).
 	seedWork seedWorkState
@@ -2811,9 +2814,10 @@ func (s *CoreServer) handleIssueCredential(w http.ResponseWriter, r *http.Reques
 	// Use our per-contact relationship (pairwise) AID as the issuer for this issuance, not root.
 	// Lookup contact by the presented holder AID (their side of the relationship).
 	issuerAID := identity.AID
+	var contact *store.ContactRecord
 	if req.HolderAid != "" {
 		if c, cerr := s.DataStore.GetContact(req.HolderAid); cerr == nil && c != nil && c.RelationshipAID != "" {
-			issuerAID = c.RelationshipAID
+			contact, issuerAID = c, c.RelationshipAID
 		}
 	}
 
@@ -2832,7 +2836,14 @@ func (s *CoreServer) handleIssueCredential(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	result, err := s.KeriDriver.IssueCredential(issuerAID, req.Claims, req.SchemaSaid, req.HolderAid, req.Edges)
+	var result *drivers.DriverIssueCredentialResponse
+	if contact != nil {
+		// Signed and kept here, whatever signature the caller sent: only this
+		// Identity Agent holds the key of our identifier with a contact.
+		result, req.CesrSignature, err = s.issueAsWeAreKnownTo(*contact, req.Claims, req.SchemaSaid, req.Edges)
+	} else {
+		result, err = s.KeriDriver.IssueCredential(issuerAID, req.Claims, req.SchemaSaid, req.HolderAid, req.Edges)
+	}
 	if errors.Is(err, errKeyElsewhere) {
 		writeKeyNotHeldHere(w)
 		return
@@ -2846,10 +2857,13 @@ func (s *CoreServer) handleIssueCredential(w http.ResponseWriter, r *http.Reques
 		result.AcdcJsonB64, result.IxnSaid, req.CesrSignature)
 	s.keepIssuedCredential(record)
 
-	// Persist the IXN event in the KEL (use the relationship AID when issuing via pairwise context)
-	if err := s.saveOwnInteraction(issuerAID, result.IxnEvent, result.IxnRawBytesB64,
-		result.SequenceNumber, req.CesrSignature); err != nil {
-		log.Printf("[identity-agent-core] CREDENTIAL: Failed to persist IXN event for credential %s: %v", result.AcdcSaid, err)
+	// The event that anchors it, in this identity's own log. A contact's is
+	// kept already.
+	if contact == nil {
+		if err := s.saveOwnInteraction(issuerAID, result.IxnEvent, result.IxnRawBytesB64,
+			result.SequenceNumber, req.CesrSignature); err != nil {
+			log.Printf("[identity-agent-core] CREDENTIAL: Failed to persist IXN event for credential %s: %v", result.AcdcSaid, err)
+		}
 	}
 
 	log.Printf("[identity-agent-core] CREDENTIAL: Issued %s for holder %s (IXN sn=%d)", result.AcdcSaid, req.HolderAid, result.SequenceNumber)
@@ -3591,7 +3605,8 @@ func (s *CoreServer) recountReceipts(eventSAID string) {
 // published bytes that parse to an event with that identifier and with that
 // identity's own prefix. A row whose recorded JSON merely names the
 // identifier, or whose bytes say it is another identity's, claims nothing.
-// An event no log claims, or that two claim, is not found.
+// An event no log claims, or that two claim, is not found. Nor is one of our
+// own identifier with a contact (isOursWithAContact).
 //
 // It fails closed, for that identity alone: if any of its stored events lacks
 // the bytes it was published as, its log cannot be walked, so none of its
@@ -3608,6 +3623,9 @@ func (s *CoreServer) logOfEvent(eventSAID string) (drivers.ValidateKELInput, boo
 	var claimant string
 	var claimed [][]byte
 	for _, aid := range candidates {
+		if s.isOursWithAContact(aid) {
+			continue
+		}
 		events, err := s.DataStore.GetEvents(aid)
 		if err != nil {
 			return drivers.ValidateKELInput{}, false
@@ -4847,7 +4865,7 @@ func (s *CoreServer) handleDeleteContact(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if err := s.DataStore.DeleteContact(aid); err != nil {
+	if err := s.forgetContact(*contact); err != nil {
 		writeError(w, http.StatusInternalServerError, "Failed to delete contact", err.Error())
 		return
 	}

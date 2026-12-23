@@ -157,7 +157,8 @@ func (s *CoreServer) publisherInput(r *http.Request, aid string) (didwebs.Publis
 		if err == nil && kel.AID != "" && kel.AID != aid {
 			// Found by name, and it is another identity's log: publishing it
 			// would put another identity's key in this one's document.
-			return didwebs.PublishInput{}, fmt.Errorf("the log held under %q is %s's, not %s's", kelName, kel.AID, aid)
+			// Whose it is is not said: the caller chose the name.
+			return didwebs.PublishInput{}, fmt.Errorf("no public key for aid %s", aid)
 		}
 		if err == nil {
 			kelEvents = kel.KEL

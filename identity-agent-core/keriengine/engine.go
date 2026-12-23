@@ -1164,8 +1164,12 @@ func (e *Engine) ReloadIdentity(req *drivers.DriverReloadIdentityRequest) (*driv
 		}
 	}
 
+	name := req.Name
+	if name == "" {
+		name = req.AID
+	}
 	e.state.put(&identity{
-		Name:            req.AID,
+		Name:            name,
 		AID:             req.AID,
 		PublicKey:       pub,
 		NextKeyDigest:   req.NextKeyDigest,
