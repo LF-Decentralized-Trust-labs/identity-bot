@@ -4,6 +4,7 @@
 **Date:** 2026-12-14
 **Amended:** 2026-12-22 — the person's score is checked before an approval is signed (Amendment 1)
 **Amended:** 2026-12-22 — the owner's device asks what waits for it, and an act has a short name (Amendment 2)
+**Amended:** 2026-12-22 — the owner's device gives its messaging keys again (Amendment 3)
 **Deciders:** Rob Andersen
 **Amends:** ADR-050, by its Amendment 5 (its list of actions closed to a controller gains `POST /api/owner-consents/{id}/decline`, decision 3)
 **Builds on:** ADR-045 (every asset gets an identity and a grant), ADR-050 (one check for controller actions, and the actions closed to a controller), ADR-077 Amendment of 2026-12-13 (an owner the key log names signs on their own device, through Ask action 9), ADR-087 (an owner's key log anchors the Identity Agent it founds)
@@ -85,8 +86,10 @@ What is needed is a way for the owner to say yes, on their own device, to exactl
 | A device learns of a request only while its front end is open and asks. Nothing wakes a phone that is locked | Not built yet | No: the code can still be scanned, and a request waits up to 7 days | A push to the device that says only that something waits | tracked |
 | An organisation this device has recorded at an address it no longer answers at lists nothing, and the device says it did not answer | Not built yet | No: it is said, and its codes can still be scanned | The device follows the organisation's published address | tracked |
 | An organisation with several owners answers no owner's sealed question, so each owner's device says it did not answer | Not built yet | No: an act is not asked of several owners yet either | The organisation takes a request sealed by any of its owners as that owner's | tracked |
-| Where the device or the organisation does not hold the owner's messaging keys exchanged at the founding, the device says it did not answer, each time | Not built yet | Partly, for that organisation: its codes can still be scanned | The owner's device gives its messaging keys again, signed as the owner | tracked |
 | A request is listed without asking whether the address it names answers, so opening it can fail | Accepted by design | No: opening it says so, and it stays listed | none needed | none needed |
+| An organisation on an earlier version refuses the messaging keys its owner's device gives again, so the device says it did not answer, each time | Accepted by design | No: its codes can still be scanned, and it ends with its update | none needed | none needed |
+| After giving its keys again a device sends its address once; where that is lost, an organisation that knew no address for its owner still knows none | Not built yet | No: the device asks the organisation, which needs no address for that | The address is sent again until it is taken | tracked |
+| A device whose messaging key file is there and cannot be read lists nothing, and says each organisation did not answer | Not built yet | No: its codes can still be scanned, and a founding there says the file is to be restored | The list says that this device cannot read its own keys | tracked |
 | At most 50 waiting Asks are listed, the newest, and the device is not told there are more | Accepted by design | No: a controller may have 5 open, so it takes more than ten askers at once, and the rest are listed as those are answered | none needed | none needed |
 | One consented request runs at a time, with no time limit around its handler, so a handler that is slow, or hangs, holds every other approval until it returns | Accepted by design | No: only an answer the owner signed reaches that point, and consents are rare. A time limit could end the wait but not a handler running in this process, which would then finish after its Ask was closed and say something different from what was recorded. A handler an act registers for must return promptly | none needed | none needed |
 | Spent consent signatures are remembered in memory; the Ask's executing state, kept on disk, is what stops a second run across a restart | Accepted by design | No | none needed: the Ask runs at most once whatever the signature memory holds | none needed |
@@ -116,3 +119,13 @@ The check is inside the execution of action 10, after the Ask is read again and 
 Approving is unchanged: a listed request opens by the same two calls as a scanned one, and is checked again by each.
 
 **Why.** An owner is often not beside the screen that asked. A code reaches only the person in front of it.
+
+## Amendment 3 (2026-12-22): the owner's device gives its messaging keys again
+
+**Decision.** Where an organisation turns a sealed question away before opening it, the owner's device gives it its own messaging keys and asks once more. It gives them with `POST /api/didcomm/peers`, the owner-only request that already records a peer, signed as the owner identity and for that organisation alone. A device that no longer holds messaging keys for the owner identity makes others and gives those.
+
+- **Who can change the record.** The owner alone, as before: the route is closed to a controller at any score and to every other caller. The keys take the place of any the organisation held for its owner: an owner who can sign may say which keys are theirs. An owner who asks from another device may give only the keys of the identity the request was proved to come from, signed or sealed. A sealed request is believed to be from whoever these records name.
+- **What a false refusal gains.** The refusal is not sealed, so a relay on the way can make one. It has the device give the same public keys again, once for each asking, and gains nothing else. The device's address goes to the organisation afterwards, sealed, and is taken only where it knows none for its owner.
+- **At the founding.** A device that cannot read its messaging keys does not ask to found, and says why. Before, it founded an organisation that could not reach its owner.
+
+**Why.** Either side can lose the keys exchanged at the founding, and the device then said that the organisation did not answer, each time it asked.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"identity-agent-core/didcomm"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/coretypes"
 	"identity-agent-core/store"
@@ -288,5 +290,128 @@ func TestAnOwnerDeclinesFromTheirDeviceAndNothingRuns(t *testing.T) {
 	}
 	if n := len(w.runs()); n != 0 {
 		t.Fatalf("a declined request ran %d times", n)
+	}
+}
+
+// Where the organisation or the device no longer holds the messaging keys the
+// two exchanged at the founding, the device gives its own again as the owner,
+// and what waits is listed. Fails before: it said the organisation did not
+// answer, each time.
+func TestAnOwnersDeviceGivesItsMessagingKeysAgain(t *testing.T) {
+	w := anEndToEndConsentWorldFor(t)
+	_, pointer := w.theControllerHasTheOwnerAsked(t, "north")
+	recorded := func() string {
+		p, _, err := w.org.peerFor(w.owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.DID.X25519
+	}
+	listsIt := func(when string) {
+		t.Helper()
+		// The same request signed again in the same second is a replay.
+		time.Sleep(1100 * time.Millisecond)
+		if waits := w.listed(t); len(waits) != 1 || waits[0].URL != pointer {
+			t.Fatalf("%s: %+v", when, waits)
+		}
+		ks, err := w.phone.keySetFor(w.owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if did, err := ks.DID(); err != nil || recorded() != did.X25519 {
+			t.Fatalf("%s: the organisation does not hold the device's keys (%v)", when, err)
+		}
+	}
+	setPeer := func(did *didcomm.DID) {
+		t.Helper()
+		didcommMu.Lock()
+		defer didcommMu.Unlock()
+		peers, err := w.org.loadPeers()
+		if err != nil {
+			t.Fatal(err)
+		}
+		delete(peers, w.owner)
+		if did != nil {
+			peers[w.owner] = peerRecord{AID: w.owner, DID: *did}
+		}
+		if err := w.org.savePeers(peers); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listsIt("as founded")
+
+	// With them it is told where the device is, where that can be reached.
+	const address = "https://owner.example"
+	w.phone.EndpointService.SetOverrideURL(address)
+	setPeer(nil)
+	listsIt("the organisation lost them")
+	if p, _, err := w.org.peerFor(w.owner); err != nil || p.Endpoint != canonicalPeerEndpoint(address) {
+		t.Fatalf("the owner's address: %q (%v)", p.Endpoint, err)
+	}
+
+	others, err := didcomm.GenerateKeySet(w.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	did, err := others.DID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	setPeer(did)
+	listsIt("the organisation holds others")
+
+	before := recorded()
+	didcommMu.Lock()
+	keys, err := w.phone.loadDIDCommKeys()
+	if err == nil {
+		delete(keys, w.owner)
+		err = w.phone.saveDIDCommKeys(keys)
+	}
+	didcommMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	listsIt("the device lost them")
+	if recorded() == before {
+		t.Fatal("the device had not lost its keys, so this proves nothing")
+	}
+
+	// Somebody on the way who turns every sealed request away has the same
+	// keys given again, once each asking, and nothing more: nothing is listed,
+	// and the organisation's record stays the owner's.
+	time.Sleep(1100 * time.Millisecond)
+	before = recorded()
+	real := w.org.router
+	var given, took int
+	w.org.router = chi.NewRouter()
+	w.org.router.HandleFunc("/*", func(rw http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case sealedTransportPath:
+			writeSealedError(rw, http.StatusForbidden, "this agent has no relationship with the sender of this envelope")
+			return
+		case "/api/didcomm/peers":
+			given++
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if bytes.Contains(body, []byte(address)) {
+				t.Error("whoever turned it away was shown the device's address")
+			}
+			rec := httptest.NewRecorder()
+			real.ServeHTTP(rec, r)
+			took = rec.Code
+			rw.WriteHeader(rec.Code)
+			return
+		}
+		real.ServeHTTP(rw, r)
+	})
+	rec := httptest.NewRecorder()
+	w.phone.buildRouter().ServeHTTP(rec, local(http.MethodGet, "/api/waiting-requests", ""))
+	var out waitingRequests
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Requests) != 0 ||
+		len(out.Troubles) != 1 || out.Troubles[0].Why != waitingNoAnswer {
+		t.Fatalf("turned away on the way: %s", rec.Body)
+	}
+	if given != 1 || took != http.StatusOK || recorded() != before {
+		t.Fatalf("given %d times, answered %d, the record changed: %v", given, took, recorded() != before)
 	}
 }

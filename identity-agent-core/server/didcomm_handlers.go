@@ -533,7 +533,9 @@ func (s *CoreServer) vouchForKeys(did *didcomm.DID) {
 // relationship-establishment step. After both sides register each other, authcrypt
 // works in both directions.
 func (s *CoreServer) handleRegisterDIDCommPeer(w http.ResponseWriter, r *http.Request) {
-	if !s.isOwner(r) {
+	// An owner's signature is spent at the gate, so it is not asked for again.
+	from, elsewhere := s.theOwnerElsewhereThatAsks(r)
+	if !elsewhere && !s.isOwner(r) {
 		jsonError(w, "peer registration is owner only", http.StatusForbidden)
 		return
 	}
@@ -545,9 +547,20 @@ func (s *CoreServer) handleRegisterDIDCommPeer(w http.ResponseWriter, r *http.Re
 		jsonError(w, "did (with aid) is required", http.StatusBadRequest)
 		return
 	}
+	// A sealed request is believed to be from whoever these records name, so
+	// an owner asking from elsewhere gives only their own keys.
+	if elsewhere && req.DID.AID != from {
+		jsonError(w, "an owner may give only their own messaging keys", http.StatusForbidden)
+		return
+	}
 	didcommMu.Lock()
 	peers, err := s.loadPeers()
 	if err == nil {
+		// An owner asking from elsewhere gives an address only where none is
+		// known: what made them ask may be somebody on the way.
+		if known := peers[req.DID.AID].Endpoint; known != "" && (elsewhere || req.Endpoint == "") {
+			req.Endpoint = known
+		}
 		peers[req.DID.AID] = peerRecord{AID: req.DID.AID, DID: req.DID, Endpoint: canonicalPeerEndpoint(req.Endpoint), AddedAt: time.Now().UTC()}
 		err = s.savePeers(peers)
 	}
@@ -557,6 +570,30 @@ func (s *CoreServer) handleRegisterDIDCommPeer(w http.ResponseWriter, r *http.Re
 		return
 	}
 	jsonResponse(w, map[string]any{"registered": req.DID.AID, "endpoint": req.Endpoint})
+}
+
+// theOwnerElsewhereThatAsks is the owner identity a request the gate admitted
+// as the owner's was proved to come from, where it did not come from this
+// computer: the one whose key signed it, or whose keys sealed it. A request
+// proved in any other way names nobody, so it matches no identifier.
+func (s *CoreServer) theOwnerElsewhereThatAsks(r *http.Request) (string, bool) {
+	how, _ := r.Context().Value(theGateAdmittedTheOwnerKey{}).(string)
+	switch how {
+	case "", ownerAtThisComputer:
+		return "", false
+	case ownerSealed:
+		return r.Header.Get(headerSealedFrom), true
+	case ownerSigned:
+		// The signature was checked under the key of the owner named here.
+		if aid := strings.TrimSpace(r.Header.Get(headerOwnerAID)); aid != "" {
+			return aid, true
+		}
+		// None is named only where there is one owner.
+		if owner, err := s.ownerAuthority(); err == nil && owner != nil {
+			return owner.AID, true
+		}
+	}
+	return "", true
 }
 
 // handleSendDIDCommMessage packs an authcrypt envelope from a local AID to a registered

@@ -51,6 +51,17 @@ const SealedTransportPath = "/api/sealed"
 // SealedMaxBody bounds what one envelope may carry.
 const SealedMaxBody = 8 << 20
 
+// SealedRefusal is a sealed request turned away before it was opened. It is
+// not sealed, so anybody on the way can have said it.
+type SealedRefusal struct {
+	Status int
+	Answer string
+}
+
+func (r *SealedRefusal) Error() string {
+	return fmt.Sprintf("the sealed transport was refused with %d: %s", r.Status, r.Answer)
+}
+
 // SendSealed carries one request from sender to the identity whose keys are
 // to, at base, and returns the answer once it has been opened and shown to
 // come from to unaltered.
@@ -100,8 +111,7 @@ func SendSealed(ctx context.Context, client *http.Client, sender *KeySet, to *DI
 		// rather than as the inner request's status, because a caller that
 		// confused "the request was refused with 403" with "the transport
 		// refused with 403" would retry the wrong thing.
-		return nil, fmt.Errorf("the sealed transport was refused with %d: %s",
-			resp.StatusCode, bytes.TrimSpace(answer))
+		return nil, &SealedRefusal{Status: resp.StatusCode, Answer: string(bytes.TrimSpace(answer))}
 	}
 	var replyEnv Envelope
 	if err := json.Unmarshal(answer, &replyEnv); err != nil {

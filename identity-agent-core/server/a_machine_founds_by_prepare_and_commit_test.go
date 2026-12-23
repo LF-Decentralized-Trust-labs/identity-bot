@@ -59,6 +59,23 @@ func claimFor(t *testing.T, owner *CoreServer, m *foundingMachine, code string, 
 	return aClaim{req: *req, offer: *offer, attempt: a}
 }
 
+// A device that cannot read its messaging keys asks for no founding: the
+// machine would have an owner it cannot reach privately.
+func TestNoFoundingIsAskedForWithoutTheOwnersMessagingKeys(t *testing.T) {
+	aMachineThatMayFound(t)
+	owner, m := adoptingOwner(t), aFoundingMachine(t)
+	c := claimFor(t, owner, m, m.offeredFromItsScreen(t), false)
+	if c.req.OwnerDID == nil || c.req.OwnerDID.AID != c.attempt.OwnerAID {
+		t.Fatalf("the request names other keys than the owner's: %+v", c.req.OwnerDID)
+	}
+	if err := os.WriteFile(owner.didcommKeysPath(), []byte("not a key file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.signedPrepareRequest(&c.attempt, attemptParams{}, c.offer); err == nil {
+		t.Fatal("a founding was asked for without the owner's messaging keys")
+	}
+}
+
 // post sends body to path at m and returns the status and the answer.
 func post(t *testing.T, m *foundingMachine, path string, body []byte) (int, []byte) {
 	t.Helper()
