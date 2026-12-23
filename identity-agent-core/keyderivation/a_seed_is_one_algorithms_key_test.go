@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/base64"
 	"go/ast"
+	"go/build"
 	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
 	"io/fs"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -42,6 +44,15 @@ func TestNothingExportedHandsOutABareChildSeed(t *testing.T) {
 		for _, f := range p.Files {
 			files = append(files, f)
 		}
+	}
+	// Built with -trimpath, a test does not know where the standard library's
+	// source is, which the importer reads. The go command does.
+	if build.Default.GOROOT == "" {
+		root, err := exec.Command("go", "env", "GOROOT").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		build.Default.GOROOT = strings.TrimSpace(string(root))
 	}
 	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
 	pkg, err := conf.Check("identity-agent-core/keyderivation", fset, files, nil)
