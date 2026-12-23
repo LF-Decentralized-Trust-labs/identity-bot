@@ -240,6 +240,18 @@ func (s *CoreServer) handleSignACeremonyRotation(w http.ResponseWriter, r *http.
 			http.Error(w, fmt.Sprintf("the organisation's key history cannot be read (%v), so this device will not sign a change to it", err), http.StatusConflict)
 			return
 		}
+		// An owner the log names now agreed to own the organisation, by the
+		// rule its invite is answered by.
+		if err := s.aNamedOwnerAgreed(in.redeemer, ev.Identifier, records, kel); errors.Is(err, errNeverAgreedToOwn) {
+			http.Error(w, "This organisation names you as an owner, and nothing shows that you agreed to own it, so this device will not sign.", http.StatusConflict)
+			return
+		} else if errors.Is(err, errAgreementNotRead) {
+			http.Error(w, "Whether you agreed to own this organisation could not be read from the witnesses of your own key log, so this device will not sign now. Try again later.", http.StatusConflict)
+			return
+		} else if err != nil {
+			http.Error(w, "this device could not read whether you agreed to own this organisation, so it will not sign: "+err.Error(), http.StatusConflict)
+			return
+		}
 		from = establishmentOf(newest)
 		// Abandoning an earlier rotation is decided by the witnesses, by the
 		// one rule every route uses. Whether there is a different rotation to

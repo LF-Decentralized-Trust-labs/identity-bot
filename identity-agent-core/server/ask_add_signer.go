@@ -15,8 +15,6 @@ import (
 	"identity-agent-core/internal/boundedread"
 	"identity-agent-core/login"
 	"identity-agent-core/secureenclave"
-
-	keri "github.com/grapeid/keri-go"
 )
 
 // t = 4 -> sign_org. During organisation creation, an individual's PERSONAL Identity
@@ -165,9 +163,13 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 		return nil, fmt.Errorf("no root seed on this device: %w", rerr)
 	}
 	defer zero(root)
-	orgEvents, oerr := s.theOrganisationsEvents(p.SiteAID, p.SiteOOBI)
+	records, oerr := s.theOrganisationsLog(p.SiteAID, p.SiteOOBI)
 	if oerr != nil {
 		return nil, fmt.Errorf("which of this person's owner keys comes next is read from the organization's key log: %w", oerr)
+	}
+	orgEvents, orgKEL, newest, oerr := theLogOf(records)
+	if oerr != nil {
+		return nil, fmt.Errorf("the organization's key log cannot be read, so there is nothing to bind the owner keys to: %w", oerr)
 	}
 
 	// 2) WHO AGREES: THE OWNER IDENTITY THE ORGANISATION'S LOG NAMES
@@ -175,16 +177,22 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 	//    key log names as an owner, never for this person's identifier with the
 	//    organisation. An owner named now agrees as the owner identity of
 	//    theirs the log names, and the organisation refuses any other for that
-	//    owner's invite. A person brought in agrees as an owner identity minted
-	//    now, which the rotation that brings them in will name: a machine is
+	//    owner's invite. It is one that agreed to own the organisation
+	//    (theOwnerIdentityThatAgreed); where the log names one of this device
+	//    and none agreed, nothing is made or sent. A person brought in agrees
+	//    as an owner identity minted now, which the rotation that brings them in will name: a machine is
 	//    told which identity may claim it before it starts, so it has to exist
 	//    before anybody asks for one, and its key is what the organisation's
 	//    backups are sealed to for this owner.
 	//    An invite the organisation did not sign is answered only as an owner
 	//    this very reading of its log names: none is made for it.
+	named, err := s.theOwnerIdentityThatAgreed(p.SiteAID, records, orgKEL)
+	if err != nil {
+		return nil, err
+	}
 	if !signedByTheOrganisation {
-		if err := s.anOwnerIsNamedIn(orgEvents); err != nil {
-			return nil, err
+		if named == "" {
+			return nil, errOnlyAnOwnerAnswersThis
 		}
 	} else {
 		// 3) Keep the organisation as a professional-tier contact, now that it
@@ -192,7 +200,7 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 		//    machine invited for is not recorded at that machine's address.
 		s.keepTheOrganisationAsAContact(p.OrgAID, p.OrgOOBI)
 	}
-	ownerAID, oobi, err := s.theOwnerIdentityToAgreeAs(orgEvents)
+	ownerAID, oobi, err := s.theOwnerIdentityToAgreeAs(named)
 	if err != nil {
 		return nil, err
 	}
@@ -277,10 +285,6 @@ func (addSignerAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map[
 	nextDigest, err := iacrypto.NextKeyDigest(ownerNextQB64)
 	if err != nil {
 		return nil, fmt.Errorf("the digest of the next owner key: %w", err)
-	}
-	newest := theNewestEstablishmentOf(orgEvents)
-	if newest == nil {
-		return nil, fmt.Errorf("the organization's key log holds no establishment event, so there is nothing to bind the owner keys to")
 	}
 	statement, err := anOwnersBindingStatement{Organisation: newest.Identifier, PriorSAID: newest.SAID, PriorSN: newest.SN,
 		OwnerAID: ownerAID, OwnerKey: ownerKeyQB64, OwnerNextDigest: nextDigest,
@@ -473,15 +477,11 @@ func (s *CoreServer) redeemAFoundingInvite(ctx AskContext, p signerPayload) (map
 	}, nil
 }
 
-// theOwnerIdentityToAgreeAs is the owner identity this device agrees to own the
-// organisation whose verified log is events as, with its introduction: the one
-// of this device's owner identities the log names as an owner now, or, where it
-// names none of them, one minted now for a person brought in.
-func (s *CoreServer) theOwnerIdentityToAgreeAs(events []*keri.Event) (aid, oobi string, err error) {
-	named, err := s.theOwnerIdentityNamedIn(events)
-	if err != nil {
-		return "", "", fmt.Errorf("the organisation's owners cannot be read from its key log: %w", err)
-	}
+// theOwnerIdentityToAgreeAs is the owner identity this device agrees as, with
+// its introduction: named, the one of its own that is an owner now
+// (theOwnerIdentityThatAgreed), or, where that is "", one minted now for a
+// person brought in.
+func (s *CoreServer) theOwnerIdentityToAgreeAs(named string) (aid, oobi string, err error) {
 	if named != "" {
 		oobi := ""
 		if s.EndpointService != nil {

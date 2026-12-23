@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -27,9 +26,9 @@ import (
 // founded the organisation, or the log it verified when it met the
 // organisation) and adds what the log's witnesses hold beyond it: the old
 // machine is gone, so its address is not asked. It asks as the owner identity
-// of its own that the organisation's log names as an owner (ADR-030 Amendment 5), and
-// sends nothing for an organisation whose log names none of them. What it
-// sends starts the owners' ceremony on the waiting machine; nothing changes
+// of its own that the organisation's log names as an owner and that agreed to
+// be one (theOwnerIdentityThatAgreed), and sends nothing where there is none.
+// What it sends starts the owners' ceremony on the waiting machine; nothing changes
 // until owners who meet the threshold in force have signed.
 
 // replaceAMachineAsk is what a person asks for when they replace their
@@ -72,7 +71,11 @@ func (s *CoreServer) handleAskToReplaceAMachine(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusConflict, "The organisation's log cannot be read", err.Error())
 		return
 	}
-	owner, err := s.theOwnerIdentityTheLogNames(kel)
+	owner, err := s.theOwnerIdentityThatAgreed(organisation, whole, kel)
+	if errors.Is(err, errNeverAgreedToOwn) {
+		writeCoded(w, http.StatusForbidden, "Not an owner", codeNotAnOwner, err.Error())
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusConflict, "The organisation's owners cannot be read", err.Error())
 		return
@@ -177,24 +180,4 @@ func (s *CoreServer) theOrganisationsKeptLog(organisation string) []map[string]i
 		return nil
 	}
 	return rec.KEL
-}
-
-// theOwnerIdentityTheLogNames is the owner identity this device holds, and
-// has not given up, that kel names as an owner (ADR-030 Amendment 5). It never mints
-// one, and answers "" where it holds none.
-func (s *CoreServer) theOwnerIdentityTheLogNames(kel []map[string]interface{}) (string, error) {
-	named, err := drivers.OwnersFromKEL(kel)
-	if err != nil {
-		return "", err
-	}
-	mine, err := s.DataStore.MachineOwnerIdentities()
-	if err != nil {
-		return "", err
-	}
-	for _, id := range mine {
-		if id.GivenUpFor == "" && slices.Contains(named, id.AID) {
-			return id.AID, nil
-		}
-	}
-	return "", nil
 }

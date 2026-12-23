@@ -14,6 +14,7 @@ import (
 	"identity-agent-core/keyderivation"
 	"identity-agent-core/login"
 	"identity-agent-core/secureenclave"
+	"identity-agent-core/store"
 
 	keri "github.com/grapeid/keri-go"
 )
@@ -196,7 +197,8 @@ func signOrgRedeemNamedFor(t *testing.T, s *CoreServer, orgURL, owner string) er
 	ask, _ := json.Marshal(signerPayload{OrgName: "Test Organisation", OrgAID: "EORG", SiteAID: "EORG", InviteToken: "tok"}.asItsOrganisationSignsAt(orgURL))
 	standInForTheOrganisationsLog(t, s)
 	ev := aFoundingNaming(t, owner)
-	s.organisationsEvents = func(string, string) ([]*keri.Event, error) { return []*keri.Event{ev}, nil }
+	itAgreedToOwn(t, s, owner, "EORG")
+	s.organisationsLog = aLogOf(ev)
 	_, err := addSignerAsk{}.Execute(s, AskContext{Base: orgURL, Token: "tok", AskBytes: ask, T: 4}, ScanDecision{Approved: true})
 	return err
 }
@@ -218,5 +220,28 @@ func standInForTheOrganisationsLog(t *testing.T, s *CoreServer) {
 		t.Fatal(err)
 	}
 	s.verifyParty = func(aid, _, _ string) (login.VerifiedParty, error) { return login.PartyForATest(aid), nil }
-	s.organisationsEvents = func(string, string) ([]*keri.Event, error) { return []*keri.Event{ev}, nil }
+	s.organisationsLog = aLogOf(ev)
+}
+
+// aLogOf is the reading of an organisation's log that holds events.
+func aLogOf(events ...*keri.Event) func(aid, oobi string) ([]map[string]interface{}, error) {
+	var records []map[string]interface{}
+	for _, ev := range events {
+		records = append(records, map[string]interface{}{"raw_bytes_b64": base64.StdEncoding.EncodeToString(ev.Raw)})
+	}
+	return func(string, string) ([]map[string]interface{}, error) { return records, nil }
+}
+
+// itAgreedToOwn records on device that owner, an owner identity of its own,
+// anchors organisation, as founding it does.
+func itAgreedToOwn(t *testing.T, device *CoreServer, owner, organisation string) {
+	t.Helper()
+	res, err := device.DataStore.(*store.SQLiteStore).DB().Exec(
+		`UPDATE machine_owner_identities SET anchored_m = ? WHERE aid = ?`, organisation, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		t.Fatalf("this device holds no owner identity %s", owner)
+	}
 }

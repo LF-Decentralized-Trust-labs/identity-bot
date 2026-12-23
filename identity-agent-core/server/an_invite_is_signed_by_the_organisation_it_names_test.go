@@ -601,9 +601,8 @@ func TestAnInviteTheOrganisationDidNotSignIsAnsweredOnlyByAnOwnerItsLogNames(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	device.organisationsEvents = func(string, string) ([]*keri.Event, error) {
-		return []*keri.Event{aFoundingNaming(t, owner)}, nil
-	}
+	itAgreedToOwn(t, device, owner, "EORG")
+	device.organisationsLog = aLogOf(aFoundingNaming(t, owner))
 	shown, err := (addSignerAsk{}).Preview(device, AskContext{Base: inviter.URL, Token: "tok", AskBytes: ask, T: 4})
 	if err != nil {
 		t.Fatalf("an owner the organisation's log names was not shown its invite: %v", err)
@@ -645,15 +644,17 @@ func TestAnOwnerIsNamedInTheVeryLogThatIsActedOn(t *testing.T) {
 		t.Skipf("login engine unavailable: %v", err)
 	}
 	standInForTheOrganisationsLog(t, device)
-	namesNobody := device.organisationsEvents
+	namesNobody := device.organisationsLog
 	owner, _, err := device.mintAnIdentityToClaimAMachineWith(machineKindOrganisation)
 	if err != nil {
 		t.Fatal(err)
 	}
+	itAgreedToOwn(t, device, owner, "EORG")
+	namesOwner := aLogOf(aFoundingNaming(t, owner))
 	reads := 0
-	device.organisationsEvents = func(aid, oobi string) ([]*keri.Event, error) {
+	device.organisationsLog = func(aid, oobi string) ([]map[string]interface{}, error) {
 		if reads++; reads == 1 {
-			return []*keri.Event{aFoundingNaming(t, owner)}, nil
+			return namesOwner(aid, oobi)
 		}
 		return namesNobody(aid, oobi)
 	}

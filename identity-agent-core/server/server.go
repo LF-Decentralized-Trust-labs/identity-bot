@@ -209,13 +209,13 @@ type CoreServer struct {
 	founding sync.Mutex
 
 	loginHandler *login.Handler
-	// verifyParty and organisationsEvents stand in for verifying a named
+	// verifyParty and organisationsLog stand in for verifying a named
 	// party's key log and reading an organisation's, in tests that stand up
 	// no log. A test's stand-in makes its party with login.PartyForATest,
 	// which works only in a test binary. Nil (always, outside tests) is the
 	// real check.
-	verifyParty         func(aid, oobi, delegatorOOBI string) (login.VerifiedParty, error)
-	organisationsEvents func(aid, oobi string) ([]*keri.Event, error)
+	verifyParty      func(aid, oobi, delegatorOOBI string) (login.VerifiedParty, error)
+	organisationsLog func(aid, oobi string) ([]map[string]interface{}, error)
 	// redeemedInvites remembers where, and as whom, this agent redeemed an invite,
 	// so it can later ask the inviting app what it published for it.
 	redeemedInvites redeemedInviteBook
