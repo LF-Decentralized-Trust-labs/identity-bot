@@ -24,8 +24,9 @@
 // anyone can rebuild the image and recompute it offline with sev-snp-measure)
 // and the window in which it is accepted. During an update the old and the new
 // image both have entries valid at once. An entry stops being accepted at its
-// valid_until, or when a newer list (a higher sequence) leaves it out; an
-// entry outside its window is carried for the record and is not accepted.
+// valid_until, from the time it is retired, or when a newer list (a higher
+// sequence) leaves it out; an entry outside its window, or retired, is carried
+// for the record and is not accepted.
 //
 // # What is refused
 //
@@ -33,8 +34,9 @@
 // still name an image since found vulnerable), or a different list at that
 // same sequence; a list past its expiry, dated in the future, or one that
 // expires before it was published; a malformed measurement; a repeated
-// measurement or image kind; an unknown field or version. There is no partial
-// acceptance: any fault refuses the whole list.
+// measurement or image kind; an unknown field or version; and, unless the
+// reader is a development build, an entry marked as development. There is no
+// partial acceptance: any fault refuses the whole list.
 package measurementlist
 
 import (
@@ -80,6 +82,7 @@ var (
 	ErrBadMeasurement   = errors.New("the list holds a malformed measurement")
 	ErrDuplicateEntries = errors.New("the list repeats a measurement or an image kind")
 	ErrBadEntry         = errors.New("a list entry does not say what its measurement was computed from, or when it is valid")
+	ErrDevelopmentEntry = errors.New("the list names a development image, which a production build does not accept")
 )
 
 // ComputedFrom is what a measurement was computed from. Everything here is
@@ -108,7 +111,7 @@ type Entry struct {
 	// The rest is read from a VersionHandover list and is zero in a Version 1
 	// list, which a handover therefore refuses (HasSVN is false).
 	//
-	// Environment is "production" or "development".
+	// Environment is EnvironmentProduction or EnvironmentDevelopment.
 	Environment string
 	// SVN is the image's security version; HasSVN says the list gave one.
 	SVN    uint32
@@ -118,6 +121,13 @@ type Entry struct {
 	// Retired is nil for an entry that is not retired.
 	Retired *Retirement
 }
+
+const (
+	EnvironmentProduction = "production"
+	// EnvironmentDevelopment is an instance of an image started for development.
+	// Only a development build reads a list that names one (Rules.Development).
+	EnvironmentDevelopment = "development"
+)
 
 // Retirement is an entry's "retired" field. An entry with none is not retired.
 type Retirement struct {
@@ -169,6 +179,13 @@ func (e Entry) ValidAt(t time.Time) bool {
 	return !t.Before(e.ValidFrom) && (e.ValidUntil.IsZero() || t.Before(e.ValidUntil))
 }
 
+// AcceptedAt reports whether the entry's image may be taken as a new machine at
+// t: it is in its window and not retired, for whichever reason. An unreadable
+// retirement has no time of its own (ParseRetirement), so it holds at every t.
+func (e Entry) AcceptedAt(t time.Time) bool {
+	return e.ValidAt(t) && (e.Retired == nil || t.Before(e.Retired.At))
+}
+
 // List is a verified list. It exists only as the result of Verify.
 type List struct {
 	Sequence    int64
@@ -185,7 +202,7 @@ type List struct {
 
 // Measurements returns the measurements accepted for one image kind at the
 // time the list was verified. A kind the list does not name, or whose entries
-// are all outside their window, has none, which a caller must treat as "accept
+// are all outside their window or retired, has none, which a caller must treat as "accept
 // nothing", never as "no restriction".
 func (l *List) Measurements(kind string) [][]byte {
 	if l == nil {
@@ -201,7 +218,7 @@ func (l *List) MeasurementsAt(kind string, t time.Time) [][]byte {
 	}
 	var out [][]byte
 	for _, e := range l.Images[kind] {
-		if e.ValidAt(t) {
+		if e.AcceptedAt(t) {
 			out = append(out, e.Measurement)
 		}
 	}
@@ -245,12 +262,15 @@ type Content struct {
 }
 
 // Rules are the rules a list's content is held to whoever vouched for it: the
-// highest sequence already accepted, the hash of the list accepted at it, and
-// the time.
+// highest sequence already accepted, the hash of the list accepted at it, the
+// time, and whether the reader is a development build.
 type Rules struct {
 	MinSequence int64
 	SeenDigest  string
 	Now         time.Time
+	// Development says the reader is a development build, which alone reads a
+	// list that names development images. Left out, it is a production build.
+	Development bool
 }
 
 // FromContent holds a list's content to the rules and returns the list only if
@@ -306,6 +326,12 @@ func FromContent(c Content, digest string, r Rules) (*List, error) {
 				if err := addHandoverFields(&e, c.v2[kind][i]); err != nil {
 					return nil, fmt.Errorf("%w: in %q", err, kind)
 				}
+				// A development instance of an image is not the one an owner is
+				// promised, so a list that offers one to a production build is a
+				// publishing mistake and nothing on it is taken (ADR-076).
+				if e.Environment != EnvironmentProduction && !r.Development {
+					return nil, fmt.Errorf("%w: %q in %q", ErrDevelopmentEntry, e.Image, kind)
+				}
 			}
 			// A measurement listed twice, or under two kinds, is a publishing
 			// mistake that would let one image stand as another.
@@ -325,7 +351,7 @@ func FromContent(c Content, digest string, r Rules) (*List, error) {
 // "retired" is not a refusal of the list but a revoked entry, so one bad entry
 // withdraws itself and nothing else.
 func addHandoverFields(e *Entry, w wireEntryV2) error {
-	if w.Environment != "production" && w.Environment != "development" {
+	if w.Environment != EnvironmentProduction && w.Environment != EnvironmentDevelopment {
 		return fmt.Errorf("%w: environment %q", ErrBadEntry, w.Environment)
 	}
 	if w.SVN == nil {
