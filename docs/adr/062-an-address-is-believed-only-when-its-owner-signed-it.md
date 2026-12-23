@@ -254,8 +254,36 @@ answer. Anything at a genuine origin of the agent (its URL relay, or a reverse
 proxy that decrypts the agent's traffic) can pass the proof, by forwarding the
 question to the agent, and then alter later responses.
 
-No Dart verifier exists yet: `packages/agent_client` has no key-proof check at
-all, so an app built on it does not make this check. A verifier written there
+**Amended 2026-12-23: a computer asks before it becomes a front end.** A computer
+asking to act for an identity has its own core check who is at the address it was given
+(`POST /api/verify/identity-elsewhere`). The core reads the key log there, verifies it, and
+then asks that same address for the proof above. Without a proof that holds, the answer is
+"not verified" and the computer records nothing.
+
+So a computer cannot be paired with an Identity Agent from before the proof until that is
+updated, nor with one whose clock is outside the two minutes and one minute above.
+
+One case goes on without a proof: a computer already recorded as the front end for that same
+identity at that same address, path included, where the answer is no proof at all, or where
+the identity's log commits to no keyset and the keys offered are not signed by the identity.
+The first is any answer with a status other than 200, as an Identity Agent from before the
+question gives; a 200 that holds no proof, or no answer, is refused. The second is an
+identity founded before logs committed to a keyset, whose key is on another device. Refusing
+either would lock out a computer already paired when its authorisation ends and it asks
+again. Any other proof that does not hold is refused there too, a clock outside those limits
+included.
+
+| Limit | Kind | Does it stop this change doing its job? | Fix | Task |
+|---|---|---|---|---|
+| The proof is of the host and port, not of the path. Where several Identity Agents share one host, it does not tell them apart. | Not built yet | Partly: for an Identity Agent with a host of its own it holds in full. | The path is part of what is signed. | tracked |
+| The person is not told when the identity proved is not the one they meant: an address can prove an identity of its own. | Not built yet | No: the identity recorded is the one that is there. | When a computer asks again, compare it with the one recorded and refuse a silent change. For a first pairing, not designed yet. | tracked |
+| At the address a computer is already paired with, no proof is needed, though it gave one before. A computer paired before this amendment is not asked for one either. | Goes away on upgrade: once every Identity Agent answers the question and every log commits to its keyset, the exception is removed. | No: a computer being paired is always checked. | Remove the exception. | tracked |
+| A computer cannot be newly paired with an identity whose log commits to no keyset and whose key is on another device, nor paired, or paired again, with one whose keys sign only together. | Not built yet | No: it refuses, and lets nobody in. | The identity commits to its keyset; a proof made by several keys. | tracked |
+| The check is made when a computer is paired, not at each connection. | Not built yet | No: it settles which address is recorded. | Ask for the proof at each launch. | tracked |
+| A log cut short before a key change is not noticed here. | Not built yet | No: it needs keys the identity has replaced. | Ask the log's own witnesses for its newest event. | tracked |
+
+No Dart verifier exists yet: `packages/agent_client` has no key-proof check of its
+own, so an app built on it makes this check only by asking the core beside it. A verifier written there
 must check that the log's inception names the identifier asked, send the origin
 built from the URL it dialled spelled as `endpointrecord.CheckOrigin` expects
 (an explicit port, `:443` for https), and require both signatures, which needs

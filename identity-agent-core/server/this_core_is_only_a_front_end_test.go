@@ -442,10 +442,15 @@ func TestAFrontEndStillChecksWhoIsAtAnAddress(t *testing.T) {
 	s.engineSigns()
 	real := s.buildRouter()
 
-	theirs := signedlog.Incept(t, signedlog.NewKeys(t, 2)).Rotate()
+	theirs, keys := anIdentityWithKeys(t)
+	theirs.Rotate()
 	var asked atomic.Int32
-	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked.Add(1)
+		if r.URL.Path == "/api/identity/proof" {
+			provenWith(keys, 0)(w, r)
+			return
+		}
 		json.NewEncoder(w).Encode(map[string]interface{}{"kel": theirs.Records()})
 	}))
 	t.Cleanup(elsewhere.Close)

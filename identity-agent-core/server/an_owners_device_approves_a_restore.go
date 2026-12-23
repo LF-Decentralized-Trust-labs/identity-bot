@@ -828,6 +828,10 @@ type aKeyProof struct {
 	answer                 didcomm.KeyProof
 }
 
+// errNoKeyProofGiven is an address that answered the question with something
+// other than a proof, as an Identity Agent from before the question does.
+var errNoKeyProofGiven = errors.New("no proof was given")
+
 // askForAKeyProof asks address to prove it holds aid's keys in force (ADR-062,
 // decision 5): two valid logs can be served by anybody, so the party answering
 // there signs a challenge this device chose. Nothing is proved until check.
@@ -845,7 +849,7 @@ func askForAKeyProof(client *http.Client, address, aid string) (*aKeyProof, erro
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
-		return nil, fmt.Errorf("the address answered %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
+		return nil, fmt.Errorf("%w: the address answered %d: %s", errNoKeyProofGiven, resp.StatusCode, strings.TrimSpace(string(msg)))
 	}
 	if err := boundedread.Decode(resp.Body, boundedread.Document, &p.answer); err != nil {
 		return nil, err

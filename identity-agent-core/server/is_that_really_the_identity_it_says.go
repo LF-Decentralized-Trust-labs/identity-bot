@@ -2,9 +2,16 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
+
+	"identity-agent-core/didcomm"
+	"identity-agent-core/endpointrecord"
 )
 
 // Checking that the identity answering at an address is the one it claims.
@@ -17,11 +24,14 @@ import (
 // address could name any identity and be believed — and once it is written
 // down, every later launch trusts it.
 //
-// WHAT MAKES THE ANSWER WORTH ANYTHING is that a key event log is
-// self-verifying. The identifier is derived from the inception event, so a log
-// that checks out cannot name an identifier other than the one it belongs to.
-// Nobody has to be trusted for this: not the agent, not the address, not
-// whatever is in between.
+// WHAT MAKES THE ANSWER WORTH ANYTHING is two checks, and neither is enough
+// alone. A key event log is self-verifying: the identifier is derived from the
+// inception event, so a log that checks out cannot name an identifier other
+// than the one it belongs to. It does not say who is answering. So the address
+// is then asked to prove, to a challenge made now,
+// that it holds the keys the log has in force (ADR-062, "an address also shows
+// it holds the keys"). The proof is of the address's host and port. What it does
+// not tell apart is in the limits there.
 //
 // It runs on the ASKING computer's own core, because that is the only party
 // with an engine it controls. Asking the agent to verify itself would be asking
@@ -76,7 +86,16 @@ func (s *CoreServer) handleVerifyAnIdentityElsewhere(w http.ResponseWriter, r *h
 		return
 	}
 
-	events, err := s.fetchKELFromOOBI(oobi)
+	// The address the identity's own routes hang off, which is what will be
+	// dialled from now on and so what has to prove itself.
+	at, err := whereAnIdentityIsServed(oobi, aid)
+	if err != nil {
+		writeJSON(w, verifyIdentityResponse{Why: err.Error()})
+		return
+	}
+
+	client := s.peerClient(15*time.Second, oobi)
+	events, err := fetchKELWith(client, oobi)
 	if err != nil {
 		writeJSON(w, verifyIdentityResponse{
 			Why: fmt.Sprintf("could not read the key history at %s: %v", oobi, err)})
@@ -113,9 +132,56 @@ func (s *CoreServer) handleVerifyAnIdentityElsewhere(w http.ResponseWriter, r *h
 		return
 	}
 
+	if err := addressProvesTheKey(client, at, aid, events); err != nil {
+		cannotProve := errors.Is(err, errNoKeyProofGiven) || errors.Is(err, didcomm.ErrNothingTiesTheKeys)
+		if !cannotProve || !s.isAlreadyAFrontEndFor(aid, at) {
+			why := fmt.Sprintf("that address did not prove it holds the identity's keys: %v", err)
+			if errors.Is(err, errNoKeyProofGiven) {
+				why += " (the Identity Agent there may need updating)"
+			}
+			writeJSON(w, verifyIdentityResponse{Why: why})
+			return
+		}
+		log.Printf("[front-end] %s gave no proof that it holds the keys of %s; this computer already acts "+
+			"for that identity there, so it goes on as before", at, aid)
+	}
+
 	writeJSON(w, verifyIdentityResponse{
 		Verified:  true,
 		AID:       aid,
 		PublicKey: val.CurrentPublicKey,
 	})
+}
+
+// isAlreadyAFrontEndFor is whether this computer is recorded as a front end for
+// aid at address, its path included: several Identity Agents can share one host.
+//
+// Such a computer asks this question again when its authorisation has ended and
+// it asks to act once more. An Identity Agent from before the key proof gives
+// none, and one whose log commits to no keyset may give one that nothing ties
+// to the identity. Refusing either would lock out a computer paired with it. The
+// record is the address this computer already dials every day, so going on there
+// lets in no other. An address whose proof does not hold is refused here like
+// any other, and a computer not yet paired is never let past without one.
+func (s *CoreServer) isAlreadyAFrontEndFor(aid, address string) bool {
+	f, err := s.whatThisCoreIsAFrontEndFor()
+	return err == nil && f != nil && f.AgentAID == aid && isTheSameAddress(f.AgentURL, address)
+}
+
+// isTheSameAddress is whether a and b are one origin and one path under it, a
+// slash at the end aside.
+func isTheSameAddress(a, b string) bool {
+	where := func(address string) (origin, path string) {
+		u, err := url.Parse(address)
+		if err != nil {
+			return "", ""
+		}
+		if origin, err = endpointrecord.OriginOf(address); err != nil {
+			return "", ""
+		}
+		return origin, strings.TrimRight(u.EscapedPath(), "/")
+	}
+	originA, pathA := where(a)
+	originB, pathB := where(b)
+	return originA != "" && originA == originB && pathA == pathB
 }

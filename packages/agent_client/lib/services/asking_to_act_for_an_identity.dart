@@ -268,10 +268,11 @@ class AskingToActForAnIdentity {
   /// it controls. Asking the agent to verify itself would be asking the thing
   /// under question to answer for itself.
   ///
-  /// The answer is worth something because a key event log is self-verifying:
-  /// the identifier is derived from the inception event, so a log that checks
-  /// out cannot name an identifier other than its own. Nobody is trusted for
-  /// this — not the agent, not the address, not whatever is in between.
+  /// The answer rests on two checks. A key event log is self-verifying: the
+  /// identifier is derived from the inception event, so a log that checks out
+  /// cannot name an identifier other than its own. It does not say
+  /// who is answering, so the core also has the address prove, to a fresh
+  /// challenge, that it holds the keys the log has in force.
   ///
   /// Throws rather than returning false. There is one thing to do about every
   /// reason it fails, and a caller offered a boolean will eventually treat one

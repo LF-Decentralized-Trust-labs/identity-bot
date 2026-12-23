@@ -1,6 +1,7 @@
 package didcomm
 
 import (
+	"errors"
 	"fmt"
 
 	"identity-agent-core/iacrypto"
@@ -104,14 +105,19 @@ func CheckKeysBelongTo(did *DID, kelEvents []map[string]interface{}, currentKey 
 
 	// Vouched for by the identity's current signing key.
 	if did.KelSig == "" {
-		return KeysUntied, fmt.Errorf("%s neither commits to these keys nor signs for them, "+
-			"so nothing connects them to that identity", did.AID)
+		return KeysUntied, fmt.Errorf("%s %w", did.AID, ErrNothingTiesTheKeys)
 	}
 	if err := vouchedBy(did, currentKey); err != nil {
 		return KeysUntied, err
 	}
 	return KeysVouched, nil
 }
+
+// ErrNothingTiesTheKeys is an identity whose log commits to no keyset, offered
+// keys its current key did not sign: as an identity founded before keysets were
+// committed to, whose current key is not on the machine that answers.
+var ErrNothingTiesTheKeys = errors.New("neither commits to these keys nor signs for them, " +
+	"so nothing connects them to that identity")
 
 // vouchedBy reports, as an error naming why not, whether the identity's current
 // signing key signed the keys did offers.
