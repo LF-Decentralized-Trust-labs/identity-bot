@@ -1,7 +1,8 @@
 """Judge the witness receipts identity-agent-core writes with keripy's own parser.
 
-    (cd witnessproto && OUR_RECEIPTS_OUT=/tmp/r.json go test . -run TestWriteOurReceiptsForKeripyToJudge)   # witnessproto is its own module
-    python3 -I interop/verify_witness_receipts_with_keripy.py /tmp/r.json   # needs keri==1.3.6
+    (cd witnessproto && go test . -run TestKeripyAcceptsOurReceipts)   # needs keri==1.3.6, in KERIPY_PYTHON or python3
+
+which writes the cases and runs this file with them.
 
 The cases are keripy's own inception (made by make_witness_receipt_vectors.py)
 and OUR receipts of it, written from the same witness keys. A fresh Kevery is
@@ -50,5 +51,5 @@ good = judge(case, tamper=False)
 bad = judge(case, tamper=True)
 want = len(case["receipts"])
 print(f"keripy stored {good} of {want} witness signatures; with one character changed, {bad}")
-if good != want or not isinstance(bad, int) or bad >= want:
+if good != want or bad != 0:
     sys.exit(1)

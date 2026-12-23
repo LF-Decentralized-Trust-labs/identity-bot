@@ -25,6 +25,7 @@ import (
 
 	"identity-agent-core/activitylog"
 	"identity-agent-core/asset"
+	"identity-agent-core/authprovider"
 	"identity-agent-core/avatar"
 	"identity-agent-core/backup"
 	"identity-agent-core/buildmode"
@@ -63,6 +64,11 @@ import (
 )
 
 type CoreServer struct {
+	// personAuthenticator says how sure this Identity Agent is of the person at
+	// this device. Nil until a provider is supplied
+	// (the_person_is_who_they_say_before_an_approval.go).
+	personAuthenticator authprovider.Provider
+
 	// activityLogSigner signs the activity log; it is told to forget its key when the
 	// root changes under it.
 	activityLogSigner *invocationSigner

@@ -2,6 +2,7 @@
 
 **Status:** Accepted (2026-12-14)
 **Date:** 2026-12-14
+**Amended:** 2026-12-22 — the person's score is checked before an approval is signed (Amendment 1)
 **Deciders:** Rob Andersen
 **Amends:** ADR-050, by its Amendment 5 (its list of actions closed to a controller gains `POST /api/owner-consents/{id}/decline`, decision 3)
 **Builds on:** ADR-045 (every asset gets an identity and a grant), ADR-050 (one check for controller actions, and the actions closed to a controller), ADR-077 Amendment of 2026-12-13 (an owner the key log names signs on their own device, through Ask action 9), ADR-087 (an owner's key log anchors the Identity Agent it founds)
@@ -72,10 +73,14 @@ What is needed is a way for the owner to say yes, on their own device, to exactl
 
 | Limit | Kind | Does it stop this change doing its job? | Fix | Task |
 |---|---|---|---|---|
-| Nothing has run on a real device: the new signed form has been proved in-process only | Not built yet | Partly: approving from a phone is the case it exists for. It is proved on a phone built from the merged code before the form is called done | Run it on an Android phone and an iPhone | tracked |
+| Approving has run on an Android device, and never on an iPhone | Not proved | No, for Android; for an iPhone, not known | Run it on an iPhone | tracked |
 | The owner's device takes the organisation's signing key from the key log the organisation itself serves, not from its witnesses | Not built yet | No: the Ask must also name an Identity Agent this device founded and recorded, and the organisation refuses an answer once its newest establishment event moves | Read the organisation's key log from its witnesses before showing the Ask, waiting while they lag | tracked |
 | An organisation with more than one owner cannot be asked; the request is refused and says so | Not built yet | No, for an organisation with one owner | Show the Ask to each owner, and run the request when the owners' threshold has consented | tracked |
-| The device's unlock before the owner key signs is asked by its front end, not required by the key | Not built yet | No | Require the person's presence in the device's key store before the core signs | tracked |
+| Until human authentication is built, every person has the same score of 80, which meets every action's minimum, so the check of Amendment 1 stops nobody yet | Not built yet | Partly: whoever holds the owner's unlocked device can approve | An authentication provider that measures the person | tracked |
+| The score is checked on an approval, not on the ordinary requests this device signs as the owner (`POST /api/machines/owner/sign`), which can ask for the same act | Not built yet | Partly: the owner's own front end can still have an act done without the score, as it could before | The same check on every signature made as the owner | tracked |
+| No authentication provider can be supplied yet: the core has the place for one and nothing fills it | Not built yet | Partly, as the row above on the score of 80 | The authentication provider | tracked |
+| The device holds every act to the minimum of 80; an act an add-on gave a higher minimum is not held to it here | Not built yet | No: no registered act has one | The act's minimum carried in the Ask | tracked |
+| The organisation is not told that the score was checked, so an altered or older device can sign without it | Not built yet | No, for an owner on their own device | Proof of the authentication in the answer, in a new version of the signed form | tracked |
 | The owner is reached only by scanning a code shown where the request was asked | Not built yet | No | Deliver the Ask to the owner's device directly | tracked |
 | One consented request runs at a time, with no time limit around its handler, so a handler that is slow, or hangs, holds every other approval until it returns | Accepted by design | No: only an answer the owner signed reaches that point, and consents are rare. A time limit could end the wait but not a handler running in this process, which would then finish after its Ask was closed and say something different from what was recorded. A handler an act registers for must return promptly | none needed | none needed |
 | Spent consent signatures are remembered in memory; the Ask's executing state, kept on disk, is what stops a second run across a restart | Accepted by design | No | none needed: the Ask runs at most once whatever the signature memory holds | none needed |
@@ -83,3 +88,11 @@ What is needed is a way for the owner to say yes, on their own device, to exactl
 | Text is judged by the Unicode 15.0 facts pinned in `setupfile`, so an emoji or other character added since is refused in a path and shown as the replacement mark � in a quoted name | Not built yet | No: nothing is hidden from the owner, and the request can still be asked for by an identifier | Move the pinned facts to the newest Unicode | tracked |
 | Four controllers, each keeping exactly a quarter of the store of Asks, can fill it with fresh history and keep any other controller from asking for up to a day | Accepted by design | No: the owner can still ask, and it needs four controllers the owner authorised acting together | none needed | none needed |
 | The Ask's digest on the last line of the signed form cannot be checked from a credential | Accepted by design | No: the issuing Identity Agent checked it before it ran the request, and keeps the Ask | none needed: a verifier who needs it asks the issuer for the Ask | none needed |
+
+## Amendment 1 (2026-12-22): the person's score is checked before an approval is signed
+
+**Decision.** Before the owner's device signs `IA-CONSENT-V1`, its core asks the authentication provider that runs with it how sure it is of the person at the device, and passes the answer to the one check of ADR-050. The person must score at least the action's minimum, which is 80 for every action today. An answer that is missing, failed, unmeasured, or measured more than five minutes ago refuses; it is never replaced by the score every person has until human authentication is built. That stand-in is used only where no provider was supplied.
+
+The check is inside the execution of action 10, after the Ask is read again and before the owner's key is. So no front end can have an approval signed without it, or supply a score. A refusal is a 403 with the reason `person_not_authenticated` and the score needed: nothing was signed, nothing was sent, and the Ask stays open. Once the provider has authenticated the person, they may approve the same Ask. A decline needs no score.
+
+**Why.** How a person proves who they are is the provider's to choose. An action that asked for the device's own unlock would choose it for every person and every device, and a front end that asked could be replaced by one that did not. This replaces the earlier plan to require the device's unlock in its key store.

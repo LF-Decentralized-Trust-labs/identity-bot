@@ -246,6 +246,9 @@ The places to start:
     passed to `StartServer`.
 
 Run its tests with `flutter test` in `packages/agent_client`.
+The packages are tested with the Flutter release `.fvmrc` names (`fvm` reads that
+file), and `packages/agent_client/pubspec.lock` resolves under that release: move the
+two together.
 
 ## The old reference app
 
