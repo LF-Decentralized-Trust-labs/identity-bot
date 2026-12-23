@@ -630,6 +630,11 @@ func endsItsBackgroundWork(t coretypes.TB, s *CoreServer) {
 		if !s.endBackground(backgroundStopWait) {
 			t.Error("background work was still running when the test ended")
 		}
+		// Left open, the store stays in this process's memory, and its
+		// deleted files on the disk, until the last test has ended.
+		if s.DataStore != nil {
+			s.DataStore.Close()
+		}
 	})
 }
 
