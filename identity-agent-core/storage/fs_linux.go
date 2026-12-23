@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 
+	"identity-agent-core/diskspace"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -14,12 +16,11 @@ import (
 // the ones ext4 keeps for root included: the Identity Agent runs as root, so
 // those blocks are no reserve for it.
 func space(dir string) (Space, error) {
-	var st unix.Statfs_t
-	if err := unix.Statfs(dir, &st); err != nil {
+	r, err := diskspace.RoomAt(dir)
+	if err != nil {
 		return Space{}, fmt.Errorf("could not read the data volume's free space: %w", err)
 	}
-	bs := int64(st.Bsize)
-	return Space{Total: int64(st.Blocks) * bs, Free: int64(st.Bfree) * bs}, nil
+	return Space{Total: r.Total, Free: r.Free}, nil
 }
 
 // allocated is how much of the volume the reserve holds: its blocks within its

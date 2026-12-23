@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"identity-agent-core/agentpeer"
 	"identity-agent-core/iacrypto"
 )
 
@@ -85,6 +86,13 @@ func (h *Handler) provisionDelegated(d delegatedAsset) (*Asset, error) {
 	displayName := strings.TrimSpace(d.displayName)
 	if displayName == "" {
 		return nil, fmt.Errorf("%s display name is required", d.noun)
+	}
+	// An AI agent is addressed by its name, before an "@", and listed to contacts
+	// by it, so one that could never be is not made. An app is not.
+	if d.assetType == "ai_agent" {
+		if err := agentpeer.CheckName(displayName); err != nil {
+			return nil, err
+		}
 	}
 	// Held from the name check to the stored asset, so two requests for the same
 	// name cannot both pass the check before either is stored.

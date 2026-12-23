@@ -301,6 +301,18 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 	// were signed by its identity counts as none: no restore takes it. So
 	// each destination gets one signed full archive, the same way
 	// (Config.ArchivesSignedSince).
+	//
+	// And on a machine whose owners changed, a full archive sealed to the
+	// owners before counts as none: an owner brought in since cannot open it,
+	// and a delta restores only on top of it. So each destination gets one
+	// sealed to the owners now, the same way (DeltaState.SealedTo).
+	sealsTo := ""
+	if cfg, cerr := s.ConfigStore.LoadConfig(); cerr == nil {
+		sealsTo = cfg.WhoItSealsTo()
+	}
+	if sealsTo != "" && deltaState.SealedTo != sealsTo {
+		deltaState.OwnerOnlySince = ""
+	}
 	if !forceFull {
 		if cfg, cerr := s.ConfigStore.LoadConfig(); cerr == nil {
 			owned := len(cfg.SealToPublicKeysB64) > 0
@@ -360,10 +372,12 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 
 	pendingState := deltaState
 	// The moment this chain's full archives became sealed to the owners alone.
-	if snapshotType == SnapshotFull && pendingState.OwnerOnlySince == "" {
-		if cfg, cerr := s.ConfigStore.LoadConfig(); cerr == nil && len(cfg.SealToPublicKeysB64) > 0 {
-			pendingState.OwnerOnlySince = time.Now().UTC().Format(time.RFC3339)
-		}
+	// sealsTo was read before anything was collected: owners changed while the
+	// archive is made leave it named as sealed to the owners before, which
+	// costs one more full archive and never leaves an owner out.
+	if snapshotType == SnapshotFull && pendingState.OwnerOnlySince == "" && sealsTo != "" {
+		pendingState.OwnerOnlySince = time.Now().UTC().Format(time.RFC3339)
+		pendingState.SealedTo = sealsTo
 	}
 	if err := UpdateDeltaStateAfterBackup(&pendingState, fullBundle, snapshotType, compaction); err != nil {
 		recordFailure(opts.Tiers, err, time.Since(start))
@@ -928,6 +942,11 @@ func (s *Service) SaveConfig(cfg Config) error {
 	return s.ConfigStore.SaveConfig(cfg)
 }
 
+// ChangeConfig changes part of the configuration (ConfigStore.ChangeConfig).
+func (s *Service) ChangeConfig(change func(*Config) error) error {
+	return s.ConfigStore.ChangeConfig(change)
+}
+
 // LoadConfig returns current configuration.
 func (s *Service) LoadConfig() (Config, error) {
 	return s.ConfigStore.LoadConfig()
@@ -1082,8 +1101,10 @@ func (s *Service) noteThatArchivesAreSigned() error {
 	if err != nil || cfg.ArchivesSignedSince != "" {
 		return err
 	}
-	cfg.ArchivesSignedSince = time.Now().UTC().Format(time.RFC3339)
-	return s.ConfigStore.SaveConfig(cfg)
+	return s.ConfigStore.ChangeConfig(func(cfg *Config) error {
+		cfg.ArchivesSignedSince = time.Now().UTC().Format(time.RFC3339)
+		return nil
+	})
 }
 
 // OwesItsDestinationsASignedArchive reports whether a destination that is

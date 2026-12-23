@@ -38,7 +38,10 @@ var ErrNotProvenFork = errors.New("the two events do not prove duplicity")
 // messages below the place, in order, and witness is the key of the witness
 // that handed the rival over, kept in the evidence. It says whether the alert
 // is a new one: a fork already held by an open alert adds no second alert and
-// is not reported again. Evidence that does not verify is ErrNotProvenFork,
+// is not reported again. ErrForkNotKept says that
+// as many alerts as are kept are open, so none is about this fork: the caller
+// shows it again later. On any other error the alert is held in memory, and
+// holds the identifier, until the store takes it. Evidence that does not verify is ErrNotProvenFork,
 // and nothing is kept.
 func (s *Service) RecordProvenFork(aid string, prior [][]byte, held, rival []byte, witness string) (bool, error) {
 	seq := len(prior)
@@ -64,19 +67,26 @@ func (s *Service) RecordProvenFork(aid string, prior [][]byte, held, rival []byt
 	if err != nil {
 		return false, err
 	}
-	// Kept the one way every alert on two events is (keepAlertOnTwoEvents), so
-	// callers shown the same fork at once, and a check of a presented log
-	// that proves it at the same moment, keep one alert, and it is reported
-	// from here only by the caller that wrote it.
-	_, fresh, err := s.keepAlertOnTwoEvents(context.Background(), AlertKindDuplicity, aid, seq, ours, theirs, "", evidence.json())
-	if err != nil || !fresh {
+	// Kept the one way every alert is (keepAlert), so callers shown the same
+	// fork at once, and a check of a presented log that proves it at the same
+	// moment, keep one alert, and it is reported from here only where the
+	// alert kept is this one, when it is stored.
+	kept, err := s.keepAlert(context.Background(), DuplicityAlert{
+		AID: aid, SequenceNum: seq, Kind: AlertKindDuplicity, OurDigest: ours, TheirDigest: theirs,
+		DetectedAt: s.now().UTC(), Evidence: evidence.json(),
+	}, alertWriteBudget, func() {
+		s.emit("kel_duplicity_detected", map[string]interface{}{
+			"aid": aid, "seq": seq,
+			"reason": fmt.Sprintf("two validly signed events at place %d of this key log, one of them held by a witness", seq),
+		})
+	})
+	if err != nil {
 		return false, err
 	}
-	s.emit("kel_duplicity_detected", map[string]interface{}{
-		"aid": aid, "seq": seq,
-		"reason": fmt.Sprintf("two validly signed events at place %d of this key log, one of them held by a witness", seq),
-	})
-	return true, nil
+	if kept.pastBound {
+		return false, ErrForkNotKept
+	}
+	return kept.wrote, nil
 }
 
 // digestThrough is the digest of the log made of prior and then last, through

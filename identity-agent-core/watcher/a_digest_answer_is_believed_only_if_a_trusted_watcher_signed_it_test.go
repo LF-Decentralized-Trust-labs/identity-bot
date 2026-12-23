@@ -68,12 +68,12 @@ func servedBy(t *testing.T, signer *testWatcherKey, alter func(*DigestResponse))
 
 func clientTrusting(keys ...testWatcherKey) *L2Client {
 	c := &L2Client{HTTPClient: http.DefaultClient}
-	c.TrustedSigners = func() []string {
+	c.TrustedSigners = func() ([]string, error) {
 		var out []string
 		for _, k := range keys {
 			out = append(out, k.aid)
 		}
-		return out
+		return out, nil
 	}
 	return c
 }
@@ -358,7 +358,7 @@ func TestTheSharedVectorSignaturesVerifyThroughTheClientsOwnCheck(t *testing.T) 
 		t.Fatal("the vectors have lost cases")
 	}
 	for _, v := range vs {
-		c := &L2Client{TrustedSigners: func() []string { return []string{v.SignedBy} }}
+		c := &L2Client{TrustedSigners: func() ([]string, error) { return []string{v.SignedBy}, nil }}
 		r := &DigestResponse{AID: v.AID, SequenceNumber: v.Seq, Digest: v.Digest, FirstSeenAt: v.FirstSeen, ObservedSince: v.Observed, RivalAtOrBelow: v.Rival, SignedBy: v.SignedBy, Signature: v.Signature}
 		if err := c.verifyAnswer(r, v.AID, v.Seq); err != nil {
 			t.Errorf("%s: %v", v.Name, err)

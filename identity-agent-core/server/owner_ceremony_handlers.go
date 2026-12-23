@@ -14,6 +14,7 @@ import (
 	"identity-agent-core/asset"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/jsonreply"
+	"identity-agent-core/volume"
 
 	"github.com/go-chi/chi/v5"
 	keri "github.com/grapeid/keri-go"
@@ -223,6 +224,12 @@ func (s *CoreServer) handleStartCeremony(w http.ResponseWriter, r *http.Request)
 	if threshold == 0 {
 		threshold = total
 	}
+	if len(names) > 0 && total > volume.MostOwnerKeys {
+		writeError(w, http.StatusConflict, "Too many owners",
+			fmt.Sprintf("an Identity Agent's backups and its volume open for at most %d owners, and this change would leave %d",
+				volume.MostOwnerKeys, total))
+		return
+	}
 	if threshold < 1 || threshold > total {
 		writeError(w, http.StatusBadRequest, "Impossible threshold",
 			fmt.Sprintf("a threshold of %d cannot be met by %d owners: it is from 1 to the number of owners", threshold, total))
@@ -250,6 +257,14 @@ func (s *CoreServer) handleStartCeremony(w http.ResponseWriter, r *http.Request)
 	ceremonyMu.Lock()
 	defer ceremonyMu.Unlock()
 
+	// The ceremony before this one is written over below, so what it had still
+	// to record is recorded first.
+	if last, lerr := s.loadCeremony(); lerr == nil && last != nil {
+		if err := s.finishWhatACeremonyLeft(last); err != nil {
+			writeError(w, http.StatusServiceUnavailable, "What the last ceremony left could not be finished", err.Error())
+			return
+		}
+	}
 	if current, lerr := s.loadCeremony(); lerr == nil && current != nil && (current.Status == ceremonyCollecting || current.Status == ceremonySigning) {
 		// One at a time. Two overlapping ceremonies would each rotate from a key
 		// set the other had already replaced, and the second would fail at the
@@ -327,6 +342,13 @@ func (s *CoreServer) handleAbandonCeremony(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not read the ceremony", err.Error())
 		return
+	}
+	if c != nil {
+		// One whose rotation is in the key log is made, not abandoned.
+		if err := s.finishWhatACeremonyLeft(c); err != nil {
+			writeError(w, http.StatusServiceUnavailable, "What the last ceremony left could not be finished", err.Error())
+			return
+		}
 	}
 	if c == nil || (c.Status != ceremonyCollecting && c.Status != ceremonySigning) {
 		writeError(w, http.StatusConflict, "Nothing to abandon", "no ceremony is under way")

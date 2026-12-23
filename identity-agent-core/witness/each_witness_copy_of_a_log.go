@@ -32,29 +32,23 @@ type WitnessCopy struct {
 	// Conflicting is what the witness kept as evidence of duplicity, as served.
 	Conflicting []map[string]interface{}
 	// Fresh is that the witness, asked at URL with a nonce made for the
-	// question, signed that its newest event is the one State names. Only
-	// ReadFreshWitnessCopies asks.
+	// question, signed that its newest event is the one State names, or,
+	// where State names none, answered with none. Log is unsigned and can go
+	// beyond that event; what it holds after it is not confirmed.
 	Fresh bool
 }
 
 // ReadWitnessCopies asks each of keys, at once and under one deadline, for its
 // copy of ownerAID's log, presenting the log the caller holds so the read is
 // answered (FetchReplica). A copy is returned for every key, in order.
+//
+// Each witness is also asked, at the address that answered, for its tip over a
+// nonce made for the question, and its copy is marked Fresh where it signed
+// that its newest event is the one its notice states. Where more than one
+// address is claimed for a witness, an answer so confirmed is taken before any
+// other. A notice passed on by somebody else, from a time the witness held
+// less, is not confirmed (ADR-061 section 9).
 func ReadWitnessCopies(client *http.Client, pool []BootstrapWitness, ownerAID string, presented []map[string]interface{}, keys []string) []WitnessCopy {
-	return readWitnessCopies(client, pool, ownerAID, presented, keys, false)
-}
-
-// ReadFreshWitnessCopies is ReadWitnessCopies that also asks each witness, at
-// the address that answered, for its tip over a nonce made for the question,
-// and marks the copy Fresh where the witness signed that its newest event is
-// the one its notice states. Where more than one address is claimed for a
-// witness, only an answer so confirmed is taken. A notice passed on by
-// somebody else, from a time the witness held less, is not confirmed.
-func ReadFreshWitnessCopies(client *http.Client, pool []BootstrapWitness, ownerAID string, presented []map[string]interface{}, keys []string) []WitnessCopy {
-	return readWitnessCopies(client, pool, ownerAID, presented, keys, true)
-}
-
-func readWitnessCopies(client *http.Client, pool []BootstrapWitness, ownerAID string, presented []map[string]interface{}, keys []string, fresh askedFresh) []WitnessCopy {
 	out := make([]WitnessCopy, len(keys))
 	ctx, cancel := context.WithTimeout(context.Background(), corroborationDeadline)
 	defer cancel()
@@ -68,7 +62,7 @@ func readWitnessCopies(client *http.Client, pool []BootstrapWitness, ownerAID st
 		wg.Add(1)
 		go func(i int, key string) {
 			defer wg.Done()
-			a := askWitness(ctx, client, pool, key, ownerAID, presented, time.Now(), fresh)
+			a := askWitness(ctx, client, pool, key, ownerAID, presented, time.Now(), true)
 			if a.err != nil {
 				out[i].Err = a.err.Error()
 				out[i].Unlocated = errors.Is(a.err, errNoAddressKnown)

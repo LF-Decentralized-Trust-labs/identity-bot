@@ -22,6 +22,9 @@ type Store interface {
 	// reason as the reads above.
 	getAlert(id int64) (*DuplicityAlert, error)
 	listAllAlerts() ([]DuplicityAlert, error)
+	// giveAlertProof adds evidence to an open alert that has none, or answers
+	// errAlertChanged where there is no such alert any more.
+	giveAlertProof(id int64, evidence string) error
 	AcknowledgeAlert(id int64, at time.Time) error
 	ResolveAlert(id int64, note string, at time.Time) error
 	SaveContactCheck(c ContactCheck) error

@@ -45,7 +45,12 @@ const DecisionApprovalForm = "decision-approval/1"
 
 var headerShape = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}/[0-9]{1,4}$`)
 
-var askerShape = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+var identifierShape = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+// Identifier is whether s is one plain word, as an identifier is written: 1 to
+// 128 of the letters, digits, "-" and "_". Nothing an address or a file name
+// reads as something else.
+func Identifier(s string) bool { return identifierShape.MatchString(s) }
 
 // Check says why statement cannot be shown and signed, or returns its header (its first line).
 func Check(statement string) (header string, err error) {
@@ -119,7 +124,7 @@ func hidden(r rune) bool {
 // the statement bytes exactly as shown. UTF-8, "\n" only, no trailing newline. Naming the asker
 // inside the signed bytes makes a signature made for one verifier useless to another.
 func Envelope(askerAID, statement string) ([]byte, error) {
-	if !askerShape.MatchString(askerAID) {
+	if !Identifier(askerAID) {
 		return nil, errors.New("the asker's identifier is not one")
 	}
 	if _, err := Check(statement); err != nil {

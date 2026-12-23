@@ -38,7 +38,7 @@ func TestTheIdentityRoutesAnswerOnlyIdentifiers(t *testing.T) {
 		for _, word := range []string{"apps", "login", "EABC"} {
 			path := strings.Replace(pattern, "{aid}", word, 1)
 			w := httptest.NewRecorder()
-			router.ServeHTTP(w, local(method, path, ""))
+			noPanicIn(t, router).ServeHTTP(w, local(method, path, ""))
 			if w.Code < 400 {
 				t.Errorf("%s %s answered %d for a segment that is not an identifier", method, path, w.Code)
 			}

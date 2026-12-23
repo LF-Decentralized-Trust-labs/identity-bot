@@ -53,7 +53,7 @@ func TestNoRouteMakesAnythingOnAPersonsDeviceBeforeItsSeedArrives(t *testing.T) 
 			if body != "" && (r.method == http.MethodGet || r.method == http.MethodHead) {
 				continue
 			}
-			rt.ServeHTTP(httptest.NewRecorder(), remote(r.method, r.path, body))
+			noPanicIn(t, rt).ServeHTTP(httptest.NewRecorder(), remote(r.method, r.path, body))
 			asked++
 			// The owner locking their own profile is theirs to do and makes
 			// nothing from a seed. It is left out only so that the device
@@ -61,7 +61,7 @@ func TestNoRouteMakesAnythingOnAPersonsDeviceBeforeItsSeedArrives(t *testing.T) 
 			if strings.HasPrefix(r.path, "/api/lock/") {
 				continue
 			}
-			rt.ServeHTTP(httptest.NewRecorder(), local(r.method, r.path, body))
+			noPanicIn(t, rt).ServeHTTP(httptest.NewRecorder(), local(r.method, r.path, body))
 			asked++
 		}
 		if secureenclave.ARootSeedIsStored(phone.DataDir) {

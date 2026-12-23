@@ -1,2 +1,6 @@
 # Shell scripts must keep LF endings so they run on Linux/macOS CI runners.
 *.sh text eol=lf
+
+# JSON is embedded, digested and compared byte for byte by the tests, so a
+# Windows checkout keeps its LF endings too.
+*.json text eol=lf

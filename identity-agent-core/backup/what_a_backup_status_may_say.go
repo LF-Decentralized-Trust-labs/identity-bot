@@ -175,12 +175,10 @@ func withNoRunVerified(hist []HistoryEntry) []HistoryEntry {
 // Identity Agent's backups at at: what moves its status from "written, not
 // yet opened by an owner" to "verified by an owner".
 func (s *Service) RecordOpenedByAnOwner(at time.Time) error {
-	cfg, err := s.ConfigStore.LoadConfig()
-	if err != nil {
-		return err
-	}
-	cfg.OpenedByAnOwnerAt = at.UTC().Format(time.RFC3339)
-	return s.ConfigStore.SaveConfig(cfg)
+	return s.ConfigStore.ChangeConfig(func(cfg *Config) error {
+		cfg.OpenedByAnOwnerAt = at.UTC().Format(time.RFC3339)
+		return nil
+	})
 }
 
 // ownersCheckIsStaleAfter is how old an owner's check may be before health no
