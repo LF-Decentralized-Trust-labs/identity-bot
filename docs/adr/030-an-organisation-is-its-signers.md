@@ -394,6 +394,14 @@ the organisation's verified log names, where it holds one, and otherwise makes a
 keeps, for the invite, who redeemed it and as which identity, and the place it signs at for each
 event.
 
+Added 2026-12-22: the owner identity it answers as is one that agreed to own that organisation
+(`theOwnerIdentityThatAgreed`): the owner identity's own key log anchors the organisation, as at a
+founding, or the organisation's log carries, on a rotation that names the owner identity, a signature
+by the owner key it lists for it, and that key is one the device makes for that owner identity, as
+for an owner brought in. Where the log names an owner identity of the device and none of them agreed,
+the device refuses the invite, and makes and sends nothing. The same rule holds where the owner asks
+a waiting machine to take the place of the organisation's (ADR-087 Amendment 6, rule 12).
+
 ### What is sent and signed
 
 The redeem text keeps its form and its fifteen keys. An owner the log names sends as `owner_key` the

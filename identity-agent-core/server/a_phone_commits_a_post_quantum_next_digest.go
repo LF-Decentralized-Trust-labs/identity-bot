@@ -173,9 +173,9 @@ func checkTheDigestsSent(nextPublicKey string, more CeremonyExtras) string {
 	return ""
 }
 
-// theOrganisationsVerifiedEvents reads aid's key log at oobi, checks its
-// signatures from its founding on, and returns its events in order.
-func theOrganisationsVerifiedEvents(aid, oobi string) ([]*keri.Event, error) {
+// theVerifiedLogServedAt reads aid's key log at oobi, checks its signatures
+// from its founding on, and returns its events as signed, in order.
+func theVerifiedLogServedAt(aid, oobi string) ([]map[string]interface{}, error) {
 	if oobi == "" {
 		return nil, fmt.Errorf("no introduction was given for %s, so its key log cannot be read", aid)
 	}
@@ -190,20 +190,7 @@ func theOrganisationsVerifiedEvents(aid, oobi string) ([]*keri.Event, error) {
 	if _, err := drivers.VerifiedLogOf(aid, msgs); err != nil {
 		return nil, fmt.Errorf("%s's key log does not check out: %w", aid, err)
 	}
-	events := make([]*keri.Event, 0, len(records))
-	for i, rec := range records {
-		rawB64, _ := rec["raw_bytes_b64"].(string)
-		raw, err := drivers.DecodeRawBytes(rawB64)
-		if err != nil {
-			return nil, fmt.Errorf("event %d of %s's key log: %w", i, aid, err)
-		}
-		ev, err := keri.ParseEvent(raw)
-		if err != nil {
-			return nil, fmt.Errorf("event %d of %s's key log: %w", i, aid, err)
-		}
-		events = append(events, ev)
-	}
-	return events, nil
+	return records, nil
 }
 
 // theVerifiedParty is the named party aid, verified from its own key log
@@ -218,10 +205,11 @@ func (s *CoreServer) theVerifiedParty(aid, oobi, delegatorOOBI string) (login.Ve
 	return s.loginHandler.VerifyParty(aid, oobi, delegatorOOBI)
 }
 
-// theOrganisationsEvents is the organisation's verified key log, in order.
-func (s *CoreServer) theOrganisationsEvents(aid, oobi string) ([]*keri.Event, error) {
-	if s.organisationsEvents != nil {
-		return s.organisationsEvents(aid, oobi)
+// theOrganisationsLog is the organisation's verified key log, in order: its
+// events as signed (theLogOf reads them).
+func (s *CoreServer) theOrganisationsLog(aid, oobi string) ([]map[string]interface{}, error) {
+	if s.organisationsLog != nil {
+		return s.organisationsLog(aid, oobi)
 	}
-	return theOrganisationsVerifiedEvents(aid, oobi)
+	return theVerifiedLogServedAt(aid, oobi)
 }
