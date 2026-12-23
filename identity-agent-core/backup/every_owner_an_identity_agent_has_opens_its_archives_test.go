@@ -35,7 +35,7 @@ func (s *Service) sealsToNow(t *testing.T, keys ...string) {
 // changes. Without that, an owner brought in is sent changes to an archive
 // they cannot open.
 func TestAChangeOfOwnersSendsACompleteArchiveTheOwnersNowOpen(t *testing.T) {
-	svc, _ := anOwnedService(t)
+	svc, dest := anOwnedService(t)
 	cfg, _ := svc.LoadConfig()
 	first := cfg.SealToPublicKeysB64[0]
 	founder, _ := MnemonicToBIP39Seed(testMnemonic, "")
@@ -53,7 +53,7 @@ func TestAChangeOfOwnersSendsACompleteArchiveTheOwnersNowOpen(t *testing.T) {
 		return res
 	}
 	opens := func(res *ExportResult, seed []byte) bool {
-		_, _, err := OpenArchive(res.Bytes, OpenRequest{BIP39Seed: seed})
+		_, _, err := OpenArchive(theArchiveSentTo(t, dest, res), OpenRequest{BIP39Seed: seed})
 		return err == nil
 	}
 

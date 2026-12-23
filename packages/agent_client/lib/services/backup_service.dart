@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
+import '../crypto/blake3_in_pieces.dart';
 import '../crypto/owner_signature.dart';
 import 'the_agent_this_app_talks_to.dart';
 import 'the_owner_at_this_computer.dart';
@@ -239,6 +242,26 @@ class BackupStatus {
 
   final List<BackupRun> history;
 
+  /// What became of the copy an owner's device carries home: when one was
+  /// last handed over whole, and when and why the last one that failed did.
+  /// Handed over is not kept: only the device that took it knows it saved
+  /// the file. Null when none was ever asked for.
+  final ({
+    String? handedOverAt,
+    String? failedAt,
+    String failure,
+    String failureCode
+  })? ownersCopy;
+
+  /// Each kind of backup that began and did not finish,
+  /// with how many times running and when it is next begun without a person
+  /// asking. Empty when none did.
+  final List<({String kind, int times, String? nextTryAt})> didNotFinish;
+
+  /// The copy kept on the Identity Agent's own device could not be made
+  /// again for want of room; the one before is still there. Null otherwise.
+  final ({String? at, int neededBytes, int freeBytes})? copyOnDeviceHasNoRoom;
+
   BackupStatus({
     required this.enabled,
     this.lastBackupAt,
@@ -259,6 +282,9 @@ class BackupStatus {
     this.notBackedUp,
     this.ownersCheck,
     this.history = const [],
+    this.ownersCopy,
+    this.didNotFinish = const [],
+    this.copyOnDeviceHasNoRoom,
   });
 
   /// Whether anything at all has ever been backed up. Distinguishes "not set
@@ -345,6 +371,47 @@ class BackupStatus {
       history: (json['history'] as List<dynamic>? ?? const [])
           .map((h) => BackupRun.fromJson(h as Map<String, dynamic>))
           .toList(),
+      ownersCopy: _ownersCopy(json['owners_copy']),
+      didNotFinish: [
+        for (final d in json['did_not_finish'] as List<dynamic>? ?? const [])
+          if (d is Map)
+            (
+              kind: (d['kind'] ?? '').toString(),
+              times: d['times'] is int ? d['times'] as int : 0,
+              nextTryAt: _text(d['next_try_at'])
+            )
+      ],
+      copyOnDeviceHasNoRoom: _noRoom(json['copy_on_device_has_no_room']),
+    );
+  }
+
+  static String? _text(Object? said) {
+    final text = (said ?? '').toString();
+    return text.isEmpty ? null : text;
+  }
+
+  static ({
+    String? handedOverAt,
+    String? failedAt,
+    String failure,
+    String failureCode
+  })? _ownersCopy(Object? said) {
+    if (said is! Map) return null;
+    return (
+      handedOverAt: _text(said['last_handed_over_at']),
+      failedAt: _text(said['last_failed_at']),
+      failure: (said['last_failure'] ?? '').toString(),
+      failureCode: (said['last_failure_code'] ?? '').toString()
+    );
+  }
+
+  static ({String? at, int neededBytes, int freeBytes})? _noRoom(Object? said) {
+    if (said is! Map) return null;
+    return (
+      at: _text(said['at']),
+      neededBytes:
+          said['needed_bytes'] is int ? said['needed_bytes'] as int : 0,
+      freeBytes: said['free_bytes'] is int ? said['free_bytes'] as int : 0
     );
   }
 
@@ -386,7 +453,8 @@ class BackupConfig {
   factory BackupConfig.fromJson(Map<String, dynamic> json) {
     return BackupConfig(
       enabled: json['enabled'] ?? false,
-      defaultTiers: List<String>.from(json['default_tiers'] ?? ['tier1', 'tier2']),
+      defaultTiers:
+          List<String>.from(json['default_tiers'] ?? ['tier1', 'tier2']),
       destinations: (json['destinations'] as List<dynamic>? ?? [])
           .map((d) => BackupDestination.fromJson(d as Map<String, dynamic>))
           .toList(),
@@ -505,7 +573,8 @@ class BackupService {
   static Future<WhoHoldsYourRecovery> getWhoHoldsYourRecovery() async {
     final resp = await _client.get(Uri.parse('$_recovery/who-holds-this'));
     if (resp.statusCode != 200) {
-      throw Exception('Could not read who holds your recovery: ${resp.statusCode}');
+      throw Exception(
+          'Could not read who holds your recovery: ${resp.statusCode}');
     }
     return WhoHoldsYourRecovery.fromJson(jsonDecode(resp.body));
   }
@@ -573,7 +642,7 @@ class BackupService {
   /// on, and sends nothing anywhere.
   ///
   /// The copy restores on its own, is written every time, and `path` names the
-  /// file. Only the newest three are kept. What reaches a destination is the
+  /// file. Only the newest two are kept. What reaches a destination is the
   /// schedule's alone ([requestScheduledRun]).
   ///
   /// Deliberately does not send the recovery phrase, and no longer accepts one.
@@ -699,47 +768,157 @@ class BackupService {
   }
 
   /// Brings the identity's backup to this computer, as a complete archive that
-  /// only an owner's recovery phrase opens.
+  /// only its owners can open, into a file in the folder [into].
   ///
   /// For a controller of an Identity Agent on a machine the owner rents, so the
   /// owner can keep its backup on a device of their own. The core hands over
   /// nothing it could open itself: when the archive has any other way in, the
   /// answer is [OwnersCopy.refusal], in words a screen can show as they are.
-  /// A download whose length or Blake3 digest does not match what the core
-  /// said is refused the same way, never returned as a backup.
+  ///
+  /// The archive is written to the file as it arrives and never held whole:
+  /// it can be larger than this computer has memory to spare. Its Blake3
+  /// digest is computed as it goes. A download whose length or digest does
+  /// not match what the core said is removed and refused, never returned as
+  /// a backup. What is returned is a file whose name begins
+  /// [arrivingPrefix]; whoever asked reads its header and gives it its name,
+  /// or deletes it.
+  ///
+  /// [askedByAPerson] says a person pressed for it. The core tries again
+  /// once for a person where it would make whatever asks by itself wait
+  /// ([OwnersCopy.aBackupDidNotFinish]).
   ///
   /// [client] is for tests; the default signs as this computer.
-  static Future<OwnersCopy> bringOwnersCopy({http.Client? client}) async {
-    final resp =
-        await (client ?? _client).post(Uri.parse('$_base/owners-copy'));
-    if (resp.statusCode == 409) {
-      return OwnersCopy._refused(_detailOf(resp.body));
+  static Future<OwnersCopy> bringOwnersCopy(
+      {required String into,
+      bool askedByAPerson = false,
+      http.Client? client}) async {
+    final request = http.Request('POST', Uri.parse('$_base/owners-copy'));
+    if (askedByAPerson) {
+      // In the body, which is what this computer signs.
+      request.headers['Content-Type'] = 'application/json';
+      request.body = jsonEncode({'asked': 'by-a-person'});
+    }
+    // Nothing arrives while the copy is made, so the answer is waited for
+    // as long as the core may take to make one, and no longer.
+    final http.StreamedResponse resp;
+    try {
+      resp = await (client ?? _client).send(request).timeout(anAnswerMayTake);
+    } on TimeoutException {
+      return const OwnersCopy._refused(
+          'the Identity Agent did not answer, so no backup was brought: ask for it again');
     }
     if (resp.statusCode != 200) {
-      throw Exception('Could not bring the backup here: ${resp.body}');
+      final body =
+          await _aShortAnswer(resp.stream.timeout(aLineMayBeSilentFor));
+      if (resp.statusCode == 409) {
+        return OwnersCopy._refused(_detailOf(body),
+            code: _codeOf(body), details: _detailsOf(body));
+      }
+      throw Exception('Could not bring the backup here: $body');
     }
     // A download cut short is not a backup. The core says how long the
-    // archive is and what its digest is, and both are checked before anything
-    // is handed back to be saved.
-    final bytes = resp.bodyBytes;
+    // archive is and what its digest is, and both are checked before the
+    // file is handed back.
+    const cutShort = OwnersCopy._refused(
+        'the backup did not arrive whole, so it was not kept: ask for it again');
     final digest = resp.headers['x-archive-digest'] ?? '';
-    final length = int.tryParse(resp.headers['content-length'] ?? '');
-    if (length == null ||
-        length != bytes.length ||
-        digest.isEmpty ||
-        OwnerSignature.blake3QB64(bytes) != digest) {
-      return const OwnersCopy._refused(
-          'the backup did not arrive whole, so it was not kept: ask for it again');
+    final length = resp.contentLength ??
+        int.tryParse(resp.headers['content-length'] ?? '');
+
+    final folder = Directory(into);
+    await folder.create(recursive: true);
+    // What an earlier try left here unfinished. One that is still arriving,
+    // for another call into this folder, was written to more lately than a
+    // line may be silent, and is left alone.
+    final silentSince = DateTime.now().subtract(aLineMayBeSilentFor);
+    await for (final left in folder.list()) {
+      if (left is File && _nameOf(left.path).startsWith(arrivingPrefix)) {
+        try {
+          if ((await left.lastModified()).isBefore(silentSince)) {
+            await left.delete();
+          }
+        } catch (_) {}
+      }
     }
+    final file = File('${folder.path}${Platform.pathSeparator}$arrivingPrefix'
+        '${DateTime.now().microsecondsSinceEpoch}.part');
+    final hash = Blake3InPieces();
+    var arrived = 0;
+    var whole = false;
+    final out = await file.open(mode: FileMode.writeOnly);
+    try {
+      // Each piece is on its way to the disk before the next is taken, so
+      // what is held is one piece however fast the line is.
+      // A line on which nothing arrives for longer than the core lets one
+      // stand still is given up on.
+      await for (final piece in resp.stream.timeout(aLineMayBeSilentFor)) {
+        final bytes = piece is Uint8List ? piece : Uint8List.fromList(piece);
+        arrived += bytes.length;
+        if (length != null && arrived > length) break;
+        hash.add(bytes);
+        await out.writeFrom(bytes);
+      }
+      await out.flush();
+      whole = length != null &&
+          arrived == length &&
+          digest.isNotEmpty &&
+          hash.qb64() == digest;
+    } on http.ClientException {
+      // The line failed part way.
+    } on TimeoutException {
+      // The line went silent.
+    } on IOException catch (e) {
+      if (e is FileSystemException) rethrow;
+      // A socket that closed part way.
+    } finally {
+      // Closed before it is renamed or deleted: an open file cannot be
+      // either everywhere.
+      await out.close();
+      if (!whole) {
+        try {
+          await file.delete();
+        } catch (_) {}
+      }
+    }
+    // Still there: nothing else took it away while it arrived.
+    if (!whole || !await file.exists()) return cutShort;
     final disposition = resp.headers['content-disposition'] ?? '';
     final name =
         RegExp(r'filename="([^"]+)"').firstMatch(disposition)?.group(1);
-    return OwnersCopy._archive(bytes, name: name ?? 'backup.iab', digest: digest);
+    return OwnersCopy._archive(file.path,
+        size: arrived, name: name ?? 'backup.iab', digest: digest);
+  }
+
+  /// What begins the name of a file an owner's copy is arriving in.
+  static const arrivingPrefix = '.arriving-';
+
+  /// How long a line may be silent while an owner's copy arrives before it is
+  /// given up on: a little over the two minutes the core lets one stand still.
+  static Duration aLineMayBeSilentFor = const Duration(seconds: 150);
+
+  /// How long the core may take to answer, which is while it makes the copy:
+  /// a little over the thirty minutes it allows itself.
+  static Duration anAnswerMayTake = const Duration(minutes: 31);
+
+  static String _nameOf(String path) =>
+      path.substring(path.lastIndexOf(Platform.pathSeparator) + 1);
+
+  /// The text of an answer that is not an archive, read no further than a
+  /// refusal is long.
+  static Future<String> _aShortAnswer(Stream<List<int>> stream) async {
+    final held = BytesBuilder(copy: false);
+    await for (final piece in stream) {
+      held.add(piece);
+      if (held.length > 64 << 10) break;
+    }
+    return utf8.decode(held.takeBytes(), allowMalformed: true);
   }
 
   /// What this machine is holding for one identity you already know of.
-  static Future<List<dynamic>> whatThisMachineHoldsFor(String identityAid) async {
-    final resp = await _client.get(Uri.parse('$_base/receive/${Uri.encodeComponent(identityAid)}'));
+  static Future<List<dynamic>> whatThisMachineHoldsFor(
+      String identityAid) async {
+    final resp = await _client
+        .get(Uri.parse('$_base/receive/${Uri.encodeComponent(identityAid)}'));
     if (resp.statusCode != 200) {
       throw Exception('Could not list what is held: ${resp.body}');
     }
@@ -783,7 +962,8 @@ class BackupService {
       body: jsonEncode(offer.toJson()),
     );
     if (resp.statusCode != 200) {
-      throw Exception('Could not change what this machine offers: ${resp.body}');
+      throw Exception(
+          'Could not change what this machine offers: ${resp.body}');
     }
     return HoldingOffer.fromJson(jsonDecode(resp.body) as Map<String, dynamic>);
   }
@@ -794,7 +974,8 @@ class BackupService {
   /// Whoever calls this owes them that, or leaves an agent believing it has an
   /// off-site copy it no longer has.
   static Future<void> stopHoldingFor(String identityAid) async {
-    final resp = await _client.delete(Uri.parse('$_base/held/${Uri.encodeComponent(identityAid)}'));
+    final resp = await _client
+        .delete(Uri.parse('$_base/held/${Uri.encodeComponent(identityAid)}'));
     if (resp.statusCode != 204 && resp.statusCode != 200) {
       throw Exception('Could not remove those archives: ${resp.body}');
     }
@@ -824,10 +1005,21 @@ class BackupService {
     return body;
   }
 
+  /// The details of a refusal, which say what its headline does not: how
+  /// much room is needed, or when the next try is. Empty when it gave none.
+  static String _detailsOf(String body) {
+    try {
+      final m = jsonDecode(body);
+      if (m is Map && m['details'] is String) return m['details'] as String;
+    } catch (_) {}
+    return '';
+  }
+
   static String _detailOf(String body) {
     try {
       final m = jsonDecode(body) as Map<String, dynamic>;
-      final detail = (m['detail'] ?? m['error'] ?? m['message'] ?? '') as String;
+      final detail =
+          (m['detail'] ?? m['error'] ?? m['message'] ?? '') as String;
       if (detail.isNotEmpty) return detail;
     } catch (_) {
       // Not JSON. Fall through to the raw body, which is still better than
@@ -839,27 +1031,53 @@ class BackupService {
 
 /// The owner's copy of a backup, or why it could not be brought here.
 class OwnersCopy {
-  /// The archive's bytes, sealed so only an owner's recovery phrase opens them.
-  /// Null when refused.
-  final Uint8List? bytes;
+  /// The file the archive arrived in, sealed so only an owner's recovery
+  /// phrase opens it. Its length and digest are checked. Null when refused.
+  final String? path;
+
+  /// How many bytes it is.
+  final int size;
 
   /// The name the core gave the file.
   final String name;
 
-  /// Blake3-256 of [bytes] as the core computed it, to compare with the file
-  /// once it is saved.
+  /// Blake3-256 of the archive as the core computed it, and as it was
+  /// computed again from the bytes that arrived.
   final String digest;
 
   /// Why the core would not hand it over, or null when it did.
   final String? refusal;
 
-  const OwnersCopy._archive(Uint8List this.bytes,
-      {required this.name, required this.digest})
-      : refusal = null;
-  const OwnersCopy._refused(String this.refusal)
-      : bytes = null,
+  /// The core's stable code for the refusal, or empty where it gave none.
+  final String refusalCode;
+
+  /// What the refusal's details say beyond its headline, or empty.
+  final String refusalDetails;
+
+  /// The code of a copy the Identity Agent's storage has no room to make.
+  static const noRoomForACopy = 'no_room_for_a_copy';
+
+  /// The code of a copy that is not begun yet because the last one did not
+  /// finish. A person's asking is tried once.
+  static const aBackupDidNotFinish = 'a_backup_did_not_finish';
+
+  /// The code of a copy not handed over because the owners changed while it
+  /// was made. Asking again brings one.
+  static const theOwnersChanged = 'the_owners_changed';
+
+  const OwnersCopy._archive(String this.path,
+      {required this.size, required this.name, required this.digest})
+      : refusal = null,
+        refusalCode = '',
+        refusalDetails = '';
+  const OwnersCopy._refused(String this.refusal,
+      {String code = '', String details = ''})
+      : path = null,
+        size = 0,
         name = '',
-        digest = '';
+        digest = '',
+        refusalCode = code,
+        refusalDetails = details;
 }
 
 /// This Identity Agent cannot take a backup at all, and the core said why.
@@ -893,6 +1111,7 @@ class BackupImpossible implements Exception {
   @override
   String toString() => reason;
 }
+
 /// Who holds a share of this identity's recovery, and what that choice costs.
 ///
 /// The recovery words alone used to open a backup, so anybody holding both

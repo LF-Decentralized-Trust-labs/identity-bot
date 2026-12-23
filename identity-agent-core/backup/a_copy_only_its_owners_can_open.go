@@ -44,66 +44,23 @@ func OnlyOwnersCanOpen(m Manifest) bool {
 // ErrNotComplete means the archive made is not one that restores on its own.
 var ErrNotComplete = errors.New("the archive made is not a complete one that restores on its own")
 
-// ExportForTheOwnersDevice makes a complete archive that only an owner can
-// open, to be handed to the caller.
-//
-// It is given no seed, words or passphrase, so the only ways in it can have
-// are the owners' sealed keys. It goes to no destination and leaves the delta
-// chain alone (ReasonToCarry). Before it is handed over, the bytes themselves
-// are checked, not the record of what was meant to be written: they must be a
-// full archive that restores on its own and that only an owner can open. A
-// later change that breaks either is refused here rather than handed over.
-func (s *Service) ExportForTheOwnersDevice() (*ExportResult, error) {
-	result, err := s.exportWithReason("", "", "", "", nil, ReasonToCarry)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkTheOwnersCopy(result.Bytes, s.ArchiveSigner); err != nil {
-		return nil, err
-	}
-	return result, nil
-}
-
-// checkTheOwnersCopy reads the header from the bytes to be sent and refuses
-// anything but a complete archive only an owner can open.
-func checkTheOwnersCopy(raw []byte, signer ArchiveSigner) error {
-	if len(raw) == 0 {
-		return ErrNotComplete
-	}
-	arch, err := DecodeArchive(raw)
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrNotComplete, err)
-	}
-	if arch.Manifest.SnapshotType != SnapshotFull || !arch.Manifest.SelfSufficient {
-		return ErrNotComplete
-	}
-	if !OnlyOwnersCanOpen(arch.Manifest) {
-		return ErrOpenableWithoutTheOwner
-	}
-	return theIdentitysSignatureHolds(raw, signer)
-}
-
-// theIdentitysSignatureHolds checks, from the bytes about to leave, the
-// archive's signature by its identity, as a restore will. The content key is
-// gone by then; it was checked against the commitment at creation.
-func theIdentitysSignatureHolds(raw []byte, signer ArchiveSigner) error {
-	if _, err := checkTheIdentitySigned(raw, nil, signer); err != nil {
-		return fmt.Errorf("the archive's signature by its identity does not check, so it is not sent: %w", err)
-	}
-	return nil
-}
+// What makes the copy and hands it over is ExportForTheOwnersDevice
+// (a_copy_to_carry_leaves_through_a_file.go).
 
 // mayLeaveAnOwnedMachine refuses, on a machine with owners, any archive whose
 // header, read from the bytes to be sent, shows a way in other than an
 // owner's sealed key. A machine with no owners seals with its own seed and is
 // not checked here.
-func mayLeaveAnOwnedMachine(owned bool, raw []byte, signer ArchiveSigner) error {
+func mayLeaveAnOwnedMachine(owned bool, finished aFinishedArchive, signer ArchiveSigner) error {
 	if !owned {
 		return nil
 	}
-	arch, err := DecodeArchive(raw)
+	arch, err := finished.header()
 	if err != nil || !OnlyOwnersCanOpen(arch.Manifest) {
 		return ErrOpenableWithoutTheOwner
 	}
-	return theIdentitysSignatureHolds(raw, signer)
+	if _, err := checkTheIdentitySignedIn(finished, nil, signer); err != nil {
+		return fmt.Errorf("the archive's signature by its identity does not check, so it is not sent: %w", err)
+	}
+	return nil
 }

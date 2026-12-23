@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"fmt"
+	"identity-agent-core/backup/remote"
 	"sync"
 	"testing"
 )
@@ -12,8 +13,12 @@ type mockRemoteBackend struct {
 	files map[string][]byte
 }
 
-func (m *mockRemoteBackend) Push(ctx context.Context, objectKey string, data []byte) error {
+func (m *mockRemoteBackend) Push(ctx context.Context, objectKey string, archive remote.Archive) error {
 	_ = ctx
+	data, err := remote.ReadAll(archive)
+	if err != nil {
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.files[objectKey] = append([]byte(nil), data...)

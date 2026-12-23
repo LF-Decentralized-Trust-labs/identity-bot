@@ -9,18 +9,26 @@ import (
 )
 
 // Scheduler handles debounced event-triggered and daily backups.
+//
+// The daily backup is owed by the age of what the destinations hold
+// (a_backup_is_due_by_the_age_of_the_last_one.go), asked at a start and at
+// an interval after it, so a machine that restarts more often than daily
+// is still sent one by the clock.
 type Scheduler struct {
 	svc              *Service
 	mu               sync.Mutex
 	debounce         *time.Timer
 	debounceInterval time.Duration
 	lastExport       time.Time
-	dailyTicker      *time.Ticker
-	dailyStop        chan struct{} // ends the daily loop; Suspend closes it
-	stopCh           chan struct{}
-	mnemonicFunc     func() (string, error)
-	seedFunc         func() ([]byte, error) // injected — never persisted
-	afterRunHook     func(reason string)    // tests only
+	// dueIsAskedEvery is how often it is asked whether a backup is due;
+	// zero is ADestinationIsAskedAboutEvery.
+	dueIsAskedEvery time.Duration
+	dailyTicker     *time.Ticker
+	dailyStop       chan struct{} // ends the daily loop; Suspend closes it
+	stopCh          chan struct{}
+	mnemonicFunc    func() (string, error)
+	seedFunc        func() ([]byte, error) // injected — never persisted
+	afterRunHook    func(reason string)    // tests only
 	// stopped refuses any backup after Stop, and working is every timer loop
 	// and backup under way, so Wait can return once nothing is writing.
 	stopped bool
@@ -118,27 +126,52 @@ func (sch *Scheduler) TriggerEvent(reason string) {
 	})
 }
 
-// StartDaily begins the daily minimum timer. After Suspend it begins it again.
+// StartDaily begins the daily backup: it asks now, and then at an interval,
+// whether a destination is owed one, and runs it when one is. After Suspend
+// it begins it again.
 func (sch *Scheduler) StartDaily() {
 	sch.mu.Lock()
 	defer sch.mu.Unlock()
 	if sch.dailyTicker != nil || sch.stopped {
 		return
 	}
-	ticker := time.NewTicker(24 * time.Hour)
+	every := sch.dueIsAskedEvery
+	if every <= 0 {
+		every = ADestinationIsAskedAboutEvery
+	}
+	ticker := time.NewTicker(every)
 	daily := make(chan struct{})
 	sch.dailyTicker = ticker
 	sch.dailyStop = daily
 	sch.working.Add(1)
 	go func() {
 		defer sch.working.Done()
+		ended := func() bool {
+			select {
+			case <-daily:
+				return true
+			case <-sch.stopCh:
+				return true
+			default:
+				return false
+			}
+		}
+		runIfDue := func() {
+			if ended() || !sch.svc.ABackupIsDue(time.Now()) {
+				return
+			}
+			if sch.begin() {
+				sch.runBackup(ReasonDailyTimer)
+				sch.working.Done()
+			}
+		}
+		// At a start, by what the destinations hold and not by how long this
+		// process has run.
+		runIfDue()
 		for {
 			select {
 			case <-ticker.C:
-				if sch.begin() {
-					sch.runBackup("daily_timer")
-					sch.working.Done()
-				}
+				runIfDue()
 			case <-daily:
 				return
 			case <-sch.stopCh:
@@ -146,6 +179,14 @@ func (sch *Scheduler) StartDaily() {
 			}
 		}
 	}()
+}
+
+// SetDueIsAskedEvery overrides how often it is asked whether a backup is due
+// (tests only). It takes effect at the next StartDaily.
+func (sch *Scheduler) SetDueIsAskedEvery(d time.Duration) {
+	sch.mu.Lock()
+	defer sch.mu.Unlock()
+	sch.dueIsAskedEvery = d
 }
 
 // Suspend ends the daily timer and any debounced backup waiting, without
@@ -247,7 +288,13 @@ func (sch *Scheduler) runBackup(reason string) {
 		return
 	}
 
-	_, err = sch.svc.exportWithReason(mnemonic, seedB64, "", "", cfg.DefaultTiers, reason)
+	// A run a person pressed for is theirs; every other is nobody's
+	// (a_backup_that_did_not_finish_waits.go).
+	asked := NobodyAsked
+	if reason == string(EventManual) {
+		asked = APersonAsked
+	}
+	_, err = sch.svc.exportAskedBy(mnemonic, seedB64, "", "", cfg.DefaultTiers, reason, asked)
 	if err != nil {
 		log.Printf("[backup] %s export failed: %v", reason, err)
 		return

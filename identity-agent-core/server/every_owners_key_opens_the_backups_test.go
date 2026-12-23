@@ -104,14 +104,13 @@ func TestAnOwnerBroughtInOpensTheOrganisationsBackupsUntilTheyAreRemoved(t *test
 	org := o.servedOnItsSite(t)
 	madeFor := aVolumeIsRemade(o.m.CoreServer)
 	founders, foundersRoot := o.theFoundersBackupKey(t)
-	sendsTo(t, o.m.CoreServer)
+	folder := sendsTo(t, o.m.CoreServer)
 	sent := func() []byte {
 		t.Helper()
-		res, err := o.m.backupService().ExportWithReason("", "", "", nil, "daily_timer")
-		if err != nil {
+		if _, err := o.m.backupService().ExportWithReason("", "", "", nil, "daily_timer"); err != nil {
 			t.Fatal(err)
 		}
-		return res.Bytes
+		return theNewestArchiveIn(t, folder)
 	}
 	o.m.keepTheCopyOnThisDeviceCurrent()
 	t.Cleanup(o.m.stopKeepingTheCopyOnThisDevice)

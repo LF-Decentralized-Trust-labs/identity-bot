@@ -171,10 +171,10 @@ func TestAnOwnersOnlyArchiveIsSignedByItsIdentity(t *testing.T) {
 	if !result.VerifiedAtCreation {
 		t.Fatal("the archive was not counted as verified at creation")
 	}
-	if err := mayLeaveAnOwnedMachine(true, result.Bytes, log); err != nil {
+	if err := mayLeaveAnOwnedMachine(true, &archiveInMemory{raw: result.Bytes}, log); err != nil {
 		t.Fatalf("a signed archive may not leave: %v", err)
 	}
-	if err := checkTheOwnersCopy(result.Bytes, log); err != nil {
+	if err := checkTheOwnersCopyInBytes(result.Bytes, log); err != nil {
 		t.Fatalf("a signed archive is not a good owners' copy: %v", err)
 	}
 	// The owner's key still opens it.
@@ -243,7 +243,7 @@ func TestWhatIsChangedAfterSigningIsRefused(t *testing.T) {
 		"a writer's mark":      {changed(func(a *ArchiveFile) { a.Manifest.WrittenBy = "machine" }), ErrHeaderNotCanonical},
 		"said to be version 4": {changed(func(a *ArchiveFile) { a.Manifest.FormatVersion = 4 }), ErrNewerThanThisSoftware},
 	} {
-		if err := mayLeaveAnOwnedMachine(true, c.raw, log); !errors.Is(err, c.want) {
+		if err := mayLeaveAnOwnedMachine(true, &archiveInMemory{raw: c.raw}, log); !errors.Is(err, c.want) {
 			t.Errorf("%s changed: refused with %v, want %v", name, err, c.want)
 		}
 		if _, err := ReadSigned(c.raw); c.want != ErrIdentitySignatureInvalid && !errors.Is(err, c.want) {

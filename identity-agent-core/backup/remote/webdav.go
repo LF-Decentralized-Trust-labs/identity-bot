@@ -1,7 +1,6 @@
 package remote
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"net/http"
@@ -35,12 +34,20 @@ func NewWebDAVBackend(dest DestinationConfig, creds CredentialSecrets) (Backend,
 	}, nil
 }
 
-func (b *webdavBackend) Push(ctx context.Context, objectKey string, data []byte) error {
-	u := b.baseURL + "/" + strings.TrimLeft(objectKey, "/")
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u, bytes.NewReader(data))
+func (b *webdavBackend) Push(ctx context.Context, objectKey string, archive Archive) error {
+	body, err := archive.Open()
 	if err != nil {
 		return err
 	}
+	defer body.Close()
+	u := b.baseURL + "/" + strings.TrimLeft(objectKey, "/")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u, body)
+	if err != nil {
+		return err
+	}
+	// Its length is said, so it is sent as one body of that length.
+	req.ContentLength = archive.Size()
+	req.GetBody = archive.Open
 	req.Header.Set("Content-Type", "application/octet-stream")
 	if b.username != "" {
 		req.SetBasicAuth(b.username, b.password)

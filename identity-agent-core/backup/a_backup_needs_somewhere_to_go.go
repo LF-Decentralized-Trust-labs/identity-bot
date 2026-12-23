@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -183,41 +182,43 @@ type machineDestination struct {
 	Label string
 }
 
-// pushLocalDestination writes the archive to a filesystem path.
-//
-// Split out so its errors have somewhere to go. Inline, both the MkdirAll and
-// the WriteFile results were dropped on the floor.
-func (s *Service) pushLocalDestination(d Destination, result *ExportResult) error {
-	if d.LocalPath == "" {
-		return fmt.Errorf("no path configured")
-	}
-	if err := os.MkdirAll(d.LocalPath, 0o755); err != nil {
-		return fmt.Errorf("create %s: %w", d.LocalPath, err)
-	}
-	name := fmt.Sprintf("backup-%s-%s.iab", result.SnapshotType,
-		time.Now().UTC().Format("20060102-150405"))
-	full := filepath.Join(d.LocalPath, name)
-	// Plain write on purpose: this is backup output the user chose to export, not secret state the core must keep whole.
-	if err := os.WriteFile(full, result.Bytes, 0o600); err != nil {
-		return fmt.Errorf("write %s: %w", full, err)
-	}
-	return nil
-}
-
 // noteDestinationResult records what happened to one destination, so a
 // persistently failing one is visible without reading logs.
 func (s *Service) noteDestinationResult(id string, err error, size int64, wasFull bool) {
+	chainsCompleteArchiveAt := ""
+	if err == nil && !wasFull {
+		if ds, derr := s.ConfigStore.LoadDeltaState(); derr == nil {
+			chainsCompleteArchiveAt = ds.LastFullAt
+		}
+	}
 	saveErr := s.ConfigStore.ChangeConfig(func(cfg *Config) error {
 		for i := range cfg.Destinations {
 			if cfg.Destinations[i].ID != id {
 				continue
 			}
+			now := time.Now().UTC().Format(time.RFC3339)
+			cfg.Destinations[i].LastTriedAt = now
+			if wasFull {
+				cfg.Destinations[i].LastFullTriedAt = now
+			}
 			if err != nil {
 				cfg.Destinations[i].LastError = err.Error()
+				cfg.Destinations[i].FailedInARow++
+				return nil
+			}
+			// An archive of changes restores only on top of the complete
+			// archive it follows. A destination that was not sent that one
+			// holds nothing a restore would take, however many archives of
+			// changes arrive: what it says of itself stays as it was until a
+			// complete one does (a_destination_holds_the_complete_archive.go).
+			if !wasFull && !cfg.Destinations[i].holdsTheChainsCompleteArchive(chainsCompleteArchiveAt) {
+				if cfg.Destinations[i].LastError == "" {
+					cfg.Destinations[i].LastError = errHoldsNoCompleteArchive.Error()
+				}
 				return nil
 			}
 			cfg.Destinations[i].LastError = ""
-			now := time.Now().UTC().Format(time.RFC3339)
+			cfg.Destinations[i].FailedInARow = 0
 			cfg.Destinations[i].LastSuccessAt = now
 			cfg.Destinations[i].LastArchiveSize = size
 			// Only a full archive makes this a place somebody could recover

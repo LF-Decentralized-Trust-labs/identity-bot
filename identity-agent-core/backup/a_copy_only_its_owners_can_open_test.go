@@ -36,7 +36,7 @@ func TestOnlyAnArchiveSealedWhollyToOwnersIsTheOwnersCopy(t *testing.T) {
 // so before collecting anything.
 func TestAMachineWithNoOwnersKeyMakesNoOwnersCopy(t *testing.T) {
 	svc := aServiceOnAPersonsDevice(t.TempDir(), nil)
-	if _, err := svc.ExportForTheOwnersDevice(); !errors.Is(err, ErrNoOwnerToSealTo) {
+	if _, err := svc.ExportForTheOwnersDevice(NobodyAsked); !errors.Is(err, ErrNoOwnerToSealTo) {
 		t.Fatalf("a machine with no owner's key made a copy: %v", err)
 	}
 }
@@ -74,22 +74,22 @@ func TestTheOwnersCopyIsCheckedFromTheBytesSent(t *testing.T) {
 	withSeed := archive(ExportRequest{SnapshotType: SnapshotFull, BIP39Seed: seed, SealToPublicKeys: [][]byte{owner}, ArchiveSigner: signer})
 	notSigned := archive(ExportRequest{SnapshotType: SnapshotFull, SealToPublicKeys: [][]byte{owner}})
 
-	if err := checkTheOwnersCopy(sealedFull, signer); err != nil {
+	if err := checkTheOwnersCopyInBytes(sealedFull, signer); err != nil {
 		t.Fatalf("a complete archive sealed to the owner was refused: %v", err)
 	}
-	if err := checkTheOwnersCopy(nil, signer); !errors.Is(err, ErrNotComplete) {
+	if err := checkTheOwnersCopyInBytes(nil, signer); !errors.Is(err, ErrNotComplete) {
 		t.Fatalf("nothing at all was accepted: %v", err)
 	}
-	if err := checkTheOwnersCopy(sealedDelta, signer); !errors.Is(err, ErrNotComplete) {
+	if err := checkTheOwnersCopyInBytes(sealedDelta, signer); !errors.Is(err, ErrNotComplete) {
 		t.Fatalf("a delta was accepted: %v", err)
 	}
-	if err := checkTheOwnersCopy(withSeed, signer); !errors.Is(err, ErrOpenableWithoutTheOwner) {
+	if err := checkTheOwnersCopyInBytes(withSeed, signer); !errors.Is(err, ErrOpenableWithoutTheOwner) {
 		t.Fatalf("an archive a seed opens was accepted: %v", err)
 	}
-	if err := checkTheOwnersCopy(notSigned, signer); !errors.Is(err, ErrArchiveNotSigned) {
+	if err := checkTheOwnersCopyInBytes(notSigned, signer); !errors.Is(err, ErrArchiveNotSigned) {
 		t.Fatalf("a complete archive its identity did not sign was accepted: %v", err)
 	}
-	if err := checkTheOwnersCopy(sealedFull[:6], signer); !errors.Is(err, ErrNotComplete) {
+	if err := checkTheOwnersCopyInBytes(sealedFull[:6], signer); !errors.Is(err, ErrNotComplete) {
 		t.Fatalf("a cut-off archive was accepted: %v", err)
 	}
 }

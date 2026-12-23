@@ -12,8 +12,12 @@ type mockBackend struct {
 	files map[string][]byte
 }
 
-func (m *mockBackend) Push(ctx context.Context, objectKey string, data []byte) error {
+func (m *mockBackend) Push(ctx context.Context, objectKey string, archive Archive) error {
 	_ = ctx
+	data, err := ReadAll(archive)
+	if err != nil {
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.files == nil {
@@ -56,7 +60,7 @@ func TestCloudUploadMock(t *testing.T) {
 	}
 	ciphertext := []byte{0x10, 0x20, 0x30, 0x40}
 	key := ArchiveObjectKey(dest, "full")
-	if err := mock.Push(context.Background(), key, ciphertext); err != nil {
+	if err := mock.Push(context.Background(), key, InMemory(ciphertext)); err != nil {
 		t.Fatal(err)
 	}
 	pulled, err := mock.Pull(context.Background(), key)

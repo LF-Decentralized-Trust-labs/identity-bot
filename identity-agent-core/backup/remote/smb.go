@@ -3,10 +3,8 @@ package remote
 import (
 	"context"
 	"fmt"
-	"net"
 	"path"
 	"strings"
-	"time"
 
 	"github.com/hirochachacha/go-smb2"
 
@@ -58,7 +56,9 @@ func NewSMBBackend(dest DestinationConfig, creds CredentialSecrets) (Backend, er
 }
 
 func (b *smbBackend) withShare(fn func(*smb2.Share) error) error {
-	conn, err := net.DialTimeout("tcp", b.host+":445", 30*time.Second)
+	// A connection that is given up when it stands still
+	// (a_store_that_stands_still_is_given_up.go).
+	conn, err := dialAStore(b.host + ":445")
 	if err != nil {
 		return err
 	}
@@ -83,19 +83,43 @@ func (b *smbBackend) withShare(fn func(*smb2.Share) error) error {
 	return fn(share)
 }
 
-func (b *smbBackend) Push(ctx context.Context, objectKey string, data []byte) error {
+// Push writes the archive under a name no archive has, and gives it its own
+// name when all of it is there (an_archive_has_its_name_once_it_is_whole.go).
+func (b *smbBackend) Push(ctx context.Context, objectKey string, archive Archive) error {
 	_ = ctx
 	full := b.fullPath(objectKey)
 	return b.withShare(func(sh *smb2.Share) error {
-		if err := sh.MkdirAll(path.Dir(full), 0755); err != nil {
+		dir := path.Dir(full)
+		if err := sh.MkdirAll(dir, 0755); err != nil {
 			return err
 		}
-		f, err := sh.Create(full)
+		// What an earlier run left unfinished here.
+		if entries, err := sh.ReadDir(dir); err == nil {
+			for _, e := range entries {
+				if !e.IsDir() && isStillArriving(e.Name()) {
+					_ = sh.Remove(path.Join(dir, e.Name()))
+				}
+			}
+		}
+		arriving := whileItArrives(full)
+		f, err := sh.Create(arriving)
 		if err != nil {
 			return err
 		}
-		defer f.Close()
-		_, err = f.Write(data)
+		err = copyTheArchive(f, archive)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err == nil {
+			if err = sh.Rename(arriving, full); err != nil {
+				// A share that will not rename onto a name that is taken.
+				_ = sh.Remove(full)
+				err = sh.Rename(arriving, full)
+			}
+		}
+		if err != nil {
+			_ = sh.Remove(arriving)
+		}
 		return err
 	})
 }

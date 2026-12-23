@@ -1,7 +1,6 @@
 package remote
 
 import (
-	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -47,12 +46,20 @@ func NewAzureBackend(dest DestinationConfig, creds CredentialSecrets) (Backend, 
 	}, nil
 }
 
-func (b *azureBackend) Push(ctx context.Context, objectKey string, data []byte) error {
-	u := b.objectURL(objectKey)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u, bytes.NewReader(data))
+func (b *azureBackend) Push(ctx context.Context, objectKey string, archive Archive) error {
+	body, err := archive.Open()
 	if err != nil {
 		return err
 	}
+	defer body.Close()
+	u := b.objectURL(objectKey)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u, body)
+	if err != nil {
+		return err
+	}
+	// Its length is said, so it is sent as one body of that length.
+	req.ContentLength = archive.Size()
+	req.GetBody = archive.Open
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("x-ms-blob-type", "BlockBlob")
 	req.Header.Set("x-ms-version", "2020-10-02")

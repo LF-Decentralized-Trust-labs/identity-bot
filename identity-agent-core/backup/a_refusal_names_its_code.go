@@ -27,6 +27,17 @@ const (
 	// both factors. The words opened a key slot first.
 	CodePassphraseDidNotOpen = "passphrase_did_not_open"
 
+	// CodeNoRoomForACopy is a copy not made because the volume the Identity
+	// Agent keeps its data on has not the room for it. Nothing was written.
+	// Its error says what was removed first, where anything was.
+	CodeNoRoomForACopy = "no_room_for_a_copy"
+	// CodeABackupDidNotFinish is a backup not begun again yet, because the
+	// last one of its kind did not finish.
+	CodeABackupDidNotFinish = "a_backup_did_not_finish"
+	// CodeTheOwnersChanged is a copy not handed over because the owners
+	// changed while it was made. Asking again makes one for the owners now.
+	CodeTheOwnersChanged = "the_owners_changed"
+
 	// What a restore refuses an archive with before it believes anything in
 	// it (an_archive_is_signed_by_its_identity.go). Each is about the file:
 	// giving the words again changes nothing. Where the recovery exchange's
@@ -92,7 +103,15 @@ func IsAboutTheFile(err error) bool {
 func RefusalCode(err error) string {
 	var needs *ErrNeedsShares
 	var badShares *ErrSharesDoNotOpen
+	var noRoom *ErrNoRoomForACopy
+	var didNotFinish *ErrABackupDidNotFinish
 	switch {
+	case errors.As(err, &noRoom):
+		return CodeNoRoomForACopy
+	case errors.As(err, &didNotFinish):
+		return CodeABackupDidNotFinish
+	case errors.Is(err, ErrTheOwnersChangedMeanwhile):
+		return CodeTheOwnersChanged
 	case errors.Is(err, ErrNotARecoveryPhrase):
 		return CodeNotARecoveryPhrase
 	case errors.Is(err, ErrNotAnArchive):

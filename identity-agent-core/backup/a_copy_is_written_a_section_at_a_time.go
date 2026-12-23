@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"identity-agent-core/atomicfile"
 	"io"
 	"os"
+	"path/filepath"
 
 	"identity-agent-core/iacrypto"
 )
@@ -330,7 +332,9 @@ func placeTheArchive(result *ExportResult, dest string) error {
 		return err
 	}
 	result.onDisk = ""
-	return nil
+	// The name is on the disk too before anything records that the archive
+	// is there: a record that outlived the name would speak of no file.
+	return atomicfile.SyncDir(filepath.Dir(dest))
 }
 
 // encodeArchiveHead is the framing and header EncodeArchive writes before
@@ -357,6 +361,9 @@ type aFinishedArchive interface {
 }
 
 func theFinishedArchive(result *ExportResult) aFinishedArchive {
+	if result.apart != nil {
+		return result.apart
+	}
 	if result.onDisk != "" {
 		return &archiveOnDisk{path: result.onDisk}
 	}
@@ -457,14 +464,20 @@ func (a *archiveOnDisk) ciphertextDigest() (string, error) {
 // (theSectionsAreTheHeaders); and the whole must be exactly the payload that
 // was sealed (held.plain), so each section holds what was collected.
 func (a *archiveOnDisk) opensTo(key []byte, held atCreation) error {
-	if held.plain == "" {
-		return errors.New("nothing was kept of what was written to compare the archive with")
-	}
 	f, arch, n, err := a.open()
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	return aBodyOpensTo(arch, f, n, key, held)
+}
+
+// aBodyOpensTo opens the n bytes of sealed body at body under key, a piece at
+// a time, against the header arch: see archiveOnDisk.opensTo.
+func aBodyOpensTo(arch *ArchiveFile, body io.Reader, n int64, key []byte, held atCreation) error {
+	if held.plain == "" {
+		return errors.New("nothing was kept of what was written to compare the archive with")
+	}
 	nonce, err := DecodeB64(arch.Manifest.PayloadNonceB64)
 	if err != nil {
 		return err
@@ -478,7 +491,7 @@ func (a *archiveOnDisk) opensTo(key []byte, held atCreation) error {
 		read <- err
 	}()
 	d := iacrypto.NewBlake3Digest()
-	oerr := openBody(key, nonce, bufio.NewReaderSize(f, 64<<10), n, io.MultiWriter(d, pw))
+	oerr := openBody(key, nonce, bufio.NewReaderSize(body, 64<<10), n, io.MultiWriter(d, pw))
 	pw.CloseWithError(oerr)
 	rerr := <-read
 	if oerr != nil {

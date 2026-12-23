@@ -79,7 +79,7 @@ func TestEachRefusalNamesItsCode(t *testing.T) {
 
 	// And an owner's copy from a machine given no owner's key to seal to.
 	svc := aServiceOnAPersonsDevice(t.TempDir(), nil)
-	if _, err := svc.ExportForTheOwnersDevice(); !errors.Is(err, ErrNoOwnerToSealTo) {
+	if _, err := svc.ExportForTheOwnersDevice(NobodyAsked); !errors.Is(err, ErrNoOwnerToSealTo) {
 		t.Fatalf("an owner's copy was not refused for having nobody to seal to: %v", err)
 	} else if got := RefusalCode(err); got != CodeNoOwnerKeyToSealTo {
 		t.Fatalf("no owner key to seal to was named %q, want %q", got, CodeNoOwnerKeyToSealTo)

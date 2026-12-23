@@ -246,6 +246,7 @@ func (s *CoreServer) writeACopyIfTheOneHereIsBehind(stop <-chan struct{}) {
 	}
 	name := "changed-" + time.Now().UTC().Format("20060102-150405") + ".iab"
 	wrote, err := svc.WriteACopyIfTheOneHereIsBehind(name, s.theSeedForACopyUntil(stop))
+	var didNotFinish *backup.ErrABackupDidNotFinish
 	switch {
 	case err == nil:
 		if wrote {
@@ -260,6 +261,16 @@ func (s *CoreServer) writeACopyIfTheOneHereIsBehind(stop <-chan struct{}) {
 		// Nothing was tried, so nothing failed: look again soon.
 		log.Printf("[backup] the copy on this device could not be compared with what it must hold: %v", err)
 		s.compareTheCopyOnThisDeviceAfter(copyIsComparedAgainAfter, false)
+	case errors.As(err, &didNotFinish):
+		// The last copy began and did not finish
+		// (backup/a_backup_that_did_not_finish_waits.go). The next is
+		// tried when that wait is over, and not at every comparison.
+		k := &s.copyKeeper
+		k.mu.Lock()
+		k.notBefore = didNotFinish.NextTryAt
+		k.mu.Unlock()
+		log.Printf("[backup] a new copy is owed on this device and is not begun yet: %v", err)
+		s.compareTheCopyOnThisDeviceAfter(time.Until(didNotFinish.NextTryAt), false)
 	default:
 		k := &s.copyKeeper
 		k.mu.Lock()

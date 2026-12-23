@@ -143,8 +143,12 @@ class OwnerSignature {
 
   /// CESR qb64 for a 32-byte Blake3 digest: derivation code `E`, with one pad
   /// byte prepended so the code lands on a base64 character boundary.
-  static String blake3QB64(List<int> data) {
-    final digest = blake3(Uint8List.fromList(data));
+  static String blake3QB64(List<int> data) =>
+      qb64OfABlake3Digest(blake3(Uint8List.fromList(data)));
+
+  /// The same qb64 for a 32-byte Blake3 digest that is already computed, as
+  /// [Blake3InPieces] gives one for bytes that were never held together.
+  static String qb64OfABlake3Digest(List<int> digest) {
     final padded = Uint8List.fromList([0, ...digest]);
     final b64 = base64Url.encode(padded).replaceAll('=', '');
     return 'E${b64.substring(1)}';

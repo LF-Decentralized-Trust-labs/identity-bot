@@ -91,7 +91,8 @@ func TestAnOwnedMachinesArchiveIsCheckedAtCreationAndVerifiedOnlyByAnOwner(t *te
 		t.Fatalf("status after an owner opened one: %+v, verified by %q at %q, health %s (%s / %s)",
 			st.OwnersCheck, st.VerifiedBy, st.LastVerifiedAt, st.Health, st.Protection, st.LocalDisaster)
 	}
-	if _, _, err := OpenArchive(r.Bytes, OpenRequest{Mnemonic: testMnemonic}); err != nil {
+	theArchive := theArchiveSentTo(t, dest, r)
+	if _, _, err := OpenArchive(theArchive, OpenRequest{Mnemonic: testMnemonic}); err != nil {
 		t.Fatalf("the owner's phrase does not open it: %v", err)
 	}
 
@@ -112,7 +113,7 @@ func TestAnOwnedMachinesArchiveIsCheckedAtCreationAndVerifiedOnlyByAnOwner(t *te
 	}
 	forms := keyForms(keyCopy)
 	for where, b := range map[string][]byte{
-		"the archive": r.Bytes, "what was sent": sentBytes, "the delta state": deltaState,
+		"the archive": theArchive, "what was sent": sentBytes, "the delta state": deltaState,
 		"status": statusJSON, "the log": logged.Bytes(),
 	} {
 		for _, f := range forms {
@@ -128,11 +129,10 @@ func TestAnOwnedMachinesArchiveIsCheckedAtCreationAndVerifiedOnlyByAnOwner(t *te
 func TestAnArchiveThatFailsTheCheckAtCreationGoesNowhere(t *testing.T) {
 	for name, spoil := range map[string]func(raw []byte, held *atCreation){
 		"ciphertext": func(raw []byte, _ *atCreation) { raw[len(raw)-1] ^= 0xff },
-		"a section": func(_ []byte, held *atCreation) {
-			for k := range held.collected.Sections {
-				held.collected.Sections[k] = append([]byte("not "), held.collected.Sections[k]...)
-				return
-			}
+		// It is never held whole, so what it must open to is the digest of
+		// what was sealed.
+		"what was sealed": func(_ []byte, held *atCreation) {
+			held.plain = DigestSectionMust([]byte("not what was sealed"))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -153,12 +153,13 @@ func TestAnArchiveThatFailsTheCheckAtCreationGoesNowhere(t *testing.T) {
 // The owner's copy is checked the same way.
 func TestTheOwnersCopyIsVerifiedAtCreation(t *testing.T) {
 	svc, _ := anOwnedService(t)
-	r, err := svc.ExportForTheOwnersDevice()
+	r, err := svc.ExportForTheOwnersDevice(NobodyAsked)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !r.VerifiedAtCreation || r.VerifiedBy != "" {
-		t.Fatalf("the owner's copy: checked at creation %v, called verified by %q", r.VerifiedAtCreation, r.VerifiedBy)
+	defer r.Close()
+	if !r.VerifiedAtCreation {
+		t.Fatal("the owner's copy was not checked at creation")
 	}
 }
 
@@ -393,7 +394,7 @@ func TestTheContentKeyIsInNeitherTheOwnersCopyNorAPush(t *testing.T) {
 	}
 	t.Cleanup(func() { beforeTheCheckAtCreation = nil })
 
-	copyOf, err := svc.ExportForTheOwnersDevice()
+	copyOf, err := svc.ExportForTheOwnersDevice(NobodyAsked)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,7 +404,7 @@ func TestTheContentKeyIsInNeitherTheOwnersCopyNorAPush(t *testing.T) {
 	if len(keys) != 2 || len(pushed) == 0 {
 		t.Fatalf("saw %d keys and pushed %d bytes", len(keys), len(pushed))
 	}
-	for where, b := range map[string][]byte{"the owner's copy": copyOf.Bytes, "the push": pushed} {
+	for where, b := range map[string][]byte{"the owner's copy": theBytesOf(t, copyOf), "the push": pushed} {
 		for _, k := range keys {
 			for _, f := range keyForms(k) {
 				if bytes.Contains(b, f) {

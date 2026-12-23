@@ -182,6 +182,16 @@ func (s *CoreServer) handleBackupExport(w http.ResponseWriter, r *http.Request) 
 			Details: why.Reason, Code: why.Code})
 		return
 	}
+	var noRoom *backup.ErrNoRoomForACopy
+	if errors.As(err, &noRoom) {
+		writeRefused(w, http.StatusConflict, "there is not enough room to make this backup", err)
+		return
+	}
+	var didNotFinish *backup.ErrABackupDidNotFinish
+	if errors.As(err, &didNotFinish) {
+		writeRefused(w, http.StatusConflict, "this backup is not being tried again yet", err)
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Export failed", err.Error())
 		return

@@ -30,6 +30,11 @@ type ExportRequest struct {
 	// (KeySlot.OwnerBytesB64); nil where a key has none. Shorter than the keys,
 	// or nil, is the same as nil for those past its end.
 	SealToOwnerBytes [][]byte
+	// onceSealed is asked, once the body is written and before the header is
+	// made, for the state of the chain the header names, and is given each
+	// section as it was written. Where it is nil the header names
+	// DeltaStateDigestQB64.
+	onceSealed func(written []SectionMeta) (string, error)
 
 	// Split, when it names holders, is what makes this archive need the words
 	// PLUS shares. Leaving it empty writes an archive of the older shape,
@@ -85,6 +90,10 @@ type ExportResult struct {
 	// onDisk is, for an archive written to a file and not put in place yet,
 	// the file it was written to (placeTheArchive). Bytes is then empty.
 	onDisk string
+	// apart is, for an archive whose body was written to a file of its own
+	// and whose header is held (a_copy_to_carry_leaves_through_a_file.go),
+	// those two. Bytes is then empty.
+	apart *archiveInTwoParts
 	// plain is the digest of the payload sealed in it, which it must open to.
 	plain string
 }
@@ -226,6 +235,11 @@ func (c *Collector) createArchive(opts CollectOptions, req ExportRequest,
 	}
 	manifest.ExternalPointers = sealed.pointers
 	manifest.Sections = sealed.sections
+	if req.onceSealed != nil {
+		if manifest.DeltaStateDigestQB64, err = req.onceSealed(sealed.sections); err != nil {
+			return nil, err
+		}
+	}
 	manifest.PayloadNonceB64 = EncodeB64(payloadNonce)
 	// Where the archive is signed is read from the key log collected for it.
 	if collected == nil {

@@ -62,6 +62,16 @@ type Destination struct {
 	LastFullAt      string `json:"last_full_at,omitempty"`
 	LastError       string `json:"last_error,omitempty"`
 	LastArchiveSize int64  `json:"last_archive_size,omitempty"`
+	// LastTriedAt is when an archive was last sent here, whether it arrived
+	// or not, and FailedInARow how many running did not. A destination that
+	// is failing is tried again by these, at a growing interval
+	// (a_backup_is_due_by_the_age_of_the_last_one.go).
+	LastTriedAt  string `json:"last_tried_at,omitempty"`
+	FailedInARow int    `json:"failed_in_a_row,omitempty"`
+	// LastFullTriedAt is when a complete archive was last sent here, whether
+	// it arrived or not. A destination that goes on failing is tried with
+	// another a day after this (readyToRetryFull).
+	LastFullTriedAt string `json:"last_full_tried_at,omitempty"`
 }
 
 // Config is persisted backup configuration.
@@ -232,9 +242,22 @@ type StatusResponse struct {
 	// newest complete archive says: "eligible" for a restore by an owner's
 	// approval, or "not eligible for recovery by approval" and why. Empty
 	// where no such archive has been made.
-	RecoveryByApproval  string         `json:"recovery_by_approval,omitempty"`
-	History             []HistoryEntry `json:"history"`
-	ConsecutiveFailures int            `json:"consecutive_failures"`
+	RecoveryByApproval string `json:"recovery_by_approval,omitempty"`
+	// OwnersCopy is, where a copy for an owner's device was ever asked for,
+	// when one was last handed over whole and why the last one that failed
+	// did (TheOwnersCopy). "Handed over" is not "kept": only the device that
+	// asked knows whether it saved the file.
+	OwnersCopy *TheOwnersCopy `json:"owners_copy,omitempty"`
+	// DidNotFinish lists each kind of backup that began and never ended,
+	// and when it is tried next (a_backup_that_did_not_finish_waits.go). Absent when
+	// there is none.
+	DidNotFinish []DidNotFinish `json:"did_not_finish,omitempty"`
+	// CopyOnDeviceHasNoRoom is set when the copy kept on this device could
+	// not be made again because the volume has not the room: the copy
+	// LastCopyOnDeviceAt speaks of is the one still there.
+	CopyOnDeviceHasNoRoom *NoRoomForACopy `json:"copy_on_device_has_no_room,omitempty"`
+	History               []HistoryEntry  `json:"history"`
+	ConsecutiveFailures   int             `json:"consecutive_failures"`
 }
 
 // ConfigStore persists backup config, history, and delta state.

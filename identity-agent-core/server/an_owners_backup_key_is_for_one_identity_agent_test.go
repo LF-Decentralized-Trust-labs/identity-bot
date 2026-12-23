@@ -86,20 +86,21 @@ func TestEachMachineAPersonOwnsSealsToAKeyOfItsOwn(t *testing.T) {
 		t.Fatal("the owner's device does not recognise an owner identity's key as one of its own")
 	}
 
-	res, err := mA.backupService().Export("", "", "", []string{backup.TierCritical})
-	if err != nil {
+	folder := sendsTo(t, mA.CoreServer)
+	if _, err := mA.backupService().Export("", "", "", []string{backup.TierCritical}); err != nil {
 		t.Fatalf("machine A could not back up: %v", err)
 	}
-	if _, _, err := backup.OpenArchive(res.Bytes, backup.OpenRequest{SealPrivateKey: privB}); err == nil {
+	sent := theNewestArchiveIn(t, folder)
+	if _, _, err := backup.OpenArchive(sent, backup.OpenRequest{SealPrivateKey: privB}); err == nil {
 		t.Fatal("machine B's key opened machine A's archive")
 	}
-	if _, _, err := backup.OpenArchive(res.Bytes, backup.OpenRequest{SealPrivateKey: privA}); err != nil {
+	if _, _, err := backup.OpenArchive(sent, backup.OpenRequest{SealPrivateKey: privA}); err != nil {
 		t.Fatalf("machine A's key does not open its archive: %v", err)
 	}
 
 	// Opened from the phrase's seed alone, as on a new device with nothing
 	// else: no record of the owner identity, no store.
-	got, err := recovery.RestoreFromArchive(res.Bytes, recovery.OpenRequest{BIP39Seed: seed})
+	got, err := recovery.RestoreFromArchive(sent, recovery.OpenRequest{BIP39Seed: seed})
 	if err != nil {
 		t.Fatalf("the owner's phrase alone does not restore machine A's archive: %v", err)
 	}

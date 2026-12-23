@@ -10,6 +10,8 @@ import (
 	"identity-agent-core/volume"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -191,6 +193,34 @@ func sendsTo(t *testing.T, s *CoreServer) string {
 		t.Fatal(err)
 	}
 	return dest
+}
+
+// theNewestArchiveIn reads the archive a folder was sent last. A run to the
+// destinations hands back no bytes: its archive is never held whole.
+func theNewestArchiveIn(t *testing.T, folder string) []byte {
+	t.Helper()
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newest, at := "", time.Time{}
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if newest == "" || info.ModTime().After(at) {
+			newest, at = e.Name(), info.ModTime()
+		}
+	}
+	if newest == "" {
+		t.Fatal("the folder was sent no archive")
+	}
+	raw, err := os.ReadFile(filepath.Join(folder, newest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }
 
 // aScheduledArchive is the newest archive s's schedule sends, asked for by its
