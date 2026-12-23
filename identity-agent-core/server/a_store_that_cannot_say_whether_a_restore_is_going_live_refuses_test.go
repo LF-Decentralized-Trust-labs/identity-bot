@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"identity-agent-core/store"
@@ -38,6 +39,16 @@ func TestAStoreThatCannotSayWhetherARestoreIsGoingLiveRefuses(t *testing.T) {
 	router.ServeHTTP(rec, local("GET", "/api/identity", ""))
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("the identity was served while the store could not say whether a restore is going live: %d %s",
+			rec.Code, rec.Body.String())
+	}
+
+	// The app still learns that this is the core it started, or it would take
+	// it for one that is gone and start it again in the middle of the restore.
+	nonce := "a-fresh-nonce-0123456789"
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, local("GET", "/api/local-owner/proof?nonce="+nonce, ""))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), LocalOwnerProof(s.localOwnerSecret, nonce, s.Port)) {
+		t.Fatalf("the core did not prove itself to its app while a restore is going live: %d %s",
 			rec.Code, rec.Body.String())
 	}
 }
