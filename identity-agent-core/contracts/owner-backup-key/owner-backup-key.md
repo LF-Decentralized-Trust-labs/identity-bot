@@ -60,21 +60,31 @@ It is posted as `{"statement": "<the text>", "signature": "<qb64>"}` to
 
 ## What the Identity Agent checks
 
-In this order, against its own key log and nothing else. A refusal carries its
-`code` and changes nothing, and leaves the Ask open.
+In this order, against its own key log and nothing else. A refusal changes
+nothing and leaves the Ask as it was. It is answered as
+`{"error": "<why, for a person>", "code": "<below>"}` with the HTTP status
+given; read the `code`, not the status or the words.
 
-| Check | `code` |
-|---|---|
-| The text is in the form above, with exactly these fields, and the key is one a backup can be sealed to: 32 bytes in the one way standard base64 writes them, and none of the X25519 values that give an all-zero secret with every key | `not_a_backup_key_statement` |
-| `ask` is an Ask this Identity Agent made since it started, not ended | `ask_not_open` |
-| `organisation` is this Identity Agent | `other_organisation` |
-| `prior_said` and `prior_sn` are its newest establishment event | `key_log_differs` |
-| `owner_aid` is an owner that event names | `not_an_owner` |
-| The signature is by the key listed at that owner's place | `bad_signature` |
-| The Ask has taken no statement yet | `ask_already_answered` |
-| The key and its owner bytes are no other owner's, and there is room for it | `key_refused` |
+| Check | `code` | Status |
+|---|---|---|
+| The text is in the form above, with exactly these fields, and the key is one a backup can be sealed to: 32 bytes in the one way standard base64 writes them, and none of the X25519 values that give an all-zero secret with every key | `not_a_backup_key_statement` | 400 |
+| `ask` is an Ask this Identity Agent made since it started, not ended, and among the newest 32 it made | `ask_not_open` | 410 |
+| `organisation` is this Identity Agent | `other_organisation` | 409 |
+| `prior_said` and `prior_sn` are its newest establishment event | `key_log_differs` | 409 |
+| `owner_aid` is an owner that event names | `not_an_owner` | 403 |
+| The signature is by the key listed at that owner's place | `bad_signature` | 403 |
+| The Ask has taken no statement yet | `ask_already_answered` | 409 |
+| The key and its owner bytes are no other owner's, and there is room for it | `key_refused` | 409 |
 
-`not_recorded` says the statement held and the key could not be written down.
+`not_recorded` (503) can come at any point after the Ask is found open: the
+Identity Agent could not read or write its own records, or could not sign the
+receipt. It says nothing about the statement. The device cannot tell from it
+whether the key is recorded, so it says so and has a new code scanned.
+
+An answer of 401, 403, 404 or 405 with none of these codes is from an Identity
+Agent that has no such route yet, and cannot take a key until it is updated.
+Any other answer that is not the receipt leaves it unsaid whether the key is
+recorded.
 
 The key replaces every key recorded for that owner, and no other owner's.
 

@@ -46,7 +46,7 @@ class BackupKeyCode {
   factory BackupKeyCode.fromJson(Map<String, dynamic> json) => BackupKeyCode(
         session: json['session']?.toString() ?? '',
         pointer: json['pointer']?.toString() ?? '',
-        // A state this app does not know is one still waiting.
+        // A state not known here is one still waiting.
         state: BackupKeyCodeState.values.asNameMap()[json['state']] ?? BackupKeyCodeState.waiting,
         expires: DateTime.tryParse(json['expires']?.toString() ?? ''),
         ownerAid: json['owner_aid']?.toString() ?? '',

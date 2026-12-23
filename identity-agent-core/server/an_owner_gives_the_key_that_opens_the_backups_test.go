@@ -379,6 +379,16 @@ func TestAStatementThatDoesNotHoldChangesNothing(t *testing.T) {
 			st.PriorSAID, st.PriorSN = o.a.MachineAID, 0
 			return signedStatement(t, st, mine)
 		}, backupKeyRefusedLogDiffers},
+		{"the newest event's number with another's digest", func(ask string) aBackupKeyGiven {
+			st := o.aStatement(t, founder, ask, another)
+			st.PriorSAID = o.a.MachineAID
+			return signedStatement(t, st, mine)
+		}, backupKeyRefusedLogDiffers},
+		{"the newest event's digest with another's number", func(ask string) aBackupKeyGiven {
+			st := o.aStatement(t, founder, ask, another)
+			st.PriorSN++
+			return signedStatement(t, st, mine)
+		}, backupKeyRefusedLogDiffers},
 		{"an Ask never made", func(string) aBackupKeyGiven {
 			return signedStatement(t, o.aStatement(t, founder, digest([]byte("no Ask")), another), mine)
 		}, backupKeyRefusedAskNotOpen},
@@ -670,6 +680,81 @@ func TestThePhoneGivesNothingToAnOrganisationItsOwnerNeverAgreedToOwn(t *testing
 	refused("an owner with no anchor")
 }
 
+// The phone sends nothing for an Ask that is not the organisation's own: each
+// thing it checks is wrong here alone.
+func TestThePhoneAnswersOnlyTheOrganisationsOwnAsk(t *testing.T) {
+	o := anOrganisationThatTakesBackupKeys(t)
+	inForce, err := o.m.identitySigningSeed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := 0
+	o.answeredBy(t, func(w http.ResponseWriter, r *http.Request) {
+		sent++
+		o.m.router.ServeHTTP(w, r)
+	})
+	o.itsWitnessesHoldItsLog(t)
+	pointer, session := asksForABackupKey(t, o.m.CoreServer)
+	raw, _ := o.m.backupKeyAskBytes(session)
+	base, _, _ := strings.Cut(pointer, "/i/")
+	answers := func(ask []byte, base, token string) error {
+		t.Helper()
+		_, err := giveBackupKeyAsk{}.Execute(o.owner, AskContext{AskBytes: ask, Base: base, Token: token}, ScanDecision{Approved: true})
+		return err
+	}
+	changed := func(seed []byte, change func(*aBackupKeyAskPayload)) []byte {
+		t.Helper()
+		var a aBackupKeyAskPayload
+		if err := json.Unmarshal(raw, &a); err != nil {
+			t.Fatal(err)
+		}
+		a.Sig = ""
+		change(&a)
+		unsigned, _ := json.Marshal(a)
+		ask, err := signAsk(unsigned, seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ask
+	}
+	for _, tc := range []struct {
+		name, base, token string
+		ask               []byte
+		says              string
+	}{
+		{"signed with a key the log does not put in force", base, session,
+			changed(bytes.Repeat([]byte{9}, 32), func(*aBackupKeyAskPayload) {}), "not signed with the organisation's key in force"},
+		{"naming another signer", base, session,
+			changed(inForce, func(a *aBackupKeyAskPayload) { a.SignerOOBI = base + "/public/oobi/" + o.a.OwnerAID }),
+			"not signed by the organisation it names"},
+		{"served from another address", "https://elsewhere.example", session, raw, "not served by the organisation it names"},
+		{"for another session than the code's", base, "another", raw, "names another session"},
+	} {
+		if err := answers(tc.ask, tc.base, tc.token); err == nil || !strings.Contains(err.Error(), tc.says) {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+	if sent != 0 {
+		t.Errorf("the phone sent %d statements", sent)
+	}
+	// The Ask as it was made is answered: nothing above was refused for
+	// another reason.
+	if err := answers(raw, base, session); err != nil || sent != 1 {
+		t.Fatalf("the organisation's own Ask: %v, %d sent", err, sent)
+	}
+}
+
+// A log served as the organisation's that is another's is not read as its.
+func TestThePhoneReadsNoLogThatIsNotTheOrganisations(t *testing.T) {
+	o := anOrganisationThatTakesBackupKeys(t)
+	pointer, _ := anInventedOrganisation(t, o)
+	at, _, _ := strings.Cut(pointer, "/i/")
+	_, err := o.owner.theOrganisationAsItsWitnessesHoldIt(o.a.MachineAID, at+"/public/oobi/"+o.a.MachineAID)
+	if err == nil || !strings.Contains(err.Error(), "does not check out") {
+		t.Fatalf("another log served as the organisation's: %v", err)
+	}
+}
+
 // ── a former owner's key ───────────────────────────────────────────────────
 
 // hasRecorded makes these keys the ones recorded, whatever the log says: what a restore
@@ -833,15 +918,91 @@ func TestAKeyGivenDuringACeremonyOutlivesIt(t *testing.T) {
 	sealsTo(t, o.m.CoreServer, later, theirs)
 }
 
-// A machine that stopped after writing whose the keys are, and before the keys
-// themselves, still knows whose the ones in use are, and says the new one was
-// not given.
+// Whose the keys are is written before the keys, those in use until then
+// included: where the second write fails, the machine still knows whose the
+// ones in use are, and does not say the new one was given.
 func TestAMachineStoppedBetweenTheTwoWritesKnowsWhoseItsKeysAre(t *testing.T) {
 	o := anOrganisationThatTakesBackupKeys(t)
 	founders, _ := o.theFoundersBackupKey(t)
-	later, _ := aBackupKeyFrom(t, o.a.OwnerAID, 58)
-	if err := o.m.recordWhoseBackupKeysTheyAre([]anOwnersBackupKey{*founders, *later}); err != nil {
+	theirs, _ := aBackupKeyFrom(t, deviceC, 58)
+	o.hasRecorded(t, founders, theirs)
+	recorded, err := o.m.theOwnersBackupKeys()
+	if err != nil {
 		t.Fatal(err)
 	}
+	// The configuration refuses this key, so the second write is not made.
+	refused := anOwnersBackupKey{OwnerAID: o.a.OwnerAID, PublicKeyB64: "not a key"}
+	if err := o.m.sealTheBackupsTo([]anOwnersBackupKey{refused}, recorded); err == nil {
+		t.Fatal("the second write was made, so this shows nothing")
+	}
+	raw, err := os.ReadFile(filepath.Join(o.m.DataDir, ownersBackupKeysFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{refused.PublicKeyB64, founders.PublicKeyB64, theirs.PublicKeyB64} {
+		if !bytes.Contains(raw, []byte(k)) {
+			t.Errorf("whose %s is was not written first", k)
+		}
+	}
+	sealsTo(t, o.m.CoreServer, founders, theirs)
+}
+
+// A machine that cannot sign its receipt records nothing.
+func TestAMachineThatCannotSignAReceiptRecordsNothing(t *testing.T) {
+	o := anOrganisationThatTakesBackupKeys(t)
+	founders, _ := o.theFoundersBackupKey(t)
+	later, _ := aBackupKeyFrom(t, o.a.OwnerAID, 59)
+	given := signedStatement(t, o.aStatement(t, o.a.OwnerAID, o.theOpenAsk(t), later), o.theFoundersKeyInForce(t))
+	id, err := o.m.DataStore.GetIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.m.DataStore.SetNoLongerListed(id.AID, id.AID); err != nil {
+		t.Fatal(err)
+	}
+	if seed, err := o.m.identitySigningSeed(); err == nil {
+		clear(seed)
+		t.Fatal("the machine still signs, so this shows nothing")
+	}
+	if status, code, _ := o.posts(t, given); status != http.StatusServiceUnavailable || code != backupKeyRefusedNotRecorded {
+		t.Errorf("%d %q", status, code)
+	}
 	sealsTo(t, o.m.CoreServer, founders)
+}
+
+// What the last ceremony left to record is recorded first, so it is not
+// written over the key given here. Where it cannot be, nothing is taken.
+func TestAKeyIsTakenOnlyOnceTheLastCeremonysAreRecorded(t *testing.T) {
+	o := anOrganisationThatTakesBackupKeys(t)
+	o.aPerson(deviceC, 20)
+	o.bringIn(t, deviceC, 1)
+	theirs, _ := aBackupKeyFrom(t, deviceC, 60)
+	founders, _ := aBackupKeyFrom(t, o.a.OwnerAID, 61)
+	before, err := o.m.theOwnersBackupKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaves := func(k anOwnersBackupKey) {
+		t.Helper()
+		c := o.ceremony(t)
+		c.backupKeys, c.backupsFollowed = []anOwnersBackupKey{k}, false
+		if err := o.m.saveCeremony(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gives := func() (int, string) {
+		t.Helper()
+		status, code, _ := o.posts(t, signedStatement(t, o.aStatement(t, o.a.OwnerAID, o.theOpenAsk(t), founders), o.theFoundersKeyInForce(t)))
+		return status, code
+	}
+	leaves(anOwnersBackupKey{OwnerAID: deviceC, PublicKeyB64: "not a key"})
+	if status, code := gives(); status != http.StatusServiceUnavailable || code != backupKeyRefusedNotRecorded {
+		t.Fatalf("the ceremony's keys cannot be recorded: %d %q", status, code)
+	}
+	sealsTo(t, o.m.CoreServer, &before[0])
+	leaves(*theirs)
+	if status, code := gives(); status != http.StatusOK {
+		t.Fatalf("%d %q", status, code)
+	}
+	sealsTo(t, o.m.CoreServer, founders, theirs)
 }

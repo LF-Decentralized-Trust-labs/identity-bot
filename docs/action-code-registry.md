@@ -92,7 +92,8 @@ The scan pipeline (open, in the framework) is two calls:
 
 1. **decode** — fetch the Ask, verify `sig` against the signer's KEL, read `t`,
    and return a **Preview** (a human-facing "here's what's being asked").
-2. **execute** — after the user approves, run the action.
+2. **execute** — after the user approves, or at once where the Preview says
+   `no_approval`, run the action.
 
 A conforming Identity Agent implements a small handler per code:
 
@@ -113,7 +114,8 @@ Execute(ctx, decision) -> result      // what happens on approval
   "details": [ { "label": "Website", "value": "acme.com" } ],
   "warning": "optional caution string",
   "tier_options": ["general","trusted","professional"],  // optional escalation
-  "default_tier": "general"
+  "default_tier": "general",
+  "no_approval": true                  // optional: nothing for the person to decide; execute at once
 }
 ```
 
