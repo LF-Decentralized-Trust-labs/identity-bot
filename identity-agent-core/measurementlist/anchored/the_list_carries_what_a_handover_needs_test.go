@@ -1,11 +1,13 @@
 package anchored
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"identity-agent-core/buildmode"
 	"identity-agent-core/measurementlist"
 )
 
@@ -57,5 +59,32 @@ func TestAnAnchoredListsHandoverFieldsAreReadStrictly(t *testing.T) {
 				t.Fatalf("refused with %v, want %v", err, c.want)
 			}
 		})
+	}
+}
+
+// The whole check, as a core runs it: a genuine, witnessed list of the pinned
+// publisher that names a development image is refused by a production build, and
+// a refused list raises no floor, so on this core the corrected one is not "a
+// different list at the same sequence" (a core that took the first one needs the
+// next sequence). A development build takes it. The mode is the one this
+// was compiled with, so each half runs in its own build.
+func TestAProductionCoreRefusesAPublishersListOfADevelopmentImage(t *testing.T) {
+	p := onekey(t)
+	p.foundRegistry()
+	p.issue(listSpec{sequence: 3, expires: t0.Add(60 * 24 * time.Hour), extra: `"list_version":2,`,
+		images: v2Images(`,"environment":"development","svn":6,"smt":true`)})
+	c := checkerFor(t, p)
+	res, err := c.Check(p.bundle(), p.answers(p.tip(), 2), now)
+	if buildmode.IsDev() {
+		if err != nil || len(res.List.MeasurementsAt("organisation", now)) != 1 {
+			t.Fatalf("a development build refused a development image: %v", err)
+		}
+		return
+	}
+	if !errors.Is(err, measurementlist.ErrDevelopmentEntry) || res != nil {
+		t.Fatalf("got %+v, %v, want ErrDevelopmentEntry and no list", res, err)
+	}
+	if fl, err := c.Store.Load(); err != nil || fl != (Floors{}) {
+		t.Fatalf("a refused list raised the floors to %+v (%v)", fl, err)
 	}
 }

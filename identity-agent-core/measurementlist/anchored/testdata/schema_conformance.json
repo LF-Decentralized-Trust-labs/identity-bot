@@ -689,6 +689,38 @@
         "ovmf_sha256": "0000000000000000000000000000000000000000000000000000000000000001",
         "vcpus": 1
        },
+       "environment": "development",
+       "image": "individual-v1",
+       "measurement": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007",
+       "smt": false,
+       "svn": 3,
+       "valid_from": "2026-11-01T00:00:00Z",
+       "valid_until": null
+      }
+     ]
+    },
+    "list_version": 2,
+    "published_at": "2026-11-12T00:00:00Z",
+    "sequence": 7
+   },
+   "expect": "refuse",
+   "name": "a development image, read by a production build",
+   "why": "a rule of the content, not of the shape; a development build accepts it"
+  },
+  {
+   "attributes": {
+    "d": "EAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "dt": "2026-11-12T00:00:00Z",
+    "expires_at": "2027-01-11T00:00:00Z",
+    "images": {
+     "individual": [
+      {
+       "computed_from": {
+        "cmdline_sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+        "cpu_model": "EPYC-v4",
+        "ovmf_sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+        "vcpus": 1
+       },
        "environment": "production",
        "image": "individual-v1",
        "measurement": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007",

@@ -9,6 +9,7 @@ import (
 
 	keri "github.com/grapeid/keri-go"
 
+	"identity-agent-core/buildmode"
 	"identity-agent-core/measurementlist"
 )
 
@@ -371,7 +372,8 @@ func VerifyAskingAlso(b *Bundle, pin Pin, ask Asker, peers PeerAsker, floors Flo
 		return nil, err
 	}
 	list, err := measurementlist.FromContent(content, newest.SAID, measurementlist.Rules{
-		MinSequence: floors.ListSequence, SeenDigest: floors.ListDigest, Now: floors.NoEarlierThanTheFloor(now)})
+		MinSequence: floors.ListSequence, SeenDigest: floors.ListDigest, Now: floors.NoEarlierThanTheFloor(now),
+		Development: buildmode.IsDev()})
 	if err != nil {
 		return nil, err
 	}
