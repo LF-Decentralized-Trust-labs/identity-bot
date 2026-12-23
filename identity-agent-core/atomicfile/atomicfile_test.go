@@ -325,3 +325,80 @@ func TestALiveHoldersLockIsNotStale(t *testing.T) {
 		t.Fatal("a live holder's old lock was taken as stale; only its pid decides")
 	}
 }
+
+// A target somebody has open, as Windows refuses to replace it, is replaced once
+// it is let go; any other failure is told at once.
+func TestAFileHeldOpenIsReplacedOnceItIsLetGo(t *testing.T) {
+	held, other := errors.New("held open"), errors.New("another failure")
+	var fails []error
+	tries := 0
+	rename = func(from, to string) error {
+		tries++
+		if len(fails) > 0 {
+			err := fails[0]
+			fails = fails[1:]
+			return err
+		}
+		return os.Rename(from, to)
+	}
+	heldOpen = func(err error) bool { return errors.Is(err, held) }
+	defer func() { rename, heldOpen = os.Rename, isHeldOpen }()
+
+	path := filepath.Join(t.TempDir(), "record.json")
+	fails = []error{held, held, held}
+	if err := Write(path, []byte("new"), 0o600); err != nil {
+		t.Fatalf("not tried again: %v", err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "new" || tries != 4 {
+		t.Fatalf("read back %q after %d tries", b, tries)
+	}
+
+	tries, fails = 0, []error{other, nil}
+	if err := Write(path, []byte("newer"), 0o600); !errors.Is(err, other) || tries != 1 {
+		t.Fatalf("%v after %d tries, want the failure at once", err, tries)
+	}
+
+	wait := replaceWait
+	replaceWait = 20 * time.Millisecond
+	defer func() { replaceWait = wait }()
+	rename = func(string, string) error { return held }
+	done := make(chan error, 1)
+	go func() { done <- Write(path, []byte("newest"), 0o600) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, held) {
+			t.Fatalf("a file never let go: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a file never let go is waited for without end")
+	}
+	if b, _ := os.ReadFile(path); string(b) != "new" {
+		t.Fatalf("read back %q", b)
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 1 {
+		t.Fatalf("left beside it: %v", entries)
+	}
+}
+
+// The same with a real reader. On macOS and Linux it never had to wait; it is
+// Windows this is for.
+func TestAWriteOverAFileBeingReadSucceeds(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "record.json")
+	if err := Write(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		f.Close()
+	}()
+	if err := Write(path, []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "new" {
+		t.Fatalf("read back %q", b)
+	}
+}
