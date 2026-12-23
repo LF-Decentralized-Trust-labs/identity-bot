@@ -94,7 +94,7 @@ The `ShareMenu` widget accepts an `onAddContactComplete` callback because the na
 
 The Go backend includes a WebSocket-based EventHub (`identity-agent-core/server/events.go`):
 
-- **Endpoint:** `GET /api/ws/events` — upgrades to WebSocket, pushes events to all connected clients.
+- **Endpoint:** `GET /api/ws/events` — upgrades to WebSocket, pushes events to every connected client: the owner, or a machine the owner authorised. A stream keeps who opened it and is closed when that no longer stands: the machine's authorisation is removed, expires or is given again, or the owner or the owner's key changes. A machine's is closed too while the key log is not known to hold what its witnesses hold, since no machine is admitted then.
 - **Event types:**
   - `introduction_received` — a new inbound contact request arrived (carries `sender_display_name`, `sender_aid`, `sender_photo`, `sender_jcard`)
   - `contact_accepted` — a contact was upgraded to mutual

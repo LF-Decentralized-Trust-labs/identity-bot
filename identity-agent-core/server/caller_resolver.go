@@ -131,6 +131,9 @@ func (t tokenAwareResolver) Resolve(r *http.Request) permission.CallerContext {
 	// whatever an add-on that keeps bodies says. A body no add-on recognises,
 	// or any body where none keeps them, is refused in the same way.
 	if r.Header.Get(permission.HeaderBodyHost) != "" {
+		// The body first: the signature is spent when it is checked, so the
+		// add-on can be asked only once, and is asked when all of it is here.
+		_, _ = readSignedBody(r)
 		if resolved, ok := t.s.resolveBodySignature(r, cc); ok {
 			return resolved
 		}

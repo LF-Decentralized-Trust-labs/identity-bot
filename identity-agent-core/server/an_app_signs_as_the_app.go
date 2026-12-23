@@ -181,6 +181,19 @@ func (s *CoreServer) theAppBehind(r *http.Request, pattern string, params map[st
 		return none, anAppRefusedHere{reasonNotAllowed, why + ": no utility app controls an Identity Agent"}
 	}
 
+	// All of the request is here before the app's credentials are read, so
+	// that what they say holds when it is served.
+	waits := hasABody(r)
+	payload, err := readSignedBody(r)
+	if err != nil {
+		return none, err
+	}
+	if waits {
+		if body, attrs = s.appBodyOf(strings.TrimSpace(r.Header.Get(agentbody.HeaderHost))); body == nil {
+			return none, endedMeanwhile(errors.New("this machine key is no longer the body of any app"))
+		}
+	}
+
 	appAID := body.HolderAID
 	asset, ok := s.theAppAsset(appAID)
 	if !ok {
@@ -258,10 +271,6 @@ func (s *CoreServer) theAppBehind(r *http.Request, pattern string, params map[st
 		given[arg] = v
 	}
 
-	payload, err := readSignedBody(r)
-	if err != nil {
-		return none, err
-	}
 	verkey, _ := attrs["verkey"].(string)
 	until := func(a map[string]interface{}) string { u, _ := a["valid_until"].(string); return u }
 	_, err = apprequest.Check(apprequest.Request{

@@ -18,6 +18,10 @@ type AgentEvent struct {
 type wsClient struct {
 	conn *websocket.Conn
 	send chan AgentEvent
+	// ask has the client's standing asked again without waiting for an event.
+	ask chan struct{}
+	// ended says why whoever opened this stream may no longer listen, or nil.
+	ended func() error
 }
 
 type EventHub struct {
@@ -45,6 +49,9 @@ func (h *EventHub) Run() {
 			h.clients[client] = true
 			count := len(h.clients)
 			h.mu.Unlock()
+			// Asked once now: a removal between the gate and here found no
+			// stream to ask about.
+			client.askAgain()
 			log.Printf("[event-hub] Client connected (total: %d)", count)
 
 		case client := <-h.unregister:
@@ -90,6 +97,30 @@ func (h *EventHub) Broadcast(event AgentEvent) {
 	h.broadcast <- event
 }
 
+// AskAgain has every stream's opener checked now, and those that no longer
+// stand closed. It waits for none of them.
+func (h *EventHub) AskAgain() {
+	if h == nil {
+		return
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for client := range h.clients {
+		client.askAgain()
+	}
+}
+
+func (c *wsClient) askAgain() {
+	select {
+	case c.ask <- struct{}{}:
+	default: // already asked, and not yet looked at
+	}
+}
+
+// streamsArePingedEvery is how often a stream is pinged, which is also the
+// longest one that is idle goes on once its opener may no longer listen.
+var streamsArePingedEvery = settingOf(30 * time.Second)
+
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
 	WriteBufferSize: 1024,
@@ -99,6 +130,11 @@ var upgrader = websocket.Upgrader{
 }
 
 func (s *CoreServer) handleWebSocketEvents(w http.ResponseWriter, r *http.Request) {
+	who, err := s.whoOpens(r)
+	if err != nil {
+		denyAuthorization(w, err.Error())
+		return
+	}
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		log.Printf("[event-hub] WebSocket upgrade failed: %v", err)
@@ -106,8 +142,10 @@ func (s *CoreServer) handleWebSocketEvents(w http.ResponseWriter, r *http.Reques
 	}
 
 	client := &wsClient{
-		conn: conn,
-		send: make(chan AgentEvent, 32),
+		conn:  conn,
+		send:  make(chan AgentEvent, 32),
+		ask:   make(chan struct{}, 1),
+		ended: func() error { return s.mayStillListen(who) },
 	}
 
 	s.EventHub.register <- client
@@ -117,7 +155,7 @@ func (s *CoreServer) handleWebSocketEvents(w http.ResponseWriter, r *http.Reques
 }
 
 func (c *wsClient) writePump() {
-	ticker := time.NewTicker(30 * time.Second)
+	ticker := time.NewTicker(streamsArePingedEvery.get())
 	defer func() {
 		ticker.Stop()
 		c.conn.Close()
@@ -125,7 +163,15 @@ func (c *wsClient) writePump() {
 
 	for {
 		select {
+		case <-c.ask:
+			if c.closedBecauseItsOpenerMayNot() {
+				return
+			}
+
 		case event, ok := <-c.send:
+			if ok && c.closedBecauseItsOpenerMayNot() {
+				return
+			}
 			c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 			if !ok {
 				c.conn.WriteMessage(websocket.CloseMessage, []byte{})
@@ -136,12 +182,29 @@ func (c *wsClient) writePump() {
 			}
 
 		case <-ticker.C:
+			if c.closedBecauseItsOpenerMayNot() {
+				return
+			}
 			c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 			if err := c.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				return
 			}
 		}
 	}
+}
+
+// closedBecauseItsOpenerMayNot tells the other end the stream is over when
+// whoever opened it may no longer listen, and reports whether it did. The
+// reason is logged here and not sent.
+func (c *wsClient) closedBecauseItsOpenerMayNot() bool {
+	why := c.ended()
+	if why == nil {
+		return false
+	}
+	log.Printf("[event-hub] Stream closed: %v", why)
+	_ = c.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation,
+		"the authorisation this stream was opened under has ended"), time.Now().Add(time.Second))
+	return true
 }
 
 func (c *wsClient) readPump(hub *EventHub) {
