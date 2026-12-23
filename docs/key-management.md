@@ -179,13 +179,13 @@ limit that has a known fix, not yet built.
 - Only a person's device takes the words, or the messaging seed they make
   (`POST /api/keystore/messaging-seed`). A front end only and a machine refuse
   both (`not_on_this_kind_of_device`), and neither tries the words on an
-  archive.
+  archive or seals a backup with them.
 - While the words are held, the front end reads them back from the core for
   each signature it makes with the identity's key
   (`POST /api/keystore/recovery-phrase/open`).
 - A recovery from a backup sends the words to the core three times: to check
-  the archive, to start the recovery, and to finish it. A backup export can
-  take them too.
+  the archive, to start the recovery, and to finish it. On a person's device a
+  backup export can take them too.
 - The handover gives the core the 64-byte seed the words make, never the
   words.
 - While the core holds the words, it refuses a seed they do not make

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"identity-agent-core/backup"
+	"identity-agent-core/devicekind"
 	"identity-agent-core/secureenclave"
 
 	"github.com/go-chi/chi/v5"
@@ -103,6 +104,12 @@ func (s *CoreServer) handleBackupExport(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "Invalid request", err.Error())
 		return
 	}
+	// A person's recovery words, and the seed they make, open only that person's
+	// own archives, so an archive is sealed with them only on their own device.
+	if (req.Mnemonic != "" || req.BIP39SeedB64 != "") &&
+		s.refuseUnlessThisIs(w, devicekind.PersonsDevice, "sealing a backup with recovery words") {
+		return
+	}
 	// Nobody has to send a phrase over the wire to take a backup.
 	//
 	// There are two ways an archive can end up openable, and the caller supplying
@@ -112,8 +119,8 @@ func (s *CoreServer) handleBackupExport(w http.ResponseWriter, r *http.Request) 
 	// words again only creates a second copy in flight to protect. The seed it
 	// would derive from is the same seed either way.
 	//
-	// A mnemonic in the request is still honoured, because recovery flows pass
-	// one deliberately. It is simply no longer the price of a backup.
+	// On a person's device a mnemonic in the request is still honoured. It is
+	// simply no longer the price of a backup.
 	seed := req.BIP39SeedB64
 	if req.Mnemonic == "" && seed == "" && !s.hasSealRecipients() {
 		local, err := secureenclave.LoadRootSeed(s.DataDir)
@@ -126,7 +133,7 @@ func (s *CoreServer) handleBackupExport(w http.ResponseWriter, r *http.Request) 
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "no way to unlock the archive",
 				"this agent holds no root seed and has no recovery keys, so an archive it wrote could never be opened — "+
-					"pair it with an owner, or supply a mnemonic: "+err.Error())
+					"pair it with an owner: "+err.Error())
 			return
 		}
 		seed = base64.StdEncoding.EncodeToString(local)

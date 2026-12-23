@@ -2,9 +2,12 @@ package server
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -111,6 +114,8 @@ func TestACoreToldNoKindThatHoldsNothingIsAFrontEndOnly(t *testing.T) {
 			t.Fatalf("a front end was handed words to %s a restore: %d %s", step, w.Code, w.Body)
 		}
 	}
+	// Nor the words, or the seed they make, to seal a backup with.
+	takesNoWordsToSealABackupWith(t, s)
 	if _, err := secureenclave.LoadRecoveryPhrase(s.DataDir); !errors.Is(err, secureenclave.ErrNoRecoveryPhrase) {
 		t.Fatalf("a front end holds recovery words: %v", err)
 	}
@@ -124,6 +129,39 @@ func TestACoreToldNoKindThatHoldsNothingIsAFrontEndOnly(t *testing.T) {
 	nothingWasMadeOn(t, s)
 	if id, _ := s.DataStore.GetIdentity(); id != nil {
 		t.Fatalf("a front end holds an identity: %+v", id)
+	}
+}
+
+// takesNoWordsToSealABackupWith fails unless s refuses an export that brings
+// recovery words, or the seed they make, and writes no archive for it.
+func takesNoWordsToSealABackupWith(t *testing.T, s *CoreServer) {
+	t.Helper()
+	seed := base64.StdEncoding.EncodeToString(thePhrasesSeed(t))
+	for name, secret := range map[string]string{
+		"words.iab": `"mnemonic":"` + sealTestMnemonic + `"`,
+		"seed.iab":  `"bip39_seed_b64":"` + seed + `"`,
+	} {
+		w := httptest.NewRecorder()
+		s.buildRouter().ServeHTTP(w, local("POST", "/api/backup/export", `{"dest_path":"`+name+`",`+secret+`}`))
+		if w.Code != http.StatusConflict || codeOfTheAnswer(w) != codeNotOnThisKindOfDevice {
+			t.Fatalf("%s sealed %s: %d %s", s.DeviceKind(), name, w.Code, w.Body)
+		}
+		if _, err := os.Stat(filepath.Join(s.DataDir, "exports", name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s wrote %s: %v", s.DeviceKind(), name, err)
+		}
+	}
+}
+
+// A machine that holds an organisation's identity seals its backups to its
+// owners' keys, and never with recovery words, its owner's included.
+func TestAnOwnedMachineSealsNoBackupWithRecoveryWords(t *testing.T) {
+	m, _ := anOwnedMachine(t)
+	takesNoWordsToSealABackupWith(t, m)
+
+	w := httptest.NewRecorder()
+	m.buildRouter().ServeHTTP(w, local("POST", "/api/backup/export", `{"dest_path":"plain.iab"}`))
+	if w.Code != http.StatusOK {
+		t.Fatalf("an owned machine wrote no backup when sent no words: %d %s", w.Code, w.Body)
 	}
 }
 
@@ -245,6 +283,13 @@ func TestEachKindOfDeviceTakesOnlyItsOwnActs(t *testing.T) {
 			if w := holdsThePhrase(t, s, sealTestMnemonic, false); w.Code != http.StatusConflict || codeOfTheAnswer(w) != codeNotOnThisKindOfDevice {
 				t.Fatalf("a person's recovery words on %s: %d %s", c.kind, w.Code, w.Body)
 			}
+			// Nor the messaging seed they make, nor either to seal a backup with.
+			w = httptest.NewRecorder()
+			s.buildRouter().ServeHTTP(w, local("POST", "/api/keystore/messaging-seed", `{"seed_hex":"`+strings.Repeat("07", 32)+`"}`))
+			if w.Code != http.StatusConflict || codeOfTheAnswer(w) != codeNotOnThisKindOfDevice {
+				t.Fatalf("a messaging seed on %s: %d %s", c.kind, w.Code, w.Body)
+			}
+			takesNoWordsToSealABackupWith(t, s)
 			if after, _ := secureenclave.LoadRootSeed(s.DataDir); !bytes.Equal(after, before) {
 				t.Fatal("the stored seed changed")
 			}
@@ -338,12 +383,12 @@ func TestTheOfferRoutesAreRefusedOnAPersonsDeviceAndAnsweredOnAMachine(t *testin
 }
 
 // A restore by the words brings a seed by the act that fits the archive, and
-// only a person's device takes one: a person's archive is refused on a front
-// end as the wrong kind of device, and on a machine, which takes no restore by
-// the words at all; an archive that carries a machine's seed, whether or not
-// its log names owners, is refused on a person's device and on a front end as
-// one its owners approve the restore of (ADR-029 Amendment 12). Refused at the
-// start, by its code, with nothing written.
+// only a person's device takes one. A front end refuses every archive as the
+// wrong kind of device, before it is opened, and a machine takes no restore by
+// the words at all. An archive that carries a machine's seed, whether or not
+// its log names owners, is refused on a person's device as one its owners
+// approve the restore of (ADR-029 Amendment 12). Refused at the start, by its
+// code, with nothing written.
 func TestARestoreIsRefusedOnAKindOfDeviceThatDoesNotTakeItsSeed(t *testing.T) {
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	person := aPersonsOwnIdentity(t)
