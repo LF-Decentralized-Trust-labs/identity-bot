@@ -25,10 +25,7 @@ func (s *CoreServer) keepCaughtUpKeyLog(issuer string, kel []map[string]interfac
 	if err != nil || held == nil || !held.KelVerified || len(kel) == 0 {
 		return false
 	}
-	// The same log, event for event: each carries the other on, which only
-	// the same events do.
-	if len(kel) == len(held.KEL) && store.ALogMovesForward(held.KEL, kel) == nil &&
-		store.ALogMovesForward(kel, held.KEL) == nil {
+	if theSameLog(held.KEL, kel) {
 		return false
 	}
 	in, ok := drivers.ValidateKELInputFromRecords(issuer, kel)
@@ -50,4 +47,10 @@ func (s *CoreServer) keepCaughtUpKeyLog(issuer string, kel []map[string]interfac
 		return false
 	}
 	return true
+}
+
+// theSameLog is whether a and b are one log, event for event: each carries the
+// other on, which only the same events do.
+func theSameLog(a, b []map[string]interface{}) bool {
+	return len(a) == len(b) && store.ALogMovesForward(a, b) == nil && store.ALogMovesForward(b, a) == nil
 }

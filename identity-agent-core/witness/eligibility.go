@@ -1,6 +1,10 @@
 package witness
 
-import "identity-agent-core/store"
+import (
+	"strings"
+
+	"identity-agent-core/store"
+)
 
 // IsBackendEligible returns true for always-on desktop or rented (attestation-backed) backends.
 func IsBackendEligible(backendType string) bool {
@@ -95,6 +99,25 @@ func NormaliseEntityType(v string) EntityType {
 	default:
 		return EntityUnknown
 	}
+}
+
+// unprovedKindMark is what a kind nobody proved is stored behind.
+const unprovedKindMark = "unproved:"
+
+// UnprovedKind is how the kind v, stated for a contact at an address that did
+// not prove it holds the contact's keys, is stored: a value NormaliseEntityType
+// takes as unknown, so that no boundary can count it. "" where v is no kind.
+func UnprovedKind(v string) string {
+	if NormaliseEntityType(v) == EntityUnknown {
+		return ""
+	}
+	return unprovedKindMark + v
+}
+
+// KindToShow is the kind stored as v for a person to see, proved or not. It
+// decides nothing.
+func KindToShow(v string) EntityType {
+	return NormaliseEntityType(strings.TrimPrefix(v, unprovedKindMark))
 }
 
 // PeerAllowedAcross reports whether one entity may act as a peer for another —

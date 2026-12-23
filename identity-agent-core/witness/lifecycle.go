@@ -49,11 +49,11 @@ func (s *Service) ConsiderContactAsWitness(ctx context.Context, contactAID strin
 	// contact runs rather than what device the person holds.
 	meta, _ := s.Store.GetContactMeta(contactAID)
 	if meta == nil || meta.BackendType == "" {
-		// Nothing published, so nothing to judge. Left alone rather than
-		// assumed either way: asking a contact that cannot serve wastes a
-		// request, and assuming it cannot would exclude everyone whose backend
-		// this agent has simply not learned yet. It is reconsidered whenever
-		// the contact is resolved again.
+		// Nothing known, so nothing to judge. Left alone rather than assumed
+		// either way: asking a contact that cannot serve wastes a request, and
+		// assuming it cannot would exclude everyone whose backend this agent has
+		// simply not learned yet. A contact whose request the owner accepted is
+		// considered again when it first proves its witness key.
 		return
 	}
 	if !IsBackendEligible(meta.BackendType) {
@@ -77,7 +77,9 @@ func (s *Service) ConsiderContactAsWitness(ctx context.Context, contactAID strin
 
 // RecordContactCapability stores what a contact published about itself.
 //
-// Called when a contact's OOBI is resolved. Each field decides something later
+// It believes its caller: call it only with what the contact itself is shown to
+// have said, or with nothing but an UnprovedKind, to be shown. Called when a
+// contact's OOBI is resolved. Each field decides something later
 // and none can be worked out afterwards: the backend type decides whether the
 // contact can be asked to witness at all, the witness key is what an event
 // would have to name to designate it, and the entity type decides whether the

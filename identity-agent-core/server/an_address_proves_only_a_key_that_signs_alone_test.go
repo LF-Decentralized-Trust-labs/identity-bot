@@ -28,7 +28,7 @@ func TestAnAddressProvesNoKeyForALogWhoseKeysSignOnlyTogether(t *testing.T) {
 		t.Fatal(err)
 	}
 	records := []map[string]interface{}{{"raw_bytes_b64": base64.StdEncoding.EncodeToString(raw)}}
-	err = addressProvesTheKey("http://127.0.0.1:1", ev.Identifier, records)
+	err = addressProvesTheKey(restoreHTTP, "http://127.0.0.1:1", ev.Identifier, records)
 	if err == nil || !strings.Contains(err.Error(), "names no one key that signs for it") {
 		t.Fatalf("an address was asked to prove a key of a log whose keys sign only together: %v", err)
 	}

@@ -148,6 +148,43 @@ A decline is held to the same rule. An answer never creates a contact. An unsign
 answer from an older version is refused, so a request to an Identity Agent that has
 not been updated stays pending until it is.
 
+**Amended 2026-12-23: a contact's witness key is kept only on the contact's own word.**
+An introduction carries the contact's key log and, beside it, statements the log does not
+cover: `witness_key`, `backend_type` and `entity_type`. An Identity Agent that reads one,
+by any route, does this in order, and stops at the first that does not hold:
+
+1. It verifies the key log for that identifier, from the bytes it was published as.
+2. Where it keeps that log, it does so before it asks anything. One that does not carry on
+   from the verified log held of that contact is not kept.
+3. Where the introduction says anything not already held, the address it was read from
+   proves, to a challenge made for it, that it holds the keys that log commits to (ADR-062,
+   "an address also shows it holds the keys": the messaging keyset the log anchored last).
+4. While that log is still the one held, it keeps the three statements.
+
+A witness key or a backend that is not proved is not kept, a first one included: the contact
+is still a contact, and what was held of it stays. Where its kind is not held yet, the one it
+states is kept to be shown, the latest one said, and marked as unproved. Every decision takes
+a marked kind as unknown, until a proof replaces it.
+The proof is asked for again each time the introduction is read. What is held already and
+said again is left as it is, and nothing is asked.
+
+Some contacts answer no key proof at the address they publish: one on an older Identity
+Agent, one whose Identity Agent does not know that address as its own (`PUBLIC_URL`), and one
+met at a private relay address, which does not pass the question on. Such a contact, newly
+met, does not become a witness or a peer watcher until its introduction is read with a proof:
+it may be asked to witness, but its answer is refused while its witness key is not known. If
+the owner has accepted its request by the time it first proves that key, it is considered then. A
+witness key held for it from before stays and keeps working.
+
+| Limit | Kind | Does it stop this change doing its job? | Fix | Task |
+|---|---|---|---|---|
+| The proof is of the contact's host and port, not of the path or of the three statements. A party that shares, fronts or can alter the traffic of that host is not told apart from the contact. | Not built yet | Partly: it stops every other host, not that party. | The contact signs the three statements with its key in force, in the introduction. | tracked |
+| No witness key or backend is learned of a contact whose Identity Agent answers no proof for the address it publishes. A private relay address passes neither the question nor a witness's requests. | Goes away on upgrade, or when its `PUBLIC_URL` is set; for a private relay address, not built yet | No: no witness key is kept unproved. | Update it, or set `PUBLIC_URL`. The signed statements above need no address. | tracked |
+| No witness key or backend is learned of a contact whose keys sign only together. Its kind is shown and decides nothing. | Not built yet | Partly: not for such a contact. | Ask for as many signatures as its log asks for on the statements above. | tracked |
+| A contact held from before this amendment is asked for the proof only once it says something new. | Not built yet | No for what is kept from now on. | Ask for the proof once for each contact held from before. | tracked |
+| Where no longer log is held, one cut short before a key change is not noticed here. | Not built yet | No: it needs keys the contact has replaced. | Ask the log's own witnesses for its newest event. | tracked |
+| A contact can name a witness key that somebody else holds. It cannot sign receipts with it, but a new identity that would name both contacts names one key twice, and requests meant for that witness can go to the wrong address. | Not built yet | No: it says so of itself, under its own keys. | The witness key signs the statement too. | tracked |
+
 ### Identities a witnessed identity delegated (amended 2026-10-22)
 
 Witnessing an identity's delegates is consented to, not assumed. A witness request says
