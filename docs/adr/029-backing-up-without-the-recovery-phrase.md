@@ -1712,6 +1712,14 @@ inception, which the identifier is the digest of, and signs only where that log 
 identity it minted, the Ask is signed with the key that log puts in force, and the organisation
 serves a log that ends at the same establishment event. Where the two differ it says to try again.
 
+It also needs proof that this owner agreed to own that organisation. An owner's identifier and key are
+public in the log that names them, so anybody can write a log of their own that names them too. A
+founding owner's own log anchors the organisation. Anybody brought in signed the rotation that names
+them, with the owner key it lists, and the organisation's log carries that signature
+(`thisOwnerAgreed`). With neither, or where the owner identity's own log is duplicitous or it was given
+up, nothing is sent. So each side has proved it: the owner to the organisation by the key its log
+lists, and the organisation to the owner by the owner's own earlier signature.
+
 **4. The device says the key is recorded only on a receipt** over the digest of the statement it just
 sent, signed with the machine's key in force. The Ask in the statement carries a nonce that is new
 each time and is kept in memory only, for ten minutes, so no receipt from before a restart or a
@@ -1738,8 +1746,14 @@ approval either (`no_approval` in the preview): scanning is how it learns the ad
 - once one has, a former owner's key goes;
 - a key whose owner is not known stays until every owner named now has one, since it could be theirs.
 
-This runs when a key is given, in the same write; at every start; and when a restore's ceremony is
-finished, so a removed owner's key that an older archive brings back goes with nobody scanning.
+This runs when a key is given, in the same write; at every start; and before a restore goes live, made
+by a ceremony or by one owner alone, once the machine holds the witnessed log and before the owners are
+given a way into its volume. So a removed owner's key that an older archive brings back goes with
+nobody scanning. A restore in place keeps the machine's own keys (Amendment 4), and now its own record
+of which owner gave each.
+
+A key whose owner is not known is taken as an owner's when they give that same key, unless another is
+recorded for them already: one device makes one key for one owner identity.
 
 **8. Whose each key is, is written before the keys are,** beside those in use until then. An entry whose
 key is not in use counts for nothing, so a machine that stops between the two writes seals as before
@@ -1755,7 +1769,9 @@ Identity Agents on a machine that records no key from them, has their device sca
 backup with what is on it, before and after. `TestAStatementThatDoesNotHoldChangesNothing` sends each
 wrong statement to the real route, one owner naming another among them.
 `TestThePhoneBelievesOnlyTheReceiptForItsStatement` answers the device with receipts that are not
-its. `TestAFormerOwnersKeyGoesAtTheNextStart` and `TestAFormerOwnersKeyGoesOnceAnOwnerGivesTheirs`
+its. `TestThePhoneGivesNothingToAnOrganisationItsOwnerNeverAgreedToOwn` serves an organisation made up
+from a real one's public log. `TestARestoreFromAnOlderArchiveDropsAFormerOwnersKey` makes a real
+restore, and `TestAFormerOwnersKeyGoesAtTheNextStart` and `TestAFormerOwnersKeyGoesOnceAnOwnerGivesTheirs`
 are the rule of decision 7. The vectors are checked by a program written without the code.
 
 ### Limits
@@ -1767,7 +1783,8 @@ are the rule of decision 7. The vectors are checked by a program written without
 | A former owner's key stays in use until one owner who stays has given theirs. | Accepted by design | No: the owners are told. | None: the machine would otherwise write no backup. | none needed |
 | Archives and copies made before a former owner's key went still open for them. | Accepted by design | No: everything made after does not. | None: a file that has left cannot be recalled. | none needed |
 | A key given after an archive was made is not in it, so after a restore from that archive its owner is listed as having none. | Accepted by design | No: they scan a code again. | None: the archive is older than the key. | none needed |
-| Where the organisation names no witness, the device has only the log the organisation serves. | Accepted by design | No: the log starts from the inception its identifier is made from, and the owner identity in it is one this device minted. | None in this change: an organisation names witnesses when it is founded. | none needed |
+| Where the organisation names no witness, the device has only the log the organisation serves. | Accepted by design | No: the log starts from the inception its identifier is made from, and holds this owner's own signature, or is the one their owner identity anchors. | None in this change: an organisation names witnesses when it is founded. | none needed |
+| Where a key's owner is not known, a dishonest owner who has none recorded can give it as theirs, and then drop it by giving another. | Accepted by design | No: the owner who loses it is listed as having no key and gives it again, and a machine that records every key as this one does has no such key. | None: a public key does not say whose it is. | none needed |
 | The code can be shown, and the owners without a key listed, only by a front end that has those screens. | Not built yet | Partly: until then the routes are there and nobody is shown a code. | The screens, in each front end. | tracked |
 
 ### Consequences

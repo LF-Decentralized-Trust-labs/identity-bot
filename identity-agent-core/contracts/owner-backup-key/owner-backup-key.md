@@ -22,6 +22,22 @@ form, or has a field missing, empty or added, is refused.
 Action 11, `give_backup_key` (`docs/action-code-registry.md`). The Identity
 Agent signs it with its key in force and it ends ten minutes after it is made.
 
+## What the owner's device checks before it signs
+
+- The Ask is unexpired, was served from the host of `agent_oobi`, and is signed
+  by the key of the Identity Agent it names (`signer_oobi` is `agent_oobi`).
+- That Identity Agent's key log, read from its witnesses from the inception on,
+  verifies, and the log it serves ends at the same establishment event.
+- The Ask is signed with the first key of that event.
+- The event names, as an owner, an owner identity this device minted, has not
+  given up, and knows no duplicity of.
+- That owner agreed to own it: the owner identity's own log anchors it, or, for
+  an owner brought in, a rotation in its log that names them carries a
+  signature by the owner key it lists for them. An owner's identifier and key
+  are public, so a log that only names them proves nothing.
+
+Otherwise it sends nothing.
+
 ## The statement
 
 | Field | Holds |

@@ -154,7 +154,7 @@ func (s *CoreServer) recoveryService() *recovery.Service {
 	func() {
 		s.RecoveryService = recovery.NewService(s.DataDir, s.DataStore, s.backupService())
 		s.RecoveryService.RotateRestored = s.rotateTheRestoredIdentity
-		s.RecoveryService.GiveTheOwnersTheVolume = s.addVolumeRecovery
+		s.RecoveryService.GiveTheOwnersTheVolume = s.theRestoredVolumeOpensForTheOwnersNow
 		s.RecoveryService.CheckWitnessedLog = s.checkTheWitnessedLogBeforeARestore
 		s.RecoveryService.AdoptWitnessedLog = s.adoptTheWitnessedLog
 		s.RecoveryService.Kind = s.deviceKind()

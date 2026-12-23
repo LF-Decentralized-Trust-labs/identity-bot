@@ -489,7 +489,9 @@ private-use range or inside an implementation.
   minutes after `dt`), `session_token`, `sig`.
 - **Authentication:** the device answers only an Ask served from the host of
   `agent_oobi`, and signed by the key that `agent`'s log, as its witnesses hold it, puts
-  in force. That log has to name, as an owner, an owner identity this device minted.
+  in force. That log has to name, as an owner, an owner identity this device minted, and
+  that owner has to have agreed to own it: the owner identity's own log anchors `agent`,
+  or a rotation in `agent`'s log that names the owner carries the owner's own signature.
 - **Preview:** "Open this organisation's backups", with `no_approval`: nobody is asked to
   approve, and the front end goes on to execute.
 - **Outcome:** the device signs a statement giving its public backup key with the owner

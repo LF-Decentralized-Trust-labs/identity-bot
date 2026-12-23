@@ -3,8 +3,10 @@ package server
 import (
 	"bytes"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	keri "github.com/grapeid/keri-go"
 
 	"identity-agent-core/backup"
 	"identity-agent-core/iacrypto"
@@ -579,6 +582,94 @@ func TestThePhoneSignsNothingUntilTheWitnessesHoldTheNewestLog(t *testing.T) {
 	}
 }
 
+// anInventedOrganisation is served at an address of its own. Its inception is
+// real's, with another machine key and no witness: it names real's owner and
+// that owner's key, which anybody can read from real's log.
+func anInventedOrganisation(t *testing.T, real *anOrganisationThatShowsCodes) (pointer string, sent *aBackupKeyGiven) {
+	t.Helper()
+	events, err := real.m.DataStore.GetEvents(real.a.MachineAID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := events[0].EventJSON
+	var was struct {
+		V, D string
+		K, B []string
+	}
+	if err := json.Unmarshal([]byte(text), &was); err != nil {
+		t.Fatal(err)
+	}
+	seed := bytes.Repeat([]byte{99}, 32)
+	key := iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey))
+	blank := strings.Repeat("#", len(was.D))
+	swap := func(old, new string) {
+		if !strings.Contains(text, old) {
+			t.Fatalf("the inception does not hold %s", old)
+		}
+		text = strings.ReplaceAll(text, old, new)
+	}
+	swap(was.K[0], key)
+	swap(`"bt":"1","b":["`+was.B[0]+`"]`, `"bt":"0","b":[]`)
+	swap(was.D, blank)
+	swap(was.V, fmt.Sprintf("KERI10JSON%06x_", len(text)))
+	aid := iacrypto.Blake3QB64Must([]byte(text))
+	swap(blank, aid)
+	sig, err := keri.EncodeIndexedSignature(ed25519.Sign(ed25519.NewKeyFromSeed(seed), []byte(text)), keri.SamePlace(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kel := []any{map[string]any{"event_json": text, "raw_bytes_b64": base64.StdEncoding.EncodeToString([]byte(text)),
+		"cesr_signature": sig, "event_type": "icp", "public_key": key, "sequence_number": 0}}
+	var ask []byte
+	sent = &aBackupKeyGiven{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/i/"):
+			_, _ = w.Write(ask)
+		case r.Method == http.MethodPost:
+			_ = json.NewDecoder(r.Body).Decode(sent)
+			text, _ := backupKeyReceiptText(aid, sent.Statement)
+			signed, _ := login.SignString(string(text), seed)
+			_ = json.NewEncoder(w).Encode(aBackupKeyReceipt{Receipt: string(text), Signature: signed})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"aid": aid, "public_key": key, "kel": kel})
+		}
+	}))
+	t.Cleanup(srv.Close)
+	oobi, now := srv.URL+"/public/oobi/"+aid, time.Now().UTC()
+	unsigned, _ := json.Marshal(aBackupKeyAskPayload{V: "ASK1", T: ActionGiveBackupKey, Agent: aid, AgentOOBI: oobi, SignerOOBI: oobi,
+		Nonce: "n", Dt: now.Format(time.RFC3339), Expiry: now.Add(time.Minute).Format(time.RFC3339), SessionToken: "tok"})
+	if ask, err = signAsk(unsigned, seed); err != nil {
+		t.Fatal(err)
+	}
+	return srv.URL + "/i/tok", sent
+}
+
+// Anybody can write a log that names an owner of another organisation. The
+// phone sends such an organisation nothing, whether its owner founded the real
+// one or was brought in to it.
+func TestThePhoneGivesNothingToAnOrganisationItsOwnerNeverAgreedToOwn(t *testing.T) {
+	o := anOrganisationThatTakesBackupKeys(t)
+	pointer, sent := anInventedOrganisation(t, o)
+	refused := func(who string) {
+		t.Helper()
+		code, out := thePhoneScans(t, o.owner, pointer)
+		if code == http.StatusOK || !strings.Contains(out, errBackupKeyNeverAgreed.Error()) {
+			t.Errorf("%s: %d %s", who, code, out)
+		}
+		if sent.Statement != "" {
+			t.Errorf("%s: the phone sent %s", who, sent.Statement)
+		}
+	}
+	refused("a founding owner")
+	// With no anchor recorded, as for an owner brought in, only a signature
+	// of theirs in the log says so, and this log has none.
+	if _, err := o.owner.DataStore.(*store.SQLiteStore).DB().Exec(`UPDATE machine_owner_identities SET anchored_m = ''`); err != nil {
+		t.Fatal(err)
+	}
+	refused("an owner with no anchor")
+}
+
 // ── a former owner's key ───────────────────────────────────────────────────
 
 // hasRecorded makes these keys the ones recorded, whatever the log says: what a restore
@@ -659,21 +750,57 @@ func TestWhichKeysStayForTheOwnersNow(t *testing.T) {
 	}
 }
 
-// A restore's ceremony makes no new keys, and drops a former owner's that the
-// archive brought back.
-func TestARestoresCeremonyDropsAFormerOwnersKey(t *testing.T) {
-	o := anOrganisationThatTakesBackupKeys(t)
-	founders, _ := o.theFoundersBackupKey(t)
-	former, _ := aBackupKeyFrom(t, deviceA, 54)
-	o.hasRecorded(t, founders, former)
-	c := &OwnerCeremony{Status: ceremonyApplied, Restore: &aRestoresCeremony{}}
-	ceremonyMu.Lock()
-	o.m.theBackupsFollowTheOwners(c)
-	ceremonyMu.Unlock()
-	if !c.backupsFollowed {
-		t.Fatal("not finished")
+// A restore one owner makes alone, with no ceremony, from an archive made while
+// somebody since removed was an owner: their key gets no way into the new
+// machine's volume, and nothing made there is sealed to it.
+func TestARestoreFromAnOlderArchiveDropsAFormerOwnersKey(t *testing.T) {
+	source, m, owner, ownerSeed := anOwnedMachineAndItsOwner(t)
+	sealed, err := source.sealedOwnerAuthority()
+	if err != nil {
+		t.Fatal(err)
 	}
-	sealsTo(t, o.m.CoreServer, founders)
+	owners, _ := thePhonesBackupKey(t, owner, sealed.AID)
+	former, _ := aBackupKeyFrom(t, deviceA, 54)
+	if err := source.sealTheBackupsTo([]anOwnersBackupKey{*owners, *former}, []anOwnersBackupKey{*owners}); err != nil {
+		t.Fatal(err)
+	}
+	archive := aScheduledArchive(t, source, ownerSeed)
+	sealsTo(t, source, owners, former)
+
+	fresh := aFreshMachine(t)
+	var wayIn []string
+	fresh.volumeRecovery = func(to []string) error { wayIn = to; return nil }
+	fresh.volumeRecoveryAgain = func([]string) error { return nil }
+	restoredByItsOwnerOnto(t, source, m, owner, ownerSeed, archive, fresh)
+	sealsTo(t, fresh, owners)
+	if !slices.Equal(wayIn, []string{volume.OwnerArg(owners.PublicKeyB64, owners.OwnerBytesB64)}) {
+		t.Fatalf("the new machine's volume opens for %v", wayIn)
+	}
+}
+
+// An owner who has a key recorded takes no other key for theirs, one nobody is
+// recorded for included: they could then drop it.
+func TestAnOwnerWithAKeyClaimsNoOther(t *testing.T) {
+	o := anOrganisationThatTakesBackupKeys(t)
+	o.aPerson(deviceC, 20)
+	theirs, _ := aBackupKeyFrom(t, deviceC, 41)
+	o.gives = map[string]*anOwnersBackupKey{deviceC: theirs}
+	o.bringIn(t, deviceC, 1)
+	founders, _ := o.theFoundersBackupKey(t)
+	if err := o.m.recordWhoseBackupKeysTheyAre([]anOwnersBackupKey{*theirs}); err != nil {
+		t.Fatal(err)
+	}
+	unknown := *founders
+	unknown.OwnerAID = ""
+	sealsTo(t, o.m.CoreServer, &unknown, theirs)
+	c := o.people[deviceC][o.next[deviceC]-1].priv()
+	if _, code, _ := o.posts(t, signedStatement(t, o.aStatement(t, deviceC, o.theOpenAsk(t), founders), c)); code != backupKeyRefusedKey {
+		t.Fatalf("C took the founding owner's key: %q", code)
+	}
+	if status, code, _ := o.posts(t, signedStatement(t, o.aStatement(t, o.a.OwnerAID, o.theOpenAsk(t), founders), o.theFoundersKeyInForce(t))); status != http.StatusOK {
+		t.Fatalf("the founding owner could not say it is theirs: %d %s", status, code)
+	}
+	sealsTo(t, o.m.CoreServer, founders, theirs)
 }
 
 // A key given while a ceremony is open is the one its rotation leaves in use,

@@ -56,7 +56,7 @@ import (
 // from the rest. The keys in use are the backup configuration's; an entry here
 // whose key is not among them says nothing. It is a file of the data
 // directory, so an archive carries it and a restored machine still knows.
-const ownersBackupKeysFile = "owners_backup_keys.json"
+const ownersBackupKeysFile = backup.OwnersKeysFile
 
 // anOwnersBackupKey is the key one owner gave for the backups to be sealed to,
 // with the bytes of the owner identity it belongs to.
@@ -154,15 +154,22 @@ func (s *CoreServer) aBackupKeyIsAnothers(c *OwnerCeremony, given *anOwnersBacku
 	if err != nil {
 		return "", err
 	}
+	hasAnother := slices.ContainsFunc(recorded, func(k anOwnersBackupKey) bool {
+		return k.OwnerAID == given.OwnerAID && k.PublicKeyB64 != given.PublicKeyB64
+	})
 	for _, k := range slices.Concat(recorded, theClaimersBackupKeys(c), c.backupKeys) {
 		sameKey := k.PublicKeyB64 == given.PublicKeyB64
 		sameBytes := given.OwnerBytesB64 != "" && k.OwnerBytesB64 == given.OwnerBytesB64
 		// Where whose it is is not known, the same key with the same bytes is
-		// taken as this owner giving theirs again.
-		theirs := k.OwnerAID == given.OwnerAID || (k.OwnerAID == "" && sameKey && sameBytes)
+		// taken as this owner giving theirs again, unless another is recorded
+		// for them: one device makes one key for one owner identity.
+		theirs := k.OwnerAID == given.OwnerAID || (k.OwnerAID == "" && sameKey && sameBytes && !hasAnother)
 		if !theirs && (sameKey || sameBytes) {
-			return "the backup key or the owner bytes given are the ones the owner " + k.OwnerAID +
-				" gave: each owner gives a key of their own", nil
+			whose := "the owner " + k.OwnerAID
+			if k.OwnerAID == "" {
+				whose = "an owner whose name is not recorded"
+			}
+			return "the backup key or the owner bytes given are the ones " + whose + " gave: each owner gives a key of their own", nil
 		}
 	}
 	return "", nil
@@ -273,11 +280,31 @@ func (s *CoreServer) theKeyLogKeptHere(aid string) (kel []map[string]interface{}
 	return kel, newest, err
 }
 
+// theRestoredVolumeOpensForTheOwnersNow gives the owners a way into the volume
+// of a machine whose restore is about to go live, made by a ceremony or by one
+// owner alone. The key log is the witnessed one by now, so a former owner's key
+// the archive brought back goes first, and gets no way in and no backup.
+func (s *CoreServer) theRestoredVolumeOpensForTheOwnersNow(_, _ []string) error {
+	ceremonyMu.Lock()
+	defer ceremonyMu.Unlock()
+	if err := s.noFormerOwnerIsSealedTo(); err != nil {
+		return err
+	}
+	cfg, err := s.backupService().LoadConfig()
+	if err != nil {
+		return err
+	}
+	// Dropping a key has the slot made again beside this.
+	s.volumeRecoveryMu.Lock()
+	defer s.volumeRecoveryMu.Unlock()
+	return s.addVolumeRecovery(cfg.SealToPublicKeysB64, cfg.SealToOwnerBytesB64)
+}
+
 // noFormerOwnerIsSealedTo drops the key of anybody the key log no longer names
 // from the ones the backups are sealed to (theKeysOfOwnersNow). It runs at
-// every start and once a restore's ceremony is finished, so a key an older
-// archive brought back goes without anybody asking; taking an owner's key does
-// the same in one write. Callers hold ceremonyMu.
+// every start and before a restore goes live, so a key an older archive
+// brought back goes without anybody asking; taking an owner's key does the
+// same in one write. Callers hold ceremonyMu.
 func (s *CoreServer) noFormerOwnerIsSealedTo() error {
 	recorded, owners, err := s.theOwnersAndTheirBackupKeys()
 	if err != nil {
@@ -354,16 +381,13 @@ func (s *CoreServer) theBackupsFollowTheOwners(c *OwnerCeremony) {
 		return
 	}
 	// A restore's ceremony names the owners the archive already does, and the
-	// restore sets the keys the archive carries. An older one can hold the key
-	// of somebody who was no longer an owner.
-	record := s.recordTheBackupKeysAfter
-	if c.Restore != nil {
-		record = func(*OwnerCeremony) error { return s.noFormerOwnerIsSealedTo() }
-	}
-	if err := record(c); err != nil {
-		log.Printf("[ceremony] WARNING: the owners changed, and the keys this Identity Agent's backups are sealed to "+
-			"could not be changed with them (%v); it is tried again when this Identity Agent next starts", err)
-		return
+	// restore sets the keys (theRestoredVolumeOpensForTheOwnersNow).
+	if c.Restore == nil {
+		if err := s.recordTheBackupKeysAfter(c); err != nil {
+			log.Printf("[ceremony] WARNING: the owners changed, and the keys this Identity Agent's backups are sealed to "+
+				"could not be changed with them (%v); it is tried again when this Identity Agent next starts", err)
+			return
+		}
 	}
 	c.backupKeys, c.backupsFollowed = nil, true
 	if err := s.saveCeremony(c); err != nil {
