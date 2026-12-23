@@ -269,6 +269,9 @@ func (s *CoreServer) replaceKeySetFor(aid string, ks *didcomm.KeySet) error {
 func (s *CoreServer) previousKeySetFor(aid string) *didcomm.KeySet {
 	didcommMu.Lock()
 	defer didcommMu.Unlock()
+	if names, err := s.keySetNames(); err != nil || !names[previousKeySetLabel(aid)] {
+		return nil
+	}
 	keys, err := s.loadDIDCommKeys()
 	if err != nil {
 		return nil
@@ -295,18 +298,18 @@ func (s *CoreServer) previousKeySetFor(aid string) *didcomm.KeySet {
 func (s *CoreServer) hasKeySet(aid string) (bool, error) {
 	didcommMu.Lock()
 	defer didcommMu.Unlock()
-	keys, err := s.loadDIDCommKeys()
+	names, err := s.keySetNames()
 	if err != nil {
 		return false, err
 	}
-	_, ok := keys[aid]
-	return ok, nil
+	return names[aid], nil
 }
 
 // loadPeers reads the peers this Identity Agent has exchanged keys with. A
 // missing file is no peers; a file that is there and cannot be read is an
 // error, and nothing may be saved over it (readKeptRecord). Callers hold
-// didcommMu.
+// didcommMu. A caller that changes the list and saves it reads it here; one that
+// only looks asks peersNow.
 func (s *CoreServer) loadPeers() (map[string]peerRecord, error) {
 	var m map[string]peerRecord
 	found, err := readKeptRecord(s.didcommPeersPath(), "the DIDComm peers file",
@@ -328,7 +331,7 @@ func (s *CoreServer) loadPeers() (map[string]peerRecord, error) {
 func (s *CoreServer) peerFor(aid string) (peerRecord, bool, error) {
 	didcommMu.Lock()
 	defer didcommMu.Unlock()
-	peers, err := s.loadPeers()
+	peers, err := s.peersNow()
 	if err != nil {
 		return peerRecord{}, false, err
 	}
@@ -445,7 +448,7 @@ func (s *CoreServer) handleListDIDCommPeers(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	didcommMu.Lock()
-	m, err := s.loadPeers()
+	m, err := s.peersNow()
 	didcommMu.Unlock()
 	if err != nil {
 		jsonError(w, "this Identity Agent cannot read its peers right now", http.StatusServiceUnavailable)

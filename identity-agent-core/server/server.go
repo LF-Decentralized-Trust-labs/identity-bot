@@ -105,6 +105,9 @@ type CoreServer struct {
 	// a_received_message_proves_its_sender.go).
 	seen     seenMessages
 	refusals refusalLog
+	// messaging is what is remembered of the peers list and the messaging key
+	// file (a_messaging_record_is_read_again_when_it_changes.go).
+	messaging messagingRecords
 	// introductions bounds how many strangers are entertained (first_contact.go).
 	introductions introductionLimiter
 	// addonStates is what each add-on keeps for this server

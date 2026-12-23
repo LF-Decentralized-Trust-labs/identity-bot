@@ -112,13 +112,15 @@ func (s *CoreServer) endSeedWork() {
 
 // dropWhatTheWorkCached forgets key material the work kept: the relay (its
 // enrolment key and the session it signs with), the seeds held for other
-// identities' key logs, and the scheduled backup's timers. Go may have copied
+// identities' key logs, and the scheduled backup's timers. The peers list goes
+// with them: it is no key, but says who this identity talks to. Go may have copied
 // what it drops and the operating system may have paged it, so this ends the
 // reference and is not a guarantee of erasure; ending the process is (ADR-074
 // section 5).
 func (s *CoreServer) dropWhatTheWorkCached() {
 	s.dropTheRelay()
 	s.eventSigners.Range(func(k, _ any) bool { s.eventSigners.Delete(k); return true })
+	s.forgetMessagingRecords()
 	if s.BackupService != nil && s.BackupService.Scheduler != nil {
 		s.BackupService.Scheduler.Suspend()
 	}
