@@ -282,3 +282,26 @@ func TestAFolderNamedLikeAWorkingFolderIsCarriedWhereItIsNotOne(t *testing.T) {
 		t.Fatalf("a person's folder is left out of every backup: %s", why)
 	}
 }
+
+// A copy that is kept and is asked for again under its own name, and
+// refused, stays where it was among the copies: the older one does not come
+// to count as the newest.
+func TestACopyAskedForAgainAndRefusedDoesNotMakeAnOlderOneTheNewest(t *testing.T) {
+	svc, _ := anOwnedService(t)
+	aLargeDataDirectory(t, svc.DataDir, 1<<20)
+	for _, name := range []string{"kept-1.iab", "kept-2.iab"} {
+		if _, err := svc.WriteACopyOnThisDevice("", "", "", name, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := filepath.Join(svc.DataDir, "exports")
+	thisMuchIsFree(t, 1<<20)
+	_, err := svc.WriteACopyOnThisDevice("", "", "", "kept-1.iab", nil)
+	var noRoom *ErrNoRoomForACopy
+	if !errors.As(err, &noRoom) {
+		t.Fatalf("want the refusal for no room, got %v", err)
+	}
+	if name := newestExportName(dir); name != "kept-2.iab" {
+		t.Fatalf("after a refused request for the older copy the newest is %q, want kept-2.iab", name)
+	}
+}

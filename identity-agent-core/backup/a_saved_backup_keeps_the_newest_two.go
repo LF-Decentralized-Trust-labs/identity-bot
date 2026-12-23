@@ -119,6 +119,17 @@ func ListAnExportToCome(dir, name string) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	// A name that is listed and has its file is a copy that is kept: it
+	// stays where it is in the list. Were it moved to the end here, a request
+	// to write it again that was then refused would leave an older copy
+	// counted as the newest.
+	if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+		for _, n := range written {
+			if n == name {
+				return nil
+			}
+		}
+	}
 	listed := written[:0]
 	for _, n := range written {
 		if n != name {
