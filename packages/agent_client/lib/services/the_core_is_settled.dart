@@ -73,6 +73,9 @@ class TheCoreIsSettled {
     _settled.complete();
   }
 
+  /// Whether nothing is starting or switching now.
+  static bool get isSettled => _open == 0;
+
   /// Completes when nothing is starting or switching.
   ///
   /// A loop and not one wait: the waiters resume a microtask after the last

@@ -252,6 +252,12 @@ Three properties make this sound:
     program on the expected port cannot pass the question to the real core on another
     port and hand back its answer. A phone app records the port the core actually
     bound rather than assuming the default.
+    *(Amended 2026-12-22: the proof lasts only while the core is sure to be still
+    there. After a refused connection or a stop, and on a phone after the app leaves or
+    comes back to the foreground, the core is asked again before anything carries the
+    secret. While a phone app is in the background the core is asked before every
+    request, and a phone app sends nothing else to what does not prove itself. The
+    question is also answered while a restore is going live.)*
   - **It never leaves the core.** Read from the environment once and removed there,
     and withheld from every process the core starts (`childenv`); never forwarded to a
     model provider or through the credential-injecting proxy, and redacted in its logs; never in a
