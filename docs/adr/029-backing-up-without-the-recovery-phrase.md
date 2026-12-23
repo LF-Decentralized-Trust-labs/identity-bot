@@ -1703,6 +1703,9 @@ no owner speaks for another, and only the signer's own entry changes. The author
 current key, not a credential: the machine needs nothing but its own log, and an owner removed by a
 rotation can give nothing after it. Rejected: the owner identity's own key, for which the machine
 would need that identity's newest log.
+This is one more thing an owner key signs, beside an owner's enrolment and the organisation's
+establishment events. Its role string keeps it apart from every other text, and it never reads as a
+key event.
 
 **3. Before it signs, the device reads the organisation's log from its witnesses.** It starts from the
 inception, which the identifier is the digest of, and signs only where that log names an owner
