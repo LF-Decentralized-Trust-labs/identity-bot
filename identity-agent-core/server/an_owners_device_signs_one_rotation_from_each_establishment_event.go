@@ -165,11 +165,12 @@ func (s *CoreServer) anEarlierBuildSignedAnotherAt(ev *keri.Event) bool {
 // do not show that no establishment event after est is in force, with the
 // status to answer, or "" where they show it. It decides abandoning on every
 // route that abandons, by one rule: of n witnesses with a threshold of t,
-// n-t+1 must answer, each with a copy of the log that proves itself, reaches
-// est and holds no establishment event after it, so that at least one of any
-// t that receipted a later rotation is among them. Interactions after est
-// count for nothing either way. A witness holding a later establishment
-// event refuses it outright. A validly signed second event at a place of the
+// n-t+1 must answer, each with a copy of the log that proves itself and holds no
+// establishment event after est, confirming now that its newest event is one
+// the copy holds, est or later (witness.WitnessCopy.Fresh), so that at least one of any t that
+// receipted a later rotation is among them. Interactions after est count for
+// nothing either way. A copy holding a later establishment event refuses it
+// outright, confirmed or not. A validly signed second event at a place of the
 // log is refused before this is asked, where each route reads the witnessed
 // log (theOrganisationsLogAndItsWitnesses, readTheWitnessedLog). A log that
 // names no witnesses shows nothing: only its machine speaks for it, so
@@ -204,6 +205,7 @@ func (s *CoreServer) noLaterEstablishmentWitnessed(aid string, records []map[str
 			continue
 		}
 		copied, _ := verifiedCopy(aid, c.Log)
+		itsAnswerNow := c.Fresh && c.State.SN >= int(est.SN) && witness.ServesWhatItStates(c.State, copied)
 		reaches := false
 		for _, rec := range copied {
 			ev := eventOf(rec)
@@ -215,7 +217,7 @@ func (s *CoreServer) noLaterEstablishmentWitnessed(aid string, records []map[str
 					"so that one is in force and the earlier rotation is not abandoned", http.StatusConflict
 			}
 		}
-		if reaches {
+		if reaches && itsAnswerNow {
 			held++
 		}
 	}

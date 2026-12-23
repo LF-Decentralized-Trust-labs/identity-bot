@@ -119,7 +119,11 @@ func (s *CoreServer) handleWatcherStatus(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	svc := s.WatcherService
-	added := svc.OwnerTrustedL2Signers()
+	added, err := svc.OwnerTrustedL2Signers()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "query failed", err.Error())
+		return
+	}
 	shipped := append([]string{}, watcher.DefaultL2SignerAIDs...)
 	state := "checking"
 	if len(added)+len(shipped) == 0 {
@@ -146,9 +150,10 @@ func (s *CoreServer) handleWatcherStatus(w http.ResponseWriter, r *http.Request)
 			open++
 		}
 	}
-	hints := svc.WatcherHints()
-	if hints == nil {
-		hints = []string{}
+	hints, err := svc.WatcherHints()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "query failed", err.Error())
+		return
 	}
 	jsonreply.Write(w, http.StatusOK, map[string]interface{}{
 		"running": true, "state": state,
@@ -289,9 +294,16 @@ func (s *CoreServer) handleWatcherTrustedGet(w http.ResponseWriter, r *http.Requ
 	if s.watcherOff(w) {
 		return
 	}
+	// An empty answer here would be sent back as the whole list by a client
+	// that adds one to it.
+	added, err := s.WatcherService.OwnerTrustedL2Signers()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "query failed", err.Error())
+		return
+	}
 	jsonreply.Write(w, http.StatusOK, map[string]interface{}{
 		"shipped": append([]string{}, watcher.DefaultL2SignerAIDs...),
-		"added":   s.WatcherService.OwnerTrustedL2Signers(),
+		"added":   added,
 	})
 }
 
@@ -338,9 +350,10 @@ func (s *CoreServer) handleWatcherHintsGet(w http.ResponseWriter, r *http.Reques
 	if s.watcherOff(w) {
 		return
 	}
-	hints := s.WatcherService.WatcherHints()
-	if hints == nil {
-		hints = []string{}
+	hints, err := s.WatcherService.WatcherHints()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "query failed", err.Error())
+		return
 	}
 	jsonreply.Write(w, http.StatusOK, map[string]interface{}{"hints": hints})
 }

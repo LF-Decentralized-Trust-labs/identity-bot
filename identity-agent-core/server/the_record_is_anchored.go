@@ -476,16 +476,12 @@ func (s *CoreServer) reloadRecordIdentity() {
 		log.Printf("[record] the record identity %s has no stored key log to reload: %v", rec.AID, err)
 		return
 	}
-	kel, raws, lastSAID, lastSN := kelFromEvents(events)
 	_, pub, _, err := s.recordKeys(rec.Index)
 	if err != nil {
 		log.Printf("[record] the record identity's keys: %v", err)
 		return
 	}
-	if _, err := s.KeriDriver.ReloadIdentity(&drivers.DriverReloadIdentityRequest{
-		AID: rec.AID, PublicKey: pub, SequenceNumber: lastSN, LastSAID: lastSAID, KEL: kel, RawEventsB64: raws,
-		Signatures: signaturesOf(events), UnsignedAtUpgrade: markedUnsignedOf(events),
-	}); err != nil {
+	if _, err := s.reloadStoredLog(rec.AID, events, pub, ""); err != nil {
 		log.Printf("[record] the record identity %s could not be reloaded: %v", rec.AID, err)
 	}
 }
@@ -902,7 +898,7 @@ func (s *CoreServer) checkAnchors() (anchorCheck, error) {
 			return broken(sn, "the record identity's key log holds something other than anchors")
 		case !ok:
 			return broken(sn, "the record identity's key log seals an anchoring whose statement is gone")
-		case a.SAID != said || !sealsDigest(ev, a.Digest):
+		case a.SAID != said || !drivers.SealsDigest(ev, a.Digest):
 			return broken(sn, "the anchoring's statement is not the one its key log seals")
 		}
 		delete(bySeq, sn)
@@ -977,17 +973,6 @@ func approves(ds store.Store, delegator, aid, dipSAID string) bool {
 			if seal["i"] == aid && seal["s"] == "0" && seal["d"] == dipSAID {
 				return true
 			}
-		}
-	}
-	return false
-}
-
-// sealsDigest reports whether an interaction's seals include digest.
-func sealsDigest(ev map[string]interface{}, digest string) bool {
-	seals, _ := ev["a"].([]interface{})
-	for _, raw := range seals {
-		if seal, ok := raw.(map[string]interface{}); ok && seal["d"] == digest {
-			return true
 		}
 	}
 	return false

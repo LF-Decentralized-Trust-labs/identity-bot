@@ -30,11 +30,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
 	"path"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -528,7 +529,7 @@ func (pr Profile) Query(raw string) (string, error) {
 	if err != nil {
 		return "", refuse(NotAllowed, "the call's query is unreadable")
 	}
-	for _, k := range sortedKeys(v) {
+	for _, k := range slices.Sorted(maps.Keys(v)) {
 		vals := v[k]
 		var allowed *QueryParameter
 		for i := range pr.Parameters {
@@ -576,7 +577,7 @@ func (pr Profile) AnswerHeadersBack(h map[string]string) map[string]string {
 
 func pick(names, never []string, h map[string]string) map[string]string {
 	var out map[string]string
-	keys := sortedKeys(h)
+	keys := slices.Sorted(maps.Keys(h))
 	for _, name := range names {
 		if neverPassed(name, never) {
 			continue
@@ -962,13 +963,4 @@ func printable(s string, n int) string {
 		}
 	}
 	return b.String()
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }

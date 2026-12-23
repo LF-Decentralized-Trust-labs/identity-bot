@@ -114,6 +114,23 @@ type OwnerCeremony struct {
 	// RotationSAID is the event that made it real, so the ceremony record and
 	// the key log can be reconciled by anyone reading both.
 	RotationSAID string `json:"rotation_said,omitempty"`
+
+	// backupKeys are the keys the owners who accepted gave for this Identity
+	// Agent's backups to be sealed to, held until the rotation is made and
+	// they are recorded (theBackupsFollowTheOwners), or the ceremony ends some
+	// other way. Kept in the ceremony's file (storedCeremony) and in no
+	// answer: they are the machine's to use, and nobody's to read here.
+	backupKeys []anOwnersBackupKey
+	// backupsFollowed is that the backups' keys have been made those of the
+	// owners the rotation names, so it is not done twice.
+	backupsFollowed bool
+}
+
+// storedCeremony is a ceremony as its file holds it.
+type storedCeremony struct {
+	OwnerCeremony
+	BackupKeys      []anOwnersBackupKey `json:"backup_keys,omitempty"`
+	BackupsFollowed bool                `json:"backups_followed,omitempty"`
 }
 
 // CeremonyInvitee is one owner who may take part: one named now, or one being
@@ -258,10 +275,12 @@ func (s *CoreServer) loadCeremony() (*OwnerCeremony, error) {
 	if err != nil {
 		return nil, err
 	}
-	var c OwnerCeremony
-	if jerr := json.Unmarshal(raw, &c); jerr != nil {
+	var stored storedCeremony
+	if jerr := json.Unmarshal(raw, &stored); jerr != nil {
 		return nil, fmt.Errorf("the ceremony record is unreadable: %w", jerr)
 	}
+	c := stored.OwnerCeremony
+	c.backupKeys, c.backupsFollowed = stored.BackupKeys, stored.BackupsFollowed
 	// A record an earlier version saved with clear codes is carried to digests
 	// the first time it is read, and rewritten without them. If that cannot be
 	// done the read fails: clear codes are not left behind a running agent.
@@ -314,7 +333,13 @@ func (s *CoreServer) saveCeremony(c *OwnerCeremony) error {
 			stored.Invited[i].LastSeenAt = nil
 		}
 	}
-	raw, err := json.MarshalIndent(&stored, "", "  ")
+	// One that ended without its rotation changed no owner, so the backup
+	// keys given for it are for nothing.
+	if stored.Status == ceremonyFailed || stored.Status == ceremonyAbandoned {
+		stored.backupKeys = nil
+	}
+	raw, err := json.MarshalIndent(&storedCeremony{OwnerCeremony: stored, BackupKeys: stored.backupKeys,
+		BackupsFollowed: stored.backupsFollowed}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -328,13 +353,18 @@ func (s *CoreServer) saveCeremony(c *OwnerCeremony) error {
 }
 
 // CeremonyExtras are what an owner's device sends beside its keys: the
-// post-quantum commitment that goes beside its classical next key.
+// post-quantum commitment that goes beside its classical next key, the proof
+// that binds them, and the key this Identity Agent's backups are sealed to for
+// that owner.
 type CeremonyExtras struct {
 	NextPostQuantumDigest string `json:"next_post_quantum_digest,omitempty"`
 	// Binding is an owner's proof that the keys they give are their own,
 	// kept and served with the terms so every other owner's device can check
 	// it (theIncomingOwnersProved, theRevealingOwnersProved).
 	Binding *anOwnersBinding `json:"binding,omitempty"`
+	// backupKey is the key this Identity Agent's backups will be sealed to
+	// for this owner, or nil where they gave none.
+	backupKey *anOwnersBackupKey
 }
 
 // recordAcceptance stores one owner's keys against their invite code.
@@ -399,6 +429,16 @@ func (s *CoreServer) recordAcceptance(token, ownerAID, publicKey, nextPublicKey 
 		}
 		if why := s.aBindingDoesNotHold(c, *inv, ownerAID, publicKey, nextPublicKey, more); why != "" {
 			return nil, false, fmt.Errorf("%s", why)
+		}
+		if more.backupKey != nil {
+			why, err := s.aBackupKeyIsAnothers(c, more.backupKey)
+			if err != nil {
+				return nil, false, err
+			}
+			if why != "" {
+				return nil, false, fmt.Errorf("%w: %s", ErrRedeemMalformed, why)
+			}
+			c.backupKeys = append(c.backupKeys, *more.backupKey)
 		}
 		inv.Binding = more.Binding
 		inv.NextPostQuantumDigest = more.NextPostQuantumDigest

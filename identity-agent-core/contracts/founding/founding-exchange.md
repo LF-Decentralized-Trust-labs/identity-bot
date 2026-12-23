@@ -118,7 +118,7 @@ of the owner's root and those bytes (`../key-derivation/key-derivation.md`).
 The request sends the bytes beside the key, in `backup_seal_owner_bytes_b64`:
 one entry for each key, in its order, each exactly 32 bytes in standard base64
 with padding, no two the same. A machine refuses a request with a key that has
-no bytes, or whose owner bytes do not go with its keys (400, nothing changed).
+no bytes, a key nothing can be sealed to, or whose owner bytes do not go with its keys (400, nothing changed).
 The machine writes each key's bytes in the sealed slot it seals to that key
 (`owner_bytes_b64`, an archive of `format_version` 2), so a restore from the
 recovery phrase alone makes the key from the bytes in the slot, one derivation
@@ -129,7 +129,9 @@ A key made at a derivation index, as owner identities were before ADR-029
 Amendment 11, is not supported: no released adopter depends on one.
 
 The same keys open the owner recovery slot of a machine's sealed disk: the
-machine seals that slot's secret to each key in `backup_seal_public_keys_b64`.
+machine seals that slot's secret to each key in `backup_seal_public_keys_b64`,
+and, once its owners change, to the keys its backups are then sealed to
+(ADR-029 Amendment 15).
 The record is `identity-agent-owner-recovery-v2`, and every entry carries 32
 bytes in `owner_bytes_b64`: its owner identity's, or random bytes for padding,
 so entries stay alike. Nothing in this repository opens that slot yet.

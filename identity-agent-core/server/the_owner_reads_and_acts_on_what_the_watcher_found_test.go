@@ -313,3 +313,31 @@ func TestAlertsShowTheirKindAndStatusCountsKindsSeparately(t *testing.T) {
 		t.Fatalf("alerts: %s", list)
 	}
 }
+
+// A client that adds a watcher sends the whole list back, so a list that cannot
+// be read is never shown as an empty one.
+func TestASettingThatCannotBeReadIsNotShownAsEmpty(t *testing.T) {
+	s := watcherAgent(t, "EContact", 3, "Eours")
+	router := s.buildRouter()
+	get := func(path string) int {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, local("GET", path, ""))
+		return rec.Code
+	}
+	for key, path := range map[string]string{"l2_signer_aids": "/api/watcher/trusted", "watcher_hints": "/api/watcher/hints"} {
+		if code := get(path); code != http.StatusOK {
+			t.Fatalf("control: %s answered %d", path, code)
+		}
+		if err := s.WatcherService.Store.SetConfig(key, `["cut sho`); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []string{path, "/api/watcher/status"} {
+			if code := get(p); code != http.StatusInternalServerError {
+				t.Errorf("%s: %s answered %d", key, p, code)
+			}
+		}
+		if err := s.WatcherService.Store.SetConfig(key, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

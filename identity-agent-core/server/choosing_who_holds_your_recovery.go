@@ -103,12 +103,10 @@ func (s *CoreServer) handleSetWhoHoldsYourRecovery(w http.ResponseWriter, r *htt
 }
 
 func (s *CoreServer) storeSplit(split backup.HowTheWayInIsSplit) error {
-	cfg, err := s.backupService().LoadConfig()
-	if err != nil {
-		return err
-	}
-	cfg.Split = split
-	return s.backupService().SaveConfig(cfg)
+	return s.backupService().ChangeConfig(func(cfg *backup.Config) error {
+		cfg.Split = split
+		return nil
+	})
 }
 
 // whatThisChoiceCosts is what a screen must say about a configuration.

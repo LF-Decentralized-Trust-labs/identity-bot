@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -206,17 +207,15 @@ func (s *Service) pushLocalDestination(d Destination, result *ExportResult) erro
 // noteDestinationResult records what happened to one destination, so a
 // persistently failing one is visible without reading logs.
 func (s *Service) noteDestinationResult(id string, err error, size int64, wasFull bool) {
-	cfg, loadErr := s.ConfigStore.LoadConfig()
-	if loadErr != nil {
-		return
-	}
-	for i := range cfg.Destinations {
-		if cfg.Destinations[i].ID != id {
-			continue
-		}
-		if err != nil {
-			cfg.Destinations[i].LastError = err.Error()
-		} else {
+	saveErr := s.ConfigStore.ChangeConfig(func(cfg *Config) error {
+		for i := range cfg.Destinations {
+			if cfg.Destinations[i].ID != id {
+				continue
+			}
+			if err != nil {
+				cfg.Destinations[i].LastError = err.Error()
+				return nil
+			}
 			cfg.Destinations[i].LastError = ""
 			now := time.Now().UTC().Format(time.RFC3339)
 			cfg.Destinations[i].LastSuccessAt = now
@@ -227,13 +226,18 @@ func (s *Service) noteDestinationResult(id string, err error, size int64, wasFul
 			if wasFull {
 				cfg.Destinations[i].LastFullAt = now
 			}
+			return nil
 		}
-		if saveErr := s.ConfigStore.SaveConfig(cfg); saveErr != nil {
-			log.Printf("[backup] could not record the result for destination %s: %v", id, saveErr)
-		}
-		return
+		return errNoSuchDestination
+	})
+	if saveErr != nil && !errors.Is(saveErr, errNoSuchDestination) {
+		log.Printf("[backup] could not record the result for destination %s: %v", id, saveErr)
 	}
 }
+
+// errNoSuchDestination is that a destination was removed while an archive went
+// to it, so there is no result to note.
+var errNoSuchDestination = errors.New("there is no such destination")
 
 // AdoptPairedMachinesAsDestinations gives this agent a destination it already
 // has, and returns how many were added.
@@ -267,16 +271,17 @@ func (s *Service) AdoptPairedMachinesAsDestinations() (int, error) {
 	}
 
 	cfg, err := s.ConfigStore.LoadConfig()
-	if err != nil {
+	if err != nil || len(destinationsForPairedMachines(machines, cfg.Destinations)) == 0 {
 		return 0, err
 	}
-	proposed := destinationsForPairedMachines(machines, cfg.Destinations)
-	if len(proposed) == 0 {
-		return 0, nil
-	}
-	for _, d := range proposed {
-		UpsertDestination(&cfg, d)
-		log.Printf("[backup] using paired machine %s as a backup destination", d.Label)
-	}
-	return len(proposed), s.ConfigStore.SaveConfig(cfg)
+	added := 0
+	err = s.ConfigStore.ChangeConfig(func(cfg *Config) error {
+		for _, d := range destinationsForPairedMachines(machines, cfg.Destinations) {
+			UpsertDestination(cfg, d)
+			added++
+			log.Printf("[backup] using paired machine %s as a backup destination", d.Label)
+		}
+		return nil
+	})
+	return added, err
 }

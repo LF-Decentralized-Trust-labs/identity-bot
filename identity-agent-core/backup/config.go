@@ -1,11 +1,15 @@
 package backup
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"identity-agent-core/atomicfile"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -79,6 +83,11 @@ type Config struct {
 	// slot so the owner's words alone find the key (KeySlot.OwnerBytesB64); ""
 	// for a key that is not an owner identity's. Empty where no key has bytes.
 	SealToOwnerBytesB64 []string `json:"seal_to_owner_bytes_b64,omitempty"`
+	// VolumeSealedTo names the set of owners' keys (WhoItSealsTo) this
+	// machine's encrypted volume last had its owners' recovery slot made for.
+	// Where it is not the set above, the slot is made again. Recorded by the
+	// machine, never taken from a request.
+	VolumeSealedTo string `json:"volume_sealed_to,omitempty"`
 
 	// Split is who holds a share of this identity's recovery, and how many of
 	// them are needed.
@@ -315,6 +324,10 @@ func DefaultConfig() Config {
 func (s *ConfigStore) LoadConfig() (Config, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	return s.loadConfigLocked()
+}
+
+func (s *ConfigStore) loadConfigLocked() (Config, error) {
 	data, err := os.ReadFile(s.configPath())
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -329,9 +342,33 @@ func (s *ConfigStore) LoadConfig() (Config, error) {
 	return cfg, nil
 }
 
+// SaveConfig writes cfg whole. What changes part of a configuration that is
+// in use goes through ChangeConfig.
 func (s *ConfigStore) SaveConfig(cfg Config) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.saveConfigLocked(cfg)
+}
+
+// ChangeConfig reads the configuration, has change change it, and writes it,
+// with no other writer in between. Loaded and saved apart, a change made in
+// between is undone: a destination's result noted while the owners change
+// would put back the keys of the owners before. change is short and calls
+// nothing of the store; where it answers an error nothing is written.
+func (s *ConfigStore) ChangeConfig(change func(*Config) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, err := s.loadConfigLocked()
+	if err != nil {
+		return err
+	}
+	if err := change(&cfg); err != nil {
+		return err
+	}
+	return s.saveConfigLocked(cfg)
+}
+
+func (s *ConfigStore) saveConfigLocked(cfg Config) error {
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
@@ -508,6 +545,27 @@ func (c *Config) SetSealRecipients(keys, ownerBytes []string) {
 			break
 		}
 	}
+}
+
+// WhoItSealsTo names the set of keys this Identity Agent seals its backups
+// to, with the owner bytes beside each: a digest, the same for the same set in
+// any order, and empty where there are none. It is compared for equality, to
+// tell an archive or a volume made for this set from one made for another.
+func (c Config) WhoItSealsTo() string {
+	if len(c.SealToPublicKeysB64) == 0 {
+		return ""
+	}
+	entries := make([]string, len(c.SealToPublicKeysB64))
+	for i, k := range c.SealToPublicKeysB64 {
+		b := ""
+		if i < len(c.SealToOwnerBytesB64) {
+			b = c.SealToOwnerBytesB64[i]
+		}
+		entries[i] = k + ":" + b
+	}
+	sort.Strings(entries)
+	sum := sha256.Sum256([]byte(strings.Join(entries, "\n")))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
 // madeBeforeArchivesWereSigned reports whether an archive made at at (RFC

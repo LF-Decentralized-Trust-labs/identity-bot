@@ -295,8 +295,7 @@ func (s *Service) CompleteGoogleSignIn(state, code, redirectURI string) (Destina
 		return Destination{}, err
 	}
 	dest.CredentialID = credID
-	UpsertDestination(&cfg, dest)
-	if err := s.ConfigStore.SaveConfig(cfg); err != nil {
+	if err := s.ConfigStore.ChangeConfig(func(cfg *Config) error { UpsertDestination(cfg, dest); return nil }); err != nil {
 		_ = s.CredentialStore.Delete(credID)
 		return Destination{}, err
 	}
@@ -315,22 +314,20 @@ func (s *Service) CompleteGoogleSignIn(state, code, redirectURI string) (Destina
 //
 // Reports whether there was such a destination.
 func (s *Service) RemoveDestination(id string) (bool, error) {
-	cfg, err := s.ConfigStore.LoadConfig()
-	if err != nil {
-		return false, err
-	}
 	var gone *Destination
-	kept := []Destination{}
-	for i := range cfg.Destinations {
-		if cfg.Destinations[i].ID == id {
-			d := cfg.Destinations[i]
-			gone = &d
-			continue
+	if err := s.ConfigStore.ChangeConfig(func(cfg *Config) error {
+		kept := []Destination{}
+		for i := range cfg.Destinations {
+			if cfg.Destinations[i].ID == id {
+				d := cfg.Destinations[i]
+				gone = &d
+				continue
+			}
+			kept = append(kept, cfg.Destinations[i])
 		}
-		kept = append(kept, cfg.Destinations[i])
-	}
-	cfg.Destinations = kept
-	if err := s.ConfigStore.SaveConfig(cfg); err != nil {
+		cfg.Destinations = kept
+		return nil
+	}); err != nil {
 		return false, err
 	}
 	if gone == nil || gone.CredentialID == "" || s.CredentialStore == nil {

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"time"
 )
 
 // A copy kept on the device holds what the device holds.
@@ -65,6 +66,13 @@ import (
 //     marker recorded at all. Such a copy is behind whatever the device
 //     holds, and is replaced at the first start of the software that signs,
 //     without any archive being read to find that out.
+//
+//  7. A copy a day old is replaced the same way (ACopyIsKeptFor). The marker
+//     sees what comes back from nothing but a backup; what an Identity Agent
+//     holds besides (its messages, its settings, what an add-on keeps) would
+//     otherwise be as old as the last change of the marker, which on a machine
+//     nobody sits at may be months. Such a copy is not behind, and status does
+//     not say it is: status gives when it was made.
 //
 // The marker is given only where status is, to whoever may read status, and
 // is never written to a log. A front end keeps it beside a copy it put
@@ -348,9 +356,24 @@ type TheCopyOnThisDevice struct {
 	// must hold last changed.
 	IsBehind bool
 	// IsOwed is that a copy should be made now without anybody asking: the
-	// newest is behind, or there is none and there is something only a copy
-	// brings back. Never true where this Identity Agent writes no backup.
+	// newest is behind or a day old, or there is none and there is something
+	// only a copy brings back. Never true where this Identity Agent writes no
+	// backup.
 	IsOwed bool
+}
+
+// ACopyIsKeptFor is how long the newest copy on this device stands before
+// another is made though nothing in the marker changed (rule 7).
+const ACopyIsKeptFor = 24 * time.Hour
+
+// theNewestCopyIsOld is that the newest copy in dir was made ACopyIsKeptFor
+// ago or longer. One dated further ahead than that was written under a clock
+// since put back, and is old too; one dated a little ahead is not, so a disk
+// whose clock runs ahead of the machine's does not lead to a copy at every
+// comparison.
+func theNewestCopyIsOld(dir string, now time.Time) bool {
+	at, err := time.Parse(time.RFC3339, NewestExportAt(dir))
+	return err == nil && now.Sub(at).Abs() >= ACopyIsKeptFor
 }
 
 // HowTheCopyOnThisDeviceStands compares the newest copy the export route
@@ -366,7 +389,8 @@ func (s *Service) HowTheCopyOnThisDeviceStands() (TheCopyOnThisDevice, error) {
 		return TheCopyOnThisDevice{}, err
 	}
 	out := TheCopyOnThisDevice{MustHold: marker}
-	made, found := whatTheNewestExportHolds(filepath.Join(s.DataDir, "exports"))
+	dir := filepath.Join(s.DataDir, "exports")
+	made, found := whatTheNewestExportHolds(dir)
 	switch {
 	case !found:
 		out.IsOwed = anything
@@ -376,7 +400,7 @@ func (s *Service) HowTheCopyOnThisDeviceStands() (TheCopyOnThisDevice, error) {
 	default:
 		out.IsBehind = made != marker
 	}
-	out.IsOwed = out.IsOwed || out.IsBehind
+	out.IsOwed = out.IsOwed || out.IsBehind || theNewestCopyIsOld(dir, time.Now())
 	if out.IsOwed && !s.writesACopyOnThisDevice() {
 		out.IsOwed = false
 	}
@@ -468,7 +492,8 @@ func (s *Service) writeACopyOnThisDevice(mnemonic, seedB64, passphrase, name str
 }
 
 // WriteACopyIfTheOneHereIsBehind writes a copy on this device, as name, when
-// one is owed (TheCopyOnThisDevice.IsOwed), and says whether it wrote one.
+// one is owed: the newest is behind or a day old, or there is none and one is
+// needed (TheCopyOnThisDevice.IsOwed). It says whether it wrote one.
 // seed gives the root seed's base64 where the archive is opened with it, and
 // is not called where the archive is sealed to owners. Whether one is owed is
 // asked once nothing else is writing a copy, so a copy somebody asked for in
