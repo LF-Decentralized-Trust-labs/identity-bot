@@ -19,8 +19,9 @@ import (
 //
 //   - one whose own is older than the chain's holds none, and the next run
 //     is a complete archive, for every destination. If that fails too it is
-//     tried once a day (readyToRetryFull), so a destination that cannot be
-//     reached does not make every run a complete one;
+//     tried a day after a complete archive was last tried there
+//     (readyToRetryFull), so a destination that cannot be reached makes one
+//     run a day a complete one and no more, however long it stays away;
 //   - until a complete archive arrives, an archive of changes that does
 //     arrive does not make it good: its error stays, and status goes on
 //     saying so.

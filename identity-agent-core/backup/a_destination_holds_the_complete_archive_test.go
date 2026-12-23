@@ -3,6 +3,8 @@ package backup
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -156,9 +158,9 @@ func TestAnArchiveOfChangesDoesNotMakeGoodADestinationThatHoldsNoCompleteOne(t *
 		t.Fatalf("it is recorded as sent to: last success %s, was %s", d.LastSuccessAt, before.LastSuccessAt)
 	}
 
-	// A day after it last worked, it is sent the complete one.
+	// A day after a complete archive was last tried, it is sent one.
 	if err := svc.ConfigStore.ChangeConfig(func(cfg *Config) error {
-		cfg.Destinations[0].LastSuccessAt = time.Now().Add(-25 * time.Hour).UTC().Format(time.RFC3339)
+		cfg.Destinations[0].LastFullTriedAt = time.Now().Add(-25 * time.Hour).UTC().Format(time.RFC3339)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -169,5 +171,80 @@ func TestAnArchiveOfChangesDoesNotMakeGoodADestinationThatHoldsNoCompleteOne(t *
 	}
 	if err := theNewestThereOpens(t, svc); err != nil {
 		t.Fatalf("the newest archive there does not restore: %v", err)
+	}
+}
+
+// A destination that worked once and then stays away does not make every
+// run a complete archive for the destinations that work: after its second
+// failure a complete archive is tried a day after the last one was, however
+// long ago the destination last worked.
+func TestADestinationThatStaysAwayMakesOneRunADayComplete(t *testing.T) {
+	svc, working := aPersonsDeviceWithADestination(t)
+	gone := filepath.Join(t.TempDir(), "gone")
+	if err := svc.ConfigStore.ChangeConfig(func(cfg *Config) error {
+		cfg.Destinations = append(cfg.Destinations, Destination{ID: "gone", Type: DestLocalPath, Enabled: true, LocalPath: gone})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	run := func() (string, Destination) {
+		t.Helper()
+		time.Sleep(1100 * time.Millisecond)
+		r, err := svc.exportWithReason(testMnemonic, "", "", "", nil, ReasonDailyTimer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, _ := svc.LoadConfig()
+		return r.SnapshotType, c.Destinations[1]
+	}
+	// It works once: a complete archive, as it is new.
+	if kind, d := run(); kind != SnapshotFull || d.LastError != "" {
+		t.Fatalf("the first run to the new destination was %s with %q against it", kind, d.LastError)
+	}
+	// Then it stays away: a file stands where its folder was.
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(gone, []byte("not a folder"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The chain's complete archive comes due, and does not reach it.
+	theChainsCompleteArchiveIsDue(t, svc)
+	if kind, d := run(); kind != SnapshotFull || d.FailedInARow != 1 {
+		t.Fatalf("the run it first failed was %s, failed %d running", kind, d.FailedInARow)
+	}
+	// The run after its first failure is complete once more.
+	if kind, d := run(); kind != SnapshotFull || d.FailedInARow != 2 {
+		t.Fatalf("the run after its first failure was %s, failed %d running", kind, d.FailedInARow)
+	}
+	// From here on, days after it last worked, the runs are of changes.
+	if err := svc.ConfigStore.ChangeConfig(func(cfg *Config) error {
+		cfg.Destinations[1].LastSuccessAt = time.Now().Add(-9 * 24 * time.Hour).UTC().Format(time.RFC3339)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if kind, _ := run(); kind != SnapshotDelta {
+			t.Fatalf("run %d after its second failure was %s: a destination that stays away makes every run complete", i+1, kind)
+		}
+	}
+	// A day after the last complete archive was tried there, one more.
+	if err := svc.ConfigStore.ChangeConfig(func(cfg *Config) error {
+		cfg.Destinations[1].LastFullTriedAt = time.Now().Add(-25 * time.Hour).UTC().Format(time.RFC3339)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if kind, _ := run(); kind != SnapshotFull {
+		t.Fatalf("a day after the last complete archive was tried the run was %s", kind)
+	}
+	if kind, _ := run(); kind != SnapshotDelta {
+		t.Fatalf("the run after that was %s", kind)
+	}
+	// The destination that works holds archives that restore throughout.
+	entries, _ := os.ReadDir(working)
+	if len(entries) < 7 {
+		t.Fatalf("the destination that works holds %d archives, want every run's", len(entries))
 	}
 }

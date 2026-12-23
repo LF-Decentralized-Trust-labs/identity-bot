@@ -299,26 +299,46 @@ func TestOneDeadDestinationDoesNotMakeEveryBackupFull(t *testing.T) {
 	// destination that cannot be reached — so EVERY backup became full,
 	// forever, silently killing deltas. A paired machine whose offer is not on
 	// is exactly such a destination, so that was the common state.
+	now := time.Now()
+	ago := func(d time.Duration) string { return now.UTC().Add(-d).Format(time.RFC3339) }
 	dead := Destination{
 		ID: "dead", Enabled: true,
-		LastError:     "push failed 409",
-		LastSuccessAt: time.Now().UTC().Add(-time.Hour).Format(time.RFC3339),
+		LastError:       "push failed 409",
+		LastSuccessAt:   ago(time.Hour),
+		LastFullTriedAt: ago(time.Hour),
 	}
-	if readyToRetryFull(dead) {
+	if readyToRetryFull(dead, now) {
 		t.Fatal("a destination that failed an hour ago is being retried on every single backup")
 	}
 
-	// A day later it tries again, so a destination that comes back is repaired.
+	// A day after a complete archive was last tried it is tried again, so a
+	// destination that comes back is repaired.
 	stale := dead
-	stale.LastSuccessAt = time.Now().UTC().Add(-25 * time.Hour).Format(time.RFC3339)
-	if !readyToRetryFull(stale) {
+	stale.LastFullTriedAt = ago(25 * time.Hour)
+	if !readyToRetryFull(stale, now) {
 		t.Fatal("a destination that has been failing for a day is never retried, so it stays unrestorable")
 	}
 
-	// One that has never worked at all costs nothing to try.
-	never := Destination{ID: "never", Enabled: true, LastError: "refused"}
-	if !readyToRetryFull(never) {
-		t.Fatal("a destination that has never worked is not being sent a full archive")
+	// However long ago it last worked: what counts is the last try, or one
+	// that stays away makes every backup full from a day after it left.
+	longGone := dead
+	longGone.LastSuccessAt = ago(30 * 24 * time.Hour)
+	if readyToRetryFull(longGone, now) {
+		t.Fatal("a destination that last worked a month ago and was tried an hour ago is tried on every backup")
+	}
+
+	// One with no try recorded, by an older version or because it was never
+	// tried, is tried.
+	never := Destination{ID: "never", Enabled: true, LastError: "refused", LastSuccessAt: ago(time.Hour)}
+	if !readyToRetryFull(never, now) {
+		t.Fatal("a destination with no try recorded is not being sent a full archive")
+	}
+
+	// A try dated a year ahead was written under a clock since put back.
+	ahead := dead
+	ahead.LastFullTriedAt = now.UTC().Add(365 * 24 * time.Hour).Format(time.RFC3339)
+	if !readyToRetryFull(ahead, now) {
+		t.Fatal("a try dated a year ahead holds a complete archive back for a year")
 	}
 }
 

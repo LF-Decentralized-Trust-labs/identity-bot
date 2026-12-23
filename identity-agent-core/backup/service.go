@@ -348,7 +348,7 @@ func (s *Service) exportAskedBy(mnemonic, seedB64, passphrase, destPath string, 
 				}
 				// One that is failing is sent a complete archive at the next
 				// run after its first failure, and after that once a day.
-				if d.LastError != "" && d.FailedInARow > 1 && !readyToRetryFull(d) {
+				if d.LastError != "" && d.FailedInARow > 1 && !readyToRetryFull(d, time.Now()) {
 					continue
 				}
 				log.Printf("[backup] destination %s holds no complete archive a restore would take, "+
@@ -804,22 +804,30 @@ func (s *Service) sealRecipientsWithOwnerBytes() ([][]byte, [][]byte, error) {
 // reached nowhere was indistinguishable from one that reached everywhere.
 // readyToRetryFull rate-limits the full-archive retry for a failing destination.
 //
-// A destination that has never held a full archive should get one, but one that
-// can never be reached must not turn every backup on this agent into a full
-// archive. Once a day repairs a destination that comes back, and costs almost
-// nothing for one that does not.
-func readyToRetryFull(d Destination) bool {
-	if d.LastSuccessAt == "" {
-		// It has never worked at all, so a full archive costs no more than a
-		// delta to something that will refuse both.
+// A destination that holds no full archive should get one, but one that
+// cannot be reached must not turn every backup on this agent into a full
+// archive, for every destination. So it is measured from when a complete
+// archive was last tried there (Destination.LastFullTriedAt), not from when
+// the destination last worked: once a day repairs a destination that comes
+// back, and costs one archive a day for one that does not, however long it
+// stays away. A time that far ahead was written under a clock since put
+// back, and is old too. A record with no such time is from before it was
+// kept, or of a destination that was never tried: it is tried, which writes
+// one.
+func readyToRetryFull(d Destination, now time.Time) bool {
+	if d.LastFullTriedAt == "" {
 		return true
 	}
-	t, err := time.Parse(time.RFC3339, d.LastSuccessAt)
+	t, err := time.Parse(time.RFC3339, d.LastFullTriedAt)
 	if err != nil {
 		return true
 	}
-	return time.Since(t) >= 24*time.Hour
+	return now.Sub(t).Abs() >= aFailingDestinationIsTriedWithACompleteArchiveEvery
 }
+
+// aFailingDestinationIsTriedWithACompleteArchiveEvery is how often a
+// destination that goes on failing makes a run a complete archive.
+const aFailingDestinationIsTriedWithACompleteArchiveEvery = 24 * time.Hour
 
 // ownAID is the identity these archives belong to.
 //

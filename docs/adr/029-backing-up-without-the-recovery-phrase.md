@@ -1787,14 +1787,19 @@ once more for that. A request that is made again, for a redirect or a connection
 stale, reads the archive again from its beginning. The two stores that are written in place, SFTP
 and SMB, write an archive under a name no archive has and that no listing answers, and give it its
 own name once all of it is written and the file closed without an error; one that did not get
-that far is removed, then or by the next run into that folder.
+that far is removed, then or by the next run into that folder. Their connection is closed when
+nothing has moved on it either way for two minutes, as a paired machine's request is: the error is
+recorded against that destination and the run goes on to the others.
 
 **10. A destination holds the complete archive its archives of changes follow, or is sent one.**
 There is one chain for every destination, and an archive of changes restores only on top of the
 complete archive it follows. A destination whose own last complete archive is older than the
 chain's was not sent that one, and holds nothing a restore would take, whatever arrives after. The
-next run is then a complete archive; if that fails too, a complete one is tried once a day, so a
-destination that cannot be reached does not make every run complete. Until one arrives, an archive
+next run is then a complete archive; if that fails too, a complete one is tried a day after one
+was last tried there, which is recorded for each destination (`last_full_tried_at`), so a
+destination that stays away makes one run a day complete and no more, however long ago it last
+worked. A record with no such time, from before it was kept, is tried once, which writes it; a
+time more than a day ahead, written under a clock since put back, counts as old. Until one arrives, an archive
 of changes that reaches it does not clear its error or count as a success.
 
 **11. The client gives up on a line that is silent.** While an owner's copy arrives, a line on
@@ -1830,7 +1835,9 @@ an archive whose line fails half way to an SFTP server on a real connection: not
 archive's name, and the newest a restore takes is the last whole one.
 `TestADestinationWhoseCompleteArchiveFailedIsSentOneAtTheNextRun` and
 `TestAnArchiveOfChangesDoesNotMakeGoodADestinationThatHoldsNoCompleteOne` run the sequence
-through the service. `TestAPairedMachineThatRedirectsIsSentTheArchiveWhereItPoints` and
+through the service, and `TestADestinationThatStaysAwayMakesOneRunADayComplete` keeps one
+destination away beside one that works. `TestAStoreThatAcceptsAndNeverAnswersIsGivenUp` connects to
+a server that never answers. `TestAPairedMachineThatRedirectsIsSentTheArchiveWhereItPoints` and
 `TestAStoreThatRedirectsIsSentTheArchiveWhereItPoints` answer with a permanent redirect.
 
 ### Limits
@@ -1855,6 +1862,8 @@ through the service. `TestAPairedMachineThatRedirectsIsSentTheArchiveWhereItPoin
 | Where the volume has nothing free, the refusals are answered and none of them can be recorded, so status shows only what it showed before. | Not built yet | Partly: whoever asks is told, and status is not. | Answer status from what is held in memory, or ask for room when status is read. | tracked |
 | A complete archive dated more than a day ahead, by a clock since put back, is followed by archives of changes until the clock passes it. | Not built yet | Partly, for a machine whose clock was wrong: what restores from that destination does not move until then. | Take a complete archive dated ahead as none. | tracked |
 | That a folder is synced after a rename is not shown by a test: a loss of power cannot be made here. | Not tested | Not known until it is. | A test on a volume that can be cut off. | none needed |
+| WebDAV is written by one request to the archive's own name, and a server may keep what had arrived of one that was cut short. | Not built yet | Partly, on such a server: an archive cut short can stand at an archive's name until the next complete one. | Write it under another name and move it (MOVE) once whole. | tracked |
+| That an SMB connection is given up when it stands still is not run: there is no SMB server here, and the port is fixed. | Not tested | Partly, for SMB. | Run it against a share. | tracked |
 | A destination that failed twice running holds no complete archive for up to a day, and says so. | Accepted by design | Partly, for that day. | None: sooner would make every run complete while it cannot be reached. | none needed |
 
 ### Consequences

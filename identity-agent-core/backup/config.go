@@ -68,6 +68,10 @@ type Destination struct {
 	// (a_backup_is_due_by_the_age_of_the_last_one.go).
 	LastTriedAt  string `json:"last_tried_at,omitempty"`
 	FailedInARow int    `json:"failed_in_a_row,omitempty"`
+	// LastFullTriedAt is when a complete archive was last sent here, whether
+	// it arrived or not. A destination that goes on failing is tried with
+	// another a day after this (readyToRetryFull).
+	LastFullTriedAt string `json:"last_full_tried_at,omitempty"`
 }
 
 // Config is persisted backup configuration.

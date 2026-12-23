@@ -198,6 +198,9 @@ func (s *Service) noteDestinationResult(id string, err error, size int64, wasFul
 			}
 			now := time.Now().UTC().Format(time.RFC3339)
 			cfg.Destinations[i].LastTriedAt = now
+			if wasFull {
+				cfg.Destinations[i].LastFullTriedAt = now
+			}
 			if err != nil {
 				cfg.Destinations[i].LastError = err.Error()
 				cfg.Destinations[i].FailedInARow++
