@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,33 +16,20 @@ import (
 // whatever identifier it was told — believed by every later launch, because
 // that is what a recorded answer is for.
 func TestAnIdentityElsewhereIsCheckedAgainstItsPublishedHistory(t *testing.T) {
-	ask := func(t *testing.T, s *CoreServer, body string) verifyIdentityResponse {
-		t.Helper()
-		req := httptest.NewRequest(http.MethodPost, "/api/verify/identity-elsewhere",
-			strings.NewReader(body))
-		req.RemoteAddr = "127.0.0.1:1234"
-		req.Header.Set(LocalOwnerSecretHeader, testOwnerSecret)
-		rec := httptest.NewRecorder()
-		s.handleVerifyAnIdentityElsewhere(rec, req)
-		var out verifyIdentityResponse
-		json.NewDecoder(rec.Body).Decode(&out)
-		return out
-	}
-
 	t.Run("an address publishing nothing is not verified", func(t *testing.T) {
 		s := agentWithNoIdentity(t)
 		s.KeriDriver = keriengine.New()
 		s.engineSigns()
 		empty := httptest.NewServer(http.HandlerFunc(
-			func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`[]`)) }))
+			func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"kel":[]}`)) }))
 		defer empty.Close()
 
-		out := ask(t, s, `{"aid":"ESOMEBODY","oobi_url":"`+empty.URL+`"}`)
+		out := askWhoIsAt(t, s, empty.URL, "ESOMEBODY")
 		if out.Verified {
 			t.Fatal("an address that published no key history was accepted")
 		}
-		if out.Why == "" {
-			t.Error("no reason, which somebody cannot act on")
+		if !strings.Contains(out.Why, "published no key history") {
+			t.Errorf("the reason given is another one: %q", out.Why)
 		}
 	})
 
@@ -51,9 +37,9 @@ func TestAnIdentityElsewhereIsCheckedAgainstItsPublishedHistory(t *testing.T) {
 		s := agentWithNoIdentity(t)
 		s.KeriDriver = keriengine.New()
 		s.engineSigns()
-		out := ask(t, s, `{"aid":"ESOMEBODY","oobi_url":"http://127.0.0.1:9/nope"}`)
-		if out.Verified {
-			t.Fatal("an unreachable address was accepted")
+		out := askWhoIsAt(t, s, "http://127.0.0.1:9", "ESOMEBODY")
+		if out.Verified || !strings.Contains(out.Why, "could not read the key history") {
+			t.Fatalf("an unreachable address: %+v", out)
 		}
 	})
 
