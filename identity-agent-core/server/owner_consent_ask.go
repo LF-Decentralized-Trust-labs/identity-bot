@@ -419,9 +419,14 @@ const ownerConsentAnswerLost = "The answer from your organisation did not arrive
 // gate checks as it checks any owner request.
 func (s *CoreServer) declineOwnerConsent(base, id string, c ownerConsentChecked, seed []byte) error {
 	path := "/api/owner-consents/" + id + "/decline"
+	return postAsTheOwner(siteClient(15*time.Second, base+path), base, path, nil, c.owner.AID, c.ask.Agent, seed)
+}
+
+// postAsTheOwner posts body to path at base, signed with seed as the owner
+// identity owner and for the Identity Agent agent alone.
+func postAsTheOwner(client *http.Client, base, path string, body []byte, owner, agent string, seed []byte) error {
 	stamp := time.Now().UTC().Format(time.RFC3339)
-	var body []byte
-	sig, err := SignOwnerRequest(c.ask.Agent, http.MethodPost, path, stamp, body, seed)
+	sig, err := SignOwnerRequest(agent, http.MethodPost, path, stamp, body, seed)
 	if err != nil {
 		return err
 	}
@@ -431,17 +436,17 @@ func (s *CoreServer) declineOwnerConsent(base, id string, c ownerConsentChecked,
 	}
 	r.Header.Set(headerOwnerSig, sig)
 	r.Header.Set(headerOwnerTimestamp, stamp)
-	r.Header.Set(headerOwnerAID, c.owner.AID)
-	r.Header.Set(headerOwnerFor, c.ask.Agent)
+	r.Header.Set(headerOwnerAID, owner)
+	r.Header.Set(headerOwnerFor, agent)
 	r.Header.Set(headerBodyDigest, iacrypto.Blake3QB64Must(body))
-	resp, err := siteClient(15*time.Second, base+path).Do(r)
+	resp, err := client.Do(r)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fmt.Errorf("the organisation answered the decline with status %d", resp.StatusCode)
+		return fmt.Errorf("the organisation answered %s with status %d", path, resp.StatusCode)
 	}
 	return nil
 }

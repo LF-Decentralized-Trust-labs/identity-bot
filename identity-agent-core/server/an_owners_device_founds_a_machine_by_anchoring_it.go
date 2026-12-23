@@ -572,10 +572,12 @@ func (s *CoreServer) signedPrepareRequest(a *store.FoundingAttempt, params attem
 		OwnerAID: a.ClaimerAID, OwnerPublicKey: claimerKey, OwnerKEL: claimerKEL,
 		BackupSealPublicKeysB64: sealKeys, BackupSealOwnerBytesB64: sealOwnerBytes, OwnerAgentEndpoint: params.Endpoint,
 	}
-	if ks, err := s.keySetFor(a.OwnerAID); err == nil {
-		if did, err := ks.DID(); err == nil {
-			req.OwnerDID = did
-		}
+	ks, err := s.keySetFor(a.OwnerAID)
+	if err != nil {
+		return nil, fmt.Errorf("the machine would be founded unable to reach its owner privately: %w", err)
+	}
+	if req.OwnerDID, err = ks.DID(); err != nil {
+		return nil, fmt.Errorf("the machine would be founded unable to reach its owner privately: %w", err)
 	}
 	if a.OwnerAID != a.ClaimerAID {
 		ownerKey, ownerKEL, err := s.ownerIdentityProof(a.OwnerAID)

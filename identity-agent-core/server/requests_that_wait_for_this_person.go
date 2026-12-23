@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -168,8 +169,11 @@ type theOrganisation struct {
 // gets asks the organisation for path as its owner, sealed to its own keys
 // (POST /api/sealed). Its answer is sealed too, and is to this very question.
 func (o *theOrganisation) gets(path string) (*SealedResult, error) {
-	res, err := didcomm.SendSealed(o.ctx, o.client, o.owner, &o.keys, o.base,
-		didcomm.SealedRequest{Method: http.MethodGet, Path: path}, newMessageID())
+	return o.asks(didcomm.SealedRequest{Method: http.MethodGet, Path: path})
+}
+
+func (o *theOrganisation) asks(req didcomm.SealedRequest) (*SealedResult, error) {
+	res, err := didcomm.SendSealed(o.ctx, o.client, o.owner, &o.keys, o.base, req, newMessageID())
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errNotAnswered, err)
 	}
@@ -192,6 +196,18 @@ func (s *CoreServer) whatWaitsAt(a store.AdoptedAgent, at *waitingAt) waitingReq
 	var tokens []string
 	if err == nil {
 		tokens, err = o.tokensThatWait()
+		// It does not hold the messaging keys this device seals with, or holds
+		// others. Somebody on the way can say so too, and then only has these
+		// same keys given again.
+		var refused *didcomm.SealedRefusal
+		if errors.As(err, &refused) && refused.Status == http.StatusForbidden {
+			if err = s.givesItsMessagingKeysTo(o); err == nil {
+				tokens, err = o.tokensThatWait()
+			}
+			if err == nil {
+				s.givesItsAddressTo(o)
+			}
+		}
 	}
 	if err != nil {
 		log.Printf("[waiting-requests] what waits at %s is not known: %v", a.SignsAsAID, err)
@@ -262,13 +278,17 @@ func (s *CoreServer) theOrganisationAt(ctx context.Context, client *http.Client,
 	base := strings.TrimRight(a.URL, "/")
 	o := &theOrganisation{aid: a.SignsAsAID, base: base, ctx: ctx,
 		client: &http.Client{Transport: until{ctx, client.Transport}, CheckRedirect: client.CheckRedirect, Timeout: client.Timeout}}
-	// The keys the organisation was given at its founding, never new ones.
+	// The keys the organisation was given at its founding. Where this device
+	// has lost them it makes others, only for an owner it signs for, and gives
+	// them to the organisation when that does not know them.
 	held, err := s.hasKeySet(a.OwnerAID)
 	if err != nil {
 		return nil, err
 	}
 	if !held {
-		return nil, errors.New("this device holds no messaging keys for its owner " + a.OwnerAID)
+		if _, no := s.anOwnerIdentityThatSigns(a.OwnerAID, &a.SignsAsAID); no != nil {
+			return nil, errors.New(no.message)
+		}
 	}
 	if o.owner, err = s.keySetFor(a.OwnerAID); err != nil {
 		return nil, err
@@ -304,6 +324,64 @@ func (s *CoreServer) theOrganisationAt(ctx context.Context, client *http.Client,
 	}
 	o.keys, o.key = p.answer.DID, id.Key
 	return o, nil
+}
+
+// givesItsMessagingKeysTo has the organisation o record the messaging keys
+// this device seals with as its owner's: the request of ADR-094 Amendment 3,
+// signed as the owner identity, which its gate takes from its owner alone.
+func (s *CoreServer) givesItsMessagingKeysTo(o *theOrganisation) error {
+	id, no := s.anOwnerIdentityThatSigns(o.owner.AID, &o.aid)
+	if no != nil {
+		return errors.New(no.message)
+	}
+	if why := s.whyNotAnchored(id, o.aid); why != "" {
+		return errors.New(why)
+	}
+	did, err := o.owner.DID()
+	if err != nil {
+		return err
+	}
+	// Not its address: this is sent unsealed, to whoever turned it away.
+	body, err := json.Marshal(map[string]any{"did": did})
+	if err != nil {
+		return err
+	}
+	seed, err := s.ownerIdentitySigningSeed(id)
+	if err != nil {
+		return err
+	}
+	defer clear(seed)
+	return postAsTheOwner(o.client, o.base, "/api/didcomm/peers", body, id.AID, o.aid, seed)
+}
+
+// givesItsAddressTo tells the organisation o, sealed to its keys, where its
+// owner's device can be reached, once it has taken the device's messaging keys
+// again. The organisation keeps it only where it knows no address for its
+// owner, so one it does not take is only logged.
+func (s *CoreServer) givesItsAddressTo(o *theOrganisation) {
+	if s.EndpointService == nil {
+		return
+	}
+	at := s.EndpointService.CurrentURL()
+	if !strings.HasPrefix(at, "https://") {
+		return
+	}
+	did, err := o.owner.DID()
+	if err != nil {
+		return
+	}
+	body, err := json.Marshal(map[string]any{"did": did, "endpoint": at})
+	if err != nil {
+		return
+	}
+	res, err := o.asks(didcomm.SealedRequest{Method: http.MethodPost, Path: "/api/didcomm/peers",
+		BodyB64: base64.StdEncoding.EncodeToString(body)})
+	if err == nil && res.Status != http.StatusOK {
+		err = fmt.Errorf("answered %d", res.Status)
+	}
+	if err != nil {
+		log.Printf("[waiting-requests] %s was not told its owner's address: %v", o.aid, err)
+	}
 }
 
 // until is a transport whose requests end when ctx does.
