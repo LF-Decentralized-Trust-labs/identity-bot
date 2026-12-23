@@ -4,7 +4,9 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
+	"sync"
 
 	"identity-agent-core/drivers"
 	"identity-agent-core/iacrypto"
@@ -36,6 +38,10 @@ import (
 // names them and they did not agree.
 var errNeverAgreedToOwn = errors.New("This organisation names you as an owner, and nothing shows that you agreed to own it, so nothing was sent.")
 
+// errAgreementNotRead is what they are told where the witnesses of their own
+// key log, which may show that they did, cannot be read now.
+var errAgreementNotRead = errors.New("This organisation names you as an owner. Whether you agreed to own it could not be read from the witnesses of your own key log, so nothing was sent. Try again later.")
+
 // theOwnerIdentityThatAgreed is the owner identity this device holds, and has
 // not given up, that the verified log of the organisation aid names as an
 // owner now and that agreed to own it. records are the log's events as signed,
@@ -61,7 +67,7 @@ func (s *CoreServer) theOwnerIdentityThatAgreed(aid string, records, kel []map[s
 }
 
 // whichAgreed is the first of named that agreed to own the organisation aid,
-// or errNeverAgreedToOwn. What this device holds is read for all of them
+// or errNeverAgreedToOwn, or errAgreementNotRead. What this device holds is read for all of them
 // before any witness is asked.
 func (s *CoreServer) whichAgreed(named []store.MachineOwnerIdentity, aid string, records, kel []map[string]interface{}) (string, error) {
 	for _, id := range named {
@@ -71,16 +77,19 @@ func (s *CoreServer) whichAgreed(named []store.MachineOwnerIdentity, aid string,
 			return id.AID, nil
 		}
 	}
-	var unread error
-	for _, id := range named {
-		if anchored, err := s.itsWitnessedLogAnchors(id, aid); err != nil {
-			unread = err
-		} else if anchored {
-			return id.AID, nil
-		}
+	// Side by side, so a witness that does not answer is waited for once.
+	anchored, unread := make([]bool, len(named)), make([]error, len(named))
+	var reads sync.WaitGroup
+	for i, id := range named {
+		reads.Go(func() { anchored[i], unread[i] = s.itsWitnessedLogAnchors(id, aid) })
 	}
-	if unread != nil {
-		return "", unread
+	reads.Wait()
+	if i := slices.Index(anchored, true); i >= 0 {
+		return named[i].AID, nil
+	}
+	if err := errors.Join(unread...); err != nil {
+		log.Printf("[owners] whether an owner here agreed to own %s could not be read: %v", aid, err)
+		return "", errAgreementNotRead
 	}
 	return "", errNeverAgreedToOwn
 }
@@ -120,7 +129,7 @@ func (s *CoreServer) itsWitnessedLogAnchors(id store.MachineOwnerIdentity, aid s
 	kept := ownLogForVerification(events)
 	held, err := s.readTheWitnessedLog(id.AID, kept, witnessThresholdOfHeld(events), len(events))
 	if err != nil {
-		return false, fmt.Errorf("whether you agreed to own this organisation could not be read from the witnesses of your own key log, so nothing was sent; try again later: %w", err)
+		return false, fmt.Errorf("the witnesses of %s: %w", id.AID, err)
 	}
 	for _, rec := range slices.Concat(kept, held.beyond) {
 		b64, _ := rec["raw_bytes_b64"].(string)
