@@ -20,10 +20,12 @@ import (
 	keri "github.com/grapeid/keri-go"
 
 	"identity-agent-core/backup"
+	"identity-agent-core/drivers"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
 	"identity-agent-core/store"
 	"identity-agent-core/volume"
+	"identity-agent-core/witness"
 )
 
 // anOrganisationThatShowsCodes is a founded organisation served with its whole
@@ -678,6 +680,109 @@ func TestThePhoneGivesNothingToAnOrganisationItsOwnerNeverAgreedToOwn(t *testing
 		t.Fatal(err)
 	}
 	refused("an owner with no anchor")
+}
+
+// Nor does one that names a brought-in owner first with a key of the
+// attacker's own, which signs that rotation, and then with the owner's real
+// key, read from the real organisation's public log. Its witness holds it all.
+func TestThePhoneGivesNothingWhereAnotherKeySignedForItsOwner(t *testing.T) {
+	o := anOrganisationThatTakesBackupKeys(t)
+	pat := adoptingOwner(t)
+	patAID := o.bringInAPhone(t, pat)
+	kel, _, err := o.m.theKeyLogKeptHere(o.a.MachineAID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	named, err := drivers.OwnersWithKeys(kel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var patKey string
+	for _, n := range named {
+		if n.AID == patAID {
+			patKey = n.Key
+		}
+	}
+	priv := func(b byte) ed25519.PrivateKey { return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{b}, 32)) }
+	pub := func(b byte) string { return iacrypto.VerkeyQB64(priv(b).Public().(ed25519.PublicKey)) }
+	dig := func(b byte) string {
+		d, err := iacrypto.NextKeyDigest(pub(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	wit := witness.BootstrapPool()[0]
+	blank := strings.Repeat("#", 44)
+	finish := func(text string) (string, string) {
+		text = strings.Replace(text, "KERI10JSON000000_", fmt.Sprintf("KERI10JSON%06x_", len(text)), 1)
+		d := iacrypto.Blake3QB64Must([]byte(text))
+		return strings.ReplaceAll(text, blank, d), d
+	}
+	seal := `"a":[{"i":"` + patAID + `","s":"0","d":"` + patAID + `"}]}`
+	icp, aid := finish(`{"v":"KERI10JSON000000_","t":"icp","d":"` + blank + `","i":"` + blank + `","s":"0","kt":"1","k":["` + pub(101) + `","` + pub(102) +
+		`"],"nt":"1","n":["` + dig(103) + `","` + dig(104) + `"],"bt":"1","b":["` + wit.WitnessKey + `"],"c":[],` + seal)
+	rot := func(sn, prior, k0, k1, n0, n1 string) (string, string) {
+		return finish(`{"v":"KERI10JSON000000_","t":"rot","d":"` + blank + `","i":"` + aid + `","s":"` + sn + `","p":"` + prior + `","kt":"1","k":["` + k0 + `","` + k1 +
+			`"],"nt":"1","n":["` + n0 + `","` + n1 + `"],"bt":"1","br":[],"ba":[],` + seal)
+	}
+	r1, d1 := rot("1", aid, pub(103), pub(104), dig(105), dig(106))
+	r2, _ := rot("2", d1, pub(105), patKey, dig(107), dig(108))
+	rec := func(text, ilk string, sn int, signers ...byte) map[string]any {
+		var sigs []string
+		for i, b := range signers {
+			s, err := keri.EncodeIndexedSignature(ed25519.Sign(priv(b), []byte(text)), keri.SamePlace(i))
+			if err != nil {
+				t.Fatal(err)
+			}
+			sigs = append(sigs, s)
+		}
+		return map[string]any{"event_json": text, "raw_bytes_b64": base64.StdEncoding.EncodeToString([]byte(text)), "cesr_signature": sigs[0],
+			"cesr_signatures": sigs, "event_type": ilk, "sequence_number": sn}
+	}
+	log := []any{rec(icp, "icp", 0, 101), rec(r1, "rot", 1, 103, 104), rec(r2, "rot", 2, 105)}
+	for _, r := range log {
+		e := r.(map[string]any)
+		body, _ := json.Marshal(map[string]any{"aid": aid, "event_b64": e["raw_bytes_b64"], "cesr_signatures": e["cesr_signatures"]})
+		resp, err := http.Post(wit.URL+"/witness/event", "application/json", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("the witness did not take the invented log, so this shows nothing: %d", resp.StatusCode)
+		}
+	}
+	inForce := bytes.Repeat([]byte{105}, 32)
+	var ask []byte
+	var got aBackupKeyGiven
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/i/"):
+			_, _ = w.Write(ask)
+		case r.Method == http.MethodPost:
+			_ = json.NewDecoder(r.Body).Decode(&got)
+			text, _ := backupKeyReceiptText(aid, got.Statement)
+			s, _ := login.SignString(string(text), inForce)
+			_ = json.NewEncoder(w).Encode(aBackupKeyReceipt{Receipt: string(text), Signature: s})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"aid": aid, "public_key": pub(105), "kel": log})
+		}
+	}))
+	defer srv.Close()
+	oobi, now := srv.URL+"/public/oobi/"+aid, time.Now().UTC()
+	un, _ := json.Marshal(aBackupKeyAskPayload{V: "ASK1", T: ActionGiveBackupKey, Agent: aid, AgentOOBI: oobi, SignerOOBI: oobi, Nonce: "n",
+		Dt: now.Format(time.RFC3339), Expiry: now.Add(5 * time.Minute).Format(time.RFC3339), SessionToken: "tok"})
+	if ask, err = signAsk(un, inForce); err != nil {
+		t.Fatal(err)
+	}
+	code, out := thePhoneScans(t, pat, srv.URL+"/i/tok")
+	if code == http.StatusOK || !strings.Contains(out, errBackupKeyNeverAgreed.Error()) {
+		t.Errorf("%d %s", code, out)
+	}
+	if got.Statement != "" {
+		t.Errorf("the phone sent %s", got.Statement)
+	}
 }
 
 // The phone sends nothing for an Ask that is not the organisation's own: each

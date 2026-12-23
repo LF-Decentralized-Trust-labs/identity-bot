@@ -32,9 +32,11 @@ Agent signs it with its key in force and it ends ten minutes after it is made.
 - The event names, as an owner, an owner identity this device minted, has not
   given up, and knows no duplicity of.
 - That owner agreed to own it: the owner identity's own log anchors it, or, for
-  an owner brought in, a rotation in its log that names them carries a
-  signature by the owner key it lists for them. An owner's identifier and key
-  are public, so a log that only names them proves nothing.
+  an owner brought in, a rotation in its log that names them lists for them a
+  key this device made for that owner identity, and carries a signature by that
+  key. The device compares the key with those it makes itself. That the log
+  lists a key and carries its signature proves nothing alone: whoever writes a
+  log chooses the keys in it, and an owner's identifier and key are public.
 
 Otherwise it sends nothing.
 

@@ -203,7 +203,12 @@ func (s *CoreServer) whatThisOwnerGives(org *anOrganisationRead, ask string) (aB
 	if owner == "" || at < 0 {
 		return none, errBackupKeyNotOwner
 	}
-	if agreed, err := s.thisOwnerAgreed(org, owner); err != nil {
+	root, err := secureenclave.LoadRootSeed(s.DataDir)
+	if err != nil {
+		return none, fmt.Errorf("no root seed on this device: %w", err)
+	}
+	defer clear(root)
+	if agreed, err := s.thisOwnerAgreed(root, org, owner); err != nil {
 		return none, fmt.Errorf("Whether you own this organisation could not be read, so nothing was sent: %w", err)
 	} else if !agreed {
 		return none, errBackupKeyNeverAgreed
@@ -212,11 +217,6 @@ func (s *CoreServer) whatThisOwnerGives(org *anOrganisationRead, ask string) (aB
 	if err != nil || len(keys) != 1 {
 		return none, errors.New("This device could not make its key for this organisation's backups, so nothing was sent.")
 	}
-	root, err := secureenclave.LoadRootSeed(s.DataDir)
-	if err != nil {
-		return none, fmt.Errorf("no root seed on this device: %w", err)
-	}
-	defer clear(root)
 	signer, err := theOwnerKeyListed(root, owner, org.owners[at].Key, len(org.kel))
 	if err != nil {
 		return none, err
@@ -237,15 +237,26 @@ func (s *CoreServer) whatThisOwnerGives(org *anOrganisationRead, ask string) (aB
 // thisOwnerAgreed is whether owner, an owner identity of this device that org's
 // log names, agreed to own org. A founding owner's own log anchors org. Anybody
 // brought in signed, with the owner key it lists for them, the rotation that
-// names them, and org's log carries that signature. An owner identity whose own
-// log is duplicitous, or that is given up, signs nothing here.
-func (s *CoreServer) thisOwnerAgreed(org *anOrganisationRead, owner string) (bool, error) {
+// names them, and org's log carries that signature. That key must be one this
+// device makes for owner: whoever writes a log says which key it lists, and
+// could sign with one of their own. An owner identity whose own log is
+// duplicitous, or that is given up, signs nothing here.
+func (s *CoreServer) thisOwnerAgreed(root []byte, org *anOrganisationRead, owner string) (bool, error) {
 	id, known, err := s.DataStore.MachineOwnerIdentity(owner)
 	if err != nil || !known || id.GivenUpFor != "" || id.DuplicitousAt != nil {
 		return false, err
 	}
 	if id.AnchoredM != "" {
 		return id.AnchoredM == org.aid, nil
+	}
+	made := map[string]bool{}
+	for g := range uint32(len(org.kel) + ownerKeySearchPastTheLast) {
+		key, err := ownerKeyAt(root, owner, g)
+		if err != nil {
+			return false, err
+		}
+		made[iacrypto.VerkeyQB64(key.Public().(ed25519.PublicKey))] = true
+		zero(key)
 	}
 	for i, rec := range org.records {
 		if t, _ := org.kel[i]["t"].(string); t != "rot" && t != "drt" {
@@ -256,7 +267,7 @@ func (s *CoreServer) thisOwnerAgreed(org *anOrganisationRead, owner string) (boo
 			return false, err
 		}
 		for _, o := range owners {
-			if o.AID == owner && isSignedWith(rec, o.Key) {
+			if o.AID == owner && made[o.Key] && isSignedWith(rec, o.Key) {
 				return true, nil
 			}
 		}
