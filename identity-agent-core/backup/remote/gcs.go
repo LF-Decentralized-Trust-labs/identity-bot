@@ -1,7 +1,6 @@
 package remote
 
 import (
-	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha1"
@@ -39,12 +38,19 @@ func NewGCSBackend(dest DestinationConfig, creds CredentialSecrets) (Backend, er
 	}, nil
 }
 
-func (b *gcsBackend) Push(ctx context.Context, objectKey string, data []byte) error {
-	u := b.objectURL(objectKey)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u, bytes.NewReader(data))
+func (b *gcsBackend) Push(ctx context.Context, objectKey string, archive Archive) error {
+	body, err := archive.Open()
 	if err != nil {
 		return err
 	}
+	defer body.Close()
+	u := b.objectURL(objectKey)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u, body)
+	if err != nil {
+		return err
+	}
+	// Its length is said, so it is sent as one body of that length.
+	req.ContentLength = archive.Size()
 	req.Header.Set("Content-Type", "application/octet-stream")
 	b.sign(req)
 	resp, err := b.client.Do(req)

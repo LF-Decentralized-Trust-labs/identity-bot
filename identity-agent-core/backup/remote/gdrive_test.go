@@ -31,13 +31,13 @@ func TestDriveWritesAnArchiveAndReadsItBack(t *testing.T) {
 	d, b := newDrive(t)
 	ctx := context.Background()
 	archive := bytes.Repeat([]byte{0xA5, 0x01}, 3000)
-	if err := b.Push(ctx, "aid1/backup-full-1.iab", archive); err != nil {
+	if err := b.Push(ctx, "aid1/backup-full-1.iab", remote.InMemory(archive)); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Push(ctx, "aid1/backup-full-2.iab", []byte("newer")); err != nil {
+	if err := b.Push(ctx, "aid1/backup-full-2.iab", remote.InMemory([]byte("newer"))); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Push(ctx, "someone-else/backup-full-9.iab", []byte("not ours")); err != nil {
+	if err := b.Push(ctx, "someone-else/backup-full-9.iab", remote.InMemory([]byte("not ours"))); err != nil {
 		t.Fatal(err)
 	}
 	keys, err := b.List(ctx, "aid1")
@@ -60,13 +60,13 @@ func TestDriveWritesAnArchiveAndReadsItBack(t *testing.T) {
 func TestDriveRenewsAnAccessTokenThatHasExpired(t *testing.T) {
 	d, b := newDrive(t)
 	ctx := context.Background()
-	if err := b.Push(ctx, "a/backup-full-1.iab", []byte("one")); err != nil {
+	if err := b.Push(ctx, "a/backup-full-1.iab", remote.InMemory([]byte("one"))); err != nil {
 		t.Fatal(err)
 	}
 	// An hour passes: the access token the backend holds is dead, and Drive says
 	// so with a 401 in the middle of a run.
 	d.ExpireAccessTokens()
-	if err := b.Push(ctx, "a/backup-full-2.iab", []byte("two")); err != nil {
+	if err := b.Push(ctx, "a/backup-full-2.iab", remote.InMemory([]byte("two"))); err != nil {
 		t.Fatalf("an expired access token must be renewed, not fail the backup: %v", err)
 	}
 	if got, err := b.Pull(ctx, "a/backup-full-2.iab"); err != nil || string(got) != "two" {
@@ -80,7 +80,7 @@ func TestDriveRenewsAnAccessTokenThatHasExpired(t *testing.T) {
 func TestDriveSaysSignInAgainWhenTheGrantIsGone(t *testing.T) {
 	d, b := newDrive(t)
 	d.RevokeGrant()
-	err := b.Push(context.Background(), "a/backup-full-1.iab", []byte("x"))
+	err := b.Push(context.Background(), "a/backup-full-1.iab", remote.InMemory([]byte("x")))
 	if !errors.Is(err, remote.ErrSignInExpired) {
 		t.Fatalf("a revoked grant must be reported as a sign-in to redo, got %v", err)
 	}
@@ -92,7 +92,7 @@ func TestDriveSaysSignInAgainWhenTheGrantIsGone(t *testing.T) {
 func TestDriveSaysSoWhenTheAccountIsFull(t *testing.T) {
 	d, b := newDrive(t)
 	d.Full = true
-	err := b.Push(context.Background(), "a/backup-full-1.iab", []byte("x"))
+	err := b.Push(context.Background(), "a/backup-full-1.iab", remote.InMemory([]byte("x")))
 	if !errors.Is(err, remote.ErrDriveFull) {
 		t.Fatalf("a full drive must be reported as one, got %v", err)
 	}
@@ -105,7 +105,7 @@ func TestDriveRefusesAnArchiveChangedInTheDrive(t *testing.T) {
 	d, b := newDrive(t)
 	ctx := context.Background()
 	key := "a/backup-full-1.iab"
-	if err := b.Push(ctx, key, []byte("the archive")); err != nil {
+	if err := b.Push(ctx, key, remote.InMemory([]byte("the archive"))); err != nil {
 		t.Fatal(err)
 	}
 	d.Tamper(key, []byte("the archivE"))
@@ -130,7 +130,7 @@ func TestDriveOnlyEverAsksForTheAppFolder(t *testing.T) {
 	// upload whose parent is not appDataFolder. Passing is the proof.
 	_, b := newDrive(t)
 	ctx := context.Background()
-	if err := b.Push(ctx, "a/backup-full-1.iab", []byte("x")); err != nil {
+	if err := b.Push(ctx, "a/backup-full-1.iab", remote.InMemory([]byte("x"))); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := b.List(ctx, ""); err != nil {
@@ -142,7 +142,7 @@ func TestDriveNamesWithQuotesAreFoundExactly(t *testing.T) {
 	_, b := newDrive(t)
 	ctx := context.Background()
 	key := `a/it's \ here.iab`
-	if err := b.Push(ctx, key, []byte("x")); err != nil {
+	if err := b.Push(ctx, key, remote.InMemory([]byte("x"))); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := b.Pull(ctx, key); err != nil || string(got) != "x" {
@@ -164,7 +164,7 @@ func TestDriveStreamsAnArchiveAndStillChecksItsDigest(t *testing.T) {
 	ctx := context.Background()
 	key := "a/backup-full-1.iab"
 	archive := bytes.Repeat([]byte{7, 9}, 5000)
-	if err := b.Push(ctx, key, archive); err != nil {
+	if err := b.Push(ctx, key, remote.InMemory(archive)); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
@@ -187,7 +187,7 @@ func TestDriveStopsReadingAListingThatNeverEnds(t *testing.T) {
 	ctx := context.Background()
 	d.PageSize = 1
 	for i := 0; i < 60; i++ {
-		if err := b.Push(ctx, fmt.Sprintf("a/backup-full-%02d.iab", i), []byte("x")); err != nil {
+		if err := b.Push(ctx, fmt.Sprintf("a/backup-full-%02d.iab", i), remote.InMemory([]byte("x"))); err != nil {
 			t.Fatal(err)
 		}
 	}

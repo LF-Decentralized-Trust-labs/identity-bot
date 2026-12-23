@@ -107,22 +107,24 @@ func InUse(dir string) { inUse(dir) }
 // NoLongerInUse releases a working directory marked by InUse.
 func NoLongerInUse(dir string) { noLongerInUse(dir) }
 
+// A folder is known by its path in its shortest form, so one named through
+// "./data" and one through "data" are the same folder.
 func inUse(dir string) {
 	workingDirsMu.Lock()
-	workingDirs[dir] = true
+	workingDirs[filepath.Clean(dir)] = true
 	workingDirsMu.Unlock()
 }
 
 func noLongerInUse(dir string) {
 	workingDirsMu.Lock()
-	delete(workingDirs, dir)
+	delete(workingDirs, filepath.Clean(dir))
 	workingDirsMu.Unlock()
 }
 
 func isInUse(dir string) bool {
 	workingDirsMu.Lock()
 	defer workingDirsMu.Unlock()
-	return workingDirs[dir]
+	return workingDirs[filepath.Clean(dir)]
 }
 
 // SweepUpAbandoned removes working directories left by a run that did not
@@ -164,8 +166,11 @@ func sweepUpAbandoned(dir string, olderThan time.Duration) {
 	}
 	for _, e := range entries {
 		name := e.Name()
+		// A copy to carry's working folder is swept with them: what a process
+		// that was stopped left of one is a sealed body nobody will send.
 		if !e.IsDir() ||
-			(!strings.HasPrefix(name, snapshotPrefix) && !strings.HasPrefix(name, restoringPrefix)) {
+			(!strings.HasPrefix(name, snapshotPrefix) && !strings.HasPrefix(name, restoringPrefix) &&
+				!strings.HasPrefix(name, leavingPrefix)) {
 			continue
 		}
 		full := filepath.Join(dir, name)

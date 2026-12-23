@@ -215,7 +215,7 @@ func TestRestoreFromADriveHoldingTwoIdentitiesAsksWhich(t *testing.T) {
 	creds, _ := svc.CredentialStore.Load(dest.CredentialID)
 	be, _ := remoteBackendFactory(dest, creds)
 	for _, k := range []string{"Eone/backup-full-1.iab", "Etwo/backup-full-2.iab"} {
-		if err := be.Push(context.Background(), k, []byte(k)); err != nil {
+		if err := be.Push(context.Background(), k, remote.InMemory([]byte(k))); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -332,7 +332,7 @@ func TestARestoredMachineFilesItsNextBackupWithTheOldOnes(t *testing.T) {
 		t.Fatalf("test needs a machine with no identity yet, prefix %q", dest.CloudPrefix)
 	}
 	be, _ := remoteBackendFactory(dest, mustCreds(t, svc, dest))
-	if err := be.Push(context.Background(), "Eold/backup-full-20250101-000000.iab", []byte("old")); err != nil {
+	if err := be.Push(context.Background(), "Eold/backup-full-20250101-000000.iab", remote.InMemory([]byte("old"))); err != nil {
 		t.Fatal(err)
 	}
 	// The identity is restored here, then a backup runs.
@@ -358,7 +358,7 @@ func TestDriveListingFollowsEveryPage(t *testing.T) {
 	svc, dest := aServiceSignedInTo(t, d)
 	be, _ := remoteBackendFactory(dest, mustCreds(t, svc, dest))
 	for i := 1; i <= 5; i++ {
-		if err := be.Push(context.Background(), fmt.Sprintf("Ea/backup-full-%d.iab", i), []byte{byte(i)}); err != nil {
+		if err := be.Push(context.Background(), fmt.Sprintf("Ea/backup-full-%d.iab", i), remote.InMemory([]byte{byte(i)})); err != nil {
 			t.Fatal(err)
 		}
 	}

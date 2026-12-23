@@ -242,23 +242,6 @@ func (s *Service) filesOnlyABackupBringsBack() (digest []byte, any bool, err err
 	return h.Sum(nil), any, nil
 }
 
-// writeAnArchiveWhole writes an archive at path so that the file there is
-// either the one that was there or the whole new one, never part of one: it
-// is written under another name and renamed. A name that ends otherwise than
-// an archive's is not read as one, and is not carried in a backup.
-func writeAnArchiveWhole(path string, archive []byte) error {
-	tmp := path + archiveBeingWritten
-	if err := writeAndSync(tmp, archive); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return nil
-}
-
 // writeAndSync writes a file and has the operating system put it on the
 // disk before it returns, so that a file renamed into place afterwards is
 // not one a loss of power leaves empty.
@@ -450,10 +433,10 @@ func (s *Service) WriteACopyOnThisDevice(mnemonic, seedB64, passphrase, name str
 	}
 	copyOnThisDevice.Lock()
 	defer copyOnThisDevice.Unlock()
-	return s.writeACopyOnThisDevice(mnemonic, seedB64, passphrase, name, tiers)
+	return s.writeACopyOnThisDevice(mnemonic, seedB64, passphrase, name, tiers, APersonAsked)
 }
 
-func (s *Service) writeACopyOnThisDevice(mnemonic, seedB64, passphrase, name string, tiers []string) (*ExportResult, error) {
+func (s *Service) writeACopyOnThisDevice(mnemonic, seedB64, passphrase, name string, tiers []string, asked WhoAsked) (*ExportResult, error) {
 	dir := filepath.Join(s.DataDir, "exports")
 	// An archive left half written by a device that stopped is no archive.
 	if stale, err := filepath.Glob(filepath.Join(dir, "*"+archiveBeingWritten)); err == nil {
@@ -469,7 +452,7 @@ func (s *Service) writeACopyOnThisDevice(mnemonic, seedB64, passphrase, name str
 		marker, _, markerErr = s.WhatACopyMustHold()
 		ForgetWhatAnExportHolds(dir, name)
 	}
-	result, err := s.ExportWithSeed(mnemonic, seedB64, passphrase, filepath.Join(dir, name), tiers)
+	result, err := s.exportAskedBy(mnemonic, seedB64, passphrase, filepath.Join(dir, name), tiers, ReasonAskedFor, asked)
 	if err != nil {
 		return nil, err
 	}
@@ -519,7 +502,7 @@ func (s *Service) WriteACopyIfTheOneHereIsBehind(name string, seed func() (strin
 			return false, err
 		}
 	}
-	if _, err := s.writeACopyOnThisDevice("", seedB64, "", name, nil); err != nil {
+	if _, err := s.writeACopyOnThisDevice("", seedB64, "", name, nil, NobodyAsked); err != nil {
 		return false, err
 	}
 	return true, nil

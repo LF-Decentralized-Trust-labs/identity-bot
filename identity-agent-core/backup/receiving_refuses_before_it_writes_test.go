@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"identity-agent-core/atomicfile"
+	"identity-agent-core/backup/remote"
 )
 
 // ReceiveArchive is reached by a PUBLIC route. These drive it the way a caller
@@ -180,7 +181,7 @@ func TestAnArchiveMustSayWhoseItIs(t *testing.T) {
 	// succeeded exactly like a push with one, so a round trip with a single
 	// identity proved nothing about the case with two.
 	p := NewPairedPusher()
-	err := p.Push("http://127.0.0.1:1", "", []byte("sealed"))
+	err := p.Push("http://127.0.0.1:1", "", remote.InMemory([]byte("sealed")))
 	if err == nil {
 		t.Fatal("pushed an archive that does not say whose it is")
 	}

@@ -178,7 +178,7 @@ func DecideSnapshotType(ds DeltaState, reason string, forceFull bool) (string, b
 	}
 
 	switch reason {
-	case "daily_timer", string(EventKeyRotation), string(EventCredential),
+	case ReasonDailyTimer, string(EventKeyRotation), string(EventCredential),
 		string(EventContactVerified), string(EventProfileChange), string(EventManual), "":
 		if ds.LastFullAt == "" {
 			return SnapshotFull, false
@@ -237,10 +237,26 @@ func UpdateDeltaStateAfterBackup(ds *DeltaState, full *PayloadBundle, snapshotTy
 	if ds.SectionDigests == nil {
 		ds.SectionDigests = map[string]string{}
 	}
+	recorded := map[string]string{}
 	if full != nil {
 		for _, sec := range full.Ordered {
-			ds.SectionDigests[sec.Name] = DigestSectionMust(sec.Data)
+			recorded[sec.Name] = DigestSectionMust(sec.Data)
 		}
+	}
+	return advanceDeltaState(ds, recorded, snapshotType, compaction)
+}
+
+// advanceDeltaState advances the chain from each section's digest, for an
+// archive whose sections were never held whole.
+func advanceDeltaState(ds *DeltaState, recorded map[string]string, snapshotType string, compaction bool) error {
+	if ds == nil {
+		return fmt.Errorf("nil delta state")
+	}
+	if ds.SectionDigests == nil {
+		ds.SectionDigests = map[string]string{}
+	}
+	for name, dig := range recorded {
+		ds.SectionDigests[name] = dig
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	if snapshotType == SnapshotFull {

@@ -109,7 +109,7 @@ func TestABackupAskedForBetweenScheduledRunsChangesNothingADestinationSees(t *te
 	if next.SnapshotType != SnapshotDelta || ds.DeltaChainLen != 1 || ds.VerifyChain() != nil {
 		t.Fatalf("the next scheduled run is %s with chain length %d", next.SnapshotType, ds.DeltaChainLen)
 	}
-	opened, _, err := OpenArchive(next.Bytes, OpenRequest{Mnemonic: testMnemonic})
+	opened, _, err := OpenArchive(theArchiveSentTo(t, dest, next), OpenRequest{Mnemonic: testMnemonic})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestAFailedBackupAskedForIsNotABackupRunThatFailed(t *testing.T) {
 	if _, err := svc.ExportWithSeed("", "", "", "", nil); err == nil {
 		t.Fatal("an archive nobody could open was made")
 	}
-	if _, err := svc.ExportForTheOwnersDevice(); err == nil {
+	if _, err := svc.ExportForTheOwnersDevice(NobodyAsked); err == nil {
 		t.Fatal("an owner's copy was made with no owner to seal to")
 	}
 	hist, _ := svc.ConfigStore.LoadHistory()
@@ -141,9 +141,9 @@ func TestAFailedBackupAskedForIsNotABackupRunThatFailed(t *testing.T) {
 	}
 }
 
-// The export route keeps the newest three archives it wrote, and never removes
+// The export route keeps the newest two archives it wrote, and never removes
 // anything else in the folder.
-func TestTheExportFolderKeepsTheNewestThreeItWrote(t *testing.T) {
+func TestTheExportFolderKeepsTheNewestTwoItWrote(t *testing.T) {
 	dir := t.TempDir()
 	for _, other := range []string{"put-here-by-hand.iab", "notes.txt"} {
 		if err := os.WriteFile(filepath.Join(dir, other), []byte("x"), 0o600); err != nil {
@@ -165,7 +165,7 @@ func TestTheExportFolderKeepsTheNewestThreeItWrote(t *testing.T) {
 			left = append(left, e.Name())
 		}
 	}
-	want := []string{"b.iab", "d.iab", "e.iab", "notes.txt", "put-here-by-hand.iab"}
+	want := []string{"d.iab", "e.iab", "notes.txt", "put-here-by-hand.iab"}
 	if strings.Join(left, ",") != strings.Join(want, ",") {
 		t.Fatalf("left %v, want %v", left, want)
 	}

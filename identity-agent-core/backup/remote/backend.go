@@ -10,7 +10,10 @@ import (
 
 // Backend pushes and pulls client-side encrypted .iab archives.
 type Backend interface {
-	Push(ctx context.Context, objectKey string, data []byte) error
+	// Push stores an archive under objectKey. It is given something to read
+	// and how long that is, never the archive held whole
+	// (an_archive_is_sent_as_it_is_read.go).
+	Push(ctx context.Context, objectKey string, archive Archive) error
 	Pull(ctx context.Context, objectKey string) ([]byte, error)
 	List(ctx context.Context, prefix string) ([]string, error)
 }

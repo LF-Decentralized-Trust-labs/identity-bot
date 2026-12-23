@@ -1673,3 +1673,152 @@ copy turns a day old.
 An organisation is restored by any owner who has the archive and their words, with the approvals
 its threshold asks for (Amendment 12). Bringing an owner in, or removing one, costs one complete
 archive to each destination, and so does the update to this amendment.
+
+## Amendment 16, 2026-12-22: archives are made through a file, a backup is owed by the age of the last one, and one that did not finish waits
+
+### Context
+
+The copy an owner's own device carries home (Amendment 8) and the archives sent to destinations
+are as large as what the Identity Agent holds. This amendment has each made through a file, a
+section at a time, so that making one takes a small and fixed amount of memory whatever its
+size; says when a backup to the destinations is owed, from what is recorded on the disk; and
+says what happens to a backup that began and did not finish.
+
+### Decision
+
+**1. A copy for an owner's device is made through one file and sent from it.** Its sealed body is
+written, a section at a time, to a file in a working folder of its own in the data directory; its
+header, which is signed over the body's digest, is made after and held in memory. Header and file
+are checked together a piece at a time, as every archive is before it counts (Amendments 9 and
+14): the digest, opened with its own key and compared with what was written, complete, only owners
+can open it, the identity's signature. Then the file is read once more for the length and digest
+of the whole, which are sent before its bytes, with a last comparison against the digest the
+checks saw. The header is sent, then the file, and the file is removed however the request ends.
+What an earlier run left unfinished is removed at the next start. The working folder is never inside an
+archive.
+
+The archive is the one there was: the same bytes in the same order, opened by the same restore.
+
+It is made holding the lock the copy kept on the device is made under, so the two never use the
+volume's free room at once, and the lock is let go before anything is sent.
+
+**2. A copy sealed to the owners before is not sent.** Whom the archive is sealed to is compared
+with the owners recorded when the making began and again once the file is checked. Changed, the
+file is dropped and the copy made once more; changed again, nothing is sent and the caller is told
+by a code (`the_owners_changed`).
+
+**3. Room is asked for before anything is written.** A copy for an owner's device needs one file:
+four thirds of the data, a fiftieth more, and the snapshot of the largest database. The copy kept
+on the device needs two, since it joins header and body in a second file. Beyond that, 64 MiB are
+left for everything else the Identity Agent writes. Without the room nothing is made and nothing
+is removed, and the refusal (`no_room_for_a_copy`, 409) says how many bytes are needed and how
+many are free. A volume that fills part way is answered the same, and what was written is
+removed. The copies already kept are never removed to make room.
+
+**4. The device keeps the newest two copies of its own,** where Amendment 13 kept three. The
+oldest is removed only once the new one is whole, checked and in place. Where there is no room to
+make another, the one there is stays, and status says so (`copy_on_device_has_no_room`, with the
+bytes needed and free) until a copy is made. A device that holds more than two, from when more
+were kept, is brought to the newest two before room is asked for.
+
+**5. A backup to the destinations is owed by the age of what they hold.** It is asked at a start
+and every hour after. A destination that is turned on is owed an archive when it has never been
+sent one, or when its last success is 24 hours old. With the daily backup turned off none is owed
+by age. A paired machine becomes a destination when it is asked what is owed. A date that far ahead, written under a clock since put back, is old too. A
+destination that is failing is tried again by the time of its last try: after an hour, then two,
+doubling to a day. The count of 24 hours from the start of the process is gone.
+
+**6. That a backup began is written to the disk before anything of it is, and that it ended when
+it has,** well or badly, in `backup_under_way.json` in the data directory. The file describes this
+machine and is in no archive. A start that finds one begun and never ended knows it did not
+finish. That kind of backup (the copy kept on the device, the copy for an
+owner's device, the backup to the destinations) is then not begun before a time: ten minutes
+after the start that found it, twenty after the next time running, doubling to a day. Each kind
+waits by itself. Until then whatever asks by itself is refused with the time
+(`a_backup_did_not_finish`, 409), and a person who asks is given one try in each wait. One that
+finishes clears it. A next try dated further ahead than a day is not waited for. One that ends in
+a panic leaves the record as begun and removes its file. Where the record cannot be written, a
+backup nobody asked for is not begun.
+
+A caller says that a person asked in the body of the request, `{"asked":"by-a-person"}`, which is
+what a controller signs.
+
+**7. Status says what happened to the copy for an owner's device** (`owners_copy`): when one was
+last handed over whole, and when and why the last one failed, with its code. Handed over is not
+kept: only the device that took it knows it saved the file. And it lists each kind of backup that
+did not finish, with the times running and the next try (`did_not_finish`).
+
+**8. The answer is not cut off while its caller reads.** The time the server allows a whole answer
+is too short for an archive of this size on a slow line. This answer has 30 minutes to be made,
+and from its first byte each piece sent puts the limit two minutes further off, up to a limit on
+the whole of ten minutes and the time its size takes at 32 KiB a second. A caller that stops
+reading, or reads slower than that, is given up on and the file removed. The route that writes a
+copy on the device answers no room and not tried again yet with the same codes, 409.
+
+**9. An archive for the destinations is made through a file and sent from it,** as decision 1
+makes the copy for an owner's device: the body in one file, the header in memory, every check on
+the two together, and the file removed when the run ends. A complete archive is one pass over
+what the device holds. One that holds only what changed is two: the first reads every section for
+its digest and holds none, and what differs from the digest recorded is picked; the second writes
+the sections picked. What is recorded afterwards is the digest of each section as it was written.
+A section that changed between the passes and was not picked keeps the digest it had, so it
+differs at the next run and is sent then. The state of the chain, which the header names, is
+worked out once the body is written and before the header is made.
+
+Each destination is given the archive to read, and its length. A folder is written a piece at a
+time under a name no archive has, and renamed once whole. A paired machine is sent the request it
+was always sent, byte for byte, its base64 written as the file is read and its length said first.
+That request has no limit on the whole; it is given up when nothing of it has moved for two
+minutes. Each store a person keeps (S3, Google Drive, Google Cloud Storage, Azure, WebDAV, SFTP,
+SMB) reads the archive as it sends it; the two that sign or record a digest of the body read it
+once more for that.
+
+Room is asked for as in decision 3, for one file, and for an archive of what changed once what
+changed is known. Without it no archive is made, and each destination's own record says why it
+was not sent one.
+
+Only an archive asked for as bytes, by a caller in the same process, is still held whole.
+
+The tests: `TestACopyToCarryOfALargeDataDirectoryIsNeverHeldInMemory` makes a copy of 48 MiB
+sealed to three owners and counts what was allocated: under a tenth of the data. `TestACopyToCarryOpensAsAnyArchive` opens it as a restore does and compares every file
+and every database row. `TestACopyToCarryIsSealedToTheOwnersThereAreWhenItLeaves` changes the
+owners while it is made. `TestACopyToCarryChangedInItsFileIsNotHandedOver` alters one byte of the
+file before each set of checks. `TestACopyToCarryWithNoRoomIsRefusedAndRemovesNothing` fills the
+volume before and part way. `TestAnOwnersCopyIsNotCutOffWhileItsCallerKeepsReading` reads an
+answer for longer than the server allows one.
+`TestAMachineThatRestartsOftenStillBacksUpDaily` starts a machine whose last archive is 25 hours
+old. `TestABackupThatDidNotFinishIsNotBegunAgainAtOnce` leaves the record of one begun and never
+ended. `TestAThirdCopyRemovesTheOldestOnlyAfterItPassesItsChecks` and
+`TestWithNoRoomForASecondCopyTheOneKeptStaysAndStatusSaysSo` are decision 4.
+`TestAChangeOfOwnersSendsACompleteArchiveThatIsNeverHeldInMemory` changes the owners of a machine
+with 48 MiB, a folder and a paired machine to send to, and counts what was allocated: under a
+tenth of the data. `TestASectionChangedBetweenTheTwoPassesIsSentByTheNextRun`
+changes two files between the passes. `TestAPairedMachineIsSentTheRequestItWasAlwaysSent` compares
+the request byte for byte, and `TestAPushThatStandsStillIsGivenUp` sends to a machine that says
+nothing and to one that is slow.
+
+### Limits
+
+| Limit | Kind | Does it stop this change doing its job? | Fix | Task |
+|---|---|---|---|---|
+| A machine that holds archives for another reads each one whole into memory as it arrives. | Not built yet | Partly: sending takes little memory, and receiving takes more than the archive. | Receive it into a file, a piece at a time. | tracked |
+| The complete archive made straight after a restore goes live is held whole in memory. | Not built yet | Partly, for that one archive. | Make it through a file as the others are. | tracked |
+| The stores a person keeps, other than Google Drive, give a whole request 120 seconds, so an archive too large to send in that time on the line there is fails each time. | Not built yet | Partly, for a large archive on a slow line: it is recorded as that destination's error. | Give it up when it stands still, as a paired machine's is. | tracked |
+| Sending to a store a person keeps as the archive is read has been run against none of the real stores: S3, Google Cloud Storage, Azure, WebDAV and Google Drive against stand-ins, SFTP and SMB not at all. | Not tested | Not known until they are. | Run each against a store. | tracked |
+| An archive of what changed reads everything the device holds once to find what changed, and takes a snapshot of each database twice. | Accepted by design | No: it takes longer, and holds nothing. | None needed. | none needed |
+| A restore reads the whole archive into memory, where making it does not. | Not built yet | Partly: restoring a copy takes more memory than making it. | Open the archive into a file and apply it a section at a time. | tracked |
+| A volume without the room makes no copy. | Accepted by design | Partly: it is said plainly, and there is still no new copy. | More room on the volume; decision 4 lowers what is needed. | tracked |
+| The room asked for is worked out from the sizes of the files as they are read, so data that grows while the copy is made can still fill the volume part way. | Accepted by design | No: it is answered as no room and what was written is removed. | None needed. | none needed |
+| An Identity Agent that is updated, restarted or loses power during a backup finds it unfinished at its next start, and waits ten minutes before that kind is begun again. | Accepted by design | No: the wait is short the first time, and a person has one try. | None needed. | none needed |
+| Nothing is sent to the owner's device until the copy is made and checked, so the caller waits with nothing arriving, and something between the two that gives up on a silent request ends it. | Accepted by design | Partly, on a line that gives up sooner than the copy takes to make: about 3 seconds for 290 MiB here. | Hand the copy over in a second request, once it is made. | tracked |
+| A copy that stops part way is begun again from nothing. | Accepted by design | No. | Resume it from where it stopped. | none needed |
+| Owners are told only by a front end that asks for status. | Not built yet | Partly: an owner who opens nothing sees nothing. | Tell each owner's own device. | tracked |
+| On Windows the tests of this amendment have not been run. | Not tested | Not known until they are. | Run them there. | tracked |
+
+### Consequences
+
+An Identity Agent makes the copy its owners carry home in a small and fixed amount of memory
+whatever it holds, with room on its volume for one more archive, and the archives it sends its destinations
+the same way. A front end that asked without a body is
+answered as before, and gets two new refusals to show. A machine that restarts often still backs
+up daily. A backup that did not finish is tried again after a growing wait, and status says so.

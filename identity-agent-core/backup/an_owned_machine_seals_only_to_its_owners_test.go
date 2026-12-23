@@ -54,7 +54,7 @@ func anOwnedService(t *testing.T) (*Service, string) {
 // Handed the machine's own seed, an owned machine still seals what goes to a
 // destination to its owners only, and the next run is a delta like any other.
 func TestAnOwnedMachineDoesNotPutItsOwnSeedInAnArchive(t *testing.T) {
-	svc, _ := anOwnedService(t)
+	svc, dest := anOwnedService(t)
 	machineSeed := bytes.Repeat([]byte{5}, 64)
 	tiers := []string{TierCritical, TierImportant}
 
@@ -65,10 +65,11 @@ func TestAnOwnedMachineDoesNotPutItsOwnSeedInAnArchive(t *testing.T) {
 	if !OnlyOwnersCanOpen(first.Manifest) {
 		t.Fatalf("an owned machine's archive has another way in: %+v", first.Manifest.KeySlots)
 	}
-	if _, _, err := OpenArchive(first.Bytes, OpenRequest{BIP39Seed: machineSeed}); err == nil {
+	sent := theArchiveSentTo(t, dest, first)
+	if _, _, err := OpenArchive(sent, OpenRequest{BIP39Seed: machineSeed}); err == nil {
 		t.Fatal("the machine's own seed opens its archive")
 	}
-	if _, _, err := OpenArchive(first.Bytes, OpenRequest{Mnemonic: testMnemonic}); err != nil {
+	if _, _, err := OpenArchive(sent, OpenRequest{Mnemonic: testMnemonic}); err != nil {
 		t.Fatalf("the owner's phrase does not open it: %v", err)
 	}
 
@@ -113,16 +114,16 @@ func TestAnOwnedMachineSendsNothingAnotherKeyOpens(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := mayLeaveAnOwnedMachine(true, withSeed.Bytes, signer); !errors.Is(err, ErrOpenableWithoutTheOwner) {
+	if err := mayLeaveAnOwnedMachine(true, &archiveInMemory{raw: withSeed.Bytes}, signer); !errors.Is(err, ErrOpenableWithoutTheOwner) {
 		t.Fatalf("an archive the machine's seed opens may leave an owned machine: %v", err)
 	}
-	if err := mayLeaveAnOwnedMachine(true, sealed.Bytes, signer); err != nil {
+	if err := mayLeaveAnOwnedMachine(true, &archiveInMemory{raw: sealed.Bytes}, signer); err != nil {
 		t.Fatalf("an archive sealed to the owner may not leave: %v", err)
 	}
-	if err := mayLeaveAnOwnedMachine(true, notSigned.Bytes, signer); !errors.Is(err, ErrArchiveNotSigned) {
+	if err := mayLeaveAnOwnedMachine(true, &archiveInMemory{raw: notSigned.Bytes}, signer); !errors.Is(err, ErrArchiveNotSigned) {
 		t.Fatalf("an archive its identity did not sign may leave an owned machine: %v", err)
 	}
-	if err := mayLeaveAnOwnedMachine(false, withSeed.Bytes, signer); err != nil {
+	if err := mayLeaveAnOwnedMachine(false, &archiveInMemory{raw: withSeed.Bytes}, signer); err != nil {
 		t.Fatalf("a machine with no owners was held to them: %v", err)
 	}
 }

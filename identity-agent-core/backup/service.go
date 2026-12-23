@@ -24,7 +24,7 @@ import (
 )
 
 type remoteBackend interface {
-	Push(ctx context.Context, objectKey string, data []byte) error
+	Push(ctx context.Context, objectKey string, archive remote.Archive) error
 	Pull(ctx context.Context, objectKey string) ([]byte, error)
 	List(ctx context.Context, prefix string) ([]string, error)
 }
@@ -68,6 +68,9 @@ type Service struct {
 	Pusher          *PairedPusher
 	Scheduler       *Scheduler
 	failures        int
+	// underWay is the record of the backups begun and not ended
+	// (a_backup_that_did_not_finish_waits.go).
+	underWay underWay
 
 	// HasAnOwner reports whether an owner is sealed into this Identity Agent.
 	// Nil is read as no owner. See ErrOwnerGaveNoSealKey.
@@ -134,6 +137,10 @@ func (s *Service) Export(mnemonic, passphrase, destPath string, tiers []string) 
 	return s.ExportWithReason(mnemonic, passphrase, destPath, tiers, "")
 }
 
+// Each of the three below is a backup a person asked for (APersonAsked): a
+// timer, a change, or a front end by itself goes through the scheduler,
+// WriteACopyIfTheOneHereIsBehind or ExportForTheOwnersDevice.
+
 // ExportWithSeed is Export for a caller that already holds the seed in bytes.
 //
 // The distinction matters at the edge rather than here: a root device reads its
@@ -145,12 +152,12 @@ func (s *Service) Export(mnemonic, passphrase, destPath string, tiers []string) 
 // only, goes to no destination and leaves the schedule's chain and status
 // alone (ReasonAskedFor).
 func (s *Service) ExportWithSeed(mnemonic, seedB64, passphrase, destPath string, tiers []string) (*ExportResult, error) {
-	return s.exportWithReason(mnemonic, seedB64, passphrase, destPath, tiers, ReasonAskedFor)
+	return s.exportAskedBy(mnemonic, seedB64, passphrase, destPath, tiers, ReasonAskedFor, APersonAsked)
 }
 
 // ExportWithReason creates a full or delta archive based on schedule and delta chain health.
 func (s *Service) ExportWithReason(mnemonic, passphrase, destPath string, tiers []string, reason string) (*ExportResult, error) {
-	return s.exportWithReason(mnemonic, "", passphrase, destPath, tiers, reason)
+	return s.exportAskedBy(mnemonic, "", passphrase, destPath, tiers, reason, APersonAsked)
 }
 
 // ErrBeingFounded is a backup or export asked of an Identity Agent that is
@@ -184,7 +191,12 @@ func (s *Service) BeingFounded() bool {
 	return err != nil || id == nil
 }
 
+// exportWithReason is a backup nobody asked for: the schedule's.
 func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath string, tiers []string, reason string) (*ExportResult, error) {
+	return s.exportAskedBy(mnemonic, seedB64, passphrase, destPath, tiers, reason, NobodyAsked)
+}
+
+func (s *Service) exportAskedBy(mnemonic, seedB64, passphrase, destPath string, tiers []string, reason string, asked WhoAsked) (result *ExportResult, err error) {
 	FoundingGate.RLock()
 	defer FoundingGate.RUnlock()
 	if s.BeingFounded() {
@@ -342,13 +354,93 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 
 	// An archive written to this device and going nowhere else is written a
 	// section at a time, and never held whole in memory
-	// (a_copy_is_written_a_section_at_a_time.go). One for a destination is
-	// still collected whole: a delta keeps only what changed, which is known
-	// only once everything has been read.
+	// (a_copy_is_written_a_section_at_a_time.go), and so is one made to be
+	// carried away, whose body is kept in a file apart from its header
+	// (a_copy_to_carry_leaves_through_a_file.go), and so is one for a
+	// destination (an_archive_for_a_destination_leaves_through_a_file.go).
+	// Only an archive asked for as bytes is collected and held whole.
 	onDisk := standalone && destPath != ""
+	apart := reason == ReasonToCarry || !standalone
+
+	// Each of those needs room on the volume, asked for before anything is
+	// written (a_copy_needs_room_before_it_is_begun.go). One that holds only
+	// what changed is asked about again once what changed is known.
+	files := 0
+	switch {
+	case apart:
+		files = 1
+	case onDisk:
+		files = 2
+	}
+	// Where it is an archive for the destinations that has no room, each of
+	// them is owed it and was not sent it, and that is recorded as its error.
+	toldTheDestinations := false
+	noRoomForTheDestinations := func(rerr error) {
+		var none *ErrNoRoomForACopy
+		if standalone || toldTheDestinations || !errors.As(rerr, &none) {
+			return
+		}
+		toldTheDestinations = true
+		s.noteThatNoDestinationWasSent(rerr)
+	}
+	noRoom := func(rerr error) (*ExportResult, error) {
+		log.Printf("[backup] no copy is made: %v", rerr)
+		s.noteWhetherTheCopyHereHadRoom(reason, rerr)
+		noRoomForTheDestinations(rerr)
+		recordFailure(opts.Tiers, rerr, time.Since(start))
+		return nil, rerr
+	}
+	if files > 0 {
+		// No more copies of the device's own than are kept, before room is
+		// asked for: a device that holds more, from when more were kept,
+		// would be refused for the room they take, and it is the making of
+		// a new one that removes them.
+		if terr := KeepNoMoreExportsThanAreKept(filepath.Join(s.DataDir, "exports")); terr != nil {
+			log.Printf("[backup] could not remove older exported archives: %v", terr)
+		}
+		rerr := s.thereIsRoomForACopy(files)
+		if snapshotType == SnapshotDelta {
+			rerr = s.thereIsRoomToReadWhatChanged()
+		}
+		if rerr != nil {
+			return noRoom(rerr)
+		}
+	}
+
+	// From here a backup is being made. That it began is on the disk before
+	// anything of it is, and that it ended when it has, so a start that finds
+	// one begun and never ended knows it did not finish
+	// (a_backup_that_did_not_finish_waits.go).
+	itEnded, berr := s.begins(kindOf(reason), asked)
+	if berr != nil {
+		log.Printf("[backup] not begun: %v", berr)
+		return nil, berr
+	}
+	hasEnded := false
+	ended := func(err error) {
+		if !hasEnded {
+			hasEnded = true
+			itEnded(err)
+		}
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			// It did not return: that it began stays on the disk, as when
+			// the process ends, and whoever called is given the panic.
+			ended(itDidNotReturn)
+			panic(p)
+		}
+		if files > 0 {
+			err = s.ranOutOfRoom(err, files)
+			s.noteWhetherTheCopyHereHadRoom(reason, err)
+			noRoomForTheDestinations(err)
+		}
+		ended(err)
+	}()
+
 	var fullBundle *PayloadBundle
 	var pointers []ExternalDataPointer
-	if !onDisk {
+	if !onDisk && !apart {
 		fullBundle, pointers, err = collector.Collect(opts)
 		if err != nil {
 			recordFailure(opts.Tiers, err, time.Since(start))
@@ -356,19 +448,29 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		}
 	}
 
-	archiveBundle := fullBundle
-	if snapshotType == SnapshotDelta {
-		archiveBundle = FilterDeltaBundle(fullBundle, &deltaState, opts.Tiers)
-		if len(archiveBundle.Ordered) == 0 {
-			log.Printf("[backup] no delta changes for %s — skipping export", reason)
-			return &ExportResult{
-				Bytes:        nil,
-				Size:         0,
-				Tiers:        opts.Tiers,
-				SnapshotType: SnapshotDelta,
-			}, nil
+	// What only changed is found by a pass of its own, which reads every
+	// section for its digest and holds none.
+	var first *digestsOfEverySection
+	var picked map[string]bool
+	if apart && snapshotType == SnapshotDelta {
+		first = &digestsOfEverySection{}
+		if _, err = collector.collectInto(opts, first); err != nil {
+			recordFailure(opts.Tiers, err, time.Since(start))
+			return nil, err
+		}
+		var changed int64
+		picked, changed = first.whatADeltaCarries(&deltaState, opts.Tiers)
+		if rerr := s.thereIsRoomFor(changed, files); rerr != nil {
+			return noRoom(rerr)
+		}
+		if betweenTheTwoPasses != nil {
+			betweenTheTwoPasses()
 		}
 	}
+
+	// Held whole only where it was asked for as bytes, which is always a
+	// complete archive (DecideSnapshotType).
+	archiveBundle := fullBundle
 
 	pendingState := deltaState
 	// The moment this chain's full archives became sealed to the owners alone.
@@ -379,9 +481,15 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		pendingState.OwnerOnlySince = time.Now().UTC().Format(time.RFC3339)
 		pendingState.SealedTo = sealsTo
 	}
-	if err := UpdateDeltaStateAfterBackup(&pendingState, fullBundle, snapshotType, compaction); err != nil {
-		recordFailure(opts.Tiers, err, time.Since(start))
-		return nil, err
+	// An archive written through a file names its sections' digests only once
+	// they are written, so the chain's state is worked out then (onceSealed,
+	// below).
+	chainIsNamedOnceSealed := apart && !standalone
+	if !chainIsNamedOnceSealed {
+		if err := UpdateDeltaStateAfterBackup(&pendingState, fullBundle, snapshotType, compaction); err != nil {
+			recordFailure(opts.Tiers, err, time.Since(start))
+			return nil, err
+		}
 	}
 
 	// The stored configuration, for the two things a scheduled run cannot be
@@ -455,23 +563,52 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		// when somebody was watching.
 		Split: storedCfg.Split,
 	}
-	var result *ExportResult
-	if onDisk {
-		result, err = collector.createArchiveOnDisk(destPath, opts, req)
-	} else {
-		result, err = collector.CreateArchive(opts, req)
+	if chainIsNamedOnceSealed {
+		req.onceSealed = func(written []SectionMeta) (string, error) {
+			recorded := whatIsRecordedOfEachSection(first, picked, written)
+			if err := advanceDeltaState(&pendingState, recorded, snapshotType, compaction); err != nil {
+				return "", err
+			}
+			return pendingState.ChainDigestQB64, nil
+		}
+	}
+	var made *ExportResult
+	switch {
+	case apart:
+		made, err = collector.createArchiveApart(opts, req, picked)
+	case onDisk:
+		made, err = collector.createArchiveOnDisk(destPath, opts, req)
+	default:
+		made, err = collector.CreateArchive(opts, req)
 	}
 	if err != nil {
 		recordFailure(opts.Tiers, err, time.Since(start))
 		return nil, err
 	}
 	// An archive written to a file and not put in place by the end of this
-	// run is removed, whatever ended it.
+	// run is removed, whatever ended it; and so is one made to be carried
+	// away, unless it is answered, when it is its caller's to remove. One
+	// made for the destinations has been sent to them by then.
 	defer func() {
-		if result.onDisk != "" {
-			os.Remove(result.onDisk)
+		p := recover()
+		if p != nil {
+			// Nothing is handed to anybody, so nothing is kept.
+			err = itDidNotReturn
+		}
+		defer func() {
+			if p != nil {
+				panic(p)
+			}
+		}()
+		if made.onDisk != "" {
+			os.Remove(made.onDisk)
+		}
+		if made.apart != nil && (err != nil || !standalone) {
+			made.apart.remove()
+			made.apart = nil
 		}
 	}()
+	result = made
 
 	// Opened before it counts. This runs BEFORE the archive is written or
 	// pushed anywhere, so a bad archive is never delivered to a destination
@@ -518,7 +655,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		}
 		// Whole or not there: a copy cut short must never stand at the name
 		// of a copy.
-		place := func() error { return writeAnArchiveWhole(destPath, result.Bytes) }
+		place := func() error { return writeAnArchiveWholeFrom(destPath, result.toSend()) }
 		if onDisk {
 			place = func() error { return placeTheArchive(result, destPath) }
 		}
@@ -538,7 +675,7 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 
 	// The last check before anything leaves: on an owned machine the header
 	// of the bytes about to be sent must show only owners' sealed keys.
-	if err := mayLeaveAnOwnedMachine(len(sealTo) > 0, result.Bytes, s.ArchiveSigner); err != nil {
+	if err := mayLeaveAnOwnedMachine(len(sealTo) > 0, theFinishedArchive(result), s.ArchiveSigner); err != nil {
 		log.Printf("[backup] not sent to any destination: %v", err)
 		recordFailure(opts.Tiers, err, time.Since(start))
 		return nil, err
@@ -562,6 +699,12 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 
 	cfg, _ := s.ConfigStore.LoadConfig()
 	destIDs := s.pushToDestinations(cfg, result)
+	// Every destination has been tried, so the file the archive waited in is
+	// removed now, before the run is recorded.
+	if made.apart != nil {
+		made.apart.remove()
+		made.apart = nil
+	}
 
 	// Did it reach anywhere that outlives this machine? Recorded separately
 	// from "the backup ran", because they are different facts and only one of
@@ -582,6 +725,9 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 		log.Printf("[backup] failed to persist delta state: %v", err)
 	}
 
+	// That it ended is on the disk before the run is recorded, so whoever
+	// sees the record sees a run that has finished writing.
+	ended(nil)
 	s.recordSuccess(opts.Tiers, result.Size, destIDs, time.Since(start), result.SnapshotType,
 		result.VerifiedBy, result.VerifiedAtCreation && result.VerifiedBy == "", survived, result.Manifest.SelfSufficient, result.RecoveryByApproval)
 	s.failures = 0
@@ -682,7 +828,7 @@ func (s *Service) pushToDestinations(cfg Config, result *ExportResult) []string 
 			err = s.pushLocalDestination(d, result)
 		case DestPairedAgent:
 			if err = s.aMachineNamedNotAnchored(d.PairedURL); err == nil {
-				err = s.Pusher.Push(d.PairedURL, s.ownAID(), result.Bytes)
+				err = s.Pusher.Push(d.PairedURL, s.ownAID(), result.toSend())
 			}
 		case DestCloudUser:
 			err = s.pushCloudDestination(d, result)
@@ -738,7 +884,7 @@ func (s *Service) pushCloudDestination(dest Destination, result *ExportResult) e
 	}
 	dest = s.withOwnPrefix(dest)
 	key := remote.ArchiveObjectKey(toRemoteDestination(dest), result.SnapshotType)
-	return backend.Push(context.Background(), key, result.Bytes)
+	return backend.Push(context.Background(), key, result.toSend())
 }
 
 // PullLatestArchive downloads the newest encrypted .iab from a user-managed
@@ -934,6 +1080,9 @@ func (s *Service) Status() (StatusResponse, error) {
 	}
 	status.NotBackedUp = s.notBackedUp(cfg)
 	status.SetAgainAfterRestore = SetAgainAfterRestore(cfg)
+	stand := s.howBackupsStand()
+	status.OwnersCopy, status.CopyOnDeviceHasNoRoom = stand.OwnersCopy, stand.NoRoom
+	status.DidNotFinish = s.WhatDidNotFinish()
 	return status, nil
 }
 

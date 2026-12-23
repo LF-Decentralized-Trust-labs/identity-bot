@@ -84,7 +84,7 @@ func (b *sftpBackend) withClient(fn func(*sftp.Client) error) error {
 	return fn(client)
 }
 
-func (b *sftpBackend) Push(ctx context.Context, objectKey string, data []byte) error {
+func (b *sftpBackend) Push(ctx context.Context, objectKey string, archive Archive) error {
 	_ = ctx
 	full := b.fullPath(objectKey)
 	return b.withClient(func(c *sftp.Client) error {
@@ -96,8 +96,7 @@ func (b *sftpBackend) Push(ctx context.Context, objectKey string, data []byte) e
 			return err
 		}
 		defer f.Close()
-		_, err = f.Write(data)
-		return err
+		return copyTheArchive(f, archive)
 	})
 }
 

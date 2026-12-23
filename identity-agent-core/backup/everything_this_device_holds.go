@@ -64,6 +64,13 @@ func skipReason(rel string) string {
 		return "this agent's own working copy, being written right now or left by a run that died"
 	}
 
+	// The folder a copy to carry is written in on its way out
+	// (a_copy_to_carry_leaves_through_a_file.go): a sealed archive's body,
+	// which would nest one backup inside the next.
+	if strings.HasPrefix(slashed, leavingPrefix) || strings.Contains(slashed, "/"+leavingPrefix) {
+		return "a backup on its way to an owner's device, being written right now or left by a run that died"
+	}
+
 	// What a machine's own seed made, set aside while a restore that replaced
 	// that seed can still be put back. It belongs to the machine and to a
 	// seed that is not the identity's.
@@ -248,6 +255,13 @@ func skipReason(rel string) string {
 		return "not carried: an ownership change in progress belongs to the device that agreed to it"
 	}
 
+	if slashed == whatIsUnderWayFile || strings.HasPrefix(slashed, whatIsUnderWayFile+".") {
+		// Which backups this machine has begun and not ended, and what its
+		// last ones came to (a_backup_that_did_not_finish_waits.go). It
+		// describes one machine and one run of its software.
+		return "not carried: which of this machine's backups are under way belongs to this machine"
+	}
+
 	if slashed == "backup_config.json" || strings.HasPrefix(slashed, "backup_config.json.") ||
 		slashed == "backup_history.json" || slashed == "backup_newest_seen.json" || slashed == "backup_delta_state.json" ||
 		strings.HasPrefix(slashed, "backup/credentials_") {
@@ -291,7 +305,7 @@ func skipReason(rel string) string {
 	if base == whatEachExportHolds {
 		return "not carried: it describes the copies kept on this device"
 	}
-	// An archive still being written (writeAnArchiveWhole).
+	// An archive still being written (writeAnArchiveWholeFrom).
 	if strings.HasSuffix(base, archiveBeingWritten) {
 		return "not carried: an archive that was still being written"
 	}

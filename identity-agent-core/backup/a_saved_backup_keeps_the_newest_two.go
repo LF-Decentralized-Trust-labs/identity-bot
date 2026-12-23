@@ -9,15 +9,26 @@ import (
 	"time"
 )
 
-// The export folder keeps the newest few archives the export route wrote.
+// The export folder keeps the newest two archives the export route wrote.
 //
-// A person may ask for a backup every time they open a screen, and each one is
-// a complete archive. Kept forever they would fill the disk. Only files the
-// route itself wrote are ever removed, never anything else somebody put in the
-// folder, so the route keeps a list of the names it wrote.
+// A person may ask for a backup every time they open a screen, the Identity
+// Agent writes one itself whenever the one it has is behind or a day old, and
+// each is a complete archive. Kept forever they would fill the disk. Only
+// files the route itself wrote are ever removed, never anything else somebody
+// put in the folder, so the route keeps a list of the names it wrote.
+//
+// Two, and not more: the newest, and the one before it in case the newest is
+// the one that turns out wrong. Each further copy kept is the whole data
+// directory again on the volume the data directory is on, and that volume is
+// what a new copy needs room on (a_copy_needs_room_before_it_is_begun.go).
+//
+// An older copy is removed only after the new one is whole, checked and in
+// its place: never to make room for one that is not. So where a new copy
+// does not fit, the ones already kept stay, and status says there was no
+// room.
 
 // ExportsKept is how many archives the export route keeps.
-const ExportsKept = 3
+const ExportsKept = 2
 
 // exportLedger lists the names the export route wrote, oldest first. A leading
 // dot, which no archive name may have, keeps it apart from them.
@@ -67,6 +78,67 @@ func KeepTheNewestExports(dir, name string) error {
 		return err
 	}
 	return firstErr
+}
+
+// KeepNoMoreExportsThanAreKept removes, of the archives the export route
+// wrote in dir and that are still there, all but the newest ExportsKept. The
+// newest is never removed. A folder with no list, or no more than are kept,
+// is left as it is.
+func KeepNoMoreExportsThanAreKept(dir string) error {
+	removed, err := keepNoMoreExportsThanAreKept(dir)
+	// What each held is forgotten with it, once the list is let go.
+	for _, name := range removed {
+		ForgetWhatAnExportHolds(dir, name)
+	}
+	return err
+}
+
+func keepNoMoreExportsThanAreKept(dir string) (removed []string, err error) {
+	exportLedgerMu.Lock()
+	defer exportLedgerMu.Unlock()
+
+	ledger := filepath.Join(dir, exportLedger)
+	raw, err := os.ReadFile(ledger)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var written []string
+	if json.Unmarshal(raw, &written) != nil {
+		return nil, nil
+	}
+	var there []string
+	for _, n := range written {
+		if AcceptableExportName(n) != nil {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, n)); err == nil {
+			there = append(there, n)
+		}
+	}
+	if len(there) <= ExportsKept {
+		return nil, nil
+	}
+	var firstErr error
+	for len(there) > ExportsKept {
+		if err := os.Remove(filepath.Join(dir, there[0])); err != nil &&
+			!errors.Is(err, os.ErrNotExist) && firstErr == nil {
+			firstErr = err
+		}
+		removed = append(removed, there[0])
+		there = there[1:]
+	}
+	out, err := json.Marshal(there)
+	if err != nil {
+		return removed, err
+	}
+	// Plain write on purpose: a list of file names, not secret state.
+	if err := os.WriteFile(ledger, out, 0o600); err != nil {
+		return removed, err
+	}
+	return removed, firstErr
 }
 
 // NewestExportAt is when the newest archive the export route wrote in dir, and

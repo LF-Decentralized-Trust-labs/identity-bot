@@ -1,7 +1,6 @@
 package remote
 
 import (
-	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -55,14 +54,26 @@ func defaultRegion(region string) string {
 	return region
 }
 
-func (b *s3Backend) Push(ctx context.Context, objectKey string, data []byte) error {
-	u := b.objectURL(objectKey)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u, bytes.NewReader(data))
+func (b *s3Backend) Push(ctx context.Context, objectKey string, archive Archive) error {
+	// The request is signed over the digest of what it carries, so the
+	// archive is read once for that and once more to be sent.
+	payloadHash, err := sha256HexOf(archive)
 	if err != nil {
 		return err
 	}
+	body, err := archive.Open()
+	if err != nil {
+		return err
+	}
+	defer body.Close()
+	u := b.objectURL(objectKey)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u, body)
+	if err != nil {
+		return err
+	}
+	req.ContentLength = archive.Size()
 	req.Header.Set("Content-Type", "application/octet-stream")
-	b.sign(req, data)
+	b.signOver(req, payloadHash)
 	resp, err := b.client.Do(req)
 	if err != nil {
 		return err
@@ -154,6 +165,11 @@ func parseS3ListKeys(xml []byte) []string {
 }
 
 func (b *s3Backend) sign(req *http.Request, body []byte) {
+	b.signOver(req, sha256Hex(body))
+}
+
+// signOver signs a request whose body has the SHA-256 payloadHash, in hex.
+func (b *s3Backend) signOver(req *http.Request, payloadHash string) {
 	now := time.Now().UTC()
 	amzDate := now.Format("20060102T150405Z")
 	dateStamp := now.Format("20060102")
@@ -162,7 +178,6 @@ func (b *s3Backend) sign(req *http.Request, body []byte) {
 	if b.token != "" {
 		req.Header.Set("X-Amz-Security-Token", b.token)
 	}
-	payloadHash := sha256Hex(body)
 	req.Header.Set("X-Amz-Content-Sha256", payloadHash)
 
 	canonicalURI := req.URL.EscapedPath()

@@ -83,7 +83,7 @@ func (b *smbBackend) withShare(fn func(*smb2.Share) error) error {
 	return fn(share)
 }
 
-func (b *smbBackend) Push(ctx context.Context, objectKey string, data []byte) error {
+func (b *smbBackend) Push(ctx context.Context, objectKey string, archive Archive) error {
 	_ = ctx
 	full := b.fullPath(objectKey)
 	return b.withShare(func(sh *smb2.Share) error {
@@ -95,8 +95,7 @@ func (b *smbBackend) Push(ctx context.Context, objectKey string, data []byte) er
 			return err
 		}
 		defer f.Close()
-		_, err = f.Write(data)
-		return err
+		return copyTheArchive(f, archive)
 	})
 }
 

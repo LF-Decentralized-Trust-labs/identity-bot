@@ -34,7 +34,7 @@ var ErrNoKeyToVerifyWith = errors.New("this device holds no key that opens the a
 // what the manifest promised — which is the part that fails when a backup is
 // going to fail.
 func verifyArchiveOpens(result *ExportResult, req ExportRequest, collected *PayloadBundle) error {
-	if result == nil || (len(result.Bytes) == 0 && result.onDisk == "") {
+	if result == nil || (len(result.Bytes) == 0 && result.onDisk == "" && result.apart == nil) {
 		return fmt.Errorf("the archive is empty")
 	}
 
@@ -67,7 +67,7 @@ func verifyArchiveOpens(result *ExportResult, req ExportRequest, collected *Payl
 		BIP39Seed:  req.BIP39Seed,
 		Passphrase: req.Passphrase,
 	}
-	if result.onDisk != "" {
+	if result.onDisk != "" || result.apart != nil {
 		// Written a section at a time, so opened a piece at a time: the key
 		// from the header as a restore reaches it, and the body opened under
 		// it to the payload that was written.
@@ -145,7 +145,7 @@ func verifySplitArchiveOpens(result *ExportResult, req ExportRequest) error {
 	}
 
 	raw := result.Bytes
-	if result.onDisk != "" {
+	if result.onDisk != "" || result.apart != nil {
 		// The envelope is in the header; the body is not read.
 		arch, err := theFinishedArchive(result).header()
 		if err != nil {
@@ -238,7 +238,15 @@ type atCreation struct {
 // counted as verified: no restore takes it.
 func checkAtCreation(result *ExportResult, held atCreation) error {
 	if beforeTheCheckAtCreation != nil && result.onDisk == "" {
-		beforeTheCheckAtCreation(result.Bytes, &held)
+		raw := result.Bytes
+		if result.apart != nil {
+			// The header is what is held of it; its body is in its file.
+			raw = result.apart.head
+		}
+		beforeTheCheckAtCreation(raw, &held)
+	}
+	if whileACopyToCarryWaits != nil && result.apart != nil {
+		whileACopyToCarryWaits("written", result.apart.body)
 	}
 	finished := theFinishedArchive(result)
 	arch, err := finished.header()

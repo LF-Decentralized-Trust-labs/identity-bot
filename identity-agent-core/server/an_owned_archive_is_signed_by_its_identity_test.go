@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -155,11 +156,16 @@ func TestAfterAnOwnershipCeremonyTheArchiveIsSignedByTheMachinesOwnKey(t *testin
 	// The machine's owners are its ceremony's devices; that it has an owner is
 	// what the backup is told, as a machine with an owner seal is.
 	s.backupService().HasAnOwner = func() bool { return true }
-	result, err := s.backupService().ExportForTheOwnersDevice()
+	result, err := s.backupService().ExportForTheOwnersDevice(backup.NobodyAsked)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := identityFieldsOf(t, s, result.Bytes)
+	defer result.Close()
+	var sent bytes.Buffer
+	if _, err := result.WriteTo(&sent); err != nil {
+		t.Fatal(err)
+	}
+	m := identityFieldsOf(t, s, sent.Bytes())
 	text, _ := backup.ArchiveText(m)
 	signer, err := backup.VerifyIdentitySigs(text, m.IdentitySigs, place)
 	if id, _ := s.DataStore.GetIdentity(); err != nil || signer != id.PublicKey || signer != place.Keys[0] {

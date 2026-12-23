@@ -237,12 +237,18 @@ func driveError(what string, resp *http.Response) error {
 	return fmt.Errorf("google drive %s %d: %s", what, resp.StatusCode, e.Error.Message)
 }
 
-func (b *googleDriveBackend) Push(ctx context.Context, objectKey string, data []byte) error {
+func (b *googleDriveBackend) Push(ctx context.Context, objectKey string, archive Archive) error {
+	// Its digest is recorded beside it, so the archive is read once for that
+	// and once more to be sent.
+	digest, err := sha256HexOf(archive)
+	if err != nil {
+		return err
+	}
 	meta, _ := json.Marshal(map[string]any{
 		"name":          objectKey,
 		"parents":       []string{"appDataFolder"},
 		"mimeType":      "application/octet-stream",
-		"appProperties": map[string]string{"sha256": sha256Hex(data), "size": fmt.Sprint(len(data))},
+		"appProperties": map[string]string{"sha256": digest, "size": fmt.Sprint(archive.Size())},
 	})
 	// Resumable, so a large archive is one request to start and one to send and
 	// the size is not a case.
@@ -254,7 +260,7 @@ func (b *googleDriveBackend) Push(ctx context.Context, objectKey string, data []
 		}
 		req.Header.Set("Content-Type", "application/json; charset=UTF-8")
 		req.Header.Set("X-Upload-Content-Type", "application/octet-stream")
-		req.Header.Set("X-Upload-Content-Length", fmt.Sprint(len(data)))
+		req.Header.Set("X-Upload-Content-Length", fmt.Sprint(archive.Size()))
 		return req, nil
 	})
 	if err != nil {
@@ -271,11 +277,19 @@ func (b *googleDriveBackend) Push(ctx context.Context, objectKey string, data []
 	// The session URL carries its own authority, so it is sent with the token
 	// too (Google accepts both) only because do() adds it; a stand-in need not
 	// care.
+	// Read from its beginning each time the request is made: it is made again
+	// when the first answer says the token was no longer good.
 	put, err := b.do(ctx, func() (*http.Request, error) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPut, session, bytes.NewReader(data))
+		body, err := archive.Open()
 		if err != nil {
 			return nil, err
 		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPut, session, body)
+		if err != nil {
+			body.Close()
+			return nil, err
+		}
+		req.ContentLength = archive.Size()
 		req.Header.Set("Content-Type", "application/octet-stream")
 		return req, nil
 	})
