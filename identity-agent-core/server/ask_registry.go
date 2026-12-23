@@ -41,10 +41,13 @@ type AskContext struct {
 // GenericPreview is the type-agnostic consent payload the scanner renders. No per-type logic
 // lives in the scanner — it just shows this and collects a decision.
 type GenericPreview struct {
-	T            int    `json:"t"`
-	Action       string `json:"action"`                 // "login" | "add_contact" | …
-	Title        string `json:"title"`                  // "Sign-in request" | "Contact request"
-	Subtitle     string `json:"subtitle,omitempty"`     // audience / who is asking
+	T        int    `json:"t"`
+	Action   string `json:"action"`             // "login" | "add_contact" | …
+	Title    string `json:"title"`              // "Sign-in request" | "Contact request"
+	Subtitle string `json:"subtitle,omitempty"` // audience / who is asking
+	// RequestName is what is asked in a few plain words, "Create AI agent",
+	// where the asker gave one.
+	RequestName  string `json:"request_name,omitempty"`
 	Counterparty string `json:"counterparty,omitempty"` // AID or display name
 	// CounterpartyName and CounterpartyAvatar describe who is asking, for the
 	// identity cell the scanner shows. Both ride in the Ask body, which is

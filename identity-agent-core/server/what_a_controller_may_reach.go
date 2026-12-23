@@ -76,7 +76,11 @@ var controllerOwnerOnly = map[string]string{
 	// A controller asks the owner for what it may not do itself; the answer,
 	// yes or no, is the owner's alone.
 	"POST /api/owner-consents/{id}/decline": "declining what the owner was asked is the owner's answer",
-	"DELETE /api/owners/ceremony":           "abandoning a ceremony decides who the owner is",
+	// The list carries what opens each request, so it goes to the owner's own
+	// device; a controller reads the requests it asked for, one by one.
+	"GET /api/owner-consents":     "what waits for the owner is for the owner's own device to read",
+	"GET /api/waiting-requests":   "what waits for this person's answer is for the person at this device",
+	"DELETE /api/owners/ceremony": "abandoning a ceremony decides who the owner is",
 
 	// Who would witness a founding: the founding names them for good, and the
 	// owner's device confirms each before it does.

@@ -223,6 +223,9 @@ func pathMatchesPattern(path, pattern string) bool {
 // ownerConsentShownCanBeRead refuses lines a person cannot read as they are:
 // too many or too long, or with characters that hide or reorder text.
 func ownerConsentShownCanBeRead(p ownerConsentParams) error {
+	if p.Name != "" && !ownerConsentNameCanBeRead(p.Name) {
+		return errors.New("The name of this request cannot be shown as it is, so nothing is shown.")
+	}
 	if len(p.Shown) > maxOwnerConsentShownLines {
 		return fmt.Errorf("This request has more to read than fits on one screen (more than %d lines), so nothing is shown.", maxOwnerConsentShownLines)
 	}
@@ -316,6 +319,7 @@ func (ownerConsentAskHandler) Preview(s *CoreServer, ctx AskContext) (GenericPre
 		T: ActionOwnerConsent, Action: "owner_consent",
 		Title:            "Approve for " + name,
 		Subtitle:         "Asked by " + whoAsked(p.AskedBy),
+		RequestName:      p.Name,
 		Counterparty:     c.ask.Agent,
 		CounterpartyName: plain,
 		Details:          details,

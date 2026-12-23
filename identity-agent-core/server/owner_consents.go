@@ -145,6 +145,9 @@ func (s *CoreServer) RegisterOwnerConsentAct(pattern string, act OwnerConsentAct
 	if why, closed := everyControllerOwnerOnly()[pattern]; closed {
 		return fmt.Errorf("%s is for the owner's own keys alone (%s), and is not done on a consent to a request somebody else prepared", pattern, why)
 	}
+	if act.Name != "" && !ownerConsentNameCanBeRead(act.Name) {
+		return fmt.Errorf("%s: an act's name is at most %d characters, each shown as itself", pattern, maxOwnerConsentNameLen)
+	}
 	if s.router != nil && !routeIsServed(s.router, method, path) {
 		return fmt.Errorf("%s is not a route this Identity Agent serves", pattern)
 	}
@@ -156,6 +159,17 @@ func (s *CoreServer) RegisterOwnerConsentAct(pattern string, act OwnerConsentAct
 	}
 	q.acts[pattern] = act
 	return nil
+}
+
+// maxOwnerConsentNameLen is the longest an act's short name may be.
+const maxOwnerConsentNameLen = 40
+
+// ownerConsentNameCanBeRead is whether name can be shown to the owner as an
+// act's short name. The organisation asks it before it registers an act, and
+// the owner's device before it shows one.
+func ownerConsentNameCanBeRead(name string) bool {
+	return strings.TrimSpace(name) == name && name != "" &&
+		len([]rune(name)) <= maxOwnerConsentNameLen && !hidesOrMovesText(name)
 }
 
 // isConsentableMethod is a method an owner's device will show and sign.
@@ -662,7 +676,7 @@ func (s *CoreServer) handleAskTheOwner(w http.ResponseWriter, r *http.Request) {
 		Nonce: base64.RawURLEncoding.EncodeToString(nonceB), Dt: now.Format(time.RFC3339), Expiry: expires.Format(time.RFC3339),
 		SessionToken: token, To: []string{owner},
 		Params: ownerConsentParams{
-			Act:          actName,
+			Act: actName, Name: act.Name,
 			Request:      ownerConsentRequest{Method: method, Path: in.Path, BodyB64: in.BodyB64, BodyDigest: bodyDigest},
 			Precondition: pre, Shown: shown, AskedBy: askedBy, KeyState: keyState,
 		},
@@ -924,6 +938,7 @@ func TheOwnerConsentedTo(r *http.Request) (askDigest string, ok bool) {
 // is open, and checks what it is sent (owner_consent_callback.go).
 func (s *CoreServer) mountOwnerConsentRoutes(r chi.Router) {
 	r.Post("/api/owner-consents", s.handleAskTheOwner)
+	r.Get("/api/owner-consents", s.handleWhatWaitsForTheOwner)
 	r.Post("/api/owner-consents/callback", s.handleOwnerConsentCallback)
 	r.Get("/api/owner-consents/{id}", s.handleOwnerConsentStatus)
 	r.Post("/api/owner-consents/{id}/withdraw", s.handleWithdrawOwnerConsent)

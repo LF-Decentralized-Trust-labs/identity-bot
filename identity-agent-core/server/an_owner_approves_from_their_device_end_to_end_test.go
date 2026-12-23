@@ -76,6 +76,7 @@ func anEndToEndConsentWorldFor(t *testing.T) *anEndToEndConsentWorld {
 	})
 	rebuildRouter(org.CoreServer)
 	if err := org.RegisterOwnerConsentAct(e2eAct, OwnerConsentAct{
+		Name: "Light an oven",
 		Wording: func(f FrozenRequest) ([]string, error) {
 			return []string{"Light the oven " + QuotedLabel(f.Params["name"]) + "."}, nil
 		},
@@ -96,6 +97,15 @@ func anEndToEndConsentWorldFor(t *testing.T) *anEndToEndConsentWorld {
 		t.Fatalf("the organisation does not know its address: %q", w.orgAt)
 	}
 	if err := phone.DataStore.SaveContact(store.ContactRecord{AID: w.agent, OobiURL: w.orgAt, Status: "accepted"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The device founded it at the address of its founding; it is at this one now.
+	sq, ok := phone.DataStore.(*store.SQLiteStore)
+	if !ok {
+		t.Fatalf("the device's store is %T", phone.DataStore)
+	}
+	if _, err := sq.DB().Exec(`UPDATE adopted_agents SET url = ? WHERE signs_as_aid = ?`, w.orgAt, w.agent); err != nil {
 		t.Fatal(err)
 	}
 
@@ -173,6 +183,19 @@ func (w *anEndToEndConsentWorld) howItStands(t *testing.T, id string) map[string
 	return out
 }
 
+// listed is what the device's front end is told waits for its owner, asked
+// through the device's own routes and gate.
+func (w *anEndToEndConsentWorld) listed(t *testing.T) []waitingRequest {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	w.phone.buildRouter().ServeHTTP(rec, local(http.MethodGet, "/api/waiting-requests", ""))
+	var out waitingRequests
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusOK || len(out.Troubles) != 0 {
+		t.Fatalf("the device cannot say what waits: %d %s", rec.Code, rec.Body)
+	}
+	return out.Requests
+}
+
 func (w *anEndToEndConsentWorld) preview(t *testing.T, pointer string) GenericPreview {
 	t.Helper()
 	code, raw := w.scan(t, "/api/scan/decode", map[string]any{"url": pointer})
@@ -190,7 +213,15 @@ func TestAnOwnerApprovesFromTheirDeviceAndTheRequestRunsOnceAsTheirs(t *testing.
 	w := anEndToEndConsentWorldFor(t)
 	id, pointer := w.theControllerHasTheOwnerAsked(t, "north")
 
-	pv := w.preview(t, pointer)
+	// The device lists it with no code scanned, and opens it from there.
+	waits := w.listed(t)
+	if len(waits) != 1 || waits[0].URL != pointer || waits[0].From != w.agent || waits[0].Name != "Light an oven" {
+		t.Fatalf("the device does not list the request: %+v", waits)
+	}
+	pv := w.preview(t, waits[0].URL)
+	if pv.RequestName != "Light an oven" {
+		t.Fatalf("the device does not show the act's name: %+v", pv)
+	}
 	if pv.Action != "owner_consent" || len(pv.Details) == 0 || pv.Details[0].Value != "Light the oven “north”." {
 		t.Fatalf("the device does not show the act's lines: %+v", pv)
 	}
@@ -219,6 +250,10 @@ func TestAnOwnerApprovesFromTheirDeviceAndTheRequestRunsOnceAsTheirs(t *testing.
 		t.Fatalf("the organisation does not say it was done: %v", st)
 	}
 
+	if waits := w.listed(t); len(waits) != 0 {
+		t.Fatalf("a request already answered is still listed: %+v", waits)
+	}
+
 	// The same code scanned and approved again runs nothing.
 	code, raw = w.scan(t, "/api/scan/execute", map[string]any{"url": pointer, "approved": true, "ask_digest": pv.AskDigest})
 	if code == http.StatusOK {
@@ -240,6 +275,9 @@ func TestAnOwnerDeclinesFromTheirDeviceAndNothingRuns(t *testing.T) {
 	}
 	if st := w.howItStands(t, id); st["state"] != ownerConsentClosed || st["outcome"] != outcomeDeclined {
 		t.Fatalf("the organisation does not record the owner declined: %v", st)
+	}
+	if waits := w.listed(t); len(waits) != 0 {
+		t.Fatalf("a request already declined is still listed: %+v", waits)
 	}
 	if n := len(w.runs()); n != 0 {
 		t.Fatalf("a declined request ran %d times", n)

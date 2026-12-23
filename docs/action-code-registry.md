@@ -456,7 +456,8 @@ private-use range or inside an implementation.
   closed to a controller at any score (ADR-050) can be registered.
 - **Request schema:** `agent`, `agent_oobi`, `signer_oobi`, `nonce`, `dt`, `expiry`
   (seven days after `dt`), `session_token`, `to` (the one owner asked), `params`
-  (`act`, `request` {`method`, `path`, `body_b64`, `body_digest`}, `precondition`
+  (`act`, `name?` (the act's short name, at most 40 characters), `request`
+  {`method`, `path`, `body_b64`, `body_digest`}, `precondition`
   {`state` or `none`}, `shown` (1 to 8 lines), `asked_by` {`kind`, `label?`, `aid?`},
   `key_state`), `sig`.
 - **Authentication:** the device answers only an Ask served from the host of
@@ -465,8 +466,9 @@ private-use range or inside an implementation.
   recorded with a standing; the owner identity recorded for it is one this device
   minted, is not given up, has no duplicity known, anchors `agent`, and is in `to`. The
   path matches `act` segment by segment and the body is the one digested.
-- **Preview:** "Approve for “{the device's own name for the organisation}”", the `shown`
-  lines word for word, who asked, and when the request ends.
+- **Preview:** "Approve for “{the device's own name for the organisation}”", the act's
+  name where it has one, the `shown` lines word for word, who asked, and when the request
+  ends.
 - **Outcome:** on approval the device signs the `IA-CONSENT-V1` string (target, method,
   path, timestamp, body digest, and the digest of the exact Ask bytes;
   `identity-agent-core/contracts/owner-consent/`) with the owner identity's key and posts

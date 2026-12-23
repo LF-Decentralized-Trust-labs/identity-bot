@@ -5,6 +5,7 @@
 **Amended:** 2026-11-30 — a controller may ask for a complete backup that only an owner can open (see Amendment 1)
 **Amended:** 2026-11-30 — the owner-only list's recovery entry also covers abandoning a restore and setting whether a restore waits before it may be finished (see Amendment 2)
 **Amended:** 2026-12-07 — asking a machine to replace an organisation's lost one is on the owner-only list (see Amendment 4)
+**Amended:** 2026-12-22 — listing what waits for the owner is on the owner-only list (see Amendment 6)
 **Amends:** ADR-044 (An authorized controller does the application's work; the owner key does the root of trust)
 **Relates to:** ADR-043 (A developer mode rooted in a separate trust anchor), ADR-045 (Every asset gets an identity and a grant from one schema template)
 
@@ -275,3 +276,20 @@ controller at any score, before the handler runs.
 
 Every other entry of the list. Asking (`POST /api/owner-consents`), reading how a request stands and
 withdrawing it stay open to a controller, as ADR-094 says.
+
+## Amendment 6 (2026-12-22): listing what waits for the owner is the owner's
+
+**Status:** Accepted. **Amends:** the owner-only list, which gains two entries.
+**Relates to:** ADR-094 Amendment 2 (the owner's device asks what waits for it).
+
+### What changes
+
+The list gains `GET /api/owner-consents`, "what waits for the owner is for the owner's own device to
+read", and `GET /api/waiting-requests`, "what waits for this person's answer is for the person at
+this device". The first gives what opens every request waiting for the owner, whoever asked it; the
+second asks every organisation the device owns, as its owner.
+
+### What stays
+
+Every other entry of the list. A controller still reads and withdraws the requests it asked for, one
+by one, as Amendment 5 says.

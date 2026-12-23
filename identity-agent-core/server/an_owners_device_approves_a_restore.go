@@ -795,10 +795,6 @@ func (s *CoreServer) recordedAddressOf(m string) string {
 // addressProvesTheKey asks address to prove it holds aid's key in force, as
 // records (aid's verified log) put it.
 func addressProvesTheKey(address, aid string, records []map[string]interface{}) error {
-	origin, err := endpointrecord.OriginOf(address)
-	if err != nil {
-		return err
-	}
 	var events []map[string]interface{}
 	key := ""
 	for _, rec := range records {
@@ -818,21 +814,49 @@ func addressProvesTheKey(address, aid string, records []map[string]interface{}) 
 	if key == "" {
 		return fmt.Errorf("the log of %s names no one key that signs for it, so no address can prove it holds it", aid)
 	}
-	challenge := randomB64url()
-	q := url.Values{"aid": {aid}, "origin": {origin}, "challenge": {challenge}}
-	resp, err := restoreHTTP.Get(address + "/api/identity/proof?" + q.Encode())
+	p, err := askForAKeyProof(restoreHTTP, address, aid)
 	if err != nil {
 		return err
 	}
+	return p.check(events, key, time.Now())
+}
+
+// aKeyProof is what an address answered when this device asked it to prove it
+// holds aid's keys, with the question it answers.
+type aKeyProof struct {
+	aid, origin, challenge string
+	answer                 didcomm.KeyProof
+}
+
+// askForAKeyProof asks address to prove it holds aid's keys in force (ADR-062,
+// decision 5): two valid logs can be served by anybody, so the party answering
+// there signs a challenge this device chose. Nothing is proved until check.
+func askForAKeyProof(client *http.Client, address, aid string) (*aKeyProof, error) {
+	origin, err := endpointrecord.OriginOf(address)
+	if err != nil {
+		return nil, err
+	}
+	p := &aKeyProof{aid: aid, origin: origin, challenge: randomB64url()}
+	q := url.Values{"aid": {aid}, "origin": {origin}, "challenge": {p.challenge}}
+	resp, err := client.Get(address + "/api/identity/proof?" + q.Encode())
+	if err != nil {
+		return nil, err
+	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("the address answered %d", resp.StatusCode)
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
+		return nil, fmt.Errorf("the address answered %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
 	}
-	var proof didcomm.KeyProof
-	if err := boundedread.Decode(resp.Body, boundedread.Document, &proof); err != nil {
-		return err
+	if err := boundedread.Decode(resp.Body, boundedread.Document, &p.answer); err != nil {
+		return nil, err
 	}
-	return didcomm.CheckKeyProof(&proof, aid, origin, challenge, events, key, time.Now())
+	return p, nil
+}
+
+// check is nil where the answer proves, at now, the key aid's verified log
+// events ends with.
+func (p *aKeyProof) check(events []map[string]interface{}, key string, now time.Time) error {
+	return didcomm.CheckKeyProof(&p.answer, p.aid, p.origin, p.challenge, events, key, now)
 }
 
 // theRestoredIdentityAnswersThere checks the restored identity's new address

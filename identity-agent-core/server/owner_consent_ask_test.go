@@ -53,6 +53,17 @@ type anOwnerConsentWorld struct {
 	// declineDropped drops the connection instead of answering.
 	declineStatus  int
 	declineDropped bool
+	// listWith answers what waits for the owner; unset, the organisation's own
+	// Identity Agent does, through its gate. lists counts how often it is asked.
+	listWith  http.HandlerFunc
+	lists     int
+	elsewhere int
+	// proveWith answers the question of whose keys are there; unset, the
+	// organisation's own Identity Agent does. sealed counts what is sealed to it.
+	proveWith http.HandlerFunc
+	sealed    int
+	// dropAt is the token of an Ask at whose read the connection is dropped.
+	dropAt string
 }
 
 func anOwnerConsentWorldFor(t *testing.T) *anOwnerConsentWorld {
@@ -65,7 +76,11 @@ func anOwnerConsentWorldFor(t *testing.T) *anOwnerConsentWorld {
 	r.Get("/i/{token}", func(rw http.ResponseWriter, req *http.Request) {
 		w.mu.Lock()
 		b, ok := w.served[chi.URLParam(req, "token")]
+		drops := w.dropAt != "" && w.dropAt == chi.URLParam(req, "token")
 		w.mu.Unlock()
+		if drops {
+			panic(http.ErrAbortHandler)
+		}
 		if !ok {
 			http.NotFound(rw, req)
 			return
@@ -100,14 +115,59 @@ func anOwnerConsentWorldFor(t *testing.T) *anOwnerConsentWorld {
 		}
 		rw.WriteHeader(status)
 	})
+	// The same organisation's key log under another address, where a forged Ask
+	// says it is served; elsewhere counts what is read there.
+	r.Get("/elsewhere/public/oobi/{aid}", func(rw http.ResponseWriter, req *http.Request) {
+		w.mu.Lock()
+		w.elsewhere++
+		w.mu.Unlock()
+		org.handleOobiServe(rw, req)
+	})
+	r.Get("/elsewhere/i/{token}", func(rw http.ResponseWriter, req *http.Request) {
+		w.mu.Lock()
+		w.elsewhere++
+		w.mu.Unlock()
+		http.NotFound(rw, req)
+	})
+	rebuildRouter(org.CoreServer)
+	itsOwn := org.router
+	r.Get("/api/identity/proof", func(rw http.ResponseWriter, req *http.Request) {
+		w.mu.Lock()
+		prove := w.proveWith
+		w.mu.Unlock()
+		if prove == nil {
+			prove = itsOwn.ServeHTTP
+		}
+		prove(rw, req)
+	})
+	r.Get("/api/owner-consents", func(rw http.ResponseWriter, req *http.Request) {
+		w.mu.Lock()
+		w.lists++
+		list := w.listWith
+		w.mu.Unlock()
+		if list == nil {
+			list = itsOwn.ServeHTTP
+		}
+		list(rw, req)
+	})
+	r.Post(sealedTransportPath, func(rw http.ResponseWriter, req *http.Request) {
+		w.mu.Lock()
+		w.sealed++
+		w.mu.Unlock()
+		itsOwn.ServeHTTP(rw, req)
+	})
+	// What is sealed is opened by its own transport and reaches these too.
+	org.router = r
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	w.orgAt = srv.URL
+	org.EndpointService.SetServedOrigin(srv.URL)
 	if err := phone.DataStore.SaveContact(store.ContactRecord{AID: a.MachineAID, OobiURL: srv.URL, Status: "accepted"}); err != nil {
 		t.Fatal(err)
 	}
 	// The owner's own name for the organisation, on this device.
 	w.setLabel(t, "Riverside Bakery")
+	w.foundedAt(t, srv.URL)
 	return w
 }
 
@@ -118,6 +178,14 @@ func (w *anOwnerConsentWorld) phoneDB(t *testing.T) *store.SQLiteStore {
 		t.Skip("the device's store is not SQLite")
 	}
 	return sq
+}
+
+// foundedAt is where this device's record says the organisation is reached.
+func (w *anOwnerConsentWorld) foundedAt(t *testing.T, url string) {
+	t.Helper()
+	if _, err := w.phoneDB(t).DB().Exec(`UPDATE adopted_agents SET url = ? WHERE signs_as_aid = ?`, url, w.agent); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (w *anOwnerConsentWorld) setLabel(t *testing.T, label string) {
