@@ -18,6 +18,7 @@ import 'mobile_core_service.dart';
 import 'profile_scope.dart';
 import 'secure_key_store.dart';
 import 'point_this_app_at_its_agent.dart';
+import 'the_core_in_this_app.dart';
 import 'the_core_is_settled.dart';
 
 /// One identity this installation holds, as it can be described while its
@@ -306,6 +307,7 @@ class IdentityProfiles {
           'no embedded core to start. Set it once at start-up.');
     }
     await core.startCore(dataDir: dir);
+    TheCoreInThisApp.startedOn(dir, bringBack: ensureActiveOneRunning);
     // AFTER it is answering, not merely after it was asked to start. Telling it
     // which half this app runs is a request like any other, and sending it into
     // a core still binding its port spends the whole retry budget before the
@@ -348,7 +350,8 @@ class IdentityProfiles {
   /// iOS suspends a backgrounded app and tears down the core's listener; on
   /// resume the Dart side still believes it is running, so the next request
   /// fails with connection-refused until the app is force-quit and reopened.
-  /// Called on resume: a no-op when the core is healthy, and otherwise it drops
+  /// Called on resume, and by a request that found nothing listening
+  /// ([TheCoreInThisApp]): a no-op when the core is healthy, and otherwise it drops
   /// the stale server and starts the active profile's core again. Desktop has
   /// no embedded mobile core, so it returns at once there.
   /// Guards against overlapping rebinds. iOS can deliver `resumed` in bursts,
@@ -358,14 +361,37 @@ class IdentityProfiles {
   static Future<void>? _ensuring;
 
   static Future<void> ensureActiveOneRunning() {
-    return _ensuring ??=
-        _ensureActiveOneRunning().whenComplete(() => _ensuring = null);
+    // Requests are held while it runs: one sent meanwhile would be refused,
+    // and would then wait for this same future.
+    return _ensuring ??= TheCoreIsSettled.during(_ensureActiveOneRunning)
+        .whenComplete(() => _ensuring = null);
+  }
+
+  /// Waits for a core that is being brought back. Stopping one in the middle
+  /// of its start stops nothing, and leaves it answering afterwards: for an
+  /// identity just logged out, or in the place of the one being opened.
+  ///
+  /// Whoever calls this has already marked the profile locked or made another
+  /// one active, so one begun later does not start the core being left.
+  static Future<void> _untilNoneIsBeingBroughtBack() async {
+    for (var running = _ensuring; running != null; running = _ensuring) {
+      try {
+        await running.timeout(const Duration(seconds: 60));
+      } on TimeoutException {
+        throw const TheCoreDidNotStop();
+      } catch (_) {
+        // Whoever asked for it hears why. It is over, which is what matters.
+      }
+    }
   }
 
   static Future<void> _ensureActiveOneRunning() async {
     final core = mobileCore;
     if (core == null) return;
-    if (await core.isHealthy()) return;
+    // A core that answers after a start that failed part way (told nothing of
+    // which half this app is, say) is not one that is running as it should:
+    // the whole start is done again.
+    if (TheCoreIsSettled.worked && await core.isHealthy()) return;
     await core.forceStopped();
     await startTheActiveOne();
   }
@@ -643,6 +669,7 @@ class IdentityProfiles {
   /// [TheCoreDidNotStop] when a stop throws or a core still answers.
   static Future<void> _stopAndVerify() async {
     try {
+      await _untilNoneIsBeingBroughtBack();
       if (!await _stopWhateverIsRunning()) throw const TheCoreDidNotStop();
     } on TheCoreDidNotStop {
       rethrow;

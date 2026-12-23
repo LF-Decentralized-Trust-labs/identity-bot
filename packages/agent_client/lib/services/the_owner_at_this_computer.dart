@@ -5,6 +5,8 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:http/http.dart' as http;
 
+import 'the_core_in_this_app.dart';
+
 /// The secret that makes this app the owner of the core on this computer.
 ///
 /// Being on the same computer is not enough: every program on a desktop, and
@@ -133,9 +135,18 @@ class LocalOwnerSecret {
 /// witness, another person's agent or a program impersonating the core. Every
 /// client in this package is built on it, which is what makes "a request to
 /// the local core carries the secret" true of a request somebody adds
-/// tomorrow.
+/// tomorrow. For the same reason it is where a request to a core that runs
+/// inside this app waits for it, and brings it back ([TheCoreInThisApp]).
 class ProvingThisComputer extends http.BaseClient {
-  ProvingThisComputer([http.Client? inner]) : _inner = inner ?? http.Client();
+  ProvingThisComputer([http.Client? inner])
+      : _inner = inner ?? http.Client(),
+        _waits = true;
+
+  /// The transport for asking whether the core is up at all: a refusal is the
+  /// answer, so the request neither waits for the core nor brings it back.
+  ProvingThisComputer.toSeeIfItAnswers([http.Client? inner])
+      : _inner = inner ?? http.Client(),
+        _waits = false;
 
   /// One transport for code that sends a request without building a client
   /// of its own. Kept open for the life of the app, like the client a bare
@@ -148,9 +159,17 @@ class ProvingThisComputer extends http.BaseClient {
       inner is ProvingThisComputer ? inner : ProvingThisComputer(inner);
 
   final http.Client _inner;
+  final bool _waits;
 
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
+  Future<http.StreamedResponse> send(http.BaseRequest request) =>
+      _waits && TheCoreInThisApp.isAt(request.url)
+          ? TheCoreInThisApp.reach(request, _sendNow)
+          : _sendNow(request);
+
+  Future<http.StreamedResponse> _sendNow(http.BaseRequest request) {
+    // Never one from before the core was started again.
+    request.headers.remove(LocalOwnerSecret.header);
     request.headers.addAll(LocalOwnerSecret.headersFor(request.url));
     return _inner.send(request);
   }
