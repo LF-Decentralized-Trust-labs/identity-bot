@@ -478,7 +478,7 @@ func TestAnOwnerRestoredFromAnEarlyCopyAnswersAsThemselves(t *testing.T) {
 		t.Fatalf("another organisation is answered as %q, %v", got, err)
 	}
 	w.down.Store(true)
-	if got, err := restored.theOwnerIdentityThatAgreed(a.MachineAID, records, kel); got != "" || err == nil || errors.Is(err, errNeverAgreedToOwn) {
+	if got, err := restored.theOwnerIdentityThatAgreed(a.MachineAID, records, kel); got != "" || !errors.Is(err, errAgreementNotRead) {
 		t.Fatalf("with no witness reached: %q, %v", got, err)
 	}
 }
