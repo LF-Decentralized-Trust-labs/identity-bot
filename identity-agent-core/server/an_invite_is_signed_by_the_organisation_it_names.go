@@ -4,13 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"unicode"
 
 	"identity-agent-core/enrolsecret"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
+	"identity-agent-core/statements"
 	"identity-agent-core/witness"
 
 	keri "github.com/grapeid/keri-go"
@@ -42,15 +42,10 @@ import (
 // has no organisation to sign it: it stays the inviter's word, the person is
 // told so, and its vouch already names its invite (foundingVouchText).
 
-// aPlainWord is the form an identifier and an invite's code have: letters,
-// digits, "-" and "_". Both are put into addresses and compared as text, so
-// neither may hold what an address reads as something else.
-var aPlainWord = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
-
 // checkInviteToken refuses an invite whose code is absent, or is not one plain
 // word: it becomes one part of the address the redeem is sent to.
 func checkInviteToken(token string) error {
-	if !aPlainWord.MatchString(token) {
+	if !statements.Identifier(token) {
 		return fmt.Errorf("this invite carries no code to answer it with, or one that is not readable, so it is refused")
 	}
 	return nil
@@ -73,7 +68,7 @@ func theOrganisationAsks(orgAID, orgOOBI, signerOOBI, base string) (signed bool,
 	if orgAID == "" || orgOOBI == "" {
 		return false, fmt.Errorf("this invite does not name the organization it is from, so it is refused")
 	}
-	if !aPlainWord.MatchString(orgAID) {
+	if !statements.Identifier(orgAID) {
 		return false, fmt.Errorf("this invite does not name its organization by an identifier, so it is refused")
 	}
 	served, signed := whereAnAskIsFrom(base, orgAID, orgOOBI, signerOOBI)

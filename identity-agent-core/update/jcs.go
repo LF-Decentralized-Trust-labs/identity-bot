@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
-	"strings"
 	"unicode/utf16"
 )
 
@@ -94,52 +93,33 @@ func writeCanonicalValue(buf *bytes.Buffer, v interface{}) error {
 	return nil
 }
 
+// writeCanonicalNumber writes a whole number digit for digit. That is the
+// form of RFC 8785 up to 2^53, beyond which a JSON number is not exact.
 func writeCanonicalNumber(buf *bytes.Buffer, n json.Number) error {
-	s := string(n)
-	if strings.ContainsAny(s, "eE") {
-		f, err := n.Float64()
-		if err != nil {
-			return fmt.Errorf("jcs: number: %w", err)
-		}
-		buf.WriteString(ecmaScriptNumber(f))
+	if i, err := n.Int64(); err == nil {
+		buf.WriteString(strconv.FormatInt(i, 10))
 		return nil
 	}
-	if strings.Contains(s, ".") {
-		f, err := n.Float64()
-		if err != nil {
-			return fmt.Errorf("jcs: number: %w", err)
-		}
-		buf.WriteString(ecmaScriptNumber(f))
-		return nil
-	}
-	i, err := n.Int64()
+	f, err := n.Float64()
 	if err != nil {
-		f, err2 := n.Float64()
-		if err2 != nil {
-			return fmt.Errorf("jcs: number: %w", err)
-		}
-		buf.WriteString(ecmaScriptNumber(f))
-		return nil
+		return fmt.Errorf("jcs: number: %w", err)
 	}
-	buf.WriteString(strconv.FormatInt(i, 10))
+	s, err := ecmaScriptNumber(f)
+	if err != nil {
+		return fmt.Errorf("jcs: number: %w", err)
+	}
+	buf.WriteString(s)
 	return nil
 }
 
-func ecmaScriptNumber(f float64) string {
-	if mathIsNaN(f) || mathIsInf(f) {
-		return "null"
+// ecmaScriptNumber writes a number as RFC 8785 section 3.2.2.3 says, which is
+// how encoding/json writes a float64, but for negative zero.
+func ecmaScriptNumber(f float64) (string, error) {
+	if f == 0 {
+		return "0", nil
 	}
-	s := strconv.FormatFloat(f, 'g', -1, 64)
-	if strings.Contains(s, "e") || strings.Contains(s, "E") {
-		return s
-	}
-	if !strings.Contains(s, ".") && !strings.Contains(s, "e") && !strings.Contains(s, "E") {
-		if s == "-0" {
-			return "0"
-		}
-		return s
-	}
-	return s
+	b, err := json.Marshal(f)
+	return string(b), err
 }
 
 func writeCanonicalString(buf *bytes.Buffer, s string) error {
@@ -198,12 +178,4 @@ func lexicographicUTF16(a, b string) int {
 		return -1
 	}
 	return 1
-}
-
-func mathIsNaN(f float64) bool {
-	return f != f
-}
-
-func mathIsInf(f float64) bool {
-	return f > 1e308 || f < -1e308
 }

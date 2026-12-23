@@ -474,9 +474,11 @@ func askWitness(ctx context.Context, client *http.Client, pool []BootstrapWitnes
 	// old one, or beside a log it changed. So all are asked at once, every
 	// answer is waited for within the deadline, and of those whose log
 	// verifies and is the one the notice states, the one that goes furthest is
-	// taken. Where the read is asked fresh, only an answer the witness
-	// confirmed with a fresh tip is taken. What any of them kept as a
-	// conflicting event is kept, because the identity's own signature proves it.
+	// taken. Where the read is asked fresh, an answer the witness confirmed with
+	// a fresh tip is taken before one it did not, but never one that it holds
+	// nothing before its signed notice that it holds something. What any of them
+	// kept as a conflicting event is kept, because the identity's own signature
+	// proves it.
 	answers := make([]oneWitnessAnswer, len(hints))
 	var wg sync.WaitGroup
 	for i, hint := range hints {
@@ -491,7 +493,7 @@ func askWitness(ctx context.Context, client *http.Client, pool []BootstrapWitnes
 	var conflicting []map[string]interface{}
 	for i, a := range answers {
 		conflicting = append(conflicting, a.conflicting...)
-		if a.servesItsLog(ownerAID) && (!bool(fresh) || a.fresh) && (best < 0 || a.state.SN > answers[best].state.SN) {
+		if a.servesItsLog(ownerAID) && (best < 0 || a.saysMoreThan(answers[best])) {
 			best = i
 		}
 	}
@@ -502,6 +504,20 @@ func askWitness(ctx context.Context, client *http.Client, pool []BootstrapWitnes
 	out := answers[best]
 	out.conflicting = conflicting
 	return out
+}
+
+// saysMoreThan reports whether a is taken before b, each an answer for the same
+// witness that serves its log: one holding something before one holding
+// nothing, then one the witness confirmed fresh, then the one that goes
+// furthest.
+func (a oneWitnessAnswer) saysMoreThan(b oneWitnessAnswer) bool {
+	if holds := a.state.SN >= 0; holds != (b.state.SN >= 0) {
+		return holds
+	}
+	if a.fresh != b.fresh {
+		return a.fresh
+	}
+	return a.state.SN > b.state.SN
 }
 
 // servesItsLog reports whether the answer carries the log its signed notice
@@ -544,15 +560,8 @@ func askWitnessAt(ctx context.Context, client *http.Client, hint, key, ownerAID 
 	}
 	out := oneWitnessAnswer{base: base, state: state}
 	if fresh {
-		out.fresh = freshTipAgrees(ctx, c, base, key, ownerAID, presented, state)
-		if !out.fresh {
-			// The witness may have taken an event between its notice and its
-			// tip: its notice is asked once more, and the copy with it.
-			if again, err := FetchKeyState(ctx, c, base, key, ownerAID, presented, now); err == nil && (again.SN != state.SN || again.SAID != state.SAID) {
-				out.state = again
-				out.fresh = freshTipAgrees(ctx, c, base, key, ownerAID, presented, again)
-			}
-		}
+		out.confirmed(ctx, c, key, ownerAID, presented, now)
+		return out
 	}
 	// What the witness serves as its copy is not believed, but a receipt proves
 	// itself and a signed rival proves itself.
@@ -568,21 +577,77 @@ func askWitnessAt(ctx context.Context, client *http.Client, hint, key, ownerAID 
 	return out
 }
 
+// confirmingRounds is how many times one witness is asked for a copy and a tip
+// that agree, within the deadline of the whole reading.
+const confirmingRounds = 4
+
+// confirmed fills in the copy the witness at a.base serves, and whether it
+// confirmed a.state with a fresh tip. The two are asked at once, so a witness
+// that is slow to answer has as long to give both as it would to give its copy
+// alone. The event a notice departs with (shown) is not asked for: whoever asks
+// fresh reads the copy itself.
+//
+// It is asked again where its copy or its tip was lost, or where the witness has taken an
+// event since its notice, so that neither keeps it from counting. A witness that
+// signed another tip and gives the same notice again has nothing more to say.
+func (a *oneWitnessAnswer) confirmed(ctx context.Context, c *http.Client, key, aid string, presented []map[string]interface{}, now time.Time) {
+	var conflicting []map[string]interface{}
+	next, lost := *a, true
+	for round := 0; round < confirmingRounds && ctx.Err() == nil; round++ {
+		if round > 0 {
+			again, err := FetchKeyState(ctx, c, a.base, key, aid, presented, now)
+			switch moved := again.SN != next.state.SN || again.SAID != next.state.SAID; {
+			case err != nil:
+				lost = true
+				continue
+			case !moved && !lost:
+				a.conflicting = conflicting
+				return
+			}
+			next.state = again
+		}
+		type tipAnswer struct{ agrees, answered bool }
+		tip := make(chan tipAnswer, 1)
+		state := next.state
+		go func() {
+			agrees, answered := freshTipAgrees(ctx, c, a.base, key, aid, presented, state)
+			tip <- tipAnswer{agrees, answered}
+		}()
+		kel, rivals, err := FetchReplica(ctx, c, a.base, aid, presented)
+		if err == nil {
+			next.replica = kel
+			conflicting = append(conflicting, rivals...)
+		}
+		t := <-tip
+		next.fresh, lost = t.agrees, !t.answered || err != nil
+		// An answer already confirmed is not given up for one that is not.
+		if round == 0 || next.fresh || !a.fresh {
+			*a = next
+		}
+		// One that answers afresh with nothing has no copy to give.
+		if next.fresh && (next.state.SN < 0 || !lost && len(next.replica) <= next.state.SN+1) {
+			break
+		}
+	}
+	a.conflicting = conflicting
+}
+
 // freshTipAgrees asks the witness at base for its tip of aid's log over a
 // nonce made for this question, and reports whether it signed, with key, that
-// its newest event is the one state names. It is asked at the address that
+// its newest event is the one state names (agrees), and whether it signed any
+// tip at all (answered). It is asked at the address that
 // gave the notice, so that the two answers are from the same place.
-func freshTipAgrees(ctx context.Context, c *http.Client, base, key, aid string, presented []map[string]interface{}, state witnessproto.KeyState) bool {
+func freshTipAgrees(ctx context.Context, c *http.Client, base, key, aid string, presented []map[string]interface{}, state witnessproto.KeyState) (agrees, answered bool) {
 	nonce, err := aFreshNonce()
 	if err != nil {
-		return false
+		return false, false
 	}
 	var ans TipAnswer
 	if err := getWitness(ctx, c, base, "/witness/kel/"+aid+"/tip?nonce="+nonce, presented, &ans); err != nil {
-		return false
+		return false, false
 	}
 	tip, ok := heldTipOf(aid, key, nonce, ans)
-	return ok && tip.SN == state.SN && tip.SAID == state.SAID
+	return ok && tip.SN == state.SN && tip.SAID == state.SAID, ok
 }
 
 // witnessClient is the client to ask the witness registered at hint with. One the

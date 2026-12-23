@@ -91,7 +91,7 @@ func TestAnAppsKeyIsRefusedOnEveryRouteButItsOwn(t *testing.T) {
 			continue
 		}
 		rec := httptest.NewRecorder()
-		w.h.ServeHTTP(rec, w.signedAsTheApp(t, method, path, ""))
+		noPanicIn(t, w.h).ServeHTTP(rec, w.signedAsTheApp(t, method, path, ""))
 		if rec.Code != http.StatusForbidden {
 			t.Errorf("%s was answered %d for an app's key", route, rec.Code)
 		}

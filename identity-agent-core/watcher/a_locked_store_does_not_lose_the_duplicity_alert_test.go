@@ -3,14 +3,11 @@ package watcher
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
-
-	"modernc.org/sqlite"
 
 	"identity-agent-core/sqlitedb"
 )
@@ -139,36 +136,4 @@ func aStoreThatDoesNotWait(t *testing.T) (*Service, *sql.DB, string) {
 func TestAStoreThatRefusesAtOnceIsTriedAgainUntilTheLockGoes(t *testing.T) {
 	ws, _, path := aStoreThatDoesNotWait(t)
 	theAlertSurvivesAWriteLockHeldFor(t, ws, path, 300*time.Millisecond)
-}
-
-// What the driver returns for a locked database is recognised by its own error
-// code, also when another error wraps it, and an error that is not about a busy
-// or locked database is not taken for one.
-func TestTheDriversOwnBusyErrorIsRecognisedByItsCode(t *testing.T) {
-	_, db, path := aStoreThatDoesNotWait(t)
-	released := writeLockHeld(t, path, 200*time.Millisecond)
-	_, err := db.Exec(`INSERT INTO duplicity_alerts (aid, sequence_num, our_digest, their_digest, detected_at)
-		VALUES ('EBusy', 1, 'o', 't', '2026-01-01T00:00:00Z')`)
-	<-released
-	if err == nil {
-		t.Fatal("a write to a locked database with no busy timeout was not refused")
-	}
-	var driverErr *sqlite.Error
-	if !errors.As(err, &driverErr) {
-		t.Fatalf("the refusal is not the driver's own error: %T %v", err, err)
-	}
-	if !hasBusyOrLockedCode(err) || !isBusyOrLocked(err) {
-		t.Fatalf("the driver's refusal (code %d) was not recognised as busy: %v", driverErr.Code(), err)
-	}
-	if wrapped := fmt.Errorf("keeping the alert: %w", err); !hasBusyOrLockedCode(wrapped) {
-		t.Fatalf("the driver's refusal was not recognised once wrapped: %v", wrapped)
-	}
-
-	_, err = db.Exec(`INSERT INTO duplicity_alerts (aid) VALUES ('ENotBusy')`)
-	if err == nil {
-		t.Fatal("a row with no sequence number was stored")
-	}
-	if hasBusyOrLockedCode(err) || isBusyOrLocked(err) {
-		t.Fatalf("an error that is not about a locked database was taken for one: %v", err)
-	}
 }

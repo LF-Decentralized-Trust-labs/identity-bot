@@ -102,7 +102,7 @@ func TestABrowsersTokenIsNotTheOwner(t *testing.T) {
 		r := remote(method, path, "")
 		r.Header.Set("Authorization", "Bearer a-token-a-browser-holds")
 		r.Header.Set("Origin", browserOrigin)
-		if w := serveWithin(router, r); w.Code != http.StatusUnauthorized && w.Code != http.StatusForbidden {
+		if w := serveWithin(noPanicIn(t, router), r); w.Code != http.StatusUnauthorized && w.Code != http.StatusForbidden {
 			t.Errorf("%s %s answered %d to a browser's token; only the owner's key reaches it",
 				method, route, w.Code)
 		}
@@ -156,7 +156,7 @@ func TestTheCoreAnswersNoBrowserOrigin(t *testing.T) {
 				asked = append(asked, real)
 			}
 			for _, r := range asked {
-				if serveWithin(router, r).Header().Get("Access-Control-Allow-Origin") != "" {
+				if serveWithin(noPanicIn(t, router), r).Header().Get("Access-Control-Allow-Origin") != "" {
 					answering[key] = true
 				}
 			}

@@ -26,16 +26,13 @@ import (
 // else.
 func notifyTestServer(t *testing.T) *CoreServer {
 	t.Helper()
-	dir := t.TempDir()
-	store, err := asset.NewStore(dir)
+	s := newAuthTestServer(t)
+	store, err := asset.NewStore(s.DataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &CoreServer{
-		localOwnerSecret: testOwnerSecret,
-		DataDir:          dir,
-		assetHandler:     &asset.Handler{Store: store},
-	}
+	s.assetHandler = &asset.Handler{Store: store}
+	return s
 }
 
 func enrolledMachine(t *testing.T, s *CoreServer, aid string) ed25519.PrivateKey {

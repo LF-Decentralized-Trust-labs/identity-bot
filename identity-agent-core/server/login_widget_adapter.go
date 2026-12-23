@@ -409,8 +409,10 @@ func corsPreflight(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// sameOrigin says whether two web origins are the same, ignoring case,
-// surrounding space and a trailing slash.
+// sameOrigin says whether two addresses as they were typed or received are the
+// same, ignoring case, surrounding space and a trailing slash. Either may have
+// a path, as an address behind a relay does, so it is not held to an origin's
+// one spelling (endpointrecord.CheckOrigin), which has none.
 func sameOrigin(a, b string) bool {
 	norm := func(o string) string { return strings.ToLower(strings.TrimRight(strings.TrimSpace(o), "/")) }
 	return a != "" && norm(a) == norm(b)

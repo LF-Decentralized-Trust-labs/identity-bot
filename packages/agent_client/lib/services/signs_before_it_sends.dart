@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'a_whole_request.dart';
+import 'the_core_in_this_app.dart';
 import 'the_core_is_settled.dart';
 import 'the_owner_at_this_computer.dart';
 
@@ -52,30 +54,11 @@ abstract class SignsBeforeItSends extends http.BaseClient {
     await _untilTheCoreIsSettled(request.url);
 
     // A streamed or multipart body is read once, here, into the bytes that are
-    // both signed and sent — passing it through would be an unsigned request.
-    // The headers are copied AFTER finalize(): a multipart request sets its
-    // content-type, boundary included, only when it is finalized, and a copy
-    // taken first sends the body without the boundary that delimits it.
-    final http.Request plain;
-    if (request is http.Request) {
-      plain = request;
-    } else {
-      final bytes = await request.finalize().toBytes();
-      plain = http.Request(request.method, request.url)
-        ..headers.addAll(request.headers)
-        ..bodyBytes = bytes
-        ..followRedirects = request.followRedirects
-        ..maxRedirects = request.maxRedirects
-        ..persistentConnection = request.persistentConnection;
-    }
+    // both signed and sent: passing it through would be an unsigned request.
+    final plain = await theWholeOf(request);
 
     final proof = await headersFor(plain);
-    final signed = http.Request(plain.method, plain.url)
-      ..headers.addAll(plain.headers)
-      ..bodyBytes = plain.bodyBytes
-      ..followRedirects = plain.followRedirects
-      ..maxRedirects = plain.maxRedirects
-      ..persistentConnection = plain.persistentConnection;
+    final signed = aCopyOf(plain);
     signed.headers.addAll(proof);
     return inner.send(signed);
   }
@@ -89,6 +72,10 @@ abstract class SignsBeforeItSends extends http.BaseClient {
     } on TimeoutException {
       throw ThisMachineCouldNotSign(
           'this app is still starting up, try again in a moment', url);
+    }
+    // A core inside this app that could not be brought back once may be now.
+    if (!TheCoreIsSettled.worked && !TheCoreIsSettled.isRunningThis) {
+      await TheCoreInThisApp.bringItBackIfAway();
     }
     if (!TheCoreIsSettled.worked) {
       throw ThisMachineCouldNotSign(

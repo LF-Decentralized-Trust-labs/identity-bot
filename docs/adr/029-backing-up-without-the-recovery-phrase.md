@@ -16,6 +16,9 @@
 **Amended:** 2026-12-01 — Amendment 10: a root seed reaches a device by one of three acts and nothing else makes or replaces one; the core is told what kind of device it runs on before it starts; an identity is first recorded only where the stored seed makes its key; what a backup status may say depends on the kind of device, and a backup only its writer could open is not written. It supersedes parts of Amendment 9 (see "Amendment 10, 2026-12-01: where a root seed may come from, and where an identity may be recorded" at the end)
 **Amended:** 2026-12-05 — Amendment 11: an owner's key is found from bytes in the archive, not by a search (see "Amendment 11, 2026-12-05: an owner's key is found from bytes in the archive, not by a search" at the end)
 **Amended:** 2026-12-07 — Amendment 12: an organisation's recovery rotation is signed by its owners; a machine takes no restore by recovery words, only by its owners' approval; a restore by approval waits for the owner's device to sign; a machine is recorded where its seed makes the key an organisation's establishment event lists first; a waiting machine may take a lost machine's place; a restored machine makes its new key through a salt of its own, which the machine it replaces cannot make; an owner's device signs a new machine key only as somebody with standing proposed it (see "Amendment 12, 2026-12-07: an organisation's owners sign its restore" at the end)
+**Amended:** 2026-12-08 — Amendment 13: a copy is made again when what only a backup brings back changes (at the end)
+**Amended:** 2026-12-11 — Amendment 14: every archive is signed by its identity, and a restore checks nothing else about who wrote it (at the end)
+**Amended:** 2026-12-22 — Amendment 15: every owner's key opens an owned Identity Agent's backups, and a copy a day old is made again (at the end)
 
 ## Context
 
@@ -1323,7 +1326,7 @@ Each says which kind it is.
   copy is behind.
 - **Everything else is as old as the newest copy.** Credentials received, messages and a contact's
   details are not in decision 1: each can be given again by whoever gave it. A copy is still made
-  when one is a day old. *Accepted by design.*
+  when one is a day old (Amendment 15, decision 5). *Accepted by design.*
 - **A copy saved elsewhere before its marker was kept cannot be told from one that is behind.** A
   front end says it may not hold everything, and offers to save a new one. *Accepted by design:* it
   errs towards one more copy.
@@ -1575,3 +1578,98 @@ open the Identity Agent that made it, update it, and make a new backup.
 
 The record of an owner's machines no longer holds a key archives are checked against, and a device
 that lost that record, or never had it, checks a machine's archive as well as one that kept it.
+
+## Amendment 15, 2026-12-22: every owner's key opens an owned Identity Agent's backups, and a copy a day old is made again
+
+### Context
+
+This decision says any one owner restores an owned Identity Agent. Its backups were sealed to one
+owner's key: the founding owner's, or that of the owner who asked for a replacement (ADR-087). An
+owner brought in by an ownership ceremony sent a backup key in the redeem they sign, and the
+machine did not record it. So an organisation of three owners whose founding owner lost their
+device and words had backups nobody could open.
+
+And a machine nobody sits at wrote a copy on itself only when what Amendment 13 names changed, so
+everything else in that copy could be months old.
+
+### Decision
+
+**1. The keys an owned Identity Agent seals to are those of the owners its key log names.** Each
+owner who accepts an ownership ceremony gives a backup key and their owner bytes, in the text their
+owner identity and their owner key both sign. The machine holds them with the ceremony. Once the
+ceremony's rotation is made it records them:
+
+- an owner who took part has the key they gave, or, where they gave none, the one recorded before;
+- an owner carried forward without taking part keeps the one recorded for them;
+- an owner the rotation no longer names has none.
+
+A ceremony that ends without its rotation changes nothing, and the keys given for it are dropped.
+Whether the rotation was made is read from the key log: a machine that stops once it is there, and
+before anything else is recorded, finishes at its next start, or before the next ceremony begins,
+and that ceremony cannot be abandoned. A ceremony that brings somebody in and would leave more than
+40 owners is refused. A replacement of a machine does the same for each owner who takes part; a
+restore does not, since the archive carries the keys. No answer the machine gives about a ceremony
+carries them.
+
+The keys are changed in the backup configuration under one lock with every other change to it, so
+a setting written at the same moment does not put back the owners before.
+
+**2. Which owner gave each key is recorded** in `owners_backup_keys.json`, in the data directory,
+so every archive carries it. A machine from before this amendment holds one key and no such record:
+that key is the owner's it was sealed to in the same act.
+
+**3. A key that would harm the other owners is refused when it is given:** one nothing can be
+sealed to, since every archive is sealed to every owner; one not written the one way standard
+base64 writes it; and a key or owner bytes that another owner gave. A founding and a replacement
+take a list of keys from one owner. Where all the owners' keys together are more than 40, the most
+the volume's recovery record has room for, each owner keeps the first they gave. Whether a key
+comes from the owner's own recovery words cannot be checked by the machine; a wrong one leaves out
+only the owner who gave it.
+
+**4. When the owners change, everything sealed to them is made again.**
+
+- *The copy on the device.* The keys are in the marker (Amendment 13), so the copy is behind and a
+  new one is written.
+- *Each destination.* The record of what was sent names the set of keys the last complete archive
+  was sealed to. Once that is not the set now, the next archive is complete: an owner brought in
+  could not open the one the changes would rest on.
+- *The owners' recovery slot of a sealed machine's volume* (ADR-043) is replaced: a new secret,
+  sealed to the owners now. The old slot is taken out of, and the new one added to, one checked copy
+  of the header in memory, which is checked again and only then written, so a step that fails leaves
+  the slot there was. A machine that stops during that write still opens its volume with its own
+  launch's key. The backup configuration records whom the slot was made for. A slot that could not
+  be replaced, or that nothing says whom it was made for, is replaced at the next start.
+
+**5. The newest copy on the device is owed again once it is a day old,** though its marker is the
+marker now. It is made at the same comparison, in the same way, as one that is behind
+(Amendment 13, decision 5). It is not behind, and status does not say so: `last_copy_on_device_at`
+says when it was made. A copy dated a day or more ahead, by a clock since put back, is owed again
+too.
+
+The tests: `TestAnOwnerBroughtInOpensTheOrganisationsBackupsUntilTheyAreRemoved` brings a person in
+through two real Identity Agents and opens the copy and the archive with what each owner's words
+make, before, while and after they are an owner.
+`TestAChangeOfOwnersSendsACompleteArchiveTheOwnersNowOpen` reads the kind of each archive sent.
+`TestTheRecoverySlotIsMadeAgainOnARealVolume` replaces the slot with cryptsetup and asks cryptsetup
+which secrets open it. `TestAMachineStoppedOnceItsOwnersChangedFollowsThemLater` stops the machine
+once the rotation is in its key log. `TestASettingWrittenWhileTheOwnersChangeKeepsTheNewKeys`
+writes settings while the owners change.
+`TestAnOwnedMachineKeepsACopyOnItselfAndMakesItAgainEveryDay` runs an organisation's machine whose
+copy turns a day old.
+
+### Limits
+
+| Limit | Kind | Does it stop this change doing its job? | Fix | Task |
+|---|---|---|---|---|
+| Archives and copies made before an owner was removed still open for them, and so does one that was already being made. | Accepted by design | No: everything made after is sealed to the owners there are. | None: a file that has left cannot be recalled. | none needed |
+| Replacing the volume's recovery slot does not change the volume key, so an owner since removed is certain to be shut out of the disk only once the volume is encrypted again. | Not built yet | Partly, where a removed owner can reach the disk. | Encrypt the volume again under a new key when an owner is removed. | tracked |
+| An owner whose key the machine was never given cannot open its backups until they take part in an ownership ceremony other than a restore's. | Not built yet | Partly, for owners brought in before this change or carried forward in a replacement. | Their device gives the key, signed as that owner, with no ceremony. | tracked |
+| Where no owner who stays has a key on the machine, it goes on sealing to the keys it has, a removed owner's among them. | Not built yet | Partly, in that case. | As the limit above. | tracked |
+| A recovery slot that could not be replaced is tried again only at the next start. | Not built yet | No: it is replaced then. | Try again at an interval, and say so in status. | tracked |
+| Where two owners give the same owner bytes in one ceremony, the second is refused, whoever they belong to. | Accepted by design | No: the refusal names who gave them, and the ceremony is begun again. | None: only an owner's own device can tell whose they are. | none needed |
+
+### Consequences
+
+An organisation is restored by any owner who has the archive and their words, with the approvals
+its threshold asks for (Amendment 12). Bringing an owner in, or removing one, costs one complete
+archive to each destination, and so does the update to this amendment.

@@ -25,11 +25,12 @@ package contractcheck
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -92,7 +93,7 @@ func (s *Schema) matches(def string, v any, closed bool) []string {
 	for _, r := range d.Required {
 		required[r] = true
 	}
-	for _, name := range sortedKeys(written) {
+	for _, name := range slices.Sorted(maps.Keys(written)) {
 		if _, declared := d.Properties[name]; !declared {
 			out = append(out, fmt.Sprintf("%s: Go writes %q, the schema does not declare it", where, name))
 			continue
@@ -104,7 +105,7 @@ func (s *Schema) matches(def string, v any, closed bool) []string {
 			out = append(out, fmt.Sprintf("%s: Go may leave out %q, the schema requires it", where, name))
 		}
 	}
-	for _, name := range sortedKeys(d.Properties) {
+	for _, name := range slices.Sorted(maps.Keys(d.Properties)) {
 		if !written[name] {
 			out = append(out, fmt.Sprintf("%s: the schema declares %q, Go never writes it", where, name))
 		}
@@ -137,15 +138,6 @@ func fieldsOf(t reflect.Type) (written, always map[string]bool) {
 	return written, always
 }
 
-func sortedKeys[V any](m map[string]V) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
-}
-
 // ObjectDefs are the names of the definitions that describe a JSON object. A
 // test holds each to a Go type, and fails on any it does not name, so a
 // definition added to the schema cannot go unchecked.
@@ -156,7 +148,7 @@ func (s *Schema) ObjectDefs() []string {
 			out = append(out, name)
 		}
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 

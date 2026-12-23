@@ -218,7 +218,11 @@ func TestAReplacementIsAskedOnlyByAnOwnerWithTheOrganisationsLog(t *testing.T) {
 func (o *anOrganisation) replacedByTwoOfThree(t *testing.T) (*anOrganisation, pairingBeginResponse) {
 	t.Helper()
 	w, offer, code := o.aWaitingMachine(t)
-	status, c, body := o.askToReplace(t, w, offer, code, o.theFoundingOwnerClaims(t), nil)
+	status, c, body := o.askToReplace(t, w, offer, code, o.theFoundingOwnerClaims(t), func(b map[string]any) {
+		if k := o.gives[o.a.OwnerAID]; k != nil {
+			b["backup_seal_public_keys_b64"], b["backup_seal_owner_bytes_b64"] = []string{k.PublicKeyB64}, []string{k.OwnerBytesB64}
+		}
+	})
 	if status != http.StatusOK {
 		t.Fatalf("the replacement did not start: %d %s", status, body)
 	}

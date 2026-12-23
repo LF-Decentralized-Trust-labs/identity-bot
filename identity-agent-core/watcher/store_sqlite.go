@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"identity-agent-core/store"
 )
 
 // SQLiteStore implements Store against identity.db watcher tables.
@@ -43,7 +45,7 @@ func (s *SQLiteStore) RecordFirstSeen(rec FirstSeenRecord) error {
 func (s *SQLiteStore) getFirstSeen(aid string, seq int) (*FirstSeenRecord, error) {
 	row := s.db.QueryRow(`
 		SELECT aid, sequence_num, kel_digest, first_seen_at, last_confirmed_at,
-		       seen_count, source_type, source_url, proven
+		       seen_count, source_type, COALESCE(source_url, ''), proven
 		FROM kel_first_seen WHERE aid = ? AND sequence_num = ?`, aid, seq)
 	return scanFirstSeen(row)
 }
@@ -51,7 +53,7 @@ func (s *SQLiteStore) getFirstSeen(aid string, seq int) (*FirstSeenRecord, error
 func (s *SQLiteStore) listFirstSeen(aid string) ([]FirstSeenRecord, error) {
 	rows, err := s.db.Query(`
 		SELECT aid, sequence_num, kel_digest, first_seen_at, last_confirmed_at,
-		       seen_count, source_type, source_url, proven
+		       seen_count, source_type, COALESCE(source_url, ''), proven
 		FROM kel_first_seen WHERE aid = ? ORDER BY sequence_num`, aid)
 	if err != nil {
 		return nil, err
@@ -146,13 +148,14 @@ func (s *SQLiteStore) InsertDuplicityAlertContext(ctx context.Context, alert Dup
 			return 0, err
 		}
 		// The open-alert index can ignore a write for the same fork made in
-		// another second. That alert is the one that was asked for.
+		// another second, or from the fork's other side. That alert is the one
+		// that was asked for.
 		err = tx.QueryRowContext(ctx, `
-			SELECT id FROM duplicity_alerts
-			 WHERE aid = ? AND sequence_num = ? AND our_digest = ? AND their_digest = ?
-			   AND COALESCE(kind, 'duplicity') = ? AND COALESCE(resolved, 0) = 0
-			 ORDER BY id LIMIT 1`,
-			alert.AID, alert.SequenceNum, alert.OurDigest, alert.TheirDigest, alert.Kind).Scan(&id)
+			WITH asked (sequence_num, our_digest, their_digest, evidence_json) AS (VALUES (?, ?, ?, ?))
+			SELECT d.id FROM duplicity_alerts d, asked
+			 WHERE d.aid = ? AND `+store.ForkKeySQL("d.")+` = `+store.ForkKeySQL("asked.")+`
+			   AND d.kind = 'duplicity' AND ? = 'duplicity' AND COALESCE(d.resolved, 0) = 0`,
+			alert.SequenceNum, alert.OurDigest, alert.TheirDigest, alert.Evidence, alert.AID, alert.Kind).Scan(&id)
 		if err == nil {
 			return id, tx.Commit()
 		}
@@ -164,6 +167,18 @@ func (s *SQLiteStore) InsertDuplicityAlertContext(ctx context.Context, alert Dup
 	}
 	return 0, fmt.Errorf("the %s alert for %s at %d was not stored: an alert with its identity was resolved in each of the %d seconds from %s",
 		alert.Kind, alert.AID, alert.SequenceNum, alertSecondsMoved+1, alert.DetectedAt.UTC().Format(time.RFC3339))
+}
+
+func (s *SQLiteStore) giveAlertProof(id int64, evidence string) error {
+	res, err := s.db.Exec(`UPDATE duplicity_alerts SET evidence_json = ?
+		 WHERE id = ? AND evidence_json = '' AND COALESCE(resolved, 0) = 0`, evidence, id)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return errors.Join(errAlertChanged, err)
+	}
+	return nil
 }
 
 func (s *SQLiteStore) listDuplicityAlerts(aid string) ([]DuplicityAlert, error) {

@@ -265,10 +265,11 @@ before a machine's request is admitted:
   again, and a check that fails admits no machine until one succeeds. Interactions beyond
   are verified after the log kept here and taken up as an interaction signed on another
   device is: appended at the next place, as published and signed.
-- A witness counts here only where it also signs, over a nonce made for the question, that
-  the newest event it holds is the one its signed notice states
-  (`GET /witness/kel/{aid}/tip`), asked at the address that gave the notice. A witness
-  that holds nothing does not count here, even for a log that is its inception alone.
+- A witness counts, here as in a restore, only where it also signs, over a nonce made for
+  the question, that the newest event it holds is the one its signed notice states
+  (`GET /witness/kel/{aid}/tip`), asked at the address that gave the notice. A copy it
+  did not confirm is not judged here. A witness that holds nothing does not count here, even
+  for a log that is its inception alone.
 - Taking up an interaction without what it anchors, here or from the device that holds the
   key, records every credential on record that it anchors a later event of than its
   issuance as revoked, and removes from the file a machine whose grant that was, and the
@@ -296,8 +297,9 @@ before a machine's request is admitted:
 - A witness is asked where this Identity Agent sends it key events: at the address the
   registry of witness operators gives, or, for a contact the owner vouches for that is a
   witness, at the contact's. Where two contacts name one witness key both are asked,
-  and the answer taken is the one whose log verifies, is the log the notice signed by
-  that key states, and goes furthest. Every one of them is waited for, so an address that does
+  and the answer taken is one whose log verifies and is the log the notice signed by that
+  key states: one the witness confirmed before one it did not, and then the one that goes
+  furthest. Every one of them is waited for, so an address that does
   not answer can hold the reading to its deadline, 20 seconds.
 - No machine is admitted where the witnesses cannot be read or too few answer, where what
   they hold conflicts with the log kept here, where an event signed on the device that
