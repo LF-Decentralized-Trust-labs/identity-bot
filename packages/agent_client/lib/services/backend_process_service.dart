@@ -424,6 +424,7 @@ class BackendProcessService {
         debugPrint('[BackendProcess] Exited with code: $code');
         _appendOutput('[exit] Backend exited with code: $code');
         processExited = true;
+        LocalOwnerSecret.askTheCoreAgain();
         exitCode = code;
         _isRunning = false;
         _backendProcess = null;

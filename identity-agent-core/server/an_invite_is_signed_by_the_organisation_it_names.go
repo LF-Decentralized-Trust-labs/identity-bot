@@ -12,8 +12,6 @@ import (
 	"identity-agent-core/login"
 	"identity-agent-core/statements"
 	"identity-agent-core/witness"
-
-	keri "github.com/grapeid/keri-go"
 )
 
 // AN INVITE IS SIGNED BY THE ORGANISATION IT NAMES, AND AN AGREEMENT TO OWN
@@ -123,9 +121,10 @@ var errOnlyAnOwnerAnswersThis = errors.New("this invite is not signed by the org
 //     (theOrganisationAsks). Anybody may then be asked, a person it is
 //     bringing in included;
 //   - or that log already names, as an owner, an owner identity this device
-//     holds. An organisation whose machine is lost, or is being restored, has
-//     no key to sign an invite with, and its owners are asked by the machine
-//     that would replace it. Only they are: nothing is made for the
+//     holds and that agreed to be one (theOwnerIdentityThatAgreed). An
+//     organisation whose machine is lost, or is being restored, has no key to
+//     sign an invite with, and its owners are asked by the machine that would
+//     replace it. Only they are: nothing is made for the
 //     organisation and nobody new is introduced to whoever asks, and an
 //     owner's device signs a rotation that names a new machine key only where
 //     somebody with standing proposed that key (ADR-087 Amendment 6).
@@ -139,20 +138,19 @@ func (s *CoreServer) theInviteToOwnIsTheOrganisations(p signerPayload, signerOOB
 	if _, err := s.theVerifiedParty(p.SiteAID, p.SiteOOBI, p.OrgOOBI); err != nil {
 		return false, fmt.Errorf("%w (its key log could not be verified: %v)", errOnlyAnOwnerAnswersThis, err)
 	}
-	events, err := s.theOrganisationsEvents(p.SiteAID, p.SiteOOBI)
+	records, err := s.theOrganisationsLog(p.SiteAID, p.SiteOOBI)
 	if err != nil {
 		return false, fmt.Errorf("%w (its key log could not be read: %v)", errOnlyAnOwnerAnswersThis, err)
 	}
-	return false, s.anOwnerIsNamedIn(events)
-}
-
-// anOwnerIsNamedIn refuses where the organisation's log, as events, names no
-// owner identity this device holds.
-func (s *CoreServer) anOwnerIsNamedIn(events []*keri.Event) error {
-	if named, err := s.theOwnerIdentityNamedIn(events); err != nil || named == "" {
-		return errOnlyAnOwnerAnswersThis
+	_, kel, _, err := theLogOf(records)
+	if err != nil {
+		return false, fmt.Errorf("%w (its key log could not be read: %v)", errOnlyAnOwnerAnswersThis, err)
 	}
-	return nil
+	owner, err := s.theOwnerIdentityThatAgreed(p.SiteAID, records, kel)
+	if err == nil && owner == "" {
+		err = errOnlyAnOwnerAnswersThis
+	}
+	return false, err
 }
 
 // theNameShown is the name an invite gives its organisation, or the
@@ -200,20 +198,6 @@ func (s *CoreServer) keepTheOrganisationAsAContact(orgAID, orgOOBI string) {
 		contact.ContactCategory = "professional"
 		_ = s.DataStore.SaveContact(*contact)
 	}
-}
-
-// theOwnerIdentityNamedIn is theOwnerIdentityTheLogNames for a log held as
-// parsed events.
-func (s *CoreServer) theOwnerIdentityNamedIn(events []*keri.Event) (string, error) {
-	kel := make([]map[string]interface{}, 0, len(events))
-	for _, ev := range events {
-		var fields map[string]interface{}
-		if err := json.Unmarshal(ev.Raw, &fields); err != nil {
-			return "", fmt.Errorf("the organisation's key log is unreadable: %w", err)
-		}
-		kel = append(kel, fields)
-	}
-	return s.theOwnerIdentityTheLogNames(kel)
 }
 
 // signAnInviteAsThisOrganisation signs the invite fields as the organisation

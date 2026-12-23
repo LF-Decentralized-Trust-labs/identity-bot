@@ -3,10 +3,8 @@ package server
 import (
 	"bytes"
 	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,15 +15,12 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	keri "github.com/grapeid/keri-go"
 
 	"identity-agent-core/backup"
-	"identity-agent-core/drivers"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
 	"identity-agent-core/store"
 	"identity-agent-core/volume"
-	"identity-agent-core/witness"
 )
 
 // anOrganisationThatShowsCodes is a founded organisation served with its whole
@@ -594,44 +589,11 @@ func TestThePhoneSignsNothingUntilTheWitnessesHoldTheNewestLog(t *testing.T) {
 	}
 }
 
-// anInventedOrganisation is served at an address of its own. Its inception is
-// real's, with another machine key and no witness: it names real's owner and
-// that owner's key, which anybody can read from real's log.
-func anInventedOrganisation(t *testing.T, real *anOrganisationThatShowsCodes) (pointer string, sent *aBackupKeyGiven) {
+// showsACode serves another organisation at an address of its own, with a code
+// asking for a backup key that is right in everything. sent is the statement it
+// is given.
+func (org anotherOrganisation) showsACode(t *testing.T) (pointer string, sent *aBackupKeyGiven) {
 	t.Helper()
-	events, err := real.m.DataStore.GetEvents(real.a.MachineAID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := events[0].EventJSON
-	var was struct {
-		V, D string
-		K, B []string
-	}
-	if err := json.Unmarshal([]byte(text), &was); err != nil {
-		t.Fatal(err)
-	}
-	seed := bytes.Repeat([]byte{99}, 32)
-	key := iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey))
-	blank := strings.Repeat("#", len(was.D))
-	swap := func(old, new string) {
-		if !strings.Contains(text, old) {
-			t.Fatalf("the inception does not hold %s", old)
-		}
-		text = strings.ReplaceAll(text, old, new)
-	}
-	swap(was.K[0], key)
-	swap(`"bt":"1","b":["`+was.B[0]+`"]`, `"bt":"0","b":[]`)
-	swap(was.D, blank)
-	swap(was.V, fmt.Sprintf("KERI10JSON%06x_", len(text)))
-	aid := iacrypto.Blake3QB64Must([]byte(text))
-	swap(blank, aid)
-	sig, err := keri.EncodeIndexedSignature(ed25519.Sign(ed25519.NewKeyFromSeed(seed), []byte(text)), keri.SamePlace(0))
-	if err != nil {
-		t.Fatal(err)
-	}
-	kel := []any{map[string]any{"event_json": text, "raw_bytes_b64": base64.StdEncoding.EncodeToString([]byte(text)),
-		"cesr_signature": sig, "event_type": "icp", "public_key": key, "sequence_number": 0}}
 	var ask []byte
 	sent = &aBackupKeyGiven{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -640,148 +602,62 @@ func anInventedOrganisation(t *testing.T, real *anOrganisationThatShowsCodes) (p
 			_, _ = w.Write(ask)
 		case r.Method == http.MethodPost:
 			_ = json.NewDecoder(r.Body).Decode(sent)
-			text, _ := backupKeyReceiptText(aid, sent.Statement)
-			signed, _ := login.SignString(string(text), seed)
+			text, _ := backupKeyReceiptText(org.aid, sent.Statement)
+			signed, _ := login.SignString(string(text), org.seed)
 			_ = json.NewEncoder(w).Encode(aBackupKeyReceipt{Receipt: string(text), Signature: signed})
 		default:
-			_ = json.NewEncoder(w).Encode(map[string]any{"aid": aid, "public_key": key, "kel": kel})
+			_ = json.NewEncoder(w).Encode(map[string]any{"aid": org.aid, "kel": org.records})
 		}
 	}))
 	t.Cleanup(srv.Close)
-	oobi, now := srv.URL+"/public/oobi/"+aid, time.Now().UTC()
-	unsigned, _ := json.Marshal(aBackupKeyAskPayload{V: "ASK1", T: ActionGiveBackupKey, Agent: aid, AgentOOBI: oobi, SignerOOBI: oobi,
-		Nonce: "n", Dt: now.Format(time.RFC3339), Expiry: now.Add(time.Minute).Format(time.RFC3339), SessionToken: "tok"})
-	if ask, err = signAsk(unsigned, seed); err != nil {
+	oobi, now := srv.URL+"/public/oobi/"+org.aid, time.Now().UTC()
+	unsigned, _ := json.Marshal(aBackupKeyAskPayload{V: "ASK1", T: ActionGiveBackupKey, Agent: org.aid, AgentOOBI: oobi, SignerOOBI: oobi,
+		Nonce: "n", Dt: now.Format(time.RFC3339), Expiry: now.Add(5 * time.Minute).Format(time.RFC3339), SessionToken: "tok"})
+	var err error
+	if ask, err = signAsk(unsigned, org.seed); err != nil {
 		t.Fatal(err)
 	}
 	return srv.URL + "/i/tok", sent
 }
 
-// Anybody can write a log that names an owner of another organisation. The
-// phone sends such an organisation nothing, whether its owner founded the real
-// one or was brought in to it.
-func TestThePhoneGivesNothingToAnOrganisationItsOwnerNeverAgreedToOwn(t *testing.T) {
-	o := anOrganisationThatTakesBackupKeys(t)
-	pointer, sent := anInventedOrganisation(t, o)
-	refused := func(who string) {
-		t.Helper()
-		code, out := thePhoneScans(t, o.owner, pointer)
-		if code == http.StatusOK || !strings.Contains(out, errBackupKeyNeverAgreed.Error()) {
-			t.Errorf("%s: %d %s", who, code, out)
-		}
-		if sent.Statement != "" {
-			t.Errorf("%s: the phone sent %s", who, sent.Statement)
-		}
-	}
-	refused("a founding owner")
-	// With no anchor recorded, as for an owner brought in, only a signature
-	// of theirs in the log says so, and this log has none.
-	if _, err := o.owner.DataStore.(*store.SQLiteStore).DB().Exec(`UPDATE machine_owner_identities SET anchored_m = ''`); err != nil {
-		t.Fatal(err)
-	}
-	refused("an owner with no anchor")
-}
-
-// Nor does one that names a brought-in owner first with a key of the
-// attacker's own, which signs that rotation, and then with the owner's real
-// key, read from the real organisation's public log. Its witness holds it all.
-func TestThePhoneGivesNothingWhereAnotherKeySignedForItsOwner(t *testing.T) {
+// The phone gives a key only to an organisation its owner agreed to own,
+// whether they founded one or were brought in.
+func TestThePhoneGivesAKeyOnlyWhereItsOwnerAgreed(t *testing.T) {
 	o := anOrganisationThatTakesBackupKeys(t)
 	pat := adoptingOwner(t)
 	patAID := o.bringInAPhone(t, pat)
-	kel, _, err := o.m.theKeyLogKeptHere(o.a.MachineAID)
-	if err != nil {
+	founders, pats := o.theOwnerKeyListedFor(t, o.a.OwnerAID), o.theOwnerKeyListedFor(t, patAID)
+	for _, tc := range []struct {
+		name  string
+		phone *CoreServer
+		owner string
+		keys  []string
+	}{
+		{"a founding owner", o.owner, o.a.OwnerAID, []string{founders}},
+		{"an owner brought in", pat, patAID, []string{pats}},
+		{"an owner brought in, after a rotation", pat, patAID, []string{"", "", pats}},
+	} {
+		pointer, sent := anotherOrganisationNaming(t, tc.owner, tc.keys...).showsACode(t)
+		code, out := thePhoneScans(t, tc.phone, pointer)
+		if code == http.StatusOK || !strings.Contains(out, errNeverAgreedToOwn.Error()) {
+			t.Errorf("%s: %d %s", tc.name, code, out)
+		}
+		if sent.Statement != "" {
+			t.Errorf("%s: the phone sent %s", tc.name, sent.Statement)
+		}
+	}
+}
+
+// An owner whose own identity has two key logs signs nothing as it.
+func TestAnOwnerWithTwoKeyLogsGivesNoKey(t *testing.T) {
+	o := anOrganisationThatTakesBackupKeys(t)
+	o.itsWitnessesHoldItsLog(t)
+	if err := o.owner.DataStore.MarkMachineOwnerIdentityDuplicitous(o.a.OwnerAID, 1); err != nil {
 		t.Fatal(err)
 	}
-	named, err := drivers.OwnersWithKeys(kel)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var patKey string
-	for _, n := range named {
-		if n.AID == patAID {
-			patKey = n.Key
-		}
-	}
-	priv := func(b byte) ed25519.PrivateKey { return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{b}, 32)) }
-	pub := func(b byte) string { return iacrypto.VerkeyQB64(priv(b).Public().(ed25519.PublicKey)) }
-	dig := func(b byte) string {
-		d, err := iacrypto.NextKeyDigest(pub(b))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return d
-	}
-	wit := witness.BootstrapPool()[0]
-	blank := strings.Repeat("#", 44)
-	finish := func(text string) (string, string) {
-		text = strings.Replace(text, "KERI10JSON000000_", fmt.Sprintf("KERI10JSON%06x_", len(text)), 1)
-		d := iacrypto.Blake3QB64Must([]byte(text))
-		return strings.ReplaceAll(text, blank, d), d
-	}
-	seal := `"a":[{"i":"` + patAID + `","s":"0","d":"` + patAID + `"}]}`
-	icp, aid := finish(`{"v":"KERI10JSON000000_","t":"icp","d":"` + blank + `","i":"` + blank + `","s":"0","kt":"1","k":["` + pub(101) + `","` + pub(102) +
-		`"],"nt":"1","n":["` + dig(103) + `","` + dig(104) + `"],"bt":"1","b":["` + wit.WitnessKey + `"],"c":[],` + seal)
-	rot := func(sn, prior, k0, k1, n0, n1 string) (string, string) {
-		return finish(`{"v":"KERI10JSON000000_","t":"rot","d":"` + blank + `","i":"` + aid + `","s":"` + sn + `","p":"` + prior + `","kt":"1","k":["` + k0 + `","` + k1 +
-			`"],"nt":"1","n":["` + n0 + `","` + n1 + `"],"bt":"1","br":[],"ba":[],` + seal)
-	}
-	r1, d1 := rot("1", aid, pub(103), pub(104), dig(105), dig(106))
-	r2, _ := rot("2", d1, pub(105), patKey, dig(107), dig(108))
-	rec := func(text, ilk string, sn int, signers ...byte) map[string]any {
-		var sigs []string
-		for i, b := range signers {
-			s, err := keri.EncodeIndexedSignature(ed25519.Sign(priv(b), []byte(text)), keri.SamePlace(i))
-			if err != nil {
-				t.Fatal(err)
-			}
-			sigs = append(sigs, s)
-		}
-		return map[string]any{"event_json": text, "raw_bytes_b64": base64.StdEncoding.EncodeToString([]byte(text)), "cesr_signature": sigs[0],
-			"cesr_signatures": sigs, "event_type": ilk, "sequence_number": sn}
-	}
-	log := []any{rec(icp, "icp", 0, 101), rec(r1, "rot", 1, 103, 104), rec(r2, "rot", 2, 105)}
-	for _, r := range log {
-		e := r.(map[string]any)
-		body, _ := json.Marshal(map[string]any{"aid": aid, "event_b64": e["raw_bytes_b64"], "cesr_signatures": e["cesr_signatures"]})
-		resp, err := http.Post(wit.URL+"/witness/event", "application/json", bytes.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("the witness did not take the invented log, so this shows nothing: %d", resp.StatusCode)
-		}
-	}
-	inForce := bytes.Repeat([]byte{105}, 32)
-	var ask []byte
-	var got aBackupKeyGiven
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.HasPrefix(r.URL.Path, "/i/"):
-			_, _ = w.Write(ask)
-		case r.Method == http.MethodPost:
-			_ = json.NewDecoder(r.Body).Decode(&got)
-			text, _ := backupKeyReceiptText(aid, got.Statement)
-			s, _ := login.SignString(string(text), inForce)
-			_ = json.NewEncoder(w).Encode(aBackupKeyReceipt{Receipt: string(text), Signature: s})
-		default:
-			_ = json.NewEncoder(w).Encode(map[string]any{"aid": aid, "public_key": pub(105), "kel": log})
-		}
-	}))
-	defer srv.Close()
-	oobi, now := srv.URL+"/public/oobi/"+aid, time.Now().UTC()
-	un, _ := json.Marshal(aBackupKeyAskPayload{V: "ASK1", T: ActionGiveBackupKey, Agent: aid, AgentOOBI: oobi, SignerOOBI: oobi, Nonce: "n",
-		Dt: now.Format(time.RFC3339), Expiry: now.Add(5 * time.Minute).Format(time.RFC3339), SessionToken: "tok"})
-	if ask, err = signAsk(un, inForce); err != nil {
-		t.Fatal(err)
-	}
-	code, out := thePhoneScans(t, pat, srv.URL+"/i/tok")
-	if code == http.StatusOK || !strings.Contains(out, errBackupKeyNeverAgreed.Error()) {
-		t.Errorf("%d %s", code, out)
-	}
-	if got.Statement != "" {
-		t.Errorf("the phone sent %s", got.Statement)
+	pointer, _ := asksForABackupKey(t, o.m.CoreServer)
+	if code, out := thePhoneScans(t, o.owner, pointer); code == http.StatusOK || !strings.Contains(out, errBackupKeyTwoLogs.Error()) {
+		t.Fatalf("%d %s", code, out)
 	}
 }
 
@@ -852,7 +728,7 @@ func TestThePhoneAnswersOnlyTheOrganisationsOwnAsk(t *testing.T) {
 // A log served as the organisation's that is another's is not read as its.
 func TestThePhoneReadsNoLogThatIsNotTheOrganisations(t *testing.T) {
 	o := anOrganisationThatTakesBackupKeys(t)
-	pointer, _ := anInventedOrganisation(t, o)
+	pointer, _ := anotherOrganisationNaming(t, o.a.OwnerAID, "").showsACode(t)
 	at, _, _ := strings.Cut(pointer, "/i/")
 	_, err := o.owner.theOrganisationAsItsWitnessesHoldIt(o.a.MachineAID, at+"/public/oobi/"+o.a.MachineAID)
 	if err == nil || !strings.Contains(err.Error(), "does not check out") {

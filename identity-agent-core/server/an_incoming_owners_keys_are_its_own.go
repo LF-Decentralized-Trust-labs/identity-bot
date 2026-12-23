@@ -407,15 +407,3 @@ func (s *CoreServer) whatAnIdentitySigned(aid string, b anOwnersBinding) (anOwne
 	}
 	return st, ""
 }
-
-// theNewestEstablishmentOf is the newest establishment event among events:
-// where an owner brought in binds their keys.
-func theNewestEstablishmentOf(events []*keri.Event) *keri.Event {
-	var newest *keri.Event
-	for _, ev := range events {
-		if ev.Establishment() {
-			newest = ev
-		}
-	}
-	return newest
-}

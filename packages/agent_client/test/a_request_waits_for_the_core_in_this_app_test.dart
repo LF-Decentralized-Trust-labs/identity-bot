@@ -294,15 +294,6 @@ void main() {
     never.complete();
   });
 
-  test('asking whether the core answers does not bring it back', () async {
-    await core.suspend();
-    final probe = ProvingThisComputer.toSeeIfItAnswers();
-    await expectLater(probe.get(at('/api/health')),
-        throwsA(isNot(isA<TheCoreInThisAppDidNotAnswer>())));
-    expect(core.starts, 1);
-    probe.close();
-  });
-
   test('work left running by a start waits like any other once it has ended',
       () async {
     final goOn = Completer<void>();

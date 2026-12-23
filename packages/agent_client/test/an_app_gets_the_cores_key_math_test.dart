@@ -15,6 +15,12 @@ void main() {
   // What the channel does, as a phone's bridge would answer it.
   Future<String?> Function(String, Object?)? answer;
   final calls = <(String, Object?)>[];
+  late String bin;
+  late String digest;
+  setUpAll(() async {
+    bin = await buildTheCore('cores-km');
+    digest = await sha256Of(bin);
+  });
   setUp(() {
     calls.clear();
     answer = null;
@@ -139,8 +145,6 @@ void main() {
   test(
       'the real core binary runs under the hash it was built with, and not '
       'under another', () async {
-    final bin = await buildTheCore('cores-km');
-    final digest = await sha256Of(bin);
     KeyMath real(String sha) => TheCoresKeyMath(
         mobile: false,
         expectedSha256: sha,

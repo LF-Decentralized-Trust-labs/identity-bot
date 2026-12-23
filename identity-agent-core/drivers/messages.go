@@ -99,6 +99,9 @@ type DriverInteractResponse struct {
 // persisted DB state. Called on server startup when an identity already exists.
 // No private key material is included — only public state needed for IXN/issuance.
 type DriverReloadIdentityRequest struct {
+	// Name is what the engine holds the identity under; its identifier, where
+	// empty.
+	Name           string                   `json:"name,omitempty"`
 	AID            string                   `json:"aid"`
 	PublicKey      string                   `json:"public_key"`
 	NextKeyDigest  string                   `json:"next_key_digest"`

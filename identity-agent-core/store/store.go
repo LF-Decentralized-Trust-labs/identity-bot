@@ -786,6 +786,11 @@ type ServiceProviderRecord struct {
 
 type Store interface {
 	SaveEvent(record EventRecord) error
+	// SaveContactEvent saves an event of our own identifier with a contact. It
+	// is ErrPlaceTaken where the log has an event at that place, and
+	// ErrNoSuchContact where no row of contactAID names the identifier, so no
+	// such log is kept without the contact it is for.
+	SaveContactEvent(contactAID string, record EventRecord) error
 	GetEvents(aid string) ([]EventRecord, error)
 	// SaveSupersedingEvent saves record, a recovery rotation, at its sequence
 	// number, and in the same write moves the events of its identity from that
@@ -902,6 +907,10 @@ type Store interface {
 	GetContacts() ([]ContactRecord, error)
 	GetContact(aid string) (*ContactRecord, error)
 	DeleteContact(aid string) error
+	// DeleteContactAndOurLog deletes a contact and, where its row names ours as
+	// our own identifier with it, the key log of ours. The caller has proved
+	// that the row's bytes make ours: a row alone could name any log.
+	DeleteContactAndOurLog(aid, ours string) error
 	GetContactsByStatus(status string) ([]ContactRecord, error)
 	SaveContactKEL(record ContactKELRecord) error
 	SaveEndpointRecord(record EndpointRecord) error

@@ -534,13 +534,17 @@ func (s *CoreServer) aRestoreIsGoingLive() bool {
 }
 
 // answeredWhileRestoring is what a machine restoring an identity still
-// answers: the restore's own routes, its health, and the recovery session
-// routes, which refuse to carry an approved restore on themselves
+// answers: the restore's own routes, its health, the proof that it is the
+// core its app started, and the recovery session routes, which refuse to carry an approved restore on themselves
 // (recovery.ErrDrivenByItsExchange) and let an owner abandon it.
 func answeredWhileRestoring(r *http.Request) bool {
 	p := r.URL.Path
 	switch {
 	case p == "/api/health",
+		// The app asks its own core this before it sends it anything. It says
+		// nothing about an identity, and refused it, the app would take a core
+		// in the middle of a restore for one that is gone and start it again.
+		p == "/api/local-owner/proof",
 		strings.HasPrefix(p, "/api/restore/") && !strings.HasPrefix(p, "/api/restore/device/"),
 		strings.HasPrefix(p, "/api/recovery/sessions"),
 		p == "/api/identity/proof": // answers 503 itself, and says why

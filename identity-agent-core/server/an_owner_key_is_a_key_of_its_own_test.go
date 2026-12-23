@@ -253,6 +253,7 @@ func TestAnOwnerKeyIsMadeOnlyWhereItMaySign(t *testing.T) {
 		"a_recovery_rotation_is_named_by_the_owners.go":                  true, // a restore by the owner's words
 		"an_owners_device_signs_a_restores_rotation.go":                  true, // the owner's device, signing a restore's recovery rotation
 		"ask_give_backup_key.go":                                         true, // the statement giving a backup key
+		"the_owner_identity_that_agreed_to_own.go":                       true, // compared with the keys a log lists: signs nothing
 	}
 	fset := token.NewFileSet()
 	pkgs, err := parser.ParseDir(fset, ".", func(fi fs.FileInfo) bool { return !strings.HasSuffix(fi.Name(), "_test.go") }, 0)

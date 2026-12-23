@@ -12,9 +12,7 @@ package server
 // The device sends nothing until it has checked that the organisation signed
 // the Ask with the key its witnessed log puts in force, that this log names,
 // as an owner, an owner identity this device minted, and that this owner agreed
-// to own it (thisOwnerAgreed): anybody can write a log that names an owner of
-// another organisation, whose identifier and key are public. It says the key is
-// recorded only on the organisation's signed receipt for this very statement.
+// to own it (theOwnerIdentityThatAgreed). It says the key is recorded only on the organisation's signed receipt for this very statement.
 
 import (
 	"crypto/ed25519"
@@ -45,11 +43,11 @@ func (giveBackupKeyAsk) Action() string { return "give_backup_key" }
 
 // What the person reads where the key was not recorded. Each says what to do.
 var (
-	errBackupKeyTryAgain    = errors.New("Not recorded yet: this organisation's keys are being updated. Wait a minute and scan a new code.")
-	errBackupKeyTooOld      = errors.New("This machine cannot take a key yet. Update the organisation's Identity Agent, then scan a new code.")
-	errBackupKeyUnsaid      = errors.New("The organisation did not confirm that your key is recorded. Scan a new code to be sure.")
-	errBackupKeyNeverAgreed = errors.New("This organisation names you as an owner, and nothing shows that you agreed to own it, so nothing was sent.")
-	errBackupKeyNotOwner    = errors.New("This device holds none of this organisation's owners, so it has no key to give.")
+	errBackupKeyTryAgain = errors.New("Not recorded yet: this organisation's keys are being updated. Wait a minute and scan a new code.")
+	errBackupKeyTooOld   = errors.New("This machine cannot take a key yet. Update the organisation's Identity Agent, then scan a new code.")
+	errBackupKeyUnsaid   = errors.New("The organisation did not confirm that your key is recorded. Scan a new code to be sure.")
+	errBackupKeyTwoLogs  = errors.New("The identity you own this organisation as has two different key logs, so nothing was sent.")
+	errBackupKeyNotOwner = errors.New("This device holds none of this organisation's owners, so it has no key to give.")
 )
 
 // readTheBackupKeyAsk checks what an Ask of action 11 says of itself: that it
@@ -195,7 +193,10 @@ type aBackupKeyToGive struct {
 // of digest ask, signed with that owner's key as the log lists it now.
 func (s *CoreServer) whatThisOwnerGives(org *anOrganisationRead, ask string) (aBackupKeyToGive, error) {
 	none := aBackupKeyToGive{}
-	owner, err := s.theOwnerIdentityTheLogNames(org.kel)
+	owner, err := s.theOwnerIdentityThatAgreed(org.aid, org.records, org.kel)
+	if errors.Is(err, errNeverAgreedToOwn) {
+		return none, err
+	}
 	if err != nil {
 		return none, fmt.Errorf("Which owner this device is could not be read, so nothing was sent: %w", err)
 	}
@@ -203,16 +204,16 @@ func (s *CoreServer) whatThisOwnerGives(org *anOrganisationRead, ask string) (aB
 	if owner == "" || at < 0 {
 		return none, errBackupKeyNotOwner
 	}
+	if id, known, err := s.DataStore.MachineOwnerIdentity(owner); err != nil || !known {
+		return none, fmt.Errorf("Which owner this device is could not be read, so nothing was sent: %v", err)
+	} else if id.DuplicitousAt != nil {
+		return none, errBackupKeyTwoLogs
+	}
 	root, err := secureenclave.LoadRootSeed(s.DataDir)
 	if err != nil {
 		return none, fmt.Errorf("no root seed on this device: %w", err)
 	}
 	defer clear(root)
-	if agreed, err := s.thisOwnerAgreed(root, org, owner); err != nil {
-		return none, fmt.Errorf("Whether you own this organisation could not be read, so nothing was sent: %w", err)
-	} else if !agreed {
-		return none, errBackupKeyNeverAgreed
-	}
 	keys, ownerBytes, err := s.ownerBackupSealPublicKeys(owner)
 	if err != nil || len(keys) != 1 {
 		return none, errors.New("This device could not make its key for this organisation's backups, so nothing was sent.")
@@ -232,67 +233,6 @@ func (s *CoreServer) whatThisOwnerGives(org *anOrganisationRead, ask string) (aB
 		return none, errors.New("This device could not sign, so nothing was sent.")
 	}
 	return aBackupKeyToGive{aBackupKeyGiven{Statement: string(text), Signature: sig}, owner}, nil
-}
-
-// thisOwnerAgreed is whether owner, an owner identity of this device that org's
-// log names, agreed to own org. A founding owner's own log anchors org. Anybody
-// brought in signed, with the owner key it lists for them, the rotation that
-// names them, and org's log carries that signature. That key must be one this
-// device makes for owner: whoever writes a log says which key it lists, and
-// could sign with one of their own. An owner identity whose own log is
-// duplicitous, or that is given up, signs nothing here.
-func (s *CoreServer) thisOwnerAgreed(root []byte, org *anOrganisationRead, owner string) (bool, error) {
-	id, known, err := s.DataStore.MachineOwnerIdentity(owner)
-	if err != nil || !known || id.GivenUpFor != "" || id.DuplicitousAt != nil {
-		return false, err
-	}
-	if id.AnchoredM != "" {
-		return id.AnchoredM == org.aid, nil
-	}
-	made := map[string]bool{}
-	for g := range uint32(len(org.kel) + ownerKeySearchPastTheLast) {
-		key, err := ownerKeyAt(root, owner, g)
-		if err != nil {
-			return false, err
-		}
-		made[iacrypto.VerkeyQB64(key.Public().(ed25519.PublicKey))] = true
-		zero(key)
-	}
-	for i, rec := range org.records {
-		if t, _ := org.kel[i]["t"].(string); t != "rot" && t != "drt" {
-			continue
-		}
-		owners, err := drivers.OwnersWithKeys(org.kel[:i+1])
-		if err != nil {
-			return false, err
-		}
-		for _, o := range owners {
-			if o.AID == owner && made[o.Key] && isSignedWith(rec, o.Key) {
-				return true, nil
-			}
-		}
-	}
-	return false, nil
-}
-
-// isSignedWith is whether one of the signatures rec carries over its event is
-// by key.
-func isSignedWith(rec map[string]interface{}, key string) bool {
-	b64, _ := rec["raw_bytes_b64"].(string)
-	raw, err := drivers.DecodeRawBytes(b64)
-	if err != nil {
-		return false
-	}
-	pub, err := login.DecodeVerkey(key)
-	if err != nil || len(pub) != ed25519.PublicKeySize {
-		return false
-	}
-	for _, sig := range drivers.RecordSignatures(rec) {
-		if _, _, signature, err := iacrypto.DecodeIndexedEd25519SignatureQB64(sig); err == nil && ed25519.Verify(pub, raw, signature) {
-			return true
-		}
-	}
-	return false
 }
 
 // theOwnerKeyListed is the generation of owner's key that is listed, the key
