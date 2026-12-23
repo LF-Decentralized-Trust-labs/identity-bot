@@ -124,6 +124,7 @@ func TestEveryWatcherRouteHonoursAnOptOut(t *testing.T) {
 		"POST /api/statement/callback":                  "checks the signer's own key log, fetched from the OOBI the signer names, and answers only whether it accepted; it reads nothing the watcher saw",
 		"POST /api/conversation-control/callback":       "checks the owner's signed statement against the key this Identity Agent obeys for that owner and answers only whether it accepted; it reads nothing the watcher saw",
 		"POST /api/owner-consents/callback":             "checks the owner's signed approval against the key this Identity Agent obeys for that owner and runs the request kept here; it reads nothing the watcher saw",
+		"POST /api/owner-backup-keys":                   "checks an owner's signed statement against this Identity Agent's own key log and answers a receipt; it reads nothing the watcher saw",
 		"GET /api/login/challenge/{token}/status":       signIn,
 		"POST /api/login/session/{asset_id}":            signIn,
 		"GET /api/login/session/{asset_id}/{token}":     signIn,

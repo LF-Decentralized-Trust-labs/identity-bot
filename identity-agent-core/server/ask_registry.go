@@ -62,6 +62,11 @@ type GenericPreview struct {
 	// own, as what they are signing, and never among the data they share.
 	Statement *PreviewStatement `json:"statement,omitempty"`
 
+	// NoApproval is that nothing here is for the person to decide: the front
+	// end goes on to execute at once, and shows the outcome. Set by the action's
+	// own handler on this device, never from the Ask.
+	NoApproval bool `json:"no_approval,omitempty"`
+
 	// AskDigest is the Blake3 digest of the exact Ask bytes this preview
 	// describes. The client echoes it back on execute so the agent can prove
 	// it is acting on the same document the user saw — see bindConsent.

@@ -241,6 +241,30 @@
       "outcome": "The owner's device checks that the Ask is signed by the organisation it names and served where its key log is, that the organisation is one this device founded and owns through the owner identity it minted for it (not given up, no duplicity known, anchoring the organisation) and which the Ask is addressed to, that the request is the registered act it names with the body it digests, and that what is shown is at most 8 readable lines. On approval it signs IA-CONSENT-V1 (the organisation, method, path, time, body digest and the digest of the exact Ask bytes) with that owner identity's key and posts it to /api/owner-consents/callback; the organisation checks it against its own key log and runs the request it froze, once. Declining sends an owner-signed request to /api/owner-consents/{id}/decline and signs no consent.",
       "tiers": null,
       "ui": { "share_menu": false, "icon": "", "enabled": true, "sort_order": 0, "subtitle": "" }
+    },
+    {
+      "code": 11,
+      "key": "give_backup_key",
+      "name": "Give the key that opens an organisation's backups",
+      "summary": "An organisation's Identity Agent asks an owner's device for the public key it seals its backups to for that owner, so that owner can open them too (ADR-029 Amendment 17).",
+      "who_mints": "identity_agent",
+      "status": "active",
+      "version": "1.0",
+      "request_schema": {
+        "agent": { "type": "string", "required": true, "kind": "open" },
+        "agent_oobi": { "type": "string", "required": true, "kind": "open" },
+        "signer_oobi": { "type": "string", "required": true, "kind": "open" },
+        "nonce": { "type": "string", "required": true, "kind": "open" },
+        "dt": { "type": "string", "required": true, "kind": "open" },
+        "expiry": { "type": "string", "required": true, "kind": "open" },
+        "session_token": { "type": "string", "required": true, "kind": "open" },
+        "sig": { "type": "string", "required": true, "kind": "open" }
+      },
+      "preview_contract": { "title": "Open this organisation's backups", "conveys": ["the organisation", "that a public key is sent and what opens the backups stays on this device"] },
+      "discloses": [],
+      "outcome": "Nobody is asked to approve. The owner's device checks that the Ask is signed by the organisation it names, with the key the log its witnesses hold puts in force, and served where its key log is, and that this log names as an owner an owner identity this device minted. It signs a statement giving its public backup key with the owner key the log lists for it, and posts it to /api/owner-backup-keys (contracts/owner-backup-key/). The organisation checks it against its own key log, seals its backups to the key from then on, and answers a receipt over the statement signed with its key in force; only then does the device say the key is recorded.",
+      "tiers": null,
+      "ui": { "share_menu": false, "icon": "", "enabled": true, "sort_order": 0, "subtitle": "" }
     }
   ]
 }

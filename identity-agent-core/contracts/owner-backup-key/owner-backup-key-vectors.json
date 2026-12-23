@@ -1,0 +1,170 @@
+{
+  "about": "Statements by which an owner gives the public key an organisation's backups are sealed to for them, and the receipts the organisation's Identity Agent answers (owner-backup-key.md). A statement is refused with the first reason that needs only what this file states, or with none. A receipt is believed or not by the device that sent for_statement.",
+  "organisation": {
+    "identifier": "EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG",
+    "newest_said": "EJVOqZjS3Pn0cBQH1mCWQSIalOGGafSTvf2IYu0lRAsY",
+    "newest_sn": 26,
+    "keys": [
+      "DHd26HC5M1TyoLJMI_KjbMToDiIyGMG5eSb90Bg5aiub",
+      "DCVDuS_xCVURR2rcg2nbbdyTNmWhGXjdoUBO4QZsqVWd",
+      "DBzlakjIL_mRYqFLxURhJnTl1h-5MX5l1AVXgP28tNw1"
+    ],
+    "seeds_hex": [
+      "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+      "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+      "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f"
+    ],
+    "owners": [
+      "EC87Q-Eu7ioF6AtHykdEv_l8i4LntXmoZ5CTnULieJWn",
+      "EGT-xOGy6sjyAGb-WYIUlgQ08mOt5uClsQEiAB3HPFF0"
+    ],
+    "ask": "{\"agent\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"nonce\":\"a-published-example\",\"t\":11,\"v\":\"ASK1\"}"
+  },
+  "statements": [
+    {
+      "name": "the second owner gives their key",
+      "statement": "{\"ask\":\"EKvN83N6F-nxKFmnO_HUfUaX_LjgaL2OpbLpfjN1NyBA\",\"backup_seal_owner_bytes_b64\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=\",\"backup_seal_public_key_b64\":\"3ocLwAPQs3H1zMSU1NpaaY8RrXEg6tur/Z/r1Sqkg0A=\",\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"owner_aid\":\"EGT-xOGy6sjyAGb-WYIUlgQ08mOt5uClsQEiAB3HPFF0\",\"prior_said\":\"EJVOqZjS3Pn0cBQH1mCWQSIalOGGafSTvf2IYu0lRAsY\",\"prior_sn\":\"1a\",\"role\":\"an_owner_gives_the_key_that_opens_the_backups\"}",
+      "signature": "0BAdSGIVi-PnhmibDrfocTJV3N_cNEtHvT5r369ByFPgI6C_d1v9SnguPLb-BPQCVqctOHYKR0Y236IsPZbFPD0O",
+      "refused": ""
+    },
+    {
+      "name": "the first owner gives theirs",
+      "statement": "{\"ask\":\"EKvN83N6F-nxKFmnO_HUfUaX_LjgaL2OpbLpfjN1NyBA\",\"backup_seal_owner_bytes_b64\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=\",\"backup_seal_public_key_b64\":\"3ocLwAPQs3H1zMSU1NpaaY8RrXEg6tur/Z/r1Sqkg0A=\",\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"owner_aid\":\"EC87Q-Eu7ioF6AtHykdEv_l8i4LntXmoZ5CTnULieJWn\",\"prior_said\":\"EJVOqZjS3Pn0cBQH1mCWQSIalOGGafSTvf2IYu0lRAsY\",\"prior_sn\":\"1a\",\"role\":\"an_owner_gives_the_key_that_opens_the_backups\"}",
+      "signature": "0BDYPcz_zYgvvOFiXMgPYo2gPPu1jcZ-mdo2wv9kVMt5aR5SwlrRf4c08Be3rd1R8DS6-mrYm1_JnZ5m1caw-EAK",
+      "refused": ""
+    },
+    {
+      "name": "signed by the other owner",
+      "statement": "{\"ask\":\"EKvN83N6F-nxKFmnO_HUfUaX_LjgaL2OpbLpfjN1NyBA\",\"backup_seal_owner_bytes_b64\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=\",\"backup_seal_public_key_b64\":\"3ocLwAPQs3H1zMSU1NpaaY8RrXEg6tur/Z/r1Sqkg0A=\",\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"owner_aid\":\"EGT-xOGy6sjyAGb-WYIUlgQ08mOt5uClsQEiAB3HPFF0\",\"prior_said\":\"EJVOqZjS3Pn0cBQH1mCWQSIalOGGafSTvf2IYu0lRAsY\",\"prior_sn\":\"1a\",\"role\":\"an_owner_gives_the_key_that_opens_the_backups\"}",
+      "signature": "0BBHPUaKsu7qLaQkyEGwXceE40K5kOOXgWYUePEsX9GCB1AdaKBXMxDnjTCyv0oJ7t8dZUlSktUyZ-6PpnxDbG0A",
+      "refused": "bad_signature"
+    },
+    {
+      "name": "signed by the Identity Agent itself",
+      "statement": "{\"ask\":\"EKvN83N6F-nxKFmnO_HUfUaX_LjgaL2OpbLpfjN1NyBA\",\"backup_seal_owner_bytes_b64\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=\",\"backup_seal_public_key_b64\":\"3ocLwAPQs3H1zMSU1NpaaY8RrXEg6tur/Z/r1Sqkg0A=\",\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"owner_aid\":\"EGT-xOGy6sjyAGb-WYIUlgQ08mOt5uClsQEiAB3HPFF0\",\"prior_said\":\"EJVOqZjS3Pn0cBQH1mCWQSIalOGGafSTvf2IYu0lRAsY\",\"prior_sn\":\"1a\",\"role\":\"an_owner_gives_the_key_that_opens_the_backups\"}",
+      "signature": "0BCYlNufPylCPbKYS8mrQGgpQjG0dkkgLgNLvtSh365FlOpVpmRkf466mBs226uz3pOXZz-xzmk0BCsbfH3RJRwA",
+      "refused": "bad_signature"
+    },
+    {
+      "name": "the second owner names the first",
+      "statement": "{\"ask\":\"EKvN83N6F-nxKFmnO_HUfUaX_LjgaL2OpbLpfjN1NyBA\",\"backup_seal_owner_bytes_b64\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=\",\"backup_seal_public_key_b64\":\"3ocLwAPQs3H1zMSU1NpaaY8RrXEg6tur/Z/r1Sqkg0A=\",\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"owner_aid\":\"EC87Q-Eu7ioF6AtHykdEv_l8i4LntXmoZ5CTnULieJWn\",\"prior_said\":\"EJVOqZjS3Pn0cBQH1mCWQSIalOGGafSTvf2IYu0lRAsY\",\"prior_sn\":\"1a\",\"role\":\"an_owner_gives_the_key_that_opens_the_backups\"}",
+      "signature": "0BBO6pL-7X22U8wGY9MqZET_6r8KBVtRRjcpC7TmZsFWLkzId4ZLIU7HkH0YomozTr_i-RUryuqQcF4Hb_nwDFkH",
+      "refused": "bad_signature"
+    },
+    {
+      "name": "from somebody the log does not name",
+      "statement": "{\"ask\":\"EKvN83N6F-nxKFmnO_HUfUaX_LjgaL2OpbLpfjN1NyBA\",\"backup_seal_owner_bytes_b64\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=\",\"backup_seal_public_key_b64\":\"3ocLwAPQs3H1zMSU1NpaaY8RrXEg6tur/Z/r1Sqkg0A=\",\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"owner_aid\":\"EKOP4jRkrI_BcjHbdHOBXH2oMtmLS9DCiO-O5-8fWUsn\",\"prior_said\":\"EJVOqZjS3Pn0cBQH1mCWQSIalOGGafSTvf2IYu0lRAsY\",\"prior_sn\":\"1a\",\"role\":\"an_owner_gives_the_key_that_opens_the_backups\"}",
+      "signature": "0BDtNToolppZyzpKxwkBAG5UZ8yVZQ9mJef4HVpl_-SXmmho7AM-6Sv1XZ-Bsj75VKHPYp26xbT0HLF1PZe3BB8H",
+      "refused": "not_an_owner"
+    },
+    {
+      "name": "for another organisation",
+      "statement": "{\"ask\":\"EKvN83N6F-nxKFmnO_HUfUaX_LjgaL2OpbLpfjN1NyBA\",\"backup_seal_owner_bytes_b64\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=\",\"backup_seal_public_key_b64\":\"3ocLwAPQs3H1zMSU1NpaaY8RrXEg6tur/Z/r1Sqkg0A=\",\"organisation\":\"EHDX32bsM6iXYGXcfYdxUPSikxOk2nodN8TZNl52RjmZ\",\"owner_aid\":\"EGT-xOGy6sjyAGb-WYIUlgQ08mOt5uClsQEiAB3HPFF0\",\"prior_said\":\"EJVOqZjS3Pn0cBQH1mCWQSIalOGGafSTvf2IYu0lRAsY\",\"prior_sn\":\"1a\",\"role\":\"an_owner_gives_the_key_that_opens_the_backups\"}",
+      "signature": "0BA3-8ozAdqX6ZdHfqt4ZC8YjL4htQy3CEhFqJUNrcK-O5ieAxhbGo7fX49wq7HCPOwB7xNNa8rqW0JRarvaGO4E",
+      "refused": "other_organisation"
+    },
+    {
+      "name": "at an earlier event",
+      "statement": "{\"ask\":\"EKvN83N6F-nxKFmnO_HUfUaX_LjgaL2OpbLpfjN1NyBA\",\"backup_seal_owner_bytes_b64\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=\",\"backup_seal_public_key_b64\":\"3ocLwAPQs3H1zMSU1NpaaY8RrXEg6tur/Z/r1Sqkg0A=\",\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"owner_aid\":\"EGT-xOGy6sjyAGb-WYIUlgQ08mOt5uClsQEiAB3HPFF0\",\"prior_said\":\"EM7AT2DsSQn-PtIq0sak5KmYzFOG_kEx_T-TlOWvOkeJ\",\"prior_sn\":\"19\",\"role\":\"an_owner_gives_the_key_that_opens_the_backups\"}",
+      "signature": "0BBHpMXe8vOPW-TxtZ5MYc3CVADJYPekkv1Qm23AiH0khhDIjp40WAeye4osTDkAI2uizrRue3UrOSe2fJ3QX6wH",
+      "refused": "key_log_differs"
+    },
+    {
+      "name": "the newest event under another number",
+      "statement": "{\"ask\":\"EKvN83N6F-nxKFmnO_HUfUaX_LjgaL2OpbLpfjN1NyBA\",\"backup_seal_owner_bytes_b64\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=\",\"backup_seal_public_key_b64\":\"3ocLwAPQs3H1zMSU1NpaaY8RrXEg6tur/Z/r1Sqkg0A=\",\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"owner_aid\":\"EGT-xOGy6sjyAGb-WYIUlgQ08mOt5uClsQEiAB3HPFF0\",\"prior_said\":\"EJVOqZjS3Pn0cBQH1mCWQSIalOGGafSTvf2IYu0lRAsY\",\"prior_sn\":\"19\",\"role\":\"an_owner_gives_the_key_that_opens_the_backups\"}",
+      "signature": "0BBXTuhdySIP_xzR3Uguz-039R2xwjTUe6oE_pAkRoxw7RvO5ss8eZNV2NSpS1y5zF8ijGWIlI1ukjqlEkMSEtgH",
+      "refused": "key_log_differs"
+    },
+    {
+      "name": "for another Ask",
+      "statement": "{\"ask\":\"EE_QH6iK0v_8T5Q3SIsKIIJOujSmnctSY5cZSbngNK13\",\"backup_seal_owner_bytes_b64\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=\",\"backup_seal_public_key_b64\":\"3ocLwAPQs3H1zMSU1NpaaY8RrXEg6tur/Z/r1Sqkg0A=\",\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"owner_aid\":\"EGT-xOGy6sjyAGb-WYIUlgQ08mOt5uClsQEiAB3HPFF0\",\"prior_said\":\"EJVOqZjS3Pn0cBQH1mCWQSIalOGGafSTvf2IYu0lRAsY\",\"prior_sn\":\"1a\",\"role\":\"an_owner_gives_the_key_that_opens_the_backups\"}",
+      "signature": "0BCqzfvs3D92sfBhls-70-ATA5Nxg6A2iRoN_TQjepDe9dge08m-5KcEML3u1ICcaLgO7lTaAsVqarxaEqg9lQgN",
+      "refused": "ask_not_open"
+    },
+    {
+      "name": "a key that gives an all-zero secret",
+      "statement": "{\"ask\":\"EKvN83N6F-nxKFmnO_HUfUaX_LjgaL2OpbLpfjN1NyBA\",\"backup_seal_owner_bytes_b64\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=\",\"backup_seal_public_key_b64\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"owner_aid\":\"EGT-xOGy6sjyAGb-WYIUlgQ08mOt5uClsQEiAB3HPFF0\",\"prior_said\":\"EJVOqZjS3Pn0cBQH1mCWQSIalOGGafSTvf2IYu0lRAsY\",\"prior_sn\":\"1a\",\"role\":\"an_owner_gives_the_key_that_opens_the_backups\"}",
+      "signature": "0BA-wbZp6jp52siuJssNUDCimXPuo81z075i9K-bt_r4t-i1F-CefXF6aJoq4y1g1__VTRqC28xzdty8F_M3fLcD",
+      "refused": "not_a_backup_key_statement"
+    },
+    {
+      "name": "a key one byte short",
+      "statement": "{\"ask\":\"EKvN83N6F-nxKFmnO_HUfUaX_LjgaL2OpbLpfjN1NyBA\",\"backup_seal_owner_bytes_b64\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=\",\"backup_seal_public_key_b64\":\"3ocLwAPQs3H1zMSU1NpaaY8RrXEg6tur/Z/r1Sqkgw==\",\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"owner_aid\":\"EGT-xOGy6sjyAGb-WYIUlgQ08mOt5uClsQEiAB3HPFF0\",\"prior_said\":\"EJVOqZjS3Pn0cBQH1mCWQSIalOGGafSTvf2IYu0lRAsY\",\"prior_sn\":\"1a\",\"role\":\"an_owner_gives_the_key_that_opens_the_backups\"}",
+      "signature": "0BC22Kn6G3EhJ8AbWYkev9kZc-h9NoFVLEyr_ED-NQfhG9QHLplGBNbsEe_dCycs4wUrkQDh9OuCzwFqqJ7vhXoH",
+      "refused": "not_a_backup_key_statement"
+    },
+    {
+      "name": "no owner bytes",
+      "statement": "{\"ask\":\"EKvN83N6F-nxKFmnO_HUfUaX_LjgaL2OpbLpfjN1NyBA\",\"backup_seal_owner_bytes_b64\":\"\",\"backup_seal_public_key_b64\":\"3ocLwAPQs3H1zMSU1NpaaY8RrXEg6tur/Z/r1Sqkg0A=\",\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"owner_aid\":\"EGT-xOGy6sjyAGb-WYIUlgQ08mOt5uClsQEiAB3HPFF0\",\"prior_said\":\"EJVOqZjS3Pn0cBQH1mCWQSIalOGGafSTvf2IYu0lRAsY\",\"prior_sn\":\"1a\",\"role\":\"an_owner_gives_the_key_that_opens_the_backups\"}",
+      "signature": "0BDWrFvh5U5LSjxIWeLGDohWNy5XmMyX0R5vkVHF8plkBM9dQPlz7LHOYpQKFibIxlkVH6Uo30jtQQ3SpAoxYGkM",
+      "refused": "not_a_backup_key_statement"
+    },
+    {
+      "name": "a field added",
+      "statement": "{\"a\":\"b\",\"ask\":\"EKvN83N6F-nxKFmnO_HUfUaX_LjgaL2OpbLpfjN1NyBA\",\"backup_seal_owner_bytes_b64\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=\",\"backup_seal_public_key_b64\":\"3ocLwAPQs3H1zMSU1NpaaY8RrXEg6tur/Z/r1Sqkg0A=\",\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"owner_aid\":\"EGT-xOGy6sjyAGb-WYIUlgQ08mOt5uClsQEiAB3HPFF0\",\"prior_said\":\"EJVOqZjS3Pn0cBQH1mCWQSIalOGGafSTvf2IYu0lRAsY\",\"prior_sn\":\"1a\",\"role\":\"an_owner_gives_the_key_that_opens_the_backups\"}",
+      "signature": "0BCZpNknlBpdrL8nwKO7zaYeOpeKtSM5F7wmYKVnj-DGzLXEe7PJ828D7mKnYeFmv_mQAmIYaih-cRKMCzLmDsQO",
+      "refused": "not_a_backup_key_statement"
+    },
+    {
+      "name": "the number written with a leading zero",
+      "statement": "{\"ask\":\"EKvN83N6F-nxKFmnO_HUfUaX_LjgaL2OpbLpfjN1NyBA\",\"backup_seal_owner_bytes_b64\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=\",\"backup_seal_public_key_b64\":\"3ocLwAPQs3H1zMSU1NpaaY8RrXEg6tur/Z/r1Sqkg0A=\",\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"owner_aid\":\"EGT-xOGy6sjyAGb-WYIUlgQ08mOt5uClsQEiAB3HPFF0\",\"prior_said\":\"EJVOqZjS3Pn0cBQH1mCWQSIalOGGafSTvf2IYu0lRAsY\",\"prior_sn\":\"01a\",\"role\":\"an_owner_gives_the_key_that_opens_the_backups\"}",
+      "signature": "0BD5Jd4k274VP9ieU661g_IRAfzxjAt-QpRchIOH9oOWpw22C-3Zy8IYnrU5V-rcQZ7EQabjd54dIvfLd3NAFeQM",
+      "refused": "not_a_backup_key_statement"
+    },
+    {
+      "name": "whitespace",
+      "statement": "{\"ask\":\"EKvN83N6F-nxKFmnO_HUfUaX_LjgaL2OpbLpfjN1NyBA\", \"backup_seal_owner_bytes_b64\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=\",\"backup_seal_public_key_b64\":\"3ocLwAPQs3H1zMSU1NpaaY8RrXEg6tur/Z/r1Sqkg0A=\",\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"owner_aid\":\"EGT-xOGy6sjyAGb-WYIUlgQ08mOt5uClsQEiAB3HPFF0\",\"prior_said\":\"EJVOqZjS3Pn0cBQH1mCWQSIalOGGafSTvf2IYu0lRAsY\",\"prior_sn\":\"1a\",\"role\":\"an_owner_gives_the_key_that_opens_the_backups\"}",
+      "signature": "0BDpxkC7WuQxze2tsNZCbpBYjW9ZlyrgdsLRe1lIc19HSxKuBDuXhSOKW_S3YFbaGA3HaAh0CFnQmRvUUm1yC1kK",
+      "refused": "not_a_backup_key_statement"
+    },
+    {
+      "name": "a field given twice",
+      "statement": "{\"ask\":\"EE_QH6iK0v_8T5Q3SIsKIIJOujSmnctSY5cZSbngNK13\",\"ask\":\"EKvN83N6F-nxKFmnO_HUfUaX_LjgaL2OpbLpfjN1NyBA\",\"backup_seal_owner_bytes_b64\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=\",\"backup_seal_public_key_b64\":\"3ocLwAPQs3H1zMSU1NpaaY8RrXEg6tur/Z/r1Sqkg0A=\",\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"owner_aid\":\"EGT-xOGy6sjyAGb-WYIUlgQ08mOt5uClsQEiAB3HPFF0\",\"prior_said\":\"EJVOqZjS3Pn0cBQH1mCWQSIalOGGafSTvf2IYu0lRAsY\",\"prior_sn\":\"1a\",\"role\":\"an_owner_gives_the_key_that_opens_the_backups\"}",
+      "signature": "0BA4jQpXVsxoZfu57Yk8nLl52Fdc7qkWLtZIy-bAzZiv4f23p-kI_PT7Is7sel3rm3V-7KQMBAzVO6p5axdKYH4P",
+      "refused": "not_a_backup_key_statement"
+    },
+    {
+      "name": "another role",
+      "statement": "{\"ask\":\"EKvN83N6F-nxKFmnO_HUfUaX_LjgaL2OpbLpfjN1NyBA\",\"backup_seal_owner_bytes_b64\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=\",\"backup_seal_public_key_b64\":\"3ocLwAPQs3H1zMSU1NpaaY8RrXEg6tur/Z/r1Sqkg0A=\",\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"owner_aid\":\"EGT-xOGy6sjyAGb-WYIUlgQ08mOt5uClsQEiAB3HPFF0\",\"prior_said\":\"EJVOqZjS3Pn0cBQH1mCWQSIalOGGafSTvf2IYu0lRAsY\",\"prior_sn\":\"1a\",\"role\":\"an_owner_gives_something_else\"}",
+      "signature": "0BAGB9E-XATh9n6dRcUbZ60kPVd64eH7YaI_6DSRpHMjbVtDYVNfes8TeSah-_av9Q4yClNy1e9aatvk3tJHzicA",
+      "refused": "not_a_backup_key_statement"
+    }
+  ],
+  "receipts": [
+    {
+      "name": "the receipt for the statement",
+      "for_statement": "{\"ask\":\"EKvN83N6F-nxKFmnO_HUfUaX_LjgaL2OpbLpfjN1NyBA\",\"backup_seal_owner_bytes_b64\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=\",\"backup_seal_public_key_b64\":\"3ocLwAPQs3H1zMSU1NpaaY8RrXEg6tur/Z/r1Sqkg0A=\",\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"owner_aid\":\"EGT-xOGy6sjyAGb-WYIUlgQ08mOt5uClsQEiAB3HPFF0\",\"prior_said\":\"EJVOqZjS3Pn0cBQH1mCWQSIalOGGafSTvf2IYu0lRAsY\",\"prior_sn\":\"1a\",\"role\":\"an_owner_gives_the_key_that_opens_the_backups\"}",
+      "receipt": "{\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"role\":\"the_key_an_owner_gave_is_recorded\",\"statement\":\"EE0l5woCQOwEbetVdZSgNL2Ln-Q3G4JDc9q1_Eg5EOJg\"}",
+      "signature": "0BAL8ZYsdNMB3N46aPrpTUz2ZkdFmDFGo2ANPmDxNXdNesfcbEMq2M2KPUWECbFL2sl9vrRjWLxmaJKvVNKfhNkP",
+      "believed": true
+    },
+    {
+      "name": "a receipt for another statement",
+      "for_statement": "{\"ask\":\"EKvN83N6F-nxKFmnO_HUfUaX_LjgaL2OpbLpfjN1NyBA\",\"backup_seal_owner_bytes_b64\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=\",\"backup_seal_public_key_b64\":\"3ocLwAPQs3H1zMSU1NpaaY8RrXEg6tur/Z/r1Sqkg0A=\",\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"owner_aid\":\"EGT-xOGy6sjyAGb-WYIUlgQ08mOt5uClsQEiAB3HPFF0\",\"prior_said\":\"EJVOqZjS3Pn0cBQH1mCWQSIalOGGafSTvf2IYu0lRAsY\",\"prior_sn\":\"1a\",\"role\":\"an_owner_gives_the_key_that_opens_the_backups\"}",
+      "receipt": "{\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"role\":\"the_key_an_owner_gave_is_recorded\",\"statement\":\"EOFrevRnXByJctbPmGbZj8YP0UoRAbDhpe7eMRCUvrYX\"}",
+      "signature": "0BCsidYCch75TfvLEF1xta2Y9igXzx0g6XcqnOil5Wm4Is5KJBtdb-uAznSk-Y53Aqz20OiWe4rclfDmkd-6-LcA",
+      "believed": false
+    },
+    {
+      "name": "signed by an owner",
+      "for_statement": "{\"ask\":\"EKvN83N6F-nxKFmnO_HUfUaX_LjgaL2OpbLpfjN1NyBA\",\"backup_seal_owner_bytes_b64\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=\",\"backup_seal_public_key_b64\":\"3ocLwAPQs3H1zMSU1NpaaY8RrXEg6tur/Z/r1Sqkg0A=\",\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"owner_aid\":\"EGT-xOGy6sjyAGb-WYIUlgQ08mOt5uClsQEiAB3HPFF0\",\"prior_said\":\"EJVOqZjS3Pn0cBQH1mCWQSIalOGGafSTvf2IYu0lRAsY\",\"prior_sn\":\"1a\",\"role\":\"an_owner_gives_the_key_that_opens_the_backups\"}",
+      "receipt": "{\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"role\":\"the_key_an_owner_gave_is_recorded\",\"statement\":\"EE0l5woCQOwEbetVdZSgNL2Ln-Q3G4JDc9q1_Eg5EOJg\"}",
+      "signature": "0BCfGmA7wRRIb7d0a9K7chXO4hRH_Bz63yGd1CNnHfcT9qU31sMuZQJJgG7uOzHouVyka-ZBVdvvN_IoAlkxUz8F",
+      "believed": false
+    },
+    {
+      "name": "from another organisation",
+      "for_statement": "{\"ask\":\"EKvN83N6F-nxKFmnO_HUfUaX_LjgaL2OpbLpfjN1NyBA\",\"backup_seal_owner_bytes_b64\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=\",\"backup_seal_public_key_b64\":\"3ocLwAPQs3H1zMSU1NpaaY8RrXEg6tur/Z/r1Sqkg0A=\",\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"owner_aid\":\"EGT-xOGy6sjyAGb-WYIUlgQ08mOt5uClsQEiAB3HPFF0\",\"prior_said\":\"EJVOqZjS3Pn0cBQH1mCWQSIalOGGafSTvf2IYu0lRAsY\",\"prior_sn\":\"1a\",\"role\":\"an_owner_gives_the_key_that_opens_the_backups\"}",
+      "receipt": "{\"organisation\":\"EHDX32bsM6iXYGXcfYdxUPSikxOk2nodN8TZNl52RjmZ\",\"role\":\"the_key_an_owner_gave_is_recorded\",\"statement\":\"EE0l5woCQOwEbetVdZSgNL2Ln-Q3G4JDc9q1_Eg5EOJg\"}",
+      "signature": "0BCK86MAekJQ9NCV3_SJQmAwxMjFmwpoPnGi8FWZmYRYp5fX30kMB7Sf3oyw7YBVPfKAhuJI9QRzzlPH7H5TwoEL",
+      "believed": false
+    },
+    {
+      "name": "another role",
+      "for_statement": "{\"ask\":\"EKvN83N6F-nxKFmnO_HUfUaX_LjgaL2OpbLpfjN1NyBA\",\"backup_seal_owner_bytes_b64\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=\",\"backup_seal_public_key_b64\":\"3ocLwAPQs3H1zMSU1NpaaY8RrXEg6tur/Z/r1Sqkg0A=\",\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"owner_aid\":\"EGT-xOGy6sjyAGb-WYIUlgQ08mOt5uClsQEiAB3HPFF0\",\"prior_said\":\"EJVOqZjS3Pn0cBQH1mCWQSIalOGGafSTvf2IYu0lRAsY\",\"prior_sn\":\"1a\",\"role\":\"an_owner_gives_the_key_that_opens_the_backups\"}",
+      "receipt": "{\"organisation\":\"EAeFJzktcQnpsaFYZ6xjEV3QS174yGuVQUUhKdqtQkyG\",\"role\":\"something_else\",\"statement\":\"EE0l5woCQOwEbetVdZSgNL2Ln-Q3G4JDc9q1_Eg5EOJg\"}",
+      "signature": "0BD9kW1DPhkz7hn6apOd1a9fpwuZ6izRTybyRGEWCuzu_L9DUshiysIurng9zo-brrL6XiNmpSGeOzlwigbPve4L",
+      "believed": false
+    }
+  ]
+}

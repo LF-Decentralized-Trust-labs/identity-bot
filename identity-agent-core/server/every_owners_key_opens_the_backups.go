@@ -11,8 +11,11 @@ import (
 	"slices"
 	"strings"
 
+	keri "github.com/grapeid/keri-go"
+
 	"identity-agent-core/atomicfile"
 	"identity-agent-core/backup"
+	"identity-agent-core/drivers"
 	"identity-agent-core/volume"
 )
 
@@ -23,8 +26,9 @@ import (
 // owner can restore the organisation's data alone (ADR-029). The founding
 // owner gives theirs at the founding. Every other owner gives theirs when they
 // accept an ownership ceremony, in the redeem their owner identity and their
-// owner key both sign. When the ceremony's rotation is made, the set of keys
-// follows the owners it names (theBackupsFollowTheOwners):
+// owner key both sign, or with no ceremony, in a statement their owner key
+// signs (an_owner_gives_the_key_that_opens_the_backups.go). When a ceremony's
+// rotation is made, the set of keys follows the owners it names (theBackupsFollowTheOwners):
 //
 //   - an owner who took part has the key they gave;
 //   - an owner carried forward without taking part keeps the one recorded for
@@ -216,17 +220,128 @@ func theBackupKeysAfter(c *OwnerCeremony, recorded []anOwnersBackupKey) (keys []
 			keys = append(keys, k)
 		}
 	}
-	// The founding owner, and the owner who asked for a replacement, send a
-	// list. However many are on it, there is room for every owner.
-	if len(keys) > volume.MostOwnerKeys {
-		seen := map[string]bool{}
-		keys = slices.DeleteFunc(keys, func(k anOwnersBackupKey) bool {
-			again := seen[k.OwnerAID]
-			seen[k.OwnerAID] = true
-			return again
-		})
+	return roomForEveryOwner(keys), without
+}
+
+// roomForEveryOwner is keys, or, where they are more than the volume's
+// recovery record has room for, the first of each owner's. The founding owner,
+// and the owner who asked for a replacement, send a list.
+func roomForEveryOwner(keys []anOwnersBackupKey) []anOwnersBackupKey {
+	if len(keys) <= volume.MostOwnerKeys {
+		return keys
 	}
-	return keys, without
+	seen := map[string]bool{}
+	return slices.DeleteFunc(slices.Clone(keys), func(k anOwnersBackupKey) bool {
+		again := seen[k.OwnerAID]
+		seen[k.OwnerAID] = true
+		return again
+	})
+}
+
+// theKeysOfOwnersNow is keys without those of anybody the key log no longer
+// names as an owner, for owners the log names now:
+//
+//   - while none of owners has a key, every key stays: with none the machine
+//     would write no backup at all;
+//   - once one has, a key of somebody who is not among them goes;
+//   - a key whose owner is not known stays until every one of owners has a
+//     key, since until then it could be theirs.
+func theKeysOfOwnersNow(keys []anOwnersBackupKey, owners []string) []anOwnersBackupKey {
+	has := func(aid string) bool {
+		return slices.ContainsFunc(keys, func(k anOwnersBackupKey) bool { return k.OwnerAID == aid })
+	}
+	if !slices.ContainsFunc(owners, has) {
+		return keys
+	}
+	everyOwnerHasOne := !slices.ContainsFunc(owners, func(aid string) bool { return !has(aid) })
+	return slices.DeleteFunc(slices.Clone(keys), func(k anOwnersBackupKey) bool {
+		if k.OwnerAID == "" {
+			return everyOwnerHasOne
+		}
+		return !slices.Contains(owners, k.OwnerAID)
+	})
+}
+
+// theKeyLogKeptHere is aid's key log as this device keeps it, and its newest
+// establishment event.
+func (s *CoreServer) theKeyLogKeptHere(aid string) (kel []map[string]interface{}, newest *keri.Event, err error) {
+	events, err := s.DataStore.GetEvents(aid)
+	if err != nil {
+		return nil, nil, err
+	}
+	_, kel, newest, err = theLogOf(ownLogForVerification(events))
+	return kel, newest, err
+}
+
+// noFormerOwnerIsSealedTo drops the key of anybody the key log no longer names
+// from the ones the backups are sealed to (theKeysOfOwnersNow). It runs at
+// every start and once a restore's ceremony is finished, so a key an older
+// archive brought back goes without anybody asking; taking an owner's key does
+// the same in one write. Callers hold ceremonyMu.
+func (s *CoreServer) noFormerOwnerIsSealedTo() error {
+	recorded, owners, err := s.theOwnersAndTheirBackupKeys()
+	if err != nil {
+		return err
+	}
+	keys := theKeysOfOwnersNow(recorded, owners)
+	if len(keys) == len(recorded) {
+		return nil
+	}
+	return s.sealTheBackupsTo(keys, recorded)
+}
+
+// theOwnersAndTheirBackupKeys is each key the backups are sealed to, and the
+// owners this device's key log names now: none where it holds no identity.
+func (s *CoreServer) theOwnersAndTheirBackupKeys() (recorded []anOwnersBackupKey, owners []string, err error) {
+	if recorded, err = s.theOwnersBackupKeys(); err != nil {
+		return nil, nil, err
+	}
+	aid := ownAID(s)
+	if aid == "" {
+		return recorded, nil, nil
+	}
+	kel, _, err := s.theKeyLogKeptHere(aid)
+	if err != nil {
+		return nil, nil, fmt.Errorf("the key log cannot be read: %w", err)
+	}
+	owners, err = drivers.OwnersFromKEL(kel)
+	return recorded, owners, err
+}
+
+// OwnersBackupKeysStatus is what GET /api/owners/ says, beside the owners, of
+// whom the backups are sealed to.
+type OwnersBackupKeysStatus struct {
+	// WithoutAKey are the owners who have given no key, and so cannot open
+	// the backups. Each gives one by scanning a code (action 11).
+	WithoutAKey []string `json:"without_a_key"`
+	// SealedToAFormerOwner is SealedToAFormerOwnerSays while that is so, and
+	// empty otherwise: it ends once an owner who stays has given a key.
+	SealedToAFormerOwner string `json:"sealed_to_a_former_owner,omitempty"`
+}
+
+// SealedToAFormerOwnerSays is what status says while a key of somebody the key
+// log no longer names is in use.
+const SealedToAFormerOwnerSays = "backups are still sealed to a key of somebody who is no longer an owner"
+
+// whomTheBackupsAreSealedTo is OwnersBackupKeysStatus now, or nil where this
+// Identity Agent's key log names no owner.
+func (s *CoreServer) whomTheBackupsAreSealedTo() (*OwnersBackupKeysStatus, error) {
+	recorded, owners, err := s.theOwnersAndTheirBackupKeys()
+	if err != nil || len(owners) == 0 {
+		return nil, err
+	}
+	st := &OwnersBackupKeysStatus{WithoutAKey: []string{}}
+	for _, aid := range owners {
+		if !slices.ContainsFunc(recorded, func(k anOwnersBackupKey) bool { return k.OwnerAID == aid }) {
+			st.WithoutAKey = append(st.WithoutAKey, aid)
+		}
+	}
+	if slices.ContainsFunc(recorded, func(k anOwnersBackupKey) bool {
+		return k.OwnerAID != "" && !slices.Contains(owners, k.OwnerAID)
+	}) {
+		st.SealedToAFormerOwner = SealedToAFormerOwnerSays
+	}
+	return st, nil
 }
 
 // theBackupsFollowTheOwners makes the keys this Identity Agent seals its
@@ -239,13 +354,16 @@ func (s *CoreServer) theBackupsFollowTheOwners(c *OwnerCeremony) {
 		return
 	}
 	// A restore's ceremony names the owners the archive already does, and the
-	// restore sets the keys the archive carries.
-	if c.Restore == nil {
-		if err := s.recordTheBackupKeysAfter(c); err != nil {
-			log.Printf("[ceremony] WARNING: the owners changed, and the keys this Identity Agent's backups are sealed to "+
-				"could not be changed with them (%v); it is tried again when this Identity Agent next starts", err)
-			return
-		}
+	// restore sets the keys the archive carries. An older one can hold the key
+	// of somebody who was no longer an owner.
+	record := s.recordTheBackupKeysAfter
+	if c.Restore != nil {
+		record = func(*OwnerCeremony) error { return s.noFormerOwnerIsSealedTo() }
+	}
+	if err := record(c); err != nil {
+		log.Printf("[ceremony] WARNING: the owners changed, and the keys this Identity Agent's backups are sealed to "+
+			"could not be changed with them (%v); it is tried again when this Identity Agent next starts", err)
+		return
 	}
 	c.backupKeys, c.backupsFollowed = nil, true
 	if err := s.saveCeremony(c); err != nil {
@@ -265,7 +383,7 @@ func (s *CoreServer) recordTheBackupKeysAfter(c *OwnerCeremony) error {
 	keys, without := theBackupKeysAfter(c, recorded)
 	if len(without) > 0 {
 		log.Printf("[ceremony] WARNING: no backup key is known for %s, who cannot open this Identity Agent's backups "+
-			"until they give one at an ownership ceremony", strings.Join(without, ", "))
+			"until they give one", strings.Join(without, ", "))
 	}
 	if len(keys) == 0 {
 		// Nothing is sealed to nobody: with no key the machine would write no
@@ -275,6 +393,23 @@ func (s *CoreServer) recordTheBackupKeysAfter(c *OwnerCeremony) error {
 				"stay sealed to the keys they were sealed to before")
 		}
 		return nil
+	}
+	return s.sealTheBackupsTo(keys, recorded)
+}
+
+// sealTheBackupsTo makes keys the ones the backups are sealed to, in place of
+// recorded, and has everything sealed to them made again where that changes.
+//
+// Whose each key is goes first, the ones in use until then included: an entry
+// whose key is not in use says nothing, so a machine that stops between the
+// two writes still knows whose its keys are, and counts none as given that it
+// does not seal to.
+func (s *CoreServer) sealTheBackupsTo(keys, recorded []anOwnersBackupKey) error {
+	whose := slices.DeleteFunc(slices.Clone(recorded), func(r anOwnersBackupKey) bool {
+		return slices.ContainsFunc(keys, func(k anOwnersBackupKey) bool { return k.PublicKeyB64 == r.PublicKeyB64 })
+	})
+	if err := s.recordWhoseBackupKeysTheyAre(append(whose, keys...)); err != nil {
+		return err
 	}
 	var pubs, ownerBytes []string
 	for _, k := range keys {
@@ -287,9 +422,6 @@ func (s *CoreServer) recordTheBackupKeysAfter(c *OwnerCeremony) error {
 	if err := s.recordBackupSealKeys(pubs, ownerBytes); err != nil {
 		return err
 	}
-	if err := s.recordWhoseBackupKeysTheyAre(keys); err != nil {
-		return err
-	}
 	after, err := s.backupService().LoadConfig()
 	if err != nil {
 		return err
@@ -297,7 +429,7 @@ func (s *CoreServer) recordTheBackupKeysAfter(c *OwnerCeremony) error {
 	if after.WhoItSealsTo() == before.WhoItSealsTo() {
 		return nil
 	}
-	log.Printf("[ceremony] this Identity Agent's backups are now sealed to its %d owners' keys", len(keys))
+	log.Printf("[backup] this Identity Agent's backups are now sealed to %d owners' keys", len(keys))
 	s.compareTheCopyOnThisDeviceSoon()
 	s.notifyBackupEvent(backup.EventOwnersChanged)
 	s.theOwnersKeepAWayIntoTheVolumeInBackground()
@@ -305,13 +437,18 @@ func (s *CoreServer) recordTheBackupKeysAfter(c *OwnerCeremony) error {
 }
 
 // finishGivingTheBackupsToTheOwners finishes, at a start, what a machine that
-// stopped after an ownership ceremony was made had not recorded.
+// stopped after an ownership ceremony was made had not recorded, and drops the
+// key of a former owner.
 func (s *CoreServer) finishGivingTheBackupsToTheOwners() {
 	ceremonyMu.Lock()
 	defer ceremonyMu.Unlock()
 	if c, err := s.loadCeremony(); err == nil && c != nil {
 		if err := s.finishWhatACeremonyLeft(c); err != nil {
 			log.Printf("[ceremony] WARNING: what the last ownership ceremony left is not finished: %v", err)
+			return
 		}
+	}
+	if err := s.noFormerOwnerIsSealedTo(); err != nil {
+		log.Printf("[backup] WARNING: whether the backups are sealed to a former owner could not be told: %v", err)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -50,9 +51,17 @@ func (s *CoreServer) handleListOwners(w http.ResponseWriter, r *http.Request) {
 	for aid, v := range signed {
 		names[aid] = v.Name
 	}
+	// Told apart from "every owner has one": null is that it could not be read.
+	backupKeys, err := s.whomTheBackupsAreSealedTo()
+	if err != nil {
+		log.Printf("[backup] whose keys the backups are sealed to could not be read: %v", err)
+	}
 	writeJSON(w, map[string]interface{}{
 		"aid":    identity.AID,
 		"owners": owners,
+		// Which owners cannot open this Identity Agent's backups yet, and
+		// whether a former owner still can (OwnersBackupKeysStatus).
+		"backup_keys": backupKeys,
 		// Names only for owners whose name checks out; see verifiedOwnerNames.
 		"owner_names": names,
 		// The vouch each name came from, so the device holding the owner's key
