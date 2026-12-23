@@ -157,6 +157,10 @@ type CoreServer struct {
 	// recordingCredential makes keeping an issued credential one step with
 	// finding whether it is kept (a_credential_is_issued_by_the_device_that_holds_the_key.go).
 	recordingCredential sync.Mutex
+	// contactSaysMu makes keeping what a contact published of itself one step
+	// with checking that the key log it was proved against is still the one held
+	// (a_contacts_witness_key_is_its_own_word.go).
+	contactSaysMu sync.Mutex
 
 	EndpointService *endpoint.EndpointService
 	// Vault is the credential vault: what this Identity Agent keeps for
@@ -4438,7 +4442,8 @@ func (s *CoreServer) handleResolveOobiContact(w http.ResponseWriter, r *http.Req
 
 	log.Printf("[identity-agent-core] OOBI-RESOLVE: Resolving OOBI at %s", req.OobiURL)
 
-	resp, err := s.chosenAddressClient(15*time.Second, req.OobiURL).Get(req.OobiURL)
+	client := s.chosenAddressClient(15*time.Second, req.OobiURL)
+	resp, err := client.Get(req.OobiURL)
 	if err != nil {
 		log.Printf("[identity-agent-core] OOBI-RESOLVE: Failed to reach %s: %v", req.OobiURL, err)
 		writeError(w, http.StatusBadGateway, "Failed to resolve OOBI", fmt.Sprintf("Could not reach %s: %v", req.OobiURL, err))
@@ -4498,13 +4503,6 @@ func (s *CoreServer) handleResolveOobiContact(w http.ResponseWriter, r *http.Req
 
 	kelCount := len(oobiData.KEL)
 	log.Printf("[identity-agent-core] OOBI-RESOLVE: Success — AID=%s, alias=%s, KEL events=%d", oobiData.AID, oobiData.Alias, kelCount)
-
-	// Remember what this contact published about itself. Neither field can be
-	// worked out later, and both decide something: whether it can be asked to
-	// witness, and what an event would name to designate it.
-	if s.WitnessService != nil {
-		s.WitnessService.RecordContactCapability(oobiData.AID, oobiData.BackendType, oobiData.WitnessKey, oobiData.EntityType)
-	}
 
 	// Check the key log this stranger just handed us.
 	//
@@ -4583,6 +4581,13 @@ func (s *CoreServer) handleResolveOobiContact(w http.ResponseWriter, r *http.Req
 		}
 	}
 
+	// Remember what this contact published about itself, where the address shows
+	// it holds the contact's keys. None of it can be worked out later, and it
+	// decides whether the contact can be asked to witness and what an event would
+	// name to designate it.
+	s.recordWhatAContactPublished(client, req.OobiURL, whatItPublished{AID: oobiData.AID,
+		BackendType: oobiData.BackendType, WitnessKey: oobiData.WitnessKey, EntityType: oobiData.EntityType}, oobiData.KEL)
+
 	result := map[string]interface{}{
 		"resolved":          true,
 		"aid":               oobiData.AID,
@@ -4627,7 +4632,8 @@ func (s *CoreServer) handleAddContact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp, err := s.chosenAddressClient(15*time.Second, req.OobiURL).Get(req.OobiURL)
+	client := s.chosenAddressClient(15*time.Second, req.OobiURL)
+	resp, err := client.Get(req.OobiURL)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "Failed to resolve OOBI", fmt.Sprintf("Could not reach %s: %v", req.OobiURL, err))
 		return
@@ -4675,10 +4681,6 @@ func (s *CoreServer) handleAddContact(w http.ResponseWriter, r *http.Request) {
 	if peerRealmRefused(buildmode.Mode(), oobiData.Realm) {
 		writeError(w, http.StatusConflict, "Different realm", crossRealmMessage(oobiData.AID, oobiData.Realm))
 		return
-	}
-
-	if s.WitnessService != nil {
-		s.WitnessService.RecordContactCapability(oobiData.AID, oobiData.BackendType, oobiData.WitnessKey, oobiData.EntityType)
 	}
 
 	// Check the key log, from the bytes it was published as where they came
@@ -4812,6 +4814,11 @@ func (s *CoreServer) handleAddContact(w http.ResponseWriter, r *http.Request) {
 	}
 
 	log.Printf("[identity-agent-core] CONTACT: Added %s (AID: %s) status=%s kel_verified=%v", alias, oobiData.AID, contactStatus, kelVerified)
+
+	// What it can do for others: see the other resolve path. Asked once the
+	// contact is saved, as that waits for its address.
+	s.recordWhatAContactPublished(client, req.OobiURL, whatItPublished{AID: oobiData.AID,
+		BackendType: oobiData.BackendType, WitnessKey: oobiData.WitnessKey, EntityType: oobiData.EntityType}, oobiData.KEL)
 
 	publicURL := s.getPublicURL(r)
 	s.inBackground(func(context.Context) {
@@ -5875,7 +5882,8 @@ func (s *CoreServer) checkEntityTypeDeclared() {
 }
 
 // entityTypeOfPeerURL finds what kind of entity is behind a peer URL, from the
-// contact it belongs to.
+// contact it belongs to. A kind nobody proved is one the boundary treats
+// as unknown (witness.UnprovedKind).
 //
 // Returns empty when no contact matches, which the boundary treats as unknown
 // and refuses. A peer this agent has no relationship with is not a peer.
@@ -5892,7 +5900,7 @@ func (s *CoreServer) entityTypeOfPeerURL(peerURL string) string {
 			continue
 		}
 		if meta, _ := s.WitnessService.ContactMetaFor(c.AID); meta != nil {
-			return meta.EntityType
+			return string(witness.NormaliseEntityType(meta.EntityType))
 		}
 	}
 	return ""

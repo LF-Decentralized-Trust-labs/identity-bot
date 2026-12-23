@@ -102,6 +102,16 @@ func startOwnerPeerServing(t *testing.T, aid string, serveKeyHistory bool) *owne
 		localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds, WitnessService: svc, EventHub: NewEventHub(), KeriDriver: engine,
 	}, svc: svc, aid: aid, witnessKey: wkey, identKey: iacrypto.NonTransferableAIDQB64(pub)}
 
+	// The messaging keys its key history commits to, which it proves it holds.
+	keys, err := didcomm.GenerateKeySet(aid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seal interface{}
+	if err := json.Unmarshal(theKeysetSealOf(t, keys), &seal); err != nil {
+		t.Fatal(err)
+	}
+
 	r := chi.NewRouter()
 	// What this agent publishes about itself, for the other's owner to add.
 	r.Get("/public/oobi/{aid}", func(w http.ResponseWriter, _ *http.Request) {
@@ -115,12 +125,16 @@ func startOwnerPeerServing(t *testing.T, aid string, serveKeyHistory bool) *owne
 		}
 		if serveKeyHistory {
 			// With the bytes it is checked by: a log without them is not kept as verified.
-			kel := withTheBytesItWasVerifiedBy(t, map[string]interface{}{"t": "icp", "d": aid, "i": aid, "s": "0"})
-			doc["kel"] = kel
+			founding := map[string]interface{}{"t": "icp", "d": aid, "i": aid, "s": "0", "a": []interface{}{seal}}
+			if key := ownerPeerKey(aid); key != "" {
+				founding["k"] = []interface{}{key}
+			}
+			doc["kel"] = withTheBytesItWasVerifiedBy(t, founding)
 		}
 		json.NewEncoder(w).Encode(doc)
 	})
 	r.Route("/api", func(r chi.Router) {
+		r.Get("/identity/proof", provenWith(keys, 0))
 		r.Post("/contacts", p.core.handleAddContact)
 		r.Get("/contacts", p.core.handleGetContacts)
 		r.Get("/contacts/{aid}", p.core.handleGetContact)

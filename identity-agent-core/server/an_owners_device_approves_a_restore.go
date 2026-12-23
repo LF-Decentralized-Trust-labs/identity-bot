@@ -245,7 +245,7 @@ func (s *CoreServer) lookAtARestore(code string) (*restoreLook, *restoreConsent,
 		switch {
 		case address == "":
 			runningNotChecked = true
-		case addressProvesTheKey(address, m.IdentityAID, records) == nil:
+		case addressProvesTheKey(restoreHTTP, address, m.IdentityAID, records) == nil:
 			return look, nil, refusedAs("still_running", "%s proved the identity's key in force", address)
 		}
 	}
@@ -792,9 +792,9 @@ func (s *CoreServer) recordedAddressOf(m string) string {
 	return ""
 }
 
-// addressProvesTheKey asks address to prove it holds aid's key in force, as
-// records (aid's verified log) put it.
-func addressProvesTheKey(address, aid string, records []map[string]interface{}) error {
+// addressProvesTheKey asks address, through client, to prove it holds aid's key
+// in force, as records (aid's verified log) put it.
+func addressProvesTheKey(client *http.Client, address, aid string, records []map[string]interface{}) error {
 	var events []map[string]interface{}
 	key := ""
 	for _, rec := range records {
@@ -814,7 +814,7 @@ func addressProvesTheKey(address, aid string, records []map[string]interface{}) 
 	if key == "" {
 		return fmt.Errorf("the log of %s names no one key that signs for it, so no address can prove it holds it", aid)
 	}
-	p, err := askForAKeyProof(restoreHTTP, address, aid)
+	p, err := askForAKeyProof(client, address, aid)
 	if err != nil {
 		return err
 	}
@@ -873,7 +873,7 @@ func (s *CoreServer) theRestoredIdentityAnswersThere(approved *store.RestoreAppr
 		return err
 	}
 	records := append(start, witnessed.beyond...)
-	if err := addressProvesTheKey(approved.MachineURL, m, records); err != nil {
+	if err := addressProvesTheKey(restoreHTTP, approved.MachineURL, m, records); err != nil {
 		return fmt.Errorf("the new address does not yet prove the identity's key: %w", err)
 	}
 	// Sealed is that the hardware proved itself, as at an adoption: its report

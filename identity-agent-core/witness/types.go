@@ -128,7 +128,9 @@ type ContactMeta struct {
 	//
 	// It decides whether they may witness for us at all: the two kinds are kept
 	// apart, because a witness list is public and permanent and an individual's
-	// root identifier is meant to stay unexposed. See PeerAllowedAcross.
+	// root identifier is meant to stay unexposed. See PeerAllowedAcross. Read
+	// it with NormaliseEntityType to decide something, which takes a kind nobody
+	// proved (UnprovedKind) as unknown, and with KindToShow to show it.
 	EntityType      string
 	WitnessStatus   string
 	OfflineCount    int

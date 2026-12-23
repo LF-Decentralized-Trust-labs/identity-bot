@@ -11,10 +11,11 @@ import (
 //
 // The kind is not stored on the contact. It is read from what this agent
 // recorded when the contact's address was resolved (witness.ContactMeta), the
-// same record the witnessing boundary decides from, so the two can never
-// disagree. It is the contact's own unverified claim, normalised: anything but
-// the two known kinds, or a contact whose address was never resolved, is empty,
-// which means unknown and is neither kind.
+// same record the witnessing boundary decides from. It is what the contact says
+// of itself, normalised, and is shown before the contact has proved it, when no
+// boundary counts it yet (witness.UnprovedKind). Anything but the two known
+// kinds, or a contact whose address was never resolved, is empty, which means
+// unknown and is neither kind.
 type contactView struct {
 	store.ContactRecord
 	EntityType string `json:"entity_type,omitempty"`
@@ -24,7 +25,7 @@ func (s *CoreServer) viewOfContact(c store.ContactRecord) contactView {
 	v := contactView{ContactRecord: c}
 	if s.WitnessService != nil {
 		if meta, _ := s.WitnessService.ContactMetaFor(c.AID); meta != nil {
-			v.EntityType = string(witness.NormaliseEntityType(meta.EntityType))
+			v.EntityType = string(witness.KindToShow(meta.EntityType))
 		}
 	}
 	return v

@@ -115,17 +115,16 @@ func (s *CoreServer) ensureKeriContactIs(oobiURL, expected string) (*store.Conta
 			oobiData.AID, expected)
 	}
 
-	// Remember what this contact can do for others, now that it has passed the
-	// realm and identity checks — the backend it runs decides whether it can
-	// witness, and neither this nor the witness key can be worked out later. Kept
-	// below the gates above so a cross-realm or mismatched peer records nothing.
-	if s.WitnessService != nil {
-		s.WitnessService.RecordContactCapability(oobiData.AID, oobiData.BackendType, oobiData.WitnessKey, oobiData.EntityType)
-	}
+	// What this contact can do for others is kept only below the gates above, and
+	// only where the address shows it holds the contact's keys
+	// (recordWhatAContactPublished, which also checks and keeps the log).
+	said := whatItPublished{AID: oobiData.AID, BackendType: oobiData.BackendType,
+		WitnessKey: oobiData.WitnessKey, EntityType: oobiData.EntityType}
 
 	// Idempotent: if we already know this counterparty, return it without downgrading its tier.
 	if existing, err := s.DataStore.GetContact(oobiData.AID); err == nil && existing != nil && existing.AID != "" {
-		return existing, false, nil
+		now, err := s.contactOnceAsked(client, oobiURL, said, oobiData.KEL)
+		return now, false, err
 	}
 
 	// Check the key log, from the bytes it was published as where they came with
@@ -217,15 +216,32 @@ func (s *CoreServer) ensureKeriContactIs(oobiURL, expected string) (*store.Conta
 	if kerr != nil {
 		return nil, false, fmt.Errorf("save contact: %w", kerr)
 	}
-	if !made {
-		return &kept, false, nil
+	if made {
+		if kept.Verified {
+			s.notifyBackupEvent(backup.EventContactVerified)
+		}
+		log.Printf("[identity-agent-core] EnsureKeriContact: established transactional contact %s (AID %s, kel_verified=%v)", alias, oobiData.AID, kelVerified)
 	}
-	contact = kept
-	if contact.Verified {
-		s.notifyBackupEvent(backup.EventContactVerified)
+	// Asked only now that the contact is saved, so that nothing read before the
+	// wait is written after it.
+	now, err := s.contactOnceAsked(client, oobiURL, said, oobiData.KEL)
+	return now, made && err == nil, err
+}
+
+// contactOnceAsked records what the contact said names published at oobiURL
+// (recordWhatAContactPublished) and returns that contact as it is held
+// afterwards. That waits for the contact's address, and callers save what is
+// returned here, so what the owner decided meanwhile has to be in it.
+func (s *CoreServer) contactOnceAsked(client *http.Client, oobiURL string, said whatItPublished, kel []map[string]interface{}) (*store.ContactRecord, error) {
+	s.recordWhatAContactPublished(client, oobiURL, said, kel)
+	now, err := s.DataStore.GetContact(said.AID)
+	if err != nil {
+		return nil, fmt.Errorf("the contact %s could not be read again: %w", said.AID, err)
 	}
-	log.Printf("[identity-agent-core] EnsureKeriContact: established transactional contact %s (AID %s, kel_verified=%v)", alias, oobiData.AID, kelVerified)
-	return &contact, true, nil
+	if now == nil {
+		return nil, fmt.Errorf("the contact %s was removed while its address was asked, so nothing was recorded", said.AID)
+	}
+	return now, nil
 }
 
 // oobiMayBeLocal is whether an address a peer supplied may be fetched from a
