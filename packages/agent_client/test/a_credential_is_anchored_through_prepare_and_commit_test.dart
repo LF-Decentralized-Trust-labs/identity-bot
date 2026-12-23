@@ -1,3 +1,8 @@
+/// The tests here call the core and derive keys from the phrase many times
+/// over, which can take longer than the default 30 seconds on a busy machine.
+@Timeout(Duration(minutes: 3))
+library;
+
 import 'dart:convert';
 
 import 'package:agent_client/crypto/owner_signature.dart';

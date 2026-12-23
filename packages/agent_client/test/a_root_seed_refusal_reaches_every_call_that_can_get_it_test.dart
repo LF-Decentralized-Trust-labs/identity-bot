@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:agent_client/services/core_service.dart';
+import 'package:agent_client/services/key_math.dart';
 import 'package:agent_client/services/local_core_keri_service.dart';
 import 'package:agent_client/services/root_seed_handoff.dart';
 import 'package:agent_client/services/secure_key_store.dart';
@@ -31,6 +32,13 @@ CoreService _coreAnswering(http.Response Function() answer) => CoreService(
     );
 
 void main() {
+  // The founding is prepared by the core and checked here before anything
+  // is signed, which takes the core's key arithmetic.
+  late KeyMath km;
+  setUpAll(() async {
+    km = await keyMathOf(await buildTheCore('root-seed-refusal'));
+  });
+
   setUp(() {
     FlutterSecureStorage.setMockInitialValues({});
     SecureKeyStore.holdPhraseWith(InMemoryPhraseHolder());
@@ -38,9 +46,6 @@ void main() {
   });
 
   test('founding through the local core throws the refusal, not a bare Exception', () async {
-    // The founding is prepared by the core and checked here before anything
-    // is signed, which takes the core's key arithmetic.
-    final km = await keyMathOf(await buildTheCore('root-seed-refusal'));
     final keri = LocalCoreKeriService(
       baseUrl: 'http://core.test',
       client: MockClient((req) async => _refusal()),
@@ -57,7 +62,6 @@ void main() {
   });
 
   test('a founding refused when it is prepared throws the refusal', () async {
-    final km = await keyMathOf(await buildTheCore('root-seed-refusal-prepare'));
     final keri = LocalCoreKeriService(
       baseUrl: 'http://core.test',
       client: MockClient((req) async =>
