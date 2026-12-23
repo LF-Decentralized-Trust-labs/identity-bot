@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -797,9 +798,18 @@ class BackupService {
       request.headers['Content-Type'] = 'application/json';
       request.body = jsonEncode({'asked': 'by-a-person'});
     }
-    final resp = await (client ?? _client).send(request);
+    // Nothing arrives while the copy is made, so the answer is waited for
+    // as long as the core may take to make one, and no longer.
+    final http.StreamedResponse resp;
+    try {
+      resp = await (client ?? _client).send(request).timeout(anAnswerMayTake);
+    } on TimeoutException {
+      return const OwnersCopy._refused(
+          'the Identity Agent did not answer, so no backup was brought: ask for it again');
+    }
     if (resp.statusCode != 200) {
-      final body = await _aShortAnswer(resp.stream);
+      final body =
+          await _aShortAnswer(resp.stream.timeout(aLineMayBeSilentFor));
       if (resp.statusCode == 409) {
         return OwnersCopy._refused(_detailOf(body),
             code: _codeOf(body), details: _detailsOf(body));
@@ -817,11 +827,16 @@ class BackupService {
 
     final folder = Directory(into);
     await folder.create(recursive: true);
-    // What an earlier try that was stopped part way left here.
+    // What an earlier try left here unfinished. One that is still arriving,
+    // for another call into this folder, was written to more lately than a
+    // line may be silent, and is left alone.
+    final silentSince = DateTime.now().subtract(aLineMayBeSilentFor);
     await for (final left in folder.list()) {
       if (left is File && _nameOf(left.path).startsWith(arrivingPrefix)) {
         try {
-          await left.delete();
+          if ((await left.lastModified()).isBefore(silentSince)) {
+            await left.delete();
+          }
         } catch (_) {}
       }
     }
@@ -834,7 +849,9 @@ class BackupService {
     try {
       // Each piece is on its way to the disk before the next is taken, so
       // what is held is one piece however fast the line is.
-      await for (final piece in resp.stream) {
+      // A line on which nothing arrives for longer than the core lets one
+      // stand still is given up on.
+      await for (final piece in resp.stream.timeout(aLineMayBeSilentFor)) {
         final bytes = piece is Uint8List ? piece : Uint8List.fromList(piece);
         arrived += bytes.length;
         if (length != null && arrived > length) break;
@@ -848,6 +865,8 @@ class BackupService {
           hash.qb64() == digest;
     } on http.ClientException {
       // The line failed part way.
+    } on TimeoutException {
+      // The line went silent.
     } on IOException catch (e) {
       if (e is FileSystemException) rethrow;
       // A socket that closed part way.
@@ -861,7 +880,8 @@ class BackupService {
         } catch (_) {}
       }
     }
-    if (!whole) return cutShort;
+    // Still there: nothing else took it away while it arrived.
+    if (!whole || !await file.exists()) return cutShort;
     final disposition = resp.headers['content-disposition'] ?? '';
     final name =
         RegExp(r'filename="([^"]+)"').firstMatch(disposition)?.group(1);
@@ -871,6 +891,14 @@ class BackupService {
 
   /// What begins the name of a file an owner's copy is arriving in.
   static const arrivingPrefix = '.arriving-';
+
+  /// How long a line may be silent while an owner's copy arrives before it is
+  /// given up on: a little over the two minutes the core lets one stand still.
+  static Duration aLineMayBeSilentFor = const Duration(seconds: 150);
+
+  /// How long the core may take to answer, which is while it makes the copy:
+  /// a little over the thirty minutes it allows itself.
+  static Duration anAnswerMayTake = const Duration(minutes: 31);
 
   static String _nameOf(String path) =>
       path.substring(path.lastIndexOf(Platform.pathSeparator) + 1);

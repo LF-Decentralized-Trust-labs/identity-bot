@@ -188,9 +188,12 @@ void main() {
     expect(inTheFolder(), isEmpty);
 
     // What a try that was stopped outright left is removed by the next.
+    // It was last written to longer ago than a line may be silent.
     File('${folder.path}${Platform.pathSeparator}'
-            '${BackupService.arrivingPrefix}1.part')
-        .writeAsBytesSync([1, 2, 3]);
+        '${BackupService.arrivingPrefix}1.part')
+      ..writeAsBytesSync([1, 2, 3])
+      ..setLastModifiedSync(
+          DateTime.now().subtract(const Duration(minutes: 10)));
     final next = await BackupService.bringOwnersCopy(
       into: folder.path,
       client:
@@ -282,5 +285,82 @@ void main() {
     expect(quiet.ownersCopy, isNull);
     expect(quiet.didNotFinish, isEmpty);
     expect(quiet.copyOnDeviceHasNoRoom, isNull);
+  });
+  group('a line that goes silent, and two askings at once', () {
+    final archive = Uint8List.fromList(List.generate(4096, (i) => i % 251));
+    final digest = (Blake3InPieces()..add(Uint8List.fromList(archive))).qb64();
+    final silentFor = BackupService.aLineMayBeSilentFor;
+    final answerIn = BackupService.anAnswerMayTake;
+    tearDown(() {
+      BackupService.aLineMayBeSilentFor = silentFor;
+      BackupService.anAnswerMayTake = answerIn;
+    });
+
+    test('a line silent for longer than it may be is given up on', () async {
+      BackupService.aLineMayBeSilentFor = const Duration(milliseconds: 300);
+      // A piece, and then nothing more.
+      final line = StreamController<List<int>>();
+      line.add(archive.sublist(0, 100));
+
+      final copy = await BackupService.bringOwnersCopy(
+        into: folder.path,
+        client: MockClient.streaming(
+            (req, _) async => http.StreamedResponse(line.stream, 200, headers: {
+                  'content-length': '${archive.length}',
+                  'x-archive-digest': digest,
+                })),
+      ).timeout(const Duration(seconds: 20),
+          onTimeout: () => fail('a silent line was waited on without end'));
+      expect(copy.refusal, contains('did not arrive whole'));
+      expect(inTheFolder(), isEmpty);
+    });
+
+    test('an Identity Agent that never answers is given up on', () async {
+      BackupService.anAnswerMayTake = const Duration(milliseconds: 300);
+      final never = Completer<http.StreamedResponse>();
+      final copy = await BackupService.bringOwnersCopy(
+        into: folder.path,
+        client: MockClient.streaming((req, _) => never.future),
+      ).timeout(const Duration(seconds: 20),
+          onTimeout: () => fail('an answer was waited for without end'));
+      expect(copy.refusal, contains('did not answer'));
+      expect(inTheFolder(), isEmpty);
+    });
+
+    test('a second asking does not take away the file the first arrives in',
+        () async {
+      final theRest = Completer<void>();
+      Stream<List<int>> slowly() async* {
+        yield archive.sublist(0, 100);
+        await theRest.future;
+        yield archive.sublist(100);
+      }
+
+      http.StreamedResponse answer(Stream<List<int>> body) =>
+          http.StreamedResponse(body, 200, headers: {
+            'content-length': '${archive.length}',
+            'x-archive-digest': digest,
+          });
+      final first = BackupService.bringOwnersCopy(
+        into: folder.path,
+        client: MockClient.streaming((req, _) async => answer(slowly())),
+      );
+      // The first is part way.
+      while (inTheFolder().isEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      final second = await BackupService.bringOwnersCopy(
+        into: folder.path,
+        client: MockClient.streaming(
+            (req, _) async => answer(Stream.value(archive))),
+      );
+      theRest.complete();
+      final one = await first;
+      expect(second.refusal, isNull);
+      expect(one.refusal, isNull);
+      expect(File(one.path!).readAsBytesSync(), archive,
+          reason: 'the first was answered as arrived, so its file is there');
+      expect(File(second.path!).readAsBytesSync(), archive);
+    });
   });
 }
