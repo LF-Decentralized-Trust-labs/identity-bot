@@ -1079,9 +1079,10 @@ and said; or no way known.
   utility app's relay identifier, which has one key, and an organisation is witnessed as a contact,
   never covered. A covered identifier of several keys would sign the declaration to its signing
   threshold.
-- **The judge of rule 13 is skipped where keripy is not installed.** Nothing in this repository
-  sets `IA_REQUIRE_INDEPENDENT_CHECK=1`. *Not built yet:* the checks a change must pass run with
-  keri 1.3.6 installed and that setting on, so a skipped judge fails them.
+- **The judge of rule 13 is skipped where keripy is not installed.** *Accepted by design:* the checks
+  the maintainers run before a merge, outside this repository, have keri 1.3.6 installed and set
+  `IA_REQUIRE_INDEPENDENT_CHECK=1`, so a skipped judge fails them; only a run by hand without keripy
+  skips it.
 - **An owner who gave the machine no backup key cannot open its backups:** one brought in before
   ADR-029 Amendment 15, or one carried forward in a replacement. *Not built yet:* their device
   gives the key, signed as that owner, with no ceremony.

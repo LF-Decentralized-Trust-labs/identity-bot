@@ -308,3 +308,9 @@ func TestTheIdentityKeyVectorsHold(t *testing.T) {
 		t.Fatalf("identity-key-vectors.json is not what this core derives:\n%s", out)
 	}
 }
+
+// keripy computes the same digests, reads each founding as self-addressing and
+// writes the same signature forms.
+func TestKeripyAgreesWithTheIdentityKeyVectors(t *testing.T) {
+	contractcheck.KeripyAgrees(t, "check_vectors_with_keripy.py", identityKeyVectorsPath)
+}

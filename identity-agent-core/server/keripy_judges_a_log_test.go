@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"identity-agent-core/drivers"
@@ -28,8 +27,6 @@ import (
 // holding keri 1.3.6, see interop/README.md), else python3. Where neither
 // holds keri 1.3.6 the check is skipped, or fails under
 // IA_REQUIRE_INDEPENDENT_CHECK=1.
-
-const keripyVersion = "1.3.6"
 
 // The label set the judge expects of an organisation's logs (its
 // EXPECTED_ORGANISATION).
@@ -160,32 +157,11 @@ func signedAtPlace(t *testing.T, key ed25519.PrivateKey, raw []byte, at keri.Sig
 	return sig
 }
 
-// keripyPython is an interpreter that imports keri 1.3.6, or "" and why not.
-func keripyPython() (string, string) {
-	py := os.Getenv("KERIPY_PYTHON")
-	if py == "" {
-		var err error
-		if py, err = exec.LookPath("python3"); err != nil {
-			return "", "python3 is not installed"
-		}
-	}
-	out, err := exec.Command(py, "-I", "-c", "import importlib.metadata as m, keri.core.eventing; print(m.version('keri'))").Output()
-	if err != nil {
-		return "", py + " cannot import keri: make a virtual environment with keri " + keripyVersion +
-			" (interop/README.md) and set KERIPY_PYTHON to its python"
-	}
-	if got := strings.TrimSpace(string(out)); got != keripyVersion {
-		return "", py + " has keri " + got + ", and the judge is written against keri " + keripyVersion +
-			": set KERIPY_PYTHON to an interpreter that has it"
-	}
-	return py, ""
-}
-
 // keripyJudges has the judge judge the cases as the set named, and fails
 // unless keripy makes of each what it says.
 func keripyJudges(t *testing.T, set string, cases []aJudgedCase) {
 	t.Helper()
-	py, why := keripyPython()
+	py, why := contractcheck.KeripyPython()
 	if py == "" {
 		contractcheck.Unavailable(t, why)
 		return
@@ -198,7 +174,7 @@ func keripyJudges(t *testing.T, set string, cases []aJudgedCase) {
 // IA_REQUIRE_INDEPENDENT_CHECK=1.
 func keripyAlsoJudges(t *testing.T, set string, cases []aJudgedCase) {
 	t.Helper()
-	py, why := keripyPython()
+	py, why := contractcheck.KeripyPython()
 	if py == "" {
 		if os.Getenv("IA_REQUIRE_INDEPENDENT_CHECK") == "1" {
 			t.Fatal(why + ", and IA_REQUIRE_INDEPENDENT_CHECK=1 requires the independent check to run")
