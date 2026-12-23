@@ -35,7 +35,9 @@ const maxName = 64
 // shown says whether text is only what can be read as itself: no control, format
 // (right-to-left overrides, zero-width), private-use or unassigned characters. A
 // look-alike letter from another script is not caught: a name is the contact's
-// word, shown beside the alias the owner chose.
+// word, shown beside the alias the owner chose. The rule is the published one of
+// contracts/agent-peer, which both Identity Agents apply, so it is not the
+// stricter one of a statement a person signs (statements.Plain).
 func shown(s string) bool {
 	for _, r := range s {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Co, r) || !unicode.IsPrint(r) {
@@ -43,6 +45,19 @@ func shown(s string) bool {
 		}
 	}
 	return true
+}
+
+var errName = errors.New("an AI agent's name is one to sixty-four characters, with no @ and no line break")
+
+// CheckName refuses a name an AI agent's Identity Agent could not list to a
+// contact: empty, with space around it, longer than 64 bytes, holding the "@"
+// that is written after it, or a character that is not seen. It is asked when
+// an AI agent is made and when a directory names one.
+func CheckName(n string) error {
+	if n == "" || n != strings.TrimSpace(n) || len(n) > maxName || strings.Contains(n, "@") || !shown(n) {
+		return errName
+	}
+	return nil
 }
 
 // Check refuses a directory that cannot be shown as it stands: too long, a name
@@ -54,12 +69,11 @@ func (d Directory) Check() error {
 	}
 	names, aids := map[string]bool{}, map[string]bool{}
 	for _, a := range d.Agents {
-		n := strings.TrimSpace(a.Name)
 		switch {
 		case !plain(a.AID):
 			return ErrField
-		case n == "" || n != a.Name || len(n) > maxName || strings.Contains(n, "@") || !shown(n):
-			return errors.New("an AI agent's name is one to sixty-four characters, with no @ and no line break")
+		case CheckName(a.Name) != nil:
+			return errName
 		case len(a.Role) > 200 || !shown(a.Role):
 			return errors.New("an AI agent's role is one short line")
 		case names[strings.ToLower(a.Name)] || aids[a.AID]:

@@ -1419,7 +1419,7 @@ func (v *verifier) checkAnchors(rowHashes map[int64]string) {
 			continue
 		}
 		digest, err := iacrypto.Blake3QB64([]byte(statement))
-		if err != nil || !sealsDigest(ev, digest) {
+		if err != nil || !drivers.SealsDigest(ev, digest) {
 			v.fault(aw, "the statement carried is not the one this anchor seals")
 			continue
 		}
@@ -1474,17 +1474,6 @@ func (v *verifier) checkAnchors(rowHashes map[int64]string) {
 	for _, sn := range extra {
 		v.fault(fmt.Sprintf("anchor %d", sn), "the bundle carries a statement no interaction of the record identity seals")
 	}
-}
-
-// sealsDigest reports whether an interaction's seals include digest.
-func sealsDigest(ev map[string]interface{}, digest string) bool {
-	seals, _ := ev["a"].([]interface{})
-	for _, raw := range seals {
-		if seal, ok := raw.(map[string]interface{}); ok && seal["d"] == digest {
-			return true
-		}
-	}
-	return false
 }
 
 // ── Reading the report ───────────────────────────────────────────────────────

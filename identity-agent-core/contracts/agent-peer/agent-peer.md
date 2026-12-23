@@ -201,11 +201,12 @@ refused with the exact text otherwise:
 
 - at most 200 AI agents;
 - each `aid` an identifier (as a message's fields, above);
-- each `name` one to sixty-four characters, trimmed to itself, with no `@` and
+- each `name` one to sixty-four bytes of UTF-8, trimmed to itself, with no `@` and
   nothing that cannot be read as itself (no control, format, private-use or
   unassigned character); a cross-script look-alike is not caught, because the
-  name is shown beside the alias the owner chose;
-- each `role` one short line of at most 200 characters, shown the same way;
+  name is shown beside the alias the owner chose. The refusal's text says
+  "characters"; the limit is counted in bytes;
+- each `role` one short line of at most 200 bytes of UTF-8, shown the same way;
 - no two entries of one name, and no AI agent named twice.
 
 ## In the conversation record

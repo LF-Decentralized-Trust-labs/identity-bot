@@ -179,7 +179,9 @@ func EncodeSignature(sig []byte) string {
 	return base64.RawURLEncoding.EncodeToString(sig)
 }
 
-// CanonicalPayload returns deterministic JSON bytes for signing.
+// CanonicalPayload returns deterministic JSON bytes for signing: v as
+// encoding/json writes it, a struct's fields in their declared order. It is not
+// RFC 8785 (update.Canonicalize), and signatures already made are over it.
 func CanonicalPayload(v interface{}) ([]byte, error) {
 	return json.Marshal(v)
 }

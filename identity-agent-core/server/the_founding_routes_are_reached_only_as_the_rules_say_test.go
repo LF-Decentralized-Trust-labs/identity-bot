@@ -62,12 +62,12 @@ func TestTheFoundingRoutesAreReachedOnlyAsTheRulesSay(t *testing.T) {
 		{"POST", "/api/organisations/EOrg/replace-machine"},
 	} {
 		w := httptest.NewRecorder()
-		router.ServeHTTP(w, remote(c.method, c.path, `{}`))
+		noPanicIn(t, router).ServeHTTP(w, remote(c.method, c.path, `{}`))
 		if w.Code != http.StatusUnauthorized && w.Code != http.StatusForbidden {
 			t.Errorf("%s %s answered %d to somebody who is not the owner", c.method, c.path, w.Code)
 		}
 		w = httptest.NewRecorder()
-		router.ServeHTTP(w, asThatMachineScored(t, "", aid, c.method, c.path, `{}`, seed,
+		noPanicIn(t, router).ServeHTTP(w, asThatMachineScored(t, "", aid, c.method, c.path, `{}`, seed,
 			authprovider.LevelHigh, time.Now().Add(-time.Second), 100))
 		if w.Code != http.StatusForbidden {
 			t.Errorf("%s %s answered %d to a controller", c.method, c.path, w.Code)

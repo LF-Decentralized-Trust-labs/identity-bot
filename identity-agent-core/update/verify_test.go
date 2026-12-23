@@ -26,6 +26,23 @@ func TestJCSGoldenVector(t *testing.T) {
 	}
 }
 
+// Numbers are written as RFC 8785 appendix B has them.
+func TestJCSWritesANumberAsTheStandardDoes(t *testing.T) {
+	for in, want := range map[string]string{
+		"1000000.5": "1000000.5", "333333333.33333329": "333333333.3333333", "1E30": "1e+30", "4.50": "4.5",
+		"2e-3": "0.002", "0.000000000000000000000000001": "1e-27", "0.000001": "0.000001", "1e-7": "1e-7",
+		"-0.0": "0", "-0": "0", "1.0": "1", "1e20": "100000000000000000000", "1e21": "1e+21",
+		"10000000000000000000": "10000000000000000000", "-5": "-5",
+	} {
+		if got, err := Canonicalize([]byte(in)); err != nil || string(got) != want {
+			t.Errorf("%s is written %s, want %s (%v)", in, got, want, err)
+		}
+	}
+	if _, err := Canonicalize([]byte("1e999")); err == nil {
+		t.Error("a number no reader can hold was written")
+	}
+}
+
 func TestManifestSignatureGoldenVector(t *testing.T) {
 	ta, priv, pub := TestTrustAnchor()
 
