@@ -176,6 +176,10 @@ limit that has a known fix, not yet built.
   (`PUT /api/keystore/recovery-phrase`), wrapped under the device's hardware
   key like the root seed. The hold is for the time until the person confirms
   the words are written down, and it is deleted then.
+- Only a person's device takes the words, or the messaging seed they make
+  (`POST /api/keystore/messaging-seed`). A front end only and a machine refuse
+  both (`not_on_this_kind_of_device`), and neither tries the words on an
+  archive.
 - While the words are held, the front end reads them back from the core for
   each signature it makes with the identity's key
   (`POST /api/keystore/recovery-phrase/open`).

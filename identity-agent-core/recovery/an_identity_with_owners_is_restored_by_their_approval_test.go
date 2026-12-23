@@ -33,9 +33,24 @@ func TestAMachineTakesNoRestoreByTheWords(t *testing.T) {
 	_, err = svc.Activate("any-session", ActivateRequest{Mnemonic: "any words"})
 	theOwnersApprove(t, "activate", err)
 
-	for _, kind := range []devicekind.Kind{devicekind.PersonsDevice, devicekind.FrontEndOnly, devicekind.Undeclared} {
-		if err := theWordsAreNotTakenOn(kind); err != nil {
-			t.Errorf("%q refused the words for being a machine: %v", kind, err)
+	if err := theWordsAreNotTakenOn(devicekind.PersonsDevice); err != nil {
+		t.Errorf("a person's device refused the words: %v", err)
+	}
+}
+
+// Nor on a front end only, or a core told no kind: refused before the words
+// are tried, as the wrong kind of device and not as words that open nothing.
+func TestAFrontEndTakesNoRestoreByTheWords(t *testing.T) {
+	for _, kind := range []devicekind.Kind{devicekind.FrontEndOnly, devicekind.Undeclared} {
+		svc := &Service{Kind: kind, sessions: map[string]*sessionRecord{}}
+		notAnArchive := "bm90IGFuIGFyY2hpdmU="
+		_, verify := svc.Verify(VerifyRequest{ArchiveB64: notAnArchive, Mnemonic: "any words"})
+		_, start := svc.Start(StartRequest{ArchiveB64: notAnArchive, Mnemonic: "any words"})
+		_, activate := svc.Activate("any-session", ActivateRequest{Mnemonic: "any words"})
+		for step, err := range map[string]error{"verify": verify, "start": start, "activate": activate} {
+			if RefusalCode(err) != CodeNotOnThisKindOfDevice {
+				t.Errorf("%s on %q: %v, want %s", step, kind, err, CodeNotOnThisKindOfDevice)
+			}
 		}
 	}
 }

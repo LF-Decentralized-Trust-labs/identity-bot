@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"identity-agent-core/devicekind"
 	"identity-agent-core/didcomm"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/jsonreply"
@@ -35,6 +36,11 @@ func pendingKeySetLabel(anchor map[string]interface{}) string {
 func (s *CoreServer) handleMessagingSeed(w http.ResponseWriter, r *http.Request) {
 	if !s.theOwnerAsks(r) {
 		writeError(w, http.StatusForbidden, "Messaging keys are the owner's", "")
+		return
+	}
+	// The seed is made from a person's recovery words, so it goes only where
+	// those are taken (the_kind_of_device_is_declared_before_start.go).
+	if s.refuseUnlessThisIs(w, devicekind.PersonsDevice, "handing over the messaging seed a person's recovery words make") {
 		return
 	}
 	var req struct {

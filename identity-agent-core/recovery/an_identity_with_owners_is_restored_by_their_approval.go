@@ -35,11 +35,16 @@ func (e *ErrTheOwnersApproveThisRestore) Error() string {
 		": an owner approves its restore from their own device instead"
 }
 
-// theWordsAreNotTakenOn refuses a restore by the words on a machine before
-// the words are used at all: nil on any other kind of device.
+// theWordsAreNotTakenOn refuses a restore by the words before the words are
+// used at all, on any device but a person's: on a machine because an owner
+// approves its restore, and on a front end only, or a core told no kind,
+// because nothing is restored there.
 func theWordsAreNotTakenOn(kind devicekind.Kind) error {
 	if kind == devicekind.Machine {
 		return &ErrTheOwnersApproveThisRestore{Why: "this is a machine, which holds an identity with owners"}
+	}
+	if kind != devicekind.PersonsDevice {
+		return &ErrNotOnThisKindOfDevice{Kind: kind, Why: "recovery words are used only on a person's device"}
 	}
 	return nil
 }

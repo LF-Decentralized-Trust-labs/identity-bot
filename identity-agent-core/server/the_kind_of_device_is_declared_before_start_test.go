@@ -96,6 +96,21 @@ func TestACoreToldNoKindThatHoldsNothingIsAFrontEndOnly(t *testing.T) {
 			t.Fatalf("a front end was handed recovery words%s: %d %s", held, w.Code, w.Body)
 		}
 	}
+	// Nor the messaging seed the words make.
+	w := httptest.NewRecorder()
+	rt.ServeHTTP(w, local("POST", "/api/keystore/messaging-seed", `{"seed_hex":"`+strings.Repeat("07", 32)+`"}`))
+	if w.Code != http.StatusConflict || codeOfTheAnswer(w) != codeNotOnThisKindOfDevice {
+		t.Fatalf("a front end was handed a messaging seed: %d %s", w.Code, w.Body)
+	}
+	// Nor the words for a restore, refused before they are tried: what is sent
+	// is no archive, and the answer is about the device.
+	for _, step := range []string{"verify", "start"} {
+		w := httptest.NewRecorder()
+		rt.ServeHTTP(w, local("POST", "/api/recovery/"+step, `{"archive_b64":"bm90IGFuIGFyY2hpdmU=","mnemonic":"`+sealTestMnemonic+`"}`))
+		if codeOfTheAnswer(w) != codeNotOnThisKindOfDevice {
+			t.Fatalf("a front end was handed words to %s a restore: %d %s", step, w.Code, w.Body)
+		}
+	}
 	if _, err := secureenclave.LoadRecoveryPhrase(s.DataDir); !errors.Is(err, secureenclave.ErrNoRecoveryPhrase) {
 		t.Fatalf("a front end holds recovery words: %v", err)
 	}
@@ -226,6 +241,10 @@ func TestEachKindOfDeviceTakesOnlyItsOwnActs(t *testing.T) {
 			if w.Code != http.StatusConflict || codeOfTheAnswer(w) != codeNotOnThisKindOfDevice {
 				t.Fatalf("a person's seed on %s: %d %s", c.kind, w.Code, w.Body)
 			}
+			// Nor the words that make it.
+			if w := holdsThePhrase(t, s, sealTestMnemonic, false); w.Code != http.StatusConflict || codeOfTheAnswer(w) != codeNotOnThisKindOfDevice {
+				t.Fatalf("a person's recovery words on %s: %d %s", c.kind, w.Code, w.Body)
+			}
 			if after, _ := secureenclave.LoadRootSeed(s.DataDir); !bytes.Equal(after, before) {
 				t.Fatal("the stored seed changed")
 			}
@@ -344,7 +363,7 @@ func TestARestoreIsRefusedOnAKindOfDeviceThatDoesNotTakeItsSeed(t *testing.T) {
 		{"a person's archive onto a machine", aFreshMachine, personsArchive, recovery.CodeTheOwnersApproveThisRestore},
 		{"a person's archive onto a front end", aFreshFrontEnd, personsArchive, recovery.CodeNotOnThisKindOfDevice},
 		{"a machine's archive onto a person's device", aFreshPersonsDevice, machinesArchive, recovery.CodeTheOwnersApproveThisRestore},
-		{"a machine's archive onto a front end", aFreshFrontEnd, machinesArchive, recovery.CodeTheOwnersApproveThisRestore},
+		{"a machine's archive onto a front end", aFreshFrontEnd, machinesArchive, recovery.CodeNotOnThisKindOfDevice},
 		{"the archive of a machine whose log names no owners onto a person's device", aFreshPersonsDevice, unnamedArchive, recovery.CodeTheOwnersApproveThisRestore},
 	} {
 		t.Run(c.what, func(t *testing.T) {

@@ -105,15 +105,10 @@ func (s *CoreServer) holdPhrase(w http.ResponseWriter, r *http.Request, op phras
 	if s.refuseWhenThisComputerAnswersToSomebody(w, op.what) {
 		return
 	}
-	// A front end only holds no root seed, so it holds no words that make one:
-	// they belong on the device their person carries
+	// The words are held only where the seed they make is taken: on a person's
+	// device. A front end only holds no seed, and no words make a machine's own
 	// (the_kind_of_device_is_declared_before_start.go).
-	if s.deviceKind() == devicekind.FrontEndOnly {
-		jsonreply.Write(w, http.StatusConflict, ErrorResponse{
-			Error: "Not on this kind of device",
-			Details: op.what + " is not held on " + devicekind.FrontEndOnly.String() +
-				", which holds no root seed: it belongs on the device its person carries",
-			Code: codeNotOnThisKindOfDevice})
+	if s.refuseUnlessThisIs(w, devicekind.PersonsDevice, "holding "+op.what) {
 		return
 	}
 	var req holdPhraseBody
