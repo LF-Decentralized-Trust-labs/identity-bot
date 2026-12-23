@@ -417,7 +417,6 @@ func TestAnOwnerRestoredFromAnEarlyCopyAnswersAsThemselves(t *testing.T) {
 	}
 	foundsWithTheWordsKey(t, phone)
 	acceptsThatBox(phone)
-	phone.measurementPolicy = nil
 
 	// The machine cannot be reached at first, and the copy is made then.
 	answers, reached := machine.srv.Config.Handler, false

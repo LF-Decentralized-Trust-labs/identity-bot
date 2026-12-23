@@ -46,6 +46,11 @@ type TB = coretypes.TB
 // an organisation founded as startup finds it, a controller paired and
 // granted, a request signed as a machine signs it.
 type Fixtures interface {
+	// AMachineThatProvesItself makes the machine a test starts next one that
+	// offers a hardware report, may found, and that nobody has spoken to.
+	// AcceptsThatMachine has an owner's device accept that report.
+	AMachineThatProvesItself(t TB)
+	AcceptsThatMachine(s *server.CoreServer)
 	LogForTest(s *server.CoreServer, t TB, dir string) *activitylog.Log
 	VaultForTest(s *server.CoreServer, dir string) *vault.CredentialVault
 	AControllerWorld(t TB) (*server.CoreServer, *httptest.Server, string, []byte)
