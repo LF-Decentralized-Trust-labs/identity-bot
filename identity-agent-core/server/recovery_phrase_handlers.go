@@ -105,6 +105,17 @@ func (s *CoreServer) holdPhrase(w http.ResponseWriter, r *http.Request, op phras
 	if s.refuseWhenThisComputerAnswersToSomebody(w, op.what) {
 		return
 	}
+	// A front end only holds no root seed, so it holds no words that make one:
+	// they belong on the device their person carries
+	// (the_kind_of_device_is_declared_before_start.go).
+	if s.deviceKind() == devicekind.FrontEndOnly {
+		jsonreply.Write(w, http.StatusConflict, ErrorResponse{
+			Error: "Not on this kind of device",
+			Details: op.what + " is not held on " + devicekind.FrontEndOnly.String() +
+				", which holds no root seed: it belongs on the device its person carries",
+			Code: codeNotOnThisKindOfDevice})
+		return
+	}
 	var req holdPhraseBody
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
 		jsonError(w, "body must be {\"phrase\": \"<24 lowercase words, single-spaced>\"}", http.StatusBadRequest)

@@ -65,7 +65,7 @@ it is. So whoever starts it says, before it starts.
 |---|---|---|
 | A person's device | The phone entry point (`mobilecore.StartServer`) declares it itself. A desktop front end sets `IDENTITY_AGENT_DEVICE_KIND=persons-device` in the environment it starts the core with. | The seed the person's recovery words make. The core never makes one. |
 | A machine that waits to be owned | `IDENTITY_AGENT_DEVICE_KIND=machine`, or `Config.DeviceKind` for a program built on the core. | 64 random bytes the machine makes the first time it starts. No words make it. |
-| A front end only | `IDENTITY_AGENT_DEVICE_KIND=front-end`. **It is also what a core is when nothing was declared and it holds nothing.** | It holds none, and founds nothing. |
+| A front end only | `IDENTITY_AGENT_DEVICE_KIND=front-end`, or `mobilecore.StartServerAs("front-end", …)` on a phone. **It is also what a core is when nothing was declared and it holds nothing.** | It holds none, and founds nothing. It holds no recovery words either. |
 
 A core that holds a root seed or an identity and was told no kind does not
 serve. It exits saying the kind is missing (`device_kind_not_declared`).

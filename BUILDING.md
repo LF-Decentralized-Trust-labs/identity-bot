@@ -199,8 +199,13 @@ the server starts, so the order matters:
    An app that serves both declares nothing and lets the profile answer.
 4. `DeclareHardwareKeyProtection(status, kind, reason, detail)` — optional:
    what the app found out about the phone's key hardware.
-5. `StartServer(dataDir, port)` — starts the core. `GetPort()` returns the port
-   it actually took, which may be the next free one.
+5. `StartServer(dataDir, port)` — starts the core of a phone that holds its
+   person's own identity (a person's device). An app that is only a front end for
+   an Identity Agent kept elsewhere calls
+   `StartServerAs("front-end", dataDir, port)` instead: its core takes no root
+   seed, holds no recovery words and founds nothing. `StartServerAs` takes
+   `"persons-device"` or `"front-end"` and refuses anything else. `GetPort()`
+   returns the port it actually took, which may be the next free one.
 
 `StopServer()`, `IsRunning()` and `GetHealth()` are there once it runs.
 

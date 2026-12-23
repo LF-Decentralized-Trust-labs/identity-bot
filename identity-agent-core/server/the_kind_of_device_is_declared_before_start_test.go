@@ -88,6 +88,17 @@ func TestACoreToldNoKindThatHoldsNothingIsAFrontEndOnly(t *testing.T) {
 		t.Fatalf("a front end founded an identity: %v", out)
 	}
 	rt := s.buildRouter()
+	// Nor the words that make the seed: in force, or being moved to.
+	for _, held := range []string{"", "/moving-to"} {
+		w := httptest.NewRecorder()
+		rt.ServeHTTP(w, local("PUT", "/api/keystore/recovery-phrase"+held, `{"phrase":"`+sealTestMnemonic+`"}`))
+		if w.Code != http.StatusConflict || codeOfTheAnswer(w) != codeNotOnThisKindOfDevice {
+			t.Fatalf("a front end was handed recovery words%s: %d %s", held, w.Code, w.Body)
+		}
+	}
+	if _, err := secureenclave.LoadRecoveryPhrase(s.DataDir); !errors.Is(err, secureenclave.ErrNoRecoveryPhrase) {
+		t.Fatalf("a front end holds recovery words: %v", err)
+	}
 	for _, offer := range [][2]string{{"POST", "/api/pairing/begin"}, {"GET", "/api/provisioning/pairing"}} {
 		w := httptest.NewRecorder()
 		rt.ServeHTTP(w, local(offer[0], offer[1], ""))

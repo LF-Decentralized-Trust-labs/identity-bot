@@ -20,7 +20,36 @@ var (
 	mu       sync.Mutex
 )
 
+// StartServer starts the core of a person's own phone.
+//
+// A phone that holds its person's identity is a person's device, and says so
+// here, so that no app on it can leave it out: its core takes the root seed its
+// person's recovery words produce, never makes one of its own, and is never
+// offered to be owned (ADR-029 Amendment 10). An app that is only a front end
+// for an Identity Agent kept elsewhere calls StartServerAs.
 func StartServer(dataDir string, port int) error {
+	return startServer(devicekind.PersonsDevice, dataDir, port)
+}
+
+// StartServerAs starts the core as the kind of device the app says it runs on,
+// by devicekind's own words: "persons-device", which is what StartServer
+// starts, or "front-end", for an app that only reaches an Identity Agent kept
+// elsewhere. A front end's core takes no root seed, holds no recovery words and
+// founds nothing.
+//
+// Any other kind is refused and nothing is started. A phone is never a machine
+// that waits to be owned, and an app that names no kind has not said which of
+// the two it is.
+func StartServerAs(kind, dataDir string, port int) error {
+	switch k := devicekind.Kind(kind); k {
+	case devicekind.PersonsDevice, devicekind.FrontEndOnly:
+		return startServer(k, dataDir, port)
+	}
+	return fmt.Errorf("a phone's core is started as %q or %q, not as %q",
+		devicekind.PersonsDevice, devicekind.FrontEndOnly, kind)
+}
+
+func startServer(kind devicekind.Kind, dataDir string, port int) error {
 	mu.Lock()
 	defer mu.Unlock()
 
@@ -38,11 +67,7 @@ func StartServer(dataDir string, port int) error {
 		DataDir:          dataDir,
 		Port:             port,
 		LocalOwnerSecret: declaredLocalOwnerSecret,
-		// A phone is a person's device, and says so itself, so that no front
-		// end on a phone can leave it out: its core takes the root seed its
-		// person's recovery words produce, never makes one of its own, and is
-		// never offered to be owned (ADR-029 Amendment 10).
-		DeviceKind: devicekind.PersonsDevice,
+		DeviceKind:       kind,
 	}
 
 	srv, err := server.New(cfg)
