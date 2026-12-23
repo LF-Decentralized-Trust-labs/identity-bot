@@ -1798,7 +1798,7 @@ chain's was not sent that one, and holds nothing a restore would take, whatever 
 next run is then a complete archive; if that fails too, a complete one is tried a day after one
 was last tried there, which is recorded for each destination (`last_full_tried_at`), so a
 destination that stays away makes one run a day complete and no more, however long ago it last
-worked. A record with no such time, from before it was kept, is tried once, which writes it; a
+worked, and one that was never once reached the same. A record with no such time, from before it was kept, is tried once, which writes it; a
 time more than a day ahead, written under a clock since put back, counts as old. Until one arrives, an archive
 of changes that reaches it does not clear its error or count as a success.
 
@@ -1836,7 +1836,8 @@ archive's name, and the newest a restore takes is the last whole one.
 `TestADestinationWhoseCompleteArchiveFailedIsSentOneAtTheNextRun` and
 `TestAnArchiveOfChangesDoesNotMakeGoodADestinationThatHoldsNoCompleteOne` run the sequence
 through the service, and `TestADestinationThatStaysAwayMakesOneRunADayComplete` keeps one
-destination away beside one that works. `TestAStoreThatAcceptsAndNeverAnswersIsGivenUp` connects to
+destination away beside one that works. `TestADestinationNeverOnceReachedMakesOneRunADayComplete` does the same with one
+that never worked. `TestAStoreThatAcceptsAndNeverAnswersIsGivenUp` connects to
 a server that never answers. `TestAPairedMachineThatRedirectsIsSentTheArchiveWhereItPoints` and
 `TestAStoreThatRedirectsIsSentTheArchiveWhereItPoints` answer with a permanent redirect.
 
@@ -1863,6 +1864,7 @@ a server that never answers. `TestAPairedMachineThatRedirectsIsSentTheArchiveWhe
 | A complete archive dated more than a day ahead, by a clock since put back, is followed by archives of changes until the clock passes it. | Not built yet | Partly, for a machine whose clock was wrong: what restores from that destination does not move until then. | Take a complete archive dated ahead as none. | tracked |
 | That a folder is synced after a rename is not shown by a test: a loss of power cannot be made here. | Not tested | Not known until it is. | A test on a volume that can be cut off. | none needed |
 | WebDAV is written by one request to the archive's own name, and a server may keep what had arrived of one that was cut short. | Not built yet | Partly, on such a server: an archive cut short can stand at an archive's name until the next complete one. | Write it under another name and move it (MOVE) once whole. | tracked |
+| A run to the destinations that a person asks for while another is under way waits for it, and answers only when its own has ended; nothing says meanwhile that it waits. | Not built yet | No: the backup is made. The person waits without being told why. | Answer at once that a run is under way and that theirs follows. | tracked |
 | That an SMB connection is given up when it stands still is not run: there is no SMB server here, and the port is fixed. | Not tested | Partly, for SMB. | Run it against a share. | tracked |
 | A destination that failed twice running holds no complete archive for up to a day, and says so. | Accepted by design | Partly, for that day. | None: sooner would make every run complete while it cannot be reached. | none needed |
 

@@ -248,3 +248,54 @@ func TestADestinationThatStaysAwayMakesOneRunADayComplete(t *testing.T) {
 		t.Fatalf("the destination that works holds %d archives, want every run's", len(entries))
 	}
 }
+
+// A destination that has never once been reached is held to the same: the
+// run it is added in and the one after are complete archives, and from then
+// on one run a day is, measured from the last complete archive tried there.
+func TestADestinationNeverOnceReachedMakesOneRunADayComplete(t *testing.T) {
+	svc, working := aPersonsDeviceWithADestination(t)
+	never := filepath.Join(t.TempDir(), "never")
+	if err := os.WriteFile(never, []byte("not a folder"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ConfigStore.ChangeConfig(func(cfg *Config) error {
+		cfg.Destinations = append(cfg.Destinations, Destination{ID: "never", Type: DestLocalPath, Enabled: true, LocalPath: never})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	run := func() (string, Destination) {
+		t.Helper()
+		time.Sleep(1100 * time.Millisecond)
+		r, err := svc.exportWithReason(testMnemonic, "", "", "", nil, ReasonDailyTimer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, _ := svc.LoadConfig()
+		return r.SnapshotType, c.Destinations[1]
+	}
+	for i := 1; i <= 2; i++ {
+		kind, d := run()
+		if kind != SnapshotFull || d.FailedInARow != i || d.LastSuccessAt != "" || d.LastFullTriedAt == "" {
+			t.Fatalf("run %d was %s, failed %d running, last worked %q, complete archive last tried %q",
+				i, kind, d.FailedInARow, d.LastSuccessAt, d.LastFullTriedAt)
+		}
+	}
+	for i := 0; i < 3; i++ {
+		if kind, _ := run(); kind != SnapshotDelta {
+			t.Fatalf("run %d after its second failure was %s: a destination never reached makes every run complete", i+1, kind)
+		}
+	}
+	if err := svc.ConfigStore.ChangeConfig(func(cfg *Config) error {
+		cfg.Destinations[1].LastFullTriedAt = time.Now().Add(-25 * time.Hour).UTC().Format(time.RFC3339)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if kind, _ := run(); kind != SnapshotFull {
+		t.Fatalf("a day after the last complete archive was tried the run was %s", kind)
+	}
+	if entries, _ := os.ReadDir(working); len(entries) < 6 {
+		t.Fatalf("the destination that works holds %d archives, want every run's", len(entries))
+	}
+}
