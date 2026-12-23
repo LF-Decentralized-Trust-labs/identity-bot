@@ -82,6 +82,9 @@ type replacementGiven struct {
 	OwnerKEL       []map[string]interface{} `json:"owner_kel"`
 	OwnerSignature string                   `json:"owner_signature"`
 	ExpiresAt      string                   `json:"expires_at"`
+	// The backup keys the request gives, which the owner's signature covers.
+	BackupSealPublicKeysB64 []string `json:"backup_seal_public_keys_b64"`
+	BackupSealOwnerBytesB64 []string `json:"backup_seal_owner_bytes_b64"`
 }
 
 // proposalsGiven is what the terms give a device to tell who proposed a new
@@ -118,8 +121,8 @@ func (s *CoreServer) whyTheNewMachineKeyIsNotProposed(given proposalsGiven, reco
 		}
 		return "", ""
 	case given.Replacement != nil:
-		if why := s.theReplacementIsAnOwners(given.Replacement, records, ev, from, ceremony, newKey); why != "" {
-			return why, codeMachineKeyNotProposed
+		if why, code := s.theReplacementIsAnOwners(given.Replacement, records, ev, from, ceremony, newKey); why != "" {
+			return why, code
 		}
 		return "", ""
 	case given.MachineProposal != "":
@@ -162,34 +165,45 @@ func theMachineInForceProposed(sig string, ev, newest *keri.Event, from anEstabl
 // replacement naming newKey, or "": the claimer is an owner the log names, and
 // its key log and signature prove it signed the request to the waiting
 // machine whose key the rotation lists, for this ceremony, from the
-// establishment event the rotation follows, and it has not expired.
+// establishment event the rotation follows, with the backup keys the terms
+// give, and it has not expired. The code is codeMachineKeyNotProposed, or
+// reasonUpdateNeeded where the terms give no backup keys, as a machine from
+// before they were in the signed text does.
 func (s *CoreServer) theReplacementIsAnOwners(rp *replacementGiven, records []map[string]interface{}, ev *keri.Event,
-	from anEstablishmentEvent, ceremony, newKey string) string {
+	from anEstablishmentEvent, ceremony, newKey string) (string, string) {
 	if rp.Organisation != ev.Identifier {
-		return "the replacement asked for is of another organisation"
+		return "the replacement asked for is of another organisation", codeMachineKeyNotProposed
 	}
 	if why := theRequestIsInItsBound(rp.ExpiresAt); why != "" {
-		return why
+		return why, codeMachineKeyNotProposed
 	}
 	_, kel, _, err := theLogOf(records)
 	if err != nil {
-		return err.Error()
+		return err.Error(), codeMachineKeyNotProposed
 	}
 	owners, ok := ownersWhoNameTheMachinesKey(kel)
 	if !ok || !slices.ContainsFunc(owners, func(o drivers.NamedOwner) bool { return o.AID == rp.Claimer }) {
-		return rp.Claimer + " is not an owner the organisation's log names, so its request replaces nothing"
+		return rp.Claimer + " is not an owner the organisation's log names, so its request replaces nothing", codeMachineKeyNotProposed
 	}
 	if len(rp.OwnerKEL) > maxRestoreLogEvents {
-		return fmt.Sprintf("the owner's key log is over %d events", maxRestoreLogEvents)
+		return fmt.Sprintf("the owner's key log is over %d events", maxRestoreLogEvents), codeMachineKeyNotProposed
 	}
-	text := replacementText(replacementSigned{ExchangeID: rp.ExchangeID, Challenge: rp.Challenge, Organisation: rp.Organisation,
-		MachineKey: newKey, Ceremony: ceremony, From: from.SAID, ExpiresAt: rp.ExpiresAt})
+	if len(rp.BackupSealPublicKeysB64) == 0 {
+		return "the machine that would take the lost one's place does not say which backup keys the owner who asked gave it. " +
+			"Update the Identity Agent on that machine and ask it for the replacement again", reasonUpdateNeeded
+	}
+	text, err := replacementText(replacementSigned{ExchangeID: rp.ExchangeID, Challenge: rp.Challenge, Organisation: rp.Organisation,
+		MachineKey: newKey, Ceremony: ceremony, From: from.SAID, ExpiresAt: rp.ExpiresAt,
+		BackupSealPublicKeysB64: rp.BackupSealPublicKeysB64, BackupSealOwnerBytesB64: rp.BackupSealOwnerBytesB64})
+	if err != nil {
+		return err.Error(), codeMachineKeyNotProposed
+	}
 	if err := s.aKeyLogAndSignatureProveControl(rp.Claimer, rp.ClaimerKey, rp.OwnerKEL, rp.OwnerSignature, text); err != nil {
 		return "the request for the replacement is not signed by the owner it names, for this machine key, " +
-			"this ceremony and this place in the organisation's log: " + err.Error()
+			"this ceremony, this place in the organisation's log and these backup keys: " + err.Error(), codeMachineKeyNotProposed
 	}
 	if err := s.theWitnessesDoNotRefuse(rp.Claimer, rp.OwnerKEL); err != nil {
-		return "the owner who asked for the replacement: " + err.Error()
+		return "the owner who asked for the replacement: " + err.Error(), codeMachineKeyNotProposed
 	}
-	return ""
+	return "", ""
 }

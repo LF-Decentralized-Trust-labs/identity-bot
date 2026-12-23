@@ -119,21 +119,27 @@ func (s *CoreServer) handleAskToReplaceAMachine(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusInternalServerError, "The owner identity cannot be presented", err.Error())
 		return
 	}
+	sealKeys, sealOwnerBytes, err := s.ownerBackupSealPublicKeys(owner)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "The machine would be left with no way to back up", err.Error())
+		return
+	}
 	// The request names the ceremony it starts, the establishment event it
 	// follows and when it expires, so it starts that one ceremony and no
-	// later one.
+	// later one; and the backup keys it gives, so the machine takes no others.
 	from, _ := newestEstablishmentOf(kel)["d"].(string)
 	asked := replacementSigned{ExchangeID: offer.ExchangeID, Challenge: offer.Challenge, Organisation: organisation,
 		MachineKey: offer.PublicKey, Ceremony: genInviteToken(), From: from,
-		ExpiresAt: ceremonyNow().Add(replacementRequestLifetime).UTC().Format(time.RFC3339)}
-	sig, err := s.signAsOwnerIdentity(owner, replacementText(asked))
+		ExpiresAt:               ceremonyNow().Add(replacementRequestLifetime).UTC().Format(time.RFC3339),
+		BackupSealPublicKeysB64: sealKeys, BackupSealOwnerBytesB64: sealOwnerBytes}
+	text, err := replacementText(asked)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "The request cannot be signed", err.Error())
 		return
 	}
-	sealKeys, sealOwnerBytes, err := s.ownerBackupSealPublicKeys(owner)
+	sig, err := s.signAsOwnerIdentity(owner, text)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "The machine would be left with no way to back up", err.Error())
+		writeError(w, http.StatusInternalServerError, "The request cannot be signed", err.Error())
 		return
 	}
 	body, _ := json.Marshal(replaceAMachineRequest{
@@ -156,8 +162,22 @@ func (s *CoreServer) handleAskToReplaceAMachine(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusBadGateway, "The machine's answer cannot be read", err.Error())
 		return
 	}
+	if theMachineChecksAnEarlierText(resp.StatusCode, answer) {
+		writeCoded(w, http.StatusConflict, "The machine needs an update", reasonUpdateNeeded,
+			"the waiting machine does not read this version's request for a replacement, and nothing was changed on it. "+
+				"Update the Identity Agent on that machine and ask again")
+		return
+	}
 	answer["owner_aid"] = owner
 	writeJSONStatus(w, resp.StatusCode, answer)
+}
+
+// theMachineChecksAnEarlierText is whether answer is how a machine from
+// before replacementText took its present form refuses this version's request:
+// not proven, with no code beside it.
+func theMachineChecksAnEarlierText(status int, answer map[string]any) bool {
+	code, _ := answer["code"].(string)
+	return status == http.StatusForbidden && answer["error"] == titleRequestNotProven && code == ""
 }
 
 // theOrganisationsKeptLog is the log of organisation this device keeps and

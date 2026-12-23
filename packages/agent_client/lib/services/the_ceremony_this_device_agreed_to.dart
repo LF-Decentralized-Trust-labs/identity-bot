@@ -491,7 +491,8 @@ class CeremonyNotSigned implements Exception {
   /// What kind of refusal it is, where the Identity Agent said
   /// ([anotherRotationSignedFromThisEvent],
   /// [anOwnerWhoRevealsAKeyDidNotBindTheirPair], [notTheApproversOpening],
-  /// [machineKeyNotProposed]), else empty.
+  /// [machineKeyNotProposed], or `update_needed` where the machine is of an
+  /// earlier version), else empty.
   final String refusalCode;
 
   /// Whether the person may be offered to abandon the rotation this device

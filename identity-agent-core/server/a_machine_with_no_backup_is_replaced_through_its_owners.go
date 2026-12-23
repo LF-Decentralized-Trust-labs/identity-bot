@@ -14,7 +14,9 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"identity-agent-core/backup"
 	"identity-agent-core/devicekind"
@@ -22,6 +24,7 @@ import (
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/jsonreply"
 	"identity-agent-core/keriengine"
+	"identity-agent-core/login"
 	"identity-agent-core/recovery"
 	"identity-agent-core/store"
 
@@ -82,7 +85,7 @@ type aReplacement struct {
 	// event it follows (the ceremony's From).
 	ExpiresAt string `json:"expires_at,omitempty"`
 	// The keys the owner's backups of this machine are sealed to, as a
-	// founding carries them.
+	// founding carries them. ClaimerSignature is over them too.
 	BackupSealPublicKeysB64 []string `json:"backup_seal_public_keys_b64,omitempty"`
 	BackupSealOwnerBytesB64 []string `json:"backup_seal_owner_bytes_b64,omitempty"`
 	// Sigs are the signatures over the rotation that verify, one per key place.
@@ -127,14 +130,64 @@ const maxReplaceBody = 2 << 20
 // of the organisation's log it follows, and when it expires. A signature made
 // for one machine asks nothing of another, and one made for one ceremony
 // counts in no other, after the log moves, or once it expires.
-func replacementText(r replacementSigned) []byte {
-	return []byte("identity-agent/replace-a-machine/v2\n" + r.ExchangeID + "\n" + r.Challenge + "\n" +
-		r.Organisation + "\n" + r.MachineKey + "\n" + r.Ceremony + "\n" + r.From + "\n" + r.ExpiresAt)
+//
+// It names the backup keys the request gives and their owner bytes, as a
+// founding's text does (prepareFoundingText), in the one form every founding
+// text takes.
+func replacementText(r replacementSigned) ([]byte, error) {
+	return foundingText(map[string]string{
+		"backup_seal_owner_bytes_b64": strings.Join(r.BackupSealOwnerBytesB64, ","),
+		"backup_seal_public_keys_b64": strings.Join(r.BackupSealPublicKeysB64, ","),
+		"ceremony_id":                 r.Ceremony,
+		"challenge":                   r.Challenge,
+		"exchange_id":                 r.ExchangeID,
+		"expires_at":                  r.ExpiresAt,
+		"from":                        r.From,
+		"machine_public_key":          r.MachineKey,
+		"organisation":                r.Organisation,
+		"role":                        replaceMachineRole,
+	})
 }
+
+// replaceMachineRole is what an owner signs a request for a replacement as.
+const replaceMachineRole = "replace_machine"
 
 // replacementSigned is what an owner's request for a replacement names.
 type replacementSigned struct {
 	ExchangeID, Challenge, Organisation, MachineKey, Ceremony, From, ExpiresAt string
+	BackupSealPublicKeysB64, BackupSealOwnerBytesB64                           []string
+}
+
+// signedAsAnEarlierVersion is whether signature is key's over the text an
+// owner's device signed before replacementText took its present form. It is
+// asked only of a request already refused, to tell the person which side to
+// update, and never makes one count.
+func signedAsAnEarlierVersion(r replacementSigned, key, signature string) bool {
+	pub, err := login.DecodeVerkey(key)
+	if err != nil {
+		return false
+	}
+	ok, err := login.VerifyString("identity-agent/replace-a-machine/v2\n"+r.ExchangeID+"\n"+r.Challenge+"\n"+
+		r.Organisation+"\n"+r.MachineKey+"\n"+r.Ceremony+"\n"+r.From+"\n"+r.ExpiresAt, signature, pub)
+	return err == nil && ok
+}
+
+// signedWhole is whether the claimer's signature is over this replacement,
+// its backup keys included, in ceremony from the establishment event from. One
+// held from before this version is not.
+func (rp *aReplacement) signedWhole(ceremony, from string) bool {
+	text, err := replacementText(replacementSigned{ExchangeID: rp.ExchangeID, Challenge: rp.Challenge,
+		Organisation: rp.Organisation, MachineKey: rp.Offer.PublicKey, Ceremony: ceremony, From: from, ExpiresAt: rp.ExpiresAt,
+		BackupSealPublicKeysB64: rp.BackupSealPublicKeysB64, BackupSealOwnerBytesB64: rp.BackupSealOwnerBytesB64})
+	if err != nil {
+		return false
+	}
+	pub, err := login.DecodeVerkey(rp.ClaimerKey)
+	if err != nil {
+		return false
+	}
+	ok, err := login.VerifyString(string(text), rp.ClaimerSignature, pub)
+	return err == nil && ok
 }
 
 // aCeremonyID is the form of an owners' ceremony's identifier: 16 random
@@ -173,6 +226,15 @@ const codeNotThisReplacement = "not_this_replacement"
 // codeNotTheWholeLog refuses a log the organisation's witnesses contradict.
 const codeNotTheWholeLog = "not_the_whole_log"
 
+// A request that does not prove who makes it is refused with this title. A
+// machine from before replacementText took its present form gives no code with
+// it, which is how an owner's device knows the machine is the one to update
+// (theMachineChecksAnEarlierText).
+const (
+	titleRequestNotProven = "This request does not prove who is making it"
+	codeRequestNotProven  = "request_not_proven"
+)
+
 func writeCoded(w http.ResponseWriter, status int, title, code, detail string) {
 	writeJSONStatus(w, status, map[string]any{"error": title, "code": code, "details": detail})
 }
@@ -198,6 +260,11 @@ func (s *CoreServer) handleReplaceAMachine(w http.ResponseWriter, r *http.Reques
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxReplaceBody+1))
 	if err != nil || len(raw) > maxReplaceBody {
 		writeError(w, http.StatusRequestEntityTooLarge, "Request too large", "a request to replace a machine is at most 2 MiB")
+		return
+	}
+	// Refused, never replaced, as a founding's prepare does.
+	if !utf8.Valid(raw) {
+		writeError(w, http.StatusBadRequest, "This is not a request to replace a machine", "a request to replace a machine is valid UTF-8")
 		return
 	}
 	var req replaceAMachineRequest
@@ -240,14 +307,26 @@ func (s *CoreServer) handleReplaceAMachine(w http.ResponseWriter, r *http.Reques
 	// and its signature over this exchange and this machine's key. What that
 	// gives it is the right to start the ceremony here; nothing changes until
 	// owners who meet the threshold in force have signed.
-	text := replacementText(replacementSigned{ExchangeID: ex.ID, Challenge: ex.Challenge, Organisation: req.Organisation,
-		MachineKey: offer.PublicKey, Ceremony: req.Ceremony, From: req.From, ExpiresAt: req.ExpiresAt})
+	signed := replacementSigned{ExchangeID: ex.ID, Challenge: ex.Challenge, Organisation: req.Organisation,
+		MachineKey: offer.PublicKey, Ceremony: req.Ceremony, From: req.From, ExpiresAt: req.ExpiresAt,
+		BackupSealPublicKeysB64: req.BackupSealPublicKeysB64, BackupSealOwnerBytesB64: req.BackupSealOwnerBytesB64}
+	text, err := replacementText(signed)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "This is not a request to replace a machine", err.Error())
+		return
+	}
 	if err := s.aKeyLogAndSignatureProveControl(req.OwnerAID, req.OwnerPublicKey, req.OwnerKEL, req.OwnerSignature, text); err != nil {
-		writeError(w, http.StatusForbidden, "This request does not prove who is making it", err.Error())
+		if signedAsAnEarlierVersion(signed, req.OwnerPublicKey, req.OwnerSignature) {
+			writeCoded(w, http.StatusBadRequest, "The device that asked needs an update", reasonUpdateNeeded,
+				"the device that asked for this replacement signs its request as an earlier version does. "+
+					"Update the Identity Agent on that device and ask again: this try changed nothing here")
+			return
+		}
+		writeCoded(w, http.StatusForbidden, titleRequestNotProven, codeRequestNotProven, err.Error())
 		return
 	}
 	if err := s.theWitnessesDoNotRefuse(req.OwnerAID, req.OwnerKEL); err != nil {
-		writeError(w, http.StatusForbidden, "This request does not prove who is making it", err.Error())
+		writeCoded(w, http.StatusForbidden, titleRequestNotProven, codeRequestNotProven, err.Error())
 		return
 	}
 	if refuseWithoutABackupKey(w, req.BackupSealPublicKeysB64, req.BackupSealOwnerBytesB64) {
@@ -503,7 +582,8 @@ func everyOwnerWhoAcceptedSigned(c *OwnerCeremony, ev *keri.Event, held []int) b
 func (s *CoreServer) takeAReplacementSignature(w http.ResponseWriter, c *OwnerCeremony, who *CeremonyInvitee,
 	raw []byte, ev *keri.Event, sigs []string) {
 	if !aReplacementUnderWay(c) {
-		writeError(w, http.StatusGone, "This replacement is over", "it began more than a day ago; ask the machine again")
+		writeError(w, http.StatusGone, "This replacement is over",
+			"it began more than a day ago, or before this machine was updated; ask the machine again")
 		return
 	}
 	held, err := c.Replacement.hold(raw, sigs)
@@ -644,10 +724,11 @@ func (s *CoreServer) theReplacingMachineSignsAndRecords(c *OwnerCeremony, raw []
 	// it reads them from the log (rule 7); what they do not get here is a
 	// sealed record of their own.
 	//
-	// The claimer's backup keys, which came with their signed request, are
-	// recorded here with the identity. The keys the other owners gave when
-	// they accepted join them as soon as the ceremony is recorded as made
-	// (theBackupsFollowTheOwners, in takeAReplacementSignature).
+	// The claimer's backup keys, which their signature on the request covers
+	// (replacementText), are recorded here with the identity. The keys the
+	// other owners gave when they accepted join them as soon as the ceremony
+	// is recorded as made (theBackupsFollowTheOwners, in
+	// takeAReplacementSignature).
 	if err := s.SealOwnerAuthority(OwnerAuthority{AID: rp.Claimer, PublicKey: rp.ClaimerKey}); err != nil {
 		log.Printf("[replace] WARNING: %s recorded, and the owner could not be sealed: %v", rp.Organisation, err)
 	}
@@ -706,14 +787,16 @@ func replacementTerms(c *OwnerCeremony) any {
 		// names the key the rotation lists for the machine.
 		"exchange_id": rp.ExchangeID, "challenge": rp.Challenge, "claimer": rp.Claimer,
 		"claimer_key": rp.ClaimerKey, "owner_kel": rp.ClaimerKEL, "owner_signature": rp.ClaimerSignature,
-		"expires_at": rp.ExpiresAt}
+		"expires_at": rp.ExpiresAt, "backup_seal_public_keys_b64": rp.BackupSealPublicKeysB64,
+		"backup_seal_owner_bytes_b64": rp.BackupSealOwnerBytesB64}
 }
 
 // aReplacementUnderWay is whether c is a replacement still collecting or
 // signing, and younger than a prepared founding may be (foundingLifetime). A
 // waiting machine has no owner to abandon one, so an older one is over: it
-// no longer stops a founding, and another replacement may start.
+// no longer stops a founding, and another replacement may start. So is one
+// begun under an earlier version's text (signedWhole).
 func aReplacementUnderWay(c *OwnerCeremony) bool {
 	return c != nil && c.Replacement != nil && (c.Status == ceremonyCollecting || c.Status == ceremonySigning) &&
-		ceremonyNow().Sub(c.StartedAt) < foundingLifetime
+		ceremonyNow().Sub(c.StartedAt) < foundingLifetime && c.Replacement.signedWhole(c.ID, c.From)
 }

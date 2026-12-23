@@ -114,9 +114,12 @@ func (o *anOrganisation) sendTheReplace(t *testing.T, w *anOrganisation, offer p
 	// The owner signs what the request names, as changed, unless the change
 	// put a signature of its own in.
 	if _, ok := body["owner_signature"]; !ok {
-		body["owner_signature"] = c.sign(replacementText(replacementSigned{ExchangeID: offer.ExchangeID,
+		keys, _ := body["backup_seal_public_keys_b64"].([]string)
+		ownerBytes, _ := body["backup_seal_owner_bytes_b64"].([]string)
+		body["owner_signature"] = c.sign(theReplacementText(t, replacementSigned{ExchangeID: offer.ExchangeID,
 			Challenge: offer.Challenge, Organisation: aid, MachineKey: offer.PublicKey,
-			Ceremony: body["ceremony_id"].(string), From: body["from"].(string), ExpiresAt: body["expires_at"].(string)}))
+			Ceremony: body["ceremony_id"].(string), From: body["from"].(string), ExpiresAt: body["expires_at"].(string),
+			BackupSealPublicKeysB64: keys, BackupSealOwnerBytesB64: ownerBytes}))
 	}
 	raw, _ := json.Marshal(body)
 	rec := httptest.NewRecorder()
@@ -126,6 +129,15 @@ func (o *anOrganisation) sendTheReplace(t *testing.T, w *anOrganisation, offer p
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
 	return rec.Code, out.Ceremony, rec.Body.String()
+}
+
+func theReplacementText(t *testing.T, r replacementSigned) []byte {
+	t.Helper()
+	text, err := replacementText(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return text
 }
 
 // aTwoOfThreeOrganisation is an organisation of three owners, any two of

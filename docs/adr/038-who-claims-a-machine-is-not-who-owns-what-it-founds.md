@@ -8,6 +8,7 @@ ADR-036 (a computer you pair with does not publish who you are)
 **Amended:** 2026-11-19 — The owner's proof is also an anchor kept in the owner's own log, made by the identity named as owner (see ADR-087)
 **Amended:** 2026-11-30 — A request to prepare a founding is signed over every field the machine records or acts on (see Amendment 2)
 **Amended:** 2026-12-07 — The request to prepare carries the founding owner's key and next pair, signed by that key too, and the machine offers no next key; an owner signs one text to have a waiting machine replace a lost one (see Amendment 3)
+**Amended:** 2026-12-23 — That text also names the backup keys the request gives, in the one form of the founding texts (see Amendment 4)
 
 ## Context
 
@@ -323,6 +324,8 @@ fails any of these is refused.
 
 ### What an owner signs to have a waiting machine replace a lost one
 
+*Amendment 4 replaces the text below; what each line means is unchanged.*
+
 ADR-087 Amendment 6 lets a machine that waits to be owned take the place of an organisation's lost
 machine, through the owners. The owner who asks signs, with its owner identity's key in force, these
 eight lines joined by a line feed:
@@ -354,3 +357,59 @@ The request (`POST /api/pairing/replace`) carries `exchange_id`, `adoption_code`
 owner bytes, and nothing else. The claim token, the
 claimer the machine was told to expect and the exchange are checked as at prepare; the claimer must
 be an owner the organisation's log names.
+
+## Amendment 4 (2026-12-23): what an owner signs to replace a machine names the backup keys
+
+**Status:** Accepted. **Amends:** Amendment 3, "What an owner signs to have a waiting machine replace
+a lost one". **Relates to:** ADR-029 (what an owned Identity Agent seals its backups to), ADR-030
+Amendment 8 (nobody becomes an owner without giving a backup key).
+
+A request to replace a machine gives the asking owner's backup keys and their owner bytes, and the
+new machine seals its backups to them. The owner signs them with the rest, as a founding owner does.
+
+### The text
+
+One JSON object in the one form Amendment 2 gives every founding text:
+
+```
+{"backup_seal_owner_bytes_b64":"…","backup_seal_public_keys_b64":"…","ceremony_id":"…","challenge":"…","exchange_id":"…","expires_at":"…","from":"…","machine_public_key":"…","organisation":"…","role":"replace_machine"}
+```
+
+The two backup fields join the request's values in the order sent, with one comma, as in a founding.
+Both are always in the text, because a request without them is refused. The other fields are those of
+Amendment 3. The contract and its worked example are
+`identity-agent-core/contracts/founding/founding-exchange.md`.
+
+What the request carries beside these needs no place in the text. The claimer's identifier and key
+are proven by its key log, the organisation's log by its own signatures and its witnesses, and the
+adoption code is compared with the machine's own.
+
+### Who checks it
+
+- **The waiting machine,** before it starts the owners' ceremony. A request that does not prove who
+  makes it is answered `403` with `code` `request_not_proven`, and nothing is made.
+- **Every owner's device,** before it signs the rotation. The ceremony's terms give the backup keys
+  with the rest of the request (`replacement.backup_seal_public_keys_b64` and
+  `replacement.backup_seal_owner_bytes_b64`). Terms that differ from what the asking owner signed are
+  refused with `machine_key_not_proposed`. Whoever holds an invitation to the ceremony can read
+  them: they are a public key and bytes that every archive's header shows, and open nothing.
+
+### Versions
+
+The earlier text, `identity-agent/replace-a-machine/v2`, is never accepted for this one.
+
+| From before this amendment | What happens |
+|---|---|
+| The device of the owner who asks | The machine answers `400` with `update_needed`. Nothing is made, and the offer and code stand. |
+| The waiting machine | It refuses the request before it makes anything. The owner's device answers `409` with `update_needed`, and says that the machine is the one to update. |
+| The device of another owner | It refuses to sign, with `machine_key_not_proposed`, because it knows only the earlier text. Its person updates it and signs the same rotation; the replacement waits up to its one day. |
+| The waiting machine, asked by an earlier device, with another owner's device of this version | That device refuses to sign, with `Refusal-Code` `update_needed`. |
+| A replacement already under way when its machine is updated | It is over, and the owner asks again. An owner whose device had signed its rotation confirms there that it is abandoned, which the device takes once a day has passed since it signed. Where that owner is needed for the threshold, the new replacement waits for that. |
+| A replacement whose rotation was made, and whose machine stopped before it recorded any backup key and was then updated | The machine finishes it with the keys the owners gave when they accepted. It takes none from the request, and logs which owner has none until they give one at an ownership ceremony. |
+
+### Limits
+
+| Limit | Kind | Does it stop this change doing its job? | Fix | Task |
+|---|---|---|---|---|
+| Another owner's device from before this amendment does not say that it is the one to update. | Goes away on upgrade | No: it signs nothing until it is updated. | Update that device. | none needed |
+| The machine cannot tell whether the owner can open what is sealed to the key. | Not built yet | No: the key is the one the owner's device gave. | The owner's device compares the key recorded for it with the one it makes (ADR-030 Amendment 8). | tracked |

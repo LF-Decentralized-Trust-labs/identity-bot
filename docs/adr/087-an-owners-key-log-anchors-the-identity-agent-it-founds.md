@@ -890,11 +890,11 @@ machine's seed made is not: its contacts, its assets' keys, its data.
 2. **The waiting machine checks and starts the owners' ceremony.** `POST /api/pairing/replace` is
    gated as a founding's prepare is: a machine that waits to be owned, not paired, with the claim
    code, told whom to expect, and with the exchange it offered. The owner identity signs
-   `identity-agent/replace-a-machine/v2`, then the exchange identifier, the challenge, the
-   organisation, the offered key, the ceremony the request starts, the newest establishment event
-   it follows and when it expires, one to a line (ADR-038), so a signature asks nothing of another
-   machine and starts no ceremony but the one it names. It must be an owner the organisation's log
-   names (403 `not_an_owner`). The machine verifies the log it is given and reads what the
+   the exchange identifier, the challenge, the organisation, the offered key, the ceremony the
+   request starts, the newest establishment event it follows, when it expires, and the backup keys
+   and owner bytes it gives (ADR-038 Amendment 4), so a signature asks nothing of another machine,
+   starts no ceremony but the one it names and gives no other key. It must be an owner the
+   organisation's log names (403 `not_an_owner`). The machine verifies the log it is given and reads what the
    organisation's witnesses hold beyond it (409 `not_the_whole_log` where they contradict it; 503
    while too few answer). It refuses a request that follows another establishment event, has
    expired, or names a ceremony it already holds (409 `not_this_replacement`). It then holds one
