@@ -13,6 +13,7 @@ const (
 	errorInvalidParam    = syscall.Errno(87) // ERROR_INVALID_PARAMETER
 	errorAccessDenied    = syscall.Errno(5)
 	errorInvalidHandle   = syscall.Errno(6)
+	errorSharing         = syscall.Errno(32) // ERROR_SHARING_VIOLATION
 	stillActive          = 259
 	processQueryLimited  = 0x1000
 )
@@ -36,4 +37,11 @@ func processGone(pid int) bool {
 // filesystem (FAT, exFAT, some network shares) that cannot make hard links.
 func linkUnsupportedPlatform(err error) bool {
 	return errors.Is(err, errorInvalidFunction) || errors.Is(err, errorNotSupported)
+}
+
+// isHeldOpen reports whether a rename failed because one of the two files is
+// open. Windows answers a target that is open with access denied, the same as
+// for one that may not be replaced at all, so that is tried again too.
+func isHeldOpen(err error) bool {
+	return errors.Is(err, errorSharing) || errors.Is(err, errorAccessDenied)
 }

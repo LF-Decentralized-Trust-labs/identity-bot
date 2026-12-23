@@ -16,3 +16,6 @@ func processGone(pid int) bool {
 // linkUnsupportedPlatform is the platform's own "this filesystem has no hard
 // links" errors, beyond the shared list.
 func linkUnsupportedPlatform(error) bool { return false }
+
+// isHeldOpen: a file that is open can be renamed over here.
+func isHeldOpen(error) bool { return false }
