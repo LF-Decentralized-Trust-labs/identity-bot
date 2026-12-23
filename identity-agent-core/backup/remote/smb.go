@@ -3,10 +3,8 @@ package remote
 import (
 	"context"
 	"fmt"
-	"net"
 	"path"
 	"strings"
-	"time"
 
 	"github.com/hirochachacha/go-smb2"
 
@@ -58,7 +56,9 @@ func NewSMBBackend(dest DestinationConfig, creds CredentialSecrets) (Backend, er
 }
 
 func (b *smbBackend) withShare(fn func(*smb2.Share) error) error {
-	conn, err := net.DialTimeout("tcp", b.host+":445", 30*time.Second)
+	// A connection that is given up when it stands still
+	// (a_store_that_stands_still_is_given_up.go).
+	conn, err := dialAStore(b.host + ":445")
 	if err != nil {
 		return err
 	}

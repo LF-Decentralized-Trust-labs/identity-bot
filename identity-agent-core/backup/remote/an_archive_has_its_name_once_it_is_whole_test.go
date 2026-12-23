@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
@@ -182,5 +183,94 @@ func TestAStoreThatRedirectsIsSentTheArchiveWhereItPoints(t *testing.T) {
 	}
 	if !bytes.Equal(got, whole) {
 		t.Fatalf("where it pointed was sent %d bytes, want the archive's %d", len(got), len(whole))
+	}
+}
+
+// A store that accepts a connection and never answers is given up once
+// nothing has moved for as long as a store may stand still, with an error,
+// and is not waited on without end.
+func TestAStoreThatAcceptsAndNeverAnswersIsGivenUp(t *testing.T) {
+	was := aStoreStandsStillFor
+	aStoreStandsStillFor = 400 * time.Millisecond
+	t.Cleanup(func() { aStoreStandsStillFor = was })
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	held := make(chan net.Conn, 4)
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			held <- c // kept open, and never written to
+		}
+	}()
+	t.Cleanup(func() {
+		for {
+			select {
+			case c := <-held:
+				c.Close()
+			default:
+				return
+			}
+		}
+	})
+
+	b, err := NewSFTPBackend(DestinationConfig{RemoteURL: "sftp://" + l.Addr().String() + "/backups"},
+		CredentialSecrets{Username: "made-up", Password: "made-up"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- b.Push(context.Background(), "x/backup-full-1.iab", InMemory([]byte("an archive"))) }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("a store that never answered took the archive")
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("a store that never answers is waited on without end")
+	}
+}
+
+// A connection on which bytes go on moving one way is not given up while
+// the other way waits: only one on which nothing moves at all.
+func TestAConnectionIsGivenUpOnlyWhenNothingMovesEitherWay(t *testing.T) {
+	near, far := net.Pipe()
+	defer near.Close()
+	defer far.Close()
+	line := &movesOrIsGivenUp{Conn: near, still: 300 * time.Millisecond}
+	line.moved()
+	go io.Copy(io.Discard, far)
+
+	// A read waits while writing goes on for longer than it may stand still.
+	read := make(chan error, 1)
+	go func() {
+		_, err := line.Read(make([]byte, 1))
+		read <- err
+	}()
+	for began := time.Now(); time.Since(began) < 900*time.Millisecond; {
+		if _, err := line.Write([]byte("moving")); err != nil {
+			t.Fatalf("a connection that moves was given up: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	select {
+	case err := <-read:
+		t.Fatalf("the read was ended while the connection moved: %v", err)
+	default:
+	}
+	// Then nothing moves, and it ends.
+	select {
+	case err := <-read:
+		if err == nil {
+			t.Fatal("a read on a connection that stood still returned without an error")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a connection on which nothing moves was never given up")
 	}
 }

@@ -12,8 +12,12 @@ import "strings"
 // then, and whatever an earlier run left under such a name is removed by the
 // next run into the same folder.
 //
-// The stores written by one request (WebDAV and the object stores) keep
-// nothing of a request that did not end.
+// The object stores (S3, Google Cloud Storage, Azure, Google Drive) keep
+// nothing of a request that did not end. WebDAV is written by one request
+// too, and what a WebDAV server keeps of one that was cut short is that
+// server's choice: some keep what had arrived, at the archive's name. It is
+// not written under another name and moved here; that is in the limits of
+// ADR-029 Amendment 16.
 
 // stillArriving ends the name an archive is written under until it is whole.
 // It is not ".iab", which is what a listing answers.

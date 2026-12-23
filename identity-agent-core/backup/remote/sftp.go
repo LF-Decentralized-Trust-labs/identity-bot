@@ -71,10 +71,18 @@ func NewSFTPBackend(dest DestinationConfig, creds CredentialSecrets) (Backend, e
 }
 
 func (b *sftpBackend) withClient(fn func(*sftp.Client) error) error {
-	conn, err := ssh.Dial("tcp", b.host, b.sshConfig)
+	// A connection that is given up when it stands still
+	// (a_store_that_stands_still_is_given_up.go).
+	line, err := dialAStore(b.host)
 	if err != nil {
 		return err
 	}
+	defer line.Close()
+	sc, chans, reqs, err := ssh.NewClientConn(line, b.host, b.sshConfig)
+	if err != nil {
+		return err
+	}
+	conn := ssh.NewClient(sc, chans, reqs)
 	defer conn.Close()
 	client, err := sftp.NewClient(conn)
 	if err != nil {
