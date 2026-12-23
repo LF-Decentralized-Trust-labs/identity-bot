@@ -3,13 +3,13 @@ package backup
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
 
 	"identity-agent-core/atomicfile"
+	"identity-agent-core/sqlitedb"
 
 	sqlite "modernc.org/sqlite"
 )
@@ -105,7 +105,7 @@ func aUsableDatabase(path string) bool {
 	defer db.Close()
 	var verdict string
 	if err := db.QueryRow("PRAGMA quick_check").Scan(&verdict); err != nil {
-		return isBusy(err)
+		return sqlitedb.IsBusy(err)
 	}
 	return verdict == "ok"
 }
@@ -175,7 +175,7 @@ func restoreIntoDatabase(raw []byte, dest, workDir string) error {
 		for {
 			more, err := b.Step(-1)
 			if err != nil {
-				if isBusy(err) && time.Now().Before(deadline) {
+				if sqlitedb.IsBusy(err) && time.Now().Before(deadline) {
 					time.Sleep(50 * time.Millisecond)
 					continue
 				}
@@ -209,18 +209,4 @@ func atPageSize(path string, size int) error {
 		return fmt.Errorf("rebuild the backed-up copy at the database's page size: %w", err)
 	}
 	return nil
-}
-
-// isBusy reports whether err is SQLite's SQLITE_BUSY or SQLITE_LOCKED, in
-// any of their extended forms.
-func isBusy(err error) bool {
-	var e *sqlite.Error
-	if !errors.As(err, &e) {
-		return false
-	}
-	switch e.Code() & 0xff {
-	case 5, 6: // SQLITE_BUSY, SQLITE_LOCKED
-		return true
-	}
-	return false
 }

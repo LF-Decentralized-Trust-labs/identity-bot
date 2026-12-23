@@ -506,7 +506,12 @@ func (s *CoreServer) handleRecoveryRootAIDRotation(w http.ResponseWriter, r *htt
 
 	var watcherHints []string
 	if s.WatcherService != nil {
-		watcherHints = s.WatcherService.WatcherHints()
+		// Read before anything is founded: they are told of the new root, once.
+		var err error
+		if watcherHints, err = s.WatcherService.WatcherHints(); err != nil {
+			writeError(w, http.StatusInternalServerError, "The watchers to tell could not be read", err.Error())
+			return
+		}
 	}
 
 	// Each event goes through the one commit path, signed. The old root's is

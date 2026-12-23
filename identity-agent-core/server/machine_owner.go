@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"identity-agent-core/keyderivation"
-	"identity-agent-core/store"
 	"io"
 	"log"
 	"net/http"
@@ -125,7 +124,8 @@ func (s *CoreServer) mintAnIdentityToClaimAMachineWith(kind string) (aid, oobi s
 // can be recovered: without the bytes the identity can never sign again,
 // without the kind a rebuilt record has to guess it, and without the kept log
 // the identity can neither prove itself after a restart nor have its log
-// extended.
+// extended. foundPairwise writes the log to the store with its bytes and
+// signature, and refuses the mint where it cannot.
 func (s *CoreServer) mintAMachineOwnerIdentity(name, kind string) (aid, oobi string, err error) {
 	aid, oobi, _, err = s.foundPairwise(pairwiseMint{
 		name:         name,
@@ -149,60 +149,5 @@ func (s *CoreServer) mintAMachineOwnerIdentity(name, kind string) (aid, oobi str
 	if err != nil {
 		return "", "", fmt.Errorf("could not mint an identity for this machine: %w", err)
 	}
-	// Its key log is written down too, not only held in memory.
-	//
-	// The machine checks a claim against this log before it will answer to
-	// anybody. A machine reserved today and collected tomorrow is claimed after
-	// a restart, so a log that lived only in memory would leave the identity
-	// unable to prove itself — and the machine correctly refusing its own
-	// owner, permanently, with no way back.
-	if err := s.persistPairwiseKEL(aid); err != nil {
-		// Never handed out, so not kept either.
-		if ferr := s.DataStore.ForgetOwnerIdentityNeverHandedOut(aid); ferr != nil {
-			log.Printf("[owner] %s was never handed out, and could not be forgotten: %v", aid, ferr)
-		}
-		return "", "", fmt.Errorf("could not record this identity's key log, without which "+
-			"it could not prove itself to the machine later: %w", err)
-	}
 	return aid, oobi, nil
-}
-
-// persistPairwiseKEL writes a freshly minted pairwise identity's key log to
-// the store, so it outlives this process.
-func (s *CoreServer) persistPairwiseKEL(aid string) error {
-	kel, ok := s.getPairwiseKEL(aid)
-	if !ok || len(kel) == 0 {
-		return fmt.Errorf("no key log was produced for %s", aid)
-	}
-	for i, ev := range kel {
-		body, err := json.Marshal(ev)
-		if err != nil {
-			return fmt.Errorf("event %d: %w", i, err)
-		}
-		rec := store.EventRecord{
-			AID:            aid,
-			SequenceNumber: i,
-			EventJSON:      string(body),
-		}
-		if t, _ := ev["t"].(string); t != "" {
-			rec.EventType = t
-		}
-		// The canonical bytes and the signature travel where the engine kept
-		// them: the far side checks the event's own digest against those bytes,
-		// and checks authorship against that signature. Without either it can
-		// tell the log is well formed and nothing more.
-		if raw, _ := ev["raw_bytes_b64"].(string); raw != "" {
-			rec.RawBytesB64 = raw
-		}
-		if sig, _ := ev["cesr_signature"].(string); sig != "" {
-			rec.CesrSignature = sig
-		}
-		if k, _ := ev["public_key"].(string); k != "" {
-			rec.PublicKey = k
-		}
-		if err := s.DataStore.SaveEvent(rec); err != nil {
-			return fmt.Errorf("event %d: %w", i, err)
-		}
-	}
-	return nil
 }

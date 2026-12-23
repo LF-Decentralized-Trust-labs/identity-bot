@@ -134,6 +134,17 @@ func TestOwnerRecoveryAgainstARealVolume(t *testing.T) {
 
 func recoverSecret(t *testing.T, hdr *luks2.Header, ownerPriv []byte) []byte {
 	t.Helper()
+	secret, ok := secretFor(t, hdr, ownerPriv)
+	if !ok {
+		t.Fatal("the owner could not recover a secret from the volume's own header")
+	}
+	return secret
+}
+
+// secretFor is the recovery slot's secret as the owner of ownerPriv finds it
+// in the volume's record, and whether they do.
+func secretFor(t *testing.T, hdr *luks2.Header, ownerPriv []byte) ([]byte, bool) {
+	t.Helper()
 	var meta struct {
 		Tokens map[string]ownerRecoverySlot `json:"tokens"`
 	}
@@ -149,11 +160,10 @@ func recoverSecret(t *testing.T, hdr *luks2.Header, ownerPriv []byte) []byte {
 		wrapped, _ := base64.StdEncoding.DecodeString(o.WrappedSecretB64)
 		nonce, _ := base64.StdEncoding.DecodeString(o.NonceB64)
 		if s, err := backup.UnsealBEK(ownerPriv, epk, wrapped, nonce); err == nil {
-			return s
+			return s, true
 		}
 	}
-	t.Fatal("the owner could not recover a secret from the volume's own header")
-	return nil
+	return nil, false
 }
 
 // A sealed volume opened for real: formatted on a blank loop device, checked,

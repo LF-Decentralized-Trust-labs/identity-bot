@@ -704,7 +704,8 @@ func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance, founding bool, org
 	// The organisation cannot check that they make the key (that needs the
 	// owner's root); they are covered by the owner's signature over the redeem,
 	// and a wrong value harms only that owner's own recovery, so the owner's
-	// word is enough here.
+	// word is enough here. Another owner's bytes are refused when a ceremony's
+	// acceptance is recorded (aBackupKeyIsAnothers).
 	if a.BackupSealOwnerBytesB64 != "" && a.BackupSealPublicKeyB64 == "" {
 		return SignerAccepted{}, fmt.Errorf("%w: owner bytes were sent with no seal key for them to go with", ErrRedeemMalformed)
 	}
@@ -726,6 +727,7 @@ func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance, founding bool, org
 		a.InviteToken, a.PairwiseAID, a.OwnerKey, a.OwnerNextKey, CeremonyExtras{
 			NextPostQuantumDigest: a.OwnerNextPostQuantumDigest,
 			Binding:               theBindingOf(a),
+			backupKey:             theBackupKeyOf(a),
 		})
 	if cerr != nil {
 		return SignerAccepted{}, fmt.Errorf("could not record your acceptance: %w", cerr)
@@ -831,7 +833,7 @@ func (s *CoreServer) sealTheFirstOwner(a SignerAcceptance) (SignerAccepted, erro
 	// organisation that cannot back up is a real problem — its signing seed
 	// exists in exactly one place and the founder has no copy of it.
 	if a.BackupSealPublicKeyB64 != "" {
-		if err := s.recordBackupSealKeys([]string{a.BackupSealPublicKeyB64}, []string{a.BackupSealOwnerBytesB64}); err != nil {
+		if err := s.recordAnOwnersBackupKeys(a.PairwiseAID, []string{a.BackupSealPublicKeyB64}, []string{a.BackupSealOwnerBytesB64}); err != nil {
 			log.Printf("[signer] WARNING: the owner was sealed but their recovery key was refused (%v) — this organisation cannot write a backup anybody can open", err)
 		}
 	} else {

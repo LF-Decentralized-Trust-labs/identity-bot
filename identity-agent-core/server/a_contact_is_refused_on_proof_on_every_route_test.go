@@ -71,7 +71,7 @@ func aStandingWatcherHolding(t *testing.T, s *CoreServer, aid string, records []
 	}))
 	t.Cleanup(srv.Close)
 	ws := watcher.NewService(watcher.NewSQLiteStore(s.DataStore.(*store.SQLiteStore).DB()))
-	ws.L2 = &watcher.L2Client{HTTPClient: http.DefaultClient, TrustedSigners: func() []string { return []string{signer} }}
+	ws.L2 = &watcher.L2Client{HTTPClient: http.DefaultClient, TrustedSigners: func() ([]string, error) { return []string{signer}, nil }}
 	if err := ws.Store.SetConfig("default_l2_url", srv.URL); err != nil {
 		t.Fatal(err)
 	}

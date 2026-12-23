@@ -67,7 +67,8 @@ type witnessedLog struct {
 //
 // Enough witnesses must answer holding the log: of the n the backup's log
 // names with a threshold of t, n-t+1, so that one that receipted its newest
-// event answers however the others are blocked. A witness holding nothing
+// event answers however the others are blocked. A witness counts only where it
+// confirms what it holds now (readTheWitnessedLog). A witness holding nothing
 // does not count, except for a log that is only its inception. Where the
 // witnesses that can be located are too few ever to reach that number, the
 // restore is refused for good rather than asked again.
@@ -91,34 +92,48 @@ func (s *CoreServer) takeTheWitnessedLog(aid string, held []store.EventRecord, i
 // witnesses' copies, from presented (a verified log of aid, held records long,
 // whose witness threshold is heldThreshold), with none of its judgements about
 // what the events beyond say.
+//
+// A witness counts, as one that answered, only where it confirms its signed
+// notice with a tip it signs over a nonce made for the question (ADR-061
+// section 9), and as one that holds an establishment event only up to the event
+// it confirmed: whoever is between this Identity Agent and a witness can block
+// it, and a notice that witness signed earlier is no answer from it now. What it
+// did not confirm of a copy is still judged beside the others, because the
+// identity signed it: it can show that there is more, and never that there is
+// not.
+//
+// Where the log is only its inception and no witness states that it holds any
+// of it, enough witnesses that answer afresh with nothing are an answer: the
+// founding is taken for one that no witness has yet.
 func (s *CoreServer) readTheWitnessedLog(aid string, presented []map[string]interface{}, heldThreshold, held int) (*witnessedLog, error) {
 	return s.readTheWitnessedLogAs(aid, presented, heldThreshold, held, false)
 }
 
-// readTheWitnessedLogAfresh is readTheWitnessedLog where a witness counts only
-// if it confirms its signed notice with a tip it signs over a nonce made for
-// the question (witness.ReadFreshWitnessCopies), and a witness holding nothing
-// never counts, not even for a log that is only its inception. It is for
-// judging whether the log kept here is level with the witnesses while this
-// Identity Agent runs on it: whoever holds the machine's network can block a
-// witness, and a notice that witness signed earlier is no answer from it now.
-func (s *CoreServer) readTheWitnessedLogAfresh(aid string, presented []map[string]interface{}, heldThreshold, held int) (*witnessedLog, error) {
+// readTheWitnessedLogForAdmission is readTheWitnessedLog where a witness
+// holding nothing never counts, not even for a log that is only its inception,
+// and a copy that its witness did not confirm is not judged at all, so that an
+// earlier one passed on by somebody else stops no machine. It is for judging
+// whether the log kept here is level with the witnesses while this Identity
+// Agent runs on it.
+func (s *CoreServer) readTheWitnessedLogForAdmission(aid string, presented []map[string]interface{}, heldThreshold, held int) (*witnessedLog, error) {
 	return s.readTheWitnessedLogAs(aid, presented, heldThreshold, held, true)
 }
 
-func (s *CoreServer) readTheWitnessedLogAs(aid string, presented []map[string]interface{}, heldThreshold, held int, fresh bool) (*witnessedLog, error) {
-	read := witness.ReadWitnessCopies
-	if fresh {
-		read = witness.ReadFreshWitnessCopies
-	}
+// readTheWitnessedLogAs is readTheWitnessedLog, or, for admission,
+// readTheWitnessedLogForAdmission.
+func (s *CoreServer) readTheWitnessedLogAs(aid string, presented []map[string]interface{}, heldThreshold, held int, admission bool) (*witnessedLog, error) {
 	keys := witness.WitnessKeysInForce(presented)
 	if len(keys) == 0 {
 		return &witnessedLog{noWitnesses: true}, nil
 	}
 	copies := map[string][]map[string]interface{}{}
+	// confirmed is, for each witness that counts, the place it confirmed.
+	confirmed := map[string]int{}
 	asked := map[string]bool{}
 	wait := recovery.WaitingForWitnesses{For: "history", Named: len(keys)}
-	empty := 0
+	// empty counts the witnesses that answer afresh with nothing, and taken is
+	// that some witness states it holds something.
+	empty, taken := 0, false
 	ask := func(keys []string, current []map[string]interface{}) error {
 		var unasked []string
 		for _, k := range keys {
@@ -127,7 +142,7 @@ func (s *CoreServer) readTheWitnessedLogAs(aid string, presented []map[string]in
 				unasked = append(unasked, k)
 			}
 		}
-		for _, c := range read(nil, s.witnessesWithKnownAddresses(), aid, current, unasked) {
+		for _, c := range witness.ReadWitnessCopies(nil, s.witnessesWithKnownAddresses(), aid, current, unasked) {
 			switch {
 			case c.Unlocated:
 				wait.Unlocated = append(wait.Unlocated, c.Key)
@@ -139,15 +154,27 @@ func (s *CoreServer) readTheWitnessedLogAs(aid string, presented []map[string]in
 			if rival := witness.SignedRival(current, c.Conflicting); rival != nil {
 				return duplicityAt(current, rival, "a witness holds a validly signed second event at a place of this identity's log")
 			}
-			if fresh && !c.Fresh {
-				wait.Unreached = append(wait.Unreached, c.Key+" (it did not confirm its signed notice with a tip signed over a fresh nonce)")
+			const unconfirmed = " (it did not confirm its signed notice with a tip signed over a fresh nonce)"
+			if c.State.SN < 0 {
+				if c.Fresh {
+					empty++
+				} else {
+					wait.Unreached = append(wait.Unreached, c.Key+unconfirmed)
+				}
 				continue
 			}
-			if c.State.SN < 0 || len(c.Log) == 0 {
-				empty++
+			taken = true
+			if admission && !c.Fresh {
+				wait.Unreached = append(wait.Unreached, c.Key+unconfirmed)
 				continue
 			}
-			copied, why := verifiedCopy(aid, c.Log)
+			served := c.Log
+			if !admission && c.Fresh && len(served) == 0 && witness.ServesWhatItStates(c.State, current) {
+				// Its copy did not come, and it confirmed that its newest
+				// event is one of the log presented, so that is its copy.
+				served = current[:c.State.SN+1]
+			}
+			copied, why := verifiedCopy(aid, served)
 			if copied == nil {
 				wait.Unreached = append(wait.Unreached, c.Key+" ("+why+")")
 				continue
@@ -157,6 +184,11 @@ func (s *CoreServer) readTheWitnessedLogAs(aid string, presented []map[string]in
 				continue
 			}
 			copies[c.Key] = copied
+			if c.Fresh {
+				confirmed[c.Key] = c.State.SN
+			} else {
+				wait.Unreached = append(wait.Unreached, c.Key+unconfirmed)
+			}
 		}
 		return nil
 	}
@@ -171,9 +203,9 @@ func (s *CoreServer) readTheWitnessedLogAs(aid string, presented []map[string]in
 	if wait.Needed > len(keys) {
 		wait.Needed = len(keys)
 	}
-	wait.Answered = len(copies)
-	firstRestore := !fresh && held == 1 && wait.Answered == 0 && empty >= wait.Needed
-	if wait.Answered < wait.Needed && !firstRestore {
+	wait.Answered = len(confirmed)
+	untaken := !admission && held == 1 && !taken && empty >= wait.Needed
+	if wait.Answered < wait.Needed && !untaken {
 		return nil, tooFewAnswered(wait)
 	}
 
@@ -190,7 +222,7 @@ func (s *CoreServer) readTheWitnessedLogAs(aid string, presented []map[string]in
 			return nil, err
 		}
 		bt := witnessThresholdOfRecords(current)
-		next, holders, from := nextEstablishment(current, copies, inForce)
+		next, holders, from := nextEstablishment(current, copies, confirmed, inForce)
 		if next < 0 {
 			break
 		}
@@ -305,9 +337,10 @@ func consistentPrefix(current, c []map[string]interface{}) bool {
 }
 
 // nextEstablishment is the first establishment event after current that a
-// copy consistent with current holds, how many of inForce hold that very event
-// at that place, and a copy holding it. -1 where no copy holds one.
-func nextEstablishment(current []map[string]interface{}, copies map[string][]map[string]interface{}, inForce []string) (int, int, []map[string]interface{}) {
+// copy consistent with current holds, how many of inForce confirmed that they
+// hold that very event at that place, and a copy holding it. -1 where no copy
+// holds one.
+func nextEstablishment(current []map[string]interface{}, copies map[string][]map[string]interface{}, confirmed map[string]int, inForce []string) (int, int, []map[string]interface{}) {
 	at, digest := -1, ""
 	var from []map[string]interface{}
 	for _, c := range copies {
@@ -328,7 +361,8 @@ func nextEstablishment(current []map[string]interface{}, copies map[string][]map
 	}
 	holders := 0
 	for _, k := range inForce {
-		if c, ok := copies[k]; ok && len(c) > at && witness.EventDigestOf(c[at]) == digest &&
+		upTo, ok := confirmed[k]
+		if c := copies[k]; ok && at <= upTo && len(c) > at && witness.EventDigestOf(c[at]) == digest &&
 			firstDifference(from[:at], c[:at]) < 0 {
 			holders++
 		}

@@ -5,7 +5,24 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
+
+	"identity-agent-core/sqlitedb"
 )
+
+// aBusyDatabase is what the driver returns for a write to a database another
+// connection has locked, made by one.
+func aBusyDatabase(t *testing.T) error {
+	t.Helper()
+	_, db, path := aStoreThatDoesNotWait(t)
+	released := writeLockHeld(t, path, 50*time.Millisecond)
+	_, err := db.Exec(`INSERT INTO watcher_config (key, value) VALUES ('k', 'v')`)
+	<-released
+	if !sqlitedb.IsBusy(err) {
+		t.Fatalf("a write to a locked database was answered %v", err)
+	}
+	return err
+}
 
 // busyInserts are inserts that fail with a busy database for the first n calls,
 // then go to the real store.
@@ -14,9 +31,8 @@ type busyInserts struct {
 	mu    sync.Mutex
 	left  int
 	calls int
+	busy  error
 }
-
-var errBusyDatabase = errors.New("database is locked")
 
 func (s *busyInserts) InsertDuplicityAlert(alert DuplicityAlert) (int64, error) {
 	s.mu.Lock()
@@ -27,7 +43,7 @@ func (s *busyInserts) InsertDuplicityAlert(alert DuplicityAlert) (int64, error) 
 	}
 	s.mu.Unlock()
 	if busy {
-		return 0, errBusyDatabase
+		return 0, s.busy
 	}
 	return s.Store.InsertDuplicityAlert(alert)
 }
@@ -45,7 +61,7 @@ func TestABusyAlertWriteIsTriedAgain(t *testing.T) {
 	if res := verifying(t, ws, honest); res.Blocked {
 		t.Fatalf("the first sighting was refused: %+v", res)
 	}
-	store := &busyInserts{Store: ws.Store, left: 2}
+	store := &busyInserts{Store: ws.Store, left: 2, busy: aBusyDatabase(t)}
 	ws.Store = store
 
 	res, err := ws.VerifyKel(context.Background(), presenting(t, rival, SourceOOBI))
@@ -68,18 +84,19 @@ func TestABusyAlertWriteIsTriedAgain(t *testing.T) {
 type anotherWriterWins struct {
 	Store
 	once sync.Once
+	busy error
 }
 
 func (s *anotherWriterWins) InsertDuplicityAlert(alert DuplicityAlert) (int64, error) {
 	s.once.Do(func() { _, _ = s.Store.InsertDuplicityAlert(alert) })
-	return 0, errBusyDatabase
+	return 0, s.busy
 }
 
 // The alert another writer committed before this write failed is kept, and it
 // is the same one alert, found by the read at the top of the next attempt.
 func TestAnAlertAnotherWriterCommittedIsKeptWhenThisWriteIsBusy(t *testing.T) {
 	ws, _ := aFreshService(t)
-	ws.Store = &anotherWriterWins{Store: ws.Store}
+	ws.Store = &anotherWriterWins{Store: ws.Store, busy: aBusyDatabase(t)}
 
 	id, alert, err := ws.recordDuplicity("EAnotherWriter", 1, "ours", "", nil, nil, "evidence")
 	if err != nil {
@@ -103,6 +120,7 @@ type insertThenBusy struct {
 	Store
 	mu    sync.Mutex
 	calls int
+	busy  error
 }
 
 func (s *insertThenBusy) InsertDuplicityAlert(alert DuplicityAlert) (int64, error) {
@@ -114,7 +132,7 @@ func (s *insertThenBusy) InsertDuplicityAlert(alert DuplicityAlert) (int64, erro
 		if _, err := s.Store.InsertDuplicityAlert(alert); err != nil {
 			return 0, err
 		}
-		return 0, errBusyDatabase
+		return 0, s.busy
 	}
 	return s.Store.InsertDuplicityAlert(alert)
 }
@@ -129,7 +147,7 @@ func (s *insertThenBusy) callCount() int {
 // is not written a second time.
 func TestTheAlertWrittenBeforeABusyErrorIsReadBack(t *testing.T) {
 	ws, _ := aFreshService(t)
-	store := &insertThenBusy{Store: ws.Store}
+	store := &insertThenBusy{Store: ws.Store, busy: aBusyDatabase(t)}
 	ws.Store = store
 
 	id, alert, err := ws.recordDuplicity("EReadBack", 1, "ours", "", nil, nil, "evidence")
@@ -170,8 +188,8 @@ func (s *failInserts) callCount() int {
 }
 
 // A write that fails for any other reason is not retried, and this check is
-// still refused. No alert is kept, so nothing holds the identifier afterwards
-// (ADR-075 Amendment 1, limit a).
+// still refused. The alert is held in memory meanwhile
+// (an_alert_the_store_refuses_still_holds_the_identifier_test.go).
 func TestAnAlertWriteThatIsNotBusyIsNotTriedAgainAndTheRefusalStands(t *testing.T) {
 	ws, _ := migratedWatcher(t)
 	honest, rival := twoHistories(t)

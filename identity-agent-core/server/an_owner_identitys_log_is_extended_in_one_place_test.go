@@ -239,7 +239,7 @@ func TestAnOwnerIdentitysLogIsExtendedAfterTheCoreRestarts(t *testing.T) {
 	}
 	// What is served to whoever resolves the identity is the kept log.
 	if served, _ := s.getPairwiseKEL(owner); len(served) != 3 {
-		t.Fatalf("the served copy has %d events and the kept log 3", len(served))
+		t.Fatalf("what is served has %d events and the kept log 3", len(served))
 	}
 }
 
@@ -1040,17 +1040,69 @@ func TestASignerThatPanicsLeavesNoPermitBehind(t *testing.T) {
 	}
 }
 
-// The copy of an owner log that is served is brought up to the kept log when
-// the core starts, as it must be after a restore replaced the kept log, and
-// what the core reads from its file afterwards is the kept log too.
-func TestTheServedOwnerLogFollowsTheKeptOneWhenTheCoreStarts(t *testing.T) {
+// An owner identity's log is kept in the store alone: the file beside the
+// database holds its key and no copy of its log, and what the OOBI route
+// answers a peer is the store's log with every event's bytes and signature.
+func TestAnOwnerIdentitysLogIsServedFromTheStoreAlone(t *testing.T) {
+	s := withWitnessesStandingIn(adoptingOwner(t))
+	owner := mintedOwnerOf(t, s, machineKindIndividual)
+	minted, err := s.readMintedPairwise()
+	if err != nil || minted[owner].PublicKey == "" {
+		t.Fatalf("the file does not hold the owner identity's key: %+v, %v", minted[owner], err)
+	}
+	if len(minted[owner].KEL) != 0 {
+		t.Fatal("the file holds a second copy of the owner identity's log")
+	}
+	if _, err := s.anchorInOwnerLog(owner, aMachine, 0, aMachine); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	s.buildRouter().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/public/oobi/"+owner, nil))
+	var served struct {
+		KEL  []map[string]interface{} `json:"kel"`
+		Raws []string                 `json:"raw_events_b64"`
+		Sigs []string                 `json:"cesr_signatures"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &served); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("answered %d %s, %v", w.Code, w.Body.String(), err)
+	}
+	if len(served.KEL) != 2 || len(served.Raws) != 2 || len(served.Sigs) != 2 {
+		t.Fatalf("served %d events, %d of their bytes and %d signatures, want 2 of each",
+			len(served.KEL), len(served.Raws), len(served.Sigs))
+	}
+}
+
+// noOwnerIdentitiesRead is a store that cannot say which identifiers are owner
+// identities.
+type noOwnerIdentitiesRead struct{ store.Store }
+
+func (noOwnerIdentitiesRead) MachineOwnerIdentity(string) (store.MachineOwnerIdentity, bool, error) {
+	return store.MachineOwnerIdentity{}, false, errors.New("the store cannot be read")
+}
+
+// A store that cannot be read is not an identifier nobody knows: the answer is
+// a failure, which a peer asks again after, and not "not found".
+func TestAnOwnerIdentitysLogThatCannotBeReadIsNotAnsweredAsUnknown(t *testing.T) {
+	s := withWitnessesStandingIn(adoptingOwner(t))
+	owner := mintedOwnerOf(t, s, machineKindIndividual)
+	replaceStore(t, s, noOwnerIdentitiesRead{s.DataStore})
+	w := httptest.NewRecorder()
+	s.buildRouter().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/public/oobi/"+owner, nil))
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("answered %d %s, want 500", w.Code, w.Body.String())
+	}
+}
+
+// A file written before the log was served from the store alone can hold an
+// older copy of an owner identity's log. It is never what is served.
+func TestAnOldCopyOfAnOwnerLogIsNotWhatIsServed(t *testing.T) {
 	s := withWitnessesStandingIn(adoptingOwner(t))
 	owner := mintedOwnerOf(t, s, machineKindIndividual)
 	founding, _ := s.getPairwiseKEL(owner)
 	if _, err := s.anchorInOwnerLog(owner, aMachine, 0, aMachine); err != nil {
 		t.Fatal(err)
 	}
-	// The served copy as a restore leaves it: the one from before the anchor.
+	// The copy an earlier version kept: the one from before the anchor.
 	key, _ := s.getPairwiseKey(owner)
 	s.rememberMintedPairwise(owner, key, founding[:1])
 
@@ -1058,7 +1110,7 @@ func TestTheServedOwnerLogFollowsTheKeptOneWhenTheCoreStarts(t *testing.T) {
 	// In the order Start runs them: the key logs, then the file.
 	started.restoreMintedPairwise()
 	if served, _ := started.getPairwiseKEL(owner); len(served) != 2 {
-		t.Fatalf("the served copy has %d events and the kept log 2", len(served))
+		t.Fatalf("what is served has %d events and the kept log 2", len(served))
 	}
 }
 

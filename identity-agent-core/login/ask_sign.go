@@ -16,7 +16,8 @@ var errAskIsNotAnObject = errors.New("an Ask is a JSON object, and this is not o
 
 // CanonicalAskBody is the deterministic body signed/verified for an Ask: the JSON object with
 // the "sig" field removed. Go's encoding/json marshals map keys in sorted order, so this is
-// stable across encoders.
+// stable across encoders. It is not RFC 8785 (update.Canonicalize): "<", ">" and "&" are written
+// escaped. Every Identity Agent signs and verifies an Ask over these bytes, so they stay as they are.
 //
 // An Ask is a JSON object and nothing else. JSON null reads into a map without an error, as no
 // map at all, so it is refused here by name: otherwise it would be signed and verified as the

@@ -109,14 +109,12 @@ func (s *CoreServer) loadContactLog(c store.ContactRecord) error {
 		}
 		events = append([]store.EventRecord{founding}, events...)
 	}
-	kel, raws, lastSAID, lastSN := kelFromEvents(events)
-	if len(kel) != len(events) {
+	req := reloadRequestOf(events)
+	if len(req.KEL) != len(events) {
 		return fmt.Errorf("an event kept in it cannot be read, so it is not extended")
 	}
-	_, err = s.KeriDriver.ReloadIdentity(&drivers.DriverReloadIdentityRequest{
-		Name: contactLogName(c.AID), AID: c.RelationshipAID, SequenceNumber: lastSN, LastSAID: lastSAID,
-		KEL: kel, RawEventsB64: raws, Signatures: signaturesOf(events), UnsignedAtUpgrade: markedUnsignedOf(events),
-	})
+	req.Name, req.AID = contactLogName(c.AID), c.RelationshipAID
+	_, err = s.KeriDriver.ReloadIdentity(req)
 	return err
 }
 

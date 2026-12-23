@@ -8,7 +8,8 @@ import 'dart:async';
 /// whatever holds the default port, or for the previous profile's agent, or not
 /// at all. So an app closes this around starting a core or switching profile,
 /// and [ControllerSigningClient] holds every request to the agent until it
-/// opens again.
+/// opens again. On a phone, where the core runs inside the app, every request to
+/// that core is held too ([TheCoreInThisApp]).
 ///
 /// Open by default. An app that never closes it, and every test that does not,
 /// sees no difference.
@@ -22,32 +23,54 @@ class TheCoreIsSettled {
   static Completer<void> _settled = Completer<void>()..complete();
   static bool _worked = true;
 
+  /// Whether anything in what is running now has failed.
+  static bool _failed = false;
+
   /// Runs [startingOrSwitching] with the gate closed, and opens it afterwards
   /// whether or not it worked — a failed start is a refusal with a reason, not
   /// a request waiting for ever.
   static Future<T> during<T>(Future<T> Function() startingOrSwitching) async {
     _begin();
+    final piece = _Piece(_current);
     var worked = false;
     try {
-      final result = await startingOrSwitching();
+      final result =
+          await runZoned(startingOrSwitching, zoneValues: {_piece: piece});
       worked = true;
       return result;
     } finally {
+      piece.ended = true;
       _end(worked: worked);
     }
+  }
+
+  /// The key the work under [during] is known by.
+  static final Object _piece = Object();
+  static _Piece? get _current => Zone.current[_piece] as _Piece?;
+
+  /// Whether the code asking is itself part of a start or switch that has not
+  /// ended. Such code must not wait for the gate: it would wait for itself.
+  /// Something it leaves running afterwards is no longer part of it.
+  static bool get isRunningThis {
+    for (var p = _current; p != null; p = p.within) {
+      if (!p.ended) return true;
+    }
+    return false;
   }
 
   static void _begin() {
     if (_open == 0) {
       _settled = Completer<void>();
-      _worked = true;
+      _failed = false;
     }
     _open++;
   }
 
   static void _end({required bool worked}) {
-    if (!worked) _worked = false;
-    if (--_open == 0) _settled.complete();
+    if (!worked) _failed = true;
+    if (--_open > 0) return;
+    _worked = !_failed;
+    _settled.complete();
   }
 
   /// Completes when nothing is starting or switching.
@@ -63,14 +86,23 @@ class TheCoreIsSettled {
   }
 
   /// False when the start or switch that just finished did not work, in which
-  /// case requests to the agent are refused rather than sent.
+  /// case requests to the agent are refused rather than sent. While one is
+  /// running it still says how the one before went.
   static bool get worked => _worked;
 
   /// For tests: back to open and working.
   static void reset() {
     _open = 0;
+    _failed = false;
     _worked = true;
     if (!_settled.isCompleted) _settled.complete();
     _settled = Completer<void>()..complete();
   }
+}
+
+/// One call of [TheCoreIsSettled.during], and the one it was made within.
+class _Piece {
+  _Piece(this.within);
+  final _Piece? within;
+  bool ended = false;
 }

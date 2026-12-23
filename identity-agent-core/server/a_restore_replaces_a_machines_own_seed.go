@@ -223,7 +223,8 @@ func (s *CoreServer) setAsideWhatThisMachinesSeedMade(sessionID string) error {
 	// What this process holds from the old seed. The relay session keeps
 	// running on the enrolment key it was given, so the machine stays
 	// reachable where its owner expects it; its identifier stays published
-	// for as long, and nothing else the old seed minted does. The vault's
+	// for as long, and nothing else the old seed minted does but the key log
+	// of an owner identity, served while the store keeps it. The vault's
 	// key is forgotten once the new seed is stored, by the restore itself
 	// (recovery.Service.TheRootSeedChanged).
 	pairingOnce.Lock()

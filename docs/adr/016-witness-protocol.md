@@ -308,7 +308,7 @@ identity's log, and whatever this device signed from that place on is part of no
   from) is recorded and reported, and not sent again.
 
 One path writes every alert that rests on two signed events, a fork or a recovery, whichever
-check found it (`watcher.Service.keepAlertOnTwoEvents`): the look for an alert already kept and
+check found it (`watcher.Service.keepAlert`): the look for an alert already kept and
 the write are one step, so two checks that prove the same thing at once keep one alert, and
 only the one whose evidence was kept reports it.
 
@@ -332,9 +332,13 @@ only the one whose evidence was kept reports it.
   so it is fresh by its date, within five minutes of now.
 - *The nonce-signed tip* (`GET /witness/kel/{aid}/tip?nonce=…`) is used only where the asker
   must have an answer made for this one question and no other: a controller about to send
-  its key log, and the check of a measurement list (ADR-078), which asks each witness with a
-  nonce it generated and used once, so no earlier answer, however recently signed, can be
-  played back to it. Nothing else asks for a tip.
+  its key log, the check of a measurement list (ADR-078), and every reader that takes up an
+  identity's log from its witnesses (`witness.ReadWitnessCopies`): a restore, the owner's
+  device that approves or signs one, a machine that takes another's place and
+  the owner's device that asks it to, a machine that
+  asks whether its key is still listed or whether its log is level, and a device about to
+  abandon an earlier rotation. Each asks every witness with a nonce it generated and used
+  once, so no earlier answer, however recently signed, stands for the witness's answer now.
 
 A verifier that checks a presented key log (`witness.Corroborate`) believes a witness only through the
 notice: the signature must be the key it asked, the route must name that key, and the date

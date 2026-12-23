@@ -196,9 +196,12 @@ func (s *CoreServer) foundPairwise(m pairwiseMint) (aid, oobi string, key ed2551
 	// verifier takes the key from, and how a peer resolves this pairwise AID as a contact).
 	pub := keys.Key.Public().(ed25519.PublicKey)
 	pubB64 := base64.RawURLEncoding.EncodeToString(pub)
+	// An owner identity's KEL is served from the store, where it is written below.
 	var mintedKEL []map[string]interface{}
-	if kel, kerr := s.KeriDriver.GetKel(uniqueName); kerr == nil {
-		mintedKEL = kel.KEL
+	if m.purpose != keyderivation.MachineOwner {
+		if kel, kerr := s.KeriDriver.GetKel(uniqueName); kerr == nil {
+			mintedKEL = kel.KEL
+		}
 	}
 	// Kept in this profile's own data directory too, so a restart of the core
 	// (a phone's OS ends it in the background) still answers for it.

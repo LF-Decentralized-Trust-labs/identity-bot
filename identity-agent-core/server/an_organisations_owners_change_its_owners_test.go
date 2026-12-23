@@ -49,6 +49,9 @@ type anOrganisation struct {
 	// ids are the owner identities of people brought in who prove the keys
 	// they give (aProvenPerson): a real inception their device signed.
 	ids map[string]aPairwiseIdentity
+	// gives is, by owner identifier, the backup key each gives when they
+	// accept. An owner with none here gives none.
+	gives map[string]*anOwnersBackupKey
 	// founderNext is the generation of the founding owner's key the newest
 	// establishment event commits to.
 	founderNext uint32
@@ -138,7 +141,8 @@ func (o *anOrganisation) founderAccepts(t *testing.T, token string) (*OwnerCerem
 		t.Fatal(err)
 	}
 	st := aRevealingOwnersStatement(t, o.a.OwnerAID, aSigner{seed: priv.Seed()}, []string{d, pq}, o.thePlaceTheCeremonyStartsFrom(t))
-	c, ready, err := o.m.recordAcceptance(token, o.a.OwnerAID, key, next, CeremonyExtras{NextPostQuantumDigest: pq, Binding: &st.anOwnersBinding})
+	c, ready, err := o.m.recordAcceptance(token, o.a.OwnerAID, key, next, CeremonyExtras{NextPostQuantumDigest: pq,
+		Binding: &st.anOwnersBinding, backupKey: o.gives[o.a.OwnerAID]})
 	if err != nil || c == nil {
 		t.Fatalf("the founding owner could not accept: %v", err)
 	}
@@ -170,7 +174,7 @@ func (o *anOrganisation) thePlaceTheCeremonyStartsFrom(t *testing.T) aBindingPla
 func (o *anOrganisation) personAccepts(t *testing.T, aid, token string) (*OwnerCeremony, bool) {
 	t.Helper()
 	k, g := o.people[aid], o.next[aid]
-	extras := CeremonyExtras{NextPostQuantumDigest: postQuantumOf(t, k[g+1])}
+	extras := CeremonyExtras{NextPostQuantumDigest: postQuantumOf(t, k[g+1]), backupKey: o.gives[aid]}
 	if _, proven := o.ids[aid]; proven {
 		b := o.bindingOf(t, aid)
 		extras.Binding = &b.anOwnersBinding
