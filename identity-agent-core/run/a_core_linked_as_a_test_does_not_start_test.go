@@ -22,7 +22,10 @@ func TestTheCoreLinkedAsATestDoesNotStart(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		bin += ".exe"
 	}
-	gobin := filepath.Join(runtime.GOROOT(), "bin", "go")
+	gobin, err := exec.LookPath("go")
+	if err != nil {
+		gobin = filepath.Join(runtime.GOROOT(), "bin", "go")
+	}
 	build := exec.Command(gobin, "build", "-ldflags=-X testing.testBinary=1", "-o", bin, "identity-agent-core")
 	build.Dir = ".."
 	if out, err := build.CombinedOutput(); err != nil {
