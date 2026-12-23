@@ -191,6 +191,7 @@ These numbers are part of the protocol. The table says which end enforces each.
 | Bytes in flight per stream, before the receiver reads | 256 KiB (the yamux stream window) | both |
 | Websocket message carrying the session | 1 MiB | both |
 | A stream on which nothing moves, either way | ends after 2 minutes | both |
+| A request body still arriving | 5 minutes, and a second for each 32 KiB that has arrived | Identity Agent |
 | A stream closed at one end, waiting for the other | reset after 5 seconds | both |
 | Request body on a private allocation | 1 MiB | relay |
 | Key event log at admission | 64 KiB, 256 events | relay |
