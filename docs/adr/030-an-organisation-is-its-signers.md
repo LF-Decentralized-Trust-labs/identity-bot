@@ -400,7 +400,8 @@ founding, or the organisation's log carries, on a rotation that names the owner 
 by the owner key it lists for it, and that key is one the device makes for that owner identity, as
 for an owner brought in. Where the log names an owner identity of the device and none of them agreed,
 the device refuses the invite, and makes and sends nothing. The same rule holds where the owner asks
-a waiting machine to take the place of the organisation's (ADR-087 Amendment 6, rule 12).
+a waiting machine to take the place of the organisation's (ADR-087 Amendment 6, rule 12), and where
+the device signs a rotation under an invite it accepted, if the log names that owner identity now.
 
 ### What is sent and signed
 
