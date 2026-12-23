@@ -550,15 +550,20 @@ func isDuplicity(a DuplicityAlert) bool { return a.Kind == "" || a.Kind == Alert
 // or nil when there is none or the standing watcher clears the log.
 //
 // While any duplicity alert is open for the identity, every presented log is
-// blocked unless the standing watcher answers match at the log's tip, and also,
-// for each open alert, at the place its two events stand at and at that alert's
-// own sequence number, when the log reaches that far. The place of the fork is
-// where any watcher that holds the other branch disagrees, however short its
-// copy, and one alert stands for the fork whatever tip it was raised at. Nothing is inferred from the log alone: a fork that split before the
-// tip it was first blocked at, or is cut shorter than it, has no first sighting
-// and may not be able to compute the alerted digest, so only a positive answer
-// from the standing watcher lets it through. An unreachable watcher cannot be
-// used to wait the block out.
+// blocked unless the default watcher answers match at the log's tip and at each
+// open alert's own sequence number, when the log reaches that far, and no
+// standing watcher answers with another log at either (at the tip, one found
+// faulty does not count). Nothing is inferred from the log alone:
+// a fork that split before the tip it was first blocked at, or is cut shorter
+// than it, has no first sighting and may not be able to compute the alerted
+// digest, so only a positive answer lets it through. An unreachable default
+// watcher cannot be used to wait the block out.
+//
+// The standing watchers are asked at the place an alert's two events stand at
+// too: one alert stands for the fork whatever tip it was raised at, and there
+// any watcher that holds the other branch disagrees, however short its copy.
+// One that disagrees there keeps the log blocked. The default watcher need not
+// match there (see alertPlace.below).
 //
 // An alert still waiting to be written counts as open: another check may have
 // proven the fork while this one was under way.
