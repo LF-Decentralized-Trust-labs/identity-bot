@@ -103,6 +103,11 @@ func (o *anOrganisation) sendTheReplace(t *testing.T, w *anOrganisation, offer p
 		"ceremony_id": genInviteToken(), "from": from,
 		"expires_at":   ceremonyNow().Add(replacementRequestLifetime).UTC().Format(time.RFC3339),
 		"organisation": aid, "log": present}
+	keys, ownerBytes, err := o.owner.ownerBackupSealPublicKeys(c.aid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body["backup_seal_public_keys_b64"], body["backup_seal_owner_bytes_b64"] = keys, ownerBytes
 	if change != nil {
 		change(body)
 	}

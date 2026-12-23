@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"identity-agent-core/asset"
-	"identity-agent-core/backup"
 	"identity-agent-core/devicekind"
 	"identity-agent-core/enrolsecret"
 
@@ -237,7 +236,9 @@ type SignerRedeemRequest struct {
 	// founder never sees it — there is no phrase to write down — so a
 	// sealed archive only the owner can open is the ONLY way an
 	// organisation survives losing the machine it runs on. Asking for it
-	// later means a window where the answer is "it does not survive".
+	// later means a window where the answer is "it does not survive", so a
+	// redeem without it is refused (aRedeemGivesABackupKey). It is a public
+	// key made for this organisation alone, never the owner's recovery words.
 	BackupSealPublicKeyB64 string `json:"backup_seal_public_key_b64,omitempty"`
 	// BackupSealOwnerBytesB64 are the 32 bytes of the owner identity
 	// BackupSealPublicKeyB64 belongs to, which the organisation writes in each
@@ -301,6 +302,8 @@ func (b SignerRedeemRequest) Acceptance(token string) SignerAcceptance {
 // Missing refuses a redeem without the fields every redeem needs, before
 // anything reaches into the roster: a request that cannot succeed should not
 // touch anything on its way to being refused. A route answers it as a 400.
+// The backup key is asked for by AcceptFoundingSigner, before it spends the
+// invite.
 func (b SignerRedeemRequest) Missing() error {
 	if b.PairwiseAID == "" || b.VouchSig == "" {
 		return errors.New("pairwise_aid and vouch_sig required")
@@ -379,9 +382,9 @@ func (s *CoreServer) handleRedeemSignerInvite(w http.ResponseWriter, r *http.Req
 	}
 
 	// A repeat of the redeem that founded this organisation, whose answer was
-	// lost: answered as the first was, with nothing written again, unless the
-	// founder's roster row is missing because the first redeem could not write
-	// it after the seal.
+	// lost: answered as the first was, with nothing written again here, unless the
+	// founder's roster row is missing because the first redeem stopped after
+	// the seal, before it was written.
 	_, onTheRoster := s.assetHandler.Store.GetEmployee(emp.PairwiseAID)
 	if !acc.Repeat || !onTheRoster {
 		if err := s.assetHandler.Store.UpsertEmployee(emp); err != nil {
@@ -499,9 +502,10 @@ type SignerAccepted struct {
 	Outstanding []string
 	// Repeat is a redeem of the founding invite that sealed this
 	// organisation's owner, made again by that owner with the same key and a
-	// valid proof, because the first answer was lost. Nothing was recorded:
-	// the caller answers as it did the first time and writes nothing it
-	// already holds.
+	// valid proof, because the first answer was lost or was an error.
+	// Nothing was recorded but the owner's backup key, where the first try
+	// could not keep it: the caller answers as it did the first time and
+	// writes nothing it already holds.
 	Repeat bool
 }
 
@@ -584,6 +588,11 @@ func (s *CoreServer) acceptSignerAtItsInvite(a SignerAcceptance) (SignerAccepted
 	if !ok || !inv.IsSigner {
 		return SignerAccepted{}, fmt.Errorf("%w: invalid signer invite", ErrInviteNotRedeemable)
 	}
+	// Before the invite is spent, and before a founder's repeat is answered as
+	// done: without a backup key nobody could open this organisation's backups.
+	if err := aRedeemGivesABackupKey(a); err != nil {
+		return SignerAccepted{}, err
+	}
 	founding := inv.SiteAID == ""
 	if founding {
 		if s.thisIdentityAgentsIdentifier() != "" {
@@ -612,6 +621,15 @@ func (s *CoreServer) acceptSignerAtItsInvite(a SignerAcceptance) (SignerAccepted
 				return SignerAccepted{}, fmt.Errorf("%w: invalid signer invite", ErrInviteNotRedeemable)
 			default:
 				return SignerAccepted{}, fmt.Errorf("the invite could not be redeemed: %w", rerr)
+			}
+			recorded, err := s.theFoundersBackupKeyIsRecorded(a)
+			if err != nil {
+				return SignerAccepted{}, theBackupKeyWasNotKept(err)
+			}
+			if recorded {
+				// The first try stopped at the key, so what follows it was
+				// not done either (AcceptFoundingSigner).
+				s.recordWhatNamesAnOwner(a.PairwiseAID, a.OOBI)
 			}
 			return SignerAccepted{Repeat: true}, nil
 		}
@@ -650,7 +668,8 @@ func aFoundingRedeemNamesOneIdentity(a SignerAcceptance) error {
 // sealed is the founder's own, made again because the answer was lost: it
 // names the identity and the key already sealed, and proves them, and agrees
 // at the invite it names, as the first did. Such a redeem is answered as the
-// first was and records nothing again. Sealing is once, so the owner sealed is
+// first was, and records only a backup key the first could not keep
+// (theFoundersBackupKeyIsRecorded). Sealing is once, so the owner sealed is
 // the founder.
 //
 // It returns nil for the founder. A redeem naming another identifier or key
@@ -696,24 +715,26 @@ func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance, founding bool, org
 			return SignerAccepted{}, anAgreementRefused{err}
 		}
 	}
-	// Owner bytes are checked before anything is sealed: bytes that do not go
-	// with the key would leave the organisation with no key to back up to.
-	// The organisation cannot check that they make the key (that needs the
-	// owner's root); they are covered by the owner's signature over the redeem,
-	// and a wrong value harms only that owner's own recovery, so the owner's
-	// word is enough here. Another owner's bytes are refused when a ceremony's
-	// acceptance is recorded (aBackupKeyIsAnothers).
-	if a.BackupSealOwnerBytesB64 != "" && a.BackupSealPublicKeyB64 == "" {
-		return SignerAccepted{}, fmt.Errorf("%w: owner bytes were sent with no seal key for them to go with", ErrRedeemMalformed)
-	}
-	if a.BackupSealPublicKeyB64 != "" {
-		if err := backup.CheckOwnersSealKeys([]string{a.BackupSealPublicKeyB64}, []string{a.BackupSealOwnerBytesB64}); err != nil {
-			return SignerAccepted{}, fmt.Errorf("%w: %v", ErrRedeemMalformed, err)
-		}
-	}
+	// The backup key and its owner bytes were checked before the invite was
+	// spent (aRedeemGivesABackupKey). The organisation cannot check that the
+	// bytes make the key (that needs the owner's root); they are covered by the
+	// owner's signature over the redeem, and a wrong value harms only that
+	// owner's own recovery, so the owner's word is enough here. Another owner's
+	// bytes are refused when a ceremony's acceptance is recorded
+	// (aBackupKeyIsAnothers).
+	//
 	// A founding is never a ceremony: there is no earlier owner to rotate from.
 	if founding {
-		return s.sealTheFirstOwner(a)
+		if err := s.sealTheFirstOwner(a); err != nil {
+			return SignerAccepted{}, err
+		}
+		// Not answered as done until the key is kept. The seal stands, and the
+		// founder's next try at the same invite records it
+		// (theFoundersBackupKeyIsRecorded).
+		if err := s.recordTheFirstOwnersBackupKey(a); err != nil {
+			return SignerAccepted{}, theBackupKeyWasNotKept(err)
+		}
+		return SignerAccepted{}, nil
 	}
 	// An invite that belongs to an ownership ceremony is collecting keys from
 	// several people; the founding path below is for the FIRST owner, where
@@ -738,12 +759,22 @@ func (s *CoreServer) acceptFoundingSigner(a SignerAcceptance, founding bool, org
 		}
 		return SignerAccepted{Ceremony: true, Outstanding: ceremony.Outstanding()}, nil
 	}
-	return s.sealTheFirstOwner(a)
+	if err := s.sealTheFirstOwner(a); err != nil {
+		return SignerAccepted{}, err
+	}
+	// Logged and not refused, unlike at a founding: a second try at this
+	// invite is refused, because an owner is sealed, so an error here would
+	// leave an owner on no roster.
+	if err := s.recordTheFirstOwnersBackupKey(a); err != nil {
+		log.Printf("[signer] WARNING: the owner was sealed and their backup key could not be recorded (%v): "+
+			"this organisation writes no backup until an owner gives a key", err)
+	}
+	return SignerAccepted{}, nil
 }
 
 // sealTheFirstOwner seals the owner a names as the one this Identity Agent
-// answers to, and records the key its backups are sealed to.
-func (s *CoreServer) sealTheFirstOwner(a SignerAcceptance) (SignerAccepted, error) {
+// answers to.
+func (s *CoreServer) sealTheFirstOwner(a SignerAcceptance) error {
 	// SEALING IS ONCE. This is the FOUNDING path — the first owner, where there
 	// is nothing yet to rotate from — and it is reached through a route declared
 	// public, from a token carried in a link or a QR. So it must not be able to
@@ -769,7 +800,7 @@ func (s *CoreServer) sealTheFirstOwner(a SignerAcceptance) (SignerAccepted, erro
 	// several people and is a different path.
 	if existing, err := s.sealedOwnerAuthority(); err == nil && existing != nil &&
 		existing.AID != "" {
-		return SignerAccepted{}, fmt.Errorf(
+		return fmt.Errorf(
 			"%w: this Identity Agent already answers to an owner, so a founding invite cannot "+
 				"seal another — an owner joins through an ownership ceremony", ErrAnOwnerIsSealed)
 	}
@@ -795,7 +826,7 @@ func (s *CoreServer) sealTheFirstOwner(a SignerAcceptance) (SignerAccepted, erro
 	// commit founds only for the owner it sealed.
 	identity := s.thisIdentityAgentsIdentifier()
 	if identity != "" && s.deviceKind() == devicekind.Machine {
-		return SignerAccepted{}, fmt.Errorf(
+		return fmt.Errorf(
 			"%w: this machine's identity is founded, and its founding sealed the owner whose key it lists, "+
 				"so a founding invite cannot seal another", ErrAnOwnerIsSealed)
 	}
@@ -805,12 +836,12 @@ func (s *CoreServer) sealTheFirstOwner(a SignerAcceptance) (SignerAccepted, erro
 			// Not readable is not the same as absent, and treating it as absent
 			// is exactly how the slot gets taken. A founding redeem is not
 			// urgent; it can be retried when the log can be read.
-			return SignerAccepted{}, fmt.Errorf(
+			return fmt.Errorf(
 				"this agent cannot read who its identity answers to, so it will not "+
 					"seal an owner on a guess: %w", aerr)
 		}
 		if len(owners) > 0 && (len(owners) != 1 || owners[0] != a.PairwiseAID) {
-			return SignerAccepted{}, fmt.Errorf(
+			return fmt.Errorf(
 				"%w: this identity already answers to %s, so a founding invite naming "+
 					"%s cannot seal it", ErrAnOwnerIsSealed, strings.Join(owners, ", "), a.PairwiseAID)
 		}
@@ -820,21 +851,7 @@ func (s *CoreServer) sealTheFirstOwner(a SignerAcceptance) (SignerAccepted, erro
 		AID:       a.PairwiseAID,
 		PublicKey: a.PublicKey,
 	}); err != nil {
-		return SignerAccepted{}, fmt.Errorf("could not seal the owner: %w", err)
+		return fmt.Errorf("could not seal the owner: %w", err)
 	}
-
-	// Where this organisation's archives get sealed to, recorded in the same
-	// act. Not fatal, and deliberately so: the owner is sealed by this point and
-	// refusing now would leave an organisation with no owner at all, which is
-	// worse than one that cannot back up yet. Logged loudly instead, because an
-	// organisation that cannot back up is a real problem — its signing seed
-	// exists in exactly one place and the founder has no copy of it.
-	if a.BackupSealPublicKeyB64 != "" {
-		if err := s.recordAnOwnersBackupKeys(a.PairwiseAID, []string{a.BackupSealPublicKeyB64}, []string{a.BackupSealOwnerBytesB64}); err != nil {
-			log.Printf("[signer] WARNING: the owner was sealed but their recovery key was refused (%v) — this organisation cannot write a backup anybody can open", err)
-		}
-	} else {
-		log.Printf("[signer] WARNING: the owner gave no recovery key — this organisation's seed exists in one place only, and losing this machine would end it")
-	}
-	return SignerAccepted{}, nil
+	return nil
 }

@@ -95,6 +95,9 @@ func signedRedeem(t *testing.T, a SignerAcceptance, sign func([]byte) string) ma
 		a.VouchPayload = string(ownershipVouchText(a.PairwiseAID, "EORG", a.InviteToken, a.Name))
 		a.VouchSig = sign([]byte(a.VouchPayload))
 	}
+	if a.BackupSealPublicKeyB64 == "" {
+		a = givesABackupKey(t, a)
+	}
 	ownerSig, err := login.SignString(string(SignerRedeemSigningInput(a)), redeemOwnerKeySeed())
 	if err != nil {
 		t.Fatal(err)
@@ -205,8 +208,13 @@ func TestAStrangerWithTheInviteCannotRedeemAsTheAnchoredOwner(t *testing.T) {
 	s, r := anOrganisationAnchoring(t, owner.aid, "tok-a")
 
 	// Exactly what a stranger can send today: the anchored identifier, their
-	// own key, and a vouch that is only required to be present.
+	// own key, and a vouch that is only required to be present. With a backup
+	// key, so the proof is what refuses them.
+	gives := givesABackupKey(t, SignerAcceptance{PairwiseAID: stranger.aid})
 	rec := redeemAt(t, r, "tok-a", map[string]interface{}{
+		"backup_seal_public_key_b64":  gives.BackupSealPublicKeyB64,
+		"backup_seal_owner_bytes_b64": gives.BackupSealOwnerBytesB64,
+
 		"pairwise_aid":    owner.aid,
 		"public_key":      stranger.key,
 		"next_public_key": "DNEXT",
@@ -397,6 +405,7 @@ func TestADevicesOwnRedeemIsAcceptedByTheRoute(t *testing.T) {
 func aProvenAcceptance(t *testing.T, token, org string, id aPairwiseIdentity) SignerAcceptance {
 	t.Helper()
 	a := SignerAcceptance{InviteToken: token, PairwiseAID: id.aid, PublicKey: id.key, OwnerKEL: id.kel, OwnerKeys: testOwnerKeys()}
+	a = givesABackupKey(t, a)
 	// The agreement to own org at this invite, as an honest device signs it.
 	a.VouchPayload = string(ownershipVouchText(id.aid, org, token, ""))
 	vouchSig, err := login.SignString(a.VouchPayload, id.seed)

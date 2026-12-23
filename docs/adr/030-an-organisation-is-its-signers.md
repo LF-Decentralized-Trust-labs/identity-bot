@@ -8,6 +8,7 @@
 **Amended:** 2026-12-07 — an owner key is made for the owner identity the organisation's log names, at the claim for a founding and at the redeem for a ceremony, and an owner agrees and signs as that owner identity (see Amendment 5)
 **Amended:** 2026-12-15 — ownership and employment are separate: an owner change issues and revokes no employee credential (see Amendment 6)
 **Amended:** 2026-12-21 — an invite is signed by the organisation it names, and an agreement to own names its invite (see Amendment 7)
+**Amended:** 2026-12-23 — nobody becomes an owner without giving a backup key (see Amendment 8)
 
 > **Read ADR-032 first.** This ADR is right that an organisation must answer to
 > people, and its account of why an unowned organisation is a defect still
@@ -614,3 +615,49 @@ Nothing is accepted in the earlier form.
 | The organisation's key in force is read from the log its address serves, without asking its witnesses for a newer event, as ADR-087 states for an owner identity's log. | Not built yet | Partly: the signature is by a key that log puts in force. | Ask the witnesses, as ADR-087 says. | tracked |
 | An organisation whose key log lists no machine key, or whose Identity Agent does not hold the key in force, employs nobody and brings no owner in until its owners have named a machine (ADR-087 Amendment 6). | Accepted by design | No: nothing held there can say an invite is the organisation's. | none, because that is the point | none needed |
 | Versions from before and after this amendment refuse each other's invites or agreements, as the table above says. | Goes away on upgrade | No, once both ends are updated. | Update both ends. | none needed |
+
+## Amendment 8 (2026-12-23): nobody becomes an owner without giving a backup key
+
+**Status:** Accepted. **Amends:** the redeem of Amendments 1, 3 and 5, and the requests of ADR-038
+Amendments 2 and 3. **Relates to:** ADR-029 (what an owned Identity Agent seals its backups to).
+
+An organisation cannot open its own backups: each is sealed to a key that every owner's device makes
+and gives it (ADR-029). So a backup key is part of becoming an owner. It is the public half of a key
+the device makes for that one organisation. It is not the owner's recovery words, which never leave
+the owner's own device.
+
+### What changes
+
+Three requests must give a backup key with its owner bytes, and are refused where either is missing:
+
+| Request | The key is in |
+|---|---|
+| The redeem of a signer invite: to found, to be the first owner, or at an ownership ceremony | `backup_seal_public_key_b64`, `backup_seal_owner_bytes_b64` |
+| `POST /api/pairing/prepare`, which founds a machine | `backup_seal_public_keys_b64`, `backup_seal_owner_bytes_b64` |
+| `POST /api/pairing/replace`, which puts a machine in a lost one's place | the same |
+
+- **The refusal is `400 Bad Request`, before anything is made or used up.** No owner is sealed, no
+  acceptance or roster entry is written, the invite is not spent and the machine's offer stands. So
+  the same person tries again with the same code.
+- **It says what to do:** update the Identity Agent on the device that scanned the code. The redeem
+  answers in plain text, which that device shows. The two machine routes also give the code
+  `update_needed`.
+- The check is made in `AcceptFoundingSigner`, where the invite is spent, so a project that mounts a
+  redeem route of its own has it too.
+- A machine refuses more keys than a restore tries (64).
+
+**A founding is answered as done only once the key is recorded.** The owner is sealed first, and once.
+Where the key then cannot be written, the redeem is answered `500`, and the founder's next redeem,
+proved as Amendment 3 says, records it, and with it the founder's key log as a first redeem does. That
+adds nothing else to what Amendment 3 lets a repeat write, and is done only while no key is recorded.
+A machine's commit does the same: the founding stands, the exchange is not finished, and the machine
+records the keys when the commit is sent again, within a minute by itself, or when it next starts. Keys
+that an ownership ceremony recorded in the meantime stay.
+
+### Limits
+
+| Limit | Kind | Does it stop this change doing its job? | Fix | Task |
+|---|---|---|---|---|
+| The organisation cannot tell whether the owner can open what is sealed to the key. | Not built yet | Partly: a device that gives a wrong key is taken at its word, and the owner finds out when they restore. A wrong key harms only what that owner can open. | The owner's device compares the key recorded for it with the one it makes, straight after this. | tracked |
+| An owner who agreed before this amendment, or is carried forward when a machine is replaced, may have no key recorded. | Not built yet | No: nobody new is added to them. | Their device gives the key with no ceremony. | tracked |
+| Where an organisation that already exists seals its first owner by an invite, and then cannot write the key, the redeem is answered as done and the failure is only logged. | Accepted by design | No: this is a disk that fails between two writes. A second redeem there is refused because an owner is sealed, so an error would leave the owner on no roster. | The limit above has the same fix. | tracked |

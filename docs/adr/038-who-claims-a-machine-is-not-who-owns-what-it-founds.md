@@ -244,7 +244,7 @@ agrees to the whole founding and to this claimer, who is named as `owner_aid`.
    a caller without it learns nothing about whether the rest of its request was well formed.
 2. The claimer is the identity the machine was told to expect, where it was told one.
 3. No field outside the table, and no repeated key.
-4. Each backup seal key is well formed.
+4. There is at least one backup seal key (ADR-030 Amendment 8), and each is well formed.
 5. The exchange identifier is the one the machine offered.
 6. The claimer's key log and signature, as Amendment 1 checks them.
 7. Where a founding owner is named: it is not the claimer, its key log and signature are checked

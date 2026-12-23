@@ -803,7 +803,7 @@ func TestRule11AnOrganisationIsFoundedOnlyByTheExchange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = m.sealTheFirstOwner(SignerAcceptance{PairwiseAID: other, PublicKey: "DKEY"})
+	err = m.sealTheFirstOwner(SignerAcceptance{PairwiseAID: other, PublicKey: "DKEY"})
 	if !errors.Is(err, ErrAnOwnerIsSealed) {
 		t.Fatalf("a founding invite sealed an owner onto a founded machine: %v", err)
 	}

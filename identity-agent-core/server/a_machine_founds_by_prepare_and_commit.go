@@ -344,14 +344,14 @@ func (s *CoreServer) handlePairingPrepare(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	// 4b. The owner bytes go one with each key (ADR-089 Amendment 1): without
+	// 4b. There is a backup seal key: a machine founded without one would write
+	// no backup. The owner bytes go one with each key (ADR-089 Amendment 1): without
 	// them in each archive's header, the owner's words alone could not open
 	// this machine's backups. The owner's word is enough for them: the machine cannot
 	// check that they make the key, which needs the owner's root; they are in
 	// the text the claimer signs; and wrong bytes harm only that owner's own
 	// recovery from the words, never anybody else.
-	if err := backup.CheckOwnersSealKeys(req.BackupSealPublicKeysB64, req.BackupSealOwnerBytesB64); err != nil {
-		writeError(w, http.StatusBadRequest, "The owner bytes cannot be read", err.Error())
+	if refuseWithoutABackupKey(w, req.BackupSealPublicKeysB64, req.BackupSealOwnerBytesB64) {
 		return
 	}
 
@@ -883,18 +883,6 @@ func (s *CoreServer) finishTheCommit(ex *store.FoundingExchange) error {
 	} else if sealed.AID != owner || sealed.PublicKey != ownerKey {
 		return fmt.Errorf("this machine already answers to %s", sealed.AID)
 	}
-	// Who this machine seals its backups and its volume's way back in to. A
-	// failure is loud and does not undo a founding that stands.
-	if len(req.BackupSealPublicKeysB64) > 0 {
-		if err := s.recordAnOwnersBackupKeys(owner, req.BackupSealPublicKeysB64, req.BackupSealOwnerBytesB64); err != nil {
-			log.Printf("[pairing] WARNING: founded, but the recovery keys were refused (%v): this machine cannot back up until they are set", err)
-		}
-		if err := s.addVolumeRecovery(req.BackupSealPublicKeysB64, req.BackupSealOwnerBytesB64); err != nil {
-			log.Printf("[pairing] WARNING: founded, but this machine's encrypted volume has no owner recovery (%v)", err)
-		}
-	} else {
-		log.Printf("[pairing] WARNING: founded with no recovery key")
-	}
 	if req.OwnerDID != nil && req.OwnerDID.AID != "" {
 		if err := s.rememberPeerFromAdoption(req.OwnerDID, req.OwnerAgentEndpoint); err != nil {
 			log.Printf("[pairing] WARNING: founded, but this machine cannot reach its owner privately (%v)", err)
@@ -908,6 +896,28 @@ func (s *CoreServer) finishTheCommit(ex *store.FoundingExchange) error {
 	s.sendTheFoundingToItsWitnesses(ex)
 	clearLocalPairingOffer()
 	forgetExpectedClaim()
+	// Who this machine seals its backups and its volume's way back in to: last,
+	// so that nothing above waits for it. The founding stands whatever happens
+	// here. It is not finished until the keys are recorded, and is tried again
+	// when the commit is sent again, every minute (resumeFoundingExchange) and
+	// when this machine next starts. The volume's way in is tried again at every
+	// start (theOwnersKeepAWayIntoTheVolume).
+	if len(req.BackupSealPublicKeysB64) > 0 {
+		recorded, err := s.recordAnOwnersBackupKeysWhereNoneAre(owner, req.BackupSealPublicKeysB64, req.BackupSealOwnerBytesB64)
+		if err != nil {
+			// Answered to whoever asks, so without the cause, which names files here.
+			log.Printf("[pairing] the owner's backup keys could not be recorded: %v", err)
+			return errors.New("the owner's backup keys could not be recorded")
+		}
+		if recorded {
+			if err := s.addVolumeRecovery(req.BackupSealPublicKeysB64, req.BackupSealOwnerBytesB64); err != nil {
+				log.Printf("[pairing] WARNING: founded, but this machine's encrypted volume has no owner recovery (%v)", err)
+			}
+		}
+	} else {
+		// Only an exchange prepared before a key was required.
+		log.Printf("[pairing] WARNING: founded with no backup key, so this machine writes no backup until an owner gives one")
+	}
 	return s.DataStore.FinishFoundingExchange(ex.ID)
 }
 
