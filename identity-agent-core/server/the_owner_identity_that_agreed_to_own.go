@@ -61,6 +61,28 @@ func (s *CoreServer) theOwnerIdentityThatAgreed(aid string, records, kel []map[s
 	return "", errNeverAgreedToOwn
 }
 
+// aNamedOwnerAgreed is nil where the verified log of the organisation aid does
+// not name owner as an owner now, as it does not yet name somebody being
+// brought in, or names them and they agreed to own it; errNeverAgreedToOwn
+// where it names them and they did not.
+func (s *CoreServer) aNamedOwnerAgreed(owner, aid string, records, kel []map[string]interface{}) error {
+	owners, err := drivers.OwnersFromKEL(kel)
+	if err != nil || !slices.Contains(owners, owner) {
+		return err
+	}
+	id, known, err := s.DataStore.MachineOwnerIdentity(owner)
+	if err != nil {
+		return err
+	}
+	if !known {
+		return errNeverAgreedToOwn
+	}
+	if agreed, err := s.thisOwnerAgreed(id, aid, records, kel); err != nil || agreed {
+		return err
+	}
+	return errNeverAgreedToOwn
+}
+
 // thisOwnerAgreed is whether id, an owner identity of this device, agreed to
 // own the organisation aid, whose verified log is records, with fields kel.
 //
@@ -86,6 +108,15 @@ func (s *CoreServer) thisOwnerAgreed(id store.MachineOwnerIdentity, aid string, 
 	}
 	for i, rec := range records {
 		if t, _ := kel[i]["t"].(string); t != "rot" && t != "drt" {
+			continue
+		}
+		// Whose key it is needs the whole log up to here, so that is read only
+		// for an event such a key signed.
+		keys, _ := kel[i]["k"].([]interface{})
+		if !slices.ContainsFunc(keys, func(k interface{}) bool {
+			key, _ := k.(string)
+			return made[key] && isSignedWith(rec, key)
+		}) {
 			continue
 		}
 		owners, err := drivers.OwnersWithKeys(kel[:i+1])
@@ -114,7 +145,7 @@ func isSignedWith(rec map[string]interface{}, key string) bool {
 		return false
 	}
 	return slices.ContainsFunc(drivers.RecordSignatures(rec), func(sig string) bool {
-		_, _, signature, err := iacrypto.DecodeIndexedEd25519SignatureQB64(sig)
-		return err == nil && ed25519.Verify(pub, raw, signature)
+		read, err := drivers.ReadControllerSignature(sig)
+		return err == nil && ed25519.Verify(pub, raw, read.Raw)
 	})
 }

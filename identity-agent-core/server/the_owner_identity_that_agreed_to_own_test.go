@@ -18,6 +18,7 @@ import (
 	"identity-agent-core/drivers"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
+	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 )
 
@@ -147,6 +148,35 @@ func TestEveryOwnerAnswersOnAMachineThatTookTheLostOnesPlace(t *testing.T) {
 	carried.eachOwnerAnswersAsThemselves(t, site.URL, map[string]*CoreServer{o.a.OwnerAID: o.owner, patAID: pat})
 }
 
+// anOrganisationsEvent is one event, as a log keeps it, of an organisation with
+// no witness that names owner: its inception at sn 0, else a rotation. The keys
+// in signers sign it at the first places it lists. said is its digest.
+func anOrganisationsEvent(t *testing.T, sn int, aid, prior, kt, nt string, keys, next []string, owner string, signers []ed25519.PrivateKey) (rec map[string]interface{}, said string) {
+	t.Helper()
+	list := func(l []string) string { b, _ := json.Marshal(l); return string(b) }
+	blank := strings.Repeat("#", 44)
+	head, tail := `"t":"icp","d":"`+blank+`","i":"`+blank+`","s":"0"`, `"b":[],"c":[]`
+	if sn > 0 {
+		head = fmt.Sprintf(`"t":"rot","d":"%s","i":"%s","s":"%x","p":"%s"`, blank, aid, sn, prior)
+		tail = `"br":[],"ba":[]`
+	}
+	text := `{"v":"KERI10JSON000000_",` + head + `,"kt":` + kt + `,"k":` + list(keys) + `,"nt":` + nt + `,"n":` + list(next) +
+		`,"bt":"0",` + tail + `,"a":[{"i":"` + owner + `","s":"0","d":"` + owner + `"}]}`
+	text = strings.Replace(text, "KERI10JSON000000_", fmt.Sprintf("KERI10JSON%06x_", len(text)), 1)
+	said = iacrypto.Blake3QB64Must([]byte(text))
+	text = strings.ReplaceAll(text, blank, said)
+	var sigs []string
+	for i, key := range signers {
+		sig, err := keri.EncodeIndexedSignature(ed25519.Sign(key, []byte(text)), keri.SamePlace(i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sigs = append(sigs, sig)
+	}
+	return map[string]interface{}{"event_json": text, "raw_bytes_b64": base64.StdEncoding.EncodeToString([]byte(text)),
+		"cesr_signature": sigs[0], "cesr_signatures": sigs, "sequence_number": sn}, said
+}
+
 // anotherOrganisation is an organisation with keys of its own whose log names
 // owner, listing at each event the key ownerKeys gives, or, for "", one of its
 // own. Its machine's key signs for it alone, and it signs each event with every
@@ -169,7 +199,6 @@ func anotherOrganisationNaming(t *testing.T, owner string, ownerKeys ...string) 
 		}
 		return d
 	}
-	blank := strings.Repeat("#", 44)
 	var org anotherOrganisation
 	prior := ""
 	for sn, listed := range ownerKeys {
@@ -178,35 +207,17 @@ func anotherOrganisationNaming(t *testing.T, owner string, ownerKeys ...string) 
 		if listed == "" {
 			listed, signers = pub(its), append(signers, its)
 		}
-		head := `"t":"icp","d":"` + blank + `","i":"` + blank + `","s":"0"`
-		tail := `"b":[]`
-		if sn > 0 {
-			head = fmt.Sprintf(`"t":"rot","d":"%s","i":"%s","s":"%x","p":"%s"`, blank, org.aid, sn, prior)
-			tail = `"br":[],"ba":[]`
+		var rec map[string]interface{}
+		keys := []ed25519.PrivateKey{}
+		for _, b := range signers {
+			keys = append(keys, priv(b))
 		}
-		config := ""
-		if sn == 0 {
-			config = `"c":[],`
-		}
-		text := `{"v":"KERI10JSON000000_",` + head + `,"kt":["1","0"],"k":["` + pub(machine) + `","` + listed + `"],"nt":"1","n":["` +
-			digest(machine+2) + `","` + digest(its+2) + `"],"bt":"0",` + tail + `,` + config +
-			`"a":[{"i":"` + owner + `","s":"0","d":"` + owner + `"}]}`
-		text = strings.Replace(text, "KERI10JSON000000_", fmt.Sprintf("KERI10JSON%06x_", len(text)), 1)
-		prior = iacrypto.Blake3QB64Must([]byte(text))
-		text = strings.ReplaceAll(text, blank, prior)
+		rec, prior = anOrganisationsEvent(t, sn, org.aid, prior, `["1","0"]`, `"1"`, []string{pub(machine), listed},
+			[]string{digest(machine + 2), digest(its + 2)}, owner, keys)
 		if sn == 0 {
 			org.aid = prior
 		}
-		var sigs []string
-		for i, b := range signers {
-			sig, err := keri.EncodeIndexedSignature(ed25519.Sign(priv(b), []byte(text)), keri.SamePlace(i))
-			if err != nil {
-				t.Fatal(err)
-			}
-			sigs = append(sigs, sig)
-		}
-		org.records = append(org.records, map[string]interface{}{"event_json": text, "raw_bytes_b64": base64.StdEncoding.EncodeToString([]byte(text)),
-			"cesr_signature": sigs[0], "cesr_signatures": sigs, "sequence_number": sn})
+		org.records = append(org.records, rec)
 		org.seed = seedAt(machine)
 	}
 	return org
@@ -301,5 +312,77 @@ func TestADeviceAnswersAsTheOneOfItsOwnersThatAgreed(t *testing.T) {
 	itAgreedToOwn(t, device, made[1], "EORG")
 	if got, err := device.theOwnerIdentityThatAgreed("EORG", nil, kel); err != nil || got != made[1] {
 		t.Fatalf("with the second agreed: %q, %v", got, err)
+	}
+}
+
+// The rule holds at the signature too, for an invite this device accepted
+// earlier: it signs a rotation of an organisation that names its owner only
+// where that owner agreed to own it.
+func TestADeviceSignsOnlyForAnOrganisationItsOwnerAgreedToOwn(t *testing.T) {
+	o := aFoundedOrganisation(t)
+	at := o.servedOnItsSite(t).URL
+	pat := adoptingOwner(t)
+	patAID := o.thePhoneBringsIn(t, pat, at)
+	root, err := secureenclave.LoadRootSeed(pat.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{100}, 32))
+	verkey := func(k ed25519.PrivateKey) string { return iacrypto.VerkeyQB64(k.Public().(ed25519.PublicKey)) }
+	// The event at sn, listing for Pat the key and next pair their device makes.
+	event := func(sn int, aid, prior string) (map[string]interface{}, string) {
+		key, err := ownerKeyAt(root, patAID, uint32(sn))
+		if err != nil {
+			t.Fatal(err)
+		}
+		next, err := ownerCommitmentAt(root, patAID, uint32(sn+1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		k, kt, n, nt, _, err := theOwnersKeyState{MachineKey: verkey(machine), Threshold: 1,
+			Owners: []anOwnersPlace{{AID: patAID, Key: verkey(key), Next: []string{next.Classical, next.PostQuantum}}}}.rotation()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return anOrganisationsEvent(t, sn, aid, prior, string(kt), string(nt), k, n, patAID, []ed25519.PrivateKey{machine})
+	}
+	icp, aid := event(0, "", "")
+	rot, _ := event(1, aid, aid)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"aid": aid, "kel": []any{icp}})
+	}))
+	defer srv.Close()
+	if err := pat.keepCeremonyInvite("tok", redeemedInvite{base: srv.URL, siteAID: aid, siteOOBI: srv.URL + "/public/oobi/" + aid,
+		ceremony: true, redeemer: patAID}); err != nil {
+		t.Fatal(err)
+	}
+	sign := func() *httptest.ResponseRecorder {
+		body, _ := json.Marshal(map[string]any{"invite_token": "tok", "raw_b64": rot["raw_bytes_b64"], "threshold": 1})
+		rec := httptest.NewRecorder()
+		pat.handleSignACeremonyRotation(rec, httptest.NewRequest(http.MethodPost, "/api/redeemed-invites/ceremony-signature", bytes.NewReader(body)))
+		return rec
+	}
+	if rec := sign(); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "nothing shows that you agreed") {
+		t.Fatalf("where Pat did not agree: %d %s", rec.Code, rec.Body)
+	}
+	itAgreedToOwn(t, pat, patAID, aid)
+	if rec := sign(); rec.Code != http.StatusOK {
+		t.Fatalf("where Pat agreed: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A founding owner's signature on a later rotation shows that they agreed, as
+// that of an owner brought in does, wherever the event before lists their key.
+func TestAFoundingOwnersSignatureShowsTheyAgreed(t *testing.T) {
+	o := aFoundedOrganisation(t)
+	o.thePhoneBringsIn(t, adoptingOwner(t), o.servedOnItsSite(t).URL)
+	itAgreedToOwn(t, o.owner, o.a.OwnerAID, "")
+	records := recordsOf(o.m.kelToPresent(o.a.MachineAID))
+	_, kel, _, err := theLogOf(records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := o.owner.theOwnerIdentityThatAgreed(o.a.MachineAID, records, kel); err != nil || got != o.a.OwnerAID {
+		t.Fatalf("answers as %q, %v", got, err)
 	}
 }
