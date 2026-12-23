@@ -697,7 +697,7 @@ func TestADeviceWhoseRecordSaysItsKeyIsHeldElsewhereWritesNoBackup(t *testing.T)
 	}
 }
 
-// An owned machine with two keys to seal to is restored by its owner. Both
+// An owned machine whose owner gave two keys to seal to is restored by them. Both
 // keys come back, so the machine's next archive is sealed to both. The other
 // key's words open that archive, and do not restore it: a machine takes no
 // restore by anybody's words, only by its owners' approval (ADR-087
@@ -719,6 +719,16 @@ func TestEveryOwnersSealKeyComesBackWithARestore(t *testing.T) {
 	both := append(append([]string{}, held.SealToPublicKeysB64...), keyOf(otherWords))
 	ownerBytes := append(append([]string{}, held.SealToOwnerBytesB64...), "")
 	if err := machine.recordBackupSealKeys(both, ownerBytes); err != nil {
+		t.Fatal(err)
+	}
+	// Both are its owner's, as an owner who founds gives a list. A key nobody
+	// is recorded for would go, since the one owner has one (theKeysOfOwnersNow).
+	sealed, err := machine.sealedOwnerAuthority()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := machine.recordWhoseBackupKeysTheyAre([]anOwnersBackupKey{{OwnerAID: sealed.AID, PublicKeyB64: both[0]},
+		{OwnerAID: sealed.AID, PublicKeyB64: both[1]}}); err != nil {
 		t.Fatal(err)
 	}
 	archive := aScheduledArchive(t, machine, ownerSeed)
