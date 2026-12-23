@@ -114,31 +114,25 @@ var ErrPlaceTaken = errors.New("the key log already has an event at that place")
 // ErrNoSuchContact is that no contact is kept with that identifier of ours.
 var ErrNoSuchContact = errors.New("no contact is kept with this identifier of ours")
 
+// SaveContactEvent writes the event to disk before it returns: what the event
+// anchors is handed out after, and an event lost with the power would have its
+// place signed again.
 func (s *SQLiteStore) SaveContactEvent(contactAID string, record EventRecord) error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := takeTheWriteLock(tx, "kel"); err != nil {
-		return err
-	}
-	var ours, taken int
-	if err := tx.QueryRow(`SELECT (SELECT COUNT(*) FROM contacts WHERE aid = ? AND relationship_aid = ?),
-		(SELECT COUNT(*) FROM kel WHERE aid = ? AND seq_num = ?)`,
-		contactAID, record.AID, record.AID, record.SequenceNumber).Scan(&ours, &taken); err != nil {
-		return err
-	}
-	if ours == 0 {
-		return ErrNoSuchContact
-	}
-	if taken > 0 {
-		return ErrPlaceTaken
-	}
-	if err := s.saveEvent(tx, record); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.durablyLocking("kel", false, func(tx *sql.Tx) error {
+		var ours, taken int
+		if err := tx.QueryRow(`SELECT (SELECT COUNT(*) FROM contacts WHERE aid = ? AND relationship_aid = ?),
+			(SELECT COUNT(*) FROM kel WHERE aid = ? AND seq_num = ?)`,
+			contactAID, record.AID, record.AID, record.SequenceNumber).Scan(&ours, &taken); err != nil {
+			return err
+		}
+		if ours == 0 {
+			return ErrNoSuchContact
+		}
+		if taken > 0 {
+			return ErrPlaceTaken
+		}
+		return s.saveEvent(tx, record)
+	})
 }
 
 // sqlExecer is what a write needs, so the same statement runs alone or inside a

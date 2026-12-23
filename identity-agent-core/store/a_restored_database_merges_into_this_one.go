@@ -1443,7 +1443,7 @@ func mergeOwnerIdentity(ctx context.Context, tx *sql.Tx, aid string) error {
 	kept := held.events
 	if from >= 0 {
 		kept = append(append([]EventRecord{}, held.events[:from]...), offered.events[from:]...)
-		if err := takeLogFrom(ctx, tx, aid, from, offered.events); err != nil {
+		if err := takeLogFrom(ctx, tx, aid, from, offered.events[from:]); err != nil {
 			return err
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 )
 
 // mergeContactLogs merges the key log of our own identifier with each contact,
@@ -15,7 +16,10 @@ import (
 //
 // Where none is held here the backup's is taken as it is, damaged or not: one
 // that does not verify is never extended, and with none kept the next event
-// would take the place of one the contact may have been shown.
+// would take the place of one the contact may have been shown. For the same
+// reason a backup's log that does not verify and goes on past the one held here
+// adds its later events to it: the log is then extended only if it verifies
+// with them.
 //
 // It runs once the contacts are merged and reads theirs alone: the log of an
 // identifier no contact kept here names is not brought back.
@@ -50,13 +54,19 @@ func mergeContactLogs(ctx context.Context, tx *sql.Tx) error {
 		if err != nil {
 			return err
 		}
+		if len(offered) == 0 {
+			continue
+		}
 		from, _ := ownerLogToTake(aid, held, offered)
-		switch {
-		case len(offered) == 0:
-		case len(held) == 0:
+		if len(held) == 0 {
 			from = 0
-		case offered[len(offered)-1].SequenceNumber < held[len(held)-1].SequenceNumber:
+		} else if last := held[len(held)-1].SequenceNumber; offered[len(offered)-1].SequenceNumber < last {
 			from = -1
+		} else if from < 0 && !isVerifiedLogOf(aid, offered) {
+			from = last + 1
+			offered = slices.DeleteFunc(offered, func(ev EventRecord) bool { return ev.SequenceNumber < from })
+		} else if from > 0 {
+			offered = offered[from:]
 		}
 		if from >= 0 {
 			if err := takeLogFrom(ctx, tx, aid, from, offered); err != nil {
@@ -84,13 +94,13 @@ func logIn(ctx context.Context, tx *sql.Tx, schema, aid string) ([]EventRecord, 
 	return events, nil
 }
 
-// takeLogFrom puts the backup's events of aid's key log, from place from on,
-// in place of every one held here from there on.
-func takeLogFrom(ctx context.Context, tx *sql.Tx, aid string, from int, offered []EventRecord) error {
+// takeLogFrom puts events, the backup's of aid's key log from place from on, in
+// place of every one held here from there on.
+func takeLogFrom(ctx context.Context, tx *sql.Tx, aid string, from int, events []EventRecord) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM main.kel WHERE aid = ? AND seq_num >= ?`, aid, from); err != nil {
 		return fmt.Errorf("restore the key log of %s: %w", aid, err)
 	}
-	for _, ev := range offered[from:] {
+	for _, ev := range events {
 		if err := insertEvent(tx, ev); err != nil {
 			return fmt.Errorf("restore the key log of %s: %w", aid, err)
 		}

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"identity-agent-core/drivers"
+	"identity-agent-core/keyderivation"
 	"identity-agent-core/store"
 )
 
@@ -542,6 +543,41 @@ func TestARestoreBringsBackAContactLogWithItsContact(t *testing.T) {
 		restore(t, h, snap)
 		theContactLogIs(t, h.s, h.c, 4)
 	})
+	t.Run("the backup's log is damaged and goes on past the one here", func(t *testing.T) {
+		h := begun(t, 3)
+		if _, err := h.st.DB().Exec(`DELETE FROM kel WHERE aid = ? AND seq_num = 1`, h.c.RelationshipAID); err != nil {
+			t.Fatal(err)
+		}
+		snap := backup(t, h)
+		if _, err := h.st.DB().Exec(`DELETE FROM kel WHERE aid = ? AND seq_num > 0`, h.c.RelationshipAID); err != nil {
+			t.Fatal(err)
+		}
+		if code, _ := issuedTo(t, h.s, h.c.AID); code != http.StatusCreated {
+			t.Fatalf("issuing to a contact answered %d", code)
+		}
+		restore(t, h, snap)
+		if events, err := h.st.GetEvents(h.c.RelationshipAID); err != nil || len(events) != 4 {
+			t.Fatalf("%d events are kept, want the 2 held here and the backup's 2 later ones (%v)", len(events), err)
+		}
+		if code, _ := issuedTo(t, h.s, h.c.AID); code != http.StatusInternalServerError {
+			t.Fatalf("an event was signed at a place the backup shows used: %d", code)
+		}
+	})
+	t.Run("and the one here has the event it lacks", func(t *testing.T) {
+		h := begun(t, 3)
+		whole := backup(t, h)
+		if _, err := h.st.DB().Exec(`DELETE FROM kel WHERE aid = ? AND seq_num = 1`, h.c.RelationshipAID); err != nil {
+			t.Fatal(err)
+		}
+		snap := backup(t, h)
+		restore(t, h, whole)
+		if _, err := h.st.DB().Exec(`DELETE FROM kel WHERE aid = ? AND seq_num > 1`, h.c.RelationshipAID); err != nil {
+			t.Fatal(err)
+		}
+		theContactLogIs(t, h.s, h.c, 2)
+		restore(t, h, snap)
+		theContactLogIs(t, h.s, h.c, 4)
+	})
 	t.Run("the contact was added again", func(t *testing.T) {
 		h := begun(t, 2)
 		snap := backup(t, h)
@@ -556,4 +592,48 @@ func TestARestoreBringsBackAContactLogWithItsContact(t *testing.T) {
 			t.Fatalf("%d events of an identifier no contact has are back (%v)", len(events), err)
 		}
 	})
+}
+
+// A contact's row that names an owner identity held here does not hide it: its
+// log is published, whatever the row says.
+func TestAContactRowDoesNotHideAnOwnerIdentity(t *testing.T) {
+	s := adoptingOwner(t)
+	c := meetsAContact(t, s)
+	if !s.isOursWithAContact(c.RelationshipAID) {
+		t.Fatal("our identifier with a contact is not known as one")
+	}
+	drawn := []byte(strings.Repeat("o", 32))
+	if err := s.DataStore.RecordDraw(int(keyderivation.MachineOwner), drawn); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DataStore.RememberDrawnMachineOwnerIdentity(c.RelationshipAID, drawn, "individual"); err != nil {
+		t.Fatal(err)
+	}
+	if s.isOursWithAContact(c.RelationshipAID) {
+		t.Fatal("an owner identity is hidden by a contact's row that names it")
+	}
+}
+
+// A credential is handed out once its event is kept, so the event is on disk
+// by then, and does not go with the power.
+func TestAContactsEventIsOnDiskWhenItIsKept(t *testing.T) {
+	s := adoptingOwner(t)
+	c := meetsAContact(t, s)
+	db := s.DataStore.(*store.SQLiteStore).DB()
+	for _, q := range []string{`CREATE TABLE seen (synchronous INTEGER)`,
+		`CREATE TRIGGER see AFTER INSERT ON kel BEGIN INSERT INTO seen SELECT synchronous FROM pragma_synchronous; END`} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code, _ := issuedTo(t, s, c.AID); code != http.StatusCreated {
+		t.Fatalf("issuing to a contact answered %d", code)
+	}
+	var events, least int
+	if err := db.QueryRow(`SELECT COUNT(*), MIN(synchronous) FROM seen`).Scan(&events, &least); err != nil {
+		t.Fatal(err)
+	}
+	if events != 2 || least != 2 {
+		t.Fatalf("%d events were written, with synchronous at least %d, want 2 at 2 (FULL)", events, least)
+	}
 }
