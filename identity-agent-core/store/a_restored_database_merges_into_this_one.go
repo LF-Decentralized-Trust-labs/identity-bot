@@ -243,6 +243,9 @@ func (s *SQLiteStore) importSnapshot(path string, with SeedAndKind, report *Impo
 			return err
 		}
 	}
+	if err := mergeContactLogs(ctx, tx); err != nil {
+		return err
+	}
 	if err := mergeOwnerLogs(ctx, tx); err != nil {
 		return err
 	}
@@ -693,7 +696,8 @@ func copyTable(ctx context.Context, tx *sql.Tx, conn *sql.Conn, name string, isS
 	}
 	// An owner identity's key log is not replaced event by event: a backup's
 	// event at a place this device has since signed another at would leave a
-	// log made of two. Those logs are merged whole, by mergeOwnerLogs.
+	// log made of two. Those logs are merged whole, by mergeOwnerLogs. So is
+	// the log of our own identifier with a contact, by mergeContactLogs.
 	//
 	// Nor is the key log of the identity this database already holds taken
 	// from a backup at all (a restore in place). What this device holds of
@@ -707,7 +711,9 @@ func copyTable(ctx context.Context, tx *sql.Tx, conn *sql.Conn, name string, isS
 	if name == "kel" {
 		except = ` WHERE aid NOT IN (SELECT aid FROM restored.machine_owner_identities
 			UNION SELECT aid FROM main.machine_owner_identities
-			UNION SELECT aid FROM main.identity)`
+			UNION SELECT aid FROM main.identity
+			UNION SELECT relationship_aid FROM restored.contacts
+			UNION SELECT relationship_aid FROM main.contacts)`
 	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
 		`INSERT OR REPLACE INTO main."%s" (%s) SELECT %s FROM restored."%s"`+except,
@@ -1389,17 +1395,8 @@ func readOwnerSide(ctx context.Context, tx *sql.Tx, schema, aid string) (ownerSi
 	case err != sql.ErrNoRows:
 		return side, fmt.Errorf("read owner identity %s: %w", aid, err)
 	}
-	rows, err := tx.QueryContext(ctx, fmt.Sprintf(
-		`SELECT aid, seq_num, event_type, event_json, public_key, next_key_digest,
-		        timestamp, cesr_signature, raw_bytes_b64, signatures, unsigned_at_upgrade
-		   FROM %s.kel WHERE aid = ? ORDER BY seq_num ASC`, schema), aid)
-	if err != nil {
-		return side, fmt.Errorf("read the key log of owner identity %s: %w", aid, err)
-	}
-	side.events, err = scanEvents(rows)
-	rows.Close()
-	if err != nil {
-		return side, fmt.Errorf("read the key log of owner identity %s: %w", aid, err)
+	if side.events, err = logIn(ctx, tx, schema, aid); err != nil {
+		return side, err
 	}
 	res, err := tx.QueryContext(ctx, fmt.Sprintf(
 		`SELECT owner_aid, seq_num, prior_digest, digest, event_bytes_b64, state
@@ -1446,13 +1443,8 @@ func mergeOwnerIdentity(ctx context.Context, tx *sql.Tx, aid string) error {
 	kept := held.events
 	if from >= 0 {
 		kept = append(append([]EventRecord{}, held.events[:from]...), offered.events[from:]...)
-		if _, err := tx.ExecContext(ctx, `DELETE FROM main.kel WHERE aid = ? AND seq_num >= ?`, aid, from); err != nil {
-			return fmt.Errorf("restore the key log of owner identity %s: %w", aid, err)
-		}
-		for _, ev := range offered.events[from:] {
-			if err := insertEvent(tx, ev); err != nil {
-				return fmt.Errorf("restore the key log of owner identity %s: %w", aid, err)
-			}
+		if err := takeLogFrom(ctx, tx, aid, from, offered.events); err != nil {
+			return err
 		}
 	}
 

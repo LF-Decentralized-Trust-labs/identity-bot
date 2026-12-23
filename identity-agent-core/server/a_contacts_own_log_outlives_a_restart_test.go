@@ -141,6 +141,43 @@ func TestACredentialWhoseEventCannotBeKeptIsNotIssued(t *testing.T) {
 	theContactLogIs(t, s, c, 2)
 }
 
+// A restore over a log this device has extended differently since the backup
+// keeps one of the two whole, never some events of each.
+func TestARestoreDoesNotJoinTwoLogsOfOneContact(t *testing.T) {
+	s := adoptingOwner(t)
+	c := meetsAContact(t, s)
+	st := s.DataStore.(*store.SQLiteStore)
+	issue := func() {
+		t.Helper()
+		if code, _ := issuedTo(t, s, c.AID); code != http.StatusCreated {
+			t.Fatalf("issuing to a contact answered %d", code)
+		}
+	}
+	issue()
+	issue()
+	snap := filepath.Join(t.TempDir(), "snap.db")
+	if _, err := st.DB().Exec("VACUUM INTO ?", snap); err != nil {
+		t.Fatal(err)
+	}
+	// Back at the state of an older backup, and gone on from there.
+	if _, err := st.DB().Exec(`DELETE FROM kel WHERE aid = ? AND seq_num = 2`, c.RelationshipAID); err != nil {
+		t.Fatal(err)
+	}
+	issue()
+	issue()
+	held := theContactLogIs(t, s, c, 4)
+	if err := st.ImportSnapshot(snap); err != nil {
+		t.Fatal(err)
+	}
+	for i, ev := range theContactLogIs(t, s, c, 4) {
+		if ev.RawBytesB64 != held[i].RawBytesB64 {
+			t.Fatalf("event %d is the backup's among the ones held here", i)
+		}
+	}
+	issue()
+	theContactLogIs(t, s, c, 5)
+}
+
 // overtaken is a store in which another writer, as a restore is, fills the
 // place an event is about to take.
 type overtaken struct {
@@ -418,4 +455,105 @@ func TestOurIdentifierWithAContactIsNotServedToAnybody(t *testing.T) {
 			t.Error("checking a credential of ours looks our identifier with a contact up")
 		}
 	}
+}
+
+// A restore brings back the log of an identifier of ours only with the contact
+// it is for, and never a shorter or a damaged one as if it were whole.
+func TestARestoreBringsBackAContactLogWithItsContact(t *testing.T) {
+	type held struct {
+		s  *CoreServer
+		c  *store.ContactRecord
+		st *store.SQLiteStore
+	}
+	begun := func(t *testing.T, issued int) held {
+		s := adoptingOwner(t)
+		h := held{s, meetsAContact(t, s), s.DataStore.(*store.SQLiteStore)}
+		for range issued {
+			if code, _ := issuedTo(t, s, h.c.AID); code != http.StatusCreated {
+				t.Fatalf("issuing to a contact answered %d", code)
+			}
+		}
+		return h
+	}
+	backup := func(t *testing.T, h held) string {
+		snap := filepath.Join(t.TempDir(), "snap.db")
+		if _, err := h.st.DB().Exec("VACUUM INTO ?", snap); err != nil {
+			t.Fatal(err)
+		}
+		return snap
+	}
+	restore := func(t *testing.T, h held, snap string) {
+		if err := h.st.ImportSnapshot(snap); err != nil {
+			t.Fatal(err)
+		}
+	}
+	forget := func(t *testing.T, h held) {
+		if code := deletedOverTheRoute(h.s, h.c.AID); code != http.StatusNoContent {
+			t.Fatalf("deleting the contact answered %d", code)
+		}
+	}
+	t.Run("the contact was deleted here", func(t *testing.T) {
+		h := begun(t, 2)
+		snap := backup(t, h)
+		forget(t, h)
+		restore(t, h, snap)
+		theContactLogIs(t, h.s, h.c, 3)
+	})
+	t.Run("and the backup's log is damaged", func(t *testing.T) {
+		h := begun(t, 3)
+		if _, err := h.st.DB().Exec(`DELETE FROM kel WHERE aid = ? AND seq_num = 1`, h.c.RelationshipAID); err != nil {
+			t.Fatal(err)
+		}
+		snap := backup(t, h)
+		forget(t, h)
+		restore(t, h, snap)
+		if events, err := h.st.GetEvents(h.c.RelationshipAID); err != nil || len(events) != 3 {
+			t.Fatalf("%d events are kept, want the backup's 3 (%v)", len(events), err)
+		}
+		if code, _ := issuedTo(t, h.s, h.c.AID); code != http.StatusInternalServerError {
+			t.Fatalf("a damaged log was begun again: %d", code)
+		}
+	})
+	t.Run("the log here is damaged and the backup's is shorter", func(t *testing.T) {
+		h := begun(t, 1)
+		snap := backup(t, h)
+		for range 3 {
+			if code, _ := issuedTo(t, h.s, h.c.AID); code != http.StatusCreated {
+				t.Fatalf("issuing to a contact answered %d", code)
+			}
+		}
+		if _, err := h.st.DB().Exec(`DELETE FROM kel WHERE aid = ? AND seq_num = 2`, h.c.RelationshipAID); err != nil {
+			t.Fatal(err)
+		}
+		restore(t, h, snap)
+		if events, err := h.st.GetEvents(h.c.RelationshipAID); err != nil || len(events) != 4 {
+			t.Fatalf("%d events are kept, want the 4 held here (%v)", len(events), err)
+		}
+		if code, _ := issuedTo(t, h.s, h.c.AID); code != http.StatusInternalServerError {
+			t.Fatalf("an event was signed at a place already used: %d", code)
+		}
+	})
+	t.Run("the log here is damaged and the backup's is as long", func(t *testing.T) {
+		h := begun(t, 3)
+		snap := backup(t, h)
+		if _, err := h.st.DB().Exec(`DELETE FROM kel WHERE aid = ? AND seq_num = 2`, h.c.RelationshipAID); err != nil {
+			t.Fatal(err)
+		}
+		restore(t, h, snap)
+		theContactLogIs(t, h.s, h.c, 4)
+	})
+	t.Run("the contact was added again", func(t *testing.T) {
+		h := begun(t, 2)
+		snap := backup(t, h)
+		forget(t, h)
+		again := *h.c
+		again.RelationshipAID, again.KeyScheme, again.KeyBytes = "", 0, nil
+		if _, _, err := h.s.keepContactWithItsIdentifier(again); err != nil {
+			t.Fatal(err)
+		}
+		restore(t, h, snap)
+		if events, err := h.st.GetEvents(h.c.RelationshipAID); err != nil || len(events) != 0 {
+			t.Fatalf("%d events of an identifier no contact has are back (%v)", len(events), err)
+		}
+	})
 }

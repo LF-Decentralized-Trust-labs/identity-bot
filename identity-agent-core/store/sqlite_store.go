@@ -151,8 +151,8 @@ type sqlExecer interface {
 
 // insertEvent writes one event into the key log table. It is the one
 // statement that does, and only saveEvent (which holds an event of the
-// identity held to the rule a device of its kind sets) and the merge of an
-// owner identity's log call it. A test fails the build if anything else
+// identity held to the rule a device of its kind sets) and takeLogFrom (which
+// merges a backup's log whole) call it. A test fails the build if anything else
 // writes that table.
 func insertEvent(ex sqlExecer, record EventRecord) error {
 	// The signature and the canonical bytes are written, and were not.
