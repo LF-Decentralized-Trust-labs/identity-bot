@@ -1651,8 +1651,9 @@ func (s *CoreServer) buildRouterOf(addons []Addon, extras []func(chi.Router)) ch
 		// OVERLAY_OWNS_ORG_ROUTES=1 the core skips its built-in ones so the
 		// extension's MountExtraRoutes can own them without a chi double-mount.
 		//
-		// /signer goes with them. Redeeming a founding-signer invite writes a
-		// ROSTER ENTRY, so whoever owns the roster has to own the route that
+		// The /signer invitation routes go with them; where an owner's device
+		// reads and signs a change does not (mountOwnerCeremonyRoutes).
+		// Redeeming a founding-signer invite writes a ROSTER ENTRY, so whoever owns the roster has to own the route that
 		// writes to it — otherwise an organisation's founder is recorded in one
 		// roster while the roster everything else reads stays empty, and founding
 		// cannot complete. Both halves succeed, so nothing reports an error.

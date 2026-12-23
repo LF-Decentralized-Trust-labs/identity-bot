@@ -172,3 +172,5 @@ func (fixtureWrapper) EntriesForRoutesNotItsOwn(s *CoreServer) []string {
 func (fixtureWrapper) ControllerNeedsScore(t coretypes.TB, route string, score int) {
 	controllerNeedsScore(t, route, score)
 }
+func (fixtureWrapper) AMachineThatProvesItself(t coretypes.TB) { aMachineThatProvesItself(t) }
+func (fixtureWrapper) AcceptsThatMachine(s *CoreServer)        { acceptsThatBox(s) }

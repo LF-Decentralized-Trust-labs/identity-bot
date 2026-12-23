@@ -72,7 +72,6 @@ func aPhoneThatFoundsAnOrganisation(t *testing.T) (phone *CoreServer, old *found
 	}
 	person = foundsWithTheWordsKey(t, phone)
 	acceptsThatBox(phone)
-	phone.measurementPolicy = nil
 
 	before, _ = theCopyKeptOnTheDevice(t, phone, "kept-before-the-founding.iab")
 	if st := backupStatusAtTheDevice(t, phone); st.CopyOnDeviceIsBehind {
@@ -148,7 +147,6 @@ func TestAPhoneLostAfterItFoundsAnOrganisationComesBackAsItsOwner(t *testing.T) 
 		t.Fatalf("the fresh phone holds no record of the owner identity (%v)", err)
 	}
 	acceptsThatBox(fresh)
-	fresh.measurementPolicy = nil
 	theMachineTakesItAsItsOwner(t, fresh, old, a)
 }
 
@@ -237,7 +235,6 @@ func TestAPhoneStoppedBeforeTheNewCopyWasWrittenWritesItWhenItStartsAgain(t *tes
 		t.Fatalf("the person's identity was not recovered: %d %s", w.Code, w.Body)
 	}
 	acceptsThatBox(fresh)
-	fresh.measurementPolicy = nil
 	theMachineTakesItAsItsOwner(t, fresh, old, a)
 }
 

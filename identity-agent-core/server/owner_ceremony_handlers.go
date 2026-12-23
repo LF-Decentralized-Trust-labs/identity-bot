@@ -31,6 +31,12 @@ func (s *CoreServer) mountOwnerCeremonyRoutes(r chi.Router) {
 		r.Post("/ceremony", s.handleStartCeremony)
 		r.Delete("/ceremony", s.handleAbandonCeremony)
 	})
+	// Where an owner's device reads and signs the change. They write no
+	// roster, so they are served here and not with the invitation routes,
+	// which an extension that owns the roster serves in the core's place.
+	r.Get("/signer/invites/{token}/ceremony-event", s.handleCeremonyEvent)
+	r.Get("/signer/invites/{token}/ceremony-terms", s.handleCeremonyTerms)
+	r.Post("/signer/invites/{token}/ceremony-signature", s.handleCeremonySignature)
 }
 
 // handleListOwners reports who this identity answers to, read from its own log.

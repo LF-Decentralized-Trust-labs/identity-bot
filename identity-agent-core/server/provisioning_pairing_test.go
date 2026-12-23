@@ -224,11 +224,3 @@ func TestAttestationIsBoundToTheAdvertisedAID(t *testing.T) {
 			offer.AttestationBinding, offer.AID)
 	}
 }
-
-// resetExpectedClaimForTest clears what an instance was told, so each test
-// starts from a box nobody has spoken to.
-func resetExpectedClaimForTest() {
-	expectedClaim.Lock()
-	defer expectedClaim.Unlock()
-	expectedClaim.token, expectedClaim.ownerAID, expectedClaim.set = "", "", false
-}
