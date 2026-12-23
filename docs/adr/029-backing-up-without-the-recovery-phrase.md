@@ -1719,12 +1719,21 @@ removed. The newest two copies already kept are never removed to make room.
 oldest is removed only once the new one is whole, checked and in place. Where there is no room to
 make another, the one there is stays, and status says so (`copy_on_device_has_no_room`, with the
 bytes needed and free) until a copy is made. A device that holds more than two, from when more
-were kept, is brought to the newest two before room is asked for.
+were kept, is brought to two before room is asked for. There a copy counts only if its file reads
+back whole, its body's digest being the one its header names: what is removed is older than the
+newest two that do, so a device that has not two whole copies keeps every one it has, and a
+refusal for no room that follows names what was removed. A copy is listed before it is made, and
+the list is written whole or not at all, so a copy put in its place by a device that stopped
+before recording it is still counted.
 
 **5. A backup to the destinations is owed by the age of what they hold.** It is asked at a start
 and every hour after. A destination that is turned on is owed an archive when it has never been
 sent one, or when its last success is 24 hours old. With the daily backup turned off none is owed
-by age. A paired machine becomes a destination when it is asked what is owed. A date that far ahead, written under a clock since put back, is old too. A
+by age. A paired machine becomes a destination when it is asked what is owed. Where the owners are
+not the ones the destinations' archives are sealed to, because they changed while one was made or
+since, every destination that is not failing is owed one at once. What was sent before can still
+be opened by the owners it was sealed to: an owner who has been removed keeps what they could
+already open, and is sealed nothing made after. A date that far ahead, written under a clock since put back, is old too. A
 destination that is failing is tried again by the time of its last try: after an hour, then two,
 doubling to a day. The count of 24 hours from the start of the process is gone.
 
@@ -1766,7 +1775,10 @@ differs at the next run and is sent then. The state of the chain, which the head
 worked out once the body is written and before the header is made.
 
 Each destination is given the archive to read, and its length. A folder is written a piece at a
-time under a name no archive has, and renamed once whole. A paired machine is sent the request it
+time under a name of its own that no archive has, renamed once whole, and the folder synced before
+the destination is recorded as holding it; what a run that never ended left under such a name is
+removed by a later run once it has gone unwritten for an hour. One run to the destinations is made
+at a time, whatever began it. A paired machine is sent the request it
 was always sent, byte for byte, its base64 written as the file is read and its length said first.
 That request has no limit on the whole; it is given up when nothing of it has moved for two
 minutes. Each store a person keeps (S3, Google Drive, Google Cloud Storage, Azure, WebDAV, SFTP,
@@ -1840,6 +1852,9 @@ through the service. `TestAPairedMachineThatRedirectsIsSentTheArchiveWhereItPoin
 | On Windows the tests of this amendment have not been run. | Not tested | Not known until they are. | Run them there. | tracked |
 | Writing under another name and renaming is run against an SFTP server in the tests and against no SMB share: there is no SMB server to run here. | Not tested | Partly, for SMB. | Run it against a share. | tracked |
 | The room asked for before a copy is cautious, so a copy that would have fit can be refused. | Accepted by design | Partly: near a full volume the device's own copy stops being renewed, and status says so. | Estimate from what the last copy took. | tracked |
+| Where the volume has nothing free, the refusals are answered and none of them can be recorded, so status shows only what it showed before. | Not built yet | Partly: whoever asks is told, and status is not. | Answer status from what is held in memory, or ask for room when status is read. | tracked |
+| A complete archive dated more than a day ahead, by a clock since put back, is followed by archives of changes until the clock passes it. | Not built yet | Partly, for a machine whose clock was wrong: what restores from that destination does not move until then. | Take a complete archive dated ahead as none. | tracked |
+| That a folder is synced after a rename is not shown by a test: a loss of power cannot be made here. | Not tested | Not known until it is. | A test on a volume that can be cut off. | none needed |
 | A destination that failed twice running holds no complete archive for up to a day, and says so. | Accepted by design | Partly, for that day. | None: sooner would make every run complete while it cannot be reached. | none needed |
 
 ### Consequences

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"identity-agent-core/atomicfile"
 )
 
 // The export folder keeps the newest two archives the export route wrote.
@@ -26,6 +28,12 @@ import (
 // its place: never to make room for one that is not. So where a new copy
 // does not fit, the ones already kept stay, and status says there was no
 // room.
+//
+// A device that holds more than two, from when more were kept, is brought to
+// two before room is asked for, and there a copy counts only if its file
+// reads back whole (readsBackWhole): what is removed is older than the
+// newest two that do. A device that has not two such copies keeps every one
+// it has.
 
 // ExportsKept is how many archives the export route keeps.
 const ExportsKept = 2
@@ -52,12 +60,19 @@ func KeepTheNewestExports(dir, name string) error {
 		return err
 	}
 
-	// A name written again is the newest, not a second entry.
+	// A name written again is the newest, not a second entry. A name with
+	// no file is one that was listed before its copy was made
+	// (ListAnExportToCome) and never was: it is no copy, and is not counted
+	// as one.
 	kept := written[:0]
 	for _, n := range written {
-		if n != name && AcceptableExportName(n) == nil {
-			kept = append(kept, n)
+		if n == name || AcceptableExportName(n) != nil {
+			continue
 		}
+		if _, err := os.Stat(filepath.Join(dir, n)); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		kept = append(kept, n)
 	}
 	kept = append(kept, name)
 
@@ -69,28 +84,77 @@ func KeepTheNewestExports(dir, name string) error {
 		}
 		kept = kept[1:]
 	}
-	raw, err := json.Marshal(kept)
-	if err != nil {
-		return err
-	}
-	// Plain write on purpose: a list of file names, not secret state.
-	if err := os.WriteFile(ledger, raw, 0o600); err != nil {
+	if err := writeTheListOfExports(ledger, kept); err != nil {
 		return err
 	}
 	return firstErr
 }
 
-// KeepNoMoreExportsThanAreKept removes, of the archives the export route
-// wrote in dir and that are still there, all but the newest ExportsKept. The
-// newest is never removed. A folder with no list, or no more than are kept,
-// is left as it is.
-func KeepNoMoreExportsThanAreKept(dir string) error {
-	removed, err := keepNoMoreExportsThanAreKept(dir)
+// writeTheListOfExports writes the list whole or leaves the one there was: a
+// list cut short would be read as no list, and every copy it named would
+// stay for ever uncounted.
+func writeTheListOfExports(ledger string, names []string) error {
+	raw, err := json.Marshal(names)
+	if err != nil {
+		return err
+	}
+	return atomicfile.Write(ledger, raw, 0o600)
+}
+
+// ListAnExportToCome lists name in dir before its copy is made, so a copy
+// that was put in its place and never recorded, because the device stopped
+// between the two, is found again, counted and in time removed like any
+// other. A name listed whose copy was never made has no file, and counts for
+// nothing.
+func ListAnExportToCome(dir, name string) error {
+	exportLedgerMu.Lock()
+	defer exportLedgerMu.Unlock()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	ledger := filepath.Join(dir, exportLedger)
+	var written []string
+	if raw, err := os.ReadFile(ledger); err == nil {
+		_ = json.Unmarshal(raw, &written)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	listed := written[:0]
+	for _, n := range written {
+		if n != name {
+			listed = append(listed, n)
+		}
+	}
+	return writeTheListOfExports(ledger, append(listed, name))
+}
+
+// readsBackWhole is whether the file at path is an archive whose body is the
+// one its header names: the header decodes, and the digest of the body as it
+// stands is the digest in it. An archive from before headers named one is
+// not known to be whole.
+func readsBackWhole(path string) bool {
+	on := &archiveOnDisk{path: path}
+	arch, err := on.header()
+	if err != nil || arch.Manifest.CiphertextDigestQB64 == "" {
+		return false
+	}
+	digest, err := on.ciphertextDigest()
+	return err == nil && digest == arch.Manifest.CiphertextDigestQB64
+}
+
+// KeepNoMoreExportsThanAreKept brings a folder that holds more archives the
+// export route wrote than are kept to the newest ExportsKept that read back
+// whole, and says which it removed. Only what is older than those is
+// removed, so a folder that has not that many whole ones loses nothing, and
+// one that is damaged and newer than them stays where it is. A folder with
+// no list, or no more than are kept, is left as it is.
+func KeepNoMoreExportsThanAreKept(dir string) (removed []string, err error) {
+	removed, err = keepNoMoreExportsThanAreKept(dir)
 	// What each held is forgotten with it, once the list is let go.
 	for _, name := range removed {
 		ForgetWhatAnExportHolds(dir, name)
 	}
-	return err
+	return removed, err
 }
 
 func keepNoMoreExportsThanAreKept(dir string) (removed []string, err error) {
@@ -121,21 +185,36 @@ func keepNoMoreExportsThanAreKept(dir string) (removed []string, err error) {
 	if len(there) <= ExportsKept {
 		return nil, nil
 	}
-	var firstErr error
-	for len(there) > ExportsKept {
-		if err := os.Remove(filepath.Join(dir, there[0])); err != nil &&
-			!errors.Is(err, os.ErrNotExist) && firstErr == nil {
-			firstErr = err
+	// From the newest back, to the ExportsKept-th that reads back whole.
+	// Everything older than that one goes; with fewer whole ones, nothing.
+	whole, oldestKept := 0, -1
+	for i := len(there) - 1; i >= 0 && whole < ExportsKept; i-- {
+		if readsBackWhole(filepath.Join(dir, there[i])) {
+			whole++
+			oldestKept = i
 		}
-		removed = append(removed, there[0])
-		there = there[1:]
 	}
-	out, err := json.Marshal(there)
-	if err != nil {
-		return removed, err
+	if whole < ExportsKept || oldestKept <= 0 {
+		return nil, nil
 	}
-	// Plain write on purpose: a list of file names, not secret state.
-	if err := os.WriteFile(ledger, out, 0o600); err != nil {
+	var firstErr error
+	for _, n := range there[:oldestKept] {
+		if err := os.Remove(filepath.Join(dir, n)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		removed = append(removed, n)
+	}
+	stay := there[oldestKept:]
+	// One that could not be removed is still listed, to be tried again.
+	for _, n := range there[:oldestKept] {
+		if _, err := os.Stat(filepath.Join(dir, n)); err == nil {
+			stay = append([]string{n}, stay...)
+		}
+	}
+	if err := writeTheListOfExports(ledger, stay); err != nil {
 		return removed, err
 	}
 	return removed, firstErr

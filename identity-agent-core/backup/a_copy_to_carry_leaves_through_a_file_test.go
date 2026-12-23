@@ -564,7 +564,7 @@ func TestTheFolderACopyToCarryIsWrittenInIsNeverCarriedAndIsSweptUp(t *testing.T
 	inUse(live)
 	defer noLongerInUse(live)
 
-	for _, rel := range []string{leavingPrefix + "left/body", "nested/" + leavingPrefix + "x/body", whatIsUnderWayFile} {
+	for _, rel := range []string{leavingPrefix + "left/body", whatIsUnderWayFile} {
 		if skipReason(filepath.FromSlash(rel)) == "" {
 			t.Errorf("%s would be carried in a backup", rel)
 		}

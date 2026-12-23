@@ -26,6 +26,10 @@ import (
 //  3. It is asked at a start and every ADestinationIsAskedAboutEvery after
 //     (Scheduler.StartDaily). A backup owed is sent to every destination that
 //     is turned on, as any run is.
+//  4. Where the owners are not the ones the destinations' archives are
+//     sealed to, every destination that is not failing is owed one now: an
+//     owner brought in since cannot open what is there. What was sent
+//     before can still be opened by the owners it was sealed to.
 //
 // A backup that is owed and does not finish is owed again at the next
 // start. When it is begun again is a_backup_that_did_not_finish_waits.go.
@@ -96,10 +100,31 @@ func (s *Service) ABackupIsDue(now time.Time) bool {
 			return false
 		}
 	}
+	sealedToOthers := s.theChainIsSealedToOtherOwnersThan(cfg)
 	for _, d := range cfg.Destinations {
 		if d.isOwedAnArchive(now) {
 			return true
 		}
+		// Rule 4. Not a destination that is failing, which has its own wait.
+		if sealedToOthers && d.Enabled && d.LastError == "" {
+			return true
+		}
 	}
 	return false
+}
+
+// theChainIsSealedToOtherOwnersThan is whether what the destinations were
+// last sent is sealed to a set of owners that is not the present one: the
+// owners changed while it was made, or since.
+func (s *Service) theChainIsSealedToOtherOwnersThan(cfg Config) bool {
+	sealsTo := cfg.WhoItSealsTo()
+	if sealsTo == "" {
+		return false
+	}
+	ds, err := s.ConfigStore.LoadDeltaState()
+	if err != nil || ds.LastFullAt == "" {
+		// Nothing sent yet: rule 1 has it.
+		return false
+	}
+	return ds.SealedTo != sealsTo
 }

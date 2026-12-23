@@ -50,12 +50,20 @@ const roomKeptForOtherWriting = 64 << 20
 type ErrNoRoomForACopy struct {
 	NeededBytes int64
 	FreeBytes   int64
+	// Removed names the older copies kept on this device that were removed
+	// before room was asked for, where the device held more than are kept.
+	Removed []string
 }
 
 func (e *ErrNoRoomForACopy) Error() string {
-	return fmt.Sprintf("there is not enough room to make this backup: it needs %s free and there is %s. "+
-		"Nothing was written; the newest backups kept are as they were",
+	said := fmt.Sprintf("there is not enough room to make this backup: it needs %s free and there is %s. Nothing was written. ",
 		human(e.NeededBytes), human(e.FreeBytes))
+	if len(e.Removed) == 0 {
+		return said + "Nothing was removed; the backups already kept are as they were"
+	}
+	return said + fmt.Sprintf("This device held more backups than the %d it keeps, so before room was asked for "+
+		"the older ones were removed (%s); the newest %d are as they were",
+		ExportsKept, strings.Join(e.Removed, ", "), ExportsKept)
 }
 
 // freeBytes is the free room on the volume dir is on; a test stands in for

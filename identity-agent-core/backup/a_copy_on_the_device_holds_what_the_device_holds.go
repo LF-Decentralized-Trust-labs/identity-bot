@@ -451,6 +451,12 @@ func (s *Service) writeACopyOnThisDevice(mnemonic, seedB64, passphrase, name str
 	if !s.writesNoBackupAtAll() {
 		marker, _, markerErr = s.WhatACopyMustHold()
 		ForgetWhatAnExportHolds(dir, name)
+		// Listed before it is made, so one that is put in its place and not
+		// recorded, by a device that stopped between the two, is still
+		// counted.
+		if err := ListAnExportToCome(dir, name); err != nil {
+			log.Printf("[backup] the copy to be written could not be listed first: %v", err)
+		}
 	}
 	result, err := s.exportAskedBy(mnemonic, seedB64, passphrase, filepath.Join(dir, name), tiers, ReasonAskedFor, asked)
 	if err != nil {

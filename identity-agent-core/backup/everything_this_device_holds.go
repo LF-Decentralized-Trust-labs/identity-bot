@@ -67,7 +67,9 @@ func skipReason(rel string) string {
 	// The folder a copy to carry is written in on its way out
 	// (a_copy_to_carry_leaves_through_a_file.go): a sealed archive's body,
 	// which would nest one backup inside the next.
-	if strings.HasPrefix(slashed, leavingPrefix) || strings.Contains(slashed, "/"+leavingPrefix) {
+	// Only where it is made, at the top of the data directory: a folder of
+	// that name anywhere else is somebody's data, and is carried.
+	if strings.HasPrefix(slashed, leavingPrefix) {
 		return "a backup on its way to an owner's device, being written right now or left by a run that died"
 	}
 

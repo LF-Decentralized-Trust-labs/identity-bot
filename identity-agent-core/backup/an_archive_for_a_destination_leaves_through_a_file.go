@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"identity-agent-core/atomicfile"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -205,28 +207,52 @@ func whatIsRecordedOfEachSection(first *digestsOfEverySection, picked map[string
 // read: written a piece at a time under a name no archive has, put on the
 // disk, and renamed into place.
 func writeAnArchiveWholeFrom(path string, archive remote.Archive) error {
-	tmp := path + archiveBeingWritten
-	err := func() error {
-		f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-		if err != nil {
-			return err
-		}
-		err = copyAnArchive(f, archive)
-		if err == nil {
-			err = f.Sync()
-		}
-		if cerr := f.Close(); err == nil {
-			err = cerr
-		}
+	// A name of its own, so two writers of one archive's name never share a
+	// file. It ends archiveBeingWritten, which no listing answers.
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*"+archiveBeingWritten)
+	if err != nil {
 		return err
-	}()
+	}
+	tmp := f.Name()
+	err = copyAnArchive(f, archive)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
 	if err == nil {
 		err = os.Rename(tmp, path)
 	}
 	if err != nil {
 		os.Remove(tmp)
+		return err
 	}
-	return err
+	// The name is on the disk too before the destination is recorded as
+	// holding the archive.
+	return atomicfile.SyncDir(filepath.Dir(path))
+}
+
+// anArchiveLeftBeingWrittenIsStaleAfter is how long a file under a name that
+// ends archiveBeingWritten may go unwritten before it is what a run that
+// never ended left. One being written is written to all the time.
+const anArchiveLeftBeingWrittenIsStaleAfter = time.Hour
+
+// removeWhatWasLeftBeingWritten removes from a folder archives are written
+// to what a run that never ended left under such a name.
+func removeWhatWasLeftBeingWritten(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), archiveBeingWritten) {
+			continue
+		}
+		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > anArchiveLeftBeingWrittenIsStaleAfter {
+			os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
 }
 
 // copyAnArchive writes an archive to w a piece at a time, and refuses one
@@ -255,6 +281,7 @@ func (s *Service) pushLocalDestination(d Destination, result *ExportResult) erro
 	if err := os.MkdirAll(d.LocalPath, 0o755); err != nil {
 		return fmt.Errorf("create %s: %w", d.LocalPath, err)
 	}
+	removeWhatWasLeftBeingWritten(d.LocalPath)
 	name := fmt.Sprintf("backup-%s-%s.iab", result.SnapshotType,
 		time.Now().UTC().Format("20060102-150405"))
 	full := filepath.Join(d.LocalPath, name)

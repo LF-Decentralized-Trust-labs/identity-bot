@@ -196,6 +196,10 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 	return s.exportAskedBy(mnemonic, seedB64, passphrase, destPath, tiers, reason, NobodyAsked)
 }
 
+// aRunToTheDestinations is held by the one run to the destinations there is
+// at a time, whatever began it: the clock, a change, or a person.
+var aRunToTheDestinations sync.Mutex
+
 func (s *Service) exportAskedBy(mnemonic, seedB64, passphrase, destPath string, tiers []string, reason string, asked WhoAsked) (result *ExportResult, err error) {
 	FoundingGate.RLock()
 	defer FoundingGate.RUnlock()
@@ -223,6 +227,12 @@ func (s *Service) exportAskedBy(mnemonic, seedB64, passphrase, destPath string, 
 	// so neither is a backup run: what status says about this machine's
 	// backups is left as the scheduled runs made it, success or failure.
 	standalone := reason == ReasonAskedFor || reason == ReasonToCarry
+	if !standalone {
+		// One run to the destinations at a time: two would read and move one
+		// chain, and each would be recorded as the archive that follows.
+		aRunToTheDestinations.Lock()
+		defer aRunToTheDestinations.Unlock()
+	}
 	recordFailure := s.recordFailure
 	if standalone {
 		recordFailure = func([]string, error, time.Duration) {}
@@ -397,14 +407,22 @@ func (s *Service) exportAskedBy(mnemonic, seedB64, passphrase, destPath string, 
 		// asked for: a device that holds more, from when more were kept,
 		// would be refused for the room they take, and it is the making of
 		// a new one that removes them.
-		if terr := KeepNoMoreExportsThanAreKept(filepath.Join(s.DataDir, "exports")); terr != nil {
+		removed, terr := KeepNoMoreExportsThanAreKept(filepath.Join(s.DataDir, "exports"))
+		if terr != nil {
 			log.Printf("[backup] could not remove older exported archives: %v", terr)
+		}
+		if len(removed) > 0 {
+			log.Printf("[backup] this device held more copies than the %d it keeps; removed the older: %v", ExportsKept, removed)
 		}
 		rerr := s.thereIsRoomForACopy(files)
 		if snapshotType == SnapshotDelta {
 			rerr = s.thereIsRoomToReadWhatChanged()
 		}
 		if rerr != nil {
+			var said *ErrNoRoomForACopy
+			if errors.As(rerr, &said) {
+				said.Removed = removed
+			}
 			return noRoom(rerr)
 		}
 	}

@@ -29,6 +29,7 @@ const (
 
 	// CodeNoRoomForACopy is a copy not made because the volume the Identity
 	// Agent keeps its data on has not the room for it. Nothing was written.
+	// Its error says what was removed first, where anything was.
 	CodeNoRoomForACopy = "no_room_for_a_copy"
 	// CodeABackupDidNotFinish is a backup not begun again yet, because the
 	// last one of its kind did not finish.

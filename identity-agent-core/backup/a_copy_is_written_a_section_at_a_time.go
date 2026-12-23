@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"identity-agent-core/atomicfile"
 	"io"
 	"os"
+	"path/filepath"
 
 	"identity-agent-core/iacrypto"
 )
@@ -330,7 +332,9 @@ func placeTheArchive(result *ExportResult, dest string) error {
 		return err
 	}
 	result.onDisk = ""
-	return nil
+	// The name is on the disk too before anything records that the archive
+	// is there: a record that outlived the name would speak of no file.
+	return atomicfile.SyncDir(filepath.Dir(dest))
 }
 
 // encodeArchiveHead is the framing and header EncodeArchive writes before
