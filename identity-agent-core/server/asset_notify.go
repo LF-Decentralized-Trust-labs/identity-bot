@@ -162,20 +162,9 @@ func (s *CoreServer) identifyAssetFromSignature(r *http.Request) (*asset.Asset, 
 	// Find the asset by the identifier it claims, then check the signature
 	// against the key recorded when it enrolled. The claim is only a lookup —
 	// nothing is trusted until the signature matches.
-	var found *asset.Asset
-	assets, err := s.assetHandler.Store.ListAssets()
+	found, err := s.theMachineNamed(claimedAID)
 	if err != nil {
-		return nil, fmt.Errorf("the machines this agent holds cannot be read: %w", err)
-	}
-	for _, a := range assets {
-		if a.PairwiseAID == claimedAID {
-			candidate := a
-			found = &candidate
-			break
-		}
-	}
-	if found == nil {
-		return nil, fmt.Errorf("no machine of this agent's is %s", claimedAID)
+		return nil, err
 	}
 	if found.PublicKey == "" {
 		// An asset the agent minted itself, whose key lives in the owner's
@@ -194,6 +183,7 @@ func (s *CoreServer) identifyAssetFromSignature(r *http.Request) (*asset.Asset, 
 	// signature is not checked until after the body has been read. An unbounded
 	// read there lets anyone who knows one make this agent hold as much memory
 	// as they care to send, on a route that then refuses them.
+	waits := hasABody(r)
 	body, err := readSignedBody(r)
 	if err != nil {
 		return nil, err
@@ -208,7 +198,33 @@ func (s *CoreServer) identifyAssetFromSignature(r *http.Request) (*asset.Asset, 
 		return nil, fmt.Errorf("signature does not match the key %s enrolled with", claimedAID)
 	}
 
+	// Read again once the body is here: it may have been removed meanwhile.
+	if waits {
+		now, err := s.theMachineNamed(claimedAID)
+		if err != nil {
+			return nil, endedMeanwhile(err)
+		}
+		if now.PublicKey != found.PublicKey {
+			return nil, endedMeanwhile(fmt.Errorf("%s enrolled again with another key", claimedAID))
+		}
+		found = now
+	}
+
 	return found, nil
+}
+
+// theMachineNamed is the machine this agent holds under aid.
+func (s *CoreServer) theMachineNamed(aid string) (*asset.Asset, error) {
+	assets, err := s.assetHandler.Store.ListAssets()
+	if err != nil {
+		return nil, fmt.Errorf("the machines this agent holds cannot be read: %w", err)
+	}
+	for _, a := range assets {
+		if a.PairwiseAID == aid {
+			return &a, nil
+		}
+	}
+	return nil, fmt.Errorf("no machine of this agent's is %s", aid)
 }
 
 // handleAssetNotify delivers a message on an enrolled machine's behalf.

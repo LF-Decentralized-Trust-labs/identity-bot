@@ -166,6 +166,9 @@ func (a *AgentSession) Serve(handler http.Handler) error {
 	go ln.acceptLoop()
 	marked := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Set(ViaRelayHeader, "relay")
+		if r.ContentLength != 0 {
+			r.Body = &bodyInTime{ReadCloser: r.Body, conn: http.NewResponseController(w)}
+		}
 		handler.ServeHTTP(w, r)
 	})
 	srv := &http.Server{

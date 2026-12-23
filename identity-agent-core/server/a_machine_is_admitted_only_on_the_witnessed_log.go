@@ -275,6 +275,8 @@ func (s *CoreServer) takeUpTheInteractions(aid string, beyond []map[string]inter
 // by a copy of this data running elsewhere or before this version. A machine
 // whose grant waits for the device that holds the key is not.
 func (s *CoreServer) recordWhatTheKeptLogRevokes(aid string) error {
+	// Whatever it removes, its streams end with it.
+	defer s.EventHub.AskAgain()
 	events, err := s.DataStore.GetEvents(aid)
 	if err != nil {
 		return fmt.Errorf("the key log kept here could not be read: %w", err)
@@ -349,6 +351,8 @@ func (s *CoreServer) recordRevoked(aid, said string) (*store.CredentialRecord, e
 // and through recordWhatAnEventRevokes, which says who verified it.
 func (s *CoreServer) recordWhatTheSealsRevoke(aid string, anchors []json.RawMessage) error {
 	for _, said := range laterEventsAnchored(anchors) {
+		// Whatever it removes, its streams end with it.
+		defer s.EventHub.AskAgain()
 		cred, err := s.recordRevoked(aid, said)
 		if err != nil {
 			return err

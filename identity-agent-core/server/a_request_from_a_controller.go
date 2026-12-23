@@ -233,6 +233,15 @@ func (s *CoreServer) theControllerBehindIf(
 			"this request was signed outside the %s window", signedRequestWindow)
 	}
 
+	// Who owned this identity is read before any of the body is. Where the
+	// digest is not declared the body is read before the signature is checked,
+	// so it is read here, whether or not the machine is on the list.
+	waits, declares := hasABody(r), len(r.Header.Values(headerBodyDigest)) > 0
+	var letIn aMachineLetIn
+	if waits && !declares {
+		letIn.owners, _ = s.whoOwnsThisIdentity()
+	}
+
 	// The grant decides whether this machine is anybody, and is looked up
 	// first only because its key is what the signature is checked against.
 	//
@@ -253,6 +262,8 @@ func (s *CoreServer) theControllerBehindIf(
 		// why_a_machine_was_not_admitted.go — nothing there can admit anybody.
 		return none, unmeasured, s.whyThisMachineWasNotAdmitted(r, aid, sig, stamp, now)
 	}
+
+	letIn.grant = grant
 
 	// Built the same way, and refused for the same reasons, as for a machine
 	// not on the list (thisRequestWasSignedBy). A request signed for another
@@ -292,6 +303,10 @@ func (s *CoreServer) theControllerBehindIf(
 	// one by presenting it first.
 	if rememberSignature(sig, now) {
 		return none, unmeasured, fmt.Errorf("this signed request has already been used")
+	}
+
+	if waits && declares {
+		letIn.owners, _ = s.whoOwnsThisIdentity()
 	}
 
 	// Proved to be this machine, so now held to the key log as the identity's
@@ -336,6 +351,17 @@ func (s *CoreServer) theControllerBehindIf(
 	// signed.
 	if err := theBodyAMachineSigned(r); err != nil {
 		return none, unmeasured, err
+	}
+	if waits {
+		if err := s.theMachineStillStands(letIn); err != nil {
+			return none, unmeasured, endedMeanwhile(err)
+		}
+		// How sure we are of the person ends too.
+		if beforeTheBody != nil {
+			if err := beforeTheBody(grant, asserted); err != nil {
+				return none, unmeasured, err
+			}
+		}
 	}
 	return grant, asserted, nil
 }

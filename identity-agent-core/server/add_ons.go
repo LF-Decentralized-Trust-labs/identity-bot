@@ -127,7 +127,9 @@ type Addon struct {
 	// "METHOD /chi/pattern" with the reason, as the core's own are: routes
 	// open to anyone, routes open to a caller holding scopes, and path
 	// prefixes open to a caller holding scopes. A route the add-on does not
-	// list is the owner's.
+	// list is the owner's. A handler open to a caller holding scopes must stop
+	// where reading the body fails: that is how it learns that the caller's
+	// token ended while the body arrived.
 	PublicRoutes   map[string]string
 	ScopedRoutes   map[string]string
 	ScopedPrefixes []string

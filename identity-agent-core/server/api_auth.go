@@ -440,7 +440,7 @@ func (s *CoreServer) authorize(routes chi.Routes) func(http.Handler) http.Handle
 				if s.appActsAsTheApp(w, r, pattern, params, next) {
 					return
 				}
-				how, proofErr := s.theProofOfTheOwner(r)
+				how, owner, proofErr := s.theProofOfTheOwner(r)
 				if refuseTheBody(w, proofErr) {
 					return
 				}
@@ -450,7 +450,7 @@ func (s *CoreServer) authorize(routes chi.Routes) func(http.Handler) http.Handle
 					// signature is spent here, so the handler would find a
 					// remote caller with no scopes and refuse the person who
 					// grants them. So the gate says who it admitted.
-					r = r.WithContext(context.WithValue(r.Context(), theGateAdmittedTheOwnerKey{}, how))
+					r = admittedAsTheOwners(r, how, owner)
 					if how == ownerAtThisComputer {
 						next.ServeHTTP(w, r)
 						return
@@ -459,7 +459,7 @@ func (s *CoreServer) authorize(routes chi.Routes) func(http.Handler) http.Handle
 					return
 				}
 				if cc := s.resolveCaller(r); len(cc.Scopes) > 0 {
-					next.ServeHTTP(w, withResolvedCaller(r, cc))
+					next.ServeHTTP(w, withResolvedCaller(s.whileItsTokenStands(r, cc), cc))
 					return
 				}
 				// A controller acts for the owner, so it reaches these for the
@@ -478,7 +478,7 @@ func (s *CoreServer) authorize(routes chi.Routes) func(http.Handler) http.Handle
 				if s.appActsAsTheApp(w, r, pattern, params, next) {
 					return
 				}
-				how, proofErr := s.theProofOfTheOwner(r)
+				how, owner, proofErr := s.theProofOfTheOwner(r)
 				if refuseTheBody(w, proofErr) {
 					return
 				}
@@ -486,7 +486,7 @@ func (s *CoreServer) authorize(routes chi.Routes) func(http.Handler) http.Handle
 					// Said, as on the scoped routes, so a handler that names
 					// its caller names the owner the gate admitted: an owner
 					// signature is spent here and cannot be checked again.
-					next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), theGateAdmittedTheOwnerKey{}, how)))
+					next.ServeHTTP(w, admittedAsTheOwners(r, how, owner))
 					return
 				}
 				if served := s.controllerActsForTheOwner(w, r, pattern, next); served {
@@ -636,7 +636,7 @@ const (
 // howThisIsTheOwner is isOwner, saying which proof held, or "" when none did.
 // Asked once per request: an owner signature is spent when it verifies.
 func (s *CoreServer) howThisIsTheOwner(r *http.Request) string {
-	how, _ := s.theProofOfTheOwner(r)
+	how, _, _ := s.theProofOfTheOwner(r)
 	return how
 }
 
@@ -646,29 +646,32 @@ func (s *CoreServer) howThisIsTheOwner(r *http.Request) string {
 // something else, so they are carried out rather than thrown away. The error is
 // only ever a requestTooLarge or a bodyDoesNotMatchItsDigest, and only with
 // how == "".
-func (s *CoreServer) theProofOfTheOwner(r *http.Request) (string, error) {
+//
+// The owner is said where the proof was their signature, with the key that made
+// it, and is nil otherwise.
+func (s *CoreServer) theProofOfTheOwner(r *http.Request) (string, *OwnerAuthority, error) {
 	if s.theGateRanThisOnTheOwnersConsent(r) {
-		return ownerConsented, nil
+		return ownerConsented, nil, nil
 	}
 	if s.isLocalOwnerRequest(r) {
-		return ownerAtThisComputer, nil
+		return ownerAtThisComputer, nil, nil
 	}
 	if s.isSealedOwnerRequest(r) {
-		return ownerSealed, nil
+		return ownerSealed, nil, nil
 	}
-	err := s.verifyOwnerSignature(r)
+	owner, err := s.theOwnerWhoSigned(r)
 	if err == nil {
-		return ownerSigned, nil
+		return ownerSigned, owner, nil
 	}
 	var tooLarge requestTooLarge
 	if errors.As(err, &tooLarge) {
-		return "", tooLarge
+		return "", nil, tooLarge
 	}
 	var mismatched bodyDoesNotMatchItsDigest
 	if errors.As(err, &mismatched) {
-		return "", mismatched
+		return "", nil, mismatched
 	}
-	return "", nil
+	return "", nil, nil
 }
 
 // refuseTheBody answers 413 when err is the size refusal and 400 when it is a
@@ -692,6 +695,19 @@ func refuseTheBody(w http.ResponseWriter, err error) bool {
 // theGateAdmittedTheOwnerKey marks a request the gate admitted on a route open
 // to scoped callers because it is the owner's, and says how it was proved.
 type theGateAdmittedTheOwnerKey struct{}
+
+// theOwnerWhoSignedKey keeps, beside it, the owner whose signature it was.
+type theOwnerWhoSignedKey struct{}
+
+// admittedAsTheOwners is r as the gate hands it on once it is the owner's: how
+// that was proved, and which owner signed where one did.
+func admittedAsTheOwners(r *http.Request, how string, owner *OwnerAuthority) *http.Request {
+	ctx := context.WithValue(r.Context(), theGateAdmittedTheOwnerKey{}, how)
+	if owner != nil {
+		ctx = context.WithValue(ctx, theOwnerWhoSignedKey{}, *owner)
+	}
+	return r.WithContext(ctx)
+}
 
 // theGateAdmittedTheOwner reports whether the gate admitted r as the owner's.
 // For a handler on a route any scoped caller reaches that must still serve

@@ -226,6 +226,13 @@ Three properties make this sound:
   - *Without the header* (older clients) the agent reads the body to digest it, as
     before, but only up to the default bound (`maxSignedBodyBytes`, 12 MiB); the
     larger per-route bounds apply only to a request that sends the header.
+  - *Amended 2026-12-23:* **once the body has arrived, whatever let the request in
+    is asked about again**, for every caller this Identity Agent proves in this way
+    or by an enrolled machine's or an AI agent's signature: a request is
+    judged as it stands when it is whole. A request whose authorisation, owner or owner's key
+    ended meanwhile is refused, and its handler does not run. A bearer token is
+    asked about while the handler reads the body: where it has ended, the body
+    cannot be read to its end, and the handler must act on nothing in it.
   - **The header becomes required in a later version**, and the no-header path is
     then removed. Every client sends it now (`SignOwnerRequest` callers, the
     recovery client, and `OwnerSignature`, `OwnerSigningClient`,

@@ -400,30 +400,37 @@ func SignOwnerRequest(target, method, path, timestamp string, body, seed []byte)
 // verifyOwnerSignature returns nil when the request carries a valid, unexpired,
 // unreplayed signature from the owner authority.
 func (s *CoreServer) verifyOwnerSignature(r *http.Request) error {
+	_, err := s.theOwnerWhoSigned(r)
+	return err
+}
+
+// theOwnerWhoSigned is verifyOwnerSignature, saying which owner signed and with
+// which key.
+func (s *CoreServer) theOwnerWhoSigned(r *http.Request) (*OwnerAuthority, error) {
 	sig := r.Header.Get(headerOwnerSig)
 	if sig == "" {
-		return fmt.Errorf("no owner signature")
+		return nil, fmt.Errorf("no owner signature")
 	}
 	stamp := r.Header.Get(headerOwnerTimestamp)
 	if stamp == "" {
-		return fmt.Errorf("a signed request must carry %s", headerOwnerTimestamp)
+		return nil, fmt.Errorf("a signed request must carry %s", headerOwnerTimestamp)
 	}
 	signedAt, err := time.Parse(time.RFC3339, stamp)
 	if err != nil {
-		return fmt.Errorf("%s must be RFC3339", headerOwnerTimestamp)
+		return nil, fmt.Errorf("%s must be RFC3339", headerOwnerTimestamp)
 	}
 	now := time.Now().UTC()
 	if diff := now.Sub(signedAt); diff > signedRequestWindow || diff < -signedRequestWindow {
-		return fmt.Errorf("signed request is outside the %s window", signedRequestWindow)
+		return nil, fmt.Errorf("signed request is outside the %s window", signedRequestWindow)
 	}
 
 	authority, err := s.ownerAuthorityFor(strings.TrimSpace(r.Header.Get(headerOwnerAID)))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	pub, err := login.DecodeVerkey(authority.PublicKey)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	// The digest the signature covers. With X-IA-Body-Digest it is the one the
@@ -431,39 +438,40 @@ func (s *CoreServer) verifyOwnerSignature(r *http.Request) error {
 	// verified, so a caller without the key makes the agent read nothing.
 	// Without it (an older client) the body is read to digest it, bounded by
 	// maxSignedBodyBytes only; the header becomes required in a later version.
+	waits := hasABody(r)
 	digest, declared, err := theDigestTheRequestDeclares(r)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !declared {
 		body, err := readSignedBody(r)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		digest = iacrypto.Blake3QB64Must(body)
 	}
 
 	target, err := s.theIdentityAgentAnOwnerNames(r)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	message := canonicalOwnerRequestOver(target, r.Method, r.URL.Path, stamp, digest)
 	ok, err := login.VerifyString(message, sig, pub)
 	if err != nil {
-		return fmt.Errorf("signature: %w", err)
+		return nil, fmt.Errorf("signature: %w", err)
 	}
 	if !ok {
-		return fmt.Errorf("signature does not match the owner key")
+		return nil, fmt.Errorf("signature does not match the owner key")
 	}
 	// An owner at stage two signs with both keys; checked before the signature
 	// is spent, so a request missing the second does not burn the first.
 	pqKey, pqAt, err := s.ownerPostQuantumKey(authority)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if pqKey != "" {
 		if err := thePostQuantumSignatureOfAnOwnerRequest(r, pqKey, pqAt, message); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
@@ -477,17 +485,22 @@ func (s *CoreServer) verifyOwnerSignature(r *http.Request) error {
 	// signature verifies so a bad signature cannot burn a good one by presenting
 	// it first.
 	if rememberSignature(sig, now) {
-		return fmt.Errorf("this signed request has already been used")
+		return nil, fmt.Errorf("this signed request has already been used")
 	}
 
 	// Signed by the owner, so the body may now be read -- up to the route's
 	// bound -- and must be the one that was signed.
 	if declared {
 		if err := readTheBodyAgainst(r, digest); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	if waits {
+		if err := s.theOwnerStillStands(authority); err != nil {
+			return nil, endedMeanwhile(err)
+		}
+	}
+	return authority, nil
 }
 
 // ownerKeyThatMovesForward is the one place the forward-only rule lives: the key

@@ -574,6 +574,7 @@ func (s *CoreServer) revokeController(aid string) error {
 	if err := s.controllers().Revoke(aid); err != nil {
 		return err
 	}
+	s.EventHub.AskAgain()
 	if had && g.CredentialSAID != "" {
 		s.withdrawOrSay(g.CredentialSAID)
 		s.forgetTheRemovalOnceMarked(g.CredentialSAID)
