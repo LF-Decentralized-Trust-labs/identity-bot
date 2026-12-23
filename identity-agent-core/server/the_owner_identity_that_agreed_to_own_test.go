@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	keri "github.com/grapeid/keri-go"
@@ -242,8 +243,8 @@ func TestAPhoneAnswersOnlyAnOrganisationItsOwnerAgreedToOwn(t *testing.T) {
 		{"a founding owner", o.owner, o.a.OwnerAID, []string{founders}},
 		{"a founding owner, after a rotation", o.owner, o.a.OwnerAID, []string{"", "", founders}},
 		{"an owner brought in", pat, patAID, []string{pats}},
-		{"an owner brought in, after a rotation", pat, patAID, []string{"", "", pats}},
 		{"an owner brought in, with no key of theirs", pat, patAID, []string{"", ""}},
+		{"an owner brought in, after a rotation", pat, patAID, []string{"", "", pats}},
 	} {
 		org := anotherOrganisationNaming(t, tc.owner, tc.keys...)
 		sent := 0
@@ -285,14 +286,22 @@ func TestAPhoneAnswersOnlyAnOrganisationItsOwnerAgreedToOwn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if err := tc.phone.DataStore.SaveContactKEL(store.ContactKELRecord{AID: org.aid, KelVerified: true, KEL: org.records,
+			CurrentPublicKey: iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(org.seed).Public().(ed25519.PublicKey))}); err != nil {
+			t.Fatal(err)
+		}
+		if status, _, body := aPhoneAsksToReplace(t, tc.phone, org.aid, srv.URL, "code"); status != http.StatusForbidden || sent != 0 {
+			t.Errorf("%s: a new machine asked for: %d %s, %d sent", tc.name, status, body, sent)
+		}
 		if owner, err := tc.phone.theOwnerIdentityThatAgreed(org.aid, org.records, kel); owner != "" || !errors.Is(err, errNeverAgreedToOwn) {
 			t.Errorf("%s: %q, %v", tc.name, owner, err)
 		}
 	}
 }
 
-// Where two people share a device, a log may name an owner identity of each:
-// the device answers as the one that agreed, whichever it made first.
+// Where a log names more than one owner identity a device holds, the device
+// answers as the one that agreed, whichever it made first, and never as one it
+// has given up.
 func TestADeviceAnswersAsTheOneOfItsOwnersThatAgreed(t *testing.T) {
 	device := adoptingOwner(t)
 	var made []string
@@ -312,6 +321,12 @@ func TestADeviceAnswersAsTheOneOfItsOwnersThatAgreed(t *testing.T) {
 	itAgreedToOwn(t, device, made[1], "EORG")
 	if got, err := device.theOwnerIdentityThatAgreed("EORG", nil, kel); err != nil || got != made[1] {
 		t.Fatalf("with the second agreed: %q, %v", got, err)
+	}
+	if err := device.DataStore.GiveUpMachineOwnerIdentity(made[0], "EORG"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := device.theOwnerIdentityThatAgreed("EORG", nil, []map[string]interface{}{{"t": "icp", "a": seals[:1]}}); err != nil || got != "" {
+		t.Fatalf("one given up answers: %q, %v", got, err)
 	}
 }
 
@@ -384,5 +399,86 @@ func TestAFoundingOwnersSignatureShowsTheyAgreed(t *testing.T) {
 	}
 	if got, err := o.owner.theOwnerIdentityThatAgreed(o.a.MachineAID, records, kel); err != nil || got != o.a.OwnerAID {
 		t.Fatalf("answers as %q, %v", got, err)
+	}
+}
+
+// A device restored from a copy made before the founding was finished has no
+// record of the anchor. It reads it from the witnesses of the owner's own key
+// log, and until they can be read it answers as nobody.
+func TestAnOwnerRestoredFromAnEarlyCopyAnswersAsThemselves(t *testing.T) {
+	theCopyIsComparedAfter(t, time.Hour)
+	rl := aPhonesWorld(t)
+	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+	w := aBootstrapWitness(t)
+	machine := aFoundingMachine(t)
+	phone := aStartedDevice(t, rl)
+	if w := handsOver(t, phone); w.Code != http.StatusCreated {
+		t.Fatal(w.Body)
+	}
+	foundsWithTheWordsKey(t, phone)
+	acceptsThatBox(phone)
+	phone.measurementPolicy = nil
+
+	// The machine cannot be reached at first, and the copy is made then.
+	answers, reached := machine.srv.Config.Handler, false
+	machine.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !reached {
+			http.Error(w, "not reached", http.StatusServiceUnavailable)
+			return
+		}
+		answers.ServeHTTP(w, r)
+	})
+	var a store.FoundingAttempt
+	ask := func(path, body string) {
+		rec := httptest.NewRecorder()
+		phone.buildRouter().ServeHTTP(rec, local(http.MethodPost, path, body))
+		_ = json.Unmarshal(rec.Body.Bytes(), &a)
+	}
+	ask("/api/pairing/adopt", string(mustJSON(t, map[string]interface{}{
+		"box_url": machine.srv.URL, "adoption_code": machine.offeredFromItsScreen(t), "kind": "organisation"})))
+	early, _ := theCopyKeptOnTheDevice(t, phone, "early.iab")
+	reached = true
+	ask("/api/pairing/attempts/"+a.ID+"/resume", "")
+	if a.State != store.AttemptFounded {
+		t.Fatalf("the founding was not finished: %+v", a)
+	}
+	afterAPass(t, "the witness holds the owner's anchor", func() bool {
+		events, err := phone.DataStore.GetEvents(a.OwnerAID)
+		if err != nil || len(events) != 2 {
+			return false
+		}
+		held, err := phone.readTheWitnessedLog(a.OwnerAID, ownLogForVerification(events[:1]), 1, 1)
+		return err == nil && len(held.beyond) == 1
+	})
+	phone.Stop()
+
+	restored := aStartedDevice(t, rl)
+	asksWhatAFrontEndAsksBeforeTheHandoff(t, restored)
+	if rec := restoreThrough(t, restored, early, sealTestMnemonic); rec.Code != http.StatusOK {
+		t.Fatalf("the restore: %d %s", rec.Code, rec.Body)
+	}
+	if id, known, err := restored.DataStore.MachineOwnerIdentity(a.OwnerAID); err != nil || !known || id.AnchoredM != "" {
+		t.Fatalf("the copy is not from before the anchor: %+v %v %v", id, known, err)
+	}
+	records := recordsOf(machine.kelToPresent(a.MachineAID))
+	_, kel, _, err := theLogOf(records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := restored.theOwnerIdentityThatAgreed(a.MachineAID, records, kel); err != nil || got != a.OwnerAID {
+		t.Fatalf("the restored device answers as %q, %v", got, err)
+	}
+	// The anchor is of that organisation and no other.
+	other := anotherOrganisationNaming(t, a.OwnerAID, "")
+	_, otherKEL, _, err := theLogOf(other.records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := restored.theOwnerIdentityThatAgreed(other.aid, other.records, otherKEL); got != "" || !errors.Is(err, errNeverAgreedToOwn) {
+		t.Fatalf("another organisation is answered as %q, %v", got, err)
+	}
+	w.down.Store(true)
+	if got, err := restored.theOwnerIdentityThatAgreed(a.MachineAID, records, kel); got != "" || err == nil || errors.Is(err, errNeverAgreedToOwn) {
+		t.Fatalf("with no witness reached: %q, %v", got, err)
 	}
 }
