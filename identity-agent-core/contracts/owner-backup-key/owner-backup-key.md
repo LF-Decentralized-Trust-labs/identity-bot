@@ -31,10 +31,11 @@ Agent signs it with its key in force and it ends ten minutes after it is made.
 - The Ask is signed with the first key of that event.
 - The event names, as an owner, an owner identity this device minted, has not
   given up, and knows no duplicity of.
-- That owner agreed to own it: the owner identity's own log anchors it, or, for
-  an owner brought in, a rotation in its log that names them lists for them a
-  key this device made for that owner identity, and carries a signature by that
-  key. The device compares the key with those it makes itself.
+- That owner agreed to own it: the owner identity's own log anchors it, as the
+  device records it or as that log's witnesses hold it, or a rotation in the
+  organisation's log that names them lists for them a key this device made for
+  that owner identity, and carries a signature by that key. The device compares
+  the key with those it makes itself.
 
 Otherwise it sends nothing.
 

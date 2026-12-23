@@ -1714,9 +1714,9 @@ serves a log that ends at the same establishment event. Where the two differ it 
 
 It also needs proof that this owner agreed to own that organisation, by the rule an ownership invite
 follows (`theOwnerIdentityThatAgreed`, ADR-030 Amendment 5). A founding owner's own log anchors the
-organisation. Anybody brought in signed the rotation that names them, with the owner key it lists,
-and the organisation's log carries that signature; it counts only by a key the device makes itself
-for that owner identity. With neither, or where the owner identity's own log is duplicitous or it was
+organisation. Anybody brought in, and any owner who took part in a later change, signed a rotation
+that names them, with the owner key it lists, and the organisation's log carries that signature; it
+counts only by a key the device makes itself for that owner identity. With neither, or where the owner identity's own log is duplicitous or it was
 given up, nothing is sent. So each side has proved it: the owner to the organisation by the key its log
 lists, and the organisation to the owner by the owner's own earlier signature.
 
@@ -1784,8 +1784,8 @@ are the rule of decision 7. The vectors are checked by a program written without
 | One signature gives a key, where a ceremony takes two and a rotation. Whoever holds an owner's key in force can replace that owner's backup key, and read what is sealed after. | Accepted by design | No: they could already sign that owner's part of a rotation, and only that owner's entry changes. | None. | none needed |
 | The machine cannot tell whether an owner can open what is sealed to the key they gave, and nobody is told where a key that replaced theirs is not one their device makes. That owner then cannot open what is sealed after, and nobody can where theirs was the only owner's key in use. | Not built yet | Partly: giving a key again puts it right, once somebody knows it has to be done. | `GET /api/owners/` gives the public key recorded for each owner, and the owner's device compares it with the one it makes and says to scan a code again where they differ. It is the next change after this one. | tracked |
 | The receipt is worth what the secrecy of the machine's key is. Whoever can make that key, a former owner who can open an older archive among them (ADR-087 Amendment 6, "Limits"), can answer a code of their own with a receipt, and the organisation's machine records nothing. | Not built yet | Partly: they gain no key and no access, but the owner believes they can open the backups and cannot. | A new seed for the machine, whose key the owners' rotation names. The comparison above shows it too. | tracked |
-| An owner whose device recorded no anchor when they founded the organisation, and who has signed no rotation of it since, is refused. | Accepted by design | No: every founding that lists an owner's key, which giving a key needs, records the anchor first. | None: the first rotation they sign ends it. | none needed |
-| Where a single key with no owner written down is not the owner's the machine was sealed to, the owner whose key it is is refused until that owner has given theirs. | Accepted by design | No: it stays in use meanwhile, and they scan a code again after. | None: a public key does not say whose it is. | none needed |
+| An owner whose device was restored from a copy made before their founding was finished is refused while the witnesses of their own key log cannot be read, and for good where that log names none. | Accepted by design | No: a device makes a new copy once the founding is finished, and one restored from any copy made since is not affected. | None: with no witness, nothing the device can read shows that they agreed. | none needed |
+| Where a single key with no owner written down is not the owner's the machine was sealed to, the owner whose key it is is refused until another owner has given theirs. | Accepted by design | No: it stays in use meanwhile, and they scan a code again after. | None: a public key does not say whose it is. | none needed |
 | A former owner's key stays in use until one owner who stays has given theirs. | Accepted by design | No: the owners are told. | None: the machine would otherwise write no backup. | none needed |
 | A key whose owner is not known may be a former owner's, and nobody is told so. | Accepted by design | No: it goes once every owner has given a key, and those who have not are listed. | None: the machine cannot tell whose it is, so it cannot say. | none needed |
 | Archives and copies made before a former owner's key went still open for them. | Accepted by design | No: everything made after does not. | None: a file that has left cannot be recalled. | none needed |
