@@ -47,6 +47,7 @@ func (b *webdavBackend) Push(ctx context.Context, objectKey string, archive Arch
 	}
 	// Its length is said, so it is sent as one body of that length.
 	req.ContentLength = archive.Size()
+	req.GetBody = archive.Open
 	req.Header.Set("Content-Type", "application/octet-stream")
 	if b.username != "" {
 		req.SetBasicAuth(b.username, b.password)

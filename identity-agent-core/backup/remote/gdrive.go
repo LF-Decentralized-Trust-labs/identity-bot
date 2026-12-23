@@ -290,6 +290,7 @@ func (b *googleDriveBackend) Push(ctx context.Context, objectKey string, archive
 			return nil, err
 		}
 		req.ContentLength = archive.Size()
+		req.GetBody = archive.Open
 		req.Header.Set("Content-Type", "application/octet-stream")
 		return req, nil
 	})

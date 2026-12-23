@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // leftOfACopyToCarry lists the working folders a copy to carry is written
@@ -595,5 +596,47 @@ func TestTheFolderACopyToCarryIsWrittenInIsNeverCarriedAndIsSweptUp(t *testing.T
 	}
 	if _, err := os.Stat(live); err != nil {
 		t.Fatal("the sweep at a start took a working folder still in use")
+	}
+}
+
+// A copy to carry and the copy kept on this device are made one at a time:
+// while one is being written the other waits, and is made when it is done.
+func TestACopyToCarryWaitsWhileTheCopyKeptHereIsWritten(t *testing.T) {
+	svc, _ := anOwnedService(t)
+	aLargeDataDirectory(t, svc.DataDir, 1<<20)
+
+	// The copy kept here is being written.
+	copyOnThisDevice.Lock()
+	done := make(chan error, 1)
+	go func() {
+		c, err := svc.ExportForTheOwnersDevice(NobodyAsked)
+		if err == nil {
+			c.Close()
+		}
+		done <- err
+	}()
+	// It is not begun: nothing says one is under way. Without the wait it
+	// is recorded as begun within a few milliseconds.
+	began := time.Now()
+	for time.Since(began) < 2*time.Second {
+		if _, err := os.Stat(filepath.Join(svc.DataDir, "backup_under_way.json")); err == nil {
+			copyOnThisDevice.Unlock()
+			t.Fatalf("a copy to carry was begun %s into the writing of the copy kept here", time.Since(began))
+		}
+		select {
+		case err := <-done:
+			copyOnThisDevice.Unlock()
+			t.Fatalf("a copy to carry was made beside the copy being written here: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	copyOnThisDevice.Unlock()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("the copy to carry that waited was not made: %v", err)
+		}
+	case <-time.After(60 * time.Second):
+		t.Fatal("the copy to carry that waited was never made")
 	}
 }

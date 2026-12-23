@@ -51,6 +51,7 @@ func (b *gcsBackend) Push(ctx context.Context, objectKey string, archive Archive
 	}
 	// Its length is said, so it is sent as one body of that length.
 	req.ContentLength = archive.Size()
+	req.GetBody = archive.Open
 	req.Header.Set("Content-Type", "application/octet-stream")
 	b.sign(req)
 	resp, err := b.client.Do(req)

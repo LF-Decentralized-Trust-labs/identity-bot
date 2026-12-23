@@ -28,7 +28,7 @@ const (
 	CodePassphraseDidNotOpen = "passphrase_did_not_open"
 
 	// CodeNoRoomForACopy is a copy not made because the volume the Identity
-	// Agent keeps its data on has not the room for it. Nothing was removed.
+	// Agent keeps its data on has not the room for it. Nothing was written.
 	CodeNoRoomForACopy = "no_room_for_a_copy"
 	// CodeABackupDidNotFinish is a backup not begun again yet, because the
 	// last one of its kind did not finish.

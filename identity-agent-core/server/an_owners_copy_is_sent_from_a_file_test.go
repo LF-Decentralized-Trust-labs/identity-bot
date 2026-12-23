@@ -398,3 +398,49 @@ func TestACopyOwedOnThisDeviceWaitsUntilItsKindIsTriedAgain(t *testing.T) {
 		t.Fatalf("a copy was written all the same: %v", kept)
 	}
 }
+
+// The route that makes an owner's copy has its own limit, longer than the
+// one every answer of this server has: an answer written after the server's
+// limit has passed, and inside the route's, still reaches whoever asked.
+func TestAnOwnersCopyIsAnsweredAfterTheServersOwnLimitHasPassed(t *testing.T) {
+	s := aRentedMachine(t, true, 7)
+	aid, seed := anAuthorisedMachine(t, s, GradeEnrolled)
+	// The answer here is a refusal, which is written at once when it is
+	// reached: the last copy did not finish and is not tried again yet.
+	waits := `{"did_not_finish":{"` + backup.KindCopyToCarry + `":{"kind":"` + backup.KindCopyToCarry +
+		`","times":1,"a_person_tried":true,"next_try_at":"` + time.Now().Add(9*time.Minute).UTC().Format(time.RFC3339) + `"}}}`
+	if err := os.WriteFile(filepath.Join(s.DataDir, "backup_under_way.json"), []byte(waits), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.BackupService = nil
+
+	srv := httptest.NewUnstartedServer(s.buildRouter())
+	srv.Config.WriteTimeout = 200 * time.Millisecond
+	srv.Start()
+	defer srv.Close()
+
+	// The body arrives after the server's limit for writing has passed.
+	const body = `{}`
+	req := asThatMachineTo(t, rentedMachineAID(s), aid, "POST", ownersCopyRoute, body, seed, "", time.Time{})
+	late, send := io.Pipe()
+	out, err := http.NewRequest("POST", srv.URL+ownersCopyRoute, late)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out.Header = req.Header.Clone()
+	out.ContentLength = int64(len(body))
+	go func() {
+		time.Sleep(600 * time.Millisecond)
+		io.Copy(send, strings.NewReader(body))
+		send.Close()
+	}()
+	resp, err := srv.Client().Do(out)
+	if err != nil {
+		t.Fatalf("no answer reached whoever asked: %v", err)
+	}
+	defer resp.Body.Close()
+	said, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusConflict || !strings.Contains(string(said), backup.CodeABackupDidNotFinish) {
+		t.Fatalf("the answer was %d %q (%v), want the refusal by its code", resp.StatusCode, said, err)
+	}
+}

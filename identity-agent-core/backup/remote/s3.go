@@ -72,6 +72,7 @@ func (b *s3Backend) Push(ctx context.Context, objectKey string, archive Archive)
 		return err
 	}
 	req.ContentLength = archive.Size()
+	req.GetBody = archive.Open
 	req.Header.Set("Content-Type", "application/octet-stream")
 	b.signOver(req, payloadHash)
 	resp, err := b.client.Do(req)

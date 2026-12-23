@@ -332,11 +332,13 @@ func (s *Service) exportAskedBy(mnemonic, seedB64, passphrase, destPath string, 
 				if !d.Enabled {
 					continue
 				}
-				if d.LastFullAt != "" && !cfg.madeBeforeArchivesWereSigned(d.LastFullAt) &&
+				if d.holdsTheChainsCompleteArchive(deltaState.LastFullAt) && !cfg.madeBeforeArchivesWereSigned(d.LastFullAt) &&
 					!(owned && (deltaState.OwnerOnlySince == "" || d.LastFullAt < deltaState.OwnerOnlySince)) {
 					continue
 				}
-				if d.LastError != "" && !readyToRetryFull(d) {
+				// One that is failing is sent a complete archive at the next
+				// run after its first failure, and after that once a day.
+				if d.LastError != "" && d.FailedInARow > 1 && !readyToRetryFull(d) {
 					continue
 				}
 				log.Printf("[backup] destination %s holds no complete archive a restore would take, "+

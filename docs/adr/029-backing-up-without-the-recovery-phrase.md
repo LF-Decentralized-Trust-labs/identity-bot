@@ -1713,7 +1713,7 @@ on the device needs two, since it joins header and body in a second file. Beyond
 left for everything else the Identity Agent writes. Without the room nothing is made and nothing
 is removed, and the refusal (`no_room_for_a_copy`, 409) says how many bytes are needed and how
 many are free. A volume that fills part way is answered the same, and what was written is
-removed. The copies already kept are never removed to make room.
+removed. The newest two copies already kept are never removed to make room.
 
 **4. The device keeps the newest two copies of its own,** where Amendment 13 kept three. The
 oldest is removed only once the new one is whole, checked and in place. Where there is no room to
@@ -1771,7 +1771,25 @@ was always sent, byte for byte, its base64 written as the file is read and its l
 That request has no limit on the whole; it is given up when nothing of it has moved for two
 minutes. Each store a person keeps (S3, Google Drive, Google Cloud Storage, Azure, WebDAV, SFTP,
 SMB) reads the archive as it sends it; the two that sign or record a digest of the body read it
-once more for that.
+once more for that. A request that is made again, for a redirect or a connection that had gone
+stale, reads the archive again from its beginning. The two stores that are written in place, SFTP
+and SMB, write an archive under a name no archive has and that no listing answers, and give it its
+own name once all of it is written and the file closed without an error; one that did not get
+that far is removed, then or by the next run into that folder.
+
+**10. A destination holds the complete archive its archives of changes follow, or is sent one.**
+There is one chain for every destination, and an archive of changes restores only on top of the
+complete archive it follows. A destination whose own last complete archive is older than the
+chain's was not sent that one, and holds nothing a restore would take, whatever arrives after. The
+next run is then a complete archive; if that fails too, a complete one is tried once a day, so a
+destination that cannot be reached does not make every run complete. Until one arrives, an archive
+of changes that reaches it does not clear its error or count as a success.
+
+**11. The client gives up on a line that is silent.** While an owner's copy arrives, a line on
+which nothing comes for two and a half minutes is given up on, and an answer that has not begun
+in 31 minutes is not waited for. A file left unfinished in the folder is removed by a later call
+once it has not been written to for that long, so a second call into the folder leaves alone the
+file the first is arriving in.
 
 Room is asked for as in decision 3, for one file, and for an archive of what changed once what
 changed is known. Without it no archive is made, and each destination's own record says why it
@@ -1795,7 +1813,13 @@ with 48 MiB, a folder and a paired machine to send to, and counts what was alloc
 tenth of the data. `TestASectionChangedBetweenTheTwoPassesIsSentByTheNextRun`
 changes two files between the passes. `TestAPairedMachineIsSentTheRequestItWasAlwaysSent` compares
 the request byte for byte, and `TestAPushThatStandsStillIsGivenUp` sends to a machine that says
-nothing and to one that is slow.
+nothing and to one that is slow. `TestAnArchiveCutShortOverSFTPIsNeverAtAnArchivesName` sends
+an archive whose line fails half way to an SFTP server on a real connection: nothing stands at an
+archive's name, and the newest a restore takes is the last whole one.
+`TestADestinationWhoseCompleteArchiveFailedIsSentOneAtTheNextRun` and
+`TestAnArchiveOfChangesDoesNotMakeGoodADestinationThatHoldsNoCompleteOne` run the sequence
+through the service. `TestAPairedMachineThatRedirectsIsSentTheArchiveWhereItPoints` and
+`TestAStoreThatRedirectsIsSentTheArchiveWhereItPoints` answer with a permanent redirect.
 
 ### Limits
 
@@ -1814,6 +1838,9 @@ nothing and to one that is slow.
 | A copy that stops part way is begun again from nothing. | Accepted by design | No. | Resume it from where it stopped. | none needed |
 | Owners are told only by a front end that asks for status. | Not built yet | Partly: an owner who opens nothing sees nothing. | Tell each owner's own device. | tracked |
 | On Windows the tests of this amendment have not been run. | Not tested | Not known until they are. | Run them there. | tracked |
+| Writing under another name and renaming is run against an SFTP server in the tests and against no SMB share: there is no SMB server to run here. | Not tested | Partly, for SMB. | Run it against a share. | tracked |
+| The room asked for before a copy is cautious, so a copy that would have fit can be refused. | Accepted by design | Partly: near a full volume the device's own copy stops being renewed, and status says so. | Estimate from what the last copy took. | tracked |
+| A destination that failed twice running holds no complete archive for up to a day, and says so. | Accepted by design | Partly, for that day. | None: sooner would make every run complete while it cannot be reached. | none needed |
 
 ### Consequences
 

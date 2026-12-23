@@ -432,3 +432,28 @@ func TestAnArchiveForTheDestinationsWithNoRoomIsRecordedAgainstEach(t *testing.T
 		t.Fatal("the chain moved for an archive that was never made")
 	}
 }
+
+// A paired machine that answers with a permanent redirect is sent the
+// request again where it points, with the archive read from its beginning.
+func TestAPairedMachineThatRedirectsIsSentTheArchiveWhereItPoints(t *testing.T) {
+	archive := make([]byte, 300001)
+	rand.Read(archive)
+	var got PushRequest
+	end := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&got)
+		json.NewEncoder(w).Encode(PushResponse{Received: true})
+	}))
+	defer end.Close()
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, end.URL+r.URL.Path, http.StatusPermanentRedirect)
+	}))
+	defer front.Close()
+
+	if err := NewPairedPusher().Push(front.URL, "EAmadeUpIdentity", remote.InMemory(archive)); err != nil {
+		t.Fatalf("a paired machine behind a permanent redirect: %v", err)
+	}
+	sent, err := base64.StdEncoding.DecodeString(got.ArchiveB64)
+	if err != nil || !bytes.Equal(sent, archive) {
+		t.Fatalf("where it pointed was sent %d bytes (%v), want the archive's %d", len(sent), err, len(archive))
+	}
+}

@@ -185,6 +185,12 @@ type machineDestination struct {
 // noteDestinationResult records what happened to one destination, so a
 // persistently failing one is visible without reading logs.
 func (s *Service) noteDestinationResult(id string, err error, size int64, wasFull bool) {
+	chainsCompleteArchiveAt := ""
+	if err == nil && !wasFull {
+		if ds, derr := s.ConfigStore.LoadDeltaState(); derr == nil {
+			chainsCompleteArchiveAt = ds.LastFullAt
+		}
+	}
 	saveErr := s.ConfigStore.ChangeConfig(func(cfg *Config) error {
 		for i := range cfg.Destinations {
 			if cfg.Destinations[i].ID != id {
@@ -195,6 +201,17 @@ func (s *Service) noteDestinationResult(id string, err error, size int64, wasFul
 			if err != nil {
 				cfg.Destinations[i].LastError = err.Error()
 				cfg.Destinations[i].FailedInARow++
+				return nil
+			}
+			// An archive of changes restores only on top of the complete
+			// archive it follows. A destination that was not sent that one
+			// holds nothing a restore would take, however many archives of
+			// changes arrive: what it says of itself stays as it was until a
+			// complete one does (a_destination_holds_the_complete_archive.go).
+			if !wasFull && !cfg.Destinations[i].holdsTheChainsCompleteArchive(chainsCompleteArchiveAt) {
+				if cfg.Destinations[i].LastError == "" {
+					cfg.Destinations[i].LastError = errHoldsNoCompleteArchive.Error()
+				}
 				return nil
 			}
 			cfg.Destinations[i].LastError = ""

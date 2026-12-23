@@ -315,6 +315,58 @@ func thePushRequestAround(identityAID string, size int64, sentAt string) (before
 	return before, after, nil
 }
 
+// aPushedBody is one reading of the request to a paired machine: what comes
+// before the archive, the archive in base64 as it is read, and what comes
+// after.
+type aPushedBody struct {
+	io.Reader
+	raw     io.ReadCloser
+	pr      *io.PipeReader
+	written chan struct{}
+	once    sync.Once
+}
+
+// Close stops the reading of the archive and waits until it has stopped.
+func (b *aPushedBody) Close() error {
+	b.once.Do(func() {
+		b.pr.Close()
+		<-b.written
+		b.raw.Close()
+	})
+	return nil
+}
+
+// aBodyThatCarries opens the archive and answers the request's body around
+// it. The base64 is written into a pipe as the archive is read, and the
+// request reads the other end.
+func aBodyThatCarries(archive remote.Archive, before, after []byte) (*aPushedBody, error) {
+	raw, err := archive.Open()
+	if err != nil {
+		return nil, err
+	}
+	size := archive.Size()
+	pr, pw := io.Pipe()
+	written := make(chan struct{})
+	go func() {
+		defer close(written)
+		enc := base64.NewEncoder(base64.StdEncoding, pw)
+		n, err := io.CopyBuffer(struct{ io.Writer }{enc}, raw, make([]byte, 192<<10))
+		if err == nil && n != size {
+			err = fmt.Errorf("the archive was %d bytes and said it was %d", n, size)
+		}
+		if cerr := enc.Close(); err == nil {
+			err = cerr
+		}
+		pw.CloseWithError(err)
+	}()
+	return &aPushedBody{
+		Reader:  io.MultiReader(bytes.NewReader(before), pr, bytes.NewReader(after)),
+		raw:     raw,
+		pr:      pr,
+		written: written,
+	}, nil
+}
+
 // movesOrIsGivenUp cancels a request once nothing of it has moved for
 // aPushStandsStillFor.
 type movesOrIsGivenUp struct {
@@ -347,6 +399,15 @@ func (m *movesOrIsGivenUp) stop() bool {
 type readsAndSaysItMoved struct {
 	r io.Reader
 	m *movesOrIsGivenUp
+	// c is closed with it, when there is one.
+	c io.Closer
+}
+
+func (r readsAndSaysItMoved) Close() error {
+	if r.c == nil {
+		return nil
+	}
+	return r.c.Close()
 }
 
 func (r readsAndSaysItMoved) Read(p []byte) (int, error) {
@@ -384,47 +445,46 @@ func (p *PairedPusher) Push(pairedURL, identityAID string, archive remote.Archiv
 	if err != nil {
 		return err
 	}
-	raw, err := archive.Open()
-	if err != nil {
-		return err
-	}
-	defer raw.Close()
-
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	watch := newMovesOrIsGivenUp(cancel)
 	defer watch.stop()
 
-	// The base64 is written into a pipe as the archive is read, and the
-	// request reads the other end.
-	pr, pw := io.Pipe()
-	written := make(chan struct{})
-	go func() {
-		defer close(written)
-		enc := base64.NewEncoder(base64.StdEncoding, pw)
-		n, err := io.CopyBuffer(struct{ io.Writer }{enc}, raw, make([]byte, 192<<10))
-		if err == nil && n != size {
-			err = fmt.Errorf("the archive was %d bytes and said it was %d", n, size)
-		}
-		if cerr := enc.Close(); err == nil {
-			err = cerr
-		}
-		pw.CloseWithError(err)
-	}()
-	// Whatever ends this, the reading of the file has stopped before the
-	// file is closed and its folder removed.
+	// The request's body is read from the archive's beginning each time the
+	// request is made, which is more than once when the machine answers with
+	// a redirect or the connection it was sent on had gone stale. Whatever
+	// ends this, the reading of the file has stopped before the file is
+	// closed and its folder removed.
+	var made []*aPushedBody
+	var makingMu sync.Mutex
 	defer func() {
-		pr.Close()
-		<-written
+		makingMu.Lock()
+		defer makingMu.Unlock()
+		for _, b := range made {
+			b.Close()
+		}
 	}()
+	theBody := func() (io.ReadCloser, error) {
+		b, err := aBodyThatCarries(archive, before, after)
+		if err != nil {
+			return nil, err
+		}
+		makingMu.Lock()
+		made = append(made, b)
+		makingMu.Unlock()
+		return readsAndSaysItMoved{m: watch, r: b, c: b}, nil
+	}
 
 	url := trimSlash(pairedURL) + "/api/backup/receive"
-	body := readsAndSaysItMoved{m: watch,
-		r: io.MultiReader(bytes.NewReader(before), pr, bytes.NewReader(after))}
+	body, err := theBody()
+	if err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body)
 	if err != nil {
 		return err
 	}
+	req.GetBody = theBody
 	req.ContentLength = int64(len(before)) + int64(base64.StdEncoding.EncodedLen(int(size))) + int64(len(after))
 	req.Header.Set("Content-Type", "application/json")
 

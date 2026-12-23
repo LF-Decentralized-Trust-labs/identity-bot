@@ -84,19 +84,45 @@ func (b *sftpBackend) withClient(fn func(*sftp.Client) error) error {
 	return fn(client)
 }
 
+// Push writes the archive under a name no archive has, and gives it its own
+// name when all of it is there (an_archive_has_its_name_once_it_is_whole.go).
 func (b *sftpBackend) Push(ctx context.Context, objectKey string, archive Archive) error {
 	_ = ctx
 	full := b.fullPath(objectKey)
 	return b.withClient(func(c *sftp.Client) error {
-		if err := c.MkdirAll(path.Dir(full)); err != nil {
+		dir := path.Dir(full)
+		if err := c.MkdirAll(dir); err != nil {
 			return err
 		}
-		f, err := c.Create(full)
+		// What an earlier run left unfinished here.
+		if entries, err := c.ReadDir(dir); err == nil {
+			for _, e := range entries {
+				if !e.IsDir() && isStillArriving(e.Name()) {
+					_ = c.Remove(path.Join(dir, e.Name()))
+				}
+			}
+		}
+		arriving := whileItArrives(full)
+		f, err := c.Create(arriving)
 		if err != nil {
 			return err
 		}
-		defer f.Close()
-		return copyTheArchive(f, archive)
+		err = copyTheArchive(f, archive)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err == nil {
+			// One rename where the server has it, which also replaces an
+			// archive of that name; the plain one where it has not.
+			if err = c.PosixRename(arriving, full); err != nil {
+				_ = c.Remove(full)
+				err = c.Rename(arriving, full)
+			}
+		}
+		if err != nil {
+			_ = c.Remove(arriving)
+		}
+		return err
 	})
 }
 

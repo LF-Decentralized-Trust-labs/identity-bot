@@ -45,7 +45,8 @@ import (
 const roomKeptForOtherWriting = 64 << 20
 
 // ErrNoRoomForACopy is that the volume the data directory is on has not the
-// room a copy needs. Nothing was written and nothing removed.
+// room a copy needs. Nothing was written, and the newest ExportsKept
+// copies kept on the device are as they were.
 type ErrNoRoomForACopy struct {
 	NeededBytes int64
 	FreeBytes   int64
@@ -53,7 +54,7 @@ type ErrNoRoomForACopy struct {
 
 func (e *ErrNoRoomForACopy) Error() string {
 	return fmt.Sprintf("there is not enough room to make this backup: it needs %s free and there is %s. "+
-		"Nothing was removed; the backups already kept are as they were",
+		"Nothing was written; the newest backups kept are as they were",
 		human(e.NeededBytes), human(e.FreeBytes))
 }
 

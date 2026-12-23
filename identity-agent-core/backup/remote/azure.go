@@ -59,6 +59,7 @@ func (b *azureBackend) Push(ctx context.Context, objectKey string, archive Archi
 	}
 	// Its length is said, so it is sent as one body of that length.
 	req.ContentLength = archive.Size()
+	req.GetBody = archive.Open
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("x-ms-blob-type", "BlockBlob")
 	req.Header.Set("x-ms-version", "2020-10-02")
