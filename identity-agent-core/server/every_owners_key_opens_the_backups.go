@@ -108,6 +108,18 @@ func (s *CoreServer) recordWhoseBackupKeysTheyAre(keys []anOwnersBackupKey) erro
 // key, given by the owner it was sealed to in the same act, so a single key
 // with no owner recorded is that owner's.
 func (s *CoreServer) theOwnersBackupKeys() ([]anOwnersBackupKey, error) {
+	keys, err := s.theBackupKeysAsWritten()
+	if err == nil && len(keys) == 1 && keys[0].OwnerAID == "" {
+		if sealed, err := s.sealedOwnerAuthority(); err == nil {
+			keys[0].OwnerAID = sealed.AID
+		}
+	}
+	return keys, err
+}
+
+// theBackupKeysAsWritten is theOwnersBackupKeys where a key whose owner is not
+// written down has none, a single one included.
+func (s *CoreServer) theBackupKeysAsWritten() ([]anOwnersBackupKey, error) {
 	cfg, err := s.backupService().LoadConfig()
 	if err != nil {
 		return nil, fmt.Errorf("load backup config: %w", err)
@@ -133,11 +145,6 @@ func (s *CoreServer) theOwnersBackupKeys() ([]anOwnersBackupKey, error) {
 			if r.PublicKeyB64 == k {
 				keys[i].OwnerAID = r.OwnerAID
 			}
-		}
-	}
-	if len(keys) == 1 && keys[0].OwnerAID == "" {
-		if sealed, err := s.sealedOwnerAuthority(); err == nil {
-			keys[0].OwnerAID = sealed.AID
 		}
 	}
 	return keys, nil

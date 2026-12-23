@@ -460,6 +460,14 @@ func (s *CoreServer) takeAnOwnersBackupKey(in aBackupKeyGiven) (aBackupKeyReceip
 	if why != "" {
 		return none, backupKeyRefused(http.StatusConflict, backupKeyRefusedKey, "%s", why)
 	}
+	if len(recorded) == 1 && recorded[0].OwnerAID == given.OwnerAID && recorded[0].PublicKeyB64 != given.PublicKeyB64 {
+		// One device makes one key for one owner identity. So a single key
+		// taken to be this owner's because nothing says whose it is
+		// (theOwnersBackupKeys) is somebody else's, and is not dropped.
+		if recorded, err = s.theBackupKeysAsWritten(); err != nil {
+			return none, err
+		}
+	}
 	owners := make([]string, len(named))
 	for i, o := range named {
 		owners[i] = o.AID

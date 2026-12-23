@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"identity-agent-core/backup"
+	"identity-agent-core/drivers"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
 	"identity-agent-core/store"
@@ -635,7 +636,6 @@ func TestThePhoneGivesAKeyOnlyWhereItsOwnerAgreed(t *testing.T) {
 	}{
 		{"a founding owner", o.owner, o.a.OwnerAID, []string{founders}},
 		{"an owner brought in", pat, patAID, []string{pats}},
-		{"an owner brought in, after a rotation", pat, patAID, []string{"", "", pats}},
 	} {
 		pointer, sent := anotherOrganisationNaming(t, tc.owner, tc.keys...).showsACode(t)
 		code, out := thePhoneScans(t, tc.phone, pointer)
@@ -645,6 +645,26 @@ func TestThePhoneGivesAKeyOnlyWhereItsOwnerAgreed(t *testing.T) {
 		if sent.Statement != "" {
 			t.Errorf("%s: the phone sent %s", tc.name, sent.Statement)
 		}
+	}
+}
+
+// Nor after rotations of that organisation's, whoever signed them.
+func TestThePhoneGivesNoKeyForRotationsItsOwnerDidNotSign(t *testing.T) {
+	o := anOrganisationThatTakesBackupKeys(t)
+	pat := adoptingOwner(t)
+	patAID := o.bringInAPhone(t, pat)
+	org := anotherOrganisationNaming(t, patAID, "", "", o.theOwnerKeyListedFor(t, patAID))
+	_, kel, newest, err := theLogOf(org.records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owners, err := drivers.OwnersWithKeys(kel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	given, err := pat.whatThisOwnerGives(&anOrganisationRead{aid: org.aid, records: org.records, kel: kel, newest: newest, owners: owners}, org.aid)
+	if !errors.Is(err, errNeverAgreedToOwn) || given.Statement != "" {
+		t.Fatalf("%v, %+v", err, given)
 	}
 }
 
@@ -986,4 +1006,38 @@ func TestAKeyIsTakenOnlyOnceTheLastCeremonysAreRecorded(t *testing.T) {
 		t.Fatalf("%d %q", status, code)
 	}
 	sealsTo(t, o.m.CoreServer, founders, theirs)
+}
+
+// A single key nobody is written down for is taken to be the owner's the
+// machine was sealed to. Where that owner gives another, it was not theirs: it
+// stays in use, and the owner whose key it is can say so.
+func TestASingleKeyThatWasNotTheSealedOwnersStaysInUse(t *testing.T) {
+	o := anOrganisationThatTakesBackupKeys(t)
+	o.aPerson(deviceC, 20)
+	o.bringIn(t, deviceC, 1)
+	theirs, _ := aBackupKeyFrom(t, deviceC, 62)
+	founders, _ := aBackupKeyFrom(t, o.a.OwnerAID, 63)
+	unknown := *theirs
+	unknown.OwnerAID = ""
+	o.hasRecorded(t, &unknown)
+	gives := func(aid string, k *anOwnersBackupKey, key ed25519.PrivateKey) string {
+		t.Helper()
+		_, code, _ := o.posts(t, signedStatement(t, o.aStatement(t, aid, o.theOpenAsk(t), k), key))
+		return code
+	}
+	c := o.people[deviceC][o.next[deviceC]-1].priv()
+	if code := gives(deviceC, theirs, c); code != backupKeyRefusedKey {
+		t.Fatalf("a key taken to be the founding owner's was given by another: %q", code)
+	}
+	if code := gives(o.a.OwnerAID, founders, o.theFoundersKeyInForce(t)); code != "" {
+		t.Fatal(code)
+	}
+	sealsTo(t, o.m.CoreServer, &unknown, founders)
+	if st := o.status(t); !slices.Equal(st.WithoutAKey, []string{deviceC}) {
+		t.Fatalf("%+v", st)
+	}
+	if code := gives(deviceC, theirs, c); code != "" {
+		t.Fatal(code)
+	}
+	sealsTo(t, o.m.CoreServer, theirs, founders)
 }
