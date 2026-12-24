@@ -197,6 +197,12 @@ func (h *Handler) HandleCreateAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Asked before a key or a log entry is made for it.
+	if _, err := h.Store.ListAssets(); err != nil {
+		h.writeJSON(w, map[string]string{"error": err.Error()}, http.StatusInternalServerError)
+		return
+	}
+
 	// The asset's key is made from the owner's root and the asset's own id
 	// (the key derivation contract, purpose 3). The private seed is never
 	// stored: it is made again on demand, so this Identity Agent can sign
@@ -311,8 +317,9 @@ func (h *Handler) HandleCreateAsset(w http.ResponseWriter, r *http.Request) {
 			h.writeJSON(w, map[string]string{"error": err.Error()}, http.StatusInternalServerError)
 			return
 		}
-	} else {
-		h.Store.UpsertAsset(asset)
+	} else if err := h.Store.UpsertAsset(asset); err != nil {
+		h.writeJSON(w, map[string]string{"error": err.Error()}, http.StatusInternalServerError)
+		return
 	}
 
 	h.writeJSON(w, map[string]interface{}{"asset": asset, "sdk_config": SDKConfigOf(asset)}, http.StatusCreated)
@@ -699,9 +706,13 @@ func (h *Handler) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) HandleRemoveMember(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	aid := chi.URLParam(r, "aid")
-	h.Store.RemoveMember(id, aid)
+	err := h.Store.RemoveMember(id, aid)
 	if h.OnMemberRemoved != nil {
 		h.OnMemberRemoved(id, aid)
+	}
+	if err != nil {
+		h.writeJSON(w, map[string]string{"error": err.Error()}, http.StatusInternalServerError)
+		return
 	}
 	h.writeJSON(w, map[string]bool{"removed": true}, http.StatusOK)
 }

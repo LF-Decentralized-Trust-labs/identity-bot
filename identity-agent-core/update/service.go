@@ -76,6 +76,24 @@ func DefaultConfig(dataDir string) Config {
 	}
 }
 
+func defaultSettings() Settings {
+	return Settings{Channel: "stable", AutoApplyCritical: true} // on by default
+}
+
+// HoldForARestore keeps every use of the settings waiting while a restore
+// replaces their file. The function it answers loads them again, as a start
+// does, and lets the uses go on. What is installed here stays this machine's.
+func (s *Service) HoldForARestore() (loadAgain func() error) {
+	s.mu.Lock()
+	return func() error {
+		defer s.mu.Unlock()
+		now := &Service{dataDir: s.dataDir, trust: s.trust, settings: defaultSettings()}
+		now.loadState()
+		s.settings = now.settings
+		return nil
+	}
+}
+
 func NewService(cfg Config) (*Service, error) {
 	if cfg.TrustAnchor == nil {
 		var err error
@@ -99,11 +117,8 @@ func NewService(cfg Config) (*Service, error) {
 		trust:       cfg.TrustAnchor,
 		applier:     applier,
 		attestation: att,
-		settings: Settings{
-			Channel:           "stable",
-			AutoApplyCritical: true, // on by default
-		},
-		installed: copyStringMap(cfg.Installed),
+		settings:    defaultSettings(),
+		installed:   copyStringMap(cfg.Installed),
 	}
 	s.loadState()
 	s.attestation.SetInstalledVersions(s.installed)

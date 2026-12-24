@@ -155,6 +155,7 @@ func (s *CoreServer) recoveryService() *recovery.Service {
 		s.RecoveryService = recovery.NewService(s.DataDir, s.DataStore, s.backupService())
 		s.RecoveryService.RotateRestored = s.rotateTheRestoredIdentity
 		s.RecoveryService.GiveTheOwnersTheVolume = s.addVolumeRecovery
+		s.RecoveryService.HoldTheLists = s.holdTheLists
 		s.RecoveryService.CheckWitnessedLog = s.checkTheWitnessedLogBeforeARestore
 		s.RecoveryService.AdoptWitnessedLog = s.adoptTheWitnessedLog
 		s.RecoveryService.Kind = s.deviceKind()
@@ -163,6 +164,9 @@ func (s *CoreServer) recoveryService() *recovery.Service {
 			s.giveUpWhatWasSetAside()
 			s.forgetTheRestoredMachinesSalt()
 			s.theRelayNoLongerWaits()
+			// What a start does with the lists it loads.
+			s.restoreMintedPairwise()
+			s.reviveAssetIdentities()
 		}
 		s.RecoveryService.TheRestoreWasPutBack = func(string) {
 			s.takeUpWhatWasSetAside()

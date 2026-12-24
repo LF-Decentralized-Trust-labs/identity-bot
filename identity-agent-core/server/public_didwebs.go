@@ -266,6 +266,19 @@ func (s *CoreServer) keyRegistry() *keyRegistry {
 	return s.registeredKeys
 }
 
+// holdForARestore keeps every use of the published keys waiting while a restore
+// replaces their files. The function it answers loads them again, as the first
+// use after a start does.
+func (reg *keyRegistry) holdForARestore() (loadAgain func() error) {
+	reg.mu.Lock()
+	return func() error {
+		defer reg.mu.Unlock()
+		reg.m, reg.unreadable, reg.bytes = map[string]registeredKey{}, map[string]bool{}, 0
+		reg.load()
+		return nil
+	}
+}
+
 func (reg *keyRegistry) load() {
 	entries, err := os.ReadDir(reg.dir)
 	if err != nil {

@@ -114,6 +114,18 @@ func loadDirectAllowlist(dataDir string) (*directAllowlist, error) {
 	return l, nil
 }
 
+// holdForARestore keeps every use of the list waiting while a restore replaces
+// its file. The function it answers loads it again, as a start does.
+func (l *directAllowlist) holdForARestore() (loadAgain func() error) {
+	l.mu.Lock()
+	return func() error {
+		defer l.mu.Unlock()
+		now, err := loadDirectAllowlist(filepath.Dir(l.path))
+		l.aids = now.aids
+		return err
+	}
+}
+
 func (l *directAllowlist) Has(aid string) bool {
 	if l == nil {
 		return false
@@ -256,13 +268,7 @@ func (s *CoreServer) bindDirectListener() error {
 		}
 		return nil
 	}
-	if al, err := loadDirectAllowlist(s.DataDir); err != nil {
-		// A list that cannot be read is an empty one: nothing is served.
-		log.Printf("[identity-agent-core] direct-ingress allowlist unreadable, serving nothing: %v", err)
-		s.directAIDs = al
-	} else {
-		s.directAIDs = al
-	}
+	s.allowlistOrNone()
 	// "tcp", not "tcp4": a LAN is often IPv6 as well, and a wildcard host binds
 	// both families (a specific address binds its own family).
 	if host, port, ok := endpoint.DirectListenAddr(); ok {
@@ -295,7 +301,11 @@ func (s *CoreServer) allowlistOrNone() *directAllowlist {
 	if s.directAIDs != nil {
 		return s.directAIDs
 	}
-	al, _ := loadDirectAllowlist(s.DataDir)
+	al, err := loadDirectAllowlist(s.DataDir)
+	if err != nil {
+		// A list that cannot be read is an empty one: nothing is served.
+		log.Printf("[identity-agent-core] direct-ingress allowlist unreadable, serving nothing: %v", err)
+	}
 	s.directAIDs = al
 	return al
 }

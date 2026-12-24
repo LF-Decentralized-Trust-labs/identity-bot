@@ -58,7 +58,8 @@ type InstalledAppSignInStore struct {
 	path  string
 	items map[string]InstalledAppSignIn
 	// keep is the most records held (0 = no bound); the oldest approvals go first.
-	keep int
+	keep      int
+	notLoaded error // why nothing is saved: the file a restore wrote could not be loaded
 }
 
 func NewInstalledAppSignInStore(dataDir string) (*InstalledAppSignInStore, error) {
@@ -91,9 +92,26 @@ func openSignInStore(path string, keep int) (*InstalledAppSignInStore, error) {
 	return s, nil
 }
 
+// HoldForARestore is RelationshipStore.HoldForARestore for this record.
+func (s *InstalledAppSignInStore) HoldForARestore() (loadAgain func() error) {
+	s.mu.Lock()
+	return func() error {
+		defer s.mu.Unlock()
+		now, err := openSignInStore(s.path, s.keep)
+		s.items = map[string]InstalledAppSignIn{}
+		if s.notLoaded = err; err == nil {
+			s.items = now.items
+		}
+		return err
+	}
+}
+
 func installedAppSignInID(siteAID, key string) string { return siteAID + "|" + key }
 
 func (s *InstalledAppSignInStore) save() error {
+	if s.notLoaded != nil {
+		return s.notLoaded
+	}
 	b, err := json.MarshalIndent(s.items, "", "  ")
 	if err != nil {
 		return err
@@ -107,6 +125,9 @@ func (s *InstalledAppSignInStore) save() error {
 func (s *InstalledAppSignInStore) Put(r InstalledAppSignIn) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.notLoaded != nil {
+		return s.notLoaded
+	}
 	s.items[installedAppSignInID(r.SiteAID, r.Key)] = r
 	for s.keep > 0 && len(s.items) > s.keep {
 		oldest, first := "", true

@@ -46,7 +46,7 @@ func TestTheRestoredLoginRelationshipsAreWrittenWhole(t *testing.T) {
 	svc := &Service{DataDir: dir}
 	payload := &RestoredPayload{Bundle: &backup.PayloadBundle{
 		Sections: map[string][]byte{"login_relationships": []byte(`{"a":1}`)}}}
-	if err := svc.restoreTheKeyMaterial(payload, noSeedInTheArchive); err != nil {
+	if err := svc.restoreTheFiles(nil, payload); err != nil {
 		t.Fatal(err)
 	}
 	requireWrittenWhole(t, path, victim, `{"a":1}`)

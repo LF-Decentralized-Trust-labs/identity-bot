@@ -777,6 +777,7 @@ func New(cfg Config) (*CoreServer, error) {
 			log.Printf("[identity-agent-core] could not record where the log's signed chain begins: %v", err)
 		}
 	}
+	s.allowlistOrNone()
 	if err := s.initLoginHandler(); err != nil {
 		log.Printf("[identity-agent-core] login handler init failed (non-fatal): %v", err)
 	}
