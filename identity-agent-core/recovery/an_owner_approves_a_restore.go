@@ -247,9 +247,15 @@ func (s *Service) EndApproved(id, code string) error {
 	// that no longer restores. The restore goes on and goes live, as the
 	// owners' ceremony's own abandon answers once its rotation is made. A
 	// restore the exchange ends, refused, still puts back, and keeps the salt.
-	if code == AbandonedByAnOwner && sess.PuttingBack == "" && s.theRecoveryRotationIsMade(sess) {
-		return &ErrCannotAbandon{Why: "the recovery rotation of this restore is already made, " +
-			"so the restore goes live and is not abandoned"}
+	if code == AbandonedByAnOwner && sess.PuttingBack == "" {
+		made, err := s.theRecoveryRotationIsMade(sess)
+		if err != nil {
+			return err
+		}
+		if made {
+			return &ErrCannotAbandon{Why: "the recovery rotation of this restore is already made, " +
+				"so the restore goes live and is not abandoned"}
+		}
 	}
 	if sess.PuttingBack == "" {
 		if code == "" {
@@ -284,10 +290,15 @@ func (s *Service) EndApproved(id, code string) error {
 
 // theRecoveryRotationIsMade is whether the restore sess has made its recovery
 // rotation: recorded as made, or found in the identity's key log by its prior
-// event where the activation stopped before recording it.
-func (s *Service) theRecoveryRotationIsMade(sess Session) bool {
-	return sess.Stage == StageRotated || sess.RotationDone ||
-		s.rotationMadeFrom(sess.IdentityAID, sess.RotateFrom) != nil
+// event where the activation stopped before recording it. At StageRotated a
+// front end that holds the key may have made it. A log that cannot be read
+// answers neither.
+func (s *Service) theRecoveryRotationIsMade(sess Session) (bool, error) {
+	if sess.Stage == StageRotated || sess.RotationDone {
+		return true, nil
+	}
+	made, err := s.rotationMadeFrom(sess.IdentityAID, sess.RotateFrom)
+	return made != nil, err
 }
 
 // holdsNoIdentityRecord is whether this machine's store holds no identity. A

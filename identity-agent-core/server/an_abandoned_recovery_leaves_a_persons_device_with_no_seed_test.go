@@ -57,9 +57,9 @@ func TestAnAbandonedRecoveryLeavesAPersonsDeviceWithNoSeed(t *testing.T) {
 
 	fresh := aStartedDevice(t, rl)
 	pointTheBootstrapPoolAt(t, bob.witnessKey, front.url)
-	front.closed.Store(true)
-	if w := restoreThrough(t, fresh, archive, sealTestMnemonic); w.Code != http.StatusServiceUnavailable {
-		t.Fatalf("the recovery did not wait for the witnesses: %d %s", w.Code, w.Body)
+	goesOn := stopsBeforeItsRotation(fresh)
+	if w := restoreThrough(t, fresh, archive, sealTestMnemonic); w.Code == http.StatusOK {
+		t.Fatal("the recovery finished without its rotation")
 	}
 	// While it waits: the words' seed is stored, and no relay session is up,
 	// since the recovery is not live.
@@ -83,8 +83,8 @@ func TestAnAbandonedRecoveryLeavesAPersonsDeviceWithNoSeed(t *testing.T) {
 		t.Fatalf("an abandoned recovery left %+v", id)
 	}
 
-	// The same recovery again, with the witnesses reached.
-	front.closed.Store(false)
+	// The same recovery again, to its end.
+	goesOn()
 	if w := restoreThrough(t, fresh, archive, sealTestMnemonic); w.Code != http.StatusOK {
 		t.Fatalf("the recovery after an abandoned one: %d %s", w.Code, w.Body)
 	}

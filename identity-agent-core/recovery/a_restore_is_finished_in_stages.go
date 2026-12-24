@@ -256,6 +256,7 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 		if s.AdoptWitnessedLog != nil {
 			beyond, err := s.AdoptWitnessedLog(aid)
 			if err != nil {
+				err = s.waitsWhereItMayNotBeAbandoned(sess, err)
 				s.recordWaiting(rec, err)
 				return nil, passOrRetry(err)
 			}
@@ -380,16 +381,39 @@ func passOrRetry(err error) error {
 	return &ErrRestoreCanBeRetried{Err: err}
 }
 
+// waitsWhereItMayNotBeAbandoned is err, or a wait in place of the refusal that
+// says to abandon the restore, where Abandon refuses because its rotation is
+// made and was not recorded. A restore an owner approved is ended by its
+// exchange instead.
+func (s *Service) waitsWhereItMayNotBeAbandoned(sess Session, err error) error {
+	var cannot *ErrRestoreCannotFinish
+	if sess.ApprovedTip != "" || !errors.As(err, &cannot) {
+		return err
+	}
+	made, readErr := s.theRecoveryRotationIsMade(sess)
+	if readErr != nil {
+		return readErr
+	}
+	if !made {
+		return err
+	}
+	wait := cannot.WaitingForWitnesses
+	wait.Reason = "its recovery rotation is made, and too few of the witnesses this identity names can be found " +
+		"from here to read its key log; it goes on once they can be found"
+	return &ErrWaitingForWitnesses{WaitingForWitnesses: wait}
+}
+
 // rotationMadeFrom is the restore's own rotation where the identity's key log
 // already holds it: a rotation whose prior event is the tip the rotation was
-// to be made from (Session.RotateFrom), found by the event itself.
-func (s *Service) rotationMadeFrom(aid, from string) *RotationResult {
+// to be made from (Session.RotateFrom), found by the event itself. A log that
+// cannot be read is an error, never a log without it.
+func (s *Service) rotationMadeFrom(aid, from string) (*RotationResult, error) {
 	if s.Store == nil || from == "" {
-		return nil
+		return nil, nil
 	}
 	events, err := s.Store.GetEvents(aid)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("whether this restore's recovery rotation is made cannot be read: %w", err)
 	}
 	for _, ev := range events {
 		var body struct {
@@ -398,26 +422,30 @@ func (s *Service) rotationMadeFrom(aid, from string) *RotationResult {
 		}
 		if json.Unmarshal([]byte(ev.EventJSON), &body) == nil && body.T == "rot" && body.P == from {
 			return &RotationResult{AID: aid, NewPublicKey: ev.PublicKey, SequenceNumber: ev.SequenceNumber,
-				RotatedAt: ev.Timestamp}
+				RotatedAt: ev.Timestamp}, nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
-// tipOf is the digest of the newest event of aid's stored log.
-func (s *Service) tipOf(aid string) string {
+// tipOf is the digest of the newest event of aid's stored log, "" where it
+// holds none.
+func (s *Service) tipOf(aid string) (string, error) {
 	if s.Store == nil {
-		return ""
+		return "", nil
 	}
 	events, err := s.Store.GetEvents(aid)
-	if err != nil || len(events) == 0 {
-		return ""
+	if err != nil {
+		return "", fmt.Errorf("the restored key log cannot be read: %w", err)
+	}
+	if len(events) == 0 {
+		return "", nil
 	}
 	var body struct {
 		D string `json:"d"`
 	}
 	_ = json.Unmarshal([]byte(events[len(events)-1].EventJSON), &body)
-	return body.D
+	return body.D, nil
 }
 
 // rotateTheRestoredIdentity makes the recovery rotation of the identity just
@@ -449,8 +477,17 @@ func (s *Service) rotateTheRestoredIdentity(sessionID string, rec *sessionRecord
 	// The tip is read before the log is searched for the rotation: a
 	// rotation recorded in between (an owner's signature arriving) is then
 	// found by the search, and never taken for a log that moved.
-	tipNow := s.tipOf(aid)
-	result := s.rotationMadeFrom(aid, from)
+	//
+	// Neither is guessed where the log cannot be read: a rotation made from a
+	// tip that was not written down first is one nothing finds again.
+	tipNow, err := s.tipOf(aid)
+	if err != nil {
+		return &ErrRestoreCanBeRetried{Err: err}
+	}
+	result, err := s.rotationMadeFrom(aid, from)
+	if err != nil {
+		return &ErrRestoreCanBeRetried{Err: err}
+	}
 	s.mu.Lock()
 	approved := rec.Session.ApprovedTip
 	s.mu.Unlock()
@@ -458,7 +495,11 @@ func (s *Service) rotateTheRestoredIdentity(sessionID string, rec *sessionRecord
 		return &ErrLogNotAsApproved{Approved: approved, Tip: tipNow}
 	}
 	if result == nil {
-		if tip := s.tipOf(aid); tip != "" && tip != from {
+		tip, err := s.tipOf(aid)
+		if err != nil {
+			return &ErrRestoreCanBeRetried{Err: err}
+		}
+		if tip != "" && tip != from {
 			s.mu.Lock()
 			rec.Session.RotateFrom = tip
 			s.mu.Unlock()

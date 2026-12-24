@@ -22,6 +22,11 @@ import (
 // import began, and no root seed but one a machine that waits to be owned made
 // for itself, which is kept and put back, so it only ever removes what this
 // restore wrote.
+// And it is allowed only until the restore's recovery rotation is made. From
+// then on a witness may hold that rotation, and only this machine sends it to
+// the others: put back while fewer of them hold it than the identity's
+// threshold, it would reach no other, and every later restore of the identity
+// would wait for it.
 // The owners' way into an encrypted volume is given only when a restore
 // finishes, so an unfinished one added nothing there.
 
@@ -98,8 +103,8 @@ func (s *Service) keepWhatTheImportReplaces(id string, checked *checkedPayload) 
 
 // Abandon ends a restore that has begun and not finished, and puts back what
 // its import replaced. It refuses a restore that is running now, one that has
-// not begun its import (cancel ends that), and one that began on a machine
-// that already held an identity.
+// not begun its import (cancel ends that), one that began on a machine that
+// already held an identity, and one whose recovery rotation is made.
 func (s *Service) Abandon(id string) error {
 	s.mu.Lock()
 	rec, ok := s.sessions[id]
@@ -115,16 +120,35 @@ func (s *Service) Abandon(id string) error {
 	}
 	if s.activating[id] {
 		s.mu.Unlock()
-		return &ErrCannotAbandon{Why: "it is being activated now"}
+		return &ErrCannotAbandon{Why: "it is being activated or put back now"}
 	}
+	// No activation starts while this looks at the restore and puts it back,
+	// so none makes the rotation in between.
+	if s.activating == nil {
+		s.activating = map[string]bool{}
+	}
+	s.activating[id] = true
 	sess := rec.Session
 	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.activating, id)
+		s.mu.Unlock()
+	}()
 	if sess.State != SessionActivating && sess.Stage == "" {
 		return &ErrCannotAbandon{Why: "it has not begun restoring anything; cancel it instead"}
 	}
 	if !sess.FreshMachine {
 		return &ErrCannotAbandon{Why: "this machine held an identity before this restore began, " +
 			"and abandoning could remove what was here"}
+	}
+	made, err := s.theRecoveryRotationIsMade(sess)
+	if err != nil {
+		return err
+	}
+	if made {
+		return &ErrCannotAbandon{Why: "it has reached its recovery rotation, which only this machine sends " +
+			"to the witnesses that do not hold it yet; activate it again to finish it"}
 	}
 	if err := s.putBack(id); err != nil {
 		return err

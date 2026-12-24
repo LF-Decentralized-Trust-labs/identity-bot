@@ -120,7 +120,7 @@ class RecoveryRefusedForDuplicity implements Exception {
 
 /// A restore refused for good: the identity's witnesses cannot be found in
 /// enough number ever to answer here. [RecoveryService.abandon] removes what it
-/// wrote.
+/// wrote, unless its recovery rotation is made.
 class RecoveryCannotFinish implements Exception {
   final RecoveryWaitingForWitnesses why;
   RecoveryCannotFinish(this.why);
@@ -806,7 +806,9 @@ class RecoveryService {
   }
 
   /// Abandons a restore that began and cannot finish, putting back what it
-  /// wrote. Only the person at the device the restore runs on may.
+  /// wrote. Only the person at the device the restore runs on may, and only
+  /// while its recovery rotation is not made: past it the core refuses, and
+  /// the restore can only be finished.
   Future<void> abandon(String id) async {
     final resp = await _client.post(Uri.parse('$_base/sessions/$id/abandon'));
     if (resp.statusCode != 200) {

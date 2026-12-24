@@ -241,16 +241,16 @@ func TestARecoveryByTheWordsLoadsEveryList(t *testing.T) {
 	fresh := aStartedDevice(t, rl)
 	usesEveryList(t, fresh)
 	pointTheBootstrapPoolAt(t, bob.witnessKey, front.url)
-	front.closed.Store(true)
-	if w := restoreThrough(t, fresh, archive, sealTestMnemonic); w.Code != http.StatusServiceUnavailable {
-		t.Fatalf("the recovery did not wait for the witnesses: %d %s", w.Code, w.Body)
+	goesOn := stopsBeforeItsRotation(fresh)
+	if w := restoreThrough(t, fresh, archive, sealTestMnemonic); w.Code == http.StatusOK {
+		t.Fatal("the recovery finished without its rotation")
 	}
 	if w := abandons(t, fresh, theOnlySession(t, fresh).ID, local); w.Code != http.StatusOK {
 		t.Fatalf("the recovery was not abandoned: %d %s", w.Code, w.Body)
 	}
 	usesEveryList(t, fresh)
 
-	front.closed.Store(false)
+	goesOn()
 	if w := restoreThrough(t, fresh, archive, sealTestMnemonic); w.Code != http.StatusOK {
 		t.Fatalf("the recovery: %d %s", w.Code, w.Body)
 	}
