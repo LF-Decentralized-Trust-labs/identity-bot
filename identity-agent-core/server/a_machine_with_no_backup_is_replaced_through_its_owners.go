@@ -250,8 +250,7 @@ func (s *CoreServer) handleReplaceAMachine(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusForbidden, "This request does not prove who is making it", err.Error())
 		return
 	}
-	if err := backup.CheckOwnersSealKeys(req.BackupSealPublicKeysB64, req.BackupSealOwnerBytesB64); err != nil {
-		writeError(w, http.StatusBadRequest, "The backup seal keys cannot be read", err.Error())
+	if refuseWithoutABackupKey(w, req.BackupSealPublicKeysB64, req.BackupSealOwnerBytesB64) {
 		return
 	}
 

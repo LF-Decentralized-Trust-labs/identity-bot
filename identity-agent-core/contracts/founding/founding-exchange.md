@@ -117,8 +117,9 @@ An owner identity is made from a draw (the key derivation contract's purpose
 of the owner's root and those bytes (`../key-derivation/key-derivation.md`).
 The request sends the bytes beside the key, in `backup_seal_owner_bytes_b64`:
 one entry for each key, in its order, each exactly 32 bytes in standard base64
-with padding, no two the same. A machine refuses a request with a key that has
-no bytes, a key nothing can be sealed to, or whose owner bytes do not go with its keys (400, nothing changed).
+with padding, no two the same. A machine refuses a request with no key, or with a key that
+has no bytes (400, code `update_needed`, ADR-030 Amendment 8), and one with more than 64 keys, a key
+nothing can be sealed to, or owner bytes that do not go with its keys (400). Nothing is changed by either.
 The machine writes each key's bytes in the sealed slot it seals to that key
 (`owner_bytes_b64`, an archive of `format_version` 2), so a restore from the
 recovery phrase alone makes the key from the bytes in the slot, one derivation

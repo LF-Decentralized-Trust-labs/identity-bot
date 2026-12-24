@@ -693,6 +693,7 @@ func aProvenFoundingAcceptance(t *testing.T, s *CoreServer, token string, id aPa
 	t.Helper()
 	a := SignerAcceptance{InviteToken: token, PairwiseAID: id.aid, MachineOwnerAID: id.aid,
 		PublicKey: id.key, OwnerKEL: id.kel, Name: "Sam Founder"}
+	a = givesABackupKey(t, a)
 	a.VouchPayload = string(foundingVouchText(id.aid, token, s.theNameThisOrganisationInvitesUnder(), a.Name))
 	var err error
 	if a.VouchSig, err = login.SignString(a.VouchPayload, id.seed); err != nil {
