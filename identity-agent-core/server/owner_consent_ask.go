@@ -301,11 +301,9 @@ func (ownerConsentAskHandler) Preview(s *CoreServer, ctx AskContext) (GenericPre
 	}
 	name, plain := ownerConsentNames(c.label)
 	// Nothing is offered to approve on a device that cannot sign it.
-	seed, err := s.ownerIdentitySigningSeed(c.owner)
-	if err != nil {
+	if _, err := s.ownerIdentityPublicKey(c.owner); err != nil {
 		return GenericPreview{}, errors.New("This device cannot use your owner key for " + name + " right now, so it cannot approve this.")
 	}
-	clear(seed)
 	p := c.ask.Params
 	details := make([]PreviewDetail, 0, len(p.Shown)+2)
 	for _, line := range p.Shown {

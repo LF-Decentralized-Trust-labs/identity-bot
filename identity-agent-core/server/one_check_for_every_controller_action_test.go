@@ -178,6 +178,12 @@ func TestTheOwnerOnlyListIsTheOneTheADRRecords(t *testing.T) {
 		"POST /api/recovery/holdings",
 		"POST /api/recovery/holdings/approve",
 		"POST /api/recovery/holdings/stop",
+		// The owner's device's side of a restore by an owner's approval (ADR-029
+		// Amendment 6).
+		"POST /api/restore/device/look",
+		"POST /api/restore/device/approve",
+		"POST /api/restore/device/decline",
+		"POST /api/restore/device/outcome",
 		"POST /api/signer/invites",
 		"POST /api/signer/invites/{token}/redeem",
 		// Asking the inviting app what it published for an invite this agent

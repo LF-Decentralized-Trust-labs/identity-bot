@@ -144,6 +144,15 @@ var controllerOwnerOnly = map[string]string{
 	"POST /api/recovery/holdings/approve": "approving a recovery is the whole of what a human gate decides",
 	"POST /api/recovery/holdings/stop":    "giving up a share makes somebody else's backups unopenable by this machine",
 
+	// The owner's device's side of a restore by an owner's approval (ADR-029
+	// Amendment 6). Looking opens the backup's key with the owner's, approving
+	// hands it to the machine, declining is signed, and asking for the outcome
+	// signs the restore's rotation where one waits for this owner.
+	"POST /api/restore/device/look":    "looking at a restore opens the backup's key with the owner's",
+	"POST /api/restore/device/approve": "approving a restore releases the backup's key and changes the identity's keys",
+	"POST /api/restore/device/decline": "declining a restore is the owner's answer, signed with the owner's key",
+	"POST /api/restore/device/outcome": "following a restore signs its change of keys with the owner's key",
+
 	// --- who may sign for this identity ---
 	"POST /api/signer/invites":                            "inviting a signer decides who else may sign for this identity",
 	"POST /api/signer/invites/{token}/redeem":             "redeeming a signer invitation adds somebody who may sign",
