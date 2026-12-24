@@ -21,9 +21,9 @@ import (
 const (
 	// Document is a signed Ask, an OOBI answer, a schema, a login bundle.
 	Document int64 = 1 << 20
-	// OOBI is an OOBI answer: a key log and what is needed to check it. The
-	// one limit for it, whoever reads it, so no reader refuses what another
-	// accepts.
+	// OOBI is an OOBI answer, or a witness's or watcher's copy of a key log: a
+	// key log and what is needed to check it. The limit for one read from where
+	// it is published or kept.
 	OOBI int64 = 8 << 20
 	// Request is a JSON request body sent to the core's own API.
 	Request int64 = 1 << 20

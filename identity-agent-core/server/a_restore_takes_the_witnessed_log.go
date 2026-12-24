@@ -176,6 +176,9 @@ func (s *CoreServer) readTheWitnessedLogAs(aid string, presented []map[string]in
 			}
 			copied, why := verifiedCopy(aid, served)
 			if copied == nil {
+				if len(served) == 0 && c.LogErr != "" {
+					why = "its copy was not read: " + c.LogErr
+				}
 				wait.Unreached = append(wait.Unreached, c.Key+" ("+why+")")
 				continue
 			}
