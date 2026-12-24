@@ -144,19 +144,8 @@ func (s *Service) putBack(id string) error {
 	if err != nil {
 		return fmt.Errorf("what this restore replaced cannot be read, so nothing was put back: %w", err)
 	}
-	for _, rel := range kept.Existed {
-		body, err := os.ReadFile(filepath.Join(dir, "files", rel))
-		if err != nil {
-			return fmt.Errorf("put %s back: %w", rel, err)
-		}
-		if err := atomicfile.Write(filepath.Join(s.DataDir, rel), body, 0o600); err != nil {
-			return fmt.Errorf("put %s back: %w", rel, err)
-		}
-	}
-	for _, rel := range kept.Created {
-		if err := os.Remove(filepath.Join(s.DataDir, rel)); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("remove %s: %w", rel, err)
-		}
+	if err := s.putTheFilesBack(dir, kept); err != nil {
+		return err
 	}
 	// The database last: the root seed and the files are put back first, so
 	// a database that cannot be put back never leaves this machine holding the
@@ -180,6 +169,27 @@ func (s *Service) putBack(id string) error {
 	}
 	if s.TheRootSeedChanged != nil {
 		s.TheRootSeedChanged()
+	}
+	return nil
+}
+
+// putTheFilesBack puts back the files an import replaced, and removes those it
+// made.
+func (s *Service) putTheFilesBack(dir string, kept whatTheImportReplaced) error {
+	defer s.holdTheLists()()
+	for _, rel := range kept.Existed {
+		body, err := os.ReadFile(filepath.Join(dir, "files", rel))
+		if err != nil {
+			return fmt.Errorf("put %s back: %w", rel, err)
+		}
+		if err := atomicfile.Write(filepath.Join(s.DataDir, rel), body, 0o600); err != nil {
+			return fmt.Errorf("put %s back: %w", rel, err)
+		}
+	}
+	for _, rel := range kept.Created {
+		if err := os.Remove(filepath.Join(s.DataDir, rel)); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove %s: %w", rel, err)
+		}
 	}
 	return nil
 }

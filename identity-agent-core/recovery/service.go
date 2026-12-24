@@ -228,6 +228,12 @@ type Service struct {
 	// keys, the rotation needs their signatures too: it is held and
 	// ErrAwaitingOwners answered until the owners' devices sign it.
 	RotateRestored func(identityAID string, with RotateWith) (*RotationResult, error)
+	// HoldTheLists is called before a restore, or its put-back, replaces files.
+	// It keeps every list this process holds in memory from being used until
+	// the function it answers is called, which loads each again from its file:
+	// what is made meanwhile waits, and is added to the list loaded. Nil holds
+	// nothing.
+	HoldTheLists func() (loadAgain func())
 	// GiveTheOwnersTheVolume gives the owners whose seal keys are given a way
 	// back into this machine's encrypted volume, as adoption does, and does
 	// nothing where there is no such volume. Nil where nothing can. Beside each
@@ -1073,10 +1079,8 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 	// a failure here has replaced nothing but some of these files, each with
 	// what the archive holds, and writing them again is the same write, so
 	// the session stays open for another attempt (ErrRestoreCanBeRetried).
-	for _, f := range checked.files {
-		if err := backup.RestoreFile(s.DataDir, f.rel, f.raw); err != nil {
-			return &ErrRestoreCanBeRetried{Err: err}
-		}
+	if err := s.restoreTheFiles(checked.files, payload); err != nil {
+		return &ErrRestoreCanBeRetried{Err: err}
 	}
 
 	if act != aMachinesSeedIsReplaced {
@@ -1275,6 +1279,39 @@ func (s *Service) identifierInTheArchivesDatabase(payload *RestoredPayload) (str
 	return store.IdentifierInDatabaseFile(path)
 }
 
+// holdTheLists is HoldTheLists where one is given.
+func (s *Service) holdTheLists() (loadAgain func()) {
+	if s.HoldTheLists == nil {
+		return func() {}
+	}
+	return s.HoldTheLists()
+}
+
+// restoreTheFiles writes an archive's files, in order, and then the two sign-in
+// records it carries as sections of their own. Every list is held once, for all
+// of them, so nothing is saved until the last is written.
+func (s *Service) restoreTheFiles(files []fileSection, payload *RestoredPayload) error {
+	defer s.holdTheLists()()
+	for _, f := range files {
+		if err := backup.RestoreFile(s.DataDir, f.rel, f.raw); err != nil {
+			return err
+		}
+	}
+	if raw, ok := payload.Bundle.Sections["login_relationships"]; ok && len(raw) > 0 {
+		path := filepath.Join(s.DataDir, "login_relationships.json")
+		if err := atomicfile.Write(path, raw, 0600); err != nil {
+			return fmt.Errorf("write login_relationships: %w", err)
+		}
+	}
+	if raw, ok := payload.Bundle.Sections["login_forgotten_parties"]; ok && len(raw) > 0 {
+		path := filepath.Join(s.DataDir, "login_forgotten_parties.json")
+		if err := atomicfile.Write(path, raw, 0600); err != nil {
+			return fmt.Errorf("write login_forgotten_parties: %w", err)
+		}
+	}
+	return nil
+}
+
 // restoreTheKeyMaterial writes the parts of an archive that exist nowhere else.
 //
 // The root seed derives every pairwise contact, sign-in relationship, asset
@@ -1302,18 +1339,6 @@ func (s *Service) restoreTheKeyMaterial(payload *RestoredPayload, act seedAct) e
 		// costs nothing.
 		_ = changed
 		s.TheRootSeedChanged()
-	}
-	if raw, ok := payload.Bundle.Sections["login_relationships"]; ok && len(raw) > 0 {
-		path := filepath.Join(s.DataDir, "login_relationships.json")
-		if err := atomicfile.Write(path, raw, 0600); err != nil {
-			return fmt.Errorf("write login_relationships: %w", err)
-		}
-	}
-	if raw, ok := payload.Bundle.Sections["login_forgotten_parties"]; ok && len(raw) > 0 {
-		path := filepath.Join(s.DataDir, "login_forgotten_parties.json")
-		if err := atomicfile.Write(path, raw, 0600); err != nil {
-			return fmt.Errorf("write login_forgotten_parties: %w", err)
-		}
 	}
 	return nil
 }

@@ -29,6 +29,7 @@ type Store struct {
 	enrolSecrets *enrolsecret.Store
 	assetsErr    error // why assets.json could not be read; nil when it could
 	secretsErr   error // why a file that can hold a secret could not be read
+	notLoaded    error // why nothing is saved: the files a restore wrote could not be loaded
 	assets       map[string]Asset
 	invites      map[string]AssetInvite
 	members      []AssetMember
@@ -171,7 +172,30 @@ func (s *Store) load() error {
 	return errors.Join(errs...)
 }
 
+// HoldForARestore keeps every use of the store waiting while a restore replaces
+// its files. The function it answers loads them again, as a start does, and lets
+// the uses go on. Nothing from before stays: where a file cannot be loaded, only
+// what was loaded from the others is held, the assets answer the error, no
+// new entry is taken and nothing is saved until every file loads.
+func (s *Store) HoldForARestore() (loadAgain func() error) {
+	s.mu.Lock()
+	return func() error {
+		defer s.mu.Unlock()
+		now, err := NewStore(s.dataDir)
+		s.assetsErr, s.notLoaded = err, err
+		if now == nil {
+			now = &Store{assets: map[string]Asset{}, invites: map[string]AssetInvite{}, empInvites: map[string]EmployeeInvite{}, employees: map[string]Employee{}}
+		}
+		s.assets, s.invites, s.members = now.assets, now.invites, now.members
+		s.requests, s.empInvites, s.employees = now.requests, now.empInvites, now.employees
+		return err
+	}
+}
+
 func (s *Store) saveLocked(path string, v interface{}) error {
+	if s.notLoaded != nil {
+		return s.notLoaded
+	}
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
@@ -258,6 +282,9 @@ func (s *Store) CreateInvite(inv AssetInvite) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.notLoaded != nil {
+		return s.notLoaded
+	}
 	inv.ID, inv.Token = enrolsecret.Digest(inv.Token), ""
 	s.invites[inv.ID] = inv
 	return s.saveLocked(s.invitesPath, s.invites)

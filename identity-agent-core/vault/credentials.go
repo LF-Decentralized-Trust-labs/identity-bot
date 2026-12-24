@@ -149,10 +149,26 @@ func (cv *CredentialVault) Reload() {
 func (cv *CredentialVault) ForgetKey() {
 	cv.mu.Lock()
 	defer cv.mu.Unlock()
+	cv.forgetKeyLocked()
+}
+
+func (cv *CredentialVault) forgetKeyLocked() {
 	clear(cv.key)
 	cv.key = nil
 	cv.loaded = false
 	cv.loadErr = nil
+}
+
+// HoldForARestore keeps every use of the vault waiting while a restore replaces
+// its file. The function it answers forgets the key and what was loaded, as
+// ForgetKey does, so the next use reads the file, and lets the uses go on.
+func (cv *CredentialVault) HoldForARestore() (loadAgain func() error) {
+	cv.mu.Lock()
+	return func() error {
+		defer cv.mu.Unlock()
+		cv.forgetKeyLocked()
+		return nil
+	}
 }
 
 // Exists reports whether a sealed vault is on disk, without opening it or

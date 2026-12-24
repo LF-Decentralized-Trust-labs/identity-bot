@@ -24,6 +24,7 @@ type RelationshipStore struct {
 	path      string
 	items     map[string]SiteRelationship
 	forgotten map[string]uint32
+	notLoaded error // why nothing is saved: the files a restore wrote could not be loaded
 }
 
 // ForgottenPartiesFile is where the parties a person forgot are kept, by the
@@ -45,6 +46,24 @@ func NewRelationshipStore(dataDir string) (*RelationshipStore, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+// HoldForARestore keeps every use of the store waiting while a restore replaces
+// its files. The function it answers loads them again, as a start does, and lets
+// the uses go on. Where they cannot be loaded the store is empty, takes nothing,
+// and does not save over them. A relationship it refuses is not held in memory
+// either.
+func (s *RelationshipStore) HoldForARestore() (loadAgain func() error) {
+	s.mu.Lock()
+	return func() error {
+		defer s.mu.Unlock()
+		now, err := NewRelationshipStore(filepath.Dir(s.path))
+		s.items, s.forgotten = map[string]SiteRelationship{}, map[string]uint32{}
+		if s.notLoaded = err; err == nil {
+			s.items, s.forgotten = now.items, now.forgotten
+		}
+		return err
+	}
 }
 
 func (s *RelationshipStore) forgottenPath() string {
@@ -72,6 +91,9 @@ func (s *RelationshipStore) All() []SiteRelationship {
 func (s *RelationshipStore) Put(rel SiteRelationship) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.notLoaded != nil {
+		return s.notLoaded
+	}
 	// Security: do not persist raw private seeds in the main relationships JSON.
 	// The AID (PairwiseAID) is the handle; keys are made again from the root.
 	rel.SeedB64 = ""
@@ -95,6 +117,9 @@ func (s *RelationshipStore) NextInstance(context string) uint32 {
 func (s *RelationshipStore) Forget(context string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.notLoaded != nil {
+		return s.notLoaded
+	}
 	rel, ok := s.items[context]
 	if !ok {
 		return nil
@@ -146,6 +171,9 @@ func (s *RelationshipStore) load() error {
 }
 
 func (s *RelationshipStore) saveLocked() error {
+	if s.notLoaded != nil {
+		return s.notLoaded
+	}
 	b, err := json.MarshalIndent(s.items, "", "  ")
 	if err != nil {
 		return err

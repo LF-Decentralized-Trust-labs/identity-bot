@@ -17,6 +17,9 @@ func (s *Store) CreateEmployeeInvite(inv EmployeeInvite) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.notLoaded != nil {
+		return s.notLoaded
+	}
 	inv.ID, inv.Token = enrolsecret.Digest(inv.Token), ""
 	s.empInvites[inv.ID] = inv
 	return s.saveLocked(s.empInvitesPath, s.empInvites)
@@ -155,6 +158,9 @@ func (s *Store) RevokeEmployeeInvite(id string) error {
 func (s *Store) UpsertEmployee(e Employee) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.notLoaded != nil {
+		return s.notLoaded
+	}
 	now := time.Now().UTC()
 	if existing, ok := s.employees[e.PairwiseAID]; ok {
 		e.CreatedAt = existing.CreatedAt
