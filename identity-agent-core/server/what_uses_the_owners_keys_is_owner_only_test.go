@@ -21,8 +21,9 @@ import (
 )
 
 // Every route the gate opens to a controller is followed, from its handler,
-// through the calls this module's code and keri-go can make. One that can reach a use of the owner's keys
-// must be on the owner-only list (controllerOwnerOnly, ADR-050).
+// through the calls this module's code and keri-go can make. One that can reach
+// a use of the owner's keys must be on the owner-only list (controllerOwnerOnly,
+// ADR-050).
 //
 // The routes come from the router and the calls from the source, so a route
 // added next month is judged without anybody naming it here. What counts as a
@@ -412,7 +413,7 @@ func (c *theCalls) handler(h http.Handler) *ssa.Function {
 func theWay(next map[*ssa.Function]*ssa.Function, fn *ssa.Function) string {
 	var steps []string
 	for ; fn != nil; fn = next[fn] {
-		steps = append(steps, fn.Name())
+		steps = append(steps, fn.String())
 	}
 	return strings.Join(steps, " > ")
 }

@@ -345,7 +345,7 @@ can make from there, and fails where one that is not on the list can:
 It takes the routes from the router and the calls from the source, so a new route is judged without
 being named anywhere. It also fails for a handler without a name of its own and for middleware put
 round one route, neither of which it follows, for middleware anywhere that can do one of the four,
-and for an owner's purpose kept in a package variable. It goes no further at a few functions that
+and for an owner's purpose written in a package variable's declaration. It goes no further at a few functions that
 lead to one of these uses and give whoever asked no use of the owner's keys; each is named in the
 test with the reason. What it does not see is under Limits.
 
@@ -362,7 +362,7 @@ archive: which of those are the owner's stays as decided above.
 | The test follows this repository's routes, not an add-on's | Coverage | No: an add-on closes its routes by its own rule (`Addon.ControllerOwnerOnly`) and tests them | Run the same test where an add-on is built in | tracked |
 | It does not follow a function kept in a field or a variable and handed on, uncalled, for another function to call, nor one handed to middleware that runs round every route | Coverage | No: the four routes are found without it | Follow those too | tracked |
 | It does not follow a call a library makes back into this code, such as an HTTP client's transport, or an `http.HandlerFunc` called through `ServeHTTP` | Coverage | No: the four routes are found without it | Follow those too | tracked |
-| It does not see a purpose a library writes, such as one decoded from a request into a `keyderivation.Purpose` | Coverage | No: no code here does that | Count those too | tracked |
+| It does not see a purpose a library writes, such as one decoded from a request into a `keyderivation.Purpose`, nor one that a function or an `init` puts inside a package variable | Coverage | No: no code here does that | Count those too | tracked |
 | It reads the code built by default for the system it runs on | Coverage | No: the routes are the same on every system | Run it with each system's build settings | tracked |
 | It judges only the four kinds of use above | By design | No: the other entries are held by the test that compares the list with this record | None: which of them are the owner's is a judgement | none |
 
