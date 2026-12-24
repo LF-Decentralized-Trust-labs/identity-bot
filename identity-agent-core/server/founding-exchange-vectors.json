@@ -1,5 +1,5 @@
 {
-  "about": "The texts a founding by an exchange signs (ADR-038 Amendment 2, ADR-087 Amendments 1 and 6): one JSON object of strings, keys sorted, no whitespace, '<', '>' and '&' written as themselves, U+2028 and U+2029 escaped, text that is not valid UTF-8 refused. Each is signed as UTF-8 by Ed25519 and the signature written in CESR (0B). backup_seal_public_keys_b64 joins the keys in the order sent with one comma; owner_did is the lowercase hex SHA-256 of the DID's signed form (IA-DIDCOMM-KEYS-V1, then each field preceded by its length in four bytes, big-endian). The request to prepare is signed three ways: by the claimer, by a separately named founding owner, and by the owner key it carries, each text naming its role. offer_binding is Blake3-256 over IA-BOX-OFFER-V4 and then the key and the backup signing key, each preceded by its length in four bytes, big-endian, as unpadded base64url.",
+  "about": "The texts a founding by an exchange signs (ADR-038 Amendments 2 and 4, ADR-087 Amendments 1 and 6): one JSON object of strings, keys sorted, no whitespace, '<', '>' and '&' written as themselves, U+2028 and U+2029 escaped, text that is not valid UTF-8 refused. Each is signed as UTF-8 by Ed25519 and the signature written in CESR (0B). backup_seal_public_keys_b64 joins the keys in the order sent with one comma; owner_did is the lowercase hex SHA-256 of the DID's signed form (IA-DIDCOMM-KEYS-V1, then each field preceded by its length in four bytes, big-endian). The request to prepare is signed three ways: by the claimer, by a separately named founding owner, and by the owner key it carries, each text naming its role. offer_binding is Blake3-256 over IA-BOX-OFFER-V4 and then the key and the backup signing key, each preceded by its length in four bytes, big-endian, as unpadded base64url.",
   "seeds": {
     "claimer": "6363636363636363636363636363636363636363636363636363636363636363",
     "founding_owner": "6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f",
@@ -176,6 +176,33 @@
       "signer": "owner_key",
       "text": "{\"backup_seal_public_keys_b64\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=,AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=\",\"challenge\":\"Y2hhbGxlbmdlLWZvci10aGUtdmVjdG9y\",\"claim_token\":\"CODE-1234 <claim>\",\"exchange_id\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"founded_owner_aid\":\"EFoundingOwnerIdentifierForTheExchangeVecto\",\"founded_owner_public_key\":\"DMhtAa2LL7aUsi_2Djydnn7ZDbVgR3K3RFDUCRO5qcuv\",\"machine_backup_signing_key\":\"LfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\",\"machine_public_key\":\"DIsjfXiOjqrvVQxtElgj-kXx_V_CmyyIvfhxEZRx_BMS\",\"owner_agent_endpoint\":\"https://owner.example/agent?a=1&b=2\",\"owner_aid\":\"EClaimerIdentifierForTheFoundingExchangeVect\",\"owner_did\":\"119e1deb48ce68eafc7402af39dac3145741283c8f2a37e90e1017c3628fb4b7\",\"owner_key\":\"DIMgpRl32MOMqKSSfGcN9YIeRJdhlF4V6e-yahUJ0jDq\",\"owner_next_digest\":\"EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8w\",\"owner_next_post_quantum_digest\":\"EAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAh\",\"owner_oobi\":\"https://owner.example/oobi/EClaimerIdentifierForTheFoundingExchangeVect?role=controller&x=1\",\"owner_public_key\":\"DKf236-POLibqM5km1lPkeTQH9xX-clJPfQ7XlCpmHNn\",\"role\":\"owner_key\"}",
       "signature": "0BBial0z7003zzxXngxxPSpyOIFyiR3LvtTKVEIO_daO5An5VbUrGh1faoenNa5aW7pDvwwe-QJv-QKoiZvh0ncL"
+    },
+    {
+      "label": "a request that a waiting machine replace a lost one",
+      "request": {
+        "exchange_id": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "adoption_code": "",
+        "owner_aid": "EClaimerIdentifierForTheFoundingExchangeVect",
+        "owner_public_key": "DKf236-POLibqM5km1lPkeTQH9xX-clJPfQ7XlCpmHNn",
+        "owner_kel": null,
+        "owner_signature": "",
+        "ceremony_id": "00112233445566778899aabbccddeeff",
+        "from": "EEstablishmentEventTheReplacementFollowsVect",
+        "expires_at": "2026-12-24T12:00:00Z",
+        "organisation": "EOrganisationWhoseMachineIsReplacedForVector",
+        "log": null,
+        "backup_seal_public_keys_b64": [
+          "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="
+        ],
+        "backup_seal_owner_bytes_b64": [
+          "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
+          "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="
+        ]
+      },
+      "signer": "claimer",
+      "text": "{\"backup_seal_owner_bytes_b64\":\"AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=,BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=\",\"backup_seal_public_keys_b64\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=,AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=\",\"ceremony_id\":\"00112233445566778899aabbccddeeff\",\"challenge\":\"Y2hhbGxlbmdlLWZvci10aGUtdmVjdG9y\",\"exchange_id\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"expires_at\":\"2026-12-24T12:00:00Z\",\"from\":\"EEstablishmentEventTheReplacementFollowsVect\",\"machine_public_key\":\"DIsjfXiOjqrvVQxtElgj-kXx_V_CmyyIvfhxEZRx_BMS\",\"organisation\":\"EOrganisationWhoseMachineIsReplacedForVector\",\"role\":\"replace_machine\"}",
+      "signature": "0BAFaRgCl4C9EaMVTKRWzlXZT5ACCZKYy3Yl6-0D_NfgcYxHwngJ92UNrtqbv85m5CFt7y3ITjdcM2Sz941EvUQG"
     },
     {
       "label": "cancel a prepared founding",

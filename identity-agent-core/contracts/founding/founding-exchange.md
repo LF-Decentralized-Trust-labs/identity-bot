@@ -1,4 +1,4 @@
-# A founding by an exchange: what is signed, what the hardware vouches for, and how the keys are derived (ADR-087 Amendments 1 and 6, ADR-038 Amendment 2)
+# A founding by an exchange: what is signed, what the hardware vouches for, and how the keys are derived (ADR-087 Amendments 1 and 6, ADR-038 Amendments 2 and 4)
 
 A machine founds its Identity Agent by an exchange with the owner's device:
 offer, prepare, anchor, commit. This document is the whole of what another
@@ -11,7 +11,7 @@ the binding), checked independently by `../check_founding_exchange_vectors.py`,
 and `../../backup/founding-salt-key-vectors.json` (the salted derivation),
 checked independently by `../check_founding_salt_key_vectors.py`. Both need the
 `blake3` module. The Go readings are `prepareFoundingText`,
-`cancelFoundingText` and `foundingStatusText` in the server package,
+`cancelFoundingText`, `foundingStatusText` and `replacementText` in the server package,
 `iacrypto.PairingOfferBinding`, and `backup.OwnKeyPath`.
 
 ## The one form of every text
@@ -67,6 +67,24 @@ device checks this before it anchors (`../owned/prepared-founding.md`).
 
 `{"challenge", "exchange_id", "owner_aid", "role"}`: the offer's challenge, the
 exchange, and the claimer whose key the machine accepted at prepare.
+
+## The request to replace a machine (role `replace_machine`)
+
+A machine that waits to be owned takes the place of an organisation's lost one
+through the owners (ADR-087 Amendment 6, ADR-038 Amendment 4). The owner who
+asks signs, with the key its own key log puts in force:
+
+| Field in the text | From |
+|---|---|
+| `backup_seal_public_keys_b64`, `backup_seal_owner_bytes_b64` | the request's keys and owner bytes, each in the order sent, joined by one comma; always in the text |
+| `ceremony_id`, `exchange_id`, `expires_at`, `from`, `organisation` | the request |
+| `challenge` | the offer |
+| `machine_public_key` | the offer's `public_key` |
+| `role` | `replace_machine` |
+
+The waiting machine checks it, and so does each owner's device before it signs
+the rotation, from the ceremony's terms. The text of an earlier version is not
+taken for it: the waiting machine answers `update_needed`.
 
 ## The answer about an exchange (role `founding_status`)
 

@@ -103,9 +103,11 @@ func TestAnOwnersDeviceSignsAReplacementOnlyOnARequestForThisCeremony(t *testing
 			out[k] = v
 		}
 		out["expires_at"] = expiresAt
-		out["owner_signature"] = claimer.sign(replacementText(replacementSigned{ExchangeID: offer.ExchangeID,
+		out["owner_signature"] = claimer.sign(theReplacementText(t, replacementSigned{ExchangeID: offer.ExchangeID,
 			Challenge: offer.Challenge, Organisation: o.a.MachineAID, MachineKey: offer.PublicKey,
-			Ceremony: ceremony, From: c.From, ExpiresAt: expiresAt}))
+			Ceremony: ceremony, From: c.From, ExpiresAt: expiresAt,
+			BackupSealPublicKeysB64: c.Replacement.BackupSealPublicKeysB64,
+			BackupSealOwnerBytesB64: c.Replacement.BackupSealOwnerBytesB64}))
 		return out
 	}
 	soon := ceremonyNow().Add(time.Hour).UTC().Format(time.RFC3339)

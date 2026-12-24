@@ -71,6 +71,21 @@ def prepare_text(req, offer, role):
     })
 
 
+def replace_text(req, offer, role):
+    return text({
+        "backup_seal_owner_bytes_b64": ",".join(req["backup_seal_owner_bytes_b64"]),
+        "backup_seal_public_keys_b64": ",".join(req["backup_seal_public_keys_b64"]),
+        "ceremony_id": req["ceremony_id"],
+        "challenge": offer["challenge"],
+        "exchange_id": req["exchange_id"],
+        "expires_at": req["expires_at"],
+        "from": req["from"],
+        "machine_public_key": offer["public_key"],
+        "organisation": req["organisation"],
+        "role": role,
+    })
+
+
 def public_key(seed):
     """Ed25519 public key from a 32-byte seed (RFC 8032, section 5.1.5)."""
     h = hashlib.sha512(seed).digest()
@@ -90,7 +105,7 @@ def binding(o):
     return base.b64url(h.digest())
 
 
-ROLES = {"prepare_founding", "founded_owner", "owner_key", "cancel_founding", "founding_status"}
+ROLES = {"prepare_founding", "founded_owner", "owner_key", "cancel_founding", "founding_status", "replace_machine"}
 STATES = {"offered", "prepared", "committed", "expired", "unknown"}
 
 
@@ -105,7 +120,8 @@ def main():
             base.fail("%s: role %r" % (label, role))
             continue
         if c.get("request") is not None:
-            base.same(label + ": the text the request builds", prepare_text(c["request"], offer, role), c["text"])
+            build = replace_text if role == "replace_machine" else prepare_text
+            base.same(label + ": the text the request builds", build(c["request"], offer, role), c["text"])
         else:
             base.same(label + ": the text in its one form", text(fields), c["text"])
             if role == "founding_status":

@@ -166,10 +166,10 @@ func (s *CoreServer) aBackupKeyIsAnothers(c *OwnerCeremony, given *anOwnersBacku
 
 // theClaimersBackupKeys are the keys the owner who asked for a replacement gave
 // with the request, recorded only once the rotation is made; none where c
-// replaces no machine.
+// replaces no machine, or began under an earlier version's text (signedWhole).
 func theClaimersBackupKeys(c *OwnerCeremony) (keys []anOwnersBackupKey) {
 	rp := c.Replacement
-	if rp == nil {
+	if rp == nil || !rp.signedWhole(c.ID, c.From) {
 		return nil
 	}
 	for i, k := range rp.BackupSealPublicKeysB64 {

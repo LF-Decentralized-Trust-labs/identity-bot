@@ -209,7 +209,8 @@ func aPhoneSignsAReplacement(t *testing.T, phone *CoreServer, base, token string
 	r := chi.NewRouter()
 	phone.mountCeremonySigningRoutes(r)
 	b, _ := json.Marshal(map[string]any{"invite_token": token, "raw_b64": offered.Raw, "threshold": terms.Threshold,
-		"machine_offer": replacement.Offer, "replacement": terms.Replacement})
+		"machine_offer": replacement.Offer, "replacement": terms.Replacement,
+		"revealed": whatAPhoneReads(t, phone, base, token).revealed})
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/redeemed-invites/ceremony-signature", strings.NewReader(string(b))))
 	if rec.Code != http.StatusOK {

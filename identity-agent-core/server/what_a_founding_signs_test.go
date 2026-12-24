@@ -100,7 +100,7 @@ func computeFoundingExchangeVectors(t *testing.T) foundingExchangeVectors {
 	named.OwnerDID = &ownerDID
 
 	var out foundingExchangeVectors
-	out.About = "The texts a founding by an exchange signs (ADR-038 Amendment 2, ADR-087 Amendments 1 and 6): one JSON object of " +
+	out.About = "The texts a founding by an exchange signs (ADR-038 Amendments 2 and 4, ADR-087 Amendments 1 and 6): one JSON object of " +
 		"strings, keys sorted, no whitespace, '<', '>' and '&' written as themselves, U+2028 and U+2029 escaped, text " +
 		"that is not valid UTF-8 refused. Each is signed as UTF-8 by Ed25519 and the signature written in CESR (0B). " +
 		"backup_seal_public_keys_b64 joins the keys in the order sent with one comma; owner_did is the lowercase hex " +
@@ -137,6 +137,17 @@ func computeFoundingExchangeVectors(t *testing.T) foundingExchangeVectors {
 	add("prepare, as the owner key signs it", "owner_key", alone, text)
 	text, _ = prepareFoundingText(named, offer, ownerKeyRole)
 	add("prepare naming a founding owner, as the owner key signs it", "owner_key", named, text)
+	replace := replaceAMachineRequest{ExchangeID: offer.ExchangeID, OwnerAID: claimer, OwnerPublicKey: alone.OwnerPublicKey,
+		Ceremony: "00112233445566778899aabbccddeeff", From: "EEstablishmentEventTheReplacementFollowsVect",
+		ExpiresAt: "2026-12-24T12:00:00Z", Organisation: "EOrganisationWhoseMachineIsReplacedForVector",
+		BackupSealPublicKeysB64: alone.BackupSealPublicKeysB64,
+		BackupSealOwnerBytesB64: []string{base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{3}, 32)),
+			base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{4}, 32))}}
+	text, _ = replacementText(replacementSigned{ExchangeID: replace.ExchangeID, Challenge: offer.Challenge,
+		Organisation: replace.Organisation, MachineKey: offer.PublicKey, Ceremony: replace.Ceremony, From: replace.From,
+		ExpiresAt: replace.ExpiresAt, BackupSealPublicKeysB64: replace.BackupSealPublicKeysB64,
+		BackupSealOwnerBytesB64: replace.BackupSealOwnerBytesB64})
+	add("a request that a waiting machine replace a lost one", "claimer", replace, text)
 	text, _ = cancelFoundingText(offer.Challenge, offer.ExchangeID, claimer)
 	add("cancel a prepared founding", "claimer", nil, text)
 	// Every answer the status route gives. A cancelled exchange is answered
