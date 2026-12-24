@@ -90,8 +90,13 @@ func VerifySignedLog(ownerAID string, records []map[string]interface{}) (*keri.S
 // SignedRival is the first of conflicting that is a validly signed event at a
 // place of presented other than the one presented holds there, or nil.
 func SignedRival(presented, conflicting []map[string]interface{}) map[string]interface{} {
+	if len(conflicting) == 0 {
+		return nil
+	}
+	// Judged once, for all of them.
+	log := asSignedLog(presented)
 	for _, rec := range conflicting {
-		if n, _ := SignedRivals(presented, []map[string]interface{}{rec}); n > 0 {
+		if log != nil && isSignedRival(log, rec) {
 			return rec
 		}
 	}

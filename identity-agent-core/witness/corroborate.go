@@ -760,12 +760,7 @@ func SignedRivals(presented, conflicting []map[string]interface{}) (valid, ignor
 	if len(conflicting) == 0 {
 		return 0, 0
 	}
-	var log *keri.SignedKELResult
-	if msgs, err := drivers.SignedMessagesFromRecords(presented); err == nil {
-		if l, err := keri.ValidateSignedKEL(msgs); err == nil {
-			log = l
-		}
-	}
+	log := asSignedLog(presented)
 	for _, rec := range conflicting {
 		if log != nil && isSignedRival(log, rec) {
 			valid++
@@ -774,6 +769,20 @@ func SignedRivals(presented, conflicting []map[string]interface{}) (valid, ignor
 		}
 	}
 	return valid, ignored
+}
+
+// asSignedLog is records judged as a signed key log, or nil when they are not
+// one.
+func asSignedLog(records []map[string]interface{}) *keri.SignedKELResult {
+	msgs, err := drivers.SignedMessagesFromRecords(records)
+	if err != nil {
+		return nil
+	}
+	log, err := keri.ValidateSignedKEL(msgs)
+	if err != nil {
+		return nil
+	}
+	return log
 }
 
 func isSignedRival(log *keri.SignedKELResult, rec map[string]interface{}) bool {

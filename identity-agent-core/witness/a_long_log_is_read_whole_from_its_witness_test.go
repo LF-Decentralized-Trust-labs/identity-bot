@@ -253,3 +253,29 @@ func behind(t *testing.T, w *aWitness, first func(http.ResponseWriter, *http.Req
 	t.Cleanup(front.Close)
 	return []BootstrapWitness{{AID: w.key, WitnessKey: w.key, URL: front.URL}}
 }
+
+// Looking for a second history among what a witness shows judges the log beside
+// it once, however many events the witness shows: a validly signed one is found
+// behind thousands that prove nothing.
+func TestTheLogIsJudgedOnceForAllTheEventsAWitnessShows(t *testing.T) {
+	l := longLog(t, 300)
+	start := time.Now()
+	if asSignedLog(l.records) == nil {
+		t.Fatal("the log does not verify")
+	}
+	once := time.Since(start)
+	shown := make([]map[string]interface{}, 5000)
+	for i := range shown {
+		shown[i] = map[string]interface{}{}
+	}
+	rival := l.ixn(t, l.saids[1], l.key1, "rival")
+	shown = append(shown, rival)
+	start = time.Now()
+	got := SignedRival(l.records, shown)
+	if took := time.Since(start); took > 200*once+2*time.Second {
+		t.Errorf("took %v, where judging the log once takes %v", took, once)
+	}
+	if got == nil || got["raw_bytes_b64"] != rival["raw_bytes_b64"] {
+		t.Fatal("the second history was not found")
+	}
+}
