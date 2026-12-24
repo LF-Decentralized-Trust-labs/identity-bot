@@ -342,9 +342,13 @@ can make from there, and fails where one that is not on the list can:
 - open, or hand over, the key that opens a backup; or
 - make a rotation, or commit a prepared event to a key log.
 
-It takes the routes from the router and the calls from the source, so a new route is judged without
-being named anywhere. It also fails for a handler without a name of its own and for middleware put
-round one route, neither of which it follows, for middleware anywhere that can do one of the four,
+It takes the routes from the router of a server with every part that routes are mounted for (assets,
+sign-in, OIDC, witness, watcher and updates among them), and the calls from the source, so a new
+route is judged without being named anywhere. Where a named function wraps handlers, every handler
+given to it answers for the route, and the test fails where one of them is not named where it is
+given, as when a helper or another wrapper passes on what it was given. It also fails for any other
+handler without a name of its own and for middleware put round one route, neither of which it
+follows, for middleware anywhere that can do one of the four,
 and for an owner's purpose written in a package variable's declaration. It goes no further at a few functions that
 lead to one of these uses and give whoever asked no use of the owner's keys; each is named in the
 test with the reason. What it does not see is under Limits.
@@ -360,6 +364,7 @@ archive: which of those are the owner's stays as decided above.
 | Limit | Kind | Does it stop this change doing its job? | Fix | Task |
 |---|---|---|---|---|
 | The test follows this repository's routes, not an add-on's | Coverage | No: an add-on closes its routes by its own rule (`Addon.ControllerOwnerOnly`) and tests them | Run the same test where an add-on is built in | tracked |
+| A route mounted only for a part of the server added later is followed once the test's server is given that part | Coverage | No: every part the routes are mounted for today is there | Give it the part with the route | none |
 | It does not follow a function kept in a field or a variable and handed on, uncalled, for another function to call, nor one handed to middleware that runs round every route | Coverage | No: the four routes are found without it | Follow those too | tracked |
 | It does not follow a call a library makes back into this code, such as an HTTP client's transport, or an `http.HandlerFunc` called through `ServeHTTP` | Coverage | No: the four routes are found without it | Follow those too | tracked |
 | It does not see a purpose a library writes, such as one decoded from a request into a `keyderivation.Purpose`, nor one that a function or an `init` puts inside a package variable | Coverage | No: no code here does that | Count those too | tracked |

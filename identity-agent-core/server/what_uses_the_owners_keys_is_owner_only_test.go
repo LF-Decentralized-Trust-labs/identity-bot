@@ -1,13 +1,17 @@
 package server
 
 import (
+	"go/ast"
 	"go/constant"
+	"go/parser"
 	"go/token"
 	"go/types"
 	"net/http"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,6 +22,8 @@ import (
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
 	"golang.org/x/tools/go/ssa/ssautil"
+
+	"identity-agent-core/update"
 )
 
 // Every route the gate opens to a controller is followed, from its handler,
@@ -59,7 +65,7 @@ func TestARouteThatUsesTheOwnersKeysIsOwnerOnly(t *testing.T) {
 	}
 
 	judged, found := 0, map[string]bool{}
-	router := newAuthTestServer(t).buildRouter()
+	router := aServerWithEveryRoute(t).buildRouter()
 	// Middleware put round every route is on no route's own way, so all there is
 	// in this repository is judged, by its shape.
 	for fn := range calls.all {
@@ -75,20 +81,22 @@ func TestARouteThatUsesTheOwnersKeysIsOwnerOnly(t *testing.T) {
 		if len(around) != len(router.Middlewares()) {
 			t.Errorf("%s: middleware of its own runs around it, which is not followed: do that work in the handler", route)
 		}
-		fn := calls.handler(h)
-		if fn == nil {
+		runs := calls.handler(h)
+		if len(runs) == 0 {
 			t.Errorf("%s: what it does is not known, because its handler has no name of its own: "+
-				"give the route a named function or a method, not one written in place or wrapped round another", route)
+				"give the route a named function or a method, not one written in place, and name it where it is wrapped", route)
 			return nil
 		}
 		judged++
-		if _, does := reaches[fn]; !does {
-			return nil
-		}
-		found[route] = true
-		if _, closed := isOwnerOnly(method, pattern); !closed {
-			t.Errorf("%s is open to a controller and can use the owner's keys:\n\t%s\n"+
-				"Put it on controllerOwnerOnly with its reason, and record it in ADR-050.", route, theWay(reaches, fn))
+		for _, fn := range runs {
+			if _, does := reaches[fn]; !does {
+				continue
+			}
+			found[route] = true
+			if _, closed := isOwnerOnly(method, pattern); !closed {
+				t.Errorf("%s is open to a controller and can use the owner's keys:\n\t%s\n"+
+					"Put it on controllerOwnerOnly with its reason, and record it in ADR-050.", route, theWay(reaches, fn))
+			}
 		}
 		return nil
 	})
@@ -113,6 +121,32 @@ func TestARouteThatUsesTheOwnersKeysIsOwnerOnly(t *testing.T) {
 		}
 	}
 	t.Logf("%d routes followed, %d use the owner's keys", judged, len(found))
+}
+
+// aServerWithEveryRoute is a server made as a running one is, with every part
+// that some of the routes are mounted for.
+func aServerWithEveryRoute(t *testing.T) *CoreServer {
+	t.Helper()
+	t.Setenv("OVERLAY_OWNS_ORG_ROUTES", "")
+	s, err := New(Config{DataDir: t.TempDir(), EntityType: "individual", LocalOwnerSecret: testOwnerSecret})
+	if err != nil {
+		t.Fatal(err)
+	}
+	endsItsBackgroundWork(t, s)
+	if s.UpdateService == nil {
+		// Made only in a build that carries a release signing key. The routes are
+		// walked here, never served.
+		s.UpdateService = &update.Service{}
+	}
+	for part, missing := range map[string]bool{
+		"asset handler": s.assetHandler == nil, "login handler": s.loginHandler == nil, "OIDC adapter": s.oidcAdapter == nil,
+		"witness service": s.WitnessService == nil, "watcher service": s.WatcherService == nil, "link verifier": s.LinkVerifier == nil,
+	} {
+		if missing {
+			t.Fatalf("the server has no %s, so the routes mounted for it would not be followed", part)
+		}
+	}
+	return s
 }
 
 const (
@@ -392,10 +426,12 @@ func keptInAField(in ssa.Instruction) bool {
 	return false
 }
 
-// handler is the function in the source that h runs, or nil where h is not a
-// function with a name of its own: one written in place, or wrapped round
-// another, does not say here which code it runs.
-func (c *theCalls) handler(h http.Handler) *ssa.Function {
+// handler is the function in the source that h runs, or none where h is not a
+// function with a name of its own: one written in place does not say here which
+// code it runs. One that a named function wrapped round another handler does not
+// either, so every handler given to that wrapper answers for it, and the wrapper
+// too; and there is none where one of them is not named where it is given.
+func (c *theCalls) handler(h http.Handler) []*ssa.Function {
 	v := reflect.ValueOf(h)
 	if v.Kind() != reflect.Func {
 		return nil
@@ -404,9 +440,112 @@ func (c *theCalls) handler(h http.Handler) *ssa.Function {
 	// A method handed over as a value: pkg.(*Type).Method-fm.
 	if method, ok := strings.CutSuffix(name, "-fm"); ok {
 		pkg, rest, _ := strings.Cut(method, ".(*")
-		return c.named["(*"+pkg+"."+rest]
+		name = "(*" + pkg + "." + rest
 	}
-	return c.named[name]
+	if fn := c.named[name]; fn != nil {
+		return []*ssa.Function{fn}
+	}
+	// What a wrapper returned, found by where it is written: the name it has when
+	// it runs changes with where the compiler puts it.
+	file, line := runtime.FuncForPC(v.Pointer()).FileLine(v.Pointer())
+	for fn := range c.all {
+		wrapper := fn.Parent()
+		if wrapper == nil || !wrapsAHandler(wrapper.Signature) || c.graph.Nodes[wrapper] == nil {
+			continue
+		}
+		if at := c.prog.Fset.Position(fn.Pos()); at.Line != line || filepath.Base(at.Filename) != filepath.Base(file) {
+			continue
+		}
+		if given := namedWhereGiven(c.graph.Nodes[wrapper].In); len(given) > 0 {
+			return append(given, wrapper, fn)
+		}
+		return nil
+	}
+	return nil
+}
+
+// namedWhereGiven is the function each of calls gives as its last argument, or
+// none where one of them gives what does not say which function it is: what the
+// caller was itself given or read from a variable, or a function written in place.
+func namedWhereGiven(calls []*callgraph.Edge) []*ssa.Function {
+	var given []*ssa.Function
+	for _, e := range calls {
+		if e.Site == nil || len(e.Site.Common().Args) == 0 {
+			return nil
+		}
+		args := e.Site.Common().Args
+		v := args[len(args)-1]
+		if as, ok := v.(*ssa.ChangeType); ok {
+			v = as.X
+		}
+		if made, ok := v.(*ssa.MakeClosure); ok {
+			v = made.Fn
+		}
+		// One written in place may call what its surroundings were given.
+		fn, ok := v.(*ssa.Function)
+		if !ok || fn.Parent() != nil {
+			return nil
+		}
+		if !slices.Contains(given, fn) {
+			given = append(given, fn)
+		}
+	}
+	return given
+}
+
+// A wrapped handler is judged only where it is named where it is wrapped. One
+// that comes through a helper, a second wrapper or a variable is not known, and
+// its route fails.
+func TestAWrappedHandlerIsKnownOnlyWhereItIsNamed(t *testing.T) {
+	const source = `package trial
+type handler func()
+type server struct{}
+func (*server) one() {}
+func two() {}
+var kept handler = two
+func mount(handler) {}
+func wrap(h handler) handler { return func() { h() } }
+`
+	for name, c := range map[string]struct {
+		mounts string
+		want   []string
+	}{
+		"named":                        {`func routes(s *server) { mount(wrap(s.one)); mount(wrap(two)) }`, []string{"(*trial.server).one$bound", "trial.two"}},
+		"through a helper":             {`func routes(s *server) { helper(s.one) }; func helper(h handler) { mount(wrap(h)) }`, nil},
+		"through two wrappers":         {`func routes(s *server) { mount(both(s.one)) }; func both(h handler) handler { return wrap(h) }`, nil},
+		"through one written in place": {`func routes(s *server) { helper(s.one) }; func helper(h handler) { mount(wrap(func() { h() })) }`, nil},
+		"one named, one not":           {`func routes(s *server) { mount(wrap(two)); helper(s.one) }; func helper(h handler) { mount(wrap(h)) }`, nil},
+		"captured":                     {`func routes(h handler) { func() { mount(wrap(h)) }() }`, nil},
+		"from a variable":              {`func routes() { mount(wrap(kept)) }`, nil},
+		"from a table":                 {`func routes(s *server) { for _, h := range []handler{s.one, two} { mount(wrap(h)) } }`, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := token.NewFileSet()
+			file, err := parser.ParseFile(files, "trial.go", source+c.mounts, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pkg, _, err := ssautil.BuildPackage(&types.Config{}, files, types.NewPackage("trial", "trial"), []*ast.File{file}, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, fn := range namedWhereGiven(cha.CallGraph(pkg.Prog).Nodes[pkg.Func("wrap")].In) {
+				got = append(got, fn.String())
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, c.want) {
+				t.Errorf("the handlers wrapped are %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// wrapsAHandler is whether a function has the shape
+// func(http.HandlerFunc) http.HandlerFunc.
+func wrapsAHandler(sig *types.Signature) bool {
+	handler := func(of *types.Tuple) bool { return of.Len() == 1 && of.At(0).Type().String() == "net/http.HandlerFunc" }
+	return handler(sig.Params()) && handler(sig.Results())
 }
 
 // theWay is the way from fn to the use it reaches, in words.
