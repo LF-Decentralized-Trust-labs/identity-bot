@@ -333,16 +333,20 @@ The entry for recovery also covers the owner's device's side of a restore by an 
 Each uses the owner's key, so each is done on the device that holds it.
 
 The list is still written by hand, with a reason for each entry. A test now follows every route the
-gate opens to a controller, from its handler through everything it can call, and fails where one
-that is not on the list can:
+gate opens to a controller, from its handler through the calls this repository's code and keri-go
+can make from there, and fails where one that is not on the list can:
 
-- make a key a person owns a machine or an organisation with;
+- make a key a person owns a machine or an organisation with, or a key for a purpose the source does
+  not tell (one read from a package variable or made from a number);
 - sign an event of an owner identity's log;
 - open, or hand over, the key that opens a backup; or
 - make a rotation, or commit a prepared event to a key log.
 
 It takes the routes from the router and the calls from the source, so a new route is judged without
-being named anywhere.
+being named anywhere. Where it cannot follow a route it fails rather than passing it: a handler
+without a name of its own, or middleware put round one route. It goes no further at a few functions
+that lead to such a key and give whoever asked no use of it; each is named in the test with the
+reason.
 
 ### What stays
 

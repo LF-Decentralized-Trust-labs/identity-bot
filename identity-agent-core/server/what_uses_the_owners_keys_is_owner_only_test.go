@@ -29,7 +29,8 @@ import (
 //
 //   - making a key a person owns a machine or an organisation with: any function
 //     that gives keyderivation.MachineOwner or keyderivation.OrganisationOwner
-//     as the purpose, in a call or in a field;
+//     as the purpose, in a call or in a field, or a purpose the source does not
+//     tell;
 //   - signing an event of an owner identity's log;
 //   - opening or handing over the key that opens a backup;
 //   - making a rotation, or committing a prepared event to a key log.
@@ -57,11 +58,15 @@ func TestARouteThatUsesTheOwnersKeysIsOwnerOnly(t *testing.T) {
 	}
 
 	judged, found := 0, map[string]bool{}
-	err := chi.Walk(newAuthTestServer(t).buildRouter(), func(method, pattern string, h http.Handler, _ ...func(http.Handler) http.Handler) error {
+	router := newAuthTestServer(t).buildRouter()
+	err := chi.Walk(router, func(method, pattern string, h http.Handler, around ...func(http.Handler) http.Handler) error {
 		if classify(method, pattern) == accessPublic || method == http.MethodOptions {
 			return nil
 		}
 		route := method + " " + pattern
+		if len(around) != len(router.Middlewares()) {
+			t.Errorf("%s: middleware of its own runs around it, which is not followed: do that work in the handler", route)
+		}
 		fn := calls.handler(h)
 		if fn == nil {
 			t.Errorf("%s: what it does is not known, because its handler has no name of its own: "+
@@ -187,6 +192,9 @@ func (c *theCalls) usesOfTheOwnersKeys(t *testing.T) map[*ssa.Function]string {
 				if _, compares := in.(*ssa.BinOp); compares {
 					continue
 				}
+				if v, ok := in.(ssa.Value); ok && v.Type() == purpose && !isOnlyCompared(v) && cannotBeTold(v) {
+					uses[fn] = "makes a key for a purpose the source does not tell"
+				}
 				for _, op := range in.Operands(nil) {
 					k, ok := (*op).(*ssa.Const)
 					if !ok || k.Value == nil || k.Type() != purpose {
@@ -204,6 +212,43 @@ func (c *theCalls) usesOfTheOwnersKeys(t *testing.T) map[*ssa.Function]string {
 	return uses
 }
 
+// cannotBeTold is whether v, a key's purpose, is made from a number or read from
+// a package variable. Every other purpose is a constant, counted where it is
+// given, or comes from one through a parameter, a field or a result.
+func cannotBeTold(v ssa.Value) bool {
+	for {
+		switch at := v.(type) {
+		case *ssa.Convert, *ssa.ChangeType, *ssa.MultiConvert, *ssa.TypeAssert, *ssa.Global:
+			return true
+		case *ssa.UnOp:
+			v = at.X
+		case *ssa.FieldAddr:
+			v = at.X
+		case *ssa.IndexAddr:
+			v = at.X
+		case *ssa.Field:
+			v = at.X
+		case *ssa.Index:
+			v = at.X
+		case *ssa.Lookup:
+			v = at.X
+		case *ssa.Extract:
+			v = at.Tuple
+		default:
+			return false
+		}
+	}
+}
+
+func isOnlyCompared(v ssa.Value) bool {
+	for _, r := range *v.Referrers() {
+		if _, compares := r.(*ssa.BinOp); !compares {
+			return false
+		}
+	}
+	return true
+}
+
 // whereToStop are the functions a route is not followed into, each with why
 // reaching it gives whoever asked no use of the owner's keys. One is allowed
 // only here, by name, and only while there is still something behind it.
@@ -211,6 +256,8 @@ func (c *theCalls) whereToStop(t *testing.T) map[*ssa.Function]string {
 	t.Helper()
 	server := "(*" + thisModule + "server.CoreServer)."
 	return map[*ssa.Function]string{
+		c.mustFind(t, thisModule+"server.relayEnrolmentSeed"): "makes the key of a relay enrolment for the purpose recorded with it, " +
+			"and refuses every purpose but a relay's and a contact's",
 		c.mustFind(t, server+"kickWitnessing"): "wakes this agent's own round with its witnesses, which runs without being asked " +
 			"and takes up only what they hold",
 		c.mustFind(t, server+"signReservedOwnerLogEvent"): "the engine's signer signs in an owner identity's log only what " +
@@ -260,15 +307,15 @@ func (c *theCalls) whatReaches(uses, stops map[*ssa.Function]string) map[*ssa.Fu
 // each route do everything. A function put in a field is not counted there; it
 // is found where the field is called.
 //
-// A request passed on to a router is not followed. It meets the gate again.
+// A request passed on to a router is followed no further than the router, whose
+// code is not read here: the request meets the gate again.
 func (c *theCalls) eachReached(fn *ssa.Function, reached func(*ssa.Function)) {
 	if n := c.graph.Nodes[fn]; n != nil {
 		for _, e := range n.Out {
 			if e.Site == nil {
 				continue
 			}
-			call := e.Site.Common()
-			if call.IsInvoke() && call.Method.Name() == "ServeHTTP" || !call.IsInvoke() && wasHandedOver(call.Value) {
+			if call := e.Site.Common(); !call.IsInvoke() && wasHandedOver(call.Value) {
 				continue
 			}
 			reached(e.Callee.Func)
