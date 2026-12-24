@@ -3,6 +3,7 @@ package server
 import (
 	"go/constant"
 	"go/token"
+	"go/types"
 	"net/http"
 	"reflect"
 	"runtime"
@@ -20,7 +21,7 @@ import (
 )
 
 // Every route the gate opens to a controller is followed, from its handler,
-// through everything it can call. One that can reach a use of the owner's keys
+// through the calls this module's code and keri-go can make. One that can reach a use of the owner's keys
 // must be on the owner-only list (controllerOwnerOnly, ADR-050).
 //
 // The routes come from the router and the calls from the source, so a route
@@ -44,9 +45,8 @@ import (
 // each checks for itself what the request carries.
 //
 // It reads the source, so it says what a handler can reach, not what it does
-// on a given request. It does not follow a function kept in a field and handed
-// on, uncalled, for another function to call, nor code built only for another
-// system than the one it runs on.
+// on a given request. What it does not see is in the limits table of ADR-050
+// Amendment 8.
 func TestARouteThatUsesTheOwnersKeysIsOwnerOnly(t *testing.T) {
 	calls := readTheCalls(t)
 	stops := calls.whereToStop(t)
@@ -59,6 +59,13 @@ func TestARouteThatUsesTheOwnersKeysIsOwnerOnly(t *testing.T) {
 
 	judged, found := 0, map[string]bool{}
 	router := newAuthTestServer(t).buildRouter()
+	// Middleware put round every route is on no route's own way, so all there is
+	// in this repository is judged, by its shape.
+	for fn := range calls.all {
+		if _, does := reaches[fn]; does && isMiddleware(fn.Signature) {
+			t.Errorf("%s is middleware and can use the owner's keys: do that work in a handler\n\t%s", fn, theWay(reaches, fn))
+		}
+	}
 	err := chi.Walk(router, func(method, pattern string, h http.Handler, around ...func(http.Handler) http.Handler) error {
 		if classify(method, pattern) == accessPublic || method == http.MethodOptions {
 			return nil
@@ -174,6 +181,8 @@ func (c *theCalls) usesOfTheOwnersKeys(t *testing.T) map[*ssa.Function]string {
 		c.mustFind(t, thisModule+"backup.SealContentKey"):                  "hands over the key that opens a backup",
 		c.mustFind(t, "(*"+thisModule+"keriengine.Engine).Commit"):         "commits a prepared event to a key log",
 		c.mustFind(t, keriGo+".BuildRotation"):                             "makes a rotation",
+		c.mustFind(t, keriGo+".BuildDelegatedRotation"):                    "makes a rotation",
+		c.mustFind(t, thisModule+"backup.OpenContentKey"):                  "opens the key that opens a backup",
 	}
 	keys := c.prog.ImportedPackage(thisModule + "keyderivation")
 	owners := map[string]constant.Value{}
@@ -209,12 +218,26 @@ func (c *theCalls) usesOfTheOwnersKeys(t *testing.T) map[*ssa.Function]string {
 			}
 		}
 	}
+	// What a package variable starts with is read by whoever names the variable,
+	// which is not followed.
+	for fn, does := range uses {
+		if fn.Synthetic == "package initializer" {
+			t.Errorf("%s: a package variable %s: give the purpose where the key is made", fn, does)
+		}
+	}
 	return uses
 }
 
+// isMiddleware is whether a function has the shape func(http.Handler) http.Handler.
+func isMiddleware(sig *types.Signature) bool {
+	handler := func(of *types.Tuple) bool { return of.Len() == 1 && of.At(0).Type().String() == "net/http.Handler" }
+	return handler(sig.Params()) && handler(sig.Results())
+}
+
 // cannotBeTold is whether v, a key's purpose, is made from a number or read from
-// a package variable. Every other purpose is a constant, counted where it is
-// given, or comes from one through a parameter, a field or a result.
+// a package variable. A purpose that comes through a parameter, a field or a
+// result is counted where its constant is given; one a library wrote into a
+// variable, as a decoder does, is not seen.
 func cannotBeTold(v ssa.Value) bool {
 	for {
 		switch at := v.(type) {
