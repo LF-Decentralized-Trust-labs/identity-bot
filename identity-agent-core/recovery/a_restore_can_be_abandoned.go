@@ -26,6 +26,10 @@ import (
 // session. It is allowed only where this machine held no identity when the
 // import began. A root seed it held then is kept and put back, so it only ever
 // removes what this restore wrote.
+// An import that failed after it began writing is under way like any other, so
+// it is abandoned or activated again. The put-back itself is written down before
+// it begins (Session.PuttingBack), so one that stopped part way is only ever
+// finished: asked again, or when the machine starts.
 // And it is allowed only until the restore's recovery rotation is made. From
 // then on a witness may hold that rotation, and only this machine sends it to
 // the others: put back while fewer of them hold it than the identity's
@@ -59,6 +63,33 @@ type whatTheImportReplaced struct {
 }
 
 func (s *Service) beforeDir(id string) string { return filepath.Join(s.sessionsDir(), id+".before") }
+
+// theImportWasKept is whether what the import of the session id replaces is
+// kept. The record is written before the import writes anything and removed
+// once all is put back, so without one there is nothing to put back.
+func (s *Service) theImportWasKept(id string) (bool, error) {
+	_, err := os.Stat(filepath.Join(s.beforeDir(id), "record.json"))
+	if err != nil && !os.IsNotExist(err) {
+		return false, fmt.Errorf("whether this restore wrote anything cannot be read: %w", err)
+	}
+	return err == nil, nil
+}
+
+// anImportIsToBePutBack is whether the restore sess may have written part of
+// its archive here, on a device where that can be put back.
+func (s *Service) anImportIsToBePutBack(sess Session) bool {
+	kept, err := s.theImportWasKept(sess.ID)
+	return sess.FreshMachine && (kept || err != nil)
+}
+
+// itsImportIsToBePutBack is anImportIsToBePutBack where the device holds nothing
+// but what the restore rec itself wrote.
+func (s *Service) itsImportIsToBePutBack(rec *sessionRecord) bool {
+	s.mu.Lock()
+	sess := rec.Session
+	s.mu.Unlock()
+	return s.anImportIsToBePutBack(sess) && s.refuseToPutBackWhatItDidNotWrite(rec) == nil
+}
 
 // keepWhatTheImportReplaces keeps, before the import writes anything, each
 // file it is to write that exists now and the identity database, and records
@@ -130,11 +161,13 @@ func (s *Service) keepWhatTheImportReplaces(id string, checked *checkedPayload) 
 }
 
 // Abandon ends a restore that has begun and not finished, and puts back what
-// its import replaced, nothing where it stopped before it wrote anything. It
-// refuses a restore that is running now, one that has not begun its import
-// (cancel ends that), one that began on a machine that already held an
-// identity, one whose recovery rotation is made, and one that did not write the
-// identity or the root seed this device holds now.
+// its import replaced. It refuses a restore that is running now, one that has
+// not been activated (cancel ends that), one that began on a machine that
+// already held an identity, one whose recovery rotation is made, and one that
+// did not write the identity or the root seed this device holds now. One that
+// ended, or stopped, before it wrote anything is only forgotten, and one whose
+// put-back has begun is finished: until it is, no other is abandoned, since what
+// another kept before its own import may be what this one is taking away.
 func (s *Service) Abandon(id string) error {
 	s.mu.Lock()
 	rec, ok := s.sessions[id]
@@ -156,13 +189,20 @@ func (s *Service) Abandon(id string) error {
 		s.mu.Unlock()
 		return &ErrCannotAbandon{Why: (&ErrAnotherRecoveryIsUnderWay{Running: true}).Error()}
 	}
+	if rec.Session.PuttingBack == "" && s.anotherIsBeingPutBackLocked(id) {
+		s.mu.Unlock()
+		return &ErrCannotAbandon{Why: (&ErrAnotherRecoveryIsUnderWay{PuttingBack: true}).Error()}
+	}
 	// No activation starts while this looks at the restore and puts it back,
 	// so none makes the rotation in between.
 	release := s.claimLocked(id)
 	sess := rec.Session
 	s.mu.Unlock()
 	defer release()
-	if !hasBegun(sess) {
+	if sess.PuttingBack != "" {
+		return s.putBackAndEnd(id, rec, sess.PuttingBack)
+	}
+	if !hasBegun(sess) && sess.State != SessionFailed {
 		return &ErrCannotAbandon{Why: "it has not begun restoring anything; cancel it instead"}
 	}
 	if nothing, err := s.itWroteNothing(sess); err != nil {
@@ -170,19 +210,95 @@ func (s *Service) Abandon(id string) error {
 	} else if nothing {
 		return s.endSession(id)
 	}
-	kept, err := s.whatAnAbandonPutsBack(rec, sess)
+	if _, err := s.whatAnAbandonPutsBack(rec, sess); err != nil {
+		return err
+	}
+	return s.putBackAndEnd(id, rec, AbandonedByAnOwner)
+}
+
+// putBackAndEnd puts back what the restore rec wrote and ends it, for code.
+// Whether it may be put back is settled first, with nothing changed where it may
+// not. The code is then written to the session before anything is put back, so a
+// machine that stops part way never carries the restore on: it finishes the
+// put-back when it starts. The caller holds the session in activating.
+func (s *Service) putBackAndEnd(id string, rec *sessionRecord, code string) error {
+	s.mu.Lock()
+	sess, archive := rec.Session, rec.Archive
+	s.mu.Unlock()
+	wasKept, err := s.theImportWasKept(id)
 	if err != nil {
 		return err
 	}
-	if err := s.putBack(id, *kept); err != nil {
-		return err
+	var kept *whatTheImportReplaced
+	if wasKept {
+		if !sess.FreshMachine {
+			return &ErrCannotAbandon{Why: "this machine held an identity before this restore began, " +
+				"and putting back could remove what was here"}
+		}
+		kept, err = s.whatIsPutBack(rec)
+		if errors.Is(err, errTheRecordIsDamaged) && sess.PuttingBack != "" {
+			// Its put-back can never be finished. Where nothing it wrote is
+			// here it is ended, so that the device is not kept from other work
+			// by it.
+			if here, err := s.mayHoldWhatItWrote(sess); err != nil {
+				return err
+			} else if !here {
+				return s.endSession(id)
+			}
+			return fmt.Errorf("%w. This device may hold what the restore wrote: %s", err, eraseItsData)
+		}
+		var refused *ErrCannotAbandon
+		if errors.As(err, &refused) && sess.PuttingBack != "" && sess.ApprovedTip == "" {
+			return &ErrCannotAbandon{Why: refused.Why + s.whatHelpsInstead(rec)}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if sess.PuttingBack == "" {
+		// What it wrote is written down with it, for a session saved before
+		// that was: from here on the device shows only what is left.
+		if err := s.recordWhatAnEarlierVersionLeft(rec); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		rec.Session.PuttingBack, rec.Archive = code, nil
+		s.mu.Unlock()
+		if err := s.writeSession(rec); err != nil {
+			s.mu.Lock()
+			rec.Session.PuttingBack, rec.Archive = "", archive
+			s.mu.Unlock()
+			return fmt.Errorf("could not record that this restore is being put back: %w", err)
+		}
+	}
+	if kept != nil {
+		if err := s.putBack(id, *kept); err != nil {
+			return err
+		}
 	}
 	return s.endSession(id)
 }
 
+// mayHoldWhatItWrote is whether this device holds the identity the restore sess
+// names, or a root seed that is not the one kept for it.
+func (s *Service) mayHoldWhatItWrote(sess Session) (bool, error) {
+	held, _, err := s.theIdentityHeld()
+	if err != nil {
+		return false, err
+	}
+	seed, err := secureenclave.LoadRootSeed(s.DataDir)
+	clear(seed)
+	return (held != "" && held == sess.IdentityAID) ||
+		!errors.Is(err, secureenclave.ErrNoRootSeed) && !s.theSeedIsTheOneKept(sess.ID), nil
+}
+
 // whatAnAbandonPutsBack is what abandoning the restore rec puts back, or why it
-// is not abandoned and what ends it instead.
+// is not abandoned and what ends it instead. One whose put-back has begun was
+// asked all this before it began, and is only finished.
 func (s *Service) whatAnAbandonPutsBack(rec *sessionRecord, sess Session) (*whatTheImportReplaced, error) {
+	if sess.PuttingBack != "" {
+		return s.whatIsPutBack(rec)
+	}
 	made, err := s.theRecoveryRotationIsMade(sess)
 	if err != nil {
 		return nil, err
@@ -359,12 +475,20 @@ func (s *Service) putAFileBack(dir, rel string) error {
 	return atomicfile.Write(filepath.Join(s.DataDir, rel), body, 0o600)
 }
 
-// endSession forgets a session and what was kept for it.
+// endSession forgets a session and what was kept for it. The record goes
+// first, so what is left of the rest is never put back from, and the session
+// last, so one that stops here is ended when it is asked again.
 func (s *Service) endSession(id string) error {
+	if err := os.Remove(filepath.Join(s.beforeDir(id), "record.json")); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.RemoveAll(s.beforeDir(id)); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	delete(s.sessions, id)
 	s.mu.Unlock()
 	s.Rotation.Forget(id)
 	s.forgetSession(id)
-	return os.RemoveAll(s.beforeDir(id))
+	return nil
 }

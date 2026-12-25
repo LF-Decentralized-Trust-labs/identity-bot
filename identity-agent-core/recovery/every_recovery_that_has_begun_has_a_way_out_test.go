@@ -627,6 +627,99 @@ func TestARecoveryThatCannotFinishIsToldWhatIsOpen(t *testing.T) {
 			}
 		})
 	}
+	// One whose put-back was cut off is finished by an abandon and by nothing
+	// else, and everything asked of it or of another beside it says so.
+	for _, tc := range []struct {
+		at      int
+		cut     string
+		besides bool
+	}{
+		{1, "before it takes anything", false}, {afterItsSeed, "before it takes anything", false},
+		{3, "before it takes anything", false}, {beforeItsRotation, "before it takes anything", false},
+		{3, "after the files", false}, {beforeItsRotation, "after the files", false},
+		{beforeItsRotation, "before it takes anything", true}, {beforeItsRotation, "after the files", true},
+	} {
+		for _, restarted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("its put-back cut off %s, stopped %s, another beside it %t, restarted %t", tc.cut,
+				whereARecoveryStops[tc.at].name, tc.besides, restarted), func(t *testing.T) {
+				d := aDeviceToRecoverOnto(t)
+				id, other := d.stopsAt(t, tc.at), ""
+				if tc.besides {
+					// Two that have begun, as an earlier version left them.
+					d.aside(t, id, func() { other = d.stopsAt(t, tc.at) })
+					d.saves(t, id, true)
+					d.saves(t, other, true)
+				}
+				d.starts(t)
+				d.isCutOffInItsPutBack(t, id, tc.cut == "after the files")
+				if restarted {
+					d.starts(t)
+				}
+				rec := d.svc.sessions[id]
+				if rec.Session.PuttingBack == "" {
+					t.Fatal("its put-back is not written down")
+				}
+				saysSo := func(asked string, err error) {
+					t.Helper()
+					if err == nil || !strings.Contains(err.Error(), abandonItAgain) {
+						t.Errorf("%s: not told to abandon it again: %v", asked, err)
+					}
+				}
+				saysSo("activated", d.activates(id))
+				_, err := d.svc.EndBegun(id)
+				saysSo("cancelled", err)
+				_, err = d.svc.Start(StartRequest{ArchiveB64: d.archive, Mnemonic: testMnemonic})
+				saysSo("another started", err)
+				if helps := d.svc.whatHelpsInstead(rec); !strings.Contains(helps, "Abandon it again") {
+					t.Errorf("what helps instead: %s", helps)
+				}
+				never := &ErrRestoreCannotFinish{WaitingForWitnesses{For: "history", Reason: abandonIt}}
+				if err := d.svc.waitsWhereItMayNotBeAbandoned(rec, never); err != error(never) {
+					t.Errorf("told to wait for its witnesses: %v", err)
+				}
+				if tc.besides {
+					saysSo("the other activated", d.activates(other))
+					saysSo("the other abandoned", d.svc.Abandon(other))
+				}
+				if err := d.svc.Abandon(id); err != nil {
+					t.Fatalf("not finished: %v", err)
+				}
+				if tc.besides {
+					d.endsAll(t, "the other", []string{"abandon", "cancel", "activate"}, other)
+				}
+				d.holdsNothing(t)
+			})
+		}
+	}
+}
+
+// isCutOffInItsPutBack abandons id and stops the put-back: before it takes
+// anything away, or with the files back and the identity database not.
+func (d *aDevice) isCutOffInItsPutBack(t *testing.T, id string, afterTheFiles bool) {
+	t.Helper()
+	if afterTheFiles {
+		if _, err := d.store.DB().Exec(`CREATE TRIGGER stops BEFORE DELETE ON identity BEGIN SELECT RAISE(ABORT, 'stopped'); END`); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.svc.Abandon(id); err == nil {
+			t.Fatal("the put-back did not stop")
+		}
+		if _, err := d.store.DB().Exec(`DROP TRIGGER stops`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := secureenclave.LoadRootSeed(d.dir); !errors.Is(err, secureenclave.ErrNoRootSeed) {
+			t.Fatalf("no file was put back, so this proves nothing: %v", err)
+		}
+		return
+	}
+	d.svc.HoldTheLists = func() func() { panic("stopped") }
+	defer func() {
+		if recover() == nil {
+			t.Fatal("the put-back did not stop")
+		}
+		d.svc.HoldTheLists = nil
+	}()
+	_ = d.svc.Abandon(id)
 }
 
 // A recovery that stopped while it asked its witnesses takes nothing written

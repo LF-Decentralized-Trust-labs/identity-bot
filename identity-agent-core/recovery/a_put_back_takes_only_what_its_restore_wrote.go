@@ -50,6 +50,13 @@ import (
 //	another identity or none      says cancel (2)  ends it          says cancel, or refuses
 //	its identity, rotated since   says cancel      ends it          finishes, and imports
 //	                                                                  nothing again
+//	in its put-back               finishes it      says abandon     says abandon again
+//	                                                 again
+//
+// While one is being put back no other is abandoned or activated: each says to
+// finish that first, which waits for no other. It is always finished, but where
+// the device has come to hold another identity, or this one with a rotation made
+// since: it is then cancelled.
 //
 // (1) What its archive holds is recorded as soon as it is open, before the
 // witnesses are asked. If it stops again before its rotation, whatever they
@@ -313,6 +320,9 @@ func (s *Service) refuseToPutBackWhatItDidNotWrite(rec *sessionRecord) error {
 		return nil
 	}
 	left := theTipItLeft(sess, wrote, events)
+	if sess.PuttingBack != "" && wrote != nil && left != "" && !rotatedAfter(events, left) {
+		return nil // it was as it left it when its put-back began, and only that goes on
+	}
 	if left == "" || len(events) == 0 || digestOf(events[len(events)-1]) != left ||
 		(wrote == nil && s.theKeyIsElsewhere()) {
 		return &ErrCannotAbandon{Why: "the identity this device holds is not shown to be as it left it" + nothingChanged}
@@ -446,8 +456,7 @@ func (e *ErrAnotherRecoveryIsUnderWay) Error() string {
 	case e.Running:
 		return "another recovery is being activated or ended on this device now: ask again when that finishes"
 	case e.PuttingBack:
-		return "an earlier recovery is being put back on this device: abandon it again to finish that, or start " +
-			"this Identity Agent again, and then go on here"
+		return "an earlier recovery is being put back on this device: " + abandonItAgain + ", and then go on here"
 	}
 	return "an earlier recovery has begun restoring onto this device and has not ended: finish it by activating it " +
 		"again, or abandon it to put this device back as it was, or cancel it where it cannot be put back, and then go on here"
@@ -500,10 +509,22 @@ func (s *Service) anotherIsRunningLocked(id string) bool {
 	return false
 }
 
+// anotherIsBeingPutBackLocked is whether the put-back of a recovery other than
+// id has begun and not finished.
+func (s *Service) anotherIsBeingPutBackLocked(id string) bool {
+	for other, rec := range s.sessions {
+		if other != id && rec.Session.PuttingBack != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // endEveryOther ends every session but id, whose recovery has finished, and
 // removes what was kept for each, on disk too where a session was not read when
 // this Identity Agent started: none of them may put anything back over the
-// identity that is live now.
+// identity that is live now. None of those held in memory is being put back: this
+// one would not have been carried on.
 func (s *Service) endEveryOther(id string) {
 	others := map[string]bool{}
 	entries, err := os.ReadDir(s.sessionsDir())
@@ -545,6 +566,8 @@ func (e *ErrHasBegun) Error() string {
 
 const (
 	activateItAgain = "activate it again to finish it"
+	abandonItAgain  = "abandon it again to finish that, or start this Identity Agent again"
+	eraseItsData    = "reset this device's Identity Agent data to begin again"
 	abandonIt       = "abandon it, which puts this device back as it was, or activate it again to finish it"
 )
 
@@ -556,9 +579,13 @@ const (
 func (s *Service) mayNotBeEndedAsItIs(rec *sessionRecord) error {
 	s.mu.Lock()
 	sess, wrote := rec.Session, rec.Wrote
+	canStillBeActivated := sess.Stage != "" || len(rec.Archive) > 0
 	s.mu.Unlock()
 	if nothing, err := s.itWroteNothing(sess); err != nil || nothing {
 		return err
+	}
+	if sess.PuttingBack != "" {
+		return s.mayNotEndInItsPutBack(rec, sess)
 	}
 	made, err := s.theRecoveryRotationIsMade(sess)
 	if err != nil {
@@ -581,16 +608,48 @@ func (s *Service) mayNotBeEndedAsItIs(rec *sessionRecord) error {
 			return err
 		}
 	}
+	if !canStillBeActivated {
+		return nil // as one that failed, which it was before it was found to have written something
+	}
 	if held == sess.IdentityAID && (wrote != nil && wrote.Taking || !rotatedAfter(events, theTipItLeft(sess, wrote, events))) {
 		return &ErrHasBegun{Instead: activateItAgain}
 	}
 	return nil
 }
 
+// mayNotEndInItsPutBack is mayNotBeEndedAsItIs for a restore whose put-back has
+// begun: it is finished, and ended as it is only where that is refused, or where
+// nothing is left to put back.
+func (s *Service) mayNotEndInItsPutBack(rec *sessionRecord, sess Session) error {
+	if kept, err := s.theImportWasKept(sess.ID); err != nil || !kept {
+		return err
+	}
+	_, err := s.whatIsPutBack(rec)
+	var refused *ErrCannotAbandon
+	switch {
+	case err == nil:
+		return &ErrHasBegun{Instead: "it is being put back; " + abandonItAgain}
+	case errors.As(err, &refused):
+		return nil
+	case !errors.Is(err, errTheRecordIsDamaged):
+		return err
+	}
+	if here, err := s.mayHoldWhatItWrote(sess); err != nil || !here {
+		return err
+	}
+	return &ErrHasBegun{Instead: "what it replaced cannot be put back; " + eraseItsData}
+}
+
 // whatHelpsInstead ends the reason a restore is not abandoned with what ends it.
 func (s *Service) whatHelpsInstead(rec *sessionRecord) string {
 	if s.mayNotBeEndedAsItIs(rec) == nil {
 		return ". Cancel it to end it and keep what this device holds"
+	}
+	s.mu.Lock()
+	puttingBack := rec.Session.PuttingBack != ""
+	s.mu.Unlock()
+	if puttingBack {
+		return ". Abandon it again to finish putting it back"
 	}
 	return ". Activate it again to finish it"
 }
@@ -632,7 +691,7 @@ func (s *Service) EndBegun(id string) (*Session, error) {
 		}
 	}
 	if err := s.endSession(id); err != nil {
-		log.Printf("[recovery] could not remove what session %s kept before its import: %v", id, err)
+		return nil, err
 	}
 	sess.State = SessionCancelled
 	return &sess, nil

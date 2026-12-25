@@ -926,7 +926,8 @@ func statusForActivateError(err error) int {
 	if secureenclave.IsRootSeedRefusal(err) {
 		return http.StatusPreconditionFailed
 	}
-	if errors.Is(err, recovery.ErrDrivenByItsExchange) {
+	var puttingBack *recovery.ErrPuttingBack
+	if errors.Is(err, recovery.ErrDrivenByItsExchange) || errors.As(err, &puttingBack) {
 		return http.StatusConflict
 	}
 	// This device does not take this restore: it is the wrong kind of device,
@@ -1334,14 +1335,13 @@ func (s *CoreServer) handleRecoveryAbandon(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusConflict, "Cannot abandon this restore", why)
 		return
 	}
+	s.forgetWhatIsBeingPutBack(id, abandoned)
 	var cannot *recovery.ErrCannotAbandon
 	switch {
 	case err == nil:
 		// In memory too: the engine the restore handed the identity's key log
 		// to stops serving it and signing for it.
-		if e, ok := s.KeriDriver.(interface{ Forget(aid string) }); ok && abandoned != "" {
-			e.Forget(abandoned)
-		}
+		s.forgetInTheEngine(abandoned)
 		// The salt of the key the restore named for this machine goes.
 		s.forgetTheRestoredMachinesSalt()
 		jsonreply.Write(w, http.StatusOK, map[string]any{"abandoned": true})

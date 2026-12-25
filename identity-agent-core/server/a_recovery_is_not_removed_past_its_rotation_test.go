@@ -240,7 +240,7 @@ func TestARecoveryAbandonedBeforeItsRotationIsDoneAgain(t *testing.T) {
 	if w := abandonsOnceItWaits(t, device, theOnlySession(t, device).ID); w.Code != http.StatusOK {
 		t.Fatalf("a recovery that made no rotation was not abandoned: %d %s", w.Code, w.Body)
 	}
-	if !strings.Contains(meanwhile, "being activated now") {
+	if !strings.Contains(meanwhile, "being put back") {
 		t.Fatalf("an activation while it was put back answered %s", meanwhile)
 	}
 	theStoreIsEmpty(t, device)

@@ -42,7 +42,11 @@ const (
 	SessionPending   SessionState = "pending_cancel_window"
 	SessionRotated   SessionState = "rotation_complete"
 	SessionActivated SessionState = "activated"
-	SessionFailed    SessionState = "failed"
+	// SessionFailed is a recovery that ended with nothing of it written here,
+	// or, onto a device that held the identity already, one that failed. One
+	// that failed after it began writing and can be put back stays
+	// SessionActivating, with Session.Error.
+	SessionFailed SessionState = "failed"
 	// SessionCancelled is a recovery somebody stopped during its window, which
 	// is what the window is for.
 	SessionCancelled SessionState = "cancelled"
@@ -115,8 +119,8 @@ type Session struct {
 	// AwaitingOwners is the recovery rotation this machine made and signed,
 	// held until the identity's owners sign it too.
 	AwaitingOwners *AwaitingOwners `json:"awaiting_owners,omitempty"`
-	// PuttingBack is, for a restore by approval being ended, the code it was
-	// refused with, written before anything is put back. A session so marked
+	// PuttingBack is, for a restore being ended, the code it was refused or
+	// abandoned with, written before anything is put back. A session so marked
 	// is never carried on: a restart finishes putting it back.
 	PuttingBack string `json:"putting_back,omitempty"`
 }
@@ -512,7 +516,7 @@ func (s *Service) Start(req StartRequest) (*Session, error) {
 	}
 
 	s.finishedWith(req.ArchiveRef)
-	sess = s.withWhenItCanFinish(sess)
+	sess = s.withWhenItCanFinish(rec, sess)
 	return &sess, nil
 }
 
@@ -539,7 +543,7 @@ func (s *Service) GetSession(id string) (*Session, error) {
 			sess.State = SessionPending
 		}
 	}
-	sess = s.withWhenItCanFinish(sess)
+	sess = s.withWhenItCanFinish(rec, sess)
 	return &sess, nil
 }
 
@@ -611,13 +615,13 @@ func (s *Service) Cancel(sessionID string) (*Session, error) {
 		s.mu.Unlock()
 		return nil, &ErrHasBegun{Instead: activateItAgain}
 	}
-	rec.Session.State = SessionCancelled
-	rec.Archive = nil
+	defer s.claimLocked(sessionID)()
 	sess := rec.Session
 	s.mu.Unlock()
 	if err := s.endSession(sessionID); err != nil {
-		log.Printf("[recovery] could not remove what session %s kept before its import: %v", sessionID, err)
+		return nil, err
 	}
+	sess.State = SessionCancelled
 	return &sess, nil
 }
 
@@ -722,6 +726,10 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 		s.mu.Unlock()
 		return nil, ErrDrivenByItsExchange
 	}
+	if code := rec.Session.PuttingBack; code != "" {
+		s.mu.Unlock()
+		return nil, &ErrPuttingBack{Code: code}
+	}
 	// One activation at a time. Two at once would each import the archive and
 	// each rotate, so the second is refused while the first runs.
 	if s.activating[sessionID] {
@@ -734,6 +742,12 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 	if s.anotherIsRunningLocked(sessionID) {
 		s.mu.Unlock()
 		return nil, &ErrAnotherRecoveryIsUnderWay{Running: true}
+	}
+	// Nor while another is being put back: what that takes away may be what
+	// this one restored too, and finishing it takes the rest.
+	if s.anotherIsBeingPutBackLocked(sessionID) {
+		s.mu.Unlock()
+		return nil, &ErrAnotherRecoveryIsUnderWay{PuttingBack: true}
 	}
 	if rec.Session.Stage == "" && !(hasBegun(rec.Session) && s.keptWhatItReplaced(sessionID)) {
 		if err := s.anotherIsUnderWayLocked(sessionID, true); err != nil {
@@ -950,7 +964,7 @@ func (s *Service) activateOpened(sessionID string, rec *sessionRecord, payload *
 		return nil, &ErrRestoreCanBeRetried{Err: err}
 	}
 	s.mu.Lock()
-	rec.Session.State = SessionActivating
+	rec.Session.State, rec.Session.Error = SessionActivating, ""
 	rec.Session.Waiting, rec.Session.WaitingFor, rec.Session.Duplicity = "", nil, nil
 	rec.Session.FreshMachine = fresh
 	rec.Wrote = wrote
@@ -977,6 +991,17 @@ func (s *Service) activateOpened(sessionID string, rec *sessionRecord, payload *
 			return nil, err
 		}
 		if secureenclave.IsRootSeedRefusal(err) {
+			return nil, err
+		}
+		// Something of the archive may be written here: the recovery is under
+		// way, with why it stopped, until it is activated again and finishes
+		// or is abandoned and put back.
+		sess.FreshMachine = fresh
+		if s.anImportIsToBePutBack(sess) {
+			s.mu.Lock()
+			rec.Session.Error = err.Error()
+			s.mu.Unlock()
+			_ = s.writeSession(rec)
 			return nil, err
 		}
 		// Refused for what THIS device is or holds, before anything was

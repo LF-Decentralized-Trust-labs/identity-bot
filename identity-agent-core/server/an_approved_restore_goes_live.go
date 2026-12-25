@@ -368,6 +368,9 @@ func (s *CoreServer) endTheRestore(id string, run *restoreRun, refusal *restoreR
 		}
 		if err != nil {
 			log.Printf("[restore] what the refused restore wrote could not be put back yet: %v", err)
+			if ex, err := s.DataStore.FoundingExchange(id); err == nil {
+				s.forgetWhatIsBeingPutBack(sessionID, ex.MachineAID)
+			}
 			s.holdRestoring(id, run, code)
 			return
 		}
@@ -578,14 +581,40 @@ func (s *CoreServer) refuseToAnswerAsTheIdentityYet(w http.ResponseWriter) bool 
 	return true
 }
 
+// forgetInTheEngine has the engine stop serving and signing for aid, an
+// identity whose restore was put back.
+func (s *CoreServer) forgetInTheEngine(aid string) {
+	if e, ok := s.KeriDriver.(interface{ Forget(aid string) }); ok && aid != "" {
+		e.Forget(aid)
+	}
+}
+
+// forgetWhatIsBeingPutBack is forgetInTheEngine for a restore whose put-back
+// has begun and has not finished: nothing is served or signed for it meanwhile.
+func (s *CoreServer) forgetWhatIsBeingPutBack(sessionID, aid string) {
+	if _, begun := s.recoveryService().PuttingBack()[sessionID]; begun {
+		s.forgetInTheEngine(aid)
+	}
+}
+
 // finishPuttingBack finishes, at start, every put-back a machine stopped
 // part-way through, whether or not its exchange's record survived, and
 // answers the codes they were refused with, by session.
 func (s *CoreServer) finishPuttingBack() map[string]string {
 	marked := s.recoveryService().PuttingBack()
 	for sessionID, code := range marked {
-		if err := s.recoveryService().EndApproved(sessionID, code); err != nil {
+		restored := ""
+		if sess, err := s.recoveryService().GetSession(sessionID); err == nil {
+			restored = sess.IdentityAID
+		}
+		if err := s.recoveryService().Abandon(sessionID); err != nil {
 			log.Printf("[restore] a put-back a restart found could not be finished: %v", err)
+			s.forgetWhatIsBeingPutBack(sessionID, restored)
+			continue
+		}
+		s.forgetInTheEngine(restored)
+		if code == recovery.AbandonedByAnOwner {
+			s.forgetTheRestoredMachinesSalt()
 		}
 	}
 	return marked

@@ -247,6 +247,11 @@ func (s *Service) LoadSessions() (int, error) {
 			continue
 		}
 		rec := &sessionRecord{Session: p.Session, Wrote: p.Wrote}
+		// One recorded as failed with something of its own to put back is under
+		// way.
+		if p.Session.State == SessionFailed && s.itsImportIsToBePutBack(rec) {
+			rec.Session.State = SessionActivating
+		}
 		if p.ArchiveB64 != "" {
 			if raw, derr := decodeArchiveInput(p.ArchiveB64); derr == nil {
 				rec.Archive = raw
@@ -301,7 +306,7 @@ func (s *Service) InProgress() []Session {
 				sess.State = SessionPending
 			}
 		}
-		out = append(out, s.withWhenItCanFinish(sess))
+		out = append(out, s.withWhenItCanFinish(rec, sess))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].StartedAt < out[j].StartedAt })
 	return out

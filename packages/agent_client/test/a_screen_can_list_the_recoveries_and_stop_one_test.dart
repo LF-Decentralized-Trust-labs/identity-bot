@@ -56,6 +56,28 @@ void main() {
     expect(s.state, 'cancelled');
   });
 
+  test('a recovery says why it stopped and whether it is being put back', () {
+    final stopped = RecoverySession.fromJson({
+      'id': 's1',
+      'state': 'activating',
+      'error': 'the disk is full',
+      'can_finish_now': true,
+    });
+    expect(stopped.error, 'the disk is full');
+    expect(stopped.isBeingPutBack, isFalse);
+    final ending = RecoverySession.fromJson({
+      'id': 's1',
+      'state': 'activating',
+      'putting_back': 'abandoned',
+      'waiting_for': {'for': 'receipts', 'another_history': true},
+    });
+    expect(ending.puttingBack, 'abandoned');
+    expect(ending.isBeingPutBack, isTrue);
+    expect(ending.canFinishNow, isFalse);
+    expect(ending.waitingFor!.anotherHistory, isTrue);
+    expect(RecoverySession.fromJson({'id': 's2'}).isBeingPutBack, isFalse);
+  });
+
   test('a recovery that could not be stopped throws', () async {
     final svc = RecoveryService(
         baseUrl: 'http://agent.test',
