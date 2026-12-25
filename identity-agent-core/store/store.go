@@ -904,6 +904,12 @@ type Store interface {
 	// key is taken from the proof.
 	RecordFirstIdentity(state IdentityState, proof foundingproof.Proof) error
 	SaveContact(contact ContactRecord) error
+	// ChangeContact saves what change makes of the contact aid as it is held
+	// now, and reports ErrNoSuchContact where there is none. Nothing else is
+	// written between the read and the save, so a contact that was removed stays
+	// removed and no other change is lost. An error of change's is returned and
+	// nothing is saved. change must not use the store.
+	ChangeContact(aid string, change func(*ContactRecord) error) error
 	GetContacts() ([]ContactRecord, error)
 	GetContact(aid string) (*ContactRecord, error)
 	DeleteContact(aid string) error

@@ -264,17 +264,14 @@ func (s *CoreServer) peerNotRemoved(aid string) (peerRecord, bool, error) {
 func (s *CoreServer) changeContact(aid string, change func(*store.ContactRecord) error) (*store.ContactRecord, error) {
 	didcommMu.Lock()
 	defer didcommMu.Unlock()
-	c, err := s.DataStore.GetContact(aid)
-	if err != nil {
+	var changed *store.ContactRecord
+	if err := s.DataStore.ChangeContact(aid, func(c *store.ContactRecord) error {
+		changed = c
+		return change(c)
+	}); err != nil {
 		return nil, err
 	}
-	if c == nil {
-		return nil, errNoSuchContact
-	}
-	if err := change(c); err != nil {
-		return nil, err
-	}
-	return c, s.DataStore.SaveContact(*c)
+	return changed, nil
 }
 
-var errNoSuchContact = errors.New("there is no such contact, or it was removed meanwhile")
+var errNoSuchContact = store.ErrNoSuchContact

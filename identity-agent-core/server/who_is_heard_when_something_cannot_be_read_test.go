@@ -320,6 +320,18 @@ type removedMeanwhile struct {
 
 func (r removedMeanwhile) GetContact(aid string) (*store.ContactRecord, error) {
 	c, err := r.Store.GetContact(aid)
+	r.removeOnce()
+	return c, err
+}
+
+func (r removedMeanwhile) ChangeContact(aid string, change func(*store.ContactRecord) error) error {
+	return r.Store.ChangeContact(aid, func(c *store.ContactRecord) error {
+		r.removeOnce()
+		return change(c)
+	})
+}
+
+func (r removedMeanwhile) removeOnce() {
 	if r.begun.CompareAndSwap(false, true) {
 		go func() { defer close(r.done); r.remove() }()
 		select {
@@ -327,7 +339,6 @@ func (r removedMeanwhile) GetContact(aid string) (*store.ContactRecord, error) {
 		case <-time.After(300 * time.Millisecond):
 		}
 	}
-	return c, err
 }
 
 // changedWhileItIsRemoved gives the receiver's owner's change to handler while
@@ -571,19 +582,12 @@ func TestAContactAddedAgainIsWrittenToWhereTheyAreNow(t *testing.T) {
 	}
 }
 
-// removedBeforeItIsSaved is a store in which the owner removes the contact just
-// before a change to its category is saved.
+// removedBeforeItIsSaved is a store in which the owner removes the contact while
+// its category is changed, and not when it is only read.
 type removedBeforeItIsSaved struct{ removedMeanwhile }
 
 func (r removedBeforeItIsSaved) GetContact(aid string) (*store.ContactRecord, error) {
 	return r.Store.GetContact(aid)
-}
-
-func (r removedBeforeItIsSaved) SaveContact(c store.ContactRecord) error {
-	if c.ContactCategory == "professional" {
-		_, _ = r.removedMeanwhile.GetContact(c.AID)
-	}
-	return r.Store.SaveContact(c)
 }
 
 // An organisation removed from the contacts while its invite is read stays
