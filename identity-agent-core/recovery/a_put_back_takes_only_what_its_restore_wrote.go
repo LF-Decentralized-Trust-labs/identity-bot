@@ -173,7 +173,7 @@ func (s *Service) whatTheArchiveBrings(payload *RestoredPayload) *whatTheRestore
 // theTipKept is the digest of the newest event of aid's key log in the database
 // the session id kept before its import, "" where it kept none.
 func (s *Service) theTipKept(id, aid string) (string, error) {
-	path := filepath.Join(s.beforeDir(id), "identity.db")
+	path := theCopyKept(s.beforeDir(id), "identity.db")
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		return "", nil
 	}

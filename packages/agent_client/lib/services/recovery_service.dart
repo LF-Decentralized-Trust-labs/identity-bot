@@ -834,7 +834,8 @@ class RecoveryService {
   /// Abandons a restore that began and cannot finish, or whose import failed,
   /// putting back what it wrote. Only the person at the device the restore runs on may, and only
   /// while its recovery rotation is not made: past it the core refuses, and
-  /// the restore can only be finished.
+  /// the restore can only be finished, or neither while a witness shows
+  /// another event of the identity in conflict with that rotation.
   Future<void> abandon(String id) async {
     final resp = await _client.post(Uri.parse('$_base/sessions/$id/abandon'));
     if (resp.statusCode != 200) {

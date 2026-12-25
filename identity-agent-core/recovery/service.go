@@ -1390,6 +1390,9 @@ func (s *Service) holdTheLists() (loadAgain func()) {
 func (s *Service) restoreTheFiles(files []fileSection, payload *RestoredPayload) error {
 	defer s.holdTheLists()()
 	for _, f := range files {
+		if err := s.moveAside(payload.sessionID, f.rel); err != nil {
+			return err
+		}
 		if err := backup.RestoreFile(s.DataDir, f.rel, f.raw); err != nil {
 			return err
 		}

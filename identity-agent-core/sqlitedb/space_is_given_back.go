@@ -81,7 +81,27 @@ func GiveSpaceBack(db *sql.DB) error {
 			}
 		}
 	}
-	return checkpoint(db)
+	_, err := checkpoint(db)
+	return err
+}
+
+// EmptyTheLog moves the write-ahead log of db into the database and empties it
+// on disk, for whoever must know that nothing replaced or deleted is left
+// there. It waits for whoever is using the database, no longer than within, and
+// is an error where they still are.
+func EmptyTheLog(db *sql.DB, within time.Duration) error {
+	for until := time.Now().Add(within); ; time.Sleep(50 * time.Millisecond) {
+		stoppedShort, err := checkpoint(db)
+		if err != nil && !IsBusy(err) {
+			return err
+		}
+		if err == nil && !stoppedShort {
+			return nil
+		}
+		if time.Now().After(until) {
+			return fmt.Errorf("the database is in use, so its log cannot be emptied")
+		}
+	}
 }
 
 // checkpoint moves the write-ahead log into the database and empties it on
@@ -90,22 +110,23 @@ func GiveSpaceBack(db *sql.DB) error {
 // usual busy timeout every write would stall behind a long read (a backup's
 // snapshot). A reader still holding an old snapshot makes it stop short; that
 // is not an error, and the next try finishes it.
-func checkpoint(db *sql.DB) error {
+func checkpoint(db *sql.DB) (stoppedShort bool, err error) {
 	ctx := context.Background()
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer conn.Close()
 	if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout = 0"); err != nil {
-		return err
+		return false, err
 	}
 	// The connection goes back to the pool with the timeout every other has.
 	defer conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", BusyTimeoutMS))
 	// A checkpoint that cannot finish says so in its first column, not as an
 	// error.
 	var busy, logged, moved int
-	return conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logged, &moved)
+	err = conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logged, &moved)
+	return busy != 0, err
 }
 
 // incrementalVacuum frees every free page. The pragma frees one page each
@@ -169,7 +190,7 @@ func FreeInStepsWhenThereIsRoom(db *sql.DB, path string) (bool, error) {
 	if _, err := conn.ExecContext(ctx, "VACUUM"); err != nil {
 		return false, err
 	}
-	if err := checkpoint(db); err != nil {
+	if _, err := checkpoint(db); err != nil {
 		return false, err
 	}
 	if err := db.QueryRow("PRAGMA auto_vacuum").Scan(&mode); err != nil {

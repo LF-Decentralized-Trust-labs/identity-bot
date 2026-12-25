@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"fmt"
 	"io/fs"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"identity-agent-core/activitylog"
 	"identity-agent-core/recovery"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
@@ -271,4 +273,55 @@ func TestAPutBackThatFailsIsFinished(t *testing.T) {
 			t.Fatalf("the backup is not recovered again: %d %s", w.Code, w.Body)
 		}
 	}
+}
+
+// What the running Identity Agent records while a recovery is under way goes
+// with it: the activity log is put back, though the archive has none.
+func TestWhatIsRecordedDuringARecoveryIsPutBack(t *testing.T) {
+	archive, device, _, _ := aRecoveryWithTwoWitnesses(t)
+	al, err := activitylog.Open(device.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { al.Close() })
+	device.ActivityLog = al
+	device.recordTraffic("", "m0", "", "didcomm.message.sent", "ok", "this device's own", nil)
+	stopsBeforeItsRotation(device)
+	restoreThrough(t, device, archive, sealTestMnemonic)
+	sess := theOnlySession(t, device)
+	device.recordWatcherFinding("kel_watcher_flagged", map[string]interface{}{"aid": sess.IdentityAID, "watcher": "EWatcher"})
+	device.recordTraffic(sess.IdentityAID, "m1", "", "didcomm.message.sent", "ok", "to a contact of the restored person", nil)
+	if w := abandonsOnceItWaits(t, device, sess.ID); w.Code != http.StatusOK {
+		t.Fatalf("not abandoned: %d %s", w.Code, w.Body)
+	}
+	for _, text := range []string{sess.IdentityAID, "to a contact of the restored person"} {
+		if at := theFilesThatSay(t, device, text); len(at) != 0 {
+			t.Fatalf("%q is left in %v", text, at)
+		}
+	}
+	if len(theFilesThatSay(t, device, "this device's own")) == 0 {
+		t.Fatal("what this device had recorded before is gone")
+	}
+	device.recordTraffic("", "m2", "", "didcomm.message.sent", "ok", "recorded since", nil)
+	if len(theFilesThatSay(t, device, "recorded since")) == 0 {
+		t.Fatal("nothing is recorded any more")
+	}
+}
+
+func theFilesThatSay(t *testing.T, s *CoreServer, text string) (found []string) {
+	t.Helper()
+	err := filepath.WalkDir(s.DataDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		if bytes.Contains(raw, []byte(text)) {
+			found = append(found, filepath.Base(path))
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return found
 }

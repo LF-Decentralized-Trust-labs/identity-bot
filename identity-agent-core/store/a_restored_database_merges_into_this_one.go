@@ -12,6 +12,7 @@ import (
 
 	"identity-agent-core/drivers"
 	"identity-agent-core/foundingproof"
+	"identity-agent-core/sqlitedb"
 )
 
 // ImportSnapshot brings the contents of a backed-up database into this one.
@@ -168,6 +169,18 @@ func (s *SQLiteStore) importSnapshot(path string, with SeedAndKind, report *Impo
 	}
 	defer conn.ExecContext(ctx, fmt.Sprintf("PRAGMA foreign_keys=%d", hadForeignKeys))
 
+	if everyRow {
+		// What a put-back deletes is overwritten, not left in free space.
+		var hadSecure int
+		if err := conn.QueryRowContext(ctx, "PRAGMA secure_delete").Scan(&hadSecure); err != nil {
+			return fmt.Errorf("prepare the put-back: %w", err)
+		}
+		if _, err := conn.ExecContext(ctx, "PRAGMA secure_delete=ON"); err != nil {
+			return fmt.Errorf("prepare the put-back: %w", err)
+		}
+		defer conn.ExecContext(ctx, fmt.Sprintf("PRAGMA secure_delete=%d", hadSecure))
+	}
+
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("prepare the restore: %w", err)
@@ -274,7 +287,7 @@ func (s *SQLiteStore) importSnapshot(path string, with SeedAndKind, report *Impo
 // written anything. Idempotent: running it twice on the same file is a check
 // and then a no-op.
 func PrepareSnapshotForImport(path string) error {
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", sqlitedb.URI(path))
 	if err != nil {
 		return fmt.Errorf("open the backed-up database: %w", err)
 	}

@@ -1293,7 +1293,7 @@ func (s *CoreServer) restoredRotationIsReceipted(aid string) (bool, string, erro
 		return true, "", nil
 	}
 	if c.Contradicted {
-		return false, "", fmt.Errorf("a witness holds another history than the restored one: %s", c.Why)
+		return false, "", &recovery.ErrAnotherHistoryIsHeld{Why: c.Why}
 	}
 	return false, "", &recovery.ErrWaitingForWitnesses{WaitingForWitnesses: recovery.WaitingForWitnesses{
 		For: "receipts", Named: c.Designated, Answered: c.Held, Needed: c.Required,
