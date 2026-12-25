@@ -71,16 +71,20 @@ func (s *CoreServer) theRestoredMachinesSalt(create bool) ([]byte, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return nil, err
 	}
-	sealed, err := secureenclave.HoldKeyUnderTheGate(s.DataDir, restoredKeySaltUse, salt)
-	if err != nil {
-		return nil, fmt.Errorf("the salt of this machine's new key cannot be held: %w", err)
-	}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
+	letGo := secureenclave.KeepTheGateKey(s.DataDir) // across the seal and the write
+	sealed, err := secureenclave.HoldKeyUnderTheGate(s.DataDir, restoredKeySaltUse, salt)
+	if err != nil {
+		letGo()
+		return nil, fmt.Errorf("the salt of this machine's new key cannot be held: %w", err)
+	}
 	// Create, not Write: where another pass made one first, its salt is the
 	// one the new key was named with.
-	if err := atomicfile.Create(path, sealed, 0600); err != nil {
+	err = atomicfile.Create(path, sealed, 0600)
+	letGo()
+	if err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return s.theRestoredMachinesSalt(false)
 		}

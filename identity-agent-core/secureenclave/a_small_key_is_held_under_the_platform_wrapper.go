@@ -115,7 +115,7 @@ func OpenKeyHeldUnderTheWrapper(what string, held []byte) (key []byte, wrapped b
 	}
 	k, err := base64.StdEncoding.DecodeString(env.Key)
 	if err != nil {
-		return nil, false, fmt.Errorf("held key envelope corrupt: %w", err)
+		return nil, false, fmt.Errorf("%w: its key is damaged: %v", ErrNotAHeldKey, err)
 	}
 	if env.Wrap == seedWrapNone {
 		return k, false, nil

@@ -62,6 +62,9 @@ type ExportResult struct {
 	Tiers        []string
 	SnapshotType string
 
+	// messagingKeysLeftOut is the Collector's MessagingKeysLeftOut.
+	messagingKeysLeftOut *bool
+
 	// VerifiedAtCreation says the finished bytes carry their identity's
 	// signature, and were decrypted with the content key, before it was
 	// wiped, and held what was collected. The signature is checked as a

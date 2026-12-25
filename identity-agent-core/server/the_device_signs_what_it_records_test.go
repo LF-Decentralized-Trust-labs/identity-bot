@@ -8,6 +8,7 @@ import (
 	"errors"
 	"identity-agent-core/devicekind"
 	"identity-agent-core/iacrypto"
+	"identity-agent-core/keysetfiles"
 	"identity-agent-core/recovery"
 	"identity-agent-core/secureenclave"
 	"net/http"
@@ -51,13 +52,22 @@ func newTwoCores(t *testing.T) *twoCores {
 	if _, err := device.DataStore.(*store.SQLiteStore).DB().Exec(`VACUUM INTO ?`, filepath.Join(dir, "identity.db")); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"agent_bodies.json", "assets.json", "controller_grants.json", "didcomm_keys.json", "employees.json", "owner_authority.json", "certs/ca.crt", "certs/ca.key"} {
+	for _, name := range []string{"agent_bodies.json", "assets.json", "controller_grants.json", "employees.json", "owner_authority.json", "certs/ca.crt", "certs/ca.key"} {
 		b, err := os.ReadFile(filepath.Join(device.DataDir, name))
 		if err != nil {
 			continue
 		}
 		os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700)
 		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, _, err := keysetfiles.Files{DataDir: device.DataDir}.Together()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw != nil {
+		if err := os.WriteFile(filepath.Join(dir, keysetfiles.TogetherFile), raw, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

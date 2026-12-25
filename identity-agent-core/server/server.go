@@ -114,6 +114,9 @@ type CoreServer struct {
 	// messaging is what is remembered of the peers list and the messaging key
 	// file (a_messaging_record_is_read_again_when_it_changes.go).
 	messaging messagingRecords
+	// tidyMessagingKeys has a restore's messaging keys sealed at once.
+	tidyMessagingKeys asked
+
 	// introductions bounds how many strangers are entertained (first_contact.go).
 	introductions introductionLimiter
 	// ownersAtDoors bounds how often messages have the key log read

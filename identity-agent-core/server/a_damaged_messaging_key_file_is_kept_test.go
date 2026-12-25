@@ -12,7 +12,14 @@ import (
 
 	"identity-agent-core/didcomm"
 	"identity-agent-core/internal/coretypes"
+	"identity-agent-core/keysetfiles"
 )
+
+// didcommKeysPath is the file that held every messaging keyset before each was
+// sealed in one of its own, and that a restore writes.
+func (s *CoreServer) didcommKeysPath() string {
+	return filepath.Join(s.DataDir, keysetfiles.TogetherFile)
+}
 
 // The messaging key file is read as empty only when it is not there. When it
 // is there and cannot be used, every way in refuses, says the keys are

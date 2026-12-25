@@ -605,6 +605,12 @@ func (s *Service) exportAskedBy(mnemonic, seedB64, passphrase, destPath string, 
 		recordFailure(opts.Tiers, err, time.Since(start))
 		return nil, err
 	}
+	made.messagingKeysLeftOut = collector.MessagingKeysLeftOut
+	if lacks := made.messagingKeysLeftOut; lacks != nil && *lacks {
+		s.keepTheCopyThatHoldsTheMessagingKeys(filepath.Base(destPath))
+	} else if lacks != nil {
+		s.letTheCopyThatHeldTheMessagingKeysGo(false)
+	}
 	// An archive written to a file and not put in place by the end of this
 	// run is removed, whatever ended it; and so is one made to be carried
 	// away, unless it is answered, when it is its caller's to remove. One

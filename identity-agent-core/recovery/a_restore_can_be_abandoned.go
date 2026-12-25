@@ -5,9 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
 
 	"identity-agent-core/atomicfile"
 	"identity-agent-core/backup"
+	"identity-agent-core/keysetfiles"
+	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 )
 
@@ -44,6 +48,10 @@ type whatTheImportReplaced struct {
 	Created []string `json:"created"`
 	// Database is that the identity database was kept, as identity.db here.
 	Database bool `json:"database"`
+	// MessagingKeysets is that the sealed messaging keysets are among Existed.
+	// The archive's are sealed beside them after they are written, so putting
+	// back removes every one that is not.
+	MessagingKeysets bool `json:"messaging_keysets"`
 }
 
 func (s *Service) beforeDir(id string) string { return filepath.Join(s.sessionsDir(), id+".before") }
@@ -69,7 +77,22 @@ func (s *Service) keepWhatTheImportReplaces(id string, checked *checkedPayload) 
 	for _, f := range checked.files {
 		paths = append(paths, f.rel)
 	}
-	var kept whatTheImportReplaced
+	// The copy of the messaging keys' key is written before the identity secret
+	// can change, so that the change moves it too.
+	letGo := sync.OnceFunc(secureenclave.KeepTheGateKey(s.DataDir))
+	defer letGo()
+	keysets, err := keysetfiles.SealedFiles(s.DataDir)
+	if err != nil {
+		return fmt.Errorf("read the messaging keys before the restore replaces them: %w", err)
+	}
+	// Beside the sealed keysets, the key they are under, and the file they were
+	// kept in before: where that still holds them it is sealed and replaced
+	// while the restore runs, whether or not the archive has one.
+	paths = append(paths, keysets...)
+	paths = append(paths, keysetfiles.DeviceKeyFile, keysetfiles.TogetherFile)
+	slices.Sort(paths)
+	paths = slices.Compact(paths)
+	kept := whatTheImportReplaced{MessagingKeysets: true}
 	for _, rel := range paths {
 		raw, err := os.ReadFile(filepath.Join(s.DataDir, rel))
 		switch {
@@ -87,6 +110,7 @@ func (s *Service) keepWhatTheImportReplaces(id string, checked *checkedPayload) 
 			return fmt.Errorf("read %s before the restore replaces it: %w", rel, err)
 		}
 	}
+	letGo() // the database may be large, and is not under the gate
 	if sqlStore, ok := s.Store.(*store.SQLiteStore); ok {
 		snap, err := backup.SnapshotSQLite(sqlStore.DB(), dir)
 		if err != nil {
@@ -201,16 +225,50 @@ func (s *Service) putBack(id string) error {
 // made.
 func (s *Service) putTheFilesBack(dir string, kept whatTheImportReplaced) error {
 	defer s.holdTheLists()()
+	sealed := map[string][]byte{}
+	for _, rel := range kept.Existed {
+		if filepath.Dir(rel) == keysetfiles.Dir && rel != keysetfiles.DeviceKeyFile {
+			raw, err := os.ReadFile(filepath.Join(dir, "files", rel))
+			if err != nil {
+				return fmt.Errorf("put %s back: %w", rel, err)
+			}
+			sealed[rel] = raw
+		}
+	}
 	for _, rel := range kept.Existed {
 		body, err := os.ReadFile(filepath.Join(dir, "files", rel))
 		if err != nil {
 			return fmt.Errorf("put %s back: %w", rel, err)
+		}
+		if rel == keysetfiles.DeviceKeyFile {
+			// The same key may be held another way by now (the identity secret
+			// was changed), and then only the file that is here opens.
+			_, serr := os.Stat(filepath.Join(s.DataDir, rel))
+			opens, known := (keysetfiles.Files{DataDir: s.DataDir}).StillOpens(sealed)
+			if serr == nil && (opens || !known) {
+				continue
+			}
 		}
 		if err := atomicfile.Write(filepath.Join(s.DataDir, rel), body, 0o600); err != nil {
 			return fmt.Errorf("put %s back: %w", rel, err)
 		}
 	}
 	for _, rel := range kept.Created {
+		if err := os.Remove(filepath.Join(s.DataDir, rel)); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove %s: %w", rel, err)
+		}
+	}
+	if !kept.MessagingKeysets {
+		return nil
+	}
+	now, err := keysetfiles.SealedFiles(s.DataDir)
+	if err != nil {
+		return fmt.Errorf("remove the restored messaging keys: %w", err)
+	}
+	for _, rel := range now {
+		if slices.Contains(kept.Existed, rel) {
+			continue
+		}
 		if err := os.Remove(filepath.Join(s.DataDir, rel)); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("remove %s: %w", rel, err)
 		}

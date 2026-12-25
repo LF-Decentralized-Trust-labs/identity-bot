@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -77,6 +78,12 @@ func KeepTheNewestExports(dir, name string) error {
 	kept = append(kept, name)
 
 	var firstErr error
+	// One kept for its messaging keys is beside those, not one of them.
+	var beside []string
+	if held := keptForItsMessagingKeys(dir); slices.Contains(kept, held) {
+		beside = []string{held}
+		kept = slices.DeleteFunc(kept, func(n string) bool { return n == held })
+	}
 	for len(kept) > ExportsKept {
 		if err := os.Remove(filepath.Join(dir, kept[0])); err != nil &&
 			!errors.Is(err, os.ErrNotExist) && firstErr == nil {
@@ -84,7 +91,7 @@ func KeepTheNewestExports(dir, name string) error {
 		}
 		kept = kept[1:]
 	}
-	if err := writeTheListOfExports(ledger, kept); err != nil {
+	if err := writeTheListOfExports(ledger, append(beside, kept...)); err != nil {
 		return err
 	}
 	return firstErr
@@ -193,6 +200,7 @@ func keepNoMoreExportsThanAreKept(dir string) (removed []string, err error) {
 			there = append(there, n)
 		}
 	}
+	held := keptForItsMessagingKeys(dir)
 	if len(there) <= ExportsKept {
 		return nil, nil
 	}
@@ -210,6 +218,9 @@ func keepNoMoreExportsThanAreKept(dir string) (removed []string, err error) {
 	}
 	var firstErr error
 	for _, n := range there[:oldestKept] {
+		if n == held {
+			continue
+		}
 		if err := os.Remove(filepath.Join(dir, n)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			if firstErr == nil {
 				firstErr = err

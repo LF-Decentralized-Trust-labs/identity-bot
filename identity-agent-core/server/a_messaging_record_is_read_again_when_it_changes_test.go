@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"identity-agent-core/atomicfile"
 	"identity-agent-core/didcomm"
 	"identity-agent-core/internal/coretypes"
+	"identity-agent-core/keysetfiles"
 	"identity-agent-core/secureenclave/seedwraptest"
 )
 
@@ -61,8 +63,9 @@ func recordsPeer(t *testing.T, s *CoreServer, aid string) {
 	}
 }
 
-// aCoreThatRemembersBothRecords knows the peer EAnn and holds keys for EOwn,
-// and remembers both files, which were last written at the time returned.
+// aCoreThatRemembersBothRecords knows the peer EAnn and holds keys for EOwn. It
+// remembers the peers list, last written at the time returned, and the key its
+// messaging keysets are sealed under.
 func aCoreThatRemembersBothRecords(t *testing.T) (*CoreServer, time.Time) {
 	t.Helper()
 	s := &CoreServer{DataDir: t.TempDir()}
@@ -75,14 +78,22 @@ func aCoreThatRemembersBothRecords(t *testing.T) (*CoreServer, time.Time) {
 	return s, written
 }
 
+func remembersNoDeviceKey(s *CoreServer) bool {
+	return reflect.DeepEqual(s.messaging.opened, keysetfiles.Opened{})
+}
+
 func remembersBothRecords(t *testing.T, s *CoreServer, written time.Time) {
 	t.Helper()
 	lastWrittenAt(t, s.didcommPeersPath(), written)
-	lastWrittenAt(t, s.didcommKeysPath(), written)
 	knows(t, s, "")
-	holdsKeysFor(t, s, "")
-	if s.messaging.peers.from == nil || s.messaging.keyNames.from == nil {
+	if _, err := s.keySetFor("EOwn"); err != nil {
+		t.Fatal(err)
+	}
+	if s.messaging.peers.from == nil {
 		t.Fatal("a file left alone for an hour is not remembered once read")
+	}
+	if remembersNoDeviceKey(s) {
+		t.Fatal("the key the messaging keysets are sealed under is not remembered once opened")
 	}
 }
 
@@ -91,21 +102,20 @@ func remembersBothRecords(t *testing.T, s *CoreServer, written time.Time) {
 // the file would find it damaged.
 func TestAMessagingRecordThatHasNotChangedIsNotReadAgain(t *testing.T) {
 	s, written := aCoreThatRemembersBothRecords(t)
-	for _, path := range []string{s.didcommPeersPath(), s.didcommKeysPath()} {
-		fi, err := os.Stat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, bytes.Repeat([]byte("x"), int(fi.Size())), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		lastWrittenAt(t, path, written)
+	path := s.didcommPeersPath()
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if err := os.WriteFile(path, bytes.Repeat([]byte("x"), int(fi.Size())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lastWrittenAt(t, path, written)
 	if !knows(t, s, "EAnn") || knows(t, s, "EBob") {
 		t.Error("the peers list was not answered from memory")
 	}
 	if !holdsKeysFor(t, s, "EOwn") || holdsKeysFor(t, s, "EOther") {
-		t.Error("the names of the messaging keys were not answered from memory")
+		t.Error("which messaging keys are held was not answered")
 	}
 	if s.previousKeySetFor("EOwn") != nil {
 		t.Error("a previous keyset was found where there is none")
@@ -176,7 +186,7 @@ func TestAMessagingRecordChangedInAnyOtherWayIsSeen(t *testing.T) {
 	}
 	t.Run("removed", func(t *testing.T) {
 		s, _ := aCoreThatRemembersBothRecords(t)
-		if err := errors.Join(os.Remove(s.didcommPeersPath()), os.Remove(s.didcommKeysPath())); err != nil {
+		if err := errors.Join(os.Remove(s.didcommPeersPath()), s.forgetKeySet("EOwn")); err != nil {
 			t.Fatal(err)
 		}
 		if knows(t, s, "EAnn") || holdsKeysFor(t, s, "EOwn") {
@@ -202,22 +212,15 @@ func TestAMessagingRecordChangedInAnyOtherWayIsSeen(t *testing.T) {
 	})
 }
 
-// The size counts on its own, and so does who may read the file.
-func TestAMessagingRecordOfAnotherSizeOrModeIsReadAgain(t *testing.T) {
-	s, written := aCoreThatRemembersBothRecords(t)
+// Who may read the file counts on its own.
+func TestAMessagingRecordOfAnotherModeIsReadAgain(t *testing.T) {
+	s, _ := aCoreThatRemembersBothRecords(t)
 	if err := os.Chmod(s.didcommPeersPath(), 0o400); err != nil {
 		t.Fatal(err)
 	}
 	knows(t, s, "EAnn")
 	if now, _ := os.Stat(s.didcommPeersPath()); s.messaging.peers.from.Mode() != now.Mode() {
 		t.Error("a peers list whose permissions changed was not read again")
-	}
-	if err := os.WriteFile(s.didcommKeysPath(), []byte("{}"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	lastWrittenAt(t, s.didcommKeysPath(), written)
-	if holdsKeysFor(t, s, "EOwn") {
-		t.Error("a key file of another size was not read again")
 	}
 }
 
@@ -306,12 +309,9 @@ func TestNoPrivateMessagingKeyIsRemembered(t *testing.T) {
 	holdsKeysFor(t, s, "EOwn")
 
 	didcommMu.Lock()
-	kept := fmt.Sprintf("%+v %+v", s.messaging.peers.held, s.messaging.keyNames.held)
+	kept := fmt.Sprintf("%+v %s", s.messaging.peers.held, fmt.Sprintf("%s", s.messaging.opened))
 	didcommMu.Unlock()
-	if !strings.Contains(kept, previousKeySetLabel("EOwn")) {
-		t.Fatalf("setup: what is remembered does not name the keysets: %s", kept)
-	}
-	raw, err := os.ReadFile(s.didcommKeysPath())
+	raw, _, err := keysetfiles.Files{DataDir: s.DataDir}.Together()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +357,7 @@ func TestALockForgetsTheMessagingRecords(t *testing.T) {
 		t.Helper()
 		didcommMu.Lock()
 		defer didcommMu.Unlock()
-		if s.messaging.peers.held != nil || s.messaging.keyNames.held != nil {
+		if s.messaging.peers.held != nil || !remembersNoDeviceKey(s) {
 			t.Fatalf("the messaging records are remembered %s", when)
 		}
 	}
@@ -377,12 +377,14 @@ func TestALockForgetsTheMessagingRecords(t *testing.T) {
 	nothing("by a stopping server that was asked")
 }
 
-// A restore into a running core replaces both files, and the core answers from
-// the restored ones at once.
+// A restore into a running core is answered from at once. The peers list is the
+// restored one. The restored messaging keys are added to those this device
+// holds: removing one could leave a message nobody can open.
 func TestARestoredMessagingRecordIsSeen(t *testing.T) {
 	source := aPersonsOwnIdentity(t)
 	recordsPeer(t, source, "EAnn")
-	if _, err := source.keySetFor("EOwn"); err != nil {
+	held, err := source.keySetFor("EOwn")
+	if err != nil {
 		t.Fatal(err)
 	}
 	archive := aPersonsArchive(t, source)
@@ -399,9 +401,14 @@ func TestARestoredMessagingRecordIsSeen(t *testing.T) {
 	if !knows(t, fresh, "EAnn") || knows(t, fresh, "EBob") {
 		t.Error("the peers list is not the restored one")
 	}
-	if !holdsKeysFor(t, fresh, "EOwn") || holdsKeysFor(t, fresh, "EOther") {
-		t.Error("the messaging keys known are not the restored ones")
+	if !holdsKeysFor(t, fresh, "EOwn") || !holdsKeysFor(t, fresh, "EOther") {
+		t.Error("the restored messaging keys are not known, or one held here was lost")
 	}
+	if ks, err := fresh.keySetFor("EOwn"); err != nil || !ks.EdPub.Equal(held.EdPub) {
+		t.Errorf("the restored identity is reached on other keys than it was: %v", err)
+	}
+	blob, _ := held.Marshal()
+	holdsNoPrivateKeyOf(t, fresh.DataDir, blob)
 	if left, _ := filepath.Glob(fresh.didcommPeersPath() + ".tmp*"); len(left) > 0 {
 		t.Errorf("left behind: %v", left)
 	}

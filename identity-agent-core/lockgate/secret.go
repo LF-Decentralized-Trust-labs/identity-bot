@@ -16,6 +16,7 @@ import (
 	"golang.org/x/crypto/hkdf"
 
 	"identity-agent-core/atomicfile"
+	"identity-agent-core/secureenclave"
 )
 
 // The optional identity secret (ADR-074 section 4). Off by default. If set,
@@ -49,6 +50,8 @@ var (
 var (
 	ErrSecretNeeded = errors.New("this identity has a secret, and none was given")
 	ErrWrongSecret  = errors.New("that is not this identity's secret")
+	// ErrSecretNotChanged is a change refused before it began.
+	ErrSecretNotChanged = errors.New("the identity secret was not changed")
 )
 
 // DelayedError says a person must wait before the next try.
@@ -204,6 +207,9 @@ func (p *Profile) SetSecret(current GK, secret string) error {
 		return err
 	}
 	defer eff.Zero()
+	if err := p.whatIsHeldCanMove(current); err != nil {
+		return err
+	}
 	return p.changeLocked(current, eff, &secretRecord{Salt: base64.StdEncoding.EncodeToString(salt), Check: checkOf(eff),
 		Time: argonTime, MemKB: argonMem, Par: argonPar})
 }
@@ -229,5 +235,23 @@ func (p *Profile) RemoveSecret(current GK) error {
 		return err
 	}
 	defer base.Zero()
+	if err := p.whatIsHeldCanMove(current); err != nil {
+		return err
+	}
 	return p.changeLocked(current, base, nil)
+}
+
+// whatIsHeldCanMove refuses a change of the secret, before it has begun, where
+// something sealed under gk cannot be opened and sealed again just now.
+func (p *Profile) whatIsHeldCanMove(gk GK) error {
+	label, err := p.labelToSealUnder()
+	if err != nil {
+		return err
+	}
+	if err := secureenclave.GateHeldSecretsCanMove(p.dir,
+		func(b []byte) ([]byte, error) { return Open(gk, label, b) },
+		func(b []byte) ([]byte, error) { return Seal(gk, label, b) }); err != nil {
+		return fmt.Errorf("%w: %w", ErrSecretNotChanged, err)
+	}
+	return nil
 }

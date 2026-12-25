@@ -41,6 +41,11 @@ type Collector struct {
 	// can put it in front of somebody rather than it being knowable only by
 	// opening the archive.
 	NotCarried []SkippedFile
+
+	// MessagingKeysLeftOut is that the last Collect met messaging keys that do
+	// not open on this device, so no archive made from it holds them all. Nil
+	// where it was not asked for them.
+	MessagingKeysLeftOut *bool
 }
 
 // Collect builds a payload bundle for the requested tiers, held in memory.

@@ -5,20 +5,20 @@ import (
 	"io/fs"
 	"os"
 	"time"
+
+	"identity-agent-core/keysetfiles"
 )
 
-// The two messaging records, the peers list and the messaging key file, are
-// asked about several times for every private message, before anything about
-// the sender is proven. One grows with the parties this Identity Agent knows,
-// the other with the identities and AI agents it holds keys for, and decoding
-// one takes most of the time those questions cost. So what they say is
-// remembered until the file changes.
+// The peers list is asked about several times for every private message, before
+// anything about the sender is proven. It grows with the parties this Identity
+// Agent knows, and decoding it takes most of the time those questions cost. So
+// what it says is remembered until the file changes.
 //
-// Only what is no secret is remembered: the peers list, which holds the other
-// parties' public keys and addresses, and the names the messaging key file
-// files its keys under. The private keys are never kept: whatever needs one
-// reads the file, uses it and lets it go. The peers list still says who this
-// Identity Agent talks to, so it is forgotten when the identity is locked and
+// The key the messaging keysets are sealed under is remembered beside it, since
+// opening it asks the device's hardware (keysets). The private messaging keys
+// themselves are never kept: whatever needs one opens its own file, uses it and
+// lets it go. The peers list says who this Identity Agent talks to and the key
+// opens its messages, so both are forgotten when the identity is locked and
 // when the server stops (dropWhatTheWorkCached), and a locked or stopping
 // server keeps nothing (mayRemember).
 
@@ -26,8 +26,8 @@ import (
 // zero value is ready to use. Its fields are read and set under didcommMu; the
 // maps in it are never changed once kept.
 type messagingRecords struct {
-	peers    keptUntilChanged[map[string]peerRecord]
-	keyNames keptUntilChanged[map[string]bool]
+	peers  keptUntilChanged[map[string]peerRecord]
+	opened keysetfiles.Opened
 }
 
 // recordSettles is how long a file must have been left alone before what was
@@ -100,25 +100,10 @@ func (s *CoreServer) peersNow() (map[string]peerRecord, error) {
 	return s.messaging.peers.get(s.didcommPeersPath(), s.mayRemember(), s.loadPeers)
 }
 
-// keySetNames is every name the messaging key file files a keyset under.
-// Callers hold didcommMu, and never change the map.
-func (s *CoreServer) keySetNames() (map[string]bool, error) {
-	return s.messaging.keyNames.get(s.didcommKeysPath(), s.mayRemember(), func() (map[string]bool, error) {
-		keys, err := s.loadDIDCommKeys()
-		if err != nil {
-			return nil, err
-		}
-		names := make(map[string]bool, len(keys))
-		for name := range keys {
-			names[name] = true
-		}
-		return names, nil
-	})
-}
-
 // forgetMessagingRecords drops what is remembered of the messaging records.
 func (s *CoreServer) forgetMessagingRecords() {
 	didcommMu.Lock()
 	defer didcommMu.Unlock()
+	s.messaging.opened.Forget()
 	s.messaging = messagingRecords{}
 }

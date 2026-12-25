@@ -95,11 +95,9 @@ func MoveWhatIsStoredToTheProfilesOwnKey(dataDir, profile string, heldKeyFiles [
 			wraps = append(wraps, w)
 		}
 	}
-	gateKeyFilesMu.Lock()
-	for rel := range gateKeyFiles {
+	for rel := range gateKeyFilesAt(dataDir) {
 		heldKeyFiles = append(heldKeyFiles, filepath.Join(dataDir, rel))
 	}
-	gateKeyFilesMu.Unlock()
 	for _, path := range heldKeyFiles {
 		if w, ok := aHeldKeysStoredWrap(path); ok {
 			wraps = append(wraps, w)
@@ -360,18 +358,12 @@ func SomethingSealedUnderTheGateOpensWith(dataDir string, open func(sealed []byt
 		}
 	}
 	phraseMu.Unlock()
-	gateKeyFilesMu.Lock()
-	files := map[string]string{}
-	for k, v := range gateKeyFiles {
-		files[k] = v
-	}
-	gateKeyFilesMu.Unlock()
-	for rel, what := range files {
+	for rel, file := range gateKeyFilesAt(dataDir) {
 		held, err := os.ReadFile(filepath.Join(dataDir, rel))
 		if err != nil {
 			continue
 		}
-		sealed, _, err := OpenKeyHeldUnderTheWrapper(what+keyUnderGateSuffix, held)
+		sealed, _, err := OpenKeyHeldUnderTheWrapper(file.what+keyUnderGateSuffix, held)
 		if errors.Is(err, ErrHeldForSomethingElse) || errors.Is(err, ErrNotAHeldKey) {
 			continue // held before it had the gate layer
 		}

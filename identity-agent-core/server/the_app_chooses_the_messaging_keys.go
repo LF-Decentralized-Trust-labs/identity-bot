@@ -279,10 +279,5 @@ func (s *CoreServer) fileCommittedKeySet(raw []byte, aid string) error {
 func (s *CoreServer) forgetKeySet(label string) error {
 	didcommMu.Lock()
 	defer didcommMu.Unlock()
-	keys, err := s.loadDIDCommKeys()
-	if err != nil {
-		return err
-	}
-	delete(keys, label)
-	return s.saveDIDCommKeys(keys)
+	return s.keysets().Remove(label)
 }

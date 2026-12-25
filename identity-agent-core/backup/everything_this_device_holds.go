@@ -12,6 +12,7 @@ import (
 
 	"identity-agent-core/activitylog"
 	"identity-agent-core/atomicfile"
+	"identity-agent-core/keysetfiles"
 	"identity-agent-core/store"
 )
 
@@ -104,6 +105,17 @@ func skipReason(rel string) string {
 	// start.
 	if slashed == storage.ReserveFile {
 		return "not carried: room held back on this machine's volume, made again where it is restored"
+	}
+
+	if strings.HasPrefix(slashed, keysetfiles.SetAsidePrefix) {
+		return "not carried: messaging keys this device could not open, set aside when others were restored"
+	}
+	if slashed == keysetfiles.Dir || strings.HasPrefix(slashed, keysetfiles.Dir+"/") {
+		// Each messaging keyset, sealed under a key this device's hardware
+		// holds, and that key. A copy opens on no other device, so the keysets
+		// are carried opened, in one file (addMessagingKeys), and a restore
+		// seals them under the device it runs on.
+		return "captured as " + keysetfiles.TogetherFile + ", opened; as they are they open only on this device"
 	}
 
 	switch slashed {
@@ -418,6 +430,9 @@ func (c *Collector) collectEveryOtherFile(sink sectionSink) ([]SkippedFile, erro
 		// to exclude anyway. Found by running a collection against a copy of a
 		// real agent's data directory, which is the first thing here that ever
 		// had live sidecars in it.
+		if sameFile(rel) == keysetfiles.TogetherFile {
+			return nil // addMessagingKeys carries what it stands for
+		}
 		reason := skipReason(rel)
 		if reason != "" && isTheLegacyLog(rel) && !logIsHere {
 			reason = ""
@@ -499,7 +514,27 @@ func (c *Collector) collectEveryOtherFile(sink sectionSink) ([]SkippedFile, erro
 	if err != nil {
 		return skipped, err
 	}
-	return skipped, nil
+	notCarried, err := c.addMessagingKeys(sink)
+	return append(skipped, notCarried...), err
+}
+
+// addMessagingKeys carries the messaging keysets, opened, as the one file they
+// were once kept in: an archive is encrypted itself, it must open on another
+// device, and an earlier version of this software restores that file too.
+func (c *Collector) addMessagingKeys(sink sectionSink) (notCarried []SkippedFile, err error) {
+	raw, notOpened, err := keysetfiles.Files{DataDir: c.DataDir}.Together()
+	if err != nil {
+		return nil, fmt.Errorf("messaging keys: the backup was not made, because the keys it must carry could not be read: %w", err)
+	}
+	for _, rel := range notOpened {
+		notCarried = append(notCarried, SkippedFile{Path: filepath.ToSlash(rel), Reason: "messaging keys that do not open here any more"})
+	}
+	leftOut := len(notOpened) > 0
+	c.MessagingKeysLeftOut = &leftOut
+	if raw == nil {
+		return notCarried, nil
+	}
+	return notCarried, sink.addSection(FileSectionPrefix+keysetfiles.TogetherFile, raw)
 }
 
 // sizeIfStillThere reports a file's size, or zero if it has already gone.
@@ -620,6 +655,14 @@ func FilesToRestore(sections map[string][]byte) ([]FileToRestore, []SkippedFile,
 				continue
 			}
 			rel = activitylog.FileName
+		}
+		if sameFile(rel) == keysetfiles.TogetherFile && keysetfiles.IsTheNote(raw) {
+			// From an earlier version run after a later one had sealed the keys:
+			// it carried the note and could not carry the keys. Written here, it
+			// would say that this device holds keys it does not have.
+			left = append(left, SkippedFile{Path: keysetfiles.TogetherFile, Size: int64(len(raw)),
+				Reason: "a note that the messaging keys were sealed on the device this came from; this archive does not hold them"})
+			continue
 		}
 		if why := NotRestored(rel); why != "" {
 			left = append(left, SkippedFile{Path: filepath.ToSlash(rel), Reason: why, Size: int64(len(raw))})
