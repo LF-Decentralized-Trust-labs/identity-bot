@@ -426,11 +426,17 @@ func (s *CoreServer) registerPeerFromVerifiedHistory(aid, oobiURL string) error 
 
 	didcommMu.Lock()
 	defer didcommMu.Unlock()
+	// The owner may have removed them since they were accepted.
+	if held, err := s.DataStore.GetContact(aid); err != nil {
+		return err
+	} else if held == nil {
+		return fmt.Errorf("the keys of %s are not kept: %w", aid, errNoSuchContact)
+	}
 	peers, err := s.loadPeers()
 	if err != nil {
 		return err
 	}
-	if _, exists := peers[aid]; exists {
+	if p, exists := peers[aid]; exists && !p.Removed {
 		return nil
 	}
 	peers[aid] = peerRecord{AID: aid, DID: *did, Endpoint: endpoint, AddedAt: time.Now().UTC()}

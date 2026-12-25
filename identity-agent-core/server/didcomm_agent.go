@@ -20,7 +20,7 @@ func (s *CoreServer) SendDIDCommMessage(fromAID, toAID, typ string, body json.Ra
 	if err != nil {
 		return "", 0, fmt.Errorf("sender keyset: %w", err)
 	}
-	peer, ok, err := s.peerFor(toAID)
+	peer, ok, err := s.peerNotRemoved(toAID)
 	if err != nil {
 		return "", 0, err
 	}

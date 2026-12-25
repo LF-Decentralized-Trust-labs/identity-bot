@@ -75,6 +75,7 @@ func newMessaging(t *testing.T) *messaging {
 	withLog(t, sender)
 	withLog(t, receiver)
 	receiver.KeriDriver = historyEngine()
+	agreesToHear(t, receiver, senderAID)
 	srv := httptest.NewServer(http.HandlerFunc(receiver.handleDIDCommInbound))
 	t.Cleanup(srv.Close)
 	didcommMu.Lock()
@@ -429,7 +430,7 @@ func TestRefusalsAreRecordedApartFromReplays(t *testing.T) {
 	did, _ := ks.DID()
 	didcommMu.Lock()
 	peers := m.receiver.peersInTest()
-	peers[second] = peerRecord{AID: second, DID: *did}
+	peers[second] = peerRecord{AID: second, DID: *did, AddedByOwner: true}
 	_ = m.receiver.savePeers(peers)
 	didcommMu.Unlock()
 
@@ -501,7 +502,7 @@ func TestOneSendersFloodOfRefusalsSilencesOnlyItself(t *testing.T) {
 	did, _ := ks.DID()
 	didcommMu.Lock()
 	peers := m.receiver.peersInTest()
-	peers[other] = peerRecord{AID: other, DID: *did}
+	peers[other] = peerRecord{AID: other, DID: *did, AddedByOwner: true}
 	_ = m.receiver.savePeers(peers)
 	didcommMu.Unlock()
 
@@ -533,6 +534,14 @@ func TestOneSendersFloodOfRefusalsSilencesOnlyItself(t *testing.T) {
 	}
 	if n := count("didcomm.message.received", other); n != 1 {
 		t.Fatalf("another sender's refusal was not recorded while one sender flooded: %d", n)
+	}
+}
+
+// agreesToHear is the owner of s having accepted aid as a contact.
+func agreesToHear(t *testing.T, s *CoreServer, aid string) {
+	t.Helper()
+	if err := s.DataStore.SaveContact(store.ContactRecord{AID: aid, Alias: "Bob", Status: "accepted"}); err != nil {
+		t.Fatal(err)
 	}
 }
 

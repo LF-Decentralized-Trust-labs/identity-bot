@@ -319,11 +319,8 @@ func (addContactAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (map
 	if tier == "" {
 		tier = "general"
 	}
-	if tierRank(tier) > tierRank(contact.ContactCategory) {
-		contact.ContactCategory = tier
-		if serr := s.DataStore.SaveContact(*contact); serr != nil {
-			return nil, serr
-		}
+	if contact, err = s.raiseContactTo(tier, contact.AID); err != nil {
+		return nil, err
 	}
 	// Tell the asker we accepted, so they record us too (best-effort).
 	s.inBackground(func(context.Context) { s.sendIntroduction(contact.AID, p.AskerOOBI, 2) })

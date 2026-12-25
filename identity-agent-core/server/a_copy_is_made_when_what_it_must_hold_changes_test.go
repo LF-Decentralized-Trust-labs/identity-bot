@@ -551,7 +551,7 @@ func TestAMessageThatComesInAndChangesWhatACopyMustHoldLeadsToACopy(t *testing.T
 	peers[person] = peerRecord{DID: *phoneDID, Endpoint: route.URL + "/didcomm"}
 	_ = sender.savePeers(peers)
 	peers = phone.peersInTest()
-	peers[senderAID] = peerRecord{DID: *senderDID}
+	peers[senderAID] = peerRecord{DID: *senderDID, AddedByOwner: true}
 	_ = phone.savePeers(peers)
 	didcommMu.Unlock()
 	ownerRecordsLocalPeer(t, sender, route.URL)

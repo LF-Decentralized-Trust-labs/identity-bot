@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 
@@ -67,22 +68,40 @@ func (contactRequest) Perform(s *CoreServer, in InboundMessage) error {
 	// which recorded the stranger it was refusing — and on an agent whose owner
 	// is named by its inception but has no sealed key, that record is what the
 	// owner's key resolves from, so a known peer could name itself the owner.
-	contact, _, err := s.ensureKeriContactIs(body.SenderOOBI, in.FromAID)
+	//
+	// A contact is not added again by its own introduction: the owner may remove
+	// it while its address is asked. One of our own, and a peer the owner added by
+	// its keys, may write without being a contact, and becomes one here.
+	held, err := s.DataStore.GetContact(in.FromAID)
 	if err != nil {
+		return fmt.Errorf("could not tell whether %s is a contact: %w", in.FromAID, err)
+	}
+	if held == nil {
+		peer, _, err := s.peerFor(in.FromAID)
+		if err != nil {
+			return fmt.Errorf("could not tell whether %s may write here: %w", in.FromAID, err)
+		}
+		if heard, err := s.hears(peer, in.FromAID); err != nil || !heard {
+			return errors.Join(fmt.Errorf("%s is not added: %w", in.FromAID, errNoSuchContact), err)
+		}
+	}
+	if _, _, err := s.keriContactAt(body.SenderOOBI, in.FromAID, held == nil); err != nil {
 		return fmt.Errorf("could not establish who %s is: %w", in.FromAID, err)
 	}
-
-	if body.SenderAlias != "" && contact.Alias == "" {
-		contact.Alias = body.SenderAlias
-	}
-	if body.SenderJCard != nil {
-		contact.JCard = body.SenderJCard
-	}
-	if contact.Status == "pending_outbound" {
-		// We had already reached out to them, and now they have reached back.
-		contact.Status = "accepted"
-	}
-	if err := s.DataStore.SaveContact(*contact); err != nil {
+	contact, err := s.changeContact(in.FromAID, func(contact *store.ContactRecord) error {
+		if body.SenderAlias != "" && contact.Alias == "" {
+			contact.Alias = body.SenderAlias
+		}
+		if body.SenderJCard != nil {
+			contact.JCard = body.SenderJCard
+		}
+		if contact.Status == "pending_outbound" {
+			// We had already reached out to them, and now they have reached back.
+			contact.Status = "accepted"
+		}
+		return nil
+	})
+	if err != nil {
 		return fmt.Errorf("could not record the introduction: %w", err)
 	}
 
@@ -113,8 +132,14 @@ func (contactAck) Perform(s *CoreServer, in InboundMessage) error {
 		// the relationship is already settled, is ordinary.
 		return nil
 	}
-	contact.Status = "accepted"
-	if err := s.DataStore.SaveContact(*contact); err != nil {
+	contact, err = s.changeContact(in.FromAID, func(contact *store.ContactRecord) error {
+		if contact.Status != "pending_outbound" {
+			return fmt.Errorf("the owner changed this contact meanwhile")
+		}
+		contact.Status = "accepted"
+		return nil
+	})
+	if err != nil {
 		return fmt.Errorf("could not record the acceptance: %w", err)
 	}
 	s.EventHub.Broadcast(AgentEvent{

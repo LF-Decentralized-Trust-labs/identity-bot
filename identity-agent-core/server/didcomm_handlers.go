@@ -41,6 +41,14 @@ type peerRecord struct {
 	DID      didcomm.DID `json:"did"`
 	Endpoint string      `json:"endpoint"` // e.g. https://host/didcomm
 	AddedAt  time.Time   `json:"added_at"`
+	// AddedByOwner is that the owner gave these keys at this computer (POST
+	// /api/didcomm/peers), which is agreeing to hear from a peer that is no
+	// contact. An owner elsewhere gives only their own, and is heard for as long
+	// as they are an owner.
+	AddedByOwner bool `json:"added_by_owner,omitempty"`
+	// Removed is that the owner removed this contact, and that these keys stay
+	// only because it is, or may be, one of our own (forgetPeer).
+	Removed bool `json:"removed,omitempty"`
 }
 
 type inboxEntry struct {
@@ -585,7 +593,8 @@ func (s *CoreServer) handleRegisterDIDCommPeer(w http.ResponseWriter, r *http.Re
 		if known := peers[req.DID.AID].Endpoint; known != "" && (elsewhere || req.Endpoint == "") {
 			req.Endpoint = known
 		}
-		peers[req.DID.AID] = peerRecord{AID: req.DID.AID, DID: req.DID, Endpoint: canonicalPeerEndpoint(req.Endpoint), AddedAt: time.Now().UTC()}
+		peers[req.DID.AID] = peerRecord{AID: req.DID.AID, DID: req.DID, Endpoint: canonicalPeerEndpoint(req.Endpoint),
+			AddedAt: time.Now().UTC(), AddedByOwner: !elsewhere || peers[req.DID.AID].AddedByOwner}
 		err = s.savePeers(peers)
 	}
 	didcommMu.Unlock()
@@ -714,6 +723,17 @@ func (s *CoreServer) handleDIDCommInbound(w http.ResponseWriter, r *http.Request
 		jsonError(w, "this Identity Agent cannot read its peers right now", http.StatusServiceUnavailable)
 		return
 	}
+	// The owner's word for them is asked first. Where there is none they may
+	// still be one of our own, which is asked once the envelope has opened.
+	// So is a fault in reading the contacts, which keeps no owner out.
+	agreed, unread := false, error(nil)
+	cannotBeTold := func(err error) {
+		log.Printf("[didcomm] whether %s may write here cannot be told: %v", skid, err)
+		jsonError(w, "this Identity Agent cannot take messages right now", http.StatusServiceUnavailable)
+	}
+	if known {
+		agreed, unread = s.agreedToHear(peer, skid)
+	}
 	if !known {
 		// The peers file is the ONLY authority on this path, and registering a
 		// peer is an owner action.
@@ -765,6 +785,7 @@ func (s *CoreServer) handleDIDCommInbound(w http.ResponseWriter, r *http.Request
 			jsonError(w, "sender is not a registered peer", http.StatusForbidden)
 			return
 		}
+		agreed = true // an accepted contact
 	}
 	// Resolve the recipient keyset from kid.
 	if len(env.Recipients) == 0 {
@@ -793,8 +814,30 @@ func (s *CoreServer) handleDIDCommInbound(w http.ResponseWriter, r *http.Request
 		return e
 	})
 	if err != nil {
+		if unread != nil {
+			cannotBeTold(unread)
+			return
+		}
+		// Not opened with the keys held: somebody the owner has not agreed to
+		// hear may still ask to connect with proof of their own, as a stranger.
+		if !agreed && s.tryFirstContact(w, r, skid, &env) {
+			return
+		}
 		jsonError(w, err.Error(), http.StatusUnauthorized) // signature_invalid / key_agreement_failed / body_hash_mismatch
 		return
+	}
+	if !agreed {
+		heard, err := s.hearsOnceProven(peer, skid)
+		if err != nil {
+			cannotBeTold(err)
+			return
+		}
+		if !heard {
+			if !s.tryFirstContact(w, r, skid, &env) {
+				jsonError(w, "sender is not a registered peer", http.StatusForbidden)
+			}
+			return
+		}
 	}
 	// Replay + freshness (R-1, R-2 / E-6, E-7).
 	// From here the sender is proven, so a refusal is worth recording: it is

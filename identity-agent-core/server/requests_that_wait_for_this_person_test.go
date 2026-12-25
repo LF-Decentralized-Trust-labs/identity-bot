@@ -303,7 +303,7 @@ func (w *anOwnerConsentWorld) listsForItsOwnerAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	peers[did.AID] = peerRecord{AID: did.AID, DID: *did}
+	peers[did.AID] = peerRecord{AID: did.AID, DID: *did, AddedByOwner: true}
 	owners := peers[w.owner]
 	if err := w.org.savePeers(peers); err != nil {
 		t.Fatal(err)

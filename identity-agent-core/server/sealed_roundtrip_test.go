@@ -56,6 +56,8 @@ func twoAgents(t *testing.T) (caller *CoreServer, callerAID string, responder *C
 		_ = pair.side.savePeers(peers)
 		didcommMu.Unlock()
 	}
+	replaceStore(t, responder, testDataStore(t, t.TempDir()))
+	agreesToHear(t, responder, callerAID)
 	return caller, callerAID, responder, responderAID
 }
 

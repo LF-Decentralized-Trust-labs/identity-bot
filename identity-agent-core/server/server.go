@@ -116,6 +116,9 @@ type CoreServer struct {
 	messaging messagingRecords
 	// introductions bounds how many strangers are entertained (first_contact.go).
 	introductions introductionLimiter
+	// ownersAtDoors bounds how often messages have the key log read
+	// (whom_this_identity_agent_hears.go).
+	ownersAtDoors ownersAtTheDoors
 	// addonStates is what each add-on keeps for this server
 	// (addon_host.go).
 	addonStates addonStates
@@ -4900,21 +4903,6 @@ func (s *CoreServer) handleAcceptContact(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	contact, err := s.DataStore.GetContact(aid)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to read contact", err.Error())
-		return
-	}
-	if contact == nil {
-		writeError(w, http.StatusNotFound, "Contact not found", fmt.Sprintf("No contact found for AID: %s", aid))
-		return
-	}
-
-	if contact.Status != "pending_inbound" {
-		writeError(w, http.StatusBadRequest, "Invalid contact status", fmt.Sprintf("Contact status is '%s', expected 'pending_inbound'", contact.Status))
-		return
-	}
-
 	var acceptReq struct {
 		ContactCategory string `json:"contact_category"` // transactional | general | trusted | professional
 	}
@@ -4924,13 +4912,28 @@ func (s *CoreServer) handleAcceptContact(w http.ResponseWriter, r *http.Request)
 		acceptReq.ContactCategory = "general"
 	}
 
-	log.Printf("[identity-agent-core] CONTACT-ACCEPT: Upgrading contact %s (%s) to accepted, category=%s", contact.Alias, aid, acceptReq.ContactCategory)
-
-	contact.Status = "accepted"
-	// Accepting is the owner confirming the address the stranger gave, so it
-	// is no longer held back as one a stranger left behind.
-	if contact.ContactSource == witness.ContactSourceInbound {
-		contact.ContactSource = witness.ContactSourceInboundConfirmed
+	notWaiting := ""
+	contact, err := s.changeContact(aid, func(contact *store.ContactRecord) error {
+		if contact.Status != "pending_inbound" {
+			notWaiting = fmt.Sprintf("Contact status is '%s', expected 'pending_inbound'", contact.Status)
+			return errors.New(notWaiting)
+		}
+		contact.Status = "accepted"
+		// Accepting is the owner confirming the address the stranger gave, so it
+		// is no longer held back as one a stranger left behind.
+		if contact.ContactSource == witness.ContactSourceInbound {
+			contact.ContactSource = witness.ContactSourceInboundConfirmed
+		}
+		contact.ContactCategory = acceptReq.ContactCategory
+		return nil
+	})
+	if notWaiting != "" {
+		writeError(w, http.StatusBadRequest, "Invalid contact status", notWaiting)
+		return
+	}
+	if err != nil {
+		writeContactNotChanged(w, aid, err)
+		return
 	}
 
 	// Register the peer from the history that was already verified.
@@ -4944,11 +4947,6 @@ func (s *CoreServer) handleAcceptContact(w http.ResponseWriter, r *http.Request)
 	if err := s.registerPeerFromVerifiedHistory(aid, contact.OobiURL); err != nil {
 		log.Printf("[identity-agent-core] CONTACT-ACCEPT: could not establish %s as a peer from the "+
 			"history it presented: %v", aid, err)
-	}
-	contact.ContactCategory = acceptReq.ContactCategory
-	if err := s.DataStore.SaveContact(*contact); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to update contact", err.Error())
-		return
 	}
 
 	s.onContactAccepted(aid)
@@ -4974,6 +4972,15 @@ func (s *CoreServer) handleAcceptContact(w http.ResponseWriter, r *http.Request)
 	jsonreply.Write(w, http.StatusOK, map[string]string{"status": "accepted", "aid": aid})
 }
 
+// writeContactNotChanged answers a change that changeContact did not make.
+func writeContactNotChanged(w http.ResponseWriter, aid string, err error) {
+	if errors.Is(err, errNoSuchContact) {
+		writeError(w, http.StatusNotFound, "Contact not found", fmt.Sprintf("No contact found for AID: %s", aid))
+		return
+	}
+	writeError(w, http.StatusInternalServerError, "Failed to update contact", err.Error())
+}
+
 func (s *CoreServer) handleUpdateContact(w http.ResponseWriter, r *http.Request) {
 	aid := chi.URLParam(r, "aid")
 	if aid == "" {
@@ -4990,16 +4997,6 @@ func (s *CoreServer) handleUpdateContact(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	contact, err := s.DataStore.GetContact(aid)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to read contact", err.Error())
-		return
-	}
-	if contact == nil {
-		writeError(w, http.StatusNotFound, "Contact not found", fmt.Sprintf("No contact found for AID: %s", aid))
-		return
-	}
-
 	if req.ContactCategory != "" {
 		validCategories := map[string]bool{
 			"transactional": true, "general": true, "trusted": true, "professional": true,
@@ -5008,14 +5005,18 @@ func (s *CoreServer) handleUpdateContact(w http.ResponseWriter, r *http.Request)
 			writeError(w, http.StatusBadRequest, "Invalid contact_category", "contact_category must be one of: transactional, general, trusted, professional")
 			return
 		}
-		contact.ContactCategory = req.ContactCategory
 	}
-	if req.Alias != "" {
-		contact.Alias = req.Alias
-	}
-
-	if err := s.DataStore.SaveContact(*contact); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to update contact", err.Error())
+	contact, err := s.changeContact(aid, func(contact *store.ContactRecord) error {
+		if req.ContactCategory != "" {
+			contact.ContactCategory = req.ContactCategory
+		}
+		if req.Alias != "" {
+			contact.Alias = req.Alias
+		}
+		return nil
+	})
+	if err != nil {
+		writeContactNotChanged(w, aid, err)
 		return
 	}
 
@@ -5045,19 +5046,12 @@ func (s *CoreServer) handleRejectContact(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	contact, err := s.DataStore.GetContact(aid)
+	contact, err := s.changeContact(aid, func(contact *store.ContactRecord) error {
+		contact.Status = "rejected"
+		return nil
+	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to read contact", err.Error())
-		return
-	}
-	if contact == nil {
-		writeError(w, http.StatusNotFound, "Contact not found", fmt.Sprintf("No contact found for AID: %s", aid))
-		return
-	}
-
-	contact.Status = "rejected"
-	if err := s.DataStore.SaveContact(*contact); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to update contact", err.Error())
+		writeContactNotChanged(w, aid, err)
 		return
 	}
 
