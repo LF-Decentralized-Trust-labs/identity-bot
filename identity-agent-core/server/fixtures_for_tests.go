@@ -708,6 +708,17 @@ func signingWith(s *keri.SoftwareSigner) drivers.FoundingSigner {
 	}
 }
 
+// keepsItsApproval keeps the identity's approval of a delegated identity made here
+// and sends it to the witnesses, as the asset handler does for one it makes
+// (initAssetHandler).
+func keepsItsApproval(t coretypes.TB, s *CoreServer, rootAID string, approval *drivers.DriverDelegatedInceptionResponse) {
+	t.Helper()
+	if err := s.saveDelegationAnchor(rootAID, approval); err != nil {
+		t.Fatal(err)
+	}
+	s.witnessOwnLog()
+}
+
 // foundedWith founds the organisation in s, naming witnesses when given, and
 // delegates an AI agent from it.
 func foundedWith(t coretypes.TB, s *CoreServer, witnesses []string, toad int) (*CoreServer, *asset.Asset) {
@@ -721,9 +732,7 @@ func foundedWith(t coretypes.TB, s *CoreServer, witnesses []string, toad int) (*
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.saveDelegationAnchor(rootAID, dip); err != nil {
-		t.Fatal(err)
-	}
+	keepsItsApproval(t, s, rootAID, dip)
 	return s, &asset.Asset{
 		ID: "agent-1", DisplayName: "Research assistant", AssetType: "ai_agent",
 		PairwiseAID: dip.AID, DelegatorAID: rootAID,

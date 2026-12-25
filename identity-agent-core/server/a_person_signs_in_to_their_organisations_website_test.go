@@ -76,9 +76,7 @@ func aWebsiteFor(t *testing.T, s *CoreServer, policy asset.EnrollmentPolicy) *aW
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.saveDelegationAnchor(root, dip); err != nil {
-		t.Fatal(err)
-	}
+	keepsItsApproval(t, s, root, dip)
 	ah, err := asset.NewHandler(t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -177,16 +175,12 @@ func TestSomebodyNotInvitedIsRefusedOnPolicyAlone(t *testing.T) {
 	}
 }
 
-// An organisation that names witnesses approves a new website, and a member
-// signs in to it straight away. The approval is honoured only with the
-// witnesses' receipts, so it has to reach them when it is made, not on the
-// next periodic tick minutes later.
-func TestAMemberSignsInToAWitnessedOrganisationsNewWebsiteAtOnce(t *testing.T) {
-	w, peer := anOrganisationWithAWitnessedWebsite(t, asset.EnrollmentPolicy{
-		Mode: asset.EnrollmentInvite, MembershipSource: "roster_the_website",
-	})
-	owner, _ := w.org.DataStore.GetIdentity()
-	ownerEvents, _ := w.org.DataStore.GetEvents(owner.AID)
+// theWitnessHoldsItsWholeLog waits until peer holds every event of s's key log, and
+// returns how many there are.
+func theWitnessHoldsItsWholeLog(t *testing.T, s *CoreServer, peer *peerAgent) int {
+	t.Helper()
+	owner, _ := s.DataStore.GetIdentity()
+	ownerEvents, _ := s.DataStore.GetEvents(owner.AID)
 	held := func() int {
 		events, _ := peer.svc.Store.GetKelEvents(owner.AID)
 		return len(events)
@@ -197,6 +191,35 @@ func TestAMemberSignsInToAWitnessedOrganisationsNewWebsiteAtOnce(t *testing.T) {
 	if held() < len(ownerEvents) {
 		t.Fatalf("the witness holds %d of the organisation's %d events, so the website's approval has no receipts yet", held(), len(ownerEvents))
 	}
+	return len(ownerEvents)
+}
+
+// A website made through the owner's own route has its approval at the witness at
+// once: no tick runs here that would send it later.
+func TestAWebsiteMadeByItsOwnerHasItsApprovalAtTheWitnessAtOnce(t *testing.T) {
+	w, peer := anOrganisationWithAWitnessedWebsite(t, asset.EnrollmentPolicy{Mode: asset.EnrollmentInvite})
+	had := theWitnessHoldsItsWholeLog(t, w.org, peer)
+	w.org.assetHandler = nil // the fixture's, made without the hooks the server sets
+	if err := w.org.initAssetHandler(); err != nil {
+		t.Fatal(err)
+	}
+	if a := asksFor(w.org, "/api/assets", `{"display_name":"new","origin":"https://new.example","asset_type":"website","delegation_model":"delegated"}`); a.Code != http.StatusOK && a.Code != http.StatusCreated {
+		t.Fatalf("the website is not made: %d %s", a.Code, a.Body)
+	}
+	if has := theWitnessHoldsItsWholeLog(t, w.org, peer); has != had+1 {
+		t.Errorf("the organisation's log holds %d events, and held %d before its approval", has, had)
+	}
+}
+
+// An organisation that names witnesses approves a new website, and a member
+// signs in to it straight away. The approval is honoured only with the
+// witnesses' receipts, so it has to reach them when it is made, not on the
+// next periodic tick minutes later.
+func TestAMemberSignsInToAWitnessedOrganisationsNewWebsiteAtOnce(t *testing.T) {
+	w, peer := anOrganisationWithAWitnessedWebsite(t, asset.EnrollmentPolicy{
+		Mode: asset.EnrollmentInvite, MembershipSource: "roster_the_website",
+	})
+	theWitnessHoldsItsWholeLog(t, w.org, peer)
 
 	h := aPersonsIdentityAgent(t)
 	req := w.challenge(t)
