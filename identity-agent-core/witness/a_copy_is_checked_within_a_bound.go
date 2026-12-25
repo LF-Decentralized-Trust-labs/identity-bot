@@ -5,6 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+
+	keri "github.com/grapeid/keri-go"
 
 	"identity-agent-core/drivers"
 	"identity-agent-core/internal/boundedread"
@@ -122,8 +125,8 @@ func asRecords(served []servedRecord) []map[string]interface{} {
 }
 
 // atMost is a list that is decoded one element at a time and refused at the
-// first one past maxCopySignatures, so what it takes in memory is bounded by
-// that and not by how small its elements are.
+// first one past maxCopySignatures, so one list takes no more memory than
+// that many elements.
 type atMost[T any] []T
 
 // UnmarshalJSON reads a JSON list. Anything else is read as no list, and an
@@ -151,9 +154,10 @@ func (l *atMost[T]) UnmarshalJSON(b []byte) error {
 }
 
 // VerifiedCopy is a served copy of aid's key log as verified records, or nil and
-// why it is not one. The signatures are checked over the bytes as served, and
-// only a log they hold for is built into records, so nothing is made of what
-// aid did not sign.
+// why it is not one. The signatures are checked over the bytes as served, one
+// event at a time up to the first that does not verify (signedInOrder), and only
+// a log they hold for is built into records, so nothing is made of what aid did
+// not sign.
 func VerifiedCopy(aid string, served []map[string]interface{}) ([]map[string]interface{}, string) {
 	const noBytes = "its copy carries no signed bytes"
 	if len(served) == 0 {
@@ -171,7 +175,7 @@ func VerifiedCopy(aid string, served []map[string]interface{}) ([]map[string]int
 		}
 		signed = append(signed, bare)
 	}
-	if _, why := signedKeyLog(aid, signed); why != "" {
+	if _, why := signedInOrder(aid, signed); why != "" {
 		return nil, why
 	}
 	rebuilt, ok := drivers.RecordsFromVerifiedBytes(signed)
@@ -179,4 +183,44 @@ func VerifiedCopy(aid string, served []map[string]interface{}) ([]map[string]int
 		return nil, noBytes
 	}
 	return rebuilt, ""
+}
+
+// shortestName is the length of the shortest key, digest or witness identifier
+// in CESR: 32 bytes under a code of one character.
+const shortestName = 44
+
+// signedInOrder is the key state records leave in force as aid's signed key
+// log, or nil and why they are not one. It takes the log signedKeyLog takes and
+// finds the same state, but verifies each event against the state before it and
+// stops at the first that does not verify.
+//
+// It refuses one thing more: an event that lists a name shorter than any in
+// CESR. keri-go refuses such a key or witness itself, and reads a digest of next
+// keys only when a key opens it, which none can here.
+func signedInOrder(aid string, records []map[string]interface{}) (*keri.KeyState, string) {
+	msgs, err := drivers.SignedMessagesFromRecords(records)
+	if err != nil {
+		return nil, "it cannot be checked as a signed key log: " + err.Error()
+	}
+	var state *keri.KeyState
+	for i, m := range msgs {
+		// The event ends at the last brace: no attachment has one.
+		if ev, err := keri.ParseEvent(m[:bytes.LastIndexByte(m, '}')+1]); err == nil {
+			for _, names := range [][]string{ev.Keys, ev.NextDigest, ev.Witnesses, ev.WitnessCut, ev.WitnessAdd} {
+				for _, name := range names {
+					if len(name) < shortestName {
+						return nil, fmt.Sprintf("it is not a valid signed key log: event %d lists a name that is none", i)
+					}
+				}
+			}
+		}
+		v, err := keri.VerifyEvent(state, m)
+		if err != nil {
+			return nil, fmt.Sprintf("it is not a valid signed key log: event %d: %v", i, err)
+		}
+		if state = v.State; state.Identifier() != aid {
+			return nil, fmt.Sprintf("it is the log of %s, not of %s", state.Identifier(), aid)
+		}
+	}
+	return state, ""
 }
