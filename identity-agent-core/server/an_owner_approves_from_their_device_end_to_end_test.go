@@ -361,14 +361,7 @@ func TestAnOwnersDeviceGivesItsMessagingKeysAgain(t *testing.T) {
 	listsIt("the organisation holds others")
 
 	before := recorded()
-	didcommMu.Lock()
-	keys, err := w.phone.loadDIDCommKeys()
-	if err == nil {
-		delete(keys, w.owner)
-		err = w.phone.saveDIDCommKeys(keys)
-	}
-	didcommMu.Unlock()
-	if err != nil {
+	if err := w.phone.forgetKeySet(w.owner); err != nil {
 		t.Fatal(err)
 	}
 	listsIt("the device lost them")

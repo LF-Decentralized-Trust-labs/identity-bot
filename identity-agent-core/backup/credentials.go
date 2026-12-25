@@ -92,6 +92,7 @@ const masterKeyUse = "backup-credentials"
 func (cs *CredentialStore) loadOrCreateMasterKey() ([]byte, error) {
 	path := cs.masterKeyPath()
 	dataDir := filepath.Dir(cs.dir)
+	defer secureenclave.KeepTheGateKey(dataDir)() // across the seal and the write
 	data, err := os.ReadFile(path)
 	if err == nil {
 		key, wrapped, needsGate, oerr := secureenclave.OpenKeyHeldUnderTheGate(dataDir, masterKeyUse, data)

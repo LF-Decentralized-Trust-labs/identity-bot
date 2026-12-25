@@ -16,7 +16,7 @@ import (
 	"identity-agent-core/atomicfile"
 	"identity-agent-core/didcomm"
 	"identity-agent-core/internal/boundedread"
-	"identity-agent-core/internal/coretypes"
+	"identity-agent-core/keysetfiles"
 	"identity-agent-core/login"
 
 	"github.com/go-chi/chi/v5"
@@ -24,14 +24,14 @@ import (
 
 // DIDComm wiring — the encrypted, mutually-authenticated IA-to-IA transport.
 //
-// This IA holds a hybrid DIDComm keyset per local AID (didcomm_keys.json), a registry
+// This IA holds a hybrid DIDComm keyset per local AID (keysetfiles), a registry
 // of peer DIDs + endpoints it has exchanged with (didcomm_peers.json), and keeps
 // received messages as notifications in its store. Establishing a relationship = both sides
 // register each other's DID. Then either can authcrypt to the other's pairwise AID.
 //
 // Public surface: POST /didcomm (inbound envelopes) and GET /api/didcomm/did (this
 // IA's public keys for an AID). Owner surface: register peers, send, read the inbox.
-// Private keys live in a 0600 file in the data dir (vault-encryption is a follow-up).
+// Private keys are sealed on disk by this device's own key.
 
 var didcommMu sync.Mutex
 
@@ -63,71 +63,53 @@ func (s *CoreServer) mountDIDCommRoutes(r chi.Router) {
 	r.Get("/didcomm/inbox", s.handleGetDIDCommInbox)
 }
 
-func (s *CoreServer) didcommKeysPath() string  { return filepath.Join(s.DataDir, "didcomm_keys.json") }
 func (s *CoreServer) didcommPeersPath() string { return filepath.Join(s.DataDir, "didcomm_peers.json") }
 
-// loadDIDCommKeys reads every DIDComm keyset this Identity Agent holds.
+// keysets is where this Identity Agent's messaging keysets are kept. Callers
+// hold didcommMu.
 //
-// A missing file means no keys have been made yet, and is an empty set. A file
-// that is there and cannot be read or parsed is an error wrapping
-// coretypes.ErrKeysUnavailable, and never an empty set: every caller here that
-// finds no keyset for an identifier makes one and saves the whole set, so a
-// damaged file read as empty was replaced with fresh keys, and every contact
-// and AI agent that knew the old ones could no longer reach this identity,
-// with nothing to say why. The file is left exactly as it is, so it can be
-// restored.
-func (s *CoreServer) loadDIDCommKeys() (map[string]json.RawMessage, error) {
-	var m map[string]json.RawMessage
-	found, err := readKeptRecord(s.didcommKeysPath(), "the messaging key file", didcommKeysMeanwhile,
-		coretypes.ErrKeysUnavailable, &m)
-	if err != nil {
-		return nil, err
+// The key they are sealed under is remembered while the identity is open, so a
+// message does not ask the hardware, and forgotten with the rest when it is
+// locked (forgetMessagingRecords). Of the keysets themselves nothing is kept:
+// whatever needs one opens its file, uses it and lets it go.
+//
+// Every caller that finds no keyset for an identifier makes one, so keys that
+// are there and cannot be read are an error wrapping coretypes.ErrKeysUnavailable
+// and never read as none: replaced with fresh ones, every contact and AI agent
+// that knew the old ones could no longer reach this identity.
+func (s *CoreServer) keysets() keysetfiles.Files {
+	f := keysetfiles.Files{DataDir: s.DataDir}
+	if s.mayRemember() {
+		f.Opened = &s.messaging.opened
 	}
-	if !found {
-		return map[string]json.RawMessage{}, nil
-	}
-	if m == nil {
-		// "null" is never written here: an empty set is written as {}.
-		return nil, fmt.Errorf("%w: the messaging key file holds no key set; restore it from a backup",
-			coretypes.ErrKeysUnavailable)
-	}
-	return m, nil
+	return f
 }
 
-// didcommKeysMeanwhile is what cannot work while the messaging key file
-// cannot be read.
-const didcommKeysMeanwhile = "this Identity Agent cannot send, receive or open private messages, " +
-	"and making new keys instead would cut it off from every contact and AI agent that knows the old ones"
-
-func (s *CoreServer) saveDIDCommKeys(m map[string]json.RawMessage) error {
-	b, err := json.MarshalIndent(m, "", "  ")
+// putKeySetLocked files ks under name. Callers hold didcommMu.
+func (s *CoreServer) putKeySetLocked(name string, ks *didcomm.KeySet) error {
+	blob, err := ks.Marshal()
 	if err != nil {
 		return err
 	}
-	return atomicfile.Write(s.didcommKeysPath(), b, 0600)
+	return s.keysets().Put(keysetfiles.Keyset{Name: name, Keys: blob})
 }
 
 // keySetFor returns the DIDComm keyset for aid, minting + persisting one on first use.
 func (s *CoreServer) keySetFor(aid string) (*didcomm.KeySet, error) {
 	didcommMu.Lock()
 	defer didcommMu.Unlock()
-	keys, err := s.loadDIDCommKeys()
+	held, found, err := s.keysets().Get(aid)
 	if err != nil {
 		return nil, err
 	}
-	if blob, ok := keys[aid]; ok {
-		return didcomm.UnmarshalKeySet(blob)
+	if found {
+		return didcomm.UnmarshalKeySet(held.Keys)
 	}
 	ks, err := didcomm.GenerateKeySet(aid)
 	if err != nil {
 		return nil, err
 	}
-	blob, err := ks.Marshal()
-	if err != nil {
-		return nil, err
-	}
-	keys[aid] = blob
-	if err := s.saveDIDCommKeys(keys); err != nil {
+	if err := s.putKeySetLocked(aid, ks); err != nil {
 		return nil, err
 	}
 	return ks, nil
@@ -147,20 +129,13 @@ func (s *CoreServer) storeKeySetFor(aid string, ks *didcomm.KeySet) error {
 	}
 	didcommMu.Lock()
 	defer didcommMu.Unlock()
-	keys, err := s.loadDIDCommKeys()
-	if err != nil {
+	if exists, err := s.keysets().Has(aid); err != nil {
 		return err
-	}
-	if _, exists := keys[aid]; exists {
+	} else if exists {
 		return fmt.Errorf("%s already has messaging keys, which will not be replaced", aid)
 	}
 	ks.AID = aid
-	blob, err := ks.Marshal()
-	if err != nil {
-		return err
-	}
-	keys[aid] = blob
-	return s.saveDIDCommKeys(keys)
+	return s.putKeySetLocked(aid, ks)
 }
 
 // hasKeySet reports whether a keyset already exists for aid (no minting). The
@@ -169,10 +144,7 @@ func (s *CoreServer) storeKeySetFor(aid string, ks *didcomm.KeySet) error {
 // later one replaces it (ADR-061 section 8): until counterparties have read
 // the replacement, they still encrypt to the earlier keys, and messages they
 // send are opened with it, for [previousKeySetGrace].
-func previousKeySetLabel(aid string) string { return "previous-messaging:" + aid }
-
-// previousKeySetSinceLabel records when aid's previous keyset was replaced.
-func previousKeySetSinceLabel(aid string) string { return "previous-messaging-since:" + aid }
+func previousKeySetLabel(aid string) string { return keysetfiles.PreviousName(aid) }
 
 // pendingReplacementLabel holds the one replacement keyset an identity may
 // have handed over and not yet anchored: a later hand-over takes its place,
@@ -210,16 +182,7 @@ func (s *CoreServer) hasRecipientKeySet(kid string) (bool, error) {
 func (s *CoreServer) putKeySet(label string, ks *didcomm.KeySet) error {
 	didcommMu.Lock()
 	defer didcommMu.Unlock()
-	keys, err := s.loadDIDCommKeys()
-	if err != nil {
-		return err
-	}
-	blob, err := ks.Marshal()
-	if err != nil {
-		return err
-	}
-	keys[label] = blob
-	return s.saveDIDCommKeys(keys)
+	return s.putKeySetLocked(label, ks)
 }
 
 // openWithRecipientKeys opens a message to kid with current, and where that
@@ -246,49 +209,36 @@ func (s *CoreServer) replaceKeySetFor(aid string, ks *didcomm.KeySet) error {
 	}
 	didcommMu.Lock()
 	defer didcommMu.Unlock()
-	keys, err := s.loadDIDCommKeys()
+	old, had, err := s.keysets().Get(aid)
 	if err != nil {
 		return err
 	}
-	if old, ok := keys[aid]; ok {
-		keys[previousKeySetLabel(aid)] = old
-		since, _ := json.Marshal(time.Now().UTC().Format(time.RFC3339))
-		keys[previousKeySetSinceLabel(aid)] = since
+	if had {
+		// First, so that a stop before the next write loses neither.
+		if err := s.keysets().Put(keysetfiles.Keyset{Name: previousKeySetLabel(aid), Keys: old.Keys,
+			Since: time.Now().UTC().Truncate(time.Second)}); err != nil {
+			return err
+		}
 	}
 	ks.AID = aid
-	blob, err := ks.Marshal()
-	if err != nil {
-		return err
-	}
-	keys[aid] = blob
-	return s.saveDIDCommKeys(keys)
+	return s.putKeySetLocked(aid, ks)
 }
 
 // previousKeySetFor is the messaging keyset a later one replaced for aid, or
-// nil where none was replaced or its grace has passed, when it is forgotten.
+// nil where none was replaced or its grace has passed, when it is forgotten
+// (and at the latest at the next start or day, tidyTheMessagingKeys).
 func (s *CoreServer) previousKeySetFor(aid string) *didcomm.KeySet {
 	didcommMu.Lock()
 	defer didcommMu.Unlock()
-	if names, err := s.keySetNames(); err != nil || !names[previousKeySetLabel(aid)] {
+	held, found, err := s.keysets().Get(previousKeySetLabel(aid))
+	if err != nil || !found {
 		return nil
 	}
-	keys, err := s.loadDIDCommKeys()
-	if err != nil {
+	if time.Since(held.Since) > previousKeySetGrace {
+		_ = s.keysets().Remove(previousKeySetLabel(aid))
 		return nil
 	}
-	blob, ok := keys[previousKeySetLabel(aid)]
-	if !ok {
-		return nil
-	}
-	var since string
-	_ = json.Unmarshal(keys[previousKeySetSinceLabel(aid)], &since)
-	if t, err := time.Parse(time.RFC3339, since); err != nil || time.Since(t) > previousKeySetGrace {
-		delete(keys, previousKeySetLabel(aid))
-		delete(keys, previousKeySetSinceLabel(aid))
-		_ = s.saveDIDCommKeys(keys)
-		return nil
-	}
-	ks, err := didcomm.UnmarshalKeySet(blob)
+	ks, err := didcomm.UnmarshalKeySet(held.Keys)
 	if err != nil {
 		return nil
 	}
@@ -298,11 +248,7 @@ func (s *CoreServer) previousKeySetFor(aid string) *didcomm.KeySet {
 func (s *CoreServer) hasKeySet(aid string) (bool, error) {
 	didcommMu.Lock()
 	defer didcommMu.Unlock()
-	names, err := s.keySetNames()
-	if err != nil {
-		return false, err
-	}
-	return names[aid], nil
+	return s.keysets().Has(aid)
 }
 
 // loadPeers reads the peers this Identity Agent has exchanged keys with. A

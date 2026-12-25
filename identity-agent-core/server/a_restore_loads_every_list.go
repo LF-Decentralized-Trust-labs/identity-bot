@@ -1,6 +1,10 @@
 package server
 
-import "log"
+import (
+	"log"
+
+	"identity-agent-core/keysetfiles"
+)
 
 // holdTheLists keeps every list this server holds in memory from being used
 // while a restore, or its put-back, replaces the files they are kept in
@@ -41,7 +45,10 @@ func (s *CoreServer) holdTheLists() (loadAgain func()) {
 	}
 	held = append(held, s.keyRegistry().holdForARestore())
 	s.pairwiseFileMu.Lock()
+	letTheMessagingKeysGo := keysetfiles.Hold()
 	return func() {
+		letTheMessagingKeysGo()
+		s.tidyMessagingKeys.ask() // the restored ones are sealed without waiting for a message
 		s.pairwiseFileMu.Unlock()
 		for _, load := range held { // deferred: run last first, and past a panic in one
 			defer func() {

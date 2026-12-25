@@ -184,6 +184,10 @@ type StatusResponse struct {
 	RedundancyWarning   string        `json:"redundancy_warning,omitempty"`
 	AntiDeadlockWarning string        `json:"anti_deadlock_warning,omitempty"`
 
+	// MessagingWarning is that the newest backup lacks messaging keys this
+	// device cannot open, and what to do about it.
+	MessagingWarning string `json:"messaging_keys_warning,omitempty"`
+
 	// LastVerifiedAt, LastOffDeviceAt and Protection answer the questions
 	// LastBackupAt cannot: whether any archive has ever been proven to open,
 	// whether any of them left this device, and what is missing. See BackupFacts.
@@ -492,6 +496,7 @@ func (s *ConfigStore) BuildStatus(cfg Config, hist []HistoryEntry, failures int)
 		Destinations:        cfg.Destinations,
 		RedundancyWarning:   RedundancyWarnings(cfg.Destinations),
 		AntiDeadlockWarning: AntiDeadlockWarning(cfg.Destinations),
+		MessagingWarning:    messagingKeysWarning(s.dir),
 		RecoveryByApproval:  newestRecoveryByApproval(hist),
 		History:             hist,
 		ConsecutiveFailures: failures,

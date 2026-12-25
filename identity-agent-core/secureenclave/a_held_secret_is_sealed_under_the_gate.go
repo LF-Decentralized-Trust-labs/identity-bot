@@ -2,13 +2,16 @@ package secureenclave
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"identity-agent-core/atomicfile"
 )
@@ -77,6 +80,22 @@ func OpenKeyHeldUnderTheGate(dataDir, what string, held []byte) (key []byte, wra
 	return key, wrapped, err == nil, err
 }
 
+// gateKeyStill has a *sync.Mutex for each data directory.
+var gateKeyStill sync.Map
+
+// KeepTheGateKey keeps the gate key of the profile at dataDir from changing
+// until letGo is called. What seals a key under the gate and writes it holds
+// this across both, and a change of the gate key holds it from its first write
+// until the new key is the one in memory. Otherwise a key sealed in the middle
+// of a change is left under the gate key that is gone, and nothing opens it.
+//
+// It is not re-entrant. Take a lock of your own first, then this one.
+func KeepTheGateKey(dataDir string) (letGo func()) {
+	mu, _ := gateKeyStill.LoadOrStore(filepath.Clean(dataDir), new(sync.Mutex))
+	mu.(*sync.Mutex).Lock()
+	return mu.(*sync.Mutex).Unlock
+}
+
 var (
 	gateKeyFilesMu sync.Mutex
 	gateKeyFiles   = map[string]string{} // path relative to the data directory -> what
@@ -96,9 +115,26 @@ func RegisterGateSealedKeyFile(rel, what string) {
 // root seed (the recovery phrases and the registered key files) from one key to
 // another. open must accept what either key sealed, so that doing it twice, as a
 // crash and a retry do, is the same as once. Nothing held is not an error.
+//
+// A key file that is damaged, or that neither key opens, is left as it is and
+// logged: there is nothing in it to move, and it must not keep the seed, which
+// moves with it, from being opened.
 func ReSealGateHeldSecrets(dataDir string, open, seal func([]byte) ([]byte, error)) error {
+	return reSealGateHeldSecrets(dataDir, open, seal, func(path string, b []byte) error {
+		return atomicfile.Write(path, b, 0o600)
+	})
+}
+
+// GateHeldSecretsCanMove does all that ReSealGateHeldSecrets does except write.
+// It is asked before a change of the gate key begins, because one that has begun
+// must be finished before the identity opens again.
+func GateHeldSecretsCanMove(dataDir string, open, seal func([]byte) ([]byte, error)) error {
+	return reSealGateHeldSecrets(dataDir, open, seal, func(string, []byte) error { return nil })
+}
+
+func reSealGateHeldSecrets(dataDir string, open, seal func([]byte) ([]byte, error), write func(string, []byte) error) error {
 	for _, slot := range []phraseSlot{slotInForce, slotMovingTo} {
-		if err := reSealPhrase(slot, dataDir, open, seal); err != nil {
+		if err := reSealPhrase(slot, dataDir, open, seal, write); err != nil {
 			return err
 		}
 	}
@@ -109,14 +145,14 @@ func ReSealGateHeldSecrets(dataDir string, open, seal func([]byte) ([]byte, erro
 	}
 	gateKeyFilesMu.Unlock()
 	for rel, what := range files {
-		if err := reSealKeyFile(filepath.Join(dataDir, rel), what, dataDir, open, seal); err != nil {
+		if err := reSealKeyFile(filepath.Join(dataDir, rel), what, dataDir, open, seal, write); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func reSealKeyFile(path, what, dataDir string, open, seal func([]byte) ([]byte, error)) error {
+func reSealKeyFile(path, what, dataDir string, open, seal func([]byte) ([]byte, error), write func(string, []byte) error) error {
 	held, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -127,9 +163,20 @@ func reSealKeyFile(path, what, dataDir string, open, seal func([]byte) ([]byte, 
 	var plain []byte
 	if sealed, _, gerr := OpenKeyHeldUnderTheWrapper(what+keyUnderGateSuffix, held); gerr == nil {
 		if plain, err = open(sealed); err != nil {
-			return fmt.Errorf("the %s key does not open under the gate key: %w", what, err)
+			log.Printf("[secureenclave] ERROR: the %s key does not open under this identity's gate key, and is left as it is: %v", what, err)
+			return nil
 		}
-	} else if plain, _, err = OpenKeyHeldUnderTheWrapper(what, held); err != nil {
+	} else if plain, _, err = OpenKeyHeldUnderTheWrapper(what, held); errors.Is(err, ErrNotAHeldKey) {
+		log.Printf("[secureenclave] the %s key is not held under the gate, and is left as it is", what)
+		return nil
+	} else if err != nil {
+		if errors.Is(err, ErrHeldForSomethingElse) {
+			err = gerr
+		}
+		if theHardwareRefuses(dataDir, what, held) {
+			log.Printf("[secureenclave] ERROR: this device's hardware works and does not open the %s key, which is left as it is: %v", what, err)
+			return nil
+		}
 		return fmt.Errorf("the %s key cannot be opened to re-seal it: %w", what, err)
 	}
 	sealed, err := seal(plain)
@@ -145,10 +192,52 @@ func reSealKeyFile(path, what, dataDir string, open, seal func([]byte) ([]byte, 
 	if err != nil {
 		return err
 	}
-	return atomicfile.Write(path, out, 0o600)
+	return write(path, out)
 }
 
-func reSealPhrase(slot phraseSlot, dataDir string, open, seal func([]byte) ([]byte, error)) error {
+// theHardwareIsAskedAgainAfter is the time between two tries of a held key the
+// hardware did not open.
+const theHardwareIsAskedAgainAfter = 700 * time.Millisecond
+
+// theHardwareRefuses reports whether this device's hardware works now, shown by
+// wrapping and opening a test value, and still does not open held however often
+// it is asked, some time apart: it was wrapped by a chip that was cleared, or by
+// another device. The test value goes under the hardware key held names.
+func theHardwareRefuses(dataDir, what string, held []byte) bool {
+	probe := make([]byte, 32)
+	if _, err := rand.Read(probe); err != nil {
+		return false
+	}
+	name, wrapped := HeldKeysWrapKey(held)
+	base := platformSeedWrapper()
+	if !wrapped || base == nil {
+		return false
+	}
+	same, err := wrapperThatOpens(base, name)
+	if err != nil || !wrapperWorksAt(same, dataDir) {
+		return false
+	}
+	for try := range 4 {
+		if try > 0 {
+			time.Sleep(theHardwareIsAskedAgainAfter)
+		}
+		test, err := same.Wrap(probe)
+		if err != nil {
+			return false
+		}
+		if back, err := same.Unwrap(test); err != nil || !bytes.Equal(back, probe) {
+			return false
+		}
+		for _, name := range []string{what + keyUnderGateSuffix, what} {
+			if _, _, err := OpenKeyHeldUnderTheWrapper(name, held); err == nil {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func reSealPhrase(slot phraseSlot, dataDir string, open, seal func([]byte) ([]byte, error), write func(string, []byte) error) error {
 	phraseMu.Lock()
 	defer phraseMu.Unlock()
 	raw, err := os.ReadFile(slot.path(dataDir))
@@ -195,7 +284,7 @@ func reSealPhrase(slot phraseSlot, dataDir string, open, seal func([]byte) ([]by
 	if bytes.Equal(out, raw) {
 		return nil
 	}
-	return atomicfile.Write(slot.path(dataDir), out, 0o600)
+	return write(slot.path(dataDir), out)
 }
 
 // AHeldSecretLacksTheGateLayer reports whether any secret this package knows

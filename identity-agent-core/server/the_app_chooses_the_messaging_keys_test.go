@@ -7,9 +7,9 @@ import (
 	"identity-agent-core/didcomm"
 	"net/http"
 	"testing"
-	"time"
 
 	"identity-agent-core/keymath"
+	"identity-agent-core/keysetfiles"
 )
 
 // An identity whose key the app holds anchors the messaging keys the app chose:
@@ -198,18 +198,13 @@ func TestAReplacementIsRepairedRetiredAndNeverAddressed(t *testing.T) {
 	}
 
 	// Past its grace the replaced keyset is forgotten.
-	didcommMu.Lock()
-	keys, _ := s.loadDIDCommKeys()
-	old, _ := json.Marshal(time.Now().Add(-previousKeySetGrace - time.Hour).UTC().Format(time.RFC3339))
-	keys[previousKeySetSinceLabel(own)] = old
-	_ = s.saveDIDCommKeys(keys)
-	didcommMu.Unlock()
+	wasReplacedLongAgo(t, s, own)
 	if s.previousKeySetFor(own) != nil {
 		t.Fatal("a replaced keyset still opens messages past its grace")
 	}
 
 	for _, label := range []string{previousKeySetLabel(own), pendingReplacementLabel(own),
-		pendingKeySetLabel(nextAnchor), previousKeySetSinceLabel(own)} {
+		pendingKeySetLabel(nextAnchor), keysetfiles.PreviousSinceName(own)} {
 		if ok, _ := s.hasRecipientKeySet(label); ok {
 			t.Fatalf("%s may be addressed as a recipient", label)
 		}

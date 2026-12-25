@@ -274,6 +274,7 @@ func (s *Session) Reopen() error {
 	// A core stopped and started again in one process finds what the earlier
 	// run left in memory. None of it is trusted: the key is dropped, and the
 	// profile is opened again from what is on disk or stays locked.
+	defer secureenclave.KeepTheGateKey(s.P.dir)()
 	drop(s.P.dir)
 	s.P.forget()
 	if err := s.refused(); err != nil {
@@ -329,6 +330,7 @@ func (s *Session) Found() error {
 // Unlock opens a locked profile from a log-in result. secret is the optional
 // identity secret, "" when the owner set none.
 func (s *Session) Unlock(r ProviderResult, secret string) error {
+	defer secureenclave.KeepTheGateKey(s.P.dir)()
 	if err := s.refused(); err != nil {
 		return err
 	}
@@ -363,6 +365,7 @@ func (s *Session) Unlock(r ProviderResult, secret string) error {
 // and ErrNotLoggedOut is returned. The caller has already stopped the identity
 // answering and drained what was in progress (section 5).
 func (s *Session) Lock() error {
+	defer secureenclave.KeepTheGateKey(s.P.dir)()
 	// A profile this run opened is not refused its log-out because of what its
 	// record says now: a record changed under a running core must not by itself
 	// keep the identity open. Only a directory that is not open is refused.
@@ -407,6 +410,8 @@ func (s *Session) Key() (GK, error) {
 // in force, "" if none, and must be right: it is checked through the gate's own
 // counter, so this is no way round the delay.
 func (s *Session) ChangeSecret(current, secret string) error {
+	// Until the new key is the one in memory, nothing is sealed under the old.
+	defer secureenclave.KeepTheGateKey(s.P.dir)()
 	if err := s.refused(); err != nil {
 		return err
 	}

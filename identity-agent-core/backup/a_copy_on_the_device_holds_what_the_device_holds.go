@@ -14,6 +14,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"identity-agent-core/keysetfiles"
 )
 
 // A copy kept on the device holds what the device holds.
@@ -171,8 +173,10 @@ func (s *Service) WhatACopyMustHold() (marker string, anything bool, err error) 
 //   - assets.json: the drawn bytes each asset's key is made from (an AI
 //     agent, a utility app). Restored without them, nothing can sign as an
 //     asset its identity's log already approved;
-//   - didcomm_keys.json: the messaging keys of this Identity Agent's
-//     identifiers, some drawn at random;
+//   - messaging_keys, and didcomm_keys.json until those are sealed: the
+//     messaging keys of this Identity Agent's identifiers, some drawn at
+//     random. The key they are sealed under is not looked at: it can be held
+//     another way with every keyset the same;
 //   - login_forgotten_parties.json: which sign-in relationships were
 //     forgotten, so that a party forgotten is not given the same identifier
 //     again;
@@ -214,6 +218,22 @@ func (s *Service) filesOnlyABackupBringsBack() (digest []byte, any bool, err err
 		default:
 			return nil, false, err
 		}
+	}
+	keysets, err := keysetfiles.SealedFiles(s.DataDir)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, rel := range keysets {
+		raw, err := os.ReadFile(filepath.Join(s.DataDir, rel))
+		if os.IsNotExist(err) {
+			continue // removed between the listing and the read
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		h.Write([]byte{3})
+		field([]byte(filepath.ToSlash(rel)))
+		field(raw)
 	}
 	entries, err := os.ReadDir(filepath.Join(s.DataDir, sharesHeldDir))
 	if err != nil && !os.IsNotExist(err) {
@@ -461,6 +481,9 @@ func (s *Service) writeACopyOnThisDevice(mnemonic, seedB64, passphrase, name str
 	result, err := s.exportAskedBy(mnemonic, seedB64, passphrase, filepath.Join(dir, name), tiers, ReasonAskedFor, asked)
 	if err != nil {
 		return nil, err
+	}
+	if lacks := result.messagingKeysLeftOut; lacks != nil && !*lacks {
+		s.letTheCopyThatHeldTheMessagingKeysGo(true)
 	}
 	// Only the newest few are kept, or asking on every opening fills the disk.
 	if err := KeepTheNewestExports(dir, name); err != nil {

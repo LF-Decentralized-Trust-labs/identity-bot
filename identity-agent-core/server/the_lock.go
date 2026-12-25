@@ -593,6 +593,10 @@ func (s *CoreServer) startWhatNeedsTheIdentity() {
 	// Everything below runs in the open period's scope, so a lock ends it and
 	// an unlock starts it again (the_lock_work.go).
 
+	// The messaging keys are sealed by this device, and replaced ones do not
+	// outlive their time.
+	s.runSeedWork(func(_ context.Context, stop <-chan struct{}) { s.keepTheMessagingKeysTidy(stop) })
+
 	// Machines granted as an app's back end before an app signed as itself are
 	// withdrawn, so no credential of this identity still says they act for it.
 	s.runSeedWork(func(context.Context, <-chan struct{}) { s.withdrawTheGrantsOfRetiredAppBackEnds() })

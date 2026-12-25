@@ -11,6 +11,7 @@ import (
 
 	"identity-agent-core/activitylog"
 	"identity-agent-core/diskspace"
+	"identity-agent-core/keysetfiles"
 )
 
 // A COPY NEEDS ROOM BEFORE IT IS BEGUN.
@@ -101,7 +102,7 @@ func (c *Collector) whatACopyCarries() (data, largestDatabase int64, err error) 
 		// The identity's own database is carried under a section of its own,
 		// and a database's write-ahead log is in the snapshot that is read.
 		carried := skipReason(rel) == "" || (isTheLegacyLog(rel) && !logIsHere) ||
-			slashed == "identity.db" || strings.HasSuffix(slashed, "-wal")
+			strings.HasPrefix(slashed, keysetfiles.Dir+"/") || slashed == "identity.db" || strings.HasSuffix(slashed, "-wal")
 		if !carried {
 			return nil
 		}
