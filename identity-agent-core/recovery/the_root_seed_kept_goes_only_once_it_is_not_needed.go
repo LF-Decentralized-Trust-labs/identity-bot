@@ -48,9 +48,16 @@ func (h theSeedsHere) shown() bool { return h.own || h.theRecoverys || h.makesAK
 // device had nor the recovery's. Nothing is put in its place.
 func (h theSeedsHere) cameSince() bool { return h.makesAKey && !h.own && !h.theRecoverys }
 
-// cannotBeReadNow is whether err, of a seed, may pass.
+// refusedByTheHardware is whether err, of a seed, is that the hardware works and does
+// not open it. That may pass or not: a start and an abandon ask again, a cancel and a
+// reset go on without it, and nothing removes the seed (endSessionButLeaveItsSeed).
+func refusedByTheHardware(err error) bool {
+	return errors.Is(err, secureenclave.ErrTheHardwareRefusesTheSeed)
+}
+
+// cannotBeReadNow is whether err, of a seed, may pass, and is asked again.
 func cannotBeReadNow(err error) bool {
-	return err != nil && !errors.Is(err, secureenclave.ErrNoRootSeed) && !errors.Is(err, secureenclave.ErrTheSeedIsDamaged)
+	return err != nil && !refusedByTheHardware(err) && !errors.Is(err, secureenclave.ErrNoRootSeed) && !errors.Is(err, secureenclave.ErrTheSeedIsDamaged)
 }
 
 // theSeedsHere reads them. The caller holds the session of rec in activating.
@@ -179,6 +186,11 @@ func (s *Service) theSeedKeptTakesItsPlace(rec *sessionRecord) error {
 	case h.kept != nil:
 		return nil
 	}
+	if cannotBeReadNow(h.inUse) || refusedByTheHardware(h.inUse) {
+		if err := s.leaveTheSeedInUse(rec); err != nil { // it may be sound, and somebody's
+			return err
+		}
+	}
 	defer s.holdTheSecretFor(theSeedsFile)()
 	// Its folder may be gone too: another recovery that made it took it away.
 	if err := os.MkdirAll(filepath.Dir(filepath.Join(s.DataDir, theSeedsFile)), 0o700); err != nil {
@@ -208,6 +220,15 @@ func (s *Service) theSeedAtACancel(rec *sessionRecord, now bool) error {
 		return fmt.Errorf("%w. Ask again", err)
 	}
 	return s.theSeedKeptIsNotNeeded(rec)
+}
+
+// theHardwareMayOpenItsSeedYet is why a put-back does not end by itself: the seed in
+// use is not shown to be one, and the hardware refuses the copy, or it.
+func (s *Service) theHardwareMayOpenItsSeedYet(rec *sessionRecord) error {
+	if h := s.theSeedsHere(rec); !h.shown() && (refusedByTheHardware(h.kept) || refusedByTheHardware(h.inUse)) {
+		return fmt.Errorf("the root seed this device had cannot be opened now, and stays: %w", errors.Join(h.kept, h.inUse))
+	}
+	return nil
 }
 
 // theSeedKeptIsNotNeeded is asked before the copy of the root seed the device had

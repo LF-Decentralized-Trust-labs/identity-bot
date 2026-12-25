@@ -50,7 +50,8 @@ func (s *Service) checkTheCopy(dir, copied string, isADatabase bool) error {
 		_, err = os.ReadFile(at)
 	}
 	switch {
-	case errors.Is(err, os.ErrNotExist), errors.Is(err, backup.ErrTheCopyIsDamaged), errors.Is(err, secureenclave.ErrTheSeedIsDamaged):
+	case errors.Is(err, os.ErrNotExist), errors.Is(err, backup.ErrTheCopyIsDamaged), errors.Is(err, secureenclave.ErrTheSeedIsDamaged),
+		refusedByTheHardware(err): // a reset goes on without it, and leaves it
 		return fmt.Errorf("%w: %w", errTheCopyIsLost, err)
 	}
 	return err
@@ -87,6 +88,8 @@ const (
 	// pass, and that a reset puts the copy kept in its place where it does not.
 	askingAgainOrAReset
 	aReset
+	// aResetOnceTheSeedIsRead is errOnlyOnceTheSeedIsRead: a reset waits for it.
+	aResetOnceTheSeedIsRead
 	aCancel
 )
 
@@ -112,6 +115,10 @@ func (s *Service) noteWhatEnds(rec *sessionRecord) whatEndsThePutBack {
 				ends = askingAgainOrAReset
 			}
 		}
+	case reset.err == nil && s.theHardwareMayOpenItsSeedYet(rec) != nil:
+		ends = askingAgainOrAReset
+	case errors.Is(reset.err, errOnlyOnceTheSeedIsRead):
+		ends = aResetOnceTheSeedIsRead
 	case errors.Is(err, errTheRecordIsDamaged), reset.lost || reset.seedGoes:
 		ends = aReset
 	case err != nil && reset.err == nil:
@@ -164,13 +171,16 @@ func (s *Service) thePutBackUnfinishedLocked(except string) *ErrAnotherRecoveryI
 			all.OrAReset = true
 		case aReset:
 			all.OnlyAReset = true
+		case aResetOnceTheSeedIsRead:
+			all.OnceTheSeedIsRead = true
 		case aCancel:
 			all.OnlyACancel = true
 		}
 	}
 	if all != nil {
-		all.OnlyAReset = all.OnlyAReset && !all.OnlyACancel
-		all.OrAReset = all.OrAReset && !all.OnlyACancel && !all.OnlyAReset
+		all.OnceTheSeedIsRead = all.OnceTheSeedIsRead && !all.OnlyACancel
+		all.OnlyAReset = all.OnlyAReset && !all.OnlyACancel && !all.OnceTheSeedIsRead
+		all.OrAReset = all.OrAReset && !all.OnlyACancel && !all.OnlyAReset && !all.OnceTheSeedIsRead
 	}
 	return all
 }
@@ -249,7 +259,7 @@ func (s *Service) EndAtAReset(id string, clearRecords func() error) (err error) 
 		}
 	}
 	if found.seedGoes {
-		if err := s.removeARestoredFile(theSeedsFile); err != nil {
+		if err := s.theSeedInUseGoes(rec); err != nil {
 			return &ErrAskTheResetAgain{Why: err}
 		}
 	}
@@ -264,7 +274,7 @@ func (s *Service) EndAtAReset(id string, clearRecords func() error) (err error) 
 	if err := errors.Join(s.theSeedKeptIsNotNeeded(rec), s.theSeedHeldOpens()); err != nil {
 		return &ErrAskTheResetAgain{Why: err}
 	}
-	return s.endSession(id)
+	return s.endSessionButLeaveItsSeed(rec)
 }
 
 // theSeedHeldOpens is asked before the copies of a root seed go with their
@@ -363,13 +373,18 @@ func (s *Service) theSeedAtAReset(rec *sessionRecord, kept *whatTheImportReplace
 			". " + sentence(cancelIt) + ", and then ask for the reset again"}
 	case cannotBeReadNow(h.kept) && !h.own:
 		return false, &ErrAskTheResetAgain{Why: fmt.Errorf("the copy of the root seed this device had cannot be read now: %w", h.kept)}
-	case stays && errors.Is(h.inUse, secureenclave.ErrTheSeedIsDamaged):
+	case stays && (refusedByTheHardware(h.inUse) || errors.Is(h.inUse, secureenclave.ErrTheSeedIsDamaged)):
 		return true, nil
 	case stays:
-		return false, &ErrAskTheResetAgain{Why: fmt.Errorf("the root seed this device holds cannot be read now: %w", h.inUse)}
+		return false, &ErrAskTheResetAgain{Why: fmt.Errorf("%w: %w", errOnlyOnceTheSeedIsRead, h.inUse)}
 	}
 	return false, nil
 }
+
+// errOnlyOnceTheSeedIsRead is that the root seed in use cannot be read now, and that no
+// copy could take its place. It may be sound, so nothing removes it.
+var errOnlyOnceTheSeedIsRead = errors.New("the root seed this device holds cannot be read now, and no sound copy of it is kept; " +
+	"if it never can be read, only removing this device's Identity Agent data by hand ends this")
 
 // whatTheCopiesSay is the record of what a restore replaced as far as the copies
 // kept in dir tell it, where the record itself is damaged. What the restore made
@@ -425,8 +440,11 @@ func (s *Service) whatTheCopiesSay(dir string) (*whatTheImportReplaced, error) {
 		return nil, err
 	}
 	for _, rel := range here {
-		if _, err := os.Lstat(whereACopyIsOnceBack(dir, filepath.Join("files", rel))); err == nil {
+		switch _, err := os.Lstat(whereACopyIsOnceBack(dir, filepath.Join("files", rel))); {
+		case err == nil:
 			kept.Keysets = append(kept.Keysets, rel)
+		case !os.IsNotExist(err):
+			return nil, err
 		}
 	}
 	_, there := os.Lstat(filepath.Join(dir, "identity.db"))

@@ -30,6 +30,19 @@ func (Wrapper) Wrap(p []byte) ([]byte, error) {
 }
 func (w Wrapper) Unwrap(b []byte) ([]byte, error) { return w.Wrap(b) }
 
+// ThatRefuses is Wrapper on hardware that works and does not open what Refuses names.
+type ThatRefuses struct {
+	Wrapper
+	Refuses func(wrapped []byte) bool
+}
+
+func (w ThatRefuses) Unwrap(b []byte) ([]byte, error) {
+	if w.Refuses(b) {
+		return nil, errors.New("this hardware did not wrap it")
+	}
+	return w.Wrapper.Unwrap(b)
+}
+
 // ThisMachineCanProtectASeed installs usable key hardware and a working wrapper.
 func ThisMachineCanProtectASeed(t testing.TB) {
 	t.Helper()

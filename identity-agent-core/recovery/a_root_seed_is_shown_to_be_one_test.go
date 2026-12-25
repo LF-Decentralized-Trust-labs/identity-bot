@@ -3,9 +3,12 @@ package recovery
 import (
 	"bytes"
 	"crypto/ed25519"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"identity-agent-core/backup"
@@ -119,6 +122,98 @@ func TestAPutBackWithoutItsRecordMayStillTakeOtherLogsAway(t *testing.T) {
 		}
 		if got := d.svc.MayBePutBack(); got != waits {
 			t.Errorf("put back %q: it waits %t", code, got)
+		}
+	}
+}
+
+// A root seed that was left goes back where none is in use, and not while a recovery
+// that has begun may have taken it away.
+func TestASeedLeftGoesBackOnlyWhereNoRecoveryIsUnderWay(t *testing.T) {
+	d := &aDevice{dir: t.TempDir()}
+	d.opens(t)
+	own := bytes.Repeat([]byte{7}, 64)
+	dir := d.svc.beforeDir("00000000-0000-4000-8000-000000000001")
+	for path, body := range map[string][]byte{filepath.Join(dir, whereTheSeedIsKept): own,
+		whereItIsSaidWhatIsLeft(dir): []byte(`{"seed_before":"` + seedMark(own) + `"}`)} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.svc.sessions["two"] = &sessionRecord{Session: Session{ID: "two", State: SessionActivating}}
+	d.svc.PutBackASeedThatWasLeft()
+	if secureenclave.ARootSeedIsStored(d.dir) {
+		t.Error("it went back beside a recovery that has begun")
+	}
+	delete(d.svc.sessions, "two")
+	// A stop in between left the session's own file: the session ends first.
+	session := filepath.Join(d.svc.sessionsDir(), "00000000-0000-4000-8000-000000000001.json")
+	if err := os.WriteFile(session, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.svc.PutBackASeedThatWasLeft()
+	if secureenclave.ARootSeedIsStored(d.dir) {
+		t.Error("it went back before its session ended")
+	}
+	if err := os.Remove(session); err != nil {
+		t.Fatal(err)
+	}
+	d.svc.PutBackASeedThatWasLeft()
+	if now, err := secureenclave.LoadRootSeed(d.dir); err != nil || !bytes.Equal(now, own) {
+		t.Errorf("it is not in use: %v", err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("its folder is left: %v", err)
+	}
+}
+
+// The folder of what is back cannot be searched, so whether the copy of the root seed
+// is there cannot be told now. Nothing is said to be lost, the abandon and the reset
+// wait, and once it can be told the seed goes back.
+func TestACopyThatCannotBeLookedForIsNotLost(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("a folder nobody may search cannot be made here")
+	}
+	own := bytes.Repeat([]byte{7}, 64)
+	const id = "00000000-0000-4000-8000-000000000001"
+	for way, ends := range map[string]func(s *Service) error{
+		"abandoned": func(s *Service) error { return s.Abandon(id) },
+		"reset":     func(s *Service) error { return s.EndAtAReset(id, func() error { return nil }) },
+	} {
+		for name, inUse := range map[string][]byte{"other bytes": bytes.Repeat([]byte{9}, 64), "damaged": []byte("x")} {
+			t.Run(way+", in use "+name, func(t *testing.T) {
+				d := &aDevice{dir: t.TempDir()}
+				d.opens(t)
+				rec := &sessionRecord{Session: Session{ID: id, State: SessionActivating, Stage: StageWritten, FreshMachine: true,
+					IdentityAID: testRecoveryAID, PuttingBack: AbandonedByAnOwner}, Wrote: &whatTheRestoreWrote{Seed: seedMark(own)}, SeedBefore: seedMark(own)}
+				d.svc.sessions[id] = rec
+				at, _ := theSeedSetAside(d.svc.beforeDir(id))
+				inUseAt := filepath.Join(d.dir, theSeedsFile)
+				for path, body := range map[string][]byte{at: own, inUseAt: inUse} {
+					if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, body, 0o600)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := errors.Join(d.svc.writeSession(rec), (&whatTheImportReplaced{}).writeTo(d.svc.beforeDir(id)),
+					os.Chmod(filepath.Dir(at), 0)); err != nil {
+					t.Fatal(err)
+				}
+				err := ends(d.svc)
+				_, gone := os.Stat(inUseAt)
+				if errChmod := os.Chmod(filepath.Dir(at), 0o700); errChmod != nil {
+					t.Fatal(errChmod)
+				}
+				if err == nil || strings.Contains(err.Error(), eraseItsData) || gone != nil || len(d.svc.sessions) != 1 {
+					t.Errorf("it is taken for lost: %v; the seed in use: %v; sessions %d", err, gone, len(d.svc.sessions))
+				}
+				d.starts(t)
+				err = d.svc.Abandon(id)
+				if now, e := secureenclave.LoadRootSeed(d.dir); err != nil || e != nil || !bytes.Equal(now, own) {
+					t.Errorf("once it can be told its seed is not back: %v, %v", err, e)
+				}
+			})
 		}
 	}
 }

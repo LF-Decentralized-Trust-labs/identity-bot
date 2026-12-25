@@ -697,6 +697,7 @@ func (s *CoreServer) finishPuttingBack() map[string]string {
 			s.forgetTheRestoredMachinesSalt()
 		}
 	}
+	s.recoveryService().PutBackASeedThatWasLeft()
 	return marked
 }
 
@@ -730,6 +731,11 @@ func (s *CoreServer) thePutBackLeft() (said string, needsReset bool) {
 	if unfinished.OnlyAReset {
 		return "An earlier recovery can no longer be put back on this device, since what it kept for that is missing or damaged. " +
 			"The device signs nothing until its Identity Agent data is reset. After that it can be recovered onto again.", true
+	}
+	if unfinished.OnceTheSeedIsRead {
+		return "An earlier recovery is not put back on this device, whose root seed cannot be read now. The device signs nothing " +
+			"meanwhile. Once the root seed can be read, reset this device's Identity Agent data. If it never can be, only removing " +
+			"that data by hand ends this.", false
 	}
 	if unfinished.OnlyACancel {
 		return "An earlier recovery is not put back on this device, which holds something that recovery did not write. " +

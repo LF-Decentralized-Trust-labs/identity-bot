@@ -134,8 +134,8 @@ func (s *Service) itsImportIsToBePutBack(rec *sessionRecord) bool {
 func (s *Service) keepWhatTheImportReplaces(id string, checked *checkedPayload) error {
 	dir := s.beforeDir(id)
 	record := filepath.Join(dir, "record.json")
-	if _, err := os.Stat(record); err == nil {
-		return nil
+	if _, err := os.Stat(record); !os.IsNotExist(err) {
+		return err // it is there, or whether it is cannot be told now
 	}
 	if err := os.MkdirAll(filepath.Dir(whereACopyIsOnceBack(dir, "")), 0o700); err != nil {
 		return fmt.Errorf("make room to keep what the restore replaces: %w", err)
@@ -517,7 +517,10 @@ func (s *Service) putBackAndEnd(id string, rec *sessionRecord, code string) (err
 	if err := s.theSeedHeldOpens(); err != nil && sess.ApprovedTip == "" {
 		return err // its copy is lost, or it would have taken its place: a reset removes it
 	}
-	return s.endSession(id)
+	if err := s.theHardwareMayOpenItsSeedYet(rec); err != nil && sess.ApprovedTip == "" {
+		return err
+	}
+	return s.endSessionButLeaveItsSeed(rec)
 }
 
 // KeepAKeyChange has record write an event of the key log of the identity held
@@ -739,6 +742,7 @@ func init() {
 	each := (&Service{}).beforeDir("*")
 	secureenclave.RegisterACopyOfTheRootSeed(filepath.Join(each, whereTheSeedIsKept))
 	secureenclave.RegisterACopyOfTheRootSeed(whereACopyIsOnceBack(each, whereTheSeedIsKept))
+	secureenclave.RegisterACopyOfTheRootSeed(filepath.Join(each, whereTheSeedInUseIsLeft))
 }
 
 // holdTheSecretFor holds the identity secret as it is where rel is the root
@@ -886,8 +890,8 @@ func (s *Service) putTheFilesBack(dir string, kept *whatTheImportReplaced, asked
 		defer s.holdTheSecretFor(rel)()
 		// Once taken away it is marked so: what is made there since stays.
 		done := whereACopyIsOnceBack(dir, filepath.Join("made", rel))
-		if _, err := os.Lstat(done); err == nil {
-			return nil
+		if _, err := os.Lstat(done); !os.IsNotExist(err) {
+			return err
 		}
 		mark := func(path string) error {
 			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -1005,8 +1009,8 @@ func (s *Service) putTheMessagingKeysKeyBack(dir, from string, keysets []string)
 // made after that is this device's own.
 func (s *Service) removeTheRestoredKeysets(dir string, kept *whatTheImportReplaced) error {
 	done := whereACopyIsOnceBack(dir, "keysets")
-	if _, err := os.Lstat(done); err == nil {
-		return nil
+	if _, err := os.Lstat(done); !os.IsNotExist(err) {
+		return err // done, or whether it is cannot be told now
 	}
 	now, err := keysetfiles.SealedFiles(s.DataDir)
 	if err != nil {
@@ -1052,8 +1056,8 @@ func (s *Service) removeARestoredFile(rel string) error {
 // written after it, the copy is not put back again over what was written since.
 func putBackOnce(dir, copied string, put func(from string) error) error {
 	done := whereACopyIsOnceBack(dir, copied)
-	if _, err := os.Lstat(done); err == nil {
-		return nil
+	if _, err := os.Lstat(done); !os.IsNotExist(err) {
+		return err // done, or whether it is cannot be told now
 	}
 	if err := os.MkdirAll(filepath.Dir(done), 0o700); err != nil {
 		return err
@@ -1070,10 +1074,11 @@ func whereACopyIsOnceBack(dir, copied string) string {
 	return filepath.Join(dir, "back", hex.EncodeToString(name[:]))
 }
 
-// theCopyKept is where the copy kept at the path copied in dir is now.
+// theCopyKept is where the copy kept at the path copied in dir is now. Where that
+// cannot be told, it is said to be set aside, and to read it there says why not.
 func theCopyKept(dir, copied string) string {
 	done := whereACopyIsOnceBack(dir, copied)
-	if _, err := os.Lstat(done); err == nil {
+	if _, err := os.Lstat(done); !os.IsNotExist(err) {
 		return done
 	}
 	return filepath.Join(dir, copied)
@@ -1114,8 +1119,8 @@ func (s *Service) takeAway(rel, written string) error {
 // endSession forgets a session and what was kept for it. The record goes
 // first, so what is left of the rest is never put back from, and the session
 // last, so one that stops here is ended when it is asked again.
-func (s *Service) endSession(id string) error {
-	if err := s.forgetWhatWasKept(id); err != nil {
+func (s *Service) endSession(id string, but ...string) error {
+	if err := s.forgetWhatWasKept(id, but...); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -1129,7 +1134,7 @@ func (s *Service) endSession(id string) error {
 // forgetWhatWasKept removes what the session id kept before its import. A
 // database that was moved aside, with nothing in its place because the import
 // stopped there, is moved back first: this is its only copy.
-func (s *Service) forgetWhatWasKept(id string) error {
+func (s *Service) forgetWhatWasKept(id string, but ...string) error {
 	dir := s.beforeDir(id)
 	record := filepath.Join(dir, "record.json")
 	raw, err := os.ReadFile(record)
@@ -1154,6 +1159,9 @@ func (s *Service) forgetWhatWasKept(id string) error {
 	}
 	if err := os.Remove(record); err != nil && !os.IsNotExist(err) {
 		return err
+	}
+	if len(but) > 0 {
+		return removeAllBut(dir, but)
 	}
 	return os.RemoveAll(dir)
 }

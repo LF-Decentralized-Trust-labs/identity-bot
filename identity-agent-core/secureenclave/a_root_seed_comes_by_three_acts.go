@@ -337,10 +337,10 @@ func thisSeedIsRecordedAsAPersons(dataDir string) bool {
 }
 
 // ARootSeedIsStored reports whether a root seed is stored in dataDir, without
-// opening it.
+// opening it. Where that cannot be told now, one is.
 func ARootSeedIsStored(dataDir string) bool {
 	_, err := os.Stat(rootSeedPath(dataDir))
-	return err == nil
+	return !os.IsNotExist(err)
 }
 
 // UseTheSeedAMachineMakes has the next seeds act 2 draws be seed, and returns

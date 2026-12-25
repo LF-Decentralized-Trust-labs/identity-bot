@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"sync"
+	"time"
 )
 
 // RegisterACopyOfTheRootSeed tells this package that the files rel matches (as
@@ -19,8 +21,14 @@ func RegisterACopyOfTheRootSeed(rel string) {
 }
 
 // ErrTheSeedIsDamaged is a root seed's file that was read and that no later try
-// opens either.
+// opens either, by what is in the file.
 var ErrTheSeedIsDamaged = errors.New("this root seed is damaged, and does not open")
+
+// ErrTheHardwareRefusesTheSeed is that this device's hardware works, and did not open
+// this root seed however often it was asked (theHardwareRefuses). It may have been
+// cleared, and it may open it at a later start, so this is no damage, and nobody
+// removes a seed for it.
+var ErrTheHardwareRefusesTheSeed = errors.New("this device's hardware does not open this root seed now")
 
 // CheckTheSeedAt is TheSeedAt for whoever asks only whether it opens.
 func CheckTheSeedAt(dataDir, path string) error {
@@ -30,8 +38,8 @@ func CheckTheSeedAt(dataDir, path string) error {
 }
 
 // TheSeedAt is the root seed in the file at path, the one in use at dataDir or a
-// copy of it. ErrNoRootSeed is that there is none, and ErrTheSeedIsDamaged that it
-// never opens; any other error is that it does not open now. Nothing is changed.
+// copy of it. ErrNoRootSeed is that there is none, ErrTheSeedIsDamaged that it
+// never opens, and ErrTheHardwareRefusesTheSeed what it says; any other error is that it does not open now. Nothing is changed.
 // The caller has KeepTheGateKey, and clears the seed.
 //
 // That it opens does not show that it is anybody's root seed. A file with no
@@ -75,8 +83,9 @@ func TheSeedAt(dataDir, path string) ([]byte, error) {
 		case !wrapperOpensScheme(w, env.Wrap):
 			return nil, fmt.Errorf("%w: %w", errAnotherVersionStoredIt, err)
 		}
-		if theHardwareRefuses(dataDir, env.Key, func() bool { _, err := underTheWrapOf(env); return err == nil }) {
-			return nil, fmt.Errorf("%w: %w", ErrTheSeedIsDamaged, err)
+		if theHardwareRefusedJustNow(env.Blob) || theHardwareRefuses(dataDir, env.Key, func() bool { _, err := underTheWrapOf(env); return err == nil }) {
+			theHardwareRefusedAt.Store(env.Blob, time.Now())
+			return nil, fmt.Errorf("%w: %w", ErrTheHardwareRefusesTheSeed, err)
 		}
 		return nil, err
 	}
@@ -95,6 +104,16 @@ func TheSeedAt(dataDir, path string) ([]byte, error) {
 		return nil, ErrTheSeedIsDamaged
 	}
 	return seed, nil
+}
+
+// theHardwareRefusedAt is when this hardware last refused what a seed's envelope holds,
+// after every try. A put-back asks for the same few seeds many times, and for a minute
+// one more try, just made, is enough.
+var theHardwareRefusedAt sync.Map
+
+func theHardwareRefusedJustNow(blob string) bool {
+	at, was := theHardwareRefusedAt.Load(blob)
+	return was && time.Since(at.(time.Time)) < time.Minute
 }
 
 // errAnotherVersionStoredIt is that this build does not know how the root seed is

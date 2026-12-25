@@ -80,7 +80,7 @@ func TestAResetGoesOnWhereTheRootSeedInUseCannotBeRead(t *testing.T) {
 	resets(t, s, http.StatusOK)
 	holdsWhatWasIts(t, dir, its, "after the reset")
 	holdsItsOwnLog(t, s)
-	nothingOfTheRecoveryIsLeft(t, s)
+	nothingButTheSeedKeptIsLeft(t, s)
 	r.recoversByItsWords(t, s)
 }
 
@@ -209,8 +209,11 @@ func TestAResetLeavesNoDamagedRootSeed(t *testing.T) {
 				holdsWhatWasIts(t, dir, its, "after the reset")
 			}
 			holdsItsOwnLog(t, s)
-			nothingOfTheRecoveryIsLeft(t, s)
+			nothingButTheSeedKeptIsLeft(t, s)
 			r.recoversByItsWords(t, s)
+			if left, err := os.ReadDir(filepath.Join(dir, "recovery_sessions")); err != nil || len(left) != 0 {
+				t.Errorf("once a recovery has finished %v is left, %v", left, err)
+			}
 		})
 	}
 	t.Run("nothing else is wrong", func(t *testing.T) {
@@ -313,7 +316,7 @@ func TestAResetDoesNotReplaceARootSeedTheRecoveryDidNotWrite(t *testing.T) {
 		t.Fatalf("not cancelled: %d %s", w.Code, w.Body)
 	}
 	resets(t, s, http.StatusOK)
-	nothingOfTheRecoveryIsLeft(t, s)
+	nothingButTheSeedKeptIsLeft(t, s)
 }
 
 // aStoreThatIsWatched counts what the background work asks of it, by the

@@ -8,6 +8,7 @@ import (
 
 	"identity-agent-core/devicekind"
 	"identity-agent-core/internal/jsonreply"
+	"identity-agent-core/recovery"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 )
@@ -166,7 +167,8 @@ func (s *CoreServer) aMachineMakesItsOwnSeedAtItsFirstStart() error {
 	if s.deviceKind() != devicekind.Machine || s.DataStore == nil {
 		return nil
 	}
-	if s.aPutBackIsUnfinished() {
+	// Also where the recovery's session could not be read at this start.
+	if s.aPutBackIsUnfinished() || recovery.AnyIsKept(s.DataDir) && s.recoveryService().MayBePutBack() {
 		return nil // the one it had is kept, and goes back in the place of one that is gone
 	}
 	id, err := s.DataStore.GetIdentity()

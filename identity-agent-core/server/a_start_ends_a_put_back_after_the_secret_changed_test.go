@@ -304,6 +304,27 @@ func TestAStartPutsAMachinesOwnSeedBackAfterTheSecretChanged(t *testing.T) {
 	// one start. The machine makes itself no other seed then, and the next start puts
 	// its own back.
 	const allIsBack = "put-back: the database written" // and no identity is held
+	t.Run("no seed in use, and the recovery's session unreadable at one start", func(t *testing.T) {
+		dir := diskOf(t, stops.at[allIsBack])
+		at := filepath.Join(dir, seedsFile)
+		if err := os.Remove(at); err != nil {
+			t.Fatal(err)
+		}
+		readable := cannotBeRead(t, filepath.Join(dir, "recovery_sessions", recovery.SessionIDFor(id)+".json"))
+		on := func() *CoreServer {
+			return starts(t, dir, devicekind.Machine, func(s *CoreServer) { s.relayTLS, s.relayClient = rl.TLS(), rl.Client() })
+		}
+		s := on()
+		if isThere(at) {
+			t.Error("it made itself another root seed")
+		}
+		s.Stop()
+		readable()
+		on()
+		if now, err := secureenclave.LoadRootSeed(dir); err != nil || !bytes.Equal(now, made.seed) {
+			t.Errorf("the next start does not put its own seed back: %v", err)
+		}
+	})
 	for name, inUse := range map[string][]byte{isMissing: nil, isDamaged: []byte("damaged"), isAnother: anotherSeed, allIsBack: nil} {
 		t.Run("the seed in use "+name+", and its copy unreadable at one start", func(t *testing.T) {
 			dir := diskOf(t, stops.at["put-back: no file written"])

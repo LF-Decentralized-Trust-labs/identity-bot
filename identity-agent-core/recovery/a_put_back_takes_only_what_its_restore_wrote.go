@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/sqlitedb"
@@ -339,7 +340,7 @@ func (s *Service) refuseASeedItDidNotWrite(rec *sessionRecord) error {
 				"device takes only the identity that seed makes"}
 	case !h.makesAKey && h.kept == nil:
 		return nil // what damage left, and the copy takes its place
-	case !h.makesAKey && cannotBeReadNow(h.kept):
+	case !h.makesAKey && (cannotBeReadNow(h.kept) || refusedByTheHardware(h.kept)):
 		return fmt.Errorf("the copy of the root seed this device had cannot be read now, so nothing was put back: %w", h.kept)
 	}
 	return &ErrCannotAbandon{Why: "the root seed this device holds is not shown to be the one it wrote" + nothingChanged}
@@ -435,10 +436,10 @@ func (s *Service) whatItBeginsWith(rec *sessionRecord, payload *RestoredPayload,
 }
 
 // keptWhatItReplaced is whether the import of the session id got as far as
-// recording what it replaces, which it does before it writes anything.
+// recording what it replaces, which it does before it writes anything, or may have.
 func (s *Service) keptWhatItReplaced(id string) bool {
 	_, err := os.Stat(filepath.Join(s.beforeDir(id), "record.json"))
-	return err == nil
+	return !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR)
 }
 
 // hasBegun is whether a restore may have written something.
@@ -464,6 +465,9 @@ type ErrAnotherRecoveryIsUnderWay struct {
 	// OnlyAReset is that what the put-back needs is missing or damaged, so that
 	// only a reset ends it (noteWhatEnds).
 	OnlyAReset bool
+	// OnceTheSeedIsRead is that not even a reset ends it before the root seed in use
+	// can be read again.
+	OnceTheSeedIsRead bool
 	// OrAReset is that asking again may finish it, and that a reset ends it where
 	// that does not.
 	OrAReset bool
@@ -481,6 +485,8 @@ func (e *ErrAnotherRecoveryIsUnderWay) Error() string {
 	case e.OnlyAReset:
 		return "an earlier recovery can no longer be put back on this device, since what it kept for that is missing or damaged: " +
 			eraseItsData
+	case e.OnceTheSeedIsRead:
+		return "an earlier recovery is not put back on this device: " + wayOut(aResetOnceTheSeedIsRead)
 	case e.OnlyACancel:
 		return "an earlier recovery is not put back on this device, which holds something that recovery did not write: " +
 			cancelIt + ", and then go on here"
@@ -597,9 +603,12 @@ func wayOut(ends whatEndsThePutBack) string {
 	switch ends {
 	case askingAgainOrAReset:
 		return abandonItAgain + "; where that does not help, reset this device's Identity Agent data, " +
-			"which puts back the root seed it had, if it had one"
+			"which puts back the root seed it had, if it had one and that opens"
 	case aReset:
 		return eraseItsData
+	case aResetOnceTheSeedIsRead:
+		return "once its root seed can be read, " + eraseItsData +
+			"; if it never can be, only removing that data by hand ends this"
 	case aCancel:
 		return cancelIt
 	}
@@ -736,11 +745,10 @@ func (s *Service) EndBegun(id string) (*Session, error) {
 		clear(seed)
 		if !errors.Is(err, secureenclave.ErrNoRootSeed) {
 			sess.Warnings = append(slices.Clone(sess.Warnings), "A root seed stays on this device, which takes only the "+
-				"identity that seed makes. Reset this device's Identity Agent data before it takes another identity, "+
-				"or before you give it away.")
+				"identity that seed makes. A reset does not remove it.")
 		}
 	}
-	if err := s.endSession(id); err != nil {
+	if err := s.endSessionButLeaveItsSeed(rec); err != nil {
 		return nil, err
 	}
 	sess.State = SessionCancelled
