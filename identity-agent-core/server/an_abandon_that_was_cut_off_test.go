@@ -59,13 +59,16 @@ func aRecoveryImportedAndNotRotated(t *testing.T) *anImportedRecovery {
 }
 
 // startedOn is a start on a copied disk.
-func (r *anImportedRecovery) startedOn(t *testing.T, dir string) *CoreServer {
+func (r *anImportedRecovery) startedOn(t *testing.T, dir string, beforeItStarts ...func(*CoreServer)) *CoreServer {
 	t.Helper()
 	s, err := New(Config{DataDir: dir, EntityType: "individual", LocalOwnerSecret: testOwnerSecret, DeviceKind: devicekind.PersonsDevice})
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.relayTLS, s.relayClient = r.rl.TLS(), r.rl.Client()
+	for _, do := range beforeItStarts {
+		do(s)
+	}
 	started := make(chan error, 1)
 	go func() { started <- s.Start() }()
 	select {

@@ -144,7 +144,7 @@ func (s *CoreServer) signForAnother(payloadB64 string, parts map[string]string) 
 		if err != nil {
 			return err
 		}
-		if err := s.DataStore.SaveEvent(rec); err != nil {
+		if err := s.keepAnOwnEntry(func() error { return s.DataStore.SaveEvent(rec) }); err != nil {
 			return err
 		}
 		if kept, err := json.Marshal(shownParts(parts)); err == nil {

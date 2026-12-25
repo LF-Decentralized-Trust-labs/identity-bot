@@ -40,7 +40,16 @@ func (s *CoreServer) saveOwnInteraction(
 	if err != nil {
 		return err
 	}
-	return s.DataStore.SaveEvent(rec)
+	return s.keepAnOwnEntry(func() error { return s.DataStore.SaveEvent(rec) })
+}
+
+// keepAnOwnEntry has record write an entry of a key log this device writes,
+// with what is kept beside it, and refuses while a recovery is being put back
+// or its put-back is not finished (recovery.Service.KeepAKeyChange): the entry
+// would be removed with the log. It neither waits nor asks anybody, so record
+// writes to the store and does nothing else.
+func (s *CoreServer) keepAnOwnEntry(record func() error) error {
+	return s.recoveryService().KeepAKeyChange(record)
 }
 
 // ownInteractionRecord is the stored form of an interaction this identity

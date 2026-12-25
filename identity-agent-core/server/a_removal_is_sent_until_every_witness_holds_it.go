@@ -459,7 +459,7 @@ func (s *CoreServer) recordTheRemoval(c store.CredentialRecord) error {
 		if err != nil {
 			return err
 		}
-		return s.DataStore.SaveEvent(rec)
+		return s.keepAnOwnEntry(func() error { return s.DataStore.SaveEvent(rec) })
 	})
 	return err
 }

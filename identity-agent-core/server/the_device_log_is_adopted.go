@@ -546,7 +546,7 @@ func (s *CoreServer) adoptBare(aid string, raw []byte, signature string) error {
 		if err := s.recordWhatTheSealsRevoke(aid, body.A); err != nil {
 			return err
 		}
-		return s.DataStore.SaveEvent(rec)
+		return s.keepAnOwnEntry(func() error { return s.DataStore.SaveEvent(rec) })
 	}
 	if err := s.withSignature(raw, signature, func() error {
 		_, err := keeper.InteractKept(aid, data, keep)

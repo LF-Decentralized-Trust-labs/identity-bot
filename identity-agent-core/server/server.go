@@ -2617,7 +2617,22 @@ func (s *CoreServer) handleInteract(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := s.KeriDriver.Interact(req.Name, req.Data)
+	// Made and kept in one, so a refusal leaves the engine with no event the
+	// store does not hold.
+	var result *drivers.DriverInteractResponse
+	err := s.keepAnOwnEntry(func() (err error) {
+		if result, err = s.KeriDriver.Interact(req.Name, req.Data); err != nil {
+			return err
+		}
+		if err := s.saveOwnInteraction(result.AID, result.IxnEvent, result.RawBytesB64,
+			result.SequenceNumber, req.CesrSignature); err != nil {
+			log.Printf("[identity-agent-core] Warning: failed to persist IXN event: %v", err)
+		}
+		return nil
+	})
+	if refuseWhileARecoveryIsPutBack(w, err) {
+		return
+	}
 	if errors.Is(err, errKeyElsewhere) {
 		writeKeyNotHeldHere(w)
 		return
@@ -2625,11 +2640,6 @@ func (s *CoreServer) handleInteract(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "IXN event failed", err.Error())
 		return
-	}
-
-	if err := s.saveOwnInteraction(result.AID, result.IxnEvent, result.RawBytesB64,
-		result.SequenceNumber, req.CesrSignature); err != nil {
-		log.Printf("[identity-agent-core] Warning: failed to persist IXN event: %v", err)
 	}
 
 	identity, _ := s.DataStore.GetIdentity()
@@ -2873,7 +2883,20 @@ func (s *CoreServer) handleIssueCredential(w http.ResponseWriter, r *http.Reques
 		// Identity Agent holds the key of our identifier with a contact.
 		result, req.CesrSignature, err = s.issueAsWeAreKnownTo(*contact, req.Claims, req.SchemaSaid, req.Edges)
 	} else {
-		result, err = s.KeriDriver.IssueCredential(issuerAID, req.Claims, req.SchemaSaid, req.HolderAid, req.Edges)
+		// Made and kept in one, as in handleInteract. A contact's is kept already.
+		err = s.keepAnOwnEntry(func() (err error) {
+			if result, err = s.KeriDriver.IssueCredential(issuerAID, req.Claims, req.SchemaSaid, req.HolderAid, req.Edges); err != nil {
+				return err
+			}
+			if err := s.saveOwnInteraction(issuerAID, result.IxnEvent, result.IxnRawBytesB64,
+				result.SequenceNumber, req.CesrSignature); err != nil {
+				log.Printf("[identity-agent-core] CREDENTIAL: Failed to persist IXN event for credential %s: %v", result.AcdcSaid, err)
+			}
+			return nil
+		})
+	}
+	if refuseWhileARecoveryIsPutBack(w, err) {
+		return
 	}
 	if errors.Is(err, errKeyElsewhere) {
 		writeKeyNotHeldHere(w)
@@ -2887,15 +2910,6 @@ func (s *CoreServer) handleIssueCredential(w http.ResponseWriter, r *http.Reques
 	record := s.issuedCredentialRecord(result.AcdcSaid, issuerAID, req.HolderAid, req.SchemaSaid,
 		result.AcdcJsonB64, result.IxnSaid, req.CesrSignature)
 	s.keepIssuedCredential(record)
-
-	// The event that anchors it, in this identity's own log. A contact's is
-	// kept already.
-	if contact == nil {
-		if err := s.saveOwnInteraction(issuerAID, result.IxnEvent, result.IxnRawBytesB64,
-			result.SequenceNumber, req.CesrSignature); err != nil {
-			log.Printf("[identity-agent-core] CREDENTIAL: Failed to persist IXN event for credential %s: %v", result.AcdcSaid, err)
-		}
-	}
 
 	log.Printf("[identity-agent-core] CREDENTIAL: Issued %s for holder %s (IXN sn=%d)", result.AcdcSaid, req.HolderAid, result.SequenceNumber)
 

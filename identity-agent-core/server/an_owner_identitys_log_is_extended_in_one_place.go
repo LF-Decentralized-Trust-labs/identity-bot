@@ -371,7 +371,7 @@ func (s *CoreServer) signAndKeepReserved(eng ownerLogEngine, name string, r stor
 		if err != nil {
 			return err
 		}
-		if err := s.DataStore.KeepOwnerLogEvent(rec); err != nil {
+		if err := s.keepAnOwnEntry(func() error { return s.DataStore.KeepOwnerLogEvent(rec) }); err != nil {
 			return err
 		}
 		return s.ownerLogStop(ownerLogSaved)

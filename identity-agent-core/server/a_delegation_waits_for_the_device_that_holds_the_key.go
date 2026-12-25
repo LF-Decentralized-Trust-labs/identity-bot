@@ -157,7 +157,7 @@ func (s *CoreServer) adoptDelegation(row waitingRow, signature string) error {
 			if err != nil {
 				return err
 			}
-			return s.DataStore.SaveEvent(rec)
+			return s.keepAnOwnEntry(func() error { return s.DataStore.SaveEvent(rec) })
 		}
 		if err := s.withSignature(p.Delegation.IxnRaw, signature, func() error {
 			_, err := preparer.AppendPreparedDelegation(p.Delegation.Delegator, a.DisplayName, p.Delegation, keep,
