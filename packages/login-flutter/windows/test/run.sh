@@ -10,4 +10,4 @@ out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 g++ -std=c++17 -Wall -Wextra -O1 "$here/tpm2_cli.cpp" "$here/../tpm2.cpp" -o "$out/tpm2_cli"
 cd "$here/../../../../identity-agent-core/secureenclave/testdata/tpmsim"
-GOFLAGS=-mod=mod go run ./driver -cli "$out/tpm2_cli"
+go run ./driver -cli "$out/tpm2_cli"
