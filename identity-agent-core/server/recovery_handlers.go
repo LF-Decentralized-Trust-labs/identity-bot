@@ -173,6 +173,11 @@ func (s *CoreServer) recoveryService() *recovery.Service {
 			s.forgetTheLogSignersKey()
 		}
 		s.RecoveryService.RotationReceipted = s.restoredRotationIsReceipted
+		s.RecoveryService.KeyIsElsewhere = func() bool {
+			// One that somebody else rotated is rotated here by its recovery.
+			err := s.keyCanSign()
+			return errors.Is(err, errKeyElsewhere) && !errors.Is(err, errRotatedElsewhere)
+		}
 		s.RecoveryService.TheRootSeedChanged = func() {
 			if s.Vault != nil {
 				s.Vault.ForgetKey()
@@ -812,7 +817,19 @@ const maxRecoveryBody = 512 << 20 // 512 MiB, enough for an archive body
 // who did NOT start the recovery can stop it, and requiring the phrase would
 // mean only the person who started it could.
 func (s *CoreServer) handleRecoveryCancel(w http.ResponseWriter, r *http.Request) {
-	sess, err := s.recoveryService().Cancel(chi.URLParam(r, "id"))
+	id := chi.URLParam(r, "id")
+	sess, err := s.recoveryService().Cancel(id)
+	var begun *recovery.ErrHasBegun
+	if errors.As(err, &begun) {
+		// One that has begun is ended by whoever may abandon it, and nobody
+		// else.
+		if !s.mayAbandonARestore(r) {
+			writeError(w, http.StatusForbidden, "Not the owner",
+				"a restore that has begun is ended by the owner, never by a machine acting for them")
+			return
+		}
+		sess, err = s.recoveryService().EndBegun(id)
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "Could not cancel this recovery", err.Error())
 		return
@@ -880,7 +897,8 @@ func (s *CoreServer) handleRecoveryListSessions(w http.ResponseWriter, r *http.R
 // all, because the device is a machine or the identity has owners, whose
 // restore an owner approves instead; 422 for any other refusal.
 func statusForAWordsRestoreRefused(err error) int {
-	if recovery.RefusalCode(err) == recovery.CodeTheOwnersApproveThisRestore {
+	switch recovery.RefusalCode(err) {
+	case recovery.CodeTheOwnersApproveThisRestore, recovery.CodeAnotherRecoveryIsUnderWay:
 		return http.StatusConflict
 	}
 	return http.StatusUnprocessableEntity
@@ -911,7 +929,8 @@ func statusForActivateError(err error) int {
 	// seed does not make its identity's key. Each has its code.
 	switch recovery.RefusalCode(err) {
 	case recovery.CodeNotOnThisKindOfDevice, recovery.CodeADifferentSeedIsHeld, recovery.CodeSeedDoesNotMakeThisKey,
-		recovery.CodeAnotherIdentityIsHeld, recovery.CodeTheWordsHeldDoNotMakeThisSeed, recovery.CodeTheOwnersApproveThisRestore:
+		recovery.CodeAnotherIdentityIsHeld, recovery.CodeTheWordsHeldDoNotMakeThisSeed, recovery.CodeTheOwnersApproveThisRestore,
+		recovery.CodeAnotherRecoveryIsUnderWay:
 		return http.StatusConflict
 	}
 	switch err.(type) {
@@ -1277,16 +1296,21 @@ func (s *CoreServer) restoredRotationIsReceipted(aid string) (bool, string, erro
 			c.Held, c.Designated, c.Required)}}
 }
 
+// mayAbandonARestore is whether r asks as somebody who may end a restore that
+// has begun: the owner, by a signature the gate already checked and spent, or
+// as the person at this computer; never a controller acting for them.
+func (s *CoreServer) mayAbandonARestore(r *http.Request) bool {
+	_, aController := TheControllerThatAsked(r)
+	return !aController && (theGateAdmittedTheOwner(r) || s.isOwner(r))
+}
+
 // handleRecoveryAbandon ends a restore that has begun and not finished and puts
 // back what its import replaced (recovery.Service.Abandon). The owner only:
 // the person at this computer, or an owner proving it by signing. Never a
 // controller, which the gate would otherwise admit, since abandoning removes
 // an identity's key material.
 func (s *CoreServer) handleRecoveryAbandon(w http.ResponseWriter, r *http.Request) {
-	// The owner, by a signature the gate already checked and spent, or as
-	// the person at this computer; never a controller acting for them.
-	_, aController := TheControllerThatAsked(r)
-	if aController || (!theGateAdmittedTheOwner(r) && !s.isOwner(r)) {
+	if !s.mayAbandonARestore(r) {
 		writeError(w, http.StatusForbidden, "Not the owner",
 			"a restore is abandoned by the owner, never by a machine acting for them")
 		return

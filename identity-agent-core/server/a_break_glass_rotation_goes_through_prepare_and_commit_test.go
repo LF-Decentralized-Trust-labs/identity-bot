@@ -100,6 +100,9 @@ func aSession(t *testing.T, s *CoreServer) string {
 	if err := os.WriteFile(filepath.Join(dir, id+".json"), body, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.recoveryService().LoadSessions(); err != nil {
+		t.Fatal(err)
+	}
 	return id
 }
 

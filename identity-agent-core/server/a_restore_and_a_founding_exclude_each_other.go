@@ -40,6 +40,21 @@ func (s *CoreServer) refuseARestoreWhileBeingFounded(w http.ResponseWriter) bool
 	return true
 }
 
+// refuseWhileARecoveryIsUnderWay refuses to take a root seed or bring an
+// identity into being while a recovery has begun restoring onto this device and
+// has not ended (recovery.Service.AnotherIsUnderWay).
+func (s *CoreServer) refuseWhileARecoveryIsUnderWay(w http.ResponseWriter) bool {
+	if s.DataStore == nil {
+		return false
+	}
+	err := s.recoveryService().AnotherIsUnderWay("")
+	if err == nil {
+		return false
+	}
+	writeRefused(w, http.StatusConflict, "An earlier recovery has not ended", err)
+	return true
+}
+
 // refuseAFoundingWhileRestoring refuses to offer, expect or prepare a founding
 // while a restore this Identity Agent holds is under way, until that restore
 // finishes or is cancelled or abandoned.

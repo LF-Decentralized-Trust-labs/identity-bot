@@ -87,6 +87,9 @@ func (s *CoreServer) refuseIfThisComputerMayNotFound(w http.ResponseWriter) bool
 			Code: codeNotOnThisKindOfDevice})
 		return true
 	}
+	if s.refuseWhileARecoveryIsUnderWay(w) {
+		return true
+	}
 	v := secureenclave.MayFoundAnIdentityHere(s.DataDir)
 	if secureenclave.FoundingPermitted(v, buildmode.IsDev()) {
 		// WHERE IT RUNS IS NOT ENOUGH; THE ROOT SEED HAS TO BE ABLE TO BE

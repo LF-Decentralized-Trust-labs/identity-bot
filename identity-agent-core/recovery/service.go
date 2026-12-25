@@ -222,7 +222,7 @@ type Service struct {
 	AuthProvider  AuthProviderGate
 	// RotateRestored makes the recovery rotation of a restored identity whose
 	// key this Identity Agent holds, signed and sent to its witnesses, and
-	// answers ErrKeyHeldElsewhere where the key is held by the app that signs
+	// answers ErrKeyHeldElsewhere where the key is held by the front end that signs
 	// for the identity. Nil leaves the rotation to be recorded before
 	// activation, through RecordRotation. Where the identity's owners name its
 	// keys, the rotation needs their signatures too: it is held and
@@ -260,6 +260,10 @@ type Service struct {
 	// root seed, so whatever the process holds that an earlier seed derived
 	// is dropped. Nil does nothing.
 	TheRootSeedChanged func()
+	// KeyIsElsewhere is whether the key of the identity this device holds is
+	// held by the front end that signs for it, so a recovery finishes with no
+	// rotation made here. Nil is never.
+	KeyIsElsewhere func() bool
 	// SetAsideWhatThisMachinesSeedMade is called by the act that replaces a
 	// machine's own seed with a restored one, before the new seed is stored
 	// and with the seed lock held: it drops everything the machine's own seed
@@ -295,6 +299,9 @@ type sessionRecord struct {
 	// Archive is the sealed archive. Ciphertext this agent cannot open on its
 	// own, which is why it can be kept for the length of the wait.
 	Archive []byte
+	// Wrote is what its import wrote that a put-back takes away. Nil until an
+	// import begins, and in a session saved before this was recorded.
+	Wrote *whatTheRestoreWrote
 }
 
 // Neither the recovery phrase nor the decrypted payload is held here.
@@ -390,6 +397,12 @@ func (s *Service) Verify(req VerifyRequest) (*VerifyResponse, error) {
 // this Identity Agent chose to wait (RestoreWait), after an
 // assurance-graduated cancel window.
 func (s *Service) Start(req StartRequest) (*Session, error) {
+	s.mu.Lock()
+	err := s.anotherIsUnderWayLocked("", true)
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	raw, objectKey, err := s.archiveFrom(req.ArchiveB64, req.ArchiveRef, req.ArchiveName)
 	if err != nil {
 		return nil, err
@@ -589,19 +602,19 @@ func (s *Service) Cancel(sessionID string) (*Session, error) {
 	// Once an activation has begun the import (written down before it begins,
 	// as State activating), the identity may be written in part; a cancel
 	// then would leave it so. It is refused, and activating again finishes it.
-	if rec.Session.State == SessionActivating || rec.Session.Stage != "" || s.activating[sessionID] {
+	// Whoever may abandon it may end it as it is, where that leaves nothing
+	// half done (EndBegun).
+	if hasBegun(rec.Session) || s.activating[sessionID] {
 		s.mu.Unlock()
-		return nil, fmt.Errorf("this recovery has begun restoring the identity, so it can no longer be " +
-			"cancelled: activate it again to finish it")
+		return nil, &ErrHasBegun{Instead: activateItAgain}
 	}
 	rec.Session.State = SessionCancelled
 	rec.Archive = nil
 	sess := rec.Session
-	delete(s.sessions, sessionID)
 	s.mu.Unlock()
-
-	s.Rotation.Forget(sessionID)
-	s.forgetSession(sessionID)
+	if err := s.endSession(sessionID); err != nil {
+		log.Printf("[recovery] could not remove what session %s kept before its import: %v", sessionID, err)
+	}
 	return &sess, nil
 }
 
@@ -712,18 +725,24 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 		s.mu.Unlock()
 		return nil, ErrActivationInProgress
 	}
-	if s.activating == nil {
-		s.activating = map[string]bool{}
+	// None begins while another has begun and may be put back. One that has
+	// begun is gone on with whatever else is held, or two would each wait for
+	// the other to end; only never at the same moment as another.
+	if s.anotherIsRunningLocked(sessionID) {
+		s.mu.Unlock()
+		return nil, &ErrAnotherRecoveryIsUnderWay{Running: true}
 	}
-	s.activating[sessionID] = true
+	if rec.Session.Stage == "" && !(hasBegun(rec.Session) && s.keptWhatItReplaced(sessionID)) {
+		if err := s.anotherIsUnderWayLocked(sessionID, true); err != nil {
+			s.mu.Unlock()
+			return nil, err
+		}
+	}
+	release := s.claimLocked(sessionID)
 	sess := rec.Session
 	archive := rec.Archive
 	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.activating, sessionID)
-		s.mu.Unlock()
-	}()
+	defer release()
 
 	// Past the import, a recovery is finished from the stage it reached and
 	// never imported again: what was restored may already have been used.
@@ -873,6 +892,9 @@ func (s *Service) activateOpened(sessionID string, rec *sessionRecord, payload *
 	s.mu.Lock()
 	sess := rec.Session
 	s.mu.Unlock()
+	if err := s.noteWhatItWrote(rec, payload, restoredAID); err != nil {
+		return nil, &ErrRestoreCanBeRetried{Err: err}
+	}
 
 	// The third gate. Whether this person is acting freely, which neither the
 	// phrase nor an authentication provider can answer — somebody being forced
@@ -899,6 +921,9 @@ func (s *Service) activateOpened(sessionID string, rec *sessionRecord, payload *
 		beyond, note, err := s.CheckWitnessedLog(WitnessCheck{AID: restoredAID, Archived: payload.KelEvents,
 			Identity: payload.Identity, Seeds: [][]byte{payload.rootSeed(), payload.wordsSeed}})
 		if err != nil {
+			if hasBegun(sess) {
+				err = s.waitsWhereItMayNotBeAbandoned(rec, err)
+			}
 			s.recordWaiting(rec, err)
 			return nil, err
 		}
@@ -917,15 +942,29 @@ func (s *Service) activateOpened(sessionID string, rec *sessionRecord, payload *
 	// seed of its own and no identity: its offer was signed with a key
 	// derived from that seed. Act 3 sets aside what that seed made and a
 	// refused restore puts it back, so the machine counts as fresh.
-	fresh := s.nothingHereIsLostByPuttingBack()
+	fresh, moved, wrote, err := s.whatItBeginsWith(rec, payload, restoredAID)
+	if err != nil {
+		return nil, &ErrRestoreCanBeRetried{Err: err}
+	}
 	s.mu.Lock()
 	rec.Session.State = SessionActivating
 	rec.Session.Waiting, rec.Session.WaitingFor, rec.Session.Duplicity = "", nil, nil
 	rec.Session.FreshMachine = fresh
+	rec.Wrote = wrote
+	if moved {
+		// The identity this restore wrote has been used since. The archive is
+		// not imported over it: only the stages after the import are left.
+		rec.Session.Stage = StageWritten
+		rec.Session.Warnings = append(rec.Session.Warnings, "This identity was used on this device after this "+
+			"recovery stopped, so the backup was not restored over it again. To restore it, start another recovery.")
+	}
 	s.mu.Unlock()
 	payload.sessionID = sessionID
 	if err := s.writeSession(rec); err != nil {
 		return nil, fmt.Errorf("could not record that this recovery is being activated: %w", err)
+	}
+	if moved {
+		return s.finishActivation(sessionID, rec)
 	}
 
 	var contactLogsKept int
@@ -946,10 +985,14 @@ func (s *Service) activateOpened(sessionID string, rec *sessionRecord, payload *
 		var another *ErrAnotherIdentityIsHeld
 		if errors.As(err, &kind) || errors.As(err, &different) || errors.As(err, &another) ||
 			errors.Is(err, ErrTheWordsHeldDoNotMakeThisSeed) {
-			s.mu.Lock()
-			rec.Session.State = SessionPending
-			s.mu.Unlock()
-			_ = s.writeSession(rec)
+			// One that wrote something before it was refused has begun still,
+			// and is abandoned or ended as one that has.
+			if !s.keptWhatItReplaced(sessionID) {
+				s.mu.Lock()
+				rec.Session.State = SessionPending
+				s.mu.Unlock()
+				_ = s.writeSession(rec)
+			}
 			return nil, err
 		}
 		s.mu.Lock()
