@@ -216,6 +216,8 @@ var controllerOwnerOnly = map[string]string{
 	// resolved from, the sealed record — belongs here on sight.
 	"POST /api/store/event": "writing key events decides what this identity's own history says, which " +
 		"is what every other check is read against",
+	// What a credential gives, and whether it still stands, is read from this record.
+	"POST /api/store/credential": "writing a credential's record decides what this identity has issued and what still stands",
 	"POST /api/contacts":         "the owner's key is resolved from contacts, so writing one can replace the owner",
 	"PUT /api/contacts/{aid}":    "the owner's key is resolved from contacts, so editing one can replace the owner",
 	"POST /api/contacts/resolve": "this fetches a record from an address the caller names and stores the key it returns",
