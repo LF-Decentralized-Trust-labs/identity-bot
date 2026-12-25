@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	keri "github.com/grapeid/keri-go"
+
 	"identity-agent-core/store"
 )
 
@@ -113,7 +115,7 @@ func (s *Service) AskToCoverDelegatesOf(ctx context.Context, designated []string
 			if reason == "" {
 				reason = "declined"
 			}
-			declined[key] = reason
+			declined[key] = keri.ShortReason(reason)
 		case out["covers_delegates"] != true:
 			declined[key] = "agreed to witness this identity, but not the identities it delegates"
 		}
