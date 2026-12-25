@@ -279,6 +279,10 @@ func takeTheWriteLock(tx *sql.Tx, table string) error {
 	return err
 }
 
+// TakeTheWriteLock is takeTheWriteLock, for a package that keeps tables of its own
+// in this database.
+func TakeTheWriteLock(tx *sql.Tx, table string) error { return takeTheWriteLock(tx, table) }
+
 // durably runs do in a transaction that is on disk when this returns nil.
 //
 // The store's connections journal by write-ahead log with synchronous=NORMAL

@@ -9,13 +9,16 @@ import (
 	"testing"
 	"time"
 
+	"identity-agent-core/devicekind"
+	"identity-agent-core/drivers/signedlog"
+	"identity-agent-core/foundingproof"
 	"identity-agent-core/foundingproof/foundingprooftest"
 )
 
 // Another connection writes after a save of an event has read the identity held and
-// before it writes. Every way the store saves an event goes through: a transaction
-// that read first without the write lock would be refused at its first write, at
-// once.
+// before it writes. Every way the store saves an event goes through, here and in
+// the test below: a transaction that read first without the write lock would be
+// refused at its first write, at once.
 func TestAnEventIsSavedThoughAnotherWriterCommitsMeanwhile(t *testing.T) {
 	seed := bytes.Repeat([]byte{1}, 64)
 	for what, save := range map[string]func(*SQLiteStore, EventRecord) error{
@@ -81,9 +84,63 @@ func TestAnEventIsSavedThoughAnotherWriterCommitsMeanwhile(t *testing.T) {
 	}
 }
 
-// Every transaction of the store takes the write lock before anything else
-// (takeTheWriteLock), except those named here with the reason, so one added later
-// that reads first is found.
+// The ways left, which save no event the rule is asked about in between, wait for a
+// writer that has the lock when they begin.
+func TestTheOtherWaysToSaveAnEventWaitForAWriterThatHasTheLock(t *testing.T) {
+	for what, prepare := range map[string]func(t *testing.T) (*SQLiteStore, func() error){
+		"SaveRestoredIdentity": func(t *testing.T) (*SQLiteStore, func() error) {
+			_, st := openStore(t)
+			seed := bytes.Repeat([]byte{1}, 64)
+			l := foundingprooftest.Founded(foundingprooftest.Of(seed), false)
+			proof := proofOf(t, devicekind.Machine, seed, l)
+			return st, func() error {
+				return st.SaveRestoredIdentity(eventsOf(l), IdentityState{AID: l.AID, EventCount: 1}, proof)
+			}
+		},
+		"KeepOwnerLogEvent": func(t *testing.T) (*SQLiteStore, func() error) {
+			_, st := openStore(t)
+			founded := signedlog.Incept(t, signedlog.NewKeys(t, 2))
+			mintedOwner(t, st, founded, 1)
+			next := anchoring(t, founded.Fork(), machineOne, 0)
+			if _, err := st.ReserveOwnerLogPlace(reservationFor(next), machineOne); err != nil {
+				t.Fatal(err)
+			}
+			return st, func() error { return st.KeepOwnerLogEvent(ownerLogEvents(next)[1]) }
+		},
+		"CommitFoundingExchange": func(t *testing.T) (*SQLiteStore, func() error) {
+			st := newExchangeStore(t)
+			offerAndPrepare(t, st, "X1")
+			ev := EventRecord{AID: "EM", EventType: "icp", EventJSON: "{}", PublicKey: "DK", RawBytesB64: "cmF3", CesrSignature: "AAsig"}
+			id := IdentityState{AID: "EM", PublicKey: "DK", EventCount: 1, DerivationIndex: 3000001, FoundingSalt: testSalt}
+			proof := foundingproof.OfAFixture(id.AID, id.PublicKey, "", id.DerivationIndex, 0, id.FoundingSalt, false)
+			return st, func() error { return st.CommitFoundingExchange("X1", ev, id, `[{"owner":"log"}]`, proof) }
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			st, save := prepare(t)
+			other, err := st.db.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer other.Rollback()
+			if _, err := other.Exec(`INSERT INTO settings (tunnel_provider) VALUES ('written meanwhile')`); err != nil {
+				t.Fatal(err)
+			}
+			wrote := make(chan error, 1)
+			time.AfterFunc(300*time.Millisecond, func() { wrote <- other.Commit() })
+			if err := save(); err != nil {
+				t.Errorf("the event is refused: %v", err)
+			}
+			if err := <-wrote; err != nil {
+				t.Errorf("the other writer is refused: %v", err)
+			}
+		})
+	}
+}
+
+// Every transaction on the store's database takes the write lock before anything
+// else (takeTheWriteLock), except those named here with the reason, so one added
+// later that reads first is found.
 func TestEveryTransactionTakesTheWriteLockFirst(t *testing.T) {
 	const writes, reads = "its first statement is a write", "it writes nothing"
 	without := map[string]string{
@@ -96,14 +153,21 @@ func TestEveryTransactionTakesTheWriteLockFirst(t *testing.T) {
 		"KeepRegistry":              writes,
 		"ReplaceEndpointRecord":     writes,
 		"WhatOnlyABackupBringsBack": reads,
+		// The watcher's.
+		"InsertDuplicityAlertContext": writes,
+		"ResolveAlert":                writes,
 	}
 	begins := regexp.MustCompile(`\btx, err :?= \w+(\.\w+)*\.Begin(Tx)?\(`)
 	anyBegin := regexp.MustCompile(`\.Begin(Tx)?\(`)
 	uses := regexp.MustCompile(`\btx\.(Exec|Query)|\(tx\b|\(ctx, tx\b|, tx\b`)
 	name := regexp.MustCompile(`^func (?:\([^)]*\) )?(\w+)`)
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
+	var files []string
+	for _, dir := range []string{".", filepath.Join("..", "witness"), filepath.Join("..", "watcher")} {
+		in, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		if err != nil || len(in) == 0 {
+			t.Fatalf("no source is found in %s: %v", dir, err)
+		}
+		files = append(files, in...)
 	}
 	seen := 0
 	for _, file := range files {
@@ -129,7 +193,7 @@ func TestEveryTransactionTakesTheWriteLockFirst(t *testing.T) {
 			rest := src[at[1]:]
 			first := uses.FindStringIndex(rest)
 			if !begins.MatchString(src[max(0, at[1]-80):at[1]]) || first == nil ||
-				!strings.HasSuffix(rest[:first[0]], "takeTheWriteLock") {
+				!strings.HasSuffix(rest[:first[0]], "akeTheWriteLock") {
 				t.Errorf("%s: %s begins a transaction and does not take the write lock first", file, fn[1])
 			}
 		}
