@@ -118,7 +118,7 @@ func init() {
 // DeviceKeyFile, relative to the data directory and possibly as a pattern, so
 // that the copy is still under the profile's own keys when it is put back. A
 // copy that does not open does not stop a change of the identity secret; one that
-// cannot be read does.
+// cannot be read does, and one in a folder that cannot be listed is not found.
 func RegisterACopyOfTheDeviceKey(rel string) {
 	secureenclave.RegisterGateSealedKeyFile(rel, deviceKeyUse)
 }

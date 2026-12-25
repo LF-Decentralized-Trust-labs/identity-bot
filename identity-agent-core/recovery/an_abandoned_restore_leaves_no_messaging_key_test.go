@@ -178,3 +178,22 @@ func (s *Service) putBackTheFilesOf(id string) error {
 	}
 	return s.putTheFilesBack(s.beforeDir(id), kept)
 }
+
+// The copy a restore keeps is written before or after a change of the identity
+// secret, never during one: that change would not move it.
+func TestWhatARestoreReplacesIsNotKeptDuringAChangeOfTheSecret(t *testing.T) {
+	s := &Service{DataDir: t.TempDir()}
+	changed := secureenclave.KeepTheGateKey(s.DataDir)
+	kept := make(chan error, 1)
+	go func() { kept <- s.keepWhatTheImportReplaces("one", &checkedPayload{}) }()
+	select {
+	case err := <-kept:
+		changed()
+		t.Fatalf("it was kept during the change (%v)", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	changed()
+	if err := <-kept; err != nil {
+		t.Error(err)
+	}
+}

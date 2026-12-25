@@ -801,9 +801,11 @@ func lockRefusal(err error) (int, string) {
 	case errors.Is(err, lockgate.ErrStale), errors.Is(err, lockgate.ErrReplayed), errors.Is(err, lockgate.ErrNoNonce),
 		errors.Is(err, lockgate.ErrWrongProfile):
 		return http.StatusBadRequest, "that log-in result cannot be used"
+	case errors.Is(err, secureenclave.ErrAKeyThatMustMoveDoesNotOpen):
+		return http.StatusConflict, "the identity secret was not changed: the key of your messaging keys does not open on this device now. " +
+			"Try again later; if it still does not open, first restore a backup made before it stopped opening: later ones do not hold your messaging keys"
 	case errors.Is(err, lockgate.ErrSecretNotChanged):
-		return http.StatusConflict, "the identity secret was not changed: a key it must move does not open on this device now. " +
-			"Try again later; if it still does not open, restore from a backup first"
+		return http.StatusConflict, "the identity secret was not changed: something kept under it could not be moved just now. Try again later; the details say what it was"
 	}
 	return http.StatusInternalServerError, "could not log in"
 }

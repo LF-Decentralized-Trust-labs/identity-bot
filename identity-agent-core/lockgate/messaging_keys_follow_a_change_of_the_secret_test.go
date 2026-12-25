@@ -205,8 +205,8 @@ func TestASecretIsNotChangedWhileTheMessagingKeysDoNotOpen(t *testing.T) {
 	}
 	works := secureenclave.UseSeedWrapper(refusesOneKey{seedwraptest.Wrapper{Works: true}, wrappedOf(t, r.dir)})
 	err := r.s.ChangeSecret("", aLongSecret)
-	if !errors.Is(err, ErrSecretNotChanged) || !strings.Contains(err.Error(), "restore from a backup") {
-		t.Errorf("%v; want it refused, saying what to do", err)
+	if !errors.Is(err, ErrSecretNotChanged) || !errors.Is(err, secureenclave.ErrAKeyThatMustMoveDoesNotOpen) {
+		t.Errorf("%v; want it refused, saying that a key does not open", err)
 	}
 	if _, jerr := os.Stat(r.s.P.path(changeJournalFile)); !os.IsNotExist(jerr) {
 		t.Error("refused, and begun")

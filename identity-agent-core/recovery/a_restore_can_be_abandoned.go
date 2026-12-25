@@ -6,10 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 
 	"identity-agent-core/atomicfile"
 	"identity-agent-core/backup"
 	"identity-agent-core/keysetfiles"
+	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 )
 
@@ -75,6 +77,10 @@ func (s *Service) keepWhatTheImportReplaces(id string, checked *checkedPayload) 
 	for _, f := range checked.files {
 		paths = append(paths, f.rel)
 	}
+	// The copy of the messaging keys' key is written before the identity secret
+	// can change, so that the change moves it too.
+	letGo := sync.OnceFunc(secureenclave.KeepTheGateKey(s.DataDir))
+	defer letGo()
 	keysets, err := keysetfiles.SealedFiles(s.DataDir)
 	if err != nil {
 		return fmt.Errorf("read the messaging keys before the restore replaces them: %w", err)
@@ -104,6 +110,7 @@ func (s *Service) keepWhatTheImportReplaces(id string, checked *checkedPayload) 
 			return fmt.Errorf("read %s before the restore replaces it: %w", rel, err)
 		}
 	}
+	letGo() // the database may be large, and is not under the gate
 	if sqlStore, ok := s.Store.(*store.SQLiteStore); ok {
 		snap, err := backup.SnapshotSQLite(sqlStore.DB(), dir)
 		if err != nil {

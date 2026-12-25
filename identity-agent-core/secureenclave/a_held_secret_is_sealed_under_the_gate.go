@@ -171,6 +171,11 @@ func ReSealGateHeldSecrets(dataDir string, open, seal func([]byte) ([]byte, erro
 	})
 }
 
+// ErrAKeyThatMustMoveDoesNotOpen is GateHeldSecretsCanMove's answer where the
+// hardware does not open a key registered with RegisterGateSealedKeyFileThatMustMove.
+// Any other error of its is about something else that is held.
+var ErrAKeyThatMustMoveDoesNotOpen = errors.New("a key that would be lost does not open on this device now")
+
 // GateHeldSecretsCanMove does all that ReSealGateHeldSecrets does except write.
 // It is asked before a change of the gate key begins, because one that has begun
 // must be finished before the identity opens again. For the same reason only this
@@ -217,8 +222,7 @@ func reSealKeyFile(path, what, dataDir string, open, seal func([]byte) ([]byte, 
 			err = gerr
 		}
 		if refuse && !errors.Is(err, ErrNotAHeldKey) {
-			return fmt.Errorf("the %s key does not open on this device now, and would never open again under another secret. "+
-				"Try again later; if it still does not open then, restore from a backup first: %w", what, err)
+			return fmt.Errorf("%w: the %s key: %w", ErrAKeyThatMustMoveDoesNotOpen, what, err)
 		}
 		if theHardwareRefuses(dataDir, what, held) {
 			log.Printf("[secureenclave] ERROR: this device's hardware works and does not open the %s key, which is left as it is: %v", what, err)
