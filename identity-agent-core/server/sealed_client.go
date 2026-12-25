@@ -70,7 +70,7 @@ func (s *CoreServer) SealedRequest(ctx context.Context, fromAID, toAID, method, 
 	if err != nil {
 		return nil, fmt.Errorf("no keys to send as %s: %w", fromAID, err)
 	}
-	peer, known, err := s.peerFor(toAID)
+	peer, known, err := s.peerNotRemoved(toAID)
 	if err != nil {
 		return nil, err
 	}

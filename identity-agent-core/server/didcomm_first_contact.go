@@ -61,7 +61,9 @@ func (s *CoreServer) resolveKnownContactAsPeer(aid string) (bool, error) {
 	if err := s.rememberPeerAt(aid, base); err != nil {
 		return false, err
 	}
-	return true, nil
+	// Asked again after the wait: the owner may have declined them meanwhile.
+	contact, err = s.DataStore.GetContact(aid)
+	return err == nil && contact != nil && contact.Status == "accepted", err
 }
 
 // agentBaseFromOOBI recovers the agent's base URL from an OOBI.

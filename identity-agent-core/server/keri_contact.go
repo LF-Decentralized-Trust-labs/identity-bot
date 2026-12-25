@@ -55,6 +55,13 @@ func (s *CoreServer) EnsureKeriContact(oobiURL string) (*store.ContactRecord, bo
 // check ran. On an agent whose owner is named by its inception but has no sealed
 // key, that record is what the owner's key resolves from.
 func (s *CoreServer) ensureKeriContactIs(oobiURL, expected string) (*store.ContactRecord, bool, error) {
+	return s.keriContactAt(oobiURL, expected, true)
+}
+
+// keriContactAt is ensureKeriContactIs, except that where mayAdd is false it
+// adds nobody: a contact that is not held once the address has answered is
+// refused.
+func (s *CoreServer) keriContactAt(oobiURL, expected string, mayAdd bool) (*store.ContactRecord, bool, error) {
 	if oobiURL == "" {
 		return nil, false, fmt.Errorf("oobi_url is required")
 	}
@@ -125,6 +132,8 @@ func (s *CoreServer) ensureKeriContactIs(oobiURL, expected string) (*store.Conta
 	if existing, err := s.DataStore.GetContact(oobiData.AID); err == nil && existing != nil && existing.AID != "" {
 		now, err := s.contactOnceAsked(client, oobiURL, said, oobiData.KEL)
 		return now, false, err
+	} else if !mayAdd {
+		return nil, false, errors.Join(errNoSuchContact, err)
 	}
 
 	// Check the key log, from the bytes it was published as where they came with

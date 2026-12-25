@@ -25,11 +25,12 @@ func internalPeer(t *testing.T, aid string) (*httptest.Server, *int32) {
 	return srv, &hits
 }
 
-// A stranger's introduction names an address on this machine: nothing is
+// An introduction names an address on this machine: nothing is
 // fetched from it and nothing is recorded.
 func TestAnIntroductionAtAnInternalAddressIsNotFetched(t *testing.T) {
 	s := serverWithIdentity(t, "EUS")
 	srv, hits := internalPeer(t, "ESTRANGER")
+	s.peerInTest(t, "ESTRANGER", peerRecord{AID: "ESTRANGER", AddedByOwner: true}) // may write here
 
 	body, _ := json.Marshal(map[string]string{"sender_oobi": srv.URL + "/oobi/ESTRANGER"})
 	err := (contactRequest{}).Perform(s, InboundMessage{FromAID: "ESTRANGER", Body: body})
@@ -49,6 +50,7 @@ func TestAnIntroductionAtAnInternalAddressIsNotFetched(t *testing.T) {
 func TestANameThatChangesWhereItPointsIsNotFetched(t *testing.T) {
 	s := serverWithIdentity(t, "EUS")
 	srv, hits := internalPeer(t, "ESTRANGER")
+	s.peerInTest(t, "ESTRANGER", peerRecord{AID: "ESTRANGER", AddedByOwner: true}) // may write here
 	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
 
 	restore := witness.UseDialResolverForTest(func(string) ([]string, error) { return []string{"127.0.0.1"}, nil })

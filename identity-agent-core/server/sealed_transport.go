@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -79,8 +80,11 @@ func (s *CoreServer) handleSealedTransport(w http.ResponseWriter, r *http.Reques
 	// message path states, for the same reason: a pairwise identifier appears
 	// in published addresses, so anyone who read one could otherwise make this
 	// agent do expensive work on demand.
-	senderDID, keys, err := s.sealedParties(&env)
-	if err != nil {
+	peer, agreed, keys, err := s.sealedParties(&env)
+	senderDID := &peer.DID
+	// refuseSender answers an envelope from nobody we hear, or of whom that
+	// cannot be told.
+	refuseSender := func(err error) {
 		if status := statusForUnreadable(err, http.StatusForbidden); status != http.StatusForbidden {
 			// Answered to anybody, so nothing about where or how this
 			// Identity Agent keeps its data. The log has the detail.
@@ -89,6 +93,9 @@ func (s *CoreServer) handleSealedTransport(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		writeSealedError(w, http.StatusForbidden, err.Error())
+	}
+	if err != nil {
+		refuseSender(err)
 		return
 	}
 
@@ -102,6 +109,19 @@ func (s *CoreServer) handleSealedTransport(w http.ResponseWriter, r *http.Reques
 		// from "not for us" tells somebody probing which of those they achieved.
 		writeSealedError(w, http.StatusForbidden, "this envelope could not be opened")
 		return
+	}
+	// As at the inbox: holding their keys is not having agreed to hear them, and
+	// whether they are one of our own is asked once they are proven.
+	if !agreed {
+		heard, err := s.hearsOnceProven(peer, env.Protected.Skid)
+		if err != nil {
+			refuseSender(fmt.Errorf("%w: whether %s may write here cannot be told: %v", coretypes.ErrKeysUnavailable, env.Protected.Skid, err))
+			return
+		}
+		if !heard {
+			refuseSender(errNoRelationship)
+			return
+		}
 	}
 	// Freshness and replay, and everything else a message is held to, because a
 	// sealed request is not a weaker thing than a message. The request inside is
@@ -301,22 +321,31 @@ func endsWith(outer context.Context) (ctx context.Context, end func()) {
 // agent does not already have a keyset for is refused rather than minted —
 // minting on a stranger's say-so is work an unauthenticated caller gets to
 // demand.
-func (s *CoreServer) sealedParties(env *didcomm.Envelope) (*didcomm.DID, *didcomm.KeySet, error) {
+//
+// agreed is that the sender is somebody we hear. Where it is false, their keys
+// are held, and hearsOnceProven decides once the envelope has opened.
+func (s *CoreServer) sealedParties(env *didcomm.Envelope) (peer peerRecord, agreed bool, keys *didcomm.KeySet, err error) {
 	skid := env.Protected.Skid
 	if skid == "" {
-		return nil, nil, fmt.Errorf("this envelope does not say who it is from")
+		return peer, false, nil, fmt.Errorf("this envelope does not say who it is from")
 	}
 	peer, known, err := s.peerFor(skid)
 	if err != nil {
-		return nil, nil, err
+		return peer, false, nil, err
+	}
+	if known {
+		// A fault in reading the contacts keeps no owner out: hearsOnceProven
+		// asks them again, after the owners.
+		agreed, _ = s.agreedToHear(peer, skid)
 	}
 	if !known {
 		// A sender the owner has already accepted as a contact is finishing a
 		// step the owner authorised. A stranger still gets nothing.
 		if resolved, _ := s.resolveKnownContactAsPeer(skid); resolved {
 			if peer, known, err = s.peerFor(skid); err != nil {
-				return nil, nil, err
+				return peer, false, nil, err
 			}
+			agreed = known
 		}
 	}
 	if !known {
@@ -325,30 +354,32 @@ func (s *CoreServer) sealedParties(env *didcomm.Envelope) (*didcomm.DID, *didcom
 		// then do is decided by the routes the request inside reaches, which
 		// check its signature again.
 		if did, ok := s.sealedSenderOfAnAddon(skid); ok {
-			peer, known = peerRecord{AID: skid, DID: did}, true
+			peer, known, agreed = peerRecord{AID: skid, DID: did}, true, true
 		}
 	}
 	if !known {
-		return nil, nil, fmt.Errorf("this agent has no relationship with the sender of this envelope")
+		return peer, false, nil, errNoRelationship
 	}
 
 	if len(env.Recipients) == 0 {
-		return nil, nil, fmt.Errorf("this envelope names no recipient")
+		return peer, false, nil, fmt.Errorf("this envelope names no recipient")
 	}
 	kid := env.Recipients[0].Header.Kid
 	has, err := s.hasRecipientKeySet(kid)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: this agent could not load the keys to open it", coretypes.ErrKeysUnavailable)
+		return peer, false, nil, fmt.Errorf("%w: this agent could not load the keys to open it", coretypes.ErrKeysUnavailable)
 	}
 	if !has {
-		return nil, nil, fmt.Errorf("this envelope is addressed to an identity this agent does not hold")
+		return peer, false, nil, fmt.Errorf("this envelope is addressed to an identity this agent does not hold")
 	}
-	keys, err := s.keySetFor(kid)
+	keys, err = s.keySetFor(kid)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: this agent could not load the keys to open it", coretypes.ErrKeysUnavailable)
+		return peer, false, nil, fmt.Errorf("%w: this agent could not load the keys to open it", coretypes.ErrKeysUnavailable)
 	}
-	return &peer.DID, keys, nil
+	return peer, agreed, keys, nil
 }
+
+var errNoRelationship = errors.New("this agent has no relationship with the sender of this envelope")
 
 // sealedTransportPath is where envelopes arrive.
 const sealedTransportPath = didcomm.SealedTransportPath

@@ -126,12 +126,22 @@ func (s *CoreServer) loadContactLog(c store.ContactRecord) error {
 // identifier with it, whose key goes with the contact's row. The log is
 // deleted only where the row's bytes make that identifier: a row that names
 // another log takes nothing with it but itself. Where a log is kept and the
-// root seed cannot be read to tell, nothing is deleted.
+// root seed cannot be read to tell, no contact or log is deleted.
+//
+// The contact's messaging keys go first (forgetPeer): were the rest then to
+// fail, a contact still kept has them fetched again when it next writes.
 func (s *CoreServer) forgetContact(c store.ContactRecord) error {
 	if c.RelationshipAID == "" || len(c.KeyBytes) == 0 {
-		return s.DataStore.DeleteContact(c.AID)
+		return s.forgetPeer(c.AID, func() error { return s.DataStore.DeleteContact(c.AID) })
 	}
+	// Read before the messaging keys are closed to everybody else, which wait.
 	root, err := storedRootSeed(s.DataDir)
+	return s.forgetPeer(c.AID, func() error { return s.forgetContactAndOurLog(c, root, err) })
+}
+
+// forgetContactAndOurLog is forgetContact once the messaging keys are gone. err
+// is why there is no root seed.
+func (s *CoreServer) forgetContactAndOurLog(c store.ContactRecord, root []byte, err error) error {
 	if err != nil {
 		if events, readErr := s.DataStore.GetEvents(c.RelationshipAID); readErr == nil && len(events) == 0 {
 			return s.DataStore.DeleteContact(c.AID)

@@ -11,6 +11,7 @@ import (
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
 	"identity-agent-core/statements"
+	"identity-agent-core/store"
 	"identity-agent-core/witness"
 )
 
@@ -194,10 +195,18 @@ func (s *CoreServer) keepTheOrganisationAsAContact(orgAID, orgOOBI string) {
 	if err != nil || contact == nil || contact.AID != orgAID {
 		return
 	}
-	if tierRank("professional") > tierRank(contact.ContactCategory) {
-		contact.ContactCategory = "professional"
-		_ = s.DataStore.SaveContact(*contact)
-	}
+	_, _ = s.raiseContactTo("professional", orgAID)
+}
+
+// raiseContactTo gives the contact aid at least the category tier. One removed
+// meanwhile is not written back.
+func (s *CoreServer) raiseContactTo(tier, aid string) (*store.ContactRecord, error) {
+	return s.changeContact(aid, func(c *store.ContactRecord) error {
+		if tierRank(tier) > tierRank(c.ContactCategory) {
+			c.ContactCategory = tier
+		}
+		return nil
+	})
 }
 
 // signAnInviteAsThisOrganisation signs the invite fields as the organisation

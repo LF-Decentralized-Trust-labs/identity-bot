@@ -290,7 +290,7 @@ func (s *CoreServer) handleAssetNotify(w http.ResponseWriter, r *http.Request) {
 	if req.ToAgentURL != "" {
 		// Recorded before sending, because delivery needs a peer and somebody
 		// who has never messaged us is not one yet.
-		if err := s.rememberPeerAt(req.ToAID, req.ToAgentURL); err != nil {
+		if err := s.rememberPeer(req.ToAID, req.ToAgentURL, false); err != nil {
 			writeError(w, http.StatusBadGateway,
 				"Could not reach the recipient's agent", err.Error())
 			return
@@ -332,8 +332,9 @@ func (s *CoreServer) handleAssetNotify(w http.ResponseWriter, r *http.Request) {
 // rememberPeerAt fetches an agent's public DIDComm keys and records it as a
 // peer, so a message can be encrypted to it.
 //
-// Needed because the recipient may have no prior relationship with us, and
-// without one there is nothing to encrypt to. Peers are otherwise registered by
+// It is for a contact, and rememberPeer for anybody else: the recipient of
+// something the owner sends may have no prior relationship with us, and without
+// one there is nothing to encrypt to. Peers are otherwise registered by
 // an owner by hand, which cannot be the answer when a device needs to reach
 // somebody unattended.
 //
@@ -342,14 +343,30 @@ func (s *CoreServer) handleAssetNotify(w http.ResponseWriter, r *http.Request) {
 // machine naming both a recipient and the keys to encrypt to them could have
 // the message encrypted to itself.
 func (s *CoreServer) rememberPeerAt(aid, agentURL string) error {
+	return s.rememberPeer(aid, agentURL, true)
+}
+
+// rememberPeer is rememberPeerAt for anybody, or, where onlyAContact, for
+// somebody who is still a contact once they have answered: the owner may remove
+// a contact while its keys are asked for.
+func (s *CoreServer) rememberPeer(aid, agentURL string, onlyAContact bool) error {
 	base := strings.TrimRight(agentURL, "/")
 	if !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
 		return fmt.Errorf("an agent address must be an http(s) URL")
 	}
 
-	_, already, err := s.peerFor(aid)
+	held, already, err := s.peerNotRemoved(aid)
 	if err != nil {
 		return err
+	}
+	if already && held.Removed && onlyAContact {
+		// Removed and then added again: asked for the keys and the address they
+		// have now.
+		agreed, err := s.agreedToHear(held, aid)
+		if err != nil {
+			return err
+		}
+		already = !agreed
 	}
 	if already {
 		return nil
@@ -399,6 +416,13 @@ func (s *CoreServer) rememberPeerAt(aid, agentURL string) error {
 
 	didcommMu.Lock()
 	defer didcommMu.Unlock()
+	if onlyAContact {
+		if now, err := s.DataStore.GetContact(aid); err != nil {
+			return err
+		} else if now == nil {
+			return fmt.Errorf("the keys of %s are not kept: %w", aid, errNoSuchContact)
+		}
+	}
 	peers, err := s.loadPeers()
 	if err != nil {
 		return err

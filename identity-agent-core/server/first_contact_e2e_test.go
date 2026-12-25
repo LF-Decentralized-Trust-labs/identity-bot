@@ -313,6 +313,7 @@ func TestApprovingAStrangerEstablishesThemFromWhatWasVerified(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	agreesToHear(t, s, strangerAID)
 	if err := s.registerPeerFromVerifiedHistory(strangerAID,
 		"http://stranger.example/public/oobi/"+strangerAID); err != nil {
 		t.Fatalf("approving did not establish the peer: %v", err)
