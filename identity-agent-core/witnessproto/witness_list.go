@@ -21,27 +21,25 @@ func WitnessesAfter(current []string, ev *keri.Event) ([]string, bool) {
 		if len(ev.WitnessCut)+len(ev.WitnessAdd) == 0 {
 			return current, false
 		}
+		cut := make(map[string]bool, len(ev.WitnessCut))
+		for _, w := range ev.WitnessCut {
+			cut[w] = true
+		}
 		out := make([]string, 0, len(current)+len(ev.WitnessAdd))
+		listed := make(map[string]bool, cap(out))
 		for _, w := range current {
-			if !contains(ev.WitnessCut, w) {
+			if !cut[w] {
 				out = append(out, w)
+				listed[w] = true
 			}
 		}
 		for _, w := range ev.WitnessAdd {
-			if !contains(out, w) {
+			if !listed[w] {
 				out = append(out, w)
+				listed[w] = true
 			}
 		}
 		return out, true
 	}
 	return current, false
-}
-
-func contains(list []string, v string) bool {
-	for _, x := range list {
-		if x == v {
-			return true
-		}
-	}
-	return false
 }
