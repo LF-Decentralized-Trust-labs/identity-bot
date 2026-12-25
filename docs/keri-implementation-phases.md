@@ -181,7 +181,6 @@ Rotation is signed with the **pre-rotated** key (index 1 from the mnemonic). Dar
 | `AgentConfig` | Added `publicKeriServiceUrl` constant (`https://keri.grapeid.org`), overridable via `KERI_SERVICE_URL` env |
 | Go Core | Added `POST /api/store/receipt` — store witness receipt (no Python driver required) |
 | Go Core | Added `GET /api/store/receipts` — retrieve receipts + threshold check |
-| Go Core | Added `POST /api/store/credential` — store ACDC credential |
 | `MobileOnDeviceKeriService` | Implements all 6 methods: `interactAid`, `issueCredential`, `presentCredential`, `verifyCredential`, `submitWitnessReceipt`, `getKERL` |
 | `MobileRemoteKeriService` | Implements all 6 methods via HTTP forwarding to paired server |
 | `DesktopOnDeviceKeriService` | `interactAid` was already implemented; all 6 confirmed complete |

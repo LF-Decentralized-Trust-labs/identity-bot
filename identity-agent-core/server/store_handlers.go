@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"time"
 
-	"identity-agent-core/backup"
 	"identity-agent-core/drivers"
 	"identity-agent-core/store"
 
@@ -142,48 +141,6 @@ func (s *CoreServer) handleGetStoreReceipts(w http.ResponseWriter, r *http.Reque
 		"receipt_count": counted,
 		"threshold_met": thresholdMet,
 	})
-}
-
-// handleStoreCredential persists an ACDC credential record without requiring the KERI driver.
-//
-// POST /api/store/credential
-//
-//	{
-//	  "said":           "<ACDC SAID>",
-//	  "issuer_aid":     "<AID>",
-//	  "holder_aid":     "<AID>",
-//	  "schema_said":    "<SAID>",
-//	  "acdc_json_b64":  "<base64>",
-//	  "ixn_said":       "<SAID>",
-//	  "cesr_signature": "0B...",
-//	  "status":         "issued"
-//	}
-func (s *CoreServer) handleStoreCredential(w http.ResponseWriter, r *http.Request) {
-	var req store.CredentialRecord
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
-		return
-	}
-	if req.SAID == "" || req.IssuerAID == "" {
-		writeError(w, http.StatusBadRequest, "Missing required fields", "said and issuer_aid are required")
-		return
-	}
-	if req.IssuedAt == "" {
-		req.IssuedAt = time.Now().UTC().Format(time.RFC3339)
-	}
-	if req.Status == "" {
-		req.Status = "issued"
-	}
-
-	if err := s.DataStore.SaveCredential(req); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to store credential", err.Error())
-		return
-	}
-
-	log.Printf("[identity-agent-core] STORE: Credential saved - SAID: %s issuer: %s", req.SAID, req.IssuerAID)
-	s.notifyBackupEvent(backup.EventCredential)
-
-	jsonreply.Write(w, http.StatusCreated, map[string]interface{}{"status": "saved", "said": req.SAID})
 }
 
 // receiptsAgainstItsLog counts the designated witnesses of eventSAID, in the

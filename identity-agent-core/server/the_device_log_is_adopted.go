@@ -33,6 +33,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -414,7 +415,7 @@ func (s *CoreServer) adoptRevocation(id string, p *drivers.PreparedRevocation, s
 	}); err != nil {
 		return err
 	}
-	_ = s.DataStore.UpdateCredentialStatus(p.AcdcSAID, "revoked")
+	_ = s.recordWithdrawn(p.AcdcSAID, "revoked")
 	if id != "" {
 		_ = s.DataStore.DeletePendingIssuance(id)
 		s.markSigned(id)
@@ -668,14 +669,20 @@ func (s *CoreServer) queueRevocation(said string) error {
 	if err != nil || rec == nil {
 		return fmt.Errorf("no credential %s to withdraw", said)
 	}
-	if rec.Status != credentialStatusWithdrawing {
+	says := s.whatTheLogSaysOf(*rec)[said]
+	// Already withdrawn in the key log, as the device signed it, though its
+	// revocation event may not have reached here: revoked, and not asked again.
+	if says.revoked && (rec.Status == credentialStatusWithdrawing || rec.Status == "revoked") {
+		s.withdrawnInTheKeyLog(said)
+		return fmt.Errorf("%w: the key log already withdraws it, so it is not waiting to be withdrawn", errAlreadyAsked)
+	}
+	// One recorded as revoked, whose revocation the key log does not hold,
+	// stays recorded so and is asked for like any other.
+	if !s.stillToWithdraw(rec, says) {
 		return fmt.Errorf("%w: the grant is %q, not waiting to be withdrawn", errAlreadyAsked, rec.Status)
 	}
-	// Already withdrawn in the key log, as the device signed it, though its
-	// revocation event did not reach here: revoked, and not asked again.
-	if events, err := s.DataStore.GetEvents(rec.IssuerAID); err == nil && anchorsSealOf(events, said, "1") {
-		s.withdrawnInTheKeyLog(said)
-		return fmt.Errorf("%w: the key log already withdraws it", errAlreadyAsked)
+	if s.alreadyRevoked(rec.RegistrySAID, said) {
+		return fmt.Errorf("the revocation of %s is made and kept here, and is not anchored in the key log; the device cannot be asked to make it again", said)
 	}
 	if state := s.withdrawalState(said); state == "waiting" || state == "queued" {
 		return fmt.Errorf("%w: its withdrawal is already %s", errAlreadyAsked, state)
@@ -833,7 +840,7 @@ func (s *CoreServer) keyLogReport() map[string]any {
 // withdrawnInTheKeyLog records a grant the key log here already withdraws as
 // revoked, and drops whatever was kept to ask for its withdrawal.
 func (s *CoreServer) withdrawnInTheKeyLog(said string) {
-	_ = s.DataStore.UpdateCredentialStatus(said, "revoked")
+	_ = s.recordWithdrawn(said, "revoked")
 	for _, row := range s.waitingRows() {
 		if row.Pending.Revokes == said {
 			_ = s.DataStore.DeletePendingIssuance(row.ID)
@@ -929,27 +936,84 @@ func (s *CoreServer) withdrawalState(said string) string {
 	return state
 }
 
-// withdrawingGrants are the grants in the key log that are not wanted here
-// and not yet revoked.
-func (s *CoreServer) withdrawingGrants() []store.CredentialRecord {
-	all, err := s.DataStore.GetCredentials()
-	if err != nil {
-		return nil
-	}
-	var out []store.CredentialRecord
-	for _, c := range all {
-		if c.Status == credentialStatusWithdrawing {
-			out = append(out, c)
+// inTheKeyLog is what an issuer's key log anchors of a credential, and whether
+// that log could not be read.
+type inTheKeyLog struct{ issued, revoked, unread bool }
+
+// whatTheLogSaysOf reads, for each credential, what its issuer's key log kept
+// here anchors of it. Whether a withdrawal is done is decided on this and on
+// nothing else: not on the credential's record, and not on how a request to
+// the device stands. A log that cannot be read shows no withdrawal as done, and
+// the credential as issued.
+func (s *CoreServer) whatTheLogSaysOf(creds ...store.CredentialRecord) map[string]inTheKeyLog {
+	out := map[string]inTheKeyLog{}
+	logs := map[string]whatTheLogSaysOfCredentials{}
+	unread := map[string]bool{}
+	for _, c := range creds {
+		held, read := logs[c.IssuerAID]
+		if !read && !unread[c.IssuerAID] {
+			var err error
+			if held, err = s.whatTheLogSaysOfCredentials(c.IssuerAID); err != nil {
+				log.Printf("[credential] whether a withdrawal is done cannot be read: %v", err)
+				unread[c.IssuerAID] = true
+			}
+			logs[c.IssuerAID] = held
 		}
+		if unread[c.IssuerAID] {
+			out[c.SAID] = inTheKeyLog{issued: true, unread: true}
+			continue
+		}
+		_, revoked := held.revokedAt[c.SAID]
+		out[c.SAID] = inTheKeyLog{issued: held.issued[c.SAID], revoked: revoked}
 	}
 	return out
+}
+
+// stillToWithdraw is whether a grant not wanted here is still authorized in the
+// key log, which says what is given, and the device is the one to withdraw it.
+func (s *CoreServer) stillToWithdraw(c *store.CredentialRecord, says inTheKeyLog) bool {
+	return !says.revoked && (c.Status == credentialStatusWithdrawing ||
+		c.Status == "revoked" && says.issued && s.withdrawnByTheDevice(c))
+}
+
+// withdrawingGrants are the grants that are not wanted here and that the
+// device that holds the key is still to withdraw.
+func (s *CoreServer) withdrawingGrants() []store.CredentialRecord {
+	left, _ := s.withdrawals()
+	return left
+}
+
+// withdrawals are the grants not wanted here that the device is still to
+// withdraw, and those the key log withdraws whose records do not say so yet.
+func (s *CoreServer) withdrawals() (left, unrecorded []store.CredentialRecord) {
+	all, err := s.DataStore.GetCredentials()
+	if err != nil {
+		return nil, nil
+	}
+	notWanted := slices.DeleteFunc(all, func(c store.CredentialRecord) bool {
+		return c.Status != credentialStatusWithdrawing && !(c.Status == "revoked" && s.withdrawnByTheDevice(&c))
+	})
+	says := s.whatTheLogSaysOf(notWanted...)
+	for _, c := range notWanted {
+		switch {
+		case s.stillToWithdraw(&c, says[c.SAID]):
+			left = append(left, c)
+		case c.Status == credentialStatusWithdrawing:
+			unrecorded = append(unrecorded, c)
+		}
+	}
+	return left, unrecorded
 }
 
 // askAgainForWithdrawals asks the device again for every withdrawal that
 // expired, or was never asked for; a refused one is left to the owner.
 func (s *CoreServer) askAgainForWithdrawals() {
-	for _, c := range s.withdrawingGrants() {
-		if s.withdrawalState(c.SAID) != "expired" {
+	left, unrecorded := s.withdrawals()
+	for _, c := range unrecorded {
+		s.withdrawnInTheKeyLog(c.SAID)
+	}
+	for _, c := range left {
+		if s.withdrawalState(c.SAID) != "expired" || s.alreadyRevoked(c.RegistrySAID, c.SAID) {
 			continue
 		}
 		if err := s.queueRevocation(c.SAID); err != nil {

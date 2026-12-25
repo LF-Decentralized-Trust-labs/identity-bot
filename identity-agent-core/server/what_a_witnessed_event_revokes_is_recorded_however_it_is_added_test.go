@@ -214,9 +214,7 @@ func TestASealThatNamesSomebodyElsesCredentialRevokesNothing(t *testing.T) {
 	rec, _ := m.DataStore.GetCredential(theLaptopsGrant)
 	rec.IssuerAID = "ESomebodyElse"
 	// Saving one again does not change who issued it.
-	if err := m.DataStore.DeleteCredential(theLaptopsGrant); err != nil {
-		t.Fatal(err)
-	}
+	withoutItsRecord(t, m, theLaptopsGrant)
 	if err := m.DataStore.SaveCredential(*rec); err != nil {
 		t.Fatal(err)
 	}

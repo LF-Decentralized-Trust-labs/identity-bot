@@ -134,7 +134,7 @@ func TestAnAddOnsAppRouteIsAnAppsAndNoOthers(t *testing.T) {
 		t.Fatalf("an app was admitted on a route its add-on does not list: %d %s", rec.Code, rec.Body)
 	}
 	// The capability is the add-on's entry's: without it the route is refused.
-	_ = w.cw.s.DataStore.DeleteCredential("Egrant")
+	withoutItsRecord(t, w.cw.s, "Egrant")
 	w.enrolApp(t, w.cw.s, []string{"agent.message.send"})
 	if rec := get("/api/app-reads/agent-1"); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "agent.message.read") {
 		t.Fatalf("an app without the capability was answered %d %s", rec.Code, rec.Body)
@@ -170,7 +170,7 @@ func TestAnAppPastItsRateIsTurnedAwayOnAnAddOnsRoute(t *testing.T) {
 func TestAnAppLimitedToOneAIAgentCannotWriteToAnother(t *testing.T) {
 	w := newAnAppWorld(t)
 	limit := func(c map[string]map[string][]string) {
-		_ = w.cw.s.DataStore.DeleteCredential("Egrant")
+		withoutItsRecord(t, w.cw.s, "Egrant")
 		w.enrolAppLimited(t, w.cw.s, []string{"agent.message.send", "agent.message.read"}, c)
 	}
 	key := newBrowsersKey(t)
@@ -226,7 +226,7 @@ func TestAnAppWhoseLimitsCannotBeReadIsNotUnlimited(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newAnAppWorld(t)
-			_ = w.cw.s.DataStore.DeleteCredential("Egrant")
+			withoutItsRecord(t, w.cw.s, "Egrant")
 			w.enrolAppWithConstraints(t, w.cw.s, []string{"agent.message.send"}, limits)
 			rec := httptest.NewRecorder()
 			w.h.ServeHTTP(rec, w.signedAsTheApp(t, http.MethodPost, talkPath, `{"to":"Eagent1","body":"hi","nonce":"n"}`))
@@ -280,7 +280,7 @@ func TestAnAppIsAdmittedOnlyOnItsCredentials(t *testing.T) {
 	}
 	t.Run("a grant that does not hold the capability", func(t *testing.T) {
 		w := newAnAppWorld(t)
-		_ = w.cw.s.DataStore.DeleteCredential("Egrant")
+		withoutItsRecord(t, w.cw.s, "Egrant")
 		w.enrolApp(t, w.cw.s, []string{"agent.message.read"})
 		refused(t, w, say(w), "agent.message.send")
 	})

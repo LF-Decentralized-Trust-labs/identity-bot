@@ -71,9 +71,11 @@ func (s *CoreServer) issuedCredentialRecord(said, issuer, holder, schema, acdcB6
 }
 
 // keepIssuedCredential keeps the record and, where the holder is a known
-// contact, delivers the credential to them.
-func (s *CoreServer) keepIssuedCredential(record store.CredentialRecord) {
-	if err := s.DataStore.SaveCredential(record); err != nil {
+// contact, delivers the credential to them. The error is the record's: nil once
+// it is kept.
+func (s *CoreServer) keepIssuedCredential(record store.CredentialRecord) error {
+	err := s.DataStore.SaveCredential(record)
+	if err != nil {
 		log.Printf("[identity-agent-core] CREDENTIAL: Failed to persist credential %s: %v", record.SAID, err)
 	} else {
 		s.notifyBackupEvent(backup.EventCredential)
@@ -81,6 +83,7 @@ func (s *CoreServer) keepIssuedCredential(record store.CredentialRecord) {
 	if contact, err := s.DataStore.GetContact(record.HolderAID); err == nil && contact != nil && contact.OobiURL != "" {
 		s.inBackground(func(context.Context) { s.deliverCredentialToContact(contact, record) })
 	}
+	return err
 }
 
 func (s *CoreServer) handlePrepareCredential(w http.ResponseWriter, r *http.Request) {
@@ -174,7 +177,9 @@ func (s *CoreServer) handleRecordCredential(w http.ResponseWriter, r *http.Reque
 	// A credential already kept was judged when it was kept, so it is answered
 	// without judging the key log again: that costs work in the log's length,
 	// and a record can be sent again by anybody who holds its bytes.
-	if have, _ := s.DataStore.GetCredential(cred.SAID); have != nil {
+	// One that only came in from outside, or is not this credential, is not
+	// that: the record of its issuing is still to be kept.
+	if have, _ := s.DataStore.GetCredential(cred.SAID); have != nil && have.IxnSAID != "" {
 		s.answerKeptCredential(w, cred.SAID, have.Status)
 		return
 	}
@@ -186,17 +191,23 @@ func (s *CoreServer) handleRecordCredential(w http.ResponseWriter, r *http.Reque
 	// one credential send one delivery and one backup event.
 	s.recordingCredential.Lock()
 	have, _ := s.DataStore.GetCredential(cred.SAID)
-	if have != nil {
+	if have != nil && have.IxnSAID != "" {
 		s.recordingCredential.Unlock()
 		s.answerKeptCredential(w, cred.SAID, have.Status)
 		return
 	}
 	record := s.issuedCredentialRecord(cred.SAID, cred.Issuer, cred.Recipient, cred.SchemaSAID,
 		req.AcdcJsonB64, req.IxnSaid, "")
-	s.keepIssuedCredential(record)
+	if err = s.keepIssuedCredential(record); err == nil {
+		have, err = s.DataStore.GetCredential(cred.SAID)
+	}
 	s.recordingCredential.Unlock()
+	if err != nil || have == nil {
+		writeError(w, http.StatusInternalServerError, "Failed to keep the credential", "the key log anchors it, and the record of its issuing was not kept; send it again")
+		return
+	}
 	log.Printf("[identity-agent-core] CREDENTIAL: Recorded %s for holder %s (anchored by %s)", cred.SAID, cred.Recipient, req.IxnSaid)
-	jsonreply.Write(w, http.StatusCreated, map[string]any{"acdc_said": cred.SAID, "status": "issued"})
+	jsonreply.Write(w, http.StatusCreated, map[string]any{"acdc_said": cred.SAID, "status": have.Status})
 }
 
 // answerKeptCredential answers a record of a credential already kept with what

@@ -1586,9 +1586,11 @@ class CoreService {
   /// reason is in the details: a picture that is too large says its size and
   /// the size a picture may be. Both parts are handed on. Any other status
   /// gives the title alone, because its details describe the Identity Agent's
-  /// own state and are not written for a person. An answer that is not the
-  /// expected JSON gives [otherwise].
-  static String _refusalWords(http.Response response, String otherwise) {
+  /// own state and are not written for a person. A call whose other refusals
+  /// are written for a person too names their statuses in [alsoSaid]. An
+  /// answer that is not the expected JSON gives [otherwise].
+  static String _refusalWords(http.Response response, String otherwise,
+      {Set<int> alsoSaid = const {}}) {
     try {
       final body = jsonDecode(response.body);
       if (body is Map) {
@@ -1597,7 +1599,8 @@ class CoreService {
         if (error is String && error.isNotEmpty) {
           return [
             error,
-            if (response.statusCode == 400 &&
+            if ((response.statusCode == 400 ||
+                    alsoSaid.contains(response.statusCode)) &&
                 details is String &&
                 details.isNotEmpty)
               details,
@@ -1848,10 +1851,18 @@ class CoreService {
     }
   }
 
+  /// Why the core refused to delete, accept or reject a credential, in the
+  /// words it wrote for the person: that it was issued here, is withdrawn, or
+  /// is not waiting (409), or is not kept (404).
+  static String _credentialRefusal(http.Response response, String otherwise) =>
+      _refusalWords(response, '$otherwise: ${response.statusCode}',
+          alsoSaid: const {404, 409});
+
   Future<void> deleteCredential(String said) async {
     final response = await _client.delete(Uri.parse('$baseUrl/api/credentials/$said'));
     if (response.statusCode != 204) {
-      throw Exception('Failed to delete credential: ${response.statusCode}');
+      throw Exception(
+          _credentialRefusal(response, 'Failed to delete credential'));
     }
   }
 
@@ -1861,7 +1872,8 @@ class CoreService {
       headers: {'Content-Type': 'application/json'},
     );
     if (response.statusCode != 200) {
-      throw Exception('Failed to accept credential: ${response.statusCode}');
+      throw Exception(
+          _credentialRefusal(response, 'Failed to accept credential'));
     }
   }
 
@@ -1871,7 +1883,8 @@ class CoreService {
       headers: {'Content-Type': 'application/json'},
     );
     if (response.statusCode != 204) {
-      throw Exception('Failed to reject credential: ${response.statusCode}');
+      throw Exception(
+          _credentialRefusal(response, 'Failed to reject credential'));
     }
   }
 

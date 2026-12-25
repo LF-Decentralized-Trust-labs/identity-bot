@@ -885,6 +885,10 @@ func (s *CoreServer) Start() error {
 		log.Printf("[identity-agent-core] the root seed is stored unwrapped and cannot be wrapped yet, so nothing is derived from it: %v", err)
 	}
 
+	// A record that has both an anchor and the status of a received credential
+	// is settled by what the logs show.
+	s.settleTheCredentials()
+
 	// An act that stored a seed and stopped before recording where it came
 	// from is finished from what the seed's own envelope says.
 	if err := secureenclave.FinishRecordingWhereTheSeedCameFrom(s.DataDir); err != nil {
@@ -1640,7 +1644,6 @@ func (s *CoreServer) buildRouterOf(addons []Addon, extras []func(chi.Router)) ch
 		r.Get("/events/{s}/receipts", s.handleEventReceipts)
 		r.Post("/store/receipt", s.handleStoreReceipt)
 		r.Get("/store/receipts", s.handleGetStoreReceipts)
-		r.Post("/store/credential", s.handleStoreCredential)
 
 		r.Delete("/pending-requests/{aid}", s.handleDeletePendingRequest)
 		r.Post("/reset", s.handleReset)
@@ -2890,7 +2893,7 @@ func (s *CoreServer) handleIssueCredential(w http.ResponseWriter, r *http.Reques
 
 	record := s.issuedCredentialRecord(result.AcdcSaid, issuerAID, req.HolderAid, req.SchemaSaid,
 		result.AcdcJsonB64, result.IxnSaid, req.CesrSignature)
-	s.keepIssuedCredential(record)
+	_ = s.keepIssuedCredential(record) // logged there; the credential is issued all the same
 
 	log.Printf("[identity-agent-core] CREDENTIAL: Issued %s for holder %s (IXN sn=%d)", result.AcdcSaid, req.HolderAid, result.SequenceNumber)
 
@@ -2964,6 +2967,7 @@ func (s *CoreServer) handleReceiveCredential(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
 		return
 	}
+	req.AcdcJson = strings.TrimSpace(req.AcdcJson)
 	// Server-side format detection (do not trust caller-supplied format).
 	req.Format = detectCredentialFormat(req.AcdcJson, req.RawJson)
 
@@ -3012,42 +3016,92 @@ func (s *CoreServer) handleReceiveCredential(w http.ResponseWriter, r *http.Requ
 		RawJson:   req.RawJson,
 		Format:    req.Format,
 		IssuedAt:  time.Now().UTC().Format(time.RFC3339),
-		Status:    "received",
+		Status:    store.CredentialReceived,
 	}
-	if err := s.DataStore.SaveCredential(record); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to save credential", err.Error())
+	written, err := s.DataStore.ReceiveCredential(record)
+	if err != nil {
+		writeCredentialRefused(w, "Failed to save credential", err)
 		return
 	}
-	s.notifyBackupEvent(backup.EventCredential)
+	if written {
+		s.notifyBackupEvent(backup.EventCredential)
+	}
+	// One held already keeps the status it had.
+	held, err := s.DataStore.GetCredential(said)
+	if err == nil && held == nil {
+		err = store.ErrCredentialNotHeld
+	}
+	if err != nil {
+		writeCredentialRefused(w, "Failed to read credential", err)
+		return
+	}
 
 	log.Printf("[identity-agent-core] CREDENTIAL: Received %s (format=%s) for holder %s", said, req.Format, identity.AID)
-	jsonreply.Write(w, http.StatusCreated, map[string]interface{}{"said": said, "status": "received"})
+	jsonreply.Write(w, http.StatusCreated, map[string]interface{}{"said": said, "status": held.Status})
 }
 
+// writeCredentialRefused answers a request about a credential the store
+// refused, or could not carry out.
+func writeCredentialRefused(w http.ResponseWriter, title string, err error) {
+	code := http.StatusInternalServerError
+	switch {
+	case errors.Is(err, store.ErrNotItsIdentifier):
+		code = http.StatusBadRequest
+	case errors.Is(err, store.ErrCredentialNotHeld):
+		code = http.StatusNotFound
+	case errors.Is(err, store.ErrAnotherCredentialHeld), errors.Is(err, store.ErrCredentialNotWaiting),
+		errors.Is(err, store.ErrCredentialRecordStays), errors.Is(err, store.ErrCredentialNotIssuedHere),
+		errors.Is(err, store.ErrNotInItsIssuersLog), errors.Is(err, store.ErrIssuersLogNotRead):
+		code = http.StatusConflict
+	}
+	log.Printf("[credential] %s: %v", title, err)
+	writeError(w, code, title, whyACredentialIsRefused(err))
+}
+
+// whyACredentialIsRefused is a refusal of the store in words for the person who
+// asked: what holds, and what they can do. An error that is no refusal is given
+// as it is.
+func whyACredentialIsRefused(err error) string {
+	for _, refusal := range []struct {
+		is  error
+		say string
+	}{
+		{store.ErrWithdrawnRecordStays, "This credential is withdrawn. Its record can't be deleted, because it is what says so."},
+		{store.ErrCredentialRecordStays, "You issued this credential, so it can't be deleted. Withdraw it instead."},
+		{store.ErrCredentialNotIssuedHere, "Somebody else issued this credential. You can delete it, not withdraw it."},
+		{store.ErrCredentialNotWaiting, "This credential isn't waiting for you to accept it, so nothing was changed."},
+		{store.ErrIssuersLogNotRead, "Whether this credential was withdrawn can't be read here, so nothing was changed."},
+		{store.ErrNotInItsIssuersLog, "This credential names you as its issuer, and your key log doesn't show that you issued it, so it wasn't taken in."},
+		{store.ErrAnotherCredentialHeld, "Another credential is kept under this identifier, so this one wasn't taken in."},
+		{store.ErrNotItsIdentifier, "This credential's contents don't match its identifier, so it wasn't taken in. Ask whoever issued it to send it again."},
+		{store.ErrCredentialNotHeld, "There is no such credential here."},
+	} {
+		if errors.Is(err, refusal.is) {
+			return refusal.say
+		}
+	}
+	return err.Error()
+}
+
+// handleDeleteCredential removes the record of a credential that came from
+// somebody else. One issued here is withdrawn instead
+// (POST /credentials/{said}/revoke), and its record is kept.
 func (s *CoreServer) handleDeleteCredential(w http.ResponseWriter, r *http.Request) {
 	said := chi.URLParam(r, "said")
-	cred, err := s.DataStore.GetCredential(said)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to read credential", err.Error())
-		return
-	}
-	if cred == nil {
-		writeError(w, http.StatusNotFound, "Credential not found", said)
-		return
-	}
 	if err := s.DataStore.DeleteCredential(said); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to delete credential", err.Error())
+		writeCredentialRefused(w, "Failed to delete credential", err)
 		return
 	}
 	log.Printf("[identity-agent-core] CREDENTIAL: Deleted %s", said)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleAcceptCredential moves a pending_inbound credential to accepted (status=received).
+// handleAcceptCredential moves a pending_inbound credential to accepted
+// (status=received). One accepted already is answered the same.
 func (s *CoreServer) handleAcceptCredential(w http.ResponseWriter, r *http.Request) {
 	said := chi.URLParam(r, "said")
-	if err := s.DataStore.UpdateCredentialStatus(said, "received"); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to accept credential", err.Error())
+	if err := s.DataStore.AcceptCredential(said); err != nil {
+		writeCredentialRefused(w, "Failed to accept credential", err)
 		return
 	}
 	s.EventHub.Broadcast(AgentEvent{
@@ -3055,14 +3109,14 @@ func (s *CoreServer) handleAcceptCredential(w http.ResponseWriter, r *http.Reque
 		Payload: map[string]interface{}{"said": said},
 	})
 	log.Printf("[identity-agent-core] CREDENTIAL: Accepted %s", said)
-	jsonreply.Write(w, http.StatusOK, map[string]interface{}{"said": said, "status": "received"})
+	jsonreply.Write(w, http.StatusOK, map[string]interface{}{"said": said, "status": store.CredentialReceived})
 }
 
 // handleRejectCredential deletes a pending_inbound credential.
 func (s *CoreServer) handleRejectCredential(w http.ResponseWriter, r *http.Request) {
 	said := chi.URLParam(r, "said")
-	if err := s.DataStore.DeleteCredential(said); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to reject credential", err.Error())
+	if err := s.DataStore.RejectCredential(said); err != nil {
+		writeCredentialRefused(w, "Failed to reject credential", err)
 		return
 	}
 	log.Printf("[identity-agent-core] CREDENTIAL: Rejected and deleted %s", said)

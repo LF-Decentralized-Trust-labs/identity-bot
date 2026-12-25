@@ -60,7 +60,7 @@ func TestARevokedCredentialThatNamesNoRegistryIsRefused(t *testing.T) {
 		t.Errorf("verifying it after it was revoked reads %+v", v)
 	}
 
-	// Its holder sends it: what is held stays as it is.
+	// Its holder, who is not its issuer, sends it: it is not taken in, and what is held stays as it is.
 	if err := s.DataStore.SaveContact(store.ContactRecord{AID: holder, Status: "accepted"}); err != nil {
 		t.Fatal(err)
 	}
@@ -69,8 +69,8 @@ func TestARevokedCredentialThatNamesNoRegistryIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	sent, _ := json.Marshal(credentialDelivery{SAID: issued.Said, SchemaSAID: schema, AcdcJSON: string(acdc)})
-	if err := (credentialIssuance{}).Perform(s, InboundMessage{FromAID: holder, Body: sent}); err != nil {
-		t.Errorf("sending it again: %v", err)
+	if err := (credentialIssuance{}).Perform(s, InboundMessage{FromAID: holder, Body: sent}); err == nil {
+		t.Error("its holder sent it, and it was taken in")
 	}
 	if held, _ := s.DataStore.GetCredential(issued.Said); held == nil || held.Status != "revoked" {
 		t.Errorf("after its holder sent it, it is held as %+v", held)

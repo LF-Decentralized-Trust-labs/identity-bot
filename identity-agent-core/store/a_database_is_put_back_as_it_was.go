@@ -107,6 +107,15 @@ func emptyEveryTable(ctx context.Context, conn *sql.Conn, tx *sql.Tx) error {
 			}
 			continue
 		}
+		if o.name == "credentials" {
+			if err := removeEveryCredential(tx); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := notTheCredentialsTable(o.name); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %q`, o.name)); err != nil {
 			return fmt.Errorf("empty %s: %w", o.name, err)
 		}

@@ -302,9 +302,7 @@ func TestAnAppsRequestDoesNotRunAfterItsCredentialIsWithdrawn(t *testing.T) {
 		}); code != http.StatusForbidden || ran != 1 {
 			t.Errorf("%s withdrawn while the body arrived: answered %d, ran %d", said, code, ran)
 		}
-		if err := w.cw.s.DataStore.UpdateCredentialStatus(said, "issued"); err != nil {
-			t.Fatal(err)
-		}
+		withItsRecordAs(t, w.cw.s, said, "issued")
 	}
 }
 

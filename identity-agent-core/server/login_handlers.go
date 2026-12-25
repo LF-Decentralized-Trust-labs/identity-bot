@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"identity-agent-core/schemas"
+	"identity-agent-core/store"
 	"log"
 	"net/http"
 	"strings"
@@ -872,14 +873,7 @@ func (s *CoreServer) verifyPresentedCredentialACDC(ctx context.Context, acdcJson
 	return true, issuerAid, ""
 }
 
-func isUsableStatus(status string) bool {
-	switch status {
-	case "", "issued", "valid", "active":
-		return true
-	default:
-		return false
-	}
-}
+func isUsableStatus(status string) bool { return store.Standing(status) }
 
 // presentsRequiredCredential reports whether the presented ACDCs include a
 // usable credential of the required schema (and issuer, if constrained).

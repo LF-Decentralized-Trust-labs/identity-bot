@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -190,6 +191,105 @@ func TestARecordOfARevokedCredentialSaysItIsRevoked(t *testing.T) {
 	code, out = call(t, s, s.handleRecordCredential, "/api/credential/record", body)
 	if code != http.StatusOK || out["status"] != "revoked" {
 		t.Fatalf("a revoked credential was answered %d %v", code, out)
+	}
+}
+
+// A credential whose revocation the key log holds already is recorded as revoked
+// where nothing recorded it before, and where the owner handed it in first, and
+// answered so. Its record says where it is anchored and who holds it, so the next
+// one is answered from it.
+func TestACredentialRecordedAfterTheKeyLogRevokedItIsRevoked(t *testing.T) {
+	for _, handedIn := range []bool{false, true} {
+		recordedAfterTheKeyLogRevokedIt(t, handedIn)
+	}
+}
+
+func recordedAfterTheKeyLogRevokedIt(t *testing.T, handedIn bool) {
+	t.Helper()
+	s, aid, k := foundedAppHeld(t)
+	body := anchoredCredential(t, s, aid, k)
+	raw, _ := base64.StdEncoding.DecodeString(body["acdc_json_b64"].(string))
+	cred, err := keri.VerifyCredential(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seal := map[string]string{"i": cred.SAID, "s": "1", "d": "ErevocationEventDigest0000000000000000000000"}
+	_, prep := call(t, s, s.handlePrepareEvent, "/api/events/prepare", map[string]any{
+		"aid": aid, "t": "ixn", "a": []any{seal}, "after": map[string]string{"s": "1", "d": body["ixn_said"].(string)}})
+	ixn := preparedBytes(t, prep)
+	if code, done := call(t, s, s.handleCommitEvent, "/api/events/commit", map[string]any{
+		"raw_b64": base64.StdEncoding.EncodeToString(ixn), "sigs": []string{appSign(t, k[0], ixn, false)}}); code != http.StatusCreated {
+		t.Fatalf("commit the revocation: %d %v", code, done)
+	}
+	if handedIn {
+		if code, out := call(t, s, s.handleReceiveCredential, "/api/credentials/receive", map[string]any{"acdc_json": string(raw)}); code != http.StatusCreated || out["status"] != "revoked" {
+			t.Fatalf("handed in: %d %v", code, out)
+		}
+	}
+	for _, want := range []int{http.StatusCreated, http.StatusOK} {
+		code, out := call(t, s, s.handleRecordCredential, "/api/credential/record", body)
+		if code != want || out["status"] != "revoked" {
+			t.Errorf("handed in %v, recorded: %d %v, want %d", handedIn, code, out, want)
+		}
+	}
+	if got := held(t, s, cred.SAID); got.Status != "revoked" || got.IxnSAID != body["ixn_said"] || got.HolderAID != cred.Recipient {
+		t.Errorf("handed in %v, it is %+v", handedIn, got)
+	}
+}
+
+// keepsNoCredential is a store that keeps no credential it is given.
+type keepsNoCredential struct{ store.Store }
+
+func (keepsNoCredential) SaveCredential(store.CredentialRecord) error {
+	return errors.New("the disk is full")
+}
+
+// A credential whose issuing could not be kept is not answered as recorded, also
+// where a record of it that came in from outside is held.
+func TestACredentialThatIsNotKeptIsNotAnsweredAsRecorded(t *testing.T) {
+	for _, handedIn := range []bool{false, true} {
+		s, aid, k := foundedAppHeld(t)
+		body := anchoredCredential(t, s, aid, k)
+		if handedIn {
+			raw, _ := base64.StdEncoding.DecodeString(body["acdc_json_b64"].(string))
+			if code, out := call(t, s, s.handleReceiveCredential, "/api/credentials/receive", map[string]any{"acdc_json": string(raw)}); code != http.StatusCreated {
+				t.Fatalf("handed in: %d %v", code, out)
+			}
+		}
+		replaceStore(t, s, keepsNoCredential{s.DataStore})
+		if code, out := call(t, s, s.handleRecordCredential, "/api/credential/record", body); code != http.StatusInternalServerError {
+			t.Errorf("handed in %v: answered %d %v", handedIn, code, out)
+		}
+	}
+}
+
+// A credential this identity issued is recorded as issued though a record of it,
+// or a document under its identifier, came in from outside first.
+func TestACredentialIsRecordedOverOneThatCameInFirst(t *testing.T) {
+	for _, first := range []string{"itself", "a document"} {
+		s, aid, k := foundedAppHeld(t)
+		body := anchoredCredential(t, s, aid, k)
+		raw, err := base64.StdEncoding.DecodeString(body["acdc_json_b64"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cred, err := keri.VerifyCredential(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		contents := string(raw)
+		if first == "a document" {
+			contents = `{"@context":[],"d":"` + cred.SAID + `","i":"Ex"}`
+		}
+		if code, out := call(t, s, s.handleReceiveCredential, "/api/credentials/receive", map[string]any{"acdc_json": contents}); code != http.StatusCreated {
+			t.Fatalf("%s: %d %v", first, code, out)
+		}
+		if code, out := call(t, s, s.handleRecordCredential, "/api/credential/record", body); code != http.StatusCreated || out["status"] != "issued" {
+			t.Errorf("%s: recorded: %d %v", first, code, out)
+		}
+		if got := held(t, s, cred.SAID); got.Status != "issued" || got.IssuerAID != aid || got.IxnSAID == "" {
+			t.Errorf("%s: it is %+v", first, got)
+		}
 	}
 }
 

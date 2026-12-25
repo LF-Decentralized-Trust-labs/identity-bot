@@ -940,11 +940,41 @@ type Store interface {
 	// that survives row deletions (unlike MAX over live rows).
 	AllocateNextRelationshipIndex(namespace string) (int, error)
 	GetContactKEL(aid string) (*ContactKELRecord, error)
+	// The rules for a credential's record are in one_identifier_one_credential.go.
+	//
+	// SaveCredential keeps a credential this identity issued: as revoked where
+	// its key log holds the revocation, whatever the record says.
 	SaveCredential(record CredentialRecord) error
+	// ReceiveCredential keeps a credential that came from outside, waiting to be
+	// accepted or accepted, and reports whether anything was written. Received
+	// again, it changes nothing, but that one waiting is accepted when it is
+	// taken in as accepted, and one its issuer's key log here revokes is revoked.
+	ReceiveCredential(record CredentialRecord) (written bool, err error)
+	// RestoreCredential keeps a credential a backup holds. One accepted that
+	// cannot be checked is kept as CredentialUnchecked, and reported so.
+	RestoreCredential(record CredentialRecord) (unchecked bool, err error)
+	// SettleCredentials settles each record that has both an anchor and the
+	// status of a received credential, and records as revoked each one in force
+	// that its issuer's key log here revokes
+	// (a_record_marked_as_received_is_settled.go).
+	SettleCredentials() (SettledCredentials, error)
+	// EndCredentialsNotKnown records as revoked those that were returned as not
+	// known, where they still are not. All of them are, or none.
+	EndCredentialsNotKnown(saids []string) error
 	GetCredential(said string) (*CredentialRecord, error)
 	GetCredentials() ([]CredentialRecord, error)
 	GetCredentialsFiltered(role, status string) ([]CredentialRecord, error)
+	// UpdateCredentialStatus records a credential issued here as withdrawn, in
+	// the withdrawn status given. One issued by somebody else is
+	// ErrCredentialNotIssuedHere. One withdrawn keeps a withdrawn status, and one
+	// revoked stays revoked.
 	UpdateCredentialStatus(said, status string) error
+	// AcceptCredential accepts a credential that waits for it. One accepted
+	// already stays so; any other is ErrCredentialNotWaiting.
+	AcceptCredential(said string) error
+	// RejectCredential removes a credential that waits to be accepted, and
+	// DeleteCredential any that may be removed (ErrCredentialRecordStays).
+	RejectCredential(said string) error
 	DeleteCredential(said string) error
 	SaveRegistry(r CredentialRegistry) error
 	GetRegistryByIssuer(issuerAID string) (*CredentialRegistry, error)
@@ -1257,7 +1287,10 @@ func eventSAIDIs(eventJSON, said string) bool {
 func (s *FileStore) GetIdentity() (*IdentityState, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	return s.loadIdentity()
+}
 
+func (s *FileStore) loadIdentity() (*IdentityState, error) {
 	path := filepath.Join(s.dir, "identity.json")
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -1758,18 +1791,6 @@ func (s *FileStore) loadPresentations() (map[string]PresentationRecord, error) {
 	return pres, nil
 }
 
-func (s *FileStore) SaveCredential(record CredentialRecord) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	creds, err := s.loadCredentials()
-	if err != nil {
-		creds = map[string]CredentialRecord{}
-	}
-	creds[record.SAID] = record
-	return s.writeJSON(filepath.Join(s.dir, "credentials.json"), creds)
-}
-
 func (s *FileStore) GetCredential(said string) (*CredentialRecord, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -1800,9 +1821,10 @@ func (s *FileStore) GetCredentials() ([]CredentialRecord, error) {
 	return list, nil
 }
 
+func (s *FileStore) credentialsFile() string { return filepath.Join(s.dir, "credentials.json") }
+
 func (s *FileStore) loadCredentials() (map[string]CredentialRecord, error) {
-	path := filepath.Join(s.dir, "credentials.json")
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(s.credentialsFile())
 	if err != nil {
 		if os.IsNotExist(err) {
 			return map[string]CredentialRecord{}, nil
@@ -1819,34 +1841,6 @@ func (s *FileStore) loadCredentials() (map[string]CredentialRecord, error) {
 func (s *FileStore) GetCredentialsFiltered(role, status string) ([]CredentialRecord, error) {
 	// FileStore is only used in tests/mobile fallback; full filtering not needed.
 	return s.GetCredentials()
-}
-
-func (s *FileStore) UpdateCredentialStatus(said, status string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	creds, err := s.loadCredentials()
-	if err != nil {
-		return err
-	}
-	if c, ok := creds[said]; ok {
-		c.Status = status
-		creds[said] = c
-		return s.writeJSON(filepath.Join(s.dir, "credentials.json"), creds)
-	}
-	return nil
-}
-
-func (s *FileStore) DeleteCredential(said string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	creds, err := s.loadCredentials()
-	if err != nil {
-		return err
-	}
-	delete(creds, said)
-	return s.writeJSON(filepath.Join(s.dir, "credentials.json"), creds)
 }
 
 func (s *FileStore) SaveCredentialSchema(record CredentialSchemaRecord) error {
