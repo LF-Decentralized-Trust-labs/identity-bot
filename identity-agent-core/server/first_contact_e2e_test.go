@@ -144,7 +144,7 @@ func TestAStrangerCarryingProofGetsInFrontOfTheOwner(t *testing.T) {
 
 	body, _ := json.Marshal(map[string]string{"alias": "A Stranger"})
 	jwm := &didcomm.JWM{
-		ID: "msg-first", Type: didcomm.TypeContactRequest,
+		ID: "msg-first", Type: didcomm.TypeContactRequest, ExpiresTime: inAMinute(),
 		From: "did:keri:" + strangerAID, To: []string{"did:keri:" + ourAID},
 		Body: body,
 	}
@@ -204,7 +204,7 @@ func TestAStrangerFromTheOtherRealmIsRefused(t *testing.T) {
 	// sender runs in the development realm.
 	body, _ := json.Marshal(map[string]string{"alias": "A Dev Stranger", "realm": "dev"})
 	jwm := &didcomm.JWM{
-		ID: "msg-cross-realm", Type: didcomm.TypeContactRequest,
+		ID: "msg-cross-realm", Type: didcomm.TypeContactRequest, ExpiresTime: inAMinute(),
 		From: "did:keri:" + strangerAID, To: []string{"did:keri:" + ourAID},
 		Body: body,
 	}
@@ -242,7 +242,7 @@ func TestAStrangerCannotPresentSomebodyElsesHistory(t *testing.T) {
 
 	body, _ := json.Marshal(map[string]string{"alias": "Not Me"})
 	jwm := &didcomm.JWM{
-		ID: "msg-forged", Type: didcomm.TypeContactRequest,
+		ID: "msg-forged", Type: didcomm.TypeContactRequest, ExpiresTime: inAMinute(),
 		From: "did:keri:" + strangerAID, To: []string{"did:keri:EReceiver"},
 		Body: body,
 	}

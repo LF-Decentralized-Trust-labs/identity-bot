@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -363,48 +364,71 @@ func (s *CoreServer) savePeers(m map[string]peerRecord) error {
 // nobody honest.
 const maxEnvelopeLifetime = time.Hour
 
-// maxSeenEntries caps the replay cache.
+// maxSeenEntries caps the replay cache, and maxSeenFromOne what one sender may
+// have in it, so that one cannot fill it for the others.
 //
 // The sweep below walks every entry on every call, so an unbounded map is not
 // merely memory: cost per message grows with the number of entries a peer has
 // planted, and the agent degrades in a way that does not recover until it
 // restarts — which is also the event that empties the cache and makes
 // everything in it replayable again.
-const maxSeenEntries = 50000
+const (
+	maxSeenEntries = 50000
+	maxSeenFromOne = maxSeenEntries / 5
+)
 
-// seenMessages is one server's replay cache: message id -> expiry. It belongs
-// to the CoreServer, so two servers (or two tests) never share what has been
-// seen. The zero value is ready to use.
+// seenMessages is one server's replay cache: the messages it has taken, until
+// each lapses. It belongs to the CoreServer, so two servers (or two tests)
+// never share what has been seen. The zero value is ready to use.
 type seenMessages struct {
 	mu sync.Mutex
-	m  map[string]time.Time
+	m  map[seenKey]seenEntry
 }
 
-func (c *seenMessages) seenBefore(id string, exp time.Time) bool {
+// seenKey is a digest of a message's sender and id: one size whatever the id
+// is, and one sender's ids are never another's.
+type seenKey [sha256.Size]byte
+
+type seenEntry struct {
+	from  string
+	until time.Time
+}
+
+// take remembers message id of from until it lapses, or says why it is not
+// taken: it was taken before, or from has as many remembered as one sender may.
+func (c *seenMessages) take(from, id string, until time.Time) *messageRefusal {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.m == nil {
-		c.m = map[string]time.Time{}
+		c.m = map[seenKey]seenEntry{}
 	}
-	now := time.Now()
+	now, theirs := time.Now(), 0
 	for k, e := range c.m {
-		if now.After(e) {
+		if now.After(e.until) {
 			delete(c.m, k)
+		} else if e.from == from {
+			theirs++
 		}
 	}
-	if _, ok := c.m[id]; ok {
-		return true
+	key := seenKey(sha256.Sum256([]byte(from + "\x00" + id)))
+	if _, ok := c.m[key]; ok {
+		return &messageRefusal{http.StatusConflict, "replay_detected", "this request has already been carried out"}
+	}
+	// Refused rather than taken unremembered, so that a message of theirs is
+	// taken once.
+	if theirs >= maxSeenFromOne {
+		return &messageRefusal{http.StatusTooManyRequests, "too_many_messages",
+			"too many requests from this sender; try again shortly"}
 	}
 	// Full after the sweep means live entries alone have filled it. Refusing to
 	// record is the safe direction: the message is still delivered, and the
 	// worst case is that a duplicate of it is accepted later. Evicting a live
 	// entry instead would make a chosen message replayable on demand, which is
 	// the attack this cache exists to stop.
-	if len(c.m) >= maxSeenEntries {
-		return false
+	if len(c.m) < maxSeenEntries {
+		c.m[key] = seenEntry{from: from, until: until}
 	}
-	c.m[id] = exp
-	return false
+	return nil
 }
 
 // ensureLocalPeer registers one of this IA's own provisioned agents as a DIDComm peer
@@ -621,8 +645,7 @@ func (s *CoreServer) handleSendDIDCommMessage(w http.ResponseWriter, r *http.Req
 	// served by the agent it reaches as its sender's own request, so one built
 	// here would be POST /api/sealed/send by another door — and that is
 	// owner-only (controllerOwnerOnly).
-	switch req.Type {
-	case didcomm.TypeSealedRequest, didcomm.TypeSealedResponse, didcomm.TypeBodyEnrolment:
+	if hasItsOwnDoor(req.Type) {
 		jsonError(w, req.Type+" is not sent from here", http.StatusBadRequest)
 		return
 	}
@@ -781,38 +804,28 @@ func (s *CoreServer) handleDIDCommInbound(w http.ResponseWriter, r *http.Request
 	// and recording every copy would let whoever holds it fill the log.
 	// Recorded within each sender's quota (s.refusals.toRecord), apart from the
 	// replay cache.
-	refuse := func(why string, status int) {
-		record, suppressedUntil := s.refusals.toRecord(skid, jwm.ID, time.Now())
+	refuse := func(no *messageRefusal) {
+		why, id := no.code, jwm.ID
+		if !usableMessageID(id) {
+			id = "" // never kept, here either
+		}
+		record, suppressedUntil := s.refusals.toRecord(skid, id, time.Now())
 		switch {
 		case record:
-			s.recordTraffic(skid, jwm.ID, "", "didcomm.message.received", "denied", jwm.Type+" to "+kid+": "+why, nil)
+			s.recordTraffic(skid, id, "", "didcomm.message.received", "denied", jwm.Type+" to "+kid+": "+why, nil)
 		case !suppressedUntil.IsZero():
 			s.recordTraffic(skid, "", "", "didcomm.refusals.suppressed", "denied",
 				fmt.Sprintf("%s has had %d messages refused within %s; its further refusals are not recorded until %s",
 					skid, refusalQuota, refusalWindow, suppressedUntil.UTC().Format(time.RFC3339)), nil)
 		}
-		jsonError(w, why, status)
+		jsonError(w, why, no.status)
 	}
-	// What the sender signed must name the parties it was authenticated as,
-	// or it could be shown later as somebody else's words, or as meant for
-	// somebody else.
-	if err := jwm.NamesParties(skid, kid); err != nil {
-		refuse(err.Error(), http.StatusForbidden)
-		return
+	until, no := whyNotTaken(jwm, takenAtTheInbox, skid, kid)
+	if no == nil {
+		no = s.seen.take(skid, jwm.ID, until)
 	}
-	exp, perr := time.Parse(time.RFC3339, jwm.ExpiresTime)
-	if perr != nil || time.Now().After(exp) {
-		refuse("envelope_expired", http.StatusForbidden)
-		return
-	}
-	// A sender does not get to decide how long we remember it for. See
-	// maxEnvelopeLifetime.
-	if exp.After(time.Now().Add(maxEnvelopeLifetime)) {
-		refuse("envelope_lifetime_too_long", http.StatusForbidden)
-		return
-	}
-	if s.seen.seenBefore(jwm.ID, exp) {
-		refuse("replay_detected", http.StatusConflict)
+	if no != nil {
+		refuse(no)
 		return
 	}
 	// Store the received message.

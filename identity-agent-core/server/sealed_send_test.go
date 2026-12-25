@@ -156,7 +156,7 @@ func TestASealedRequestIsNeverTreatedAsLocal(t *testing.T) {
 	outer.RemoteAddr = "127.0.0.1:41000"
 	outer.Header.Set(LocalOwnerSecretHeader, testOwnerSecret)
 
-	if _, err := s.replaySealed(outer, sealedRequest{
+	if _, err := carryInTest(s, outer, sealedRequest{
 		Method: "GET", Path: "/api/probe",
 		// No forwarding headers, because the sender chooses not to send any.
 	}, "EPEER"); err != nil {
@@ -178,7 +178,7 @@ func TestAPeerCannotAssertWhoSentTheRequest(t *testing.T) {
 	})
 	s.router = mux
 
-	if _, err := s.replaySealed(httptest.NewRequest(http.MethodPost, "/", nil), sealedRequest{
+	if _, err := carryInTest(s, httptest.NewRequest(http.MethodPost, "/", nil), sealedRequest{
 		Method: "GET", Path: "/api/probe",
 		Header: map[string]string{headerSealedFrom: "ESOMEBODY-IMPORTANT"},
 	}, "EREAL-SENDER"); err != nil {

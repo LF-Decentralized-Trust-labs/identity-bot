@@ -71,7 +71,7 @@ func TestOpeningFailuresDoNotSayWhichFailure(t *testing.T) {
 // A request that carries another would let one envelope make the agent recurse.
 func TestASealedRequestCannotCarryAnother(t *testing.T) {
 	s := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: t.TempDir()}
-	_, err := s.replaySealed(
+	_, err := carryInTest(s,
 		httptest.NewRequest(http.MethodPost, "/", nil),
 		sealedRequest{Method: "POST", Path: sealedTransportPath},
 		"EPEER",
@@ -84,7 +84,7 @@ func TestASealedRequestCannotCarryAnother(t *testing.T) {
 func TestARequestWithNoPathIsRefused(t *testing.T) {
 	s := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: t.TempDir()}
 	for _, path := range []string{"", "api/health", "http://elsewhere/x"} {
-		if _, err := s.replaySealed(httptest.NewRequest(http.MethodPost, "/", nil),
+		if _, err := carryInTest(s, httptest.NewRequest(http.MethodPost, "/", nil),
 			sealedRequest{Method: "GET", Path: path}, "EPEER"); err == nil {
 			t.Errorf("path %q was accepted", path)
 		}
@@ -106,7 +106,7 @@ func TestTheCarriedRequestMeetsTheOrdinaryRouter(t *testing.T) {
 	})
 	s.router = mux
 
-	rec, err := s.replaySealed(httptest.NewRequest(http.MethodPost, "/", nil),
+	rec, err := carryInTest(s, httptest.NewRequest(http.MethodPost, "/", nil),
 		sealedRequest{Method: "GET", Path: "/api/probe"}, "EPEER")
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +131,7 @@ func TestCredentialsInsideTheEnvelopeAreDropped(t *testing.T) {
 	})
 	s.router = mux
 
-	if _, err := s.replaySealed(httptest.NewRequest(http.MethodPost, "/", nil), sealedRequest{
+	if _, err := carryInTest(s, httptest.NewRequest(http.MethodPost, "/", nil), sealedRequest{
 		Method: "GET",
 		Path:   "/api/probe",
 		Header: map[string]string{
@@ -168,7 +168,7 @@ func TestTheBodyIsCarriedByteForByte(t *testing.T) {
 	})
 	s.router = mux
 
-	if _, err := s.replaySealed(httptest.NewRequest(http.MethodPost, "/", nil), sealedRequest{
+	if _, err := carryInTest(s, httptest.NewRequest(http.MethodPost, "/", nil), sealedRequest{
 		Method:  "POST",
 		Path:    "/api/probe",
 		BodyB64: base64.StdEncoding.EncodeToString(want),

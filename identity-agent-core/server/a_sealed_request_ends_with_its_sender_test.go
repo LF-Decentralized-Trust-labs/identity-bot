@@ -85,7 +85,7 @@ func TestASealedRequestCarriesNothingDecidedAboutTheOneAroundIt(t *testing.T) {
 	ctx := context.WithValue(outer.Context(), theGateAdmittedTheOwnerKey{}, ownerConsented)
 	ctx = context.WithValue(ctx, resolvedCallerKey{}, permission.CallerContext{})
 	ctx = context.WithValue(ctx, directCtxKey{}, true)
-	if _, err := s.replaySealed(outer.WithContext(ctx), sealedRequest{Method: "GET", Path: "/api/probe"}, "EPEER"); err != nil {
+	if _, err := carryInTest(s, outer.WithContext(ctx), sealedRequest{Method: "GET", Path: "/api/probe"}, "EPEER"); err != nil {
 		t.Fatal(err)
 	}
 	if inner == nil {

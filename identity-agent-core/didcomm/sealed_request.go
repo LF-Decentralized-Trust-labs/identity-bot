@@ -22,7 +22,10 @@ import (
 
 // SealedRequest is an ordinary request, as carried inside an envelope.
 type SealedRequest struct {
-	Method string            `json:"method"`
+	Method string `json:"method"`
+	// Path is as a request line carries it: escaped (url.URL.EscapedPath), never
+	// decoded. The receiver routes, and checks a signature over the target, on
+	// the path written here, and decoded, %2F in one segment is two segments.
 	Path   string            `json:"path"`
 	Query  string            `json:"query,omitempty"`
 	Header map[string]string `json:"header,omitempty"`

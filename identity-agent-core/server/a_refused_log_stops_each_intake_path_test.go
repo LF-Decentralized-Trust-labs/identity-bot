@@ -142,7 +142,7 @@ func TestFirstContactRefusesAnEarlierLogAndPutsNothingInFrontOfTheOwner(t *testi
 
 	body, _ := json.Marshal(map[string]string{"alias": "A Stranger"})
 	jwm := &didcomm.JWM{
-		ID: "msg-first", Type: didcomm.TypeContactRequest,
+		ID: "msg-first", Type: didcomm.TypeContactRequest, ExpiresTime: inAMinute(),
 		From: "did:keri:" + strangerAID, To: []string{"did:keri:" + ourAID}, Body: body,
 	}
 	env, err := didcomm.PackAuthcrypt(strangerKeys, ourDID, jwm)

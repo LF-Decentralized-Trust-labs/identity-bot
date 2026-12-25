@@ -207,6 +207,14 @@ func (s *CoreServer) tryFirstContact(w http.ResponseWriter, r *http.Request,
 		jsonError(w, "a first message may only be a request to connect", http.StatusForbidden)
 		return true
 	}
+	until, no := whyNotTaken(jwm, isAContactRequest, claimedAID, kid)
+	if no == nil {
+		no = s.seen.take(claimedAID, jwm.ID, until)
+	}
+	if no != nil {
+		jsonError(w, no.code, no.status)
+		return true
+	}
 
 	// A development-realm Identity Agent and a production-realm one must not form
 	// a relationship across the two. On this transport the realm rides the
