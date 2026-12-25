@@ -15,6 +15,7 @@ import (
 
 	"github.com/LF-Decentralized-Trust-labs/identity-bot/identity-agent-core/relayproto/boundedread"
 	"github.com/gorilla/websocket"
+	keri "github.com/grapeid/keri-go"
 	"github.com/hashicorp/yamux"
 )
 
@@ -160,7 +161,8 @@ func Accept(w http.ResponseWriter, r *http.Request, cfg *ServiceConfig) (*Sessio
 		return nil, fmt.Errorf("read the admission: %w", err)
 	}
 	refuse := func(err error) (*Session, error) {
-		cfg.logf("relay admission refused aid=%q ip=%q: %v", a.Statement.AID, r.RemoteAddr, err)
+		err = shortError(err)
+		cfg.logf("relay admission refused aid=%q ip=%q: %v", keri.ShortReason(a.Statement.AID), r.RemoteAddr, err)
 		ws.WriteJSON(Admitted{Error: err.Error()})
 		ws.Close()
 		return nil, err
@@ -227,6 +229,24 @@ func Accept(w http.ResponseWriter, r *http.Request, cfg *ServiceConfig) (*Sessio
 	cfg.logf("relay admission accepted aid=%q session=%s key=%s ip=%q", s.AID, s.ID, v.Key, r.RemoteAddr)
 	return s, nil
 }
+
+// shortError is err with its text cut by keri.ShortReason. A refusal can quote
+// what was sent, it is logged, and the other end reads at most MaxControlBytes
+// of it.
+func shortError(err error) error {
+	if text := err.Error(); keri.ShortReason(text) != text {
+		return &refusal{keri.ShortReason(text), err}
+	}
+	return err
+}
+
+type refusal struct {
+	text string
+	err  error
+}
+
+func (e *refusal) Error() string { return e.text }
+func (e *refusal) Unwrap() error { return e.err }
 
 func (c *ServiceConfig) lease() time.Duration {
 	if c.Lease > 0 {
@@ -318,7 +338,7 @@ func (s *Session) renew() error {
 		return fmt.Errorf("read the renewal: %w", err)
 	}
 	if a.Statement.AID != s.AID {
-		return fmt.Errorf("the renewal is for %q, not %q", a.Statement.AID, s.AID)
+		return shortError(fmt.Errorf("the renewal is for %q, not %q", a.Statement.AID, s.AID))
 	}
 	// The session's own log is the newest the relay has seen for this
 	// identifier; the renewal's log must extend it.
@@ -327,6 +347,7 @@ func (s *Session) renew() error {
 		err = s.cfg.OnRenew(v)
 	}
 	if err != nil {
+		err = shortError(err)
 		json.NewEncoder(st).Encode(Admitted{Error: err.Error()})
 		return err
 	}
