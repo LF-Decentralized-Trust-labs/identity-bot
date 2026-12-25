@@ -106,7 +106,7 @@ func (s *Service) AskToCoverDelegatesOf(ctx context.Context, designated []string
 		}
 		out, err := s.sendRecordedRequest(ctx, c, true)
 		if err != nil {
-			declined[key] = err.Error()
+			declined[key] = keri.ShortReason(err.Error())
 			continue
 		}
 		switch {
