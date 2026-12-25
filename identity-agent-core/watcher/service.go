@@ -206,7 +206,7 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 		// check below, and one malformed event is all it would take.
 		return &VerifyKelResult{
 			OK: false, Blocked: true, AID: in.AID, SequenceNum: -1,
-			Reason: "the key log has an unreadable sequence number: " + err.Error(), OverallOutcome: "unreadable",
+			Reason: keri.ShortReason("the key log has an unreadable sequence number: " + err.Error()), OverallOutcome: "unreadable",
 		}, nil
 	}
 	if seq < 0 {

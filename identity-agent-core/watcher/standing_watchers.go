@@ -8,6 +8,8 @@ import (
 	"log"
 	"sync"
 
+	keri "github.com/grapeid/keri-go"
+
 	"identity-agent-core/drivers"
 )
 
@@ -129,7 +131,7 @@ func (s *Service) askOneStanding(ctx context.Context, w StandingWatcher, aid str
 			a.unread = err
 		}
 		s.emit("kel_l2_query_latency", map[string]interface{}{
-			"url": w.URL, "error": err.Error(), "latency_ms": latency.Milliseconds(),
+			"url": w.URL, "error": keri.ShortReason(err.Error()), "latency_ms": latency.Milliseconds(),
 		})
 		return a
 	}
@@ -162,12 +164,12 @@ func (s *Service) judge(ctx context.Context, in VerifyKelInput, a *standingAnswe
 		return
 	}
 	if len(in.Signed) == 0 {
-		a.proof = &proof{Kind: proofUnprovable, Reason: "the presented log came without its signed bytes: " + in.NotSigned}
+		a.proof = &proof{Kind: proofUnprovable, Reason: keri.ShortReason("the presented log came without its signed bytes: " + in.NotSigned)}
 		return
 	}
 	theirs, err := s.L2.FetchLog(ctx, a.w.URL, in.AID)
 	if err != nil {
-		a.proof = &proof{Kind: proofUnprovable, Reason: "the watcher would not show its log: " + err.Error()}
+		a.proof = &proof{Kind: proofUnprovable, Reason: keri.ShortReason("the watcher would not show its log: " + err.Error())}
 		return
 	}
 	p := judgeWatcherLog(in.AID, in.Signed, theirs)

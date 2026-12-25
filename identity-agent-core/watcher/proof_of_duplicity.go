@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 
 	keri "github.com/grapeid/keri-go"
 
@@ -293,24 +292,23 @@ type proof struct {
 	AlsoCode string
 }
 
-// mostOfAReason is how many bytes of a reason are kept: enough to say what is
-// wrong and where. An alert and an event hold it, and its text can quote what
-// the watcher sent.
-const mostOfAReason = 1000
-
-// shortReason is why, cut after mostOfAReason bytes, between two characters.
-func shortReason(why string) string {
-	if len(why) <= mostOfAReason {
-		return why
-	}
-	return strings.ToValidUTF8(why[:mostOfAReason], "") + "…"
+// tooLongToJudge is whether err is only that a log's witness lists hold more
+// names than are checked (keri.FaultTooManyWitnessNames). The identity wrote
+// those lists, so it says nothing about the watcher that shows them.
+func tooLongToJudge(err error) bool {
+	var ve *keri.ValidationError
+	return errors.As(err, &ve) && len(ve.Faults) == 1 && ve.Has(keri.FaultTooManyWitnessNames)
 }
 
-// judgeWatcherLog is the classifier, and keeps its reasons short. presented are
-// the presented log's signed messages, in order.
+const tooLongReason = "its log holds more witness names than are checked, so nothing can be proven either way"
+
+// judgeWatcherLog is the classifier, and keeps its reasons short
+// (keri.ShortReason): an alert and an event hold them, and their text can quote
+// what the watcher sent. presented are the presented log's signed messages, in
+// order.
 func judgeWatcherLog(aid string, presented [][]byte, theirs *WatcherLog) proof {
 	p := classifyWatcherLog(aid, presented, theirs)
-	p.Reason, p.AlsoFaulty = shortReason(p.Reason), shortReason(p.AlsoFaulty)
+	p.Reason, p.AlsoFaulty = keri.ShortReason(p.Reason), keri.ShortReason(p.AlsoFaulty)
 	return p
 }
 
@@ -330,6 +328,8 @@ func classifyWatcherLog(aid string, presented [][]byte, theirs *WatcherLog) proo
 	switch _, err := witness.VerifyInOrder(aid, theirs.Messages); {
 	case errors.Is(err, witness.ErrAnotherIdentity):
 		return proof{Kind: proofWatcherFaulty, Reason: "its log is for another identity", WrongIdentity: true, Code: FaultWrongIdentity}
+	case tooLongToJudge(err):
+		return proof{Kind: proofUnprovable, Reason: tooLongReason}
 	case err != nil:
 		return proof{Kind: proofWatcherFaulty, Reason: "its log does not verify: " + err.Error(), Code: FaultLogDoesNotVerify}
 	}
@@ -406,6 +406,8 @@ func classifyWatcherLog(aid string, presented [][]byte, theirs *WatcherLog) proo
 			return p
 		case errors.As(err, &ve) && ve.Has(keri.FaultSequenceSkip) && rival:
 			return nil // a branch beyond what the presented log holds says nothing about it
+		case tooLongToJudge(err):
+			return &proof{Kind: proofUnprovable, Reason: tooLongReason}
 		default:
 			return &proof{Kind: proofWatcherFaulty, Reason: "an event of its log is refused by the presented log's own rules: " + err.Error(), Code: FaultEventRefused}
 		}

@@ -157,8 +157,9 @@ the kept log cannot settle (a delegated rotation at a taken place).
   is shown to the owner and not flagged, since the two sides may digest different
   renderings of the same events.
 - A watcher whose log is too long to fetch (the read is bounded), that would not
-  show its log, or that served it without signed bytes is unprovable, so it
-  refuses nothing.
+  show its log, that served it without signed bytes, or whose log names more
+  witnesses than are checked (1,048,576 over all its lists, keri-go's bound) is
+  unprovable, so it refuses nothing.
 - A key that was once valid can still make the owner's log look like a fork. A
   holder of a retired key, or of the current one, who gets a validly signed
   event to this agent first leaves the owner's genuine log refused at that place

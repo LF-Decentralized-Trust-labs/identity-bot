@@ -3,6 +3,7 @@ package watcher
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -100,12 +101,13 @@ func (l *oneKeyLog) interaction(seal string) []byte {
 // A reason is kept in an alert, so it is short whatever the watcher sent. The
 // verdict is the same.
 func TestAReasonAWatcherIsFlaggedForIsShort(t *testing.T) {
+	const longest = 1000
 	l := newOneKeyLog(t)
 	raw := string(l.rotation(keri.RotationInput{}))
 	// A sequence number that is none, and is quoted in the refusal. Each
 	// character is of three bytes, so the cut falls inside one.
-	wrong := []byte(strings.Replace(raw, `"s":"1"`, `"s":"`+strings.Repeat("ⅷ", mostOfAReason)+`"`, 1))
-	if _, err := keri.ParseEvent(wrong); err == nil || len(err.Error()) < 2*mostOfAReason {
+	wrong := []byte(strings.Replace(raw, `"s":"1"`, `"s":"`+strings.Repeat("ⅷ", longest)+`"`, 1))
+	if _, err := keri.ParseEvent(wrong); err == nil || len(err.Error()) < longest {
 		t.Fatalf("the refusal is short by itself: %.200v", err)
 	}
 	for where, served := range map[string]*WatcherLog{
@@ -116,17 +118,30 @@ func TestAReasonAWatcherIsFlaggedForIsShort(t *testing.T) {
 		if p.Kind != proofWatcherFaulty || p.Code == "" {
 			t.Errorf("%s: judged %s, code %q", where, p.Kind, p.Code)
 		}
-		if len(p.Reason) == 0 || len(p.Reason) > mostOfAReason+len("…") || !utf8.ValidString(p.Reason) {
+		if len(p.Reason) == 0 || len(p.Reason) > longest+len("…") || !utf8.ValidString(p.Reason) {
 			t.Errorf("%s: a reason of %d bytes", where, len(p.Reason))
 		}
 	}
-	for _, why := range []string{"", "short", strings.Repeat("x", mostOfAReason)} {
-		if shortReason(why) != why {
-			t.Errorf("a reason of %d bytes is cut", len(why))
+}
+
+// A log whose witness lists hold more names than are checked says nothing about
+// who shows it. With any other fault beside it, the log is wrong as well.
+func TestALogTooLongToJudgeIsNoFaultOfTheWatcher(t *testing.T) {
+	many, wrong := keri.Fault{Kind: keri.FaultTooManyWitnessNames}, keri.Fault{Kind: keri.FaultSAIDMismatch}
+	for _, c := range []struct {
+		err  error
+		want bool
+	}{
+		{nil, false},
+		{errors.New("unreadable"), false},
+		{&keri.ValidationError{Faults: []keri.Fault{many}}, true},
+		{fmt.Errorf("event 7: %w", &keri.ValidationError{Faults: []keri.Fault{many}}), true},
+		{&keri.ValidationError{Faults: []keri.Fault{wrong}}, false},
+		{&keri.ValidationError{Faults: []keri.Fault{many, wrong}}, false},
+	} {
+		if got := tooLongToJudge(c.err); got != c.want {
+			t.Errorf("%v: %v, want %v", c.err, got, c.want)
 		}
-	}
-	if got := shortReason("x" + strings.Repeat("ⅷ", mostOfAReason)); got != "x"+strings.Repeat("ⅷ", 333)+"…" {
-		t.Errorf("the cut is not between two characters: %q", got[len(got)-8:])
 	}
 }
 
