@@ -531,12 +531,8 @@ func (a oneWitnessAnswer) servesItsLog(ownerAID string) bool {
 	if a.state.SN < 0 {
 		return true
 	}
-	rebuilt, ok := drivers.RecordsFromVerifiedBytes(a.replica)
-	if !ok || !ServesWhatItStates(a.state, rebuilt) {
-		return false
-	}
-	_, why := signedKeyLog(ownerAID, rebuilt)
-	return why == ""
+	copied, _ := VerifiedCopy(ownerAID, a.replica)
+	return copied != nil && ServesWhatItStates(a.state, copied)
 }
 
 // ServesWhatItStates reports whether log holds the event a witness's signed
@@ -824,14 +820,11 @@ func eventDigestOf(rec map[string]interface{}) string {
 // sanctioned path for a verifier that is neither the identity nor its delegator.
 //
 // It grows with the identity, so it is read under the limit for a key log
-// (boundedread.OOBI), and may take all the time ctx has left. One of which
-// nothing arrives for the time client gives one request is given up, so that it
-// can be asked for again.
+// (boundedread.OOBI) and within what one copy is checked for (ServedCopy), and
+// may take all the time ctx has left. One of which nothing arrives for the time
+// client gives one request is given up, so that it can be asked for again.
 func FetchReplica(ctx context.Context, client *http.Client, base, aid string, presented []map[string]interface{}) (kel, conflicting []map[string]interface{}, err error) {
-	var out struct {
-		KEL         []map[string]interface{} `json:"kel"`
-		Conflicting []map[string]interface{} `json:"conflicting"`
-	}
+	var out ServedCopy
 	if _, bounded := ctx.Deadline(); bounded {
 		client = boundedread.WhileItArrives(client, 0)
 	}

@@ -14,6 +14,7 @@ import (
 	keri "github.com/grapeid/keri-go"
 
 	"identity-agent-core/internal/boundedread"
+	"identity-agent-core/witness"
 )
 
 // A watcher's copy of a key log is read under the limit for a key log: one
@@ -104,5 +105,50 @@ func TestAWatchersLogMayArriveSlowly(t *testing.T) {
 	stops.Store(true)
 	if _, err := c.FetchLog(t.Context(), srv.URL+"/public/kel-digest", "E1"); !errors.Is(err, boundedread.ErrStoppedArriving) {
 		t.Fatalf("a log that stops arriving: %v", err)
+	}
+}
+
+// A watcher's copy is taken within the bound a witness's is: as many signatures
+// and rival events as one copy may have are read, and one more is not.
+func TestAWatchersCopyIsReadWithinTheBoundForOne(t *testing.T) {
+	most := int(boundedread.OOBI / 398) // the most a served copy may have of either
+	digest := "E" + strings.Repeat("A", 43)
+	wrong := strings.Repeat("A", 88) // an indexed signature nobody made
+	// The signatures are spread over eight events: one cannot carry them all.
+	signed := func(n int) map[string]interface{} {
+		var kel []map[string]interface{}
+		for sn, left := 1, n; left > 0; sn++ {
+			raw, err := keri.BuildInteraction(keri.InteractionInput{Prefix: digest, PriorSAID: digest, SN: sn})
+			if err != nil {
+				t.Fatal(err)
+			}
+			here := min(left, most/8+1)
+			left -= here
+			kel = append(kel, map[string]interface{}{"raw_bytes_b64": base64.StdEncoding.EncodeToString(raw),
+				"cesr_signatures": strings.Split(strings.Repeat(wrong+" ", here-1)+wrong, " ")})
+		}
+		return map[string]interface{}{"kel": kel}
+	}
+	tiny := func(n int) map[string]interface{} {
+		return map[string]interface{}{"kel": signed(1)["kel"], "conflicting": make([]struct{}, n)}
+	}
+	for name, served := range map[string]func(int) map[string]interface{}{
+		"many wrong signatures": signed, "many tiny records": tiny,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var body []byte
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(body) }))
+			defer srv.Close()
+			c := &L2Client{HTTPClient: srv.Client()}
+
+			body, _ = json.Marshal(served(most))
+			if got, err := c.FetchLog(t.Context(), srv.URL+"/public/kel-digest", digest); err != nil || len(got.Messages) == 0 {
+				t.Fatalf("a copy at the bound was not read: %v", err)
+			}
+			body, _ = json.Marshal(served(most + 1))
+			if _, err := c.FetchLog(t.Context(), srv.URL+"/public/kel-digest", digest); !errors.Is(err, witness.ErrTooMuchToCheck) {
+				t.Fatalf("a copy with one more: %v", err)
+			}
+		})
 	}
 }

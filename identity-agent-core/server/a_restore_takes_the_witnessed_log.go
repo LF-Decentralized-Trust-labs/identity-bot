@@ -649,14 +649,7 @@ func beyondOf(beyond []map[string]interface{}, held int) *recovery.BeyondBackup 
 
 // verifiedCopy is a witness's served copy as verified records, or nil and why.
 func verifiedCopy(aid string, served []map[string]interface{}) ([]map[string]interface{}, string) {
-	rebuilt, ok := drivers.RecordsFromVerifiedBytes(served)
-	if !ok || len(rebuilt) == 0 {
-		return nil, "its copy carries no signed bytes"
-	}
-	if _, why := witness.VerifySignedLog(aid, rebuilt); why != "" {
-		return nil, why
-	}
-	return rebuilt, ""
+	return witness.VerifiedCopy(aid, served)
 }
 
 // firstDifference is the first place both logs hold different events, or -1.

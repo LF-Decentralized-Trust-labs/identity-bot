@@ -153,7 +153,8 @@ const logTimeout = 20 * time.Second
 // it is judged by judgeWatcherLog, which verifies every signature itself, so
 // the answer need not be signed and a watcher that cannot be reached or hands
 // back something unreadable is simply one that has shown nothing. It is read
-// under the limit for a key log (boundedread.OOBI).
+// under the limit for a key log (boundedread.OOBI) and within what one copy is
+// checked for (witness.ServedCopy).
 func (c *L2Client) FetchLog(ctx context.Context, digestURL, aid string) (*WatcherLog, error) {
 	target, err := logURL(digestURL, aid)
 	if err != nil {
@@ -175,10 +176,7 @@ func (c *L2Client) FetchLog(ctx context.Context, digestURL, aid string) (*Watche
 	if err != nil {
 		return nil, err
 	}
-	var out struct {
-		KEL         []map[string]interface{} `json:"kel"`
-		Conflicting []map[string]interface{} `json:"conflicting"`
-	}
+	var out witness.ServedCopy
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, err
 	}
