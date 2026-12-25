@@ -14,7 +14,10 @@ import (
 // offer. The owner's Identity Agent enforces it when it issues a sign-in
 // challenge, never the app's back end.
 
-// frontEndsMu orders the read and write of one declaration.
+// frontEndsMu is held by whatever changes an asset that is kept, from its read
+// to its write, so no change is written over by one read before it. What holds
+// it calls nothing that takes it: Go's lock is not taken twice by one holder.
+// Outside this package an asset is changed with ChangeAsset.
 var frontEndsMu sync.Mutex
 
 // The two kinds of front end, as the manifest spells them.

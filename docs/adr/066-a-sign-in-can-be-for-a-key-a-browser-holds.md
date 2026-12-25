@@ -4,7 +4,7 @@
 **Date:** 2026-11-05
 **Deciders:** Rob Andersen
 **Amends:** ADR-021 (Sign In with Identity Agent — Login Protocol)
-**Amended by:** ADR-072, 2026-11-09 (the talk-route note), and its Amendment 1, 2026-11-10 (the app's back end signs as the app, not as a controller), and its Amendment 9, 2026-11-17 (how long a sign-in lasts is set per utility app)
+**Amended by:** ADR-072, 2026-11-09 (the talk-route note), and its Amendment 1, 2026-11-10 (the app's back end signs as the app, not as a controller), and its Amendment 9, 2026-11-17 (how long a sign-in lasts is set per utility app), and its Amendment 18, 2026-12-25 (any length its owner chooses, and a shorter one counts at once)
 
 ---
 
@@ -239,12 +239,15 @@ it.
 ### How long a key speaks, and what ends it early
 
 A sign-in lets its key speak for the asset's sign-in lifetime
-(`asset.Asset.SignInLifetime`), fixed when the person approves and kept in the
-record. A utility app's owner sets it (ADR-072 Amendment 9); every other asset,
-and a utility app whose owner has not said, has the default of twelve hours.
-The core never records more than thirty days (`asset.MaxSignInLifetime`),
-whatever the asset's record holds. These things end it sooner. Each is
-checked when the key is used, not only when the person signed in.
+(`asset.Asset.SignInLifetime`), counted from the person's approval. A utility
+app's owner sets it, as any whole number of seconds from 20 (ADR-072 Amendments 9
+and 18); every other asset, and a utility app whose owner has not said, has the
+default of twelve hours. The end and the time of the approval are kept in the
+record. A shorter time set later counts at once, for a sign-in already made too;
+a longer one counts from the next sign-in, and a sign-in that has ended does not
+come back. That time is the only one that ends a sign-in by itself, used or not.
+These things end it sooner. Each is checked when the key is used, not only when
+the person signed in.
 
 - **The owner removes the person or switches the front end off.** Removing a
   member of the asset ends every key of theirs there, and switching off a

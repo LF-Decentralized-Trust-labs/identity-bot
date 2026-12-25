@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math/big"
 	"net/http"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
 	"identity-agent-core/secureenclave"
+	"identity-agent-core/store"
 	"identity-agent-core/trail"
 )
 
@@ -36,9 +38,10 @@ import (
 // app says can add to it.
 
 // How long a sign-in lets its key speak is the asset's: its owner sets it for a
-// utility app, and every other asset has the default (asset.Asset.SignInLifetime,
-// within asset.MaxSignInLifetime). The time is fixed when the person approves
-// and kept in the record; changing the setting later does not move it.
+// utility app, and every other asset has the default (asset.Asset.SignInLifetime).
+// The end is kept in the record when the person approves. A shorter setting
+// brings it down at once; a longer one never moves it
+// (a_shorter_sign_in_time_counts_at_once.go).
 
 type browserKeyRecord struct {
 	Asset      string `json:"asset"`
@@ -49,6 +52,9 @@ type browserKeyRecord struct {
 	// its sign-in is an app-key grant that lasts until revoked, not a working
 	// day's session (ADR-072 section 4).
 	Until time.Time `json:"until"`
+	// Approved is when the person approved, which a shorter time is counted from.
+	// Zero in a record from before it was kept (browserKeys.hold).
+	Approved time.Time `json:"approved,omitzero"`
 	// FrontEnd is the kind of front end the key belongs to: "browser" (or empty,
 	// as before) or "installed_app".
 	FrontEnd string `json:"front_end,omitempty"`
@@ -67,25 +73,33 @@ type browserKeyRecord struct {
 }
 
 // browserKeys is the record, kept in a file of its own beside the others so a
-// restart does not make everyone sign in again.
+// restart does not make everyone sign in again. A backup leaves the file out and
+// a restore never writes it (backup.NotRestored): a sign-in that has ended would
+// come back with it.
 type browserKeys struct {
 	dataDir string
 	// ended is told which installed-app grants an End just removed, after the
 	// record is saved. It must not wait on anything: the owner's or the person's
 	// own action is not held up by an app's back end.
 	ended func([]browserKeyRecord)
+	// lasts is how long the asset gives a sign-in now, and whether that could be
+	// read. Nil holds no record to anything but its own end.
+	lasts func(asset string) (time.Duration, bool)
 }
 
 // One lock for the process, for the reason grantsLock is.
 var browserKeysLock sync.Mutex
 
 func (s *CoreServer) browserKeys() *browserKeys {
-	return &browserKeys{dataDir: s.DataDir, ended: s.tellBackEndsGrantsEnded}
+	return &browserKeys{dataDir: s.DataDir, ended: s.tellBackEndsGrantsEnded, lasts: s.signInLastsNow}
 }
 
-func (b *browserKeys) path() string { return filepath.Join(b.dataDir, "browser_key_sign_ins.json") }
+func (b *browserKeys) path() string { return filepath.Join(b.dataDir, store.BrowserKeySignInsFile) }
 
-func (b *browserKeys) load() (map[string]browserKeyRecord, error) {
+// load reads the record, with each key held to how long its asset lets a sign-in
+// last at now, the same moment the caller then judges them by. The caller holds
+// browserKeysLock.
+func (b *browserKeys) load(now time.Time) (map[string]browserKeyRecord, error) {
 	out := map[string]browserKeyRecord{}
 	raw, err := os.ReadFile(b.path())
 	if os.IsNotExist(err) {
@@ -96,6 +110,13 @@ func (b *browserKeys) load() (map[string]browserKeyRecord, error) {
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, fmt.Errorf("the record of which browser keys speak for whom is not readable: %w", err)
+	}
+	if b.hold(out, now) {
+		// Kept, so that the time of approval is reckoned once and not again at a
+		// later use or under another setting. A change of the setting is refused while it cannot be.
+		if err := b.save(out); err != nil {
+			log.Printf("[identity-agent-core] when sign-ins were approved could not be kept: %v", err)
+		}
 	}
 	return out, nil
 }
@@ -167,7 +188,7 @@ func (b *browserKeys) recordWith(asset, person, thumbprint, frontEnd string, unt
 	}
 	browserKeysLock.Lock()
 	defer browserKeysLock.Unlock()
-	all, err := b.load()
+	all, err := b.load(now)
 	if err != nil {
 		return err
 	}
@@ -184,7 +205,7 @@ func (b *browserKeys) recordWith(asset, person, thumbprint, frontEnd string, unt
 			delete(all, k)
 		}
 	}
-	all[browserKeyEntry(asset, thumbprint)] = browserKeyRecord{Asset: asset, Person: person, Thumbprint: thumbprint, Until: until, FrontEnd: frontEnd, Proof: proof, Presented: presented, Push: push}
+	all[browserKeyEntry(asset, thumbprint)] = browserKeyRecord{Asset: asset, Person: person, Thumbprint: thumbprint, Until: until, Approved: now, FrontEnd: frontEnd, Proof: proof, Presented: presented, Push: push}
 	return b.save(all)
 }
 
@@ -203,7 +224,7 @@ func (b *browserKeys) save(all map[string]browserKeyRecord) error {
 func (b *browserKeys) Get(asset, thumbprint string, now time.Time) (browserKeyRecord, bool) {
 	browserKeysLock.Lock()
 	defer browserKeysLock.Unlock()
-	all, err := b.load()
+	all, err := b.load(now)
 	if err != nil {
 		return browserKeyRecord{}, false
 	}
@@ -229,7 +250,7 @@ func (b *browserKeys) Whose(asset, thumbprint string, now time.Time) (string, bo
 func (b *browserKeys) Find(person, thumbprint string, now time.Time) (browserKeyRecord, bool) {
 	browserKeysLock.Lock()
 	defer browserKeysLock.Unlock()
-	all, err := b.load()
+	all, err := b.load(now)
 	if err != nil {
 		return browserKeyRecord{}, false
 	}
@@ -252,7 +273,7 @@ func (b *browserKeys) Find(person, thumbprint string, now time.Time) (browserKey
 func (b *browserKeys) Of(asset, person string, now time.Time) []browserKeyRecord {
 	browserKeysLock.Lock()
 	defer browserKeysLock.Unlock()
-	all, err := b.load()
+	all, err := b.load(now)
 	if err != nil {
 		return nil
 	}
@@ -276,7 +297,7 @@ func (b *browserKeys) End(asset, thumbprint, person string) (int, error) {
 	}
 	browserKeysLock.Lock()
 	defer browserKeysLock.Unlock()
-	all, err := b.load()
+	all, err := b.load(time.Now())
 	if err != nil {
 		return 0, err
 	}

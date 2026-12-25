@@ -129,10 +129,15 @@ type Asset struct {
 	// FrontEndsOff are the offered front ends the owner has switched off. Always
 	// a subset of DeviceFrontEnds.
 	FrontEndsOff []string `json:"front_ends_off,omitempty"`
-	// SignInLifetimeHours is how long a person's sign-in to this utility app lets
-	// their browser's key speak for them, as its owner set it; 0 is the default.
-	// Read it through SignInLifetime, which applies the default and the ceiling.
-	SignInLifetimeHours int `json:"sign_in_lifetime_hours,omitempty"`
+	// SignInLifetimeSeconds is how long a person's sign-in to this utility app
+	// lets their browser's key speak for them, as its owner set it; 0 is the
+	// default. Read it through SignInLifetime. SignInLifetimeHours is what a
+	// version that knows only whole hours reads of the same time, and what such a
+	// version wrote.
+	SignInLifetimeSeconds int64 `json:"sign_in_lifetime_seconds,omitempty"`
+	SignInLifetimeHours   int   `json:"sign_in_lifetime_hours,omitempty"`
+	// SignInClosedBefore is only ever set on disk (asAnOlderVersionReads).
+	SignInClosedBefore *signInClosedBefore `json:"sign_in_closed_before,omitempty"`
 	// RequireHardwareKey is the owner's word that an installed front end of this
 	// utility app signs in only with a key its device's secure hardware proves
 	// (ADR-072 Amendment 17). False, the default, also accepts a key held in

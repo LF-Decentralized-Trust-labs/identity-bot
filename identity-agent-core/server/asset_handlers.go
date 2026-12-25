@@ -117,6 +117,7 @@ func (s *CoreServer) mountAssetRoutes(r chi.Router) {
 		r.Put("/{id}/front-ends/offered", s.assetHandler.HandleSetOfferedFrontEnds)
 		r.Put("/{id}/relay-id", s.assetHandler.HandleSetRelayID)
 		r.Put("/{id}/back-end", s.assetHandler.HandleSetBackEnd)
+		r.Get("/{id}/sign-in-lifetime", s.handleReadSignInLifetime)
 		r.Put("/{id}/sign-in-lifetime", s.assetHandler.HandleSetSignInLifetime)
 		r.Put("/{id}/require-hardware-key", s.assetHandler.HandleSetRequireHardwareKey)
 		r.Get("/{id}/app-key-grants", s.handleListAppKeyGrants)
@@ -203,6 +204,8 @@ func (s *CoreServer) wireAssetHandlerHooks(h *asset.Handler) {
 			log.Printf("[identity-agent-core] the software keys of %s could not be ended when the owner required a hardware key: %v", assetID, err)
 		}
 	}
+	h.RecordSignInLifetime = s.recordSignInLifetime
+	h.HoldSignIns = s.holdSignIns
 	h.OnMemberRemoved = func(assetID, aid string) {
 		if _, err := s.browserKeys().End(assetID, "", aid); err != nil {
 			log.Printf("[identity-agent-core] the keys of a removed member of %s could not be ended: %v", assetID, err)

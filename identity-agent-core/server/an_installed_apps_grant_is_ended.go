@@ -60,7 +60,7 @@ func (b *browserKeys) EndSoftwareAppKeys(asset string) (int, error) {
 func (b *browserKeys) endWhere(asset string, ends func(browserKeyRecord) bool) (int, error) {
 	browserKeysLock.Lock()
 	defer browserKeysLock.Unlock()
-	all, err := b.load()
+	all, err := b.load(time.Now())
 	if err != nil {
 		return 0, err
 	}
@@ -87,7 +87,7 @@ func (b *browserKeys) endWhere(asset string, ends func(browserKeyRecord) bool) (
 func (b *browserKeys) AppKeyGrants(asset string, now time.Time) []browserKeyRecord {
 	browserKeysLock.Lock()
 	defer browserKeysLock.Unlock()
-	all, err := b.load()
+	all, err := b.load(now)
 	if err != nil {
 		return nil
 	}

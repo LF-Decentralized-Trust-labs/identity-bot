@@ -25,7 +25,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -167,8 +166,9 @@ func (s *CoreServer) adoptDelegation(row waitingRow, signature string) error {
 		}); err != nil {
 			return err
 		}
-		a.ApprovalPending, a.UpdatedAt = false, time.Now().UTC()
-		if err := s.assetHandler.Store.UpsertAsset(a); err != nil {
+		// The asset as it is now, not as read above: its settings may have been
+		// changed since. One removed meanwhile is left approved.
+		if err := s.assetHandler.ChangeAsset(a.ID, func(now *asset.Asset) { now.ApprovalPending = false }); err != nil && !errors.Is(err, asset.ErrNotFound) {
 			return fmt.Errorf("the approval is appended, and %q could not be let act: %w", a.DisplayName, err)
 		}
 	}
@@ -228,9 +228,13 @@ func (s *CoreServer) delegationRefused(requestID string) {
 			_ = s.DataStore.DeletePendingIssuance(row.ID)
 		}
 	}
-	if err := s.assetHandler.Store.DeleteAsset(a.ID); err != nil {
+	removed, err := s.assetHandler.RemoveAwaitingApproval(a.ID)
+	if err != nil {
 		log.Printf("[grants] %q was refused its approval and could not be removed: %v", a.DisplayName, err)
 		return
+	}
+	if !removed {
+		return // approved, or removed, meanwhile
 	}
 	log.Printf("[grants] %q was refused its approval by the device that holds the key, and is removed", a.DisplayName)
 }

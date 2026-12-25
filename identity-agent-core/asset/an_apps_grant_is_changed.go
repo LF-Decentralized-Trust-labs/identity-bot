@@ -34,6 +34,8 @@ func (h *Handler) AppAsChanged(assetID string, capabilities []string, constraint
 // SetAppGrant records what an app's grant gives, once the grant that says so
 // stands.
 func (h *Handler) SetAppGrant(assetID string, capabilities []string, constraints map[string]interface{}) (*Asset, error) {
+	frontEndsMu.Lock()
+	defer frontEndsMu.Unlock()
 	a, err := h.AppAsChanged(assetID, capabilities, &constraints)
 	if err != nil {
 		return nil, err

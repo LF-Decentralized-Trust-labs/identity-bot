@@ -7,6 +7,7 @@
 **Amended:** 2026-12-07 — asking a machine to replace an organisation's lost one is on the owner-only list (see Amendment 4)
 **Amended:** 2026-12-22 — listing what waits for the owner is on the owner-only list (see Amendment 6)
 **Amended:** 2026-12-24 — storing a credential's record directly is on the owner-only list (see Amendment 7)
+**Amended:** 2026-12-25 — a controller may set how long a sign-in to a utility app lasts, and each change is recorded with who made it (see Amendment 11)
 **Amends:** ADR-044 (An authorized controller does the application's work; the owner key does the root of trust)
 **Relates to:** ADR-043 (A developer mode rooted in a separate trust anchor), ADR-045 (Every asset gets an identity and a grant from one schema template)
 
@@ -309,3 +310,58 @@ checks read the record. The owner still stores one from their own device.
 
 Every other entry of the list. A controller still issues and revokes credentials through the routes
 that do so, and those keep the record themselves.
+
+## Amendment 11 (2026-12-25): a controller may set how long a sign-in to a utility app lasts
+
+**Status:** Accepted. **Amends:** the owner-only list, which loses one entry.
+**Relates to:** ADR-072 Amendment 9 (how long a sign-in lasts is set per utility app), ADR-066 (what
+ends a sign-in early).
+
+### What changes
+
+`PUT /api/assets/{id}/sign-in-lifetime` leaves the list. How long a sign-in lasts is a setting of
+daily operation: whoever runs a utility app changes it from the computer they work at, through the
+one check, as they change any other action not on the list.
+
+**One rule for a person and an organization.** The list is one list, so this holds on a person's own
+paired computer as it does on an organization's.
+
+**Each change is recorded, or it is not made.** Before the time is saved, a row is written to the
+Identity Agent's signed activity log: the controller's identifier, or the owner's, the utility app,
+the time before and after in words ("45 seconds", "12 hours", "1 year"), and when
+(`asset.sign_in_lifetime.set`, status `started`). A second row
+says whether it was then saved. Of several owners the row names the one who signed the request. A
+change made at the computer itself, or in a sealed message, carries no such name: the row then names
+the only owner, or else the identity. Where the first cannot be written or signed, the request is refused
+(503) and the time stays. Where the time itself cannot be saved, it stays too, and the next try is
+recorded like any other. The core changes an asset as it is at that moment, under one lock
+(`asset.Handler.ChangeAsset`, which an add-on uses too), so no other setting saved at the same time
+puts an earlier time back. The owner and a controller read the log (`GET /api/activity/invocations`),
+and `GET /api/assets/{id}/sign-in-lifetime` gives the latest change beside the time.
+
+**A front end knows before it offers the change.** The same read says `controller_may_set`. An
+Identity Agent from before this amendment has no such read, and keeps the setting to the owner, so a
+front end on a controller offers the change only where the read answers with `true`.
+
+### Why the risk is small
+
+- A longer time signs nobody in. Each sign-in still needs that person's own approval on their own
+  Identity Agent, and a longer time counts only from the next one, so it gives nothing to a sign-in
+  already made.
+- A shorter time counts at once, for everybody signed in. The most a controller does with it is to
+  make people sign in again, and the owner sets the time back.
+- Removing a person ends their sign-ins at once, and every use asks again whether the utility app
+  still stands behind them (ADR-066), whatever time was given.
+- What ends a sign-in at once does so whatever time was given: the person removed, the front end
+  switched off, the credential withdrawn, the person signing out. The owner and a controller choose
+  among the same times (ADR-072 Amendment 18).
+- The record names the controller and keeps the name the owner gave it, so the owner sees which one
+  changed it, also after removing it. Removing it does not put the time back: the owner sets that
+  again.
+
+### What stays
+
+Every other entry of the list, the rest of a utility app's sign-in settings among them. A stranger, a
+website, a utility app and an AI agent neither read nor change the time, directly or through a relay.
+The time given when a utility app is made is part of making it, which a controller could already do,
+and is not recorded as a change.

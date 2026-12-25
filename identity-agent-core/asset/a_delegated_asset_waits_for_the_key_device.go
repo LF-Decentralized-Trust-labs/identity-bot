@@ -80,7 +80,7 @@ func (h *Handler) storeAwaitingApproval(a Asset, p *drivers.PreparedDelegation) 
 		return err
 	}
 	if err := h.AskApproval(a, p); err != nil {
-		_ = h.Store.DeleteAsset(a.ID)
+		_, _ = h.RemoveAwaitingApproval(a.ID)
 		return fmt.Errorf("the approval could not be asked of the device that holds the key: %w", err)
 	}
 	return nil

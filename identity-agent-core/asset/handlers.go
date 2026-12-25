@@ -48,6 +48,19 @@ type Handler struct {
 	// software is ended and not merely refused (ADR-072 Amendment 17). Nil is told
 	// nothing.
 	OnHardwareKeyRequired func(assetID string)
+	// RecordSignInLifetime writes down, before it is saved, that the request r
+	// changes how long a sign-in at the utility app a lasts, and returns what
+	// is told whether it then was. An error means it could not be written, and
+	// the change is not made. Injected by the server; nil records nothing, so
+	// nothing is changed.
+	RecordSignInLifetime func(r *http.Request, a Asset, from, to time.Duration) (saved func(bool), err error)
+
+	// HoldSignIns brings the sign-ins already made at the asset down to how long
+	// it gives one now, for good: none ends later than its approval plus that.
+	// It is asked before a time is changed, so that what has ended under the
+	// time so far stays ended under a longer one, and after, so that a shorter
+	// one is kept with each. Injected by the server; nil holds none.
+	HoldSignIns func(assetID string) error
 
 	// VaultHas reports whether the credential vault holds an entry of a name,
 	// so a brain's reference to one is shown and a key in its place is not.
@@ -365,6 +378,8 @@ func (h *Handler) HandleUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 		h.writeJSON(w, map[string]string{"error": g}, http.StatusBadRequest)
 		return
 	}
+	frontEndsMu.Lock()
+	defer frontEndsMu.Unlock()
 	a, ok, err := h.Store.GetAsset(id)
 	if err != nil {
 		h.writeJSON(w, map[string]string{"error": err.Error()}, http.StatusInternalServerError)
@@ -376,7 +391,10 @@ func (h *Handler) HandleUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	a.Policy = pol
 	a.UpdatedAt = time.Now().UTC()
-	h.Store.UpsertAsset(a)
+	if err := h.Store.UpsertAsset(a); err != nil {
+		h.writeJSON(w, map[string]string{"error": "the setting could not be saved"}, http.StatusInternalServerError)
+		return
+	}
 	h.writeJSON(w, a.ForDisplay(h.VaultHas), http.StatusOK)
 }
 
