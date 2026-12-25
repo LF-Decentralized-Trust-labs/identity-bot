@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -290,7 +291,7 @@ const codeOwnerKeyNotCommitted = "owner_key_not_committed"
 
 // codeOwnerDidNotSign refuses a restore whose recovery rotation the owner's
 // device did not sign in the time a restore waits.
-const codeOwnerDidNotSign = "owner_did_not_sign"
+const codeOwnerDidNotSign = recovery.TheOwnerDidNotSign
 
 // theApprovalOfTheRestore is the approval kept with the restore exchange
 // whose session is sessionID: what the owner identity signed, read back from
@@ -606,8 +607,21 @@ func (s *CoreServer) handleRestoreRotationSignature(w http.ResponseWriter, r *ht
 		writeJSON(w, map[string]any{"ceremony": c})
 		return
 	}
-	status, err := s.recordTheOwnersSignature(held, body.Signature)
-	if err != nil {
+	status := ""
+	err := s.recoveryService().RecordTheOwnersSignature(recovery.SessionIDFor(id), func(held recovery.AwaitingOwners) error {
+		var err error
+		status, err = s.recordTheOwnersSignature(&held, body.Signature)
+		return err
+	})
+	var puttingBack *recovery.ErrPuttingBack
+	switch {
+	case errors.Is(err, recovery.ErrNoSuchSession), errors.Is(err, recovery.ErrNoRotationWaits):
+		writeError(w, http.StatusNotFound, "No rotation waits", recovery.ErrNoRotationWaits.Error())
+		return
+	case errors.As(err, &puttingBack), errors.Is(err, recovery.ErrActivationInProgress):
+		writeError(w, http.StatusConflict, "Not signed now", err.Error())
+		return
+	case err != nil:
 		writeRestoreRefusal(w, http.StatusUnprocessableEntity, refusedAs("signature_invalid", "%v", err))
 		return
 	}

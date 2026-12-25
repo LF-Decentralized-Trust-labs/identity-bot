@@ -37,6 +37,14 @@ var ErrMachineHoldsAnIdentity = errors.New("this machine already holds an identi
 // through the recovery routes is put back with.
 const AbandonedByAnOwner = "abandoned"
 
+// TheOwnerDidNotSign is the code of a restore ended because the owner's device
+// did not sign its recovery rotation in the time a restore waits.
+const TheOwnerDidNotSign = "owner_did_not_sign"
+
+// ErrTheOwnerSigned refuses to end a restore as TheOwnerDidNotSign: its recovery
+// rotation is made, so it is carried on (Resume).
+var ErrTheOwnerSigned = errors.New("the owner has signed the recovery rotation of this restore, so it is carried on")
+
 // ErrPuttingBack refuses to carry on a restore whose put-back has begun.
 type ErrPuttingBack struct{ Code string }
 
@@ -161,6 +169,49 @@ func (s *Service) Resume(id string) (*Session, error) {
 	return s.finishActivation(id, rec)
 }
 
+// theOwnersSignatureWaits is how long an owner's signature waits for a step of
+// its restore that runs now, such as asking the witnesses again.
+const theOwnersSignatureWaits = 20 * time.Second
+
+// ErrNoRotationWaits is an owner's signature for a restore that holds no
+// recovery rotation for one.
+var ErrNoRotationWaits = errors.New("this restore holds no recovery rotation for an owner to sign")
+
+// RecordTheOwnersSignature has record commit the recovery rotation the restore
+// id holds for its owner's signature. It is one step with everything else that
+// moves the restore: while record runs the restore is neither carried on nor
+// put back, and a restore that is being put back takes no signature
+// (ErrPuttingBack). It waits for a step that runs now, and answers
+// ErrActivationInProgress where that does not end in time.
+func (s *Service) RecordTheOwnersSignature(id string, record func(held AwaitingOwners) error) error {
+	for until := time.Now().Add(theOwnersSignatureWaits); ; time.Sleep(20 * time.Millisecond) {
+		s.mu.Lock()
+		rec, ok := s.sessions[id]
+		switch {
+		case !ok:
+			s.mu.Unlock()
+			return ErrNoSuchSession
+		case rec.Session.PuttingBack != "":
+			code := rec.Session.PuttingBack
+			s.mu.Unlock()
+			return &ErrPuttingBack{Code: code}
+		case s.activating[id]:
+			s.mu.Unlock()
+			if time.Now().After(until) {
+				return ErrActivationInProgress
+			}
+			continue
+		case rec.Session.AwaitingOwners == nil || rec.Session.RotationDone:
+			s.mu.Unlock()
+			return ErrNoRotationWaits
+		}
+		defer s.claimLocked(id)()
+		held := *rec.Session.AwaitingOwners
+		s.mu.Unlock()
+		return record(held)
+	}
+}
+
 // Stage is how far the session id has got, and whether this machine holds it.
 func (s *Service) Stage(id string) (string, bool) {
 	s.mu.Lock()
@@ -224,11 +275,16 @@ func (s *Service) EndApproved(id, code string) error {
 	// put-back here would leave the organisation with no machine and an archive
 	// that no longer restores. The restore goes on and goes live, as the
 	// owners' ceremony's own abandon answers once its rotation is made. A
-	// restore the exchange ends, refused, still puts back, and keeps the salt.
-	if code == AbandonedByAnOwner && sess.PuttingBack == "" {
+	// restore the exchange ends, refused, still puts back, and keeps the salt;
+	// one ended because its owner did not sign is asked here again, under the
+	// session's own lock, since the signature may have come meanwhile.
+	if (code == AbandonedByAnOwner || code == TheOwnerDidNotSign) && sess.PuttingBack == "" {
 		made, err := s.theRecoveryRotationIsMade(sess)
 		if err != nil {
 			return err
+		}
+		if made && code == TheOwnerDidNotSign {
+			return ErrTheOwnerSigned
 		}
 		if made {
 			return &ErrCannotAbandon{Why: "the recovery rotation of this restore is already made, " +

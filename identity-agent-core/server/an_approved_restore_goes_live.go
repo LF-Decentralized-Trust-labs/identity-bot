@@ -366,6 +366,15 @@ func (s *CoreServer) endTheRestore(id string, run *restoreRun, refusal *restoreR
 			time.Sleep(100 * time.Millisecond)
 			err = s.recoveryService().EndApproved(sessionID, code)
 		}
+		if errors.Is(err, recovery.ErrTheOwnerSigned) {
+			log.Printf("[restore] the owner signed as the wait ended, so the restore is carried on")
+			s.inRestoreWork(func() {
+				defer s.endARestoreThatPanicked(id)
+				_, err := s.recoveryService().Resume(sessionID)
+				s.carryOnTheRestore(id, run, err)
+			})
+			return
+		}
 		if err != nil {
 			log.Printf("[restore] what the refused restore wrote could not be put back yet: %v", err)
 			if ex, err := s.DataStore.FoundingExchange(id); err == nil {
