@@ -2,6 +2,7 @@ package drivers
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	keri "github.com/grapeid/keri-go"
@@ -76,6 +77,37 @@ func TestAnEventIsReadAtItsOwnPlaceInTheLog(t *testing.T) {
 	row, _ = WitnessingOf(ValidateKELInput{AID: "EA", RawEvents: [][]byte{icp, rot}}, "E1")
 	if !row.Known || len(row.Designated) != 1 || row.Designated[0] != "BW2" {
 		t.Fatalf("event 1 read as %+v", row)
+	}
+}
+
+// The events that share a witness list share one slice of it, over a rotation
+// that names no witness too, and an event that changes it has its own.
+func TestTheRowsOfOneListShareIt(t *testing.T) {
+	log := [][]byte{
+		icpNaming("EA", "1", "BW1", "BW2"),
+		[]byte(`{"v":"KERI10JSON000000_","t":"ixn","d":"E1","i":"EA","s":"1","p":"E0"}`),
+		rotAt("EA", 2, "E1", "E2", nil, nil, "2"),
+		rotAt("EA", 3, "E2", "E3", []string{"BW1"}, nil, "1"),
+	}
+	rows, _ := witnessingReport(ValidateKELInput{AID: "EA", RawEvents: log})
+	if len(rows) != 4 {
+		t.Fatalf("%d rows", len(rows))
+	}
+	for i, want := range []string{"BW1,BW2", "BW1,BW2", "BW1,BW2", "BW2"} {
+		if got := strings.Join(rows[i].Designated, ","); got != want {
+			t.Errorf("event %d names %s, want %s", i, got, want)
+		}
+	}
+	if rows[2].Threshold != 2 {
+		t.Errorf("the rotation's threshold is %d, want 2", rows[2].Threshold)
+	}
+	if &rows[1].Designated[0] != &rows[0].Designated[0] || &rows[2].Designated[0] != &rows[0].Designated[0] {
+		t.Error("an event that leaves the list as it was has a copy of it")
+	}
+	// Appending to one row's list leaves the others.
+	x, y := append(rows[0].Designated, "x"), append(rows[1].Designated, "y")
+	if x[2] != "x" || y[2] != "y" {
+		t.Errorf("the appended names are %q and %q", x[2], y[2])
 	}
 }
 
