@@ -1519,6 +1519,11 @@ func (s *Service) checkBeforeWriting(payload *RestoredPayload) (*checkedPayload,
 	// The same check start applies to the data directory.
 	var earlier []string
 	for _, f := range files {
+		// The names the files here have, which FilesToRestore does not see.
+		if why := backup.NotRestoredHere(s.DataDir, f.Rel); why != "" {
+			log.Printf("[recovery] not restoring %s from the archive: %s", f.Rel, why)
+			continue
+		}
 		if what := store.EarlierSchemeFile(filepath.ToSlash(f.Rel), f.Raw); what != "" {
 			earlier = append(earlier, what)
 		}
