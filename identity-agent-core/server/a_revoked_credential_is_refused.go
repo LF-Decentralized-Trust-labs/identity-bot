@@ -46,12 +46,13 @@ func (s *CoreServer) localRevocationState(cred *keri.Credential) revocationState
 		return revocationState{status: revocationNoRegistryState}
 	}
 	said, registry := cred.SAID, cred.Registry
-	if said == "" || registry == "" {
+	if said == "" {
 		return revocationState{status: revocationNoRegistryState}
 	}
 	// This agent's own record of a revocation, or of a grant it is withdrawing
 	// (never in force), wins over any log, whether or not the log can be read,
-	// shows the credential as issued, or this agent holds the registry at all.
+	// shows the credential as issued, this agent holds the registry at all, or
+	// the credential names one.
 	// It is read before anything else, so no early return below can skip it.
 	// This is the one place that is decided. A record that cannot be read is
 	// not an absent record: no log decides then (fail closed).
@@ -60,6 +61,10 @@ func (s *CoreServer) localRevocationState(cred *keri.Credential) revocationState
 		return revocationState{status: revocationNotCheckedPrefix + "this agent's record of the credential could not be read: " + err.Error()}
 	}
 	own := rec != nil && (rec.Status == "revoked" || rec.Status == credentialStatusWithdrawing)
+	// Without a registry only the issuer's own record says so.
+	if registry == "" && (!own || rec.IssuerAID != cred.Issuer) {
+		return revocationState{status: revocationNoRegistryState}
+	}
 
 	reg, err := s.DataStore.GetRegistry(registry)
 	if err != nil && !own {

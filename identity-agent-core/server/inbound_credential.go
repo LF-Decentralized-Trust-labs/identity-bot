@@ -61,6 +61,14 @@ func (credentialIssuance) Perform(s *CoreServer, in InboundMessage) error {
 		return fmt.Errorf("%s is not a contact, so nothing they issue is accepted", in.FromAID)
 	}
 
+	// What is held already stays as it is, whoever sends it again: whether it
+	// stands is not the sender's to say.
+	if held, err := s.DataStore.GetCredential(body.SAID); err != nil {
+		return fmt.Errorf("whether the credential is held already could not be read: %w", err)
+	} else if held != nil {
+		return nil
+	}
+
 	holderAID := ""
 	if identity, err := s.DataStore.GetIdentity(); err == nil && identity != nil {
 		holderAID = identity.AID
