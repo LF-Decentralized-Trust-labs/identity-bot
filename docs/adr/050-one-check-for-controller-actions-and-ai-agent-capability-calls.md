@@ -6,6 +6,7 @@
 **Amended:** 2026-11-30 — the owner-only list's recovery entry also covers abandoning a restore and setting whether a restore waits before it may be finished (see Amendment 2)
 **Amended:** 2026-12-07 — asking a machine to replace an organisation's lost one is on the owner-only list (see Amendment 4)
 **Amended:** 2026-12-22 — listing what waits for the owner is on the owner-only list (see Amendment 6)
+**Amended:** 2026-12-24 — storing a credential's record directly is on the owner-only list (see Amendment 7)
 **Amends:** ADR-044 (An authorized controller does the application's work; the owner key does the root of trust)
 **Relates to:** ADR-043 (A developer mode rooted in a separate trust anchor), ADR-045 (Every asset gets an identity and a grant from one schema template)
 
@@ -293,3 +294,18 @@ second asks every organisation the device owns, as its owner.
 
 Every other entry of the list. A controller still reads and withdraws the requests it asked for, one
 by one, as Amendment 5 says.
+
+## Amendment 7 (2026-12-24): storing a credential's record directly is the owner's
+
+**Status:** Accepted. **Amends:** the owner-only list, which gains one entry.
+
+### What changes
+
+The list gains `POST /api/store/credential`, "writing a credential's record decides what this identity
+has issued and what still stands". It stands beside `POST /api/store/event` for the same reason: other
+checks read the record. The owner still stores one from their own device.
+
+### What stays
+
+Every other entry of the list. A controller still issues and revokes credentials through the routes
+that do so, and those keep the record themselves.

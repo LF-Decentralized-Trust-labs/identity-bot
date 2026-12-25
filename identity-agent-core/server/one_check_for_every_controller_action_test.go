@@ -136,6 +136,7 @@ func TestTheOwnerOnlyListIsTheOneTheADRRecords(t *testing.T) {
 		// the owner identity the organisation's log names.
 		"POST /api/organisations/{aid}/replace-machine",
 		"POST /api/store/event",
+		"POST /api/store/credential",
 		"POST /api/contacts",
 		"PUT /api/contacts/{aid}",
 		"POST /api/contacts/resolve",
