@@ -141,10 +141,11 @@ func (s *CoreServer) signAndSendEndpointRecord(ctx context.Context, aid, origin 
 // stop and look elsewhere.
 func (s *CoreServer) onRelayEndpointChanged(aid string) func(url string, active bool) {
 	return func(url string, active bool) {
-		if s.aRestoreIsGoingLive() {
+		if s.itIsNotTheIdentityYet() {
 			// Not as an identity a restore is still bringing back: the address
-			// it publishes is its own, once it goes live.
-			log.Printf("[endpoint] not publishing an address for %s while a restore goes live", aid)
+			// it publishes is its own, once it goes live. Nor as one that is
+			// being put back.
+			log.Printf("[endpoint] not publishing an address for %s while a restore goes live or is put back", aid)
 			return
 		}
 		ctx := s.AppCtx

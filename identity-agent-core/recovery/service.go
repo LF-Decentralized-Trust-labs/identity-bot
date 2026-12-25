@@ -312,6 +312,13 @@ type sessionRecord struct {
 	// Wrote is what its import wrote that a put-back takes away. Nil until an
 	// import begins, and in a session saved before this was recorded.
 	Wrote *whatTheRestoreWrote
+	// SeedBefore is a fingerprint of the root seed the device had before the import
+	// (seedMark), "" for none, and in a session saved before this was recorded. It
+	// tells the copy kept of that seed from what damage leaves of one.
+	SeedBefore string
+	// ends is what ends its put-back, as the last try that failed found it
+	// (noteWhatEnds). It is not saved: a start tries again.
+	ends whatEndsThePutBack
 }
 
 // Neither the recovery phrase nor the decrypted payload is held here.
@@ -730,8 +737,9 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 		return nil, ErrDrivenByItsExchange
 	}
 	if code := rec.Session.PuttingBack; code != "" {
+		instead := wayOut(s.whatEndsLocked(rec))
 		s.mu.Unlock()
-		return nil, &ErrPuttingBack{Code: code}
+		return nil, &ErrPuttingBack{Code: code, Instead: instead}
 	}
 	// One activation at a time. Two at once would each import the archive and
 	// each rotate, so the second is refused while the first runs.
@@ -748,9 +756,9 @@ func (s *Service) Activate(sessionID string, req ActivateRequest) (*Session, err
 	}
 	// Nor while another is being put back: what that takes away may be what
 	// this one restored too, and finishing it takes the rest.
-	if s.anotherIsBeingPutBackLocked(sessionID) {
+	if unfinished := s.thePutBackUnfinishedLocked(sessionID); unfinished != nil {
 		s.mu.Unlock()
-		return nil, &ErrAnotherRecoveryIsUnderWay{PuttingBack: true}
+		return nil, unfinished
 	}
 	if rec.Session.Stage == "" && !(hasBegun(rec.Session) && s.keptWhatItReplaced(sessionID)) {
 		if err := s.anotherIsUnderWayLocked(sessionID, true); err != nil {
@@ -966,7 +974,17 @@ func (s *Service) activateOpened(sessionID string, rec *sessionRecord, payload *
 	if err != nil {
 		return nil, &ErrRestoreCanBeRetried{Err: err}
 	}
+	had := rec.SeedBefore
+	if !s.keptWhatItReplaced(sessionID) { // so what is here is what this import replaces
+		seed, err := secureenclave.LoadRootSeed(s.DataDir)
+		if err != nil && !errors.Is(err, secureenclave.ErrNoRootSeed) {
+			return nil, &ErrRestoreCanBeRetried{Err: err}
+		}
+		had = seedMark(seed)
+		clear(seed)
+	}
 	s.mu.Lock()
+	rec.SeedBefore = had
 	rec.Session.State, rec.Session.Error = SessionActivating, ""
 	rec.Session.Waiting, rec.Session.WaitingFor, rec.Session.Duplicity = "", nil, nil
 	rec.Session.FreshMachine = fresh

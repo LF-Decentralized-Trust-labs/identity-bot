@@ -42,8 +42,10 @@ type persistedSession struct {
 	// ArchiveB64 is the sealed archive, exactly as it arrived.
 	ArchiveB64 string `json:"archive_b64,omitempty"`
 	// Wrote is what its import wrote that a put-back takes away.
-	Wrote     *whatTheRestoreWrote `json:"wrote,omitempty"`
-	WrittenAt string               `json:"written_at"`
+	Wrote *whatTheRestoreWrote `json:"wrote,omitempty"`
+	// SeedBefore is a fingerprint of the root seed that was here before it.
+	SeedBefore string `json:"seed_before,omitempty"`
+	WrittenAt  string `json:"written_at"`
 }
 
 // sessionsDir is where sessions wait out their window.
@@ -90,9 +92,10 @@ func (s *Service) writeSession(rec *sessionRecord) error {
 		return err
 	}
 	p := persistedSession{
-		Session:   rec.Session,
-		Wrote:     rec.Wrote,
-		WrittenAt: time.Now().UTC().Format(time.RFC3339),
+		Session:    rec.Session,
+		Wrote:      rec.Wrote,
+		SeedBefore: rec.SeedBefore,
+		WrittenAt:  time.Now().UTC().Format(time.RFC3339),
 	}
 	if len(rec.Archive) > 0 {
 		p.ArchiveB64 = base64.StdEncoding.EncodeToString(rec.Archive)
@@ -246,7 +249,7 @@ func (s *Service) LoadSessions() (int, error) {
 		if live {
 			continue
 		}
-		rec := &sessionRecord{Session: p.Session, Wrote: p.Wrote}
+		rec := &sessionRecord{Session: p.Session, Wrote: p.Wrote, SeedBefore: p.SeedBefore}
 		// One recorded as failed with something of its own to put back is under
 		// way.
 		if p.Session.State == SessionFailed && s.itsImportIsToBePutBack(rec) {

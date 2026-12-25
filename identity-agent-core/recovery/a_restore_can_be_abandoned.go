@@ -401,9 +401,9 @@ func (s *Service) Abandon(id string) error {
 		s.mu.Unlock()
 		return &ErrCannotAbandon{Why: (&ErrAnotherRecoveryIsUnderWay{Running: true}).Error()}
 	}
-	if rec.Session.PuttingBack == "" && s.anotherIsBeingPutBackLocked(id) {
+	if unfinished := s.thePutBackUnfinishedLocked(id); rec.Session.PuttingBack == "" && unfinished != nil {
 		s.mu.Unlock()
-		return &ErrCannotAbandon{Why: (&ErrAnotherRecoveryIsUnderWay{PuttingBack: true}).Error()}
+		return &ErrCannotAbandon{Why: unfinished.Error()}
 	}
 	// No activation starts while this looks at the restore and puts it back,
 	// so none makes the rotation in between.
@@ -433,7 +433,20 @@ func (s *Service) Abandon(id string) error {
 // not. The code is then written to the session before anything is put back, so a
 // machine that stops part way never carries the restore on: it finishes the
 // put-back when it starts. The caller holds the session in activating.
-func (s *Service) putBackAndEnd(id string, rec *sessionRecord, code string) error {
+func (s *Service) putBackAndEnd(id string, rec *sessionRecord, code string) (err error) {
+	defer func() {
+		if err == nil {
+			return
+		}
+		ends := s.noteWhatEnds(rec)
+		s.mu.Lock()
+		begun := rec.Session.PuttingBack != "" && rec.Session.ApprovedTip == ""
+		s.mu.Unlock()
+		var refused *ErrCannotAbandon // which says it itself
+		if begun && !errors.As(err, &refused) {
+			err = fmt.Errorf("%w. To end it, %s", err, wayOut(ends))
+		}
+	}()
 	s.mu.Lock()
 	sess, archive := rec.Session, rec.Archive
 	s.mu.Unlock()
@@ -455,15 +468,16 @@ func (s *Service) putBackAndEnd(id string, rec *sessionRecord, code string) erro
 		}
 		kept, err = s.whatIsPutBack(rec)
 		if errors.Is(err, errTheRecordIsDamaged) && sess.PuttingBack != "" {
-			// Its put-back can never be finished. Where nothing it wrote is
-			// here it is ended, so that the device is not kept from other work
-			// by it.
-			if here, err := s.mayHoldWhatItWrote(sess); err != nil {
-				return err
-			} else if !here {
-				return s.endSession(id)
+			// What it made where there was nothing is not known any more. Where
+			// the device holds the identity or the root seed it wrote, only a
+			// reset ends it. Where neither is here, what is not back yet is told
+			// from the copies, as at a reset.
+			if here, notNow := s.mayHoldWhatItWrote(rec); notNow != nil {
+				return notNow
+			} else if here {
+				return fmt.Errorf("%w. This device may hold what the restore wrote", err)
 			}
-			return fmt.Errorf("%w. This device may hold what the restore wrote: %s", err, eraseItsData)
+			kept, err = s.whatTheCopiesSay(s.beforeDir(id))
 		}
 		var refused *ErrCannotAbandon
 		if errors.As(err, &refused) && sess.PuttingBack != "" && sess.ApprovedTip == "" {
@@ -489,10 +503,19 @@ func (s *Service) putBackAndEnd(id string, rec *sessionRecord, code string) erro
 			return fmt.Errorf("could not record that this restore is being put back: %w", err)
 		}
 	}
+	if err := s.theSeedKeptTakesItsPlace(rec); err != nil {
+		return err
+	}
 	if kept != nil {
 		if err := s.putBack(id, kept); err != nil {
 			return err
 		}
+	}
+	if err := s.theSeedKeptIsNotNeeded(rec); err != nil {
+		return err
+	}
+	if err := s.theSeedHeldOpens(); err != nil && sess.ApprovedTip == "" {
+		return err // its copy is lost, or it would have taken its place: a reset removes it
 	}
 	return s.endSession(id)
 }
@@ -514,10 +537,10 @@ func (s *Service) KeepAKeyChange(record func() error) error {
 	}
 	defer s.keyChange.RUnlock()
 	s.mu.Lock()
-	begun := s.anotherIsBeingPutBackLocked("")
+	unfinished := s.thePutBackUnfinishedLocked("")
 	s.mu.Unlock()
-	if begun {
-		return &ErrAnotherRecoveryIsUnderWay{PuttingBack: true}
+	if unfinished != nil {
+		return unfinished
 	}
 	return record()
 }
@@ -539,7 +562,10 @@ func (s *Service) KeepInAnotherLog(record func() error) error {
 // put back. It asks what an abandon asks, not how far the recovery came: one that
 // an abandon refuses for good, for its rotation, for an event the identity's key
 // log has got since, for a record that is damaged, takes nothing away, and holds
-// nothing up, even where it can never be finished either. While one is being
+// nothing up, even where it can never be finished either. What damage left of the
+// root seed in use is no such reason, since the copy takes its place. Once its
+// put-back has begun, a damaged record is none either: the next start puts back what
+// the copies tell, and the database may be among it. While one is being
 // activated it may, until its rotation is made: the import itself moves the key
 // log then. One an owner approved may until it ends, whatever the key log holds.
 // Where the answer cannot be read now, it may, until the recovery is finished. One
@@ -590,7 +616,10 @@ func (s *Service) MayBePutBack() bool {
 			_, err = s.whatAnAbandonPutsBack(b.rec, b.sess)
 		}
 		var refused *ErrCannotAbandon
-		return !errors.As(err, &refused) && !errors.Is(err, errTheRecordIsDamaged)
+		if errors.Is(err, errTheRecordIsDamaged) {
+			return b.sess.PuttingBack != ""
+		}
+		return !errors.As(err, &refused)
 	})
 }
 
@@ -626,23 +655,37 @@ func (s *Service) sessionsNotInMemory() ([]*sessionRecord, error) {
 		}
 		var p persistedSession
 		if json.Unmarshal(raw, &p) == nil && p.Session.ID == id {
-			unread = append(unread, &sessionRecord{Session: p.Session, Wrote: p.Wrote})
+			unread = append(unread, &sessionRecord{Session: p.Session, Wrote: p.Wrote, SeedBefore: p.SeedBefore})
 		}
 	}
 	return unread, nil
 }
 
-// mayHoldWhatItWrote is whether this device holds the identity the restore sess
-// names, or a root seed that is not the one kept for it.
-func (s *Service) mayHoldWhatItWrote(sess Session) (bool, error) {
+// mayHoldWhatItWrote is whether this device holds the identity the restore rec
+// names, or a root seed that is not shown to be the one kept for it, or none while
+// that is still to go back. Once that was put back, what damage left in its place is
+// not what the restore wrote.
+func (s *Service) mayHoldWhatItWrote(rec *sessionRecord) (bool, error) {
 	held, _, err := s.theIdentityHeld()
 	if err != nil {
 		return false, err
 	}
-	seed, err := secureenclave.LoadRootSeed(s.DataDir)
-	clear(seed)
-	return (held != "" && held == sess.IdentityAID) ||
-		!errors.Is(err, secureenclave.ErrNoRootSeed) && !s.theSeedIsTheOneKept(sess.ID), nil
+	s.mu.Lock()
+	aid := rec.Session.IdentityAID
+	s.mu.Unlock()
+	if held != "" && held == aid {
+		return true, nil
+	}
+	h := s.theSeedsHere(rec)
+	switch {
+	case h.own:
+		return false, nil
+	case h.aside:
+		return h.theRecoverys, nil
+	case errors.Is(h.inUse, secureenclave.ErrNoRootSeed):
+		return !errors.Is(h.kept, secureenclave.ErrNoRootSeed), nil
+	}
+	return true, nil
 }
 
 // whatAnAbandonPutsBack is what abandoning the restore rec puts back, or why it
@@ -677,16 +720,9 @@ func (s *Service) whatAnAbandonPutsBack(rec *sessionRecord, sess Session) (*what
 	case errors.Is(err, errTheRecordIsDamaged):
 		return nil, fmt.Errorf("%w%s", err, s.whatHelpsInstead(rec))
 	case err != nil:
-		return nil, err
+		return nil, fmt.Errorf("%w. Ask again", err)
 	}
 	return kept, nil
-}
-
-// theSeedIsTheOneKept is whether the root seed stored now is the one kept for
-// the session id before its import: a put-back that stopped has put it back
-// already, or the import stopped before it replaced it.
-func (s *Service) theSeedIsTheOneKept(id string) bool {
-	return secureenclave.TheSeedKeptAtIsTheOneStored(s.DataDir, theCopyKept(s.beforeDir(id), whereTheSeedIsKept))
 }
 
 // theSeedsFile is the root seed's own file, and whereTheSeedIsKept where, in what
@@ -725,18 +761,9 @@ var errTheRecordIsDamaged = errors.New("what this restore replaced is not record
 // one that may be put back: every path in it is inside the data directory, and
 // the device holds no identity and no root seed this restore did not write.
 func (s *Service) whatIsPutBack(rec *sessionRecord) (*whatTheImportReplaced, error) {
-	raw, err := os.ReadFile(filepath.Join(s.beforeDir(rec.Session.ID), "record.json"))
-	kept := &whatTheImportReplaced{}
-	switch {
-	case os.IsNotExist(err), err == nil && json.Unmarshal(raw, kept) != nil:
-		return nil, errTheRecordIsDamaged
-	case err != nil:
-		return nil, fmt.Errorf("what this restore replaced cannot be read, so nothing was put back: %w", err)
-	}
-	for _, rel := range slices.Concat(kept.Existed, kept.Created, kept.Databases, kept.Aside, kept.Folders, kept.Keysets) {
-		if !filepath.IsLocal(rel) {
-			return nil, errTheRecordIsDamaged
-		}
+	kept, err := s.readWhatWasKept(rec.Session.ID)
+	if err != nil {
+		return nil, err
 	}
 	return kept, s.refuseToPutBackWhatItDidNotWrite(rec)
 }
@@ -897,6 +924,9 @@ func (s *Service) putTheFilesBack(dir string, kept *whatTheImportReplaced, asked
 	}
 	each(&kept.Databases, func(rel string) error {
 		err := putBackOnce(dir, filepath.Join("files", rel), func(from string) error {
+			if err := s.checkTheCopy(dir, filepath.Join("files", rel), true); err != nil {
+				return err
+			}
 			snap, err := os.ReadFile(from)
 			if err != nil {
 				return err
@@ -926,6 +956,11 @@ func (s *Service) putTheFilesBack(dir string, kept *whatTheImportReplaced, asked
 			if rel == keysetfiles.DeviceKeyFile {
 				return s.putTheMessagingKeysKeyBack(dir, from, kept.Keysets)
 			}
+			if rel == theSeedsFile {
+				if err := s.checkTheCopy(dir, whereTheSeedIsKept, false); err != nil {
+					return err
+				}
+			}
 			return s.putAFileBack(from, rel)
 		})
 	})
@@ -940,13 +975,19 @@ func (s *Service) putTheMessagingKeysKeyBack(dir, from string, keysets []string)
 	sealed := map[string][]byte{}
 	for _, rel := range keysets {
 		raw, err := os.ReadFile(theCopyKept(dir, filepath.Join("files", rel)))
+		if os.IsNotExist(err) {
+			continue // lost, and the key opens the others
+		}
 		if err != nil {
 			return err
 		}
 		sealed[rel] = raw
 	}
 	if _, err := os.Stat(filepath.Join(s.DataDir, keysetfiles.DeviceKeyFile)); err == nil {
-		if opens, known := (keysetfiles.Files{DataDir: s.DataDir}).StillOpens(sealed); opens || !known {
+		switch opens, known := (keysetfiles.Files{DataDir: s.DataDir}).StillOpens(sealed); {
+		case !known:
+			return errors.New("whether the key that is here opens the messaging keys cannot be told now")
+		case opens:
 			return nil
 		}
 	}
@@ -1115,4 +1156,11 @@ func (s *Service) forgetWhatWasKept(id string) error {
 		return err
 	}
 	return os.RemoveAll(dir)
+}
+
+// ForgetWhatAFinishedRestoreKept removes what the import of the session id
+// replaced, where the device stopped after its restore was finished and before
+// this was removed.
+func (s *Service) ForgetWhatAFinishedRestoreKept(id string) error {
+	return s.forgetWhatWasKept(id)
 }

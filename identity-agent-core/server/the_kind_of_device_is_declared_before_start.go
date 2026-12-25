@@ -160,10 +160,14 @@ func (s *CoreServer) refuseAFoundingOutsideTheExchange(w http.ResponseWriter) bo
 // holding no identity and no root seed, makes one of its own, so that it can
 // enrol at its URL relay and be reached, and offer the keys it would found
 // with. No other kind of device makes a seed, and a machine that holds a seed
-// or an identity makes none.
+// or an identity makes none, nor does one whose put-back of a recovery is
+// unfinished: it makes one once that has ended and left it none (startWhatWasHeld).
 func (s *CoreServer) aMachineMakesItsOwnSeedAtItsFirstStart() error {
 	if s.deviceKind() != devicekind.Machine || s.DataStore == nil {
 		return nil
+	}
+	if s.aPutBackIsUnfinished() {
+		return nil // the one it had is kept, and goes back in the place of one that is gone
 	}
 	id, err := s.DataStore.GetIdentity()
 	if err != nil {

@@ -1136,10 +1136,16 @@ func (s *CoreServer) handleRestoreStatus(w http.ResponseWriter, r *http.Request)
 // endRestoreExchangesLeftByARestart ends every restore exchange a restart
 // interrupted: its restore key and any content key were in memory only. A
 // check run interrupted after its approval was accepted has answered nothing
-// and is refused; the scratch place is erased.
-func (s *CoreServer) endRestoreExchangesLeftByARestart() {
+// and is refused; the scratch place is erased. A restore that goes on is
+// answered as carryOn, for the start to call once the server is ready for it.
+//
+// A put-back ends the relay session and waits for the server's own lock (s.mu),
+// so this is called without it, and before the start reads anything a restore
+// writes.
+func (s *CoreServer) endRestoreExchangesLeftByARestart() (carryOn func()) {
+	carryOn = func() {}
 	if s.DataStore == nil {
-		return
+		return carryOn
 	}
 	_ = os.RemoveAll(filepath.Join(s.DataDir, "restore-scratch"))
 	// First every put-back a stop interrupted: it may put back the exchange's
@@ -1147,10 +1153,13 @@ func (s *CoreServer) endRestoreExchangesLeftByARestart() {
 	puttingBack := s.finishPuttingBack()
 	ex, err := s.DataStore.LiveExchange()
 	if err != nil || !isARestoreKind(ex.Kind) {
-		return
+		return carryOn
 	}
-	if s.resumeARestoreGoingLive(ex, puttingBack) {
-		return
+	if goesOn, decided := s.resumeARestoreGoingLive(ex, puttingBack); decided {
+		if goesOn != nil {
+			carryOn = func() { s.inRestoreWork(goesOn) }
+		}
+		return carryOn
 	}
 	state, code := restoreStateExpired, ""
 	if ex.State == restoreStateOpening {
@@ -1159,6 +1168,7 @@ func (s *CoreServer) endRestoreExchangesLeftByARestart() {
 	if err := s.DataStore.EndRestoreExchange(ex.ID, []string{ex.State}, state, code); err != nil {
 		log.Printf("[restore] could not end the exchange a restart interrupted: %v", err)
 	}
+	return carryOn
 }
 
 func constantTimeEqual(a, b string) bool {

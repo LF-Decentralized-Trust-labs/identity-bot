@@ -229,9 +229,7 @@ func (s *CoreServer) goneLive(id string, run *restoreRun) {
 	s.endTheRestore(id, run, nil)
 	// What a start does for an identity, held while the restore went live.
 	s.reviveAssetIdentities()
-	if _, held := workHeldForARestore.LoadAndDelete(s); held {
-		s.startWhatNeedsTheIdentityIfOpen()
-	}
+	s.startWhatWasHeld()
 	result, err := s.backupService().ExportWithReason("", "", "", nil, backup.ReasonAskedFor)
 	if err != nil {
 		log.Printf("[restore] the restored identity's first archive was not made: %v", err)
@@ -351,6 +349,15 @@ func restoreRefusalOf(err error) *restoreRefusal {
 // that went live takes the expectation: a refused one leaves it as it was
 // (ADR-034 Amendment 3), and spends nothing.
 func (s *CoreServer) endTheRestore(id string, run *restoreRun, refusal *restoreRefusal) {
+	if goesOn := s.endsUnlessItsOwnerSigned(id, run, refusal); goesOn != nil {
+		s.inRestoreWork(goesOn)
+	}
+}
+
+// endsUnlessItsOwnerSigned is endTheRestore, and answers what carries the
+// restore on where its owner signed as the wait for them ended. A start has it
+// carried on only once it holds what it starts.
+func (s *CoreServer) endsUnlessItsOwnerSigned(id string, run *restoreRun, refusal *restoreRefusal) (goesOn func()) {
 	state, code := restoreStateLive, ""
 	if refusal != nil {
 		state, code = restoreStateRefused, refusal.Code
@@ -368,12 +375,11 @@ func (s *CoreServer) endTheRestore(id string, run *restoreRun, refusal *restoreR
 		}
 		if errors.Is(err, recovery.ErrTheOwnerSigned) {
 			log.Printf("[restore] the owner signed as the wait ended, so the restore is carried on")
-			s.inRestoreWork(func() {
+			return func() {
 				defer s.endARestoreThatPanicked(id)
 				_, err := s.recoveryService().Resume(sessionID)
 				s.carryOnTheRestore(id, run, err)
-			})
-			return
+			}
 		}
 		if err != nil {
 			log.Printf("[restore] what the refused restore wrote could not be put back yet: %v", err)
@@ -381,7 +387,7 @@ func (s *CoreServer) endTheRestore(id string, run *restoreRun, refusal *restoreR
 				s.forgetWhatIsBeingPutBack(sessionID, ex.MachineAID)
 			}
 			s.holdRestoring(id, run, code)
-			return
+			return nil
 		}
 		if ex, err := s.DataStore.FoundingExchange(id); err == nil && ex.State == restoreStateRestoring && !s.isAsItBegan(id) {
 			// Callers never refuse a restore with no session and nothing kept
@@ -389,12 +395,10 @@ func (s *CoreServer) endTheRestore(id string, run *restoreRun, refusal *restoreR
 			// is a machine its put-back did not leave as it began.
 			log.Printf("[restore] the refused restore left an identity or another seed on this machine")
 			s.holdRestoring(id, run, code)
-			return
+			return nil
 		}
-		if e, ok := s.KeriDriver.(interface{ Forget(aid string) }); ok {
-			if ex, err := s.DataStore.FoundingExchange(id); err == nil && ex.MachineAID != "" {
-				e.Forget(ex.MachineAID)
-			}
+		if ex, err := s.DataStore.FoundingExchange(id); err == nil {
+			s.forgetInTheEngine(ex.MachineAID)
 		}
 	}
 	// What was restored, and where the machine is reached, read before the
@@ -435,6 +439,7 @@ func (s *CoreServer) endTheRestore(id string, run *restoreRun, refusal *restoreR
 	if refusal == nil {
 		forgetExpectedClaim()
 	}
+	return nil
 }
 
 // holdRestoring keeps a refused restore restoring, with its code: the machine
@@ -459,14 +464,24 @@ func (s *CoreServer) isAsItBegan(id string) bool {
 	if err != nil || len(ex.StatusKey) != ed25519.SeedSize {
 		return err == nil // an exchange kept from before its key was kept
 	}
+	same, err := s.holdsTheSeedItOfferedWith(ex)
+	return err == nil && same
+}
+
+// holdsTheSeedItOfferedWith is whether the root seed stored is the one the
+// exchange's offer was signed from.
+func (s *CoreServer) holdsTheSeedItOfferedWith(ex *store.FoundingExchange) (bool, error) {
+	if len(ex.StatusKey) != ed25519.SeedSize {
+		return false, errors.New("the exchange does not say what its offer was signed with")
+	}
 	key, err := secureenclave.BackupSigningKey(s.DataDir)
 	if err != nil {
-		return false
+		return false, err
 	}
 	defer clear(key)
 	offered := ed25519.NewKeyFromSeed(ex.StatusKey)
 	defer clear(offered)
-	return key.Public().(ed25519.PublicKey).Equal(offered.Public())
+	return key.Public().(ed25519.PublicKey).Equal(offered.Public()), nil
 }
 
 // publishTheRestoredAddress publishes where the restored identity is reached,
@@ -565,29 +580,80 @@ func answeredWhileRestoring(r *http.Request) bool {
 	return false
 }
 
+// aPutBackIsUnfinished reports whether a put-back has begun here and has not
+// finished, whether it runs now, waits for a log-in, or failed: what this
+// device holds may still be what the restore wrote.
+func (s *CoreServer) aPutBackIsUnfinished() bool {
+	return s.thePutBackUnfinished() != nil
+}
+
+// thePutBackUnfinished is the refusal of what a put-back that has not finished
+// keeps from this device, naming what ends it, and nil where there is none. Every
+// request asks it, so where no recovery is kept it makes nothing on the disk, which
+// the recovery service does.
+func (s *CoreServer) thePutBackUnfinished() *recovery.ErrAnotherRecoveryIsUnderWay {
+	recoveryMu.Lock()
+	made := s.RecoveryService != nil
+	recoveryMu.Unlock()
+	if s.DataStore == nil || !made && !recovery.AnyIsKept(s.DataDir) {
+		return nil
+	}
+	return s.recoveryService().ThePutBackUnfinished()
+}
+
+// itIsNotTheIdentityYet is whether nothing goes out as the identity held: a
+// restore is going live, or one is being put back. What runs in the background
+// asks it each time, since a put-back can begin while it runs.
+func (s *CoreServer) itIsNotTheIdentityYet() bool {
+	return s.aRestoreIsGoingLive() || s.aPutBackIsUnfinished()
+}
+
+// answeredWhilePuttingBack is what a device whose put-back is unfinished still
+// answers beside answeredWhileRestoring: a log-in and a log-out, which identity
+// it holds, so that a person gets in and hears why, and the reset that ends
+// one that can never be finished.
+func answeredWhilePuttingBack(r *http.Request) bool {
+	return isALockRoute(r.URL.Path) || isForgettingAFrontEnd(r) || r.URL.Path == "/api/reset" ||
+		r.Method == http.MethodGet && r.URL.Path == "/api/identity"
+}
+
 // refuseWhileRestoring answers 503 to every request but the restore's own
 // while a restore is going live: from the import until the rotation is
 // receipted the machine holds the identity and is not yet it, so it signs,
 // proves, publishes, pairs, backs up and serves nothing as it, whoever asks.
+// While the put-back of a recovery is unfinished it answers as every refusal for
+// one does, with its code (refuseWhileARecoveryIsPutBack).
 func (s *CoreServer) refuseWhileRestoring(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if answeredWhileRestoring(r) || !s.aRestoreIsGoingLive() {
+		if answeredWhileRestoring(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, "Restoring",
-			"this machine is restoring an identity and answers as it once the restore goes live")
+		if s.aRestoreIsGoingLive() {
+			// Also where it is refused and being put back: that is tried again
+			// here, with nobody asking.
+			writeError(w, http.StatusServiceUnavailable, "Restoring",
+				"this machine is restoring an identity and answers as it once the restore goes live")
+			return
+		}
+		if unfinished := s.thePutBackUnfinished(); unfinished != nil && !answeredWhilePuttingBack(r) {
+			refuseWhileARecoveryIsPutBack(w, unfinished)
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 
-// refuseToAnswerAsTheIdentityYet answers 503 while a restore is going live.
+// refuseToAnswerAsTheIdentityYet answers 503 while a restore is going live, also
+// where it is refused and being put back, and 409 while a recovery is.
 func (s *CoreServer) refuseToAnswerAsTheIdentityYet(w http.ResponseWriter) bool {
-	if !s.aRestoreIsGoingLive() {
-		return false
+	if s.aRestoreIsGoingLive() {
+		writeError(w, http.StatusServiceUnavailable, "Not yet",
+			"this machine is restoring this identity and answers as it once the witnesses hold its recovery rotation")
+		return true
 	}
-	writeError(w, http.StatusServiceUnavailable, "Not yet",
-		"this machine is restoring this identity and answers as it once the witnesses hold its recovery rotation")
-	return true
+	unfinished := s.thePutBackUnfinished()
+	return unfinished != nil && refuseWhileARecoveryIsPutBack(w, unfinished)
 }
 
 // forgetInTheEngine has the engine stop serving and signing for aid, an
@@ -606,9 +672,12 @@ func (s *CoreServer) forgetWhatIsBeingPutBack(sessionID, aid string) {
 	}
 }
 
-// finishPuttingBack finishes, at start, every put-back a machine stopped
-// part-way through, whether or not its exchange's record survived, and
-// answers the codes they were refused with, by session.
+// finishPuttingBack finishes every put-back a machine stopped part-way
+// through, whether or not its exchange's record survived, and answers the codes
+// they were refused with, by session. It runs at a start, and at a log-in, since
+// a device that starts logged out cannot read the root seed a put-back looks at.
+// It takes the key the identity is locked under itself, so nobody calls it
+// holding that.
 func (s *CoreServer) finishPuttingBack() map[string]string {
 	marked := s.recoveryService().PuttingBack()
 	for sessionID, code := range marked {
@@ -617,7 +686,9 @@ func (s *CoreServer) finishPuttingBack() map[string]string {
 			restored = sess.IdentityAID
 		}
 		if err := s.recoveryService().Abandon(sessionID); err != nil {
-			log.Printf("[restore] a put-back a restart found could not be finished: %v", err)
+			log.Printf("[restore] a put-back that was cut off could not be finished: %v", err)
+			why := err.Error()
+			s.whyNotPutBack.Store(&why)
 			s.forgetWhatIsBeingPutBack(sessionID, restored)
 			continue
 		}
@@ -627,6 +698,85 @@ func (s *CoreServer) finishPuttingBack() map[string]string {
 		}
 	}
 	return marked
+}
+
+// resetsWithAPutBackLeft is a reset of a device whose put-back is unfinished. It
+// is tried once more, since one that can be finished leaves the device as it was
+// before the recovery, and is ended with the reset where that fails
+// (recovery.EndAtAReset).
+func (s *CoreServer) resetsWithAPutBackLeft() error {
+	svc := s.recoveryService()
+	s.finishPuttingBack()
+	for sessionID := range svc.PuttingBack() {
+		restored := ""
+		if sess, err := svc.GetSession(sessionID); err == nil {
+			restored = sess.IdentityAID
+		}
+		if err := svc.EndAtAReset(sessionID, s.DataStore.ResetAll); err != nil {
+			return err
+		}
+		s.forgetInTheEngine(restored)
+	}
+	return nil
+}
+
+// thePutBackLeft is, for the person at the device, that an earlier recovery is
+// not put back yet and why, or "", and whether only a reset ends that.
+func (s *CoreServer) thePutBackLeft() (said string, needsReset bool) {
+	unfinished := s.thePutBackUnfinished()
+	if unfinished == nil {
+		return "", false
+	}
+	if unfinished.OnlyAReset {
+		return "An earlier recovery can no longer be put back on this device, since what it kept for that is missing or damaged. " +
+			"The device signs nothing until its Identity Agent data is reset. After that it can be recovered onto again.", true
+	}
+	if unfinished.OnlyACancel {
+		return "An earlier recovery is not put back on this device, which holds something that recovery did not write. " +
+			"The device signs nothing until that recovery is cancelled, which keeps what the device holds.", false
+	}
+	said = "An earlier recovery is still being put back on this device, which signs nothing until that is finished. " +
+		"It is tried again at each start and each log-in, and when the recovery is abandoned again."
+	if why := s.whyNotPutBack.Load(); why != nil {
+		said += " It last stopped because: " + *why
+	}
+	return said, false
+}
+
+// startWhatWasHeld starts the work that needs the identity where a restore or a
+// put-back held it.
+func (s *CoreServer) startWhatWasHeld() {
+	if _, held := workHeldForARestore.LoadAndDelete(s); held {
+		if err := s.aMachineMakesItsOwnSeedAtItsFirstStart(); err != nil {
+			log.Printf("[identity-agent-core] this machine has no root seed and could not make one: %v", err)
+		}
+		s.startWhatNeedsTheIdentityIfOpen()
+	}
+}
+
+// theEngineForgetsTheAssetsPutBack has the engine forget each asset a put-back
+// took from the list: those listed as it began (holdTheLists) and not now.
+func (s *CoreServer) theEngineForgetsTheAssetsPutBack() {
+	now := s.theAssetsListed()
+	if before := s.assetsListedBefore.Swap(nil); before != nil {
+		for aid := range *before {
+			if !now[aid] {
+				s.forgetInTheEngine(aid)
+			}
+		}
+	}
+}
+
+// theAssetsListed are the identifiers of the assets this server lists.
+func (s *CoreServer) theAssetsListed() map[string]bool {
+	aids := map[string]bool{}
+	if s.assetHandler != nil {
+		all, _ := s.assetHandler.Store.ListAssets()
+		for _, a := range all {
+			aids[a.PairwiseAID] = true
+		}
+	}
+	return aids
 }
 
 // resumeARestoreGoingLive carries on, after a restart, a restore whose
@@ -641,39 +791,46 @@ func (s *CoreServer) finishPuttingBack() map[string]string {
 //   - no session: decided by what the machine holds, as when a session goes
 //     missing while it runs (decideWithoutItsSession), except that nothing
 //     held is "interrupted".
-func (s *CoreServer) resumeARestoreGoingLive(ex *store.FoundingExchange, puttingBack map[string]string) bool {
+//
+// What is ended is ended before this answers. What is carried on is answered as
+// work for the start to begin (carryOn), nil where there is none.
+func (s *CoreServer) resumeARestoreGoingLive(ex *store.FoundingExchange, puttingBack map[string]string) (carryOn func(), decided bool) {
 	if ex.Kind != store.ExchangeKindRestoreIdentity || ex.State != restoreStateRestoring {
-		return false
+		return nil, false
 	}
 	sessionID := recovery.SessionIDFor(ex.ID)
 	if code, ok := puttingBack[sessionID]; ok {
 		s.endTheRestore(ex.ID, nil, refusedAs(code, "refused before the restart"))
-		return true
+		return nil, true
 	}
 	// No session and the identity the exchange was for held: the restore
 	// finished, whatever was recorded on the exchange since, and nothing is
 	// left to put back. It goes live, waiting for its witnesses if need be.
-	// This also frees a machine an earlier stop held restoring this way.
+	// Where what the import replaced is still kept, its log and its seed say
+	// whether it finished. This also frees a machine an earlier stop held
+	// restoring this way.
 	if _, held := s.recoveryService().Stage(sessionID); !held && ex.MachineAID != "" &&
-		s.thisIdentityAgentsIdentifier() == ex.MachineAID && !s.importWasKept(sessionID) {
-		s.inRestoreWork(func() {
+		s.thisIdentityAgentsIdentifier() == ex.MachineAID &&
+		(!s.importWasKept(sessionID) || s.theApprovedRotationIsMade(ex)) {
+		return func() {
 			defer s.endARestoreThatPanicked(ex.ID)
+			if err := s.recoveryService().ForgetWhatAFinishedRestoreKept(sessionID); err != nil {
+				log.Printf("[restore] could not remove what the restore replaced: %v", err)
+			}
 			s.goneLive(ex.ID, nil)
-		})
-		return true
+		}, true
 	}
 	if ex.Refusal != "" {
-		s.endTheRestore(ex.ID, nil, refusedAs(ex.Refusal, "refused before the restart"))
-		return true
+		return s.endsUnlessItsOwnerSigned(ex.ID, nil, refusedAs(ex.Refusal, "refused before the restart")), true
 	}
 	stage, held := s.recoveryService().Stage(sessionID)
 	switch {
 	case held && stage != "":
-		s.inRestoreWork(func() {
+		return func() {
 			defer s.endARestoreThatPanicked(ex.ID)
 			_, err := s.recoveryService().Resume(sessionID)
 			s.carryOnTheRestore(ex.ID, nil, err)
-		})
+		}, true
 	case held:
 		s.endTheRestore(ex.ID, nil, refusedAs("interrupted", "%v", recovery.ErrImportInterrupted))
 	default:
@@ -681,7 +838,7 @@ func (s *CoreServer) resumeARestoreGoingLive(ex *store.FoundingExchange, putting
 		// it was put back.
 		s.endTheRestore(ex.ID, nil, refusedAs("interrupted", "the restore's session was not found after a restart"))
 	}
-	return true
+	return nil, true
 }
 
 // importWasKept is whether what an import replaced is still kept for the
@@ -691,8 +848,20 @@ func (s *CoreServer) importWasKept(sessionID string) bool {
 	return err == nil
 }
 
+// theApprovedRotationIsMade is whether the identity's log holds the rotation
+// made from the tip the owner approved, on a machine that holds a root seed
+// other than the one its offer was signed from: nothing of it is put back.
+func (s *CoreServer) theApprovedRotationIsMade(ex *store.FoundingExchange) bool {
+	approval, err := readRestoreApproval(ex.SignedText)
+	if err != nil || approval.WitnessedSAID == "" || !s.rotatedFrom(ex.MachineAID, approval.WitnessedSAID) {
+		return false
+	}
+	offered, err := s.holdsTheSeedItOfferedWith(ex)
+	return err == nil && !offered
+}
+
 // workHeldForARestore marks a server whose start held back the work that
-// needs the identity because a restore was going live.
+// needs the identity because a restore was going live or being put back.
 var workHeldForARestore sync.Map // *CoreServer -> bool
 
 // restoreWorkOf counts, per server, the work a restore runs on its own, so

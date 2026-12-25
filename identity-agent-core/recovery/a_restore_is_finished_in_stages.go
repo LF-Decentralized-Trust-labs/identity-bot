@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"identity-agent-core/backup"
+	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 )
 
@@ -348,6 +349,12 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 		}
 	}
 
+	// Asked once the witnesses hold the rotation, which this device could
+	// still send them without its seed.
+	if rotated && sess.ApprovedTip == "" && s.DataDir != "" && !secureenclave.ARootSeedIsStored(s.DataDir) {
+		return nil, ErrRootSeedNotHeld
+	}
+
 	// The owners' way back into an encrypted volume, given last: a restore
 	// that does not finish has added nothing to the volume, so abandoning it
 	// has nothing there to take away. Adding one is idempotent.
@@ -403,6 +410,12 @@ func isARefusal(err error) bool {
 		errors.As(err, &owners) ||
 		errors.Is(err, ErrKeyNotHeldHere) || errors.Is(err, ErrIdentityNotHeld)
 }
+
+// ErrRootSeedNotHeld refuses to finish a recovery by the words on a device that
+// holds the identity it imported and not that identity's root seed. Its
+// rotation is made, so another recovery may begin, and that one's end ends this.
+var ErrRootSeedNotHeld = errors.New("this device does not hold the root seed this recovery restored, " +
+	"so it is not finished: start a new recovery from the same backup")
 
 // ErrIdentityNotHeld refuses to carry on a restore by approval past its
 // import on a machine that no longer holds the identity it imported.

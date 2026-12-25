@@ -66,7 +66,7 @@ import (
 // (2) Before its rotation, where the device holds nothing, or what it held
 // before, it puts back.
 //
-// Four wait or need more than these. One that put its identity over the same
+// Five wait or need more than these. One that put its identity over the same
 // one waits for the witnesses before its rotation, and one whose rotation is
 // made waits for them after it. One that stopped or failed while it took events
 // from them is neither abandoned nor cancelled where the key log has grown
@@ -74,6 +74,9 @@ import (
 // be found from there, the backup is recovered on a device that can find them.
 // One whose device cannot read its root seed goes on once it can; if it never
 // can, the device's data is reset.
+// One by the words whose rotation is made, on a device that holds no root seed any
+// more, is not finished: another recovery of the same backup ends it
+// (ErrRootSeedNotHeld).
 
 // whatTheRestoreWrote is what a restore wrote that a put-back takes away, with
 // the identifier its session names. It is kept in the session's file and never
@@ -296,24 +299,8 @@ func (s *Service) refuseToPutBackWhatItDidNotWrite(rec *sessionRecord) error {
 		return &ErrCannotAbandon{Why: "this device holds another identity than the one it restored" + nothingChanged}
 	}
 
-	seed, err := secureenclave.LoadRootSeed(s.DataDir)
-	defer clear(seed)
-	switch {
-	case errors.Is(err, secureenclave.ErrNoRootSeed):
-	case err != nil:
-		return theSeedCannotBeRead(err)
-	case s.theSeedIsTheOneKept(sess.ID):
-	case wrote != nil && wrote.Seed == seedMark(seed):
-	// The identity was recorded only where the seed held makes its key, and a
-	// seed that makes an identity's key is not replaced.
-	case wrote == nil && (approved || held != ""):
-	case wrote == nil && sess.Stage == "":
-		return &ErrCannotAbandon{Why: "the root seed this device holds is not shown to be the one it wrote" + nothingChanged,
-			instead: ". Activate it again with its words: it then finishes, or, where it stops again, it can be " +
-				"abandoned, which takes its root seed away too. Or cancel it: the root seed then stays, and this " +
-				"device takes only the identity that seed makes"}
-	default:
-		return &ErrCannotAbandon{Why: "the root seed this device holds is not shown to be the one it wrote" + nothingChanged}
+	if err := s.refuseASeedItDidNotWrite(rec); err != nil {
+		return err
 	}
 
 	if held == "" || approved {
@@ -330,14 +317,41 @@ func (s *Service) refuseToPutBackWhatItDidNotWrite(rec *sessionRecord) error {
 	return nil
 }
 
+// refuseASeedItDidNotWrite is refuseToPutBackWhatItDidNotWrite for the root seed
+// alone. What damage left of one is no root seed, so what is put back takes its
+// place (theSeedsHere); it stays where no sound copy does, which is refused.
+func (s *Service) refuseASeedItDidNotWrite(rec *sessionRecord) error {
+	s.mu.Lock()
+	sess, wrote := rec.Session, rec.Wrote
+	s.mu.Unlock()
+	h := s.theSeedsHere(rec)
+	switch {
+	case cannotBeReadNow(h.inUse):
+		return theSeedCannotBeRead(h.inUse)
+	case h.inUse != nil, h.own, h.theRecoverys:
+		return nil
+	case h.notTold != nil:
+		return theSeedCannotBeRead(h.notTold)
+	case wrote == nil && sess.Stage == "":
+		return &ErrCannotAbandon{Why: "the root seed this device holds is not shown to be the one it wrote" + nothingChanged,
+			instead: ". Activate it again with its words: it then finishes, or, where it stops again, it can be " +
+				"abandoned, which takes its root seed away too. Or cancel it: the root seed then stays, and this " +
+				"device takes only the identity that seed makes"}
+	case !h.makesAKey && h.kept == nil:
+		return nil // what damage left, and the copy takes its place
+	case !h.makesAKey && cannotBeReadNow(h.kept):
+		return fmt.Errorf("the copy of the root seed this device had cannot be read now, so nothing was put back: %w", h.kept)
+	}
+	return &ErrCannotAbandon{Why: "the root seed this device holds is not shown to be the one it wrote" + nothingChanged}
+}
+
 // nothingChanged ends the reason of every refusal to put back.
 const nothingChanged = ", so nothing was put back and nothing here was changed"
 
 // theSeedCannotBeRead is the refusal to put back where the root seed held cannot
-// be read, which may pass or may not.
+// be read now.
 func theSeedCannotBeRead(err error) error {
-	return fmt.Errorf("the root seed this device holds cannot be read, so nothing was put back (%w). Ask again; "+
-		"if it can never be read, reset this device's Identity Agent data, and then recover onto it again from the backup", err)
+	return fmt.Errorf("the root seed this device holds cannot be read, so nothing was put back (%w)", err)
 }
 
 func (s *Service) theKeyIsElsewhere() bool { return s.KeyIsElsewhere != nil && s.KeyIsElsewhere() }
@@ -447,6 +461,15 @@ func (s *Service) itWroteNothing(sess Session) (bool, error) {
 // a device while a recovery has begun restoring onto it and has not ended.
 type ErrAnotherRecoveryIsUnderWay struct {
 	PuttingBack bool
+	// OnlyAReset is that what the put-back needs is missing or damaged, so that
+	// only a reset ends it (noteWhatEnds).
+	OnlyAReset bool
+	// OrAReset is that asking again may finish it, and that a reset ends it where
+	// that does not.
+	OrAReset bool
+	// OnlyACancel is that this device holds something the recovery did not write,
+	// so nothing is put back over it, and a cancel ends the recovery.
+	OnlyACancel bool
 	// Running is that the other is being activated or ended at this moment.
 	Running bool
 }
@@ -455,6 +478,14 @@ func (e *ErrAnotherRecoveryIsUnderWay) Error() string {
 	switch {
 	case e.Running:
 		return "another recovery is being activated or ended on this device now: ask again when that finishes"
+	case e.OnlyAReset:
+		return "an earlier recovery can no longer be put back on this device, since what it kept for that is missing or damaged: " +
+			eraseItsData
+	case e.OnlyACancel:
+		return "an earlier recovery is not put back on this device, which holds something that recovery did not write: " +
+			cancelIt + ", and then go on here"
+	case e.OrAReset:
+		return "an earlier recovery is being put back on this device: " + wayOut(askingAgainOrAReset)
 	case e.PuttingBack:
 		return "an earlier recovery is being put back on this device: " + abandonItAgain + ", and then go on here"
 	}
@@ -480,7 +511,7 @@ func (s *Service) anotherIsUnderWayLocked(except string, toRestore bool) error {
 		switch sess := rec.Session; {
 		case id == except:
 		case sess.PuttingBack != "":
-			return &ErrAnotherRecoveryIsUnderWay{PuttingBack: true}
+			return s.thePutBackUnfinishedLocked(except)
 		case s.activating[id]:
 			return &ErrAnotherRecoveryIsUnderWay{Running: true}
 		case hasBegun(sess):
@@ -503,17 +534,6 @@ func (s *Service) anotherIsUnderWayLocked(except string, toRestore bool) error {
 func (s *Service) anotherIsRunningLocked(id string) bool {
 	for other := range s.activating {
 		if other != id {
-			return true
-		}
-	}
-	return false
-}
-
-// anotherIsBeingPutBackLocked is whether the put-back of a recovery other than
-// id has begun and not finished.
-func (s *Service) anotherIsBeingPutBackLocked(id string) bool {
-	for other, rec := range s.sessions {
-		if other != id && rec.Session.PuttingBack != "" {
 			return true
 		}
 	}
@@ -565,13 +585,29 @@ func (e *ErrHasBegun) Error() string {
 }
 
 const (
-	activateItAgain       = "activate it again to finish it"
-	abandonItAgain        = "abandon it again to finish that, or start this Identity Agent again"
-	eraseItsData          = "reset this device's Identity Agent data to begin again"
-	theSeedInUseIsNeither = "the root seed in use is neither the one this device had nor the one this recovery wrote, " +
-		"and may be damaged. The one it had is still kept with this recovery, so nothing was removed"
-	abandonIt = "abandon it, which puts this device back as it was, or activate it again to finish it"
+	activateItAgain = "activate it again to finish it"
+	abandonItAgain  = "abandon it again to finish that, or start this Identity Agent again"
+	eraseItsData    = "reset this device's Identity Agent data to begin again"
+	cancelIt        = "cancel it to end it and keep what this device holds"
+	abandonIt       = "abandon it, which puts this device back as it was, or activate it again to finish it"
 )
+
+// wayOut names what ends a put-back that has not finished.
+func wayOut(ends whatEndsThePutBack) string {
+	switch ends {
+	case askingAgainOrAReset:
+		return abandonItAgain + "; where that does not help, reset this device's Identity Agent data, " +
+			"which puts back the root seed it had, if it had one"
+	case aReset:
+		return eraseItsData
+	case aCancel:
+		return cancelIt
+	}
+	return abandonItAgain
+}
+
+// sentence is s as a sentence begins.
+func sentence(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
 
 // mayNotBeEndedAsItIs answers why the restore rec, which has begun, is not
 // ended as it is, nil where it may be. The identity it wrote is never left
@@ -579,45 +615,6 @@ const (
 // identity, or another, or this one with a rotation made since. And one that
 // can be put back is abandoned instead, which leaves nothing of it behind.
 func (s *Service) mayNotBeEndedAsItIs(rec *sessionRecord) error {
-	if err := s.mayNotLeaveItsIdentityAsItIs(rec); err != nil {
-		return err
-	}
-	return s.theSeedKeptIsStillNeeded(rec)
-}
-
-// theSeedKeptIsStillNeeded refuses to end the restore rec, which removes the root
-// seed kept for it, while the seed in use is neither that one nor the one it wrote:
-// the one in use may be damaged, and the one kept is then the only sound one here. The
-// file in use does not show which it is, since any bytes long enough are read as a
-// seed from before the envelope, and are sealed in one when they are.
-func (s *Service) theSeedKeptIsStillNeeded(rec *sessionRecord) error {
-	s.mu.Lock()
-	id, wrote := rec.Session.ID, rec.Wrote
-	s.mu.Unlock()
-	if wrote == nil {
-		return nil // from before that was recorded, so nothing here tells whose the seed is
-	}
-	switch _, err := os.Lstat(theCopyKept(s.beforeDir(id), whereTheSeedIsKept)); {
-	case os.IsNotExist(err):
-		return nil
-	case err != nil:
-		return fmt.Errorf("the root seed kept for this restore cannot be read: %w", err)
-	}
-	seed, err := secureenclave.LoadRootSeed(s.DataDir)
-	defer clear(seed)
-	switch {
-	case errors.Is(err, secureenclave.ErrNoRootSeed):
-		return nil // taken away with another recovery, and none is damaged
-	case err != nil:
-		return theSeedCannotBeRead(err)
-	case wrote.Seed == seedMark(seed), s.theSeedIsTheOneKept(id):
-		return nil
-	}
-	return &ErrHasBegun{Instead: theSeedInUseIsNeither}
-}
-
-// mayNotLeaveItsIdentityAsItIs is mayNotBeEndedAsItIs for the identity it wrote.
-func (s *Service) mayNotLeaveItsIdentityAsItIs(rec *sessionRecord) error {
 	s.mu.Lock()
 	sess, wrote := rec.Session, rec.Wrote
 	canStillBeActivated := sess.Stage != "" || len(rec.Archive) > 0
@@ -646,7 +643,7 @@ func (s *Service) mayNotLeaveItsIdentityAsItIs(rec *sessionRecord) error {
 		case err == nil:
 			return &ErrHasBegun{Instead: abandonIt}
 		case !errors.As(err, &refused) && !errors.Is(err, errTheRecordIsDamaged):
-			return err
+			return fmt.Errorf("%w. Ask again", err)
 		}
 	}
 	if !canStillBeActivated {
@@ -669,26 +666,31 @@ func (s *Service) mayNotEndInItsPutBack(rec *sessionRecord, sess Session) error 
 	var refused *ErrCannotAbandon
 	switch {
 	case err == nil:
-		return &ErrHasBegun{Instead: "it is being put back; " + abandonItAgain}
+		s.mu.Lock()
+		ends := rec.ends
+		s.mu.Unlock()
+		return &ErrHasBegun{Instead: "it is being put back; " + wayOut(ends)}
 	case errors.As(err, &refused):
 		return nil
 	case !errors.Is(err, errTheRecordIsDamaged):
+		s.mu.Lock()
+		ends := rec.ends
+		s.mu.Unlock()
+		return fmt.Errorf("%w. To end it, %s", err, wayOut(ends))
+	}
+	if here, err := s.mayHoldWhatItWrote(rec); err != nil || !here {
 		return err
 	}
-	if here, err := s.mayHoldWhatItWrote(sess); err != nil || !here {
-		return err
+	if errors.As(s.whatAResetFinds(rec).err, &refused) {
+		return nil // a reset does not end it either
 	}
 	return &ErrHasBegun{Instead: "what it replaced cannot be put back; " + eraseItsData}
 }
 
 // whatHelpsInstead ends the reason a restore is not abandoned with what ends it.
 func (s *Service) whatHelpsInstead(rec *sessionRecord) string {
-	err := s.mayNotBeEndedAsItIs(rec)
-	if err == nil {
-		return ". Cancel it to end it and keep what this device holds"
-	}
-	if begun := (*ErrHasBegun)(nil); errors.As(err, &begun) && begun.Instead == theSeedInUseIsNeither {
-		return ". It is not cancelled either: " + theSeedInUseIsNeither
+	if s.mayNotBeEndedAsItIs(rec) == nil {
+		return ". " + sentence(cancelIt)
 	}
 	s.mu.Lock()
 	puttingBack := rec.Session.PuttingBack != ""
@@ -724,6 +726,9 @@ func (s *Service) EndBegun(id string) (*Session, error) {
 	s.mu.Unlock()
 	defer release()
 	if err := s.mayNotBeEndedAsItIs(rec); err != nil {
+		return nil, err
+	}
+	if err := s.theSeedAtACancel(rec, true); err != nil {
 		return nil, err
 	}
 	if held, _, err := s.theIdentityHeld(); err == nil && held == "" {
