@@ -111,8 +111,9 @@ func (s *SQLiteStore) SaveEvent(record EventRecord) error {
 // was to go.
 var ErrPlaceTaken = errors.New("the key log already has an event at that place")
 
-// ErrNoSuchContact is that no contact is kept with that identifier of ours.
-var ErrNoSuchContact = errors.New("no contact is kept with this identifier of ours")
+// ErrNoSuchContact is that the contact asked for, or the one an identifier of
+// ours is for, is not held, or not any more.
+var ErrNoSuchContact = errors.New("there is no such contact, or it was removed meanwhile")
 
 // SaveContactEvent writes the event to disk before it returns: what the event
 // anchors is handed out after, and an event lost with the power would have its
@@ -416,6 +417,10 @@ func saltOrNull(salt []byte) any {
 // ── Contacts ─────────────────────────────────────────────────────────────────
 
 func (s *SQLiteStore) SaveContact(contact ContactRecord) error {
+	return saveContact(s.db, contact)
+}
+
+func saveContact(in sqlExecer, contact ContactRecord) error {
 	jcardJSON := ""
 	if contact.JCard != nil {
 		b, err := json.Marshal(contact.JCard)
@@ -448,7 +453,7 @@ func (s *SQLiteStore) SaveContact(contact ContactRecord) error {
 	// hold are refused.
 	if len(contact.KeyBytes) > 0 {
 		var held []byte
-		if err := s.db.QueryRow(`SELECT key_bytes FROM contacts WHERE aid = ?`, contact.AID).Scan(&held); err != nil ||
+		if err := in.QueryRow(`SELECT key_bytes FROM contacts WHERE aid = ?`, contact.AID).Scan(&held); err != nil ||
 			!bytes.Equal(held, contact.KeyBytes) {
 			return fmt.Errorf("a contact's key is given by GiveContactItsKey, never by SaveContact")
 		}
@@ -457,13 +462,13 @@ func (s *SQLiteStore) SaveContact(contact ContactRecord) error {
 	// would have no bytes to make its key from (ADR-089 Amendment 1).
 	if contact.RelationshipAID != "" {
 		var held string
-		if err := s.db.QueryRow(`SELECT relationship_aid FROM contacts WHERE aid = ?`, contact.AID).Scan(&held); err != nil ||
+		if err := in.QueryRow(`SELECT relationship_aid FROM contacts WHERE aid = ?`, contact.AID).Scan(&held); err != nil ||
 			held != contact.RelationshipAID {
 			return fmt.Errorf("a contact's own identifier is given by GiveContactItsKey, never by SaveContact")
 		}
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	_, err := s.db.Exec(`
+	_, err := in.Exec(`
 		INSERT INTO contacts (aid, alias, public_key, oobi_url, verified, discovered_at, status, contact_source, contact_category, relationship_aid, relationship_index, relationship_seed_b64, is_witness, jcard_json, photo, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(aid) DO UPDATE SET
@@ -500,11 +505,15 @@ func (s *SQLiteStore) GetContacts() ([]ContactRecord, error) {
 		return nil, fmt.Errorf("failed to query contacts: %w", err)
 	}
 	defer rows.Close()
-	return s.scanContacts(rows)
+	return scanContacts(rows)
 }
 
 func (s *SQLiteStore) GetContact(aid string) (*ContactRecord, error) {
-	rows, err := s.db.Query(
+	return getContact(s.db, aid)
+}
+
+func getContact(in sqlExecer, aid string) (*ContactRecord, error) {
+	rows, err := in.Query(
 		`SELECT aid, alias, public_key, oobi_url, verified, discovered_at, status, contact_source, contact_category, relationship_aid, relationship_index, relationship_seed_b64, is_witness, jcard_json, photo, key_scheme, key_bytes
 		 FROM contacts WHERE aid = ?`, aid)
 	if err != nil {
@@ -512,7 +521,7 @@ func (s *SQLiteStore) GetContact(aid string) (*ContactRecord, error) {
 	}
 	defer rows.Close()
 
-	contacts, err := s.scanContacts(rows)
+	contacts, err := scanContacts(rows)
 	if err != nil {
 		return nil, err
 	}
@@ -554,10 +563,10 @@ func (s *SQLiteStore) GetContactsByStatus(status string) ([]ContactRecord, error
 		return nil, fmt.Errorf("failed to query contacts by status: %w", err)
 	}
 	defer rows.Close()
-	return s.scanContacts(rows)
+	return scanContacts(rows)
 }
 
-func (s *SQLiteStore) scanContacts(rows *sql.Rows) ([]ContactRecord, error) {
+func scanContacts(rows *sql.Rows) ([]ContactRecord, error) {
 	var contacts []ContactRecord
 	for rows.Next() {
 		var c ContactRecord

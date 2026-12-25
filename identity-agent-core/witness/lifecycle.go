@@ -291,8 +291,7 @@ func (s *Service) resumeWitness(contactAID string) {
 	if c == nil || c.IsWitness {
 		return
 	}
-	c.IsWitness = true
-	if err := s.Contacts.SaveContact(*c); err != nil {
+	if err := s.setIsWitness(contactAID, true); err != nil {
 		log.Printf("[witness] %s is answering again but could not be resumed: %v", contactAID, err)
 		return
 	}

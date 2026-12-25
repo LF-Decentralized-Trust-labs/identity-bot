@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -366,6 +367,8 @@ func (s *Service) ProcessInboundRequest(ctx context.Context, req WitnessRequest)
 }
 
 // enrollWitnessingFor records that we witness FOR requester (outgoing direction).
+// It makes nobody a contact: one removed while its request is answered stays
+// removed.
 func (s *Service) enrollWitnessingFor(requesterAID, backendType string) error {
 	if backendType == "" {
 		backendType = BackendDesktop
@@ -380,15 +383,17 @@ func (s *Service) enrollWitnessingFor(requesterAID, backendType string) error {
 	meta.WitnessingFor = true
 	meta.EnrolledAt = now
 	meta.LastHealthCheck = now
-	if err := s.Store.SaveContactMeta(*meta); err != nil {
+	return s.Store.SaveContactMeta(*meta)
+}
+
+// keepDelegateAsContact makes the delegate of an identity this agent witnesses
+// for a contact, where it is none, when its first event is witnessed.
+func (s *Service) keepDelegateAsContact(aid string) error {
+	if c, err := s.Contacts.GetContact(aid); c != nil || err != nil {
 		return err
 	}
-	c, _ := s.Contacts.GetContact(requesterAID)
-	if c != nil {
-		return nil
-	}
 	return s.Contacts.SaveContact(store.ContactRecord{
-		AID: requesterAID, Alias: requesterAID[:12] + "…", Status: "accepted",
+		AID: aid, Alias: aid[:12] + "…", Status: "accepted",
 		ContactCategory: "general", ContactSource: ContactSourceManual,
 	})
 }
@@ -711,8 +716,9 @@ func (s *Service) ApplyAcceptCallback(cb AcceptCallback) error {
 }
 
 // enrollWitnessForUsUndoably is enrollWitnessForUs, and the way to put back
-// what it changed: the earlier records as they were, and where there were
-// none, no record. It returns the first thing it could not put back.
+// what it changed: whether the contact was a witness, the earlier record of the
+// enrolment as it was, and where there was none, no record. It returns the first
+// thing it could not put back.
 func (s *Service) enrollWitnessForUsUndoably(responderAID, backendType string) (func() error, error) {
 	prevContact, _ := s.Contacts.GetContact(responderAID)
 	prevMeta, _ := s.Store.GetContactMeta(responderAID)
@@ -722,7 +728,8 @@ func (s *Service) enrollWitnessForUsUndoably(responderAID, backendType string) (
 	return func() error {
 		var first error
 		if prevContact != nil {
-			if err := s.Contacts.SaveContact(*prevContact); err != nil {
+			// One removed meanwhile has nothing to be put back.
+			if err := s.setIsWitness(responderAID, prevContact.IsWitness); err != nil && !errors.Is(err, store.ErrNoSuchContact) {
 				first = err
 			}
 		}
@@ -741,17 +748,11 @@ func (s *Service) enrollWitnessForUsUndoably(responderAID, backendType string) (
 
 // enrollWitnessForUs marks responder as a witness FOR our AID (broadcast pool).
 func (s *Service) enrollWitnessForUs(responderAID, backendType string) error {
-	c, err := s.Contacts.GetContact(responderAID)
-	if err != nil {
-		return err
-	}
 	// A request is only ever sent to a contact, so an answer from anybody
 	// else is not one to act on, and is never a reason to make them a contact.
-	if c == nil {
+	if err := s.setIsWitness(responderAID, true); errors.Is(err, store.ErrNoSuchContact) {
 		return fmt.Errorf("%s is not a contact", responderAID)
-	}
-	c.IsWitness = true
-	if err := s.Contacts.SaveContact(*c); err != nil {
+	} else if err != nil {
 		return err
 	}
 	if backendType == "" {

@@ -33,6 +33,7 @@ type ContactStore interface {
 	GetContacts() ([]store.ContactRecord, error)
 	GetContact(aid string) (*store.ContactRecord, error)
 	SaveContact(contact store.ContactRecord) error
+	ChangeContact(aid string, change func(*store.ContactRecord) error) error
 	GetIdentity() (*store.IdentityState, error)
 	SaveWitnessReceipt(rec store.WitnessReceiptRecord) error
 	GetWitnessReceipts(eventSAID string) ([]store.WitnessReceiptRecord, error)
@@ -908,6 +909,9 @@ func (s *Service) ReceiveSignedEvent(signerAID string, rawEvent []byte, sigs []s
 			return nil, err
 		}
 		s.recordDelegate(signerAID, enrolUnder)
+		if err := s.keepDelegateAsContact(signerAID); err != nil {
+			return nil, err
+		}
 	}
 
 	now := NowRFC3339()
@@ -2328,6 +2332,15 @@ func (s *Service) RecordHeartbeatResult(contactAID string, ok bool) {
 	_ = s.Store.SaveContactMeta(*meta)
 }
 
+// setIsWitness says whether a contact is relied on as a witness. It never brings
+// back one that was removed: that is store.ErrNoSuchContact.
+func (s *Service) setIsWitness(contactAID string, is bool) error {
+	return s.Contacts.ChangeContact(contactAID, func(c *store.ContactRecord) error {
+		c.IsWitness = is
+		return nil
+	})
+}
+
 // dropWitness stops relying on a witness that is no longer answering.
 //
 // This changes what THIS agent does; it does not change what the identity has
@@ -2341,12 +2354,12 @@ func (s *Service) RecordHeartbeatResult(contactAID string, ok bool) {
 // witnesses, the log says four, and nobody notices until a verification fails
 // for a reason nothing explains.
 func (s *Service) dropWitness(contactAID string) {
-	c, _ := s.Contacts.GetContact(contactAID)
-	if c == nil {
+	if err := s.setIsWitness(contactAID, false); err != nil {
+		if !errors.Is(err, store.ErrNoSuchContact) {
+			log.Printf("[witness] %s is not answering and could not be dropped: %v", contactAID, err)
+		}
 		return
 	}
-	c.IsWitness = false
-	_ = s.Contacts.SaveContact(*c)
 	if meta, _ := s.Store.GetContactMeta(contactAID); meta != nil && meta.WitnessKey != "" {
 		s.noteDesignationDrift(contactAID, meta.WitnessKey)
 	}

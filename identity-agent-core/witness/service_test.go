@@ -49,6 +49,20 @@ func (m *memContacts) SaveContact(c store.ContactRecord) error {
 	return nil
 }
 
+func (m *memContacts) ChangeContact(aid string, change func(*store.ContactRecord) error) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.contacts[aid]
+	if !ok {
+		return store.ErrNoSuchContact
+	}
+	if err := change(&c); err != nil {
+		return err
+	}
+	m.contacts[aid] = c
+	return nil
+}
+
 func (m *memContacts) GetIdentity() (*store.IdentityState, error) {
 	return m.identity, nil
 }
