@@ -2,22 +2,40 @@ package keysetfiles
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"identity-agent-core/internal/coretypes"
+	"identity-agent-core/messagingkeys"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/secureenclave/seedwraptest"
 )
 
+// keys is a keyset, the same one for the same word. The word is in it, readable.
 func keys(what string) json.RawMessage {
-	return json.RawMessage(`{"aid":"E","x_priv":"private-` + what + `"}`)
+	raw, _ := madeKeys.LoadOrStore(what, sync.OnceValue(func() json.RawMessage {
+		seed := sha256.Sum256([]byte(what))
+		k, err := messagingkeys.Derive(seed[:])
+		if err != nil {
+			panic(err)
+		}
+		out, err := k.Marshal("private-" + what)
+		if err != nil {
+			panic(err)
+		}
+		return out
+	}))
+	return bytes.Clone(raw.(func() json.RawMessage)())
 }
+
+var madeKeys sync.Map
 
 // written puts a file from before in a new data directory.
 func written(t *testing.T, sets map[string]json.RawMessage) Files {

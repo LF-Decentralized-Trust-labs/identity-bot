@@ -1,6 +1,7 @@
 package recovery
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 
 	"identity-agent-core/backup"
 	"identity-agent-core/keysetfiles"
+	"identity-agent-core/lockgate"
+	"identity-agent-core/secureenclave"
 	"identity-agent-core/secureenclave/seedwraptest"
 )
 
@@ -118,6 +121,48 @@ func TestAnAbandonedRestoreLeavesAKeyThatOpensTheMessagingKeys(t *testing.T) {
 		if _, found, err := keys.Get("EMine"); err != nil || !found {
 			t.Errorf("replaced %v: found %v, %v", replaced, found, err)
 		}
+	}
+}
+
+// The identity secret is changed after a restore set the machine's own messaging
+// keys aside and before it is abandoned. The copy kept for the abandon was moved
+// with everything else, and opens them.
+func TestAnAbandonedRestoreLeavesMessagingKeysThatOpenAfterAChangeOfTheSecret(t *testing.T) {
+	seedwraptest.ThisMachineCanProtectASeed(t)
+	t.Cleanup(lockgate.Install())
+	s := &Service{DataDir: t.TempDir()}
+	gate := lockgate.NewSession(lockgate.OpenProfile(s.DataDir, "profile-a"), &lockgate.Gate{Mode: lockgate.ModePhone})
+	if err := gate.Found(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := secureenclave.StoreIdentityRootSeed(s.DataDir, bytes.Repeat([]byte{7}, 32)); err != nil {
+		t.Fatal(err)
+	}
+	keys := keysetfiles.Files{DataDir: s.DataDir}
+	if err := keys.Put(keysetfiles.Keyset{Name: "EMine", Keys: []byte(`{"x_priv":"mine"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.keepWhatTheImportReplaces("one", &checkedPayload{}); err != nil {
+		t.Fatal(err)
+	}
+	// The restore's own keys are under another device key.
+	if err := os.RemoveAll(filepath.Join(s.DataDir, keysetfiles.Dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := backup.RestoreFile(s.DataDir, keysetfiles.TogetherFile, []byte(`{"ERestored":{"x_priv":"restored"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := keys.Tidy(time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := gate.ChangeSecret("", "a long enough secret"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.putBackTheFilesOf("one"); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := keys.Get("EMine"); err != nil || !found {
+		t.Errorf("the machine's own keys: found %v, %v", found, err)
 	}
 }
 

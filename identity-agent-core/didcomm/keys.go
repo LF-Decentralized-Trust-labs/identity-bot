@@ -24,7 +24,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/json"
 	"fmt"
 
 	"github.com/cloudflare/circl/kem/mlkem/mlkem768"
@@ -32,6 +31,7 @@ import (
 	"golang.org/x/crypto/curve25519"
 
 	"identity-agent-core/iacrypto"
+	"identity-agent-core/messagingkeys"
 )
 
 // KeySet is one identity's full hybrid DIDComm keyset — the private halves. It is
@@ -235,79 +235,18 @@ func (d *DID) aid() string { return d.AID }
 
 // --- persistence: a KeySet serializes to/from a portable JSON blob (owner-only). ---
 
-type keySetWire struct {
-	AID     string `json:"aid"`
-	EdPriv  string `json:"ed_priv"`
-	DsaPriv string `json:"dsa_priv"`
-	XPriv   string `json:"x_priv"`
-	KemPriv string `json:"kem_priv"`
-}
-
 // Marshal serializes the private keyset (for encrypted-at-rest storage by the caller).
 func (k *KeySet) Marshal() ([]byte, error) {
-	dsaB, err := k.DsaPriv.MarshalBinary()
-	if err != nil {
-		return nil, err
-	}
-	kemB, err := k.KemPriv.MarshalBinary()
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(keySetWire{
-		AID:     k.AID,
-		EdPriv:  b64.EncodeToString(k.EdPriv),
-		DsaPriv: b64.EncodeToString(dsaB),
-		XPriv:   b64.EncodeToString(k.XPriv[:]),
-		KemPriv: b64.EncodeToString(kemB),
-	})
+	return (&messagingkeys.Keys{EdPriv: k.EdPriv, DsaPriv: k.DsaPriv, XPriv: k.XPriv, KemPriv: k.KemPriv}).Marshal(k.AID)
 }
 
 // UnmarshalKeySet restores a KeySet from Marshal output.
 func UnmarshalKeySet(data []byte) (*KeySet, error) {
-	var w keySetWire
-	if err := json.Unmarshal(data, &w); err != nil {
-		return nil, err
-	}
-	edB, err := b64.DecodeString(w.EdPriv)
-	if err != nil || len(edB) != ed25519.PrivateKeySize {
-		return nil, fmt.Errorf("bad ed priv")
-	}
-	dsaB, err := b64.DecodeString(w.DsaPriv)
+	aid, k, err := messagingkeys.Unmarshal(data)
 	if err != nil {
 		return nil, err
 	}
-	dsaPriv, err := mldsa65.Scheme().UnmarshalBinaryPrivateKey(dsaB)
-	if err != nil {
-		return nil, err
-	}
-	kemB, err := b64.DecodeString(w.KemPriv)
-	if err != nil {
-		return nil, err
-	}
-	kemPriv, err := mlkem768.Scheme().UnmarshalBinaryPrivateKey(kemB)
-	if err != nil {
-		return nil, err
-	}
-	xB, err := b64.DecodeString(w.XPriv)
-	if err != nil || len(xB) != 32 {
-		return nil, fmt.Errorf("bad x priv")
-	}
-	ks := &KeySet{
-		AID:     w.AID,
-		EdPriv:  ed25519.PrivateKey(edB),
-		EdPub:   ed25519.PrivateKey(edB).Public().(ed25519.PublicKey),
-		DsaPriv: dsaPriv.(*mldsa65.PrivateKey),
-		KemPriv: kemPriv.(*mlkem768.PrivateKey),
-	}
-	copy(ks.XPriv[:], xB)
-	pub, err := curve25519.X25519(ks.XPriv[:], curve25519.Basepoint)
-	if err != nil {
-		return nil, err
-	}
-	copy(ks.XPub[:], pub)
-	ks.DsaPub = dsaPriv.(*mldsa65.PrivateKey).Public().(*mldsa65.PublicKey)
-	ks.KemPub = kemPriv.(*mlkem768.PrivateKey).Public().(*mlkem768.PublicKey)
-	return ks, nil
+	return keySetOf(aid, k), nil
 }
 
 // PublicMaterial returns the raw public halves of this keyset, in the form an

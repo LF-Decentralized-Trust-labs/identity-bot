@@ -6,7 +6,9 @@
 //	                                (secureenclave.HoldKeyUnderTheGate): under the
 //	                                hardware key, and under the log-out lock where
 //	                                the profile has one
-//	messaging_keys/<name>.keyset    one keyset, sealed with AES-256-GCM
+//	messaging_keys/<name>.keyset    one keyset, sealed with AES-256-GCM, and
+//	                                unsealed beside it the fingerprint of its
+//	                                public half
 //	didcomm_keys.json               where every keyset was kept together, readable
 //	                                by whoever read the file; now a note
 //
@@ -15,6 +17,18 @@
 // key that works, the device key is held unwrapped, as every held key is there
 // (KeyToHoldUnderTheWrapper), and then a copy of the directory still holds
 // everything; it is put under the hardware at the first start that can.
+//
+// THE FINGERPRINT tells two keysets filed under one name apart where one of them
+// does not open here, so that a backup says it lacks it. It is a digest of the
+// four public keys, which are no secret, and nothing private goes into it. Whoever reads the folder learns nothing they
+// could compute a key from. If they already know a set of public keys, they can
+// tell that its private half is kept here and whether it is in force or replaced,
+// and they see where two files hold the same keyset, also across two copies of the
+// folder. The names of the files say as much to whoever knows an identifier. The seal is bound to it: a file whose
+// fingerprint was exchanged does not open. Where the key is gone nobody can check
+// that, and whoever can write there could remove the file as well. An earlier file
+// of the same name, sealed under the same key and put back, opens: the seal shows
+// which keyset a file holds, not that it is the latest.
 //
 // TAKING OVER THE FILE FROM BEFORE. While didcomm_keys.json holds keysets, it
 // is the record. Every keyset in it is sealed into its own file, all of them
@@ -52,7 +66,9 @@ import (
 	"time"
 
 	"identity-agent-core/atomicfile"
+	"identity-agent-core/iacrypto"
 	"identity-agent-core/internal/coretypes"
+	"identity-agent-core/messagingkeys"
 	"identity-agent-core/secureenclave"
 )
 
@@ -91,8 +107,20 @@ const theNote = `"The messaging keys are in the messaging_keys folder, sealed by
 var DeviceKeyFile = filepath.Join(Dir, deviceKeyFile)
 
 func init() {
-	// Changing the identity secret re-seals the device key with the seed.
-	secureenclave.RegisterGateSealedKeyFile(DeviceKeyFile, deviceKeyUse)
+	// Changing the identity secret re-seals the device key with the seed, and is
+	// refused where that key does not open: left behind, it would never open again.
+	secureenclave.RegisterGateSealedKeyFileThatMustMove(DeviceKeyFile, deviceKeyUse)
+	// And the key of each folder set aside, which is still tried (bringBack).
+	RegisterACopyOfTheDeviceKey(filepath.Join(SetAsidePrefix+"*", deviceKeyFile))
+}
+
+// RegisterACopyOfTheDeviceKey says where another package keeps a copy of
+// DeviceKeyFile, relative to the data directory and possibly as a pattern, so
+// that the copy is still under the profile's own keys when it is put back. A
+// copy that does not open does not stop a change of the identity secret; one that
+// cannot be read does.
+func RegisterACopyOfTheDeviceKey(rel string) {
+	secureenclave.RegisterGateSealedKeyFile(rel, deviceKeyUse)
 }
 
 // PreviousName is the name aid's replaced keyset is filed under.
@@ -107,6 +135,28 @@ type Keyset struct {
 	Keys json.RawMessage `json:"keys"`
 	// Since is when a replaced keyset was replaced, zero for any other.
 	Since time.Time `json:"since"`
+
+	// fingerprint is what the file it was read from says beside it.
+	fingerprint string
+}
+
+// fingerprintOf is the digest of keys' public half: of the seal a key log commits
+// to that half with. Empty for what is no keyset.
+func fingerprintOf(keys json.RawMessage) string {
+	_, k, err := messagingkeys.Unmarshal(keys)
+	if err != nil {
+		return ""
+	}
+	anchor, err := k.Anchor()
+	if err != nil {
+		return ""
+	}
+	body, err := json.Marshal(anchor) // a map is written in the order of its names
+	if err != nil {
+		return ""
+	}
+	out, _ := iacrypto.Blake3QB64(append([]byte("identity-agent messaging keyset public half 1|"), body...))
+	return out
 }
 
 // Opened remembers the device key while a profile is open, so that a message
@@ -492,17 +542,28 @@ func (f Files) notHeld(name string) error {
 // name of their file, and where each is in the data directory.
 func (f Files) stillTried() (map[string]string, error) {
 	waiting := map[string]string{}
+	var reading error // a folder that cannot be read may hold any of them
 	err := f.eachAside(func(aside Files, since time.Time) {
-		held, _ := os.ReadFile(aside.keyPath())
-		if now().Sub(since) > setAsideIsTried || !secureenclave.HeldKeyIsWrapped(held) {
+		if now().Sub(since) > setAsideIsTried {
 			return
 		}
-		files, _ := aside.sealedFiles()
+		held, err := os.ReadFile(aside.keyPath())
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			reading = err
+			return
+		}
+		if !secureenclave.HeldKeyIsWrapped(held) {
+			return
+		}
+		files, err := aside.sealedFiles()
+		if err != nil {
+			reading = err
+		}
 		for _, rel := range files {
 			waiting[filepath.Base(rel)] = rel
 		}
 	})
-	return waiting, err
+	return waiting, errors.Join(err, reading)
 }
 
 // comeBack looks for the keyset filed under name in the folders set aside, where
@@ -550,6 +611,9 @@ func (f Files) bringBack() error {
 				have, found, _ = f.open(key, k.Name)
 			}
 			if found && !(strings.HasPrefix(k.Name, previousPrefix) && k.Since.After(have.Since)) {
+				if fingerprintOf(have.Keys) != fingerprintOf(k.Keys) && now().Sub(k.Since) <= aReplacedKeysetIsKept {
+					all = false // still needed, and there is no place for it: it stays where it is, and is named
+				}
 				return nil
 			}
 			return f.seal(key, k)
@@ -606,14 +670,20 @@ func (f Files) deviceKey(mayMake bool) ([]byte, error) {
 	}
 	key, held, _, err := f.openDeviceKey()
 	if errors.Is(err, fs.ErrNotExist) && mayMake {
+		if beforeListing != nil {
+			beforeListing()
+		}
 		sealed, lerr := SealedFiles(f.DataDir)
 		if lerr != nil {
 			return nil, lerr
 		}
-		if len(sealed) > 0 {
+		if len(sealed) == 0 {
+			key, held, err = f.makeDeviceKey()
+		} else if key, held, _, err = f.openDeviceKey(); errors.Is(err, fs.ErrNotExist) {
+			// Read once more, because another process may have made the key and
+			// sealed keysets under it in between.
 			return nil, errDeviceKeyGone
 		}
-		key, held, err = f.makeDeviceKey()
 	}
 	if err != nil {
 		return nil, err
@@ -623,6 +693,9 @@ func (f Files) deviceKey(mayMake bool) ([]byte, error) {
 	}
 	return key, nil
 }
+
+// beforeListing lets a test act between the two looks above.
+var beforeListing func()
 
 func (f Files) makeDeviceKey() (key, held []byte, err error) {
 	key = make([]byte, 32)
@@ -656,17 +729,26 @@ func sealer(key []byte) (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
-// boundTo is what a sealed keyset is bound to: its file, so that one put in
-// another's place does not open as that one.
-func boundTo(file string) []byte { return []byte("identity-agent messaging keyset 1|" + file) }
-
+// sealedKeyset is a keyset's file. One of version 1 has no fingerprint; Tidy
+// seals it again as version 2.
 type sealedKeyset struct {
 	V      int    `json:"v"`
-	Sealed string `json:"sealed"` // nonce and AES-256-GCM, base64
+	Public string `json:"public,omitempty"` // the fingerprint of the public half
+	Sealed string `json:"sealed"`           // nonce and AES-256-GCM, base64
+}
+
+// boundTo is what a sealed keyset is bound to: its file, so that one put in
+// another's place does not open as that one, and its fingerprint.
+func (s sealedKeyset) boundTo(file string) []byte {
+	if s.V == 1 {
+		return []byte("identity-agent messaging keyset 1|" + file)
+	}
+	return []byte("identity-agent messaging keyset 2|" + s.Public + "|" + file)
 }
 
 func (f Files) seal(key []byte, k Keyset) error {
-	if have, found, err := f.open(key, k.Name); err == nil && found && same(have, k) {
+	out := sealedKeyset{V: 2, Public: fingerprintOf(k.Keys)}
+	if have, found, err := f.open(key, k.Name); err == nil && found && same(have, k) && have.fingerprint == out.Public {
 		return nil // as it is: a backup is not made again for it
 	}
 	plain, err := json.Marshal(k)
@@ -682,8 +764,8 @@ func (f Files) seal(key []byte, k Keyset) error {
 	if _, err := rand.Read(nonce); err != nil {
 		return err
 	}
-	body, err := json.Marshal(sealedKeyset{V: 1,
-		Sealed: base64.StdEncoding.EncodeToString(aead.Seal(nonce, nonce, plain, boundTo(fileOf(k.Name))))})
+	out.Sealed = base64.StdEncoding.EncodeToString(aead.Seal(nonce, nonce, plain, out.boundTo(fileOf(k.Name))))
+	body, err := json.Marshal(out)
 	if err != nil {
 		return err
 	}
@@ -707,7 +789,7 @@ func openSealed(key []byte, file string, raw []byte) (k Keyset, err error) {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return k, err
 	}
-	if s.V != 1 {
+	if s.V != 1 && s.V != 2 {
 		return k, fmt.Errorf("a sealed keyset of version %d, which this version does not read", s.V)
 	}
 	box, err := base64.StdEncoding.DecodeString(s.Sealed)
@@ -722,7 +804,7 @@ func openSealed(key []byte, file string, raw []byte) (k Keyset, err error) {
 		return k, errors.New("cut short")
 	}
 	plain, err := aead.Open(nil, box[:aead.NonceSize()], box[aead.NonceSize():],
-		boundTo(file))
+		s.boundTo(file))
 	if err != nil {
 		return k, err
 	}
@@ -732,6 +814,9 @@ func openSealed(key []byte, file string, raw []byte) (k Keyset, err error) {
 	}
 	if fileOf(k.Name) != file {
 		return k, errors.New("it is another name's keyset")
+	}
+	if s.V != 1 {
+		k.fingerprint = s.Public
 	}
 	return k, nil
 }
@@ -921,6 +1006,18 @@ func (f Files) Tidy(grace time.Duration) error {
 		if strings.HasPrefix(k.Name, previousPrefix) && now().Sub(k.Since) > grace {
 			return f.remove(file)
 		}
+		if k.fingerprint == "" { // written as version 1
+			key, err := f.deviceKey(false)
+			if err == nil {
+				err = f.seal(key, k)
+			}
+			if f.Opened == nil {
+				clear(key)
+			}
+			if err != nil {
+				log.Printf("[messaging] %s is left without its fingerprint, and it is tried again: %v", file, err)
+			}
+		}
 		return nil
 	}, func(file string, err error) {
 		log.Printf("[messaging] ERROR: %s does not open and is left as it is; restore it from a backup: %v", file, err)
@@ -988,8 +1085,13 @@ func (f Files) Together() (raw []byte, notCarried []string, err error) {
 		return nil, nil, fmt.Errorf("the folder of messaging keys cannot be read: %w", err)
 	}
 	sets := map[string]json.RawMessage{}
+	carried := map[string]bool{} // by fingerprint
 	err = f.each(func(_ string, k Keyset) error {
 		sets[k.Name] = k.Keys
+		if k.fingerprint == "" {
+			k.fingerprint = fingerprintOf(k.Keys)
+		}
+		carried[k.fingerprint] = true
 		if aid, ok := strings.CutPrefix(k.Name, previousPrefix); ok {
 			sets[PreviousSinceName(aid)], _ = json.Marshal(k.Since.UTC().Format(time.RFC3339))
 		}
@@ -1005,30 +1107,45 @@ func (f Files) Together() (raw []byte, notCarried []string, err error) {
 		log.Printf("[messaging] ERROR: the messaging keys do not open on this device, and no backup carries them: %v", err)
 		notCarried = here
 	}
-	// And what is only in a folder set aside, whether or not it may still open,
-	// except what an identifier held here no longer needs.
+	// A replaced keyset that does not open is needed no longer than one that does.
+	// When it was replaced is sealed; its file was written then or later.
+	for name := range sets {
+		old := filepath.Join(Dir, fileOf(PreviousName(name)))
+		if at, serr := os.Stat(filepath.Join(f.DataDir, old)); serr == nil && now().Sub(at.ModTime()) > aReplacedKeysetIsKept {
+			notCarried = slices.DeleteFunc(notCarried, func(rel string) bool { return rel == old })
+		}
+	}
+	for name, keys := range notYet {
+		sets[name] = keys
+		carried[fingerprintOf(keys)] = true
+	}
+	delete(carried, "") // says of no two that they are the same
+	// And what is only in a folder set aside, whether or not it may still open. It
+	// is told by its fingerprint, not its name: an older archive may have put
+	// another keyset under the same one. What takes the place of a keyset held
+	// here is needed as long as a replaced one is.
 	past := map[string]bool{}
 	for name := range sets {
-		past[fileOf(PreviousName(name))], past[fileOf(replacementPrefix+name)] = true, true
+		past[fileOf(name)], past[fileOf(PreviousName(name))], past[fileOf(replacementPrefix+name)] = true, true, true
 	}
 	if err := f.eachAside(func(aside Files, since time.Time) {
-		files, _ := aside.sealedFiles()
+		files, err := aside.sealedFiles()
+		if err != nil {
+			notCarried = append(notCarried, filepath.Base(aside.folder()))
+		}
 		for _, rel := range files {
-			file := filepath.Base(rel)
-			if past[file] && now().Sub(since) > aReplacedKeysetIsKept {
+			var s sealedKeyset
+			raw, _ := os.ReadFile(filepath.Join(f.DataDir, rel))
+			_ = json.Unmarshal(raw, &s)
+			if s.V != 1 && carried[s.Public] || past[filepath.Base(rel)] && now().Sub(since) > aReplacedKeysetIsKept {
 				continue
 			}
-			if !slices.Contains(here, filepath.Join(Dir, file)) {
-				notCarried = append(notCarried, rel)
-			}
+			notCarried = append(notCarried, rel)
 		}
 	}); err != nil {
 		return nil, nil, fmt.Errorf("the messaging keys cannot be listed: %w", err)
 	}
 	sort.Strings(notCarried)
-	for name, keys := range notYet {
-		sets[name] = keys
-	}
 	if len(sets) == 0 {
 		return nil, notCarried, nil
 	}

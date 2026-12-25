@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -98,17 +100,61 @@ func KeepTheGateKey(dataDir string) (letGo func()) {
 
 var (
 	gateKeyFilesMu sync.Mutex
-	gateKeyFiles   = map[string]string{} // path relative to the data directory -> what
+	gateKeyFiles   = map[string]gateKeyFile{} // by path relative to the data directory
 )
+
+// gateKeyFile is what a registered file's key is held for, and whether a change
+// of the gate key is refused where the file does not open.
+type gateKeyFile struct {
+	what     string
+	mustMove bool
+	// copied is that a pattern found it: a copy kept beside the key in use.
+	copied bool
+}
 
 // RegisterGateSealedKeyFile tells this package that the file at rel (relative to
 // a profile's data directory) holds a key made by HoldKeyUnderTheGate for what,
 // so that changing the gate key (the identity secret) re-seals it with the seed.
 // A package that holds such a key calls this once, at init.
+//
+// rel may be a pattern (path.Match, with the slashes of either platform): a
+// package that keeps copies of its key beside the one in use registers them too.
 func RegisterGateSealedKeyFile(rel, what string) {
+	registerGateKeyFile(rel, gateKeyFile{what: what})
+}
+
+// RegisterGateSealedKeyFileThatMustMove is RegisterGateSealedKeyFile for a key
+// whose loss cannot be made good. A change of the gate key is refused, before it
+// begins, where the hardware does not open the file: that may pass, and a file
+// left under the key that goes would never open again.
+func RegisterGateSealedKeyFileThatMustMove(rel, what string) {
+	registerGateKeyFile(rel, gateKeyFile{what: what, mustMove: true})
+}
+
+func registerGateKeyFile(rel string, file gateKeyFile) {
 	gateKeyFilesMu.Lock()
 	defer gateKeyFilesMu.Unlock()
-	gateKeyFiles[rel] = what
+	gateKeyFiles[filepath.ToSlash(rel)] = file
+}
+
+// gateKeyFilesAt is the registered key files there may be at dataDir, by their
+// path relative to it. A pattern stands for the files it finds.
+func gateKeyFilesAt(dataDir string) map[string]gateKeyFile {
+	gateKeyFilesMu.Lock()
+	defer gateKeyFilesMu.Unlock()
+	files := map[string]gateKeyFile{}
+	for rel, file := range gateKeyFiles {
+		if !strings.ContainsAny(rel, "*?[") {
+			files[filepath.FromSlash(rel)] = file
+			continue
+		}
+		found, _ := fs.Glob(os.DirFS(dataDir), rel)
+		file.copied = true
+		for _, rel := range found {
+			files[filepath.FromSlash(rel)] = file
+		}
+	}
+	return files
 }
 
 // ReSealGateHeldSecrets moves everything held under the gate key besides the
@@ -120,39 +166,36 @@ func RegisterGateSealedKeyFile(rel, what string) {
 // logged: there is nothing in it to move, and it must not keep the seed, which
 // moves with it, from being opened.
 func ReSealGateHeldSecrets(dataDir string, open, seal func([]byte) ([]byte, error)) error {
-	return reSealGateHeldSecrets(dataDir, open, seal, func(path string, b []byte) error {
+	return reSealGateHeldSecrets(dataDir, open, seal, false, func(path string, b []byte) error {
 		return atomicfile.Write(path, b, 0o600)
 	})
 }
 
 // GateHeldSecretsCanMove does all that ReSealGateHeldSecrets does except write.
 // It is asked before a change of the gate key begins, because one that has begun
-// must be finished before the identity opens again.
+// must be finished before the identity opens again. For the same reason only this
+// refuses a file that must move and does not open.
 func GateHeldSecretsCanMove(dataDir string, open, seal func([]byte) ([]byte, error)) error {
-	return reSealGateHeldSecrets(dataDir, open, seal, func(string, []byte) error { return nil })
+	return reSealGateHeldSecrets(dataDir, open, seal, true, func(string, []byte) error { return nil })
 }
 
-func reSealGateHeldSecrets(dataDir string, open, seal func([]byte) ([]byte, error), write func(string, []byte) error) error {
+func reSealGateHeldSecrets(dataDir string, open, seal func([]byte) ([]byte, error), asked bool, write func(string, []byte) error) error {
 	for _, slot := range []phraseSlot{slotInForce, slotMovingTo} {
 		if err := reSealPhrase(slot, dataDir, open, seal, write); err != nil {
 			return err
 		}
 	}
-	gateKeyFilesMu.Lock()
-	files := map[string]string{}
-	for k, v := range gateKeyFiles {
-		files[k] = v
-	}
-	gateKeyFilesMu.Unlock()
-	for rel, what := range files {
-		if err := reSealKeyFile(filepath.Join(dataDir, rel), what, dataDir, open, seal, write); err != nil {
+	for rel, file := range gateKeyFilesAt(dataDir) {
+		if err := reSealKeyFile(filepath.Join(dataDir, rel), file.what, dataDir, open, seal, asked && file.mustMove, write); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func reSealKeyFile(path, what, dataDir string, open, seal func([]byte) ([]byte, error), write func(string, []byte) error) error {
+// reSealKeyFile moves one key file. refuse is that hardware which does not open it
+// is an error however long it goes on.
+func reSealKeyFile(path, what, dataDir string, open, seal func([]byte) ([]byte, error), refuse bool, write func(string, []byte) error) error {
 	held, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -172,6 +215,10 @@ func reSealKeyFile(path, what, dataDir string, open, seal func([]byte) ([]byte, 
 	} else if err != nil {
 		if errors.Is(err, ErrHeldForSomethingElse) {
 			err = gerr
+		}
+		if refuse && !errors.Is(err, ErrNotAHeldKey) {
+			return fmt.Errorf("the %s key does not open on this device now, and would never open again under another secret. "+
+				"Try again later; if it still does not open then, restore from a backup first: %w", what, err)
 		}
 		if theHardwareRefuses(dataDir, what, held) {
 			log.Printf("[secureenclave] ERROR: this device's hardware works and does not open the %s key, which is left as it is: %v", what, err)
@@ -304,19 +351,17 @@ func AHeldSecretLacksTheGateLayer(dataDir string) bool {
 			return true
 		}
 	}
-	gateKeyFilesMu.Lock()
-	files := map[string]string{}
-	for k, v := range gateKeyFiles {
-		files[k] = v
-	}
-	gateKeyFilesMu.Unlock()
-	for rel, what := range files {
+	for rel, file := range gateKeyFilesAt(dataDir) {
 		raw, err := os.ReadFile(filepath.Join(dataDir, rel))
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		var env heldKeyEnvelope
-		if err != nil || json.Unmarshal(raw, &env) != nil || env.Holder != holderHeldKey+":"+what+keyUnderGateSuffix {
+		bad := err == nil && (json.Unmarshal(raw, &env) != nil || env.V < 1 || env.Wrap == "")
+		if bad && file.copied {
+			continue // a damaged copy, set aside because it is: no key is in it
+		}
+		if err != nil || bad || env.Holder != holderHeldKey+":"+file.what+keyUnderGateSuffix {
 			return true
 		}
 	}

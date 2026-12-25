@@ -9,8 +9,12 @@ func DeriveKeySet(aid string, seed []byte) (*KeySet, error) {
 	if err != nil {
 		return nil, err
 	}
+	return keySetOf(aid, k), nil
+}
+
+func keySetOf(aid string, k *messagingkeys.Keys) *KeySet {
 	return &KeySet{AID: aid, EdPub: k.EdPub, EdPriv: k.EdPriv, DsaPub: k.DsaPub, DsaPriv: k.DsaPriv,
-		XPub: k.XPub, XPriv: k.XPriv, KemPub: k.KemPub, KemPriv: k.KemPriv}, nil
+		XPub: k.XPub, XPriv: k.XPriv, KemPub: k.KemPub, KemPriv: k.KemPriv}
 }
 
 // Anchor is the seal a key log commits to this keyset with, as

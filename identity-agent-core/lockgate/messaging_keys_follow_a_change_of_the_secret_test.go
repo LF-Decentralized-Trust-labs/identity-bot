@@ -94,15 +94,24 @@ func TestADamagedKeyFileDoesNotStopAChangeOfTheSecret(t *testing.T) {
 	if err := f.Put(keysetfiles.Keyset{Name: "EOwn", Keys: []byte(`{"x_priv":"own"}`)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(r.dir, keysetfiles.DeviceKeyFile), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.s.ChangeSecret("", aLongSecret); err != nil {
-		t.Fatal(err)
-	}
-	r.startedAgain()
-	if _, found, err := f.Get("EOwn"); err == nil || found {
-		t.Errorf("a key whose file is damaged reads as found %v, %v", found, err)
+	path, secret := filepath.Join(r.dir, keysetfiles.DeviceKeyFile), ""
+	whole, _ := os.ReadFile(path)
+	blob := base64.StdEncoding.EncodeToString(wrappedOf(t, r.dir))
+	for _, damaged := range [][]byte{nil, bytes.Replace(whole, []byte(blob), []byte("!!"), 1)} {
+		if err := os.WriteFile(path, damaged, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.s.ChangeSecret(secret, secret+aLongSecret); err != nil {
+			t.Fatalf("%q: %v", damaged, err)
+		}
+		secret += aLongSecret
+		r.startedAgain()
+		if _, found, err := f.Get("EOwn"); err == nil || found {
+			t.Errorf("a key whose file is damaged reads as found %v, %v", found, err)
+		}
+		if after, _ := os.ReadFile(path); !bytes.Equal(after, damaged) {
+			t.Errorf("%q was written over", damaged)
+		}
 	}
 }
 
@@ -168,42 +177,148 @@ func (w refusesOneKey) Unwrap(b []byte) ([]byte, error) {
 	return w.Wrapper.Unwrap(b)
 }
 
-// A held key that never opens again, by damage or because its chip is gone, does
-// not keep the owner from changing the identity secret.
-func TestAKeyThatNeverOpensDoesNotStopAChangeOfTheSecret(t *testing.T) {
-	for _, damaged := range []bool{true, false} {
-		r, f := anOpenIdentity(t)
-		if err := f.Put(keysetfiles.Keyset{Name: "EOwn", Keys: []byte(`{"x_priv":"own"}`)}); err != nil {
+// wrappedOf is the hardware's part of the device key at dir.
+func wrappedOf(t *testing.T, dir string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, keysetfiles.DeviceKeyFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var envelope struct{ Key string }
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	blob, err := base64.StdEncoding.DecodeString(envelope.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return blob
+}
+
+// While the hardware does not open the messaging keys' key, a change of the
+// identity secret is refused before it begins, however long that goes on: left
+// behind, the key would never open again. A restore puts it right.
+func TestASecretIsNotChangedWhileTheMessagingKeysDoNotOpen(t *testing.T) {
+	r, f := anOpenIdentity(t)
+	if err := f.Put(keysetfiles.Keyset{Name: "EOwn", Keys: []byte(`{"x_priv":"own"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	works := secureenclave.UseSeedWrapper(refusesOneKey{seedwraptest.Wrapper{Works: true}, wrappedOf(t, r.dir)})
+	err := r.s.ChangeSecret("", aLongSecret)
+	if !errors.Is(err, ErrSecretNotChanged) || !strings.Contains(err.Error(), "restore from a backup") {
+		t.Errorf("%v; want it refused, saying what to do", err)
+	}
+	if _, jerr := os.Stat(r.s.P.path(changeJournalFile)); !os.IsNotExist(jerr) {
+		t.Error("refused, and begun")
+	}
+	works()
+	r.startedAgain()
+	if _, found, err := f.Get("EOwn"); err != nil || !found {
+		t.Fatalf("once the hardware opens it again: found %v, %v", found, err)
+	}
+
+	t.Cleanup(secureenclave.UseSeedWrapper(refusesOneKey{seedwraptest.Wrapper{Works: true}, wrappedOf(t, r.dir)}))
+	if err := os.WriteFile(filepath.Join(r.dir, keysetfiles.TogetherFile), []byte(`{"EOwn":{"x_priv":"own"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Tidy(time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.s.ChangeSecret("", aLongSecret); err != nil {
+		t.Errorf("after a restore: %v", err)
+	}
+	r.startedAgain()
+	if _, found, err := f.Get("EOwn"); err != nil || !found {
+		t.Errorf("after a restore and a change: found %v, %v", found, err)
+	}
+}
+
+// A change that has begun is finished though that key stops opening: the
+// identity must open again.
+func TestAChangeThatHasBegunIsFinishedThoughAKeyDoesNotOpen(t *testing.T) {
+	r, f := anOpenIdentity(t)
+	if err := f.Put(keysetfiles.Keyset{Name: "EOwn", Keys: []byte(`{"x_priv":"own"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { afterStep = nil })
+	afterStep = func(step string) error {
+		if step == "journalled" {
+			return errors.New("stopped")
+		}
+		return nil
+	}
+	if err := r.s.ChangeSecret("", aLongSecret); err == nil {
+		t.Fatal("setup: it did not stop")
+	}
+	afterStep = nil
+	t.Cleanup(secureenclave.UseSeedWrapper(refusesOneKey{seedwraptest.Wrapper{Works: true}, wrappedOf(t, r.dir)}))
+	r.startedAgain()
+	if !r.s.P.HasSecret() {
+		t.Error("the change was not finished")
+	}
+}
+
+// Messaging keys that a restore set aside, because the hardware was failing, come
+// back though the identity secret was changed in between.
+func TestWhatWasSetAsideOpensAfterAChangeOfTheSecret(t *testing.T) {
+	r, f := anOpenIdentity(t)
+	for _, name := range []string{"EOwn", "ENewer"} {
+		if err := f.Put(keysetfiles.Keyset{Name: name, Keys: []byte(`{"x_priv":"` + name + `"}`)}); err != nil {
 			t.Fatal(err)
 		}
-		path := filepath.Join(r.dir, keysetfiles.DeviceKeyFile)
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var envelope map[string]any
-		if err := json.Unmarshal(raw, &envelope); err != nil {
-			t.Fatal(err)
-		}
-		if damaged {
-			envelope["key"] = "!!"
-			raw, _ = json.Marshal(envelope)
-			if err := os.WriteFile(path, raw, 0o600); err != nil {
-				t.Fatal(err)
-			}
-		} else {
-			blob, err := base64.StdEncoding.DecodeString(envelope["key"].(string))
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(secureenclave.UseSeedWrapper(refusesOneKey{seedwraptest.Wrapper{Works: true}, blob}))
-		}
-		if err := r.s.ChangeSecret("", aLongSecret); err != nil {
-			t.Fatalf("damaged %v: %v", damaged, err)
-		}
-		r.startedAgain()
-		if after, _ := os.ReadFile(path); !bytes.Equal(after, raw) {
-			t.Errorf("damaged %v: the file was written over", damaged)
-		}
+	}
+	works := secureenclave.UseSeedWrapper(refusesOneKey{seedwraptest.Wrapper{Works: true}, wrappedOf(t, r.dir)})
+	if err := os.WriteFile(filepath.Join(r.dir, keysetfiles.TogetherFile), []byte(`{"EOwn":{"x_priv":"EOwn"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := f.Get("EOwn"); !found {
+		t.Fatalf("setup: %v", err)
+	}
+	if aside, _ := filepath.Glob(filepath.Join(r.dir, keysetfiles.SetAsidePrefix+"*")); len(aside) != 1 {
+		t.Fatalf("setup: set aside: %v", aside)
+	}
+	works() // it opens again, and the daily check has not run yet
+	if err := r.s.ChangeSecret("", aLongSecret); err != nil {
+		t.Fatal(err)
+	}
+	r.startedAgain()
+	if err := f.Tidy(30 * 24 * time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := f.Get("ENewer"); !found {
+		t.Errorf("the keyset that was only in the folder set aside never comes back: %v", err)
+	}
+}
+
+// A damaged key file that a restore set aside is no way in, and must not lower
+// what the lock says it is for good.
+func TestADamagedKeySetAsideDoesNotLowerTheLock(t *testing.T) {
+	r, f := anOpenIdentity(t)
+	if err := f.Put(keysetfiles.Keyset{Name: "EOwn", Keys: []byte(`{"x_priv":"own"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.s.ChangeSecret("", aLongSecret); err != nil {
+		t.Fatal(err)
+	}
+	if c := r.s.P.Class(); c != ClassSecretBound {
+		t.Fatalf("setup: %s", c)
+	}
+	if err := os.WriteFile(filepath.Join(r.dir, keysetfiles.DeviceKeyFile), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.dir, keysetfiles.TogetherFile), []byte(`{"EOwn":{"x_priv":"own"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Tidy(time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if aside, _ := filepath.Glob(filepath.Join(r.dir, keysetfiles.SetAsidePrefix+"*")); len(aside) != 1 {
+		t.Fatalf("setup: %v", aside)
+	}
+	if _, found, err := f.Get("EOwn"); err != nil || !found {
+		t.Fatal(err)
+	}
+	if c := r.s.P.Class(); c != ClassSecretBound {
+		t.Errorf("after a restore put everything right the lock is reported as %s", c)
 	}
 }

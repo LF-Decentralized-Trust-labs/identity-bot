@@ -801,6 +801,9 @@ func lockRefusal(err error) (int, string) {
 	case errors.Is(err, lockgate.ErrStale), errors.Is(err, lockgate.ErrReplayed), errors.Is(err, lockgate.ErrNoNonce),
 		errors.Is(err, lockgate.ErrWrongProfile):
 		return http.StatusBadRequest, "that log-in result cannot be used"
+	case errors.Is(err, lockgate.ErrSecretNotChanged):
+		return http.StatusConflict, "the identity secret was not changed: a key it must move does not open on this device now. " +
+			"Try again later; if it still does not open, restore from a backup first"
 	}
 	return http.StatusInternalServerError, "could not log in"
 }

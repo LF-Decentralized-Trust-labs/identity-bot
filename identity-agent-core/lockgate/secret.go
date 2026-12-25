@@ -50,6 +50,8 @@ var (
 var (
 	ErrSecretNeeded = errors.New("this identity has a secret, and none was given")
 	ErrWrongSecret  = errors.New("that is not this identity's secret")
+	// ErrSecretNotChanged is a change refused before it began.
+	ErrSecretNotChanged = errors.New("the identity secret was not changed")
 )
 
 // DelayedError says a person must wait before the next try.
@@ -249,7 +251,7 @@ func (p *Profile) whatIsHeldCanMove(gk GK) error {
 	if err := secureenclave.GateHeldSecretsCanMove(p.dir,
 		func(b []byte) ([]byte, error) { return Open(gk, label, b) },
 		func(b []byte) ([]byte, error) { return Seal(gk, label, b) }); err != nil {
-		return fmt.Errorf("the identity secret was not changed: %w", err)
+		return fmt.Errorf("%w: %w", ErrSecretNotChanged, err)
 	}
 	return nil
 }
