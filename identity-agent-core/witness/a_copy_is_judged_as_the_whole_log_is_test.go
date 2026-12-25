@@ -320,6 +320,30 @@ func TestAnEmptyLogIsRefused(t *testing.T) {
 	}
 }
 
+// With the error about an event that does not verify comes the state after the
+// events before it, whether keri-go refuses it or it is refused unread.
+func TestALogIsVerifiedUpToItsFirstWrongEvent(t *testing.T) {
+	k := newKeys(t, 2)
+	l := founds(t, keri.InceptionInput{Keys: pubs(t, k[0]), NextDigests: digests(t, k[1])}, all(k[0]))
+	l.interact(all(k[0]))
+	msgs, err := drivers.SignedMessagesFromRecords(l.records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, wrong := range map[string]string{
+		"an event out of place":       string(msgs[0]),
+		"an event with a key of none": strings.Replace(string(msgs[0]), `"k":["`, `"k":["","`, 1),
+	} {
+		state, err := VerifyInOrder(l.aid, [][]byte{msgs[0], msgs[1], []byte(wrong)})
+		if err == nil || state == nil || state.SN() != 1 {
+			t.Errorf("%s: %+v, %v", name, state, err)
+		}
+	}
+	if state, err := VerifyInOrder(l.aid, msgs[1:]); err == nil || state != nil {
+		t.Errorf("with nothing before it: %+v, %v", state, err)
+	}
+}
+
 // The one difference: a next key's digest that is shorter than any digest. No
 // key can open it.
 func TestACopyWithADigestThatIsNoneIsRefused(t *testing.T) {

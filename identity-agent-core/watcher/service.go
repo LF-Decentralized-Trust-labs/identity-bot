@@ -387,6 +387,8 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 		if (an.outcome == "ahead" || an.outcome == "superseded") && an.proof != nil {
 			cands = append(cands, aheadLog{messages: an.proof.LatestMessages, url: an.w.URL})
 			aheadReason = an.proof.Reason
+		} else if an.proof != nil && an.proof.Kind == proofUnprovable && len(an.proof.LatestMessages) > 0 {
+			cands = append(cands, aheadLog{messages: an.proof.LatestMessages, url: an.w.URL, partial: true})
 		}
 	}
 	aheadBest, aheadFork, aheadForkURL := reconcileAhead(in.AID, cands)

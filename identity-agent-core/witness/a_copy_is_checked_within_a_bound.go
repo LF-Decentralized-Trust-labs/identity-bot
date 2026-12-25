@@ -223,7 +223,8 @@ func signedInOrder(aid string, records []map[string]interface{}) (*keri.KeyState
 // signed key log, and returns the key state it leaves in force. It judges a log
 // as keri.ValidateSignedKEL does, but one event at a time, and stops at the
 // first that does not verify or, with ErrAnotherIdentity, is not aid's. So
-// nothing after what aid signed is checked or kept.
+// nothing after what aid signed is checked or kept. With the error comes the
+// state after the events before that one, which do verify; nil if there are none.
 func VerifyInOrder(aid string, messages [][]byte) (*keri.KeyState, error) {
 	return inOrder(aid, messages, WhyNoEvent)
 }
@@ -239,12 +240,12 @@ func inOrder(aid string, messages [][]byte, refused func(*keri.Event) string) (*
 		// The event ends at the last brace: no attachment has one.
 		if ev, err := keri.ParseEvent(m[:bytes.LastIndexByte(m, '}')+1]); err == nil {
 			if why := refused(ev); why != "" {
-				return nil, fmt.Errorf("event %d: %s", i, why)
+				return state, fmt.Errorf("event %d: %s", i, why)
 			}
 		}
 		v, err := keri.VerifyEvent(state, m)
 		if err != nil {
-			return nil, fmt.Errorf("event %d: %w", i, err)
+			return state, fmt.Errorf("event %d: %w", i, err)
 		}
 		if state = v.State; state.Identifier() != aid {
 			return nil, fmt.Errorf("%w: %s, not %s", ErrAnotherIdentity, state.Identifier(), aid)
