@@ -231,6 +231,9 @@ func VerifyInOrder(aid string, messages [][]byte) (*keri.KeyState, error) {
 // inOrder is VerifyInOrder with what an event is refused for before it is
 // verified: refused says why, or nothing.
 func inOrder(aid string, messages [][]byte, refused func(*keri.Event) string) (*keri.KeyState, error) {
+	if len(messages) == 0 {
+		return nil, errors.New("an empty log establishes no identity")
+	}
 	var state *keri.KeyState
 	for i, m := range messages {
 		// The event ends at the last brace: no attachment has one.

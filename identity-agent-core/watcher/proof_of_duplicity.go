@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	keri "github.com/grapeid/keri-go"
 
@@ -292,9 +293,28 @@ type proof struct {
 	AlsoCode string
 }
 
-// judgeWatcherLog is the classifier. presented are the presented log's signed
-// messages, in order.
+// mostOfAReason is how many bytes of a reason are kept: enough to say what is
+// wrong and where. An alert and an event hold it, and its text can quote what
+// the watcher sent.
+const mostOfAReason = 1000
+
+// shortReason is why, cut after mostOfAReason bytes, between two characters.
+func shortReason(why string) string {
+	if len(why) <= mostOfAReason {
+		return why
+	}
+	return strings.ToValidUTF8(why[:mostOfAReason], "") + "…"
+}
+
+// judgeWatcherLog is the classifier, and keeps its reasons short. presented are
+// the presented log's signed messages, in order.
 func judgeWatcherLog(aid string, presented [][]byte, theirs *WatcherLog) proof {
+	p := classifyWatcherLog(aid, presented, theirs)
+	p.Reason, p.AlsoFaulty = shortReason(p.Reason), shortReason(p.AlsoFaulty)
+	return p
+}
+
+func classifyWatcherLog(aid string, presented [][]byte, theirs *WatcherLog) proof {
 	cur, err := keri.ValidateSignedKEL(presented)
 	if err != nil {
 		return proof{Kind: proofUnprovable, Reason: "the presented log does not verify: " + err.Error()}

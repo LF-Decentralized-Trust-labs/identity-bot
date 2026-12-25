@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	keri "github.com/grapeid/keri-go"
 
@@ -94,6 +95,39 @@ func (l *oneKeyLog) interaction(seal string) []byte {
 		l.t.Fatal(err)
 	}
 	return raw
+}
+
+// A reason is kept in an alert, so it is short whatever the watcher sent. The
+// verdict is the same.
+func TestAReasonAWatcherIsFlaggedForIsShort(t *testing.T) {
+	l := newOneKeyLog(t)
+	raw := string(l.rotation(keri.RotationInput{}))
+	// A sequence number that is none, and is quoted in the refusal. Each
+	// character is of three bytes, so the cut falls inside one.
+	wrong := []byte(strings.Replace(raw, `"s":"1"`, `"s":"`+strings.Repeat("ⅷ", mostOfAReason)+`"`, 1))
+	if _, err := keri.ParseEvent(wrong); err == nil || len(err.Error()) < 2*mostOfAReason {
+		t.Fatalf("the refusal is short by itself: %.200v", err)
+	}
+	for where, served := range map[string]*WatcherLog{
+		"in its log": {Messages: [][]byte{l.messages[0], l.signed(wrong, l.by)}},
+		"as a rival": {Messages: l.messages, Rival: [][]byte{l.signed(wrong, l.by)}},
+	} {
+		p := judgeWatcherLog(l.aid, l.messages, served)
+		if p.Kind != proofWatcherFaulty || p.Code == "" {
+			t.Errorf("%s: judged %s, code %q", where, p.Kind, p.Code)
+		}
+		if len(p.Reason) == 0 || len(p.Reason) > mostOfAReason+len("…") || !utf8.ValidString(p.Reason) {
+			t.Errorf("%s: a reason of %d bytes", where, len(p.Reason))
+		}
+	}
+	for _, why := range []string{"", "short", strings.Repeat("x", mostOfAReason)} {
+		if shortReason(why) != why {
+			t.Errorf("a reason of %d bytes is cut", len(why))
+		}
+	}
+	if got := shortReason("x" + strings.Repeat("ⅷ", mostOfAReason)); got != "x"+strings.Repeat("ⅷ", 333)+"…" {
+		t.Errorf("the cut is not between two characters: %q", got[len(got)-8:])
+	}
 }
 
 // A watcher's log is checked up to the first event the identity did not sign,

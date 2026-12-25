@@ -308,6 +308,18 @@ func TestACopyIsJudgedAsTheWholeLogIs(t *testing.T) {
 	t.Logf("%d logs taken and %d refused, both ways", taken, refused)
 }
 
+// A log of no events is no identity's, in order as well as whole.
+func TestAnEmptyLogIsRefused(t *testing.T) {
+	if _, err := keri.ValidateSignedKEL(nil); err == nil {
+		t.Fatal("the whole log is taken")
+	}
+	for _, none := range [][][]byte{nil, {}} {
+		if state, err := VerifyInOrder("E"+strings.Repeat("A", 43), none); err == nil || state != nil {
+			t.Errorf("in order it leaves the state %v, with the error %v", state, err)
+		}
+	}
+}
+
 // The one difference: a next key's digest that is shorter than any digest. No
 // key can open it.
 func TestACopyWithADigestThatIsNoneIsRefused(t *testing.T) {
