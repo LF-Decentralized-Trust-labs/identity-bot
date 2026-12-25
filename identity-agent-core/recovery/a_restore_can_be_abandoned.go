@@ -437,6 +437,12 @@ func (s *Service) putBackAndEnd(id string, rec *sessionRecord, code string) erro
 	s.mu.Lock()
 	sess, archive := rec.Session, rec.Archive
 	s.mu.Unlock()
+	// Tried and never waited for, as in KeepAKeyChange: what records a key
+	// change may itself wait for what the caller holds.
+	if !s.keyChange.TryLock() {
+		return &ErrCannotAbandon{Why: "a change of this identity's keys is being recorded now; ask again when that finishes"}
+	}
+	defer s.keyChange.Unlock()
 	wasKept, err := s.theImportWasKept(id)
 	if err != nil {
 		return err
@@ -489,6 +495,27 @@ func (s *Service) putBackAndEnd(id string, rec *sessionRecord, code string) erro
 		}
 	}
 	return s.endSession(id)
+}
+
+// KeepAKeyChange has record write an event of the key log of the identity held
+// here, with what goes with it, and refuses while a recovery is being put back
+// or its put-back has begun and not finished. So an event is either recorded
+// before a put-back looks at the key log, or not at all. Where a person began
+// the recovery, a put-back that sees such an event refuses. A restore its owner
+// approved and its exchange refused is put back whatever the key log holds
+// (EndApproved).
+func (s *Service) KeepAKeyChange(record func() error) error {
+	if !s.keyChange.TryRLock() {
+		return &ErrAnotherRecoveryIsUnderWay{Running: true}
+	}
+	defer s.keyChange.RUnlock()
+	s.mu.Lock()
+	begun := s.anotherIsBeingPutBackLocked("")
+	s.mu.Unlock()
+	if begun {
+		return &ErrAnotherRecoveryIsUnderWay{PuttingBack: true}
+	}
+	return record()
 }
 
 // mayHoldWhatItWrote is whether this device holds the identity the restore sess

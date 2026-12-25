@@ -395,7 +395,7 @@ func (s *CoreServer) commitAndNote(c eventCommitter, name string, raw []byte, ev
 		return nil, err
 	}
 	res, err := c.Commit(name, raw, sigs, func(k drivers.KELKeep) error {
-		return s.keepCommittedEvent(k, ev)
+		return s.recoveryService().KeepAKeyChange(func() error { return s.keepCommittedEvent(k, ev) })
 	})
 	if err != nil {
 		return nil, err
@@ -691,6 +691,9 @@ func writeEventError(w http.ResponseWriter, err error) {
 		notAuth    *keriengine.ErrNotAuthorised
 		unsignedLg *keriengine.ErrUnsignedHistory
 	)
+	if refuseWhileARecoveryIsPutBack(w, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, backup.ErrNotARecoveryPhrase):
 		// A stop, not a retry: the words this device holds are not a

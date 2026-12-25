@@ -335,7 +335,7 @@ func (s *CoreServer) handleRecoveryRotation(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		if err := s.recordOwnRotation(rotated); err != nil {
-			if refuseIfTheSeedDoesNotMakeTheKey(w, err) {
+			if refuseIfTheSeedDoesNotMakeTheKey(w, err) || refuseWhileARecoveryIsPutBack(w, err) {
 				return
 			}
 			writeError(w, http.StatusInternalServerError, "Rotation failed", err.Error())

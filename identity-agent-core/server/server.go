@@ -2381,8 +2381,8 @@ func (s *CoreServer) handleStoreEvent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err := s.DataStore.SaveEvent(req); err != nil {
-		if refuseIfTheSeedDoesNotMakeTheKey(w, err) {
+	if err := s.recoveryService().KeepAKeyChange(func() error { return s.DataStore.SaveEvent(req) }); err != nil {
+		if refuseIfTheSeedDoesNotMakeTheKey(w, err) || refuseWhileARecoveryIsPutBack(w, err) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "Failed to persist event", err.Error())
@@ -2491,7 +2491,7 @@ func (s *CoreServer) handleRotation(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.recordOwnRotation(result); err != nil {
-		if refuseIfTheSeedDoesNotMakeTheKey(w, err) {
+		if refuseIfTheSeedDoesNotMakeTheKey(w, err) || refuseWhileARecoveryIsPutBack(w, err) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "Rotation failed", err.Error())
@@ -2527,7 +2527,9 @@ func (s *CoreServer) recordOwnRotation(result *drivers.DriverRotationResponse) e
 	if len(result.Signatures) > 0 {
 		eventRecord.CesrSignature = result.Signatures[0]
 	}
-	if err := s.DataStore.SaveEvent(eventRecord); err != nil {
+	if err := s.recoveryService().KeepAKeyChange(func() error {
+		return s.keepOwnRotation(result, eventRecord)
+	}); err != nil {
 		log.Printf("[identity-agent-core] the rotation was not kept, so it is not in force: %v", err)
 		if rerr := s.reloadIdentityIntoDriver(); rerr != nil {
 			log.Printf("[identity-agent-core] the engine could not be put back to the stored key log: %v", rerr)
@@ -2535,6 +2537,18 @@ func (s *CoreServer) recordOwnRotation(result *drivers.DriverRotationResponse) e
 		return fmt.Errorf("the rotation was not kept: %w", err)
 	}
 
+	log.Printf("[identity-agent-core] ROTATION: Key rotated for AID: %s (sn: %d)", result.AID, result.SequenceNumber)
+	s.broadcastWitnessEvent(eventRecord)
+	s.notifyBackupEvent(backup.EventKeyRotation)
+	return nil
+}
+
+// keepOwnRotation stores the event of a rotation this Identity Agent made and
+// moves the identity's record on.
+func (s *CoreServer) keepOwnRotation(result *drivers.DriverRotationResponse, eventRecord store.EventRecord) error {
+	if err := s.DataStore.SaveEvent(eventRecord); err != nil {
+		return err
+	}
 	identity, _ := s.DataStore.GetIdentity()
 	if identity != nil {
 		// The generation the key in force is at, read before the record
@@ -2551,10 +2565,6 @@ func (s *CoreServer) recordOwnRotation(result *drivers.DriverRotationResponse) e
 		}
 		s.DataStore.SaveIdentity(*identity)
 	}
-
-	log.Printf("[identity-agent-core] ROTATION: Key rotated for AID: %s (sn: %d)", result.AID, result.SequenceNumber)
-	s.broadcastWitnessEvent(eventRecord)
-	s.notifyBackupEvent(backup.EventKeyRotation)
 	return nil
 }
 

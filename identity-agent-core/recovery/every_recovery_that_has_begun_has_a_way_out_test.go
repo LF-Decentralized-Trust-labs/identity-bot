@@ -1112,3 +1112,63 @@ func mustDecode(t *testing.T, b64 string) []byte {
 	}
 	return raw
 }
+
+// A change of the identity's keys and a put-back are one at a time: whichever
+// comes first, the other is refused and nothing of the first is lost.
+func TestAKeyChangeAndAPutBackAreOneAtATime(t *testing.T) {
+	d := aDeviceToRecoverOnto(t)
+	id := d.stopsAt(t, beforeItsRotation)
+	d.starts(t)
+	rotates := func() error {
+		return d.svc.KeepAKeyChange(func() error {
+			_, err := d.rotates(d.svc.sessions[id].Session.IdentityAID, RotateWith{})
+			return err
+		})
+	}
+	refused := func(when string, running bool, err error) {
+		t.Helper()
+		var underWay *ErrAnotherRecoveryIsUnderWay
+		if !errors.As(err, &underWay) || underWay.Running != running || underWay.PuttingBack == running {
+			t.Errorf("%s: a key change is not refused: %v", when, err)
+		}
+	}
+	// While a key change is recorded, nothing is put back.
+	if err := d.svc.KeepAKeyChange(func() error {
+		var cannot *ErrCannotAbandon
+		if err := d.svc.Abandon(id); !errors.As(err, &cannot) {
+			t.Errorf("abandoned while a key change is recorded: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if d.svc.sessions[id].Session.PuttingBack != "" {
+		t.Error("a refused put-back is written down as begun")
+	}
+	c := d.aCopy(t)
+	// While it is put back, and while its put-back is not finished, no key
+	// change is recorded.
+	d.svc.HoldTheLists = func() func() {
+		refused("while it is put back", true, rotates())
+		panic("stopped")
+	}
+	func() {
+		defer func() { _ = recover() }()
+		_ = d.svc.Abandon(id)
+	}()
+	d.svc.HoldTheLists = nil
+	refused("its put-back not finished", false, rotates())
+	if err := d.svc.Abandon(id); err != nil {
+		t.Fatal(err)
+	}
+	d.holdsNothing(t)
+	// One recorded before the put-back began is kept.
+	d = c
+	if err := rotates(); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.svc.Abandon(id); err == nil {
+		t.Error("abandoned with the key change")
+	}
+	d.isLeftWhole(t, "rotated before the abandon")
+}

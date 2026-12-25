@@ -296,6 +296,9 @@ type Service struct {
 	sessions map[string]*sessionRecord
 	// activating holds the sessions an activation is running for now.
 	activating map[string]bool
+	// keyChange is held for as long as a put-back looks at the key log and
+	// puts back, and shared by each key change recorded (KeepAKeyChange).
+	keyChange sync.RWMutex
 
 	fetchedMu sync.Mutex
 	fetched   map[string]*fetchedArchive

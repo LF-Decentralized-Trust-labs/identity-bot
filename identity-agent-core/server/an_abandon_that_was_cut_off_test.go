@@ -1,10 +1,13 @@
 package server
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,7 +15,9 @@ import (
 	"time"
 
 	"identity-agent-core/devicekind"
+	"identity-agent-core/recovery"
 	"identity-agent-core/relay/relaytest"
+	"identity-agent-core/store"
 )
 
 // A recovery by the words, imported on a person's new device and stopped before
@@ -204,6 +209,90 @@ func TestAPutBackThatFailedIsAskedForAgainAndNotActivated(t *testing.T) {
 		t.Fatalf("not abandoned once it can be: %d %s", w.Code, w.Body)
 	}
 	r.isAsItBegan(t, r.device)
+}
+
+// A key change is refused with the code a front end keys on, by each route that
+// records one, while a recovery is put back and while its put-back is not
+// finished. Nothing of it is recorded, and the abandon then finishes.
+func TestAKeyChangeWhileARecoveryIsPutBackIsRefusedByItsCode(t *testing.T) {
+	for _, finished := range []bool{true, false} {
+		t.Run(fmt.Sprintf("the put-back finishes %t", finished), func(t *testing.T) {
+			r := aRecoveryImportedAndNotRotated(t)
+			svc := r.device.recoveryService()
+			hold := svc.HoldTheLists
+			asked := false
+			svc.HoldTheLists = func() func() {
+				if !finished {
+					panic("stopped")
+				}
+				if !asked { // the second time the database is back
+					asked = true
+					noKeyChangeIsRecordedOn(t, r.device)
+				}
+				return hold()
+			}
+			if !finished {
+				func() {
+					defer func() { _ = recover() }()
+					_ = svc.Abandon(r.id)
+				}()
+				svc.HoldTheLists = hold
+				noKeyChangeIsRecordedOn(t, r.device)
+				asked = true
+			}
+			if w := abandons(t, r.device, r.id, local); w.Code != http.StatusOK {
+				t.Fatalf("not abandoned: %d %s", w.Code, w.Body)
+			}
+			if !asked {
+				t.Fatal("nothing was asked while it was put back")
+			}
+			r.isAsItBegan(t, r.device)
+		})
+	}
+}
+
+func noKeyChangeIsRecordedOn(t *testing.T, s *CoreServer) {
+	t.Helper()
+	own, err := s.DataStore.GetIdentity()
+	if err != nil || own == nil {
+		t.Error("the identity is gone before the question", err)
+		return
+	}
+	before, _ := s.DataStore.GetEvents(own.AID)
+	refused := func(route string, body any) {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		w := httptest.NewRecorder()
+		s.buildRouter().ServeHTTP(w, ownerRequest(http.MethodPost, route, bytes.NewReader(raw), s))
+		if w.Code != http.StatusConflict || codeOfTheAnswer(w) != recovery.CodeAnotherRecoveryIsUnderWay {
+			t.Errorf("%s while a recovery is put back answers %d %s", route, w.Code, w.Body)
+		}
+	}
+	if err := s.reloadIdentityIntoDriver(); err != nil {
+		t.Error(err)
+	}
+	keys, err := s.ownRotationKeys()
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	refused("/api/rotation", map[string]string{"name": own.AID, "new_public_key": keys.Current, "new_next_public_key": keys.Next})
+	made, err := s.rotateCarryingTheCommitment(own.AID, keys.Current, keys.Next)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	event, _ := json.Marshal(made.RotationEvent)
+	refused("/api/store/event", store.EventRecord{AID: made.AID, SequenceNumber: made.SequenceNumber, EventType: "rot",
+		EventJSON: string(event), PublicKey: made.NewPublicKey, NextKeyDigest: made.NewNextKeyDigest,
+		RawBytesB64: made.RawBytesB64, Signatures: made.Signatures, CesrSignature: made.Signatures[0]})
+	if err := s.reloadIdentityIntoDriver(); err != nil {
+		t.Error(err)
+	}
+	refused("/api/events/commit", map[string]any{"name": own.AID, "raw_b64": made.RawBytesB64, "sigs": made.Signatures})
+	if after, _ := s.DataStore.GetEvents(own.AID); len(after) != len(before) {
+		t.Errorf("the key log grew from %d to %d events", len(before), len(after))
+	}
 }
 
 // What the activity log is given after a put-back is on disk once the

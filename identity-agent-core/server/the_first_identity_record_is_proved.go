@@ -83,6 +83,21 @@ func refuseIfTheSeedDoesNotMakeTheKey(w http.ResponseWriter, err error) bool {
 	return true
 }
 
+// refuseWhileARecoveryIsPutBack answers 409 with its code where err is a key
+// change refused because a recovery is being put back or its put-back is not
+// finished, and reports whether it did.
+func refuseWhileARecoveryIsPutBack(w http.ResponseWriter, err error) bool {
+	var underWay *recovery.ErrAnotherRecoveryIsUnderWay
+	if !errors.As(err, &underWay) {
+		return false
+	}
+	jsonreply.Write(w, http.StatusConflict, ErrorResponse{
+		Error:   "This identity's keys are not changed while a recovery is put back",
+		Details: err.Error(),
+		Code:    recovery.CodeAnotherRecoveryIsUnderWay})
+	return true
+}
+
 // whatAnEventOfThisIdentityMustPass is the rule this core's store holds every
 // establishment event added to its own identity's key log to
 // (store.OwnEstablishmentRule), whichever route the event came by. On a
