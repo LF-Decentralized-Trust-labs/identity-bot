@@ -255,78 +255,14 @@ func storeSeedAs(dataDir string, seed []byte, w SeedWrapper, requireWrap bool, h
 // nil the profile's own gate decides: a gated profile's seed is always sealed
 // under its key, and a locked one is not written at all.
 func storeSeedSealedBy(dataDir string, seed []byte, w SeedWrapper, requireWrap bool, holder string, seal func([]byte) ([]byte, error)) error {
-	if len(seed) < 32 {
-		return fmt.Errorf("root seed must be at least 32 bytes")
+	var had *seedEnvelope
+	if env, err := readEnvelope(dataDir); err == nil {
+		had = &env
 	}
-	toStore := seed
-	if len(toStore) > 64 {
-		toStore = toStore[:64]
+	env, err := theEnvelopeOfASeed(dataDir, seed, w, requireWrap, holder, seal, had)
+	if err != nil {
+		return err
 	}
-	gateName := ""
-	if seal == nil {
-		sealer, gated, err := theGateForThisSeedToStore(dataDir)
-		if err != nil {
-			return err
-		}
-		if gated {
-			seal = sealer.Seal
-		}
-	}
-	if seal != nil {
-		sealed, err := seal(toStore)
-		if err != nil {
-			return fmt.Errorf("seal the root seed under the gate key: %w", err)
-		}
-		toStore, gateName = sealed, gateScheme
-	}
-
-	// The hardware key is the profile's own where the platform can name one;
-	// where that one cannot be used, the key the seed stored here is under, or
-	// the one the profile was opened under (theKeysToWriteUnder).
-	var second *string
-	if had, herr := readEnvelope(dataDir); herr == nil && had.Wrap != seedWrapNone {
-		second = &had.Key
-	} else if name, known := openedUnderOf(dataDir); known {
-		second = &name
-	}
-	keys := theKeysToWriteUnder(w, dataDir, profileOf(dataDir), second)
-	works := anyOfTheseWorksAt(keys, dataDir)
-	// Why an unwrapped envelope is being written, said in the file itself.
-	why := whyNotWrapped()
-	env := seedEnvelope{V: 1, Wrap: seedWrapNone, Blob: base64.StdEncoding.EncodeToString(toStore),
-		Protection: ProtectionUnwrapped, Why: why, Holder: holder, Gate: gateName}
-	if gateName != "" {
-		env.V = 2
-	}
-	if requireWrap && !works {
-		return cannotLiveHere(detectCapability(), "this machine has no working seed wrapper, "+
-			"so the seed could only be written as a plain file")
-	}
-	// SAY WHICH ONE HAPPENED. Storing wrapped and storing in the clear look
-	// identical from outside this function, and the second is the failure
-	// everything upstream exists to prevent — so a machine that could have
-	// protected this seed and did not says so, once, at the moment it does it.
-	//
-	// The two questions are different and both are asked here. DetectCapability
-	// answers whether the HARDWARE can protect a key; the wrapper answers
-	// whether THIS BUILD uses it to protect the seed. A machine can pass the
-	// first and fail the second, which is the case this warns about: our gap,
-	// on somebody's hardware, and silent until now.
-	if works {
-		under, blob, protection, why, err := wrapUnderTheFirstThatWorks(keys, dataDir, "root seed", toStore)
-		if err != nil {
-			return err
-		}
-		env = seedEnvelope{V: 1, Wrap: under.w.Scheme(), Blob: base64.StdEncoding.EncodeToString(blob),
-			Protection: protection, Why: why, Holder: holder, Gate: gateName, Key: under.name}
-		if gateName != "" {
-			env.V = 2
-		}
-	}
-	if requireWrap && env.Wrap == seedWrapNone {
-		return cannotLiveHere(detectCapability(), "the seed would have been written unwrapped")
-	}
-
 	data, err := json.Marshal(env)
 	if err != nil {
 		return err
@@ -353,6 +289,85 @@ func storeSeedSealedBy(dataDir string, seed []byte, w SeedWrapper, requireWrap b
 	// this whole line exists to say about a seed in the clear.
 	announceIfStoredInTheClear(env.Wrap)
 	return nil
+}
+
+// theEnvelopeOfASeed is the envelope storeSeedSealedBy writes, had the one it
+// replaces, nil where there is none. It writes nothing.
+func theEnvelopeOfASeed(dataDir string, seed []byte, w SeedWrapper, requireWrap bool, holder string,
+	seal func([]byte) ([]byte, error), had *seedEnvelope) (seedEnvelope, error) {
+	if len(seed) < 32 {
+		return seedEnvelope{}, fmt.Errorf("root seed must be at least 32 bytes")
+	}
+	toStore := seed
+	if len(toStore) > 64 {
+		toStore = toStore[:64]
+	}
+	gateName := ""
+	if seal == nil {
+		sealer, gated, err := theGateForThisSeedToStore(dataDir)
+		if err != nil {
+			return seedEnvelope{}, err
+		}
+		if gated {
+			seal = sealer.Seal
+		}
+	}
+	if seal != nil {
+		sealed, err := seal(toStore)
+		if err != nil {
+			return seedEnvelope{}, fmt.Errorf("seal the root seed under the gate key: %w", err)
+		}
+		toStore, gateName = sealed, gateScheme
+	}
+
+	// The hardware key is the profile's own where the platform can name one;
+	// where that one cannot be used, the key the seed stored here is under, or
+	// the one the profile was opened under (theKeysToWriteUnder).
+	var second *string
+	if had != nil && had.Wrap != seedWrapNone {
+		second = &had.Key
+	} else if name, known := openedUnderOf(dataDir); known {
+		second = &name
+	}
+	keys := theKeysToWriteUnder(w, dataDir, profileOf(dataDir), second)
+	works := anyOfTheseWorksAt(keys, dataDir)
+	// Why an unwrapped envelope is being written, said in the file itself.
+	why := whyNotWrapped()
+	env := seedEnvelope{V: 1, Wrap: seedWrapNone, Blob: base64.StdEncoding.EncodeToString(toStore),
+		Protection: ProtectionUnwrapped, Why: why, Holder: holder, Gate: gateName}
+	if gateName != "" {
+		env.V = 2
+	}
+	if requireWrap && !works {
+		return seedEnvelope{}, cannotLiveHere(detectCapability(), "this machine has no working seed wrapper, "+
+			"so the seed could only be written as a plain file")
+	}
+	// SAY WHICH ONE HAPPENED. Storing wrapped and storing in the clear look
+	// identical from outside this function, and the second is the failure
+	// everything upstream exists to prevent — so a machine that could have
+	// protected this seed and did not says so, once, at the moment it does it.
+	//
+	// The two questions are different and both are asked here. DetectCapability
+	// answers whether the HARDWARE can protect a key; the wrapper answers
+	// whether THIS BUILD uses it to protect the seed. A machine can pass the
+	// first and fail the second, which is the case this warns about: our gap,
+	// on somebody's hardware, and silent until now.
+	if works {
+		under, blob, protection, why, err := wrapUnderTheFirstThatWorks(keys, dataDir, "root seed", toStore)
+		if err != nil {
+			return seedEnvelope{}, err
+		}
+		env = seedEnvelope{V: 1, Wrap: under.w.Scheme(), Blob: base64.StdEncoding.EncodeToString(blob),
+			Protection: protection, Why: why, Holder: holder, Gate: gateName, Key: under.name}
+		if gateName != "" {
+			env.V = 2
+		}
+	}
+	if requireWrap && env.Wrap == seedWrapNone {
+		return seedEnvelope{}, cannotLiveHere(detectCapability(), "the seed would have been written unwrapped")
+	}
+
+	return env, nil
 }
 
 // wrapAndCheck wraps secret under w and refuses a wrap that cannot be trusted:

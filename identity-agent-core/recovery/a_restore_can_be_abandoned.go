@@ -1,7 +1,6 @@
 package recovery
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -215,13 +214,17 @@ func (s *Service) whatAnAbandonPutsBack(rec *sessionRecord, sess Session) (*what
 // the session id before its import: a put-back that stopped has put it back
 // already, or the import stopped before it replaced it.
 func (s *Service) theSeedIsTheOneKept(id string) bool {
-	rel := filepath.Join("secureenclave", "root_seed.key")
-	kept, err := os.ReadFile(filepath.Join(s.beforeDir(id), "files", rel))
-	if err != nil {
-		return false
-	}
-	now, err := os.ReadFile(filepath.Join(s.DataDir, rel))
-	return err == nil && bytes.Equal(kept, now)
+	return secureenclave.TheSeedKeptAtIsTheOneStored(s.DataDir, filepath.Join(s.beforeDir(id), whereTheSeedIsKept))
+}
+
+// whereTheSeedIsKept is where, in what a restore keeps, the copy of the root
+// seed's file is.
+var whereTheSeedIsKept = filepath.Join("files", "secureenclave", "root_seed.key")
+
+// That copy follows a change of the identity secret. Otherwise it would not open
+// once it is put back.
+func init() {
+	secureenclave.RegisterACopyOfTheRootSeed(filepath.Join((&Service{}).beforeDir("*"), whereTheSeedIsKept))
 }
 
 // errTheRecordIsDamaged is a record of what an import replaced that is there
@@ -297,10 +300,6 @@ func (s *Service) putTheFilesBack(dir string, kept whatTheImportReplaced) error 
 		}
 	}
 	for _, rel := range kept.Existed {
-		body, err := os.ReadFile(filepath.Join(dir, "files", rel))
-		if err != nil {
-			return fmt.Errorf("put %s back: %w", rel, err)
-		}
 		if rel == keysetfiles.DeviceKeyFile {
 			// The same key may be held another way by now (the identity secret
 			// was changed), and then only the file that is here opens.
@@ -310,12 +309,12 @@ func (s *Service) putTheFilesBack(dir string, kept whatTheImportReplaced) error 
 				continue
 			}
 		}
-		if err := atomicfile.Write(filepath.Join(s.DataDir, rel), body, 0o600); err != nil {
+		if err := s.putAFileBack(dir, rel); err != nil {
 			return fmt.Errorf("put %s back: %w", rel, err)
 		}
 	}
 	for _, rel := range kept.Created {
-		if err := os.Remove(filepath.Join(s.DataDir, rel)); err != nil && !os.IsNotExist(err) {
+		if err := s.removeARestoredFile(rel); err != nil {
 			return fmt.Errorf("remove %s: %w", rel, err)
 		}
 	}
@@ -330,11 +329,34 @@ func (s *Service) putTheFilesBack(dir string, kept whatTheImportReplaced) error 
 		if slices.Contains(kept.Existed, rel) {
 			continue
 		}
-		if err := os.Remove(filepath.Join(s.DataDir, rel)); err != nil && !os.IsNotExist(err) {
+		if err := s.removeARestoredFile(rel); err != nil {
 			return fmt.Errorf("remove %s: %w", rel, err)
 		}
 	}
 	return nil
+}
+
+// removeARestoredFile removes a file the restore made, where there was none. A
+// change of the identity secret beside it would write again, under the new gate
+// key, what it had read before the file went.
+func (s *Service) removeARestoredFile(rel string) error {
+	defer secureenclave.KeepTheGateKey(s.DataDir)()
+	if err := os.Remove(filepath.Join(s.DataDir, rel)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// putAFileBack puts back one file an import replaced. The identity secret does not
+// change between the read and the write: the copy read would be under the gate key
+// that goes, and what it replaces under the new one.
+func (s *Service) putAFileBack(dir, rel string) error {
+	defer secureenclave.KeepTheGateKey(s.DataDir)()
+	body, err := os.ReadFile(filepath.Join(dir, "files", rel))
+	if err != nil {
+		return err
+	}
+	return atomicfile.Write(filepath.Join(s.DataDir, rel), body, 0o600)
 }
 
 // endSession forgets a session and what was kept for it.

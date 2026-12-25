@@ -104,42 +104,48 @@ func ReSealRootSeed(dataDir string, open, seal func([]byte) ([]byte, error)) err
 	if err != nil {
 		return err
 	}
+	seed, err := theSeedIn(env, open)
+	if err != nil {
+		return err
+	}
+	defer clear(seed)
+	return storeSeedSealedBy(dataDir, seed, platformSeedWrapper(), !isDevBuild(), env.Holder, seal)
+}
+
+// theSeedIn is the seed in env, whose gate layer open opens.
+func theSeedIn(env seedEnvelope, open func([]byte) ([]byte, error)) ([]byte, error) {
+	blob, err := underTheWrapOf(env)
+	if err != nil || env.Gate == "" {
+		return blob, err
+	}
+	seed, err := open(blob)
+	if err != nil {
+		return nil, fmt.Errorf("root seed does not open under the current gate key: %w", err)
+	}
+	return seed, nil
+}
+
+// underTheWrapOf is what this device's hardware opens env to: the seed, or the
+// seed sealed under the gate key.
+func underTheWrapOf(env seedEnvelope) ([]byte, error) {
 	blob, err := base64.StdEncoding.DecodeString(env.Blob)
 	if err != nil {
-		return fmt.Errorf("root seed envelope corrupt: %w", err)
+		return nil, fmt.Errorf("root seed envelope corrupt: %w", err)
 	}
 	if env.Wrap != seedWrapNone {
 		w := platformSeedWrapper()
 		if w == nil || !wrapperOpensScheme(w, env.Wrap) {
-			return fmt.Errorf("root seed is wrapped with %q, which this build cannot open", env.Wrap)
+			return nil, fmt.Errorf("root seed is wrapped with %q, which this build cannot open", env.Wrap)
 		}
 		kw, kerr := wrapperThatOpens(w, env.Key)
 		if kerr != nil {
-			return kerr
+			return nil, kerr
 		}
 		if blob, err = kw.Unwrap(blob); err != nil {
-			return fmt.Errorf("root seed unwrap failed: %w", err)
+			return nil, fmt.Errorf("root seed unwrap failed: %w", err)
 		}
 	}
-	seed := blob
-	if env.Gate != "" {
-		if seed, err = open(blob); err != nil {
-			return fmt.Errorf("root seed does not open under the current gate key: %w", err)
-		}
-	}
-	defer func() {
-		for i := range seed {
-			seed[i] = 0
-		}
-	}()
-	return storeSeedSealedBy(dataDir, seed, platformSeedWrapper(), !isDevBuild(), holderOfStoredSeed(dataDir), seal)
-}
-
-func holderOfStoredSeed(dataDir string) string {
-	if env, err := readEnvelope(dataDir); err == nil {
-		return env.Holder
-	}
-	return ""
+	return blob, nil
 }
 
 func gateSchemeOf(env seedEnvelope) bool { return env.Gate == gateScheme }

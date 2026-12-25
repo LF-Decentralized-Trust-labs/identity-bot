@@ -96,6 +96,14 @@ func WordsAndSeedOneAtATime() func() {
 	return wordsAndSeed.Unlock
 }
 
+// whileTheGateKeyStays runs store, which seals a seed under the gate key and
+// writes it, while no change of that key runs: a seed sealed in the middle of one
+// would be left under the key that goes.
+func whileTheGateKeyStays(dataDir string, store func() error) error {
+	defer KeepTheGateKey(dataDir)()
+	return store()
+}
+
 // StoreIdentityRootSeed is act 1: it stores seed, the one a person's recovery
 // words produce, as this device's root seed, and records that it came from a
 // phrase.
@@ -145,7 +153,9 @@ func StoreIdentityRootSeed(dataDir string, seed []byte) (string, error) {
 
 	// Production: a wrapper is mandatory, so the check inside storeSeedAs is
 	// a second, independent lock on the same door.
-	if err := storeSeedAs(dataDir, seed, platformSeedWrapper(), !isDevBuild(), holderIdentity); err != nil {
+	if err := whileTheGateKeyStays(dataDir, func() error {
+		return storeSeedAs(dataDir, seed, platformSeedWrapper(), !isDevBuild(), holderIdentity)
+	}); err != nil {
 		return "", err
 	}
 	if betweenTheSeedAndItsRecord != nil {
@@ -190,7 +200,7 @@ func MakeThisMachinesOwnSeed(dataDir string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("draw a root seed for this machine: %w", err)
 	}
-	if err := storeDeviceLocalSeed(dataDir, seed); err != nil {
+	if err := whileTheGateKeyStays(dataDir, func() error { return storeDeviceLocalSeed(dataDir, seed) }); err != nil {
 		return false, fmt.Errorf("store this machine's own root seed: %w", err)
 	}
 	log.Printf("[keystore] this machine has made a root seed of its own. Its keys are recovered " +
@@ -253,7 +263,7 @@ func ReplaceThisMachinesSeedWithARestoredOne(dataDir string, seed []byte, dropWh
 			return "", fmt.Errorf("what this machine's own seed made could not be dropped, so the seed was not replaced: %w", err)
 		}
 	}
-	if err := storeDeviceLocalSeed(dataDir, seed); err != nil {
+	if err := whileTheGateKeyStays(dataDir, func() error { return storeDeviceLocalSeed(dataDir, seed) }); err != nil {
 		return "", fmt.Errorf("store the restored root seed: %w", err)
 	}
 	if betweenTheSeedAndItsRecord != nil {
