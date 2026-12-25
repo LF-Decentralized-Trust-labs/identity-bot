@@ -5,6 +5,7 @@ import (
 	"identity-agent-core/storage"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -45,11 +46,12 @@ const SetAsideByARestoreDir = "set-aside-by-a-restore"
 // Written as one function so the whole policy is readable in one place. Every
 // branch names what would go wrong if it were carried.
 //
-// Names are compared in lower case: the file systems of macOS and Windows do
-// not tell Sandbox.DB from sandbox.db, so neither does this list.
+// Names are compared as every file system a restore writes to reads them
+// (asAnyFileSystemReadsIt), so no spelling of a name on this list is carried
+// or restored.
 func skipReason(rel string) string {
-	base := strings.ToLower(filepath.Base(rel))
-	slashed := strings.ToLower(filepath.ToSlash(rel))
+	slashed := asAnyFileSystemReadsIt(rel)
+	base := path.Base(slashed)
 
 	// This agent's own working directories, where a backup or a restore
 	// unpacks a plaintext copy of a database while it works.

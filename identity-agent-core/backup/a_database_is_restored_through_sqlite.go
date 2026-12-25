@@ -44,6 +44,9 @@ func RestoreFile(dataDir, rel string, raw []byte) error {
 	if err := refuseTheSeedsOwnFile(dataDir, rel); err != nil {
 		return err
 	}
+	if why := NotRestoredHere(dataDir, rel); why != "" {
+		return fmt.Errorf("a restore does not write %s: %s", rel, why)
+	}
 	dest := filepath.Join(dataDir, rel)
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return fmt.Errorf("make room for %s: %w", rel, err)

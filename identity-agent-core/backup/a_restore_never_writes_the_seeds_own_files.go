@@ -28,34 +28,19 @@ import (
 // spelling.
 const gateDir = "gate"
 
-// spelledAsWindowsReadsIt is rel as Windows reads a name: case not told apart,
-// a trailing dot or space dropped from each part, either separator.
-func spelledAsWindowsReadsIt(rel string) string {
-	parts := strings.FieldsFunc(filepath.ToSlash(rel), func(r rune) bool { return r == '/' || r == '\\' })
-	kept := parts[:0]
-	for _, p := range parts {
-		p = strings.ToLower(strings.TrimRight(p, ". "))
-		if p == "" {
-			continue
-		}
-		kept = append(kept, p)
-	}
-	return strings.Join(kept, "/")
-}
-
-// theSeedsOwnFile reports whether rel, spelt as Windows reads a name, names
+// theSeedsOwnFile reports whether rel, as any file system reads it, names
 // the root seed's file, the record of where it came from, or a file of the
 // recovery words.
 func theSeedsOwnFile(rel string) bool {
-	norm := spelledAsWindowsReadsIt(rel)
+	norm := asAnyFileSystemReadsIt(rel)
 	return norm == "secureenclave/root_seed.key" || norm == "secureenclave/root_seed.origin" ||
 		strings.HasPrefix(norm, "secureenclave/recovery_phrase")
 }
 
-// theGatesOwnFile reports whether rel, spelt as Windows reads a name, is the
+// theGatesOwnFile reports whether rel, as any file system reads it, is the
 // gate's folder or in it.
 func theGatesOwnFile(rel string) bool {
-	norm := spelledAsWindowsReadsIt(rel)
+	norm := asAnyFileSystemReadsIt(rel)
 	return norm == gateDir || strings.HasPrefix(norm, gateDir+"/")
 }
 
