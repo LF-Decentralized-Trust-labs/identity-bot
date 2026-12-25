@@ -83,16 +83,21 @@ func refuseIfTheSeedDoesNotMakeTheKey(w http.ResponseWriter, err error) bool {
 	return true
 }
 
-// refuseWhileARecoveryIsPutBack answers 409 with its code where err is a key
-// change refused because a recovery is being put back or its put-back is not
-// finished, and reports whether it did.
-func refuseWhileARecoveryIsPutBack(w http.ResponseWriter, err error) bool {
+// refusedForARecovery is whether err is an entry of a key log refused because a
+// recovery is being put back, or may still be.
+func refusedForARecovery(err error) bool {
 	var underWay *recovery.ErrAnotherRecoveryIsUnderWay
-	if !errors.As(err, &underWay) {
+	return errors.As(err, &underWay)
+}
+
+// refuseWhileARecoveryIsPutBack answers 409 with its code where err is an entry
+// refused for a recovery (refusedForARecovery), and reports whether it did.
+func refuseWhileARecoveryIsPutBack(w http.ResponseWriter, err error) bool {
+	if !refusedForARecovery(err) {
 		return false
 	}
 	jsonreply.Write(w, http.StatusConflict, ErrorResponse{
-		Error:   "This identity's keys are not changed while a recovery is put back",
+		Error:   "Nothing was written here, because a recovery on this device has not ended",
 		Details: err.Error(),
 		Code:    recovery.CodeAnotherRecoveryIsUnderWay})
 	return true

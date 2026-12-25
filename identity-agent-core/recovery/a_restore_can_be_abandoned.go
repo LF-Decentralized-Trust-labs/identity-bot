@@ -504,6 +504,10 @@ func (s *Service) putBackAndEnd(id string, rec *sessionRecord, code string) erro
 // the recovery, a put-back that sees such an event refuses. A restore its owner
 // approved and its exchange refused is put back whatever the key log holds
 // (EndApproved).
+//
+// It is taken again inside itself, by a save within an act that holds it. That
+// is safe only because nobody ever waits for it: both sides try and refuse. With
+// a put-back that waited, the inner one would be refused half way through.
 func (s *Service) KeepAKeyChange(record func() error) error {
 	if !s.keyChange.TryRLock() {
 		return &ErrAnotherRecoveryIsUnderWay{Running: true}
@@ -516,6 +520,116 @@ func (s *Service) KeepAKeyChange(record func() error) error {
 		return &ErrAnotherRecoveryIsUnderWay{PuttingBack: true}
 	}
 	return record()
+}
+
+// KeepInAnotherLog is KeepAKeyChange for an event of any other key log than that
+// of the identity held here. A put-back replaces those logs with the database and
+// looks at none of them, so nothing is written in one while a recovery may still
+// be put back.
+func (s *Service) KeepInAnotherLog(record func() error) error {
+	return s.KeepAKeyChange(func() error {
+		if s.MayBePutBack() {
+			return &ErrAnotherRecoveryIsUnderWay{}
+		}
+		return record()
+	})
+}
+
+// MayBePutBack is whether a recovery that has begun its import here can still be
+// put back. It asks what an abandon asks, not how far the recovery came: one that
+// an abandon refuses for good, for its rotation, for an event the identity's key
+// log has got since, for a record that is damaged, takes nothing away, and holds
+// nothing up, even where it can never be finished either. While one is being
+// activated it may, until its rotation is made: the import itself moves the key
+// log then. One an owner approved may until it ends, whatever the key log holds.
+// Where the answer cannot be read now, it may, until the recovery is finished. One
+// whose session was not read when this Identity Agent started is asked about from
+// its file: where that cannot be read now either it may, and where the file is
+// damaged it is never read again, so it is not put back.
+//
+// Background work that writes in a key log by itself asks this first and waits.
+func (s *Service) MayBePutBack() bool {
+	type begun struct {
+		rec     *sessionRecord
+		sess    Session
+		running bool
+	}
+	var all []begun
+	ask := func(rec *sessionRecord, running bool) {
+		if sess := rec.Session; sess.FreshMachine && (hasBegun(sess) || sess.State == SessionFailed) {
+			all = append(all, begun{rec, sess, running})
+		}
+	}
+	unread, err := s.sessionsNotInMemory()
+	if err != nil {
+		return true
+	}
+	for _, rec := range unread {
+		ask(rec, false)
+	}
+	s.mu.Lock()
+	for id, rec := range s.sessions {
+		ask(rec, s.activating[id])
+	}
+	s.mu.Unlock()
+	return slices.ContainsFunc(all, func(b begun) bool {
+		// Before what it kept is asked: the import copies the database first and
+		// records what it kept after that.
+		if b.running {
+			if made, err := s.theRecoveryRotationIsMade(b.sess); err != nil || !made {
+				return true
+			}
+		}
+		if !s.keptWhatItReplaced(b.sess.ID) {
+			return false
+		}
+		var err error
+		if b.sess.ApprovedTip != "" {
+			_, err = s.whatIsPutBack(b.rec)
+		} else {
+			_, err = s.whatAnAbandonPutsBack(b.rec, b.sess)
+		}
+		var refused *ErrCannotAbandon
+		return !errors.As(err, &refused) && !errors.Is(err, errTheRecordIsDamaged)
+	})
+}
+
+// sessionsNotInMemory are the sessions that kept what they replaced and were not
+// read when this Identity Agent started, as their files hold them now, and an error
+// where one cannot be read. A file that is gone or damaged is none.
+func (s *Service) sessionsNotInMemory() ([]*sessionRecord, error) {
+	kept, err := os.ReadDir(s.sessionsDir())
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var unread []*sessionRecord
+	for _, dir := range kept {
+		id, ok := strings.CutSuffix(dir.Name(), ".before")
+		if !ok || !s.keptWhatItReplaced(id) {
+			continue
+		}
+		s.mu.Lock()
+		_, held := s.sessions[id]
+		s.mu.Unlock()
+		if held {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(s.sessionsDir(), id+".json"))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		var p persistedSession
+		if json.Unmarshal(raw, &p) == nil && p.Session.ID == id {
+			unread = append(unread, &sessionRecord{Session: p.Session, Wrote: p.Wrote})
+		}
+	}
+	return unread, nil
 }
 
 // mayHoldWhatItWrote is whether this device holds the identity the restore sess

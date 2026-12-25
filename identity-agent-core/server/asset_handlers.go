@@ -53,6 +53,8 @@ func (s *CoreServer) initAssetHandler() error {
 	// Persist each delegated inception's owner-root anchoring event to the root KEL,
 	// so the delegation survives a KEL reload and the delegated AID keeps verifying.
 	h.PersistDelegationAnchor = s.saveDelegationAnchor
+	h.DelegationAnchored = s.witnessOwnLog
+	h.RefuseForARecovery = refuseWhileARecoveryIsPutBack
 	h.KeyCheck = func() error {
 		switch err := s.keyCanSign(); {
 		case err == nil:
@@ -77,14 +79,7 @@ func (s *CoreServer) saveDelegationAnchor(rootAID string, approval *drivers.Driv
 	if approval == nil || approval.DelegatorIxn == nil {
 		return nil
 	}
-	if err := s.saveOwnInteraction(rootAID, approval.DelegatorIxn, approval.DelegatorIxnRawBytesB64, -1, ""); err != nil {
-		return err
-	}
-	// The approval goes to the identity's witnesses now, not on the next tick:
-	// a site's approval is honoured only with their receipts, so until they
-	// hold it every member would be refused.
-	s.witnessOwnLog()
-	return nil
+	return s.saveOwnInteraction(rootAID, approval.DelegatorIxn, approval.DelegatorIxnRawBytesB64, -1, "")
 }
 
 // assetsUnavailable answers every route the asset handler would have served

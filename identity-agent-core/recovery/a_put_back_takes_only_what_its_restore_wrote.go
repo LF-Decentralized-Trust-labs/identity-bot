@@ -565,10 +565,12 @@ func (e *ErrHasBegun) Error() string {
 }
 
 const (
-	activateItAgain = "activate it again to finish it"
-	abandonItAgain  = "abandon it again to finish that, or start this Identity Agent again"
-	eraseItsData    = "reset this device's Identity Agent data to begin again"
-	abandonIt       = "abandon it, which puts this device back as it was, or activate it again to finish it"
+	activateItAgain       = "activate it again to finish it"
+	abandonItAgain        = "abandon it again to finish that, or start this Identity Agent again"
+	eraseItsData          = "reset this device's Identity Agent data to begin again"
+	theSeedInUseIsNeither = "the root seed in use is neither the one this device had nor the one this recovery wrote, " +
+		"and may be damaged. The one it had is still kept with this recovery, so nothing was removed"
+	abandonIt = "abandon it, which puts this device back as it was, or activate it again to finish it"
 )
 
 // mayNotBeEndedAsItIs answers why the restore rec, which has begun, is not
@@ -577,6 +579,45 @@ const (
 // identity, or another, or this one with a rotation made since. And one that
 // can be put back is abandoned instead, which leaves nothing of it behind.
 func (s *Service) mayNotBeEndedAsItIs(rec *sessionRecord) error {
+	if err := s.mayNotLeaveItsIdentityAsItIs(rec); err != nil {
+		return err
+	}
+	return s.theSeedKeptIsStillNeeded(rec)
+}
+
+// theSeedKeptIsStillNeeded refuses to end the restore rec, which removes the root
+// seed kept for it, while the seed in use is neither that one nor the one it wrote:
+// the one in use may be damaged, and the one kept is then the only sound one here. The
+// file in use does not show which it is, since any bytes long enough are read as a
+// seed from before the envelope, and are sealed in one when they are.
+func (s *Service) theSeedKeptIsStillNeeded(rec *sessionRecord) error {
+	s.mu.Lock()
+	id, wrote := rec.Session.ID, rec.Wrote
+	s.mu.Unlock()
+	if wrote == nil {
+		return nil // from before that was recorded, so nothing here tells whose the seed is
+	}
+	switch _, err := os.Lstat(theCopyKept(s.beforeDir(id), whereTheSeedIsKept)); {
+	case os.IsNotExist(err):
+		return nil
+	case err != nil:
+		return fmt.Errorf("the root seed kept for this restore cannot be read: %w", err)
+	}
+	seed, err := secureenclave.LoadRootSeed(s.DataDir)
+	defer clear(seed)
+	switch {
+	case errors.Is(err, secureenclave.ErrNoRootSeed):
+		return nil // taken away with another recovery, and none is damaged
+	case err != nil:
+		return theSeedCannotBeRead(err)
+	case wrote.Seed == seedMark(seed), s.theSeedIsTheOneKept(id):
+		return nil
+	}
+	return &ErrHasBegun{Instead: theSeedInUseIsNeither}
+}
+
+// mayNotLeaveItsIdentityAsItIs is mayNotBeEndedAsItIs for the identity it wrote.
+func (s *Service) mayNotLeaveItsIdentityAsItIs(rec *sessionRecord) error {
 	s.mu.Lock()
 	sess, wrote := rec.Session, rec.Wrote
 	canStillBeActivated := sess.Stage != "" || len(rec.Archive) > 0
@@ -642,8 +683,12 @@ func (s *Service) mayNotEndInItsPutBack(rec *sessionRecord, sess Session) error 
 
 // whatHelpsInstead ends the reason a restore is not abandoned with what ends it.
 func (s *Service) whatHelpsInstead(rec *sessionRecord) string {
-	if s.mayNotBeEndedAsItIs(rec) == nil {
+	err := s.mayNotBeEndedAsItIs(rec)
+	if err == nil {
 		return ". Cancel it to end it and keep what this device holds"
+	}
+	if begun := (*ErrHasBegun)(nil); errors.As(err, &begun) && begun.Instead == theSeedInUseIsNeither {
+		return ". It is not cancelled either: " + theSeedInUseIsNeither
 	}
 	s.mu.Lock()
 	puttingBack := rec.Session.PuttingBack != ""

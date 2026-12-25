@@ -40,16 +40,74 @@ func (s *CoreServer) saveOwnInteraction(
 	if err != nil {
 		return err
 	}
-	return s.keepAnOwnEntry(func() error { return s.DataStore.SaveEvent(rec) })
+	return s.keepAnEntryOf(aid, func() error { return s.DataStore.SaveEvent(rec) })
 }
 
-// keepAnOwnEntry has record write an entry of a key log this device writes,
-// with what is kept beside it, and refuses while a recovery is being put back
-// or its put-back is not finished (recovery.Service.KeepAKeyChange): the entry
-// would be removed with the log. It neither waits nor asks anybody, so record
-// writes to the store and does nothing else.
+// interactAndKeep makes an interaction in the key log the engine holds under name
+// and keeps it, in one: where it is not kept, for a recovery or because the store
+// fails, the engine does not hold it either, and the next entry follows the last
+// one kept.
+func (s *CoreServer) interactAndKeep(name string, data []interface{}, callerSignature string) (*drivers.DriverInteractResponse, error) {
+	keeper, ok := s.KeriDriver.(drivers.KELKeeper)
+	if !ok {
+		return nil, fmt.Errorf("this engine cannot keep its key log")
+	}
+	return keeper.InteractKept(name, data, func(k drivers.KELKeep) error {
+		var ixn map[string]interface{}
+		if err := json.Unmarshal(k.Raw, &ixn); err != nil {
+			return err
+		}
+		if callerSignature == "" {
+			callerSignature = k.Signature
+		}
+		return s.saveOwnInteraction(k.AID, ixn, base64.StdEncoding.EncodeToString(k.Raw), k.SN, callerSignature)
+	})
+}
+
+// issueAndKeep issues a credential outside a registry, its anchor made and kept
+// as interactAndKeep does.
+func (s *CoreServer) issueAndKeep(issuer string, claims map[string]interface{}, schemaSAID, holder string,
+	edges map[string]interface{}, callerSignature string) (*drivers.DriverIssueCredentialResponse, error) {
+	builder, ok := s.KeriDriver.(credentialBuilder)
+	if !ok {
+		return nil, fmt.Errorf("this engine cannot build a credential apart from its anchor")
+	}
+	acdc, said, err := builder.BuildCredential(issuer, claims, schemaSAID, holder, edges)
+	if err != nil {
+		return nil, err
+	}
+	seal, err := credentialSeal(said)
+	if err != nil {
+		return nil, err
+	}
+	ixn, err := s.interactAndKeep(issuer, []interface{}{seal}, callerSignature)
+	if err != nil {
+		return nil, err
+	}
+	return &drivers.DriverIssueCredentialResponse{AID: issuer, AcdcSaid: said,
+		AcdcJsonB64: base64.StdEncoding.EncodeToString(acdc), IxnRawBytesB64: ixn.RawBytesB64, IxnSaid: ixn.Said,
+		IxnEvent: ixn.IxnEvent, SequenceNumber: ixn.SequenceNumber}, nil
+}
+
+// keepAnOwnEntry has record write an entry of the key log of the identity held
+// here, with what is kept beside it, and refuses while a recovery is being put
+// back or its put-back is not finished (recovery.Service.KeepAKeyChange): the
+// entry would be removed with the log. Entries of any other log go through
+// keepAnEntryOf. record writes to the store and asks no witness and no person: an
+// engine calls this from its keep, before it holds the entry itself.
 func (s *CoreServer) keepAnOwnEntry(record func() error) error {
 	return s.recoveryService().KeepAKeyChange(record)
+}
+
+// keepAnEntryOf is keepAnOwnEntry for an entry of the key log of aid, which may
+// be another than the identity held here: one with a contact, an owner
+// identity's, the record identity's. Those are also refused while a recovery may
+// still be put back (recovery.Service.KeepInAnotherLog).
+func (s *CoreServer) keepAnEntryOf(aid string, record func() error) error {
+	if id, err := s.DataStore.GetIdentity(); err == nil && id != nil && id.AID == aid {
+		return s.keepAnOwnEntry(record)
+	}
+	return s.recoveryService().KeepInAnotherLog(record)
 }
 
 // ownInteractionRecord is the stored form of an interaction this identity

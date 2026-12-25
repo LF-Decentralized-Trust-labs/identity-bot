@@ -402,6 +402,9 @@ func (s *CoreServer) handleReplaceAMachine(w http.ResponseWriter, r *http.Reques
 	for j, o := range owners {
 		name := "the owner " + o.AID
 		token, url, ierr := s.mintOwnerInvite(r, name, req.Organisation, c.ID)
+		if refuseWhileARecoveryIsPutBack(w, ierr) {
+			return
+		}
 		if ierr != nil {
 			writeError(w, http.StatusInternalServerError, "Could not mint an invite", ierr.Error())
 			return

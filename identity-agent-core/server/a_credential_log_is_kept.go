@@ -113,7 +113,7 @@ func (s *CoreServer) keepVerifiedTELCommit(c drivers.TELCommit, ev *keri.TELEven
 		VcpRawB64:    telB64,
 		CreatedAt:    time.Now().UTC().Format(time.RFC3339Nano),
 	}
-	return s.keepAnOwnEntry(func() error { return s.DataStore.KeepRegistry(registry, &anchor) })
+	return s.keepAnEntryOf(c.AID, func() error { return s.DataStore.KeepRegistry(registry, &anchor) })
 }
 
 // keepAfter keeps what an engine without TELCommitter has just made.
@@ -156,7 +156,7 @@ func (s *CoreServer) keepAnchoredCredentialEvent(
 	if err != nil {
 		return err
 	}
-	return s.keepAnOwnEntry(func() error { return s.DataStore.KeepCredentialEvent(kept, &anchor) })
+	return s.keepAnEntryOf(issuer, func() error { return s.DataStore.KeepCredentialEvent(kept, &anchor) })
 }
 
 // anchorsEvent reports whether a key-log event carries the seal of ev.

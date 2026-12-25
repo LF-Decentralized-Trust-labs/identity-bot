@@ -84,7 +84,7 @@ func (s *CoreServer) issueAsWeAreKnownTo(c store.ContactRecord, claims map[strin
 	if err != nil {
 		return nil, "", err
 	}
-	if err := s.keepAnOwnEntry(func() error { return s.DataStore.SaveContactEvent(c.AID, anchor) }); err != nil {
+	if err := s.keepAnEntryOf(c.RelationshipAID, func() error { return s.DataStore.SaveContactEvent(c.AID, anchor) }); err != nil {
 		return nil, "", fmt.Errorf("the anchoring event could not be kept, so nothing was issued: %w", err)
 	}
 	return res, sig, nil
@@ -108,7 +108,7 @@ func (s *CoreServer) loadContactLog(c store.ContactRecord) error {
 		if err != nil {
 			return err
 		}
-		if err := s.keepAnOwnEntry(func() error { return s.DataStore.SaveContactEvent(c.AID, founding) }); err != nil {
+		if err := s.keepAnEntryOf(c.RelationshipAID, func() error { return s.DataStore.SaveContactEvent(c.AID, founding) }); err != nil {
 			return err
 		}
 		events = append([]store.EventRecord{founding}, events...)

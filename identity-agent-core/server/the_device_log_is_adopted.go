@@ -222,11 +222,14 @@ func (s *CoreServer) adoptOne(aid string, raw []byte, held heldEvent) error {
 		case row.Pending.Revocation != nil:
 			err = s.adoptRevocation(row.ID, row.Pending.Revocation, held.Signature)
 		}
-		if row.Pending.interaction() != nil {
+		if row.Pending.interaction() != nil && !refusedForARecovery(err) {
 			_ = s.DataStore.DeletePendingIssuance(row.ID)
 		}
 	} else {
 		err = s.adoptFromParts(aid, raw, held)
+	}
+	if refusedForARecovery(err) {
+		return err // it is taken up whole once the recovery has ended, with the row that asked for it
 	}
 	if err == nil || errors.Is(err, errSignedNotWanted) {
 		return err
@@ -538,15 +541,17 @@ func (s *CoreServer) adoptBare(aid string, raw []byte, signature string) error {
 		if err != nil {
 			return err
 		}
-		// What it anchors is not held, but a revocation it anchors of a
-		// credential on record is known from the seal alone. Recorded here,
-		// once the engine has verified the signature, and before the event is
-		// kept: stopped between the two, the event is still to take up and
-		// this is done again.
-		if err := s.recordWhatTheSealsRevoke(aid, body.A); err != nil {
-			return err
-		}
-		return s.keepAnOwnEntry(func() error { return s.DataStore.SaveEvent(rec) })
+		return s.keepAnEntryOf(aid, func() error {
+			// What it anchors is not held, but a revocation it anchors of a
+			// credential on record is known from the seal alone. Recorded here,
+			// once the engine has verified the signature, and before the event is
+			// kept: stopped between the two, the event is still to take up and
+			// this is done again.
+			if err := s.recordWhatTheSealsRevoke(aid, body.A); err != nil {
+				return err
+			}
+			return s.DataStore.SaveEvent(rec)
+		})
 	}
 	if err := s.withSignature(raw, signature, func() error {
 		_, err := keeper.InteractKept(aid, data, keep)

@@ -57,6 +57,9 @@ func (s *CoreServer) handleSignForAnother(w http.ResponseWriter, r *http.Request
 		jsonreply.Write(w, http.StatusConflict, map[string]interface{}{"error": "this place is filled", "detail": err.Error(), "held": filled.Held})
 		return
 	}
+	if refuseWhileARecoveryIsPutBack(w, err) {
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "this is not signed here", err.Error())
 		return

@@ -12,18 +12,22 @@ import (
 )
 
 // Every function of this package that writes a key log event writes it inside
-// keepAnOwnEntry or KeepAKeyChange, so no put-back removes an entry it did not
-// see. What writes one is found in the store's own code.
+// one of the guards below, so no put-back removes an entry it did not see. What
+// writes one is found in the store's own code. A function that writes one and
+// relies on its caller for the guard counts as a writer itself, and a writer
+// taken as a value counts as one called.
 func TestEveryEntryOfAKeyLogIsKeptBesideAPutBack(t *testing.T) {
+	guards := map[string]bool{"KeepAKeyChange": true, "KeepInAnotherLog": true,
+		"keepAnOwnEntry": true, "keepAnEntryOf": true, "keepAFounding": true}
+	const itsCaller = "called inside KeepAKeyChange"
 	// Those that write one outside, and why no put-back removes an entry of
 	// theirs unseen.
 	outside := map[string]string{
-		"keepCommittedEvent":                 "called inside KeepAKeyChange",
-		"signAgainAt":                        "called inside KeepAKeyChange",
-		"keepOwnRotation":                    "called inside KeepAKeyChange",
+		"keepCommittedEvent":                 itsCaller,
+		"signAgainAt":                        itsCaller,
+		"keepOwnRotation":                    itsCaller,
 		"adoptTheWitnessedLog":               "the recovery itself, before it can be put back",
 		"handleAttachEventSignature":         "adds a signature to an event that is there",
-		"foundPairwise":                      "founds an identifier of its own",
 		"commitThePreparedBytes":             "founds an identity where none is held",
 		"recordAFounding":                    "founds an identity where none is held",
 		"handleRestoreIdentity":              "takes up an identity where none is held",
@@ -71,15 +75,20 @@ func TestEveryEntryOfAKeyLogIsKeptBesideAPutBack(t *testing.T) {
 	if !writes["SaveEvent"] || !writes["KeepCredentialEvent"] {
 		t.Fatalf("what writes an event is not found in the store: %v", slices.Sorted(maps.Keys(writes)))
 	}
+	for name, why := range outside {
+		if why == itsCaller {
+			writes[name] = true
+		}
+	}
 	found := 0
 	functions(".", func(fn *ast.FuncDecl) {
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			switch name := called(n); {
-			case name == "keepAnOwnEntry" || name == "KeepAKeyChange":
+			if guards[called(n)] {
 				found++
 				return false
-			case writes[name] && outside[fn.Name.Name] == "":
-				t.Errorf("%s: %s calls %s outside keepAnOwnEntry", files.Position(n.Pos()), fn.Name.Name, name)
+			}
+			if sel, ok := n.(*ast.SelectorExpr); ok && writes[sel.Sel.Name] && outside[fn.Name.Name] == "" {
+				t.Errorf("%s: %s uses %s outside a guard", files.Position(n.Pos()), fn.Name.Name, sel.Sel.Name)
 			}
 			return true
 		})

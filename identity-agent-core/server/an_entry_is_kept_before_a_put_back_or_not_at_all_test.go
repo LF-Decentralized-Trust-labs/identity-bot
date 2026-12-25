@@ -35,6 +35,13 @@ func (s asItIsSaved) KeepCredentialEvent(ev store.CredentialTELEvent, anchor *st
 // the grant.
 func aRecoveryOfAnIssuer(t *testing.T, beforeItStarts ...func(*CoreServer)) (s *CoreServer, id, grant string) {
 	t.Helper()
+	return aRecoveryOfAnIssuerThat(t, func(*CoreServer) {}, beforeItStarts...)
+}
+
+// aRecoveryOfAnIssuerThat is aRecoveryOfAnIssuer, whose old device did before
+// ahead of its backup.
+func aRecoveryOfAnIssuerThat(t *testing.T, before func(*CoreServer), beforeItStarts ...func(*CoreServer)) (s *CoreServer, id, grant string) {
+	t.Helper()
 	updatesAreKept(t)
 	rl := aPhonesWorld(t)
 	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
@@ -51,6 +58,7 @@ func aRecoveryOfAnIssuer(t *testing.T, beforeItStarts ...func(*CoreServer)) (s *
 	if err != nil {
 		t.Fatal(err)
 	}
+	before(old)
 	takesTheFounding(t, old, bob)
 	archive, _ := theCopyKeptOnTheDevice(t, old, "kept.iab")
 	old.Stop()

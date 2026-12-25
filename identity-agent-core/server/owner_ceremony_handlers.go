@@ -308,6 +308,9 @@ func (s *CoreServer) handleStartCeremony(w http.ResponseWriter, r *http.Request)
 			name = v.Name
 		}
 		token, url, ierr := s.mintOwnerInvite(r, name, identity.AID, c.ID)
+		if refuseWhileARecoveryIsPutBack(w, ierr) {
+			return
+		}
 		if ierr != nil {
 			writeError(w, http.StatusInternalServerError, "Could not mint an invite", ierr.Error())
 			return
@@ -317,6 +320,9 @@ func (s *CoreServer) handleStartCeremony(w http.ResponseWriter, r *http.Request)
 	}
 	for _, name := range names {
 		token, url, ierr := s.mintOwnerInvite(r, name, identity.AID, c.ID)
+		if refuseWhileARecoveryIsPutBack(w, ierr) {
+			return
+		}
 		if ierr != nil {
 			writeError(w, http.StatusInternalServerError, "Could not mint an invite", ierr.Error())
 			return
@@ -388,12 +394,12 @@ func (s *CoreServer) mintOwnerInvite(r *http.Request, name, orgAID, ceremonyID s
 		Token: genInviteToken(), Role: "Owner", IsSigner: true,
 		MaxUses: 1, SiteAID: orgAID, SiteOOBI: orgOOBI,
 	}
-	if err := s.assetHandler.Store.CreateEmployeeInvite(inv); err != nil {
-		return "", "", err
-	}
-
+	// Signed first: an invite that cannot be is not stored.
 	askToken, err := s.mintSignerAsk(orgName, orgAID, orgOOBI, inv.Token, ceremonyID)
 	if err != nil {
+		return "", "", err
+	}
+	if err := s.assetHandler.Store.CreateEmployeeInvite(inv); err != nil {
 		return "", "", err
 	}
 	return inv.Token, fmt.Sprintf("%s/i/%s", publicURL, askToken), nil

@@ -472,6 +472,23 @@ func (s *CoreServer) runRelay(ctx context.Context, gen int) {
 		return
 	}
 	e, err := s.loadRelayEnrolment(kind, base)
+	for attempt := 0; refusedForARecovery(err); attempt++ {
+		// Refused while a recovery is put back, or may still be: asked again until
+		// that is over, or this Identity Agent would have no relay until it starts
+		// again.
+		s.relayGaveUp(gen, "waiting", "This Identity Agent enrols at its relay once it can: "+err.Error())
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(relayStartWait(attempt)):
+		}
+		// Both may be ready at once: a start that a later one, a lock or a stop has
+		// ended meanwhile makes no enrolment.
+		if ctx.Err() != nil {
+			return
+		}
+		e, err = s.loadRelayEnrolment(kind, base)
+	}
 	if errors.Is(err, errRelayWaits) {
 		// Not a failure: the relay is started again once what it waits for
 		// is there (theRelayNoLongerWaits).
