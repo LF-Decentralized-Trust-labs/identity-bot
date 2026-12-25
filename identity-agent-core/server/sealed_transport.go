@@ -9,6 +9,8 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"time"
 
 	"identity-agent-core/didcomm"
@@ -101,52 +103,33 @@ func (s *CoreServer) handleSealedTransport(w http.ResponseWriter, r *http.Reques
 		writeSealedError(w, http.StatusForbidden, "this envelope could not be opened")
 		return
 	}
-	if jwm.Type != sealedRequestType {
-		writeSealedError(w, http.StatusBadRequest, "this envelope does not carry a request")
+	// Freshness and replay, and everything else a message is held to, because a
+	// sealed request is not a weaker thing than a message. The request inside is
+	// read before the envelope is remembered: one that cannot be run is refused
+	// and nothing of it is kept.
+	refuse := func(no *messageRefusal) { writeSealedError(w, no.status, no.detail) }
+	kid := env.Recipients[0].Header.Kid
+	until, no := whyNotTaken(jwm, isASealedRequest, senderDID.AID, kid)
+	if no != nil {
+		refuse(no)
 		return
 	}
-
-	// Freshness and replay, which this did not check at all.
-	//
-	// The sending side sets a two-minute expiry and says in a comment why: a
-	// long window is a long window in which a captured envelope can be
-	// replayed. It then went unread here, so the window was in fact forever —
-	// anyone who kept a copy of a sealed request could send it again, and a
-	// request that transfers something or changes something would happen again
-	// with it.
-	//
-	// Checked in the same order and against the same limits as an ordinary
-	// message, because a sealed request is not a weaker thing than a message.
-	exp, terr := time.Parse(time.RFC3339, jwm.ExpiresTime)
-	if terr != nil {
-		writeSealedError(w, http.StatusBadRequest, "this request does not say when it expires")
-		return
-	}
-	now := time.Now().UTC()
-	if !now.Before(exp) {
-		writeSealedError(w, http.StatusForbidden, "this request has expired")
-		return
-	}
-	if exp.After(now.Add(maxEnvelopeLifetime)) {
-		writeSealedError(w, http.StatusForbidden, "this request claims to be valid for too long")
-		return
-	}
-	if s.seen.seenBefore(jwm.ID, exp) {
-		writeSealedError(w, http.StatusConflict, "this request has already been carried out")
-		return
-	}
-
 	var inner sealedRequest
 	if err := json.Unmarshal(jwm.Body, &inner); err != nil {
 		writeSealedError(w, http.StatusBadRequest, "the request inside could not be read")
 		return
 	}
-
-	rec, err := s.replaySealed(r, inner, senderDID.AID)
+	req, err := carriedRequest(inner, senderDID.AID)
 	if err != nil {
 		writeSealedError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if no := s.seen.take(senderDID.AID, jwm.ID, until); no != nil {
+		refuse(no)
+		return
+	}
+
+	rec := s.replaySealed(r, req)
 
 	out := sealedResponse{
 		Status:  rec.Code,
@@ -168,7 +151,7 @@ func (s *CoreServer) handleSealedTransport(w http.ResponseWriter, r *http.Reques
 	reply, err := didcomm.PackAuthcrypt(keys, senderDID, &didcomm.JWM{
 		ID:          jwm.ID,
 		Type:        sealedResponseType,
-		From:        jwm.To[0],
+		From:        "did:keri:" + kid,
 		To:          []string{jwm.From},
 		CreatedTime: time.Now().UTC().Format(time.RFC3339),
 		Body:        answer,
@@ -181,19 +164,39 @@ func (s *CoreServer) handleSealedTransport(w http.ResponseWriter, r *http.Reques
 	jsonreply.Write(w, http.StatusOK, reply)
 }
 
-// replaySealed runs the carried request through this agent's own router.
+// carriedRequest is the request a sealed one carries, as the router is given it
+// and marked as from senderAID, or why it cannot be one. It runs nothing.
 //
-// Through the router rather than a switch of its own, so that an endpoint
-// cannot be reachable through one door and not the other — which is how a
-// forgotten authorisation check becomes a way in.
-func (s *CoreServer) replaySealed(outer *http.Request, inner sealedRequest, senderAID string) (*httptest.ResponseRecorder, error) {
+// The path is read as the request line of a direct request is, escapes and all:
+// %2F inside a segment stays inside it, and a signature over the target is
+// checked over the target that was sent.
+func carriedRequest(inner sealedRequest, senderAID string) (*http.Request, error) {
 	if inner.Path == "" || inner.Path[0] != '/' {
 		return nil, fmt.Errorf("the request inside names no path")
+	}
+	target := inner.Path
+	if inner.Query != "" {
+		target += "?" + inner.Query
+	}
+	// Bounded as a direct request's first line and headers are.
+	size := len(inner.Method) + len(target)
+	for k, v := range inner.Header {
+		size += len(k) + len(v)
+	}
+	if size > http.DefaultMaxHeaderBytes {
+		return nil, fmt.Errorf("the path and headers of the request inside are too large")
+	}
+	// ParseRequestURI refuses control characters, and unlike Parse does not take
+	// //name/path for another host. Its error quotes the path, so it is not
+	// repeated.
+	u, err := url.ParseRequestURI(target)
+	if err != nil {
+		return nil, fmt.Errorf("the path of the request inside cannot be read")
 	}
 	// The tunnel must not carry itself. A request for this endpoint, inside
 	// this endpoint, is either a mistake or an attempt to make the agent
 	// recurse until it runs out of stack.
-	if inner.Path == sealedTransportPath {
+	if u.Path == sealedTransportPath {
 		return nil, fmt.Errorf("a sealed request cannot carry another")
 	}
 
@@ -201,30 +204,21 @@ func (s *CoreServer) replaySealed(outer *http.Request, inner sealedRequest, send
 	if err != nil {
 		return nil, fmt.Errorf("the body inside is not valid base64")
 	}
-
-	target := inner.Path
-	if inner.Query != "" {
-		target += "?" + inner.Query
+	req, err := http.NewRequest(inner.Method, "/", bytes.NewReader(raw))
+	if err != nil {
+		return nil, fmt.Errorf("the method of the request inside cannot be read")
 	}
-	req := httptest.NewRequest(inner.Method, target, bytes.NewReader(raw))
-	ctx, end := endsWith(outer.Context())
-	defer end()
-	req = req.WithContext(ctx)
+	req.URL, req.RequestURI = u, u.RequestURI()
+	// A name that is nobody's: which address the envelope came to is not part
+	// of the request.
+	req.Host = "sealed.invalid"
 	for k, v := range inner.Header {
-		// Hop-by-hop and identity-bearing headers are dropped rather than
-		// forwarded: the envelope already established who the caller is, and
-		// letting them also assert it in a header would give two answers to one
-		// question.
-		switch http.CanonicalHeaderKey(k) {
-		case "Authorization", "Cookie", "Host", "Connection", "Content-Length", LocalOwnerSecretHeader:
-			continue
-		case headerSealedFrom:
-			// Set below from the envelope, which is the only thing that
-			// establishes who sent this. A caller-supplied copy would let them
-			// name themselves.
-			continue
+		if !usableHeader(k, v) {
+			return nil, fmt.Errorf("a header of the request inside cannot be read")
 		}
-		req.Header.Set(k, v)
+		if k = http.CanonicalHeaderKey(k); !notTheSendersToSay(k) {
+			req.Header.Set(k, v)
+		}
 	}
 	// A sealed request is NEVER a local request, whatever address it arrived on.
 	//
@@ -242,10 +236,45 @@ func (s *CoreServer) replaySealed(outer *http.Request, inner sealedRequest, send
 	// not what ownership is decided on.
 	req.RemoteAddr = sealedRemoteAddr
 	req.Header.Set(headerSealedFrom, senderAID)
+	return req, nil
+}
 
+// notTheSendersToSay reports a header, by its canonical name, that a sealed
+// request does not carry. Who the caller is comes from the envelope, and letting
+// them also assert it in a header would give two answers to one question. How a
+// request travelled, and under which address, is for a proxy to say, and there
+// is none inside an envelope.
+func notTheSendersToSay(name string) bool {
+	switch name {
+	case "Authorization", "Cookie", LocalOwnerSecretHeader, headerSealedFrom,
+		"Host", "Content-Length", "Connection", "Keep-Alive", "Te", "Trailer", "Transfer-Encoding", "Upgrade",
+		"Forwarded", "X-Real-Ip", "Cf-Connecting-Ip", "True-Client-Ip", "X-Ia-Via-Ingress":
+		return true
+	}
+	return strings.HasPrefix(name, "X-Forwarded-") || strings.HasPrefix(name, "Proxy-")
+}
+
+// usableHeader reports a header a direct request could have: a name that is one
+// token, and a value with no control characters.
+func usableHeader(name, value string) bool {
+	return name != "" && !strings.ContainsFunc(name, func(r rune) bool {
+		return !('a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9' ||
+			strings.ContainsRune("!#$%&'*+-.^_`|~", r))
+	}) && !strings.ContainsFunc(value, func(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f })
+}
+
+// replaySealed runs the carried request through this agent's own router, for as
+// long as the one around it, outer, lasts.
+//
+// Through the router rather than a switch of its own, so that an endpoint
+// cannot be reachable through one door and not the other — which is how a
+// forgotten authorisation check becomes a way in.
+func (s *CoreServer) replaySealed(outer, req *http.Request) *httptest.ResponseRecorder {
+	ctx, end := endsWith(outer.Context())
+	defer end()
 	rec := httptest.NewRecorder()
-	s.router.ServeHTTP(rec, req)
-	return rec, nil
+	s.router.ServeHTTP(rec, req.WithContext(ctx))
+	return rec
 }
 
 // endsWith returns a context that ends when outer does, or when end is called,

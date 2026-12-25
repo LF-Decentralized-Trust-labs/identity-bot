@@ -89,7 +89,7 @@ func TestAPublicRefusalNamesNoPath(t *testing.T) {
 		ourDID, _ := ours.DID()
 		stranger, _ := didcomm.GenerateKeySet(strangerAID)
 		env, err := didcomm.PackAuthcrypt(stranger, ourDID, &didcomm.JWM{
-			ID: "msg-first", Type: didcomm.TypeContactRequest,
+			ID: "msg-first", Type: didcomm.TypeContactRequest, ExpiresTime: inAMinute(),
 			From: "did:keri:" + strangerAID, To: []string{"did:keri:" + ourAID}, Body: []byte(`{}`),
 		})
 		if err != nil {

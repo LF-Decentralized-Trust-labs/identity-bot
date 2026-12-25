@@ -105,13 +105,13 @@ func TestTheReplayCacheIsBounded(t *testing.T) {
 	// Full, with entries that are live so the sweep cannot reclaim them.
 	future := time.Now().Add(30 * time.Minute)
 	var cache seenMessages
-	cache.m = map[string]time.Time{}
+	cache.m = map[seenKey]seenEntry{}
 	for i := 0; i < maxSeenEntries; i++ {
-		cache.m[string(rune(i))+"-planted"] = future
+		cache.m[seenKey{byte(i), byte(i >> 8), byte(i >> 16)}] = seenEntry{from: "EOTHER", until: future}
 	}
 
-	if cache.seenBefore("a-genuinely-new-id", future) {
-		t.Error("a new message was reported as a replay because the cache was full")
+	if no := cache.take("ESENDER", "a-genuinely-new-id", future); no != nil {
+		t.Errorf("a new message was refused because the cache was full: %+v", no)
 	}
 
 	grew := len(cache.m) > maxSeenEntries
