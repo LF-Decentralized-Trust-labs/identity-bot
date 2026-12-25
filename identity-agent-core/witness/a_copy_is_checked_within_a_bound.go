@@ -189,38 +189,91 @@ func VerifiedCopy(aid string, served []map[string]interface{}) ([]map[string]int
 // in CESR: 32 bytes under a code of one character.
 const shortestName = 44
 
+// ErrAnotherIdentity is that a key log is not the log of the identity asked about.
+var ErrAnotherIdentity = errors.New("it is the log of another identity")
+
 // signedInOrder is the key state records leave in force as aid's signed key
 // log, or nil and why they are not one. It takes the log signedKeyLog takes and
-// finds the same state, but verifies each event against the state before it and
-// stops at the first that does not verify.
+// finds the same state, but through inOrder.
 //
-// It refuses one thing more: an event that lists a name shorter than any in
-// CESR. keri-go refuses such a key or witness itself, and reads a digest of next
-// keys only when a key opens it, which none can here.
+// It refuses one thing more: an event that commits to a digest shorter than any
+// in CESR. keri-go reads a digest of next keys only when a key opens it, which
+// none can here.
 func signedInOrder(aid string, records []map[string]interface{}) (*keri.KeyState, string) {
 	msgs, err := drivers.SignedMessagesFromRecords(records)
 	if err != nil {
 		return nil, "it cannot be checked as a signed key log: " + err.Error()
 	}
+	state, err := inOrder(aid, msgs, func(ev *keri.Event) string {
+		if shortIn(ev.NextDigest) {
+			return "it commits to a digest that is none"
+		}
+		return WhyNoEvent(ev)
+	})
+	switch {
+	case errors.Is(err, ErrAnotherIdentity):
+		return nil, err.Error()
+	case err != nil:
+		return nil, "it is not a valid signed key log: " + err.Error()
+	}
+	return state, ""
+}
+
+// VerifyInOrder verifies messages, each an event with its signatures, as aid's
+// signed key log, and returns the key state it leaves in force. It judges a log
+// as keri.ValidateSignedKEL does, but one event at a time, and stops at the
+// first that does not verify or, with ErrAnotherIdentity, is not aid's. So
+// nothing after what aid signed is checked or kept.
+func VerifyInOrder(aid string, messages [][]byte) (*keri.KeyState, error) {
+	return inOrder(aid, messages, WhyNoEvent)
+}
+
+// inOrder is VerifyInOrder with what an event is refused for before it is
+// verified: refused says why, or nothing.
+func inOrder(aid string, messages [][]byte, refused func(*keri.Event) string) (*keri.KeyState, error) {
 	var state *keri.KeyState
-	for i, m := range msgs {
+	for i, m := range messages {
 		// The event ends at the last brace: no attachment has one.
 		if ev, err := keri.ParseEvent(m[:bytes.LastIndexByte(m, '}')+1]); err == nil {
-			for _, names := range [][]string{ev.Keys, ev.NextDigest, ev.Witnesses, ev.WitnessCut, ev.WitnessAdd} {
-				for _, name := range names {
-					if len(name) < shortestName {
-						return nil, fmt.Sprintf("it is not a valid signed key log: event %d lists a name that is none", i)
-					}
-				}
+			if why := refused(ev); why != "" {
+				return nil, fmt.Errorf("event %d: %s", i, why)
 			}
 		}
 		v, err := keri.VerifyEvent(state, m)
 		if err != nil {
-			return nil, fmt.Sprintf("it is not a valid signed key log: event %d: %v", i, err)
+			return nil, fmt.Errorf("event %d: %w", i, err)
 		}
 		if state = v.State; state.Identifier() != aid {
-			return nil, fmt.Sprintf("it is the log of %s, not of %s", state.Identifier(), aid)
+			return nil, fmt.Errorf("%w: %s, not %s", ErrAnotherIdentity, state.Identifier(), aid)
 		}
 	}
-	return state, ""
+	return state, nil
+}
+
+// mostFields is the most fields an event has: a rotation's.
+const mostFields = 14
+
+// WhyNoEvent is why ev cannot be an event of a key log, or nothing: it has more
+// fields than any has, or lists a key or a witness shorter than any in CESR.
+// keri-go refuses every such event too, with a reason for each field or name.
+func WhyNoEvent(ev *keri.Event) string {
+	switch {
+	case len(ev.Fields) > mostFields:
+		return "it has more fields than any event"
+	case shortIn(ev.Keys, ev.Witnesses, ev.WitnessCut, ev.WitnessAdd):
+		return "it lists a key or a witness that is none"
+	}
+	return ""
+}
+
+// shortIn is whether one of the lists holds a name shorter than shortestName.
+func shortIn(lists ...[]string) bool {
+	for _, names := range lists {
+		for _, name := range names {
+			if len(name) < shortestName {
+				return true
+			}
+		}
+	}
+	return false
 }

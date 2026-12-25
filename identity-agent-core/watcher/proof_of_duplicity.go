@@ -9,6 +9,7 @@ import (
 	keri "github.com/grapeid/keri-go"
 
 	"identity-agent-core/drivers"
+	"identity-agent-core/witness"
 )
 
 // A contact is refused on proof of duplicity, never on a count of watchers.
@@ -304,12 +305,13 @@ func judgeWatcherLog(aid string, presented [][]byte, theirs *WatcherLog) proof {
 	if len(theirs.Messages) == 0 {
 		return proof{Kind: proofUnprovable, Reason: "it gave a digest but showed no log for it, so nothing can be proven either way"}
 	}
-	theirLog, err := keri.ValidateSignedKEL(theirs.Messages)
-	if err != nil {
-		return proof{Kind: proofWatcherFaulty, Reason: "its log does not verify: " + err.Error(), Code: FaultLogDoesNotVerify}
-	}
-	if theirLog.Identifier != aid {
+	// In order, so that nothing after the first event aid did not sign is
+	// checked or kept.
+	switch _, err := witness.VerifyInOrder(aid, theirs.Messages); {
+	case errors.Is(err, witness.ErrAnotherIdentity):
 		return proof{Kind: proofWatcherFaulty, Reason: "its log is for another identity", WrongIdentity: true, Code: FaultWrongIdentity}
+	case err != nil:
+		return proof{Kind: proofWatcherFaulty, Reason: "its log does not verify: " + err.Error(), Code: FaultLogDoesNotVerify}
 	}
 
 	msgs := append([][]byte(nil), presented...) // the messages of cur, by place
@@ -361,6 +363,10 @@ func judgeWatcherLog(aid string, presented [][]byte, theirs *WatcherLog) proof {
 		}
 		if held := cur.StateAt(ev.SN); held != nil && held.Digest() == ev.SAID {
 			return nil // the same event
+		}
+		if why := witness.WhyNoEvent(ev); why != "" {
+			return &proof{Kind: proofWatcherFaulty, Reason: "an event of its log at place " + fmt.Sprint(ev.SN) +
+				" does not verify: " + why, Code: FaultEventDoesNotVerify}
 		}
 		adm, err := cur.Admit(message)
 		var ve *keri.ValidationError

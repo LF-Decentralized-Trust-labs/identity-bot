@@ -12,6 +12,7 @@ import (
 
 	keri "github.com/grapeid/keri-go"
 
+	"identity-agent-core/drivers"
 	"identity-agent-core/iacrypto"
 )
 
@@ -239,6 +240,13 @@ func TestACopyIsJudgedAsTheWholeLogIs(t *testing.T) {
 				t.Errorf("%s, %s: the whole log: %q; in order: %q", name, what, why, ordered)
 				return false
 			}
+			// The same, for a log as messages.
+			if msgs, err := drivers.SignedMessagesFromRecords(records); err == nil {
+				got, err := VerifyInOrder(aid, msgs)
+				if (err == nil) != (why == "") || err == nil && !reflect.DeepEqual(whole.State(), got) {
+					t.Errorf("%s, %s: the whole log: %q; its messages in order: %v", name, what, why, err)
+				}
+			}
 			if why != "" {
 				refused++
 				return false
@@ -307,6 +315,13 @@ func TestACopyWithADigestThatIsNoneIsRefused(t *testing.T) {
 	l := founds(t, keri.InceptionInput{Keys: pubs(t, k[0]), NextDigests: []string{"none"}}, all(k[0]))
 	if _, why := signedKeyLog(l.aid, l.records); why != "" {
 		t.Fatalf("the whole log is refused too, so there is no difference: %s", why)
+	}
+	msgs, err := drivers.SignedMessagesFromRecords(l.records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyInOrder(l.aid, msgs); err != nil {
+		t.Fatalf("VerifyInOrder judges it as the whole log is, and refuses it: %v", err)
 	}
 	if copied, _ := VerifiedCopy(l.aid, l.records); copied != nil {
 		t.Fatal("a copy that commits to no digest is taken")
