@@ -76,12 +76,31 @@ func TestAFindingIsKnownAgainAfterManyOthers(t *testing.T) {
 	s.logForTest(t, s.DataDir)
 	const others = 520
 	for place := range others {
-		s.recordWatcherFinding("kel_duplicity_detected", map[string]interface{}{"aid": "ECONTACT", "seq": place, "reason": "two histories"})
+		s.recordWatcherFinding("kel_recovery_rotation_found", map[string]interface{}{"aid": "ECONTACT", "seq": place, "reason": "a rotation"})
 	}
-	n := len(findingsKept(t, s, "kel_duplicity_detected"))
-	s.recordWatcherFinding("kel_duplicity_detected", map[string]interface{}{"aid": "ECONTACT", "seq": 0, "reason": "two histories"})
-	if after := len(findingsKept(t, s, "kel_duplicity_detected")); n != others || after != n {
+	n := len(findingsKept(t, s, "kel_recovery_rotation_found"))
+	s.recordWatcherFinding("kel_recovery_rotation_found", map[string]interface{}{"aid": "ECONTACT", "seq": 0, "reason": "a rotation"})
+	if after := len(findingsKept(t, s, "kel_recovery_rotation_found")); n != others || after != n {
 		t.Fatalf("%d rows for %d findings, and %d after one was met again", n, others, after)
+	}
+}
+
+// A contact whose log forks at one new place after another adds a bounded number
+// of rows, and every one of its forks is refused all the same.
+func TestForksAtManyPlacesAddABoundedNumberOfRows(t *testing.T) {
+	s, ws := aWatcherServiceThatRecords(t)
+	honest := signedlog.Incept(t, signedlog.NewKeys(t, 3))
+	checkedByTheWatcher(t, ws, honest)
+	for range 30 {
+		rival := honest.Fork().Interact("rival")
+		honest = honest.Interact("next")
+		checkedByTheWatcher(t, ws, honest)
+		if res := checkedByTheWatcher(t, ws, rival); !res.Blocked {
+			t.Fatalf("a fork was not refused: %+v", res)
+		}
+	}
+	if rows := logged(t, s, "watcher.kel_duplicity_detected", honest.AID); len(rows) != 20 {
+		t.Fatalf("%d rows, want 20", len(rows))
 	}
 }
 

@@ -16,9 +16,8 @@ import (
 //
 // One row is written per finding: the same finding about the same contact,
 // met again on a later check, adds no second row. The reason names the
-// contested place, never how far the log shown goes on past it, so one fork is
-// one row however long the log grows, and a finding at another place is a new
-// one.
+// contested place, never how far the log shown goes on past it, so a fork adds no
+// further row as the log grows, and a finding at another place is a new one.
 //
 // The row's capability id is "watcher." plus the event's name.
 var watcherFindingsKept = map[string]string{
@@ -31,12 +30,12 @@ var watcherFindingsKept = map[string]string{
 	"kel_recovered_log_taken_up":  "ok", // that rotated log was taken up here
 }
 
-// A disagreement that proves nothing has no contested place: its row names where
-// the log shown ended. At most maxDisagreementRows of them are written about one
-// contact in disagreementRowsWithin.
+// A contact decides how many places its log forks at, and how long the log is
+// that a watcher disagrees with. At most maxRowsOfOneFinding rows of each of
+// these two findings are written about one contact in findingRowsWithin.
 const (
-	maxDisagreementRows    = 20
-	disagreementRowsWithin = 30 * 24 * time.Hour
+	maxRowsOfOneFinding = 20
+	findingRowsWithin   = 30 * 24 * time.Hour
 )
 
 // recordWatcherFinding writes one Activity row for a watcher finding. The
@@ -71,10 +70,10 @@ func (s *CoreServer) recordWatcherFinding(eventType string, payload map[string]i
 		CapabilityID: capability, CorrelationID: aid, Reason: why, Limit: 1}); err == nil && len(seen) > 0 {
 		return
 	}
-	if eventType == "kel_l3_escalation" {
+	if eventType == "kel_l3_escalation" || eventType == "kel_duplicity_detected" {
 		if lately, err := s.ActivityLog.QueryInvocationEvents(activitylog.InvocationEventFilter{
-			CapabilityID: capability, CorrelationID: aid, Limit: maxDisagreementRows,
-			Since: time.Now().Add(-disagreementRowsWithin).UTC().Format(time.RFC3339Nano)}); err == nil && len(lately) >= maxDisagreementRows {
+			CapabilityID: capability, CorrelationID: aid, Limit: maxRowsOfOneFinding,
+			Since: time.Now().Add(-findingRowsWithin).UTC().Format(time.RFC3339Nano)}); err == nil && len(lately) >= maxRowsOfOneFinding {
 			return
 		}
 	}
