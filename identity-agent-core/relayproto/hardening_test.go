@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -613,5 +614,59 @@ func TestTheRelayRecordsALogOnlyForTheSessionItKeeps(t *testing.T) {
 	r.connect(newIdentity(t), http.HandlerFunc(echo))
 	if early.Load() {
 		t.Fatal("the relay was told of a log before the session was in place")
+	}
+}
+
+// --- a refusal is short ---
+
+// Where a statement holds long names, the answer that refuses it still fits what
+// an Identity Agent reads, and the relay's log line about it is short.
+func TestARefusalOfAnAdmissionIsShort(t *testing.T) {
+	r := newRelay(t, nil)
+	cfg := r.agentConfig(newIdentity(t))
+	d := websocket.Dialer{TLSClientConfig: cfg.TLS, Subprotocols: []string{Subprotocol}}
+	ws, _, err := d.Dial(cfg.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	var ch Challenge
+	if err := ws.ReadJSON(&ch); err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("x", 2*MaxControlBytes)
+	if err := ws.WriteJSON(Admission{Statement: Statement{Purpose: long, AID: long}}); err != nil {
+		t.Fatal(err)
+	}
+	ws.SetReadLimit(MaxControlBytes)
+	var got Admitted
+	if err := ws.ReadJSON(&got); err != nil {
+		t.Fatalf("the answer is not one an Identity Agent reads: %v", err)
+	}
+	if !strings.HasPrefix(got.Error, `the statement is for "xxx`) || !strings.HasSuffix(got.Error, "…") {
+		t.Errorf("the refusal reads %.60q", got.Error)
+	}
+	select {
+	case line := <-r.logs:
+		if len(line) > MaxControlBytes {
+			t.Errorf("the log line has %d bytes", len(line))
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the refusal is not logged")
+	}
+	if err := <-r.accepted; err == nil || len(err.Error()) > MaxControlBytes {
+		t.Errorf("Accept returns %.80v", err)
+	}
+}
+
+// A short refusal is the error it was, and a cut one still holds it.
+func TestACutRefusalHoldsItsError(t *testing.T) {
+	short := errors.New("no")
+	if shortError(short) != short {
+		t.Error("a short refusal is changed")
+	}
+	long := fmt.Errorf("%s: %w", strings.Repeat("x", 2000), short)
+	if cut := shortError(long); len(cut.Error()) > 1100 || !errors.Is(cut, short) {
+		t.Errorf("a cut refusal of %d bytes holds its error: %v", len(cut.Error()), errors.Is(cut, short))
 	}
 }

@@ -11,8 +11,17 @@ import (
 // form KERI attaches, and attached to it for keri-go to verify.
 
 // SignedMessage is an event with its controller signatures attached, as it
-// travels and as keri-go verifies it.
+// travels and as keri-go verifies it. raw is one event and nothing after it:
+// the signatures of an event are the ones listed for it.
 func SignedMessage(raw []byte, sigs []string) ([]byte, error) {
+	if len(eventOf(raw)) != len(raw) {
+		return nil, fmt.Errorf("the bytes are not one event and nothing else")
+	}
+	return attached(raw, sigs)
+}
+
+// attached is raw with sigs attached, whatever raw is.
+func attached(raw []byte, sigs []string) ([]byte, error) {
 	if len(sigs) == 0 {
 		return nil, fmt.Errorf("an event with no signature has nothing to attach")
 	}
@@ -59,6 +68,10 @@ func IndexedSignatures(sigs []string, keyCount int) ([]string, error) {
 // for an event with one key, the unindexed form this agent's own signing path
 // produces. An event with no signature is refused as "unsigned_event".
 func SignedMessageAsSent(raw []byte, sigs []string) ([]byte, error) {
+	return asSent(raw, sigs, SignedMessage)
+}
+
+func asSent(raw []byte, sigs []string, attach func([]byte, []string) ([]byte, error)) ([]byte, error) {
 	keys := 1
 	if ev, err := keri.ParseEvent(raw); err == nil && len(ev.Keys) > 1 {
 		keys = len(ev.Keys)
@@ -70,7 +83,7 @@ func SignedMessageAsSent(raw []byte, sigs []string) ([]byte, error) {
 	if len(indexed) == 0 {
 		return nil, fmt.Errorf("unsigned_event")
 	}
-	return SignedMessage(raw, indexed)
+	return attach(raw, indexed)
 }
 
 // MaxLogEvents bounds a key log judged in one go from copies somebody sent:
@@ -104,12 +117,16 @@ func LogMessages(events []SignedEventBytes) ([][]byte, error) {
 	if err := CheckSentLogLength(len(events)); err != nil {
 		return nil, err
 	}
-	return StoredLogMessages(events)
+	return logMessages(events, SignedMessage)
 }
 
 // StoredLogMessages is LogMessages for a log this Identity Agent keeps: any
-// length, as the engine reads it.
+// length, as the engine reads it, and each event's bytes as they were kept.
 func StoredLogMessages(events []SignedEventBytes) ([][]byte, error) {
+	return logMessages(events, attached)
+}
+
+func logMessages(events []SignedEventBytes, attach func([]byte, []string) ([]byte, error)) ([][]byte, error) {
 	if len(events) == 0 {
 		return nil, fmt.Errorf("the log has no events")
 	}
@@ -122,7 +139,7 @@ func StoredLogMessages(events []SignedEventBytes) ([][]byte, error) {
 		if len(ev.Sigs) == 0 {
 			return nil, fmt.Errorf("event %d carries no signature", i)
 		}
-		m, err := SignedMessageAsSent(raw, ev.Sigs)
+		m, err := asSent(raw, ev.Sigs, attach)
 		if err != nil {
 			return nil, fmt.Errorf("event %d: %w", i, err)
 		}

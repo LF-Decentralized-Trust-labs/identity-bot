@@ -2,7 +2,7 @@ module github.com/LF-Decentralized-Trust-labs/identity-bot/identity-agent-core/w
 
 go 1.25.0
 
-require github.com/grapeid/keri-go v0.5.1-0.20261215040148-d98a5826dda2
+require github.com/grapeid/keri-go v0.5.1-0.20261225160757-2374f66c84dd
 
 require (
 	filippo.io/edwards25519 v1.2.0 // indirect

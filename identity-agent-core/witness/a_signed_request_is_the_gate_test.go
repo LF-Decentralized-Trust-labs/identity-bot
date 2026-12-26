@@ -3,6 +3,9 @@ package witness
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -176,5 +179,29 @@ func TestAskingToCoverDelegatesSendsARealRequestID(t *testing.T) {
 	tasks, _ := mc.GetTasks()
 	if req.RequestID == "" || len(tasks) != 1 || tasks[0].ID != req.RequestID {
 		t.Fatalf("request id %q does not name the recorded request: %+v", req.RequestID, tasks)
+	}
+}
+
+// Why a witness was not asked to cover delegates is kept and logged, so it is
+// short however long the witness's answer is.
+func TestWhyAWitnessWasNotAskedIsKeptShort(t *testing.T) {
+	const wid = "EWitnessAsked0000000000000000000000000000000002"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte("no " + strings.Repeat("é", 100_000)))
+	}))
+	defer srv.Close()
+	mc := &memContacts{
+		contacts: map[string]store.ContactRecord{wid: {AID: wid, Status: "accepted", IsWitness: true, ContactCategory: "trusted",
+			OobiURL: srv.URL + "/public/oobi/" + wid}},
+		identity: &store.IdentityState{AID: askerAID},
+	}
+	s := agentService(t, askerAID, mc)
+	s.PostEvent = s.defaultPostEvent
+	key, _ := witnessKey()
+	s.RecordContactCapability(wid, BackendDesktop, key, "")
+	why := s.AskToCoverDelegatesOf(context.Background(), []string{key})[key]
+	if !strings.HasPrefix(why, "witness POST 400: no é") || !strings.HasSuffix(why, "é…") || len(why) > 1000+len("…") {
+		t.Fatalf("a reason of %d bytes: %.80s", len(why), why)
 	}
 }

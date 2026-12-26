@@ -8,6 +8,8 @@ import (
 	"log"
 	"sync"
 
+	keri "github.com/grapeid/keri-go"
+
 	"identity-agent-core/drivers"
 )
 
@@ -129,7 +131,7 @@ func (s *Service) askOneStanding(ctx context.Context, w StandingWatcher, aid str
 			a.unread = err
 		}
 		s.emit("kel_l2_query_latency", map[string]interface{}{
-			"url": w.URL, "error": err.Error(), "latency_ms": latency.Milliseconds(),
+			"url": w.URL, "error": keri.ShortReason(err.Error()), "latency_ms": latency.Milliseconds(),
 		})
 		return a
 	}
@@ -162,12 +164,12 @@ func (s *Service) judge(ctx context.Context, in VerifyKelInput, a *standingAnswe
 		return
 	}
 	if len(in.Signed) == 0 {
-		a.proof = &proof{Kind: proofUnprovable, Reason: "the presented log came without its signed bytes: " + in.NotSigned}
+		a.proof = &proof{Kind: proofUnprovable, Reason: keri.ShortReason("the presented log came without its signed bytes: " + in.NotSigned)}
 		return
 	}
 	theirs, err := s.L2.FetchLog(ctx, a.w.URL, in.AID)
 	if err != nil {
-		a.proof = &proof{Kind: proofUnprovable, Reason: "the watcher would not show its log: " + err.Error()}
+		a.proof = &proof{Kind: proofUnprovable, Reason: keri.ShortReason("the watcher would not show its log: " + err.Error())}
 		return
 	}
 	p := judgeWatcherLog(in.AID, in.Signed, theirs)
@@ -231,6 +233,9 @@ func recordsFor(presented [][]byte, presentedRecs []map[string]interface{}, thei
 type aheadLog struct {
 	messages [][]byte
 	url      string
+	// partial is a log over the bound on witness names, as far as it was judged.
+	// It can show a fork, and is never the log to go on with.
+	partial bool
 }
 
 // reconcileAhead picks the log to go on with from every log that is ahead of
@@ -238,8 +243,25 @@ type aheadLog struct {
 // longest would let a thief win by holding the longer branch. Two ahead logs
 // that conflict and both verify are proof of a fork, and that is returned; one
 // that supersedes the other by recovery wins; one that is only a part of the
-// other is the shorter.
+// other is the shorter. The partial ones are compared too, and not picked.
 func reconcileAhead(aid string, cands []aheadLog) (best *aheadLog, fork *proof, forkURL string) {
+	var whole []aheadLog
+	for _, c := range cands {
+		if !c.partial {
+			whole = append(whole, c)
+		}
+	}
+	best, fork, forkURL = furthest(aid, whole)
+	if fork == nil && len(whole) < len(cands) {
+		if _, fork, forkURL = furthest(aid, cands); fork != nil {
+			best = nil
+		}
+	}
+	return best, fork, forkURL
+}
+
+// furthest is the comparison reconcileAhead makes, over all of cands.
+func furthest(aid string, cands []aheadLog) (best *aheadLog, fork *proof, forkURL string) {
 	for i := range cands {
 		c := cands[i]
 		if best == nil {

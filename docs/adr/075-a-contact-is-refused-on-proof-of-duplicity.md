@@ -159,6 +159,14 @@ the kept log cannot settle (a delegated rotation at a taken place).
 - A watcher whose log is too long to fetch (the read is bounded), that would not
   show its log, or that served it without signed bytes is unprovable, so it
   refuses nothing.
+- A log is checked up to 1,048,576 names over all its witness lists (keri-go's
+  bound). The identity writes those lists, so a watcher that shows a longer log
+  is not flagged for it. The events before the one that passes the bound are
+  judged like any others, against the presented log and against the other
+  watchers' logs, so a fork among them is proven however long either branch
+  grows. A rival that passes the bound is passed over and hides no other. Only
+  where no fork is found is such a log unprovable; it is never the log to go on
+  with.
 - A key that was once valid can still make the owner's log look like a fork. A
   holder of a retired key, or of the current one, who gets a validly signed
   event to this agent first leaves the owner's genuine log refused at that place

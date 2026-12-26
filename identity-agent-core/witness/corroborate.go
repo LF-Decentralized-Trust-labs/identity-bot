@@ -239,7 +239,7 @@ var corroborationDeadline = 20 * time.Second
 const maxWitnessesAsked = 64
 
 // witnessTimeout is how long one request to one witness may take when the caller
-// gave no client of its own.
+// gave no client of its own. The key log itself may take longer (FetchReplica).
 const witnessTimeout = 8 * time.Second
 
 // oneWitnessAnswer is what asking one designated witness produced.
@@ -249,7 +249,9 @@ type oneWitnessAnswer struct {
 	shown       map[string]interface{}
 	replica     []map[string]interface{}
 	conflicting []map[string]interface{}
-	err         error
+	// copyErr is why the last asking for the copy failed, when it did.
+	copyErr error
+	err     error
 	// fresh is that the witness, asked at base with a nonce made for the
 	// question, signed that its newest event is the one its notice states.
 	// Asked for only where the caller needs it (askedFresh).
@@ -529,12 +531,8 @@ func (a oneWitnessAnswer) servesItsLog(ownerAID string) bool {
 	if a.state.SN < 0 {
 		return true
 	}
-	rebuilt, ok := drivers.RecordsFromVerifiedBytes(a.replica)
-	if !ok || !ServesWhatItStates(a.state, rebuilt) {
-		return false
-	}
-	_, why := signedKeyLog(ownerAID, rebuilt)
-	return why == ""
+	copied, _ := VerifiedCopy(ownerAID, a.replica)
+	return copied != nil && ServesWhatItStates(a.state, copied)
 }
 
 // ServesWhatItStates reports whether log holds the event a witness's signed
@@ -563,9 +561,14 @@ func askWitnessAt(ctx context.Context, client *http.Client, hint, key, ownerAID 
 		out.confirmed(ctx, c, key, ownerAID, presented, now)
 		return out
 	}
-	// What the witness serves as its copy is not believed, but a receipt proves
-	// itself and a signed rival proves itself.
-	out.replica, out.conflicting, _ = FetchReplica(ctx, c, base, ownerAID, presented)
+	// The copy and the one event are asked for at once, so that neither, slow to
+	// arrive, hides what the other proves. What the witness serves as its copy is
+	// not believed, but a receipt proves itself and a signed rival proves itself.
+	copied := make(chan struct{})
+	go func() {
+		defer close(copied)
+		out.replica, out.conflicting, out.copyErr = FetchReplica(ctx, c, base, ownerAID, presented)
+	}()
 	if at := departure(state, presented); at >= 0 {
 		// Asked twice: a witness that states more and is then refused the read by
 		// a rate limit or a passing fault would otherwise count as having shown
@@ -574,6 +577,7 @@ func askWitnessAt(ctx context.Context, client *http.Client, hint, key, ownerAID 
 			out.shown, _ = FetchEvent(ctx, c, base, ownerAID, at, presented)
 		}
 	}
+	<-copied
 	return out
 }
 
@@ -582,14 +586,14 @@ func askWitnessAt(ctx context.Context, client *http.Client, hint, key, ownerAID 
 const confirmingRounds = 4
 
 // confirmed fills in the copy the witness at a.base serves, and whether it
-// confirmed a.state with a fresh tip. The two are asked at once, so a witness
-// that is slow to answer has as long to give both as it would to give its copy
-// alone. The event a notice departs with (shown) is not asked for: whoever asks
-// fresh reads the copy itself.
+// confirmed a.state with a fresh tip. The two are asked at once. The event a
+// notice departs with (shown) is not asked for: whoever asks fresh reads the
+// copy itself.
 //
-// It is asked again where its copy or its tip was lost, or where the witness has taken an
-// event since its notice, so that neither keeps it from counting. A witness that
-// signed another tip and gives the same notice again has nothing more to say.
+// It is asked again where its copy or its tip was lost, or where the witness
+// has taken an event since its notice, so that neither keeps it from counting.
+// A witness that signed another tip and gives the same notice again has nothing
+// more to say.
 func (a *oneWitnessAnswer) confirmed(ctx context.Context, c *http.Client, key, aid string, presented []map[string]interface{}, now time.Time) {
 	var conflicting []map[string]interface{}
 	next, lost := *a, true
@@ -614,6 +618,7 @@ func (a *oneWitnessAnswer) confirmed(ctx context.Context, c *http.Client, key, a
 			tip <- tipAnswer{agrees, answered}
 		}()
 		kel, rivals, err := FetchReplica(ctx, c, a.base, aid, presented)
+		next.copyErr = err
 		if err == nil {
 			next.replica = kel
 			conflicting = append(conflicting, rivals...)
@@ -643,7 +648,7 @@ func freshTipAgrees(ctx context.Context, c *http.Client, base, key, aid string, 
 		return false, false
 	}
 	var ans TipAnswer
-	if err := getWitness(ctx, c, base, "/witness/kel/"+aid+"/tip?nonce="+nonce, presented, &ans); err != nil {
+	if err := getWitness(ctx, c, base, "/witness/kel/"+aid+"/tip?nonce="+nonce, presented, boundedread.Document, &ans); err != nil {
 		return false, false
 	}
 	tip, ok := heldTipOf(aid, key, nonce, ans)
@@ -751,12 +756,7 @@ func SignedRivals(presented, conflicting []map[string]interface{}) (valid, ignor
 	if len(conflicting) == 0 {
 		return 0, 0
 	}
-	var log *keri.SignedKELResult
-	if msgs, err := drivers.SignedMessagesFromRecords(presented); err == nil {
-		if l, err := keri.ValidateSignedKEL(msgs); err == nil {
-			log = l
-		}
-	}
+	log := asSignedLog(presented)
 	for _, rec := range conflicting {
 		if log != nil && isSignedRival(log, rec) {
 			valid++
@@ -765,6 +765,20 @@ func SignedRivals(presented, conflicting []map[string]interface{}) (valid, ignor
 		}
 	}
 	return valid, ignored
+}
+
+// asSignedLog is records judged as a signed key log, or nil when they are not
+// one.
+func asSignedLog(records []map[string]interface{}) *keri.SignedKELResult {
+	msgs, err := drivers.SignedMessagesFromRecords(records)
+	if err != nil {
+		return nil
+	}
+	log, err := keri.ValidateSignedKEL(msgs)
+	if err != nil {
+		return nil
+	}
+	return log
 }
 
 func isSignedRival(log *keri.SignedKELResult, rec map[string]interface{}) bool {
@@ -804,12 +818,17 @@ func eventDigestOf(rec map[string]interface{}) string {
 // read carries the inception event of the log being checked, which the claimant
 // had to present and which this witness can compare with its own. That is the
 // sanctioned path for a verifier that is neither the identity nor its delegator.
+//
+// It grows with the identity, so it is read under the limit for a key log
+// (boundedread.OOBI) and within what one copy is checked for (ServedCopy), and
+// may take all the time ctx has left. One of which nothing arrives for the time
+// client gives one request is given up, so that it can be asked for again.
 func FetchReplica(ctx context.Context, client *http.Client, base, aid string, presented []map[string]interface{}) (kel, conflicting []map[string]interface{}, err error) {
-	var out struct {
-		KEL         []map[string]interface{} `json:"kel"`
-		Conflicting []map[string]interface{} `json:"conflicting"`
+	var out ServedCopy
+	if _, bounded := ctx.Deadline(); bounded {
+		client = boundedread.WhileItArrives(client, 0)
 	}
-	if err := getWitness(ctx, client, base, "/witness/kel/"+aid, presented, &out); err != nil {
+	if err := getWitness(ctx, client, base, "/witness/kel/"+aid, presented, boundedread.OOBI, &out); err != nil {
 		return nil, nil, err
 	}
 	return out.KEL, out.Conflicting, nil
@@ -820,7 +839,7 @@ func FetchReplica(ctx context.Context, client *http.Client, base, aid string, pr
 // checked against the log it should extend.
 func FetchEvent(ctx context.Context, client *http.Client, base, aid string, sn int, presented []map[string]interface{}) (map[string]interface{}, error) {
 	var out map[string]interface{}
-	if err := getWitness(ctx, client, base, "/witness/kel/"+aid+"/event/"+strconv.Itoa(sn), presented, &out); err != nil {
+	if err := getWitness(ctx, client, base, "/witness/kel/"+aid+"/event/"+strconv.Itoa(sn), presented, boundedread.Document, &out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -832,11 +851,13 @@ func FetchEvent(ctx context.Context, client *http.Client, base, aid string, sn i
 // silently weakens the check.
 var witnessPrefixes = []string{"", "/api"}
 
-// getWitness is the one GET to a witness: each prefix in turn, bounded, status
-// 200, decoded into out. presented, when it has an inception, is sent as the
-// proof that lets a verifier who is neither the identity nor its delegator read.
-func getWitness(ctx context.Context, client *http.Client, base, route string, presented []map[string]interface{}, out interface{}) error {
-	var lastErr error
+// getWitness is the one GET to a witness: each prefix in turn, at most limit
+// bytes, status 200, decoded into out. presented, when it has an inception, is
+// sent as the proof that lets a verifier who is neither the identity nor its
+// delegator read.
+func getWitness(ctx context.Context, client *http.Client, base, route string, presented []map[string]interface{}, limit int64, out interface{}) error {
+	// A status is told only where no answer failed to be read: it says less.
+	var lastErr, status error
 	for _, prefix := range witnessPrefixes {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+prefix+route, nil)
 		if err != nil {
@@ -851,14 +872,14 @@ func getWitness(ctx context.Context, client *http.Client, base, route string, pr
 			lastErr = err
 			continue
 		}
-		body, rerr := boundedread.All(resp.Body, boundedread.Document)
+		body, rerr := boundedread.All(resp.Body, limit)
 		resp.Body.Close()
 		if rerr != nil {
 			lastErr = rerr
 			continue
 		}
 		if resp.StatusCode != http.StatusOK {
-			lastErr = fmt.Errorf("status %d", resp.StatusCode)
+			status = fmt.Errorf("status %d", resp.StatusCode)
 			continue
 		}
 		if err := json.Unmarshal(body, out); err != nil {
@@ -866,6 +887,9 @@ func getWitness(ctx context.Context, client *http.Client, base, route string, pr
 			continue
 		}
 		return nil
+	}
+	if lastErr == nil {
+		lastErr = status
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("no witness route answered")
@@ -888,7 +912,7 @@ func getWitness(ctx context.Context, client *http.Client, base, route string, pr
 // the operator's own choice, and its signed location may be local too.
 func LocateWitness(ctx context.Context, client *http.Client, hint, key string) string {
 	var ans witnessproto.SignedReply
-	if err := getWitness(ctx, client, hint, "/witness/loc/"+key, nil, &ans); err != nil {
+	if err := getWitness(ctx, client, hint, "/witness/loc/"+key, nil, boundedread.Document, &ans); err != nil {
 		return hint
 	}
 	loc, err := witnessproto.VerifyWitnessLocation(ans, key)
@@ -925,7 +949,7 @@ func resolvesInternalBy(ctx context.Context, host string) bool {
 // log it does not hold can recognise a verifier presenting the log.
 func FetchKeyState(ctx context.Context, client *http.Client, base, key, aid string, presented []map[string]interface{}, now time.Time) (witnessproto.KeyState, error) {
 	var ans witnessproto.SignedReply
-	if err := getWitness(ctx, client, base, "/witness/ksn/"+aid, presented, &ans); err != nil {
+	if err := getWitness(ctx, client, base, "/witness/ksn/"+aid, presented, boundedread.Document, &ans); err != nil {
 		return witnessproto.KeyState{}, err
 	}
 	return witnessproto.VerifyKeyStateNotice(ans, key, aid, now)

@@ -156,7 +156,8 @@ There is no password and no token.
    - The relay reads at most 96 KiB from a connection it has not admitted, and from
      each renewal answer.
    - The Identity Agent reads at most 4 KiB from the relay during admission and
-     during each renewal.
+     during each renewal. Of the reason for a refusal the relay sends and logs at
+     most 1,000 bytes, and logs at most 1,000 of an identifier it refused.
 
 ### 4. A session is a lease
 

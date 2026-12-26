@@ -206,7 +206,7 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 		// check below, and one malformed event is all it would take.
 		return &VerifyKelResult{
 			OK: false, Blocked: true, AID: in.AID, SequenceNum: -1,
-			Reason: "the key log has an unreadable sequence number: " + err.Error(), OverallOutcome: "unreadable",
+			Reason: keri.ShortReason("the key log has an unreadable sequence number: " + err.Error()), OverallOutcome: "unreadable",
 		}, nil
 	}
 	if seq < 0 {
@@ -387,6 +387,8 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 		if (an.outcome == "ahead" || an.outcome == "superseded") && an.proof != nil {
 			cands = append(cands, aheadLog{messages: an.proof.LatestMessages, url: an.w.URL})
 			aheadReason = an.proof.Reason
+		} else if an.proof != nil && an.proof.Kind == proofUnprovable && len(an.proof.LatestMessages) > 0 {
+			cands = append(cands, aheadLog{messages: an.proof.LatestMessages, url: an.w.URL, partial: true})
 		}
 	}
 	aheadBest, aheadFork, aheadForkURL := reconcileAhead(in.AID, cands)

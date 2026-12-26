@@ -2,6 +2,7 @@ package witness
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -94,4 +95,28 @@ func TestAnAnswerMustNameTheRequestItAnswers(t *testing.T) {
 	if err := s.ApplyAcceptCallback(answerTo("sent", witnessAID, askerAID, key, "accepted", seed, time.Now().Add(time.Second))); err == nil {
 		t.Fatal("a second answer to a completed request was acted on")
 	}
+}
+
+// Why a witness declined is told to the person, and shortly, however long the
+// answer is.
+func TestTheReasonOfADeclinedRequestIsKeptShort(t *testing.T) {
+	s, mc, key, seed := asked(t)
+	cb := answerTo("sent", witnessAID, askerAID, key, "declined", seed, time.Now())
+	cb.Reason = "full " + strings.Repeat("é", 2000)
+	cb.Signature, _ = login.SignString(AcceptStatement(cb.RequesterAID, cb.ResponderAID, cb.WitnessKey, cb.Decision,
+		cb.Reason, cb.BackendType, cb.RequestID, cb.Stamp), seed)
+	if err := s.ApplyAcceptCallback(cb); err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range mc.tasks {
+		if task.ID != "sent" {
+			continue
+		}
+		if d := task.Detail; task.Status != "failed" || !strings.HasPrefix(d, "Declined: full é") ||
+			!strings.HasSuffix(d, "é…") || len(d) > 1000+len("…") {
+			t.Errorf("the request is %s with a detail of %d bytes: %.40s", task.Status, len(d), d)
+		}
+		return
+	}
+	t.Fatal("the request is gone")
 }

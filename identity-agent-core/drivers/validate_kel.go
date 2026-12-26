@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	keri "github.com/grapeid/keri-go"
@@ -74,10 +75,12 @@ type WitnessReceipt struct {
 
 // EventWitnessing is how well corroborated one event is.
 type EventWitnessing struct {
-	SequenceNumber int      `json:"sequence_number"`
-	EventSAID      string   `json:"event_said"`
-	Designated     []string `json:"designated"`
-	Threshold      int      `json:"threshold"`
+	SequenceNumber int    `json:"sequence_number"`
+	EventSAID      string `json:"event_said"`
+	// Designated is the witness list in force at the event. Events that share
+	// a list share this slice.
+	Designated []string `json:"designated"`
+	Threshold  int      `json:"threshold"`
 	// Verified counts receipts from DESIGNATED witnesses whose signature
 	// checked out. A receipt from anybody else is not counted, whether or not
 	// it verifies: a threshold that could be met by uninvited witnesses is not
@@ -510,6 +513,7 @@ func WitnessingOf(in ValidateKELInput, eventSAID string) (EventWitnessing, bool)
 func witnessingReport(in ValidateKELInput) ([]EventWitnessing, bool) {
 	var (
 		designated []string
+		listed     []string // designated as the rows give it out: one copy for all that share it
 		threshold  int
 		report     []EventWitnessing
 		broken     bool
@@ -522,7 +526,10 @@ func witnessingReport(in ValidateKELInput) ([]EventWitnessing, bool) {
 			broken, allMet = true, false
 			continue
 		}
-		designated, _ = WitnessesAfter(designated, ev)
+		var touched bool
+		if designated, touched = WitnessesAfter(designated, ev); touched {
+			listed = slices.Clip(append([]string(nil), designated...))
+		}
 		if ev.Establishment() {
 			if !ev.HasTOAD || ev.TOAD > math.MaxInt32 {
 				broken = true
@@ -534,7 +541,7 @@ func witnessingReport(in ValidateKELInput) ([]EventWitnessing, bool) {
 		row := EventWitnessing{
 			SequenceNumber: int(ev.SN),
 			EventSAID:      ev.SAID,
-			Designated:     append([]string(nil), designated...),
+			Designated:     listed,
 			Threshold:      threshold,
 			Known:          !broken,
 		}

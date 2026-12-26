@@ -9,6 +9,7 @@ import (
 	keri "github.com/grapeid/keri-go"
 
 	"identity-agent-core/drivers"
+	"identity-agent-core/witness"
 )
 
 // A contact is refused on proof of duplicity, never on a count of watchers.
@@ -278,6 +279,9 @@ type proof struct {
 	Code string
 	// Latest is, for proofAhead and proofSuperseded, the verified log with the
 	// watcher's later events admitted, and LatestMessages its signed messages.
+	// A proofUnprovable for a log too long to judge has LatestMessages too, where
+	// its events within the bound go on from the presented log: to compare with
+	// other logs, and not to adopt.
 	Latest         *keri.SignedKELResult
 	LatestMessages [][]byte
 	LatestRecords  []map[string]interface{}
@@ -291,9 +295,27 @@ type proof struct {
 	AlsoCode string
 }
 
-// judgeWatcherLog is the classifier. presented are the presented log's signed
-// messages, in order.
+// tooLongToJudge is whether err is only that a log's witness lists hold more
+// names than are checked (keri.FaultTooManyWitnessNames). The identity wrote
+// those lists, so it says nothing about the watcher that shows them.
+func tooLongToJudge(err error) bool {
+	var ve *keri.ValidationError
+	return errors.As(err, &ve) && len(ve.Faults) == 1 && ve.Has(keri.FaultTooManyWitnessNames)
+}
+
+const tooLongReason = "its log holds more witness names than are checked, so nothing can be proven either way"
+
+// judgeWatcherLog is the classifier, and keeps its reasons short
+// (keri.ShortReason): an alert and an event hold them, and their text can quote
+// what the watcher sent. presented are the presented log's signed messages, in
+// order.
 func judgeWatcherLog(aid string, presented [][]byte, theirs *WatcherLog) proof {
+	p := classifyWatcherLog(aid, presented, theirs)
+	p.Reason, p.AlsoFaulty = keri.ShortReason(p.Reason), keri.ShortReason(p.AlsoFaulty)
+	return p
+}
+
+func classifyWatcherLog(aid string, presented [][]byte, theirs *WatcherLog) proof {
 	cur, err := keri.ValidateSignedKEL(presented)
 	if err != nil {
 		return proof{Kind: proofUnprovable, Reason: "the presented log does not verify: " + err.Error()}
@@ -304,19 +326,29 @@ func judgeWatcherLog(aid string, presented [][]byte, theirs *WatcherLog) proof {
 	if len(theirs.Messages) == 0 {
 		return proof{Kind: proofUnprovable, Reason: "it gave a digest but showed no log for it, so nothing can be proven either way"}
 	}
-	theirLog, err := keri.ValidateSignedKEL(theirs.Messages)
-	if err != nil {
-		return proof{Kind: proofWatcherFaulty, Reason: "its log does not verify: " + err.Error(), Code: FaultLogDoesNotVerify}
-	}
-	if theirLog.Identifier != aid {
+	// In order, so that nothing after the first event aid did not sign is
+	// checked or kept. Where only the bound on witness names ends the check, the
+	// events before it are judged: a fork among them is proven, whatever the
+	// identity signed after them.
+	judged, logTooLong := theirs.Messages, false
+	switch before, err := witness.VerifyInOrder(aid, theirs.Messages); {
+	case errors.Is(err, witness.ErrAnotherIdentity):
 		return proof{Kind: proofWatcherFaulty, Reason: "its log is for another identity", WrongIdentity: true, Code: FaultWrongIdentity}
+	case tooLongToJudge(err):
+		if before == nil {
+			return proof{Kind: proofUnprovable, Reason: tooLongReason}
+		}
+		judged, logTooLong = theirs.Messages[:before.SN()+1], true
+	case err != nil:
+		return proof{Kind: proofWatcherFaulty, Reason: "its log does not verify: " + err.Error(), Code: FaultLogDoesNotVerify}
 	}
 
 	msgs := append([][]byte(nil), presented...) // the messages of cur, by place
-	moved, superseding := false, false
+	moved, superseding, rivalTooLong := false, false, false
 
-	// conflict judges an event at a place cur holds something else at.
-	conflict := func(ev *keri.Event, message []byte) (*proof, bool) {
+	// conflict judges an event at a place cur holds something else at. It returns
+	// nil for one that is over the bound on witness names, which proves nothing.
+	conflict := func(ev *keri.Event, message []byte) *proof {
 		// The judgement is drivers.JudgeAtTakenPlace, the one rule for two
 		// events at one place; here it is worded as a verdict on the watcher.
 		found, err := drivers.JudgeAtTakenPlace(cur, msgs, ev, message)
@@ -324,17 +356,21 @@ func judgeWatcherLog(aid string, presented [][]byte, theirs *WatcherLog) proof {
 		case drivers.TakenDelegated:
 			p := proof{Kind: proofUnprovable, Reason: "a delegated rotation at a place already held: " +
 				"whether it may replace the held event turns on its delegator's log, which is not by itself duplicity"}
-			return &p, true
+			return &p
 		case drivers.TakenUnverified:
+			if tooLongToJudge(err) {
+				rivalTooLong = true
+				return nil
+			}
 			return &proof{Kind: proofWatcherFaulty, Reason: "an event of its log at place " +
-				fmt.Sprint(ev.SN) + " does not verify against the state before it: " + err.Error(), Code: FaultEventDoesNotVerify}, true
+				fmt.Sprint(ev.SN) + " does not verify against the state before it: " + err.Error(), Code: FaultEventDoesNotVerify}
 		case drivers.TakenRetired:
 			// The rival is what a recovery rotation the presented log holds at this
 			// place retires, whether the watcher holds it in its log or kept it as
 			// a rival. The case where the watcher's log carries the rotation is the
 			// admission above, which supersedes.
 			return &proof{Kind: proofWatcherBehind, Reason: "the presented log holds a recovery rotation " +
-				"at place " + fmt.Sprint(ev.SN) + " that supersedes what the watcher holds"}, true
+				"at place " + fmt.Sprint(ev.SN) + " that supersedes what the watcher holds"}
 		}
 		prior := make([]string, 0, ev.SN)
 		for _, m := range msgs[:ev.SN] {
@@ -346,7 +382,7 @@ func judgeWatcherLog(aid string, presented [][]byte, theirs *WatcherLog) proof {
 				HeldMessage:   base64.StdEncoding.EncodeToString(msgs[ev.SN]),
 				RivalMessage:  base64.StdEncoding.EncodeToString(message),
 				PriorMessages: prior,
-			}}, true
+			}}
 	}
 
 	// admit takes one event of the watcher's into cur. It returns a proof when
@@ -362,6 +398,10 @@ func judgeWatcherLog(aid string, presented [][]byte, theirs *WatcherLog) proof {
 		if held := cur.StateAt(ev.SN); held != nil && held.Digest() == ev.SAID {
 			return nil // the same event
 		}
+		if why := witness.WhyNoEvent(ev); why != "" {
+			return &proof{Kind: proofWatcherFaulty, Reason: "an event of its log at place " + fmt.Sprint(ev.SN) +
+				" does not verify: " + why, Code: FaultEventDoesNotVerify}
+		}
 		adm, err := cur.Admit(message)
 		var ve *keri.ValidationError
 		switch {
@@ -376,10 +416,13 @@ func judgeWatcherLog(aid string, presented [][]byte, theirs *WatcherLog) proof {
 			cur, moved = adm.Log, true
 			return nil
 		case errors.As(err, &ve) && ve.Has(keri.FaultPlaceTaken):
-			p, _ := conflict(ev, message)
-			return p
+			return conflict(ev, message)
 		case errors.As(err, &ve) && ve.Has(keri.FaultSequenceSkip) && rival:
 			return nil // a branch beyond what the presented log holds says nothing about it
+		case tooLongToJudge(err):
+			// Only a rival: the events of the log itself are within the bound.
+			rivalTooLong = true
+			return nil
 		default:
 			return &proof{Kind: proofWatcherFaulty, Reason: "an event of its log is refused by the presented log's own rules: " + err.Error(), Code: FaultEventRefused}
 		}
@@ -393,13 +436,14 @@ func judgeWatcherLog(aid string, presented [][]byte, theirs *WatcherLog) proof {
 		}
 		return *p, true
 	}
-	for _, m := range theirs.Messages {
+	for _, m := range judged {
 		if p, done := settle(admit(m, false)); done {
 			return p
 		}
 	}
 	// Every rival is examined. One that does not verify flags the watcher and is
-	// set aside; it does not hide a valid one behind it.
+	// set aside, and one over the bound on witness names is passed over; neither
+	// hides a valid one behind it.
 	alsoFaulty, alsoWrong, alsoCode := "", false, ""
 	for _, m := range theirs.Rival {
 		p, done := settle(admit(m, true))
@@ -416,6 +460,13 @@ func judgeWatcherLog(aid string, presented [][]byte, theirs *WatcherLog) proof {
 		return p
 	}
 	switch {
+	case logTooLong:
+		p := proof{Kind: proofUnprovable, Reason: tooLongReason,
+			AlsoFaulty: alsoFaulty, AlsoWrongIdentity: alsoWrong, AlsoCode: alsoCode}
+		if moved {
+			p.LatestMessages = msgs
+		}
+		return p
 	case superseding:
 		return proof{Kind: proofSuperseded, Reason: "a recovery rotation the watcher holds replaces the presented log's later interactions",
 			Latest: cur, LatestMessages: msgs, AlsoFaulty: alsoFaulty, AlsoWrongIdentity: alsoWrong, AlsoCode: alsoCode}
@@ -424,6 +475,8 @@ func judgeWatcherLog(aid string, presented [][]byte, theirs *WatcherLog) proof {
 			Latest: cur, LatestMessages: msgs, AlsoFaulty: alsoFaulty, AlsoWrongIdentity: alsoWrong, AlsoCode: alsoCode}
 	case alsoFaulty != "":
 		return proof{Kind: proofWatcherFaulty, Reason: alsoFaulty, WrongIdentity: alsoWrong, Code: alsoCode}
+	case rivalTooLong:
+		return proof{Kind: proofUnprovable, Reason: tooLongReason}
 	}
 	// The same events, another digest: the two sides digest different renderings
 	// of them. Nothing is proven against either, so it is shown, not flagged.

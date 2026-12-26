@@ -143,11 +143,18 @@ func logURL(digestURL, aid string) (string, error) {
 	return u.String(), nil
 }
 
+// logTimeout is how long a watcher may take to serve a key log, while it keeps
+// arriving. It is longer than for any other answer, because the log grows with
+// the identity.
+const logTimeout = 20 * time.Second
+
 // FetchLog asks a watcher for the key log it holds for aid, with the controller
 // signatures and any rival events it kept. Nothing in the answer is believed:
 // it is judged by judgeWatcherLog, which verifies every signature itself, so
 // the answer need not be signed and a watcher that cannot be reached or hands
-// back something unreadable is simply one that has shown nothing.
+// back something unreadable is simply one that has shown nothing. It is read
+// under the limit for a key log (boundedread.OOBI) and within what one copy is
+// checked for (witness.ServedCopy).
 func (c *L2Client) FetchLog(ctx context.Context, digestURL, aid string) (*WatcherLog, error) {
 	target, err := logURL(digestURL, aid)
 	if err != nil {
@@ -157,7 +164,7 @@ func (c *L2Client) FetchLog(ctx context.Context, digestURL, aid string) (*Watche
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.HTTPClient.Do(req)
+	resp, err := boundedread.WhileItArrives(c.HTTPClient, logTimeout).Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -165,14 +172,11 @@ func (c *L2Client) FetchLog(ctx context.Context, digestURL, aid string) (*Watche
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("key log from %s: HTTP %d", req.URL.Host, resp.StatusCode)
 	}
-	body, err := boundedread.All(resp.Body, boundedread.Document)
+	body, err := boundedread.All(resp.Body, boundedread.OOBI)
 	if err != nil {
 		return nil, err
 	}
-	var out struct {
-		KEL         []map[string]interface{} `json:"kel"`
-		Conflicting []map[string]interface{} `json:"conflicting"`
-	}
+	var out witness.ServedCopy
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, err
 	}

@@ -29,6 +29,8 @@ type WitnessCopy struct {
 	// Log is the copy the witness serves. It is unsigned as served; a caller
 	// verifies it (VerifySignedLog) before believing any of it.
 	Log []map[string]interface{}
+	// LogErr is why the last asking for the copy failed, when it did.
+	LogErr string
 	// Conflicting is what the witness kept as evidence of duplicity, as served.
 	Conflicting []map[string]interface{}
 	// Fresh is that the witness, asked at URL with a nonce made for the
@@ -69,6 +71,9 @@ func ReadWitnessCopies(client *http.Client, pool []BootstrapWitness, ownerAID st
 				return
 			}
 			out[i].URL, out[i].State, out[i].Log, out[i].Conflicting, out[i].Fresh = a.base, a.state, a.replica, a.conflicting, a.fresh
+			if a.copyErr != nil {
+				out[i].LogErr = a.copyErr.Error()
+			}
 		}(i, key)
 	}
 	wg.Wait()
@@ -85,8 +90,13 @@ func VerifySignedLog(ownerAID string, records []map[string]interface{}) (*keri.S
 // SignedRival is the first of conflicting that is a validly signed event at a
 // place of presented other than the one presented holds there, or nil.
 func SignedRival(presented, conflicting []map[string]interface{}) map[string]interface{} {
+	if len(conflicting) == 0 {
+		return nil
+	}
+	// Judged once, for all of them.
+	log := asSignedLog(presented)
 	for _, rec := range conflicting {
-		if n, _ := SignedRivals(presented, []map[string]interface{}{rec}); n > 0 {
+		if log != nil && isSignedRival(log, rec) {
 			return rec
 		}
 	}

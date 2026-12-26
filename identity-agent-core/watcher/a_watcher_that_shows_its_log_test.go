@@ -36,14 +36,16 @@ type aWatcher struct {
 // aWatcherHolding starts a watcher that holds log (nil: it has seen nothing).
 func aWatcherHolding(t *testing.T, trusted *testWatcherKey, log *signedlog.Log) *aWatcher {
 	t.Helper()
-	w := &aWatcher{}
-	if log != nil {
-		w.records = recordsOf(log)
+	if log == nil {
+		return aWatcherHoldingRecords(t, trusted, "", nil)
 	}
-	var aid string
-	if log != nil {
-		aid = log.AID
-	}
+	return aWatcherHoldingRecords(t, trusted, log.AID, recordsOf(log))
+}
+
+// aWatcherHoldingRecords starts a watcher that holds records as aid's log.
+func aWatcherHoldingRecords(t *testing.T, trusted *testWatcherKey, aid string, records []map[string]interface{}) *aWatcher {
+	t.Helper()
+	w := &aWatcher{records: records}
 	_, serving := servedBy(t, trusted, nil)
 	// A watcher digests the events themselves, as the hosted one does, not the
 	// signature and bytes served beside them.

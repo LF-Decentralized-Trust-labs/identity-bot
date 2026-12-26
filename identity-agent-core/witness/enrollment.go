@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"time"
 
+	keri "github.com/grapeid/keri-go"
+
 	"identity-agent-core/drivers"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
@@ -709,7 +711,7 @@ func (s *Service) ApplyAcceptCallback(cb AcceptCallback) error {
 	}
 	if s.OnEvent != nil {
 		s.OnEvent("witness_accept_received", map[string]interface{}{
-			"responder_aid": cb.ResponderAID, "decision": cb.Decision, "reason": cb.Reason,
+			"responder_aid": cb.ResponderAID, "decision": cb.Decision, "reason": keri.ShortReason(cb.Reason),
 		})
 	}
 	return nil
@@ -790,9 +792,11 @@ func (s *Service) pendingSentTask(contactAID, requestID string) (*store.TaskReco
 	return nil, nil
 }
 
+// completeTask closes t. Its detail can quote what the other party answered, so
+// it is kept short.
 func (s *Service) completeTask(t store.TaskRecord, status, detail string) error {
 	t.Status = status
-	t.Detail = detail
+	t.Detail = keri.ShortReason(detail)
 	t.UpdatedAt = NowRFC3339()
 	return s.Contacts.SaveTask(t)
 }
