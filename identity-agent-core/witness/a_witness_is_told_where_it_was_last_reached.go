@@ -18,6 +18,11 @@ import (
 // told of the rotation that cut it, and then what is kept is only that it was
 // told.
 //
+// No address is kept of a witness that may only be found (FindableWitnesses). Who
+// may find it is said by the list alone, and it is told at the address listed
+// there. An address left in the data folder would have another build, whose list
+// does not name it, call it all the same. That it was told is kept as of any other.
+//
 // They are used for that one thing. A witness the log still names, whose
 // address is no longer known, is not sent anything there: whether it is reached
 // is for the owner's contacts and the registry to say.
@@ -63,7 +68,11 @@ func (s *Service) addressesKept(aid, witnessKey string) (keptAddresses, error) {
 func (s *Service) changeAddresses(aid, witnessKey string, change func(keptAddresses) keptAddresses) {
 	was, err := s.addressesKept(aid, witnessKey)
 	if err == nil {
-		now, _ := json.Marshal(change(was))
+		next := change(was)
+		if mayOnlyBeFound(witnessKey) {
+			next.Answered, next.Known = nil, nil
+		}
+		now, _ := json.Marshal(next)
 		if before, _ := json.Marshal(was); string(before) == string(now) {
 			return
 		}

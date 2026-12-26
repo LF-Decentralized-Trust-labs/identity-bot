@@ -265,7 +265,7 @@ func (s *CoreServer) readTheWitnessedLogAs(aid string, presented []map[string]in
 // that witnesses the identity is read as it is written to.
 func (s *CoreServer) witnessesWithKnownAddresses() []witness.BootstrapWitness {
 	if s.WitnessService == nil {
-		return witness.BootstrapPool()
+		return witness.FindableWitnesses()
 	}
 	return s.WitnessService.KnownAddresses()
 }

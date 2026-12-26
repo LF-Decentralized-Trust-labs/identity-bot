@@ -30,12 +30,14 @@ func TestMain(m *testing.M) {
 	// The pool starts empty. Every test changes it only through
 	// usesTheBootstrapPool, which swaps what this one function returns.
 	witness.BootstrapWitnesses = theTestsBootstrapPool
+	// Beside it, the witnesses that may only be found: usesTheLookupWitnesses.
+	witness.LookupWitnesses = theTestsLookupWitnesses
 	watcher.DefaultL2DigestURL = "http://127.0.0.1:1/public/kel-digest"
 	// Nor may one start a tunnel because whoever runs the tests has one set up
 	// in their shell.
 	os.Setenv("TUNNEL_PROVIDER", "none")
 	code := nopublicnet.Guard(m.Run)
-	if code == 0 && (!theTestsPoolIsInPlace() || theTestsPool.get() != nil) {
+	if code == 0 && (!theTestsPoolIsInPlace() || theTestsPool.get() != nil || theTestsLookup.get() != nil) {
 		fmt.Fprintln(os.Stderr, "a test left the bootstrap witness pool changed when the run ended")
 		code = 1
 	}

@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-07-29
+**Amended:** 2026-12-26: the witnesses an operator lists are of two kinds, those that may be chosen and those that may only be found (see "Amendment 2" at the end)
 
 ## Context
 
@@ -132,3 +133,48 @@ witnessing exists to prevent.
   backup: a witness restored from one has forgotten what it saw since, and with its old key could
   receipt a second event at a place where it had receipted one. Identities that named its old key
   name its new one only after they rotate to it.
+
+## Amendment 2 (2026-12-26): a witness may be listed to be found and never chosen
+
+- **The pool becomes two.** The bootstrap pool above is, as before, the witnesses that may be
+  **chosen**: what a root identity's default, a one-relationship identifier's one witness and the
+  report on designation drift are taken from. A second, wider pool is the witnesses that can be
+  **found**: those, and the ones listed only to be found. It is read where somebody has already named
+  a witness by its key: to check a presented log, an invitation's organisation or a credential, to
+  restore, to judge the witnesses of a founding an owner's device anchors, and to send an identity's
+  events to the witnesses its own log names. An identity delegated by one that names such a witness
+  may name its delegator's witnesses, as it does any others.
+- **The word is `witness-lookup`, and it means the role: found, never chosen.** It does not mean
+  "development", "test" or "less trusted". What an entry is for is said by the file it comes from,
+  and may later be said by a state in the registry. The word keeps this meaning for good, so an entry
+  can move to another registry unchanged. An entry marked as the default gains nothing by it, and a
+  witness listed under both words is one that may be chosen.
+- **Only a development build acts on it.** A development build (ADR-043) ships three test witnesses
+  under the operator id `development-witnesses` and finds them without being told. A production build
+  does not load that file and treats the word as one it does not know, in a file of the owner's or in
+  an entry the owner adds: such an entry is kept, and neither found nor chosen. A production build
+  may act on the word once entries carry a state that it checks, and not before.
+- **The owner's word is still the last.** An entry of the owner's with the same id replaces the three
+  whole, in a development build as in any other; one added while the Identity Agent runs lasts until
+  it restarts. An entry of the owner's that says `witness` is a witness of the owner's own choosing,
+  and may be chosen, whatever its id.
+- **No address of a witness that may only be found is kept on disk.** Only the list says where it is,
+  so a production build started on a data folder that a development build used does not call it. That
+  it was told of the rotation that removed it is kept, as for any witness. This holds while only a
+  development build acts on the word, and is decided again when a production build does.
+- **A test finds every reader of either pool**, and of the registry itself, in the source and fails on
+  one that nobody has said chooses or finds. A function that hands such witnesses on under a name of
+  its own is followed only where the test names it. In doubt a reader chooses: a finder that reads too
+  little fails to find, and a chooser that reads too much writes a witness into a founding for good.
+- **There is no list of refused witnesses.** It would stop nobody, since anybody can run a witness of
+  their own with a new key, and an identity founded in a development build could then not even rotate
+  in a production one.
+
+| Limit | Kind | Does it stop this change doing its job? | Fix | Task |
+|---|---|---|---|---|
+| A development build still chooses the public witnesses for the identities it founds. | Not built yet | Partly: a test can name the three, and does not come to them by itself. | Development builds choose from test witnesses that are never emptied. | tracked |
+| A file of the owner's that lists a test witness as `witness` makes it one that is chosen, in a production build too, and nothing warns. The address of that witness is then kept in the data folder as of any witness, and stays there when the file is removed. A test that leaves such a file in a data folder does this by accident. | Accepted for the owner's own choice; the accident is a matter for the tests | No | A test that writes such a file removes the data folder when it ends, also when it fails. | tracked |
+| An identity that names one of the three goes on naming it when a production build runs it. That build can rotate it, and does not find the witness to send it the event. It also does not restore that identity's backup when too few of the identity's witnesses can be found. | Not built yet | No: only identities made for tests name them. | An owner can change the witnesses an identity names. | tracked |
+| A development build finds the three by the keys it was built with. If one gets a new key, builds made before look for the old one. | By nature | No | Update the build. | none needed |
+| The three are run by one operator, so they show that the software works with several witnesses and not that the witnesses are independent. | By nature | No | None needed for tests. | none needed |
+| What the three confirm holds only since they were last emptied. An emptied witness has forgotten the later events of an identity, so somebody who still holds one of its old keys can give it a shortened log, and it confirms that one. | By nature: they are for tests and may be emptied at any time | No: only a development build asks them, and only about identities that name them. | None needed for tests. An identity that matters names other witnesses. | none needed |

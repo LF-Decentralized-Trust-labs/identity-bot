@@ -490,7 +490,7 @@ func (s *CoreServer) theOrganisationsLogAsFollowed(in redeemedInvite, ev *keri.E
 	if keys := tip.Witnesses(); len(keys) > 0 {
 		// Each witness is found by its key in this Identity Agent's own registry,
 		// never by an address the organisation gave, as askTheWitnesses does.
-		c := witness.CorroborateThrough(nil, witness.BootstrapPool(), in.siteAID, records, keys)
+		c := witness.CorroborateThrough(nil, witness.FindableWitnesses(), in.siteAID, records, keys)
 		corroboration = &c
 		if c.Contradicted {
 			return nil, nil, 0, "the organisation's witnesses do not hold the history it showed this device: " + c.Why, http.StatusConflict

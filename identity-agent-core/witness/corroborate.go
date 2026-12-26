@@ -180,7 +180,7 @@ func WitnessKeysIn(kel []map[string]interface{}) []string {
 }
 
 // Corroborate checks a presented log, itself and as the log of ownerAID (Corroboration.Unverified says if it is not), against the witnesses in force at its end, each found by its designated key (pool is the registry of
-// witness operators: BootstrapPool() in the Identity Agent, or the registry a
+// witness operators: FindableWitnesses() in the Identity Agent, or the registry a
 // verifier loads, and gives only a place to start looking). client may be nil.
 //
 // Failure to reach a witness is NOT a contradiction. A witness that is down,

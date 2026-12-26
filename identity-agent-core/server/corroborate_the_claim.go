@@ -16,5 +16,5 @@ var witnessKeysIn = witness.WitnessKeysIn
 // askTheWitnesses checks a presented log against the parties it says were
 // watching, each found by its designated key in this Identity Agent's registry.
 func (s *CoreServer) askTheWitnesses(ownerAID string, presented []map[string]interface{}) corroboration {
-	return witness.Corroborate(nil, witness.BootstrapPool(), ownerAID, presented)
+	return witness.Corroborate(nil, witness.FindableWitnesses(), ownerAID, presented)
 }
