@@ -412,7 +412,14 @@ func (s *Service) whatItBeginsWith(rec *sessionRecord, payload *RestoredPayload,
 		// What an earlier attempt that was refused kept is not what is here
 		// now.
 		if s.keptWhatItReplaced(sess.ID) {
-			if err := os.RemoveAll(s.beforeDir(sess.ID)); err != nil {
+			stays, err := s.whatStaysOfItsSeeds(sess.ID, aCancelOf)
+			if err == nil && len(stays) > 0 {
+				err = errors.New("a root seed this device had is kept with this recovery: cancel it, and recover again")
+			}
+			if err == nil {
+				err = os.RemoveAll(s.beforeDir(sess.ID))
+			}
+			if err != nil {
 				return false, false, nil, err
 			}
 		}
@@ -576,7 +583,7 @@ func (s *Service) endEveryOther(id string) {
 	s.mu.Unlock()
 	delete(others, id)
 	for other := range others {
-		if err := s.endSession(other); err != nil {
+		if err := s.endSessionBut(other); err != nil {
 			log.Printf("[recovery] could not remove what session %s kept before its import: %v", other, err)
 		}
 	}
@@ -693,7 +700,10 @@ func (s *Service) mayNotEndInItsPutBack(rec *sessionRecord, sess Session) error 
 	if errors.As(s.whatAResetFinds(rec).err, &refused) {
 		return nil // a reset does not end it either
 	}
-	return &ErrHasBegun{Instead: "what it replaced cannot be put back; " + eraseItsData}
+	s.mu.Lock()
+	ends := rec.ends
+	s.mu.Unlock()
+	return &ErrHasBegun{Instead: "what it replaced cannot be put back; " + wayOut(ends)}
 }
 
 // whatHelpsInstead ends the reason a restore is not abandoned with what ends it.
@@ -748,7 +758,7 @@ func (s *Service) EndBegun(id string) (*Session, error) {
 				"identity that seed makes. A reset does not remove it.")
 		}
 	}
-	if err := s.endSessionButLeaveItsSeed(rec); err != nil {
+	if err := s.endSession(id); err != nil {
 		return nil, err
 	}
 	sess.State = SessionCancelled

@@ -84,13 +84,15 @@ func TestAStartRepairsASeedThatWasPutBackWithoutTheRecord(t *testing.T) {
 }
 
 // Another identity is held here, so the put-back is refused, and damage changed the
-// seed in use. The cancel puts the seed the device had in its place before the copy goes.
-func TestACancelBesideAnotherIdentityPutsTheKeptSeedInTheDamagedOnesPlace(t *testing.T) {
+// seed in use. The seed the device had does not make that identity's key: the cancel
+// leaves what is in use, and the copy beside it.
+func TestACancelBesideAnotherIdentityLeavesWhatIsInUse(t *testing.T) {
 	r, its, stops := aRecoveryAbandonedAtEachStep(t)
 	dir := diskOf(t, stops.at["put-back: no file written"])
 	if err := os.WriteFile(filepath.Join(dir, seedsFile), anotherSeed, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	copied := filepath.Join(keptBy(t, dir), "files", seedsFile)
 	db := theIdentityDatabase(t, dir)
 	if _, err := db.Exec("UPDATE identity SET aid = 'EAnotherIdentityThanTheRestoredOne0000000000', public_key = 'DAnotherKeyThanTheRestoredOne00000000000000'"); err != nil {
 		t.Fatal(err)
@@ -103,7 +105,17 @@ func TestACancelBesideAnotherIdentityPutsTheKeptSeedInTheDamagedOnesPlace(t *tes
 	if s.aPutBackIsUnfinished() {
 		t.Error("the cancel did not end it")
 	}
-	holdsWhatWasIts(t, dir, its, "after the cancel")
+	s.Stop()
+	s = r.startedOn(t, dir)
+	release := secureenclave.KeepTheGateKey(dir)
+	defer release()
+	now, err := secureenclave.TheSeedAt(dir, filepath.Join(dir, seedsFile))
+	if err != nil || !bytes.Equal(now, anotherSeed) {
+		t.Errorf("what was in use is not: %v", err)
+	}
+	if kept, err := secureenclave.TheSeedAt(dir, copied); err != nil || !bytes.Equal(kept, its) {
+		t.Errorf("the copy is not kept: %v", err)
+	}
 }
 
 // Another identity is held here, so the put-back is refused, and the seed in use cannot
@@ -241,7 +253,11 @@ func TestAResetCutOffAtAnyStepLosesNoSeed(t *testing.T) {
 					if s.aPutBackIsUnfinished() {
 						resets(t, s, http.StatusOK)
 					}
-					nothingOfTheRecoveryIsLeft(t, s)
+					if seed == isAnother {
+						nothingButTheSeedKeptIsLeft(t, s) // what was in use may be a seed
+					} else {
+						nothingOfTheRecoveryIsLeft(t, s)
+					}
 					holdsWhatWasIts(t, again, its, "after a stop at "+point)
 					s.Stop()
 				}

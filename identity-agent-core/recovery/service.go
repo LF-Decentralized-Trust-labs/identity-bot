@@ -316,6 +316,9 @@ type sessionRecord struct {
 	// (seedMark), "" for none, and in a session saved before this was recorded. It
 	// tells the copy kept of that seed from what damage leaves of one.
 	SeedBefore string
+	// SeedTaken is that this root seed was taken away on purpose since, as what
+	// another recovery wrote was put back, so its copy is not needed.
+	SeedTaken bool
 	// ends is what ends its put-back, as the last try that failed found it
 	// (noteWhatEnds). It is not saved: a start tries again.
 	ends whatEndsThePutBack
@@ -974,17 +977,17 @@ func (s *Service) activateOpened(sessionID string, rec *sessionRecord, payload *
 	if err != nil {
 		return nil, &ErrRestoreCanBeRetried{Err: err}
 	}
-	had := rec.SeedBefore
+	had, taken := rec.SeedBefore, rec.SeedTaken
 	if !s.keptWhatItReplaced(sessionID) { // so what is here is what this import replaces
 		seed, err := secureenclave.LoadRootSeed(s.DataDir)
 		if err != nil && !errors.Is(err, secureenclave.ErrNoRootSeed) {
 			return nil, &ErrRestoreCanBeRetried{Err: err}
 		}
-		had = seedMark(seed)
+		had, taken = seedMark(seed), false
 		clear(seed)
 	}
 	s.mu.Lock()
-	rec.SeedBefore = had
+	rec.SeedBefore, rec.SeedTaken = had, taken
 	rec.Session.State, rec.Session.Error = SessionActivating, ""
 	rec.Session.Waiting, rec.Session.WaitingFor, rec.Session.Duplicity = "", nil, nil
 	rec.Session.FreshMachine = fresh

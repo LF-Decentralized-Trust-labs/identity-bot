@@ -503,7 +503,7 @@ func (s *Service) putBackAndEnd(id string, rec *sessionRecord, code string) (err
 			return fmt.Errorf("could not record that this restore is being put back: %w", err)
 		}
 	}
-	if err := s.theSeedKeptTakesItsPlace(rec); err != nil {
+	if err := s.theSeedKeptTakesItsPlace(rec, aPutBackOf); err != nil {
 		return err
 	}
 	if kept != nil {
@@ -511,16 +511,13 @@ func (s *Service) putBackAndEnd(id string, rec *sessionRecord, code string) (err
 			return err
 		}
 	}
-	if err := s.theSeedKeptIsNotNeeded(rec); err != nil {
-		return err
-	}
 	if err := s.theSeedHeldOpens(); err != nil && sess.ApprovedTip == "" {
 		return err // its copy is lost, or it would have taken its place: a reset removes it
 	}
 	if err := s.theHardwareMayOpenItsSeedYet(rec); err != nil && sess.ApprovedTip == "" {
 		return err
 	}
-	return s.endSessionButLeaveItsSeed(rec)
+	return s.endSessionBy(id, aPutBackOf)
 }
 
 // KeepAKeyChange has record write an event of the key log of the identity held
@@ -658,7 +655,7 @@ func (s *Service) sessionsNotInMemory() ([]*sessionRecord, error) {
 		}
 		var p persistedSession
 		if json.Unmarshal(raw, &p) == nil && p.Session.ID == id {
-			unread = append(unread, &sessionRecord{Session: p.Session, Wrote: p.Wrote, SeedBefore: p.SeedBefore})
+			unread = append(unread, &sessionRecord{Session: p.Session, Wrote: p.Wrote, SeedBefore: p.SeedBefore, SeedTaken: p.SeedTaken})
 		}
 	}
 	return unread, nil
@@ -742,7 +739,7 @@ func init() {
 	each := (&Service{}).beforeDir("*")
 	secureenclave.RegisterACopyOfTheRootSeed(filepath.Join(each, whereTheSeedIsKept))
 	secureenclave.RegisterACopyOfTheRootSeed(whereACopyIsOnceBack(each, whereTheSeedIsKept))
-	secureenclave.RegisterACopyOfTheRootSeed(filepath.Join(each, whereTheSeedInUseIsLeft))
+	secureenclave.RegisterACopyOfTheRootSeed(filepath.Join(each, whereSeedsAreSetAside))
 }
 
 // holdTheSecretFor holds the identity secret as it is where rel is the root
@@ -909,6 +906,8 @@ func (s *Service) putTheFilesBack(dir string, kept *whatTheImportReplaced, asked
 			if _, gone := os.Lstat(filepath.Join(s.DataDir, rel)); !os.IsNotExist(gone) {
 				err = backup.EmptyTheLogOf(s.DataDir, rel)
 			}
+		} else if rel == theSeedsFile {
+			err = s.theSeedMadeGoes(dir)
 		} else if err = s.takeAway(rel, kept.Written[rel]); errors.Is(err, backup.ErrItHoldsWhatItShould) {
 			err = errors.Join(err, mark(emptied))
 		}
@@ -964,6 +963,8 @@ func (s *Service) putTheFilesBack(dir string, kept *whatTheImportReplaced, asked
 				if err := s.checkTheCopy(dir, whereTheSeedIsKept, false); err != nil {
 					return err
 				}
+				_, err := s.theRightSeedIsInUse(dir, aPutBackOf)
+				return err
 			}
 			return s.putAFileBack(from, rel)
 		})
@@ -1119,7 +1120,20 @@ func (s *Service) takeAway(rel, written string) error {
 // endSession forgets a session and what was kept for it. The record goes
 // first, so what is left of the rest is never put back from, and the session
 // last, so one that stops here is ended when it is asked again.
-func (s *Service) endSession(id string, but ...string) error {
+//
+// What it kept of root seeds stays where that may be needed (seedsUnderTheRule).
+func (s *Service) endSession(id string) error { return s.endSessionBy(id, aCancelOf) }
+
+func (s *Service) endSessionBy(id string, act anActOnSeeds) error {
+	stays, err := s.whatStaysOfItsSeeds(id, act)
+	if err != nil {
+		return err
+	}
+	return s.endSessionBut(id, stays...)
+}
+
+// endSessionBut is endSession that leaves the files but, and removes all else.
+func (s *Service) endSessionBut(id string, but ...string) error {
 	if err := s.forgetWhatWasKept(id, but...); err != nil {
 		return err
 	}

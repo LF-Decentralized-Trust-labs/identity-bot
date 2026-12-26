@@ -85,9 +85,9 @@ func TestASeedTheHardwareRefusesIsStillThereAfterTheWayOut(t *testing.T) {
 				default:
 					refused = append(refused, at)
 				}
-				if way == "cancelled" {
+				if way == "cancelled" { // whose key the copy makes
 					db := theIdentityDatabase(t, dir)
-					if _, err := db.Exec("UPDATE identity SET aid = 'EAnotherIdentityThanTheRestoredOne0000000000', public_key = 'DAnotherKeyThanTheRestoredOne00000000000000'"); err != nil {
+					if _, err := db.Exec("UPDATE identity SET aid = 'EAnotherIdentityThanTheRestoredOne0000000000'"); err != nil {
 						t.Fatal(err)
 					}
 					db.Close()
@@ -117,7 +117,12 @@ func TestASeedTheHardwareRefusesIsStillThereAfterTheWayOut(t *testing.T) {
 				opensThem()
 				r.startedOn(t, dir)
 				holdsWhatWasIts(t, dir, its, "after the next start")
-				if left, _ := os.ReadDir(filepath.Join(dir, "recovery_sessions")); len(left) != 0 {
+				left, _ := filepath.Glob(filepath.Join(dir, "recovery_sessions", "*", "in_use", "*", "*"))
+				if inUse == isAnother && len(left) == 1 { // may be a seed, so it is set aside
+					if now, err := os.ReadFile(left[0]); err != nil || isThere(copied) {
+						t.Errorf("what was in use is not kept, or the copy is: %d bytes, %v", len(now), err)
+					}
+				} else if left, _ := os.ReadDir(filepath.Join(dir, "recovery_sessions")); inUse == isAnother || len(left) != 0 {
 					t.Errorf("once it is in use %v is left", left)
 				}
 			})
@@ -258,6 +263,63 @@ func TestTheEarlierSeedStaysBesideOneThatCameSince(t *testing.T) {
 	}
 }
 
+// Another identity came since, and the hardware refuses its seed, and the copy of the one
+// the device had or not. A cancel leaves both where they are, also at the next start,
+// where only the copy opens. Once the hardware opens everything the later identity signs.
+func TestACancelLeavesTheSeedOfALaterIdentityInUse(t *testing.T) {
+	r, its, stops := aRecoveryAbandonedAtEachStep(t)
+	for _, copyToo := range []bool{true, false} {
+		dir := diskOf(t, stops.at["put-back: no file written"])
+		at, copied := filepath.Join(dir, seedsFile), filepath.Join(keptBy(t, dir), "files", seedsFile)
+		writes(t, at, anotherSeed)
+		theIdentityHeldIsMadeBy(t, dir, anotherSeed)
+		db := theIdentityDatabase(t, dir)
+		if _, err := db.Exec("UPDATE identity SET aid = 'EAnotherIdentityThanTheRestoredOne0000000000'"); err != nil {
+			t.Fatal(err)
+		}
+		db.Close()
+		// It is sealed by a run of the later identity that knows of no recovery.
+		sessions, away := filepath.Join(dir, "recovery_sessions"), filepath.Join(dir, "away")
+		if err := os.Rename(sessions, away); err != nil {
+			t.Fatal(err)
+		}
+		s := r.startedOn(t, dir)
+		if _, err := secureenclave.LoadRootSeed(dir); err != nil {
+			t.Fatal(err)
+		}
+		s.Stop()
+		if err := errors.Join(os.RemoveAll(sessions), os.Rename(away, sessions)); err != nil {
+			t.Fatal(err)
+		}
+		refused := []string{at}
+		if copyToo {
+			refused = append(refused, copied)
+		}
+		opensThem := theHardwareRefuses(t, refused...)
+		s = r.startedOn(t, dir)
+		if w := answers(s, http.MethodPost, "/api/recovery/sessions/"+r.id+"/cancel"); w.Code != http.StatusOK {
+			t.Fatalf("not cancelled: %d %s", w.Code, w.Body)
+		}
+		s.Stop()
+		opensThem()
+		opensThem = theHardwareRefuses(t, at) // the copy opens again
+		s = r.startedOn(t, dir)
+		s.Stop()
+		opensThem()
+		s = r.startedOn(t, dir)
+		if now, err := secureenclave.LoadRootSeed(dir); err != nil || !bytes.Equal(now, anotherSeed) {
+			t.Errorf("the copy refused %t: the later identity's seed is not in use: %v", copyToo, err)
+		}
+		release := secureenclave.KeepTheGateKey(dir)
+		kept, err := secureenclave.TheSeedAt(dir, copied)
+		release()
+		if err != nil || !bytes.Equal(kept, its) {
+			t.Errorf("the copy refused %t: the earlier seed is not kept: %v", copyToo, err)
+		}
+		s.Stop()
+	}
+}
+
 // The seed in use came since, makes the key of the identity held and cannot be read
 // while the device is reset. The kept one takes its place, and it is set aside, not
 // written over.
@@ -267,7 +329,7 @@ func TestAResetSetsASeedAsideThatItCannotRead(t *testing.T) {
 	at := filepath.Join(dir, seedsFile)
 	writes(t, at, anotherSeed)
 	theIdentityHeldIsMadeBy(t, dir, anotherSeed)
-	aside := filepath.Join(keptBy(t, dir), "in_use", seedsFile)
+	aside := filepath.Join(keptBy(t, dir), "in_use", "1", filepath.Base(seedsFile))
 	readable := cannotBeRead(t, at)
 	s := r.startedOn(t, dir)
 	resets(t, s, http.StatusOK)
@@ -297,9 +359,10 @@ func TestWhereNothingEndsAPutBackTheAnswersSayIt(t *testing.T) {
 	s := r.startedOn(t, dir)
 	now := s.lockState()
 	for name, said := range map[string]string{
-		"the lock":  now.PutBack,
-		"a refusal": answers(s, http.MethodGet, "/api/contacts").Body.String(),
-		"the reset": resets(t, s, http.StatusConflict),
+		"the lock":   now.PutBack,
+		"a refusal":  answers(s, http.MethodGet, "/api/contacts").Body.String(),
+		"the reset":  resets(t, s, http.StatusConflict),
+		"the cancel": answers(s, http.MethodPost, "/api/recovery/sessions/"+r.id+"/cancel").Body.String(),
 	} {
 		if !strings.Contains(said, "data by hand ends this") {
 			t.Errorf("%s does not say what is left to do: %s", name, said)

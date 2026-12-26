@@ -45,7 +45,9 @@ type persistedSession struct {
 	Wrote *whatTheRestoreWrote `json:"wrote,omitempty"`
 	// SeedBefore is a fingerprint of the root seed that was here before it.
 	SeedBefore string `json:"seed_before,omitempty"`
-	WrittenAt  string `json:"written_at"`
+	// SeedTaken is that this seed was taken away on purpose since.
+	SeedTaken bool   `json:"seed_taken,omitempty"`
+	WrittenAt string `json:"written_at"`
 }
 
 // sessionsDir is where sessions wait out their window.
@@ -95,6 +97,7 @@ func (s *Service) writeSession(rec *sessionRecord) error {
 		Session:    rec.Session,
 		Wrote:      rec.Wrote,
 		SeedBefore: rec.SeedBefore,
+		SeedTaken:  rec.SeedTaken,
 		WrittenAt:  time.Now().UTC().Format(time.RFC3339),
 	}
 	if len(rec.Archive) > 0 {
@@ -249,7 +252,7 @@ func (s *Service) LoadSessions() (int, error) {
 		if live {
 			continue
 		}
-		rec := &sessionRecord{Session: p.Session, Wrote: p.Wrote, SeedBefore: p.SeedBefore}
+		rec := &sessionRecord{Session: p.Session, Wrote: p.Wrote, SeedBefore: p.SeedBefore, SeedTaken: p.SeedTaken}
 		// One recorded as failed with something of its own to put back is under
 		// way.
 		if p.Session.State == SessionFailed && s.itsImportIsToBePutBack(rec) {

@@ -132,7 +132,7 @@ func (d *aGatedDevice) abandons(id string) error { return d.svc.Abandon(id) }
 // finishes takes the restore to its end.
 func (d *aGatedDevice) finishes(id string) error {
 	if d.machine {
-		return d.svc.endSession(id)
+		return d.svc.endSessionBut(id) // as a recovery that finishes does
 	}
 	return d.activates(id)
 }

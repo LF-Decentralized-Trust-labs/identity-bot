@@ -50,7 +50,7 @@ func (h theSeedsHere) cameSince() bool { return h.makesAKey && !h.own && !h.theR
 
 // refusedByTheHardware is whether err, of a seed, is that the hardware works and does
 // not open it. That may pass or not: a start and an abandon ask again, a cancel and a
-// reset go on without it, and nothing removes the seed (endSessionButLeaveItsSeed).
+// reset go on without it, and nothing removes the seed (seedsUnderTheRule).
 func refusedByTheHardware(err error) bool {
 	return errors.Is(err, secureenclave.ErrTheHardwareRefusesTheSeed)
 }
@@ -168,58 +168,37 @@ func makesAKeyOf(id *store.IdentityState, events []store.EventRecord, seed []byt
 	return false
 }
 
-// theSeedKeptTakesItsPlace puts the copy of the root seed the device had in the
-// place of what is in use, where that is not shown to be a root seed, or is gone. A
-// copy that is damaged, or is not there, takes no place, and one that cannot be read
-// now is an error.
-func (s *Service) theSeedKeptTakesItsPlace(rec *sessionRecord) error {
-	h := s.theSeedsHere(rec)
-	switch {
-	case h.own, h.cameSince():
+// theSeedKeptTakesItsPlace has the seed in use that is to be, of those a device holds
+// for the restore rec. A copy that cannot be read now is an error where it might be it.
+// What the recovery wrote is left for the put-back itself, which takes it away in turn.
+func (s *Service) theSeedKeptTakesItsPlace(rec *sessionRecord, act anActOnSeeds) error {
+	if h := s.theSeedsHere(rec); act == aPutBackOf && h.theRecoverys && !h.own && !h.aside {
 		return nil
-	case h.theRecoverys && !h.aside:
-		return nil // a put-back takes it away, and a cancel keeps it
-	case h.notTold != nil:
-		return h.notTold
-	case cannotBeReadNow(h.kept):
-		return fmt.Errorf("the copy of the root seed this device had cannot be read now: %w", h.kept)
-	case h.kept != nil:
-		return nil
-	}
-	if cannotBeReadNow(h.inUse) || refusedByTheHardware(h.inUse) {
-		if err := s.leaveTheSeedInUse(rec); err != nil { // it may be sound, and somebody's
-			return err
-		}
 	}
 	defer s.holdTheSecretFor(theSeedsFile)()
-	// Its folder may be gone too: another recovery that made it took it away.
-	if err := os.MkdirAll(filepath.Dir(filepath.Join(s.DataDir, theSeedsFile)), 0o700); err != nil {
-		return err
-	}
-	return s.putAFileBack(theCopyKept(s.beforeDir(rec.Session.ID), whereTheSeedIsKept), theSeedsFile)
+	_, err := s.theRightSeedIsInUse(s.beforeDir(rec.Session.ID), act)
+	return err
 }
 
 // theSeedAtACancel is why the restore rec is not cancelled for the root seeds here,
-// nil where it may be: a cancel removes the copy. Asked with now, it first puts the
-// copy in the place of what damage left. Where no put-back has begun and no root
-// seed is in use, none was damaged: it was taken away with another recovery.
+// nil where it may be. Asked with now, the one that is to be in use is put there.
 func (s *Service) theSeedAtACancel(rec *sessionRecord, now bool) error {
 	s.mu.Lock()
-	recorded, puttingBack := rec.Wrote != nil, rec.Session.PuttingBack != ""
+	recorded, taken := rec.Wrote != nil, rec.SeedTaken
 	s.mu.Unlock()
 	h := s.theSeedsHere(rec)
 	switch {
-	case !recorded, !puttingBack && errors.Is(h.inUse, secureenclave.ErrNoRootSeed):
+	case !recorded:
 		return nil
-	case cannotBeReadNow(h.inUse) && (h.kept == nil || cannotBeReadNow(h.kept)):
+	case cannotBeReadNow(h.inUse) && !taken && (h.kept == nil || cannotBeReadNow(h.kept)):
 		return fmt.Errorf("%w. The one it had is kept with this recovery, which stays. Ask again", theSeedCannotBeRead(h.inUse))
 	case !now:
 		return nil
 	}
-	if err := s.theSeedKeptTakesItsPlace(rec); err != nil {
+	if err := s.theSeedKeptTakesItsPlace(rec, aCancelOf); err != nil {
 		return fmt.Errorf("%w. Ask again", err)
 	}
-	return s.theSeedKeptIsNotNeeded(rec)
+	return nil
 }
 
 // theHardwareMayOpenItsSeedYet is why a put-back does not end by itself: the seed in
@@ -229,18 +208,6 @@ func (s *Service) theHardwareMayOpenItsSeedYet(rec *sessionRecord) error {
 		return fmt.Errorf("the root seed this device had cannot be opened now, and stays: %w", errors.Join(h.kept, h.inUse))
 	}
 	return nil
-}
-
-// theSeedKeptIsNotNeeded is asked before the copy of the root seed the device had
-// goes with its session: nil where the seed in use is shown to be one, or no copy is
-// left that could take its place.
-func (s *Service) theSeedKeptIsNotNeeded(rec *sessionRecord) error {
-	h := s.theSeedsHere(rec)
-	if h.kept != nil && !cannotBeReadNow(h.kept) || h.inUse == nil && h.shown() {
-		return nil
-	}
-	return fmt.Errorf("the root seed this device had is only in the copy kept with this recovery, so that stays: %w",
-		errors.Join(h.inUse, h.notTold, h.kept))
 }
 
 // theSeedSetAside is the copy of the root seed this device had, once that was put

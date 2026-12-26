@@ -115,6 +115,8 @@ func (s *Service) noteWhatEnds(rec *sessionRecord) whatEndsThePutBack {
 				ends = askingAgainOrAReset
 			}
 		}
+	case s.anIdentityStays(rec) && s.mayNotBeEndedAsItIs(rec) == nil && s.theSeedAtACancel(rec, false) == nil:
+		ends = aCancel // a reset would clear that identity
 	case reset.err == nil && s.theHardwareMayOpenItsSeedYet(rec) != nil:
 		ends = askingAgainOrAReset
 	case errors.Is(reset.err, errOnlyOnceTheSeedIsRead):
@@ -128,6 +130,14 @@ func (s *Service) noteWhatEnds(rec *sessionRecord) whatEndsThePutBack {
 	rec.ends = ends
 	s.mu.Unlock()
 	return ends
+}
+
+// anIdentityStays is whether this device holds an identity that the put-back of rec does
+// not take away.
+func (s *Service) anIdentityStays(rec *sessionRecord) bool {
+	defer s.holdTheSecretFor(theSeedsFile)()
+	r, err := s.theSeedsUnderTheRule(s.beforeDir(rec.Session.ID), aPutBackOf)
+	return err == nil && r.held != ""
 }
 
 // whatEndsLocked is what ends the unfinished put-back of rec. One that runs now
@@ -259,11 +269,14 @@ func (s *Service) EndAtAReset(id string, clearRecords func() error) (err error) 
 		}
 	}
 	if found.seedGoes {
-		if err := s.theSeedInUseGoes(rec); err != nil {
+		if err := func() error {
+			defer s.holdTheSecretFor(theSeedsFile)()
+			return s.theSeedMadeGoes(dir)
+		}(); err != nil {
 			return &ErrAskTheResetAgain{Why: err}
 		}
 	}
-	if err := s.theSeedKeptTakesItsPlace(rec); err != nil {
+	if err := s.theSeedKeptTakesItsPlace(rec, aPutBackOf); err != nil {
 		return &ErrAskTheResetAgain{Why: err}
 	}
 	if kept != nil {
@@ -271,10 +284,10 @@ func (s *Service) EndAtAReset(id string, clearRecords func() error) (err error) 
 			return &ErrAskTheResetAgain{Why: err}
 		}
 	}
-	if err := errors.Join(s.theSeedKeptIsNotNeeded(rec), s.theSeedHeldOpens()); err != nil {
+	if err := s.theSeedHeldOpens(); err != nil {
 		return &ErrAskTheResetAgain{Why: err}
 	}
-	return s.endSessionButLeaveItsSeed(rec)
+	return s.endSessionBy(id, aPutBackOf)
 }
 
 // theSeedHeldOpens is asked before the copies of a root seed go with their
