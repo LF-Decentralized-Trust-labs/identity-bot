@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"time"
 
 	"identity-agent-core/activitylog"
 	"identity-agent-core/permission"
@@ -14,8 +15,10 @@ import (
 // would bury these.
 //
 // One row is written per finding: the same finding about the same contact,
-// met again on a later check, adds no second row (the reason names the event
-// place, so a finding at a later place is a new one).
+// met again on a later check, adds no second row. The reason names the
+// contested place, never how far the log shown goes on past it, so one fork is
+// one row however long the log grows, and a finding at another place is a new
+// one.
 //
 // The row's capability id is "watcher." plus the event's name.
 var watcherFindingsKept = map[string]string{
@@ -27,6 +30,14 @@ var watcherFindingsKept = map[string]string{
 	"kel_recovery_rotation_found": "error",
 	"kel_recovered_log_taken_up":  "ok", // that rotated log was taken up here
 }
+
+// A disagreement that proves nothing has no contested place: its row names where
+// the log shown ended. At most maxDisagreementRows of them are written about one
+// contact in disagreementRowsWithin.
+const (
+	maxDisagreementRows    = 20
+	disagreementRowsWithin = 30 * 24 * time.Hour
+)
 
 // recordWatcherFinding writes one Activity row for a watcher finding. The
 // contact is the row's correlation id, so every finding about one contact
@@ -47,17 +58,24 @@ func (s *CoreServer) recordWatcherFinding(eventType string, payload map[string]i
 	default:
 		why, _ = payload["reason"].(string)
 	}
-	if seq, ok := payload["seq"].(int); ok {
-		why = fmt.Sprintf("%s (event %d)", why, seq)
+	place, ok := payload["place"].(int)
+	if !ok {
+		place, ok = payload["seq"].(int)
+	}
+	if ok {
+		why = fmt.Sprintf("%s (event %d)", why, place)
 	}
 	why = clampWhy(why)
 	capability := "watcher." + eventType
 	if seen, err := s.ActivityLog.QueryInvocationEvents(activitylog.InvocationEventFilter{
-		CapabilityID: capability, CorrelationID: aid, Limit: 500}); err == nil {
-		for _, row := range seen {
-			if row.Reason == why {
-				return
-			}
+		CapabilityID: capability, CorrelationID: aid, Reason: why, Limit: 1}); err == nil && len(seen) > 0 {
+		return
+	}
+	if eventType == "kel_l3_escalation" {
+		if lately, err := s.ActivityLog.QueryInvocationEvents(activitylog.InvocationEventFilter{
+			CapabilityID: capability, CorrelationID: aid, Limit: maxDisagreementRows,
+			Since: time.Now().Add(-disagreementRowsWithin).UTC().Format(time.RFC3339Nano)}); err == nil && len(lately) >= maxDisagreementRows {
+			return
 		}
 	}
 	s.ActivityLog.RecordGovernanceEvent(permission.CallerContext{
