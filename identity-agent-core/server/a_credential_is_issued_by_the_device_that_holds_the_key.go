@@ -15,6 +15,9 @@ package server
 //     interaction, finds the interaction in the key log anchoring that
 //     credential, and only then keeps the credential.
 //
+// Steps 1 and 3 ask what /api/credential/issue asks: who may have a credential
+// of that schema issued (mayBeIssuedHere).
+//
 // Nothing is kept for a credential the key log does not anchor, and nothing is
 // anchored here unsigned. The record is made from the credential's own bytes,
 // never from fields the caller adds beside them.
@@ -101,6 +104,10 @@ func (s *CoreServer) handlePrepareCredential(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "Missing required fields", "claims and schema_said are required")
 		return
 	}
+	if !s.mayBeIssuedHere(w, r, req.SchemaSaid) || !claimsFit(w, req.SchemaSaid, req.HolderAid, req.Claims) ||
+		!s.mayNameEdges(w, r, req.Edges) {
+		return
+	}
 	identity, err := s.DataStore.GetIdentity()
 	if err != nil || identity == nil {
 		writeError(w, http.StatusBadRequest, "No identity found", "Create an identity before issuing credentials")
@@ -181,6 +188,10 @@ func (s *CoreServer) handleRecordCredential(w http.ResponseWriter, r *http.Reque
 	// that: the record of its issuing is still to be kept.
 	if have, _ := s.DataStore.GetCredential(cred.SAID); have != nil && have.IxnSAID != "" {
 		s.answerKeptCredential(w, cred.SAID, have.Status)
+		return
+	}
+	// The schema is the credential's own, read from its bytes.
+	if !s.mayBeIssuedHere(w, r, cred.SchemaSAID) {
 		return
 	}
 	if err := s.keyLogAnchors(identity.AID, req.IxnSaid, cred.SAID); err != nil {

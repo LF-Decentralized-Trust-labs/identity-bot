@@ -16,7 +16,7 @@ import (
 func createGuardianship(t *testing.T, s *CoreServer, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	w := httptest.NewRecorder()
-	s.handleCreateGuardianship(w, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body)))
+	s.handleCreateGuardianship(w, ownerRequest(http.MethodPost, "/", strings.NewReader(body), s))
 	return w
 }
 

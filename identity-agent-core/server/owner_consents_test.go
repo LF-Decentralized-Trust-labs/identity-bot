@@ -285,6 +285,10 @@ func TestNoOwnerOnlyRouteCanBeRegistered(t *testing.T) {
 		if err := cw.s.RegisterOwnerConsentAct(pattern, act); err == nil {
 			t.Fatalf("%s, closed to a controller, was registered", pattern)
 		}
+		// As the gate keys it, with no slash at its end.
+		if err := cw.s.RegisterOwnerConsentAct(strings.TrimSuffix(pattern, "/"), act); err == nil || !strings.Contains(err.Error(), "owner's own keys alone") {
+			t.Fatalf("%s, closed to a controller, was not refused for that: %v", pattern, err)
+		}
 	}
 	if err := cw.s.RegisterOwnerConsentAct(notOfferedAct, OwnerConsentAct{Wording: act.Wording}); err == nil {
 		t.Fatal("an act with no state was registered")

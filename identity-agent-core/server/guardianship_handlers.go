@@ -56,6 +56,11 @@ func (s *CoreServer) handleCreateGuardianship(w http.ResponseWriter, r *http.Req
 		MultisigThreshold    int                         `json:"multisig_threshold"`
 		Metadata             map[string]string           `json:"metadata"`
 	}
+	// Making one issues a Guardianship credential, so it is for whoever may
+	// have that credential issued.
+	if !s.mayBeIssuedHere(w, r, schemas.Guardianship.SAID) {
+		return
+	}
 	// A guardian is a key in the dependent's key set, never an identifier, so a
 	// body that names one (the delegation-era fields) is refused, not ignored.
 	dec := json.NewDecoder(r.Body)

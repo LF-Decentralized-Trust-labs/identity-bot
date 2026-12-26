@@ -250,6 +250,106 @@ func TestARevokedRecordNamesItsRegistryAgain(t *testing.T) {
 	}
 }
 
+// A record that stands and names no registry names the one it was issued in again,
+// once, and nothing else of it changes. It does so only where the credential's own
+// contents and that registry's log both show it, and never where a log holds its
+// withdrawal, its withdrawal is asked for, or another stands in its place.
+func TestARecordThatStandsNamesItsRegistryAgain(t *testing.T) {
+	_, s := openStore(t)
+	issuerKeptHere(t, s, "Eown")
+	want := map[string]CredentialRecord{}
+	putBack := 0
+	grant := schemas.AIAgentGrant.Schema.SAID
+	add := func(says, status, registry string, again bool, change func(*CredentialRecord), kinds ...string) CredentialRecord {
+		rec := aMarkedRecordOf(t, grant, says, status, registry)
+		if change != nil {
+			change(&rec)
+		}
+		asItStood(t, s, rec)
+		if says != "not in the key log" {
+			itsLogSeals(t, s, "Eown", issuing(rec.SAID))
+		}
+		itsRegistryLogHolds(t, s, rec.SAID, kinds...)
+		if again {
+			putBack++
+			rec.RegistrySAID, rec.IssSAID = "Eregistry", "Eiss of "+rec.SAID
+		}
+		want[says] = rec
+		return rec
+	}
+	for _, status := range []string{"issued", "valid", "active", ""} {
+		add("it stands as "+status, status, "Eregistry", true, nil, "iss")
+	}
+	add("a made-up registry", "issued", "Emade-up", false, nil, "iss")
+	add("no registry log", "issued", "Eregistry", false, nil)
+	add("a log without its issuing", "issued", "Eregistry", false, nil, "rev")
+	add("its contents name no registry", "issued", "", false, nil, "iss")
+	add("its contents cannot be read", "issued", "Eregistry", false, func(r *CredentialRecord) { r.AcdcJson = "x" }, "iss")
+	add("not in the key log", "issued", "Eregistry", false, nil, "iss")
+	add("somebody else's", "issued", "Eregistry", false, func(r *CredentialRecord) { r.IssuerAID = "Esomebody" }, "iss")
+	add("the registry holds its withdrawal", "issued", "Eregistry", false, nil, "iss", "rev")
+	keyLogRevokes := add("the key log holds its withdrawal", "issued", "Eregistry", false, nil, "iss")
+	itsLogSeals(t, s, "Eown", revocation(keyLogRevokes.SAID))
+	// That one is recorded as revoked, the first time.
+	keyLogRevokes.Status, keyLogRevokes.RegistrySAID, keyLogRevokes.IssSAID = "revoked", "Eregistry", "Eiss of "+keyLogRevokes.SAID
+	want["the key log holds its withdrawal"] = keyLogRevokes
+	for _, status := range []string{"withdrawing", "superseded", "discarded", "a status nobody knows"} {
+		add("it is "+status, status, "Eregistry", false, nil, "iss")
+	}
+	asked := add("its withdrawal is asked for", "issued", "Eregistry", false, nil, "iss")
+	if err := s.SavePendingIssuance("1", `{"kind":"grant-revocation","revokes":"`+asked.SAID+`"}`); err != nil {
+		t.Fatal(err)
+	}
+	add("replaced", "issued", "Eregistry", false, func(r *CredentialRecord) { r.HolderAID = "Ean AI agent" }, "iss")
+	add("what replaced it", "issued", "Eregistry", true, func(r *CredentialRecord) { r.HolderAID = "Ean AI agent" }, "iss")
+	// Once replaced it stays so, whatever became of what replaced it.
+	var askedOfTheOwner string
+	for _, became := range []string{"revoked", "withdrawing", "superseded", "discarded", CredentialReceived} {
+		holder := func(r *CredentialRecord) { r.HolderAID = "Ean AI agent whose newer grant is " + became }
+		add("replaced by one now "+became, "issued", "Eregistry", false, holder, "iss")
+		newer := aMarkedRecordOf(t, grant, "the newer, "+became, became, "Eregistry")
+		holder(&newer)
+		newer.RegistrySAID, newer.IssSAID = "Eregistry", "Eiss of "+newer.SAID
+		asItStood(t, s, newer)
+		itsLogSeals(t, s, "Eown", issuing(newer.SAID))
+		itsRegistryLogHolds(t, s, newer.SAID, "iss")
+		if became == "revoked" {
+			itsLogSeals(t, s, "Eown", revocation(newer.SAID))
+		}
+		if became == CredentialReceived {
+			askedOfTheOwner = newer.SAID // nothing shows that it stands
+		}
+	}
+	for i, named := range []int{putBack, 0} {
+		did, err := s.SettleCredentials()
+		if err != nil || did.NamedAgain != named || len(did.To) != 1-i || did.Ended != 1-i || did.To["revoked"] != 1-i || len(did.NotKnown) != 1 || did.NotKnown[0].SAID != askedOfTheOwner {
+			t.Errorf("time %d: %+v (%v), want %d named again and %d revoked", i+1, did, err, named, 1-i)
+		}
+		for says, rec := range want {
+			if now := kept(t, s, rec.SAID); now != rec {
+				t.Errorf("%s: want %+v\ngot  %+v", says, rec, now)
+			}
+		}
+	}
+}
+
+// The files hold no registry's log, so nothing there shows which registry a
+// record that names none was issued in, and it stays as it is.
+func TestTheFilesGiveNoRecordItsRegistryAgain(t *testing.T) {
+	inBothStores(t, func(t *testing.T, s credentialKeeper) {
+		issuerKeptHere(t, s, "Eown")
+		rec := aMarkedRecord(t, "stands", "issued", "Eregistry")
+		asItStood(t, s, rec)
+		itsLogSeals(t, s, "Eown", issuing(rec.SAID))
+		if none := settle(t, s); len(none) != 0 {
+			t.Errorf("not known: %v", none)
+		}
+		if now := kept(t, s, rec.SAID); now != rec {
+			t.Errorf("it became %+v", now)
+		}
+	})
+}
+
 // Of two grants of one kind and one second, the one the key log anchors later
 // takes the other's place, while it stands. One that is withdrawn, or is not
 // known to stand itself, takes nobody's.

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -204,8 +205,10 @@ func (s *CoreServer) theAppBehind(r *http.Request, pattern string, params map[st
 	var grant *store.CredentialRecord
 	var grantAttrs map[string]interface{}
 	// Only the newest grant counts: if it is revoked the app holds none, and an
-	// older one that was never revoked does not come back.
-	if held := s.credentialsOfAnyHeldBy(appAID, []string{schemas.AppGrant.Schema.SAID}, s.OwnerRootAID(), false); len(held) > 0 && isUsableStatus(held[0].Status) {
+	// older one that was never revoked does not come back. One outside a registry
+	// never counted, withdrawn or not.
+	held := slices.DeleteFunc(s.credentialsOfAnyHeldBy(appAID, []string{schemas.AppGrant.Schema.SAID}, s.OwnerRootAID(), false), isOutsideARegistry)
+	if len(held) > 0 && isInForce(held[0]) {
 		if a := credentialAttributes(&held[0]); a != nil {
 			grant, grantAttrs = &held[0], a
 		}
@@ -322,7 +325,7 @@ func (s *CoreServer) appBodyOf(hostID string) (*store.CredentialRecord, map[stri
 	}
 	for i := range creds {
 		c := &creds[i]
-		if c.SchemaSAID != schemas.AppBody.Schema.SAID || !isUsableStatus(c.Status) || c.IssuerAID != s.OwnerRootAID() {
+		if c.SchemaSAID != schemas.AppBody.Schema.SAID || !isInForce(*c) || c.IssuerAID != s.OwnerRootAID() {
 			continue
 		}
 		if a := credentialAttributes(c); a != nil && hostOf(a) == hostID {

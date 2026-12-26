@@ -284,7 +284,7 @@ func (s *CoreServer) issueCapabilityGrant(agent *asset.Asset, by coretypes.Autho
 	// An app's grant is an App Grant, an AI agent's an AI Agent Grant; each
 	// withdraws the one it replaces, of its own kind.
 	kind, held := capabilityGrantKindOf(agent)
-	superseded := s.credentialsOfAnyHeldBy(agentAID, held, s.OwnerRootAID(), true)
+	superseded := s.toWithdrawOf(agentAID, held)
 	grantSAID, err := s.issueAssetCredential(kind, agentAID, issuerRootAID, claims, expiry, by)
 	if err != nil {
 		return "", err
@@ -328,7 +328,7 @@ func (s *CoreServer) withdrawSuperseded(superseded []store.CredentialRecord, gra
 	}
 }
 
-// capabilityGrantsStanding are the usable grants of kind's own family that
+// capabilityGrantsStanding are the grants not withdrawn of kind's own family that
 // holder holds, from this identity: what a new one of the kind replaces.
 // Nothing for a kind that is not a capability grant.
 func (s *CoreServer) capabilityGrantsStanding(kind *schemas.AssetGrant, holder string) []store.CredentialRecord {
@@ -341,5 +341,5 @@ func (s *CoreServer) capabilityGrantsStanding(kind *schemas.AssetGrant, holder s
 	default:
 		return nil
 	}
-	return s.credentialsOfAnyHeldBy(holder, held, s.OwnerRootAID(), true)
+	return s.toWithdrawOf(holder, held)
 }

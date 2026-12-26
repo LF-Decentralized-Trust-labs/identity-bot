@@ -11,7 +11,8 @@ import (
 
 // credentialsHeldBy is every stored credential of one schema held by one
 // identifier, newest first. issuer, when not empty, keeps only those that
-// issuer issued; usableOnly keeps only those whose status still stands.
+// issuer issued; usableOnly keeps only those in force: whose status still
+// stands, and which are not a grant or body outside a registry (isInForce).
 //
 // The one place this question is answered. Picking "the grant an AI agent
 // holds" was written four times, each slightly differently — one compared
@@ -73,7 +74,7 @@ func (s *CoreServer) credentialsOfAnyHeldByEachOrWhyNot(holders []string, schema
 		if issuer != "" && c.IssuerAID != issuer {
 			continue
 		}
-		if usableOnly && !isUsableStatus(c.Status) {
+		if usableOnly && !isInForce(c) {
 			continue
 		}
 		out[c.HolderAID] = append(out[c.HolderAID], c)

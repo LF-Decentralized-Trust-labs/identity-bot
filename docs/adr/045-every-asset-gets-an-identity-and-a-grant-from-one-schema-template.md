@@ -7,6 +7,7 @@
 **Amended:** 2026-11-04 — An AI agent's body may sign the request for an AI agent it creates; version 1.2.0 of the AI Agent Grant (see §Amendment 3)
 **Amended:** 2026-11-05 — The six other built-in credential schemas get real identifiers (see §Amendment 4)
 **Amended:** 2026-11-08 — Where the key is on another device nothing is stored for it unsigned (see §Consequences)
+**Amended:** 2026-12-24 — A grant or body is issued by one path only, and one outside a registry is not taken for one (see §Amendment 5)
 **Relates to:** ADR-032 (An identity can name who owns it, from its first event), ADR-042 (How an agent is reached, and who may manage it), ADR-044 (An authorized controller does the app's work)
 
 ## Context
@@ -500,3 +501,58 @@ device's signature comes back the core withdraws the grant it replaces (asking t
 withdrawal too), for an App Grant or an AI Agent Grant alike. The add-on holds the change asked of the
 device and holds the grant that comes back to it, so a grant that is not that change is not kept.
 Nothing else above is changed.
+
+## Amendment 5 (2026-12-24): one path issues a grant or a body, and one outside a registry is not taken for one
+
+**Relates to:** ADR-050 Amendment 9 (who may have a credential of each schema issued).
+
+**One path issues them.** §Issuing says that a grant is issued only into a registry. The routes that issue a
+credential of any schema (`POST /api/credential/issue`, `/prepare` and `/record`) name no registry and carry
+no request, so they issue, build and record no credential of a schema built from the template, for the owner
+either. Such a credential is issued where an asset is granted or its machine approved
+(`issueAssetCredential`), which checks who asked and names them. A schema says nothing of this itself: built
+from the template, it is closed on those routes.
+
+**One whose record names no registry is not taken for a grant or a body.** Whoever asks which grant or body
+of an AI agent or an app is in force passes over it (`isInForce`), so it neither gives anything nor takes the
+place of the one that counts. Whoever asks what there is to withdraw still finds it, and a new grant
+withdraws it with the one it replaces.
+
+**A Controller Grant is not passed over.** What lets a computer in is its row in the list of computers the
+owner authorized, which only authorizing it makes, and what it may authorize rests on its grant's log in the
+registry. A Controller Grant alone lets no computer in, so passing over one would only shut out a computer
+the owner did authorize.
+
+**One that names no registry in its own contents is not verified.** `POST /api/credential/verify`, the check of
+a chain and a sign-in answer that a credential of the template, of any kind and from any issuer, is not
+verified where its contents name no registry, and say so (`verifyCredentialHere`).
+
+**A record gets its registry's name back where two things show it.** The path above has issued every
+credential of these schemas into a registry since each schema was introduced (2026-10-20 for an AI agent's
+grant and body, 2026-10-22 for a Controller Grant, 2026-11-02 for an app's grant and body), so the contents
+of each name it. A record that stands and names no registry names it again where the credential's own
+contents name it and that registry's log, kept here, holds its issuing (`SettleCredentials`). A record that is
+withdrawn, or whose status is not known, does not come into force by this, nor does one whose withdrawal a log
+holds or was asked for, or in whose place another stands. A registry that the contents alone name gives
+nothing.
+
+**The owner is told.** For each grant or body that is then passed over and not withdrawn, Activity says once
+which it is, by the name it was given, that its record names no registry, and what to do if it is still wanted:
+grant it again or, for a body, approve its machine again. Both are done at a start, and once a restore is live.
+
+**The owner can look through what there is.** `GET /api/grants/to-look-through`, for the owner alone,
+changes nothing and answers in three parts: every credential of the template whose record names no registry,
+of which nobody can tell who asked; every grant of an AI agent or an app that carries a controller's request;
+and every grant that carries the request of the AI agent that created its holder. The last two say what each
+gives and who asked, and are sorted by what they give. Everything else of the template is
+counted by what it is, a request of a kind the core does not know among them, so nothing is left out unsaid.
+
+**Limits.**
+
+| Limit | Kind | Does it stop this change doing its job? | Fix | Task |
+|---|---|---|---|---|
+| A grant is believed to be in a registry when its record names one; the registry's log is not read at each use. | Accepted by design | No: only the path above, the device that holds the key (ADR-050 Amendment 7) and the giving back of a name, which reads that log, write such a record. Reading the log at each request costs work in its length. | None, because of that cost. | none needed |
+| A grant that waits for the device that holds the key is not on the owner's list. | Accepted by design | No: it is not issued yet, and that device shows it before it signs. | None, because it appears once it is issued. | none needed |
+| A withdrawal written in a credential's record alone, and written over since, is not seen when a record names its registry again. | Outside our control | No: a credential in a registry is withdrawn in the registry's log, which is read. | None, because nothing else recorded it. | none needed |
+| The owner's list has a route and no screen. | Not built yet | No: the owner can read it at the route. | A screen. | tracked |
+| For a grant or body whose record names no registry nobody can tell who asked for it. | Outside our control | No: it is not in force, and the list shows it. | None, because nothing recorded it. | none needed |

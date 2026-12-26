@@ -229,7 +229,7 @@ func TestAnUnknownStatusIsRecordedOnlyOnceItIsSaid(t *testing.T) {
 		t.Errorf("with no Activity it became %+v", now)
 	}
 	s.ActivityLog = al
-	if !s.itsOwnerCanReadWhy(recs[0]) { // and stopped here
+	if !s.itsOwnerCanReadWhy(recs[0], whyItIsNotInForce(recs[0])) { // and stopped here
 		t.Fatal("the row was not written")
 	}
 	s.settleTheCredentials()
@@ -629,7 +629,7 @@ func TestARevocationIsWrittenOnceWhereverAStartStops(t *testing.T) {
 			t.Errorf("stopped after %s: it is %q, sealed %d times, %d in its registry, with %d rows", stopped, c.Status, log, registry, len(rows))
 		}
 	}
-	if !w.s.itsOwnerCanReadWhy(held(t, w.s, said)) {
+	if c := held(t, w.s, said); !w.s.itsOwnerCanReadWhy(c, whyItIsNotInForce(c)) {
 		t.Fatal("the row was not written")
 	}
 	is("the row", store.CredentialPendingInbound, 0)

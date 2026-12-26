@@ -1471,6 +1471,7 @@ func (s *CoreServer) buildRouterOf(addons []Addon, extras []func(chi.Router)) ch
 		r.Get("/controllers", s.handleListControllers)
 		r.Delete("/controllers/{aid}", s.handleRevokeController)
 		r.Get("/grants/awaiting-approval", s.handleGrantsAwaitingApproval)
+		r.Get("/grants/to-look-through", s.handleGrantsToLookThrough)
 		r.Post("/grants/withdrawing/{said}/ask", s.handleAskAgainToWithdraw)
 		r.Post("/key-log/unsigned-events/discard", s.handleDiscardUnsignedEvents)
 
@@ -2823,21 +2824,9 @@ func (s *CoreServer) handleIssueCredential(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "Missing required fields", "claims and schema_said are required")
 		return
 	}
-	// A placeholder identifier proves nothing about what a credential claims.
-	// Credentials already issued under one are still honoured; no new one is issued.
-	if current := schemas.Legacy(req.SchemaSaid); current != nil {
-		writeError(w, http.StatusBadRequest, "Retired schema identifier",
-			fmt.Sprintf("%s is a placeholder, not the digest of a schema. Issue %q under %s.", req.SchemaSaid, current.Name, current.SAID))
+	if !s.mayBeIssuedHere(w, r, req.SchemaSaid) || !claimsFit(w, req.SchemaSaid, req.HolderAid, req.Claims) ||
+		!s.mayNameEdges(w, r, req.Edges) {
 		return
-	}
-
-	// A claims block the schema would refuse in a strict verifier is not issued.
-	// A schema this core does not carry is the caller's to get right.
-	if built := schemas.Get(req.SchemaSaid); built != nil {
-		if err := built.CheckClaims(req.Claims); err != nil {
-			writeError(w, http.StatusBadRequest, "Claims do not match the schema", err.Error())
-			return
-		}
 	}
 
 	identity, err := s.DataStore.GetIdentity()
@@ -2858,7 +2847,7 @@ func (s *CoreServer) handleIssueCredential(w http.ResponseWriter, r *http.Reques
 
 	// Chain-of-trust: if the holder is a known dependent with an active guardianship
 	// credential, auto-build a proper ACDC edges block referencing that credential.
-	// The caller may also supply edges explicitly; explicit edges take precedence.
+	// The owner may also supply edges explicitly; explicit edges take precedence.
 	if req.Edges == nil && req.HolderAid != "" {
 		if gr, err2 := s.DataStore.GetGuardianshipByDependentAID(req.HolderAid); err2 == nil && gr != nil && gr.CredentialSAID != "" {
 			req.Edges = map[string]interface{}{

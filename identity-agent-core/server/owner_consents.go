@@ -142,7 +142,7 @@ func (s *CoreServer) RegisterOwnerConsentAct(pattern string, act OwnerConsentAct
 	if act.Wording == nil || act.StateOf == nil {
 		return fmt.Errorf("%s: an act needs its wording and its state, so the owner reads what it does and a changed state stops it", pattern)
 	}
-	if why, closed := everyControllerOwnerOnly()[pattern]; closed {
+	if why, closed := isOwnerOnly(method, path); closed {
 		return fmt.Errorf("%s is for the owner's own keys alone (%s), and is not done on a consent to a request somebody else prepared", pattern, why)
 	}
 	if act.Name != "" && !ownerConsentNameCanBeRead(act.Name) {

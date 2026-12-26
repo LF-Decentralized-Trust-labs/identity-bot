@@ -1,6 +1,7 @@
 package server
 
 import (
+	"strings"
 	"time"
 
 	"identity-agent-core/authprovider"
@@ -78,9 +79,18 @@ var controllerOwnerOnly = map[string]string{
 	"POST /api/owner-consents/{id}/decline": "declining what the owner was asked is the owner's answer",
 	// The list carries what opens each request, so it goes to the owner's own
 	// device; a controller reads the requests it asked for, one by one.
-	"GET /api/owner-consents":     "what waits for the owner is for the owner's own device to read",
-	"GET /api/waiting-requests":   "what waits for this person's answer is for the person at this device",
-	"DELETE /api/owners/ceremony": "abandoning a ceremony decides who the owner is",
+	"GET /api/owner-consents":   "what waits for the owner is for the owner's own device to read",
+	"GET /api/waiting-requests": "what waits for this person's answer is for the person at this device",
+	// What a computer asked for is on this list, so no computer reads it.
+	"GET /api/grants/to-look-through": "which grants there are to look through is for the owner to read",
+	"DELETE /api/owners/ceremony":     "abandoning a ceremony decides who the owner is",
+	// Who the owner is a guardian of is the owner's to say, from making a
+	// guardianship to ending it: its credential, and what is issued to the
+	// dependent on the strength of it, rest on that record.
+	"POST /api/guardianship/":                "making a guardianship says whose guardian the owner is",
+	"PUT /api/guardianship/{id}":             "changing a guardianship says whose guardian the owner is",
+	"DELETE /api/guardianship/{id}":          "ending a guardianship is the owner's decision",
+	"POST /api/guardianship/{id}/emancipate": "ending a guardianship because the dependent is independent is the owner's decision",
 
 	// Who would witness a founding: the founding names them for good, and the
 	// owner's device confirms each before it does.
@@ -329,14 +339,19 @@ var controllerMinimumScore = map[string]int{}
 //
 // The core's rules come first; an add-on's own (Addon.ControllerOwnerOnly)
 // close its routes the same way.
+//
+// The router lists the first route of a group with a slash at its end, as its rule
+// is written, and matches a request to it without one, so a rule holds for both.
 func isOwnerOnly(method, pattern string) (string, bool) {
-	route := method + " " + pattern
-	if why, ok := controllerOwnerOnly[route]; ok {
-		return why, true
-	}
-	for _, a := range registeredAddons() {
-		if why, ok := a.ControllerOwnerOnly[route]; ok {
+	route := method + " " + strings.TrimSuffix(pattern, "/")
+	for _, written := range []string{route, route + "/"} {
+		if why, ok := controllerOwnerOnly[written]; ok {
 			return why, true
+		}
+		for _, a := range registeredAddons() {
+			if why, ok := a.ControllerOwnerOnly[written]; ok {
+				return why, true
+			}
 		}
 	}
 	return "", false
@@ -344,23 +359,25 @@ func isOwnerOnly(method, pattern string) (string, bool) {
 
 // minimumScoreFor is the score route needs from a controller: the core's,
 // raised by any add-on that asks for more. An add-on cannot lower it, and a
-// negative minimum from anyone refuses everybody (permission.Action).
+// negative minimum from anyone refuses everybody (permission.Action). A minimum
+// holds with and without the route's last slash, as isOwnerOnly does.
 func minimumScoreFor(route string) int {
-	min := controllerMinimumScore[route]
-	if min < 0 {
-		return min
-	}
-	needs := permission.Action{MinimumScore: min}.TheScoreItNeeds()
+	route = strings.TrimSuffix(route, "/")
+	asked := []map[string]int{controllerMinimumScore}
 	for _, a := range registeredAddons() {
-		v, ok := a.ControllerMinimumScore[route]
-		if !ok {
-			continue
-		}
-		if v < 0 {
-			return v
-		}
-		if v > needs {
-			min, needs = v, v
+		asked = append(asked, a.ControllerMinimumScore)
+	}
+	min := 0
+	needs := permission.Action{MinimumScore: min}.TheScoreItNeeds()
+	for _, minimums := range asked {
+		for _, written := range []string{route, route + "/"} {
+			v := minimums[written]
+			if v < 0 {
+				return v
+			}
+			if v > needs {
+				min, needs = v, v
+			}
 		}
 	}
 	return min

@@ -124,6 +124,9 @@ func TestAnAddOnCanOnlyMakeAControllerActionHarder(t *testing.T) {
 	if got := minimumScoreFor(route); got != 95 {
 		t.Fatalf("the add-on's raised minimum is %d, want 95", got)
 	}
+	if got := minimumScoreFor(route + "/"); got != 95 {
+		t.Fatalf("with a slash at its end the minimum is %d, want 95", got)
+	}
 	if got := minimumScoreFor("GET /api/profile"); got != 0 {
 		t.Fatalf("an add-on lowered what a core route needs, to %d", got)
 	}
@@ -133,7 +136,7 @@ func TestAnAddOnCanOnlyMakeAControllerActionHarder(t *testing.T) {
 		t.Fatal("a score of 90 was let through a route an add-on set to need 95")
 	}
 
-	onlyAddons(t, Addon{ID: "mistaken", ControllerMinimumScore: map[string]int{route: -1}})
+	onlyAddons(t, Addon{ID: "mistaken", ControllerMinimumScore: map[string]int{route + "/": -1}})
 	if got := minimumScoreFor(route); got >= 0 {
 		t.Fatalf("a negative minimum from an add-on became %d rather than refusing everybody", got)
 	}

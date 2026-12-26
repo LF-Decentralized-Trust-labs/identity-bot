@@ -36,7 +36,7 @@ func TestManyHoldersGrantsAreReadOnceAndMatchOneAtATime(t *testing.T) {
 		for k := 0; k < 3; k++ {
 			rec := store.CredentialRecord{
 				SAID: fmt.Sprintf("Egrant%02d-%d", i, k), SchemaSAID: schemas.AIAgentGrant.Schema.SAID,
-				IssuerAID: owner, HolderAID: h, Status: "issued",
+				IssuerAID: owner, HolderAID: h, Status: "issued", RegistrySAID: "Eregistry",
 				IssuedAt: base.Add(time.Duration(i*10+k) * time.Second).Format(time.RFC3339Nano),
 			}
 			if k == 0 {

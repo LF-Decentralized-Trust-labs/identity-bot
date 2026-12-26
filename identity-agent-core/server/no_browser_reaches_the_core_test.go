@@ -100,7 +100,7 @@ func (w *anAppWorld) enrolAppWithConstraints(t *testing.T, s *CoreServer, caps [
 	keep := func(said, schema string, attrs map[string]any) {
 		raw, _ := json.Marshal(map[string]any{"a": attrs})
 		err := s.DataStore.SaveCredential(store.CredentialRecord{SAID: said, IssuerAID: owner, HolderAID: appAID,
-			SchemaSAID: schema, AcdcJson: base64.StdEncoding.EncodeToString(raw), Status: "issued"})
+			SchemaSAID: schema, AcdcJson: base64.StdEncoding.EncodeToString(raw), Status: "issued", RegistrySAID: "Eregistry"})
 		if err != nil {
 			t.Fatal(err)
 		}
