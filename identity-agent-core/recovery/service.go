@@ -1741,7 +1741,7 @@ func (s *Service) prepareTheDatabase(payload *RestoredPayload, checked *checkedP
 		return fmt.Errorf("unpack the backed-up database: %w", err)
 	}
 	if err := store.PrepareSnapshotForImport(path); err != nil {
-		return err
+		return saidToBeNewer(err)
 	}
 	checked.databasePath = path
 	return nil

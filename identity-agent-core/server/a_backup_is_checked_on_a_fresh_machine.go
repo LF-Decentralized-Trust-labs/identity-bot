@@ -907,14 +907,16 @@ func (s *CoreServer) checkWhatItRestores(run *restoreRun, approval *restoreAppro
 	scratch := ""
 	if dataDirIsOnTheSealedVolume.get()(s.DataDir) {
 		scratch = s.restoreScratch(run.id)
-		need := int64(2*len(payload.Bundle.Sections["sqlite_identity_db"])) + restoreScratchMargin
+		need := recovery.RoomToCheck(payload) + restoreScratchMargin
 		if free, err := restoreFreeBytes.get()(s.DataDir); err != nil || free < need {
 			return refusedAs("no_room", "the sealed volume has %d bytes free, and checking this archive needs %d", free, need)
 		}
 	} else {
 		log.Printf("[restore] this machine's data directory is not on a sealed volume: the check runs in memory, and the archive's database is checked by its header only")
 	}
-	if err := recovery.CheckItWouldRestore(scratch, payload); err != nil {
+	if err := recovery.CheckItWouldRestore(scratch, payload); errors.Is(err, backup.ErrNewerThanThisSoftware) {
+		return archiveRefusal(err)
+	} else if err != nil {
 		return refusedAs("archive_damaged", "%v", err)
 	}
 	return nil

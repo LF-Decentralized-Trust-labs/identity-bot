@@ -335,9 +335,8 @@ func PrepareSnapshotForImport(path string) error {
 	}
 	if newest := newestKnownMigration(); theirs > newest {
 		return fmt.Errorf(
-			"this backup was made by a newer version of the software "+
-				"(it expects database version %d, this build understands %d) — "+
-				"update the software and run the recovery again", theirs, newest)
+			"%w (it expects database version %d, this build understands %d) — "+
+				"update the software and run the recovery again", ErrNewerBackup, theirs, newest)
 	}
 	// Migrations can land out of order (see everyUnrecordedMigrationRunsFrom),
 	// so a backup no newer than this build by its highest number can still have
@@ -346,9 +345,8 @@ func PrepareSnapshotForImport(path string) error {
 		return fmt.Errorf("read the backup's schema history: %w", err)
 	} else if unknown != 0 {
 		return fmt.Errorf(
-			"this backup was made by a newer version of the software "+
-				"(it ran database migration %d, which this build does not have) — "+
-				"update the software and run the recovery again", unknown)
+			"%w (it ran database migration %d, which this build does not have) — "+
+				"update the software and run the recovery again", ErrNewerBackup, unknown)
 	}
 
 	// Bring it forward. This is where a renamed column is renamed and a new

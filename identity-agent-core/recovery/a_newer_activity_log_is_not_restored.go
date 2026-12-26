@@ -10,6 +10,7 @@ import (
 	"identity-agent-core/activitylog"
 	"identity-agent-core/backup"
 	"identity-agent-core/sqlitedb"
+	"identity-agent-core/store"
 )
 
 // refuseANewerActivityLog refuses an archive whose activity log a newer version
@@ -40,9 +41,39 @@ func refuseANewerActivityLog(workDir string, files []fileSection) error {
 			return fmt.Errorf("unpack the backed-up activity log: %w", err)
 		}
 		if err := activitylog.RefuseANewerLog(path); errors.Is(err, sqlitedb.ErrNewerData) {
-			return fmt.Errorf("this backup was made by a newer version of the software (its activity log " +
-				"has a change this build does not know) — update the software and run the recovery again")
+			return fmt.Errorf("%w (its activity log has a change this build does not know) — "+
+				"update the software and run the recovery again", backup.ErrNewerThanThisSoftware)
 		}
 	}
 	return nil
+}
+
+// saidToBeNewer gives a backup whose identity database is refused as newer
+// (store.ErrNewerBackup) the refusal a newer backup has everywhere else, so
+// its code reaches the person's screen and says to update.
+func saidToBeNewer(err error) error {
+	if errors.Is(err, store.ErrNewerBackup) {
+		return newerBackup{err}
+	}
+	return err
+}
+
+// newerBackup keeps the store's sentence, which already says it whole.
+type newerBackup struct{ error }
+
+func (newerBackup) Is(target error) bool { return target == backup.ErrNewerThanThisSoftware }
+func (e newerBackup) Unwrap() error      { return e.error }
+
+// RoomToCheck is how many bytes CheckItWouldRestore writes in its scratch
+// place at most. The activity log's copy is gone before the database is
+// unpacked, and the database is counted twice, for its migration.
+func RoomToCheck(payload *RestoredPayload) int64 {
+	need := int64(2 * len(payload.Bundle.Sections["sqlite_identity_db"]))
+	for name, raw := range payload.Bundle.Sections {
+		rel, isFile := strings.CutPrefix(name, backup.FileSectionPrefix)
+		if isFile && (strings.EqualFold(rel, activitylog.FileName) || strings.EqualFold(rel, activitylog.LegacyFileName)) {
+			need = max(need, int64(len(raw)))
+		}
+	}
+	return need
 }

@@ -309,6 +309,8 @@ func restoreRefusalOf(err error) *restoreRefusal {
 	switch {
 	case errors.As(err, &rr):
 		return rr
+	case errors.Is(err, backup.ErrNewerThanThisSoftware):
+		return archiveRefusal(err)
 	case secureenclave.IsRootSeedRefusal(err):
 		// This machine cannot hold the archive's root seed: the same refusal,
 		// by the same code, the root-seed route answers.

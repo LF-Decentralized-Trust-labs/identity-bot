@@ -1,10 +1,15 @@
 package store
 
 import (
+	"errors"
 	"path/filepath"
 
 	"identity-agent-core/sqlitedb"
 )
+
+// ErrNewerBackup is that a newer version of this software made the backup whose
+// identity database was given (PrepareSnapshotForImport).
+var ErrNewerBackup = errors.New("this backup was made by a newer version of the software")
 
 // RefuseNewerData refuses a data directory whose identity.db a newer version
 // of this software has changed (sqlitedb.ErrNewerData), or that does not say

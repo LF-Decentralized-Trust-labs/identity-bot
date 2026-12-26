@@ -71,11 +71,61 @@ func TestABackupWithANewerActivityLogIsRefused(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), "newer version") || !strings.Contains(err.Error(), "update the software") {
 					t.Errorf("%s did not refuse it with what to do: %v", what, err)
 				}
+				if code := backup.RefusalCode(err); code != backup.CodeNewerThanThisSoftware {
+					t.Errorf("%s gives a screen the code %q, so it cannot say to update", what, code)
+				}
 			}
 			left, _ := filepath.Glob(filepath.Join(dir, backup.RestoringPrefix+"*"))
 			if _, err := os.Stat(filepath.Join(dir, activitylog.FileName)); err == nil || len(left) != 0 {
 				t.Errorf("the check left something in the data directory: %v", left)
 			}
 		})
+	}
+}
+
+// So is a backup whose identity database is newer: a screen is given the code
+// a newer backup has everywhere, by the restore and by the check before one.
+func TestABackupWithANewerIdentityDatabaseSaysToUpdate(t *testing.T) {
+	from := t.TempDir()
+	st, err := store.NewSQLiteStore(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB().Exec(`INSERT INTO identity_schema_migrations (version, description) VALUES (100000, 'newer')`); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	raw, err := os.ReadFile(filepath.Join(from, "identity.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := func() *RestoredPayload {
+		return &RestoredPayload{Bundle: &backup.PayloadBundle{Sections: map[string][]byte{
+			"sqlite_identity_db": append([]byte(nil), raw...)}}}
+	}
+	dir := t.TempDir()
+	here, err := store.NewSQLiteStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer here.Close()
+	_, restore := (&Service{DataDir: dir, Store: here}).checkBeforeWriting(payload())
+	check := CheckItWouldRestore(filepath.Join(t.TempDir(), "scratch"), payload())
+	for what, err := range map[string]error{"the restore": restore, "the check": check} {
+		if code := backup.RefusalCode(err); code != backup.CodeNewerThanThisSoftware || !strings.Contains(err.Error(), "update the software") {
+			t.Errorf("%s gives a screen the code %q: %v", what, code, err)
+		}
+	}
+}
+
+// The room a check asks for covers the activity log it unpacks, under either
+// name: a log larger than the database would otherwise fill a sealed volume.
+func TestTheRoomForACheckCoversTheActivityLog(t *testing.T) {
+	for _, name := range []string{"file:activity.db", "file:sandbox.db"} {
+		p := &RestoredPayload{Bundle: &backup.PayloadBundle{Sections: map[string][]byte{
+			"sqlite_identity_db": make([]byte, 10), name: make([]byte, 1000)}}}
+		if got := RoomToCheck(p); got < 1000 {
+			t.Errorf("%s of 1000 bytes: room for %d", name, got)
+		}
 	}
 }

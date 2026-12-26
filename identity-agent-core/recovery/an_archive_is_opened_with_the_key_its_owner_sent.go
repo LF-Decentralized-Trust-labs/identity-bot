@@ -101,5 +101,5 @@ func CheckItWouldRestore(scratch string, payload *RestoredPayload) error {
 	if err := unpackTheDatabase(path, raw); err != nil {
 		return fmt.Errorf("unpack the backed-up database: %w", err)
 	}
-	return store.PrepareSnapshotForImport(path)
+	return saidToBeNewer(store.PrepareSnapshotForImport(path))
 }
