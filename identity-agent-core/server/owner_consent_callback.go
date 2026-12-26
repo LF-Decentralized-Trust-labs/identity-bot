@@ -72,9 +72,10 @@ func (s *CoreServer) handleOwnerConsentCallback(w http.ResponseWriter, r *http.R
 	// Under the one lock every consented request runs under, for the whole
 	// of running it: what the request changes checked again, so an Ask over
 	// a state another consent has just changed runs nothing; then checked
-	// again that it still waits under the key state it was made under, and
-	// written as executing with the consent before anything runs, so a
-	// restart part-way through closes it as unknown and never runs it again.
+	// again that it still waits under the key state it was made under, and that
+	// the machine that asked is still let in; and written as executing with
+	// the consent before anything runs, so a restart part-way through closes
+	// it as unknown and never runs it again.
 	running := &s.ownerConsents().running
 	running.Lock()
 	defer running.Unlock()
@@ -91,8 +92,22 @@ func (s *CoreServer) handleOwnerConsentCallback(w http.ResponseWriter, r *http.R
 			refusal = consentRefused(http.StatusNotFound, "this request is no longer kept")
 			return nil
 		}
-		if st, outcome := s.effectiveOutcome(held, time.Now().UTC()); st != ownerConsentPending {
+		if st, outcome, ended := s.effectiveOutcome(held, time.Now().UTC()); st != ownerConsentPending {
+			if outcome == outcomeWithdrawn && ended != "" {
+				refusal = endedWithTheAsker(ended)
+				return nil
+			}
 			refusal = consentRefused(http.StatusConflict, "this request has already been answered or has ended (%s)", orState(outcome, st))
+			return nil
+		}
+		// Asked last: a machine removed after this is one whose request was
+		// already running. effectiveOutcome lets what it could not read pass, so
+		// both are asked again for an answer that was read.
+		if refusal = s.theKeyStateIsAsAsked(held); refusal == nil {
+			refusal = s.theAskerIsStillLetIn(held)
+		}
+		if refusal != nil {
+			held.Reason = "an answer was refused: " + clipReason(refusal.reason)
 			return nil
 		}
 		held.State, held.Consent = ownerConsentExecuting, &proof
@@ -159,13 +174,13 @@ func (s *CoreServer) checkOwnerConsentAnswer(token string, in ownerConsentAnswer
 	now := time.Now().UTC()
 
 	// 1. A waiting, unexpired Ask, and this Ask's nonce.
-	var state, outcome string
+	var state, outcome, ended string
 	if err := s.withOwnerConsents(func(q *ownerConsentQueue) error {
 		for _, held := range q.records {
 			if token != "" && held.Token == token {
 				c := *held
 				rec = &c
-				state, outcome = s.effectiveOutcome(held, now)
+				state, outcome, ended = s.effectiveOutcome(held, now)
 			}
 		}
 		return nil
@@ -179,12 +194,17 @@ func (s *CoreServer) checkOwnerConsentAnswer(token string, in ownerConsentAnswer
 	case outcome == outcomeExpired:
 		return no(consentRefused(http.StatusGone, "this request is no longer open"))
 	case outcome == outcomeVoid:
-		return no(consentRefused(http.StatusGone, "this organisation's keys or owners changed after the owner was asked, so this approval cannot be used; ask again"))
+		return no(madeUnderOtherKeys())
+	case outcome == outcomeWithdrawn && ended != "":
+		return no(endedWithTheAsker(ended))
 	case state != ownerConsentPending:
 		return no(consentRefused(http.StatusConflict, "this request has already been answered or has ended (%s)", orState(outcome, state)))
 	}
 	if subtle.ConstantTimeCompare([]byte(in.Nonce), []byte(rec.Nonce)) != 1 {
 		return no(consentRefused(http.StatusUnauthorized, "this answer is not to this request"))
+	}
+	if refusal := s.theKeyStateIsAsAsked(rec); refusal != nil {
+		return no(refusal)
 	}
 
 	// 2. The owner the Ask names, whom the key log names as an owner now, by
@@ -231,23 +251,55 @@ func (s *CoreServer) checkOwnerConsentAnswer(token string, in ownerConsentAnswer
 	// 5. The key state the Ask was made under is still this Identity
 	// Agent's newest. Read again here, after the signature: a later one
 	// voids the Ask (a status read says so from now on).
-	if ks, err := s.ownKeyState(); err != nil || ks != rec.KeyState {
-		return no(consentRefused(http.StatusGone, "this organisation's keys or owners changed after the owner was asked, so this approval cannot be used; ask again"))
+	if refusal := s.theKeyStateIsAsAsked(rec); refusal != nil {
+		return no(refusal)
 	}
 
-	// 6. The request is still the act the owner was shown, and what it
+	// 6. The machine that asked is still let in, as the door would let it in:
+	// the key log kept here level with the identity's witnesses, which may
+	// hold its removal, and its grant standing. Checked before the signature
+	// is spent, and its grant again under the run lock.
+	if rec.AskedBy.Kind != "owner" {
+		if err := s.theLogKeptHereIsLevel(); err != nil {
+			return no(theAskerCouldNotBeRead())
+		}
+	}
+	if refusal := s.theAskerIsStillLetIn(rec); refusal != nil {
+		return no(refusal)
+	}
+
+	// 7. The request is still the act the owner was shown, and what it
 	// changes is as it was when they were asked. Checked here so a stale
 	// answer spends nothing, and again under the run lock.
 	if refusal := s.theRequestIsAsAsked(rec); refusal != nil {
 		return no(refusal)
 	}
 
-	// 7. Never used before.
+	// 8. Never used before.
 	if rememberSignature(in.Signature, now) {
 		return no(consentRefused(http.StatusConflict, "this approval was already used"))
 	}
 	return rec, ownerConsentProof{Owner: in.Owner, Signed: message, Signature: in.Signature,
 		SignaturePQ: in.SignaturePQ, AskDigest: rec.ID}, nil
+}
+
+// theKeyStateIsAsAsked refuses an answer to rec unless the key state it was made
+// under is still this Identity Agent's newest. Where that cannot be read,
+// nothing runs and the Ask still waits.
+func (s *CoreServer) theKeyStateIsAsAsked(rec *ownerConsentRecord) *consentRefusal {
+	ks, err := readOwnKeyState(s)
+	if err != nil {
+		return consentRefused(http.StatusServiceUnavailable,
+			"whether this organisation's keys or owners changed after the owner was asked could not be read, so nothing was done; the request still waits, and cannot be approved until that can be read")
+	}
+	if ks != rec.KeyState {
+		return madeUnderOtherKeys()
+	}
+	return nil
+}
+
+func madeUnderOtherKeys() *consentRefusal {
+	return consentRefused(http.StatusGone, "this organisation's keys or owners changed after the owner was asked, so this approval cannot be used; ask again")
 }
 
 // theRequestIsAsAsked says why rec's frozen request is no longer what the

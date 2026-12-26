@@ -117,7 +117,7 @@ func TestARequestIsListedOnTheOwnersDeviceAndApprovedFromThere(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := w.org.withOwnerConsents(func(q *ownerConsentQueue) error {
-		q.records["E1"] = &ownerConsentRecord{ID: "E1", Token: tokenInPointer(pointer), Ask: raw, KeyState: keyState,
+		q.records["E1"] = &ownerConsentRecord{ID: "E1", Token: tokenInPointer(pointer), Ask: raw, KeyState: keyState, AskedBy: ownerConsentAskedBy{Kind: "owner"},
 			State: ownerConsentPending, Created: time.Now(), Expires: time.Now().Add(time.Hour)}
 		return nil
 	}); err != nil {

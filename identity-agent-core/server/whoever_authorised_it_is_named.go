@@ -655,6 +655,7 @@ func (s *CoreServer) bindSigner(aid, signer string) (ControllerGrant, error) {
 		if err != nil {
 			return g, fmt.Errorf("the machine's grant could not be re-issued to name its signer: %w", err)
 		}
+		defer s.issuesTheGrantAgain(aid)()
 		if err := s.withdrawControllerGrant(g.CredentialSAID); err != nil {
 			s.withdrawOrSay(said)
 			return g, fmt.Errorf("the machine's grant could not be withdrawn to name its signer: %w", err)
@@ -702,7 +703,10 @@ func (s *CoreServer) withdrawOrSay(said string) {
 // acted on or re-issued from.
 func (s *CoreServer) rowIsItsGrant(g ControllerGrant) error {
 	rec, err := s.DataStore.GetCredential(g.CredentialSAID)
-	if err != nil || rec == nil {
+	if err != nil {
+		return aGrantNotRead{fmt.Errorf("this machine's grant could not be read: %w", err), err}
+	}
+	if rec == nil {
 		return fmt.Errorf("this machine's grant is not on record")
 	}
 	raw, err := base64.StdEncoding.DecodeString(rec.AcdcJson)

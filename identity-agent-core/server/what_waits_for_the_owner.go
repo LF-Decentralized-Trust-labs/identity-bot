@@ -38,10 +38,11 @@ func (s *CoreServer) handleWhatWaitsForTheOwner(w http.ResponseWriter, r *http.R
 		return
 	}
 	now := time.Now().UTC()
+	rests := s.asksRestOn(keyState)
 	var open []ownerConsentRecord
 	err = s.withOwnerConsents(func(q *ownerConsentQueue) error {
 		for _, rec := range q.records {
-			if state, _ := outcomeUnder(rec, now, keyState); state == ownerConsentPending {
+			if state, _ := outcomeUnder(rec, now, rests); state == ownerConsentPending {
 				open = append(open, ownerConsentRecord{Token: rec.Token, Created: rec.Created})
 			}
 		}
