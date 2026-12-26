@@ -910,6 +910,12 @@ type Store interface {
 	// removed and no other change is lost. An error of change's is returned and
 	// nothing is saved. change must not use the store.
 	ChangeContact(aid string, change func(*ContactRecord) error) error
+	// KeepRequestToConnect keeps request as a contact that waits for the owner's
+	// answer, and reports false, changing nothing, where the contact is held
+	// already. At most most requests wait: the one that has waited longest is
+	// deleted to make room. A contact the owner has answered or added, and one
+	// that has an identifier of ours, is never deleted.
+	KeepRequestToConnect(request ContactRecord, most int) (bool, error)
 	GetContacts() ([]ContactRecord, error)
 	GetContact(aid string) (*ContactRecord, error)
 	DeleteContact(aid string) error

@@ -13,6 +13,7 @@ type contactsInTest interface {
 	GetContact(string) (*ContactRecord, error)
 	GetContacts() ([]ContactRecord, error)
 	DeleteContact(string) error
+	KeepRequestToConnect(ContactRecord, int) (bool, error)
 }
 
 func bothContactStores(t *testing.T) map[string]contactsInTest {
