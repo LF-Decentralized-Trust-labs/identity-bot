@@ -40,6 +40,19 @@ func UseGate(f func(dataDir string) (GateSealer, bool)) (restore func()) {
 	return func() { gateOf = prev }
 }
 
+// gateKeyIsChanging answers, for a data directory, whether a change of its gate
+// key was begun and has not finished: what does not open under the key in memory
+// may be under the one that comes, and is no damage.
+var gateKeyIsChanging = func(dataDir string) bool { return false }
+
+// UseGateKeyIsChanging installs gateKeyIsChanging, and returns the function that
+// puts the previous one back.
+func UseGateKeyIsChanging(f func(dataDir string) bool) (restore func()) {
+	prev := gateKeyIsChanging
+	gateKeyIsChanging = f
+	return func() { gateKeyIsChanging = prev }
+}
+
 // ErrGateRequired is the refusal to store a seed, or a secret that reproduces
 // one, in a profile this build requires a gate for and which has none: making
 // the gate failed, and storing under no gate now would leave the identity

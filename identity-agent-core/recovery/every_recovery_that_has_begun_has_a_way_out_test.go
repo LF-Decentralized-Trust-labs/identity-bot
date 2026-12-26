@@ -1072,18 +1072,36 @@ func TestARootSeedThatStaysIsSaid(t *testing.T) {
 	}
 }
 
-// A root seed that cannot be read is not guessed at, and what helps is said.
+// A root seed that cannot be read now is not guessed at: nothing is put back, and
+// the person asks again. One that is damaged is no root seed any more, so the
+// recovery is abandoned like any other.
 func TestARootSeedThatCannotBeReadSaysWhatHelps(t *testing.T) {
 	d := aDeviceToRecoverOnto(t)
 	id := d.stopsAt(t, beforeItsRotation)
-	if err := os.WriteFile(filepath.Join(d.dir, "secureenclave", "root_seed.key"), []byte("x"), 0o600); err != nil {
+	at := filepath.Join(d.dir, "secureenclave", "root_seed.key")
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		if err := os.Chmod(at, 0); err != nil {
+			t.Fatal(err)
+		}
+		d.starts(t)
+		for _, way := range []string{"abandon", "cancel"} {
+			if err := theWaysOut[way](d, id); err == nil || !strings.HasSuffix(err.Error(), "Ask again") || strings.Contains(err.Error(), "reset") {
+				t.Errorf("%s: %v", way, err)
+			}
+		}
+		if err := os.Chmod(at, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(at, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	d.starts(t)
-	for _, way := range []string{"abandon", "cancel"} {
-		if err := theWaysOut[way](d, id); err == nil || !strings.Contains(err.Error(), "reset this device's Identity Agent data") {
-			t.Errorf("%s: %v", way, err)
-		}
+	if err := d.svc.Abandon(id); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := d.store.GetIdentity(); err != nil || held != nil || secureenclave.ARootSeedIsStored(d.dir) {
+		t.Errorf("not as it was before the recovery: %+v, %v", held, err)
 	}
 }
 

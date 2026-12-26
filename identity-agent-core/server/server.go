@@ -235,8 +235,13 @@ type CoreServer struct {
 	foundingRedeemers foundingRedeemerBook
 	assetHandler      *asset.Handler
 	ownerRosterSource func() []asset.Employee // the roster in use when an overlay owns it; see SetOwnerRoster
-	assetStoreErr     error                   // why assetHandler is nil, when a store file could not be read
-	inboundDIDComm    InboundDIDCommHandler   // overlay hook for inbound DIDComm messages; nil = deliver-only
+	// assetsListedBefore are the assets listed as a restore, or its put-back,
+	// began to replace files (holdTheLists).
+	assetsListedBefore atomic.Pointer[map[string]bool]
+	// whyNotPutBack is why the last try to finish a put-back failed.
+	whyNotPutBack  atomic.Pointer[string]
+	assetStoreErr  error                 // why assetHandler is nil, when a store file could not be read
+	inboundDIDComm InboundDIDCommHandler // overlay hook for inbound DIDComm messages; nil = deliver-only
 
 	// Who keeps AI agents' conversations, and what a contact says its AI agents
 	// are called (ADR-085). Nil: nothing of either is taken.
@@ -851,24 +856,27 @@ func New(cfg Config) (*CoreServer, error) {
 func (s *CoreServer) Start() error {
 	s.lifecycle.Lock()
 	defer s.lifecycle.Unlock()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if s.running {
+	if s.IsRunning() {
 		return fmt.Errorf("server already running")
 	}
-
-	if buildmode.IsDev() {
-		log.Printf("[identity-agent-core] *** DEVELOPMENT BUILD *** — not a production build; it trusts development signing keys only and must never be used in production")
-	}
-
 	s.removeStaleTemporaries()
 	// What a copy or a restore was working on when the process stopped part
 	// way: unencrypted copies of its databases. Nothing of this start has
 	// begun a copy or a restore yet, so every one there is abandoned, however
-	// recent (backup.SweepUpEveryAbandoned).
+	// recent (backup.SweepUpEveryAbandoned). Before the put-back below, which
+	// may need the room.
 	if s.DataDir != "" {
 		backup.SweepUpEveryAbandoned(s.DataDir)
+	}
+	// Whatever a stop left of a restore that does not go on is put back next,
+	// without the lock below, which a put-back takes, and before anything here
+	// reads what a restore writes.
+	carryOnARestore := s.endRestoreExchangesLeftByARestart()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if buildmode.IsDev() {
+		log.Printf("[identity-agent-core] *** DEVELOPMENT BUILD *** — not a production build; it trusts development signing keys only and must never be used in production")
 	}
 
 	// A picture kept from before a picture was a small thumbnail is not kept
@@ -1036,7 +1044,7 @@ func (s *CoreServer) Start() error {
 	// a commit that stopped partway is finished, and a prepared founding is
 	// ended at its expiry from here on.
 	s.resumeFoundingExchange()
-	s.endRestoreExchangesLeftByARestart()
+	carryOnARestore()
 
 	if s.UpdateService != nil {
 		healthURL := fmt.Sprintf("http://127.0.0.1:%d/api/health", s.Port)
@@ -2486,6 +2494,10 @@ func (s *CoreServer) handleRotation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		// Let in just before a put-back began, it was not signed.
+		if unfinished := s.thePutBackUnfinished(); unfinished != nil && refuseWhileARecoveryIsPutBack(w, unfinished) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "Rotation failed", err.Error())
 		return
 	}
@@ -5658,10 +5670,25 @@ func (s *CoreServer) handleReset(w http.ResponseWriter, r *http.Request) {
 	// refused (handleSetRootSeed), and a different phrase is refused until the
 	// one held is deliberately replaced or forgotten
 	// (secureenclave.ErrADifferentPhraseIsHeld).
+	if s.aPutBackIsUnfinished() {
+		if err := s.resetsWithAPutBackLeft(); err != nil {
+			var again *recovery.ErrAskTheResetAgain
+			var cannot *recovery.ErrCannotAbandon
+			switch {
+			case errors.As(err, &again), errors.As(err, &cannot):
+				jsonreply.Write(w, http.StatusConflict, ErrorResponse{
+					Error: "Not reset", Details: err.Error(), Code: recovery.CodeAnotherRecoveryIsUnderWay})
+			case !refuseWhileARecoveryIsPutBack(w, err):
+				writeError(w, http.StatusInternalServerError, "Failed to reset", err.Error())
+			}
+			return
+		}
+	}
 	if err := s.DataStore.ResetAll(); err != nil {
 		writeError(w, http.StatusInternalServerError, "Failed to reset", err.Error())
 		return
 	}
+	s.startWhatWasHeld()
 
 	log.Println("[identity-agent-core] All data reset — identity, contacts, settings, KEL cleared")
 

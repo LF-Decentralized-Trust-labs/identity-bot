@@ -21,6 +21,8 @@ import (
 // under the server's own lock: nothing here takes s.mu. The Asks are held first,
 // since what reads them reads the other lists too.
 func (s *CoreServer) holdTheLists() (loadAgain func()) {
+	listed := s.theAssetsListed()
+	s.assetsListedBefore.Store(&listed)
 	q := s.ownerConsents()
 	q.mu.Lock()
 	held := []func() error{func() error {
@@ -28,6 +30,9 @@ func (s *CoreServer) holdTheLists() (loadAgain func()) {
 		q.mu.Unlock()
 		return nil
 	}}
+	if s.ActivityLog != nil {
+		held = append(held, s.ActivityLog.HoldForARestore())
+	}
 	if s.Vault != nil {
 		held = append(held, s.Vault.HoldForARestore())
 	}

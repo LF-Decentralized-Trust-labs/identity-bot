@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -156,6 +157,14 @@ func TestAPutBackOfTheDatabaseThatFailsIsFinishedAtStart(t *testing.T) {
 	})
 	if st := w.proofAnswers(t); st != http.StatusServiceUnavailable {
 		t.Fatalf("a machine part-way through a put-back answered %d to a proof", st)
+	}
+	// It is tried again here with nobody asking, so whoever asked waits.
+	for _, path := range []string{"/api/identity", "/api/contacts"} {
+		rec := httptest.NewRecorder()
+		w.fresh.buildRouter().ServeHTTP(rec, local(http.MethodGet, path, ""))
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("a machine part-way through a put-back answered %s with %d %s", path, rec.Code, rec.Body)
+		}
 	}
 	if err := os.Chmod(kept(id), 0o600); err != nil {
 		t.Fatal(err)

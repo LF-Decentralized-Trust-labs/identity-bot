@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"identity-agent-core/secureenclave"
@@ -39,8 +38,9 @@ func withOneByteOfTheSealedSeedChanged(t *testing.T, file []byte) []byte {
 
 // A device had a root seed of its own, and stops while a recovery is put back, once
 // that seed is back. The one in use is then damaged. The copy kept with the recovery
-// is the only sound one here, so a cancel does not remove it, whatever the damaged file is
-// read as: a start seals any bytes long enough as a seed from before the envelope.
+// is the only sound one here, so the start puts it back once more, and a cancel does not
+// lose it, whatever the damaged file is read as: a use of it seals any bytes long
+// enough as a seed from before the envelope.
 func TestACancelKeepsTheOnlySoundCopyOfASeed(t *testing.T) {
 	updatesAreKept(t)
 	rl := aPhonesWorld(t)
@@ -102,16 +102,15 @@ func TestACancelKeepsTheOnlySoundCopyOfASeed(t *testing.T) {
 	for _, c := range []struct {
 		name        string
 		copy, inUse []byte
-		itsOwn      bool
 	}{
-		{"a few bytes of text", sound, []byte("damaged"), false},
-		{"empty", sound, nil, false},
-		{"cut short", sound, sound[:len(sound)/2], false},
-		{"zeros", sound, make([]byte, len(sound)), false},
-		{"one byte changed", sound, oneByte, false},
-		{"other bytes", sound, other, false},
-		{"not damaged", sound, sound, true},
-		{"not damaged and from before the envelope", its, its, true},
+		{"a few bytes of text", sound, []byte("damaged")},
+		{"empty", sound, nil},
+		{"cut short", sound, sound[:len(sound)/2]},
+		{"zeros", sound, make([]byte, len(sound))},
+		{"one byte changed", sound, oneByte},
+		{"other bytes", sound, other},
+		{"not damaged", sound, sound},
+		{"not damaged and from before the envelope", its, its},
 	} {
 		for at, from := range map[string]string{"the seed is back": justBack, "all is back": written} {
 			for _, databaseGone := range []bool{false, true} {
@@ -130,33 +129,26 @@ func TestACancelKeepsTheOnlySoundCopyOfASeed(t *testing.T) {
 						must(os.Remove(filepath.Join(keptBy(t, dir), "identity.db")))
 					}
 					s := r.startedOn(t, dir)
-					if now, err := secureenclave.LoadRootSeed(dir); (err == nil && bytes.Equal(now, its)) != c.itsOwn {
-						t.Fatalf("the seed in use is its own %t: %v", !c.itsOwn, err)
-					}
-					if c.itsOwn {
-						if left := len(s.recoveryService().InProgress()); (left == 0) == databaseGone {
-							t.Fatalf("recoveries left after the start: %d", left)
+					holdsWhatWasIts := func(when string) {
+						t.Helper()
+						if now, err := secureenclave.LoadRootSeed(dir); err != nil || !bytes.Equal(now, its) {
+							t.Fatalf("%s the seed in use is not its own: %v", when, err)
 						}
+					}
+					holdsWhatWasIts("after the start")
+					if left := len(s.recoveryService().InProgress()); (left == 0) == databaseGone {
+						t.Fatalf("recoveries left after the start: %d", left)
+					}
+					if !databaseGone {
 						return
 					}
-					kept := func(when string) {
-						t.Helper()
-						if now, err := os.ReadFile(aside(dir)); err != nil || !bytes.Equal(now, c.copy) {
-							t.Fatalf("%s the copy is not as it was: %v", when, err)
-						}
-					}
-					kept("after the start")
-					if w := asksFor(s, "/api/recovery/sessions/"+r.id+"/cancel", ""); w.Code != http.StatusBadRequest ||
-						!strings.Contains(w.Body.String(), "the root seed") {
+					if w := asksFor(s, "/api/recovery/sessions/"+r.id+"/cancel", ""); w.Code != http.StatusBadRequest {
 						t.Fatalf("the cancel was answered %d %s", w.Code, w.Body)
 					}
-					kept("after the cancel")
-					if w := abandons(t, s, r.id, local); w.Code == http.StatusOK || strings.Contains(w.Body.String(), "Cancel it") {
-						t.Fatalf("the abandon was answered %d %s", w.Code, w.Body)
-					}
+					holdsWhatWasIts("after the cancel")
 					s.Stop()
 					r.startedOn(t, dir)
-					kept("after the second start")
+					holdsWhatWasIts("after the second start")
 				})
 			}
 		}

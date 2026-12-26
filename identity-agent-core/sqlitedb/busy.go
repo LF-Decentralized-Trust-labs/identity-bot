@@ -22,3 +22,17 @@ func IsBusy(err error) bool {
 	}
 	return false
 }
+
+// IsDamage reports whether err is SQLite's answer that what it read is no
+// database, or is one that is damaged: the same bytes are answered so always.
+func IsDamage(err error) bool {
+	var e *sqlite.Error
+	if !errors.As(err, &e) {
+		return false
+	}
+	switch e.Code() & 0xff {
+	case sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB:
+		return true
+	}
+	return false
+}

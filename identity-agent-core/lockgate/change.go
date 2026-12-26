@@ -150,6 +150,13 @@ func (p *Profile) FinishPendingChange() error {
 	return p.finishPendingChangeLocked()
 }
 
+// aChangeIsUnfinished is whether a change of the secret of the profile at dataDir
+// is written down and has not finished, or that cannot be told.
+func aChangeIsUnfinished(dataDir string) bool {
+	_, err := os.Lstat((&Profile{dir: dataDir}).path(changeJournalFile))
+	return !os.IsNotExist(err)
+}
+
 func (p *Profile) finishPendingChangeLocked() error {
 	b, err := os.ReadFile(p.path(changeJournalFile))
 	if os.IsNotExist(err) {

@@ -404,7 +404,7 @@ func TestARestartEndsAnInterruptedExchange(t *testing.T) {
 	w.told(t, store.ExchangeKindBackupCheck)
 	_, id := w.begun(t)
 	restoreRunsOf.Delete(w.fresh)
-	w.fresh.endRestoreExchangesLeftByARestart()
+	w.fresh.endRestoreExchangesLeftByARestart()()
 	if state, _ := w.status(t, id); state != restoreStateExpired {
 		t.Fatalf("after a restart the exchange is %s", state)
 	}

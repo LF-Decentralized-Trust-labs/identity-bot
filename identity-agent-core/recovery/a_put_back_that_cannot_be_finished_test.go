@@ -1,6 +1,7 @@
 package recovery
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -31,7 +32,7 @@ func TestAPutBackThatCannotBeFinishedIsEnded(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, make([]byte, 64), 0o600); err != nil {
+		if err := os.WriteFile(path, bytes.Repeat([]byte{7}, 64), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
