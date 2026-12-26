@@ -569,12 +569,12 @@ func (s *CoreServer) startWhatNeedsTheIdentityIfOpen() {
 }
 
 func (s *CoreServer) startWhatNeedsTheIdentity() {
-	if s.aRestoreIsGoingLive() {
-		// Held until the restore goes live, which starts it. Asked again
-		// after the mark is set: a restore that went live in between has
-		// already looked for the mark, so this start goes on itself.
+	if s.itIsNotTheIdentityYet() {
+		// Held until the restore goes live, or is put back, which starts it.
+		// Asked again after the mark is set: a restore that went live in
+		// between has already looked for the mark, so this start goes on itself.
 		workHeldForARestore.Store(s, true)
-		if s.aRestoreIsGoingLive() {
+		if s.itIsNotTheIdentityYet() {
 			return
 		}
 		if _, held := workHeldForARestore.LoadAndDelete(s); !held {
@@ -670,6 +670,12 @@ type lockStateReply struct {
 	// Statement is what the lock does and does not protect, in words a screen
 	// can show unchanged.
 	Statement string `json:"statement"`
+	// PutBack is, once logged in, that an earlier recovery is not put back yet
+	// and why, in the same kind of words. Until it is, nothing is signed.
+	PutBack string `json:"put_back,omitempty"`
+	// PutBackNeedsReset is that no further try can finish it, so that only a
+	// reset of the device ends it. A screen offers the reset only then.
+	PutBackNeedsReset bool `json:"put_back_needs_reset,omitempty"`
 }
 
 func lockStatement(class lockgate.LockClass, hardware bool) string {
@@ -708,9 +714,13 @@ func (s *CoreServer) lockState() lockStateReply {
 			Profile: p.ID(), MinimumScore: permission.DefaultMinimumScore,
 			Statement: "This identity is not served here and cannot be opened: the lock record in its data directory is another profile's."}
 	}
-	return lockStateReply{State: string(s.lock.sess.State()), LockClass: string(class),
+	reply := lockStateReply{State: string(s.lock.sess.State()), LockClass: string(class),
 		HardwareLayer: p.HardwareHeld(), SecretSet: p.HasSecret(), Profile: p.ID(),
 		MinimumScore: permission.DefaultMinimumScore, Statement: lockStatement(class, p.HardwareHeld())}
+	if s.lock.sess.State() == lockgate.StateOpen {
+		reply.PutBack, reply.PutBackNeedsReset = s.thePutBackLeft()
+	}
+	return reply
 }
 
 func (s *CoreServer) mountLockRoutes(r interface {
@@ -773,6 +783,15 @@ func (s *CoreServer) handleLockUnlock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := s.lock.sess.Unlock(b.ProviderResult, b.Secret)
+	if err == nil {
+		// A put-back a logged-out start could not finish is finished before
+		// anything runs as the identity, now that the seed can be read. One that
+		// fails keeps nobody out: the answer says so. The change is held
+		// throughout, so another log-in waits and finds it done, and a log-out
+		// does not take the key away part-way.
+		s.finishPuttingBack()
+		s.startWhatNeedsTheIdentity()
+	}
 	release()
 	if err != nil {
 		status, msg := lockRefusal(err)
@@ -783,7 +802,6 @@ func (s *CoreServer) handleLockUnlock(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, msg, err.Error())
 		return
 	}
-	s.startWhatNeedsTheIdentity()
 	writeJSON(w, s.lockState())
 }
 

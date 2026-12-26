@@ -130,12 +130,20 @@ func Install() (restore func()) {
 	r3 := secureenclave.UseProfileLookup(profileOfDataDir)
 	r5 := secureenclave.UseOpenedUnderLookup(openedUnderOfDataDir)
 	r4 := secureenclave.UseGateFounder(foundAgain)
+	r6 := secureenclave.UseGateKeyIsChanging(aChangeIsUnfinished)
 	r2 := secureenclave.UseGateRequirement(func(dataDir string) bool {
 		requiredMu.RLock()
 		defer requiredMu.RUnlock()
 		return required[dataDir]
 	})
-	return func() { r4(); r5(); r3(); r2(); r1() }
+	return func() {
+		r6()
+		r4()
+		r5()
+		r3()
+		r2()
+		r1()
+	}
 }
 
 // profileOfDataDir names the profile whose gate is open at dataDir, for the

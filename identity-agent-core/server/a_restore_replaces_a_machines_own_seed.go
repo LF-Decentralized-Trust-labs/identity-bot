@@ -326,11 +326,15 @@ func (s *CoreServer) giveUpWhatWasSetAsideOn(rm *relay.Manager) bool {
 
 // takeUpWhatWasSetAside is run once a restore that replaced this machine's
 // own seed has been put back: the old seed is stored again, so what it made
-// is moved back and used again.
+// is moved back and used again. Where nothing was set aside, the identifiers a
+// start had published from the restore's files are published no longer.
 func (s *CoreServer) takeUpWhatWasSetAside() {
 	if s.takeUpWhatWasSetAsideHere() {
 		s.startTheRelayAgain()
+		return
 	}
+	s.forgetPublishedPairwise()
+	s.restoreMintedPairwise()
 }
 
 // takeUpWhatWasSetAsideHere is takeUpWhatWasSetAside without the relay

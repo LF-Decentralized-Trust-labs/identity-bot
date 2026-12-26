@@ -3,7 +3,9 @@ package backup
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -109,6 +111,43 @@ func aUsableDatabase(path string) bool {
 		return sqlitedb.IsBusy(err)
 	}
 	return verdict == "ok"
+}
+
+// ErrTheCopyIsDamaged is a copy of a database that was read and is none.
+var ErrTheCopyIsDamaged = errors.New("the copy is no database, or is damaged")
+
+// CheckACopy reads the copy of a database at path, which nobody writes to, whole
+// and without changing it. ErrTheCopyIsDamaged is about the copy; any other
+// error is that it cannot be read now.
+func CheckACopy(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	head := make([]byte, len(sqliteMagic))
+	n, err := io.ReadFull(f, head)
+	_ = f.Close()
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return err
+	}
+	if !IsADatabase(head[:n]) {
+		return ErrTheCopyIsDamaged
+	}
+	db, err := sql.Open("sqlite", sqlitedb.URI(path, "mode=ro", "immutable=1"))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	var verdict string
+	switch err := db.QueryRow("PRAGMA quick_check").Scan(&verdict); {
+	case sqlitedb.IsDamage(err):
+		return fmt.Errorf("%w: %w", ErrTheCopyIsDamaged, err)
+	case err != nil:
+		return err
+	case verdict != "ok":
+		return fmt.Errorf("%w: %s", ErrTheCopyIsDamaged, verdict)
+	}
+	return nil
 }
 
 // IsADatabase reports whether raw is a SQLite database, by its header, as

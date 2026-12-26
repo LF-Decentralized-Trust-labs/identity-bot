@@ -132,7 +132,7 @@ func (d *aGatedDevice) abandons(id string) error { return d.svc.Abandon(id) }
 // finishes takes the restore to its end.
 func (d *aGatedDevice) finishes(id string) error {
 	if d.machine {
-		return d.svc.endSession(id)
+		return d.svc.endSessionBut(id) // as a recovery that finishes does
 	}
 	return d.activates(id)
 }
@@ -282,7 +282,7 @@ func TestNothingIsPutBackDuringAChangeOfTheSecret(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(s.DataDir, "secureenclave"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(at, []byte("under the key that goes"), 0o600); err != nil {
+	if err := os.WriteFile(at, []byte("a root seed under the key that goes"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	changed := secureenclave.KeepTheGateKey(s.DataDir)
@@ -297,14 +297,14 @@ func TestNothingIsPutBackDuringAChangeOfTheSecret(t *testing.T) {
 		t.Fatalf("it was put back during the change (%v)", err)
 	case <-time.After(200 * time.Millisecond):
 	}
-	if err := os.WriteFile(at, []byte("under the new key"), 0o600); err != nil {
+	if err := os.WriteFile(at, []byte("a root seed under the new gate key"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	changed()
 	if err := <-back; err != nil {
 		t.Fatal(err)
 	}
-	if raw, err := os.ReadFile(filepath.Join(s.DataDir, rel)); err != nil || string(raw) != "under the new key" {
+	if raw, err := os.ReadFile(filepath.Join(s.DataDir, rel)); err != nil || string(raw) != "a root seed under the new gate key" {
 		t.Errorf("put back: %q, %v", raw, err)
 	}
 }
@@ -318,7 +318,7 @@ func TestARestoredSeedIsNotRemovedDuringAChangeOfTheSecret(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(at), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(at, []byte("under the key that goes"), 0o600); err != nil {
+	if err := os.WriteFile(at, []byte("a root seed under the key that goes"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	changed := secureenclave.KeepTheGateKey(s.DataDir)
@@ -333,7 +333,7 @@ func TestARestoredSeedIsNotRemovedDuringAChangeOfTheSecret(t *testing.T) {
 		t.Fatalf("it was removed during the change (%v)", err)
 	case <-time.After(200 * time.Millisecond):
 	}
-	if err := os.WriteFile(at, []byte("under the new key"), 0o600); err != nil {
+	if err := os.WriteFile(at, []byte("a root seed under the new gate key"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	changed()

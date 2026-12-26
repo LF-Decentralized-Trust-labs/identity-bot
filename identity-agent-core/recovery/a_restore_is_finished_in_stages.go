@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"identity-agent-core/backup"
+	"identity-agent-core/secureenclave"
 	"identity-agent-core/store"
 )
 
@@ -348,6 +349,19 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 		}
 	}
 
+	// Before a seed is asked for: a finish that stopped with none in use yet, the one
+	// that was set aside, goes on from the copy.
+	stays, err := s.whatStaysAtAFinish(sessionID)
+	if err != nil {
+		return nil, &ErrRestoreCanBeRetried{Err: err}
+	}
+
+	// Asked once the witnesses hold the rotation, which this device could
+	// still send them without its seed.
+	if rotated && sess.ApprovedTip == "" && s.DataDir != "" && !secureenclave.ARootSeedIsStored(s.DataDir) {
+		return nil, ErrRootSeedNotHeld
+	}
+
 	// The owners' way back into an encrypted volume, given last: a restore
 	// that does not finish has added nothing to the volume, so abandoning it
 	// has nothing there to take away. Adding one is idempotent.
@@ -366,7 +380,7 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 
 	// Before this session goes, so one stopped here ends the others when it is
 	// carried on.
-	s.endEveryOther(sessionID)
+	s.endEveryOther(sessionID, stays)
 	s.mu.Lock()
 	rec.Session.State = SessionActivated
 	rec.Session.Waiting, rec.Session.WaitingFor, rec.Session.Duplicity = "", nil, nil
@@ -385,7 +399,7 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 	// What the import replaced was kept only so an unfinished restore could
 	// be abandoned. A finished one has no use for it, and on a restore in
 	// place it is a whole copy of the identity it replaced.
-	if err := s.forgetWhatWasKept(sessionID); err != nil {
+	if err := s.forgetWhatWasKept(sessionID, stays[sessionID]...); err != nil {
 		log.Printf("[recovery] could not remove what session %s kept before its import: %v", sessionID, err)
 	}
 	return &done, nil
@@ -403,6 +417,12 @@ func isARefusal(err error) bool {
 		errors.As(err, &owners) ||
 		errors.Is(err, ErrKeyNotHeldHere) || errors.Is(err, ErrIdentityNotHeld)
 }
+
+// ErrRootSeedNotHeld refuses to finish a recovery by the words on a device that
+// holds the identity it imported and not that identity's root seed. Its
+// rotation is made, so another recovery may begin, and that one's end ends this.
+var ErrRootSeedNotHeld = errors.New("this device does not hold the root seed this recovery restored, " +
+	"so it is not finished: start a new recovery from the same backup")
 
 // ErrIdentityNotHeld refuses to carry on a restore by approval past its
 // import on a machine that no longer holds the identity it imported.

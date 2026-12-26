@@ -88,6 +88,21 @@ func (l *Log) Close() error {
 	return l.db.Close()
 }
 
+// HoldForARestore keeps no connection to the database open, beyond the use it is in,
+// until the function it answers is called. A database in use is restored through
+// SQLite, which every connection sees; one that is gone, or that SQLite cannot use,
+// is written as a file, and a connection opened before that would go on with the old.
+func (l *Log) HoldForARestore() (loadAgain func() error) {
+	l.db.SetMaxIdleConns(0)
+	return func() error {
+		l.db.SetMaxIdleConns(connectionsKeptIdle)
+		return nil
+	}
+}
+
+// connectionsKeptIdle is what database/sql keeps where nobody says otherwise.
+const connectionsKeptIdle = 2
+
 // Path is where the database is.
 func (l *Log) Path() string { return l.dbPath }
 

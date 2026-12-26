@@ -62,7 +62,7 @@ func (w *aCheckWorld) restartedFresh(t *testing.T) {
 	recoveryMu.Lock()
 	w.fresh.RecoveryService = nil
 	recoveryMu.Unlock()
-	w.fresh.endRestoreExchangesLeftByARestart()
+	w.fresh.endRestoreExchangesLeftByARestart()()
 }
 
 // A restore that goes live and is refused at any step leaves the fresh

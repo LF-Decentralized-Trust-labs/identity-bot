@@ -46,11 +46,15 @@ const TheOwnerDidNotSign = "owner_did_not_sign"
 var ErrTheOwnerSigned = errors.New("the owner has signed the recovery rotation of this restore, so it is carried on")
 
 // ErrPuttingBack refuses to carry on a restore whose put-back has begun.
-type ErrPuttingBack struct{ Code string }
+// Instead is what ends the put-back, where asking again does not.
+type ErrPuttingBack struct{ Code, Instead string }
 
 func (e *ErrPuttingBack) Error() string {
-	return "this restore was ended (" + e.Code + ") and what it wrote is being put back" +
-		": " + abandonItAgain
+	instead := e.Instead
+	if instead == "" {
+		instead = abandonItAgain
+	}
+	return "this restore was ended (" + e.Code + ") and what it wrote is being put back: " + instead
 }
 
 // ErrImportInterrupted is a restore whose import began and was not recorded

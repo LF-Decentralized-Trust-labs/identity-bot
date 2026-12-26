@@ -175,12 +175,13 @@ func (s *CoreServer) recoveryService() *recovery.Service {
 		}
 		s.RecoveryService.TheRestoreWasPutBack = func(string) {
 			s.takeUpWhatWasSetAside()
+			s.theEngineForgetsTheAssetsPutBack()
 			s.forgetTheLogSignersKey()
 		}
 		s.RecoveryService.RotationReceipted = s.restoredRotationIsReceipted
 		s.RecoveryService.KeyIsElsewhere = func() bool {
 			// One that somebody else rotated is rotated here by its recovery.
-			err := s.keyCanSign()
+			_, _, err := s.theIdentityAndItsKey()
 			return errors.Is(err, errKeyElsewhere) && !errors.Is(err, errRotatedElsewhere)
 		}
 		s.RecoveryService.TheRootSeedChanged = func() {
@@ -839,6 +840,7 @@ func (s *CoreServer) handleRecoveryCancel(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "Could not cancel this recovery", err.Error())
 		return
 	}
+	s.startWhatWasHeld() // a put-back that a cancel ended held it
 	jsonreply.Write(w, http.StatusOK, sess)
 }
 
@@ -927,7 +929,7 @@ func statusForActivateError(err error) int {
 		return http.StatusPreconditionFailed
 	}
 	var puttingBack *recovery.ErrPuttingBack
-	if errors.Is(err, recovery.ErrDrivenByItsExchange) || errors.As(err, &puttingBack) {
+	if errors.Is(err, recovery.ErrDrivenByItsExchange) || errors.Is(err, recovery.ErrRootSeedNotHeld) || errors.As(err, &puttingBack) {
 		return http.StatusConflict
 	}
 	// This device does not take this restore: it is the wrong kind of device,
@@ -1344,6 +1346,7 @@ func (s *CoreServer) handleRecoveryAbandon(w http.ResponseWriter, r *http.Reques
 		s.forgetInTheEngine(abandoned)
 		// The salt of the key the restore named for this machine goes.
 		s.forgetTheRestoredMachinesSalt()
+		s.startWhatWasHeld()
 		jsonreply.Write(w, http.StatusOK, map[string]any{"abandoned": true})
 	case errors.As(err, &cannot):
 		writeError(w, http.StatusConflict, "Cannot abandon this restore", err.Error())

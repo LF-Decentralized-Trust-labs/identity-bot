@@ -32,14 +32,26 @@ func replaceStore(t testing.TB, s *CoreServer, with store.Store) {
 }
 
 // endWhatNewStarted ends the background work New started, the witness heartbeat
-// loop, for a test that does not need it, and leaves s able to start more. Like
-// replaceStore, call it only while no request to s is in flight.
+// loop, for a test that does not need it, and leaves s able to start more. What
+// New has the witness service settle reads the store too, and ends by itself, so
+// that is waited for. Like replaceStore, call it only while no request to s is in
+// flight.
 func endWhatNewStarted(t testing.TB, s *CoreServer) {
 	t.Helper()
 	if !s.endBackground(backgroundStopWait) {
 		t.Fatal("the background work New started did not end")
 	}
 	s.background = backgroundWork{}
+	if s.WitnessService == nil {
+		return
+	}
+	settled := make(chan struct{})
+	go func() { defer close(settled); s.WitnessService.Wait() }()
+	select {
+	case <-settled:
+	case <-time.After(backgroundStopWait):
+		t.Fatal("what New has the witness service settle did not end")
+	}
 }
 
 // The work a commit starts in the background may begin late. The store is not

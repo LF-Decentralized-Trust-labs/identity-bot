@@ -546,6 +546,9 @@ func LoadRootSeed(dataDir string) ([]byte, error) {
 		if len(raw) < 32 {
 			return nil, fmt.Errorf("invalid root seed size")
 		}
+		if isWhatDamageLeaves(raw) {
+			return nil, ErrTheSeedIsDamaged
+		}
 		seed := raw
 		// The legacy file carries no holder; a partial envelope might. Keep
 		// whichever is known, so migration does not turn a person's root into

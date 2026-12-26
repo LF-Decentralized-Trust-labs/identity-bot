@@ -12,9 +12,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"identity-agent-core/devicekind"
+	"identity-agent-core/drivers"
 	"identity-agent-core/recovery"
 	"identity-agent-core/relay/relaytest"
 	"identity-agent-core/store"
@@ -28,15 +28,23 @@ type anImportedRecovery struct {
 	id     string // its session
 	listed map[string]string
 	front  *aWitnessThatMayStopTakingEvents
+	bob    *peerAgent // the witness itself
+	backup []byte
 }
 
 func aRecoveryImportedAndNotRotated(t *testing.T) *anImportedRecovery {
+	t.Helper()
+	return aRecoveryImportedAndNotRotatedOn(t, aStartedDevice)
+}
+
+// aRecoveryImportedAndNotRotatedOn is the same on the device made makes.
+func aRecoveryImportedAndNotRotatedOn(t *testing.T, made func(*testing.T, *relaytest.Relay) *CoreServer) *anImportedRecovery {
 	t.Helper()
 	updatesAreKept(t)
 	rl := aPhonesWorld(t)
 	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
 	bob := startPeer(t, "bob")
-	r := &anImportedRecovery{rl: rl, front: frontOf(t, bob)}
+	r := &anImportedRecovery{rl: rl, front: frontOf(t, bob), bob: bob}
 	old := aStartedDevice(t, rl)
 	if w := handsOver(t, old); w.Code != http.StatusCreated {
 		t.Fatalf("handoff: %d %s", w.Code, w.Body)
@@ -46,7 +54,8 @@ func aRecoveryImportedAndNotRotated(t *testing.T) *anImportedRecovery {
 	logs(t, old, "of_the_copy", 1)
 	archive, _ := theCopyKeptOnTheDevice(t, old, "kept.iab")
 
-	r.device = aStartedDevice(t, rl)
+	r.backup = archive
+	r.device = made(t, rl)
 	r.listed = whatItLists(t, r.device)
 	logs(t, r.device, "of_this_device", 1)
 	pointTheBootstrapPoolAt(t, bob.witnessKey, r.front.url)
@@ -61,26 +70,12 @@ func aRecoveryImportedAndNotRotated(t *testing.T) *anImportedRecovery {
 // startedOn is a start on a copied disk.
 func (r *anImportedRecovery) startedOn(t *testing.T, dir string, beforeItStarts ...func(*CoreServer)) *CoreServer {
 	t.Helper()
-	s, err := New(Config{DataDir: dir, EntityType: "individual", LocalOwnerSecret: testOwnerSecret, DeviceKind: devicekind.PersonsDevice})
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.relayTLS, s.relayClient = r.rl.TLS(), r.rl.Client()
-	for _, do := range beforeItStarts {
-		do(s)
-	}
-	started := make(chan error, 1)
-	go func() { started <- s.Start() }()
-	select {
-	case err := <-started:
-		if err != nil {
-			t.Fatal(err)
+	return starts(t, dir, devicekind.PersonsDevice, func(s *CoreServer) {
+		s.relayTLS, s.relayClient = r.rl.TLS(), r.rl.Client()
+		for _, do := range beforeItStarts {
+			do(s)
 		}
-	case <-time.After(90 * time.Second):
-		t.Fatal("the start does not end")
-	}
-	t.Cleanup(s.Stop)
-	return s
+	})
 }
 
 func (r *anImportedRecovery) isAsItBegan(t *testing.T, s *CoreServer) {
@@ -138,8 +133,8 @@ func rowsOf(t *testing.T, db *sql.DB, table string) (n int) {
 }
 
 // The device stops part-way through an abandon, just before the root
-// seed's file is removed, and starts. Whatever the person asks next, the
-// recovery never finishes from what is left.
+// seed's file is removed. The start finishes the abandon, so the recovery is never
+// activated from what is left.
 func TestAnAbandonCutOffIsNeverActivatedFromWhatIsLeft(t *testing.T) {
 	r := aRecoveryImportedAndNotRotated(t)
 	var disk string
@@ -175,20 +170,13 @@ func TestAnAbandonCutOffIsNeverActivatedFromWhatIsLeft(t *testing.T) {
 		t.Fatal("no file is gone, so this proves nothing")
 	}
 
-	s := r.startedOn(t, disk)
-	if len(s.recoveryService().InProgress()) == 0 { // the start finished the put-back
-		nothingWasMadeOn(t, s)
-		lists := whatItLists(t, s)
-		// Published identifiers the start loaded before it put back stay in
-		// memory until the next start.
-		delete(lists, "minted")
-		if !maps.Equal(lists, r.listed) {
-			t.Errorf("it lists %v, and listed %v", lists, r.listed)
-		}
-		return
+	s := r.startedOn(t, disk) // finishes the put-back
+	if held := s.recoveryService().InProgress(); len(held) != 0 {
+		t.Fatalf("the recovery is still held with %v gone: %v", gone, held)
 	}
-	if w := activateAgain(t, s, sealTestMnemonic); w.Code == http.StatusOK {
-		t.Errorf("activated with %v gone; it lists %v", gone, whatItLists(t, s))
+	nothingWasMadeOn(t, s)
+	if lists := whatItLists(t, s); !maps.Equal(lists, r.listed) {
+		t.Errorf("it lists %v, and listed %v", lists, r.listed)
 	}
 }
 
@@ -221,6 +209,7 @@ func TestAKeyChangeWhileARecoveryIsPutBackIsRefusedByItsCode(t *testing.T) {
 	for _, finished := range []bool{true, false} {
 		t.Run(fmt.Sprintf("the put-back finishes %t", finished), func(t *testing.T) {
 			r := aRecoveryImportedAndNotRotated(t)
+			signed := aRotationSignedOn(t, r.device)
 			svc := r.device.recoveryService()
 			hold := svc.HoldTheLists
 			asked := false
@@ -230,7 +219,7 @@ func TestAKeyChangeWhileARecoveryIsPutBackIsRefusedByItsCode(t *testing.T) {
 				}
 				if !asked { // the second time the database is back
 					asked = true
-					noKeyChangeIsRecordedOn(t, r.device)
+					noKeyChangeIsRecordedOn(t, r.device, signed)
 				}
 				return hold()
 			}
@@ -240,7 +229,7 @@ func TestAKeyChangeWhileARecoveryIsPutBackIsRefusedByItsCode(t *testing.T) {
 					_ = svc.Abandon(r.id)
 				}()
 				svc.HoldTheLists = hold
-				noKeyChangeIsRecordedOn(t, r.device)
+				noKeyChangeIsRecordedOn(t, r.device, signed)
 				asked = true
 			}
 			if w := abandons(t, r.device, r.id, local); w.Code != http.StatusOK {
@@ -254,7 +243,28 @@ func TestAKeyChangeWhileARecoveryIsPutBackIsRefusedByItsCode(t *testing.T) {
 	}
 }
 
-func noKeyChangeIsRecordedOn(t *testing.T, s *CoreServer) {
+// aRotationSignedOn is a rotation s signed before the put-back, and did not
+// record. From then on it signs none.
+func aRotationSignedOn(t *testing.T, s *CoreServer) *drivers.DriverRotationResponse {
+	t.Helper()
+	if err := s.reloadIdentityIntoDriver(); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := s.ownRotationKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	made, err := s.rotateCarryingTheCommitment(s.thisIdentityAgentsIdentifier(), keys.Current, keys.Next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reloadIdentityIntoDriver(); err != nil {
+		t.Fatal(err)
+	}
+	return made
+}
+
+func noKeyChangeIsRecordedOn(t *testing.T, s *CoreServer, made *drivers.DriverRotationResponse) {
 	t.Helper()
 	own, err := s.DataStore.GetIdentity()
 	if err != nil || own == nil {
@@ -262,13 +272,20 @@ func noKeyChangeIsRecordedOn(t *testing.T, s *CoreServer) {
 		return
 	}
 	before, _ := s.DataStore.GetEvents(own.AID)
-	refused := func(route string, body any) {
+	// By the router, and by the route itself for a request that was let in just
+	// before the put-back began.
+	refused := func(route string, itself http.HandlerFunc, body any) {
 		t.Helper()
 		raw, _ := json.Marshal(body)
-		w := httptest.NewRecorder()
-		s.buildRouter().ServeHTTP(w, ownerRequest(http.MethodPost, route, bytes.NewReader(raw), s))
-		if w.Code != http.StatusConflict || codeOfTheAnswer(w) != recovery.CodeAnotherRecoveryIsUnderWay {
-			t.Errorf("%s while a recovery is put back answers %d %s", route, w.Code, w.Body)
+		for by, h := range map[string]http.Handler{"the router": s.buildRouter(), "the route itself": itself} {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, ownerRequest(http.MethodPost, route, bytes.NewReader(raw), s))
+			if w.Code != http.StatusConflict || codeOfTheAnswer(w) != recovery.CodeAnotherRecoveryIsUnderWay {
+				t.Errorf("%s, by %s, while a recovery is put back answers %d %s", route, by, w.Code, w.Body)
+			}
+		}
+		if err := s.reloadIdentityIntoDriver(); err != nil {
+			t.Error(err)
 		}
 	}
 	if err := s.reloadIdentityIntoDriver(); err != nil {
@@ -279,20 +296,15 @@ func noKeyChangeIsRecordedOn(t *testing.T, s *CoreServer) {
 		t.Error(err)
 		return
 	}
-	refused("/api/rotation", map[string]string{"name": own.AID, "new_public_key": keys.Current, "new_next_public_key": keys.Next})
-	made, err := s.rotateCarryingTheCommitment(own.AID, keys.Current, keys.Next)
-	if err != nil {
-		t.Error(err)
-		return
-	}
+	refused("/api/rotation", s.handleRotation, map[string]string{"name": own.AID, "new_public_key": made.NewPublicKey, "new_next_public_key": keys.Next})
 	event, _ := json.Marshal(made.RotationEvent)
-	refused("/api/store/event", store.EventRecord{AID: made.AID, SequenceNumber: made.SequenceNumber, EventType: "rot",
+	refused("/api/store/event", s.handleStoreEvent, store.EventRecord{AID: made.AID, SequenceNumber: made.SequenceNumber, EventType: "rot",
 		EventJSON: string(event), PublicKey: made.NewPublicKey, NextKeyDigest: made.NewNextKeyDigest,
 		RawBytesB64: made.RawBytesB64, Signatures: made.Signatures, CesrSignature: made.Signatures[0]})
 	if err := s.reloadIdentityIntoDriver(); err != nil {
 		t.Error(err)
 	}
-	refused("/api/events/commit", map[string]any{"name": own.AID, "raw_b64": made.RawBytesB64, "sigs": made.Signatures})
+	refused("/api/events/commit", s.handleCommitEvent, map[string]any{"name": own.AID, "raw_b64": made.RawBytesB64, "sigs": made.Signatures})
 	if after, _ := s.DataStore.GetEvents(own.AID); len(after) != len(before) {
 		t.Errorf("the key log grew from %d to %d events", len(before), len(after))
 	}

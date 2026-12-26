@@ -42,6 +42,16 @@ func (s *CoreServer) identitySigningSeed() ([]byte, error) {
 // asks here, at the moment it signs, and takes no record it read earlier for
 // the answer.
 func (s *CoreServer) theIdentitySignedAs() (*store.IdentityState, []byte, error) {
+	// Nothing is signed as an identity that is being taken away again.
+	if s.aPutBackIsUnfinished() {
+		return nil, nil, errBeingPutBack
+	}
+	return s.theIdentityAndItsKey()
+}
+
+// theIdentityAndItsKey is theIdentitySignedAs for a put-back, which asks where
+// the key is and signs nothing.
+func (s *CoreServer) theIdentityAndItsKey() (*store.IdentityState, []byte, error) {
 	here, err := s.theIdentityAsItStands()
 	if err != nil || here.identity == nil {
 		return nil, nil, fmt.Errorf("this agent has no identity to sign as")
@@ -219,6 +229,8 @@ func (s *CoreServer) ownKeyPath() backup.OwnKeyPath {
 var deviceFoundingPath = backup.OwnKeyPath{Index: 0}
 
 var errKeyUnavailable = errors.New("this machine holds the identity's key and cannot read it right now")
+
+var errBeingPutBack = fmt.Errorf("%w: an earlier recovery is being put back on this device", errKeyUnavailable)
 
 // keyCanSign says whether this Identity Agent can sign as its identity now:
 // nil, errKeyElsewhere where the key is held on another device, or
