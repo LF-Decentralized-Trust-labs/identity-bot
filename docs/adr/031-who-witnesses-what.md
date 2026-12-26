@@ -70,6 +70,16 @@ an event always goes to the same place and a receipt can be chased — while no
 single operator sees more than its share. The hash is a bucketing function, not a
 security property, and does not pretend otherwise.
 
+**An identity that exists publishes only to the witnesses its key log names.** The
+owner's contacts and the provider's list choose witnesses when an identity is made
+or a rotation changes them. After that, its key events, its registry events and
+the records of where it is reached go to the witnesses in force in its own log and
+to nobody else, whatever the list holds by then. Whoever looks the identity up
+asks only the witnesses it names, so a copy held elsewhere would serve nobody. An
+identity whose log names no witness publishes to none, and while a log cannot be
+read nothing of it is sent. A contact who becomes a witness is sent the
+identity's events once a rotation names it.
+
 ## The part that inverts
 
 Everywhere else, the intent is that a person's own contacts **displace**
