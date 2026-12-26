@@ -65,6 +65,10 @@ func (d *disks) whileOneFileIsPutBack(t *testing.T, name, rel string) {
 	})
 }
 
+// beforeTheAbandon is the disk of a recovery that was imported and that nobody abandoned
+// yet. It is none of the steps of the abandon (disks.points).
+const beforeTheAbandon = "before the abandon"
+
 // aRecoveryAbandonedAtEachStep is a recovery on a person's device that held its
 // root seed (its) and messaging keys of its own, abandoned once the secret had
 // changed, with the disk at every step of that abandon that touches the seed or
@@ -96,6 +100,7 @@ func aRecoveryAbandonedAtEachStep(t *testing.T) (r *anImportedRecovery, its []by
 	if rec := changesItsSecret(r.device); rec.Code != http.StatusOK { // to itsSecret
 		t.Fatalf("the secret was not changed: %d %s", rec.Code, rec.Body)
 	}
+	stops.at = map[string]string{beforeTheAbandon: diskOf(t, r.device.DataDir)}
 	stops.eachStep(t, r.device.recoveryService(), r.device.DataDir, func() bool { return true })
 	if w := abandons(t, r.device, r.id, local); w.Code != http.StatusOK {
 		t.Fatalf("not abandoned: %d %s", w.Code, w.Body)
