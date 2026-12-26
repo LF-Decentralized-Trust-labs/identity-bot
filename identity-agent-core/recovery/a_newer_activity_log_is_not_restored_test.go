@@ -119,9 +119,10 @@ func TestABackupWithANewerIdentityDatabaseSaysToUpdate(t *testing.T) {
 }
 
 // The room a check asks for covers the activity log it unpacks, under either
-// name: a log larger than the database would otherwise fill a sealed volume.
+// name and however the archive spells it: a log larger than the database would
+// otherwise fill a sealed volume.
 func TestTheRoomForACheckCoversTheActivityLog(t *testing.T) {
-	for _, name := range []string{"file:activity.db", "file:sandbox.db"} {
+	for _, name := range []string{"file:activity.db", "file:sandbox.db", "file:./activity.db", "file:x/../Activity.db"} {
 		p := &RestoredPayload{Bundle: &backup.PayloadBundle{Sections: map[string][]byte{
 			"sqlite_identity_db": make([]byte, 10), name: make([]byte, 1000)}}}
 		if got := RoomToCheck(p); got < 1000 {

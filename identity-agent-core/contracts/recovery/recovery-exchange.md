@@ -547,8 +547,10 @@ a code and leaves the exchange `offered`.
    archive restores M; its key log is M's witnessed log up to `kel_sn`; its root
    seed derives the key that made `identity_sigs` (at its
    generation at `kel_sn`), and the keys of M's witnessed tip, through M's
-   founding salt; it carries `backup_seal_keys`; on a sealed volume, at least
-   twice the archive's database plus 64 MiB free (`no_room`).
+   founding salt; it carries `backup_seal_keys`; on a sealed volume, free
+   space of at least 64 MiB plus the larger of twice the archive's identity
+   database and its activity log once (`no_room`), and neither of the two changed
+   by a newer version of the software (`archive_newer_than_this_software`).
 
 Then, for `restore_identity`, a machine that holds an identity by now is
 refused (`machine_holds_an_identity`) and what it holds is left alone.
@@ -664,9 +666,11 @@ report).
 
 For `backup_check` the machine stops after step 8. Where its data directory is
 on its sealed volume (the question the sealed volume's seed protection asks),
-the database is unpacked and migrated in a scratch place there, erased
-afterwards and again when it starts; anywhere else nothing is unpacked, the
-check stays in memory, and the database is checked by its header only.
+the activity log is unpacked in a scratch place there, read and removed, then
+the database is unpacked and migrated there; the place is erased afterwards and
+again when the machine starts. Anywhere else nothing is unpacked, the check
+stays in memory, the database is checked by its header only, and whether a newer
+version changed either is found only by a restore.
 Nothing of it is written to unencrypted disk or a log; what is decrypted is
 wiped from memory afterwards. The memory is not locked, so swap is not
 prevented. It wipes the scratch copy and the
@@ -682,7 +686,7 @@ exchange is `check_machine_spent`.
 | `archive_not_eligible` | device, machine | an added field is missing, or the archive is not complete |
 | `archive_needs_more_than_an_owner` | device, machine | split, a passphrase layer, a slot not sealed to an owner, a policy other than `or`, or over 64 slots |
 | `header_not_canonical` | device, machine | the header is not in its one form, has a duplicate or unknown member, or is of format version 3 and carries a writer's mark |
-| `archive_newer_than_this_software` | device, machine | the header's `format_version` is above the newest this software reads |
+| `archive_newer_than_this_software` | device, machine | the header's `format_version` is above the newest this software reads, or, after decrypting, the archive's identity database or activity log has a change this software does not know |
 | `exchange_in_progress` | machine | begin while another exchange is held |
 | `origin_mismatch` | device | the offer's origin is not the code's |
 | `offer_expired` | device, machine | past `expires_at`, or further ahead than 15 minutes |

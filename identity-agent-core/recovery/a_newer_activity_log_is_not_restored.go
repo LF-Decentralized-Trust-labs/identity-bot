@@ -70,7 +70,8 @@ func (e newerBackup) Unwrap() error      { return e.error }
 func RoomToCheck(payload *RestoredPayload) int64 {
 	need := int64(2 * len(payload.Bundle.Sections["sqlite_identity_db"]))
 	for name, raw := range payload.Bundle.Sections {
-		rel, isFile := strings.CutPrefix(name, backup.FileSectionPrefix)
+		// By the path it is unpacked under, not as the archive spells it.
+		rel, isFile := backup.FilePathOfSection(name)
 		if isFile && (strings.EqualFold(rel, activitylog.FileName) || strings.EqualFold(rel, activitylog.LegacyFileName)) {
 			need = max(need, int64(len(raw)))
 		}
