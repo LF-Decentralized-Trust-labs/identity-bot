@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -31,7 +32,7 @@ import (
 //
 // A recovery that finishes asks once more before all that was kept for any recovery goes
 // (whatStaysAtAFinish). Where the seed in use is the recovery's own and opens, all goes.
-// Where it does not, a sound one that is kept takes its place, and otherwise they stay.
+// Where it does not, a sound copy of that one takes its place, and otherwise they stay.
 
 // anActOnSeeds is what is being done to a device that holds them.
 type anActOnSeeds int
@@ -98,7 +99,8 @@ func (s *Service) theSeedsUnderTheRule(dir string, act anActOnSeeds) (*seedsUnde
 	var sess Session
 	recorded := false
 	if rec != nil {
-		sess, r.before, r.taken = rec.Session, rec.SeedBefore, rec.SeedTaken
+		sess, r.before = rec.Session, rec.SeedBefore
+		r.taken = rec.SeedTaken && act != aFinishOf // which wrote it again since
 		if recorded = rec.Wrote != nil; recorded {
 			r.wrote = rec.Wrote.Seed
 		}
@@ -411,7 +413,9 @@ func (s *Service) whatStaysOfItsSeeds(id string, act anActOnSeeds) (files []stri
 
 // whatStaysAtAFinish is asked as the recovery id finishes, before all that was kept for
 // any recovery goes: the files that stay, by session. They are none where the seed in use
-// is the recovery's own and opens, or once one that was kept is in use in its place.
+// is the recovery's own and opens, or once one that was kept is in use in its place. A
+// folder this Identity Agent may not read or write stays whole, and nothing asks for it
+// later: the identity goes live all the same.
 func (s *Service) whatStaysAtAFinish(id string) (map[string][]string, error) {
 	if s.DataDir == "" {
 		return nil, nil
@@ -423,13 +427,17 @@ func (s *Service) whatStaysAtAFinish(id string) (map[string][]string, error) {
 			act = aFinishOf
 		}
 		settled, err := s.theSeedAtAFinish(id, of, act)
-		if err != nil {
-			return nil, err
-		}
 		if settled {
 			return nil, nil
 		}
-		if stays[of], err = s.whatStaysOfItsSeeds(of, act); err != nil {
+		if err == nil {
+			stays[of], err = s.whatStaysOfItsSeeds(of, act)
+		}
+		if errors.Is(err, fs.ErrPermission) {
+			log.Printf("[recovery] what session %s kept cannot be read or written, and stays whole: %v", of, err)
+			stays[of], err = []string{s.beforeDir(of)}, nil
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -438,18 +446,35 @@ func (s *Service) whatStaysAtAFinish(id string) (map[string][]string, error) {
 
 // theSeedAtAFinish puts the seed that is to be in use there, of what the session of
 // kept, and answers whether the one in use is a seed of the identity of the recovery id,
-// which finishes.
+// which finishes. Where the mark of the seed that recovery wrote is known, only that one
+// is put in use: another may make an earlier key of the identity and not the present one.
 func (s *Service) theSeedAtAFinish(id, of string, act anActOnSeeds) (settled bool, err error) {
 	defer s.holdTheSecretFor(theSeedsFile)()
 	r, err := s.theSeedsUnderTheRule(s.beforeDir(id), aFinishOf)
 	if err != nil || r.stays() {
 		return err == nil, err
 	}
-	changed, err := s.theRightSeedIsInUse(s.beforeDir(of), act)
-	if changed && err == nil && s.TheRootSeedChanged != nil {
+	kept, err := s.theSeedsUnderTheRule(s.beforeDir(of), act)
+	if err != nil {
+		return false, err
+	}
+	if r.wrote != "" {
+		kept.taken, kept.had.makes = false, kept.had.mark == r.wrote
+		for n := range kept.aside {
+			kept.aside[n].makes = kept.aside[n].mark == r.wrote
+		}
+	}
+	seed := kept.instead()
+	if seed == nil {
+		return false, nil
+	}
+	if err := s.putInUse(kept, s.beforeDir(of), seed); err != nil {
+		return false, err
+	}
+	if s.TheRootSeedChanged != nil {
 		s.TheRootSeedChanged()
 	}
-	return changed, err
+	return true, nil
 }
 
 // putBackTheSeedLeftIn is theRightSeedIsInUse for what a session that has ended left in

@@ -142,7 +142,7 @@ func reSealAKeptSeed(path, dataDir string, open, seal func([]byte) ([]byte, erro
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("read a kept root seed: %w", err)
+		return fmt.Errorf("read a kept root seed: %w. Let this Identity Agent read that file or folder, and change the secret again", err)
 	}
 	var env seedEnvelope
 	if json.Unmarshal(raw, &env) != nil || env.V < 1 || env.Wrap == "" {

@@ -349,6 +349,13 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 		}
 	}
 
+	// Before a seed is asked for: a finish that stopped with none in use yet, the one
+	// that was set aside, goes on from the copy.
+	stays, err := s.whatStaysAtAFinish(sessionID)
+	if err != nil {
+		return nil, &ErrRestoreCanBeRetried{Err: err}
+	}
+
 	// Asked once the witnesses hold the rotation, which this device could
 	// still send them without its seed.
 	if rotated && sess.ApprovedTip == "" && s.DataDir != "" && !secureenclave.ARootSeedIsStored(s.DataDir) {
@@ -373,10 +380,6 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 
 	// Before this session goes, so one stopped here ends the others when it is
 	// carried on.
-	stays, err := s.whatStaysAtAFinish(sessionID)
-	if err != nil {
-		return nil, &ErrRestoreCanBeRetried{Err: err}
-	}
 	s.endEveryOther(sessionID, stays)
 	s.mu.Lock()
 	rec.Session.State = SessionActivated

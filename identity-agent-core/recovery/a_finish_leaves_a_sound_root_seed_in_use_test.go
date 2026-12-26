@@ -2,15 +2,24 @@ package recovery
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
+	"identity-agent-core/backup"
+	"identity-agent-core/lockgate"
 	"identity-agent-core/secureenclave"
 	"identity-agent-core/secureenclave/seedwraptest"
+	"identity-agent-core/store"
 )
 
 func nobodyMayRead(t *testing.T, path string) (readable func()) {
@@ -43,14 +52,7 @@ func writes(t *testing.T, path string, body []byte) {
 // one another recovery kept. Where the copy cannot be read, it stays, and is in use at a
 // later start.
 func TestAFinishLeavesASoundRootSeedInUse(t *testing.T) {
-	first := aDeviceToRecoverOnto(t)
-	if err := first.activates(first.begins(t)); err != nil {
-		t.Fatal(err)
-	}
-	seed, err := secureenclave.LoadRootSeed(first.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	seed := theRestoredSeed(t)
 	for _, how := range []string{"sound", "damaged", "damaged, and another kept it", "damaged, and the copy cannot be read"} {
 		t.Run(how, func(t *testing.T) {
 			d := aDeviceToRecoverOnto(t)
@@ -100,6 +102,201 @@ func TestAFinishLeavesASoundRootSeedInUse(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// theRestoredSeed is the root seed the recovery on aDeviceToRecoverOnto restores.
+func theRestoredSeed(t *testing.T) []byte {
+	t.Helper()
+	first := aDeviceToRecoverOnto(t)
+	if err := first.activates(first.begins(t)); err != nil {
+		t.Fatal(err)
+	}
+	seed, err := secureenclave.LoadRootSeed(first.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return seed
+}
+
+// The seed in use is damaged, and a folder that this recovery or another kept may not be
+// read or written. The recovery finishes, and that folder stays.
+func TestAFinishDoesNotWaitForAFolder(t *testing.T) {
+	seed := theRestoredSeed(t)
+	const other = "00000000-0000-4000-8000-000000000001"
+	for name, is := range map[string]struct {
+		of, folder string
+		mode       os.FileMode
+	}{
+		"its own, unreadable":      {"", ".", 0},
+		"its own, read only":       {"", ".", 0o500},
+		"its own, those set aside": {"", whereSeedsAreSetAside, 0},
+		"another's, unreadable":    {other, ".", 0},
+		"another's, read only":     {other, ".", 0o500},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := aDeviceToRecoverOnto(t)
+			if _, err := secureenclave.StoreIdentityRootSeed(d.dir, seed); err != nil {
+				t.Fatal(err)
+			}
+			id := d.stopsAt(t, 6)
+			if is.of == "" {
+				is.of = id
+			}
+			if err := os.Remove(theCopyKept(d.svc.beforeDir(id), whereTheSeedIsKept)); err != nil {
+				t.Fatal(err)
+			}
+			kept := filepath.Join(d.svc.beforeDir(is.of), whereSeedsAreSetAside, "1", filepath.Base(theSeedsFile))
+			writes(t, kept, bytes.Repeat([]byte{5}, 64))
+			writes(t, filepath.Join(d.dir, theSeedsFile), []byte("damaged"))
+			d.starts(t)
+			folder := filepath.Join(d.svc.beforeDir(is.of), is.folder)
+			readable := nobodyMayRead(t, folder)
+			if err := os.Chmod(folder, is.mode); err != nil {
+				t.Fatal(err)
+			}
+			if err := d.activates(id); err != nil {
+				t.Errorf("the recovery does not finish: %v", err)
+			}
+			readable()
+			if _, err := os.Lstat(kept); err != nil {
+				t.Errorf("the seed in that folder is gone: %v", err)
+			}
+		})
+	}
+}
+
+// The seed in use cannot be read and a sound copy is kept. The finish stops with the one
+// set aside and none in use. Activated again, the same recovery finishes with the copy.
+func TestAFinishThatStoppedHalfWayGoesOn(t *testing.T) {
+	seed := theRestoredSeed(t)
+	t.Cleanup(func() { aSeedWasMoved = func() {} })
+	d := aDeviceToRecoverOnto(t)
+	if _, err := secureenclave.StoreIdentityRootSeed(d.dir, seed); err != nil {
+		t.Fatal(err)
+	}
+	id := d.stopsAt(t, 6)
+	nobodyMayRead(t, filepath.Join(d.dir, theSeedsFile))
+	d.starts(t)
+	aSeedWasMoved = func() { panic("stopped") }
+	func() { defer func() { _ = recover() }(); _ = d.activates(id) }()
+	aSeedWasMoved = func() {}
+	if secureenclave.ARootSeedIsStored(d.dir) {
+		t.Fatal("it did not stop with no seed in use, so this proves nothing")
+	}
+	d.starts(t)
+	if err := d.activates(id); err != nil {
+		t.Errorf("it does not go on: %v", err)
+	}
+	if now, err := secureenclave.LoadRootSeed(d.dir); err != nil || !bytes.Equal(now, seed) {
+		t.Errorf("the seed in use is not the identity's: %v", err)
+	}
+}
+
+// The recovery's own seed is in use and cannot be read, or is damaged. Of what is kept only
+// the recovery's own seed takes its place, also where it was taken away before the recovery
+// wrote it again. One that makes an earlier key of the identity does not, and both stay.
+func TestAFinishPutsOnlyTheRecoverysOwnSeedInUse(t *testing.T) {
+	old, own := bytes.Repeat([]byte{7}, 64), bytes.Repeat([]byte{8}, 64)
+	const id = "00000000-0000-4000-8000-00000000000a"
+	keyOf := func(seed []byte, generation int) string {
+		from, err := backup.OwnKeyPath{}.SigningSeed(seed, generation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return NormalizePublicKeyB64(ed25519.NewKeyFromSeed(from).Public().(ed25519.PublicKey))
+	}
+	for name, is := range map[string]struct {
+		copied []byte
+		taken  bool
+		want   []byte
+	}{"an earlier key's": {copied: old, want: own}, "its own, taken away before": {copied: own, taken: true, want: own}} {
+		t.Run(name, func(t *testing.T) {
+			d := &aDevice{dir: t.TempDir()}
+			d.opens(t)
+			if err := store.RecordAFixtureIdentity(d.store, store.IdentityState{AID: testRecoveryAID, PublicKey: keyOf(own, 1), KeyGeneration: 1}); err != nil {
+				t.Fatal(err)
+			}
+			for n, key := range []string{keyOf(old, 0), keyOf(own, 1)} {
+				event := fmt.Sprintf(`{"t":%q,"k":[%q],"s":"%d","d":"E%d"}`, []string{"icp", "rot"}[n], key, n, n)
+				if err := d.store.SaveEvent(store.EventRecord{AID: testRecoveryAID, SequenceNumber: n, EventType: []string{"icp", "rot"}[n], PublicKey: key, EventJSON: event}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rec := &sessionRecord{Session: Session{ID: id, State: SessionActivating, Stage: StageRotated, FreshMachine: true, IdentityAID: testRecoveryAID, RotationDone: true},
+				Wrote: &whatTheRestoreWrote{Seed: seedMark(own)}, SeedBefore: seedMark(is.copied), SeedTaken: is.taken}
+			if err := d.svc.writeSession(rec); err != nil {
+				t.Fatal(err)
+			}
+			writes(t, filepath.Join(d.svc.beforeDir(id), whereTheSeedIsKept), is.copied)
+			inUse, readable := filepath.Join(d.dir, theSeedsFile), func() {}
+			if is.taken {
+				writes(t, inUse, []byte("damaged"))
+			} else {
+				writes(t, inUse, own)
+				readable = nobodyMayRead(t, inUse)
+			}
+			d.starts(t)
+			if err := d.activates(id); err != nil {
+				t.Fatal(err)
+			}
+			readable()
+			if now, err := secureenclave.LoadRootSeed(d.dir); err != nil || !bytes.Equal(now, is.want) {
+				t.Errorf("the seed in use is not the recovery's own: %v", err)
+			}
+		})
+	}
+}
+
+// A folder of kept seeds cannot be read. A change of the identity secret stops before it
+// begins and seals nothing anew, and the answer names the folder and what helps. Once the
+// folder is read the change goes through, and the copy opens after it.
+func TestTheSecretIsNotChangedWhileAFolderOfSeedsCannotBeRead(t *testing.T) {
+	seedwraptest.ThisMachineHoldsAKeyPerProfile(t)
+	t.Cleanup(lockgate.Install())
+	d := aGatedDeviceToRestoreOnto(t, thePersonsOwn, base64.StdEncoding.EncodeToString(buildTestArchive(t, testMnemonic, nil)))
+	dir := d.svc.beforeDir("00000000-0000-4000-8000-000000000001")
+	folder := filepath.Join(dir, whereSeedsAreSetAside)
+	copied := filepath.Join(folder, "1", filepath.Base(theSeedsFile))
+	sealed, err := os.ReadFile(filepath.Join(d.dir, theSeedsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writes(t, copied, sealed)
+	files := func() string {
+		var all strings.Builder
+		if err := filepath.WalkDir(d.dir, func(path string, e fs.DirEntry, err error) error {
+			if path == folder {
+				return fs.SkipDir
+			}
+			if err != nil || e.IsDir() || strings.HasPrefix(e.Name(), "identity.db") {
+				return err
+			}
+			body, err := os.ReadFile(path)
+			fmt.Fprintf(&all, "%s %x\n", path, sha256.Sum256(body))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return all.String()
+	}
+	readable := nobodyMayRead(t, folder)
+	before := files()
+	err = d.gate.ChangeSecret("", "correct horse battery")
+	if !errors.Is(err, lockgate.ErrSecretNotChanged) || !strings.Contains(err.Error(), folder) || !strings.Contains(err.Error(), "Let this Identity Agent read") {
+		t.Errorf("changed, or not said why and what helps: %v", err)
+	}
+	if files() != before {
+		t.Error("something was written")
+	}
+	readable()
+	if err := d.gate.ChangeSecret("", "correct horse battery"); err != nil {
+		t.Fatalf("not changed once the folder is read: %v", err)
+	}
+	d.startsAgain()
+	defer secureenclave.KeepTheGateKey(d.dir)()
+	if seed, err := secureenclave.TheSeedAt(d.dir, copied); err != nil || !bytes.Equal(seed, d.own) {
+		t.Errorf("the copy does not open after the change: %v", err)
 	}
 }
 
