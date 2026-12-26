@@ -141,6 +141,9 @@ func ReplacePhraseMovingTo(dataDir string, phrase []byte) error {
 }
 
 func storeRecoveryPhrase(slot phraseSlot, dataDir string, phrase []byte, w SeedWrapper, requireWrap, replacing bool) error {
+	// Across the seal and the write. Taken before phraseMu, as a change of the
+	// gate key does: it holds this one when it re-seals the phrases.
+	defer KeepTheGateKey(dataDir)()
 	phraseMu.Lock()
 	defer phraseMu.Unlock()
 	if len(phrase) == 0 || len(phrase) > maxRecoveryPhraseBytes {
