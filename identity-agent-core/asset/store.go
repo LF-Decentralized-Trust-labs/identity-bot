@@ -263,22 +263,30 @@ func (s *Store) UpsertAsset(a Asset) error {
 }
 
 // saveAssetsOrPutBackLocked saves the assets. When they cannot be saved, the
-// asset id is what it was before, here as in the file: a change answered as
-// not made is not in force either.
+// asset id is what it was before, here and in the file: a change answered as
+// not made is not in force either, nor after a restart. The file is written
+// again because a save can fail after the file was replaced, when its folder
+// cannot be flushed to disk.
 func (s *Store) saveAssetsOrPutBackLocked(id string, before Asset, had bool) error {
-	kept := make(map[string]Asset, len(s.assets))
-	for k, a := range s.assets {
-		kept[k] = a.asAnOlderVersionReads()
-	}
-	err := s.saveLocked(s.assetsPath, kept)
+	err := s.saveAssetsLocked()
 	if err != nil {
 		if had {
 			s.assets[id] = before
 		} else {
 			delete(s.assets, id)
 		}
+		_ = s.saveAssetsLocked()
 	}
 	return err
+}
+
+// saveAssetsLocked writes every asset in the form an older version reads.
+func (s *Store) saveAssetsLocked() error {
+	kept := make(map[string]Asset, len(s.assets))
+	for k, a := range s.assets {
+		kept[k] = a.asAnOlderVersionReads()
+	}
+	return s.saveLocked(s.assetsPath, kept)
 }
 
 func (s *Store) DeleteAsset(id string) error {
