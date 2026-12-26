@@ -727,13 +727,13 @@ func (s *CoreServer) sendPrepareAndCheck(a *store.FoundingAttempt, params attemp
 }
 
 // foundingWitnessRule is which witnesses this device accepts in a founding it
-// anchors: those the provider registry lists as offering the witness
-// capability, at a threshold of at least one. A founding that names no
+// anchors: those it can find in the provider registry, at a threshold of at
+// least one. It judges witnesses the machine named and names none itself. A founding that names no
 // witnesses can be anchored and never confirmed (decision 4), so it is
 // accepted only where the person chose that explicitly for this founding.
 func (s *CoreServer) foundingWitnessRule(params attemptParams) ownership.WitnessRule {
 	rule := ownership.WitnessRule{LeastThreshold: 1, NoneAllowed: params.AcceptNeverConfirmed}
-	for _, w := range witness.BootstrapPool() {
+	for _, w := range witness.FindableWitnesses() {
 		if w.WitnessKey != "" {
 			rule.Accepted = append(rule.Accepted, w.WitnessKey)
 		}

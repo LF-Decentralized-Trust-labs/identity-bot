@@ -38,6 +38,28 @@ func theTestsBootstrapPool() []witness.BootstrapWitness {
 	return pool()
 }
 
+// theTestsLookup is theTestsPool for the witnesses that may only be found
+// (witness.LookupWitnesses), read through theTestsLookupWitnesses.
+var theTestsLookup = settingOf[func() []witness.BootstrapWitness](nil)
+
+func theTestsLookupWitnesses() []witness.BootstrapWitness {
+	if listed := theTestsLookup.get(); listed != nil {
+		return listed()
+	}
+	return nil
+}
+
+// usesTheLookupWitnesses makes listed the witnesses that may only be found for
+// the rest of t, as usesTheBootstrapPool does for those that may be chosen.
+func usesTheLookupWitnesses(t testing.TB, listed func() []witness.BootstrapWitness) {
+	t.Helper()
+	prior := theTestsLookup.set(listed)
+	t.Cleanup(func() {
+		endTheBackgroundWorkOfItsServers(t)
+		theTestsLookup.set(prior)
+	})
+}
+
 // theTestsPoolIsInPlace is whether witness.BootstrapWitnesses is still the
 // function TestMain installed: false once a test has written it directly.
 func theTestsPoolIsInPlace() bool {
@@ -135,7 +157,7 @@ func TestNoTestWritesTheBootstrapPoolDirectly(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(src), "BootstrapWitnesses") {
+		if !strings.Contains(string(src), "BootstrapWitnesses") && !strings.Contains(string(src), "LookupWitnesses") {
 			continue
 		}
 		f, err := parser.ParseFile(fset, name, src, 0)
@@ -148,8 +170,9 @@ func TestNoTestWritesTheBootstrapPoolDirectly(t *testing.T) {
 				return true
 			}
 			for _, lhs := range as.Lhs {
-				if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "BootstrapWitnesses" {
-					t.Errorf("%s writes witness.BootstrapWitnesses directly; use usesTheBootstrapPool", fset.Position(as.Pos()))
+				sel, ok := lhs.(*ast.SelectorExpr)
+				if ok && (sel.Sel.Name == "BootstrapWitnesses" || sel.Sel.Name == "LookupWitnesses") {
+					t.Errorf("%s writes witness.%s directly; use usesTheBootstrapPool or usesTheLookupWitnesses", fset.Position(as.Pos()), sel.Sel.Name)
 				}
 			}
 			return true

@@ -221,7 +221,7 @@ func (s *CoreServer) registryLogFromWitnesses(client *http.Client, issuer, regis
 		return nil, nil, issuerKel
 	}
 	kel := issuerKel
-	pool := witness.BootstrapPool()
+	pool := witness.FindableWitnesses()
 	asked := map[string]bool{}
 	var answers []witnessAnswer
 	askAll := func(raw [][]byte) {

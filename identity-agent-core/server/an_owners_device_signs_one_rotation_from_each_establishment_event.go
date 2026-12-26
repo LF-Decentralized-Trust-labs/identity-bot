@@ -200,7 +200,7 @@ func (s *CoreServer) noLaterEstablishmentWitnessed(aid string, records []map[str
 		need = 1
 	}
 	held := 0
-	for _, c := range witness.ReadWitnessCopies(nil, witness.BootstrapPool(), aid, records, keys) {
+	for _, c := range witness.ReadWitnessCopies(nil, witness.FindableWitnesses(), aid, records, keys) {
 		if c.Unlocated || c.Err != "" {
 			continue
 		}

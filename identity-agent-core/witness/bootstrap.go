@@ -3,6 +3,7 @@ package witness
 import (
 	"context"
 	"log"
+	"slices"
 )
 
 // Who witnesses an identity before it knows anybody.
@@ -79,15 +80,58 @@ type BootstrapWitness struct {
 // registry simply has no bootstrap witnesses, which it reports honestly.
 var BootstrapWitnesses func() []BootstrapWitness
 
-// BootstrapPool returns every service witness this agent can resolve: the
-// address book. It is wider than what a NEW identity designates (see
-// defaultBootstrapWitness), because an identity founded earlier may designate
-// any of them and must keep reaching them.
+// LookupWitnesses is the service witnesses this Identity Agent may find
+// and never choose: those the registry lists for lookup only. Set at startup
+// beside BootstrapWitnesses; nil means there are none. Read through FindableWitnesses.
+var LookupWitnesses func() []BootstrapWitness
+
+// BootstrapPool returns every service witness this Identity Agent may CHOOSE
+// for an identity. It is wider than what a NEW root identity designates (see
+// defaultBootstrapWitness): a one-relationship identifier may be given any of
+// them, and an identity founded earlier may designate any of them.
+//
+// Code that looks a witness up by the key a log names reads FindableWitnesses
+// instead. A test finds every reader of either pool and has it classified.
 func BootstrapPool() []BootstrapWitness {
 	if BootstrapWitnesses == nil {
 		return nil
 	}
 	return BootstrapWitnesses()
+}
+
+// FindableWitnesses returns every service witness this Identity Agent can FIND by
+// the key a log names it by: those it may choose, then those it may only find. It is
+// for reading what a witness holds, sending it an event, and judging a witness
+// somebody else named. Nothing that decides whom an identity names may read it.
+//
+// A witness in both lists is given once, as one that may be chosen, so an entry
+// for lookup never moves where such a witness is asked. No entry for lookup is
+// the default, whatever its listing says. The slice is the caller's own.
+func FindableWitnesses() []BootstrapWitness {
+	pool := slices.Clone(BootstrapPool())
+	if LookupWitnesses == nil {
+		return pool
+	}
+	listed := map[string]bool{}
+	for _, b := range pool {
+		listed[b.WitnessKey] = true
+	}
+	for _, b := range LookupWitnesses() {
+		if b.WitnessKey == "" || listed[b.WitnessKey] {
+			continue
+		}
+		listed[b.WitnessKey] = true
+		b.Default = false
+		pool = append(pool, b)
+	}
+	return pool
+}
+
+// mayOnlyBeFound is whether the witness with this key is listed to be found and
+// not to be chosen.
+func mayOnlyBeFound(witnessKey string) bool {
+	named := func(b BootstrapWitness) bool { return b.WitnessKey == witnessKey }
+	return !slices.ContainsFunc(BootstrapPool(), named) && slices.ContainsFunc(FindableWitnesses(), named)
 }
 
 // withBootstrap tops a contact-derived witness list up with ONE bootstrap
@@ -268,10 +312,10 @@ type RegistryWitness struct {
 	Default            bool
 }
 
-// WitnessesFromRegistry adapts a provider registry's witness endpoints into the
-// bootstrap pool.
+// WitnessesFromRegistry adapts a provider registry's witness endpoints into
+// BootstrapWitnesses, or into LookupWitnesses.
 //
-// offering is the registry's own listing for the witness capability, passed in
+// offering is the registry's own listing for the one capability or the other, passed in
 // rather than imported so that this package does not depend on the registry's
 // type — the witness engine should not need to know how operators are catalogued.
 //

@@ -13,7 +13,6 @@ import (
 	"hash/fnv"
 	"log"
 	"net/http"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -605,12 +604,12 @@ type HeldTip struct {
 }
 
 // designatedTargets finds, by witness key, where each witness is reached:
-// among this agent's witnesses and the bootstrap pool.
+// among this agent's witnesses and the service witnesses it can find.
 func (s *Service) designatedTargets(designated []string) map[string]witnessTarget {
 	known := map[string]witnessTarget{}
 	// A bootstrap witness's address is pinned: a contact naming the same key
 	// does not redirect where it is asked.
-	for _, b := range BootstrapPool() {
+	for _, b := range FindableWitnesses() {
 		known[b.WitnessKey] = witnessTarget{AID: b.AID, WitnessKey: b.WitnessKey, URL: b.URL, Commercial: true}
 	}
 	if contacts, err := s.Contacts.GetContacts(); err == nil {
@@ -632,13 +631,13 @@ func (s *Service) designatedTargets(designated []string) map[string]witnessTarge
 }
 
 // KnownAddresses is where each witness may be reached, for a read that looks a
-// witness up by its key (ReadWitnessCopies): the bootstrap pool, whose
-// addresses are pinned, and every contact the owner vouches for that says it
+// witness up by its key (ReadWitnessCopies): the service witnesses it can find,
+// whose addresses are pinned, and every contact the owner vouches for that says it
 // is a witness. A contact's word for its key is not checked when it is kept,
 // and a witness's key is public, so two contacts may name one key: both
 // addresses are given, and the read believes only what that key signed.
 func (s *Service) KnownAddresses() []BootstrapWitness {
-	pool := slices.Clone(BootstrapPool())
+	pool := FindableWitnesses()
 	pinned := map[string]bool{}
 	for _, b := range pool {
 		pinned[b.WitnessKey] = true
@@ -1667,7 +1666,7 @@ func (s *Service) HeldThrough(ctx context.Context, signerAID string, events []Si
 
 // BroadcastToDesignated sends an event to the witnesses an identity's own key
 // log designates, found by their keys among this agent's witnesses and the
-// bootstrap pool, and keeps the receipts they return. Used for an identity
+// service witnesses it can find, and keeps the receipts they return. Used for an identity
 // that names its delegator's witnesses rather than ones chosen for it here.
 func (s *Service) BroadcastToDesignated(ctx context.Context, signerAID string, rawEvent []byte, cesrSigs []string, designated []string, threshold int) error {
 	var event map[string]interface{}
