@@ -86,6 +86,9 @@ func (s *Selector) Choose(c Capability) (*Selection, error) {
 	if !c.Known() {
 		return nil, fmt.Errorf("no operator can be chosen for unknown capability %q", c)
 	}
+	if c == CapabilityWitnessLookup {
+		return nil, fmt.Errorf("an operator offering %s may be found and never chosen", c)
+	}
 	candidates := s.registry.Offering(c)
 	if len(candidates) == 0 {
 		return nil, fmt.Errorf("no operator in the registry offers %s", c)

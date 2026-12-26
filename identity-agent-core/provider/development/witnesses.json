@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "publisher": "shipped with development builds of the Identity Agent",
+  "providers": [
+    {
+      "id": "development-witnesses",
+      "operator": "test witnesses for development builds",
+      "endpoints": [
+        {
+          "capability": "witness-lookup",
+          "url": "https://witness1-dev.grapeid.org",
+          "aid": ""
+        },
+        {
+          "capability": "witness-lookup",
+          "url": "https://witness2-dev.grapeid.org",
+          "aid": ""
+        },
+        {
+          "capability": "witness-lookup",
+          "url": "https://witness3-dev.grapeid.org",
+          "aid": ""
+        }
+      ]
+    }
+  ]
+}

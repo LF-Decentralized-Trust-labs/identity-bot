@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"identity-agent-core/buildmode"
 )
 
 // Who runs the services an identity depends on.
@@ -58,6 +60,18 @@ const (
 	// which is what makes duplicity detectable.
 	CapabilityWitness Capability = "witness"
 
+	// CapabilityWitnessLookup is a witness that may be FOUND and never CHOSEN.
+	//
+	// An identity whose own key log names it reaches it: its address is known,
+	// its answers are read and events are sent to it. No identity comes to name
+	// it because this list does. The word says that role and nothing about who
+	// runs the witness or what it is for; that is said by the file an entry
+	// comes from.
+	//
+	// Only a development build acts on it (Known). To a production build it is a
+	// word it does not know, from whatever file or request it comes.
+	CapabilityWitnessLookup Capability = "witness-lookup"
+
 	// CapabilityWatcher observes OTHER identities' key events, so that a
 	// counterparty presenting a forked history can be caught.
 	CapabilityWatcher Capability = "watcher"
@@ -93,6 +107,8 @@ func (c Capability) Known() bool {
 	case CapabilityBackup, CapabilityRelay, CapabilityWitness, CapabilityWatcher,
 		CapabilityMailbox, CapabilityTunnel:
 		return true
+	case CapabilityWitnessLookup:
+		return buildmode.IsDev()
 	}
 	return false
 }
@@ -221,6 +237,11 @@ func Load(dataDir string) *Registry {
 		}
 	}
 
+	// Before the owner's files, so that the owner's word is the later one here too.
+	if buildmode.IsDev() {
+		r.loadDevelopmentWitnesses()
+	}
+
 	if dataDir == "" {
 		return r
 	}
@@ -261,7 +282,12 @@ func (r *Registry) ingest(source string, data []byte) {
 		// disk, not because anything verified it.
 		log.Printf("[provider] %s carries no signature — trusted because it is local, not because it was verified", source)
 	}
+	r.merge(source, doc)
+}
 
+// merge puts a document's operators into the registry, each replacing whole any
+// entry with its id.
+func (r *Registry) merge(source string, doc Document) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for i := range doc.Providers {
