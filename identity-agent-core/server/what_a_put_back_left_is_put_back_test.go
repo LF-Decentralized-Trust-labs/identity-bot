@@ -118,27 +118,51 @@ func TestACancelBesideAnotherIdentityLeavesWhatIsInUse(t *testing.T) {
 	}
 }
 
-// Another identity is held here, so the put-back is refused, and the seed in use cannot
-// be read now. A cancel waits for it, so what is named is the reset, which goes through.
-func TestTheResetIsNamedWhereACancelWaitsForTheSeedInUse(t *testing.T) {
+// Another identity is held here, so the put-back is refused, and a root seed cannot be read,
+// the one in use or the kept copy. The cancel is what is named, and does not wait for it:
+// what is in use stays, and the copy beside it, which a later start asks for again.
+func TestACancelBesideAnotherIdentityWaitsForNoSeed(t *testing.T) {
 	r, its, stops := aRecoveryAbandonedAtEachStep(t)
-	dir := diskOf(t, stops.at["put-back: no file written"])
-	db := theIdentityDatabase(t, dir)
-	if _, err := db.Exec("UPDATE identity SET aid = 'EAnotherIdentityThanTheRestoredOne0000000000'"); err != nil {
-		t.Fatal(err)
+	for _, unread := range []string{"the one in use", "the copy"} {
+		t.Run(unread, func(t *testing.T) {
+			dir := diskOf(t, stops.at["put-back: no file written"])
+			copied := filepath.Join(keptBy(t, dir), "files", seedsFile)
+			if err := os.WriteFile(filepath.Join(dir, seedsFile), anotherSeed, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			db := theIdentityDatabase(t, dir)
+			if _, err := db.Exec("UPDATE identity SET aid = 'EAnotherIdentityThanTheRestoredOne0000000000', public_key = 'DAnotherKeyThanTheRestoredOne00000000000000'"); err != nil {
+				t.Fatal(err)
+			}
+			db.Close()
+			path := copied
+			if unread == "the one in use" {
+				path = filepath.Join(dir, seedsFile)
+			}
+			readable := cannotBeRead(t, path)
+			s := r.startedOn(t, dir)
+			if said := strings.ToLower(answers(s, http.MethodGet, "/api/contacts").Body.String()); !strings.Contains(said, "cancel it") {
+				t.Errorf("the way out is not named: %s", said)
+			}
+			if w := answers(s, http.MethodPost, "/api/recovery/sessions/"+r.id+"/cancel"); w.Code != http.StatusOK {
+				t.Fatalf("not cancelled: %d %s", w.Code, w.Body)
+			}
+			if s.aPutBackIsUnfinished() {
+				t.Error("the cancel did not end it")
+			}
+			s.Stop()
+			readable()
+			s = r.startedOn(t, dir)
+			defer s.Stop()
+			defer secureenclave.KeepTheGateKey(dir)()
+			if now, err := secureenclave.TheSeedAt(dir, filepath.Join(dir, seedsFile)); err != nil || !bytes.Equal(now, anotherSeed) {
+				t.Errorf("what was in use is not: %v", err)
+			}
+			if kept, err := secureenclave.TheSeedAt(dir, copied); err != nil || !bytes.Equal(kept, its) {
+				t.Errorf("the copy is not kept: %v", err)
+			}
+		})
 	}
-	db.Close()
-	readable := cannotBeRead(t, filepath.Join(dir, seedsFile))
-	s := r.startedOn(t, dir)
-	if w := answers(s, http.MethodPost, "/api/recovery/sessions/"+r.id+"/cancel"); w.Code != http.StatusBadRequest {
-		t.Errorf("cancelled while the seed in use cannot be read: %d %s", w.Code, w.Body)
-	}
-	if said := answers(s, http.MethodGet, "/api/contacts").Body.String(); !strings.Contains(said, "reset this device") || strings.Contains(strings.ToLower(said), "cancel it") {
-		t.Errorf("the way out is not named: %s", said)
-	}
-	resets(t, s, http.StatusOK)
-	readable()
-	holdsWhatWasIts(t, dir, its, "after the reset")
 }
 
 func theIdentityDatabase(t *testing.T, dir string) *sql.DB {

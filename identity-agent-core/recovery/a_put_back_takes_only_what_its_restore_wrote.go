@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -446,8 +447,12 @@ func (s *Service) whatItBeginsWith(rec *sessionRecord, payload *RestoredPayload,
 // recording what it replaces, which it does before it writes anything, or may have.
 func (s *Service) keptWhatItReplaced(id string) bool {
 	_, err := os.Stat(filepath.Join(s.beforeDir(id), "record.json"))
-	return !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR)
+	return !isNotThere(err)
 }
+
+// isNotThere is whether err says that a file or folder is not there, and not that it
+// cannot be read.
+func isNotThere(err error) bool { return os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) }
 
 // hasBegun is whether a restore may have written something.
 func hasBegun(sess Session) bool { return sess.State == SessionActivating || sess.Stage != "" }
@@ -558,7 +563,18 @@ func (s *Service) anotherIsRunningLocked(id string) bool {
 // this Identity Agent started: none of them may put anything back over the
 // identity that is live now. None of those held in memory is being put back: this
 // one would not have been carried on.
-func (s *Service) endEveryOther(id string) {
+//
+// The files stays has for a session are root seeds that stay (whatStaysAtAFinish).
+func (s *Service) endEveryOther(id string, stays map[string][]string) {
+	for _, other := range s.everyOther(id) {
+		if err := s.endSessionBut(other, stays[other]...); err != nil {
+			log.Printf("[recovery] could not remove what session %s kept before its import: %v", other, err)
+		}
+	}
+}
+
+// everyOther are the sessions but id that are not being worked on, on disk too.
+func (s *Service) everyOther(id string) []string {
 	others := map[string]bool{}
 	entries, err := os.ReadDir(s.sessionsDir())
 	if err != nil && !os.IsNotExist(err) {
@@ -582,11 +598,7 @@ func (s *Service) endEveryOther(id string) {
 	}
 	s.mu.Unlock()
 	delete(others, id)
-	for other := range others {
-		if err := s.endSessionBut(other); err != nil {
-			log.Printf("[recovery] could not remove what session %s kept before its import: %v", other, err)
-		}
-	}
+	return slices.Sorted(maps.Keys(others))
 }
 
 // ErrHasBegun refuses to cancel a recovery that has begun restoring, or to end
@@ -693,6 +705,9 @@ func (s *Service) mayNotEndInItsPutBack(rec *sessionRecord, sess Session) error 
 		ends := rec.ends
 		s.mu.Unlock()
 		return fmt.Errorf("%w. To end it, %s", err, wayOut(ends))
+	}
+	if s.anIdentityStays(rec) {
+		return nil // which a reset would clear
 	}
 	if here, err := s.mayHoldWhatItWrote(rec); err != nil || !here {
 		return err

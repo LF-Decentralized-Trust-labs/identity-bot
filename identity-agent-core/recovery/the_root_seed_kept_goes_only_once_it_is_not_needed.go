@@ -181,16 +181,21 @@ func (s *Service) theSeedKeptTakesItsPlace(rec *sessionRecord, act anActOnSeeds)
 }
 
 // theSeedAtACancel is why the restore rec is not cancelled for the root seeds here,
-// nil where it may be. Asked with now, the one that is to be in use is put there.
+// nil where it may be. Asked with now, the one that is to be in use is put there. Beside
+// an identity that is held it waits for no seed that cannot be read (cannotBeToldYet).
 func (s *Service) theSeedAtACancel(rec *sessionRecord, now bool) error {
 	s.mu.Lock()
 	recorded, taken := rec.Wrote != nil, rec.SeedTaken
 	s.mu.Unlock()
+	held, _, err := s.theIdentityHeld()
+	if err != nil {
+		return fmt.Errorf("%w. Ask again", err)
+	}
 	h := s.theSeedsHere(rec)
 	switch {
 	case !recorded:
 		return nil
-	case cannotBeReadNow(h.inUse) && !taken && (h.kept == nil || cannotBeReadNow(h.kept)):
+	case held == "" && cannotBeReadNow(h.inUse) && !taken && (h.kept == nil || cannotBeReadNow(h.kept)):
 		return fmt.Errorf("%w. The one it had is kept with this recovery, which stays. Ask again", theSeedCannotBeRead(h.inUse))
 	case !now:
 		return nil

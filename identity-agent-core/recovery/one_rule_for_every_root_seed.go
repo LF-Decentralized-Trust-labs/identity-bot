@@ -29,8 +29,9 @@ import (
 //  3. That no seed is in use says that it was taken away on purpose only where that was
 //     recorded as it was done (sessionRecord.SeedTaken).
 //
-// The exception is a recovery that finishes: its identity is live then, and all that was
-// kept for any recovery goes (endEveryOther).
+// A recovery that finishes asks once more before all that was kept for any recovery goes
+// (whatStaysAtAFinish). Where the seed in use is the recovery's own and opens, all goes.
+// Where it does not, a sound one that is kept takes its place, and otherwise they stay.
 
 // anActOnSeeds is what is being done to a device that holds them.
 type anActOnSeeds int
@@ -42,6 +43,9 @@ const (
 	aPutBackOf
 	// aStartAfter is a start or a log-in once the session has ended.
 	aStartAfter
+	// aFinishOf is a recovery that finishes. Its own seed is one of its identity's, also
+	// where a machine makes the identity's key from it in a way of its own.
+	aFinishOf
 )
 
 // aRootSeed is one of the root seeds here.
@@ -74,9 +78,9 @@ type seedsUnderTheRule struct {
 	left whatIsLeftOfASession
 }
 
-// whereSeedsAreSetAside are the files, in what a restore keeps, that a root seed is
-// moved to as it goes out of use.
-var whereSeedsAreSetAside = filepath.Join("in_use", "*", filepath.Base(theSeedsFile))
+// whereSeedsAreSetAside is the folder, in what a restore keeps, that a root seed is
+// moved to as it goes out of use, each into a numbered folder of its own.
+const whereSeedsAreSetAside = "in_use"
 
 // aSeedWasMoved is called after each change to a root seed's file. A test stops there.
 var aSeedWasMoved = func() {}
@@ -129,18 +133,30 @@ func (s *Service) theSeedsUnderTheRule(dir string, act anActOnSeeds) (*seedsUnde
 		if err != nil {
 			return aRootSeed{path: path, why: err, mark: markOfAFile(path)}
 		}
-		return aRootSeed{path: path, mark: seedMark(seed), makes: makes(seed)}
+		mark := seedMark(seed)
+		return aRootSeed{path: path, mark: mark, makes: makes(seed) || act == aFinishOf && mark == r.wrote}
 	}
 	r.inUse = read(filepath.Join(s.DataDir, theSeedsFile))
 	if r.had = read(theCopyKept(dir, whereTheSeedIsKept)); errors.Is(r.had.why, secureenclave.ErrNoRootSeed) {
 		r.had = aRootSeed{why: secureenclave.ErrNoRootSeed}
 	}
-	set, err := filepath.Glob(filepath.Join(dir, whereSeedsAreSetAside))
-	if err != nil {
-		return nil, err
+	// A folder that cannot be read is not an empty one: it stays as a seed that cannot be
+	// read does.
+	aside := filepath.Join(dir, whereSeedsAreSetAside)
+	set, err := os.ReadDir(aside)
+	if err != nil && !isNotThere(err) {
+		r.aside = append(r.aside, aRootSeed{path: aside, why: err})
 	}
-	for _, path := range set {
-		r.aside = append(r.aside, read(path))
+	for _, folder := range set {
+		if !folder.IsDir() {
+			continue
+		}
+		if seed := read(filepath.Join(aside, folder.Name(), filepath.Base(theSeedsFile))); !errors.Is(seed.why, secureenclave.ErrNoRootSeed) {
+			r.aside = append(r.aside, seed)
+		}
+	}
+	if act == aFinishOf && !recorded && r.inUse.why == nil {
+		r.inUse.makes = true // a session saved before what it wrote was recorded
 	}
 	if _, once := theSeedSetAside(dir); !recorded && act == aPutBackOf && r.inUse.why == nil && !once &&
 		(sess.ApprovedTip != "" || held != "" && held == sess.IdentityAID) {
@@ -191,7 +207,12 @@ func (r *seedsUnderTheRule) instead() *aRootSeed {
 }
 
 // cannotBeToldYet is why it is not known now whether one that is kept is to be in use.
+// A cancel beside an identity that stays, and a finish, do not wait for that: what is in
+// use stays, and so does the copy, which a later start asks for again.
 func (r *seedsUnderTheRule) cannotBeToldYet() error {
+	if r.held != "" && (r.act == aCancelOf || r.act == aFinishOf) {
+		return nil
+	}
 	if !r.stays() && !r.taken && cannotBeReadNow(r.had.why) {
 		return fmt.Errorf("the copy of the root seed this device had cannot be read now: %w", r.had.why)
 	}
@@ -253,7 +274,7 @@ func (s *Service) goesOutOfUse(r *seedsUnderTheRule, dir string) error {
 		return nil
 	}
 	for n := 1; ; n++ {
-		to := filepath.Join(dir, "in_use", strconv.Itoa(n), filepath.Base(theSeedsFile))
+		to := filepath.Join(dir, whereSeedsAreSetAside, strconv.Itoa(n), filepath.Base(theSeedsFile))
 		if _, err := os.Lstat(to); err == nil {
 			continue
 		} else if !os.IsNotExist(err) {
@@ -296,6 +317,9 @@ func (s *Service) recordThatItIsTaken(r *seedsUnderTheRule, dir string) error {
 		rec.SeedTaken = true
 		s.mu.Unlock()
 		if err := s.writeSession(rec); err != nil {
+			s.mu.Lock()
+			rec.SeedTaken = false // it is only once it is written, and is written again
+			s.mu.Unlock()
 			return fmt.Errorf("record that a root seed is taken away: %w", err)
 		}
 	}
@@ -383,6 +407,49 @@ func (s *Service) whatStaysOfItsSeeds(id string, act anActOnSeeds) (files []stri
 	aSeedWasMoved()
 	log.Printf("[recovery] a root seed this device had is not in use, and stays where the recovery kept it")
 	return append(files, whereItIsSaidWhatIsLeft(dir)), nil
+}
+
+// whatStaysAtAFinish is asked as the recovery id finishes, before all that was kept for
+// any recovery goes: the files that stay, by session. They are none where the seed in use
+// is the recovery's own and opens, or once one that was kept is in use in its place.
+func (s *Service) whatStaysAtAFinish(id string) (map[string][]string, error) {
+	if s.DataDir == "" {
+		return nil, nil
+	}
+	stays := map[string][]string{}
+	for _, of := range append([]string{id}, s.everyOther(id)...) {
+		act := aCancelOf
+		if of == id {
+			act = aFinishOf
+		}
+		settled, err := s.theSeedAtAFinish(id, of, act)
+		if err != nil {
+			return nil, err
+		}
+		if settled {
+			return nil, nil
+		}
+		if stays[of], err = s.whatStaysOfItsSeeds(of, act); err != nil {
+			return nil, err
+		}
+	}
+	return stays, nil
+}
+
+// theSeedAtAFinish puts the seed that is to be in use there, of what the session of
+// kept, and answers whether the one in use is a seed of the identity of the recovery id,
+// which finishes.
+func (s *Service) theSeedAtAFinish(id, of string, act anActOnSeeds) (settled bool, err error) {
+	defer s.holdTheSecretFor(theSeedsFile)()
+	r, err := s.theSeedsUnderTheRule(s.beforeDir(id), aFinishOf)
+	if err != nil || r.stays() {
+		return err == nil, err
+	}
+	changed, err := s.theRightSeedIsInUse(s.beforeDir(of), act)
+	if changed && err == nil && s.TheRootSeedChanged != nil {
+		s.TheRootSeedChanged()
+	}
+	return changed, err
 }
 
 // putBackTheSeedLeftIn is theRightSeedIsInUse for what a session that has ended left in

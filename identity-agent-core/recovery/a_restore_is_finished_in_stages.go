@@ -373,7 +373,11 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 
 	// Before this session goes, so one stopped here ends the others when it is
 	// carried on.
-	s.endEveryOther(sessionID)
+	stays, err := s.whatStaysAtAFinish(sessionID)
+	if err != nil {
+		return nil, &ErrRestoreCanBeRetried{Err: err}
+	}
+	s.endEveryOther(sessionID, stays)
 	s.mu.Lock()
 	rec.Session.State = SessionActivated
 	rec.Session.Waiting, rec.Session.WaitingFor, rec.Session.Duplicity = "", nil, nil
@@ -392,7 +396,7 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 	// What the import replaced was kept only so an unfinished restore could
 	// be abandoned. A finished one has no use for it, and on a restore in
 	// place it is a whole copy of the identity it replaced.
-	if err := s.forgetWhatWasKept(sessionID); err != nil {
+	if err := s.forgetWhatWasKept(sessionID, stays[sessionID]...); err != nil {
 		log.Printf("[recovery] could not remove what session %s kept before its import: %v", sessionID, err)
 	}
 	return &done, nil

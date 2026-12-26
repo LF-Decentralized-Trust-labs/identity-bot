@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -151,13 +152,40 @@ func gateKeyFilesAt(dataDir string) map[string]gateKeyFile {
 			files[filepath.FromSlash(rel)] = file
 			continue
 		}
-		found, _ := fs.Glob(os.DirFS(dataDir), rel)
 		file.copied = true
-		for _, rel := range found {
-			files[filepath.FromSlash(rel)] = file
+		for _, rel := range whatAPatternFinds(dataDir, "", strings.Split(rel, "/")) {
+			files[rel] = file
 		}
 	}
 	return files
+}
+
+// whatAPatternFinds is what the segments match under at in dataDir. A folder that cannot
+// be read is one of them itself, since what is in it is not known: reading it fails as
+// reading a copy does.
+func whatAPatternFinds(dataDir, at string, segments []string) (found []string) {
+	if len(segments) == 0 {
+		return []string{at}
+	}
+	// A file where a folder is to be holds nothing.
+	leads := func(kind fs.FileMode) bool { return len(segments) == 1 || kind.IsDir() || kind&fs.ModeSymlink != 0 }
+	if !strings.ContainsAny(segments[0], "*?[") {
+		next := filepath.Join(at, segments[0])
+		if is, err := os.Lstat(filepath.Join(dataDir, next)); errors.Is(err, fs.ErrNotExist) || err == nil && !leads(is.Mode()) {
+			return nil
+		}
+		return whatAPatternFinds(dataDir, next, segments[1:])
+	}
+	entries, err := os.ReadDir(filepath.Join(dataDir, at))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return []string{at}
+	}
+	for _, e := range entries {
+		if is, _ := path.Match(segments[0], e.Name()); is && leads(e.Type()) {
+			found = append(found, whatAPatternFinds(dataDir, filepath.Join(at, e.Name()), segments[1:])...)
+		}
+	}
+	return found
 }
 
 // ReSealGateHeldSecrets moves everything held under the gate key besides the

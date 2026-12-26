@@ -15,8 +15,8 @@ import (
 // hardware does not open the copy now, the copy is damaged, or another seed is in use.
 // It then stays where the recovery kept it, and a change of the identity secret seals it
 // again as before. It is a few kilobytes, and may be the last. A later start or log-in
-// asks again (one_rule_for_every_root_seed.go). Once a recovery finishes here it is
-// removed with all that was kept.
+// asks again (one_rule_for_every_root_seed.go). Once a recovery finishes here with
+// a sound seed in use it is removed with all that was kept.
 
 // whatIsLeftOfASession is written beside a root seed that stays once its session has
 // ended.
@@ -45,14 +45,16 @@ func markOfAFile(path string) string {
 	return "file:" + hex.EncodeToString(sum[:])
 }
 
-// removeAllBut removes every file under dir but those named, and the folders that are
-// empty then.
+// removeAllBut removes every file under dir but those named, with all that is in one that
+// is a folder, and the folders that are empty then.
 func removeAllBut(dir string, but []string) error {
 	var folders []string
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 			return err
+		case d.IsDir() && slices.Contains(but, path):
+			return fs.SkipDir
 		case d.IsDir():
 			folders = append(folders, path)
 			return nil
@@ -74,8 +76,18 @@ func removeAllBut(dir string, but []string) error {
 // has ended left it, it opens now, and nothing sound is in use. Asked at a start and a
 // log-in, once every put-back that can be finished is.
 func (s *Service) PutBackASeedThatWasLeft() {
-	found, err := filepath.Glob(whereItIsSaidWhatIsLeft(s.beforeDir("*")))
-	if err != nil || len(found) == 0 {
+	kept, err := os.ReadDir(s.sessionsDir())
+	if err != nil && !isNotThere(err) {
+		log.Printf("[recovery] the root seeds that recoveries left cannot be listed now: %v", err)
+	}
+	var found []string
+	for _, e := range kept {
+		dir := filepath.Join(s.sessionsDir(), e.Name())
+		if _, err := os.Lstat(whereItIsSaidWhatIsLeft(dir)); strings.HasSuffix(dir, ".before") && !isNotThere(err) {
+			found = append(found, dir)
+		}
+	}
+	if len(found) == 0 {
 		return
 	}
 	s.mu.Lock()
@@ -86,8 +98,7 @@ func (s *Service) PutBackASeedThatWasLeft() {
 		}
 	}
 	s.mu.Unlock()
-	for _, path := range found {
-		dir := filepath.Dir(path)
+	for _, dir := range found {
 		if _, err := os.Lstat(strings.TrimSuffix(dir, ".before") + ".json"); !os.IsNotExist(err) {
 			continue // its session has not ended
 		}

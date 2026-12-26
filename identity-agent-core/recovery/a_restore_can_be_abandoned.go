@@ -739,7 +739,7 @@ func init() {
 	each := (&Service{}).beforeDir("*")
 	secureenclave.RegisterACopyOfTheRootSeed(filepath.Join(each, whereTheSeedIsKept))
 	secureenclave.RegisterACopyOfTheRootSeed(whereACopyIsOnceBack(each, whereTheSeedIsKept))
-	secureenclave.RegisterACopyOfTheRootSeed(filepath.Join(each, whereSeedsAreSetAside))
+	secureenclave.RegisterACopyOfTheRootSeed(filepath.Join(each, whereSeedsAreSetAside, "*", filepath.Base(theSeedsFile)))
 }
 
 // holdTheSecretFor holds the identity secret as it is where rel is the root
@@ -1183,6 +1183,18 @@ func (s *Service) forgetWhatWasKept(id string, but ...string) error {
 // ForgetWhatAFinishedRestoreKept removes what the import of the session id
 // replaced, where the device stopped after its restore was finished and before
 // this was removed.
+//
+// What it left of root seeds as it finished stays (whatStaysAtAFinish).
 func (s *Service) ForgetWhatAFinishedRestoreKept(id string) error {
-	return s.forgetWhatWasKept(id)
+	left := whereItIsSaidWhatIsLeft(s.beforeDir(id))
+	if _, err := os.Lstat(left); isNotThere(err) {
+		return s.forgetWhatWasKept(id)
+	}
+	letGo := s.holdTheSecretFor(theSeedsFile)
+	r, err := s.theSeedsUnderTheRule(s.beforeDir(id), aStartAfter)
+	letGo()
+	if err != nil {
+		return err
+	}
+	return s.forgetWhatWasKept(id, append(r.kept(), left)...)
 }
