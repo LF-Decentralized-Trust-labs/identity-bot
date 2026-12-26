@@ -110,6 +110,9 @@ type gateKeyFile struct {
 	mustMove bool
 	// copied is that a pattern found it: a copy kept beside the key in use.
 	copied bool
+	// seed is that the file is a copy of the root seed's own file, which is
+	// written and opened in another way than a held key.
+	seed bool
 }
 
 // RegisterGateSealedKeyFile tells this package that the file at rel (relative to
@@ -158,9 +161,10 @@ func gateKeyFilesAt(dataDir string) map[string]gateKeyFile {
 }
 
 // ReSealGateHeldSecrets moves everything held under the gate key besides the
-// root seed (the recovery phrases and the registered key files) from one key to
-// another. open must accept what either key sealed, so that doing it twice, as a
-// crash and a retry do, is the same as once. Nothing held is not an error.
+// root seed in use (the kept copies of a root seed, the recovery phrases and the
+// registered key files) from one key to another. open must accept what either key
+// sealed, so that doing it twice, as a crash and a retry do, is the same as once.
+// Nothing held is not an error.
 //
 // A key file that is damaged, or that neither key opens, is left as it is and
 // logged: there is nothing in it to move, and it must not keep the seed, which
@@ -191,6 +195,12 @@ func reSealGateHeldSecrets(dataDir string, open, seal func([]byte) ([]byte, erro
 		}
 	}
 	for rel, file := range gateKeyFilesAt(dataDir) {
+		if file.seed {
+			if err := reSealAKeptSeed(filepath.Join(dataDir, rel), dataDir, open, seal, write); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := reSealKeyFile(filepath.Join(dataDir, rel), file.what, dataDir, open, seal, asked && file.mustMove, write); err != nil {
 			return err
 		}
@@ -224,7 +234,15 @@ func reSealKeyFile(path, what, dataDir string, open, seal func([]byte) ([]byte, 
 		if refuse && !errors.Is(err, ErrNotAHeldKey) {
 			return fmt.Errorf("%w: the %s key: %w", ErrAKeyThatMustMoveDoesNotOpen, what, err)
 		}
-		if theHardwareRefuses(dataDir, what, held) {
+		name, wrapped := HeldKeysWrapKey(held)
+		if wrapped && theHardwareRefuses(dataDir, name, func() bool {
+			for _, use := range []string{what + keyUnderGateSuffix, what} {
+				if _, _, err := OpenKeyHeldUnderTheWrapper(use, held); err == nil {
+					return true
+				}
+			}
+			return false
+		}) {
 			log.Printf("[secureenclave] ERROR: this device's hardware works and does not open the %s key, which is left as it is: %v", what, err)
 			return nil
 		}
@@ -251,17 +269,17 @@ func reSealKeyFile(path, what, dataDir string, open, seal func([]byte) ([]byte, 
 const theHardwareIsAskedAgainAfter = 700 * time.Millisecond
 
 // theHardwareRefuses reports whether this device's hardware works now, shown by
-// wrapping and opening a test value, and still does not open held however often
-// it is asked, some time apart: it was wrapped by a chip that was cleared, or by
-// another device. The test value goes under the hardware key held names.
-func theHardwareRefuses(dataDir, what string, held []byte) bool {
+// wrapping and opening a test value, and still does not open what opens asks for
+// however often it is asked, some time apart: it was wrapped by a chip that was
+// cleared, or by another device. The test value goes under the hardware key name,
+// the one that is recorded with what does not open.
+func theHardwareRefuses(dataDir, name string, opens func() bool) bool {
 	probe := make([]byte, 32)
 	if _, err := rand.Read(probe); err != nil {
 		return false
 	}
-	name, wrapped := HeldKeysWrapKey(held)
 	base := platformSeedWrapper()
-	if !wrapped || base == nil {
+	if base == nil {
 		return false
 	}
 	same, err := wrapperThatOpens(base, name)
@@ -279,10 +297,8 @@ func theHardwareRefuses(dataDir, what string, held []byte) bool {
 		if back, err := same.Unwrap(test); err != nil || !bytes.Equal(back, probe) {
 			return false
 		}
-		for _, name := range []string{what + keyUnderGateSuffix, what} {
-			if _, _, err := OpenKeyHeldUnderTheWrapper(name, held); err == nil {
-				return false
-			}
+		if opens() {
+			return false
 		}
 	}
 	return true
@@ -339,11 +355,11 @@ func reSealPhrase(slot phraseSlot, dataDir string, open, seal func([]byte) ([]by
 }
 
 // AHeldSecretLacksTheGateLayer reports whether any secret this package knows
-// holds (a recovery phrase, a registered key file) exists at dataDir without the
-// gate layer, so that code running as the same user could read it while the
-// identity is locked. It reads only what the files say about themselves and
-// asks the platform nothing, so a screen can poll it. A file that cannot be
-// read as an envelope counts as lacking the layer.
+// holds (a recovery phrase, a registered key file, a kept copy of the root seed)
+// exists at dataDir without the gate layer, so that code running as the same user
+// could read it while the identity is locked. It reads only what the files say
+// about themselves and asks the platform nothing, so a screen can poll it. A file
+// that cannot be read as an envelope counts as lacking the layer, but for a copy.
 func AHeldSecretLacksTheGateLayer(dataDir string) bool {
 	for _, slot := range []phraseSlot{slotInForce, slotMovingTo} {
 		raw, err := os.ReadFile(slot.path(dataDir))
@@ -359,6 +375,13 @@ func AHeldSecretLacksTheGateLayer(dataDir string) bool {
 		raw, err := os.ReadFile(filepath.Join(dataDir, rel))
 		if errors.Is(err, os.ErrNotExist) {
 			continue
+		}
+		if file.seed {
+			var env seedEnvelope
+			if err != nil || json.Unmarshal(raw, &env) == nil && env.V >= 1 && env.Wrap != "" && env.Gate == "" {
+				return true
+			}
+			continue // under the gate, or damaged: no seed is in it
 		}
 		var env heldKeyEnvelope
 		bad := err == nil && (json.Unmarshal(raw, &env) != nil || env.V < 1 || env.Wrap == "")

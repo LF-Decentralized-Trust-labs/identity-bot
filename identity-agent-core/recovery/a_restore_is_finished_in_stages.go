@@ -128,6 +128,9 @@ type BeyondBackup struct {
 	Interactions  int `json:"interactions"`
 	// WitnessedTip is the place of the witnessed log's newest event.
 	WitnessedTip int `json:"witnessed_tip"`
+	// Last is the digest of that event, by which a restore tells it from one
+	// written on this device at the same place. It is answered to nobody.
+	Last string `json:"-"`
 	// NotOnThisDevice are the anchors of those events that no restored record
 	// matches: things made after the backup that are not on this device, such
 	// as a credential issued since, which this machine cannot revoke.
@@ -246,17 +249,51 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 	// A restore by approval past its import is carried on only while this
 	// machine still holds what it imported: one whose put-back began, by
 	// hand or by a stop part-way through, is not finished from what is left.
-	if sess.ApprovedTip != "" && s.Store != nil {
-		if held, err := s.Store.GetIdentity(); err != nil || held == nil || held.AID != aid {
+	// Nor is one by the words whose identity another recovery's put-back took.
+	if s.Store != nil {
+		held, err := s.Store.GetIdentity()
+		switch gone := err != nil || held == nil || held.AID != aid; {
+		case gone && sess.ApprovedTip != "":
 			return nil, ErrIdentityNotHeld
+		case err != nil:
+			return nil, &ErrRestoreCanBeRetried{Err: err}
+		case gone:
+			return nil, fmt.Errorf("%w: cancel this recovery, and start it again from the backup", ErrIdentityNotHeld)
 		}
+	}
+	if err := s.recordWhatAnEarlierVersionLeft(rec); err != nil {
+		return nil, &ErrRestoreCanBeRetried{Err: err}
 	}
 
 	if sess.Stage == StageWritten {
 		if s.AdoptWitnessedLog != nil {
-			beyond, err := s.AdoptWitnessedLog(aid)
+			// What it takes from the witnesses is this restore's own only
+			// where the log ended as this restore left it. That it is taken is
+			// written down first, and the tip at once: after a stop nobody can
+			// tell whose the events beyond it are (whatTheRestoreWrote.Taking).
+			before, err := s.tipOf(aid)
 			if err != nil {
-				err = s.waitsWhereItMayNotBeAbandoned(sess, err)
+				return nil, &ErrRestoreCanBeRetried{Err: err}
+			}
+			s.mu.Lock()
+			asItLeftIt := rec.Wrote != nil && rec.Wrote.Tip == before
+			if asItLeftIt {
+				rec.Wrote = &whatTheRestoreWrote{Seed: rec.Wrote.Seed, Tip: rec.Wrote.Tip, Taking: true}
+			}
+			s.mu.Unlock()
+			if asItLeftIt {
+				if err := s.writeSession(rec); err != nil {
+					return nil, &ErrRestoreCanBeRetried{Err: err}
+				}
+			}
+			beyond, err := s.AdoptWitnessedLog(aid)
+			if asItLeftIt && s.noteWhatWasTaken(rec, aid, beyond, err) {
+				if werr := s.writeSession(rec); werr != nil && err == nil {
+					err = werr
+				}
+			}
+			if err != nil {
+				err = s.waitsWhereItMayNotBeAbandoned(rec, err)
 				s.recordWaiting(rec, err)
 				return nil, passOrRetry(err)
 			}
@@ -315,6 +352,9 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 		}
 	}
 
+	// Before this session goes, so one stopped here ends the others when it is
+	// carried on.
+	s.endEveryOther(sessionID)
 	s.mu.Lock()
 	rec.Session.State = SessionActivated
 	rec.Session.Waiting, rec.Session.WaitingFor, rec.Session.Duplicity = "", nil, nil
@@ -381,25 +421,41 @@ func passOrRetry(err error) error {
 	return &ErrRestoreCanBeRetried{Err: err}
 }
 
-// waitsWhereItMayNotBeAbandoned is err, or a wait in place of the refusal that
-// says to abandon the restore, where Abandon refuses because its rotation is
-// made and was not recorded. A restore an owner approved is ended by its
-// exchange instead.
-func (s *Service) waitsWhereItMayNotBeAbandoned(sess Session, err error) error {
+// waitsWhereItMayNotBeAbandoned is err, or, in place of a refusal that says to
+// abandon the restore where Abandon would refuse, what is open instead: to
+// cancel it, or to wait. A restore an owner approved is ended by its exchange.
+func (s *Service) waitsWhereItMayNotBeAbandoned(rec *sessionRecord, err error) error {
+	s.mu.Lock()
+	sess := rec.Session
+	s.mu.Unlock()
 	var cannot *ErrRestoreCannotFinish
 	if sess.ApprovedTip != "" || !errors.As(err, &cannot) {
+		return err
+	}
+	_, why := s.whatAnAbandonPutsBack(rec, sess)
+	if why == nil {
 		return err
 	}
 	made, readErr := s.theRecoveryRotationIsMade(sess)
 	if readErr != nil {
 		return readErr
 	}
-	if !made {
-		return err
-	}
 	wait := cannot.WaitingForWitnesses
-	wait.Reason = "its recovery rotation is made, and too few of the witnesses this identity names can be found " +
-		"from here to read its key log; it goes on once they can be found"
+	const tooFew = "too few of the witnesses this identity names can be found from here to read its key log"
+	switch {
+	case s.mayNotBeEndedAsItIs(rec) == nil:
+		wait.Reason = tooFew + ". Cancel it to end it and keep what this device holds"
+		return &ErrRestoreCannotFinish{WaitingForWitnesses: wait}
+	case made:
+		wait.Reason = "its recovery rotation is made, and " + tooFew + "; it goes on once they can be found"
+	case !sess.FreshMachine:
+		wait.Reason = tooFew + ", and this device held an identity when this recovery began, so nothing is taken away. " +
+			"It goes on once they can be found; until then this device holds the identity as it is"
+	default:
+		wait.Reason = tooFew + ", and what this device holds is not shown to be this recovery's alone, so nothing is " +
+			"taken away. It goes on once they can be found. If they never can be from here, recover from the " +
+			"backup on a device that can find them"
+	}
 	return &ErrWaitingForWitnesses{WaitingForWitnesses: wait}
 }
 
@@ -441,11 +497,7 @@ func (s *Service) tipOf(aid string) (string, error) {
 	if len(events) == 0 {
 		return "", nil
 	}
-	var body struct {
-		D string `json:"d"`
-	}
-	_ = json.Unmarshal([]byte(events[len(events)-1].EventJSON), &body)
-	return body.D, nil
+	return digestOf(events[len(events)-1]), nil
 }
 
 // rotateTheRestoredIdentity makes the recovery rotation of the identity just

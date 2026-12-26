@@ -280,9 +280,10 @@ func recordWhereThePersonsSeedCameFrom(dataDir string, payload *RestoredPayload,
 }
 
 // nothingHereIsLostByPuttingBack is whether this device holds nothing a
-// restore that is later put back would take away: no identity, and no root
-// seed, or only the seed a machine that waits to be owned made for itself,
-// which is kept before the restore replaces it and put back with the rest.
+// restore that is later put back would take away: no identity, and no root seed
+// but one that is kept before the restore stores its own and put back with the
+// rest. On a person's device that is the seed the restore brings, handed over
+// before it; on a machine that waits to be owned, the one it made for itself.
 func (s *Service) nothingHereIsLostByPuttingBack() bool {
 	if s.Store != nil {
 		if id, err := s.Store.GetIdentity(); err != nil || id != nil {
@@ -293,5 +294,6 @@ func (s *Service) nothingHereIsLostByPuttingBack() bool {
 	if errors.Is(err, secureenclave.ErrNoRootSeed) {
 		return true
 	}
-	return err == nil && s.Kind == devicekind.Machine && secureenclave.ThisMachinesOwnSeedIsStored(s.DataDir)
+	return err == nil && (s.Kind == devicekind.PersonsDevice ||
+		s.Kind == devicekind.Machine && secureenclave.ThisMachinesOwnSeedIsStored(s.DataDir))
 }

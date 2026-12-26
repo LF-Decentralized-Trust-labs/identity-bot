@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"identity-agent-core/foundingproof"
+	"identity-agent-core/secureenclave"
 )
 
 // SessionIDFor is the session of the restore an exchange approved: named by
@@ -115,17 +116,14 @@ func (s *Service) RestoreApproved(id string, payload *RestoredPayload, approvedT
 		s.mu.Unlock()
 		return nil, fmt.Errorf("this restore has a session already")
 	}
-	s.sessions[id] = rec
-	if s.activating == nil {
-		s.activating = map[string]bool{}
-	}
-	s.activating[id] = true
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.activating, id)
+	if err := s.anotherIsUnderWayLocked(id, false); err != nil {
 		s.mu.Unlock()
-	}()
+		return nil, err
+	}
+	s.sessions[id] = rec
+	release := s.claimLocked(id)
+	s.mu.Unlock()
+	defer release()
 	if err := s.writeSession(rec); err != nil {
 		s.mu.Lock()
 		delete(s.sessions, id)
@@ -155,17 +153,10 @@ func (s *Service) Resume(id string) (*Session, error) {
 		s.mu.Unlock()
 		return nil, ErrActivationInProgress
 	}
-	if s.activating == nil {
-		s.activating = map[string]bool{}
-	}
-	s.activating[id] = true
+	release := s.claimLocked(id)
 	stage := rec.Session.Stage
 	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.activating, id)
-		s.mu.Unlock()
-	}()
+	defer release()
 	if stage == "" {
 		return nil, ErrImportInterrupted
 	}
@@ -226,17 +217,10 @@ func (s *Service) EndApproved(id, code string) error {
 	}
 	// One at a time: an owner's abandon and the exchange's own end never put
 	// back at once.
-	if s.activating == nil {
-		s.activating = map[string]bool{}
-	}
-	s.activating[id] = true
+	release := s.claimLocked(id)
 	sess := rec.Session
 	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.activating, id)
-		s.mu.Unlock()
-	}()
+	defer release()
 	if sess.ApprovedTip == "" {
 		return &ErrCannotAbandon{Why: "it is not a restore by an owner's approval"}
 	}
@@ -257,6 +241,36 @@ func (s *Service) EndApproved(id, code string) error {
 				"so the restore goes live and is not abandoned"}
 		}
 	}
+	_, err := os.Stat(filepath.Join(s.beforeDir(id), "record.json"))
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("whether this restore wrote anything cannot be read: %w", err)
+	}
+	var kept *whatTheImportReplaced
+	if err == nil {
+		if !sess.FreshMachine {
+			return &ErrCannotAbandon{Why: "this machine held an identity before this restore began, " +
+				"and putting back could remove what was here"}
+		}
+		kept, err = s.whatIsPutBack(rec)
+		if errors.Is(err, errTheRecordIsDamaged) && sess.PuttingBack != "" {
+			// Its put-back can never be finished. Where neither its identity
+			// nor its root seed is here it is ended, so that the machine is
+			// not kept from other work by it.
+			held, _, rerr := s.theIdentityHeld()
+			if rerr != nil {
+				return rerr
+			}
+			seed, serr := secureenclave.LoadRootSeed(s.DataDir)
+			clear(seed)
+			if held != sess.IdentityAID && (errors.Is(serr, secureenclave.ErrNoRootSeed) || s.theSeedIsTheOneKept(id)) {
+				return s.endSession(id)
+			}
+			return fmt.Errorf("%w. This machine may hold what the restore wrote: erase its data to begin again", err)
+		}
+		if err != nil {
+			return err
+		}
+	}
 	if sess.PuttingBack == "" {
 		if code == "" {
 			code = "interrupted"
@@ -272,18 +286,10 @@ func (s *Service) EndApproved(id, code string) error {
 			return fmt.Errorf("could not record that this restore is being put back: %w", err)
 		}
 	}
-	_, err := os.Stat(filepath.Join(s.beforeDir(id), "record.json"))
-	switch {
-	case err == nil:
-		if !sess.FreshMachine {
-			return &ErrCannotAbandon{Why: "this machine held an identity before this restore began, " +
-				"and putting back could remove what was here"}
-		}
-		if err := s.putBack(id); err != nil {
+	if kept != nil {
+		if err := s.putBack(id, *kept); err != nil {
 			return err
 		}
-	case !os.IsNotExist(err):
-		return fmt.Errorf("whether this restore wrote anything cannot be read: %w", err)
 	}
 	return s.endSession(id)
 }

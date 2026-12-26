@@ -537,12 +537,18 @@ func (s *CoreServer) checkTheWitnessedLogBeforeARestore(in recovery.WitnessCheck
 // beyond and installs nothing.
 func (s *CoreServer) adoptTheWitnessedLog(aid string) (*recovery.BeyondBackup, error) {
 	identity, err := s.DataStore.GetIdentity()
-	if err != nil || identity == nil {
+	if err != nil {
 		return nil, fmt.Errorf("the restored identity cannot be read: %w", err)
 	}
+	if identity == nil {
+		return nil, recovery.ErrIdentityNotHeld
+	}
 	held, err := s.DataStore.GetEvents(aid)
-	if err != nil || len(held) == 0 {
-		return nil, fmt.Errorf("the restored key log cannot be read: %v", err)
+	if err != nil {
+		return nil, fmt.Errorf("the restored key log cannot be read: %w", err)
+	}
+	if len(held) == 0 {
+		return nil, fmt.Errorf("this device holds no key log of the restored identity %s", aid)
 	}
 	var seeds [][]byte
 	if !identity.HandedOver {
@@ -628,6 +634,7 @@ func (s *CoreServer) holdsCredential(said string) bool {
 func beyondOf(beyond []map[string]interface{}, held int) *recovery.BeyondBackup {
 	out := &recovery.BeyondBackup{Events: len(beyond), WitnessedTip: held - 1 + len(beyond)}
 	for _, rec := range beyond {
+		out.Last = witness.EventDigestOf(rec)
 		if eventOf(rec).establishment() {
 			out.Establishment++
 		} else {

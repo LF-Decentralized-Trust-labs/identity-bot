@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -220,6 +221,13 @@ func (s *CoreServer) handleSetRootSeed(w http.ResponseWriter, r *http.Request) {
 	// words: see wordsAndSeedOneAtATime.
 	release := s.wordsAndSeedOneAtATime()
 	defer release()
+	// The seed stored already, handed over again, changes nothing here.
+	held, err := secureenclave.LoadRootSeed(s.DataDir)
+	same := err == nil && subtle.ConstantTimeCompare(held, seed) == 1
+	clear(held)
+	if !same && s.refuseWhileARecoveryIsUnderWay(w) {
+		return
+	}
 	if s.refuseASeedTheHeldWordsDoNotMake(w, seed) {
 		return
 	}

@@ -2,6 +2,7 @@ package recovery
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,9 +24,8 @@ import (
 // good. Abandon is the deliberate way out: it puts back everything the import
 // replaced, from what was kept just before it wrote anything, and ends the
 // session. It is allowed only where this machine held no identity when the
-// import began, and no root seed but one a machine that waits to be owned made
-// for itself, which is kept and put back, so it only ever removes what this
-// restore wrote.
+// import began. A root seed it held then is kept and put back, so it only ever
+// removes what this restore wrote.
 // And it is allowed only until the restore's recovery rotation is made. From
 // then on a witness may hold that rotation, and only this machine sends it to
 // the others: put back while fewer of them hold it than the identity's
@@ -35,7 +35,11 @@ import (
 // finishes, so an unfinished one added nothing there.
 
 // ErrCannotAbandon refuses an abandon, saying why.
-type ErrCannotAbandon struct{ Why string }
+type ErrCannotAbandon struct {
+	Why string
+	// instead is what ends it, where the reason itself tells that.
+	instead string
+}
 
 func (e *ErrCannotAbandon) Error() string { return "this restore cannot be abandoned: " + e.Why }
 
@@ -126,9 +130,11 @@ func (s *Service) keepWhatTheImportReplaces(id string, checked *checkedPayload) 
 }
 
 // Abandon ends a restore that has begun and not finished, and puts back what
-// its import replaced. It refuses a restore that is running now, one that has
-// not begun its import (cancel ends that), one that began on a machine that
-// already held an identity, and one whose recovery rotation is made.
+// its import replaced, nothing where it stopped before it wrote anything. It
+// refuses a restore that is running now, one that has not begun its import
+// (cancel ends that), one that began on a machine that already held an
+// identity, one whose recovery rotation is made, and one that did not write the
+// identity or the root seed this device holds now.
 func (s *Service) Abandon(id string) error {
 	s.mu.Lock()
 	rec, ok := s.sessions[id]
@@ -146,52 +152,110 @@ func (s *Service) Abandon(id string) error {
 		s.mu.Unlock()
 		return &ErrCannotAbandon{Why: "it is being activated or put back now"}
 	}
+	if s.anotherIsRunningLocked(id) {
+		s.mu.Unlock()
+		return &ErrCannotAbandon{Why: (&ErrAnotherRecoveryIsUnderWay{Running: true}).Error()}
+	}
 	// No activation starts while this looks at the restore and puts it back,
 	// so none makes the rotation in between.
-	if s.activating == nil {
-		s.activating = map[string]bool{}
-	}
-	s.activating[id] = true
+	release := s.claimLocked(id)
 	sess := rec.Session
 	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.activating, id)
-		s.mu.Unlock()
-	}()
-	if sess.State != SessionActivating && sess.Stage == "" {
+	defer release()
+	if !hasBegun(sess) {
 		return &ErrCannotAbandon{Why: "it has not begun restoring anything; cancel it instead"}
 	}
-	if !sess.FreshMachine {
-		return &ErrCannotAbandon{Why: "this machine held an identity before this restore began, " +
-			"and abandoning could remove what was here"}
+	if nothing, err := s.itWroteNothing(sess); err != nil {
+		return fmt.Errorf("whether this restore wrote anything cannot be read: %w", err)
+	} else if nothing {
+		return s.endSession(id)
 	}
-	made, err := s.theRecoveryRotationIsMade(sess)
+	kept, err := s.whatAnAbandonPutsBack(rec, sess)
 	if err != nil {
 		return err
 	}
-	if made {
-		return &ErrCannotAbandon{Why: "it has reached its recovery rotation, which only this machine sends " +
-			"to the witnesses that do not hold it yet; activate it again to finish it"}
-	}
-	if err := s.putBack(id); err != nil {
+	if err := s.putBack(id, *kept); err != nil {
 		return err
 	}
 	return s.endSession(id)
 }
 
+// whatAnAbandonPutsBack is what abandoning the restore rec puts back, or why it
+// is not abandoned and what ends it instead.
+func (s *Service) whatAnAbandonPutsBack(rec *sessionRecord, sess Session) (*whatTheImportReplaced, error) {
+	made, err := s.theRecoveryRotationIsMade(sess)
+	if err != nil {
+		return nil, err
+	}
+	if made {
+		return nil, &ErrCannotAbandon{Why: "it has reached its recovery rotation, which only this machine sends " +
+			"to the witnesses that do not hold it yet" + s.whatHelpsInstead(rec)}
+	}
+	if !sess.FreshMachine {
+		return nil, &ErrCannotAbandon{Why: "this machine held an identity when this restore began or was gone on with, " +
+			"and abandoning could remove what was here" + s.whatHelpsInstead(rec)}
+	}
+	kept, err := s.whatIsPutBack(rec)
+	var refused *ErrCannotAbandon
+	switch {
+	case errors.As(err, &refused) && refused.instead != "":
+		return nil, &ErrCannotAbandon{Why: refused.Why + refused.instead}
+	case errors.As(err, &refused):
+		return nil, &ErrCannotAbandon{Why: refused.Why + s.whatHelpsInstead(rec)}
+	case errors.Is(err, errTheRecordIsDamaged):
+		return nil, fmt.Errorf("%w%s", err, s.whatHelpsInstead(rec))
+	case err != nil:
+		return nil, err
+	}
+	return kept, nil
+}
+
+// theSeedIsTheOneKept is whether the root seed stored now is the one kept for
+// the session id before its import: a put-back that stopped has put it back
+// already, or the import stopped before it replaced it.
+func (s *Service) theSeedIsTheOneKept(id string) bool {
+	return secureenclave.TheSeedKeptAtIsTheOneStored(s.DataDir, filepath.Join(s.beforeDir(id), whereTheSeedIsKept))
+}
+
+// whereTheSeedIsKept is where, in what a restore keeps, the copy of the root
+// seed's file is.
+var whereTheSeedIsKept = filepath.Join("files", "secureenclave", "root_seed.key")
+
+// That copy follows a change of the identity secret. Otherwise it would not open
+// once it is put back.
+func init() {
+	secureenclave.RegisterACopyOfTheRootSeed(filepath.Join((&Service{}).beforeDir("*"), whereTheSeedIsKept))
+}
+
+// errTheRecordIsDamaged is a record of what an import replaced that is there
+// and says nothing that can be put back. It never will.
+var errTheRecordIsDamaged = errors.New("what this restore replaced is not recorded in a form that can be put back, " +
+	"so nothing was put back")
+
+// whatIsPutBack is the record of what the import of rec replaced, once it is
+// one that may be put back: every path in it is inside the data directory, and
+// the device holds no identity and no root seed this restore did not write.
+func (s *Service) whatIsPutBack(rec *sessionRecord) (*whatTheImportReplaced, error) {
+	raw, err := os.ReadFile(filepath.Join(s.beforeDir(rec.Session.ID), "record.json"))
+	kept := &whatTheImportReplaced{}
+	switch {
+	case os.IsNotExist(err), err == nil && json.Unmarshal(raw, kept) != nil:
+		return nil, errTheRecordIsDamaged
+	case err != nil:
+		return nil, fmt.Errorf("what this restore replaced cannot be read, so nothing was put back: %w", err)
+	}
+	for _, rel := range append(append([]string{}, kept.Existed...), kept.Created...) {
+		if !filepath.IsLocal(rel) {
+			return nil, errTheRecordIsDamaged
+		}
+	}
+	return kept, s.refuseToPutBackWhatItDidNotWrite(rec)
+}
+
 // putBack puts back everything an import replaced, from what was kept just
 // before it wrote anything.
-func (s *Service) putBack(id string) error {
+func (s *Service) putBack(id string, kept whatTheImportReplaced) error {
 	dir := s.beforeDir(id)
-	raw, err := os.ReadFile(filepath.Join(dir, "record.json"))
-	var kept whatTheImportReplaced
-	if err == nil {
-		err = json.Unmarshal(raw, &kept)
-	}
-	if err != nil {
-		return fmt.Errorf("what this restore replaced cannot be read, so nothing was put back: %w", err)
-	}
 	if err := s.putTheFilesBack(dir, kept); err != nil {
 		return err
 	}
@@ -236,10 +300,6 @@ func (s *Service) putTheFilesBack(dir string, kept whatTheImportReplaced) error 
 		}
 	}
 	for _, rel := range kept.Existed {
-		body, err := os.ReadFile(filepath.Join(dir, "files", rel))
-		if err != nil {
-			return fmt.Errorf("put %s back: %w", rel, err)
-		}
 		if rel == keysetfiles.DeviceKeyFile {
 			// The same key may be held another way by now (the identity secret
 			// was changed), and then only the file that is here opens.
@@ -249,12 +309,12 @@ func (s *Service) putTheFilesBack(dir string, kept whatTheImportReplaced) error 
 				continue
 			}
 		}
-		if err := atomicfile.Write(filepath.Join(s.DataDir, rel), body, 0o600); err != nil {
+		if err := s.putAFileBack(dir, rel); err != nil {
 			return fmt.Errorf("put %s back: %w", rel, err)
 		}
 	}
 	for _, rel := range kept.Created {
-		if err := os.Remove(filepath.Join(s.DataDir, rel)); err != nil && !os.IsNotExist(err) {
+		if err := s.removeARestoredFile(rel); err != nil {
 			return fmt.Errorf("remove %s: %w", rel, err)
 		}
 	}
@@ -269,11 +329,34 @@ func (s *Service) putTheFilesBack(dir string, kept whatTheImportReplaced) error 
 		if slices.Contains(kept.Existed, rel) {
 			continue
 		}
-		if err := os.Remove(filepath.Join(s.DataDir, rel)); err != nil && !os.IsNotExist(err) {
+		if err := s.removeARestoredFile(rel); err != nil {
 			return fmt.Errorf("remove %s: %w", rel, err)
 		}
 	}
 	return nil
+}
+
+// removeARestoredFile removes a file the restore made, where there was none. A
+// change of the identity secret beside it would write again, under the new gate
+// key, what it had read before the file went.
+func (s *Service) removeARestoredFile(rel string) error {
+	defer secureenclave.KeepTheGateKey(s.DataDir)()
+	if err := os.Remove(filepath.Join(s.DataDir, rel)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// putAFileBack puts back one file an import replaced. The identity secret does not
+// change between the read and the write: the copy read would be under the gate key
+// that goes, and what it replaces under the new one.
+func (s *Service) putAFileBack(dir, rel string) error {
+	defer secureenclave.KeepTheGateKey(s.DataDir)()
+	body, err := os.ReadFile(filepath.Join(dir, "files", rel))
+	if err != nil {
+		return err
+	}
+	return atomicfile.Write(filepath.Join(s.DataDir, rel), body, 0o600)
 }
 
 // endSession forgets a session and what was kept for it.

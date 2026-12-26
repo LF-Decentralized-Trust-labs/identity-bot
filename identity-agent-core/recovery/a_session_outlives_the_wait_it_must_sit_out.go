@@ -41,7 +41,9 @@ type persistedSession struct {
 	Session Session `json:"session"`
 	// ArchiveB64 is the sealed archive, exactly as it arrived.
 	ArchiveB64 string `json:"archive_b64,omitempty"`
-	WrittenAt  string `json:"written_at"`
+	// Wrote is what its import wrote that a put-back takes away.
+	Wrote     *whatTheRestoreWrote `json:"wrote,omitempty"`
+	WrittenAt string               `json:"written_at"`
 }
 
 // sessionsDir is where sessions wait out their window.
@@ -89,6 +91,7 @@ func (s *Service) writeSession(rec *sessionRecord) error {
 	}
 	p := persistedSession{
 		Session:   rec.Session,
+		Wrote:     rec.Wrote,
 		WrittenAt: time.Now().UTC().Format(time.RFC3339),
 	}
 	if len(rec.Archive) > 0 {
@@ -243,7 +246,7 @@ func (s *Service) LoadSessions() (int, error) {
 		if live {
 			continue
 		}
-		rec := &sessionRecord{Session: p.Session}
+		rec := &sessionRecord{Session: p.Session, Wrote: p.Wrote}
 		if p.ArchiveB64 != "" {
 			if raw, derr := decodeArchiveInput(p.ArchiveB64); derr == nil {
 				rec.Archive = raw

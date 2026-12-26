@@ -44,6 +44,9 @@ const (
 	// CodeTheWordsHeldDoNotMakeThisSeed is a restore that would store a root
 	// seed the recovery words the device holds do not make.
 	CodeTheWordsHeldDoNotMakeThisSeed = "the_words_held_do_not_make_this_seed"
+	// CodeAnotherRecoveryIsUnderWay is anything that would bring an identity
+	// or a root seed here while an earlier recovery has begun and not ended.
+	CodeAnotherRecoveryIsUnderWay = "another_recovery_is_under_way"
 	// CodeADifferentSeedIsHeld is a restore onto a device that holds a root
 	// seed other than the archive's, which the restore does not replace.
 	CodeADifferentSeedIsHeld = "a_different_root_seed_is_established"
@@ -63,7 +66,10 @@ func RefusalCode(err error) string {
 	var different *ErrADifferentSeedIsHeld
 	var another *ErrAnotherIdentityIsHeld
 	var owners *ErrTheOwnersApproveThisRestore
+	var underWay *ErrAnotherRecoveryIsUnderWay
 	switch {
+	case errors.As(err, &underWay):
+		return CodeAnotherRecoveryIsUnderWay
 	case errors.As(err, &owners):
 		return CodeTheOwnersApproveThisRestore
 	case errors.Is(err, backup.ErrNotARecoveryPhrase):

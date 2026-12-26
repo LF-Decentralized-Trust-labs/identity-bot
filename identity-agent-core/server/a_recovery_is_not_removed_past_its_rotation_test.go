@@ -174,6 +174,53 @@ func stopsBeforeItsRotation(device *CoreServer) (goesOn func()) {
 	return func() { svc.RotateRestored = real }
 }
 
+// What real witnesses gave a recovery is told from what was made here: it is
+// abandoned with the events they gave, and not once another one follows them.
+func TestWhatTheWitnessesGaveIsAbandonedWithTheRecovery(t *testing.T) {
+	for _, here := range []bool{false, true} {
+		t.Run(map[bool]string{false: "theirs alone", true: "and one made here"}[here], func(t *testing.T) {
+			seedwraptest.ThisMachineCanProtectASeed(t)
+			t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
+			bob := startPeer(t, "bob")
+			person := aPersonWitnessedBy(t, bob)
+			archive := aPersonsArchive(t, person)
+			aid := person.thisIdentityAgentsIdentifier()
+			for _, d := range []string{"one", "two"} {
+				raw, sig := interacts(t, person, d)
+				if err := bob.takes(t, aid, raw, sig); err != nil {
+					t.Fatal(err)
+				}
+			}
+			device := aFreshPersonsDevice(t)
+			pointTheBootstrapPoolAt(t, bob.witnessKey, frontOf(t, bob).url)
+			stopsBeforeItsRotation(device)
+			if w := restoreThrough(t, device, archive, sealTestMnemonic); w.Code == http.StatusOK {
+				t.Fatal("the recovery did not stop before its rotation")
+			}
+			events, err := device.DataStore.GetEvents(aid)
+			if err != nil || len(events) != 3 {
+				t.Fatalf("%d events after two were taken, want 3 (%v)", len(events), err)
+			}
+			if here {
+				last := events[2]
+				last.SequenceNumber++
+				last.EventJSON = strings.Replace(last.EventJSON, `"d":"`, `"d":"Ehere`, 1)
+				if err := device.DataStore.SaveEvent(last); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w := abandonsOnceItWaits(t, device, theOnlySession(t, device).ID)
+			held, err := device.DataStore.GetIdentity()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (w.Code == http.StatusOK) == here || (held != nil) != here {
+				t.Errorf("abandon answers %d %s, and the identity is held: %t", w.Code, w.Body, held != nil)
+			}
+		})
+	}
+}
+
 // Before its rotation is made a recovery is abandoned, no activation starts
 // while it is put back, and the same backup is recovered again afterwards.
 func TestARecoveryAbandonedBeforeItsRotationIsDoneAgain(t *testing.T) {
