@@ -135,6 +135,9 @@ The core mechanism this ADR decides is now implemented in the core. Shipped:
   requests, an AI agent's capability calls — is decided identically in a dev and a
   prod build (ADR-050). The mode relaxes attestation and the gates that rest on it,
   never authorisation.
+- **Test witnesses a development build finds (§4, service layer, in part).** A dev build finds three test
+  witnesses without being told and never chooses one for an identity by itself; a prod build does not load their list
+  (`provider/development/witnesses.json`, ADR-031 Amendment 2).
 - **Peer non-interoperability (§4, peer layer).** A dev and a prod Identity Agent refuse each other as
   peers: OOBIs and contact handshakes carry a self-reported realm tag, and a cross-realm peer or contact is
   refused (`server/cross_realm.go`, the contact/pairing/first-contact gates). The tag rides the handshake
