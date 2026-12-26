@@ -947,9 +947,10 @@ export interface AppCall {
 
 export interface AppSession {
   link: AppLink;
-  /** The session this browser holds for the app, if it holds one. */
+  /** The session this page holds for the app, if it holds one, never another tab's in
+   *  its place; the rule is written once, in `appSession`. */
   held(): string | null;
-  /** Keeps the session a sign-in handed over. */
+  /** Holds the session a sign-in handed over, and keeps it where the browser lets it. */
   keep(token: string): void;
   /** A call to the app's back end as the person signed in: carries the session
    *  and a proof made with the browser's key, and is believed only if the
@@ -1004,13 +1005,60 @@ export class StatementNotSigned extends Error {
   }
 }
 
+type SessionStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+/** Where a page that names no storage keeps its session: the browser's lasting
+ *  storage, so that a sign-in lasts as long as the utility app's owner set and not
+ *  only until the tab is closed (ADR-072). The tab's own where there is no other,
+ *  or where the lasting one refuses the session (it is full). */
+function defaultStorage(slot: string): SessionStorage {
+  let lasting: SessionStorage | null = null;
+  try {
+    if (typeof localStorage !== "undefined") lasting = localStorage;
+  } catch {
+    // The browser refuses this page lasting storage.
+  }
+  if (!lasting) return sessionStorage;
+  const kept = lasting;
+  const inTab = "tab-" + slot;
+  const tab = <T,>(use: (s: Storage) => T): T | null => {
+    try {
+      return use(sessionStorage);
+    } catch {
+      return null; // The browser refuses this page the tab's storage: nothing is there.
+    }
+  };
+  // An earlier version kept its session here, where nothing reads it now.
+  tab((s) => s.removeItem(slot));
+  return {
+    // Only the session falls back to the tab; a mark is for the other tabs.
+    getItem: (k) => (k === slot ? tab((s) => s.getItem(inTab)) : null) ?? kept.getItem(k),
+    setItem(k, token) {
+      if (k !== slot) return kept.setItem(k, token);
+      try {
+        kept.setItem(k, token);
+      } catch {
+        sessionStorage.setItem(inTab, token);
+        return;
+      }
+      tab((s) => s.removeItem(inTab));
+    },
+    removeItem(k) {
+      if (tab((s) => s.getItem(inTab)) === null) kept.removeItem(k);
+      else tab((s) => s.removeItem(inTab));
+    },
+  };
+}
+
 /** The signed-in half of a utility app's page, from the link it was opened
  *  with: the one place a page makes signed calls, checks each answer is the
  *  app's, keeps its session and ends it. A page has no copy of any of it. */
 export function appSession(
   link: AppLink,
   opts: {
-    storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+    /** Where the session is kept: the browser's lasting storage unless set. A page
+     *  that should forget its person with the tab passes `sessionStorage`. */
+    storage?: SessionStorage;
     fetchFn?: typeof fetch;
     browserKey?: (slot: string) => Promise<BrowserKey>;
     logs?: LogMemory;
@@ -1023,9 +1071,31 @@ export function appSession(
   } = {},
 ): AppSession {
   const logs = opts.logs ?? browserLogMemory();
-  const storage = opts.storage ?? sessionStorage;
   const underlying = opts.fetchFn ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
   const slot = "session:" + linkSlot(link);
+  const storage = opts.storage ?? defaultStorage(slot);
+  // Every tab shares the lasting storage. An open page holds at most one session,
+  // the first it finds kept or the last signed in on it, until it signs out, the
+  // back end refuses that session, or it finds the mark another tab left when that
+  // session ended there; then it holds none until somebody signs in on it.
+  // The mark is a hash of the session, never the session.
+  const endedSlot = slot + ":ended";
+  const markOf = (token: string) => blake3Qb64(utf8.encode(token));
+  let own: string | null | undefined; // undefined: none found yet; null: ended on this page
+  const held = (): string | null => {
+    if (own === undefined) own = storage.getItem(slot) || undefined;
+    if (own && storage.getItem(endedSlot) === markOf(own)) own = null;
+    return own ?? null;
+  };
+  const forget = (token: string) => {
+    if (storage.getItem(slot) === token) storage.removeItem(slot);
+    if (own === token) own = null;
+    try {
+      storage.setItem(endedSlot, markOf(token));
+    } catch {
+      // No room for the mark: another tab on this session hears it from the back end.
+    }
+  };
   let sealKey: Promise<{ key: Uint8Array; log: string }> | undefined;
   let skew = 0;
   let synced = false;
@@ -1033,8 +1103,7 @@ export function appSession(
   const key = () => (mine ??= (opts.browserKey ?? appBrowserKey)(linkSlot(link)));
   const sha256b64u = async (t: string) => b64uEncode(new Uint8Array(await crypto.subtle.digest("SHA-256", utf8.encode(t))));
 
-  async function raw(method: string, path: string, body: string): Promise<AppCall> {
-    const token = storage.getItem(slot);
+  async function raw(method: string, path: string, body: string, token = held()): Promise<AppCall> {
     if (!token) throw new SessionEnded();
     const k = await key();
     let r: SealedAnswer;
@@ -1057,7 +1126,7 @@ export function appSession(
     }
     const bytes = r.bytes;
     if (r.status === 401) {
-      storage.removeItem(slot);
+      forget(token);
       throw new SessionEnded();
     }
     return { status: r.status, bytes, json: <T,>() => JSON.parse(new TextDecoder().decode(bytes) || "{}") as T };
@@ -1065,8 +1134,15 @@ export function appSession(
 
   const session: AppSession = {
     link,
-    held: () => storage.getItem(slot),
-    keep: (token) => storage.setItem(slot, token),
+    held,
+    keep(token) {
+      own = token;
+      try {
+        storage.setItem(slot, token);
+      } catch {
+        // Nowhere to keep it: the page holds it until it is closed or loaded again.
+      }
+    },
     key,
     skewMs: () => skew,
     async whoami() {
@@ -1090,12 +1166,15 @@ export function appSession(
       });
     },
     async signOut() {
+      const token = held();
       try {
-        if (storage.getItem(slot)) await session.call("POST", "/session/signout", "{}");
+        if (token && !synced) await session.whoami();
+        // This session, also when somebody has signed in on the page meanwhile.
+        if (token) await raw("POST", "/session/signout", "{}", token);
       } catch {
         // The app could not be reached or had already ended it: either way this browser forgets it.
       } finally {
-        storage.removeItem(slot);
+        if (token) forget(token);
       }
     },
   };
