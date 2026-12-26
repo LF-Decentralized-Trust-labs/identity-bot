@@ -132,7 +132,28 @@ carries a proof made with the key. The back end's half is `packages/login-go`.
 Once signed in, `appSession(link)` makes every later call: it carries the
 session and a proof, believes an answer only if the app signed it for that call,
 throws `SessionEnded` (a sentence a person can act on) when the app says 401, and
-`signOut()` ends the session at the app and here. `signInProblem` is the one
+`signOut()` ends the session at the app and here. The session is kept in the
+browser's `localStorage`, so it lasts across visits for as long as the utility
+app's owner set. On a shared computer it lasts too, so show a way to sign out; a
+page that should forget its person with the tab passes
+`appSession(link, { storage: sessionStorage })`. Make the same choice on every
+page of one utility app: the default removes a session it finds in the tab, which
+an earlier version left there. In a Safari tab the browser deletes it after seven
+days of use without a click, a tap or typing on the site, whatever the owner set;
+a page on the iPhone's home screen is exempt.
+
+Every tab of a browser shares that storage. An open page holds at most one
+session, the first it finds kept or the last signed in on it, until it signs
+out, the back end refuses that session, or it finds the mark another tab left
+when that session ended there; then it holds none until somebody signs in on it.
+
+A page that holds none has `held()` null and its calls throw `SessionEnded`, also
+when somebody else is signed in in another tab. Say so and draw the sign-in in the
+same page, with the same `appSession` (`mountSignIn` takes it, and `keep` starts
+the new session). A page that is loaded again begins with what this browser keeps,
+which may be another person's session, or none; show who is signed in.
+
+`signInProblem` is the one
 wording for a sign-in that was declined, ran out of time or could not reach the
 app; `SignInButton` already hands it to `onError`. `refusalProblem` is the line
 for a refused answer that leaves the sign-in open (its `lastRefusal`): why, in
