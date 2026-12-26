@@ -135,6 +135,12 @@ parameters written into `argon2_params`. Defaults: 65536 KiB memory, 3 iteration
 parallelism 4, salt length 16 (`DefaultArgon2Params`). `DerivePassphraseKEK` requires a salt
 of at least 8 bytes and does not otherwise consult `salt_len`.
 
+A reader takes `argon2_params` only within these limits: 1 to 16 iterations, 8 to 262144 KiB
+of memory, parallelism of at least 1. Anything else is refused as `archive_damaged` before any
+key is tried, whether or not the passphrase would be used.
+
+An archive has at most one passphrase slot. More than one is refused in the same way.
+
 ### `sealed_x25519_v1`
 
 Lets a machine write an archive it cannot read. Per recipient:
@@ -249,7 +255,8 @@ implemented".
 `OpenArchive` in `backup/archive.go`, in order:
 
 1. Decode the framing: length, magic, manifest bounds, manifest JSON.
-2. Reject `format_version` greater than the reader's own version.
+2. Reject `format_version` greater than the reader's own version, then `argon2_params` outside
+   the limits of section 4, or more than one passphrase slot.
 3. Decode `payload_nonce_b64`.
 4. Resolve the BIP39 seed from the supplied seed bytes, or from a supplied 24-word mnemonic.
 5. If `slot_policy` is `and` and no passphrase was supplied, fail before trying anything.

@@ -737,6 +737,16 @@ func theContentKey(arch *ArchiveFile, req OpenRequest) ([]byte, *Manifest, error
 		return nil, &arch.Manifest, fmt.Errorf("this backup's header carries owner bytes but says format %d, "+
 			"which never carries them, so it is not opened", arch.Manifest.FormatVersion)
 	}
+	// Before any slot is tried: which one is tried first, and whether it is
+	// the passphrase's, does not change what the file is.
+	if arch.Manifest.Argon2Params != nil {
+		if err := arch.Manifest.Argon2Params.check(); err != nil {
+			return nil, &arch.Manifest, err
+		}
+	}
+	if err := onePassphraseSlot(arch.Manifest.KeySlots); err != nil {
+		return nil, &arch.Manifest, err
+	}
 
 	// An archive whose way in is split across holders. The words open the
 	// envelope; the body needs k shares, and there is no key slot holding the
@@ -910,6 +920,22 @@ func theContentKey(arch *ArchiveFile, req OpenRequest) ([]byte, *Manifest, error
 	}
 
 	return bek, &arch.Manifest, nil
+}
+
+// onePassphraseSlot refuses more than one passphrase slot as a damaged
+// archive's. An archive has one passphrase, so the writer makes one slot for
+// it, and a passphrase is then stretched once however an archive is opened.
+func onePassphraseSlot(slots []KeySlot) error {
+	n := 0
+	for _, slot := range slots {
+		if slot.Type == SlotPassphrase {
+			n++
+		}
+	}
+	if n > 1 {
+		return fmt.Errorf("%w: it has %d passphrase slots, and an archive has at most one", ErrArchiveDamaged, n)
+	}
+	return nil
 }
 
 func tryUnwrapSlot(kek []byte, slot KeySlot) ([]byte, error) {

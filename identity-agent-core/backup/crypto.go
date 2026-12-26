@@ -110,10 +110,35 @@ func PairwisePublicKey(seed []byte) ed25519.PublicKey {
 	return ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
 }
 
-// DerivePassphraseKEK stretches a user passphrase with Argon2id.
+// The limits an archive's passphrase settings are held to before a key is
+// derived with them. What this software writes, and has always written, is 3
+// iterations, 64 MiB and a parallelism of 4 (DefaultArgon2Params), so the most
+// memory is four times what any backup it made asks for.
+const (
+	argon2MostIterations = 16
+	argon2LeastMemoryKiB = 8
+	argon2MostMemoryKiB  = 256 * 1024 // 256 MiB
+)
+
+// check refuses settings outside the limits as a damaged archive's.
+func (p Argon2Params) check() error {
+	if p.Iterations < 1 || p.Iterations > argon2MostIterations ||
+		p.MemoryKiB < argon2LeastMemoryKiB || p.MemoryKiB > argon2MostMemoryKiB ||
+		p.Parallelism < 1 {
+		return fmt.Errorf("%w: its passphrase settings are outside the limits (%d iterations, %d KiB of memory, parallelism %d)",
+			ErrArchiveDamaged, p.Iterations, p.MemoryKiB, p.Parallelism)
+	}
+	return nil
+}
+
+// DerivePassphraseKEK stretches a user passphrase with Argon2id. Settings
+// outside the limits are refused (ErrArchiveDamaged).
 func DerivePassphraseKEK(passphrase string, salt []byte, params Argon2Params) ([]byte, error) {
 	if len(salt) < 8 {
 		return nil, fmt.Errorf("argon2 salt too short")
+	}
+	if err := params.check(); err != nil {
+		return nil, err
 	}
 	key := argon2.IDKey([]byte(passphrase), salt, params.Iterations, params.MemoryKiB, params.Parallelism, 32)
 	return key, nil
