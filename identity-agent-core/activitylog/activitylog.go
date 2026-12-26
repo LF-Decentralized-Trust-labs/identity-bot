@@ -43,8 +43,13 @@ type Log struct {
 }
 
 // Open opens the log kept in dataDir, making the database and bringing its
-// schema up to date as needed.
+// schema up to date as needed. A log a newer version of this software has
+// changed is refused before anything is written, and so is one that does not
+// say which version did.
 func Open(dataDir string) (*Log, error) {
+	if err := RefuseNewerData(dataDir); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(dataDir, 0755); err != nil {
 		return nil, fmt.Errorf("failed to create data directory: %w", err)
 	}

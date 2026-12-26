@@ -47,6 +47,9 @@ func StartServer(dataDir string, port int) error {
 
 	srv, err := server.New(cfg)
 	if err != nil {
+		// The app shows what is returned; the phone's log keeps it too, as
+		// the desktop program's does.
+		log.Printf("[mobilecore] Go Core did not start: %v", err)
 		return fmt.Errorf("failed to create server: %w", err)
 	}
 

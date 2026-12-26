@@ -901,6 +901,13 @@ func unknownMigrationIn(db *sql.DB) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	return unknownAmong(recorded), nil
+}
+
+// unknownAmong is unknownMigrationIn for the numbers a database records. The
+// newest migration this build lists is itself from that number up, so every
+// number above it is among them.
+func unknownAmong(recorded map[int]bool) int {
 	known := map[int]bool{}
 	for _, m := range identityMigrations {
 		known[m.Version] = true
@@ -911,7 +918,7 @@ func unknownMigrationIn(db *sql.DB) (int, error) {
 			unknown = v
 		}
 	}
-	return unknown, nil
+	return unknown
 }
 
 func newestKnownMigration() int {
