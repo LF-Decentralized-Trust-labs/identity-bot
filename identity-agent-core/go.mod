@@ -16,6 +16,7 @@ require (
 	golang.ngrok.com/ngrok v1.13.0
 	golang.org/x/crypto v0.55.0
 	golang.org/x/sys v0.47.0
+	golang.org/x/tools v0.49.0
 	modernc.org/sqlite v1.46.1
 )
 
@@ -23,7 +24,6 @@ require (
 	github.com/hashicorp/yamux v0.1.2 // indirect
 	golang.org/x/mobile v0.0.0-20260813181013-1960c775504c // indirect
 	golang.org/x/mod v0.39.0 // indirect
-	golang.org/x/tools v0.49.0 // indirect
 )
 
 require (

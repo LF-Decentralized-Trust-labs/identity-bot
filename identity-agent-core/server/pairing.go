@@ -139,6 +139,7 @@ func (s *CoreServer) ownerIdentityPublicKey(owner store.MachineOwnerIdentity) (s
 		return "", err
 	}
 	defer clear(seed)
-	pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
-	return iacrypto.VerkeyQB64(pub), nil
+	priv := ed25519.NewKeyFromSeed(seed)
+	defer clear(priv)
+	return iacrypto.VerkeyQB64(priv.Public().(ed25519.PublicKey)), nil
 }

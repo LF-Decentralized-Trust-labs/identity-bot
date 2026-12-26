@@ -7,6 +7,7 @@
 **Amended:** 2026-12-07 — asking a machine to replace an organisation's lost one is on the owner-only list (see Amendment 4)
 **Amended:** 2026-12-22 — listing what waits for the owner is on the owner-only list (see Amendment 6)
 **Amended:** 2026-12-24 — storing a credential's record directly is on the owner-only list (see Amendment 7)
+**Amended:** 2026-12-24 — answering a restore that waits for an owner's approval is on the owner-only list, and a check follows every route to the owner's keys (see Amendment 8)
 **Amended:** 2026-12-25 — a controller may set how long a sign-in to a utility app lasts, and each change is recorded with who made it (see Amendment 11)
 **Amends:** ADR-044 (An authorized controller does the application's work; the owner key does the root of trust)
 **Relates to:** ADR-043 (A developer mode rooted in a separate trust anchor), ADR-045 (Every asset gets an identity and a grant from one schema template)
@@ -310,6 +311,65 @@ checks read the record. The owner still stores one from their own device.
 
 Every other entry of the list. A controller still issues and revokes credentials through the routes
 that do so, and those keep the record themselves.
+
+## Amendment 8 (2026-12-24): answering a restore is the owner's, and a check follows every route
+
+**Status:** Accepted. **Amends:** the owner-only list's entry for recovery, and how the list is kept.
+**Relates to:** ADR-029 Amendment 6 (a restore by an owner's approval), ADR-087 Amendment 6 (an
+organisation's owners alone change its keys and its owners).
+
+### What changes
+
+The entry for recovery also covers the owner's device's side of a restore by an owner's approval:
+
+- reading the code a machine shows (`POST /api/restore/device/look`), which opens the backup's key
+  with the owner's;
+- approving (`POST /api/restore/device/approve`), which releases that key to the machine and starts
+  the change of the identity's keys;
+- declining (`POST /api/restore/device/decline`), which is the owner's signed answer; and
+- asking what became of it (`POST /api/restore/device/outcome`), which signs the restore's rotation,
+  or opens the owners' ceremony that makes it, where one waits for this owner.
+
+Each uses the owner's key, so each is done on the device that holds it.
+
+The list is still written by hand, with a reason for each entry. A test now follows every route the
+gate opens to a controller, from its handler through the calls this repository's code and keri-go
+can make from there, and fails where one that is not on the list can:
+
+- make a key a person owns a machine or an organisation with, or a key for a purpose the source does
+  not tell (one read from a package variable or made from a number);
+- sign an event of an owner identity's log;
+- open, or hand over, the key that opens a backup; or
+- make a rotation, or commit a prepared event to a key log.
+
+It takes the routes from the router of a server with every part that routes are mounted for (assets,
+sign-in, OIDC, witness, watcher and updates among them), and the calls from the source, so a new
+route is judged without being named anywhere. Where a named function wraps handlers, every handler
+given to it answers for the route, and the test fails where one of them is not named where it is
+given, as when a helper or another wrapper passes on what it was given. It also fails for any other
+handler without a name of its own and for middleware put round one route, neither of which it
+follows, for middleware anywhere that can do one of the four,
+and for an owner's purpose written in a package variable's declaration. It goes no further at a few functions that
+lead to one of these uses and give whoever asked no use of the owner's keys; each is named in the
+test with the reason. What it does not see is under Limits.
+
+### What stays
+
+Every other entry of the list. The test does not judge the entries outside those four kinds, such as
+signing with the identity's own key, interactions in its key log, sealed requests or exporting an
+archive: which of those are the owner's stays as decided above.
+
+### Limits
+
+| Limit | Kind | Does it stop this change doing its job? | Fix | Task |
+|---|---|---|---|---|
+| The test follows this repository's routes, not an add-on's | Coverage | No: an add-on closes its routes by its own rule (`Addon.ControllerOwnerOnly`) and tests them | Run the same test where an add-on is built in | tracked |
+| A route mounted only for a part of the server added later is followed once the test's server is given that part | Coverage | No: every part the routes are mounted for today is there | Give it the part with the route | none |
+| It does not follow a function kept in a field or a variable and handed on, uncalled, for another function to call, nor one handed to middleware that runs round every route | Coverage | No: the four routes are found without it | Follow those too | tracked |
+| It does not follow a call a library makes back into this code, such as an HTTP client's transport, or an `http.HandlerFunc` called through `ServeHTTP` | Coverage | No: the four routes are found without it | Follow those too | tracked |
+| It does not see a purpose a library writes, such as one decoded from a request into a `keyderivation.Purpose`, nor one that a function or an `init` puts inside a package variable | Coverage | No: no code here does that | Count those too | tracked |
+| It reads the code built by default for the system it runs on | Coverage | No: the routes are the same on every system | Run it with each system's build settings | tracked |
+| It judges only the four kinds of use above | By design | No: the other entries are held by the test that compares the list with this record | None: which of them are the owner's is a judgement | none |
 
 ## Amendment 11 (2026-12-25): a controller may set how long a sign-in to a utility app lasts
 
