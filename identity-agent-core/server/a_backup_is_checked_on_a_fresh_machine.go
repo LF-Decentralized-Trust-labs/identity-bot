@@ -258,10 +258,16 @@ func (s *CoreServer) handleRestoreBegin(w http.ResponseWriter, r *http.Request) 
 		writeRestoreRefusal(w, http.StatusRequestEntityTooLarge, refusedAs("archive_too_large", "the archive is over %d bytes", maxRestoreArchive))
 		return
 	}
+	// An archive takes a while to arrive, and the machine may have answered a
+	// check meanwhile. Whether it came to hold an identity or another exchange
+	// is asked as this one is kept (OfferRestoreExchange).
+	if s.refuseWhileACheckIsSpent(w) {
+		return
+	}
 	run, rerr := s.beginRestore(expect, raw)
 	if rerr != nil {
 		status := http.StatusUnprocessableEntity
-		if rerr.Code == "exchange_in_progress" {
+		if rerr.Code == "exchange_in_progress" || rerr.Code == "machine_holds_an_identity" {
 			status = http.StatusConflict
 		}
 		writeRestoreRefusal(w, status, rerr)
@@ -322,6 +328,9 @@ func (s *CoreServer) beginRestore(expect restoreExpectation, raw []byte) (*resto
 		Offer: string(offerJSON), ExpiresAt: run.expiresAt, MachineAID: expect.Identifier, StatusKey: statusKey}); err != nil {
 		if errors.Is(err, store.ErrAnotherKindOfExchange) || errors.Is(err, store.ErrExchangeLive) {
 			return nil, refusedAs("exchange_in_progress", "this machine holds another exchange")
+		}
+		if errors.Is(err, store.ErrHoldsAnIdentity) {
+			return nil, refusedAs("machine_holds_an_identity", "%v", err)
 		}
 		return nil, refusedAs("internal", "%v", err)
 	}

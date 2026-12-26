@@ -261,7 +261,10 @@ holds the restore expectation that token belongs to (ADR-034 Amendment 3) and
 no other exchange. The token, the machine's state and a declared length over
 the cap are judged before any of the body is read; the body is read as it
 streams, refused the moment it passes the cap. A begin while an exchange is
-held is `exchange_in_progress`. The machine
+held is `exchange_in_progress`. What the machine holds is asked again once the
+archive has arrived: one that holds an identity by then is
+`machine_holds_an_identity`, and one that has answered a check
+`check_machine_spent`. The machine
 checks the header (one form, eligible), mints the exchange identifier, the
 expiry and a fresh X25519 restore key held in memory only, and answers the
 offer below without an attestation.
