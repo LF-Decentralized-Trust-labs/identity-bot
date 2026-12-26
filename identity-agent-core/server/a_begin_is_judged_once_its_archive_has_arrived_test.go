@@ -66,3 +66,20 @@ func TestABeginIsJudgedByWhatTheMachineHoldsOnceItsArchiveHasArrived(t *testing.
 		})
 	}
 }
+
+// A check that ends just before a begin is kept leaves the machine spent, and the
+// begin is refused with nothing held.
+func TestABeginKeptJustAfterACheckEndedIsRefused(t *testing.T) {
+	w := aCheckOfABackup(t)
+	w.told(t, store.ExchangeKindBackupCheck)
+	expect, _ := expectedRestore()
+	if state, why := w.approveAndSettle(t); state != restoreStatePassed {
+		t.Fatalf("setup: the first check ended %s (%s)", state, why)
+	}
+	if _, rerr := w.fresh.beginRestore(expect, w.archive); rerr == nil || rerr.Code != "check_machine_spent" {
+		t.Errorf("the begin was answered %v", rerr)
+	}
+	if live, err := w.fresh.DataStore.LiveExchange(); err == nil {
+		t.Errorf("the machine holds the exchange %+v", live)
+	}
+}

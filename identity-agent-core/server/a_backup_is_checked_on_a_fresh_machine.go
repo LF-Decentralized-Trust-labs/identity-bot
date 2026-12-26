@@ -267,7 +267,7 @@ func (s *CoreServer) handleRestoreBegin(w http.ResponseWriter, r *http.Request) 
 	run, rerr := s.beginRestore(expect, raw)
 	if rerr != nil {
 		status := http.StatusUnprocessableEntity
-		if rerr.Code == "exchange_in_progress" || rerr.Code == "machine_holds_an_identity" {
+		if rerr.Code == "exchange_in_progress" || rerr.Code == "machine_holds_an_identity" || rerr.Code == "check_machine_spent" {
 			status = http.StatusConflict
 		}
 		writeRestoreRefusal(w, status, rerr)
@@ -333,6 +333,15 @@ func (s *CoreServer) beginRestore(expect restoreExpectation, raw []byte) (*resto
 			return nil, refusedAs("machine_holds_an_identity", "%v", err)
 		}
 		return nil, refusedAs("internal", "%v", err)
+	}
+	// Asked once more now that this one is kept: a check marks the machine spent
+	// before its own exchange ends, so one that ended just before this was kept
+	// shows here.
+	if s.aCheckIsSpent() {
+		if err := s.DataStore.EndRestoreExchange(run.id, []string{restoreStateOffered}, restoreStateRefused, "check_machine_spent"); err != nil {
+			return nil, refusedAs("internal", "%v", err)
+		}
+		return nil, refusedAs("check_machine_spent", "this machine has answered a check run, and takes nothing more until its store is erased")
 	}
 	rr := s.restoreRuns()
 	rr.mu.Lock()
