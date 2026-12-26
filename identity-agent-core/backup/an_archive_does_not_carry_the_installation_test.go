@@ -3,6 +3,8 @@ package backup
 import (
 	"strings"
 	"testing"
+
+	"identity-agent-core/store"
 )
 
 // A backup is of an identity, never of an installation (ADR-039).
@@ -50,6 +52,11 @@ func TestAnArchiveDoesNotCarryWhatBelongsToTheInstallation(t *testing.T) {
 		// The AI agents' tokens. A restore must not bring back one revoked after
 		// the archive was made.
 		{"mcp_tokens.json", "which tokens may act is decided after a restore, not restored"},
+
+		// Who is signed in. A restore must not bring back a sign-in that ended
+		// after the archive was made.
+		{store.BrowserKeySignInsFile, "who is signed in is decided after a restore, not restored"},
+		{store.BrowserKeySignInsFile + ".tmp", "the rename window must not leak what the rule excludes"},
 	}
 
 	for _, c := range notCarried {

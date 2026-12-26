@@ -191,6 +191,13 @@ func skipReason(rel string) string {
 		// again after a restore, by the owner provisioning each agent.
 		return "which tokens may act is decided after a restore, not restored"
 	}
+	if strings.HasPrefix(slashed, store.BrowserKeySignInsFile) {
+		// WHO IS SIGNED IN to this identity's utility apps and websites, not
+		// carried, for the same reason: a restore must not bring back a sign-in
+		// that ended after the archive was made (ADR-072 Amendment 18). It holds
+		// installed front ends' keys too, so everybody signs in again.
+		return "not carried: who is signed in is decided after a restore, not restored"
+	}
 	if strings.HasPrefix(slashed, "agent_bodies.json") {
 		// WHICH MACHINES MAY SPEAK AS THIS IDENTITY'S AI AGENTS, not carried,
 		// for the same reason controller grants are not: a restore must not

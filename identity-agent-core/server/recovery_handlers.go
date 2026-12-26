@@ -156,6 +156,11 @@ func (s *CoreServer) recoveryService() *recovery.Service {
 		s.RecoveryService.RotateRestored = s.rotateTheRestoredIdentity
 		s.RecoveryService.GiveTheOwnersTheVolume = s.addVolumeRecovery
 		s.RecoveryService.HoldTheLists = s.holdTheLists
+		s.RecoveryService.WhileNoSignInIsSaved = func(do func() error) error {
+			browserKeysLock.Lock()
+			defer browserKeysLock.Unlock()
+			return do()
+		}
 		s.RecoveryService.CheckWitnessedLog = s.checkTheWitnessedLogBeforeARestore
 		s.RecoveryService.AdoptWitnessedLog = s.adoptTheWitnessedLog
 		s.RecoveryService.Kind = s.deviceKind()

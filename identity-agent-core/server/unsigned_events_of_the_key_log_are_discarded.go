@@ -25,8 +25,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"time"
 
+	"identity-agent-core/asset"
 	"identity-agent-core/drivers"
 	"identity-agent-core/store"
 )
@@ -273,8 +273,7 @@ func (s *CoreServer) askForDiscardedApprovals(delegator string, seals []map[stri
 		if a.DelegatorAID != delegator || a.ApprovalPending || !anchoredBy(seals, a.PairwiseAID) {
 			continue
 		}
-		a.ApprovalPending, a.UpdatedAt = true, time.Now().UTC()
-		if err := s.assetHandler.Store.UpsertAsset(a); err != nil {
+		if err := s.assetHandler.ChangeAsset(a.ID, func(now *asset.Asset) { now.ApprovalPending = true }); err != nil {
 			s.noteUnasked(out, a.ID, err)
 			continue
 		}

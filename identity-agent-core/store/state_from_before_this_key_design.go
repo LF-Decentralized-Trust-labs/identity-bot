@@ -64,6 +64,11 @@ const (
 	LogSignerFile             = "invocation_signer.json"
 )
 
+// BrowserKeySignInsFile records which browser's or installed front end's key
+// speaks for whom: who is signed in. The server keeps it and the backup leaves
+// it out, by this one name.
+const BrowserKeySignInsFile = "browser_key_sign_ins.json"
+
 // earlierSchemeRecordFiles are the files EarlierSchemeFile reads.
 var earlierSchemeRecordFiles = []string{AssetsFile, PrivateRelayEnrolmentFile, PublicRelayEnrolmentFile, WitnessingKeyFile, LogSignerFile}
 

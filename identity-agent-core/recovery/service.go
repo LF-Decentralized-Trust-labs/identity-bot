@@ -234,6 +234,9 @@ type Service struct {
 	// what is made meanwhile waits, and is added to the list loaded. Nil holds
 	// nothing.
 	HoldTheLists func() (loadAgain func())
+	// WhileNoSignInIsSaved runs do while nothing reads or saves the record of
+	// who is signed in. Nil runs it as it is.
+	WhileNoSignInIsSaved func(do func() error) error
 	// GiveTheOwnersTheVolume gives the owners whose seal keys are given a way
 	// back into this machine's encrypted volume, as adoption does, and does
 	// nothing where there is no such volume. Nil where nothing can. Beside each
@@ -1079,7 +1082,18 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 	// a failure here has replaced nothing but some of these files, each with
 	// what the archive holds, and writing them again is the same write, so
 	// the session stays open for another attempt (ErrRestoreCanBeRetried).
+	//
+	// Nobody is signed in after a restore. The archive carries no such record,
+	// and an older one here may name a sign-in that has ended since. It goes
+	// before the files, so that one stopped among them leaves no sign-in beside
+	// the archive's settings, and again after them, for one made meanwhile.
+	if err := s.nobodyIsSignedIn(); err != nil {
+		return &ErrRestoreCanBeRetried{Err: err}
+	}
 	if err := s.restoreTheFiles(checked.files, payload); err != nil {
+		return &ErrRestoreCanBeRetried{Err: err}
+	}
+	if err := s.nobodyIsSignedIn(); err != nil {
 		return &ErrRestoreCanBeRetried{Err: err}
 	}
 
@@ -1277,6 +1291,21 @@ func (s *Service) identifierInTheArchivesDatabase(payload *RestoredPayload) (str
 		return "", fmt.Errorf("unpack the backed-up database: %w", err)
 	}
 	return store.IdentifierInDatabaseFile(path)
+}
+
+// nobodyIsSignedIn removes the record of who is signed in, never between
+// another's reading of it and its saving.
+func (s *Service) nobodyIsSignedIn() error {
+	remove := func() error {
+		if err := os.Remove(filepath.Join(s.DataDir, store.BrowserKeySignInsFile)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	if s.WhileNoSignInIsSaved == nil {
+		return remove()
+	}
+	return s.WhileNoSignInIsSaved(remove)
 }
 
 // holdTheLists is HoldTheLists where one is given.

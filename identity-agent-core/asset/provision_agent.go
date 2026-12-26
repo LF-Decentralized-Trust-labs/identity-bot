@@ -219,6 +219,8 @@ func SameAgentName(a, b string) bool {
 // (role, prompt, brain, exposure) without touching its identity or grant. Returns
 // the updated asset, or an error if it isn't an ai_agent.
 func (h *Handler) UpdateAgentConfig(assetID string, cfg *AgentConfig) (*Asset, error) {
+	frontEndsMu.Lock()
+	defer frontEndsMu.Unlock()
 	a, ok, err := h.Store.GetAsset(assetID)
 	if err != nil {
 		return nil, err
@@ -231,7 +233,9 @@ func (h *Handler) UpdateAgentConfig(assetID string, cfg *AgentConfig) (*Asset, e
 	}
 	a.AgentConfig = cfg
 	a.UpdatedAt = time.Now().UTC()
-	h.Store.UpsertAsset(a)
+	if err := h.Store.UpsertAsset(a); err != nil {
+		return nil, fmt.Errorf("persisting the configuration: %w", err)
+	}
 	return &a, nil
 }
 
@@ -249,6 +253,8 @@ func (h *Handler) UpdateAgentConfig(assetID string, cfg *AgentConfig) (*Asset, e
 // grow: every caller adds, nobody subtracts, and after a while nobody can say why
 // an agent holds what it holds.
 func (h *Handler) SetAgentCapabilities(assetID string, caps []string) (*Asset, error) {
+	frontEndsMu.Lock()
+	defer frontEndsMu.Unlock()
 	a, ok, err := h.Store.GetAsset(assetID)
 	if err != nil {
 		return nil, err
@@ -288,6 +294,8 @@ func NormaliseCapabilities(caps []string) []string {
 // SetAgentGrantConstraints replaces the argument limits recorded for an AI
 // agent's grant. The grant itself is re-issued by the caller.
 func (h *Handler) SetAgentGrantConstraints(assetID string, constraints map[string]interface{}) (*Asset, error) {
+	frontEndsMu.Lock()
+	defer frontEndsMu.Unlock()
 	a, ok, err := h.Store.GetAsset(assetID)
 	if err != nil {
 		return nil, err

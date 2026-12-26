@@ -445,9 +445,10 @@ func (s *CoreServer) handleLoginCallback(w http.ResponseWriter, r *http.Request)
 			}
 			keyGrade = fact.Grade()
 		} else {
-			// How long is the asset's to say: its owner's setting, within the
-			// core's ceiling (asset.Asset.SignInLifetime). It is read here, at
-			// the person's approval, and the time it gives is kept with the key.
+			// How long is the asset's to say: its owner's setting
+			// (asset.Asset.SignInLifetime). It is read here, at
+			// the person's approval, and the end it gives is kept with the key; a
+			// shorter setting later brings that down (browserKeys.hold).
 			err = s.browserKeys().Record(assetID, res.PairwiseAID, a.BrowserKey, now.Add(site.SignInLifetime()), now, presented)
 		}
 		if errors.Is(err, errGrantHeld) {
