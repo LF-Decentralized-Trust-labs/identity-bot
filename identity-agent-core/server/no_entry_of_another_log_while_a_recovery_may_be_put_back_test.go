@@ -169,7 +169,7 @@ func TestAnInteractionInAnotherLogIsRefusedBeforeTheEngineHoldsIt(t *testing.T) 
 	if w := asksFor(s, "/api/interact", `{"name":"`+name+`","data":[{"d":"x"}]}`); w.Code != http.StatusBadRequest {
 		t.Errorf("the route answers %d %s", w.Code, w.Body)
 	}
-	if _, err := s.interactAndKeep(name, []interface{}{map[string]string{"d": "x"}}, ""); !refusedForARecovery(err) {
+	if _, err := s.interactAndKeep(name, []interface{}{map[string]string{"d": "x"}}); !refusedForARecovery(err) {
 		t.Errorf("asked past the route: %v", err)
 	}
 	kel, err := s.KeriDriver.GetKel(name)

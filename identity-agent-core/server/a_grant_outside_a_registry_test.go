@@ -1,15 +1,14 @@
 package server
 
 import (
-	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"identity-agent-core/agentbody"
 	"identity-agent-core/asset"
@@ -37,6 +36,34 @@ func outsideARegistry(t *testing.T, s *CoreServer, schema, holder string, claims
 		t.Fatal(err)
 	}
 	return made.AcdcSaid
+}
+
+// inTheRegistry issues a credential as this identity into its registry, and keeps
+// its record, with no check of the claims.
+func inTheRegistry(t *testing.T, s *CoreServer, schema, holder string, claims map[string]any) string {
+	t.Helper()
+	return inTheRegistryNaming(t, s, schema, holder, claims, nil).SAID
+}
+
+func inTheRegistryNaming(t *testing.T, s *CoreServer, schema, holder string, claims, edges map[string]any) store.CredentialRecord {
+	t.Helper()
+	own := s.OwnerRootAID()
+	registry, err := s.ensureRegistry(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.engineKeepsCredentialLogs()
+	made, err := s.KeriDriver.IssueCredentialInRegistry(own, claims, schema, holder, edges, registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := s.issuedCredentialRecord(made.AcdcSaid, own, holder, schema, made.AcdcJsonB64, made.IxnSaid, "")
+	rec.IssuedAt = time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z07:00")
+	rec.RegistrySAID, rec.IssSAID = registry, made.IssSaid
+	if err := s.DataStore.SaveCredential(rec); err != nil {
+		t.Fatal(err)
+	}
+	return rec
 }
 
 func anAIAgent(s *CoreServer, aid string, caps ...string) *asset.Asset {
@@ -118,7 +145,7 @@ func TestAnAppRestsOnNoCredentialOutsideARegistry(t *testing.T) {
 	if code := asTheApp(w.appKey); code != http.StatusOK {
 		t.Errorf("the app, once that one was withdrawn: %d", code)
 	}
-	withoutItsRecord(t, s, "Egrant")
+	withoutItsRecord(t, s, w.grant)
 	outsideARegistry(t, s, schemas.AppGrant.Schema.SAID, appAID, map[string]any{"capabilities": []string{"agent.message.read"}, "name": "again"})
 	if code := asTheApp(w.appKey); code != http.StatusForbidden {
 		t.Errorf("the app with only a grant outside a registry: %d", code)
@@ -194,31 +221,33 @@ func TestTheOwnerLooksThroughTheGrants(t *testing.T) {
 	s := w.s
 	owner, computer := theOwnerAndAComputer[0], theOwnerAndAComputer[1]
 	row, _, _ := s.controllers().Get(w.ctlAID)
-	n := 0
 	schema, restsOn := schemas.AIAgentGrant.Schema.SAID, row.CredentialSAID
-	keep := func(said string, registry string, attrs map[string]any) {
-		n++
-		raw, _ := json.Marshal(map[string]any{"a": attrs, "e": map[string]any{"authorised_by": map[string]any{"n": restsOn}}})
-		if err := s.DataStore.SaveCredential(store.CredentialRecord{SAID: said, IssuerAID: s.OwnerRootAID(), HolderAID: "Eagent",
-			SchemaSAID: schema, AcdcJson: base64.StdEncoding.EncodeToString(raw), Status: "issued",
-			RegistrySAID: registry, IssuedAt: fmt.Sprintf("2026-12-%02dT00:00:00Z", n)}); err != nil {
-			t.Fatal(err)
+	names := map[string]string{} // by identifier
+	keep := func(name string, inARegistry bool, attrs map[string]any) string {
+		edges := map[string]any{"authorised_by": map[string]any{"n": restsOn, "s": schemas.ControllerGrant.Schema.SAID}}
+		var said string
+		if inARegistry {
+			said = inTheRegistryNaming(t, s, schema, "Eagent", attrs, edges).SAID
+		} else {
+			said = outsideARegistry(t, s, schema, "Eagent", attrs)
 		}
+		names[said] = name
+		return said
 	}
 	by := func(kind string) map[string]any { return map[string]any{"kind": kind, "signer": w.ctlAID} }
-	keep("Eclaims", "Ereg", map[string]any{"name": "one", "capabilities": []string{"app:chat:read", "app:tasks:claim"}, "request": by("controller")})
-	keep("Ereads", "Ereg", map[string]any{"name": "two", "capabilities": []string{"app:chat:read", "app:chat"}, "request": by("controller")})
-	keep("Eowners", "Ereg", map[string]any{"name": "three", "capabilities": []string{"app:tasks:admin"}, "request": by("owner")})
-	keep("Enobody", "Ereg", map[string]any{"name": "four", "capabilities": []string{}})
-	keep("Eoutside", "", map[string]any{"name": "five", "capabilities": []string{"app:tasks:admin"}})
-	keep("Eanother", "Ereg", map[string]any{"name": "six", "capabilities": []string{"app:tasks:admin"}, "request": by("a kind made later")})
-	keep("Eunread", "Ereg", map[string]any{"name": 7})
+	claims := keep("Eclaims", true, map[string]any{"name": "one", "capabilities": []string{"app:chat:read", "app:tasks:claim"}, "request": by("controller")})
+	keep("Ereads", true, map[string]any{"name": "two", "capabilities": []string{"app:chat:read", "app:chat"}, "request": by("controller")})
+	keep("Eowners", true, map[string]any{"name": "three", "capabilities": []string{"app:tasks:admin"}, "request": by("owner")})
+	keep("Enobody", true, map[string]any{"name": "four", "capabilities": []string{}})
+	keep("Eoutside", false, map[string]any{"name": "five", "capabilities": []string{"app:tasks:admin"}})
+	keep("Eanother", true, map[string]any{"name": "six", "capabilities": []string{"app:tasks:admin"}, "request": by("a kind made later")})
+	keep("Eunread", true, map[string]any{"name": 7})
 	// What the AI agent "one" asked for rests on its own grant.
-	restsOn = "Eclaims"
-	keep("Emade", "Ereg", map[string]any{"name": "eight", "capabilities": []string{"app:chat:read"}, "request": by(authorisation.KindAIAgentBody)})
-	keep("Emadewide", "Ereg", map[string]any{"name": "nine", "capabilities": []string{"app:tasks:admin"}, "request": by(authorisation.KindAIAgentBody)})
+	restsOn = claims
+	keep("Emade", true, map[string]any{"name": "eight", "capabilities": []string{"app:chat:read"}, "request": by(authorisation.KindAIAgentBody)})
+	keep("Emadewide", true, map[string]any{"name": "nine", "capabilities": []string{"app:tasks:admin"}, "request": by(authorisation.KindAIAgentBody)})
 	schema = schemas.AIAgentBody.Schema.SAID
-	keep("Ebody", "Ereg", map[string]any{"host": "Ehost"})
+	keep("Ebody", true, map[string]any{"host": "Ehost"})
 
 	rec := owner.ask(t, w, http.MethodGet, "/api/grants/to-look-through", nil)
 	var out grantsToLookThrough
@@ -227,7 +256,7 @@ func TestTheOwnerLooksThroughTheGrants(t *testing.T) {
 	}
 	saids := func(p partToLookThrough) (all []string) {
 		for _, g := range p.Grants {
-			all = append(all, g.SAID)
+			all = append(all, names[g.SAID])
 		}
 		return all
 	}

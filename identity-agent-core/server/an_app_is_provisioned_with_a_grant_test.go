@@ -268,11 +268,8 @@ func TestAnAppCountsAsAnAIAgentDoesForTheRecordAndTheAudit(t *testing.T) {
 // after it is not honoured.
 func TestAnOlderEdgedGrantCountsAsTheFirstEdgedIssuance(t *testing.T) {
 	s := appWorld(t)
-	at := time.Now().UTC().Add(-time.Hour)
-	if err := s.DataStore.SaveCredential(store.CredentialRecord{SAID: "EOlderGrant", SchemaSAID: schemas.AIAgentGrantV11.Schema.SAID,
-		HolderAID: "EHolder", IssuedAt: at.Format("2006-01-02T15:04:05.000000000Z07:00"), Status: "issued"}); err != nil {
-		t.Fatal(err)
-	}
+	older := inTheRegistryNaming(t, s, schemas.AIAgentGrantV11.Schema.SAID, "EHolder", map[string]any{"name": "Helper"}, nil)
+	at := issuedAt(older)
 	since, ok := s.firstEdgedIssuance()
 	if !ok || since.IsZero() {
 		t.Fatal("an issued 1.1.0 grant is not found as the first edged issuance")

@@ -131,6 +131,7 @@ func (s *CoreServer) loadContactLog(c store.ContactRecord) error {
 // The contact's messaging keys go first (forgetPeer): were the rest then to
 // fail, a contact still kept has them fetched again when it next writes.
 func (s *CoreServer) forgetContact(c store.ContactRecord) error {
+	defer s.logsShowed.forget() // what our log with them anchored goes with it
 	if c.RelationshipAID == "" || len(c.KeyBytes) == 0 {
 		return s.forgetPeer(c.AID, func() error { return s.DataStore.DeleteContact(c.AID) })
 	}

@@ -108,6 +108,10 @@ func (s *CoreServer) handleCreateGuardianship(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	if s.refuseWhileTheKeyLogDoesNotHold(w, identity.AID) {
+		return
+	}
+
 	now := time.Now().UTC().Format(time.RFC3339)
 	record := store.GuardianshipRecord{
 		ID:                   uuid.New().String(),
@@ -138,9 +142,11 @@ func (s *CoreServer) handleCreateGuardianship(w http.ResponseWriter, r *http.Req
 
 	// Auto-issue a Guardianship Credential ACDC so the SAID can serve as a chain-of-trust anchor.
 	// This runs synchronously — failure is non-fatal (guardianship record still created).
+	// The event that anchors it is kept with every other, so the key log has no gap
+	// and what is issued next can be checked.
 	if s.KeriDriver != nil {
 		guardianshipSchemaSAID := schemas.Guardianship.SAID
-		if result, err := s.KeriDriver.IssueCredential(identity.AID, claims, guardianshipSchemaSAID, identity.AID, nil); err == nil {
+		if result, err := s.issueAndKeep(identity.AID, claims, guardianshipSchemaSAID, identity.AID, nil); err == nil {
 			record.CredentialSAID = result.AcdcSaid
 			if saveErr := s.DataStore.SaveGuardianship(record); saveErr != nil {
 				log.Printf("[guardianship] Warning: failed to store guardianship credential SAID %s: %v", result.AcdcSaid, saveErr)

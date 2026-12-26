@@ -294,7 +294,7 @@ func TestAnAppsRequestDoesNotRunAfterItsCredentialIsWithdrawn(t *testing.T) {
 	if code := send(func() {}); code != http.StatusOK || ran != 1 {
 		t.Fatalf("an app's request did not run: %d", code)
 	}
-	for _, said := range []string{"Egrant", "Ebody"} {
+	for _, said := range []string{w.grant, w.body} {
 		if code := send(func() {
 			if err := w.cw.s.DataStore.UpdateCredentialStatus(said, "revoked"); err != nil {
 				t.Error(err)

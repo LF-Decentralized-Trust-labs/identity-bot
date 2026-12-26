@@ -74,6 +74,9 @@ func (s *CoreServer) issueAssetCredential(
 			return "", err
 		}
 	}
+	if err := s.itsKeyLogHolds(issuer); err != nil {
+		return "", err
+	}
 	claims["i"] = holder
 	claims["asset_type"] = kind.AssetType
 	if expiry != "" {

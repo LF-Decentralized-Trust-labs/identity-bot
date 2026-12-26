@@ -82,9 +82,9 @@ func claimsFit(w http.ResponseWriter, schemaSAID, holder string, claims map[stri
 
 // mayNameEdges reports whether whoever sent r may say what a credential rests on,
 // and answers r where they may not: edges are the owner's to name. For a computer
-// they are left out, and /credential/issue finds the one there is to name.
+// they are left out or empty, and /credential/issue finds the one there is to name.
 func (s *CoreServer) mayNameEdges(w http.ResponseWriter, r *http.Request, edges map[string]interface{}) bool {
-	if edges == nil || theGateAdmittedTheOwner(r) || s.isOwner(r) {
+	if len(edges) == 0 || theGateAdmittedTheOwner(r) || s.isOwner(r) {
 		return true
 	}
 	denyAuthorizationBecause(w, reasonOwnerOnly, "what a credential rests on (edges) is named only by the owner of this identity")

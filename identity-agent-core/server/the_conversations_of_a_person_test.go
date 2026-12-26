@@ -115,7 +115,7 @@ func aListWorld(t *testing.T, asked *[]string) (*anAppWorld, map[string]aBrowser
 	t.Helper()
 	onlyAddons(t, aListingAddon(asked))
 	w := newAnAppWorld(t)
-	withoutItsRecord(t, w.cw.s, "Egrant")
+	withoutItsRecord(t, w.cw.s, w.grant)
 	w.enrolApp(t, w.cw.s, []string{CapabilityConversationListRead})
 	keys := map[string]aBrowsersKey{"ann": newBrowsersKey(t), "bob": newBrowsersKey(t), "other": newBrowsersKey(t), "unknown": newBrowsersKey(t), "ann-b": newBrowsersKey(t)}
 	// A second utility app, where Ann is known by another
@@ -392,7 +392,7 @@ func TestOnlyAnAppTheOwnerMadeTheCentralPlaceMayList(t *testing.T) {
 		t.Fatalf("an app without the capability was answered %d %s", rec.Code, rec.Body)
 	}
 	// A grant that limits the AI agents it may message is not read as no limit on this route.
-	withoutItsRecord(t, w.cw.s, "Egrant")
+	withoutItsRecord(t, w.cw.s, w.grant)
 	w.enrolAppLimited(t, w.cw.s, []string{CapabilityConversationListRead}, map[string]map[string][]string{CapabilityConversationListRead: {"to": {"Eagent1"}}})
 	if rec := w.list(t, keys, aListRequest{who: "Eann", key: "ann"}); rec.Code == http.StatusOK || len(asked) != 0 {
 		t.Fatalf("a grant with a limit this route cannot check was served: %d %s", rec.Code, rec.Body)

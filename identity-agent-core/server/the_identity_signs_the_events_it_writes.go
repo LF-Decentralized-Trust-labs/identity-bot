@@ -30,13 +30,14 @@ import (
 // on another device, it cannot, and says so: the event is stored unsigned and
 // the log is reported as unverified until that device signs it.
 //
-// A signature the caller already made over the event is kept as given. That is
-// the case where the key lives on the caller's device and it signed the bytes
-// itself; this Identity Agent has nothing better to offer.
+// signature is the one the engine made or checked over exactly these bytes, or
+// empty where there is none yet. One that a request brings is never passed on
+// here: nothing would have checked it, and an event kept with a signature that
+// does not verify breaks the log for everything after it.
 func (s *CoreServer) saveOwnInteraction(
-	aid string, ixn map[string]interface{}, rawB64 string, sn int, callerSignature string,
+	aid string, ixn map[string]interface{}, rawB64 string, sn int, signature string,
 ) error {
-	rec, err := s.ownInteractionRecord(aid, ixn, rawB64, sn, callerSignature)
+	rec, err := s.ownInteractionRecord(aid, ixn, rawB64, sn, signature)
 	if err != nil {
 		return err
 	}
@@ -47,7 +48,12 @@ func (s *CoreServer) saveOwnInteraction(
 // and keeps it, in one: where it is not kept, for a recovery or because the store
 // fails, the engine does not hold it either, and the next entry follows the last
 // one kept.
-func (s *CoreServer) interactAndKeep(name string, data []interface{}, callerSignature string) (*drivers.DriverInteractResponse, error) {
+//
+// It is kept with the engine's own signature, checked over its bytes. Nobody else
+// can have signed it: its bytes are made here. Where the key is on another device
+// the engine signs nothing, so nothing is made; such an event comes through
+// /events/prepare and /events/commit, or is signed there and taken up.
+func (s *CoreServer) interactAndKeep(name string, data []interface{}) (*drivers.DriverInteractResponse, error) {
 	keeper, ok := s.KeriDriver.(drivers.KELKeeper)
 	if !ok {
 		return nil, fmt.Errorf("this engine cannot keep its key log")
@@ -57,17 +63,14 @@ func (s *CoreServer) interactAndKeep(name string, data []interface{}, callerSign
 		if err := json.Unmarshal(k.Raw, &ixn); err != nil {
 			return err
 		}
-		if callerSignature == "" {
-			callerSignature = k.Signature
-		}
-		return s.saveOwnInteraction(k.AID, ixn, base64.StdEncoding.EncodeToString(k.Raw), k.SN, callerSignature)
+		return s.saveOwnInteraction(k.AID, ixn, base64.StdEncoding.EncodeToString(k.Raw), k.SN, k.Signature)
 	})
 }
 
 // issueAndKeep issues a credential outside a registry, its anchor made and kept
 // as interactAndKeep does.
 func (s *CoreServer) issueAndKeep(issuer string, claims map[string]interface{}, schemaSAID, holder string,
-	edges map[string]interface{}, callerSignature string) (*drivers.DriverIssueCredentialResponse, error) {
+	edges map[string]interface{}) (*drivers.DriverIssueCredentialResponse, error) {
 	builder, ok := s.KeriDriver.(credentialBuilder)
 	if !ok {
 		return nil, fmt.Errorf("this engine cannot build a credential apart from its anchor")
@@ -80,7 +83,7 @@ func (s *CoreServer) issueAndKeep(issuer string, claims map[string]interface{}, 
 	if err != nil {
 		return nil, err
 	}
-	ixn, err := s.interactAndKeep(issuer, []interface{}{seal}, callerSignature)
+	ixn, err := s.interactAndKeep(issuer, []interface{}{seal})
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +117,7 @@ func (s *CoreServer) keepAnEntryOf(aid string, record func() error) error {
 // wrote, signed where this Identity Agent holds the key, for a caller that has
 // to keep it together with something else.
 func (s *CoreServer) ownInteractionRecord(
-	aid string, ixn map[string]interface{}, rawB64 string, sn int, callerSignature string,
+	aid string, ixn map[string]interface{}, rawB64 string, sn int, signature string,
 ) (store.EventRecord, error) {
 	identity, err := s.DataStore.GetIdentity()
 	if err != nil || identity == nil {
@@ -134,7 +137,7 @@ func (s *CoreServer) ownInteractionRecord(
 		EventJSON:      string(body),
 		Timestamp:      time.Now().UTC().Format(time.RFC3339),
 		RawBytesB64:    rawB64,
-		CesrSignature:  callerSignature,
+		CesrSignature:  signature,
 	}
 	if aid == identity.AID {
 		rec.PublicKey, rec.NextKeyDigest = identity.PublicKey, identity.NextKeyDigest

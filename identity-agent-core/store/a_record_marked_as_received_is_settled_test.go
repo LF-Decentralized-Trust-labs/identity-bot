@@ -253,7 +253,8 @@ func TestARevokedRecordNamesItsRegistryAgain(t *testing.T) {
 // A record that stands and names no registry names the one it was issued in again,
 // once, and nothing else of it changes. It does so only where the credential's own
 // contents and that registry's log both show it, and never where a log holds its
-// withdrawal, its withdrawal is asked for, or another stands in its place.
+// withdrawal or another stands in its place. One whose withdrawal is asked for is
+// recorded as withdrawing.
 func TestARecordThatStandsNamesItsRegistryAgain(t *testing.T) {
 	_, s := openStore(t)
 	issuerKeptHere(t, s, "Eown")
@@ -300,6 +301,9 @@ func TestARecordThatStandsNamesItsRegistryAgain(t *testing.T) {
 	if err := s.SavePendingIssuance("1", `{"kind":"grant-revocation","revokes":"`+asked.SAID+`"}`); err != nil {
 		t.Fatal(err)
 	}
+	// That one is recorded as withdrawing, the first time.
+	asked.Status, asked.RegistrySAID, asked.IssSAID = "withdrawing", "Eregistry", "Eiss of "+asked.SAID
+	want["its withdrawal is asked for"] = asked
 	add("replaced", "issued", "Eregistry", false, func(r *CredentialRecord) { r.HolderAID = "Ean AI agent" }, "iss")
 	add("what replaced it", "issued", "Eregistry", true, func(r *CredentialRecord) { r.HolderAID = "Ean AI agent" }, "iss")
 	// Once replaced it stays so, whatever became of what replaced it.
@@ -322,7 +326,7 @@ func TestARecordThatStandsNamesItsRegistryAgain(t *testing.T) {
 	}
 	for i, named := range []int{putBack, 0} {
 		did, err := s.SettleCredentials()
-		if err != nil || did.NamedAgain != named || len(did.To) != 1-i || did.Ended != 1-i || did.To["revoked"] != 1-i || len(did.NotKnown) != 1 || did.NotKnown[0].SAID != askedOfTheOwner {
+		if err != nil || did.NamedAgain != named || len(did.To) != 2-2*i || did.Ended != 2-2*i || did.To["revoked"] != 1-i || did.To["withdrawing"] != 1-i || len(did.NotKnown) != 1 || did.NotKnown[0].SAID != askedOfTheOwner {
 			t.Errorf("time %d: %+v (%v), want %d named again and %d revoked", i+1, did, err, named, 1-i)
 		}
 		for says, rec := range want {

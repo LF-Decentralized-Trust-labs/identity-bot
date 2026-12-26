@@ -24,7 +24,6 @@ import (
 	"identity-agent-core/internal/coretypes"
 	"identity-agent-core/login"
 	"identity-agent-core/schemas"
-	"identity-agent-core/store"
 	"identity-agent-core/trail"
 )
 
@@ -68,9 +67,11 @@ type anAppWorld struct {
 	calls    int
 	proof    *coretypes.ControllerProof
 	app      AppCaller
+	// body and grant are the app's credentials, as last enrolled.
+	body, grant string
 }
 
-// enrolApp stores what the core's issuance would: the App Body credential that
+// enrolApp issues, as the core's issuance would, the App Body credential that
 // names the app back end's key, and the App Grant that holds caps.
 func (w *anAppWorld) enrolApp(t *testing.T, s *CoreServer, caps []string) {
 	t.Helper()
@@ -96,21 +97,14 @@ func (w *anAppWorld) enrolAppWithConstraints(t *testing.T, s *CoreServer, caps [
 	if err != nil {
 		t.Fatal(err)
 	}
-	owner := s.OwnerRootAID()
-	keep := func(said, schema string, attrs map[string]any) {
-		raw, _ := json.Marshal(map[string]any{"a": attrs})
-		err := s.DataStore.SaveCredential(store.CredentialRecord{SAID: said, IssuerAID: owner, HolderAID: appAID,
-			SchemaSAID: schema, AcdcJson: base64.StdEncoding.EncodeToString(raw), Status: "issued", RegistrySAID: "Eregistry"})
-		if err != nil {
-			t.Fatal(err)
-		}
+	if w.body == "" {
+		w.body = inTheRegistry(t, s, schemas.AppBody.Schema.SAID, appAID, map[string]any{"host": host, "verkey": vk})
 	}
-	keep("Ebody", schemas.AppBody.Schema.SAID, map[string]any{"i": appAID, "host": host, "verkey": vk})
-	grant := map[string]any{"i": appAID, "capabilities": caps}
+	grant := map[string]any{"capabilities": caps}
 	if limits != nil {
 		grant["resource_constraints"] = limits
 	}
-	keep("Egrant", schemas.AppGrant.Schema.SAID, grant)
+	w.grant = inTheRegistry(t, s, schemas.AppGrant.Schema.SAID, appAID, grant)
 }
 
 // copyOf is the request sent again, byte for byte: what a captured one is.

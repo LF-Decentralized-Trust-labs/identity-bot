@@ -27,10 +27,11 @@ const credentialStatusNotKnown = "credential.status_not_known"
 // at other times is done of these too: a revocation its issuer's key log does
 // not hold is written there, or asked of the device that holds the key.
 //
-// Which grants are passed over for naming no registry is said here too, since it
-// is asked at the same two moments: at a start and once a restore is live.
+// What the logs show of each grant and body is found here too, once the records
+// are settled, since it is asked at the same two moments: at a start and once a
+// restore is live (settleWhatTheLogsShow).
 func (s *CoreServer) settleTheCredentials() {
-	defer s.sayWhichGrantsArePassedOver()
+	defer s.settleWhatTheLogsShow()
 	did, err := s.DataStore.SettleCredentials()
 	if err != nil {
 		log.Printf("[identity-agent-core] the credential records could not be settled: %v", err)
@@ -38,7 +39,7 @@ func (s *CoreServer) settleTheCredentials() {
 	}
 	var said []string
 	for _, c := range did.NotKnown {
-		if s.itsOwnerCanReadWhy(c, whyItIsNotInForce(c)) {
+		if s.itsOwnerCanReadWhy(credentialStatusNotKnown, c, whyItIsNotInForce(c)) {
 			said = append(said, c.SAID)
 		} else {
 			log.Printf("[identity-agent-core] credential %s: that its status is not known could not be written to Activity, so its record was left as it is", c.SAID)
@@ -64,21 +65,22 @@ func (s *CoreServer) settleTheCredentials() {
 	}
 }
 
-// itsOwnerCanReadWhy writes the Activity row that says why a credential is not in
-// force here, once for each credential, and reports whether there is one. Where Activity
-// cannot be read it writes none, since there may be one already.
-func (s *CoreServer) itsOwnerCanReadWhy(c store.CredentialRecord, why string) bool {
+// itsOwnerCanReadWhy writes the Activity row, of the kind row, that says why a
+// credential is not in force here, once for each credential, and reports whether
+// there is one. Where Activity cannot be read it writes none, since there may be
+// one already.
+func (s *CoreServer) itsOwnerCanReadWhy(row string, c store.CredentialRecord, why string) bool {
 	if s.ActivityLog == nil {
 		return false
 	}
 	seen, err := s.ActivityLog.QueryInvocationEvents(activitylog.InvocationEventFilter{
-		CapabilityID: credentialStatusNotKnown, CorrelationID: c.SAID, Limit: 1})
+		CapabilityID: row, CorrelationID: c.SAID, Limit: 1})
 	if err != nil || len(seen) > 0 {
 		return err == nil
 	}
 	return s.ActivityLog.RecordGovernanceEvent(permission.CallerContext{
 		CorrelationID: c.SAID, Transport: "core", Reason: clampWhy(why),
-	}, credentialStatusNotKnown, "ok") != 0
+	}, row, "ok") != 0
 }
 
 // whyItIsNotInForce is what the owner reads of a credential whose status is not

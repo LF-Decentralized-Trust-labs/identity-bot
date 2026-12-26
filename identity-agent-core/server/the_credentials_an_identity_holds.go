@@ -12,7 +12,8 @@ import (
 // credentialsHeldBy is every stored credential of one schema held by one
 // identifier, newest first. issuer, when not empty, keeps only those that
 // issuer issued; usableOnly keeps only those in force: whose status still
-// stands, and which are not a grant or body outside a registry (isInForce).
+// stands and, for those that count only by their logs, which the logs show as
+// issued (isInForce).
 //
 // The one place this question is answered. Picking "the grant an AI agent
 // holds" was written four times, each slightly differently — one compared
@@ -67,6 +68,7 @@ func (s *CoreServer) credentialsOfAnyHeldByEachOrWhyNot(holders []string, schema
 		return nil, err
 	}
 	out := map[string][]store.CredentialRecord{}
+	logs := map[string]*issuersKeyLog{}
 	for _, c := range creds {
 		if !asked[c.HolderAID] || !wanted[c.SchemaSAID] {
 			continue
@@ -74,7 +76,7 @@ func (s *CoreServer) credentialsOfAnyHeldByEachOrWhyNot(holders []string, schema
 		if issuer != "" && c.IssuerAID != issuer {
 			continue
 		}
-		if usableOnly && !isInForce(c) {
+		if usableOnly && !s.isInForceBy(c, logs) {
 			continue
 		}
 		out[c.HolderAID] = append(out[c.HolderAID], c)
@@ -146,9 +148,8 @@ func (s *CoreServer) OwnerRootAID() string {
 
 // HoldsValidCredential reports whether aid holds an unrevoked credential of the given
 // schema (and, when issuer != "", from that issuer). Exported so an overlay's
-// credential-gated access policy can consult it. Trusts the stored credential's status
-// (sound for credentials this agent issued; verifying a foreign-issuer presented
-// credential is a separate extension).
+// credential-gated access policy can consult it. A credential only the owner has issued,
+// and a grant or body, counts only where the logs show it issued (isInForce).
 func (s *CoreServer) HoldsValidCredential(aid, schema, issuer string) bool {
 	return len(s.credentialsHeldBy(aid, schema, issuer, true)) > 0
 }

@@ -314,9 +314,9 @@ other checks read it, so each record is written by the route that issues, record
   whatever the record given says, and a record that still said otherwise is corrected when the server starts.
 - **Received.** It is kept where its contents digest to its identifier. A W3C document that
   states its identifier is kept as the owner hands it in.
-- **A record that says withdrawn** is not replaced by one that says otherwise. Where a record does not show whether
-  its credential stands, it is recorded as revoked, and Activity tells the owner to issue it again if it is still
-  wanted.
+- **A record that says withdrawn** is not replaced by one that says otherwise. Where neither a record
+  nor a log shows whether its credential stands, it is recorded as revoked, and Activity tells the owner to issue it
+  again if it is still wanted.
 - **Where the log cannot be read** at an event that names the credential, the credential is not newly recorded as in
   force, received or accepted.
 
@@ -423,8 +423,16 @@ refused at the gate. Changing one, ending one and emancipating its dependent are
 record says of whom the owner is a guardian, and whether they still are.
 
 **What a credential rests on is the owner's to say.** `/issue` and `/prepare` refuse a controller that names edges
-(`mayNameEdges`). An Employee Authorization that `/issue` issues to a dependent, with no edges named, names the
-Guardianship credential of a guardianship in force: that edge repeats what the owner's record says.
+(`mayNameEdges`); edges that are empty name nothing. An Employee Authorization that `/issue` issues to a dependent,
+with no edges named, names the Guardianship credential of a guardianship in force: that edge repeats what the owner's record says.
+
+**A credential that only the owner has issued counts only where the key log shows it.** Its record alone does not
+show that it was issued: an earlier version let a computer store the record of one. It is in force
+where the record holds the credential its identifier commits to, and the key log kept here, judged with its
+signatures, anchors that credential. Its issuer is this identity, or, for a credential issued to a contact, this
+identity's own identifier with that contact, for as long as they are one: the log of that identifier goes with the
+contact. A schema the core does not carry is among these. What the owner is told of one that is passed over, and
+what a log that cannot be read means, are as for a grant (ADR-045 Amendment 5).
 
 The gate's list names routes, and these routes stay open to a controller for the one schema, so the check is
 the handler's. It asks for the owner by name (`theGateAdmittedTheOwner`, `isOwner`): not being a controller

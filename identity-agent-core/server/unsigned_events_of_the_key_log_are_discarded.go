@@ -120,6 +120,7 @@ func (s *CoreServer) discardUnsignedOwnEvents() (*discardedUnsignedEvents, error
 	if err := s.DataStore.SetAsideEventsFrom(identity.AID, events[from].SequenceNumber); err != nil {
 		return nil, fmt.Errorf("the events could not be set aside: %w", err)
 	}
+	s.logsShowed.forget()
 	// The engine holds the log in memory: it is read again from what is left.
 	reloadErr := s.reloadIdentityIntoDriver()
 	log.Printf("[grants] %d unsigned event(s) of %s, written by an earlier version without its key, were set aside (places %v)",

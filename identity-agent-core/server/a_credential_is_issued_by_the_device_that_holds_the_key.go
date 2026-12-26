@@ -113,6 +113,9 @@ func (s *CoreServer) handlePrepareCredential(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "No identity found", "Create an identity before issuing credentials")
 		return
 	}
+	if s.refuseWhileTheKeyLogDoesNotHold(w, identity.AID) {
+		return
+	}
 	b, ok := s.KeriDriver.(credentialBuilder)
 	if !ok {
 		writeError(w, http.StatusServiceUnavailable, "No KERI engine here builds credentials",

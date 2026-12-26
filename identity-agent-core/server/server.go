@@ -402,6 +402,8 @@ type CoreServer struct {
 	// edgesSince is when the first credential naming who authorised it was
 	// issued here; see issuedUnderFirstVersionTooLate.
 	edgesSince atomic.Value
+	// logsShowed is what the logs were found to show of each credential that counts by them.
+	logsShowed whatTheLogsShowed
 }
 
 type Config struct {
@@ -2608,9 +2610,8 @@ func (s *CoreServer) refuseAnIdentityNotOurOwn(w http.ResponseWriter, name strin
 
 func (s *CoreServer) handleInteract(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name          string        `json:"name"`
-		Data          []interface{} `json:"data"`
-		CesrSignature string        `json:"cesr_signature,omitempty"`
+		Name string        `json:"name"`
+		Data []interface{} `json:"data"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
@@ -2624,7 +2625,7 @@ func (s *CoreServer) handleInteract(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := s.interactAndKeep(req.Name, req.Data, req.CesrSignature)
+	result, err := s.interactAndKeep(req.Name, req.Data)
 	if refuseWhileARecoveryIsPutBack(w, err) {
 		return
 	}
@@ -2808,10 +2809,9 @@ func (s *CoreServer) handleFormatCredential(w http.ResponseWriter, r *http.Reque
 
 func (s *CoreServer) handleIssueCredential(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Claims        map[string]interface{} `json:"claims"`
-		SchemaSaid    string                 `json:"schema_said"`
-		HolderAid     string                 `json:"holder_aid"`
-		CesrSignature string                 `json:"cesr_signature,omitempty"`
+		Claims     map[string]interface{} `json:"claims"`
+		SchemaSaid string                 `json:"schema_said"`
+		HolderAid  string                 `json:"holder_aid"`
 		// Edges: optional ACDC edge block for credential chaining.
 		// Structure: {"<label>": {"n": "<parent-SAID>", "s": "<schema-SAID>"}}
 		Edges map[string]interface{} `json:"edges,omitempty"`
@@ -2848,7 +2848,7 @@ func (s *CoreServer) handleIssueCredential(w http.ResponseWriter, r *http.Reques
 	// Chain-of-trust: if the holder is a known dependent with an active guardianship
 	// credential, auto-build a proper ACDC edges block referencing that credential.
 	// The owner may also supply edges explicitly; explicit edges take precedence.
-	if req.Edges == nil && req.HolderAid != "" {
+	if len(req.Edges) == 0 && req.HolderAid != "" {
 		if gr, err2 := s.DataStore.GetGuardianshipByDependentAID(req.HolderAid); err2 == nil && gr != nil && gr.CredentialSAID != "" {
 			req.Edges = map[string]interface{}{
 				"guardianship": map[string]interface{}{
@@ -2861,12 +2861,14 @@ func (s *CoreServer) handleIssueCredential(w http.ResponseWriter, r *http.Reques
 	}
 
 	var result *drivers.DriverIssueCredentialResponse
+	var signature string
 	if contact != nil {
-		// Signed and kept here, whatever signature the caller sent: only this
-		// Identity Agent holds the key of our identifier with a contact.
-		result, req.CesrSignature, err = s.issueAsWeAreKnownTo(*contact, req.Claims, req.SchemaSaid, req.Edges)
+		result, signature, err = s.issueAsWeAreKnownTo(*contact, req.Claims, req.SchemaSaid, req.Edges)
 	} else {
-		result, err = s.issueAndKeep(issuerAID, req.Claims, req.SchemaSaid, req.HolderAid, req.Edges, req.CesrSignature)
+		if s.refuseWhileTheKeyLogDoesNotHold(w, issuerAID) {
+			return
+		}
+		result, err = s.issueAndKeep(issuerAID, req.Claims, req.SchemaSaid, req.HolderAid, req.Edges)
 	}
 	if refuseWhileARecoveryIsPutBack(w, err) {
 		return
@@ -2881,7 +2883,7 @@ func (s *CoreServer) handleIssueCredential(w http.ResponseWriter, r *http.Reques
 	}
 
 	record := s.issuedCredentialRecord(result.AcdcSaid, issuerAID, req.HolderAid, req.SchemaSaid,
-		result.AcdcJsonB64, result.IxnSaid, req.CesrSignature)
+		result.AcdcJsonB64, result.IxnSaid, signature)
 	_ = s.keepIssuedCredential(record) // logged there; the credential is issued all the same
 
 	log.Printf("[identity-agent-core] CREDENTIAL: Issued %s for holder %s (IXN sn=%d)", result.AcdcSaid, req.HolderAid, result.SequenceNumber)

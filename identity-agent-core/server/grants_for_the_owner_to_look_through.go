@@ -21,6 +21,9 @@ import (
 //   - No registry: each asset credential whose record names none, a computer's
 //     Controller Grant too. None is issued that way. Nobody can tell from
 //     what is kept who asked for one.
+//   - Not issued: each grant or body of an AI agent or an app whose record names a
+//     registry and that no log kept here shows as issued, and each credential only
+//     the owner has issued whose record says it stands and that no log shows.
 //   - Asked for by a computer: each AI agent's or app's grant that carries the
 //     request of a computer the owner authorized, with what it gives, those
 //     with something only the owner gives first.
@@ -34,6 +37,8 @@ import (
 const (
 	noRegistrySays = "Who asked for these can't be told: nothing kept here says it. An AI agent's or an app's is not in force here. " +
 		"A computer's doesn't decide whether the computer is let in; your list of computers does."
+	notIssuedSays = "No log kept here shows that these were issued as their records have them, so they are not in force here. " +
+		"Check whether you gave each one, and give it again if you still want it."
 	askedByAComputerSays = "Each of these carries the request of a computer you authorized. Those that give something only you may give come first."
 	askedByAnAIAgentSays = "Each of these is an AI agent that another of your AI agents created. Those that give something only you may give come first. " +
 		"Look at the AI agent that asked as well: what it may do is in its own grant."
@@ -74,6 +79,7 @@ type aGrantToLookThrough struct {
 
 type grantsToLookThrough struct {
 	NoRegistry       partToLookThrough `json:"no_registry"`
+	NotIssued        partToLookThrough `json:"not_issued"`
 	AskedByAComputer partToLookThrough `json:"asked_by_a_computer"`
 	AskedByAnAIAgent partToLookThrough `json:"asked_by_an_ai_agent"`
 	// NamesNobody counts the grants in a registry that carry no request.
@@ -108,6 +114,7 @@ func (s *CoreServer) handleGrantsToLookThrough(w http.ResponseWriter, r *http.Re
 func (s *CoreServer) grantsToLookThrough(creds []store.CredentialRecord) grantsToLookThrough {
 	out := grantsToLookThrough{
 		NoRegistry:       partToLookThrough{Says: noRegistrySays, Grants: []aGrantToLookThrough{}},
+		NotIssued:        partToLookThrough{Says: notIssuedSays, Grants: []aGrantToLookThrough{}},
 		AskedByAComputer: partToLookThrough{Says: askedByAComputerSays, Grants: []aGrantToLookThrough{}},
 		AskedByAnAIAgent: partToLookThrough{Says: askedByAnAIAgentSays, Grants: []aGrantToLookThrough{}},
 		NotListed:        map[string]int{},
@@ -119,14 +126,27 @@ func (s *CoreServer) grantsToLookThrough(creds []store.CredentialRecord) grantsT
 	}
 	// Newest first; the sort below keeps that order within each half.
 	slices.SortStableFunc(creds, func(a, b store.CredentialRecord) int { return issuedAt(b).Compare(issuedAt(a)) })
+	logs := map[string]*issuersKeyLog{}
 	for _, c := range creds {
+		if isOnlyTheOwners(c) {
+			if isUsableStatus(c.Status) && s.wasNeverIssued(c, logs) {
+				g, _, _, _ := whatAGrantSays(c)
+				out.NotIssued.Grants = append(out.NotIssued.Grants, g)
+			}
+			continue
+		}
 		if c.IssuerAID != own || !schemas.IsAssetCredential(c.SchemaSAID) {
 			continue
 		}
 		g, request, restsOn, read := whatAGrantSays(c)
+		g.InForce = s.isInForceBy(c, logs)
 		_, g.RequestKept, _ = s.DataStore.GetCredentialRequestBody(c.SAID)
 		if c.RegistrySAID == "" {
 			out.NoRegistry.Grants = append(out.NoRegistry.Grants, g)
+			continue
+		}
+		if s.wasNeverIssued(c, logs) {
+			out.NotIssued.Grants = append(out.NotIssued.Grants, g)
 			continue
 		}
 		if !slices.Contains(grantSchemaSAIDsHeld, c.SchemaSAID) {
@@ -172,7 +192,7 @@ type whoAskedForAGrant struct{ Kind, Signer string }
 // carries, and the grant that request rests on. read is false where they cannot
 // be read.
 func whatAGrantSays(c store.CredentialRecord) (g aGrantToLookThrough, request whoAskedForAGrant, restsOn string, read bool) {
-	g = aGrantToLookThrough{SAID: c.SAID, Kind: c.SchemaSAID, Holder: c.HolderAID, IssuedAt: c.IssuedAt, Status: c.Status, InForce: isInForce(c)}
+	g = aGrantToLookThrough{SAID: c.SAID, Kind: c.SchemaSAID, Holder: c.HolderAID, IssuedAt: c.IssuedAt, Status: c.Status}
 	if known := schemas.Get(c.SchemaSAID); known != nil {
 		g.Kind = known.Name
 	}

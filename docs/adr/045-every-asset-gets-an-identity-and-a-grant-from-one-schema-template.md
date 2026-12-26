@@ -7,7 +7,7 @@
 **Amended:** 2026-11-04 — An AI agent's body may sign the request for an AI agent it creates; version 1.2.0 of the AI Agent Grant (see §Amendment 3)
 **Amended:** 2026-11-05 — The six other built-in credential schemas get real identifiers (see §Amendment 4)
 **Amended:** 2026-11-08 — Where the key is on another device nothing is stored for it unsigned (see §Consequences)
-**Amended:** 2026-12-24 — A grant or body is issued by one path only, and one outside a registry is not taken for one (see §Amendment 5)
+**Amended:** 2026-12-24 — A grant or body is issued by one path only, and one that its registry's log does not show as issued is not taken for one (see §Amendment 5)
 **Relates to:** ADR-032 (An identity can name who owns it, from its first event), ADR-042 (How an agent is reached, and who may manage it), ADR-044 (An authorized controller does the app's work)
 
 ## Context
@@ -502,7 +502,7 @@ withdrawal too), for an App Grant or an AI Agent Grant alike. The add-on holds t
 device and holds the grant that comes back to it, so a grant that is not that change is not kept.
 Nothing else above is changed.
 
-## Amendment 5 (2026-12-24): one path issues a grant or a body, and one outside a registry is not taken for one
+## Amendment 5 (2026-12-24): one path issues a grant or a body, and one its registry's log does not show is not taken for one
 
 **Relates to:** ADR-050 Amendment 9 (who may have a credential of each schema issued).
 
@@ -513,10 +513,63 @@ either. Such a credential is issued where an asset is granted or its machine app
 (`issueAssetCredential`), which checks who asked and names them. A schema says nothing of this itself: built
 from the template, it is closed on those routes.
 
-**One whose record names no registry is not taken for a grant or a body.** Whoever asks which grant or body
-of an AI agent or an app is in force passes over it (`isInForce`), so it neither gives anything nor takes the
-place of the one that counts. Whoever asks what there is to withdraw still finds it, and a new grant
-withdraws it with the one it replaces.
+**A record is not taken for a grant or a body by itself.** One of an AI agent or an app is in force only where
+the logs kept here show it issued and not withdrawn (`whatTheLogsShow`):
+
+- the record holds the credential its identifier commits to, from the issuer, to the holder, of the schema and
+  in the registry that the record names;
+- that registry's log holds its issuing, and the issuer's key log anchors that event. The key log is judged as
+  anybody it is shown to judges it, with its signatures;
+- neither log holds its withdrawal.
+
+An earlier version let a computer store the record of a grant or a body, naming any registry. Such a record gives
+nothing now, wherever it came from: an earlier version, a restore or a merge. A credential only the owner has
+issued follows the same rule by the key log alone (ADR-050 Amendment 9). Whoever asks which grant or body
+is in force passes over it (`isInForce`), so it does not take the place of the one that counts either. Whoever
+asks what there is to withdraw still finds it, and a new grant withdraws it with the one it replaces.
+
+**A request normally reads no log.** Every grant and body is looked at when the server starts and once a
+restore is live, with each key log read once, and what was found is kept in memory. A record written or changed
+since is looked at when it is first asked about, so no way of writing one goes round this; a list of many reads
+each key log once. An event kept in a credential's log, or taken out of a key log, ends what was found. Nothing
+is written in a record, but that one a log shows withdrawn is recorded as revoked, and one whose withdrawal is
+still asked of the device that holds the key is recorded as withdrawing, which is never in force.
+
+**A log that cannot be read is not one that shows nothing.** While the registry's log cannot be read, or the
+key log does not hold together as far as the event that would anchor the issuing, the grant or body is not in
+force: its record alone would be all there is to go by. Its owner is told that, and not that it was never
+issued, when it is found, at a start or while running. Nothing is written in its record, the log is read again a
+minute later at the earliest, and it is in force again once the log can be read. What a key log anchors before a
+damaged event is not affected.
+
+**A log damaged for good does not mend by itself**, and what the owner reads says what to do. Where a
+credential's own log is damaged, granting again is enough. Where the key log is, setting the Identity Agent up
+again from a backup made before the damage brings back what that backup holds, and what was given after it is
+given again. Until then nothing more is issued from this identity's own key log: it would be anchored after the
+damage, where nobody could check it. Whoever asks is refused, with that reason and what to do
+(`itsKeyLogHolds`). A credential to a contact is issued from this identity's identifier with them, whose log
+is another.
+
+**Two kinds of damage are not for a backup to mend**, since a restore would lose what came after it, and
+whoever asks reads what to do:
+
+- events an earlier version wrote without the key, where the key is on another device, are discarded
+  (`POST /api/key-log/unsigned-events/discard`), and what they anchored is given again;
+- an earlier version did not keep the event of a guardianship it made, so its number is missing. That event can
+  be put back, but this version cannot do it yet.
+
+A missing number can also be another event that was lost, and then only a backup made before it helps. The two
+are not told apart here, so whoever asks reads both: no backup is restored for this where a guardianship was made
+with an earlier version, and where none was, the Identity Agent is set up again from a backup made before that
+event.
+
+**An event made for a request to issue is kept with the signature the engine checked over its bytes**
+(`interactAndKeep`), so no such request can leave the key log with an event that does not verify. A signature sent with a request is
+ignored: nobody can have made it over an event that does not exist yet.
+
+**A grant that rests on another follows the same rule.** One that an AI agent asked for is issued only where
+the logs show its creator's grant and body, as the check of a request already has it, and is itself looked at
+like every other.
 
 **A Controller Grant is not passed over.** What lets a computer in is its row in the list of computers the
 owner authorized, which only authorizing it makes, and what it may authorize rests on its grant's log in the
@@ -537,12 +590,14 @@ holds or was asked for, or in whose place another stands. A registry that the co
 nothing.
 
 **The owner is told.** For each grant or body that is then passed over and not withdrawn, Activity says once
-which it is, by the name it was given, that its record names no registry, and what to do if it is still wanted:
-grant it again or, for a body, approve its machine again. Both are done at a start, and once a restore is live.
+which it is, by the name it was given, whether its record names no registry or the registry's log does not show
+that it was issued, and what to do: check whether they gave it and, if it is still wanted, grant it again or, for
+a body, approve its machine again. Its record is kept. This is done at a start, and once a restore is live.
 
 **The owner can look through what there is.** `GET /api/grants/to-look-through`, for the owner alone,
-changes nothing and answers in three parts: every credential of the template whose record names no registry,
-of which nobody can tell who asked; every grant of an AI agent or an app that carries a controller's request;
+changes nothing and answers in four parts: every credential of the template whose record names no registry,
+of which nobody can tell who asked; every grant or body whose record names a registry and that no log shows as
+issued, and every credential only the owner has issued whose record says it stands and that no log shows; every grant of an AI agent or an app that carries a controller's request;
 and every grant that carries the request of the AI agent that created its holder. The last two say what each
 gives and who asked, and are sorted by what they give. Everything else of the template is
 counted by what it is, a request of a kind the core does not know among them, so nothing is left out unsaid.
@@ -551,8 +606,10 @@ counted by what it is, a request of a kind the core does not know among them, so
 
 | Limit | Kind | Does it stop this change doing its job? | Fix | Task |
 |---|---|---|---|---|
-| A grant is believed to be in a registry when its record names one; the registry's log is not read at each use. | Accepted by design | No: only the path above, the device that holds the key (ADR-050 Amendment 7) and the giving back of a name, which reads that log, write such a record. Reading the log at each request costs work in its length. | None, because of that cost. | none needed |
+| A grant issued before a registry's log was kept here (2026-10-22) is not in force. | Accepted by design | No: nothing kept here shows that it was issued, and its owner is told which one and what to do. | The owner grants it again. | none needed |
+| A grant or body whose logs cannot be read is not in force until they can be. | Accepted by design | No: it takes away and gives nothing, and its owner is told. | None, because the record alone does not show that it was issued. | none needed |
+| Where the key log is damaged for good, nothing more is issued from this identity's own key log until it is set up again from an earlier backup. | Accepted by design | No: what was issued would not count, and whoever asks is told what to do. | None here: a lost event cannot be made up. | none needed |
+| Where an earlier version made a guardianship and issued something afterwards, the event that anchors the guardianship was not kept, so the key log has a gap there and counts as damaged. | Not built yet | Partly: for an identity with such a guardianship, grants issued after it stop counting and nothing more is issued. Whoever asks reads not to restore a backup for it, and that this version cannot put the event back yet. | Make the event again from the guardianship's record, where the next event's digest shows that it is the same. | tracked |
 | A grant that waits for the device that holds the key is not on the owner's list. | Accepted by design | No: it is not issued yet, and that device shows it before it signs. | None, because it appears once it is issued. | none needed |
-| A withdrawal written in a credential's record alone, and written over since, is not seen when a record names its registry again. | Outside our control | No: a credential in a registry is withdrawn in the registry's log, which is read. | None, because nothing else recorded it. | none needed |
 | The owner's list has a route and no screen. | Not built yet | No: the owner can read it at the route. | A screen. | tracked |
 | For a grant or body whose record names no registry nobody can tell who asked for it. | Outside our control | No: it is not in force, and the list shows it. | None, because nothing recorded it. | none needed |

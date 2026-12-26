@@ -26,9 +26,12 @@ import (
 // So is a record that stands and names no registry, where the credential's own
 // contents name one and that registry's log holds its issuing: it names that
 // registry again, and nothing else of it changes. It stays as it is where a log
-// holds its withdrawal, where its withdrawal was asked for, or where another has
-// taken its place, whatever became of that one since. Any other record in
-// force is left as it is.
+// holds its withdrawal, or where another has taken its place, whatever became of
+// that one since.
+//
+// And so is a record in force whose withdrawal is still asked of the device that
+// holds the key: it is recorded as withdrawing, as it was when that was asked. Any
+// other record in force is left as it is.
 //
 // What shows nothing leaves the record as it is, to be looked at the next time.
 //
@@ -112,9 +115,9 @@ func settled(rec CredentialRecord, by issuance, has evidence) (CredentialRecord,
 		return rec, showsItsStatus
 	}
 	withdrawn := by.revoked || slices.ContainsFunc(log, func(e CredentialTELEvent) bool { return e.Kind == "rev" })
-	if Standing(rec.Status) && !by.revoked {
+	if Standing(rec.Status) && !by.revoked && (!has.asked || registry == "") {
 		// It stands: only its registry is put back.
-		if registry == "" || len(log) == 0 || log[0].Kind != "iss" || withdrawn || has.asked || has.replaced {
+		if registry == "" || len(log) == 0 || log[0].Kind != "iss" || withdrawn || has.replaced {
 			return rec, showsNothing
 		}
 		return rec, showsItsStatus
@@ -213,7 +216,7 @@ func settleCredentialsIn(tx *sql.Tx, end []string) (did SettledCredentials, err 
 	inForce := func(rec CredentialRecord) bool { return Standing(rec.Status) && !by(rec).revoked }
 	ending := setOf(end)
 	for _, rec := range marked {
-		if inForce(rec) && (rec.IxnSAID == "" || rec.RegistrySAID != "") {
+		if inForce(rec) && !asked[rec.SAID] && (rec.IxnSAID == "" || rec.RegistrySAID != "") {
 			continue // its registry is named, or its record says no anchor
 		}
 		has := evidence{asked: asked[rec.SAID]}

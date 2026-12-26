@@ -442,10 +442,8 @@ func TestAComputerDoesNotNameWhatACredentialRestsOn(t *testing.T) {
 	}
 	for _, path := range []string{"/api/credential/issue", "/api/credential/prepare"} {
 		before := events()
-		for _, edges := range []any{named, map[string]any{}} {
-			if rec := ask(computer, path, edges); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "edges") {
-				t.Errorf("a computer naming %v at %s: %d %s", edges, path, rec.Code, rec.Body)
-			}
+		if rec := ask(computer, path, named); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "edges") {
+			t.Errorf("a computer naming them at %s: %d %s", path, rec.Code, rec.Body)
 		}
 		if events() != before {
 			t.Error("something was anchored")
@@ -453,15 +451,18 @@ func TestAComputerDoesNotNameWhatACredentialRestsOn(t *testing.T) {
 		if rec := ask(owner, path, named); rec.Code >= 300 {
 			t.Errorf("the owner at %s: %d %s", path, rec.Code, rec.Body)
 		}
-		if rec := ask(computer, path, nil); rec.Code >= 300 {
-			t.Errorf("a computer naming none at %s: %d %s", path, rec.Code, rec.Body)
-		} else if path == "/api/credential/issue" {
-			var made struct {
-				Raw string `json:"acdc_json_b64"`
-			}
-			_ = json.Unmarshal(rec.Body.Bytes(), &made)
-			if raw, _ := base64.StdEncoding.DecodeString(made.Raw); !strings.Contains(string(raw), of.CredentialSAID) {
-				t.Errorf("the guardianship on record is not named: %s", raw)
+		// Left out, or empty, which names none either.
+		for _, none := range []any{nil, map[string]any{}} {
+			if rec := ask(computer, path, none); rec.Code >= 300 {
+				t.Errorf("a computer naming %v at %s: %d %s", none, path, rec.Code, rec.Body)
+			} else if path == "/api/credential/issue" {
+				var made struct {
+					Raw string `json:"acdc_json_b64"`
+				}
+				_ = json.Unmarshal(rec.Body.Bytes(), &made)
+				if raw, _ := base64.StdEncoding.DecodeString(made.Raw); !strings.Contains(string(raw), of.CredentialSAID) {
+					t.Errorf("naming %v, the guardianship on record is not named: %s", none, raw)
+				}
 			}
 		}
 	}

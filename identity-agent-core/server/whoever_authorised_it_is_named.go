@@ -431,11 +431,12 @@ func (s *CoreServer) firstEdgedIssuance() (time.Time, bool) {
 		return time.Time{}, false
 	}
 	var first time.Time
+	logs := map[string]*issuersKeyLog{}
 	for _, c := range creds {
 		if !isEdgedAssetSchema(c.SchemaSAID) {
 			continue
 		}
-		if t := issuedAt(c); !t.IsZero() && (first.IsZero() || t.Before(first)) {
+		if t := issuedAt(c); !t.IsZero() && (first.IsZero() || t.Before(first)) && !s.wasNeverIssued(c, logs) {
 			first = t
 		}
 	}

@@ -80,7 +80,17 @@ var everyKindIssued = []string{schemas.AIAgentGrant.Schema.SAID, schemas.AppGran
 // (TestAMarkedGrantInARegistryIsShownAsRevokedOnceSettled asks its registry).
 func TestNoGrantRestsOnACredentialMarkedAsReceived(t *testing.T) {
 	for _, status := range []string{"issued", store.CredentialPendingInbound, store.CredentialReceived, store.CredentialUnchecked} {
-		s, recs := markedAsReceived(t, status, everyKindIssued...)
+		// Each is truly issued, so its status alone is what keeps it from counting.
+		s := newControllerWorld(t).s
+		withItsActivity(t, s)
+		var recs []store.CredentialRecord
+		for _, schema := range everyKindIssued {
+			said := inTheRegistry(t, s, schema, "Eholder", map[string]any{"host": "host-1", "label": "the laptop"})
+			if _, err := recordDB(t, s).Exec(`UPDATE credentials SET status = ? WHERE said = ?`, status, said); err != nil {
+				t.Fatal(err)
+			}
+			recs = append(recs, held(t, s, said))
+		}
 		inForce := func() map[string]bool {
 			out := map[string]bool{}
 			for _, c := range recs {
@@ -229,7 +239,7 @@ func TestAnUnknownStatusIsRecordedOnlyOnceItIsSaid(t *testing.T) {
 		t.Errorf("with no Activity it became %+v", now)
 	}
 	s.ActivityLog = al
-	if !s.itsOwnerCanReadWhy(recs[0], whyItIsNotInForce(recs[0])) { // and stopped here
+	if !s.itsOwnerCanReadWhy(credentialStatusNotKnown, recs[0], whyItIsNotInForce(recs[0])) { // and stopped here
 		t.Fatal("the row was not written")
 	}
 	s.settleTheCredentials()
@@ -629,7 +639,7 @@ func TestARevocationIsWrittenOnceWhereverAStartStops(t *testing.T) {
 			t.Errorf("stopped after %s: it is %q, sealed %d times, %d in its registry, with %d rows", stopped, c.Status, log, registry, len(rows))
 		}
 	}
-	if c := held(t, w.s, said); !w.s.itsOwnerCanReadWhy(c, whyItIsNotInForce(c)) {
+	if c := held(t, w.s, said); !w.s.itsOwnerCanReadWhy(credentialStatusNotKnown, c, whyItIsNotInForce(c)) {
 		t.Fatal("the row was not written")
 	}
 	is("the row", store.CredentialPendingInbound, 0)
