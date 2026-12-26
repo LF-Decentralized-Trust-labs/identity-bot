@@ -381,6 +381,9 @@ func (s *CoreServer) recordRemovalsNotInTheLog() {
 	if s.DataStore == nil || s.KeriDriver == nil {
 		return
 	}
+	if s.recoveryService().MayBePutBack() {
+		return // by itself this would leave a person unable to abandon the recovery
+	}
 	s.markTheRemovals()
 	identity, err := s.DataStore.GetIdentity()
 	if err != nil || identity == nil {
@@ -459,7 +462,7 @@ func (s *CoreServer) recordTheRemoval(c store.CredentialRecord) error {
 		if err != nil {
 			return err
 		}
-		return s.DataStore.SaveEvent(rec)
+		return s.keepAnOwnEntry(func() error { return s.DataStore.SaveEvent(rec) })
 	})
 	return err
 }

@@ -1188,6 +1188,9 @@ func (s *SQLiteStore) KeepEvents(events ...EventRecord) error {
 		return fmt.Errorf("failed to keep events: %w", err)
 	}
 	defer tx.Rollback()
+	if err := takeTheWriteLock(tx, "kel"); err != nil {
+		return fmt.Errorf("failed to keep events: %w", err)
+	}
 	for _, ev := range events {
 		if err := s.saveEvent(tx, ev); err != nil {
 			return err
@@ -1204,6 +1207,9 @@ func (s *SQLiteStore) KeepRecordAnchor(ev EventRecord, a RecordAnchor) error {
 		return fmt.Errorf("failed to keep the anchor: %w", err)
 	}
 	defer tx.Rollback()
+	if err := takeTheWriteLock(tx, "kel"); err != nil {
+		return fmt.Errorf("failed to keep the anchor: %w", err)
+	}
 	if err := s.saveEvent(tx, ev); err != nil {
 		return err
 	}

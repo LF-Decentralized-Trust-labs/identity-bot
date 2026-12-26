@@ -66,6 +66,10 @@ class RecoveryWaitingForWitnesses implements Exception {
   final List<String> unlocated;
   final List<String> unreached;
 
+  /// Whether a witness shows another event of the identity where its recovery
+  /// rotation goes. An abandon then answers why it is refused.
+  final bool anotherHistory;
+
   RecoveryWaitingForWitnesses({
     required this.waitingFor,
     required this.reason,
@@ -74,6 +78,7 @@ class RecoveryWaitingForWitnesses implements Exception {
     this.needed = 0,
     this.unlocated = const [],
     this.unreached = const [],
+    this.anotherHistory = false,
   });
 
   factory RecoveryWaitingForWitnesses.fromJson(Map<String, dynamic> json) =>
@@ -85,6 +90,7 @@ class RecoveryWaitingForWitnesses implements Exception {
         needed: json['needed'] ?? 0,
         unlocated: _strings(json['unlocated']),
         unreached: _strings(json['unreached']),
+        anotherHistory: json['another_history'] == true,
       );
 
   @override
@@ -449,6 +455,11 @@ class RecoveryVerifyResult {
 
 class RecoverySession {
   final String id;
+
+  /// `activating` from just before a restore writes anything until it is done,
+  /// one whose import failed part way included: it is activated again or
+  /// abandoned. `failed` is one that ended: with nothing written, or on a
+  /// device that already held the identity.
   final String state;
   final String? identityAid;
   final String startedAt;
@@ -461,8 +472,19 @@ class RecoverySession {
   /// once it has been proved authentic.
   final String archiveCreatedAt;
 
+  /// Why its import stopped, as a sentence, or empty. While [state] is
+  /// `activating` the recovery is still under way.
+  final String error;
+
+  /// The code it is being put back with, or empty. A recovery being put back
+  /// is only ever abandoned again, which finishes that.
+  final String puttingBack;
+
+  bool get isBeingPutBack => puttingBack.isNotEmpty;
+
   /// Whether the recovery may be activated now. Otherwise it may be after
-  /// [completeAfter]. A restore waits only where its Identity Agent's owner
+  /// [completeAfter], unless it [isBeingPutBack] or its archive is not held
+  /// any more. A restore waits only where its Identity Agent's owner
   /// chose that it should.
   final bool canFinishNow;
 
@@ -505,6 +527,8 @@ class RecoverySession {
     required this.assuranceBand,
     required this.rotationDone,
     this.archiveCreatedAt = '',
+    this.error = '',
+    this.puttingBack = '',
     this.canFinishNow = false,
     this.contactLogsKept = 0,
     this.pairwiseUnchecked = const [],
@@ -527,6 +551,8 @@ class RecoverySession {
       assuranceBand: json['assurance_band'] ?? '',
       rotationDone: json['rotation_done'] ?? false,
       archiveCreatedAt: (json['archive_created_at'] ?? '').toString(),
+      error: (json['error'] ?? '').toString(),
+      puttingBack: (json['putting_back'] ?? '').toString(),
       canFinishNow: json['can_finish_now'] == true,
       contactLogsKept: json['contact_logs_kept'] ?? 0,
       pairwiseUnchecked:
@@ -805,10 +831,11 @@ class RecoveryService {
         jsonDecode(resp.body) as Map<String, dynamic>);
   }
 
-  /// Abandons a restore that began and cannot finish, putting back what it
-  /// wrote. Only the person at the device the restore runs on may, and only
+  /// Abandons a restore that began and cannot finish, or whose import failed,
+  /// putting back what it wrote. Only the person at the device the restore runs on may, and only
   /// while its recovery rotation is not made: past it the core refuses, and
-  /// the restore can only be finished.
+  /// the restore can only be finished, or neither while a witness shows
+  /// another event of the identity in conflict with that rotation.
   Future<void> abandon(String id) async {
     final resp = await _client.post(Uri.parse('$_base/sessions/$id/abandon'));
     if (resp.statusCode != 200) {

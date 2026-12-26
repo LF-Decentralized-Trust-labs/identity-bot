@@ -64,12 +64,15 @@ func (s *Service) scheduleFrom(started time.Time) (time.Time, time.Duration, Ass
 	return completeAfter, window, band
 }
 
-// withWhenItCanFinish fills in whether sess may be activated now, read on this
-// Identity Agent's clock, so a client can say "you can finish now" or "you can
-// finish after" its CompleteAfter.
-func (s *Service) withWhenItCanFinish(sess Session) Session {
-	switch sess.State {
-	case SessionActivated, SessionFailed, SessionCancelled:
+// withWhenItCanFinish is the session of rec, in the state sess gives it, with
+// whether it may be activated now, read on this Identity Agent's clock, so a
+// client can say "you can finish now" or "you can finish after" its
+// CompleteAfter. One that is being put back cannot be finished, nor one that
+// has not finished its import and holds no archive to import.
+func (s *Service) withWhenItCanFinish(rec *sessionRecord, sess Session) Session {
+	switch {
+	case sess.State == SessionActivated, sess.State == SessionFailed, sess.State == SessionCancelled,
+		sess.PuttingBack != "", sess.Stage == "" && len(rec.Archive) == 0:
 		sess.CanFinishNow = false
 	default:
 		sess.CanFinishNow = s.CancelGate.Remaining(parseTime(sess.CompleteAfter)) == 0

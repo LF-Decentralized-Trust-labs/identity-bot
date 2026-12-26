@@ -75,11 +75,6 @@ func (s *CoreServer) handleCreateSignerInvite(w http.ResponseWriter, r *http.Req
 		SiteAID:  orgAID,
 		SiteOOBI: orgOOBI,
 	}
-	if err := s.assetHandler.Store.CreateEmployeeInvite(inv); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
 	// A name is required even when the identity is not, because the person
 	// scanning has to be told what they are agreeing to own. An invitation
 	// carrying neither an identifier nor a name says nothing at all.
@@ -92,10 +87,15 @@ func (s *CoreServer) handleCreateSignerInvite(w http.ResponseWriter, r *http.Req
 
 	askToken, aerr := s.mintSignerAsk(orgName, orgAID, orgOOBI, inv.Token, "")
 	if aerr != nil {
-		if refuseIfRootSeedRefused(w, aerr) {
+		if refuseWhileARecoveryIsPutBack(w, aerr) || refuseIfRootSeedRefused(w, aerr) {
 			return
 		}
 		http.Error(w, aerr.Error(), http.StatusInternalServerError)
+		return
+	}
+	// Stored last: an invite that cannot be signed is not kept.
+	if err := s.assetHandler.Store.CreateEmployeeInvite(inv); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 

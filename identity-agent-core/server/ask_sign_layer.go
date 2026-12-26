@@ -73,6 +73,19 @@ type pairwiseMint struct {
 var errNoWitnessForThisIdentifier = errors.New("owner_identity_needs_a_witness: an owner identity is founded " +
 	"only with a witness that receipts it, and none could be named or none receipted; it is not handed out")
 
+// keepAFounding is keepAnEntryOf for the founding of an identifier other than the
+// identity held here. One made from bytes that were not drawn now, a relay
+// enrolment's, is founded while a recovery may still be put back too: the root
+// seed and the relay's address make the same key again after any later recovery
+// (and the same identifier, where the same witnesses are named), and without it
+// nobody could reach this device meanwhile.
+func (s *CoreServer) keepAFounding(drawnNow bool, record func() error) error {
+	if drawnNow {
+		return s.recoveryService().KeepInAnotherLog(record)
+	}
+	return s.recoveryService().KeepAKeyChange(record)
+}
+
 // foundPairwise makes a pairwise identifier by the key derivation contract and
 // founds it, in the order the rule that a draw is never used twice needs
 // (ADR-089 Amendment 1):
@@ -100,6 +113,11 @@ func (s *CoreServer) foundPairwise(m pairwiseMint) (aid, oobi string, key ed2551
 	}
 	if s.KeriDriver == nil {
 		return "", "", nil, fmt.Errorf("keri driver required to mint pairwise AID")
+	}
+	// Asked before anything is drawn, and again as the founding is kept.
+	drawnNow := m.context == nil
+	if err := s.keepAFounding(drawnNow, func() error { return nil }); err != nil {
+		return "", "", nil, err
 	}
 	drawn := m.context
 	if drawn == nil {
@@ -215,7 +233,7 @@ func (s *CoreServer) foundPairwise(m pairwiseMint) (aid, oobi string, key ed2551
 	// anybody, and a log with no signature over canonical bytes establishes
 	// nothing — it is a document the claimant could have written.
 	body, _ := json.Marshal(icp.InceptionEvent)
-	if werr := s.DataStore.SaveEvent(store.EventRecord{
+	founding := store.EventRecord{
 		AID:            icp.AID,
 		SequenceNumber: 0,
 		EventType:      "icp",
@@ -223,8 +241,9 @@ func (s *CoreServer) foundPairwise(m pairwiseMint) (aid, oobi string, key ed2551
 		PublicKey:      keys.PublicKey,
 		RawBytesB64:    icp.RawBytesB64,
 		CesrSignature:  sig,
-	}); werr != nil {
-		if m.needsWitness {
+	}
+	if werr := s.keepAFounding(drawnNow, func() error { return s.DataStore.SaveEvent(founding) }); werr != nil {
+		if m.needsWitness || refusedForARecovery(werr) {
 			return "", "", nil, fmt.Errorf("the identifier's key log was not written down: %w", werr)
 		}
 		log.Printf("[pairwise] %s minted, but its key log was not written down (%v) — "+

@@ -134,16 +134,13 @@ func (h *Handler) provisionDelegated(d delegatedAsset) (*Asset, error) {
 	if elsewhere {
 		return h.provisionAwaitingApproval(d, id, rootAID, displayName, pub, nextPub)
 	}
-	resp, err := h.KeriDriver.CreateDelegatedInception(
-		iacrypto.VerkeyQB64(pub), iacrypto.VerkeyQB64(nextPub), displayName, rootAID,
+	// Made with the owner-root anchoring event kept, or not at all: without it
+	// the asset's delegation won't survive a KEL reload and its capability grant
+	// will never verify.
+	resp, err := h.delegate(iacrypto.VerkeyQB64(pub), iacrypto.VerkeyQB64(nextPub), displayName, rootAID,
 		FoundingSigner(h.dataDir, keyed))
 	if err != nil {
 		return nil, fmt.Errorf("mint delegated %s AID: %w", d.noun, err)
-	}
-	// Persist the owner-root anchoring event, or the asset's delegation won't
-	// survive a KEL reload and its capability grant will never verify.
-	if err := h.persistDelegationAnchor(rootAID, resp); err != nil {
-		return nil, fmt.Errorf("persist delegation anchor: %w", err)
 	}
 
 	now := time.Now().UTC()

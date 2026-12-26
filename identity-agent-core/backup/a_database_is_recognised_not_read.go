@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"identity-agent-core/sqlitedb"
+
 	_ "modernc.org/sqlite"
 )
 
@@ -50,8 +52,8 @@ func LooksLikeADatabase(path string) bool {
 // complete — proven against a live database with an uncheckpointed write in
 // it.
 //
-// Opened read-only. This is somebody else's database and a backup must not be
-// able to change it.
+// This is somebody else's database, and the copy only reads it: VACUUM INTO
+// writes the copy and nothing else.
 func snapshotAnotherDatabase(path, workDir string) ([]byte, error) {
 	out, done, err := snapshotAnotherDatabaseToAFile(path, workDir)
 	if err != nil {
@@ -69,7 +71,7 @@ func snapshotAnotherDatabase(path, workDir string) ([]byte, error) {
 // in a file, at out, for a caller that reads it a piece at a time. done
 // removes it.
 func snapshotAnotherDatabaseToAFile(path, workDir string) (out string, done func(), err error) {
-	db, err := sql.Open("sqlite", path+"?mode=ro")
+	db, err := sql.Open("sqlite", sqlitedb.URI(path))
 	if err != nil {
 		return "", nil, fmt.Errorf("open %s to copy it: %w", filepath.Base(path), err)
 	}

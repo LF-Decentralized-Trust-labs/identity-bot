@@ -416,7 +416,7 @@ func (s *CoreServer) recordIdentity() (recordIdentityRecord, []byte, error) {
 		if err := s.saveRecordIdentity(rec); err != nil {
 			return err
 		}
-		if err := s.DataStore.KeepEvents(approval, dip); err != nil {
+		if err := s.keepAnEntryOf(dip.AID, func() error { return s.DataStore.KeepEvents(approval, dip) }); err != nil {
 			os.Remove(s.recordIdentityPath())
 			return err
 		}
@@ -519,6 +519,9 @@ func (s *CoreServer) anchorRecord() (bool, error) {
 	if s.ActivityLog == nil || s.DataStore == nil || !s.anchorsItsRecord() {
 		return false, nil
 	}
+	if s.recoveryService().MayBePutBack() {
+		return false, nil // nothing is anchored that a put-back would take away
+	}
 	s.record.mu.Lock()
 	defer s.record.mu.Unlock()
 	s.record.recorded.Store(0)
@@ -601,7 +604,8 @@ func (s *CoreServer) anchorRecord() (bool, error) {
 			Timestamp: time.Now().UTC().Format(time.RFC3339), RawBytesB64: base64.StdEncoding.EncodeToString(k.Raw),
 			PublicKey: pub, CesrSignature: sig,
 		}
-		return s.DataStore.KeepRecordAnchor(kept, store.RecordAnchor{Seq: k.SN, SAID: said, Statement: string(statement), Digest: digest, CreatedAt: st.At})
+		anchor := store.RecordAnchor{Seq: k.SN, SAID: said, Statement: string(statement), Digest: digest, CreatedAt: st.At}
+		return s.keepAnEntryOf(rec.AID, func() error { return s.DataStore.KeepRecordAnchor(kept, anchor) })
 	}
 	keeper, ok := s.KeriDriver.(drivers.KELKeeper)
 	if !ok {

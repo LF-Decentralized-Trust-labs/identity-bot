@@ -83,6 +83,26 @@ func refuseIfTheSeedDoesNotMakeTheKey(w http.ResponseWriter, err error) bool {
 	return true
 }
 
+// refusedForARecovery is whether err is an entry of a key log refused because a
+// recovery is being put back, or may still be.
+func refusedForARecovery(err error) bool {
+	var underWay *recovery.ErrAnotherRecoveryIsUnderWay
+	return errors.As(err, &underWay)
+}
+
+// refuseWhileARecoveryIsPutBack answers 409 with its code where err is an entry
+// refused for a recovery (refusedForARecovery), and reports whether it did.
+func refuseWhileARecoveryIsPutBack(w http.ResponseWriter, err error) bool {
+	if !refusedForARecovery(err) {
+		return false
+	}
+	jsonreply.Write(w, http.StatusConflict, ErrorResponse{
+		Error:   "Nothing was written here, because a recovery on this device has not ended",
+		Details: err.Error(),
+		Code:    recovery.CodeAnotherRecoveryIsUnderWay})
+	return true
+}
+
 // whatAnEventOfThisIdentityMustPass is the rule this core's store holds every
 // establishment event added to its own identity's key log to
 // (store.OwnEstablishmentRule), whichever route the event came by. On a

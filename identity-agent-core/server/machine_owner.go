@@ -82,7 +82,7 @@ func (s *CoreServer) handleMintMachineOwner(w http.ResponseWriter, r *http.Reque
 	}
 	aid, oobi, err := s.mintAnIdentityToClaimAMachineWith(req.Kind)
 	if err != nil {
-		if refuseIfRootSeedRefused(w, err) || refuseIfADrawIsRefused(w, err) {
+		if refuseWhileARecoveryIsPutBack(w, err) || refuseIfRootSeedRefused(w, err) || refuseIfADrawIsRefused(w, err) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError,

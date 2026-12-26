@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -212,6 +213,30 @@ func TestAnUnanchorableDelegationIsNotIssued(t *testing.T) {
 	}
 	if len(listAssets(t, h)) != 0 {
 		t.Error("an unverifiable asset was stored anyway")
+	}
+}
+
+// An approval refused because a recovery has not ended is answered as that, the
+// machine is not enrolled, and its token can be used again.
+func TestAnEnrolmentRefusedForARecoveryIsAnsweredAsThat(t *testing.T) {
+	h := newEnrolHandler(t, newFakeKeri(t))
+	keeps := h.PersistDelegationAnchor
+	h.PersistDelegationAnchor = func(string, *drivers.DriverDelegatedInceptionResponse) error { return errAnchorFailed }
+	h.RefuseForARecovery = func(w http.ResponseWriter, err error) bool {
+		var failed *anchorError
+		if !errors.As(err, &failed) {
+			return false
+		}
+		w.WriteHeader(http.StatusConflict)
+		return true
+	}
+	token, m := issueToken(t, h, "a device its owner enrols", "host", ""), newTestMachine(t)
+	if w := enrol(t, h, token.Token, m); w.Code != http.StatusConflict || len(listAssets(t, h)) != 0 {
+		t.Fatalf("answered %d, with %d assets", w.Code, len(listAssets(t, h)))
+	}
+	h.PersistDelegationAnchor = keeps
+	if w := enrol(t, h, token.Token, m); w.Code != http.StatusCreated {
+		t.Errorf("asked again: %d %s", w.Code, w.Body)
 	}
 }
 

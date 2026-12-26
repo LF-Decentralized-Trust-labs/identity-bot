@@ -86,7 +86,15 @@ type Handler struct {
 	// It is handed the whole response, not only the parsed event, because the
 	// stored event must carry the bytes it was serialised as: those are what the
 	// delegator signs, and an approval nobody signed approves nothing.
+	// With an engine that keeps what it makes (drivers.KELKeeper) it is called
+	// before the engine holds the event, so it calls nothing on that engine, and
+	// where it fails the engine holds no event the store does not.
 	PersistDelegationAnchor func(rootAID string, approval *drivers.DriverDelegatedInceptionResponse) error
+	// DelegationAnchored, where set, is called once an approval is made and kept.
+	DelegationAnchored func()
+	// RefuseForARecovery, where set, answers an approval refused because a
+	// recovery on this device has not ended, and reports whether it did.
+	RefuseForARecovery func(w http.ResponseWriter, err error) bool
 	// KeyHeldHere reports whether this Identity Agent holds the identity's
 	// key. A delegated identity is approved by an interaction in the
 	// identity's key log, which only that key may sign; where it is on
@@ -108,10 +116,6 @@ func NewHandler(dataDir string, keri drivers.KeriEngine) (*Handler, error) {
 	return &Handler{Store: st, KeriDriver: keri, dataDir: dataDir}, nil
 }
 
-// persistDelegationAnchor saves the root's anchoring interaction event for a
-// delegated inception. A missing DelegatorIxn or an unwired callback is a hard
-// error for a delegated asset — silently skipping it is precisely what produced
-// the root-KEL sequence gap that broke delegation verification.
 // ErrKeyElsewhere is a delegation asked for where the identity's key is held
 // on another device.
 var ErrKeyElsewhere = errors.New("the identity's key is held on another device, which alone can approve an identity delegated from it; do this there")
@@ -137,6 +141,54 @@ func delegationRefusalStatus(err error) int {
 	return http.StatusConflict
 }
 
+// errNotAnchored is that the identity's approval of a delegated identity could
+// not be kept, so the delegated identity was not made.
+var errNotAnchored = errors.New("persist delegation anchor")
+
+// delegate makes a delegated identity and keeps the identity's approval of it,
+// in one where the engine offers it to be kept first (drivers.KELKeeper): an
+// approval the engine held and the store did not would leave a place missing in
+// the stored key log once the next event is kept.
+func (h *Handler) delegate(publicKey, nextPublicKey, name, rootAID string, sign ...drivers.FoundingSigner) (*drivers.DriverDelegatedInceptionResponse, error) {
+	persist := func(approval *drivers.DriverDelegatedInceptionResponse) error {
+		if err := h.persistDelegationAnchor(rootAID, approval); err != nil {
+			return fmt.Errorf("%w: %w", errNotAnchored, err)
+		}
+		return nil
+	}
+	var resp *drivers.DriverDelegatedInceptionResponse
+	var err error
+	if keeper, ok := h.KeriDriver.(drivers.KELKeeper); ok {
+		resp, err = keeper.CreateDelegatedInceptionKept(publicKey, nextPublicKey, name, rootAID, nil, 0, func(k drivers.KELKeep) error {
+			approval := &drivers.DriverDelegatedInceptionResponse{
+				DelegatorAID: k.AID, DelegatorIxnRawBytesB64: base64.StdEncoding.EncodeToString(k.Raw)}
+			if err := json.Unmarshal(k.Raw, &approval.DelegatorIxn); err != nil {
+				return err
+			}
+			return persist(approval)
+		}, sign...)
+	} else if resp, err = h.KeriDriver.CreateDelegatedInception(publicKey, nextPublicKey, name, rootAID, sign...); err == nil {
+		err = persist(resp)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if h.DelegationAnchored != nil {
+		h.DelegationAnchored()
+	}
+	return resp, nil
+}
+
+// refusedForARecovery answers err where it is that a recovery on this device has
+// not ended, and reports whether it did.
+func (h *Handler) refusedForARecovery(w http.ResponseWriter, err error) bool {
+	return h.RefuseForARecovery != nil && h.RefuseForARecovery(w, err)
+}
+
+// persistDelegationAnchor saves the root's anchoring interaction event for a
+// delegated inception. A missing DelegatorIxn or an unwired callback is a hard
+// error for a delegated asset — silently skipping it is precisely what produced
+// the root-KEL sequence gap that broke delegation verification.
 func (h *Handler) persistDelegationAnchor(rootAID string, approval *drivers.DriverDelegatedInceptionResponse) error {
 	if approval == nil || approval.DelegatorIxn == nil {
 		return fmt.Errorf("driver returned no delegator anchoring event")
@@ -282,16 +334,14 @@ func (h *Handler) HandleCreateAsset(w http.ResponseWriter, r *http.Request) {
 			pairwise, delegator, approvalPending = prepared.AID, rootAID, true
 			awaiting = prepared
 		} else {
-			resp, err := h.KeriDriver.CreateDelegatedInception(pubB64, nextB64, body.DisplayName, rootAID,
-				FoundingSigner(h.dataDir, keyed))
-			if err != nil {
-				h.writeJSON(w, map[string]string{"error": err.Error()}, http.StatusInternalServerError)
+			// Made with the root's anchoring event kept, or not at all: a delegated
+			// asset whose approval is not kept would not verify after a KEL reload.
+			resp, err := h.delegate(pubB64, nextB64, body.DisplayName, rootAID, FoundingSigner(h.dataDir, keyed))
+			if h.refusedForARecovery(w, err) {
 				return
 			}
-			// Persist the root's anchoring event, or the delegation won't survive a KEL
-			// reload. Fail creation rather than mint a delegated asset that can't verify.
-			if err := h.persistDelegationAnchor(rootAID, resp); err != nil {
-				h.writeJSON(w, map[string]string{"error": "persist delegation anchor: " + err.Error()}, http.StatusInternalServerError)
+			if err != nil {
+				h.writeJSON(w, map[string]string{"error": err.Error()}, http.StatusInternalServerError)
 				return
 			}
 			pairwise = resp.AID

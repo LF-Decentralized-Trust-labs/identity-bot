@@ -57,6 +57,9 @@ func (s *CoreServer) handleSignForAnother(w http.ResponseWriter, r *http.Request
 		jsonreply.Write(w, http.StatusConflict, map[string]interface{}{"error": "this place is filled", "detail": err.Error(), "held": filled.Held})
 		return
 	}
+	if refuseWhileARecoveryIsPutBack(w, err) {
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "this is not signed here", err.Error())
 		return
@@ -144,7 +147,7 @@ func (s *CoreServer) signForAnother(payloadB64 string, parts map[string]string) 
 		if err != nil {
 			return err
 		}
-		if err := s.DataStore.SaveEvent(rec); err != nil {
+		if err := s.keepAnOwnEntry(func() error { return s.DataStore.SaveEvent(rec) }); err != nil {
 			return err
 		}
 		if kept, err := json.Marshal(shownParts(parts)); err == nil {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"strings"
@@ -179,26 +180,26 @@ func (h *Handler) HandleEnrol(w http.ResponseWriter, r *http.Request) {
 		h.writeJSON(w, map[string]string{"error": err.Error()}, delegationRefusalStatus(err))
 		return
 	}
-	resp, err := h.KeriDriver.CreateDelegatedInception(
-		body.PublicKey, body.NextPublicKey, enrolment.DisplayName, rootAID)
+	// The delegation is only real once our own KEL records it, so it is made with
+	// that record kept or not at all: a failure here leaves no asset claiming an
+	// identity nobody can verify.
+	resp, err := h.delegate(body.PublicKey, body.NextPublicKey, enrolment.DisplayName, rootAID)
 	if err != nil {
 		release()
+		if h.refusedForARecovery(w, err) {
+			return
+		}
+		if errors.Is(err, errNotAnchored) {
+			h.writeJSON(w, map[string]string{
+				"error": "the delegation could not be anchored, so it was not issued: " + err.Error(),
+			}, http.StatusInternalServerError)
+			return
+		}
 		// The key is the machine's, so this core has no signature to give the
 		// delegated founding and the engine refuses it unsigned (ADR-061).
 		h.writeJSON(w, map[string]string{"error": err.Error()}, http.StatusConflict)
 		return
 	}
-	// The delegation is only real once our own KEL records it. Persisting the
-	// anchor first means a failure here leaves no asset claiming an identity
-	// nobody can verify.
-	if err := h.persistDelegationAnchor(rootAID, resp); err != nil {
-		release()
-		h.writeJSON(w, map[string]string{
-			"error": "the delegation could not be anchored, so it was not issued: " + err.Error(),
-		}, http.StatusInternalServerError)
-		return
-	}
-
 	a := Asset{
 		ID:          genID(),
 		DisplayName: enrolment.DisplayName,

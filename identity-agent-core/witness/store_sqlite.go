@@ -201,6 +201,9 @@ func (s *SQLiteStore) SupersedeKelEvents(signerAID string, by KelEvent, tip int)
 		return err
 	}
 	defer tx.Rollback()
+	if err := store.TakeTheWriteLock(tx, "witness_kel_events"); err != nil {
+		return err
+	}
 	var last sql.NullInt64
 	if err := tx.QueryRow(`SELECT MAX(sequence_num) FROM witness_kel_events WHERE signer_aid = ?`,
 		signerAID).Scan(&last); err != nil {

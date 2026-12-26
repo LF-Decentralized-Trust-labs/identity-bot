@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
 	"time"
 
 	"identity-agent-core/backup"
@@ -108,6 +107,17 @@ type WaitingForWitnesses struct {
 	// those found and not reached.
 	Unlocated []string `json:"unlocated,omitempty"`
 	Unreached []string `json:"unreached,omitempty"`
+	// AnotherHistory is that a witness shows, validly signed, another history
+	// of the identity than the one held here: no receipts come while it does.
+	AnotherHistory bool `json:"another_history,omitempty"`
+}
+
+// ErrAnotherHistoryIsHeld is what RotationReceipted answers where a witness
+// shows another history of the identity than the one held here.
+type ErrAnotherHistoryIsHeld struct{ Why string }
+
+func (e *ErrAnotherHistoryIsHeld) Error() string {
+	return "a witness holds another history than the restored one: " + e.Why
 }
 
 // ErrWaitingForWitnesses is an activation that cannot go on until the
@@ -329,7 +339,9 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 		if err != nil {
 			var waiting *ErrWaitingForWitnesses
 			if !errors.As(err, &waiting) {
-				err = &ErrWaitingForWitnesses{WaitingForWitnesses{For: "receipts", Reason: err.Error()}}
+				var another *ErrAnotherHistoryIsHeld
+				err = &ErrWaitingForWitnesses{WaitingForWitnesses{For: "receipts", Reason: err.Error(),
+					AnotherHistory: errors.As(err, &another)}}
 			}
 			s.recordWaiting(rec, err)
 			return nil, err
@@ -373,7 +385,7 @@ func (s *Service) finishActivation(sessionID string, rec *sessionRecord) (*Sessi
 	// What the import replaced was kept only so an unfinished restore could
 	// be abandoned. A finished one has no use for it, and on a restore in
 	// place it is a whole copy of the identity it replaced.
-	if err := os.RemoveAll(s.beforeDir(sessionID)); err != nil {
+	if err := s.forgetWhatWasKept(sessionID); err != nil {
 		log.Printf("[recovery] could not remove what session %s kept before its import: %v", sessionID, err)
 	}
 	return &done, nil

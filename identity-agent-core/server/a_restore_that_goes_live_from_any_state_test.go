@@ -2,16 +2,19 @@ package server
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"identity-agent-core/activitylog"
 	"identity-agent-core/backup"
 	"identity-agent-core/endpoint"
 	"identity-agent-core/recovery"
@@ -50,7 +53,9 @@ func TestARestartPastTheImportCarriesOnToLive(t *testing.T) {
 	}
 }
 
-// listing is every file under dir but the store's own, by its digest.
+// listing is every file under dir but the store's and the activity log's own,
+// by its digest. Those two are databases, which are the same where they hold
+// the same (rowCounts, everyRow) however their files are laid out.
 func listing(dir string) map[string]string {
 	out := map[string]string{}
 	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
@@ -58,13 +63,63 @@ func listing(dir string) map[string]string {
 			return nil
 		}
 		rel, _ := filepath.Rel(dir, p)
-		if strings.HasPrefix(filepath.Base(rel), "identity.db") {
+		if name := filepath.Base(rel); strings.HasPrefix(name, "identity.db") || strings.HasPrefix(name, activitylog.FileName) {
 			return nil
 		}
 		raw, _ := os.ReadFile(p)
 		out[rel] = fmt.Sprintf("%x", sha256.Sum256(raw))
 		return nil
 	})
+	return out
+}
+
+// everyRow is all that the database db holds: how each table and index is made,
+// and every row of every table, in order.
+func everyRow(t *testing.T, db *sql.DB) []string {
+	t.Helper()
+	var out []string
+	read := func(from, query string) {
+		rows, err := db.Query(query)
+		if err != nil {
+			t.Fatalf("read %s: %v", from, err)
+		}
+		defer rows.Close()
+		columns, err := rows.Columns()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			row, into := make([]any, len(columns)), make([]any, len(columns))
+			for i := range row {
+				into[i] = &row[i]
+			}
+			if err := rows.Scan(into...); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, fmt.Sprintf("%s: %v", from, row))
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read("sqlite_master", `SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name`)
+	var tables []string
+	rows, err := db.Query(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		tables = append(tables, name)
+	}
+	rows.Close()
+	for _, name := range tables {
+		read(name, fmt.Sprintf(`SELECT * FROM %q ORDER BY 1`, name))
+	}
 	return out
 }
 
@@ -110,6 +165,7 @@ func TestARestoreRefusedAfterItsRotationLeavesTheRotationAndIsBegunAgain(t *test
 	}
 	w.told(t, store.ExchangeKindRestoreIdentity)
 	files, rows := listing(w.fresh.DataDir), rowCounts(t, w.fresh)
+	recorded := everyRow(t, w.fresh.ActivityLog.DB())
 	code, id := w.begun(t)
 	w.approveRestore(t, code, false)
 	if state, c := w.settledLive(t, id); state != restoreStateRefused {
@@ -125,6 +181,10 @@ func TestARestoreRefusedAfterItsRotationLeavesTheRotationAndIsBegunAgain(t *test
 		if _, ok := files[name]; !ok && name != restoredKeySaltFile {
 			t.Errorf("the refused restore left %s", name)
 		}
+	}
+	if now := everyRow(t, w.fresh.ActivityLog.DB()); !slices.Equal(now, recorded) {
+		t.Errorf("the refused restore left the activity log holding\n%s\nwant\n%s",
+			strings.Join(now, "\n"), strings.Join(recorded, "\n"))
 	}
 	// Except the salt of the key its rotation named for this machine, which
 	// the witness holds: the restore begun again signs with it.

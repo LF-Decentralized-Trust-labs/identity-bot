@@ -3,14 +3,11 @@ package recovery
 import (
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/google/uuid"
 
 	"identity-agent-core/foundingproof"
-	"identity-agent-core/secureenclave"
 )
 
 // SessionIDFor is the session of the restore an exchange approved: named by
@@ -40,11 +37,20 @@ var ErrMachineHoldsAnIdentity = errors.New("this machine already holds an identi
 // through the recovery routes is put back with.
 const AbandonedByAnOwner = "abandoned"
 
+// TheOwnerDidNotSign is the code of a restore ended because the owner's device
+// did not sign its recovery rotation in the time a restore waits.
+const TheOwnerDidNotSign = "owner_did_not_sign"
+
+// ErrTheOwnerSigned refuses to end a restore as TheOwnerDidNotSign: its recovery
+// rotation is made, so it is carried on (Resume).
+var ErrTheOwnerSigned = errors.New("the owner has signed the recovery rotation of this restore, so it is carried on")
+
 // ErrPuttingBack refuses to carry on a restore whose put-back has begun.
 type ErrPuttingBack struct{ Code string }
 
 func (e *ErrPuttingBack) Error() string {
-	return "this restore was refused (" + e.Code + ") and what it wrote is being put back"
+	return "this restore was ended (" + e.Code + ") and what it wrote is being put back" +
+		": " + abandonItAgain
 }
 
 // ErrImportInterrupted is a restore whose import began and was not recorded
@@ -163,6 +169,49 @@ func (s *Service) Resume(id string) (*Session, error) {
 	return s.finishActivation(id, rec)
 }
 
+// theOwnersSignatureWaits is how long an owner's signature waits for a step of
+// its restore that runs now, such as asking the witnesses again.
+const theOwnersSignatureWaits = 20 * time.Second
+
+// ErrNoRotationWaits is an owner's signature for a restore that holds no
+// recovery rotation for one.
+var ErrNoRotationWaits = errors.New("this restore holds no recovery rotation for an owner to sign")
+
+// RecordTheOwnersSignature has record commit the recovery rotation the restore
+// id holds for its owner's signature. It is one step with everything else that
+// moves the restore: while record runs the restore is neither carried on nor
+// put back, and a restore that is being put back takes no signature
+// (ErrPuttingBack). It waits for a step that runs now, and answers
+// ErrActivationInProgress where that does not end in time.
+func (s *Service) RecordTheOwnersSignature(id string, record func(held AwaitingOwners) error) error {
+	for until := time.Now().Add(theOwnersSignatureWaits); ; time.Sleep(20 * time.Millisecond) {
+		s.mu.Lock()
+		rec, ok := s.sessions[id]
+		switch {
+		case !ok:
+			s.mu.Unlock()
+			return ErrNoSuchSession
+		case rec.Session.PuttingBack != "":
+			code := rec.Session.PuttingBack
+			s.mu.Unlock()
+			return &ErrPuttingBack{Code: code}
+		case s.activating[id]:
+			s.mu.Unlock()
+			if time.Now().After(until) {
+				return ErrActivationInProgress
+			}
+			continue
+		case rec.Session.AwaitingOwners == nil || rec.Session.RotationDone:
+			s.mu.Unlock()
+			return ErrNoRotationWaits
+		}
+		defer s.claimLocked(id)()
+		held := *rec.Session.AwaitingOwners
+		s.mu.Unlock()
+		return record(held)
+	}
+}
+
 // Stage is how far the session id has got, and whether this machine holds it.
 func (s *Service) Stage(id string) (string, bool) {
 	s.mu.Lock()
@@ -174,9 +223,9 @@ func (s *Service) Stage(id string) (string, bool) {
 	return rec.Session.Stage, true
 }
 
-// PuttingBack is every restore by approval whose put-back has begun and not
-// finished, by session: a machine that stopped part-way through one finishes it
-// when it starts (EndApproved with the code it was marked with).
+// PuttingBack is every restore whose put-back has begun and not finished, by
+// session, with the code it was marked with: a machine that stopped part-way
+// through one finishes it when it starts (Abandon).
 func (s *Service) PuttingBack() map[string]string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -190,20 +239,16 @@ func (s *Service) PuttingBack() map[string]string {
 }
 
 // EndApproved ends a restore by an owner's approval that will not finish,
-// wherever it stopped, refused with code. The code is written to the session
-// before anything is put back, so a machine that stops part-way through never
-// carries the restore on: it finishes the put-back when it starts. What its import wrote is put back, from what was kept
-// just before the import wrote anything, so the machine is as it began: no
-// identity, and the root seed of its own it held before. A restore that wrote
-// nothing is only forgotten. It answers nil where this machine holds no such
-// session, and an error, with the session kept, where the put-back failed:
-// the caller asks again.
+// wherever it stopped, refused with code (putBackAndEnd). What its import wrote
+// is put back, from what was kept just before the import wrote anything, so the
+// machine is as it began: no identity, and the root seed of its own it held
+// before. A restore that wrote nothing is only forgotten. It answers nil where
+// this machine holds no such session, and an error, with the session kept,
+// where the put-back failed: the caller asks again.
 //
-// It differs from Abandon in two ways. A restore by approval begins on a
-// machine that holds a root seed of its own (its offer was signed with a key
-// derived from it), so the import keeps that seed and this puts it back. And a
-// failed import, or a restore stopped before its import was recorded, is put
-// back too, where Abandon refuses both.
+// It differs from Abandon in that a restore by approval begins on a machine
+// that holds a root seed of its own (its offer was signed with a key derived
+// from it), so the import keeps that seed and this puts it back.
 func (s *Service) EndApproved(id, code string) error {
 	s.mu.Lock()
 	rec, ok := s.sessions[id]
@@ -230,68 +275,26 @@ func (s *Service) EndApproved(id, code string) error {
 	// put-back here would leave the organisation with no machine and an archive
 	// that no longer restores. The restore goes on and goes live, as the
 	// owners' ceremony's own abandon answers once its rotation is made. A
-	// restore the exchange ends, refused, still puts back, and keeps the salt.
-	if code == AbandonedByAnOwner && sess.PuttingBack == "" {
+	// restore the exchange ends, refused, still puts back, and keeps the salt;
+	// one ended because its owner did not sign is asked here again, under the
+	// session's own lock, since the signature may have come meanwhile.
+	if (code == AbandonedByAnOwner || code == TheOwnerDidNotSign) && sess.PuttingBack == "" {
 		made, err := s.theRecoveryRotationIsMade(sess)
 		if err != nil {
 			return err
+		}
+		if made && code == TheOwnerDidNotSign {
+			return ErrTheOwnerSigned
 		}
 		if made {
 			return &ErrCannotAbandon{Why: "the recovery rotation of this restore is already made, " +
 				"so the restore goes live and is not abandoned"}
 		}
 	}
-	_, err := os.Stat(filepath.Join(s.beforeDir(id), "record.json"))
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("whether this restore wrote anything cannot be read: %w", err)
+	if code == "" {
+		code = "interrupted"
 	}
-	var kept *whatTheImportReplaced
-	if err == nil {
-		if !sess.FreshMachine {
-			return &ErrCannotAbandon{Why: "this machine held an identity before this restore began, " +
-				"and putting back could remove what was here"}
-		}
-		kept, err = s.whatIsPutBack(rec)
-		if errors.Is(err, errTheRecordIsDamaged) && sess.PuttingBack != "" {
-			// Its put-back can never be finished. Where neither its identity
-			// nor its root seed is here it is ended, so that the machine is
-			// not kept from other work by it.
-			held, _, rerr := s.theIdentityHeld()
-			if rerr != nil {
-				return rerr
-			}
-			seed, serr := secureenclave.LoadRootSeed(s.DataDir)
-			clear(seed)
-			if held != sess.IdentityAID && (errors.Is(serr, secureenclave.ErrNoRootSeed) || s.theSeedIsTheOneKept(id)) {
-				return s.endSession(id)
-			}
-			return fmt.Errorf("%w. This machine may hold what the restore wrote: erase its data to begin again", err)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	if sess.PuttingBack == "" {
-		if code == "" {
-			code = "interrupted"
-		}
-		s.mu.Lock()
-		rec.Session.PuttingBack = code
-		rec.Archive = nil
-		s.mu.Unlock()
-		if err := s.writeSession(rec); err != nil {
-			s.mu.Lock()
-			rec.Session.PuttingBack = ""
-			s.mu.Unlock()
-			return fmt.Errorf("could not record that this restore is being put back: %w", err)
-		}
-	}
-	if kept != nil {
-		if err := s.putBack(id, *kept); err != nil {
-			return err
-		}
-	}
-	return s.endSession(id)
+	return s.putBackAndEnd(id, rec, code)
 }
 
 // theRecoveryRotationIsMade is whether the restore sess has made its recovery

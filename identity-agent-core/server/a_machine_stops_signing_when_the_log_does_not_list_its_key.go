@@ -160,7 +160,13 @@ func (s *CoreServer) stopSigningWhereTheLogDoesNotListThisMachine() (bool, error
 		if identity.NoLongerListed == "" {
 			return false, nil
 		}
-		return false, s.signAgainAt(identity, after, beyond, k, gen)
+		return false, s.recoveryService().KeepAKeyChange(func() error {
+			// It may have been put back while the witnesses were asked.
+			if now, err := s.DataStore.GetIdentity(); err != nil || now == nil || now.AID != identity.AID {
+				return err
+			}
+			return s.signAgainAt(identity, after, beyond, k, gen)
+		})
 	}
 	if identity.NoLongerListed != "" {
 		return false, nil

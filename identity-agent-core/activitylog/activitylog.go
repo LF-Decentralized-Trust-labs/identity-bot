@@ -155,7 +155,7 @@ func AdoptTheLegacyName(dataDir string) error {
 // database file and empties it, and closes it. Afterwards the database file
 // alone holds every committed row, and the log files beside it are removed.
 func foldInTheLog(path string) error {
-	db, err := sql.Open("sqlite", fmt.Sprintf("%s?_pragma=busy_timeout(%d)", path, sqlitedb.BusyTimeoutMS))
+	db, err := sql.Open("sqlite", sqlitedb.URI(path, fmt.Sprintf("_pragma=busy_timeout(%d)", sqlitedb.BusyTimeoutMS)))
 	if err != nil {
 		return err
 	}

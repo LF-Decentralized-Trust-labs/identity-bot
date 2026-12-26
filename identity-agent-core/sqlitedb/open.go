@@ -155,7 +155,7 @@ func DSN(path string, s Settings) string {
 	if s.ForeignKeys {
 		pragmas = append(pragmas, "foreign_keys(1)")
 	}
-	return path + "?_pragma=" + strings.Join(pragmas, "&_pragma=")
+	return URI(path, "_pragma="+strings.Join(pragmas, "&_pragma="))
 }
 
 // InForce reads back, from each of n separate connections of db, the

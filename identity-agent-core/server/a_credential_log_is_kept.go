@@ -106,13 +106,14 @@ func (s *CoreServer) keepVerifiedTELCommit(c drivers.TELCommit, ev *keri.TELEven
 	if err != nil {
 		return fmt.Errorf("the registry's anchor could not be kept: %w", err)
 	}
-	return s.DataStore.KeepRegistry(store.CredentialRegistry{
+	registry := store.CredentialRegistry{
 		RegistrySAID: ev.Subject,
 		IssuerAID:    c.AID,
 		VcpJson:      string(c.TELRaw),
 		VcpRawB64:    telB64,
 		CreatedAt:    time.Now().UTC().Format(time.RFC3339Nano),
-	}, &anchor)
+	}
+	return s.keepAnEntryOf(c.AID, func() error { return s.DataStore.KeepRegistry(registry, &anchor) })
 }
 
 // keepAfter keeps what an engine without TELCommitter has just made.
@@ -155,7 +156,7 @@ func (s *CoreServer) keepAnchoredCredentialEvent(
 	if err != nil {
 		return err
 	}
-	return s.DataStore.KeepCredentialEvent(kept, &anchor)
+	return s.keepAnEntryOf(issuer, func() error { return s.DataStore.KeepCredentialEvent(kept, &anchor) })
 }
 
 // anchorsEvent reports whether a key-log event carries the seal of ev.

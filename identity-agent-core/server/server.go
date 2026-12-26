@@ -2381,8 +2381,8 @@ func (s *CoreServer) handleStoreEvent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err := s.DataStore.SaveEvent(req); err != nil {
-		if refuseIfTheSeedDoesNotMakeTheKey(w, err) {
+	if err := s.recoveryService().KeepAKeyChange(func() error { return s.DataStore.SaveEvent(req) }); err != nil {
+		if refuseIfTheSeedDoesNotMakeTheKey(w, err) || refuseWhileARecoveryIsPutBack(w, err) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "Failed to persist event", err.Error())
@@ -2491,7 +2491,7 @@ func (s *CoreServer) handleRotation(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.recordOwnRotation(result); err != nil {
-		if refuseIfTheSeedDoesNotMakeTheKey(w, err) {
+		if refuseIfTheSeedDoesNotMakeTheKey(w, err) || refuseWhileARecoveryIsPutBack(w, err) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "Rotation failed", err.Error())
@@ -2527,7 +2527,9 @@ func (s *CoreServer) recordOwnRotation(result *drivers.DriverRotationResponse) e
 	if len(result.Signatures) > 0 {
 		eventRecord.CesrSignature = result.Signatures[0]
 	}
-	if err := s.DataStore.SaveEvent(eventRecord); err != nil {
+	if err := s.recoveryService().KeepAKeyChange(func() error {
+		return s.keepOwnRotation(result, eventRecord)
+	}); err != nil {
 		log.Printf("[identity-agent-core] the rotation was not kept, so it is not in force: %v", err)
 		if rerr := s.reloadIdentityIntoDriver(); rerr != nil {
 			log.Printf("[identity-agent-core] the engine could not be put back to the stored key log: %v", rerr)
@@ -2535,6 +2537,18 @@ func (s *CoreServer) recordOwnRotation(result *drivers.DriverRotationResponse) e
 		return fmt.Errorf("the rotation was not kept: %w", err)
 	}
 
+	log.Printf("[identity-agent-core] ROTATION: Key rotated for AID: %s (sn: %d)", result.AID, result.SequenceNumber)
+	s.broadcastWitnessEvent(eventRecord)
+	s.notifyBackupEvent(backup.EventKeyRotation)
+	return nil
+}
+
+// keepOwnRotation stores the event of a rotation this Identity Agent made and
+// moves the identity's record on.
+func (s *CoreServer) keepOwnRotation(result *drivers.DriverRotationResponse, eventRecord store.EventRecord) error {
+	if err := s.DataStore.SaveEvent(eventRecord); err != nil {
+		return err
+	}
 	identity, _ := s.DataStore.GetIdentity()
 	if identity != nil {
 		// The generation the key in force is at, read before the record
@@ -2551,10 +2565,6 @@ func (s *CoreServer) recordOwnRotation(result *drivers.DriverRotationResponse) e
 		}
 		s.DataStore.SaveIdentity(*identity)
 	}
-
-	log.Printf("[identity-agent-core] ROTATION: Key rotated for AID: %s (sn: %d)", result.AID, result.SequenceNumber)
-	s.broadcastWitnessEvent(eventRecord)
-	s.notifyBackupEvent(backup.EventKeyRotation)
 	return nil
 }
 
@@ -2607,7 +2617,10 @@ func (s *CoreServer) handleInteract(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := s.KeriDriver.Interact(req.Name, req.Data)
+	result, err := s.interactAndKeep(req.Name, req.Data, req.CesrSignature)
+	if refuseWhileARecoveryIsPutBack(w, err) {
+		return
+	}
 	if errors.Is(err, errKeyElsewhere) {
 		writeKeyNotHeldHere(w)
 		return
@@ -2615,11 +2628,6 @@ func (s *CoreServer) handleInteract(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "IXN event failed", err.Error())
 		return
-	}
-
-	if err := s.saveOwnInteraction(result.AID, result.IxnEvent, result.RawBytesB64,
-		result.SequenceNumber, req.CesrSignature); err != nil {
-		log.Printf("[identity-agent-core] Warning: failed to persist IXN event: %v", err)
 	}
 
 	identity, _ := s.DataStore.GetIdentity()
@@ -2863,7 +2871,10 @@ func (s *CoreServer) handleIssueCredential(w http.ResponseWriter, r *http.Reques
 		// Identity Agent holds the key of our identifier with a contact.
 		result, req.CesrSignature, err = s.issueAsWeAreKnownTo(*contact, req.Claims, req.SchemaSaid, req.Edges)
 	} else {
-		result, err = s.KeriDriver.IssueCredential(issuerAID, req.Claims, req.SchemaSaid, req.HolderAid, req.Edges)
+		result, err = s.issueAndKeep(issuerAID, req.Claims, req.SchemaSaid, req.HolderAid, req.Edges, req.CesrSignature)
+	}
+	if refuseWhileARecoveryIsPutBack(w, err) {
+		return
 	}
 	if errors.Is(err, errKeyElsewhere) {
 		writeKeyNotHeldHere(w)
@@ -2877,15 +2888,6 @@ func (s *CoreServer) handleIssueCredential(w http.ResponseWriter, r *http.Reques
 	record := s.issuedCredentialRecord(result.AcdcSaid, issuerAID, req.HolderAid, req.SchemaSaid,
 		result.AcdcJsonB64, result.IxnSaid, req.CesrSignature)
 	s.keepIssuedCredential(record)
-
-	// The event that anchors it, in this identity's own log. A contact's is
-	// kept already.
-	if contact == nil {
-		if err := s.saveOwnInteraction(issuerAID, result.IxnEvent, result.IxnRawBytesB64,
-			result.SequenceNumber, req.CesrSignature); err != nil {
-			log.Printf("[identity-agent-core] CREDENTIAL: Failed to persist IXN event for credential %s: %v", result.AcdcSaid, err)
-		}
-	}
 
 	log.Printf("[identity-agent-core] CREDENTIAL: Issued %s for holder %s (IXN sn=%d)", result.AcdcSaid, req.HolderAid, result.SequenceNumber)
 

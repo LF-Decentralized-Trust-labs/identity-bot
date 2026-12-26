@@ -104,8 +104,11 @@ func TestARecoveryThatStoppedTakesUpWhatCameMeanwhile(t *testing.T) {
 	}
 }
 
-// And another event at the place of its own rotation is said, not waited for.
-func TestARecoveryThatStoppedSaysThatTheKeysWereUsed(t *testing.T) {
+// aRivalOfItsRotation begins the recovery of an archive on a new device, up to
+// where begin stops it with its rotation made, and has the other of its two
+// witnesses take a different rotation of the identity at the same place.
+func aRivalOfItsRotation(t *testing.T, begin func(device *CoreServer, archive []byte)) *CoreServer {
+	t.Helper()
 	seedwraptest.ThisMachineCanProtectASeed(t)
 	t.Setenv("IA_ALLOW_LOCAL_SITES", "1")
 	b, c := startPeer(t, "bob"), startPeer(t, "carol")
@@ -116,7 +119,7 @@ func TestARecoveryThatStoppedSaysThatTheKeysWereUsed(t *testing.T) {
 	device := aFreshPersonsDevice(t)
 	pointThePoolAt(t, map[*peerAgent]string{b: bob.url, c: carol.url})
 	carol.closed.Store(true)
-	stopsBeforeItsRotationIsRecorded(t, device, archive)
+	begin(device, archive)
 	aid := person.thisIdentityAgentsIdentifier()
 	keys, err := person.ownRotationKeys()
 	if err != nil {
@@ -135,8 +138,50 @@ func TestARecoveryThatStoppedSaysThatTheKeysWereUsed(t *testing.T) {
 	if err := c.takes(t, aid, raw, rotated.Signatures[0]); err != nil {
 		t.Fatal(err)
 	}
-	if w := activateAgain(t, device, sealTestMnemonic); w.Code != http.StatusConflict {
+	return device
+}
+
+// And another event at the place of its own rotation is said, not waited for.
+func TestARecoveryThatStoppedSaysThatTheKeysWereUsed(t *testing.T) {
+	device := aRivalOfItsRotation(t, func(device *CoreServer, archive []byte) {
+		stopsBeforeItsRotationIsRecorded(t, device, archive)
+	})
+	if w := activateAgain(t, device, sealTestMnemonic); w.Code != http.StatusConflict ||
+		!strings.Contains(w.Body.String(), "is duplicitous at") {
 		t.Fatalf("another event at the rotation's place is answered %d %s", w.Code, w.Body)
+	}
+	saysItCanDoNeither(t, device)
+}
+
+// Once the rotation is recorded, its receipts do not come while a witness holds
+// that other event, and the recovery says that it can do neither.
+func TestARecoveryWaitingForReceiptsSaysThatItCanDoNeither(t *testing.T) {
+	device := aRivalOfItsRotation(t, func(device *CoreServer, archive []byte) {
+		if w := restoreThrough(t, device, archive, sealTestMnemonic); w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("the recovery does not wait for the second witness: %d %s", w.Code, w.Body)
+		}
+	})
+	if w := activateAgain(t, device, sealTestMnemonic); w.Code != http.StatusServiceUnavailable ||
+		!strings.Contains(w.Body.String(), "another history") {
+		t.Fatalf("another event at the rotation's place is answered %d %s", w.Code, w.Body)
+	}
+	saysItCanDoNeither(t, device)
+}
+
+// saysItCanDoNeither fails unless an abandon is refused, also after a restart,
+// without sending the person to an activation that is refused too.
+func saysItCanDoNeither(t *testing.T, device *CoreServer) {
+	t.Helper()
+	id := theOnlySession(t, device).ID
+	for _, restarted := range []bool{false, true} {
+		if restarted {
+			restartsItsRecoveryService(device)
+		}
+		w := abandonsOnceItWaits(t, device, id)
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), recovery.NeitherFinishedNorAbandoned) ||
+			strings.Contains(w.Body.String(), "activate it again") {
+			t.Fatalf("an abandon is answered (restarted: %t) %d %s", restarted, w.Code, w.Body)
+		}
 	}
 }
 
@@ -240,7 +285,7 @@ func TestARecoveryAbandonedBeforeItsRotationIsDoneAgain(t *testing.T) {
 	if w := abandonsOnceItWaits(t, device, theOnlySession(t, device).ID); w.Code != http.StatusOK {
 		t.Fatalf("a recovery that made no rotation was not abandoned: %d %s", w.Code, w.Body)
 	}
-	if !strings.Contains(meanwhile, "being activated now") {
+	if !strings.Contains(meanwhile, "being put back") {
 		t.Fatalf("an activation while it was put back answered %s", meanwhile)
 	}
 	theStoreIsEmpty(t, device)

@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
+
+	"identity-agent-core/sqlitedb"
 )
 
 // ErrSnapshotHoldsAnIdentity refuses a put-back from a snapshot that holds
@@ -48,6 +51,32 @@ func (s *SQLiteStore) PutBack(path string) error {
 	// Every row, the exchanges still live included: this is this machine's
 	// own database as it was.
 	return s.importSnapshot(path, SeedAndKind{}, &ImportReport{}, true)
+}
+
+// aPutBackWaits is how long a put-back waits for whoever is using the database.
+const aPutBackWaits = 30 * time.Second
+
+// KeepNothingRemoved takes what PutBack removed off the disk too, and is called
+// once after it. The rows PutBack deletes are overwritten as they go
+// (importSnapshot); the pages freed before it, and the write-ahead log, still
+// hold what the restore wrote.
+func (s *SQLiteStore) KeepNothingRemoved() error {
+	err := sqlitedb.GiveSpaceBack(s.db)
+	var free int
+	if err == nil {
+		err = s.db.QueryRow("PRAGMA freelist_count").Scan(&free)
+	}
+	if err == nil && free > 0 {
+		// A database that does not free its pages in steps.
+		_, err = s.db.Exec("VACUUM")
+	}
+	if err == nil {
+		err = sqlitedb.EmptyTheLog(s.db, aPutBackWaits)
+	}
+	if err != nil {
+		return fmt.Errorf("take what was removed from the database off the disk: %w", err)
+	}
+	return nil
 }
 
 // emptyEveryTable removes every row of every table of main, in tx, but the

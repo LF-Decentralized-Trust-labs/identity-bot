@@ -36,6 +36,9 @@ func (s *CoreServer) handleRevokeCredential(w http.ResponseWriter, r *http.Reque
 	}
 
 	telRevoked, status, err := s.withdrawCredential(rec)
+	if refuseWhileARecoveryIsPutBack(w, err) {
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "TEL revocation failed", err.Error())
 		return

@@ -234,6 +234,9 @@ func (s *CoreServer) openTheRestoresCeremony(r *http.Request, id string, held *r
 	for j, o := range owners {
 		name := "the owner " + o.AID
 		token, url, ierr := s.mintOwnerInvite(r, name, identity.AID, c.ID)
+		if refusedForARecovery(ierr) {
+			return nil, refusedAs(recovery.CodeAnotherRecoveryIsUnderWay, "%v", ierr), http.StatusConflict
+		}
 		if ierr != nil {
 			return nil, refusedAs("interrupted", "%v", ierr), http.StatusInternalServerError
 		}

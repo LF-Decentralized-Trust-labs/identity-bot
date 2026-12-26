@@ -287,7 +287,10 @@ func TestNothingIsPutBackDuringAChangeOfTheSecret(t *testing.T) {
 	}
 	changed := secureenclave.KeepTheGateKey(s.DataDir)
 	back := make(chan error, 1)
-	go func() { back <- s.putTheFilesBack(s.beforeDir("one"), whatTheImportReplaced{Existed: []string{rel}}) }()
+	go func() {
+		back <- errors.Join(s.putTheFilesBack(s.beforeDir("one"), &whatTheImportReplaced{Existed: []string{rel}},
+			func(string) bool { return true })...)
+	}()
 	select {
 	case err := <-back:
 		changed()
@@ -320,7 +323,10 @@ func TestARestoredSeedIsNotRemovedDuringAChangeOfTheSecret(t *testing.T) {
 	}
 	changed := secureenclave.KeepTheGateKey(s.DataDir)
 	gone := make(chan error, 1)
-	go func() { gone <- s.putTheFilesBack(s.beforeDir("one"), whatTheImportReplaced{Created: []string{rel}}) }()
+	go func() {
+		gone <- errors.Join(s.putTheFilesBack(s.beforeDir("one"), &whatTheImportReplaced{Created: []string{rel}},
+			func(string) bool { return true })...)
+	}()
 	select {
 	case err := <-gone:
 		changed()
