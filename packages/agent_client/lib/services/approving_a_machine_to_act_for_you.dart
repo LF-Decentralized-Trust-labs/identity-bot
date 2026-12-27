@@ -43,6 +43,12 @@ class ApprovingAMachineToActForYou {
   /// to the organisation's only signer, which can change whom the machine
   /// speaks for.
   ///
+  /// A machine needs the note the scan answered with
+  /// ([AMachineAsking.approvalNote]) wherever it is given something it doesn't
+  /// have now, and is refused without it (426). One whose authorisation still
+  /// runs, and whose grant stands, can be renewed without, but not turned from
+  /// borrowed into kept.
+  ///
   /// Returns nothing useful on purpose. What matters afterwards is what the
   /// AGENT thinks, and the machine finds that out by asking the agent — there is
   /// no channel from here to it, and inventing one would mean a push path to a
@@ -78,6 +84,11 @@ class ApprovingAMachineToActForYou {
         'grade': grade ?? (theyAreKeepingIt! ? 'enrolled' : 'scoped'),
         if (expiresAt != null) 'expires_at': expiresAt.toUtc().toIso8601String(),
         if (signer != null && signer.trim().isNotEmpty) 'signer': signer.trim(),
+        if (machine.approvalNote.isNotEmpty)
+          'approval_note': machine.approvalNote,
+        // Said in the clear too, because the Identity Agent can't read the note:
+        // one a relay handed this to by mistake or on purpose refuses it.
+        if (machine.agentAid.isNotEmpty) 'agent_aid': machine.agentAid,
       }),
     );
     if (res.statusCode != 200) {
@@ -124,6 +135,8 @@ class AMachineAsking {
     this.agentOrigin = '',
     this.orgName = '',
     this.grade = '',
+    this.approvalNote = '',
+    this.agentAid = '',
   });
 
   /// The scan gate's action name for a computer asking to act for an identity
@@ -159,8 +172,20 @@ class AMachineAsking {
       agentOrigin: origin,
       orgName: (m['org_name'] ?? '').toString(),
       grade: (m['grade'] ?? '').toString(),
+      approvalNote: (m['approval_note'] ?? '').toString(),
+      agentAid: (m['agent_aid'] ?? '').toString(),
     );
   }
+
+  /// Which identity the owner approved this machine for, locked so that only
+  /// the machine whose code was scanned can read it (ADR-041 Amendment 3).
+  /// [ApprovingAMachineToActForYou.approve] passes it on. Empty for a machine
+  /// that was not scanned.
+  final String approvalNote;
+
+  /// Which of the owner's identities the machine was approved for, from this
+  /// device's own records.
+  final String agentAid;
 
   final String aid;
   final String publicKey;

@@ -40,6 +40,9 @@ type whoThisAgentIs struct {
 	// YourAuthorisationEnds when a borrowed one stops.
 	YourGrade             ControllerGrade `json:"your_grade"`
 	YourAuthorisationEnds *time.Time      `json:"your_authorisation_ends,omitempty"`
+	// YourApprovalNote is what the owner's device locked for this machine. The machine takes the
+	// identity from it, never from AID above, which is only this address's word.
+	YourApprovalNote string `json:"your_approval_note,omitempty"`
 	// YourGrantStands says whether what this machine asks can still rest on
 	// its grant, by the same check every request it signs is held to, and
 	// WhyYourGrantDoesNotStand says why not. A machine whose grant no longer
@@ -73,6 +76,8 @@ func (s *CoreServer) handleWhoThisAgentIs(w http.ResponseWriter, r *http.Request
 	out := whoThisAgentIs{
 		YourLabel: grant.Label,
 		YourGrade: grant.Grade,
+
+		YourApprovalNote: grant.ApprovalNote,
 	}
 	if !grant.ExpiresAt.IsZero() {
 		ends := grant.ExpiresAt

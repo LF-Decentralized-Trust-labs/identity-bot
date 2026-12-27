@@ -58,6 +58,8 @@ func (s *CoreServer) handleGrantController(w http.ResponseWriter, r *http.Reques
 		Grade         string `json:"grade"`
 		ExpiresAt     string `json:"expires_at"`
 		Signer        string `json:"signer"`
+		ApprovalNote  string `json:"approval_note"`
+		AgentAID      string `json:"agent_aid"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "body must be JSON", err.Error())
@@ -70,6 +72,15 @@ func (s *CoreServer) handleGrantController(w http.ResponseWriter, r *http.Reques
 		Label:         req.Label,
 		Grade:         ControllerGrade(strings.TrimSpace(req.Grade)),
 		Signer:        strings.TrimSpace(req.Signer),
+		ApprovalNote:  strings.TrimSpace(req.ApprovalNote),
+	}
+	if err := s.theGrantIsForThisIdentity(strings.TrimSpace(req.AgentAID), g.ApprovalNote); err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, errAnotherIdentity) {
+			status = http.StatusMisdirectedRequest
+		}
+		writeError(w, status, err.Error(), "")
+		return
 	}
 	// A machine granted while the organisation has one signer belongs to
 	// that signer from the start, so who it speaks for is settled when it is
@@ -91,6 +102,10 @@ func (s *CoreServer) handleGrantController(w http.ResponseWriter, r *http.Reques
 	granted, err := s.grantController(g, now, by)
 	if errors.Is(err, errKeyUnavailable) {
 		writeError(w, http.StatusServiceUnavailable, err.Error(), "")
+		return
+	}
+	if errors.Is(err, errNoNote) {
+		writeError(w, http.StatusUpgradeRequired, err.Error(), "")
 		return
 	}
 	if err != nil {

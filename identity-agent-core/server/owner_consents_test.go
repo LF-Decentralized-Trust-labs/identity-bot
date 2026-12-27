@@ -735,7 +735,7 @@ func TestAskingAgainForTheSameRequestGivesBackYourOwnAskOnly(t *testing.T) {
 	otherPub := ed25519.NewKeyFromSeed(otherSeed).Public().(ed25519.PublicKey)
 	otherAID := iacrypto.NonTransferableAIDQB64(otherPub)
 	if _, err := cw.s.controllers().Grant(ControllerGrant{ControllerAID: otherAID, PublicKey: iacrypto.VerkeyQB64(otherPub),
-		Label: "the front desk", Grade: GradeEnrolled}, time.Now().UTC()); err != nil {
+		Label: "the front desk", Grade: GradeEnrolled, ApprovalNote: "locked"}, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	g, _, _ := cw.s.controllers().Get(otherAID)

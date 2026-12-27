@@ -90,7 +90,7 @@ func freshOffer(t *testing.T, agent string) ControllerOffer {
 	return offer
 }
 
-// The whole point of the change: the code a computer shows is a bare pointer, short enough to scan
+// The whole point of the change: the code a computer shows is a pointer, short enough to scan
 // easily, where the self-contained offer was about 330 characters.
 func TestTheCodeAComputerShowsIsAShortPointer(t *testing.T) {
 	s := &CoreServer{}
@@ -119,10 +119,14 @@ func TestTheCodeAComputerShowsIsAShortPointer(t *testing.T) {
 func TestTheAskAtThePointerIsTheComputersSignedOffer(t *testing.T) {
 	s := &CoreServer{}
 	offer := freshOffer(t, anAgentOrigin)
-	_, out := leaveARequest(t, s, offer, map[string]string{"org_name": "Acme"})
+	part, check := aCodeFor(t, offer, "", "Acme")
+	_, out := leaveARequest(t, s, offer, map[string]string{"org_name": "Acme", "check": check})
 	status, ask := servedAt(s, out["token"])
 	if status != http.StatusOK {
 		t.Fatalf("the pointer did not resolve: %d", status)
+	}
+	if strings.Contains(string(ask), part.String()) {
+		t.Fatal("what is served at the address holds the secret of the code")
 	}
 	if typ, _ := askActionType(ask); typ != ActionActForIdentity {
 		t.Fatalf("the Ask is not action %d: %d", ActionActForIdentity, typ)
@@ -133,7 +137,7 @@ func TestTheAskAtThePointerIsTheComputersSignedOffer(t *testing.T) {
 	if err := askExpiryFresh(ask, time.Now()); err != nil {
 		t.Fatalf("a fresh request reads as expired: %v", err)
 	}
-	p, err := (actForIdentityAsk{}).Preview(s, AskContext{Base: anAgentOrigin, AskBytes: ask, T: ActionActForIdentity})
+	p, err := (actForIdentityAsk{}).Preview(s, AskContext{Base: anAgentOrigin, AskBytes: ask, T: ActionActForIdentity, CodePart: part.String()})
 	if err != nil {
 		t.Fatalf("a genuine request was refused: %v", err)
 	}
@@ -161,7 +165,10 @@ func TestARequestNeverBecomesAGrantWithoutTheOwner(t *testing.T) {
 	r := s.buildRouter()
 
 	offer := freshOffer(t, anAgentOrigin)
+	part, check := aCodeFor(t, offer, "", "")
+	ownsTheAgentAt(t, s, anAgentOrigin, "EOwnedOrganization")
 	b, _ := json.Marshal(map[string]string{
+		"check": check, "protected_by": offer.ProtectedBy,
 		"aid": offer.AID, "public_key": offer.PublicKey, "agent_origin": offer.AgentOrigin,
 		"timestamp": offer.Timestamp, "signature": offer.Signature,
 	})
@@ -183,7 +190,7 @@ func TestARequestNeverBecomesAGrantWithoutTheOwner(t *testing.T) {
 	ask := w.Body.Bytes()
 
 	// Approved on the scan gate: the answer says nothing was granted, and nothing was.
-	res, err := (actForIdentityAsk{}).Execute(s, AskContext{Base: anAgentOrigin, AskBytes: ask, T: ActionActForIdentity},
+	res, err := (actForIdentityAsk{}).Execute(s, AskContext{Base: anAgentOrigin, AskBytes: ask, T: ActionActForIdentity, CodePart: part.String()},
 		ScanDecision{Approved: true})
 	if err != nil {
 		t.Fatal(err)
@@ -221,7 +228,7 @@ func TestTheOwnersGrantRetiresTheCode(t *testing.T) {
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, local("POST", "/api/controllers",
 		`{"controller_aid":"`+offer.AID+`","public_key":"`+offer.PublicKey+
-			`","label":"the laptop in the study","grade":"enrolled"}`))
+			`","label":"the laptop in the study","grade":"enrolled","approval_note":"locked","agent_aid":"`+s.thisIdentityAgentsIdentifier()+`"}`))
 	if w.Code != http.StatusOK {
 		t.Fatalf("the owner could not grant: %d %s", w.Code, w.Body.String())
 	}
@@ -369,9 +376,14 @@ func TestOneCallerIsRateLimited(t *testing.T) {
 // names, and an unsigned expiry that would lengthen the window.
 func TestTheOwnersDeviceRefusesARequestFromTheWrongPlaceOrStretched(t *testing.T) {
 	s := &CoreServer{}
-	_, out := leaveARequest(t, s, freshOffer(t, anAgentOrigin), nil)
+	offer := freshOffer(t, anAgentOrigin)
+	part, check := aCodeFor(t, offer, "", "")
+	_, out := leaveARequest(t, s, offer, map[string]string{"check": check})
 	_, ask := servedAt(s, out["token"])
-	if _, err := (actForIdentityAsk{}).Preview(s, AskContext{Base: "https://elsewhere.example", AskBytes: ask}); err == nil {
+	if _, err := (actForIdentityAsk{}).Preview(s, AskContext{Base: anAgentOrigin, AskBytes: ask, CodePart: part.String()}); err != nil {
+		t.Fatalf("the genuine request was refused: %v", err)
+	}
+	if _, err := (actForIdentityAsk{}).Preview(s, AskContext{Base: "https://elsewhere.example", AskBytes: ask, CodePart: part.String()}); err == nil {
 		t.Fatal("a request served by another Identity Agent was shown")
 	}
 
@@ -379,14 +391,14 @@ func TestTheOwnersDeviceRefusesARequestFromTheWrongPlaceOrStretched(t *testing.T
 	_ = json.Unmarshal(ask, &m)
 	m["expiry"] = time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
 	stretched, _ := json.Marshal(m)
-	if _, err := (actForIdentityAsk{}).Preview(s, AskContext{Base: anAgentOrigin, AskBytes: stretched}); err == nil {
+	if _, err := (actForIdentityAsk{}).Preview(s, AskContext{Base: anAgentOrigin, AskBytes: stretched, CodePart: part.String()}); err == nil {
 		t.Fatal("an expiry past the offer's window was believed")
 	}
 
 	m["expiry"] = out["expires_at"]
 	m["signature"] = "0B" + strings.Repeat("A", 86)
 	forged, _ := json.Marshal(m)
-	if _, err := (actForIdentityAsk{}).Preview(s, AskContext{Base: anAgentOrigin, AskBytes: forged}); err == nil {
+	if _, err := (actForIdentityAsk{}).Preview(s, AskContext{Base: anAgentOrigin, AskBytes: forged, CodePart: part.String()}); err == nil {
 		t.Fatal("a request whose signature does not verify was shown")
 	}
 }
@@ -395,10 +407,13 @@ func TestTheOwnersDeviceRefusesARequestFromTheWrongPlaceOrStretched(t *testing.T
 // the machine for the grant to carry. A request with no expiry was not made by an Identity Agent that
 // holds one, and is refused.
 func TestTheChoiceComesBackWithTheMachineAndAnExpiryIsRequired(t *testing.T) {
-	s := &CoreServer{}
-	_, out := leaveARequest(t, s, freshOffer(t, anAgentOrigin), nil)
+	s := agentWithNoIdentity(t)
+	ownsTheAgentAt(t, s, anAgentOrigin, "EOwnedOrganization")
+	offer := freshOffer(t, anAgentOrigin)
+	part, check := aCodeFor(t, offer, "", "")
+	_, out := leaveARequest(t, s, offer, map[string]string{"check": check})
 	_, ask := servedAt(s, out["token"])
-	ctx := AskContext{Base: anAgentOrigin, AskBytes: ask, T: ActionActForIdentity}
+	ctx := AskContext{Base: anAgentOrigin, AskBytes: ask, T: ActionActForIdentity, CodePart: part.String()}
 
 	p, err := (actForIdentityAsk{}).Preview(s, ctx)
 	if err != nil {
@@ -424,7 +439,7 @@ func TestTheChoiceComesBackWithTheMachineAndAnExpiryIsRequired(t *testing.T) {
 	_ = json.Unmarshal(ask, &m)
 	delete(m, "expiry")
 	bare, _ := json.Marshal(m)
-	if _, err := (actForIdentityAsk{}).Preview(s, AskContext{Base: anAgentOrigin, AskBytes: bare}); err == nil {
+	if _, err := (actForIdentityAsk{}).Preview(s, AskContext{Base: anAgentOrigin, AskBytes: bare, CodePart: part.String()}); err == nil {
 		t.Fatal("a request with no expiry was shown")
 	}
 }

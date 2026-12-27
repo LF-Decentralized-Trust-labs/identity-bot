@@ -467,14 +467,22 @@ func (s *CoreServer) grantController(g ControllerGrant, now time.Time, by corety
 	if err != nil {
 		return ControllerGrant{}, err
 	}
-	// The signer a machine speaks as is one of this identity's active
-	// signers, whether the owner named it or it was settled for them.
-	if checked.Signer != "" && !s.isActiveSigner(checked.Signer) {
-		return ControllerGrant{}, fmt.Errorf("%s is not an active signer of this identity", checked.Signer)
+	if len(checked.ApprovalNote) > approvalNoteMaxChars {
+		return ControllerGrant{}, errNoteTooLong
 	}
 	before, had, err := s.controllers().Get(checked.ControllerAID)
 	if err != nil {
 		return ControllerGrant{}, err
+	}
+	if checked.ApprovalNote == "" {
+		if checked, err = s.onlyRenews(before, had, checked, now); err != nil {
+			return ControllerGrant{}, err
+		}
+	}
+	// The signer a machine speaks as is one of this identity's active
+	// signers, whether the owner named it or it was settled for them.
+	if checked.Signer != "" && !s.isActiveSigner(checked.Signer) {
+		return ControllerGrant{}, fmt.Errorf("%s is not an active signer of this identity", checked.Signer)
 	}
 	// A machine already granted, re-granted where the key is on another
 	// device: its current grant stops being in force here now, and its
@@ -749,7 +757,11 @@ func (s *CoreServer) handleGrantsAwaitingApproval(w http.ResponseWriter, r *http
 			m := onTheWire(g, now)
 			// A mark that the grant waits for another device is believed only
 			// where the key really is elsewhere.
-			m["awaiting"] = s.awaitingFor(g.ControllerAID, g.CredentialPending && !keyHere)
+			what := s.awaitingFor(g.ControllerAID, g.CredentialPending && !keyHere)
+			if strings.HasSuffix(what, "ask again") {
+				what += " with a new code from that machine"
+			}
+			m["awaiting"] = what
 			machines = append(machines, m)
 		}
 	}

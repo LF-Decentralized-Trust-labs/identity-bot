@@ -220,10 +220,11 @@ var whatAFrontEndAnswersFor = map[string]string{
 
 	// The controller's own work, which is the whole reason this core is still
 	// running at all.
-	"GET /api/controller/this-machine": "what this computer would offer if it acted for an identity",
-	"POST /api/controller/sign":        "signing this computer's own asking with its enclave key",
-	"POST /api/controller/offer":       "signing this computer's offer to act for an identity, to ask again once a borrowed grant ends",
-	"GET /api/controller/agent":        "which identity this computer is a front end for",
+	"GET /api/controller/this-machine":   "what this computer would offer if it acted for an identity",
+	"POST /api/controller/sign":          "signing this computer's own asking with its enclave key",
+	"POST /api/controller/read-approval": "reading the owner's answer to the code this computer shows",
+	"POST /api/controller/offer":         "signing this computer's offer to act for an identity, to ask again once a borrowed grant ends",
+	"GET /api/controller/agent":          "which identity this computer is a front end for",
 
 	// Checking the key history an identity publishes at another address says
 	// nothing about an identity here: the answer comes from that history and

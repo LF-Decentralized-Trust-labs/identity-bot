@@ -1,6 +1,7 @@
 package server
 
 import (
+	"strings"
 	"time"
 )
 
@@ -66,6 +67,7 @@ func (s *CoreServer) takeKeptAsk(rawURL, digest string, now time.Time) (AskConte
 	if digest == "" {
 		return AskContext{}, false
 	}
+	rawURL, _, _ = strings.Cut(rawURL, "#")
 	s.keptAsksMu.Lock()
 	k, held := s.keptAsks[rawURL]
 	match := held && askDigest(k.bytes) == digest

@@ -85,6 +85,10 @@ type ControllerOffer struct {
 func (s *CoreServer) handleControllerOffer(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		AgentOrigin string `json:"agent_origin"`
+		// Label and OrgName are the display strings that will be left beside the offer. They are asked
+		// for here so that the check value covers them.
+		Label   string `json:"label"`
+		OrgName string `json:"org_name"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "the request could not be read", err.Error())
@@ -94,6 +98,17 @@ func (s *CoreServer) handleControllerOffer(w http.ResponseWriter, r *http.Reques
 	if req.AgentOrigin == "" {
 		writeError(w, http.StatusBadRequest, "an offer needs an Identity Agent to be for",
 			"agent_origin is where the identity this machine would act for lives, and the signature binds the offer to it")
+		return
+	}
+
+	label, err := shownString(req.Label)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "the name this computer suggests cannot be shown", err.Error())
+		return
+	}
+	orgName, err := shownString(req.OrgName)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "the organisation name cannot be shown", err.Error())
 		return
 	}
 
@@ -129,14 +144,28 @@ func (s *CoreServer) handleControllerOffer(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	writeJSON(w, ControllerOffer{
+	offer := ControllerOffer{
 		AID:         id.AID,
 		PublicKey:   id.PublicKey,
 		ProtectedBy: id.ProtectedBy,
 		AgentOrigin: req.AgentOrigin,
 		Timestamp:   timestamp,
 		Signature:   sigQB64,
-	})
+	}
+	part, check, err := s.rememberTheCode(offer, label, orgName, time.Now())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "this computer could not make a code", err.Error())
+		return
+	}
+	writeJSON(w, struct {
+		ControllerOffer
+		Label   string `json:"label,omitempty"`
+		OrgName string `json:"org_name,omitempty"`
+		// Check goes to the address with the offer. CodePart goes on the screen, after a # in the code,
+		// and nowhere else.
+		Check    string `json:"check"`
+		CodePart string `json:"code_part"`
+	}{offer, label, orgName, check, part})
 }
 
 // handleVerifyControllerOffer checks a scanned self-contained controller offer

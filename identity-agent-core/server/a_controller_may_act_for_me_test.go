@@ -394,7 +394,7 @@ func TestGrantingAndListingDescribeAMachineTheSameWay(t *testing.T) {
 	kept := aGrant(GradeEnrolled)
 	r.ServeHTTP(w, local("POST", "/api/controllers",
 		`{"controller_aid":"`+kept.ControllerAID+`","public_key":"`+kept.PublicKey+
-			`","label":"the laptop in the study","grade":"enrolled"}`))
+			`","label":"the laptop in the study","grade":"enrolled","approval_note":"locked","agent_aid":"`+s.thisIdentityAgentsIdentifier()+`"}`))
 	if w.Code != http.StatusOK {
 		t.Fatalf("granting: %d %s", w.Code, w.Body.String())
 	}

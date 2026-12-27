@@ -37,7 +37,7 @@ func TestAMachinesGrantIsAnchoredAndWithdrawnWithIt(t *testing.T) {
 	g := aGrant(GradeEnrolled)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, local("POST", "/api/controllers",
-		`{"controller_aid":"`+g.ControllerAID+`","public_key":"`+g.PublicKey+`","label":"the laptop","grade":"enrolled"}`))
+		`{"controller_aid":"`+g.ControllerAID+`","public_key":"`+g.PublicKey+`","label":"the laptop","grade":"enrolled","approval_note":"locked","agent_aid":"`+s.thisIdentityAgentsIdentifier()+`"}`))
 	if w.Code != http.StatusOK {
 		t.Fatalf("granting: %d %s", w.Code, w.Body.String())
 	}
@@ -72,7 +72,7 @@ func TestAMachineIsNotGrantedWhenItsGrantCannotBeAnchored(t *testing.T) {
 	g := aGrant(GradeEnrolled)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, local("POST", "/api/controllers",
-		`{"controller_aid":"`+g.ControllerAID+`","public_key":"`+g.PublicKey+`","label":"the laptop","grade":"enrolled"}`))
+		`{"controller_aid":"`+g.ControllerAID+`","public_key":"`+g.PublicKey+`","label":"the laptop","grade":"enrolled","approval_note":"locked","agent_aid":"`+s.thisIdentityAgentsIdentifier()+`"}`))
 	if w.Code == http.StatusOK {
 		t.Fatal("a machine was granted with nothing anchored to show for it")
 	}
@@ -265,7 +265,7 @@ func TestTheOwnerApprovesAnEarlierMachine(t *testing.T) {
 	earlier := ctl
 	earlier.CredentialSAID = ""
 	w.s.controllers().Put(earlier)
-	body := `{"controller_aid":"` + ctl.ControllerAID + `","public_key":"` + ctl.PublicKey + `","label":"` + ctl.Label + `","grade":"` + string(ctl.Grade) + `"}`
+	body := `{"controller_aid":"` + ctl.ControllerAID + `","public_key":"` + ctl.PublicKey + `","label":"` + ctl.Label + `","grade":"` + string(ctl.Grade) + `","approval_note":"locked","agent_aid":"` + w.s.thisIdentityAgentsIdentifier() + `"}`
 	rec := httptest.NewRecorder()
 	w.s.router.ServeHTTP(rec, signedFor(t, w.s.thisIdentityAgentsIdentifier(), "POST", "/api/controllers", body, testOwnerSeed(), time.Now()))
 	if rec.Code != http.StatusOK {

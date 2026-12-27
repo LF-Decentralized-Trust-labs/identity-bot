@@ -39,12 +39,24 @@ class ControllerOffer {
     this.protectedBy = '',
     this.label = '',
     this.orgName = '',
+    this.check = '',
+    this.codePart = '',
   });
+
+  /// What the owner's device recognises this request by, whoever hands it over
+  /// (ADR-041 Amendment 3). It covers the offer, [label] and [orgName], so
+  /// those must be left exactly as the core was given them.
+  final String check;
+
+  /// What the code on screen carries after its `#`. HELD BY THIS COMPUTER AND
+  /// ITS SCREEN ONLY: never sent, logged or put on a clipboard. Whoever has it
+  /// before the owner scans can answer in the owner's place.
+  final String codePart;
 
   /// The organisation this computer is asking to act for, by name — so the
   /// authorize consent can say "connect to Acme" rather than name nothing.
-  /// Display only and unverified, exactly like [label]: a wrong name would be
-  /// noticed by the owner, who is authorising their own computer.
+  /// This computer's own word, like [label]; [check] covers both, so nobody on
+  /// the way can change them.
   final String orgName;
 
   /// This machine's identifier, which IS its public key — the non-transferable
@@ -94,16 +106,19 @@ class ControllerOffer {
         protectedBy: (m['protected_by'] ?? '').toString(),
         label: (m['label'] ?? '').toString(),
         orgName: (m['org_name'] ?? '').toString(),
+        check: (m['check'] ?? '').toString(),
+        codePart: (m['code_part'] ?? '').toString(),
       );
 
   /// What a computer leaves at the Identity Agent it asks to act for
   /// (`POST /api/controller/requests`), which holds it behind the short pointer
   /// the computer shows instead of this whole offer (ADR-041 Amendment 1).
-  /// [label] is what the computer suggests calling itself, display only.
-  Map<String, dynamic> toRequestBody({String label = ''}) => {
+  /// Never [codePart].
+  Map<String, dynamic> toRequestBody() => {
         ...toVerifyBody(),
         if (label.isNotEmpty) 'label': label,
         if (orgName.isNotEmpty) 'org_name': orgName,
+        if (check.isNotEmpty) 'check': check,
       };
 
   /// The `identity-agent://controller?…` link this offer shows as a QR.

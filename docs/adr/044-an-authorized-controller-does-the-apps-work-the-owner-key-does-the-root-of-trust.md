@@ -105,7 +105,7 @@ were given grants have none, and are never given one from what is on disk: not a
 not on a timer, not by asking. Every attempt to do that automatically turned a write to a
 file into a grant the identity signed. Each waits for the owner's approval, given the
 ordinary way: a machine is approved by granting it again (`POST /api/controllers`, which
-no machine may call), an AI agent by setting its capabilities. The owner's request is
+no machine may call, with the note of ADR-041 Amendment 3, so by scanning its new code), an AI agent by setting its capabilities. The owner's request is
 carried into the grant and checked against it like any other (ADR-045). Until then a
 machine's requests that would issue a credential are refused, and an AI agent may do
 nothing. `GET /api/grants/awaiting-approval` lists what waits, and for what. Where the identity's key is held on another device, a grant (a machine's, or an AI
@@ -246,7 +246,7 @@ kept, so its log cannot be shown. Both may use the routes that issue nothing, ar
 wherever a credential is issued or a person is spoken for, and are told
 `your_grant_stands: false` with the reason. The fix is to list both among the grants
 awaiting the owner's approval, with that reason, so the owner grants them again the
-ordinary way, and then, after a cut-over owners are told about, to refuse both at the
+ordinary way (above), and then, after a cut-over owners are told about, to refuse both at the
 gate until they are granted again.
 
 *Amended 2026-12-13.* **A machine is admitted only on the key log the identity's witnesses

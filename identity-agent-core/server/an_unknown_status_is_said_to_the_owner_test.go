@@ -410,7 +410,8 @@ func TestTheOwnerGrantsAMachineAgainWhereNoneIsLetIn(t *testing.T) {
 			t.Fatalf("the owner's list of machines: %d", code)
 		}
 		g, _, _ := s.controllers().Get(w.ctlAID)
-		body, _ := json.Marshal(map[string]string{"controller_aid": g.ControllerAID, "public_key": g.PublicKey, "label": g.Label, "grade": string(g.Grade)})
+		body, _ := json.Marshal(map[string]string{"controller_aid": g.ControllerAID, "public_key": g.PublicKey, "label": g.Label, "grade": string(g.Grade),
+			"approval_note": "locked", "agent_aid": s.thisIdentityAgentsIdentifier()})
 		if code := served(owner(http.MethodPost, "/api/controllers", string(body))); code >= http.StatusBadRequest {
 			t.Fatalf("the owner granting it again: %d", code)
 		}
