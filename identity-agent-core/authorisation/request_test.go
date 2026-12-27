@@ -647,6 +647,57 @@ func TestAMachinesGrantHasTheSignerAndEndAskedFor(t *testing.T) {
 	}
 }
 
+// Which end a machine's grant may have for the end its request names, or
+// leaves open.
+func TestAGrantEndsAsItsRequestAskedOrAsABorrowedOneMay(t *testing.T) {
+	const machine = "BMachineAID0000000000000000000000000000000"
+	asked := ago(time.Minute).Truncate(time.Second)
+	end := asked.Add(48 * time.Hour)
+	longest := asked.Add(LongestBorrowed)
+	quoted := func(s string) string { return `"` + s + `"` }
+	for name, c := range map[string]struct {
+		grade, asks string
+		ends        time.Time
+		ok          bool
+	}{
+		"borrowed, no end named":                         {"scoped", "", longest, true},
+		"borrowed, no end named, a shorter one given":    {"scoped", "", end, true},
+		"borrowed, no end named, by a clock ahead":       {"scoped", "", longest.Add(Skew), true},
+		"borrowed, no end named, longer than may be":     {"scoped", "", longest.Add(Skew + time.Second), false},
+		"borrowed, no end named, none given":             {"scoped", "", time.Time{}, false},
+		"kept, no end named, none given":                 {"enrolled", "", time.Time{}, true},
+		"kept, no end named, one given":                  {"enrolled", "", end, false},
+		"borrowed, the end named":                        {"scoped", quoted(end.Format(time.RFC3339)), end, true},
+		"borrowed, the end named with parts of a second": {"scoped", quoted(end.Add(400 * time.Millisecond).Format(time.RFC3339Nano)), end, true},
+		"borrowed, a second longer than the end named":   {"scoped", quoted(end.Add(400 * time.Millisecond).Format(time.RFC3339Nano)), end.Add(time.Second), false},
+		"borrowed, longer than the end named":            {"scoped", quoted(end.Format(time.RFC3339)), end.Add(time.Hour), false},
+		"borrowed, shorter than the end named":           {"scoped", quoted(end.Format(time.RFC3339)), end.Add(-time.Hour), false},
+		"borrowed, an end named and none given":          {"scoped", quoted(end.Format(time.RFC3339)), time.Time{}, false},
+		"borrowed, an end named that cannot be read":     {"scoped", `"tomorrow"`, end, false},
+		"borrowed, a number named as the end":            {"scoped", "1767000000", end, false},
+		"borrowed, null named as the end":                {"scoped", "null", end, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			body := `{"controller_aid":"` + machine + `","public_key":"DKey","label":"Desk","grade":"` + c.grade + `"`
+			if c.asks != "" {
+				body += `,"expires_at":` + c.asks
+			}
+			body += "}"
+			a := map[string]interface{}{"asset_type": "controller", "name": "Desk", "label": "Desk", "public_key": "DKey", "grade": c.grade,
+				"request": w.signs("POST", "/api/controllers", body, asked)}
+			if !c.ends.IsZero() {
+				a["valid_until"] = c.ends.Format(time.RFC3339)
+			}
+			cred, _ := w.build(schemas.ControllerGrant.Schema.SAID, machine, time.Now().UTC(), a, w.edge())
+			w.body = body
+			if err := w.check(cred); (err == nil) != c.ok {
+				t.Fatalf("want accepted %v, got %v", c.ok, err)
+			}
+		})
+	}
+}
+
 // A registry with backers is not one the device signs: its state would be set
 // by parties the owner is not shown.
 func TestARegistryWithBackersIsNotSigned(t *testing.T) {

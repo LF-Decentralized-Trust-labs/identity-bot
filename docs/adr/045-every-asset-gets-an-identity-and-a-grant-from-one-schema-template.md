@@ -8,6 +8,7 @@
 **Amended:** 2026-11-05 — The six other built-in credential schemas get real identifiers (see §Amendment 4)
 **Amended:** 2026-11-08 — Where the key is on another device nothing is stored for it unsigned (see §Consequences)
 **Amended:** 2026-12-24 — A grant or body is issued by one path only, and one that its registry's log does not show as issued is not taken for one (see §Amendment 5)
+**Amended:** 2026-12-26 — A request to borrow a machine may leave its end to the Identity Agent (rule 4 of the verifier's rule)
 **Relates to:** ADR-032 (An identity can name who owns it, from its first event), ADR-042 (How an agent is reached, and who may manage it), ADR-044 (An authorized controller does the app's work)
 
 ## Context
@@ -176,7 +177,10 @@ everything it issues and by anyone to an exported record):
 3. For a machine: the edge names exactly the Controller Grant given, which is a Controller
    Grant, held by the signer, and issued by the credential's own issuer.
 4. What was issued is what was asked: the same capabilities and limits, the same AI agent
-   (by `about` or, when it is being created, by name), the same machine.
+   (by `about` or, when it is being created, by name), the same machine. A machine's grant
+   ends when the request asked, to the whole second. A request to borrow (grade `scoped`) that
+   names no end leaves it to the Identity Agent, which must give one, at most 30 days from
+   the request, with the clock difference of rule 6 (amended 2026-12-26).
 5. Given the body, its digest is the one the string carries, and `asked` is exactly what
    the body asked for. Without the body the check stops there and says so: it never reports
    a credential's link to its request as shown when it was not.
@@ -203,7 +207,7 @@ export and pass it, so rule 5 is shown; and apply rule 7 across everything it ho
 **A machine's own grant.** A Controller Grant issued on the owner's signed request carries
 it like any other: the request must be `POST /api/controllers`, naming the machine the
 credential is issued to, with the same key, label and grade, the signer it named, if it
-named one, and the same end. A machine or AI agent that existed before grants is given one
+named one, and an end that rule 4 allows. A machine or AI agent that existed before grants is given one
 only this way, on the owner's request (ADR-044); nothing issues one from what is on disk.
 
 **What the device holding the key checks before it signs**
