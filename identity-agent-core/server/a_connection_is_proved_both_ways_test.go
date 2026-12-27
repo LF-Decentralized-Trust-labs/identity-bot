@@ -408,6 +408,28 @@ func TestAComputerFromBeforeGrantsNeedsTheNote(t *testing.T) {
 	}
 }
 
+// The same for one whose grant was issued before credential logs were kept: it can't be shown to stand.
+func TestAComputerWhoseGrantHasNoLogNeedsTheNote(t *testing.T) {
+	s, _ := grantWorld(t)
+	g, err := s.grantController(aGrant(GradeEnrolled), time.Now().UTC(), coretypes.Authority{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := recordDB(t, s).Exec(`DELETE FROM credential_tel_events WHERE acdc_said = ?`, g.CredentialSAID); err != nil {
+		t.Fatal(err)
+	}
+	again := aGrant(GradeEnrolled)
+	again.ApprovalNote = ""
+	if _, err := s.grantController(again, time.Now().UTC(), coretypes.Authority{}); !errors.Is(err, errNoNote) {
+		t.Fatalf("it was given a grant without the note: %v", err)
+	}
+	again.ApprovalNote = "locked"
+	now, err := s.grantController(again, time.Now().UTC(), coretypes.Authority{})
+	if err != nil || now.CredentialSAID == g.CredentialSAID || s.thisMachinesGrantStands(now) != nil {
+		t.Fatalf("with its note it has no grant that stands: %+v %v", now, err)
+	}
+}
+
 // A note of the grade before is not handed to a computer whose grade changed.
 func TestANoteOfAnotherGradeIsNotKept(t *testing.T) {
 	s, _ := grantWorld(t)
