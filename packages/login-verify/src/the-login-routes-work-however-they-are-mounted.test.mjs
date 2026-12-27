@@ -138,6 +138,39 @@ for (const [where, mount] of Object.entries(mounts)) {
   }
 }
 
+// With IA_AUDIENCE set, the code's pointer is under that address, whatever host
+// the page was asked at. The callback is under it too, because an Identity Agent
+// refuses a sign-in answered at another address than it was served from.
+{
+  const before = process.env.IA_AUDIENCE;
+  for (const [where, audience, home] of [
+    ["at the top", "https://app.example", "https://app.example"],
+    ["at the top", "https://app.example/", "https://app.example"],
+    ["at the top", "https://relay.example/green", "https://relay.example/green"],
+    ["in a Router at /login", "https://app.example/login", "https://app.example/login"],
+    ["in a sub-app at /login", "https://app.example/login/", "https://app.example/login"],
+    ["in a Router at /login", "https://app.example", "https://app.example/login"],
+  ]) {
+    process.env.IA_AUDIENCE = audience;
+    const verifier = new IdentityAgentVerifier({ siteIdentity: site, resolveKey: async () => personPub });
+    const app = express();
+    const prefix = mounts[where](app, verifier);
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise((r) => server.once("listening", r));
+    const base = `http://127.0.0.1:${server.address().port}${prefix}`;
+    const started = await (await fetch(`${base}/auth/ia/session`, { method: "POST" })).json();
+    const challenge = await (await fetch(`${base}/i/${started.session_token}`)).json();
+    const layout = `${where}, IA_AUDIENCE ${audience}`;
+    check(challenge.callback_url === `${home}/auth/ia/callback`, `${layout}: the callback was ${challenge.callback_url}`);
+    const pointedAt = started.qr_url.replace(/\/i\/[^/]+$/, "");
+    check(challenge.callback_url.startsWith(`${pointedAt}/`),
+      `${layout}: the code points at ${started.qr_url}, the callback is ${challenge.callback_url}`);
+    server.close();
+  }
+  if (before === undefined) delete process.env.IA_AUDIENCE;
+  else process.env.IA_AUDIENCE = before;
+}
+
 // identityAgentCallbackBody() reads the callback's body and nothing else: not
 // an app route of its own whose path merely ends the same way. It matches the
 // callback as Express routes it, so a path in another case or with a trailing

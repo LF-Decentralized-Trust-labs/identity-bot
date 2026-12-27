@@ -212,6 +212,18 @@ export interface MountOptions {
   issueAppSession?: (pairwiseAid: string, disclosures: Record<string, string>) => string;
 }
 
+/** The address the callback is under. The pointer in the code is under
+ *  `IA_AUDIENCE` where that is set, so the callback is too: an Identity Agent
+ *  refuses a sign-in that would be answered at another address than it was
+ *  served from. `mountedAt` is the path the routes are mounted under, which
+ *  `IA_AUDIENCE` may already end with. */
+function signInBase(requestOrigin: string, mountedAt: string): string {
+  const audience = (process.env.IA_AUDIENCE ?? "").replace(/\/+$/, "");
+  if (audience === "") return `${requestOrigin}${mountedAt}`;
+  const path = audience.replace(/^https?:\/\/[^/]*/i, "");
+  return path.endsWith(mountedAt) ? audience : `${audience}${mountedAt}`;
+}
+
 /** Mounts the sign-in routes on an app, a Router or a sub-app. The session
  *  route reads its options whatever body parsers the app has. The callback
  *  needs the assertion's text: an app with no body parser of its own needs
@@ -250,7 +262,7 @@ export function mountIdentityAgentLoginRoutes(
 
       const callbackUrl =
         body.callbackUrl ??
-        `${origin}${req.baseUrl ?? ""}${CALLBACK_PATH}`;
+        `${signInBase(origin, req.baseUrl ?? "")}${CALLBACK_PATH}`;
 
       const result = await verifier.createChallenge({
         audience: process.env.IA_AUDIENCE ?? origin,

@@ -7,6 +7,7 @@ import (
 	"log"
 	"strings"
 
+	"identity-agent-core/iacrypto"
 	"identity-agent-core/login"
 )
 
@@ -64,16 +65,14 @@ func (loginAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, error) {
 	if err != nil {
 		return GenericPreview{}, err
 	}
-	details := make([]PreviewDetail, 0, len(pv.RequestedDisclosures))
-	for _, f := range pv.RequestedDisclosures {
-		details = append(details, PreviewDetail{Label: f, Value: pv.DisclosurePreview[f]})
-	}
+	details := siteNameDetails(pv.AskedFrom, pv.Audience)
+	details = append(details, disclosureDetails(pv.RequestedDisclosures, pv.DisclosurePreview)...)
 	// A site can ask for credentials and a trust score as well as fields.
 	// Listing only the fields and then saying "only the fields above will be
 	// shared" understated what approving does.
 	for _, rc := range pv.RequestedCredentials {
 		details = append(details, PreviewDetail{
-			Label: "Credential " + shortSAID(rc.SchemaSAID),
+			Label: credentialLabel(rc.SchemaSAID),
 			Value: credentialRequestValue(rc),
 		})
 	}
@@ -83,7 +82,7 @@ func (loginAsk) Preview(s *CoreServer, ctx AskContext) (GenericPreview, error) {
 	details = append(details, frontEndDetails(pv.FrontEnd, pv.LastsUntilEnded, pv.DevicePlatform, pv.DeviceName)...)
 	return GenericPreview{
 		T: 1, Action: "login", Title: "Sign-in request",
-		Subtitle: pv.Audience, Counterparty: pv.SiteAID, Details: details,
+		Subtitle: pv.AskedFrom, Counterparty: pv.SiteAID, Details: details,
 		Warning: shareWarning(pv.FrontEnd != "" || pv.DevicePlatform != "" || pv.LastsUntilEnded),
 	}, nil
 }
@@ -96,6 +95,56 @@ func shareWarning(describesTheSignIn bool) string {
 		return "Only the details, credentials and score listed above are shared, not the front end, device or how long it lasts."
 	}
 	return "Only what is listed above is shared."
+}
+
+// siteNameLabel heads the row that shows what a site calls itself. Nothing
+// checks that name, and the label says so.
+const siteNameLabel = "What the site calls itself (not checked)"
+
+// siteNameDetails is that row, for a site that calls itself anything but the
+// address its sign-in came from, which the screen already names. The name is a
+// row of its own, as an installed app's device name is, so it can finish no
+// sentence of the Identity Agent's. The person's answer is signed for this
+// name, so one that cannot be shown as it is written is said to be there.
+func siteNameDetails(askedFrom, audience string) []PreviewDetail {
+	name := login.SiteNameUnchecked(askedFrom, audience)
+	if name == "" {
+		return nil
+	}
+	if shownAudience(name) != nil {
+		name = "a name that cannot be shown as it is written"
+	}
+	return []PreviewDetail{{Label: siteNameLabel, Value: name}}
+}
+
+// otherFieldLabel heads a row for a field this Identity Agent does not know. The
+// field's name is text the site wrote, so it is the row's value and never its
+// label: a label is the Identity Agent's own word.
+const otherFieldLabel = "The site also asks for (its own words)"
+
+// disclosureDetails is a row for each field the site asks for.
+func disclosureDetails(fields []string, values map[string]string) []PreviewDetail {
+	details := make([]PreviewDetail, 0, len(fields))
+	for _, f := range fields {
+		switch {
+		case f == "display_name" || f == "email":
+			details = append(details, PreviewDetail{Label: f, Value: values[f]})
+		case shownAudience(f) != nil:
+			details = append(details, PreviewDetail{Label: otherFieldLabel, Value: "a name that cannot be shown as it is written"})
+		default:
+			details = append(details, PreviewDetail{Label: otherFieldLabel, Value: f})
+		}
+	}
+	return details
+}
+
+// credentialLabel names a credential a site asks for by its schema's identifier.
+// The site writes that identifier, so text that is none stays out of the label.
+func credentialLabel(schemaSAID string) string {
+	if !iacrypto.IsIdentifierQB64(schemaSAID) {
+		return "Credential of an unknown kind"
+	}
+	return "Credential " + shortSAID(schemaSAID)
 }
 
 // deviceNameLabel heads the row that shows what an installed app calls its
@@ -169,8 +218,10 @@ func credentialRequestValue(rc login.CredentialRequestPreview) string {
 func scoreRequestValue(rs *login.RequestedScore) string {
 	v := "your trust score is shared"
 	switch {
-	case rs.MinBand != "":
+	case rs.MinBand == "red" || rs.MinBand == "amber" || rs.MinBand == "green":
 		v += " (site asks for band " + rs.MinBand + " or better)"
+	case rs.MinBand != "": // the site's own text, which finishes no sentence here
+		v += " (site asks for a band that does not exist)"
 	case rs.MinScore > 0:
 		v += fmt.Sprintf(" (site asks for %d or better)", rs.MinScore)
 	}
