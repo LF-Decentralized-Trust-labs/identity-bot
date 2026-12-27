@@ -42,9 +42,13 @@ type twoCores struct {
 
 func newTwoCores(t *testing.T) *twoCores {
 	t.Helper()
-	w := newControllerWorld(t)
+	return twoCoresOf(t, newControllerWorld(t).s)
+}
+
+// twoCoresOf is that, with device the one that holds the key.
+func twoCoresOf(t *testing.T, device *CoreServer) *twoCores {
+	t.Helper()
 	resetSeenSignatures(t)
-	device := w.s
 	device.localOwnerSecret = testOwnerSecret
 	// The requester holds a copy of everything the device holds, except the
 	// root seed the key is derived from: its own is another.
@@ -708,12 +712,12 @@ func TestARevokedGrantIsNotRevokedAgain(t *testing.T) {
 	said := withdrawingSAID(t, c.requester.s, a.ControllerAID)
 	rec, _ := c.requester.s.DataStore.GetCredential(said)
 	revoker := c.requester.s.KeriDriver.(drivers.PreparedRevoker)
-	second, err := revoker.PrepareRevocation(rec.IssuerAID, said, rec.RegistrySAID) // built before the first lands
+	second, err := revoker.PrepareRevocation(rec.IssuerAID, said, rec.RegistrySAID, rec.IssSAID) // built before the first lands
 	if err != nil {
 		t.Fatal(err)
 	}
 	c.signAll(t)
-	if _, err := revoker.PrepareRevocation(rec.IssuerAID, said, rec.RegistrySAID); err == nil {
+	if _, err := revoker.PrepareRevocation(rec.IssuerAID, said, rec.RegistrySAID, rec.IssSAID); err == nil {
 		t.Fatal("the engine built a second revocation of a revoked grant")
 	}
 	// The second, rebuilt on the device's tip, is refused by the device.
@@ -738,7 +742,7 @@ func TestAnEventIsTakenUpEvenWhenWhatItAnchorsIsRefused(t *testing.T) {
 	c.noWitnesses = true
 	said := withdrawingSAID(t, c.requester.s, a.ControllerAID)
 	rec, _ := c.requester.s.DataStore.GetCredential(said)
-	second, _ := c.requester.s.KeriDriver.(drivers.PreparedRevoker).PrepareRevocation(rec.IssuerAID, said, rec.RegistrySAID)
+	second, _ := c.requester.s.KeriDriver.(drivers.PreparedRevoker).PrepareRevocation(rec.IssuerAID, said, rec.RegistrySAID, rec.IssSAID)
 	c.signAll(t)
 	// As a device without the check above would have: a second revocation,
 	// signed with the key at the next place.
@@ -773,7 +777,7 @@ func TestTheSameThingIsNeverQueuedTwice(t *testing.T) {
 	body, _, _ := c.requester.s.DataStore.GetPendingIssuance(req.ID)
 	var p pendingIssuance
 	json.Unmarshal([]byte(body), &p)
-	if _, err := c.requester.s.queueForTheKey(signingKindRevocation, p, p.Revocation.IxnRaw, "again"); !errors.Is(err, errAlreadyAsked) {
+	if err := c.requester.s.keepToAsk(p, ""); !errors.Is(err, errAlreadyAsked) {
 		t.Fatalf("the same withdrawal was queued twice: %v", err)
 	}
 	_ = said

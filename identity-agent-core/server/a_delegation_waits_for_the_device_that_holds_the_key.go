@@ -39,14 +39,8 @@ const signingKindDelegation = "delegation-approval"
 
 // askApproval asks the device that holds the identity's key to approve a
 // delegated identity, for an asset already stored with its approval pending.
-func (s *CoreServer) askApproval(a asset.Asset, p *drivers.PreparedDelegation) error {
-	shown, err := authorisation.WhatSigningApproves(p.IxnRaw, p.DipRaw)
-	if err != nil {
-		return err
-	}
-	_, err = s.queueForTheKey(signingKindDelegation, pendingIssuance{Kind: signingKindDelegation,
-		Spec: grantSpec{Issuer: p.Delegator}, Delegation: p, AssetID: a.ID}, p.IxnRaw, delegationSummaryOf(shown, a))
-	return err
+func (s *CoreServer) askApproval(a asset.Asset, _ *drivers.PreparedDelegation) error {
+	return s.askApprovalAgain(a.ID)
 }
 
 // delegationSummaryOf is the one line shown for a delegated identity's
@@ -71,10 +65,11 @@ func delegationSummaryOf(t *authorisation.ToSign, a asset.Asset) string {
 var errApprovalPending = errors.New("this identity is waiting for the device that holds the identity's key to approve it, and no request for that is open: ask for it again (POST /api/assets/{id}/approval) before it is granted anything")
 
 // refuseWhileApprovalIsNotAsked is nil for anything but a delegated identity
-// still waiting for its approval. While the request for that approval is open,
-// what is asked for the identity is kept behind it (queueForTheKey), and is
-// built when the approval has landed; once it is not open, nothing is issued.
-func (s *CoreServer) refuseWhileApprovalIsNotAsked(holder string) error {
+// still waiting for its approval. While that approval is asked for, or kept to be,
+// what is asked for the identity is kept behind it (keepToAsk); once it is
+// neither, nothing is issued. now, where the device is to be asked for it now, is
+// nil only when the approval has landed.
+func (s *CoreServer) refuseWhileApprovalIsNotAsked(holder string, now bool) error {
 	if s.assetHandler == nil || holder == "" {
 		return nil
 	}
@@ -87,7 +82,7 @@ func (s *CoreServer) refuseWhileApprovalIsNotAsked(holder string) error {
 			continue
 		}
 		for _, row := range s.waitingRows() {
-			if row.Pending.Delegation != nil && row.Pending.AssetID == a.ID && s.stillAsked(row) {
+			if !now && row.Pending.AssetID == a.ID && (row.Pending.Kind == waitingBehind || s.stillAsked(row)) {
 				return nil
 			}
 		}
@@ -100,21 +95,15 @@ func (s *CoreServer) refuseWhileApprovalIsNotAsked(holder string) error {
 // approval is pending, as it is when what was asked has been withdrawn, has
 // expired, or was built on a key log that has moved on.
 func (s *CoreServer) askApprovalAgain(assetID string) error {
-	if s.assetHandler == nil {
-		return fmt.Errorf("no assets are held here")
+	_, _, err := s.approvalToSign(assetID)
+	if err == nil {
+		err = s.keepToAsk(pendingIssuance{Spec: grantSpec{Issuer: s.OwnerRootAID()}, AssetID: assetID}, "")
 	}
-	a, ok, err := s.assetHandler.Store.GetAsset(assetID)
-	if err != nil {
-		return err
-	}
-	if !ok || !a.ApprovalPending {
+	if errors.Is(err, errNothingToAsk) {
 		return nil
 	}
-	p, err := s.assetHandler.PrepareApprovalOf(a)
-	if err != nil {
-		return err
-	}
-	return s.askApproval(a, p)
+	s.askNext()
+	return err
 }
 
 // adoptDelegation appends the approval the device signed and lets the asset
@@ -187,18 +176,13 @@ func (s *CoreServer) completeDelegation(requestID string, pending pendingIssuanc
 	}
 	err := s.adoptDelegation(waitingRow{ID: requestID, Pending: pending}, signature)
 	if errors.Is(err, drivers.ErrStalePreparation) {
-		// Built on a key log that has moved on: built again and asked afresh.
-		_ = s.DataStore.DeletePendingIssuance(requestID)
-		if aerr := s.askApprovalAgain(pending.AssetID); aerr != nil {
-			return fmt.Errorf("%w, and it could not be built again: %v", err, aerr)
-		}
-		return fmt.Errorf("%w; it has been built again and asked for afresh", err)
+		return s.askAfresh(requestID, pending, err)
 	}
 	if err != nil {
 		return fmt.Errorf("the delegation was not approved: %w", err)
 	}
 	s.witnessOwnLog()
-	s.buildNextBehind()
+	s.askNext()
 	return nil
 }
 

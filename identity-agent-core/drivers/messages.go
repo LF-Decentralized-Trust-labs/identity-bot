@@ -368,7 +368,7 @@ type PreparedRevocation struct {
 // PreparedRevoker is an engine that can build a revocation and append it
 // later, exactly as built, so it can be signed elsewhere in between.
 type PreparedRevoker interface {
-	PrepareRevocation(name, acdcSaid, registrySaid string) (*PreparedRevocation, error)
+	PrepareRevocation(name, acdcSaid, registrySaid, issSaid string) (*PreparedRevocation, error)
 	AppendPreparedRevocation(name string, p *PreparedRevocation) (*DriverRevokeCredentialResponse, error)
 }
 

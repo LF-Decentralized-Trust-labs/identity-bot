@@ -194,7 +194,7 @@ func (s *CoreServer) handleListSigningRequests(w http.ResponseWriter, r *http.Re
 				req.ResolvedAt = now.Format(time.RFC3339)
 				_ = s.DataStore.SaveSigningRequest(req)
 				if isGrantKind(req.Kind) {
-					defer s.buildNextBehind()
+					defer s.askNext()
 				}
 				continue
 			}
@@ -340,7 +340,7 @@ func (s *CoreServer) handleRefuseSigningRequest(w http.ResponseWriter, r *http.R
 	}
 	// A grant refused frees its place: the one kept behind it is built.
 	if isGrantKind(req.Kind) {
-		s.buildNextBehind()
+		s.askNext()
 	}
 	jsonreply.Write(w, http.StatusOK, map[string]any{"refused": true, "id": id})
 }

@@ -28,10 +28,13 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"identity-agent-core/authorisation"
 	"identity-agent-core/drivers"
@@ -95,6 +98,11 @@ type pendingIssuance struct {
 	Revocation  *drivers.PreparedRevocation `json:"revocation,omitempty"`
 	Revokes     string                      `json:"revokes,omitempty"`
 	RevokedAcdc []byte                      `json:"revoked_acdc,omitempty"`
+	// Now marks a withdrawal the owner asked for (groupOf).
+	Now bool `json:"now,omitempty"`
+	// Place is the row it was first kept as, so that what is built again keeps
+	// its place among the rest.
+	Place string `json:"place,omitempty"`
 	// Closed says why an interaction no longer waits here (withdrawn): it is
 	// kept, since the device may already have signed it, until the key log
 	// moves past its place.
@@ -147,100 +155,70 @@ func (s *CoreServer) mayWaitWithoutARequest(kind string, spec grantSpec) error {
 	return errNeedsSignedRequest
 }
 
-// awaitSignature keeps a prepared grant and asks the device that holds the
-// identity's key to sign its anchoring interaction, withdrawing any grant
-// already waiting for the same machine or AI agent.
-func (s *CoreServer) awaitSignature(kind *schemas.AssetGrant, p *drivers.PreparedIssuance, spec grantSpec) (string, error) {
-	if err := s.mayWaitWithoutARequest(signingKindGrant, spec); err != nil {
-		return "", err
-	}
-	shown, err := authorisation.WhatSigningGrants(p.IxnRaw, p.IssRaw, p.AcdcRaw)
-	if err != nil {
-		return "", err
-	}
-	return s.queueForTheKey(signingKindGrant, pendingIssuance{Kind: signingKindGrant, Spec: spec, Prepared: p}, p.IxnRaw, summaryOf(shown))
-}
-
-// awaitRegistry asks the device that holds the identity's key to sign the
-// inception of its registry, with the grant that waits behind it.
-func (s *CoreServer) awaitRegistry(p *drivers.PreparedRegistry, spec grantSpec) (string, error) {
-	if spec.Request == nil {
-		return "", errNeedsSignedRequest
-	}
-	shown, err := authorisation.WhatSigningRegisters(p.IxnRaw, p.VcpRaw)
-	if err != nil {
-		return "", err
-	}
-	return s.queueForTheKey(signingKindRegistry, pendingIssuance{Kind: signingKindRegistry, Spec: spec, Registry: p}, p.IxnRaw, summaryOf(shown))
-}
-
-func (s *CoreServer) queueForTheKey(kind string, pending pendingIssuance, payload []byte, summary string) (string, error) {
-	if len(s.unsignedOwnEvents()) > 0 {
-		return "", errUnsignedKeyLog
-	}
-	s.withdrawWaitingFor(pending.Spec.Holder)
-	// The same thing is never asked of the device twice: what is already
-	// waiting or kept behind for it stands.
-	for _, row := range s.waitingRows() {
-		if !sameSubject(row.Pending, pending) {
-			continue
-		}
-		if row.Pending.Kind == waitingBehind || s.stillAsked(row) {
-			return "", fmt.Errorf("%w (%s)", errAlreadyAsked, row.ID)
-		}
-	}
-	// One interaction waits for the device at a time: each extends the
-	// identity's key log at its tip, and two built on one tip would ask the
-	// device for two events at one place. Another is kept behind it and built
-	// once it lands.
-	if s.anInteractionWaits() {
-		behind := pendingIssuance{Kind: waitingBehind, Spec: pending.Spec, AssetID: pending.AssetID}
-		body, err := json.Marshal(behind)
-		if err != nil {
-			return "", err
-		}
-		id := fmt.Sprintf("%s-%020d", waitingBehind, time.Now().UnixNano())
-		return id, s.DataStore.SavePendingIssuance(id, string(body))
-	}
-	body, err := json.Marshal(pending)
-	if err != nil {
-		return "", err
-	}
-	id, err := s.EnqueueSigningRequest(pending.Spec.Issuer, kind, summary,
-		"Your key is on this device, so this waits for it here. What is shown is read from the credential itself.",
-		payload, PresentationConsent)
-	if err != nil {
-		return "", err
-	}
-	if err := s.DataStore.SavePendingIssuance(id, string(body)); err != nil {
-		return "", err
-	}
-	return id, nil
-}
-
 // summaryOf is the one line shown, made from what the credential says.
 func summaryOf(t *authorisation.ToSign) string {
 	if t.Revokes {
-		return fmt.Sprintf("Withdraw the grant to %q, signed earlier and not wanted", t.Name)
+		return "Withdraw " + grantNamed(t)
 	}
 	switch t.Kind {
 	case "machine":
-		return fmt.Sprintf("Let the machine %q (key %s) act for you", t.Name, t.KeyFingerprint)
+		return fmt.Sprintf("Let the machine %s (key %s) act for you", quoted(t.Name), t.KeyFingerprint)
 	case "ai_agent", "app":
-		what := "nothing"
-		if len(t.Capabilities) > 0 {
-			what = strings.Join(t.Capabilities, ", ")
-		}
 		noun := "AI agent"
 		if t.Kind == "app" {
 			noun = "app"
 		}
-		return fmt.Sprintf("Let the %s %q do: %s", noun, t.Name, what)
+		return fmt.Sprintf("Let the %s %s do: %s", noun, quoted(t.Name), allQuoted(t.Capabilities))
 	case "delegation":
 		return fmt.Sprintf("Approve the new identity %s (key %s), delegated from yours. It can do nothing until its grant is signed", t.Holder, t.KeyFingerprint)
 	default:
 		return "Make the registry this identity issues its grants into"
 	}
+}
+
+// grantNamed is a grant in words, all read from the credential: its kind and
+// name, a machine's key or what an AI agent or an app may do, and when it was
+// issued, so that two grants of one name read differently.
+func grantNamed(t *authorisation.ToSign) string {
+	what := fmt.Sprintf("the grant to the machine %s (key %s)", quoted(t.Name), t.KeyFingerprint)
+	if t.Kind != "machine" {
+		noun := map[string]string{"ai_agent": "AI agent", "app": "app"}[t.Kind]
+		what = fmt.Sprintf("the grant to the %s %s, which may do: %s", noun, quoted(t.Name), allQuoted(t.Capabilities))
+	}
+	if at, err := time.Parse(time.RFC3339, t.IssuedAt); err == nil {
+		what += ", issued on " + at.UTC().Format("2 January 2006 at 15:04:05 UTC")
+	}
+	return what
+}
+
+// quoted is a word from a credential as a sentence shows it: in quotation marks,
+// so that nothing in it reads as the sentence's own, and cut where it is long, so
+// that what follows it is still seen.
+func quoted(word string) string {
+	all := []rune(word)
+	n := min(len(all), 80)
+	for utf8.RuneCountInString(strconv.Quote(string(all[:n]))) > 82 {
+		n--
+	}
+	if n < len(all) {
+		return fmt.Sprintf("%q and %d more characters", string(all[:n]), len(all)-n)
+	}
+	return strconv.Quote(word)
+}
+
+// allQuoted is a list of them, cut where it is long.
+func allQuoted(words []string) string {
+	if len(words) == 0 {
+		return "nothing"
+	}
+	var out []string
+	for _, w := range words[:min(len(words), 12)] {
+		out = append(out, quoted(w))
+	}
+	if more := len(words) - len(out); more > 0 {
+		return fmt.Sprintf("%s and %d more, not shown here", strings.Join(out, ", "), more)
+	}
+	return strings.Join(out, ", ")
 }
 
 // waitingRow is one row of what waits for the device that holds the key.
@@ -266,13 +244,13 @@ func (s *CoreServer) waitingRows() []waitingRow {
 }
 
 // withdrawWaitingFor withdraws whatever waits for the device that holds the
-// key on behalf of holder, and the request asking it to sign.
-func (s *CoreServer) withdrawWaitingFor(holder string) {
+// key on behalf of holder, but the rows except, and the request asking it to sign.
+func (s *CoreServer) withdrawWaitingFor(holder string, except ...string) {
 	if holder == "" {
 		return
 	}
 	for _, row := range s.waitingRows() {
-		if row.Pending.Spec.Holder != holder || row.Pending.Closed != "" {
+		if slices.Contains(except, row.ID) || row.Pending.Spec.Holder != holder || row.Pending.Closed != "" {
 			continue
 		}
 		if row.Pending.interaction() == nil {
@@ -285,11 +263,7 @@ func (s *CoreServer) withdrawWaitingFor(holder string) {
 				_ = s.DataStore.SavePendingIssuance(row.ID, string(body))
 			}
 		}
-		if req, err := s.DataStore.GetSigningRequest(row.ID); err == nil && req != nil && req.Status == SigningStatusPending {
-			req.Status = SigningStatusRefused
-			req.ResolvedAt = time.Now().UTC().Format(time.RFC3339)
-			_ = s.DataStore.SaveSigningRequest(*req)
-		}
+		s.closeRequest(row.ID, SigningStatusRefused)
 		log.Printf("[grants] the grant waiting for %s was withdrawn", holder)
 	}
 }
@@ -313,6 +287,8 @@ func lockFulfil(id string) func() {
 func (s *CoreServer) completeWaiting(req store.SigningRequest, signature string) error {
 	unlock := lockFulfil(req.ID)
 	defer unlock()
+	s.takingUp.Store(req.ID, true)
+	defer s.takingUp.Delete(req.ID)
 	body, ok, err := s.DataStore.GetPendingIssuance(req.ID)
 	if err != nil {
 		return err
@@ -441,8 +417,7 @@ func (s *CoreServer) stillWhatItGrants(kind *schemas.AssetGrant, shown *authoris
 }
 
 func (s *CoreServer) completeGrant(requestID string, pending pendingIssuance, signature string) error {
-	kind := grantKindNamed(pending.Spec.Schema)
-	if kind == nil {
+	if grantKindNamed(pending.Spec.Schema) == nil {
 		return fmt.Errorf("the waiting grant is of no kind this agent issues")
 	}
 	// Signed by the device that holds the key, it is in that device's key log
@@ -450,22 +425,7 @@ func (s *CoreServer) completeGrant(requestID string, pending pendingIssuance, si
 	// asked for: in force if it still stands, otherwise withdrawn.
 	err := s.adoptGrant(waitingRow{ID: requestID, Pending: pending}, signature)
 	if errors.Is(err, drivers.ErrStalePreparation) {
-		// Built on a key log that has moved on: built again and asked afresh.
-		// The holder is waiting all the while, for the grant built again,
-		// and reads so even between the stale one ending and the new one
-		// being kept, where nothing waits in the store.
-		s.buildingAgain(pending.Spec.Holder, +1)
-		defer s.buildingAgain(pending.Spec.Holder, -1)
-		preparer, _ := s.KeriDriver.(drivers.PreparedIssuer)
-		_ = s.DataStore.DeletePendingIssuance(requestID)
-		fresh, perr := preparer.PrepareCredentialInRegistry(pending.Spec.Issuer, pending.Spec.Claims, pending.Spec.Schema,
-			pending.Spec.Holder, pending.Spec.Edges, pending.Prepared.Registry)
-		if perr == nil {
-			if _, perr = s.awaitSignature(kind, fresh, pending.Spec); perr == nil {
-				return fmt.Errorf("%w; it has been built again and asked for afresh", err)
-			}
-		}
-		return fmt.Errorf("%w, and it could not be built again: %v", err, perr)
+		return s.askAfresh(requestID, pending, err)
 	}
 	if err != nil {
 		if errors.Is(err, errSignedNotWanted) {
@@ -475,11 +435,11 @@ func (s *CoreServer) completeGrant(requestID string, pending pendingIssuance, si
 		// was still open) is built now that it is closed. Here, and not in
 		// adoptGrant, which also runs inside an adoption pass: building can
 		// issue, issuing adopts, and the pass's lock is not taken twice.
-		s.buildNextBehind()
+		s.askNext()
 		return fmt.Errorf("the grant was not issued: %w", err)
 	}
 	s.witnessOwnLog()
-	s.buildNextBehind()
+	s.askNext()
 	return nil
 }
 
@@ -487,49 +447,27 @@ func (s *CoreServer) completeRegistry(requestID string, pending pendingIssuance,
 	if _, err := authorisation.WhatSigningRegisters(pending.Registry.IxnRaw, pending.Registry.VcpRaw); err != nil {
 		return err
 	}
-	preparer, can := s.KeriDriver.(drivers.PreparedIssuer)
-	if !can {
-		return fmt.Errorf("this engine cannot append a prepared registry")
+	// Taken up, the grant it was made for is kept again, and asked for in its turn.
+	err := s.adoptRegistry(waitingRow{ID: requestID, Pending: pending}, signature)
+	if errors.Is(err, drivers.ErrStalePreparation) {
+		return s.askAfresh(requestID, pending, err)
 	}
-	s.engineKeepsCredentialLogs()
-	ixnB64 := base64.StdEncoding.EncodeToString(pending.Registry.IxnRaw)
-	s.signedElsewhere.Store(ixnB64, signature)
-	defer s.signedElsewhere.Delete(ixnB64)
-	if _, err := preparer.AppendPreparedRegistry(pending.Spec.Issuer, pending.Registry); err != nil {
-		if errors.Is(err, drivers.ErrStalePreparation) {
-			// Built on a key log that has moved on: built again and asked
-			// afresh, as a grant is, unless a registry has been made since.
-			_ = s.DataStore.DeletePendingIssuance(requestID)
-			if reg, rerr := s.DataStore.GetRegistryByIssuer(pending.Spec.Issuer); rerr == nil && reg != nil && reg.VcpRawB64 != "" {
-				return fmt.Errorf("%w; a registry has been made since", err)
-			}
-			fresh, perr := preparer.PrepareRegistryInception(pending.Spec.Issuer)
-			if perr == nil {
-				if _, perr = s.awaitRegistry(fresh, pending.Spec); perr == nil {
-					return fmt.Errorf("%w; it has been built again and asked for afresh", err)
-				}
-			}
-			return fmt.Errorf("%w, and it could not be built again: %v", err, perr)
-		}
+	if err != nil {
 		return fmt.Errorf("the registry could not be appended: %w", err)
 	}
-	_ = s.DataStore.DeletePendingIssuance(requestID)
 	s.witnessOwnLog()
-	// The grant that waited behind it, built now on the registry and asked
-	// for in its turn.
-	kind := grantKindNamed(pending.Spec.Schema)
-	if kind == nil {
-		return nil
-	}
-	claims := map[string]interface{}{}
-	for k, v := range pending.Spec.Claims {
-		claims[k] = v
-	}
-	if _, err := s.issueAssetCredential(kind, pending.Spec.Holder, pending.Spec.Issuer, claims, pending.Spec.Expiry, pending.Spec.by()); err != nil && !errors.Is(err, errKeyElsewhere) {
-		return fmt.Errorf("the registry was made, and the grant waiting behind it could not be built: %w", err)
-	}
-	s.buildNextBehind()
+	s.askNext()
 	return nil
+}
+
+// askAfresh asks again for what was signed on a key log that has moved on: it is
+// kept in place of its row, and built again in its turn.
+func (s *CoreServer) askAfresh(id string, p pendingIssuance, stale error) error {
+	if err := s.keepToAsk(p, id); err != nil && !errors.Is(err, errAlreadyAsked) {
+		return fmt.Errorf("%w, and it could not be kept to be built again: %v", stale, err)
+	}
+	s.askNext()
+	return fmt.Errorf("%w; it is built again and asked for afresh", stale)
 }
 
 // grantArrived stops a machine or AI agent waiting for its grant.
@@ -555,21 +493,6 @@ func (s *CoreServer) grantArrived(kind *schemas.AssetGrant, spec grantSpec, said
 	}
 }
 
-// buildingAgain counts, by holder, the grants being built again for the
-// device that holds the key (completeGrant), so that two overlapping for one
-// holder do not end each other's mark.
-func (s *CoreServer) buildingAgain(holder string, by int) {
-	s.builtAgainMu.Lock()
-	defer s.builtAgainMu.Unlock()
-	if s.builtAgain == nil {
-		s.builtAgain = map[string]int{}
-	}
-	s.builtAgain[holder] += by
-	if s.builtAgain[holder] <= 0 {
-		delete(s.builtAgain, holder)
-	}
-}
-
 // waitingStateOf says what has become of what waits for holder on the device
 // that holds the key: waiting, refused or expired; "" when nothing does.
 //
@@ -579,12 +502,6 @@ func (s *CoreServer) buildingAgain(holder string, by int) {
 // behind the withdrawal of the grant it replaces, and where a second machine
 // paired meanwhile sits too.
 func (s *CoreServer) waitingStateOf(holder string) string {
-	s.builtAgainMu.Lock()
-	rebuilding := s.builtAgain[holder] > 0
-	s.builtAgainMu.Unlock()
-	if rebuilding {
-		return SigningStatusPending
-	}
 	for _, row := range s.waitingRows() {
 		if row.Pending.Spec.Holder != holder || row.Pending.Closed != "" {
 			continue
@@ -637,87 +554,18 @@ func (s *CoreServer) queuedParts(id string) map[string]string {
 	return nil
 }
 
-// anInteractionWaits reports whether an interaction is waiting for the device
-// that holds the key: one whose request is still open.
-func (s *CoreServer) anInteractionWaits() bool {
-	for _, row := range s.waitingRows() {
-		if row.Pending.Kind == waitingBehind {
-			continue
-		}
-		if req, err := s.DataStore.GetSigningRequest(row.ID); err == nil && req != nil && req.Status == SigningStatusPending {
-			if req.ExpiresAt != "" {
-				if exp, err := time.Parse(time.RFC3339, req.ExpiresAt); err == nil && exp.Before(time.Now()) {
-					continue
-				}
-			}
-			return true
-		}
-	}
-	return false
-}
-
-// buildNextBehind builds the grant kept longest behind the interaction that
-// was waiting, now that none is, and asks for it.
-func (s *CoreServer) buildNextBehind() {
-	if s.anInteractionWaits() {
-		return
-	}
-	// A grant to be withdrawn goes first: until it is, the key log holds a
-	// grant this Identity Agent does not stand behind.
-	for _, row := range s.waitingRows() {
-		if row.Pending.Kind != waitingBehind || row.Pending.Revokes == "" {
-			continue
-		}
-		_ = s.DataStore.DeletePendingIssuance(row.ID)
-		if err := s.queueRevocation(row.Pending.Revokes); err != nil {
-			log.Printf("[grants] the withdrawal of %s could not be asked for: %v", row.Pending.Revokes, err)
-			continue
-		}
-		return
-	}
-	// An approval of a delegated identity goes before the grants kept behind
-	// it: they are for an identity that cannot act until it has landed.
-	for _, row := range s.waitingRows() {
-		if row.Pending.Kind != waitingBehind || row.Pending.AssetID == "" {
-			continue
-		}
-		_ = s.DataStore.DeletePendingIssuance(row.ID)
-		if err := s.askApprovalAgain(row.Pending.AssetID); err != nil {
-			log.Printf("[grants] the approval kept for %s could not be asked for: %v", row.Pending.AssetID, err)
-			continue
-		}
-		return
-	}
-	for _, row := range s.waitingRows() { // in the order they were kept
-		if row.Pending.Kind != waitingBehind || row.Pending.Revokes != "" || row.Pending.AssetID != "" {
-			continue
-		}
-		_ = s.DataStore.DeletePendingIssuance(row.ID)
-		kind := grantKindNamed(row.Pending.Spec.Schema)
-		if kind == nil {
-			continue
-		}
-		claims := map[string]interface{}{}
-		for k, v := range row.Pending.Spec.Claims {
-			claims[k] = v
-		}
-		if _, err := s.issueAssetCredential(kind, row.Pending.Spec.Holder, row.Pending.Spec.Issuer, claims,
-			row.Pending.Spec.Expiry, row.Pending.Spec.by()); err != nil && !errors.Is(err, errKeyElsewhere) {
-			log.Printf("[grants] the grant kept for %s could not be built: %v", row.Pending.Spec.Holder, err)
-			continue
-		}
-		return
-	}
-}
-
 // sameSubject reports whether two things kept for the device are about the
-// same thing: the withdrawal of one credential, or a grant to one holder.
+// same thing: the withdrawal of one credential, the approval of one asset, or a
+// grant to one holder.
 func sameSubject(a, b pendingIssuance) bool {
 	if a.Kind == withdrawalRefusedKind || b.Kind == withdrawalRefusedKind {
 		return false
 	}
 	if a.Revokes != "" || b.Revokes != "" {
 		return a.Revokes == b.Revokes
+	}
+	if a.AssetID != "" || b.AssetID != "" {
+		return a.AssetID == b.AssetID
 	}
 	return a.Spec.Holder != "" && a.Spec.Holder == b.Spec.Holder
 }

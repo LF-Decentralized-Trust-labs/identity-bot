@@ -58,6 +58,8 @@ type ToSign struct {
 	// Revokes is set where signing withdraws the grant shown, rather than
 	// issuing it.
 	Revokes bool `json:"revokes,omitempty"`
+	// IssuedAt is when the grant says it was issued. It is not sent to a device.
+	IssuedAt string `json:"-"`
 }
 
 // KeyFingerprint is a machine key's short code, the same wherever it is shown:
@@ -173,6 +175,16 @@ func WhatSigningRevokes(ixnRaw, revRaw, acdcRaw []byte) (*ToSign, error) {
 	return out, nil
 }
 
+// WhatIsGranted is what a grant says, read from the credential, with nothing
+// said of where it is anchored.
+func WhatIsGranted(acdcRaw []byte) (*ToSign, error) {
+	cred, err := keri.VerifyCredential(acdcRaw)
+	if err != nil {
+		return nil, fmt.Errorf("the credential does not verify against its own identifier: %w", err)
+	}
+	return grantShown(cred, &keri.Event{})
+}
+
 // grantShown is what a grant says, read from the credential.
 func grantShown(cred *keri.Credential, ixn *keri.Event) (*ToSign, error) {
 	out := &ToSign{Issuer: cred.Issuer, SN: int(ixn.SN), Prior: ixn.PriorSAID, Credential: cred.SAID, Registry: cred.Registry}
@@ -182,7 +194,7 @@ func grantShown(cred *keri.Credential, ixn *keri.Event) (*ToSign, error) {
 	}
 	str := func(k string) string { return strings.TrimSpace(stringOf(a[k])) }
 	out.Schema = cred.SchemaSAID
-	out.Holder, out.Name, out.ValidUntil = str("i"), str("name"), str("valid_until")
+	out.Holder, out.Name, out.ValidUntil, out.IssuedAt = str("i"), str("name"), str("valid_until"), str("dt")
 	switch cred.SchemaSAID {
 	case schemas.ControllerGrant.Schema.SAID, schemas.ControllerGrantV11.Schema.SAID:
 		out.Kind = "machine"

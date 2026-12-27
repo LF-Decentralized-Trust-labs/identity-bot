@@ -67,8 +67,8 @@ type machineRemoval struct {
 	Credential string `json:"credential,omitempty"`
 	State      string `json:"state"`
 	// Withdrawal is where the asking stands while the removal waits for the
-	// device that holds the key: waiting, queued, refused or expired, as
-	// grants_withdrawing says it.
+	// device that holds the key: waiting, queued, refused, expired or
+	// not_asked, as grants_withdrawing says it.
 	Withdrawal string `json:"withdrawal,omitempty"`
 	// Held is who holds the removal, only where it is in the key log and the
 	// log says who its witnesses are.
@@ -130,7 +130,7 @@ func (s *CoreServer) removals() ([]machineRemoval, error) {
 		switch {
 		case ok:
 			r.State, r.at = removalInTheLog, at
-		case c.Status == credentialStatusWithdrawing || (s.withdrawnByTheDevice(&c) && !s.alreadyRevoked(c.RegistrySAID, c.SAID)):
+		case c.Status == credentialStatusWithdrawing || (s.withdrawnByTheDevice(&c) && inTheLog.issued[c.SAID]):
 			r.State, r.Withdrawal = removalWaitsForTheDevice, s.withdrawalState(c.SAID)
 		case isInARegistry(c) && inTheLog.issued[c.SAID]:
 			r.State = removalNotInTheLog
@@ -418,18 +418,19 @@ func (s *CoreServer) recordRemovalsNotInTheLog() {
 }
 
 // askTheDeviceForRemovals asks the device that holds the identity's key for
-// each revocation that was to be written here before the key moved there. One
-// whose revocation is kept already cannot be asked for (PrepareRevocation), and
-// one the device refused is left to the owner (handleAskAgainToWithdraw).
+// each revocation that was to be written here before the key moved there. Where
+// it is made and kept already, it is that one (theKeptRevocation). One the device
+// refused is left to the owner (handleAskAgainToWithdraw).
 func (s *CoreServer) askTheDeviceForRemovals(left []store.CredentialRecord) {
 	for _, c := range left {
-		if s.alreadyRevoked(c.RegistrySAID, c.SAID) || s.withdrawalState(c.SAID) == "refused" {
+		if s.withdrawalState(c.SAID) == "refused" {
 			continue
 		}
-		if _, _, err := s.withdrawCredential(&c); err != nil {
+		if err := s.DataStore.UpdateCredentialStatus(c.SAID, credentialStatusWithdrawing); err != nil {
 			log.Printf("[controller] the removal of %s could not be asked of the device that holds the key: %v", c.HolderAID, err)
 		}
 	}
+	s.askAgainForWithdrawals()
 }
 
 // recordTheRemoval writes a withdrawn grant's revocation into the key log. One

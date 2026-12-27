@@ -99,7 +99,7 @@ func (s *CoreServer) handleGrantController(w http.ResponseWriter, r *http.Reques
 	}
 	// The machine's waiting code, if it left one here, has done its job.
 	s.retireControllerRequestsFor(granted.ControllerAID)
-	writeJSON(w, map[string]any{"ok": true, "grant": onTheWire(granted, now)})
+	writeJSON(w, map[string]any{"ok": true, "grant": s.onTheWire(granted, now)})
 }
 
 // onTheWire is how a grant is described to a caller, and there is exactly one
@@ -113,7 +113,7 @@ func (s *CoreServer) handleGrantController(w http.ResponseWriter, r *http.Reques
 // marshalled the struct and the list route built its own map, so the two
 // disagreed about whether the field existed at all — on the very response the
 // granting device acts on.
-func onTheWire(g ControllerGrant, now time.Time) map[string]any {
+func (s *CoreServer) onTheWire(g ControllerGrant, now time.Time) map[string]any {
 	live, why := g.Live(now)
 	out := map[string]any{
 		"controller_aid": g.ControllerAID,
@@ -136,6 +136,7 @@ func onTheWire(g ControllerGrant, now time.Time) map[string]any {
 	}
 	if g.CredentialPending {
 		out["credential"] = "pending on the device that holds the identity's key"
+		out["awaiting"] = s.awaitingFor(g.ControllerAID, s.keyIsElsewhere())
 	}
 	if !live {
 		out["why_not"] = why
@@ -164,7 +165,7 @@ func (s *CoreServer) handleListControllers(w http.ResponseWriter, r *http.Reques
 
 	out := make([]map[string]any, 0, len(all))
 	for _, g := range all {
-		out = append(out, onTheWire(g, now))
+		out = append(out, s.onTheWire(g, now))
 	}
 	answer := map[string]any{"controllers": out}
 	// Each removed machine, with how many of the identity's witnesses hold its

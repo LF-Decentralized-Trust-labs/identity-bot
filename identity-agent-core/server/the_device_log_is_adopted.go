@@ -14,14 +14,15 @@ package server
 //
 // A grant taken up that is no longer wanted here (its machine removed, its
 // request withdrawn) is kept, so the registry's log is whole, is never in
-// force, and is withdrawn at once by a revocation the device is asked to sign
-// on the same queue, ahead of anything else.
+// force, and is withdrawn by a revocation the device is asked to sign on the
+// same queue, in its turn (what_the_device_is_asked_next.go).
 //
 // Signing is never split into a "prepare" and a "commit" on the device, which
 // would reopen the window in which it signs two events at one place.
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
@@ -37,10 +38,12 @@ import (
 	"sync"
 	"time"
 
+	"identity-agent-core/activitylog"
 	"identity-agent-core/atomicfile"
 	"identity-agent-core/authorisation"
 	"identity-agent-core/drivers"
 	"identity-agent-core/login"
+	"identity-agent-core/permission"
 	"identity-agent-core/schemas"
 	"identity-agent-core/store"
 
@@ -60,7 +63,7 @@ func (s *CoreServer) adoptWhatTheDeviceSigned(offered *heldEvent) (int, error) {
 	n, err := s.adoptInOrder(offered)
 	if n > 0 {
 		s.witnessOwnLog()
-		s.buildNextBehind()
+		s.askNext()
 	}
 	return n, err
 }
@@ -101,9 +104,6 @@ func (s *CoreServer) adoptInOrder(offered *heldEvent) (int, error) {
 		}
 		log.Printf("[grants] took up event %d of %s, signed on the device that holds the key", tipSN+1, identity.AID)
 		n++
-	}
-	if n > 0 {
-		s.settleAfterAdoption()
 	}
 	return n, nil
 }
@@ -194,9 +194,12 @@ func (s *CoreServer) stillAsked(row waitingRow) bool {
 
 // closeExpired marks a request still open in the store, and past its time,
 // expired: what it asked for has been taken up without it.
-func (s *CoreServer) closeExpired(id string) {
+func (s *CoreServer) closeExpired(id string) { s.closeRequest(id, SigningStatusExpired) }
+
+// closeRequest closes a request that is still open in the store.
+func (s *CoreServer) closeRequest(id, status string) {
 	if req, err := s.DataStore.GetSigningRequest(id); err == nil && req != nil && req.Status == SigningStatusPending {
-		req.Status = SigningStatusExpired
+		req.Status = status
 		req.ResolvedAt = time.Now().UTC().Format(time.RFC3339)
 		_ = s.DataStore.SaveSigningRequest(*req)
 	}
@@ -213,6 +216,8 @@ func (s *CoreServer) markSigned(id string) {
 func (s *CoreServer) adoptOne(aid string, raw []byte, held heldEvent) error {
 	var err error
 	if row, ok := s.rowAsking(raw); ok {
+		s.takingUp.Store(row.ID, true)
+		defer s.takingUp.Delete(row.ID)
 		switch {
 		case row.Pending.Prepared != nil:
 			err = s.adoptGrant(row, held.Signature)
@@ -368,12 +373,16 @@ func (s *CoreServer) keepAndWithdraw(schema, holder, issuer, registry string, re
 	if kept != nil {
 		kept()
 	}
-	return s.queueRevocation(result.AcdcSaid)
+	return s.askToWithdraw(result.AcdcSaid, schemas.IsControllerGrantSchema(schema))
 }
 
 // credentialStatusWithdrawing is a grant in the key log that is not wanted
 // here and waits for the device to sign its revocation: never in force.
 const credentialStatusWithdrawing = "withdrawing"
+
+// credentialStatusSuperseded is a grant another one replaced, whose withdrawal
+// could not be made or asked for then: never in force here.
+const credentialStatusSuperseded = "superseded"
 
 // adoptRegistry takes up a registry inception the device signed, and builds
 // the grant that waited behind it if that is still asked for.
@@ -390,16 +399,15 @@ func (s *CoreServer) adoptRegistry(row waitingRow, signature string) error {
 		return err
 	}
 	asked := s.stillAsked(row)
-	_ = s.DataStore.DeletePendingIssuance(row.ID)
-	if !asked {
-		s.closeExpired(row.ID)
-	}
 	if asked {
 		s.markSigned(row.ID)
-		if grantKindNamed(p.Spec.Schema) != nil {
-			return s.keepBehind(pendingIssuance{Kind: waitingBehind, Spec: p.Spec})
+		if err := s.keepToAsk(p, row.ID); err != nil && !errors.Is(err, errAlreadyAsked) {
+			return err
 		}
+		return nil
 	}
+	_ = s.DataStore.DeletePendingIssuance(row.ID)
+	s.closeExpired(row.ID)
 	return nil
 }
 
@@ -416,6 +424,7 @@ func (s *CoreServer) adoptRevocation(id string, p *drivers.PreparedRevocation, s
 		return err
 	}
 	_ = s.recordWithdrawn(p.AcdcSAID, "revoked")
+	_ = s.DataStore.DeletePendingIssuance(withdrawalRefusedKind + "-" + p.AcdcSAID)
 	if id != "" {
 		_ = s.DataStore.DeletePendingIssuance(id)
 		s.markSigned(id)
@@ -618,26 +627,25 @@ func (s *CoreServer) settleAfterAdoption() {
 	}
 	for _, row := range s.waitingRows() {
 		place := placeOf(row.Pending)
-		if place < 0 || place > tip {
+		if _, now := s.takingUp.Load(row.ID); now || place < 0 || place > tip {
 			continue
 		}
 		asked := s.stillAsked(row)
-		_ = s.DataStore.DeletePendingIssuance(row.ID)
 		if !asked && row.Pending.Revocation == nil {
+			_ = s.DataStore.DeletePendingIssuance(row.ID)
 			s.closeExpired(row.ID)
 			continue
 		}
-		// A withdrawal that expired is asked for again; one refused was
-		// recorded so when it was refused, and is not here.
-		if req, err := s.DataStore.GetSigningRequest(row.ID); err == nil && req != nil {
-			req.Status = SigningStatusRefused
-			req.ResolvedAt = time.Now().UTC().Format(time.RFC3339)
-			_ = s.DataStore.SaveSigningRequest(*req)
+		// A withdrawal that expired is asked for again, after what waits already;
+		// one refused was recorded so when it was refused, and is not here.
+		if !asked {
+			row.Pending.Place = ""
 		}
-		behind := pendingIssuance{Kind: waitingBehind, Spec: row.Pending.Spec, Revokes: row.Pending.Revokes}
-		if err := s.keepBehind(behind); err != nil {
+		if err := s.keepToAsk(row.Pending, row.ID); err != nil && !errors.Is(err, errAlreadyAsked) {
 			log.Printf("[grants] %s could not be kept to build again: %v", row.ID, err)
+			continue
 		}
+		s.closeRequest(row.ID, SigningStatusRefused)
 	}
 }
 
@@ -647,76 +655,132 @@ func placeOf(p pendingIssuance) int {
 		return p.Prepared.SN
 	case p.Registry != nil:
 		return p.Registry.SN
+	case p.Delegation != nil:
+		return p.Delegation.SN
 	case p.Revocation != nil:
 		return p.Revocation.SN
 	}
 	return -1
 }
 
-// keepBehind keeps something to build once nothing waits for the device.
-func (s *CoreServer) keepBehind(p pendingIssuance) error {
-	body, err := json.Marshal(p)
-	if err != nil {
+// askToWithdraw asks the device that holds the key to withdraw a grant, in its
+// turn, where owner says whether it is the owner who asks (groupOf).
+func (s *CoreServer) askToWithdraw(said string, owner bool) error {
+	_, _, err := s.withdrawalToSign(said)
+	if neverToAsk(err) {
+		s.recordTheAsking(said, err)
 		return err
 	}
-	return s.DataStore.SavePendingIssuance(fmt.Sprintf("%s-%020d", waitingBehind, time.Now().UnixNano()), string(body))
+	kerr := s.keepToAsk(pendingIssuance{Spec: grantSpec{Issuer: s.OwnerRootAID()}, Revokes: said, Now: owner}, "")
+	if owner && (kerr == nil || errors.Is(kerr, errAlreadyAsked)) { // their no is done with
+		_ = s.DataStore.DeletePendingIssuance(withdrawalRefusedKind + "-" + said)
+	}
+	s.askNext()
+	return cmp.Or(kerr, err)
 }
 
-// queueRevocation asks the device that holds the key to withdraw a grant, or
-// keeps it to ask once nothing else waits.
-func (s *CoreServer) queueRevocation(said string) error {
+// theKeptRevocation is the revocation of a grant made and kept here, whose
+// anchor is not in the key log, with the interaction that anchors it there now.
+// A credential is revoked once, by one event, so the device is asked to anchor
+// this one and no second is made.
+func (s *CoreServer) theKeptRevocation(rec *store.CredentialRecord, iss string) (*drivers.PreparedRevocation, error) {
+	kept, err := s.DataStore.GetCredentialTEL(rec.RegistrySAID, rec.SAID)
+	if err != nil || len(kept) == 0 {
+		return nil, fmt.Errorf("the revocation kept here could not be read: %v", err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(kept[len(kept)-1].RawB64)
+	if err != nil {
+		return nil, err
+	}
+	rev, err := keri.VerifyTELEvent(raw)
+	if err != nil {
+		return nil, err
+	}
+	if rev.Prior != iss {
+		return nil, errKeptDoesNotFit
+	}
+	seal, err := drivers.EventSeal(rec.SAID, "1", rev.SAID)
+	if err != nil {
+		return nil, err
+	}
+	sn, prior, err := s.ownTip(rec.IssuerAID)
+	if err != nil {
+		return nil, err
+	}
+	ixn, err := keri.BuildInteraction(keri.InteractionInput{Prefix: rec.IssuerAID, PriorSAID: prior, SN: sn + 1, Data: []json.RawMessage{seal}})
+	if err != nil {
+		return nil, err
+	}
+	return &drivers.PreparedRevocation{Issuer: rec.IssuerAID, Registry: rec.RegistrySAID, AcdcSAID: rec.SAID, IssSAID: iss,
+		RevRaw: raw, RevSAID: rev.SAID, IxnRaw: ixn, IxnSAID: saidOf(ixn), SN: sn + 1, Prior: prior}, nil
+}
+
+// errKeptDoesNotFit is a revocation kept here that revokes another issuance than
+// the one in the key log. It is not asked for, now or later.
+var errKeptDoesNotFit = errors.New("the withdrawal kept here does not fit the grant in the key log, so the device can't be asked for it")
+
+// errNeverIssued is a grant whose issuance the key log here does not hold. The
+// device would sign no revocation of it either (whatIsToBeSigned).
+var errNeverIssued = errors.New("the key log here does not show that this grant was ever issued, so there is nothing in it for the device to withdraw")
+
+// issuanceAnchoredFor is the event that issued the credential said, as events
+// anchor it, or empty where they do not.
+func issuanceAnchoredFor(events []store.EventRecord, said string) string {
+	iss := ""
+	anchorsSealMatching(events, func(seal map[string]interface{}) bool {
+		if seal["i"] == said && seal["s"] == "0" {
+			iss, _ = seal["d"].(string)
+		}
+		return iss != ""
+	})
+	return iss
+}
+
+// withdrawalAsked is the Activity row that says whether the device that holds
+// the key was asked to withdraw a grant.
+const withdrawalAsked = "grant.withdrawal.asked"
+
+// recordTheAsking writes into the Activity list that the withdrawal of a grant
+// was asked of the device that holds the key, or could not be: each once for a
+// grant, however often it is tried or asked again. The row's correlation id is
+// the grant. What went wrong is in the log; the row says only what the owner
+// can act on.
+func (s *CoreServer) recordTheAsking(said string, asked error) {
+	if s.ActivityLog == nil || errors.Is(asked, errAlreadyAsked) {
+		return
+	}
 	rec, err := s.DataStore.GetCredential(said)
 	if err != nil || rec == nil {
-		return fmt.Errorf("no credential %s to withdraw", said)
+		return // no record of it here: nothing tries it again, and there is no name to say
 	}
-	says := s.whatTheLogSaysOf(*rec)[said]
-	// Already withdrawn in the key log, as the device signed it, though its
-	// revocation event may not have reached here: revoked, and not asked again.
-	if says.revoked && (rec.Status == credentialStatusWithdrawing || rec.Status == "revoked") {
-		s.withdrawnInTheKeyLog(said)
-		return fmt.Errorf("%w: the key log already withdraws it, so it is not waiting to be withdrawn", errAlreadyAsked)
+	grant := "the grant of " + rec.HolderAID
+	if shown := whatItGrants(rec); shown.Kind != "" {
+		grant = grantNamed(&shown)
 	}
-	// One recorded as revoked, whose revocation the key log does not hold,
-	// stays recorded so and is asked for like any other.
-	if !s.stillToWithdraw(rec, says) {
-		return fmt.Errorf("%w: the grant is %q, not waiting to be withdrawn", errAlreadyAsked, rec.Status)
+	status, why := "ok", "The device that holds the identity's key was asked to withdraw "+grant+". The published record still showed it as authorised then."
+	if errors.Is(asked, errNeverIssued) || errors.Is(asked, errKeptDoesNotFit) {
+		status, why = "error", "The device that holds the identity's key can't be asked to withdraw "+grant+": "+asked.Error()+"."
+	} else if asked != nil {
+		status, why = "error", "The device that holds the identity's key could not be asked then to withdraw "+grant+
+			", and is asked later. The published record still showed it as authorised then."
+	} else if s.withdrawalState(said) != "waiting" {
+		return // kept behind what waits: it is recorded when it is asked for
 	}
-	if s.alreadyRevoked(rec.RegistrySAID, said) {
-		return fmt.Errorf("the revocation of %s is made and kept here, and is not anchored in the key log; the device cannot be asked to make it again", said)
+	if seen, err := s.ActivityLog.QueryInvocationEvents(activitylog.InvocationEventFilter{
+		CapabilityID: withdrawalAsked, CorrelationID: said, ResultStatus: status, Limit: 1}); err != nil || len(seen) > 0 {
+		return
 	}
-	if state := s.withdrawalState(said); state == "waiting" || state == "queued" {
-		return fmt.Errorf("%w: its withdrawal is already %s", errAlreadyAsked, state)
+	s.ActivityLog.RecordGovernanceEvent(permission.CallerContext{CorrelationID: said, Transport: "core", Reason: why}, withdrawalAsked, status)
+}
+
+// whatItGrants is what a credential on record says it grants, of no kind where
+// it is no grant.
+func whatItGrants(rec *store.CredentialRecord) authorisation.ToSign {
+	raw, _ := base64.StdEncoding.DecodeString(rec.AcdcJson)
+	if shown, err := authorisation.WhatIsGranted(raw); err == nil {
+		return *shown
 	}
-	// Asked for afresh: whatever was asked before, refused or expired, is
-	// done with.
-	for _, row := range s.waitingRows() {
-		if row.Pending.Revokes == said && (row.Pending.Kind == withdrawalRefusedKind || !s.stillAsked(row)) {
-			_ = s.DataStore.DeletePendingIssuance(row.ID)
-			s.closeExpired(row.ID)
-		}
-	}
-	if s.anInteractionWaits() {
-		return s.keepBehind(pendingIssuance{Kind: waitingBehind, Spec: grantSpec{Issuer: rec.IssuerAID}, Revokes: said})
-	}
-	revoker, ok := s.KeriDriver.(drivers.PreparedRevoker)
-	if !ok {
-		return fmt.Errorf("this engine cannot prepare a revocation")
-	}
-	p, err := revoker.PrepareRevocation(rec.IssuerAID, said, rec.RegistrySAID)
-	if err != nil {
-		return err
-	}
-	acdc, err := base64.StdEncoding.DecodeString(rec.AcdcJson)
-	if err != nil {
-		return err
-	}
-	shown, err := authorisation.WhatSigningRevokes(p.IxnRaw, p.RevRaw, acdc)
-	if err != nil {
-		return err
-	}
-	_, err = s.queueForTheKey(signingKindRevocation, pendingIssuance{Kind: signingKindRevocation, Spec: grantSpec{Issuer: rec.IssuerAID},
-		Revocation: p, Revokes: said, RevokedAcdc: acdc}, p.IxnRaw, summaryOf(shown))
-	return err
+	return authorisation.ToSign{}
 }
 
 // completeRevocation acts on the signature the device made over a grant's
@@ -724,17 +788,13 @@ func (s *CoreServer) queueRevocation(said string) error {
 func (s *CoreServer) completeRevocation(requestID string, pending pendingIssuance, signature string) error {
 	err := s.adoptRevocation(requestID, pending.Revocation, signature)
 	if errors.Is(err, drivers.ErrStalePreparation) {
-		_ = s.DataStore.DeletePendingIssuance(requestID)
-		if qerr := s.queueRevocation(pending.Revokes); qerr != nil {
-			return fmt.Errorf("%w, and it could not be built again: %v", err, qerr)
-		}
-		return fmt.Errorf("%w; it has been built again and asked for afresh", err)
+		return s.askAfresh(requestID, pending, err)
 	}
 	if err != nil {
 		return err
 	}
 	s.witnessOwnLog()
-	s.buildNextBehind()
+	s.askNext()
 	return nil
 }
 
@@ -819,6 +879,10 @@ func (s *CoreServer) keyLogReport() map[string]any {
 			if state == "refused" {
 				entry["detail"] = "Removed here, but still authorised in the published record: the device refused its withdrawal. " +
 					"Ask again with POST /api/grants/withdrawing/" + c.SAID + "/ask."
+			}
+			if state == "not_asked" {
+				entry["detail"] = "Removed here, but still authorised in the published record: the device that holds the key could not be asked " +
+					"to withdraw it yet. It is asked in its turn; the Activity list says if it can't be asked."
 			}
 			list = append(list, entry)
 		}
@@ -921,20 +985,22 @@ func (s *CoreServer) keepRow(id string, p pendingIssuance) error {
 
 // withdrawalState says where the withdrawal of a grant that is not wanted
 // stands: waiting for the device, queued behind what waits, refused by it,
-// or expired (or never asked), which is asked for again.
+// expired, or not asked for yet. The last two are kept to ask for on the next tick.
 func (s *CoreServer) withdrawalState(said string) string {
-	state := "expired"
+	state := "not_asked"
 	for _, row := range s.waitingRows() {
 		if row.Pending.Revokes != said {
 			continue
 		}
 		switch {
-		case row.Pending.Kind == withdrawalRefusedKind:
-			return "refused"
 		case row.Pending.Kind == waitingBehind:
 			state = "queued"
+		case row.Pending.Kind == withdrawalRefusedKind && state != "queued":
+			state = "refused"
 		case s.stillAsked(row):
 			return "waiting"
+		case state == "not_asked":
+			state = "expired"
 		}
 	}
 	return state
@@ -1009,19 +1075,46 @@ func (s *CoreServer) withdrawals() (left, unrecorded []store.CredentialRecord) {
 	return left, unrecorded
 }
 
-// askAgainForWithdrawals asks the device again for every withdrawal that
-// expired, or was never asked for; a refused one is left to the owner.
+// askAgainForWithdrawals asks the device for the next of what is kept, with every
+// withdrawal that expired or was never asked for. A refused one is left to the
+// owner.
 func (s *CoreServer) askAgainForWithdrawals() {
-	left, unrecorded := s.withdrawals()
+	s.withdrawTheSuperseded()
+	_, unrecorded := s.withdrawals()
 	for _, c := range unrecorded {
 		s.withdrawnInTheKeyLog(c.SAID)
 	}
-	for _, c := range left {
-		if s.withdrawalState(c.SAID) != "expired" || s.alreadyRevoked(c.RegistrySAID, c.SAID) {
+	s.askNext()
+}
+
+// keepMissedWithdrawals keeps every withdrawal that expired, or was never asked
+// for, to be asked for again, that of the oldest grant first.
+func (s *CoreServer) keepMissedWithdrawals() {
+	for _, c := range slices.Backward(s.withdrawingGrants()) {
+		if state := s.withdrawalState(c.SAID); state != "expired" && state != "not_asked" {
 			continue
 		}
-		if err := s.queueRevocation(c.SAID); err != nil {
-			log.Printf("[grants] the withdrawal of %s could not be asked for again: %v", c.SAID, err)
+		if err := s.keepToAsk(pendingIssuance{Spec: grantSpec{Issuer: c.IssuerAID}, Revokes: c.SAID}, ""); err != nil {
+			log.Printf("[grants] the withdrawal of %s could not be kept to ask for: %v", c.SAID, err)
+		}
+	}
+}
+
+// withdrawTheSuperseded marks withdrawing each grant marked superseded because
+// its withdrawal could not be asked for (withdrawSuperseded), and that the key
+// log issued, so that it is asked for like any other, or recorded as revoked
+// where the key log withdraws it already.
+func (s *CoreServer) withdrawTheSuperseded() {
+	all, err := s.DataStore.GetCredentials()
+	if err != nil {
+		return
+	}
+	for _, c := range all {
+		if c.Status != credentialStatusSuperseded || !s.withdrawnByTheDevice(&c) {
+			continue
+		}
+		if events, err := s.DataStore.GetEvents(c.IssuerAID); err == nil && anchorsIssuanceOf(events, c.SAID) {
+			_ = s.DataStore.UpdateCredentialStatus(c.SAID, credentialStatusWithdrawing)
 		}
 	}
 }
@@ -1039,7 +1132,7 @@ func (s *CoreServer) handleAskAgainToWithdraw(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusNotFound, "nothing to withdraw", "no grant here has that identifier")
 		return
 	}
-	if err := s.queueRevocation(said); err != nil {
+	if err := s.askToWithdraw(said, theGateAdmittedTheOwner(r)); err != nil {
 		writeError(w, http.StatusConflict, "not asked again", err.Error())
 		return
 	}

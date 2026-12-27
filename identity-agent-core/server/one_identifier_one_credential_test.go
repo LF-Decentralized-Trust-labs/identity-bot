@@ -407,7 +407,7 @@ func TestARemovalIsDoneOnceTheKeyLogHoldsIt(t *testing.T) {
 			}
 			// The device withdraws it of its own accord, and only the seal comes.
 			rec := held(t, s, said)
-			p, err := engine.(drivers.PreparedRevoker).PrepareRevocation(rec.IssuerAID, said, rec.RegistrySAID)
+			p, err := engine.(drivers.PreparedRevoker).PrepareRevocation(rec.IssuerAID, said, rec.RegistrySAID, rec.IssSAID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -559,7 +559,7 @@ func TestARemovalRecordedAsRevokedIsAskedOfTheDevice(t *testing.T) {
 	if listed, _ := s.keyLogReport()["grants_withdrawing"].([]map[string]string); len(listed) != 1 || listed[0]["withdrawal"] != "refused" {
 		t.Fatalf("the owner is told of %v", listed)
 	}
-	if err := s.queueRevocation(kept.CredentialSAID); err != nil {
+	if err := s.askToWithdraw(kept.CredentialSAID, false); err != nil {
 		t.Fatalf("the owner asking again: %v", err)
 	}
 	c.signAll(t)
