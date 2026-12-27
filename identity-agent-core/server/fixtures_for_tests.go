@@ -818,6 +818,12 @@ func foundOrganisation(t coretypes.TB, s *CoreServer, witnesses []string, toad i
 	}
 	next, _ := keri.GenerateSigner(true)
 	nextPub, _ := next.PublicKey()
+	// Where the key can be derived here, so can the next: this identity can rotate.
+	if seed, err := storedRootSeed(s.DataDir); err == nil {
+		if ns, err := ownKeyPathOf(owner).SigningSeed(seed, 1); err == nil {
+			nextPub = iacrypto.VerkeyQB64(ed25519.NewKeyFromSeed(ns).Public().(ed25519.PublicKey))
+		}
+	}
 	founding := keriengine.New()
 	root, err := founding.Incept(drivers.InceptionRequest{
 		PublicKey: owner.PublicKey, NextPublicKey: nextPub, Name: "owner", Witnesses: witnesses, Toad: toad,

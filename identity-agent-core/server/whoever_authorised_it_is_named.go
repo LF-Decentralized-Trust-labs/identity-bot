@@ -686,19 +686,11 @@ func (s *CoreServer) withdrawOrSay(said string) {
 	if err := s.withdrawControllerGrant(said); err != nil {
 		log.Printf("[controller] grant credential %s: its revocation was not recorded in the registry: %v", said, err)
 		// Not in force here either way; where the key is on another device it
-		// stays withdrawing, which says so, rather than reading as revoked.
+		// stays withdrawing, which says so, rather than reading as revoked, and
+		// is asked for on the next tick (askAgainForWithdrawals).
 		rec, _ := s.DataStore.GetCredential(said)
 		if rec == nil || rec.Status != credentialStatusWithdrawing {
 			_ = s.DataStore.UpdateCredentialStatus(said, "revoked")
-			return
-		}
-		// Withdrawing, and its withdrawal was not asked of the device: kept
-		// behind, so it is asked for as soon as nothing else waits and shows
-		// as queued rather than as nothing at all.
-		if s.withdrawalState(said) == "expired" {
-			if kerr := s.keepBehind(pendingIssuance{Kind: waitingBehind, Spec: grantSpec{Issuer: rec.IssuerAID}, Revokes: said}); kerr != nil {
-				log.Printf("[controller] grant credential %s: its withdrawal could not be kept to ask for later: %v", said, kerr)
-			}
 		}
 	}
 }
@@ -754,7 +746,7 @@ func (s *CoreServer) handleGrantsAwaitingApproval(w http.ResponseWriter, r *http
 			if live, _ := g.Live(now); !live {
 				continue
 			}
-			m := onTheWire(g, now)
+			m := s.onTheWire(g, now)
 			// A mark that the grant waits for another device is believed only
 			// where the key really is elsewhere.
 			what := s.awaitingFor(g.ControllerAID, g.CredentialPending && !keyHere)
@@ -798,12 +790,25 @@ func (s *CoreServer) awaitingFor(holder string, pending bool) string {
 		return awaitingWhat(false)
 	}
 	switch s.waitingStateOf(holder) {
+	case SigningStatusPending:
+		return awaitingWhat(true) + s.theRemovalAskedFirst()
 	case SigningStatusRefused:
 		return "the device that holds the identity's key refused it: ask again"
 	case SigningStatusExpired:
 		return "the device that holds the identity's key did not sign it in time and it expired: ask again"
 	}
 	return awaitingWhat(true)
+}
+
+// theRemovalAskedFirst says which removal is before the device that holds the key,
+// if one is: nothing else is asked for until the owner answers it.
+func (s *CoreServer) theRemovalAskedFirst() string {
+	for _, row := range s.waitingRows() {
+		if shown, err := authorisation.WhatIsGranted(row.Pending.RevokedAcdc); err == nil && s.stillAsked(row) {
+			return fmt.Sprintf(". Say yes or no to the removal of %s first.", quoted(shown.Name))
+		}
+	}
+	return ""
 }
 
 // awaitingPhrase is the same, as it is said of an AI agent.

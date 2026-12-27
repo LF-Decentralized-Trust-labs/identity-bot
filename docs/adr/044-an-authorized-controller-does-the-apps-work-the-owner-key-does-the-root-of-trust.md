@@ -127,8 +127,28 @@ logs never diverge; signing is never split into a prepare and a commit, which wo
 reopen the duplicity it prevents. *(Scope, per ADR-061: this holds for the device that signs through its own core. Where a signer outside the core signs an event the core prepared, ADR-061 splits signing into a prepare and a commit and keeps duplicity out by having the signer reserve each place before it signs.)* A grant taken up that is no longer wanted (its machine
 removed, its request withdrawn or changed) is kept so the registry's log is whole, is
 never in force, and is withdrawn at once by a revocation the device signs on the same
-queue, ahead of anything else; the device signs a revocation only of a grant its own key
-log issued. A withdrawal that expires is asked for again; one the device refuses, which may be
+queue; the device signs a revocation only of a grant its own key log issued. A withdrawal that
+expires is asked for again on the next tick, and so is one that was never asked for, or that
+was kept behind something that no longer waits: a grant marked withdrawing or superseded here,
+which the key log issued and does not revoke, is asked for by itself, whichever version left
+it so. The revocation names its issuance as the key log anchors it, not from what the engine
+remembers, which is only what was issued since it was started. A revocation already made and
+kept here, whose anchor the key log does not hold, is the one the device is asked to anchor: a
+credential is revoked once, by one event. A grant is listed as `not_asked` until the device
+has been asked, and the Activity list says once for each grant, by its kind and name, that it
+was, or that it could not be. The device is asked for one thing at a time, and one function
+(`askNext`) chooses the next: first what only the owner asks for, removals and then new
+machines, after that everything a machine in force can ask for too, and within each of these
+first come, first served. What is before the device stays there until it is answered or its
+time is over, and what can't be asked for now is passed over and kept. So a removal left
+unanswered holds up a new machine until the owner says yes or no. A removal stays the owner's
+when it expires, when a place in the key log fills and when the key changes; after a refusal
+it is theirs again once they ask again, and not when a machine does. The withdrawal of a
+machine's grant that has no mark of who asked, as an earlier version kept it, is the owner's
+where the machine is no longer here under that grant. A withdrawal's request names the grant
+from its credential (kind, name, a machine's key or what may be done, and when it was issued;
+names and capabilities quoted, and cut where they are long), and says that it is the Identity
+Agent's word that it was removed. One the device refuses, which may be
 the owner's choice, is not, and the grant is listed, in the waiting list and the log
 check, as removed but still authorised in the published record, with the way to ask
 again. Nothing already asked of the device, or already done, is asked of it again: a
@@ -336,7 +356,7 @@ the event that anchors it, not once the threshold does:
   `removals`, one for each machine whose grant was withdrawn and that has not been granted
   again. Its `state` is `recorded` (in the key log), `not_recorded` (still to be written),
   `waiting_for_device` (to be signed where the key is, with `withdrawal` saying where the
-  asking stands), or `no_grant` (the machine held no grant in the key log, so there is
+  asking stands: `waiting`, `queued`, `refused`, `expired` or `not_asked`), or `no_grant` (the machine held no grant in the key log, so there is
   nothing for a witness to hold). A recorded one carries `held`: `by` how many witnesses,
   `of` how many, the `threshold`, whether that is all of them (`by_all`), the keys it is
   `waiting_for`, and which of those a rotation has `replaced` since.
@@ -353,8 +373,8 @@ the witnesses hold.
 | Limit | Kind | Does it stop this change doing its job? | Fix | Task |
 |---|---|---|---|---|
 | A removal no witness holds yet is not known to an earlier copy of the disk. | Outside our control | No: it is sent until every witness holds it, and the owner can see how many do. | none, because a removal has to reach a witness before a witness can show it | none needed |
+| A removal the owner's device has not answered holds up the grant of a new machine. | Accepted by design | No: the owner reads which removal it is, and yes or no brings the next request at once. | none, because removals come first | none |
 | A witness that a rotation took out before it held a removal may never hold it, so that removal is never held by all. | Outside our control | No: the witnesses named now are sent it, and the one taken out is listed as `replaced`. | none, because a witness that is gone cannot be made to answer | none needed |
-| A removal whose event was superseded, where the identity's key has since moved to another device, is not asked of that device. | Not built yet | Partly: that one stays `not_recorded`; every other removal is asked of the device. | Ask the device to anchor a revocation that is already made. | tracked |
 | An application has to show the owner how many witnesses hold a removal; the Identity Agent only answers it. | Not built yet | Partly: an owner whose application does not show it is not told. | Show it wherever a machine is removed or listed. | tracked |
 | A witness is counted by what it last showed, and is asked again only once an hour or when there is more to send. | Accepted by design | No: a witness that has lost part of the log is asked, found short and sent it again within that time. | none, because asking every witness on every listing would load them for an answer that seldom changes | none needed |
 | The revocation event is not fetched with the interaction that anchors it, so the credential is recorded as revoked here but its transaction log here stops at its issuance, and it is listed among the anchors not held. | Not built yet | No: the machine is refused on the record. | Read the event from the witnesses, which hold it. | tracked |

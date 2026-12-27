@@ -494,14 +494,15 @@ func (e *Engine) RevokeCredential(name, acdcSaid, registrySaid, issSaid string) 
 }
 
 // PrepareRevocation builds a credential's revocation and the interaction that
-// anchors it, without appending either.
-func (e *Engine) PrepareRevocation(name, acdcSaid, registrySaid string) (*drivers.PreparedRevocation, error) {
+// anchors it, without appending either. issSaid is the issuance it revokes: the
+// engine knows by itself only those made since it was started.
+func (e *Engine) PrepareRevocation(name, acdcSaid, registrySaid, issSaid string) (*drivers.PreparedRevocation, error) {
 	id, release, err := e.holdForWriting(name)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	return e.prepareRevocation(id, acdcSaid, registrySaid, "")
+	return e.prepareRevocation(id, acdcSaid, registrySaid, issSaid)
 }
 
 // AppendPreparedRevocation appends a revocation exactly as it was prepared,

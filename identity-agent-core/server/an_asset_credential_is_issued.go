@@ -42,7 +42,7 @@ func (s *CoreServer) issueAssetCredential(
 	}
 	// An identity still waiting for its approval is granted nothing unless
 	// that approval is asked for: then the grant is kept behind it.
-	if err := s.refuseWhileApprovalIsNotAsked(holder); err != nil {
+	if err := s.refuseWhileApprovalIsNotAsked(holder, false); err != nil {
 		return "", err
 	}
 	// A request an AI agent's body made rests on its creator's grant and body
@@ -67,7 +67,6 @@ func (s *CoreServer) issueAssetCredential(
 			if _, err := s.adoptWhatTheDeviceSigned(nil); err != nil {
 				log.Printf("[grants] %v", err)
 			}
-			s.askAgainForWithdrawals()
 		case err != nil:
 			// Held here and unreadable right now: reported, and nothing is
 			// asked of another device, since there is none.
@@ -99,36 +98,30 @@ func (s *CoreServer) issueAssetCredential(
 	// check. There is no unrevocable fallback: a credential that cannot be
 	// withdrawn is not one this software issues for an asset. Where the key is
 	// elsewhere a registry not yet made cannot be made here either.
-	var registrySAID string
-	if keyHere {
-		if registrySAID, err = s.ensureRegistry(issuer); err != nil {
-			return "", fmt.Errorf("no registry to issue in: %w", err)
-		}
-	} else if reg, err := s.DataStore.GetRegistryByIssuer(issuer); err == nil && reg != nil && reg.VcpRawB64 != "" {
-		registrySAID = reg.RegistrySAID
-	} else {
-		// No registry yet: its inception is asked of the device that holds
-		// the key first, and the grant is built on it once it is signed.
-		preparer, can := s.KeriDriver.(drivers.PreparedIssuer)
-		if !can || !signedOnAnotherDevice(kind) {
+	if !keyHere {
+		if !signedOnAnotherDevice(kind) {
 			return "", errKeyElsewhere
 		}
-		reg, err := preparer.PrepareRegistryInception(issuer)
-		if err != nil {
-			return "", err
-		}
-		if _, err := s.awaitRegistry(reg, grantSpec{Schema: kind.Schema.SAID, Issuer: issuer, Claims: claims, Edges: edges,
+		// Built once here, so that what can't be asked for is said to whoever
+		// asks; it is built again in its turn (askNext).
+		spec := grantSpec{Schema: kind.Schema.SAID, Issuer: issuer, Claims: claims, Edges: edges,
 			Holder: holder, Expiry: expiry, RequestDigest: requestDigest, About: by.About, Grant: by.ControllerGrant, GrantSchema: by.ControllerGrantSchema, Request: by.Request,
-			CreatorGrant: by.CreatorGrant, CreatorGrantSchema: by.CreatorGrantSchema, CreatorBody: by.CreatorBody}); err != nil {
+			CreatorGrant: by.CreatorGrant, CreatorGrantSchema: by.CreatorGrantSchema, CreatorBody: by.CreatorBody}
+		if _, _, err := s.grantToSign(spec); err != nil {
 			return "", err
 		}
+		if err := s.keepToAsk(pendingIssuance{Spec: spec}, ""); err != nil {
+			return "", err
+		}
+		s.askNext()
 		return "", errKeyElsewhere
+	}
+	registrySAID, err := s.ensureRegistry(issuer)
+	if err != nil {
+		return "", fmt.Errorf("no registry to issue in: %w", err)
 	}
 	preparer, canPrepare := s.KeriDriver.(drivers.PreparedIssuer)
 	if !canPrepare {
-		if !keyHere {
-			return "", errKeyElsewhere
-		}
 		// The issuance and its anchor are kept first, together. A credential
 		// whose issuance cannot be proved is not issued.
 		keptInside := s.engineKeepsCredentialLogs()
@@ -150,17 +143,6 @@ func (s *CoreServer) issueAssetCredential(
 	}
 	if err := s.checkAuthorisationOf(prepared.AcdcRaw, issuer, "", "", by); err != nil {
 		return "", fmt.Errorf("%s was not issued: it does not rest on the request that asked for it: %w", kind.Schema.Name, err)
-	}
-	if !keyHere {
-		if !signedOnAnotherDevice(kind) {
-			return "", errKeyElsewhere
-		}
-		if _, err := s.awaitSignature(kind, prepared, grantSpec{Schema: kind.Schema.SAID, Issuer: issuer, Claims: claims, Edges: edges,
-			Holder: holder, Expiry: expiry, RequestDigest: requestDigest, About: by.About, Grant: by.ControllerGrant, GrantSchema: by.ControllerGrantSchema, Request: by.Request,
-			CreatorGrant: by.CreatorGrant, CreatorGrantSchema: by.CreatorGrantSchema, CreatorBody: by.CreatorBody}); err != nil {
-			return "", err
-		}
-		return "", errKeyElsewhere
 	}
 	s.engineKeepsCredentialLogs()
 	result, err := preparer.AppendPreparedIssuance(issuer, prepared)
@@ -324,7 +306,7 @@ func (s *CoreServer) withdrawSuperseded(superseded []store.CredentialRecord, gra
 		if _, _, err := s.withdrawCredential(&old); err != nil {
 			log.Printf("[mcp] grant %s superseded by %s: its revocation was not recorded in the registry (%v); "+
 				"it is marked superseded and no longer admits anything here", old.SAID, grantSAID, err)
-			if err := s.DataStore.UpdateCredentialStatus(old.SAID, "superseded"); err != nil {
+			if err := s.DataStore.UpdateCredentialStatus(old.SAID, credentialStatusSuperseded); err != nil {
 				log.Printf("[mcp] grant %s superseded by %s but not marked so: %v", old.SAID, grantSAID, err)
 			}
 		}

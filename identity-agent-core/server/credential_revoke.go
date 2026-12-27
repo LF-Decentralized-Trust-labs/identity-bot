@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"identity-agent-core/backup"
+	"identity-agent-core/schemas"
 	"identity-agent-core/store"
 
 	"github.com/go-chi/chi/v5"
@@ -51,7 +52,9 @@ func (s *CoreServer) handleRevokeCredential(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	telRevoked, status, err := s.withdrawCredential(rec)
+	// A machine in force may end a grant too; only what the owner ends is asked
+	// of the device that holds the key as the owner's (groupOf).
+	telRevoked, status, err := s.withdrawInTurn(rec, theGateAdmittedTheOwner(r))
 	if refuseWhileARecoveryIsPutBack(w, err) {
 		return
 	}
@@ -119,12 +122,22 @@ func (s *CoreServer) revokeIssuedCredential(rec *store.CredentialRecord) (bool, 
 // force, and its revocation is asked of that device on the signing-request
 // queue (the_device_log_is_adopted.go). It is revoked when that is signed. One
 // recorded as revoked already stays recorded so while its revocation is asked.
+//
+// A machine's grant is withdrawn so only where the owner removes or replaces the
+// machine, so it is the owner's; what else ends here a machine in force can end as
+// well.
 func (s *CoreServer) withdrawCredential(rec *store.CredentialRecord) (bool, string, error) {
+	return s.withdrawInTurn(rec, rec != nil && schemas.IsControllerGrantSchema(rec.SchemaSAID))
+}
+
+// withdrawInTurn is withdrawCredential, where owner says whether it is the owner who
+// asks (askToWithdraw).
+func (s *CoreServer) withdrawInTurn(rec *store.CredentialRecord, owner bool) (bool, string, error) {
 	if s.withdrawnByTheDevice(rec) {
 		if err := s.recordWithdrawn(rec.SAID, credentialStatusWithdrawing); err != nil {
 			return false, "", err
 		}
-		if err := s.queueRevocation(rec.SAID); err != nil && !errors.Is(err, errAlreadyAsked) {
+		if err := s.askToWithdraw(rec.SAID, owner); err != nil && !errors.Is(err, errAlreadyAsked) {
 			return false, credentialStatusWithdrawing, fmt.Errorf("it is no longer in force here, and its withdrawal could not be asked for: %w", err)
 		}
 		s.credentialWithdrawn("a credential is being withdrawn")
@@ -155,7 +168,7 @@ func (s *CoreServer) recordWithdrawn(said, status string) error {
 // withdrawnByTheDevice reports whether a credential's revocation must be
 // signed on the device that holds the issuer's key.
 func (s *CoreServer) withdrawnByTheDevice(rec *store.CredentialRecord) bool {
-	if rec == nil || rec.RegistrySAID == "" || rec.IssSAID == "" {
+	if rec == nil || rec.RegistrySAID == "" {
 		return false
 	}
 	identity, err := s.DataStore.GetIdentity()

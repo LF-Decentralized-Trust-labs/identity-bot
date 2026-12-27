@@ -325,7 +325,8 @@ func TestAGrantAnAIAgentAskedForWaitsForTheDeviceAndIsIssued(t *testing.T) {
 }
 
 // A creator revoked while the grant it asked for waits is not obeyed when the
-// device signs: the grant is taken up, never in force, and withdrawn.
+// device signs: that grant is not taken up, and the device is not asked for it
+// again.
 func TestAGrantWhoseCreatorWasRevokedWhileItWaitedIsNotIssued(t *testing.T) {
 	revokeIt := map[string]func(c aCreator) string{
 		"grant": func(c aCreator) string { return c.grant },
@@ -341,7 +342,7 @@ func TestAGrantWhoseCreatorWasRevokedWhileItWaitedIsNotIssued(t *testing.T) {
 				t.Fatalf("a grant for the device to sign was answered %v", err)
 			}
 			// The creator's credential is revoked in the key log, which moves it
-			// on: the grant that waits is built again and asked for afresh.
+			// on: the grant that waits would have to be built again.
 			owner, _ := c.s.DataStore.GetIdentity()
 			owner.DerivationIndex -= 1000
 			if err := store.RecordAFixtureIdentity(c.s.DataStore, *owner); err != nil {
@@ -356,10 +357,8 @@ func TestAGrantWhoseCreatorWasRevokedWhileItWaitedIsNotIssued(t *testing.T) {
 			if rec := fulfil(t, c.s, stale, e.seed); rec.Code != http.StatusConflict {
 				t.Fatalf("a grant built before the creator was revoked was answered %d %s", rec.Code, rec.Body.String())
 			}
-			fresh, _ := waitingGrant(t, c.s)
-			rec2 := fulfil(t, c.s, fresh, e.seed)
-			if !strings.Contains(rec2.Body.String(), "revoked") {
-				t.Fatalf("signing a grant whose creator was revoked was answered %d %s", rec2.Code, rec2.Body.String())
+			if reqs := waiting(t, c.s); len(reqs) != 0 || c.s.waitingStateOf(worker.PairwiseAID) != "" {
+				t.Fatalf("a grant whose creator was revoked is still asked for: %+v", reqs)
 			}
 			if held := c.s.credentialsHeldBy(worker.PairwiseAID, schemas.AIAgentGrant.Schema.SAID, c.s.OwnerRootAID(), true); len(held) != 0 {
 				t.Fatal("a grant is in force for an AI agent whose creator was revoked while it waited")
