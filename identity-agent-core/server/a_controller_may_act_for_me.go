@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"identity-agent-core/atomicfile"
+	"identity-agent-core/authorisation"
 	"identity-agent-core/iacrypto"
 	"log"
 	"os"
@@ -85,7 +86,7 @@ const scopedGrantLifetime = 30 * 24 * time.Hour
 // At least the default, so the default a borrowed grant is given is never
 // itself refused by this cap. A machine meant to last past this belongs in the
 // permanent grade, which is what "keep it" records.
-const maxScopedGrantLifetime = 30 * 24 * time.Hour
+const maxScopedGrantLifetime = authorisation.LongestBorrowed
 
 // ControllerGrant is one machine's permission to act for this identity.
 type ControllerGrant struct {

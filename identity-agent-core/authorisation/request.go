@@ -35,6 +35,10 @@ import (
 // and a request is accepted within this window of the Identity Agent's time.
 const Skew = 5 * time.Minute
 
+// LongestBorrowed is the longest a borrowed machine's grant may run from the
+// request that asked for it. Lowering it would refuse grants issued before.
+const LongestBorrowed = 30 * 24 * time.Hour
+
 // Input is everything the check needs.
 type Input struct {
 	// Credential is the credential as issued.
@@ -328,7 +332,7 @@ func Check(in Input) error {
 	if at.Before(issuedAt.Add(-Skew)) {
 		return fmt.Errorf("the request was made long before the credential was issued")
 	}
-	if err := checkAskedFor(cred, req.Kind, method, path, req.Asked, in.Asset); err != nil {
+	if err := checkAskedFor(cred, req.Kind, method, path, at, req.Asked, in.Asset); err != nil {
 		var bad grantUnreadable
 		if errors.As(err, &bad) {
 			return err
@@ -526,8 +530,8 @@ func checkCapabilitiesAsked(cred acdc, asked map[string]json.RawMessage) error {
 	return nil
 }
 
-// checkAskedFor checks that what the request asked for is what was issued.
-func checkAskedFor(cred acdc, kind, method, path string, asked map[string]json.RawMessage, resolve func(id, holder string) (ExpectedAsset, bool)) error {
+// checkAskedFor checks that what the request, made at the time at, asked for is what was issued.
+func checkAskedFor(cred acdc, kind, method, path string, at time.Time, asked map[string]json.RawMessage, resolve func(id, holder string) (ExpectedAsset, bool)) error {
 	about := stringAttr(cred.A, "about")
 	segments := strings.Split(strings.Trim(path, "/"), "/")
 	switch cred.Schema {
@@ -601,7 +605,7 @@ func checkAskedFor(cred acdc, kind, method, path string, asked map[string]json.R
 		if asked := strings.TrimSpace(stringOf(asked["signer"])); asked != "" && asked != stringAttr(cred.A, "signer") {
 			return fmt.Errorf("the request asked for another signer than was granted")
 		}
-		if !sameInstant(strings.TrimSpace(stringOf(asked["expires_at"])), stringAttr(cred.A, "valid_until")) {
+		if !endsAsAsked(cred, asked["expires_at"], at) {
 			return fmt.Errorf("the request asked for another end to the grant than was granted")
 		}
 	case schemas.AIAgentBody.Schema.SAID, schemas.AppBody.Schema.SAID:
@@ -694,15 +698,32 @@ func sameJSON(a, b json.RawMessage) bool {
 	return reflect.DeepEqual(x, y)
 }
 
-// sameInstant reports whether two stated times are the same moment, both
-// absent counting as the same.
-func sameInstant(a, b string) bool {
-	if a == "" || b == "" {
-		return a == "" && b == ""
+// endsAsAsked reports whether a machine's grant ends when the request made at
+// the time at asked. A grant states its end to the whole second, so an end
+// asked for more finely is cut to it, never lengthened. A request to borrow
+// that names no end leaves it to the Identity Agent, up to LongestBorrowed: a
+// borrowed machine's grant always has one. A request to keep that names none is
+// given none.
+func endsAsAsked(cred acdc, expiresAt json.RawMessage, at time.Time) bool {
+	var asked string // stays empty for null, as for a field left out
+	if len(expiresAt) > 0 && json.Unmarshal(expiresAt, &asked) != nil {
+		return false
 	}
-	ta, errA := time.Parse(time.RFC3339, a)
-	tb, errB := time.Parse(time.RFC3339, b)
-	return errA == nil && errB == nil && ta.Equal(tb)
+	asked = strings.TrimSpace(asked)
+	granted, borrowed := stringAttr(cred.A, "valid_until"), stringAttr(cred.A, "grade") == "scoped"
+	if granted == "" {
+		return asked == "" && !borrowed
+	}
+	end, err := time.Parse(time.RFC3339, granted)
+	if err != nil {
+		return false
+	}
+	if asked == "" {
+		// The Identity Agent counts from its own clock, which may run ahead.
+		return borrowed && !end.After(at.Add(LongestBorrowed+Skew))
+	}
+	want, err := time.Parse(time.RFC3339, asked)
+	return err == nil && (end.Equal(want) || end.Equal(want.Truncate(time.Second)))
 }
 
 // ControllerRequest is what a machine's signed request string says.
