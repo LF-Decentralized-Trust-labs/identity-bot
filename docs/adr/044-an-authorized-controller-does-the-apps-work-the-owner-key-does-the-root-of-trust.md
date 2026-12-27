@@ -7,6 +7,7 @@
 **Amended:** 2026-12-11 — A machine whose Controller Grant no longer stands is refused at the gate on every route, not only where a credential is issued, and the limits of that check are stated (see "A grant that no longer stands is refused at the gate")
 **Amended:** 2026-12-13 — A machine is admitted only once the key log kept here holds what the identity's witnesses hold (see the paragraph before "Consequences")
 **Amended:** 2026-12-22 — A machine's removal is sent until every witness holds it, and the owner is told how many do (the last paragraph before "Limits")
+**Amended:** 2026-12-26 — The owner's list says when each machine was last seen, and whether it calls itself a laptop or a desktop; neither decides anything (the last section before "Consequences")
 **Relates to:** ADR-042 (How an agent is reached, and who may manage it), ADR-038 (Who claims a machine is not who owns what it founds), ADR-027 (Hardware-gated signing-key custody)
 
 ## Context
@@ -384,6 +385,37 @@ the witnesses hold.
 | Every check asks each witness for its tip as well as its notice and its log, and holds every machine's request while it runs. | Accepted by design | No: it is the cost of a fresh answer. | none, because a notice alone can be an earlier one | none needed |
 | An identity that names no witnesses has no record of its key log outside its own machine, so nothing here applies to it. | Accepted by design | No: witnesses are what give a key log a second holder. | none, because there is nothing to compare with | none needed |
 | An Identity Agent that starts where it cannot reach its witnesses admits no machine until it can. | Accepted by design | No: the other answer is to admit on a log that may be out of date. | none, because waiting is the safe answer | none needed |
+
+*Amended 2026-12-26.* **The owner's list says when each machine was last seen, and what it
+calls itself.** An owner who reads a list of names cannot tell the computer on the desk from
+one nobody has used for months. So `GET /api/controllers` may carry, for each machine:
+
+- `last_seen_at`: when this Identity Agent last admitted a request the machine signed, by this
+  Identity Agent's clock, recorded at most once a minute, and tried no more often where it
+  cannot be written. A refused request is not recorded, and one that arrives while another is
+  being recorded may not be.
+  It is absent where nothing is known, and where the time lies ahead because the clock was set
+  back since. It says that the machine reached this Identity Agent then, not that somebody was
+  at it, or who.
+- `form_said`: `laptop` or `desktop`, as the machine says in the header
+  `X-IA-Controller-Form` beside its request. Any other value is dropped. The header is not
+  covered by the request's signature, so it may choose a picture and nothing else.
+
+Neither admits, refuses or removes a machine, and neither is part of anything signed. Both are
+kept in a file of their own, apart from the grants, and only the last of each, never a history.
+A machine is let in, and stops being let in, without waiting for that file, except in one case: where the
+check against the witnesses finds a removal: requests waiting for that check wait for the file too.
+The request that writes it, once a minute for each machine, and the answer to a removal may take a
+few seconds longer where it cannot be written. What is kept of a machine is removed with it; where that
+cannot be written, it is not shown, also not for the same machine granted again. The file is
+not carried in a backup, as the list of machines is not. Whoever may read the list reads both:
+the owner, and every machine that may act for this identity.
+
+| Limit | Kind | Does it stop this change doing its job? | Fix | Task |
+|---|---|---|---|---|
+| Everybody at a machine that may act for this identity sees when each of the others last did. | Accepted by design | No: they are the people who manage it together. Only the last time is kept, but a machine that asks for the list again and again, a borrowed one too, can note when the others were in use. | none, because it is what the list is for | none needed |
+| A machine can call itself what it is not, and so can whatever stands between it and here. | Accepted by design | No: it changes a picture. Whatever stands between them also reads which of the two it is. | none, because nothing is decided by it | none needed |
+| A machine that is switched on and asks nothing is not seen. | Accepted by design | No: the list says when it last asked. | none, because nothing else is known of it | none needed |
 
 ## Consequences
 

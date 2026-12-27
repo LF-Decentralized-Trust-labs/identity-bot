@@ -15,7 +15,7 @@ func TestARestoreDoesNotWriteWhatTheBackupLeavesOut(t *testing.T) {
 	dir := t.TempDir()
 	svc := aServiceOnAPersonsDevice(dir, nil, nil)
 	extra := map[string][]byte{backup.FileSectionPrefix + "kept.json": []byte(`{"kept":true}`)}
-	refused := []string{"controller_grants.json", "agent_bodies.json", "mcp_tokens.json", "identity.db",
+	refused := []string{"controller_grants.json", "controller_last_seen.json", "agent_bodies.json", "mcp_tokens.json", "identity.db",
 		"secureenclave/machine_key.sep", "recovery_sessions/x.json"}
 	for _, name := range refused {
 		extra[backup.FileSectionPrefix+name] = []byte("planted")

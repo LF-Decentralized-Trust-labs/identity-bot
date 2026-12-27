@@ -36,6 +36,9 @@ func TestAnArchiveDoesNotCarryWhatBelongsToTheInstallation(t *testing.T) {
 		// archive that is meant to travel.
 		{"controller_grants.json.tmp", "the rename window must not leak what the rule excludes"},
 
+		{"controller_last_seen.json", "when each machine last asked something belongs to the list above"},
+		{"controller_last_seen.json.tmp", "the rename window must not leak what the rule excludes"},
+
 		{"secureenclave/machine_key.sep", "a key one processor holds is useless anywhere else"},
 
 		// Which machines may speak as this identity's AI agents. A restore that

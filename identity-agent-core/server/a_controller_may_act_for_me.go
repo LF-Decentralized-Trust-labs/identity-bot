@@ -511,13 +511,18 @@ func (c *controllerGrants) RevokeGrantedBy(said, holder string) error {
 	if said == "" {
 		return nil
 	}
+	removed := false
+	defer func() { // once grantsLock is let go
+		if removed {
+			c.forgetSeenOfTheRemoved()
+		}
+	}()
 	grantsLock.Lock()
 	defer grantsLock.Unlock()
 	all, err := c.load()
 	if err != nil {
 		return err
 	}
-	removed := false
 	for aid, g := range all {
 		if g.CredentialSAID == said || (g.CredentialSAID == "" && holder != "" && aid == holder) {
 			delete(all, aid)
@@ -532,13 +537,18 @@ func (c *controllerGrants) RevokeGrantedBy(said, holder string) error {
 
 // RevokeUngranted removes every machine whose row names no grant.
 func (c *controllerGrants) RevokeUngranted() error {
+	removed := false
+	defer func() { // once grantsLock is let go
+		if removed {
+			c.forgetSeenOfTheRemoved()
+		}
+	}()
 	grantsLock.Lock()
 	defer grantsLock.Unlock()
 	all, err := c.load()
 	if err != nil {
 		return err
 	}
-	removed := false
 	for aid, g := range all {
 		if g.CredentialSAID == "" {
 			delete(all, aid)
@@ -555,13 +565,18 @@ func (c *controllerGrants) RevokeUngranted() error {
 // RevokePairedBeforeGrants removes every machine whose row names no grant and
 // does not wait for one: a machine paired before machines were given grants.
 func (c *controllerGrants) RevokePairedBeforeGrants() error {
+	removed := false
+	defer func() { // once grantsLock is let go
+		if removed {
+			c.forgetSeenOfTheRemoved()
+		}
+	}()
 	grantsLock.Lock()
 	defer grantsLock.Unlock()
 	all, err := c.load()
 	if err != nil {
 		return err
 	}
-	removed := false
 	for aid, g := range all {
 		if g.CredentialSAID == "" && !g.CredentialPending {
 			delete(all, aid)

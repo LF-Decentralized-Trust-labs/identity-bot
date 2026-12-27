@@ -178,9 +178,12 @@ func (s *CoreServer) handleListControllers(w http.ResponseWriter, r *http.Reques
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].GrantedAt.After(all[j].GrantedAt) })
 
+	addWhenSeen := s.controllers().whenSeen(now)
 	out := make([]map[string]any, 0, len(all))
 	for _, g := range all {
-		out = append(out, s.onTheWire(g, now))
+		row := s.onTheWire(g, now)
+		addWhenSeen(row, g)
+		out = append(out, row)
 	}
 	answer := map[string]any{"controllers": out}
 	// Each removed machine, with how many of the identity's witnesses hold its

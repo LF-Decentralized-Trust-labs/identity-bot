@@ -406,10 +406,10 @@ neither offers to copy it nor calls it public.
 A grant without a note comes from an owner's device that did not check which computer it scanned. So
 `POST /api/controllers` refuses it (426) wherever it would give a computer something it does not have
 now, whether or not a request waits there: a computer never granted, one that was removed, one whose
-time is over or whose grant cannot be shown to stand (ADR-044), a borrowed one that would be kept, and one that would speak
-for another person. A computer that may act now is renewed at its own grade and for the same person, and
-removed, without a note. This is decided under the same lock the grant is written
-under, so a removal at the same moment counts.
+time is over or whose grant cannot be shown to stand (ADR-044), a borrowed one that would be kept, and
+one that would speak for another person. A computer that may act now, and whose grant stands, is renewed
+at its own grade and for the same person without a note. Removing one never needs a note. This is
+decided under the same lock the grant is written under, so a removal at the same moment counts.
 
 A request left at the Identity Agent of another person's making is as harmless as before: leaving it
 grants nothing (Amendment 1).
@@ -420,7 +420,7 @@ grants nothing (Amendment 1).
 |---|---|
 | The computer | Its code has nothing after the `#`. The owner's device refuses it and says to update the computer. |
 | The Identity Agent asked | It says nothing of `proves_both_ways` when the request is left. The computer shows no code and says to update it. |
-| The owner's device | The grant comes without a note and is refused (426). For a computer that may act now it is a renewal and goes through, but the computer's new code stays unanswered. |
+| The owner's device | The grant comes without a note and is refused (426). For a computer that may act now, and whose grant stands, it is a renewal and goes through, but the computer's new code stays unanswered. |
 
 Nobody on the way can force the older behaviour: the owner's device decides by the code it scanned, and
 the computer by its own version. Computers that may act now go on. The order of an update is the
