@@ -43,7 +43,7 @@ func (s *CoreServer) buildAskContext(rawURL string) (AskContext, error) {
 		return AskContext{}, err
 	}
 
-	resp, err := siteClient(15*time.Second, rawURL).Get(rawURL)
+	resp, err := siteClient(15*time.Second, ctx.URL).Get(ctx.URL)
 	if err != nil {
 		return AskContext{}, fmt.Errorf("fetch Ask: %w", err)
 	}
@@ -68,6 +68,9 @@ func (s *CoreServer) buildAskContext(rawURL string) (AskContext, error) {
 // parseAskPointer reads the asker's base and the token from a scanned Ask
 // pointer (.../i/{token}), without fetching anything.
 func parseAskPointer(rawURL string) (AskContext, error) {
+	// What follows a # is for this device alone. It is taken off before anything can fail with the
+	// address in its message.
+	rawURL, codePart, _ := strings.Cut(rawURL, "#")
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return AskContext{}, fmt.Errorf("bad url: %w", err)
@@ -84,7 +87,7 @@ func parseAskPointer(rawURL string) (AskContext, error) {
 	if basePath != "" {
 		base += "/" + basePath
 	}
-	return AskContext{URL: rawURL, Base: base, Token: token}, nil
+	return AskContext{URL: rawURL, Base: base, Token: token, CodePart: codePart}, nil
 }
 
 func (s *CoreServer) handleScanDecode(w http.ResponseWriter, r *http.Request) {
@@ -122,6 +125,7 @@ func (s *CoreServer) handleScanDecode(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("unknown Ask action t=%d", ctx.T), http.StatusNotImplemented)
 		return
 	}
+	ctx.Request = r
 	preview, err := h.Preview(s, ctx)
 	if err != nil {
 		if status, ok := statusForAskExpiry(err); ok {
@@ -201,6 +205,7 @@ func (s *CoreServer) handleScanExecute(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("unknown Ask action t=%d", ctx.T), http.StatusNotImplemented)
 		return
 	}
+	ctx.Request = r
 	result, err := h.Execute(s, ctx, ScanDecision{Approved: body.Approved, Tier: body.Tier})
 	if err != nil {
 		if writePersonNotAuthenticated(w, err) {

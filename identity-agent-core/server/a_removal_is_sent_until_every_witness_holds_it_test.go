@@ -74,7 +74,7 @@ func grantsTheMachine(t *testing.T, s *CoreServer, g ControllerGrant) {
 	t.Helper()
 	rec := httptest.NewRecorder()
 	s.buildRouter().ServeHTTP(rec, local("POST", "/api/controllers",
-		`{"controller_aid":"`+g.ControllerAID+`","public_key":"`+g.PublicKey+`","label":"the laptop","grade":"enrolled"}`))
+		`{"controller_aid":"`+g.ControllerAID+`","public_key":"`+g.PublicKey+`","label":"the laptop","grade":"enrolled","approval_note":"locked","agent_aid":"`+s.thisIdentityAgentsIdentifier()+`"}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("granting: %d %s", rec.Code, rec.Body)
 	}

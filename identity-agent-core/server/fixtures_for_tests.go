@@ -57,13 +57,14 @@ func grantFor(n byte, grade ControllerGrade) ControllerGrant {
 		PublicKey:     iacrypto.VerkeyQB64(pub),
 		Label:         "the laptop in the study",
 		Grade:         grade,
+		ApprovalNote:  "locked",
 	}
 }
 
 // pairMachine asks, signed by the owner, for machine g to be granted.
 func (e *elsewhere) pairMachine(t coretypes.TB, g ControllerGrant) *httptest.ResponseRecorder {
 	t.Helper()
-	body := `{"controller_aid":"` + g.ControllerAID + `","public_key":"` + g.PublicKey + `","label":"` + g.Label + `","grade":"` + string(g.Grade) + `"}`
+	body := `{"controller_aid":"` + g.ControllerAID + `","public_key":"` + g.PublicKey + `","label":"` + g.Label + `","grade":"` + string(g.Grade) + `","approval_note":"locked","agent_aid":"` + e.s.thisIdentityAgentsIdentifier() + `"}`
 	rec := httptest.NewRecorder()
 	e.s.router.ServeHTTP(rec, signedFor(t, e.s.thisIdentityAgentsIdentifier(), "POST", "/api/controllers", body, testOwnerSeed(), time.Now()))
 	return rec
@@ -484,6 +485,7 @@ func anAuthorisedMachine(t coretypes.TB, s *CoreServer, grade ControllerGrade) (
 		ControllerAID: aid,
 		PublicKey:     iacrypto.VerkeyQB64(pub),
 		Label:         "the laptop in the study",
+		ApprovalNote:  "locked",
 		Grade:         grade,
 	}, time.Now().UTC()); err != nil {
 		t.Fatalf("authorising the machine: %v", err)

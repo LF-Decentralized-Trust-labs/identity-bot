@@ -275,6 +275,30 @@ void main() {
       expect(await read(), 'EMINTEDHERE');
     });
 
+    test('two machines behind one relay are told apart by their path', () async {
+      final agents = [
+        {'url': 'https://relay.example.test/bravo', 'owner_aid': 'EFORBRAVO'},
+        {'url': 'https://relay.example.test/acme/', 'owner_aid': 'EFORACME'},
+      ];
+      Future<String?> ownerAt(String origin) => theIdentityThatAdopted(origin,
+          localCoreOrigin: () => _core, using: listing(agents))();
+      expect(await ownerAt('https://relay.example.test/acme'), 'EFORACME');
+      expect(await ownerAt('https://relay.example.test/bravo'), 'EFORBRAVO');
+      // Neither of them, so nothing is signed rather than guessed.
+      expect(await ownerAt('https://relay.example.test/club'), isNull);
+      expect(await ownerAt('https://relay.example.test'), isNull);
+    });
+
+    test('one machine on a host is found though its path was recorded otherwise',
+        () async {
+      final read = theIdentityThatAdopted(_machine,
+          localCoreOrigin: () => _core,
+          using: listing([
+            {'url': '$_machine/public', 'owner_aid': 'EMINTEDHERE'},
+          ]));
+      expect(await read(), 'EMINTEDHERE');
+    });
+
     test('a machine the root owns has no pairwise identity to sign as',
         () async {
       // Adopted before machines were adopted pairwise. An answer, not a gap —

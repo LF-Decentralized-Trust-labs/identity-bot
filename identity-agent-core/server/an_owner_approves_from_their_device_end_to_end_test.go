@@ -117,7 +117,7 @@ func anEndToEndConsentWorldFor(t *testing.T) *anEndToEndConsentWorld {
 	pub := ed25519.NewKeyFromSeed(w.ctlKey).Public().(ed25519.PublicKey)
 	w.ctlAID = iacrypto.NonTransferableAIDQB64(pub)
 	g, err := org.controllers().Grant(ControllerGrant{ControllerAID: w.ctlAID, PublicKey: iacrypto.VerkeyQB64(pub),
-		Label: "Front desk Mac", Grade: GradeEnrolled}, time.Now().UTC())
+		Label: "Front desk Mac", Grade: GradeEnrolled, ApprovalNote: "locked"}, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("authorising the controller: %v", err)
 	}

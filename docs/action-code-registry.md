@@ -393,26 +393,29 @@ private-use range or inside an implementation.
 - **Published:** nothing now: the statement's vectors and checker were removed with it.
 
 ### `t = 8` · `act_for_identity`
-- **Summary:** a computer asks to act for an identity (ADR-041 Amendment 1). It leaves
+- **Summary:** a computer asks to act for an identity (ADR-041 Amendments 1 and 3). It leaves
   its signed controller offer at the Identity Agent it wants to act for
   (`POST /api/controller/requests`, public) and shows the short pointer that returns,
-  `https://{agent}/i/{token}`.
+  followed by what the two devices recognise each other by, which is never sent:
+  `https://{agent}/i/{token}#1.{secret}.{key digest}`.
 - **Who mints:** the computer (a controller), held by the Identity Agent it asks.
 - **Request schema:** `aid`, `public_key`, `protected_by?`, `agent_origin`,
-  `timestamp`, `signature`, `expiry`, `label?`, `org_name?`.
+  `timestamp`, `signature`, `expiry`, `check`, `label?`, `org_name?`.
 - **Authentication:** the computer is named by its key and publishes no key log, so
   the Ask carries no `signer_oobi`. `signature` is the computer's over
   `identity-agent-controller-offer-v1`, `public_key`, `agent_origin`, `timestamp`
   (newline-separated), checked against the key `aid` names. The offer must be within
   five minutes of `timestamp`, `expiry` is required and may not be later than that, and
-  the Ask must be served at `agent_origin`. `label`, `org_name` and `protected_by` are
+  the Ask must be served at `agent_origin`. `aid` must fit the key digest in the code, and
+  `check` the whole request under the code's secret. `label`, `org_name` and `protected_by` are
   the computer's own word, shown as such.
 - **Preview:** "Let this computer act for you", with the computer, what it says holds its
   key, the Identity Agent and when the code expires; tiers `scoped` (default) and
   `enrolled` for using it for now or keeping it.
 - **Outcome:** none on the scanning side. Approving hands the checked machine back, with
   the chosen grade, for the owner's device to grant with its own signed
-  `POST /api/controllers` to `agent_origin`; the grant retires the code. Declining does
+  `POST /api/controllers` to `agent_origin`, with the note for the computer and the identity it
+  is for; the grant retires the code. Declining does
   nothing.
 
 ### `t = 9` · `sign_conversation_control`

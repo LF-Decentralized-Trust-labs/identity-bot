@@ -6,7 +6,7 @@ package server
 // travel whole inside the QR: a dense, self-contained device code. It can, though, reach the Identity
 // Agent it wants to act for, and so can the phone. So the computer leaves its signed offer THERE, the
 // Identity Agent holds it behind a short token, and the code the computer shows is that Identity Agent's
-// bare pointer, https://{agent}/i/{token}. The phone's Identity Agent fetches the Ask at the pointer
+// pointer, https://{agent}/i/{token}. The phone's Identity Agent fetches the Ask at the pointer
 // through the same scan gate as a sign-in, checks the computer's signature over the offer exactly as it
 // always has, and shows the person what is asking. The person's answer is the grant the owner already
 // signs (POST /api/controllers): leaving a request here never grants anything.
@@ -90,6 +90,9 @@ type controllerRequestAsk struct {
 	Label   string `json:"label,omitempty"`
 	OrgName string `json:"org_name,omitempty"`
 	Expiry  string `json:"expiry"`
+	// Check is the computer's check value over all of the above but the expiry (ADR-041 Amendment 3).
+	// Only the computer and whoever scanned its code can make or read it; here it is only held.
+	Check string `json:"check,omitempty"`
 }
 
 // handleLeaveAControllerRequest takes a computer's signed offer and holds it behind a short token.
@@ -103,6 +106,7 @@ func (s *CoreServer) handleLeaveAControllerRequest(w http.ResponseWriter, r *htt
 		ControllerOffer
 		Label   string `json:"label"`
 		OrgName string `json:"org_name"`
+		Check   string `json:"check"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "the request could not be read", err.Error())
@@ -123,7 +127,7 @@ func (s *CoreServer) handleLeaveAControllerRequest(w http.ResponseWriter, r *htt
 		writeError(w, http.StatusBadRequest, "the organisation name cannot be shown", err.Error())
 		return
 	}
-	token, expires, err := s.holdControllerRequest(req.ControllerOffer, label, orgName, caller, now)
+	token, expires, err := s.holdControllerRequest(req.ControllerOffer, label, orgName, req.Check, caller, now)
 	if errors.Is(err, errTooManyControllerRequests) {
 		writeError(w, http.StatusTooManyRequests, err.Error(), "")
 		return
@@ -142,10 +146,13 @@ func (s *CoreServer) handleLeaveAControllerRequest(w http.ResponseWriter, r *htt
 		// own address is, because the owner's device refuses a request served from anywhere else.
 		"url":        controllerRequestPointer(req.AgentOrigin, token),
 		"expires_at": expires.Format(time.RFC3339),
+		// Says that this Identity Agent carries the check value and the owner's note, so a computer it
+		// is too old for says so at once, rather than waiting for a note that cannot come.
+		"proves_both_ways": "1",
 	})
 }
 
-// controllerRequestPointer is the bare pointer a computer shows.
+// controllerRequestPointer is the pointer a computer shows, without what follows the #.
 func controllerRequestPointer(agentOrigin, token string) string {
 	return strings.TrimRight(agentOrigin, "/") + "/i/" + token
 }
@@ -154,7 +161,7 @@ var errTooManyControllerRequests = errors.New("too many computers are waiting to
 
 // holdControllerRequest stores a checked offer as the Ask for a new token, replacing any earlier one
 // from the same machine.
-func (s *CoreServer) holdControllerRequest(offer ControllerOffer, label, orgName, caller string, now time.Time) (string, time.Time, error) {
+func (s *CoreServer) holdControllerRequest(offer ControllerOffer, label, orgName, check, caller string, now time.Time) (string, time.Time, error) {
 	signedAt, err := time.Parse(time.RFC3339, offer.Timestamp)
 	if err != nil {
 		return "", time.Time{}, err
@@ -169,7 +176,7 @@ func (s *CoreServer) holdControllerRequest(offer ControllerOffer, label, orgName
 	expires := from.Add(controllerOfferWindow)
 	ask, err := json.Marshal(controllerRequestAsk{
 		V: "ASK1", T: ActionActForIdentity, ControllerOffer: offer,
-		Label: label, OrgName: orgName, Expiry: expires.UTC().Format(time.RFC3339),
+		Label: label, OrgName: orgName, Expiry: expires.UTC().Format(time.RFC3339), Check: check,
 	})
 	if err != nil {
 		return "", time.Time{}, err
@@ -334,6 +341,15 @@ func readActForIdentity(s *CoreServer, ctx AskContext, now time.Time) (controlle
 	if !now.Before(exp) {
 		return a, errors.New("this code has expired; ask the computer to show a new one")
 	}
+	// The code came from the screen by camera, and this request came from the address: is it that
+	// computer's?
+	part, err := parseCodePart(ctx.CodePart)
+	if err != nil {
+		return a, err
+	}
+	if err := part.isFromTheComputerScanned(a); err != nil {
+		return a, err
+	}
 	if _, err := shownString(a.Label); err != nil {
 		return a, errors.New("the name this computer suggests cannot be shown")
 	}
@@ -399,6 +415,14 @@ func (actForIdentityAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) 
 	if grade != GradeScoped && grade != GradeEnrolled {
 		return nil, fmt.Errorf("%q is neither a computer you keep nor one you are using for now", d.Tier)
 	}
+	part, err := parseCodePart(ctx.CodePart)
+	if err != nil {
+		return nil, err
+	}
+	note, agentAID, err := s.noteFor(ctx.Request, part, a, grade)
+	if err != nil {
+		return nil, err
+	}
 	return map[string]interface{}{
 		"ok":       true,
 		"approved": true,
@@ -411,6 +435,10 @@ func (actForIdentityAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) 
 			"agent_origin":   a.AgentOrigin,
 			"label":          a.Label,
 			"org_name":       a.OrgName,
+			// Which of the owner's identities that is, and the note for the computer, which the grant
+			// carries to it.
+			"agent_aid":     agentAID,
+			"approval_note": note,
 			// What the person chose on the same screen, for the grant to carry.
 			"grade": string(grade),
 		},

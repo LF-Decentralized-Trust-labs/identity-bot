@@ -3,6 +3,7 @@
 **Status:** Accepted
 **Date:** 2026-09-06
 **Extends:** ADR-040 (The protocol's deep-link namespace is vendor-neutral)
+**Amended:** 2026-12-26: connecting a computer proves each side to the other (see "Amendment 3" at the end)
 **Relates to:** ADR-006 (Standardized Topology)
 
 ## Why this exists
@@ -311,3 +312,136 @@ own.
   `request_uri` use: keep the code small and put the signed request behind it.
 - **What it rests on.** The Identity Agent the computer asks must be reachable from the owner's
   device. That is already true wherever the computer could act for it at all.
+
+## Amendment 3 (2026-12-26): connecting a computer proves each side to the other
+
+**Status:** Accepted. **Amends:** Amendment 1: the pointer a computer shows is no longer bare, and
+`label` and `org_name` are no longer unprotected. **Relates to:** ADR-006 (a controller), ADR-040
+(the offer's signed bytes, unchanged), ADR-062 (an address proves the keys in force).
+
+### What holds
+
+- **The owner approves the computer whose code was scanned, and no other**, whatever the address the
+  code points to serves.
+- **The computer acts only for the identity its owner named**, whatever answers at that address.
+
+Nobody compares anything. The owner scans one code, as before.
+
+### How
+
+The computer and the owner's device meet at an address, over a network that neither controls. One
+path between them no network touches: the camera. So the code carries what each needs to recognise the
+other:
+
+```
+https://{agent}/i/{token}#1.{secret}.{key digest}
+```
+
+What follows the `#` is never sent to the address. `1` is the version. `secret` is 128 random bits made
+for this one code. `key digest` is the first 128 bits of SHA-256 over
+`identity-agent-controller-key-v1`, a newline and the computer's identifier, which is its key. Both are
+unpadded base64url, 22 characters each.
+
+1. **The computer** makes the code in its own core, and a **check value**: HMAC-SHA256 over the
+   request's digest. It leaves the check value with its request (`check`), and keeps the secret in
+   memory for as long as the code. There is one code at a time.
+2. **The owner's device** fetches the request, as for any Ask, without the part after the `#`. Before it
+   shows anything, and again before it acts, it refuses a request whose key does not fit the key digest,
+   and one whose check value does not fit the request and the secret.
+3. **On approval** the owner's device makes a **note**: the identifier of the identity, the sequence
+   number and identifier of the latest entry of its key log that this device holds, the computer's
+   identifier, and the grade. It takes the identity from its own records, never from the address. It
+   locks the note and sends it with the grant (`approval_note` in `POST /api/controllers`). Beside it the
+   grant names the identity in the clear (`agent_aid`), under the owner's signature.
+4. **The Identity Agent** refuses a grant that names another identity (421), and a note without a name.
+   It keeps the note with the grant and gives it to that computer (`your_approval_note`). It cannot read
+   the note, and one relay may stand before several identities of one owner, so the name in the clear is
+   what stops an approval for one from being carried to another.
+5. **The computer's core** opens the note and, in the same step, checks that the identity it names is at
+   the address: its key log checks out and holds the entry named, and the address proves the keys in
+   force (ADR-062). An address that gives no proof at all is refused here, also by a computer that acts
+   for the identity already. The other exception of ADR-062 stays: such a computer goes on where an older
+   identity's log says nothing of the keys proved. Only then does it give the identifier to the application
+   (`POST /api/controller/read-approval`). What the address says of itself is not used.
+
+The digest of the request is SHA-256 over nine fields: the domain
+`identity-agent-controller-request-v1`, `aid`, `public_key`, `protected_by`, `agent_origin`, `timestamp`, `signature`, `label` and `org_name`,
+each of the nine preceded by its length as 8 bytes, big-endian. The two keys come from the secret by HKDF-SHA256
+with that digest as the salt, and `identity-agent-controller-request-check-v1` or
+`identity-agent-controller-approval-note-v1` as the info. The note is locked with ChaCha20-Poly1305
+under a random nonce that stands before it, with the request's digest as the additional data. The check
+value, and the nonce with the locked note, are written in unpadded base64url. Inside, the note is JSON:
+
+```json
+{"agent_aid": "…", "entry": {"s": "a", "d": "…"}, "controller_aid": "…", "grade": "enrolled"}
+```
+
+`s` is the sequence number in hex and `d` the entry's identifier; `grade` is `enrolled` (kept) or
+`scoped` (borrowed). A reader ignores a field it does not know.
+
+**A worked example.** The secret is the 16 bytes `0123456789abcdef`, the nonce the 12 bytes
+`nonce-of-12b`. The request has `aid` `BExampleComputer`, `public_key` `DExampleComputer`, `protected_by`
+`a secure element`, `agent_origin` `https://agent.example/acme`, `timestamp` `2026-12-26T20:00:00Z`,
+`signature` `0IExampleSignature`, `label` `Study laptop` and `org_name` `Acme`. The note is
+`{"agent_aid":"EAcme","entry":{"s":"a","d":"EEntry"},"controller_aid":"BExampleComputer","grade":"enrolled"}`.
+
+| | |
+|---|---|
+| After the `#` | `1.MDEyMzQ1Njc4OWFiY2RlZg.BmnkcooBq9xUEcIdO-fqlw` |
+| Digest of the request, in hex | `117701abf94010872417f3ecd56173b3ba942f6512144f407fc6cc2d1ba8dba9` |
+| `check` | `un5STHQ_AEH9bbeqBjHqNGjuo39NQSblKERnwc_pHKM` |
+| `approval_note` | `bm9uY2Utb2YtMTJi5gEMhKwAhCqaAtA4Cdbbxt9IsNvOtVu3A3n6NEFdRj2z2JgnrhGbEiTEaNSp-KlCEccedpBCDzAumv2u5j2V5tzUf2H0aq1Rj5tkAMRTv3scy-xkGX529LCMKggUKX2vl12CRti62yrBl10jbjPZA8FJun-JR6M80XCx` |
+
+### Why the code carries both
+
+The key digest needs no secrecy: somebody who has seen or filmed the whole screen still cannot put
+another computer in its place. The secret is for the other direction, where the computer has no earlier
+knowledge of its owner to check against, and for the two display strings. The camera application of a
+phone may open the link in a browser, and the page that opens can read what follows the `#`. So a code
+is scanned from inside the owner's own Identity Agent application, and an application that shows one
+neither offers to copy it nor calls it public.
+
+### Without a note, a computer only keeps what it has
+
+A grant without a note comes from an owner's device that did not check which computer it scanned. So
+`POST /api/controllers` refuses it (426) wherever it would give a computer something it does not have
+now, whether or not a request waits there: a computer never granted, one that was removed, one whose
+time is over or whose grant cannot be shown to stand (ADR-044), a borrowed one that would be kept, and one that would speak
+for another person. A computer that may act now is renewed at its own grade and for the same person, and
+removed, without a note. This is decided under the same lock the grant is written
+under, so a removal at the same moment counts.
+
+A request left at the Identity Agent of another person's making is as harmless as before: leaving it
+grants nothing (Amendment 1).
+
+### Older versions
+
+| What is older | What happens |
+|---|---|
+| The computer | Its code has nothing after the `#`. The owner's device refuses it and says to update the computer. |
+| The Identity Agent asked | It says nothing of `proves_both_ways` when the request is left. The computer shows no code and says to update it. |
+| The owner's device | The grant comes without a note and is refused (426). For a computer that may act now it is a renewal and goes through, but the computer's new code stays unanswered. |
+
+Nobody on the way can force the older behaviour: the owner's device decides by the code it scanned, and
+the computer by its own version. Computers that may act now go on. The order of an update is the
+Identity Agent asked together with the owner's device, then the computers; in between, no computer can
+be connected, and a borrowed one whose time is over cannot sign in again.
+
+### Limits
+
+- Somebody who films the screen, and also answers at the address before the owner has scanned, can name
+  another identity to the computer. They cannot have another computer approved.
+- The entry in the note only stops an address from showing less than this owner's device has seen. Whether
+  the log is the latest there is, only the identity's witnesses can say. Asking them is not part of this
+  exchange yet.
+- An owner's device from before this amendment can be shown another computer's request, and renew one that
+  may act now, for as long as its grade allows. It cannot give a computer anything more.
+- The device code of the section "The device code during the transition" carries no note, so it can only
+  renew a computer that may act now.
+
+### Is this the permanent answer?
+
+It is the pattern other standards use where a camera connects two devices: the code carries the key, or
+a digest of it, and a secret, and what lies between is not trusted (FIDO cross-device sign-in, Wi-Fi
+Easy Connect). It is KERI's own rule that an address is never believed without the identifier expected
+there; the note is how a new computer learns which one to expect.

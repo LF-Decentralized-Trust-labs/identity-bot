@@ -142,6 +142,10 @@ type ControllerGrant struct {
 	// is written into the key log unsigned meanwhile.
 	CredentialPending bool `json:"credential_pending,omitempty"`
 
+	// ApprovalNote is the owner's note for the machine, locked so that only the machine can read it
+	// (ADR-041 Amendment 3). It is handed to the machine when it asks what it was granted.
+	ApprovalNote string `json:"approval_note,omitempty"`
+
 	// ExpiresAt is zero for an enrolled machine and set for a borrowed one.
 	// Zero means "until the owner says otherwise", never "forever unchecked" —
 	// the owner can remove it, which is the only permanence a grant has.

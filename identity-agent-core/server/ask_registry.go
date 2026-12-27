@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"identity-agent-core/store"
+	"net/http"
 )
 
 // The Ask / transaction registry. Every interaction between Identity Agents (login, add a
@@ -32,6 +33,11 @@ type AskContext struct {
 	Token    string // the session token (last path segment)
 	AskBytes []byte // the raw Ask fetched from URL
 	T        int    // action discriminator
+	// CodePart is what the scanned code carries after a #. It is never in URL, so it is neither sent to
+	// the asker nor in an error that names the address.
+	CodePart string
+	// Request is the owner's own request to this Identity Agent that this scan is part of.
+	Request *http.Request
 	// Counterparty is the contact established by the foundational OOBI layer for this
 	// transaction (the site for login, the peer for add-contact). May be nil if the action
 	// resolves its counterparty itself.

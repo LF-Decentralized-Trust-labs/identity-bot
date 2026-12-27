@@ -61,24 +61,29 @@ class AskingToActForAnIdentity {
   /// enclave, or one the software cannot use (the core answers 501). That is an
   /// answer rather than a failure, and the screen says so plainly instead of
   /// offering a button that will not work.
+  ///
+  /// [label] is what this computer suggests calling itself and [orgName] what
+  /// it asks to connect to. The core is given both, because the check value it
+  /// makes covers them.
   Future<ControllerOffer?> aSignedOfferFor(String agentOrigin,
-      {String orgName = ''}) async {
+      {String orgName = '', String label = ''}) async {
     final res = await _plain.post(
       Uri.parse('$_localCore/api/controller/offer'),
       headers: const {'Content-Type': 'application/json'},
-      body: jsonEncode({'agent_origin': agentOrigin}),
+      body: jsonEncode({
+        'agent_origin': agentOrigin,
+        'label': label,
+        'org_name': orgName,
+      }),
     );
     if (res.statusCode == 501) return null;
     if (res.statusCode != 200) {
       throw Exception('this computer could not sign an offer to act '
           '(${res.statusCode}): ${res.body}');
     }
-    // The org name is the front end's to supply — the core that signs the offer
-    // is pre-founding and has no name for it. Added as display only (unsigned),
-    // so the authorize consent can name what is being connected to.
     final body = jsonDecode(res.body) as Map<String, dynamic>;
-    if (orgName.isNotEmpty) body['org_name'] = orgName;
-    final offer = ControllerOffer.fromJson(body);
+    final offer =
+        ControllerOffer.fromJson({...body, 'label': label, 'org_name': orgName});
     if (offer.aid.isEmpty || offer.publicKey.isEmpty || offer.signature.isEmpty) {
       throw Exception('this computer signed nothing usable, so there is '
           'nothing anybody could authorise');
@@ -87,8 +92,10 @@ class AskingToActForAnIdentity {
   }
 
   /// The short code this computer shows to ask to act for the identity at
-  /// [agentOrigin]: a bare pointer to its signed offer, left at that Identity
-  /// Agent (ADR-041 Amendment 1).
+  /// [agentOrigin]: a pointer to its signed offer, left at that Identity Agent
+  /// (ADR-041 Amendment 1), and after a `#` what this computer and the owner's
+  /// device recognise each other by (Amendment 3). The part after the `#` goes
+  /// from screen to camera and nowhere else.
   ///
   /// Two steps, in two places. The core on this computer signs the offer, as
   /// [aSignedOfferFor] always has; then the offer is left at the Identity Agent
@@ -102,20 +109,29 @@ class AskingToActForAnIdentity {
   /// ([AControllerRequest.expiresAt]); nothing renews it unless the screen
   /// asks again, which by default it does not.
   ///
+  /// Throws a [ControllerRequestRefused] where either Identity Agent, the one
+  /// on this computer or the one asked, is too old to have both sides proved.
+  /// There is no code without that.
+  ///
   /// Returns null when this hardware cannot act for an identity at all, as
   /// [aSignedOfferFor] does. Leaving the offer never grants anything: the
   /// owner's own signed approval does.
   Future<AControllerRequest?> aShortCodeFor(String agentOrigin,
       {String orgName = '', String label = ''}) async {
     final origin = agentOrigin.trim().replaceAll(RegExp(r'/+$'), '');
-    final offer = await aSignedOfferFor(origin, orgName: orgName);
+    final offer = await aSignedOfferFor(origin, orgName: orgName, label: label);
     if (offer == null) return null;
+    if (offer.codePart.isEmpty || offer.check.isEmpty) {
+      throw const ControllerRequestRefused(
+          'the Identity Agent on this computer has to be updated before this '
+          'computer can be connected');
+    }
     // Unsigned, deliberately: this computer has no standing at the Identity
     // Agent yet, and the offer inside is what carries its signature.
     final res = await _plain.post(
       Uri.parse('$origin/api/controller/requests'),
       headers: const {'Content-Type': 'application/json'},
-      body: jsonEncode(offer.toRequestBody(label: label)),
+      body: jsonEncode(offer.toRequestBody()),
     );
     if (res.statusCode == 429) {
       throw const ControllerRequestRefused(
@@ -124,7 +140,7 @@ class AskingToActForAnIdentity {
     }
     if (res.statusCode == 409) {
       // A code from this same moment is already waiting: two presses inside
-      // one second. The one already shown still works.
+      // one second.
       throw const ControllerRequestRefused(
           'this computer already has a code waiting; ask for a new one in a '
           'second');
@@ -144,11 +160,20 @@ class AskingToActForAnIdentity {
       throw ControllerRequestRefused('the Identity Agent at $origin answered '
           'with a code this computer cannot show');
     }
+    // Said now rather than on the owner's device, which would refuse the
+    // request because the check value was dropped on the way.
+    if (body['proves_both_ways'] != '1') {
+      throw ControllerRequestRefused('the Identity Agent at $origin has to be '
+          'updated before a computer can be connected to it');
+    }
     return AControllerRequest(
-        url: url, token: token, expiresAt: expiresAt.toUtc(), offer: offer);
+        url: '$url#${offer.codePart}', token: token, expiresAt: expiresAt.toUtc(), offer: offer);
   }
 
   /// What the agent at [agentOrigin] says this machine has been granted.
+  ///
+  /// THE ADDRESS'S OWN WORD, the identifier included. A machine being connected
+  /// uses [waitUntilGranted], which takes the identifier from the owner.
   ///
   /// Signed as this machine, because the agent has never seen this connection
   /// and there is nothing else to prove who is asking. Returns null while
@@ -200,6 +225,7 @@ class AskingToActForAnIdentity {
         yourGrantStands: body['your_grant_stands'] != false,
         whyYourGrantDoesNotStand:
             (body['why_your_grant_does_not_stand'] ?? '').toString(),
+        approvalNote: (body['your_approval_note'] ?? '').toString(),
       );
     } finally {
       // Closes only the wrapper. The transport underneath belongs to this
@@ -333,7 +359,20 @@ class AskingToActForAnIdentity {
     }
   }
 
-  /// Asks until the agent says this machine may act, or [until] passes.
+  /// Asks until the owner has approved the code this computer shows, or
+  /// [until] passes.
+  ///
+  /// The answer's [WhatThisMachineWasTold.agentAid] and `yourGrade` are the
+  /// OWNER'S, read by the core beside this app out of the note the owner's
+  /// device locked for this code, and that identity has been checked to be the
+  /// one at the address. That the address says "you are approved" ends nothing:
+  /// a machine approved before is told so at once, and so is one that asks at an
+  /// address somebody else answers.
+  ///
+  /// Throws a [ControllerRequestRefused] when the owner's note was read and the
+  /// identity it names is not at the address, asked a few times over, and when
+  /// this computer no longer holds the code (its core started again, or another
+  /// code was asked for).
   ///
   /// Every failure is treated as "not yet". The agent is reached over a network
   /// that may be down, through a relay that may still be allocating, on a
@@ -356,16 +395,60 @@ class AskingToActForAnIdentity {
     await confirmThisMachineCanSign();
 
     final deadline = DateTime.now().add(until);
+    var notThere = 0;
     while (!_disposed && DateTime.now().isBefore(deadline)) {
       try {
         final told = await whatTheAgentSays(agentOrigin);
-        if (told != null) return told;
+        if (told != null && told.approvalNote.isNotEmpty) {
+          final read = await _readTheApproval(told.approvalNote);
+          if (read.verified) {
+            return told._asTheOwnerSaid(read.agentAid, read.grade);
+          }
+          // A note for another code is one from before, and this code waits on.
+          // One that was read and does not hold is asked again a few times: the
+          // address may only have been slow to prove itself.
+          if (read.opened && ++notThere >= 5) {
+            throw ControllerRequestRefused('this computer was approved, but it '
+                'could not confirm that the identity is at $agentOrigin, so '
+                'nothing was recorded: ${read.why}');
+          }
+        }
+      } on ControllerRequestRefused {
+        rethrow;
       } catch (_) {
         // Not yet, for one of many reasons that look the same from here.
       }
       await Future<void>.delayed(every);
     }
     return null;
+  }
+
+  /// Has the core beside this app read the owner's note, with the secret of the
+  /// code this computer shows, and check the identity it names.
+  Future<({bool opened, bool verified, String agentAid, String grade, String why})>
+      _readTheApproval(String note) async {
+    final res = await _plain.post(
+      Uri.parse('$_localCore/api/controller/read-approval'),
+      headers: const {'Content-Type': 'application/json'},
+      body: jsonEncode({'note': note}),
+    );
+    if (res.statusCode == 409) {
+      throw const ControllerRequestRefused('this computer no longer has the '
+          'code that was approved; ask for a new code and scan that');
+    }
+    if (res.statusCode != 200) {
+      throw Exception('this computer could not read the approval '
+          '(${res.statusCode}): ${res.body}');
+    }
+    final m = jsonDecode(res.body) as Map<String, dynamic>;
+    final aid = (m['agent_aid'] ?? '').toString();
+    return (
+      opened: m['opened'] == true,
+      verified: m['opened'] == true && m['verified'] == true && aid.isNotEmpty,
+      agentAid: aid,
+      grade: (m['grade'] ?? '').toString(),
+      why: (m['why'] ?? 'no reason given').toString(),
+    );
   }
 
   void dispose() {
@@ -383,7 +466,9 @@ class AControllerRequest {
     required this.offer,
   });
 
-  /// `https://{agent}/i/{token}`: what the QR holds, and all it holds.
+  /// `https://{agent}/i/{token}#…`: what the QR holds, and all it holds. FOR
+  /// THE OWNER'S CAMERA ONLY: never a clipboard, a log or a message, because
+  /// what follows the `#` is a secret until the owner has scanned it.
   final String url;
   final String token;
 
@@ -433,7 +518,24 @@ class WhatThisMachineWasTold {
     this.yourAuthorisationEnds,
     this.yourGrantStands = true,
     this.whyYourGrantDoesNotStand = '',
+    this.approvalNote = '',
   });
+
+  WhatThisMachineWasTold _asTheOwnerSaid(String aid, String grade) =>
+      WhatThisMachineWasTold(
+        agentAid: aid,
+        agentLabel: agentLabel,
+        yourLabel: yourLabel,
+        yourGrade: grade.isEmpty ? yourGrade : grade,
+        yourAuthorisationEnds: yourAuthorisationEnds,
+        yourGrantStands: yourGrantStands,
+        whyYourGrantDoesNotStand: whyYourGrantDoesNotStand,
+        approvalNote: approvalNote,
+      );
+
+  /// The note the owner's device locked for this machine. Only the core that
+  /// shows the code can read it.
+  final String approvalNote;
 
   /// Which identity this machine is now a front end for. Recorded alongside the
   /// address, because an address is not an identity.

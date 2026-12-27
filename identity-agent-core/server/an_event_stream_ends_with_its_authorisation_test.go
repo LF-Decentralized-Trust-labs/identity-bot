@@ -40,7 +40,7 @@ func (w *controllerWorld) anotherMachine(t *testing.T, grade ControllerGrade) (s
 	seed := bytes.Repeat([]byte{9}, ed25519.SeedSize)
 	pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
 	g, err := w.s.grantController(ControllerGrant{ControllerAID: iacrypto.NonTransferableAIDQB64(pub),
-		PublicKey: iacrypto.VerkeyQB64(pub), Label: "the other laptop", Grade: grade}, time.Now().UTC(), coretypes.Authority{})
+		PublicKey: iacrypto.VerkeyQB64(pub), Label: "the other laptop", Grade: grade, ApprovalNote: "locked"}, time.Now().UTC(), coretypes.Authority{})
 	if err != nil {
 		t.Fatal(err)
 	}

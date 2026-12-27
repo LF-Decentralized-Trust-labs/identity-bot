@@ -85,6 +85,10 @@ type CoreServer struct {
 	// execute that answers it (a_scanned_sign_in_is_fetched_once.go).
 	keptAsksMu sync.Mutex
 	keptAsks   map[string]keptAsk
+	// codeOnScreen is the code this computer shows to ask to act for an
+	// identity, with its secret (a_connection_is_proved_both_ways.go).
+	codeOnScreenMu sync.Mutex
+	codeOnScreen   *codeOnScreen
 	// controllerRequests are the computers that have left a signed offer here
 	// to act for this identity, served as an Ask until the offer expires or the
 	// owner grants the machine (a_computer_asks_to_act_for_an_identity.go).
@@ -1432,6 +1436,8 @@ func (s *CoreServer) buildRouterOf(addons []Addon, extras []func(chi.Router)) ch
 		// Agent and a moment and signed, so a captured offer cannot be replayed
 		// or repointed.
 		r.Post("/controller/offer", s.handleControllerOffer)
+		// Reads the owner's answer to that code. As local as the offer is.
+		r.Post("/controller/read-approval", s.handleReadAnApproval)
 		// Called on the OWNER's device to check a scanned offer before anybody
 		// is asked to approve it. The sole authentication of an offer; a bad one
 		// is refused here and no machine is shown to approve.

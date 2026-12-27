@@ -151,24 +151,31 @@ Future<String?> Function() theIdentityThatAdopted(
               const [];
       final want = Uri.tryParse(machineOrigin);
       if (want == null) return null;
-      for (final a in agents.whereType<Map<String, dynamic>>()) {
-        final url = Uri.tryParse((a['url'] ?? '').toString());
-        // Matched on scheme, host and port, not on the string. A machine's
-        // address is recorded with whatever path and trailing slash it arrived
-        // with, and comparing the text would miss the row for the machine being
-        // called — leaving the request unsigned with nothing saying why.
-        if (url == null) continue;
-        if (url.scheme != want.scheme ||
-            url.host != want.host ||
-            url.port != want.port) {
-          continue;
-        }
-        final owner = (a['owner_aid'] ?? '').toString();
-        // Empty means this machine was adopted before machines were adopted
-        // pairwise, so the ROOT owns it — an answer, not a gap, and one this
-        // client cannot act on: it signs only as identities minted per machine.
-        return owner.isEmpty ? null : owner;
-      }
+      // Scheme, host and port in the parsed form, so a recorded address that
+      // names its default port still matches. The path too: several machines of
+      // one owner can stand behind one relay that tells them apart by path, and
+      // each has an owner identity of its own.
+      String path(Uri u) =>
+          u.path.replaceAll(RegExp(r'/+$'), '').toLowerCase();
+      final onThatHost = [
+        for (final a in agents.whereType<Map<String, dynamic>>())
+          if (Uri.tryParse((a['url'] ?? '').toString()) case final url?
+              when url.scheme == want.scheme &&
+                  url.host == want.host &&
+                  url.port == want.port)
+            (path: path(url), owner: (a['owner_aid'] ?? '').toString())
+      ];
+      final there = onThatHost.where((a) => a.path == path(want));
+      // An address recorded with another path is still that machine when it is
+      // the only one on that host. With more than one, it is not guessed at.
+      final machine = there.isNotEmpty
+          ? there.first
+          : (onThatHost.length == 1 ? onThatHost.single : null);
+      // Empty means this machine was adopted before machines were adopted
+      // pairwise, so the ROOT owns it: an answer, not a gap, and one this
+      // client cannot act on, since it signs only as identities minted per
+      // machine.
+      if (machine != null && machine.owner.isNotEmpty) return machine.owner;
       return null;
     } catch (_) {
       return null;

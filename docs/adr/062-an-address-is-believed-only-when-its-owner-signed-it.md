@@ -270,7 +270,8 @@ The first is any answer with a status other than 200, as an Identity Agent from 
 question gives; a 200 that holds no proof, or no answer, is refused. The second is an
 identity founded before logs committed to a keyset, whose key is on another device. Refusing
 either would lock out a computer already paired when its authorisation ends and it asks
-again. Any other proof that does not hold is refused there too, a clock outside those limits
+again. Where the computer reads its owner's note (ADR-041 Amendment 3), only the second goes on: an
+Identity Agent that carried the note is new enough to answer. Any other proof that does not hold is refused there too, a clock outside those limits
 included.
 
 | Limit | Kind | Does it stop this change doing its job? | Fix | Task |

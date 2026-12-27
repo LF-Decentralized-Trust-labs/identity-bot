@@ -38,6 +38,7 @@ func TestAMachineLearnsItWasApprovedByAsking(t *testing.T) {
 
 	// The owner approves it, on the device holding the key.
 	me.Label = "the laptop in the study"
+	me.ApprovalNote = "locked for this machine"
 	if _, err := s.controllers().Grant(me, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
@@ -59,6 +60,10 @@ func TestAMachineLearnsItWasApprovedByAsking(t *testing.T) {
 	}
 	if got.YourGrade != GradeEnrolled {
 		t.Errorf("it was not told what it was approved as: %+v", got)
+	}
+	// Without the note the machine could not tell whose approval this is.
+	if got.YourApprovalNote != "locked for this machine" {
+		t.Errorf("it was not given the owner's note: %+v", got)
 	}
 }
 

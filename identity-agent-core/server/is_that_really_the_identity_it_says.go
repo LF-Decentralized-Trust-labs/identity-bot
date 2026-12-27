@@ -86,71 +86,78 @@ func (s *CoreServer) handleVerifyAnIdentityElsewhere(w http.ResponseWriter, r *h
 		return
 	}
 
+	writeJSON(w, s.verifyAnIdentityElsewhere(aid, oobi, nil))
+}
+
+// verifyAnIdentityElsewhere is that check, for a caller that already has a key engine. holds, when
+// given, is an entry the identity's log must have.
+func (s *CoreServer) verifyAnIdentityElsewhere(aid, oobi string, holds *keyLogEntry) verifyIdentityResponse {
 	// The address the identity's own routes hang off, which is what will be
 	// dialled from now on and so what has to prove itself.
 	at, err := whereAnIdentityIsServed(oobi, aid)
 	if err != nil {
-		writeJSON(w, verifyIdentityResponse{Why: err.Error()})
-		return
+		return verifyIdentityResponse{Why: err.Error()}
 	}
 
 	client := s.peerClient(15*time.Second, oobi)
 	events, err := fetchKELWith(client, oobi)
 	if err != nil {
-		writeJSON(w, verifyIdentityResponse{
-			Why: fmt.Sprintf("could not read the key history at %s: %v", oobi, err)})
-		return
+		return verifyIdentityResponse{
+			Why: fmt.Sprintf("could not read the key history at %s: %v", oobi, err)}
 	}
 	if len(events) == 0 {
-		writeJSON(w, verifyIdentityResponse{
-			Why: "that address published no key history, so nothing there can be checked"})
-		return
+		return verifyIdentityResponse{
+			Why: "that address published no key history, so nothing there can be checked"}
 	}
 
 	val, verr := s.KeriDriver.ValidateKEL(aid, events)
 	if verr != nil {
-		writeJSON(w, verifyIdentityResponse{
-			Why: fmt.Sprintf("the check could not run: %v", verr)})
-		return
+		return verifyIdentityResponse{
+			Why: fmt.Sprintf("the check could not run: %v", verr)}
 	}
 	if !val.KelVerified {
 		why := "that key history did not check out"
 		if len(val.ValidationErrors) > 0 {
 			why = val.ValidationErrors[0]
 		}
-		writeJSON(w, verifyIdentityResponse{Why: why})
-		return
+		return verifyIdentityResponse{Why: why}
 	}
 	// VERIFIED WITH NO KEY IS NOT VERIFIED, the same rule as the contact check
 	// next door and for the same reason: an answer of yes with nothing to check
 	// signatures against is one nobody can act on, and it would be acted on
 	// anyway.
 	if val.CurrentPublicKey == "" {
-		writeJSON(w, verifyIdentityResponse{
+		return verifyIdentityResponse{
 			Why: "that key history checked out and named no current key, which is " +
-				"not something this computer can act on"})
-		return
+				"not something this computer can act on"}
+	}
+
+	if holds != nil {
+		if err := logHoldsTheEntry(aid, events, *holds); err != nil {
+			return verifyIdentityResponse{Why: err.Error()}
+		}
 	}
 
 	if err := addressProvesTheKey(client, at, aid, events); err != nil {
-		cannotProve := errors.Is(err, errNoKeyProofGiven) || errors.Is(err, didcomm.ErrNothingTiesTheKeys)
+		// An Identity Agent that carried a note is new enough to give a proof. That an older identity's
+		// log says nothing of the keys proved is no matter of version, and the owner named that identity.
+		cannotProve := errors.Is(err, didcomm.ErrNothingTiesTheKeys) || (holds == nil && errors.Is(err, errNoKeyProofGiven))
 		if !cannotProve || !s.isAlreadyAFrontEndFor(aid, at) {
 			why := fmt.Sprintf("that address did not prove it holds the identity's keys: %v", err)
 			if errors.Is(err, errNoKeyProofGiven) {
 				why += " (the Identity Agent there may need updating)"
 			}
-			writeJSON(w, verifyIdentityResponse{Why: why})
-			return
+			return verifyIdentityResponse{Why: why}
 		}
 		log.Printf("[front-end] %s gave no proof that it holds the keys of %s; this computer already acts "+
 			"for that identity there, so it goes on as before", at, aid)
 	}
 
-	writeJSON(w, verifyIdentityResponse{
+	return verifyIdentityResponse{
 		Verified:  true,
 		AID:       aid,
 		PublicKey: val.CurrentPublicKey,
-	})
+	}
 }
 
 // isAlreadyAFrontEndFor is whether this computer is recorded as a front end for
