@@ -19,7 +19,6 @@ import (
 	"identity-agent-core/asset"
 	"identity-agent-core/drivers"
 	"identity-agent-core/login"
-	"identity-agent-core/watcher"
 
 	"github.com/go-chi/chi/v5"
 
@@ -824,33 +823,25 @@ func (s *CoreServer) verifyPresentedCredentialACDC(ctx context.Context, acdcJson
 	if s.KeriDriver == nil {
 		return false, "", "keri driver unavailable"
 	}
-	var issuerKelEvents []map[string]interface{}
 	cred, err := readCredentialHere(acdcJsonB64)
 	if err != nil {
 		return false, "", err.Error()
 	}
 	issuerAid := cred.Issuer
-	if issuerAid != "" {
-		issuerKelEvents = s.issuerLogForVerification(issuerAid)
+	// The issuer's log is asked about first (matters for third-party issuers): a
+	// fork is refused before anything is verified, and what is verified is
+	// judged against the latest key state.
+	issuance, err := s.issuerForVerification(ctx, cred)
+	if stopped := stoppedKeyLog(err); stopped != nil {
+		if stopped.result.Duplicity() {
+			return false, issuerAid, "issuer KEL duplicity: " + stopped.result.Reason
+		}
+		return false, issuerAid, "issuer KEL not checked: " + stopped.result.Reason
 	}
+	issuerKelEvents := issuance.issuerKel
 	if issuerKelEvents == nil {
 		return false, issuerAid, "issuer KEL not found"
 	}
-	// The watcher looks at the issuer's log first (matters for third-party
-	// issuers): a fork is refused before anything is verified, and what is
-	// verified is judged against the latest key state.
-	if issuerAid != "" {
-		var wRes *watcher.VerifyKelResult
-		issuerKelEvents, wRes = s.watchedLog(ctx, issuerAid, issuerKelEvents, watcher.SourceCredential, "", nil)
-		if wRes != nil && wRes.Stopped() {
-			if wRes.Duplicity() {
-				return false, issuerAid, "issuer KEL duplicity: " + wRes.Reason
-			}
-			return false, issuerAid, "issuer KEL not checked: " + wRes.Reason
-		}
-	}
-	issuance := s.issuanceLogForVerification(cred, issuerKelEvents)
-	issuerKelEvents = issuance.issuerKel
 	result, err := s.verifyCredentialHere(&drivers.DriverVerifyCredentialRequest{
 		AcdcJson:           acdcJsonB64,
 		IssuerKelEvents:    issuerKelEvents,

@@ -9,6 +9,10 @@ const (
 	SourceOOBI       SourceType = "oobi"
 	SourceCredential SourceType = "credential"
 	SourceManual     SourceType = "manual"
+	// SourceUnasked is a log somebody this agent did not ask sent it. What it
+	// proves refuses that log. It raises no alert about the identity it names, and
+	// is not remembered as what was seen of it.
+	SourceUnasked SourceType = "unasked"
 )
 
 // L2TrustGrade distinguishes bootstrap (controller-hinted) vs standing (verifier-selected).

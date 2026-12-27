@@ -269,6 +269,7 @@ func (s *CoreServer) keyLogAnchors(aid, ixn, said string) error {
 		if err != nil {
 			return fmt.Errorf("the key log up to %s cannot be judged: %w", ixn, err)
 		}
+		// key log not taken in: this agent's own log.
 		if _, err := drivers.VerifiedLogOf(aid, messages); err != nil {
 			return fmt.Errorf("the key log up to %s does not verify: %w", ixn, err)
 		}

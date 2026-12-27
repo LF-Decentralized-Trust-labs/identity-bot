@@ -196,6 +196,7 @@ func (s *CoreServer) theOrganisationsKeptLog(organisation string) []map[string]i
 	if err != nil {
 		return nil
 	}
+	// key log not taken in: the log already kept, verified again.
 	if _, err := drivers.VerifiedLogOf(organisation, msgs); err != nil {
 		return nil
 	}

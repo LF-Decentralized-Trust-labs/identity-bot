@@ -318,6 +318,7 @@ func itsLogVerifies(aid string, records []store.EventRecord) error {
 	if err != nil {
 		return err
 	}
+	// key log not taken in: a log this agent keeps its own events in.
 	_, err = drivers.VerifiedLogOf(aid, messages)
 	return err
 }

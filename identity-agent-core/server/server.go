@@ -3349,28 +3349,19 @@ func (s *CoreServer) handleVerifyCredential(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "The credential cannot be read", err.Error())
 		return
 	}
-	var issuerKelEvents []map[string]interface{}
-	if cred.Issuer != "" {
-		issuerKelEvents = s.issuerLogForVerification(cred.Issuer)
-	}
-	// The watcher looks at the issuer's log first, so what is verified below is
-	// judged against the latest key state, and a log that forks is refused
-	// before anything is.
-	if issuerKelEvents != nil && cred.Issuer != "" {
-		var wRes *watcher.VerifyKelResult
-		issuerKelEvents, wRes = s.watchedLog(r.Context(), cred.Issuer, issuerKelEvents, watcher.SourceCredential, "", nil)
-		if wRes != nil && wRes.Stopped() {
-			if wRes.Duplicity() {
-				writeError(w, http.StatusConflict, "Issuer KEL duplicity detected", wRes.Reason)
-			} else {
-				writeError(w, http.StatusConflict, "Issuer KEL could not be checked", wRes.Reason)
-			}
-			return
+	// The issuer's log is asked about first (issuerForVerification), so what is
+	// verified below is judged against the latest key state, and a log that forks
+	// is refused before anything is.
+	issuance, err := s.issuerForVerification(r.Context(), cred)
+	if stopped := stoppedKeyLog(err); stopped != nil {
+		if stopped.result.Duplicity() {
+			writeError(w, http.StatusConflict, "Issuer KEL duplicity detected", stopped.result.Reason)
+		} else {
+			writeError(w, http.StatusConflict, "Issuer KEL could not be checked", stopped.result.Reason)
 		}
+		return
 	}
-
-	issuance := s.issuanceLogForVerification(cred, issuerKelEvents)
-	issuerKelEvents = issuance.issuerKel
+	issuerKelEvents := issuance.issuerKel
 
 	// Revocation is read from the registry's transaction log where this agent
 	// holds the registry state itself (see verifyCredentialHere).
@@ -3461,26 +3452,29 @@ func (s *CoreServer) handleVerifyCredentialChain(w http.ResponseWriter, r *http.
 			return nil, false
 		}
 
-		var issuerKelEvents []map[string]interface{}
 		issuerAid := cred.Issuer
-		if issuerAid != "" {
-			issuerKelEvents = s.issuerLogForVerification(issuerAid)
-			if issuerKelEvents == nil {
-				warnings = append(warnings, "No KEL found for issuer "+issuerAid+"; issuer checks skipped")
-			}
+		step.IssuerAid = issuerAid
+		step.Said = cred.SAID
+		step.SchemaSaid = cred.SchemaSAID
+		issuance, err := s.issuerForVerification(r.Context(), cred)
+		if err != nil {
+			// This issuer's key history is not trusted, so nothing it signed is.
+			step.IssuerStatus = issuerNotCheckedFmt + err.Error()
+			step.Errors = append(step.Errors, err.Error())
+			allErrors = append(allErrors, err.Error())
+			chain = append(chain, step)
+			return cred, false
 		}
-
-		issuance := s.issuanceLogForVerification(cred, issuerKelEvents)
-		issuerKelEvents = issuance.issuerKel
+		issuerKelEvents := issuance.issuerKel
+		if issuerAid != "" && issuerKelEvents == nil {
+			warnings = append(warnings, "No KEL found for issuer "+issuerAid+"; issuer checks skipped")
+		}
 		driverReq := &drivers.DriverVerifyCredentialRequest{
 			AcdcJson:        jsonB64,
 			IssuerKelEvents: issuerKelEvents,
 		}
 		result, err := s.verifyCredentialHere(driverReq, cred, issuance)
 
-		step.IssuerAid = issuerAid
-		step.Said = cred.SAID
-		step.SchemaSaid = cred.SchemaSAID
 		if err != nil {
 			step.Valid = false
 			step.Errors = append(step.Errors, err.Error())
@@ -3796,6 +3790,7 @@ func (s *CoreServer) handleResolveOobi(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// key log not taken in: reports what an address publishes; nothing of it is kept.
 	result, err := s.KeriDriver.ResolveOobi(req.URL)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "OOBI resolution failed", err.Error())
@@ -4560,72 +4555,23 @@ func (s *CoreServer) handleResolveOobiContact(w http.ResponseWriter, r *http.Req
 	kelCount := len(oobiData.KEL)
 	log.Printf("[identity-agent-core] OOBI-RESOLVE: Success — AID=%s, alias=%s, KEL events=%d", oobiData.AID, oobiData.Alias, kelCount)
 
-	// Check the key log this stranger just handed us.
-	//
-	// Preferring the canonical bytes is the whole of it. From the parsed events
-	// alone, neither of the two questions that matter can be answered: whether
-	// the inception actually derives the identifier being claimed, and whether
-	// anything in the log was signed. What remains is that the fields refer to
-	// each other consistently, which a forged log does too — because whoever
-	// forged it wrote every one of those fields.
-	// A standing watcher sees the log before it is checked or kept: a fork is
-	// refused here, and a log a watcher shows to be stale is replaced by the
-	// latest one.
-	if kelCount > 0 {
-		var wRes *watcher.VerifyKelResult
-		oobiData.KEL, wRes = s.watchedLog(r.Context(), oobiData.AID, oobiData.KEL, watcher.SourceOOBI, req.OobiURL, oobiData.Watchers)
-		if wRes != nil && wRes.Stopped() {
-			writeStopped(w, oobiData.AID, wRes)
-			return
-		}
-		kelCount = len(oobiData.KEL)
+	// Check the key log this stranger just handed us (checkKeyLog): what the
+	// watchers and the open alerts say of it first, then the log itself, from
+	// the bytes it was published as. What goes on is the latest log.
+	checked, err := s.checkKeyLog(r.Context(), shownKeyLog{
+		AID: oobiData.AID, Records: oobiData.KEL, ServedKey: oobiData.PublicKey, Receipts: oobiData.Receipts,
+		Source: watcher.SourceOOBI, From: req.OobiURL, Watchers: oobiData.Watchers,
+	})
+	if err != nil {
+		writeStoppedKeyLog(w, oobiData.AID, err)
+		return
 	}
-	kelVerified := false
-	witnessed := false
-	currentPublicKey := oobiData.PublicKey
-	var validationErrors []string
-	if s.KeriDriver != nil && kelCount > 0 {
-		var valResult *drivers.DriverValidateKELResponse
-		var err error
-		if in, ok := drivers.ValidateKELInputFromRecords(oobiData.AID, oobiData.KEL); ok {
-			in.Receipts = drivers.WitnessReceiptsFromWire(oobiData.Receipts)
-			valResult, err = s.KeriDriver.ValidateKELBytes(in)
-		} else {
-			// The log came without the bytes it was published as — an older
-			// agent, or another implementation that does not send them. Only
-			// the structure can be looked at, and the result says so rather
-			// than reading as a verification that happened.
-			log.Printf("[identity-agent-core] OOBI-RESOLVE: %s published no canonical bytes; "+
-				"its log can be read but its signatures cannot be checked", oobiData.AID)
-			valResult, err = s.KeriDriver.ValidateKEL(oobiData.AID, oobiData.KEL)
-		}
-		if err != nil {
-			log.Printf("[identity-agent-core] OOBI-RESOLVE: KEL validation error for %s: %v", oobiData.AID, err)
-			validationErrors = []string{err.Error()}
-		} else {
-			// Verified with no key is not verified (see EnsureKeriContact): the
-			// fallback is the key the peer served.
-			kelVerified = valResult.KelVerified && valResult.CurrentPublicKey != ""
-			witnessed = valResult.Witnessed
-			if valResult.CurrentPublicKey != "" {
-				currentPublicKey = valResult.CurrentPublicKey
-			}
-			validationErrors = valResult.ValidationErrors
-			log.Printf("[identity-agent-core] OOBI-RESOLVE: KEL validated=%v witnessed=%v events=%d for %s",
-				kelVerified, witnessed, valResult.EventsValidated, oobiData.AID)
-		}
-
-		kelRecord := store.ContactKELRecord{
-			AID:              oobiData.AID,
-			KEL:              oobiData.KEL,
-			KelVerified:      kelVerified,
-			Witnessed:        witnessed,
-			CurrentPublicKey: currentPublicKey,
-			EventsValidated:  kelCount,
-			ValidationErrors: validationErrors,
-			ValidatedAt:      time.Now().UTC().Format(time.RFC3339),
-		}
-		if err := s.DataStore.SaveContactKEL(kelRecord); err != nil {
+	oobiData.KEL, kelCount = checked.records, len(checked.records)
+	kelVerified, currentPublicKey, validationErrors := checked.verified, checked.key, checked.errors
+	if kelCount > 0 && (s.KeriDriver != nil || kelVerified) {
+		log.Printf("[identity-agent-core] OOBI-RESOLVE: KEL validated=%v witnessed=%v events=%d for %s (%v)",
+			kelVerified, checked.witnessed, kelCount, oobiData.AID, checked.notRun)
+		if err := s.keepCheckedKeyLog(checked); err != nil {
 			log.Printf("[identity-agent-core] OOBI-RESOLVE: Failed to store contact KEL for %s: %v", oobiData.AID, err)
 			// A log the store refuses is not an answer: nothing below may report
 			// its key, so the caller is refused rather than told "resolved".
@@ -4642,7 +4588,7 @@ func (s *CoreServer) handleResolveOobiContact(w http.ResponseWriter, r *http.Req
 	// decides whether the contact can be asked to witness and what an event would
 	// name to designate it.
 	s.recordWhatAContactPublished(client, req.OobiURL, whatItPublished{AID: oobiData.AID,
-		BackendType: oobiData.BackendType, WitnessKey: oobiData.WitnessKey, EntityType: oobiData.EntityType}, oobiData.KEL)
+		BackendType: oobiData.BackendType, WitnessKey: oobiData.WitnessKey, EntityType: oobiData.EntityType}, checked)
 
 	result := map[string]interface{}{
 		"resolved":          true,
@@ -4739,56 +4685,28 @@ func (s *CoreServer) handleAddContact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Check the key log, from the bytes it was published as where they came
-	// with it. See the note on the other resolve path: the parsed events alone
-	// cannot show that the inception derives this identifier, nor that anything
-	// was signed, and a forged log satisfies everything that remains.
-	// The same check the resolve path makes, and before the log is checked or
-	// kept, because this is the path that keeps the contact: a log that forks must
-	// not become a contact because the person went straight to adding it, and a
-	// log a watcher shows to be stale is replaced by the latest one.
-	if len(oobiData.KEL) > 0 {
-		var wRes *watcher.VerifyKelResult
-		oobiData.KEL, wRes = s.watchedLog(r.Context(), oobiData.AID, oobiData.KEL, watcher.SourceOOBI, req.OobiURL, oobiData.Watchers)
-		if wRes != nil && wRes.Stopped() {
-			writeStopped(w, oobiData.AID, wRes)
-			return
-		}
+	// The same check every other path that takes in a key log makes
+	// (checkKeyLog), and before the log is kept, because this is the path that
+	// keeps the contact: a log that forks must not become a contact because the
+	// person went straight to adding it.
+	checked, err := s.checkKeyLog(r.Context(), shownKeyLog{
+		AID: oobiData.AID, Records: oobiData.KEL, ServedKey: oobiData.PublicKey,
+		Source: watcher.SourceOOBI, From: req.OobiURL, Watchers: oobiData.Watchers,
+	})
+	if err != nil {
+		writeStoppedKeyLog(w, oobiData.AID, err)
+		return
 	}
-
-	kelVerified := false
-	currentPublicKey := oobiData.PublicKey
-	if s.KeriDriver != nil && len(oobiData.KEL) > 0 {
-		var valResult *drivers.DriverValidateKELResponse
-		var err error
-		if in, ok := drivers.ValidateKELInputFromRecords(oobiData.AID, oobiData.KEL); ok {
-			valResult, err = s.KeriDriver.ValidateKELBytes(in)
-		} else {
-			valResult, err = s.KeriDriver.ValidateKEL(oobiData.AID, oobiData.KEL)
-		}
-		if err != nil {
-			log.Printf("[identity-agent-core] CONTACT: KEL validation error for %s: %v", oobiData.AID, err)
-		} else {
-			kelVerified = valResult.KelVerified && valResult.CurrentPublicKey != ""
-			if valResult.CurrentPublicKey != "" {
-				currentPublicKey = valResult.CurrentPublicKey
-			}
-			kelRecord := store.ContactKELRecord{
-				AID:              oobiData.AID,
-				KEL:              oobiData.KEL,
-				KelVerified:      kelVerified,
-				CurrentPublicKey: currentPublicKey,
-				EventsValidated:  len(oobiData.KEL),
-				ValidationErrors: valResult.ValidationErrors,
-				ValidatedAt:      time.Now().UTC().Format(time.RFC3339),
-			}
-			if err := s.DataStore.SaveContactKEL(kelRecord); err != nil {
-				log.Printf("[identity-agent-core] CONTACT: Failed to store KEL for %s: %v", oobiData.AID, err)
-				if errors.Is(err, store.ErrLogDoesNotExtend) {
-					writeError(w, http.StatusConflict, "Key history does not continue",
-						"the key history at that address does not carry on from the one this agent already trusts for that identity")
-					return
-				}
+	kelVerified, currentPublicKey := checked.verified, checked.key
+	if len(checked.records) > 0 {
+		if checked.notRun != nil {
+			log.Printf("[identity-agent-core] CONTACT: KEL validation error for %s: %v", oobiData.AID, checked.notRun)
+		} else if err := s.keepCheckedKeyLog(checked); err != nil {
+			log.Printf("[identity-agent-core] CONTACT: Failed to store KEL for %s: %v", oobiData.AID, err)
+			if errors.Is(err, store.ErrLogDoesNotExtend) {
+				writeError(w, http.StatusConflict, "Key history does not continue",
+					"the key history at that address does not carry on from the one this agent already trusts for that identity")
+				return
 			}
 		}
 	}
@@ -4822,7 +4740,7 @@ func (s *CoreServer) handleAddContact(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case kelVerified:
 		contactStatus = "verified"
-	case s.KeriDriver != nil && len(oobiData.KEL) > 0:
+	case (s.KeriDriver != nil || checked.notRun == nil) && len(oobiData.KEL) > 0:
 		contactStatus = "unverified"
 	}
 	// The owner naming this contact by address is the owner agreeing to it, as
@@ -4874,7 +4792,7 @@ func (s *CoreServer) handleAddContact(w http.ResponseWriter, r *http.Request) {
 	// What it can do for others: see the other resolve path. Asked once the
 	// contact is saved, as that waits for its address.
 	s.recordWhatAContactPublished(client, req.OobiURL, whatItPublished{AID: oobiData.AID,
-		BackendType: oobiData.BackendType, WitnessKey: oobiData.WitnessKey, EntityType: oobiData.EntityType}, oobiData.KEL)
+		BackendType: oobiData.BackendType, WitnessKey: oobiData.WitnessKey, EntityType: oobiData.EntityType}, checked)
 
 	publicURL := s.getPublicURL(r)
 	s.inBackground(func(context.Context) {
@@ -4962,6 +4880,17 @@ func (s *CoreServer) handleAcceptContact(w http.ResponseWriter, r *http.Request)
 
 	if acceptReq.ContactCategory == "" {
 		acceptReq.ContactCategory = "general"
+	}
+
+	// The log this request came with is asked about once more: what is known of
+	// this identity may have changed while the request waited for the owner.
+	if err := s.checkAWaitingContact(r.Context(), aid); err != nil {
+		if stoppedKeyLog(err) == nil {
+			writeContactNotChanged(w, aid, err)
+			return
+		}
+		writeStoppedKeyLog(w, aid, err)
+		return
 	}
 
 	notWaiting := ""

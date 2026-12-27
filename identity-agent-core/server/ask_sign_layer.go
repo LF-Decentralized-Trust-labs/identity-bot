@@ -450,6 +450,7 @@ func (s *CoreServer) resolveSignerKey(signerOOBI string) ([]byte, error) {
 	if i := strings.LastIndex(aid, "/"); i >= 0 {
 		aid = aid[i+1:]
 	}
+	// key log not taken in: whose signature this one request carries; nothing of the log is kept, and whoever becomes a contact by it is checked then.
 	return login.KeyFromOOBI(s.peerClient(15*time.Second, signerOOBI), signerOOBI, aid)
 }
 

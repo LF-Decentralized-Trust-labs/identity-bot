@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"identity-agent-core/store"
+	"identity-agent-core/watcher"
 )
 
 func storeRecord(aid string, kel []map[string]interface{}) store.ContactKELRecord {
@@ -110,7 +112,15 @@ func TestAForkedKeyLogIsNotKept(t *testing.T) {
 	if err := s.DataStore.SaveContactKEL(storeRecord(w.c.aid, held)); err != nil {
 		t.Fatal(err)
 	}
-	if s.keepCaughtUpKeyLog(w.c.aid, fork) {
+	keeps := func(kel []map[string]interface{}) bool {
+		t.Helper()
+		checked, err := s.checkKeyLog(context.Background(), shownKeyLog{AID: w.c.aid, Records: kel, Source: watcher.SourceCredential})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.keepCaughtUpKeyLog(checked)
+	}
+	if keeps(fork) {
 		t.Fatal("a log that does not carry on from the held one was kept")
 	}
 	got, _ := s.DataStore.GetContactKEL(w.c.aid)
@@ -118,11 +128,11 @@ func TestAForkedKeyLogIsNotKept(t *testing.T) {
 		t.Fatalf("the held record changed: %+v", got)
 	}
 	// And a shorter or equal one is not a step forward either.
-	if s.keepCaughtUpKeyLog(w.c.aid, held) {
+	if keeps(held) {
 		t.Fatal("a log that adds nothing was kept")
 	}
 	// The honest extension is kept.
-	if !s.keepCaughtUpKeyLog(w.c.aid, caughtUp) {
+	if !keeps(caughtUp) {
 		t.Fatal("the honest extension was not kept")
 	}
 }

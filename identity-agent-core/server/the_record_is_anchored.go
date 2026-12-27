@@ -815,6 +815,7 @@ func (s *CoreServer) checkAnchors() (anchorCheck, error) {
 		_ = json.Unmarshal(raw, &parsed)
 		kel = append(kel, parsed)
 	}
+	// key log not taken in: the log of this agent's own record identity.
 	if got, err := drivers.ValidateKELFromBytes(in); err != nil || !got.KelVerified {
 		return broken(0, "the record identity's key log does not verify")
 	}

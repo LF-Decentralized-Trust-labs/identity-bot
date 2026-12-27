@@ -482,6 +482,7 @@ func (s *CoreServer) theOrganisationsLogAsFollowed(in redeemedInvite, ev *keri.E
 	if err != nil {
 		return nil, nil, 0, fmt.Sprintf("the organisation's key history does not prove itself (%v), so this device will not sign a change to it", err), http.StatusConflict
 	}
+	// key log not taken in: read for the one rotation being signed, and put to the log's own witnesses below.
 	verified, err := drivers.VerifiedLogOf(in.siteAID, msgs)
 	if err != nil {
 		return nil, nil, 0, fmt.Sprintf("the organisation's key history does not check out (%v), so this device will not sign a change to it", err), http.StatusConflict

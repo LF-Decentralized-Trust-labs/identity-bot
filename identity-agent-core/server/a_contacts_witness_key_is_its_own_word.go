@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"time"
 
-	"identity-agent-core/store"
 	"identity-agent-core/witness"
 )
 
@@ -31,15 +29,15 @@ type whatItPublished struct {
 }
 
 // recordWhatAContactPublished keeps p, read at oobi through client together
-// with the key log records, where the address shows it holds the keys of the
+// with the key log checked, where the address shows it holds the keys of the
 // identity p names. Without that it keeps neither the witness key nor the
 // backend, and a contact is still a contact with neither known. The kind alone
 // is then kept to be shown (keepAKindToShow).
-func (s *CoreServer) recordWhatAContactPublished(client *http.Client, oobi string, p whatItPublished, records []map[string]interface{}) {
+func (s *CoreServer) recordWhatAContactPublished(client *http.Client, oobi string, p whatItPublished, checked checkedKeyLog) {
 	if s.WitnessService == nil || p.AID == "" {
 		return
 	}
-	if err := s.keepWhatAContactProves(client, oobi, p, records); err != nil {
+	if err := s.keepWhatAContactProves(client, oobi, p, checked); err != nil {
 		log.Printf("[contacts] the witness key and backend of %s are not taken from %s: %v", p.AID, oobi, err)
 		s.keepAKindToShow(p)
 	}
@@ -50,11 +48,12 @@ func (s *CoreServer) recordWhatAContactPublished(client *http.Client, oobi strin
 //
 // The log is kept before anything is asked. What is already held and said again
 // is left as it is, with nothing asked.
-func (s *CoreServer) keepWhatAContactProves(client *http.Client, oobi string, p whatItPublished, records []map[string]interface{}) error {
+func (s *CoreServer) keepWhatAContactProves(client *http.Client, oobi string, p whatItPublished, checked checkedKeyLog) error {
+	records := checked.records
 	if s.KeriDriver == nil || len(records) == 0 {
 		return errors.New("there is no key log to check, or nothing to check it with")
 	}
-	if err := s.keepAContactsLog(p.AID, records); err != nil {
+	if err := s.keepAContactsLog(checked); err != nil {
 		return err
 	}
 	if isNew, err := s.saysSomethingNew(p); err != nil || !isNew {
@@ -73,7 +72,7 @@ func (s *CoreServer) keepWhatAContactProves(client *http.Client, oobi string, p 
 	s.contactSaysMu.Lock()
 	defer s.contactSaysMu.Unlock()
 	if held, err := s.DataStore.GetContactKEL(p.AID); err != nil || held == nil || !held.KelVerified || !theSameLog(held.KEL, records) {
-		return errors.New("the key log held changed while the address was asked for a proof")
+		return errors.New("the key log held is not the one the address was asked about")
 	}
 	before, err := s.WitnessService.ContactMetaFor(p.AID)
 	if err != nil {
@@ -125,29 +124,20 @@ func (s *CoreServer) keepAKindToShow(p whatItPublished) {
 	s.WitnessService.RecordContactCapability(p.AID, "", "", witness.UnprovedKind(p.EntityType))
 }
 
-// keepAContactsLog is nil where records is, or has now become, the verified log
-// held for aid. A log that does not verify, or does not carry on from the
-// verified one held, is refused and changes nothing.
-func (s *CoreServer) keepAContactsLog(aid string, records []map[string]interface{}) error {
-	held, err := s.DataStore.GetContactKEL(aid)
+// keepAContactsLog is nil where checked is, or has now become, the verified log
+// held for its contact, and where the one held stays because checked, sent
+// unasked, changes no key (keepCheckedKeyLog). A log that does not verify, or
+// does not carry on from the verified one held, is refused and changes nothing.
+func (s *CoreServer) keepAContactsLog(checked checkedKeyLog) error {
+	held, err := s.DataStore.GetContactKEL(checked.aid)
 	if err != nil {
 		return fmt.Errorf("the key log held cannot be read: %w", err)
 	}
-	if held != nil && held.KelVerified && theSameLog(held.KEL, records) {
+	if held != nil && held.KelVerified && theSameLog(held.KEL, checked.records) {
 		return nil
 	}
-	v, err := s.KeriDriver.ValidateKEL(aid, records)
-	switch {
-	case err != nil:
-		return fmt.Errorf("its key log could not be checked: %w", err)
-	case !v.KelVerified:
-		return errors.New("its key log did not verify")
-	case v.CurrentPublicKey == "":
-		return errors.New("its key log names no one key that signs for it alone, so no address can prove it holds it")
+	if !checked.verified {
+		return fmt.Errorf("its key log does not verify with one key that signs for it alone, so no address can prove it holds it: %s", checked.whyNotVerified())
 	}
-	return s.DataStore.SaveContactKEL(store.ContactKELRecord{
-		AID: aid, KEL: records, KelVerified: true, CurrentPublicKey: v.CurrentPublicKey,
-		EventsValidated: v.EventsValidated, ValidatedAt: time.Now().UTC().Format(time.RFC3339),
-		Witnessed: v.Witnessed,
-	})
+	return s.keepCheckedKeyLog(checked)
 }

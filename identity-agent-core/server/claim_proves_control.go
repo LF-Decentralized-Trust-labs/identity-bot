@@ -73,6 +73,7 @@ func (s *CoreServer) aKeyLogAndSignatureProveControl(
 			"an owner in without verifying one is how a machine ends up answering to whoever asked first", errCouldNotCheck)
 	}
 
+	// key log not taken in: proof of control for this one exchange; nothing of it is kept.
 	result, err := s.KeriDriver.ValidateKEL(aid, kel)
 	if err != nil {
 		return fmt.Errorf("%w: could not check the key log for %s: %v", errCouldNotCheck, aid, err)

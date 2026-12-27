@@ -176,6 +176,7 @@ func catchUpKeyLog(client *http.Client, issuer string, kel []map[string]interfac
 			if !ok {
 				continue
 			}
+			// key log not taken in: picks the longest candidate, which is checked before it is used (checkCaughtUpIssuer).
 			if val, err := drivers.ValidateKELFromBytes(in); err != nil || !val.KelVerified {
 				continue
 			}

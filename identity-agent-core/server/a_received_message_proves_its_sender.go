@@ -286,6 +286,7 @@ func (s *CoreServer) keysWereTied(n store.Notification, did *didcomm.DID) error 
 	if s.KeriDriver == nil {
 		return fmt.Errorf("this device has no key engine to check the sender's key history with")
 	}
+	// key log not taken in: the sender's log as it was kept with a message received earlier.
 	val, err := s.KeriDriver.ValidateKEL(n.FromAID, at)
 	if err != nil || val == nil || !val.KelVerified || val.CurrentPublicKey == "" {
 		return fmt.Errorf("the sender's key history as it stood then does not check out")

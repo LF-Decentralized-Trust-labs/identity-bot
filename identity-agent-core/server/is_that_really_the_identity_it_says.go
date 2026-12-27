@@ -107,6 +107,7 @@ func (s *CoreServer) handleVerifyAnIdentityElsewhere(w http.ResponseWriter, r *h
 		return
 	}
 
+	// key log not taken in: reports what that address proves of itself; nothing of it is kept.
 	val, verr := s.KeriDriver.ValidateKEL(aid, events)
 	if verr != nil {
 		writeJSON(w, verifyIdentityResponse{

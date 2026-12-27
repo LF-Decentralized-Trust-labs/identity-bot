@@ -432,6 +432,7 @@ func (s *CoreServer) theWholeLogOf(aid string, presented []map[string]interface{
 		if err != nil {
 			return err
 		}
+		// key log not taken in: the log of the organisation this machine is to become, brought by its owners.
 		_, err = drivers.VerifiedLogOf(aid, msgs)
 		return err
 	}
@@ -510,6 +511,7 @@ func (rp *aReplacement) build(req keriengine.PrepareRequest) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	// key log not taken in: the log of the organisation this machine is to become (theWholeLogOf).
 	verified, err := drivers.VerifiedLogOf(rp.Organisation, msgs)
 	if err != nil {
 		return nil, err
@@ -667,6 +669,7 @@ func (s *CoreServer) theReplacingMachineSignsAndRecords(c *OwnerCeremony, raw []
 	if err != nil {
 		return err
 	}
+	// key log not taken in: the log of the organisation this machine is to become (theWholeLogOf).
 	if _, err := drivers.VerifiedLogOf(rp.Organisation, msgs); err != nil {
 		return fmt.Errorf("the owners' signatures do not make the rotation: %w", err)
 	}

@@ -586,6 +586,7 @@ func verifyOwnerSignatures(aid string, records []map[string]interface{}, text []
 	if err != nil {
 		return refusedAs("owner_log_invalid", "%v", err)
 	}
+	// key log not taken in: the owner's log that came with the approval being checked; nothing of it is kept.
 	res, err := keri.ValidateSignedKEL(msgs)
 	if err != nil || res.Identifier != aid {
 		return refusedAs("owner_log_invalid", "the owner identity's log does not verify as %s: %v", aid, err)

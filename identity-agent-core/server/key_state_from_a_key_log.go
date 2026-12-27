@@ -108,6 +108,7 @@ func keyStateMessages(req keyStateRequest) ([][]byte, error) {
 // KeyStateOf verifies messages as aid's key log and returns the key state it
 // establishes.
 func KeyStateOf(aid string, messages [][]byte) (*KeyState, error) {
+	// key log not taken in: answers what the log sent establishes by itself; nothing of it is kept.
 	if _, err := drivers.VerifiedLogOf(aid, messages); err != nil {
 		return nil, err
 	}

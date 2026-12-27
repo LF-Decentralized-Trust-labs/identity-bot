@@ -115,6 +115,7 @@ func keyLogVerifies(t coretypes.TB, s *CoreServer) {
 		in.RawEvents = append(in.RawEvents, raw)
 		in.Signatures = append(in.Signatures, ev.ControllerSignatures())
 	}
+	// key log not taken in: a test's own log.
 	if res, err := drivers.ValidateKELFromBytes(in); err != nil || !res.KelVerified {
 		t.Fatalf("the key log does not verify: %v %+v", err, res)
 	}

@@ -325,6 +325,7 @@ func (reg *keyRegistry) load() {
 // provesItIsFor checks that k's key log derives aid and puts in force the key
 // k records.
 func (k registeredKey) provesItIsFor(aid string) error {
+	// key log not taken in: the log of an identifier made for one relationship, published by its own controller.
 	pub, err := login.KeyFromKeyLog(aid, k.KeyLog)
 	if err != nil {
 		return err
@@ -480,6 +481,7 @@ func (s *CoreServer) handleRegisterPairwise(w http.ResponseWriter, r *http.Reque
 			"that proves it belongs to the identity", http.StatusBadRequest)
 		return
 	}
+	// key log not taken in: the log of an identifier made for one relationship, published by its own controller.
 	pub, err := login.KeyFromKeyLog(body.AID, body.KeyLog)
 	if err != nil {
 		http.Error(w, "refused: "+err.Error(), http.StatusForbidden)
@@ -513,6 +515,7 @@ func (s *CoreServer) handleKeyFromKeyLog(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "aid and key_log required", http.StatusBadRequest)
 		return
 	}
+	// key log not taken in: answers what the log sent establishes by itself; nothing of it is kept.
 	pub, err := login.KeyFromKeyLog(body.AID, body.KeyLog)
 	if err != nil {
 		jsonreply.Write(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
