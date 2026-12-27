@@ -424,7 +424,8 @@ func chainSays(t coretypes.TB, s *CoreServer) map[string]any {
 
 func recordDB(t coretypes.TB, s *CoreServer) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(s.DataDir, "identity.db"))
+	// It waits for what the server's background work is writing meanwhile.
+	db, err := sql.Open("sqlite", filepath.Join(s.DataDir, "identity.db")+"?_pragma=busy_timeout(10000)")
 	if err != nil {
 		t.Fatal(err)
 	}

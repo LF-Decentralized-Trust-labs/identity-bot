@@ -26,10 +26,11 @@ func credentialBody(t *testing.T, said string) json.RawMessage {
 func TestTheIssuerComesFromTheEnvelopeNotTheBody(t *testing.T) {
 	s := agentWithDerivedIdentity(t)
 	_ = s.DataStore.SaveContact(store.ContactRecord{AID: "EREALISSUER", Status: "accepted"})
+	said, acdc := aCredentialBy(t, "EREALISSUER", "hello")
 
 	// A body that tries to name a different issuer — the field does not exist,
 	// so there is nothing to honour even if a sender adds one.
-	raw := []byte(`{"said":"ECRED1","acdc_json":"{}","issuer_aid":"ESOMEBODY-TRUSTED","credential_type":"employment"}`)
+	raw := []byte(`{"said":"` + said + `","acdc_json":"` + acdc + `","issuer_aid":"ESOMEBODY-TRUSTED","credential_type":"employment"}`)
 
 	if err := (credentialIssuance{}).Perform(s, InboundMessage{
 		ToAID: "EOURS", FromAID: "EREALISSUER", Type: didcomm.TypeCredentialIssuance, Body: raw,
@@ -37,7 +38,7 @@ func TestTheIssuerComesFromTheEnvelopeNotTheBody(t *testing.T) {
 		t.Fatalf("a credential from an accepted contact was refused: %v", err)
 	}
 
-	got, err := s.DataStore.GetCredential("ECRED1")
+	got, err := s.DataStore.GetCredential(said)
 	if err != nil || got == nil {
 		t.Fatal("the credential was not kept")
 	}

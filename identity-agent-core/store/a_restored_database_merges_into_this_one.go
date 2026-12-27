@@ -46,7 +46,8 @@ import (
 // is for a machine that has lost an identity, not for winding one back, and
 // silently deleting rows somebody added since the backup is the worse failure.
 // Two kinds of table are the exception, both because adding would corrupt
-// rather than accumulate — see copyTable.
+// rather than accumulate — see copyTable. A credential's record is brought in
+// by the rule every other one is kept by (one_identifier_one_credential.go).
 //
 // THE IDENTITY ROW IS THE ONE EXCEPTION TO "TABLES ARE COPIED". It says which
 // identity this Identity Agent is, so it is written only as every first
@@ -70,6 +71,9 @@ type ImportReport struct {
 	// contact which the backup's does not carry on from (an older log, a fork,
 	// or one that is not verified). The held log stays.
 	ContactLogsKept int
+	// Credentials names the backup's credentials that did not come back as they
+	// were.
+	Credentials RestoredCredentials
 }
 
 // ImportSnapshotReport is ImportSnapshot, and also reports what it kept.
@@ -252,6 +256,9 @@ func (s *SQLiteStore) importSnapshot(path string, with SeedAndKind, report *Impo
 		if o.name == identityTable {
 			continue // written by mergeTheIdentityRow, behind its proof
 		}
+		if o.name == "credentials" {
+			continue // brought in last, by what the key logs say
+		}
 		if err := copyTable(ctx, tx, conn, o.name, shadow[o.name]); err != nil {
 			return err
 		}
@@ -264,6 +271,15 @@ func (s *SQLiteStore) importSnapshot(path string, with SeedAndKind, report *Impo
 	}
 	// After the key logs are in: the proof reads the backup's own log.
 	if err := mergeTheIdentityRow(ctx, tx, with); err != nil {
+		return err
+	}
+	// After the identity and every key log: they say who issued a credential and
+	// whether it is revoked.
+	bringIn := func() error { return mergeCredentials(ctx, tx, report) }
+	if everyRow {
+		bringIn = func() error { return putBackCredentials(ctx, tx) }
+	}
+	if err := bringIn(); err != nil {
 		return err
 	}
 
@@ -569,6 +585,9 @@ func copyTable(ctx context.Context, tx *sql.Tx, conn *sql.Conn, name string, isS
 	// Never the identity row: it has one writer (mergeTheIdentityRow).
 	if name == identityTable {
 		return fmt.Errorf("the identity table is not copied; it is written only behind its proof")
+	}
+	if err := notTheCredentialsTable(name); err != nil {
+		return err
 	}
 	live, err := columnsOn(ctx, conn, "main", name)
 	if err != nil {

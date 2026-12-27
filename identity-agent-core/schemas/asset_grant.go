@@ -2,6 +2,7 @@ package schemas
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	keri "github.com/grapeid/keri-go"
@@ -511,4 +512,23 @@ func (g *AssetGrant) CheckAttributes(attrs map[string]interface{}) error {
 // the Controller Grant still honoured.
 func IsControllerGrantSchema(said string) bool {
 	return said == ControllerGrant.Schema.SAID || said == ControllerGrantV11.Schema.SAID
+}
+
+// AIAgentGrantSAIDs are every version of the AI Agent Grant still honored,
+// newest first.
+var AIAgentGrantSAIDs = []string{AIAgentGrant.Schema.SAID, AIAgentGrantV11.Schema.SAID, AIAgentGrantV1.Schema.SAID}
+
+// AReplacesB reports whether a credential of schema a takes the place of an
+// earlier one of schema b that the same issuer gave the same holder. Only a
+// grant does, and only of its own kind, in any version of it: a holder has one
+// AI Agent Grant, one App Grant and one Controller Grant at a time. Credentials
+// of any other kind stand beside each other.
+func AReplacesB(a, b string) bool {
+	switch {
+	case slices.Contains(AIAgentGrantSAIDs, b):
+		return slices.Contains(AIAgentGrantSAIDs, a)
+	case b == AppGrant.Schema.SAID:
+		return a == b
+	}
+	return IsControllerGrantSchema(b) && IsControllerGrantSchema(a)
 }

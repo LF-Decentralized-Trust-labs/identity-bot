@@ -61,14 +61,6 @@ func (credentialIssuance) Perform(s *CoreServer, in InboundMessage) error {
 		return fmt.Errorf("%s is not a contact, so nothing they issue is accepted", in.FromAID)
 	}
 
-	// What is held already stays as it is, whoever sends it again: whether it
-	// stands is not the sender's to say.
-	if held, err := s.DataStore.GetCredential(body.SAID); err != nil {
-		return fmt.Errorf("whether the credential is held already could not be read: %w", err)
-	} else if held != nil {
-		return nil
-	}
-
 	holderAID := ""
 	if identity, err := s.DataStore.GetIdentity(); err == nil && identity != nil {
 		holderAID = identity.AID
@@ -82,13 +74,18 @@ func (credentialIssuance) Perform(s *CoreServer, in InboundMessage) error {
 		SchemaSAID:     body.SchemaSAID,
 		AcdcJson:       body.AcdcJSON,
 		IssuedAt:       time.Now().UTC().Format(time.RFC3339),
-		Status:         "pending_inbound",
+		Status:         store.CredentialPendingInbound,
 		Format:         detectCredentialFormat(body.AcdcJSON, ""),
 		CredentialType: body.CredentialType,
 		IssuerName:     body.IssuerName,
 	}
-	if err := s.DataStore.SaveCredential(record); err != nil {
+	written, err := s.DataStore.ReceiveCredential(record)
+	if err != nil {
 		return fmt.Errorf("could not keep the credential: %w", err)
+	}
+	if !written {
+		// Sent again: it is held as it was, and the owner is not asked twice.
+		return nil
 	}
 	s.notifyBackupEvent(backup.EventCredential)
 

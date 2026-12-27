@@ -1002,35 +1002,6 @@ func scanCredentialRow(row interface{ Scan(dest ...any) error }) (CredentialReco
 	return r, err
 }
 
-func (s *SQLiteStore) SaveCredential(record CredentialRecord) error {
-	if record.Format == "" {
-		record.Format = "acdc"
-	}
-	_, err := s.db.Exec(`
-		INSERT INTO credentials (`+credentialCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(said) DO UPDATE SET
-			cesr_signature  = excluded.cesr_signature,
-			status          = excluded.status,
-			format          = excluded.format,
-			credential_type = excluded.credential_type,
-			issuer_name     = excluded.issuer_name,
-			issuer_logo_url = excluded.issuer_logo_url,
-			expiry_date     = excluded.expiry_date,
-			raw_json        = excluded.raw_json,
-			registry_said   = excluded.registry_said,
-			iss_said        = excluded.iss_said`,
-		record.SAID, record.IssuerAID, record.HolderAID, record.SchemaSAID,
-		record.AcdcJson, record.IxnSAID, record.CesrSignature, record.IssuedAt, record.Status,
-		record.Format, record.CredentialType, record.IssuerName, record.IssuerLogoURL, record.ExpiryDate, record.RawJson,
-		record.RegistrySAID, record.IssSAID,
-	)
-	if err != nil {
-		return fmt.Errorf("failed to save credential: %w", err)
-	}
-	return nil
-}
-
 func (s *SQLiteStore) GetCredential(said string) (*CredentialRecord, error) {
 	r, err := scanCredentialRow(s.db.QueryRow(
 		`SELECT `+credentialCols+` FROM credentials WHERE said = ?`, said,
@@ -1351,22 +1322,6 @@ func (s *SQLiteStore) GetCredentialsFiltered(role, status string) ([]CredentialR
 		creds = []CredentialRecord{}
 	}
 	return creds, nil
-}
-
-func (s *SQLiteStore) UpdateCredentialStatus(said, status string) error {
-	_, err := s.db.Exec(`UPDATE credentials SET status = ? WHERE said = ?`, status, said)
-	if err != nil {
-		return fmt.Errorf("failed to update credential status: %w", err)
-	}
-	return nil
-}
-
-func (s *SQLiteStore) DeleteCredential(said string) error {
-	_, err := s.db.Exec(`DELETE FROM credentials WHERE said = ?`, said)
-	if err != nil {
-		return fmt.Errorf("failed to delete credential: %w", err)
-	}
-	return nil
 }
 
 func (s *SQLiteStore) SaveCredentialSchema(record CredentialSchemaRecord) error {
@@ -2024,8 +1979,14 @@ func (s *SQLiteStore) AllocateNextRelationshipIndex(namespace string) (int, erro
 // ── Reset ─────────────────────────────────────────────────────────────────────
 
 func (s *SQLiteStore) ResetAll() error {
-	tables := []string{"kel", "identity", "contacts", "pending_requests", "profile", "settings", "endpoint", "contact_kels", "credentials", "credential_schemas", "presentations", "witness_receipts", "tasks", "guardianships", "service_providers"}
+	tables := []string{"kel", "identity", "contacts", "pending_requests", "profile", "settings", "endpoint", "contact_kels", "credential_schemas", "presentations", "witness_receipts", "tasks", "guardianships", "service_providers"}
+	if err := removeEveryCredential(s.db); err != nil {
+		return err
+	}
 	for _, t := range tables {
+		if err := notTheCredentialsTable(t); err != nil {
+			return err
+		}
 		if _, err := s.db.Exec(`DELETE FROM ` + t); err != nil {
 			return fmt.Errorf("failed to clear table %s: %w", t, err)
 		}

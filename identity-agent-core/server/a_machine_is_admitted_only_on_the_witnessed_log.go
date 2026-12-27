@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -282,7 +283,7 @@ func (s *CoreServer) recordWhatTheKeptLogRevokes(aid string) error {
 		return fmt.Errorf("the key log kept here could not be read: %w", err)
 	}
 	for _, ev := range events {
-		for _, seal := range laterEventsAnchored(eventOf(map[string]interface{}{"raw_bytes_b64": ev.RawBytesB64}).A) {
+		for _, seal := range store.LaterEventsAnchored(eventOf(map[string]interface{}{"raw_bytes_b64": ev.RawBytesB64}).A) {
 			cred, err := s.recordRevoked(aid, seal)
 			if err != nil {
 				return err
@@ -297,24 +298,6 @@ func (s *CoreServer) recordWhatTheKeptLogRevokes(aid string) error {
 	return nil
 }
 
-// laterEventsAnchored is what each of anchors names a later event of than its
-// first: a credential, by a seal that anchors its revocation, or a delegate,
-// by one that approves its rotation.
-func laterEventsAnchored(anchors []json.RawMessage) []string {
-	var out []string
-	for _, a := range anchors {
-		var seal struct {
-			I string `json:"i"`
-			S string `json:"s"`
-			D string `json:"d"`
-		}
-		if json.Unmarshal(a, &seal) == nil && seal.I != "" && seal.D != "" && seal.S != "" && seal.S != "0" {
-			out = append(out, seal.I)
-		}
-	}
-	return out
-}
-
 // recordRevoked records the credential said as revoked and returns it, or nil
 // where it is not one aid issued that is on record: a seal in aid's log that
 // names somebody else's says nothing about it.
@@ -327,7 +310,11 @@ func (s *CoreServer) recordRevoked(aid, said string) (*store.CredentialRecord, e
 		return nil, nil
 	}
 	if cred.Status != "revoked" {
-		if err := s.DataStore.UpdateCredentialStatus(said, "revoked"); err != nil {
+		err := s.DataStore.UpdateCredentialStatus(said, "revoked")
+		if errors.Is(err, store.ErrCredentialNotIssuedHere) {
+			return nil, nil // a record that came in from outside, not of what aid issued
+		}
+		if err != nil {
 			return nil, fmt.Errorf("%s, which the key log anchors the revocation of, could not be recorded as revoked: %w", said, err)
 		}
 		log.Printf("[grants] credential %s is revoked in the key log, and is now recorded as revoked here", said)
@@ -350,7 +337,7 @@ func (s *CoreServer) recordRevoked(aid, said string) (*store.CredentialRecord, e
 // adoptBare's keep, which the engine calls once it has verified the signature,
 // and through recordWhatAnEventRevokes, which says who verified it.
 func (s *CoreServer) recordWhatTheSealsRevoke(aid string, anchors []json.RawMessage) error {
-	for _, said := range laterEventsAnchored(anchors) {
+	for _, said := range store.LaterEventsAnchored(anchors) {
 		// Whatever it removes, its streams end with it.
 		defer s.EventHub.AskAgain()
 		cred, err := s.recordRevoked(aid, said)
@@ -417,7 +404,7 @@ func (s *CoreServer) removePairedBeforeGrantsWhereNotKnown(said string) error {
 // neither a credential on record here nor a verified contact: a verified
 // contact it names is a delegate, not a credential.
 func (s *CoreServer) noRecordOf(said string) (bool, error) {
-	if cred, err := s.DataStore.GetCredential(said); err != nil || cred != nil {
+	if cred, err := s.DataStore.GetCredential(said); err != nil || (cred != nil && store.CredentialIsKnown(*cred)) {
 		return false, err
 	}
 	if contact, err := s.DataStore.GetContact(said); err != nil || (contact != nil && contact.Verified) {

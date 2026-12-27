@@ -55,13 +55,12 @@ This is a pure encoding transform — no KERI protocol computation, no private k
 
 ### 3. Go Core Storage Endpoints for Mobile
 
-Three new Go Core endpoints were added to support mobile receipt and credential persistence without requiring the Python KERI driver (which is disabled on mobile):
+Two new Go Core endpoints were added to support mobile receipt persistence without requiring the Python KERI driver (which is disabled on mobile):
 
 | Endpoint | Method | Purpose |
 |---|---|---|
 | `/api/store/receipt` | POST | Store a validated witness receipt |
 | `/api/store/receipts` | GET | Retrieve receipts for an event SAID; includes `threshold_met` |
-| `/api/store/credential` | POST | Store an issued ACDC credential |
 
 These endpoints are additive — existing desktop routes are unchanged.
 

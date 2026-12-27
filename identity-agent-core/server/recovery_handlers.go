@@ -172,6 +172,7 @@ func (s *CoreServer) recoveryService() *recovery.Service {
 			// What a start does with the lists it loads.
 			s.restoreMintedPairwise()
 			s.reviveAssetIdentities()
+			s.settleTheCredentials()
 		}
 		s.RecoveryService.TheRestoreWasPutBack = func(string) {
 			s.takeUpWhatWasSetAside()

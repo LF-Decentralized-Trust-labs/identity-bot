@@ -52,7 +52,7 @@ func theAppAsks(t *testing.T, w *anAppWorld, id string) *httptest.ResponseRecord
 func TestTheHeadAndCountAreAnsweredToTheOwnerAndTheAppThatKeepsTheConversation(t *testing.T) {
 	onlyAddons(t, aHeadAddon())
 	w := newAnAppWorld(t)
-	_ = w.cw.s.DataStore.DeleteCredential("Egrant")
+	withoutItsRecord(t, w.cw.s, "Egrant")
 	w.enrolApp(t, w.cw.s, []string{CapabilityConversationHeadRead})
 	want := `{"conversation":"kept","count":3,"head":"Ehead3"}`
 	for who, rec := range map[string]*httptest.ResponseRecorder{"owner": theOwnerAsks(w, "kept"), "app": theAppAsks(t, w, "kept")} {
@@ -76,7 +76,7 @@ func TestTheHeadAndCountAreAnsweredToTheOwnerAndTheAppThatKeepsTheConversation(t
 func TestAnAppIsToldNothingOfAConversationItDoesNotKeep(t *testing.T) {
 	onlyAddons(t, aHeadAddon())
 	w := newAnAppWorld(t)
-	_ = w.cw.s.DataStore.DeleteCredential("Egrant")
+	withoutItsRecord(t, w.cw.s, "Egrant")
 	w.enrolApp(t, w.cw.s, []string{CapabilityConversationHeadRead})
 	var words []string
 	for _, id := range []string{"another-apps", "no-app", "nobody-has-this"} {
@@ -176,7 +176,7 @@ func TestTheAppIsHeldToTheAssetIdTheAddOnHolds(t *testing.T) {
 		return ConversationHead{Count: 1, Head: "Ehead1", App: appAID}, true, nil
 	}})
 	w := newAnAppWorld(t)
-	_ = w.cw.s.DataStore.DeleteCredential("Egrant")
+	withoutItsRecord(t, w.cw.s, "Egrant")
 	w.enrolApp(t, w.cw.s, []string{CapabilityConversationHeadRead})
 	if rec := theAppAsks(t, w, "kept"); rec.Code != http.StatusNotFound {
 		t.Fatalf("an add-on that names the app by its identifier served it: %d %s", rec.Code, rec.Body)
@@ -190,7 +190,7 @@ func TestAFailingAddOnIsTheSame404ToAnApp(t *testing.T) {
 		return ConversationHead{}, false, errors.New("the store is down")
 	}})
 	w := newAnAppWorld(t)
-	_ = w.cw.s.DataStore.DeleteCredential("Egrant")
+	withoutItsRecord(t, w.cw.s, "Egrant")
 	w.enrolApp(t, w.cw.s, []string{CapabilityConversationHeadRead})
 	app := theAppAsks(t, w, "kept")
 	unknown := theAppAsks(t, w, "kept")

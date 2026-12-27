@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 
+	"identity-agent-core/backup"
 	"identity-agent-core/store"
 
 	"github.com/go-chi/chi/v5"
@@ -18,7 +19,9 @@ import (
 // seal in the issuer's signed KEL is a third-party-verifiable revocation proof —
 // then marks the record revoked. For a legacy credential it falls back to a local
 // status change. Either way the record is kept for audit (distinct from DELETE),
-// and anything bound to it (e.g. a capability grant) is denied on next use.
+// and anything bound to it (e.g. a capability grant) is denied on next use. One
+// somebody else issued is not revoked here, and answers 409: its holder deletes
+// it.
 func (s *CoreServer) handleRevokeCredential(w http.ResponseWriter, r *http.Request) {
 	said := chi.URLParam(r, "said")
 	if said == "" {
@@ -30,13 +33,27 @@ func (s *CoreServer) handleRevokeCredential(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusNotFound, "Credential not found", said)
 		return
 	}
-	if rec.Status == "revoked" {
+	// Done is what the issuer's key log says, not the record: one recorded as
+	// revoked before its revocation could be made is still to be withdrawn.
+	if s.whatTheLogSaysOf(*rec)[said].revoked {
+		if rec.Status != "revoked" {
+			err = s.recordWithdrawn(said, "revoked")
+			s.credentialWithdrawn("a credential was revoked")
+		}
+		if err != nil {
+			writeCredentialRefused(w, "Failed to revoke credential", err)
+			return
+		}
 		jsonreply.Write(w, http.StatusOK, map[string]any{"said": said, "status": "revoked", "already": true})
 		return
 	}
 
 	telRevoked, status, err := s.withdrawCredential(rec)
 	if refuseWhileARecoveryIsPutBack(w, err) {
+		return
+	}
+	if errors.Is(err, store.ErrCredentialNotIssuedHere) {
+		writeCredentialRefused(w, "Failed to revoke credential", err)
 		return
 	}
 	if err != nil {
@@ -66,6 +83,16 @@ func (s *CoreServer) revokeIssuedCredential(rec *store.CredentialRecord) (bool, 
 	}
 	defer lockCredential(rec.SAID)()
 	if s.alreadyRevoked(rec.RegistrySAID, rec.SAID) {
+		// Kept, and its anchor may since have left the key log (a rotation can
+		// supersede it): then it is anchored again.
+		switch says := s.whatTheLogSaysOf(*rec)[rec.SAID]; {
+		case says.unread:
+			return false, fmt.Errorf("whether the key log holds the revocation of %s cannot be read", rec.SAID)
+		case says.issued && !says.revoked:
+			if err := s.recordTheRemoval(*rec); err != nil {
+				return false, fmt.Errorf("the revocation of %s was not anchored again: %w", rec.SAID, err)
+			}
+		}
 		return true, nil
 	}
 	keptInside := s.engineKeepsCredentialLogs()
@@ -87,10 +114,11 @@ func (s *CoreServer) revokeIssuedCredential(rec *store.CredentialRecord) (bool, 
 // Where the identity's key is on another device nothing is written into the
 // key log here: the credential is marked withdrawing, which is never in
 // force, and its revocation is asked of that device on the signing-request
-// queue (the_device_log_is_adopted.go). It is revoked when that is signed.
+// queue (the_device_log_is_adopted.go). It is revoked when that is signed. One
+// recorded as revoked already stays recorded so while its revocation is asked.
 func (s *CoreServer) withdrawCredential(rec *store.CredentialRecord) (bool, string, error) {
 	if s.withdrawnByTheDevice(rec) {
-		if err := s.DataStore.UpdateCredentialStatus(rec.SAID, credentialStatusWithdrawing); err != nil {
+		if err := s.recordWithdrawn(rec.SAID, credentialStatusWithdrawing); err != nil {
 			return false, "", err
 		}
 		if err := s.queueRevocation(rec.SAID); err != nil && !errors.Is(err, errAlreadyAsked) {
@@ -103,12 +131,22 @@ func (s *CoreServer) withdrawCredential(rec *store.CredentialRecord) (bool, stri
 	if err != nil {
 		return false, "", err
 	}
-	err = s.DataStore.UpdateCredentialStatus(rec.SAID, "revoked")
+	err = s.recordWithdrawn(rec.SAID, "revoked")
 	// Whatever an add-on gave on the strength of a credential ends once the
 	// credential is withdrawn: revoking an AI agent ends its access at once,
 	// not when what it was lent lapses.
 	s.credentialWithdrawn("a credential was revoked")
 	return revoked, "revoked", err
+}
+
+// recordWithdrawn records a credential issued here as withdrawn, in the status
+// given, and asks for a backup, as one is asked for when a credential is issued.
+func (s *CoreServer) recordWithdrawn(said, status string) error {
+	err := s.DataStore.UpdateCredentialStatus(said, status)
+	if err == nil {
+		s.notifyBackupEvent(backup.EventCredential)
+	}
+	return err
 }
 
 // withdrawnByTheDevice reports whether a credential's revocation must be

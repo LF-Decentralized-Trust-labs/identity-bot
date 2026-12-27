@@ -47,7 +47,7 @@ func TestIsCredentialUsable(t *testing.T) {
 			t.Fatalf("%q should be usable", s)
 		}
 	}
-	for _, s := range []string{"revoked", "expired", "suspended"} {
+	for _, s := range []string{"revoked", "expired", "suspended", "pending_inbound", "received", "unchecked", "withdrawing", "superseded", "discarded"} {
 		if isCredentialUsable(s) {
 			t.Fatalf("%q should NOT be usable", s)
 		}

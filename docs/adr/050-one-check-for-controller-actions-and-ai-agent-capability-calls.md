@@ -6,7 +6,7 @@
 **Amended:** 2026-11-30 — the owner-only list's recovery entry also covers abandoning a restore and setting whether a restore waits before it may be finished (see Amendment 2)
 **Amended:** 2026-12-07 — asking a machine to replace an organisation's lost one is on the owner-only list (see Amendment 4)
 **Amended:** 2026-12-22 — listing what waits for the owner is on the owner-only list (see Amendment 6)
-**Amended:** 2026-12-24 — storing a credential's record directly is on the owner-only list (see Amendment 7)
+**Amended:** 2026-12-26 — nobody stores a credential's record directly, so no entry of the owner-only list is about it (see Amendment 7, which replaces its text of 2026-12-24)
 **Amended:** 2026-12-24 — answering a restore that waits for an owner's approval is on the owner-only list, and a check follows every route to the owner's keys (see Amendment 8)
 **Amended:** 2026-12-25 — a controller may set how long a sign-in to a utility app lasts, and each change is recorded with who made it (see Amendment 11)
 **Amends:** ADR-044 (An authorized controller does the application's work; the owner key does the root of trust)
@@ -297,20 +297,32 @@ second asks every organisation the device owns, as its owner.
 Every other entry of the list. A controller still reads and withdraws the requests it asked for, one
 by one, as Amendment 5 says.
 
-## Amendment 7 (2026-12-24): storing a credential's record directly is the owner's
+## Amendment 7 (2026-12-26): nobody stores a credential's record directly
 
-**Status:** Accepted. **Amends:** the owner-only list, which gains one entry.
+**Status:** Accepted. **Replaces:** the text of this amendment of 2026-12-24, which put `POST /api/store/credential`
+on the owner-only list. **Amends:** nothing on that list; it says why the route is not there.
 
 ### What changes
 
-The list gains `POST /api/store/credential`, "writing a credential's record decides what this identity
-has issued and what still stands". It stands beside `POST /api/store/event` for the same reason: other
-checks read the record. The owner still stores one from their own device.
+The core does not serve `POST /api/store/credential`, to the owner or to a controller, so the list has
+no entry for it. A credential's record decides what this identity has issued and what still stands, and
+other checks read it, so each record is written by the route that issues, records or receives the credential.
+
+- **Issued here.** `POST /api/credential/record` checks that the identity's key log anchors the credential.
+  The store checks whether that log holds its revocation: if it does, the credential is kept as revoked,
+  whatever the record given says, and a record that still said otherwise is corrected when the server starts.
+- **Received.** It is kept where its contents digest to its identifier. A W3C document that
+  states its identifier is kept as the owner hands it in.
+- **A record that says withdrawn** is not replaced by one that says otherwise. Where a record does not show whether
+  its credential stands, it is recorded as revoked, and Activity tells the owner to issue it again if it is still
+  wanted.
+- **Where the log cannot be read** at an event that names the credential, the credential is not newly recorded as in
+  force, received or accepted.
 
 ### What stays
 
-Every other entry of the list. A controller still issues and revokes credentials through the routes
-that do so, and those keep the record themselves.
+Every entry of the list, `POST /api/store/event` among them. A controller still issues and revokes
+credentials through the routes that do so, and those keep the record themselves.
 
 ## Amendment 8 (2026-12-24): answering a restore is the owner's, and a check follows every route
 

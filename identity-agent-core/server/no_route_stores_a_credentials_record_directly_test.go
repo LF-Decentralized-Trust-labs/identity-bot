@@ -12,9 +12,9 @@ import (
 	"identity-agent-core/store"
 )
 
-// A credential's record is written by the owner. A controller is refused, for a new record and for one there is, and a
-// withdrawn grant stays withdrawn; the owner at their own device is served.
-func TestACredentialRecordIsStoredByTheOwner(t *testing.T) {
+// Nobody stores a credential's record directly, neither a controller nor the owner at their own device: a withdrawn
+// grant stays withdrawn, and nothing new is recorded.
+func TestNoRouteStoresACredentialsRecordDirectly(t *testing.T) {
 	w := newControllerWorld(t)
 	s := w.s
 	const agent = "Eagentaid"
@@ -24,12 +24,9 @@ func TestACredentialRecordIsStoredByTheOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.withdrawIssued(said)
-	if s.findCapabilityGrant(agent) != nil {
-		t.Fatal("the grant was not withdrawn")
-	}
 	withdrawn, err := s.DataStore.GetCredential(said)
-	if err != nil || withdrawn == nil {
-		t.Fatalf("the withdrawn grant's record: %v", err)
+	if err != nil || withdrawn == nil || s.findCapabilityGrant(agent) != nil {
+		t.Fatalf("the grant was not withdrawn: %+v, %v", withdrawn, err)
 	}
 	again := *withdrawn
 	again.Status = "issued"
@@ -40,25 +37,22 @@ func TestACredentialRecordIsStoredByTheOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, record := range map[string]store.CredentialRecord{"one there is": again, "a new one": added} {
-		resetSeenSignatures(t)
 		body, _ := json.Marshal(record)
-		rec := httptest.NewRecorder()
-		s.router.ServeHTTP(rec, asThatMachineTo(t, target, w.ctlAID, http.MethodPost, "/api/store/credential", string(body), w.ctlSeed, "", time.Time{}))
-		if rec.Code != http.StatusForbidden {
-			t.Errorf("%s: a controller storing a record got %d %s, want 403", name, rec.Code, rec.Body)
+		resetSeenSignatures(t)
+		for who, r := range map[string]*http.Request{
+			"a controller": asThatMachineTo(t, target, w.ctlAID, http.MethodPost, "/api/store/credential", string(body), w.ctlSeed, "", time.Time{}),
+			"the owner":    local(http.MethodPost, "/api/store/credential", string(body)),
+		} {
+			rec := httptest.NewRecorder()
+			if s.router.ServeHTTP(rec, r); rec.Code < http.StatusBadRequest {
+				t.Errorf("%s: %s storing a record got %d %s", name, who, rec.Code, rec.Body)
+			}
 		}
 	}
 	if s.findCapabilityGrant(agent) != nil {
 		t.Error("a withdrawn grant stands again")
 	}
 	if kept, _ := s.DataStore.GetCredential("Eadded"); kept != nil {
-		t.Error("the controller's record was kept")
-	}
-
-	body, _ := json.Marshal(store.CredentialRecord{SAID: "Eowners", IssuerAID: s.OwnerRootAID()})
-	rec := httptest.NewRecorder()
-	s.router.ServeHTTP(rec, local(http.MethodPost, "/api/store/credential", string(body)))
-	if rec.Code != http.StatusCreated {
-		t.Errorf("the owner storing a record got %d %s, want 201", rec.Code, rec.Body)
+		t.Error("a record was kept")
 	}
 }

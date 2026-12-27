@@ -264,15 +264,14 @@ func (s *CoreServer) whatTheLogSaysOfCredentials(aid string) (whatTheLogSaysOfCr
 		if json.Unmarshal([]byte(ev.EventJSON), &body) != nil {
 			return out, fmt.Errorf("event %d of the key log kept here could not be read", ev.SequenceNumber)
 		}
-		for _, said := range laterEventsAnchored(body.A) {
+		for _, said := range store.LaterEventsAnchored(body.A) {
 			if _, had := out.revokedAt[said]; !had {
 				out.revokedAt[said] = ev.SequenceNumber
 			}
 		}
 		for _, a := range body.A {
-			var seal struct{ I, S string }
-			if json.Unmarshal(a, &seal) == nil && seal.S == "0" {
-				out.issued[seal.I] = true
+			if of, place, _ := store.EventSealIn(a); place == "0" {
+				out.issued[of] = true
 			}
 		}
 	}
@@ -284,7 +283,7 @@ func (s *CoreServer) whatTheLogSaysOfCredentials(aid string) (whatTheLogSaysOfCr
 func labelOfGrant(c store.CredentialRecord) string {
 	raw, err := base64.StdEncoding.DecodeString(c.AcdcJson)
 	if err != nil {
-		return ""
+		raw = []byte(c.AcdcJson) // kept as the text it was taken in as
 	}
 	var acdc struct {
 		A struct {
@@ -420,10 +419,11 @@ func (s *CoreServer) recordRemovalsNotInTheLog() {
 
 // askTheDeviceForRemovals asks the device that holds the identity's key for
 // each revocation that was to be written here before the key moved there. One
-// whose revocation is kept already cannot be asked for (PrepareRevocation).
+// whose revocation is kept already cannot be asked for (PrepareRevocation), and
+// one the device refused is left to the owner (handleAskAgainToWithdraw).
 func (s *CoreServer) askTheDeviceForRemovals(left []store.CredentialRecord) {
 	for _, c := range left {
-		if s.alreadyRevoked(c.RegistrySAID, c.SAID) {
+		if s.alreadyRevoked(c.RegistrySAID, c.SAID) || s.withdrawalState(c.SAID) == "refused" {
 			continue
 		}
 		if _, _, err := s.withdrawCredential(&c); err != nil {

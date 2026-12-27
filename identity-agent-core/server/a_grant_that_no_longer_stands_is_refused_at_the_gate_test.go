@@ -83,18 +83,14 @@ func TestAMachineWhoseGrantIsWithdrawnIsRefusedAtTheGate(t *testing.T) {
 		t.Fatalf("an unproven caller was told: %s", body)
 	}
 	// Its record put back to issued: the kept log still ends revoked.
-	if err := s.DataStore.UpdateCredentialStatus(g.CredentialSAID, "issued"); err != nil {
-		t.Fatal(err)
-	}
+	withItsRecordAs(t, s, g.CredentialSAID, "issued")
 	refusedSaying(t, s, w.ctlAID, w.ctlSeed, "withdrawn in the registry")
 	// Set aside with key log events that were never signed: refused, and
 	// told that, not that it was withdrawn.
-	if err := s.DataStore.UpdateCredentialStatus(g.CredentialSAID, credentialStatusDiscarded); err != nil {
-		t.Fatal(err)
-	}
+	withItsRecordAs(t, s, g.CredentialSAID, credentialStatusDiscarded)
 	refusedSaying(t, s, w.ctlAID, w.ctlSeed, "set aside")
 	// Its credential gone from the record.
-	recordDB(t, s).Exec(`DELETE FROM credentials WHERE said = ?`, g.CredentialSAID)
+	withoutItsRecord(t, s, g.CredentialSAID)
 	refusedSaying(t, s, w.ctlAID, w.ctlSeed, "not on record")
 }
 

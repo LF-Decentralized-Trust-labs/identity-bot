@@ -169,9 +169,7 @@ func TestAMachineNeverHasTwoGrantsInForce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DataStore.DeleteCredential(first.CredentialSAID); err != nil {
-		t.Fatal(err)
-	}
+	withoutItsRecord(t, s, first.CredentialSAID)
 	if _, err := s.grantController(g, time.Now().UTC(), coretypes.Authority{}); err == nil {
 		t.Fatal("a machine was re-granted while its earlier grant could not be withdrawn")
 	}
@@ -194,9 +192,7 @@ func TestSettlingASignerNeverLeavesTwoGrantsInForce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := w.s.DataStore.DeleteCredential(granted.CredentialSAID); err != nil {
-		t.Fatal(err)
-	}
+	withoutItsRecord(t, w.s, granted.CredentialSAID)
 	if _, err := w.s.bindSigner(g.ControllerAID, talkSigner); err == nil {
 		t.Fatal("a signer was settled while the earlier grant could not be withdrawn")
 	}

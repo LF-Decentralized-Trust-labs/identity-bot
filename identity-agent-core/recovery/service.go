@@ -1198,11 +1198,11 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 	if err := s.restoreWhatBackupsNeed(payload, checked, machineSeed); err != nil {
 		return err
 	}
-	kept, err := s.restoreTheDatabase(checked, payload.handOver)
+	report, err := s.restoreTheDatabase(checked, payload.handOver)
 	if err != nil {
 		return err
 	}
-	*contactLogsKept = kept
+	*contactLogsKept = report.ContactLogsKept
 	// The key events are written BEFORE the identity row. A restore that stops
 	// part-way then leaves events with no identity, which is an identity not
 	// yet restored, and never an identity whose log stops before its rotations
@@ -1268,10 +1268,13 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 	// past one is how a partial restore comes to look like a whole one.
 	if s.Store != nil {
 		for _, c := range checked.credentials {
-			if err := s.Store.SaveCredential(c); err != nil {
+			unchecked, err := s.Store.RestoreCredential(c)
+			// One the store's rule leaves out does not stop the rest.
+			if err := report.Credentials.Note(c, unchecked, err); err != nil {
 				return fmt.Errorf("restore credential %s: %w", c.SAID, err)
 			}
 		}
+		payload.notes = append(payload.notes, notesOnCredentials(report.Credentials)...)
 		if checked.settings != nil {
 			if err := s.Store.SaveSettings(*checked.settings); err != nil {
 				return fmt.Errorf("restore settings: %w", err)
@@ -1285,6 +1288,30 @@ func (s *Service) applyPayloadReporting(payload *RestoredPayload, contactLogsKep
 	}
 
 	return nil
+}
+
+// notesOnCredentials tells the person of each credential of the backup that did
+// not come back as it was, by its identifier.
+func notesOnCredentials(c store.RestoredCredentials) []string {
+	var notes []string
+	for _, n := range []struct {
+		saids []string
+		say   string
+	}{
+		{c.Unchecked, "%d credential(s) you had accepted could not be checked against their identifiers. They are kept to " +
+			"be shown, marked as unchecked, and nothing is granted on them. Ask whoever issued them to send them again: %s."},
+		{c.LeftOut, "%d credential(s) waiting for your answer could not be checked against their identifiers and were not " +
+			"restored. Ask whoever sent them to send them again: %s."},
+		{c.AnotherHeld, "%d credential(s) of this backup were not restored, because this device holds another record under " +
+			"the same identifier, which was kept: %s."},
+		{c.LogNotRead, "%d credential(s) of this backup were not restored, because an event of the key log that names them " +
+			"cannot be read here, so whether they were withdrawn is not known. Issue them again if they are still wanted: %s."},
+	} {
+		if len(n.saids) > 0 {
+			notes = append(notes, fmt.Sprintf(n.say, len(n.saids), strings.Join(n.saids, ", ")))
+		}
+	}
+	return notes
 }
 
 // recordTheRestoredIdentity writes the restored identity's record.
@@ -1728,24 +1755,23 @@ func unpackTheDatabase(path string, raw []byte) error {
 // and carries across everything the parsed sections do not know about.
 //
 // See SQLiteStore.ImportSnapshot for why this is not simply a file write.
-func (s *Service) restoreTheDatabase(checked *checkedPayload, handOver *foundingproof.HandOver) (int, error) {
+func (s *Service) restoreTheDatabase(checked *checkedPayload, handOver *foundingproof.HandOver) (report store.ImportReport, err error) {
 	if checked.databasePath == "" {
-		return 0, nil
+		return report, nil
 	}
 	sqlStore, ok := s.Store.(*store.SQLiteStore)
 	if !ok {
-		return 0, nil
+		return report, nil
 	}
 	// The seed stored now is the archive's, stored a moment ago by its act:
 	// the identity row is copied only where that seed makes the key the
 	// backup's own log names (store.ImportSnapshot).
 	seed, err := secureenclave.LoadRootSeed(s.DataDir)
 	if err != nil && !errors.Is(err, secureenclave.ErrNoRootSeed) {
-		return 0, fmt.Errorf("the root seed could not be read to check the restored identity against: %w", err)
+		return report, fmt.Errorf("the root seed could not be read to check the restored identity against: %w", err)
 	}
-	report, err := sqlStore.ImportSnapshotProving(checked.databasePath, store.SeedAndKind{Seed: seed, Kind: s.Kind,
+	return sqlStore.ImportSnapshotProving(checked.databasePath, store.SeedAndKind{Seed: seed, Kind: s.Kind,
 		HandOver: handOver})
-	return report.ContactLogsKept, err
 }
 
 // Retrieve loads an opaque .iab archive from backup-only device, local path, or cloud stub.
