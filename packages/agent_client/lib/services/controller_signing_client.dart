@@ -173,6 +173,10 @@ class ControllerSigningClient extends SignsBeforeItSends {
         'X-IA-Controller-Auth-Score': (body['auth_score'] ?? '').toString(),
       }.entries)
         if (e.value.isNotEmpty) e.key: e.value,
+      // What this computer is, a laptop or a desktop, as its own core says. It
+      // chooses a picture in the owner's list and is not part of the signature.
+      if ((body['form'] ?? '').toString() case final form when form.isNotEmpty)
+        'X-IA-Controller-Form': form,
       if (vouched?.vouchedBy.isNotEmpty ?? false)
         'X-IA-Auth-Level-Vouched-By': vouched!.vouchedBy,
     };

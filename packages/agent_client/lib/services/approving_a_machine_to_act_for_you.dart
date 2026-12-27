@@ -244,6 +244,8 @@ class AnApprovedMachine {
     required this.live,
     this.expiresAt,
     this.whyNot = '',
+    this.lastSeenAt,
+    this.formSaid = '',
   });
 
   factory AnApprovedMachine.fromJson(Map<String, dynamic> m) => AnApprovedMachine(
@@ -255,6 +257,8 @@ class AnApprovedMachine {
             ? null
             : DateTime.tryParse(m['expires_at'].toString()),
         whyNot: (m['why_not'] ?? '').toString(),
+        lastSeenAt: DateTime.tryParse((m['last_seen_at'] ?? '').toString()),
+        formSaid: (m['form_said'] ?? '').toString(),
       );
 
   final String aid;
@@ -265,6 +269,14 @@ class AnApprovedMachine {
 
   /// Why it is no longer live, in words for the person. Empty while it is.
   final String whyNot;
+
+  /// When it last asked the agent something, by the agent's clock, or null
+  /// where that is not known. It says nothing of who was at it.
+  final DateTime? lastSeenAt;
+
+  /// `laptop` or `desktop` as it calls itself, or empty. Nobody checked it: it
+  /// is for the picture beside the name, and nothing may be decided by it.
+  final String formSaid;
 
   bool get theyAreKeepingIt => grade == 'enrolled';
 }

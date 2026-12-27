@@ -127,9 +127,12 @@ void main() {
             'label': 'the laptop',
             'grade': 'enrolled',
             'live': true,
+            'last_seen_at': '2026-08-30T09:00:00Z',
+            'form_said': 'laptop',
           },
           {
             'controller_aid': 'BBorrowed',
+            'last_seen_at': 'not a time',
             'label': 'a library computer',
             'grade': 'scoped',
             'live': false,
@@ -148,6 +151,12 @@ void main() {
     expect(machines[1].live, isFalse);
     expect(machines[1].whyNot, contains('expired'));
     expect(machines[1].expiresAt, isNotNull);
+    // When each was last seen, where the agent says it.
+    expect(machines[0].lastSeenAt, DateTime.utc(2026, 8, 30, 9));
+    expect(machines[0].formSaid, 'laptop');
+    expect((machines[1].lastSeenAt, machines[1].formSaid), (null, ''));
+    final older = AnApprovedMachine.fromJson({'controller_aid': 'BKept'});
+    expect((older.lastSeenAt, older.formSaid), (null, ''));
   });
 
   test('revoking names the machine in the path and needs nothing reachable',

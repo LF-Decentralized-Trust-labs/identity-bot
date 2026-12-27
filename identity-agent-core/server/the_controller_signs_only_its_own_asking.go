@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"identity-agent-core/authprovider"
+	"identity-agent-core/computerform"
 	"identity-agent-core/endpointrecord"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/secureenclave"
@@ -192,10 +193,18 @@ func (s *CoreServer) handleSignAsThisController(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	writeJSON(w, map[string]any{
-		"controller_aid": me.AID,
-		"signature":      sigQB64,
+	writeJSON(w, theSignedAsking(me.AID, sigQB64, stamp, target, origin, asserted))
+}
+
+// theSignedAsking is what the caller sends on with the request it asked this
+// computer to sign.
+func theSignedAsking(aid, signature, stamp, target, origin string, asserted authprovider.Result) map[string]any {
+	return map[string]any{
+		"controller_aid": aid,
+		"signature":      signature,
 		"timestamp":      stamp,
+		// Not signed: what this computer is, for the picture beside its name.
+		"form": computerform.OfThisComputer(),
 		// Echoed for the same reason: it is inside the signature, and the
 		// Identity Agent reads it from the header the caller sets from this.
 		"for": target,
@@ -213,7 +222,7 @@ func (s *CoreServer) handleSignAsThisController(w http.ResponseWriter, r *http.R
 		"auth_score": headerValueFor(asserted, func(a authprovider.Result) string {
 			return strconv.Itoa(a.Score)
 		}),
-	})
+	}
 }
 
 // headerValueFor returns the value only when something was actually measured, so

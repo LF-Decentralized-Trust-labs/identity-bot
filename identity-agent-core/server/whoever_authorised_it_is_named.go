@@ -571,6 +571,7 @@ func (s *CoreServer) issueControllerGrant(g ControllerGrant, by coretypes.Author
 // withdrawal: someone removing a stolen laptop must never be told to wait for
 // a key log.
 func (s *CoreServer) revokeController(aid string) error {
+	defer s.controllers().forgetSeenOfTheRemoved() // last, once every lock is let go
 	// A grant waiting for the device that holds the key is withdrawn with
 	// the machine, so signing it later grants nothing.
 	defer s.withdrawWaitingFor(aid)

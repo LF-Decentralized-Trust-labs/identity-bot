@@ -77,6 +77,33 @@ class _Scripted extends http.BaseClient {
 void main() {
   tearDown(TheCoreIsSettled.reset);
 
+  test('what this computer is goes along only where its core says it',
+      () async {
+    for (final (said, sent) in [
+      (',"form":"laptop"', 'laptop'),
+      (',"form":""', null),
+      ('', null), // a core from before it was said
+    ]) {
+      http.Request? sentOn;
+      final c = ControllerSigningClient(
+        agentOrigin: _agent,
+        localCoreOrigin: () => _localCore,
+        inner: _Scripted((r) {
+          if (r.url.path == '/api/controller/sign') {
+            return (
+              '{"controller_aid":"B","signature":"0B","timestamp":"t"$said}',
+              200
+            );
+          }
+          sentOn = r;
+          return ('{}', 200);
+        }),
+      );
+      await c.get(Uri.parse('$_agent/api/controllers'));
+      expect(sentOn!.headers['X-IA-Controller-Form'], sent);
+    }
+  });
+
   test('a request waits while the core is being started, then signs at the '
       'address it ended up at', () async {
     var core = _localCore;

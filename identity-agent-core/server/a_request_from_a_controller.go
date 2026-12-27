@@ -162,6 +162,7 @@ func (s *CoreServer) controllerActsForTheOwner(
 		denyAuthorization(w, err.Error())
 		return true
 	}
+	s.noteThatItWasSeen(r, grant)
 	// Carried forward so what this machine did is attributable to it rather than
 	// to the owner.
 	next.ServeHTTP(w, r.WithContext(

@@ -205,6 +205,11 @@ func skipReason(rel string) string {
 		// is re-enrolled after a restore, by a person comparing its words again.
 		return "which machines are AI agents' bodies is decided after a restore, not restored"
 	}
+	if strings.HasPrefix(slashed, "controller_last_seen.json") {
+		// When those machines were last seen: it belongs to a list that is not
+		// carried, and says when each of them last asked something here.
+		return "when each machine was last seen belongs to this installation"
+	}
 	if strings.HasPrefix(slashed, "controller_grants.json") {
 		// WHICH MACHINES MAY ACT FOR THIS IDENTITY, deliberately not carried.
 		//
