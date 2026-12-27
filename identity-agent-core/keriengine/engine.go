@@ -271,7 +271,9 @@ func (e *Engine) CreateInception(publicKey, nextPublicKey string, sign ...driver
 	return e.incept(publicKey, nextPublicKey, "", nil, firstSigner(sign))
 }
 
-// CreateInceptionNamed founds an identity under a caller-chosen name.
+// CreateInceptionNamed founds an identity and gives it a name. The name finds
+// it, as its identifier does, unless something else is held under that name
+// already (state.given): it takes no other identity's place.
 func (e *Engine) CreateInceptionNamed(publicKey, nextPublicKey, name string, sign ...drivers.FoundingSigner) (*drivers.DriverInceptionResponse, error) {
 	return e.incept(publicKey, nextPublicKey, name, nil, firstSigner(sign))
 }
@@ -311,7 +313,9 @@ func (e *Engine) CreateOwnedInception(publicKey, nextPublicKey, name, ownerAID s
 	return e.incept(publicKey, nextPublicKey, name, []json.RawMessage{anchor}, firstSigner(sign))
 }
 
-// Incept founds an identity, optionally designating witnesses for it.
+// Incept founds an identity, optionally designating witnesses for it. Its name
+// is one the core chose, and what it is held under: never one a person or
+// another program wrote, which is for CreateInceptionNamed.
 func (e *Engine) Incept(req drivers.InceptionRequest) (*drivers.DriverInceptionResponse, error) {
 	var anchors []json.RawMessage
 	if req.OwnerAID != "" {
@@ -332,12 +336,12 @@ func (e *Engine) Incept(req drivers.InceptionRequest) (*drivers.DriverInceptionR
 		}
 		anchors = append(anchors, raw)
 	}
-	return e.inceptWith(req.PublicKey, req.NextPublicKey, req.Name, anchors, req.Witnesses, req.Toad,
+	return e.inceptWith(e.state.put, req.PublicKey, req.NextPublicKey, req.Name, anchors, req.Witnesses, req.Toad,
 		req.NextKeyDigests, req.NextThreshold, req.Sign)
 }
 
 func (e *Engine) incept(publicKey, nextPublicKey, name string, data []json.RawMessage, sign drivers.FoundingSigner) (*drivers.DriverInceptionResponse, error) {
-	return e.inceptWith(publicKey, nextPublicKey, name, data, nil, 0, nil, "", sign)
+	return e.inceptWith(e.state.holdAsGiven, publicKey, nextPublicKey, name, data, nil, 0, nil, "", sign)
 }
 
 // inceptionOver builds the inception event of these keys: the one construction
@@ -442,7 +446,10 @@ func InceptionOf(publicKey, nextPublicKey, postQuantumNextDigest string) ([]byte
 	return raw, err
 }
 
-func (e *Engine) inceptWith(publicKey, nextPublicKey, name string, data []json.RawMessage, witnesses []string, toad int, nextDigests []string, nextThreshold string, sign drivers.FoundingSigner) (*drivers.DriverInceptionResponse, error) {
+// inceptWith founds an identity and has hold hold it: under the name given for
+// it as the core's own (state.put), or as a name somebody gave it
+// (state.holdAsGiven).
+func (e *Engine) inceptWith(hold func(*identity), publicKey, nextPublicKey, name string, data []json.RawMessage, witnesses []string, toad int, nextDigests []string, nextThreshold string, sign drivers.FoundingSigner) (*drivers.DriverInceptionResponse, error) {
 	pub, nextDigest, raw, err := inceptionOver(publicKey, nextPublicKey, data, witnesses, toad, nextDigests, nextThreshold)
 	if err != nil {
 		return nil, err
@@ -468,7 +475,7 @@ func (e *Engine) inceptWith(publicKey, nextPublicKey, name string, data []json.R
 		return nil, err
 	}
 	first.Sigs = sigs
-	e.state.put(&identity{
+	hold(&identity{
 		Name:            name,
 		AID:             ev.Identifier,
 		PublicKey:       pub,
@@ -531,6 +538,11 @@ func (e *Engine) CreateDelegatedInceptionKept(publicKey, nextPublicKey, name, de
 	p, err := e.prepareDelegation(delegator, publicKey, nextPublicKey, witnesses, toad)
 	if err != nil {
 		return nil, err
+	}
+	// Refused before anything is kept. An approval signed elsewhere already
+	// (AppendPreparedDelegation) is not refused for its name.
+	if held, err := e.state.get(name); name != "" && err == nil && held.AID != p.AID {
+		return nil, fmt.Errorf("the name %q already holds %s", name, held.AID)
 	}
 	return e.appendDelegation(delegator, name, p, keep, sign...)
 }
@@ -645,7 +657,7 @@ func (e *Engine) holdDelegatedIdentity(name, pub, nextDigest string, dip []byte,
 		return err
 	}
 	first.Sigs = sigs
-	return e.state.claim(&identity{
+	e.state.holdAsGiven(&identity{
 		Name:            name,
 		AID:             dipEvent.Identifier,
 		PublicKey:       pub,
@@ -658,6 +670,7 @@ func (e *Engine) holdDelegatedIdentity(name, pub, nextDigest string, dip []byte,
 		Registries:      map[string]*registry{},
 		HistoryVerified: true,
 	})
+	return nil
 }
 
 // approvalIn finds the event in the delegator's log whose seals name exactly

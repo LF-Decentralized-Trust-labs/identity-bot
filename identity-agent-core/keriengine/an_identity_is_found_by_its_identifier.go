@@ -4,9 +4,9 @@ import "fmt"
 
 // What a caller that extends a log it knows only by identifier needs.
 //
-// An identity is held under the name it was made with, and an identity
-// reloaded after a restart is held under its identifier, so a caller that
-// kept only the identifier cannot say which. It asks here, and then prepares
+// An identity is held under a name the core chose or under its identifier, and
+// a name somebody gave it may find another, so a caller that kept only the
+// identifier cannot say which name finds it. It asks here, and then prepares
 // and commits under the name it is given.
 
 // heldByAID is the one identity held with this identifier, whatever name it
@@ -28,8 +28,8 @@ func (e *Engine) heldByAID(aid string) (*identity, error) {
 	return found, nil
 }
 
-// NameHolding is the name the identity with this identifier is held under,
-// and whether it is held at all.
+// NameHolding is a name that finds the identity with this identifier, and
+// whether it is held at all.
 func (e *Engine) NameHolding(aid string) (name string, held bool, err error) {
 	id, err := e.heldByAID(aid)
 	if err != nil || id == nil {
@@ -37,5 +37,8 @@ func (e *Engine) NameHolding(aid string) (name string, held bool, err error) {
 	}
 	e.state.mu.RLock()
 	defer e.state.mu.RUnlock()
+	if e.state.find(id.Name) != id {
+		return id.AID, true, nil // its given name finds another
+	}
 	return id.Name, true, nil
 }

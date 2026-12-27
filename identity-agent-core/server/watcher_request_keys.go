@@ -152,7 +152,7 @@ func (s *CoreServer) servedLog(aid string, r *http.Request) ([]map[string]interf
 		if assets, err := s.assetHandler.Store.ListAssets(); err == nil {
 			for _, a := range assets {
 				if a.PairwiseAID == aid {
-					k, err := s.KeriDriver.GetKel(a.DisplayName)
+					k, err := s.KeriDriver.GetKel(a.PairwiseAID)
 					if err != nil || k == nil || k.AID != aid {
 						return nil, false
 					}

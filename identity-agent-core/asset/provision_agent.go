@@ -174,22 +174,21 @@ func (h *Handler) provisionDelegated(d delegatedAsset) (*Asset, error) {
 // ErrAgentNameTaken refuses a second AI agent with a name already in use,
 // whether by an AI agent or by an app (see delegatedNameTaken).
 //
-// The name is not only a label. The KERI engine keys the identities it holds
-// by it, and an agent's token is filed under it, so two agents sharing a name
-// would share the engine's record of one identity and revoking either token
-// by name would revoke both. Names are compared trimmed and without case,
+// The name is not only a label. An agent's token is filed under it and its key
+// log can be asked for by it, so of two agents sharing a name only one would be
+// found, and revoking either token by name would revoke both. Names are compared trimmed and without case,
 // because two agents a person cannot tell apart on screen are the same mistake.
 var ErrAgentNameTaken = errors.New("an AI agent with that name already exists")
 
 // ErrAppNameTaken refuses a second app, or an app named as an AI agent already
-// is, for the reason ErrAgentNameTaken gives: the engine keys the identities it
-// holds by name, whatever kind of asset they are.
+// is, for the reason ErrAgentNameTaken gives: either's key log can be asked for
+// by its name.
 var ErrAppNameTaken = errors.New("an app or AI agent with that name already exists")
 
 var provisionMu sync.Mutex
 
 // delegatedNameTaken reports whether any AI agent or app already has the name.
-// They share the engine's namespace, so a name is taken across both.
+// Either is found by its name, so a name is taken across both.
 // An unreadable store is an error, never "not taken": answering false would let
 // a duplicate name through.
 func (h *Handler) delegatedNameTaken(name string) (bool, error) {

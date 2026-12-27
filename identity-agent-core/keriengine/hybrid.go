@@ -86,7 +86,7 @@ func (e *Engine) CreateHybridInception(name string) (*drivers.DriverHybridIncept
 	if name == "" {
 		name = result.AID
 	}
-	e.state.put(&identity{
+	e.state.holdAsGiven(&identity{
 		Name:            name,
 		AID:             result.AID,
 		PublicKey:       result.PublicKey,

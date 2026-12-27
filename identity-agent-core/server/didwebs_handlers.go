@@ -128,7 +128,6 @@ func (s *CoreServer) publisherInput(r *http.Request, aid string) (didwebs.Publis
 	}
 	var kelEvents []map[string]interface{}
 	seq := 0
-	kelName := aid
 	var asAsset *asset.Asset
 	if s.assetHandler != nil {
 		assets, err := s.assetHandler.Store.ListAssets()
@@ -137,7 +136,6 @@ func (s *CoreServer) publisherInput(r *http.Request, aid string) (didwebs.Publis
 		}
 		for _, a := range assets {
 			if a.PairwiseAID == aid {
-				kelName = a.DisplayName
 				a := a
 				asAsset = &a
 				break
@@ -145,19 +143,19 @@ func (s *CoreServer) publisherInput(r *http.Request, aid string) (didwebs.Publis
 		}
 	}
 	if s.KeriDriver != nil {
-		kel, err := s.KeriDriver.GetKel(kelName)
+		kel, err := s.KeriDriver.GetKel(aid)
 		if err != nil && asAsset != nil {
 			// The engine forgets every identity on a restart. An asset's is
 			// rebuilt the same way the OOBI route rebuilds it, so this route does
 			// not serve an empty log for an identity that exists.
 			if rerr := s.reviveAssetIdentity(*asAsset); rerr == nil {
-				kel, err = s.KeriDriver.GetKel(kelName)
+				kel, err = s.KeriDriver.GetKel(aid)
 			}
 		}
 		if err == nil && kel.AID != "" && kel.AID != aid {
-			// Found by name, and it is another identity's log: publishing it
-			// would put another identity's key in this one's document.
-			// Whose it is is not said: the caller chose the name.
+			// Another identity's log: publishing it would put another
+			// identity's key in this one's document. Whose it is is not said:
+			// the caller chose what was asked for.
 			return didwebs.PublishInput{}, fmt.Errorf("no public key for aid %s", aid)
 		}
 		if err == nil {
