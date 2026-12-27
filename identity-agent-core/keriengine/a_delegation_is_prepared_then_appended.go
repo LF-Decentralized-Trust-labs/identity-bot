@@ -138,15 +138,6 @@ func (e *Engine) appendDelegation(delegator *identity, name string, p *drivers.P
 	if err != nil {
 		return nil, err
 	}
-	// The name must be free before anything is kept, or the store would hold a
-	// delegation the engine then refuses to.
-	heldAs := name
-	if heldAs == "" {
-		heldAs = dipEvent.Identifier
-	}
-	if held, err := e.state.get(heldAs); err == nil && held.AID != dipEvent.Identifier {
-		return nil, fmt.Errorf("the name %q already holds %s", heldAs, held.AID)
-	}
 	var kept func(drivers.KELKeep) error
 	if keep != nil {
 		kept = func(k drivers.KELKeep) error {

@@ -414,7 +414,9 @@ type PreparedDelegator interface {
 	PrepareDelegatedInception(delegatorName, publicKey, nextPublicKey string, witnesses []string, toad int) (*PreparedDelegation, error)
 	// AppendPreparedDelegation adds the approval to the delegator's key log,
 	// signed as the engine has its events signed, and then holds the delegated
-	// identity under name, exactly as CreateDelegatedInceptionKept does.
+	// identity as CreateDelegatedInceptionKept does. The approval is signed
+	// already, so it is not refused where name finds another identity: the
+	// delegated one is then found by its identifier.
 	AppendPreparedDelegation(delegatorName, name string, p *PreparedDelegation, keep func(KELKeep) error, sign ...FoundingSigner) (*DriverDelegatedInceptionResponse, error)
 }
 

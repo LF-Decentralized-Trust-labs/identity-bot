@@ -24,6 +24,10 @@ type KeriEngine interface {
 	// neither witnesses nor an owner and should not have to say so.
 	Incept(req InceptionRequest) (*DriverInceptionResponse, error)
 	CreateInception(publicKey, nextPublicKey string, sign ...FoundingSigner) (*DriverInceptionResponse, error)
+	// The name CreateInceptionNamed, CreateOwnedInception and the delegated
+	// forms take may be one a person wrote. It finds the identity only while no
+	// other is held under it, so an identity a caller must find for certain is
+	// asked for by its identifier.
 	CreateInceptionNamed(publicKey, nextPublicKey, name string, sign ...FoundingSigner) (*DriverInceptionResponse, error)
 	CreateOwnedInception(publicKey, nextPublicKey, name, ownerAID string, sign ...FoundingSigner) (*DriverInceptionResponse, error)
 	CreateDelegatedInception(publicKey, nextPublicKey, name, delegatorName string, sign ...FoundingSigner) (*DriverDelegatedInceptionResponse, error)

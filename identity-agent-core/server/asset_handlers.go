@@ -1,11 +1,13 @@
 package server
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"slices"
 
 	"identity-agent-core/asset"
 	"identity-agent-core/drivers"
@@ -229,11 +231,16 @@ func (s *CoreServer) reviveAssetIdentities() {
 		log.Printf("[identity-agent-core] the assets cannot be listed to be revived: %v", err)
 		return
 	}
+	// The oldest first, so of two alike with one name it finds the same one
+	// after every start.
+	slices.SortFunc(assets, func(a, b asset.Asset) int {
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID))
+	})
 	for _, a := range assets {
 		if a.ApprovalPending || !a.HasKey() {
 			continue
 		}
-		if k, err := s.KeriDriver.GetKel(a.DisplayName); err == nil && k != nil && k.AID == a.PairwiseAID {
+		if k, err := s.KeriDriver.GetKel(a.PairwiseAID); err == nil && k != nil && k.AID == a.PairwiseAID {
 			continue
 		}
 		if err := s.reviveAssetIdentity(a); err != nil {

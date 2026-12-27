@@ -35,6 +35,8 @@ import (
 // them cannot continue a log — only start a new one, which would fork the
 // identity.
 type identity struct {
+	// Name is the name the core holds it under, or the name it was given
+	// (state.given).
 	Name string `json:"name"`
 	AID  string `json:"aid"`
 
@@ -136,14 +138,33 @@ type registry struct {
 // thing to keep in step, and the copy that fell behind would be the one that
 // silently forked a log.
 type state struct {
-	mu         sync.RWMutex
+	mu sync.RWMutex
+	// identities are held under a name the core chose, or under their own
+	// identifier.
 	identities map[string]*identity
+	// given are the names somebody gave an identity held under its own
+	// identifier, such as what a website is called, by that identifier. A
+	// given name finds its identity only where nothing is held under the name
+	// itself, so no identity can be called what another is held under and
+	// answer in its place. One spelled as an identifier is not kept: it finds
+	// the identity it identifies or nothing, also while that one is not held.
+	given map[string]string
 }
 
 func newState() *state {
 	return &state{
 		identities: map[string]*identity{},
+		given:      map[string]string{},
 	}
+}
+
+// find is the identity held under name or, where none is, the one given it.
+// The caller holds mu.
+func (s *state) find(name string) *identity {
+	if id := s.identities[name]; id != nil {
+		return id
+	}
+	return s.identities[s.given[name]]
 }
 
 // get returns a named identity, or an error naming what is actually held.
@@ -154,8 +175,8 @@ func newState() *state {
 func (s *state) get(name string) (*identity, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	id, ok := s.identities[name]
-	if !ok {
+	id := s.find(name)
+	if id == nil {
 		known := make([]string, 0, len(s.identities))
 		for n := range s.identities {
 			known = append(known, n)
@@ -174,6 +195,39 @@ func (s *state) put(id *identity) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.identities[id.Name] = id
+}
+
+// holdAsGiven holds an identity under its own identifier and lets id.Name, a
+// name somebody gave it, find it. A name another identity was given stays with
+// that one, whichever is held again first after a restart where one of them is
+// delegated: an identity this one approved keeps its name before one nobody
+// approved.
+func (s *state) holdAsGiven(id *identity) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for name, aid := range s.given {
+		if aid == id.AID && name != id.Name {
+			delete(s.given, name)
+		}
+	}
+	if !spelledAsAnIdentifier(id.Name) {
+		has := s.identities[s.given[id.Name]]
+		if has == nil || has.AID == id.AID || (id.delegated() && !has.delegated()) {
+			s.given[id.Name] = id.AID
+		}
+	}
+	s.identities[id.AID] = id
+}
+
+// spelledAsAnIdentifier is whether name has the shape of the identifiers held
+// here, each the digest of its founding event.
+func spelledAsAnIdentifier(name string) bool {
+	return len(name) == 44 && name[0] == 'E'
+}
+
+// delegated is whether another identity's log approves this one.
+func (id *identity) delegated() bool {
+	return len(id.KEL) > 0 && id.KEL[0].Parsed["t"] == "dip"
 }
 
 // claim holds a newly created identity under its name, unless that name already

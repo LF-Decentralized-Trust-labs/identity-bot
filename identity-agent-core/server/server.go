@@ -4093,7 +4093,7 @@ func (s *CoreServer) handleOobiServe(w http.ResponseWriter, r *http.Request) {
 			for _, a := range assets {
 				if a.PairwiseAID == requestedAID {
 					// serve a minimal OOBI response for the asset AID
-					kelResp, err := s.KeriDriver.GetKel(a.DisplayName)
+					kelResp, err := s.KeriDriver.GetKel(a.PairwiseAID)
 					if err != nil {
 						// The KERI driver's state is in-memory: after a restart the
 						// asset's KEL is gone. Asset keys are HD-derived, so the same
@@ -4101,7 +4101,7 @@ func (s *CoreServer) handleOobiServe(w http.ResponseWriter, r *http.Request) {
 						// it and retry, keeping asset OOBIs (and the scanner's
 						// delegation verification) valid across restarts.
 						if rerr := s.reviveAssetIdentity(a); rerr == nil {
-							kelResp, err = s.KeriDriver.GetKel(a.DisplayName)
+							kelResp, err = s.KeriDriver.GetKel(a.PairwiseAID)
 						} else {
 							log.Printf("[identity-agent-core] asset identity revive failed for %s: %v", a.DisplayName, rerr)
 						}
@@ -4110,13 +4110,12 @@ func (s *CoreServer) handleOobiServe(w http.ResponseWriter, r *http.Request) {
 						writeError(w, http.StatusInternalServerError, "KEL unavailable", err.Error())
 						return
 					}
-					// The log is found by name. Before it is signed with this
-					// asset's key and published as this asset's, it must be this
-					// asset's: a log held under the same name by another identity
-					// would otherwise go out signed as this one.
+					// Before it is signed with this asset's key and published as
+					// this asset's, it must be this asset's: any other log would
+					// otherwise go out signed as this one.
 					if kelResp.AID != a.PairwiseAID {
 						writeError(w, http.StatusInternalServerError, "KEL unavailable",
-							fmt.Sprintf("the log held under %q is %s's, not this asset's", a.DisplayName, kelResp.AID))
+							fmt.Sprintf("the log found for %q is %s's, not this asset's", a.DisplayName, kelResp.AID))
 						return
 					}
 					publicURL := s.getPublicURL(r)
