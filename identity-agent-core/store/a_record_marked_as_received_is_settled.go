@@ -21,8 +21,17 @@ import (
 //
 // And so is a record in force whose issuer's key log here holds the credential's
 // revocation: it is recorded as revoked. The log may have come to hold it without
-// the record saying so, as where a stop came between the two. A record in force
-// that the log does not revoke is left as it is.
+// the record saying so, as where a stop came between the two.
+//
+// So is a record that stands and names no registry, where the credential's own
+// contents name one and that registry's log holds its issuing: it names that
+// registry again, and nothing else of it changes. It stays as it is where a log
+// holds its withdrawal, or where another has taken its place, whatever became of
+// that one since.
+//
+// And so is a record in force whose withdrawal is still asked of the device that
+// holds the key: it is recorded as withdrawing, as it was when that was asked. Any
+// other record in force is left as it is.
 //
 // What shows nothing leaves the record as it is, to be looked at the next time.
 //
@@ -43,6 +52,8 @@ type SettledCredentials struct {
 	To map[string]int
 	// Ended counts those among them that were in force until then.
 	Ended int
+	// NamedAgain counts the records that stand and name their registry again.
+	NamedAgain int
 	// NotKnown are those nothing shows to stand, left as they are for
 	// EndCredentialsNotKnown.
 	NotKnown []CredentialRecord
@@ -88,9 +99,6 @@ const (
 
 // settled is rec as the logs and its contents show it, and what they show.
 func settled(rec CredentialRecord, by issuance, has evidence) (CredentialRecord, shown) {
-	if Standing(rec.Status) && !by.revoked {
-		return rec, showsNothing
-	}
 	registry, known := registryOf(rec)
 	if !by.keptHere || !by.inItsLog || by.unread && !by.revoked {
 		return rec, showsNothing
@@ -106,8 +114,16 @@ func settled(rec CredentialRecord, by issuance, has evidence) (CredentialRecord,
 		}
 		return rec, showsItsStatus
 	}
+	withdrawn := by.revoked || slices.ContainsFunc(log, func(e CredentialTELEvent) bool { return e.Kind == "rev" })
+	if Standing(rec.Status) && !by.revoked && (!has.asked || registry == "") {
+		// It stands: only its registry is put back.
+		if registry == "" || len(log) == 0 || log[0].Kind != "iss" || withdrawn || has.replaced {
+			return rec, showsNothing
+		}
+		return rec, showsItsStatus
+	}
 	switch {
-	case by.revoked || slices.ContainsFunc(log, func(e CredentialTELEvent) bool { return e.Kind == "rev" }):
+	case withdrawn:
 		rec.Status = credentialRevoked
 	case !known:
 		return rec, showsNothing
@@ -173,9 +189,9 @@ func (s *SQLiteStore) settleCredentials(end []string) (did SettledCredentials, e
 // settleCredentialsIn settles the records there is something to settle by, and
 // those of end where it is not known. Each issuer's key log is read once.
 func settleCredentialsIn(tx *sql.Tx, end []string) (did SettledCredentials, err error) {
-	// One revoked outside a registry has no registry's log, and is not read again
-	// at every start.
-	// Those in force (Standing) are looked at for a revocation in the key log.
+	// Those in force (Standing) are looked at for a revocation in the key log. One
+	// revoked outside a registry has no registry's log, and is not read again at
+	// every start.
 	marked, err := credentialsWhere(tx, `status IN ('', 'issued', 'valid', 'active') OR ixn_said <> '' AND (status IN (?, ?, ?) OR
 		status = ? AND registry_said = '' AND said IN (SELECT acdc_said FROM main.credential_tel_events))`,
 		CredentialPendingInbound, CredentialReceived, CredentialUnchecked, credentialRevoked)
@@ -195,20 +211,33 @@ func settleCredentialsIn(tx *sql.Tx, end []string) (did SettledCredentials, err 
 		return did, err
 	}
 	by := func(rec CredentialRecord) issuance { return logs[rec.IssuerAID].of(rec.SAID) }
+	// inForce is one whose record says it stands and whose issuer's key log does
+	// not say otherwise.
+	inForce := func(rec CredentialRecord) bool { return Standing(rec.Status) && !by(rec).revoked }
 	ending := setOf(end)
 	for _, rec := range marked {
-		if Standing(rec.Status) && !by(rec).revoked {
-			continue
+		if inForce(rec) && !asked[rec.SAID] && (rec.IxnSAID == "" || rec.RegistrySAID != "") {
+			continue // its registry is named, or its record says no anchor
 		}
 		has := evidence{asked: asked[rec.SAID]}
 		if has.registryLog, err = registryLogOf(tx, rec); err != nil {
 			return did, err
 		}
+		if inForce(rec) && len(has.registryLog) == 0 {
+			continue // no registry to name again
+		}
 		others, err := credentialsWhere(tx, `issuer_aid = ? AND holder_aid = ?`, rec.IssuerAID, rec.HolderAID)
 		if err != nil {
 			return did, err
 		}
-		has.replaced = slices.ContainsFunc(others, func(o CredentialRecord) bool { return replaces(o, rec, by(o), by(rec)) })
+		has.replaced = slices.ContainsFunc(others, func(o CredentialRecord) bool {
+			its := by(o)
+			if inForce(rec) {
+				// Once replaced, it stays so, whatever became of what replaced it.
+				o.Status, its.revoked = "issued", false
+			}
+			return replaces(o, rec, its, by(rec))
+		})
 		if now, write := did.add(rec, by(rec), has, ending); write {
 			if err := settleCredential(tx, now); err != nil {
 				return did, err
@@ -235,6 +264,10 @@ func (s *SettledCredentials) add(rec CredentialRecord, by issuance, has evidence
 	case what == showsNotKnown && !ending[rec.SAID]:
 		s.NotKnown = append(s.NotKnown, rec)
 		return now, false
+	}
+	if Standing(now.Status) {
+		s.NamedAgain++
+		return now, true
 	}
 	s.count(now.Status)
 	if Standing(rec.Status) {

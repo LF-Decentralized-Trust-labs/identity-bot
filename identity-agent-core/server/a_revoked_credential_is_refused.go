@@ -7,6 +7,7 @@ import (
 
 	"identity-agent-core/drivers"
 	"identity-agent-core/iacrypto"
+	"identity-agent-core/schemas"
 
 	keri "github.com/grapeid/keri-go"
 )
@@ -158,8 +159,20 @@ func (s *CoreServer) verifyCredentialHere(req *drivers.DriverVerifyCredentialReq
 			}
 		}
 	}
-	return revocation.applyTo(res), nil
+	reply := revocation.applyTo(res)
+	// A grant or body of an asset is issued into a registry, where its
+	// withdrawal is an event anybody can check (ADR-045 Amendment 5). One whose
+	// own contents name none is not verified, whoever issued it.
+	if cred.Registry == "" && schemas.IsAssetCredential(cred.SchemaSAID) {
+		reply.Verified = false
+		reply.Errors = append(reply.Errors, assetCredentialNamesNoRegistry)
+	}
+	return reply, nil
 }
+
+// assetCredentialNamesNoRegistry is why a grant or body of an asset that names
+// no registry is not verified.
+const assetCredentialNamesNoRegistry = "a grant or body of an asset is issued into a registry, and this credential names none"
 
 // verifyReply is the credential/verify reply: everything the engine reports,
 // plus the revocation status and, when it is not "not_revoked", why.

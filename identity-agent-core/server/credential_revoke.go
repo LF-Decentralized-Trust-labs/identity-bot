@@ -21,7 +21,7 @@ import (
 // status change. Either way the record is kept for audit (distinct from DELETE),
 // and anything bound to it (e.g. a capability grant) is denied on next use. One
 // somebody else issued is not revoked here, and answers 409: its holder deletes
-// it.
+// it. One of a schema that is the owner's, only the owner revokes.
 func (s *CoreServer) handleRevokeCredential(w http.ResponseWriter, r *http.Request) {
 	said := chi.URLParam(r, "said")
 	if said == "" {
@@ -31,6 +31,9 @@ func (s *CoreServer) handleRevokeCredential(w http.ResponseWriter, r *http.Reque
 	rec, err := s.DataStore.GetCredential(said)
 	if err != nil || rec == nil {
 		writeError(w, http.StatusNotFound, "Credential not found", said)
+		return
+	}
+	if !s.mayBeWithdrawnHere(w, r, rec.SchemaSAID) {
 		return
 	}
 	// Done is what the issuer's key log says, not the record: one recorded as

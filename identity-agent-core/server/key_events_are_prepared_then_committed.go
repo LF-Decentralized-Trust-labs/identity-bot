@@ -592,6 +592,7 @@ func (s *CoreServer) keepCommittedEvent(k drivers.KELKeep, ev *keri.Event) error
 	save := s.DataStore.SaveEvent
 	if k.Supersedes > 0 && !kept {
 		save = s.DataStore.SaveSupersedingEvent
+		defer s.logsShowed.forget() // what it supersedes anchors nothing any more
 	}
 	if err := save(rec); err != nil {
 		return err

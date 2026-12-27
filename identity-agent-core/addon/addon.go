@@ -206,6 +206,10 @@ type Host interface {
 	// the person's signed assertion repeated.
 	BrowserKeySignInResult(siteAID, session, collector string) (server.BrowserKeySignInResult, error)
 	GrantController(g server.ControllerGrant, now time.Time, by Authority) (server.ControllerGrant, error)
+	// GrantsHeldBy is the grants this identity issued to an asset, newest first.
+	// usableOnly keeps those in force: not withdrawn, and issued in a registry
+	// (ADR-045 Amendment 5). To withdraw all an asset holds, ask with false and
+	// keep those whose status IsUsableStatus accepts.
 	GrantsHeldBy(agentAID string, usableOnly bool) []store.CredentialRecord
 	// GrantsHeldByEach is GrantsHeldBy for many identifiers from one read of
 	// the credential store, by identifier; one that holds none is absent. An

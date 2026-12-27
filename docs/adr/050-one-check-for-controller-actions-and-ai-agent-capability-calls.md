@@ -8,6 +8,7 @@
 **Amended:** 2026-12-22 — listing what waits for the owner is on the owner-only list (see Amendment 6)
 **Amended:** 2026-12-26 — nobody stores a credential's record directly, so no entry of the owner-only list is about it (see Amendment 7, which replaces its text of 2026-12-24)
 **Amended:** 2026-12-24 — answering a restore that waits for an owner's approval is on the owner-only list, and a check follows every route to the owner's keys (see Amendment 8)
+**Amended:** 2026-12-24 — a schema says who may have its credentials issued, and making, changing and ending a guardianship, and reading the grants there are to look through, are on the owner-only list (see Amendment 9)
 **Amended:** 2026-12-25 — a controller may set how long a sign-in to a utility app lasts, and each change is recorded with who made it (see Amendment 11)
 **Amends:** ADR-044 (An authorized controller does the application's work; the owner key does the root of trust)
 **Relates to:** ADR-043 (A developer mode rooted in a separate trust anchor), ADR-045 (Every asset gets an identity and a grant from one schema template)
@@ -313,9 +314,9 @@ other checks read it, so each record is written by the route that issues, record
   whatever the record given says, and a record that still said otherwise is corrected when the server starts.
 - **Received.** It is kept where its contents digest to its identifier. A W3C document that
   states its identifier is kept as the owner hands it in.
-- **A record that says withdrawn** is not replaced by one that says otherwise. Where a record does not show whether
-  its credential stands, it is recorded as revoked, and Activity tells the owner to issue it again if it is still
-  wanted.
+- **A record that says withdrawn** is not replaced by one that says otherwise. Where neither a record
+  nor a log shows whether its credential stands, it is recorded as revoked, and Activity tells the owner to issue it
+  again if it is still wanted.
 - **Where the log cannot be read** at an event that names the credential, the credential is not newly recorded as in
   force, received or accepted.
 
@@ -382,6 +383,69 @@ archive: which of those are the owner's stays as decided above.
 | It does not see a purpose a library writes, such as one decoded from a request into a `keyderivation.Purpose`, nor one that a function or an `init` puts inside a package variable | Coverage | No: no code here does that | Count those too | tracked |
 | It reads the code built by default for the system it runs on | Coverage | No: the routes are the same on every system | Run it with each system's build settings | tracked |
 | It judges only the four kinds of use above | By design | No: the other entries are held by the test that compares the list with this record | None: which of them are the owner's is a judgement | none |
+
+## Amendment 9 (2026-12-24): a schema says who may have its credentials issued
+
+**Status:** Accepted. **Amends:** what a controller may issue and revoke, and the owner-only list, which gains five
+entries. **Relates to:** ADR-045 Amendment 5 (what an asset's grant and body are issued by, and read as),
+ADR-061 (a credential is issued by the device that holds the key).
+
+### What changes
+
+`POST /api/credential/issue`, `/prepare` and `/record` take a credential of whatever schema their caller
+names, so "issue a credential" is not one action. Who may have one issued is stated with each schema
+(`schemas.MayHaveItIssued`), and has three answers:
+
+| Who | Schemas today |
+|---|---|
+| Nobody, over these routes | every grant and body built from the asset template, in every version |
+| The owner only | Guardianship, School Pickup Authorization, Identity Attestation, Contact Attestation, Proof of Age, and any schema the core does not carry |
+| The owner, or a computer they authorized | Employee Authorization |
+
+A schema that does not say is nobody's, so one added later is closed on these routes until somebody
+decides.
+
+Of these schemas, a controller has only an Employee Authorization issued. Opening another to controllers is a
+decision, written where that schema is defined and in the table above.
+
+A credential of a schema that is the owner's is revoked only by the owner, whoever had it issued
+(`POST /api/credentials/{said}/revoke`), and that includes a schema the core does not carry. A controller goes on
+revoking an employee's credential, and grants and bodies.
+
+One check, `mayBeIssuedHere`, asks this on all three routes, before anything is signed, anchored or kept.
+`/record` reads the schema from the credential's own bytes. A credential already kept is answered as it is
+and nothing is written. Claims that name a holder (`i`) name the one the credential is issued to, or
+`/issue` and `/prepare` refuse them.
+
+**Whose guardian the owner is, is the owner's to say.** Making a guardianship issues a Guardianship credential
+beside its record, so it asks the same check, and the owner-only list names it too, so that a controller is
+refused at the gate. Changing one, ending one and emancipating its dependent are on the list with it: the
+record says of whom the owner is a guardian, and whether they still are.
+
+**What a credential rests on is the owner's to say.** `/issue` and `/prepare` refuse a controller that names edges
+(`mayNameEdges`); edges that are empty name nothing. An Employee Authorization that `/issue` issues to a dependent,
+with no edges named, names the Guardianship credential of a guardianship in force: that edge repeats what the owner's record says.
+
+**A credential that only the owner has issued counts only where the key log shows it.** Its record alone does not
+show that it was issued: an earlier version let a computer store the record of one. It is in force
+where the record holds the credential its identifier commits to, and the key log kept here, judged with its
+signatures, anchors that credential. Its issuer is this identity, or, for a credential issued to a contact, this
+identity's own identifier with that contact, for as long as they are one: the log of that identifier goes with the
+contact. A schema the core does not carry is among these. What the owner is told of one that is passed over, and
+what a log that cannot be read means, are as for a grant (ADR-045 Amendment 5).
+
+The gate's list names routes, and these routes stay open to a controller for the one schema, so the check is
+the handler's. It asks for the owner by name (`theGateAdmittedTheOwner`, `isOwner`): not being a controller
+does not make a caller the owner.
+
+The owner-only list gains `POST /api/guardianship`, `PUT` and `DELETE /api/guardianship/{id}`,
+`POST /api/guardianship/{id}/emancipate`, and `GET /api/grants/to-look-through`, "which grants there are to look through is for
+the owner to read". It shows what a controller asked for (ADR-045 Amendment 5).
+
+### What stays
+
+Every other entry of the list. A controller still has grants issued through the routes that grant an asset
+or approve its machine, each with its own checks, and still revokes the other credentials.
 
 ## Amendment 11 (2026-12-25): a controller may set how long a sign-in to a utility app lasts
 

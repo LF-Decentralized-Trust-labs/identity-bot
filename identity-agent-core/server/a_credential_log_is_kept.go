@@ -135,6 +135,7 @@ func (s *CoreServer) keepCredentialEvent(registrySAID, acdcSAID, rawB64 string) 
 	if err != nil {
 		return err
 	}
+	defer s.logsShowed.forget(acdcSAID)
 	return s.DataStore.AppendCredentialTELEvent(kept)
 }
 
@@ -156,6 +157,7 @@ func (s *CoreServer) keepAnchoredCredentialEvent(
 	if err != nil {
 		return err
 	}
+	defer s.logsShowed.forget(acdcSAID)
 	return s.keepAnEntryOf(issuer, func() error { return s.DataStore.KeepCredentialEvent(kept, &anchor) })
 }
 

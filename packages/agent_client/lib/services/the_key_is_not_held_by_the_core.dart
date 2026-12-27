@@ -16,7 +16,9 @@ class KeyNotHeldByTheCore implements Exception {
 }
 
 /// Throws what the core said when it refused [response]: [KeyNotHeldByTheCore]
-/// with its reason where that is why, otherwise its error, or [fallback].
+/// with its reason where that is why, otherwise its error with the reason and
+/// what to do beside it, or [fallback]. An error that is only a code, such as
+/// `not_authorized`, tells a person nothing and is left out where a reason is.
 Never refusedByTheCore(http.Response response, String fallback) {
   Map<String, dynamic>? body;
   try {
@@ -27,5 +29,10 @@ Never refusedByTheCore(http.Response response, String fallback) {
     throw KeyNotHeldByTheCore(
         (body?['details'] as String?) ?? 'This identity\'s key is not held by this Identity Agent.');
   }
-  throw Exception(body?['error'] ?? '$fallback: ${response.statusCode}');
+  final error = body?['error'];
+  final reason = body?['details'] ?? body?['detail'];
+  if (reason is String && reason.trim().isNotEmpty) {
+    throw Exception(error is String && error.contains(' ') ? '$error: $reason' : reason);
+  }
+  throw Exception(error ?? '$fallback: ${response.statusCode}');
 }

@@ -89,8 +89,8 @@ func TestACachedSchemaThatDoesNotDigestToItsIdentifierIsNotServed(t *testing.T) 
 func TestACredentialIsNotIssuedUnderAPlaceholderSchema(t *testing.T) {
 	s := agentWithDerivedIdentity(t)
 	w := httptest.NewRecorder()
-	s.handleIssueCredential(w, httptest.NewRequest(http.MethodPost, "/",
-		strings.NewReader(`{"claims":{"org_name":"x"},"schema_said":"EEmployeeAuth__placeholder__v1"}`)))
+	s.handleIssueCredential(w, ownerRequest(http.MethodPost, "/",
+		strings.NewReader(`{"claims":{"org_name":"x"},"schema_said":"EEmployeeAuth__placeholder__v1"}`), s))
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), schemas.EmployeeAuthorization.SAID) {
 		t.Fatalf("got %d %s; the refusal must name the identifier to issue under", w.Code, w.Body)
 	}
@@ -123,8 +123,8 @@ func TestAGateAcceptsBothFormsOfASchemaIdentifier(t *testing.T) {
 func issueWith(t *testing.T, s *CoreServer, claims, schemaSAID string) *httptest.ResponseRecorder {
 	t.Helper()
 	w := httptest.NewRecorder()
-	s.handleIssueCredential(w, httptest.NewRequest(http.MethodPost, "/",
-		strings.NewReader(`{"claims":`+claims+`,"schema_said":"`+schemaSAID+`"}`)))
+	s.handleIssueCredential(w, ownerRequest(http.MethodPost, "/",
+		strings.NewReader(`{"claims":`+claims+`,"schema_said":"`+schemaSAID+`"}`), s))
 	return w
 }
 
@@ -148,8 +148,8 @@ func TestACredentialThatFailsItsSchemaIsNotIssued(t *testing.T) {
 func TestAGuardianshipOutsideTheSchemasValuesIsRefused(t *testing.T) {
 	s := agentWithDerivedIdentity(t)
 	w := httptest.NewRecorder()
-	s.handleCreateGuardianship(w, httptest.NewRequest(http.MethodPost, "/",
-		strings.NewReader(`{"type":"parent","dependent_name":"Kid"}`)))
+	s.handleCreateGuardianship(w, ownerRequest(http.MethodPost, "/",
+		strings.NewReader(`{"type":"parent","dependent_name":"Kid"}`), s))
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "guardian_type") {
 		t.Fatalf("got %d %s", w.Code, w.Body)
 	}

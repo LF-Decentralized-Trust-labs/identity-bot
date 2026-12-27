@@ -1702,7 +1702,7 @@ class CoreService {
     if (response.statusCode == 201) {
       return GuardianshipResponse.fromJson(jsonDecode(response.body));
     }
-    throw Exception(jsonDecode(response.body)['error'] ?? 'Failed to create guardianship');
+    refusedByTheCore(response, 'Failed to create guardianship');
   }
 
   Future<GuardianshipResponse> getGuardianship(String id) async {

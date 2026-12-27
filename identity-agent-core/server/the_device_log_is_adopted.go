@@ -753,6 +753,10 @@ func (s *CoreServer) unsignedOwnEvents() []int {
 	if err != nil {
 		return nil
 	}
+	return unsignedAmong(events)
+}
+
+func unsignedAmong(events []store.EventRecord) []int {
 	var out []int
 	for _, ev := range events {
 		if ev.CesrSignature == "" && ev.SequenceNumber > 0 {

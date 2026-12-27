@@ -213,6 +213,7 @@ func (s *CoreServer) signAgainAt(identity *store.IdentityState, after []store.Ev
 		if err := s.DataStore.SetAsideEventsFrom(identity.AID, from); err != nil {
 			return fmt.Errorf("set aside the interactions the witnessed log supersedes from %d: %w", from, err)
 		}
+		defer s.logsShowed.forget()
 	}
 	for _, rec := range beyond {
 		ev := eventOf(rec)

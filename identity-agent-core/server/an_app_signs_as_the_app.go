@@ -204,11 +204,17 @@ func (s *CoreServer) theAppBehind(r *http.Request, pattern string, params map[st
 	var grant *store.CredentialRecord
 	var grantAttrs map[string]interface{}
 	// Only the newest grant counts: if it is revoked the app holds none, and an
-	// older one that was never revoked does not come back.
-	if held := s.credentialsOfAnyHeldBy(appAID, []string{schemas.AppGrant.Schema.SAID}, s.OwnerRootAID(), false); len(held) > 0 && isUsableStatus(held[0].Status) {
-		if a := credentialAttributes(&held[0]); a != nil {
-			grant, grantAttrs = &held[0], a
+	// older one that was never revoked does not come back. One never issued
+	// never counted, withdrawn or not.
+	held := s.credentialsOfAnyHeldBy(appAID, []string{schemas.AppGrant.Schema.SAID}, s.OwnerRootAID(), false)
+	for i := range held {
+		if s.wasNeverIssued(held[i], nil) {
+			continue
 		}
+		if a := credentialAttributes(&held[i]); a != nil && s.isInForce(held[i]) {
+			grant, grantAttrs = &held[i], a
+		}
+		break
 	}
 	if grant == nil {
 		return none, errors.New("this app holds no App Grant in force, so it may ask for nothing")
@@ -325,7 +331,7 @@ func (s *CoreServer) appBodyOf(hostID string) (*store.CredentialRecord, map[stri
 		if c.SchemaSAID != schemas.AppBody.Schema.SAID || !isUsableStatus(c.Status) || c.IssuerAID != s.OwnerRootAID() {
 			continue
 		}
-		if a := credentialAttributes(c); a != nil && hostOf(a) == hostID {
+		if a := credentialAttributes(c); a != nil && hostOf(a) == hostID && s.isInForce(*c) {
 			return c, a
 		}
 	}

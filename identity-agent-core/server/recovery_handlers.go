@@ -177,6 +177,7 @@ func (s *CoreServer) recoveryService() *recovery.Service {
 		s.RecoveryService.TheRestoreWasPutBack = func(string) {
 			s.takeUpWhatWasSetAside()
 			s.theEngineForgetsTheAssetsPutBack()
+			s.logsShowed.forget()
 			s.forgetTheLogSignersKey()
 		}
 		s.RecoveryService.RotationReceipted = s.restoredRotationIsReceipted

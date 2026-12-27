@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
-	"time"
 
 	"identity-agent-core/schemas"
 	"identity-agent-core/store"
@@ -28,22 +27,16 @@ func (c *countingCredentials) GetCredentials() ([]store.CredentialRecord, error)
 func TestManyHoldersGrantsAreReadOnceAndMatchOneAtATime(t *testing.T) {
 	s, appAID, _ := provisionedApp(t)
 	owner := s.OwnerRootAID()
-	base := time.Now().UTC()
 	holders := []string{appAID}
 	for i := 0; i < 20; i++ {
 		h := fmt.Sprintf("Eholder%02d", i)
 		holders = append(holders, h)
 		for k := 0; k < 3; k++ {
-			rec := store.CredentialRecord{
-				SAID: fmt.Sprintf("Egrant%02d-%d", i, k), SchemaSAID: schemas.AIAgentGrant.Schema.SAID,
-				IssuerAID: owner, HolderAID: h, Status: "issued",
-				IssuedAt: base.Add(time.Duration(i*10+k) * time.Second).Format(time.RFC3339Nano),
-			}
-			if k == 0 {
-				rec.Status = "revoked" // an older grant, replaced at a change
-			}
-			if err := s.DataStore.SaveCredential(rec); err != nil {
-				t.Fatal(err)
+			said := inTheRegistry(t, s, schemas.AIAgentGrant.Schema.SAID, h, map[string]any{"name": h})
+			if k == 0 { // an older grant, replaced at a change
+				if err := s.DataStore.UpdateCredentialStatus(said, "revoked"); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 		// Neither of these is a grant this identity issued to the holder.

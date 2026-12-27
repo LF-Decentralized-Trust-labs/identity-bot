@@ -28,6 +28,9 @@ type BuiltinSchema struct {
 	Description string // Short description shown in the issue UI
 	Fields      []SchemaField
 	JSON        string // Raw JSON Schema document
+	// MayHaveItIssued is who may have one issued by the general routes. Left
+	// out, it is nobody.
+	MayHaveItIssued MayHaveItIssued
 }
 
 // SchemaField describes one claim field for the issue UI form.
@@ -62,6 +65,7 @@ var ProofOfAge = mustCredentialSchema(credentialKind{
 		{Key: "verified_by", Label: "Verified By", Type: "string", Required: false, Placeholder: "government ID"},
 		{Key: "issued_date", Label: "Issued Date", Type: "date", Required: false, Placeholder: ""},
 	},
+	mayHaveItIssued: TheOwner,
 })
 
 // ContactAttestation is the Contact Attestation schema.
@@ -85,6 +89,7 @@ var ContactAttestation = mustCredentialSchema(credentialKind{
 		{Key: "verified_date", Label: "Date Verified", Type: "date", Required: false, Placeholder: ""},
 		{Key: "notes", Label: "Notes", Type: "string", Required: false, Placeholder: "Optional context"},
 	},
+	mayHaveItIssued: TheOwner,
 })
 
 // SchoolPickupAuthorization is the School Pickup Authorization schema.
@@ -118,6 +123,7 @@ var SchoolPickupAuthorization = mustCredentialSchema(credentialKind{
 		{Key: "guardian_credential_id", Label: "Guardianship Credential SAID", Type: "string", Required: false, Placeholder: "Links to guardianship credential for chain verification"},
 		{Key: "notes", Label: "Notes for School", Type: "string", Required: false, Placeholder: ""},
 	},
+	mayHaveItIssued: TheOwner,
 })
 
 // Guardianship is the Guardianship Credential schema.
@@ -145,6 +151,7 @@ var Guardianship = mustCredentialSchema(credentialKind{
 		{Key: "jurisdiction", Label: "Legal Jurisdiction", Type: "string", Required: false, Placeholder: "e.g. State of California"},
 		{Key: "notes", Label: "Notes", Type: "string", Required: false, Placeholder: "Optional additional context"},
 	},
+	mayHaveItIssued: TheOwner,
 })
 
 // IdentityAttestation is the Identity Attestation schema.
@@ -178,6 +185,7 @@ var IdentityAttestation = mustCredentialSchema(credentialKind{
 		{Key: "issuer_type", Label: "Issuer Type", Type: "string", Required: false, Placeholder: "self | witness | organization | government"},
 		{Key: "notes", Label: "Notes", Type: "string", Required: false, Placeholder: "Optional context"},
 	},
+	mayHaveItIssued: TheOwner,
 })
 
 // EmployeeAuthorization is the Employee Authorization schema.
@@ -211,6 +219,8 @@ var EmployeeAuthorization = mustCredentialSchema(credentialKind{
 		{Key: "jurisdiction", Label: "Jurisdiction", Type: "string", Required: false, Placeholder: ""},
 		{Key: "notes", Label: "Notes", Type: "string", Required: false, Placeholder: "Optional context"},
 	},
+	// An organization's people issue these from the computers its owner authorized.
+	mayHaveItIssued: TheOwnerOrAComputer,
 })
 
 // credentialKind is what one credential schema adds to the shared skeleton.
@@ -222,6 +232,9 @@ type credentialKind struct {
 	attributes  []grantAttribute
 	required    []string
 	fields      []SchemaField
+	// mayHaveItIssued is who may have one issued by the general routes. Left
+	// out, it is nobody.
+	mayHaveItIssued MayHaveItIssued
 }
 
 // credentialAttributes are the attributes every one of these credentials
@@ -256,7 +269,8 @@ func buildCredentialSchema(k credentialKind) (*BuiltinSchema, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the %s schema does not match its own identifier: %w", k.title, err)
 	}
-	return &BuiltinSchema{SAID: said, Name: k.title, Description: k.summary, Fields: k.fields, JSON: string(built)}, nil
+	return &BuiltinSchema{SAID: said, Name: k.title, Description: k.summary, Fields: k.fields, JSON: string(built),
+		MayHaveItIssued: k.mayHaveItIssued}, nil
 }
 
 func mustCredentialSchema(k credentialKind) *BuiltinSchema {
