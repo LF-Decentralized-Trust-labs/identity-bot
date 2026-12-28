@@ -73,7 +73,14 @@ class LoginPreview {
   final String rpSessionUrl;
   final String siteAid;
   final String siteOobi;
+
+  /// What the site calls itself, which nothing checks. A consent screen names
+  /// [askedFrom], and shows this only as the site's own word.
   final String audience;
+
+  /// The address the sign-in was fetched from and the answer goes to, whole;
+  /// empty from a core that does not say.
+  final String askedFrom;
   final List<String> requestedDisclosures;
   final Map<String, String> disclosurePreview;
   final String expiry;
@@ -106,6 +113,7 @@ class LoginPreview {
     required this.siteAid,
     required this.siteOobi,
     required this.audience,
+    this.askedFrom = '',
     required this.requestedDisclosures,
     required this.disclosurePreview,
     required this.expiry,
@@ -125,6 +133,7 @@ class LoginPreview {
       siteAid: json['site_aid'] ?? '',
       siteOobi: json['site_oobi'] ?? '',
       audience: json['audience'] ?? '',
+      askedFrom: json['asked_from'] as String? ?? '',
       requestedDisclosures:
           List<String>.from(json['requested_disclosures'] ?? []),
       disclosurePreview: Map<String, String>.from(
@@ -149,12 +158,11 @@ class LoginPreview {
     );
   }
 
+  /// Who is asking: the whole address the sign-in came from, never the name
+  /// the site gives itself.
   String get siteLabel {
-    if (audience.isNotEmpty) {
-      final uri = Uri.tryParse(audience);
-      if (uri != null && uri.host.isNotEmpty) return uri.host;
-      return audience;
-    }
+    if (askedFrom.isNotEmpty) return askedFrom;
+    if (rpSessionUrl.isNotEmpty) return rpSessionUrl;
     return siteAid.length > 12 ? '${siteAid.substring(0, 12)}...' : siteAid;
   }
 }

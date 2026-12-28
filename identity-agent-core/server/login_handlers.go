@@ -105,6 +105,7 @@ func (s *CoreServer) initLoginHandler() error {
 				"expiry":                preview.Expiry,
 				"pairwise_aid":          preview.PairwiseAID,
 				"rp_session_url":        preview.RPSessionURL,
+				"asked_from":            preview.AskedFrom,
 			},
 		})
 	}

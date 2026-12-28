@@ -601,6 +601,10 @@ func (h *Handler) prepareLoginFrom(req StartLoginRequest, bundle *ChallengeBundl
 	if err := CheckDevice(bundle.FrontEnd, bundle.DevicePlatform, bundle.DeviceName); err != nil {
 		return nil, nil, nil, err
 	}
+	askedFrom, err := whereItCameFrom(req.RPSessionURL, bundle)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	// The expiry is read from the bundle whose signature was just verified,
 	// never from an earlier fetch of the same session, which a relay could
 	// have served differently.
@@ -671,6 +675,7 @@ func (h *Handler) prepareLoginFrom(req StartLoginRequest, bundle *ChallengeBundl
 		DevicePlatform:        bundle.DevicePlatform,
 		DeviceName:            bundle.DeviceName,
 		RPSessionURL:          req.RPSessionURL,
+		AskedFrom:             askedFrom,
 	}
 	return bundle, rel, preview, nil
 }
@@ -959,6 +964,8 @@ func (h *Handler) HandlePendingList(w http.ResponseWriter, _ *http.Request) {
 	items := h.Pending.List()
 	out := make([]LoginPreviewResponse, 0, len(items))
 	for _, p := range items {
+		// Read once already, when the sign-in was prepared.
+		askedFrom, _ := AskedFrom(p.RPSessionURL)
 		out = append(out, LoginPreviewResponse{
 			Pending:              true,
 			SessionToken:         p.SessionToken,
@@ -976,6 +983,7 @@ func (h *Handler) HandlePendingList(w http.ResponseWriter, _ *http.Request) {
 			DevicePlatform:       p.Bundle.DevicePlatform,
 			DeviceName:           p.Bundle.DeviceName,
 			RPSessionURL:         p.RPSessionURL,
+			AskedFrom:            askedFrom,
 		})
 	}
 	jsonreply.Write(w, http.StatusOK, map[string]interface{}{"pending": out})

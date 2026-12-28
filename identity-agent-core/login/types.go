@@ -196,6 +196,11 @@ type LoginPreviewResponse struct {
 	DevicePlatform string `json:"device_platform,omitempty"`
 	DeviceName     string `json:"device_name,omitempty"`
 	RPSessionURL   string `json:"rp_session_url"`
+	// AskedFrom is the address the challenge was fetched from and the answer
+	// goes to, whole and in one spelling (see AskedFrom): who a consent screen
+	// says is asking. Audience is only what the site calls itself, which nothing
+	// checks.
+	AskedFrom string `json:"asked_from"`
 }
 
 // ScoreAttestation is a signed statement about the holder's identity level.

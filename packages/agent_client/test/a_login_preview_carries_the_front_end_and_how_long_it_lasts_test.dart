@@ -30,4 +30,16 @@ void main() {
     expect(p.devicePlatform, '');
     expect(p.deviceName, '');
   });
+
+  test('a preview is labelled with the address it came from, never the name the site gives itself', () {
+    LoginPreview of(String askedFrom) => LoginPreview.fromJson({
+          'audience': 'https://accounts.example',
+          'site_aid': 'ESiteIdentifierOfSomeLength',
+          'rp_session_url': 'https://Other.example:8443/',
+          'asked_from': askedFrom,
+        });
+    expect(of('https://other.example:8443').siteLabel, 'https://other.example:8443');
+    expect(of('').siteLabel, 'https://Other.example:8443/');
+    expect(LoginPreview.fromJson({'audience': 'https://accounts.example', 'site_aid': 'ESite'}).siteLabel, 'ESite');
+  });
 }
