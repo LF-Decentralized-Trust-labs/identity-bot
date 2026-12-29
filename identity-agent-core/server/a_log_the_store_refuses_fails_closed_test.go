@@ -76,7 +76,7 @@ func TestARefusedLogFailsTheCheckAndHandsBackNoKey(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	s.KeriDriver = &driverfake.Engine{
-		ValidateKELFunc: func(string, []map[string]interface{}) (*drivers.DriverValidateKELResponse, error) {
+		ValidateKELBytesFunc: func(drivers.ValidateKELInput) (*drivers.DriverValidateKELResponse, error) {
 			return &drivers.DriverValidateKELResponse{KelVerified: true, CurrentPublicKey: fork.Key(), EventsValidated: fork.Len()}, nil
 		},
 	}

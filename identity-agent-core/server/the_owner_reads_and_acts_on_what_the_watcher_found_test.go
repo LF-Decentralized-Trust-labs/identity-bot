@@ -269,7 +269,9 @@ func (c *countingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 func TestAddingAContactQueriesAtMostThreeOfTheWatchersItNames(t *testing.T) {
 	s := watcherAgent(t, "EOther", 1, "Ed")
 	tr := &countingTransport{hosts: map[string]int{}}
-	s.WatcherService.L2 = &watcher.L2Client{HTTPClient: &http.Client{Transport: tr}}
+	s.WatcherService.L2 = &watcher.L2Client{HTTPClient: &http.Client{Transport: tr},
+		// None is asked where none is trusted.
+		TrustedSigners: func() ([]string, error) { return []string{"EATrustedWatcher"}, nil }}
 	kel := []map[string]interface{}{{"v": "KERI10JSON000160_", "t": "icp", "i": "ENamer", "s": "0", "d": "Eevent-0"}}
 	res := s.runWatcherOnKel(context.Background(), "ENamer", kel, watcher.SourceOOBI, "https://x.example/oobi", []string{
 		"http://plain.example", "https://h1.example", "https://h2.example", "https://h1.example",

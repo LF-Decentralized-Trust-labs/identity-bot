@@ -253,6 +253,7 @@ func (s *CoreServer) everyAnchorIsKept(issuerAID, acdcSAID string, kept []store.
 		}
 		raws = append(raws, raw)
 	}
+	// key log not taken in: a log this agent keeps its own events in.
 	if err := keri.ValidateKEL(raws); err != nil {
 		return fmt.Errorf("the issuer's stored key log does not hold together: %w", err)
 	}

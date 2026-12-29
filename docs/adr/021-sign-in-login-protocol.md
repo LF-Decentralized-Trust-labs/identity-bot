@@ -53,7 +53,7 @@ A website or app that signs people in does so through its organisation's own Ide
 
 #### Pairwise identity is the privacy boundary
 
-The IA derives a fresh Ed25519 keypair per RP and mints a pairwise AID from it (`login.Handler.GetOrCreateRelationship`). Because each RP sees a different AID for the same user, RPs cannot join their user tables on identifier. This is the core anti-correlation property — the login graph exists nowhere, not even on the user's relay.
+The IA derives a fresh Ed25519 keypair per RP and mints a pairwise AID from it (`login.Handler.GetOrCreateRelationship`). Because each RP sees a different AID for the same user, RPs cannot join their user tables on identifier. This is the core anti-correlation property — the login graph exists nowhere, not even on the user's relay. An owner who trusts a standing watcher has it asked about each site they sign in to, so that watcher can see which sites and when (ADR-075, Amendment 3). Where none is trusted, none is asked.
 
 ### Canonical serialization
 
@@ -95,7 +95,7 @@ The adapter (`identity-agent-core/oidc/`, mirrored in `packages/login-verify/src
 
 ### Positive
 
-- **No login graph anywhere.** Pairwise AIDs mean RPs cannot correlate the same user across sites, and there is no identity provider in the middle to observe logins.
+- **No login graph anywhere.** Pairwise AIDs mean RPs cannot correlate the same user across sites, and there is no identity provider in the middle to observe logins. An owner who trusts a standing watcher has it asked about each site they sign in to, so that watcher can see which sites and when (ADR-075, Amendment 3). Where none is trusted, none is asked.
 - **One envelope, many interactions.** The Ask registry lets present/pay/contact/issue reuse the exact challenge→grant→assertion machinery already proven for login.
 - **Drop-in for OIDC RPs.** Existing OpenID Connect / SIOPv2 / OpenID4VP relying parties integrate through the adapter without learning the native protocol.
 - **Tamper-evident by construction.** Canonical serialization + Blake3-256 SAID + Ed25519, pinned by cross-language golden vectors, means any serialization or crypto regression is caught at startup.

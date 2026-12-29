@@ -133,6 +133,7 @@ func (s *CoreServer) stillDesignatedIn(controllerAID string) func(rotationRawB64
 		if !inLog {
 			return true, fmt.Errorf("this rotation is not in the key log held for %s", controllerAID)
 		}
+		// key log not taken in: a log this agent holds as a witness, whose events it admitted one by one.
 		res, err := drivers.ValidateKELFromBytes(in)
 		if err != nil {
 			return true, err

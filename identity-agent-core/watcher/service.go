@@ -258,6 +258,11 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 		// control with a made-up log, and the identity's real log would be refused
 		// for differing from it. A proven log replaces a planted sighting; an
 		// unproven one never contradicts a proven one.
+		//
+		// A log sent unasked is judged against what is remembered and never
+		// remembered itself: a sender could otherwise found the record that later
+		// refuses the identity's own log.
+		remember := in.SourceType != SourceUnasked
 		var keep [][]byte // the log to keep as the one last accepted
 		stale := false    // the presented log is a branch the kept log retired
 		switch {
@@ -288,7 +293,7 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 					l1Outcome = "match"
 				}
 			}
-			if l1Outcome == "first_seen" || l1Outcome == "match" {
+			if remember && (l1Outcome == "first_seen" || l1Outcome == "match") {
 				// Remembered, and a retired branch's digest at this place is replaced.
 				// Not when the presented log is the retired branch itself: what is
 				// remembered at this place stays the recovered log's, so nothing
@@ -306,13 +311,17 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 			}
 		case existing == nil:
 			l1Outcome = "first_seen"
-			if err := s.recordFirstSeen(in.AID, seq, digest, in.SourceType, in.SourceURL, false); err != nil {
-				return err
+			if remember {
+				if err := s.recordFirstSeen(in.AID, seq, digest, in.SourceType, in.SourceURL, false); err != nil {
+					return err
+				}
 			}
 		case existing.KelDigest == digest:
 			l1Outcome = "match"
-			if err := s.recordFirstSeen(in.AID, seq, digest, in.SourceType, in.SourceURL, false); err != nil {
-				return err
+			if remember {
+				if err := s.recordFirstSeen(in.AID, seq, digest, in.SourceType, in.SourceURL, false); err != nil {
+					return err
+				}
 			}
 		default:
 			// Shown, never refused on: this log proves nothing.
@@ -359,7 +368,11 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 		if hint == l2URL {
 			continue
 		}
-		resp, _, err := s.L2.QueryDigest(ctx, hint, in.AID, seq)
+		var resp *DigestResponse
+		err := s.L2.worthAsking()
+		if err == nil {
+			resp, _, err = s.L2.QueryDigest(ctx, hint, in.AID, seq)
+		}
 		outcome := "unknown"
 		if err != nil {
 			outcome = "unavailable"
@@ -434,7 +447,7 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 		// The owner resolving the alert ends it.
 		shouldBlock = true
 		heldAlert = held
-		blockReason = "a standing watcher disagrees with what this log is known to be, and an alert about it is still open"
+		blockReason = "an alert about two histories of this identity is still open"
 	}
 
 	// A watcher that disagrees and cannot show why. That is one watcher against
@@ -473,6 +486,15 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 				result.FlaggedWatchers = append(result.FlaggedWatchers, an.w.URL)
 			}
 		}
+	}
+
+	if shouldBlock && in.SourceType == SourceUnasked {
+		// Refused, and nothing more. An alert would hold the identity on every
+		// route, and whoever has a key it has since replaced can sign a second
+		// history and send it here unasked, as often as they like.
+		result.OK, result.Blocked = false, true
+		result.Reason, result.OverallOutcome = blockReason, "duplicity"
+		return result, nil
 	}
 
 	if shouldBlock {
@@ -546,6 +568,43 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 	return result, nil
 }
 
+// HeldWithoutALog is the refusal of an identity that showed no key log while a
+// duplicity alert about it is open, and nil where nothing holds it. With no log
+// there is nothing a standing watcher could match, so nothing clears the alert
+// here but the owner resolving it. Alerts that cannot be read refuse too, as in
+// VerifyKel.
+func (s *Service) HeldWithoutALog(aid string) *VerifyKelResult {
+	res := &VerifyKelResult{AID: aid, Blocked: true, SequenceNum: -1, OverallOutcome: "duplicity",
+		Reason: "it showed no key log, and an alert about two histories of it is still open"}
+	open, err := s.openDuplicity(aid)
+	switch {
+	case err != nil:
+		res.OverallOutcome = "unchecked"
+		res.Reason = "the check of this identity could not be completed, so it is not trusted: " + err.Error()
+	case len(open) == 0:
+		return nil
+	}
+	return res
+}
+
+// openDuplicity is every duplicity alert open about aid, those still waiting to
+// be written included.
+func (s *Service) openDuplicity(aid string) ([]DuplicityAlert, error) {
+	// The ones waiting are read first: an alert leaves them only once it is
+	// stored, so read in this order none is missed between the two.
+	open := s.heldDuplicity(aid)
+	alerts, err := s.Store.listDuplicityAlerts(aid)
+	if err != nil {
+		return nil, fmt.Errorf("the alerts about this identity could not be read: %w", err)
+	}
+	for _, a := range alerts {
+		if !a.Resolved && isDuplicity(a) {
+			open = append(open, a)
+		}
+	}
+	return open, nil
+}
+
 func isDuplicity(a DuplicityAlert) bool { return a.Kind == "" || a.Kind == AlertKindDuplicity }
 
 // forkedByOpenAlert returns an open duplicity alert that holds the presented log,
@@ -570,17 +629,9 @@ func isDuplicity(a DuplicityAlert) bool { return a.Kind == "" || a.Kind == Alert
 // An alert still waiting to be written counts as open: another check may have
 // proven the fork while this one was under way.
 func (s *Service) forkedByOpenAlert(ctx context.Context, in VerifyKelInput, answers []standingAnswer, seq int) (*DuplicityAlert, error) {
-	// The ones waiting are read first: an alert leaves them only once it is
-	// stored, so read in this order none is missed between the two.
-	open := s.heldDuplicity(in.AID)
-	alerts, err := s.Store.listDuplicityAlerts(in.AID)
+	open, err := s.openDuplicity(in.AID)
 	if err != nil {
-		return nil, fmt.Errorf("the alerts about this identity could not be read: %w", err)
-	}
-	for _, a := range alerts {
-		if !a.Resolved && isDuplicity(a) {
-			open = append(open, a)
-		}
+		return nil, err
 	}
 	if len(open) == 0 {
 		return nil, nil

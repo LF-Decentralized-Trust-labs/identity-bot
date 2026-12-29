@@ -110,6 +110,14 @@ func (s *CoreServer) cacheKelCheck(aid string, res kelCheckResult) {
 	r.Unlock()
 }
 
+// forgetKelCheck drops a recent check of aid, so the next use asks again.
+func (s *CoreServer) forgetKelCheck(aid string) {
+	r := s.pairwise()
+	r.Lock()
+	delete(r.checks, aid)
+	r.Unlock()
+}
+
 // forgetPublishedPairwise empties what this core published from memory. An
 // owner identity's key log stays served, from the store. The file beside
 // the profile is left: it is what the next Start of this same profile reads.

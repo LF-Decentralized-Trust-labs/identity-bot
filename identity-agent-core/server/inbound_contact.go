@@ -8,6 +8,7 @@ import (
 
 	"identity-agent-core/didcomm"
 	"identity-agent-core/store"
+	"identity-agent-core/watcher"
 )
 
 // An introduction or an acceptance arriving inside an envelope.
@@ -85,7 +86,7 @@ func (contactRequest) Perform(s *CoreServer, in InboundMessage) error {
 			return errors.Join(fmt.Errorf("%s is not added: %w", in.FromAID, errNoSuchContact), err)
 		}
 	}
-	if _, _, err := s.keriContactAt(body.SenderOOBI, in.FromAID, held == nil); err != nil {
+	if _, _, err := s.keriContactAt(body.SenderOOBI, in.FromAID, held == nil, watcher.SourceUnasked); err != nil {
 		return fmt.Errorf("could not establish who %s is: %w", in.FromAID, err)
 	}
 	contact, err := s.changeContact(in.FromAID, func(contact *store.ContactRecord) error {

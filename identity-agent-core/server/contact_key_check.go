@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 
 	"identity-agent-core/internal/boundedread"
 	"identity-agent-core/store"
+	"identity-agent-core/watcher"
 )
 
 // Checking a counterparty's key history at the moment it is relied on.
@@ -71,6 +73,9 @@ type kelCheckResult struct {
 	// it designated nobody, so it can never be witnessed — which is a different
 	// situation from falling short, and the two must not be conflated.
 	WitnessThreshold int
+	// stopped is a failure that ends when an alert is settled or a store can be
+	// read again, not when their log changes. It is not kept for the next use.
+	stopped bool
 }
 
 // contactKeyForUse re-checks a contact's key history and returns the key that
@@ -87,7 +92,9 @@ func (s *CoreServer) contactKeyForUse(aid string) kelCheckResult {
 
 	result := s.checkContactKEL(aid)
 
-	s.cacheKelCheck(aid, result)
+	if !result.stopped {
+		s.cacheKelCheck(aid, result)
+	}
 	return result
 }
 
@@ -130,39 +137,25 @@ func (s *CoreServer) checkContactKEL(aid string) kelCheckResult {
 		}
 	}
 
-	val, verr := s.KeriDriver.ValidateKEL(aid, events)
-	if verr != nil {
+	// Asked like any other log shown here (checkKeyLog), so a contact this agent
+	// already knows is held to what the watchers and the open alerts say of it
+	// as a new one is.
+	checked, err := s.checkKeyLog(context.Background(), shownKeyLog{
+		AID: aid, Records: events, Source: watcher.SourceOOBI, From: stored.OobiURL,
+	})
+	if err != nil {
+		return kelCheckResult{State: kelFailed, Reason: err.Error(), CheckedAt: now, stopped: true}
+	}
+	if checked.notRun != nil {
 		return kelCheckResult{
 			State: kelUnchecked, Key: stored.PublicKey,
-			Reason: fmt.Sprintf("the check could not run: %v", verr), CheckedAt: now,
+			Reason: fmt.Sprintf("the check could not run: %v", checked.notRun), CheckedAt: now,
 		}
 	}
-	if !val.KelVerified {
-		reason := "their key history did not check out"
-		if len(val.ValidationErrors) > 0 {
-			reason = val.ValidationErrors[0]
-		}
-		return kelCheckResult{State: kelFailed, Reason: reason, CheckedAt: now}
-	}
-
-	// VERIFIED WITH NO KEY IS NOT VERIFIED.
-	//
-	// Falling back to the stored key here would write KelVerified: true beside a
-	// key the validator did not produce — and that record is the one the owner's
-	// key is read from when nothing is sealed. A validator that ever answered
-	// "verified" without a current key would launder a caller-chosen key into
-	// the one place that is trusted for saying who the owner is.
-	//
-	// Not reachable today: both validators derive the key from the inception
-	// event they just checked. Closed anyway, because the cost is a line and the
-	// failure would be silent and total.
-	key := val.CurrentPublicKey
-	if key == "" {
-		return kelCheckResult{
-			State: kelFailed, CheckedAt: now,
-			Reason: "their key history checked out but named no current key, which is not " +
-				"something this agent can act on",
-		}
+	// Verified with no current key is not verified, and the stored key does not
+	// stand in for it (checkedKeyLog.verified).
+	if !checked.verified {
+		return kelCheckResult{State: kelFailed, Reason: checked.whyNotVerified(), CheckedAt: now}
 	}
 	// Record what was found, so the current key survives a restart and so
 	// anything reading the history later sees the latest check rather than the
@@ -174,10 +167,7 @@ func (s *CoreServer) checkContactKEL(aid string) kelCheckResult {
 	// log is a key the store would not vouch for: answering "verified, use this
 	// key" for it is how a retired key is handed to a caller that is about to
 	// authenticate with it.
-	if serr := s.DataStore.SaveContactKEL(store.ContactKELRecord{
-		AID: aid, KEL: events, KelVerified: true, CurrentPublicKey: key,
-		EventsValidated: val.EventsValidated, ValidatedAt: now.Format(time.RFC3339),
-	}); serr != nil {
+	if serr := s.keepCheckedKeyLog(checked); serr != nil {
 		if errors.Is(serr, store.ErrLogDoesNotExtend) {
 			return kelCheckResult{
 				State: kelFailed, CheckedAt: now,
@@ -190,8 +180,8 @@ func (s *CoreServer) checkContactKEL(aid string) kelCheckResult {
 		}
 	}
 	return kelCheckResult{
-		State: kelVerifiedNow, Key: key, CheckedAt: now,
-		Witnessed: val.Witnessed, WitnessThreshold: val.WitnessThreshold,
+		State: kelVerifiedNow, Key: checked.key, CheckedAt: now,
+		Witnessed: checked.witnessed, WitnessThreshold: checked.witnessThreshold,
 	}
 }
 

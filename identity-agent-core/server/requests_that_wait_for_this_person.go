@@ -293,6 +293,7 @@ func (s *CoreServer) theOrganisationAt(ctx context.Context, client *http.Client,
 	if o.owner, err = s.keySetFor(a.OwnerAID); err != nil {
 		return nil, err
 	}
+	// key log not taken in: the organisation this person is an owner of, at the address they own it by.
 	id, err := login.IdentityFromOOBI(o.client, o.base+"/public/oobi/"+o.aid, o.aid)
 	if err != nil {
 		return nil, err
