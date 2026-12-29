@@ -29,6 +29,39 @@ func panics(f func()) (msg string, did bool) {
 	return "", false
 }
 
+// newPanics reports whether New panicked with the add-ons included now, and
+// with what. A server it panicked over is handed to nobody, and would keep its
+// databases open, so the first add-on notes it as New readies the add-ons, and
+// it is stopped here.
+func newPanics(t *testing.T) (msg string, did bool) {
+	t.Helper()
+	var made *CoreServer
+	addonsMu.Lock()
+	was := addons
+	if len(was) == 0 {
+		addonsMu.Unlock()
+		t.Fatal("no add-on is included, so nothing would note the server New makes")
+	}
+	addons = append([]Addon(nil), was...)
+	prepare := addons[0].Prepare
+	addons[0].Prepare = func(s *CoreServer) {
+		made = s
+		if prepare != nil {
+			prepare(s)
+		}
+	}
+	addonsMu.Unlock()
+	defer func() {
+		addonsMu.Lock()
+		addons = was
+		addonsMu.Unlock()
+		if made != nil {
+			stopsForReal(made)
+		}
+	}()
+	return panics(func() { New(Config{DataDir: t.TempDir()}) })
+}
+
 // unsealedAfter puts the add-on list's seal back as it was when t ends.
 func unsealedAfter(t *testing.T) {
 	t.Helper()
@@ -59,8 +92,10 @@ func TestNoAddOnJoinsOnceAServerIsMade(t *testing.T) {
 		t.Fatalf("two add-ons with one ID were registered (%q)", msg)
 	}
 
-	if _, err := New(Config{DataDir: t.TempDir(), Port: 0}); err != nil {
+	if s, err := New(Config{DataDir: t.TempDir(), Port: 0}); err != nil {
 		t.Logf("making the server: %v (the list is settled before anything that can fail)", err)
+	} else {
+		t.Cleanup(func() { stopsForReal(s) })
 	}
 	if msg, did := panics(func() { RegisterAddon(Addon{ID: "late"}) }); !did || !strings.Contains(msg, "after a server was made") {
 		t.Fatalf("an add-on joined after a server was made (%q)", msg)
@@ -242,7 +277,7 @@ func TestAnAddOnThatOpensACoreRouteIsRefused(t *testing.T) {
 			ScopedRoutes: map[string]string{"DELETE /api/controllers/{aid}": "taken over"}},
 	} {
 		onlyAddons(t, rogue)
-		msg, refused := panics(func() { New(Config{DataDir: t.TempDir()}) })
+		msg, refused := newPanics(t)
 		if !refused || !strings.Contains(msg, "opens routes it does not serve") {
 			t.Errorf("a server was made with an add-on opening %s (%q)", name, msg)
 		}
@@ -252,7 +287,7 @@ func TestAnAddOnThatOpensACoreRouteIsRefused(t *testing.T) {
 		Routes:         func(s *CoreServer, r chi.Router) { r.Get("/its-own/{x}", ok) },
 		PublicRoutes:   map[string]string{"GET /api/its-own/{x}": "its own"},
 		ScopedPrefixes: []string{"/api/its-own"}})
-	if msg, refused := panics(func() { New(Config{DataDir: t.TempDir()}) }); refused {
+	if msg, refused := newPanics(t); refused {
 		t.Fatalf("an add-on opening only its own route was refused: %s", msg)
 	}
 }
@@ -286,6 +321,7 @@ func TestAPrefixOverAnOverlaysRouteStopsTheStart(t *testing.T) {
 	if err != nil {
 		t.Skipf("making the server: %v", err)
 	}
+	t.Cleanup(func() { stopsForReal(s) })
 	s.MountExtraRoutes(func(r chi.Router) { r.Get("/shared/the-overlays", ok) })
 	if err := s.Start(); err == nil {
 		s.Stop()
@@ -444,7 +480,7 @@ func TestNoRouteIsTakenOverByMountingItAgain(t *testing.T) {
 			PublicRoutes: map[string]string{"GET /api/bs-own": "taken over"}}},
 	} {
 		onlyAddons(t, takeover...)
-		msg, refused := panics(func() { New(Config{DataDir: t.TempDir()}) })
+		msg, refused := newPanics(t)
 		if !refused || !strings.Contains(msg, "mounted twice") {
 			t.Errorf("a server was made with an add-on re-mounting %s (%q)", name, msg)
 		}
@@ -455,6 +491,7 @@ func TestNoRouteIsTakenOverByMountingItAgain(t *testing.T) {
 	if err != nil {
 		t.Skipf("making the server: %v", err)
 	}
+	t.Cleanup(func() { stopsForReal(s) })
 	s.MountExtraRoutes(func(r chi.Router) { r.Get("/bs-own", ok) })
 	if err := s.Start(); err == nil {
 		s.Stop()
@@ -523,7 +560,7 @@ func TestAnAddOnCannotShadowACoreRoute(t *testing.T) {
 			onlyAddons(t, Addon{ID: "shadow", Prefixes: prefixes,
 				Routes:       func(s *CoreServer, r chi.Router) { r.Delete(pattern, ok) },
 				PublicRoutes: map[string]string{"DELETE /api" + pattern: "taken over"}})
-			if msg, refused := panics(func() { New(Config{DataDir: t.TempDir()}) }); !refused {
+			if msg, refused := newPanics(t); !refused {
 				t.Errorf("a server was made with an add-on shadowing the core's controller revocation with %s, owning %v", name, prefixes)
 			} else if !strings.Contains(msg, "server.New") {
 				t.Errorf("%s was refused for another reason: %s", name, msg)
@@ -543,6 +580,7 @@ func TestAnOverlayCannotShadowARoute(t *testing.T) {
 		if err != nil {
 			t.Skipf("making the server: %v", err)
 		}
+		t.Cleanup(func() { stopsForReal(s) })
 		s.MountExtraRoutes(func(r chi.Router) { r.Delete(pattern, ok) })
 		if err := s.Start(); err == nil {
 			s.Stop()
@@ -556,6 +594,7 @@ func TestAnOverlayCannotShadowARoute(t *testing.T) {
 	if err != nil {
 		t.Skipf("making the server: %v", err)
 	}
+	t.Cleanup(func() { stopsForReal(s) })
 	s.MountExtraRoutes(func(r chi.Router) { r.Delete("/an-overlays-own/{x}", ok) })
 	if err := s.addonsOpeningOthersRoutes(s.buildRouter(), s.extraRoutes); err != nil {
 		t.Fatalf("an overlay route nothing else answers would stop the start: %v", err)
@@ -618,7 +657,7 @@ func TestAPrefixWithAnEmptySegmentIsRefused(t *testing.T) {
 		onlyAddons(t, Addon{ID: "everything", Prefixes: []string{p},
 			Routes:       func(s *CoreServer, r chi.Router) { r.Delete("/controllers/{x}", ok) },
 			PublicRoutes: map[string]string{"DELETE /api/controllers/{x}": "taken over"}})
-		if _, refused := panics(func() { New(Config{DataDir: t.TempDir()}) }); !refused {
+		if _, refused := newPanics(t); !refused {
 			t.Errorf("a server was made with an add-on owning %q", p)
 		}
 	}
@@ -647,7 +686,7 @@ func TestTheCoreServesNothingUnderThePrefixTheAIAgentAddOnOwns(t *testing.T) {
 	ok := func(w http.ResponseWriter, r *http.Request) {}
 	onlyAddons(t, Addon{ID: "ai_agents", Prefixes: []string{"/api/mcp"},
 		Routes: func(s *CoreServer, r chi.Router) { r.Get("/mcp/agents", ok) }})
-	if msg, refused := panics(func() { New(Config{DataDir: t.TempDir()}) }); refused {
+	if msg, refused := newPanics(t); refused {
 		t.Fatalf("the core serves a route under /api/mcp, which an add-on owns: %s", msg)
 	}
 }

@@ -105,6 +105,7 @@ func TestAClaimedAgentRestoresNothing(t *testing.T) {
 	if err != nil {
 		t.Skipf("data store unavailable: %v", err)
 	}
+	t.Cleanup(func() { ds.Close() })
 	if err := savePairingOffer(dir, storedPairingOffer{AID: "EOLD", PublicKey: "cHVia2V5"}); err != nil {
 		t.Fatal(err)
 	}

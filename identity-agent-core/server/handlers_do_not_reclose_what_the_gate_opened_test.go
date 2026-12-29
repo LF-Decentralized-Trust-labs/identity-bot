@@ -135,6 +135,7 @@ func TestAControllerCannotSendAsTheOwnerByDIDComm(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store: %v", err)
 	}
+	t.Cleanup(func() { ds.Close() })
 	replaceStore(t, s, ds)
 	if err := store.RecordAFixtureIdentity(ds, store.IdentityState{AID: "Etheidentity", PublicKey: "Dkey"}); err != nil {
 		t.Fatalf("identity: %v", err)

@@ -300,7 +300,7 @@ func TestADesktopCoreStaysLockedWithoutARootDeviceVoucher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Stop()
+	defer stopsForReal(s)
 	h := s.buildRouter()
 	askTheLock(t, h, http.MethodPost, "/api/lock/lock", "", true)
 	w := askTheLock(t, h, http.MethodPost, "/api/lock/unlock", aLogIn(80), true)

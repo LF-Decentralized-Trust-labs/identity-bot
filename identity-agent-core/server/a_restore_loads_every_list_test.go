@@ -176,7 +176,7 @@ func startedAgainOn(t *testing.T, s *CoreServer) *CoreServer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(again.Stop)
+	t.Cleanup(func() { stopsForReal(again) })
 	again.restoreMintedPairwise()
 	return again
 }

@@ -68,11 +68,13 @@ func TestAServerOverAnUnreadableSecretFileDoesNotStartAndChangesNothing(t *testi
 		t.Run(file, func(t *testing.T) {
 			dir := damagedStore(t, file)
 			before := storeFiles(t, dir)
+			open := openDatabases()
 			s, err := newServerOver(dir)
 			if err == nil {
 				s.Stop()
 				t.Fatal("the server started over a secret file it could not read")
 			}
+			databasesNobodyCanClose.Add(int64(openDatabases() - open))
 			if !errors.Is(err, asset.ErrSecretsNotMigrated) || !strings.Contains(err.Error(), filepath.Join(dir, file)) {
 				t.Fatalf("the error does not say the secrets were not migrated and name %s: %v", file, err)
 			}
@@ -97,7 +99,7 @@ func TestAServerOverAnUnreadableFileWithNoSecretsStillStarts(t *testing.T) {
 			if err != nil {
 				t.Fatalf("the server refused to start over %s, which holds no secret: %v", file, err)
 			}
-			defer s.Stop()
+			defer stopsForReal(s)
 			if s.assetHandler != nil || s.assetStoreErr == nil {
 				t.Fatalf("an asset handler was made over an unreadable %s", file)
 			}

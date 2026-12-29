@@ -283,7 +283,8 @@ func TestWhatIsRecordedDuringARecoveryIsPutBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { al.Close() })
+	was := device.ActivityLog
+	t.Cleanup(func() { was.Close(); al.Close() })
 	device.ActivityLog = al
 	device.recordTraffic("", "m0", "", "didcomm.message.sent", "ok", "this device's own", nil)
 	stopsBeforeItsRotation(device)

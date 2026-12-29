@@ -20,7 +20,7 @@ func TestARequestFromThisComputerNeedsTheSecretToBeTheOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Stop()
+	defer stopsForReal(s)
 	router := s.buildRouter()
 
 	ask := func(secret string) int {

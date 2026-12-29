@@ -31,7 +31,7 @@ func aCoreOn(t *testing.T, goos, dir string) (*CoreServer, http.Handler) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(s.Stop)
+	t.Cleanup(func() { stopsForReal(s) })
 	return s, s.buildRouter()
 }
 

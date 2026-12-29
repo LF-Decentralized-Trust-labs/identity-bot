@@ -25,7 +25,7 @@ func aCoreOver(t *testing.T, dir string, kind devicekind.Kind) (*CoreServer, err
 	t.Helper()
 	s, err := New(Config{DataDir: dir, Port: 0, EntityType: "individual", LocalOwnerSecret: testOwnerSecret, DeviceKind: kind})
 	if err == nil {
-		t.Cleanup(s.Stop)
+		t.Cleanup(func() { stopsForReal(s) })
 	}
 	return s, err
 }

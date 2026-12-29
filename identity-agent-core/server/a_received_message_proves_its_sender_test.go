@@ -31,6 +31,7 @@ func withLog(t *testing.T, s *CoreServer) {
 	replaceStore(t, s, ds)
 	s.logForTest(t, s.DataDir)
 	s.vaultForTest(s.DataDir)
+	endsItsBackgroundWork(t, s)
 }
 
 func logged(t *testing.T, s *CoreServer, event, messageID string) []activitylog.InvocationEvent {

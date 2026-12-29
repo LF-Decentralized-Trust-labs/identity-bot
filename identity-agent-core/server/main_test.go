@@ -41,6 +41,12 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "a test left the bootstrap witness pool changed when the run ended")
 		code = 1
 	}
+	if code == 0 {
+		if why := tooManyLeftOpen(); why != "" {
+			fmt.Fprintln(os.Stderr, why)
+			code = 1
+		}
+	}
 	restoreFounding()
 	restoreWrap()
 	restoreCap()

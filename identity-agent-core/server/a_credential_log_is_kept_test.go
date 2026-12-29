@@ -48,6 +48,7 @@ func TestARevocationCanStillBeProvedAfterARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { reopened.Close() })
 	replaceStore(t, s, reopened)
 
 	events, status, err := s.credentialLog(rec.RegistrySAID, grantSAID)

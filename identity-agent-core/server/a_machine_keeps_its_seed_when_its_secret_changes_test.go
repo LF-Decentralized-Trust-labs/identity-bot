@@ -93,7 +93,7 @@ func TestAMachineThatChangedItsSecretKeepsItsSeedOnceARestoreIsAbandoned(t *test
 			if err != nil {
 				t.Fatalf("it does not start again: %v", err)
 			}
-			t.Cleanup(again.Stop)
+			t.Cleanup(func() { stopsForReal(again) })
 			holdsItsOwn("after a start", again)
 		})
 	}

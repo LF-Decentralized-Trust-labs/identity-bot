@@ -27,7 +27,7 @@ func TestEveryCoreGetsAWorkingKeriEngine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("creating the core with the driver disabled failed: %v", err)
 	}
-	defer s.Stop()
+	defer stopsForReal(s)
 
 	if s.KeriDriver == nil {
 		t.Fatal("the core has no KERI engine with the driver disabled, so every KERI " +

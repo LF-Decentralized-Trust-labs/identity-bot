@@ -183,7 +183,7 @@ func TestAStartEndsAPutBackAfterTheSecretChanged(t *testing.T) {
 			if err := waits.lock.sess.ChangeSecret(itsSecret, itsNextSecret); err != nil {
 				t.Fatal(err)
 			}
-			waits.Stop()
+			stopsForReal(waits)
 			var second disks
 			ends(t, dir, itsNextSecret, func(s *CoreServer) {
 				second.eachStep(t, s.recoveryService(), dir, func() bool { return true })
@@ -281,7 +281,7 @@ func TestAStartPutsAMachinesOwnSeedBackAfterTheSecretChanged(t *testing.T) {
 				if now, err := secureenclave.LoadRootSeed(dir); err != nil || !bytes.Equal(now, inUse) {
 					t.Fatalf("where it stopped it does not hold the seed this case is about: %v", err)
 				}
-				stopped.Stop()
+				stopsForReal(stopped)
 
 				s := starts(t, dir, devicekind.Machine, func(s *CoreServer) { s.relayTLS, s.relayClient = rl.TLS(), rl.Client() })
 				now, err := secureenclave.LoadRootSeed(dir)
