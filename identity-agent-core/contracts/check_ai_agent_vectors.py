@@ -400,7 +400,71 @@ def check_message(v):
         jwm = dict(jwm_of(r["envelope"]))
         if jwm["id"] == dict_deep(jwm["body"])["message_id"]:
             fail(r["name"] + " is not refused by the prose's rules")
-    return len(v["statements"]) + len(v.get("opening_grants", [])) + len(v.get("tier_stripped", [])) + len(v["conversation"]) + len(v["countersigned_to"]) + check_person(v["person"])
+    return len(v["statements"]) + len(v.get("opening_grants", [])) + len(v.get("tier_stripped", [])) + len(v["conversation"]) + len(v["countersigned_to"]) + check_person(v["person"]) + check_standing_order(v)
+
+
+def is_digest(s):
+    try:
+        qb64_raw("E", s, 32)
+    except ValueError:
+        return False
+    return True
+
+
+ORDER_ID = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+
+
+def order_accepted(rec, identity_agent):
+    """An entry under a standing order, read as $defs/standing_order says,
+    against the Identity Agent the reader trusts."""
+    o = rec.get("standing_order")
+    if not isinstance(o, dict) or set(o) != {"order_id", "order_version", "order_digest", "due", "approved_by"}:
+        return False
+    absent = ("statement", "host_signature", "host_verkey", "controller_proof", "person_proof", "peer_proof", "grant_said",
+              "body_grade", "body_credential", "person", "refusal", "ciphertext_hash", "outcome", "notice", "in_reply_to")
+    if any(f in rec for f in absent):
+        return False
+    to = rec.get("to", "")
+    if rec.get("from") != identity_agent or rec.get("opened_by") != identity_agent:
+        return False
+    if not to or to == identity_agent or to.startswith(("person:", "peer:")):
+        return False
+    if rec.get("kind") != "ask" or rec.get("seq") != 1 or rec.get("depth") != 0 or rec.get("prev_hash") or not rec.get("conversation"):
+        return False
+    if not rec.get("body_hash") or rec["body_hash"] == digest(b""):
+        return False
+    if not 1 <= len(o["order_id"]) <= 128 or any(c not in ORDER_ID for c in o["order_id"]):
+        return False
+    if not isinstance(o["order_version"], int) or o["order_version"] < 1:
+        return False
+    if not is_digest(o["order_digest"]) or not is_digest(o["approved_by"]):
+        return False
+    try:
+        due = datetime.datetime.strptime(o["due"], "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return False
+    return due.strftime("%Y-%m-%dT%H:%M:%SZ") == o["due"]
+
+
+def check_standing_order(v):
+    o = v["standing_order"]
+    rec, env, me = o["record"], o["envelope"], o["countersigner"]["aid"]
+    pairs = jwm_of(env)
+    same("order field order", [k for k, _ in pairs], ["id", "type", "from", "to", "created_time", "expires_time", "body"])
+    jwm = dict(pairs)
+    same("order from", jwm["from"], "did:keri:" + me)
+    same("order to", jwm["to"], ["did:keri:" + rec["to"]])
+    same("order body", json.loads(json.dumps(dict_deep(jwm["body"]))), rec)
+    same("order body_hash", digest(o["body"].encode()), rec["body_hash"])
+    same("order hash", digest(lines(env["plaintext"], env["ed_sig"], env["mldsa_sig"]).encode()), o["hash"])
+    if not order_accepted(rec, me):
+        fail("the entry under a standing order is refused by the prose's rules")
+    if not o["refused"]:
+        fail("there are no refused entries under a standing order")
+    for r in o["refused"]:
+        if order_accepted(r["record"], me):
+            fail("an entry under a standing order %s is not refused by the prose's rules" % r["name"])
+    return 1 + len(o["refused"])
 
 
 def check_controller_proof(where, proof, request, rec):

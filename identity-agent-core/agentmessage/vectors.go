@@ -119,6 +119,23 @@ type MessageVectorSet struct {
 		RecordTo string            `json:"record_to"`
 		Envelope *didcomm.Envelope `json:"envelope"`
 	} `json:"countersigned_to"`
+
+	// StandingOrder is the first entry of a run the Identity Agent opened
+	// under a standing order (ADR-096), countersigned with the Identity
+	// Agent's messaging keys from these seeds, and records that each differ
+	// from it in one thing and must be refused.
+	StandingOrder struct {
+		CountersignerSeeds vectorseeds.Seeds `json:"countersigner_seeds"`
+		Countersigner      didcomm.DID       `json:"countersigner"`
+		Body               string            `json:"body"`
+		Record             Record            `json:"record"`
+		Envelope           *didcomm.Envelope `json:"envelope"`
+		Hash               string            `json:"hash"`
+		Refused            []struct {
+			Name   string `json:"name"`
+			Record Record `json:"record"`
+		} `json:"refused"`
+	} `json:"standing_order"`
 }
 
 // MessageVectors returns the published message vectors.

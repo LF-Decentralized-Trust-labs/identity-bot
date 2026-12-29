@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -31,6 +32,24 @@ func TestThePublishedMessageVectorsHold(t *testing.T) {
 	set, err := MessageVectors()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(set.StandingOrder.Refused) == 0 {
+		t.Fatal("the vector file has no standing order")
+	}
+	o := set.StandingOrder
+	if rec, err := Open(&o.Countersigner, o.Envelope); err != nil || !reflect.DeepEqual(rec, o.Record) {
+		t.Fatalf("the entry under a standing order does not open to its record: %v", err)
+	}
+	if err := o.Record.CheckStandingOrder(o.Countersigner.AID); err != nil {
+		t.Fatalf("the entry under a standing order: %v", err)
+	}
+	if o.Record.CheckSenderProof() == nil {
+		t.Fatal("the entry under a standing order passed as a message with a sender's proof")
+	}
+	for _, r := range o.Refused {
+		if r.Record.CheckStandingOrder(o.Countersigner.AID) == nil {
+			t.Fatalf("%s was accepted; it must be refused", r.Name)
+		}
 	}
 	if len(set.Statements) == 0 || len(set.RefusedStatements) == 0 || len(set.TierStripped) == 0 || len(set.Conversation) < 2 || len(set.RefusedEntries) == 0 {
 		t.Fatal("the vector file is missing a section")
@@ -153,6 +172,7 @@ func TestTheMessageSchemaDescribesTheseTypes(t *testing.T) {
 		"peer_proof":       PeerProof{},
 		"outcome":          Outcome{},
 		"notice":           Notice{},
+		"standing_order":   StandingOrder{},
 		"person_message":   PersonMessage{},
 		"envelope":         didcomm.Envelope{},
 		"jwm":              didcomm.JWM{},
@@ -238,6 +258,9 @@ func fillMessageVectors(set *MessageVectorSet) error {
 	}
 
 	if err := fillPersonVector(set); err != nil {
+		return err
+	}
+	if err := fillStandingOrderVector(set); err != nil {
 		return err
 	}
 
@@ -332,6 +355,27 @@ func fillPersonVector(set *MessageVectorSet) error {
 	old.ControllerProof = &nested
 	p.NestedEnvelope, err = Countersign(ks, old)
 	return err
+}
+
+// fillStandingOrderVector computes the countersigned entry of the standing
+// order, with the Identity Agent's keys.
+func fillStandingOrderVector(set *MessageVectorSet) error {
+	o := &set.StandingOrder
+	ks, err := fixedkeys.KeySet(o.Record.From, o.CountersignerSeeds)
+	if err != nil {
+		return err
+	}
+	did, err := ks.DID()
+	if err != nil {
+		return err
+	}
+	o.Countersigner = *did
+	o.Record.BodyHash = HashBody([]byte(o.Body))
+	if o.Envelope, err = Countersign(ks, o.Record); err != nil {
+		return err
+	}
+	o.Hash = Hash(o.Envelope)
+	return nil
 }
 
 // writeMessageVectors writes message-vectors.json from the inputs below. Run
@@ -500,6 +544,28 @@ func writeMessageVectors(t *testing.T) {
 		MLDSA65:  run(0x61, 32),
 		X25519:   run(0x62, 32),
 		MLKEM768: run(0x63, 64),
+	}
+	set.StandingOrder.CountersignerSeeds = vectorseeds.Seeds{
+		Ed25519:  run(0x70, 32),
+		MLDSA65:  run(0x71, 32),
+		X25519:   run(0x72, 32),
+		MLKEM768: run(0x73, 64),
+	}
+	set.StandingOrder.Body = "Write the daily summary."
+	set.StandingOrder.Record = orderedRecord()
+	refusals := standingOrderRefusals()
+	names := make([]string, 0, len(refusals))
+	for name := range refusals {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		r := orderedRecord()
+		refusals[name](&r)
+		set.StandingOrder.Refused = append(set.StandingOrder.Refused, struct {
+			Name   string `json:"name"`
+			Record Record `json:"record"`
+		}{name, r})
 	}
 	set.Person.Record = Record{MessageID: "m_person", Conversation: "c_vector", Seq: 1, IATime: "2026-10-20T11:59:01Z",
 		Kind: KindAsk, From: Person("EPERSON"), To: "EAGENT_A",

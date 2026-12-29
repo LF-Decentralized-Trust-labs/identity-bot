@@ -1,0 +1,146 @@
+package agentmessage
+
+import (
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+
+	"identity-agent-core/didcomm"
+)
+
+// orderedRecord is the first entry of a run, as the Identity Agent writes it.
+func orderedRecord() Record {
+	return Record{
+		MessageID: "m_run", Conversation: "c_run", Seq: 1, IATime: "2026-10-20T09:00:01Z", Kind: KindAsk,
+		From: "EIDENTITYAGENT", To: "EAGENT_B", OpenedBy: "EIDENTITYAGENT",
+		BodyHash: HashBody([]byte("Write the daily summary.")),
+		StandingOrder: &StandingOrder{OrderID: "o_daily-1", OrderVersion: 1, OrderDigest: HashBody([]byte("order")),
+			Due: "2026-10-20T09:00:00Z", ApprovedBy: HashBody([]byte("ask"))},
+	}
+}
+
+func TestAnEntryUnderAStandingOrderHoldsOnlyAsWritten(t *testing.T) {
+	if err := orderedRecord().CheckStandingOrder("EIDENTITYAGENT"); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range standingOrderRefusals() {
+		r := orderedRecord()
+		change(&r)
+		if err := r.CheckStandingOrder("EIDENTITYAGENT"); err == nil {
+			t.Errorf("an entry %s was accepted", name)
+		}
+	}
+	for _, other := range []string{"", "EAGENT_A", Person("EIDENTITYAGENT"), Peer("EA", "EB")} {
+		if err := orderedRecord().CheckStandingOrder(other); err == nil {
+			t.Errorf("checked against %q, it was accepted", other)
+		}
+	}
+}
+
+// An AI agent countersigns its own entries, so it can write one "from" itself
+// with an order in it: it holds against no Identity Agent but itself.
+func TestAnAIAgentCannotWriteItsOwnStandingOrder(t *testing.T) {
+	r := orderedRecord()
+	r.From, r.OpenedBy = "EAGENT_A", "EAGENT_A"
+	if err := r.CheckStandingOrder("EIDENTITYAGENT"); err == nil {
+		t.Fatal("an AI agent's own order was accepted")
+	}
+	if err := r.CheckSenderProof(); err == nil {
+		t.Fatal("an AI agent's own order passed as a message with a proof")
+	}
+}
+
+// Every check of a record but CheckStandingOrder refuses one that names a
+// standing order, whatever else it carries. The checks are found by their
+// names, so a new one is held to this without being listed.
+func TestEveryOtherCheckOfARecordRefusesAStandingOrder(t *testing.T) {
+	did := &didcomm.DID{AID: "EBETA"}
+	with := []Record{orderedRecord()}
+	for _, fill := range []func(*Record){
+		func(r *Record) { r.Statement = &Statement{} },
+		func(r *Record) { r.ControllerProof = &ControllerProof{} },
+		func(r *Record) { r.PersonProof = &PersonProof{} },
+		func(r *Record) { r.PeerProof = &PeerProof{} },
+		func(r *Record) { r.Kind, r.Outcome = KindOutcome, &Outcome{} },
+		func(r *Record) { r.Kind, r.Notice = KindNotice, &Notice{Code: NoticeNotesKept} },
+	} {
+		r := orderedRecord()
+		fill(&r)
+		with = append(with, r)
+	}
+	found := 0
+	rt := reflect.TypeOf(Record{})
+	for i := 0; i < rt.NumMethod(); i++ {
+		m := rt.Method(i)
+		if !strings.HasPrefix(m.Name, "Check") || m.Name == "CheckStandingOrder" {
+			continue
+		}
+		found++
+		for n, r := range with {
+			args := []reflect.Value{reflect.ValueOf(r)}
+			for a := 1; a < m.Type.NumIn(); a++ {
+				switch m.Type.In(a) {
+				case reflect.TypeOf(did):
+					args = append(args, reflect.ValueOf(did))
+				default:
+					args = append(args, reflect.Zero(m.Type.In(a)))
+				}
+			}
+			out := m.Func.Call(args)
+			err, _ := out[len(out)-1].Interface().(error)
+			if err == nil || !strings.Contains(err.Error(), "CheckStandingOrder") {
+				t.Errorf("%s on record %d: %v", m.Name, n, err)
+			}
+		}
+	}
+	if found < 2 {
+		t.Fatalf("found %d checks of a record", found)
+	}
+}
+
+// An entry that names an order is read exactly as its contract writes it, so
+// nothing rides in it that a reader would skip, the reserved owner_proof
+// included.
+func TestAnEntryUnderAStandingOrderIsReadStrictly(t *testing.T) {
+	ks, err := didcomm.GenerateKeySet("EIDENTITYAGENT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	did, err := ks.DID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(orderedRecord())
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func(b string) (Record, error) {
+		env, err := didcomm.PackSigned(ks, &didcomm.JWM{ID: "m_run", Type: TypeRecord, From: "did:keri:EIDENTITYAGENT",
+			To: []string{"did:keri:EAGENT_B"}, Body: []byte(b)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Open(did, env)
+	}
+	got, err := open(string(body))
+	if err != nil || !reflect.DeepEqual(got, orderedRecord()) {
+		t.Fatalf("as written: %v", err)
+	}
+	for name, edit := range map[string][2]string{
+		"an owner's proof":            {`"order_id":`, `"owner_proof":"x","order_id":`},
+		"a field nobody reads":        {`"standing_order":`, `"words":"do more","standing_order":`},
+		"the order in another case":   {`"standing_order":`, `"Standing_Order":`},
+		"a field of it in capitals":   {`"due":`, `"DUE":`},
+		"the time of the run twice":   {`"due":`, `"due":"2026-10-21T09:00:00Z","due":`},
+		"the version written as text": {`"order_version":1`, `"order_version":"1"`},
+	} {
+		b := strings.Replace(string(body), edit[0], edit[1], 1)
+		if b == string(body) {
+			t.Fatalf("%s: nothing was edited", name)
+		}
+		if _, err := open(b); err == nil {
+			t.Errorf("an entry with %s was read", name)
+		}
+	}
+}

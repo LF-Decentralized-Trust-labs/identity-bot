@@ -243,7 +243,7 @@
       }
     },
     "record": {
-      "description": "One entry in a conversation, as the Identity Agent countersigns it. It carries exactly one sender's proof: statement with host_signature and host_verkey, controller_proof, person_proof, or peer_proof (an entry from an AI agent another Identity Agent holds); an outcome or a notice carries none. A person's entry may instead be a refusal (refusal set), which holds no words. The entry's id is e and its seq, and a person's entry and its outcome are separate entries. What the record says must be what the sender signed. prev_hash is the hash of the entry before it in the conversation (see entry_hash), empty for the first.",
+      "description": "One entry in a conversation, as the Identity Agent countersigns it. It carries exactly one sender's proof: statement with host_signature and host_verkey, controller_proof, person_proof, or peer_proof (an entry from an AI agent another Identity Agent holds); an outcome, a notice, or an entry under a standing order (standing_order) carries none. A person's entry may instead be a refusal (refusal set), which holds no words. The entry's id is e and its seq, and a person's entry and its outcome are separate entries. What the record says must be what the sender signed. prev_hash is the hash of the entry before it in the conversation (see entry_hash), empty for the first.",
       "type": "object",
       "required": [
         "message_id",
@@ -345,6 +345,9 @@
         },
         "notice": {
           "$ref": "#/$defs/notice"
+        },
+        "standing_order": {
+          "$ref": "#/$defs/standing_order"
         }
       }
     },
@@ -619,6 +622,41 @@
         "reason": {
           "type": "string",
           "description": "required for not-kept and not-delivered, absent for committed. not-delivered follows a committed entry once, when the message was not delivered before the delivery queue's age ran out. closed-unanswered names an AI agent's ask (its message id) that was still unanswered when its conversation closed; it has no reason, is addressed to the AI agent that owed the answer, and ends an ask once (ADR-077). body-lost names an AI agent's ask that was unanswered when the body that held it was lost or archived; it gives a reason, is addressed to the one who asked, and ends the ask once, in a conversation still open"
+        }
+      }
+    },
+    "standing_order": {
+      "description": "The approved order under which the Identity Agent sends an AI agent a task by itself (ADR-096). The entry that carries it is the Identity Agent's own ask: from and opened_by are the Identity Agent's identifier, to is an AI agent it holds (never itself, a person: or a peer:), kind is ask, seq is 1, depth is 0, prev_hash is empty, conversation is not empty, body_hash is the digest of the task's words and never of no words, and it has no in_reply_to, statement, host_signature, host_verkey, controller_proof, person_proof, peer_proof, grant_said, body_grade, body_credential, person, refusal, ciphertext_hash, outcome or notice. The countersignature, the Identity Agent's, is the whole proof: it is the Identity Agent's word that the owner approved the order, not the owner's signature. A reader accepts such an entry only against the identifier of the Identity Agent it already trusts, never one the record gives it, because any AI agent can countersign a record that says it is from itself. It is read exactly as written: an unknown key, a key in another case or a key twice refuses it, owner_proof (reserved for the owner's own signature, not part of this form) included.",
+      "type": "object",
+      "required": [
+        "order_id",
+        "order_version",
+        "order_digest",
+        "due",
+        "approved_by"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "order_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "order_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "order_digest": {
+          "$ref": "#/$defs/digest",
+          "description": "the digest of the AI agent's identifier and what was ordered of it; a record's checker holds only that it is a digest"
+        },
+        "due": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "description": "when this run was planned: RFC 3339 in UTC, whole seconds"
+        },
+        "approved_by": {
+          "$ref": "#/$defs/digest",
+          "description": "the digest that names the owner's approval of the order"
         }
       }
     },

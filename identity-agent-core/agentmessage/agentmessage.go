@@ -628,6 +628,9 @@ type Record struct {
 	// Notice, on an entry of kind KindNotice, is what the Identity Agent told a
 	// person, by code (ADR-083).
 	Notice *Notice `json:"notice,omitempty"`
+	// StandingOrder, on the first entry of a conversation the Identity Agent
+	// opened under an approved order, names that order (ADR-096).
+	StandingOrder *StandingOrder `json:"standing_order,omitempty"`
 
 	// What the Identity Agent vouches for.
 	GrantSAID      string     `json:"grant_said,omitempty"`
@@ -652,6 +655,9 @@ type PeerProof = agentpeer.Signed
 // are the sender's, and that they were its keys at the time, is for whoever
 // holds its key log.
 func (r Record) CheckPeerProof(sender *didcomm.DID, self string) error {
+	if r.StandingOrder != nil {
+		return errStandingOrderElsewhere
+	}
 	if r.PeerProof == nil {
 		return errors.New("the record carries no proof from another Identity Agent")
 	}
@@ -675,9 +681,13 @@ func (r Record) CheckPeerProof(sender *didcomm.DID, self string) error {
 // CheckSenderProof verifies the sender's own signature on a record, and that
 // it agrees with what the record says. A record from an AI agent another
 // Identity Agent holds cannot be checked without that Identity Agent's keys, so
-// here it fails closed: use CheckPeerProof.
+// here it fails closed: use CheckPeerProof. A record that names a standing
+// order is checked against the Identity Agent it is from, so it fails closed
+// here too: use CheckStandingOrder.
 func (r Record) CheckSenderProof() error {
 	switch {
+	case r.StandingOrder != nil:
+		return errStandingOrderElsewhere
 	case r.Outcome != nil && r.Notice != nil:
 		return errors.New("an entry is an outcome or a notice, not both")
 	case r.PeerProof != nil && r.Outcome == nil:
@@ -858,16 +868,17 @@ func Read(env *didcomm.Envelope) (Record, error) {
 // read exactly as its contract writes it (ADR-083): internal/strictjson
 // refuses an unknown key, a key spelt in another case and a key twice, so a
 // notice carries its code and nothing a reader would skip, and a checker
-// that reads the schema strictly agrees with this one on what it carries.
+// that reads the schema strictly agrees with this one on what it carries. An
+// entry that names a standing order is read the same way (ADR-096).
 func decodeRecord(body []byte) (Record, error) {
 	var r Record
 	if err := json.Unmarshal(body, &r); err != nil {
 		return Record{}, errors.New("the entry is unreadable")
 	}
-	if r.Kind == KindNotice || r.Notice != nil {
+	if r.Kind == KindNotice || r.Notice != nil || r.StandingOrder != nil {
 		var exact Record
 		if err := strictjson.Decode(body, &exact); err != nil {
-			return Record{}, fmt.Errorf("a notice is read exactly as its contract writes it: %v", err)
+			return Record{}, fmt.Errorf("a notice or an entry under a standing order is read exactly as its contract writes it: %v", err)
 		}
 	}
 	return r, nil
