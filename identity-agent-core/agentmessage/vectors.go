@@ -121,9 +121,10 @@ type MessageVectorSet struct {
 	} `json:"countersigned_to"`
 
 	// StandingOrder is the first entry of a run the Identity Agent opened
-	// under a standing order (ADR-096), countersigned with the Identity
-	// Agent's messaging keys from these seeds, and records that each differ
-	// from it in one thing and must be refused.
+	// under a standing order (ADR-096), and the Identity Agent's close of it,
+	// each countersigned with the Identity Agent's messaging keys from these
+	// seeds, with records that each differ from it in one thing and must be
+	// refused.
 	StandingOrder struct {
 		CountersignerSeeds vectorseeds.Seeds `json:"countersigner_seeds"`
 		Countersigner      didcomm.DID       `json:"countersigner"`
@@ -131,10 +132,13 @@ type MessageVectorSet struct {
 		Record             Record            `json:"record"`
 		Envelope           *didcomm.Envelope `json:"envelope"`
 		Hash               string            `json:"hash"`
-		Refused            []struct {
-			Name   string `json:"name"`
-			Record Record `json:"record"`
-		} `json:"refused"`
+		Refused            []RefusedRecord   `json:"refused"`
+		Close              struct {
+			Record   Record            `json:"record"`
+			Envelope *didcomm.Envelope `json:"envelope"`
+			Hash     string            `json:"hash"`
+			Refused  []RefusedRecord   `json:"refused"`
+		} `json:"close"`
 	} `json:"standing_order"`
 }
 
@@ -143,4 +147,10 @@ func MessageVectors() (MessageVectorSet, error) {
 	var v MessageVectorSet
 	err := json.Unmarshal(messageVectors, &v)
 	return v, err
+}
+
+// RefusedRecord is a record that must be refused, and what is wrong with it.
+type RefusedRecord struct {
+	Name   string `json:"name"`
+	Record Record `json:"record"`
 }

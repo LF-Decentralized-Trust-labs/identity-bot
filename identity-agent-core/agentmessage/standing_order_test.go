@@ -20,6 +20,27 @@ func orderedRecord() Record {
 	}
 }
 
+// closedRecord is the Identity Agent's close of that run.
+func closedRecord() Record {
+	r := orderedRecord()
+	r.MessageID, r.Seq, r.Kind = "m_close", 5, KindClose
+	r.IATime, r.PrevHash, r.BodyHash = "2026-10-20T09:05:00Z", HashBody([]byte("the answer")), HashBody(nil)
+	return r
+}
+
+func TestTheCloseOfARunHoldsOnlyAsWritten(t *testing.T) {
+	if err := closedRecord().CheckStandingOrder("EIDENTITYAGENT"); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range standingOrderCloseRefusals() {
+		r := closedRecord()
+		change(&r)
+		if err := r.CheckStandingOrder("EIDENTITYAGENT"); err == nil {
+			t.Errorf("a close %s was accepted", name)
+		}
+	}
+}
+
 func TestAnEntryUnderAStandingOrderHoldsOnlyAsWritten(t *testing.T) {
 	if err := orderedRecord().CheckStandingOrder("EIDENTITYAGENT"); err != nil {
 		t.Fatal(err)
@@ -56,7 +77,7 @@ func TestAnAIAgentCannotWriteItsOwnStandingOrder(t *testing.T) {
 // names, so a new one is held to this without being listed.
 func TestEveryOtherCheckOfARecordRefusesAStandingOrder(t *testing.T) {
 	did := &didcomm.DID{AID: "EBETA"}
-	with := []Record{orderedRecord()}
+	with := []Record{orderedRecord(), closedRecord()}
 	for _, fill := range []func(*Record){
 		func(r *Record) { r.Statement = &Statement{} },
 		func(r *Record) { r.ControllerProof = &ControllerProof{} },

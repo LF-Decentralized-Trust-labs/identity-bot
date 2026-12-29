@@ -1907,6 +1907,1060 @@
           "opened_by": "EIDENTITYAGENT"
         }
       }
-    ]
+    ],
+    "close": {
+      "record": {
+        "message_id": "m_close",
+        "conversation": "c_run",
+        "seq": 5,
+        "prev_hash": "EDnOWP3JBbEvpPdlixjM4Gp_DzvCyUWsrCcSUjd4bTOu",
+        "ia_time": "2026-10-20T09:05:00Z",
+        "kind": "close",
+        "from": "EIDENTITYAGENT",
+        "to": "EAGENT_B",
+        "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+        "depth": 0,
+        "standing_order": {
+          "order_id": "o_daily-1",
+          "order_version": 1,
+          "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+          "due": "2026-10-20T09:00:00Z",
+          "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+        },
+        "opened_by": "EIDENTITYAGENT"
+      },
+      "envelope": {
+        "mode": "signed",
+        "ciphertext": "",
+        "protected": {
+          "alg": "none",
+          "enc": "none",
+          "skid": "EIDENTITYAGENT"
+        },
+        "recipients": null,
+        "iv": "",
+        "ed_sig": "hwKkGbQLEQrtY1TbKFxcQ1GOULyyq1UmgIKBoaQQcZsk_6DqnZPJZmvOD3SeeGQFSp9jyJuDrsCjf8Xm3nbuBA",
+        "mldsa_sig": "hqX269KbewzottFNLl6j2PL9T27cqMhCQQXr8WsVFyL5Siur-nIgziQ9EMJ2J0Lgfa482jnzNEU70Oacz0B3IpOYqVLyVi0I5b7fogfIznPJDhseFPWI2g4cidumtjRzLtWnLPzYsJzfJJC8uSNVhT6Fw8_Tjj9Ox66t0ESVZX4Fmr_P7E_Pvyn1aFVhLYm5HlN8pcGqH3qoUCOEJ0q3LERbOfKeCPF5npEec1omE4dEs2PcTizXtolPkYNs53aOJhR0KkV2tomf8uv3qJACFkmREG4qWIeJ4tKrd6BbPtYrEBr8ZiLScHrP0MOmr7cv7_7vMHmf4xEZ51upgPFU3SCplaOCWIg579utyHASyYM7Ow-9Vh6cVr1P5fdyRDuOewLAZaUfl7x6Gob-HdMuvw0N0f0EAnpDeWrwDp23XyjtSZiaWWSzizGEA7zgKT6c8pMxxHW444Zma4b4i0TWABWOzRBynuXILThQQ5DZ1S7dw17HAnHIz96XOMn9X-gEXJbc4HoZJq_k8JZDhGLsWM-AJM_QeMo3tkb_MvuJdKgQT5I2HtnRP2NNPxnzEiUDvR1VAKIRMlI-2dkq9lJx-QUzZ8OU0UhftFjLa1dva-VxunnZYRcU4pfxYYUB7W2RP1GLasEhu3nwwAc3gp9yz4xHu2NS3HTSB53bHp8t6j1snjF3NsBRUMhbjcX2NB3ZcgMLUDMCYNc1AuI-56u7iYvTEQyCayz1vJf97DyyC2PtISfMyyTLwTGchcNTGOgy2Jsmgm4E_g_jysZPwfx4HxlilrbgajqMSK_rbjYoqg_gqfoeIuYih2jU2g9VyaDyMKOM3hZ7zcElyJv3pW-SwxM-8GsmWZujCKc4MtsGMnKKesWxqleSwyLWOakI_Rm7Y1f9G73ZnHDoqSPmuAA9zwmAfrzyiOCFVpJnWimeM_eqMzeNF9nAtroguKy0RYRn8cYr2a-iuShqcWxby2jGuQrkAUUYevZt-e44qGCPCHsdbyQeMOi06th3-FJyeDtllAqhCxvzO1M4P6x4osW0_jeLkHOL-6XfV3bquyjIBAairS3olZTHVft_8OZfYM_PUs2guHQnYs7o5wDLXDg3W7_R3xZlU_OIQqLsEvXn4L6eKFxdPMCZJU1L_wEy2ShYMVUh8EoEGJo7uJ8hmfLUzXhR19w202TVSZPLvlo35iXpjPFkfqOqiXjtR1g_UgX8S-YJo83eTMqnVaIznX5NMgsNNhNSscwTzolhYiQwACy0blPRGDatQgQ83BLZTIhIs67X8FMJC8shjznnBcePuq7PBF-jphmZHG4fa194cdoTGxNdcH6vj6jSeUiUcz9HIQxgNQpyiqeByLd6aGBKzKTI7SGBEj2vcpqyxLpMc_Ns3fQcf1oIiu4ndATYBf-a4-3kKDo1Qs4QgT9PbfPQ0NS6mnqgHS28kkCALG4aKuQxfi7dHSY6QdNEGECUoXQvo_zOHYaZ9Hw92oz4VihH4IRH7R1D7gT5Ed2fF7bIfhqWAd-vvFXIJbWiDV37kcGdfExNwD5Vdvyb9eqamzclGeOQ07PE2A-JgVpNONrf98VM_eLDR4WyR9Q6qhZfTtWc_b_v27WEjM6EznyP5qXAz2GqJkx4UCzdvhZO9R3uDYRh5Aeu9L-HogaPTyeL84ogDUHsHNnakRinrMLhizfSDqslLuLMbtdxYOZRovSTjzvXWj2I3ch_CZKls7Az4MQlm7O6xx079vJp217CPqqsat2NBsTTx7KZ6mBOKG-Nclb-4QTpkB1BJoQsHMA_IKEwLxTttp213ofKd-TVNS_1m65X7ni-rQVTzNuj_nUTBw48MFMM3IK-okXm7Z6ekRzMM6_dnoHX9-GiotPDiT8h-g76hdhwDb-4j5JRNa8Igtdz0bWLZCv6YrpWEloMBc5zC_WbilnVI020o0GV8VTFLNkowF3dUAgxQOmFaKreBocQiFnb841teef1I6cMVDfAr4RsQeaHar9q1ADc5NXM16x_abFJbBLfnBHE-Nw-XQHNKYlA2B1T8lPUgvoWnJ34N0HaYOVp3eIMprTbY0az2pLgF6kKGkN3C5ZqsQZqgB4HCnUL3Ve5oSvEaTNeEujAbhXxaxB_i_RQ8LbsNlNswapHePZbUtZRLawhpOtXu9RXjrYvvmPYZqmQiRIJZQdR5X2dQarZqEyd92yxRf98-poMoPu58N7m5YE1wdx8ZS87jqH5__tX4FQTzmnWwJpqbi-hrXLdHTbvdX_LvM8XOeTJXGcBmLkku5H9BZXZErjh4dEIipu70HexdcQJtJdiEcSfGFW81qvjF4N1aXI0oQKzf3Qg4jp5WpZs8_aS5l397jf_TLNtJdJw0BV3SwwqmKdcIYn0BFYG9BIYuK4eTDRDBQQqJ1RBb1UORgGv23fUPNbM_lmVi3fkyfdoA_xzy7PR9MU5DTjrUujxvWYbM43zWrce0C25qqvyE4_umQsxJmjtcvpV0v7CgcibHMiwarbJO6inoTKiXhSfLe9paQu2RZ0ziaDyDr3vgUaIUA1_RV7kLGpGQigmBpnTcIGgMjgsJqCZwgpb_-w4B4sblU26vvZgn7eVfVmfJ7-F7m5MxFTIUJS9qNjubMdq0a8pKbgfSnlIZS8EkbEF3hsa3ukq6Azg1vhvGYju5Wib8_4wFNatlVl3ztmZIU2GJCgZvQAbPwfMTncpHPZHiJ_V7Pe_PM4NHAtULA5lIYgPhNUTP3yH2HuMwdVz1IUvWcswnOTMbKHBVYuE5rV_L-N080aT4LLRdaGRWhEwkmetfL994QUdBpxLNhB3e94x7fgxpT0BSj5R79gX9HfXnmjnSCudjw4xhuP7tqb_oTBt9TQzuTSB1ftRvFB8csdT09AyEpC7FLWoOP-f_aKLRgF4k_2XHeMkjxOctoT5C1RuhmPWZxgKCmJ7a4bX6OA-tE7A9bR1Fycbh8Jj8SW8oeA-WuJxC3ffK_Dea_vEA-LG4J84xl9rD6BZQfUmQX5WtOMnQrYezBm5ZwPKnUJYAGtIW9aB19Ki6Y-QDIeK-QooKXvh56ZIzgclsuqFHTZLcgxIAS4fl188UjcgbNd-5WiK-aR-gcJB2DduLG8GrP9V7Ncdj104rDBHk4yelyLlZENW_7zYA-aujJThoqEZqH1QfaQSi9hVYeN1zpGdwaJ6aQJusb7GF1oevAw7rockmPyv36QNm3_tu1nEdjCzJuBg42fETzu-LllPpUg8d2Cws6R58tT11oCZ9xTZQQeF4loMfISvOxg0rHXsglkAjlJjpBgsncW7FsWUdti7RCrGmgR0syeNqdIkmLwLLXdAAY1rQdhLUQepZ38UrCtgqvABMyoF3dIalJceWKyqo9qiZmWHlNWQ3z_qvSaeRHcjq_aRSzzAgkAncElxulEsJx2OWeQJkOD9QoZdr76acxS3c6m3GN47_r9kq5AvpKPAmg28-iNlghmfcaKOr9Mbk0ubTLDyNcfwy8p4KYuYXrVXNcDTtA7Mb86PkLLWn3TxoT0yERCOdgkQ0l0DaI_eeINB-BG61sd1N50Se1n02dm1trL5QPnTwspTmnvL56zVHVnBsokPskKdTPKs5_K8Bob3X3j3W2wPzEpRAyawgm2CLmvUHdGBCDQUieGTTUkO2cWCYn_gbVsa9IWi4M1QFjQ-DDAz5nQK-9oKH0L3sIIrYBjtJycp6Wwyu9o6KvTpHgP8TWB_3DS6Jmt4a9acmhEBz26v_BCBgmiozjehGZg2aCPOfsBKcyJhsKgiDZFkmW08o63jQYUPGCb9CJ1EN2v2c4p1UGBZXqMdHLoWaf1jRCe-JUoTW4je7xRyQvIJ1PWOXhRhCXFd28Jxs2b3infMYviNAdKmB-nPGiS56Uaz8pIjzC80E5GZN8LkQQA5fJ-I3-MQrhZq53SJskigot97xI1K0fL4R6GoC8N17BJGJFACIQvUA_BN0itsKS5ckpN0CWeHCYJXgRgTRKIwwB3ZVFLskJGnTzPIIoY_pKisLDPTsPNFDI0AyoFTTib53xAco2m99HZ1YCq_oSZEOEWy1ouYVjhC8ax6I8lp7_OF987Ts2UT3iNw2iH6deeq9rcsLBeyk0HnzKIuUn6WmzfYKCTghvjqz18hZeCQvmVDvFYCNT_B7mGoLdOVt_GHiuqw4kNFl-Yc3hCePeRoD-9BbKAXL2OxEHDZJaRnnFirFIdO9VfWmUvc-tHcpItv6XQKLlD6NYNZvoE4ns1VMPvyJeiAdeH1gYLM-XqKYP5iEgrzRlZdXbq51TonNnzZvY1HI1il5ZpbB7d3smeAe-F3559xnKf8m92t8hmUEVeMTQ8sN1F9_hkq2-0ZWHaEh9HpqLckcHuAlLHdKFFgt8UAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABQkQEhke",
+        "plaintext": "eyJpZCI6Im1fY2xvc2UiLCJ0eXBlIjoiYWdlbnQtbWVzc2FnZSIsImZyb20iOiJkaWQ6a2VyaTpFSURFTlRJVFlBR0VOVCIsInRvIjpbImRpZDprZXJpOkVBR0VOVF9CIl0sImNyZWF0ZWRfdGltZSI6IjIwMjYtMTAtMjBUMDk6MDU6MDBaIiwiZXhwaXJlc190aW1lIjoiIiwiYm9keSI6eyJtZXNzYWdlX2lkIjoibV9jbG9zZSIsImNvbnZlcnNhdGlvbiI6ImNfcnVuIiwic2VxIjo1LCJwcmV2X2hhc2giOiJFRG5PV1AzSkJiRXZwUGRsaXhqTTRHcF9EenZDeVVXc3JDY1NVamQ0YlRPdSIsImlhX3RpbWUiOiIyMDI2LTEwLTIwVDA5OjA1OjAwWiIsImtpbmQiOiJjbG9zZSIsImZyb20iOiJFSURFTlRJVFlBR0VOVCIsInRvIjoiRUFHRU5UX0IiLCJib2R5X2hhc2giOiJFSzhUU2JuMS1hR21vRUJONmpiY3lVbWJ5eVhKcmNFU3Q4eWFrOHJrSHpKaSIsImRlcHRoIjowLCJzdGFuZGluZ19vcmRlciI6eyJvcmRlcl9pZCI6Im9fZGFpbHktMSIsIm9yZGVyX3ZlcnNpb24iOjEsIm9yZGVyX2RpZ2VzdCI6IkVBYmdXU2RQa2RzaUl5ZDJkemkzTVM1dkphRVIxZ1N5N0Y5UVBHcnF1NUhwIiwiZHVlIjoiMjAyNi0xMC0yMFQwOTowMDowMFoiLCJhcHByb3ZlZF9ieSI6IkVHa3YyakJGZjlFXzdJWWh3VGMwMTVYYzZtdEdNMEtCWnZzSUpTVTAzOFlZIn0sIm9wZW5lZF9ieSI6IkVJREVOVElUWUFHRU5UIn19"
+      },
+      "hash": "EKNP015Yf6x1wPguB5AdwFux5F30TWZYRDJsbppyjPVG",
+      "refused": [
+        {
+          "name": "answering a message",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "in_reply_to": "m0",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "at the depth of an AI agent's ask",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 1,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "first in its conversation",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 1,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "following nothing",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "from an AI agent",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EAGENT_A",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "in no conversation",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "of the kind limit",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "limit",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "of the kind reopen",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "reopen",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "of the kind reply",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "reply",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "opened by another",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EAGENT_A"
+          }
+        },
+        {
+          "name": "to a peer",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "peer:EBETA/EREVIEWER",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "to a person",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "person:EPERSON",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "to nobody",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "to the Identity Agent itself",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EIDENTITYAGENT",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "under a grant",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "grant_said": "EGRANT",
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with a ciphertext digest",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "ciphertext_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with a computer's credential",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "body_credential": "EBODYCRED",
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with a computer's grade",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "body_grade": "software",
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with a computer's key",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "host_verkey": "key",
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with a computer's signature",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "host_signature": "sig",
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with a computer's statement",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "statement": {
+              "kind": "",
+              "from": "",
+              "to": "",
+              "body_hash": "",
+              "brain": {},
+              "host": "",
+              "host_nonce": "",
+              "host_time": "",
+              "body_credential": ""
+            },
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with a controller's request",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "controller_proof": {
+              "controller": "",
+              "public_key": "",
+              "signed_string": "",
+              "signature": ""
+            },
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with a due time in fractions",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00.5Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with a due time not in UTC",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T11:00:00+02:00",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with a line break in its order identifier",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o\n1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with a notice",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "notice": {
+              "code": ""
+            },
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with a peer's proof",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "peer_proof": {
+              "exn": "",
+              "pq_sig": ""
+            },
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with a person",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "person": {
+              "aid": "",
+              "standing": ""
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with a person's statement",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "person_proof": {
+              "statement": {
+                "agent": "",
+                "conversation": "",
+                "message_id": "",
+                "kind": "",
+                "from": "",
+                "signer": "",
+                "nonce": "",
+                "time": "",
+                "fingerprint_version": 0,
+                "fingerprint": ""
+              },
+              "verkey": "",
+              "signature": ""
+            },
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with a refusal",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "refusal": "no",
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with an approval that is no digest",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "approved"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with an order digest that is none",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "Enot-a-digest",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with an order identifier too long",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with an outcome",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "outcome": {
+              "entry": "",
+              "state": ""
+            },
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with no approval",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": ""
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with no digest of the words",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with no due time",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with no order digest",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with no order identifier",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with no order version",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 0,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with no standing order",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "EK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJi",
+            "depth": 0,
+            "opened_by": "EIDENTITYAGENT"
+          }
+        },
+        {
+          "name": "with words",
+          "record": {
+            "message_id": "m_close",
+            "conversation": "c_run",
+            "seq": 5,
+            "prev_hash": "EJNMh0DXBbhpqFFDQTu3PSnlyvc5nND3cO4zzbLGr_il",
+            "ia_time": "2026-10-20T09:05:00Z",
+            "kind": "close",
+            "from": "EIDENTITYAGENT",
+            "to": "EAGENT_B",
+            "body_hash": "ECrZDpAgBeP1NSqU-ix5D9DutlAfvTNOQY5d1BzFyf0y",
+            "depth": 0,
+            "standing_order": {
+              "order_id": "o_daily-1",
+              "order_version": 1,
+              "order_digest": "EAbgWSdPkdsiIyd2dzi3MS5vJaER1gSy7F9QPGrqu5Hp",
+              "due": "2026-10-20T09:00:00Z",
+              "approved_by": "EGkv2jBFf9E_7IYhwTc015Xc6mtGM0KBZvsIJSU038YY"
+            },
+            "opened_by": "EIDENTITYAGENT"
+          }
+        }
+      ]
+    }
   }
 }

@@ -4,6 +4,26 @@ package agentmessage
 // from the form it is accepted in, each by one change. The published vectors
 // and the tests are made from it.
 func standingOrderRefusals() map[string]func(*Record) {
+	all := standingOrderRefusalsOfEither()
+	all["second in its conversation"] = func(r *Record) { r.Seq = 2 }
+	all["following another entry"] = func(r *Record) { r.PrevHash = HashBody([]byte("before")) }
+	all["with no task"] = func(r *Record) { r.BodyHash = HashBody(nil) }
+	return all
+}
+
+// standingOrderCloseRefusals is the same for the Identity Agent's close.
+func standingOrderCloseRefusals() map[string]func(*Record) {
+	all := standingOrderRefusalsOfEither()
+	all["first in its conversation"] = func(r *Record) { r.Seq = 1 }
+	all["following nothing"] = func(r *Record) { r.PrevHash = "" }
+	all["with words"] = func(r *Record) { r.BodyHash = HashBody([]byte("Done.")) }
+	all["of the kind reopen"] = func(r *Record) { r.Kind = KindReopen }
+	all["of the kind limit"] = func(r *Record) { r.Kind = KindLimit }
+	return all
+}
+
+// standingOrderRefusalsOfEither is the changes that refuse both forms.
+func standingOrderRefusalsOfEither() map[string]func(*Record) {
 	order := func(change func(*StandingOrder)) func(*Record) {
 		return func(r *Record) {
 			o := *r.StandingOrder
@@ -20,12 +40,9 @@ func standingOrderRefusals() map[string]func(*Record) {
 		"to a person":                               func(r *Record) { r.To = Person("EPERSON") },
 		"to a peer":                                 func(r *Record) { r.To = Peer("EBETA", "EREVIEWER") },
 		"of the kind reply":                         func(r *Record) { r.Kind = KindReply },
-		"second in its conversation":                func(r *Record) { r.Seq = 2 },
 		"at the depth of an AI agent's ask":         func(r *Record) { r.Depth = 1 },
 		"answering a message":                       func(r *Record) { r.InReplyTo = "m0" },
-		"following another entry":                   func(r *Record) { r.PrevHash = HashBody([]byte("before")) },
 		"in no conversation":                        func(r *Record) { r.Conversation = "" },
-		"with no task":                              func(r *Record) { r.BodyHash = HashBody(nil) },
 		"with no digest of the words":               func(r *Record) { r.BodyHash = "" },
 		"with a computer's statement":               func(r *Record) { r.Statement = &Statement{} },
 		"with a computer's signature":               func(r *Record) { r.HostSignature = "sig" },

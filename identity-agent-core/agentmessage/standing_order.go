@@ -10,9 +10,10 @@ import (
 
 // StandingOrder names an order an owner approved, under which the Identity
 // Agent sends an AI agent a task by itself (ADR-096). It is carried by the
-// first entry of the conversation the Identity Agent opens for one run, which
-// has no sender's proof of another kind: the Identity Agent's countersignature
-// over a record that names the approval is the whole proof. It is the Identity
+// entries the Identity Agent writes itself in the conversation of one run, the
+// first, which gives the task, and the close that ends it. Neither has a
+// sender's proof of another kind: the Identity Agent's countersignature over a
+// record that names the approval is the whole proof. It is the Identity
 // Agent's word that the owner approved, not the owner's signature. A field
 // owner_proof is reserved for that signature: it is not part of this form, and
 // a record that carries it is refused.
@@ -59,17 +60,19 @@ func (o StandingOrder) check() error {
 	return nil
 }
 
-// CheckStandingOrder checks an entry that opens a conversation under a
-// standing order: that it is identityAgent's own ask to one of the AI agents it
-// holds, the first entry of the conversation, and that it carries the order and
-// nothing that belongs to another kind of sender (ADR-096). identityAgent is
+// CheckStandingOrder checks an entry the Identity Agent writes under a standing
+// order, in one of two forms (ADR-096): its ask to one of the AI agents it
+// holds, the first entry of the conversation, or its close of that
+// conversation, a later entry to the same AI agent, which carries no words.
+// Either carries the order and nothing that belongs to another kind of sender. identityAgent is
 // the Identity Agent the reader trusts, never one the record names: without
 // that, any AI agent could write such an entry "from" itself and countersign
 // it.
 //
 // It does not check the countersignature (Open does), the words against
-// body_hash, that the order is one in force, or when its run was due: those
-// are the reader's.
+// body_hash, that the order is one in force, when its run was due, or that a
+// close names the order and the AI agent its conversation was opened with:
+// those are the reader's.
 func (r Record) CheckStandingOrder(identityAgent string) error {
 	if r.StandingOrder == nil {
 		return errors.New("the entry names no standing order")
@@ -87,11 +90,26 @@ func (r Record) CheckStandingOrder(identityAgent string) error {
 	if r.To == "" || r.To == identityAgent || person || peer {
 		return errors.New("an entry under a standing order is to an AI agent the Identity Agent holds")
 	}
-	if r.Kind != KindAsk || r.Seq != 1 || r.Depth != 0 || r.InReplyTo != "" || r.PrevHash != "" || r.Conversation == "" {
-		return errors.New("an entry under a standing order is an ask that opens its conversation, at depth 0, answering nothing")
+	if r.Depth != 0 || r.InReplyTo != "" || r.Conversation == "" {
+		return errors.New("an entry under a standing order is in a conversation, at depth 0, answering nothing")
 	}
-	if r.BodyHash == "" || r.BodyHash == HashBody(nil) {
-		return errors.New("an entry under a standing order carries a task")
+	switch r.Kind {
+	case KindAsk:
+		if r.Seq != 1 || r.PrevHash != "" {
+			return errors.New("an ask under a standing order opens its conversation")
+		}
+		if r.BodyHash == "" || r.BodyHash == HashBody(nil) {
+			return errors.New("an ask under a standing order carries a task")
+		}
+	case KindClose:
+		if r.Seq < 2 || r.PrevHash == "" {
+			return errors.New("a close under a standing order follows the entries of its conversation")
+		}
+		if r.BodyHash != HashBody(nil) {
+			return errors.New("a close carries no words")
+		}
+	default:
+		return errors.New("an entry under a standing order is an ask or a close")
 	}
 	if r.Statement != nil || r.ControllerProof != nil || r.PersonProof != nil || r.PeerProof != nil ||
 		r.HostSignature != "" || r.HostVerkey != "" || r.GrantSAID != "" || r.BodyGrade != "" || r.BodyCredential != "" ||

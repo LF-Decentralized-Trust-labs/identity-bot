@@ -429,9 +429,15 @@ def order_accepted(rec, identity_agent):
         return False
     if not to or to == identity_agent or to.startswith(("person:", "peer:")):
         return False
-    if rec.get("kind") != "ask" or rec.get("seq") != 1 or rec.get("depth") != 0 or rec.get("prev_hash") or not rec.get("conversation"):
+    if rec.get("depth") != 0 or not rec.get("conversation"):
         return False
-    if not rec.get("body_hash") or rec["body_hash"] == digest(b""):
+    if rec.get("kind") == "ask":
+        if rec.get("seq") != 1 or rec.get("prev_hash") or not rec.get("body_hash") or rec["body_hash"] == digest(b""):
+            return False
+    elif rec.get("kind") == "close":
+        if rec.get("seq", 0) < 2 or not rec.get("prev_hash") or rec.get("body_hash") != digest(b""):
+            return False
+    else:
         return False
     if not 1 <= len(o["order_id"]) <= 128 or any(c not in ORDER_ID for c in o["order_id"]):
         return False
@@ -464,7 +470,23 @@ def check_standing_order(v):
     for r in o["refused"]:
         if order_accepted(r["record"], me):
             fail("an entry under a standing order %s is not refused by the prose's rules" % r["name"])
-    return 1 + len(o["refused"])
+    close_ = o["close"]
+    last, env = close_["record"], close_["envelope"]
+    jwm = dict(jwm_of(env))
+    same("close body", json.loads(json.dumps(dict_deep(jwm["body"]))), last)
+    same("close to", jwm["to"], ["did:keri:" + last["to"]])
+    same("close hash", digest(lines(env["plaintext"], env["ed_sig"], env["mldsa_sig"]).encode()), close_["hash"])
+    same("close follows", last["prev_hash"], o["hash"])
+    same("close order", last["standing_order"], rec["standing_order"])
+    same("close recipient", last["to"], rec["to"])
+    if not order_accepted(last, me):
+        fail("the close under a standing order is refused by the prose's rules")
+    if not close_["refused"]:
+        fail("there are no refused closes under a standing order")
+    for r in close_["refused"]:
+        if order_accepted(r["record"], me):
+            fail("a close under a standing order %s is not refused by the prose's rules" % r["name"])
+    return 2 + len(o["refused"]) + len(close_["refused"])
 
 
 def check_controller_proof(where, proof, request, rec):

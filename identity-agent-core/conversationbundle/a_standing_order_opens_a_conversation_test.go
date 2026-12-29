@@ -207,3 +207,62 @@ func TestAnAskUnderARunReachesNoFurtherThanTheAIAgentTheOrderIsFor(t *testing.T)
 		t.Fatalf("an ask beyond the AI agent the order is for: %q", openingFaults(v))
 	}
 }
+
+// close writes the Identity Agent's close of the run, as change makes it.
+func (o *ordered) close(change func(*agentmessage.Record)) {
+	r := agentmessage.Record{Kind: agentmessage.KindClose, From: rootAID, To: "EBOT", OpenedBy: rootAID,
+		StandingOrder: &agentmessage.StandingOrder{OrderID: "o1", OrderVersion: 1, OrderDigest: agentmessage.HashBody([]byte("order")),
+			Due: "2026-11-06T12:00:00Z", ApprovedBy: agentmessage.HashBody([]byte("ask"))}}
+	if change != nil {
+		change(&r)
+	}
+	o.append(o.root.keys, "", r)
+}
+
+func TestTheIdentityAgentClosesTheRunItOpened(t *testing.T) {
+	o := newOrdered(t)
+	o.order(nil)
+	o.close(nil)
+	v := o.check()
+	if got := onlyMissingKeyLogs(v, "entry 2"); got != "" || !v.closed {
+		t.Fatalf("the close has faults (closed %v): %s", v.closed, got)
+	}
+	// An answer that comes late is kept, as after any close; an ask is not.
+	o.answers(agentmessage.KindReply, rootAID)
+	if v := o.check(); faultsAt(v, "entry 3", "closed") {
+		t.Fatalf("a late answer was faulted: %+v", v.r.Faults)
+	}
+	st := &agentmessage.Statement{Conversation: "c1", Kind: agentmessage.KindAsk, From: "EBOT", To: "EOTHER", InReplyTo: "e1",
+		HostNonce: "nonce-fedcba9876543210", HostTime: o.root.now.Format(time.RFC3339), BodyCredential: "EBODY"}
+	o.append(o.bot, "more", agentmessage.Record{Kind: st.Kind, From: st.From, To: st.To, InReplyTo: st.InReplyTo, OpenedBy: rootAID,
+		BodyCredential: st.BodyCredential, GrantSAID: "Egrant", Statement: st})
+	if v := o.check(); !faultsAt(v, "entry 4", "had been closed") {
+		t.Fatalf("an ask after the close was accepted: %+v", v.r.Faults)
+	}
+}
+
+func TestACloseUnderAnOrderEndsOnlyTheRunThatOrderOpened(t *testing.T) {
+	const want = "ends the conversation that order opened"
+	for name, change := range map[string]func(*agentmessage.Record){
+		"with another order":   func(r *agentmessage.Record) { r.StandingOrder.OrderID = "o2" },
+		"with another version": func(r *agentmessage.Record) { r.StandingOrder.OrderVersion = 2 },
+		"with another digest":  func(r *agentmessage.Record) { r.StandingOrder.OrderDigest = agentmessage.HashBody(nil) },
+		"of another time":      func(r *agentmessage.Record) { r.StandingOrder.Due = "2026-11-07T12:00:00Z" },
+		"of another approval":  func(r *agentmessage.Record) { r.StandingOrder.ApprovedBy = agentmessage.HashBody(nil) },
+		"to another AI agent":  func(r *agentmessage.Record) { r.To = "EOTHER" },
+	} {
+		o := newOrdered(t)
+		o.order(nil)
+		o.close(change)
+		if v := o.check(); !faultsAt(v, "entry 2", want) {
+			t.Errorf("a close %s: %+v", name, v.r.Faults)
+		}
+	}
+	// A conversation the Identity Agent did not open under an order.
+	o := newOrdered(t)
+	o.order(func(r *agentmessage.Record) { r.StandingOrder = nil })
+	o.close(nil)
+	if v := o.check(); !faultsAt(v, "entry 2", want) {
+		t.Errorf("a close in another conversation: %+v", v.r.Faults)
+	}
+}

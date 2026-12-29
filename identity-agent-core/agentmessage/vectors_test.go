@@ -6,9 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"reflect"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 
@@ -46,7 +47,16 @@ func TestThePublishedMessageVectorsHold(t *testing.T) {
 	if o.Record.CheckSenderProof() == nil {
 		t.Fatal("the entry under a standing order passed as a message with a sender's proof")
 	}
-	for _, r := range o.Refused {
+	if rec, err := Open(&o.Countersigner, o.Close.Envelope); err != nil || !reflect.DeepEqual(rec, o.Close.Record) {
+		t.Fatalf("the close of the run does not open to its record: %v", err)
+	}
+	if err := o.Close.Record.CheckStandingOrder(o.Countersigner.AID); err != nil || o.Close.Record.PrevHash != o.Hash {
+		t.Fatalf("the close of the run: %v", err)
+	}
+	if len(o.Close.Refused) == 0 {
+		t.Fatal("the vector file has no refused close")
+	}
+	for _, r := range slices.Concat(o.Refused, o.Close.Refused) {
 		if r.Record.CheckStandingOrder(o.Countersigner.AID) == nil {
 			t.Fatalf("%s was accepted; it must be refused", r.Name)
 		}
@@ -375,7 +385,22 @@ func fillStandingOrderVector(set *MessageVectorSet) error {
 		return err
 	}
 	o.Hash = Hash(o.Envelope)
+	o.Close.Record.PrevHash = o.Hash
+	if o.Close.Envelope, err = Countersign(ks, o.Close.Record); err != nil {
+		return err
+	}
+	o.Close.Hash = Hash(o.Close.Envelope)
 	return nil
+}
+
+// refusedRecords is good changed by each of changes, in the order of their names.
+func refusedRecords(good func() Record, changes map[string]func(*Record)) (out []RefusedRecord) {
+	for _, name := range slices.Sorted(maps.Keys(changes)) {
+		r := good()
+		changes[name](&r)
+		out = append(out, RefusedRecord{name, r})
+	}
+	return out
 }
 
 // writeMessageVectors writes message-vectors.json from the inputs below. Run
@@ -553,20 +578,9 @@ func writeMessageVectors(t *testing.T) {
 	}
 	set.StandingOrder.Body = "Write the daily summary."
 	set.StandingOrder.Record = orderedRecord()
-	refusals := standingOrderRefusals()
-	names := make([]string, 0, len(refusals))
-	for name := range refusals {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		r := orderedRecord()
-		refusals[name](&r)
-		set.StandingOrder.Refused = append(set.StandingOrder.Refused, struct {
-			Name   string `json:"name"`
-			Record Record `json:"record"`
-		}{name, r})
-	}
+	set.StandingOrder.Refused = refusedRecords(orderedRecord, standingOrderRefusals())
+	set.StandingOrder.Close.Record = closedRecord()
+	set.StandingOrder.Close.Refused = refusedRecords(closedRecord, standingOrderCloseRefusals())
 	set.Person.Record = Record{MessageID: "m_person", Conversation: "c_vector", Seq: 1, IATime: "2026-10-20T11:59:01Z",
 		Kind: KindAsk, From: Person("EPERSON"), To: "EAGENT_A",
 		Person: &PersonRef{AID: "EPERSON", Standing: "signer"}, OpenedBy: Person("EPERSON")}

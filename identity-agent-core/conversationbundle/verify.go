@@ -224,6 +224,8 @@ type verifier struct {
 	// Identity Agent opened the conversation under one; empty otherwise. It
 	// stands in the opener's place for how far asks reach (ADR-096).
 	orderFor string
+	// order is what that opening named; a close under it names the same.
+	order agentmessage.StandingOrder
 	// people is what is known, entry by entry, of the entries a person signed
 	// as a statement over a fingerprint (ADR-068): where each stands, what the
 	// chain has used up, and the versions of a person's words so far.
@@ -783,8 +785,8 @@ func (v *verifier) checkEntries() {
 func (v *verifier) checkOpening(where string, rec agentmessage.Record) {
 	if rec.StandingOrder != nil {
 		// checkSender has said why one does not hold.
-		if rec.CheckStandingOrder(v.b.Root) == nil {
-			v.orderFor = rec.To
+		if rec.Kind == agentmessage.KindAsk && rec.CheckStandingOrder(v.b.Root) == nil {
+			v.orderFor, v.order = rec.To, *rec.StandingOrder
 			v.cannotRuleOut("That the owner approved the standing order this conversation was opened under is the Identity Agent's word: the entry names the approval, which the bundle does not carry, and holds no signature of the owner's.")
 		}
 		return
@@ -1625,7 +1627,14 @@ func (v *verifier) checkControl(where string, rec agentmessage.Record, body []by
 	case !agentmessage.IsControl(rec.Kind):
 		return
 	}
-	if rec.To != "" || rec.InReplyTo != "" {
+	switch {
+	case rec.StandingOrder != nil:
+		// The Identity Agent's close of a run names the order and the AI agent
+		// the conversation was opened with (ADR-096).
+		if v.orderFor == "" || *rec.StandingOrder != v.order || rec.To != v.orderFor {
+			v.fault(where, "a close under a standing order ends the conversation that order opened, naming the same order and the same AI agent, and this does not")
+		}
+	case rec.To != "" || rec.InReplyTo != "":
 		v.fault(where, "a %s addresses nobody and acts on no message", rec.Kind)
 	}
 	byOpener := rec.From == rec.OpenedBy
