@@ -28,6 +28,16 @@ func closedRecord() Record {
 	return r
 }
 
+// lostRecord is the Identity Agent's note that the run's computer was lost.
+func lostRecord() Record {
+	return Record{
+		MessageID: "m_lost", Conversation: "c_run", Seq: 2, IATime: "2026-10-20T09:02:00Z", Kind: KindOutcome,
+		From: "EIDENTITYAGENT", To: "EIDENTITYAGENT", OpenedBy: "EIDENTITYAGENT", InReplyTo: "m_run",
+		BodyHash: HashBody(nil),
+		Outcome:  &Outcome{Entry: "m_run", State: OutcomeBodyLost, Reason: "its computer is gone"},
+	}
+}
+
 func TestTheCloseOfARunHoldsOnlyAsWritten(t *testing.T) {
 	if err := closedRecord().CheckStandingOrder("EIDENTITYAGENT"); err != nil {
 		t.Fatal(err)

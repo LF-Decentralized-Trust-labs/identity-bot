@@ -486,7 +486,23 @@ def check_standing_order(v):
     for r in close_["refused"]:
         if order_accepted(r["record"], me):
             fail("a close under a standing order %s is not refused by the prose's rules" % r["name"])
-    return 2 + len(o["refused"]) + len(close_["refused"])
+    lost = o["body_lost"]
+    note, env = lost["record"], lost["envelope"]
+    jwm = dict(jwm_of(env))
+    same("lost body", json.loads(json.dumps(dict_deep(jwm["body"]))), note)
+    same("lost hash", digest(lines(env["plaintext"], env["ed_sig"], env["mldsa_sig"]).encode()), lost["hash"])
+    same("lost follows", note["prev_hash"], o["hash"])
+    same("lost from and to", (note["from"], note["to"]), (me, me))
+    same("lost ask", (note["kind"], note["in_reply_to"], note["outcome"]["entry"], note["outcome"]["state"]),
+         ("outcome", rec["message_id"], rec["message_id"], "body-lost"))
+    if not note["outcome"].get("reason"):
+        fail("a lost computer's note gives its reason")
+    if not o["unreadable"]:
+        fail("there are no unreadable entries under a standing order")
+    for u in o["unreadable"]:
+        if order_accepted(json.loads(json.dumps(dict_deep(dict(jwm_of(u["envelope"]))["body"]))), me):
+            fail("an entry %s is not refused by the prose's rules" % u["name"])
+    return 3 + len(o["refused"]) + len(close_["refused"]) + len(o["unreadable"])
 
 
 def check_controller_proof(where, proof, request, rec):

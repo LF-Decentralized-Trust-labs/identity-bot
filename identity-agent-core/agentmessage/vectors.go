@@ -124,6 +124,10 @@ type MessageVectorSet struct {
 	// under a standing order (ADR-096), and the Identity Agent's close of it,
 	// each countersigned with the Identity Agent's messaging keys from these
 	// seeds, with records that each differ from it in one thing and must be
+	// refused. BodyLost is the Identity Agent's note, following that first
+	// entry, that the computer holding the run's ask was lost: it goes to the
+	// Identity Agent. Unreadable are entries under the order that its keys
+	// countersigned and that carry what this form does not have: opening one is
 	// refused.
 	StandingOrder struct {
 		CountersignerSeeds vectorseeds.Seeds `json:"countersigner_seeds"`
@@ -139,6 +143,15 @@ type MessageVectorSet struct {
 			Hash     string            `json:"hash"`
 			Refused  []RefusedRecord   `json:"refused"`
 		} `json:"close"`
+		BodyLost struct {
+			Record   Record            `json:"record"`
+			Envelope *didcomm.Envelope `json:"envelope"`
+			Hash     string            `json:"hash"`
+		} `json:"body_lost"`
+		Unreadable []struct {
+			Name     string            `json:"name"`
+			Envelope *didcomm.Envelope `json:"envelope"`
+		} `json:"unreadable"`
 	} `json:"standing_order"`
 }
 

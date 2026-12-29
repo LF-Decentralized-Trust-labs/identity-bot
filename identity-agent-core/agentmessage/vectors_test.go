@@ -53,6 +53,20 @@ func TestThePublishedMessageVectorsHold(t *testing.T) {
 	if err := o.Close.Record.CheckStandingOrder(o.Countersigner.AID); err != nil || o.Close.Record.PrevHash != o.Hash {
 		t.Fatalf("the close of the run: %v", err)
 	}
+	if rec, err := Open(&o.Countersigner, o.BodyLost.Envelope); err != nil || !reflect.DeepEqual(rec, o.BodyLost.Record) {
+		t.Fatalf("the note of a lost computer does not open to its record: %v", err)
+	}
+	if err := o.BodyLost.Record.CheckSenderProof(); err != nil || o.BodyLost.Record.To != o.Countersigner.AID || o.BodyLost.Record.PrevHash != o.Hash {
+		t.Fatalf("the note of a lost computer: %v", err)
+	}
+	if len(o.Unreadable) == 0 {
+		t.Fatal("the vector file has no unreadable entry")
+	}
+	for _, e := range o.Unreadable {
+		if _, err := Open(&o.Countersigner, e.Envelope); err == nil {
+			t.Fatalf("an entry %s was read", e.Name)
+		}
+	}
 	if len(o.Close.Refused) == 0 {
 		t.Fatal("the vector file has no refused close")
 	}
@@ -390,6 +404,24 @@ func fillStandingOrderVector(set *MessageVectorSet) error {
 		return err
 	}
 	o.Close.Hash = Hash(o.Close.Envelope)
+	o.BodyLost.Record.PrevHash = o.Hash
+	if o.BodyLost.Envelope, err = Countersign(ks, o.BodyLost.Record); err != nil {
+		return err
+	}
+	o.BodyLost.Hash = Hash(o.BodyLost.Envelope)
+	// The reserved field, in an entry otherwise as written.
+	later, err := CountersignWith(ks.AID, func(m *didcomm.JWM) (*didcomm.Envelope, error) {
+		m.Body = bytes.Replace(m.Body, []byte(`"order_id":`), []byte(`"owner_proof":"a signature of the owner's","order_id":`), 1)
+		return didcomm.PackSigned(ks, m)
+	}, o.Record)
+	if err != nil {
+		return err
+	}
+	o.Unreadable = o.Unreadable[:0]
+	o.Unreadable = append(o.Unreadable, struct {
+		Name     string            `json:"name"`
+		Envelope *didcomm.Envelope `json:"envelope"`
+	}{"with the reserved owner_proof", later})
 	return nil
 }
 
@@ -579,6 +611,7 @@ func writeMessageVectors(t *testing.T) {
 	set.StandingOrder.Body = "Write the daily summary."
 	set.StandingOrder.Record = orderedRecord()
 	set.StandingOrder.Refused = refusedRecords(orderedRecord, standingOrderRefusals())
+	set.StandingOrder.BodyLost.Record = lostRecord()
 	set.StandingOrder.Close.Record = closedRecord()
 	set.StandingOrder.Close.Refused = refusedRecords(closedRecord, standingOrderCloseRefusals())
 	set.Person.Record = Record{MessageID: "m_person", Conversation: "c_vector", Seq: 1, IATime: "2026-10-20T11:59:01Z",

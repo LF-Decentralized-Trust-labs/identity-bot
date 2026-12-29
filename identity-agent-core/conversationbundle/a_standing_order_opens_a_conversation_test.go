@@ -81,6 +81,16 @@ func (o *ordered) answers(kind string, opener string) {
 		BodyCredential: "EBODY", GrantSAID: "Egrant", Statement: st})
 }
 
+// ended writes the Identity Agent's note that the run's ask ended unanswered.
+func (o *ordered) ended(state, to string) {
+	why := ""
+	if state != agentmessage.OutcomeClosedUnanswered {
+		why = "its computer is gone"
+	}
+	o.append(o.root.keys, "", agentmessage.Record{Kind: agentmessage.KindOutcome, From: rootAID, To: to, OpenedBy: rootAID,
+		InReplyTo: "e1", Outcome: &agentmessage.Outcome{Entry: "e1", State: state, Reason: why}})
+}
+
 func (o *ordered) check() *verifier {
 	o.t.Helper()
 	b := o.root.bundle(false)
@@ -264,5 +274,84 @@ func TestACloseUnderAnOrderEndsOnlyTheRunThatOrderOpened(t *testing.T) {
 	o.close(nil)
 	if v := o.check(); !faultsAt(v, "entry 2", want) {
 		t.Errorf("a close in another conversation: %+v", v.r.Faults)
+	}
+}
+
+// A lost computer is told to whoever asked, which in a run is the Identity
+// Agent, under what holds for a person's ask: once, in an open conversation.
+func TestALostComputerOfARunIsToldToTheIdentityAgent(t *testing.T) {
+	addressed := "it is addressed to " + rootAID
+	o := newOrdered(t)
+	o.order(nil)
+	o.ended(agentmessage.OutcomeBodyLost, rootAID)
+	if v := o.check(); onlyMissingKeyLogs(v, "entry 2") != "" || faultsAt(v, "entry 2", addressed) || !v.endedAsk["e1"] {
+		t.Fatalf("%+v", v.r.Faults)
+	}
+	o.ended(agentmessage.OutcomeBodyLost, rootAID)
+	if v := o.check(); !faultsAt(v, "entry 3", "an ask ends so once") {
+		t.Fatalf("told twice: %+v", v.r.Faults)
+	}
+
+	o = newOrdered(t)
+	o.order(nil)
+	o.close(nil)
+	o.ended(agentmessage.OutcomeBodyLost, rootAID)
+	if v := o.check(); !faultsAt(v, "entry 3", "a close ends an ask itself") {
+		t.Fatalf("after the close: %+v", v.r.Faults)
+	}
+
+	// No other outcome goes to the Identity Agent, and none outside a run.
+	o = newOrdered(t)
+	o.order(nil)
+	o.ended(agentmessage.OutcomeNotDelivered, rootAID)
+	if v := o.check(); !faultsAt(v, "entry 2", addressed) {
+		t.Errorf("not-delivered to the Identity Agent: %+v", v.r.Faults)
+	}
+	o = newOrdered(t)
+	o.order(func(r *agentmessage.Record) { r.StandingOrder = nil })
+	o.ended(agentmessage.OutcomeBodyLost, rootAID)
+	if v := o.check(); !faultsAt(v, "entry 2", addressed) {
+		t.Errorf("outside a run: %+v", v.r.Faults)
+	}
+}
+
+// A close ends the run's ask by its own note to the AI agent, never to the
+// Identity Agent.
+func TestAClosedRunsAskEndsTowardTheAIAgent(t *testing.T) {
+	o := newOrdered(t)
+	o.order(nil)
+	o.close(nil)
+	o.ended(agentmessage.OutcomeClosedUnanswered, "EBOT")
+	if v := o.check(); onlyMissingKeyLogs(v, "entry 3") != "" || !v.endedAsk["e1"] {
+		t.Fatalf("%+v", v.r.Faults)
+	}
+}
+
+// A field this program does not know, the reserved owner_proof, costs the entry
+// that carries it and nothing after it.
+func TestAnEntryThatCannotBeReadDoesNotStopTheRestBeingChecked(t *testing.T) {
+	o := newOrdered(t)
+	o.order(nil)
+	o.answers(agentmessage.KindReply, rootAID)
+	env := o.root.chain[0].Envelope
+	did, _ := o.root.keys.DID()
+	rec, err := agentmessage.Open(did, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later, err := agentmessage.CountersignWith(o.root.keys.AID, func(m *didcomm.JWM) (*didcomm.Envelope, error) {
+		m.Body = bytes.Replace(m.Body, []byte(`"order_id":`), []byte(`"owner_proof":"x","order_id":`), 1)
+		return didcomm.PackSigned(o.root.keys, m)
+	}, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.root.chain[0].Envelope, o.root.chain[0].Hash = later, agentmessage.Hash(later)
+	v := o.check()
+	if !faultsAt(v, "entry 1", "read exactly") {
+		t.Fatalf("%+v", v.r.Faults)
+	}
+	if len(v.r.Messages) != 2 || v.r.Messages[1].Sender == "" {
+		t.Fatalf("the entry after it was not checked: %+v", v.r.Messages)
 	}
 }

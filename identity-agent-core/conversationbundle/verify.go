@@ -925,7 +925,7 @@ func (v *verifier) checkEntry(where string, seq int, prev string, e Entry, m *Me
 		// is asked in the chain, as an opener's does.
 		v.opener = rec
 	}
-	if t := rec.To; t != "" && rec.PersonProof == nil && !(t == v.b.Root && (rec.Kind == agentmessage.KindReceipt || v.answersTheIdentityAgent(rec.Kind))) {
+	if t := rec.To; t != "" && rec.PersonProof == nil && !(t == v.b.Root && (rec.Kind == agentmessage.KindReceipt || v.answersTheIdentityAgent(rec))) {
 		// A receipt for one of the Identity Agent's own entries (an outcome) is
 		// addressed to the Identity Agent, which is the root and no delegate of
 		// it; so is what answers the task of a standing order.
@@ -963,13 +963,17 @@ func (v *verifier) checkSender(rec agentmessage.Record) error {
 	return rec.CheckPeerProof(did, v.b.Root)
 }
 
-// answersTheIdentityAgent says whether an entry of kind may be addressed to
-// the Identity Agent: in a conversation it opened under a standing order, the
-// answer, the failure notice and the progress notes go to it (ADR-096).
-func (v *verifier) answersTheIdentityAgent(kind string) bool {
-	switch kind {
+// answersTheIdentityAgent says whether rec may be addressed to the Identity
+// Agent: in a conversation it opened under a standing order, the answer, the
+// failure notice and the progress notes go to it, and so does its own note that
+// the computer that held the run's ask was lost, which checkAskEnded holds to
+// what it holds any such note to (ADR-096).
+func (v *verifier) answersTheIdentityAgent(rec agentmessage.Record) bool {
+	switch rec.Kind {
 	case agentmessage.KindReply, agentmessage.KindFailure, agentmessage.KindProgress:
 		return v.orderFor != ""
+	case agentmessage.KindOutcome:
+		return v.orderFor != "" && rec.Outcome != nil && rec.Outcome.State == agentmessage.OutcomeBodyLost
 	}
 	return false
 }
