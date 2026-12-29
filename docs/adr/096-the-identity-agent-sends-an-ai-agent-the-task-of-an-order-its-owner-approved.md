@@ -42,7 +42,7 @@ The Identity Agent already holds the owner's approvals, gives each AI agent its 
 
 1. **ADR-047.** A bare identifier as `from` named an AI agent. It may now be the Identity Agent, which also receives the answers, and the ask that opens a conversation may be its own.
 2. **ADR-077.** A close was signed by its opener or the owner. The Identity Agent is the opener of a run's conversation, and its close is the countersigned record of decision 2, with no other signature.
-3. **ADR-086**, which is proposed: its table lets the Identity Agent open a conversation under a standing order, beside a person and an AI agent. The objective is the order's task, and the budgets are those of the AI agent asked.
+3. **ADR-086**, which is proposed: its table lets the Identity Agent open a conversation under a standing order, beside a person and an AI agent. The objective is the order's task, and the budgets are those of the AI agent asked. Its close of a run says neither `completed`, `failed` nor `cancelled`, the one exception to that table's words for a close.
 
 ## What stays the Identity Agent's word
 

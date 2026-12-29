@@ -36,7 +36,7 @@ Task protocols for AI agents, such as the Agent2Agent protocol's task lifecycle,
    | pause | the Identity Agent, under the pause rule below; the owner or a person opener (reason `manual`) | `waiting`, `working`, `paused` | `paused` |
    | resume | the owner; a person opener | `paused`, when every budget has room (decision 3) | `working` if an ask is outstanding, and the Identity Agent then makes that ask's call; else `waiting` |
    | limit | the owner, by a person's entry | any state | no change |
-   | close `completed`, `failed` or `cancelled` | the opener; the owner | `waiting`, `working`, `paused` | that word |
+   | close `completed`, `failed` or `cancelled` | the opener; the owner | `waiting`, `working`, `paused` | that word; none where the Identity Agent closes the run of a standing order (ADR-096) |
    | adopted | the Identity Agent | any state | no change |
 
    - An ask refused while paused or closed is not written to the chain. The refusal goes to the governance record (ADR-047), and the asker is told at once, by the Identity Agent, with no model call.
