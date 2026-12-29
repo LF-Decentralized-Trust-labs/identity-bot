@@ -31,7 +31,8 @@ import (
 //     first, so nothing about the person can reach it.
 //  2. The one check, shared with AI agents' capability calls in the governance
 //     gateway (permission.MayThisPersonDoThis): is the person's identity score at
-//     least the action's minimum (80 unless set in controllerMinimumScore),
+//     least the action's minimum (80 unless set in controllerMinimumScore,
+//     which can also say that the action needs no score),
 //     and may this person do this action (always yes until roles are built).
 //
 // THE OWNER-ONLY LIST IS NOT A VERY HIGH SCORE, and is kept apart from the
@@ -325,7 +326,8 @@ var controllerOwnerOnly = map[string]string{
 
 // controllerMinimumScore names the actions that need a score other than the
 // default of 80, keyed the same way, so an action can be set higher, or lower,
-// without changing how the decision is made.
+// without changing how the decision is made. An action that needs no score says
+// so with permission.NoMinimumScore; one left out needs the default.
 //
 // Taking control of an AI agent's screen (routeScreenControl, routeScreenInput)
 // is its own action so that it can be set to need a higher score than watching
@@ -357,22 +359,40 @@ func isOwnerOnly(method, pattern string) (string, bool) {
 	return "", false
 }
 
-// minimumScoreFor is the score route needs from a controller: the core's,
-// raised by any add-on that asks for more. An add-on cannot lower it, and a
-// negative minimum from anyone refuses everybody (permission.Action). A minimum
-// holds with and without the route's last slash, as isOwnerOnly does.
+// minimumScoreFor is the score route needs from a controller: the core's, which
+// may be below the default as well as above it, raised by any add-on that asks
+// for more. An add-on cannot lower it, so only the core's own table can mark a
+// route permission.NoMinimumScore: the mark counts for nothing in an add-on's.
+// Any other negative minimum from anyone refuses everybody (permission.Action).
+// A minimum holds with and without the route's last slash, as isOwnerOnly does;
+// where the core sets the two differently, the stricter one holds, and a 0
+// written for one of them counts there as the default.
 func minimumScoreFor(route string) int {
 	route = strings.TrimSuffix(route, "/")
-	asked := []map[string]int{controllerMinimumScore}
-	for _, a := range registeredAddons() {
-		asked = append(asked, a.ControllerMinimumScore)
-	}
+	spellings := []string{route, route + "/"}
+	// The core's own word first: any score, or the mark.
 	min := 0
+	for _, written := range spellings {
+		v, said := controllerMinimumScore[written]
+		if !said {
+			continue
+		}
+		if v == 0 {
+			v = permission.DefaultMinimumScore
+		}
+		switch {
+		case v < 0 && v != permission.NoMinimumScore:
+			return v
+		case min == 0 || v > min:
+			min = v
+		}
+	}
+	// Then every add-on's, which can only raise it.
 	needs := permission.Action{MinimumScore: min}.TheScoreItNeeds()
-	for _, minimums := range asked {
-		for _, written := range []string{route, route + "/"} {
-			v := minimums[written]
-			if v < 0 {
+	for _, a := range registeredAddons() {
+		for _, written := range spellings {
+			v := a.ControllerMinimumScore[written]
+			if v < 0 && v != permission.NoMinimumScore {
 				return v
 			}
 			if v > needs {

@@ -10,6 +10,7 @@
 **Amended:** 2026-12-24 — answering a restore that waits for an owner's approval is on the owner-only list, and a check follows every route to the owner's keys (see Amendment 8)
 **Amended:** 2026-12-24 — a schema says who may have its credentials issued, and making, changing and ending a guardianship, and reading the grants there are to look through, are on the owner-only list (see Amendment 9)
 **Amended:** 2026-12-25 — a controller may set how long a sign-in to a utility app lasts, and each change is recorded with who made it (see Amendment 11)
+**Amended:** 2026-12-28 — an action can say that it needs no score, which is not the same as saying nothing (see Decision, the first question of the one check)
 **Amends:** ADR-044 (An authorized controller does the application's work; the owner key does the root of trust)
 **Relates to:** ADR-043 (A developer mode rooted in a separate trust anchor), ADR-045 (Every asset gets an identity and a grant from one schema template)
 
@@ -97,6 +98,18 @@ order:
    minimum is `DefaultMinimumScore` (80) unless the action sets another: a
    capability by `minimum_score` in its registry record or manifest entry, a
    controller route in `controllerMinimumScore`. None is set today.
+
+   An action can also say that it needs no score, with `NoMinimumScore`
+   (-2147483648 where it is written as a number). It is then open at every score,
+   and with nothing measured, to whoever the second question and the owner-only
+   list let do it. This is not the same as saying nothing: an action that sets no
+   minimum, or sets 0, needs 80, so forgetting to set one does not open an action
+   to everybody. Any other negative number is a mistake and refuses everybody.
+   Only the core's own table can say it of a controller route, or set one below
+   80; an add-on can make an action harder to take and never easier. An app sets
+   the minimum of its own capabilities, this mark included; the caller still
+   needs the grant. The owner is not yet shown a capability's minimum when
+   granting it. No action in this repository says it today.
 2. May this person do this action? A placeholder that always says yes until roles
    (owner, admin, employee) are built.
 
@@ -150,9 +163,9 @@ to it, so start-up grants nothing.
 - Removing a machine (`DELETE /api/controllers/{aid}`) is owner-only, so a stolen
   laptop is removed from the device holding the identity's key, not from another
   computer.
-- An action can be made harder to reach by setting its minimum above 80; with
-  the placeholder in place, that action is closed to everybody without a vouched
-  statement that meets it.
+- An action can be made harder to reach by setting its minimum above 80, or
+  easier, below 80 or with the mark. With the placeholder in place, an action
+  set above 80 is closed to everybody without a vouched statement that meets it.
 - Replacing the placeholder with real human authentication, or the permission
   placeholder with roles, changes one function each and nothing that calls them.
 - The earlier design kept rotation reachable from a controller, at the strongest

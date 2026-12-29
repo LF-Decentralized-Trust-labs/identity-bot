@@ -165,7 +165,8 @@ type ProvidedCapability struct {
 	// default-false; set on high-assurance capabilities. Enforced at AuthorizeIngress.
 	RequireSignedRequest bool `json:"require_signed_request,omitempty"`
 	// MinimumScore is the identity score a caller needs to invoke this
-	// capability. Zero means DefaultMinimumScore.
+	// capability. Zero, or leaving it out, means permission.DefaultMinimumScore;
+	// permission.NoMinimumScore means it needs none.
 	MinimumScore int `json:"minimum_score,omitempty"`
 }
 

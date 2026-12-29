@@ -676,7 +676,8 @@
           "type": "boolean"
         },
         "minimum_score": {
-          "type": "integer"
+          "type": "integer",
+          "description": "The identity score (0-100) a caller needs to invoke this capability (ADR-050). 0, or leaving it out, means the default of 80. -2147483648 says that it needs no score. Any other negative number is a mistake and refuses every caller. A number above 100 refuses every caller."
         }
       }
     },
