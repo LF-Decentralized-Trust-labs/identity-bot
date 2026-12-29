@@ -19,7 +19,9 @@ func signingServer(t *testing.T) *CoreServer {
 	if err != nil {
 		t.Skipf("data store unavailable: %v", err)
 	}
-	return &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds}
+	s := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds}
+	endsItsBackgroundWork(t, s)
+	return s
 }
 
 // What is queued must be exactly what gets signed. Storing the payload rather

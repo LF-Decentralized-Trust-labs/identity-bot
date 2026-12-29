@@ -627,17 +627,28 @@ func withController(r *http.Request, g ControllerGrant) *http.Request {
 // These servers are never started, so nothing else would: work still writing
 // into the data directory when the test ends is what made removing that
 // directory fail at random.
+//
+// Then it closes the server's databases, in that order, since the work writes
+// to them: the store s has now, the one it has when the test ends, where the
+// test gave it another, and its activity log. Closing one twice does no harm,
+// so a test may close any of them sooner.
 func endsItsBackgroundWork(t coretypes.TB, s *CoreServer) {
 	t.Helper()
 	serversOfTests.add(t, s)
+	has := s.DataStore
 	t.Cleanup(func() {
 		if !s.endBackground(backgroundStopWait) {
 			t.Error("background work was still running when the test ended")
 		}
 		// Left open, the store stays in this process's memory, and its
 		// deleted files on the disk, until the last test has ended.
-		if s.DataStore != nil {
-			s.DataStore.Close()
+		for _, ds := range []store.Store{has, s.DataStore} {
+			if ds != nil {
+				ds.Close()
+			}
+		}
+		if s.ActivityLog != nil {
+			s.ActivityLog.Close()
 		}
 	})
 }

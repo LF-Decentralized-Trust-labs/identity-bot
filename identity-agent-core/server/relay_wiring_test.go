@@ -109,12 +109,14 @@ func relayWorld(t *testing.T, mode relayproto.Mode) (*CoreServer, *relaytest.Rel
 	return s, rl, rec, cancel
 }
 
+// testDataStore is a store over dir, closed when the test ends.
 func testDataStore(t *testing.T, dir string) store.Store {
 	t.Helper()
 	ds, err := store.NewSQLiteStore(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { ds.Close() })
 	return ds
 }
 

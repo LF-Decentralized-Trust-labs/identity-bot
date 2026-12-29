@@ -593,7 +593,7 @@ func TestAStartSettlesTheRecordsOfCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Stop()
+	defer stopsForReal(s)
 	said, acdc := aCredentialBy(t, "Epairwise", "waits")
 	for _, run := range [][]any{
 		{`INSERT INTO contacts (aid, relationship_aid, key_scheme) VALUES ('Econtact', 'Epairwise', 1)`},

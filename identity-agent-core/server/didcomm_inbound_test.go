@@ -240,5 +240,7 @@ func serverWithIdentity(t *testing.T, aid string) *CoreServer {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds}
+	s := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds}
+	endsItsBackgroundWork(t, s)
+	return s
 }

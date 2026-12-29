@@ -149,6 +149,7 @@ func TestTheDerivationSurvivesARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { ds.Close() })
 	s := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds}
 	_, committedNext := foundLikePairingDoes(t, s, 42)
 
@@ -156,6 +157,7 @@ func TestTheDerivationSurvivesARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { reopened.Close() })
 	restarted := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: reopened}
 
 	keys, err := restarted.ownRotationKeys()
@@ -184,6 +186,7 @@ func TestSavingTheIdentityUpdatesItRatherThanAddingAnother(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { ds.Close() })
 
 	for i, key := range []string{"DFIRST", "DSECOND", "DTHIRD"} {
 		if err := store.RecordAFixtureIdentity(ds, store.IdentityState{

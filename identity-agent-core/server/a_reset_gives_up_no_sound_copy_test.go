@@ -483,7 +483,7 @@ func TestAPutBackIsSeenBeforeAnythingReadIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(s.Stop)
+	t.Cleanup(func() { stopsForReal(s) })
 	if s.RecoveryService != nil {
 		t.Fatal("the recoveries were read already, so this proves nothing")
 	}

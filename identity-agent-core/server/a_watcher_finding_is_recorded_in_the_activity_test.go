@@ -74,7 +74,7 @@ func TestTheWatcherServiceMadeByNewRecordsItsFindings(t *testing.T) {
 	if err != nil {
 		t.Skipf("server unavailable: %v", err)
 	}
-	defer s.Stop()
+	defer stopsForReal(s)
 	if s.ActivityLog == nil {
 		t.Fatal("New() made no Activity log")
 	}

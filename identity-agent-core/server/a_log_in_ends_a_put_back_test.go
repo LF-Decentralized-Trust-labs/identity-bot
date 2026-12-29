@@ -47,7 +47,7 @@ func (r *anImportedRecovery) startsLoggedOut(t *testing.T, dir, next string) *Co
 	if err := stopped.lock.sess.Lock(); err != nil {
 		t.Fatal(err)
 	}
-	stopped.Stop()
+	stopsForReal(stopped)
 	s := r.startedOn(t, dir)
 	if s.lock.sess.State() != lockgate.StateLocked || !s.aPutBackIsUnfinished() {
 		t.Fatal("the device did not start logged out with a put-back left, so this proves nothing")

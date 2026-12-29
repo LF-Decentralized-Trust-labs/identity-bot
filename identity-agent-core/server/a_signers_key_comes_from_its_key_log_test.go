@@ -50,6 +50,7 @@ func anAgentServingIntroductions(t *testing.T) (*CoreServer, *httptest.Server) {
 		t.Fatal(err)
 	}
 	s := &CoreServer{DataStore: ds}
+	endsItsBackgroundWork(t, s)
 	r := chi.NewRouter()
 	r.Get("/public/oobi/{aid}", s.handleOobiServe)
 	srv := httptest.NewServer(r)

@@ -43,6 +43,7 @@ func witnessedIdentityAs(t *testing.T, n int, change func([]byte) []byte) receip
 		t.Fatal(err)
 	}
 	w := receiptWorld{s: &CoreServer{DataStore: ds, localOwnerSecret: testOwnerSecret, DataDir: t.TempDir()}}
+	endsItsBackgroundWork(t, w.s)
 	for i := 0; i < n; i++ {
 		pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 		w.keys = append(w.keys, priv)

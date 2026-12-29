@@ -402,7 +402,7 @@ func TestAStartGoesLiveWithARestoreStoppedAsItFinished(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer s.Stop()
+		defer stopsForReal(s)
 		if err := s.DataStore.RefuseRestoreStillPuttingBack(id, codeOwnerDidNotSign); err != nil {
 			t.Fatal(err)
 		}

@@ -70,7 +70,7 @@ func TestCommitAsABuildBeforeTheSeedRuleDid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Stop()
+	defer stopsForReal(s)
 	code, out := call(t, s, s.handleCommitEvent, "/api/events/commit",
 		map[string]any{"raw_b64": event.RawB64, "sigs": event.Sigs})
 	if code != http.StatusCreated && code != http.StatusOK {

@@ -283,12 +283,10 @@ func aFreshCoreOfKind(t *testing.T, kind devicekind.Kind) *CoreServer {
 	if err != nil {
 		t.Skipf("a core could not be started: %v", err)
 	}
-	t.Cleanup(s.Stop)
-	// A core made by New and never started is not waited for by Stop: its
-	// background work, a restore's included, is ended and waited for here,
+	// Its background work, a restore's included, is ended and waited for
 	// before its directory is removed. A test that holds a restore part-way
 	// on purpose leaves work that never ends, so this waits without failing.
-	t.Cleanup(func() { s.endBackground(backgroundStopWait) })
+	t.Cleanup(func() { stopsForReal(s) })
 	return s
 }
 

@@ -97,7 +97,7 @@ func TestAServerOverAnUnreadableFileWithNoSecretsStillStarts(t *testing.T) {
 			if err != nil {
 				t.Fatalf("the server refused to start over %s, which holds no secret: %v", file, err)
 			}
-			defer s.Stop()
+			defer stopsForReal(s)
 			if s.assetHandler != nil || s.assetStoreErr == nil {
 				t.Fatalf("an asset handler was made over an unreadable %s", file)
 			}

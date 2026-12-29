@@ -15,5 +15,7 @@ func witnessWithStore(t *testing.T) *CoreServer {
 	if err != nil {
 		t.Skipf("data store unavailable: %v", err)
 	}
-	return &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds}
+	s := &CoreServer{localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds}
+	endsItsBackgroundWork(t, s)
+	return s
 }

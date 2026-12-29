@@ -105,6 +105,7 @@ func (c *twoCores) openRequester(t *testing.T) *CoreServer {
 		t.Fatal(err)
 	}
 	r.logForTest(t, c.dir)
+	endsItsBackgroundWork(t, r)
 	r.vaultForTest(c.dir)
 	r.router = r.buildRouter()
 	r.fetchSignedEvent = func(aid string, sn int) []heldEvent {
