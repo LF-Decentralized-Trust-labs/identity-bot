@@ -25,10 +25,13 @@
 package agentmessage
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"strings"
 	"time"
 
@@ -628,6 +631,10 @@ type Record struct {
 	// Notice, on an entry of kind KindNotice, is what the Identity Agent told a
 	// person, by code (ADR-083).
 	Notice *Notice `json:"notice,omitempty"`
+	// StandingOrder names the approved order, on the two entries the Identity
+	// Agent writes itself in a conversation it opens under one: the ask that
+	// opens it and its close (ADR-096).
+	StandingOrder *StandingOrder `json:"standing_order,omitempty"`
 
 	// What the Identity Agent vouches for.
 	GrantSAID      string     `json:"grant_said,omitempty"`
@@ -652,6 +659,9 @@ type PeerProof = agentpeer.Signed
 // are the sender's, and that they were its keys at the time, is for whoever
 // holds its key log.
 func (r Record) CheckPeerProof(sender *didcomm.DID, self string) error {
+	if r.StandingOrder != nil {
+		return errStandingOrderElsewhere
+	}
 	if r.PeerProof == nil {
 		return errors.New("the record carries no proof from another Identity Agent")
 	}
@@ -675,9 +685,13 @@ func (r Record) CheckPeerProof(sender *didcomm.DID, self string) error {
 // CheckSenderProof verifies the sender's own signature on a record, and that
 // it agrees with what the record says. A record from an AI agent another
 // Identity Agent holds cannot be checked without that Identity Agent's keys, so
-// here it fails closed: use CheckPeerProof.
+// here it fails closed: use CheckPeerProof. A record that names a standing
+// order is checked against the Identity Agent it is from, so it fails closed
+// here too: use CheckStandingOrder.
 func (r Record) CheckSenderProof() error {
 	switch {
+	case r.StandingOrder != nil:
+		return errStandingOrderElsewhere
 	case r.Outcome != nil && r.Notice != nil:
 		return errors.New("an entry is an outcome or a notice, not both")
 	case r.PeerProof != nil && r.Outcome == nil:
@@ -858,19 +872,61 @@ func Read(env *didcomm.Envelope) (Record, error) {
 // read exactly as its contract writes it (ADR-083): internal/strictjson
 // refuses an unknown key, a key spelt in another case and a key twice, so a
 // notice carries its code and nothing a reader would skip, and a checker
-// that reads the schema strictly agrees with this one on what it carries.
+// that reads the schema strictly agrees with this one on what it carries. An
+// entry that names a standing order is read the same way (ADR-096). Neither
+// holds a null, and an entry under a standing order holds exactly the keys its
+// form is written with, so that a null or an empty field one reader skips and
+// another refuses is refused by all.
 func decodeRecord(body []byte) (Record, error) {
 	var r Record
 	if err := json.Unmarshal(body, &r); err != nil {
 		return Record{}, errors.New("the entry is unreadable")
 	}
-	if r.Kind == KindNotice || r.Notice != nil {
+	if r.Kind == KindNotice || r.Notice != nil || r.StandingOrder != nil {
 		var exact Record
 		if err := strictjson.Decode(body, &exact); err != nil {
-			return Record{}, fmt.Errorf("a notice is read exactly as its contract writes it: %v", err)
+			return Record{}, fmt.Errorf("a notice or an entry under a standing order is read exactly as its contract writes it: %v", err)
+		}
+		if err := writtenAsItsForm(body, r); err != nil {
+			return Record{}, fmt.Errorf("a notice or an entry under a standing order is read exactly as its contract writes it: %w", err)
 		}
 	}
 	return r, nil
+}
+
+// writtenAsItsForm refuses a null anywhere in body, and, for an entry under a
+// standing order, a set of keys other than the one r is written with.
+func writtenAsItsForm(body []byte, r Record) error {
+	for dec := json.NewDecoder(bytes.NewReader(body)); ; {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if tok == nil {
+			return errors.New("a key has the value null")
+		}
+	}
+	if r.StandingOrder == nil {
+		return nil
+	}
+	written, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	var has, form map[string]json.RawMessage
+	if err := json.Unmarshal(body, &has); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(written, &form); err != nil {
+		return err
+	}
+	if !maps.EqualFunc(has, form, func(json.RawMessage, json.RawMessage) bool { return true }) {
+		return errors.New("its keys are not the ones its form is written with")
+	}
+	return nil
 }
 
 // Hash is an entry's hash in its conversation's chain: over everything the

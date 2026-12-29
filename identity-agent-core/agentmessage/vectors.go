@@ -119,6 +119,40 @@ type MessageVectorSet struct {
 		RecordTo string            `json:"record_to"`
 		Envelope *didcomm.Envelope `json:"envelope"`
 	} `json:"countersigned_to"`
+
+	// StandingOrder is the first entry of a run the Identity Agent opened
+	// under a standing order (ADR-096), and the Identity Agent's close of it,
+	// each countersigned with the Identity Agent's messaging keys from these
+	// seeds, with records that each differ from it in one thing and must be
+	// refused. BodyLost is the Identity Agent's note, following that first
+	// entry, that the computer holding the run's ask was lost: it goes to the
+	// Identity Agent. Unreadable are entries under the order that its keys
+	// countersigned and that carry what this form does not have: opening one is
+	// refused.
+	StandingOrder struct {
+		CountersignerSeeds vectorseeds.Seeds `json:"countersigner_seeds"`
+		Countersigner      didcomm.DID       `json:"countersigner"`
+		Body               string            `json:"body"`
+		Record             Record            `json:"record"`
+		Envelope           *didcomm.Envelope `json:"envelope"`
+		Hash               string            `json:"hash"`
+		Refused            []RefusedRecord   `json:"refused"`
+		Close              struct {
+			Record   Record            `json:"record"`
+			Envelope *didcomm.Envelope `json:"envelope"`
+			Hash     string            `json:"hash"`
+			Refused  []RefusedRecord   `json:"refused"`
+		} `json:"close"`
+		BodyLost struct {
+			Record   Record            `json:"record"`
+			Envelope *didcomm.Envelope `json:"envelope"`
+			Hash     string            `json:"hash"`
+		} `json:"body_lost"`
+		Unreadable []struct {
+			Name     string            `json:"name"`
+			Envelope *didcomm.Envelope `json:"envelope"`
+		} `json:"unreadable"`
+	} `json:"standing_order"`
 }
 
 // MessageVectors returns the published message vectors.
@@ -126,4 +160,10 @@ func MessageVectors() (MessageVectorSet, error) {
 	var v MessageVectorSet
 	err := json.Unmarshal(messageVectors, &v)
 	return v, err
+}
+
+// RefusedRecord is a record that must be refused, and what is wrong with it.
+type RefusedRecord struct {
+	Name   string `json:"name"`
+	Record Record `json:"record"`
 }

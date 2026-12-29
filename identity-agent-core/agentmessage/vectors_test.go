@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -31,6 +33,47 @@ func TestThePublishedMessageVectorsHold(t *testing.T) {
 	set, err := MessageVectors()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(set.StandingOrder.Refused) == 0 {
+		t.Fatal("the vector file has no standing order")
+	}
+	o := set.StandingOrder
+	if rec, err := Open(&o.Countersigner, o.Envelope); err != nil || !reflect.DeepEqual(rec, o.Record) {
+		t.Fatalf("the entry under a standing order does not open to its record: %v", err)
+	}
+	if err := o.Record.CheckStandingOrder(o.Countersigner.AID); err != nil {
+		t.Fatalf("the entry under a standing order: %v", err)
+	}
+	if o.Record.CheckSenderProof() == nil {
+		t.Fatal("the entry under a standing order passed as a message with a sender's proof")
+	}
+	if rec, err := Open(&o.Countersigner, o.Close.Envelope); err != nil || !reflect.DeepEqual(rec, o.Close.Record) {
+		t.Fatalf("the close of the run does not open to its record: %v", err)
+	}
+	if err := o.Close.Record.CheckStandingOrder(o.Countersigner.AID); err != nil || o.Close.Record.PrevHash != o.Hash {
+		t.Fatalf("the close of the run: %v", err)
+	}
+	if rec, err := Open(&o.Countersigner, o.BodyLost.Envelope); err != nil || !reflect.DeepEqual(rec, o.BodyLost.Record) {
+		t.Fatalf("the note of a lost computer does not open to its record: %v", err)
+	}
+	if err := o.BodyLost.Record.CheckSenderProof(); err != nil || o.BodyLost.Record.To != o.Countersigner.AID || o.BodyLost.Record.PrevHash != o.Hash {
+		t.Fatalf("the note of a lost computer: %v", err)
+	}
+	if len(o.Unreadable) == 0 {
+		t.Fatal("the vector file has no unreadable entry")
+	}
+	for _, e := range o.Unreadable {
+		if _, err := Open(&o.Countersigner, e.Envelope); err == nil {
+			t.Fatalf("an entry %s was read", e.Name)
+		}
+	}
+	if len(o.Close.Refused) == 0 {
+		t.Fatal("the vector file has no refused close")
+	}
+	for _, r := range slices.Concat(o.Refused, o.Close.Refused) {
+		if r.Record.CheckStandingOrder(o.Countersigner.AID) == nil {
+			t.Fatalf("%s was accepted; it must be refused", r.Name)
+		}
 	}
 	if len(set.Statements) == 0 || len(set.RefusedStatements) == 0 || len(set.TierStripped) == 0 || len(set.Conversation) < 2 || len(set.RefusedEntries) == 0 {
 		t.Fatal("the vector file is missing a section")
@@ -153,6 +196,7 @@ func TestTheMessageSchemaDescribesTheseTypes(t *testing.T) {
 		"peer_proof":       PeerProof{},
 		"outcome":          Outcome{},
 		"notice":           Notice{},
+		"standing_order":   StandingOrder{},
 		"person_message":   PersonMessage{},
 		"envelope":         didcomm.Envelope{},
 		"jwm":              didcomm.JWM{},
@@ -238,6 +282,9 @@ func fillMessageVectors(set *MessageVectorSet) error {
 	}
 
 	if err := fillPersonVector(set); err != nil {
+		return err
+	}
+	if err := fillStandingOrderVector(set); err != nil {
 		return err
 	}
 
@@ -332,6 +379,74 @@ func fillPersonVector(set *MessageVectorSet) error {
 	old.ControllerProof = &nested
 	p.NestedEnvelope, err = Countersign(ks, old)
 	return err
+}
+
+// fillStandingOrderVector computes the countersigned entry of the standing
+// order, with the Identity Agent's keys.
+func fillStandingOrderVector(set *MessageVectorSet) error {
+	o := &set.StandingOrder
+	ks, err := fixedkeys.KeySet(o.Record.From, o.CountersignerSeeds)
+	if err != nil {
+		return err
+	}
+	did, err := ks.DID()
+	if err != nil {
+		return err
+	}
+	o.Countersigner = *did
+	o.Record.BodyHash = HashBody([]byte(o.Body))
+	if o.Envelope, err = Countersign(ks, o.Record); err != nil {
+		return err
+	}
+	o.Hash = Hash(o.Envelope)
+	o.Close.Record.PrevHash = o.Hash
+	if o.Close.Envelope, err = Countersign(ks, o.Close.Record); err != nil {
+		return err
+	}
+	o.Close.Hash = Hash(o.Close.Envelope)
+	o.BodyLost.Record.PrevHash = o.Hash
+	if o.BodyLost.Envelope, err = Countersign(ks, o.BodyLost.Record); err != nil {
+		return err
+	}
+	o.BodyLost.Hash = Hash(o.BodyLost.Envelope)
+	// Each entry otherwise as written, with one key its form does not have, or
+	// one value of a type or size the form does not take.
+	o.Unreadable = o.Unreadable[:0]
+	before := func(at, key string) [2]string { return [2]string{at, key + at} }
+	for _, u := range []struct {
+		name string
+		edit [2]string
+	}{
+		{"with the reserved owner_proof", before(`"order_id":`, `"owner_proof":"a signature of the owner's",`)},
+		{"with a statement that is null", before(`"standing_order":`, `"statement":null,`)},
+		{"with an earlier message that is null", before(`"standing_order":`, `"in_reply_to":null,`)},
+		{"with an earlier message that is empty", before(`"standing_order":`, `"in_reply_to":"",`)},
+		{"with an order version that is true", [2]string{`"order_version":1`, `"order_version":true`}},
+		{"with an order version too large", [2]string{`"order_version":1`, `"order_version":9007199254740992`}},
+	} {
+		env, err := CountersignWith(ks.AID, func(m *didcomm.JWM) (*didcomm.Envelope, error) {
+			m.Body = bytes.Replace(m.Body, []byte(u.edit[0]), []byte(u.edit[1]), 1)
+			return didcomm.PackSigned(ks, m)
+		}, o.Record)
+		if err != nil {
+			return err
+		}
+		o.Unreadable = append(o.Unreadable, struct {
+			Name     string            `json:"name"`
+			Envelope *didcomm.Envelope `json:"envelope"`
+		}{u.name, env})
+	}
+	return nil
+}
+
+// refusedRecords is good changed by each of changes, in the order of their names.
+func refusedRecords(good func() Record, changes map[string]func(*Record)) (out []RefusedRecord) {
+	for _, name := range slices.Sorted(maps.Keys(changes)) {
+		r := good()
+		changes[name](&r)
+		out = append(out, RefusedRecord{name, r})
+	}
+	return out
 }
 
 // writeMessageVectors writes message-vectors.json from the inputs below. Run
@@ -501,6 +616,18 @@ func writeMessageVectors(t *testing.T) {
 		X25519:   run(0x62, 32),
 		MLKEM768: run(0x63, 64),
 	}
+	set.StandingOrder.CountersignerSeeds = vectorseeds.Seeds{
+		Ed25519:  run(0x70, 32),
+		MLDSA65:  run(0x71, 32),
+		X25519:   run(0x72, 32),
+		MLKEM768: run(0x73, 64),
+	}
+	set.StandingOrder.Body = "Write the daily summary."
+	set.StandingOrder.Record = orderedRecord()
+	set.StandingOrder.Refused = refusedRecords(orderedRecord, standingOrderRefusals())
+	set.StandingOrder.BodyLost.Record = lostRecord()
+	set.StandingOrder.Close.Record = closedRecord()
+	set.StandingOrder.Close.Refused = refusedRecords(closedRecord, standingOrderCloseRefusals())
 	set.Person.Record = Record{MessageID: "m_person", Conversation: "c_vector", Seq: 1, IATime: "2026-10-20T11:59:01Z",
 		Kind: KindAsk, From: Person("EPERSON"), To: "EAGENT_A",
 		Person: &PersonRef{AID: "EPERSON", Standing: "signer"}, OpenedBy: Person("EPERSON")}

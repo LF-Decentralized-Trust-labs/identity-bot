@@ -4,6 +4,7 @@
 **Date:** 2026-11-18
 **Deciders:** Rob Andersen
 **Amends:** ADR-047 (AI agents talk through the Identity Agent that holds them): its limit of 40 entries per conversation, raisable to 400; ADR-077 (a conversation closes by a signed entry): who may write each entry, and what a close says
+**Amended by:** ADR-096 (the Identity Agent opens a conversation for each run of a standing order)
 **Builds on:** ADR-045 (every asset gets an identity and a grant from one schema template), ADR-047, ADR-057 (the Identity Agent makes each model call), ADR-068 (a conversation's trail keeps who said what, never the words), ADR-077, ADR-085 (an AI agent messages an AI agent of another Identity Agent)
 
 ---
@@ -22,20 +23,20 @@ Task protocols for AI agents, such as the Agent2Agent protocol's task lifecycle,
 
 ## Decision
 
-1. **A conversation is opened for one objective.** The opening entry's words are the objective: the person's first message, or the opening ask of an AI agent (ADR-047 Amendment 3). They must not be empty and never change. Like any message's words, they are kept where the Identity Agent keeps words (ADR-047), and the trail holds only their fingerprint (ADR-068). New work is a new conversation, not another turn in an old one.
+1. **A conversation is opened for one objective.** The opening entry's words are the objective: the person's first message, the opening ask of an AI agent (ADR-047 Amendment 3), or the task of a standing order, which the Identity Agent asks (ADR-096). They must not be empty and never change. Like any message's words, they are kept where the Identity Agent keeps words (ADR-047), and the trail holds only their fingerprint (ADR-068). New work is a new conversation, not another turn in an old one.
 
-2. **One table says who may write what, and when.** The **owner** is the owner of this Identity Agent as ADR-047 and ADR-077 define it, including the holder of a self-owned Identity Agent. The **opener** is the person or AI agent that opened the conversation. A person's entry is their own signed statement from their own front end (ADR-077); a statement from a body, or a request that the Identity Agent sign as the owner, is never a person's entry. No one else writes any entry, and no other rule in this ADR or in ADR-077 grants authority.
+2. **One table says who may write what, and when.** The **owner** is the owner of this Identity Agent as ADR-047 and ADR-077 define it, including the holder of a self-owned Identity Agent. The **opener** is the person, AI agent or, under a standing order (ADR-096), Identity Agent that opened the conversation. A person's entry is their own signed statement from their own front end (ADR-077); a statement from a body, or a request that the Identity Agent sign as the owner, is never a person's entry. No one else writes any entry, and no other rule in this ADR or in ADR-077 grants authority.
 
    | Entry | Written by | Admitted while | Moves to |
    |---|---|---|---|
-   | opening | a person (first message) or an AI agent (opening ask, ADR-047 Amendment 3) | none: it starts the chain | `working` if it is an ask to an AI agent, else `waiting` |
+   | opening | a person (first message), an AI agent (opening ask, ADR-047 Amendment 3) or the Identity Agent (the task of a standing order, ADR-096) | none: it starts the chain | `working` if it is an ask to an AI agent, else `waiting` |
    | ask | as ADR-047 allows; from `working`, only an AI agent that owes an answer, within ADR-047's depth | `waiting`, `working` | `working` |
    | answer, failure notice | the party asked, or the Identity Agent for a call it could not price (decision 3), naming an ask of this conversation; at most one per ask | any state | `waiting` if it was the last outstanding ask of an open, unpaused conversation; otherwise no change |
    | progress note | the party asked | `working` | no change |
    | pause | the Identity Agent, under the pause rule below; the owner or a person opener (reason `manual`) | `waiting`, `working`, `paused` | `paused` |
    | resume | the owner; a person opener | `paused`, when every budget has room (decision 3) | `working` if an ask is outstanding, and the Identity Agent then makes that ask's call; else `waiting` |
    | limit | the owner, by a person's entry | any state | no change |
-   | close `completed`, `failed` or `cancelled` | the opener; the owner | `waiting`, `working`, `paused` | that word |
+   | close `completed`, `failed` or `cancelled` | the opener; the owner | `waiting`, `working`, `paused` | that word; none where the Identity Agent closes the run of a standing order (ADR-096) |
    | adopted | the Identity Agent | any state | no change |
 
    - An ask refused while paused or closed is not written to the chain. The refusal goes to the governance record (ADR-047), and the asker is told at once, by the Identity Agent, with no model call.
@@ -45,7 +46,7 @@ Task protocols for AI agents, such as the Agent2Agent protocol's task lifecycle,
    - Only a close ends a conversation, and it ends every outstanding ask. An answer or failure notice that arrives after it is recorded, names its ask, changes nothing, and never starts a call. There is no reopen: new work is a new conversation. An AI agent that opened a conversation may close it, but never resume or raise it.
    - A conversation whose objective is met but which nobody closes stays bounded by its hours deadline, which pauses it and tells people. The opener is expected to close it, and the supervisor's stall notice covers an opener that does not.
 
-3. **Each conversation gets one set of budgets, fixed when it opens.** Budgets are stated under `agent.message.open` in the grants of the AI agents this Identity Agent holds that take part: the opener and the one asked. A conversation a person opens takes the budgets of the AI agent it is opened to. For each budget the tighter of the ceilings the grants set holds. `limit` raises the conversation's ceilings, within the maxima below.
+3. **Each conversation gets one set of budgets, fixed when it opens.** Budgets are stated under `agent.message.open` in the grants of the AI agents this Identity Agent holds that take part: the opener and the one asked. A conversation a person opens, or the Identity Agent under a standing order, takes the budgets of the AI agent it is opened to. For each budget the tighter of the ceilings the grants set holds. `limit` raises the conversation's ceilings, within the maxima below.
    - **Time:** `hours`, from the opening entry by the Identity Agent's own clock. The deadline is the opening entry plus the ceiling, so a `limit` that raises `hours` moves the deadline and gives a time pause room to resume. A clock moved backwards does not move it later. Default 24, at most 720.
    - **Entries:** `entries`. It counts asks, answers, failure notices and progress notes; no other entry counts. An ask that would pass the ceiling is not written; any entry that reaches it pauses the conversation under the pause rule. Default 400, at most 4000.
    - **Spend:** every grant issued after adoption states `spend`, as an amount in one named currency or as `"unbounded"`; a grant that states neither is refused at issue. There is no default and no protocol maximum. The owner may raise a ceiling to any amount, or to `"unbounded"`. If two grants set amounts in different currencies, the conversation is refused at opening. Spend counts every model call this Identity Agent makes for a turn in this conversation (ADR-057), at the provider's charge in its reply. Calls for one conversation run one at a time. Under a set ceiling, the Identity Agent prices each call at the most it can cost before starting it. A call that does not fit what remains is not started and its ask stays outstanding. A call that cannot be priced in the ceiling's currency is not started either: the Identity Agent ends its ask at once with a failure notice saying so, and the conversation pauses under the pause rule (d). Under the pause rule a charge that reaches the ceiling pauses at once, so one call can overrun by its own excess and no more. Under `"unbounded"` no call is priced, refused or paused for.

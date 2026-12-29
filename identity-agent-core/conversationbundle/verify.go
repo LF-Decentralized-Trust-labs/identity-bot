@@ -220,6 +220,12 @@ type verifier struct {
 	// opener is the first entry when an AI agent opened the conversation; the
 	// zero Record when a person did.
 	opener agentmessage.Record
+	// orderFor is the AI agent a standing order's task was given to, when the
+	// Identity Agent opened the conversation under one; empty otherwise. It
+	// stands in the opener's place for how far asks reach (ADR-096).
+	orderFor string
+	// order is what that opening named; a close under it names the same.
+	order agentmessage.StandingOrder
 	// people is what is known, entry by entry, of the entries a person signed
 	// as a statement over a fingerprint (ADR-068): where each stands, what the
 	// chain has used up, and the versions of a person's words so far.
@@ -766,7 +772,8 @@ func (v *verifier) checkEntries() {
 }
 
 // checkOpening checks the first entry: a conversation is opened by a person's
-// ask, or by an AI agent's ask toward another AI agent (ADR-047, Amendment 3).
+// ask, by an AI agent's ask toward another AI agent (ADR-047, Amendment 3), or
+// by the Identity Agent's ask under a standing order (ADR-096).
 // The person's is checked as it always was. The AI agent's must be its own, name
 // no earlier message, be addressed to an AI agent and not a person, and sit at
 // depth 1 where a person's message sits at 0. That the grant names whom it may
@@ -776,6 +783,14 @@ func (v *verifier) checkEntries() {
 // opened in an hour, and that depth beyond the opening stays within three.
 // Those are the Identity Agent's to enforce (ADR-047, Amendment 3).
 func (v *verifier) checkOpening(where string, rec agentmessage.Record) {
+	if rec.StandingOrder != nil {
+		// checkSender has said why one does not hold.
+		if rec.Kind == agentmessage.KindAsk && rec.CheckStandingOrder(v.b.Root) == nil {
+			v.orderFor, v.order = rec.To, *rec.StandingOrder
+			v.cannotRuleOut("That the owner approved the standing order this conversation was opened under is the Identity Agent's word: the entry names the approval, which the bundle does not carry, and holds no signature of the owner's.")
+		}
+		return
+	}
 	if rec.PersonProof != nil {
 		// A person's statement opens a conversation of their own, whatever it
 		// says: a refusal may be the first thing recorded.
@@ -861,7 +876,7 @@ func (v *verifier) checkEntry(where string, seq int, prev string, e Entry, m *Me
 		return rec, true
 	}
 	once := []string{}
-	if rec.Outcome != nil || rec.Notice != nil {
+	if rec.Outcome != nil || rec.Notice != nil || rec.StandingOrder != nil {
 		// Nothing a sender signed: the countersignature is the whole proof.
 	} else if rec.PersonProof != nil {
 		once = append(once, "signature "+rec.PersonProof.Signature)
@@ -895,6 +910,8 @@ func (v *verifier) checkEntry(where string, seq int, prev string, e Entry, m *Me
 		v.checkOutcome(where, rec, m)
 	case rec.PersonProof != nil:
 		v.checkPersonStatement(where, rec, at, m)
+	case rec.StandingOrder != nil:
+		m.Sender = "identity agent"
 	case rec.PeerProof != nil:
 		m.Sender = "peer"
 	case rec.Statement != nil:
@@ -903,9 +920,15 @@ func (v *verifier) checkEntry(where string, seq int, prev string, e Entry, m *Me
 		v.checkPersonSpoke(where, rec, at, m)
 	}
 	v.checkControl(where, rec, body)
-	if t := rec.To; t != "" && rec.PersonProof == nil && !(rec.Kind == agentmessage.KindReceipt && t == v.b.Root) {
+	if rec.From == v.orderFor && v.opener.MessageID == "" && rec.Statement != nil {
+		// The grant the AI agent the order is for first spoke under holds what
+		// is asked in the chain, as an opener's does.
+		v.opener = rec
+	}
+	if t := rec.To; t != "" && rec.PersonProof == nil && !(t == v.b.Root && (rec.Kind == agentmessage.KindReceipt || v.answersTheIdentityAgent(rec))) {
 		// A receipt for one of the Identity Agent's own entries (an outcome) is
-		// addressed to the Identity Agent, which is the root and no delegate of it.
+		// addressed to the Identity Agent, which is the root and no delegate of
+		// it; so is what answers the task of a standing order.
 		_, _, peer := agentmessage.IsPeer(t)
 		if _, person := agentmessage.IsPerson(t); !person && !peer {
 			if why := v.delegatedFromRoot(t); why != "" {
@@ -922,6 +945,9 @@ func (v *verifier) checkEntry(where string, seq int, prev string, e Entry, m *Me
 // bundle can show that Identity Agent's keys, never that the AI agent it holds
 // sent the words (the Identity Agent answers for them, ADR-085).
 func (v *verifier) checkSender(rec agentmessage.Record) error {
+	if rec.StandingOrder != nil {
+		return rec.CheckStandingOrder(v.b.Root)
+	}
 	if rec.PeerProof == nil || rec.Outcome != nil {
 		return rec.CheckSenderProof()
 	}
@@ -935,6 +961,21 @@ func (v *verifier) checkSender(rec agentmessage.Record) error {
 	}
 	v.cannotRuleOut("An entry from an AI agent another Identity Agent holds is signed by that Identity Agent, not by the AI agent: it proves the Identity Agent says the AI agent sent these words, and nothing about which machine or brain produced them (ADR-085).")
 	return rec.CheckPeerProof(did, v.b.Root)
+}
+
+// answersTheIdentityAgent says whether rec may be addressed to the Identity
+// Agent: in a conversation it opened under a standing order, the answer, the
+// failure notice and the progress notes go to it, and so does its own note that
+// the computer that held the run's ask was lost, which checkAskEnded holds to
+// what it holds any such note to (ADR-096).
+func (v *verifier) answersTheIdentityAgent(rec agentmessage.Record) bool {
+	switch rec.Kind {
+	case agentmessage.KindReply, agentmessage.KindFailure, agentmessage.KindProgress:
+		return v.orderFor != ""
+	case agentmessage.KindOutcome:
+		return v.orderFor != "" && rec.Outcome != nil && rec.Outcome.State == agentmessage.OutcomeBodyLost
+	}
+	return false
 }
 
 // checkBodySpoke checks an entry an AI agent's body sent: its machine key is
@@ -1541,7 +1582,9 @@ func joinInts(ns []int) string {
 // than the one who started it, as for a person (ADR-047). The opening ask itself
 // is checked against the same grant by checkAskAllowed.
 func (v *verifier) checkOpenerReach(where string, rec agentmessage.Record, allows func(limits map[string]interface{}) error) {
-	if v.opener.MessageID == "" || rec.GrantSAID == v.opener.GrantSAID {
+	// Under a standing order the AI agent it is for asks under its own grant,
+	// which checkAskAllowed holds it to.
+	if v.opener.MessageID == "" || rec.GrantSAID == v.opener.GrantSAID || v.orderFor != "" && rec.From == v.orderFor {
 		return
 	}
 	grant, ok := v.creds[v.opener.GrantSAID]
@@ -1588,7 +1631,14 @@ func (v *verifier) checkControl(where string, rec agentmessage.Record, body []by
 	case !agentmessage.IsControl(rec.Kind):
 		return
 	}
-	if rec.To != "" || rec.InReplyTo != "" {
+	switch {
+	case rec.StandingOrder != nil:
+		// The Identity Agent's close of a run names the order and the AI agent
+		// the conversation was opened with (ADR-096).
+		if v.orderFor == "" || *rec.StandingOrder != v.order || rec.To != v.orderFor {
+			v.fault(where, "a close under a standing order ends the conversation that order opened, naming the same order and the same AI agent, and this does not")
+		}
+	case rec.To != "" || rec.InReplyTo != "":
 		v.fault(where, "a %s addresses nobody and acts on no message", rec.Kind)
 	}
 	byOpener := rec.From == rec.OpenedBy

@@ -15,11 +15,13 @@ var ErrNoCapabilities = errors.New("capabilities is required (the capability cei
 var ErrGrantLapsed = errors.New("valid_until is in the past, so the grant would never be in force")
 
 // checkGrantAsked refuses a grant that should not be issued, for any kind of
-// delegated asset: one that gives no capability, one already past its end, one
-// whose limits the gateway would not enforce as written.
-func checkGrantAsked(noun string, capabilities []string, validUntil *time.Time, constraints map[string]interface{}) error {
+// delegated asset: one already past its end, one whose limits the gateway would
+// not enforce as written, and one that gives no capability, except to an asset
+// of a kind that may hold none. An AI agent may: it still answers whoever asks
+// it, and calls nothing, since every use of a capability needs it listed.
+func checkGrantAsked(noun, assetType string, capabilities []string, validUntil *time.Time, constraints map[string]interface{}) error {
 	caps := NormaliseCapabilities(capabilities)
-	if len(caps) == 0 {
+	if len(caps) == 0 && assetType != "ai_agent" {
 		return fmt.Errorf("%s: %w", noun, ErrNoCapabilities)
 	}
 	if validUntil != nil && !validUntil.After(time.Now()) {

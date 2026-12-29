@@ -400,7 +400,114 @@ def check_message(v):
         jwm = dict(jwm_of(r["envelope"]))
         if jwm["id"] == dict_deep(jwm["body"])["message_id"]:
             fail(r["name"] + " is not refused by the prose's rules")
-    return len(v["statements"]) + len(v.get("opening_grants", [])) + len(v.get("tier_stripped", [])) + len(v["conversation"]) + len(v["countersigned_to"]) + check_person(v["person"])
+    return len(v["statements"]) + len(v.get("opening_grants", [])) + len(v.get("tier_stripped", [])) + len(v["conversation"]) + len(v["countersigned_to"]) + check_person(v["person"]) + check_standing_order(v)
+
+
+def is_digest(s):
+    try:
+        qb64_raw("E", s, 32)
+    except ValueError:
+        return False
+    return True
+
+
+ORDER_ID = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+
+
+def order_accepted(rec, identity_agent):
+    """An entry under a standing order, read as $defs/standing_order says,
+    against the Identity Agent the reader trusts."""
+    o = rec.get("standing_order")
+    if not isinstance(o, dict) or set(o) != {"order_id", "order_version", "order_digest", "due", "approved_by"}:
+        return False
+    keys = {"message_id", "conversation", "seq", "prev_hash", "ia_time", "kind", "from", "to", "body_hash", "depth",
+            "opened_by", "standing_order"}
+    if set(rec) != keys or any(v is None for v in list(rec.values()) + list(o.values())):
+        return False
+    texts = [rec[k] for k in keys - {"seq", "depth", "standing_order"}] + [o[k] for k in set(o) - {"order_version"}]
+    if not all(isinstance(t, str) for t in texts):
+        return False
+    to = rec.get("to", "")
+    if rec.get("from") != identity_agent or rec.get("opened_by") != identity_agent:
+        return False
+    if not to or to == identity_agent or to.startswith(("person:", "peer:")):
+        return False
+    if type(rec.get("seq")) is not int or rec["seq"] > 9007199254740991 or type(rec.get("depth")) is not int:
+        return False
+    if rec.get("depth") != 0 or not rec.get("conversation"):
+        return False
+    if rec.get("kind") == "ask":
+        if rec.get("seq") != 1 or rec.get("prev_hash") or not is_digest(rec.get("body_hash")) or rec["body_hash"] == digest(b""):
+            return False
+    elif rec.get("kind") == "close":
+        if rec.get("seq", 0) < 2 or not rec.get("prev_hash") or rec.get("body_hash") != digest(b""):
+            return False
+    else:
+        return False
+    if not 1 <= len(o["order_id"]) <= 128 or any(c not in ORDER_ID for c in o["order_id"]):
+        return False
+    if type(o["order_version"]) is not int or not 1 <= o["order_version"] <= 9007199254740991:
+        return False
+    if not is_digest(o["order_digest"]) or not is_digest(o["approved_by"]):
+        return False
+    try:
+        due = datetime.datetime.strptime(o["due"], "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return False
+    return due.strftime("%Y-%m-%dT%H:%M:%SZ") == o["due"]
+
+
+def check_standing_order(v):
+    o = v["standing_order"]
+    rec, env, me = o["record"], o["envelope"], o["countersigner"]["aid"]
+    pairs = jwm_of(env)
+    same("order field order", [k for k, _ in pairs], ["id", "type", "from", "to", "created_time", "expires_time", "body"])
+    jwm = dict(pairs)
+    same("order from", jwm["from"], "did:keri:" + me)
+    same("order to", jwm["to"], ["did:keri:" + rec["to"]])
+    same("order body", json.loads(json.dumps(dict_deep(jwm["body"]))), rec)
+    same("order body_hash", digest(o["body"].encode()), rec["body_hash"])
+    same("order hash", digest(lines(env["plaintext"], env["ed_sig"], env["mldsa_sig"]).encode()), o["hash"])
+    if not order_accepted(rec, me):
+        fail("the entry under a standing order is refused by the prose's rules")
+    if not o["refused"]:
+        fail("there are no refused entries under a standing order")
+    for r in o["refused"]:
+        if order_accepted(r["record"], me):
+            fail("an entry under a standing order %s is not refused by the prose's rules" % r["name"])
+    close_ = o["close"]
+    last, env = close_["record"], close_["envelope"]
+    jwm = dict(jwm_of(env))
+    same("close body", json.loads(json.dumps(dict_deep(jwm["body"]))), last)
+    same("close to", jwm["to"], ["did:keri:" + last["to"]])
+    same("close hash", digest(lines(env["plaintext"], env["ed_sig"], env["mldsa_sig"]).encode()), close_["hash"])
+    same("close follows", last["prev_hash"], o["hash"])
+    same("close order", last["standing_order"], rec["standing_order"])
+    same("close recipient", last["to"], rec["to"])
+    if not order_accepted(last, me):
+        fail("the close under a standing order is refused by the prose's rules")
+    if not close_["refused"]:
+        fail("there are no refused closes under a standing order")
+    for r in close_["refused"]:
+        if order_accepted(r["record"], me):
+            fail("a close under a standing order %s is not refused by the prose's rules" % r["name"])
+    lost = o["body_lost"]
+    note, env = lost["record"], lost["envelope"]
+    jwm = dict(jwm_of(env))
+    same("lost body", json.loads(json.dumps(dict_deep(jwm["body"]))), note)
+    same("lost hash", digest(lines(env["plaintext"], env["ed_sig"], env["mldsa_sig"]).encode()), lost["hash"])
+    same("lost follows", note["prev_hash"], o["hash"])
+    same("lost from and to", (note["from"], note["to"]), (me, me))
+    same("lost ask", (note["kind"], note["in_reply_to"], note["outcome"]["entry"], note["outcome"]["state"]),
+         ("outcome", rec["message_id"], rec["message_id"], "body-lost"))
+    if not note["outcome"].get("reason"):
+        fail("a lost computer's note gives its reason")
+    if not o["unreadable"]:
+        fail("there are no unreadable entries under a standing order")
+    for u in o["unreadable"]:
+        if order_accepted(json.loads(json.dumps(dict_deep(dict(jwm_of(u["envelope"]))["body"]))), me):
+            fail("an entry %s is not refused by the prose's rules" % u["name"])
+    return 3 + len(o["refused"]) + len(close_["refused"]) + len(o["unreadable"])
 
 
 def check_controller_proof(where, proof, request, rec):
