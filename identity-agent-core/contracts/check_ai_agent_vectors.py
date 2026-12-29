@@ -424,6 +424,9 @@ def order_accepted(rec, identity_agent):
             "opened_by", "standing_order"}
     if set(rec) != keys or any(v is None for v in list(rec.values()) + list(o.values())):
         return False
+    texts = [rec[k] for k in keys - {"seq", "depth", "standing_order"}] + [o[k] for k in set(o) - {"order_version"}]
+    if not all(isinstance(t, str) for t in texts):
+        return False
     to = rec.get("to", "")
     if rec.get("from") != identity_agent or rec.get("opened_by") != identity_agent:
         return False

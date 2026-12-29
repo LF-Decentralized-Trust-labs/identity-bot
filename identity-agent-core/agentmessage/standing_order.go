@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 
 	"identity-agent-core/iacrypto"
@@ -77,17 +78,13 @@ func (r Record) CheckStandingOrder(identityAgent string) error {
 	if r.StandingOrder == nil {
 		return errors.New("the entry names no standing order")
 	}
-	_, person := IsPerson(identityAgent)
-	_, _, peer := IsPeer(identityAgent)
-	if identityAgent == "" || person || peer {
+	if identityAgent == "" || namesPersonOrPeer(identityAgent) {
 		return errors.New("a standing order is checked against an Identity Agent's identifier")
 	}
 	if r.From != identityAgent || r.OpenedBy != identityAgent {
 		return errors.New("an entry under a standing order is from the Identity Agent, which opened its conversation")
 	}
-	_, person = IsPerson(r.To)
-	_, _, peer = IsPeer(r.To)
-	if r.To == "" || r.To == identityAgent || person || peer {
+	if r.To == "" || r.To == identityAgent || namesPersonOrPeer(r.To) {
 		return errors.New("an entry under a standing order is to an AI agent the Identity Agent holds")
 	}
 	// Every field a record under an order may hold. A field named nowhere
@@ -120,4 +117,10 @@ func (r Record) CheckStandingOrder(identityAgent string) error {
 		return errors.New("an entry under a standing order is an ask or a close")
 	}
 	return r.StandingOrder.check()
+}
+
+// namesPersonOrPeer says whether a party is written as a person or as another
+// Identity Agent's AI agent, well formed or not, as the schema decides it.
+func namesPersonOrPeer(party string) bool {
+	return strings.HasPrefix(party, PersonPrefix) || strings.HasPrefix(party, PeerPrefix)
 }
