@@ -537,6 +537,7 @@ func keptLogVerifiesTo(owner string, events []store.EventRecord, sn int) error {
 	if err != nil {
 		return err
 	}
+	// key log not taken in: the log of an owner identity this agent keeps.
 	_, err = drivers.VerifiedLogOf(owner, messages)
 	return err
 }

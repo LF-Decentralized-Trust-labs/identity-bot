@@ -110,6 +110,7 @@ func (s *CoreServer) verifyAnIdentityElsewhere(aid, oobi string, holds *keyLogEn
 			Why: "that address published no key history, so nothing there can be checked"}
 	}
 
+	// key log not taken in: reports what that address proves of itself; nothing of it is kept.
 	val, verr := s.KeriDriver.ValidateKEL(aid, events)
 	if verr != nil {
 		return verifyIdentityResponse{

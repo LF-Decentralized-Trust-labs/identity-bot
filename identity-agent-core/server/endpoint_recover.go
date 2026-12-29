@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"identity-agent-core/endpointrecord"
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/store"
+	"identity-agent-core/watcher"
 	"identity-agent-core/witness"
 
 	"github.com/go-chi/chi/v5"
@@ -145,7 +147,9 @@ func (s *CoreServer) RecoverContactEndpoint(contactAID string) (*recoveredEndpoi
 	// reached lately: it may have rotated since, perhaps because the key on file
 	// was compromised. Checking against the copy would accept a record signed
 	// by the key it left and refuse the one signed by the key it moved to.
-	s.refreshContactKeyLog(contactAID, kelRecord, witnessAIDs, known)
+	if err := s.refreshContactKeyLog(contactAID, kelRecord, witnessAIDs, known); err != nil {
+		return nil, fmt.Errorf("no address is taken for it: %w", err)
+	}
 
 	// THE WITNESSES ARE READ AGAIN FROM THE LOG AS IT NOW STANDS. A rotation the
 	// refresh pulled in may have added witnesses that hold the newest record and
@@ -240,25 +244,25 @@ func (s *CoreServer) RecoverContactEndpoint(contactAID string) (*recoveredEndpoi
 // as for a log not held, or offers anything else is passed over, and the log on
 // file stays.
 //
+// The log it comes to, the one on file where no witness had more, is then
+// checked like any other shown here (checkKeyLog). The error is that check's
+// refusal: no address is taken for this contact while it stands.
+//
 // The reads carry the inception event of the log on file (witness.MayRead),
 // which only a party the contact gave the log to has, so a witness answers
 // them. A device with nothing on file to prove a read with refreshes nothing.
-func (s *CoreServer) refreshContactKeyLog(aid string, onFile *store.ContactKELRecord, witnessAIDs []string, known map[string]store.ContactRecord) {
+func (s *CoreServer) refreshContactKeyLog(aid string, onFile *store.ContactKELRecord, witnessAIDs []string, known map[string]store.ContactRecord) error {
 	if onFile == nil || !onFile.KelVerified {
-		return
+		return nil
 	}
-	var best *store.ContactKELRecord
+	best := onFile.KEL
 	for _, witnessAID := range witnessAIDs {
 		w, ok := known[witnessAID]
 		if !ok || w.OobiURL == "" {
 			continue
 		}
 		later := s.askWitnessForLaterEvents(witnessBaseURL(w.OobiURL), aid, onFile.KEL)
-		longest := len(onFile.KEL)
-		if best != nil {
-			longest = len(best.KEL)
-		}
-		if len(onFile.KEL)+len(later) <= longest {
+		if len(onFile.KEL)+len(later) <= len(best) {
 			continue
 		}
 		events := append(append([]map[string]interface{}{}, onFile.KEL...), later...)
@@ -266,24 +270,28 @@ func (s *CoreServer) refreshContactKeyLog(aid string, onFile *store.ContactKELRe
 		if !ok {
 			continue
 		}
+		// key log not taken in: this only picks the longest candidate, which is
+		// then checked below.
 		val, err := drivers.ValidateKELFromBytes(in)
 		if err != nil || !val.KelVerified || val.CurrentPublicKey == "" {
 			log.Printf("[endpoint] witness %s gave events for %s that do not continue its key log", witnessAID, aid)
 			continue
 		}
-		best = &store.ContactKELRecord{
-			AID: aid, KEL: events, KelVerified: true, CurrentPublicKey: val.CurrentPublicKey,
-			EventsValidated: val.EventsValidated, ValidatedAt: time.Now().UTC().Format(time.RFC3339),
-		}
+		best = events
 	}
-	if best == nil {
-		return
+	checked, err := s.checkKeyLog(context.Background(), shownKeyLog{AID: aid, Records: best, Source: watcher.SourceOOBI})
+	if err != nil {
+		return err
 	}
-	if err := s.DataStore.SaveContactKEL(*best); err != nil {
+	if !checked.verified || theSameLog(onFile.KEL, checked.records) {
+		return nil
+	}
+	if err := s.keepCheckedKeyLog(checked); err != nil {
 		log.Printf("[endpoint] could not keep %s's newer key log: %v", aid, err)
-		return
+		return nil
 	}
-	log.Printf("[endpoint] %s's key log is now %d events long", aid, len(best.KEL))
+	log.Printf("[endpoint] %s's key log is now %d events long", aid, len(checked.records))
+	return nil
 }
 
 // maxLaterEvents bounds how many events one witness is asked for in one refresh.

@@ -109,6 +109,7 @@ func (s *CoreServer) forkHeldByWitnesses(walk forkWalk, aid string, designated [
 	if err != nil {
 		return nil, 0, err
 	}
+	// key log not taken in: a log this agent keeps its own events in.
 	verified, err := drivers.VerifiedLogOf(aid, messages)
 	if err != nil {
 		return nil, 0, err

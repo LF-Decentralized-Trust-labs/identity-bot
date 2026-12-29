@@ -343,8 +343,13 @@ func watcherInputFor(aid string, kel []map[string]interface{}, source watcher.So
 }
 
 func (s *CoreServer) runWatcherOnKel(ctx context.Context, aid string, kel []map[string]interface{}, source watcher.SourceType, sourceURL string, bootstrap []string) *watcher.VerifyKelResult {
-	if s.WatcherService == nil || aid == "" || len(kel) == 0 {
+	if s.WatcherService == nil || aid == "" {
 		return nil
+	}
+	if len(kel) == 0 {
+		// No log was shown, so there is none to judge, and nothing new is kept
+		// about the identity. What is open about it holds it all the same.
+		return s.WatcherService.HeldWithoutALog(aid)
 	}
 	in := watcherInputFor(aid, kel, source, sourceURL, bootstrap)
 	res, err := s.WatcherService.VerifyKel(ctx, in)
@@ -360,6 +365,10 @@ func (s *CoreServer) runWatcherOnKel(ctx context.Context, aid string, kel []map[
 			log.Printf("[watcher] could not keep the check of %s: %v", aid, err)
 		}
 		return failed
+	}
+	if source == watcher.SourceUnasked && res.Stopped() {
+		// What a stranger sent is not what is known of the identity it names.
+		return res
 	}
 	// Kept so a screen can say what was found and when. A failure to keep it
 	// is logged and does not change the verdict the caller acts on.
@@ -445,6 +454,15 @@ func writeDuplicity(w http.ResponseWriter, aid, reason string) {
 		"error": "KEL duplicity detected", "details": reason,
 		"code": "duplicity", "aid": aid,
 	})
+}
+
+// writeStoppedKeyLog is writeStopped for the refusal checkKeyLog gives.
+func writeStoppedKeyLog(w http.ResponseWriter, aid string, err error) {
+	if stopped := stoppedKeyLog(err); stopped != nil {
+		writeStopped(w, aid, stopped.result)
+		return
+	}
+	writeError(w, http.StatusConflict, "The key log could not be checked", err.Error())
 }
 
 // writeStopped refuses a contact a check stopped. A proven fork is answered as

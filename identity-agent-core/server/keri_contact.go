@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"identity-agent-core/keyderivation"
 	"identity-agent-core/login"
 	"identity-agent-core/store"
+	"identity-agent-core/watcher"
 	"identity-agent-core/witness"
 )
 
@@ -33,6 +35,10 @@ import (
 // downgraded (an escalated trusted/professional/general contact stays escalated). The KERI
 // relationship data is the always-present base; a transaction's `t`-handler runs on top of it
 // and may escalate the tier.
+//
+// An identity that has shown two key histories, or about which such an alert is
+// open, is refused here as it is where a contact is added (checkKeyLog),
+// whether or not it is a contact already.
 //
 // Persistence: contacts are kept indefinitely for now (no expiry). Per-action TTLs are future
 // work and will ride on the Ask's `t`, letting a repeat interaction skip a fresh OOBI exchange.
@@ -55,13 +61,14 @@ func (s *CoreServer) EnsureKeriContact(oobiURL string) (*store.ContactRecord, bo
 // check ran. On an agent whose owner is named by its inception but has no sealed
 // key, that record is what the owner's key resolves from.
 func (s *CoreServer) ensureKeriContactIs(oobiURL, expected string) (*store.ContactRecord, bool, error) {
-	return s.keriContactAt(oobiURL, expected, true)
+	return s.keriContactAt(oobiURL, expected, true, watcher.SourceOOBI)
 }
 
 // keriContactAt is ensureKeriContactIs, except that where mayAdd is false it
 // adds nobody: a contact that is not held once the address has answered is
-// refused.
-func (s *CoreServer) keriContactAt(oobiURL, expected string, mayAdd bool) (*store.ContactRecord, bool, error) {
+// refused. source is watcher.SourceUnasked where the address came in a message
+// nobody here asked for.
+func (s *CoreServer) keriContactAt(oobiURL, expected string, mayAdd bool, source watcher.SourceType) (*store.ContactRecord, bool, error) {
 	if oobiURL == "" {
 		return nil, false, fmt.Errorf("oobi_url is required")
 	}
@@ -128,49 +135,31 @@ func (s *CoreServer) keriContactAt(oobiURL, expected string, mayAdd bool) (*stor
 	said := whatItPublished{AID: oobiData.AID, BackendType: oobiData.BackendType,
 		WitnessKey: oobiData.WitnessKey, EntityType: oobiData.EntityType}
 
+	// Asked before anybody is recorded or handed back, a contact already known
+	// included: what the owner is about to do rests on this identity either way.
+	checked, err := s.checkKeyLog(context.Background(), shownKeyLog{
+		AID: oobiData.AID, Records: oobiData.KEL, ServedKey: oobiData.PublicKey,
+		Source: source, From: oobiURL,
+	})
+	if err != nil {
+		return nil, false, err
+	}
+
 	// Idempotent: if we already know this counterparty, return it without downgrading its tier.
 	if existing, err := s.DataStore.GetContact(oobiData.AID); err == nil && existing != nil && existing.AID != "" {
-		now, err := s.contactOnceAsked(client, oobiURL, said, oobiData.KEL)
+		now, err := s.contactOnceAsked(client, oobiURL, said, checked)
 		return now, false, err
 	} else if !mayAdd {
 		return nil, false, errors.Join(errNoSuchContact, err)
 	}
 
-	// Check the key log, from the bytes it was published as where they came with
-	// it. Parsed events cannot show that the inception derives this identifier
-	// or that anything was signed, and a forged log satisfies what is left.
-	kelVerified := false
-	currentPublicKey := oobiData.PublicKey
-	if s.KeriDriver != nil && len(oobiData.KEL) > 0 {
-		validate := func() (*drivers.DriverValidateKELResponse, error) {
-			if in, ok := drivers.ValidateKELInputFromRecords(oobiData.AID, oobiData.KEL); ok {
-				return s.KeriDriver.ValidateKELBytes(in)
-			}
-			return s.KeriDriver.ValidateKEL(oobiData.AID, oobiData.KEL)
-		}
-		if valResult, verr := validate(); verr != nil {
-			log.Printf("[identity-agent-core] EnsureKeriContact: KEL validation error for %s: %v", oobiData.AID, verr)
-		} else {
-			// Verified with no key is not verified — see the same rule in
-			// checkContactKEL. Marking the record verified while keeping the key
-			// the OOBI supplied would put a caller-chosen key in the one record
-			// trusted for deciding who the owner is.
-			kelVerified = valResult.KelVerified && valResult.CurrentPublicKey != ""
-			if valResult.CurrentPublicKey != "" {
-				currentPublicKey = valResult.CurrentPublicKey
-			}
-			if serr := s.DataStore.SaveContactKEL(store.ContactKELRecord{
-				AID:              oobiData.AID,
-				KEL:              oobiData.KEL,
-				KelVerified:      kelVerified,
-				CurrentPublicKey: currentPublicKey,
-				EventsValidated:  len(oobiData.KEL),
-				ValidationErrors: valResult.ValidationErrors,
-				ValidatedAt:      time.Now().UTC().Format(time.RFC3339),
-			}); errors.Is(serr, store.ErrLogDoesNotExtend) {
-				return nil, false, fmt.Errorf("the key history at %s does not carry on from the one already trusted for %s, so nothing was recorded",
-					oobiURL, oobiData.AID)
-			}
+	kelVerified, currentPublicKey := checked.verified, checked.key
+	if len(checked.records) > 0 {
+		if checked.notRun != nil {
+			log.Printf("[identity-agent-core] EnsureKeriContact: KEL validation error for %s: %v", oobiData.AID, checked.notRun)
+		} else if serr := s.keepCheckedKeyLog(checked); errors.Is(serr, store.ErrLogDoesNotExtend) {
+			return nil, false, fmt.Errorf("the key history at %s does not carry on from the one already trusted for %s, so nothing was recorded",
+				oobiURL, oobiData.AID)
 		}
 	}
 
@@ -196,7 +185,7 @@ func (s *CoreServer) keriContactAt(oobiURL, expected string, mayAdd bool) (*stor
 	switch {
 	case kelVerified:
 		status = "verified"
-	case s.KeriDriver != nil && len(oobiData.KEL) > 0:
+	case (s.KeriDriver != nil || checked.notRun == nil) && len(oobiData.KEL) > 0:
 		status = "unverified"
 	}
 
@@ -233,7 +222,7 @@ func (s *CoreServer) keriContactAt(oobiURL, expected string, mayAdd bool) (*stor
 	}
 	// Asked only now that the contact is saved, so that nothing read before the
 	// wait is written after it.
-	now, err := s.contactOnceAsked(client, oobiURL, said, oobiData.KEL)
+	now, err := s.contactOnceAsked(client, oobiURL, said, checked)
 	return now, made && err == nil, err
 }
 
@@ -241,8 +230,8 @@ func (s *CoreServer) keriContactAt(oobiURL, expected string, mayAdd bool) (*stor
 // (recordWhatAContactPublished) and returns that contact as it is held
 // afterwards. That waits for the contact's address, and callers save what is
 // returned here, so what the owner decided meanwhile has to be in it.
-func (s *CoreServer) contactOnceAsked(client *http.Client, oobiURL string, said whatItPublished, kel []map[string]interface{}) (*store.ContactRecord, error) {
-	s.recordWhatAContactPublished(client, oobiURL, said, kel)
+func (s *CoreServer) contactOnceAsked(client *http.Client, oobiURL string, said whatItPublished, checked checkedKeyLog) (*store.ContactRecord, error) {
+	s.recordWhatAContactPublished(client, oobiURL, said, checked)
 	now, err := s.DataStore.GetContact(said.AID)
 	if err != nil {
 		return nil, fmt.Errorf("the contact %s could not be read again: %w", said.AID, err)

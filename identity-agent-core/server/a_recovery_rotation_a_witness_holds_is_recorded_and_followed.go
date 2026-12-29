@@ -468,6 +468,7 @@ func (s *CoreServer) takeUpTheRecoveredLog(identity *store.IdentityState, mark b
 	if len(beyond) == 0 {
 		return nil
 	}
+	// key log not taken in: this agent's own log, as its witnesses hold it further on.
 	res, err := drivers.ValidateKELFromBytes(in)
 	if err != nil {
 		return err

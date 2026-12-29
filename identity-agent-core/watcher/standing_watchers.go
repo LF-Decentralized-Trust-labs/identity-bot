@@ -122,6 +122,13 @@ func (s *Service) askStanding(ctx context.Context, aid string, seq int, digest s
 }
 
 func (s *Service) askOneStanding(ctx context.Context, w StandingWatcher, aid string, seq int, digest string) standingAnswer {
+	if err := s.L2.worthAsking(); err != nil {
+		a := standingAnswer{w: w, outcome: "unavailable"}
+		if errors.Is(err, errTrustUnread) {
+			a.unread = err
+		}
+		return a
+	}
 	resp, latency, err := s.L2.QueryDigest(ctx, w.URL, aid, seq)
 	a := standingAnswer{w: w, outcome: "unknown", resp: resp}
 	if err != nil {

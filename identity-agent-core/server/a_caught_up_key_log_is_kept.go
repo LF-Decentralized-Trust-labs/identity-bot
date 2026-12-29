@@ -3,9 +3,7 @@ package server
 import (
 	"errors"
 	"log"
-	"time"
 
-	"identity-agent-core/drivers"
 	"identity-agent-core/store"
 )
 
@@ -20,29 +18,17 @@ import (
 // function adds only that the new log must verify end to end by itself and must
 // differ from the one held, and saves nothing for an issuer that is not a held
 // contact. Reports whether the record was replaced.
-func (s *CoreServer) keepCaughtUpKeyLog(issuer string, kel []map[string]interface{}) bool {
-	held, err := s.DataStore.GetContactKEL(issuer)
-	if err != nil || held == nil || !held.KelVerified || len(kel) == 0 {
+func (s *CoreServer) keepCaughtUpKeyLog(caughtUp checkedKeyLog) bool {
+	held, err := s.DataStore.GetContactKEL(caughtUp.aid)
+	if err != nil || held == nil || !held.KelVerified || !caughtUp.verified {
 		return false
 	}
-	if theSameLog(held.KEL, kel) {
+	if theSameLog(held.KEL, caughtUp.records) {
 		return false
 	}
-	in, ok := drivers.ValidateKELInputFromRecords(issuer, kel)
-	if !ok {
-		return false
-	}
-	val, err := drivers.ValidateKELFromBytes(in)
-	if err != nil || !val.KelVerified || val.CurrentPublicKey == "" {
-		return false
-	}
-	if err := s.DataStore.SaveContactKEL(store.ContactKELRecord{
-		AID: issuer, KEL: kel, KelVerified: true, CurrentPublicKey: val.CurrentPublicKey,
-		EventsValidated: val.EventsValidated, ValidatedAt: time.Now().UTC().Format(time.RFC3339),
-		Witnessed: val.Witnessed,
-	}); err != nil {
+	if err := s.keepCheckedKeyLog(caughtUp); err != nil {
 		if !errors.Is(err, store.ErrLogDoesNotExtend) {
-			log.Printf("[verify] could not keep the caught-up key log for %s: %v", issuer, err)
+			log.Printf("[verify] could not keep the caught-up key log for %s: %v", caughtUp.aid, err)
 		}
 		return false
 	}

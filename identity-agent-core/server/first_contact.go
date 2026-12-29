@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"identity-agent-core/iacrypto"
 	"identity-agent-core/ratewindow"
 	"identity-agent-core/store"
+	"identity-agent-core/watcher"
 )
 
 // Meeting somebody who has never written to you before.
@@ -93,6 +95,7 @@ func (s *CoreServer) identifyStranger(claimedAID string, kel []map[string]interf
 		return nil, "", fmt.Errorf("no key history was presented")
 	}
 
+	// key log not taken in: read to open the one envelope it came with; it is checked before it is kept (tryFirstContact).
 	val, err := s.KeriDriver.ValidateKEL(claimedAID, kel)
 	if err != nil {
 		return nil, "", fmt.Errorf("the presented key history could not be checked: %w", err)
@@ -163,7 +166,7 @@ func (s *CoreServer) tryFirstContact(w http.ResponseWriter, r *http.Request,
 		return true
 	}
 
-	did, currentKey, err := s.identifyStranger(claimedAID, env.SenderKEL)
+	did, _, err := s.identifyStranger(claimedAID, env.SenderKEL)
 	if err != nil {
 		log.Printf("[first-contact] refused an introduction from %s: %v", claimedAID, err)
 		jsonError(w, "the key history presented does not establish who you are", http.StatusForbidden)
@@ -237,11 +240,24 @@ func (s *CoreServer) tryFirstContact(w http.ResponseWriter, r *http.Request,
 	// have to go and ask for it again — and so the keys the owner ends up
 	// agreeing to are the ones that were actually verified here, rather than
 	// whatever a later fetch happens to return.
-	if err := s.DataStore.SaveContactKEL(store.ContactKELRecord{
-		AID: claimedAID, KEL: env.SenderKEL, KelVerified: true, CurrentPublicKey: currentKey,
-		EventsValidated: len(env.SenderKEL),
-		ValidatedAt:     time.Now().UTC().Format(time.RFC3339),
-	}); err != nil {
+	//
+	// It is asked about here (checkKeyLog), and not when it was read above: only
+	// a stranger who has proved who they are and asks to connect makes this agent
+	// ask its watchers anything.
+	checked, err := s.checkKeyLog(r.Context(), shownKeyLog{
+		AID: claimedAID, Records: env.SenderKEL, Source: watcher.SourceUnasked,
+	})
+	if err != nil {
+		log.Printf("[first-contact] refused an introduction from %s: %v", claimedAID, err)
+		jsonError(w, "the key history offered is not accepted here", http.StatusConflict)
+		return true
+	}
+	if !checked.verified {
+		log.Printf("[first-contact] refused an introduction from %s: %s", claimedAID, checked.whyNotVerified())
+		jsonError(w, "the key history presented does not establish who you are", http.StatusForbidden)
+		return true
+	}
+	if err := s.keepCheckedKeyLog(checked); err != nil {
 		log.Printf("[first-contact] could not keep the key history for %s: %v", claimedAID, err)
 		if errors.Is(err, store.ErrLogDoesNotExtend) {
 			jsonError(w, "the key history offered does not carry on from the one already trusted for this identity", http.StatusConflict)
@@ -325,6 +341,34 @@ func (s *CoreServer) recordConnectionRequest(aid string, jwm *didcomm.JWM) error
 		Type:    "contact_request_received",
 		Payload: map[string]interface{}{"aid": aid, "alias": alias},
 	})
+	return nil
+}
+
+// checkAWaitingContact checks the key log kept of a contact that waits for the
+// owner's answer (checkKeyLog), and keeps the later one where a watcher shows
+// one. It is nil for a contact that does not wait: the caller says so itself.
+func (s *CoreServer) checkAWaitingContact(ctx context.Context, aid string) error {
+	contact, err := s.DataStore.GetContact(aid)
+	if err != nil || contact == nil || contact.Status != "pending_inbound" {
+		return nil
+	}
+	held, err := s.DataStore.GetContactKEL(aid)
+	if err != nil {
+		return fmt.Errorf("the key history kept of %s could not be read: %w", aid, err)
+	}
+	shown := shownKeyLog{AID: aid, Source: watcher.SourceOOBI}
+	if held != nil {
+		shown.Records, shown.ServedKey = held.KEL, held.CurrentPublicKey
+	}
+	checked, err := s.checkKeyLog(ctx, shown)
+	if err != nil {
+		return err
+	}
+	if held != nil && checked.verified && !theSameLog(held.KEL, checked.records) {
+		if err := s.keepCheckedKeyLog(checked); err != nil {
+			return fmt.Errorf("the later key history of %s could not be kept: %w", aid, err)
+		}
+	}
 	return nil
 }
 

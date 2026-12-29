@@ -187,6 +187,7 @@ func theVerifiedLogServedAt(aid, oobi string) ([]map[string]interface{}, error) 
 	if err != nil {
 		return nil, fmt.Errorf("%s's key log does not prove itself: %w", aid, err)
 	}
+	// key log not taken in: read for the one change being signed; nothing of it is kept.
 	if _, err := drivers.VerifiedLogOf(aid, msgs); err != nil {
 		return nil, fmt.Errorf("%s's key log does not check out: %w", aid, err)
 	}

@@ -6,6 +6,7 @@
 **Amends:** ADR-024 (KERI Network Participation)
 **Amended:** 2026-12-01 — an alert's kind is part of what identifies it, and what a duplicity alert that cannot be written costs (see Amendment 1)
 **Amended:** 2026-12-22 — one fork has one alert, the alerts kept about an identity are bounded, an alert that cannot be written is held until it is, and a store that cannot be read refuses (see Amendment 2)
+**Amended:** 2026-12-27 — every route that takes in a key log asks through one function (see Amendment 3)
 
 ---
 
@@ -314,3 +315,61 @@ cannot be read whether its alert is still open.
 | A standing watcher that keeps only the tips it met has no answer at the place of a fork, so a second watcher that met the other branch only at another tip does not keep the identifier refused once the default watcher agrees with the log. | Accepted by design | No: the alert stays open, and the default watcher has to match the log at the tip and where the alert was raised. | None: a watcher can be asked only about what it kept. | none needed |
 | An alert raised without proof, before alerts held any, is not joined to one with proof that was raised at another tip of the log. Both can then be open about one fork, and a restore can bring back a backup's beside the one resolved here. | Accepted by design | No: each stays open until the owner resolves it and holds the identity as any open alert does, and no proof is lost. | None: the alert without proof does not say where its two logs part, and no new one is raised without proof. | none needed |
 | Recovery alerts are not bounded. | Accepted by design | No: each is a rotation signed with the identity's next keys, handed over by one of its witnesses. | None: each names a rotation that has to be taken up, and none may be missed. | none needed |
+
+## Amendment 3 (2026-12-27): A Key Log Is Taken In One Way
+
+**One function takes in somebody else's key log.** Item 6 names the routes that
+ask the standing watchers. They are now every route that takes a log in, and
+they ask through one function (`checkKeyLog`): an address that is added,
+resolved or scanned, an introduction, a first message, a contact's key read
+again before it is used, a contact's log extended by its witnesses, and the
+issuer of every credential in a chain. It asks the watchers, this agent's own
+record and the open alerts first, and then verifies the log.
+
+**Nothing else can keep a log.** The function that keeps a contact's log takes
+only what the check gave back. A test reads the code and names whatever keeps or
+verifies a log by another way. Where a log is read and not taken in (this
+agent's own, or one read to answer a single request), the code says so and why
+beside the call, and the test looks for that reason.
+
+**An open alert holds a contact already known, and an identity that shows no
+log.** A contact scanned again is not handed back while an alert about it is
+open, a request that waited for the owner is asked about once more when it is
+accepted, and no new address is taken for a contact that is held. An identity
+that publishes no log while an alert about it is open is refused, since there is
+nothing a watcher could match. A key checked shortly before is not used again
+once a check has refused. Resolving the alert ends its hold on every route at
+once. A log that a later check again proves to fork is refused again, and raises
+a new alert, unless it was sent unasked.
+
+**A log sent unasked is refused, and raises no alert.** A first message carries
+its sender's log, and an introduction names an address to read one at. Nobody
+here asked for either, and the sender chose which identity it names. Such a log
+is refused on the same proof, and on an alert already open. It raises no alert
+of its own, and it is not kept in this agent's record of what it has seen of that
+identity, which later logs are judged against. So the two histories it showed
+are not kept as evidence. A log the owner asks for by adding, scanning or using
+a contact is recorded and raises alerts as before.
+
+An unasked log that is not refused may still be kept as the contact's log, as a
+first message and an introduction always could. It is kept only where it brings a
+new key state, or where no verified log is held. One that merely adds
+interactions to the log held changes no key, and the log held stays.
+
+**A check runs to its end.** It does not stop when whoever sent the log hangs
+up, because a question cut short would read as a watcher that cannot be reached.
+Each question has its own time limit.
+
+**Where no watcher is trusted, none is asked.** Only an answer
+signed by a watcher the owner trusts, or one shipped as trusted, is ever used. No
+watcher is shipped as trusted today, so an owner who has named none has nobody
+told whom they deal with. An owner who trusts one has it asked on every route
+above. That includes each sign-in, which records the site as a contact, so the
+watcher can see which sites and when. The watchers an address names for itself
+are asked only where the owner adds or looks up that address, not where it is
+scanned or introduced.
+
+**What refuses nobody is unchanged.** With no alert open, no standing watcher, one
+that cannot be reached and one that cannot back up its answer are each no
+watcher (item 7). A rotation and a recovery rotation are an identity moving on
+(items 4 and 6), and the newest log is the one that is kept.

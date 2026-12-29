@@ -49,6 +49,25 @@ type L2Client struct {
 // nobody trusted signed, and a check that meets it is not completed.
 var errTrustUnread = errors.New("the watchers this agent trusts could not be read")
 
+// errNoneTrusted is why no watcher is asked where this agent trusts none.
+var errNoneTrusted = errors.New("no watcher is trusted here, so none is asked")
+
+// worthAsking is nil where an answer could be used. With no watcher trusted
+// none could be, so nobody is told whom this agent is dealing with.
+func (c *L2Client) worthAsking() error {
+	if c.TrustedSigners == nil {
+		return errNoneTrusted
+	}
+	signers, err := c.TrustedSigners()
+	if err != nil {
+		return fmt.Errorf("%w: %w", errTrustUnread, err)
+	}
+	if len(signers) == 0 {
+		return errNoneTrusted
+	}
+	return nil
+}
+
 func NewL2Client() *L2Client {
 	return &L2Client{HTTPClient: witness.GuardedClient(5*time.Second, false)}
 }

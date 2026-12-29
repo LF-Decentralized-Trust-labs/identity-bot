@@ -461,6 +461,7 @@ func verifiedAfter(aid string, held []store.EventRecord, beyond []map[string]int
 		in.RawEvents = append(in.RawEvents, raw)
 		in.Signatures = append(in.Signatures, drivers.RecordSignatures(rec))
 	}
+	// key log not taken in: this agent's own log, as its witnesses hold it further on.
 	res, err := drivers.ValidateKELFromBytes(in)
 	if err != nil {
 		return nil, err
