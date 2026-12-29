@@ -3,6 +3,7 @@ package agentmessage
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -69,8 +70,8 @@ func TestAnEntryUnderAStandingOrderHoldsOnlyAsWritten(t *testing.T) {
 	}
 }
 
-// An AI agent countersigns its own entries, so it can write one "from" itself
-// with an order in it: it holds against no Identity Agent but itself.
+// The check is made against the Identity Agent the reader trusts, so a record
+// that an AI agent countersigns for itself is refused.
 func TestAnAIAgentCannotWriteItsOwnStandingOrder(t *testing.T) {
 	r := orderedRecord()
 	r.From, r.OpenedBy = "EAGENT_A", "EAGENT_A"
@@ -79,6 +80,36 @@ func TestAnAIAgentCannotWriteItsOwnStandingOrder(t *testing.T) {
 	}
 	if err := r.CheckSenderProof(); err == nil {
 		t.Fatal("an AI agent's own order passed as a message with a proof")
+	}
+}
+
+// A record under an order holds the fields named here and no other: every
+// other field of Record, one added later included, refuses it until somebody
+// decides otherwise.
+func TestEveryFieldOfARecordNotNamedIsRefusedUnderAStandingOrder(t *testing.T) {
+	named := []string{"MessageID", "Conversation", "Seq", "PrevHash", "IATime", "Kind", "From", "To", "BodyHash", "OpenedBy", "StandingOrder"}
+	rt := reflect.TypeOf(Record{})
+	for i := 0; i < rt.NumField(); i++ {
+		f := rt.Field(i)
+		if slices.Contains(named, f.Name) {
+			continue
+		}
+		for _, r := range []Record{orderedRecord(), closedRecord()} {
+			v := reflect.ValueOf(&r).Elem().Field(i)
+			switch v.Kind() {
+			case reflect.String:
+				v.SetString("x")
+			case reflect.Int:
+				v.SetInt(1)
+			case reflect.Pointer:
+				v.Set(reflect.New(f.Type.Elem()))
+			default:
+				t.Fatalf("Record.%s is a %s: say here how to fill it", f.Name, v.Kind())
+			}
+			if r.CheckStandingOrder("EIDENTITYAGENT") == nil {
+				t.Errorf("a %s holding %s was accepted", r.Kind, f.Name)
+			}
+		}
 	}
 }
 
@@ -159,12 +190,17 @@ func TestAnEntryUnderAStandingOrderIsReadStrictly(t *testing.T) {
 		t.Fatalf("as written: %v", err)
 	}
 	for name, edit := range map[string][2]string{
-		"an owner's proof":            {`"order_id":`, `"owner_proof":"x","order_id":`},
-		"a field nobody reads":        {`"standing_order":`, `"words":"do more","standing_order":`},
-		"the order in another case":   {`"standing_order":`, `"Standing_Order":`},
-		"a field of it in capitals":   {`"due":`, `"DUE":`},
-		"the time of the run twice":   {`"due":`, `"due":"2026-10-21T09:00:00Z","due":`},
-		"the version written as text": {`"order_version":1`, `"order_version":"1"`},
+		"an owner's proof":             {`"order_id":`, `"owner_proof":"x","order_id":`},
+		"a field nobody reads":         {`"standing_order":`, `"words":"do more","standing_order":`},
+		"the order in another case":    {`"standing_order":`, `"Standing_Order":`},
+		"a field of it in capitals":    {`"due":`, `"DUE":`},
+		"the time of the run twice":    {`"due":`, `"due":"2026-10-21T09:00:00Z","due":`},
+		"the version written as text":  {`"order_version":1`, `"order_version":"1"`},
+		"a proof that is null":         {`"standing_order":`, `"statement":null,"standing_order":`},
+		"a notice that is null":        {`"standing_order":`, `"notice":null,"standing_order":`},
+		"an empty earlier message":     {`"standing_order":`, `"in_reply_to":"","standing_order":`},
+		"a previous hash that is null": {`"prev_hash":""`, `"prev_hash":null`},
+		"no depth":                     {`"depth":0,`, ``},
 	} {
 		b := strings.Replace(string(body), edit[0], edit[1], 1)
 		if b == string(body) {

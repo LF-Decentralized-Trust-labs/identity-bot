@@ -25,10 +25,13 @@
 package agentmessage
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"strings"
 	"time"
 
@@ -628,8 +631,9 @@ type Record struct {
 	// Notice, on an entry of kind KindNotice, is what the Identity Agent told a
 	// person, by code (ADR-083).
 	Notice *Notice `json:"notice,omitempty"`
-	// StandingOrder, on the first entry of a conversation the Identity Agent
-	// opened under an approved order, names that order (ADR-096).
+	// StandingOrder names the approved order, on the two entries the Identity
+	// Agent writes itself in a conversation it opens under one: the ask that
+	// opens it and its close (ADR-096).
 	StandingOrder *StandingOrder `json:"standing_order,omitempty"`
 
 	// What the Identity Agent vouches for.
@@ -869,7 +873,10 @@ func Read(env *didcomm.Envelope) (Record, error) {
 // refuses an unknown key, a key spelt in another case and a key twice, so a
 // notice carries its code and nothing a reader would skip, and a checker
 // that reads the schema strictly agrees with this one on what it carries. An
-// entry that names a standing order is read the same way (ADR-096).
+// entry that names a standing order is read the same way (ADR-096). Neither
+// holds a null, and an entry under a standing order holds exactly the keys its
+// form is written with, so that a null or an empty field one reader skips and
+// another refuses is refused by all.
 func decodeRecord(body []byte) (Record, error) {
 	var r Record
 	if err := json.Unmarshal(body, &r); err != nil {
@@ -880,8 +887,46 @@ func decodeRecord(body []byte) (Record, error) {
 		if err := strictjson.Decode(body, &exact); err != nil {
 			return Record{}, fmt.Errorf("a notice or an entry under a standing order is read exactly as its contract writes it: %v", err)
 		}
+		if err := writtenAsItsForm(body, r); err != nil {
+			return Record{}, fmt.Errorf("a notice or an entry under a standing order is read exactly as its contract writes it: %w", err)
+		}
 	}
 	return r, nil
+}
+
+// writtenAsItsForm refuses a null anywhere in body, and, for an entry under a
+// standing order, a set of keys other than the one r is written with.
+func writtenAsItsForm(body []byte, r Record) error {
+	for dec := json.NewDecoder(bytes.NewReader(body)); ; {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if tok == nil {
+			return errors.New("a key has the value null")
+		}
+	}
+	if r.StandingOrder == nil {
+		return nil
+	}
+	written, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	var has, form map[string]json.RawMessage
+	if err := json.Unmarshal(body, &has); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(written, &form); err != nil {
+		return err
+	}
+	if !maps.EqualFunc(has, form, func(json.RawMessage, json.RawMessage) bool { return true }) {
+		return errors.New("its keys are not the ones its form is written with")
+	}
+	return nil
 }
 
 // Hash is an entry's hash in its conversation's chain: over everything the

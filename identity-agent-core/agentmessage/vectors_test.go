@@ -409,19 +409,26 @@ func fillStandingOrderVector(set *MessageVectorSet) error {
 		return err
 	}
 	o.BodyLost.Hash = Hash(o.BodyLost.Envelope)
-	// The reserved field, in an entry otherwise as written.
-	later, err := CountersignWith(ks.AID, func(m *didcomm.JWM) (*didcomm.Envelope, error) {
-		m.Body = bytes.Replace(m.Body, []byte(`"order_id":`), []byte(`"owner_proof":"a signature of the owner's","order_id":`), 1)
-		return didcomm.PackSigned(ks, m)
-	}, o.Record)
-	if err != nil {
-		return err
-	}
+	// Each entry otherwise as written, with one key its form does not have.
 	o.Unreadable = o.Unreadable[:0]
-	o.Unreadable = append(o.Unreadable, struct {
-		Name     string            `json:"name"`
-		Envelope *didcomm.Envelope `json:"envelope"`
-	}{"with the reserved owner_proof", later})
+	for _, u := range []struct{ name, before, key string }{
+		{"with the reserved owner_proof", `"order_id":`, `"owner_proof":"a signature of the owner's",`},
+		{"with a statement that is null", `"standing_order":`, `"statement":null,`},
+		{"with an earlier message that is null", `"standing_order":`, `"in_reply_to":null,`},
+		{"with an earlier message that is empty", `"standing_order":`, `"in_reply_to":"",`},
+	} {
+		env, err := CountersignWith(ks.AID, func(m *didcomm.JWM) (*didcomm.Envelope, error) {
+			m.Body = bytes.Replace(m.Body, []byte(u.before), []byte(u.key+u.before), 1)
+			return didcomm.PackSigned(ks, m)
+		}, o.Record)
+		if err != nil {
+			return err
+		}
+		o.Unreadable = append(o.Unreadable, struct {
+			Name     string            `json:"name"`
+			Envelope *didcomm.Envelope `json:"envelope"`
+		}{u.name, env})
+	}
 	return nil
 }
 

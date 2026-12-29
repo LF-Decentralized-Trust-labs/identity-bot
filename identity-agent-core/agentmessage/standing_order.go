@@ -3,6 +3,7 @@ package agentmessage
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	"identity-agent-core/iacrypto"
@@ -65,9 +66,8 @@ func (o StandingOrder) check() error {
 // holds, the first entry of the conversation, or its close of that
 // conversation, a later entry to the same AI agent, which carries no words.
 // Either carries the order and nothing that belongs to another kind of sender. identityAgent is
-// the Identity Agent the reader trusts, never one the record names: without
-// that, any AI agent could write such an entry "from" itself and countersign
-// it.
+// the Identity Agent the reader trusts, never one the record names, so a
+// record that an AI agent countersigns for itself is refused.
 //
 // It does not check the countersignature (Open does), the words against
 // body_hash, that the order is one in force, when its run was due, or that a
@@ -90,8 +90,16 @@ func (r Record) CheckStandingOrder(identityAgent string) error {
 	if r.To == "" || r.To == identityAgent || person || peer {
 		return errors.New("an entry under a standing order is to an AI agent the Identity Agent holds")
 	}
-	if r.Depth != 0 || r.InReplyTo != "" || r.Conversation == "" {
-		return errors.New("an entry under a standing order is in a conversation, at depth 0, answering nothing")
+	// Every field a record under an order may hold. A field named nowhere
+	// here, one added to Record later included, refuses it.
+	allowed := Record{MessageID: r.MessageID, Conversation: r.Conversation, Seq: r.Seq, PrevHash: r.PrevHash,
+		IATime: r.IATime, Kind: r.Kind, From: r.From, To: r.To, BodyHash: r.BodyHash, OpenedBy: r.OpenedBy,
+		StandingOrder: r.StandingOrder}
+	if !reflect.DeepEqual(r, allowed) {
+		return errors.New("an entry under a standing order carries the order and no depth, earlier message, other sender's proof, computer, grant, person, refusal, outcome or notice")
+	}
+	if r.Conversation == "" {
+		return errors.New("an entry under a standing order is in a conversation")
 	}
 	switch r.Kind {
 	case KindAsk:
@@ -110,11 +118,6 @@ func (r Record) CheckStandingOrder(identityAgent string) error {
 		}
 	default:
 		return errors.New("an entry under a standing order is an ask or a close")
-	}
-	if r.Statement != nil || r.ControllerProof != nil || r.PersonProof != nil || r.PeerProof != nil ||
-		r.HostSignature != "" || r.HostVerkey != "" || r.GrantSAID != "" || r.BodyGrade != "" || r.BodyCredential != "" ||
-		r.Refusal != "" || r.CiphertextHash != "" || r.Person != nil || r.Outcome != nil || r.Notice != nil {
-		return errors.New("an entry under a standing order carries the order and no other sender's proof, computer, grant, person, refusal, outcome or notice")
 	}
 	return r.StandingOrder.check()
 }

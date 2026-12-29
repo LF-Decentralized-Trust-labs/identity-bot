@@ -420,9 +420,9 @@ def order_accepted(rec, identity_agent):
     o = rec.get("standing_order")
     if not isinstance(o, dict) or set(o) != {"order_id", "order_version", "order_digest", "due", "approved_by"}:
         return False
-    absent = ("statement", "host_signature", "host_verkey", "controller_proof", "person_proof", "peer_proof", "grant_said",
-              "body_grade", "body_credential", "person", "refusal", "ciphertext_hash", "outcome", "notice", "in_reply_to")
-    if any(f in rec for f in absent):
+    keys = {"message_id", "conversation", "seq", "prev_hash", "ia_time", "kind", "from", "to", "body_hash", "depth",
+            "opened_by", "standing_order"}
+    if set(rec) != keys or any(v is None for v in list(rec.values()) + list(o.values())):
         return False
     to = rec.get("to", "")
     if rec.get("from") != identity_agent or rec.get("opened_by") != identity_agent:
