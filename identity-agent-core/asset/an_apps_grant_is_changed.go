@@ -25,7 +25,7 @@ func (h *Handler) AppAsChanged(assetID string, capabilities []string, constraint
 	if constraints != nil {
 		a.GrantConstraints = *constraints
 	}
-	if err := checkGrantAsked("app", a.Capabilities, a.GrantValidUntil, a.GrantConstraints); err != nil {
+	if err := checkGrantAsked("app", a.AssetType, a.Capabilities, a.GrantValidUntil, a.GrantConstraints); err != nil {
 		return Asset{}, err
 	}
 	return a, nil

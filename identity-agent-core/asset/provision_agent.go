@@ -108,7 +108,7 @@ func (h *Handler) provisionDelegated(d delegatedAsset) (*Asset, error) {
 	// What the grant would say is checked before anything is minted or issued,
 	// for an app and an AI agent alike: a grant that could never be in force, or
 	// that records a limit nothing enforces, is refused here, not issued.
-	if err := checkGrantAsked(d.noun, d.capabilities, d.validUntil, d.constraints); err != nil {
+	if err := checkGrantAsked(d.noun, d.assetType, d.capabilities, d.validUntil, d.constraints); err != nil {
 		return nil, err
 	}
 	rootAID := ""
