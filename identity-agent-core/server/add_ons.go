@@ -139,8 +139,9 @@ type Addon struct {
 	// ControllerOwnerOnly are its routes no controller may take, at any
 	// score, with why. ControllerMinimumScore are the scores its routes need
 	// other than the default. An add-on can only make an action harder to
-	// take: a minimum below what the core asks counts for nothing, and a
-	// negative one refuses everybody, as it does in the core.
+	// take: a minimum below what the core asks counts for nothing, and so does
+	// permission.NoMinimumScore. Any other negative one refuses everybody, as it
+	// does in the core.
 	ControllerOwnerOnly    map[string]string
 	ControllerMinimumScore map[string]int
 
