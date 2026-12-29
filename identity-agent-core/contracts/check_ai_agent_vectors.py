@@ -429,10 +429,12 @@ def order_accepted(rec, identity_agent):
         return False
     if not to or to == identity_agent or to.startswith(("person:", "peer:")):
         return False
+    if type(rec.get("seq")) is not int or rec["seq"] > 9007199254740991 or type(rec.get("depth")) is not int:
+        return False
     if rec.get("depth") != 0 or not rec.get("conversation"):
         return False
     if rec.get("kind") == "ask":
-        if rec.get("seq") != 1 or rec.get("prev_hash") or not rec.get("body_hash") or rec["body_hash"] == digest(b""):
+        if rec.get("seq") != 1 or rec.get("prev_hash") or not is_digest(rec.get("body_hash")) or rec["body_hash"] == digest(b""):
             return False
     elif rec.get("kind") == "close":
         if rec.get("seq", 0) < 2 or not rec.get("prev_hash") or rec.get("body_hash") != digest(b""):
@@ -441,7 +443,7 @@ def order_accepted(rec, identity_agent):
         return False
     if not 1 <= len(o["order_id"]) <= 128 or any(c not in ORDER_ID for c in o["order_id"]):
         return False
-    if not isinstance(o["order_version"], int) or o["order_version"] < 1:
+    if type(o["order_version"]) is not int or not 1 <= o["order_version"] <= 9007199254740991:
         return False
     if not is_digest(o["order_digest"]) or not is_digest(o["approved_by"]):
         return False

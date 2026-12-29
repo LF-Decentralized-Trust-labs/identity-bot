@@ -8,6 +8,7 @@ func standingOrderRefusals() map[string]func(*Record) {
 	all["second in its conversation"] = func(r *Record) { r.Seq = 2 }
 	all["following another entry"] = func(r *Record) { r.PrevHash = HashBody([]byte("before")) }
 	all["with no task"] = func(r *Record) { r.BodyHash = HashBody(nil) }
+	all["with words where their digest belongs"] = func(r *Record) { r.BodyHash = "words" }
 	return all
 }
 
@@ -67,6 +68,7 @@ func standingOrderRefusalsOfEither() map[string]func(*Record) {
 		"with no due time":                          order(func(o *StandingOrder) { o.Due = "" }),
 		"with a due time not in UTC":                order(func(o *StandingOrder) { o.Due = "2026-10-20T11:00:00+02:00" }),
 		"with a due time in fractions":              order(func(o *StandingOrder) { o.Due = "2026-10-20T09:00:00.5Z" }),
+		"with a due time in the year 0000":          order(func(o *StandingOrder) { o.Due = "0000-01-01T00:00:00Z" }),
 		"with no approval":                          order(func(o *StandingOrder) { o.ApprovedBy = "" }),
 		"with an approval that is no digest":        order(func(o *StandingOrder) { o.ApprovedBy = "approved" }),
 	}

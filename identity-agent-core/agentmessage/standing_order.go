@@ -55,7 +55,7 @@ func (o StandingOrder) check() error {
 			return fmt.Errorf("a standing order's %s is not a digest: %w", name, err)
 		}
 	}
-	if at, err := time.Parse(time.RFC3339, o.Due); err != nil || at.UTC().Format(time.RFC3339) != o.Due {
+	if at, err := time.Parse(time.RFC3339, o.Due); err != nil || at.Year() == 0 || at.UTC().Format(time.RFC3339) != o.Due {
 		return errors.New(`a standing order's due is RFC 3339 in UTC, whole seconds, ending in "Z"`)
 	}
 	return nil
@@ -106,8 +106,8 @@ func (r Record) CheckStandingOrder(identityAgent string) error {
 		if r.Seq != 1 || r.PrevHash != "" {
 			return errors.New("an ask under a standing order opens its conversation")
 		}
-		if r.BodyHash == "" || r.BodyHash == HashBody(nil) {
-			return errors.New("an ask under a standing order carries a task")
+		if _, err := iacrypto.DecodeQB64("E", r.BodyHash, 32); err != nil || r.BodyHash == HashBody(nil) {
+			return errors.New("an ask under a standing order carries a task, named by its digest")
 		}
 	case KindClose:
 		if r.Seq < 2 || r.PrevHash == "" {

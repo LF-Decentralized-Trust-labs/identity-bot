@@ -409,16 +409,23 @@ func fillStandingOrderVector(set *MessageVectorSet) error {
 		return err
 	}
 	o.BodyLost.Hash = Hash(o.BodyLost.Envelope)
-	// Each entry otherwise as written, with one key its form does not have.
+	// Each entry otherwise as written, with one key its form does not have, or
+	// one value of a type or size the form does not take.
 	o.Unreadable = o.Unreadable[:0]
-	for _, u := range []struct{ name, before, key string }{
-		{"with the reserved owner_proof", `"order_id":`, `"owner_proof":"a signature of the owner's",`},
-		{"with a statement that is null", `"standing_order":`, `"statement":null,`},
-		{"with an earlier message that is null", `"standing_order":`, `"in_reply_to":null,`},
-		{"with an earlier message that is empty", `"standing_order":`, `"in_reply_to":"",`},
+	before := func(at, key string) [2]string { return [2]string{at, key + at} }
+	for _, u := range []struct {
+		name string
+		edit [2]string
+	}{
+		{"with the reserved owner_proof", before(`"order_id":`, `"owner_proof":"a signature of the owner's",`)},
+		{"with a statement that is null", before(`"standing_order":`, `"statement":null,`)},
+		{"with an earlier message that is null", before(`"standing_order":`, `"in_reply_to":null,`)},
+		{"with an earlier message that is empty", before(`"standing_order":`, `"in_reply_to":"",`)},
+		{"with an order version that is true", [2]string{`"order_version":1`, `"order_version":true`}},
+		{"with an order version too large", [2]string{`"order_version":1`, `"order_version":9007199254740992`}},
 	} {
 		env, err := CountersignWith(ks.AID, func(m *didcomm.JWM) (*didcomm.Envelope, error) {
-			m.Body = bytes.Replace(m.Body, []byte(u.before), []byte(u.key+u.before), 1)
+			m.Body = bytes.Replace(m.Body, []byte(u.edit[0]), []byte(u.edit[1]), 1)
 			return didcomm.PackSigned(ks, m)
 		}, o.Record)
 		if err != nil {
