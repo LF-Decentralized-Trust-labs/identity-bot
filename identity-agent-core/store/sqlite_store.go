@@ -56,7 +56,13 @@ func (s *SQLiteStore) somethingWasWritten() {
 
 // NewSQLiteStore opens (or creates) identity.db in the given data directory,
 // applies schema migrations, and migrates any existing JSON FileStore data.
+//
+// A database a newer version of this software has changed is refused before
+// anything is written, and so is one that does not say which version did.
 func NewSQLiteStore(dir string) (*SQLiteStore, error) {
+	if err := RefuseNewerData(dir); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return nil, fmt.Errorf("failed to create store directory: %w", err)
 	}

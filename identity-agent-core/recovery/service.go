@@ -1685,6 +1685,14 @@ func (s *Service) checkBeforeWriting(payload *RestoredPayload) (*checkedPayload,
 			"(ADR-089 Amendment 1), and holds %s, which this build does not read",
 			store.ErrStateFromBeforeThisKeyDesign, strings.Join(earlier, ", "))
 	}
+	// So is one whose activity log this build does not know: restored, it
+	// would keep this Identity Agent from starting again. A check with no
+	// store to restore into has made its own room (CheckItWouldRestore).
+	if s.Store != nil {
+		if err := refuseANewerActivityLog(s.DataDir, checked.files); err != nil {
+			return nil, err
+		}
+	}
 
 	// The database, unpacked and brought to this build's schema — here, before
 	// the seed is written, rather than during the restore.
@@ -1733,7 +1741,7 @@ func (s *Service) prepareTheDatabase(payload *RestoredPayload, checked *checkedP
 		return fmt.Errorf("unpack the backed-up database: %w", err)
 	}
 	if err := store.PrepareSnapshotForImport(path); err != nil {
-		return err
+		return saidToBeNewer(err)
 	}
 	checked.databasePath = path
 	return nil

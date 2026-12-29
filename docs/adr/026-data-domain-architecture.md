@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-03-13
+- **Amended:** 2026-12-26 — an Identity Agent does not start on data a newer version has changed (Amendment 1)
 - **Supersedes:** None
 - **Related:** ADR-006 (Topology), ADR-012 (Sandboxed App Registry), ADR-013 (Container Data Architecture)
 
@@ -212,3 +213,31 @@ The Data Manager is a sandboxed app with a manifest that grants it full CRUD acr
 4. **Phase 4 (next):** Data Manager manifest + binary — bulk historical imports (e.g., ChatGPT export → `ai-memory.db`, Gmail export → `communications.db`)
 5. **Phase 5 (next):** Communications domain (`communications.db`) — schema design TBD
 6. **Phase 6+:** Health, Finance, Documents domains as hubs are built
+
+---
+
+## Amendment 1 (2026-12-26): An Identity Agent Does Not Start on Data a Newer Version Has Changed
+
+### Context
+
+`identity.db` and `activity.db` each record, in a table of their own, the number of every change made to their schema. A program brings an older database forward when it opens it. The other direction had no rule: an older program put back over data that a newer one had changed started, looked well, and failed wherever it met what had changed. Only restoring a backup compared the numbers.
+
+### Decision
+
+1. **The numbers are read first.** Before the Identity Agent writes, signs, answers or connects to anything, it reads the numbers both databases record. A number this version does not know stops the start. Known means listed among this version's own migrations, so a new migration needs no second list. For `identity.db` a number that landed late, below the newest known, counts too, as it does for a backup.
+2. **Reading changes nothing.** The database is opened only to be read, together with its write-ahead log where a killed program left one, since the newest number may be only there. The database and its log stay byte for byte as they were. There are two exceptions. Beside a write-ahead log that a killed program left, SQLite makes its small index file (`-shm`), which holds none of the data. In a database left with a rollback journal, SQLite takes the unfinished change back before anybody can read it, as at every opening.
+3. **The refusal is a sentence and a code.** The code is `data_from_a_newer_version`, for a front end to match. The sentence says that a newer version has changed the data, that nothing was changed, and to start the newer version again. A desktop or server program ends with it in its log, and a phone's `StartServer` returns it.
+4. **A number that cannot be read is not taken for an old one.** A database that holds something and does not say its number is not opened (`data_version_unreadable`). For `identity.db` that ends the start. For `activity.db` the Identity Agent runs without its log and leaves the file alone, as it does with any log it cannot open. No database, an empty one, or one whose first start was cut short is a fresh start.
+5. **A restore refuses a newer activity log too**, before it writes anything. Restored, it would keep the Identity Agent from starting again. This refusal, and the one for a newer identity database, carry the code `archive_newer_than_this_software`, so a front end can say to update. A check of a backup on a sealed machine unpacks the activity log to read its number, so it counts that log in the room it asks for, and refuses for want of room (`no_room`) before it writes.
+6. **There is no override.** Going back to an older version means going back to data that version knows: a copy made before the newer version ran. A switch that starts the older program anyway would bring back the half-working Identity Agent this amendment ends, and what it then wrote would be in data the newer version opens later.
+
+### Limits
+
+| Limit | Kind | Does it stop this change doing its job? | Fix | Task |
+|---|---|---|---|---|
+| A version from before this amendment has no such check, and still starts on newer data. | Outside our control | No: every version from this one on has it. | None, because a version already installed does not change. | None needed |
+| The owner of a machine reached only over the network is not told why it does not answer. The sentence is in the machine's own log, which nobody outside a sealed machine can read. | Not built yet | Partly: the data is safe and nothing half works, but the owner learns only that the machine does not answer. | Whoever puts a machine on another image compares the numbers first, and refuses with the same sentence. | Tracked |
+| An add-on's own database keeps its own numbers, or none, and a version that changes only that database is not noticed at the start. | Not built yet | No: the Identity Agent's own data is covered. | The add-on refuses in the same way when it opens its database, with `sqlitedb.RecordedNumbers`. | Tracked |
+| A record file with a version of its own is judged where it is read, if at all, and not at the start. | Not built yet | No: the numbered databases are covered. | Judge the record files' versions at the start too. | Tracked |
+| A false number written into `activity.db` stops the start for good, because no newer version knows that number either. Before this amendment the Identity Agent ran without a log it could not open. | Accepted by design | No: a false number and a newer version's look the same, and passing over one would pass over the other. Whoever can write this file can also write `identity.db`, and damage there already stops the start. | None that keeps the check. The way out for the person: restore a backup made before the false number into a new, empty data directory. | None needed |
+| The sentence gives the number of the change, not the name of the version to start. | Not built yet | No: it says a newer version is needed. | Record the program's version beside each change. | Tracked |

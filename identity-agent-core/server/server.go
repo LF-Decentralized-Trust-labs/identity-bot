@@ -522,6 +522,10 @@ func DefaultConfig() Config {
 }
 
 func New(cfg Config) (*CoreServer, error) {
+	// Before anything is written, signed or reached.
+	if err := refuseNewerData(cfg.DataDir); err != nil {
+		return nil, err
+	}
 	// The add-ons included are settled now: none joins once a server exists.
 	sealAddons()
 	ctx, cancel := context.WithCancel(context.Background())

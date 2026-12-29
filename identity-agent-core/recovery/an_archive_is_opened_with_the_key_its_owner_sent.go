@@ -82,6 +82,11 @@ func CheckItWouldRestore(scratch string, payload *RestoredPayload) error {
 	if checked.cleanup != nil {
 		defer checked.cleanup()
 	}
+	if scratch != "" {
+		if err := refuseANewerActivityLog(scratch, checked.files); err != nil {
+			return err
+		}
+	}
 	raw, ok := payload.Bundle.Sections["sqlite_identity_db"]
 	if !ok || len(raw) == 0 {
 		return nil
@@ -96,5 +101,5 @@ func CheckItWouldRestore(scratch string, payload *RestoredPayload) error {
 	if err := unpackTheDatabase(path, raw); err != nil {
 		return fmt.Errorf("unpack the backed-up database: %w", err)
 	}
-	return store.PrepareSnapshotForImport(path)
+	return saidToBeNewer(store.PrepareSnapshotForImport(path))
 }
