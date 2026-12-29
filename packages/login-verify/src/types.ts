@@ -14,6 +14,7 @@ export interface RequestedCredential {
 export interface RequestedScore {
   min_band?: "red" | "amber" | "green";
   min_score?: number;
+  /** Refuse a sign-in whose score was not measured or is below the minimum. */
   required?: boolean;
 }
 
@@ -83,6 +84,11 @@ export interface LoginChallenge {
 
 export interface ScoreAttestation {
   relationship_aid: string;
+  /** Who asserts the level; absent when the holder's own Identity Agent does. */
+  issuer?: string;
+  /** How the level was established. "not_measured" says that nothing was
+   *  measured: the band is then "red" and there is no score. */
+  method?: string;
   band: "red" | "amber" | "green";
   score?: number;
   score_as_of: string;
@@ -145,6 +151,9 @@ export interface VerifyAssertionOptions {
   /** The front end the challenge named (ADR-072 §2); omit when it named none.
    *  The assertion must repeat exactly it. */
   expectedFrontEnd?: string;
+  /** The score the challenge asked for (`requested_score`); omit when it asked
+   *  for none. With `required: true` the assertion must meet it. */
+  requestedScore?: RequestedScore;
   maxSkewSeconds?: number;
 }
 

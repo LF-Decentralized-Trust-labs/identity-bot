@@ -24,6 +24,19 @@ export interface PageSessionStart {
   collectorSecret: string | null;
 }
 
+/** The reason in a refusal's body, a sentence or `{"error": "…"}`. Anything
+ *  else, such as a proxy's error page, is no reason to show a person. */
+function refusalReason(body: string): string {
+  let said: unknown = body;
+  try {
+    said = (JSON.parse(body) as { error?: unknown } | null)?.error;
+  } catch {
+    // A sentence, not JSON.
+  }
+  const why = typeof said === "string" ? said.trim() : "";
+  return why.length > 300 || why.startsWith("<") ? "" : why;
+}
+
 export async function startPageSession(opts: {
   /** `{agent}/api/login/session/{asset_id}` */
   sessionEndpoint: string;
@@ -36,7 +49,10 @@ export async function startPageSession(opts: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(opts.body ?? {}),
   });
-  if (!resp.ok) throw new Error(`session create failed: ${resp.status}`);
+  if (!resp.ok) {
+    const why = refusalReason(await resp.text().catch(() => ""));
+    throw new Error(`session create failed: ${resp.status}${why ? `: ${why}` : ""}`);
+  }
   const data = (await resp.json()) as {
     session_token?: string;
     relay_or_qr_url?: string;
@@ -69,6 +85,8 @@ export interface PageSessionRead {
   siteAid?: string;
   browserKey?: string;
   frontEnd?: string;
+  /** The site's back end required a score and this sign-in met it. */
+  scoreMet?: boolean;
   reason?: string;
   /** Why the last answer was refused while the sign-in is still open, so the person can fix it and try again. */
   lastRefusal?: string;
@@ -97,6 +115,7 @@ export async function readPageSession(opts: {
     siteAid: d.site_aid as string | undefined,
     browserKey: d.browser_key as string | undefined,
     frontEnd: d.front_end as string | undefined,
+    scoreMet: d.score_met === true ? true : undefined,
     reason: d.reason as string | undefined,
     lastRefusal: d.last_refusal as string | undefined,
     identityWithheld: d.identity_withheld === true ? true : undefined,

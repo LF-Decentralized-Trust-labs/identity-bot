@@ -1,4 +1,4 @@
-// Identity Levels AuthProvider stub (the contract) — band-only score for the login steel thread.
+// Identity Levels AuthProvider stub (the contract). It measures nothing yet, and says so.
 package main
 
 import (
@@ -6,7 +6,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"time"
 )
 
 const contractVersion = "ap-1"
@@ -36,12 +35,7 @@ func handleHealth(w http.ResponseWriter, _ *http.Request) {
 }
 
 func handleScore(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, map[string]interface{}{
-		"score":       75,
-		"band":        "green",
-		"provider":    "identity_levels",
-		"score_as_of": time.Now().UTC().Format(time.RFC3339),
-	})
+	writeNotMeasured(w)
 }
 
 func handleCheck(w http.ResponseWriter, r *http.Request) {
@@ -49,19 +43,19 @@ func handleCheck(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	var req struct {
-		Operation  string `json:"operation"`
-		Required   int    `json:"required"`
-		MaxAgeSec  int    `json:"max_age_sec"`
-	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
-	current := 75
-	writeJSON(w, map[string]interface{}{
-		"operation":   req.Operation,
-		"required":    req.Required,
-		"current":     current,
-		"sufficient":  current >= req.Required,
-		"score_as_of": time.Now().UTC().Format(time.RFC3339),
+	writeNotMeasured(w)
+}
+
+// writeNotMeasured answers that there is no score. Contract ap-1 makes the score
+// a whole number in every score answer, so an answer without one is an error; a
+// caller reads it as unknown, never as a low score or a check passed.
+func writeNotMeasured(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"error":    "not_measured",
+		"detail":   "this provider has not measured a score",
+		"provider": "identity_levels",
 	})
 }
 

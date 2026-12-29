@@ -88,6 +88,21 @@ Without one of these, a parser has already read the assertion by the time the
 callback runs, and the callback refuses it with a message naming both. The
 session route reads its options whatever parsers you have.
 
+A site that requires a score (`requestScore: { min_score: 50, required: true }`)
+is refused a sign-in whose score was not measured or is lower, with the reason
+("this site requires a score of at least 50, and none was measured"). An
+Identity Agent that has measured none sends such a site no sign-in at all, and
+tells the person why. Without `required` the sign-in is accepted and the site
+reads `customData.score_attestation` itself.
+
+Set the required score on your server, with `createChallenge({ requestScore })`,
+or as `requestedScore` for `verifyLoginAssertion`. Check who measured it
+(`issuer`) and when (`score_as_of`). `IdentityAgentVerifier` holds each answer
+to what the challenge it made required. Where another process, or one started
+since, checks the answer, give `verifyAssertion` the same request as
+`requestedScore`, as you give it to `verifyLoginAssertion` and
+`checkSignInInPage`.
+
 `maxSkewSeconds` is a whole number of seconds: left out (undefined), zero or
 less means the default of 300, more than 3600 is narrowed to 3600, and
 anything else, `null` included, is refused.

@@ -28,6 +28,8 @@ export function useSessionPoll(
   const { intervalMs = 1500, collectorSecret = null, fetchFn } =
     typeof opts === "number" ? { intervalMs: opts } : opts;
   const [state, setState] = useState<PollState>("idle");
+  // The sign-in the rest of this state was read for.
+  const [readFor, setReadFor] = useState<string | null>(null);
   const [appSessionToken, setAppSessionToken] = useState<string | undefined>();
   const [result, setResult] = useState<PageSessionRead | undefined>();
   const [lastRefusal, setLastRefusal] = useState<string | undefined>();
@@ -83,7 +85,13 @@ export function useSessionPoll(
       }
       if (!stopped) timer = setTimeout(poll, Math.max(0, intervalMs - (Date.now() - started)));
     };
+    setReadFor(sessionToken);
     setState("connecting");
+    setAppSessionToken(undefined);
+    setResult(undefined);
+    setLastRefusal(undefined);
+    setReason(undefined);
+    setError(undefined);
     poll();
     return () => {
       stopped = true;
@@ -91,5 +99,7 @@ export function useSessionPoll(
     };
   }, [sessionEndpoint, sessionToken, intervalMs]);
 
+  // What the last sign-in came to is never said of the one just started.
+  if (sessionToken !== readFor) return { state: sessionToken ? "connecting" : "idle" };
   return { state, appSessionToken, result, error, lastRefusal, reason };
 }

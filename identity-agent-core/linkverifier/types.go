@@ -68,9 +68,10 @@ type VerificationResult struct {
 	Ownership          *Ownership `json:"ownership,omitempty"`
 	Band               string     `json:"band,omitempty"`
 	BandStyle          string     `json:"band_style,omitempty"`
-	// IdentityLevelScore and its timestamp are populated when a level provider
-	// is configured and the caller is entitled to a gated result. The provider
-	// that issued it is named in Badge.
+	// IdentityLevelScore and its timestamp are populated only with a score the
+	// configured level provider measured, for a caller entitled to a gated
+	// result. The provider that issued it is named in Badge. Absent means there
+	// is no score to give, never a low one.
 	IdentityLevelScore     *int    `json:"identity_level_score,omitempty"`
 	IdentityLevelScoreAsOf *string `json:"identity_level_score_as_of,omitempty"`
 	Badge                  *string `json:"badge,omitempty"`

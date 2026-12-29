@@ -203,6 +203,11 @@ type LoginPreviewResponse struct {
 	AskedFrom string `json:"asked_from"`
 }
 
+// MethodNotMeasured is the Method of a statement that nothing was measured. Its
+// band is red, the lowest, for a reader that knows only bands, and it carries no
+// score, so it meets no minimum score and no band above red.
+const MethodNotMeasured = "not_measured"
+
 // ScoreAttestation is a signed statement about the holder's identity level.
 //
 // The level is only meaningful alongside WHO is asserting it: a relying party
@@ -215,7 +220,8 @@ type ScoreAttestation struct {
 	// provider has one, otherwise a stable name. Empty means self-asserted.
 	Issuer string `json:"issuer,omitempty"`
 	// Method is how the level was established (e.g. "document_check",
-	// "self_asserted"), free-form because providers differ.
+	// "self_asserted"), free-form because providers differ, except for
+	// MethodNotMeasured.
 	Method                 string `json:"method,omitempty"`
 	Band                   string `json:"band"`
 	Score                  int    `json:"score,omitempty"`

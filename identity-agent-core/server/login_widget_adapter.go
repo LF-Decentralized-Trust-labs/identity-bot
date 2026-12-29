@@ -5,7 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"strings"
@@ -256,6 +258,34 @@ func (s *CoreServer) mountLoginWidgetRoutes(r chi.Router) {
 	s.mountOwnerConsentRoutes(r)
 }
 
+const scoreCannotBeAsked = "this website requires a score, and its Identity Agent cannot ask for one yet"
+
+// askedScore is the score a website asks for when it starts a sign-in, in each
+// spelling a website uses. It is read only to refuse a required one: a sign-in
+// started here cannot ask for a score yet, and says so rather than leaving it out.
+type askedScore struct {
+	RequestScore        json.RawMessage `json:"requestScore"`
+	RequestedScore      json.RawMessage `json:"requestedScore"`
+	RequestedScoreSnake json.RawMessage `json:"requested_score"`
+}
+
+// required says whether a score is required. A request that cannot be read
+// counts as one, and so does a "required" that is no boolean.
+func (a askedScore) required() bool {
+	for _, raw := range []json.RawMessage{a.RequestScore, a.RequestedScore, a.RequestedScoreSnake} {
+		if len(raw) == 0 || string(raw) == "null" || string(raw) == "false" {
+			continue
+		}
+		var asked struct {
+			Required interface{} `json:"required"`
+		}
+		if json.Unmarshal(raw, &asked) != nil || (asked.Required != nil && asked.Required != false) {
+			return true
+		}
+	}
+	return false
+}
+
 // POST /api/login/session/{asset_id} — create a login session (SignInButton-compatible).
 func (s *CoreServer) handleCreateLoginSession(w http.ResponseWriter, r *http.Request) {
 	corsHeaders(w)
@@ -268,8 +298,18 @@ func (s *CoreServer) handleCreateLoginSession(w http.ResponseWriter, r *http.Req
 		// Invite is the code of an invite the person was given; signing in
 		// with it adds them (a_sign_in_asks_to_join.go).
 		Invite string `json:"invite"`
+		askedScore
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body) // tolerate empty body
+	// An empty body asks for nothing in particular. One that cannot be read is
+	// refused: whatever it asks for would be left out.
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		http.Error(w, "bad json", http.StatusBadRequest)
+		return
+	}
+	if body.required() {
+		http.Error(w, scoreCannotBeAsked, http.StatusBadRequest)
+		return
+	}
 	inviteID, code, msg := s.inviteForNewSignIn(assetID, body.Invite)
 	if code != 0 {
 		http.Error(w, msg, code)

@@ -267,7 +267,9 @@ func TestGatedTierSilentDegrade(t *testing.T) {
 	}
 }
 
-func TestGatedTierWithProvider(t *testing.T) {
+// The verdict carries a score, its time and the provider's badge together, or
+// none of them: a badge beside no score would vouch for nothing.
+func TestGatedTierWithoutAMeasuredScoreCarriesNone(t *testing.T) {
 	fx := startPublisher(t, defaultKel(), defaultDidDoc(), 0, 0, true, true, Config{LevelProvider: "example-level-provider"})
 	result, err := fx.sdk.Verify(context.Background(), VerifyRequest{
 		Input: fx.did, Tier: TierGated, Flow: FlowBadge,
@@ -275,8 +277,14 @@ func TestGatedTierWithProvider(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.IdentityLevelScore == nil || result.Badge == nil {
-		t.Fatal("gated with provider should include score and badge")
+	if result.IdentityLevelScore != nil {
+		t.Errorf("the verdict carries the score %d, which nobody measured", *result.IdentityLevelScore)
+	}
+	if result.IdentityLevelScoreAsOf != nil || result.Badge != nil {
+		t.Error("the verdict carries a score's time or badge without a score")
+	}
+	if result.Outcome != OutcomeVerified || result.BandStyle != "generic" {
+		t.Errorf("outcome %s, band style %q; want the free tier's verdict", result.Outcome, result.BandStyle)
 	}
 }
 

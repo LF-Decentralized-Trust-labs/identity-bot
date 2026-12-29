@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"identity-agent-core/login"
@@ -47,7 +48,14 @@ func ParseAuthRequest(r *http.Request) (*AuthRequest, error) {
 		scope = "openid profile email"
 	}
 	claimsParam := q.Get("claims")
-	requestedClaims := ParseClaimsParameter(claimsParam)
+	// The identity level is asked for by its claims too. They are no disclosures,
+	// which are answered "granted".
+	asksLevel := q.Get("request_score") == "true" || contains(scope, "identity_level")
+	requestedClaims := slices.DeleteFunc(ParseClaimsParameter(claimsParam), func(claim string) bool {
+		level := claim == ClaimIdentityLevel || claim == ClaimIdentityLevelScore || claim == ClaimIdentityLevelIssuer
+		asksLevel = asksLevel || level
+		return level
+	})
 	disclosures := ExpandScopes(scope, requestedClaims)
 
 	req := &AuthRequest{
@@ -69,9 +77,10 @@ func ParseAuthRequest(r *http.Request) (*AuthRequest, error) {
 	if req.ResponseMode == "" {
 		req.ResponseMode = "fragment"
 	}
-	// A relying party asks for the holder's identity level by scope. The scope
-	// names what is being asked for, not who issues it.
-	if q.Get("request_score") == "true" || contains(scope, "identity_level") {
+	// A relying party asks for the holder's identity level by scope or by claim.
+	// Either names what is being asked for, not who issues it. An essential claim
+	// that is missing is no error in OpenID Connect, so none is required.
+	if asksLevel {
 		req.RequestScore = &login.RequestedScore{MinBand: "green", Required: false}
 	}
 	return req, nil

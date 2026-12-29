@@ -89,6 +89,8 @@ The adapter (`identity-agent-core/oidc/`, mirrored in `packages/login-verify/src
 
 `authproviders/identity-levels` is a small HTTP service implementing the AuthProvider contract (`ap-1`). It answers `/health`, `/score`, and `/check`, returning a trust **band** (`green` / `amber` / `red`) and a numeric score with a freshness timestamp. When a challenge carries a `requested_score`, the login handler calls this provider, signs the resulting band into a `ScoreAttestation`, and embeds it in the assertion's `custom_data`; the OIDC layer surfaces it as a namespaced ID-token claim. The AuthProvider is a pluggable seam — any conformant scoring service can sit behind the `ap-1` contract without touching the login flow.
 
+*(Amended 2026-12-28: the login handler does not ask a provider yet, and no provider here measures anything. Until one does, a site that asks for a score gets a `ScoreAttestation` with `method` `not_measured`, `band` `red` and no `score`, and `/score` and `/check` answer 503 with `error` `not_measured`. A reader takes it as no measurement, never as a low one. The OIDC tokens then carry no identity-level claim. A site that asks with `required` is sent no sign-in, and the person is told why; an Identity Agent asked to start one that requires a score refuses at the start. `packages/login-verify` and the button of `packages/login-web` compare the score a sign-in states with the one required. Without `required` the site decides.)*
+
 ---
 
 ## Consequences
