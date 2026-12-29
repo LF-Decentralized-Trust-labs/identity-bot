@@ -122,6 +122,48 @@ func TestANumberThatCannotBeReadIsNotNone(t *testing.T) {
 	}
 }
 
+// A path that leads through a file has no database at its end: there is no
+// number, as where nothing is there yet, and making the directory says what is
+// wrong.
+func TestAPathThroughAFileHasNoDatabase(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "a file")
+	write(t, file, []byte("something"))
+	for _, path := range []string{filepath.Join(file, "a.db"), filepath.Join(file, "data", "a.db")} {
+		if got, err := RecordedNumbers(path, "changes"); err != nil || len(got) != 0 {
+			t.Errorf("%s: %v, %v", path, got, err)
+		}
+	}
+}
+
+// A database that this program may not read, or whose directory it may not
+// look into, is refused and never taken for one that is not there.
+func TestADatabaseThatMayNotBeReadIsRefused(t *testing.T) {
+	for name, closed := range map[string]func(path string) string{
+		"the file":      func(path string) string { return path },
+		"its directory": filepath.Dir,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "data")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, "a.db")
+			numbered(t, path, numbers, `INSERT INTO changes VALUES (77)`)
+			if err := os.Chmod(closed(path), 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Chmod(closed(path), 0o700) })
+			if f, err := os.Open(path); err == nil {
+				f.Close()
+				t.Skip("this user or system reads it whatever its mode says")
+			}
+			if got, err := RecordedNumbers(path, "changes"); !errors.Is(err, ErrCannotTellVersion) {
+				t.Errorf("%v, %v", got, err)
+			}
+		})
+	}
+}
+
 // A program that was killed leaves its newest changes in the write-ahead log
 // alone. They are read there, and neither file is changed.
 func TestANumberOnlyInTheWriteAheadLogIsRead(t *testing.T) {

@@ -115,3 +115,20 @@ func TestAStoreThatIsNotNewerOpens(t *testing.T) {
 		})
 	}
 }
+
+// A data directory that cannot be made, because its path leads through a file,
+// is told as that and not as data that cannot be read.
+func TestADataDirectoryInsideAFileIsToldAsThat(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewSQLiteStore(filepath.Join(file, "data"))
+	if err == nil {
+		s.Close()
+		t.Fatal("it was opened")
+	}
+	if !strings.Contains(err.Error(), "failed to create store directory") {
+		t.Errorf("the refusal does not say what happened: %v", err)
+	}
+}

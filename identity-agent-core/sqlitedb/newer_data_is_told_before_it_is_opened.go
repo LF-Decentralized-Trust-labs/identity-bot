@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"syscall"
 )
 
 // A database's schema is numbered: each change made to it is recorded, by its
@@ -44,7 +45,9 @@ func cannotTell(path string, why error) error {
 // holds anything and does not say its numbers is ErrCannotTellVersion.
 func RecordedNumbers(path, table string) (map[int]bool, error) {
 	switch fi, err := os.Stat(path); {
-	case errors.Is(err, fs.ErrNotExist):
+	// A path that leads through a file has no database at its end either.
+	// Windows says that as "does not exist", other systems as ENOTDIR.
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
 		return nil, nil
 	case err != nil:
 		return nil, cannotTell(path, err)
