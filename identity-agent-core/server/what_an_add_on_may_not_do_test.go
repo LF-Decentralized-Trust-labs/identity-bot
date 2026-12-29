@@ -38,6 +38,10 @@ func newPanics(t *testing.T) (msg string, did bool) {
 	var made *CoreServer
 	addonsMu.Lock()
 	was := addons
+	if len(was) == 0 {
+		addonsMu.Unlock()
+		t.Fatal("no add-on is included, so nothing would note the server New makes")
+	}
 	addons = append([]Addon(nil), was...)
 	prepare := addons[0].Prepare
 	addons[0].Prepare = func(s *CoreServer) {

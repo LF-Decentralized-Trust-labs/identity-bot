@@ -78,7 +78,8 @@ func openDatabases() int {
 // The count above sees a database that is open and not one that is closed. If
 // it saw none, the check at the end of the run would pass and prove nothing.
 func TestAnOpenDatabaseIsCounted(t *testing.T) {
-	before := openDatabases()
+	// A database an earlier test closed may still be counted for a moment.
+	before := openDatabasesOnceAtMost(0)
 	var opened []*store.SQLiteStore
 	for range 3 {
 		ds, err := store.NewSQLiteStore(t.TempDir())
