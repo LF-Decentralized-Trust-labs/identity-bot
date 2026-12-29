@@ -215,8 +215,13 @@ func credentialRequestValue(rc login.CredentialRequestPreview) string {
 	}
 }
 
+// scoreRequestValue says what approving would do about the score a site asks
+// for. Nothing measures one yet, so the person has none.
 func scoreRequestValue(rs *login.RequestedScore) string {
-	v := "your trust score is shared"
+	v := "you have none, and the site is told that nobody has measured one"
+	if rs.Required {
+		v = "required; you have none, so no sign-in will be sent"
+	}
 	switch {
 	case rs.MinBand == "red" || rs.MinBand == "amber" || rs.MinBand == "green":
 		v += " (site asks for band " + rs.MinBand + " or better)"
@@ -224,9 +229,6 @@ func scoreRequestValue(rs *login.RequestedScore) string {
 		v += " (site asks for a band that does not exist)"
 	case rs.MinScore > 0:
 		v += fmt.Sprintf(" (site asks for %d or better)", rs.MinScore)
-	}
-	if rs.Required {
-		v += " — required"
 	}
 	return v
 }

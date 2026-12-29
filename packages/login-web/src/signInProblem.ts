@@ -134,6 +134,12 @@ function declinedInWords(reason: string): string {
     case "the sign-in could not be recorded":
       return "The sign-in was not accepted: the Identity Agent could not record it. Press the button to try again.";
   }
+  // What a score that was required and not met is refused with (requiredScoreRefusal in login-verify).
+  const score = /^this site requires a score\b.*, and (none was measured|this sign-in (?:has|is in band|carries no number)\b.*)$/.exec(reason);
+  if (score) {
+    return "The sign-in was not accepted: " + reason + ". Trying again will not help until your Identity Agent has a score" +
+      (score[1] === "none was measured" ? "." : " that meets this.");
+  }
   return "The sign-in was not accepted: " + refusalInWords(reason) + ". " + (refusalNextStep(reason) === "owner"
     ? "Pressing the button again will not help until the utility app's owner changes this; tell them."
     : "Press the button to try again; if it keeps happening, tell the utility app's owner.");

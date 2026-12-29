@@ -133,9 +133,14 @@ func (s *CoreServer) handleCreateAssetChallenge(w http.ResponseWriter, r *http.R
 		// member list does not hold them, signing in with it adds them
 		// (a_sign_in_asks_to_join.go).
 		Invite string `json:"invite"`
+		askedScore
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "bad json", http.StatusBadRequest)
+		return
+	}
+	if body.required() {
+		http.Error(w, scoreCannotBeAsked, http.StatusBadRequest)
 		return
 	}
 	if body.AssetID == "" {

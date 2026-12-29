@@ -67,6 +67,15 @@ import { checkSignInInPage } from "@identity-agent/login-verify/browser";
 />
 ```
 
+A button with `requestScore={{ minScore: 50, required: true }}` calls `onSuccess`
+only for a sign-in that met the score, and `onError` with the reason for any
+other, also when the answer does not say whether it was met. An Identity Agent
+asked to start a sign-in that requires a score refuses for now, because nothing
+measures one yet; `onError` and `startPageSession`'s error carry its reason. Set
+the required score on your server, with `createChallenge({ requestScore })` or as
+`requestedScore` for `verifyLoginAssertion` (`@identity-agent/login-verify`), and
+check who measured it.
+
 `checkSignInInPage` asks the Identity Agent to check the person's key log
 (`POST /public/login/key`, so the page carries no KERI code), then checks the
 signature, that the audience is this page's origin, the challenge's nonce and

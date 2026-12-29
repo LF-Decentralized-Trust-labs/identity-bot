@@ -7,11 +7,12 @@ export * from "./types.js";
 export * from "./canonical.js";
 export * from "./resolver.js";
 export * from "./standalone-verify.js";
+export * from "./required-score.js";
 
 import { readAssertion } from "./canonical.js";
 import { keyFromIdentityAgent } from "./resolver.js";
 import { inMemoryConsumedNonces, verifyLoginAssertion, type ConsumedNonces } from "./standalone-verify.js";
-import type { VerifyAssertionResult } from "./types.js";
+import type { RequestedScore, VerifyAssertionResult } from "./types.js";
 
 /** What the Identity Agent hands the page that started a sign-in, once, when
  *  the person has answered (`readPageSession` in `@identity-agent/login-web`). */
@@ -42,6 +43,9 @@ export interface CheckInPageOptions {
   consume?: ConsumedNonces;
   /** The audience the person approved: this page's own origin by default. */
   expectedAudience?: string;
+  /** The score this page asked for, in the challenge's own fields; with
+   *  `required: true` the assertion must meet it. */
+  requestedScore?: RequestedScore;
   maxSkewSeconds?: number;
   fetchFn?: typeof fetch;
 }
@@ -76,6 +80,7 @@ export async function checkSignInInPage(
     expectedSiteAid: signIn.siteAid,
     expectedBrowserKey: signIn.browserKey,
     expectedFrontEnd: signIn.frontEnd,
+    requestedScore: opts.requestedScore,
     maxSkewSeconds: opts.maxSkewSeconds,
     resolveKey: keyFromIdentityAgent(opts.agentUrl, opts.fetchFn ?? ((...a) => fetch(...a))),
     consume: opts.consume ?? (pageSpent ??= inMemoryConsumedNonces()),

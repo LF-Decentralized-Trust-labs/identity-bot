@@ -111,14 +111,15 @@ type identityLevel struct {
 }
 
 // identityLevelFromAssertion reads the signed level attestation an assertion
-// carries. The attestation names its own issuer, so no provider is assumed.
+// carries. The attestation names its own issuer, so no provider is assumed. One
+// that says nothing was measured yields no level, so no token claims one.
 func identityLevelFromAssertion(assertion *login.Assertion) identityLevel {
 	var out identityLevel
 	if assertion == nil || assertion.CustomData == nil {
 		return out
 	}
 	m, ok := assertion.CustomData["score_attestation"].(map[string]interface{})
-	if !ok {
+	if !ok || m["method"] == login.MethodNotMeasured {
 		return out
 	}
 	if v, ok := m["band"].(string); ok {

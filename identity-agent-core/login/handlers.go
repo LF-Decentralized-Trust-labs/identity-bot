@@ -365,6 +365,11 @@ func (h *Handler) BuildAssertionWithCredentials(rel *SiteRelationship, bundle *C
 }
 
 func (h *Handler) buildAssertionWithCredentials(rel *SiteRelationship, bundle *ChallengeBundle, customData map[string]interface{}) (*Assertion, []PresentedCredential, error) {
+	// Nothing measures a score yet, so a site that requires one is sent no signed
+	// answer, on whichever route it asked. The person reads this sentence.
+	if bundle.RequestedScore != nil && bundle.RequestedScore.Required {
+		return nil, nil, errors.New("no sign-in was sent: this site requires a score, and your Identity Agent has none, because nobody has measured one")
+	}
 	seed, err := loadRelationshipSeed(h, rel)
 	if err != nil {
 		return nil, nil, err
@@ -383,6 +388,11 @@ func (h *Handler) buildAssertionWithCredentials(rel *SiteRelationship, bundle *C
 	keyLog, err := h.relationshipKeyLog(rel, seed)
 	if err != nil {
 		return nil, nil, err
+	}
+	if customData != nil {
+		if customData, err = asAReaderWritesIt(customData); err != nil {
+			return nil, nil, err
+		}
 	}
 	held := h.presentedHeld(bundle)
 	a := Assertion{
@@ -405,6 +415,20 @@ func (h *Handler) buildAssertionWithCredentials(rel *SiteRelationship, bundle *C
 		return nil, nil, err
 	}
 	return &a, held, nil
+}
+
+// asAReaderWritesIt is a JSON object as whoever reads the assertion holds it,
+// plain maps and lists. A struct in custom data would be signed with its fields
+// in their declared order, and a reader, who writes keys sorted to check the
+// signature, would refuse the assertion.
+func asAReaderWritesIt(object interface{}) (map[string]interface{}, error) {
+	b, err := json.Marshal(object)
+	if err != nil {
+		return nil, err
+	}
+	var plain map[string]interface{}
+	err = json.Unmarshal(b, &plain)
+	return plain, err
 }
 
 // SignAssertion fills in an assertion's digest and signs its canonical body
@@ -535,7 +559,8 @@ func (e *callbackRefusedError) Error() string { return e.msg }
 func (e *callbackRefusedError) definite() bool { return e.status >= 400 && e.status < 500 }
 
 // ScoreAttestation returns the identity-level custom_data for an assertion
-// (exported for the OIDC adapter).
+// (exported for the OIDC adapter). No provider is asked for a level yet, so it
+// says that none was measured.
 func (h *Handler) ScoreAttestation(rel *SiteRelationship) (map[string]interface{}, error) {
 	return h.scoreAttestation(rel)
 }
@@ -551,19 +576,27 @@ func (h *Handler) scoreAttestation(rel *SiteRelationship) (map[string]interface{
 	now := rfc3339UTC(time.Now())
 	env := ScoreAttestation{
 		RelationshipAID:        rel.PairwiseAID,
-		Band:                   "green",
-		Score:                  75,
+		Method:                 MethodNotMeasured,
+		Band:                   "red",
 		ScoreAsOf:              now,
 		FreshnessWindowSeconds: 60,
 	}
-	b, _ := json.Marshal(env)
+	// Signed over what the reader receives, without the signature.
+	said, err := asAReaderWritesIt(env)
+	if err != nil {
+		return nil, err
+	}
+	b, err := json.Marshal(said)
+	if err != nil {
+		return nil, err
+	}
 	sig, _, err := signUTF8(string(b), seed)
 	if err != nil {
 		return nil, err
 	}
-	env.Sig = sig
+	said["sig"] = sig
 	return map[string]interface{}{
-		"score_attestation": env,
+		"score_attestation": said,
 	}, nil
 }
 

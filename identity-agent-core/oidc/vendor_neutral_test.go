@@ -2,6 +2,9 @@ package oidc
 
 import (
 	"encoding/json"
+	"net/http/httptest"
+	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -82,5 +85,45 @@ func TestDiscoveryAdvertisesTheNeutralClaims(t *testing.T) {
 	}
 	if !strings.Contains(raw, "identity_level") {
 		t.Error("the discovery document does not advertise the identity level claim")
+	}
+}
+
+// A token claims a level only when one was measured: the statement that none
+// was stays in the assertion the ID token wraps, and becomes neither a red
+// level nor a score of zero in any token.
+func TestNoTokenClaimsALevelNobodyMeasured(t *testing.T) {
+	a := assertionWithLevel()
+	a.CustomData["score_attestation"] = map[string]interface{}{"band": "red", "method": login.MethodNotMeasured}
+	if got := identityLevelFromAssertion(a); got != (identityLevel{}) {
+		t.Errorf("a level nobody measured was read: %+v", got)
+	}
+	vp, err := BuildVPToken(VPFormatACDC, a, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if said, there := vp.Token.(map[string]interface{})["identity_level"]; there {
+		t.Errorf("the token claims the level %v", said)
+	}
+}
+
+// A relying party that names the level's claims asks for the level, as one that
+// uses the scope does. The claims are never answered as disclosures, which would
+// put the word "granted" where the token names a level.
+func TestALevelAskedForByItsClaimsIsNotGranted(t *testing.T) {
+	for _, claim := range []string{ClaimIdentityLevel, ClaimIdentityLevelScore, ClaimIdentityLevelIssuer} {
+		for _, how := range []string{`null`, `{"essential":true}`} {
+			q := url.Values{"client_id": {"EClient"}, "redirect_uri": {"https://rp.example/cb"}, "nonce": {"n"},
+				"claims": {`{"id_token":{"` + claim + `":` + how + `,"email":null}}`}}
+			auth, err := ParseAuthRequest(httptest.NewRequest("GET", "/oidc/authorize?"+q.Encode(), nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(auth.RequestedDisclosures, []string{"display_name", "email"}) {
+				t.Errorf("%s %s: the disclosures are %q", claim, how, auth.RequestedDisclosures)
+			}
+			if auth.RequestScore == nil || auth.RequestScore.Required {
+				t.Errorf("%s %s: the score asked for is %+v", claim, how, auth.RequestScore)
+			}
+		}
 	}
 }

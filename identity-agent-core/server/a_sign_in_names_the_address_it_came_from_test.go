@@ -237,7 +237,17 @@ func TestNoTextOfASitesReadsAsTheIdentityAgentsOwn(t *testing.T) {
 	if got := scoreRequestValue(&login.RequestedScore{MinBand: posing}); strings.Contains(got, "bank") {
 		t.Errorf("a score request reads %q", got)
 	}
-	if got := scoreRequestValue(&login.RequestedScore{MinBand: "amber"}); !strings.Contains(got, "band amber or better") {
-		t.Errorf("a score request reads %q", got)
+	for _, c := range []struct {
+		asked login.RequestedScore
+		want  string
+	}{
+		{login.RequestedScore{}, "you have none, and the site is told that nobody has measured one"},
+		{login.RequestedScore{MinBand: "amber"}, "you have none, and the site is told that nobody has measured one (site asks for band amber or better)"},
+		{login.RequestedScore{Required: true}, "required; you have none, so no sign-in will be sent"},
+		{login.RequestedScore{MinScore: 50, Required: true}, "required; you have none, so no sign-in will be sent (site asks for 50 or better)"},
+	} {
+		if got := scoreRequestValue(&c.asked); got != c.want {
+			t.Errorf("a score request reads %q, want %q", got, c.want)
+		}
 	}
 }

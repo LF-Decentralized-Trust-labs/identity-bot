@@ -183,17 +183,10 @@ func (s *SDK) applyFlowAndTier(req VerifyRequest, result *VerificationResult, re
 	} else if req.Flow == FlowLink && result.VerificationPath == "oobi" {
 		result.Ownership = nil
 	}
-	if req.Tier == TierGated && s.cfg.LevelProvider != "" {
-		score := 75 // BLOCKED: wire to the configured level provider's score endpoint
-		asOf := time.Now().UTC().Format(time.RFC3339)
-		badge := s.cfg.LevelProvider
-		result.IdentityLevelScore = &score
-		result.IdentityLevelScoreAsOf = &asOf
-		result.Badge = &badge
-	} else {
-		result.BandStyle = "generic"
-	}
-	// silent degrade when gated requested but not entitled — omit score fields
+	// The gated tier adds a score, its time and the provider's badge, all three
+	// or none. The configured level provider is not asked for a score yet, so
+	// there is none to add and every caller gets the free tier's verdict.
+	result.BandStyle = "generic"
 }
 
 func (s *SDK) applyContactCorrelation(result *VerificationResult, populate bool) {

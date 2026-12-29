@@ -13,12 +13,14 @@ import {
 import type { KeyResolver } from "./resolver.js";
 import { consumedKey, inMemoryConsumedNonces, verifyLoginAssertion, type ConsumedNonces } from "./standalone-verify.js";
 import { InMemorySessionStore } from "./session-store.js";
+import { requiredScoreRefusal } from "./required-score.js";
 import { buildLoginQrUrl } from "./qr-url.js";
 import { AskAction } from "./types.js";
 import type {
   CreateChallengeOptions,
   LoginAssertion,
   LoginChallenge,
+  RequestedScore,
   SessionState,
   SiteIdentity,
   VerifyAssertionOptions,
@@ -51,6 +53,9 @@ export class IdentityAgentVerifier {
   private devRelayBaseUrl?: string;
   private resolveKey?: KeyResolver;
   private consumed: ConsumedNonces;
+  /** The score each challenge made here requires, by the challenge's nonce, so
+   *  `verifyAssertion` holds an answer to it whatever its caller names. */
+  private requiredScores = new Map<string, RequestedScore>();
 
   constructor(config: VerifierConfig) {
     this.site = config.siteIdentity;
@@ -105,6 +110,7 @@ export class IdentityAgentVerifier {
 
     const body = canonicalChallengeBody(challenge);
     challenge.sig = await signCanonical(body, this.site.privateKey);
+    if (challenge.requested_score?.required) this.requiredScores.set(nonce, challenge.requested_score);
 
     // Copy-link / manual-entry fallback keeps the full OOBI form. The QR itself
     // is the minimal bundle pointer on the RP origin (== audience).
@@ -141,6 +147,10 @@ export class IdentityAgentVerifier {
     assertion: LoginAssertion,
     opts: VerifyAssertionOptions,
   ): Promise<VerifyAssertionResult> {
+    // The answer is held to what its own challenge required and to what the
+    // caller names: the caller's request decides where the answer fails it.
+    const own = this.requiredScores.get(opts.expectedNonce);
+    const failsTheCallers = requiredScoreRefusal(opts.requestedScore, assertion?.custom_data) !== undefined;
     // Only what this method promises to take: anything else on the caller's
     // object (a key of its own, a clock, a flag to skip the time check) is
     // not passed on to the verifier.
@@ -150,6 +160,7 @@ export class IdentityAgentVerifier {
       expectedSiteAid: opts.expectedSiteAid,
       expectedBrowserKey: opts.expectedBrowserKey,
       expectedFrontEnd: opts.expectedFrontEnd,
+      requestedScore: own && !failsTheCallers ? own : opts.requestedScore,
       maxSkewSeconds: opts.maxSkewSeconds,
       resolveKey: this.resolveKey,
       // Accepting an assertion spends it, whichever way it reached here.
@@ -179,6 +190,7 @@ export class IdentityAgentVerifier {
       expectedSiteAid: rec.challenge.site_aid,
       expectedBrowserKey: rec.challenge.browser_key,
       expectedFrontEnd: rec.challenge.front_end,
+      requestedScore: rec.challenge.requested_score,
     });
     // A refused answer spends nothing: the sign-in stays as it was, and so does
     // the assertion (it is only claimed once everything else has passed).

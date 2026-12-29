@@ -258,7 +258,7 @@ export function mountIdentityAgentLoginRoutes(
       const requestedDisclosures: string[] =
         body.requestDisclosures ?? body.requested_disclosures ?? ["display_name", "email"];
       const requestedCredentials = body.requestCredentials ?? body.requested_credentials ?? [];
-      const requestScore = body.requestScore ?? body.requested_score;
+      const requestScore = body.requestScore ?? body.requestedScore ?? body.requested_score;
 
       const callbackUrl =
         body.callbackUrl ??
@@ -306,6 +306,11 @@ export function mountIdentityAgentLoginRoutes(
     }
     res.json({
       state: state.state,
+      // Said to a page that required a score: the callback refuses an answer
+      // that does not meet it, so a verified sign-in has.
+      ...(state.state === "verified" && verifier.sessionStore.get(req.params.token)?.challenge.requested_score?.required
+        ? { score_met: true }
+        : {}),
       ...(state.appSessionToken ? { app_session_token: state.appSessionToken } : {}),
     });
   });

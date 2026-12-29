@@ -37,7 +37,8 @@ class LoginCredentialRequest {
   }
 }
 
-/// Set when the site asks for a trust-score attestation.
+/// Set when the site asks for a trust-score attestation. Nothing measures a
+/// score yet, so the person has none.
 class LoginScoreRequest {
   final String minBand;
   final int minScore;
@@ -57,14 +58,17 @@ class LoginScoreRequest {
     );
   }
 
+  /// What approving would actually do about the score, in the core's words.
   String get consentValue {
-    var v = 'your trust score is shared';
-    if (minBand.isNotEmpty) {
-      v += ' (site asks for band $minBand or better)';
-    } else if (minScore > 0) {
-      v += ' (site asks for $minScore or better)';
+    final v = required
+        ? 'required; you have none, so no sign-in will be sent'
+        : 'you have none, and the site is told that nobody has measured one';
+    if (const ['red', 'amber', 'green'].contains(minBand)) {
+      return '$v (site asks for band $minBand or better)';
     }
-    return required ? '$v — required' : v;
+    // The site's own text, which finishes no sentence here.
+    if (minBand.isNotEmpty) return '$v (site asks for a band that does not exist)';
+    return minScore > 0 ? '$v (site asks for $minScore or better)' : v;
   }
 }
 

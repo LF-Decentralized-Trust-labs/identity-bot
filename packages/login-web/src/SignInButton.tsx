@@ -3,6 +3,7 @@ import { detectLocalAgent, openDesktopLoginDeepLink, triggerLocalLogin } from ".
 import { useSessionPoll } from "./useSessionPoll.js";
 import { startPageSession, type PageSessionRead } from "./pageSession.js";
 import { LoginQrCode } from "./LoginQrCode.js";
+import { scoreProblem } from "./requiredScore.js";
 import { pollProblem, refusalProblem, signInProblem } from "./signInProblem.js";
 
 export interface SignInButtonProps {
@@ -23,6 +24,8 @@ export interface SignInButtonProps {
    *  `appFetch` (`@identity-agent/login-web/app`) makes, which checks each answer
    *  is the app's and signs each request with the browser's key. */
   fetchFn?: typeof fetch;
+  /** A score to ask for. With `required`, a sign-in whose score was not measured
+   *  or is below the minimum goes to `onError`, never to `onSuccess`. */
   requestScore?: { minBand?: "red" | "amber" | "green"; minScore?: number; required?: boolean };
   theme?: "light" | "dark" | "auto";
   size?: "small" | "medium" | "large";
@@ -91,14 +94,22 @@ export function SignInButton({
   const dims = SIZES[size];
   const poll = useSessionPoll(sessionEndpoint, sessionToken, { collectorSecret, fetchFn });
 
+  const askedScore = requestScore
+    ? { min_band: requestScore.minBand, min_score: requestScore.minScore, required: requestScore.required }
+    : undefined;
+  const scoreRefusal = poll.state === "verified" ? scoreProblem(askedScore, poll.result) : undefined;
+  const signedIn = poll.state === "verified" && !scoreRefusal;
+
   React.useEffect(() => {
-    if (poll.state === "verified" && sessionToken) {
+    if (scoreRefusal) {
+      onError?.(new Error(pollProblem({ state: "declined", reason: scoreRefusal })));
+    } else if (poll.state === "verified" && sessionToken) {
       onSuccess?.({ sessionToken, appSessionToken: poll.appSessionToken, collectorSecret, signIn: poll.result });
     }
     if (poll.state === "declined" || poll.state === "expired" || poll.state === "error") {
       onError?.(new Error(pollProblem({ state: poll.state, reason: poll.reason, error: poll.error })));
     }
-  }, [poll.state, poll.appSessionToken, poll.result, poll.error, poll.reason, sessionToken, collectorSecret, onSuccess, onError]);
+  }, [poll.state, poll.appSessionToken, poll.result, poll.error, poll.reason, scoreRefusal, sessionToken, collectorSecret, onSuccess, onError]);
 
   const startLogin = useCallback(async () => {
     setBusy(true);
@@ -115,13 +126,7 @@ export function SignInButton({
           browserKey,
           frontEnd,
           ...(invite ? { invite } : {}),
-          requestScore: requestScore
-            ? {
-                min_band: requestScore.minBand,
-                min_score: requestScore.minScore,
-                required: requestScore.required,
-              }
-            : undefined,
+          requestScore: askedScore,
         },
       });
       setSessionToken(data.sessionToken);
@@ -165,7 +170,7 @@ export function SignInButton({
       ? "Approve in your Identity Agent"
       : busy || poll.state === "connecting"
         ? "Connecting…"
-        : poll.state === "verified"
+        : signedIn
           ? "Signed in"
           : "Sign in with Identity Agent";
 
@@ -174,7 +179,7 @@ export function SignInButton({
       <button
         type="button"
         onClick={startLogin}
-        disabled={busy || poll.state === "verified"}
+        disabled={busy || signedIn}
         style={{
           display: "inline-flex",
           alignItems: "center",

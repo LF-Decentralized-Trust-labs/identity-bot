@@ -31,6 +31,21 @@ void main() {
     expect(p.deviceName, '');
   });
 
+  test('a preview says what approving does about a score the site asks for', () {
+    const none = 'you have none, and the site is told that nobody has measured one';
+    const refused = 'required; you have none, so no sign-in will be sent';
+    for (final (asked, says) in [
+      (<String, dynamic>{}, none),
+      ({'min_band': 'amber'}, '$none (site asks for band amber or better)'),
+      ({'min_score': 50}, '$none (site asks for 50 or better)'),
+      ({'min_band': 'green or none'}, '$none (site asks for a band that does not exist)'),
+      ({'required': true}, refused),
+      ({'min_score': 50, 'required': true}, '$refused (site asks for 50 or better)'),
+    ]) {
+      expect(LoginPreview.fromJson({'requested_score': asked}).requestedScore!.consentValue, says);
+    }
+  });
+
   test('a preview is labelled with the address it came from, never the name the site gives itself', () {
     LoginPreview of(String askedFrom) => LoginPreview.fromJson({
           'audience': 'https://accounts.example',

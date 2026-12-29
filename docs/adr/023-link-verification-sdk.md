@@ -39,7 +39,7 @@ The result is a `VerificationResult` (`identity-agent-core/linkverifier/types.go
 | `incomplete` | partial fetch or CESR not complete (e.g., witness receipts below threshold) | amber |
 | `unverified` | not found / no valid verification path | gray |
 
-The verdict also carries the AID, the verification path (`did_webs` / `oobi` / `none`), the KEL-replay status, a last-verified timestamp, and — only when explicitly requested — contact correlation (`known` / `stranger`) and, in the gated tier, a score band and badge. The default (free) tier silently omits the score fields, so an embedder without a paid relationship still gets a usable verdict rather than an error.
+The verdict also carries the AID, the verification path (`did_webs` / `oobi` / `none`), the KEL-replay status, a last-verified timestamp, and — only when explicitly requested — contact correlation (`known` / `stranger`) and, in the gated tier, a score band and badge. The default (free) tier silently omits the score fields, so an embedder without a paid relationship still gets a usable verdict rather than an error. *(Amended 2026-12-28: the gated tier omits them too until a level provider is asked for a score, so a score in a verdict is always one that was measured.)*
 
 ### Caching and graceful degradation
 

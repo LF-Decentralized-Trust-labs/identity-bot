@@ -237,6 +237,16 @@ function textField(key: string, v: unknown): string {
   return field(key, goString(str(v, key)));
 }
 
+/** What a challenge asks for as a score, read by the rules it is signed by. */
+export function readRequestedScore(v: unknown): { minBand: string; minScore: number; required: boolean } {
+  const rs = exactly(v, REQUESTED_SCORE_FIELDS, "requested_score");
+  return {
+    minBand: str(rs.min_band, "min_band"),
+    minScore: int(rs.min_score, "min_score"),
+    required: bool(rs.required, "required"),
+  };
+}
+
 /** Canonical challenge body (sig excluded) per the login contract field order. */
 export function canonicalChallengeBody(challenge: LoginChallenge): string {
   const c = exactly(challenge, CHALLENGE_FIELDS, "a challenge");
@@ -264,13 +274,11 @@ export function canonicalChallengeBody(challenge: LoginChallenge): string {
   ];
   if (c.requested_score !== null && c.requested_score !== undefined) {
     // Every field of the requested score is omitted when it holds its zero value.
-    const rs = exactly(c.requested_score, REQUESTED_SCORE_FIELDS, "requested_score");
+    const { minBand, minScore, required } = readRequestedScore(c.requested_score);
     const score: string[] = [];
-    const band = str(rs.min_band, "min_band");
-    if (band !== "") score.push(field("min_band", goString(band)));
-    const min = int(rs.min_score, "min_score");
-    if (min !== 0) score.push(field("min_score", goNumber(min)));
-    if (bool(rs.required, "required")) score.push(field("required", "true"));
+    if (minBand !== "") score.push(field("min_band", goString(minBand)));
+    if (minScore !== 0) score.push(field("min_score", goNumber(minScore)));
+    if (required) score.push(field("required", "true"));
     parts.push(field("requested_score", `{${score.join(",")}}`));
   }
   // The relationship anchor (membership-gated assets) is part of the signed

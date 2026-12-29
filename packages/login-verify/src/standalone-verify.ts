@@ -7,6 +7,7 @@ import {
   verifyCanonical,
 } from "./canonical.js";
 import { NO_KEY_RESOLVER, type KeyResolver } from "./resolver.js";
+import { requiredScoreRefusal } from "./required-score.js";
 import type { LoginAssertion, VerifyAssertionOptions, VerifyAssertionResult } from "./types.js";
 
 export interface StandaloneVerifyOptions extends VerifyAssertionOptions {
@@ -195,6 +196,11 @@ export async function verifyLoginAssertion(
   const validSig = await verifyCanonical(body, assertion.sig, publicKey);
   if (!validSig) {
     return { valid: false, reason: "invalid signature" };
+  }
+
+  const scoreRefusal = requiredScoreRefusal(opts.requestedScore, assertion.custom_data);
+  if (scoreRefusal) {
+    return { valid: false, reason: scoreRefusal };
   }
 
   // Burnt only once everything else has passed, so a malformed or badly signed
