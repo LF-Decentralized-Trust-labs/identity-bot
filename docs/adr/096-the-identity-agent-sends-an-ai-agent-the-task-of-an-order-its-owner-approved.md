@@ -1,0 +1,45 @@
+# ADR-096: The Identity Agent Sends an AI Agent the Task of an Order Its Owner Approved
+
+**Status:** Proposed (2026-12-28)
+**Date:** 2026-12-28
+**Deciders:** Rob Andersen
+**Amends:** ADR-047 (AI agents talk through the Identity Agent that holds them), ADR-077 (a conversation closes by a signed entry), ADR-086 (a conversation is opened for an objective and ends with it)
+**Builds on:** ADR-045 (every asset gets an identity and a grant from one schema template), ADR-047, ADR-068 (a conversation's trail keeps who said what, never the words)
+
+---
+
+## Context
+
+An owner may want an AI agent to do a task at set times: a summary each morning, a check each hour. Nobody is there at that time to sign the words. ADR-047 gives every entry its sender's proof, and lets only a person or an AI agent open a conversation.
+
+The Identity Agent already holds the owner's approvals, gives each AI agent its instructions and lends it its sign-in, and the computer an AI agent runs on takes all of that from it. A task the Identity Agent answers for therefore gives it no power it does not have.
+
+## Decision
+
+1. **The Identity Agent is a party.** Under an order the owner approved, it opens one conversation for each run, with an ask of its own to the AI agent. The entry is from the Identity Agent's identifier and opened by it, at sequence 1 and depth 0, answering nothing, and carries `standing_order`:
+
+   | Field | What it says |
+   |---|---|
+   | `order_id` | which order: 1 to 128 of letters, digits, `-` and `_` |
+   | `order_version` | which form of it, from 1 |
+   | `order_digest` | the digest of the AI agent's identifier and what was ordered of it |
+   | `due` | when this run was planned: RFC 3339 in UTC, whole seconds |
+   | `approved_by` | the digest that names the owner's approval |
+
+2. **What proves it.** The Identity Agent's countersignature over a record that names the approval. It is the Identity Agent's word that the owner approved, not the owner's signature, and nobody outside the Identity Agent can check `approved_by`. A field `owner_proof` is reserved for the owner's own signature. It is not part of this form, and a record that carries it is refused.
+
+3. **How it is checked.** `Record.CheckSenderProof` and `CheckPeerProof` refuse a record that names a standing order. `Record.CheckStandingOrder(identityAgent)` is the one check that accepts it, against the identifier of the Identity Agent the reader already trusts, so no reader can forget which one that is: an AI agent countersigns its own entries, and could otherwise write one that says it is from itself. The record carries no other sender's proof, no grant, computer, person, refusal, outcome or notice, and is read exactly as written.
+
+4. **What a bundle's checker accepts.** An opening by this check alone. In such a conversation, replies, failure notices and progress notes may be addressed to the Identity Agent, as receipts already may. The AI agent the order is for stands in the opener's place: an ask further down the chain reaches no further than that AI agent could (ADR-047).
+
+5. **What the computer checks.** The same, with the Identity Agent it enrolled with. It also holds the order to the one in force, which the Identity Agent names when the computer asks for its configuration (`standing_order`: `order_id`, `order_version`, `order_digest`), and refuses a run whose `due` is more than 24 hours old by its own clock. A program that can do this says so in that request. A program that knows nothing of standing orders finds no proof it knows, refuses the entry and runs nothing.
+
+## What this amends
+
+1. **ADR-047.** A bare identifier as `from` named an AI agent. It may now be the Identity Agent, which also receives the answers, and the ask that opens a conversation may be its own.
+2. **ADR-077.** The Identity Agent is the opener of a run's conversation, so it is the one to close it, when the answer or the failure is in. The form its close entry takes is not part of this decision.
+3. **ADR-086**, which is proposed: its table lets the Identity Agent open a conversation under a standing order, beside a person and an AI agent. The objective is the order's task, and the budgets are those of the AI agent asked.
+
+## What stays the Identity Agent's word
+
+That the owner approved the order, what the order says, that the run was due when `due` says, and that it was opened once. A record's checker holds only the form of the order and who countersigned it. As for every conversation, the Identity Agent keeps no words: whoever keeps them adds them to an exported bundle (ADR-068).
